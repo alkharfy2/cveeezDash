@@ -4,7 +4,7 @@ import {
   judgeFreshness, parseRelativeAge, publicationInterval, vacancyEarliestMs, workingHoursBetween,
 } from '../sanad/jobs/dates';
 import { placeMatches, resolvePlace } from '../sanad/jobs/places';
-import { buildJSearchParams, classifyRole, extractSeniority, PHASE_B_SEED } from '../sanad/jobs/roles';
+import { buildJSearchParams, classifyRole, extractSeniority, PHASE_B_SEED, titleSeniority } from '../sanad/jobs/roles';
 
 const cairo = (iso: string) => Date.parse(`${iso}+02:00`); // Cairo is UTC+2 in late November (no DST)
 const H = 3_600_000;
@@ -22,8 +22,15 @@ async function main() {
   assert.deepEqual(parseRelativeAge('قبل شهر'), { n: 1, unit: 'month', openEnded: false });
   assert.deepEqual(parseRelativeAge('2 days ago'), { n: 2, unit: 'day', openEnded: false });
   assert.equal(parseRelativeAge('30+ days ago')?.openEnded, true);
-  for (const bad of ['', null, 'اليوم', 'منذ', 'قريبا', 'posted recently']) assert.equal(parseRelativeAge(bad as string), null, String(bad));
-  console.log('✓ relative Arabic/English ages parsed; unclear labels → null');
+  assert.deepEqual(parseRelativeAge('منذ 3 أيام'), { n: 3, unit: 'day', openEnded: false });
+  assert.deepEqual(parseRelativeAge('an hour ago'), { n: 1, unit: 'hour', openEnded: false });
+  // "Today" = within the last day (review G12).
+  for (const t of ['اليوم', 'Today', 'Just posted']) assert.deepEqual(parseRelativeAge(t), { n: 0, unit: 'day', openEnded: false }, t);
+  // Compound or vague ages are refused, never shortened (review P5).
+  for (const bad of ['', null, 'منذ', 'قريبا', 'posted recently', '3 days 2 hours ago', 'قبل 3 أيام و ساعتين', 'قبل كام يوم', 'few days ago', 'قبل يومين تقريبا']) {
+    assert.equal(parseRelativeAge(bad as string), null, String(bad));
+  }
+  console.log('✓ relative Arabic/English ages parsed; compound/vague labels → null');
 
   // ── Interval: rounded-down label → judged on its OLDEST end ──
   const sunday10 = cairo('2026-11-22T10:00:00');
@@ -72,6 +79,17 @@ async function main() {
   assert.deepEqual(p('مصر'), [null, null, false], '"Egypt" alone is no city');
   assert.deepEqual(p('السلام عليكم، مطلوب محاسب'), [null, null, false], 'a greeting is not a district');
   assert.deepEqual(p('Mohamed Faisal, HR'), [null, null, false], 'a name is not a district');
+  // Review B1: G3 «للمهندسين» is not Mohandessin; G4 «قطر» is a pipe diameter; G5 experience abroad; P15 street names.
+  assert.deepEqual(p('فرصة عمل للمهندسين بالمعادي'), ['cairo', 'greater_cairo', false]);
+  assert.deepEqual(p('مطلوب المهندسين التالية تخصصاتهم - الإسكندرية'), ['alexandria', 'alexandria', false]);
+  assert.deepEqual(p('مهندس موقع شبكات مياه - مواسير قطر 500 مم - القاهرة'), ['cairo', 'greater_cairo', false]);
+  assert.deepEqual(p('مطلوب مهندس مدني للعمل بالقاهرة - يفضل من لديه خبرة سابقة في السعودية'), ['cairo', 'greater_cairo', false]);
+  assert.deepEqual(p('Lebanon Square, Mohandessin, Giza'), ['giza', 'greater_cairo', false]);
+  assert.deepEqual(p('شارع العراق، المهندسين الجيزة'), ['giza', 'greater_cairo', false]);
+  assert.deepEqual(p('للعمل بالقاهرة'), ['cairo', 'greater_cairo', false]);
+  const both = resolvePlace('شركة مصرية بالقاهرة تطلب مهندسين للعمل في الرياض');
+  assert.deepEqual([both.governorate, both.nonEgypt, both.conflict], [null, false, true], 'Egyptian + foreign work place → unresolved, never allocated');
+  assert.equal(placeMatches({ metro: 'greater_cairo', governorate: 'cairo' }, both), false);
   const nasr = { metro: 'greater_cairo' as const, governorate: 'cairo' as const };
   assert.equal(placeMatches(nasr, resolvePlace('مدينة ٦ أكتوبر')), true, 'Nasr City customer sees 6 October jobs');
   assert.equal(placeMatches({ ...nasr, restrictToGovernorate: true }, resolvePlace('مدينة ٦ أكتوبر')), false);
@@ -127,8 +145,9 @@ async function main() {
   const s: [string, string, number?][] = [
     ['Accountant with 3-5 years of experience', 'mid_3_5'],
     ['خبرة من ٣ إلى ٥ سنوات', 'mid_3_5'],
-    ['لا تقل عن 5 سنوات', 'senior_5_plus'],
-    ['2+ years', 'junior_1_3'],
+    ['خبرة لا تقل عن 5 سنوات', 'senior_5_plus'],
+    ['2+ years of experience', 'junior_1_3'],
+    ['5 سنوات خبرة في المقاولات', 'senior_5_plus'],
     ['خبرة سنتين', 'junior_1_3'],
     ['حديث التخرج', 'fresh_grad'],
     ['Senior Accountant', 'senior_5_plus'],
@@ -136,9 +155,14 @@ async function main() {
     ['Accountant', 'unspecified'],
     ['Registration 300 EGP', 'unspecified'],
     ['anything', 'mid_3_5', 4],
+    // Review G11: an age limit or company history is not experience.
+    ['مطلوب مهندسين حديثي التخرج السن لا يزيد عن 25 سنة', 'fresh_grad'],
+    ['شركة تعمل منذ 20 عاما تطلب محاسب', 'unspecified'],
+    ['السن من 22 إلى 30 سنة', 'unspecified'],
   ];
   for (const [text, want, minYears] of s) assert.equal(extractSeniority(text, minYears), want, text);
-  console.log('✓ seniority: parser years first, then text; unclear → unspecified');
+  assert.deepEqual(['Senior Civil Engineer', 'Junior Accountant', 'Civil Engineer', 'مدير حسابات'].map(titleSeniority), ['senior', 'junior', 'any', 'senior']);
+  console.log('✓ seniority: experience-anchored years only; age/company history ignored; title seniority');
 }
 
 main().catch((err) => {

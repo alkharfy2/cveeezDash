@@ -243,6 +243,12 @@ const MONEY_PATTERNS: { re: RegExp; label: string }[] = [
   { re: / (?:انستا ?باي|instapay)/g, label: 'انستاباي' },
   { re: / (?:registration|application|training|processing|admin|administrative|joining|interview|onboarding) fees?(?: |$)/g, label: 'fee' },
   { re: / pay (?:a |an |the )?(?:fee|fees|deposit|amount|to apply)/g, label: 'pay' },
+  // Applicant pays an amount (review P3): "Candidates must pay EGP 300", "pay 300 EGP", «لازم تدفع 300 جنيه».
+  { re: / (?:candidates?|applicants?|you|trainees?) (?:must|need to|needs to|have to|has to|are required to|is required to|will|should) pay /g, label: 'pay' },
+  { re: / pay (?:egp|le|usd|eur|sar|\d)/g, label: 'pay' },
+  // Not «حول» ("around": «راتب حول 5000 جنيه») and not «تحويل» (salary transfers) — payment verbs only.
+  { re: / (?:ادفع|تدفع|يدفع|هتدفع|ندفع|دفع) (?:\d|جنيه|ج )/g, label: 'دفع مبلغ' },
+  { re: / (?:ال)?رسوم (?:قدرها |قيمتها |بقيمه )?\d/g, label: 'رسوم' },
   { re: / (?:refundable|security) deposit/g, label: 'deposit' },
   { re: / vodafone cash/g, label: 'vodafone cash' },
 ];

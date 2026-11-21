@@ -10,7 +10,8 @@ import { normalizeCompany } from './fingerprint';
 import type { SanadJobFlag } from './parse';
 import { resolvePlace, type PlaceResult } from './places';
 import { decideRecipient, type RecipientDecision } from './recipient';
-import { classifyRole, extractSeniority, SANAD_ROLES, type SanadRoleId, type SanadSeniority, type SanadTrack } from './roles';
+import { classifyRole, extractSeniority, SANAD_ROLES, titleSeniority, type SanadRoleId, type SanadSeniority, type SanadTrack } from './roles';
+import { normalizeText } from '@/lib/funnel/arabic';
 import { detectMoneyRequest } from './verify';
 
 export interface NormalizedPosting {
@@ -35,6 +36,10 @@ export interface NormalizedPosting {
   applyUrl: string | null;
   /** A job page on the apply email's own domain lists this job (B6 corroboration, review W2). */
   sameDomainJobPage: boolean;
+  /** What the words right before the address say it is for (review P2). */
+  applyContext: 'positive' | 'negative' | 'none';
+  /** Seniority words in the title only — part of the vacancy identity (G10/P12). */
+  titleSeniority: 'senior' | 'junior' | 'any';
   publisher: string | null;
   flags: SanadJobFlag[];
 }
@@ -50,6 +55,27 @@ function hostOf(url: string | null | undefined): string | null {
 }
 
 const isPublisherHost = (host: string) => PUBLISHER_DOMAINS.some((d) => domainWithin(host, d));
+
+// Nearest keyword before the address decides (review P2): "Applications via our site only. Media enquiries:
+// press@x" → the nearest word is «enquiries» → negative. Keywords in normalizeText form.
+const APPLY_WORDS = ['cv', 'cvs', 'resume', 'resumes', 'apply', 'applications', 'application', 'send', 'submit', 'email your', 'mail your',
+  'ابعت', 'ابعتو', 'ارسل', 'ارسال', 'يرسل', 'السيره', 'سيرتك', 'سي في', 'التقديم', 'للتقديم', 'تقديم', 'يرجي', 'ترسل'];
+const NOT_APPLY_WORDS = ['press', 'media', 'enquiries', 'enquiry', 'inquiries', 'inquiry', 'questions', 'support', 'complaints', 'feedback',
+  'partnership', 'partnerships', 'sales inquiries', 'للاستفسار', 'استفسار', 'استفسارات', 'الاستفسارات', 'شكاوي', 'الدعم', 'الاعلام', 'للشكاوي'];
+
+export function applyContextOf(text: string, email: string): 'positive' | 'negative' | 'none' {
+  const at = text.toLowerCase().indexOf(email.toLowerCase());
+  if (at < 0) return 'none';
+  const before = ` ${normalizeText(text.slice(Math.max(0, at - 160), at)).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  let best: { pos: number; kind: 'positive' | 'negative' } | null = null;
+  for (const [words, kind] of [[APPLY_WORDS, 'positive'], [NOT_APPLY_WORDS, 'negative']] as const) {
+    for (const w of words) {
+      const pos = before.lastIndexOf(` ${w} `);
+      if (pos >= 0 && (!best || pos > best.pos)) best = { pos, kind };
+    }
+  }
+  return best?.kind ?? 'none';
+}
 
 export function normalizePosting(raw: RawPosting): NormalizedPosting {
   const flags: SanadJobFlag[] = [];
@@ -99,6 +125,8 @@ export function normalizePosting(raw: RawPosting): NormalizedPosting {
     deobfuscated: deob.applied,
     applyUrl,
     sameDomainJobPage,
+    applyContext: recipient.applyEmail ? applyContextOf(deob.text, recipient.applyEmail) : 'none',
+    titleSeniority: titleSeniority(raw.title),
     publisher: raw.publisher,
     flags,
   };
@@ -111,19 +139,40 @@ export interface JudgedPosting {
 }
 
 /** B6 on a normalised posting. Re-run at send time with the canonical employer's domains (B5). */
+export type MxVerdict = 'ok' | 'fail' | 'unknown';
+
+/** checkMx reason → B6 verdict. Timeouts and errors are 'unknown' (never auto), not 'fail'. */
+export function mxVerdict(reason: string | null | undefined): MxVerdict {
+  if (reason === 'ok') return 'ok';
+  if (reason === 'no_mx' || reason === 'null_mx' || reason === 'nxdomain') return 'fail';
+  return 'unknown';
+}
+
 export function judgePosting(
   posting: NormalizedPosting,
-  opts: { nowMs: number; employerDomains?: readonly string[]; curatedKnown?: boolean; holidays?: ReadonlySet<string> },
+  opts: {
+    nowMs: number;
+    employerDomains?: readonly string[];
+    curatedKnown?: boolean;
+    holidays?: ReadonlySet<string>;
+    /** MX verdict per apply domain; missing = 'unknown'. */
+    mx?: Readonly<Record<string, MxVerdict>>;
+  },
 ): JudgedPosting {
   const freshness = judgeFreshness(posting.interval?.earliestMs ?? null, opts.nowMs, opts.holidays ?? new Set(DEFAULT_EG_HOLIDAYS));
+  const email = posting.recipient.applyEmail;
+  const emailDomain = email ? email.slice(email.lastIndexOf('@') + 1).toLowerCase() : null;
   const check = checkJob({
     flags: posting.flags,
-    applyEmail: posting.recipient.applyEmail,
+    applyEmail: email,
     applyUrl: posting.applyUrl,
     confidential: posting.confidential,
     employerDomains: opts.employerDomains ?? (posting.employerDomain ? [posting.employerDomain] : []),
     corroboration: { sameDomainJobPage: posting.sameDomainJobPage, curatedKnown: opts.curatedKnown ?? false },
     fresh: freshness.fresh,
+    mx: (emailDomain && opts.mx?.[emailDomain]) || 'unknown',
+    deobfuscated: Boolean(email) && posting.deobfuscated.length > 0,
+    applyContext: posting.applyContext,
   });
   return { posting, freshness, check };
 }

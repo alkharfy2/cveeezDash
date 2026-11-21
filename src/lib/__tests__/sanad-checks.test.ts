@@ -11,6 +11,9 @@ const base: JobCheckInput = {
   employerDomains: ['acme-eg.com'],
   corroboration: { sameDomainJobPage: true, curatedKnown: false },
   fresh: true,
+  mx: 'ok',
+  deobfuscated: false,
+  applyContext: 'positive',
 };
 const run = (over: Partial<JobCheckInput>) => checkJob({ ...base, ...over });
 
@@ -69,6 +72,16 @@ async function main() {
   needs({ employerDomains: ['other-co.com'] }, 'no_recruitment_authority');
   assert.equal(run({ applyEmail: 'hr@careers.acme-eg.com' }).disposition, 'email_auto', 'a subdomain of the employer domain counts');
   assert.equal(run({ employerDomains: ['acme-eg.com.evil.org'] }).disposition, 'email_needs_approval', 'suffix tricks don\'t count');
+  // Review B1: MX, de-obfuscation, what the address is for.
+  assert.deepEqual([run({ mx: 'fail' }).disposition, run({ mx: 'fail' }).reasons.at(-1)], ['kit', 'mx_failed'], 'a domain with no MX never gets email');
+  needs({ mx: 'unknown' }, 'mx_unknown');
+  needs({ deobfuscated: true }, 'deobfuscated');
+  needs({ applyContext: 'none' }, 'no_apply_context');
+  const press = run({ applyContext: 'negative' });
+  assert.deepEqual([press.disposition, press.channel], ['kit', 'site'], 'an address labelled for enquiries is not an application inbox');
+  for (const e of ['press@acme-eg.com', 'media@acme-eg.com', 'investors@acme-eg.com', 'complaints@acme-eg.com']) {
+    assert.ok(run({ applyEmail: e }).reasons.includes('role_address'), e);
+  }
   console.log('✓ B6 table: drop / hold / kit / needs-approval / auto, with every reason logged');
 
   // ── Apply links are validated, never fetched ──

@@ -34,7 +34,7 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
   [['6 اكتوبر', 'مدينه 6 اكتوبر', 'السادس من اكتوبر', 'مدينه اكتوبر', '6th of october', '6 october', 'october city', 'sixth of october'], 'giza', GC],
   [['الشيخ زايد', 'sheikh zayed', 'el sheikh zayed'], 'giza', GC],
   [['القريه الذكيه', 'smart village'], 'giza', GC],
-  [['الدقي', 'dokki', 'المهندسين', 'mohandessin', 'الهرم', 'haram', 'العمرانيه', 'امبابه', 'imbaba', 'حدائق الاهرام', 'الوراق', 'بولاق الدكرور', 'ابو رواش', 'abu rawash'], 'giza', GC],
+  [['الدقي', 'dokki', 'حي المهندسين', 'المهندسين الجيزه', 'mohandessin', 'mohandeseen', 'الهرم', 'haram', 'العمرانيه', 'امبابه', 'imbaba', 'حدائق الاهرام', 'الوراق', 'بولاق الدكرور', 'ابو رواش', 'abu rawash'], 'giza', GC],
   // Qalyubia — only its Greater-Cairo edge is in the metro
   [['العبور', 'مدينه العبور', 'obour', 'el obour', 'شبرا الخيمه', 'shubra el kheima', 'الخانكه', 'قليوب'], 'qalyubia', GC],
   [['القليوبيه', 'qalyubia', 'بنها', 'benha'], 'qalyubia', null],
@@ -55,8 +55,8 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
 ];
 
 const NON_EGYPT = [
-  'السعوديه', 'الرياض', 'جده', 'الدمام', 'الخبر', 'مكه', 'المدينه المنوره', 'دبي', 'ابوظبي', 'ابو ظبي', 'الشارقه',
-  'الامارات', 'قطر', 'الدوحه', 'الكويت', 'البحرين', 'عمان', 'مسقط', 'الاردن', 'لبنان', 'العراق', 'ليبيا',
+  'السعوديه', 'الرياض', 'جده', 'الدمام', 'مكه المكرمه', 'المدينه المنوره', 'دبي', 'ابوظبي', 'ابو ظبي', 'الشارقه',
+  'الامارات', 'دوله قطر', 'الدوحه', 'الكويت', 'البحرين', 'عمان', 'مسقط', 'الاردن', 'لبنان', 'العراق', 'ليبيا',
   'saudi', 'ksa', 'riyadh', 'jeddah', 'dammam', 'dubai', 'abu dhabi', 'sharjah', 'uae', 'qatar', 'doha',
   'kuwait', 'bahrain', 'oman', 'muscat', 'jordan', 'amman', 'lebanon', 'iraq', 'libya',
 ];
@@ -68,23 +68,52 @@ const ENTRIES: Entry[] = RAW.flatMap(([aliases, gov, metro]) => aliases.map((ali
 export interface PlaceResult {
   governorate: Governorate | null;
   metro: Metro | null;
-  /** The text names a place outside Egypt — never matched to an Egyptian city. */
+  /** The text names only a place outside Egypt — never matched to an Egyptian city. */
   nonEgypt: boolean;
+  /** Egyptian AND foreign work places both named — unresolved, never allocated. */
+  conflict: boolean;
   matched: string[];
 }
+
+// «للقاهرة» = ل + القاهرة with the alef dropped. Restored ONLY for place stems — «للمهندسين» ("for
+// engineers") must not become the district «المهندسين» (review G3).
+const LL_PLACE_STEMS = 'قاهره|جيزه|اسكندريه|اسماعيليه|سويس|منصوره|غردقه|شرقيه|قليوبيه|منوفيه|بحيره|دقهليه|غربيه|عاصمه|تجمع|معادي|مقطم|عبور|شروق|رحاب|زقازيق';
+const LL_RE = new RegExp(`(^| )(?:و|ف)?لل(?=(?:${LL_PLACE_STEMS})(?: |$))`, 'gu');
 
 function clean(text: string): string {
   const t = normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
   // Attached Arabic prepositions/conjunctions: «بالقاهرة», «والجيزة», «بمدينة نصر» → split them off.
-  // «للإسكندرية» = ل + الإسكندرية with the alef dropped → restore «ال».
-  return ` ${t.replace(/(^| )(?:و|ف)?لل(?=\p{L}{3})/gu, '$1ال').replace(/(^| )(?:و|ب|ل|ف|وب|ول|فب)(?=(?:ال|مدينه )\p{L})/gu, '$1')} `;
+  return ` ${t.replace(LL_RE, '$1ال').replace(/(^| )(?:و|ب|ل|ف|وب|ول|فب)(?=(?:ال|مدينه )\p{L})/gu, '$1')} `;
+}
+
+// A foreign name next to these words is not a work place: «خبرة في السعودية», "Lebanon Square",
+// «شارع العراق» (reviews G5, P15).
+const STREET_BEFORE = new Set(['شارع', 'ميدان', 'برج', 'كورنيش', 'مول', 'كمبوند']);
+const FOREIGN_CONTEXT_AFTER = new Set(['square', 'sq', 'street', 'st', 'road', 'rd', 'tower', 'mall', 'compound', 'experience', 'exp']);
+const FOREIGN_EXPERIENCE_NEAR = new Set(['خبره', 'خبرات', 'سابقه', 'experience', 'exp']);
+
+function foreignWorkPlace(t: string): boolean {
+  const words = t.trim().split(' ');
+  for (const w of NON_EGYPT) {
+    const wl = w.split(' ').length;
+    for (let i = 0; i + wl <= words.length; i++) {
+      if (words.slice(i, i + wl).join(' ') !== w) continue;
+      const before = words.slice(Math.max(0, i - 4), i);
+      const after = words[i + wl];
+      const streetLike = STREET_BEFORE.has(words[i - 1] ?? '');
+      const experience = before.some((b) => FOREIGN_EXPERIENCE_NEAR.has(b));
+      if (streetLike || experience || FOREIGN_CONTEXT_AFTER.has(after ?? '')) continue;
+      return true;
+    }
+  }
+  return false;
 }
 
 export function resolvePlace(text: string | null | undefined): PlaceResult {
-  const none: PlaceResult = { governorate: null, metro: null, nonEgypt: false, matched: [] };
+  const none: PlaceResult = { governorate: null, metro: null, nonEgypt: false, conflict: false, matched: [] };
   if (!text) return none;
   let t = clean(text);
-  const nonEgypt = NON_EGYPT.some((w) => t.includes(` ${w} `));
+  const foreign = foreignWorkPlace(t);
   const hits: Entry[] = [];
   for (const e of ENTRIES) {
     const needle = ` ${e.alias} `;
@@ -92,7 +121,9 @@ export function resolvePlace(text: string | null | undefined): PlaceResult {
     hits.push(e);
     t = t.split(needle).join(' | '); // consume it so a shorter alias inside can't match again
   }
-  if (nonEgypt) return { governorate: null, metro: null, nonEgypt: true, matched: hits.map((h) => h.alias) };
+  const matched = hits.map((h) => h.alias);
+  if (foreign && hits.length > 0) return { governorate: null, metro: null, nonEgypt: false, conflict: true, matched };
+  if (foreign) return { governorate: null, metro: null, nonEgypt: true, conflict: false, matched };
   if (hits.length === 0) return none;
   const govs = new Set(hits.map((h) => h.gov));
   const metros = new Set(hits.map((h) => h.metro));
@@ -100,7 +131,8 @@ export function resolvePlace(text: string | null | undefined): PlaceResult {
     governorate: govs.size === 1 ? [...govs][0] : null,
     metro: metros.size === 1 ? [...metros][0] : null,
     nonEgypt: false,
-    matched: hits.map((h) => h.alias),
+    conflict: false,
+    matched,
   };
 }
 
@@ -109,7 +141,7 @@ export function placeMatches(
   customer: { metro: Metro | null; governorate: Governorate | null; restrictToGovernorate?: boolean },
   job: PlaceResult,
 ): boolean {
-  if (job.nonEgypt) return false;
+  if (job.nonEgypt || job.conflict) return false;
   if (customer.restrictToGovernorate) return customer.governorate !== null && job.governorate === customer.governorate;
   if (customer.metro) return job.metro === customer.metro;
   return customer.governorate !== null && job.governorate === customer.governorate;

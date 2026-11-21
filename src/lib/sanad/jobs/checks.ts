@@ -17,7 +17,8 @@ export type JobDisposition = 'drop' | 'hold' | 'kit' | 'email_needs_approval' | 
 export type CheckReason =
   | 'fee_request' | 'scam_signals' | 'truncated' | 'parse_failed'
   | 'email_ambiguous' | 'publisher_address' | 'role_address' | 'generic_address' | 'free_mail'
-  | 'confidential_employer' | 'no_recruitment_authority' | 'not_fresh' | 'no_apply_route';
+  | 'confidential_employer' | 'no_recruitment_authority' | 'not_fresh' | 'no_apply_route'
+  | 'mx_failed' | 'mx_unknown' | 'deobfuscated' | 'not_apply_address' | 'no_apply_context';
 
 /** Job boards and aggregators: an address on these is their helpdesk, never an employer's inbox (X3). */
 export const PUBLISHER_DOMAINS: readonly string[] = [
@@ -36,7 +37,7 @@ export const FREE_MAIL_DOMAINS: readonly string[] = [
 ];
 
 /** Local parts that are never an application inbox. */
-const ROLE_LOCALS = /^(?:support|abuse|no-?reply|do-?not-?reply|donotreply|billing|help|helpdesk|mailer-daemon|postmaster|webmaster|privacy|legal|security|unsubscribe|newsletter|notifications?)$/i;
+const ROLE_LOCALS = /^(?:support|abuse|no-?reply|do-?not-?reply|donotreply|billing|help|helpdesk|mailer-daemon|postmaster|webmaster|privacy|legal|security|unsubscribe|newsletter|notifications?|press|media|pr|investors?|ir|complaints?|feedback|orders?|booking|reservations?|customerservice|customer-?care)$/i;
 /** Local parts that MAY be an application inbox at a small company, but need the customer's OK. */
 const GENERIC_LOCALS = /^(?:info|contact|admin|office|mail|sales|marketing|hello|inquiries|enquiries)$/i;
 
@@ -80,6 +81,15 @@ export interface JobCheckInput {
   corroboration: { sameDomainJobPage: boolean; curatedKnown: boolean };
   /** From `judgeFreshness`. A stale or undated job is never offered as fresh nor auto-sent. */
   fresh: boolean;
+  /** MX lookup of the apply domain (review P4). Only 'ok' can auto-send; 'fail' removes the email channel. */
+  mx: 'ok' | 'fail' | 'unknown';
+  /** The address only exists after code de-obfuscation — never autopilot (review G1). */
+  deobfuscated: boolean;
+  /**
+   * What the text right before the address says it is for (review P2): 'positive' = CV/apply wording,
+   * 'negative' = press/enquiries/support wording (nearest wins), 'none' = nothing either way.
+   */
+  applyContext: 'positive' | 'negative' | 'none';
 }
 
 export interface JobCheckResult {
@@ -121,11 +131,17 @@ export function checkJob(input: JobCheckInput): JobCheckResult {
   const domain = domainOf(email);
   const local = email.slice(0, email.lastIndexOf('@'));
 
-  // 4. A job board's helpdesk or a role mailbox is never an application inbox (X3).
+  // 4. Not an application inbox at all: a job board's helpdesk (X3), a role mailbox, an address the post
+  //    labels for something else (P2), or a domain that can't receive mail (P4).
   if (within(domain, PUBLISHER_DOMAINS)) { reasons.push('publisher_address'); return kitOrDrop(); }
   if (ROLE_LOCALS.test(local)) { reasons.push('role_address'); return kitOrDrop(); }
+  if (input.applyContext === 'negative') { reasons.push('not_apply_address'); return kitOrDrop(); }
+  if (input.mx === 'fail') { reasons.push('mx_failed'); return kitOrDrop(); }
 
   // 5. Email channel. Auto-send needs everything below; otherwise each send needs the customer's OK.
+  if (input.mx !== 'ok') reasons.push('mx_unknown');
+  if (input.deobfuscated) reasons.push('deobfuscated');
+  if (input.applyContext !== 'positive') reasons.push('no_apply_context');
   if (GENERIC_LOCALS.test(local)) reasons.push('generic_address');
   const freeMail = within(domain, FREE_MAIL_DOMAINS);
   if (freeMail) reasons.push('free_mail');

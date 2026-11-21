@@ -1,15 +1,15 @@
 /**
- * Code-only email de-obfuscation (PLAN.md v1.4 S4, B4). Recruiters write «hr [at] acme [dot] com» or
- * "hr @ acme.com" to dodge scrapers; the verbatim rule then checks the address against the
- * de-obfuscated text. Only FIXED transforms, and each one only when the result is a valid mailbox —
- * "follow us @ 0100…" stays untouched, so prose never turns into an address.
+ * Code-only email de-obfuscation (PLAN.md v1.4 S4, B4). Recruiters write «hr [at] acme [dot] com» to
+ * dodge scrapers; the verbatim rule then checks the address against the de-obfuscated text.
  *
- * Deliberately NOT handled: bare " at " / " dot " in prose ("look at our site dot com") — too many
- * false addresses. Every transform applied is returned for the audit log.
+ * Only the BRACKETED forms — `[at]`, `(at)`, `{at}`, `[@]`, `[dot]`, `(.)` — which show the writer meant
+ * an address. A bare spaced "@" is NOT joined: "Interviews 9am @ acme.com" or "Visit us @ acme.com" would
+ * otherwise become a mailbox the post never contained (reviews G1, P1). Each transform applies only when
+ * the result is a valid mailbox, and a de-obfuscated address never reaches autopilot (checks.ts).
  */
 import { parseMailbox } from './verify';
 
-export type DeobfuscationKind = 'bracket_at' | 'bracket_dot' | 'spaced_at';
+export type DeobfuscationKind = 'bracket_at' | 'bracket_dot';
 
 const LOCAL = '[A-Za-z0-9._%+-]+';
 const LABEL = '[A-Za-z0-9-]+';
@@ -17,24 +17,16 @@ const OPEN = '[\\[\\(\\{]';
 const CLOSE = '[\\]\\)\\}]';
 const DOT_TOKEN = `(?:\\s*${OPEN}\\s*(?:dot|\\.)\\s*${CLOSE}\\s*|\\.)`;
 const BRACKET_AT = new RegExp(`(${LOCAL})\\s*${OPEN}\\s*(?:at|@)\\s*${CLOSE}\\s*(${LABEL}(?:${DOT_TOKEN}${LABEL})+)`, 'gi');
-const SPACED_AT = new RegExp(`(${LOCAL})(?:\\s+@\\s*|\\s*@\\s+)(${LABEL}(?:\\.${LABEL})+)`, 'g');
 const DOTS = new RegExp(`\\s*${OPEN}\\s*(?:dot|\\.)\\s*${CLOSE}\\s*`, 'gi');
 
 export function deobfuscateEmails(text: string): { text: string; applied: DeobfuscationKind[] } {
   const applied = new Set<DeobfuscationKind>();
-  let out = text.replace(BRACKET_AT, (whole, local: string, domain: string) => {
-    const usedDot = DOTS.test(domain);
-    DOTS.lastIndex = 0;
+  const out = text.replace(BRACKET_AT, (whole, local: string, domain: string) => {
+    const usedDot = new RegExp(DOTS.source, 'i').test(domain);
     const candidate = `${local}@${domain.replace(DOTS, '.')}`;
     if (!parseMailbox(candidate)) return whole;
     applied.add('bracket_at');
     if (usedDot) applied.add('bracket_dot');
-    return candidate;
-  });
-  out = out.replace(SPACED_AT, (whole, local: string, domain: string) => {
-    const candidate = `${local}@${domain}`;
-    if (!parseMailbox(candidate)) return whole;
-    applied.add('spaced_at');
     return candidate;
   });
   return { text: out, applied: [...applied] };

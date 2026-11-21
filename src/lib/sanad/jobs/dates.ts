@@ -29,34 +29,38 @@ const UNIT_MS: Record<AgeUnit, number> = {
   month: 30 * 86_400_000,
 };
 
-// Normalised spellings (ة→ه, أ→ا, Arabic-Indic digits → Latin). Duals first: «يومين» = 2 days.
-const UNIT_WORDS: { re: RegExp; unit: AgeUnit; dual?: true }[] = [
-  { re: /دقيقتين/, unit: 'minute', dual: true },
-  { re: /ساعتين/, unit: 'hour', dual: true },
-  { re: /يومين/, unit: 'day', dual: true },
-  { re: /اسبوعين/, unit: 'week', dual: true },
-  { re: /شهرين/, unit: 'month', dual: true },
-  { re: /دقيقه|دقايق|دقائق|minutes?|mins?\b/, unit: 'minute' },
-  { re: /ساعه|ساعات|hours?|hrs?\b/, unit: 'hour' },
-  { re: /يوم|ايام|days?\b/, unit: 'day' },
-  { re: /اسبوع|اسابيع|weeks?\b/, unit: 'week' },
-  { re: /شهر|شهور|اشهر|months?\b/, unit: 'month' },
-];
+// The WHOLE label must match one of these anchored forms (normalizeText spelling: ة→ه, أ→ا, Latin
+// digits). Anything else — compound ages ("3 days 2 hours ago"), spelled-out or vague quantities
+// («قبل كام يوم», "few days ago") — is null, never a guess (review P5).
+const AR_SINGULAR: Record<string, AgeUnit> = { دقيقه: 'minute', ساعه: 'hour', يوم: 'day', اسبوع: 'week', شهر: 'month' };
+const AR_PLURAL: Record<string, AgeUnit> = { دقائق: 'minute', دقايق: 'minute', ساعات: 'hour', ايام: 'day', اسابيع: 'week', شهور: 'month', اشهر: 'month' };
+const AR_DUAL: Record<string, AgeUnit> = { دقيقتين: 'minute', ساعتين: 'hour', يومين: 'day', اسبوعين: 'week', شهرين: 'month' };
+const EN_UNIT: Record<string, AgeUnit> = { minute: 'minute', min: 'minute', hour: 'hour', hr: 'hour', day: 'day', week: 'week', month: 'month' };
 
-/** Parses «قبل يومين», «قبل ٤ أيام», «قبل ٢٨ دقيقة», "2 days ago", "30+ days ago". Null when unsure. */
+const AR_RE = /^(?:قبل|منذ) (?:(\d{1,4})(\+)? )?(\p{L}+)(?: (?:واحد|واحده))?$/u;
+const EN_RE = /^(?:posted )?(?:(\d{1,4})(\+)?|a|an|one) (minute|min|hour|hr|day|week|month)s? ago$/;
+const TODAY_RE = /^(?:اليوم|النهارده|الان|منذ قليل|today|just posted|just now|posted today)$/;
+
+/** Parses «قبل يومين», «قبل ٤ أيام», «قبل ٢٨ دقيقة», «اليوم», "2 days ago", "30+ days ago". Null when unsure. */
 export function parseRelativeAge(label: string | null | undefined): RelativeAge | null {
   if (!label) return null;
-  const t = normalizeText(String(label));
-  if (!/قبل|منذ|ago/.test(t)) return null;
-  const unitHit = UNIT_WORDS.find((u) => u.re.test(t));
-  if (!unitHit) return null;
-  const num = t.match(/(\d{1,4})\s*(\+)?/);
-  let n: number;
-  if (unitHit.dual) n = 2;
-  else if (num) n = Number(num[1]);
-  else n = 1; // «قبل يوم», «قبل ساعة», "a day ago"
-  if (!Number.isFinite(n) || n < 0) return null;
-  return { n, unit: unitHit.unit, openEnded: Boolean(num?.[2]) || /\+/.test(t) };
+  const t = normalizeText(String(label)).replace(/[^\p{L}\p{N}+ ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  // "Today": published within the last day — its oldest bound is a full day back.
+  if (TODAY_RE.test(t)) return { n: 0, unit: 'day', openEnded: false };
+  const ar = t.match(AR_RE);
+  if (ar) {
+    const [, num, plus, word] = ar;
+    if (num) {
+      const unit = AR_SINGULAR[word] ?? AR_PLURAL[word];
+      return unit ? { n: Number(num), unit, openEnded: Boolean(plus) } : null;
+    }
+    if (AR_DUAL[word]) return { n: 2, unit: AR_DUAL[word], openEnded: false };
+    if (AR_SINGULAR[word]) return { n: 1, unit: AR_SINGULAR[word], openEnded: false };
+    return null;
+  }
+  const en = t.match(EN_RE);
+  if (en) return { n: en[1] ? Number(en[1]) : 1, unit: EN_UNIT[en[3]], openEnded: Boolean(en[2]) };
+  return null;
 }
 
 export interface PublicationInterval {
@@ -82,6 +86,11 @@ export function publicationInterval(age: RelativeAge, observedAtMs: number): Pub
  * announcement each year. Overridable from config (`sanad_config/holidays`).
  */
 export const DEFAULT_EG_HOLIDAYS: readonly string[] = [
+  // 2026 (review G6; most are past — kept so dates observed this year are judged right)
+  '2026-01-07', '2026-01-25', '2026-03-20', '2026-03-21', '2026-03-22', '2026-04-13', '2026-04-25', '2026-05-01',
+  '2026-05-26', '2026-05-27', '2026-05-28', '2026-05-29', '2026-06-16', '2026-06-30', '2026-07-23', '2026-08-26',
+  '2026-10-06',
+  // 2027
   '2027-01-07', // Coptic Christmas
   '2027-01-25', // Revolution Day / Police Day
   '2027-03-09', '2027-03-10', '2027-03-11', // Eid al-Fitr (approx.)

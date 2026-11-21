@@ -119,21 +119,41 @@ export function seniorityFromYears(minYears: number): SanadSeniority {
   return 'senior_5_plus';
 }
 
-const YEARS_RE = /(\d{1,2})\s*(?:\+|(?:-|–|to|الي|او|حتي|ل)\s*\d{1,2})?\s*(?:years?|yrs?|سنوات|سنين|سنه|اعوام|عام)(?![\p{L}])/u;
+// Years count only next to an experience word — «السن لا يزيد عن 25 سنة» (age) and «منذ 20 عاما»
+// (company history) are not experience (review G11).
+const YEAR_UNIT = '(?:years?|yrs?|سنوات|سنين|سنه|اعوام|عام|عاما)';
+const RANGE = '(\\d{1,2})\\s*(?:\\+|(?:-|–|to|الي|او|حتي|ل)\\s*\\d{1,2})?';
+const EXP_BEFORE_RE = new RegExp(`(?:خبره|خبرات|experience|exp)[^\\d]{0,25}?${RANGE}\\s*${YEAR_UNIT}`, 'u');
+const EXP_AFTER_RE = new RegExp(`${RANGE}\\s*${YEAR_UNIT}\\s*(?:of\\s+)?(?:experience|exp|خبره|من الخبره)`, 'u');
+const TWO_YEARS_RE = /(?:خبره|experience)[^\d]{0,15}(?:سنتين|two years)|(?:سنتين|two years) (?:خبره|of experience|experience)/;
 
 /**
- * Seniority from the parser's minYears when known, else from the text: years patterns first, then
- * plain words. Anything unclear is `unspecified` — never guessed.
+ * Seniority from the parser's minYears when known, else from the text: explicit fresh-graduate wording,
+ * then experience-anchored years, then plain words. Anything unclear is `unspecified` — never guessed.
  */
 export function extractSeniority(text: string | null | undefined, minYears?: number | null): SanadSeniority {
   if (typeof minYears === 'number' && Number.isFinite(minYears) && minYears >= 0) return seniorityFromYears(minYears);
   if (!text) return 'unspecified';
   const t = normalizeText(text);
-  if (/سنتين|two years/.test(t)) return 'junior_1_3';
-  const m = t.match(YEARS_RE);
-  if (m) return seniorityFromYears(Number(m[1]));
   if (/fresh grad|fresh graduate|حديث التخرج|حديثي التخرج|حديثي تخرج|no experience|بدون خبره|لا يشترط خبره/.test(t)) return 'fresh_grad';
+  if (TWO_YEARS_RE.test(t)) return 'junior_1_3';
+  const m = t.match(EXP_BEFORE_RE) ?? t.match(EXP_AFTER_RE);
+  if (m) {
+    const years = Number(m[1]);
+    if (years <= 40) return seniorityFromYears(years);
+  }
   if (/\bsenior\b|\bsr\b|سينيور|سنيور/.test(t)) return 'senior_5_plus';
   if (/\bjunior\b|\bjr\b|جونيور/.test(t)) return 'junior_1_3';
   return 'unspecified';
+}
+
+/**
+ * Seniority words in the TITLE only — part of a vacancy's identity (review G10/P12), so a company's
+ * «Junior» and «Senior» openings stay separate while copies of one title on several boards still merge.
+ */
+export function titleSeniority(title: string | null | undefined): 'senior' | 'junior' | 'any' {
+  const t = ` ${normalizeText(title ?? '').replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  if (/ (?:senior|sr|lead|head|manager|supervisor|chief|director|سينيور|سنيور|رئيس|مدير|مشرف) /.test(t)) return 'senior';
+  if (/ (?:junior|jr|assistant|trainee|intern|graduate|جونيور|مساعد|متدرب|حديث|حديثي) /.test(t)) return 'junior';
+  return 'any';
 }

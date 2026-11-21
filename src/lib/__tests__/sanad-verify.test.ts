@@ -95,6 +95,11 @@ async function main() {
     'بدون خبرة، لازم تدفع رسوم ملف 200ج',
     'لا يشترط خبرة. رسوم التسجيل 300 جنيه',
     'مش لازم خبرة - مطلوب سداد رسوم التدريب',
+    // Review P3: an amount without the word "fee".
+    'Candidates must pay EGP 300 before the interview. Send your CV to careers@acme.com.',
+    'You will pay 500 EGP for the training kit.',
+    'مطلوب دفع 500 جنيه قبل المقابلة',
+    'رسوم 300 جنيه تدفع عند الاستلام',
   ];
   for (const t of yes) assert.equal(detectMoneyRequest(t).found, true, `should flag: ${t}`);
   const no = [
@@ -107,6 +112,10 @@ async function main() {
     'Registration fee is not required.',
     'free of registration fees',
     'التقديم من غير رسوم تسجيل',
+    'The company will pay a competitive salary.',
+    'راتب حول 5000 جنيه شهريا',
+    'متابعة التحويلات البنكية وسداد الموردين',
+    'Process supplier payments of EGP 2M monthly.',
   ];
   for (const t of no) assert.equal(detectMoneyRequest(t).found, false, `should NOT flag: ${t}`);
   console.log('✓ money requests flagged; duties and "no fees" are not');

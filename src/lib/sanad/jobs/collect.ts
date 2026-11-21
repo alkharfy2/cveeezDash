@@ -1,17 +1,23 @@
 /**
- * B3 daily refresh (dry): for each (role, city) pair, use today's cached search or run ONE budgeted
- * JSearch page, then normalise, judge (B6) and merge every posting into the pool (B5).
+ * B3/B7 daily refresh (dry): for each (role, city) pair, use today's cached search or run ONE budgeted
+ * JSearch page; read the allowlisted public Telegram channels; then normalise, judge (B6) and merge every
+ * posting into the pool (B5).
  *
- * Inert by itself — the cron route decides whether it may run (SANAD_ENABLED + SANAD_JOBS_COLLECT,
- * working days only). Public job data only; nothing is sent to anyone.
+ * Inert by itself — the cron route decides whether it may run (SANAD_ENABLED + SANAD_JOBS_COLLECT, working
+ * days only). Public job data only; nothing is sent to anyone.
+ *
+ * Bounded: a wall-clock deadline stops new work (review P14), the provider's own remaining quota caps the
+ * run as well as the local ledger (P9), and every write checks its search lease (P7).
  */
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import { reserveBudget, settleBudget, type BudgetCaps } from '../budget/ledger';
-import { fetchJSearch } from '../sources/jsearch';
-import { judgePosting, normalizePosting } from './normalize';
+import { fetchJSearch, fetchJSearchUsage } from '../sources/jsearch';
+import type { RawPosting } from '../sources/types';
+import { checkMx, type MxDeps } from './verify';
+import { mxVerdict, normalizePosting, type MxVerdict } from './normalize';
 import { buildJSearchParams, PHASE_B_SEED, type SanadRoleId, type SanadSearchCityId, type SanadSearchWindow } from './roles';
-import { claimSearch, finishSearch, searchKey, upsertJudgedPosting } from './store';
+import { claimSearch, finishSearch, searchKey, StaleLeaseError, upsertPosting } from './store';
 
 export interface CollectDeps {
   db: Firestore;
@@ -23,6 +29,13 @@ export interface CollectDeps {
   window?: SanadSearchWindow;
   owner?: string;
   caps?: BudgetCaps;
+  /** Wall-clock deadline (ms since epoch). No new pair starts within 30 s of it. */
+  deadlineMs?: number;
+  /** Real clock, for the deadline only (tests inject it). */
+  clock?: () => number;
+  /** Ask the provider how many requests are left before spending (default true). */
+  checkProviderQuota?: boolean;
+  mx?: MxDeps;
 }
 
 export interface CollectSummary {
@@ -32,6 +45,8 @@ export interface CollectSummary {
   fetched: number;
   failed: number;
   budgetDenied: string | null;
+  stoppedBy: 'deadline' | 'provider_quota' | 'budget' | 'quota_or_auth' | null;
+  providerRemaining: number | null;
   requests: number;
   postings: number;
   newPostings: number;
@@ -39,48 +54,67 @@ export interface CollectSummary {
   errors: string[];
 }
 
-/**
- * B7 — read each allowlisted public Telegram channel once (free; no budget), keep messages from the last
- * 10 days, and run them through the same normalise → judge → merge path as search results.
- */
-export async function collectTelegram(deps: {
-  db: Firestore; nowMs: number; channels?: readonly string[]; fetchImpl?: typeof fetch; baseUrl?: string;
-}): Promise<{ channels: number; messages: number; postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[] }> {
-  const { DEFAULT_TELEGRAM_CHANNELS, fetchTelegramChannel, telegramMessageToPosting } = await import('../sources/telegram');
-  const channels = deps.channels ?? DEFAULT_TELEGRAM_CHANNELS;
-  const out = { channels: channels.length, messages: 0, postings: 0, newPostings: 0, byDisposition: {} as Record<string, number>, errors: [] as string[] };
-  const oldest = deps.nowMs - 10 * 86_400_000;
-  for (const channel of channels) {
-    const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl });
-    if (!res.ok) { out.errors.push(`${channel}: ${res.error}${res.status ? ` (${res.status})` : ''}`); continue; }
-    for (const m of res.messages) {
-      if (m.postedAtMs !== null && m.postedAtMs < oldest) continue;
-      out.messages++;
-      try {
-        const judged = judgePosting(normalizePosting(telegramMessageToPosting(m, deps.nowMs)), { nowMs: deps.nowMs });
-        const up = await upsertJudgedPosting(deps.db, judged, deps.nowMs);
-        out.postings++;
-        if (up.isNewPosting) out.newPostings++;
-        out.byDisposition[judged.check.disposition] = (out.byDisposition[judged.check.disposition] ?? 0) + 1;
-      } catch (err) {
-        out.errors.push(`${channel}/${m.id}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
-      }
+const SAFETY_MS = 30_000;
+
+/** MX verdicts for the apply domains of these postings, one lookup per domain per run. */
+export async function mxForPostings(raws: readonly RawPosting[], cache: Map<string, MxVerdict>, deps?: MxDeps): Promise<Record<string, MxVerdict>> {
+  for (const raw of raws) {
+    const email = normalizePosting(raw).recipient.applyEmail;
+    if (!email) continue;
+    const domain = email.slice(email.lastIndexOf('@') + 1).toLowerCase();
+    if (cache.has(domain)) continue;
+    const r = await checkMx(domain, deps).catch(() => null);
+    cache.set(domain, mxVerdict(r?.reason));
+  }
+  return Object.fromEntries(cache);
+}
+
+async function storeAll(
+  db: Firestore, raws: readonly RawPosting[], nowMs: number, mx: Record<string, MxVerdict>,
+  fence: { key: string; fence: number } | undefined, s: { postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[] },
+  label: string,
+): Promise<{ ids: string[]; partial: boolean; stale: boolean }> {
+  const ids: string[] = [];
+  let partial = false;
+  for (const raw of raws) {
+    try {
+      const up = await upsertPosting(db, normalizePosting(raw), { nowMs, mx, fence });
+      ids.push(up.postingId);
+      if (up.skipped) continue;
+      s.postings++;
+      if (up.isNewPosting) s.newPostings++;
+      const d = up.judged.check.disposition;
+      s.byDisposition[d] = (s.byDisposition[d] ?? 0) + 1;
+    } catch (err) {
+      if (err instanceof StaleLeaseError) return { ids, partial: true, stale: true };
+      partial = true;
+      s.errors.push(`${label}: store ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
     }
   }
-  return out;
+  return { ids, partial, stale: false };
 }
 
 export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
   const seed = deps.seed ?? PHASE_B_SEED;
   const window = deps.window ?? 'today';
   const owner = deps.owner ?? `collect-${deps.nowMs}`;
+  const clock = deps.clock ?? Date.now;
   const ymd = businessYmd(deps.nowMs);
+  const mxCache = new Map<string, MxVerdict>();
   const s: CollectSummary = {
-    pairs: seed.length, cached: 0, busy: 0, fetched: 0, failed: 0, budgetDenied: null,
-    requests: 0, postings: 0, newPostings: 0, byDisposition: {}, errors: [],
+    pairs: seed.length, cached: 0, busy: 0, fetched: 0, failed: 0, budgetDenied: null, stoppedBy: null,
+    providerRemaining: null, requests: 0, postings: 0, newPostings: 0, byDisposition: {}, errors: [],
   };
 
+  if (deps.checkProviderQuota !== false) {
+    const usage = await fetchJSearchUsage({ apiKey: deps.apiKey, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl });
+    s.providerRemaining = usage?.remaining ?? null;
+  }
+
   for (const { roleId, cityId } of seed) {
+    if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { s.stoppedBy = 'deadline'; break; }
+    if (s.providerRemaining !== null && s.requests >= s.providerRemaining) { s.stoppedBy = 'provider_quota'; break; }
+
     const key = searchKey(roleId, cityId, window, ymd);
     const claim = await claimSearch(deps.db, key, owner, deps.nowMs);
     if (claim.status === 'cached') { s.cached++; continue; }
@@ -94,8 +128,9 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
     });
     if (!reserved.ok) {
       s.budgetDenied = reserved.reason ?? 'denied';
+      s.stoppedBy = 'budget';
       await finishSearch(deps.db, key, fence, { state: 'failed', postingIds: [], requests: 0, error: `budget:${s.budgetDenied}`, nowMs: deps.nowMs });
-      break; // the cap is reached — stop the whole run
+      break;
     }
 
     const res = await fetchJSearch(params, { apiKey: deps.apiKey, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl, nowMs: deps.nowMs });
@@ -106,29 +141,43 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
       s.failed++;
       s.errors.push(`${key}: ${res.error}${res.status ? ` (${res.status})` : ''}`);
       await finishSearch(deps.db, key, fence, { state: 'failed', postingIds: [], requests: params.num_pages, error: res.error ?? null, nowMs: deps.nowMs });
-      if (res.error === 'quota_exhausted' || res.error === 'unauthorized') break;
+      if (res.error === 'quota_exhausted' || res.error === 'unauthorized') { s.stoppedBy = 'quota_or_auth'; break; }
       continue;
     }
 
-    const postingIds: string[] = [];
-    let partial = false;
-    for (const raw of res.postings) {
-      try {
-        const judged = judgePosting(normalizePosting(raw), { nowMs: deps.nowMs });
-        const up = await upsertJudgedPosting(deps.db, judged, deps.nowMs);
-        postingIds.push(up.postingId);
-        s.postings++;
-        if (up.isNewPosting) s.newPostings++;
-        s.byDisposition[judged.check.disposition] = (s.byDisposition[judged.check.disposition] ?? 0) + 1;
-      } catch (err) {
-        partial = true;
-        s.errors.push(`${key}: store ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
-      }
-    }
+    const mx = await mxForPostings(res.postings, mxCache, deps.mx);
+    const stored = await storeAll(deps.db, res.postings, deps.nowMs, mx, { key, fence }, s, key);
+    if (stored.stale) { s.errors.push(`${key}: lease lost — another worker owns this search`); continue; }
     s.fetched++;
     await finishSearch(deps.db, key, fence, {
-      state: partial ? 'partial' : 'complete', postingIds, requests: params.num_pages, nowMs: deps.nowMs,
+      state: stored.partial ? 'partial' : 'complete', postingIds: stored.ids, requests: params.num_pages, nowMs: deps.nowMs,
     });
   }
   return s;
+}
+
+/**
+ * B7 — read each allowlisted public Telegram channel once (free; no budget), keep messages from the last
+ * 10 days, and run them through the same normalise → judge → merge path as search results.
+ */
+export async function collectTelegram(deps: {
+  db: Firestore; nowMs: number; channels?: readonly string[]; fetchImpl?: typeof fetch; baseUrl?: string;
+  deadlineMs?: number; clock?: () => number; mx?: MxDeps;
+}): Promise<{ channels: number; messages: number; postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[]; stoppedBy: 'deadline' | null }> {
+  const { DEFAULT_TELEGRAM_CHANNELS, fetchTelegramChannel, telegramMessageToPosting } = await import('../sources/telegram');
+  const channels = deps.channels ?? DEFAULT_TELEGRAM_CHANNELS;
+  const clock = deps.clock ?? Date.now;
+  const out = { channels: channels.length, messages: 0, postings: 0, newPostings: 0, byDisposition: {} as Record<string, number>, errors: [] as string[], stoppedBy: null as 'deadline' | null };
+  const oldest = deps.nowMs - 10 * 86_400_000;
+  const mxCache = new Map<string, MxVerdict>();
+  for (const channel of channels) {
+    if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { out.stoppedBy = 'deadline'; break; }
+    const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl });
+    if (!res.ok) { out.errors.push(`${channel}: ${res.error}${res.status ? ` (${res.status})` : ''}`); continue; }
+    const raws = res.messages.filter((m) => m.postedAtMs === null || m.postedAtMs >= oldest).map((m) => telegramMessageToPosting(m, deps.nowMs));
+    out.messages += raws.length;
+    const mx = await mxForPostings(raws, mxCache, deps.mx);
+    await storeAll(deps.db, raws, deps.nowMs, mx, undefined, out, channel);
+  }
+  return out;
 }

@@ -61,8 +61,9 @@ async function main() {
     console.log('✓ errors: quota / 429 / bad JSON / 5xx / 403 / network returned once, never retried');
 
     // ── B4 + B6 on every fixture job ──
+    const mx = { 'acme-eg.test': 'ok', 'mep-builders.test': 'ok', 'obfus-co.test': 'ok', 'volt.test': 'ok', 'gmail.com': 'ok', 'cash-jobs.test': 'ok' } as const;
     const judged = Object.fromEntries(ok.postings.map((p) => {
-      const j = judgePosting(normalizePosting(p), { nowMs: NOW });
+      const j = judgePosting(normalizePosting(p), { nowMs: NOW, mx });
       return [p.sourceJobId, j];
     }));
     const d = (id: string) => [judged[id].check.disposition, judged[id].check.channel];
@@ -85,18 +86,32 @@ async function main() {
     assert.deepEqual(d('J5-fee'), ['drop', null], '«بدون خبرة، لازم تدفع رسوم ملف» is dropped');
     assert.deepEqual(d('J6-free-mail'), ['email_needs_approval', 'email']);
     assert.ok(judged['J6-free-mail'].check.reasons.includes('free_mail'));
-    assert.deepEqual(d('J8-obfuscated'), ['email_auto', 'email'], 'hr [at] obfus-co [dot] test, corroborated by its own page');
+    assert.deepEqual(d('J8-obfuscated'), ['email_needs_approval', 'email'], 'a de-obfuscated address is never autopilot');
+    assert.ok(judged['J8-obfuscated'].check.reasons.includes('deobfuscated'));
+    assert.equal(judged['J8-obfuscated'].posting.recipient.applyEmail, 'hr@obfus-co.test');
     assert.deepEqual(judged['J8-obfuscated'].posting.deobfuscated, ['bracket_at', 'bracket_dot']);
+    // Without an MX verdict, nothing is autopilot (review P4).
+    assert.equal(judgePosting(normalizePosting(ok.postings[0]), { nowMs: NOW }).check.disposition, 'email_needs_approval');
     assert.deepEqual(d('J9-stale'), ['email_needs_approval', 'email']);
     assert.deepEqual(judged['J9-stale'].check.reasons, ['not_fresh'], '«قبل ٦ أيام» on a Sunday is > 72 working hours');
     assert.equal(judged['J10-riyadh'].posting.place.nonEgypt, true);
     console.log('✓ fixture jobs: auto / kit / needs-approval / drop exactly as the B6 table says');
 
-    // ── De-obfuscation never turns prose into an address ──
-    assert.equal(deobfuscateEmails('Follow us @ 01001234567 or visit us').text, 'Follow us @ 01001234567 or visit us');
-    assert.equal(deobfuscateEmails('send to hr @ acme.com please').text, 'send to hr@acme.com please');
+    // ── De-obfuscation never turns prose into an address (reviews G1, P1) ──
+    for (const prose of ['Follow us @ 01001234567 or visit us', 'Interviews daily 9am @ acme.com', 'Visit us @ acme.com', 'send to hr @ acme.com please', 'look at our site dot com']) {
+      assert.equal(deobfuscateEmails(prose).text, prose, prose);
+    }
     assert.equal(deobfuscateEmails('hr(at)acme(dot)com').text, 'hr@acme.com');
-    assert.equal(deobfuscateEmails('look at our site dot com').text, 'look at our site dot com');
+    assert.equal(deobfuscateEmails('hr [at] acme.com').text, 'hr@acme.com');
+
+    // ── End-to-end on hostile posts (reviews P1–P3) ──
+    const post = (description: string) => judgePosting(normalizePosting({
+      ...ok.postings[0], sourceJobId: 'x', description,
+    }), { nowMs: NOW, mx });
+    assert.equal(post('Accountant wanted. Apply through our careers page. Visit us @ acme-eg.test').check.channel, 'site', 'P1: no invented us@');
+    const pressPost = post('Applications through our careers page only. Media enquiries: newsroom@acme-eg.test');
+    assert.deepEqual([pressPost.check.channel, pressPost.check.reasons.includes('not_apply_address')], ['site', true], 'P2: an enquiries address is not an inbox');
+    assert.equal(post('Candidates must pay EGP 300 before the interview. Send your CV to careers@acme-eg.test.').check.disposition, 'drop', 'P3');
     assert.equal(mapJSearchJob({ job_id: 'x', job_title: 't', job_description: 'd', job_posted_at_timestamp: 1_700_000_000 }, NOW)?.postedAtMs, 1_700_000_000_000);
     console.log('✓ de-obfuscation: fixed transforms only, and only into a valid mailbox');
   } finally {
