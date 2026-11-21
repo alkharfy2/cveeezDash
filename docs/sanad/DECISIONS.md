@@ -162,6 +162,13 @@ The owner proposed running Sanad on the dashboard's existing WhatsApp instead of
 - **Sales AI stays silent:** the sales AI already skips conversations marked `escalated`, `optedOut` or `aiPaused` (`gateway-ai.ts:292`). A Sanad-owned conversation must be skipped the same way by the AI draft and by heat classification. Classification calls an LLM on the text.
 - **Private media:** inbound gateway media is stored on R2 under a **public** URL (`waha-client.ts:247–258`). This affects every gateway CV today, not only Sanad. Media in Sanad-owned conversations must go to private storage instead.
 
+## Round 8, 2026-11-21 (manual run + how phases are built)
+
+| # | Topic | Decision |
+|---|---|---|
+| 34 | Manual collection | **Admin button «شغّل التجميع دلوقتي»** on `/dashboard/sanad/supply` (d07a535), so testing doesn't wait for the cron. Same run as the cron minus the working-day gate; the cap, the provider quota and the per-day search cache still apply (the first press in a Cairo day costs ≤ 20 JSearch requests; later presses that day are free). |
+| 35 | How phases are built | **One phase per Claude conversation; Codex implements; Codex + Gemini review; Claude leads** (plans, writes briefs, checks every diff, runs tests, triages findings, commits, deploys, reports). Gemini reviews only and never writes fixes. Details: `WORKFLOW.md`. |
+
 ## Still open
 
 1. Side findings above: the public WAHA port and the missing attendance session.
