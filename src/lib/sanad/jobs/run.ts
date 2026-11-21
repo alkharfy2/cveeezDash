@@ -1,0 +1,61 @@
+/**
+ * Sanad Phase B — one collection run (Telegram, then JSearch). Shared by the daily cron and the admin's
+ * manual «شغّل التجميع دلوقتي» button so both take the same gates, caps and search cache.
+ *
+ * The search cache is per Cairo day: a second run on the same day re-uses every complete search and costs
+ * no JSearch request. Public job data only; it sends nothing to anyone.
+ */
+
+/** The whole run must finish well inside cron.sh's 600 s curl limit (review P14). */
+export const RUN_BUDGET_MS = 240_000;
+
+export type SanadRunResult =
+  | { ok: true; skipped: 'disabled' | 'not_a_working_day' | 'busy' }
+  | { ok: true; ms: number; telegram: unknown; jsearch: unknown };
+
+let running = false;
+
+/**
+ * `manual` skips only the working-day gate (the owner's test button). The enable flags, the monthly cap, the
+ * provider's own quota and the per-day search cache all still apply.
+ */
+export async function runSanadCollection(opts: { manual?: boolean } = {}): Promise<SanadRunResult> {
+  const startedAt = Date.now();
+  const { getSanadRuntime } = await import('@/lib/sanad/config');
+  const runtime = await getSanadRuntime();
+  if (!runtime.enabled || process.env.SANAD_JOBS_COLLECT?.trim().toLowerCase() !== 'true') {
+    return { ok: true, skipped: 'disabled' };
+  }
+
+  const now = Date.now();
+  if (!opts.manual) {
+    const { businessWeekday, businessYmd } = await import('@/lib/tz');
+    const { DEFAULT_EG_HOLIDAYS } = await import('@/lib/sanad/jobs/dates');
+    const weekday = businessWeekday(now);
+    if (weekday === 'friday' || weekday === 'saturday' || DEFAULT_EG_HOLIDAYS.includes(businessYmd(now))) {
+      return { ok: true, skipped: 'not_a_working_day' };
+    }
+  }
+
+  // One run per process at a time (a double click, or the button during the cron). The search lease
+  // already prevents paying twice; this just avoids two runs racing over the same pairs.
+  if (running) return { ok: true, skipped: 'busy' };
+  running = true;
+  try {
+    const { getAdminDb } = await import('@/lib/firebase-admin');
+    const { collectSeed, collectTelegram } = await import('@/lib/sanad/jobs/collect');
+    const { DEFAULT_CAPS } = await import('@/lib/sanad/budget/ledger');
+    const db = getAdminDb();
+    const deadlineMs = startedAt + RUN_BUDGET_MS;
+    const capEnv = Number(process.env.SANAD_JSEARCH_MONTHLY_CAP);
+    const caps = Number.isInteger(capEnv) && capEnv >= 0 ? { ...DEFAULT_CAPS.jsearch, total: capEnv } : DEFAULT_CAPS.jsearch;
+    const apiKey = process.env.JSEARCH_API_KEY?.trim() ?? '';
+
+    // Telegram first: free, quick, and independent of the paid provider.
+    const telegram = await collectTelegram({ db, nowMs: now, deadlineMs }).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    const jsearch = apiKey ? await collectSeed({ db, nowMs: now, apiKey, caps, deadlineMs }) : { skipped: 'no_key' };
+    return { ok: true, ms: Date.now() - startedAt, telegram, jsearch };
+  } finally {
+    running = false;
+  }
+}

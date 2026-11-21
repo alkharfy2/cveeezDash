@@ -37,6 +37,36 @@ const LABEL: Record<string, string> = {
 };
 const L = (k: string | null | undefined) => (k ? LABEL[k] ?? k : '—');
 
+interface RunBody {
+  ok?: boolean; error?: string; skipped?: string; ms?: number;
+  telegram?: { postings?: number; newPostings?: number; errors?: string[]; error?: string };
+  jsearch?: { skipped?: string; fetched?: number; cached?: number; failed?: number; requests?: number; postings?: number; newPostings?: number; providerRemaining?: number | null; stoppedBy?: string | null; errors?: string[] };
+}
+const SKIP: Record<string, string> = { disabled: 'سند أو التجميع مش متفعّل على السيرفر', busy: 'فيه تشغيل شغال دلوقتي — استنى يخلص', no_key: 'مفيش مفتاح JSearch' };
+const STOP: Record<string, string> = {
+  deadline: 'الوقت خلص قبل ما يكمّل', provider_quota: 'حصة JSearch خلصت', provider_quota_unknown: 'مقدرناش نقرا حصة JSearch',
+  budget: 'وصلنا لسقف الشهر', quota_or_auth: 'JSearch رفض الطلب (حصة أو مفتاح)',
+};
+
+/** One short Arabic line for the owner after a manual run. */
+function describeRun(b: RunBody): string {
+  if (b.skipped) return SKIP[b.skipped] ?? b.skipped;
+  const parts: string[] = [];
+  const t = b.telegram;
+  if (t) parts.push(t.error ? `تليجرام: فشل (${t.error})` : `تليجرام: ${t.postings ?? 0} وظيفة (${t.newPostings ?? 0} جديدة)`);
+  const j = b.jsearch;
+  if (j?.skipped) parts.push(`JSearch: ${SKIP[j.skipped] ?? j.skipped}`);
+  else if (j) {
+    parts.push(`JSearch: ${j.postings ?? 0} وظيفة (${j.newPostings ?? 0} جديدة) · ${j.requests ?? 0} طلب اتصرف · ${j.cached ?? 0} بحث متخزّن ببلاش`
+      + (j.failed ? ` · ${j.failed} فشل` : '')
+      + (j.providerRemaining != null ? ` · فاضل ${Math.max(0, j.providerRemaining - (j.requests ?? 0))}` : ''));
+    if (j.stoppedBy) parts.push(`وقف: ${STOP[j.stoppedBy] ?? j.stoppedBy}`);
+  }
+  const errs = [...(t?.errors ?? []), ...(j?.errors ?? [])];
+  if (errs.length) parts.push(`${errs.length} خطأ (أولهم: ${errs[0]})`);
+  return parts.join(' — ');
+}
+
 function BucketTable({ title, data }: { title: string; data: Record<string, Bucket> }) {
   const rows = Object.entries(data).sort((a, b) => b[1].fresh - a[1].fresh);
   return (
@@ -78,14 +108,35 @@ export default function SanadSupplyPage() {
   };
   useEffect(() => { void load(); }, []);
 
+  const [running, setRunning] = useState(false);
+  const [runNote, setRunNote] = useState<string | null>(null);
+  const runNow = async () => {
+    if (!window.confirm('تشغيل التجميع دلوقتي؟\nأول تشغيل في اليوم بيصرف لحد 20 طلب من حصة JSearch، وأي تشغيل تاني في نفس اليوم ببلاش (البحث متخزّن). مفيش أي رسالة بتتبعت لحد.')) return;
+    setRunning(true);
+    setRunNote('بيجمّع… ممكن ياخد لحد 4 دقايق');
+    try {
+      const res = await apiFetch('/api/sanad/collect-now', { method: 'POST' });
+      const body = (await res.json().catch(() => ({}))) as RunBody;
+      if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+      setRunNote(`خلص: ${describeRun(body)}`);
+      await load();
+    } catch (e) {
+      setRunNote(`فشل التشغيل: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setRunning(false);
+    }
+  };
+
   const r = data?.report;
   return (
     <div className="space-y-4">
       <PageHeader title="سند — الوظايف المتاحة" description="المرحلة B: وظايف عامة بتتجمع أوتوماتيك كل يوم شغل (تجربة جافة — مفيش أي رسالة بتتبعت)." />
       <div className="flex items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>{loading ? 'بيحمّل…' : 'تحديث'}</Button>
+        <Button size="sm" onClick={() => void runNow()} disabled={running}>{running ? 'بيجمّع…' : 'شغّل التجميع دلوقتي'}</Button>
         {r && <span className="text-xs text-muted-foreground">آخر تحديث: {new Date(r.generatedAtMs).toLocaleString('ar-EG')}</span>}
       </div>
+      {runNote && <p className="text-sm text-muted-foreground">{runNote}</p>}
       {error && <p className="text-sm text-destructive">{error === 'forbidden' ? 'الصفحة دي للأدمن بس.' : `حصلت مشكلة: ${error}`}</p>}
       {r && (
         <>
