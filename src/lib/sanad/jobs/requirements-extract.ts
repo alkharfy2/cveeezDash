@@ -37,7 +37,7 @@ const CERTIFICATES: Record<SanadCertificateId, string[]> = {
   cia: ['cia', 'certified internal auditor'], cfa: ['cfa', 'chartered financial analyst'],
   dipifr: ['dipifr', 'dip ifr', 'diploma in ifrs'], pmp: ['pmp', 'project management professional'],
   leed: ['leed', 'leed ap', 'leed green associate'],
-  eng_syndicate: ['نقابه المهندسين', 'عضويه النقابه', 'كارنيه النقابه', 'engineers syndicate', 'engineering syndicate', 'syndicate membership', 'syndicate card'],
+  eng_syndicate: ['نقابه المهندسين', 'بنقابه المهندسين', 'لنقابه المهندسين', 'عضويه النقابه', 'كارنيه النقابه', 'engineers syndicate', 'engineering syndicate', 'syndicate membership', 'syndicate card'],
   driving_license: ['driving license', 'driving licence', 'driver license', 'driver s license', 'رخصه قياده', 'رخصه القياده', 'رخصه سواقه', 'رخصه سياقه'],
   own_car: ['own car', 'own a car', 'has a car', 'have a car', 'private car', 'يمتلك سياره', 'تمتلك سياره', 'امتلاك سياره', 'سياره خاصه', 'عربيه خاصه'],
 };
@@ -62,7 +62,9 @@ function mentions<T extends string>(c: Clause, dict: Record<T, string[]>, conjun
     const attached = conjunction && c.tokens[i].word === `و${e.parts[0]}`;
     if (!e.parts.every((p, j) => !consumed.has(i + j) && (c.tokens[i + j].word === p || (j === 0 && attached)))) continue;
     const end = i + e.parts.length;
-    if (e.id === 'acca' && /^(careers|global|jobs)$/.test(c.tokens[end]?.word ?? '')) continue;
+    if (['cma', 'cpa', 'acca', 'cia'].includes(e.id) && /^(firm|firms|approved|employer|careers|global|jobs)$/.test(c.tokens[end]?.word ?? '')) continue;
+    if (e.id === 'excel' && c.tokens[end - 1].word === 'excel'
+      && (c.tokens[end - 2]?.word === 'to' || /^(in|at)$/.test(c.tokens[end]?.word ?? ''))) continue;
     hits.push({ id: e.id, start: i, end, charStart: c.tokens[i].start + (attached ? 1 : 0), charEnd: c.tokens[end - 1].end });
     for (let j = i; j < end; j++) consumed.add(j);
   }
@@ -105,14 +107,14 @@ export function extractSkills(text: string): SanadSkillId[] {
 export function extractCertificateMentions(text: string): SanadCertificateId[] {
   return sortedIds(SANAD_CERTIFICATE_IDS, clauses(text).flatMap((c) => mentions(c, CERTIFICATES, true).map((m) => m.id)));
 }
-const LIST_GLUE = /^(?:\s|[,،/&]|\bor\b|\band\b|\bاو\b|و)+$/u;
+const LIST_GLUE = /^(?:\s|[,،/&]|\bor\b|\band\b|(?<![\p{L}\p{N}])او(?![\p{L}\p{N}])|و)+$/u;
 function certificateGroups(c: Clause, r: JobRequirements) {
   const hits = mentions(c, CERTIFICATES, true);
   for (let i = 0; i < hits.length;) {
     const group = [hits[i++]];
     while (i < hits.length) {
       const glue = c.text.slice(group[group.length - 1].charEnd, hits[i].charStart);
-      if (!LIST_GLUE.test(glue) || !/[,،/&]|\bor\b|\band\b|\bاو\b|و/u.test(glue)) break;
+      if (!LIST_GLUE.test(glue) || !/[,،/&]|\bor\b|\band\b|(?<![\p{L}\p{N}])او(?![\p{L}\p{N}])|و/u.test(glue)) break;
       group.push(hits[i++]);
     }
     const ids = sortedIds(SANAD_CERTIFICATE_IDS, group.map((m) => m.id));
@@ -134,7 +136,10 @@ const NATIONALITIES: Record<string, string[]> = {
 const NATIONALITY_ALIASES = Object.fromEntries(Object.entries(NATIONALITIES).map(([code, aliases]) => [code,
   [...new Set(aliases.flatMap((a) => /^[\p{Script=Arabic}]+$/u.test(a) && !a.startsWith('ال') ? [a, `ال${a}`] : [a]))],
 ]));
-const anyNationality = (text: string) => mentions(clause(text), { any: ['any nationality', 'all nationalities', 'جميع الجنسيات', 'اي جنسيه'] }).length > 0;
+const anyNationality = (text: string) => mentions(clause(text), { any: [
+  'any nationality', 'nationality any', 'all nationalities', 'regardless of nationality',
+  'جميع الجنسيات', 'اي جنسيه', 'الجنسيه اي', 'بغض النظر عن الجنسيه',
+] }).length > 0;
 const NAT_WORD = '[\\p{L}]+';
 const NAT_LIST = `${NAT_WORD}(?:(?:\\s*[,،/]\\s*|\\s+(?:or|and|او|و)\\s+)${NAT_WORD}|\\s+و${NAT_WORD})*`;
 function nationalityPhrases(text: string): string[] {
@@ -156,10 +161,30 @@ export function mapNationality(text: string): { codes: string[] } | { other: str
   return { codes: [...new Set(hits.map((h) => h.id))].sort(compare) };
 }
 
-const GENDER = {
-  male: ['ذكور', 'للذكور', 'الذكور', 'رجال فقط', 'النوع ذكر', 'الجنس ذكر', 'ذكر فقط', 'male', 'males', 'men only', 'gender male'],
-  female: ['اناث', 'للاناث', 'الاناث', 'النوع انثي', 'الجنس انثي', 'بنات', 'للبنات', 'سيدات', 'للسيدات', 'انسات', 'female', 'females', 'women', 'ladies'],
+const STRONG_GENDER = {
+  male: ['ذكور', 'للذكور', 'الذكور', 'رجال فقط', 'النوع ذكر', 'الجنس ذكر', 'ذكر فقط',
+    'males only', 'male only', 'men only', 'gender male', 'male candidates', 'male applicants'],
+  female: ['اناث', 'للاناث', 'الاناث', 'النوع انثي', 'الجنس انثي', 'انثي فقط',
+    'females only', 'female only', 'women only', 'ladies only', 'gender female', 'female candidates', 'female applicants'],
 };
+const WEAK_GENDER = {
+  // «شباب» ("young men") is how Egyptian posts often name male staff: «مطلوب شباب وبنات» names both.
+  male: ['male', 'males', 'men', 'رجال', 'شباب', 'للشباب'],
+  female: ['female', 'females', 'women', 'ladies', 'بنات', 'للبنات', 'سيدات', 'السيدات', 'للسيدات', 'انسات'],
+};
+const GENDER_CUES = { cue: ['فقط', 'بس', 'only', 'النوع', 'الجنس', 'gender', 'sex'] };
+function genderMentions(c: Clause): Mention<'male' | 'female'>[] {
+  const strong = mentions(c, STRONG_GENDER, true);
+  const weak = mentions(c, WEAK_GENDER, true);
+  if (mentions(c, GENDER_CUES).length) return [...strong, ...weak];
+  // A demographic bullet may pair its gender with a bare age range.
+  const label = clause(c.text.replace(/(?<![\p{L}\p{N}])(?:1[5-9]|[2-9]\d)\s*[-–]\s*\d{2}\s*(?:years?|yrs?|سنه|سنوات)(?![\p{L}\p{N}])/gu, ''));
+  const labels = mentions(label, WEAK_GENDER, true);
+  const optional = mentions(label, { ...CUES, ...GENDER_CUES });
+  const standalone = label.tokens.every((t, i) => ['و', 'or', 'and'].includes(t.word)
+    || [...labels, ...optional].some((h) => i >= h.start && i < h.end));
+  return standalone ? [...strong, ...weak] : strong;
+}
 const BOTH = ['للجنسين', 'من الجنسين', 'both genders', 'any gender'];
 const MILITARY = { military: ['الخدمه العسكريه', 'خدمه عسكريه', 'التجنيد', 'تجنيد', 'موقف التجنيد', 'الموقف من التجنيد', 'military service', 'military status', 'military obligation', 'military obligations', 'conscription'] };
 const RESIDENCY = { residency: ['من سكان', 'سكان', 'المقيمين في', 'المقيمين ب', 'للمقيمين في', 'للمقيمين ب', 'مقيم في', 'مقيم ب', 'يقيم في', 'يقيم ب', 'القاطنين في', 'القاطنين ب', 'residents of', 'resident of', 'residing in', 'living in', 'must live in', 'must live near', 'lives in'] };
@@ -167,10 +192,10 @@ function residencyClause(c: Clause): Clause {
   // Arabic ب is normally attached to the place, e.g. «المقيمين بالقاهره».
   return clause(c.text.replace(/((?:للمقيمين|المقيمين|مقيم|يقيم|القاطنين)\s+)ب(?=[\p{L}])/gu, '$1ب '));
 }
-function setResidency(r: JobRequirements, text: string) {
+function setResidency(r: JobRequirements, text: string, fallback = text) {
   const p = resolvePlace(text);
   if (!p.nonEgypt && !p.conflict && (p.governorate || p.metro)) r.residency = { governorate: p.governorate, metro: p.metro, text: short(text) };
-  else if (text.trim()) r.other.push({ field: 'residency', text: short(text) });
+  else if (text.trim()) r.other.push({ field: 'residency', text: short(fallback) });
 }
 
 // Extend roles.ts's experience-before/after anchoring with spelled numbers and bound qualifiers.
@@ -197,7 +222,7 @@ function experience(c: Clause): { index: number; min: number | null; max: number
     const after = t.slice(m.index! + m[0].length, m.index! + m[0].length + 45);
     const anchored = new RegExp(`${EXP}[^\\d.!?;]{0,30}$`, 'u').test(before) || new RegExp(`^\\s*(?:of\\s+|من\\s+)?${EXP}(?![\\p{L}])`, 'u').test(after);
     // A bare years range is a common qualifications bullet (also used by JSearch).
-    if ((!anchored && !(g.b && g.unit)) || (!g.unit && !g.bound)) continue;
+    if ((!anchored && !(g.b && g.unit)) || (!g.unit && !g.bound) || (!anchored && Number(g.a) >= 15)) continue;
     let min: number | null = Number(g.a), max: number | null = g.b ? Number(g.b) : null;
     if (g.bound && new RegExp(`^${MAX}$`, 'u').test(g.bound)) { max = min; min = null; }
     if (/^\s*علي الاقل/u.test(after)) max = null;
@@ -230,7 +255,8 @@ export function extractJobRequirements(title: string, description: string): JobR
   let both = false, residencySeen = false;
   const experiences: ReturnType<typeof experience> = [];
   for (const c of parts) {
-    const gh = mentions(c, GENDER, true);
+    const gh = genderMentions(c);
+    for (const h of mentions(c, WEAK_GENDER, true)) allGenders.add(h.id);
     for (const h of gh) { allGenders.add(h.id); if (!preferred(c, h.start, h.end)) genders.add(h.id); }
     both ||= mentions(c, { both: BOTH }).length > 0;
     const mh = mentions(c, MILITARY);
@@ -241,7 +267,9 @@ export function extractJobRequirements(title: string, description: string): JobR
       const h = mentions(rc, RESIDENCY)[0];
       if (h) {
         residencySeen = true;
-        if (!preferred(rc, h.start, h.end)) setResidency(r, rc.tokens.slice(h.end, h.end + 6).map((t) => t.word).join(' '));
+        if (!preferred(rc, h.start, h.end)) setResidency(r,
+          rc.tokens.slice(h.end, h.end + 6).map((t) => t.word).join(' '),
+          rc.tokens.slice(h.start, h.end + 6).map((t) => t.word).join(' '));
       }
     }
     for (const phrase of nationalityPhrases(c.text)) {
@@ -249,9 +277,8 @@ export function extractJobRequirements(title: string, description: string): JobR
       if (preferredSpan(c, at, at + phrase.length)) continue;
       const mapped = mapNationality(phrase);
       if (mapped && 'codes' in mapped) r.nationalities = [...new Set([...(r.nationalities ?? []), ...mapped.codes])].sort(compare);
-      else if (mapped) r.other.push({ field: 'nationality', text: mapped.other });
     }
-    experiences.push(...experience(c));
+    for (const segment of c.text.split(/[,،]/u)) experiences.push(...experience(clause(segment)));
   }
   if (!both && allGenders.size === 1) r.gender = [...genders][0] ?? null;
   if (anyNationality(`${title} ${description}`)) { r.nationalities = null; r.other = r.other.filter((o) => o.field !== 'nationality'); }

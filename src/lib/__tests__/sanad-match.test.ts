@@ -371,6 +371,13 @@ async function main(): Promise<void> {
   assert.ok(matchReasonsAr(matchJob(profile(), job({ requirements: requirements({ minYears: null, maxYears: null }) }), ctx), profile()).includes('مناسبة لمستوى خبرتك'));
   assert.ok(matchReasonsAr(matchJob(profile(), job({ requirements: requirements({ maxYears: null }) }), ctx), profile()).includes('خبرتك 4 سنين والمطلوب 3+ سنين'));
   assert.ok(matchReasonsAr(matchJob(profile(), job({ requirements: requirements({ minYears: null }) }), ctx), profile()).includes('خبرتك 4 سنين والمطلوب لحد 5 سنين'));
+  const freshProfile = profile({ years: 0 });
+  assert.deepEqual(matchReasonsAr(matchJob(freshProfile, job({ requirements: requirements({ minYears: 0, maxYears: null }) }), ctx), freshProfile),
+    ['نفس تخصصك: محاسب', 'طالبين Odoo، Excel، الضرائب وده عندك', 'في القاهرة']);
+  for (const [maxYears, range] of [[1, 'سنة'], [2, 'سنتين'], [5, '5 سنين']] as const) {
+    assert.deepEqual(matchReasonsAr(matchJob(freshProfile, job({ requirements: requirements({ minYears: 0, maxYears }) }), ctx), freshProfile),
+      ['نفس تخصصك: محاسب', `خبرتك أقل من سنة والمطلوب لحد ${range}`, 'طالبين Odoo، Excel، الضرائب وده عندك']);
+  }
   assert.equal(exclusionReasonAr(check(profile(), certJob, 'certificate'), certJob), null);
   assert.equal(exclusionReasonAr(check(profile({ certificatesComplete: true }), certJob, 'certificate'), certJob), 'طالبين CMA أو CPA');
   assert.equal(exclusionReasonAr(check(profile({ answers: { [key]: false } }), otherJob, 'other'), otherJob), `طالبين: ${text}`);

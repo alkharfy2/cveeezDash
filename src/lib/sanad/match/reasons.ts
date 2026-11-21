@@ -48,7 +48,7 @@ export function matchReasonsAr(r: MatchResult, profile: SanadMatchProfile, max =
   const experience = component('experience');
   if (experience?.code === 'in_range' && profile.years !== null && job.requirements !== null) {
     const { minYears: min, maxYears: upper } = job.requirements;
-    const range = min !== null && upper !== null ? `${min}–${upper} سنين` : min !== null ? `${min}+ سنين`
+    const range = min !== null && min > 0 && upper !== null ? `${min}–${upper} سنين` : min !== null && min > 0 ? `${min}+ سنين`
       : upper !== null ? `لحد ${formatYearsAr(upper)}` : null;
     if (range !== null) reasons.push(`خبرتك ${formatYearsAr(profile.years)} والمطلوب ${range}`);
   } else if (experience?.code === 'band_match') reasons.push('مناسبة لمستوى خبرتك');

@@ -17,6 +17,15 @@ async function main() {
     ['male or female', { gender: null }], ['male/female', { gender: null }],
     ['males and females', { gender: null }], ['both genders', { gender: null }],
     ['any gender', { gender: null }], ['male. female', { gender: null, conflicts: [] }],
+    ['مطلوب محاسب لشركه ملابس سيدات', { gender: null }],
+    ['ladies fashion brand', { gender: null }], ['مدرسه بنات', { gender: null }],
+    ['women empowerment program', { gender: null }],
+    ['Requirements: - Male - 2-5 years experience', { gender: 'male', minYears: 2, maxYears: 5 }],
+    ['- بنات', { gender: 'female' }], ['بنات فقط', { gender: 'female' }],
+    ['Gender: Female', { gender: 'female' }], ['مطلوب انسات فقط', { gender: 'female' }],
+    ['male candidates or female', { gender: null }], ['female applicants or males', { gender: null }],
+    // «شباب» names young men: «شباب وبنات» is both sexes even with «بس» in the clause.
+    ['مطلوب شباب وبنات بس لازم خبرة', { gender: null }], ['مطلوب شباب فقط', { gender: 'male' }],
     ['يشترط إنهاء الخدمة العسكرية', { militaryRequired: true }],
     ['military obligations', { militaryRequired: true }], ['موقف التجنيد', { militaryRequired: true }],
     ['لا يشترط التجنيد', { militaryRequired: false }], ['الخدمة العسكرية غير مطلوب', { militaryRequired: false }],
@@ -35,13 +44,17 @@ async function main() {
     ['يفضل مصري الجنسية', { nationalities: null, other: [] }],
     ['Egyptian nationality preferred', { nationalities: null, other: [] }],
     ['مصري او سعودي الجنسية', { nationalities: ['EG', 'SA'] }],
-    ['any nationality', { nationalities: null }], ['all nationalities', { nationalities: null }],
-    ['جميع الجنسيات', { nationalities: null }], ['أي جنسية', { nationalities: null }],
+    ['any nationality', { nationalities: null, other: [] }], ['all nationalities', { nationalities: null, other: [] }],
+    ['جميع الجنسيات', { nationalities: null, other: [] }], ['أي جنسية', { nationalities: null, other: [] }],
+    ['Nationality: Any', { nationalities: null, other: [] }],
+    ['regardless of nationality', { nationalities: null, other: [] }],
+    ['بغض النظر عن الجنسيه', { nationalities: null, other: [] }],
+    ['الجنسيه: اي', { nationalities: null, other: [] }], ['الجنسيه والسن', { nationalities: null, other: [] }],
     ['الجنيه المصري', { nationalities: null, other: [] }], ['شركة مصرية', { nationalities: null, other: [] }],
     ['Egyptian market', { nationalities: null, other: [] }], ['Egyptian pounds', { nationalities: null, other: [] }],
     ['Egyptian Tax Authority', { nationalities: null, other: [] }],
-    ['عربي الجنسية', { nationalities: null, other: [{ field: 'nationality', text: 'عربي الجنسيه' }] }],
-    ['Arab nationality', { nationalities: null, other: [{ field: 'nationality', text: 'arab nationality' }] }],
+    ['عربي الجنسية', { nationalities: null, other: [] }],
+    ['Arab nationality', { nationalities: null, other: [] }],
     ['3-5 years experience', { minYears: 3, maxYears: 5 }],
     ['experience 3 to 5 years', { minYears: 3, maxYears: 5 }],
     ['خبرة من ٣ إلى ٥ سنوات', { minYears: 3, maxYears: 5 }],
@@ -78,6 +91,14 @@ async function main() {
     ['no experience required', { minYears: 0, maxYears: null }], ['لا يشترط خبره', { minYears: 0, maxYears: null }],
     ['السن من 22 إلى 30 سنة', { minYears: null, maxYears: null }],
     ['age 25-30 years experience', { minYears: null, maxYears: null }],
+    ['خبره من 3 الي 5 سنوات، والسن لا يزيد عن 35', { minYears: 3, maxYears: 5 }],
+    ['3-5 years experience, age below 35', { minYears: 3, maxYears: 5 }],
+    ['Males 25-35 years', { minYears: null, maxYears: null, gender: 'male' }],
+    ['- 2-5 years', { minYears: 2, maxYears: 5 }],
+    ['age below 35, 3-5 years experience', { minYears: 3, maxYears: 5 }],
+    ['experience 3 years, experience 8 years', { minYears: 3, maxYears: null }],
+    ['experience 15-20 years', { minYears: 15, maxYears: 20 }],
+    ['15-20 years', { minYears: null, maxYears: null }],
     ['aged 25 years', { minYears: null, maxYears: null }], ['25 years old', { minYears: null, maxYears: null }],
     ['شركة تعمل منذ 20 عاما', { minYears: null, maxYears: null }],
     ['inexperience 5 years', { minYears: null, maxYears: null }],
@@ -92,14 +113,23 @@ async function main() {
     ['Job location Cairo', { residency: null, other: [] }],
     ['المقيمين بالقاهرة', { residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'القاهره' } }],
     ['يفضل للمقيمين بالجيزة', { residency: null, other: [] }],
-    ['living in Atlantis', { residency: null, other: [{ field: 'residency', text: 'atlantis' }] }],
-    ['living in Riyadh', { residency: null, other: [{ field: 'residency', text: 'riyadh' }] }],
-    ['living in Cairo Riyadh', { residency: null, other: [{ field: 'residency', text: 'cairo riyadh' }] }],
+    ['living in Atlantis', { residency: null, other: [{ field: 'residency', text: 'living in atlantis' }] }],
+    ['living in Riyadh', { residency: null, other: [{ field: 'residency', text: 'living in riyadh' }] }],
+    ['living in Cairo Riyadh', { residency: null, other: [{ field: 'residency', text: 'living in cairo riyadh' }] }],
+    ['من سكان المنطقه القريبه من الشركه', { residency: null, other: [{ field: 'residency', text: 'من سكان المنطقه القريبه من الشركه' }] }],
     ['living in Cairo. living in Alexandria', { residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'cairo' } }],
     ['CMA, CPA or ACCA', { certificates: [{ anyOf: ['cma', 'cpa', 'acca'] }] }],
     ['CMA / CPA and/or ACCA', { certificates: [{ anyOf: ['cma', 'cpa', 'acca'] }] }],
     ['CMA & CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
     ['CMA وCPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['يشترط CMA او CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['CMA او CPA او ACCA', { certificates: [{ anyOf: ['cma', 'cpa', 'acca'] }] }],
+    ['CMA و CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['CMA or CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['CMA اول CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
+    ['CMA او خبرة CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
+    ['مسجل بنقابه المهندسين', { certificates: [{ anyOf: ['eng_syndicate'] }] }],
+    ['منتسب لنقابه المهندسين', { certificates: [{ anyOf: ['eng_syndicate'] }] }],
     ['رخصة قيادة وسيارة خاصة', { certificates: [{ anyOf: ['driving_license', 'own_car'] }] }],
     ['CMA with CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
     ['CMA CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
@@ -120,6 +150,9 @@ async function main() {
     ['preferred - CMA', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
     ['ACCA Careers', { certificates: [], preferredCertificates: [] }],
     ['ACCA global', { certificates: [] }], ['ACCA jobs', { certificates: [] }],
+    ['Big 4 or CPA firm experience', { certificates: [] }],
+    ['ACCA Approved Employer', { certificates: [] }],
+    ['CPA is a must', { certificates: [{ anyOf: ['cpa'] }] }],
   ];
   for (const [text, want] of cases) {
     const result = extractJobRequirements('', text);
@@ -130,6 +163,20 @@ async function main() {
   }
   console.log(`✓ requirements: ${cases.length} Arabic/English field, cue, boundary and negative cases pass schema`);
 
+  for (const [gender, phrases] of [
+    ['male', ['ذكور', 'للذكور', 'الذكور', 'النوع ذكر', 'الجنس ذكر', 'ذكر فقط', 'رجال فقط',
+      'males only', 'male only', 'men only', 'gender male', 'male candidates', 'male applicants']],
+    ['female', ['اناث', 'للاناث', 'الاناث', 'النوع انثي', 'الجنس انثي', 'انثي فقط',
+      'females only', 'female only', 'women only', 'ladies only', 'gender female', 'female candidates', 'female applicants']],
+  ] as const) for (const phrase of phrases) {
+    assert.equal(extractJobRequirements('', `${phrase} for an accounting role`).gender, gender, phrase);
+  }
+  for (const certificate of ['CMA', 'CPA', 'ACCA', 'CIA']) for (const suffix of ['firm', 'firms', 'approved', 'employer', 'careers', 'global', 'jobs']) {
+    const text = `${certificate} ${suffix}`;
+    assert.deepEqual(extractJobRequirements('', text).certificates, [], text);
+    assert.deepEqual(extractCertificateMentions(text), [], text);
+  }
+
   const skills: [string, string[]][] = [
     ['SAP 2000 SAP FICO', ['sap', 'sap2000']], ['SAP 2000', ['sap2000']], ['sapphire', []],
     ['ضريبة القيمة المضافة', ['vat']], ['value added tax', ['vat']], ['دفتر الأستاذ', []],
@@ -139,6 +186,8 @@ async function main() {
     ['ETABS. safe working environment', ['etabs']], ['CSI SAFE', ['csi_safe']], ['safe csi', ['csi_safe']],
     ['Odoo اودو OpenERP', ['odoo']], ['AutoCAD REVIT autocad', ['autocad', 'revit']],
     ['اكسيل power-bi الفاتورة الإلكترونية', ['excel', 'power_bi', 'e_invoicing']],
+    ['a chance to excel in your career', []], ['we excel at accounting', []], ['a chance to excel', []],
+    ['Proficiency in Excel', ['excel']], ['MS Excel', ['excel']], ['اكسل', ['excel']],
     ['Oracle Fusion, D365, Quick Books', ['oracle', 'ms_dynamics', 'quickbooks']],
     ['IFRS Egyptian accounting standards Taxation', ['ifrs', 'eas', 'tax']],
     ['stock control Civil 3D P6 MS Project Sketch Up', ['inventory', 'civil3d', 'primavera', 'ms_project', 'sketchup']],
