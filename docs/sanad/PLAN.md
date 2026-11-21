@@ -1,6 +1,6 @@
 # Sanad — delivery plan
 
-**Status:** v1.2 · 2026-11-21 · **draft for owner approval.**
+**Status:** v1.4 · 2026-11-21 · **for owner approval.** Codex judged it ready for Phase B in round 12.
 
 What changed since v1.0:
 - **v1.1** applied owner decisions #24–#29:
@@ -10,6 +10,12 @@ What changed since v1.0:
   - apply kits;
   - an honest pitch.
 - **v1.2** applies #30–#31: **Sanad runs inside the dashboard's existing WhatsApp, on number 99**, with the handoff in the same conversation. It also applies review round 10 (Codex W1–W15, Gemini X1–X12; see §10).
+- **v1.3** applies review round 11 (Codex Y1–Y12, checked against the real gateway code), which mostly changes Phase E, and the accountant guarantee (#32).
+- **v1.4** applies review round 12 (Codex W2; Gemini V1–V8):
+  - funnel replies are separated from the proactive cap;
+  - ad leads and «معنديش CV» go straight to CV sales;
+  - payment never goes to the sales AI;
+  - Phase B has a seed list, seniority and discipline, and Telegram employers.
 
 Phase letters are kept so review findings still map to them (§10.1). **The execution order is in §5.**
 
@@ -92,7 +98,7 @@ For O2 and O3, "unknown" outcomes are reported separately and never counted as s
 | S8 | Legal | The owner files the PDPL licence and the cross-border permit. The pilot may start while filing is in progress (DECISIONS #15). **Explicit consent comes before any AI processing (F1).** | Owner confirms filing; consent records |
 | S9 | No commit can switch Sanad on | Off and dry by default; real sends need four conditions; test-environment guard. **The 99 routing is off unless the session is on `SANAD_GATEWAY_SESSIONS`.** | Tests (done) + guard test |
 | S10 | Job-search requests carry no personal data | Every provider parameter is generated from canonical `roleId`, `cityId` and window ids. No customer string or identifier passes through. | L1 query builder; L3 fake JSearch records every query |
-| S11 | No job reaches a customer's Gmail without passing the automatic checks **and showing recruitment authority** (DECISIONS #27; W2, X3) | B6 checks are re-run at send. Auto-send needs the apply domain to match the employer's own domain, or a recognised recruiter. Anything else needs per-job customer approval with the doubt stated. | L1 negative test per check; L3 send-time re-check |
+| S11 | No job reaches a customer's Gmail without passing the automatic checks **and showing recruitment authority** (DECISIONS #27; W2, X3) | B6 checks are re-run at send. Auto-send needs the apply domain to belong to the canonical employer, **with corroboration from outside the posting**: either a job page on the same domain, or the curated known-employer list (B6). Anything else needs per-job customer approval with the doubt stated. | L1 negative test per check; L3 send-time re-check |
 | **S12** | **CVs and voice notes in Sanad-owned conversations are never stored at a public URL** (X9) | Media for Sanad-owned conversations goes to D1 private storage, never to the gateway's public R2 path. The WAHA media lifetime is set short. | L3 webhook test; storage audit |
 
 ### 1.3 Delivery goals
@@ -105,7 +111,7 @@ For O2 and O3, "unknown" outcomes are reported separately and never counted as s
 | D4 | First real pilot customer | After the full scope passes dogfood (DECISIONS #18). Re-forecast after Phase B. |
 | D5 | Brief §18 holds for the pilot cohort for 7 days | Phase M exit |
 | D6 | The owner tries the whole funnel in the simulator with a real CV | End of Phase F |
-| D7 | The 99 week reviewed by the owner (E7) | Before Phase M |
+| D7 | The 99 week reviewed by the owner against pre-approved thresholds (E7) | First controlled week of Phase M; blocks expansion |
 
 ### 1.4 Non-goals
 
@@ -225,6 +231,10 @@ Commits 682e2d6, f3d6fc7, 9fb382e, 1b1f73c.
   - A hit within the same Cairo working day reuses the result. This is the owner's request: the same search is never paid for twice.
   - A failed or partial entry is retried only by a new lease.
 - **Daily refresh:** one search per `(roleId, cityId)` that has active subscribers or recent previews. There is no blind crawl.
+- **Phase B dry-run seed** (V5): there are no subscribers yet, so the refresh runs a fixed seed list of canonical pairs with `greater_cairo` and `alexandria`:
+  - **accounting:** general accountant, cost accountant, auditor;
+  - **engineering:** civil, architect, mechanical, electrical, site, sales.
+  That is 9 roles × 2 metros = 18 pairs, one page each with `date_posted=today`, or 18 requests per working day. The 5-day run uses about 90 requests, inside the 168 left on the free tier.
 
 **B4 Normalisation**
 - **Dates** (W11, X7):
@@ -239,19 +249,25 @@ Commits 682e2d6, f3d6fc7, 9fb382e, 1b1f73c.
   - Both governorates → `greater_cairo`.
   - Ambiguous or non-Egypt evidence yields `null`.
   - Fixtures cover overlapping names.
+- **Seniority and discipline** (V6):
+  - **Seniority** goes into an enum: `fresh_grad`, `junior_1_3`, `mid_3_5`, `senior_5_plus`, `unspecified`. Code extracts it first (years patterns such as `\d+ (سنوات|سنين|years)`, «حديث التخرج», "senior"), and the parser's `minYears`/`maxYears` fill it when parsed.
+  - **Discipline** maps the title to the `roleId` taxonomy.
+  - Anything unparseable becomes `unspecified`. It is never guessed.
 - **Apply channel** (W3):
   - **Email:** the parser's complete recipient decision (`scanEmails` plus parse flags: one valid address, no other `@`, nothing malformed, not truncated). Nothing downstream rebuilds it.
   - **Site:** needs a valid application URL from `apply_options`. A missing or ambiguous email alone never makes a site job.
   - **Links:** stored, **never fetched** by the server.
 
 **B5 Canonical vacancy** (automatic; W5, X6)
-- **Employer key:** the employer's website domain from JSearch (`employer_website`) when present, otherwise `normalizeCompany`. A bilingual alias table grows from observed pairs.
-- **Merge rule:** postings merge on employer key + normalised role + governorate.
+- **Canonical employers `sanad_employers`** (W5): one record per employer, with an **alias index** linking its domain keys (`employer_website` and apply domains) to its normalised Arabic and English names (`normalizeCompany`). Pairs are added only on code-verifiable evidence (a shared domain), never by guessing.
+- **Plain-text posts** (Telegram, forwards; V7): when the apply email is on a corporate domain (not free-mail and not a publisher), that domain becomes the `domainKey`. If no canonical employer has it, a **provisional** one is created, linking the domain to the extracted company name, and later posts on that domain merge into it. A free-mail or name-only post gets a provisional employer keyed by its normalised name. It is flagged, and allocation needs customer approval (B6).
+- **Canonical roles:** the controlled `roleId` vocabulary (S10), which has Arabic and English aliases.
+- **Merge rule:** postings merge on canonical employer id + `roleId` + governorate.
   - An inbox match never overrides conflicting known employers or cities.
   - **Ambiguous identity → the vacancy may be shown but not allocated.**
   - Merges consolidate reserved and consumed slots atomically.
   - Application fields come from one identified posting version. Conflicting contacts or requirements are never combined.
-- **Backstop:** ≤ 3 Sanad customers per (employer key, normalised role) per 30 days, whatever the vacancy record says. The existing 30-day fingerprint window is replaced by this rule.
+- **Backstop:** ≤ 3 Sanad customers per (canonical employer id, `roleId`) per 30 days, whatever the vacancy record says. A posting whose employer can't be linked to a canonical id is never allocated. The existing 30-day fingerprint window is replaced by this rule.
 
 **B6 Automatic checks** (replace moderator approval, DECISIONS #27; S11)
 
@@ -263,7 +279,13 @@ Every parser flag has a written disposition:
 | `truncated`, `parse_failed` | No customer delivery until resolved |
 | `email_not_verbatim`, `malformed_email`, `multiple_emails`, `other_at_signs` | No email channel. The job is a site job if it has a valid URL; otherwise drop. |
 | Apply address on a **publisher or aggregator domain** (wuzzuf, tanqeeb, bebee, trabajo, linkedin, bayt, acca, …) or a **role address** (support@, abuse@, noreply@, billing@, help@) | No email channel (X3) |
-| `info@` / `contact@`, a free-mail domain, a confidential employer, or **no recruitment authority** (the apply domain ≠ the employer domain and the recruiter is not known) | Customer approval per job, with the doubt stated. Never autopilot. |
+| `info@` / `contact@`, a free-mail domain, a confidential employer, or **no recruitment authority** | Customer approval per job, with the doubt stated. Never autopilot. |
+
+**Recruitment authority** (W2, S11) needs **corroboration that doesn't come from the posting itself.** A fake posting controls its own `employer_website`, and syndicated copies repeat it, so the number of publishers never counts (review round 12). Authority holds only when the apply domain belongs to the canonical employer **and** one of these is true:
+- **a job page hosted on that same domain** lists the role. This means an `apply_options` link whose host is the apply domain, such as a careers page Google indexed;
+- the domain is on a curated list of known employers and recruiters, which grows from K3 audits and customer outcome reports.
+
+The evidence is stored with the posting version. Without it, the job needs per-job customer approval. MX and verbatim presence never establish authority.
 | Stale (> 10 days) or no defensible date | Not shown as fresh; never auto-sent |
 
 Checks run at intake and again at send. Every decision is logged with its reason, for the random audit (K3).
@@ -280,7 +302,7 @@ Checks run at intake and again at send. Every decision is logged with its reason
 - **Shows:**
   - vacancies < 72 working hours and < 10 days;
   - by track, metro area, discipline, seniority, channel and source;
-  - **eligible email vacancies separately**, which is the guarantee capacity (W8);
+  - **guarantee capacity per track** (W8, #32): eligible email vacancies for engineers; email and kit vacancies for accountants;
   - search and LLM spend.
 
 **Tests**
@@ -293,7 +315,10 @@ Checks run at intake and again at send. Every decision is logged with its reason
 
 **Exit gate**
 - 5 working days of dry collection → supply report.
-- **Seat rule:** N seats in a track need ≥ N distinct fresh matching vacancies per working day, after all caps, checked against sample profiles (F17).
+- **Seat rule, per track:** N seats in a track need ≥ N distinct fresh matching vacancies per working day, after all caps, checked against sample profiles (F17).
+  - **Engineers:** counted on email vacancies for the guarantee.
+  - **Accountants:** counted on email and kit vacancies (#32).
+  - **A track that fails waits; the other track starts** (DECISIONS #18; Gemini X1).
 
 ### Phase C — Gmail + Google verification (R4) · L
 
@@ -349,18 +374,26 @@ Staff-only preparation; it may run in parallel from B onward (F27).
 
 The conversation engine is a transport-free state machine. **Its first transport is a staff-only simulator** (`sanad.sim`), and the second is gateway 99 (Phase E).
 
-**F1 Entry, routing, consent** (W6)
+**F1 Entry, routing, consent** (W6, V3)
+- **Ad leads are never Sanad's:** a conversation that starts from a CVeeez ad goes straight to sales (`owner: 'human'`), with no Sanad message. Ad leads are recognised by the ad's prefilled text or a campaign tag.
 - **Routing first:** the first message asks one routing question: «حضرتك بتدوّر على شغل ولا عايز تعمل CV؟». If the customer's own message already says which, Sanad skips the question. **CV → handoff at once** (E3).
+- **These also go to CV sales at once (E3), with a note for the moderator:**
+  - «الاتنين»;
+  - «معنديش CV»;
+  - «بكام»;
+  - any mix of job seeking and CV interest.
+  Sanad needs a CV to work, so a job seeker without one is a CV customer first.
 - **Consent before processing:** for job seekers, Sanad sends a versioned notice:
   - the CV is analysed with AI, including by providers outside Egypt;
   - it is kept 90 days if they don't subscribe;
-  - «امسح بياناتي» deletes it.
+  - «امسح بياناتي» stops all use at once and deletes it within 30 days (W7).
 - **An affirmative reply** («موافق» / «1») is recorded with the reply, inbound id, time and notice version. **A CV that arrives before that reply is not analysed.** Sanad asks for consent first. A refusal means no processing.
 
 **F2 CV → profile + facts** (D2 adapters)
 - **Before the first paid call** (W10):
   - the number's preview attempt is claimed atomically;
-  - the CV's limits are enforced: PDF ≤ 5 MB and ≤ 4 pages, ≤ 3 photos, voice ≤ 2 min.
+  - the CV's limits are enforced: PDF ≤ 5 MB and ≤ 4 pages, ≤ 3 photos, voice ≤ 2 min;
+  - within the claimed attempt: **≤ 2 extraction attempts and ≤ 1 replacement upload**; after that, a canned reply and no provider call.
 - **Facts** look like `{id, type, valueAr, valueEn?, source}`. **`valueEn` is generated lazily**, only when an English post is matched (Gemini cut 2). The confirmed source-language claim is the truth.
 - **Role families** are mapped to canonical `roleId`s (S10).
 
@@ -385,7 +418,10 @@ The conversation engine is a transport-free state machine. **Its first transport
 - **Who is in it:** every unpaid number enters it after the preview. Expiry returns a customer to it unless an extension is active.
 - **How it answers:** briefly, from canned replies with intent matching and **no LLM call**.
 - **Intents it still handles:** price, how it works, «امسح بياناتي», «وقف».
-- **Payment intents** («دفعت», «ازاي ادفع», «محدش رد») get one reassuring line and **an alert to the sales inbox**.
+- **Payment intents** (V4): «دفعت», «ازاي ادفع», «محدش رد», a question about a payment method, or an image that may be a receipt. Each one **runs the E3 handoff at once**:
+  - the owner becomes `human`;
+  - Sanad sends one reassuring line and then stays silent;
+  - the conversation stays with the moderator until «تفعيل سند» or «رجّع لسند».
 - **New CVs and media are not processed.**
 
 **F7 After payment:** the onboarding questions.
@@ -411,61 +447,121 @@ The conversation engine is a transport-free state machine. **Its first transport
 
 ### Phase G — Activation + plans · S–M
 
-- **G1 Mark paid:** the moderator handles payment in the same conversation and presses **«تفعيل سند»** in the conversation panel (plan 990 or 750).
+- **G1 Mark paid:** the moderator handles payment in the same conversation and presses **«تفعيل سند»** in the conversation panel.
+  - **Sale reference** (Y12): activation points to one manually verified Sanad payment, recorded through the existing sale path (`register-sale-core`) with the authenticated seller and the product id. It has an idempotent activation id.
+  - Moderator ownership, buyer locks and commission attribution are kept as today.
   - Sanad sends the handover message, the number leaves paywall mode, and the action is audited.
   - No code is needed, because it is the same conversation.
+  - **Tests:** duplicate activation; a later CV sale in the same conversation.
 - **G2 Plans** as config, with seats per track and a waitlist. Expiry, renewal, extensions.
-- **G3 Guarantees** (W8, X1)
-  - **Guarantee 1 counts 30 successful Gmail applications; kits don't count**, as in brief §10.
-  - Any other guarantee needs an owner decision before sale (§7).
+- **G3 Guarantees by track** (W8, X1, DECISIONS #32)
+  - **Engineers:** guarantee 1 counts 30 successful Gmail applications in 30 days, or the plan is extended. Kits don't count (brief §10).
+  - **Accountants:** «30 وظيفة مناسبة بملف مفصّل لكل واحدة». It counts each kit delivered after passing the validator (I3), plus each successful email send. A kit counts once, on delivery; the customer's own submission is not required.
+  - **Plan config:** the plan stores its track, guarantee type and price. **The accountant price is set by the owner before sale** (§9).
   - Guarantee 2 (15 approved sends, no interview) is flagged for ops.
 - **G4** The free preview is kept separate from the paid entitlement.
 - **Tests:** duplicate activation, expiry/renewal races, seat over-booking (L2).
 
-### Phase E — Sanad on gateway number 99 · M (DECISIONS #30, #31)
+### Phase E — Sanad on gateway number 99 · L (DECISIONS #30, #31; review round 11)
 
-- **E1 Ownership:** each conversation gets a field `gateway_conversations/{id}.sanad = {owner: 'sanad' | 'human', since, reason}`.
-  - **Sanad owns a conversation only if:**
-    - its first inbound message arrives on 99 after go-live and it has no earlier messages; or
-    - a moderator presses «حوّل لسند»; or
-    - the customer sends a Sanad invite code (Phase M).
-  - **It never takes over an existing conversation by itself.**
-- **E2 Webhook routing** in `/api/waha/webhook`, only for sessions on `SANAD_GATEWAY_SESSIONS` (99).
-  - **What happens to a Sanad-owned conversation:**
-    - its messages feed the Phase F engine;
-    - **the sales AI draft, heat classification and distribution are skipped** (S6);
-    - voice notes are transcribed through Groq (allowed);
-    - **media is downloaded straight to D1 private storage, never to the public R2 path** (S12).
-  - **Conversations Sanad doesn't own** behave exactly as today.
-- **E3 Handoff** (#31)
-  - **What triggers it:** a CV request, «اشترك», or anything Sanad can't classify.
-  - **What it does:**
-    - the owner becomes `human` and normal distribution runs: a moderator by day; at night (16:00–08:00) the sales AI, as today;
-    - Sanad leaves an internal note for the moderator with the profile, the preview and the reason;
-    - Sanad stays silent until a moderator presses «رجّع لسند» or the subscription is activated (G1).
-  - **«اشترك» at night:** Sanad says the team will continue at 10:00, and the item is tagged «سند – اشتراك».
-- **E4 Outbox + dispatcher**
-  - **Every Sanad send** (reply, digest, summary) **claims a slot from 99's shared daily counter** (`claimNumberSendSlot`) under a Sanad sub-cap. The pilot default is 30 a day, measured in E7.
-  - **Pacing:** ≤ 2 proactive messages per customer per Cairo day, random gaps, an idempotency key, and a Firestore lease with fencing.
-  - **Immediately before each transport call:** an uncached check of the switches, kill, opt-in, ownership and status.
-  - **When the number's failure halt trips** (`recordGatewayAutoSendFailure`), Sanad pauses on 99.
-  - **Ambiguous acceptance:** no resend.
-  - **Leases** last ≤ 90 s, and in-flight sends end as sent or `needs_review`.
-  - **Clarification questions** ride in the digest or in replies, never as standalone proactive messages (H6).
-- **E5 Opt-in and STOP**
-  - Proactive messages go only to paid, consented subscribers.
-  - «وقف» / STOP cancels pending work.
-  - The existing opt-out detection is respected.
-- **E6 99 down:** the existing session alerts fire. Sanad pauses for its subscribers, holds their digests, and resumes when 99 is re-linked. There is no backup number (#30). Subscribers get one message on resume.
-- **E7 The 99 week (gate D7)**
-  - **Baseline:** 4 weeks of 99's new conversations, CV sales, first-response time, counter use and failure halts.
-  - **Comparison:** the same figures for the first week Sanad owns new conversations, plus O7.
-  - **Who decides:** the owner reviews the week. Other numbers are a new decision.
-- **E8 Memory:** there is no new container. PDF rendering concurrency is 1, and the S5 headroom is measured during a deploy.
-- **Tests**
-  - **L1:** ownership never takes over an existing conversation; handoff grammar.
-  - **L2:** Sanad, the sales AI and a campaign claiming 99's counter at once; a halt pauses Sanad.
-  - **L3 fake webhook:** a Sanad-owned conversation produces no AI draft, no classification and no public R2 upload; STOP racing dispatch; a non-Sanad conversation on 99 is unchanged.
+**E1 Ownership** (Y3)
+- **Field:** `gateway_conversations/{id}.sanad = {owner: 'sanad' | 'human', since, reason, decidedBy}`.
+- **Pre-go-live inventory:** a complete, checkpointed inventory of 99's existing chats and their phone/LID aliases. It paginates past the walker's default 300 chats. **Unknown history defaults to sales ownership.**
+- **Sanad owns a conversation only if:**
+  - its first live inbound message arrives after go-live, and the inventory and alias map show no earlier chat; or
+  - a moderator presses «حوّل لسند»; or
+  - the customer sends a Sanad invite code (Phase M).
+- **Where the decision is made:** **in the same transaction as the first live inbound save**, and returned to routing.
+- **What can't change it:** history sync, duplicates and identity resolution never create newness or overwrite ownership.
+- **It never takes over an existing conversation by itself.**
+
+**E2 Inbound routing**, only for sessions on `SANAD_GATEWAY_SESSIONS` (99)
+- **Durable work** (Y5): the inbound transaction writes a uniquely keyed Sanad work item next to the message and the ownership decision.
+  - A fenced worker processes items in conversation order and commits state transitions and outbox entries atomically.
+  - **A duplicate webhook resumes unfinished work**, instead of being skipped as today (`save.ts` returns `duplicate`).
+  - STOP and deletion take effect before the webhook is acknowledged.
+- **Skipped for Sanad-owned conversations:** the sales AI draft, the manual suggestion endpoint (`/api/waha/ai`), heat classification, distribution, and conversation-quality scoring (S6).
+- **Voice notes** are transcribed through Groq, which is allowed.
+- **One private-media router** (Y2, S12): every media entry point uses it, so Sanad media never enters the public R2 path or the public retry queue. The entry points are:
+  - the webhook;
+  - phone echoes;
+  - history sync and import;
+  - the media-retry cron (`gateway-media-retry`);
+  - manual transcription.
+  Each message carries an immutable privacy tag from creation. Backfill can't recreate purged content (deletion tombstones).
+- **Delivery acks** (Y9):
+  - 99's webhook is re-registered to include `message.ack` (through the existing `refresh-webhook` route).
+  - Acks are authenticated and stored durably. They are matched by session and provider message id to the Sanad outbox entry and digest version, deduplicated, and moved forward only.
+  - Acks for non-Sanad messages are dropped cheaply.
+- **Conversations Sanad doesn't own** behave exactly as today.
+
+**E3 Handoff** (#31, Y7)
+- **What triggers it:** a CV request, «اشترك», or anything Sanad can't classify.
+- **The event:** an idempotent handoff event with the triggering inbound id and the reason.
+  - **A worker routes it the way sales works today** (`ai-policy.ts`): to a moderator when one is active, or to the sales AI only inside its window (now 00:00–09:00) when no moderator is active.
+  - The worker retries incomplete routing.
+  - If nobody is eligible, a visible, timed queue item stays in the inbox, and Sanad tells the customer when the team will reply.
+- **Subscription and payment never go to the sales AI** (V2), because it sells CVs and knows nothing about Sanad.
+  - With no moderator active, Sanad tells the customer the team will confirm at 10:00.
+  - A high-priority «سند – اشتراك» item waits in the inbox.
+  - Only CV requests follow the sales AI's window.
+- **Sanad leaves an internal note** with the profile, the preview and the reason, then stays silent until «رجّع لسند» or activation (G1).
+- **Processing limits stay attached to Sanad data** (Y1): Sanad-origin messages and derived data keep their restriction after handoff, expiry, disablement and deletion requests.
+  - Every AI history reader enforces it before calling a provider: the gateway draft, manual suggestions, scoring, classification.
+  - In mixed histories, protected content is either excluded or handled through D2 adapters.
+  - **A change of owner never authorises the dashboard's fallback ladder.**
+
+**E4 Outbox + dispatcher**
+- **Shared claimant** (Y4, V1): `claimNumberSendSlot` is extended with `kind: 'ai' | 'campaign' | 'sanad_proactive' | 'sanad_reply'`. One transaction enforces:
+  - **proactive sends** (digests, summaries) count in the total automated cap of ≤ 80 a day, and Sanad's share is ≤ its proactive sub-cap (default 30);
+  - **replies** to a customer's own inbound message have their own Sanad throttle (default ≤ 300 a day). They don't consume the proactive caps, so a busy funnel never blocks digests or the AI;
+  - one shared pacing timestamp, and the session's failure halt, apply to every kind.
+  AI claims move to the same path. Sanad replies don't depend on the AI-shift window, but keep every Sanad transport guard. A denied Sanad send is queued or handed off, never sent. The defaults are tuned from the 99 week.
+- **Health record** (Y8): failure streak, `haltedUntil` and number health move to a stable per-session record, separate from the daily counters.
+  - Midnight never clears a halt. Today the halt lives in the day's document, which is a pre-existing bug that also affects the AI and campaigns.
+  - Every automated claimant reads it transactionally.
+  - Halt events are appended to a log with attribution.
+- **Sender identity** (Y12): every Sanad outbound is mirrored with `sentBy: 'sanad-system'` and `automated: true`. It never counts as a moderator response or changes ownership.
+- **Pacing:** ≤ 2 proactive messages per customer per Cairo day, random gaps, an idempotency key, and a Firestore lease with fencing.
+- **Immediately before each transport call:** an uncached check of the switches, kill, opt-in, ownership, health and status.
+- **Ambiguous acceptance:** no resend. Leases last ≤ 90 s, and in-flight sends end as sent or `needs_review`.
+- **Clarification questions** ride in the digest or in replies, never as standalone proactive messages (H6).
+
+**E5 Opt-in and STOP** (Y6)
+- **Proactive recipients:** only paid, consented subscribers.
+- **One durable STOP handler** runs before product routing.
+  - It records Sanad cancellation and the existing suppression state (`optedOut`, `campaignOptedOut`, `broadcast_optouts`).
+  - It cancels pending Sanad, campaign and follow-up work.
+- **Campaigns and follow-ups exclude Sanad-owned conversations,** both at audience selection and at final dispatch.
+- **Restoration:** handoff and resubscription have explicit rules for restoring a conversation. Activation never clears an opt-out silently.
+
+**E6 99 down:** the existing session alerts fire. Sanad pauses for its subscribers, holds their digests, and resumes when 99 is re-linked. There is no backup number (#30). Subscribers get one message on resume.
+
+**E7 The 99 week (gate D7; Y10)**
+- **When:** the **first controlled week of Phase M**, after staff dogfood. Staff traffic can't show the effect on real leads.
+- **Before exposure:**
+  - check baseline coverage;
+  - record metric definitions, minimum sample, and **numeric thresholds approved by the owner**.
+- **Measured:**
+  - **sales on 99:** CV revenue separate from Sanad revenue, handoff → first human response, first-response time;
+  - **sending health:** counter use, failures and halts from the append-only events;
+  - **the funnel:** O7.
+- **Gate:** missing evidence fails it. D7 blocks cohort expansion and any proposal for other numbers.
+
+**E8 Memory:** there is no new container. PDF rendering concurrency is 1, and the S5 headroom is measured during a deploy.
+
+**Tests**
+- **L1:** the ownership rules (an inventory hit, a phone/LID alias, unknown history → sales); handoff grammar.
+- **L2:**
+  - Sanad, the AI and a campaign claiming 99's counter at once (total cap and sub-cap);
+  - a halt at 23:59 still denies sends after midnight;
+  - live save racing a backfill.
+- **L3 fake webhook:**
+  - a Sanad-owned conversation produces no AI draft, manual suggestion, classification or public upload, on every media path;
+  - a crash after the save and during the engine resumes on a duplicate;
+  - acks arriving early, late, repeated or out of order;
+  - STOP racing dispatch, campaigns and follow-ups;
+  - a non-Sanad conversation on 99 is unchanged.
 
 ### Phase H — Allocate (H3, H4) · M
 
@@ -505,6 +601,10 @@ The conversation engine is a transport-free state machine. **Its first transport
   - **Eligible jobs:** **email jobs with recruitment authority only** (S11). It starts after 5 distinct approvals, for a score ≥ 80.
   - **Cancel window:** 2 hours from a verified delivered or read ack. No ack → autopilot holds.
   - Gemini's X10, which proposed dispatching anyway, is rejected: the customer must have seen the digest.
+  - **Nothing is dropped silently** (V8):
+    - held items move to the next digest;
+    - the 19:00 summary tells the customer, inside the 2-message allowance, that today's jobs are waiting for their «كله» or numbers;
+    - no ack for 2 days in a row raises a staff alert, because it may be a webhook fault.
 - **J3 Sender:** working hours, gaps, ≤ 5 a day through H4 and C3.
 - **J4 Bounce:** «الإيميل رجع» suppresses that inbox globally and cancels its queue. MX and suppression are re-checked before every send.
 - **J5 Evening summary and weekly report**
@@ -544,8 +644,13 @@ The conversation engine is a transport-free state machine. **Its first transport
 
 ### Phase M — Pilot
 
-- Past engineer and accountant buyers are invited one by one with an invite code (E1). Never in bulk.
-- Seats come from the Phase B seat rule, and the guarantee follows §7.
+- **Enrolment** (Y11): past buyers hear about Sanad only through a channel where their permission is recorded:
+  - an ad;
+  - a reply inside a conversation they started;
+  - a status post.
+- **Sanad sends no unsolicited invitation.** Enrolment starts when the customer sends the invite code. Sanad records that inbound event, then asks separately for processing consent and proactive-message consent.
+- **The first week is the 99 week (E7, D7).** Its thresholds are approved by the owner before exposure, and D7 blocks any expansion.
+- Seats come from the Phase B seat rule, and the guarantee follows the track (#32).
 - S1–S12 are reviewed daily, and the kill criteria come from brief §12.
 - More than about 80 lifetime Gmail users needs Google verification done.
 
@@ -553,7 +658,7 @@ The conversation engine is a transport-free state machine. **Its first transport
 
 ## 5. Execution order, critical path and sizes
 
-**Order:** A ✅ → **B** → **D** → **H-core** → **F + G** (simulator) → **E** (99) → **H** → **I** → **J** → **K** → **L** (includes the 99 week) → **M**.
+**Order:** A ✅ → **B** → **D** → **H-core** → **F + G** (simulator) → **E** (99) → **H** → **I** → **J** → **K** → **L** → **M** (its first week is the 99 week).
 
 C (Gmail) runs in parallel from B.
 
@@ -564,16 +669,17 @@ C (Gmail) runs in parallel from B.
 | D | M | A | Paid-tier status of accounts |
 | H-core | M | B | — |
 | F + G | L + S | B, D, H-core | A funded paid provider for D6 |
-| E | M | F, G | CVeeez brand night AI as today; moderators know «تفعيل سند» / «رجّع لسند» |
+| E | L | F, G | 99 webhook re-registered with `message.ack`; moderators briefed on «تفعيل سند» / «رجّع لسند» / «حوّل لسند» |
 | H | M | E | — |
 | I | L | D, H | Anthropic key funded (evals) |
 | J | L | C, E, H, I | Verification video + submission |
 | K | M | J | — |
 | L | 5 days | K | Staff volunteers |
-| M | — | L, D7, seat rule, §7 answer | Legal filing in progress; JSearch paid plan |
+| M | — | L, seat rule, E7 thresholds approved | Legal filing in progress; JSearch paid plan; accountant price (#32) |
 
-**Rough total: ≈ 38–46 engineering days before dogfood.**
-- The container and the 99 cutover are gone, which saves about a week.
+**Rough total: ≈ 40–48 engineering days before dogfood.**
+- The container and the 99 cutover are gone.
+- Safe sharing of 99 with sales (E1–E5) costs back about 2–3 days of that saving.
 - The funnel is testable in the simulator after about 14–17 days.
 - Dates are re-forecast after Phase B.
 
@@ -606,15 +712,7 @@ C (Gmail) runs in parallel from B.
 
 ## 7. Questions for the owner
 
-**Q1. The guarantee for accountants.**
-- **The facts:**
-  - the brief's guarantee is 30 email applications in 30 days, or the plan is extended;
-  - kits don't count toward it;
-  - in the JSearch sample, about 2% of accounting jobs had an apply email.
-- **The options:**
-  - **A.** The guarantee stays email-only. Accountants join the pilot only if Phase B shows enough email jobs for them (DECISIONS #18); engineers go first. **Proposed.**
-  - **B.** Accountants get a separate guarantee: «30 وظيفة مناسبة بملف مفصّل لكل واحدة». Kits count, and the price may differ.
-  - **C.** One guarantee for everyone, with kits counting.
+None open. Q1, the guarantee for accountants, was answered as option B on 2026-11-21 (DECISIONS #32): a separate guarantee for accountants in which kits count. The accountant price is in §9.
 
 ---
 
@@ -624,8 +722,10 @@ C (Gmail) runs in parallel from B.
 |---|---|---|
 | **A ban on 99 hits sales too** (it is a sales number) | E | Shared counter + Sanad sub-cap; proactive messages only to subscribers; Sanad pauses on the failure halt; the 99 week before expanding |
 | **CV sales on 99 drop** because Sanad answers first | E | One routing question, CV → handoff at once, the E7 baseline comparison, the owner's review before expansion |
-| Sanad grabs a live sales conversation | E1 | Ownership only for new conversations, an explicit button, or an invite code |
-| Email-apply supply is very low | B, F | Honest pitch (#29), kits, Telegram, forwards; email share reported; guarantee question (§7) |
+| Sanad grabs a live sales conversation | E1 | Pre-go-live chat inventory; unknown history → sales; ownership decided in the first save's transaction |
+| Sanad data reaches a free AI after handoff | E3 | Restrictions stay attached to Sanad-origin data; every AI history reader enforces them |
+| Campaigns or follow-ups hit Sanad customers | E5 | Excluded at selection and dispatch; one STOP handler |
+| Email-apply supply is very low | B, F | Honest pitch (#29), kits, Telegram, forwards; email share reported; guarantee by track (#32) |
 | A fake job or wrong inbox gets a CV from a customer's Gmail | B6, J | S11 recruitment authority, blocklist, approvals, autopilot only after 5 approvals, audit |
 | Free previews eat the budget | F | Sub-budgets, one preview per number, input limits, cache-only fallback |
 | Public media URLs for CVs | E2, K4 | S12 private path; old public copies in the K4 inventory |
@@ -647,6 +747,7 @@ C (Gmail) runs in parallel from B.
 - Sanad's sub-cap on 99 (default 30/day, set from E7).
 - Telegram allowlist.
 - Other gateway numbers after the 99 week.
+- **Accountant plan price** (DECISIONS #32). The owner sets it before Phase M.
 
 ---
 
@@ -663,7 +764,11 @@ C (Gmail) runs in parallel from B.
 | — | **Owner** | v1.0 Phase B rejected | — | #24–#29 | — | v1.1 |
 | 10 | Codex gpt-6.1-sol, xhigh (on v1.1) | needs-changes; not ready for B | 15 (0/10/5) + 3 leftovers | W1–W9, W11–W15 in full. **W4 was a real code defect** (an unrelated «بدون خبرة» cancelled a fee demand), fixed in `verify.ts` with 9 cases. W10 merged with X2. | — | v1.2 |
 | 10 | Gemini 3.8 Flash, high (on v1.1) | needs-changes; not ready for B | 12 (4/5/3) + 3 cuts | X2, X3, X4, X6, X7, X8, X9, X11. X1 is now an owner question (§7). X5 → paywall payment intents. Cuts 1 (Apify stays gated) and 2 (lazy `valueEn`). | **X10** rejected: autopilot without a seen digest breaks consent. **X12** moot: there is no 99 cutover. **Cut 3** rejected: the status page was the owner's choice (#18). | v1.2 |
-| — | **Owner** | Sanad inside the existing WhatsApp, on 99 | — | #30, #31 | — | **v1.2** |
+| — | **Owner** | Sanad inside the existing WhatsApp, on 99 | — | #30, #31 | — | v1.2 |
+| 11 | Codex gpt-6.1-sol, xhigh (on v1.2, against the gateway code) | needs-changes; not ready for B | 12 (0/11/1) + W2, W5 unresolved; W7, W10 partly | All. Y4 and Y8 also exposed **pre-existing gateway issues**: the halt is cleared at midnight, and the per-number counter can't separate kinds. Y7 corrected Claude's misquote of the AI window (#31 fixed: the real window is 00:00–09:00 with no active moderator). | — | v1.3 |
+| — | **Owner** | Accountant guarantee | — | #32 | — | v1.3 |
+| 12 | Codex gpt-6.1-sol, xhigh (narrow, on v1.3) | needs-changes; **ready for Phase B: yes** | 0 new; W2 partly open | W2: publisher count dropped as evidence; authority now needs a job page on the same domain or the curated list | — | v1.4 |
+| 12 | Gemini 3.8 Flash, high (on v1.3) | needs-changes; ready for B: no | 8 (2/5/1) + X1, X10 | V1 (replies vs proactive cap), V2 (payment never to the sales AI), V3 (ad leads and no-CV → CV sales), V4 (payment intent → handoff), V5 (dry-run seed), V6 (seniority and discipline), V7 (Telegram employers), X1 (per-track seat rule). V8/X10 adjusted: there is still no dispatch without a seen digest, but nothing is dropped silently. | X10's "dispatch anyway" stays rejected | **v1.4** |
 
 ### 10.1 Traceability
 
@@ -717,7 +822,7 @@ The full texts are in `docs/sanad/reviews/`. Finding ids map to plan sections:
 | W5, X6 | B5, H3 |
 | W6 | F1, S8 |
 | W7 | F8, K4 |
-| W8, X1 | G3, B9, §7 Q1 |
+| W8, X1 | G3, B9, DECISIONS #32 |
 | W9, X11 | O4, H4, I2, J5 |
 | W10, X2 | S7, B0, F2, F4 |
 | W11, X7 | B4 dates |
@@ -729,3 +834,26 @@ The full texts are in `docs/sanad/reviews/`. Finding ids map to plan sections:
 | X9 | S12, E2, K4 |
 | X10 | Rejected (J2) |
 | X12 | Moot (#30) |
+| Y1 | E3 (restrictions follow Sanad data) |
+| Y2 | E2 private-media router, K4 |
+| Y3 | E1 |
+| Y4 | E4 shared claimant |
+| Y5 | E2 durable work |
+| Y6 | E5 |
+| Y7 | E3, DECISIONS #31 correction |
+| Y8 | E4 health record |
+| Y9 | E2 acks, J2 |
+| Y10 | E7, D7, Phase M |
+| Y11 | Phase M enrolment |
+| Y12 | E4 sender identity, G1 |
+| W2 (r11) | B6 recruitment authority, S11 |
+| W5 (r11) | B5 canonical employers |
+| W2 (r12) | B6 recruitment authority (outside the posting) |
+| V1 | E4 shared claimant (reply vs proactive) |
+| V2 | E3 |
+| V3 | F1 |
+| V4 | F6 |
+| V5 | B3 dry-run seed |
+| V6 | B4 seniority and discipline |
+| V7 | B5 plain-text posts |
+| V8 | J2 |
