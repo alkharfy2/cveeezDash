@@ -5,7 +5,7 @@ import http from 'node:http';
 import type { Firestore } from 'firebase-admin/firestore';
 import { sanadLog } from '../sanad/redact';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
-import { MAX_FILE_BYTES, storeFile, type SanadFileKind } from '../sanad/storage/files';
+import { MAX_FILE_BYTES, storeFile, revokeSubjectFiles, type SanadFileKind } from '../sanad/storage/files';
 import { fileLinkUrl, mintFileToken, verifyFileToken } from '../sanad/storage/links';
 import { privateR2Store, SanadStorageMisconfigured } from '../sanad/storage/r2-private';
 import { handleSanadFileRequest } from '../sanad/storage/serve';
@@ -153,6 +153,10 @@ async function main() {
     }
   }
   await assert.rejects(storeFile({ db, store: memory }, { kind: 'other' as SanadFileKind, subjectKey: 'hash', bytes, contentType: 'application/pdf' }));
+  for (const subjectKey of ['', 'short', '../unsafe-key', 'subject/key', 'space in key', 'a'.repeat(129)]) {
+    await assert.rejects(storeFile({ db, store: memory }, { kind: 'pdf', subjectKey, bytes, contentType: 'application/pdf' }), /Invalid Sanad file/);
+    await assert.rejects(revokeSubjectFiles(db, subjectKey, 'test'), /Invalid Sanad subject/);
+  }
   assert.equal(memory.calls.put.length, 0);
   assert.equal(dbCalls, 0, 'invalid input must not write metadata either');
   const disabled = await handleSanadFileRequest(defaultKidToken, { db, store: memory, runtime: { enabled: false }, env, nowMs });

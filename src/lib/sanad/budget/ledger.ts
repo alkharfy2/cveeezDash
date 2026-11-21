@@ -55,16 +55,16 @@ export interface ReserveDecision {
   next?: LedgerState;
   /** Share of the total used after this reservation: 0.5 / 0.8 crossings trigger admin alerts. */
   usedShare?: number;
-  crossed?: 0.5 | 0.8;
+  crossed: (0.5 | 0.8)[];
 }
 
 /** Pure rule — tested without Firestore. */
 export function evaluateReserve(state: LedgerState, amount: number, pool: BudgetPool, caps: BudgetCaps): ReserveDecision {
-  if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) return { ok: false, reason: 'invalid_amount' };
-  if (caps.total <= 0) return { ok: false, reason: 'api_off' };
+  if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) return { ok: false, reason: 'invalid_amount', crossed: [] };
+  if (caps.total <= 0) return { ok: false, reason: 'api_off', crossed: [] };
   const used = state.reserved + state.spent;
-  if (used + amount > caps.total) return { ok: false, reason: 'total_cap' };
-  if (pool === 'free' && state.freeUsed + amount > caps.freePool) return { ok: false, reason: 'free_pool_cap' };
+  if (used + amount > caps.total) return { ok: false, reason: 'total_cap', crossed: [] };
+  if (pool === 'free' && state.freeUsed + amount > caps.freePool) return { ok: false, reason: 'free_pool_cap', crossed: [] };
   const next: LedgerState = {
     reserved: state.reserved + amount,
     spent: state.spent,
@@ -72,8 +72,7 @@ export function evaluateReserve(state: LedgerState, amount: number, pool: Budget
   };
   const usedShare = (next.reserved + next.spent) / caps.total;
   const previousShare = used / caps.total;
-  const crossed = previousShare < 0.8 && usedShare >= 0.8 ? 0.8
-    : previousShare < 0.5 && usedShare >= 0.5 ? 0.5 : undefined;
+  const crossed = ([0.5, 0.8] as const).filter((threshold) => previousShare < threshold && usedShare >= threshold);
   return { ok: true, next, usedShare, crossed };
 }
 
@@ -123,24 +122,24 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
   try {
     const result = await db.runTransaction(async (tx) => {
       const [snap, existing] = await Promise.all([tx.get(ref), tx.get(resRef)]);
-      if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, period }; // attempt ids are single-use
+      if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, crossed: [], period }; // attempt ids are single-use
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
       const decision = evaluateReserve(state, req.amount, req.pool, caps);
       if (!decision.ok || !decision.next) return { ...decision, period };
       tx.set(ref, { ...decision.next, total: caps.total, freePool: caps.freePool, updatedAt: new Date() }, { merge: true });
       tx.set(resRef, { amount: req.amount, pool: req.pool, state: 'reserved', at: new Date() });
-      if (decision.crossed) {
-        tx.set(db.doc(`sanad_alerts/budget_${req.api}_${period}_${decision.crossed * 100}`), {
-          api: req.api, period, threshold: decision.crossed, usedShare: decision.usedShare, at: new Date(),
+      for (const threshold of decision.crossed) {
+        tx.set(db.doc(`sanad_alerts/budget_${req.api}_${period}_${threshold * 100}`), {
+          api: req.api, period, threshold, usedShare: decision.usedShare, at: new Date(),
         }, { merge: true });
       }
       return { ...decision, period };
     });
-    if (result.crossed) sanadLog.warn('budget', 'budget threshold crossed', { api: req.api, period, threshold: result.crossed, usedShare: result.usedShare });
+    for (const threshold of result.crossed) sanadLog.warn('budget', 'budget threshold crossed', { api: req.api, period, threshold, usedShare: result.usedShare });
     return result;
   } catch (err) {
     sanadLog.error('budget', 'reserve failed — denying', err);
-    return { ok: false, reason: 'total_cap', period };
+    return { ok: false, reason: 'total_cap', crossed: [], period };
   }
 }
 

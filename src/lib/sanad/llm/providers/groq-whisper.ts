@@ -1,5 +1,5 @@
 import type { SanadTranscriber } from '../types';
-import { postJson, type ProviderOptions } from './http';
+import { isTestEndpoint, postJson, type ProviderOptions } from './http';
 
 interface WhisperResponse {
   text?: string;
@@ -13,8 +13,9 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 export function groqWhisperTranscriber({ apiKey, model = 'whisper-large-v3', baseUrl = 'https://api.groq.com', timeoutMs }: ProviderOptions): SanadTranscriber {
+  const testOnly = isTestEndpoint(baseUrl, 'https://api.groq.com');
   return {
-    id: 'groq-whisper', model, trainsOnInputs: false,
+    id: 'groq-whisper', model, trainsOnInputs: false, testOnly,
     async transcribe(req) {
       if (req.bytes.byteLength > 25 * 1024 * 1024) throw new Error('Sanad audio exceeds 25 MB');
       const form = new FormData();

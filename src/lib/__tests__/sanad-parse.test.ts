@@ -21,10 +21,10 @@ function job(over: Partial<SanadJobParsed> = {}): SanadJobParsed {
 async function main() {
   // ── LLM boundary ──
   const S = z.object({ a: z.number() });
-  assert.equal(providerRefusal({ id: 'gemini-paid', trainsOnInputs: true }, 'customer', DEV), 'provider may train on customer data');
-  assert.equal(providerRefusal({ id: 'gemini-paid', trainsOnInputs: true }, 'public', DEV), null);
+  assert.equal(providerRefusal({ id: 'gemini-paid', trainsOnInputs: true, budgeted: true }, 'customer', DEV), 'provider may train on customer data');
+  assert.equal(providerRefusal({ id: 'gemini-paid', trainsOnInputs: true, budgeted: true }, 'public', DEV), null);
   assert.equal(providerRefusal({ id: 'fake', trainsOnInputs: false, testOnly: true }, 'public', { NODE_ENV: 'production' }), 'test provider in production');
-  assert.equal(providerRefusal({ id: 'anthropic', trainsOnInputs: false }, 'customer', { NODE_ENV: 'production' }), null);
+  assert.equal(providerRefusal({ id: 'anthropic', trainsOnInputs: false, budgeted: true }, 'customer', { NODE_ENV: 'production' }), null);
 
   const free = fakeProvider({ a: 1 }, { id: 'groq', trainsOnInputs: true });
   const r1 = await callStructured([free], { label: 't', system: 's', user: 'u', schema: S, dataClass: 'customer' }, DEV);

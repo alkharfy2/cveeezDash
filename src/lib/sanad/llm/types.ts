@@ -53,6 +53,7 @@ interface ProviderIdentity {
   trainsOnInputs: boolean;
   /** Test doubles must never answer production requests. */
   testOnly?: boolean;
+  readonly budgeted?: boolean;
 }
 
 export interface SanadLlmProvider extends ProviderIdentity {
@@ -87,11 +88,12 @@ export interface SanadStructuredResult<T> {
 }
 
 export function providerRefusal(
-  p: Pick<ProviderIdentity, 'id' | 'trainsOnInputs' | 'testOnly'>,
+  p: Pick<ProviderIdentity, 'id' | 'trainsOnInputs' | 'testOnly' | 'budgeted'>,
   dataClass: SanadDataClass,
   env: SanadEnv = process.env,
 ): string | null {
   if (p.testOnly && env.NODE_ENV === 'production') return 'test provider in production';
+  if (!p.testOnly && !p.budgeted) return 'provider is not budgeted';
   if (dataClass === 'customer') {
     if (p.trainsOnInputs) return 'provider may train on customer data';
     if (!p.testOnly && !CUSTOMER_DATA_PROVIDERS.some((id) => id === p.id)) return 'provider not on the customer-data allowlist';

@@ -1,6 +1,6 @@
 import type { SanadLlmProvider } from '../types';
 import { structuredJsonSchema } from '../schema';
-import { postJson, requiredMaxTokens, type ProviderOptions } from './http';
+import { isTestEndpoint, postJson, requiredMaxTokens, type ProviderOptions } from './http';
 
 interface GeminiResponse {
   candidates?: { content?: { parts?: { text?: string }[] } }[];
@@ -8,8 +8,9 @@ interface GeminiResponse {
 }
 
 export function geminiPaidProvider({ apiKey, model, baseUrl = 'https://generativelanguage.googleapis.com', paidConfirmed, timeoutMs }: ProviderOptions & { model: string; paidConfirmed: boolean }): SanadLlmProvider {
+  const testOnly = isTestEndpoint(baseUrl, 'https://generativelanguage.googleapis.com');
   return {
-    id: 'gemini-paid', model, trainsOnInputs: !paidConfirmed,
+    id: 'gemini-paid', model, trainsOnInputs: !paidConfirmed, testOnly,
     async structured(req) {
       const body = {
         systemInstruction: { parts: [{ text: req.system + '\n\nAnswer with JSON only, matching this JSON Schema:\n' + JSON.stringify(structuredJsonSchema(req)) }] },

@@ -4,7 +4,7 @@ import { sanadLog } from '../redact';
 import type { SanadBlobStore } from './blob-store';
 
 export type SanadFileKind = 'cv' | 'voice' | 'image' | 'pdf' | 'kit';
-export type SanadFileStatus = 'pending' | 'active' | 'revoked' | 'purged';
+export type SanadFileStatus = 'pending' | 'active' | 'revoked' | 'purging' | 'purged';
 export interface SanadFile {
   kind: SanadFileKind;
   subjectKey: string;
@@ -21,6 +21,7 @@ export interface SanadFile {
 
 export interface SanadFileDeps { db: Firestore; store: SanadBlobStore }
 export const SANAD_FILES_COLLECTION = 'sanad_files';
+export const SANAD_FILE_SUBJECTS_COLLECTION = 'sanad_file_subjects';
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const TYPES: Record<SanadFileKind, readonly string[]> = {
   cv: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
@@ -42,13 +43,17 @@ export function validFileId(fileId: string): boolean {
   return /^[A-Za-z0-9_-]{1,128}$/.test(fileId);
 }
 
+export function validSubjectKey(subjectKey: string): boolean {
+  return /^[A-Za-z0-9_-]{8,128}$/.test(subjectKey);
+}
+
 export async function storeFile(
   { db, store }: SanadFileDeps,
   input: { kind: SanadFileKind; subjectKey: string; bytes: Uint8Array; contentType: string },
-): Promise<{ fileId: string; error?: 'blob_put_failed' }> {
+): Promise<{ fileId: string; error?: 'blob_put_failed' } | { error: 'subject_revoked'; fileId?: never }> {
   const contentType = normalizeFileContentType(input.contentType);
   if (!allowedFileContentType(input.kind, contentType) || input.bytes.byteLength === 0
-    || input.bytes.byteLength > MAX_FILE_BYTES || !input.subjectKey.trim()) {
+    || input.bytes.byteLength > MAX_FILE_BYTES || !validSubjectKey(input.subjectKey)) {
     throw new Error('Invalid Sanad file');
   }
   // Own the buffer so callers cannot change the bytes after validation or hashing.
@@ -56,12 +61,18 @@ export async function storeFile(
   const fileId = randomBytes(16).toString('base64url');
   const objectKey = `sanad/${input.kind}/${fileId}`;
   const ref = db.collection(SANAD_FILES_COLLECTION).doc(fileId);
+  const subjectRef = db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(input.subjectKey);
   const metadata: SanadFile = {
     kind: input.kind, subjectKey: input.subjectKey, objectKey, contentType,
     bytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex'),
     status: 'pending', createdAt: new Date(),
   };
-  await ref.create(metadata);
+  const created = await db.runTransaction(async (tx) => {
+    if ((await tx.get(subjectRef)).data()?.revoked) return false;
+    tx.create(ref, metadata);
+    return true;
+  });
+  if (!created) return { error: 'subject_revoked' };
   try {
     await store.put(objectKey, bytes, contentType);
   } catch {
@@ -70,9 +81,14 @@ export async function storeFile(
     return { fileId, error: 'blob_put_failed' };
   }
   const purged = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    if (snap.data()?.status === 'pending') tx.update(ref, { status: 'active' });
-    return !snap.exists || snap.data()?.status === 'purged';
+    const [snap, subject] = await Promise.all([tx.get(ref), tx.get(subjectRef)]);
+    if (snap.data()?.status === 'pending') {
+      const barrier = subject.data();
+      tx.update(ref, barrier?.revoked
+        ? { status: 'revoked', revokedAt: barrier.revokedAt, revokeReason: barrier.reason }
+        : { status: 'active' });
+    }
+    return !snap.exists || ['purging', 'purged'].includes(snap.data()?.status);
   });
   // A purge racing the upload must also remove a blob that arrived after deletion.
   if (purged) await store.delete(objectKey);
@@ -91,6 +107,8 @@ export async function revokeFile(db: Firestore, fileId: string, reason: string):
 }
 
 export async function revokeSubjectFiles(db: Firestore, subjectKey: string, reason: string): Promise<void> {
+  if (!validSubjectKey(subjectKey)) throw new Error('Invalid Sanad subject');
+  await db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectKey).set({ revoked: true, revokedAt: new Date(), reason });
   const files = await db.collection(SANAD_FILES_COLLECTION).where('subjectKey', '==', subjectKey).get();
   for (const doc of files.docs) {
     if (['active', 'pending'].includes(doc.data().status)) await revokeFile(db, doc.id, reason);
@@ -100,13 +118,17 @@ export async function revokeSubjectFiles(db: Firestore, subjectKey: string, reas
 export async function purgeFile({ db, store }: SanadFileDeps, fileId: string): Promise<void> {
   if (!validFileId(fileId)) return;
   const ref = db.collection(SANAD_FILES_COLLECTION).doc(fileId);
-  const snap = await ref.get();
-  const data = snap.data();
-  if (!data || data.status === 'purged') return;
-  await store.delete(data.objectKey);
+  const objectKey = await db.runTransaction(async (tx) => {
+    const data = (await tx.get(ref)).data();
+    if (!data || data.status === 'purged') return null;
+    tx.update(ref, { status: 'purging' });
+    return data.objectKey as string;
+  });
+  if (objectKey === null) return;
+  await store.delete(objectKey);
   await db.runTransaction(async (tx) => {
     const current = (await tx.get(ref)).data();
-    if (!current || current.status === 'purged') return;
+    if (!current || current.status !== 'purging') return;
     tx.set(ref, { kind: current.kind, subjectKey: current.subjectKey, status: 'purged', purgedAt: new Date() });
   });
 }
@@ -114,7 +136,7 @@ export async function purgeFile({ db, store }: SanadFileDeps, fileId: string): P
 export async function readFileForSubject(
   { db, store }: SanadFileDeps, fileId: string, subjectKey: string,
 ): Promise<{ bytes: Uint8Array; contentType: string } | null> {
-  if (!validFileId(fileId)) return null;
+  if (!validFileId(fileId) || !validSubjectKey(subjectKey)) return null;
   const data = (await db.collection(SANAD_FILES_COLLECTION).doc(fileId).get()).data();
   if (!data || data.status !== 'active' || data.subjectKey !== subjectKey) return null;
   const blob = await store.get(data.objectKey);

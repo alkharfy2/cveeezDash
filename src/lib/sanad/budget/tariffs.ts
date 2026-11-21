@@ -4,7 +4,7 @@ import { structuredJsonSchema } from '../llm/schema';
 interface TariffVersion {
   id: string;
   provider: string;
-  model: string | RegExp;
+  model: string | readonly string[];
   validFrom: string;
   validUntil: string;
   source: string;
@@ -34,7 +34,7 @@ export const TARIFFS: readonly SanadTariff[] = [
     kind: 'llm', inMicroUsdPerMTok: 100_000, outMicroUsdPerMTok: 500_000, imageTokenBound: 2_000,
   },
   {
-    id: 'gemini-flash-2027-01-01', provider: 'gemini-paid', model: /^gemini-.*flash/,
+    id: 'gemini-flash-2027-01-01', provider: 'gemini-paid', model: ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash'],
     validFrom: '2026-11-19', validUntil: '2027-07-01', checkedOn: '2026-11-19',
     source: 'ai.google.dev/gemini-api/docs/pricing, DECISIONS.md 2026-11-19',
     // The moving alias uses the higher announced price to keep reservations conservative.
@@ -50,7 +50,7 @@ export const TARIFFS: readonly SanadTariff[] = [
 
 export function findTariff(provider: string, model: string, nowMs: number): SanadTariff | null {
   return TARIFFS.find((t) => t.provider === provider
-    && (typeof t.model === 'string' ? t.model === model : t.model.test(model))
+    && (typeof t.model === 'string' ? t.model === model : t.model.includes(model))
     && nowMs >= Date.parse(t.validFrom) && nowMs <= Date.parse(t.validUntil)) ?? null;
 }
 

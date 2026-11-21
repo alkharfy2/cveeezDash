@@ -2,12 +2,18 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { sanadLog } from '../sanad/redact';
 import { memoryBlobStore, type SanadBlobStore } from '../sanad/storage/blob-store';
 import { MAX_FILE_BYTES, purgeFile, readFileForSubject, revokeFile, revokeSubjectFiles, storeFile } from '../sanad/storage/files';
 import { mintFileToken } from '../sanad/storage/links';
 import { handleSanadFileRequest } from '../sanad/storage/serve';
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 // L2: only the demo Firestore emulator is allowed; blobs remain in memory.
 async function main() {
@@ -85,8 +91,10 @@ async function main() {
     const a = await storeFile(deps, { kind: 'voice', subjectKey: subjectA, bytes, contentType: ' audio/ogg; codecs=opus ' });
     assert.equal((await db.doc(`sanad_files/${a.fileId}`).get()).data()!.contentType, 'audio/ogg');
     const b = await storeFile(deps, { kind: 'image', subjectKey: subjectB, bytes, contentType: 'image/png' });
+    assert.ok(b.fileId);
     const failingStore: SanadBlobStore = { ...store, async put() { throw new Error('private request payload'); } };
     const failed = await storeFile({ db, store: failingStore }, { kind: 'kit', subjectKey: subjectA, bytes, contentType: 'application/pdf' });
+    assert.ok(failed.fileId);
     assert.deepEqual(failed, { fileId: failed.fileId, error: 'blob_put_failed' });
     assert.equal((await db.doc(`sanad_files/${failed.fileId}`).get()).data()!.status, 'pending');
     assert.deepEqual(await handleSanadFileRequest(mintFileToken(failed.fileId, { audience: 'staff' }, env, nowMs), handlerDeps), denied);
@@ -123,15 +131,121 @@ async function main() {
       await store.put(objectKey, data, type);
       await revokeFile(db, objectKey.split('/')[2], 'upload revoked');
     } };
-    const raced = await storeFile({ db, store: revokeDuringPut }, { kind: 'pdf', subjectKey: subjectA, bytes, contentType: 'application/pdf' });
+    const raced = await storeFile({ db, store: revokeDuringPut }, { kind: 'pdf', subjectKey: subjectB, bytes, contentType: 'application/pdf' });
     assert.equal((await db.doc(`sanad_files/${raced.fileId}`).get()).data()!.status, 'revoked');
     const purgeDuringPut: SanadBlobStore = { ...store, async put(objectKey, data, type) {
       await purgeFile(deps, objectKey.split('/')[2]);
       await store.put(objectKey, data, type);
     } };
-    const purgedRace = await storeFile({ db, store: purgeDuringPut }, { kind: 'pdf', subjectKey: subjectA, bytes, contentType: 'application/pdf' });
+    const purgedRace = await storeFile({ db, store: purgeDuringPut }, { kind: 'pdf', subjectKey: subjectB, bytes, contentType: 'application/pdf' });
     assert.equal((await db.doc(`sanad_files/${purgedRace.fileId}`).get()).data()!.status, 'purged');
     assert.equal(store.contents.has(`sanad/pdf/${purgedRace.fileId}`), false);
+
+    // Hold the first delete open while the upload writes bytes and attempts activation.
+    const putStarted = deferred();
+    const allowPut = deferred();
+    const deleteStarted = deferred();
+    const allowDelete = deferred();
+    const racingBlobs = memoryBlobStore();
+    let racingKey = '';
+    let deletes = 0;
+    const pausedStore: SanadBlobStore = {
+      ...racingBlobs,
+      async put(key, data, type) {
+        racingKey = key;
+        putStarted.resolve();
+        await allowPut.promise;
+        await racingBlobs.put(key, data, type);
+      },
+      async delete(key) {
+        await racingBlobs.delete(key);
+        if (++deletes === 1) { deleteStarted.resolve(); await allowDelete.promise; }
+      },
+    };
+    const racingDeps = { db, store: pausedStore };
+    const uploading = storeFile(racingDeps, { kind: 'pdf', subjectKey: subjectB, bytes, contentType: 'application/pdf' });
+    await putStarted.promise;
+    const racingId = racingKey.split('/')[2];
+    const purging = purgeFile(racingDeps, racingId);
+    try {
+      await deleteStarted.promise;
+      const racingToken = mintFileToken(racingId, { audience: 'transport' }, env, nowMs);
+      assert.equal((await handleSanadFileRequest(racingToken, { ...handlerDeps, store: pausedStore })).status, 404);
+      allowPut.resolve();
+      await uploading;
+    } finally {
+      allowPut.resolve();
+      allowDelete.resolve();
+      await Promise.allSettled([uploading, purging]);
+    }
+    await purging;
+    assert.equal(racingBlobs.contents.has(racingKey), false, 'an upload cannot leave bytes behind after the first delete');
+    const racedTombstone = (await db.doc(`sanad_files/${racingId}`).get()).data()!;
+    assert.equal(racedTombstone.status, 'purged');
+    assert.equal(racedTombstone.objectKey, undefined);
+
+    // A failed delete leaves its object identity available for the next purge attempt.
+    const retryFile = await storeFile(deps, { kind: 'pdf', subjectKey: subjectB, bytes, contentType: 'application/pdf' });
+    assert.ok(retryFile.fileId);
+    await assert.rejects(purgeFile({ db, store: { ...store, async delete() { throw new Error('test delete failure'); } } }, retryFile.fileId));
+    const retryData = (await db.doc(`sanad_files/${retryFile.fileId}`).get()).data()!;
+    assert.equal(retryData.status, 'purging');
+    assert.ok(retryData.objectKey);
+    await purgeFile(deps, retryFile.fileId);
+    assert.equal(store.contents.has(retryData.objectKey), false);
+    assert.equal((await db.doc(`sanad_files/${retryFile.fileId}`).get()).data()!.status, 'purged');
+
+    // Pause both metadata creation entry points so revocation wins before any document exists.
+    const beforeCreate = deferred();
+    const allowCreate = deferred();
+    let lateFileId = '';
+    const delayedDb = Object.create(db) as Firestore;
+    delayedDb.collection = ((path: string) => {
+      const collection = db.collection(path);
+      if (path === 'sanad_files') {
+        const originalDoc = collection.doc.bind(collection);
+        collection.doc = ((id: string) => {
+          lateFileId = id;
+          const fileRef = originalDoc(id);
+          const originalCreate = fileRef.create.bind(fileRef);
+          fileRef.create = async (...args) => { beforeCreate.resolve(); await allowCreate.promise; return originalCreate(...args); };
+          return fileRef;
+        }) as typeof collection.doc;
+      }
+      return collection;
+    }) as Firestore['collection'];
+    delayedDb.runTransaction = (async (...args: Parameters<Firestore['runTransaction']>) => {
+      beforeCreate.resolve();
+      await allowCreate.promise;
+      return db.runTransaction(...args);
+    }) as Firestore['runTransaction'];
+    const blockedSubject = `blocked_${app.name}`;
+    const beforePuts = store.calls.put.length;
+    const lateUpload = storeFile({ db: delayedDb, store }, { kind: 'pdf', subjectKey: blockedSubject, bytes, contentType: 'application/pdf' });
+    try {
+      await beforeCreate.promise;
+      await revokeSubjectFiles(db, blockedSubject, 'subject removed before metadata');
+    } finally { allowCreate.resolve(); }
+    assert.deepEqual(await lateUpload, { error: 'subject_revoked' });
+    assert.equal(store.calls.put.length, beforePuts);
+    assert.equal((await db.collection('sanad_files').where('subjectKey', '==', blockedSubject).get()).empty, true);
+    assert.equal((await handleSanadFileRequest(mintFileToken(lateFileId, { audience: 'transport' }, env, nowMs), handlerDeps)).status, 404);
+    const barrier = (await db.doc(`sanad_file_subjects/${blockedSubject}`).get()).data()!;
+    assert.equal(barrier.revoked, true);
+    assert.ok(barrier.revokedAt);
+    assert.equal(barrier.reason, 'subject removed before metadata');
+
+    const activationSubject = `activation_${app.name}`;
+    const barrierDuringPut: SanadBlobStore = { ...store, async put(key, data, type) {
+      await store.put(key, data, type);
+      await db.doc(`sanad_file_subjects/${activationSubject}`).set({ revoked: true, revokedAt: new Date(), reason: 'activation barrier' });
+    } };
+    const blockedActivation = await storeFile({ db, store: barrierDuringPut }, { kind: 'pdf', subjectKey: activationSubject, bytes, contentType: 'application/pdf' });
+    assert.ok(blockedActivation.fileId);
+    const activationData = (await db.doc(`sanad_files/${blockedActivation.fileId}`).get()).data()!;
+    assert.equal(activationData.status, 'revoked');
+    assert.equal(activationData.revokeReason, 'activation barrier');
+    assert.equal((await handleSanadFileRequest(mintFileToken(blockedActivation.fileId, { audience: 'customer' }, env, nowMs), handlerDeps)).status, 404);
 
     // Exercise every accepted MIME type, including the exact size boundary.
     for (const [kind, types] of [

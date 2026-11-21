@@ -22,14 +22,16 @@ async function reserve(options: SanadBudgetOptions, amount: number | null, nowMs
 export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOptions): SanadLlmProvider {
   return {
     ...provider,
+    budgeted: true,
     async structured(req) {
+      const snapshot = { ...req, images: req.images?.map((image) => ({ ...image })) };
       const nowMs = options.nowMs ?? Date.now();
       const tariff = findTariff(provider.id, provider.model, nowMs);
       if (!tariff || tariff.kind !== 'llm') throw new SanadBudgetDenied('no_tariff');
-      const reservation = await reserve(options, llmReserveMicroUsd(req, tariff), nowMs);
+      const reservation = await reserve(options, llmReserveMicroUsd(snapshot, tariff), nowMs);
       let answer: SanadProviderAnswer | null;
       try {
-        answer = await provider.structured(req);
+        answer = await provider.structured(snapshot);
       } catch (err) {
         await settleBudget(options.db, { ...reservation, actual: null });
         throw err;
@@ -43,14 +45,17 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
 export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBudgetOptions): SanadTranscriber {
   return {
     ...transcriber,
+    budgeted: true,
     async transcribe(req) {
+      const snapshot = { ...req, bytes: Uint8Array.from(req.bytes) };
       const nowMs = options.nowMs ?? Date.now();
       const tariff = findTariff(transcriber.id, transcriber.model, nowMs);
       if (!tariff || tariff.kind !== 'audio') throw new SanadBudgetDenied('no_tariff');
-      const reservation = await reserve(options, audioReserveMicroUsd(req.durationBoundSeconds, tariff), nowMs);
+      const seconds = Math.max(snapshot.durationBoundSeconds, Math.ceil(snapshot.bytes.byteLength * 8 / 4000));
+      const reservation = await reserve(options, audioReserveMicroUsd(seconds, tariff), nowMs);
       let answer: Awaited<ReturnType<SanadTranscriber['transcribe']>>;
       try {
-        answer = await transcriber.transcribe(req);
+        answer = await transcriber.transcribe(snapshot);
       } catch (err) {
         await settleBudget(options.db, { ...reservation, actual: null });
         throw err;

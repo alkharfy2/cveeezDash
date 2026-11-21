@@ -2,7 +2,7 @@
 
 > **الملف التنفيذي المقابل:** `src/lib/mcp/registry.ts` — كل ما في هذا المستند مطبَّق هناك في الكود.
 > **تاريخ الاكتشاف:** 2026-07-23
-> **عدد المسارات:** 131 مسار حي (122 مجموعة top-level + 9 مسارات subcollection)، مُمثَّلة بـ **129 مدخلًا** في `MCP_COLLECTIONS` (تحديث Sanad: 2026-11-21).
+> **عدد المسارات:** 132 مسار حي (123 مجموعة top-level + 9 مسارات subcollection)، مُمثَّلة بـ **130 مدخلًا** في `MCP_COLLECTIONS` (تحديث Sanad: 2026-11-21).
 
 ---
 
@@ -22,7 +22,7 @@
 
 **مستثنى عمدًا:** `whatsapp_sales_conversations` — خطأ إملائي ميت (اسمها الصحيح `sales_whatsapp_conversations`). تُقرأ في مكان واحد فقط، والمجموعة فارغة دائمًا. لم تُدرَج حتى لا تُنتِج نتائج فارغة مضلِّلة.
 
-**لماذا 129 مدخلًا لـ 131 مسارًا:** مجموعة `notes` الفرعية مشتركة بين ثلاث مجموعات أب (`whatsapp_conversations`, `sales_whatsapp_conversations`, `gateway_conversations`) لأنها تُكتب من helper واحد بمعامل — وأسماء السجل يجب أن تكون فريدة، فأُدرجت مرة واحدة بنمط يغطّي الثلاثة.
+**لماذا 130 مدخلًا لـ 132 مسارًا:** مجموعة `notes` الفرعية مشتركة بين ثلاث مجموعات أب (`whatsapp_conversations`, `sales_whatsapp_conversations`, `gateway_conversations`) لأنها تُكتب من helper واحد بمعامل — وأسماء السجل يجب أن تكون فريدة، فأُدرجت مرة واحدة بنمط يغطّي الثلاثة.
 
 **رموز الحساسية:** `PII` بيانات شخصية لعملاء/موظفين · `FIN` مال · `AUTH` بيانات اعتماد/توكنات/مفاتيح إجابات · `INT` تشغيلي داخلي.
 
@@ -30,7 +30,7 @@
 
 ---
 
-## ٢. الجدول الكامل — 131 مسارًا
+## ٢. الجدول الكامل — 132 مسارًا
 
 ### Core business (13)
 
@@ -258,7 +258,7 @@ Read redaction: `ALWAYS_STRIP` in `serialize.ts` only checks top-level field nam
 
 Payroll v4 is explicit per-user opt-in: `usesPolicy4` (`src/lib/kpi/policy.ts:3`) requires `payrollPolicyVersion === 4` and an effective cycle at least `2026-10`. `cycleBounds` (`src/lib/kpi/cycle.ts:21`) starts the inaugural cycle on **2026-10-01**, including October 1–8, and ends it on November 9. **2026-10-09** is `ATTENDANCE_RULES_V4_FROM` (`src/lib/attendance/deductions.ts:27`), not the cycle start. `get_salary_month` retains its monthly logic and points callers to `payroll_statements` / `kpi_cycle` through the generic read tools.
 
-### Sanad (10 read-only entries)
+### Sanad (11 read-only entries)
 
 All rows below are `readable: true`, `write: locked`. Browser SDK access stays closed: `firestore.rules` has no Sanad collection matches. Budget `reservations` subcollections are deliberately excluded.
 
@@ -273,7 +273,8 @@ All rows below are `readable: true`, `write: locked`. Browser SDK access stays c
 | `sanad_vacancy_rounds` | top | Current recruitment-round pointer per employer, role, place and title seniority. | `round`: number; `vacancyId`: string \| null; `lastSeenMs`: number; `updatedAt`: Date | INT | — | `lastSeenMs` | src/lib/sanad/jobs/store.ts |
 | `sanad_vacancies` | top | Canonical vacancies whose freshness, channels and eligibility are rebuilt from current posting members. | `employerId`: string; `roleId`: string \| null; `track`: string \| null; `title`: string; `governorate`: string \| null; `metro`: string \| null; `titleSeniority`: string; `seniority`: string; `publishers`: string[]; `members`: Record<string, { disposition: string; channel: 'email'\|'site'\|null; earliestMs: number\|null; lastSeenMs: number; ambiguous: boolean }>; `memberCount`: number; `earliestMs`: number \| null; `lastSeenMs`: number; `dispositions`: string[]; `eligible`: boolean; `eligibleEmail`: boolean; `eligibleKit`: boolean; `ambiguousIdentity`: boolean; `base`: string; `round`: number; `createdAt`: Date?; `updatedAt`: Date | INT | — | `updatedAt` | src/lib/sanad/jobs/store.ts |
 | `sanad_searches` | top | Per-day search cache with fenced leases to prevent duplicate paid requests and stale writes. | `state`: 'leased'\|'complete'\|'partial'\|'failed'; `fence`: number; `leaseOwner`: string; `leaseUntilMs`: number \| null; `postingIds`: string[]?; `requests`: number?; `error`: string \| null?; `finishedAt`: Date?; `updatedAt`: Date | INT | — | `updatedAt` | src/lib/sanad/jobs/store.ts |
-| `sanad_files` | top | Private customer file metadata and revocation/purge state; blobs remain in private object storage. | `kind`: 'cv'\|'voice'\|'image'\|'pdf'\|'kit'; `subjectKey`: string; `status`: 'pending'\|'active'\|'revoked'\|'purged'; `objectKey`: string?; `contentType`: string?; `bytes`: number?; `sha256`: string?; `createdAt`: Date?; `revokedAt`: Date?; `revokeReason`: string?; `purgedAt`: Date? | PII | — | `__name__` | src/lib/sanad/storage/files.ts |
+| `sanad_files` | top | Private customer file metadata and revocation/purge state; blobs remain in private object storage. | `kind`: 'cv'\|'voice'\|'image'\|'pdf'\|'kit'; `subjectKey`: string; `status`: 'pending'\|'active'\|'revoked'\|'purging'\|'purged'; `objectKey`: string?; `contentType`: string?; `bytes`: number?; `sha256`: string?; `createdAt`: Date?; `revokedAt`: Date?; `revokeReason`: string?; `purgedAt`: Date? | PII | — | `__name__` | src/lib/sanad/storage/files.ts |
+| `sanad_file_subjects` | top (`{subjectKey}`) | Subject revocation barrier checked before file creation and activation. | `revoked`: boolean; `revokedAt`: Date; `reason`: string | PII | — | `revokedAt` | src/lib/sanad/storage/files.ts |
 
 Concrete write locks:
 
@@ -289,10 +290,11 @@ Concrete write locks:
 | `sanad_vacancies` | vacancy aggregates are rebuilt from current posting members in the collector transaction, including detachments; direct writes fabricate fresh eligible supply without valid source postings |
 | `sanad_searches` | search claims and completion check the lease state and fencing counter in transactions; direct writes can let stale collectors overwrite postings or repeat paid searches already cached for the day |
 | `sanad_files` | file metadata gates customer access on every signed-link request and coordinates upload, revocation and purge with private storage; direct writes can reactivate revoked files or point a valid link at another blob |
+| `sanad_file_subjects` | subject barriers prevent in-flight uploads from activating after revocation; direct writes can reopen access to a revoked subject |
 
 `sanad_config` has no common stored timestamp. Purging a `sanad_files` document replaces it with kind, subject, status and purge time, removing `createdAt` and blob metadata. Both collections therefore default to Firestore document name (`__name__`), which exists on every document. Other defaults name fields written by the corresponding ledger or collector.
 
-**الإجمالي: 131 مسارًا / 129 مدخلًا** — 79 مدخلًا مقفولًا للكتابة، 2 field-locked، 3 محجوبة عن القراءة تمامًا. العدّ مبني على السجل التنفيذي الحالي؛ `notes` يمثل ثلاثة مسارات.
+**الإجمالي: 132 مسارًا / 130 مدخلًا** — 80 مدخلًا مقفولًا للكتابة، 2 field-locked، 3 محجوبة عن القراءة تمامًا. العدّ مبني على السجل التنفيذي الحالي؛ `notes` يمثل ثلاثة مسارات.
 
 ---
 

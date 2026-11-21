@@ -1,6 +1,6 @@
 import type { SanadLlmProvider } from '../types';
 import { structuredJsonSchema } from '../schema';
-import { postJson, requiredMaxTokens, type ProviderOptions } from './http';
+import { isTestEndpoint, postJson, requiredMaxTokens, type ProviderOptions } from './http';
 
 interface AnthropicResponse {
   stop_reason?: string;
@@ -9,8 +9,9 @@ interface AnthropicResponse {
 }
 
 export function anthropicProvider({ apiKey, model = 'claude-haiku-5-5', baseUrl = 'https://api.anthropic.com', timeoutMs }: ProviderOptions): SanadLlmProvider {
+  const testOnly = isTestEndpoint(baseUrl, 'https://api.anthropic.com');
   return {
-    id: 'anthropic', model, trainsOnInputs: false,
+    id: 'anthropic', model, trainsOnInputs: false, testOnly,
     async structured(req) {
       const body = {
         model, max_tokens: requiredMaxTokens(req.maxTokens), system: req.system,

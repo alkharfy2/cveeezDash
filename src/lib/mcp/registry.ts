@@ -11,8 +11,8 @@
  * `firestore.indexes.json`). See `MCP_DATA_MODEL.md` at the repo root for the
  * human-readable version of this table.
  *
- * 131 live Firestore paths are represented (122 top-level + 9 subcollection
- * paths) by 129 entries below: the three `notes`
+ * 132 live Firestore paths are represented (123 top-level + 9 subcollection
+ * paths) by 130 entries below: the three `notes`
  * subcollections (`whatsapp_conversations`, `sales_whatsapp_conversations`,
  * `gateway_conversations`) share one registry entry because they are written by
  * one parametrized helper and registry names must be unique.
@@ -2265,7 +2265,7 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     name: 'sanad_files', scope: 'top',
     purpose: 'Private customer file metadata and revocation/purge state; blobs remain in private object storage.',
     keyFields: {
-      kind: "'cv'|'voice'|'image'|'pdf'|'kit'", subjectKey: 'string', status: "'pending'|'active'|'revoked'|'purged'",
+      kind: "'cv'|'voice'|'image'|'pdf'|'kit'", subjectKey: 'string', status: "'pending'|'active'|'revoked'|'purging'|'purged'",
       objectKey: 'string?', contentType: 'string?', bytes: 'number?', sha256: 'string?', createdAt: 'Date?',
       revokedAt: 'Date?', revokeReason: 'string?', purgedAt: 'Date?',
     },
@@ -2273,6 +2273,15 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     lockReason: 'file metadata gates customer access on every signed-link request and coordinates upload, revocation and purge with private storage; direct writes can reactivate revoked files or point a valid link at another blob',
     // Purge removes createdAt and blob metadata, so identity order retains purged records.
     defaultOrderBy: '__name__',
+  },
+
+  {
+    name: 'sanad_file_subjects', scope: 'top',
+    purpose: 'Subject revocation barriers checked transactionally before creating or activating private files.',
+    keyFields: { revoked: 'boolean', revokedAt: 'Date', reason: 'string' },
+    sensitivity: ['PII'], readable: true, write: 'locked',
+    lockReason: 'subject barriers prevent in-flight uploads from activating after revocation; direct writes can reopen access to a revoked subject',
+    defaultOrderBy: 'revokedAt',
   },
 
   // ── Infra / misc ───────────────────────────────────────────────────────────

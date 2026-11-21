@@ -5,6 +5,19 @@ export interface ProviderOptions {
   timeoutMs?: number;
 }
 
+/** An overridden endpoint must not inherit a trusted provider's data guarantees. */
+export function isTestEndpoint(baseUrl: string, officialOrigin: string): boolean {
+  const url = new URL(baseUrl);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('Invalid Sanad provider endpoint');
+  }
+  if (['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return true;
+  if (url.origin !== officialOrigin || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('Invalid Sanad provider endpoint');
+  }
+  return false;
+}
+
 export class SanadProviderHttpError extends Error {
   constructor(public readonly status: number) {
     super(`Sanad provider HTTP ${status}`);

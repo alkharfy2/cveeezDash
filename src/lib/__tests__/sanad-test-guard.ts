@@ -18,12 +18,17 @@ export function isLoopbackUrl(input: string | URL): boolean {
 }
 
 const realFetch = globalThis.fetch;
+
+if (process.env.FIRESTORE_EMULATOR_HOST && !isLoopbackUrl(`http://${process.env.FIRESTORE_EMULATOR_HOST}`)) {
+  throw new Error('[sanad L0 guard] FIRESTORE_EMULATOR_HOST must be loopback');
+}
 globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
   const url = typeof input === 'string' || input instanceof URL ? String(input) : input.url;
   if (!isLoopbackUrl(url)) {
     return Promise.reject(new Error(`[sanad L0 guard] blocked non-loopback request in a test: ${new URL(url).host}`));
   }
-  return realFetch(input, init);
+  // Reject redirects before fetch can open a connection to a second destination.
+  return realFetch(input, { ...init, redirect: 'error' });
 }) as typeof fetch;
 
 function isLoopbackTarget(args: unknown[]): boolean {
@@ -39,6 +44,16 @@ function isLoopbackTarget(args: unknown[]): boolean {
   return LOOPBACK.has(hostname);
 }
 
+function isLoopbackSocket(args: unknown[]): boolean {
+  const first = args[0];
+  if (typeof first === 'string') return true; // A string is a unix socket or named pipe path.
+  const options = (typeof first === 'object' && first !== null ? first : undefined) as
+    { path?: unknown; host?: unknown; hostname?: unknown } | undefined;
+  if (typeof options?.path === 'string') return true;
+  const host = options?.host ?? options?.hostname ?? (typeof args[1] === 'string' ? args[1] : 'localhost');
+  return typeof host === 'string' && LOOPBACK.has(host.toLowerCase());
+}
+
 // Patch the shared CommonJS objects so SDKs and ESM consumers use the same guard.
 const requireBuiltin = createRequire(join(process.cwd(), 'package.json'));
 for (const name of ['node:http', 'node:https']) {
@@ -51,11 +66,24 @@ for (const name of ['node:http', 'node:https']) {
     } as typeof original;
   }
 }
+for (const [name, methods] of [
+  ['node:net', ['connect', 'createConnection']], ['node:tls', ['connect']],
+] as const) {
+  const client = requireBuiltin(name) as Record<string, (...args: unknown[]) => unknown>;
+  for (const method of methods) {
+    const original = client[method];
+    client[method] = function (this: unknown, ...args: unknown[]) {
+      if (!isLoopbackSocket(args)) throw new Error('[sanad L0 guard] blocked non-loopback socket in a test');
+      return Reflect.apply(original, this, args);
+    };
+  }
+}
 syncBuiltinESMExports();
 
 // Production credentials never belong in a test process.
 for (const name of Object.keys(process.env)) {
-  if (/(API_KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|ACCESS_KEY)/i.test(name)
+  if (['FIRESTORE_EMULATOR_HOST', 'GCLOUD_PROJECT', 'NODE_ENV'].includes(name)) continue;
+  if (/(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL|HMAC|SIGNING)/i.test(name)
     || /^(SANAD_R2_|SANAD_FILE_LINK_KEY|GEMINI_API_KEY|GOOGLE_GENAI|FIREBASE_SERVICE_ACCOUNT)/i.test(name)
     || name === 'GOOGLE_APPLICATION_CREDENTIALS') delete process.env[name];
 }

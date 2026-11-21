@@ -5,6 +5,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
+import tls from 'node:tls';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import { isLoopbackUrl } from './sanad-test-guard';
@@ -50,6 +53,10 @@ function importSpecifiers(source: ts.SourceFile): string[] {
   return specifiers;
 }
 
+function forbiddenSpecifier(specifier: string): boolean {
+  return FORBIDDEN.some((pattern) => pattern.test(specifier) || pattern.test(`'${specifier}'`));
+}
+
 function consoleCalls(source: ts.SourceFile): boolean {
   let found = false;
   function visit(node: ts.Node): void {
@@ -75,6 +82,24 @@ async function main() {
   assert.throws(() => http.request('http://127.0.0.1', { hostname: 'example.com' }), /\[sanad L0 guard\]/);
   const sharedHttp = createRequire(join(process.cwd(), 'package.json'))('node:http') as typeof http;
   assert.throws(() => sharedHttp.request('http://example.com'), /\[sanad L0 guard\]/);
+  assert.throws(() => net.connect(443, 'example.com'), /\[sanad L0 guard\]/);
+  assert.throws(() => net.createConnection({ host: 'example.com', port: 443 }), /\[sanad L0 guard\]/);
+  assert.throws(() => tls.connect({ host: 'example.com', port: 443 }), /\[sanad L0 guard\]/);
+  const sharedNet = createRequire(join(process.cwd(), 'package.json'))('node:net') as typeof net;
+  assert.throws(() => sharedNet.connect(443, 'example.com'), /\[sanad L0 guard\]/);
+  const redirect = http.createServer((_req, res) => {
+    res.writeHead(307, { Location: 'http://example.com/' });
+    res.end();
+  });
+  await new Promise<void>((resolve) => redirect.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = redirect.address();
+    assert.ok(address && typeof address !== 'string');
+    await assert.rejects(fetch(`http://127.0.0.1:${address.port}`, { method: 'POST', body: 'x' }));
+  } finally {
+    redirect.closeAllConnections();
+    await new Promise<void>((resolve, reject) => redirect.close((err) => err ? reject(err) : resolve()));
+  }
   const server = http.createServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -92,15 +117,29 @@ async function main() {
     req.end();
   });
   assert.equal(process.env.JSEARCH_API_KEY, undefined, 'production keys are removed from test processes');
-  for (const name of Object.keys(process.env)) {
-    assert.ok(!/(API_KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|ACCESS_KEY)/i.test(name)
-      && !/^(SANAD_R2_|SANAD_FILE_LINK_KEY|GEMINI_API_KEY|GOOGLE_GENAI|FIREBASE_SERVICE_ACCOUNT)/i.test(name)
-      && name !== 'GOOGLE_APPLICATION_CREDENTIALS', 'production credentials are stripped');
-  }
+  const tsxCli = createRequire(join(process.cwd(), 'package.json')).resolve('tsx/cli');
+  const planted = ['WAHA_WEBHOOK_HMAC_KEY', 'X_SIGNING_SECRET', 'MY_PRIVATE_THING', 'SERVICE_CREDENTIALS_JSON'];
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, ...Object.fromEntries(planted.map((name) => [name, 'test-only-value'])),
+    FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', GCLOUD_PROJECT: 'demo-sanad', NODE_ENV: 'test' };
+  const script = "import './src/lib/__tests__/sanad-test-guard'; process.stdout.write(JSON.stringify(Object.keys(process.env)));";
+  const child = spawnSync(process.execPath, [tsxCli, '-e', script], { env: childEnv, encoding: 'utf8', timeout: 15_000 });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  const remaining = JSON.parse(child.stdout) as string[];
+  for (const name of planted) assert.ok(!remaining.includes(name), `${name} must be stripped`);
+  for (const name of ['FIRESTORE_EMULATOR_HOST', 'GCLOUD_PROJECT', 'NODE_ENV']) assert.ok(remaining.includes(name), name);
+  const remoteEmulator = spawnSync(process.execPath, [tsxCli, '-e', script], {
+    env: { ...childEnv, FIRESTORE_EMULATOR_HOST: 'example.com:8080' }, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.ifError(remoteEmulator.error);
+  assert.notEqual(remoteEmulator.status, 0);
+  assert.match(remoteEmulator.stderr, /\[sanad L0 guard\]/);
   console.log('✓ L0 guard: tests can only reach loopback; provider keys are stripped');
 
   // ── Import boundary ──
   const root = join(process.cwd(), 'src', 'lib', 'sanad');
+  const multiline = ts.createSourceFile('regression.ts', "import {\n  runStructuredPrompt,\n} from '@/ai/gateway';", ts.ScriptTarget.Latest, true);
+  assert.deepEqual(importSpecifiers(multiline).filter(forbiddenSpecifier), ['@/ai/gateway']);
   const offenders: string[] = [];
   for (const file of walk(root)) {
     const src = readFileSync(file, 'utf8');
@@ -108,7 +147,7 @@ async function main() {
     for (const line of imports) if (FORBIDDEN.some((re) => re.test(line))) offenders.push(`${relative(process.cwd(), file)}: ${line.trim()}`);
     const parsed = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
     for (const specifier of importSpecifiers(parsed)) {
-      if (FORBIDDEN.some((re) => re.test(specifier))) offenders.push(`${relative(process.cwd(), file)}: ${specifier}`);
+      if (forbiddenSpecifier(specifier)) offenders.push(`${relative(process.cwd(), file)}: ${specifier}`);
     }
     const localPath = relative(root, file).replace(/\\/g, '/');
     if (/(api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com)/i.test(src)

@@ -1,58 +1,66 @@
-const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL)/i;
+const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL|HMAC|SIGNING)/i;
 const MAX_LENGTH = 500;
 
-function stringify(input: unknown): string {
-  if (input instanceof Error) return `${input.name}: ${input.message}`;
-  if (typeof input === 'string') return input;
+function stringify(input: unknown, scrub: (value: string) => string): string {
+  if (input instanceof Error) return scrub(`${input.name}: ${input.message}`);
+  if (typeof input === 'string') return scrub(input);
   const seen = new WeakSet<object>();
   return JSON.stringify(input, (_key, value: unknown) => {
-    if (value instanceof Error) return `${value.name}: ${value.message}`;
-    if (typeof value === 'bigint' || typeof value === 'symbol') return String(value);
+    if (value instanceof Error) return scrub(`${value.name}: ${value.message}`);
+    if (typeof value === 'string') return scrub(value);
+    if (typeof value === 'bigint' || typeof value === 'symbol') return scrub(String(value));
     if (value !== null && typeof value === 'object') {
       if (seen.has(value)) return '[circular]';
       seen.add(value);
     }
     return value;
-  }) ?? String(input);
+  }) ?? scrub(String(input));
 }
 
 /** Scrub before truncating so a length limit cannot expose part of a credential. */
 export function redactForLog(input: unknown): string {
   try {
-    let text = stringify(input);
     const secrets = Object.entries(process.env)
       .filter(([name, value]) => SECRET_NAME.test(name) && value !== undefined && value.length >= 8)
-      .map(([, value]) => value!)
+      .flatMap(([, value]) => [value!, JSON.stringify(value!).slice(1, -1)])
       .sort((a, b) => b.length - a.length);
-    for (const secret of secrets) text = text.split(secret).join('[secret]');
+    const scrub = (value: string): string => {
+      let text = value;
+      for (const secret of secrets) text = text.split(secret).join('[secret]');
 
-    text = text
-      .replace(/\bsk-ant-[0-9A-Za-z_-]+/g, '[secret]')
-      .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '[secret]')
-      .replace(/\bgsk_[0-9A-Za-z]{10,}/g, '[secret]')
-      .replace(/\b(Bearer\s+)[^\s"'`,;<>]+/gi, '$1[secret]')
-      .replace(/\b(x-(?:goog-)?api-key\s*:\s*)[^\s"'`,;<>]+/gi, '$1[secret]')
-      .replace(/\beyJ[0-9A-Za-z_-]*\.[0-9A-Za-z_-]+\.[0-9A-Za-z_-]+/g, '[secret]')
-      .replace(/([?&](?:key|token|signature|sig|access_token|X-Amz-Signature|X-Amz-Credential)=)[^&#\s"'<>]*/gi, '$1[secret]');
+      text = text
+        .replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/g, '[secret]')
+        .replace(/\s/gu, ' ')
+        .replace(/\/api\/sanad\/files\/[^\s"'`?#]+/g, '/api/sanad/files/[token]')
+        .replace(/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])/g, '[secret]')
+        .replace(/\bsk-ant-[0-9A-Za-z_-]+/g, '[secret]')
+        .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '[secret]')
+        .replace(/\bgsk_[0-9A-Za-z]{10,}/g, '[secret]')
+        .replace(/\b(Bearer\s+)[^\s"'`,;<>]+/gi, '$1[secret]')
+        .replace(/\b(x-(?:goog-)?api-key\s*:\s*)[^\s"'`,;<>]+/gi, '$1[secret]')
+        .replace(/\beyJ[0-9A-Za-z_-]*\.[0-9A-Za-z_-]+\.[0-9A-Za-z_-]+/g, '[secret]')
+        .replace(/([?&](?:key|token|signature|sig|access_token|X-Amz-Signature|X-Amz-Credential)=)[^&#\s"'<>]*/gi, '$1[secret]');
 
-    text = text.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]+/gi, (raw) => {
-      const suffix = /[?#]/.test(raw) ? '?[redacted]' : '';
-      // Drop URL userinfo too: only the scheme, host and path belong in logs.
-      const base = raw.split(/[?#]/, 1)[0].replace(/(:\/\/)[^/]*@/, '$1');
-      return base + suffix;
-    });
-    text = text
-      .replace(/[0-9٠-٩۰-۹]+(?:-[0-9٠-٩۰-۹]+)*@(?:c\.us|lid|s\.whatsapp\.net|g\.us)\b/gi, '[wa-id]')
-      .replace(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,}\b/gi, '[email]')
-      .replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) - (digit <= '٩' ? 0x660 : 0x6f0)));
+      text = text.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]+/gi, (raw) => {
+        const suffix = /[?#]/.test(raw) ? '?[redacted]' : '';
+        // Drop URL userinfo too: only the scheme, host and path belong in logs.
+        const base = raw.split(/[?#]/, 1)[0].replace(/(:\/\/)[^/]*@/, '$1');
+        return base + suffix;
+      });
+      text = text
+        .replace(/[0-9٠-٩۰-۹]+(?:-[0-9٠-٩۰-۹]+)*@(?:c\.us|lid|s\.whatsapp\.net|g\.us)\b/gi, '[wa-id]')
+        .replace(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,}\b/gi, '[email]')
+        .replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) - (digit <= '٩' ? 0x660 : 0x6f0)));
 
-    // Match dates and times first so their separators never turn them into phone numbers.
-    text = text.split(/(\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?\b|\b\d{2}:\d{2}(?::\d{2})?\b|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b)/g)
-      .map((part, index) => index % 2 ? part : part
-        .replace(/(?<!\d)\d{14}(?!\d)/g, '[national-id]')
-        .replace(/(?<![\d+\-])\+?\d(?:[ -]*\d){7,14}(?![ -]*\d)/g, '[phone]'))
-      .join('');
-    return text.slice(0, MAX_LENGTH);
+      // Match dates and times first so their separators never turn them into phone numbers.
+      text = text.split(/(\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?\b|\b\d{2}:\d{2}(?::\d{2})?\b|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b)/g)
+        .map((part, index) => index % 2 ? part : part
+          .replace(/(?<!\d)\d{14}(?!\d)/g, '[national-id]')
+          .replace(/(?<![\d+\-])\+?\d(?:[ .()\-]*\d){7,14}(?![ .()\-]*\d)/g, '[phone]'))
+        .join('');
+      return text;
+    };
+    return scrub(stringify(input, scrub)).slice(0, MAX_LENGTH);
   } catch {
     // Untrusted errors may contain throwing getters, proxies or serialization hooks.
     return '[unserializable]';

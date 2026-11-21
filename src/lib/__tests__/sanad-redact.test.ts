@@ -1,16 +1,21 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { redactForLog, sanadLog } from '../sanad/redact';
+import { mintFileToken } from '../sanad/storage/links';
 
 async function main() {
+  const pemBody = Buffer.from('planted multiline private key body for redaction regression only').toString('base64');
   const planted = {
     SANAD_GEMINI_API_KEY: 'AIzaPLANTEDplantedPLANTED1234567890',
     CRON_SECRET: 'planted-cron-secret-xyz',
     SANAD_ANTHROPIC_KEY: 'sk-ant-planted-ANTHROPIC-1234567890',
     SANAD_TEST_CREDENTIAL: 'literal.$+[]-credential-xyz',
+    FIREBASE_PRIVATE_KEY: `-----BEGIN PRIVATE KEY-----\n${pemBody}\n${pemBody}\n-----END PRIVATE KEY-----\n`,
+    SANAD_FILE_LINK_KEY: Buffer.alloc(32, 43).toString('base64'),
   };
   const previous = Object.fromEntries(Object.keys(planted).map((name) => [name, process.env[name]]));
   Object.assign(process.env, planted);
+  const fileToken = mintFileToken('redaction-test-file', { audience: 'transport' });
   const originals = { log: console.log, warn: console.warn, error: console.error };
   const captured: string[] = [];
   const privateValues = [
@@ -22,6 +27,9 @@ async function main() {
   ];
   try {
     const sensitive = [
+      fileToken, `https://dash.cveeez.net/api/sanad/files/${fileToken}`,
+      JSON.stringify(planted.FIREBASE_PRIVATE_KEY),
+      '+20 (100) 123-4567', '0100.123.4567', '+20\u00a0100\u00a0123\u00a04567',
       ...Object.values(planted), 'person@example.test', '01001234567', '٠١٠٠١٢٣٤٥٦٧', '۰۱۰۰۱۲۳۴۵۶۷',
       '+20 100 123 4567', '201001234567@c.us', '12345678901234@lid',
       '201001234567@s.whatsapp.net', '201001234567-1234567890@g.us', '29811211234567',
@@ -47,6 +55,17 @@ async function main() {
     sanadLog.info(planted.CRON_SECRET, 'tag also redacts');
 
     const output = captured.join('\n');
+    assert.equal(redactForLog(fileToken), '[secret]');
+    assert.equal(redactForLog(mintFileToken('redaction-test-file', { audience: 'staff' }, { ...process.env, SANAD_FILE_LINK_KEY_ID: '-kid-' })), '[secret]');
+    assert.equal(redactForLog(`https://dash.cveeez.net/api/sanad/files/${fileToken}`), 'https://dash.cveeez.net/api/sanad/files/[token]');
+    assert.equal(redactForLog('/api/sanad/files/arbitrary-bearer?x=y'), '/api/sanad/files/[token]?x=y');
+    assert.ok(!output.includes(fileToken));
+    assert.ok(!output.includes(JSON.stringify(planted.FIREBASE_PRIVATE_KEY).slice(1, -1)));
+    for (let i = 0; i <= pemBody.length - 20; i++) assert.ok(!output.includes(pemBody.slice(i, i + 20)), 'PEM body slices never survive');
+    for (const phone of ['+20 (100) 123-4567', '0100.123.4567', '+20\u00a0100\u00a0123\u00a04567']) {
+      assert.equal(redactForLog(phone), '[phone]');
+    }
+    assert.equal(redactForLog('-----BEGIN RSA PRIVATE KEY-----\nunlisted-pem-body\n-----END RSA PRIVATE KEY-----'), '[secret]');
     for (const value of [...privateValues, 'signed-planted', 'query-planted', '#private']) {
       assert.ok(!output.includes(value), 'sensitive values never appear in log output');
     }
