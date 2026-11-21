@@ -12,6 +12,7 @@
  * the keys are funded. Until then tests use a `fake` provider, which production refuses.
  */
 import type { z } from 'zod';
+import { sanadLog } from '../redact';
 
 /** `public` = job posts and other published text. `customer` = anything about a customer. */
 export type SanadDataClass = 'public' | 'customer';
@@ -91,8 +92,7 @@ export async function callStructured<T>(
     try {
       answer = await p.structured(req as SanadStructuredRequest<unknown>);
     } catch (err) {
-      // Message only: provider errors can embed keys or request ids.
-      console.warn(`[sanad-llm:${req.label}] ${p.id} threw — ${err instanceof Error ? err.message.slice(0, 160) : 'error'}`);
+      sanadLog.warn(`llm:${req.label}`, `${p.id} threw`, err);
       attempts.push({ provider: p.id, outcome: 'threw' });
       continue;
     }

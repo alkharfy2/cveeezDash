@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
+import { sanadLog } from '@/lib/sanad/redact';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
     });
     return NextResponse.json({ ok: true, report, postings });
   } catch (e) {
-    console.error('[sanad/supply-report] failed', e instanceof Error ? e.message : e);
+    sanadLog.error('supply-report', 'failed', e);
     return NextResponse.json({ error: 'report failed' }, { status: 500 });
   }
 }

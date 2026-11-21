@@ -15,6 +15,7 @@
  * The runtime doc can also flip `killed: true` without a redeploy.
  */
 import { getAdminDb } from '@/lib/firebase-admin';
+import { sanadLog } from './redact';
 
 export interface SanadRuntime {
   /** Module may run. False whenever `killed` is true. */
@@ -65,7 +66,7 @@ export async function getSanadRuntime(env: Env = process.env): Promise<SanadRunt
     const snap = await getAdminDb().doc(SANAD_RUNTIME_DOC).get();
     value = resolveSanadRuntime(env, snap.exists ? (snap.data() as SanadRuntimeDoc) : null);
   } catch (err) {
-    console.error('[sanad] runtime doc unreadable — failing closed', err instanceof Error ? err.message : err);
+    sanadLog.error('runtime', 'runtime doc unreadable — failing closed', err);
     value = { enabled: false, killed: true, dryRun: true };
   }
   cache = { at: Date.now(), value };

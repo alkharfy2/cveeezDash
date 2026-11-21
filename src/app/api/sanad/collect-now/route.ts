@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
+import { sanadLog } from '@/lib/sanad/redact';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -18,7 +19,7 @@ export async function POST(request: NextRequest) {
     const { runSanadCollection } = await import('@/lib/sanad/jobs/run');
     return NextResponse.json(await runSanadCollection({ manual: true }));
   } catch (e) {
-    console.error('[sanad/collect-now] failed', e instanceof Error ? e.message : e);
+    sanadLog.error('collect-now', 'failed', e);
     return NextResponse.json({ error: 'run failed' }, { status: 500 });
   }
 }

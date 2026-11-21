@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { sanadLog } from '@/lib/sanad/redact';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
     const { runSanadCollection } = await import('@/lib/sanad/jobs/run');
     return NextResponse.json(await runSanadCollection());
   } catch (e) {
-    console.error('[cron/sanad-jobs-refresh] failed', e instanceof Error ? e.message : e);
+    sanadLog.error('cron:sanad-jobs-refresh', 'failed', e);
     return NextResponse.json({ error: 'run failed' }, { status: 500 });
   }
 }

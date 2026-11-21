@@ -15,6 +15,7 @@
  */
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
+import { sanadLog } from '../redact';
 
 export type BudgetApi = 'llm' | 'jsearch' | 'serpapi' | 'apify';
 export type BudgetPool = 'free' | 'paid';
@@ -126,7 +127,7 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
       return { ...decision, period };
     });
   } catch (err) {
-    console.error('[sanad-budget] reserve failed — denying', err instanceof Error ? err.message : err);
+    sanadLog.error('budget', 'reserve failed — denying', err);
     return { ok: false, reason: 'total_cap', period };
   }
 }
@@ -149,7 +150,7 @@ export async function settleBudget(
       return true;
     });
   } catch (err) {
-    console.error('[sanad-budget] settle failed', err instanceof Error ? err.message : err);
+    sanadLog.error('budget', 'settle failed', err);
     return false;
   }
 }
