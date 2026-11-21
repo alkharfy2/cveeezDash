@@ -95,9 +95,19 @@ async function main() {
     ['Site Engineer', 'eng_site'],
     ['Technical Sales Engineer', 'eng_sales'],
     ['Architect', 'eng_architect'],
-    ['Planning Engineer ( Site Based )', null],
+    ['Accounting Supervisor', 'acc_general'],
+    ['مشرف حسابات', 'acc_general'],
+    ['Cost Accounting Manager', 'acc_cost'],
+    ['External Audit Director', 'acc_audit'],
+    ['Planning Engineer ( Site Based )', 'eng_technical_office'],
+    ['مهندس حصر كميات (Quantity Surveying Engineer)', 'eng_technical_office'],
+    ['مهندس مناقصات', 'eng_technical_office'],
+    ['Presales Engineer – Wiring Devices', 'eng_sales'],
+    ['Sales & Business Development Engineer – MEP', 'eng_sales'],
+    ['MEP Engineer', 'eng_mechanical'],
     ['Senior C++ Engineer', null],
-    ['مهندس مناقصات', null],
+    ['Junior Inventory Ordering & Night Audit Travel Agent', null],
+    ['Installation Engineer', null],
   ];
   for (const [title, want] of cases) assert.equal(classifyRole(title), want, title);
   console.log('✓ roles: titles → canonical discipline, most specific first; unknown → null');
@@ -110,7 +120,7 @@ async function main() {
     assert.throws(() => buildJSearchParams(r, c, w), /unknown/, `${r}/${c}/${w}`);
   }
   assert.throws(() => buildJSearchParams('eng_civil', 'greater_cairo', 'today', 9), /pages/);
-  assert.equal(PHASE_B_SEED.length, 18, '9 roles × 2 metros');
+  assert.equal(PHASE_B_SEED.length, 20, '10 roles × 2 metros');
   console.log('✓ S10: queries built from canonical ids only; free text refused');
 
   // ── Seniority ──

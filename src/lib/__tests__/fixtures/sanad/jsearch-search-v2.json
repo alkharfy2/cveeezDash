@@ -1,0 +1,128 @@
+{
+  "status": "OK",
+  "request_id": "fixture-1",
+  "data": {
+    "cursor": null,
+    "jobs": [
+      {
+        "job_id": "J1-email-auto",
+        "job_title": "General Accountant",
+        "employer_name": "Acme Egypt",
+        "employer_website": "https://www.acme-eg.test",
+        "job_publisher": "Wuzzuf",
+        "job_location": "مدينه نصر، المنطقة الأولى، مدينة نصر",
+        "job_city": null,
+        "job_country": "",
+        "job_posted_at": "قبل يومين",
+        "job_posted_at_timestamp": null,
+        "job_description": "Acme Egypt is hiring a General Accountant with 2-4 years of experience. Send your CV to careers@acme-eg.test with the job title in the subject.",
+        "job_apply_link": "https://wuzzuf.net/jobs/p/j1",
+        "apply_options": [
+          { "publisher": "Wuzzuf", "apply_link": "https://wuzzuf.net/jobs/p/j1" },
+          { "publisher": "Acme Careers", "apply_link": "https://careers.acme-eg.test/jobs/101" }
+        ]
+      },
+      {
+        "job_id": "J2-publisher-footer",
+        "job_title": "Civil Site Engineer",
+        "employer_name": "Builders Co",
+        "employer_website": "https://www.linkedin.com/company/builders",
+        "job_publisher": "LinkedIn",
+        "job_location": "مدينة ٦ أكتوبر",
+        "job_posted_at": "قبل يوم واحد",
+        "job_description": "Civil site engineer for residential projects. Apply through the button. Questions about your account: support@wuzzuf.net",
+        "job_apply_link": "https://eg.linkedin.com/jobs/view/2",
+        "apply_options": [{ "publisher": "LinkedIn", "apply_link": "https://eg.linkedin.com/jobs/view/2" }]
+      },
+      {
+        "job_id": "J3-generic-no-authority",
+        "job_title": "Mechanical Engineer -Technical Office [ MEP ]",
+        "employer_name": "MEP Builders",
+        "employer_website": null,
+        "job_publisher": "BeBee",
+        "job_location": "القاهرة",
+        "job_posted_at": "قبل يومين",
+        "job_description": "Mechanical engineer, 3+ years. Send CV to info@mep-builders.test",
+        "job_apply_link": "https://eg.bebee.com/job/3",
+        "apply_options": [{ "publisher": "BeBee", "apply_link": "https://eg.bebee.com/job/3" }]
+      },
+      {
+        "job_id": "J4-two-emails",
+        "job_title": "Electrical Engineer",
+        "employer_name": "Volt",
+        "employer_website": "https://volt.test",
+        "job_publisher": "Trabajo.org",
+        "job_location": "القاهرة",
+        "job_posted_at": "قبل يومين",
+        "job_description": "Send CV to hr@volt.test or jobs@volt.test",
+        "job_apply_link": "https://eg.trabajo.org/job-4",
+        "apply_options": []
+      },
+      {
+        "job_id": "J5-fee",
+        "job_title": "مطلوب محاسبين",
+        "employer_name": "شركة",
+        "employer_website": null,
+        "job_publisher": "وظف دوت نت",
+        "job_location": "الجيزة",
+        "job_posted_at": "قبل يومين",
+        "job_description": "بدون خبرة، لازم تدفع رسوم ملف 200ج. ابعت على apply@cash-jobs.test",
+        "job_apply_link": "https://wazzaf.test/5",
+        "apply_options": []
+      },
+      {
+        "job_id": "J6-free-mail",
+        "job_title": "Senior Accountant",
+        "employer_name": "Small Trading",
+        "employer_website": null,
+        "job_publisher": "دوبيزل",
+        "job_location": "الجيزة، قسم العمرانية",
+        "job_posted_at": "قبل يومين",
+        "job_description": "Senior accountant needed. CV: smalltrading.hr@gmail.com",
+        "job_apply_link": "https://www.dubizzle.com.eg/ad/6",
+        "apply_options": []
+      },
+      {
+        "job_id": "J7-no-description",
+        "job_title": "Accountant",
+        "job_description": null
+      },
+      {
+        "job_id": "J8-obfuscated",
+        "job_title": "Cost Accountant",
+        "employer_name": "Obfus Co",
+        "employer_website": "https://obfus-co.test",
+        "job_publisher": "LinkedIn",
+        "job_location": "Cairo",
+        "job_posted_at": "قبل ١٠ ساعات",
+        "job_description": "Cost accountant. Email hr [at] obfus-co [dot] test",
+        "job_apply_link": "https://eg.linkedin.com/jobs/view/8",
+        "apply_options": [{ "publisher": "Obfus Careers", "apply_link": "https://jobs.obfus-co.test/8" }]
+      },
+      {
+        "job_id": "J9-stale",
+        "job_title": "Auditor",
+        "employer_name": "Acme Egypt",
+        "employer_website": "https://www.acme-eg.test",
+        "job_publisher": "Wuzzuf",
+        "job_location": "القاهرة",
+        "job_posted_at": "قبل ٦ أيام",
+        "job_description": "Internal auditor. CV to audit@acme-eg.test",
+        "job_apply_link": "https://wuzzuf.net/jobs/p/j9",
+        "apply_options": [{ "publisher": "Acme Careers", "apply_link": "https://careers.acme-eg.test/jobs/109" }]
+      },
+      {
+        "job_id": "J10-riyadh",
+        "job_title": "Site Engineer",
+        "employer_name": "Gulf Build",
+        "employer_website": null,
+        "job_publisher": "Bayt",
+        "job_location": "الرياض، السعودية",
+        "job_posted_at": "قبل يومين",
+        "job_description": "Site engineer in Riyadh.",
+        "job_apply_link": "https://www.bayt.com/job/10",
+        "apply_options": []
+      }
+    ]
+  }
+}

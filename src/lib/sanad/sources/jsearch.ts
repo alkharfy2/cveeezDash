@@ -1,0 +1,100 @@
+/**
+ * B2 — JSearch connector (PLAN.md v1.4 B2; endpoint pinned 2026-11-21).
+ *
+ *   GET {base}/search-v2?query&country&date_posted&num_pages   header: x-api-key
+ *   Each page (≤ 10 results) costs one request. The caller RESERVES `num_pages` in the budget ledger
+ *   before calling and settles after (B0). Parameters come only from `buildJSearchParams` (S10).
+ *
+ * No retries here, ever: 429 / quota / HTTP errors are returned as results for the caller to record.
+ * The key is never logged.
+ */
+import type { JSearchParams } from '../jobs/roles';
+import type { RawPosting } from './types';
+
+export const JSEARCH_BASE_URL = 'https://api.openwebninja.com/jsearch';
+
+export type JSearchError = 'rate_limited' | 'quota_exhausted' | 'unauthorized' | 'http_error' | 'network' | 'timeout' | 'bad_response';
+
+export interface JSearchResult {
+  ok: boolean;
+  postings: RawPosting[];
+  error?: JSearchError;
+  status?: number;
+  /** Pages billed by the provider for this call (= requested pages on success; unknown on failure). */
+  pagesRequested: number;
+}
+
+export interface JSearchDeps {
+  apiKey: string;
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+  timeoutMs?: number;
+}
+
+const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
+
+/** One JSearch job → RawPosting. Null when it lacks an id, a title or a description. */
+export function mapJSearchJob(job: unknown, observedAtMs: number): RawPosting | null {
+  if (!job || typeof job !== 'object') return null;
+  const j = job as Record<string, unknown>;
+  const id = str(j.job_id);
+  const title = str(j.job_title);
+  const description = typeof j.job_description === 'string' ? j.job_description : null;
+  if (!id || !title || !description) return null;
+  const ts = typeof j.job_posted_at_timestamp === 'number' && Number.isFinite(j.job_posted_at_timestamp) ? j.job_posted_at_timestamp * 1000 : null;
+  const options = Array.isArray(j.apply_options)
+    ? (j.apply_options as unknown[]).flatMap((o) => {
+        const r = o as Record<string, unknown>;
+        const url = str(r?.apply_link);
+        return url ? [{ publisher: str(r.publisher), url }] : [];
+      })
+    : [];
+  return {
+    source: 'jsearch',
+    sourceJobId: id,
+    observedAtMs,
+    title,
+    employerName: str(j.employer_name),
+    employerWebsite: str(j.employer_website),
+    publisher: str(j.job_publisher),
+    locationText: str(j.job_location) ?? str(j.job_city),
+    description,
+    ageLabel: str(j.job_posted_at),
+    postedAtMs: ts,
+    applyOptions: options,
+    applyLink: str(j.job_apply_link),
+  };
+}
+
+export async function fetchJSearch(params: JSearchParams, deps: JSearchDeps): Promise<JSearchResult> {
+  const base = (deps.baseUrl ?? JSEARCH_BASE_URL).replace(/\/+$/, '');
+  const url = new URL(`${base}/search-v2`);
+  url.searchParams.set('query', params.query);
+  url.searchParams.set('country', params.country);
+  url.searchParams.set('date_posted', params.date_posted);
+  url.searchParams.set('num_pages', String(params.num_pages));
+  const doFetch = deps.fetchImpl ?? fetch;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), deps.timeoutMs ?? 45_000);
+  const fail = (error: JSearchError, status?: number): JSearchResult => ({ ok: false, postings: [], error, status, pagesRequested: params.num_pages });
+  try {
+    const res = await doFetch(url, { headers: { 'x-api-key': deps.apiKey, accept: 'application/json' }, signal: ctrl.signal });
+    if (res.status === 401 || res.status === 403) return fail('unauthorized', res.status);
+    if (res.status === 429) {
+      const text = await res.text().catch(() => '');
+      return fail(/quota|limit exceeded|exceeded/i.test(text) ? 'quota_exhausted' : 'rate_limited', 429);
+    }
+    if (!res.ok) return fail('http_error', res.status);
+    const body = (await res.json().catch(() => null)) as { status?: string; data?: { jobs?: unknown[] } } | null;
+    const jobs = body?.data?.jobs;
+    if (!Array.isArray(jobs)) return fail('bad_response', res.status);
+    const observedAtMs = deps.nowMs ?? Date.now();
+    const postings = jobs.map((j) => mapJSearchJob(j, observedAtMs)).filter((p): p is RawPosting => p !== null);
+    return { ok: true, postings, status: res.status, pagesRequested: params.num_pages };
+  } catch {
+    return fail(ctrl.signal.aborted ? 'timeout' : 'network');
+  } finally {
+    clearTimeout(timer);
+  }
+}

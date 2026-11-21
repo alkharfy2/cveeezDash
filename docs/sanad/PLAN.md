@@ -233,8 +233,9 @@ Commits 682e2d6, f3d6fc7, 9fb382e, 1b1f73c.
 - **Daily refresh:** one search per `(roleId, cityId)` that has active subscribers or recent previews. There is no blind crawl.
 - **Phase B dry-run seed** (V5): there are no subscribers yet, so the refresh runs a fixed seed list of canonical pairs with `greater_cairo` and `alexandria`:
   - **accounting:** general accountant, cost accountant, auditor;
-  - **engineering:** civil, architect, mechanical, electrical, site, sales.
-  That is 9 roles × 2 metros = 18 pairs, one page each with `date_posted=today`, or 18 requests per working day. The 5-day run uses about 90 requests, inside the 168 left on the free tier.
+  - **engineering:** civil, architect, mechanical, electrical, site, technical office, sales.
+  That is 10 roles × 2 metros = 20 pairs, one page each with `date_posted=today`, or 20 requests per working day. The 5-day run uses about 100 requests, inside the 168 left on the free tier.
+  - The technical-office role (tender, QS, planning) was added on 2026-11-21 after the spike's titles were classified: 81 of 186 were unmapped before, and 53 after.
 
 **B4 Normalisation**
 - **Dates** (W11, X7):

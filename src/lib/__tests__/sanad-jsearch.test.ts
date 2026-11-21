@@ -1,0 +1,110 @@
+// L3 contract: JSearch connector against a local fake server, then B4 normalisation + B6 checks on
+// every fixture job. No real service is reachable (L0 guard).
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { fetchJSearch, mapJSearchJob } from '../sanad/sources/jsearch';
+import { buildJSearchParams } from '../sanad/jobs/roles';
+import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
+import { deobfuscateEmails } from '../sanad/jobs/deobfuscate';
+
+const FIXTURE = readFileSync(join(process.cwd(), 'src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json'), 'utf8');
+const NOW = Date.parse('2026-11-22T10:00:00+02:00'); // a Sunday
+
+async function main() {
+  const seen: { path: string; query: Record<string, string>; key: string | undefined }[] = [];
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const key = req.headers['x-api-key'] as string | undefined;
+    seen.push({ path: u.pathname, query: Object.fromEntries(u.searchParams), key });
+    if (key !== 'test-key') { res.writeHead(403).end('{"message":"Invalid API key"}'); return; }
+    const q = u.searchParams.get('query') ?? '';
+    if (q.startsWith('auditor')) { res.writeHead(429).end('{"message":"Monthly quota exceeded"}'); return; }
+    if (q.startsWith('architect')) { res.writeHead(429).end('{"message":"Too many requests"}'); return; }
+    if (q.startsWith('cost')) { res.writeHead(200, { 'content-type': 'application/json' }).end('<html>oops'); return; }
+    if (q.startsWith('sales')) { res.writeHead(500).end(); return; }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(FIXTURE);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/jsearch`;
+  const deps = { apiKey: 'test-key', baseUrl, nowMs: NOW };
+
+  try {
+    // ── Contract: path, params from canonical ids only (S10), key in the header ──
+    const ok = await fetchJSearch(buildJSearchParams('acc_general', 'greater_cairo', 'today'), deps);
+    assert.equal(ok.ok, true);
+    assert.equal(ok.pagesRequested, 1);
+    assert.equal(ok.postings.length, 9, 'the job with no description is skipped');
+    assert.deepEqual(seen[0], {
+      path: '/jsearch/search-v2',
+      query: { query: 'accountant jobs in Cairo', country: 'eg', date_posted: 'today', num_pages: '1' },
+      key: 'test-key',
+    });
+    assert.ok(!JSON.stringify(ok).includes('test-key'), 'the key never appears in results');
+    console.log('✓ contract: GET /search-v2, canonical params, x-api-key header');
+
+    // ── Errors are results, never retries ──
+    const err = async (role: Parameters<typeof buildJSearchParams>[0], apiKey = 'test-key') =>
+      fetchJSearch(buildJSearchParams(role, 'greater_cairo', 'today'), { ...deps, apiKey });
+    const before = seen.length;
+    assert.equal((await err('acc_audit')).error, 'quota_exhausted');
+    assert.equal((await err('eng_architect')).error, 'rate_limited');
+    assert.equal((await err('acc_cost')).error, 'bad_response');
+    assert.equal((await err('eng_sales')).error, 'http_error');
+    assert.equal((await err('eng_civil', 'wrong')).error, 'unauthorized');
+    assert.equal(seen.length - before, 5, 'exactly one request per call — no automatic retry');
+    const dead = await fetchJSearch(buildJSearchParams('eng_civil', 'greater_cairo', 'today'), { ...deps, baseUrl: 'http://127.0.0.1:9/jsearch' });
+    assert.equal(dead.error, 'network');
+    console.log('✓ errors: quota / 429 / bad JSON / 5xx / 403 / network returned once, never retried');
+
+    // ── B4 + B6 on every fixture job ──
+    const judged = Object.fromEntries(ok.postings.map((p) => {
+      const j = judgePosting(normalizePosting(p), { nowMs: NOW });
+      return [p.sourceJobId, j];
+    }));
+    const d = (id: string) => [judged[id].check.disposition, judged[id].check.channel];
+    assert.deepEqual(d('J1-email-auto'), ['email_auto', 'email'], 'own domain + careers page on that domain');
+    assert.equal(judged['J1-email-auto'].posting.recipient.applyEmail, 'careers@acme-eg.test');
+    assert.equal(judged['J1-email-auto'].posting.roleId, 'acc_general');
+    assert.equal(judged['J1-email-auto'].posting.seniority, 'junior_1_3');
+    assert.deepEqual([judged['J1-email-auto'].posting.place.governorate, judged['J1-email-auto'].posting.place.metro], ['cairo', 'greater_cairo']);
+    assert.equal(judged['J1-email-auto'].freshness.fresh, true);
+    assert.equal(judged['J1-email-auto'].posting.applyUrl, 'https://careers.acme-eg.test/jobs/101', "employer's own page preferred");
+
+    assert.deepEqual(d('J2-publisher-footer'), ['kit', 'site'], "a job board's helpdesk is never the inbox");
+    assert.ok(judged['J2-publisher-footer'].check.reasons.includes('publisher_address'));
+    assert.equal(judged['J2-publisher-footer'].posting.employerDomain, null, 'a LinkedIn company page is not an employer domain');
+    assert.equal(judged['J2-publisher-footer'].posting.place.governorate, 'giza');
+
+    assert.deepEqual(d('J3-generic-no-authority'), ['email_needs_approval', 'email']);
+    assert.deepEqual(judged['J3-generic-no-authority'].check.reasons, ['generic_address', 'no_recruitment_authority']);
+    assert.deepEqual(d('J4-two-emails'), ['kit', 'site'], 'two addresses → never a picked recipient');
+    assert.deepEqual(d('J5-fee'), ['drop', null], '«بدون خبرة، لازم تدفع رسوم ملف» is dropped');
+    assert.deepEqual(d('J6-free-mail'), ['email_needs_approval', 'email']);
+    assert.ok(judged['J6-free-mail'].check.reasons.includes('free_mail'));
+    assert.deepEqual(d('J8-obfuscated'), ['email_auto', 'email'], 'hr [at] obfus-co [dot] test, corroborated by its own page');
+    assert.deepEqual(judged['J8-obfuscated'].posting.deobfuscated, ['bracket_at', 'bracket_dot']);
+    assert.deepEqual(d('J9-stale'), ['email_needs_approval', 'email']);
+    assert.deepEqual(judged['J9-stale'].check.reasons, ['not_fresh'], '«قبل ٦ أيام» on a Sunday is > 72 working hours');
+    assert.equal(judged['J10-riyadh'].posting.place.nonEgypt, true);
+    console.log('✓ fixture jobs: auto / kit / needs-approval / drop exactly as the B6 table says');
+
+    // ── De-obfuscation never turns prose into an address ──
+    assert.equal(deobfuscateEmails('Follow us @ 01001234567 or visit us').text, 'Follow us @ 01001234567 or visit us');
+    assert.equal(deobfuscateEmails('send to hr @ acme.com please').text, 'send to hr@acme.com please');
+    assert.equal(deobfuscateEmails('hr(at)acme(dot)com').text, 'hr@acme.com');
+    assert.equal(deobfuscateEmails('look at our site dot com').text, 'look at our site dot com');
+    assert.equal(mapJSearchJob({ job_id: 'x', job_title: 't', job_description: 'd', job_posted_at_timestamp: 1_700_000_000 }, NOW)?.postedAtMs, 1_700_000_000_000);
+    console.log('✓ de-obfuscation: fixed transforms only, and only into a valid mailbox');
+  } finally {
+    server.close();
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
