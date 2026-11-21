@@ -442,7 +442,7 @@ Staff-only preparation; it may run in parallel from B onward (F27).
     - `rankJobsForProfile` (`preview` / `allocation`) and `rankProfilesForJob`, deterministic, with a hash tie-break.
   - 6e56223 — 9 extractor fixes from Claude's diff review.
   - f9a3b5b — HC3 demo: admin-only `GET /api/sanad/match-preview` + a «تجربة المطابقة — عملاء وهميين» card on `/dashboard/sanad/supply`. It runs 5 synthetic profiles against the live pool: one bounded projected read per click, no writes, no messages.
-  - 6b0730e, a5f9821 — review fixes (below). The extractor is now `req-v2`.
+  - 6b0730e, a5f9821, cb5139f — review fixes (below). The extractor is now `req-v2`.
 - **Rules later phases rely on:**
   - **Location** matches the metro area unless the profile sets `restrictToGovernorate` (X8).
   - **Unknown** blocks allocation but not the free preview. The preview needs `job_open`, `role` and `location` to pass, and a score ≥ `minScore`.
@@ -455,8 +455,9 @@ Staff-only preparation; it may run in parallel from B onward (F27).
   - Codex xhigh round 1: 15 major, all accepted.
   - Gemini 3.8 Flash low, split into parser and matching: 16 findings, of which 6 were new and accepted.
   - Codex xhigh round 2, narrow: 6 of round 1's findings fixed and 9 partly fixed, plus 9 new; 14 accepted. N6 was rejected: a two-letter brand over-excludes, which is the safe direction.
+  - Codex high round 3, narrow: 15 of 17 fixed, plus 4 new regressions, all fixed. **Loop closed after round 3**: what remained was phrase-level edge cases (#23/#33 rule). The owner may ask for another round.
   - Full list in §10 and `docs/sanad/reviews/h1-*.md`, `h2-codex.md`.
-- **Tests:** `npx tsc --noEmit` clean; 24/24 `npm test -- sanad` (561 requirement cases, 715 match assertions); 6/6 emulator suites (`cd C:\cvz; npm run test:emu`).
+- **Tests:** `npx tsc --noEmit` clean; 24/24 `npm test -- sanad` (634 requirement cases, 715 match assertions); 6/6 emulator suites (`cd C:\cvz; npm run test:emu`).
 - **For Phase F:**
   - Build `SanadMatchProfile` only from **confirmed** facts. `null` means unknown, and H1 then asks.
   - Answers to H1 questions go into `profile.answers` keyed by `question.key`.
@@ -889,6 +890,7 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 | H-1 | Codex gpt-6.1-sol, xhigh (H-core at f9a3b5b) | needs-changes; preview-safe: no | 15 (0/15/0) P1–P15 | All 15. P12 adjusted: the stated minimum binds allocation; the free preview keeps a 1-year tolerance | — | fixed (6b0730e) |
 | H-1 | Gemini 3.8 Flash low, split into parser (A) and matching (B) | needs-changes ×2 | 16 | New and accepted: A-X1 (spelled 11–20), A-X2 (comma split lost the anchor), A-X5 (weak gender words), A-X8 («بدبي»), B-C2 (generic employer words), B-M4 («11–15 سنة»). Duplicates of Codex: A-X6, B-C1 | A-X3 (a vacancy's ranges intersect: conservative by design); A-X4 (false: the regex has the space after «مدينه»); A-X7, A-X9 (no effect for Egyptian users); B-M1 (stable sort over canonical order); B-M2 (missing `ambiguousIdentity` fails closed by design, and the field is always written); B-M3 (cosmetic, near-impossible input); B-M5 (approval is per send, H4/J) | fixed (6b0730e) |
 | H-2 | Codex, xhigh (narrow, on 6b0730e) | needs-changes | 6 fixed, 9 partly + 9 new (0/9/0) | P3, P5, P6, P7, P10, P11, P12, P14, P15 leftovers; N1–N5, N7–N9 | N6 (a two-letter brand over-excludes: the safe direction, from the customer's own list) | fixed (a5f9821) |
+| H-3 | Codex, high (narrow, on a5f9821) | needs-changes | 15 of 17 fixed + 4 new (0/4/0) | R1 (a per-item cue inside a run), R2 (shared negation over an OR run), R3 (a company's "20 years of experience"), R4 (OR experience routes take the smallest) | N8/P7 again (a non-Egyptian alternative nationality: Sanad's users are Egyptian) | fixed (cb5139f); **loop closed** (phrase-level edge cases only, #23/#33 rule) |
 
 ### 10.1 Traceability
 
