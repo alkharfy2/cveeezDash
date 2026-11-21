@@ -1,0 +1,139 @@
+/**
+ * B6 — the automatic checks that replace moderator job review (DECISIONS #27; PLAN.md v1.4 B6, S11).
+ *
+ * ONE table decides what every parser flag and every address does to a job. It runs at intake and
+ * again right before a send, so a job that changed (or a list that grew) is re-judged.
+ *
+ *   drop                 — never shown, never sent (fee/scam, or nothing to apply to)
+ *   hold                 — not delivered to anyone until a later parse succeeds (truncated / parse_failed)
+ *   kit                  — no usable email: the customer applies on the site with Sanad's tailored file
+ *   email_needs_approval — email channel, but each send needs the customer's explicit OK (never autopilot)
+ *   email_auto           — email channel with recruitment authority; autopilot may send (J2 rules apply)
+ */
+import type { SanadJobFlag } from './parse';
+
+export type JobDisposition = 'drop' | 'hold' | 'kit' | 'email_needs_approval' | 'email_auto';
+
+export type CheckReason =
+  | 'fee_request' | 'scam_signals' | 'truncated' | 'parse_failed'
+  | 'email_ambiguous' | 'publisher_address' | 'role_address' | 'generic_address' | 'free_mail'
+  | 'confidential_employer' | 'no_recruitment_authority' | 'not_fresh' | 'no_apply_route';
+
+/** Job boards and aggregators: an address on these is their helpdesk, never an employer's inbox (X3). */
+export const PUBLISHER_DOMAINS: readonly string[] = [
+  'wuzzuf.net', 'wuzzuf.com', 'forasna.com', 'tanqeeb.com', 'bayt.com', 'bayt.net', 'bebee.com', 'trabajo.org',
+  'linkedin.com', 'indeed.com', 'glassdoor.com', 'jooble.org', 'talent.com', 'recruit.net', 'accaglobal.com',
+  'dubizzle.com.eg', 'olx.com.eg', 'akhtaboot.com', 'naukrigulf.com', 'gulftalent.com', 'laimoon.com', 'drjobs.ae',
+  'workable.com', 'jobzella.com', 'careerjet.com', 'ziprecruiter.com', 'monster.com', 'simplyhired.com',
+  'google.com', 'facebook.com', 'telegram.org', 't.me', 'whatsapp.com',
+];
+
+/** Personal mailbox providers — a real employer may use one, but it proves nothing. */
+export const FREE_MAIL_DOMAINS: readonly string[] = [
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'rocketmail.com', 'hotmail.com',
+  'hotmail.co.uk', 'outlook.com', 'outlook.sa', 'live.com', 'msn.com', 'icloud.com', 'me.com', 'aol.com',
+  'protonmail.com', 'proton.me', 'mail.com', 'gmx.com', 'yandex.com', 'mail.ru', 'zoho.com',
+];
+
+/** Local parts that are never an application inbox. */
+const ROLE_LOCALS = /^(?:support|abuse|no-?reply|do-?not-?reply|donotreply|billing|help|helpdesk|mailer-daemon|postmaster|webmaster|privacy|legal|security|unsubscribe|newsletter|notifications?)$/i;
+/** Local parts that MAY be an application inbox at a small company, but need the customer's OK. */
+const GENERIC_LOCALS = /^(?:info|contact|admin|office|mail|sales|marketing|hello|inquiries|enquiries)$/i;
+
+export function domainOf(email: string): string {
+  return email.slice(email.lastIndexOf('@') + 1).toLowerCase();
+}
+
+/** True when `domain` is `base` or a subdomain of it. */
+export function domainWithin(domain: string, base: string): boolean {
+  const d = domain.toLowerCase();
+  const b = base.toLowerCase().replace(/^www\./, '');
+  return d === b || d.endsWith(`.${b}`);
+}
+
+const within = (domain: string, list: readonly string[]) => list.some((b) => domainWithin(domain, b));
+
+/** A link we could hand the customer: http(s), a real hostname, not an IP or localhost. Never fetched. */
+export function isValidApplyUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const host = u.hostname.toLowerCase();
+    if (!host.includes('.') || host === 'localhost' || host.endsWith('.local')) return false;
+    if (/^\d+(?:\.\d+){3}$/.test(host) || host.includes(':')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface JobCheckInput {
+  flags: readonly SanadJobFlag[];
+  /** The recipient decided by `decideRecipient` — never rebuilt here. */
+  applyEmail: string | null;
+  applyUrl: string | null;
+  confidential: boolean;
+  /** Domains known to belong to this vacancy's canonical employer (B5). */
+  employerDomains: readonly string[];
+  /** Corroboration from OUTSIDE the posting (W2): a job page on the apply domain, or the curated list. */
+  corroboration: { sameDomainJobPage: boolean; curatedKnown: boolean };
+  /** From `judgeFreshness`. A stale or undated job is never offered as fresh nor auto-sent. */
+  fresh: boolean;
+}
+
+export interface JobCheckResult {
+  disposition: JobDisposition;
+  channel: 'email' | 'site' | null;
+  /** Every reason that applied, for the audit log (K3 samples these). */
+  reasons: CheckReason[];
+}
+
+const EMAIL_AMBIGUITY: readonly SanadJobFlag[] = ['email_not_verbatim', 'malformed_email', 'multiple_emails', 'other_at_signs'];
+
+export function checkJob(input: JobCheckInput): JobCheckResult {
+  const reasons: CheckReason[] = [];
+  const has = (f: SanadJobFlag) => input.flags.includes(f);
+  const siteOk = isValidApplyUrl(input.applyUrl);
+  const kitOrDrop = (): JobCheckResult =>
+    siteOk ? { disposition: 'kit', channel: 'site', reasons } : { disposition: 'drop', channel: null, reasons: [...reasons, 'no_apply_route'] };
+
+  // 1. Money or scam → drop, whatever else is true.
+  if (has('fee_request')) reasons.push('fee_request');
+  if (has('scam_signals')) reasons.push('scam_signals');
+  if (reasons.length) return { disposition: 'drop', channel: null, reasons };
+
+  // 2. An incomplete parse is held: nobody gets it until a later parse succeeds.
+  if (has('truncated')) reasons.push('truncated');
+  if (has('parse_failed')) reasons.push('parse_failed');
+  if (reasons.length) return { disposition: 'hold', channel: null, reasons };
+
+  if (!input.fresh) reasons.push('not_fresh');
+
+  // 3. Any address ambiguity → no email channel (a missing email alone never manufactures a site job:
+  //    the site link must exist on its own).
+  if (EMAIL_AMBIGUITY.some(has) || !input.applyEmail) {
+    if (EMAIL_AMBIGUITY.some(has)) reasons.push('email_ambiguous');
+    return kitOrDrop();
+  }
+
+  const email = input.applyEmail;
+  const domain = domainOf(email);
+  const local = email.slice(0, email.lastIndexOf('@'));
+
+  // 4. A job board's helpdesk or a role mailbox is never an application inbox (X3).
+  if (within(domain, PUBLISHER_DOMAINS)) { reasons.push('publisher_address'); return kitOrDrop(); }
+  if (ROLE_LOCALS.test(local)) { reasons.push('role_address'); return kitOrDrop(); }
+
+  // 5. Email channel. Auto-send needs everything below; otherwise each send needs the customer's OK.
+  if (GENERIC_LOCALS.test(local)) reasons.push('generic_address');
+  const freeMail = within(domain, FREE_MAIL_DOMAINS);
+  if (freeMail) reasons.push('free_mail');
+  if (input.confidential) reasons.push('confidential_employer');
+  const ownsDomain = !freeMail && input.employerDomains.some((d) => domainWithin(domain, d));
+  const corroborated = input.corroboration.sameDomainJobPage || input.corroboration.curatedKnown;
+  if (!ownsDomain || !corroborated) reasons.push('no_recruitment_authority');
+
+  const auto = reasons.length === 0;
+  return { disposition: auto ? 'email_auto' : 'email_needs_approval', channel: 'email', reasons };
+}
