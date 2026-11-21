@@ -1,0 +1,43 @@
+export const SANAD_ENTRY_POINTS: readonly {
+  path: string;
+  kind: 'api' | 'cron' | 'page';
+  guard: 'cron-secret' | 'admin' | 'signed-link' | 'admin-api-only';
+  methods: string[];
+  note: string;
+}[] = [
+  {
+    path: 'src/app/api/cron/sanad-jobs-refresh/route.ts',
+    kind: 'cron',
+    guard: 'cron-secret',
+    methods: ['GET'],
+    note: 'Requires a nonempty CRON_SECRET matching the Authorization bearer; otherwise returns 401.',
+  },
+  {
+    path: 'src/app/api/sanad/collect-now/route.ts',
+    kind: 'api',
+    guard: 'admin',
+    methods: ['POST'],
+    note: 'requireOperator authenticates the caller, then an explicit admin role check gates manual collection.',
+  },
+  {
+    path: 'src/app/api/sanad/supply-report/route.ts',
+    kind: 'api',
+    guard: 'admin',
+    methods: ['GET'],
+    note: 'requireOperator authenticates the caller, then an explicit admin role check gates supply reads.',
+  },
+  {
+    path: 'src/app/api/sanad/files/[token]/route.ts',
+    kind: 'api',
+    guard: 'signed-link',
+    methods: ['GET'],
+    note: 'No login is required: handleSanadFileRequest verifies the short-lived HMAC bearer token and checks active file metadata on every request.',
+  },
+  {
+    path: 'src/app/dashboard/sanad/supply/page.tsx',
+    kind: 'page',
+    guard: 'admin-api-only',
+    methods: [],
+    note: 'The page uses apiFetch only for admin-protected /api/sanad/ endpoints; it has no direct Firebase data access.',
+  },
+];

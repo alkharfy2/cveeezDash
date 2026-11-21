@@ -11,8 +11,8 @@
  * `firestore.indexes.json`). See `MCP_DATA_MODEL.md` at the repo root for the
  * human-readable version of this table.
  *
- * 121 live Firestore paths are represented (112 top-level + 9 subcollection
- * paths) by 119 entries below: the three `notes`
+ * 131 live Firestore paths are represented (122 top-level + 9 subcollection
+ * paths) by 129 entries below: the three `notes`
  * subcollections (`whatsapp_conversations`, `sales_whatsapp_conversations`,
  * `gateway_conversations`) share one registry entry because they are written by
  * one parametrized helper and registry names must be unique.
@@ -2162,6 +2162,119 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     defaultOrderBy: 'createdAt', indexedQueries: ['createdBy == X, orderBy contactedAt desc'],
   },
 
+  // Sanad writes must retain the collector, budget and private-file safeguards.
+  {
+    name: 'sanad_budget', scope: 'top',
+    purpose: 'Per-API billing-period spend and reservation ledger; reservation subcollections are not exposed.',
+    keyFields: {
+      reserved: 'number', spent: 'number', freeUsed: 'number', total: 'number', freePool: 'number', updatedAt: 'Date',
+    },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'budget reservations and settlements run in transactions with single-use reservation records; direct writes bypass spend caps and can release money reserved by another attempt',
+    defaultOrderBy: 'updatedAt',
+  },
+  {
+    name: 'sanad_alerts', scope: 'top',
+    purpose: 'Budget threshold crossings keyed by API, billing period and threshold.',
+    keyFields: { api: "'llm'|'jsearch'|'serpapi'|'apify'", period: 'string', threshold: 'number', usedShare: 'number', at: 'Date' },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'threshold alerts are recorded in the budget reservation transaction; editing them hides or fabricates evidence of spend-cap crossings',
+    defaultOrderBy: 'at',
+  },
+  {
+    name: 'sanad_config', scope: 'top',
+    purpose: 'Runtime kill switch and explicit permission to leave dry-run mode (document runtime).',
+    keyFields: { killed: 'boolean?', dryRun: 'boolean?' },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'runtime config holds the kill switch and the dry-run gate; direct writes can re-enable processing or permit real sends without the runtime safeguards',
+    // Runtime switches have no common stored timestamp, so order by document identity.
+    defaultOrderBy: '__name__',
+  },
+  {
+    name: 'sanad_postings', scope: 'top',
+    purpose: 'Latest judged job posting per source and source job id, attached to a canonical vacancy.',
+    keyFields: {
+      source: 'string', sourceJobId: 'string', title: 'string', roleId: 'string | null', track: 'string | null',
+      seniority: 'string', titleSeniority: 'string', governorate: 'string | null', metro: 'string | null',
+      nonEgypt: 'boolean', placeConflict: 'boolean', employerName: 'string | null', employerNameKey: 'string | null',
+      employerId: 'string | null', confidential: 'boolean', publisher: 'string | null', applyUrl: 'string | null',
+      applyEmail: 'string | null', applyContext: "'positive'|'negative'|'none'", deobfuscated: 'string[]', sameDomainJobPage: 'boolean', flags: 'string[]',
+      disposition: "'email_auto'|'email_needs_approval'|'kit'|'drop'|'hold'", channel: "'email'|'site'|null", reasons: 'string[]',
+      ageLabel: 'string | null', observedAtMs: 'number', earliestMs: 'number | null', latestMs: 'number | null',
+      judgedEarliestMs: 'number | null', lastSeenMs: 'number', vacancyId: 'string | null', vacancyBase: 'string | null',
+      ambiguousIdentity: 'boolean', createdAt: 'Date?', updatedAt: 'Date',
+    },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'the collector re-judges postings and atomically updates employer identity, recruitment rounds and vacancy members under a search fence; direct writes bypass eligibility checks and corrupt supply aggregates',
+    defaultOrderBy: 'lastSeenMs',
+  },
+  {
+    name: 'sanad_employers', scope: 'top',
+    purpose: 'Canonical employer names, website authority and provisional apply-domain identities.',
+    keyFields: {
+      names: 'string[]', domains: 'string[]', applyDomains: 'string[]', provisional: 'boolean',
+      mergedInto: 'string?', createdAt: 'Date', updatedAt: 'Date',
+    },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'employer resolution reconciles website and name evidence with alias updates inside a transaction; direct writes can merge unrelated employers or treat an agency inbox as hiring authority',
+    defaultOrderBy: 'updatedAt',
+  },
+  {
+    name: 'sanad_employer_alias', scope: 'top',
+    purpose: 'Encoded website-domain, normalized-name and apply-domain aliases pointing to canonical employers.',
+    keyFields: { employerId: 'string', at: 'Date' },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'aliases are maintained with employer resolution in the same transaction; direct writes redirect postings to the wrong employer without checking conflicting identity evidence',
+    defaultOrderBy: 'at',
+  },
+  {
+    name: 'sanad_vacancy_rounds', scope: 'top',
+    purpose: 'Current recruitment-round pointer per employer, role, place and title seniority.',
+    keyFields: { round: 'number', vacancyId: 'string | null', lastSeenMs: 'number', updatedAt: 'Date' },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'the collector advances recruitment rounds only after the sighting-gap check and never moves pointers backwards; direct writes can reopen stale vacancies or split current recruitment rounds',
+    defaultOrderBy: 'lastSeenMs',
+  },
+  {
+    name: 'sanad_vacancies', scope: 'top',
+    purpose: 'Canonical vacancies whose freshness, channels and eligibility are rebuilt from current posting members.',
+    keyFields: {
+      employerId: 'string', roleId: 'string | null', track: 'string | null', title: 'string', governorate: 'string | null',
+      metro: 'string | null', titleSeniority: 'string', seniority: 'string', publishers: 'string[]',
+      members: "Record<string, { disposition: string; channel: 'email'|'site'|null; earliestMs: number|null; lastSeenMs: number; ambiguous: boolean }>",
+      memberCount: 'number', earliestMs: 'number | null', lastSeenMs: 'number', dispositions: 'string[]',
+      eligible: 'boolean', eligibleEmail: 'boolean', eligibleKit: 'boolean', ambiguousIdentity: 'boolean',
+      base: 'string', round: 'number', createdAt: 'Date?', updatedAt: 'Date',
+    },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'vacancy aggregates are rebuilt from current posting members in the collector transaction, including detachments; direct writes fabricate fresh eligible supply without valid source postings',
+    defaultOrderBy: 'updatedAt',
+  },
+  {
+    name: 'sanad_searches', scope: 'top',
+    purpose: 'Per-day search cache with fenced leases to prevent duplicate paid requests and stale writes.',
+    keyFields: {
+      state: "'leased'|'complete'|'partial'|'failed'", fence: 'number', leaseOwner: 'string', leaseUntilMs: 'number | null',
+      postingIds: 'string[]?', requests: 'number?', error: 'string | null?', finishedAt: 'Date?', updatedAt: 'Date',
+    },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'search claims and completion check the lease state and fencing counter in transactions; direct writes can let stale collectors overwrite postings or repeat paid searches already cached for the day',
+    defaultOrderBy: 'updatedAt',
+  },
+  {
+    name: 'sanad_files', scope: 'top',
+    purpose: 'Private customer file metadata and revocation/purge state; blobs remain in private object storage.',
+    keyFields: {
+      kind: "'cv'|'voice'|'image'|'pdf'|'kit'", subjectKey: 'string', status: "'pending'|'active'|'revoked'|'purged'",
+      objectKey: 'string?', contentType: 'string?', bytes: 'number?', sha256: 'string?', createdAt: 'Date?',
+      revokedAt: 'Date?', revokeReason: 'string?', purgedAt: 'Date?',
+    },
+    sensitivity: ['PII'], readable: true, write: 'locked',
+    lockReason: 'file metadata gates customer access on every signed-link request and coordinates upload, revocation and purge with private storage; direct writes can reactivate revoked files or point a valid link at another blob',
+    // Purge removes createdAt and blob metadata, so identity order retains purged records.
+    defaultOrderBy: '__name__',
+  },
+
   // ── Infra / misc ───────────────────────────────────────────────────────────
   {
     name: 'airtable_sync_state',
@@ -2239,6 +2352,11 @@ export function getCollectionMeta(name: string): McpCollectionMeta | undefined {
 
 /** throws McpToolError if unknown or readable===false */
 export function assertReadable(name: string): McpCollectionMeta {
+  if (name === 'sanad_oauth' || name.startsWith('sanad_oauth_')) {
+    throw new McpToolError(
+      `Collection "${name}" is Sanad's OAuth/token credential store and is never readable or writable through MCP. Customer mailbox credentials must never be exposed by either MCP server.`,
+    );
+  }
   if (MCP_OAUTH_COLLECTIONS.includes(name)) {
     throw new McpToolError(
       `Collection "${name}" is the MCP server's own OAuth credential store and is never readable or writable through MCP. There is no override; nothing useful to you lives there.`,

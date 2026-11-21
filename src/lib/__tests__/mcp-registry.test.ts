@@ -22,6 +22,10 @@ const excluded = [
   'settings', 'history', 'events', 'versions',
   'mcp_oauth_clients', 'mcp_oauth_codes', 'mcp_oauth_tokens',
 ] as const;
+const sanad = [
+  'sanad_budget', 'sanad_alerts', 'sanad_config', 'sanad_postings', 'sanad_employers',
+  'sanad_employer_alias', 'sanad_vacancy_rounds', 'sanad_vacancies', 'sanad_searches', 'sanad_files',
+] as const;
 
 function main() {
   const users = getCollectionMeta('users');
@@ -61,6 +65,28 @@ function main() {
   assert(!MCP_COLLECTIONS.some(meta => meta.name.startsWith('mcp_oauth_')));
   assert.equal(new Set(MCP_COLLECTIONS.map(meta => meta.name)).size, MCP_COLLECTIONS.length);
 
+  const sanadEntries = MCP_COLLECTIONS.filter(meta => meta.name.startsWith('sanad_'));
+  assert.deepEqual(sanadEntries.map(meta => meta.name).sort(), [...sanad].sort(), 'expose every top-level Sanad collection');
+  for (const meta of sanadEntries) {
+    assert.equal(assertReadable(meta.name), meta);
+    assert.equal(meta.scope, 'top', meta.name);
+    assert.equal(meta.readable, true, meta.name);
+    assert.equal(meta.write, 'locked', meta.name);
+    assert(meta.lockReason?.trim(), `${meta.name} needs a concrete write lock reason`);
+    assert.deepEqual(meta.sensitivity, [meta.name === 'sanad_files' ? 'PII' : 'INT'], meta.name);
+    assert(meta.defaultOrderBy, `${meta.name} needs a default order`);
+    if (meta.defaultOrderBy !== '__name__') assert(meta.keyFields[meta.defaultOrderBy], `${meta.name}: describe the ordering field`);
+    assert.throws(() => assertWritable(meta.name), /write-locked via MCP/);
+  }
+  assert.equal(getCollectionMeta('reservations'), undefined, 'budget reservation subcollections stay unexposed');
+  assert(!MCP_COLLECTIONS.some(meta => meta.name.startsWith('sanad_oauth')));
+  for (const name of ['sanad_oauth', 'sanad_oauth_tokens', 'sanad_oauth_', 'sanad_oauth_gmail_tokens']) {
+    assert.equal(getCollectionMeta(name), undefined, name);
+    for (const guard of [assertReadable, assertWritable]) {
+      assert.throws(() => guard(name), /Sanad's OAuth\/token credential store.*never readable or writable through MCP/, name);
+    }
+  }
+
   // Top-level redaction must hide whole containers, including nested credentials and private URLs.
   for (const [name, fields] of [
     ['audit_log', ['before', 'after', 'changes']],
@@ -82,6 +108,6 @@ function main() {
   assert(registrySource.includes(`${top + subPaths} live Firestore paths`));
   assert(registrySource.includes(`${top} top-level + ${subPaths} subcollection`));
   assert(registrySource.includes(`by ${MCP_COLLECTIONS.length} entries`));
-  console.log('✓ sensitive user locks, read-only dashboard coverage, exclusions, nested redaction and registry counts');
+  console.log('✓ sensitive user locks, read-only dashboard/Sanad coverage, OAuth exclusions, nested redaction and registry counts');
 }
 main();

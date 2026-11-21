@@ -2,7 +2,7 @@
 
 > **الملف التنفيذي المقابل:** `src/lib/mcp/registry.ts` — كل ما في هذا المستند مطبَّق هناك في الكود.
 > **تاريخ الاكتشاف:** 2026-07-23
-> **عدد المسارات:** 120 مسار حي (111 مجموعة top-level + 9 مسارات subcollection)، مُمثَّلة بـ **118 مدخلًا** في `MCP_COLLECTIONS` (تحديث Dashboard v2: 2026-10-12).
+> **عدد المسارات:** 131 مسار حي (122 مجموعة top-level + 9 مسارات subcollection)، مُمثَّلة بـ **129 مدخلًا** في `MCP_COLLECTIONS` (تحديث Sanad: 2026-11-21).
 
 ---
 
@@ -22,7 +22,7 @@
 
 **مستثنى عمدًا:** `whatsapp_sales_conversations` — خطأ إملائي ميت (اسمها الصحيح `sales_whatsapp_conversations`). تُقرأ في مكان واحد فقط، والمجموعة فارغة دائمًا. لم تُدرَج حتى لا تُنتِج نتائج فارغة مضلِّلة.
 
-**لماذا 118 مدخلًا لـ 120 مسارًا:** مجموعة `notes` الفرعية مشتركة بين ثلاث مجموعات أب (`whatsapp_conversations`, `sales_whatsapp_conversations`, `gateway_conversations`) لأنها تُكتب من helper واحد بمعامل — وأسماء السجل يجب أن تكون فريدة، فأُدرجت مرة واحدة بنمط يغطّي الثلاثة.
+**لماذا 129 مدخلًا لـ 131 مسارًا:** مجموعة `notes` الفرعية مشتركة بين ثلاث مجموعات أب (`whatsapp_conversations`, `sales_whatsapp_conversations`, `gateway_conversations`) لأنها تُكتب من helper واحد بمعامل — وأسماء السجل يجب أن تكون فريدة، فأُدرجت مرة واحدة بنمط يغطّي الثلاثة.
 
 **رموز الحساسية:** `PII` بيانات شخصية لعملاء/موظفين · `FIN` مال · `AUTH` بيانات اعتماد/توكنات/مفاتيح إجابات · `INT` تشغيلي داخلي.
 
@@ -30,7 +30,7 @@
 
 ---
 
-## ٢. الجدول الكامل — 120 مسارًا
+## ٢. الجدول الكامل — 131 مسارًا
 
 ### Core business (13)
 
@@ -258,7 +258,41 @@ Read redaction: `ALWAYS_STRIP` in `serialize.ts` only checks top-level field nam
 
 Payroll v4 is explicit per-user opt-in: `usesPolicy4` (`src/lib/kpi/policy.ts:3`) requires `payrollPolicyVersion === 4` and an effective cycle at least `2026-10`. `cycleBounds` (`src/lib/kpi/cycle.ts:21`) starts the inaugural cycle on **2026-10-01**, including October 1–8, and ends it on November 9. **2026-10-09** is `ATTENDANCE_RULES_V4_FROM` (`src/lib/attendance/deductions.ts:27`), not the cycle start. `get_salary_month` retains its monthly logic and points callers to `payroll_statements` / `kpi_cycle` through the generic read tools.
 
-**الإجمالي: 120 مسارًا / 118 مدخلًا** — 68 مدخلًا مقفولًا للكتابة، 2 field-locked، 3 محجوبة عن القراءة تمامًا. العدّ مبني على السجل التنفيذي الحالي؛ `notes` يمثل ثلاثة مسارات.
+### Sanad (10 read-only entries)
+
+All rows below are `readable: true`, `write: locked`. Browser SDK access stays closed: `firestore.rules` has no Sanad collection matches. Budget `reservations` subcollections are deliberately excluded.
+
+| Collection | Scope / pattern | Purpose | Key fields (writer types) | Sens. | secretFields | defaultOrderBy | Source |
+|---|---|---|---|---|---|---|---|
+| `sanad_budget` | top | Per-API billing-period spend and reservation ledger; reservation subcollections are not exposed. | `reserved`: number; `spent`: number; `freeUsed`: number; `total`: number; `freePool`: number; `updatedAt`: Date | INT | — | `updatedAt` | src/lib/sanad/budget/ledger.ts |
+| `sanad_alerts` | top | Budget threshold crossings keyed by API, billing period and threshold. | `api`: 'llm'\|'jsearch'\|'serpapi'\|'apify'; `period`: string; `threshold`: number; `usedShare`: number; `at`: Date | INT | — | `at` | src/lib/sanad/budget/ledger.ts |
+| `sanad_config` | top | Runtime kill switch and explicit permission to leave dry-run mode (document runtime). | `killed`: boolean?; `dryRun`: boolean? | INT | — | `__name__` | src/lib/sanad/config.ts |
+| `sanad_postings` | top | Latest judged job posting per source and source job id, attached to a canonical vacancy. | `source`: string; `sourceJobId`: string; `title`: string; `roleId`: string \| null; `track`: string \| null; `seniority`: string; `titleSeniority`: string; `governorate`: string \| null; `metro`: string \| null; `nonEgypt`: boolean; `placeConflict`: boolean; `employerName`: string \| null; `employerNameKey`: string \| null; `employerId`: string \| null; `confidential`: boolean; `publisher`: string \| null; `applyUrl`: string \| null; `applyEmail`: string \| null; `applyContext`: 'positive'\|'negative'\|'none'; `deobfuscated`: string[]; `sameDomainJobPage`: boolean; `flags`: string[]; `disposition`: 'email_auto'\|'email_needs_approval'\|'kit'\|'drop'\|'hold'; `channel`: 'email'\|'site'\|null; `reasons`: string[]; `ageLabel`: string \| null; `observedAtMs`: number; `earliestMs`: number \| null; `latestMs`: number \| null; `judgedEarliestMs`: number \| null; `lastSeenMs`: number; `vacancyId`: string \| null; `vacancyBase`: string \| null; `ambiguousIdentity`: boolean; `createdAt`: Date?; `updatedAt`: Date | INT | — | `lastSeenMs` | src/lib/sanad/jobs/store.ts |
+| `sanad_employers` | top | Canonical employer names, website authority and provisional apply-domain identities. | `names`: string[]; `domains`: string[]; `applyDomains`: string[]; `provisional`: boolean; `mergedInto`: string?; `createdAt`: Date; `updatedAt`: Date | INT | — | `updatedAt` | src/lib/sanad/jobs/store.ts |
+| `sanad_employer_alias` | top | Encoded website-domain, normalized-name and apply-domain aliases pointing to canonical employers. | `employerId`: string; `at`: Date | INT | — | `at` | src/lib/sanad/jobs/store.ts |
+| `sanad_vacancy_rounds` | top | Current recruitment-round pointer per employer, role, place and title seniority. | `round`: number; `vacancyId`: string \| null; `lastSeenMs`: number; `updatedAt`: Date | INT | — | `lastSeenMs` | src/lib/sanad/jobs/store.ts |
+| `sanad_vacancies` | top | Canonical vacancies whose freshness, channels and eligibility are rebuilt from current posting members. | `employerId`: string; `roleId`: string \| null; `track`: string \| null; `title`: string; `governorate`: string \| null; `metro`: string \| null; `titleSeniority`: string; `seniority`: string; `publishers`: string[]; `members`: Record<string, { disposition: string; channel: 'email'\|'site'\|null; earliestMs: number\|null; lastSeenMs: number; ambiguous: boolean }>; `memberCount`: number; `earliestMs`: number \| null; `lastSeenMs`: number; `dispositions`: string[]; `eligible`: boolean; `eligibleEmail`: boolean; `eligibleKit`: boolean; `ambiguousIdentity`: boolean; `base`: string; `round`: number; `createdAt`: Date?; `updatedAt`: Date | INT | — | `updatedAt` | src/lib/sanad/jobs/store.ts |
+| `sanad_searches` | top | Per-day search cache with fenced leases to prevent duplicate paid requests and stale writes. | `state`: 'leased'\|'complete'\|'partial'\|'failed'; `fence`: number; `leaseOwner`: string; `leaseUntilMs`: number \| null; `postingIds`: string[]?; `requests`: number?; `error`: string \| null?; `finishedAt`: Date?; `updatedAt`: Date | INT | — | `updatedAt` | src/lib/sanad/jobs/store.ts |
+| `sanad_files` | top | Private customer file metadata and revocation/purge state; blobs remain in private object storage. | `kind`: 'cv'\|'voice'\|'image'\|'pdf'\|'kit'; `subjectKey`: string; `status`: 'pending'\|'active'\|'revoked'\|'purged'; `objectKey`: string?; `contentType`: string?; `bytes`: number?; `sha256`: string?; `createdAt`: Date?; `revokedAt`: Date?; `revokeReason`: string?; `purgedAt`: Date? | PII | — | `__name__` | src/lib/sanad/storage/files.ts |
+
+Concrete write locks:
+
+| Collection | Why a direct write is wrong |
+|---|---|
+| `sanad_budget` | budget reservations and settlements run in transactions with single-use reservation records; direct writes bypass spend caps and can release money reserved by another attempt |
+| `sanad_alerts` | threshold alerts are recorded in the budget reservation transaction; editing them hides or fabricates evidence of spend-cap crossings |
+| `sanad_config` | runtime config holds the kill switch and the dry-run gate; direct writes can re-enable processing or permit real sends without the runtime safeguards |
+| `sanad_postings` | the collector re-judges postings and atomically updates employer identity, recruitment rounds and vacancy members under a search fence; direct writes bypass eligibility checks and corrupt supply aggregates |
+| `sanad_employers` | employer resolution reconciles website and name evidence with alias updates inside a transaction; direct writes can merge unrelated employers or treat an agency inbox as hiring authority |
+| `sanad_employer_alias` | aliases are maintained with employer resolution in the same transaction; direct writes redirect postings to the wrong employer without checking conflicting identity evidence |
+| `sanad_vacancy_rounds` | the collector advances recruitment rounds only after the sighting-gap check and never moves pointers backwards; direct writes can reopen stale vacancies or split current recruitment rounds |
+| `sanad_vacancies` | vacancy aggregates are rebuilt from current posting members in the collector transaction, including detachments; direct writes fabricate fresh eligible supply without valid source postings |
+| `sanad_searches` | search claims and completion check the lease state and fencing counter in transactions; direct writes can let stale collectors overwrite postings or repeat paid searches already cached for the day |
+| `sanad_files` | file metadata gates customer access on every signed-link request and coordinates upload, revocation and purge with private storage; direct writes can reactivate revoked files or point a valid link at another blob |
+
+`sanad_config` has no common stored timestamp. Purging a `sanad_files` document replaces it with kind, subject, status and purge time, removing `createdAt` and blob metadata. Both collections therefore default to Firestore document name (`__name__`), which exists on every document. Other defaults name fields written by the corresponding ledger or collector.
+
+**الإجمالي: 131 مسارًا / 129 مدخلًا** — 79 مدخلًا مقفولًا للكتابة، 2 field-locked، 3 محجوبة عن القراءة تمامًا. العدّ مبني على السجل التنفيذي الحالي؛ `notes` يمثل ثلاثة مسارات.
 
 ---
 
@@ -349,9 +383,11 @@ Payroll v4 is explicit per-user opt-in: `usesPolicy4` (`src/lib/kpi/policy.ts:3`
 
 `assertReadable()` يرمي خطأ صريحًا لهذه الثلاث، ولا توجد أداة على أي من الخادمين تستطيع تجاوزه.
 
-### أربع مجموعات إضافية محجوبة عن MCP بحكم التصميم
+### مخازن OAuth محجوبة عن MCP بحكم التصميم
 
 `mcp_oauth_clients` · `mcp_oauth_codes` · `mcp_oauth_tokens` — مخزن بيانات اعتماد خادم MCP نفسه. لا قراءة ولا كتابة: خادم MCP يجب ألّا يستطيع قراءة أو إصدار توكناته الخاصة. (مُدرجة في `MCP_OAUTH_COLLECTIONS` ومرفوضة داخل `assertReadable`/`assertWritable`.)
+
+`sanad_oauth` and every collection starting with `sanad_oauth_` are also hard-blocked before registry lookup in `assertReadable`; `assertWritable` inherits that block. They hold Sanad OAuth/token credentials, including future customer Gmail tokens, and must never be readable, writable or listed by either MCP server. They have their own explicit Sanad credential-store error and no registry entry.
 
 ### حقول تعود دائمًا كـ `'[redacted]'`
 
