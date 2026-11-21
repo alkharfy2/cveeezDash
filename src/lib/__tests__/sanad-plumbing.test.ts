@@ -11,6 +11,8 @@ import { audioDurationBoundSeconds } from '../sanad/llm/audio-duration';
 import { callStructured, providerRefusal, transcribeAudio, type SanadStructuredRequest, type SanadTranscriber } from '../sanad/llm/types';
 import { findTariff, llmReserveMicroUsd, audioReserveMicroUsd } from '../sanad/budget/tariffs';
 import { reserveBudget } from '../sanad/budget/ledger';
+import { structuredJsonSchema } from '../sanad/llm/schema';
+import { withLoopback } from './sanad-llm-test-server';
 import { sanadLog } from '../sanad/redact';
 
 // Only the ledger's document and transaction operations are needed by these fakes.
@@ -50,26 +52,45 @@ function deferred() {
   return { promise, resolve };
 }
 
-function opusOgg(seconds: number, preSkip = 312, size?: number): Uint8Array {
-  function page(granule: number, packet: Uint8Array): Uint8Array {
-    const result = new Uint8Array(28 + packet.length);
-    result.set(Buffer.from('OggS'));
-    new DataView(result.buffer).setBigUint64(6, BigInt(granule), true);
-    result[26] = 1;
-    result[27] = packet.length;
-    result.set(packet, 28);
-    return result;
-  }
+function oggPage(granule: number, packet: Uint8Array, flags: number, serial = 1, sequence = 0): Uint8Array {
+  const segments = Math.floor(packet.length / 255) + 1;
+  const result = new Uint8Array(27 + segments + packet.length);
+  result.set(Buffer.from('OggS'));
+  const view = new DataView(result.buffer);
+  view.setBigUint64(6, BigInt(granule), true);
+  view.setUint32(14, serial, true);
+  view.setUint32(18, sequence, true);
+  result[5] = flags;
+  result[26] = segments;
+  result.fill(255, 27, 27 + segments - 1);
+  result[27 + segments - 1] = packet.length % 255;
+  result.set(packet, 27 + segments);
+  return result;
+}
+
+function opusOgg(seconds: number, preSkip = 312, size?: number, serial = 1): Uint8Array {
   const head = new Uint8Array(19);
   head.set(Buffer.from('OpusHead'));
   head[8] = 1;
   head[9] = 1;
   new DataView(head.buffer).setUint16(10, preSkip, true);
-  const first = page(0, head);
-  const last = page(seconds * 48_000 + preSkip, new Uint8Array(1));
-  const result = new Uint8Array(size ?? first.length + last.length);
-  result.set(first);
-  result.set(last, result.length - last.length);
+  const first = oggPage(0, head, 2, serial);
+  let packetSize = 1;
+  if (size !== undefined) {
+    packetSize = size - first.length - 28;
+    while (first.length + 27 + Math.floor(packetSize / 255) + 1 + packetSize > size) packetSize--;
+  }
+  const last = oggPage(seconds * 48_000 + preSkip, new Uint8Array(packetSize), 4, serial, 1);
+  return Buffer.concat([first, last]);
+}
+
+function wav(seconds: number): Uint8Array {
+  const result = Buffer.alloc(44 + seconds * 100);
+  result.write('RIFF'); result.writeUInt32LE(result.length - 8, 4); result.write('WAVE', 8);
+  result.write('fmt ', 12); result.writeUInt32LE(16, 16);
+  result.writeUInt16LE(1, 20); result.writeUInt16LE(1, 22); result.writeUInt32LE(100, 24);
+  result.writeUInt32LE(100, 28); result.writeUInt16LE(1, 32); result.writeUInt16LE(8, 34);
+  result.write('data', 36); result.writeUInt32LE(seconds * 100, 40);
   return result;
 }
 
@@ -83,27 +104,42 @@ const request: SanadStructuredRequest<unknown> = {
 async function main() {
   assert.equal(audioDurationBoundSeconds(opusOgg(120), 'audio/ogg'), 121);
   assert.equal(audioDurationBoundSeconds(opusOgg(1.5), 'audio/ogg; codecs=opus'), 3);
-  // Without an OpusHead the granule rate is unknown (Vorbis at 16 kHz counts 16,000/s), so the bytes floor applies.
   const noHead = opusOgg(5, 0).subarray(47);
-  assert.equal(audioDurationBoundSeconds(noHead, 'audio/ogg'), Math.ceil(noHead.byteLength * 8 / 1000));
-  const vorbis = opusOgg(100, 0);
-  vorbis.set(Buffer.from('\x01vorbis\x00'), 28); // a Vorbis stream whose last granule (4,800,000) means 300 s at 16 kHz
-  assert.equal(audioDurationBoundSeconds(vorbis, 'audio/ogg'), Math.ceil(vorbis.byteLength * 8 / 1000), 'non-Opus Ogg never uses the 48 kHz divisor');
+  assert.equal(audioDurationBoundSeconds(noHead, 'audio/ogg'), null);
+  const identification = Buffer.alloc(30);
+  identification.write('\x01vorbis'); identification[11] = 1;
+  identification.writeUInt32LE(16_000, 12); identification[28] = 0x66; identification[29] = 1;
+  const vendor = Buffer.from('OpusHead in a Vorbis comment');
+  const comment = Buffer.alloc(7 + 4 + vendor.length + 4 + 1);
+  comment.write('\x03vorbis'); comment.writeUInt32LE(vendor.length, 7); vendor.copy(comment, 11); comment[comment.length - 1] = 1;
+  const vorbis = Buffer.concat([oggPage(0, identification, 2), oggPage(0, comment, 0, 1, 1), oggPage(4_800_000, Buffer.from([0]), 4, 1, 2)]);
+  assert.equal(audioDurationBoundSeconds(vorbis, 'audio/ogg'), null, 'a comment cannot identify the codec');
+  const primary = opusOgg(120);
+  const other = opusOgg(900, 312, undefined, 2);
+  const interleaved = Buffer.concat([primary.subarray(0, 47), other.subarray(0, 47), primary.subarray(47), other.subarray(47)]);
+  assert.equal(audioDurationBoundSeconds(interleaved, 'audio/ogg'), 121, 'only the first logical stream supplies the granule');
+  assert.equal(audioDurationBoundSeconds(Buffer.concat([primary, other]), 'audio/ogg'), null, 'chained streams are unbounded');
+  const noBos = opusOgg(2); noBos[5] = 0;
+  assert.equal(audioDurationBoundSeconds(noBos, 'audio/ogg'), null);
   const paddedOgg = new Uint8Array(100);
   const smallOgg = opusOgg(2);
   paddedOgg.set(smallOgg, 10);
   assert.equal(audioDurationBoundSeconds(paddedOgg.subarray(10, 10 + smallOgg.length), 'audio/ogg'), 3);
   const garbage = new Uint8Array(30_000).fill(7);
-  assert.equal(audioDurationBoundSeconds(garbage, 'audio/ogg'), 240);
-  assert.equal(audioDurationBoundSeconds(garbage, 'audio/mpeg'), 240);
-  assert.equal(audioDurationBoundSeconds(opusOgg(120), 'audio/mpeg'), 1);
-  assert.equal(audioDurationBoundSeconds(new Uint8Array(126), 'audio/mpeg'), 2);
+  for (const mime of ['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/m4a', 'audio/webm']) {
+    assert.equal(audioDurationBoundSeconds(garbage, mime), null);
+  }
+  assert.equal(audioDurationBoundSeconds(opusOgg(120), 'audio/mpeg'), null);
+  assert.equal(audioDurationBoundSeconds(new Uint8Array(126), 'audio/mpeg'), null);
   for (const granule of [BigInt(-1), BigInt(Number.MAX_SAFE_INTEGER) + BigInt(1), BigInt(1)]) {
     const invalid = opusOgg(1);
-    new DataView(invalid.buffer).setBigUint64(invalid.length - 29 + 6, granule, true);
-    assert.equal(audioDurationBoundSeconds(invalid, 'audio/ogg'), 1, 'invalid sample counts use the bytes floor');
+    new DataView(invalid.buffer, invalid.byteOffset, invalid.byteLength).setBigUint64(invalid.length - 29 + 6, granule, true);
+    assert.equal(audioDurationBoundSeconds(invalid, 'audio/ogg'), null, 'invalid sample counts are unbounded');
   }
-  assert.equal(audioDurationBoundSeconds(opusOgg(1).subarray(0, 60), 'audio/ogg'), 1, 'truncated last pages use the bytes floor');
+  assert.equal(audioDurationBoundSeconds(opusOgg(1).subarray(0, 60), 'audio/ogg'), null, 'truncated pages are unbounded');
+  for (const mime of ['audio/wav', 'audio/x-wav', 'audio/wave']) assert.equal(audioDurationBoundSeconds(wav(300), mime), 301);
+  const zeroRate = wav(300); new DataView(zeroRate.buffer, zeroRate.byteOffset).setUint32(28, 0, true);
+  assert.equal(audioDurationBoundSeconds(zeroRate, 'audio/wav'), null);
   for (const [official, create] of [
     ['https://api.anthropic.com', (baseUrl: string) => anthropicProvider({ apiKey: 'test-only', baseUrl })],
     ['https://generativelanguage.googleapis.com', (baseUrl: string) => geminiPaidProvider({ apiKey: 'test-only', baseUrl, model: 'gemini-flash-latest', paidConfirmed: true })],
@@ -150,7 +186,9 @@ async function main() {
   const options = { db: llm.db, pool: 'paid' as const, nowMs };
   const gate = deferred();
   llm.pauseNext(gate.promise);
-  const mutable = { ...request, images: [{ mimeType: 'image/png' as const, base64: 'original' }] };
+  const mutableShape = { ok: z.boolean() as z.ZodTypeAny };
+  const mutable = { ...request, schema: z.object(mutableShape), images: [{ mimeType: 'image/png' as const, base64: 'original' }] };
+  const expectedSchema = JSON.parse(JSON.stringify(structuredJsonSchema(mutable)));
   const tariff = findTariff(raw.id, raw.model, nowMs);
   assert.ok(tariff?.kind === 'llm');
   const expected = llmReserveMicroUsd(mutable, tariff);
@@ -159,6 +197,7 @@ async function main() {
     assert.equal(snapshot.system, 'system');
     assert.equal(snapshot.maxTokens, 100);
     assert.deepEqual(snapshot.images, [{ mimeType: 'image/png', base64: 'original' }]);
+    assert.deepEqual(snapshot.jsonSchema, expectedSchema);
     const reservation = [...llm.documents.entries()].find(([path]) => path.includes('/reservations/'))![1];
     assert.equal(reservation.amount, expected);
     return { json: { ok: true } };
@@ -169,24 +208,39 @@ async function main() {
   mutable.maxTokens = 1_000_000;
   mutable.images[0].base64 = 'changed';
   mutable.images.push({ mimeType: 'image/png', base64: 'extra' });
+  mutableShape.ok = z.string().describe('changed'.repeat(1000));
   gate.resolve();
   await pending;
+
+  const unboundedLedger = ledgerFake();
+  let unboundedCalls = 0;
+  const guardedAudio = withAudioBudget({ ...rawAudio, async transcribe() {
+    unboundedCalls++; return { text: 'unsafe', durationSeconds: 1 };
+  } }, { ...options, db: unboundedLedger.db });
+  for (const mimeType of ['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/m4a', 'audio/webm', 'audio/wav']) {
+    const result = await transcribeAudio([guardedAudio], { bytes: garbage, mimeType, durationBoundSeconds: 300 }, env);
+    assert.equal(result.error, 'budget_exhausted');
+    assert.equal(result.attempts[0].outcome, 'budget');
+  }
+  assert.equal(unboundedCalls, 0);
+  assert.equal(unboundedLedger.documents.size, 0, 'unbounded audio never reserves');
 
   const sound = ledgerFake();
   const soundGate = deferred();
   sound.pauseNext(soundGate.promise);
-  const bytes = new Uint8Array(60 * 4000 / 8).fill(7);
-  const audioRequest = { bytes, mimeType: 'audio/ogg', durationBoundSeconds: 3 };
+  const bytes = wav(300);
+  const originalBytes = Uint8Array.from(bytes);
+  const audioRequest = { bytes, mimeType: 'audio/wav', durationBoundSeconds: 3 };
   const audioTariff = findTariff(rawAudio.id, rawAudio.model, nowMs);
   assert.ok(audioTariff?.kind === 'audio');
   const pendingAudio = withAudioBudget({ ...rawAudio, async transcribe(snapshot) {
     assert.equal(snapshot.durationBoundSeconds, 3);
-    assert.equal(snapshot.mimeType, 'audio/ogg');
-    assert.equal(snapshot.bytes.byteLength, 30_000);
-    assert.ok(snapshot.bytes.every((byte) => byte === 7));
+    assert.equal(snapshot.mimeType, 'audio/wav');
+    assert.equal(snapshot.bytes.byteLength, 30_044);
+    assert.deepEqual(snapshot.bytes, originalBytes);
     assert.notEqual(snapshot.bytes, bytes);
     const reservation = [...sound.documents.entries()].find(([path]) => path.includes('/reservations/'))![1];
-    assert.equal(reservation.amount, audioReserveMicroUsd(240, audioTariff));
+    assert.equal(reservation.amount, audioReserveMicroUsd(301, audioTariff));
     return { text: 'test', durationSeconds: null };
   } }, { ...options, db: sound.db }).transcribe(audioRequest);
   bytes.fill(9);
@@ -195,6 +249,8 @@ async function main() {
   audioRequest.durationBoundSeconds = 1000;
   soundGate.resolve();
   await pendingAudio;
+  const audioState = [...sound.documents.entries()].find(([path]) => !path.includes('/reservations/'))![1];
+  assert.equal(audioState.spent, audioReserveMicroUsd(301, audioTariff), 'missing duration retains the whole reservation');
 
   const quietSound = ledgerFake();
   await withAudioBudget({ ...rawAudio, async transcribe(snapshot) {
@@ -216,6 +272,36 @@ async function main() {
     assert.deepEqual(alerts, [0.5, 0.8]);
     assert.deepEqual(warnings.map((value) => (value as { threshold: number }).threshold), [0.5, 0.8]);
   } finally { sanadLog.warn = originalWarn; }
+  sanadLog.info('test', 'duration bounds, fail-closed audio, detached snapshots, settlement and alerts passed');
+  for (const create of [
+    (baseUrl: string) => anthropicProvider({ apiKey: 'loopback', baseUrl }),
+    (baseUrl: string) => geminiPaidProvider({ apiKey: 'loopback', baseUrl, model: 'gemini-flash-latest', paidConfirmed: true }),
+  ]) {
+    await withLoopback(async ({ baseUrl, respond, requests }) => {
+      const ledger = ledgerFake();
+      const schemaGate = deferred();
+      ledger.pauseNext(schemaGate.promise);
+      const shape = { ok: z.boolean() as z.ZodTypeAny };
+      const mutableSchema = { ...request, schema: z.object(shape) };
+      const pricedSchema = JSON.parse(JSON.stringify(structuredJsonSchema(mutableSchema)));
+      const provider = create(baseUrl);
+      const price = findTariff(provider.id, provider.model, nowMs);
+      assert.ok(price?.kind === 'llm');
+      const pricedAmount = llmReserveMicroUsd(mutableSchema, price);
+      respond({});
+      const pendingSchema = withLlmBudget(provider, { ...options, db: ledger.db }).structured(mutableSchema);
+      shape.ok = z.string().describe('changed'.repeat(1000));
+      schemaGate.resolve();
+      await pendingSchema;
+      const body = JSON.parse(requests[0].body);
+      const sentSchema = provider.id === 'anthropic' ? body.tools[0].input_schema
+        : JSON.parse(body.systemInstruction.parts[0].text.split('JSON Schema:\n')[1]);
+      assert.deepEqual(sentSchema, pricedSchema);
+      const reservation = [...ledger.documents.entries()].find(([path]) => path.includes('/reservations/'))![1];
+      assert.equal(reservation.amount, pricedAmount);
+    });
+  }
+
   sanadLog.info('test', 'provider endpoints, budget enforcement, immutable reservations and both alerts passed');
 }
 

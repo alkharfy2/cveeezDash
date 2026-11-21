@@ -1,4 +1,7 @@
+import './sanad-test-guard';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { resolveSanadRuntime } from '../sanad/config';
 
 const OFF = { enabled: false, killed: false, dryRun: true };
@@ -29,3 +32,25 @@ assert.deepEqual(resolveSanadRuntime({ ...prod, SANAD_KILL: 'true' }, { dryRun: 
 assert.deepEqual(resolveSanadRuntime(prod, { dryRun: false, killed: true }), { enabled: false, killed: true, dryRun: true });
 assert.equal(resolveSanadRuntime(prod, { dryRun: false, killed: 'true' }).killed, false, 'only boolean true kills from the doc');
 console.log('✓ kill switch overrides enable and real-send');
+
+const configSource = ts.createSourceFile('next.config.ts', readFileSync('next.config.ts', 'utf8'), ts.ScriptTarget.Latest, true);
+let runtimeCaching: ts.ArrayLiteralExpression | undefined;
+function visit(node: ts.Node): void {
+  if (ts.isPropertyAssignment(node) && node.name.getText(configSource) === 'runtimeCaching'
+    && ts.isArrayLiteralExpression(node.initializer)) runtimeCaching = node.initializer;
+  ts.forEachChild(node, visit);
+}
+visit(configSource);
+assert(runtimeCaching);
+const first = runtimeCaching.elements[0];
+assert(ts.isObjectLiteralExpression(first));
+const matcher = first.properties.find((node): node is ts.PropertyAssignment => ts.isPropertyAssignment(node) && node.name.getText(configSource) === 'urlPattern');
+const handler = first.properties.find((node): node is ts.PropertyAssignment => ts.isPropertyAssignment(node) && node.name.getText(configSource) === 'handler');
+assert(matcher && handler);
+assert.equal(handler.initializer.getText(configSource), "'NetworkOnly'");
+const matches = new Function(ts.transpile(`return (${matcher.initializer.getText(configSource)});`))() as (input: { url: URL }) => boolean;
+assert.equal(matches({ url: new URL('https://dash.example/api/sanad/files/bearer?x=cv.png') }), true);
+assert.equal(matches({ url: new URL('https://dash.example/api/sanad/status') }), true);
+assert.equal(matches({ url: new URL('https://dash.example/icons/cv.png') }), false);
+const caddy = readFileSync('deploy/vps/Caddyfile', 'utf8');
+assert.match(caddy, /@sanadfiles path \/api\/sanad\/files\/\*\r?\n\s*log_skip @sanadfiles/);

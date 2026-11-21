@@ -15,7 +15,13 @@ const env = { NODE_ENV: 'test' };
 const req: SanadStructuredRequest<{ a: number }> = {
   label: 'budget', system: 's', user: 'u', schema: z.object({ a: z.number() }), dataClass: 'customer', maxTokens: 100,
 };
-const audio = { bytes: new Uint8Array([0]), mimeType: 'audio/ogg', durationBoundSeconds: 3 };
+const audioBytes = Buffer.alloc(344);
+audioBytes.write('RIFF'); audioBytes.writeUInt32LE(336, 4); audioBytes.write('WAVE', 8);
+audioBytes.write('fmt ', 12); audioBytes.writeUInt32LE(16, 16);
+audioBytes.writeUInt16LE(1, 20); audioBytes.writeUInt16LE(1, 22); audioBytes.writeUInt32LE(100, 24);
+audioBytes.writeUInt32LE(100, 28); audioBytes.writeUInt16LE(1, 32); audioBytes.writeUInt16LE(8, 34);
+audioBytes.write('data', 36); audioBytes.writeUInt32LE(300, 40);
+const audio = { bytes: audioBytes, mimeType: 'audio/wav', durationBoundSeconds: 3 };
 const llmFake = (reply: unknown = { a: 1 }) => fakeProvider(reply, { id: 'anthropic', model: 'claude-haiku-5-5' });
 
 async function main() {
@@ -33,7 +39,7 @@ async function main() {
   assert.ok(haiku?.kind === 'llm' && groq?.kind === 'audio');
   const reserved = llmReserveMicroUsd(req, haiku)!;
   const actual = llmActualMicroUsd({ provider: 'anthropic', model: 'claude-haiku-5-5', inputTokens: 2, outputTokens: 100 }, haiku)!;
-  const audioReserved = audioReserveMicroUsd(3, groq)!;
+  const audioReserved = audioReserveMicroUsd(4, groq)!;
   const audioActual = audioActualMicroUsd(3, groq)!;
   const ledgerRef = (time: number) => db.doc(`sanad_budget/llm_${periodKey(time, 1)}`);
   async function assertAlerts(time: number) {

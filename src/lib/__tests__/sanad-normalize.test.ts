@@ -1,3 +1,4 @@
+import './sanad-test-guard';
 // Phase B · B4 normalisation: Arabic relative dates, working-day freshness, places, roles, seniority.
 import assert from 'node:assert/strict';
 import {

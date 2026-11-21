@@ -62,7 +62,8 @@ export function verifyFileToken(
     const { f, exp, a } = data as Record<string, unknown>;
     const now = Math.floor(nowMs / 1000);
     if (typeof f !== 'string' || !validFileId(f) || typeof exp !== 'number' || !Number.isSafeInteger(exp)
-      || exp <= now || exp > now + 900 + 60 || !audiences.includes(a)) return null;
+      // Both slots share one host clock, so no skew allowance: a link never lives past 15 minutes.
+      || exp <= now || exp > now + 900 || !audiences.includes(a)) return null;
     return { fileId: f, audience: a as FileAudience };
   } catch {
     return null;

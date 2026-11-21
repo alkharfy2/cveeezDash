@@ -1,3 +1,4 @@
+import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { checkMx, detectMoneyRequest, findEmailsInText, isEmailVerbatim, normalizeEmail, scanEmails } from '../sanad/jobs/verify';
 import { jobFingerprint, normalizeCompany } from '../sanad/jobs/fingerprint';

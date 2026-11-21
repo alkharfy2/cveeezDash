@@ -17,6 +17,7 @@ export function privateR2Store(env: Record<string, string | undefined> = process
     || (value('R2_ACCOUNT_ID') ? `https://${value('R2_ACCOUNT_ID')}.r2.cloudflarestorage.com` : '');
   if (!bucket || bucket.toLowerCase() === 'cveeez-files'
     || bucket.toLowerCase() === value('R2_BUCKET_NAME').toLowerCase()
+    || bucket.toLowerCase() === (process.env.R2_BUCKET_NAME?.trim().toLowerCase() ?? '')
     || !accessKeyId || !secretAccessKey || !endpoint) throw new SanadStorageMisconfigured();
   try {
     const url = new URL(endpoint);

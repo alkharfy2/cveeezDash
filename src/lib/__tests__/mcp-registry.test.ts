@@ -1,7 +1,10 @@
+import './sanad-test-guard';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { SENSITIVE_PROFILE_FIELDS, profileDiff, profileRequiresReason } from '../access/profile';
-import { MCP_COLLECTIONS, assertFieldsWritable, assertReadable, assertWritable, getCollectionMeta } from '../mcp/registry';
+import { MCP_COLLECTIONS, assertFieldsWritable, assertPathAllowed, assertReadable, assertWritable, getCollectionMeta } from '../mcp/registry';
 import { docToJson } from '../mcp/serialize';
 import type { DocumentSnapshot } from 'firebase-admin/firestore';
 
@@ -27,7 +30,7 @@ const sanad = [
   'sanad_employer_alias', 'sanad_vacancy_rounds', 'sanad_vacancies', 'sanad_searches', 'sanad_files', 'sanad_file_subjects',
 ] as const;
 
-function main() {
+async function main() {
   const users = getCollectionMeta('users');
   assert(users);
   const locks = users.lockedFields ?? [];
@@ -109,5 +112,74 @@ function main() {
   assert(registrySource.includes(`${top} top-level + ${subPaths} subcollection`));
   assert(registrySource.includes(`by ${MCP_COLLECTIONS.length} entries`));
   console.log('✓ sensitive user locks, read-only dashboard/Sanad coverage, OAuth exclusions, nested redaction and registry counts');
+
+  for (const collection of ['sanad_oauth_tokens', 'sanad_oauth_custom', 'mcp_oauth_tokens', 'mcp_oauth_codes', 'mcp_oauth_clients']) {
+    for (const path of [`${collection}/u`, `tasks/t/${collection}/u`]) assert.throws(() => assertPathAllowed(path), /OAuth/);
+    assert.doesNotThrow(() => assertPathAllowed(`tasks/${collection}/notes/n`), 'document ids are not collection segments');
+  }
+
+  // Replace the initializer before loading tools so regressions cannot reach a real database.
+  const require = createRequire(resolve('package.json'));
+  const adminPath = require.resolve(resolve('src/lib/firebase-admin.ts'));
+  require(adminPath);
+  const adminModule = require.cache[adminPath]!;
+  const originalExports: unknown = adminModule.exports;
+  const calls: string[] = [];
+  const blockedPath = 'sanad_oauth_tokens/u/notes/private';
+  const allowedPath = 'tasks/t/notes/public';
+  const snapshot = (path: string) => ({ id: path.split('/').at(-1), ref: { path }, get: () => undefined, data: () => ({ text: path === blockedPath ? 'never expose' : 'public' }) });
+  const query = {
+    limit() { calls.push('limit'); return this; },
+    async get() { calls.push('get'); return { docs: [snapshot(blockedPath), snapshot(allowedPath)], size: 2 }; },
+  };
+  const db = {
+    collection(path: string) { calls.push(`collection:${path}`); throw new Error('unexpected collection access'); },
+    doc(path: string) { calls.push(`doc:${path}`); throw new Error('unexpected document access'); },
+    collectionGroup(path: string) { calls.push(`group:${path}`); return query; },
+  };
+  adminModule.exports = { getAdminDb: () => { calls.push('db'); return db; } };
+  try {
+    type Result = { isError?: boolean; content: { text: string }[] };
+    const tools = new Map<string, (args: Record<string, unknown>) => Promise<Result>>();
+    const server = { registerTool(name: string, _definition: unknown, callback: (args: Record<string, unknown>) => Promise<Result>) { tools.set(name, callback); } };
+    const generic = require(resolve('src/lib/mcp/generic-tools.ts')) as typeof import('../mcp/generic-tools');
+    const reads = require(resolve('src/lib/mcp/read-tools.ts')) as typeof import('../mcp/read-tools');
+    generic.registerGenericTools(server as unknown as Parameters<typeof generic.registerGenericTools>[0], 'admin');
+    reads.registerReadTools(server as unknown as Parameters<typeof reads.registerReadTools>[0]);
+    const rejected = [
+      ['read_document', { collection: 'notes', id: 'n', parentPath: 'sanad_oauth_tokens/u' }],
+      ['read_document', { collection: 'notes', id: 'n', parentPath: 'tasks/t/mcp_oauth_tokens/u' }],
+      ['read_collection', { collection: 'notes', parentPath: 'sanad_oauth_tokens/u' }],
+      ['describe_collection', { collection: 'notes', parentPath: 'sanad_oauth_tokens/u' }],
+      ['read_collection', { collection: 'tasks', cursor: 'sanad_oauth_tokens/u' }],
+      ['query_collection', { collection: 'notes', cursor: 'mcp_oauth_tokens/u' }],
+      ['query_collection', { collection: 'notes', cursor: 'sanad_oauth_tokens/u', countOnly: true }],
+      ['create_document', { collection: 'notes', parentPath: 'sanad_oauth_tokens/u', data: { text: 'x' } }],
+      ['create_document', { collection: 'tasks', id: 't/sanad_oauth_tokens/u', data: { clientName: 'x' } }],
+      ['update_document', { collection: 'notes', id: 'n', parentPath: 'sanad_oauth_tokens/u', data: { text: 'x' } }],
+      ['soft_delete_document', { collection: 'notes', id: 'n', parentPath: 'sanad_oauth_tokens/u' }],
+      ['restore_document', { collection: 'notes', id: 'n', parentPath: 'sanad_oauth_tokens/u' }],
+      ['get_task', { taskId: 't/sanad_oauth_tokens/u' }],
+      ['get_conversation', { channel: 'official', conversationId: 't/sanad_oauth_tokens/u' }],
+    ] as const;
+    for (const [name, args] of rejected) {
+      calls.length = 0;
+      const result = await tools.get(name)!({ ...args });
+      assert.equal(result.isError, true, name);
+      assert.deepEqual(calls, [], `${name}: reject before Firestore access`);
+    }
+    for (const name of ['read_collection', 'query_collection', 'describe_collection']) {
+      calls.length = 0;
+      const result = await tools.get(name)!({ collection: 'notes' });
+      assert.equal(result.isError, undefined, name);
+      assert(!JSON.stringify(result).includes('never expose'), name);
+      assert(!JSON.stringify(result).includes(blockedPath), name);
+      const data = JSON.parse(result.content[0].text) as { items?: unknown[]; sampledDocs?: number };
+      if (name === 'describe_collection') assert.equal(data.sampledDocs, 1);
+      else assert.equal(data.items?.length, 1);
+    }
+    // countOnly stays a server-side aggregate (no per-document reads); credential collections are
+    // flat documents with no subcollections, so a collection-group count cannot include them.
+  } finally { adminModule.exports = originalExports; }
 }
-main();
+main().catch((error) => { console.error(error); process.exitCode = 1; });

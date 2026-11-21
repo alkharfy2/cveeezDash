@@ -3,15 +3,25 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import { sanadLog } from '../sanad/redact';
 import { reserveBudget, settleBudget } from '../sanad/budget/ledger';
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) {
-    console.log('- skipped: FIRESTORE_EMULATOR_HOST not set (run `npm run test:emu`)');
+    sanadLog.info('test', '- skipped: FIRESTORE_EMULATOR_HOST not set (run `npm run test:emu`)');
     return;
   }
   const app = initializeApp({ projectId: 'demo-sanad' }, `sanad-emu-budget-${Date.now()}`);
   const db = getFirestore(app);
+  for (const caps of [
+    { total: NaN, freePool: 0, anchorDay: 1 }, { total: Infinity, freePool: 0, anchorDay: 1 },
+    { total: -1, freePool: 0, anchorDay: 1 }, { total: 10, freePool: -1, anchorDay: 1 },
+    { total: 10, freePool: NaN, anchorDay: 1 }, { total: 10, freePool: Infinity, anchorDay: 1 },
+    { total: 10, freePool: 11, anchorDay: 1 },
+    ...[0, 31, 1.5].map((anchorDay) => ({ total: 10, freePool: 4, anchorDay })),
+  ]) {
+    assert.equal((await reserveBudget(db, { api: 'llm', pool: 'paid', amount: 1, attemptId: 'invalid-caps', caps })).reason, 'invalid_caps');
+  }
   // Each `emulators:exec` run starts empty, so fixed ids are fine.
   const iso = { total: 10, freePool: 4, anchorDay: 1 };
   const api2 = 'serpapi' as const;
@@ -47,11 +57,11 @@ async function main() {
   assert.equal(await settleBudget(db, { api: api2, period, attemptId: `q${tag}-0`, actual: 1 }), false, 'second settle is a no-op');
   const doc = (await db.doc(`sanad_budget/${api2}_${period}`).get()).data()!;
   assert.equal(doc.reserved + doc.spent, 10, 'reserved + spent never exceeds the total');
-  console.log('✓ 20 racing reservations respect the cap; free pool ceiling holds; paid still runs; settle once');
+  sanadLog.info('test', '✓ 20 racing reservations respect the cap; free pool ceiling holds; paid still runs; settle once');
   await deleteApp(app);
 }
 
 main().catch((err) => {
-  console.error(err);
+  sanadLog.error('test', 'emulator budget failed', err);
   process.exitCode = 1;
 });

@@ -1,3 +1,4 @@
+import { assertMcpDocumentId } from './registry';
 /**
  * Shared send-path guards for the customer-facing MCP tools.
  *
@@ -49,7 +50,7 @@ export interface ConvGuardResult {
 
 /** Loads a conversation doc, refusing if it is missing or opted-out. */
 export async function loadConversation(collection: string, conversationId: string): Promise<ConvGuardResult> {
-  const id = conversationId.trim();
+  const id = assertMcpDocumentId(conversationId).trim();
   if (!id) throw new McpToolError('conversationId is required.');
   const snap = await getAdminDb().collection(collection).doc(id).get();
   if (!snap.exists) {

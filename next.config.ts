@@ -11,6 +11,10 @@ const withPWA = withPWAInit({
   workboxOptions: {
     disableDevLogs: true,
     runtimeCaching: [
+      {
+        urlPattern: ({ url }: { request: Request; url: URL }) => url.pathname.startsWith('/api/sanad/'),
+        handler: 'NetworkOnly',
+      },
       // Don't cache API routes — always fresh
       {
         urlPattern: /^\/api\//,

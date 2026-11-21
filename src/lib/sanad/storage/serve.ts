@@ -38,6 +38,15 @@ export async function handleSanadFileRequest(
       || data.objectKey !== `sanad/${data.kind}/${verified.fileId}`) return sanadFileNotFound('file metadata invalid');
     const blob = await deps.store.get(data.objectKey);
     if (!blob) return sanadFileNotFound('file blob missing');
+    const [current, currentBarrier] = await Promise.all([
+      deps.db.collection(SANAD_FILES_COLLECTION).doc(verified.fileId).get(),
+      deps.db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(data.subjectKey).get(),
+    ]);
+    const latest = current.data();
+    if (!latest || latest.status !== 'active' || latest.subjectKey !== data.subjectKey
+      || latest.objectKey !== data.objectKey || currentBarrier.data()?.revoked === true) {
+      return sanadFileNotFound('file revoked during read');
+    }
     return {
       status: 200,
       headers: {

@@ -1,3 +1,4 @@
+import './sanad-test-guard';
 // Phase B · B6: the automatic checks that replace moderator job review (DECISIONS #27, S11).
 import assert from 'node:assert/strict';
 import { checkJob, isValidApplyUrl, type JobCheckInput } from '../sanad/jobs/checks';

@@ -66,10 +66,13 @@ function importedModules(nodes: ts.Node[]): string[] {
   return modules;
 }
 
-const discovered = walk('src/app').filter(path =>
-  (path.endsWith('/route.ts') && path.includes('/sanad'))
-  || (path.startsWith('src/app/dashboard/sanad/') && path.endsWith('/page.tsx')),
-).sort();
+function isSanadEntryPoint(path: string): boolean {
+  return (/\/route\.(?:ts|tsx|js|mjs)$/.test(path) && path.includes('/sanad'))
+    || (path.startsWith('src/app/dashboard/sanad/') && /\/page\.(?:tsx|ts|js|jsx)$/.test(path));
+}
+for (const extension of ['ts', 'tsx', 'js', 'mjs']) assert(isSanadEntryPoint(`src/app/api/sanad/new/route.${extension}`));
+for (const extension of ['tsx', 'ts', 'js', 'jsx']) assert(isSanadEntryPoint(`src/app/dashboard/sanad/new/page.${extension}`));
+const discovered = walk('src/app').filter(isSanadEntryPoint).sort();
 const listed = SANAD_ENTRY_POINTS.map(entry => entry.path);
 assert.equal(new Set(listed).size, listed.length, 'each Sanad entry point must have exactly one matrix row');
 assert.deepEqual([...listed].sort(), discovered, 'every Sanad route/page must exist and be listed in the authorisation matrix');
@@ -79,7 +82,7 @@ for (const entry of SANAD_ENTRY_POINTS) {
   const source = ts.createSourceFile(entry.path, text, ts.ScriptTarget.Latest, true,
     entry.kind === 'page' ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const nodes = nodesOf(source);
-  const kind = entry.path.endsWith('/page.tsx') ? 'page'
+  const kind = /\/page\.(?:tsx|ts|js|jsx)$/.test(entry.path) ? 'page'
     : entry.path.startsWith('src/app/api/cron/sanad-') ? 'cron' : 'api';
   assert.equal(entry.kind, kind, entry.path);
   assert(entry.note.trim(), `${entry.path}: document why this guard authorises access`);

@@ -21,6 +21,34 @@ const req: SanadStructuredRequest<{ a: number }> = {
 const audio = { bytes: new Uint8Array([0]), mimeType: 'audio/ogg', durationBoundSeconds: 3 };
 
 async function main() {
+  const mutableEnv: Record<string, string | undefined> = process.env;
+  const originalNodeEnv = mutableEnv.NODE_ENV;
+  try {
+    mutableEnv.NODE_ENV = 'production';
+    for (const supplied of [{}, { NODE_ENV: 'test' }]) {
+      const textFake = fakeProvider({ a: 1 });
+      let audioCalls = 0;
+      const audioFake: SanadTranscriber = { id: 'fake', model: 'fake', trainsOnInputs: false, testOnly: true,
+        async transcribe() { audioCalls++; return { text: 'unsafe', durationSeconds: 1 }; } };
+      assert.equal(providerRefusal(textFake, 'public', supplied), 'test provider in production');
+      assert.equal((await callStructured([textFake], req, supplied)).error, 'no_provider');
+      assert.equal((await transcribeAudio([audioFake], audio, supplied)).error, 'no_provider');
+      assert.equal(textFake.calls.length, 0);
+      assert.equal(audioCalls, 0);
+    }
+  } finally {
+    if (originalNodeEnv === undefined) delete mutableEnv.NODE_ENV;
+    else mutableEnv.NODE_ENV = originalNodeEnv;
+  }
+  for (const json of [undefined, null, '', ' \t\n']) {
+    const empty = { ...fakeProvider(json), async structured() {
+      return { json, usage: { provider: 'fake', model: 'fake', inputTokens: 2, outputTokens: 1 } };
+    } };
+    const result = await callStructured([empty], { ...req, schema: z.unknown().default({ a: 1 }) }, env);
+    assert.equal(result.value, null);
+    assert.equal(result.attempts[0].outcome, 'null');
+    assert.equal(result.usage.length, 1);
+  }
   assert.deepEqual(CUSTOMER_DATA_PROVIDERS, ['anthropic', 'gemini-paid', 'groq-whisper']);
   for (const id of CUSTOMER_DATA_PROVIDERS) {
     assert.equal(providerRefusal({ id, trainsOnInputs: false, budgeted: true }, 'customer', env), null);
@@ -72,6 +100,19 @@ async function main() {
       assert.deepEqual(result.attempts.map((a) => a.outcome), ['threw', 'skipped']);
       assert.equal(primary.requests.length, 1);
       assert.equal(unpaid.requests.length, 0, 'customer input cannot leak to unpaid fallback');
+    });
+  });
+
+  await withLoopback(async (primary) => {
+    await withLoopback(async (unpaid) => {
+      primary.respond({ error: 'outage' }, 500);
+      const result = await callStructured([
+        anthropicProvider({ apiKey: 'loopback', baseUrl: primary.baseUrl }),
+        geminiPaidProvider({ apiKey: 'loopback', baseUrl: unpaid.baseUrl, model: 'gemini-flash-latest', paidConfirmed: false }),
+      ], { ...req, dataClass: 'public', images: [{ mimeType: 'image/png', base64: 'AA==' }] }, env);
+      assert.deepEqual(result.attempts.map((a) => a.outcome), ['threw', 'skipped']);
+      assert.equal(primary.requests.length, 1);
+      assert.equal(unpaid.requests.length, 0, 'public-labelled images remain customer data on fallback');
     });
   });
 
@@ -127,9 +168,10 @@ async function main() {
   assert.equal(findTariff('anthropic', 'unknown', nowMs), null);
   assert.equal(findTariff('gemini-paid', 'gemini-pro', nowMs), null);
   const worked: SanadStructuredRequest<string> = { ...req, schema: z.string(), system: 'س', user: 'u', images: [image] };
-  // UTF-8 input: 2 + 1 + 17 schema bytes + 200 overhead + 2,000 image tokens = 2,220.
-  assert.equal(llmReserveMicroUsd(worked, haiku), 272);
-  assert.equal(llmReserveMicroUsd(worked, gemini), 4_080);
+  // UTF-8 input: 2 + 1 + 17 schema bytes + 200 overhead = 220, plus the image bound
+  // (Haiku 5,000 → 5,220 in; 100 out). Gemini: 8,000 → 8,220 in; 100 + 24,576 thinking allowance out.
+  assert.equal(llmReserveMicroUsd(worked, haiku), 572);
+  assert.equal(llmReserveMicroUsd(worked, gemini), 197_400);
   assert.equal(llmActualMicroUsd({ provider: 'anthropic', model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 8 }, haiku), 5);
   for (const maxTokens of [undefined, 0, -1, Infinity, NaN]) assert.equal(llmReserveMicroUsd({ ...req, maxTokens }, haiku), null);
   assert.equal(audioReserveMicroUsd(3, groq), 309);
@@ -150,7 +192,7 @@ async function main() {
   const known = fakeProvider({ a: 1 }, { id: 'anthropic', model: 'claude-haiku-5-5' });
   await assert.rejects(withLlmBudget(known, opts).structured({ ...req, maxTokens: undefined }), (err: unknown) => err instanceof SanadBudgetDenied && err.reason === 'unbounded');
   assert.equal(known.calls.length, 0);
-  await assert.rejects(withAudioBudget(transcriber, opts).transcribe({ ...audio, bytes: new Uint8Array(), durationBoundSeconds: 0 }), (err: unknown) => err instanceof SanadBudgetDenied && err.reason === 'unbounded');
+  await assert.rejects(withAudioBudget(transcriber, opts).transcribe({ ...audio, bytes: new Uint8Array(), durationBoundSeconds: 0 }), (err: unknown) => err instanceof SanadBudgetDenied && err.reason === 'unbounded_audio');
   await assert.rejects(withAudioBudget({ ...transcriber, model: 'unknown' }, opts).transcribe(audio), (err: unknown) => err instanceof SanadBudgetDenied && err.reason === 'no_tariff');
   sanadLog.info('test', 'customer-data boundary, factory isolation, tariff bounds, and denial outcomes passed');
 }

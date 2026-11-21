@@ -1,11 +1,13 @@
 const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL|HMAC|SIGNING)/i;
+const SECRET_FIELD = /(pass(word|wd)?$|secret|token|api[-_]?key|authorization|cookie|private[-_]?key|credential|signature|^code$)/i;
 const MAX_LENGTH = 500;
 
 function stringify(input: unknown, scrub: (value: string) => string): string {
   if (input instanceof Error) return scrub(`${input.name}: ${input.message}`);
   if (typeof input === 'string') return scrub(input);
   const seen = new WeakSet<object>();
-  return JSON.stringify(input, (_key, value: unknown) => {
+  return JSON.stringify(input, (key, value: unknown) => {
+    if (SECRET_FIELD.test(key)) return '[secret]';
     if (value instanceof Error) return scrub(`${value.name}: ${value.message}`);
     if (typeof value === 'string') return scrub(value);
     if (typeof value === 'bigint' || typeof value === 'symbol') return scrub(String(value));
@@ -48,7 +50,14 @@ export function redactForLog(input: unknown): string {
         return base + suffix;
       });
       text = text
+        .replace(/\?[A-Za-z0-9_.%~-]+=[^\s<>"'`#]*/g, '?[redacted]')
         .replace(/(^|[\s("'`=:,;])(\/[^\s<>"'`?]*)\?[^\s<>"'`]*/g, '$1$2?[redacted]')
+        .replace(/(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1(\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&<>"'`]+)/g,
+          (match, quote: string, name: string, separator: string, value: string) => {
+            if (!SECRET_FIELD.test(name)) return match;
+            const valueQuote = /^["']/.test(value) ? value[0] : '';
+            return `${quote}${name}${quote}${separator}${valueQuote}[secret]${valueQuote}`;
+          })
         // Percent-encoded @ still identifies a mailbox.
         .replace(/%40/gi, '@')
         .replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) - (digit <= '٩' ? 0x660 : 0x6f0)))
@@ -58,9 +67,10 @@ export function redactForLog(input: unknown): string {
       // Match dates and times first so their separators never turn them into phone numbers.
       text = text.split(/(\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?\b|\b\d{2}:\d{2}(?::\d{2})?\b|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b)/g)
         .map((part, index) => index % 2 ? part : part
-          .replace(/(?<![\d+\-])(?:\+20|0020)(?:[ .()\[\]-]*\d){7,12}(?![ .()\[\]-]*\d)/g, '[phone]')
+          .replace(/(?<![\d+\-])(?:\+20|0020)(?:[ /.()\[\]-]*\d){7,12}(?![ /.()\[\]-]*\d)/g, '[phone]')
           .replace(/(?<!\d)\d{14}(?!\d)/g, '[national-id]')
-          .replace(/(?<![\d+\-])\+?\d(?:[ .()\[\]-]*\d){7,14}(?![ .()\[\]-]*\d)/g, '[phone]'))
+          .replace(/(?<=-)\d(?:[ /.()\[\]-]*\d){9,14}(?![ /.()\[\]-]*\d)/g, '[phone]')
+          .replace(/(?<![\d+\-])\+?\d(?:[ /.()\[\]-]*\d){7,14}(?![ /.()\[\]-]*\d)/g, '[phone]'))
         .join('');
       return text;
     };

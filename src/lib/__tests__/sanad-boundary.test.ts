@@ -7,10 +7,13 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
+import dgram from 'node:dgram';
+import dns from 'node:dns';
+import childProcess from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
-import { isLoopbackUrl } from './sanad-test-guard';
+import { allowGuardedChildProcess, isLoopbackUrl } from './sanad-test-guard';
 
 const FORBIDDEN = [
   /['"]@\/ai\//, // any Genkit flow / src/ai gateway
@@ -28,8 +31,9 @@ const FORBIDDEN = [
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
+    if (name.startsWith('.') || ['node_modules', 'dist', 'build', 'coverage'].includes(name)) return [];
     const p = join(dir, name);
-    return statSync(p).isDirectory() ? walk(p) : /\.(ts|tsx)$/.test(name) ? [p] : [];
+    return statSync(p).isDirectory() ? walk(p) : /\.[cm]?[jt]sx?$/.test(name) ? [p] : [];
   });
 }
 
@@ -78,6 +82,28 @@ function consoleCalls(source: ts.SourceFile): boolean {
 }
 
 async function main() {
+  assert.throws(() => dgram.createSocket('udp4'), /L0 guard/);
+  for (const target of [dns, dns.promises, new dns.Resolver(), new dns.promises.Resolver()]) {
+    const names = new Set([...Object.getOwnPropertyNames(target), ...Object.getOwnPropertyNames(Object.getPrototypeOf(target) as object)]);
+    for (const name of [...names].filter((name) => name === 'lookup' || name.startsWith('resolve'))) {
+      const method = (target as unknown as Record<string, unknown>)[name];
+      if (typeof method === 'function') assert.throws(() => Reflect.apply(method, target, ['example.com']), /L0 guard/, name);
+    }
+  }
+  assert(['::1', '127.0.0.1'].includes((await dns.promises.lookup('localhost')).address));
+  assert.equal((await dns.promises.lookup('127.0.0.1')).address, '127.0.0.1');
+  for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'] as const) {
+    assert.throws(() => Reflect.apply(childProcess[name], childProcess, ['unused']), /L0 guard/, name);
+  }
+  await new Promise<void>((resolve, reject) => {
+    const socket = new net.Socket();
+    socket.once('error', (error) => {
+      socket.destroy();
+      try { assert.match(error.message, /L0 guard/); resolve(); }
+      catch (failure) { reject(failure); }
+    });
+    socket.connect({ host: 'localhost', port: 443, lookup: (_h, _o, cb) => cb(null, '1.1.1.1', 4) });
+  });
   // ── Guard ──
   assert.equal(isLoopbackUrl('http://127.0.0.1:8080/x'), true);
   assert.equal(isLoopbackUrl('https://api.openwebninja.com/jsearch/search-v2'), false);
@@ -99,6 +125,8 @@ async function main() {
   assert.throws(() => net.connect(443, 'example.com'), /\[sanad L0 guard\]/);
   assert.throws(() => net.createConnection({ host: 'example.com', port: 443 }), /\[sanad L0 guard\]/);
   assert.throws(() => tls.connect({ host: 'example.com', port: 443 }), /\[sanad L0 guard\]/);
+  // tls.connect(port, options) takes its host from the options object.
+  assert.throws(() => tls.connect(443, { host: 'example.com' }), /\[sanad L0 guard\]/);
   const sharedNet = createRequire(join(process.cwd(), 'package.json'))('node:net') as typeof net;
   assert.throws(() => sharedNet.connect(443, 'example.com'), /\[sanad L0 guard\]/);
   const socket = new net.Socket();
@@ -159,16 +187,18 @@ async function main() {
   });
   assert.equal(process.env.JSEARCH_API_KEY, undefined, 'production keys are removed from test processes');
   const tsxCli = createRequire(join(process.cwd(), 'package.json')).resolve('tsx/cli');
-  const planted = ['WAHA_WEBHOOK_HMAC_KEY', 'X_SIGNING_SECRET', 'MY_PRIVATE_THING', 'SERVICE_CREDENTIALS_JSON'];
+  const planted = ['WAHA_WEBHOOK_HMAC_KEY', 'X_SIGNING_SECRET', 'MY_PRIVATE_THING', 'SERVICE_CREDENTIALS_JSON', 'SMTP_PASS', 'DATABASE_URL', 'SOME_RANDOM_VAR'];
   const childEnv: NodeJS.ProcessEnv = { ...process.env, ...Object.fromEntries(planted.map((name) => [name, 'test-only-value'])),
-    FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', GCLOUD_PROJECT: 'demo-sanad', NODE_ENV: 'test' };
+    FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', FIREBASE_EMULATOR_HUB: '127.0.0.1:4400', GCLOUD_PROJECT: 'demo-sanad', NODE_ENV: 'test' };
   const script = "import './src/lib/__tests__/sanad-test-guard'; process.stdout.write(JSON.stringify(Object.keys(process.env)));";
+  childEnv.DATABASE_URL = 'postgres://u:pw@h/db';
+  allowGuardedChildProcess();
   const child = spawnSync(process.execPath, [tsxCli, '-e', script], { env: childEnv, encoding: 'utf8', timeout: 15_000 });
   assert.ifError(child.error);
   assert.equal(child.status, 0, child.stderr);
   const remaining = JSON.parse(child.stdout) as string[];
   for (const name of planted) assert.ok(!remaining.includes(name), `${name} must be stripped`);
-  for (const name of ['FIRESTORE_EMULATOR_HOST', 'GCLOUD_PROJECT', 'NODE_ENV']) assert.ok(remaining.includes(name), name);
+  for (const name of ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_EMULATOR_HUB', 'GCLOUD_PROJECT', 'NODE_ENV']) assert.ok(remaining.includes(name), name);
   const remoteEmulator = spawnSync(process.execPath, [tsxCli, '-e', script], {
     env: { ...childEnv, FIRESTORE_EMULATOR_HOST: 'example.com:8080' }, encoding: 'utf8', timeout: 15_000,
   });
@@ -179,6 +209,29 @@ async function main() {
 
   // ── Import boundary ──
   const root = join(process.cwd(), 'src', 'lib', 'sanad');
+  for (const file of walk(join(process.cwd(), 'src/lib/__tests__')).filter((file) => /sanad-[^/\\]+\.test\.ts$/.test(file))) {
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    const first = source.statements.find(ts.isImportDeclaration);
+    assert(first && ts.isStringLiteralLike(first.moduleSpecifier)
+      && first.moduleSpecifier.text === './sanad-test-guard', `${file}: the guard must be the first import`);
+  }
+  const rawAdapters = new Set(['anthropic', 'gemini', 'groq-whisper'].map((name) => `src/lib/sanad/llm/providers/${name}`));
+  function importsRawAdapter(file: string, specifier: string): boolean {
+    const targetFile = specifier.startsWith('@/') ? resolve('src', specifier.slice(2))
+      : specifier.startsWith('.') ? resolve(dirname(file), specifier) : undefined;
+    const target = targetFile ? relative(process.cwd(), targetFile).replace(/\\/g, '/') : specifier;
+    return rawAdapters.has(target.replace(/\.(?:[cm]?[jt]sx?)$/, '').replace(/\/index$/, ''));
+  }
+  const providerIndex = join(root, 'llm/providers/index.ts');
+  assert(importsRawAdapter(providerIndex, './anthropic'));
+  assert(importsRawAdapter(providerIndex, '@/lib/sanad/llm/providers/gemini.ts'));
+  assert(importsRawAdapter(providerIndex, '@/lib/sanad/llm/providers/../providers/gemini'));
+  assert(importsRawAdapter(providerIndex, './groq-whisper'));
+  const testsRoot = join(process.cwd(), 'src/lib/__tests__');
+  for (const file of walk(process.cwd()).filter((file) => !file.startsWith(`${testsRoot}/`) && !file.startsWith(`${testsRoot}\\`) && file !== providerIndex)) {
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    for (const specifier of importSpecifiers(source)) assert(!importsRawAdapter(file, specifier), `${file}: raw adapters must be imported through providers/index.ts`);
+  }
   const multiline = ts.createSourceFile('regression.ts', "import {\n  runStructuredPrompt,\n} from '@/ai/gateway';", ts.ScriptTarget.Latest, true);
   assert.deepEqual(importSpecifiers(multiline).filter((specifier) => forbiddenSpecifier(specifier)), ['@/ai/gateway']);
   const virtualFile = join(root, 'x', 'regression.ts');

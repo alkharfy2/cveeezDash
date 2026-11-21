@@ -47,7 +47,7 @@ export interface LedgerState {
 
 export const EMPTY_LEDGER: LedgerState = { reserved: 0, spent: 0, freeUsed: 0 };
 
-export type ReserveDenial = 'invalid_amount' | 'total_cap' | 'free_pool_cap' | 'api_off';
+export type ReserveDenial = 'invalid_amount' | 'invalid_caps' | 'total_cap' | 'free_pool_cap' | 'api_off';
 
 export interface ReserveDecision {
   ok: boolean;
@@ -60,6 +60,7 @@ export interface ReserveDecision {
 
 /** Pure rule — tested without Firestore. */
 export function evaluateReserve(state: LedgerState, amount: number, pool: BudgetPool, caps: BudgetCaps): ReserveDecision {
+  if (!validCaps(caps)) return { ok: false, reason: 'invalid_caps', crossed: [] };
   if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) return { ok: false, reason: 'invalid_amount', crossed: [] };
   if (caps.total <= 0) return { ok: false, reason: 'api_off', crossed: [] };
   const used = state.reserved + state.spent;
@@ -74,6 +75,12 @@ export function evaluateReserve(state: LedgerState, amount: number, pool: Budget
   const previousShare = used / caps.total;
   const crossed = ([0.5, 0.8] as const).filter((threshold) => previousShare < threshold && usedShare >= threshold);
   return { ok: true, next, usedShare, crossed };
+}
+
+function validCaps(caps: BudgetCaps): boolean {
+  return Number.isSafeInteger(caps.total) && caps.total >= 0
+    && Number.isSafeInteger(caps.freePool) && caps.freePool >= 0 && caps.freePool <= caps.total
+    && Number.isInteger(caps.anchorDay) && caps.anchorDay >= 1 && caps.anchorDay <= 28;
 }
 
 /**
@@ -116,6 +123,7 @@ export interface ReserveRequest {
 /** Atomically reserve. Never throws: a Firestore failure is a denial (fail closed). */
 export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise<ReserveDecision & { period?: string }> {
   const caps = req.caps ?? DEFAULT_CAPS[req.api];
+  if (!validCaps(caps)) return { ok: false, reason: 'invalid_caps', crossed: [] };
   const period = periodKey(req.nowMs ?? Date.now(), caps.anchorDay);
   const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${period}`);
   const resRef = ref.collection('reservations').doc(req.attemptId);

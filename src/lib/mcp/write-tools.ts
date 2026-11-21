@@ -1,3 +1,4 @@
+import { assertMcpDocumentId } from './registry';
 import { assignConversation } from '../whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 /**
@@ -147,6 +148,7 @@ function isoToTimestamp(iso: string, field: string): Timestamp {
  * in anyone's dashboard — so an unknown id is a hard error, not a warning.
  */
 async function resolveStaffName(uid: string, label: string): Promise<string> {
+  assertMcpDocumentId(uid);
   const snap = await db().collection('users').doc(uid).get();
   if (!snap.exists) {
     throw new McpToolError(
@@ -166,6 +168,7 @@ async function readBack(ref: DocumentReference, meta: McpCollectionMeta): Promis
 
 /** Fetches a document that must already exist, or throws a model-actionable error. */
 async function requireDoc(collection: string, id: string, label: string): Promise<DocumentReference> {
+  assertMcpDocumentId(id);
   const trimmed = id.trim();
   if (!trimmed) throw new McpToolError(`${label} is required and cannot be empty. Nothing was written.`);
   const ref = db().collection(collection).doc(trimmed);
@@ -277,6 +280,9 @@ export function registerWriteTools(server: McpServer): void {
     },
     ({ clientName, clientPhone, services, moderatorId, designerId, dueDate, notes, conversationId }) =>
       guarded(async () => {
+        if (conversationId) assertMcpDocumentId(conversationId);
+        if (moderatorId) assertMcpDocumentId(moderatorId);
+        if (designerId) assertMcpDocumentId(designerId);
         const meta = assertWritable('tasks');
 
         if (moderatorId) await resolveStaffName(moderatorId, 'moderatorId');
@@ -288,6 +294,7 @@ export function registerWriteTools(server: McpServer): void {
         // (whatsapp_conversations) then messenger (messenger_conversations)
         // collections. Storing an id that resolves to nothing 404s every reader.
         if (conversationId) {
+          assertMcpDocumentId(conversationId);
           const isGateway = conversationId.includes('__');
           const convExists = isGateway
             ? (await db().collection('gateway_conversations').doc(conversationId).get()).exists
@@ -387,6 +394,9 @@ export function registerWriteTools(server: McpServer): void {
     },
     ({ taskId, status, moderatorId, designerId, dueDate, notes, clientName, priority }) =>
       guarded(async () => {
+        if (taskId) assertMcpDocumentId(taskId);
+        if (moderatorId) assertMcpDocumentId(moderatorId);
+        if (designerId) assertMcpDocumentId(designerId);
         const meta = assertWritable('tasks');
 
         const changes: Record<string, unknown> = {};
@@ -437,6 +447,9 @@ export function registerWriteTools(server: McpServer): void {
     },
     ({ taskId, designerId, moderatorId }) =>
       guarded(async () => {
+        if (taskId) assertMcpDocumentId(taskId);
+        if (designerId) assertMcpDocumentId(designerId);
+        if (moderatorId) assertMcpDocumentId(moderatorId);
         const meta = assertWritable('tasks');
 
         const changes: Record<string, unknown> = {};
@@ -479,6 +492,7 @@ export function registerWriteTools(server: McpServer): void {
     },
     ({ taskId, text, userName }) =>
       guarded(async () => {
+        if (taskId) assertMcpDocumentId(taskId);
         const meta = assertWritable('taskComments');
         await requireDoc('tasks', taskId, 'taskId');
 
@@ -594,6 +608,7 @@ export function registerWriteTools(server: McpServer): void {
     },
     ({ channel, conversationId, assignedModerator }) =>
       guarded(async () => {
+        assertMcpDocumentId(conversationId);
         const moderatorName = await resolveStaffName(assignedModerator, 'assignedModerator');
         const { ref, meta, moderatorField, collection } = await requireConversation(channel, conversationId);
 
@@ -761,6 +776,8 @@ export function registerWriteTools(server: McpServer): void {
     },
     ({ escalationId, status, assignedModerator }) =>
       guarded(async () => {
+        if (escalationId) assertMcpDocumentId(escalationId);
+        if (assignedModerator) assertMcpDocumentId(assignedModerator);
         const meta = assertWritable('escalations');
 
         if (status === 'assigned' && !assignedModerator) {

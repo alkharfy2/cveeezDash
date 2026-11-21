@@ -110,7 +110,7 @@ async function main() {
 
     await purgeFile(deps, stored.fileId);
     assert.equal(store.contents.has(metadata.objectKey), false);
-    assert.deepEqual(store.calls.delete, [metadata.objectKey]);
+    assert.deepEqual(store.calls.delete, [`sanad/kit/${failed.fileId}`, metadata.objectKey]);
     const tombstone = (await ref.get()).data()!;
     assert.deepEqual(Object.keys(tombstone).sort(), ['kind', 'objectKey', 'purgedAt', 'status', 'subjectKey']);
     assert.equal(tombstone.objectKey, metadata.objectKey);
@@ -120,12 +120,12 @@ async function main() {
     assert.ok(tombstone.purgedAt);
     for (const field of ['sha256', 'contentType', 'bytes']) assert.equal(field in tombstone, false);
     await purgeFile(deps, stored.fileId);
-    assert.equal(store.calls.delete.length, 2, 'second purge retries the idempotent blob delete');
+    assert.equal(store.calls.delete.length, 3, 'second purge retries the idempotent blob delete');
     assert.deepEqual((await ref.get()).data(), tombstone);
     assert.deepEqual(await handleSanadFileRequest(token, handlerDeps), denied);
     assert.equal(await readFileForSubject(deps, stored.fileId, subjectA), null);
     await purgeFile(deps, 'missing-file');
-    assert.equal(store.calls.delete.length, 2);
+    assert.equal(store.calls.delete.length, 3);
 
     // Revocation during an in-flight upload must win over activation.
     const revokeDuringPut: SanadBlobStore = { ...store, async put(objectKey, data, type) {
@@ -141,6 +141,42 @@ async function main() {
     const purgedRace = await storeFile({ db, store: purgeDuringPut }, { kind: 'pdf', subjectKey: subjectB, bytes, contentType: 'application/pdf' });
     assert.equal((await db.doc(`sanad_files/${purgedRace.fileId}`).get()).data()!.status, 'purged');
     assert.equal(store.contents.has(`sanad/pdf/${purgedRace.fileId}`), false);
+    const ambiguousPut: SanadBlobStore = { ...store, async put(objectKey, data, type) {
+      await purgeFile(deps, objectKey.split('/')[2]);
+      await store.put(objectKey, data, type);
+      throw new Error('upload response lost');
+    } };
+    const ambiguous = await storeFile({ db, store: ambiguousPut }, { kind: 'pdf', subjectKey: subjectB, bytes, contentType: 'application/pdf' });
+    assert.equal(ambiguous.error, 'blob_put_failed');
+    assert.equal((await db.doc(`sanad_files/${ambiguous.fileId}`).get()).data()!.status, 'purged');
+    assert.equal(store.contents.has(`sanad/pdf/${ambiguous.fileId}`), false);
+
+    for (const mode of ['file', 'subject'] as const) {
+      for (const reader of ['serve', 'subject'] as const) {
+        const subjectKey = createHash('sha256').update(`${app.name}-${mode}-${reader}`).digest('hex');
+        const file = await storeFile(deps, { kind: 'pdf', subjectKey, bytes, contentType: 'application/pdf' });
+        assert.ok(file.fileId);
+        const started = deferred();
+        const release = deferred();
+        const paused: SanadBlobStore = { ...store, async get(key) {
+          const blob = await store.get(key);
+          started.resolve();
+          await release.promise;
+          return blob;
+        } };
+        const reading = reader === 'serve'
+          ? handleSanadFileRequest(mintFileToken(file.fileId, { audience: 'staff' }, env, nowMs), { ...handlerDeps, store: paused })
+          : readFileForSubject({ db, store: paused }, file.fileId, subjectKey);
+        await started.promise;
+        try {
+          if (mode === 'file') await revokeFile(db, file.fileId, 'revoked during read');
+          else await db.doc(`sanad_file_subjects/${subjectKey}`).set({ revoked: true });
+        } finally { release.resolve(); }
+        const result = await reading;
+        if (reader === 'serve') assert.equal((result as { status: number }).status, 404);
+        else assert.equal(result, null);
+      }
+    }
 
     // Hold the first delete open while the upload writes bytes and attempts activation.
     const putStarted = deferred();

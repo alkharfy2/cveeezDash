@@ -1,37 +1,86 @@
-const OGG_CAPTURE = [79, 103, 103, 83];
-const OPUS_HEAD = [79, 112, 117, 115, 72, 101, 97, 100];
-
-function matches(bytes: Uint8Array, offset: number, pattern: readonly number[]): boolean {
-  return pattern.every((byte, index) => bytes[offset + index] === byte);
+function matches(bytes: Uint8Array, offset: number, text: string): boolean {
+  return [...text].every((character, index) => bytes[offset + index] === character.charCodeAt(0));
 }
 
-/** Bound quiet Opus recordings by their sample count instead of their compressed size. */
-export function audioDurationBoundSeconds(bytes: Uint8Array, mimeType: string): number {
-  const fallback = Math.ceil(bytes.byteLength * 8 / 1000);
-  if (mimeType.split(';', 1)[0].trim().toLowerCase() !== 'audio/ogg') return fallback;
-
-  let lastPage = -1;
+function opusBound(bytes: Uint8Array, view: DataView): number | null {
+  let offset = 0;
+  let serial: number | undefined;
   let preSkip = 0;
-  let opus = false;
-  for (let offset = 0; offset < bytes.length; offset++) {
-    if (matches(bytes, offset, OGG_CAPTURE) && bytes[offset + 4] === 0) lastPage = offset;
-    if (offset + 12 <= bytes.length && matches(bytes, offset, OPUS_HEAD)) {
-      opus = true;
-      preSkip = bytes[offset + 10] | (bytes[offset + 11] << 8);
+  let granule = 0;
+  const streams = new Map<number, { ended: boolean; continued: boolean; sequence: number }>();
+  while (offset < bytes.length) {
+    if (offset + 27 > bytes.length || !matches(bytes, offset, 'OggS') || bytes[offset + 4] !== 0) return null;
+    const flags = bytes[offset + 5];
+    if (flags & ~7) return null;
+    const dataOffset = offset + 27 + bytes[offset + 26];
+    if (dataOffset > bytes.length) return null;
+    let end = dataOffset;
+    let firstPacketSize = 0;
+    let firstPacketComplete = false;
+    for (let segment = offset + 27; segment < dataOffset; segment++) {
+      const size = bytes[segment];
+      end += size;
+      if (!firstPacketComplete) {
+        firstPacketSize += size;
+        firstPacketComplete = size < 255;
+      }
     }
+    if (end > bytes.length) return null;
+    const pageSerial = view.getUint32(offset + 14, true);
+    const sequence = view.getUint32(offset + 18, true);
+    const previous = streams.get(pageSerial);
+    if (!previous) {
+      // A new stream after the first one ends is chained audio, whose duration is not bounded here.
+      if (!(flags & 2) || (flags & 1) || sequence !== 0 || (serial !== undefined && streams.get(serial)?.ended)) return null;
+    } else if (previous.ended || (flags & 2) || Boolean(flags & 1) !== previous.continued
+      || sequence !== ((previous.sequence + 1) >>> 0)) return null;
+    const continued = dataOffset > offset + 27 ? bytes[dataOffset - 1] === 255 : previous?.continued ?? false;
+    if ((flags & 4) && continued) return null;
+    streams.set(pageSerial, { ended: Boolean(flags & 4), continued, sequence });
+    if (serial === undefined) {
+      // Only the first packet of the first BOS page can identify this as Opus.
+      if (!firstPacketComplete || firstPacketSize < 19 || !matches(bytes, dataOffset, 'OpusHead')) return null;
+      serial = pageSerial;
+      preSkip = view.getUint16(dataOffset + 10, true);
+    }
+    if (pageSerial === serial) granule = Number(view.getBigUint64(offset + 6, true));
+    offset = end;
   }
-  // Granules count 48 kHz samples only for Opus; Vorbis/FLAC-in-Ogg use their own rate,
-  // so anything without an OpusHead keeps the conservative bytes bound.
-  if (!opus || lastPage < 0 || lastPage + 27 > bytes.length) return fallback;
-  const headerEnd = lastPage + 27 + bytes[lastPage + 26];
-  if (headerEnd > bytes.length) return fallback;
-  let pageEnd = headerEnd;
-  for (let offset = lastPage + 27; offset < headerEnd; offset++) pageEnd += bytes[offset];
-  if (pageEnd > bytes.length) return fallback;
-
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const granule = Number(view.getBigUint64(lastPage + 6, true));
-  // Negative sentinel positions and values beyond exact sample arithmetic are unusable.
-  if (!Number.isSafeInteger(granule) || granule < preSkip) return fallback;
+  if (serial === undefined || !streams.get(serial)?.ended || !Number.isSafeInteger(granule) || granule < preSkip) return null;
   return Math.ceil((granule - preSkip) / 48_000) + 1;
+}
+
+function wavBound(bytes: Uint8Array, view: DataView): number | null {
+  if (bytes.length < 12 || !matches(bytes, 0, 'RIFF') || !matches(bytes, 8, 'WAVE')) return null;
+  const end = view.getUint32(4, true) + 8;
+  if (end !== bytes.length) return null;
+  let byteRate: number | undefined;
+  let dataSize: number | undefined;
+  let offset = 12;
+  while (offset < end) {
+    if (offset + 8 > end) return null;
+    const size = view.getUint32(offset + 4, true);
+    const body = offset + 8;
+    const next = body + size + (size % 2);
+    if (next > end) return null;
+    if (matches(bytes, offset, 'fmt ')) {
+      if (size < 16 || byteRate !== undefined) return null;
+      byteRate = view.getUint32(body + 8, true);
+    } else if (matches(bytes, offset, 'data')) {
+      if (dataSize !== undefined) return null;
+      dataSize = size;
+    }
+    offset = next;
+  }
+  if (!byteRate || dataSize === undefined) return null;
+  return Math.ceil(dataSize / byteRate) + 1;
+}
+
+/** Only container sample counts and explicit WAV byte rates can bound audio spend. */
+export function audioDurationBoundSeconds(bytes: Uint8Array, mimeType: string): number | null {
+  const mime = mimeType.split(';', 1)[0].trim().toLowerCase();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (mime === 'audio/ogg') return opusBound(bytes, view);
+  if (['audio/wav', 'audio/x-wav', 'audio/wave'].includes(mime)) return wavBound(bytes, view);
+  return null;
 }

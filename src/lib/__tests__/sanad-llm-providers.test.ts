@@ -59,6 +59,14 @@ async function main() {
     const before = requests.length;
     await assert.rejects(provider.structured({ ...req, maxTokens: undefined }), /maxTokens/);
     assert.equal(requests.length, before, 'unbounded requests never reach the adapter');
+    for (const input of [undefined, null, '', []]) {
+      respond({ content: [{ type: 'tool_use', name: 'emit', input }], usage: { input_tokens: 2, output_tokens: 3 } });
+      assert.equal((await provider.structured(req))?.noAnswer, true);
+      const result = await callStructured([provider], { ...req, schema: req.schema.default({ a: 42 }) }, env);
+      assert.equal(result.value, null, 'missing emit input must not activate a schema default');
+      assert.equal(result.attempts[0].outcome, 'null');
+      assert.equal(result.usage[0].outputTokens, 3);
+    }
   });
 
   await withLoopback(async ({ baseUrl, requests, respond }) => {
@@ -90,6 +98,13 @@ async function main() {
     const empty = await provider.structured(req);
     assert.equal(empty?.noAnswer, true);
     assert.equal(empty?.usage?.outputTokens, 2);
+    for (const value of ['', '  ']) {
+      respond({ candidates: [{ content: { parts: [{ text: JSON.stringify(value) }] } }], usageMetadata });
+      const result = await callStructured([provider], { ...req, schema: z.string() }, env);
+      assert.equal(result.value, null);
+      assert.equal(result.attempts[0].outcome, 'null');
+      assert.equal(result.usage[0].outputTokens, 10);
+    }
     const before = requests.length;
     await assert.rejects(provider.structured({ ...req, maxTokens: undefined }), /maxTokens/);
     assert.equal(requests.length, before);
@@ -110,9 +125,9 @@ async function main() {
     }
     assert.ok(wire.body.includes('name="file"; filename="audio.ogg"'));
     respond({ text: 'segments', segments: [{ end: 2 }, { end: 7.25 }] });
-    assert.equal((await transcriber.transcribe(audio))?.durationSeconds, 7.25);
+    assert.equal((await transcriber.transcribe(audio))?.durationSeconds, null, 'segments do not establish billed duration');
     respond({ text: 'segments', duration: 'unknown', segments: [{ end: 8 }] });
-    assert.equal((await transcriber.transcribe(audio))?.durationSeconds, 8, 'non-numeric duration falls back to segment end');
+    assert.equal((await transcriber.transcribe(audio))?.durationSeconds, null, 'non-numeric duration retains the reservation');
     respond({ text: 'no duration' });
     assert.equal((await transcriber.transcribe(audio))?.durationSeconds, null);
     respond({ text: '  ', duration: 3 });

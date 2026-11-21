@@ -2359,6 +2359,24 @@ export function getCollectionMeta(name: string): McpCollectionMeta | undefined {
   return BY_NAME.get(name);
 }
 
+/** Credential collections must stay closed even when reached through a nested path. */
+export function assertPathAllowed(path: string): void {
+  const segments = path.split('/').filter(Boolean);
+  for (let i = 0; i < segments.length; i += 2) {
+    const name = segments[i];
+    if (name.startsWith('sanad_oauth') || MCP_OAUTH_COLLECTIONS.includes(name)) {
+      throw new McpToolError('OAuth credential paths are never readable or writable through MCP.');
+    }
+    const meta = getCollectionMeta(name);
+    if (meta && !meta.readable) throw new McpToolError('This path includes a collection MCP cannot access.');
+  }
+}
+
+export function assertMcpDocumentId(id: string): string {
+  if (id.includes('/')) throw new McpToolError('Document ids must not contain "/".');
+  return id;
+}
+
 /** throws McpToolError if unknown or readable===false */
 export function assertReadable(name: string): McpCollectionMeta {
   if (name === 'sanad_oauth' || name.startsWith('sanad_oauth_')) {

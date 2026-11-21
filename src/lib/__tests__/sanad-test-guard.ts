@@ -5,8 +5,37 @@
  */
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
+import { isIP } from 'node:net';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+const guardError = () => new Error('[sanad L0 guard] blocked external operation in a test');
+let childProcessAllowed = false;
+
+export function allowGuardedChildProcess(): void {
+  childProcessAllowed = true;
+}
+
+function guardLookup(args: unknown[]): unknown[] {
+  const guarded = args.map((arg) => {
+    if (Array.isArray(arg)) return guardLookup(arg);
+    if (!arg || typeof arg !== 'object' || !('lookup' in arg) || typeof arg.lookup !== 'function') return arg;
+    const lookup = arg.lookup;
+    return { ...arg, lookup(this: unknown, ...lookupArgs: unknown[]) {
+      const callback = lookupArgs.pop() as (...values: unknown[]) => void;
+      return Reflect.apply(lookup, this, [...lookupArgs, (error: unknown, address: unknown, family: unknown) => {
+        const addresses = Array.isArray(address) ? address.map((item: { address: string }) => item.address) : [address];
+        if (!error && addresses.some((value) => typeof value !== 'string' || !LOOPBACK.has(value.toLowerCase()))) {
+          callback(guardError());
+        } else callback(error, address, family);
+      }]);
+    } };
+  });
+  // Node marks normalized connection arrays with a symbol that must survive wrapping.
+  for (const symbol of Object.getOwnPropertySymbols(args)) {
+    Object.defineProperty(guarded, symbol, Object.getOwnPropertyDescriptor(args, symbol)!);
+  }
+  return guarded;
+}
 
 export function isLoopbackUrl(input: string | URL): boolean {
   try {
@@ -70,7 +99,7 @@ for (const name of ['node:http', 'node:https']) {
     const original = client[method];
     client[method] = function (this: unknown, ...args: unknown[]) {
       if (!isLoopbackTarget(args)) throw new Error('[sanad L0 guard] blocked non-loopback request in a test');
-      return Reflect.apply(original, this, args);
+      return Reflect.apply(original, this, guardLookup(args));
     } as typeof original;
   }
 }
@@ -82,7 +111,7 @@ for (const [name, methods] of [
     const original = client[method];
     client[method] = function (this: unknown, ...args: unknown[]) {
       if (!isLoopbackSocket(args)) throw new Error('[sanad L0 guard] blocked non-loopback socket in a test');
-      return Reflect.apply(original, this, args);
+      return Reflect.apply(original, this, guardLookup(args));
     };
   }
 }
@@ -90,16 +119,40 @@ const net = requireBuiltin('node:net') as typeof import('node:net');
 const originalSocketConnect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (this: import('node:net').Socket, ...args: unknown[]) {
   if (!isLoopbackSocket(args)) throw new Error('[sanad L0 guard] blocked non-loopback socket in a test');
-  return Reflect.apply(originalSocketConnect, this, args);
+  return Reflect.apply(originalSocketConnect, this, guardLookup(args));
 } as typeof originalSocketConnect;
+const dgram = requireBuiltin('node:dgram') as typeof import('node:dgram');
+dgram.createSocket = (() => { throw guardError(); }) as typeof dgram.createSocket;
+
+function guardDns(target: object): void {
+  const functions = target as Record<string, unknown>;
+  for (const name of Object.getOwnPropertyNames(target)) {
+    const original = functions[name];
+    if (!(name === 'lookup' || name.startsWith('resolve')) || typeof original !== 'function') continue;
+    functions[name] = function (this: unknown, host: unknown, ...args: unknown[]) {
+      if (typeof host !== 'string' || (!LOOPBACK.has(host.toLowerCase()) && !isIP(host))) throw guardError();
+      return Reflect.apply(original, this, [host, ...args]);
+    };
+  }
+}
+const dns = requireBuiltin('node:dns') as typeof import('node:dns');
+guardDns(dns);
+guardDns(dns.promises);
+guardDns(dns.Resolver.prototype);
+guardDns(dns.promises.Resolver.prototype);
+const childProcess = requireBuiltin('node:child_process') as Record<string, (...args: unknown[]) => unknown>;
+for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) {
+  const original = childProcess[name];
+  childProcess[name] = function (this: unknown, ...args: unknown[]) {
+    if (!childProcessAllowed) throw guardError();
+    return Reflect.apply(original, this, args);
+  };
+}
 syncBuiltinESMExports();
 
 // Production credentials never belong in a test process.
 for (const name of Object.keys(process.env)) {
-  if (['FIRESTORE_EMULATOR_HOST', 'GCLOUD_PROJECT', 'NODE_ENV'].includes(name)) continue;
-  if (/(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL|HMAC|SIGNING)/i.test(name)
-    || /^(SANAD_R2_|SANAD_FILE_LINK_KEY|GEMINI_API_KEY|GOOGLE_GENAI|FIREBASE_SERVICE_ACCOUNT)/i.test(name)
-    || name === 'GOOGLE_APPLICATION_CREDENTIALS') delete process.env[name];
+  if (!/^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|HOMEDRIVE|HOMEPATH|OS|PROCESSOR_[A-Z_]+|NUMBER_OF_PROCESSORS|NODE_ENV|TZ|LANG|LC_[A-Z_]+|TERM|CI|FORCE_COLOR|NO_COLOR|FIRESTORE_EMULATOR_HOST|FIREBASE_EMULATOR_HUB|GCLOUD_PROJECT|TSX_[A-Z_]+)$/i.test(name)) delete process.env[name];
 }
 
 export {};

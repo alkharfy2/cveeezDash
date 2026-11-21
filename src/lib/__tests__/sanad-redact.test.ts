@@ -114,8 +114,22 @@ async function main() {
   assert.ok(redactForLog(cycle).includes('[circular]'));
   assert.equal(redactForLog('short id 12345; HTTP 500; 2026-11-21T06:30:00.000Z'), 'short id 12345; HTTP 500; 2026-11-21T06:30:00.000Z');
   for (const name of ['key', 'token', 'signature', 'sig', 'access_token', 'X-Amz-Signature', 'X-Amz-Credential']) {
-    assert.equal(redactForLog(`?${name}=query-private&ok=yes`), `?${name}=[secret]&ok=yes`);
+    assert.equal(redactForLog(`?${name}=query-private&ok=yes`), '?[redacted]');
   }
+  for (const prefix of ['', 'path=', 'query:', 'query ']) {
+    assert.equal(redactForLog(`${prefix}?code=X&state=Y`), `${prefix}?[redacted]`);
+  }
+  const credentials = { password: 'Mango!Garden', refresh_token: '1//abc', 'x-api-key': 'Opaque' };
+  assert.deepEqual(JSON.parse(redactForLog({ nested: [credentials] })), {
+    nested: [{ password: '[secret]', refresh_token: '[secret]', 'x-api-key': '[secret]' }],
+  });
+  for (const name of ['pass', 'passwd', 'password', 'client_secret', 'refresh_token', 'api-key', 'api_key', 'authorization', 'cookie', 'private-key', 'credential', 'signature', 'code']) {
+    for (const text of [`${name}: Mango!Garden`, `${name}=Mango!Garden`, `"${name}":"Mango!Garden"`]) {
+      assert(!redactForLog(text).includes('Mango!Garden'), `${name} values must be scrubbed`);
+    }
+  }
+  assert.equal(redactForLog('customer-01012345678'), 'customer-[phone]');
+  assert.equal(redactForLog('+49 30/1234567'), '[phone]');
   assert.equal(redactForLog('https://user:pass@example.test/file#fragment'), 'https://example.test/file?[redacted]');
   assert.equal(redactForLog('https://example.test/file'), 'https://example.test/file');
   assert.ok(!redactForLog('x'.repeat(480) + ' Bearer abcdefghijklmnopqrstuvwxyz').includes('abcdefgh'),

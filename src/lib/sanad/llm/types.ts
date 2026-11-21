@@ -27,6 +27,8 @@ export interface SanadStructuredRequest<T> {
   system: string;
   user: string;
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  /** Detached wire schema captured before a budget reservation can suspend the request. */
+  jsonSchema?: Readonly<Record<string, unknown>>;
   dataClass: SanadDataClass;
   maxTokens?: number;
   images?: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; base64: string }[];
@@ -92,7 +94,7 @@ export function providerRefusal(
   dataClass: SanadDataClass,
   env: SanadEnv = process.env,
 ): string | null {
-  if (p.testOnly && env.NODE_ENV === 'production') return 'test provider in production';
+  if (p.testOnly && (env.NODE_ENV === 'production' || process.env.NODE_ENV === 'production')) return 'test provider in production';
   if (!p.testOnly && !p.budgeted) return 'provider is not budgeted';
   if (dataClass === 'customer') {
     if (p.trainsOnInputs) return 'provider may train on customer data';
@@ -118,7 +120,8 @@ export async function callStructured<T>(
   let eligible = 0;
   let budgets = 0;
   for (const p of providers) {
-    if (providerRefusal(p, req.dataClass, env)) {
+    const dataClass = req.images?.length ? 'customer' : req.dataClass;
+    if (providerRefusal(p, dataClass, env)) {
       attempts.push({ provider: p.id, outcome: 'skipped' });
       continue;
     }
@@ -137,7 +140,7 @@ export async function callStructured<T>(
       continue;
     }
     if (answer?.usage) usage.push(answer.usage);
-    if (!answer || answer.noAnswer) {
+    if (!answer || answer.noAnswer || answer.json == null || (typeof answer.json === 'string' && !answer.json.trim())) {
       attempts.push({ provider: p.id, outcome: 'null' });
       continue;
     }

@@ -15,7 +15,10 @@ export interface LlmTariff extends TariffVersion {
   kind: 'llm';
   inMicroUsdPerMTok: number;
   outMicroUsdPerMTok: number;
+  /** Worst-case input tokens for one image (large photos are tiled by some providers). */
   imageTokenBound: number;
+  /** Billable output the provider may add beyond `maxTokens` (e.g. Gemini "thinking"), reserved on top. */
+  extraOutputTokenBound?: number;
 }
 
 export interface AudioTariff extends TariffVersion {
@@ -31,14 +34,17 @@ export const TARIFFS: readonly SanadTariff[] = [
     id: 'anthropic-haiku-2026-11-19', provider: 'anthropic', model: 'claude-haiku-5-5',
     validFrom: '2026-11-19', validUntil: '2027-07-01', checkedOn: '2026-11-19',
     source: 'anthropic.com pricing, DECISIONS.md 2026-11-19',
-    kind: 'llm', inMicroUsdPerMTok: 100_000, outMicroUsdPerMTok: 500_000, imageTokenBound: 2_000,
+    kind: 'llm', inMicroUsdPerMTok: 100_000, outMicroUsdPerMTok: 500_000, imageTokenBound: 5_000,
   },
   {
     id: 'gemini-flash-2027-01-01', provider: 'gemini-paid', model: ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash'],
     validFrom: '2026-11-19', validUntil: '2027-07-01', checkedOn: '2026-11-19',
     source: 'ai.google.dev/gemini-api/docs/pricing, DECISIONS.md 2026-11-19',
     // The moving alias uses the higher announced price to keep reservations conservative.
-    kind: 'llm', inMicroUsdPerMTok: 1_500_000, outMicroUsdPerMTok: 7_500_000, imageTokenBound: 2_000,
+    // 8,000 covers a large photo tiled at 768 px (24 tiles × 258 tokens); 24,576 is the largest
+    // Gemini Flash thinking budget, reserved because it is not yet verified that maxOutputTokens caps it.
+    kind: 'llm', inMicroUsdPerMTok: 1_500_000, outMicroUsdPerMTok: 7_500_000, imageTokenBound: 8_000,
+    extraOutputTokenBound: 24_576,
   },
   {
     id: 'groq-whisper-2026-11-21', provider: 'groq-whisper', model: 'whisper-large-v3',
@@ -64,7 +70,8 @@ export function llmReserveMicroUsd(req: SanadStructuredRequest<unknown>, tariff:
   const inputBound = Buffer.byteLength(req.system, 'utf8') + Buffer.byteLength(req.user, 'utf8')
     + Buffer.byteLength(JSON.stringify(structuredJsonSchema(req)), 'utf8') + 200
     + (req.images?.length ?? 0) * tariff.imageTokenBound;
-  return positiveCost((inputBound * tariff.inMicroUsdPerMTok + req.maxTokens * tariff.outMicroUsdPerMTok) / 1_000_000);
+  const outputBound = req.maxTokens + (tariff.extraOutputTokenBound ?? 0);
+  return positiveCost((inputBound * tariff.inMicroUsdPerMTok + outputBound * tariff.outMicroUsdPerMTok) / 1_000_000);
 }
 
 export function llmActualMicroUsd(usage: SanadUsage, tariff: LlmTariff): number | null {

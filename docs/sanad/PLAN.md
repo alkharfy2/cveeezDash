@@ -373,6 +373,28 @@ Staff-only preparation; it may run in parallel from B onward (F27).
   - 7f0f275 — D4: `sanad/authz-matrix.ts` + `sanad-authz.test.ts`; MCP: `sanad_*` read-only, `sanad_oauth*` hard-blocked.
   - 4b63699, e0d7d5d — review fixes (below).
 - **Reviewed:** Codex xhigh round 1 → 15 findings (13 major), all fixed. Codex round 2 → 5 reopened + 1 new major (downloads ignored the subject barrier), all fixed. Gemini 3.8 Flash medium (the high model ran out of output twice; one run was blocked by its filter) → 7 findings: 2 duplicates, 3 minor fixed, 2 rejected by design (a file link is the capability itself; missing usage keeps the whole reservation). Codex round 3 (narrow) → 1 major (Ogg/Vorbis read as 48 kHz Opus) + 2 small leftovers (a numeric-string socket port, a `%40` email after `path=`), all fixed by Claude with tests. **Loop closed after round 3**: the findings had shrunk to narrow edge cases, the same rule as #23/#33. The owner may ask for another round.
+- **Adversarial review (owner request, 2026-11-21):**
+  - **Reviewers:** three parallel Codex xhigh reviewers (AI and spend, files and links, logs/isolation/access) plus Gemini Flash low, split in two (high and medium ran out of output 5 times).
+  - **Findings:** 25 from Codex, of which 23 were accepted; 15 from Gemini, of which 3 were new and accepted.
+  - **Rejected** (§10): a delayed reservation across month-end (rare); MCP errors echoing the caller's own id; Gemini's `net.connect(port, {host})` claim (Node ignores that object); redaction of IPs and 8-digit ids (over-redaction is acceptable in logs); and a few by-design points.
+  - **Fixed:**
+    - images always count as customer data;
+    - production refusal also reads the real `process.env`;
+    - malformed caps deny;
+    - empty answers are no answer;
+    - schema snapshot before pricing;
+    - Gemini image and thinking bounds raised;
+    - files: public-bucket check against the real env, best-effort delete when a PUT fails, re-check after the blob read, `Uint8Array` only, links valid for exactly ≤ 900 s;
+    - Workbox `NetworkOnly` for `/api/sanad/` and Caddy `log_skip` for file links;
+    - redaction of credential fields, bare query strings, `-0101…` and `/` phones;
+    - test guard: env allowlist; dgram, DNS and child-process blocks; a custom `lookup` is checked; every Sanad suite must import the guard first (`sanad-emu-cap` didn't);
+    - MCP: `assertPathAllowed` on every parent, cursor and document path, and no `/` in caller ids;
+    - raw adapters may only be imported by `providers/index.ts`.
+  - **Claude reverted one Codex change:** a collection-group `countOnly` had become a full read of every document, a Firestore cost regression across the dashboard, and is a server aggregate again.
+- **Audio rule (Claude's default; the owner may override):** Sanad transcribes only audio whose length it can bound exactly: a WhatsApp voice note (Ogg/Opus with its BOS `OpusHead` and EOS page) or WAV. mp3, m4a, webm and other Ogg streams are refused before any spend, and the funnel (F2) asks for a voice note or text instead.
+- **Rules for Phase C:** Gmail tokens are flat `sanad_oauth…` documents with **no subcollections** (MCP group counts stay aggregates and can't see paths).
+- **To verify at L5 with a funded key:** whether Gemini's `maxOutputTokens` caps thinking tokens. If it does, drop `extraOutputTokenBound` (24,576), which reserves about 0.18 USD per Gemini call.
+- **Dashboard side finding (not Sanad):** in `next.config.ts` the Workbox rule `urlPattern: /^\/api\//` is matched against the **full** URL, so it never matches. API responses whose URL ends in an image or `.js/.css` extension (for example `/api/whatsapp/media-proxy?url=…jpg`, customer media) are cached by the service worker for up to 7 days. The fix is a `({url}) => url.pathname.startsWith('/api/')` matcher. It is left to the owner because it changes how dashboard media is cached.
 - **Tests:** `npx tsc --noEmit` clean; 20/20 `npm test -- sanad`; `mcp-registry` green; 5/5 emulator suites (`cd C:\cvz; npm run test:emu`).
 - **How later phases must use it:**
   - AI: `getSanadLlmProviders(env, { db, pool })` / `getSanadTranscribers(env, { db, pool })` return budgeted providers only, then `callStructured` / `transcribeAudio`. `pool` is `'free'` for the funnel and `'paid'` for subscribers. `budget_exhausted` → canned reply, no provider call (S7).
@@ -821,6 +843,8 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 | D-1 | Gemini 3.8 Flash, medium (Phase D code at 7f0f275) | needs-changes | 7 (2/4/1) | G1–G3 as minor fixes; G5, G6 duplicates of Codex F2, F13 | G4 (bind links to a subject/audience: the signed random link is the capability, and the gateway fetches anonymously); G7 (estimate spend when usage is missing: an ambiguous attempt keeps its reservation, B0) | fixed (e0d7d5d) |
 | D-2 | Codex, xhigh (narrow, on 4b63699) | needs-changes | 5 reopened + 1 new major | All (e0d7d5d) | — | fixed |
 | D-3 | Codex, high (narrow, on e0d7d5d) | needs-changes | 1 major + 2 reopened | All, fixed by Claude with tests | — | **loop closed** (edge cases only) |
+| D-adv | Codex ×3, xhigh, adversarial by area (on 987a6e5) | needs-changes ×3 | 25 (0/24/1): A1–A10, F1–F6, G1–G9 | 23 (A1–A8 except A9, A10, F1–F6, G1, G2, G4–G9) | A9 (delayed reservation across month-end: rare); G3 (an MCP error echoing the caller's own id is not a leak) | fixed (Codex ×2 in parallel + Claude) |
+| D-adv | Gemini 3.8 Flash low, split in two (on 987a6e5) | needs-changes ×2 | 15 | New and accepted: image/thinking bounds (X2, X5), link life ≤ 900 s (F07). Duplicates of Codex: X1, X6, F03, F05, F06 | X3 (an unsettled reservation stays counted: fail-safe); X4 (URL claims false); F01, F08 (by design); F02 (Node ignores an options object after a port); F04 (over-redaction is acceptable); F09 (double scrub is harmless) | fixed |
 
 ### 10.1 Traceability
 

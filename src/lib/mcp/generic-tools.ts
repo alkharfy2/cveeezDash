@@ -28,11 +28,10 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { McpToolError } from './errors';
 import {
   MCP_COLLECTIONS,
-  MCP_OAUTH_COLLECTIONS,
+  assertPathAllowed,
   assertFieldsWritable,
   assertReadable,
   assertWritable,
-  getCollectionMeta,
   type McpCollectionMeta,
 } from './registry';
 import { clampLimit, docToJson, guarded, toPlainJson } from './serialize';
@@ -220,6 +219,7 @@ function splitPath(path: string): string[] {
  * subcollection's own `readable` flag is the real gate.
  */
 function assertParentPath(parentPath: string): string {
+  assertPathAllowed(parentPath);
   const segments = splitPath(parentPath);
   if (segments.length === 0) {
     throw new McpToolError('parentPath must not be empty. Use a document path like "tasks/abc123".');
@@ -228,20 +228,6 @@ function assertParentPath(parentPath: string): string {
     throw new McpToolError(
       `parentPath "${parentPath}" is not a document path. A document path has an even number of segments, e.g. "tasks/abc123" or "tasks/abc123/subthing/def456".`,
     );
-  }
-  for (let i = 0; i < segments.length; i += 2) {
-    const colId = segments[i];
-    if (MCP_OAUTH_COLLECTIONS.includes(colId)) {
-      throw new McpToolError(
-        `parentPath "${parentPath}" passes through "${colId}", the MCP server's own OAuth credential store, which no tool may touch.`,
-      );
-    }
-    const colMeta = getCollectionMeta(colId);
-    if (colMeta && !colMeta.readable) {
-      throw new McpToolError(
-        `parentPath "${parentPath}" passes through collection "${colId}", which this server is not allowed to access.`,
-      );
-    }
   }
   return segments.join('/');
 }
@@ -280,11 +266,13 @@ function resolveRef(
   id: string,
   parentPath?: string,
 ): FirebaseFirestore.DocumentReference {
-  const db = getAdminDb();
   const docId = assertDocId(id);
   const colId = assertDocId(collection);
+  const parent = parentPath ? assertParentPath(parentPath) : undefined;
+  assertPathAllowed(parent ? `${parent}/${colId}/${docId}` : `${colId}/${docId}`);
+  const db = getAdminDb();
   if (parentPath) {
-    return db.doc(assertParentPath(parentPath)).collection(colId).doc(docId);
+    return db.doc(parent!).collection(colId).doc(docId);
   }
   return db.collection(colId).doc(docId);
 }
@@ -326,7 +314,11 @@ function buildBaseQuery(input: {
   includeDeleted?: boolean;
   /** Suppresses the registry's defaultOrderBy (used when sampling for shape inference). */
   noDefaultOrderBy?: boolean;
+  cursor?: string;
 }): BuiltQuery {
+  if (input.parentPath) assertParentPath(input.parentPath);
+  if (input.cursor?.includes('/')) assertParentPath(input.cursor);
+  assertPathAllowed(input.collection);
   const meta = assertReadable(input.collection);
   const db = getAdminDb();
   const colId = assertDocId(input.collection);
@@ -437,9 +429,10 @@ async function cursorSnapshot(
   cursor: string,
   colRef: FirebaseFirestore.CollectionReference | null,
 ): Promise<FirebaseFirestore.DocumentSnapshot> {
-  const db = getAdminDb();
   const raw = cursor.trim();
   if (!raw) throw new McpToolError('cursor must not be an empty string. Omit it for the first page.');
+  if (raw.includes('/')) assertParentPath(raw);
+  const db = getAdminDb();
 
   let snap: FirebaseFirestore.DocumentSnapshot;
   if (raw.includes('/')) {
@@ -486,7 +479,10 @@ async function runPagedQuery(
   q = q.limit(fetchLimit);
 
   const snap = await q.get();
-  const raw = snap.docs;
+  const raw = snap.docs.filter((doc) => {
+    try { assertPathAllowed(doc.ref.path); return true; }
+    catch { return false; }
+  });
 
   const kept = opts.includeDeleted
     ? raw
@@ -497,7 +493,7 @@ async function runPagedQuery(
 
   // More may exist if we filled the fetch window, or if filtering still left
   // more than one page's worth of documents.
-  const hasMore = raw.length === fetchLimit || kept.length > pageSize;
+  const hasMore = snap.size === fetchLimit || kept.length > pageSize;
   let nextCursor: string | null = null;
   if (hasMore) {
     const last = page[page.length - 1];
@@ -646,8 +642,12 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
 
         const secrets = new Set(meta.secretFields ?? []);
         const seen = new Map<string, { types: Set<string>; present: number }>();
+        let sampledDocs = 0;
 
         for (const doc of snap.docs) {
+          try { assertPathAllowed(doc.ref.path); }
+          catch { continue; }
+          sampledDocs++;
           const data = doc.data() as Record<string, unknown>;
           for (const [key, value] of Object.entries(data)) {
             const entry = seen.get(key) ?? { types: new Set<string>(), present: 0 };
@@ -680,11 +680,11 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
             defaultOrderBy: meta.defaultOrderBy ?? null,
             indexedQueries: meta.indexedQueries ?? [],
           }),
-          sampledDocs: snap.size,
+          sampledDocs,
           collectionGroup: built.isGroup,
           observedFields,
           note:
-            snap.size === 0
+            sampledDocs === 0
               ? 'No documents were sampled, so observedFields is empty. The collection may be empty, or (for a subcollection) you may need to pass parentPath.'
               : 'observedFields reflects only the sampled documents. Firestore is schemaless — other documents may have different fields.',
         };
@@ -847,6 +847,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
       fields?: string[];
     }) =>
       guarded(async () => {
+        if (args.cursor?.includes('/')) assertParentPath(args.cursor);
         if (args.countOnly) {
           // No orderBy / projection / cursor: aggregates only need the filters.
           const counted = buildBaseQuery({
@@ -854,6 +855,9 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
             filters: args.filters,
             parentPath: args.parentPath,
           });
+          // Counts stay server-side aggregates: reading every document of a collection group to filter
+          // paths would bill one read per document. Credential collections keep no subcollections
+          // (sanad_oauth* are flat documents), so a group count can never include them.
           const agg = await counted.query.count().get();
           return {
             collection: counted.meta.name,
@@ -949,6 +953,9 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
         withDefault(payload, meta, 'createdAt', Timestamp.now());
         withDefault(payload, meta, 'createdVia', 'mcp');
 
+        if (parentPath) assertParentPath(parentPath);
+        if (id) assertDocId(id);
+        assertPathAllowed(collection);
         const db = getAdminDb();
         const colId = assertDocId(collection);
         const colRef = parentPath

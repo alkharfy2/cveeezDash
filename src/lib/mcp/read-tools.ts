@@ -31,7 +31,7 @@ import { z } from 'zod';
 
 import { getAdminDb } from '@/lib/firebase-admin';
 import { McpToolError } from './errors';
-import { getCollectionMeta, type McpCollectionMeta } from './registry';
+import { assertMcpDocumentId, getCollectionMeta, type McpCollectionMeta } from './registry';
 import { clampLimit, docToJson, guarded } from './serialize';
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -288,6 +288,7 @@ async function fetchPage(opts: FetchPageOptions): Promise<PageResult> {
     if (!opts.cursorSource) {
       throw new McpToolError('This tool does not support a cursor.');
     }
+    assertMcpDocumentId(opts.cursor);
     const cursorSnap = await opts.cursorSource.doc(opts.cursor).get();
     if (!cursorSnap.exists) {
       throw new McpToolError(
@@ -621,6 +622,7 @@ function registerBusinessTools(server: McpServer): void {
     },
     async ({ taskId, commentLimit }) =>
       guarded(async () => {
+        assertMcpDocumentId(taskId);
         const db = getAdminDb();
         const taskMeta = metaFor('tasks');
         const snap = await db.collection('tasks').doc(taskId).get();
@@ -752,6 +754,7 @@ function registerBusinessTools(server: McpServer): void {
     },
     async ({ phone, perSection }) =>
       guarded(async () => {
+        assertMcpDocumentId(phone);
         const db = getAdminDb();
         const digits = digitsOnly(phone);
         if (digits.length < 6) throw new McpToolError(`'${phone}' does not contain enough digits to be a phone number.`);
@@ -965,6 +968,7 @@ function registerInboxTools(server: McpServer): void {
     },
     async ({ channel, conversationId, noteLimit }) =>
       guarded(async () => {
+        assertMcpDocumentId(conversationId);
         const db = getAdminDb();
         const collectionName = CHANNELS[channel as ChannelKey].conversations;
         const meta = metaFor(collectionName);
@@ -1372,6 +1376,8 @@ function registerTeamTools(server: McpServer): void {
     },
     async (args) =>
       guarded(async () => {
+        if (args.uid) assertMcpDocumentId(args.uid);
+        if (args.date) assertMcpDocumentId(args.date);
         const db = getAdminDb();
         const col = db.collection('employee_attendance');
         const meta = metaFor('employee_attendance');

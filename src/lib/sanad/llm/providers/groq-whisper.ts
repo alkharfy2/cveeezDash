@@ -4,12 +4,11 @@ import { isTestEndpoint, postJson, type ProviderOptions } from './http';
 interface WhisperResponse {
   text?: string;
   duration?: number;
-  segments?: { end?: number }[];
 }
 
 const EXTENSIONS: Record<string, string> = {
   'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav',
-  'audio/x-wav': 'wav', 'audio/mp4': 'm4a', 'audio/m4a': 'm4a', 'audio/x-m4a': 'm4a', 'audio/webm': 'webm',
+  'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/mp4': 'm4a', 'audio/m4a': 'm4a', 'audio/x-m4a': 'm4a', 'audio/webm': 'webm',
 };
 
 export function groqWhisperTranscriber({ apiKey, model = 'whisper-large-v3', baseUrl = 'https://api.groq.com', timeoutMs }: ProviderOptions): SanadTranscriber {
@@ -28,8 +27,7 @@ export function groqWhisperTranscriber({ apiKey, model = 'whisper-large-v3', bas
         headers: { Authorization: `Bearer ${apiKey}` }, body: form,
       }, timeoutMs);
       if (!answer.text?.trim()) return null;
-      const duration = typeof answer.duration === 'number' && Number.isFinite(answer.duration)
-        ? answer.duration : answer.segments?.[answer.segments.length - 1]?.end;
+      const duration = answer.duration;
       return { text: answer.text, durationSeconds: typeof duration === 'number' && Number.isFinite(duration) && duration >= 0 ? duration : null };
     },
   };

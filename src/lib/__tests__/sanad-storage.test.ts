@@ -44,7 +44,8 @@ async function main() {
   }
   const defaultKidToken = mintFileToken(fileId, { audience: 'staff' }, { SANAD_FILE_LINK_KEY: key }, nowMs);
   assert.ok(defaultKidToken.startsWith('k1.'));
-  const payload = { f: fileId, exp: nowMs / 1000 + 960, a: 'staff' };
+  // The longest life a verifier accepts is exactly the 900 s minting cap.
+  const payload = { f: fileId, exp: nowMs / 1000 + 900, a: 'staff' };
   assert.ok(verifyFileToken(signed(payload), env, nowMs));
   assert.equal(verifyFileToken(signed({ ...payload, exp: payload.exp + 1 }), env, nowMs), null);
   for (const invalid of [null, [], { ...payload, a: 'unknown' }, { ...payload, f: '../file' },
@@ -87,6 +88,16 @@ async function main() {
     { ...config, SANAD_R2_ACCESS_KEY_ID: ' ' }, { ...config, SANAD_R2_SECRET_ACCESS_KEY: '' },
   ]) assert.throws(() => privateR2Store(badConfig), SanadStorageMisconfigured);
   assert.doesNotThrow(() => privateR2Store({ ...config, SANAD_R2_BUCKET: ' isolated ', R2_BUCKET_NAME: ' public ' }));
+  const publicBucket = process.env.R2_BUCKET_NAME;
+  try {
+    process.env.R2_BUCKET_NAME = ' Runtime-Public ';
+    for (const supplied of [{}, { R2_BUCKET_NAME: 'different-public' }]) {
+      assert.throws(() => privateR2Store({ ...config, ...supplied, SANAD_R2_BUCKET: ' runtime-PUBLIC ' }), SanadStorageMisconfigured);
+    }
+  } finally {
+    if (publicBucket === undefined) delete process.env.R2_BUCKET_NAME;
+    else process.env.R2_BUCKET_NAME = publicBucket;
+  }
   assert.doesNotThrow(() => privateR2Store({
     SANAD_R2_BUCKET: 'private', R2_ACCESS_KEY_ID: ' fallback-id ', R2_SECRET_ACCESS_KEY: ' fallback-secret ',
     R2_S3_ENDPOINT: ' http://127.0.0.1:1 ',
@@ -143,6 +154,11 @@ async function main() {
   const memory = memoryBlobStore();
   let dbCalls = 0;
   const db = { collection() { dbCalls++; throw new Error('validation must precede metadata writes'); } } as unknown as Firestore;
+  for (const invalidBytes of [[], new Array(MAX_FILE_BYTES + 1).fill(0), new ArrayBuffer(8), 'bytes']) {
+    await assert.rejects(storeFile({ db, store: memory }, {
+      kind: 'pdf', subjectKey: 'hashed-subject', bytes: invalidBytes as unknown as Uint8Array, contentType: 'application/pdf',
+    }), /Invalid Sanad file/);
+  }
   for (const kind of ['cv', 'voice', 'image', 'pdf', 'kit'] as const) {
     const contentType = kind === 'voice' ? 'audio/ogg; codecs=opus' : kind === 'image' ? 'image/png' : 'application/pdf';
     for (const data of [new Uint8Array(), new Uint8Array(MAX_FILE_BYTES + 1)]) {

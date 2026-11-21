@@ -1,3 +1,4 @@
+import { assertMcpDocumentId } from './registry';
 /**
  * MCP FILE / MEDIA tools — reading customer + task files, sending real files to real
  * customers, and bringing a new file "in on the spot".
@@ -446,9 +447,9 @@ export function registerMediaReadTools(server: McpServer): void {
     },
     ({ taskId }) =>
       guarded(async () => {
-        const db = getAdminDb();
-        const id = taskId.trim();
+        const id = assertMcpDocumentId(taskId).trim();
         if (!id) throw new McpToolError('taskId is required.');
+        const db = getAdminDb();
         const snap = await db.collection('tasks').doc(id).get();
         if (!snap.exists) throw new McpToolError(`No task "${id}".`);
         const data = (snap.data() ?? {}) as Record<string, unknown>;

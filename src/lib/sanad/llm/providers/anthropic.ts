@@ -28,7 +28,9 @@ export function anthropicProvider({ apiKey, model = 'claude-haiku-5-5', baseUrl 
       }, timeoutMs);
       const usage = answer.usage ? { provider: 'anthropic', model, inputTokens: answer.usage.input_tokens, outputTokens: answer.usage.output_tokens } : undefined;
       const emit = answer.content?.find((block) => block.type === 'tool_use' && block.name === 'emit');
-      if (answer.stop_reason === 'max_tokens' || !emit) return { json: undefined, usage, noAnswer: true };
+      if (answer.stop_reason === 'max_tokens' || !emit || !emit.input || typeof emit.input !== 'object' || Array.isArray(emit.input)) {
+        return { json: undefined, usage, noAnswer: true };
+      }
       return { json: emit.input, usage };
     },
   };

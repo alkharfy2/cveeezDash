@@ -1,3 +1,4 @@
+import './sanad-test-guard';
 // Emulator-only suite: proves a Firestore transaction holds a hard cap under concurrency
 // (the pattern Sanad's caps G3–G9 rely on: 3 customers per job, 10 per HR inbox, …).
 //

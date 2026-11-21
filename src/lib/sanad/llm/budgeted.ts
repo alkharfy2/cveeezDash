@@ -4,6 +4,7 @@ import { reserveBudget, settleBudget, type BudgetCaps, type BudgetPool } from '.
 import { findTariff, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../budget/tariffs';
 import { SanadBudgetDenied, type SanadLlmProvider, type SanadTranscriber, type SanadProviderAnswer } from './types';
 import { audioDurationBoundSeconds } from './audio-duration';
+import { structuredJsonSchema } from './schema';
 
 export interface SanadBudgetOptions {
   db: Firestore;
@@ -25,7 +26,8 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
     ...provider,
     budgeted: true,
     async structured(req) {
-      const snapshot = { ...req, images: req.images?.map((image) => ({ ...image })) };
+      const snapshot = { ...req, images: req.images?.map((image) => ({ ...image })),
+        jsonSchema: JSON.parse(JSON.stringify(structuredJsonSchema(req))) as Record<string, unknown> };
       const nowMs = options.nowMs ?? Date.now();
       const tariff = findTariff(provider.id, provider.model, nowMs);
       if (!tariff || tariff.kind !== 'llm') throw new SanadBudgetDenied('no_tariff');
@@ -52,7 +54,9 @@ export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBud
       const nowMs = options.nowMs ?? Date.now();
       const tariff = findTariff(transcriber.id, transcriber.model, nowMs);
       if (!tariff || tariff.kind !== 'audio') throw new SanadBudgetDenied('no_tariff');
-      const seconds = Math.max(snapshot.durationBoundSeconds, audioDurationBoundSeconds(snapshot.bytes, snapshot.mimeType));
+      const bound = audioDurationBoundSeconds(snapshot.bytes, snapshot.mimeType);
+      if (bound === null) throw new SanadBudgetDenied('unbounded_audio');
+      const seconds = Math.max(snapshot.durationBoundSeconds, bound);
       const reservation = await reserve(options, audioReserveMicroUsd(seconds, tariff), nowMs);
       let answer: Awaited<ReturnType<SanadTranscriber['transcribe']>>;
       try {

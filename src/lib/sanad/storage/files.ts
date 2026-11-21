@@ -51,13 +51,14 @@ export async function storeFile(
   { db, store }: SanadFileDeps,
   input: { kind: SanadFileKind; subjectKey: string; bytes: Uint8Array; contentType: string },
 ): Promise<{ fileId: string; error?: 'blob_put_failed' } | { error: 'subject_revoked'; fileId?: never }> {
-  const contentType = normalizeFileContentType(input.contentType);
-  if (!allowedFileContentType(input.kind, contentType) || input.bytes.byteLength === 0
-    || input.bytes.byteLength > MAX_FILE_BYTES || !validSubjectKey(input.subjectKey)) {
-    throw new Error('Invalid Sanad file');
-  }
+  if (!(input.bytes instanceof Uint8Array)) throw new Error('Invalid Sanad file');
   // Own the buffer so callers cannot change the bytes after validation or hashing.
   const bytes = Uint8Array.from(input.bytes);
+  const contentType = normalizeFileContentType(input.contentType);
+  if (!allowedFileContentType(input.kind, contentType) || bytes.byteLength === 0
+    || bytes.byteLength > MAX_FILE_BYTES || !validSubjectKey(input.subjectKey)) {
+    throw new Error('Invalid Sanad file');
+  }
   const fileId = randomBytes(16).toString('base64url');
   const objectKey = `sanad/${input.kind}/${fileId}`;
   const ref = db.collection(SANAD_FILES_COLLECTION).doc(fileId);
@@ -76,6 +77,9 @@ export async function storeFile(
   try {
     await store.put(objectKey, bytes, contentType);
   } catch {
+    // A failed response does not prove the upload failed to persist.
+    try { await store.delete(objectKey); }
+    catch { sanadLog.error('storage', 'failed upload cleanup failed'); }
     // Storage errors may embed request bodies or signed URLs; return only a fixed code.
     sanadLog.error('storage', 'blob put failed; metadata remains pending');
     return { fileId, error: 'blob_put_failed' };
@@ -151,5 +155,14 @@ export async function readFileForSubject(
     if (barrier.data()?.revoked === true) return null;
   } catch { return null; }
   const blob = await store.get(data.objectKey);
+  try {
+    const [current, barrier] = await Promise.all([
+      db.collection(SANAD_FILES_COLLECTION).doc(fileId).get(),
+      db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectKey).get(),
+    ]);
+    const latest = current.data();
+    if (!latest || latest.status !== 'active' || latest.subjectKey !== subjectKey
+      || latest.objectKey !== data.objectKey || barrier.data()?.revoked === true) return null;
+  } catch { return null; }
   return blob ? { bytes: blob.bytes, contentType: data.contentType } : null;
 }
