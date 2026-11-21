@@ -39,8 +39,10 @@ async function main() {
   const copy = { ...j1, job_id: 'J1-copy-linkedin', job_publisher: 'LinkedIn', job_posted_at: 'قبل ٣ أيام' };
   let searchHits = 0;
   let remaining = 1000;
+  let usageDown = false;
   const server = createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
+    if (u.pathname === '/usage' && usageDown) { res.writeHead(503).end(); return; }
     if (u.pathname === '/usage') {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: { quotas: [{ name: 'Requests', remaining }] } }));
       return;
@@ -116,8 +118,8 @@ async function main() {
     const k = 'fence-test';
     const a = await claimSearch(db, k, 'A', NOW, 1);
     const b = await claimSearch(db, k, 'B', NOW + 10);
-    await assert.rejects(upsertPosting(db, normalizePosting(raw({ sourceJobId: 'p7' })), { nowMs: NOW + 20, fence: { key: k, fence: a.fence! } }), StaleLeaseError);
-    assert.equal((await db.doc('sanad_postings/jsearch__' + 'x').get()).exists, false);
+    await assert.rejects(upsertPosting(db, normalizePosting(raw({ sourceJobId: 'p7', employerName: 'Stale Co', employerWebsite: 'https://stale.test' })), { nowMs: NOW + 20, fence: { key: k, fence: a.fence! } }), StaleLeaseError);
+    assert.equal((await db.doc(`sanad_employer_alias/${encodeURIComponent('d:stale.test')}`).get()).exists, false, 'B2-P7: a stale worker writes no employer either');
     assert.equal(await finishSearch(db, k, a.fence!, { state: 'complete', postingIds: [], requests: 1, nowMs: NOW + 20 }), false);
     assert.equal(await finishSearch(db, k, b.fence!, { state: 'complete', postingIds: [], requests: 1, nowMs: NOW + 20 }), true);
     console.log('✓ P7: an expired worker can neither write postings nor finish the search');
@@ -143,6 +145,41 @@ async function main() {
     assert.equal(alpha.ambiguous, false);
     console.log('✓ employers: website = authority; agency inbox never merges; conflicts ambiguous; provisional folded');
 
+    // ── B2-P6: a repost under a NEW source id is judged on the vacancy's oldest date ──
+    const rp1 = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rp1', title: 'Architect' })), { nowMs: NOW, mx: { 'delta-trading.test': 'ok' } });
+    const rp2 = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rp2', title: 'Architect', ageLabel: 'قبل ساعة', observedAtMs: tue })), { nowMs: tue, mx: { 'delta-trading.test': 'ok' } });
+    assert.equal(rp2.vacancyId, rp1.vacancyId);
+    assert.equal(rp2.judged.freshness.fresh, false, 'a fresh-looking repost of a Thursday job is not fresh on Tuesday');
+    console.log('✓ B2-P6: reposts inherit the vacancy\'s oldest date');
+
+    // ── Q3: an old round resurfacing does not keep a dead round open ──
+    const q = (id: string, at: number) => upsertPosting(db, normalizePosting(raw({ sourceJobId: id, title: 'Electrical Engineer', observedAtMs: at })), { nowMs: at, mx: {} });
+    const qa = await q('qa', NOW);
+    const qb = await q('qb', NOW + 31 * DAY);
+    await q('qa', NOW + 60 * DAY); // A resurfaces; it stays in round 1
+    const qc = await q('qc', NOW + 62 * DAY);
+    assert.deepEqual([qa.vacancyId!.slice(-2), qb.vacancyId!.slice(-2), qc.vacancyId!.slice(-2)], ['_1', '_2', '_3'], 'round 2 had 31 silent days → C opens round 3');
+    console.log('✓ Q3: only the current round\'s sightings keep it open');
+
+    // ── Q2: Telegram (apply domain only) and JSearch (website) copies are one company and one vacancy ──
+    const tg = await upsertPosting(db, normalizePosting(raw({ source: 'telegram', sourceJobId: 'ch/1', employerName: null, employerWebsite: null, title: 'مهندس مدني', description: 'مطلوب مهندس مدني. ارسال السيرة الذاتية على careers@reconcile.test' })), { nowMs: NOW, mx: {} });
+    const js = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rc', employerName: 'Reconcile Co', employerWebsite: 'https://reconcile.test', title: 'Civil Engineer', description: 'Civil engineer. CV to careers@reconcile.test' })), { nowMs: NOW, mx: {} });
+    assert.deepEqual([js.employerId, js.vacancyId], [tg.employerId, tg.vacancyId], 'Telegram first, JSearch second');
+    const js2 = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rv', employerName: 'Reverse Co', employerWebsite: 'https://reverse.test', title: 'Civil Engineer', description: 'CV to jobs@reverse.test' })), { nowMs: NOW, mx: {} });
+    const tgRev = await upsertPosting(db, normalizePosting(raw({ source: 'telegram', sourceJobId: 'ch/2', employerName: null, employerWebsite: null, title: 'مهندس مدني', description: 'مطلوب مهندس مدني. السيرة على jobs@reverse.test' })), { nowMs: NOW, mx: {} });
+    assert.equal(tgRev.employerId, js2.employerId, 'JSearch first, Telegram second');
+    assert.deepEqual((await db.doc(`sanad_employers/${tg.employerId}`).get()).data()!.domains, ['reconcile.test'], 'authority domain only from the website');
+    console.log('✓ Q2: cross-source copies reconcile through the shared domain');
+
+    // ── G9 in the report: a provisional employer folded later is not double-counted ──
+    const mech = async () => (await buildSupplyReport(db, NOW + 3000)).byRole.eng_mechanical?.vacancies ?? 0;
+    await upsertPosting(db, normalizePosting(raw({ sourceJobId: 's1', employerName: 'Sigma Group', employerWebsite: null, title: 'Mechanical Engineer' })), { nowMs: NOW, mx: {} });
+    await upsertPosting(db, normalizePosting(raw({ sourceJobId: 's2', employerName: null, employerWebsite: 'https://sigma.test', title: 'Mechanical Engineer' })), { nowMs: NOW, mx: {} });
+    const beforeFold = await mech();
+    await upsertPosting(db, normalizePosting(raw({ sourceJobId: 's3', employerName: 'Sigma Group', employerWebsite: 'https://sigma.test', title: 'Mechanical Engineer' })), { nowMs: NOW, mx: {} });
+    assert.equal(await mech(), beforeFold - 1, 'after the fold, the two Sigma vacancies count once');
+    console.log('✓ G9: folded employers\' old vacancies are counted once in the report');
+
     // ── Report: eligible only, each vacancy once, seats per guarantee ──
     const report = await buildSupplyReport(db, NOW + 2000);
     const ambiguousDocs = (await db.collection('sanad_vacancies').where('ambiguousIdentity', '==', true).get()).size;
@@ -154,6 +191,10 @@ async function main() {
     console.log('✓ report: eligible only; dual-channel vacancy once; seats follow each guarantee');
 
     // ── Provider quota and the run deadline ──
+    usageDown = true;
+    const unknown = await collectSeed({ ...base, nowMs: NOW + 4 * DAY });
+    assert.deepEqual([unknown.requests, unknown.stoppedBy], [0, 'provider_quota_unknown'], 'B2-P9: no provider count → no spending');
+    usageDown = false;
     remaining = 1;
     const quota = await collectSeed({ ...base, nowMs: NOW + 5 * DAY });
     assert.deepEqual([quota.requests, quota.stoppedBy], [1, 'provider_quota'], 'the provider\'s remaining quota stops the run');

@@ -68,15 +68,46 @@ export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 30
     if (kit) b.freshKit++;
     if (email || kit) b.freshAny++;
   };
+  // Employers folded into another (B2-G9/Q2): their older vacancies count under the canonical employer.
+  const merged = new Map<string, string>();
+  const absorbed = await db.collection('sanad_employers').where('mergedInto', '!=', null).limit(5000).get();
+  for (const e of absorbed.docs) merged.set(e.id, e.data().mergedInto as string);
+  const canonical = (id: string) => { let x = id; for (let i = 0; i < 5 && merged.has(x); i++) x = merged.get(x)!; return x; };
+
+  // One supply unit per (canonical employer, role, place, title seniority) and recruitment round: entries
+  // within 30 days of each other are the same round (a new round only opens after 30 silent days).
+  type Unit = { roleId: string; metro: string | null; governorate: string | null; seniority: string; earliestMs: number | null; firstMs: number; lastMs: number; email: boolean; kit: boolean };
+  const groups = new Map<string, Unit[]>();
   for (const d of snap.docs) {
     const v = d.data();
     r.totalVacancies++;
     if (v.ambiguousIdentity) { r.ambiguous++; continue; } // never allocated → not supply
     if (!v.eligible) { r.ineligible++; continue; }
     if (!v.roleId || (v.metro == null && v.governorate == null)) continue;
-    const fresh = judgeFreshness(typeof v.earliestMs === 'number' ? v.earliestMs : null, nowMs, holidays).fresh;
-    const email = Boolean(v.eligibleEmail);
-    const kit = Boolean(v.eligibleKit);
+    const key = `${canonical(String(v.employerId))}|${v.roleId}|${v.governorate ?? v.metro}|${v.titleSeniority ?? 'any'}`;
+    const earliest = typeof v.earliestMs === 'number' ? v.earliestMs : null;
+    const unit: Unit = {
+      roleId: v.roleId, metro: v.metro ?? null, governorate: v.governorate ?? null, seniority: v.seniority ?? 'unspecified',
+      earliestMs: earliest, firstMs: earliest ?? v.lastSeenMs, lastMs: v.lastSeenMs, email: Boolean(v.eligibleEmail), kit: Boolean(v.eligibleKit),
+    };
+    const list = groups.get(key) ?? [];
+    const same = list.find((u) => unit.firstMs <= u.lastMs + 30 * 86_400_000 && u.firstMs <= unit.lastMs + 30 * 86_400_000);
+    if (same) {
+      same.earliestMs = [same.earliestMs, unit.earliestMs].filter((x): x is number => x !== null).reduce((a, b) => Math.min(a, b), Infinity);
+      if (!Number.isFinite(same.earliestMs as number)) same.earliestMs = null;
+      same.firstMs = Math.min(same.firstMs, unit.firstMs);
+      same.lastMs = Math.max(same.lastMs, unit.lastMs);
+      same.email ||= unit.email;
+      same.kit ||= unit.kit;
+    } else {
+      list.push(unit);
+      groups.set(key, list);
+    }
+  }
+  for (const v of [...groups.values()].flat()) {
+    const fresh = judgeFreshness(v.earliestMs, nowMs, holidays).fresh;
+    const email = v.email;
+    const kit = v.kit;
     const track = SANAD_ROLES[v.roleId as SanadRoleId]?.track ?? 'other';
     add(r.byTrack, track, fresh, email, kit);
     add(r.byRole, v.roleId, fresh, email, kit);

@@ -77,72 +77,114 @@ export interface EmployerResolution {
   ambiguous: boolean;
 }
 
-export async function resolveEmployer(db: Firestore, ev: IdentityEvidence): Promise<EmployerResolution> {
+interface EmployerPlan { res: EmployerResolution; write: () => void }
+
+/**
+ * Reads everything needed to resolve the employer inside the CALLER's transaction and returns the
+ * writes as a closure, so the employer is written only if the whole upsert commits (review B2-P7: a
+ * stale worker must not touch identity either).
+ *
+ * Cross-source reconciliation (review Q2): a Telegram post has no name or website, so it is keyed by its
+ * apply domain (`a:`). When a domain is BOTH someone's apply domain and an employer's own website, they are
+ * the same company — only that company can receive mail there. Identity only: authority stays website-only.
+ */
+async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence, now: Date): Promise<EmployerPlan> {
   const { nameKey, websiteDomains } = ev;
   const useApply = !nameKey && websiteDomains.length === 0 && ev.applyDomain ? ev.applyDomain : null;
-  if (!nameKey && websiteDomains.length === 0 && !useApply) return { employerId: null, provisional: true, ambiguous: true };
+  const none = (res: EmployerResolution): EmployerPlan => ({ res, write: () => {} });
+  if (!nameKey && websiteDomains.length === 0 && !useApply) return none({ employerId: null, provisional: true, ambiguous: true });
 
-  return db.runTransaction(async (tx) => {
-    const dRefs = websiteDomains.map((d) => aliasRef(db, `d:${d}`));
-    const nRef = nameKey ? aliasRef(db, `n:${nameKey}`) : null;
-    const aRef = useApply ? aliasRef(db, `a:${useApply}`) : null;
-    const dSnaps = await Promise.all(dRefs.map((r) => tx.get(r)));
-    const nSnap = nRef ? await tx.get(nRef) : null;
-    const aSnap = aRef ? await tx.get(aRef) : null;
+  // ── reads ──
+  const dRefs = websiteDomains.map((d) => aliasRef(db, `d:${d}`));
+  const aOfDRefs = websiteDomains.map((d) => aliasRef(db, `a:${d}`)); // Telegram employers on our website domain
+  const nRef = nameKey ? aliasRef(db, `n:${nameKey}`) : null;
+  const aRef = useApply ? aliasRef(db, `a:${useApply}`) : null;
+  const dOfARef = useApply ? aliasRef(db, `d:${useApply}`) : null; // our apply domain is a known website
+  const dSnaps = await Promise.all(dRefs.map((r) => tx.get(r)));
+  const aOfDSnaps = await Promise.all(aOfDRefs.map((r) => tx.get(r)));
+  const nSnap = nRef ? await tx.get(nRef) : null;
+  const aSnap = aRef ? await tx.get(aRef) : null;
+  const dOfASnap = dOfARef ? await tx.get(dOfARef) : null;
+  const idOf = (s: { exists: boolean; data: () => FirebaseFirestore.DocumentData | undefined } | null) => (s?.exists ? (s.data()!.employerId as string) : null);
 
-    const domainHits = new Set(dSnaps.filter((s) => s.exists).map((s) => s.data()!.employerId as string));
-    const nameHit = nSnap?.exists ? (nSnap.data()!.employerId as string) : null;
-    const applyHit = aSnap?.exists ? (aSnap.data()!.employerId as string) : null;
-    if (domainHits.size > 1) return { employerId: null, provisional: false, ambiguous: true };
+  const domainHits = new Set(dSnaps.filter((s) => s.exists).map((s) => s.data()!.employerId as string));
+  const nameHit = idOf(nSnap);
+  const applyHit = idOf(aSnap);
+  const websiteOfApplyHit = idOf(dOfASnap);
+  if (domainHits.size > 1) return none({ employerId: null, provisional: false, ambiguous: true });
 
-    let employerId: string | null = null;
-    let repointName = false;
-    let absorb: string | null = null;
-    if (domainHits.size === 1) {
-      employerId = [...domainHits][0];
-      if (nameHit && nameHit !== employerId) {
-        const other = await tx.get(db.doc(`${COL.employers}/${nameHit}`));
-        const otherDomains: string[] = other.exists ? (other.data()!.domains ?? []) : [];
-        // The name belongs to an employer with its OWN website → two real companies disagree (P8).
-        if (otherDomains.length > 0) return { employerId: null, provisional: false, ambiguous: true };
-        // The name was only a provisional record → fold it into the domain employer (G9).
-        repointName = true;
-        absorb = nameHit;
+  let employerId: string | null = null;
+  let repointName = false;
+  const absorbed: string[] = [];
+  if (domainHits.size === 1) {
+    employerId = [...domainHits][0];
+    if (nameHit && nameHit !== employerId) {
+      const other = await tx.get(db.doc(`${COL.employers}/${nameHit}`));
+      // The name belongs to an employer with its OWN website → two real companies disagree (P8).
+      if ((other.exists ? (other.data()!.domains ?? []) : []).length > 0) return none({ employerId: null, provisional: false, ambiguous: true });
+      repointName = true; // a provisional name record → fold it in (G9)
+      absorbed.push(nameHit);
+    }
+  } else if (nameHit) {
+    const emp = await tx.get(db.doc(`${COL.employers}/${nameHit}`));
+    // Same name, different website → a namesake, never merged by name.
+    if (websiteDomains.length > 0 && (emp.exists ? (emp.data()!.domains ?? []) : []).length > 0) {
+      return none({ employerId: null, provisional: false, ambiguous: true });
+    }
+    employerId = nameHit;
+  } else if (websiteOfApplyHit) {
+    employerId = websiteOfApplyHit;
+  } else if (applyHit) {
+    employerId = applyHit;
+  }
+  // Telegram employers keyed by one of our website domains are this company.
+  const aOfDHits = aOfDSnaps.map((s) => idOf(s));
+  const foldA: number[] = [];
+  for (let i = 0; i < aOfDHits.length; i++) {
+    const id = aOfDHits[i];
+    if (!id || id === employerId) continue;
+    const e = await tx.get(db.doc(`${COL.employers}/${id}`));
+    if ((e.exists ? (e.data()!.domains ?? []) : []).length > 0) continue; // never fold a company with its own website
+    if (!employerId) employerId = id; // reuse it as the canonical record
+    else { absorbed.push(id); }
+    foldA.push(i);
+  }
+
+  const id = employerId ?? h(`${websiteDomains[0] ?? ''}|${nameKey ?? ''}|${useApply ?? ''}|${now.getTime()}|${Math.random()}`, 20);
+  const isNew = employerId === null;
+  return {
+    res: { employerId: id, provisional: websiteDomains.length === 0, ambiguous: false },
+    write: () => {
+      const ref = (x: string) => db.doc(`${COL.employers}/${x}`);
+      if (isNew) {
+        tx.set(ref(id), {
+          names: nameKey ? [nameKey] : [], domains: websiteDomains, applyDomains: useApply ? [useApply] : [],
+          provisional: websiteDomains.length === 0, createdAt: now, updatedAt: now,
+        });
+      } else {
+        tx.set(ref(id), {
+          ...(nameKey ? { names: FieldValue.arrayUnion(nameKey) } : {}),
+          ...(websiteDomains.length ? { domains: FieldValue.arrayUnion(...websiteDomains), provisional: false } : {}),
+          ...(useApply ? { applyDomains: FieldValue.arrayUnion(useApply) } : {}),
+          updatedAt: now,
+        }, { merge: true });
       }
-    } else if (nameHit) {
-      const emp = await tx.get(db.doc(`${COL.employers}/${nameHit}`));
-      const empDomains: string[] = emp.exists ? (emp.data()!.domains ?? []) : [];
-      // Same name, different website → a namesake, never merged by name.
-      if (websiteDomains.length > 0 && empDomains.length > 0) return { employerId: null, provisional: false, ambiguous: true };
-      employerId = nameHit;
-    } else if (applyHit) {
-      employerId = applyHit;
-    }
-
-    const now = new Date();
-    const ref = (id: string) => db.doc(`${COL.employers}/${id}`);
-    if (!employerId) {
-      employerId = h(`${websiteDomains[0] ?? ''}|${nameKey ?? ''}|${useApply ?? ''}|${now.getTime()}|${Math.random()}`, 20);
-      tx.set(ref(employerId), {
-        names: nameKey ? [nameKey] : [], domains: websiteDomains, applyDomains: useApply ? [useApply] : [],
-        provisional: websiteDomains.length === 0, createdAt: now, updatedAt: now,
-      });
-    } else {
-      tx.set(ref(employerId), {
-        ...(nameKey ? { names: FieldValue.arrayUnion(nameKey) } : {}),
-        ...(websiteDomains.length ? { domains: FieldValue.arrayUnion(...websiteDomains), provisional: false } : {}),
-        ...(useApply ? { applyDomains: FieldValue.arrayUnion(useApply) } : {}),
-        updatedAt: now,
-      }, { merge: true });
-    }
-    dSnaps.forEach((s, i) => { if (!s.exists) tx.set(dRefs[i], { employerId, at: now }); });
-    if (nRef && (!nameHit || repointName)) tx.set(nRef, { employerId, at: now });
-    if (aRef && !applyHit) tx.set(aRef, { employerId, at: now });
-    if (absorb) tx.set(ref(absorb), { mergedInto: employerId, updatedAt: now }, { merge: true });
-    return { employerId, provisional: websiteDomains.length === 0, ambiguous: false };
-  });
+      dSnaps.forEach((s, i) => { if (!s.exists) tx.set(dRefs[i], { employerId: id, at: now }); });
+      foldA.forEach((i) => tx.set(aOfDRefs[i], { employerId: id, at: now }));
+      if (nRef && (!nameHit || repointName)) tx.set(nRef, { employerId: id, at: now });
+      if (aRef && applyHit !== id) tx.set(aRef, { employerId: id, at: now });
+      for (const x of absorbed) tx.set(ref(x), { mergedInto: id, updatedAt: now }, { merge: true });
+    },
+  };
 }
 
+export async function resolveEmployer(db: Firestore, ev: IdentityEvidence): Promise<EmployerResolution> {
+  return db.runTransaction(async (tx) => {
+    const plan = await planEmployer(db, tx, ev, new Date());
+    plan.write();
+    return plan.res;
+  });
+}
 // ── Vacancies ────────────────────────────────────────────────────────────────
 
 export interface VacancyMember {
@@ -196,43 +238,52 @@ export interface UpsertOptions {
  */
 export async function upsertPosting(db: Firestore, posting: NormalizedPosting, opts: UpsertOptions): Promise<UpsertResult> {
   const postingId = postingDocId(posting.source, posting.sourceJobId);
-  const emp = await resolveEmployer(db, identityEvidence(posting));
   const roleKey = posting.roleId ?? `t:${h(normalizeKeyText(posting.title), 12)}`;
   const placeKey = posting.place.conflict ? 'conflict'
     : posting.place.governorate ?? posting.place.metro ?? (posting.place.nonEgypt ? 'non_eg' : 'unknown');
-  const ambiguous = emp.ambiguous || !emp.employerId || !posting.roleId || placeKey === 'unknown' || placeKey === 'conflict';
-  const base = emp.employerId ? h(`${emp.employerId}|${roleKey}|${placeKey}|${posting.titleSeniority}`, 28) : null;
 
   return db.runTransaction(async (tx: Transaction) => {
+    const now = new Date(opts.nowMs);
     // ── reads (all before any write) ──
+    // The lease is checked FIRST, so a stale worker writes nothing at all — not even an employer (B2-P7).
     if (opts.fence) {
       const s = await tx.get(db.doc(`${COL.searches}/${opts.fence.key}`));
       if (!s.exists || s.data()!.state !== 'leased' || s.data()!.fence !== opts.fence.fence) throw new StaleLeaseError();
     }
+    const empPlan = await planEmployer(db, tx, identityEvidence(posting), now);
+    const emp = empPlan.res;
+    const ambiguous = emp.ambiguous || !emp.employerId || !posting.roleId || placeKey === 'unknown' || placeKey === 'conflict';
+    const base = emp.employerId ? h(`${emp.employerId}|${roleKey}|${placeKey}|${posting.titleSeniority}`, 28) : null;
+
     const pref = db.doc(`${COL.postings}/${postingId}`);
     const ps = await tx.get(pref);
     const prior = ps.exists ? ps.data()! : null;
-
-    // Never re-anchor: the first observation's interval decides freshness forever.
-    const interval = prior ? (typeof prior.earliestMs === 'number' ? { earliestMs: prior.earliestMs, latestMs: prior.latestMs ?? prior.earliestMs } : null) : posting.interval;
-    const fixed: NormalizedPosting = { ...posting, interval, ageLabel: prior ? prior.ageLabel ?? null : posting.ageLabel };
-    const judged = judgePosting(fixed, { nowMs: opts.nowMs, mx: opts.mx });
+    // Never re-anchor: the first observation's interval is this posting's date forever.
+    const interval = prior
+      ? (typeof prior.earliestMs === 'number' ? { earliestMs: prior.earliestMs, latestMs: prior.latestMs ?? prior.earliestMs } : null)
+      : posting.interval;
+    const ageLabel = prior ? prior.ageLabel ?? null : posting.ageLabel;
 
     if (prior && typeof prior.lastSeenMs === 'number' && prior.lastSeenMs > opts.nowMs) {
+      const judged = judgePosting({ ...posting, interval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx });
       return { postingId, vacancyId: prior.vacancyId ?? null, employerId: prior.employerId ?? null, ambiguousIdentity: Boolean(prior.ambiguousIdentity), isNewPosting: false, skipped: 'older_observation' as const, judged };
     }
 
+    // Recruitment round (P12, Q3): the pointer is read every time; only a sighting of the CURRENT round
+    // refreshes it, so an old round resurfacing can't keep a dead round open for new postings.
     let vacancyId: string | null = null;
     let roundRef: DocumentReference | null = null;
+    let pointer: { round: number; vacancyId: string | null; lastSeenMs: number } | null = null;
     let round = 0;
     if (base) {
+      roundRef = db.doc(`${COL.rounds}/${base}`);
+      const rs = await tx.get(roundRef);
+      const r = rs.exists ? rs.data()! : null;
+      pointer = r ? { round: r.round ?? 1, vacancyId: r.vacancyId ?? null, lastSeenMs: typeof r.lastSeenMs === 'number' ? r.lastSeenMs : 0 } : null;
       if (prior?.vacancyBase === base && prior.vacancyId) {
         vacancyId = prior.vacancyId; // a posting stays in the round it joined
       } else {
-        roundRef = db.doc(`${COL.rounds}/${base}`);
-        const rs = await tx.get(roundRef);
-        const r = rs.exists ? rs.data()! : null;
-        round = !r ? 1 : (typeof r.lastSeenMs === 'number' && opts.nowMs - r.lastSeenMs > ROUND_GAP_MS ? (r.round ?? 1) + 1 : (r.round ?? 1));
+        round = !pointer ? 1 : (opts.nowMs - pointer.lastSeenMs > ROUND_GAP_MS ? pointer.round + 1 : pointer.round);
         vacancyId = `${base}_${round}`;
       }
     }
@@ -242,8 +293,16 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     const oldRef = oldVacancyId ? db.doc(`${COL.vacancies}/${oldVacancyId}`) : null;
     const os = oldRef ? await tx.get(oldRef) : null;
 
+    // Judge on the vacancy's OLDEST date: a repost under a new source id never looks younger (B2-P6).
+    const v = vs?.exists ? vs.data()! : null;
+    const vacancyEarliest = typeof v?.earliestMs === 'number' ? v.earliestMs : null;
+    const ownEarliest = interval?.earliestMs ?? null;
+    const judgeEarliest = [ownEarliest, vacancyEarliest].filter((x): x is number => x !== null);
+    const judgeInterval = judgeEarliest.length ? { earliestMs: Math.min(...judgeEarliest), latestMs: interval?.latestMs ?? Math.min(...judgeEarliest) } : null;
+    const judged = judgePosting({ ...posting, interval: judgeInterval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx });
+
     // ── writes ──
-    const now = new Date(opts.nowMs);
+    empPlan.write();
     const p = judged.posting;
     tx.set(pref, {
       source: p.source, sourceJobId: p.sourceJobId, title: p.title, roleId: p.roleId, track: p.track, seniority: p.seniority,
@@ -253,19 +312,15 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       applyEmail: p.recipient.applyEmail, applyContext: p.applyContext, deobfuscated: p.deobfuscated,
       sameDomainJobPage: p.sameDomainJobPage, flags: p.flags,
       disposition: judged.check.disposition, channel: judged.check.channel, reasons: judged.check.reasons,
-      ageLabel: fixed.ageLabel, observedAtMs: prior ? prior.observedAtMs : p.observedAtMs,
-      earliestMs: interval?.earliestMs ?? null, latestMs: interval?.latestMs ?? null,
+      ageLabel, observedAtMs: prior ? prior.observedAtMs : p.observedAtMs,
+      earliestMs: ownEarliest, latestMs: interval?.latestMs ?? null, judgedEarliestMs: judgeInterval?.earliestMs ?? null,
       lastSeenMs: opts.nowMs, vacancyId, vacancyBase: base, ambiguousIdentity: ambiguous,
       ...(prior ? {} : { createdAt: now }), updatedAt: now,
     });
 
     if (vref && vs) {
-      const v = vs.exists ? vs.data()! : null;
       const members: Record<string, VacancyMember> = { ...(v?.members ?? {}) };
-      members[postingId] = {
-        disposition: judged.check.disposition, channel: judged.check.channel,
-        earliestMs: interval?.earliestMs ?? null, lastSeenMs: opts.nowMs, ambiguous,
-      };
+      members[postingId] = { disposition: judged.check.disposition, channel: judged.check.channel, earliestMs: ownEarliest, lastSeenMs: opts.nowMs, ambiguous };
       tx.set(vref, {
         employerId: emp.employerId, roleId: p.roleId, track: p.track, title: v?.title ?? p.title,
         governorate: p.place.governorate, metro: p.place.metro, titleSeniority: p.titleSeniority,
@@ -274,8 +329,14 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
         members, ...aggregateMembers(members), base, round: v?.round ?? round,
         ...(vs.exists ? {} : { createdAt: now }), updatedAt: now,
       }, { merge: false });
-      if (roundRef) tx.set(roundRef, { round, lastSeenMs: opts.nowMs, vacancyId, updatedAt: now });
-      else if (base) tx.set(db.doc(`${COL.rounds}/${base}`), { lastSeenMs: opts.nowMs, updatedAt: now }, { merge: true });
+      // The pointer follows the current round only, and only forward in time.
+      if (roundRef && (!pointer || round > pointer.round || pointer.vacancyId === vacancyId)) {
+        tx.set(roundRef, {
+          round: round > (pointer?.round ?? 0) ? round : pointer!.round,
+          vacancyId: round > (pointer?.round ?? 0) ? vacancyId : pointer!.vacancyId,
+          lastSeenMs: Math.max(pointer?.lastSeenMs ?? 0, opts.nowMs), updatedAt: now,
+        });
+      }
     }
     if (oldRef && os?.exists) {
       const members: Record<string, VacancyMember> = { ...(os.data()!.members ?? {}) };
@@ -285,7 +346,6 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     return { postingId, vacancyId, employerId: emp.employerId, ambiguousIdentity: ambiguous, isNewPosting: !prior, judged };
   });
 }
-
 // ── B3 search cache with a fenced lease ──────────────────────────────────────
 
 export type SearchState = 'leased' | 'complete' | 'partial' | 'failed';

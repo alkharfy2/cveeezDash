@@ -87,6 +87,11 @@ async function main() {
   assert.deepEqual(p('Lebanon Square, Mohandessin, Giza'), ['giza', 'greater_cairo', false]);
   assert.deepEqual(p('شارع العراق، المهندسين الجيزة'), ['giza', 'greater_cairo', false]);
   assert.deepEqual(p('للعمل بالقاهرة'), ['cairo', 'greater_cairo', false]);
+  // Review B2 (G5, Q4): experience abroad is a requirement; an explicit "work in" abroad is a work place.
+  assert.deepEqual(p('Civil Engineer in Cairo; experience on large projects in Saudi Arabia'), ['cairo', 'greater_cairo', false]);
+  const riyadh = resolvePlace('Civil Engineer. Cairo head office. Experience required. Work in Riyadh. Send CV to jobs@acme.com.');
+  assert.deepEqual([riyadh.governorate, riyadh.conflict], [null, true], 'an explicit foreign work place is never hidden by nearby experience wording');
+  assert.equal(resolvePlace('Experience in KSA required. Work location: Riyadh').nonEgypt, true);
   const both = resolvePlace('شركة مصرية بالقاهرة تطلب مهندسين للعمل في الرياض');
   assert.deepEqual([both.governorate, both.nonEgypt, both.conflict], [null, false, true], 'Egyptian + foreign work place → unresolved, never allocated');
   assert.equal(placeMatches({ metro: 'greater_cairo', governorate: 'cairo' }, both), false);

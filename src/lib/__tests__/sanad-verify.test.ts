@@ -116,6 +116,11 @@ async function main() {
     'راتب حول 5000 جنيه شهريا',
     'متابعة التحويلات البنكية وسداد الموردين',
     'Process supplier payments of EGP 2M monthly.',
+    // Review Q1: the employer paying salary is not a fee.
+    'We pay EGP 15000 per month. Send your CV to careers@acme.com.',
+    'Competitive pay levels and medical insurance.',
+    'الشركة تدفع 15000 جنيه شهريا + تأمينات',
+    'يدفع راتب 12000 جنيه',
   ];
   for (const t of no) assert.equal(detectMoneyRequest(t).found, false, `should NOT flag: ${t}`);
   console.log('✓ money requests flagged; duties and "no fees" are not');

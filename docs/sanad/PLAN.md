@@ -219,7 +219,8 @@ Commits 682e2d6, f3d6fc7, 9fb382e, 1b1f73c.
 
 **B2 JSearch connector**
 - **Pinned before live use:** `GET /jsearch/search-v2` with the `x-api-key` header from env.
-- **Billing:** each page of up to 10 results costs 1 request. The period runs from the subscription date (the free tier reset on 2026-12-20).
+- **Billing:** each page of up to 10 results costs 1 request. The provider's period runs from the subscription instant; the free tier resets at 2026-12-20 23:27 UTC, which is 21 Dec 01:27 Cairo.
+- **Provider count first:** each run reads the provider's own remaining count from `/usage`, which is free, and stops when it reaches it. That count includes requests made outside the ledger, such as the 32 used in the spike. If `/usage` can't be read, the run spends nothing (code review B2).
 - **Parameters:** `country=eg`, `date_posted`, `num_pages`, all generated from canonical ids (S10).
 - **Errors:** 429, quota exhausted and HTTP errors are recorded and never auto-retried.
 - **Testing:** a local fake JSearch replays the recorded spike responses.

@@ -86,24 +86,30 @@ function clean(text: string): string {
   return ` ${t.replace(LL_RE, '$1ال').replace(/(^| )(?:و|ب|ل|ف|وب|ول|فب)(?=(?:ال|مدينه )\p{L})/gu, '$1')} `;
 }
 
-// A foreign name next to these words is not a work place: «خبرة في السعودية», "Lebanon Square",
-// «شارع العراق» (reviews G5, P15).
+// Is a foreign country/city named as the WORK PLACE? Judged per clause (reviews G5, P15, Q4):
+//  • a street/square named after a country is an Egyptian address: «شارع العراق», "Lebanon Square";
+//  • a clause about EXPERIENCE with no work-place wording is a requirement: «يفضل خبرة سابقة في السعودية»;
+//  • an explicit work-place phrase always counts: "Work in Riyadh", «للعمل في الرياض».
 const STREET_BEFORE = new Set(['شارع', 'ميدان', 'برج', 'كورنيش', 'مول', 'كمبوند']);
-const FOREIGN_CONTEXT_AFTER = new Set(['square', 'sq', 'street', 'st', 'road', 'rd', 'tower', 'mall', 'compound', 'experience', 'exp']);
-const FOREIGN_EXPERIENCE_NEAR = new Set(['خبره', 'خبرات', 'سابقه', 'experience', 'exp']);
+const STREET_AFTER = new Set(['square', 'sq', 'street', 'st', 'road', 'rd', 'tower', 'mall', 'compound']);
+const EXPERIENCE_WORDS = ['خبره', 'خبرات', 'سابقه', 'experience', 'exp', 'worked'];
+const WORKPLACE_RE = / (?:للعمل|مقر العمل|مكان العمل|موقع العمل|العمل في|work in|working in|based in|job location|location|relocate|relocation|onsite in|on site in) /;
+const CLAUSE_SPLIT = /[.!?;؛\n\r|•]+|\s[-–—]\s|[–—]/u;
 
-function foreignWorkPlace(t: string): boolean {
-  const words = t.trim().split(' ');
-  for (const w of NON_EGYPT) {
-    const wl = w.split(' ').length;
-    for (let i = 0; i + wl <= words.length; i++) {
-      if (words.slice(i, i + wl).join(' ') !== w) continue;
-      const before = words.slice(Math.max(0, i - 4), i);
-      const after = words[i + wl];
-      const streetLike = STREET_BEFORE.has(words[i - 1] ?? '');
-      const experience = before.some((b) => FOREIGN_EXPERIENCE_NEAR.has(b));
-      if (streetLike || experience || FOREIGN_CONTEXT_AFTER.has(after ?? '')) continue;
-      return true;
+function foreignWorkPlace(rawText: string): boolean {
+  for (const part of rawText.split(CLAUSE_SPLIT)) {
+    const t = clean(part);
+    const words = t.trim().split(' ');
+    const workplace = WORKPLACE_RE.test(t);
+    const experience = EXPERIENCE_WORDS.some((w) => t.includes(` ${w} `));
+    for (const w of NON_EGYPT) {
+      const wl = w.split(' ').length;
+      for (let i = 0; i + wl <= words.length; i++) {
+        if (words.slice(i, i + wl).join(' ') !== w) continue;
+        if (STREET_BEFORE.has(words[i - 1] ?? '') || STREET_AFTER.has(words[i + wl] ?? '')) continue;
+        if (experience && !workplace) continue;
+        return true;
+      }
     }
   }
   return false;
@@ -113,7 +119,7 @@ export function resolvePlace(text: string | null | undefined): PlaceResult {
   const none: PlaceResult = { governorate: null, metro: null, nonEgypt: false, conflict: false, matched: [] };
   if (!text) return none;
   let t = clean(text);
-  const foreign = foreignWorkPlace(t);
+  const foreign = foreignWorkPlace(text);
   const hits: Entry[] = [];
   for (const e of ENTRIES) {
     const needle = ` ${e.alias} `;

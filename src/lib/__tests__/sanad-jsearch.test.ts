@@ -112,6 +112,12 @@ async function main() {
     const pressPost = post('Applications through our careers page only. Media enquiries: newsroom@acme-eg.test');
     assert.deepEqual([pressPost.check.channel, pressPost.check.reasons.includes('not_apply_address')], ['site', true], 'P2: an enquiries address is not an inbox');
     assert.equal(post('Candidates must pay EGP 300 before the interview. Send your CV to careers@acme-eg.test.').check.disposition, 'drop', 'P3');
+    // Review B2: a generic verb never overrides a negative label; salary is not a fee.
+    const press2 = post('Apply on our site. Media enquiries: send requests to newsroom@acme-eg.test');
+    assert.ok(press2.check.reasons.includes('not_apply_address'), 'P2: "send" does not override «enquiries»');
+    assert.equal(post('We pay EGP 15000 per month. Send your CV to careers@acme-eg.test.').check.disposition, 'email_auto', 'Q1');
+    const mixed = post('For inquiries and CV submission email careers@acme-eg.test');
+    assert.ok(mixed.check.reasons.includes('no_apply_context'), 'mixed label → the customer decides');
     assert.equal(mapJSearchJob({ job_id: 'x', job_title: 't', job_description: 'd', job_posted_at_timestamp: 1_700_000_000 }, NOW)?.postedAtMs, 1_700_000_000_000);
     console.log('✓ de-obfuscation: fixed transforms only, and only into a valid mailbox');
   } finally {

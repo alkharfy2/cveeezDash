@@ -56,17 +56,29 @@ function hostOf(url: string | null | undefined): string | null {
 
 const isPublisherHost = (host: string) => PUBLISHER_DOMAINS.some((d) => domainWithin(host, d));
 
-// Nearest keyword before the address decides (review P2): "Applications via our site only. Media enquiries:
-// press@x" → the nearest word is «enquiries» → negative. Keywords in normalizeText form.
-const APPLY_WORDS = ['cv', 'cvs', 'resume', 'resumes', 'apply', 'applications', 'application', 'send', 'submit', 'email your', 'mail your',
-  'ابعت', 'ابعتو', 'ارسل', 'ارسال', 'يرسل', 'السيره', 'سيرتك', 'سي في', 'التقديم', 'للتقديم', 'تقديم', 'يرجي', 'ترسل'];
+// What the address is for (reviews P2, B2-P2). Keywords in normalizeText form.
+//  1. The CLAUSE the address sits in decides first: «Media enquiries: send requests to newsroom@x» is
+//     negative even though "send" is nearer — a generic verb never overrides a negative label.
+//     A clause with both a negative label and a strong CV word ("For inquiries and CVs: hr@x") is 'none'.
+//  2. Otherwise the nearest keyword in the 160 characters before decides.
+const STRONG_APPLY = ['cv', 'cvs', 'resume', 'resumes', 'apply', 'applications', 'application', 'السيره', 'سيرتك', 'سي في', 'التقديم', 'للتقديم', 'تقديم'];
+const WEAK_APPLY = ['send', 'submit', 'email your', 'mail your', 'ابعت', 'ابعتو', 'ارسل', 'ارسال', 'يرسل', 'ترسل', 'يرجي'];
+const APPLY_WORDS = [...STRONG_APPLY, ...WEAK_APPLY];
 const NOT_APPLY_WORDS = ['press', 'media', 'enquiries', 'enquiry', 'inquiries', 'inquiry', 'questions', 'support', 'complaints', 'feedback',
-  'partnership', 'partnerships', 'sales inquiries', 'للاستفسار', 'استفسار', 'استفسارات', 'الاستفسارات', 'شكاوي', 'الدعم', 'الاعلام', 'للشكاوي'];
+  'partnership', 'partnerships', 'للاستفسار', 'استفسار', 'استفسارات', 'الاستفسارات', 'شكاوي', 'الدعم', 'الاعلام', 'للشكاوي'];
+
+const padNorm = (s: string) => ` ${normalizeText(s).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
+const hasAny = (padded: string, words: readonly string[]) => words.some((w) => padded.includes(` ${w} `));
 
 export function applyContextOf(text: string, email: string): 'positive' | 'negative' | 'none' {
   const at = text.toLowerCase().indexOf(email.toLowerCase());
   if (at < 0) return 'none';
-  const before = ` ${normalizeText(text.slice(Math.max(0, at - 160), at)).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  const windowRaw = text.slice(Math.max(0, at - 160), at);
+  const clause = padNorm(windowRaw.split(/[.!?;؛\n\r•|]+/).pop() ?? '');
+  const neg = hasAny(clause, NOT_APPLY_WORDS);
+  if (neg) return hasAny(clause, STRONG_APPLY) ? 'none' : 'negative';
+  if (hasAny(clause, APPLY_WORDS)) return 'positive';
+  const before = padNorm(windowRaw);
   let best: { pos: number; kind: 'positive' | 'negative' } | null = null;
   for (const [words, kind] of [[APPLY_WORDS, 'positive'], [NOT_APPLY_WORDS, 'negative']] as const) {
     for (const w of words) {

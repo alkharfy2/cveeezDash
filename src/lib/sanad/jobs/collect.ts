@@ -45,7 +45,7 @@ export interface CollectSummary {
   fetched: number;
   failed: number;
   budgetDenied: string | null;
-  stoppedBy: 'deadline' | 'provider_quota' | 'budget' | 'quota_or_auth' | null;
+  stoppedBy: 'deadline' | 'provider_quota' | 'provider_quota_unknown' | 'budget' | 'quota_or_auth' | null;
   providerRemaining: number | null;
   requests: number;
   postings: number;
@@ -56,9 +56,15 @@ export interface CollectSummary {
 
 const SAFETY_MS = 30_000;
 
+type Deadline = { deadlineMs?: number; clock: () => number };
+/** Inside a batch, stop with this much time left — each step (MX ≤ 5 s, one transaction) is short. */
+const STEP_MARGIN_MS = 10_000;
+const pastDeadline = (d: Deadline, margin: number) => d.deadlineMs !== undefined && d.clock() > d.deadlineMs - margin;
+
 /** MX verdicts for the apply domains of these postings, one lookup per domain per run. */
-export async function mxForPostings(raws: readonly RawPosting[], cache: Map<string, MxVerdict>, deps?: MxDeps): Promise<Record<string, MxVerdict>> {
+export async function mxForPostings(raws: readonly RawPosting[], cache: Map<string, MxVerdict>, deps?: MxDeps, deadline?: Deadline): Promise<Record<string, MxVerdict>> {
   for (const raw of raws) {
+    if (deadline && pastDeadline(deadline, STEP_MARGIN_MS)) break; // unknown MX → never auto, which is safe
     const email = normalizePosting(raw).recipient.applyEmail;
     if (!email) continue;
     const domain = email.slice(email.lastIndexOf('@') + 1).toLowerCase();
@@ -72,11 +78,12 @@ export async function mxForPostings(raws: readonly RawPosting[], cache: Map<stri
 async function storeAll(
   db: Firestore, raws: readonly RawPosting[], nowMs: number, mx: Record<string, MxVerdict>,
   fence: { key: string; fence: number } | undefined, s: { postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[] },
-  label: string,
-): Promise<{ ids: string[]; partial: boolean; stale: boolean }> {
+  label: string, deadline?: Deadline,
+): Promise<{ ids: string[]; partial: boolean; stale: boolean; timedOut: boolean }> {
   const ids: string[] = [];
   let partial = false;
   for (const raw of raws) {
+    if (deadline && pastDeadline(deadline, STEP_MARGIN_MS)) return { ids, partial: true, stale: false, timedOut: true };
     try {
       const up = await upsertPosting(db, normalizePosting(raw), { nowMs, mx, fence });
       ids.push(up.postingId);
@@ -86,12 +93,12 @@ async function storeAll(
       const d = up.judged.check.disposition;
       s.byDisposition[d] = (s.byDisposition[d] ?? 0) + 1;
     } catch (err) {
-      if (err instanceof StaleLeaseError) return { ids, partial: true, stale: true };
+      if (err instanceof StaleLeaseError) return { ids, partial: true, stale: true, timedOut: false };
       partial = true;
       s.errors.push(`${label}: store ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
     }
   }
-  return { ids, partial, stale: false };
+  return { ids, partial, stale: false, timedOut: false };
 }
 
 export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
@@ -108,8 +115,11 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
 
   if (deps.checkProviderQuota !== false) {
     const usage = await fetchJSearchUsage({ apiKey: deps.apiKey, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl });
-    s.providerRemaining = usage?.remaining ?? null;
+    // Fail closed: without the provider's own count we don't know what is left this period (B2-P9).
+    if (!usage) { s.stoppedBy = 'provider_quota_unknown'; return s; }
+    s.providerRemaining = usage.remaining;
   }
+  const deadline: Deadline = { deadlineMs: deps.deadlineMs, clock };
 
   for (const { roleId, cityId } of seed) {
     if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { s.stoppedBy = 'deadline'; break; }
@@ -145,9 +155,15 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
       continue;
     }
 
-    const mx = await mxForPostings(res.postings, mxCache, deps.mx);
-    const stored = await storeAll(deps.db, res.postings, deps.nowMs, mx, { key, fence }, s, key);
+    const mx = await mxForPostings(res.postings, mxCache, deps.mx, deadline);
+    const stored = await storeAll(deps.db, res.postings, deps.nowMs, mx, { key, fence }, s, key, deadline);
     if (stored.stale) { s.errors.push(`${key}: lease lost — another worker owns this search`); continue; }
+    if (stored.timedOut) {
+      // Leave it 'partial' so a later run (new lease) finishes the remaining postings.
+      await finishSearch(deps.db, key, fence, { state: 'partial', postingIds: stored.ids, requests: params.num_pages, nowMs: deps.nowMs });
+      s.stoppedBy = 'deadline';
+      break;
+    }
     s.fetched++;
     await finishSearch(deps.db, key, fence, {
       state: stored.partial ? 'partial' : 'complete', postingIds: stored.ids, requests: params.num_pages, nowMs: deps.nowMs,
@@ -176,8 +192,10 @@ export async function collectTelegram(deps: {
     if (!res.ok) { out.errors.push(`${channel}: ${res.error}${res.status ? ` (${res.status})` : ''}`); continue; }
     const raws = res.messages.filter((m) => m.postedAtMs === null || m.postedAtMs >= oldest).map((m) => telegramMessageToPosting(m, deps.nowMs));
     out.messages += raws.length;
-    const mx = await mxForPostings(raws, mxCache, deps.mx);
-    await storeAll(deps.db, raws, deps.nowMs, mx, undefined, out, channel);
+    const deadline: Deadline = { deadlineMs: deps.deadlineMs, clock };
+    const mx = await mxForPostings(raws, mxCache, deps.mx, deadline);
+    const stored = await storeAll(deps.db, raws, deps.nowMs, mx, undefined, out, channel, deadline);
+    if (stored.timedOut) { out.stoppedBy = 'deadline'; break; }
   }
   return out;
 }
