@@ -39,6 +39,37 @@ export interface CollectSummary {
   errors: string[];
 }
 
+/**
+ * B7 — read each allowlisted public Telegram channel once (free; no budget), keep messages from the last
+ * 10 days, and run them through the same normalise → judge → merge path as search results.
+ */
+export async function collectTelegram(deps: {
+  db: Firestore; nowMs: number; channels?: readonly string[]; fetchImpl?: typeof fetch; baseUrl?: string;
+}): Promise<{ channels: number; messages: number; postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[] }> {
+  const { DEFAULT_TELEGRAM_CHANNELS, fetchTelegramChannel, telegramMessageToPosting } = await import('../sources/telegram');
+  const channels = deps.channels ?? DEFAULT_TELEGRAM_CHANNELS;
+  const out = { channels: channels.length, messages: 0, postings: 0, newPostings: 0, byDisposition: {} as Record<string, number>, errors: [] as string[] };
+  const oldest = deps.nowMs - 10 * 86_400_000;
+  for (const channel of channels) {
+    const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl });
+    if (!res.ok) { out.errors.push(`${channel}: ${res.error}${res.status ? ` (${res.status})` : ''}`); continue; }
+    for (const m of res.messages) {
+      if (m.postedAtMs !== null && m.postedAtMs < oldest) continue;
+      out.messages++;
+      try {
+        const judged = judgePosting(normalizePosting(telegramMessageToPosting(m, deps.nowMs)), { nowMs: deps.nowMs });
+        const up = await upsertJudgedPosting(deps.db, judged, deps.nowMs);
+        out.postings++;
+        if (up.isNewPosting) out.newPostings++;
+        out.byDisposition[judged.check.disposition] = (out.byDisposition[judged.check.disposition] ?? 0) + 1;
+      } catch (err) {
+        out.errors.push(`${channel}/${m.id}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
+      }
+    }
+  }
+  return out;
+}
+
 export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
   const seed = deps.seed ?? PHASE_B_SEED;
   const window = deps.window ?? 'today';

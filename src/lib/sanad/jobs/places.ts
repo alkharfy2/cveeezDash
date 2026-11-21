@@ -74,7 +74,10 @@ export interface PlaceResult {
 }
 
 function clean(text: string): string {
-  return ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
+  const t = normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  // Attached Arabic prepositions/conjunctions: «بالقاهرة», «والجيزة», «بمدينة نصر» → split them off.
+  // «للإسكندرية» = ل + الإسكندرية with the alef dropped → restore «ال».
+  return ` ${t.replace(/(^| )(?:و|ف)?لل(?=\p{L}{3})/gu, '$1ال').replace(/(^| )(?:و|ب|ل|ف|وب|ول|فب)(?=(?:ال|مدينه )\p{L})/gu, '$1')} `;
 }
 
 export function resolvePlace(text: string | null | undefined): PlaceResult {

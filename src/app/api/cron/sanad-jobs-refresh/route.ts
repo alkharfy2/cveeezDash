@@ -21,8 +21,7 @@ export async function GET(request: NextRequest) {
     if (!runtime.enabled || process.env.SANAD_JOBS_COLLECT?.trim().toLowerCase() !== 'true') {
       return NextResponse.json({ ok: true, skipped: 'disabled' });
     }
-    const apiKey = process.env.JSEARCH_API_KEY?.trim();
-    if (!apiKey) return NextResponse.json({ ok: true, skipped: 'no_key' });
+    const apiKey = process.env.JSEARCH_API_KEY?.trim() ?? '';
 
     const { businessWeekday, businessYmd } = await import('@/lib/tz');
     const { DEFAULT_EG_HOLIDAYS } = await import('@/lib/sanad/jobs/dates');
@@ -33,9 +32,12 @@ export async function GET(request: NextRequest) {
     }
 
     const { getAdminDb } = await import('@/lib/firebase-admin');
-    const { collectSeed } = await import('@/lib/sanad/jobs/collect');
-    const summary = await collectSeed({ db: getAdminDb(), nowMs: now, apiKey });
-    return NextResponse.json({ ok: true, ...summary });
+    const { collectSeed, collectTelegram } = await import('@/lib/sanad/jobs/collect');
+    const db = getAdminDb();
+    const jsearch = apiKey ? await collectSeed({ db, nowMs: now, apiKey }) : { skipped: 'no_key' };
+    // Telegram is free and independent: a JSearch failure never skips it.
+    const telegram = await collectTelegram({ db, nowMs: now }).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    return NextResponse.json({ ok: true, jsearch, telegram });
   } catch (e) {
     console.error('[cron/sanad-jobs-refresh] failed', e instanceof Error ? e.message : e);
     return NextResponse.json({ error: 'run failed' }, { status: 500 });
