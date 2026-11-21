@@ -101,15 +101,18 @@ function negated(c: Clause, start: number, end: number): boolean {
   });
 }
 /** Undefined means no local cue; callers then use the section default. */
-function cuePreference(c: Clause, start: number, end: number): boolean | undefined {
-  const [first, last] = itemBounds(c, start, end);
+function cuePreference(c: Clause, start: number, end: number,
+  scope?: { first: number; last: number; back: number; ahead: number }): boolean | undefined {
+  const [first, last] = scope ? [scope.first, scope.last] : itemBounds(c, start, end);
   const negative = mentions(c, NEGATION);
   let best: { distance: number; ahead: boolean; preferred: boolean } | null = null;
   for (const cue of mentions(c, CUES)) {
     if (cue.start < first || cue.end > last || negative.some((h) => cue.start < h.end && cue.end > h.start)) continue;
     const ahead = cue.start >= end;
+    // «ويفضل» starts the next qualification, rather than qualifying the preceding one.
+    if (scope && ahead && c.tokens[cue.start].word === 'ويفضل') continue;
     const distance = ahead ? cue.start - end : start - cue.end;
-    if (distance < 0 || distance >= (ahead ? 4 : 6)) continue;
+    if (distance < 0 || distance >= (ahead ? scope?.ahead ?? 4 : scope?.back ?? 6)) continue;
     if (!best || distance < best.distance || (distance === best.distance && ahead && !best.ahead)) best = { distance, ahead, preferred: cue.id === 'preferred' };
   }
   return best?.preferred;
@@ -137,12 +140,19 @@ export function extractSkills(text: string): SanadSkillId[] {
   return sortedIds(SANAD_SKILL_IDS, ids);
 }
 export function extractCertificateMentions(text: string): SanadCertificateId[] {
-  return sortedIds(SANAD_CERTIFICATE_IDS, clauses(text).flatMap((c) => mentions(c, CERTIFICATES, true)
-    .filter((m) => !negated(c, m.start, m.end)).map((m) => m.id)));
+  return sortedIds(SANAD_CERTIFICATE_IDS, clauses(text).flatMap((c) => certificateRuns(c).flatMap((run) => {
+    if (sharedCertificateNegation(c, run)) return [];
+    return run.hits.filter((m) => !negated(c, m.start, m.end)).map((m) => m.id);
+  })));
 }
 // Strip descriptors before classifying each edge. Commas inherit the next explicit edge in the run.
 function certificateEdge(glue: string): 'and' | 'or' | 'comma' | 'bare' | null {
-  const t = glue.replace(/\b(?:a|an|the|certifications?|certificates?|certified|holders?)\b|حاصل علي|شهاده|زماله/gu, ' ')
+  let t = normalizeText(glue);
+  // Keep local cues in the run so they can override the shared cue without hiding later mentions.
+  for (const cue of mentions(clause(t), CUES).reverse()) {
+    t = t.slice(0, cue.charStart) + (t.slice(cue.charStart, cue.charEnd) === 'ويفضل' ? ' و ' : ' ') + t.slice(cue.charEnd);
+  }
+  t = t.replace(/\b(?:a|an|the|certifications?|certificates?|certified|holders?)\b|حاصل علي|شهاده|زماله/gu, ' ')
     .replace(/\band\s*\/\s*or\b|و\s*\/\s*او|و\s+او/gu, 'or');
   const connectors = t.match(/and\/or|\band\b|\bor\b|او|و|[,&/،]/gu) ?? [];
   if (t.replace(/and\/or|\band\b|\bor\b|او|و|[,&/،\s]/gu, '')) return null;
@@ -150,8 +160,10 @@ function certificateEdge(glue: string): 'and' | 'or' | 'comma' | 'bare' | null {
   if (connectors.some((x) => ['or', 'او', '/', 'and/or'].includes(x))) return 'or';
   return connectors.length ? 'comma' : 'bare';
 }
-function certificateGroups(c: Clause, r: JobRequirements) {
+interface CertificateRun { hits: Mention<SanadCertificateId>[]; edges: ('and' | 'or' | 'bare')[] }
+function certificateRuns(c: Clause): CertificateRun[] {
   const hits = mentions(c, CERTIFICATES, true);
+  const runs: CertificateRun[] = [];
   for (let i = 0; i < hits.length;) {
     const run = [hits[i++]];
     const edges: NonNullable<ReturnType<typeof certificateEdge>>[] = [];
@@ -160,18 +172,42 @@ function certificateGroups(c: Clause, r: JobRequirements) {
       if (edge === null) break;
       edges.push(edge); run.push(hits[i++]);
     }
+    runs.push({ hits: run, edges: edges.map((edge, j) => edge === 'comma'
+      ? edges.slice(j + 1).find((e) => e === 'and' || e === 'or') ?? 'or' : edge) });
+  }
+  return runs;
+}
+function certificateOwnCue(c: Clause, run: CertificateRun, i: number): boolean | undefined {
+  const h = run.hits[i];
+  const [first, last] = itemBounds(c, h.start, h.end);
+  return cuePreference(c, h.start, h.end, {
+    first: Math.max(first, run.hits[i - 1]?.end ?? 0), last: Math.min(last, run.hits[i + 1]?.start ?? c.tokens.length),
+    back: 2, ahead: 2,
+  });
+}
+function sharedCertificateNegation(c: Clause, run: CertificateRun): boolean {
+  return run.hits.length > 1 && run.edges.every((e) => e === 'or')
+    && run.hits.every((_, i) => certificateOwnCue(c, run, i) === undefined)
+    && negated(c, run.hits[0].start, run.hits[run.hits.length - 1].end);
+}
+function certificateGroups(c: Clause, r: JobRequirements) {
+  for (const run of certificateRuns(c)) {
+    if (sharedCertificateNegation(c, run)) continue;
     let group: SanadCertificateId[] = [];
     // Internal commas belong to the run; itemBounds only limits cues outside its complete span.
-    const runPreferred = preferred(c, run[0].start, run[run.length - 1].end);
+    const runPreferred = preferred(c, run.hits[0].start, run.hits[run.hits.length - 1].end);
     const flush = () => { if (group.length) r.certificates.push({ anyOf: group }); group = []; };
-    for (let j = 0; j < run.length; j++) {
+    let previousPreferred: boolean | undefined;
+    for (let j = 0; j < run.hits.length; j++) {
+      const ownPreferred = certificateOwnCue(c, run, j) ?? runPreferred;
       if (j) {
-        const edge = edges[j - 1] === 'comma' ? edges.slice(j).find((e) => e === 'and' || e === 'or') ?? 'or' : edges[j - 1];
-        if (edge === 'and' || edge === 'bare') flush();
+        const edge = run.edges[j - 1];
+        if (edge === 'and' || edge === 'bare' || ownPreferred !== previousPreferred) flush();
       }
-      const h = run[j];
+      previousPreferred = ownPreferred;
+      const h = run.hits[j];
       if (negated(c, h.start, h.end)) continue;
-      if (runPreferred) r.preferredCertificates.push(h.id);
+      if (ownPreferred) r.preferredCertificates.push(h.id);
       else group.push(h.id);
     }
     flush();
@@ -328,7 +364,10 @@ const YEAR_UNIT = '(?:years?|yrs?|سنوات|سنين|سنه|اعوام|عام|�
 const EXP = '(?<![\\p{L}\\p{N}])(?:experience|exp|خبره|خبرات)(?![\\p{L}\\p{N}])';
 const MAX = '(?:up to|maximum(?: of)?|max|not more than|no more than|لا تزيد عن|حتي|بحد اقصي)';
 const MIN = '(?:at least|minimum(?: of)?|min|لا تقل عن|علي الاقل|اكثر من)';
-function experience(c: Clause): { index: number; min: number | null; max: number | null; explicit: boolean; preferred: boolean }[] {
+interface ExperienceStatement { index: number; end: number; min: number | null; max: number | null; explicit: boolean; preferred: boolean }
+const COMPANY_HISTORY = { company: ['company', 'firm', 'group', 'established', 'founded', 'since', 'history', 'serving', 'market', 'we', 'our',
+  'شركه', 'شركتنا', 'مجموعه', 'تاسست', 'منذ', 'تاريخ', 'عريقه', 'السوق', 'لديها', 'لها'] };
+function experience(c: Clause): ExperienceStatement[] {
   let t = c.text;
   for (const [phrase, n] of Object.entries(COMPOUND_NUMBERS).sort(([a], [b]) => b.length - a.length)) {
     t = t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${phrase}(?![\\p{L}\\p{N}])`, 'gu'), String(n));
@@ -337,6 +376,7 @@ function experience(c: Clause): { index: number; min: number | null; max: number
     .replace(/سنه 1/gu, '1 سنه');
   const results: ReturnType<typeof experience> = [];
   const numericClause = { ...clause(t), preferredDefault: c.preferredDefault };
+  const companyHistory = mentions(numericClause, COMPANY_HISTORY).length > 0;
   const guarded = (at: number, end: number, anchored: boolean) => {
     const firstNumber = numericClause.tokens.findIndex((x) => x.start >= at && /^\d+$/u.test(x.word));
     if (firstNumber < 0) return true;
@@ -356,6 +396,7 @@ function experience(c: Clause): { index: number; min: number | null; max: number
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?<bound>${MAX}|${MIN})\\s*)?(?<a>\\d{1,3})(?:\\s*(?<plus>\\+)|\\s*(?:-|–|to|الي|او)\\s*(?<b>\\d{1,3}))?\\s*(?<unit>${YEAR_UNIT})?(?![\\p{L}\\p{N}])`, 'gu');
   for (const m of t.matchAll(re)) {
     const g = m.groups!;
+    if (companyHistory && (Number(g.a) >= 15 || (g.b && Number(g.b) >= 15))) continue;
     const before = t.slice(Math.max(0, m.index! - 60), m.index!);
     const after = t.slice(m.index! + m[0].length, m.index! + m[0].length + 60);
     const anchored = new RegExp(`${EXP}[^\\d.!?;]{0,45}$`, 'u').test(before)
@@ -366,16 +407,33 @@ function experience(c: Clause): { index: number; min: number | null; max: number
     if ((!anchored && (!g.unit || (!g.b && !unanchoredMin))) || (!g.unit && !g.bound && !g.plus && !trailingMin) || (!anchored && Number(g.a) >= 15)) continue;
     let min: number | null = Number(g.a), max: number | null = g.b ? Number(g.b) : null;
     if (g.bound && new RegExp(`^${MAX}$`, 'u').test(g.bound)) { max = min; min = null; }
-    results.push({ index: m.index!, min, max, explicit: true, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
+    results.push({ index: m.index!, end: m.index! + m[0].length, min, max, explicit: true, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
   }
   const singular = new RegExp(`${EXP}\\s+سنه(?![\\p{L}])|سنه\\s+(?:من\\s+)?${EXP}`, 'gu');
-  for (const m of t.matchAll(singular)) results.push({ index: m.index!, min: 1, max: null, explicit: true, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
+  for (const m of t.matchAll(singular)) results.push({ index: m.index!, end: m.index! + m[0].length, min: 1, max: null, explicit: true, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
   const fresh = /(?<![\p{L}\p{N}])(?:fresh graduates?|fresh grad|حديث التخرج|حديثي التخرج|حديثي تخرج|بدون خبره|no experience required|لا يشترط خبره)(?![\p{L}\p{N}])/gu;
   for (const m of t.matchAll(fresh)) {
     const noExperience = /no experience required|لا يشترط خبره/u.test(m[0]);
-    results.push({ index: m.index!, min: 0, max: noExperience ? null : 1, explicit: false, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
+    results.push({ index: m.index!, end: m.index! + m[0].length, min: 0, max: noExperience ? null : 1, explicit: false, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
   }
-  return results.sort((a, b) => a.index - b.index || Number(b.explicit) - Number(a.explicit));
+  const ordered = results.sort((a, b) => a.index - b.index || Number(b.explicit) - Number(a.explicit));
+  const routes: ExperienceStatement[] = [];
+  let previous: ExperienceStatement | undefined;
+  for (const statement of ordered.filter((x) => x.explicit && !x.preferred)) {
+    const glue = previous ? t.slice(previous.end, statement.index) : '';
+    const connectors = [...glue.matchAll(/(?<![\p{L}\p{N}])(?:or(?!\s+more\b)|او(?!\s+اكثر)|and|و)(?![\p{L}\p{N}])|\//gu)];
+    const connector = connectors.at(-1)?.[0];
+    if (previous && connector && ['or', 'او', '/'].includes(connector)) {
+      const route = routes[routes.length - 1];
+      const mins = [route.min, statement.min].filter((n): n is number => n !== null);
+      const maxs = [route.max, statement.max].filter((n): n is number => n !== null);
+      route.min = mins.length ? Math.min(...mins) : null;
+      route.max = maxs.length ? Math.max(...maxs) : null;
+      route.end = statement.end;
+    } else routes.push({ ...statement });
+    previous = statement;
+  }
+  return [...ordered.filter((x) => !x.explicit || x.preferred), ...routes].sort((a, b) => a.index - b.index);
 }
 
 function setYears(r: JobRequirements, min: number | null, max: number | null) {

@@ -6,6 +6,25 @@ import { aggregateMembers, type VacancyMember } from '../sanad/jobs/store';
 
 async function main() {
   const cases: [string, Partial<JobRequirements>][] = [
+    // Round 3: local certificate cues, shared OR negation, company years and alternative routes.
+    ['Required: driving license, own car preferred.', { certificates: [{ anyOf: ['driving_license'] }], preferredCertificates: ['own_car'] }],
+    ['يشترط رخصة قيادة ويفضل سيارة خاصة', { certificates: [{ anyOf: ['driving_license'] }], preferredCertificates: ['own_car'] }],
+    ['CMA or CPA not required', { certificates: [], preferredCertificates: [] }],
+    ['لا يشترط CMA او CPA', { certificates: [], preferredCertificates: [] }],
+    ['An established construction company with 20 years of experience is hiring an accountant.\nMinimum 3 years experience required.', { minYears: 3, maxYears: null }],
+    ['شركة مقاولات لها خبرة 25 عاما تطلب محاسب خبرة 3 سنوات', { minYears: 3, maxYears: null }],
+    ['At least 2 years experience in an audit firm or 3 years experience in an accounting department.', { minYears: 2, maxYears: null }],
+    ['CMA required, CPA preferred, ACCA required', { certificates: [{ anyOf: ['acca'] }, { anyOf: ['cma'] }], preferredCertificates: ['cpa'] }],
+    ['CMA and CPA not required', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
+    ['CMA required or CPA not required', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
+    ['Preferred: CMA or CPA not required', { certificates: [], preferredCertificates: ['cma'] }],
+    ['CMA, CPA or ACCA optional', { certificates: [], preferredCertificates: [] }],
+    ['Maximum 3 years experience or maximum 5 years experience', { minYears: null, maxYears: 5 }],
+    ['Maximum 3 years experience. Maximum 5 years experience', { minYears: null, maxYears: 3 }],
+    ['2-3 years experience or 4-5 years experience', { minYears: 2, maxYears: 5 }],
+    ['2 years experience or 3 years experience. Minimum 4 years experience', { minYears: 4, maxYears: null }],
+    ['2 years experience or 3 years experience and 5 years experience', { minYears: 5, maxYears: null }],
+    ['3 years or more experience, minimum 5 years experience', { minYears: 5, maxYears: null }],
     // Follow-up: field headings, qualification-local negation, whole-run cues and strict bounds.
     ['Preferred qualifications:\n- CMA\nRequired experience:\n- At least 5 years in accounting.',
       { minYears: 5, preferredCertificates: ['cma'], certificates: [] }],
@@ -202,8 +221,8 @@ async function main() {
     ['يفضل CMA', { certificates: [], preferredCertificates: ['cma'] }],
     ['CPA is a plus', { certificates: [], preferredCertificates: ['cpa'] }],
     ['CMA or CPA preferred', { certificates: [], preferredCertificates: ['cma', 'cpa'] }],
-    ['preferred CMA, CPA required', { certificates: [{ anyOf: ['cma', 'cpa'] }], preferredCertificates: [] }],
-    ['required CMA, CPA preferred', { certificates: [], preferredCertificates: ['cma', 'cpa'] }],
+    ['preferred CMA, CPA required', { certificates: [{ anyOf: ['cpa'] }], preferredCertificates: ['cma'] }],
+    ['required CMA, CPA preferred', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: ['cpa'] }],
     ['preferred CMA required', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
     ['required CMA preferred', { certificates: [], preferredCertificates: ['cma'] }],
     ['preferred qualifications must include CMA', { certificates: [{ anyOf: ['cma'] }] }],
@@ -331,6 +350,20 @@ async function main() {
     ['male candidates required or female', { gender: null }],
     ['Required preferred experience:\n3 years experience', { minYears: 3 }],
   );
+  for (const connector of ['or', 'او', 'أو', '/']) {
+    cases.push([`2 years experience ${connector} 3 years experience`, { minYears: 2, maxYears: null }],
+      [`3 years experience ${connector} 2 years experience`, { minYears: 2, maxYears: null }]);
+  }
+  for (const cue of ['not required', 'not a must', 'optional', 'غير مطلوب', 'مش شرط']) {
+    const text = `CMA or CPA ${cue}`;
+    cases.push([text, { certificates: [], preferredCertificates: [] }]);
+    assert.deepEqual(extractCertificateMentions(text), [], text);
+  }
+  for (const company of ['company', 'firm', 'group', 'established', 'founded', 'since', 'history', 'serving', 'market', 'we', 'our',
+    'شركه', 'شركتنا', 'مجموعه', 'تاسست', 'منذ', 'تاريخ', 'عريقه', 'السوق', 'لديها', 'لها']) {
+    cases.push([`${company} experience 20 years, experience 3 years required`, { minYears: 3, maxYears: null }],
+      [`experience 14 years in ${company}`, { minYears: 14, maxYears: null }]);
+  }
   for (const [text, want] of cases) {
     const result = extractJobRequirements('', text);
     JobRequirementsSchema.parse(result);
