@@ -1,0 +1,119 @@
+import type { Governorate, Metro } from '../jobs/places';
+import type { SanadRoleId } from '../jobs/roles';
+import { SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS, type SanadCertificateId, type SanadSkillId } from '../jobs/vocab';
+import type { MatchResult, Question, RequirementCheck, SanadMatchJob, SanadMatchProfile } from './types';
+
+export const ROLE_LABEL_AR: Record<SanadRoleId, string> = {
+  acc_general: 'محاسب', acc_cost: 'محاسب تكاليف', acc_audit: 'مراجع حسابات',
+  eng_civil: 'مهندس مدني', eng_architect: 'مهندس معماري', eng_mechanical: 'مهندس ميكانيكا',
+  eng_electrical: 'مهندس كهربا', eng_site: 'مهندس موقع', eng_technical_office: 'مهندس مكتب فني', eng_sales: 'مهندس مبيعات',
+};
+export const GOVERNORATE_LABEL_AR: Record<Governorate, string> = {
+  cairo: 'القاهرة', giza: 'الجيزة', qalyubia: 'القليوبية', alexandria: 'إسكندرية', sharqia: 'الشرقية',
+  suez: 'السويس', ismailia: 'الإسماعيلية', port_said: 'بورسعيد', dakahlia: 'الدقهلية', gharbia: 'الغربية',
+  monufia: 'المنوفية', beheira: 'البحيرة', red_sea: 'البحر الأحمر', south_sinai: 'جنوب سينا', damietta: 'دمياط',
+};
+export const METRO_LABEL_AR: Record<Metro, string> = { greater_cairo: 'القاهرة الكبرى', alexandria: 'إسكندرية' };
+export const SKILL_LABEL: Record<SanadSkillId, string> = {
+  odoo: 'Odoo', sap: 'SAP', oracle: 'Oracle', ms_dynamics: 'Microsoft Dynamics', quickbooks: 'QuickBooks',
+  excel: 'Excel', power_bi: 'Power BI', ifrs: 'IFRS', eas: 'معايير المحاسبة المصرية', tax: 'الضرائب',
+  vat: 'القيمة المضافة', e_invoicing: 'الفاتورة الإلكترونية', payroll: 'المرتبات', inventory: 'المخازن',
+  autocad: 'AutoCAD', revit: 'Revit', etabs: 'ETABS', sap2000: 'SAP2000', csi_safe: 'SAFE', staad: 'STAAD',
+  tekla: 'Tekla', civil3d: 'Civil 3D', primavera: 'Primavera', ms_project: 'MS Project', sketchup: 'SketchUp',
+  '3ds_max': '3ds Max', lumion: 'Lumion', navisworks: 'Navisworks', bim: 'BIM', carrier_hap: 'HAP',
+  dialux: 'DIALux', solidworks: 'SolidWorks', hvac: 'التكييف (HVAC)', fire_fighting: 'مكافحة الحريق', plc: 'PLC',
+};
+export const CERTIFICATE_LABEL_AR: Record<SanadCertificateId, string> = {
+  cma: 'CMA', cpa: 'CPA', acca: 'ACCA', cia: 'CIA', cfa: 'CFA', dipifr: 'DipIFR', pmp: 'PMP', leed: 'LEED',
+  eng_syndicate: 'عضوية نقابة المهندسين', driving_license: 'رخصة قيادة', own_car: 'عربية خاصة',
+};
+
+export function formatYearsAr(n: number): string {
+  const years = Math.round(n);
+  if (years < 1) return 'أقل من سنة';
+  if (years === 1) return 'سنة';
+  if (years === 2) return 'سنتين';
+  return `${years} ${years <= 10 ? 'سنين' : 'سنة'}`;
+}
+
+export function matchReasonsAr(r: MatchResult, profile: SanadMatchProfile, max = 3): string[] {
+  if (r.score === null) return [];
+  const reasons: string[] = [];
+  const component = (id: string) => r.score!.components.find((c) => c.id === id);
+  const { job } = r;
+  const role = component('role');
+  if (job.roleId !== null && (role?.code === 'role_primary' || role?.code === 'role_secondary')) {
+    reasons.push(`${role.code === 'role_primary' ? 'نفس تخصصك' : 'قريبة من تخصصك'}: ${ROLE_LABEL_AR[job.roleId]}`);
+  }
+  const experience = component('experience');
+  if (experience?.code === 'in_range' && profile.years !== null && job.requirements !== null) {
+    const { minYears: min, maxYears: upper } = job.requirements;
+    const range = min !== null && upper !== null ? `${min}–${upper} سنين` : min !== null ? `${min}+ سنين`
+      : upper !== null ? `لحد ${formatYearsAr(upper)}` : null;
+    if (range !== null) reasons.push(`خبرتك ${formatYearsAr(profile.years)} والمطلوب ${range}`);
+  } else if (experience?.code === 'band_match') reasons.push('مناسبة لمستوى خبرتك');
+
+  const matchedLabels = [
+    ...SANAD_SKILL_IDS.filter((id) => job.skills.includes(id) && profile.skills.includes(id)).map((id) => SKILL_LABEL[id]),
+    ...SANAD_CERTIFICATE_IDS.filter((id) => job.requirements?.preferredCertificates.includes(id)
+      && profile.certificates.includes(id)).map((id) => CERTIFICATE_LABEL_AR[id]),
+  ];
+  if (matchedLabels.length > 0) reasons.push(`طالبين ${matchedLabels.slice(0, 3).join('، ')} وده عندك`);
+  if (component('location')?.code === 'same_governorate' && job.place.governorate !== null) {
+    reasons.push(`في ${GOVERNORATE_LABEL_AR[job.place.governorate]}`);
+  } else if (component('location')?.code === 'same_metro' && job.place.metro !== null) {
+    reasons.push(`في ${METRO_LABEL_AR[job.place.metro]}${job.place.governorate === null ? '' : ` (${GOVERNORATE_LABEL_AR[job.place.governorate]})`}`);
+  }
+  return reasons.slice(0, Math.max(0, Math.floor(max)));
+}
+
+function certificateLabels(ids: readonly string[]): string {
+  return SANAD_CERTIFICATE_IDS.filter((id) => ids.includes(id)).map((id) => CERTIFICATE_LABEL_AR[id]).join(' أو ');
+}
+
+export function exclusionReasonAr(check: RequirementCheck, job: SanadMatchJob): string | null {
+  if (check.status !== 'fail') return null;
+  const req = job.requirements;
+  switch (check.code) {
+    case 'job_closed': case 'job_expired': return 'الإعلان قديم أو اتقفل';
+    case 'role_mismatch': return 'مش في تخصصك';
+    case 'role_unclassified': return 'مش من التخصصات اللي بنخدمها';
+    case 'location_abroad': return 'الشغل برّه مصر';
+    case 'location_conflict': return 'مكان الشغل مش واضح';
+    case 'other_area': return 'الشغل بعيد عن منطقتك';
+    case 'residency_mismatch': {
+      const residency = req?.residency;
+      const label = residency?.governorate ? GOVERNORATE_LABEL_AR[residency.governorate]
+        : residency?.metro ? METRO_LABEL_AR[residency.metro] : residency?.text ?? '';
+      return `طالبين سكان ${label}`;
+    }
+    case 'gender_mismatch': return req?.gender === 'female' ? 'طالبين بنات بس' : 'طالبين ذكور بس';
+    case 'military_not_done': return 'طالبين موقف تجنيد منتهي (أدّى الخدمة أو معفي)';
+    case 'nationality_mismatch': return 'طالبين جنسية معيّنة';
+    case 'experience_below_min': return `طالبين خبرة ${formatYearsAr(req?.minYears ?? 0)} على الأقل`;
+    case 'experience_above_max': return `طالبين خبرة لحد ${formatYearsAr(req?.maxYears ?? 0)}`;
+    case 'certificate_missing': {
+      const ids = Array.isArray(check.detail?.ids) ? check.detail.ids.filter((id): id is string => typeof id === 'string')
+        : check.question?.text?.split('|') ?? req?.certificates[0]?.anyOf ?? [];
+      return `طالبين ${certificateLabels(ids)}`;
+    }
+    case 'other_unmet': return `طالبين: ${check.detail?.text ?? check.question?.text ?? req?.other[0]?.text ?? ''}`;
+    case 'current_employer': return 'دي شركتك الحالية';
+    case 'excluded_employer': return 'شركة طلبت متقدّمش فيها';
+    default: return null;
+  }
+}
+
+export function questionAr(q: Question): string {
+  switch (q.key) {
+    case 'years': return 'حضرتك خبرتك كام سنة في المجال؟';
+    case 'city': return 'حضرتك عايز تشتغل في أنهي مدينة؟';
+    case 'gender': return 'ممكن أعرف حضرتك أستاذ ولا أستاذة؟';
+    case 'military_status': return 'موقفك من التجنيد إيه؟ 1 أدّيت الخدمة 2 معفي 3 مؤجل';
+    case 'nationality': return 'حضرتك جنسيتك إيه؟';
+    default:
+      if (q.key.startsWith('certificate:')) return `معاك ${certificateLabels(q.key.slice('certificate:'.length).split('|'))}؟ 1 أيوه 2 لأ`;
+      if (q.key.startsWith('req:')) return `الإعلان طالب «${q.text ?? ''}» — ينطبق عليك؟ 1 أيوه 2 لأ`;
+      return q.text ?? '';
+  }
+}
