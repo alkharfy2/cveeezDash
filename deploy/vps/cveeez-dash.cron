@@ -94,3 +94,8 @@ RUN=/opt/cveeez-dash/cron.sh
 # Stock expiry digest (owner decision 13-Oct): bell + push to admins at 05:30 UTC (07:30/08:30 Cairo) for stock
 # whose nearest expiry is inside the brand's window. No-op until a brand marks a batch date as its expiry.
 30 5 * * *    root $RUN /api/cron/inventory-expiry
+
+# Sanad Phase B (PLAN.md v1.4 B3): daily dry collection of PUBLIC job postings via JSearch, 06:30 UTC
+# (08:30/09:30 Cairo), Sun–Thu. Inert unless SANAD_ENABLED=true AND SANAD_JOBS_COLLECT=true AND
+# JSEARCH_API_KEY are in /opt/cveeez-dash/.env; the route also skips Fri/Sat and holidays. Sends nothing.
+30 6 * * 0-4  root $RUN /api/cron/sanad-jobs-refresh

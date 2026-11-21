@@ -1,0 +1,83 @@
+/**
+ * B9 — supply report (PLAN.md v1.4 B9 + seat rule). Rebuilt from `sanad_vacancies` on every read
+ * (a bounded query over the last 10 days — never an increment-only counter that can drift).
+ */
+import type { Firestore } from 'firebase-admin/firestore';
+import { DEFAULT_EG_HOLIDAYS, judgeFreshness, MAX_AGE_DAYS } from './dates';
+import { SANAD_ROLES, type SanadRoleId } from './roles';
+
+export interface SupplyBucket { vacancies: number; fresh: number; freshEmail: number; freshKit: number }
+
+export interface SupplyReport {
+  generatedAtMs: number;
+  windowDays: number;
+  totalVacancies: number;
+  /** Shown but never allocated (unresolved employer, unknown role/place). */
+  ambiguous: number;
+  byTrack: Record<string, SupplyBucket>;
+  byRole: Record<string, SupplyBucket>;
+  byMetro: Record<string, SupplyBucket>;
+  bySeniority: Record<string, SupplyBucket>;
+  /**
+   * Seat rule (per track, after this report's caps-free count): fresh distinct vacancies per working
+   * day ≈ fresh (< 72 working hours) ÷ 3. Engineers' guarantee counts email jobs; accountants' counts
+   * email + kit (DECISIONS #32). Each vacancy serves ≤ 3 subscribers and each needs 3/day → seats ≈ per-day.
+   */
+  seats: Record<'accounting' | 'engineering', { freshPerWorkingDay: number; guaranteePerWorkingDay: number; seats: number }>;
+  searches: { complete: number; failed: number; requests: number };
+}
+
+const bucket = (): SupplyBucket => ({ vacancies: 0, fresh: 0, freshEmail: 0, freshKit: 0 });
+
+export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 3000): Promise<SupplyReport> {
+  const since = nowMs - MAX_AGE_DAYS * 86_400_000;
+  const snap = await db.collection('sanad_vacancies').where('lastSeenMs', '>=', since).limit(limit).get();
+  const holidays = new Set(DEFAULT_EG_HOLIDAYS);
+  const r: SupplyReport = {
+    generatedAtMs: nowMs, windowDays: MAX_AGE_DAYS, totalVacancies: 0, ambiguous: 0,
+    byTrack: {}, byRole: {}, byMetro: {}, bySeniority: {},
+    seats: {
+      accounting: { freshPerWorkingDay: 0, guaranteePerWorkingDay: 0, seats: 0 },
+      engineering: { freshPerWorkingDay: 0, guaranteePerWorkingDay: 0, seats: 0 },
+    },
+    searches: { complete: 0, failed: 0, requests: 0 },
+  };
+  const add = (map: Record<string, SupplyBucket>, key: string, fresh: boolean, email: boolean, kit: boolean) => {
+    const b = (map[key] ??= bucket());
+    b.vacancies++;
+    if (fresh) { b.fresh++; if (email) b.freshEmail++; if (kit) b.freshKit++; }
+  };
+  for (const d of snap.docs) {
+    const v = d.data();
+    r.totalVacancies++;
+    if (v.ambiguousIdentity) { r.ambiguous++; continue; } // never allocated → not supply
+    if (!v.roleId || v.metro === null && v.governorate === null) continue;
+    const fresh = judgeFreshness(typeof v.earliestMs === 'number' ? v.earliestMs : null, nowMs, holidays).fresh;
+    const dispositions: string[] = v.dispositions ?? [];
+    const email = dispositions.includes('email_auto') || dispositions.includes('email_needs_approval');
+    const kit = dispositions.includes('kit');
+    const track = SANAD_ROLES[v.roleId as SanadRoleId]?.track ?? 'other';
+    add(r.byTrack, track, fresh, email, kit);
+    add(r.byRole, v.roleId, fresh, email, kit);
+    add(r.byMetro, v.metro ?? v.governorate ?? 'unknown', fresh, email, kit);
+    add(r.bySeniority, v.seniority ?? 'unspecified', fresh, email, kit);
+  }
+  for (const track of ['accounting', 'engineering'] as const) {
+    const b = r.byTrack[track] ?? bucket();
+    const perDay = b.fresh / 3;
+    const guarantee = track === 'engineering' ? b.freshEmail / 3 : (b.freshEmail + b.freshKit) / 3;
+    r.seats[track] = {
+      freshPerWorkingDay: Math.round(perDay * 10) / 10,
+      guaranteePerWorkingDay: Math.round(guarantee * 10) / 10,
+      seats: Math.floor(perDay),
+    };
+  }
+  const searches = await db.collection('sanad_searches').where('updatedAt', '>=', new Date(since)).limit(1000).get();
+  for (const d of searches.docs) {
+    const s = d.data();
+    if (s.state === 'complete' || s.state === 'partial') r.searches.complete++;
+    if (s.state === 'failed') r.searches.failed++;
+    r.searches.requests += typeof s.requests === 'number' ? s.requests : 0;
+  }
+  return r;
+}
