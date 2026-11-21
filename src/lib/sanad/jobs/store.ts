@@ -305,7 +305,8 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     empPlan.write();
     const p = judged.posting;
     tx.set(pref, {
-      source: p.source, sourceJobId: p.sourceJobId, title: p.title, roleId: p.roleId, track: p.track, seniority: p.seniority,
+      source: p.source, sourceJobId: p.sourceJobId, title: p.title, description: p.description,
+      roleId: p.roleId, track: p.track, seniority: p.seniority,
       titleSeniority: p.titleSeniority, governorate: p.place.governorate, metro: p.place.metro, nonEgypt: p.place.nonEgypt,
       placeConflict: p.place.conflict, employerName: p.employerName, employerNameKey: p.employerNameKey,
       employerId: emp.employerId, confidential: p.confidential, publisher: p.publisher, applyUrl: p.applyUrl,

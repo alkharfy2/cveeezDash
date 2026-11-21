@@ -1,7 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
-import { MAX_AGE_DAYS } from '../jobs/dates';
 import { DEMO_MATCH_PROFILES, DEMO_PROFILE_LABEL_AR } from './fixtures';
-import { matchJobFromVacancy } from './job';
+import { loadRecentMatchJobs } from './pool';
 import { loadMatchPolicy, type MatchPolicy } from './policy';
 import { matchJob, rankJobsForProfile } from './rank';
 import { exclusionReasonAr, matchReasonsAr, questionAr } from './reasons';
@@ -45,19 +44,10 @@ export async function buildMatchPreview(
   db: Firestore, nowMs: number, opts?: { limit?: number },
 ): Promise<MatchPreviewReport> {
   const policy = await loadMatchPolicy(db);
-  const snapshot = await db.collection('sanad_vacancies')
-    .where('lastSeenMs', '>=', nowMs - MAX_AGE_DAYS * 86_400_000)
-    .limit(opts?.limit ?? 1500)
-    .select('title', 'roleId', 'governorate', 'metro', 'nonEgypt', 'placeConflict', 'seniority',
-      'earliestMs', 'eligible', 'eligibleEmail', 'eligibleKit', 'ambiguousIdentity',
-      'employerId', 'employerNameKeys', 'requirements', 'skills')
-    .get();
-  // Stable traversal also fixes which example text represents an aggregated reason/question.
-  const jobs = snapshot.docs.map((d) => matchJobFromVacancy(d.id, d.data()))
-    .sort((a, b) => compareText(a.vacancyId, b.vacancyId));
+  const { jobs, read } = await loadRecentMatchJobs(db, nowMs, opts);
   const ctx = { nowMs, policy };
   return {
-    generatedAtMs: nowMs, policy, vacanciesRead: snapshot.size,
+    generatedAtMs: nowMs, policy, vacanciesRead: read,
     profiles: DEMO_MATCH_PROFILES.map((profile) => {
       const inRole = jobs.map((job) => matchJob(profile, job, ctx))
         .filter((r) => r.requirements.checks.some((c) => c.id === 'role' && c.status === 'pass'));

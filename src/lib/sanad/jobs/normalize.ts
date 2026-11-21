@@ -8,7 +8,7 @@ import { deobfuscateEmails, type DeobfuscationKind } from './deobfuscate';
 import { DEFAULT_EG_HOLIDAYS, judgeFreshness, parseRelativeAge, publicationInterval, type Freshness, type PublicationInterval } from './dates';
 import { normalizeCompany, normalizeKeyText } from './fingerprint';
 import { createHash } from 'node:crypto';
-import type { SanadJobFlag } from './parse';
+import { MAX_POST_CHARS, type SanadJobFlag } from './parse';
 import { resolvePlace, type PlaceResult } from './places';
 import { decideRecipient, type RecipientDecision } from './recipient';
 import { classifyRole, extractSeniority, SANAD_ROLES, titleSeniority, type SanadRoleId, type SanadSeniority, type SanadTrack } from './roles';
@@ -22,6 +22,8 @@ export interface NormalizedPosting {
   sourceJobId: string;
   observedAtMs: number;
   title: string;
+  /** Public source text retained for the later parser and tailoring. */
+  description: string;
   roleId: SanadRoleId | null;
   track: SanadTrack | null;
   seniority: SanadSeniority;
@@ -130,6 +132,7 @@ export function normalizePosting(raw: RawPosting): NormalizedPosting {
     sourceJobId: raw.sourceJobId,
     observedAtMs: raw.observedAtMs,
     title: raw.title,
+    description: raw.description.slice(0, MAX_POST_CHARS),
     roleId,
     track: roleId ? SANAD_ROLES[roleId].track : null,
     seniority: extractSeniority(`${raw.title}\n${raw.description}`),

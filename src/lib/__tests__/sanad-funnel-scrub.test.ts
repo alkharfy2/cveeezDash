@@ -1,0 +1,37 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { containsContact, scrubContacts } from '../sanad/funnel/scrub';
+import { sanadLog } from '../sanad/redact';
+
+const contacts = [
+  'hr@acme.com', 'HR@ACME.COM', 'hr [at] acme [dot] com', 'hr(at)acme.com',
+  'hr {at} acme (.) com', 'broken!hr@acme.com',
+  'https://careers.acme.com/jobs', 'http://acme.com/jobs', 'www.acme.com/jobs',
+  'careers.acme.com/jobs', 'acme.com.eg', 't.me/acme', 'wa.me/201012345678', 'bit.ly/apply',
+  '01012345678', '+20 10 1234 5678', '٠١٠١٢٣٤٥٦٧٨', '۰۱۰۱۲۳۴۵۶۷۸',
+  '02-2345-6789', '(02) 2345 6789', '0100.123.4567', '1234567', '@acme_hr',
+  'واتساب 01012345678', 'واتس٠١٠١٢٣٤٥٦٧٨', 'تليجرام 1234', 'telegram1234', 'whatsapp 1234',
+];
+for (const contact of contacts) {
+  assert.equal(containsContact(contact), true, contact);
+  assert.equal(scrubContacts(contact), '', contact);
+  const cleaned = scrubContacts(`محاسب - ${contact}`);
+  assert.equal(cleaned, 'محاسب', contact);
+  assert.equal(containsContact(cleaned), false, contact);
+}
+
+for (const title of [
+  'Senior Accountant - SAP', 'مهندس مدني خبرة 3-5 سنين', 'Civil Engineer (3-5 years)',
+  'ISO 9001', '2026', 'Grade 4', 'محاسب تكاليف – مدينة نصر', 'خبرة 10 سنين',
+  'Level 3', '5+ years', '2026-11-22',
+  'Accountant (B.Sc)', 'Sr.Accountant', 'مطلوب م.مدني', 'م.معماري - التجمع', 'ش.م.م', 'Eng.Planning',
+]) {
+  assert.equal(scrubContacts(title), title, title);
+  assert.equal(containsContact(title), false, title);
+}
+assert.equal(scrubContacts('محاسب hr@acme.com  تكاليف |'), 'محاسب تكاليف');
+assert.equal(scrubContacts(': hr@acme.com ، محاسب'), 'محاسب');
+assert.equal(containsContact('  محاسب | '), false, 'cleanup is not contact detection');
+assert.equal(scrubContacts('موعد 2026-11-22 واتساب 01012345678'), 'موعد 2026-11-22');
+assert.equal(scrubContacts('محاسب ٣-٥ سنين'), 'محاسب ٣-٥ سنين', 'digit folding never changes surviving text');
+sanadLog.info('test', 'Contact leakage and ordinary-title tables passed');

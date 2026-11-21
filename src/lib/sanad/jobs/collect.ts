@@ -11,7 +11,7 @@
  */
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
-import { reserveBudget, settleBudget, type BudgetCaps } from '../budget/ledger';
+import { reserveBudget, settleBudget, type BudgetCaps, type BudgetPool } from '../budget/ledger';
 import { fetchJSearch, fetchJSearchUsage } from '../sources/jsearch';
 import type { RawPosting } from '../sources/types';
 import { checkMx, type MxDeps } from './verify';
@@ -29,6 +29,8 @@ export interface CollectDeps {
   window?: SanadSearchWindow;
   owner?: string;
   caps?: BudgetCaps;
+  /** Cron supply uses paid; free funnel searches share the same cache. */
+  pool?: BudgetPool;
   /** Wall-clock deadline (ms since epoch). No new pair starts within 30 s of it. */
   deadlineMs?: number;
   /** Real clock, for the deadline only (tests inject it). */
@@ -134,7 +136,7 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
     const params = buildJSearchParams(roleId, cityId, window, 1);
     const attemptId = `${key}#${fence}`;
     const reserved = await reserveBudget(deps.db, {
-      api: 'jsearch', pool: 'paid', amount: params.num_pages, attemptId, caps: deps.caps, nowMs: deps.nowMs,
+      api: 'jsearch', pool: deps.pool ?? 'paid', amount: params.num_pages, attemptId, caps: deps.caps, nowMs: deps.nowMs,
     });
     if (!reserved.ok) {
       s.budgetDenied = reserved.reason ?? 'denied';

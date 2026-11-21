@@ -1,0 +1,221 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { deleteApp, initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { buildFreePreview } from '../sanad/funnel/preview';
+import { containsContact } from '../sanad/funnel/scrub';
+import { normalizePosting } from '../sanad/jobs/normalize';
+import { COL, upsertPosting } from '../sanad/jobs/store';
+import { loadRecentMatchJobs } from '../sanad/match/pool';
+import { DEFAULT_MATCH_POLICY } from '../sanad/match/policy';
+import { rankJobsForProfile } from '../sanad/match/rank';
+import { DEMO_MATCH_PROFILES } from '../sanad/match/fixtures';
+import type { SanadMatchProfile } from '../sanad/match/types';
+import type { JobRequirements } from '../sanad/jobs/vocab';
+import { periodKey } from '../sanad/budget/ledger';
+import { sanadLog } from '../sanad/redact';
+
+const NOW = Date.parse('2026-11-22T10:00:00+02:00');
+const requirements: JobRequirements = {
+  version: 'req-v1', source: 'code', gender: null, militaryRequired: false, nationalities: null,
+  minYears: 1, maxYears: 4, certificates: [], preferredCertificates: [], residency: null, other: [], conflicts: [],
+};
+const profile: SanadMatchProfile = DEMO_MATCH_PROFILES.find((p) => p.id === 'demo_cost_acc_2y')!;
+
+async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    sanadLog.info('test', 'Skipped preview: FIRESTORE_EMULATOR_HOST not set');
+    return;
+  }
+  let searchHits = 0;
+  let usageHits = 0;
+  let quota = 100;
+  let usageDown = false;
+  const queries: string[] = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/usage') {
+      usageHits++;
+      if (usageDown) { res.writeHead(503).end(); return; }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        data: { quotas: [{ name: 'Requests', remaining: quota }] },
+      }));
+      return;
+    }
+    assert.equal(url.pathname, '/jsearch/search-v2');
+    const query = url.searchParams.get('query')!;
+    queries.push(query);
+    searchHits++;
+    assert.equal(url.searchParams.get('country'), 'eg');
+    assert.equal(url.searchParams.get('date_posted'), 'today');
+    assert.equal(url.searchParams.get('num_pages'), '1');
+    const cost = query.startsWith('cost accountant');
+    // No email → no DNS lookup. All provider activity stays on this loopback server.
+    const jobs = [0, 1].map((i) => ({
+      job_id: `fake-${cost ? 'cost' : 'general'}-${i}`, job_title: cost ? 'Cost Accountant' : 'General Accountant',
+      job_description: 'Accountant with 1-4 years experience. Excel. Apply on our website.',
+      employer_name: `Synthetic ${cost ? 'Cost' : 'General'} ${i}`, employer_website: null,
+      job_location: 'الجيزة', job_posted_at_timestamp: (NOW - 1000) / 1000,
+      job_apply_link: `https://careers.synthetic.test/${cost ? 'cost' : 'general'}/${i}`, apply_options: [],
+    }));
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ status: 'OK', data: { jobs } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/jsearch`;
+  const projectId = `demo-sanad-preview-${randomUUID().slice(0, 8)}`;
+  const app = initializeApp({ projectId }, projectId);
+  const db = getFirestore(app);
+  const deps = { db, nowMs: NOW, pool: 'free' as const };
+  const search = { apiKey: 'synthetic', baseUrl, caps: { total: 100, freePool: 20, anchorDay: 21 } };
+  const vacancy = (over: Record<string, unknown> = {}) => ({
+    title: 'محاسب تكاليف', roleId: 'acc_cost', governorate: 'giza', metro: 'greater_cairo',
+    seniority: 'junior_1_3', earliestMs: NOW - 3_600_000, lastSeenMs: NOW,
+    eligible: true, eligibleEmail: true, eligibleKit: false, ambiguousIdentity: false,
+    employerId: 'synthetic', employerNameKeys: ['synthetic employer'], requirements, skills: ['excel'],
+    nonEgypt: false, placeConflict: false, ...over,
+  });
+  async function seedThree(site: boolean) {
+    const batch = db.batch();
+    for (let i = 0; i < 3; i++) {
+      const postingId = `posting_${i}`;
+      batch.set(db.doc(`${COL.vacancies}/vacancy_${i}`), vacancy({
+        earliestMs: NOW - (i + 1) * 3_600_000,
+        title: i === 0 ? 'مطلوب محاسب تكاليف واتساب 01012345678' : 'محاسب تكاليف',
+        employerNameKeys: i === 2 ? [] : ['synthetic employer'],
+        members: { [postingId]: { disposition: site && i === 1 ? 'kit' : 'email_auto' } },
+      }));
+      batch.set(db.doc(`${COL.postings}/${postingId}`), {
+        channel: site && i === 1 ? 'site' : 'email', disposition: site && i === 1 ? 'kit' : 'email_auto',
+        applyUrl: site && i === 1 ? 'https://careers.synthetic.test/apply' : null,
+        applyEmail: `HR${i}@synthetic.test`, employerName: 'شركة تجريبية hr@synthetic.test',
+        confidential: i === 2, description: 'must never be projected: extra@synthetic.test 01012345678',
+      });
+    }
+    await batch.commit();
+  }
+  async function clearVacancies() {
+    const docs = await db.collection(COL.vacancies).get();
+    if (docs.empty) return;
+    const batch = db.batch();
+    docs.docs.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
+  }
+  const ledgerRef = db.doc(`sanad_budget/jsearch_${periodKey(NOW, 21)}`);
+  try {
+    await seedThree(true);
+    const before = await loadRecentMatchJobs(db, NOW);
+    const expected = rankJobsForProfile(profile, before.jobs, { nowMs: NOW, policy: DEFAULT_MATCH_POLICY, mode: 'preview' });
+    const first = await buildFreePreview({ ...deps, search }, profile);
+    assert.equal(first.status, 'shown');
+    assert.deepEqual(first.items.map((i) => i.vacancyId), expected.slice(0, 3).map((r) => r.vacancyId));
+    assert.deepEqual(first.items.map((i) => i.rank), [1, 2, 3]);
+    assert.equal(first.items.filter((i) => i.contact).length, 1);
+    assert.equal(first.items[0].contact, null, 'higher-ranked email loses to a site');
+    assert.deepEqual(first.items[1].contact, { kind: 'url', value: 'https://careers.synthetic.test/apply' });
+    assert.equal(first.items[0].titleAr, 'مطلوب محاسب تكاليف');
+    assert.equal(first.items[0].employerAr, 'شركة تجريبية');
+    assert.equal(first.items[2].employerAr, null);
+    assert.deepEqual([searchHits, usageHits], [0, 0], 'enough cached matches → no provider calls at all');
+    assert.equal((await ledgerRef.get()).exists, false, 'cache preview never reserves a budget');
+    for (const item of first.items) {
+      const { contact: _contact, ...display } = item;
+      assert.equal(containsContact(JSON.stringify(display)), false);
+      assert.deepEqual(Object.keys(item).sort(), ['rank', 'vacancyId', 'titleAr', 'employerAr', 'placeAr', 'fresh', 'channel', 'reasonsAr', 'contact'].sort());
+    }
+
+    // Real vacancy ids are hex hashes: 7 digits in a row inside the id must not read as a phone number.
+    await clearVacancies();
+    const hexId = 'ab1234567890cdef1234567890ab_1';
+    await db.doc(`${COL.vacancies}/${hexId}`).set(vacancy({
+      title: 'محاسب تكاليف أول', members: { posting_hex: { disposition: 'email_auto' } },
+    }));
+    await db.doc(`${COL.postings}/posting_hex`).set({
+      channel: 'email', disposition: 'email_auto', applyEmail: 'hr@synthetic.test', employerName: 'شركة تجريبية', confidential: false,
+    });
+    const hex = await buildFreePreview(deps, profile);
+    assert.equal(hex.items[0].vacancyId, hexId);
+    assert.equal(hex.items[0].titleAr, 'محاسب تكاليف أول', 'the id never wipes the display fields');
+    assert.equal(hex.items[0].employerAr, 'شركة تجريبية');
+    await clearVacancies();
+
+    await seedThree(false);
+    const emails = await buildFreePreview(deps, profile);
+    const json = JSON.stringify(emails);
+    assert.equal((json.match(/@/g) ?? []).length, 1);
+    assert.equal(/https?:|www\.|\d{7,}/i.test(json), false);
+    assert.deepEqual(emails.items[0].contact, { kind: 'email', value: 'HR0@synthetic.test' }, 'stored mailbox stays verbatim');
+    assert.equal(emails.cacheOnly, true);
+
+    // Ineligible members, missing postings, invalid site URLs and >10th members cannot supply proof.
+    const invalidMembers = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`bounded_${String(i).padStart(2, '0')}`, { disposition: 'kit' }]));
+    await clearVacancies();
+    await db.doc(`${COL.vacancies}/bounded`).set(vacancy({ members: { ...invalidMembers, ignored: { disposition: 'drop' } } }));
+    await db.doc(`${COL.postings}/bounded_00`).set({ channel: 'site', applyUrl: 'javascript:bad' });
+    await db.doc(`${COL.postings}/bounded_10`).set({ channel: 'site', applyUrl: 'https://excluded.test/apply' });
+    await db.doc(`${COL.postings}/ignored`).set({ channel: 'site', applyUrl: 'https://dropped.test/apply' });
+    const noProof = await buildFreePreview(deps, profile);
+    assert.equal(noProof.items[0].contact, null);
+    assert.equal(noProof.items[0].employerAr, null);
+
+    // The newest documents are selected before the stable vacancy-id traversal.
+    await db.doc(`${COL.vacancies}/newest_z`).set(vacancy({ lastSeenMs: NOW + 1, members: {} }));
+    assert.deepEqual((await loadRecentMatchJobs(db, NOW, { limit: 1 })).jobs.map((j) => j.vacancyId), ['newest_z']);
+    await db.doc(`${COL.vacancies}/newest_z`).delete();
+    const requestsBefore = searchHits;
+    const denied = await buildFreePreview({ ...deps, search: { ...search, caps: { ...search.caps, freePool: 0 } } }, profile);
+    assert.deepEqual([searchHits, denied.cacheOnly, denied.searchedPairs], [requestsBefore, true, 0]);
+
+    const toppedUp = await buildFreePreview({ ...deps, search }, profile);
+    assert.equal(toppedUp.items.length, 3);
+    assert.equal(toppedUp.searchedPairs, profile.roleIds.length);
+    assert.equal(toppedUp.cacheOnly, false);
+    assert.deepEqual(queries, ['cost accountant jobs in Cairo', 'accountant jobs in Cairo']);
+    assert.equal((await ledgerRef.get()).data()!.freeUsed, searchHits - requestsBefore);
+    assert.ok(toppedUp.items.some((i) => i.titleAr === 'Cost Accountant'), 'new provider vacancies enter the ranked preview');
+    const newPostings = await db.collection(COL.postings).where('source', '==', 'jsearch').get();
+    assert.equal(newPostings.size, 4);
+    assert.ok(newPostings.docs.every((d) => typeof d.data().description === 'string'));
+
+    // Force top-up again but keep today's search cache: no requests or free-pool spend twice.
+    await clearVacancies();
+    await db.doc(`${COL.vacancies}/cached_one`).set(vacancy({ members: {} }));
+    const spent = (await ledgerRef.get()).data()!.freeUsed;
+    const cached = await buildFreePreview({ ...deps, search }, profile);
+    assert.equal(cached.searchedPairs, 0);
+    assert.equal(searchHits, requestsBefore + profile.roleIds.length);
+    assert.equal((await ledgerRef.get()).data()!.freeUsed, spent);
+
+    usageDown = true;
+    assert.equal((await buildFreePreview({ ...deps, search }, profile)).cacheOnly, true);
+    usageDown = false;
+    quota = 0;
+    assert.equal((await buildFreePreview({ ...deps, search }, profile)).cacheOnly, true);
+    quota = 100;
+
+    const empty = await buildFreePreview(deps, { ...profile, city: { governorate: 'alexandria', metro: 'alexandria' } });
+    assert.deepEqual([empty.status, empty.items, empty.cacheOnly], ['none', [], true]);
+
+    const description = 'ن'.repeat(12_001);
+    const stored = await upsertPosting(db, normalizePosting({
+      source: 'jsearch', sourceJobId: 'description-test', observedAtMs: NOW, title: 'Cost Accountant',
+      description, employerName: 'Public Synthetic Co', employerWebsite: null, publisher: null,
+      locationText: 'الجيزة', postedAtMs: NOW - 1000, ageLabel: null,
+      applyLink: 'https://synthetic.test/apply', applyOptions: [],
+    }), { nowMs: NOW });
+    assert.equal((await db.doc(`${COL.postings}/${stored.postingId}`).get()).data()!.description, description.slice(0, 12_000));
+    const storedVacancy = (await db.doc(`${COL.vacancies}/${stored.vacancyId}`).get()).data()!;
+    assert.equal('description' in storedVacancy.members[stored.postingId], false);
+    sanadLog.info('test', 'Preview projection, proof selection, budgets, cache reuse and public descriptions passed');
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+    await deleteApp(app);
+  }
+}
+
+main().catch(() => {
+  sanadLog.error('test', 'Preview emulator suite failed');
+  process.exitCode = 1;
+});

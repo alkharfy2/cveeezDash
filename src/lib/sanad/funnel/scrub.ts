@@ -1,0 +1,62 @@
+import { normalizeDigits } from '@/lib/funnel/arabic';
+import { deobfuscateEmails } from '../jobs/deobfuscate';
+import { scanEmails } from '../jobs/verify';
+
+const EMAIL_RUN = /[^\s<>"'«»،;:()[\]{}|]+@[^\s<>"'«»،;:()[\]{}|]+\.[^\s<>"'«»،;:()[\]{}|]+/gu;
+// Bare host names count only with a real top-level domain, so «B.Sc», «Sr.Accountant» and «م.مدني» (م. =
+// مهندس) stay in a title. Longer names first; a scheme or «www.» catches any other TLD anyway.
+const TLDS = 'company|careers|online|global|group|email|jobs|info|site|tech|work|page|link|biz|com|net|org|gov|edu'
+  + '|app|dev|xyz|pro|io|co|me|ly|ai|eg|sa|ae|qa|kw|bh|om|jo|lb|ma|tn|uk|us|de|fr|in|pk|tv|cc|gl|gd|to|ws';
+const URL = new RegExp(`https?:\\/\\/[^\\s<>"'«»،|]+|www\\.[^\\s<>"'«»،|]+|(?<![\\p{L}\\p{N}_@-])`
+  + `(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?\\.)+(?:${TLDS})(?![\\p{L}\\p{N}])(?:[/?#][^\\s<>"'«»،|]*)?`, 'giu');
+const HANDLE = /@[\p{L}\p{N}_]+/gu;
+// Dates are a deliberate exception: a standalone ISO date is not a telephone number.
+const DATE_OR_PHONE = /(?<![\d-])\d{4}-\d{2}-\d{2}(?![\d-])|\+?\(?\d(?:[\d\s.()\-]*\d)?\)?/g;
+const MESSENGER = /(?:واتساب|واتس|تليجرام|telegram|whatsapp)\s*\+?\(?\d[\d\s.()\-]*/gi;
+
+/** One detector path for both removal and the final payload check. */
+function removeContacts(text: string): { text: string; found: boolean } {
+  let out = deobfuscateEmails(text).text;
+  let found = false;
+  const remove = (pattern: RegExp): void => {
+    out = out.replace(pattern, () => { found = true; return ''; });
+  };
+  for (const email of scanEmails(out).emails) {
+    remove(new RegExp(email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'));
+  }
+  remove(EMAIL_RUN);
+  remove(URL);
+  remove(HANDLE);
+
+  // Digit folding is length-preserving: use its offsets to cut the ORIGINAL text, never rewrite titles.
+  const folded = normalizeDigits(out);
+  const spans: { start: number; end: number }[] = [];
+  for (const match of folded.matchAll(MESSENGER)) {
+    spans.push({ start: match.index!, end: match.index! + match[0].trimEnd().length });
+  }
+  for (const match of folded.matchAll(DATE_OR_PHONE)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(match[0])) continue;
+    if ((match[0].match(/\d/g)?.length ?? 0) >= 7) {
+      spans.push({ start: match.index!, end: match.index! + match[0].length });
+    }
+  }
+  // Merge overlapping messenger/phone spans before slicing.
+  let cursor = 0;
+  let kept = '';
+  for (const span of spans.sort((a, b) => a.start - b.start)) {
+    kept += out.slice(cursor, Math.max(cursor, span.start));
+    cursor = Math.max(cursor, span.end);
+    found = true;
+  }
+  return { text: kept + out.slice(cursor), found };
+}
+
+export function scrubContacts(text: string): string {
+  return removeContacts(text).text.replace(/\s{2,}/g, ' ').trim()
+    .replace(/^[\s|:،\-–—]+|[\s|:،\-–—]+$/g, '').trim();
+}
+
+/** Formatting cleanup alone does not count as a contact. */
+export function containsContact(text: string): boolean {
+  return removeContacts(text).found;
+}
