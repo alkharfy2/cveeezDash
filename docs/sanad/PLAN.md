@@ -401,11 +401,15 @@ Staff-only preparation; it may run in parallel from B onward (F27).
   - Files: `storeFile` → `mintFileToken` → `fileLinkUrl`. Use `revokeSubjectFiles` for «امسح بياناتي» (it sets the `sanad_file_subjects` barrier first) and `purgeFile` for the 30/90-day purges.
   - New Sanad routes need a row in `authz-matrix.ts`, otherwise `sanad-authz.test.ts` fails. The Gmail token collection (Phase C) must be named `sanad_oauth…` so the MCP block covers it.
 - **Not live:** nothing calls the adapters or the storage yet. The download route answers 404 unless Sanad is enabled **and** the bucket and link key are configured.
-- **Owner setup before real customer data** (none blocks the next phase, which runs on fakes):
-  1. A **new private R2 bucket** (no public access, no r2.dev, no custom domain), plus a bucket-scoped API token if possible. Then `SANAD_R2_BUCKET` (+ optional `SANAD_R2_ACCESS_KEY_ID` / `SANAD_R2_SECRET_ACCESS_KEY`) in the VPS `.env`.
-  2. `SANAD_FILE_LINK_KEY` (32 random bytes, base64) in the VPS `.env`. Claude can generate it on request.
-  3. Groq: turn on Zero Data Retention, then `SANAD_GROQ_API_KEY`.
-  4. Gemini billing on the project, then `SANAD_GEMINI_API_KEY` + `SANAD_GEMINI_PAID=true`.
+- **Setup before real customer data** (none blocks the next phase, which runs on fakes):
+  1. ✅ **Done by Claude, 2026-11-21** (the owner gave a Cloudflare key for development):
+     - private R2 bucket **`sanad-private`** (WEUR): r2.dev off, no custom domain;
+     - an account API token scoped to that bucket only (object read + write). A real round trip worked (put/get/delete), and the token gets 403 on `cveeez-files`;
+     - `SANAD_R2_BUCKET`, `SANAD_R2_ACCESS_KEY_ID`, `SANAD_R2_SECRET_ACCESS_KEY` and `SANAD_R2_S3_ENDPOINT` are in the VPS `.env` (backup `.env.bak-sanad-d-20261121T203946Z`), mirrored in the local `.env.production.local`;
+     - rolled out with `rollout.sh cveeezdash:latest` (slot a).
+  2. ✅ `SANAD_FILE_LINK_KEY` (32 random bytes) + `SANAD_FILE_LINK_KEY_ID=k1`, set the same way.
+  3. Groq: **the owner postponed ZDR until development ends.** `SANAD_GROQ_API_KEY` is the dashboard's existing Groq key (verified 200).
+  4. Gemini: **free key for now** (owner, 2026-11-21): `SANAD_GEMINI_API_KEY` = the server's `GEMINI_API_KEY_3` (verified 200). `SANAD_GEMINI_PAID` is **not** set, so Gemini counts as `trainsOnInputs` and the D2 guard refuses it any customer data; it may only see synthetic or public data. Billing → set `SANAD_GEMINI_PAID=true`.
   5. Anthropic last (#8): `SANAD_ANTHROPIC_API_KEY`.
 - **Known limits:**
   - Tariffs expire on 2027-07-01 and then deny by design, so they must be re-checked before then.
@@ -425,7 +429,44 @@ Staff-only preparation; it may run in parallel from B onward (F27).
 - **D6** The L0 guard and the import-boundary test extended to the new adapters.
 - **Tests:** zero free-provider requests on a primary failure; anonymous storage denied; concurrent spend exhaustion; cross-customer access refused.
 
-### Phase H-core — Requirements + score (H1, H2) · M (moved before F; X4)
+### Phase H-core — Requirements + score (H1, H2) · M (moved before F; X4) ✅ built, inert
+
+**Status 2026-11-22** (the handoff to the next phase):
+- **Built** (Codex implemented from Claude's briefs; Claude reviewed every diff and ran every suite):
+  - af4f689 — HC1: `jobs/vocab.ts` (skill and certificate ids, `JobRequirementsSchema`) + `jobs/requirements-extract.ts`. Hard requirements are extracted **by code at intake** (gender, military service, nationality, experience min/max, certificate any-of groups + preferred, residency, unmapped wording as questions, conflicts), because the raw post text is not stored. Each posting stores its own; each vacancy stores an order-independent union over its eligible members (`aggregateMembers`), plus `skills`, `employerNameKeys`, `confidential`, `nonEgypt`, `placeConflict`.
+  - 46dcae1 — HC2: `match/` (pure):
+    - `SanadMatchProfileSchema` — **the contract Phase F fills from confirmed CV facts**;
+    - `matchJobFromVacancy`;
+    - H1 `evaluateRequirements` → pass / fail / unknown, with questions and confidential-employer approval;
+    - H2 `scoreMatch` 0–100 (role 35, experience 30, location 15, skills 20) with Egyptian-Arabic reasons;
+    - `rankJobsForProfile` (`preview` / `allocation`) and `rankProfilesForJob`, deterministic, with a hash tie-break.
+  - 6e56223 — 9 extractor fixes from Claude's diff review.
+  - f9a3b5b — HC3 demo: admin-only `GET /api/sanad/match-preview` + a «تجربة المطابقة — عملاء وهميين» card on `/dashboard/sanad/supply`. It runs 5 synthetic profiles against the live pool: one bounded projected read per click, no writes, no messages.
+  - 6b0730e, a5f9821 — review fixes (below). The extractor is now `req-v2`.
+- **Rules later phases rely on:**
+  - **Location** matches the metro area unless the profile sets `restrictToGovernorate` (X8).
+  - **Unknown** blocks allocation but not the free preview. The preview needs `job_open`, `role` and `location` to pass, and a score ≥ `minScore`.
+  - **Experience:** the free preview allows 1 year below a minimum and 3 above a maximum; **allocation needs the stated range.**
+  - **Hidden employer:** a confidential or name-less employer always returns `approval: ['confidential_employer']`.
+  - **Exclusions:** the current and excluded employers are matched by normalised key, by whole-word containment, and by short brands (PwC, EY). Generic words (contracting, misr, …) never match on their own. Over-exclusion is the accepted direction.
+  - **Residency** at district level («من سكان مدينة نصر») is a verbatim question; Greater Cairo is metro-level.
+- **Policy:** `sanad_config/match` `{minScore, autopilotMinScore}`; defaults 60 / 80, clamped to [50, 95] / [80, 100]. **The minimum score is calibrated on the B9 data with the demo card** (§9).
+- **Reviewed:**
+  - Codex xhigh round 1: 15 major, all accepted.
+  - Gemini 3.8 Flash low, split into parser and matching: 16 findings, of which 6 were new and accepted.
+  - Codex xhigh round 2, narrow: 6 of round 1's findings fixed and 9 partly fixed, plus 9 new; 14 accepted. N6 was rejected: a two-letter brand over-excludes, which is the safe direction.
+  - Full list in §10 and `docs/sanad/reviews/h1-*.md`, `h2-codex.md`.
+- **Tests:** `npx tsc --noEmit` clean; 24/24 `npm test -- sanad` (561 requirement cases, 715 match assertions); 6/6 emulator suites (`cd C:\cvz; npm run test:emu`).
+- **For Phase F:**
+  - Build `SanadMatchProfile` only from **confirmed** facts. `null` means unknown, and H1 then asks.
+  - Answers to H1 questions go into `profile.answers` keyed by `question.key`.
+  - Use `questionAr` for the wording.
+  - **The raw post text is not stored on `sanad_postings`.** The B0 LLM parse (`mergeParsedRequirements`) and Phase I tailoring need it, so F must store the public description (≤ 12k chars) or refetch it.
+- **Known limits:**
+  - Requirements wording outside the rules above is missed, not guessed. The B0 LLM parse adds a second pass for shown jobs.
+  - Vacancies seen before HC1 have no requirements until a posting is re-observed (daily while fresh).
+  - Nationality is modelled for Egyptian users: an Arab nationality, or mixed mapped and unmapped alternatives, is not a restriction.
+  - `sanad-emu-llm-budget` (Phase D) failed once in a full emulator run, with a reservation left unsettled after its 20-way race. It passed 3 times out of 3 on its own. Under contention a failed settle keeps its reservation, which is the fail-safe direction. The assertion expects exactly zero, so the test is flaky rather than the ledger being wrong.
 
 - **H1 Hard requirements** → pass, fail or unknown.
   - Unknown blocks allocation and triggers a question.
@@ -804,7 +845,7 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 
 ## 9. Open items not yet decided
 
-- Minimum match score (H2).
+- Minimum match score (H2): default 60 in `sanad_config/match`; Claude calibrates it with the «تجربة المطابقة» card once the B9 report has 5 working days of data.
 - Parser accuracy threshold (I5, proposed 95%).
 - CI test step before deploy.
 - Search cap and when to leave the free JSearch plan (after B9).
@@ -845,6 +886,9 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 | D-3 | Codex, high (narrow, on e0d7d5d) | needs-changes | 1 major + 2 reopened | All, fixed by Claude with tests | — | **loop closed** (edge cases only) |
 | D-adv | Codex ×3, xhigh, adversarial by area (on 987a6e5) | needs-changes ×3 | 25 (0/24/1): A1–A10, F1–F6, G1–G9 | 23 (A1–A8 except A9, A10, F1–F6, G1, G2, G4–G9) | A9 (delayed reservation across month-end: rare); G3 (an MCP error echoing the caller's own id is not a leak) | fixed (Codex ×2 in parallel + Claude) |
 | D-adv | Gemini 3.8 Flash low, split in two (on 987a6e5) | needs-changes ×2 | 15 | New and accepted: image/thinking bounds (X2, X5), link life ≤ 900 s (F07). Duplicates of Codex: X1, X6, F03, F05, F06 | X3 (an unsettled reservation stays counted: fail-safe); X4 (URL claims false); F01, F08 (by design); F02 (Node ignores an options object after a port); F04 (over-redaction is acceptable); F09 (double scrub is harmless) | fixed |
+| H-1 | Codex gpt-6.1-sol, xhigh (H-core at f9a3b5b) | needs-changes; preview-safe: no | 15 (0/15/0) P1–P15 | All 15. P12 adjusted: the stated minimum binds allocation; the free preview keeps a 1-year tolerance | — | fixed (6b0730e) |
+| H-1 | Gemini 3.8 Flash low, split into parser (A) and matching (B) | needs-changes ×2 | 16 | New and accepted: A-X1 (spelled 11–20), A-X2 (comma split lost the anchor), A-X5 (weak gender words), A-X8 («بدبي»), B-C2 (generic employer words), B-M4 («11–15 سنة»). Duplicates of Codex: A-X6, B-C1 | A-X3 (a vacancy's ranges intersect: conservative by design); A-X4 (false: the regex has the space after «مدينه»); A-X7, A-X9 (no effect for Egyptian users); B-M1 (stable sort over canonical order); B-M2 (missing `ambiguousIdentity` fails closed by design, and the field is always written); B-M3 (cosmetic, near-impossible input); B-M5 (approval is per send, H4/J) | fixed (6b0730e) |
+| H-2 | Codex, xhigh (narrow, on 6b0730e) | needs-changes | 6 fixed, 9 partly + 9 new (0/9/0) | P3, P5, P6, P7, P10, P11, P12, P14, P15 leftovers; N1–N5, N7–N9 | N6 (a two-letter brand over-excludes: the safe direction, from the customer's own list) | fixed (a5f9821) |
 
 ### 10.1 Traceability
 
