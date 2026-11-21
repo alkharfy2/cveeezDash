@@ -7,6 +7,7 @@ import { geminiPaidProvider } from '../sanad/llm/providers/gemini';
 import { groqWhisperTranscriber } from '../sanad/llm/providers/groq-whisper';
 import { getSanadLlmProviders, getSanadTranscribers } from '../sanad/llm/providers';
 import { withLlmBudget, withAudioBudget } from '../sanad/llm/budgeted';
+import { audioDurationBoundSeconds } from '../sanad/llm/audio-duration';
 import { callStructured, providerRefusal, transcribeAudio, type SanadStructuredRequest, type SanadTranscriber } from '../sanad/llm/types';
 import { findTariff, llmReserveMicroUsd, audioReserveMicroUsd } from '../sanad/budget/tariffs';
 import { reserveBudget } from '../sanad/budget/ledger';
@@ -49,6 +50,29 @@ function deferred() {
   return { promise, resolve };
 }
 
+function opusOgg(seconds: number, preSkip = 312, size?: number): Uint8Array {
+  function page(granule: number, packet: Uint8Array): Uint8Array {
+    const result = new Uint8Array(28 + packet.length);
+    result.set(Buffer.from('OggS'));
+    new DataView(result.buffer).setBigUint64(6, BigInt(granule), true);
+    result[26] = 1;
+    result[27] = packet.length;
+    result.set(packet, 28);
+    return result;
+  }
+  const head = new Uint8Array(19);
+  head.set(Buffer.from('OpusHead'));
+  head[8] = 1;
+  head[9] = 1;
+  new DataView(head.buffer).setUint16(10, preSkip, true);
+  const first = page(0, head);
+  const last = page(seconds * 48_000 + preSkip, new Uint8Array(1));
+  const result = new Uint8Array(size ?? first.length + last.length);
+  result.set(first);
+  result.set(last, result.length - last.length);
+  return result;
+}
+
 const nowMs = Date.parse('2026-11-22T12:00:00Z');
 const env = { NODE_ENV: 'test' };
 const request: SanadStructuredRequest<unknown> = {
@@ -57,6 +81,24 @@ const request: SanadStructuredRequest<unknown> = {
 };
 
 async function main() {
+  assert.equal(audioDurationBoundSeconds(opusOgg(120), 'audio/ogg'), 121);
+  assert.equal(audioDurationBoundSeconds(opusOgg(1.5), 'audio/ogg; codecs=opus'), 3);
+  assert.equal(audioDurationBoundSeconds(opusOgg(5, 0).subarray(47), 'audio/ogg'), 6);
+  const paddedOgg = new Uint8Array(100);
+  const smallOgg = opusOgg(2);
+  paddedOgg.set(smallOgg, 10);
+  assert.equal(audioDurationBoundSeconds(paddedOgg.subarray(10, 10 + smallOgg.length), 'audio/ogg'), 3);
+  const garbage = new Uint8Array(30_000).fill(7);
+  assert.equal(audioDurationBoundSeconds(garbage, 'audio/ogg'), 240);
+  assert.equal(audioDurationBoundSeconds(garbage, 'audio/mpeg'), 240);
+  assert.equal(audioDurationBoundSeconds(opusOgg(120), 'audio/mpeg'), 1);
+  assert.equal(audioDurationBoundSeconds(new Uint8Array(126), 'audio/mpeg'), 2);
+  for (const granule of [BigInt(-1), BigInt(Number.MAX_SAFE_INTEGER) + BigInt(1), BigInt(1)]) {
+    const invalid = opusOgg(1);
+    new DataView(invalid.buffer).setBigUint64(invalid.length - 29 + 6, granule, true);
+    assert.equal(audioDurationBoundSeconds(invalid, 'audio/ogg'), 1, 'invalid sample counts use the bytes floor');
+  }
+  assert.equal(audioDurationBoundSeconds(opusOgg(1).subarray(0, 60), 'audio/ogg'), 1, 'truncated last pages use the bytes floor');
   for (const [official, create] of [
     ['https://api.anthropic.com', (baseUrl: string) => anthropicProvider({ apiKey: 'test-only', baseUrl })],
     ['https://generativelanguage.googleapis.com', (baseUrl: string) => geminiPaidProvider({ apiKey: 'test-only', baseUrl, model: 'gemini-flash-latest', paidConfirmed: true })],
@@ -139,7 +181,7 @@ async function main() {
     assert.ok(snapshot.bytes.every((byte) => byte === 7));
     assert.notEqual(snapshot.bytes, bytes);
     const reservation = [...sound.documents.entries()].find(([path]) => path.includes('/reservations/'))![1];
-    assert.ok(Number(reservation.amount) >= audioReserveMicroUsd(60, audioTariff)!);
+    assert.equal(reservation.amount, audioReserveMicroUsd(240, audioTariff));
     return { text: 'test', durationSeconds: null };
   } }, { ...options, db: sound.db }).transcribe(audioRequest);
   bytes.fill(9);
@@ -148,6 +190,14 @@ async function main() {
   audioRequest.durationBoundSeconds = 1000;
   soundGate.resolve();
   await pendingAudio;
+
+  const quietSound = ledgerFake();
+  await withAudioBudget({ ...rawAudio, async transcribe(snapshot) {
+    assert.equal(snapshot.bytes.byteLength, 30_000);
+    const reservation = [...quietSound.documents.entries()].find(([path]) => path.includes('/reservations/'))![1];
+    assert.ok(Number(reservation.amount) >= audioReserveMicroUsd(121, audioTariff)!);
+    return { text: 'test', durationSeconds: 120 };
+  } }, { ...options, db: quietSound.db }).transcribe({ bytes: opusOgg(120, 312, 30_000), mimeType: 'audio/ogg; codecs=opus', durationBoundSeconds: 1 });
 
   const thresholds = ledgerFake();
   const warnings: unknown[] = [];

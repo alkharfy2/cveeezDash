@@ -58,7 +58,15 @@ async function main() {
     assert.equal(redactForLog(fileToken), '[secret]');
     assert.equal(redactForLog(mintFileToken('redaction-test-file', { audience: 'staff' }, { ...process.env, SANAD_FILE_LINK_KEY_ID: '-kid-' })), '[secret]');
     assert.equal(redactForLog(`https://dash.cveeez.net/api/sanad/files/${fileToken}`), 'https://dash.cveeez.net/api/sanad/files/[token]');
-    assert.equal(redactForLog('/api/sanad/files/arbitrary-bearer?x=y'), '/api/sanad/files/[token]?x=y');
+    assert.equal(redactForLog('/api/sanad/files/arbitrary-bearer?x=y'), '/api/sanad/files/[token]?[redacted]');
+    assert.equal(redactForLog('+20[100]1234567'), '[phone]');
+    assert.equal(redactForLog('user١٢٣@example.com'), '[email]');
+    assert.equal(redactForLog('user۱۲۳@example.com'), '[email]');
+    assert.equal(redactForLog('201001234567:12@s.whatsapp.net'), '[wa-id]');
+    assert.equal(redactForLog('٢٠١٠٠١٢٣٤٥٦٧:١٢@s.whatsapp.net'), '[wa-id]');
+    assert.equal(redactForLog('GET /api/candidates?name=Ahmed&search=x'), 'GET /api/candidates?[redacted]');
+    assert.equal(redactForLog('00201012345678'), '[phone]');
+    assert.equal(redactForLog('+201012345678'), '[phone]');
     assert.ok(!output.includes(fileToken));
     assert.ok(!output.includes(JSON.stringify(planted.FIREBASE_PRIVATE_KEY).slice(1, -1)));
     for (let i = 0; i <= pemBody.length - 20; i++) assert.ok(!output.includes(pemBody.slice(i, i + 20)), 'PEM body slices never survive');

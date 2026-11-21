@@ -48,15 +48,17 @@ export function redactForLog(input: unknown): string {
         return base + suffix;
       });
       text = text
-        .replace(/[0-9٠-٩۰-۹]+(?:-[0-9٠-٩۰-۹]+)*@(?:c\.us|lid|s\.whatsapp\.net|g\.us)\b/gi, '[wa-id]')
-        .replace(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,}\b/gi, '[email]')
-        .replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) - (digit <= '٩' ? 0x660 : 0x6f0)));
+        .replace(/(^|[\s("'`])(\/[^\s<>"'`?]*)\?[^\s<>"'`]*/g, '$1$2?[redacted]')
+        .replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) - (digit <= '٩' ? 0x660 : 0x6f0)))
+        .replace(/[0-9]+(?:-[0-9]+)*(?::[0-9]+)?@(?:c\.us|lid|s\.whatsapp\.net|g\.us)\b/gi, '[wa-id]')
+        .replace(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,}\b/gi, '[email]');
 
       // Match dates and times first so their separators never turn them into phone numbers.
       text = text.split(/(\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?\b|\b\d{2}:\d{2}(?::\d{2})?\b|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b)/g)
         .map((part, index) => index % 2 ? part : part
+          .replace(/(?<![\d+\-])(?:\+20|0020)(?:[ .()\[\]-]*\d){7,12}(?![ .()\[\]-]*\d)/g, '[phone]')
           .replace(/(?<!\d)\d{14}(?!\d)/g, '[national-id]')
-          .replace(/(?<![\d+\-])\+?\d(?:[ .()\-]*\d){7,14}(?![ .()\-]*\d)/g, '[phone]'))
+          .replace(/(?<![\d+\-])\+?\d(?:[ .()\[\]-]*\d){7,14}(?![ .()\[\]-]*\d)/g, '[phone]'))
         .join('');
       return text;
     };

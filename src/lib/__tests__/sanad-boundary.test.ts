@@ -2,7 +2,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -53,8 +53,16 @@ function importSpecifiers(source: ts.SourceFile): string[] {
   return specifiers;
 }
 
-function forbiddenSpecifier(specifier: string): boolean {
-  return FORBIDDEN.some((pattern) => pattern.test(specifier) || pattern.test(`'${specifier}'`));
+function forbiddenSpecifier(specifier: string, importingFile?: string): boolean {
+  if (FORBIDDEN.some((pattern) => pattern.test(specifier) || pattern.test(`'${specifier}'`))) return true;
+  if (!specifier.startsWith('.') || !importingFile) return false;
+  const resolved = relative(process.cwd(), resolve(dirname(importingFile), specifier)).replace(/\\/g, '/')
+    .replace(/\.(?:[cm]?[jt]sx?)$/, '');
+  return [
+    'src/ai', 'src/lib/ai/gateway', 'src/lib/cv-v2/ai', 'src/lib/gateway/gateway-ai',
+    'src/lib/brands/brand-ai', 'src/lib/audio-transcribe', 'src/lib/gemini-keys',
+    'src/lib/ai-fallback', 'src/lib/payment-analyzer', 'src/lib/cv-import-from-file',
+  ].some((area) => resolved === area || resolved.startsWith(`${area}/`)) || resolved === 'src/lib/r2';
 }
 
 function consoleCalls(source: ts.SourceFile): boolean {
@@ -75,6 +83,12 @@ async function main() {
   assert.equal(isLoopbackUrl('https://api.openwebninja.com/jsearch/search-v2'), false);
   await assert.rejects(fetch('https://api.openwebninja.com/jsearch/search-v2'), /L0 guard/);
   await assert.rejects(fetch('https://t.me/s/example'), /L0 guard/);
+  for (const url of ['/relative', 'http://[malformed']) {
+    let pending!: Promise<Response>;
+    assert.doesNotThrow(() => { pending = fetch(url); });
+    assert.ok(pending instanceof Promise);
+    await assert.rejects(pending, /\[sanad L0 guard\]/);
+  }
   assert.throws(() => https.request('https://example.com'), /\[sanad L0 guard\]/);
   assert.throws(() => http.get({ host: 'example.com' }), /\[sanad L0 guard\]/);
   assert.throws(() => http.request(new URL('http://example.com')), /\[sanad L0 guard\]/);
@@ -87,6 +101,12 @@ async function main() {
   assert.throws(() => tls.connect({ host: 'example.com', port: 443 }), /\[sanad L0 guard\]/);
   const sharedNet = createRequire(join(process.cwd(), 'package.json'))('node:net') as typeof net;
   assert.throws(() => sharedNet.connect(443, 'example.com'), /\[sanad L0 guard\]/);
+  const socket = new net.Socket();
+  try {
+    assert.throws(() => socket.connect({ host: 'example.com', port: 443,
+      lookup() { throw new Error('external DNS must never run'); },
+    }), /\[sanad L0 guard\]/);
+  } finally { socket.destroy(); }
   const redirect = http.createServer((_req, res) => {
     res.writeHead(307, { Location: 'http://example.com/' });
     res.end();
@@ -105,6 +125,25 @@ async function main() {
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  for (const connect of [
+    (socket: net.Socket) => socket.connect({ port: address.port, host: '127.0.0.1' }),
+    (socket: net.Socket) => socket.connect(address.port, '127.0.0.1', () => {}),
+    (socket: net.Socket) => socket.connect({ port: address.port }),
+    (socket: net.Socket) => socket.connect(address.port, () => {}),
+    (socket: net.Socket) => socket.connect({ path: join(process.cwd(), `sanad-missing-${process.pid}.sock`) }),
+    (socket: net.Socket) => socket.connect(join(process.cwd(), `sanad-missing-${process.pid}.sock`), () => {}),
+  ]) {
+    await new Promise<void>((resolve, reject) => {
+      const socket = new net.Socket();
+      socket.once('error', (error) => {
+        socket.destroy();
+        try { assert.doesNotMatch(error.message, /\[sanad L0 guard\]/); resolve(); }
+        catch (failure) { reject(failure); }
+      });
+      try { connect(socket); }
+      catch (failure) { socket.destroy(); reject(failure); }
+    });
+  }
   await new Promise<void>((resolve, reject) => {
     const req = http.request(`http://127.0.0.1:${address.port}`);
     req.on('error', (error) => {
@@ -139,7 +178,17 @@ async function main() {
   // ── Import boundary ──
   const root = join(process.cwd(), 'src', 'lib', 'sanad');
   const multiline = ts.createSourceFile('regression.ts', "import {\n  runStructuredPrompt,\n} from '@/ai/gateway';", ts.ScriptTarget.Latest, true);
-  assert.deepEqual(importSpecifiers(multiline).filter(forbiddenSpecifier), ['@/ai/gateway']);
+  assert.deepEqual(importSpecifiers(multiline).filter((specifier) => forbiddenSpecifier(specifier)), ['@/ai/gateway']);
+  const virtualFile = join(root, 'x', 'regression.ts');
+  const relativeMultiline = ts.createSourceFile(virtualFile, "import {\n  runStructuredPrompt,\n} from '../../ai/gateway';", ts.ScriptTarget.Latest, true);
+  assert.deepEqual(importSpecifiers(relativeMultiline).filter((specifier) => forbiddenSpecifier(specifier, virtualFile)), ['../../ai/gateway']);
+  for (const specifier of ['../../../ai/gateway', '../../cv-v2/ai', '../../gateway/gateway-ai', '../../brands/brand-ai',
+    '../../audio-transcribe', '../../gemini-keys', '../../ai-fallback', '../../payment-analyzer', '../../cv-import-from-file', '../../r2', '../../r2.ts']) {
+    assert.equal(forbiddenSpecifier(specifier, virtualFile), true, specifier);
+  }
+  assert.equal(forbiddenSpecifier('../../r2-private', virtualFile), false);
+  assert.equal(forbiddenSpecifier('../../r2/other', virtualFile), false);
+  assert.equal(forbiddenSpecifier('../llm/types', virtualFile), false);
   const offenders: string[] = [];
   for (const file of walk(root)) {
     const src = readFileSync(file, 'utf8');
@@ -147,7 +196,7 @@ async function main() {
     for (const line of imports) if (FORBIDDEN.some((re) => re.test(line))) offenders.push(`${relative(process.cwd(), file)}: ${line.trim()}`);
     const parsed = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
     for (const specifier of importSpecifiers(parsed)) {
-      if (forbiddenSpecifier(specifier)) offenders.push(`${relative(process.cwd(), file)}: ${specifier}`);
+      if (forbiddenSpecifier(specifier, file)) offenders.push(`${relative(process.cwd(), file)}: ${specifier}`);
     }
     const localPath = relative(root, file).replace(/\\/g, '/');
     if (/(api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com)/i.test(src)

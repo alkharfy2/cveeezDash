@@ -25,7 +25,9 @@ if (process.env.FIRESTORE_EMULATOR_HOST && !isLoopbackUrl(`http://${process.env.
 globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
   const url = typeof input === 'string' || input instanceof URL ? String(input) : input.url;
   if (!isLoopbackUrl(url)) {
-    return Promise.reject(new Error(`[sanad L0 guard] blocked non-loopback request in a test: ${new URL(url).host}`));
+    let host = 'invalid URL';
+    try { host = new URL(url).host; } catch { /* Relative and malformed URLs have no host. */ }
+    return Promise.reject(new Error(`[sanad L0 guard] blocked non-loopback request in a test: ${host}`));
   }
   // Reject redirects before fetch can open a connection to a second destination.
   return realFetch(input, { ...init, redirect: 'error' });
@@ -45,6 +47,8 @@ function isLoopbackTarget(args: unknown[]): boolean {
 }
 
 function isLoopbackSocket(args: unknown[]): boolean {
+  // Node passes normalized argument arrays from module helpers to Socket.connect.
+  if (Array.isArray(args[0])) return isLoopbackSocket(args[0]);
   const first = args[0];
   if (typeof first === 'string') return true; // A string is a unix socket or named pipe path.
   const options = (typeof first === 'object' && first !== null ? first : undefined) as
@@ -78,6 +82,12 @@ for (const [name, methods] of [
     };
   }
 }
+const net = requireBuiltin('node:net') as typeof import('node:net');
+const originalSocketConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (this: import('node:net').Socket, ...args: unknown[]) {
+  if (!isLoopbackSocket(args)) throw new Error('[sanad L0 guard] blocked non-loopback socket in a test');
+  return Reflect.apply(originalSocketConnect, this, args);
+} as typeof originalSocketConnect;
 syncBuiltinESMExports();
 
 // Production credentials never belong in a test process.

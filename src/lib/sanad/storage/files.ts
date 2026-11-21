@@ -91,7 +91,13 @@ export async function storeFile(
     return !snap.exists || ['purging', 'purged'].includes(snap.data()?.status);
   });
   // A purge racing the upload must also remove a blob that arrived after deletion.
-  if (purged) await store.delete(objectKey);
+  if (purged) {
+    try { await store.delete(objectKey); }
+    catch (error) {
+      sanadLog.error('storage', 'late blob cleanup failed');
+      throw error;
+    }
+  }
   return { fileId };
 }
 
@@ -118,18 +124,19 @@ export async function revokeSubjectFiles(db: Firestore, subjectKey: string, reas
 export async function purgeFile({ db, store }: SanadFileDeps, fileId: string): Promise<void> {
   if (!validFileId(fileId)) return;
   const ref = db.collection(SANAD_FILES_COLLECTION).doc(fileId);
-  const objectKey = await db.runTransaction(async (tx) => {
+  const target = await db.runTransaction(async (tx) => {
     const data = (await tx.get(ref)).data();
-    if (!data || data.status === 'purged') return null;
-    tx.update(ref, { status: 'purging' });
-    return data.objectKey as string;
+    if (!data) return null;
+    if (data.status !== 'purged') tx.update(ref, { status: 'purging' });
+    return { objectKey: data.objectKey as string, purged: data.status === 'purged' };
   });
-  if (objectKey === null) return;
-  await store.delete(objectKey);
+  if (target === null) return;
+  await store.delete(target.objectKey);
+  if (target.purged) return;
   await db.runTransaction(async (tx) => {
     const current = (await tx.get(ref)).data();
     if (!current || current.status !== 'purging') return;
-    tx.set(ref, { kind: current.kind, subjectKey: current.subjectKey, status: 'purged', purgedAt: new Date() });
+    tx.set(ref, { kind: current.kind, subjectKey: current.subjectKey, objectKey: current.objectKey, status: 'purged', purgedAt: new Date() });
   });
 }
 
@@ -139,6 +146,10 @@ export async function readFileForSubject(
   if (!validFileId(fileId) || !validSubjectKey(subjectKey)) return null;
   const data = (await db.collection(SANAD_FILES_COLLECTION).doc(fileId).get()).data();
   if (!data || data.status !== 'active' || data.subjectKey !== subjectKey) return null;
+  try {
+    const barrier = await db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(data.subjectKey).get();
+    if (barrier.data()?.revoked === true) return null;
+  } catch { return null; }
   const blob = await store.get(data.objectKey);
   return blob ? { bytes: blob.bytes, contentType: data.contentType } : null;
 }

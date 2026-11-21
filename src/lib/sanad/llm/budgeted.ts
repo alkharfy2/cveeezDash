@@ -3,6 +3,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { reserveBudget, settleBudget, type BudgetCaps, type BudgetPool } from '../budget/ledger';
 import { findTariff, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../budget/tariffs';
 import { SanadBudgetDenied, type SanadLlmProvider, type SanadTranscriber, type SanadProviderAnswer } from './types';
+import { audioDurationBoundSeconds } from './audio-duration';
 
 export interface SanadBudgetOptions {
   db: Firestore;
@@ -51,7 +52,7 @@ export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBud
       const nowMs = options.nowMs ?? Date.now();
       const tariff = findTariff(transcriber.id, transcriber.model, nowMs);
       if (!tariff || tariff.kind !== 'audio') throw new SanadBudgetDenied('no_tariff');
-      const seconds = Math.max(snapshot.durationBoundSeconds, Math.ceil(snapshot.bytes.byteLength * 8 / 4000));
+      const seconds = Math.max(snapshot.durationBoundSeconds, audioDurationBoundSeconds(snapshot.bytes, snapshot.mimeType));
       const reservation = await reserve(options, audioReserveMicroUsd(seconds, tariff), nowMs);
       let answer: Awaited<ReturnType<SanadTranscriber['transcribe']>>;
       try {

@@ -112,19 +112,20 @@ async function main() {
     assert.equal(store.contents.has(metadata.objectKey), false);
     assert.deepEqual(store.calls.delete, [metadata.objectKey]);
     const tombstone = (await ref.get()).data()!;
-    assert.deepEqual(Object.keys(tombstone).sort(), ['kind', 'purgedAt', 'status', 'subjectKey']);
+    assert.deepEqual(Object.keys(tombstone).sort(), ['kind', 'objectKey', 'purgedAt', 'status', 'subjectKey']);
+    assert.equal(tombstone.objectKey, metadata.objectKey);
     assert.equal(tombstone.status, 'purged');
     assert.equal(tombstone.kind, 'cv');
     assert.equal(tombstone.subjectKey, subjectA);
     assert.ok(tombstone.purgedAt);
-    for (const field of ['objectKey', 'sha256', 'contentType', 'bytes']) assert.equal(field in tombstone, false);
+    for (const field of ['sha256', 'contentType', 'bytes']) assert.equal(field in tombstone, false);
     await purgeFile(deps, stored.fileId);
-    assert.equal(store.calls.delete.length, 1, 'second purge must not touch storage');
+    assert.equal(store.calls.delete.length, 2, 'second purge retries the idempotent blob delete');
     assert.deepEqual((await ref.get()).data(), tombstone);
     assert.deepEqual(await handleSanadFileRequest(token, handlerDeps), denied);
     assert.equal(await readFileForSubject(deps, stored.fileId, subjectA), null);
     await purgeFile(deps, 'missing-file');
-    assert.equal(store.calls.delete.length, 1);
+    assert.equal(store.calls.delete.length, 2);
 
     // Revocation during an in-flight upload must win over activation.
     const revokeDuringPut: SanadBlobStore = { ...store, async put(objectKey, data, type) {
@@ -182,7 +183,48 @@ async function main() {
     assert.equal(racingBlobs.contents.has(racingKey), false, 'an upload cannot leave bytes behind after the first delete');
     const racedTombstone = (await db.doc(`sanad_files/${racingId}`).get()).data()!;
     assert.equal(racedTombstone.status, 'purged');
-    assert.equal(racedTombstone.objectKey, undefined);
+    assert.equal(racedTombstone.objectKey, racingKey);
+
+    // A completed purge must remain retryable if an upload arrives after its delete.
+    const latePutStarted = deferred();
+    const releaseLatePut = deferred();
+    const lateBlobs = memoryBlobStore();
+    let lateKey = '';
+    let failCleanup = false;
+    const cleanupErrors: unknown[][] = [];
+    const lateStore: SanadBlobStore = { ...lateBlobs,
+      async put(key, data, type) {
+        lateKey = key;
+        latePutStarted.resolve();
+        await releaseLatePut.promise;
+        await lateBlobs.put(key, data, type);
+      },
+      async delete(key) {
+        if (failCleanup) { failCleanup = false; throw new Error('private cleanup error'); }
+        await lateBlobs.delete(key);
+      },
+    };
+    const lateDeps = { db, store: lateStore };
+    const originalError = sanadLog.error;
+    sanadLog.error = (...args) => { cleanupErrors.push(args); };
+    const latePut = storeFile(lateDeps, { kind: 'pdf', subjectKey: subjectB, bytes, contentType: 'application/pdf' });
+    try {
+      await latePutStarted.promise;
+      const lateId = lateKey.split('/')[2];
+      await purgeFile(lateDeps, lateId);
+      assert.equal((await db.doc(`sanad_files/${lateId}`).get()).data()!.status, 'purged');
+      failCleanup = true;
+      releaseLatePut.resolve();
+      await assert.rejects(latePut, /private cleanup error/);
+      assert.equal(lateBlobs.contents.has(lateKey), true);
+      assert.deepEqual(cleanupErrors, [['storage', 'late blob cleanup failed']]);
+      await purgeFile(lateDeps, lateId);
+      assert.equal(lateBlobs.contents.has(lateKey), false);
+    } finally {
+      releaseLatePut.resolve();
+      await Promise.allSettled([latePut]);
+      sanadLog.error = originalError;
+    }
 
     // A failed delete leaves its object identity available for the next purge attempt.
     const retryFile = await storeFile(deps, { kind: 'pdf', subjectKey: subjectB, bytes, contentType: 'application/pdf' });
@@ -246,6 +288,30 @@ async function main() {
     assert.equal(activationData.status, 'revoked');
     assert.equal(activationData.revokeReason, 'activation barrier');
     assert.equal((await handleSanadFileRequest(mintFileToken(blockedActivation.fileId, { audience: 'customer' }, env, nowMs), handlerDeps)).status, 404);
+
+    const downloadSubject = `download_${app.name}`;
+    const download = await storeFile(deps, { kind: 'pdf', subjectKey: downloadSubject, bytes, contentType: 'application/pdf' });
+    assert.ok(download.fileId);
+    const downloadToken = mintFileToken(download.fileId, { audience: 'customer' }, env, nowMs);
+    assert.equal((await handleSanadFileRequest(downloadToken, handlerDeps)).status, 200);
+    assert.ok(await readFileForSubject(deps, download.fileId, downloadSubject));
+    await db.doc(`sanad_file_subjects/${downloadSubject}`).set({ revoked: true });
+    assert.equal((await db.doc(`sanad_files/${download.fileId}`).get()).data()!.status, 'active');
+    const beforeBarrierReads = store.calls.get.length;
+    assert.equal((await handleSanadFileRequest(downloadToken, handlerDeps)).status, 404);
+    assert.equal(await readFileForSubject(deps, download.fileId, downloadSubject), null);
+    assert.equal(store.calls.get.length, beforeBarrierReads, 'a subject barrier stops blob reads even when file revocation is incomplete');
+
+    const unavailableBarrierDb = Object.create(db) as Firestore;
+    unavailableBarrierDb.collection = ((path: string) => {
+      if (path === 'sanad_file_subjects') throw new Error('barrier unavailable');
+      return db.collection(path);
+    }) as Firestore['collection'];
+    const unavailableDeps = { ...handlerDeps, db: unavailableBarrierDb };
+    const activeToken = mintFileToken(b.fileId, { audience: 'customer' }, env, nowMs);
+    assert.equal((await handleSanadFileRequest(activeToken, unavailableDeps)).status, 404);
+    assert.equal(await readFileForSubject(unavailableDeps, b.fileId, subjectB), null);
+    assert.equal(store.calls.get.length, beforeBarrierReads, 'barrier read failures deny access before blob reads');
 
     // Exercise every accepted MIME type, including the exact size boundary.
     for (const [kind, types] of [

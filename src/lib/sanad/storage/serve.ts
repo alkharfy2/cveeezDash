@@ -1,5 +1,5 @@
 import { sanadLog } from '../redact';
-import { allowedFileContentType, SANAD_FILES_COLLECTION, type SanadFileDeps, type SanadFileKind } from './files';
+import { allowedFileContentType, validSubjectKey, SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, type SanadFileDeps, type SanadFileKind } from './files';
 import { verifyFileToken } from './links';
 
 export interface SanadFileResponse {
@@ -31,6 +31,9 @@ export async function handleSanadFileRequest(
     // Every fetch consults Firestore so a previously minted link cannot bypass revocation.
     const data = (await deps.db.collection(SANAD_FILES_COLLECTION).doc(verified.fileId).get()).data();
     if (!data || data.status !== 'active') return sanadFileNotFound('file missing or inactive');
+    if (typeof data.subjectKey !== 'string' || !validSubjectKey(data.subjectKey)) return sanadFileNotFound('file metadata invalid');
+    const barrier = await deps.db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(data.subjectKey).get();
+    if (barrier.data()?.revoked === true) return sanadFileNotFound('file subject revoked');
     if (typeof data.contentType !== 'string' || !allowedFileContentType(data.kind as SanadFileKind, data.contentType)
       || data.objectKey !== `sanad/${data.kind}/${verified.fileId}`) return sanadFileNotFound('file metadata invalid');
     const blob = await deps.store.get(data.objectKey);
