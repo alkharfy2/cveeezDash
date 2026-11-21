@@ -92,22 +92,31 @@ function clean(text: string): string {
 //  • an explicit work-place phrase always counts: "Work in Riyadh", «للعمل في الرياض».
 const STREET_BEFORE = new Set(['شارع', 'ميدان', 'برج', 'كورنيش', 'مول', 'كمبوند']);
 const STREET_AFTER = new Set(['square', 'sq', 'street', 'st', 'road', 'rd', 'tower', 'mall', 'compound']);
-const EXPERIENCE_WORDS = ['خبره', 'خبرات', 'سابقه', 'experience', 'exp', 'worked'];
-const WORKPLACE_RE = / (?:للعمل|مقر العمل|مكان العمل|موقع العمل|العمل في|work in|working in|based in|job location|location|relocate|relocation|onsite in|on site in) /;
+const EXPERIENCE_WORDS = new Set(['خبره', 'خبرات', 'سابقه', 'experience', 'exp', 'worked']);
+const WORKPLACE_WORDS = new Set(['للعمل', 'العمل', 'عمل', 'work', 'working', 'based', 'location', 'مقر', 'مكان', 'موقع', 'relocate', 'relocation', 'onsite']);
 const CLAUSE_SPLIT = /[.!?;؛\n\r|•]+|\s[-–—]\s|[–—]/u;
+const LOOKBACK = 6;
 
+/**
+ * Per mention of a foreign place, the NEAREST cue in the 6 words before it decides (review B3-R3):
+ * a work-place word ("Work in Riyadh", «للعمل في الرياض») → it is the work place; an experience word
+ * («خبرة سابقة في السعودية», "Location: Cairo, experience in Saudi Arabia") → a requirement; no cue → it
+ * is a place named in the post, so it counts. Streets named after countries never count.
+ */
 function foreignWorkPlace(rawText: string): boolean {
   for (const part of rawText.split(CLAUSE_SPLIT)) {
-    const t = clean(part);
-    const words = t.trim().split(' ');
-    const workplace = WORKPLACE_RE.test(t);
-    const experience = EXPERIENCE_WORDS.some((w) => t.includes(` ${w} `));
+    const words = clean(part).trim().split(' ');
     for (const w of NON_EGYPT) {
       const wl = w.split(' ').length;
       for (let i = 0; i + wl <= words.length; i++) {
         if (words.slice(i, i + wl).join(' ') !== w) continue;
         if (STREET_BEFORE.has(words[i - 1] ?? '') || STREET_AFTER.has(words[i + wl] ?? '')) continue;
-        if (experience && !workplace) continue;
+        let cue: 'work' | 'exp' | null = null;
+        for (let j = i - 1; j >= Math.max(0, i - LOOKBACK); j--) {
+          if (WORKPLACE_WORDS.has(words[j])) { cue = 'work'; break; }
+          if (EXPERIENCE_WORDS.has(words[j])) { cue = 'exp'; break; }
+        }
+        if (cue === 'exp') continue;
         return true;
       }
     }

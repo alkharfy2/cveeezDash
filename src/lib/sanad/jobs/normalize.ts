@@ -6,7 +6,8 @@ import type { RawPosting } from '../sources/types';
 import { checkJob, domainWithin, isValidApplyUrl, PUBLISHER_DOMAINS, type JobCheckResult } from './checks';
 import { deobfuscateEmails, type DeobfuscationKind } from './deobfuscate';
 import { DEFAULT_EG_HOLIDAYS, judgeFreshness, parseRelativeAge, publicationInterval, type Freshness, type PublicationInterval } from './dates';
-import { normalizeCompany } from './fingerprint';
+import { normalizeCompany, normalizeKeyText } from './fingerprint';
+import { createHash } from 'node:crypto';
 import type { SanadJobFlag } from './parse';
 import { resolvePlace, type PlaceResult } from './places';
 import { decideRecipient, type RecipientDecision } from './recipient';
@@ -40,6 +41,8 @@ export interface NormalizedPosting {
   applyContext: 'positive' | 'negative' | 'none';
   /** Seniority words in the title only — part of the vacancy identity (G10/P12). */
   titleSeniority: 'senior' | 'junior' | 'any';
+  /** Hash of the normalised post text — identity for posts with no employer name or website (B3-R1). */
+  textKey: string;
   publisher: string | null;
   flags: SanadJobFlag[];
 }
@@ -139,6 +142,7 @@ export function normalizePosting(raw: RawPosting): NormalizedPosting {
     sameDomainJobPage,
     applyContext: recipient.applyEmail ? applyContextOf(deob.text, recipient.applyEmail) : 'none',
     titleSeniority: titleSeniority(raw.title),
+    textKey: createHash('sha256').update(normalizeKeyText(raw.description).slice(0, 4000)).digest('hex').slice(0, 16),
     publisher: raw.publisher,
     flags,
   };

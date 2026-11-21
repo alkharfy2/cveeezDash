@@ -84,9 +84,10 @@ interface EmployerPlan { res: EmployerResolution; write: () => void }
  * writes as a closure, so the employer is written only if the whole upsert commits (review B2-P7: a
  * stale worker must not touch identity either).
  *
- * Cross-source reconciliation (review Q2): a Telegram post has no name or website, so it is keyed by its
- * apply domain (`a:`). When a domain is BOTH someone's apply domain and an employer's own website, they are
- * the same company — only that company can receive mail there. Identity only: authority stays website-only.
+ * A post with no employer name and no website (Telegram) is keyed by its apply domain (`a:`) — that is the
+ * INBOX, not the hiring company. It is never reconciled with a website employer: an agency's mailbox
+ * (`clients@recruitco.test`) says nothing about which client is hiring (review B3-R1). Such posts may be
+ * counted twice across sources until the Phase F LLM parse supplies the employer name.
  */
 async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence, now: Date): Promise<EmployerPlan> {
   const { nameKey, websiteDomains } = ev;
@@ -96,21 +97,16 @@ async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence
 
   // ── reads ──
   const dRefs = websiteDomains.map((d) => aliasRef(db, `d:${d}`));
-  const aOfDRefs = websiteDomains.map((d) => aliasRef(db, `a:${d}`)); // Telegram employers on our website domain
   const nRef = nameKey ? aliasRef(db, `n:${nameKey}`) : null;
   const aRef = useApply ? aliasRef(db, `a:${useApply}`) : null;
-  const dOfARef = useApply ? aliasRef(db, `d:${useApply}`) : null; // our apply domain is a known website
   const dSnaps = await Promise.all(dRefs.map((r) => tx.get(r)));
-  const aOfDSnaps = await Promise.all(aOfDRefs.map((r) => tx.get(r)));
   const nSnap = nRef ? await tx.get(nRef) : null;
   const aSnap = aRef ? await tx.get(aRef) : null;
-  const dOfASnap = dOfARef ? await tx.get(dOfARef) : null;
   const idOf = (s: { exists: boolean; data: () => FirebaseFirestore.DocumentData | undefined } | null) => (s?.exists ? (s.data()!.employerId as string) : null);
 
   const domainHits = new Set(dSnaps.filter((s) => s.exists).map((s) => s.data()!.employerId as string));
   const nameHit = idOf(nSnap);
   const applyHit = idOf(aSnap);
-  const websiteOfApplyHit = idOf(dOfASnap);
   if (domainHits.size > 1) return none({ employerId: null, provisional: false, ambiguous: true });
 
   let employerId: string | null = null;
@@ -132,22 +128,8 @@ async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence
       return none({ employerId: null, provisional: false, ambiguous: true });
     }
     employerId = nameHit;
-  } else if (websiteOfApplyHit) {
-    employerId = websiteOfApplyHit;
   } else if (applyHit) {
     employerId = applyHit;
-  }
-  // Telegram employers keyed by one of our website domains are this company.
-  const aOfDHits = aOfDSnaps.map((s) => idOf(s));
-  const foldA: number[] = [];
-  for (let i = 0; i < aOfDHits.length; i++) {
-    const id = aOfDHits[i];
-    if (!id || id === employerId) continue;
-    const e = await tx.get(db.doc(`${COL.employers}/${id}`));
-    if ((e.exists ? (e.data()!.domains ?? []) : []).length > 0) continue; // never fold a company with its own website
-    if (!employerId) employerId = id; // reuse it as the canonical record
-    else { absorbed.push(id); }
-    foldA.push(i);
   }
 
   const id = employerId ?? h(`${websiteDomains[0] ?? ''}|${nameKey ?? ''}|${useApply ?? ''}|${now.getTime()}|${Math.random()}`, 20);
@@ -170,9 +152,8 @@ async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence
         }, { merge: true });
       }
       dSnaps.forEach((s, i) => { if (!s.exists) tx.set(dRefs[i], { employerId: id, at: now }); });
-      foldA.forEach((i) => tx.set(aOfDRefs[i], { employerId: id, at: now }));
       if (nRef && (!nameHit || repointName)) tx.set(nRef, { employerId: id, at: now });
-      if (aRef && applyHit !== id) tx.set(aRef, { employerId: id, at: now });
+      if (aRef && !applyHit) tx.set(aRef, { employerId: id, at: now });
       for (const x of absorbed) tx.set(ref(x), { mergedInto: id, updatedAt: now }, { merge: true });
     },
   };
@@ -238,7 +219,10 @@ export interface UpsertOptions {
  */
 export async function upsertPosting(db: Firestore, posting: NormalizedPosting, opts: UpsertOptions): Promise<UpsertResult> {
   const postingId = postingDocId(posting.source, posting.sourceJobId);
-  const roleKey = posting.roleId ?? `t:${h(normalizeKeyText(posting.title), 12)}`;
+  // An inbox-keyed post (no name, no website) is its own vacancy per distinct text: two clients advertised
+  // through one agency inbox must not merge (B3-R1). An identical re-post still merges.
+  const inboxKeyed = !posting.employerNameKey && !posting.employerDomain;
+  const roleKey = (posting.roleId ?? `t:${h(normalizeKeyText(posting.title), 12)}`) + (inboxKeyed ? `|txt:${posting.textKey}` : '');
   const placeKey = posting.place.conflict ? 'conflict'
     : posting.place.governorate ?? posting.place.metro ?? (posting.place.nonEgypt ? 'non_eg' : 'unknown');
 

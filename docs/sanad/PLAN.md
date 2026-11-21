@@ -751,6 +751,11 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 - Other gateway numbers after the 99 week.
 - **Accountant plan price** (DECISIONS #32). The owner sets it before Phase M.
 
+**Known limits of the Phase B pool, to close before allocation (Phase H)** — from code reviews B1–B3 (`docs/sanad/reviews/b*-codex.md`):
+- **Cross-source double count.** A Telegram post with no employer name is keyed by its apply inbox, and is never matched to a website employer, because an agency's inbox says nothing about the client (B3-R1). So the same job on Telegram and JSearch can count twice in the supply report until the Phase F LLM parse supplies the employer name.
+- **Folded employers.** When a provisional employer is folded into another (`mergedInto`), the report counts its old vacancies once. Stored postings, vacancies and round pointers keep the old id, so allocation must resolve `mergedInto` before reserving any slot (B3-R7).
+- **Soft deadline.** The run deadline is checked between steps. A single slow Firestore transaction can overrun it, which is harmless for a dry run (B3-R5).
+
 ---
 
 ## 10. Review log

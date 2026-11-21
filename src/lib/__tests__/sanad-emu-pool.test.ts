@@ -161,15 +161,31 @@ async function main() {
     assert.deepEqual([qa.vacancyId!.slice(-2), qb.vacancyId!.slice(-2), qc.vacancyId!.slice(-2)], ['_1', '_2', '_3'], 'round 2 had 31 silent days → C opens round 3');
     console.log('✓ Q3: only the current round\'s sightings keep it open');
 
-    // ── Q2: Telegram (apply domain only) and JSearch (website) copies are one company and one vacancy ──
-    const tg = await upsertPosting(db, normalizePosting(raw({ source: 'telegram', sourceJobId: 'ch/1', employerName: null, employerWebsite: null, title: 'مهندس مدني', description: 'مطلوب مهندس مدني. ارسال السيرة الذاتية على careers@reconcile.test' })), { nowMs: NOW, mx: {} });
-    const js = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rc', employerName: 'Reconcile Co', employerWebsite: 'https://reconcile.test', title: 'Civil Engineer', description: 'Civil engineer. CV to careers@reconcile.test' })), { nowMs: NOW, mx: {} });
-    assert.deepEqual([js.employerId, js.vacancyId], [tg.employerId, tg.vacancyId], 'Telegram first, JSearch second');
-    const js2 = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rv', employerName: 'Reverse Co', employerWebsite: 'https://reverse.test', title: 'Civil Engineer', description: 'CV to jobs@reverse.test' })), { nowMs: NOW, mx: {} });
-    const tgRev = await upsertPosting(db, normalizePosting(raw({ source: 'telegram', sourceJobId: 'ch/2', employerName: null, employerWebsite: null, title: 'مهندس مدني', description: 'مطلوب مهندس مدني. السيرة على jobs@reverse.test' })), { nowMs: NOW, mx: {} });
-    assert.equal(tgRev.employerId, js2.employerId, 'JSearch first, Telegram second');
-    assert.deepEqual((await db.doc(`sanad_employers/${tg.employerId}`).get()).data()!.domains, ['reconcile.test'], 'authority domain only from the website');
-    console.log('✓ Q2: cross-source copies reconcile through the shared domain');
+    // ── B3-R1: an inbox is not an employer — an agency's mailbox never makes its client the agency ──
+    const tgPost = (id: string, description: string, at = NOW) => upsertPosting(db, normalizePosting(raw({ source: 'telegram', sourceJobId: id, employerName: null, employerWebsite: null, title: 'مطلوب محاسب', description, observedAtMs: at, ageLabel: null, postedAtMs: at - 3_600_000 })), { nowMs: at, mx: {} });
+    const recruit = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rc-own', employerName: 'RecruitCo', employerWebsite: 'https://recruitco.test', description: 'Accountant for our own office. CV to hr@recruitco.test' })), { nowMs: NOW, mx: {} });
+    const client = await tgPost('ch/beta', 'مطلوب محاسب لشركة بيتا بالقاهرة. السيرة الذاتية على clients@recruitco.test', NOW + 12 * DAY);
+    assert.notEqual(client.employerId, recruit.employerId, 'the client is not the agency');
+    assert.notEqual(client.vacancyId, recruit.vacancyId);
+    assert.equal(client.judged.freshness.fresh, true, 'the client job keeps its own fresh date');
+    const other = await tgPost('ch/gamma', 'مطلوب محاسب لشركة جاما بالقاهرة. السيرة الذاتية على clients@recruitco.test', NOW + 12 * DAY);
+    assert.equal(other.employerId, client.employerId, 'same inbox');
+    assert.notEqual(other.vacancyId, client.vacancyId, 'two clients through one inbox stay two vacancies');
+    const repost = await tgPost('ch/beta-2', 'مطلوب محاسب لشركة بيتا بالقاهرة. السيرة الذاتية على clients@recruitco.test', NOW + 13 * DAY);
+    assert.equal(repost.vacancyId, client.vacancyId, 'an identical re-post merges');
+    assert.deepEqual((await db.doc(`sanad_employers/${recruit.employerId}`).get()).data()!.domains, ['recruitco.test'], 'authority domain only from the website');
+    console.log('✓ B3-R1: inbox-keyed posts never join a website employer; one vacancy per distinct text');
+
+    // ── B3-R2: the report keeps an employer's rounds apart even when an old round resurfaces ──
+    const rr = (id: string, at: number, label: string) => upsertPosting(db, normalizePosting(raw({ sourceJobId: id, title: 'Sales Engineer', ageLabel: label, observedAtMs: at })), { nowMs: at, mx: {} });
+    await rr('ra', NOW, 'قبل يومين');
+    const rb = await rr('rb', NOW + 31 * DAY, 'قبل ساعة');
+    await rr('ra', NOW + 32 * DAY, 'قبل يومين');
+    assert.ok(rb.vacancyId!.endsWith('_2'));
+    const r32 = await buildSupplyReport(db, NOW + 32 * DAY);
+    assert.ok((r32.byRole.eng_sales?.fresh ?? 0) >= 1, 'round 2 is still fresh supply');
+    assert.ok((r32.byRole.eng_sales?.vacancies ?? 0) >= 2, 'rounds 1 and 2 are two units');
+    console.log('✓ B3-R2: rounds are never re-merged by the report');
 
     // ── G9 in the report: a provisional employer folded later is not double-counted ──
     const mech = async () => (await buildSupplyReport(db, NOW + 3000)).byRole.eng_mechanical?.vacancies ?? 0;

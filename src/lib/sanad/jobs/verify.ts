@@ -246,7 +246,10 @@ const MONEY_PATTERNS: { re: RegExp; label: string }[] = [
   // The APPLICANT pays an amount (reviews P3, Q1): "Candidates must pay EGP 300", «مطلوب دفع 500 جنيه».
   // Never the employer paying a salary ("We pay EGP 15000", «الشركة تدفع 15000») or "pay levels".
   { re: / (?:candidates?|applicants?|you|trainees?) (?:must|need to|needs to|have to|has to|are required to|is required to|will|should) pay /g, label: 'pay' },
-  { re: / (?:ادفع|هتدفع|لازم تدفع|لازم يدفع|مطلوب دفع|المطلوب دفع|يجب دفع|يتم دفع|عليك دفع) (?:\d|جنيه|مبلغ)/g, label: 'دفع مبلغ' },
+  // A clause that STARTS with an order to pay: "Pay EGP 300 before your interview" (B3-R4) — not "We pay".
+  { re: /^ (?:please )?pay (?:egp|usd|\d)/g, label: 'pay' },
+  // Not the passive «يتم دفع 15000 جنيه كراتب» (B3-R4): that is the employer paying a salary.
+  { re: / (?:ادفع|هتدفع|لازم تدفع|لازم يدفع|مطلوب دفع|المطلوب دفع|يجب دفع|عليك دفع) (?:\d|جنيه|مبلغ)/g, label: 'دفع مبلغ' },
   { re: / (?:ال)?رسوم (?:قدرها |قيمتها |بقيمه )?\d/g, label: 'رسوم' },
   { re: / (?:refundable|security) deposit/g, label: 'deposit' },
   { re: / vodafone cash/g, label: 'vodafone cash' },

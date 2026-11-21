@@ -74,37 +74,39 @@ export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 30
   for (const e of absorbed.docs) merged.set(e.id, e.data().mergedInto as string);
   const canonical = (id: string) => { let x = id; for (let i = 0; i < 5 && merged.has(x); i++) x = merged.get(x)!; return x; };
 
-  // One supply unit per (canonical employer, role, place, title seniority) and recruitment round: entries
-  // within 30 days of each other are the same round (a new round only opens after 30 silent days).
-  type Unit = { roleId: string; metro: string | null; governorate: string | null; seniority: string; earliestMs: number | null; firstMs: number; lastMs: number; email: boolean; kit: boolean };
-  const groups = new Map<string, Unit[]>();
+  // Every vacancy record is one supply unit — the store already keeps recruitment rounds apart, and the
+  // report never re-merges them (B3-R2). The only folding: a record under an ABSORBED employer joins the
+  // canonical employer's record of the same role/place/seniority whose round began within 30 days of its
+  // own (consecutive rounds of one employer always start more than 30 days apart).
+  type Unit = { key: string; roleId: string; metro: string | null; governorate: string | null; seniority: string; earliestMs: number | null; firstMs: number; email: boolean; kit: boolean };
+  const units: Unit[] = [];
+  const strays: Unit[] = [];
+  const WINDOW = 30 * 86_400_000;
   for (const d of snap.docs) {
     const v = d.data();
     r.totalVacancies++;
     if (v.ambiguousIdentity) { r.ambiguous++; continue; } // never allocated → not supply
     if (!v.eligible) { r.ineligible++; continue; }
     if (!v.roleId || (v.metro == null && v.governorate == null)) continue;
-    const key = `${canonical(String(v.employerId))}|${v.roleId}|${v.governorate ?? v.metro}|${v.titleSeniority ?? 'any'}`;
+    const owner = String(v.employerId);
     const earliest = typeof v.earliestMs === 'number' ? v.earliestMs : null;
+    const created = v.createdAt?.toMillis?.() ?? earliest ?? v.lastSeenMs;
     const unit: Unit = {
+      key: `${canonical(owner)}|${v.roleId}|${v.governorate ?? v.metro}|${v.titleSeniority ?? 'any'}`,
       roleId: v.roleId, metro: v.metro ?? null, governorate: v.governorate ?? null, seniority: v.seniority ?? 'unspecified',
-      earliestMs: earliest, firstMs: earliest ?? v.lastSeenMs, lastMs: v.lastSeenMs, email: Boolean(v.eligibleEmail), kit: Boolean(v.eligibleKit),
+      earliestMs: earliest, firstMs: Math.min(created, earliest ?? created), email: Boolean(v.eligibleEmail), kit: Boolean(v.eligibleKit),
     };
-    const list = groups.get(key) ?? [];
-    const same = list.find((u) => unit.firstMs <= u.lastMs + 30 * 86_400_000 && u.firstMs <= unit.lastMs + 30 * 86_400_000);
-    if (same) {
-      same.earliestMs = [same.earliestMs, unit.earliestMs].filter((x): x is number => x !== null).reduce((a, b) => Math.min(a, b), Infinity);
-      if (!Number.isFinite(same.earliestMs as number)) same.earliestMs = null;
-      same.firstMs = Math.min(same.firstMs, unit.firstMs);
-      same.lastMs = Math.max(same.lastMs, unit.lastMs);
-      same.email ||= unit.email;
-      same.kit ||= unit.kit;
-    } else {
-      list.push(unit);
-      groups.set(key, list);
-    }
+    (merged.has(owner) ? strays : units).push(unit);
   }
-  for (const v of [...groups.values()].flat()) {
+  for (const s of strays) {
+    const twin = units.find((u) => u.key === s.key && Math.abs(u.firstMs - s.firstMs) <= WINDOW);
+    if (!twin) { units.push(s); continue; }
+    const dates = [twin.earliestMs, s.earliestMs].filter((x): x is number => x !== null);
+    twin.earliestMs = dates.length ? Math.min(...dates) : null;
+    twin.email ||= s.email;
+    twin.kit ||= s.kit;
+  }
+  for (const v of units) {
     const fresh = judgeFreshness(v.earliestMs, nowMs, holidays).fresh;
     const email = v.email;
     const kit = v.kit;

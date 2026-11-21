@@ -100,6 +100,7 @@ async function main() {
     'You will pay 500 EGP for the training kit.',
     'مطلوب دفع 500 جنيه قبل المقابلة',
     'رسوم 300 جنيه تدفع عند الاستلام',
+    'Pay EGP 300 before your interview. Send your CV to careers@acme.com.',
   ];
   for (const t of yes) assert.equal(detectMoneyRequest(t).found, true, `should flag: ${t}`);
   const no = [
@@ -121,6 +122,7 @@ async function main() {
     'Competitive pay levels and medical insurance.',
     'الشركة تدفع 15000 جنيه شهريا + تأمينات',
     'يدفع راتب 12000 جنيه',
+    'يتم دفع 15000 جنيه كراتب شهري',
   ];
   for (const t of no) assert.equal(detectMoneyRequest(t).found, false, `should NOT flag: ${t}`);
   console.log('✓ money requests flagged; duties and "no fees" are not');
