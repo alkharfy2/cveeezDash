@@ -73,7 +73,8 @@ function mentions<T extends string>(c: Clause, dict: Record<T, string[]>, conjun
 const sortedIds = <T extends string>(order: readonly T[], ids: readonly T[]) => order.filter((id) => ids.includes(id));
 const CUES = {
   required: ['يشترط', 'شرط', 'لازم', 'ضروري', 'مطلوب', 'must', 'required', 'mandatory', 'essential', 'should have', 'holder of'],
-  preferred: ['يفضل', 'ويفضل', 'يستحسن', 'ميزه', 'ميزه اضافيه', 'مميزات اضافيه', 'preferred', 'preferably', 'plus', 'pluses', 'bonus', 'advantage', 'advantages', 'desired', 'desirable', 'nice to have', 'good to have'],
+  preferred: ['يفضل', 'ويفضل', 'يستحسن', 'ميزه', 'ميزه اضافيه', 'يعتبر ميزه', 'افضليه', 'مميزات اضافيه', 'preferred', 'preferably', 'plus', 'pluses', 'bonus', 'advantage', 'advantages', 'desired', 'desirable', 'nice to have', 'good to have',
+    'helpful', 'beneficial', 'an asset', 'a bonus', 'welcome', 'welcomed', 'would be good', 'is good'],
 };
 const NEGATION = { negation: ['not required', 'not a must', 'not mandatory', 'not necessary', 'optional',
   'لا يشترط', 'غير مطلوب', 'غير مطلوبه', 'مش شرط', 'مش مطلوب', 'مش مطلوبه', 'غير ضروري', 'مش ضروري', 'غير اساسي'] };
@@ -85,10 +86,22 @@ function itemBounds(c: Clause, start: number, end: number): [number, number] {
 }
 function negated(c: Clause, start: number, end: number): boolean {
   const [first, last] = itemBounds(c, start, end);
-  return mentions(c, NEGATION).some((h) => h.start >= first && h.end <= last
+  const negative = mentions(c, NEGATION).filter((h) => h.start >= first && h.end <= last
     && (h.start >= end ? h.start - end < 4 : h.end <= start ? start - h.end < 4 : true));
+  if (!negative.length) return false;
+  const qualifications = mentions(c, {
+    certificate: Object.values(CERTIFICATES).flat(), military: MILITARY.military, residency: RESIDENCY.residency,
+    gender: [...STRONG_GENDER.male, ...STRONG_GENDER.female, ...WEAK_GENDER.male, ...WEAK_GENDER.female],
+    nationality: [...Object.values(NATIONALITY_ALIASES).flat(), 'nationality', 'الجنسيه'], experience: ['experience', 'exp', 'خبره', 'خبرات'],
+  }, true);
+  return negative.some((h) => {
+    const from = h.start >= end ? end : h.end, to = h.start >= end ? h.start : start;
+    if (c.tokens.slice(from, to).some((t) => /^(?:and|or|but|و|او|لكن|بس)$/u.test(t.word))) return false;
+    return !qualifications.some((q) => q.start >= from && q.end <= to && cuePreference(c, q.start, q.end) === false);
+  });
 }
-function preferred(c: Clause, start: number, end: number): boolean {
+/** Undefined means no local cue; callers then use the section default. */
+function cuePreference(c: Clause, start: number, end: number): boolean | undefined {
   const [first, last] = itemBounds(c, start, end);
   const negative = mentions(c, NEGATION);
   let best: { distance: number; ahead: boolean; preferred: boolean } | null = null;
@@ -99,7 +112,10 @@ function preferred(c: Clause, start: number, end: number): boolean {
     if (distance < 0 || distance >= (ahead ? 4 : 6)) continue;
     if (!best || distance < best.distance || (distance === best.distance && ahead && !best.ahead)) best = { distance, ahead, preferred: cue.id === 'preferred' };
   }
-  return best?.preferred ?? c.preferredDefault ?? false;
+  return best?.preferred;
+}
+function preferred(c: Clause, start: number, end: number): boolean {
+  return cuePreference(c, start, end) ?? c.preferredDefault ?? false;
 }
 function preferredSpan(c: Clause, start: number, end: number): boolean {
   const first = c.tokens.findIndex((t) => t.end > start);
@@ -126,7 +142,8 @@ export function extractCertificateMentions(text: string): SanadCertificateId[] {
 }
 // Strip descriptors before classifying each edge. Commas inherit the next explicit edge in the run.
 function certificateEdge(glue: string): 'and' | 'or' | 'comma' | 'bare' | null {
-  const t = glue.replace(/\b(?:certification|certificate|certified|holder|holders)\b|حاصل علي|شهاده|زماله/gu, ' ');
+  const t = glue.replace(/\b(?:a|an|the|certifications?|certificates?|certified|holders?)\b|حاصل علي|شهاده|زماله/gu, ' ')
+    .replace(/\band\s*\/\s*or\b|و\s*\/\s*او|و\s+او/gu, 'or');
   const connectors = t.match(/and\/or|\band\b|\bor\b|او|و|[,&/،]/gu) ?? [];
   if (t.replace(/and\/or|\band\b|\bor\b|او|و|[,&/،\s]/gu, '')) return null;
   if (connectors.some((x) => ['and', 'و', '&'].includes(x))) return 'and';
@@ -144,6 +161,8 @@ function certificateGroups(c: Clause, r: JobRequirements) {
       edges.push(edge); run.push(hits[i++]);
     }
     let group: SanadCertificateId[] = [];
+    // Internal commas belong to the run; itemBounds only limits cues outside its complete span.
+    const runPreferred = preferred(c, run[0].start, run[run.length - 1].end);
     const flush = () => { if (group.length) r.certificates.push({ anyOf: group }); group = []; };
     for (let j = 0; j < run.length; j++) {
       if (j) {
@@ -152,7 +171,7 @@ function certificateGroups(c: Clause, r: JobRequirements) {
       }
       const h = run[j];
       if (negated(c, h.start, h.end)) continue;
-      if (preferred(c, h.start, h.end)) r.preferredCertificates.push(h.id);
+      if (runPreferred) r.preferredCertificates.push(h.id);
       else group.push(h.id);
     }
     flush();
@@ -177,20 +196,25 @@ const anyNationality = (text: string) => mentions(clause(text), { any: [
   'جميع الجنسيات', 'اي جنسيه', 'الجنسيه اي', 'بغض النظر عن الجنسيه',
 ] }).length > 0;
 const ARAB_NATIONALITY = new Set(['عربي', 'عربيه', 'arab', 'arabic']);
+const LANGUAGE_WORDS = new Set(['english', 'arabic', 'french', 'german', 'italian', 'spanish', 'chinese', 'russian', 'turkish',
+  'انجليزي', 'انجليزيه', 'عربي', 'عربيه', 'فرنساوي', 'فرنسي', 'فرنسيه', 'الماني', 'المانيه', 'ايطالي', 'اسباني', 'تركي', 'روسي', 'صيني', 'لغه', 'اللغه']);
 function nationalityWord(word: string): boolean {
+  if (LANGUAGE_WORDS.has(word) || LANGUAGE_WORDS.has(word.replace(/^ال/u, ''))) return false;
   return ARAB_NATIONALITY.has(word) || Object.values(NATIONALITY_ALIASES).some((xs) => xs.includes(word))
     || /^[a-z]{3,}(?:an|ian|ese|i|ish)$/u.test(word) || /^[\p{Script=Arabic}]+(?:ي|يه|ين|يون)$/u.test(word);
 }
 function nationalityPhrases(text: string): string[] {
   const c = clause(text);
   const phrases: string[] = [];
-  const nat = (i: number) => nationalityWord(c.tokens[i]?.word ?? '')
+  // Preserve the parser helper's explicit Arab wording; intake ignores it as before.
+  const nat = (i: number) => ARAB_NATIONALITY.has(c.tokens[i]?.word ?? '') || nationalityWord(c.tokens[i]?.word ?? '')
     || (c.tokens[i]?.word.startsWith('و') && nationalityWord(c.tokens[i].word.slice(1)));
   const connector = (i: number) => ['or', 'and', 'او', 'و'].includes(c.tokens[i]?.word ?? '');
   for (const label of mentions(c, { label: ['الجنسيه', 'nationality', 'nationals'] })) {
     let first = label.start, last = label.end;
     // Lists stop at the first non-nationality item/word; never swallow age or other fields.
-    if (nat(last)) {
+    const knownBefore = mentions(clause(c.tokens[first - 1]?.word ?? ''), NATIONALITY_ALIASES, true).length > 0;
+    if (nat(last) && !knownBefore) {
       last++;
       while (last < c.tokens.length) {
         if (connector(last) && nat(last + 1)) last += 2;
@@ -225,7 +249,7 @@ export function mapNationality(text: string): { codes: string[] } | { other: str
     .filter((w) => !['الجنسيه', 'nationality', 'nationals', 'only', 'فقط', 'او', 'و', 'or', 'and'].includes(w));
   if (remainder.length && remainder.every((w) => ARAB_NATIONALITY.has(w))) return { other: short(phrases[0] ?? t) };
   if (remainder.some((w) => !nationalityWord(w.replace(/^و/u, '')) && !nationalityWord(w))) return null;
-  if (!hits.length || remainder.length) return { other: short(phrases[0] ?? t) };
+  if (!hits.length) return { other: short(phrases[0] ?? t) };
   return { codes: [...new Set(hits.map((h) => h.id))].sort(compare) };
 }
 
@@ -313,15 +337,18 @@ function experience(c: Clause): { index: number; min: number | null; max: number
     .replace(/سنه 1/gu, '1 سنه');
   const results: ReturnType<typeof experience> = [];
   const numericClause = { ...clause(t), preferredDefault: c.preferredDefault };
-  const guarded = (at: number, end: number) => {
+  const guarded = (at: number, end: number, anchored: boolean) => {
     const firstNumber = numericClause.tokens.findIndex((x) => x.start >= at && /^\d+$/u.test(x.word));
     if (firstNumber < 0) return true;
     const [first, last] = itemBounds(numericClause, firstNumber, firstNumber + 1);
     const item = numericClause.tokens.slice(first, last).map((x) => x.word).join(' ');
-    if (/(?<![\p{L}\p{N}])(?:established|founded|since|history|serving|in business|in the market|تاسست|منذ|تاريخ|في السوق|عريقه)(?![\p{L}\p{N}])/u.test(item)) return true;
+    if (!anchored && /(?<![\p{L}\p{N}])(?:established|founded|since|history|serving|in business|in the market|تاسست|منذ|تاريخ|في السوق|عريقه)(?![\p{L}\p{N}])/u.test(item)) return true;
     for (let i = firstNumber; i < last && numericClause.tokens[i].start < end; i++) {
       if (!/^\d+$/u.test(numericClause.tokens[i].word)) continue;
-      if (numericClause.tokens.slice(Math.max(first, i - 4), i).some((x) => /^(?:السن|سن|العمر|عمر|عمره|عمرها|age|aged|ages)$/u.test(x.word))) return true;
+      // Age governs its numbers until a new conjunct or an experience anchor begins.
+      let ageStart = Math.max(first, i - 4);
+      for (let j = ageStart; j < i; j++) if (/^(?:and|و|experience|exp|خبره|خبرات)$/u.test(numericClause.tokens[j].word)) ageStart = j + 1;
+      if (numericClause.tokens.slice(ageStart, i).some((x) => /^(?:السن|سن|العمر|عمر|عمره|عمرها|age|aged|ages)$/u.test(x.word))) return true;
       if (/^\s*(?:(?:years?|yrs?)\s+old|(?:سنه|سنوات|عاما?)?\s*من العمر)/u.test(t.slice(numericClause.tokens[i].end))) return true;
     }
     return false;
@@ -329,14 +356,14 @@ function experience(c: Clause): { index: number; min: number | null; max: number
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?<bound>${MAX}|${MIN})\\s*)?(?<a>\\d{1,3})(?:\\s*(?<plus>\\+)|\\s*(?:-|–|to|الي|او)\\s*(?<b>\\d{1,3}))?\\s*(?<unit>${YEAR_UNIT})?(?![\\p{L}\\p{N}])`, 'gu');
   for (const m of t.matchAll(re)) {
     const g = m.groups!;
-    if (guarded(m.index!, m.index! + m[0].length)) continue;
     const before = t.slice(Math.max(0, m.index! - 60), m.index!);
     const after = t.slice(m.index! + m[0].length, m.index! + m[0].length + 60);
     const anchored = new RegExp(`${EXP}[^\\d.!?;]{0,45}$`, 'u').test(before)
       || new RegExp(`^\\s*['’]?\\s*(?:of\\s+|من\\s+)?${EXP}`, 'u').test(after);
+    if (guarded(m.index!, m.index! + m[0].length, anchored)) continue;
     const trailingMin = /^\s*(?:علي الاقل|فاكثر|او اكثر|or more|فما فوق|at least|minimum(?: of)?|min)(?![\p{L}])/u.test(after);
     const unanchoredMin = g.plus || trailingMin || (g.bound && new RegExp(`^${MIN}$`, 'u').test(g.bound));
-    if ((!anchored && !(g.b && g.unit) && !unanchoredMin) || (!g.unit && !g.bound && !g.plus && !trailingMin) || (!anchored && Number(g.a) >= 15)) continue;
+    if ((!anchored && (!g.unit || (!g.b && !unanchoredMin))) || (!g.unit && !g.bound && !g.plus && !trailingMin) || (!anchored && Number(g.a) >= 15)) continue;
     let min: number | null = Number(g.a), max: number | null = g.b ? Number(g.b) : null;
     if (g.bound && new RegExp(`^${MAX}$`, 'u').test(g.bound)) { max = min; min = null; }
     results.push({ index: m.index!, min, max, explicit: true, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
@@ -363,6 +390,13 @@ const HEADING_WORDS = new Set(words([
   ...CUES.preferred, 'requirements qualifications skills responsibilities duties benefits what we offer about us additional information how to apply certifications certificates',
   'المتطلبات الشروط الموهلات المهام المسووليات المسيوليات المميزات نقدم المطلوب طريقه التقديم',
 ].join(' ')));
+const REQUIRED_HEADING = { required: ['required', 'requirements', 'requirement', 'must', 'mandatory', 'essential', 'basic', 'minimum',
+  'الشروط', 'المطلوب', 'يشترط', 'المتطلبات', 'الاساسيه'] };
+function typedHeading(c: Clause): 'required' | 'preferred' | null {
+  if (!c.tokens.length || c.tokens.length > 6 || !c.text.endsWith(':')) return null;
+  if (mentions(c, REQUIRED_HEADING).length) return 'required';
+  return mentions(c, { preferred: CUES.preferred }).length ? 'preferred' : null;
+}
 function heading(c: Clause): boolean {
   if (!c.tokens.length || c.tokens.length > 6) return false;
   if (nationalityPhrases(c.text).length || experience(c).length) return false;
@@ -376,6 +410,8 @@ export function extractJobRequirements(title: string, description: string): JobR
   let both = false, preferredDefault = false;
   const experiences: ReturnType<typeof experience> = [];
   for (const part of clauses(`${title}\n${description}`)) {
+    const type = typedHeading(part);
+    if (type) { preferredDefault = type === 'preferred'; continue; }
     if (heading(part)) { preferredDefault = mentions(part, { preferred: CUES.preferred }).length > 0; continue; }
     const c = { ...part, preferredDefault };
     const gh = genderMentions(c);
@@ -386,7 +422,13 @@ export function extractJobRequirements(title: string, description: string): JobR
       if (restrictive || !preferred(c, h.start, h.end)) {
         genders.add(h.id);
         const [first, last] = itemBounds(c, h.start, h.end);
-        if (mentions(c, WEAK_GENDER, true).some((x) => x.id !== h.id && x.start >= first && x.end <= last && !negated(c, x.start, x.end))) both = true;
+        if (mentions(c, WEAK_GENDER, true).some((x) => {
+          if (x.id === h.id || x.start < first || x.end > last || negated(c, x.start, x.end)) return false;
+          const from = x.start >= h.end ? h.charEnd : x.charEnd, to = x.start >= h.end ? x.charStart : h.charStart;
+          const glue = c.text.slice(from, to).trim();
+          return words(glue).length <= 2 && (glue.includes('/')
+            || mentions(clause(glue), { connector: ['or', 'and', 'و', 'او'] }).length > 0);
+        })) both = true;
       }
     }
     both ||= mentions(c, { both: BOTH }).length > 0;
@@ -400,6 +442,7 @@ export function extractJobRequirements(title: string, description: string): JobR
       setResidency(r, rc.tokens.slice(h.end, end).map((t) => t.word).join(' '), rc.tokens.slice(h.start, end).map((t) => t.word).join(' '));
     }
     for (const phrase of nationalityPhrases(c.text)) {
+      const mappedList = mapNationality(phrase);
       for (const span of mentions(c, { phrase: [phrase] })) for (let i = span.start; i < span.end; i++) {
         let word = c.tokens[i].word.replace(/^للمصريين$/u, 'مصريين');
         if (['الجنسيه', 'nationality', 'nationals', 'or', 'and', 'او', 'و', 'only', 'فقط'].includes(word)) continue;
@@ -407,7 +450,7 @@ export function extractJobRequirements(title: string, description: string): JobR
         if (!nationalityWord(word) || ARAB_NATIONALITY.has(word) || negated(c, i, i + 1) || preferred(c, i, i + 1)) continue;
         const mapped = mapNationality(word);
         if (mapped && 'codes' in mapped) r.nationalities = [...new Set([...(r.nationalities ?? []), ...mapped.codes])].sort(compare);
-        else if (mapped) r.other.push({ field: 'nationality', text: short(phrase) });
+        else if (mapped && !(mappedList && 'codes' in mappedList)) r.other.push({ field: 'nationality', text: short(phrase) });
       }
     }
     experiences.push(...experience(c));
@@ -417,7 +460,9 @@ export function extractJobRequirements(title: string, description: string): JobR
   const mandatory = experiences.filter((x) => !x.preferred);
   const explicit = mandatory.filter((x) => x.explicit);
   const selected = explicit.length ? explicit : mandatory;
-  setYears(r, selected.find((x) => x.min !== null)?.min ?? null, selected.find((x) => x.max !== null)?.max ?? null);
+  const mins = selected.flatMap((x) => x.min === null ? [] : [x.min]);
+  const maxs = selected.flatMap((x) => x.max === null ? [] : [x.max]);
+  setYears(r, mins.length ? Math.max(...mins) : null, maxs.length ? Math.min(...maxs) : null);
   return canonical(r);
 }
 

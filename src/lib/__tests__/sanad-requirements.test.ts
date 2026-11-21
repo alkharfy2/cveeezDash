@@ -6,6 +6,27 @@ import { aggregateMembers, type VacancyMember } from '../sanad/jobs/store';
 
 async function main() {
   const cases: [string, Partial<JobRequirements>][] = [
+    // Follow-up: field headings, qualification-local negation, whole-run cues and strict bounds.
+    ['Preferred qualifications:\n- CMA\nRequired experience:\n- At least 5 years in accounting.',
+      { minYears: 5, preferredCertificates: ['cma'], certificates: [] }],
+    ['CMA required and CPA optional', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
+    ['Military service completed and experience not required', { militaryRequired: true }],
+    ['CMA certification is helpful but not required', { certificates: [], preferredCertificates: ['cma'] }],
+    ['Minimum 3 years experience in an established company', { minYears: 3, maxYears: null }],
+    ['شركة رائدة تأسست منذ 20 عاما', { minYears: null, maxYears: null }],
+    ['Hybrid role: at least 3 days per week in the office.', { minYears: null, maxYears: null }],
+    ['at least 3 hours', { minYears: null, maxYears: null }],
+    ['3+', { minYears: null, maxYears: null }],
+    ['CMA, CPA or ACCA preferred', { certificates: [], preferredCertificates: ['cma', 'cpa', 'acca'] }],
+    ['CMA and / or CPA required', { certificates: [{ anyOf: ['cma', 'cpa'] }], preferredCertificates: [] }],
+    ['يشترط CMA و/أو CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }], preferredCertificates: [] }],
+    ['CMA certification or a CPA certification required', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['Egyptian nationality, English required', { nationalities: ['EG'], other: [] }],
+    ['Egyptian or Sudanese nationality required', { nationalities: ['EG'], other: [] }],
+    ["Male candidates required for a women's clothing store", { gender: 'male' }],
+    ['Minimum 3 years experience. Minimum 5 years experience required.', { minYears: 5, maxYears: null }],
+    ['Minimum 5 years experience required. Minimum 3 years experience.', { minYears: 5, maxYears: null }],
+    ['Age 25–35 and 3 years experience', { minYears: 3, maxYears: null }],
     // Round 1: connector runs, per-item scope, section defaults and independent statements.
     ['يشترط عضوية النقابة و رخصة قيادة', { certificates: [{ anyOf: ['driving_license'] }, { anyOf: ['eng_syndicate'] }] }],
     ['CMA أو CPA و PMP', { certificates: [{ anyOf: ['cma', 'cpa'] }, { anyOf: ['pmp'] }] }],
@@ -140,7 +161,7 @@ async function main() {
     ['Males 25-35 years', { minYears: null, maxYears: null, gender: 'male' }],
     ['- 2-5 years', { minYears: 2, maxYears: 5 }],
     ['age below 35, 3-5 years experience', { minYears: 3, maxYears: 5 }],
-    ['experience 3 years, experience 8 years', { minYears: 3, maxYears: null }],
+    ['experience 3 years, experience 8 years', { minYears: 8, maxYears: null }],
     ['experience 15-20 years', { minYears: 15, maxYears: 20 }],
     ['15-20 years', { minYears: null, maxYears: null }],
     ['aged 25 years', { minYears: null, maxYears: null }], ['25 years old', { minYears: null, maxYears: null }],
@@ -148,7 +169,7 @@ async function main() {
     ['inexperience 5 years', { minYears: null, maxYears: null }],
     ['refresh graduate', { minYears: null, maxYears: null }],
     ['experience 7-3 years', { minYears: null, maxYears: null, conflicts: ['experience'] }],
-    ['experience 3 years. experience 8 years', { minYears: 3 }],
+    ['experience 3 years. experience 8 years', { minYears: 8 }],
     ['fresh graduate. experience 8 years', { minYears: 8, maxYears: null }],
     ['من سكان مدينة نصر', { residency: null, other: [{ field: 'residency', text: 'من سكان مدينه نصر' }] }],
     ['residents of Alexandria', { residency: { governorate: 'alexandria', metro: 'alexandria', text: 'alexandria' } }],
@@ -181,8 +202,8 @@ async function main() {
     ['يفضل CMA', { certificates: [], preferredCertificates: ['cma'] }],
     ['CPA is a plus', { certificates: [], preferredCertificates: ['cpa'] }],
     ['CMA or CPA preferred', { certificates: [], preferredCertificates: ['cma', 'cpa'] }],
-    ['preferred CMA, CPA required', { certificates: [{ anyOf: ['cpa'] }], preferredCertificates: ['cma'] }],
-    ['required CMA, CPA preferred', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: ['cpa'] }],
+    ['preferred CMA, CPA required', { certificates: [{ anyOf: ['cma', 'cpa'] }], preferredCertificates: [] }],
+    ['required CMA, CPA preferred', { certificates: [], preferredCertificates: ['cma', 'cpa'] }],
     ['preferred CMA required', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
     ['required CMA preferred', { certificates: [], preferredCertificates: ['cma'] }],
     ['preferred qualifications must include CMA', { certificates: [{ anyOf: ['cma'] }] }],
@@ -229,10 +250,10 @@ async function main() {
     [19, ['تسعه عشر', 'تسعتاشر', 'nineteen']], [20, ['عشرين', 'عشرون', 'twenty']],
   ] as const) for (const phrase of phrases) cases.push([`experience ${phrase} years`, { minYears: n, maxYears: null }]);
   for (const phrase of ['established', 'founded', 'since', 'history', 'serving', 'in business', 'in the market', 'تاسست', 'منذ', 'تاريخ', 'في السوق', 'عريقه']) {
-    cases.push([`${phrase} 3 years experience`, { minYears: null, maxYears: null }],
+    cases.push([`${phrase} 3 years experience`, { minYears: 3, maxYears: null }],
       [`${phrase} 20 years, minimum 3 years experience`, { minYears: 3, maxYears: null }]);
   }
-  for (const phrase of ['3+', 'at least 3 years', 'minimum of 3 years', 'min 3 years', 'لا تقل عن 3 سنوات',
+  for (const phrase of ['at least 3 years', 'minimum of 3 years', 'min 3 years', 'لا تقل عن 3 سنوات',
     'علي الاقل 3 سنوات', '3 سنوات علي الاقل', '3 سنوات فاكثر', '3 سنوات او اكثر', '3 years or more', '3 سنوات فما فوق']) {
     cases.push([phrase, { minYears: 3, maxYears: null }]);
   }
@@ -257,6 +278,58 @@ async function main() {
     ['living in القاهره الكبري', { residency: { governorate: null, metro: 'greater_cairo', text: 'القاهره الكبري' } }],
     ['living in Cairo. living in Alexandria. living in Cairo', { residency: null, conflicts: ['residency'] }],
     ['Preferred:\nExcel preferred:\nCMA', { certificates: [], preferredCertificates: ['cma'] }],
+  );
+  for (const connector of ['and/or', 'and / or', 'و/او', 'و / او', 'و او']) {
+    cases.push([`CMA ${connector} CPA required`, { certificates: [{ anyOf: ['cma', 'cpa'] }] }]);
+  }
+  for (const descriptor of ['a', 'an', 'the', 'certifications', 'certificates', 'certified', 'holder', 'holders', 'شهاده', 'حاصل علي']) {
+    cases.push([`CMA or ${descriptor} CPA required`, { certificates: [{ anyOf: ['cma', 'cpa'] }] }]);
+  }
+  for (const cue of ['helpful', 'beneficial', 'an asset', 'a bonus', 'bonus', 'welcome', 'welcomed', 'would be good', 'is good', 'ميزه اضافيه', 'يعتبر ميزه', 'افضليه']) {
+    cases.push([`CMA ${cue}`, { certificates: [], preferredCertificates: ['cma'] }]);
+  }
+  for (const heading of ['Required experience:', 'Required skills:', 'Must have:', 'الشروط المطلوبه:', 'requirements:', 'requirement:', 'mandatory:', 'essential:', 'basic:', 'minimum:', 'يشترط:', 'المتطلبات:', 'الاساسيه:']) {
+    cases.push([`Preferred qualifications:\nCMA\n${heading}\nAt least 5 years in accounting.`, { minYears: 5, preferredCertificates: ['cma'] }]);
+  }
+  for (const heading of ['Preferred experience:', 'Preferred skills:']) {
+    cases.push([`${heading}\n3 years experience. CMA`, { minYears: null, certificates: [], preferredCertificates: ['cma'] }]);
+  }
+  for (const language of ['english', 'arabic', 'french', 'german', 'italian', 'spanish', 'chinese', 'russian', 'turkish',
+    'انجليزي', 'انجليزيه', 'عربي', 'عربيه', 'فرنساوي', 'فرنسي', 'فرنسيه', 'الماني', 'المانيه', 'ايطالي', 'اسباني', 'تركي', 'روسي', 'صيني', 'لغه', 'اللغه']) {
+    cases.push([`Egyptian nationality, ${language} required`, { nationalities: ['EG'], other: [] }],
+      [`${language} nationality required`, { nationalities: null, other: [] }]);
+  }
+  for (const connector of ['and', 'or', 'but', 'و', 'او', 'لكن', 'بس']) {
+    cases.push([`CMA required ${connector} CPA optional`, { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }]);
+  }
+  for (const separator of ['and', 'و', ',', '،', 'experience']) {
+    cases.push([`Age 35 ${separator} 3 years experience`, { minYears: 3, maxYears: null }]);
+  }
+  for (const statements of [
+    ['Minimum 3 years experience', 'Minimum 5 years experience required'],
+    ['Maximum 7 years experience', 'Maximum 5 years experience required'],
+    ['Minimum 8 years experience', 'Maximum 5 years experience'],
+  ]) {
+    const forward = extractJobRequirements('', statements.join('. '));
+    const backward = extractJobRequirements('', [...statements].reverse().join('. '));
+    assert.deepEqual(forward, backward, statements.join('. '));
+    JobRequirementsSchema.parse(forward);
+  }
+  cases.push(
+    ['Maximum 7 years experience. Maximum 5 years experience required.', { minYears: null, maxYears: 5 }],
+    ['CMA required CPA optional', { certificates: [{ anyOf: ['cma'] }] }],
+    ['optional CPA and CMA required', { certificates: [{ anyOf: ['cma'] }] }],
+    ['CMA helpful but not required', { certificates: [], preferredCertificates: ['cma'] }],
+    ['CMA required and military service optional', { certificates: [{ anyOf: ['cma'] }], militaryRequired: false }],
+    ['male candidates required and military service optional', { gender: 'male', militaryRequired: false }],
+    ['Military service required experience optional', { militaryRequired: true }],
+    ['Egyptian nationality, Saudi required', { nationalities: ['EG'], other: [] }],
+    ['Nationality: Egyptian or Sudanese required', { nationalities: ['EG'], other: [] }],
+    ['3+ days in the office', { minYears: null, maxYears: null }],
+    ['established 3+ years in the market', { minYears: null, maxYears: null }],
+    ['male candidates or a female', { gender: null }],
+    ['male candidates required or female', { gender: null }],
+    ['Required preferred experience:\n3 years experience', { minYears: 3 }],
   );
   for (const [text, want] of cases) {
     const result = extractJobRequirements('', text);

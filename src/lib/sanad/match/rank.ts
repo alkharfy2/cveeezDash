@@ -19,10 +19,10 @@ export function previewEligible(r: MatchResult, policy: MatchPolicy): boolean {
   return ['job_open', 'role', 'location'].every((id) => r.requirements.checks.some((c) => c.id === id && c.status === 'pass'))
     && r.requirements.verdict !== 'fail' && r.score !== null && r.score.score >= policy.minScore;
 }
-/** Applications must meet the stated minimum; only the free market preview allows a year below it. */
+/** Applications must meet both stated experience bounds; tolerances are for the free market preview. */
 export function allocationEligible(r: MatchResult, policy: MatchPolicy): boolean {
   return r.requirements.verdict === 'pass' && !r.requirements.jobDataMissing && !r.job.ambiguousIdentity
-    && !r.requirements.checks.some((c) => c.id === 'experience' && c.code === 'experience_near_min')
+    && !r.requirements.checks.some((c) => c.id === 'experience' && ['experience_near_min', 'experience_above_range'].includes(c.code))
     && r.score !== null && r.score.score >= policy.minScore;
 }
 

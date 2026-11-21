@@ -182,7 +182,7 @@ async function main(): Promise<void> {
   assert.equal(check(profile(), job({ requirements: requirements({ gender: 'male' }) }), 'gender').code, 'gender_ok');
   console.log('✓ inclusive experience tolerances, military statuses and nationality/gender passes');
 
-  for (const [years, allocation] of [[2, false], [2.5, false], [3, true], [7, true]] as const) {
+  for (const [years, allocation] of [[2, false], [2.5, false], [3, true], [5, true], [7, false]] as const) {
     const result = matchJob(profile({ years }), job(), ctx);
     assert.equal(previewEligible(result, ctx.policy), true);
     assert.equal(allocationEligible(result, ctx.policy), allocation);
@@ -190,7 +190,7 @@ async function main(): Promise<void> {
     assert.equal(rankJobsForProfile(profile({ years }), [job()], { ...ctx, mode: 'allocation' }).length, Number(allocation));
     assert.equal(rankProfilesForJob(job(), [profile({ years })], ctx).length, Number(allocation));
   }
-  console.log('✓ preview retains the minimum-year tolerance; allocation requires the minimum and permits above-range experience');
+  console.log('✓ preview retains experience tolerances; allocation requires both stated bounds');
 
   const certJob = job({ requirements: requirements({ certificates: [{ anyOf: ['cpa', 'cma'] }] }) });
   const certKey = 'certificate:cma|cpa';
