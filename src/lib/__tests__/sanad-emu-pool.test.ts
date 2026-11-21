@@ -1,7 +1,7 @@
+import './sanad-test-guard';
 // L2 (emulator) + L3 (fake JSearch): the pool stores postings, merges vacancies from current versions,
 // never pays twice for a search, never re-anchors ages, respects leases, budgets, provider quota and the
 // run deadline. Each case maps to a review-B1 finding.   cd C:\cvz; npm run test:emu
-import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -61,6 +61,32 @@ async function main() {
   const base = { db, apiKey: 'k', baseUrl, seed, caps, mx: MX_OK };
 
   try {
+    // HC1: current eligible members supply facts; dropped members only contribute identity names.
+    const hc = (id: string, description: string) => upsertPosting(db, normalizePosting(raw({
+      sourceJobId: id, employerName: 'HC1 Builders', employerWebsite: 'https://hc1-builders.test',
+      title: 'Civil Engineer', description: `${description}. Send CV to jobs@hc1-builders.test`,
+      postedAtMs: NOW - 3_600_000,
+    })), { nowMs: NOW, mx: { 'hc1-builders.test': 'ok' } });
+    const hc1 = await hc('hc1-first', 'ذكور فقط. AutoCAD');
+    const hc2 = await hc('hc1-second', '3-5 years. Revit');
+    const hcDrop = await hc('hc1-fee', 'Registration fee 300 EGP. female. experience 9 years. Tekla');
+    assert.equal(hc1.vacancyId, hc2.vacancyId);
+    assert.equal(hc1.vacancyId, hcDrop.vacancyId);
+    assert.equal(hcDrop.judged.check.disposition, 'drop');
+    const hcVacancy = (await db.doc(`sanad_vacancies/${hc1.vacancyId}`).get()).data()!;
+    assert.deepEqual([hcVacancy.requirements.gender, hcVacancy.requirements.minYears, hcVacancy.requirements.maxYears], ['male', 3, 5]);
+    assert.deepEqual(hcVacancy.requirements.conflicts, []);
+    assert.deepEqual(hcVacancy.skills, ['autocad', 'revit']);
+    assert.deepEqual(hcVacancy.employerNameKeys, [normalizePosting(raw({ employerName: 'HC1 Builders' })).employerNameKey]);
+    assert.deepEqual([hcVacancy.confidential, hcVacancy.nonEgypt, hcVacancy.placeConflict], [false, false, false]);
+    const hcPosting = (await db.doc(`sanad_postings/${hc1.postingId}`).get()).data()!;
+    assert.equal(hcPosting.requirements.gender, 'male');
+    assert.deepEqual(hcPosting.skills, ['autocad']);
+    // Remove these fixtures before the existing report/count assertions below.
+    await db.doc(`sanad_vacancies/${hc1.vacancyId}`).delete();
+    for (const result of [hc1, hc2, hcDrop]) await db.doc(`sanad_postings/${result.postingId}`).delete();
+    console.log('✓ HC1: posting facts stored; eligible vacancy union excludes fee members');
+
     // ── Collection, cross-publisher merge, cache ──
     const run1 = await collectSeed({ ...base, nowMs: NOW });
     assert.equal(run1.fetched, 2);

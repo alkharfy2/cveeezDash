@@ -14,6 +14,8 @@ import { decideRecipient, type RecipientDecision } from './recipient';
 import { classifyRole, extractSeniority, SANAD_ROLES, titleSeniority, type SanadRoleId, type SanadSeniority, type SanadTrack } from './roles';
 import { normalizeText } from '@/lib/funnel/arabic';
 import { detectMoneyRequest } from './verify';
+import { extractJobRequirements, extractSkills } from './requirements-extract';
+import type { JobRequirements, SanadSkillId } from './vocab';
 
 export interface NormalizedPosting {
   source: RawPosting['source'];
@@ -45,6 +47,8 @@ export interface NormalizedPosting {
   textKey: string;
   publisher: string | null;
   flags: SanadJobFlag[];
+  requirements: JobRequirements;
+  skills: SanadSkillId[];
 }
 
 function hostOf(url: string | null | undefined): string | null {
@@ -145,6 +149,8 @@ export function normalizePosting(raw: RawPosting): NormalizedPosting {
     textKey: createHash('sha256').update(normalizeKeyText(raw.description)).digest('hex').slice(0, 16),
     publisher: raw.publisher,
     flags,
+    requirements: extractJobRequirements(raw.title, raw.description),
+    skills: extractSkills(text),
   };
 }
 

@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 // Phase B · B4 normalisation: Arabic relative dates, working-day freshness, places, roles, seniority.
 import assert from 'node:assert/strict';
+import { normalizePosting } from '../sanad/jobs/normalize';
 import {
   judgeFreshness, parseRelativeAge, publicationInterval, vacancyEarliestMs, workingHoursBetween,
 } from '../sanad/jobs/dates';
@@ -12,6 +13,14 @@ const H = 3_600_000;
 const NONE = new Set<string>();
 
 async function main() {
+  const posting = normalizePosting({
+    source: 'telegram', sourceJobId: 'requirements-intake', observedAtMs: 0, title: 'Civil Engineer AutoCAD',
+    description: 'ذكور فقط. 3-5 years experience. Revit', employerName: null, employerWebsite: null,
+    publisher: null, locationText: 'Cairo', ageLabel: null, postedAtMs: null, applyOptions: [], applyLink: null,
+  });
+  assert.deepEqual([posting.requirements.gender, posting.requirements.minYears, posting.requirements.maxYears], ['male', 3, 5]);
+  assert.deepEqual(posting.skills, ['autocad', 'revit']);
+  console.log('✓ normalisation: requirements and skills extracted from title and description');
   // ── Relative ages, exactly as the Egypt feed writes them ──
   assert.deepEqual(parseRelativeAge('قبل يومين'), { n: 2, unit: 'day', openEnded: false });
   assert.deepEqual(parseRelativeAge('قبل ٤ أيام'), { n: 4, unit: 'day', openEnded: false });

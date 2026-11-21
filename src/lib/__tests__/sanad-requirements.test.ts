@@ -1,0 +1,231 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { extractCertificateMentions, extractJobRequirements, extractSkills, mapNationality, mergeParsedRequirements, unionRequirements } from '../sanad/jobs/requirements-extract';
+import { JobRequirementsSchema, REQUIREMENTS_EXTRACT_VERSION, SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS, type JobRequirements } from '../sanad/jobs/vocab';
+import { aggregateMembers, type VacancyMember } from '../sanad/jobs/store';
+
+async function main() {
+  const cases: [string, Partial<JobRequirements>][] = [
+    ['ذكور فقط', { gender: 'male' }], ['مطلوب للذكور', { gender: 'male' }],
+    ['النوع ذكر', { gender: 'male' }], ['الجنس ذكر', { gender: 'male' }],
+    ['male required', { gender: 'male' }], ['gender male', { gender: 'male' }],
+    ['female', { gender: 'female' }], ['للبنات والسيدات', { gender: 'female' }],
+    ['النوع أنثى', { gender: 'female' }], ['مع ذكر الراتب المتوقع', { gender: null }],
+    ['مطلوب محاسبة', { gender: null }], ['يفضل ذكور', { gender: null }],
+    ['males preferred', { gender: null }], ['ذكور وإناث', { gender: null, conflicts: [] }],
+    ['للجنسين', { gender: null }], ['من الجنسين', { gender: null }],
+    ['male or female', { gender: null }], ['male/female', { gender: null }],
+    ['males and females', { gender: null }], ['both genders', { gender: null }],
+    ['any gender', { gender: null }], ['male. female', { gender: null, conflicts: [] }],
+    ['يشترط إنهاء الخدمة العسكرية', { militaryRequired: true }],
+    ['military obligations', { militaryRequired: true }], ['موقف التجنيد', { militaryRequired: true }],
+    ['لا يشترط التجنيد', { militaryRequired: false }], ['الخدمة العسكرية غير مطلوب', { militaryRequired: false }],
+    ['مش شرط موقف التجنيد', { militaryRequired: false }], ['military service not required', { militaryRequired: false }],
+    ['military status not a must', { militaryRequired: false }],
+    ['إنهاء الخدمة', { militaryRequired: false }], ['نهاية الخدمة', { militaryRequired: false }],
+    ['إعفاء ضريبي', { militaryRequired: false }],
+    ['مصري الجنسية', { nationalities: ['EG'] }], ['الجنسية: مصرية', { nationalities: ['EG'] }],
+    ['مصريين فقط', { nationalities: ['EG'] }], ['للمصريين فقط', { nationalities: ['EG'] }],
+    ['للمصريين', { nationalities: ['EG'] }], ['Egyptian nationality', { nationalities: ['EG'] }],
+    ['nationality: Saudi', { nationalities: ['SA'] }], ['Emirati nationals only', { nationalities: ['AE'] }],
+    ['egyptians only', { nationalities: ['EG'] }], ['only egyptians', { nationalities: ['EG'] }],
+    ['الجنسية مصري أو سعودي', { nationalities: ['EG', 'SA'] }],
+    ['الجنسية مصري وسعودي', { nationalities: ['EG', 'SA'] }],
+    ['الجنسية: المصرية', { nationalities: ['EG'] }],
+    ['يفضل مصري الجنسية', { nationalities: null, other: [] }],
+    ['Egyptian nationality preferred', { nationalities: null, other: [] }],
+    ['مصري او سعودي الجنسية', { nationalities: ['EG', 'SA'] }],
+    ['any nationality', { nationalities: null }], ['all nationalities', { nationalities: null }],
+    ['جميع الجنسيات', { nationalities: null }], ['أي جنسية', { nationalities: null }],
+    ['الجنيه المصري', { nationalities: null, other: [] }], ['شركة مصرية', { nationalities: null, other: [] }],
+    ['Egyptian market', { nationalities: null, other: [] }], ['Egyptian pounds', { nationalities: null, other: [] }],
+    ['Egyptian Tax Authority', { nationalities: null, other: [] }],
+    ['عربي الجنسية', { nationalities: null, other: [{ field: 'nationality', text: 'عربي الجنسيه' }] }],
+    ['Arab nationality', { nationalities: null, other: [{ field: 'nationality', text: 'arab nationality' }] }],
+    ['3-5 years experience', { minYears: 3, maxYears: 5 }],
+    ['experience 3 to 5 years', { minYears: 3, maxYears: 5 }],
+    ['خبرة من ٣ إلى ٥ سنوات', { minYears: 3, maxYears: 5 }],
+    ['خبره 3 او 4 سنوات', { minYears: 3, maxYears: 4 }],
+    ['3+ years of experience', { minYears: 3, maxYears: null }],
+    ['at least 3 years experience', { minYears: 3, maxYears: null }],
+    ['experience minimum of 4 years', { minYears: 4, maxYears: null }],
+    ['experience min 2', { minYears: 2, maxYears: null }],
+    ['خبره لا تقل عن 4 سنوات', { minYears: 4, maxYears: null }],
+    ['خبره 4 سنوات علي الاقل', { minYears: 4, maxYears: null }],
+    ['خبره علي الاقل 4 سنوات', { minYears: 4, maxYears: null }],
+    ['خبره اكثر من 4 سنوات', { minYears: 4, maxYears: null }],
+    ['خبرة 5 سنوات', { minYears: 5, maxYears: null }],
+    ['up to 5 years experience', { minYears: null, maxYears: 5 }],
+    ['experience maximum 5 years', { minYears: null, maxYears: 5 }],
+    ['experience max 5', { minYears: null, maxYears: 5 }],
+    ['not more than 5 years experience', { minYears: null, maxYears: 5 }],
+    ['no more than 5 years experience', { minYears: null, maxYears: 5 }],
+    ['خبرة لا تزيد عن 5 سنوات', { minYears: null, maxYears: 5 }],
+    ['خبره حتي 5 سنوات', { minYears: null, maxYears: 5 }],
+    ['خبرة بحد أقصى 5 سنوات', { minYears: null, maxYears: 5 }],
+    ['خبرة سنة', { minYears: 1, maxYears: null }], ['خبرة سنة واحدة', { minYears: 1, maxYears: null }],
+    ['خبرة سنتين', { minYears: 2, maxYears: null }], ['خبرة عامين', { minYears: 2, maxYears: null }],
+    ['ثلاث سنوات خبره', { minYears: 3, maxYears: null }], ['خبره تلاته سنين', { minYears: 3, maxYears: null }],
+    ['four years of experience', { minYears: 4, maxYears: null }],
+    ['experience eight to ten years', { minYears: 8, maxYears: 10 }],
+    ['خبره تمن سنوات', { minYears: 8, maxYears: null }],
+    ['preferably 5 years experience', { minYears: null, maxYears: null }],
+    ['5 years experience preferred', { minYears: null, maxYears: null }],
+    ['fresh graduate with 3 years experience', { minYears: 3, maxYears: null }],
+    ['fresh graduates', { minYears: 0, maxYears: 1 }], ['fresh grad', { minYears: 0, maxYears: 1 }],
+    ['حديث التخرج', { minYears: 0, maxYears: 1 }], ['حديثي تخرج', { minYears: 0, maxYears: 1 }],
+    ['بدون خبره', { minYears: 0, maxYears: 1 }],
+    ['no experience required', { minYears: 0, maxYears: null }], ['لا يشترط خبره', { minYears: 0, maxYears: null }],
+    ['السن من 22 إلى 30 سنة', { minYears: null, maxYears: null }],
+    ['age 25-30 years experience', { minYears: null, maxYears: null }],
+    ['aged 25 years', { minYears: null, maxYears: null }], ['25 years old', { minYears: null, maxYears: null }],
+    ['شركة تعمل منذ 20 عاما', { minYears: null, maxYears: null }],
+    ['inexperience 5 years', { minYears: null, maxYears: null }],
+    ['refresh graduate', { minYears: null, maxYears: null }],
+    ['experience 7-3 years', { minYears: null, maxYears: null, conflicts: ['experience'] }],
+    ['experience 3 years. experience 8 years', { minYears: 3 }],
+    ['fresh graduate. experience 8 years', { minYears: 0, maxYears: 1 }],
+    ['من سكان مدينة نصر', { residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'مدينه نصر' } }],
+    ['residents of Alexandria', { residency: { governorate: 'alexandria', metro: 'alexandria', text: 'alexandria' } }],
+    ['يفضل سكان القاهرة', { residency: null, other: [] }],
+    ['preferably living in Cairo', { residency: null, other: [] }],
+    ['Job location Cairo', { residency: null, other: [] }],
+    ['المقيمين بالقاهرة', { residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'القاهره' } }],
+    ['يفضل للمقيمين بالجيزة', { residency: null, other: [] }],
+    ['living in Atlantis', { residency: null, other: [{ field: 'residency', text: 'atlantis' }] }],
+    ['living in Riyadh', { residency: null, other: [{ field: 'residency', text: 'riyadh' }] }],
+    ['living in Cairo Riyadh', { residency: null, other: [{ field: 'residency', text: 'cairo riyadh' }] }],
+    ['living in Cairo. living in Alexandria', { residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'cairo' } }],
+    ['CMA, CPA or ACCA', { certificates: [{ anyOf: ['cma', 'cpa', 'acca'] }] }],
+    ['CMA / CPA and/or ACCA', { certificates: [{ anyOf: ['cma', 'cpa', 'acca'] }] }],
+    ['CMA & CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['CMA وCPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['رخصة قيادة وسيارة خاصة', { certificates: [{ anyOf: ['driving_license', 'own_car'] }] }],
+    ['CMA with CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
+    ['CMA CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
+    ['CMA. CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
+    ['يفضل CMA', { certificates: [], preferredCertificates: ['cma'] }],
+    ['CPA is a plus', { certificates: [], preferredCertificates: ['cpa'] }],
+    ['CMA or CPA preferred', { certificates: [], preferredCertificates: ['cma', 'cpa'] }],
+    ['preferred CMA, CPA required', { certificates: [{ anyOf: ['cma', 'cpa'] }], preferredCertificates: [] }],
+    ['required CMA, CPA preferred', { certificates: [], preferredCertificates: ['cma', 'cpa'] }],
+    ['preferred CMA required', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
+    ['required CMA preferred', { certificates: [], preferredCertificates: ['cma'] }],
+    ['preferred qualifications must include CMA', { certificates: [{ anyOf: ['cma'] }] }],
+    ['required qualifications preferably include CMA', { certificates: [], preferredCertificates: ['cma'] }],
+    ['preferred one two three four five six CMA', { certificates: [{ anyOf: ['cma'] }] }],
+    ['CMA one two three four preferred', { certificates: [{ anyOf: ['cma'] }] }],
+    ['preferred. CMA', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
+    ['preferred\nCMA', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
+    ['preferred - CMA', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
+    ['ACCA Careers', { certificates: [], preferredCertificates: [] }],
+    ['ACCA global', { certificates: [] }], ['ACCA jobs', { certificates: [] }],
+  ];
+  for (const [text, want] of cases) {
+    const result = extractJobRequirements('', text);
+    JobRequirementsSchema.parse(result);
+    assert.equal(result.source, 'code');
+    assert.equal(result.version, REQUIREMENTS_EXTRACT_VERSION);
+    for (const [field, value] of Object.entries(want)) assert.deepEqual(result[field as keyof JobRequirements], value, `${text}: ${field}`);
+  }
+  console.log(`✓ requirements: ${cases.length} Arabic/English field, cue, boundary and negative cases pass schema`);
+
+  const skills: [string, string[]][] = [
+    ['SAP 2000 SAP FICO', ['sap', 'sap2000']], ['SAP 2000', ['sap2000']], ['sapphire', []],
+    ['ضريبة القيمة المضافة', ['vat']], ['value added tax', ['vat']], ['دفتر الأستاذ', []],
+    ['الرواتب مجزية والمرتبات ممتازة', []], ['حساب المرتبات', ['payroll']],
+    ['safe working environment', []], ['ETABS and SAFE', ['etabs', 'csi_safe']],
+    ['SAP2000 SAFE', ['sap2000', 'csi_safe']], ['STAAD PRO and safe', ['csi_safe', 'staad']],
+    ['ETABS. safe working environment', ['etabs']], ['CSI SAFE', ['csi_safe']], ['safe csi', ['csi_safe']],
+    ['Odoo اودو OpenERP', ['odoo']], ['AutoCAD REVIT autocad', ['autocad', 'revit']],
+    ['اكسيل power-bi الفاتورة الإلكترونية', ['excel', 'power_bi', 'e_invoicing']],
+    ['Oracle Fusion, D365, Quick Books', ['oracle', 'ms_dynamics', 'quickbooks']],
+    ['IFRS Egyptian accounting standards Taxation', ['ifrs', 'eas', 'tax']],
+    ['stock control Civil 3D P6 MS Project Sketch Up', ['inventory', 'civil3d', 'primavera', 'ms_project', 'sketchup']],
+    ['Tekla 3d studio max Lumion Navisworks BIM', ['tekla', '3ds_max', 'lumion', 'navisworks', 'bim']],
+    ['HAP software DIALux EVO solid works air conditioning fire alarm SCADA', ['carrier_hap', 'dialux', 'solidworks', 'hvac', 'fire_fighting', 'plc']],
+  ];
+  for (const [text, want] of skills) assert.deepEqual(extractSkills(text), want, text);
+  assert.deepEqual(extractSkills(skills.map(([s]) => s).join('\n')), [...SANAD_SKILL_IDS]);
+  assert.deepEqual(extractCertificateMentions('CMA CPA ACCA CIA CFA Dip IFR PMP LEED AP نقابة المهندسين رخصة قيادة يمتلك سيارة'), [...SANAD_CERTIFICATE_IDS]);
+  assert.deepEqual(extractCertificateMentions('ACCA Careers, ACCA global, ACCA jobs'), []);
+  assert.deepEqual(extractCertificateMentions('preferred CPA and CMA. CPA'), ['cma', 'cpa']);
+  const oversized = extractJobRequirements('', 'CMA, CPA, ACCA, CIA, CFA, DipIFR or PMP');
+  JobRequirementsSchema.parse(oversized);
+  assert.deepEqual(oversized.certificates, []);
+  assert.equal(oversized.other[0]?.field, 'certificate', 'oversized OR lists stay one reviewable requirement');
+  JobRequirementsSchema.parse(extractJobRequirements('', SANAD_CERTIFICATE_IDS.join('. ')));
+  console.log('✓ skills/certificates: canonical order, deduplication, longest alias consumption and exclusions');
+
+  for (const [name, code] of [['مصريه', 'EG'], ['Saudi', 'SA'], ['emirati', 'AE'], ['كويتيين', 'KW'], ['قطريه', 'QA'], ['bahraini', 'BH'], ['عماني', 'OM'], ['jordanian', 'JO']]) {
+    assert.deepEqual(mapNationality(`nationality: ${name}`), { codes: [code] });
+  }
+  assert.deepEqual(mapNationality('عربي الجنسية'), { other: 'عربي الجنسيه' });
+  assert.equal(mapNationality('any nationality'), null);
+  for (const text of ['الجنيه المصري', 'شركة مصرية', 'Egyptian market', 'Egyptian pounds', 'Egyptian Tax Authority']) assert.equal(mapNationality(text), null, text);
+  console.log('✓ nationality helper: eight country mappings, unknown wording and unrestricted nationality');
+
+  const base = extractJobRequirements('', '');
+  const a: JobRequirements = { ...base, gender: 'male', nationalities: ['EG', 'SA'], minYears: 3,
+    certificates: [{ anyOf: ['cpa', 'cma'] }], preferredCertificates: ['pmp'],
+    residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'z cairo' },
+    other: [{ field: 'other', text: 'أخرى' }], conflicts: ['military'] };
+  const b: JobRequirements = { ...base, source: 'llm', version: 'future', gender: 'female', nationalities: ['SA'], maxYears: 2,
+    certificates: [{ anyOf: ['cma', 'cpa'] }], preferredCertificates: ['cma'],
+    residency: { governorate: 'alexandria', metro: 'alexandria', text: 'alexandria' },
+    other: [{ field: 'other', text: 'اخري' }], militaryRequired: true, conflicts: ['certificates'] };
+  const d: JobRequirements = { ...base, nationalities: ['EG'], other: [{ field: 'certificate', text: 'local diploma' }] };
+  const want = unionRequirements([a, b, d]);
+  for (const permutation of [[a, b, d], [a, d, b], [b, a, d], [b, d, a], [d, a, b], [d, b, a]]) {
+    const actual = unionRequirements(permutation);
+    assert.deepEqual(actual, want);
+    JobRequirementsSchema.parse(actual);
+  }
+  assert.deepEqual(want?.conflicts, ['gender', 'military', 'nationality', 'experience', 'certificates', 'residency']);
+  assert.deepEqual([want?.gender, want?.nationalities, want?.minYears, want?.maxYears, want?.residency], [null, null, null, null, null]);
+  assert.equal(want?.source, 'merged'); assert.equal(want?.version, 'mixed');
+  assert.equal(want?.militaryRequired, true);
+  assert.deepEqual(want?.certificates, [{ anyOf: ['cma', 'cpa'] }]);
+  assert.equal(want?.other.length, 2, 'normalised other text dedupes');
+  assert.equal(unionRequirements([]), null);
+  const sameResidence = { ...a, residency: { ...a.residency!, text: 'a cairo' } };
+  assert.equal(unionRequirements([a, sameResidence])?.residency?.text, 'a cairo');
+  assert.equal(unionRequirements([sameResidence, a])?.residency?.text, 'a cairo');
+  assert.deepEqual(unionRequirements([a, { ...base, nationalities: ['SA'] }])?.nationalities, ['SA']);
+  assert.deepEqual(unionRequirements([a, { ...base, minYears: 4, maxYears: 6 }])?.minYears, 4);
+  assert.equal(unionRequirements([a])?.source, 'code');
+  assert.equal(unionRequirements([a])?.version, REQUIREMENTS_EXTRACT_VERSION);
+  assert.equal(unionRequirements([{ ...base, other: Array.from({ length: 12 }, (_, i) => ({ field: 'other' as const, text: `item ${i}` })) }])?.other.length, 10);
+  console.log('✓ union: all six permutations, every conflict, intersections, bounds, deterministic text and caps');
+
+  const merged = mergeParsedRequirements(extractJobRequirements('', 'ذكور فقط. خبرة 3 سنوات'), {
+    gender: 'female', militaryServiceRequired: true, nationality: 'Egyptian', minYears: 4, maxYears: 7,
+    certificates: ['CMA or CPA', 'local diploma'], residency: 'Cairo',
+  });
+  JobRequirementsSchema.parse(merged);
+  assert.equal(merged.source, 'merged'); assert.equal(merged.gender, null);
+  assert.equal(merged.militaryRequired, true); assert.deepEqual(merged.nationalities, ['EG']);
+  assert.deepEqual([merged.minYears, merged.maxYears], [4, 7]);
+  assert.deepEqual(merged.certificates, [{ anyOf: ['cma', 'cpa'] }]);
+  assert.deepEqual(merged.other, [{ field: 'certificate', text: 'local diploma' }]);
+  assert.equal(merged.residency?.governorate, 'cairo');
+  const unmapped = mergeParsedRequirements(base, { gender: null, militaryServiceRequired: false, nationality: 'Arab nationality', minYears: 50, maxYears: 60, certificates: [], residency: 'Atlantis' });
+  JobRequirementsSchema.parse(unmapped);
+  assert.deepEqual([unmapped.minYears, unmapped.maxYears], [40, 50]);
+  assert.deepEqual(unmapped.other, [{ field: 'nationality', text: 'arab nationality' }, { field: 'residency', text: 'Atlantis' }]);
+  const reversed = mergeParsedRequirements(base, { gender: null, militaryServiceRequired: false, nationality: null, minYears: 8, maxYears: 2, certificates: [], residency: null });
+  assert.deepEqual([reversed.minYears, reversed.maxYears, reversed.conflicts], [null, null, ['experience']]);
+  console.log('✓ parser merge: canonical facts, unknown requirements, clamping and contradictions');
+
+  const member: VacancyMember = { disposition: 'email_auto', channel: 'email', earliestMs: null, lastSeenMs: 1, ambiguous: false, requirements: a, skills: ['autocad'], employerNameKey: 'acme' };
+  const aggregate = aggregateMembers({ live: member, dropped: { ...member, disposition: 'drop', requirements: b, skills: ['revit'], employerNameKey: 'beta' } });
+  assert.equal(aggregate.requirements?.gender, 'male'); assert.deepEqual(aggregate.skills, ['autocad']);
+  assert.deepEqual(aggregate.employerNameKeys, ['acme', 'beta']); assert.equal(aggregate.confidential, false);
+  const { requirements: _r, skills: _s, employerNameKey: _e, ...legacy } = member;
+  const old = aggregateMembers({ old: legacy as VacancyMember });
+  assert.deepEqual([old.requirements, old.skills, old.employerNameKeys, old.confidential], [null, [], [], true]);
+  assert.deepEqual([aggregateMembers({}).requirements, aggregateMembers({}).skills], [null, []]);
+  console.log('✓ aggregation: eligible facts, all employer names and legacy-member defaults');
+}
+
+main().catch((err) => { console.error(err); process.exitCode = 1; });

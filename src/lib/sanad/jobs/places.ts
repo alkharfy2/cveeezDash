@@ -8,10 +8,13 @@
  */
 import { normalizeText } from '@/lib/funnel/arabic';
 
-export type Governorate =
-  | 'cairo' | 'giza' | 'qalyubia' | 'alexandria' | 'sharqia' | 'suez' | 'ismailia' | 'port_said'
-  | 'dakahlia' | 'gharbia' | 'monufia' | 'beheira' | 'red_sea' | 'south_sinai' | 'damietta';
-export type Metro = 'greater_cairo' | 'alexandria';
+export const GOVERNORATE_IDS = [
+  'cairo', 'giza', 'qalyubia', 'alexandria', 'sharqia', 'suez', 'ismailia', 'port_said',
+  'dakahlia', 'gharbia', 'monufia', 'beheira', 'red_sea', 'south_sinai', 'damietta',
+] as const;
+export type Governorate = (typeof GOVERNORATE_IDS)[number];
+export const METRO_IDS = ['greater_cairo', 'alexandria'] as const;
+export type Metro = (typeof METRO_IDS)[number];
 
 interface Entry { alias: string; gov: Governorate | null; metro: Metro | null }
 
