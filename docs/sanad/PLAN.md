@@ -190,7 +190,21 @@ Commits 682e2d6, f3d6fc7, 9fb382e, 1b1f73c.
 
 **Review W4 fixed in code:** a fee negation now cancels only the fee phrase it is attached to, inside the same clause. «بدون خبرة، لازم تدفع رسوم ملف» is flagged now, and 9 new cases were added.
 
-### Phase B — Automatic job supply · L (DECISIONS #24, #27)
+### Phase B — Automatic job supply · L (DECISIONS #24, #27) 🟡 live, dry
+
+**Status 2026-11-21:**
+- **Built:** commits 21024bd → 37c2a94.
+- **Reviewed:** 4 Codex rounds + 1 Gemini round, then closed by the owner (#33).
+- **Enabled on production at 11:44 UTC:**
+  - `.env` has `SANAD_ENABLED=true`, `SANAD_JOBS_COLLECT=true` and `JSEARCH_API_KEY`;
+  - a backup was kept as `.env.bak-sanad-20261121T114203Z`;
+  - rollout went to slot b.
+- **Smoke test:**
+  - the cron route answers `skipped: not_a_working_day` (Saturday);
+  - unauthenticated calls get 401;
+  - the provider count is 176 of 200 requests left, resetting on 2026-12-20 23:27 UTC.
+- **First real run:** Sunday 22 Nov, 08:30 Cairo (06:30 UTC), then every working day.
+- **Exit gate:** after 5 working days, the supply report at `/dashboard/sanad/supply`.
 
 **Phase B accepts public-source posts and synthetic profile fixtures only** (W1). Customer forwards and real staff profiles wait for Phase D and F consent.
 
