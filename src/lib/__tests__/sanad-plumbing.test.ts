@@ -83,7 +83,12 @@ const request: SanadStructuredRequest<unknown> = {
 async function main() {
   assert.equal(audioDurationBoundSeconds(opusOgg(120), 'audio/ogg'), 121);
   assert.equal(audioDurationBoundSeconds(opusOgg(1.5), 'audio/ogg; codecs=opus'), 3);
-  assert.equal(audioDurationBoundSeconds(opusOgg(5, 0).subarray(47), 'audio/ogg'), 6);
+  // Without an OpusHead the granule rate is unknown (Vorbis at 16 kHz counts 16,000/s), so the bytes floor applies.
+  const noHead = opusOgg(5, 0).subarray(47);
+  assert.equal(audioDurationBoundSeconds(noHead, 'audio/ogg'), Math.ceil(noHead.byteLength * 8 / 1000));
+  const vorbis = opusOgg(100, 0);
+  vorbis.set(Buffer.from('\x01vorbis\x00'), 28); // a Vorbis stream whose last granule (4,800,000) means 300 s at 16 kHz
+  assert.equal(audioDurationBoundSeconds(vorbis, 'audio/ogg'), Math.ceil(vorbis.byteLength * 8 / 1000), 'non-Opus Ogg never uses the 48 kHz divisor');
   const paddedOgg = new Uint8Array(100);
   const smallOgg = opusOgg(2);
   paddedOgg.set(smallOgg, 10);

@@ -106,6 +106,8 @@ async function main() {
     assert.throws(() => socket.connect({ host: 'example.com', port: 443,
       lookup() { throw new Error('external DNS must never run'); },
     }), /\[sanad L0 guard\]/);
+    // A numeric-string port is a TCP port to Node, not a pipe path.
+    assert.throws(() => Reflect.apply(socket.connect, socket, ['443', '1.1.1.1']), /\[sanad L0 guard\]/);
   } finally { socket.destroy(); }
   const redirect = http.createServer((_req, res) => {
     res.writeHead(307, { Location: 'http://example.com/' });

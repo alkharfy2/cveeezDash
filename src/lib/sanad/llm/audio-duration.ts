@@ -12,13 +12,17 @@ export function audioDurationBoundSeconds(bytes: Uint8Array, mimeType: string): 
 
   let lastPage = -1;
   let preSkip = 0;
+  let opus = false;
   for (let offset = 0; offset < bytes.length; offset++) {
     if (matches(bytes, offset, OGG_CAPTURE) && bytes[offset + 4] === 0) lastPage = offset;
     if (offset + 12 <= bytes.length && matches(bytes, offset, OPUS_HEAD)) {
+      opus = true;
       preSkip = bytes[offset + 10] | (bytes[offset + 11] << 8);
     }
   }
-  if (lastPage < 0 || lastPage + 27 > bytes.length) return fallback;
+  // Granules count 48 kHz samples only for Opus; Vorbis/FLAC-in-Ogg use their own rate,
+  // so anything without an OpusHead keeps the conservative bytes bound.
+  if (!opus || lastPage < 0 || lastPage + 27 > bytes.length) return fallback;
   const headerEnd = lastPage + 27 + bytes[lastPage + 26];
   if (headerEnd > bytes.length) return fallback;
   let pageEnd = headerEnd;

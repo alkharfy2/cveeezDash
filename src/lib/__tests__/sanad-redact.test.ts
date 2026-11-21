@@ -65,6 +65,8 @@ async function main() {
     assert.equal(redactForLog('201001234567:12@s.whatsapp.net'), '[wa-id]');
     assert.equal(redactForLog('٢٠١٠٠١٢٣٤٥٦٧:١٢@s.whatsapp.net'), '[wa-id]');
     assert.equal(redactForLog('GET /api/candidates?name=Ahmed&search=x'), 'GET /api/candidates?[redacted]');
+    assert.equal(redactForLog('request path=/api/candidates?email=alice%40example.com'), 'request path=/api/candidates?[redacted]');
+    assert.equal(redactForLog('to alice%40example.com'), 'to [email]');
     assert.equal(redactForLog('00201012345678'), '[phone]');
     assert.equal(redactForLog('+201012345678'), '[phone]');
     assert.ok(!output.includes(fileToken));

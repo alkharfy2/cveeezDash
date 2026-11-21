@@ -48,7 +48,9 @@ export function redactForLog(input: unknown): string {
         return base + suffix;
       });
       text = text
-        .replace(/(^|[\s("'`])(\/[^\s<>"'`?]*)\?[^\s<>"'`]*/g, '$1$2?[redacted]')
+        .replace(/(^|[\s("'`=:,;])(\/[^\s<>"'`?]*)\?[^\s<>"'`]*/g, '$1$2?[redacted]')
+        // Percent-encoded @ still identifies a mailbox.
+        .replace(/%40/gi, '@')
         .replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) - (digit <= '٩' ? 0x660 : 0x6f0)))
         .replace(/[0-9]+(?:-[0-9]+)*(?::[0-9]+)?@(?:c\.us|lid|s\.whatsapp\.net|g\.us)\b/gi, '[wa-id]')
         .replace(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,}\b/gi, '[email]');

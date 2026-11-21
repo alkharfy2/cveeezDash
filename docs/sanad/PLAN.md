@@ -363,7 +363,33 @@ Staff-only preparation; it may run in parallel from B onward (F27).
   - L3 fake Gmail: crash windows, lease expiry → exactly one send.
 - **Exit:** a staff account connects on a phone and sends one email to a staff inbox (L5), and the pack is ready.
 
-### Phase D — Customer-data foundations · M (before any customer data, including in the simulator)
+### Phase D — Customer-data foundations · M (before any customer data, including in the simulator) ✅ built, inert
+
+**Status 2026-11-21** (the handoff to the next phase):
+- **Built** (Codex implemented from Claude's briefs; Claude reviewed every diff and ran every suite):
+  - 7f186be — D5/D6: `sanad/redact.ts` (`redactForLog`, `sanadLog`; the only Sanad file allowed to call `console`); L0 guard on fetch, http/https, net/tls and `Socket.connect`; import boundary.
+  - acc8abe — D2/D3: `llm/providers/` (Anthropic Haiku 5.5, paid Gemini, Groq Whisper), `trainsOnInputs` + `testOnly` + `CUSTOMER_DATA_PROVIDERS`, `budget/tariffs.ts`, `llm/budgeted.ts`, 50%/80% alerts in `sanad_alerts`.
+  - c7a602c — D1: `storage/` (private R2 bucket, `sanad_files`, HMAC links ≤ 15 min, `GET /api/sanad/files/[token]`).
+  - 7f0f275 — D4: `sanad/authz-matrix.ts` + `sanad-authz.test.ts`; MCP: `sanad_*` read-only, `sanad_oauth*` hard-blocked.
+  - 4b63699, e0d7d5d — review fixes (below).
+- **Reviewed:** Codex xhigh round 1 → 15 findings (13 major), all fixed. Codex round 2 → 5 reopened + 1 new major (downloads ignored the subject barrier), all fixed. Gemini 3.8 Flash medium (the high model ran out of output twice; one run was blocked by its filter) → 7 findings: 2 duplicates, 3 minor fixed, 2 rejected by design (a file link is the capability itself; missing usage keeps the whole reservation). Codex round 3 (narrow) → 1 major (Ogg/Vorbis read as 48 kHz Opus) + 2 small leftovers (a numeric-string socket port, a `%40` email after `path=`), all fixed by Claude with tests. **Loop closed after round 3**: the findings had shrunk to narrow edge cases, the same rule as #23/#33. The owner may ask for another round.
+- **Tests:** `npx tsc --noEmit` clean; 20/20 `npm test -- sanad`; `mcp-registry` green; 5/5 emulator suites (`cd C:\cvz; npm run test:emu`).
+- **How later phases must use it:**
+  - AI: `getSanadLlmProviders(env, { db, pool })` / `getSanadTranscribers(env, { db, pool })` return budgeted providers only, then `callStructured` / `transcribeAudio`. `pool` is `'free'` for the funnel and `'paid'` for subscribers. `budget_exhausted` → canned reply, no provider call (S7).
+  - Files: `storeFile` → `mintFileToken` → `fileLinkUrl`. Use `revokeSubjectFiles` for «امسح بياناتي» (it sets the `sanad_file_subjects` barrier first) and `purgeFile` for the 30/90-day purges.
+  - New Sanad routes need a row in `authz-matrix.ts`, otherwise `sanad-authz.test.ts` fails. The Gmail token collection (Phase C) must be named `sanad_oauth…` so the MCP block covers it.
+- **Not live:** nothing calls the adapters or the storage yet. The download route answers 404 unless Sanad is enabled **and** the bucket and link key are configured.
+- **Owner setup before real customer data** (none blocks the next phase, which runs on fakes):
+  1. A **new private R2 bucket** (no public access, no r2.dev, no custom domain), plus a bucket-scoped API token if possible. Then `SANAD_R2_BUCKET` (+ optional `SANAD_R2_ACCESS_KEY_ID` / `SANAD_R2_SECRET_ACCESS_KEY`) in the VPS `.env`.
+  2. `SANAD_FILE_LINK_KEY` (32 random bytes, base64) in the VPS `.env`. Claude can generate it on request.
+  3. Groq: turn on Zero Data Retention, then `SANAD_GROQ_API_KEY`.
+  4. Gemini billing on the project, then `SANAD_GEMINI_API_KEY` + `SANAD_GEMINI_PAID=true`.
+  5. Anthropic last (#8): `SANAD_ANTHROPIC_API_KEY`.
+- **Known limits:**
+  - Tariffs expire on 2027-07-01 and then deny by design, so they must be re-checked before then.
+  - The Gemini price row uses the 2027 price now, because `gemini-flash-latest` is a moving alias.
+  - A file token is not bound to an audience or subject.
+  - The runtime kill switch is cached for 30 s (K1 tightens it).
 
 - **D1 Private storage** for Sanad's CVs, voice notes, PDFs and kits. Public access is off, and files are served only through authorised, expiring links (S12).
 - **D2 Allowlisted adapters (S6)**
@@ -790,6 +816,11 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 | — | **Owner** | Accountant guarantee | — | #32 | — | v1.3 |
 | 12 | Codex gpt-6.1-sol, xhigh (narrow, on v1.3) | needs-changes; **ready for Phase B: yes** | 0 new; W2 partly open | W2: publisher count dropped as evidence; authority now needs a job page on the same domain or the curated list | — | v1.4 |
 | 12 | Gemini 3.8 Flash, high (on v1.3) | needs-changes; ready for B: no | 8 (2/5/1) + X1, X10 | V1 (replies vs proactive cap), V2 (payment never to the sales AI), V3 (ad leads and no-CV → CV sales), V4 (payment intent → handoff), V5 (dry-run seed), V6 (seniority and discipline), V7 (Telegram employers), X1 (per-track seat rule). V8/X10 adjusted: there is still no dispatch without a seen digest, but nothing is dropped silently. | X10's "dispatch anyway" stays rejected | **v1.4** |
+
+| D-1 | Codex gpt-6.1-sol, xhigh (Phase D code) | needs-changes; funnel-safe: no | 15 (0/13/2) | All 15 (4b63699) | — | fixed |
+| D-1 | Gemini 3.8 Flash, medium (Phase D code at 7f0f275) | needs-changes | 7 (2/4/1) | G1–G3 as minor fixes; G5, G6 duplicates of Codex F2, F13 | G4 (bind links to a subject/audience: the signed random link is the capability, and the gateway fetches anonymously); G7 (estimate spend when usage is missing: an ambiguous attempt keeps its reservation, B0) | fixed (e0d7d5d) |
+| D-2 | Codex, xhigh (narrow, on 4b63699) | needs-changes | 5 reopened + 1 new major | All (e0d7d5d) | — | fixed |
+| D-3 | Codex, high (narrow, on e0d7d5d) | needs-changes | 1 major + 2 reopened | All, fixed by Claude with tests | — | **loop closed** (edge cases only) |
 
 ### 10.1 Traceability
 

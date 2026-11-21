@@ -50,7 +50,11 @@ function isLoopbackSocket(args: unknown[]): boolean {
   // Node passes normalized argument arrays from module helpers to Socket.connect.
   if (Array.isArray(args[0])) return isLoopbackSocket(args[0]);
   const first = args[0];
-  if (typeof first === 'string') return true; // A string is a unix socket or named pipe path.
+  // A numeric string is a TCP port (Node treats '443' as a port), so its host must be checked.
+  if (typeof first === 'string' && !/^\d+$/.test(first.trim())) return true; // unix socket or named pipe path
+  if (typeof first === 'string' || typeof first === 'number') {
+    return typeof args[1] !== 'string' || LOOPBACK.has(args[1].toLowerCase());
+  }
   const options = (typeof first === 'object' && first !== null ? first : undefined) as
     { path?: unknown; host?: unknown; hostname?: unknown } | undefined;
   if (typeof options?.path === 'string') return true;
