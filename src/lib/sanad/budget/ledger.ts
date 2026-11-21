@@ -55,6 +55,7 @@ export interface ReserveDecision {
   next?: LedgerState;
   /** Share of the total used after this reservation: 0.5 / 0.8 crossings trigger admin alerts. */
   usedShare?: number;
+  crossed?: 0.5 | 0.8;
 }
 
 /** Pure rule — tested without Firestore. */
@@ -69,7 +70,11 @@ export function evaluateReserve(state: LedgerState, amount: number, pool: Budget
     spent: state.spent,
     freeUsed: state.freeUsed + (pool === 'free' ? amount : 0),
   };
-  return { ok: true, next, usedShare: (next.reserved + next.spent) / caps.total };
+  const usedShare = (next.reserved + next.spent) / caps.total;
+  const previousShare = used / caps.total;
+  const crossed = previousShare < 0.8 && usedShare >= 0.8 ? 0.8
+    : previousShare < 0.5 && usedShare >= 0.5 ? 0.5 : undefined;
+  return { ok: true, next, usedShare, crossed };
 }
 
 /**
@@ -116,7 +121,7 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
   const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${period}`);
   const resRef = ref.collection('reservations').doc(req.attemptId);
   try {
-    return await db.runTransaction(async (tx) => {
+    const result = await db.runTransaction(async (tx) => {
       const [snap, existing] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, period }; // attempt ids are single-use
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
@@ -124,8 +129,15 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
       if (!decision.ok || !decision.next) return { ...decision, period };
       tx.set(ref, { ...decision.next, total: caps.total, freePool: caps.freePool, updatedAt: new Date() }, { merge: true });
       tx.set(resRef, { amount: req.amount, pool: req.pool, state: 'reserved', at: new Date() });
+      if (decision.crossed) {
+        tx.set(db.doc(`sanad_alerts/budget_${req.api}_${period}_${decision.crossed * 100}`), {
+          api: req.api, period, threshold: decision.crossed, usedShare: decision.usedShare, at: new Date(),
+        }, { merge: true });
+      }
       return { ...decision, period };
     });
+    if (result.crossed) sanadLog.warn('budget', 'budget threshold crossed', { api: req.api, period, threshold: result.crossed, usedShare: result.usedShare });
+    return result;
   } catch (err) {
     sanadLog.error('budget', 'reserve failed — denying', err);
     return { ok: false, reason: 'total_cap', period };

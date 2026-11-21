@@ -1,21 +1,25 @@
 /**
- * Sanad's LLM boundary. Every Sanad prompt goes through `callStructured`, never a provider
- * SDK directly, so two rules hold in one place:
+ * Sanad's AI boundary. Every Sanad prompt goes through `callStructured` (text, images) or
+ * `transcribeAudio` (voice), never a provider SDK directly, so these rules hold in one place:
  *
- *  1. Customer data (CVs, profiles, voice, matching, tailoring) only reaches PAID providers —
- *     a free tier may train on what it is sent (Google's pricing page says so for Gemini's).
- *     docs/sanad/DECISIONS.md, rule under round 2.
+ *  1. Customer data (CVs, profiles, voice, photos, matching, tailoring) only reaches providers
+ *     that contractually don't train on it AND are on `CUSTOMER_DATA_PROVIDERS` — Anthropic,
+ *     paid Gemini, Groq Whisper (docs/sanad/DECISIONS.md #1, #8, #17). A refused provider is
+ *     skipped before any input is sent, including on fallback.
  *  2. A provider's answer is re-validated against the caller's zod schema here, whatever the
  *     provider claims, and anything invalid counts as no answer.
+ *  3. Spend: wrap providers with `withLlmBudget` / `withAudioBudget` (budgeted.ts) so every
+ *     attempt reserves its worst case first; a denial surfaces as `budget_exhausted`.
  *
- * Provider order (owner decision #8): Claude Haiku 5.5 first, paid Gemini second — wired once
- * the keys are funded. Until then tests use a `fake` provider, which production refuses.
+ * Test doubles (`testOnly`) are refused whenever NODE_ENV is "production".
  */
 import type { z } from 'zod';
 import { sanadLog } from '../redact';
 
-/** `public` = job posts and other published text. `customer` = anything about a customer. */
+/** Published job posts are public; anything about an applicant is customer data. */
 export type SanadDataClass = 'public' | 'customer';
+export type SanadEnv = Record<string, string | undefined>;
+export const CUSTOMER_DATA_PROVIDERS = ['anthropic', 'gemini-paid', 'groq-whisper'] as const;
 
 export interface SanadStructuredRequest<T> {
   /** For logs and cost attribution. */
@@ -25,6 +29,7 @@ export interface SanadStructuredRequest<T> {
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   dataClass: SanadDataClass;
   maxTokens?: number;
+  images?: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; base64: string }[];
 }
 
 export interface SanadUsage {
@@ -35,69 +40,102 @@ export interface SanadUsage {
 }
 
 export interface SanadProviderAnswer {
-  /** Raw parsed JSON from the model — validated by `callStructured`, not trusted. */
+  /** Raw JSON is validated at this boundary, regardless of provider guarantees. */
   json: unknown;
   usage?: SanadUsage;
+  noAnswer?: true;
 }
 
-export interface SanadLlmProvider {
+interface ProviderIdentity {
   id: string;
-  /** `paid` = content not used for training · `free` = may be · `fake` = tests only. */
-  tier: 'paid' | 'free' | 'fake';
-  /** Returns null (or throws) when it has no answer; never invents a fallback value. */
+  model: string;
+  /** True means the provider may train on the inputs it receives. */
+  trainsOnInputs: boolean;
+  /** Test doubles must never answer production requests. */
+  testOnly?: boolean;
+}
+
+export interface SanadLlmProvider extends ProviderIdentity {
   structured(req: SanadStructuredRequest<unknown>): Promise<SanadProviderAnswer | null>;
 }
 
-export type SanadLlmError = 'no_provider' | 'unavailable' | 'invalid_output';
+export interface SanadAudioRequest {
+  bytes: Uint8Array;
+  mimeType: string;
+  durationBoundSeconds: number;
+}
+
+export interface SanadTranscriber extends ProviderIdentity {
+  transcribe(req: SanadAudioRequest): Promise<{ text: string; durationSeconds: number | null } | null>;
+}
+
+export class SanadBudgetDenied extends Error {
+  constructor(public readonly reason: string) {
+    super(`Sanad budget denied: ${reason}`);
+    this.name = 'SanadBudgetDenied';
+  }
+}
+
+export type SanadLlmError = 'no_provider' | 'unavailable' | 'invalid_output' | 'invalid_request' | 'budget_exhausted';
+export type SanadAttempt = { provider: string; outcome: 'ok' | 'null' | 'threw' | 'invalid' | 'skipped' | 'budget' };
 
 export interface SanadStructuredResult<T> {
   value: T | null;
   usage: SanadUsage[];
   error?: SanadLlmError;
-  /** Providers tried, in order, with what happened — for logs, never shown to customers. */
-  attempts: { provider: string; outcome: 'ok' | 'null' | 'threw' | 'invalid' | 'skipped' }[];
+  attempts: SanadAttempt[];
 }
 
-type Env = Record<string, string | undefined>;
-
-/** Why a provider may not take this request, or null if it may. */
 export function providerRefusal(
-  p: Pick<SanadLlmProvider, 'tier'>,
+  p: Pick<ProviderIdentity, 'id' | 'trainsOnInputs' | 'testOnly'>,
   dataClass: SanadDataClass,
-  env: Env = process.env,
+  env: SanadEnv = process.env,
 ): string | null {
-  if (p.tier === 'fake' && env.NODE_ENV === 'production') return 'fake provider in production';
-  if (p.tier === 'free' && dataClass === 'customer') return 'customer data on a free tier';
+  if (p.testOnly && env.NODE_ENV === 'production') return 'test provider in production';
+  if (dataClass === 'customer') {
+    if (p.trainsOnInputs) return 'provider may train on customer data';
+    if (!p.testOnly && !CUSTOMER_DATA_PROVIDERS.some((id) => id === p.id)) return 'provider not on the customer-data allowlist';
+  }
   return null;
 }
 
-/** Walk the providers in order; first schema-valid answer wins. Never throws. */
+function exhaustedError(eligible: number, budgets: number, sawInvalid = false): SanadLlmError {
+  return eligible === 0 ? 'no_provider' : budgets === eligible ? 'budget_exhausted' : sawInvalid ? 'invalid_output' : 'unavailable';
+}
+
+/** Every fallback goes through the same refusal and budget-denial handling. */
 export async function callStructured<T>(
   providers: readonly SanadLlmProvider[],
   req: SanadStructuredRequest<T>,
-  env: Env = process.env,
+  env: SanadEnv = process.env,
 ): Promise<SanadStructuredResult<T>> {
   const usage: SanadUsage[] = [];
-  const attempts: SanadStructuredResult<T>['attempts'] = [];
+  const attempts: SanadAttempt[] = [];
+  if ((req.images?.length ?? 0) > 3) return { value: null, usage, attempts, error: 'invalid_request' };
   let sawInvalid = false;
   let eligible = 0;
-
+  let budgets = 0;
   for (const p of providers) {
     if (providerRefusal(p, req.dataClass, env)) {
       attempts.push({ provider: p.id, outcome: 'skipped' });
       continue;
     }
     eligible++;
-    let answer: SanadProviderAnswer | null = null;
+    let answer: SanadProviderAnswer | null;
     try {
       answer = await p.structured(req as SanadStructuredRequest<unknown>);
     } catch (err) {
-      sanadLog.warn(`llm:${req.label}`, `${p.id} threw`, err);
-      attempts.push({ provider: p.id, outcome: 'threw' });
+      if (err instanceof SanadBudgetDenied) {
+        budgets++;
+        attempts.push({ provider: p.id, outcome: 'budget' });
+      } else {
+        sanadLog.warn(`llm:${req.label}`, `${p.id} threw`, err);
+        attempts.push({ provider: p.id, outcome: 'threw' });
+      }
       continue;
     }
     if (answer?.usage) usage.push(answer.usage);
-    if (!answer) {
+    if (!answer || answer.noAnswer) {
       attempts.push({ provider: p.id, outcome: 'null' });
       continue;
     }
@@ -110,7 +148,48 @@ export async function callStructured<T>(
     attempts.push({ provider: p.id, outcome: 'ok' });
     return { value: parsed.data, usage, attempts };
   }
+  return { value: null, usage, attempts, error: exhaustedError(eligible, budgets, sawInvalid) };
+}
 
-  const error: SanadLlmError = eligible === 0 ? 'no_provider' : sawInvalid ? 'invalid_output' : 'unavailable';
-  return { value: null, usage, attempts, error };
+export interface SanadTranscriptionResult {
+  text: string | null;
+  durationSeconds: number | null;
+  attempts: SanadAttempt[];
+  error?: SanadLlmError;
+}
+
+/** Audio is always customer data, including on fallback. */
+export async function transcribeAudio(
+  transcribers: readonly SanadTranscriber[],
+  req: SanadAudioRequest,
+  env: SanadEnv = process.env,
+): Promise<SanadTranscriptionResult> {
+  const attempts: SanadAttempt[] = [];
+  let eligible = 0;
+  let budgets = 0;
+  for (const t of transcribers) {
+    if (providerRefusal(t, 'customer', env)) {
+      attempts.push({ provider: t.id, outcome: 'skipped' });
+      continue;
+    }
+    eligible++;
+    try {
+      const answer = await t.transcribe(req);
+      if (!answer || !answer.text.trim()) {
+        attempts.push({ provider: t.id, outcome: 'null' });
+        continue;
+      }
+      attempts.push({ provider: t.id, outcome: 'ok' });
+      return { ...answer, attempts };
+    } catch (err) {
+      if (err instanceof SanadBudgetDenied) {
+        budgets++;
+        attempts.push({ provider: t.id, outcome: 'budget' });
+      } else {
+        sanadLog.warn('audio', `${t.id} threw`, err);
+        attempts.push({ provider: t.id, outcome: 'threw' });
+      }
+    }
+  }
+  return { text: null, durationSeconds: null, attempts, error: exhaustedError(eligible, budgets) };
 }

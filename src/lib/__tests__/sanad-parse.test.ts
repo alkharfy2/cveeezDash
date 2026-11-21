@@ -1,9 +1,11 @@
+import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { callStructured, providerRefusal } from '../sanad/llm/types';
 import { fakeProvider, NO_ANSWER, THROW } from '../sanad/llm/fake';
 import { parseJobPost } from '../sanad/jobs/parse';
 import type { SanadJobParsed } from '../sanad/jobs/schema';
+import { sanadLog } from '../sanad/redact';
 
 const DEV = { NODE_ENV: 'test' };
 
@@ -19,21 +21,21 @@ function job(over: Partial<SanadJobParsed> = {}): SanadJobParsed {
 async function main() {
   // ── LLM boundary ──
   const S = z.object({ a: z.number() });
-  assert.equal(providerRefusal({ tier: 'free' }, 'customer', DEV), 'customer data on a free tier');
-  assert.equal(providerRefusal({ tier: 'free' }, 'public', DEV), null);
-  assert.equal(providerRefusal({ tier: 'fake' }, 'public', { NODE_ENV: 'production' }), 'fake provider in production');
-  assert.equal(providerRefusal({ tier: 'paid' }, 'customer', { NODE_ENV: 'production' }), null);
+  assert.equal(providerRefusal({ id: 'gemini-paid', trainsOnInputs: true }, 'customer', DEV), 'provider may train on customer data');
+  assert.equal(providerRefusal({ id: 'gemini-paid', trainsOnInputs: true }, 'public', DEV), null);
+  assert.equal(providerRefusal({ id: 'fake', trainsOnInputs: false, testOnly: true }, 'public', { NODE_ENV: 'production' }), 'test provider in production');
+  assert.equal(providerRefusal({ id: 'anthropic', trainsOnInputs: false }, 'customer', { NODE_ENV: 'production' }), null);
 
-  const free = fakeProvider({ a: 1 }, { id: 'groq', tier: 'free' });
+  const free = fakeProvider({ a: 1 }, { id: 'groq', trainsOnInputs: true });
   const r1 = await callStructured([free], { label: 't', system: 's', user: 'u', schema: S, dataClass: 'customer' }, DEV);
   assert.equal(r1.value, null);
   assert.equal(r1.error, 'no_provider');
-  assert.equal(free.calls.length, 0, 'customer data never reaches a free provider');
+  assert.equal(free.calls.length, 0, 'customer data never reaches a training provider');
 
-  const bad = fakeProvider({ a: 'x' }, { id: 'p1', tier: 'paid' });
-  const down = fakeProvider(THROW, { id: 'p2', tier: 'paid' });
-  const empty = fakeProvider(NO_ANSWER, { id: 'p3', tier: 'paid' });
-  const good = fakeProvider({ a: 2 }, { id: 'p4', tier: 'paid' });
+  const bad = fakeProvider({ a: 'x' }, { id: 'p1' });
+  const down = fakeProvider(THROW, { id: 'p2' });
+  const empty = fakeProvider(NO_ANSWER, { id: 'p3' });
+  const good = fakeProvider({ a: 2 }, { id: 'p4' });
   const r2 = await callStructured([bad, down, empty, good], { label: 't', system: 's', user: 'u', schema: S, dataClass: 'customer' }, DEV);
   assert.deepEqual(r2.value, { a: 2 });
   assert.deepEqual(r2.attempts.map((a) => a.outcome), ['invalid', 'threw', 'null', 'ok']);
@@ -41,7 +43,7 @@ async function main() {
   assert.equal(r3.error, 'invalid_output', 'schema-invalid output is never returned');
   const r4 = await callStructured([fakeProvider({ a: 1 })], { label: 't', system: 's', user: 'u', schema: S, dataClass: 'public' }, { NODE_ENV: 'production' });
   assert.equal(r4.error, 'no_provider', 'fake provider refused in production');
-  console.log('✓ LLM boundary: paid-only for customer data, schema re-validated, fake refused in prod');
+  sanadLog.info('test', 'LLM boundary: non-training providers for customer data, schema re-validated, fake refused in prod');
 
   // ── Parser, with code-side checks over the model's answer ──
   const parse = (rawText: string, reply: unknown) => parseJobPost({ rawText, providers: [fakeProvider(reply)], env: DEV });
@@ -123,10 +125,10 @@ async function main() {
   const out = await parseJobPost({ rawText: 'CV: hr@acme.com', providers: [fakeProvider(THROW)], env: DEV });
   assert.deepEqual(out.flags, ['parse_failed']);
   assert.deepEqual(out.emailCandidates, ['hr@acme.com']);
-  console.log('✓ parser: verbatim email decided in code, fee/confidential/invalid/injection handled');
+  sanadLog.info('test', 'parser: verbatim email decided in code, fee/confidential/invalid/injection handled');
 }
 
 main().catch((err) => {
-  console.error(err);
+  sanadLog.error('test', 'parser failed', err);
   process.exitCode = 1;
 });

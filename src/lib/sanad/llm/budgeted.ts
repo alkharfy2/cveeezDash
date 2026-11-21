@@ -1,0 +1,62 @@
+import { randomUUID } from 'node:crypto';
+import type { Firestore } from 'firebase-admin/firestore';
+import { reserveBudget, settleBudget, type BudgetCaps, type BudgetPool } from '../budget/ledger';
+import { findTariff, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../budget/tariffs';
+import { SanadBudgetDenied, type SanadLlmProvider, type SanadTranscriber, type SanadProviderAnswer } from './types';
+
+export interface SanadBudgetOptions {
+  db: Firestore;
+  pool: BudgetPool;
+  nowMs?: number;
+  caps?: BudgetCaps;
+}
+
+async function reserve(options: SanadBudgetOptions, amount: number | null, nowMs: number) {
+  if (amount === null) throw new SanadBudgetDenied('unbounded');
+  const attemptId = randomUUID();
+  const decision = await reserveBudget(options.db, { api: 'llm', pool: options.pool, amount, attemptId, nowMs, caps: options.caps });
+  if (!decision.ok || !decision.period) throw new SanadBudgetDenied(decision.reason ?? 'total_cap');
+  return { api: 'llm' as const, period: decision.period, attemptId };
+}
+
+export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOptions): SanadLlmProvider {
+  return {
+    ...provider,
+    async structured(req) {
+      const nowMs = options.nowMs ?? Date.now();
+      const tariff = findTariff(provider.id, provider.model, nowMs);
+      if (!tariff || tariff.kind !== 'llm') throw new SanadBudgetDenied('no_tariff');
+      const reservation = await reserve(options, llmReserveMicroUsd(req, tariff), nowMs);
+      let answer: SanadProviderAnswer | null;
+      try {
+        answer = await provider.structured(req);
+      } catch (err) {
+        await settleBudget(options.db, { ...reservation, actual: null });
+        throw err;
+      }
+      await settleBudget(options.db, { ...reservation, actual: answer?.usage ? llmActualMicroUsd(answer.usage, tariff) : null });
+      return answer;
+    },
+  };
+}
+
+export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBudgetOptions): SanadTranscriber {
+  return {
+    ...transcriber,
+    async transcribe(req) {
+      const nowMs = options.nowMs ?? Date.now();
+      const tariff = findTariff(transcriber.id, transcriber.model, nowMs);
+      if (!tariff || tariff.kind !== 'audio') throw new SanadBudgetDenied('no_tariff');
+      const reservation = await reserve(options, audioReserveMicroUsd(req.durationBoundSeconds, tariff), nowMs);
+      let answer: Awaited<ReturnType<SanadTranscriber['transcribe']>>;
+      try {
+        answer = await transcriber.transcribe(req);
+      } catch (err) {
+        await settleBudget(options.db, { ...reservation, actual: null });
+        throw err;
+      }
+      await settleBudget(options.db, { ...reservation, actual: answer?.durationSeconds != null ? audioActualMicroUsd(answer.durationSeconds, tariff) : null });
+      return answer;
+    },
+  };
+}

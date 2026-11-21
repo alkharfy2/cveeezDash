@@ -1,0 +1,39 @@
+export interface ProviderOptions {
+  apiKey: string;
+  model?: string;
+  baseUrl?: string;
+  timeoutMs?: number;
+}
+
+export class SanadProviderHttpError extends Error {
+  constructor(public readonly status: number) {
+    super(`Sanad provider HTTP ${status}`);
+    this.name = 'SanadProviderHttpError';
+  }
+}
+
+/** Never include response bodies or underlying fetch errors, which may echo private inputs. */
+export async function postJson<T>(url: string, init: RequestInit, timeoutMs = 60_000): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let status: number | undefined;
+  try {
+    const response = await fetch(url, { ...init, method: 'POST', redirect: 'error', signal: controller.signal });
+    status = response.status;
+    if (!response.ok) throw new SanadProviderHttpError(status);
+    return await response.json() as T;
+  } catch (err) {
+    if (err instanceof SanadProviderHttpError) throw err;
+    if (status !== undefined) throw new SanadProviderHttpError(status);
+    throw new Error(controller.signal.aborted ? 'Sanad provider timeout' : 'Sanad provider request failed');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function requiredMaxTokens(maxTokens: number | undefined): number {
+  if (maxTokens === undefined || !Number.isSafeInteger(maxTokens) || maxTokens <= 0) {
+    throw new Error('Sanad provider requires positive maxTokens');
+  }
+  return maxTokens;
+}

@@ -19,12 +19,14 @@ export const NO_ANSWER = Symbol('no-answer');
 
 export function fakeProvider(
   reply: FakeReply,
-  opts: { id?: string; tier?: SanadLlmProvider['tier'] } = {},
+  opts: { id?: string; model?: string; trainsOnInputs?: boolean; testOnly?: boolean } = {},
 ): FakeProvider {
   const calls: SanadStructuredRequest<unknown>[] = [];
   return {
     id: opts.id ?? 'fake',
-    tier: opts.tier ?? 'fake',
+    model: opts.model ?? 'fake-1',
+    trainsOnInputs: opts.trainsOnInputs ?? false,
+    testOnly: opts.testOnly ?? true,
     calls,
     async structured(req): Promise<SanadProviderAnswer | null> {
       calls.push(req);
@@ -33,7 +35,7 @@ export function fakeProvider(
       if (out === NO_ANSWER) return null;
       return {
         json: out,
-        usage: { provider: this.id, model: 'fake-1', inputTokens: req.system.length + req.user.length, outputTokens: 100 },
+        usage: { provider: this.id, model: this.model, inputTokens: req.system.length + req.user.length, outputTokens: 100 },
       };
     },
   };
