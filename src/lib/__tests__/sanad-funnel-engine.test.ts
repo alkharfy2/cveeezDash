@@ -98,6 +98,8 @@ async function main(): Promise<void> {
     assert.equal(expired.state.stage, 'paywall'); assert.equal(expired.replies.length, 0); assert(expired.state.paid);
     assert.equal(expired.state.awaiting, null); assert(expired.events.some(e => e.name === 'expired'));
     assert.equal((await run(expired.state, { kind: 'expired', atMs: ++clock }, f)).events.length, 0);
+    const stoppedPaid = await run({ ...renewed.state, stage: 'stopped', stoppedAtMs: clock }, { kind: 'expired', atMs: ++clock }, f);
+    assert.equal(stoppedPaid.state.stage, 'stopped', 'expiry never lifts STOP'); assert(stoppedPaid.state.expiredAtMs);
     const notice = await run(expired.state, inbound('سلام'), f);
     assert.equal(text(notice), copy.expiredNoticeAr(expired.state.expiredAtMs!)); assert.equal(notice.state.awaiting, 'pitch');
     const yes = await run(notice.state, inbound('اه'), f); assert.equal(yes.handoff?.reason, 'subscribe');

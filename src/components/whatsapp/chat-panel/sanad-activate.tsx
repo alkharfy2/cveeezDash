@@ -59,6 +59,9 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
   const [confirmed, setConfirmed] = useState(false), [pending, setPending] = useState(false);
   const [error, setError] = useState<{ code: string; detail?: string } | null>(null);
   const activationKey = useRef(newKey()), posting = useRef(false);
+  // A pending activation replaces the dialog with «كمّل»; never leave the old dialog (and its key) open behind it.
+  const pendingId = data?.pendingActivation?.activationId;
+  useEffect(() => { if (pendingId) setOpen(false); }, [pendingId]);
   if (!data || !conversationId) return null;
   const pendingActivation = data.pendingActivation;
   if (!data.eligible && !pendingActivation) return null;
@@ -90,14 +93,19 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
   }
   async function activate() {
     if (!plan || !method || (!data!.test && !confirmed)) return;
-    if (await post({ action: 'activate', planId: plan.id, paymentMethod: method, activationKey: activationKey.current, confirmPaid: confirmed })) setOpen(false);
+    if (await post({ action: 'activate', planId: plan.id, paymentMethod: method, activationKey: activationKey.current, confirmPaid: confirmed })) {
+      setOpen(false); activationKey.current = newKey(); setConfirmed(false);
+    }
   }
   const errorText = error && (error.code === 'pending' ? t('inbox.sanad.activate.pending')
     : `${t(KNOWN_ERRORS.includes(error.code) ? `inbox.sanad.activate.error.${error.code}` : 'inbox.sanad.activate.error.generic')}${error.detail ? ` — ${error.detail}` : ''}`);
   if (pendingActivation) return <div className="flex flex-wrap items-center gap-2">
     <span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.pending')}</span>
     <Button size="sm" variant="outline" className="h-8 min-h-0 px-2 text-xs" disabled={pending}
-      onClick={() => void post({ action: 'resume', activationId: pendingActivation.activationId })}>{t('inbox.sanad.activate.resume')}</Button>
+      onClick={() => void post({ action: 'resume', activationId: pendingActivation.activationId }).then(ok => {
+        // The finished activation's key must never be reused for a new payment: close and start fresh.
+        if (ok) { setOpen(false); activationKey.current = newKey(); setConfirmed(false); }
+      })}>{t('inbox.sanad.activate.resume')}</Button>
     {errorText && <p role="alert" className="w-full break-words text-xs text-destructive">{errorText}</p>}
   </div>;
   return <>

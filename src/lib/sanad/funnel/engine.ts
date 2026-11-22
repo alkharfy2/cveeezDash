@@ -370,7 +370,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (input.kind === 'expired') {
     if (!entitled()) return finish();
     s.expiredAtMs = now; s.awaiting = null; event('expired');
-    if (s.owner === 'sanad') go('paywall');
+    // STOP and erasure are control barriers: expiry records itself but never lifts them.
+    if (s.owner === 'sanad' && s.stage !== 'stopped' && s.stage !== 'erased') go('paywall');
     return finish();
   }
   if (input.kind === 'returned_to_sanad') {

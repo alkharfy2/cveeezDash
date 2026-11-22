@@ -590,7 +590,37 @@ The conversation engine is a transport-free state machine. **Its first transport
 
 **Exit (D6):** the owner sends their own CV in the simulator and gets a preview in < 5 minutes. This needs a funded paid provider; until then, staff use synthetic CVs on fakes.
 
-### Phase G — Activation + plans · S–M
+### Phase G — Activation + plans · S–M ✅ built, inert
+
+**Status 2026-11-22** (the handoff to the next phase):
+- **Built** (Codex implemented T1 and T2 from Claude's briefs; T3 (UI) was built by Claude because Codex hit its usage limit — owner's choice; Claude reviewed every diff and ran every suite):
+  - 3c32b27 — T1 `src/lib/sanad/plans/`: plans config `sanad_config/plans` (validated, audited in `sanad_config_audit`, archive-never-delete, a plan can't change track), subscriptions `sanad_subscriptions/{convId}` with periods (new / renewal / extension_guarantee / extension_manual / guarantee2), seats `sanad_seats/{track}`, waitlist `sanad_waitlist`, guarantee progress `recordGuaranteeProgress`, the idempotent activation saga `sanad_activations` (reserve → sale → subscribe + ownership flip → funnel turn; resume / abandon), silent expiry + guarantee extension + end-now. Engine: `activated` (renewal), `expired`, "entitled" = paid and not expired, one expiry notice in paywall, the price text built from the plans for the customer's track.
+  - f9dad9c — T2: `/api/sanad/gateway/activate` (conversation-access; the sale goes through the unchanged `register-sale-core`: authenticated seller, buyer lock, commission, Meta Purchase as today; `sales/sanad_<activationId>` created once at the configured price), `/api/sanad/plans` (admin), `/api/cron/sanad-subscriptions` every 10 min, simulator wiring, MCP read-only entries, indexes. API contract: `docs/sanad/G-T2-API.md`.
+  - a86f857 — T3: `/dashboard/sanad/plans` «باقات سند»; the inbox «تفعيل سند» / «تجديد سند» dialog in the «سند» row; simulator plan picker + «انهي الاشتراك».
+  - 57c1d98 — review fixes (below).
+- **Decisions taken in this phase:**
+  - **Owner (DECISIONS #36): prices are config the owner edits on «باقات سند»;** the activation snapshots the price into the activation and the sale. Unpriced plan = not sellable. Seeds: engineers 990 / 750 (renewal or past buyer) from the brief; accountants empty. This closes the "accountant price" item.
+  - Claude: seats 20 per track (editable); guarantee targets 30 / 30, extension step 7 days, guarantee-2 at 15 approved sends without an interview (all editable).
+  - **While Sanad is dry**, «تفعيل سند» is admin-only and a test: no sale, no seat, no guarantee, nothing sent to the customer. The simulator is always test.
+  - **The moderator can't type an amount.** The dialog asks for the plan, the payment method and «اتأكدت إن الفلوس وصلت».
+  - **A renewal** (while active, same track) stacks a period on `endsAtMs`; after expiry it is a new term (takes a seat again).
+  - **Expiry sends no message** (S3). The customer's next message gets one «اشتراكك خلص…» notice, then the normal paywall. `state.paid` stays set, so the F8 90-day purge never deletes a lapsed subscriber (subscriber retention is still a later phase).
+  - **Only the original seller can re-trigger a failed sale** on «كمّل»; anyone else only finishes the steps after a recorded sale. A failed sale keeps its seat up to 2 h for that retry, then the cron abandons it.
+- **Rules later phases rely on:**
+  - Phases I/J call `recordGuaranteeProgress(db, convId, { kind: 'email_send' | 'kit_delivered' | 'approved_send' | 'interview_reported', atMs })` — kits count only for accountants.
+  - "Paying now" = `sanad_subscriptions.status === 'active'` (or the engine's entitled); proactive digests (J) go only to those.
+  - The cron `sanad-subscriptions` is in `deploy/vps/cveeez-dash.cron` (auto-synced by the deploy).
+- **Reviewed:** Gemini 3.8 Flash low on the back end: 7 findings → 3 accepted and fixed (57c1d98: resume never falls back to another operator's sale recorder; a 'subscribed' activation with an unresolvable conversation finishes after 2 h; waitlist removal only touches waiting entries), 1 kept as a known limit (early renewal, below), 3 not supported by the code. Codex xhigh (fresh, read-only, after its usage limit reset): 6 findings, all real → 4 fixed inline by Claude (expiry no longer lifts STOP / erasure; an overdue renewal starts now, never in the past; the dialog closes and takes a fresh key after «كمّل» or a pending activation; the plans page refuses non-numeric fields instead of saving them as "no limit"), 2 kept as known limits (below). **Loop closed**: nothing critical or major left open in code that runs today.
+- **Tests:** `npx tsc --noEmit` clean; 57/57 `npm test -- sanad-` (new: `sanad-plans`, `sanad-subscriptions-route`); 19/19 emulator suites (new: `sanad-emu-plans` — duplicate/concurrent activation, last-seat race, renewal stacking, expiry vs renewal, guarantee extension, guarantee-2, sale failure + retry, resume/abandon; `sanad-emu-plans-sale` — the real sale path, price change between activations, a later CV sale on the same chat, dry = no sale, unpriced = refused); access-routes, mcp, sanad-authz green. Pre-existing guard failures unchanged (sendpulse, entity-drawer).
+- **Visual check:** «باقات سند» on production at 1366 and 1900 px, view only (nothing saved): loads the seed config, unpriced accountant plans flagged, no console errors. **The inbox «تفعيل سند» dialog was not looked at yet**: it renders only for a session on `SANAD_GATEWAY_SESSIONS`.
+- **Live:** code deployed (inert). Firestore indexes deployed by Claude on 2026-11-22 (additive; 3 old indexes not in the file were left alone). Nothing changes for anyone until 99 is allowlisted.
+- **To start staff testing on 99** (owner approval needed — Phase E's decision said it waits for Phase G, which is now built): `SANAD_GATEWAY_SESSIONS=gw_cveeez_9b887060` in the VPS `.env` + rollout → «تحديث الويب هوك» → `/dashboard/sanad/gateway`: inventory, mode transfer_only → an admin presses «حوّل لسند» on a test chat, and «تفعيل سند» after the funnel (dry: test activation, nothing sent). Then check the «سند» row and the dialog at 1366 and 1900 px.
+- **Known limits:**
+  - An **early renewal** (before the current period ends) moves `endsAtMs` forward, so the current period's unmet guarantee is never auto-extended; ops use «مدّ أيام».
+  - Seat caps are per track only (the brief's per-city split is not built).
+  - The waitlist is a list for staff; nobody is notified when a seat frees up.
+  - If the expiry turn finds the conversation busy, it is retried at the next cron run (≤ 10 min); a message in that window is still answered as a subscriber (Codex G-2, rare).
+  - **Guarantee-2 can't be granted once the subscription has lapsed** (Codex G-4). Nothing sets it to "due" yet (approved sends come in Phase J); Phase J/K must grant it before expiry or support a grant that reactivates.
 
 - **G1 Mark paid:** the moderator handles payment in the same conversation and presses **«تفعيل سند»** in the conversation panel.
   - **Sale reference** (Y12): activation points to one manually verified Sanad payment, recorded through the existing sale path (`register-sale-core`) with the authenticated seller and the product id. It has an idempotent activation id.
@@ -922,7 +952,7 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 - Sanad's sub-cap on 99 (default 30/day, set from E7).
 - Telegram allowlist.
 - Other gateway numbers after the 99 week.
-- **Accountant plan price** (DECISIONS #32). The owner sets it before Phase M.
+- ~~Accountant plan price (DECISIONS #32)~~ — closed by #36: every price is set by the owner on «باقات سند»; accountant plans can't be sold until priced.
 
 **Known limits of the Phase B pool, to close before allocation (Phase H)** — from code reviews B1–B3 (`docs/sanad/reviews/b*-codex.md`):
 - **Cross-source double count.** A Telegram post with no employer name is keyed by its apply inbox, and is never matched to a website employer, because an agency's inbox says nothing about the client (B3-R1). So the same job on Telegram and JSearch can count twice in the supply report until the Phase F LLM parse supplies the employer name.

@@ -20,7 +20,9 @@ export function applyPaidPeriod(sub: Subscription | null, input: {
   canAppend(current);
   if (input.kind === 'renewal' && (current.status !== 'active' || current.track !== input.plan.track || current.endsAtMs === null)) throw new Error('invalid_renewal');
   if (current.status === 'active' && current.test !== input.test) throw new Error('test_mode_change');
-  const startMs = input.kind === 'renewal' ? current.endsAtMs! : input.nowMs;
+  // A renewal stacks on the current end — unless that end has already passed (expiry not processed yet), in
+  // which case the paid days start now, never in the past.
+  const startMs = input.kind === 'renewal' ? Math.max(current.endsAtMs!, input.nowMs) : input.nowMs;
   const period: Period = { activationId: input.activationId, planId: input.plan.id, priceEgp: input.priceEgp,
     startMs, endMs: startMs + input.plan.durationDays * DAY_MS, kind: input.kind, by: input.by,
     guarantee: input.test ? null : { type: guaranteeTypeFor(input.plan.track), target: input.target, count: 0, approvedSends: 0, interviewReported: false } };

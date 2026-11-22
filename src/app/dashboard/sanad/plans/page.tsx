@@ -96,6 +96,17 @@ export default function SanadPlansPage() {
   async function save() {
     if (!draft) return;
     setSaveErrors([]); setSaved(false);
+    // JSON turns NaN into null, which the server reads as "no price" / "no seat limit": refuse it here instead.
+    const bad = (v: number | null, nullable: boolean) => v === null ? !nullable : !Number.isInteger(v);
+    const local = [
+      ...draft.plans.flatMap(p => [bad(p.priceEgp, true) ? `سعر "${p.labelAr}" لازم يكون رقم صحيح أو فاضي` : '',
+        bad(p.durationDays, false) ? `أيام "${p.labelAr}" لازم تكون رقم صحيح` : '']),
+      ...(['engineering', 'accounting'] as Track[]).map(t => bad(draft.seats[t], true) ? `أماكن ال${TRACK[t]} لازم تكون رقم صحيح أو فاضية` : ''),
+      ...(['engineering', 'accounting'] as Track[]).map(t => bad(draft.guarantee.target[t], false) ? `ضمان ال${TRACK[t]} لازم يكون رقم صحيح` : ''),
+      bad(draft.guarantee.extendStepDays, false) ? 'أيام المدّ لازم تكون رقم صحيح' : '',
+      bad(draft.guarantee.guarantee2ApprovedSends, false) ? 'رقم ضمان 2 لازم يكون رقم صحيح' : '',
+    ].filter(Boolean);
+    if (local.length) { setSaveErrors(local); return; }
     if (await post({ action: 'save', config: draft })) { await load(); setSaved(true); }
   }
   async function act(body: Record<string, unknown>) {
