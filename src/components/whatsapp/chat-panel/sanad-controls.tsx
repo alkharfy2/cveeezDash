@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useLanguage } from '@/contexts/LanguageContext';
 import { apiFetch } from '@/lib/api-client';
 import type { ConversationItem } from '../conversation-list';
+import { SanadActivateButton, sanadSubscriptionChip, useSanadActivation } from './sanad-activate';
 
 interface SanadSnapshot {
   eligible: boolean; action: 'transfer' | 'return'; reasonIfNot?: string; sessionMode: string;
@@ -23,6 +24,7 @@ export function useSanadControl(conversationId: string | undefined, channel: str
   const request = useRef<{ key: string; promise: Promise<SanadSnapshot> } | null>(null);
   const active = useRef(key), posting = useRef(false);
   const { t } = useLanguage();
+  const activation = useSanadActivation(conversationId, channel, liveSanad?.seq, hasSanad, session);
   active.current = key;
   useEffect(() => {
     let cancelled = false;
@@ -53,6 +55,7 @@ export function useSanadControl(conversationId: string | undefined, channel: str
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: key, action: data.action }) });
       const body = await response.json();
       if (!response.ok) throw new SanadApiError(body.error);
+      activation.refresh();
       if (active.current === key) setState({ key, data: { ...data, eligible: false,
         sanad: body.sanad !== undefined ? body.sanad : { owner: 'sanad', stage: body.stage,
           seq: (data.sanad?.seq ?? 0) + 1, handoff: null } } });
@@ -60,12 +63,14 @@ export function useSanadControl(conversationId: string | undefined, channel: str
       if (active.current === key) setError({ key, text: e instanceof SanadApiError ? e.message : '' });
     } finally { posting.current = false; setPending(false); }
   }
-  return { data, error: error && error.key === key ? error.text : null, pending, act };
+  return { data, error: error && error.key === key ? error.text : null, pending, act, activation };
 }
 export function SanadControl({ control, compact = false }: { control: ReturnType<typeof useSanadControl>; compact?: boolean }) {
-  const { t } = useLanguage(), { data, error, pending, act } = control;
+  const { t, language } = useLanguage(), { data, error, pending, act, activation } = control;
   if (!data) return error === null ? null : <p role="alert" className="break-words text-xs text-destructive">{error || t('inbox.sanad.error')}</p>;
-  if (!data.eligible && !data.sanad) return null;
+  const canActivate = !!activation.data && (activation.data.eligible || !!activation.data.pendingActivation);
+  if (!data.eligible && !data.sanad && !canActivate) return null;
+  const chip = sanadSubscriptionChip(activation, t, language);
   const detail = data?.sanad?.handoff?.reason ?? data?.sanad?.stage;
   const detailKey = detail ? `inbox.sanad.detail.${detail}` : '';
   const detailText = detailKey && t(detailKey) !== detailKey ? t(detailKey) : '';
@@ -73,11 +78,12 @@ export function SanadControl({ control, compact = false }: { control: ReturnType
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs text-muted-foreground">{t('inbox.sanad.name')}</span>
       <Badge variant="secondary" className="max-w-full whitespace-normal text-[10px]">
-        {t(data?.sanad?.owner === 'sanad' ? 'inbox.sanad.owned' : 'inbox.sanad.human')}{detailText && ` · ${detailText}`}
+        {t(data?.sanad?.owner === 'sanad' ? 'inbox.sanad.owned' : 'inbox.sanad.human')}{detailText && ` · ${detailText}`}{chip && ` · ${chip}`}
       </Badge>
       {data?.eligible && <Button size="sm" variant="outline" className="h-8 min-h-0 px-2 text-xs" disabled={pending} onClick={() => void act()}>
         {t(pending ? 'inbox.sanad.pending' : data.action === 'return' ? 'inbox.sanad.return' : 'inbox.sanad.transfer')}
       </Button>}
+      {canActivate && <SanadActivateButton activation={activation} />}
     </div>
     {error !== null && <p role="alert" className="break-words text-xs text-destructive">{error || t('inbox.sanad.error')}</p>}
   </div>;

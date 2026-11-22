@@ -19,6 +19,8 @@ interface Snapshot {
   moderatorActive?: boolean; previewClaim?: { status: string; attempts: number; replacements: number } | null;
   handoffs?: HandoffEvent[]; events?: FunnelEvent[];
   capabilities?: ReturnType<typeof simCapabilities>;
+  plans?: { id: string; labelAr: string; priceEgp: number | null; durationDays: number }[];
+  subscription?: { status: string; planId: string | null; endsAtMs: number | null } | null;
 }
 const STAGE: Record<FunnelStage, string> = {
   new: 'جديدة', routing: 'تحديد الطلب', consent: 'الموافقة', awaiting_cv: 'منتظر السيرة', collecting: 'تجميع السيرة',
@@ -30,7 +32,7 @@ const EVENT: Record<string, string> = {
   consent_asked: 'طلب الموافقة', consent_granted: 'وافق على المعالجة', consent_refused: 'رفض المعالجة', cv_received: 'استلام السيرة',
   extraction_failed: 'تعذر استخراج البيانات', card_shown: 'عرض البيانات', card_edited: 'تعديل البيانات', card_confirmed: 'تأكيد البيانات',
   preview_shown: 'عرض المعاينة', preview_none: 'مفيش نتائج معاينة', preview_used_before: 'المعاينة مستخدمة قبل كده', pitch_sent: 'عرض الاشتراك',
-  subscribe_requested: 'طلب الاشتراك', handoff: 'تحويل للفريق', returned_to_sanad: 'رجوع لسند', activated: 'تفعيل الاشتراك',
+  subscribe_requested: 'طلب الاشتراك', handoff: 'تحويل للفريق', returned_to_sanad: 'رجوع لسند', activated: 'تفعيل الاشتراك', renewed: 'تجديد', expired: 'انتهاء الاشتراك',
   onboarding_done: 'اكتمال أسئلة الاشتراك', apply_consent_granted: 'وافق على التقديم', apply_consent_refused: 'رفض التقديم', erased: 'طلب المسح', stopped: 'إيقاف',
 };
 const REASON: Record<string, string> = {
@@ -42,7 +44,7 @@ const ERROR: Record<string, string> = {
   disabled: 'محاكي سند مش متفعّل على السيرفر دلوقتي.', id_key_missing: 'مفتاح حماية مُعرّفات سند مش متظبط. محتاج مسؤول السيرفر يظبطه.',
   storage_unconfigured: 'التخزين الخاص بسند مش متظبط. محتاج مسؤول السيرفر يكمّل إعداده.', forbidden: 'الصفحة دي للأدمن بس.',
   synthetic_no_files: 'المحادثة الوهمية بتقبل نصوص بس. استخدم السير التجريبية الجاهزة.', invalid_label: 'اكتب اسم من حرف لـ٤٠ حرف: حروف أو أرقام أو مسافات أو شرطة.',
-  invalid_text: 'اكتب رسالة لحد ٤٠٠٠ حرف.', file_too_large: 'الملف أكبر من ١٠ ميجا.', invalid_file: 'اختار ملف صالح.', not_found: 'المحادثة مش موجودة.',
+  invalid_text: 'اكتب رسالة لحد ٤٠٠٠ حرف.', file_too_large: 'الملف أكبر من ١٠ ميجا.', invalid_file: 'اختار ملف صالح.', not_found: 'المحادثة مش موجودة.', no_subscription: 'مفيش اشتراك نشط.', plan_unavailable: 'الباقة دي مش متاحة.', invalid_plan_id: 'اختار باقة.', track_change: 'التجديد لازم يكون بنفس التخصص.',
 };
 const date = (ms: number) => new Date(ms).toLocaleString('ar-EG-u-nu-latn');
 const field = 'w-full min-w-0 rounded-md border bg-background p-2 text-sm';
@@ -65,6 +67,7 @@ export default function SanadSimulatorPage() {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [planId, setPlanId] = useState('');
   const end = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
@@ -134,7 +137,7 @@ export default function SanadSimulatorPage() {
     inFlight.current = true; setPending(true); setNotice('');
     try {
       const response = await apiFetch('/api/sanad/sim/action', { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ label: selected, action: actionName, value }) });
+        body: JSON.stringify({ label: selected, action: actionName, value, ...(actionName === 'activate' ? { planId: planId || data.plans?.[0]?.id } : {}) }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error);
       if (body.status === 'busy') setNotice('سند لسه بيرد على الرسالة اللي فاتت');
@@ -201,7 +204,18 @@ export default function SanadSimulatorPage() {
             {({ claimed: 'محجوزة', shown: 'اتعرضت', none: 'مفيش نتائج' } as Record<string, string>)[data.previewClaim.status] ?? '—'}
             <p className="text-xs text-muted-foreground">محاولات: {data.previewClaim.attempts} · استبدالات: {data.previewClaim.replacements}</p></> : 'لسه مفيش'}</div>
           {data.handoffs?.[0] && <div className="border-t pt-3"><p className="font-medium">آخر تحويل: {REASON[data.handoffs[0].reason]}</p><p className="whitespace-pre-wrap text-xs text-muted-foreground">{data.handoffs[0].noteAr}</p></div>}
-          <div className="space-y-2 border-t pt-3"><div className="flex flex-wrap gap-2"><Button size="sm" disabled={pending} onClick={() => void action('activate')}>تفعيل (محاكاة)</Button><Button variant="outline" size="sm" disabled={pending} onClick={() => void action('return')}>رجّع لسند</Button></div>
+          <div className="space-y-2 border-t pt-3">
+            <label className="block space-y-1"><span className="text-xs text-muted-foreground">الباقة</span>
+              <select className={field} value={planId || data.plans?.[0]?.id || ''} disabled={pending} onChange={e => setPlanId(e.target.value)}>
+                {(data.plans ?? []).map(p => <option key={p.id} value={p.id}>{p.labelAr} – {p.priceEgp === null ? 'من غير سعر' : `${p.priceEgp} جنيه`} – {p.durationDays} يوم</option>)}
+              </select></label>
+            {data.subscription && data.subscription.status !== 'none' && <p className="text-xs text-muted-foreground">
+              الاشتراك: {data.subscription.status === 'active' ? 'نشط' : 'خلص'}
+              {data.subscription.endsAtMs ? ` · لحد ${date(data.subscription.endsAtMs)}` : ''}</p>}
+            <div className="flex flex-wrap gap-2"><Button size="sm" disabled={pending || !data.plans?.length} onClick={() => void action('activate')}>
+              {data.subscription?.status === 'active' ? 'تجديد (محاكاة)' : 'تفعيل (محاكاة)'}</Button>
+              {data.subscription?.status === 'active' && <Button variant="outline" size="sm" disabled={pending} onClick={() => void action('expire')}>انهي الاشتراك (محاكاة)</Button>}
+              <Button variant="outline" size="sm" disabled={pending} onClick={() => void action('return')}>رجّع لسند</Button></div>
             <label className="flex items-center gap-2"><input type="checkbox" role="switch" checked={data.moderatorActive !== false} disabled={pending} onChange={e => void action('set_moderator', e.target.checked)} />فيه مودريتور شغال؟</label>
             {confirmReset ? <div role="alert" className="space-y-2 rounded-md border p-2"><p>هنمسح سجل المحادثة ونحذف ملفاتها الخاصة، وتقدر تبدأ بنفس الاسم من جديد. متأكد؟</p><div className="flex flex-wrap gap-2"><Button size="sm" variant="destructive" disabled={pending} onClick={() => void action('reset')}>أيوه، امسح</Button><Button size="sm" variant="outline" disabled={pending} onClick={() => setConfirmReset(false)}>إلغاء</Button></div></div>
               : <Button variant="ghost" size="sm" className="text-destructive" disabled={pending} onClick={() => setConfirmReset(true)}>امسح المحادثة دي</Button>}

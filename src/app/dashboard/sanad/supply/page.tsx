@@ -158,6 +158,7 @@ export default function SanadSupplyPage() {
       <nav className="flex flex-wrap gap-4 text-sm text-primary underline">
         <Link href="/dashboard/sanad/sim">محاكي سند</Link>
         <Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link>
+        <Link href="/dashboard/sanad/plans">باقات سند</Link>
       </nav>
       <div className="flex items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>{loading ? 'بيحمّل…' : 'تحديث'}</Button>

@@ -1,0 +1,239 @@
+'use client';
+
+// Arabic-only internal admin tool, like Sanad's supply, simulator and gateway pages.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { PageHeader } from '@/components/ds';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { apiFetch } from '@/lib/api-client';
+
+type Track = 'engineering' | 'accounting';
+interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; active: boolean }
+interface Config {
+  version: 1; plans: Plan[]; seats: Record<Track, number | null>;
+  guarantee: { target: Record<Track, number>; extendStepDays: number; guarantee2ApprovedSends: number };
+  updatedBy: string | null; updatedAtMs: number | null;
+}
+interface SubscriptionRow {
+  convId: string; transport: 'gateway' | 'sim'; test: boolean; status: 'active' | 'expired' | 'ended'; track: Track | null;
+  planId: string | null; endsAtMs: number | null; expiredAtMs: number | null;
+  flags: { guaranteeExtended?: boolean; guarantee2?: 'due' | 'granted' };
+  guarantee: { target: number; count: number } | null; clientName: string | null; gatewayConversationId: string | null; stage: string | null;
+}
+interface Snapshot {
+  config: Config; defaultsUsed: boolean; seats: Record<Track, { held: number; cap: number | null }>;
+  subscriptions: SubscriptionRow[];
+  waitlist: { convId: string; track: Track; atMs: number; clientName: string | null; gatewayConversationId: string | null }[];
+  pendingActivations: { activationId: string; status: string; planId: string; createdAtMs: number; by: { name: string | null } }[];
+  audit: { byName: string; atMs: number }[];
+}
+const TRACK: Record<Track, string> = { engineering: 'مهندسين', accounting: 'محاسبين' };
+const STATUS: Record<SubscriptionRow['status'], string> = { active: 'نشط', expired: 'خلص', ended: 'اتلغى' };
+const PENDING: Record<string, string> = { reserved: 'محجوز – لسه البيع', sale_recorded: 'البيع اتسجل', subscribed: 'مستني رسالة سند' };
+const ERRORS: Record<string, string> = {
+  forbidden: 'الصفحة دي للأدمن بس.', not_active: 'الاشتراك مش نشط.', other_activation_pending: 'فيه تفعيل لسه بيكمّل على المحادثة دي.',
+  guarantee2_not_due: 'ضمان 2 مش مستحق.', invalid_days: 'عدد الأيام لازم يكون من 1 لـ 90.', invalid_reason: 'السبب طويل (200 حرف بالكتير).',
+  period_limit: 'الاشتراك وصل لأقصى عدد فترات.', no_subscription: 'مفيش اشتراك.', invalid_extension: 'بيانات المدّ مش صحيحة.',
+};
+// One formatter for the page (a formatter per call leaked memory on the server before).
+const dateFormat = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'numeric', year: 'numeric' });
+const dateTimeFormat = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' });
+const field = 'w-full min-w-0 rounded-md border bg-background px-2 py-1.5 text-sm';
+const numberOrNull = (value: string): number | null => value.trim() === '' ? null : Number(value);
+
+function NumberField({ label, value, onChange, placeholder }: { label: string; value: number | null; onChange(v: number | null): void; placeholder?: string }) {
+  return <label className="block min-w-0 space-y-1"><span className="text-xs text-muted-foreground">{label}</span>
+    <input className={field} inputMode="numeric" dir="ltr" value={value === null || Number.isNaN(value) ? '' : String(value)}
+      placeholder={placeholder} onChange={e => onChange(numberOrNull(e.target.value))} /></label>;
+}
+
+export default function SanadPlansPage() {
+  const [data, setData] = useState<Snapshot | null>(null), [draft, setDraft] = useState<Config | null>(null);
+  const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
+  const [error, setError] = useState(''), [saveErrors, setSaveErrors] = useState<string[]>([]), [saved, setSaved] = useState(false);
+  const [extend, setExtend] = useState<{ convId: string; days: string; reason: string } | null>(null);
+  const [confirmEnd, setConfirmEnd] = useState<string | null>(null);
+  const alive = useRef(true);
+  const load = useCallback(async () => {
+    const response = await apiFetch('/api/sanad/plans', { cache: 'no-store' });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error);
+    if (alive.current) { setData(body); setDraft(structuredClone(body.config)); }
+  }, []);
+  useEffect(() => {
+    alive.current = true;
+    void load().catch(e => setError(ERRORS[e.message] ?? 'تعذر تحميل الباقات.')).finally(() => setLoading(false));
+    return () => { alive.current = false; };
+  }, [load]);
+  const dirty = useMemo(() => !!data && !!draft && JSON.stringify(data.config) !== JSON.stringify(draft), [data, draft]);
+  const savedIds = useMemo(() => new Set(data?.config.plans.map(p => p.id) ?? []), [data]);
+  const planLabel = (id: string | null) => data?.config.plans.find(p => p.id === id)?.labelAr ?? id ?? '—';
+  const setPlan = (index: number, patch: Partial<Plan>) => setDraft(d => d && { ...d, plans: d.plans.map((p, i) => i === index ? { ...p, ...patch } : p) });
+  function addPlan(track: Track) {
+    setDraft(d => {
+      if (!d) return d;
+      const prefix = track === 'engineering' ? 'sanad_eng_' : 'sanad_acc_';
+      let n = 1; while (d.plans.some(p => p.id === `${prefix}${n}`)) n++;
+      return { ...d, plans: [...d.plans, { id: `${prefix}${n}`, track, labelAr: `سند ${TRACK[track]} – باقة جديدة`, priceEgp: null, durationDays: 30, returning: false, active: true }] };
+    });
+  }
+  async function post(body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+    setBusy(true); setError('');
+    try {
+      const response = await apiFetch('/api/sanad/plans', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const result = await response.json();
+      if (!response.ok) {
+        if (result.error === 'invalid_config' && Array.isArray(result.errors)) setSaveErrors(result.errors);
+        else setError(ERRORS[result.error] ?? 'تعذر تنفيذ الطلب. حاول تاني.');
+        return null;
+      }
+      return result;
+    } catch { setError('تعذر الاتصال بالخادم.'); return null; }
+    finally { if (alive.current) setBusy(false); }
+  }
+  async function save() {
+    if (!draft) return;
+    setSaveErrors([]); setSaved(false);
+    if (await post({ action: 'save', config: draft })) { await load(); setSaved(true); }
+  }
+  async function act(body: Record<string, unknown>) {
+    if (await post(body)) { setExtend(null); setConfirmEnd(null); await load(); }
+  }
+  if (loading) return <div dir="rtl" className="p-6 text-sm text-muted-foreground">بيحمّل…</div>;
+  return <div dir="rtl" className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">
+    <PageHeader title="باقات سند" description="الأسعار والأماكن والضمان، والمشتركين وقائمة الانتظار. السعر بيتحدد من هنا بس." />
+    <nav className="flex flex-wrap gap-4 text-sm text-primary underline">
+      <Link href="/dashboard/sanad/supply">الوظايف المتاحة</Link><Link href="/dashboard/sanad/sim">محاكي سند</Link>
+      <Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link>
+    </nav>
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {draft && data && <>
+      {data.defaultsUsed && <p className="rounded-md border bg-muted p-3 text-sm">دي الإعدادات المبدئية؛ لسه محدش حفظ إعدادات. أول «احفظ» بيثبّتها.</p>}
+      <Card className="min-w-0">
+        <CardHeader><CardTitle className="text-lg">الباقات والأسعار</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead><tr className="border-b text-right text-xs text-muted-foreground">
+                <th className="p-2 font-normal">الاسم</th><th className="p-2 font-normal">التخصص</th><th className="w-28 p-2 font-normal">السعر (جنيه)</th>
+                <th className="w-20 p-2 font-normal">الأيام</th><th className="w-36 p-2 font-normal">تجديد / عميل سابق</th><th className="w-28 p-2 font-normal">الحالة</th>
+              </tr></thead>
+              <tbody>{draft.plans.map((p, i) => <tr key={p.id} className="border-b align-top last:border-0">
+                <td className="p-2"><input className={field} value={p.labelAr} maxLength={60} onChange={e => setPlan(i, { labelAr: e.target.value })} />
+                  {p.active && p.priceEgp === null && <p className="mt-1 text-xs text-destructive">السعر مش متحدد – مش هيتباع</p>}</td>
+                <td className="p-2">{savedIds.has(p.id) ? <span className="inline-block py-1.5">{TRACK[p.track]}</span>
+                  : <select className={field} value={p.track} onChange={e => setPlan(i, { track: e.target.value as Track })}>
+                    <option value="engineering">مهندسين</option><option value="accounting">محاسبين</option></select>}</td>
+                <td className="p-2"><input className={field} inputMode="numeric" dir="ltr" placeholder="مش متحدد"
+                  value={p.priceEgp === null ? '' : String(p.priceEgp)} onChange={e => setPlan(i, { priceEgp: numberOrNull(e.target.value) })} /></td>
+                <td className="p-2"><input className={field} inputMode="numeric" dir="ltr" value={Number.isNaN(p.durationDays) ? '' : String(p.durationDays)}
+                  onChange={e => setPlan(i, { durationDays: Number(e.target.value) })} /></td>
+                <td className="p-2"><select className={field} value={p.returning ? 'yes' : 'no'} onChange={e => setPlan(i, { returning: e.target.value === 'yes' })}>
+                  <option value="no">لا</option><option value="yes">أيوه</option></select></td>
+                <td className="p-2"><select className={field} value={p.active ? 'on' : 'off'} onChange={e => setPlan(i, { active: e.target.value === 'on' })}>
+                  <option value="on">مفعّلة</option><option value="off">موقوفة</option></select></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => addPlan('engineering')}>إضافة باقة مهندسين</Button>
+            <Button size="sm" variant="outline" onClick={() => addPlan('accounting')}>إضافة باقة محاسبين</Button>
+          </div>
+          <p className="text-xs text-muted-foreground">السعر بيتسجّل وقت التفعيل؛ تغييره مش بيغيّر اشتراكات اتفعّلت قبل كده. الباقة مبتتمسحش — وقّفها بدل كده.</p>
+        </CardContent>
+      </Card>
+      <div className="grid min-w-0 gap-5 md:grid-cols-2">
+        <Card className="min-w-0">
+          <CardHeader><CardTitle className="text-lg">الأماكن</CardTitle></CardHeader>
+          <CardContent className="space-y-4">{(['engineering', 'accounting'] as Track[]).map(t => <div key={t} className="flex flex-wrap items-end gap-3">
+            <div className="w-40"><NumberField label={`عدد أماكن ال${TRACK[t]}`} value={draft.seats[t]} placeholder="بدون حد"
+              onChange={v => setDraft(d => d && { ...d, seats: { ...d.seats, [t]: v } })} /></div>
+            <p className="pb-2 text-sm text-muted-foreground">محجوز {data.seats[t].held}</p>
+          </div>)}</CardContent>
+        </Card>
+        <Card className="min-w-0">
+          <CardHeader><CardTitle className="text-lg">الضمان</CardTitle></CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            <NumberField label="مهندسين: تقديمات بالإيميل في الشهر" value={draft.guarantee.target.engineering}
+              onChange={v => setDraft(d => d && { ...d, guarantee: { ...d.guarantee, target: { ...d.guarantee.target, engineering: v ?? NaN } } })} />
+            <NumberField label="محاسبين: وظايف بملف مفصّل أو إيميل" value={draft.guarantee.target.accounting}
+              onChange={v => setDraft(d => d && { ...d, guarantee: { ...d.guarantee, target: { ...d.guarantee.target, accounting: v ?? NaN } } })} />
+            <NumberField label="أيام المدّ لو الضمان ماكملش" value={draft.guarantee.extendStepDays}
+              onChange={v => setDraft(d => d && { ...d, guarantee: { ...d.guarantee, extendStepDays: v ?? NaN } })} />
+            <NumberField label="ضمان 2: تقديمات موافق عليها من غير مقابلة" value={draft.guarantee.guarantee2ApprovedSends}
+              onChange={v => setDraft(d => d && { ...d, guarantee: { ...d.guarantee, guarantee2ApprovedSends: v ?? NaN } })} />
+          </CardContent>
+        </Card>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button disabled={busy || !dirty} onClick={() => void save()}>{busy ? 'بيحفظ…' : 'احفظ'}</Button>
+        {dirty && <Button variant="outline" disabled={busy} onClick={() => { setDraft(structuredClone(data.config)); setSaveErrors([]); }}>رجّع زي ما كان</Button>}
+        {saved && !dirty && <span role="status" className="text-sm text-muted-foreground">اتحفظ ✓</span>}
+        {data.audit[0] && <span className="text-xs text-muted-foreground">آخر تعديل: {data.audit[0].byName} – {dateTimeFormat.format(data.audit[0].atMs)}</span>}
+      </div>
+      {saveErrors.length > 0 && <ul role="alert" className="list-disc space-y-1 pr-5 text-sm text-destructive">{saveErrors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+
+      <Card className="min-w-0">
+        <CardHeader><CardTitle className="text-lg">المشتركين</CardTitle></CardHeader>
+        <CardContent>{data.subscriptions.length === 0 ? <p className="text-sm text-muted-foreground">مفيش مشتركين لسه.</p> :
+          <div className="overflow-x-auto"><table className="w-full min-w-[860px] text-sm">
+            <thead><tr className="border-b text-right text-xs text-muted-foreground">
+              <th className="p-2 font-normal">العميل</th><th className="p-2 font-normal">الباقة</th><th className="p-2 font-normal">الحالة</th>
+              <th className="p-2 font-normal">لحد</th><th className="p-2 font-normal">الضمان</th><th className="p-2 font-normal">إجراءات</th>
+            </tr></thead>
+            <tbody>{data.subscriptions.map(s => <tr key={s.convId} className="border-b align-top last:border-0">
+              <td className="p-2">{s.gatewayConversationId
+                ? <Link className="text-primary underline" href={`/dashboard/whatsapp?conversation=${encodeURIComponent(s.gatewayConversationId)}&channel=gateway`}>{s.clientName || 'محادثة'}</Link>
+                : <span>{s.clientName || '—'}</span>}
+                {s.track && <p className="text-xs text-muted-foreground">{TRACK[s.track]}</p>}</td>
+              <td className="p-2">{planLabel(s.planId)}</td>
+              <td className="p-2"><div className="flex flex-wrap gap-1">
+                <Badge variant={s.status === 'active' ? 'secondary' : 'outline'}>{STATUS[s.status]}</Badge>
+                {s.test && <Badge variant="outline">تجربة</Badge>}</div></td>
+              <td className="p-2 whitespace-nowrap">{s.endsAtMs ? dateFormat.format(s.endsAtMs) : '—'}</td>
+              <td className="p-2">{s.guarantee ? `${s.guarantee.count} من ${s.guarantee.target}` : '—'}
+                <div className="text-xs text-muted-foreground">{[s.flags.guaranteeExtended && 'الضمان اتمد',
+                  s.flags.guarantee2 === 'due' && 'ضمان 2 مستحق', s.flags.guarantee2 === 'granted' && 'ضمان 2 اتمنح'].filter(Boolean).join(' · ')}</div></td>
+              <td className="p-2">{s.status !== 'active' ? null : extend?.convId === s.convId
+                ? <div className="flex min-w-[260px] flex-wrap items-end gap-2">
+                  <div className="w-20"><NumberField label="أيام" value={numberOrNull(extend.days)} onChange={v => setExtend({ ...extend, days: v === null ? '' : String(v) })} /></div>
+                  <label className="block min-w-0 flex-1 space-y-1"><span className="text-xs text-muted-foreground">السبب</span>
+                    <input className={field} maxLength={200} value={extend.reason} onChange={e => setExtend({ ...extend, reason: e.target.value })} /></label>
+                  <Button size="sm" disabled={busy || !extend.days} onClick={() => void act({ action: 'extend', convId: s.convId, days: Number(extend.days), reasonAr: extend.reason })}>تأكيد</Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setExtend(null)}>إلغاء</Button></div>
+                : confirmEnd === s.convId
+                ? <div className="flex flex-wrap items-center gap-2"><span className="text-xs">ينتهي دلوقتي؟</span>
+                  <Button size="sm" variant="destructive" disabled={busy} onClick={() => void act({ action: 'end', convId: s.convId })}>أيوه، انهيه</Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmEnd(null)}>لا</Button></div>
+                : <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => { setConfirmEnd(null); setExtend({ convId: s.convId, days: '7', reason: '' }); }}>مدّ أيام</Button>
+                  {s.flags.guarantee2 === 'due' && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act({ action: 'grant_guarantee2', convId: s.convId })}>منحة شهر (ضمان 2)</Button>}
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => { setExtend(null); setConfirmEnd(s.convId); }}>إنهاء الاشتراك</Button></div>}</td>
+            </tr>)}</tbody>
+          </table></div>}</CardContent>
+      </Card>
+
+      <Card className="min-w-0">
+        <CardHeader><CardTitle className="text-lg">قائمة الانتظار</CardTitle></CardHeader>
+        <CardContent>{data.waitlist.length === 0 ? <p className="text-sm text-muted-foreground">القائمة فاضية.</p> :
+          <ul className="divide-y text-sm">{data.waitlist.map(w => <li key={w.convId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span>{w.gatewayConversationId
+              ? <Link className="text-primary underline" href={`/dashboard/whatsapp?conversation=${encodeURIComponent(w.gatewayConversationId)}&channel=gateway`}>{w.clientName || 'محادثة'}</Link>
+              : w.clientName || '—'} · {TRACK[w.track]} · من {dateFormat.format(w.atMs)}</span>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void act({ action: 'remove_waitlist', convId: w.convId })}>شيل من القائمة</Button>
+          </li>)}</ul>}</CardContent>
+      </Card>
+
+      {data.pendingActivations.length > 0 && <Card className="min-w-0">
+        <CardHeader><CardTitle className="text-lg">تفعيلات معلّقة</CardTitle></CardHeader>
+        <CardContent><ul className="divide-y text-sm">{data.pendingActivations.map(a => <li key={a.activationId} className="py-2">
+          {planLabel(a.planId)} · {PENDING[a.status] ?? a.status} · {a.by.name ?? ''} · {dateTimeFormat.format(a.createdAtMs)}
+          <span className="text-xs text-muted-foreground" dir="ltr"> ({a.activationId.slice(4, 12)})</span>
+        </li>)}</ul>
+        <p className="mt-2 text-xs text-muted-foreground">بتكمل لوحدها كل 10 دقايق، أو من زرار «كمّل» في المحادثة.</p></CardContent>
+      </Card>}
+    </>}
+  </div>;
+}

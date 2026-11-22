@@ -1,0 +1,149 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { apiFetch } from '@/lib/api-client';
+
+type Track = 'engineering' | 'accounting';
+interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; sellable: boolean }
+export interface SanadActivationSnapshot {
+  eligible: boolean; reasonIfNot?: string; test: boolean; plans: Plan[];
+  seats: Record<Track, { held: number; cap: number | null }> | null;
+  subscription: { status: 'none' | 'active' | 'expired' | 'ended'; track: Track | null; planId: string | null; endsAtMs: number | null; test: boolean } | null;
+  profileTrack: Track | null; waitlisted: boolean; pendingActivation: { activationId: string; status: string } | null;
+}
+const PAYMENT_METHODS = ['vodafone_cash', 'e_wallet', 'kashier', 'other'] as const;
+const KNOWN_ERRORS = ['no_seat', 'price_unset', 'plan_unavailable', 'other_activation_pending', 'track_change', 'stopped',
+  'sale_failed', 'busy', 'confirm_paid_required', 'abandoned', 'test_mode_change', 'period_limit'];
+// One formatter per language for the whole inbox (formatters are costly to build per render).
+const DAY_MONTH = { ar: new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'numeric' }),
+  en: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'numeric' }) };
+const newKey = () => crypto.randomUUID().replace(/-/g, '');
+class ActivationApiError extends Error { constructor(code: string, public detail?: string) { super(code); } }
+
+export function useSanadActivation(conversationId: string | undefined, channel: string, seq: number | undefined, hasSanad: boolean, session?: string) {
+  const key = channel === 'gateway' ? conversationId : undefined;
+  const fetchKey = `${key}:${session}:${seq ?? ''}:${hasSanad}`;
+  const [state, setState] = useState<{ key: string; data: SanadActivationSnapshot } | null>(null);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    if (!key) { setState(null); return; }
+    const params = new URLSearchParams({ conversationId: key, session: session ?? '', hasSanad: String(hasSanad) });
+    void apiFetch(`/api/sanad/gateway/activate?${params}`, { cache: 'no-store' })
+      .then(async response => { const data = await response.json(); if (response.ok && !cancelled) setState({ key, data }); })
+      .catch(() => { /* the row simply shows no activation button */ });
+    return () => { cancelled = true; };
+  }, [key, fetchKey, session, hasSanad, reload]);
+  const data = state && state.key === key ? state.data : null;
+  return { conversationId: key, data, refresh: () => setReload(n => n + 1) };
+}
+export type SanadActivation = ReturnType<typeof useSanadActivation>;
+
+export function sanadSubscriptionChip(activation: SanadActivation, t: (k: string) => string, language: string): string {
+  const sub = activation.data?.subscription;
+  if (!sub) return '';
+  if (sub.status === 'active' && sub.endsAtMs) {
+    return t('inbox.sanad.activate.subscribed_until').replace('{date}', DAY_MONTH[language === 'en' ? 'en' : 'ar'].format(sub.endsAtMs));
+  }
+  return sub.status === 'expired' || sub.status === 'ended' ? t('inbox.sanad.activate.lapsed') : '';
+}
+
+export function SanadActivateButton({ activation }: { activation: SanadActivation }) {
+  const { t, language } = useLanguage();
+  const { data, conversationId } = activation;
+  const [open, setOpen] = useState(false);
+  const [planId, setPlanId] = useState(''), [method, setMethod] = useState<string>('');
+  const [confirmed, setConfirmed] = useState(false), [pending, setPending] = useState(false);
+  const [error, setError] = useState<{ code: string; detail?: string } | null>(null);
+  const activationKey = useRef(newKey()), posting = useRef(false);
+  if (!data || !conversationId) return null;
+  const pendingActivation = data.pendingActivation;
+  if (!data.eligible && !pendingActivation) return null;
+  const plans = data.plans.filter(p => p.sellable);
+  const preferred = plans.find(p => p.track === (data.subscription?.status === 'active' ? data.subscription.track : data.profileTrack)) ?? plans[0];
+  const plan = plans.find(p => p.id === planId) ?? preferred;
+  const seat = plan && data.seats ? data.seats[plan.track] : null;
+  const renewal = data.subscription?.status === 'active' && data.subscription.track === plan?.track;
+  const left = seat && seat.cap !== null ? Math.max(0, seat.cap - seat.held) : null;
+  const full = !renewal && !data.test && left === 0;
+  const fmt = DAY_MONTH[language === 'en' ? 'en' : 'ar'];
+  function openDialog() {
+    activationKey.current = newKey(); setPlanId(''); setMethod(''); setConfirmed(false); setError(null); setOpen(true);
+  }
+  async function post(body: Record<string, unknown>): Promise<boolean> {
+    if (posting.current) return false;
+    posting.current = true; setPending(true); setError(null);
+    try {
+      const response = await apiFetch('/api/sanad/gateway/activate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, ...body }) });
+      const result = await response.json();
+      if (!response.ok) throw new ActivationApiError(String(result.error ?? ''), typeof result.detail === 'string' ? result.detail : undefined);
+      if (response.status === 202) throw new ActivationApiError('pending');
+      return true;
+    } catch (e) {
+      setError(e instanceof ActivationApiError ? { code: e.message, detail: e.detail } : { code: '' });
+      return false;
+    } finally { posting.current = false; setPending(false); activation.refresh(); }
+  }
+  async function activate() {
+    if (!plan || !method || (!data!.test && !confirmed)) return;
+    if (await post({ action: 'activate', planId: plan.id, paymentMethod: method, activationKey: activationKey.current, confirmPaid: confirmed })) setOpen(false);
+  }
+  const errorText = error && (error.code === 'pending' ? t('inbox.sanad.activate.pending')
+    : `${t(KNOWN_ERRORS.includes(error.code) ? `inbox.sanad.activate.error.${error.code}` : 'inbox.sanad.activate.error.generic')}${error.detail ? ` — ${error.detail}` : ''}`);
+  if (pendingActivation) return <div className="flex flex-wrap items-center gap-2">
+    <span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.pending')}</span>
+    <Button size="sm" variant="outline" className="h-8 min-h-0 px-2 text-xs" disabled={pending}
+      onClick={() => void post({ action: 'resume', activationId: pendingActivation.activationId })}>{t('inbox.sanad.activate.resume')}</Button>
+    {errorText && <p role="alert" className="w-full break-words text-xs text-destructive">{errorText}</p>}
+  </div>;
+  return <>
+    <Button size="sm" variant="outline" className="h-8 min-h-0 px-2 text-xs" onClick={openDialog}>
+      {t(data.subscription?.status === 'active' ? 'inbox.sanad.activate.renew_button' : 'inbox.sanad.activate.button')}</Button>
+    <Dialog open={open} onOpenChange={v => { if (!pending) setOpen(v); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t('inbox.sanad.activate.title')}</DialogTitle>
+          {data.test && <DialogDescription>{t('inbox.sanad.activate.test_notice')}</DialogDescription>}
+        </DialogHeader>
+        {plans.length === 0 ? <p className="text-sm text-muted-foreground">{t('inbox.sanad.activate.no_plans')}</p> : <div className="space-y-3 text-sm">
+          <label className="block space-y-1"><span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.plan')}</span>
+            <select className="w-full rounded-md border bg-background px-2 py-1.5 text-sm" value={plan?.id ?? ''} disabled={pending}
+              onChange={e => setPlanId(e.target.value)}>
+              {plans.map(p => <option key={p.id} value={p.id}>{p.labelAr} – {p.priceEgp ?? '—'} {t('inbox.sanad.activate.egp')} – {p.durationDays} {t('inbox.sanad.activate.days')}</option>)}
+            </select></label>
+          {plan && data.profileTrack && plan.track !== data.profileTrack && <p className="text-xs text-destructive">{t('inbox.sanad.activate.track_warning')}</p>}
+          {renewal && data.subscription?.endsAtMs && plan && <p className="text-xs text-muted-foreground">
+            {t('inbox.sanad.activate.renewal_line').replace('{date}', fmt.format(data.subscription.endsAtMs + plan.durationDays * 86_400_000))}</p>}
+          {!renewal && seat && <p className="text-xs text-muted-foreground">{left === null ? t('inbox.sanad.activate.seats_unlimited')
+            : t('inbox.sanad.activate.seats_left').replace('{n}', String(left))}</p>}
+          {full ? <div className="space-y-2 rounded-md border p-2">
+            <p className="text-xs">{t('inbox.sanad.activate.full')}</p>
+            {data.waitlisted
+              ? <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.waitlisted')}</span>
+                <Button size="sm" variant="outline" disabled={pending} onClick={() => void post({ action: 'unwaitlist' })}>{t('inbox.sanad.activate.unwaitlist')}</Button></div>
+              : <Button size="sm" variant="outline" disabled={pending || !plan} onClick={() => void post({ action: 'waitlist', track: plan!.track })}>{t('inbox.sanad.activate.waitlist')}</Button>}
+          </div> : <>
+            <label className="block space-y-1"><span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.method')}</span>
+              <select className="w-full rounded-md border bg-background px-2 py-1.5 text-sm" value={method} disabled={pending} onChange={e => setMethod(e.target.value)}>
+                <option value="" disabled>{t('inbox.sanad.activate.method_choose')}</option>
+                {PAYMENT_METHODS.map(m => <option key={m} value={m}>{t(`inbox.sanad.activate.method.${m}`)}</option>)}
+              </select></label>
+            {!data.test && <label className="flex items-center gap-2">
+              <input type="checkbox" checked={confirmed} disabled={pending} onChange={e => setConfirmed(e.target.checked)} />
+              {t('inbox.sanad.activate.confirm_paid')}</label>}
+          </>}
+          {errorText && <p role="alert" className="break-words text-xs text-destructive">{errorText}</p>}
+        </div>}
+        <DialogFooter className="gap-2">
+          <Button variant="outline" disabled={pending} onClick={() => setOpen(false)}>{t('inbox.sanad.activate.cancel')}</Button>
+          {!full && <Button disabled={pending || !plan || !method || (!data.test && !confirmed)} onClick={() => void activate()}>
+            {t(pending ? 'inbox.sanad.pending' : renewal ? 'inbox.sanad.activate.submit_renew' : 'inbox.sanad.activate.submit')}</Button>}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </>;
+}
