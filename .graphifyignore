@@ -1,0 +1,9 @@
+# Graphify: paths left out of the knowledge graph (gitignore syntax).
+# .gitignore is already respected; this only adds what is noise for code questions.
+android/
+public/
+functions/lib/
+moderator-training-file5*/
+graphify-out/
+*.min.js
+package-lock.json

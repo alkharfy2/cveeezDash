@@ -80,3 +80,6 @@ probe-shots/
 firestore-debug.log
 firebase-debug.log
 ui-debug.log
+
+# Graphify knowledge graph — local, rebuilt by git hooks; never commit
+graphify-out/

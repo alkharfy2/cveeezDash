@@ -4,3 +4,4 @@ deploy/vps/**   text eol=lf
 Dockerfile      text eol=lf
 .dockerignore   text eol=lf
 .github/**      text eol=lf
+graphify-out/graph.json merge=graphify
