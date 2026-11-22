@@ -113,5 +113,10 @@ async function main(): Promise<void> {
   assert.equal(isCourtesy('مش تمام'), false); assert.equal(isCourtesy('🤷'), false);
   assert.equal(paywallIntent('hello'), null);
   console.log('✓ every paywall phrase, priority and emoji courtesy');
+  // Owner's test 2026-11-22: Egyptian spellings of «I don't have a CV».
+  for (const text of ['مش معايه سيفي', 'مش معايه cv', 'مش معايا سي في', 'معيش CV', 'لسه معملتش سي في', "I don't have a CV", 'مفيش عندي cv']) {
+    assert.equal(routingIntent(text), 'no_cv', text);
+  }
+  assert.equal(routingIntent('عندي cv وبدور على شغل'), 'job');
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

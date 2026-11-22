@@ -11,6 +11,9 @@ import { normalizeText } from '@/lib/funnel/arabic';
 export const GOVERNORATE_IDS = [
   'cairo', 'giza', 'qalyubia', 'alexandria', 'sharqia', 'suez', 'ismailia', 'port_said',
   'dakahlia', 'gharbia', 'monufia', 'beheira', 'red_sea', 'south_sinai', 'damietta',
+  // Added 2026-11-22 (owner's simulator test: «سوهاج» was unknown) — all 27 governorates are now covered.
+  'kafr_el_sheikh', 'fayoum', 'beni_suef', 'minya', 'assiut', 'sohag', 'qena', 'luxor', 'aswan',
+  'matrouh', 'new_valley', 'north_sinai',
 ] as const;
 export type Governorate = (typeof GOVERNORATE_IDS)[number];
 export const METRO_IDS = ['greater_cairo', 'alexandria'] as const;
@@ -55,6 +58,18 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
   [['الغردقه', 'hurghada', 'البحر الاحمر', 'red sea'], 'red_sea', null],
   [['شرم الشيخ', 'sharm el sheikh', 'جنوب سينا'], 'south_sinai', null],
   [['دمياط', 'damietta'], 'damietta', null],
+  [['كفر الشيخ', 'محافظه كفر الشيخ', 'kafr el sheikh', 'kafr elsheikh', 'دسوق'], 'kafr_el_sheikh', null],
+  [['الفيوم', 'فيوم', 'محافظه الفيوم', 'fayoum', 'faiyum', 'el fayoum'], 'fayoum', null],
+  [['بني سويف', 'محافظه بني سويف', 'beni suef', 'beni sweif', 'بني سويف الجديده'], 'beni_suef', null],
+  [['المنيا', 'منيا', 'محافظه المنيا', 'minya', 'el minya', 'ملوي', 'مغاغه'], 'minya', null],
+  [['اسيوط', 'محافظه اسيوط', 'assiut', 'asyut', 'منفلوط', 'ديروط'], 'assiut', null],
+  [['سوهاج', 'محافظه سوهاج', 'sohag', 'suhag', 'جرجا', 'طهطا', 'اخميم'], 'sohag', null],
+  [['قنا', 'محافظه قنا', 'qena', 'نجع حمادي'], 'qena', null],
+  [['الاقصر', 'محافظه الاقصر', 'luxor'], 'luxor', null],
+  [['اسوان', 'محافظه اسوان', 'aswan', 'كوم امبو'], 'aswan', null],
+  [['مطروح', 'مرسي مطروح', 'محافظه مطروح', 'matrouh', 'marsa matrouh', 'العلمين', 'العلمين الجديده', 'new alamein', 'alamein'], 'matrouh', null],
+  [['الوادي الجديد', 'الخارجه', 'new valley', 'kharga'], 'new_valley', null],
+  [['شمال سينا', 'العريش', 'north sinai', 'arish', 'el arish'], 'north_sinai', null],
 ];
 
 const NON_EGYPT = [

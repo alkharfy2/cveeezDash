@@ -155,7 +155,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (handleControl(r.text) || await interceptPayment(r.text)) return null;
       return r.text;
     }
-    if (cvIntake && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
+    if (cvIntake && !s.paid && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
       await service(() => services.releaseExtraction({ replacement }), undefined);
     }
     reply(r.error === 'budget_exhausted' && !s.paid ? copy.FREE_BUSY : copy.VOICE_FAILED);
@@ -165,6 +165,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     event('extraction_failed', { error }); await handoff('extraction_failed');
   }
   async function claimExtraction(replacement: boolean): Promise<boolean> {
+    // A subscriber's CV is read on the paid budget: the free preview's attempt limits don't apply.
+    if (s.paid) return true;
     const claim = await service(() => services.claimExtraction({ replacement }), null);
     if (!claim) { await extractionFailed('unavailable'); return false; }
     if (!claim.ok) {
@@ -187,18 +189,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const outage = (e: string): boolean => ['unavailable', 'budget_exhausted', 'no_provider', 'precheck'].includes(e);
     const giveBack: boolean[] = [];
     let r: ExtractOutcome = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
-    if (!r.ok && outage(r.error) && !preClaimed) giveBack.push(replacement);
+    if (!r.ok && outage(r.error) && !preClaimed && !s.paid) giveBack.push(replacement);
     if (!r.ok && ['invalid_output', 'unavailable'].includes(r.error)) {
-      const retry = await service(() => services.claimExtraction({ replacement: false }), null);
+      const retry = s.paid ? { ok: true as const } : await service(() => services.claimExtraction({ replacement: false }), null);
       if (retry?.ok) {
         r = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
-        if (!r.ok && outage(r.error)) giveBack.push(false);
+        if (!r.ok && outage(r.error) && !s.paid) giveBack.push(false);
       } else if (r.error === 'invalid_output') { await extractionFailed(r.error); return; }
     }
     for (const rep of giveBack) await service(() => services.releaseExtraction({ replacement: rep }), undefined);
     if (!r.ok) {
       if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
-        reply(copy.FREE_BUSY); go('collecting');
+        reply(s.paid ? copy.BUSY_PAID : copy.FREE_BUSY); go('collecting');
       } else if (r.error === 'precheck' || r.error === 'not_cv' || r.error === 'unreadable') {
         reply(r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
         purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error });
@@ -241,6 +243,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!s.profile) return;
     s.profile.facts = s.profile.facts.map((fact) => ({ ...fact, confirmed: true }));
     s.profileConfirmedAtMs = now; s.unknownCount = 0; event('card_confirmed');
+    // A subscriber gets no free preview: the confirmed profile goes straight to the paid service.
+    if (s.paid) {
+      if (s.applyConsent) { reply(copy.ONBOARDING_DONE); go('active'); } else startOnboarding();
+      return;
+    }
     const id = await service(() => services.profileId(), null);
     if (id === null) { await handoff('preview_failed'); return; }
     const mp = toMatchProfile(s, id);
@@ -275,6 +282,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
   }
 
+  /** After onboarding (or a moderator's return): active with a confirmed profile, else the card or a CV request. */
+  function resumeAfterOnboarding(silentWhenActive = false): void {
+    if (s.profileConfirmedAtMs !== null) { go('active'); if (!silentWhenActive) reply(copy.ONBOARDING_DONE); }
+    else if (s.profile) { reply(copy.PAID_REVIEW_CARD + '\n\n' + cardTextAr(s.profile)); go('card'); }
+    else { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
+  }
   function startOnboarding(): void {
     const first = onboarding.firstStep(s);
     if (!first) return;
@@ -306,7 +319,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.applyConsent = snapshot;
       result.consents.push({ ...snapshot, kind: 'apply' });
       event(decision === 'granted' ? 'apply_consent_granted' : 'apply_consent_refused'); event('onboarding_done');
-      reply(decision === 'granted' ? copy.ONBOARDING_DONE : copy.ONBOARDING_DONE_NO_APPLY); go('active'); return;
+      if (s.profileConfirmedAtMs !== null) { reply(decision === 'granted' ? copy.ONBOARDING_DONE : copy.ONBOARDING_DONE_NO_APPLY); go('active'); }
+      else resumeAfterOnboarding();
+      return;
     }
     const key = { residency: 'residency', restrict: 'restrictToGovernorate', military: 'militaryStatus',
       notice: 'noticePeriod', salary: 'salaryFloorEgp', current_employer: 'currentEmployer', excluded: 'excludedEmployers' }[current];
@@ -337,6 +352,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const resume = s.handoff?.resumeStage ?? s.stage;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
     if (s.paid && !s.consent) toConsent();
+    else if (s.paid && s.applyConsent) resumeAfterOnboarding(true);
     else if (s.paid) {
       if (resume === 'active' || s.stage === 'active') go('active');
       else if (s.onboarding) { go('onboarding'); reply(onboarding.questionFor(s.onboarding.step)); }

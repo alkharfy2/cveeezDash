@@ -37,7 +37,8 @@ export const isStopRequest = (text: string): boolean => isOptOutMessage(text) ||
 const jobs = list('بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند · تدورلي على شغل · ادور على شغل · وادور على شغل · وبدور على شغل');
 const cvCreate = list('اعمل cv · اعملي cv · اعملى cv · عمل cv · عايز cv · عاوز cv · عايزه cv · محتاج cv · محتاجه cv · cv جديد · تعديل cv · اعدل cv · تصميم cv · اكتب cv · اعمل سيره ذاتيه · سيره ذاتيه جديده · عايز سيره ذاتيه · وعايز cv · need a cv · need cv · i need a cv · make my cv · make a cv · write my cv · cv writing · update my cv · fix my cv · new cv · create a cv · اظبط cv · اظبطلي cv · ظبطلي cv · تظبيط cv · تعديل ال cv · اعدلي cv · اعدللي cv · عايز اظبط cv · محتاج اظبط cv');
 // Merely owning/sending a CV is intentionally absent from cvCreate.
-const noCv = list('معنديش cv · ماعنديش cv · ما عنديش cv · مش معايا cv · معييش cv · مفيش cv · معنديش سيره ذاتيه · ماعنديش سيره ذاتيه');
+// Egyptian spellings vary («معايا»/«معايه»/«معاي»); «سيفي»/«سي في» already normalise to cv. Owner's test 2026-11-22.
+const noCv = list('معنديش cv · ماعنديش cv · ما عنديش cv · مش معايا cv · مش معايه cv · مش معاي cv · مش معانا cv · معييش cv · معيش cv · ممعيش cv · مفيش cv · مفيش عندي cv · معنديش سيره ذاتيه · ماعنديش سيره ذاتيه · مش معايا سيره ذاتيه · مش معايه سيره ذاتيه · لسه معملتش cv · لسه ما عملتش cv · معملتش cv · i dont have a cv · i don t have a cv · no cv · dont have a cv');
 const bothExact = list('الاتنين · الاثنين · الاتنين مع بعض · الاتنين يا ريت');
 const routingPrices = list('بكام · السعر · الاسعار · سعر · تكلفه · كام السعر · how much · price');
 export type RoutingIntent = 'job' | 'cv' | 'both' | 'no_cv' | 'price' | 'mixed';

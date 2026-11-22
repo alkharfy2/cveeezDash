@@ -732,12 +732,36 @@ async function main(): Promise<void> {
   }
   {
     const f = fake(); const s = state('onboarding'); s.onboarding = { step: 'apply_consent', retries: 0, answers: {} };
+    s.profile = structuredClone(extracted); s.profileConfirmedAtMs = 3;
     let r = await run(s, inbound('maybe'), f); assert.ok(text(r).startsWith(copy.ONBOARDING_REASK_PREFIX));
     r = await run(r.state, inbound('maybe'), f); assert.equal(r.state.applyConsent?.decision, 'refused');
     assert.equal(text(r), copy.ONBOARDING_DONE_NO_APPLY); assert.equal(r.state.stage, 'active');
     const salary = state('onboarding'); salary.onboarding = { step: 'salary', retries: 0, answers: {} };
     r = await run(salary, inbound('maybe'), f); r = await run(r.state, inbound('maybe'), f);
     assert.equal(r.state.onboarding?.answers.salaryFloorEgp, null);
+  }
+  {
+    // Owner's test 2026-11-22: activated before any CV was read. Onboarding ends by asking for the CV; the
+    // subscriber's CV is read on the paid budget (no free-attempt claim), the card is confirmed, no preview.
+    const f = fake(); const s = state('onboarding'); s.onboarding = { step: 'apply_consent', retries: 0, answers: {} };
+    s.paid = { activationId: 'a-paid', atMs: 3, by: 'staff' };
+    let r = await run(s, inbound('1'), f);
+    assert.equal(r.state.applyConsent?.decision, 'granted'); assert.equal(text(r), copy.PAID_NEED_CV); assert.equal(r.state.stage, 'awaiting_cv');
+    r = await run(r.state, inbound('أنا محاسب تكاليف خبرة خمس سنين في مدينة نصر وبشتغل على SAP وExcel في مصنع'), f);
+    assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'claimExtraction'), 0); assert.equal(count(f, 'extractCv'), 1);
+    assert.equal(f.calls.find((c) => c.name === 'extractCv')?.args[1] && (f.calls.find((c) => c.name === 'extractCv')!.args[1] as { pool: string }).pool, 'paid');
+    r = await run(r.state, inbound('1'), f);
+    assert.equal(r.state.stage, 'active'); assert.equal(text(r), copy.ONBOARDING_DONE);
+    assert.equal(count(f, 'buildPreview'), 0); assert.equal(count(f, 'markPreviewUsed'), 0); assert.ok(r.state.profileConfirmedAtMs);
+    // An outage while a subscriber's CV is read: the paid wording, no release of a free claim.
+    const g = fake({ extract: [{ ok: false, error: 'unavailable' }, { ok: false, error: 'unavailable' }] });
+    const busy = structuredClone(s); busy.stage = 'awaiting_cv'; busy.onboarding = null; busy.applyConsent = { version: 'apply-v1', atMs: 4, inboundId: 'x', reply: '1', decision: 'granted' };
+    const b = await run(busy, inbound('', 'pdf', file('pdf')), g);
+    assert.equal(text(b), copy.BUSY_PAID); assert.equal(count(g, 'claimExtraction'), 0); assert.equal(count(g, 'releaseExtraction'), 0);
+    // A moderator returning a paid, onboarded conversation without a CV asks for the CV again.
+    const human = structuredClone(busy); human.owner = 'human'; human.handoff = { reason: 'payment', atMs: 5, inboundId: 'p', resumeStage: 'awaiting_cv' };
+    const back = await run(human, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, fake());
+    assert.equal(back.state.stage, 'awaiting_cv'); assert.equal(text(back), copy.PAID_NEED_CV);
   }
   for (const entry of ['اه', 'ايوه', 'نعم', 'yes', 'ok']) {
     const f = fake(); const s = state('onboarding'); s.onboarding = { step: 'current_employer', retries: 0, answers: {} };

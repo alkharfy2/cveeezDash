@@ -37,6 +37,8 @@ const LABEL: Record<string, string> = {
   qalyubia: 'القليوبية', sharqia: 'الشرقية', suez: 'السويس', ismailia: 'الإسماعيلية', port_said: 'بورسعيد',
   dakahlia: 'الدقهلية', gharbia: 'الغربية', monufia: 'المنوفية', beheira: 'البحيرة', red_sea: 'البحر الأحمر',
   south_sinai: 'جنوب سينا', damietta: 'دمياط',
+  kafr_el_sheikh: 'كفر الشيخ', fayoum: 'الفيوم', beni_suef: 'بني سويف', minya: 'المنيا', assiut: 'أسيوط', sohag: 'سوهاج',
+  qena: 'قنا', luxor: 'الأقصر', aswan: 'أسوان', matrouh: 'مطروح', new_valley: 'الوادي الجديد', north_sinai: 'شمال سينا',
   fresh_grad: 'حديث تخرج', junior_1_3: '1–3 سنين', mid_3_5: '3–5 سنين', senior_5_plus: '5+ سنين', unspecified: 'مش محدد',
   email_auto: 'إيميل (أوتوماتيك)', email_needs_approval: 'إيميل (بموافقة العميل)', kit: 'ملف جاهز', drop: 'اتشالت', hold: 'متعلّقة',
 };

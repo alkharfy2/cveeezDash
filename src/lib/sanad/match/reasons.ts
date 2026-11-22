@@ -12,6 +12,9 @@ export const GOVERNORATE_LABEL_AR: Record<Governorate, string> = {
   cairo: 'القاهرة', giza: 'الجيزة', qalyubia: 'القليوبية', alexandria: 'إسكندرية', sharqia: 'الشرقية',
   suez: 'السويس', ismailia: 'الإسماعيلية', port_said: 'بورسعيد', dakahlia: 'الدقهلية', gharbia: 'الغربية',
   monufia: 'المنوفية', beheira: 'البحيرة', red_sea: 'البحر الأحمر', south_sinai: 'جنوب سينا', damietta: 'دمياط',
+  kafr_el_sheikh: 'كفر الشيخ', fayoum: 'الفيوم', beni_suef: 'بني سويف', minya: 'المنيا', assiut: 'أسيوط',
+  sohag: 'سوهاج', qena: 'قنا', luxor: 'الأقصر', aswan: 'أسوان', matrouh: 'مطروح', new_valley: 'الوادي الجديد',
+  north_sinai: 'شمال سينا',
 };
 export const METRO_LABEL_AR: Record<Metro, string> = { greater_cairo: 'القاهرة الكبرى', alexandria: 'إسكندرية' };
 export const SKILL_LABEL: Record<SanadSkillId, string> = {

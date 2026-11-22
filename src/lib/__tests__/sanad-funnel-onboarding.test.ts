@@ -21,6 +21,11 @@ async function main(): Promise<void> {
   assert.deepEqual(p.parseResidency(' مدينة نصر '), { ok: true, value: { governorate: 'cairo', metro: 'greater_cairo', text: 'مدينة نصر' } });
   assert.equal(p.parseResidency('الجيزة').ok, true);
   assert.equal(p.parseResidency('إسكندرية').ok, true);
+  // All 27 governorates (owner's test: «سوهاج» was unknown).
+  for (const [text, gov] of [['سوهاج', 'sohag'], ['المحافظة سوهاج', 'sohag'], ['أسيوط', 'assiut'], ['المنيا', 'minya'], ['الأقصر', 'luxor'], ['أسوان', 'aswan'], ['قنا', 'qena'], ['الفيوم', 'fayoum'], ['بني سويف', 'beni_suef'], ['كفر الشيخ', 'kafr_el_sheikh'], ['مرسى مطروح', 'matrouh'], ['العريش', 'north_sinai'], ['الوادي الجديد', 'new_valley']] as const) {
+    const r = p.parseResidency(text); assert.ok(r.ok, text); if (r.ok) { assert.equal(r.value.governorate, gov, text); assert.equal(r.value.metro, null, text); }
+  }
+  assert.equal(p.parseResidency('محاسب أقصر طريق').ok, false, 'no bare «اقصر» alias');
   invalid(p.parseResidency, ['', 'مكان بعيد', 'دبي', 'القاهرة ودبي', 'القاهرة، إسكندرية']);
   values(p.parseRestrict, ['١', '1 أي مكان في القاهرة الكبرى', 'أي مكان'], false);
   values(p.parseRestrict, ['٢', 'محافظتي بس', 'نفس المحافظة'], true);
