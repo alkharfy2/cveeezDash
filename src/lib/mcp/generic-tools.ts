@@ -417,6 +417,8 @@ function buildBaseQuery(input: {
     // `select()` drops every unlisted field, which would break the in-memory
     // soft-delete filter — so always keep `deleted` in the projection.
     const projection = new Set(input.fields);
+    if (input.collection === 'gateway_messages') projection.add('privacy');
+    if (input.collection === 'gateway_conversations') projection.add('sanad');
     if (!input.includeDeleted) projection.add('deleted');
     query = query.select(...projection);
   }

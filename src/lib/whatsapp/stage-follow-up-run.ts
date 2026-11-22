@@ -3,6 +3,7 @@ import { nextFollowUp, dueAfterSend, normalizeStageFollowUp, composeFollowUpMess
 import { gatewaySendAddress, normalizePhoneForConversationId } from '../gateway/normalize';
 import type { BrandOffer } from '../brands/knowledge';
 import { CLASSIFIED_SOURCES } from './pipeline-stage';
+import { isSanadExcluded } from '../sanad/gateway/ownership';
 
 /** Ends in `-system`: inbox, KPI and ownership all read it as automation, never as a moderator's reply. */
 export const FOLLOW_UP_SENDER = 'stage-follow-up-system';
@@ -66,7 +67,7 @@ async function releaseLock(db: Firestore, token: string, extra: Record<string, u
  */
 async function requeueStragglers(db: Firestore): Promise<number> {
   const snap = await db.collection('gateway_conversations').where('stageOverride', '==', 'thinking').get();
-  const missing = snap.docs.filter(d => CLASSIFIED_SOURCES.includes(String(d.data().stageSource)) && d.data()[DUE_FIELD] === undefined);
+  const missing = snap.docs.filter(d => !isSanadExcluded(d.data()) && CLASSIFIED_SOURCES.includes(String(d.data().stageSource)) && d.data()[DUE_FIELD] === undefined);
   await Promise.all(missing.map(d => d.ref.set({ [DUE_FIELD]: 0 }, { merge: true })));
   return missing.length;
 }
@@ -111,6 +112,7 @@ const later = (ref: DocumentReference, dueAt: number | null, extra: Record<strin
   ref.set({ [DUE_FIELD]: dueAt, ...extra }, { merge: true });
 
 async function processOne(deps: RunDeps, ref: DocumentReference, id: string, conv: DocumentData, configs: Map<string, StageFollowUpConfig>, numbers: Map<string, NumberState>, summary: RunSummary, content: ContentCache): Promise<string | null> {
+  if (isSanadExcluded(conv)) { await later(ref, null); return 'sanad'; }
   const brandId = String(conv.brandId || '');
   const config = configs.get(brandId);
   // Checked again soon rather than dropped: switching the brand on (or reaching its hours) must pick these up.
@@ -129,6 +131,7 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   const message = composeFollowUpMessage(step, { clientName: conv.clientName, nowMs: deps.now, offers: content.offers.get(brandId) ?? [], folderImages: content.images.get(folderKey) });
   // Loading media takes time; a reply or opt-out in that window must win.
   conv = (await ref.get()).data() ?? {};
+  if (isSanadExcluded(conv)) { await later(ref, null); return 'sanad'; }
   const recheck = nextFollowUp(conv, config, Date.now());
   if (!recheck.send) { await later(ref, recheck.dueAt); return 'changed_before_send_' + recheck.reason; }
   if (recheck.step !== decision.step) return 'changed_before_send';
@@ -173,6 +176,7 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   let providerId: string | null;
   const sendStartedAt = Date.now();
   try {
+    if (isSanadExcluded((await ref.get()).data())) { await later(ref, null); return 'sanad'; }
     if (message.kind === 'image' && deps.sendImage) {
       try {
         providerId = await deps.sendImage(session, address, message.imageUrl, message.fileName, message.mimeType, text);
@@ -182,6 +186,7 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
         // connection may still have delivered it, and a second send from a personal number is the worse mistake.
         const refused = e instanceof Error && /failed: HTTP \d{3}/.test(e.message);
         if (deps.isNumberDown(e) || !text || !refused) throw e;
+        if (isSanadExcluded((await ref.get()).data())) { await later(ref, null); return 'sanad'; }
         providerId = await deps.sendText(session, address, text);
       }
     } else providerId = await deps.sendText(session, address, text);

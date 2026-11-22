@@ -10,6 +10,14 @@ import { getDb, Timestamp } from '../whatsapp/db';
 import { isAiEnabledBrand, resolveBrand } from './brands';
 import { shouldSkipAi } from '../ai-skip-rules';
 import type { GatewayBrand } from '../types/gateway';
+import { filterGatewayHistoryMessages, isSanadAiBlocked } from '../sanad/gateway/privacy';
+export { filterGatewayHistoryMessages } from '../sanad/gateway/privacy';
+
+export interface GatewaySuggestionOptions { syntheticInbound?: string; afterSanadHandoff?: boolean }
+type GatewayReply = { reply: string; intent: string; confidence: number; suggestedAction?: string; escalateReason?: string; aiProvider?: string };
+export interface GatewaySuggestionDeps {
+  generateReply: (input: { brandId: string; clientMessage: string; conversationHistory: string; clientName?: string; customInstructions?: string }) => Promise<GatewayReply>;
+}
 
 const SUGGESTIONS_COLLECTION = 'gateway_ai_suggestions';
 const CONV_COLLECTION = 'gateway_conversations';
@@ -109,14 +117,14 @@ export async function supersedeGatewaySuggestions(conversationId: string): Promi
 }
 
 // Last `limit` messages (chronological) + latest inbound text + its timestamp. Brand-labeled turns.
-async function buildGatewayHistory(
+export async function buildGatewayHistory(
   conversationId: string,
   brandLabel: string,
   limit = 10,
 ): Promise<{ history: string; lastInboundText: string | null; lastInboundTsMs: number | null }> {
   const db = getDb();
   const snap = await db.collection(MSG_COLLECTION).where('conversationId', '==', conversationId).orderBy('timestamp', 'desc').limit(limit).get();
-  const docs = snap.docs.map((d) => d.data()).reverse();
+  const docs = filterGatewayHistoryMessages(snap.docs.map((d) => d.data())).reverse();
   const fmt = (m: Record<string, unknown>) => {
     const content = (m.content || {}) as { text?: string; caption?: string };
     return content.text || content.caption || '[مرفق]';
@@ -134,14 +142,11 @@ const CAMPAIGN_CONTEXT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * ملاحظة سياق عن آخر حملة وصلت العميل — بتتحقن في تعليمات الـAI.
  *
- * القراءة دي بتحصل **بعد** حارس التكلفة (`shouldSkipAi`)، يعني بندفع القراءة بس
- * لما فعلاً هنستدعي نموذج لغوي — واللي تكلفته أضعاف قراءة مستند واحد.
+ * Reuses the conversation snapshot already read for the Sanad privacy guard.
  */
-async function buildCampaignContextNote(conversationId: string): Promise<string | null> {
+async function buildCampaignContextNote(conversation: Record<string, unknown> | undefined): Promise<string | null> {
   try {
-    const snap = await getDb().collection(CONV_COLLECTION).doc(conversationId).get();
-    if (!snap.exists) return null;
-    const lc = snap.data()?.lastCampaign as
+    const lc = conversation?.lastCampaign as
       | { name?: string; buttons?: string[]; sentAt?: { toMillis?: () => number } }
       | undefined;
     if (!lc?.sentAt) return null;
@@ -174,13 +179,20 @@ export async function generateGatewaySuggestion(
   brandId: string,
   clientName?: string,
   runtimeBrands?: GatewayBrand[],
+  opts?: GatewaySuggestionOptions,
+  deps?: GatewaySuggestionDeps,
 ): Promise<{ reply: string; intent: string; confidence: number; suggestedAction: string; escalateReason?: string; aiProvider?: string; messageTsMs: number | null } | null> {
   if (process.env.GATEWAY_AI_SUGGESTIONS_DISABLED === 'true') return null;
   if (!isAiEnabledBrand(brandId, runtimeBrands)) return null; // B2 (runtime-aware)
 
   if (resolveBrand(brandId, runtimeBrands).features?.aiSuggestions === false) return null;
+  const conversation = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data();
+  if (isSanadAiBlocked(conversation)) return null;
   const brandLabel = resolveBrand(brandId, runtimeBrands).label || 'CVeeez';
-  const { history, lastInboundText, lastInboundTsMs } = await buildGatewayHistory(conversationId, brandLabel, 10);
+  const built = await buildGatewayHistory(conversationId, brandLabel, 10);
+  const lastInboundText = opts?.syntheticInbound ?? built.lastInboundText;
+  const history = opts?.syntheticInbound ? [built.history, `العميل: ${opts.syntheticInbound}`].filter(Boolean).join('\n') : built.history;
+  const lastInboundTsMs = opts?.syntheticInbound ? null : built.lastInboundTsMs;
   if (!lastInboundText) return null;
   // Cost guard: skip trivial acks / emoji-only ("ok", "شكرا", "تمام", 👍) like the official pipeline.
   if (shouldSkipAi(lastInboundText).skip) return null;
@@ -197,13 +209,15 @@ export async function generateGatewaySuggestion(
   // العميل اللي واصلته رسالة حملة فيها «١ عايز التفاصيل · ٢ كام السعر» بيرد
   // بـ«٢» وخلاص. من غير السطر ده الـAI بيشوف رسالة اسمها «٢» في الفراغ ويرد
   // كلام متلغبط — والحملة كلها بتتحرق على أول رد.
-  const campaignNote = await buildCampaignContextNote(conversationId);
+  const campaignNote = await buildCampaignContextNote(conversation);
   if (campaignNote) {
     customInstructions = customInstructions ? `${customInstructions}\n\n${campaignNote}` : campaignNote;
   }
 
   let result;
-  if (brandId === 'promptmaster') {
+  if (deps) {
+    result = await deps.generateReply({ brandId, clientMessage: lastInboundText, conversationHistory: history, clientName, customInstructions });
+  } else if (brandId === 'promptmaster') {
     const { generateSalesReply } = await import('../sales-ai-service');
     result = await generateSalesReply(lastInboundText, history, clientName, undefined);
   } else if (brandId === 'cveeez') {
@@ -232,6 +246,7 @@ export async function generateAndSaveGatewaySuggestion(
   brandId: string,
   channelNumberId: string,
   triggerTsMs?: number | null,
+  opts?: GatewaySuggestionOptions,
 ): Promise<void> {
   try {
     const runtimeBrands = await loadRuntimeGatewayBrands();
@@ -244,7 +259,7 @@ export async function generateAndSaveGatewaySuggestion(
     const lastMsgMs = (convData?.lastMessageAt as { toMillis?: () => number } | undefined)?.toMillis?.();
     if (triggerTsMs && lastMsgMs && lastMsgMs > triggerTsMs) return;
 
-    const result = await generateGatewaySuggestion(conversationId, brandId, clientName, runtimeBrands);
+    const result = await generateGatewaySuggestion(conversationId, brandId, clientName, runtimeBrands, opts);
     if (!result) return;
     await saveGatewaySuggestion(conversationId, suggestionDocId, brandId, channelNumberId, result.messageTsMs, {
       suggestedReply: result.reply,
@@ -289,15 +304,19 @@ export async function generateAndSaveGatewaySuggestion(
 
       // Generation takes seconds; a moderator reply / opt-out / pause in that window must win.
       const fresh = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data() ?? convData ?? {};
-      if (fresh.escalated === true || fresh.optedOut === true || fresh.aiPaused === true) {
+      if (fresh.escalated === true || fresh.optedOut === true || fresh.aiPaused === true || isSanadAiBlocked(fresh)) {
         console.log(`[gateway-autosend] ${conversationId} is escalated/paused/opted-out — suggestion only`);
         return;
       }
       // The draft answers the customer's last message; anything sent after it (a moderator from the dashboard or the
       // phone, a campaign) already answered — a dashboard reply doesn't touch the fields the policy reads.
       if (fresh.lastMessageDirection === 'outbound') {
-        console.log(`[gateway-autosend] ${conversationId} was answered during generation — suggestion only`);
-        return;
+        const latest = opts?.afterSanadHandoff ? await getDb().collection(MSG_COLLECTION)
+          .where('conversationId', '==', conversationId).orderBy('timestamp', 'desc').limit(1).get() : null;
+        if (latest?.docs[0]?.data().sentBy !== 'sanad-system') {
+          console.log(`[gateway-autosend] ${conversationId} was answered during generation — suggestion only`);
+          return;
+        }
       }
 
       const { sendWahaText } = await import('./waha-client');

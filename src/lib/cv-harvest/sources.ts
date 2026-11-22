@@ -423,6 +423,7 @@ export async function fromFiles(
 export function flattenTranscript(messages: Record<string, unknown>[]): string {
   const lines: string[] = [];
   for (const m of messages) {
+    if (m.privacy === 'sanad') continue;
     const content = (m.content || {}) as Record<string, unknown>;
     const who = m.direction === 'inbound' ? 'العميل' : 'الموظف';
 
@@ -450,6 +451,7 @@ export function mediaFromMessages(
   let unrecoverable = 0;
 
   for (const m of [...messages].reverse()) {
+    if (m.privacy === 'sanad') continue;
     if (m.direction !== 'inbound') continue;
     if (m.type !== 'image' && m.type !== 'document') continue;
     const content = (m.content || {}) as Record<string, unknown>;

@@ -46,6 +46,10 @@ export async function transcribeAndStore(opts: {
 }): Promise<TranscribeResult> {
   const db = getAdminDb();
   const msgRef = db.collection(opts.messagesCollection).doc(opts.messageDocId);
+  // Manual retries share this boundary too; Sanad audio stays on its paid-provider path after handoff.
+  if (opts.messagesCollection === 'gateway_messages' && (await msgRef.get()).data()?.privacy === 'sanad') {
+    return { ok: false, reason: 'disabled' };
+  }
 
   if (!opts.audioUrl) {
     await markAttempt(msgRef, 'no_media');

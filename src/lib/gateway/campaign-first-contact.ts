@@ -27,10 +27,11 @@
  */
 
 import { getAdminDb } from '@/lib/firebase-admin';
+import { isSanadExcluded } from '../sanad/gateway/ownership';
 import { Timestamp } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId, buildGatewayConversationId } from './normalize';
 import { cleanFirstName } from './campaign-template';
-import { loadGlobalExclusionSets, loadOwnAddressKeys, ACTIVE_CONVERSATION_MS } from './campaign-audience';
+import { loadGlobalExclusionSets, loadOwnAddressKeys, ACTIVE_CONVERSATION_MS, extractPhoneFromDisplayName } from './campaign-audience';
 import type { CampaignAudienceEntry, CampaignAudienceResult, AudienceExclusionReason } from '../types/gateway-campaigns';
 
 /**
@@ -136,7 +137,7 @@ const OFFICIAL_SCAN_LIMIT = 1500;
 
 function emptyExclusions(): Record<AudienceExclusionReason, number> {
   return {
-    group_or_broadcast: 0, own_company_number: 0, opted_out: 0, active_recently: 0,
+    group_or_broadcast: 0, own_company_number: 0, opted_out: 0, sanad: 0, active_recently: 0,
     campaign_recently: 0, staff_number: 0, open_task: 0, tier_filtered: 0,
     stale_activity: 0, duplicate: 0, no_address: 0, over_cap: 0,
   };
@@ -169,6 +170,7 @@ export async function buildFirstContactAudience(params: {
 
   // كل الأرقام اللي ليها **أي** خيط على البوابة — دول مش «أولى» أصلاً
   const gatewayPhones = new Set<string>();
+  const sanadPhones = new Set<string>();
   try {
     // ⚠️ القراءة دي بتكلّف قراءة لكل محادثة بوابة (926 دلوقتي). `select()` بتقلّل
     // حجم البيانات **مش** عدد القراءات المحسوبة. والسقف هنا حارس تكلفة: لو
@@ -176,10 +178,14 @@ export async function buildFirstContactAudience(params: {
     // الناقصة معناها إن حد بيكلمنا على البوابة يوصله «حضرتك كلمتنا على الرسمي».
     const GATEWAY_SCAN_CAP = 5000;
     const gw = await db.collection('gateway_conversations')
-      .select('clientPhone').limit(GATEWAY_SCAN_CAP).get();
+      .select('clientPhone', 'clientName', 'sanad').limit(GATEWAY_SCAN_CAP).get();
     for (const d of gw.docs) {
       const p = normalizePhoneForConversationId(d.data().clientPhone as string | undefined);
       if (p) gatewayPhones.add(p);
+      if (isSanadExcluded(d.data())) {
+        const sanadPhone = p ?? extractPhoneFromDisplayName(d.data().clientName as string | undefined);
+        if (sanadPhone) sanadPhones.add(sanadPhone);
+      }
     }
     if (gw.size >= GATEWAY_SCAN_CAP) {
       warnings.push(
@@ -222,6 +228,7 @@ export async function buildFirstContactAudience(params: {
     seen.add(key);
 
     // ⬅️ عنده خيط على البوابة = مش «أولى». الحملة العادية هي بتاعته.
+    if (sanadPhones.has(phone)) { excluded.sanad++; continue; }
     if (gatewayPhones.has(phone)) { excluded.duplicate++; continue; }
 
     if (own.keys.has(key)) { excluded.own_company_number++; continue; }

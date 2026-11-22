@@ -1,4 +1,5 @@
 import { getBrandRegistry } from '../brands/server';
+import { isSanadExcluded } from '../sanad/gateway/ownership';
 /**
  * بناء جمهور حملة البوابة.
  *
@@ -42,6 +43,7 @@ function emptyExclusions(): Record<AudienceExclusionReason, number> {
     group_or_broadcast: 0,
     own_company_number: 0,
     opted_out: 0,
+    sanad: 0,
     active_recently: 0,
     campaign_recently: 0,
     staff_number: 0,
@@ -252,6 +254,7 @@ export async function loadOwnAddressKeys(): Promise<{ keys: Set<string>; names: 
 }
 
 interface KnownConversation {
+  sanad?: unknown;
   id: string;
   sessionName: string;
   name: string | null;
@@ -283,6 +286,7 @@ async function loadKnownConversations(sessionNames: string[]): Promise<Map<strin
         ?? extractPhoneFromDisplayName(d.clientName as string | undefined);
       const lastCampaign = d.lastCampaign as { sentAt?: Timestamp } | undefined;
       const conv: KnownConversation = {
+        sanad: d.sanad,
         id: doc.id,
         sessionName: String(d.channelNumberId || ''),
         name: typeof d.clientName === 'string' ? d.clientName : null,
@@ -298,7 +302,9 @@ async function loadKnownConversations(sessionNames: string[]): Promise<Map<strin
       for (const key of keys) {
         // نفس العميل ممكن يكون له خيط على جلسة قديمة وجديدة — بنمسك الأحدث
         const prev = out.get(key);
-        if (!prev || conv.lastMessageAtMs > prev.lastMessageAtMs) out.set(key, conv);
+        if (!prev || conv.lastMessageAtMs > prev.lastMessageAtMs) {
+          out.set(key, isSanadExcluded(prev) ? { ...conv, sanad: prev!.sanad } : conv);
+        } else if (isSanadExcluded(conv)) out.set(key, { ...prev, sanad: conv.sanad });
       }
     }
   }
@@ -528,6 +534,7 @@ export async function buildCampaignAudience(
     // مايصحش توصلها حملة على خيط الـlid الجديد.
     const altKey = audienceKey(entry.address);
     const keys = altKey && altKey !== key ? [key, altKey] : [key];
+    if (keys.some(k => isSanadExcluded(known.get(k)))) { excluded.sanad++; continue; }
 
     if (keys.some((k) => ownKeys.keys.has(k))) { excluded.own_company_number++; continue; }
     // حارس الاسم: أرقامنا بتظهر لبعض بعنوان lid مالوش رقم، فبنمسكها بالـpushName

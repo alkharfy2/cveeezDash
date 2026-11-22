@@ -538,6 +538,7 @@ export function registerMediaReadTools(server: McpServer): void {
         for (const doc of snap.docs) {
           if (items.length >= cap) break;
           const d = doc.data() as Record<string, unknown>;
+          if (channel === 'gateway' && d.privacy === 'sanad') continue;
           const type = typeof d.type === 'string' ? d.type : '';
           if (!MEDIA_TYPES.has(type)) continue;
           const direction = typeof d.direction === 'string' ? d.direction : '';

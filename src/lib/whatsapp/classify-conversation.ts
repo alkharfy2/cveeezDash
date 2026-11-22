@@ -1,4 +1,5 @@
 import { getDb, Timestamp } from './db';
+import { filterGatewayHistoryMessages, isSanadAiBlocked } from '../sanad/gateway/privacy';
 
 /**
  * Shared client heat-classification (hot / warm / cold / urgent) so the inbox heat
@@ -26,7 +27,7 @@ export async function classifyConversationIfDue(
     const convRef = db.collection(convCollection).doc(conversationId);
     const snap = await convRef.get();
     const conv = snap.data();
-    if (!conv) return;
+    if (!conv || isSanadAiBlocked(conv)) return;
 
     const msgCount = (conv.messageCount as number) || 0;
     const existing = conv.clientClassification as string | undefined;
@@ -44,10 +45,10 @@ export async function classifyConversationIfDue(
       .orderBy('timestamp', 'desc')
       .limit(10)
       .get();
-    const history = msgsSnap.docs
+    const history = filterGatewayHistoryMessages(msgsSnap.docs.map(m => m.data()))
       .reverse()
       .map((m) => {
-        const d = m.data() as { direction?: string; content?: { text?: string; caption?: string } };
+        const d = m as { direction?: string; content?: { text?: string; caption?: string } };
         const dir = d.direction === 'inbound' ? 'العميل' : 'الشركة';
         const text = d.content?.text || d.content?.caption || '[مرفق]';
         return `${dir}: ${text}`;

@@ -1,4 +1,5 @@
 import type { ConversationScoreInput, ConversationScoreOutput } from '@/ai/flows/conversation-score';
+import { filterGatewayHistoryMessages } from '@/lib/sanad/gateway/privacy';
 import { evidenceText, prepareModeratorEvidence, validateReviewEvidence, type EvidenceMessage, type ReviewStaff } from '@/lib/quality/conversation-evidence';
 import { computeQualityTotal, computeTotal, SCORE_CRITERIA, type CriterionResult, type ScoreCriterion, type ScoreWeights } from '@/lib/quality/score-model';
 import { conversationReviewRevision, REVIEW_VERSION, type ConversationReviewDoc, type ReviewChannel } from '@/lib/quality/review-contract';
@@ -60,9 +61,10 @@ export async function evaluateConversationReviews(input: {
 }): Promise<ConversationReviewDoc[]> {
   const { channel, conversationId, conversation, staff, weights, now } = input;
   const sourceRevision = conversationReviewRevision(channel, conversation);
-  const characterCount = input.messages.reduce((sum, message) => sum + evidenceText(message).length + 180, 0);
+  const messages = filterGatewayHistoryMessages(input.messages);
+  const characterCount = messages.reduce((sum, message) => sum + evidenceText(message).length + 180, 0);
   const truncated = input.truncated === true || characterCount > TRANSCRIPT_MAX_CHARACTERS;
-  const evidence = prepareModeratorEvidence(input.messages, conversation, staff, truncated);
+  const evidence = prepareModeratorEvidence(messages, conversation, staff, truncated);
   const documents: ConversationReviewDoc[] = [];
   for (const participant of evidence) {
     const doc: ConversationReviewDoc = {

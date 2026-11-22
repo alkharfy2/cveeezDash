@@ -230,6 +230,7 @@ export interface CampaignAudienceEntry {
 
 /** سبب استبعاد جهة — بيتعرض مجمّعًا في المعاينة عشان الأدمن يفهم الأرقام. */
 export type AudienceExclusionReason =
+  | 'sanad'
   | 'group_or_broadcast'
   | 'own_company_number'
   | 'opted_out'

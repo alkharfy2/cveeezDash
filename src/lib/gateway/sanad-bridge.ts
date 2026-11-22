@@ -8,6 +8,7 @@ import { hasActiveHuman } from '@/lib/whatsapp/ai-policy';
 import { fetchWahaMediaBytes, sendWahaText } from './waha-client';
 import { claimNumberSendSlot, recordGatewayAutoSend, recordGatewayAutoSendFailure } from './gateway-autosend';
 import { saveGatewayOutboundMessage } from './save';
+import { routeSanadHandoffs } from './sanad-handoff';
 
 export async function runSanadDispatch(opts?: DispatchOptions) {
   // The default production deployment has no allowlisted sessions and does no reads or sends.
@@ -37,6 +38,9 @@ export async function runSanadGatewayWorker(conversationId: string, opts?: { deb
     await processGatewayConversation({ db: getAdminDb(), blobStore: privateR2Store(), runtime,
       fetchMedia: input => fetchWahaMediaBytes(input.session, input.providerMessageId, input.fileName, input.mimeType, input.maxBytes),
       moderatorActive: brandId => hasActiveHuman(brandId) }, conversationId, opts);
-    if (opts?.dispatch !== false) await runSanadDispatch({ gatewayConversationId: conversationId });
+    if (opts?.dispatch !== false) {
+      await runSanadDispatch({ gatewayConversationId: conversationId });
+      await routeSanadHandoffs({ gatewayConversationId: conversationId });
+    }
   } catch (error) { console.error('[sanad-bridge] worker failed', error instanceof Error ? error.name : 'UnknownError'); }
 }

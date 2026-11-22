@@ -216,7 +216,14 @@ export function docToJson(
   if (!data) {
     return { id: snap.id, _path: snap.ref.path, _missing: true };
   }
-  const serialized = toPlainJson(redactSecrets(data as Record<string, unknown>, meta));
+  // Both generic and dedicated MCP reads return data to a model. Never serialize protected text or derived notes.
+  if (snap.ref.path.startsWith('gateway_messages/') && data.privacy === 'sanad'
+    || /^gateway_conversations\/[^/]+\/notes\/sanad_/.test(snap.ref.path)) {
+    return { id: snap.id, _path: snap.ref.path, privacy: 'sanad', _redacted: true };
+  }
+  const safeData = /^gateway_conversations\/[^/]+$/.test(snap.ref.path) && (data.sanad?.protected === true || data.sanad?.owner === 'sanad')
+    ? { ...data, lastMessage: '[sanad private preview]' } : data;
+  const serialized = toPlainJson(redactSecrets(safeData as Record<string, unknown>, meta));
   const fields = isObjectLike(serialized) ? (serialized as Record<string, unknown>) : {};
   // Universal credential floor: redact any top-level key whose (case-insensitive)
   // name is in ALWAYS_STRIP, on top of the per-collection secretFields above.

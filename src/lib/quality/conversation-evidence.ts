@@ -2,6 +2,7 @@
 // No Firebase/AI imports: unknown senders never become a named employee by guessing.
 export interface ReviewStaff { role?: string; name?: string; isActive?: boolean }
 export interface EvidenceMessage {
+  privacy?: string;
   id: string;
   direction?: string;
   sentBy?: string;

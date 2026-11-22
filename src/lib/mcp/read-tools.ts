@@ -1043,8 +1043,9 @@ function registerInboxTools(server: McpServer): void {
         if (beforeTs) query = query.where('timestamp', '<', beforeTs);
         query = query.orderBy('timestamp', 'desc');
 
-        const memoryDirection: RowFilter | undefined =
-          direction && !directionInQuery ? (_j, s) => s.get('direction') === direction : undefined;
+        const memoryDirection: RowFilter | undefined = ch === 'gateway' || direction && !directionInQuery
+          ? (_j, s) => (ch !== 'gateway' || s.get('privacy') !== 'sanad')
+            && (!direction || directionInQuery || s.get('direction') === direction) : undefined;
 
         const page = await fetchPage({
           query,
@@ -1064,7 +1065,7 @@ function registerInboxTools(server: McpServer): void {
           collection: collectionName,
           conversationId,
           order: 'timestamp DESC (newest first)',
-          directionFilterInMemory: Boolean(memoryDirection),
+          directionFilterInMemory: Boolean(direction && !directionInQuery),
           count: page.count,
           items: page.items,
         };

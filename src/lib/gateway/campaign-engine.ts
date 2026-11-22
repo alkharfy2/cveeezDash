@@ -12,6 +12,7 @@ import { getBrandRegistry } from '../brands/server';
  */
 
 import { getAdminDb } from '@/lib/firebase-admin';
+import { isSanadExcluded } from '../sanad/gateway/ownership';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { sendWahaText, sendWahaMedia, isWahaConfigured } from './waha-client';
 import { saveGatewayOutboundMessage } from './save';
@@ -684,7 +685,7 @@ async function advancePacer(
 /**
  * إعادة التحقق قبل الإرسال مباشرة. بترجّع سبب التخطي أو `null` لو الطريق فاضي.
  */
-async function revalidateRecipient(
+export async function revalidateRecipient(
   r: GatewayCampaignRecipient,
   campaign: GatewayCampaign,
 ): Promise<string | null> {
@@ -728,6 +729,7 @@ async function revalidateRecipient(
     const conv = await db.collection('gateway_conversations').doc(r.conversationId).get();
     if (conv.exists) {
       const c = conv.data() as Record<string, unknown>;
+      if (isSanadExcluded(c)) return 'sanad';
       if (c.optedOut === true || c.campaignOptedOut === true) return 'opted_out';
 
       const lastMs = (c.lastMessageAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;

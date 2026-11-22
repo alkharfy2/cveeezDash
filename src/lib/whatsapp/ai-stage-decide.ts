@@ -3,6 +3,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { normalizeBrandAds, DEFAULT_BRAND_ADS } from '../brands/ads-config';
 import { setConversationStage } from './stage-write';
 import { pipelineStage, type StageableConversation } from './pipeline-stage';
+import { filterGatewayHistoryMessages } from '../sanad/gateway/privacy';
 
 /**
  * The AI's call when nobody classified a customer (owner decision Oct-12 2026, «2-ب»): once the brand's hours pass
@@ -39,6 +40,7 @@ const ms = (v: unknown): number => typeof v === 'number' ? v
 
 /** Why a thread is not the AI's to decide (null = it is). */
 export function notForAi(c: DocumentData, now: number): string | null {
+  if (c.sanad?.owner === 'sanad') return 'sanad';
   if (c.stageSource || c.stageOverride) return 'already_classified';
   if (c.aiStageDecidedAt || c.leadQuality) return 'already_decided';
   if (c.optedOut === true) return 'opted_out';
@@ -69,7 +71,7 @@ export async function runAiStageDecisions(deps: DecideDeps, options: DecideOptio
       if (why) { skip(why); continue; }
 
       const msgs = await deps.db.collection('gateway_messages').where('conversationId', '==', doc.id).orderBy('timestamp', 'desc').limit(10).get();
-      const lines = msgs.docs.reverse().map(m => m.data() as { direction?: string; timestamp?: unknown; content?: { text?: string; caption?: string } });
+      const lines = filterGatewayHistoryMessages(msgs.docs.map(m => m.data())).reverse() as { direction?: string; timestamp?: unknown; content?: { text?: string; caption?: string } }[];
       const inbound = lines.filter(m => m.direction === 'inbound');
       if (!inbound.length) {
         await doc.ref.set({ aiStageDecidedAt: Timestamp.fromMillis(deps.now), aiStageDecision: 'no_customer_message' }, { merge: true });

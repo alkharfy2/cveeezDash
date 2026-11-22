@@ -7,7 +7,12 @@ export interface GatewaySanadField {
   owner: 'sanad' | 'human'; reason: SanadOwnerReason; detail?: string; decidedBy: string;
   sinceMs: number; seq: number; protected: boolean; lastSendTextHash?: string; lastSendAtMs?: number;
   convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number;
-  handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' };
+  handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' | 'routed'; route?: 'moderator' | 'sales_ai' | 'queue' };
+}
+/** Shared campaign/follow-up suppression, including after ownership returns to sales. */
+export function isSanadExcluded(conv: { sanad?: unknown } | null | undefined): boolean {
+  const sanad = conv?.sanad as Partial<GatewaySanadField> | undefined;
+  return sanad?.owner === 'sanad' || sanad?.stopped === true;
 }
 export function decideNewConversationOwner(input: {
   gate: SanadGatewayGate; aliasKnown: boolean; adLead: boolean; firstKind: 'text' | 'media';

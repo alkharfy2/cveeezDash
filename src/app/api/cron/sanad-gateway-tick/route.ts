@@ -4,6 +4,7 @@ import { getSanadRuntime, resolveSanadRuntime } from '@/lib/sanad/config';
 import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import { runSanadGatewayWorker, runSanadDispatch } from '@/lib/gateway/sanad-bridge';
 import { sanadLog } from '@/lib/sanad/redact';
+import { routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -39,7 +40,9 @@ export async function GET(request: NextRequest) {
       counts.processed++;
     }
     const remainingMs = 50_000 - (Date.now() - started);
-    if (remainingMs > 0) await runSanadDispatch({ budgetMs: remainingMs });
+    if (remainingMs > 0) await runSanadDispatch({ budgetMs: Math.max(0, remainingMs - 5_000) });
+    const routingBudget = 50_000 - (Date.now() - started);
+    if (routingBudget > 0) await routeSanadHandoffs({ budgetMs: routingBudget });
     return NextResponse.json(counts);
   } catch {
     sanadLog.error('cron:sanad-gateway-tick', 'tick failed');
