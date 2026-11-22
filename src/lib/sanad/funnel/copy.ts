@@ -15,6 +15,7 @@ export const PDF_TOO_BIG = 'الملف كبير شوية، ابعته أقل م�
 export const PDF_TOO_MANY_PAGES = 'الملف أكتر من 4 صفحات، ابعت نسخة أقصر أو صور لأهم الصفحات';
 export const FILE_UNREADABLE = 'مش قادر أفتح الملف ده، ابعته PDF تاني أو صور';
 export const FILE_UNSUPPORTED = 'النوع ده مش بقدر أقراه، ابعت الـ CV ملف PDF أو صور، أو اكتبلي خبرتك';
+export const SYNTHETIC_FIXTURES_ONLY = 'في المحادثة الوهمية ابعت السيرة من الأزرار الجاهزة بس 🙏';
 export const IMAGE_TOO_BIG = 'الصورة كبيرة شوية، ابعتها أصغر من 5 ميجا';
 export const REFUSED_HINT = 'لو حابب نكمل ابعت «موافق»';
 export const VOICE_FORMAT = 'ابعت voice note عادي من واتساب، أو اكتبلي';

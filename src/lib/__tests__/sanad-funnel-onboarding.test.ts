@@ -48,6 +48,13 @@ async function main(): Promise<void> {
   values(p.parseSalary, ['1.001k'], 1001);
   values(p.parseSalary, ['8,000 جنيه', '٨٬٠٠٠ ج.م', '8.000 جنيه', '8000-10000 جنيه', '8k-10k egp'], 8000);
   values(p.parseSalary, ['8.5 ألف-10k جنيه'], 8500);
+  values(p.parseSalary, [
+    '8-10 الاف', '8 - 10 آلاف', 'من 8 ل 10 الاف', 'من 8000 لـ 10000',
+    '8 الى 10 الاف', '8 إلى 10 آلاف', '8 to 10k', 'من ٨ ل ١٠ آلاف',
+    '8–10k', '8k to 10k', '8000 إلى 10000', 'من 8 الى 10 آلاف جنيه',
+  ], 8000);
+  values(p.parseSalary, ['1000-10k'], 1000); // Only a lower bound below 1000 inherits thousands.
+  invalid(p.parseSalary, ['10-8 الاف', 'من 10000 لـ 8000', '8 to 10 to 12k', 'من 8 ل', '8 إلى فلوس', '1001-1k', '999-1001k']);
   invalid(p.parseSalary, ['8.5', '٨٫٥', '8.5 جنيه', '٨٫٥ egp', '8.5.5 الف', '8.0001k', '8,00 جنيه', '1000.001 الف', '8000 usd']);
   console.log('✓ salary currencies, decimal thousands and ranges; bare decimals and malformed amounts rejected');
   invalid(p.parseSalary, ['', 'فلوس', '-1', '1000001', '8 million', '10000-8000', '8000foo', 'Infinity']);

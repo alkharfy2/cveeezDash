@@ -1,9 +1,22 @@
 import { NextResponse } from 'next/server';
+import type { Firestore } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getSanadRuntime } from '../config';
+import { getSanadLlmProviders, getSanadTranscribers } from '../llm/providers';
+import { providerRefusal, type SanadEnv } from '../llm/types';
 import { privateR2Store, SanadStorageMisconfigured } from '../storage/r2-private';
 import { conversationIdFor, numberHashFor, sanadIdKey, SanadIdKeyMissing, simChatKey, simNumberKey } from './ids';
 import { conversationRef, type Conversation } from './store';
+
+export function simCapabilities(db: Firestore, env: SanadEnv) {
+  const providers = getSanadLlmProviders(env, { db, pool: 'free' });
+  return {
+    customerAi: providers.some(p => providerRefusal(p, 'customer', env) === null),
+    publicAi: providers.some(p => providerRefusal(p, 'public', env) === null),
+    voice: getSanadTranscribers(env, { db, pool: 'free' }).some(t => providerRefusal(t, 'customer', env) === null),
+    search: Boolean(env.JSEARCH_API_KEY?.trim()),
+  };
+}
 
 export const SIM_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export class SimPayloadTooLarge extends Error {}

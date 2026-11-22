@@ -2,6 +2,7 @@ import { normalizeLoose } from '../../funnel/arabic';
 import * as copy from './copy';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
+import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, handoffNoteAr, toMatchProfile } from './profile';
 import {
   APPLY_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION,
@@ -32,6 +33,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const message = input.kind === 'inbound' ? input.message : null;
   const now = input.kind === 'inbound' ? input.message.atMs : input.atMs;
   const inboundId = message?.id ?? null;
+  const consumedFileIds = new Set<string>();
+  function finish(): StepResult {
+    const fileId = message?.file?.fileId;
+    if (fileId && !result.state.cvParts.some(part => part.fileId === fileId)
+      && !consumedFileIds.has(fileId) && !result.handoff && result.state.owner !== 'human') {
+      result.purgeFileIds.push(fileId);
+    }
+    result.purgeFileIds = [...new Set(result.purgeFileIds)];
+    return result;
+  }
   const pool = s.paid ? 'paid' : 'free';
   const dataClass = s.synthetic ? 'public' : 'customer';
   const reply = (text: string): void => { if (text) result.replies.push({ kind: 'text', text }); };
@@ -114,7 +125,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!m.file || m.file.durationBoundSec == null) { reply(copy.VOICE_FORMAT); return null; }
     if (m.file.durationBoundSec > FUNNEL_LIMITS.voiceMaxSeconds) { reply(copy.VOICE_TOO_LONG); return null; }
     const r = await service(() => services.transcribe(m.file!, { pool }), unavailable);
-    if (r.ok) { s.unknownCount = 0; return r.text; }
+    if (r.ok) { consumedFileIds.add(m.file.fileId); s.unknownCount = 0; return r.text; }
     reply(r.error === 'budget_exhausted' && !s.paid ? copy.FREE_BUSY : copy.VOICE_FAILED);
     return null;
   }
@@ -152,6 +163,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else await extractionFailed(r.error);
       return;
     }
+    s.cvParts.forEach(part => { if (part.fileId) consumedFileIds.add(part.fileId); });
     s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null;
     if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
     s.cvParts = []; reply(cardTextAr(s.profile)); go('card'); event('card_shown');
@@ -262,13 +274,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
 
   if (input.kind === 'activated') {
-    if (s.paid || s.stage === 'erased' || s.stage === 'stopped') return result;
+    if (s.paid || s.stage === 'erased' || s.stage === 'stopped') return finish();
     s.paid = { activationId: input.activationId, atMs: now, by: input.by };
     s.owner = 'sanad'; s.handoff = null; s.awaiting = null; s.unknownCount = 0;
-    event('activated'); reply(copy.ACTIVATED); startOnboarding(); return result;
+    event('activated'); reply(copy.ACTIVATED); startOnboarding(); return finish();
   }
   if (input.kind === 'returned_to_sanad') {
-    if (s.owner !== 'human') return result;
+    if (s.owner !== 'human') return finish();
     const resume = s.handoff?.resumeStage ?? s.stage;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
     if (s.paid) {
@@ -282,7 +294,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.profile) { go('card'); reply(cardTextAr(s.profile)); }
       else { go('awaiting_cv'); reply(copy.ASK_CV); }
     } else if (resume === 'awaiting_cv' || resume === 'collecting') { go('awaiting_cv'); reply(copy.ASK_CV); }
-    return result;
+    return finish();
   }
 
   const m = input.message;
@@ -291,19 +303,19 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     purgePending();
     Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, owner: 'sanad', handoff: null,
       profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null });
-    result.erase = true; reply(copy.ERASED); event('erased'); return result;
+    result.erase = true; reply(copy.ERASED); event('erased'); return finish();
   }
   if (grammar.isStopRequest(m.text)) {
     if (s.stage !== 'stopped') reply(copy.STOPPED);
-    go('stopped'); s.stoppedAtMs = now; s.awaiting = null; event('stopped'); return result;
+    go('stopped'); s.stoppedAtMs = now; s.awaiting = null; event('stopped'); return finish();
   }
-  if (s.stage === 'stopped') return result;
+  if (s.stage === 'stopped') return finish();
   if (s.stage === 'erased') {
     s = result.state = { ...initialFunnelState({ nowMs: now, synthetic: s.synthetic }),
       lastGenuineInboundMs: m.atMs, preview: s.preview, erasureRequestedAtMs: s.erasureRequestedAtMs };
-    if (grammar.isCourtesy(m.text)) return result;
+    if (grammar.isCourtesy(m.text)) return finish();
   }
-  if (s.owner === 'human') return result;
+  if (s.owner === 'human') return finish();
 
   switch (s.stage) {
     case 'new': {
@@ -356,6 +368,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         const intent = grammar.routingIntent(m.text);
         if (intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent)) await route(intent);
         else if (m.text.trim().length >= FUNNEL_LIMITS.minCvTextChars) {
+          if (s.synthetic && !isSyntheticFixtureText(m.text)) { reply(copy.SYNTHETIC_FIXTURES_ONLY); break; }
           s.cvParts.push(textPart(m.text.trim(), 'text')); await runExtraction(false);
         } else await unknown(copy.ASK_CV_REASK);
       } else if (['pdf', 'image', 'voice'].includes(m.kind)) await receiveCv(m, false);
@@ -368,6 +381,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (['pdf', 'image', 'voice'].includes(m.kind)) await receiveCv(m, replacement);
       else if (m.kind === 'text' && grammar.collectDone(m.text)) await runExtraction(replacement);
       else if (m.kind === 'text' && m.text.trim().length >= FUNNEL_LIMITS.minCvTextChars) {
+        if (s.synthetic && !isSyntheticFixtureText(m.text)) { reply(copy.SYNTHETIC_FIXTURES_ONLY); break; }
         s.cvParts.push(textPart(m.text.trim(), 'text')); await runExtraction(replacement);
       } else {
         s.unknownCount += 1;
@@ -423,5 +437,5 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       else if (s.unknownCount === 0) { reply(copy.ACTIVE_ACK); s.unknownCount = 1; }
       break;
   }
-  return result;
+  return finish();
 }

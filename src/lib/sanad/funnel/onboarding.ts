@@ -76,12 +76,16 @@ export function parseNotice(text: string): Parsed<NoticePeriod> {
 const salaryAny = entries('مش فارقه · مش فارق');
 const thousands = entries('آلاف · ألف · k');
 const currencies = entries('جنيه · جنية · ج · ج.م · egp · le · pound · pounds');
+function hasThousandsUnit(suffix: string): boolean {
+  const value = normalizeLoose(suffix);
+  return thousands.some(word => value === word || currencies.some(currency => value === `${word} ${currency}`));
+}
 function salaryAmount(text: string): number | null {
   // Parse numeric punctuation before loose normalization; a dot may be a decimal or grouping mark.
   const match = text.trim().match(/^(\d+(?:[.,٬٫]\d+)*)\s*([\p{L}\p{M}ـ.()\s]*)$/u);
   if (!match) return null;
   const suffix = normalizeLoose(match[2]);
-  const unit = thousands.some((word) => suffix === word || currencies.some((currency) => suffix === `${word} ${currency}`));
+  const unit = hasThousandsUnit(match[2]);
   if (!unit && (match[2].trim() ? !currencies.includes(suffix) : false)) return null;
   if (unit) {
     if (!/^(?:\d+|\d{1,3}(?:[,٬]\d{3})+)(?:[.٫]\d+)?$/u.test(match[1])) return null;
@@ -95,10 +99,14 @@ function salaryAmount(text: string): number | null {
 }
 export function parseSalary(text: string): Parsed<number> {
   if (is(text, salaryAny)) return ok(0);
-  const range = normalizeDigits(text).toLowerCase().split(/[-–]/u);
+  const range = normalizeDigits(text).toLowerCase().trim().replace(/^من\s+/u, '')
+    .split(/[-–]|\s+(?:لـ?|الى|إلى|to)\s*(?=\d)/u);
   if (range.length > 2) return invalid;
-  const amount = salaryAmount(range[0]);
+  let amount = salaryAmount(range[0]);
   const upper = range.length === 1 ? amount : salaryAmount(range[1]);
+  const suffix = (bound: string) => bound.trim().replace(/^[\d.,٬٫]+\s*/u, '');
+  if (range.length === 2 && amount !== null && amount < 1000
+    && !hasThousandsUnit(suffix(range[0])) && hasThousandsUnit(suffix(range[1]))) amount *= 1000;
   return amount !== null && upper !== null && Number.isInteger(amount) && amount >= 0 && amount <= 1_000_000
     && upper >= amount && upper <= 1_000_000 ? ok(amount) : invalid;
 }

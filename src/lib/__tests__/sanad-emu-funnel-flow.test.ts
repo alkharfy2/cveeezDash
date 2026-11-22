@@ -101,6 +101,13 @@ async function main() {
     result = await send('main', '', stored);
     assert.equal(provider.calls.length, 0); assert.equal(result.state.cvParts.length, 1);
     assert.equal((await db.doc(`sanad_files/${stored.file!.fileId}`).get()).data()?.status, 'active');
+    const fivePages = await storeInboundFile(deps, { convId, subjectId: before.subjectId, bytes: tinyPdf(5), mimeType: 'application/pdf' });
+    assert.equal(fivePages.file?.pages, 5);
+    assert.equal((await db.doc(`sanad_files/${fivePages.file!.fileId}`).get()).data()?.status, 'active');
+    result = await send('main', '', fivePages);
+    assert.equal((await db.doc(`sanad_files/${fivePages.file!.fileId}`).get()).data()?.status, 'purged');
+    assert.equal(provider.calls.length, 0, 'rejected PDF never reaches a provider');
+    assert.equal(result.state.cvParts.length, 1, 'the earlier accepted PDF remains pending');
     result = await send('main', '1'); assert.equal(result.state.stage, 'consent');
     result = await send('main', 'موافق'); assert.equal(result.state.stage, 'card'); assert.equal(provider.calls.length, 1);
     assert.equal(provider.calls[0].dataClass, 'customer'); assert.equal(provider.calls[0].documents?.length, 1);
@@ -173,6 +180,8 @@ async function main() {
     await ensureConversation(db, { convId: leaseId, transport: 'sim', numberHash: 'x'.repeat(32), nowMs: NOW });
     assert.equal((await acquireLease(db, leaseId, 'old', NOW, 1)).ok, true);
     assert.equal((await acquireLease(db, leaseId, 'new', NOW + 2)).ok, true);
+    assert.equal((await conversationRef(db, leaseId).get()).data()?.lease.untilMs, NOW + 2 + 300_000);
+    assert.equal((await acquireLease(db, leaseId, 'too-soon', NOW + 2 + 240_000)).ok, false);
     await releaseLease(db, leaseId, 'old');
     assert.equal((await conversationRef(db, leaseId).get()).data()?.lease.owner, 'new');
     await assert.rejects(commitTurn(db, { convId: leaseId, owner: 'old', nowMs: NOW + 3,

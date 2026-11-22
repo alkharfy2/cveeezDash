@@ -5,6 +5,8 @@ import * as copy from '../sanad/funnel/copy';
 import { cardTextAr, handoffNoteAr } from '../sanad/funnel/profile';
 import type { ExtractedProfile, ExtractOutcome, FunnelInput, FunnelServices, FunnelStage, FunnelState, InboundFile, InboundKind, PreviewResult, StepResult } from '../sanad/funnel/types';
 import { SanadMatchProfileSchema } from '../sanad/match/types';
+import { isSyntheticFixtureText, SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
+import { sanadLog } from '../sanad/redact';
 
 const extracted: ExtractedProfile = {
   track: 'accounting', roleIds: ['acc_general', 'acc_cost'], years: 4, cityText: 'مدينة نصر',
@@ -164,16 +166,118 @@ async function main(): Promise<void> {
     ['pdf', { pages: null }, copy.FILE_UNREADABLE], ['image', { bytes: 6 * 1024 * 1024 }, copy.IMAGE_TOO_BIG],
     ['voice', { durationBoundSec: null }, copy.VOICE_FORMAT], ['voice', { durationBoundSec: 150 }, copy.VOICE_TOO_LONG],
   ] as const) {
-    const f = fake(); const r = await run(state(), inbound('', kind, file(kind, patch)), f);
+    const f = fake(); const upload = file(kind, patch); const r = await run(state(), inbound('', kind, upload), f);
     assert.equal(text(r), expected); assert.equal(f.calls.length, 0);
+    assert.deepEqual(r.purgeFileIds, [upload.fileId]);
   }
   {
     const f = fake(); const s = state(); s.synthetic = true;
     assert.equal(text(await run(s, inbound('', 'pdf', file('pdf')), f)), copy.FILE_UNSUPPORTED);
     assert.equal(text(await run(s, inbound('', 'voice', file('voice')), f)), copy.WRITE_PLEASE); noAi(f);
-    await run(s, inbound('أنا محاسب بخبرة أربع سنين وبعرف Excel وOdoo وساكن في القاهرة'), f);
+    await run(s, inbound(SYNTHETIC_CVS[0].text), f);
     assert.deepEqual(f.calls.find((c) => c.name === 'extractCv')?.args[1], { pool: 'free', dataClass: 'public' });
   }
+  for (const stage of ['awaiting_cv', 'collecting'] as const) {
+    for (const cv of SYNTHETIC_CVS) {
+      assert.equal(isSyntheticFixtureText(` \n${cv.text}\n `), true);
+      const f = fake(); const s = state(stage); s.synthetic = true;
+      const r = await run(s, inbound(` \n${cv.text}\n `), f);
+      assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'extractCv'), 1);
+      assert.deepEqual(f.calls.find(c => c.name === 'extractCv')?.args[1], { pool: 'free', dataClass: 'public' });
+    }
+    for (const content of [
+      'أنا محاسب بخبرة أربع سنين وبعرف Excel وOdoo وساكن في القاهرة',
+      SYNTHETIC_CVS[0].text + '\nبيانات إضافية', SYNTHETIC_CVS[0].text.replace('أحمد تجريبي', 'اسم مختلف'),
+      SYNTHETIC_CVS[1].text.slice(1),
+    ]) {
+      assert.equal(isSyntheticFixtureText(content), false);
+      const f = fake(); const s = state(stage); s.synthetic = true;
+      const r = await run(s, inbound(content), f);
+      assert.equal(text(r), copy.SYNTHETIC_FIXTURES_ONLY); assert.equal(r.state.stage, stage);
+      assert.deepEqual(r.state.cvParts, s.cvParts); assert.equal(r.state.unknownCount, s.unknownCount); noAi(f);
+    }
+  }
+  assert.equal(isSyntheticFixtureText(''), false);
+  for (const stage of ['card', 'editing'] as const) {
+    const f = fake(); const s = state(stage); s.synthetic = true;
+    const r = await run(s, inbound('خبرتي ست سنين'), f);
+    assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'applyCorrection'), 1);
+    assert.deepEqual(f.calls.find(c => c.name === 'applyCorrection')?.args[2], { pool: 'free', dataClass: 'public' });
+  }
+  {
+    const f = fake(); const r = await run(state(), inbound('أنا محاسب بخبرة أربع سنين وبعرف Excel وOdoo وساكن في القاهرة'), f);
+    assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'extractCv'), 1);
+  }
+  sanadLog.info('test', 'Synthetic CVs require exact built-in fixtures; customer CVs and short corrections still work');
+
+  // Ignored/rejected files are purged even on the engine's early-return paths.
+  for (const stage of ['refused', 'stopped', 'active', 'onboarding'] as const) {
+    const f = fake(); const upload = file('pdf'); const s = state(stage);
+    if (stage === 'onboarding') s.onboarding = { step: 'salary', retries: 0, answers: {} };
+    const r = await run(s, inbound('', 'pdf', upload), f);
+    assert.deepEqual(r.purgeFileIds, [upload.fileId]); noAi(f);
+  }
+  for (const kind of ['pdf', 'image', 'voice'] as const) {
+    const f = fake(); const s = state(); s.synthetic = true; const upload = file(kind);
+    const r = await run(s, inbound('', kind, upload), f);
+    assert.deepEqual(r.purgeFileIds, [upload.fileId]); noAi(f);
+  }
+  {
+    const s = state('collecting');
+    s.cvParts = Array.from({ length: 3 }, (_, i) => ({ kind: 'image', fileId: `kept-${i}`, mimeType: 'image/jpeg',
+      bytes: 100, pages: null, text: null, inboundId: `old-${i}`, atMs: 1 }));
+    const f = fake(); const fourth = file('image');
+    const r = await run(s, inbound('', 'image', fourth), f);
+    assert.deepEqual(r.purgeFileIds, [fourth.fileId]); assert.deepEqual(r.state.cvParts, s.cvParts); noAi(f);
+  }
+  for (const command of ['وقف', 'امسح بياناتي'] as const) {
+    const upload = file('pdf'); const f = fake();
+    const r = await run(state(), inbound(command, 'pdf', upload), f);
+    assert.deepEqual(r.purgeFileIds, [upload.fileId]); noAi(f);
+  }
+  {
+    const upload = file('pdf'); const s = state('collecting');
+    s.cvParts = [{ kind: 'pdf', fileId: upload.fileId, mimeType: 'application/pdf', bytes: 100,
+      pages: 1, text: null, inboundId: 'old', atMs: 1 }];
+    const r = await run(s, inbound('امسح بياناتي', 'pdf', upload), fake());
+    assert.deepEqual(r.purgeFileIds, [upload.fileId], 'purge ids are deduplicated');
+    const empty = await run(state(), inbound('', 'pdf', file('pdf', { fileId: '', pages: 5 })), fake());
+    assert.deepEqual(empty.purgeFileIds, [], 'uploads without a stored id need no purge');
+  }
+  {
+    const upload = file('voice'); const f = fake({ voice: { ok: false, error: 'unavailable' } });
+    const r = await run(state(), inbound('', 'voice', upload), f);
+    assert.deepEqual(r.purgeFileIds, [upload.fileId]); assert.equal(count(f, 'transcribe'), 1);
+    const rejected = file('pdf');
+    const failed = await run(state(), inbound('', 'pdf', rejected), fake({ extract: [{ ok: false, error: 'not_cv' }] }));
+    assert.deepEqual(failed.purgeFileIds, [rejected.fileId], 'unsuccessful extraction does not count as consumption');
+  }
+  // Keep (a) pending CV parts, (b) successfully consumed files, (c) a new handoff, (d) human ownership.
+  {
+    const upload = file('pdf'); const s = state('consent'); s.consent = null; const f = fake();
+    const r = await run(s, inbound('', 'pdf', upload), f);
+    assert.equal(r.state.cvParts[0].fileId, upload.fileId); assert.deepEqual(r.purgeFileIds, []); noAi(f);
+  }
+  {
+    const upload = file('pdf');
+    const r = await run(state(), inbound('', 'pdf', upload), fake({ extract: [
+      { ok: false, error: 'invalid_output' }, { ok: true, profile: extracted },
+    ] }));
+    assert.equal(r.state.stage, 'card'); assert.deepEqual(r.state.cvParts, []); assert.deepEqual(r.purgeFileIds, []);
+    const voice = file('voice');
+    const transcribed = await run(state(), inbound('', 'voice', voice), fake({ extract: [{ ok: false, error: 'not_cv' }] }));
+    assert.deepEqual(transcribed.state.cvParts, []); assert.equal(transcribed.handoff, null);
+    assert.deepEqual(transcribed.purgeFileIds, [], 'successful transcription counts even if later extraction rejects');
+  }
+  {
+    const upload = file('image'); const f = fake();
+    const r = await run(state('paywall'), inbound('', 'image', upload), f);
+    assert.ok(r.handoff); assert.deepEqual(r.state.cvParts, []); assert.deepEqual(r.purgeFileIds, []); noAi(f);
+    const s = state('active'); s.owner = 'human';
+    const human = await run(s, inbound('', 'pdf', file('pdf')), fake());
+    assert.equal(human.handoff, null); assert.equal(human.state.owner, 'human'); assert.deepEqual(human.purgeFileIds, []);
+  }
+  sanadLog.info('test', 'Rejected and ignored inbound attachments purge immediately; all four retention exceptions are preserved');
   console.log('✓ photo collection, file/audio limits and synthetic data isolation');
 
   for (const [outcomes, expected, claims] of [

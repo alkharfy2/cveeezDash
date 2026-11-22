@@ -44,7 +44,8 @@ export async function ensureConversation(db: Firestore, input: {
     tx.create(ref, doc); return doc;
   });
 }
-export async function acquireLease(db: Firestore, convId: string, owner: string, nowMs: number, leaseMs = 180_000):
+// Two providers × (first try + one retry) × 60 s timeouts: a turn must never lose its lease mid-turn.
+export async function acquireLease(db: Firestore, convId: string, owner: string, nowMs: number, leaseMs = 300_000):
 Promise<{ ok: true; doc: Conversation } | { ok: false }> {
   const ref = conversationRef(db, convId);
   return db.runTransaction(async tx => {

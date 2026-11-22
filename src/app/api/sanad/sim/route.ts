@@ -10,11 +10,12 @@ export async function GET(request: NextRequest) {
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
-    const { simContext, simLabel, simIdentity, ownSimConversation } = await import('@/lib/sanad/funnel/sim-api');
+    const { simContext, simLabel, simIdentity, ownSimConversation, simCapabilities } = await import('@/lib/sanad/funnel/sim-api');
     const { listSimConversations, readTranscript, SANAD_HANDOFFS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION } =
       await import('@/lib/sanad/funnel/store');
     const ctx = await simContext();
     if (ctx instanceof NextResponse) return ctx;
+    const capabilities = simCapabilities(ctx.db, process.env);
     const conversations = (await listSimConversations(ctx.db, op.uid)).map(doc => ({
       label: doc.sim!.label, synthetic: doc.state.synthetic, stage: doc.state.stage, owner: doc.state.owner, updatedAtMs: doc.updatedAtMs,
     }));
@@ -24,12 +25,12 @@ export async function GET(request: NextRequest) {
       try { rawLabel = decodeURIComponent(headerLabel); }
       catch { return NextResponse.json({ error: 'invalid_label' }, { status: 400 }); }
     }
-    if (rawLabel === null) return NextResponse.json({ conversations });
+    if (rawLabel === null) return NextResponse.json({ conversations, capabilities });
     const label = simLabel(rawLabel);
     if (!label) return NextResponse.json({ error: 'invalid_label' }, { status: 400 });
     const { convId, numberHash } = simIdentity(op.uid, label);
     const doc = await ownSimConversation(ctx.db, convId, op.uid);
-    if (!doc) return NextResponse.json({ conversations, state: null, transcript: [], previewClaim: null, handoffs: [], events: [] });
+    if (!doc) return NextResponse.json({ conversations, capabilities, state: null, transcript: [], previewClaim: null, handoffs: [], events: [] });
     const { SANAD_PREVIEWS_COLLECTION } = await import('@/lib/sanad/funnel/preview-claim');
     const [transcript, preview, handoffDocs, eventDocs] = await Promise.all([
       readTranscript(ctx.db, convId), ctx.db.collection(SANAD_PREVIEWS_COLLECTION).doc(numberHash).get(),
@@ -37,7 +38,7 @@ export async function GET(request: NextRequest) {
       ctx.db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('convId', '==', convId).get(),
     ]);
     const p = preview.data();
-    return NextResponse.json({ conversations, state: doc.state, transcript,
+    return NextResponse.json({ conversations, capabilities, state: doc.state, transcript,
       moderatorActive: doc.sim?.moderatorActive !== false,
       previewClaim: p ? { status: p.status, attempts: p.attempts, replacements: p.replacements } : null,
       handoffs: handoffDocs.docs.map(d => d.data()).sort((a, b) => b.atMs - a.atMs),

@@ -10,12 +10,14 @@ import { apiFetch } from '@/lib/api-client';
 import { SYNTHETIC_CVS } from '@/lib/sanad/funnel/fixtures';
 import type { FunnelEvent, FunnelStage, FunnelState, HandoffEvent } from '@/lib/sanad/funnel/types';
 import type { TranscriptMessage } from '@/lib/sanad/funnel/store';
+import type { simCapabilities } from '@/lib/sanad/funnel/sim-api';
 
 interface Conversation { label: string; stage: FunnelStage; owner: string; synthetic: boolean; updatedAtMs: number }
 interface Snapshot {
   conversations: Conversation[]; state?: FunnelState | null; transcript?: TranscriptMessage[];
   moderatorActive?: boolean; previewClaim?: { status: string; attempts: number; replacements: number } | null;
   handoffs?: HandoffEvent[]; events?: FunnelEvent[];
+  capabilities?: ReturnType<typeof simCapabilities>;
 }
 const STAGE: Record<FunnelStage, string> = {
   new: 'جديدة', routing: 'تحديد الطلب', consent: 'الموافقة', awaiting_cv: 'منتظر السيرة', collecting: 'تجميع السيرة',
@@ -79,7 +81,7 @@ export default function SanadSimulatorPage() {
     if (inFlight.current) return;
     inFlight.current = true; setPending(true);
     setSelected(chosen); setText(''); setFile(null); setConfirmReset(false); setNotice('');
-    setData(old => ({ conversations: old.conversations }));
+    setData(old => ({ conversations: old.conversations, capabilities: old.capabilities }));
     if (picker.current) picker.current.value = '';
     try { await refresh(chosen); }
     catch (e) { setNotice(ERROR[e instanceof Error ? e.message : ''] ?? 'مقدرناش نحمّل المحادثة.'); }
@@ -154,8 +156,15 @@ export default function SanadSimulatorPage() {
             </div>)}
             {!data.transcript?.length && <p className="text-sm text-muted-foreground">الرسائل هتظهر هنا. ابدأ بتحية أو طلب شغل.</p>}<div ref={end} />
           </div>
+          {data.capabilities && <div className="space-y-1 text-xs text-muted-foreground">
+            {!isSynthetic && !data.capabilities.customerAi && <p>مفيش مزوّد AI مدفوع متفعّل لسه (Anthropic أو Gemini مدفوع)، فالـCV الحقيقي مش هيتقري. جرّب «بيانات وهمية».</p>}
+            {!isSynthetic && !data.capabilities.voice && <p>الرسايل الصوتية مش متاحة لسه.</p>}
+            {isSynthetic && !data.capabilities.publicAi && <p>مفيش مزوّد AI متاح للبيانات الوهمية.</p>}
+            {!data.capabilities.search && <p>البحث الإضافي في JSearch مقفول، والمعاينة من الوظايف المتخزنة بس.</p>}
+          </div>}
           <textarea aria-label="رسالتك لسند" className={field} rows={3} maxLength={4000} placeholder="اكتب رسالة كأنك العميل…" value={text} disabled={pending || !label}
             onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+          {isSynthetic && <p className="text-xs text-muted-foreground">المحادثة الوهمية ممكن تروح لمزوّد مجاني — متكتبش أي بيانات حقيقية.</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button disabled={pending || !label || (!text.trim() && !file)} onClick={() => void send()}>{pending ? 'بيستنى الرد…' : 'ابعت'}</Button>
             {!isSynthetic && <label className="min-w-0 text-xs">ملف خاص<input ref={picker} type="file" className="mt-1 block w-full min-w-0 max-w-[240px] text-xs" disabled={pending || !label}

@@ -7,3 +7,7 @@ Location: 6th of October, Giza, Egypt. Four years of civil engineering experienc
   { labelAr: 'مهندسة معمارية تجريبية', text: `سيرة وهمية للتجربة فقط — سارة تجريبية، مهندسة معمارية في الإسكندرية.
 Architect with two years of experience at Imaginary Design Studio, a fictional employer. بكالوريوس هندسة معمارية من جامعة تجريبية غير حقيقية. بشتغل على التصميم المعماري وإعداد الرسومات التنفيذية ومراجعة توزيع المساحات والتنسيق مع فرق الإنشاءات. Software: Revit. بستخدم Revit في بناء نماذج المباني ومراجعة اللوحات وإعداد العروض للمشاريع السكنية. Arabic native and English good. كل المعلومات والأسماء هنا مصطنعة بالكامل للاختبار، ومفيش رقم موبايل أو بريد إلكتروني حقيقي.` },
 ] as const;
+
+export function isSyntheticFixtureText(text: string): boolean {
+  return SYNTHETIC_CVS.some(cv => text.trim() === cv.text.trim());
+}
