@@ -72,14 +72,17 @@ async function main() {
   assert.deepEqual(getSanadTranscribers({ SANAD_GROQ_API_KEY: ' ' }, factoryBudget), []);
   for (const anthropic of [false, true]) for (const gemini of [false, true]) {
     const providers = getSanadLlmProviders({ SANAD_ANTHROPIC_API_KEY: anthropic ? ' loopback ' : '', SANAD_GEMINI_API_KEY: gemini ? ' loopback ' : '' }, factoryBudget);
-    assert.deepEqual(providers.map((p) => p.id), [...(anthropic ? ['anthropic'] : []), ...(gemini ? ['gemini-paid'] : [])]);
+    assert.deepEqual(providers.map((p) => p.id), [...(anthropic ? ['anthropic'] : []), ...(gemini ? ['gemini-paid', 'gemini-paid'] : [])]);
     if (anthropic) assert.equal(providers[0].model, 'claude-haiku-5-5');
     if (gemini) {
-      const p = providers[providers.length - 1];
-      assert.equal(p.model, 'gemini-flash-latest');
-      assert.equal(providerRefusal(p, 'customer', env), 'provider may train on customer data');
+      // Default ladder: the moving alias, then a pinned model that answered when the alias was overloaded.
+      assert.deepEqual(providers.slice(-2).map((p) => p.model), ['gemini-flash-latest', 'gemini-3.6-flash']);
+      for (const p of providers.slice(-2)) assert.equal(providerRefusal(p, 'customer', env), 'provider may train on customer data');
     }
   }
+  assert.deepEqual(getSanadLlmProviders({ SANAD_GEMINI_API_KEY: 'loopback', SANAD_GEMINI_MODEL: ' gemini-3.6-flash , gemini-flash-latest,gemini-3.6-flash ' }, factoryBudget)
+    .map((p) => p.model), ['gemini-3.6-flash', 'gemini-flash-latest'], 'comma list, trimmed, de-duplicated, in order');
+  for (const model of ['gemini-flash-latest', 'gemini-3.6-flash']) assert.ok(findTariff('gemini-paid', model, Date.parse('2026-11-22T12:00:00Z')), model);
   for (const paid of [undefined, '', 'false', 'TRUE', 'true', ' true ']) {
     const [p] = getSanadLlmProviders({ SANAD_GEMINI_API_KEY: ' loopback ', SANAD_GEMINI_PAID: paid, SANAD_GEMINI_MODEL: ' gemini-2.5-flash ' }, factoryBudget);
     assert.equal(p.model, 'gemini-2.5-flash');
