@@ -29,6 +29,44 @@ import { isAutoSendEnabledBrand } from './brands';
 import type { GatewayBrand } from '../types/gateway';
 
 export const LIMITS_COLLECTION = 'gateway_autosend_limits';
+export const HEALTH_COLLECTION = 'gateway_number_health';
+export const HEALTH_EVENTS_COLLECTION = 'gateway_number_health_events';
+
+export type GatewaySendKind = 'ai' | 'campaign' | 'followup' | 'sanad_proactive' | 'sanad_reply';
+
+export type DayDocData = Partial<Record<`${GatewaySendKind}Count`, number>> & {
+  count?: number;
+  lastSendAt?: number;
+  lastByConversation?: Record<string, number>;
+  /** Read-only compatibility with halts recorded before the stable health record. */
+  haltedUntil?: { toMillis: () => number };
+};
+
+export interface HealthDocData {
+  session?: string;
+  consecutiveFailures?: number;
+  haltedUntilMs?: number;
+  haltedAtMs?: number;
+  haltedByKind?: GatewaySendKind | 'manual';
+  lastFailureAtMs?: number;
+  lastFailureKind?: GatewaySendKind | 'manual';
+  lastSuccessAtMs?: number;
+}
+
+export interface SendSlotParams {
+  session: string;
+  dailyCap: number;
+  minGapMs: number;
+  kind: GatewaySendKind;
+  subCap?: number;
+  conversationId?: string;
+  conversationCooldownMs?: number;
+  nowMs?: number;
+}
+
+export type SendSlotDecision =
+  | { allowed: false; reason: string; patch: null }
+  | { allowed: true; reason: 'ok'; patch: DayDocData & { session: string; lastSendAt: number; updatedAt: number } };
 
 /** Sends allowed per gateway number per day. */
 const DAILY_CAP = 80;
@@ -36,7 +74,7 @@ const DAILY_CAP = 80;
 const CONVERSATION_COOLDOWN_MS = 45_000;
 /** Consecutive send failures on a number before auto-send halts for that number. */
 const FAILURE_HALT_THRESHOLD = 3;
-/** How long a halt lasts. Cleared early by a successful manual send. */
+/** How long a halt lasts. Successes reset the streak but never lift an active halt. */
 const HALT_DURATION_MS = 6 * 60 * 60 * 1000;
 /** Drafts below this confidence stay suggestions. Higher than the official channel's 0.5 on purpose. */
 const MIN_CONFIDENCE = 0.7;
@@ -86,47 +124,79 @@ export function cairoWeekday(now: Date = new Date()): number {
  * الخانة والتاني بيقف. تكلفة الغلط هنا (خانة اتحجزت وفشل الإرسال) أرخص بكتير من
  * رسالتين متتاليتين من رقم شخصي.
  */
-export async function claimNumberSendSlot(params: {
-  session: string;
-  /** السقف اليومي المطلوب — بياخد الأصغر بينه وبين سقف الـAI. */
-  dailyCap: number;
-  /** أقل فجوة بين إرسالين على نفس الرقم (ملي ثانية). */
-  minGapMs: number;
-  /** بيتسجّل في العدّاد الفرعي عشان التقارير تفرق بين مصدر ومصدر. */
-  kind: 'ai' | 'campaign' | 'followup';
-}): Promise<AutoSendDecision> {
-  const { session, dailyCap, minGapMs, kind } = params;
+// Pure patch: counters are next values from the transaction snapshot; timestamps are milliseconds.
+export function decideSendSlot(
+  state: { day: DayDocData; health: HealthDocData },
+  params: SendSlotParams,
+  nowMs: number,
+): SendSlotDecision {
+  const deny = (reason: string): SendSlotDecision => ({ allowed: false, reason, patch: null });
+  if (!params.session) return deny('no_session');
+  try {
+    const { day, health } = state;
+    const { kind, conversationId, conversationCooldownMs } = params;
+    const haltedUntilMs = Math.max(health.haltedUntilMs ?? 0, day.haltedUntil?.toMillis() ?? 0);
+    if (haltedUntilMs > nowMs) return deny('number_halted_after_failures');
+
+    if (kind === 'sanad_reply') {
+      const replies = day.sanad_replyCount ?? 0;
+      const cap = Math.min(params.dailyCap, 300);
+      if (replies >= cap) return deny(`sanad_reply_cap_reached_${replies}/${cap}`);
+    } else {
+      const count = day.count ?? 0;
+      const cap = Math.min(params.dailyCap, DAILY_CAP);
+      if (count >= cap) return deny(`daily_cap_reached_${count}/${cap}`);
+      if (kind === 'sanad_proactive') {
+        const proactive = day.sanad_proactiveCount ?? 0;
+        const subCap = Math.min(params.subCap ?? 30, DAILY_CAP);
+        if (proactive >= subCap) return deny(`sanad_subcap_reached_${proactive}/${subCap}`);
+      }
+    }
+
+    if (params.minGapMs > 0 && day.lastSendAt !== undefined && nowMs - day.lastSendAt < params.minGapMs) {
+      return deny('number_min_gap');
+    }
+    const lastForConversation = conversationId ? day.lastByConversation?.[conversationId] : undefined;
+    if (conversationId && conversationCooldownMs !== undefined && lastForConversation !== undefined
+      && nowMs - lastForConversation < conversationCooldownMs) {
+      return deny('conversation_cooldown');
+    }
+
+    return {
+      allowed: true,
+      reason: 'ok',
+      patch: {
+        session: params.session,
+        ...(kind === 'sanad_reply' ? {} : { count: (day.count ?? 0) + 1 }),
+        [`${kind}Count`]: (day[`${kind}Count`] ?? 0) + 1,
+        lastSendAt: nowMs,
+        updatedAt: nowMs,
+        // NESTED OBJECT, never a dotted key: set() treats dots as literal field names.
+        // merge:true preserves other conversations, including IDs containing dots.
+        ...(conversationId && conversationCooldownMs !== undefined
+          ? { lastByConversation: { [conversationId]: nowMs } } : {}),
+      },
+    };
+  } catch {
+    return deny('limit_check_error');
+  }
+}
+
+export async function claimNumberSendSlot(params: SendSlotParams): Promise<AutoSendDecision> {
+  const { session } = params;
   if (!session) return { allowed: false, reason: 'no_session' };
   try {
+    const nowMs = params.nowMs ?? Date.now();
     const db = getDb();
-    const ref = db.collection(LIMITS_COLLECTION).doc(`${session}_${dayKey()}`);
-    const { FieldValue } = await import('firebase-admin/firestore');
-
+    const ref = db.collection(LIMITS_COLLECTION).doc(`${session}_${dayKey(new Date(nowMs))}`);
+    const healthRef = db.collection(HEALTH_COLLECTION).doc(session);
     return await db.runTransaction(async (tx) => {
-      const snap = await tx.get(ref);
-      const data = snap.data() || {};
-
-      const haltedUntil = (data.haltedUntil as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
-      if (haltedUntil > Date.now()) return { allowed: false, reason: 'number_halted_after_failures' };
-
-      const count = (data.count as number) || 0;
-      const cap = Math.min(dailyCap, DAILY_CAP);
-      if (count >= cap) return { allowed: false, reason: `daily_cap_reached_${count}/${cap}` };
-
-      const lastAny = (data.lastSendAt as number) || 0;
-      if (lastAny && Date.now() - lastAny < minGapMs) {
-        return { allowed: false, reason: 'number_min_gap' };
+      const [day, health] = await tx.getAll(ref, healthRef);
+      const decision = decideSendSlot({ day: day.data() ?? {}, health: health.data() ?? {} }, params, nowMs);
+      if (decision.allowed) {
+        tx.set(ref, { ...decision.patch, updatedAt: Timestamp.fromMillis(decision.patch.updatedAt) }, { merge: true });
       }
-
-      tx.set(ref, {
-        session,
-        count: FieldValue.increment(1),
-        [`${kind}Count`]: FieldValue.increment(1),
-        lastSendAt: Date.now(),
-        updatedAt: Timestamp.now(),
-      }, { merge: true });
-
-      return { allowed: true, reason: 'ok' };
+      return { allowed: decision.allowed, reason: decision.reason };
     });
   } catch (err) {
     console.warn('[gateway-autosend] slot claim failed — failing closed', err);
@@ -186,73 +256,34 @@ export async function canGatewayAutoSend(params: {
   const policy = await canAiAutoReply({ conversationId, collection: 'gateway_conversations', brand: brandId, conversation: params.conversation, nowMs: Date.now(), runtimeBrands });
   if (!policy.allowed) return { allowed: false, reason: policy.reason || 'ai_policy' };
 
-  // ATOMIC CLAIM. The limits are checked AND the slot is reserved inside one transaction, and the
-  // reservation happens BEFORE the message is sent — not after.
-  //
-  // The read-then-send-then-write version had a genuine double-send window: WAHA retries the
-  // webhook, and two `after()` runs could both read an empty cooldown, both pass, and both call
-  // sendWahaText. The customer gets the message twice and a moderator's PERSONAL number emits two
-  // rapid sends — the exact behaviour that gets a number banned. Claiming first means the loser of
-  // the race sees its own cooldown entry and stands down.
-  //
-  // Cost of claiming early: if the send then fails, the slot stays consumed for the cooldown
-  // window. That is the right direction to be wrong on an unofficial transport.
-  try {
-    const db = getDb();
-    const ref = db.collection(LIMITS_COLLECTION).doc(`${session}_${dayKey()}`);
-    const { FieldValue } = await import('firebase-admin/firestore');
-
-    return await db.runTransaction(async (tx) => {
-      const snap = await tx.get(ref);
-      const data = snap.data() || {};
-
-      const haltedUntil = (data.haltedUntil as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
-      if (haltedUntil > Date.now()) {
-        return { allowed: false, reason: 'number_halted_after_failures' };
-      }
-
-      const count = (data.count as number) || 0;
-      if (count >= DAILY_CAP) {
-        return { allowed: false, reason: `daily_cap_reached_${count}` };
-      }
-
-      const lastForConv = (data.lastByConversation as Record<string, number> | undefined)?.[conversationId] ?? 0;
-      if (lastForConv && Date.now() - lastForConv < CONVERSATION_COOLDOWN_MS) {
-        return { allowed: false, reason: 'conversation_cooldown' };
-      }
-
-      tx.set(ref, {
-        session,
-        count: FieldValue.increment(1),
-        // NESTED OBJECT, not a dotted key. set() treats "a.b" as a LITERAL field name containing a
-        // dot (only update() reads dots as a path), so the dotted form wrote a field that
-        // `data.lastByConversation?.[id]` could never read back. It also keeps working when a WAHA
-        // session name itself contains a dot, since a map KEY is not a field path.
-        lastByConversation: { [conversationId]: Date.now() },
-        updatedAt: Timestamp.now(),
-      }, { merge: true });
-
-      return { allowed: true, reason: 'ok' };
-    });
-  } catch (err) {
-    console.warn('[gateway-autosend] limit check failed — failing closed', err);
-    return { allowed: false, reason: 'limit_check_error' };
-  }
+  // Reserve before sending. AI replies bypass number pacing because a denied draft has no retry,
+  // but still advance lastSendAt so campaigns and follow-ups pace against the AI.
+  return claimNumberSendSlot({
+    session, dailyCap: DAILY_CAP, minGapMs: 0, kind: 'ai',
+    conversationId, conversationCooldownMs: CONVERSATION_COOLDOWN_MS,
+  });
 }
 
 /**
  * Confirm a send that actually went out. The slot and the daily counter were already claimed by
- * canGatewayAutoSend's transaction, so this only clears the failure streak.
+ * the shared claimant, so this only resets the stable failure streak. A halt only expires.
  */
-export async function recordGatewayAutoSend(session: string, _conversationId: string): Promise<void> {
+export async function recordGatewayAutoSend(
+  session: string, _conversationId?: string, opts?: { nowMs?: number },
+): Promise<void> {
   try {
+    const nowMs = opts?.nowMs ?? Date.now();
     const db = getDb();
-    const ref = db.collection(LIMITS_COLLECTION).doc(`${session}_${dayKey()}`);
-    await ref.set({
-      session,
-      consecutiveFailures: 0,
-      updatedAt: Timestamp.now(),
-    }, { merge: true });
+    const ref = db.collection(HEALTH_COLLECTION).doc(session);
+    await db.runTransaction(async (tx) => {
+      await tx.get(ref);
+      tx.set(ref, {
+        session,
+        consecutiveFailures: 0,
+        lastSuccessAtMs: nowMs,
+        updatedAt: Timestamp.fromMillis(nowMs),
+      }, { merge: true });
+    });
   } catch (err) {
     console.warn('[gateway-autosend] failed to record send', err);
   }
@@ -263,25 +294,37 @@ export async function recordGatewayAutoSend(session: string, _conversationId: st
  * see from here (WAHA starts refusing sends before the account is visibly gone), so after
  * FAILURE_HALT_THRESHOLD in a row we stop auto-sending on that number and let a human look.
  */
-export async function recordGatewayAutoSendFailure(session: string): Promise<void> {
+export async function recordGatewayAutoSendFailure(
+  session: string, kind: GatewaySendKind | 'manual' = 'manual', opts?: { nowMs?: number },
+): Promise<void> {
   try {
+    const nowMs = opts?.nowMs ?? Date.now();
     const db = getDb();
-    const ref = db.collection(LIMITS_COLLECTION).doc(`${session}_${dayKey()}`);
-    const { FieldValue } = await import('firebase-admin/firestore');
-    await ref.set({
-      session,
-      consecutiveFailures: FieldValue.increment(1),
-      updatedAt: Timestamp.now(),
-    }, { merge: true });
-
-    const snap = await ref.get();
-    const failures = (snap.data()?.consecutiveFailures as number) || 0;
-    if (failures >= FAILURE_HALT_THRESHOLD) {
-      await ref.set({
-        haltedUntil: Timestamp.fromMillis(Date.now() + HALT_DURATION_MS),
+    const ref = db.collection(HEALTH_COLLECTION).doc(session);
+    const eventRef = db.collection(HEALTH_EVENTS_COLLECTION).doc();
+    const result = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const health: HealthDocData = snap.data() ?? {};
+      const failures = (health.consecutiveFailures ?? 0) + 1;
+      const startsHalt = failures >= FAILURE_HALT_THRESHOLD && (health.haltedUntilMs ?? 0) <= nowMs;
+      const haltedUntilMs = startsHalt ? nowMs + HALT_DURATION_MS : health.haltedUntilMs ?? null;
+      tx.set(ref, {
+        session,
+        consecutiveFailures: failures,
+        lastFailureAtMs: nowMs,
+        lastFailureKind: kind,
+        ...(startsHalt ? { haltedUntilMs, haltedAtMs: nowMs, haltedByKind: kind } : {}),
+        updatedAt: Timestamp.fromMillis(nowMs),
       }, { merge: true });
+      tx.set(eventRef, {
+        session, type: startsHalt ? 'halt' : 'failure', kind,
+        consecutiveFailures: failures, haltedUntilMs, atMs: nowMs,
+      });
+      return { startsHalt, failures };
+    });
+    if (result.startsHalt) {
       console.error(
-        `[gateway-autosend] HALTED session ${session} after ${failures} consecutive failures — possible ban signal`,
+        `[gateway-autosend] HALTED session ${session} after ${result.failures} consecutive failures — possible ban signal`,
       );
     }
   } catch (err) {

@@ -5,13 +5,13 @@
  * بنجمع المدخلات: حالة كل رقم، حِمل النهارده، وعدّادات الحملة.
  *
  * التكلفة مقصودة تفضل صغيرة لأن صفحة الحملات بتتفتح كتير: قراءة واحدة لمجموعة
- * `gateway_sessions` (~6 مستندات) + `getAll` لمستندات حدود النهارده + عدّ مجمّع
+ * `gateway_sessions` (~6 مستندات) + `getAll` لحدود النهارده وصحة الأرقام + عدّ مجمّع
  * بس للأرقام الواقعة. العدّادات نفسها جوّه مستند الحملة (اتقرا أصلاً).
  */
 
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
-import { dayKey, LIMITS_COLLECTION } from './gateway-autosend';
+import { dayKey, LIMITS_COLLECTION, HEALTH_COLLECTION, type DayDocData, type HealthDocData } from './gateway-autosend';
 import { CAMPAIGNS_COLLECTION, RECIPIENTS_SUBCOLLECTION } from './campaign-store';
 import {
   numberRiskFlags, numberStatsKey, settingsRiskFlags, worstLevel,
@@ -116,7 +116,7 @@ export async function computeCampaignsRisk(
     return null;
   });
 
-  // مستندات حدود النهارده لكل جلسة ليها ليبل في أي حملة شغالة — getAll واحدة
+  // حدود النهارده والصحة الثابتة لكل جلسة — getAll واحدة لكل مجموعة
   const today = dayKey();
   const sessionNames = new Set<string>();
   for (const c of active) {
@@ -128,13 +128,17 @@ export async function computeCampaignsRisk(
   if (sessionNames.size) {
     try {
       const names = [...sessionNames];
-      const docs = await db.getAll(...names.map((s) => db.collection(LIMITS_COLLECTION).doc(`${s}_${today}`)));
+      const [docs, healthDocs] = await Promise.all([
+        db.getAll(...names.map((s) => db.collection(LIMITS_COLLECTION).doc(`${s}_${today}`))),
+        db.getAll(...names.map((s) => db.collection(HEALTH_COLLECTION).doc(s))),
+      ]);
       docs.forEach((d, i) => {
-        const x = (d.data() || {}) as { count?: number; consecutiveFailures?: number; haltedUntil?: { toMillis?: () => number } };
+        const x: DayDocData = d.data() ?? {};
+        const h: HealthDocData = healthDocs[i].data() ?? {};
         limits.set(names[i], {
           count: x.count || 0,
-          consecutiveFailures: x.consecutiveFailures || 0,
-          haltedUntilMs: x.haltedUntil?.toMillis?.() ?? 0,
+          consecutiveFailures: h.consecutiveFailures || 0,
+          haltedUntilMs: Math.max(h.haltedUntilMs ?? 0, x.haltedUntil?.toMillis() ?? 0),
         });
       });
     } catch (e) {

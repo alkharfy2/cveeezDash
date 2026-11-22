@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
       saveOutbound: saveGatewayOutboundMessage,
       isNumberDown: isSessionUnusableError,
       onSent: s => autosend.recordGatewayAutoSend(s, ''),
-      onFailed: autosend.recordGatewayAutoSendFailure,
+      onFailed: s => autosend.recordGatewayAutoSendFailure(s, 'followup'),
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (e) {

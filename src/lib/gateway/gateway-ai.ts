@@ -311,7 +311,7 @@ export async function generateAndSaveGatewaySuggestion(
         }
         providerMessageId = await sendWahaText(channelNumberId, address, result.reply);
       } catch (sendErr) {
-        await recordGatewayAutoSendFailure(channelNumberId);
+        await recordGatewayAutoSendFailure(channelNumberId, 'ai');
         console.error(`[gateway-autosend] send failed on ${channelNumberId}:`, sendErr);
         return;
       }

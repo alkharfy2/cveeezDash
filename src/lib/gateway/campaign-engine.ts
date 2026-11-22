@@ -649,7 +649,7 @@ async function failRecipient(
   await ref.update({ status: 'failed', error: message, failedAt: Timestamp.now() }).catch(() => {});
   await bumpCampaignStats(campaign.id, { pending: -1, failed: 1 });
   // نفس عدّاد الفشل اللي بيوقف الـAI — 3 فشل متتالي على رقم = وقف 6 ساعات
-  await recordGatewayAutoSendFailure(session).catch(() => {});
+  await recordGatewayAutoSendFailure(session, 'campaign').catch(() => {});
   await haltIfFailing(campaign.id);
   return { sent: 0, skipped, failed: 1, reason: 'send_failed', campaignId: campaign.id, session };
 }
