@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getSanadRuntime, resolveSanadRuntime } from '@/lib/sanad/config';
 import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
-import { runSanadGatewayWorker } from '@/lib/gateway/sanad-bridge';
+import { runSanadGatewayWorker, runSanadDispatch } from '@/lib/gateway/sanad-bridge';
 import { sanadLog } from '@/lib/sanad/redact';
 
 export const dynamic = 'force-dynamic';
@@ -35,9 +35,11 @@ export async function GET(request: NextRequest) {
     for (const [conversationId, recent] of groups) {
       if (Date.now() - started >= 50_000) break;
       if (recent) continue;
-      await runSanadGatewayWorker(conversationId);
+      await runSanadGatewayWorker(conversationId, { dispatch: false });
       counts.processed++;
     }
+    const remainingMs = 50_000 - (Date.now() - started);
+    if (remainingMs > 0) await runSanadDispatch({ budgetMs: remainingMs });
     return NextResponse.json(counts);
   } catch {
     sanadLog.error('cron:sanad-gateway-tick', 'tick failed');

@@ -1,12 +1,35 @@
 import { getAdminDb } from '@/lib/firebase-admin';
-import { getSanadRuntime } from '@/lib/sanad/config';
+import { getSanadRuntime, readSanadRuntimeFresh } from '@/lib/sanad/config';
+import { dispatchSanadOutbox, type DispatchOptions } from '@/lib/sanad/gateway/dispatch';
 import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import { processGatewayConversation } from '@/lib/sanad/gateway/worker';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 import { hasActiveHuman } from '@/lib/whatsapp/ai-policy';
-import { fetchWahaMediaBytes } from './waha-client';
+import { fetchWahaMediaBytes, sendWahaText } from './waha-client';
+import { claimNumberSendSlot, recordGatewayAutoSend, recordGatewayAutoSendFailure } from './gateway-autosend';
+import { saveGatewayOutboundMessage } from './save';
 
-export async function runSanadGatewayWorker(conversationId: string, opts?: { debounceMs?: number }): Promise<void> {
+export async function runSanadDispatch(opts?: DispatchOptions) {
+  // The default production deployment has no allowlisted sessions and does no reads or sends.
+  if (!parseGatewaySessions().size) return;
+  const db = getAdminDb();
+  return dispatchSanadOutbox({ db, now: Date.now, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+    runtimeFresh: () => readSanadRuntimeFresh(process.env, db), claimSlot: claimNumberSendSlot,
+    recordSuccess: session => recordGatewayAutoSend(session), recordFailure: recordGatewayAutoSendFailure,
+    send: sendWahaText,
+    mirror: async ({ entry, conversation, providerMessageId, dryRun }) => {
+      await saveGatewayOutboundMessage({ session: entry.session, conversationId: entry.gatewayConversationId,
+        brandId: String(conversation.brandId ?? 'unknown'), customerPhone: conversation.clientPhone ?? null,
+        customerLid: conversation.clientLid ?? null, channelNumberDisplay: conversation.channelNumberDisplay ?? null,
+        text: entry.text, providerMessageId: dryRun ? `sanad_${entry.id}` : providerMessageId ?? `sanad_${entry.id}`,
+        sentBy: 'sanad-system', sentByName: 'سند', automated: true, privacy: 'sanad',
+        ...(dryRun ? { sanadDryRun: true } : {}),
+      });
+    },
+  }, opts);
+}
+
+export async function runSanadGatewayWorker(conversationId: string, opts?: { debounceMs?: number; dispatch?: boolean }): Promise<void> {
   try {
     if (!parseGatewaySessions().size) return;
     const runtime = await getSanadRuntime();
@@ -14,5 +37,6 @@ export async function runSanadGatewayWorker(conversationId: string, opts?: { deb
     await processGatewayConversation({ db: getAdminDb(), blobStore: privateR2Store(), runtime,
       fetchMedia: input => fetchWahaMediaBytes(input.session, input.providerMessageId, input.fileName, input.mimeType, input.maxBytes),
       moderatorActive: brandId => hasActiveHuman(brandId) }, conversationId, opts);
+    if (opts?.dispatch !== false) await runSanadDispatch({ gatewayConversationId: conversationId });
   } catch (error) { console.error('[sanad-bridge] worker failed', error instanceof Error ? error.name : 'UnknownError'); }
 }

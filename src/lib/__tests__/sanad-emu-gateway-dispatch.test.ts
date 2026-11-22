@@ -1,0 +1,209 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore, type DocumentData, type DocumentReference } from 'firebase-admin/firestore';
+import type { DispatchDeps } from '../sanad/gateway/dispatch';
+
+async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    console.log('Skipped gateway dispatch: FIRESTORE_EMULATOR_HOST not set'); return;
+  }
+  const app = initializeApp({ projectId: 'demo-sanad' }), db = getFirestore(app);
+  await db.doc('sanad_test/warmup').get();
+  const { dispatchSanadOutbox: dispatch, outboxCairoDay } = await import('../sanad/gateway/dispatch');
+  const { recordSanadAck, markSessionInflight } = await import('../sanad/gateway/acks');
+  const { gatewayInboundId } = await import('../sanad/gateway/ids');
+  const { textHash } = await import('../sanad/gateway/ownership');
+  const session = `dispatch-${randomUUID().slice(0, 8)}`;
+  const env = { NODE_ENV: 'test', SANAD_GATEWAY_SESSIONS: session, SANAD_ID_PEPPER: 'dispatch-test-only-'.repeat(3) };
+  let clock = Date.now(), serial = 0, sendCount = 0, claimCount = 0, successes = 0;
+  let runtime = { enabled: true, killed: false, dryRun: false };
+  let slot = { allowed: true, reason: 'ok' };
+  let sendError: Error | null = null, mirrorError = false;
+  let duringSend: (() => Promise<void>) | null = null, duringClaim: (() => Promise<void>) | null = null;
+  const failures: string[] = [], mirrors: Parameters<DispatchDeps['mirror']>[0][] = [], refs = new Map<string, DocumentReference>();
+  const track = (ref: DocumentReference) => { refs.set(ref.path, ref); return ref; };
+  const ackRef = (id: string, s = session) => track(db.collection('sanad_outbox_acks').doc(gatewayInboundId(s, id, env)));
+  const deps: DispatchDeps = { db, env, now: () => clock, sleep: async ms => { clock += ms; }, runtimeFresh: async () => ({ ...runtime }),
+    claimSlot: async p => { claimCount++; assert.equal(p.dailyCap, p.kind === 'sanad_reply' ? 300 : 80);
+      if (p.kind === 'sanad_proactive') assert.equal(p.subCap, 30);
+      if (duringClaim) await duringClaim(); return slot; },
+    recordSuccess: async () => { successes++; }, recordFailure: async (_s, kind) => { failures.push(kind); },
+    send: async () => { sendCount++; if (duringSend) await duringSend(); if (sendError) throw sendError;
+      const id = `provider-${session}-${sendCount}`; ackRef(id); return id; },
+    mirror: async input => { if (mirrorError) throw new Error('fake mirror outage'); mirrors.push(input); },
+  };
+  async function seed(patch: DocumentData = {}, gatewayPatch: DocumentData = {}) {
+    serial++;
+    const gateway = track(db.collection('gateway_conversations').doc(`${session}__${serial}`));
+    const conv = track(db.collection('sanad_conversations').doc(`conv_${session}_${serial}`));
+    const entry = track(db.collection('sanad_outbox').doc(`entry_${session}_${serial}_0`));
+    const createdAtMs = clock - 100;
+    await gateway.set({ clientPhone: '+201001234567', brandId: 'test', sanad: { owner: 'sanad', seq: 1,
+      reason: 'new_after_go_live', decidedBy: 'system', sinceMs: createdAtMs, protected: true, ...gatewayPatch } });
+    await conv.set({ state: { paid: { activationId: 'test' }, consent: { version: 'test' }, stage: 'active' } });
+    await entry.set({ convId: conv.id, gatewayConversationId: gateway.id, session, kind: 'reply', text: 'رسالة سند',
+      ownerSeq: 1, createdAtMs, turnKey: 'turn', index: 0, notBeforeMs: createdAtMs, attempts: 0, lease: null, status: 'queued', ...patch });
+    const daily = track(db.collection('sanad_outbox_daily').doc(`${conv.id}_${outboxCairoDay(clock)}`));
+    return { gateway, conv, entry, daily, run: (options = {}) => dispatch(deps, { gatewayConversationId: gateway.id, ...options }),
+      data: async () => (await entry.get()).data()! };
+  }
+  async function second(first: Awaited<ReturnType<typeof seed>>, patch: DocumentData = {}) {
+    const ref = track(db.collection('sanad_outbox').doc(first.entry.id.replace(/_0$/, '_1')));
+    await ref.set({ ...await first.data(), index: 1, ...patch }); return ref;
+  }
+  const sessionRef = track(db.doc(`gateway_sessions/${session}`));
+  const gateRef = track(db.doc(`sanad_gateway_sessions/${session}`));
+  const ack = (providerMessageId: string, level: -1 | 0 | 1 | 2 | 3 | 4, atMs = clock, s = session) =>
+    recordSanadAck({ db, env, now: () => clock }, { session: s, providerMessageId, level, atMs });
+  try {
+    await sessionRef.set({ status: 'WORKING' }); await gateRef.set({ mode: 'transfer_only' });
+    // (1) Success commits provider ID, echo guard and ack lookup before mirroring once.
+    let item = await seed(); let before = sendCount, mirrorBefore = mirrors.length;
+    await item.run(); let data = await item.data();
+    assert.equal(data.status, 'sent'); assert.equal(sendCount, before + 1); assert.equal(data.lease, null);
+    assert.equal(mirrors.length, mirrorBefore + 1); assert.equal(mirrors.at(-1)!.dryRun, false); assert.ok(data.mirroredAtMs);
+    assert.equal((await item.gateway.get()).data()!.sanad.lastSendTextHash, textHash(data.text));
+    assert.equal((await item.gateway.get()).data()!.sanad.lastSendAtMs, clock);
+    assert.equal((await ackRef(data.providerMessageId).get()).data()!.entryId, item.entry.id);
+    assert.equal(data.mirrorPending, undefined, 'a mirrored entry leaves the bounded mirror-retry query');
+    await item.run(); assert.equal(mirrors.length, mirrorBefore + 1); assert.equal(sendCount, before + 1);
+    // The echo guard is written BEFORE the transport call: WhatsApp's fromMe echo can outrun the post-send commit.
+    {
+      const echo = await seed({ text: 'رد سند قبل الصدى' });
+      let guardAtSend: unknown = null;
+      duringSend = async () => { guardAtSend = (await echo.gateway.get()).data()!.sanad.lastSendTextHash; };
+      await echo.run(); duringSend = null;
+      assert.equal(guardAtSend, textHash('رد سند قبل الصدى'));
+      assert.equal((await echo.data()).status, 'sent');
+    }
+    // (2) Dry runs consume neither the shared slot nor the transport.
+    runtime.dryRun = true; item = await seed(); before = sendCount; const claimsBefore = claimCount;
+    await item.run(); assert.equal((await item.data()).status, 'dry_run');
+    assert.equal(sendCount, before); assert.equal(claimCount, claimsBefore); assert.equal(mirrors.at(-1)!.dryRun, true);
+    runtime.dryRun = false;
+    // (3,4) Owner sequence and inbound STOP barriers. The later confirmation remains sendable.
+    item = await seed({}, { seq: 2 }); before = sendCount; await item.run();
+    assert.equal((await item.data()).reason, 'owner_changed'); assert.equal(sendCount, before);
+    item = await seed({}, { stopRequestedAtMs: null }); await item.gateway.update({ optedOut: true });
+    before = sendCount; await item.run(); assert.equal((await item.data()).reason, 'opted_out'); assert.equal(sendCount, before);
+    item = await seed({}, { stopRequestedAtMs: clock - 50 }); await item.gateway.update({ optedOut: true });
+    const confirmation = await second(item, { text: 'STOPPED', createdAtMs: clock - 10 });
+    await item.run(); assert.equal((await item.data()).reason, 'stopped'); assert.equal((await confirmation.get()).data()!.status, 'sent');
+    // (5) Concurrent dispatchers cannot both send the same entry, nor send entry 1 while 0 is in-flight.
+    item = await seed(); before = sendCount;
+    await Promise.all([item.run(), item.run()]); assert.equal(sendCount, before + 1);
+    item = await seed(); const next = await second(item); before = sendCount;
+    let enter!: () => void, leave!: () => void;
+    const entered = new Promise<void>(r => { enter = r; }), release = new Promise<void>(r => { leave = r; });
+    duringSend = async () => { enter(); await release; };
+    const firstRun = item.run({ limit: 1 }); await entered;
+    await item.run(); assert.equal(sendCount, before + 1); assert.equal((await next.get()).data()!.status, 'queued');
+    leave(); await firstRun; duringSend = null; await item.run(); assert.equal(sendCount, before + 2);
+    // (6) An expired transport lease is ambiguous forever and cancels its queued siblings.
+    item = await seed({ status: 'sending', lease: { owner: 'dead-process', untilMs: clock - 1 } });
+    const recoveredSibling = await second(item, { status: 'queued', lease: null }); before = sendCount; await item.run();
+    assert.equal((await item.data()).status, 'needs_review'); assert.equal((await item.gateway.get()).data()!.sanad.owner, 'human');
+    assert.equal((await recoveredSibling.get()).data()!.status, 'cancelled'); assert.equal(sendCount, before);
+    // Recovery racing an in-flight acceptance fences off the old sender's completion too.
+    item = await seed(); before = sendCount;
+    duringSend = async () => { clock += 90_001; await item.run(); };
+    await item.run(); duringSend = null;
+    assert.equal((await item.data()).status, 'needs_review'); await item.run(); assert.equal(sendCount, before + 1);
+    // (7,8,12) Holds stop the entire conversation, including a later entry of the same turn.
+    item = await seed(); const heldSibling = await second(item); slot = { allowed: false, reason: 'number_halted_after_failures' };
+    before = sendCount; await item.run(); data = await item.data();
+    assert.equal(data.status, 'queued'); assert.equal(data.notBeforeMs, clock + 10 * 60_000); assert.equal(sendCount, before);
+    assert.equal((await heldSibling.get()).data()!.status, 'queued'); assert.equal((await heldSibling.get()).data()!.attempts, 0);
+    slot = { allowed: true, reason: 'ok' }; item = await seed(); await sessionRef.update({ status: 'STOPPED' });
+    await item.run(); assert.equal((await item.data()).reason, 'session_down'); assert.equal((await item.data()).notBeforeMs, clock + 5 * 60_000);
+    await sessionRef.update({ status: 'WORKING' }); clock += 5 * 60_000; await item.run(); assert.equal((await item.data()).status, 'sent');
+    // (9) A reply cap denial hands off and cancels all other queued entries.
+    item = await seed(); const deniedSibling = await second(item); slot = { allowed: false, reason: 'sanad_reply_cap_reached_300/300' };
+    before = sendCount; await item.run(); assert.equal((await item.data()).status, 'denied'); assert.equal(sendCount, before);
+    assert.equal((await item.gateway.get()).data()!.sanad.reason, 'send_denied');
+    assert.equal((await deniedSibling.get()).data()!.status, 'cancelled'); slot = { allowed: true, reason: 'ok' };
+    // (10) Definite 4xx versus ambiguous transport rejection; neither is resent.
+    for (const [error, status] of [[new Error('sendText failed: HTTP 422 invalid'), 'failed'],
+      [Object.assign(new Error('aborted'), { name: 'AbortError' }), 'needs_review']] as const) {
+      item = await seed(); sendError = error; before = sendCount; const failuresBefore = failures.length;
+      await item.run(); assert.equal((await item.data()).status, status); assert.equal(failures.length, failuresBefore + 1);
+      assert.equal(failures.at(-1), 'sanad_reply'); assert.equal((await item.gateway.get()).data()!.sanad.owner, 'human');
+      sendError = null; await item.run(); assert.equal(sendCount, before + 1);
+    }
+    // (11) Early ack races the success transaction; late/repeat/out-of-order/error semantics.
+    item = await seed(); const earlyId = `provider-${session}-${sendCount + 1}`;
+    duringSend = async () => { await ack(earlyId, 2); assert.equal((await ackRef(earlyId).get()).data()!.early, true); };
+    await item.run(); duringSend = null; data = await item.data(); assert.equal(data.ack.level, 2);
+    assert.equal((await ackRef(earlyId).get()).data()!.early, false);
+    await ack(earlyId, 3, clock + 1); await ack(earlyId, 3, clock + 1); await ack(earlyId, 2, clock + 2); await ack(earlyId, -1, clock + 3);
+    data = await item.data(); assert.equal(data.ack.level, 3); assert.equal(data.ackError, undefined);
+    assert.equal((await ackRef(earlyId).get()).data()!.history.length, 4);
+    const unknownSession = `${session}-unknown`, unknownId = 'unknown';
+    const collectionCount = (await db.collection('sanad_outbox_acks').get()).size;
+    await ack(unknownId, 2, clock, unknownSession);
+    assert.equal((await db.collection('sanad_outbox_acks').get()).size, collectionCount);
+    assert.equal((await ackRef(unknownId, unknownSession).get()).exists, false);
+    const expiredSession = `${session}-expired`; markSessionInflight(expiredSession, clock - 60_001);
+    await ack('expired', 2, clock, expiredSession); assert.equal((await ackRef('expired', expiredSession).get()).exists, false);
+    // (13) Paid + consent are mandatory, and the third proactive message is cancelled for this day.
+    item = await seed({ kind: 'proactive' }); await item.conv.update({ 'state.paid': null }); before = sendCount;
+    await item.run(); assert.equal((await item.data()).reason, 'no_opt_in'); assert.equal(sendCount, before);
+    item = await seed({ kind: 'proactive' }); await item.conv.update({ 'state.consent': null });
+    await item.run(); assert.equal((await item.data()).reason, 'no_opt_in');
+    item = await seed({ kind: 'proactive' }); const proactive2 = await second(item);
+    const proactive3 = track(db.collection('sanad_outbox').doc(item.entry.id.replace(/_0$/, '_2')));
+    await proactive3.set({ ...await item.data(), index: 2 }); before = sendCount; await item.run();
+    assert.equal(sendCount, before + 2); assert.equal((await proactive2.get()).data()!.status, 'sent');
+    assert.equal((await proactive3.get()).data()!.reason, 'customer_daily_cap'); assert.equal((await item.daily.get()).data()!.count, 2);
+    // Reservations serialize the daily allowance even across two gateway conversations for one customer.
+    const customer = await seed({ kind: 'proactive' }), alternate = await seed({ kind: 'proactive' });
+    await alternate.entry.update({ convId: customer.conv.id }); await customer.daily.set({ count: 1 }); before = sendCount;
+    await Promise.all([customer.run(), alternate.run()]);
+    assert.equal(sendCount, before + 1); assert.equal((await customer.daily.get()).data()!.count, 2);
+    // Min-gap retries sleep through the injected clock, then repeat every fresh check.
+    item = await seed(); let slotCalls = 0;
+    const gapDeps = { ...deps, claimSlot: async () => ++slotCalls === 1 ? { allowed: false, reason: 'number_min_gap' } : { allowed: true, reason: 'ok' } };
+    await dispatch(gapDeps, { gatewayConversationId: item.gateway.id, budgetMs: 10_000 });
+    assert.equal((await item.data()).status, 'sent'); assert.equal((await item.data()).attempts, 2);
+    // STOP / ownership / runtime / opt-in changes during slot claim are caught by the final checks.
+    for (const change of ['stop', 'erasure', 'owner', 'kill', 'opt_in', 'down'] as const) {
+      item = await seed({ kind: change === 'opt_in' ? 'proactive' : 'reply' }); before = sendCount;
+      duringClaim = async () => {
+        if (change === 'stop') await item.gateway.update({ 'sanad.stopRequestedAtMs': clock });
+        if (change === 'erasure') await item.gateway.update({ 'sanad.erasureRequestedAtMs': clock });
+        if (change === 'owner') await item.gateway.update({ 'sanad.seq': 2 });
+        if (change === 'kill') runtime.killed = true;
+        if (change === 'opt_in') await item.conv.update({ 'state.consent': null });
+        if (change === 'down') await sessionRef.update({ status: 'STOPPED' });
+      };
+      await item.run(); assert.equal(sendCount, before); duringClaim = null; runtime.killed = false; await sessionRef.update({ status: 'WORKING' });
+    }
+    // Mirror outage is retried without another slot claim or send.
+    item = await seed(); mirrorError = true; await item.run(); data = await item.data(); assert.equal(data.status, 'sent');
+    assert.equal(data.mirroredAtMs, undefined); before = sendCount; const claimBeforeRetry = claimCount;
+    mirrorError = false; await item.run(); assert.equal(sendCount, before); assert.equal(claimCount, claimBeforeRetry); assert.ok((await item.data()).mirroredAtMs);
+    // A missing provider ID is accepted once and still mirrored.
+    item = await seed(); await dispatch({ ...deps, send: async () => { sendCount++; return null; } }, { gatewayConversationId: item.gateway.id });
+    assert.equal((await item.data()).providerMessageId, null); assert.equal(mirrors.at(-1)!.providerMessageId, null);
+    // The real save layer adds private/dry metadata without taking human ownership.
+    const { saveGatewayOutboundMessage } = await import('../gateway/save');
+    item = await seed(); const mirrorId = `sanad_${item.entry.id}`;
+    const messageRef = track(db.collection('gateway_messages').doc(`waha:${session}:${mirrorId}`));
+    await saveGatewayOutboundMessage({ session, brandId: 'test', conversationId: item.gateway.id, customerPhone: '201001234567',
+      text: 'رسالة خاصة', providerMessageId: mirrorId, sentBy: 'sanad-system', sentByName: 'سند', automated: true,
+      privacy: 'sanad', sanadDryRun: true }, { db, assignConversation: async () => { throw new Error('must not take ownership'); },
+      supersedeGatewaySuggestions: async () => {} });
+    const message = (await messageRef.get()).data()!;
+    assert.equal(message.privacy, 'sanad'); assert.equal(message.sanadDryRun, true); assert.equal(message.automated, true);
+    assert.equal((await item.gateway.get()).data()!.sanad.seq, 1); assert.equal((await item.gateway.get()).data()!.sanad.owner, 'sanad');
+    assert.ok(successes > 0);
+    console.log('Passed gateway dispatcher and durable ack emulator scenarios (13 required cases + safety races/retries)');
+  } finally {
+    // Only unique fixture documents are removed; no global emulator reset.
+    for (const ref of refs.values()) await ref.delete();
+    await db.terminate(); await deleteApp(app);
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

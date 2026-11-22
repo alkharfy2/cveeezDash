@@ -15,6 +15,7 @@
  * The runtime doc can also flip `killed: true` without a redeploy.
  */
 import { getAdminDb } from '@/lib/firebase-admin';
+import type { Firestore } from 'firebase-admin/firestore';
 import { sanadLog } from './redact';
 
 export interface SanadRuntime {
@@ -76,4 +77,17 @@ export async function getSanadRuntime(env: Env = process.env): Promise<SanadRunt
 /** Test hook: forget the cached runtime. */
 export function resetSanadRuntimeCache(): void {
   cache = null;
+}
+
+/** Send-time gate: deliberately independent of the process cache. */
+export async function readSanadRuntimeFresh(env: Env = process.env, db?: Firestore): Promise<SanadRuntime> {
+  const envOnly = resolveSanadRuntime(env, null);
+  if (!envOnly.enabled) return envOnly;
+  try {
+    const snap = await (db ?? getAdminDb()).doc(SANAD_RUNTIME_DOC).get();
+    return resolveSanadRuntime(env, snap.exists ? snap.data() as SanadRuntimeDoc : null);
+  } catch (error) {
+    sanadLog.error('runtime', 'fresh runtime unreadable — failing closed', error);
+    return { enabled: false, killed: true, dryRun: true };
+  }
 }

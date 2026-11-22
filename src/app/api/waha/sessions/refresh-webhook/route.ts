@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { wahaSessionApi } from '@/lib/gateway/waha-client';
+import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,9 +30,8 @@ export async function POST(request: NextRequest) {
       webhooks: [
         {
           url: hookUrl,
-          // Keep in sync with the create path (POST /api/waha/sessions). `message.ack` is
-          // deliberately absent — unhandled by the webhook and 3-4× per message.
-          events: ['session.status', 'message', 'message.any'],
+          // Keep in sync with create: acks only for allowlisted Sanad sessions.
+          events: ['session.status', 'message', 'message.any', ...(parseGatewaySessions(process.env).has(name) ? ['message.ack'] : [])],
           hmac: { key: hmacKey },
           retries: { policy: 'exponential', delaySeconds: 2, attempts: 15 },
         },

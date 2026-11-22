@@ -8,6 +8,8 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { saveGatewayInboundMessage, updateGatewayMessageMedia, assignGatewayConversation, saveGatewayPhoneOutbound } from '@/lib/gateway/save';
 import { downloadWahaMediaToR2 } from '@/lib/gateway/waha-client';
 import { runSanadGatewayWorker } from '@/lib/gateway/sanad-bridge';
+import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
+import { recordSanadAck, sanadAckLevel } from '@/lib/sanad/gateway/acks';
 import { cancelPendingForConversation } from '@/lib/gateway/campaign-replies';
 import { generateAndSaveGatewaySuggestion } from '@/lib/gateway/gateway-ai';
 import { classifyConversationIfDue } from '@/lib/whatsapp/classify-conversation';
@@ -55,6 +57,20 @@ export async function POST(request: NextRequest) {
   }
 
   const event = env.event;
+
+  if (event === 'message.ack') {
+    if (!parseGatewaySessions(process.env).has(env.session)) return NextResponse.json({ ok: true });
+    const payload = env.payload as { id?: string; ack?: number; ackName?: string; timestamp?: number } | undefined;
+    const level = sanadAckLevel(payload?.ack, payload?.ackName);
+    if (!payload?.id || level === null) return NextResponse.json({ ok: true });
+    try {
+      await recordSanadAck({ db: getAdminDb() }, { session: env.session, providerMessageId: payload.id,
+        level, atMs: typeof env.timestamp === 'number' ? env.timestamp : Date.now() });
+    } catch {
+      return NextResponse.json({ error: 'processing' }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true });
+  }
 
   // The attendance number can ALSO carry (light) customer traffic. Intercept ONLY a
   // known-employee check-in (handleAttendanceInbound returns handled=true for staff — a

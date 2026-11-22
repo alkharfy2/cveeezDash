@@ -4,6 +4,7 @@ import { requireOperator, requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { wahaSessionApi } from '@/lib/gateway/waha-client';
+import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 
 export const dynamic = 'force-dynamic';
 
@@ -119,11 +120,8 @@ export async function POST(request: NextRequest) {
       {
         url: hookUrl,
         // message.any = capture phone-sent (fromMe) replies.
-        // NOT subscribed to `message.ack`: WhatsApp emits one per state change (sent → delivered →
-        // read → played), i.e. 3-4 webhook calls per message, and the webhook route drops every one
-        // of them unhandled — after paying a full function invocation + HMAC-SHA512 over the body.
-        // Re-add it only together with a real delivery-status handler.
-        events: ['session.status', 'message', 'message.any'],
+        // Delivery acks are handled only for allowlisted Sanad sessions.
+        events: ['session.status', 'message', 'message.any', ...(parseGatewaySessions(process.env).has(name) ? ['message.ack'] : [])],
         hmac: { key: hmacKey },
         retries: { policy: 'exponential', delaySeconds: 2, attempts: 15 },
       },

@@ -683,6 +683,8 @@ export async function saveGatewayOutboundMessage(opts: {
   sentBy: string;
   sentByName?: string;
   automated?: boolean;
+  privacy?: 'sanad';
+  sanadDryRun?: boolean;
   // media send (optional): when set, the message is stored as that type with the R2 url + caption.
   mediaType?: 'image' | 'video' | 'audio' | 'document';
   mediaUrl?: string;
@@ -730,6 +732,8 @@ export async function saveGatewayOutboundMessage(opts: {
     sentBy: opts.sentBy,
     automated: opts.automated === true || opts.sentBy === 'AI' || opts.sentBy.startsWith('ai-') || opts.sentBy.endsWith('-system'),
     sentByName: opts.sentByName,
+    privacy: opts.privacy,
+    sanadDryRun: opts.sanadDryRun,
     transport: 'gateway',
     brandId: opts.brandId,
     channelNumberId: opts.session,

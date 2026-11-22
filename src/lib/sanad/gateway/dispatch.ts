@@ -1,0 +1,290 @@
+import { randomUUID } from 'node:crypto';
+import { FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
+import type { SanadRuntime } from '../config';
+import { sanadLog } from '../redact';
+import { gatewaySendAddress } from '@/lib/gateway/normalize';
+import { parseGatewaySessions } from './config';
+import { gatewayInboundId } from './ids';
+import { flipToHuman, textHash, type GatewaySanadField } from './ownership';
+import { ackStateFromIndex, markSessionInflight, SANAD_ACKS_COLLECTION, type AckIndex } from './acks';
+
+export interface SanadOutboxEntry {
+  id: string; convId: string; gatewayConversationId: string; session: string; kind: 'reply' | 'proactive';
+  text: string; ownerSeq: number; createdAtMs: number; turnKey: string; index: number;
+  status: 'queued' | 'sending' | 'sent' | 'dry_run' | 'cancelled' | 'denied' | 'failed' | 'needs_review';
+  notBeforeMs: number; attempts: number; lease: { owner: string; untilMs: number } | null;
+  providerMessageId?: string | null; mirroredAtMs?: number;
+}
+export interface DispatchDeps {
+  db: Firestore; env?: Record<string, string | undefined>; now(): number; sleep(ms: number): Promise<void>;
+  runtimeFresh(): Promise<SanadRuntime>;
+  claimSlot(p: { session: string; kind: 'sanad_reply' | 'sanad_proactive'; dailyCap: number; subCap?: number;
+    minGapMs: number; nowMs: number }): Promise<{ allowed: boolean; reason: string }>;
+  recordSuccess(session: string): Promise<void>;
+  recordFailure(session: string, kind: 'sanad_reply' | 'sanad_proactive'): Promise<void>;
+  send(session: string, address: string, text: string): Promise<string | null>;
+  mirror(input: { entry: SanadOutboxEntry; conversation: DocumentData; providerMessageId: string | null; dryRun: boolean }): Promise<void>;
+}
+export interface DispatchOptions { gatewayConversationId?: string; limit?: number; budgetMs?: number }
+interface GatewaySendConfig { replyDailyCap: number; proactiveSubCap: number; minGapMs: number; proactivePerCustomerPerDay: number }
+export function resolveGatewaySendConfig(doc: DocumentData = {}): GatewaySendConfig {
+  const number = (key: string, fallback: number, max = Number.MAX_SAFE_INTEGER) =>
+    typeof doc[key] === 'number' && Number.isSafeInteger(doc[key]) && doc[key] >= 0 ? Math.min(doc[key], max) : fallback;
+  return { replyDailyCap: number('replyDailyCap', 300, 300), proactiveSubCap: number('proactiveSubCap', 30, 30),
+    minGapMs: number('minGapMs', 4000), proactivePerCustomerPerDay: number('proactivePerCustomerPerDay', 2, 2) };
+}
+const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
+export function outboxCairoDay(now: number): string { return cairoFormatter.format(new Date(now)); }
+const compare = (a: SanadOutboxEntry, b: SanadOutboxEntry) => a.createdAtMs - b.createdAtMs
+  || a.turnKey.localeCompare(b.turnKey) || a.index - b.index || a.id.localeCompare(b.id);
+
+/** No transport is retried after it has possibly been called. Only queued entries can be claimed. */
+export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOptions = {}) {
+  const { db } = deps, env = deps.env ?? process.env;
+  const counts = { sent: 0, dryRun: 0, cancelled: 0, denied: 0, failed: 0, needsReview: 0, held: 0, mirrored: 0 };
+  const started = deps.now(), wallStarted = Date.now(), budget = Math.max(0, opts.budgetMs ?? 40_000);
+  const withinBudget = () => Math.max(deps.now() - started, Date.now() - wallStarted) < budget;
+  const collection = db.collection('sanad_outbox');
+  const scope = (query: Query) => opts.gatewayConversationId ? query.where('gatewayConversationId', '==', opts.gatewayConversationId) : query;
+  const refFor = (entry: SanadOutboxEntry) => collection.doc(entry.id);
+  const gatewayFor = (entry: SanadOutboxEntry) => db.collection('gateway_conversations').doc(entry.gatewayConversationId);
+  const dailyFor = (entry: SanadOutboxEntry, day = outboxCairoDay(deps.now())) => db.collection('sanad_outbox_daily').doc(`${entry.convId}_${day}`);
+  let config = resolveGatewaySendConfig();
+  try { config = resolveGatewaySendConfig((await db.doc('sanad_config/gateway').get()).data()); }
+  catch { sanadLog.error('gateway-dispatch', 'gateway config unreadable; using safe defaults'); }
+
+  // Every transition of a claimed entry is conditional on the exact lease owner.
+  async function finish(entry: SanadOutboxEntry, owner: string, patch: DocumentData, handoff = false, expiredOnly = false) {
+    return db.runTransaction(async tx => {
+      const current = (await tx.get(refFor(entry))).data();
+      if (current?.status !== 'sending' || current.lease?.owner !== owner) return false;
+      if (expiredOnly && current.lease.untilMs > deps.now()) return false;
+      const gateway = handoff ? await tx.get(gatewayFor(entry)) : null;
+      const queued = handoff ? await tx.get(collection.where('gatewayConversationId', '==', entry.gatewayConversationId)
+        .where('status', '==', 'queued')) : null;
+      const dailyRef = current.reservationDay ? dailyFor(entry, current.reservationDay) : null;
+      const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
+      // Ambiguous sends retain their daily reservation: they may have reached the customer.
+      if (dailyRef && patch.status !== 'needs_review') {
+        const reserved = { ...daily?.reserved }; delete reserved[entry.id];
+        tx.set(dailyRef, { reserved }, { mergeFields: ['reserved'] });
+      }
+      tx.update(refFor(entry), { ...patch, lease: null, updatedAtMs: deps.now() });
+      const sanad = gateway?.data()?.sanad as GatewaySanadField | undefined;
+      if (sanad) tx.update(gatewayFor(entry), { sanad: flipToHuman(sanad,
+        { reason: 'send_denied', decidedBy: 'sanad', nowMs: deps.now() }) });
+      for (const other of queued?.docs ?? []) tx.update(other.ref, { status: 'cancelled', reason: 'send_denied', lease: null });
+      return true;
+    });
+  }
+  async function mirror(entry: SanadOutboxEntry) {
+    const owner = randomUUID();
+    const claimed = await db.runTransaction(async tx => {
+      const current = (await tx.get(refFor(entry))).data();
+      if (!current || !['sent', 'dry_run'].includes(current.status) || current.mirroredAtMs !== undefined
+        || (current.lease && current.lease.untilMs > deps.now())) return null;
+      const conversation = (await tx.get(gatewayFor(entry))).data();
+      if (!conversation) return null;
+      tx.update(refFor(entry), { lease: { owner, untilMs: deps.now() + 90_000 } });
+      return { entry: { ...current, id: entry.id } as SanadOutboxEntry, conversation };
+    });
+    if (!claimed) return;
+    let succeeded = false;
+    try {
+      await deps.mirror({ ...claimed, providerMessageId: claimed.entry.providerMessageId ?? null, dryRun: claimed.entry.status === 'dry_run' });
+      succeeded = true;
+    } catch { sanadLog.error('gateway-dispatch', 'mirror failed; will retry without sending'); }
+    await db.runTransaction(async tx => {
+      if ((await tx.get(refFor(entry))).data()?.lease?.owner === owner) tx.update(refFor(entry), {
+        lease: null, ...(succeeded ? { mirroredAtMs: deps.now(), mirrorPending: FieldValue.delete() } : {}),
+      });
+    });
+    if (succeeded) counts.mirrored++;
+  }
+  // Every query below is bounded and selects only live work: the outbox keeps every sent entry, so a scan of
+  // all 'sent' entries would grow with history on every webhook and every tick.
+  const recovering = await scope(collection.where('status', '==', 'sending')).limit(50).get();
+  for (const doc of recovering.docs) {
+    if (!withinBudget()) return counts;
+    const entry = { ...doc.data(), id: doc.id } as SanadOutboxEntry;
+    if (entry.lease && entry.lease.untilMs <= deps.now() && await finish(entry, entry.lease.owner,
+      { status: 'needs_review', reason: 'expired_lease' }, true, true)) counts.needsReview++;
+  }
+  // Mirror retries have a separate lease and can never re-enter the transport path.
+  const unmirrored = await scope(collection.where('mirrorPending', '==', true)).limit(50).get();
+  for (const doc of unmirrored.docs) {
+    if (!withinBudget()) return counts;
+    if (doc.data().mirroredAtMs === undefined) await mirror({ ...doc.data(), id: doc.id } as SanadOutboxEntry);
+  }
+  const queued = await scope(collection.where('status', '==', 'queued')).limit(200).get();
+  const groups = new Map<string, SanadOutboxEntry[]>();
+  for (const doc of queued.docs) {
+    const entry = { ...doc.data(), id: doc.id } as SanadOutboxEntry;
+    const group = groups.get(entry.gatewayConversationId) ?? []; group.push(entry); groups.set(entry.gatewayConversationId, group);
+  }
+  const stoppedSessions = new Set<string>(); let processed = 0, stopRun = false;
+  for (const entries of groups.values()) {
+    entries.sort(compare);
+    for (const entry of entries) {
+      if (stopRun || !withinBudget() || processed >= (opts.limit ?? 50)) return counts;
+      if (stoppedSessions.has(entry.session)) break;
+      // Retry only the min-gap hold, always starting again from a queued lease and fresh gates.
+      for (;;) {
+        if (!withinBudget()) return counts;
+        const owner = randomUUID();
+        const claimed = await db.runTransaction(async tx => {
+          const current = (await tx.get(refFor(entry))).data();
+          if (current?.status !== 'queued' || !(current.notBeforeMs <= deps.now())) return false;
+          // Only live siblings: a conversation's whole outbox history must not be read on every claim.
+          const live = await Promise.all(['queued', 'sending'].map(status => tx.get(collection
+            .where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', status))));
+          if (live.flatMap(snap => snap.docs).some(d => compare({ ...d.data(), id: d.id } as SanadOutboxEntry, entry) < 0)) return false;
+          tx.update(refFor(entry), { status: 'sending', lease: { owner, untilMs: deps.now() + 90_000 },
+            attempts: (current.attempts ?? 0) + 1 });
+          return true;
+        });
+        if (!claimed) { counts.held++; break; }
+        let held = false;
+        // Repeated after claimSlot: that awaited call must not hide a STOP, kill or owner change.
+        async function check(reserve: boolean): Promise<{ conversation: DocumentData; dryRun: boolean } | null> {
+          const runtime = await deps.runtimeFresh();
+          if (!runtime.enabled || runtime.killed) {
+            await finish(entry, owner, { status: 'queued', reason: 'runtime_off' }); stopRun = true; held = true; return null;
+          }
+          const session = (await db.collection('sanad_gateway_sessions').doc(entry.session).get()).data();
+          if (!parseGatewaySessions(env).has(entry.session) || !['live', 'transfer_only'].includes(session?.mode)) {
+            await finish(entry, owner, { status: 'queued', reason: 'session_off' });
+            stoppedSessions.add(entry.session); held = true; return null;
+          }
+          const result = await db.runTransaction(async tx => {
+            const conversation = (await tx.get(gatewayFor(entry))).data();
+            const sanad = conversation?.sanad as GatewaySanadField | undefined;
+            const stopAt = typeof sanad?.stopRequestedAtMs === 'number' && Number.isFinite(sanad.stopRequestedAtMs) ? sanad.stopRequestedAtMs : null;
+            const erasedAt = typeof sanad?.erasureRequestedAtMs === 'number' && Number.isFinite(sanad.erasureRequestedAtMs) ? sanad.erasureRequestedAtMs : null;
+            let reason = !conversation ? 'no_conversation' : sanad?.seq !== entry.ownerSeq ? 'owner_changed' : null;
+            if (!reason && stopAt !== null && entry.createdAtMs <= stopAt) reason = 'stopped';
+            if (!reason && erasedAt !== null && entry.createdAtMs <= erasedAt) reason = 'erased';
+            if (!reason && conversation?.optedOut === true && stopAt === null) reason = 'opted_out';
+            const state = !reason && entry.kind === 'proactive'
+              ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data()?.state : null;
+            if (!reason && entry.kind === 'proactive' && (!state?.paid || !state?.consent || ['stopped', 'erased'].includes(state.stage))) reason = 'no_opt_in';
+            const day = outboxCairoDay(deps.now()), dailyRef = dailyFor(entry, day);
+            const daily = !reason && entry.kind === 'proactive' ? (await tx.get(dailyRef)).data() : null;
+            const reserved = { ...daily?.reserved } as Record<string, string>;
+            if (!reason && entry.kind === 'proactive' && (daily?.count ?? 0) + Object.keys(reserved).filter(id => id !== entry.id).length
+              >= config.proactivePerCustomerPerDay) reason = 'customer_daily_cap';
+            const gatewaySession = !reason ? (await tx.get(db.collection('gateway_sessions').doc(entry.session))).data() : null;
+            const current = (await tx.get(refFor(entry))).data();
+            if (current?.status !== 'sending' || current.lease?.owner !== owner || current.lease.untilMs <= deps.now()) return null;
+            if (reason) {
+              tx.update(refFor(entry), { status: 'cancelled', reason, lease: null }); return { cancelled: true };
+            }
+            if (gatewaySession?.status !== 'WORKING') {
+              tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: deps.now() + 5 * 60_000, reason: 'session_down' });
+              return { held: true };
+            }
+            if (reserve && !runtime.dryRun && entry.kind === 'proactive') {
+              reserved[entry.id] = owner;
+              tx.set(dailyRef, { reserved }, { mergeFields: ['reserved'] });
+              tx.update(refFor(entry), { reservationDay: day });
+            }
+            // The echo guard must exist BEFORE the transport call: WhatsApp's fromMe echo of this very message can
+            // reach the webhook before the post-send transaction commits, and an unrecognised echo would hand the
+            // chat to a human (save.ts isSanadEcho).
+            if (reserve && !runtime.dryRun) tx.update(gatewayFor(entry), {
+              'sanad.lastSendTextHash': textHash(entry.text), 'sanad.lastSendAtMs': deps.now(),
+            });
+            return { conversation: conversation!, dryRun: runtime.dryRun };
+          });
+          if (result && 'cancelled' in result) counts.cancelled++;
+          if (result && 'held' in result) held = true;
+          return result?.conversation ? { conversation: result.conversation, dryRun: result.dryRun } : null;
+        }
+        let checked: Awaited<ReturnType<typeof check>>;
+        try { checked = await check(false); }
+        catch { await finish(entry, owner, { status: 'queued', reason: 'check_error' }); held = true; checked = null; }
+        if (!checked) { if (held) counts.held++; else processed++; if (held) break; else { entry.status = 'cancelled'; break; } }
+        if (checked.dryRun) {
+          if (await finish(entry, owner, { status: 'dry_run', mirrorPending: true })) { counts.dryRun++; await mirror(entry); }
+          processed++; entry.status = 'dry_run'; break;
+        }
+        const kind = entry.kind === 'reply' ? 'sanad_reply' : 'sanad_proactive';
+        let slot;
+        try { slot = await deps.claimSlot({ session: entry.session, kind, dailyCap: entry.kind === 'reply' ? config.replyDailyCap : 80,
+          ...(entry.kind === 'proactive' ? { subCap: config.proactiveSubCap } : {}), minGapMs: config.minGapMs, nowMs: deps.now() }); }
+        catch { slot = { allowed: false, reason: 'claim_error' }; }
+        if (!slot.allowed) {
+          if (slot.reason.includes('cap_reached') || slot.reason.includes('subcap_reached')) {
+            if (await finish(entry, owner, { status: 'denied', reason: slot.reason }, true)) counts.denied++;
+            processed++; entry.status = 'denied'; break;
+          }
+          const gap = slot.reason === 'number_min_gap', halted = slot.reason.includes('halted');
+          const delay = gap ? config.minGapMs : halted ? 10 * 60_000 : 0;
+          await finish(entry, owner, { status: 'queued', reason: slot.reason, notBeforeMs: deps.now() + delay });
+          if (gap && delay > 0 && Math.max(deps.now() - started, Date.now() - wallStarted) + delay < budget) {
+            await deps.sleep(delay); continue;
+          }
+          counts.held++; break;
+        }
+        try { checked = await check(true); }
+        catch { await finish(entry, owner, { status: 'queued', reason: 'check_error' }); checked = null; held = true; }
+        if (!checked) { if (held) counts.held++; else { processed++; entry.status = 'cancelled'; } break; }
+        if (checked.dryRun) {
+          if (await finish(entry, owner, { status: 'dry_run', mirrorPending: true })) { counts.dryRun++; await mirror(entry); }
+          processed++; entry.status = 'dry_run'; break;
+        }
+        const address = gatewaySendAddress(checked.conversation);
+        if (!address) {
+          await finish(entry, owner, { status: 'failed', reason: 'no_address' }, true);
+          counts.failed++; processed++; entry.status = 'failed'; break;
+        }
+        if (!withinBudget()) {
+          await finish(entry, owner, { status: 'queued', reason: 'budget' }); counts.held++; break;
+        }
+        // There are no awaited operations between the final checks and the transport invocation.
+        markSessionInflight(entry.session, deps.now());
+        let providerMessageId: string | null;
+        try { providerMessageId = await deps.send(entry.session, address, entry.text); }
+        catch (error) {
+          const definite = (error instanceof Error ? error.message : String(error)).includes('HTTP 4');
+          if (await finish(entry, owner, { status: definite ? 'failed' : 'needs_review', reason: definite ? 'transport_rejected' : 'transport_ambiguous' }, true)) {
+            if (definite) counts.failed++; else counts.needsReview++;
+          }
+          await deps.recordFailure(entry.session, kind);
+          processed++; entry.status = definite ? 'failed' : 'needs_review'; break;
+        }
+        // A failed/ambiguous persistence after acceptance leaves sending for crash recovery, NEVER queued.
+        const sent = await db.runTransaction(async tx => {
+          const current = (await tx.get(refFor(entry))).data();
+          if (current?.status !== 'sending' || current.lease?.owner !== owner) return false;
+          const conversation = await tx.get(gatewayFor(entry));
+          const ackRef = providerMessageId ? db.collection(SANAD_ACKS_COLLECTION).doc(gatewayInboundId(entry.session, providerMessageId, env)) : null;
+          const early = ackRef ? (await tx.get(ackRef)).data() as AckIndex | undefined : undefined;
+          const dailyRef = entry.kind === 'proactive' ? dailyFor(entry, current.reservationDay) : null;
+          const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
+          tx.update(refFor(entry), { status: 'sent', providerMessageId, sentAtMs: deps.now(), lease: null, mirrorPending: true,
+            ...(early ? ackStateFromIndex(early) : {}) });
+          if (conversation.exists) tx.update(gatewayFor(entry), {
+            'sanad.lastSendTextHash': textHash(entry.text), 'sanad.lastSendAtMs': deps.now(),
+          });
+          if (ackRef) tx.set(ackRef, { ...(early ?? { level: 0, levelAtMs: deps.now(), history: [] }),
+            entryId: entry.id, session: entry.session, early: false });
+          if (dailyRef) {
+            const reserved = { ...daily?.reserved }; delete reserved[entry.id];
+            tx.set(dailyRef, { count: (daily?.count ?? 0) + 1, reserved }, { mergeFields: ['count', 'reserved'] });
+          }
+          return true;
+        });
+        if (sent) {
+          counts.sent++;
+          try { await deps.recordSuccess(entry.session); } catch { sanadLog.error('gateway-dispatch', 'success health write failed'); }
+          await mirror(entry);
+        }
+        processed++; entry.status = 'sent'; break;
+      }
+      // Any unclaimed/held entry blocks its conversation, including one another dispatcher owns.
+      if (entry.status === 'queued') break;
+    }
+  }
+  return counts;
+}
