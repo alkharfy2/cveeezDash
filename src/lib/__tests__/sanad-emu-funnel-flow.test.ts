@@ -12,6 +12,7 @@ import { acquireLease, commitTurn, conversationRef, ensureConversation, readTran
   StaleFunnelLease, validateInboundId } from '../sanad/funnel/store';
 import { SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { initialFunnelState } from '../sanad/funnel/engine';
+import * as copy from '../sanad/funnel/copy';
 import { buildFunnelServices } from '../sanad/funnel/services';
 import { markPreviewUsed, claimExtractionAttempt } from '../sanad/funnel/preview-claim';
 import { type CvExtractionRaw } from '../sanad/funnel/extract';
@@ -201,6 +202,25 @@ async function main() {
     assert.equal(await services.priceTextAr(), null);
     await db.doc('sanad_config/funnel').set({ priceTextAr: '  سعر تجريبي  ' });
     assert.equal(await services.priceTextAr(), 'سعر تجريبي');
+
+    // G2: a moderator retains an erased conversation while files and the subject are revoked.
+    {
+      const label = 'human-erasure'; const handed = await send(label, 'عايز اعمل CV');
+      assert.equal(handed.state.owner, 'human'); const handoff = handed.state.handoff;
+      const ref = conversationRef(db, handed.convId); const oldSubject = (await ref.get()).data()!.subjectId;
+      const upload = await storeInboundFile(deps, { convId: handed.convId, subjectId: oldSubject, bytes: tinyPdf(), mimeType: 'application/pdf' });
+      await send(label, '', upload);
+      const erased = await send(label, 'امسح بياناتي');
+      assert.equal(erased.state.stage, 'erased'); assert.equal(erased.state.owner, 'human');
+      assert.deepEqual(erased.state.handoff, handoff); assert.equal(erased.replies[0].text, copy.ERASED);
+      assert.notEqual((await ref.get()).data()!.subjectId, oldSubject);
+      assert.equal((await db.doc(`sanad_files/${upload.file!.fileId}`).get()).data()?.status, 'revoked');
+      assert.equal(await readFileForSubject({ db, store: blobStore }, upload.file!.fileId, oldSubject), null);
+      const after = await send(label, 'بدور على شغل');
+      assert.deepEqual(after.replies, []); assert.equal(after.state.stage, 'erased'); assert.equal(after.state.owner, 'human');
+      assert.deepEqual(after.state.handoff, handoff);
+      await resetSimConversation(db, blobStore, handed.convId);
+    }
 
     // F4: committing erasure alone immediately denies old-subject reads, before bulk revocation.
     {

@@ -83,6 +83,63 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  // G1: printed card buttons confirm/edit without spending a correction round.
+  for (const entry of ['1 صح', '1️⃣ صح', '2 عدّل', '2️⃣ عدل']) {
+    const f = fake(); const r = await run(state('card'), inbound(entry), f);
+    assert.equal(count(f, 'applyCorrection'), 0); assert.equal(r.state.editRounds, 0);
+    if (entry.startsWith('1')) {
+      assert.equal(r.state.stage, 'paywall'); assert.equal(count(f, 'buildPreview'), 1);
+      assert.ok(r.state.profile!.facts.every(fact => fact.confirmed));
+    } else { assert.equal(r.state.stage, 'editing'); assert.equal(text(r), copy.EDIT_ASK); noAi(f); }
+  }
+  // G2: legal acknowledgements do not take ownership away from a moderator.
+  for (const command of ['امسح بياناتي', 'STOP']) {
+    const s = state('card'); s.owner = 'human';
+    s.handoff = { reason: 'subscribe', atMs: 1, inboundId: 'handoff', resumeStage: 'card' };
+    s.cvParts = [{ kind: 'pdf', fileId: 'human-pending-file', text: null, mimeType: 'application/pdf', bytes: 10, pages: 1, inboundId: 'old', atMs: 1 }];
+    const f = fake(); let r = await run(s, inbound(command), f);
+    assert.equal(r.state.owner, 'human'); assert.deepEqual(r.state.handoff, s.handoff);
+    assert.equal(text(r), command === 'STOP' ? copy.STOPPED : copy.ERASED);
+    if (command !== 'STOP') {
+      assert.equal(r.erase, true); assert.equal(r.state.profile, null);
+      assert.deepEqual(r.purgeFileIds, ['human-pending-file']);
+    }
+    const stage = r.state.stage;
+    r = await run(r.state, inbound('بدور على شغل'), f);
+    assert.equal(r.state.stage, stage); assert.equal(r.state.owner, 'human');
+    assert.deepEqual(r.state.handoff, s.handoff); assert.deepEqual(r.replies, []); noAi(f);
+  }
+  // G3: decorated STOP commands take the same stop path; conversational uses do not.
+  for (const entry of ['وقـــف', 'إيقاف', 'الغـاء']) {
+    const f = fake(); const r = await run(state('card'), inbound(entry), f);
+    assert.equal(r.state.stage, 'stopped'); assert.equal(text(r), copy.STOPPED); noAi(f);
+  }
+  // G4: captions route like text; job media waits for consent and sales media is purged.
+  for (const stage of ['new', 'routing'] as const) for (const kind of ['pdf', 'image'] as const) {
+    const entries = ['بدور على شغل', 'عايز اعمل CV جديد', 'معنديش CV', 'الاتنين', 'بكام', 'عايز اعمل CV وادور على شغل',
+      ...(stage === 'routing' ? ['1', '2', '1️⃣ بدوّر على شغل', '2️⃣ عايز أعمل CV'] : [])];
+    for (const entry of entries) {
+      const s = initialFunnelState({ nowMs: 1 }); s.stage = stage;
+      const typed = await run(s, inbound(entry), fake()); const f = fake(); const upload = file(kind);
+      const r = await run(s, inbound(entry, kind, upload), f);
+      assert.equal(r.state.stage, typed.state.stage, entry); assert.equal(r.handoff?.reason, typed.handoff?.reason, entry);
+      assert.deepEqual(r.replies, typed.replies, entry); noAi(f);
+      if (r.state.stage === 'consent') {
+        assert.deepEqual(r.state.cvParts.map(p => p.fileId), [upload.fileId]); assert.deepEqual(r.purgeFileIds, []);
+      } else {
+        assert.equal(r.state.owner, 'human'); assert.deepEqual(r.state.cvParts, []); assert.deepEqual(r.purgeFileIds, [upload.fileId]);
+      }
+    }
+  }
+  // G5: a valid track with invalid matching data is a preview failure, not an unsupported profession.
+  for (const track of ['accounting', 'engineering', null] as const) {
+    const s = state('card'); s.profile!.track = track; s.profile!.roleIds = []; const f = fake();
+    const r = await run(s, inbound('صح'), f);
+    assert.equal(r.handoff?.reason, track === null ? 'no_track' : 'preview_failed');
+    assert.equal(text(r).includes(copy.NO_TRACK), track === null);
+    assert.equal(count(f, 'buildPreview'), 0); assert.equal(count(f, 'applyCorrection'), 0);
+  }
+  sanadLog.info('test', 'G1-G5 card controls, human ownership, STOP normalization, captions and preview failures passed');
   // F1: arbitrary synthetic corrections still require a customer-safe provider.
   {
     const s = state('card'); s.synthetic = true;
@@ -136,12 +193,24 @@ async function main(): Promise<void> {
       if (command === 'امسح بياناتي') assert.equal(voiced.state.profile, null);
     }
   }
-  // F9: returning ownership cannot undo a customer STOP or erasure.
-  for (const stage of ['stopped', 'erased'] as const) {
-    const s = state(stage); s.owner = 'human'; s.preview = { status: 'shown', atMs: 1, vacancyIds: [] };
+  // F9: returning ownership cannot undo a customer STOP.
+  {
+    const s = state('stopped'); s.owner = 'human'; s.preview = { status: 'shown', atMs: 1, vacancyIds: [] };
     s.handoff = { reason: 'subscribe', atMs: 1, inboundId: 'old', resumeStage: 'paywall' };
     const f = fake(); const r = await run(s, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f);
     assert.deepEqual(r.state, s); assert.deepEqual(r.replies, []); assert.deepEqual(r.events, []); assert.equal(f.calls.length, 0);
+  }
+  // An erasure while a moderator held the chat: «رجّع لسند» gives back a fresh, silent start, never a
+  // dead end; the used preview and the erasure time are kept, nothing is processed.
+  {
+    const s = state('erased'); s.owner = 'human'; s.preview = { status: 'shown', atMs: 1, vacancyIds: ['v'] };
+    s.erasureRequestedAtMs = 5; s.lastGenuineInboundMs = 5;
+    s.handoff = { reason: 'subscribe', atMs: 1, inboundId: 'old', resumeStage: 'paywall' };
+    const f = fake(); const r = await run(s, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f);
+    assert.equal(r.state.owner, 'sanad'); assert.equal(r.state.stage, 'new'); assert.equal(r.state.handoff, null);
+    assert.deepEqual(r.state.preview, s.preview); assert.equal(r.state.erasureRequestedAtMs, 5);
+    assert.equal(r.state.lastGenuineInboundMs, 5); assert.deepEqual(r.replies, []); assert.equal(f.calls.length, 0);
+    assert.deepEqual(r.events.map((e) => e.name), ['returned_to_sanad']);
   }
   // F13: claim before the first paid call; release only when transcription did not run.
   for (const stage of ['awaiting_cv', 'collecting'] as const) {

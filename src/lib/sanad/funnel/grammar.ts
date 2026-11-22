@@ -1,4 +1,4 @@
-import { normalizeLoose } from '../../funnel/arabic';
+import { normalizeLoose, normalizeText } from '../../funnel/arabic';
 import { isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
 
@@ -30,7 +30,9 @@ export function looksLikeJobPost(text: string): boolean {
 
 const erasure = list('امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data · امسح البيانات بتاعتي · امسحوا البيانات · احذف البيانات · احذفوا البيانات · امسح الداتا · امسحوا الداتا · امسح كل حاجه عني');
 export const isErasureRequest = (text: string): boolean => phrase(text, erasure);
-export const isStopRequest = isOptOutMessage;
+export const isStopRequest = (text: string): boolean => isOptOutMessage(text) || isOptOutMessage(normalizeText(text))
+  // normalizeText removes standalone hamza: retain it in «الغـاء» while stripping tatweel.
+  || isOptOutMessage(text.replace(/ـ/g, ''));
 
 const jobs = list('بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند · تدورلي على شغل · ادور على شغل · وادور على شغل · وبدور على شغل');
 const cvCreate = list('اعمل cv · اعملي cv · اعملى cv · عمل cv · عايز cv · عاوز cv · عايزه cv · محتاج cv · محتاجه cv · cv جديد · تعديل cv · اعدل cv · تصميم cv · اكتب cv · اعمل سيره ذاتيه · سيره ذاتيه جديده · عايز سيره ذاتيه · وعايز cv · need a cv · need cv · i need a cv · make my cv · make a cv · write my cv · cv writing · update my cv · fix my cv · new cv · create a cv · اظبط cv · اظبطلي cv · ظبطلي cv · تظبيط cv · تعديل ال cv · اعدلي cv · اعدللي cv · عايز اظبط cv · محتاج اظبط cv');
@@ -76,7 +78,8 @@ const confirm = list('1 · صح · صحيح · مظبوط · مضبوط · تم�
 const edit = list('2 · عدل · تعديل · عايز اعدل · لا · لاء · لأ · غلط · مش صح · no');
 export function cardReply(text: string): 'confirm' | 'edit' | null {
   if (text.trim() === '👍') return 'confirm';
-  return exact(text, confirm) ? 'confirm' : exact(text, edit) ? 'edit' : null;
+  const choice = menuChoice(text);
+  return choice === 1 || exact(text, confirm) ? 'confirm' : choice === 2 || exact(text, edit) ? 'edit' : null;
 }
 const done = list('1 · خلاص · خلصت · بس كده · كده خلاص · تمام · done · بس');
 export const collectDone = (text: string): boolean => exact(text, done);

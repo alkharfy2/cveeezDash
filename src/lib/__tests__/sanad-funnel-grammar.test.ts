@@ -44,6 +44,9 @@ async function main(): Promise<void> {
     assert.equal(isStopRequest(text), isOptOutMessage(text));
   }
   assert.equal(isStopRequest('وقف'), true); assert.equal(isStopRequest('وقف التحويل'), false);
+  // G3: Sanad normalizes tatweel and alef variants without broadening STOP into sentences.
+  for (const text of ['وقـــف', 'إيقاف', 'الغـاء', 'إلغــاء']) assert.equal(isStopRequest(text), true, text);
+  for (const text of ['وقف التحويل', 'وقــف التحويل', 'إلغاء الموعد']) assert.equal(isStopRequest(text), false, text);
   console.log('✓ erasure phrases and the shared strict STOP detector');
 
   check(routingIntent, 'بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند', 'job', true);
@@ -88,6 +91,9 @@ async function main(): Promise<void> {
   check(cardReply, '1 · صح · صحيح · مظبوط · مضبوط · تمام · تمام كده · كله صح · صح كده · ايوه · ايوا · اه · نعم · yes · ok · okay · اوك · 👍', 'confirm');
   check(cardReply, '2 · عدل · تعديل · عايز اعدل · لا · لاء · لأ · غلط · مش صح · no', 'edit');
   assert.equal(cardReply('عدّل'), 'edit'); assert.equal(cardReply('خبرتي 6 سنين'), null);
+  // G1: recognize the card's own numbered and keycap button labels.
+  for (const text of ['1 صح', '1️⃣ صح']) assert.equal(cardReply(text), 'confirm', text);
+  for (const text of ['2 عدّل', '2️⃣ عدل']) assert.equal(cardReply(text), 'edit', text);
   check(collectDone, '1 · خلاص · خلصت · بس كده · كده خلاص · تمام · done · بس', true);
   assert.equal(collectDone('١'), true); assert.equal(collectDone('لسه مخلصتش'), false);
   console.log('✓ exact menus, consent, card replies and collection completion');

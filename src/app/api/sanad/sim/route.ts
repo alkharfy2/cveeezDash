@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
-    const { simContext, simLabel, simIdentity, SIM_MAX_UPLOAD_BYTES, boundedSimBody, SimPayloadTooLarge } = await import('@/lib/sanad/funnel/sim-api');
+    const { simContext, simLabel, simIdentity, SIM_MAX_UPLOAD_BYTES, boundedSimBody, SimPayloadTooLarge, withSimUploadCleanup } = await import('@/lib/sanad/funnel/sim-api');
     const ctx = await simContext(); if (ctx instanceof NextResponse) return ctx;
     // Bound the envelope before formData buffers it; allow bounded multipart headers.
     const contentLength = Number(request.headers.get('content-length'));
@@ -100,16 +100,12 @@ export async function POST(request: NextRequest) {
     const { runFunnelTurn, storeInboundFile } = await import('@/lib/sanad/funnel/runner');
     const stored = file ? await storeInboundFile(ctx, { convId: identity.convId, subjectId: doc.subjectId,
       bytes: new Uint8Array(await file.arrayBuffer()), mimeType: file.type }) : { kind: 'text' as const, file: null };
-    const result = await runFunnelTurn({ ...ctx, nowMs }, { ...identity, transport: 'sim', synthetic: flag(body.synthetic),
+    const result = await withSimUploadCleanup(stored.file?.fileId, () => runFunnelTurn({ ...ctx, nowMs }, { ...identity, transport: 'sim', synthetic: flag(body.synthetic),
       sim: { staffUid: op.uid, label }, input: { kind: 'inbound', adLead: doc.seq === 0 && flag(body.adLead),
-        message: { ...stored, id, atMs: nowMs, text } } });
-    if (result.status === 'busy' || result.status === 'duplicate') {
-      if (stored.file?.fileId) {
-        const { purgeFile } = await import('@/lib/sanad/storage/files');
-        try { await purgeFile({ db: ctx.db, store: ctx.blobStore }, stored.file.fileId); }
-        catch { sanadLog.error('sim', 'unused upload cleanup failed', { fileId: stored.file.fileId }); }
-      }
-    }
+        message: { ...stored, id, atMs: nowMs, text } } }), async fileId => {
+      const { purgeFile } = await import('@/lib/sanad/storage/files');
+      await purgeFile({ db: ctx.db, store: ctx.blobStore }, fileId);
+    });
     return NextResponse.json({ status: result.status, replies: result.status === 'ok' ? result.replies : [],
       stage: result.status === 'ok' ? result.state.stage : doc.state.stage, owner: result.status === 'ok' ? result.state.owner : doc.state.owner });
   } catch (error) {

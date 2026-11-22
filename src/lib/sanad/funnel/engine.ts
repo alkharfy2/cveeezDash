@@ -101,6 +101,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else await handoff(intent === 'cv' ? 'cv_request' : intent === 'price' ? 'price_cv' : intent);
     return true;
   }
+  async function routeEntry(m: InboundMessage, withMenu: boolean): Promise<boolean> {
+    if (m.kind !== 'text' && m.kind !== 'pdf' && m.kind !== 'image') return false;
+    const choice = withMenu ? grammar.menuChoice(m.text) : null;
+    const intent = choice === 1 ? 'job' : choice === 2 ? 'cv' : grammar.routingIntent(m.text);
+    if (intent === null) return false;
+    if (m.kind === 'pdf' || m.kind === 'image') {
+      if (intent === 'job') {
+        const part = acceptFile(m); if (part) queueFile(part);
+      } else if (m.file?.fileId) result.purgeFileIds.push(m.file.fileId);
+    }
+    return route(intent);
+  }
 
   /** Returns a part without appending it; callers decide whether it replaces prior uploads. */
   function acceptFile(m: InboundMessage): CvPart | null {
@@ -227,7 +239,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const id = await service(() => services.profileId(), null);
     if (id === null) { await handoff('preview_failed'); return; }
     const mp = toMatchProfile(s, id);
-    if (!mp) { await handoff('no_track'); return; }
+    if (!mp) { await handoff(s.profile.track === null ? 'no_track' : 'preview_failed'); return; }
     const p = await service(() => services.buildPreview(mp, { pool }), unavailable);
     if (!p.ok) { await handoff('preview_failed'); return; }
     const vacancyIds = p.result.items.map((item) => item.vacancyId);
@@ -308,7 +320,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
   if (input.kind === 'returned_to_sanad') {
-    if (s.owner !== 'human' || s.stage === 'stopped' || s.stage === 'erased') return finish();
+    if (s.owner !== 'human' || s.stage === 'stopped') return finish();
+    if (s.stage === 'erased') {
+      // An erasure while a moderator held the chat: hand it back as a fresh start (no message; the
+      // customer's next message begins the funnel). The number's free preview stays used.
+      s = result.state = { ...initialFunnelState({ nowMs: now, synthetic: s.synthetic }),
+        lastGenuineInboundMs: s.lastGenuineInboundMs, preview: s.preview, erasureRequestedAtMs: s.erasureRequestedAtMs,
+        stoppedAtMs: s.stoppedAtMs };
+      event('returned_to_sanad'); return finish();
+    }
     const resume = s.handoff?.resumeStage ?? s.stage;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
     if (s.paid) {
@@ -330,7 +350,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function handleControl(text: string): boolean {
     if (grammar.isErasureRequest(text)) {
       purgePending();
-      Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, owner: 'sanad', handoff: null,
+      Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
@@ -348,19 +368,19 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   if (handleControl(m.text)) return finish();
   if (s.stage === 'stopped') return finish();
+  if (s.owner === 'human') return finish();
   if (s.stage === 'erased') {
     s = result.state = { ...initialFunnelState({ nowMs: now, synthetic: s.synthetic }),
       lastGenuineInboundMs: m.atMs, preview: s.preview, erasureRequestedAtMs: s.erasureRequestedAtMs };
     if (grammar.isCourtesy(m.text)) return finish();
   }
-  if (s.owner === 'human') return finish();
   if (m.kind === 'text' && await interceptPayment(m.text)) return finish();
 
   switch (s.stage) {
     case 'new': {
       if (input.adLead) { await handoff('ad_lead'); event('ad_lead'); break; }
       event('started');
-      if (m.kind === 'text' && await route(grammar.routingIntent(m.text))) break;
+      if (await routeEntry(m, false)) break;
       if (m.kind === 'voice') reply(copy.WRITE_PLEASE + '\n' + copy.ROUTING_QUESTION);
       else {
         if (m.kind === 'pdf' || m.kind === 'image') {
@@ -373,12 +393,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       break;
     }
     case 'routing': {
-      if (m.kind === 'text') {
-        const choice = grammar.menuChoice(m.text);
-        if (choice === 1) toConsent();
-        else if (choice === 2) await handoff('cv_request');
-        else if (!await route(grammar.routingIntent(m.text))) await unknown(copy.ROUTING_REASK);
-      } else if (m.kind === 'pdf' || m.kind === 'image') {
+      if (await routeEntry(m, true)) break;
+      if (m.kind === 'text') await unknown(copy.ROUTING_REASK);
+      else if (m.kind === 'pdf' || m.kind === 'image') {
         const part = acceptFile(m); if (!part) break; queueFile(part);
         reply(copy.ROUTING_REASK);
       } else await unknown(m.kind === 'voice' ? copy.WRITE_PLEASE : copy.ROUTING_REASK);

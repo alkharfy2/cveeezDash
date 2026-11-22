@@ -61,7 +61,8 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
     const ref = conversationRef(db, convId);
     result.messages = await deleteBatches(db, reason === 'retention' ? ref.collection('messages')
       : ref.collection('messages').where('atMs', '<=', requestMs));
-    if (reason === 'retention') await deleteBatches(db, ref.collection('inbound'));
+    await deleteBatches(db, reason === 'retention' ? ref.collection('inbound')
+      : ref.collection('inbound').where('atMs', '<=', requestMs));
     // Filter the request time in code: a convId + atMs query would require a composite index.
     let forwards = db.collection(SANAD_FORWARDS_COLLECTION).where('convId', '==', convId).limit(200);
     for (;;) {

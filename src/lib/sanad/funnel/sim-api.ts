@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { sanadLog } from '../redact';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getSanadRuntime } from '../config';
@@ -19,6 +20,21 @@ export function simCapabilities(db: Firestore, env: SanadEnv) {
 }
 
 export const SIM_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+/** A request owns its upload until the turn succeeds; cleanup finishes before returning or throwing. */
+export async function withSimUploadCleanup<T extends { status: string }>(fileId: string | undefined,
+  runTurn: () => Promise<T>, purge: (fileId: string) => Promise<void>): Promise<T> {
+  let succeeded = false;
+  try {
+    const result = await runTurn();
+    succeeded = result.status === 'ok';
+    return result;
+  } finally {
+    if (!succeeded && fileId) {
+      try { await purge(fileId); }
+      catch { sanadLog.error('sim', 'unused upload cleanup failed', { fileId }); }
+    }
+  }
+}
 export class SimPayloadTooLarge extends Error {}
 /** Bound chunked uploads too, before multipart parsing buffers the whole envelope. */
 export async function boundedSimBody(request: Request): Promise<Response> {

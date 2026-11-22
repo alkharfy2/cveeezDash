@@ -114,6 +114,10 @@ export async function extractCvFacts(deps: ExtractDeps, parts: CvPart[], opts: {
   if (parts.filter((p) => p.kind === 'image').length > FUNNEL_LIMITS.maxPhotos || parts.filter((p) => p.kind === 'pdf').length > 1) {
     return { ok: false, error: 'precheck' };
   }
+  if (parts.some(part => part.kind === 'pdf'
+    && (part.pages === null || !Number.isInteger(part.pages) || part.pages < 1 || part.pages > FUNNEL_LIMITS.pdfMaxPages))) {
+    return { ok: false, error: 'precheck' };
+  }
   for (const part of parts) {
     if (part.kind === 'text' || part.kind === 'voice_transcript') { texts.push(part.text ?? ''); continue; }
     const bytes = part.fileId ? await deps.readFile(part.fileId) : null;

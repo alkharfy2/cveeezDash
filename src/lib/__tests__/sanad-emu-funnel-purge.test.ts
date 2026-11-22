@@ -125,13 +125,25 @@ async function main() {
     const restarted = (await erased.ref.get()).data()!;
     const freshMessages = (await erased.ref.collection('messages').where('atMs', '>', requestAt).get()).size;
     assert.ok(freshMessages > 0);
+    // G7: delete old dedup ids (including phone-bearing ids) through the request time, across batches.
+    for (let offset = 0; offset < 405; offset += 400) {
+      const markers = db.batch();
+      for (let i = offset; i < Math.min(405, offset + 400); i++) {
+        markers.set(erased.ref.collection('inbound').doc(`201000000000:old-${i}`), { atMs: requestAt - 1 });
+      }
+      await markers.commit();
+    }
+    await erased.ref.collection('inbound').doc('201000000000:at-erasure').set({ atMs: requestAt });
+    await erased.ref.collection('inbound').doc('201000000000:fresh').set({ atMs: requestAt + 1 });
+    const freshMarkers = (await erased.ref.collection('inbound').where('atMs', '>', requestAt).get()).docs.map(doc => doc.id).sort();
     assert.deepEqual(await runSanadPurge({ db, blobStore }, clock), { ...zeros, erasure: 1, files: 1 });
     assert.equal((await db.doc(`sanad_files/${erased.fileId}`).get()).data()?.status, 'purged');
     const freshFile = (await db.doc(`sanad_files/${fresh.file!.fileId}`).get()).data()!;
     assert.equal(freshFile.status, 'active'); assert.ok(blobStore.contents.has(freshFile.objectKey));
     assert.equal((await erased.ref.collection('messages').where('atMs', '<=', requestAt).get()).size, 0);
     assert.equal((await erased.ref.collection('messages').get()).size, freshMessages);
-    assert.ok((await erased.ref.collection('inbound').get()).size > 0);
+    assert.equal((await erased.ref.collection('inbound').where('atMs', '<=', requestAt).get()).size, 0);
+    assert.deepEqual((await erased.ref.collection('inbound').get()).docs.map(doc => doc.id).sort(), freshMarkers);
     assert.deepEqual((await erased.ref.get()).data()?.state, restarted.state);
     assert.equal((await erased.ref.get()).data()?.subjectId, rotated.subjectId);
     assert.deepEqual(await runSanadPurge({ db, blobStore }, clock), zeros);
