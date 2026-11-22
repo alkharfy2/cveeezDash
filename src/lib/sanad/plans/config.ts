@@ -1,0 +1,64 @@
+import { z } from 'zod';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import { sanadLog } from '../redact';
+import { DEFAULT_SANAD_PLANS, type SanadPlansConfig, type SanadTrack } from './types';
+export { DEFAULT_SANAD_PLANS } from './types';
+
+const integer = (min: number, max: number) => z.number().int().min(min).max(max);
+const tracks = <T extends z.ZodTypeAny>(value: T) => z.object({ accounting: value, engineering: value });
+const schema = z.object({
+  version: z.literal(1),
+  plans: z.array(z.object({ id: z.string().regex(/^sanad_[a-z0-9_]{1,40}$/),
+    track: z.enum(['accounting', 'engineering']), labelAr: z.string().trim().min(1).max(60),
+    priceEgp: integer(1, 100000).nullable(), durationDays: integer(1, 90), returning: z.boolean(), active: z.boolean(),
+  })).min(1).max(20).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
+  seats: tracks(integer(0, 10000).nullable()),
+  guarantee: z.object({ target: tracks(integer(1, 500)), extendStepDays: integer(1, 30), guarantee2ApprovedSends: integer(1, 500) }),
+  updatedBy: z.string().nullable(), updatedAtMs: z.number().finite().nonnegative().nullable(),
+});
+export type PlansValidation = { ok: true; config: SanadPlansConfig } | { ok: false; errors: string[] };
+export function parseSanadPlansConfig(raw: unknown): PlansValidation {
+  try {
+    const parsed = schema.safeParse(raw);
+    return parsed.success ? { ok: true, config: parsed.data } : {
+      ok: false, errors: parsed.error.issues.map(e => `${e.path.join('.')}: ${e.message}`),
+    };
+  } catch { return { ok: false, errors: ['Invalid plans config'] }; }
+}
+/** Keep archive/track checks pure as well as enforcing them inside the save transaction. */
+export function validatePlansUpdate(before: SanadPlansConfig, after: SanadPlansConfig): string[] {
+  return before.plans.flatMap(p => {
+    const next = after.plans.find(n => n.id === p.id);
+    return !next ? [`Plan ${p.id} cannot be deleted; archive it instead`] : next.track !== p.track ? [`Plan ${p.id} cannot change track`] : [];
+  });
+}
+export async function readSanadPlans(db: Firestore, tx?: Transaction): Promise<SanadPlansConfig> {
+  const ref = db.doc('sanad_config/plans'), snap = await (tx ? tx.get(ref) : ref.get());
+  if (snap.exists) {
+    const parsed = parseSanadPlansConfig(snap.data());
+    if (parsed.ok) return parsed.config;
+    // Do not log customer-controlled config values or validation messages.
+    sanadLog.warn('plans', 'Invalid stored plans config; using defaults');
+  }
+  return structuredClone(DEFAULT_SANAD_PLANS);
+}
+export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: string; nowMs: number }): Promise<PlansValidation> {
+  const parsed = parseSanadPlansConfig(input);
+  if (!parsed.ok) return parsed;
+  if (!opts.by.trim() || !Number.isFinite(opts.nowMs) || opts.nowMs < 0) return { ok: false, errors: ['Invalid update metadata'] };
+  const after = { ...parsed.config, updatedBy: opts.by, updatedAtMs: opts.nowMs };
+  const audit = db.collection('sanad_config_audit').doc();
+  return db.runTransaction(async tx => {
+    const before = await readSanadPlans(db, tx), errors = validatePlansUpdate(before, after);
+    if (errors.length) return { ok: false, errors };
+    tx.set(db.doc('sanad_config/plans'), after);
+    tx.create(audit, { doc: 'plans', by: opts.by, atMs: opts.nowMs, before, after });
+    return { ok: true, config: after };
+  });
+}
+export function priceTextAr(config: SanadPlansConfig, track: SanadTrack | null): string | null {
+  const lines = config.plans.filter(p => p.active && p.priceEgp !== null && (track === null || p.track === track))
+    .sort((a, b) => Number(a.returning) - Number(b.returning))
+    .map(p => `• ${p.labelAr}: ${p.priceEgp} جنيه لمدة ${p.durationDays} يوم`);
+  return lines.length ? 'سعر الاشتراك في سند:\n' + lines.join('\n') : null;
+}

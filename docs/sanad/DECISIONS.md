@@ -169,6 +169,12 @@ The owner proposed running Sanad on the dashboard's existing WhatsApp instead of
 | 34 | Manual collection | **Admin button «شغّل التجميع دلوقتي»** on `/dashboard/sanad/supply` (d07a535), so testing doesn't wait for the cron. Same run as the cron minus the working-day gate; the cap, the provider quota and the per-day search cache still apply (the first press in a Cairo day costs ≤ 20 JSearch requests; later presses that day are free). |
 | 35 | How phases are built | **One phase per Claude conversation; Codex implements; Codex + Gemini review; Claude leads** (plans, writes briefs, checks every diff, runs tests, triages findings, commits, deploys, reports). Gemini reviews only and never writes fixes. Details: `WORKFLOW.md`. |
 
+## Round 9, 2026-11-22 (Phase G)
+
+| # | Topic | Decision |
+|---|---|---|
+| 36 | Plan prices | **Prices are not fixed.** Every plan's price is config that the owner edits from the dashboard («باقات سند», `/dashboard/sanad/plans`). The activation charges the plan's price at that moment, recorded in the activation and the sale; a later change doesn't touch existing subscriptions. A plan with no price can't be sold. This closes the "accountant price" item (#32, PLAN §9): the owner sets it on the page whenever ready. Seed values: engineers 990 / 750 (renewal or past buyer) from the brief; accountants empty until the owner sets them. |
+
 ## Still open
 
 1. Side findings above: the public WAHA port and the missing attendance session.

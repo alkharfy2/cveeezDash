@@ -27,6 +27,7 @@ const FORBIDDEN = [
   /^(?:groq-sdk|@google\/generative-ai|@google\/genai|genkit)(?:\/|$)/,
   /^@genkit-ai\//,
   /^@\/lib\/r2$/,
+  /^@\/lib\/whatsapp\/register-sale-core(?:\/|$)/,
 ];
 
 function walk(dir: string): string[] {
@@ -65,7 +66,7 @@ function forbiddenSpecifier(specifier: string, importingFile?: string): boolean 
   return [
     'src/ai', 'src/lib/ai/gateway', 'src/lib/cv-v2/ai', 'src/lib/gateway/gateway-ai',
     'src/lib/brands/brand-ai', 'src/lib/audio-transcribe', 'src/lib/gemini-keys',
-    'src/lib/ai-fallback', 'src/lib/payment-analyzer', 'src/lib/cv-import-from-file',
+    'src/lib/ai-fallback', 'src/lib/payment-analyzer', 'src/lib/cv-import-from-file', 'src/lib/whatsapp/register-sale-core',
   ].some((area) => resolved === area || resolved.startsWith(`${area}/`)) || resolved === 'src/lib/r2';
 }
 

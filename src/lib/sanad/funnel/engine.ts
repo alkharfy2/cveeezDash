@@ -15,7 +15,7 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
     version: FUNNEL_STATE_VERSION, stage: 'new', owner: 'sanad', synthetic: opts.synthetic ?? false,
     startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null,
     consent: null, cvParts: [], profile: null, profileConfirmedAtMs: null, editRounds: 0, preview: null,
-    handoff: null, paid: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
+    handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
   };
 }
 
@@ -43,7 +43,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     result.purgeFileIds = [...new Set(result.purgeFileIds)];
     return result;
   }
-  const pool = s.paid ? 'paid' : 'free';
+  const entitled = () => !!s.paid && !s.expiredAtMs;
+  const pool = entitled() ? 'paid' : 'free';
   const dataClass = s.synthetic ? 'public' : 'customer';
   const reply = (text: string): void => { if (text) result.replies.push({ kind: 'text', text }); };
   const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean>): void => {
@@ -155,10 +156,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (handleControl(r.text) || await interceptPayment(r.text)) return null;
       return r.text;
     }
-    if (cvIntake && !s.paid && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
+    if (cvIntake && !entitled() && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
       await service(() => services.releaseExtraction({ replacement }), undefined);
     }
-    reply(r.error === 'budget_exhausted' && !s.paid ? copy.FREE_BUSY : copy.VOICE_FAILED);
+    reply(r.error === 'budget_exhausted' && !entitled() ? copy.FREE_BUSY : copy.VOICE_FAILED);
     return null;
   }
   async function extractionFailed(error: string): Promise<void> {
@@ -166,7 +167,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function claimExtraction(replacement: boolean): Promise<boolean> {
     // A subscriber's CV is read on the paid budget: the free preview's attempt limits don't apply.
-    if (s.paid) return true;
+    if (entitled()) return true;
     const claim = await service(() => services.claimExtraction({ replacement }), null);
     if (!claim) { await extractionFailed('unavailable'); return false; }
     if (!claim.ok) {
@@ -189,19 +190,19 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const outage = (e: string): boolean => ['unavailable', 'budget_exhausted', 'no_provider', 'precheck'].includes(e);
     const giveBack: boolean[] = [];
     let r: ExtractOutcome = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
-    if (!r.ok && outage(r.error) && !preClaimed && !s.paid) giveBack.push(replacement);
+    if (!r.ok && outage(r.error) && !preClaimed && !entitled()) giveBack.push(replacement);
     // Only an invalid answer is retried. An outage is not: each attempt already walks the whole provider ladder,
     // and retrying timeouts kept a customer waiting ~4 min before «فيه ضغط» (production test, 2026-11-22).
     if (!r.ok && r.error === 'invalid_output') {
-      const retry = s.paid ? { ok: true as const } : await service(() => services.claimExtraction({ replacement: false }), null);
+      const retry = entitled() ? { ok: true as const } : await service(() => services.claimExtraction({ replacement: false }), null);
       if (!retry?.ok) { await extractionFailed(r.error); return; }
       r = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
-      if (!r.ok && outage(r.error) && !s.paid) giveBack.push(false);
+      if (!r.ok && outage(r.error) && !entitled()) giveBack.push(false);
     }
     for (const rep of giveBack) await service(() => services.releaseExtraction({ replacement: rep }), undefined);
     if (!r.ok) {
       if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
-        reply(s.paid ? copy.BUSY_PAID : copy.FREE_BUSY); go('collecting');
+        reply(entitled() ? copy.BUSY_PAID : copy.FREE_BUSY); go('collecting');
       } else if (r.error === 'precheck' || r.error === 'not_cv' || r.error === 'unreadable') {
         reply(r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
         purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error });
@@ -214,7 +215,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.cvParts = []; reply(cardTextAr(s.profile)); go('card'); event('card_shown');
   }
   async function afterConsent(): Promise<void> {
-    if (s.paid) { startOnboarding(); return; }
+    if (entitled()) { startOnboarding(); return; }
     const availability = await service(() => services.previewAvailability(), null);
     if (availability === null) { await extractionFailed('unavailable'); return; }
     if (availability === 'used') usedPreview();
@@ -245,7 +246,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.profile.facts = s.profile.facts.map((fact) => ({ ...fact, confirmed: true }));
     s.profileConfirmedAtMs = now; s.unknownCount = 0; event('card_confirmed');
     // A subscriber gets no free preview: the confirmed profile goes straight to the paid service.
-    if (s.paid) {
+    if (entitled()) {
       if (s.applyConsent) { reply(copy.ONBOARDING_DONE); go('active'); } else startOnboarding();
       return;
     }
@@ -354,11 +355,22 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
   if (input.kind === 'activated') {
-    if (s.paid || s.stage === 'erased' || s.stage === 'stopped') return finish();
+    if (s.paid?.activationId === input.activationId || s.stage === 'erased' || s.stage === 'stopped') return finish();
+    const renewal = s.paid !== null;
     s.paid = { activationId: input.activationId, atMs: now, by: input.by };
+    s.expiredAtMs = null; s.expiryNoticeAtMs = null;
     s.owner = 'sanad'; s.handoff = null; s.awaiting = null; s.unknownCount = 0;
-    event('activated'); reply(copy.ACTIVATED);
-    if (!s.consent) toConsent(); else startOnboarding();
+    event(renewal ? 'renewed' : 'activated'); reply(renewal ? copy.renewedAr(input.endsAtMs) : copy.ACTIVATED);
+    if (!s.consent) toConsent();
+    else if (renewal && s.applyConsent) resumeAfterOnboarding(true);
+    else if (renewal && s.onboarding) { go('onboarding'); reply(onboarding.questionFor(s.onboarding.step)); }
+    else startOnboarding();
+    return finish();
+  }
+  if (input.kind === 'expired') {
+    if (!entitled()) return finish();
+    s.expiredAtMs = now; s.awaiting = null; event('expired');
+    if (s.owner === 'sanad') go('paywall');
     return finish();
   }
   if (input.kind === 'returned_to_sanad') {
@@ -373,9 +385,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     const resume = s.handoff?.resumeStage ?? s.stage;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
-    if (s.paid && !s.consent) toConsent();
-    else if (s.paid && s.applyConsent) resumeAfterOnboarding(true);
-    else if (s.paid) {
+    if (s.expiredAtMs != null) {
+      go('paywall');
+      if (s.expiryNoticeAtMs == null) {
+        reply(copy.expiredNoticeAr(s.expiredAtMs)); s.expiryNoticeAtMs = now; s.awaiting = 'pitch';
+      } else reply(copy.PAYWALL_MENU);
+    }
+    else if (entitled() && !s.consent) toConsent();
+    else if (entitled() && s.applyConsent) resumeAfterOnboarding(true);
+    else if (entitled()) {
       if (resume === 'active' || s.stage === 'active') go('active');
       else if (s.onboarding) { go('onboarding'); reply(onboarding.questionFor(s.onboarding.step)); }
       else startOnboarding();
@@ -510,6 +528,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     case 'paywall': {
       if (['pdf', 'image', 'voice', 'file'].includes(m.kind)) { s.awaiting = null; await handoff('paywall_media'); break; }
+      if (s.expiredAtMs != null && s.expiryNoticeAtMs == null) {
+        const intent = m.kind === 'text' ? grammar.paywallIntent(m.text) : null;
+        if (intent === 'payment' || intent === 'subscribe') { await handoff(intent); break; }
+        reply(copy.expiredNoticeAr(s.expiredAtMs)); s.expiryNoticeAtMs = now; s.awaiting = 'pitch'; break;
+      }
       if (m.kind !== 'text') break;
       if (s.awaiting === 'pitch' && (grammar.yesNo(m.text) === 'yes' || grammar.menuChoice(m.text) === 1 || grammar.isAcknowledgement(m.text))) {
         s.awaiting = null; await handoff('subscribe'); break;
@@ -519,7 +542,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (intent) s.unknownCount = 0;
       if (intent === 'payment' || intent === 'subscribe') await handoff(intent);
       else if (intent === 'price') {
-        const price = await service(() => services.priceTextAr(), null);
+        const price = await service(() => services.priceTextAr(s.profile?.track ?? null), null);
         if (price) reply(price + '\n' + copy.SUBSCRIBE_PROMPT); else await handoff('price');
       } else if (intent === 'how') { reply(copy.HOW_IT_WORKS); s.awaiting = 'pitch'; }
       else if (intent !== 'courtesy') await unknown(copy.PAYWALL_MENU);

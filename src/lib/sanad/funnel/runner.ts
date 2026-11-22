@@ -13,7 +13,7 @@ import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
 import { buildFunnelServices, type FunnelServicesContext } from './services';
 import { acquireLease, commitTurn, conversationRef, deleteQuery, ensureConversation, hasProcessedInbound,
   releaseLease, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
-  validateInboundId, type Conversation, type TranscriptEntry } from './store';
+  validateInboundId, StaleSubscriptionExpiry, StaleSubscriptionActivation, type Conversation, type TranscriptEntry } from './store';
 import { FUNNEL_STATE_VERSION, type FunnelInput, type FunnelState, type HandoffEvent, type InboundMessage,
   type OutboundReply, type TransportId } from './types';
 
@@ -73,10 +73,13 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       // floored to its second, so a STOP sent in that same second still cancels it.
       triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs : Math.floor(nowMs / 1000) * 1000,
       consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase,
+      ...(req.input.kind === 'expired' ? { expiryAtMs: req.input.atMs } : {}),
+      ...(req.input.kind === 'activated' ? { activationId: req.input.activationId } : {}),
       ...(req.gateway ? { gateway: req.gateway, replies: result.replies } : {}) });
   } catch (error) {
     try { await releaseLease(deps.db, convId, owner); }
     catch { sanadLog.error('funnel', 'lease release failed', { convId }); }
+    if (error instanceof StaleSubscriptionExpiry || error instanceof StaleSubscriptionActivation) return { status: 'busy', convId };
     throw error;
   }
   if (result.erase) {
@@ -120,6 +123,9 @@ export async function resetSimConversation(db: Firestore, blobStore: SanadBlobSt
     }
     await deleteQuery(db, ref.collection('inbound'));
     await deleteQuery(db, ref.collection('messages'));
+    await db.collection('sanad_subscriptions').doc(convId).delete();
+    await db.collection('sanad_waitlist').doc(convId).delete();
+    await deleteQuery(db, db.collection('sanad_activations').where('convId', '==', convId));
     await db.collection(SANAD_PREVIEWS_COLLECTION).doc(lease.doc.numberHash).delete();
     for (const collection of [SANAD_HANDOFFS_COLLECTION, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_FORWARDS_COLLECTION]) {
       await deleteQuery(db, db.collection(collection).where('convId', '==', convId));

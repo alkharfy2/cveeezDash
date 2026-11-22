@@ -1481,7 +1481,11 @@
           "order": "DESCENDING"
         }
       ]
-    }
+    },
+    {"collectionGroup": "sanad_activations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_subscriptions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "endsAtMs", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_subscriptions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "expiryTurnPending", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_waitlist", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "atMs", "order": "ASCENDING"}]}
   ],
   "fieldOverrides": [
     {"collectionGroup":"employees","fieldPath":"statement","indexes":[]},

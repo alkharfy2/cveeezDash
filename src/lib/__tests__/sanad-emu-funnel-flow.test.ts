@@ -199,9 +199,10 @@ async function main() {
     const services = buildFunnelServices({ db, blobStore, env, nowMs: clock, convId, numberHash, subjectId: before.subjectId,
       moderatorActive: async () => true, llm: deps.llm, search: null });
     assert.deepEqual(await services.transcribe(voice.file!, { pool: 'free' }), { ok: false, error: 'no_provider' });
-    assert.equal(await services.priceTextAr(), null);
-    await db.doc('sanad_config/funnel').set({ priceTextAr: '  سعر تجريبي  ' });
-    assert.equal(await services.priceTextAr(), 'سعر تجريبي');
+    const { DEFAULT_SANAD_PLANS, priceTextAr } = await import('../sanad/plans/config');
+    await db.doc('sanad_config/plans').set(DEFAULT_SANAD_PLANS);
+    assert.equal(await services.priceTextAr('accounting'), null);
+    assert.equal(await services.priceTextAr('engineering'), priceTextAr(DEFAULT_SANAD_PLANS, 'engineering'));
 
     // G2: a moderator retains an erased conversation while files and the subject are revoked.
     {

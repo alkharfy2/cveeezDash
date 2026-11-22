@@ -28,11 +28,12 @@ add('c1', 'routed_job', 1_000_002);
 add('c2', 'preview_used_before', 2_003_000);
 add('c2', 'consent_refused', 2_004_000); add('c2', 'erased', 2_005_000); add('c2', 'stopped', 2_006_000);
 add('c0', 'onboarding_done', 304_000); add('c1', 'ad_lead', 1_000_003);
+add('c0', 'renewed', 400_000); add('c0', 'renewed', 500_000); add('c1', 'expired', 1_900_000);
 const summary = summarizeFunnel(events.reverse()); // Input order has no effect.
 assert.deepEqual(summary.counts, {
   started: 3, ad_lead: 1, routed_job: 1, routed_cv: 1, consent_granted: 3, consent_refused: 1,
   cv_received: 3, card_shown: 3, card_confirmed: 3, preview_shown: 1, preview_none: 2,
-  preview_used_before: 1, subscribe_requested: 2, activated: 2, onboarding_done: 1, erased: 1, stopped: 1,
+  preview_used_before: 1, subscribe_requested: 2, activated: 2, renewed: 1, expired: 1, onboarding_done: 1, erased: 1, stopped: 1,
 });
 assert.equal(summary.counts.started, 3);
 assert.equal(summary.counts.cv_received, 3);

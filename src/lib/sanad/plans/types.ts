@@ -1,0 +1,44 @@
+import type { SanadTrack } from '../jobs/roles';
+
+export type { SanadTrack };
+export interface SanadPlan {
+  id: string; track: SanadTrack; labelAr: string; priceEgp: number | null;
+  durationDays: number; returning: boolean; active: boolean;
+}
+export interface SanadPlansConfig {
+  version: 1; plans: SanadPlan[]; seats: Record<SanadTrack, number | null>;
+  guarantee: { target: Record<SanadTrack, number>; extendStepDays: number; guarantee2ApprovedSends: number };
+  updatedBy: string | null; updatedAtMs: number | null;
+}
+export type GuaranteeType = 'email_sends' | 'kits_or_sends';
+export function guaranteeTypeFor(track: SanadTrack): GuaranteeType {
+  return track === 'engineering' ? 'email_sends' : 'kits_or_sends';
+}
+export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
+  version: 1,
+  plans: [
+    { id: 'sanad_eng_30d', track: 'engineering', labelAr: 'سند مهندسين – 30 يوم', priceEgp: 990, durationDays: 30, returning: false, active: true },
+    { id: 'sanad_eng_30d_returning', track: 'engineering', labelAr: 'سند مهندسين – تجديد أو عميل سابق', priceEgp: 750, durationDays: 30, returning: true, active: true },
+    { id: 'sanad_acc_30d', track: 'accounting', labelAr: 'سند محاسبين – 30 يوم', priceEgp: null, durationDays: 30, returning: false, active: true },
+    { id: 'sanad_acc_30d_returning', track: 'accounting', labelAr: 'سند محاسبين – تجديد أو عميل سابق', priceEgp: null, durationDays: 30, returning: true, active: true },
+  ],
+  seats: { engineering: 20, accounting: 20 },
+  guarantee: { target: { engineering: 30, accounting: 30 }, extendStepDays: 7, guarantee2ApprovedSends: 15 },
+  updatedBy: null, updatedAtMs: null,
+};
+
+export interface Period {
+  activationId: string | null; planId: string | null; priceEgp: number | null; startMs: number; endMs: number;
+  kind: 'new' | 'renewal' | 'extension_guarantee' | 'extension_manual' | 'guarantee2'; by: string; reasonAr?: string;
+  guarantee: { type: GuaranteeType; target: number; count: number; approvedSends: number; interviewReported: boolean } | null;
+}
+export interface Subscription {
+  convId: string; transport: 'gateway' | 'sim'; gatewayConversationId: string | null; session: string | null;
+  sim: { staffUid: string; label: string } | null;
+  status: 'none' | 'active' | 'expired' | 'ended'; test: boolean; track: SanadTrack | null; planId: string | null;
+  startedAtMs: number | null; endsAtMs: number | null; expiredAtMs: number | null; seatHeld: boolean;
+  pendingActivationId: string | null; expiryTurnPending: boolean; periods: Period[];
+  flags: { guaranteeExtended?: boolean; guarantee2?: 'due' | 'granted'; endedBy?: string };
+  createdAtMs: number; updatedAtMs: number;
+}
+export type SanadSubscription = Subscription;

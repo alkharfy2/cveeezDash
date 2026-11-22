@@ -1,0 +1,75 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, validatePlansUpdate } from '../sanad/plans/config';
+import { appendFreePeriod, applyPaidPeriod, DAY_MS, expiryDecision, guarantee2Due, guaranteePeriod } from '../sanad/plans/subscription';
+import { guaranteeTypeFor } from '../sanad/plans/types';
+
+const config = () => structuredClone(DEFAULT_SANAD_PLANS);
+const plan = DEFAULT_SANAD_PLANS.plans[0];
+const paid = (patch: Partial<Parameters<typeof applyPaidPeriod>[1]> = {}) => ({
+  activationId: 'activation1', plan, priceEgp: plan.priceEgp, kind: 'new' as const, nowMs: 1000,
+  by: 'staff', test: false, target: 30, ...patch,
+});
+assert.deepEqual(parseSanadPlansConfig(config()), { ok: true, config: config() });
+for (const [key, values] of Object.entries({
+  id: ['sanad_', 'wrong', 'sanad_UPPER', 'sanad_' + 'a'.repeat(41)], priceEgp: [0, -1, 100001, 1.5, '990', undefined],
+  durationDays: [0, 91, 1.1, '30'], labelAr: ['', ' ', 'a'.repeat(61)], track: ['medical'], returning: ['true'], active: [1],
+})) {
+  for (const value of values) {
+    const c = config(); Object.assign(c.plans[0], { [key]: value });
+    assert.equal(parseSanadPlansConfig(c).ok, false, `${key}=${value}`);
+  }
+}
+for (const edit of [
+  (c: ReturnType<typeof config>) => { c.plans.push(c.plans[0]); },
+  (c: ReturnType<typeof config>) => { c.plans = []; },
+  (c: ReturnType<typeof config>) => { c.seats.accounting = -1; },
+  (c: ReturnType<typeof config>) => { c.guarantee.target.accounting = 501; },
+  (c: ReturnType<typeof config>) => { c.guarantee.extendStepDays = 31; },
+  (c: ReturnType<typeof config>) => { c.guarantee.guarantee2ApprovedSends = 0; },
+]) { const c = config(); edit(c); assert.equal(parseSanadPlansConfig(c).ok, false); }
+for (const raw of [null, {}, undefined, 2, 'plans']) assert.equal(parseSanadPlansConfig(raw).ok, false);
+const stripped = parseSanadPlansConfig({ ...config(), injected: true,
+  plans: config().plans.map(p => ({ ...p, labelAr: ` ${p.labelAr} `, injected: true })) });
+assert(stripped.ok); assert.deepEqual(stripped.config, config());
+const removed = config(); removed.plans.pop(); assert.equal(validatePlansUpdate(config(), removed).length, 1);
+const retracked = config(); retracked.plans[0].track = 'accounting'; assert.equal(validatePlansUpdate(config(), retracked).length, 1);
+const archived = config(); archived.plans[0].active = false; assert.deepEqual(validatePlansUpdate(config(), archived), []);
+assert.equal(priceTextAr(config(), 'accounting'), null);
+const eng = priceTextAr(config(), 'engineering'); assert(eng); assert(eng.startsWith('سعر الاشتراك في سند:\n• سند مهندسين'));
+assert(eng.includes('990 جنيه لمدة 30 يوم')); assert(eng.indexOf('990') < eng.indexOf('750'));
+assert.equal(priceTextAr(config(), null), eng);
+const all = config(); all.plans[2].priceEgp = 111; assert(priceTextAr(all, null)!.includes('111 جنيه'));
+assert(!priceTextAr(all, 'engineering')!.includes('محاسبين'));
+all.plans.forEach(p => { p.active = false; }); assert.equal(priceTextAr(all, null), null);
+
+const first = applyPaidPeriod(null, paid());
+assert.equal(first.endsAtMs, 1000 + 30 * DAY_MS); assert.equal(first.periods[0].guarantee?.type, 'email_sends');
+assert.deepEqual(applyPaidPeriod(first, paid()), first);
+const second = applyPaidPeriod(first, paid({ activationId: 'activation2', kind: 'renewal', nowMs: 2000 }));
+assert.equal(second.periods[1].startMs, first.endsAtMs); assert.equal(second.endsAtMs, first.endsAtMs! + 30 * DAY_MS);
+assert.equal(first.periods.length, 1, 'pure helpers do not mutate');
+assert.throws(() => applyPaidPeriod(first, paid({ activationId: 'x', kind: 'renewal', plan: DEFAULT_SANAD_PLANS.plans[2] })), /invalid_renewal/);
+const lapsed = { ...first, status: 'expired' as const };
+assert.throws(() => applyPaidPeriod(lapsed, paid({ activationId: 'x', kind: 'renewal' })), /invalid_renewal/);
+const restarted = applyPaidPeriod(lapsed, paid({ activationId: 'x', nowMs: first.endsAtMs! + DAY_MS }));
+assert.equal(restarted.periods[1].startMs, first.endsAtMs! + DAY_MS);
+const extended = appendFreePeriod(first, { kind: 'extension_manual', days: 7, by: 'ops', nowMs: 3000, reasonAr: 'تمديد' });
+assert.equal(extended.endsAtMs, first.endsAtMs! + 7 * DAY_MS); assert.equal(extended.periods[1].guarantee, null);
+assert.equal(guaranteePeriod(extended, first.endsAtMs! + 1), extended.periods[0]);
+assert.equal(guaranteePeriod(first, 999), null); assert.equal(guaranteePeriod(second, second.periods[1].startMs), second.periods[1]);
+assert.throws(() => appendFreePeriod(first, { kind: 'extension_manual', days: 0, by: 's', nowMs: 1 }), /invalid_days/);
+assert.throws(() => appendFreePeriod(first, { kind: 'extension_manual', days: 1, by: 's', nowMs: 1, reasonAr: 'x'.repeat(201) }), /invalid_reason/);
+assert.throws(() => applyPaidPeriod({ ...first, periods: Array(60).fill(first.periods[0]) }, paid({ activationId: 'overflow' })), /period_limit/);
+for (const track of ['engineering', 'accounting'] as const) {
+  assert.equal(guaranteeTypeFor(track), track === 'engineering' ? 'email_sends' : 'kits_or_sends');
+  const p = applyPaidPeriod(null, paid({ plan: { ...plan, track } }));
+  assert.equal(expiryDecision(p, config()), 'extend_guarantee');
+  p.periods[0].guarantee!.count = 30; assert.equal(expiryDecision(p, config()), 'expire');
+  p.periods[0].guarantee!.approvedSends = 14; assert.equal(guarantee2Due(p.periods[0], config()), false);
+  p.periods[0].guarantee!.approvedSends++; assert.equal(guarantee2Due(p.periods[0], config()), true);
+  p.periods[0].guarantee!.interviewReported = true; assert.equal(guarantee2Due(p.periods[0], config()), false);
+}
+const test = applyPaidPeriod(null, paid({ test: true }));
+assert.equal(test.periods[0].guarantee, null); assert.equal(expiryDecision(test, config()), 'expire');
+console.log('✓ plans validation, archive rules, Arabic prices, periods and guarantees');

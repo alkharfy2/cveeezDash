@@ -47,7 +47,7 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     async applyCorrection(profile, correction, opts) { touch('applyCorrection', profile, correction, opts); return config.corrections?.shift() ?? { ok: true, profile: { ...structuredClone(profile), years: 6 } }; },
     async buildPreview(profile, opts) { touch('buildPreview', profile, opts); return config.preview ?? { ok: true, result: structuredClone(preview) }; },
     async markPreviewUsed(value) { touch('markPreviewUsed', value); },
-    async priceTextAr() { touch('priceTextAr'); return config.price ?? null; },
+    async priceTextAr(track) { touch('priceTextAr', track); return config.price ?? null; },
     async moderatorActive() { touch('moderatorActive'); return config.shift ?? true; },
     profileId() { touch('profileId'); return 'profile-1'; },
   };
@@ -83,6 +83,46 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  // Phase G: entitlement lapses without losing the historical activation.
+  {
+    const active = state('active'); active.profile = structuredClone(extracted); active.profileConfirmedAtMs = 4;
+    active.paid = { activationId: 'old', atMs: 3, by: 'staff' };
+    active.applyConsent = { ...active.consent!, decision: 'granted' };
+    const f = fake();
+    const renewal = { kind: 'activated' as const, activationId: 'renewal', by: 'ops', atMs: ++clock, endsAtMs: Date.UTC(2026, 11, 22) };
+    const renewed = await run(active, renewal, f);
+    assert.equal(renewed.state.stage, 'active'); assert.equal(renewed.replies.length, 1);
+    assert.equal(text(renewed), copy.renewedAr(renewal.endsAtMs)); assert(renewed.events.some(e => e.name === 'renewed'));
+    const duplicate = await run(renewed.state, renewal, f); assert.equal(duplicate.replies.length, 0);
+    const expired = await run(renewed.state, { kind: 'expired', atMs: ++clock }, f);
+    assert.equal(expired.state.stage, 'paywall'); assert.equal(expired.replies.length, 0); assert(expired.state.paid);
+    assert.equal(expired.state.awaiting, null); assert(expired.events.some(e => e.name === 'expired'));
+    assert.equal((await run(expired.state, { kind: 'expired', atMs: ++clock }, f)).events.length, 0);
+    const notice = await run(expired.state, inbound('سلام'), f);
+    assert.equal(text(notice), copy.expiredNoticeAr(expired.state.expiredAtMs!)); assert.equal(notice.state.awaiting, 'pitch');
+    const yes = await run(notice.state, inbound('اه'), f); assert.equal(yes.handoff?.reason, 'subscribe');
+    const normal = await run(notice.state, inbound('تفاصيل غير واضحة'), f);
+    assert.equal(text(normal), copy.PAYWALL_MENU); assert.equal(normal.state.expiryNoticeAtMs, notice.state.expiryNoticeAtMs);
+    const restored = await run(expired.state, { ...renewal, activationId: 'after-expiry', atMs: ++clock }, f);
+    assert.equal(restored.state.stage, 'active'); assert.equal(restored.state.expiredAtMs, null);
+    assert.equal(restored.state.expiryNoticeAtMs, null); assert.equal(restored.replies.length, 1);
+    const human = { ...active, owner: 'human' as const };
+    const humanExpired = await run(human, { kind: 'expired', atMs: ++clock }, f);
+    assert.equal(humanExpired.state.stage, 'active'); assert.equal(humanExpired.replies.length, 0);
+    const returned = await run(humanExpired.state, { kind: 'returned_to_sanad', by: 'ops', atMs: ++clock }, f);
+    assert.equal(returned.state.stage, 'paywall'); assert.equal(text(returned), copy.expiredNoticeAr(humanExpired.state.expiredAtMs!));
+    const media = await run(expired.state, inbound('', 'image', file('image')), f); assert.equal(media.handoff?.reason, 'paywall_media');
+    const payment = await run(expired.state, inbound('اشترك'), f); assert.equal(payment.handoff?.reason, 'subscribe');
+    const intake = { ...expired.state, stage: 'awaiting_cv' as const };
+    const free = fake(); await run(intake, inbound('محاسب خبرة خمس سنين في القاهرة وبشتغل على Excel وOdoo'), free);
+    assert.equal((free.calls.find(c => c.name === 'extractCv')!.args[1] as { pool: string }).pool, 'free');
+    const price = fake({ price: 'سعر' }); await run({ ...notice.state, awaiting: null }, inbound('بكام'), price);
+    assert.deepEqual(price.calls.find(c => c.name === 'priceTextAr')?.args, ['accounting']);
+    const legacy = { ...active }; delete legacy.expiredAtMs; delete legacy.expiryNoticeAtMs;
+    assert.equal((await run(legacy, { kind: 'expired', atMs: ++clock }, f)).state.stage, 'paywall');
+    assert.equal(copy.renewedAr(null), 'تم تجديد اشتراكك في سند ✅.');
+    assert(copy.expiredNoticeAr(Date.UTC(2026, 10, 22, 23)).includes('23/11'));
+  }
   // Gateway moderator controls: every branch stays pure and makes no provider/shift call.
   for (const owner of ['sanad', 'human'] as const) {
     for (const stage of ['new', 'routing', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing',
@@ -742,7 +782,9 @@ async function main(): Promise<void> {
     assert.deepEqual(r.replies.map((p) => p.text), [copy.ACTIVATED, copy.Q_RESIDENCY]); assert.equal(r.state.stage, 'onboarding');
     const activated = structuredClone(r.state);
     let duplicate = await run(r.state, activation, f); assert.deepEqual(duplicate.state, activated); assert.equal(duplicate.replies.length, 0);
-    duplicate = await run(r.state, { ...activation, activationId: 'renewal' }, f); assert.deepEqual(duplicate.state, activated);
+    duplicate = await run(r.state, { ...activation, activationId: 'renewal' }, f);
+    assert.equal(duplicate.state.paid!.activationId, 'renewal');
+    assert.deepEqual(duplicate.replies.map(p => p.text), [copy.renewedAr(null), copy.Q_RESIDENCY]);
     r = await run(r.state, inbound('مدينة نصر'), f); assert.equal(text(r), copy.Q_RESTRICT);
     r = await run(r.state, inbound('1'), f); assert.equal(text(r), copy.Q_NOTICE);
     assert.equal(r.state.onboarding!.answers.militaryStatus, 'not_applicable');

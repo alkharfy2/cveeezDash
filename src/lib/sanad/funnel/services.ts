@@ -1,3 +1,4 @@
+import { readSanadPlans, priceTextAr } from '../plans/config';
 import type { Firestore } from 'firebase-admin/firestore';
 import { DEFAULT_CAPS, type BudgetPool } from '../budget/ledger';
 import { getSanadLlmProviders, getSanadTranscribers } from '../llm/providers';
@@ -55,11 +56,8 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
       try { return { ok: true, result: await buildFreePreview({ db, nowMs, pool, search }, profile) }; }
       catch { return { ok: false, error: 'unavailable' }; }
     },
-    async priceTextAr() {
-      try {
-        const value: unknown = (await db.doc('sanad_config/funnel').get()).data()?.priceTextAr;
-        return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 500 ? value.trim() : null;
-      } catch { return null; }
+    async priceTextAr(track) {
+      try { return priceTextAr(await readSanadPlans(db), track); } catch { return null; }
     },
     moderatorActive: () => ctx.moderatorActive(), profileId: () => convId,
   };

@@ -1,0 +1,85 @@
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import type { SanadTrack, Subscription } from './types';
+import { readSanadPlans } from './config';
+import { appendFreePeriod, guarantee2Due, guaranteePeriod } from './subscription';
+
+export const SANAD_SUBSCRIPTIONS_COLLECTION = 'sanad_subscriptions';
+export const SANAD_ACTIVATIONS_COLLECTION = 'sanad_activations';
+export const SANAD_SEATS_COLLECTION = 'sanad_seats';
+export const SANAD_WAITLIST_COLLECTION = 'sanad_waitlist';
+export function subscriptionRef(db: Firestore, convId: string) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(convId)) throw new Error('invalid_conv_id');
+  return db.collection(SANAD_SUBSCRIPTIONS_COLLECTION).doc(convId);
+}
+export async function releaseSeat(db: Firestore, tx: Transaction, sub: Pick<Subscription, 'seatHeld' | 'track'>): Promise<void> {
+  if (!sub.seatHeld || !sub.track) return;
+  const ref = db.collection(SANAD_SEATS_COLLECTION).doc(sub.track), snap = await tx.get(ref);
+  tx.set(ref, { held: Math.max(0, heldSeats(snap.data()?.held) - 1) });
+}
+export function heldSeats(raw: unknown): number {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : 0;
+}
+export async function seatUsage(db: Firestore): Promise<Record<SanadTrack, { held: number; cap: number | null }>> {
+  return db.runTransaction(async tx => {
+    const config = await readSanadPlans(db, tx);
+    const [eng, acc] = await tx.getAll(db.doc('sanad_seats/engineering'), db.doc('sanad_seats/accounting'));
+    return { engineering: { held: heldSeats(eng.data()?.held), cap: config.seats.engineering },
+      accounting: { held: heldSeats(acc.data()?.held), cap: config.seats.accounting } };
+  });
+}
+export interface WaitlistEntry {
+  convId: string; track: SanadTrack; gatewayConversationId: string | null; session: string | null; by: string;
+  atMs: number; status: 'waiting' | 'removed' | 'activated'; updatedAtMs: number;
+}
+export async function addToWaitlist(db: Firestore, input: Omit<WaitlistEntry, 'status' | 'updatedAtMs'>): Promise<WaitlistEntry> {
+  const ref = db.collection(SANAD_WAITLIST_COLLECTION).doc(subscriptionRef(db, input.convId).id);
+  return db.runTransaction(async tx => {
+    const old = (await tx.get(ref)).data() as WaitlistEntry | undefined;
+    if (old?.status === 'waiting') return old;
+    const doc: WaitlistEntry = { ...input, status: 'waiting', updatedAtMs: input.atMs };
+    tx.set(ref, doc); return doc;
+  });
+}
+export async function removeFromWaitlist(db: Firestore, convId: string, opts: { by: string; nowMs: number }): Promise<void> {
+  const ref = db.collection(SANAD_WAITLIST_COLLECTION).doc(subscriptionRef(db, convId).id);
+  await db.runTransaction(async tx => {
+    if ((await tx.get(ref)).exists) tx.update(ref, { status: 'removed', by: opts.by, updatedAtMs: opts.nowMs });
+  });
+}
+export async function listWaitlist(db: Firestore, limit = 50): Promise<WaitlistEntry[]> {
+  const snap = await db.collection(SANAD_WAITLIST_COLLECTION).where('status', '==', 'waiting').orderBy('atMs')
+    .limit(Math.min(500, Math.max(1, Math.floor(limit)))).get();
+  return snap.docs.map(d => d.data() as WaitlistEntry);
+}
+export async function recordGuaranteeProgress(db: Firestore, convId: string, input: {
+  kind: 'email_send' | 'kit_delivered' | 'approved_send' | 'interview_reported'; atMs: number;
+}): Promise<void> {
+  await db.runTransaction(async tx => {
+    const ref = subscriptionRef(db, convId), sub = (await tx.get(ref)).data() as Subscription | undefined;
+    if (!sub || sub.test) return;
+    const period = guaranteePeriod(sub, input.atMs);
+    if (!period?.guarantee) return;
+    const config = await readSanadPlans(db, tx), g = period.guarantee;
+    if (input.kind === 'email_send' || (input.kind === 'kit_delivered' && g.type === 'kits_or_sends')) g.count++;
+    if (input.kind === 'approved_send') g.approvedSends++;
+    if (input.kind === 'interview_reported') g.interviewReported = true;
+    if (guarantee2Due(period, config) && sub.flags.guarantee2 !== 'granted') sub.flags.guarantee2 = 'due';
+    // A later interview report withdraws an ungranted offer.
+    if (input.kind === 'interview_reported' && sub.flags.guarantee2 === 'due') delete sub.flags.guarantee2;
+    tx.set(ref, { ...sub, updatedAtMs: Math.max(sub.updatedAtMs, input.atMs) });
+  });
+}
+export async function extendSubscription(db: Firestore, convId: string, input: {
+  days?: number; kind: 'extension_manual' | 'guarantee2'; by: string; reasonAr?: string; nowMs: number;
+}): Promise<Subscription> {
+  return db.runTransaction(async tx => {
+    const ref = subscriptionRef(db, convId), sub = (await tx.get(ref)).data() as Subscription | undefined;
+    if (!sub || sub.status !== 'active') throw new Error('not_active');
+    if (sub.pendingActivationId) throw new Error('other_activation_pending');
+    if (input.kind === 'guarantee2' && sub.flags.guarantee2 !== 'due') throw new Error('guarantee2_not_due');
+    const days = input.days ?? (input.kind === 'guarantee2' ? 30 : NaN);
+    const next = appendFreePeriod(sub, { ...input, days });
+    if (input.kind === 'guarantee2') next.flags.guarantee2 = 'granted';
+    tx.set(ref, next); return next;
+  });
+}

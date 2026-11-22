@@ -25,6 +25,12 @@ export type TranscriptMessage = TranscriptEntry & { seq: number };
 export class StaleFunnelLease extends Error {
   constructor() { super('StaleFunnelLease'); this.name = 'StaleFunnelLease'; }
 }
+export class StaleSubscriptionExpiry extends Error {
+  constructor() { super('StaleSubscriptionExpiry'); this.name = 'StaleSubscriptionExpiry'; }
+}
+export class StaleSubscriptionActivation extends Error {
+  constructor() { super('StaleSubscriptionActivation'); this.name = 'StaleSubscriptionActivation'; }
+}
 export function validateInboundId(id: string): void {
   if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(id)) throw new Error('Invalid Sanad inbound id');
 }
@@ -76,6 +82,9 @@ export async function commitTurn(db: Firestore, input: {
   convId: string; owner: string; nowMs: number; state: FunnelState; transcript: TranscriptEntry[];
   inboundId: string | null; consents: ConsentRecord[]; handoff: HandoffEvent | null; events: FunnelEvent[]; rotateSubject: boolean;
   gateway?: GatewayTurnContext; replies?: OutboundReply[]; triggerAtMs?: number;
+  /** Fence a delayed expiry against a subsequent activation, inside the turn commit itself. */
+  expiryAtMs?: number;
+  activationId?: string;
 }): Promise<void> {
   if (input.inboundId !== null) validateInboundId(input.inboundId);
   for (const consent of input.consents) validateInboundId(consent.inboundId);
@@ -84,6 +93,17 @@ export async function commitTurn(db: Firestore, input: {
   await db.runTransaction(async tx => {
     const doc = (await tx.get(ref)).data() as Conversation | undefined;
     if (!doc || doc.lease?.owner !== input.owner) throw new StaleFunnelLease();
+    if (input.expiryAtMs !== undefined) {
+      const sub = (await tx.get(db.collection('sanad_subscriptions').doc(input.convId))).data();
+      if (!sub?.expiryTurnPending || sub.pendingActivationId || !['expired', 'ended'].includes(sub.status)
+        || sub.expiredAtMs !== input.expiryAtMs) throw new StaleSubscriptionExpiry();
+    }
+    if (input.activationId !== undefined) {
+      const sub = (await tx.get(db.collection('sanad_subscriptions').doc(input.convId))).data();
+      // Legacy simulator controls have no subscription yet. A saga turn must still own the pending
+      // activation: a process paused beyond its lease cannot replay an older activation over a renewal.
+      if (sub && (sub.status !== 'active' || sub.pendingActivationId !== input.activationId)) throw new StaleSubscriptionActivation();
+    }
     const handoffRef = input.handoff ? db.collection(SANAD_HANDOFFS_COLLECTION)
       .doc(`${input.convId}_${input.handoff.inboundId ?? 'evt' + input.handoff.atMs}`) : null;
     const handoffExists = handoffRef ? (await tx.get(handoffRef)).exists : false;

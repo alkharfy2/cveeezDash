@@ -1,0 +1,58 @@
+import { guaranteeTypeFor, type Period, type SanadPlan, type SanadPlansConfig, type Subscription } from './types';
+export const DAY_MS = 86_400_000;
+export const MAX_PERIODS = 60;
+export function emptySubscription(input: Pick<Subscription, 'convId' | 'transport' | 'gatewayConversationId' | 'session' | 'sim' | 'test'>,
+  nowMs: number): Subscription {
+  return { ...input, status: 'none', track: null, planId: null, startedAtMs: null, endsAtMs: null,
+    expiredAtMs: null, seatHeld: false, pendingActivationId: null, expiryTurnPending: false, periods: [], flags: {},
+    createdAtMs: nowMs, updatedAtMs: nowMs };
+}
+function canAppend(sub: Subscription): void {
+  if (sub.periods.length >= MAX_PERIODS) throw new Error('period_limit');
+}
+export function applyPaidPeriod(sub: Subscription | null, input: {
+  activationId: string; plan: SanadPlan; priceEgp: number | null; kind: 'new' | 'renewal'; nowMs: number;
+  by: string; test: boolean; target: number;
+}): Subscription {
+  const current = sub ?? emptySubscription({ convId: '', transport: 'sim', gatewayConversationId: null, session: null, sim: null, test: input.test }, input.nowMs);
+  // A replay never appends the paid period twice, even following a crashed caller.
+  if (current.periods.some(p => p.activationId === input.activationId)) return structuredClone(current);
+  canAppend(current);
+  if (input.kind === 'renewal' && (current.status !== 'active' || current.track !== input.plan.track || current.endsAtMs === null)) throw new Error('invalid_renewal');
+  if (current.status === 'active' && current.test !== input.test) throw new Error('test_mode_change');
+  const startMs = input.kind === 'renewal' ? current.endsAtMs! : input.nowMs;
+  const period: Period = { activationId: input.activationId, planId: input.plan.id, priceEgp: input.priceEgp,
+    startMs, endMs: startMs + input.plan.durationDays * DAY_MS, kind: input.kind, by: input.by,
+    guarantee: input.test ? null : { type: guaranteeTypeFor(input.plan.track), target: input.target, count: 0, approvedSends: 0, interviewReported: false } };
+  // A renewal keeps the ops flags (an ungranted guarantee-2 must stay visible); only the extension marker belongs to
+  // the period that was extended. A new term after expiry starts clean.
+  const { guaranteeExtended: _extended, ...kept } = current.flags;
+  return { ...structuredClone(current), status: 'active', test: input.test, track: input.plan.track, planId: input.plan.id,
+    startedAtMs: input.kind === 'new' ? startMs : current.startedAtMs, endsAtMs: period.endMs, expiredAtMs: null,
+    expiryTurnPending: false, periods: [...structuredClone(current.periods), period],
+    flags: input.kind === 'renewal' ? structuredClone(kept) : {}, updatedAtMs: input.nowMs };
+}
+export function appendFreePeriod(sub: Subscription, input: {
+  kind: 'extension_guarantee' | 'extension_manual' | 'guarantee2'; days: number; by: string; reasonAr?: string; nowMs: number;
+}): Subscription {
+  canAppend(sub);
+  if (sub.status !== 'active' || sub.endsAtMs === null) throw new Error('not_active');
+  if (!Number.isInteger(input.days) || input.days < 1 || input.days > 90) throw new Error('invalid_days');
+  if (input.reasonAr !== undefined && (typeof input.reasonAr !== 'string' || input.reasonAr.length > 200)) throw new Error('invalid_reason');
+  const endMs = sub.endsAtMs + input.days * DAY_MS;
+  return { ...structuredClone(sub), endsAtMs: endMs, updatedAtMs: input.nowMs, periods: [...structuredClone(sub.periods), {
+    activationId: null, planId: null, priceEgp: null, startMs: sub.endsAtMs, endMs, kind: input.kind, by: input.by,
+    ...(input.reasonAr !== undefined ? { reasonAr: input.reasonAr.trim() } : {}), guarantee: null,
+  }] };
+}
+export function guaranteePeriod(sub: Subscription, atMs: number): Period | null {
+  const paid = sub.periods.filter(p => (p.kind === 'new' || p.kind === 'renewal') && p.startMs <= atMs);
+  return [...paid].reverse().find(p => atMs < p.endMs) ?? paid[paid.length - 1] ?? null;
+}
+export function expiryDecision(sub: Subscription, _config: SanadPlansConfig): 'extend_guarantee' | 'expire' {
+  const latest = sub.periods.filter(p => p.kind === 'new' || p.kind === 'renewal').at(-1);
+  return !sub.test && latest?.guarantee && latest.guarantee.count < latest.guarantee.target ? 'extend_guarantee' : 'expire';
+}
+export function guarantee2Due(period: Period, config: SanadPlansConfig): boolean {
+  return !!period.guarantee && period.guarantee.approvedSends >= config.guarantee.guarantee2ApprovedSends && !period.guarantee.interviewReported;
+}

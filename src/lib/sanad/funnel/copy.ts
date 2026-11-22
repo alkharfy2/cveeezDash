@@ -90,3 +90,12 @@ export function handoffLineAr(reason: HandoffReason, moderatorActive: boolean): 
   if (HIGH_PRIORITY_REASONS.includes(reason)) return moderatorActive ? HANDOFF_SUB_ON_SHIFT : HANDOFF_SUB_OFF_SHIFT;
   return reason === 'no_track' ? NO_TRACK + '\n' + HANDOFF_GENERIC : HANDOFF_GENERIC;
 }
+
+// Reuse one formatter: allocating Intl formatters per turn exhausted production memory.
+const cairoDayMonth = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'numeric' });
+export function renewedAr(endsAtMs: number | null | undefined): string {
+  return 'تم تجديد اشتراكك في سند ✅' + (endsAtMs ? ` لحد يوم ${cairoDayMonth.format(endsAtMs)}` : '') + '.';
+}
+export function expiredNoticeAr(atMs: number): string {
+  return `اشتراكك في سند خلص يوم ${cairoDayMonth.format(atMs)}. تحب تجدّد؟ ابعت «اشترك» وحد من الفريق هيكلمك.`;
+}

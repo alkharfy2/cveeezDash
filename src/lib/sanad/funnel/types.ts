@@ -226,6 +226,8 @@ export interface FunnelState {
   editRounds: number;
   preview: { status: 'shown' | 'none' | 'used_before'; atMs: number; vacancyIds: string[] } | null;
   handoff: { reason: HandoffReason; atMs: number; inboundId: string | null; resumeStage: FunnelStage } | null;
+  expiredAtMs?: number | null;
+  expiryNoticeAtMs?: number | null;
   paid: { activationId: string; atMs: number; by: string } | null;
   onboarding: OnboardingState | null;
   applyConsent: (ConsentSnapshot & { decision: 'granted' | 'refused' }) | null;
@@ -238,7 +240,8 @@ export interface FunnelState {
 export type FunnelInput =
   | { kind: 'inbound'; message: InboundMessage; /** Transport says the chat started from a CVeeez ad. */ adLead: boolean }
   /** G1 «تفعيل سند» (in Phase F: the simulator's staff button). Idempotent on `activationId`. */
-  | { kind: 'activated'; activationId: string; by: string; atMs: number }
+  | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null }
+  | { kind: 'expired'; atMs: number }
   /** «رجّع لسند»: a moderator gives the conversation back. */
   | { kind: 'returned_to_sanad'; by: string; atMs: number }
   | { kind: 'transferred'; by: string; atMs: number }
@@ -248,7 +251,7 @@ export const FUNNEL_EVENT_NAMES = [
   'started', 'ad_lead', 'routing_asked', 'routed_job', 'routed_cv', 'consent_asked', 'consent_granted',
   'consent_refused', 'cv_received', 'extraction_failed', 'card_shown', 'card_edited', 'card_confirmed',
   'preview_shown', 'preview_none', 'preview_used_before', 'pitch_sent', 'subscribe_requested', 'handoff',
-  'returned_to_sanad', 'activated', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
+  'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
@@ -354,8 +357,8 @@ export interface FunnelServices {
   buildPreview(profile: SanadMatchProfile, opts: { pool: BudgetPool }): Promise<PreviewOutcome>;
   /** Marks the number's free preview as consumed. */
   markPreviewUsed(result: { status: 'shown' | 'none'; vacancyIds: string[] }): Promise<void>;
-  /** `sanad_config/funnel.priceTextAr`, or null when the owner hasn't set a price yet. */
-  priceTextAr(): Promise<string | null>;
+  /** Active priced plans for the customer's track (both tracks when unknown). */
+  priceTextAr(track: SanadTrack | null): Promise<string | null>;
   /** Is a moderator on shift now (decides the handoff line, E3)? */
   moderatorActive(): Promise<boolean>;
   /** Opaque, stable id for the match profile (no '|'). */

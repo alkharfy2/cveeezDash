@@ -1,0 +1,232 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { FieldValue } from 'firebase-admin/firestore';
+import { getSanadRuntime } from '../config';
+import { conversationIdFor, simChatKey, simNumberKey } from '../funnel/ids';
+import { gatewayIdentity } from '../gateway/identity';
+import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
+import type { FunnelStage } from '../funnel/types';
+import { sanadLog } from '../redact';
+import { readSanadPlans } from './config';
+import { deliverExpiryTurn } from './expire';
+import { applyPaidPeriod, emptySubscription, MAX_PERIODS } from './subscription';
+import { heldSeats, releaseSeat, subscriptionRef, SANAD_ACTIVATIONS_COLLECTION, SANAD_WAITLIST_COLLECTION } from './store';
+import { subscriptionTransport } from './transport';
+import type { SanadPlan, Subscription } from './types';
+
+type PaymentMethod = 'vodafone_cash' | 'e_wallet' | 'kashier' | 'other' | null;
+export interface SaleInput {
+  saleId: string; activationId: string; plan: SanadPlan; priceEgp: number; paymentMethod: PaymentMethod;
+  by: { uid: string; name: string | null }; gatewayConversationId: string | null; session: string | null;
+}
+export interface ActivationDeps extends FunnelTurnDeps { recordSale?(input: SaleInput): Promise<{ saleId: string }> }
+export interface ActivationRequest {
+  transport: 'gateway' | 'sim'; convId: string;
+  gateway?: { conversationId: string; session: string; chatKey: string; numberKey: string };
+  sim?: { staffUid: string; label: string; chatKey: string; numberKey: string };
+  activationKey: string; planId: string; paymentMethod: PaymentMethod; by: { uid: string; name: string | null };
+  test: boolean; nowMs: number;
+}
+export interface Activation {
+  activationId: string; convId: string; transport: 'gateway' | 'sim'; gatewayConversationId: string | null; session: string | null;
+  planId: string; plan: SanadPlan; priceEgp: number | null; paymentMethod: PaymentMethod; by: { uid: string; name: string | null };
+  test: boolean; kind: 'new' | 'renewal'; seatTaken: boolean;
+  status: 'reserved' | 'sale_recorded' | 'subscribed' | 'done' | 'abandoned'; saleId: string | null;
+  lease: { owner: string; untilMs: number } | null; createdAtMs: number; updatedAtMs: number;
+  /** Freeze the guarantee at reservation together with the sold plan. */
+  guaranteeTarget: number;
+}
+export type ActivationResult =
+  | { status: 'done'; activationId: string; kind: 'new' | 'renewal'; saleId: string | null;
+      subscription: Pick<Subscription, 'status' | 'track' | 'planId' | 'endsAtMs'>; stage: FunnelStage }
+  | { status: 'pending'; activationId: string; step: 'reserved' | 'sale_recorded' | 'subscribed' }
+  | { status: 'refused'; reason: string };
+const LEASE_MS = 90_000;
+export function activationIdFor(convId: string, activationKey: string): string {
+  return 'act_' + createHash('sha256').update(`${convId}:${activationKey}`).digest('hex').slice(0, 40);
+}
+const refused = (reason: string): ActivationResult => ({ status: 'refused', reason });
+
+async function doneResult(deps: ActivationDeps, a: Activation): Promise<ActivationResult> {
+  const [sub, conv] = await Promise.all([subscriptionRef(deps.db, a.convId).get(), deps.db.doc(`sanad_conversations/${a.convId}`).get()]);
+  const s = sub.data() as Subscription;
+  return { status: 'done', activationId: a.activationId, kind: a.kind, saleId: a.saleId,
+    subscription: { status: s.status, track: s.track, planId: s.planId, endsAtMs: s.endsAtMs }, stage: conv.data()?.state?.stage ?? 'new' };
+}
+/** All transitions are fenced by an expiring owner lease; the external sale uses a deterministic id. */
+async function continueActivation(deps: ActivationDeps, a: Activation, owner: string, nowMs: number, resumeOnly: boolean): Promise<ActivationResult> {
+  const db = deps.db, ref = db.collection(SANAD_ACTIVATIONS_COLLECTION).doc(a.activationId);
+  const started = Date.now(), clock = () => nowMs + Date.now() - started;
+  async function transition(patch: Partial<Activation>): Promise<boolean> {
+    return db.runTransaction(async tx => {
+      const current = (await tx.get(ref)).data() as Activation;
+      if (current.lease?.owner !== owner || current.lease.untilMs <= clock()) return false;
+      tx.update(ref, { ...patch, lease: { owner, untilMs: clock() + LEASE_MS }, updatedAtMs: clock() }); return true;
+    });
+  }
+  async function unlock(): Promise<void> {
+    await db.runTransaction(async tx => {
+      if ((await tx.get(ref)).data()?.lease?.owner === owner) tx.update(ref, { lease: null });
+    });
+  }
+  try {
+    if (a.status === 'reserved') {
+      const saleId = a.test ? null : `sanad_${a.activationId}`;
+      const hasSale = saleId ? (await db.doc(`sales/${saleId}`).get()).exists : false;
+      if (!a.test && !hasSale) {
+        if (resumeOnly) {
+          if (a.createdAtMs <= nowMs - 2 * 60 * 60_000) {
+            const abandoned = await db.runTransaction(async tx => {
+              const current = (await tx.get(ref)).data() as Activation;
+              const subRef = subscriptionRef(db, a.convId), sub = (await tx.get(subRef)).data() as Subscription;
+              const sale = await tx.get(db.doc(`sales/${saleId}`));
+              if (current.lease?.owner !== owner || current.lease.untilMs <= clock() || current.status !== 'reserved' || sale.exists
+                || current.createdAtMs > nowMs - 2 * 60 * 60_000) return false;
+              await releaseSeat(db, tx, { seatHeld: current.seatTaken, track: current.plan.track });
+              if (sub.pendingActivationId === a.activationId) tx.update(subRef, { pendingActivationId: null, updatedAtMs: nowMs });
+              tx.update(ref, { status: 'abandoned', lease: null, seatTaken: false, updatedAtMs: nowMs }); return true;
+            });
+            if (abandoned) return refused('abandoned');
+          }
+          return { status: 'pending', activationId: a.activationId, step: 'reserved' };
+        }
+        try {
+          if (!deps.recordSale || a.priceEgp === null) throw new Error('sale_adapter_missing');
+          const sale = await deps.recordSale({ saleId: saleId!, activationId: a.activationId, plan: a.plan, priceEgp: a.priceEgp,
+            paymentMethod: a.paymentMethod, by: a.by, gatewayConversationId: a.gatewayConversationId, session: a.session });
+          if (sale.saleId !== saleId) throw new Error('sale_id_mismatch');
+        } catch {
+          sanadLog.warn('plans', 'Sale recording failed', { activationId: a.activationId });
+          return refused('sale_failed');
+        }
+      }
+      if (!await transition({ status: 'sale_recorded', saleId })) return refused('busy');
+      a = { ...a, status: 'sale_recorded', saleId };
+    }
+    if (a.status === 'sale_recorded') {
+      const subscribed = await db.runTransaction(async tx => {
+        const current = (await tx.get(ref)).data() as Activation;
+        const subRef = subscriptionRef(db, a.convId), sub = (await tx.get(subRef)).data() as Subscription;
+        const waitRef = db.collection(SANAD_WAITLIST_COLLECTION).doc(a.convId), wait = await tx.get(waitRef);
+        const gwRef = a.gatewayConversationId ? db.doc(`gateway_conversations/${a.gatewayConversationId}`) : null;
+        const gw = gwRef ? (await tx.get(gwRef)).data() : null;
+        if (current.lease?.owner !== owner || current.lease.untilMs <= clock()) return false;
+        if (current.status !== 'sale_recorded' || sub.pendingActivationId !== a.activationId) return false;
+        const next = applyPaidPeriod(sub, { activationId: a.activationId, plan: a.plan, priceEgp: a.priceEgp,
+          kind: a.kind, nowMs: a.createdAtMs, by: a.by.uid, test: a.test, target: a.guaranteeTarget });
+        next.seatHeld ||= a.seatTaken;
+        tx.set(subRef, next);
+        if (wait.exists) tx.update(waitRef, { status: 'activated', updatedAtMs: nowMs });
+        // A STOP received after reservation must keep its privacy/control barrier.
+        if (gwRef && gw && !gw.optedOut && !gw.sanad?.stopped) {
+          tx.update(gwRef, { sanad: { ...gw.sanad, owner: 'sanad', reason: 'activated', decidedBy: a.by.uid,
+            sinceMs: nowMs, seq: (typeof gw.sanad?.seq === 'number' ? gw.sanad.seq : 0) + 1, protected: true, handoff: null },
+          ...(String(gw.escalationReason ?? '').startsWith('sanad:') ? { escalated: false, escalationReason: FieldValue.delete() } : {}) });
+        }
+        tx.update(ref, { status: 'subscribed', updatedAtMs: clock(), lease: { owner, untilMs: clock() + LEASE_MS } });
+        return true;
+      });
+      if (!subscribed) return refused('busy');
+      a = { ...a, status: 'subscribed' };
+    }
+    const sub = (await subscriptionRef(db, a.convId).get()).data() as Subscription;
+    const transport = await subscriptionTransport(db, sub, deps.env ?? process.env, nowMs);
+    if (!transport) return { status: 'pending', activationId: a.activationId, step: 'subscribed' };
+    const turn = await runFunnelTurn({ ...deps, nowMs }, { ...transport, input: { kind: 'activated', activationId: a.activationId,
+      by: a.by.uid, atMs: nowMs, renewal: a.kind === 'renewal', endsAtMs: sub.endsAtMs } });
+    if (turn.status !== 'ok') return { status: 'pending', activationId: a.activationId, step: 'subscribed' };
+    const completed = await db.runTransaction(async tx => {
+      const current = (await tx.get(ref)).data() as Activation;
+      const subRef = subscriptionRef(db, a.convId), currentSub = (await tx.get(subRef)).data() as Subscription;
+      if (current.lease?.owner !== owner || current.lease.untilMs <= clock() || current.status !== 'subscribed') return false;
+      tx.update(ref, { status: 'done', lease: null, updatedAtMs: clock() });
+      if (currentSub.pendingActivationId === a.activationId) tx.update(subRef, { pendingActivationId: null, updatedAtMs: clock() });
+      return true;
+    });
+    return completed ? doneResult(deps, { ...a, status: 'done' }) : refused('busy');
+  } finally { await unlock(); }
+}
+export async function activateSanad(deps: ActivationDeps, req: ActivationRequest): Promise<ActivationResult> {
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(req.activationKey) || !/^[A-Za-z0-9_-]{1,128}$/.test(req.convId)
+    || !Number.isFinite(req.nowMs) || req.nowMs < 0 || !req.by.uid?.trim()
+    || ![null, 'vodafone_cash', 'e_wallet', 'kashier', 'other'].includes(req.paymentMethod)) return refused('invalid_request');
+  const identity = req.transport === 'gateway' ? req.gateway : req.sim;
+  if (!identity || conversationIdFor(req.transport, identity.chatKey, deps.env) !== req.convId) return refused('invalid_identity');
+  if (req.transport === 'sim' && (!req.sim || req.sim.chatKey !== simChatKey(req.sim.staffUid, req.sim.label)
+    || req.sim.numberKey !== simNumberKey(req.sim.staffUid, req.sim.label))) return refused('invalid_identity');
+  if (req.transport === 'gateway' && req.gateway?.chatKey !== req.gateway?.conversationId) return refused('invalid_identity');
+  // Simulator and dry runtime can never create a sale, take a seat or acquire a guarantee.
+  const runtime = deps.runtime ?? await getSanadRuntime(deps.env ?? process.env);
+  const test = req.test || req.transport === 'sim' || runtime.dryRun;
+  await deliverExpiryTurn(deps, req.convId, req.nowMs);
+  const activationId = activationIdFor(req.convId, req.activationKey), owner = randomUUID();
+  const ref = deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).doc(activationId);
+  const reserved = await deps.db.runTransaction(async tx => {
+    const old = (await tx.get(ref)).data() as Activation | undefined;
+    if (old) {
+      if (old.status === 'done') return old;
+      if (old.status === 'abandoned') return 'abandoned';
+      if (old.lease && old.lease.untilMs > req.nowMs) return 'busy';
+      tx.update(ref, { lease: { owner, untilMs: req.nowMs + LEASE_MS }, updatedAtMs: req.nowMs }); return old;
+    }
+    const config = await readSanadPlans(deps.db, tx), plan = config.plans.find(p => p.id === req.planId && p.active);
+    if (!plan) return 'plan_unavailable';
+    if (plan.priceEgp === null && !test) return 'price_unset';
+    const subRef = subscriptionRef(deps.db, req.convId);
+    const sub = (await tx.get(subRef)).data() as Subscription | undefined ?? emptySubscription({ convId: req.convId,
+      transport: req.transport, gatewayConversationId: req.gateway?.conversationId ?? null, session: req.gateway?.session ?? null,
+      sim: req.sim ? { staffUid: req.sim.staffUid, label: req.sim.label } : null, test }, req.nowMs);
+    if (sub.pendingActivationId && sub.pendingActivationId !== activationId) return 'other_activation_pending';
+    if (sub.expiryTurnPending) return 'busy';
+    if (sub.periods.length >= MAX_PERIODS) return 'period_limit';
+    const kind = sub.status === 'active' ? 'renewal' : 'new';
+    if (kind === 'renewal' && sub.track !== plan.track) return 'track_change';
+    if (kind === 'renewal' && sub.test !== test) return 'test_mode_change';
+    if (req.transport === 'gateway') {
+      const gw = (await tx.get(deps.db.doc(`gateway_conversations/${req.gateway!.conversationId}`))).data();
+      if (!gw || gw.optedOut || gw.sanad?.stopped) return 'stopped';
+      if (String(gw.channelNumberId ?? '') !== req.gateway!.session
+        || gatewayIdentity(req.gateway!.conversationId, gw).numberKey !== req.gateway!.numberKey) return 'invalid_identity';
+    }
+    const seatTaken = !test && kind === 'new';
+    if (seatTaken) {
+      const seatRef = deps.db.doc(`sanad_seats/${plan.track}`), held = heldSeats((await tx.get(seatRef)).data()?.held);
+      const cap = config.seats[plan.track];
+      if (cap !== null && held >= cap) return 'no_seat';
+      tx.set(seatRef, { held: held + 1 });
+    }
+    const activation: Activation = { activationId, convId: req.convId, transport: req.transport,
+      gatewayConversationId: req.gateway?.conversationId ?? null, session: req.gateway?.session ?? null,
+      planId: plan.id, plan, priceEgp: plan.priceEgp, paymentMethod: req.paymentMethod, by: req.by, test, kind, seatTaken,
+      status: 'reserved', saleId: null, lease: { owner, untilMs: req.nowMs + LEASE_MS },
+      guaranteeTarget: config.guarantee.target[plan.track], createdAtMs: req.nowMs, updatedAtMs: req.nowMs };
+    tx.create(ref, activation); tx.set(subRef, { ...sub, pendingActivationId: activationId, updatedAtMs: req.nowMs });
+    return activation;
+  });
+  if (typeof reserved === 'string') return refused(reserved);
+  if (reserved.status === 'done') return doneResult(deps, reserved);
+  return continueActivation(deps, reserved, owner, req.nowMs, false);
+}
+export async function resumeActivations(deps: ActivationDeps, opts: { nowMs: number; budgetMs: number }) {
+  const started = Date.now(), counts = { done: 0, abandoned: 0, pending: 0 };
+  const snapshots = await Promise.all((['reserved', 'sale_recorded', 'subscribed'] as const).map(status =>
+    deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).where('status', '==', status)
+      .where('updatedAtMs', '<', opts.nowMs - 120_000).orderBy('updatedAtMs').limit(50).get()));
+  for (const doc of snapshots.flatMap(s => s.docs)) {
+    if (Date.now() - started >= opts.budgetMs) break;
+    const owner = randomUUID();
+    const a = await deps.db.runTransaction(async tx => {
+      const current = (await tx.get(doc.ref)).data() as Activation;
+      if (!['reserved', 'sale_recorded', 'subscribed'].includes(current.status) || current.updatedAtMs >= opts.nowMs - 120_000
+        || (current.lease && current.lease.untilMs > opts.nowMs)) return null;
+      tx.update(doc.ref, { lease: { owner, untilMs: opts.nowMs + LEASE_MS } }); return current;
+    });
+    if (!a) continue;
+    try {
+      const result = await continueActivation(deps, a, owner, opts.nowMs, true);
+      if (result.status === 'done') counts.done++;
+      else if (result.status === 'refused' && result.reason === 'abandoned') counts.abandoned++;
+      else counts.pending++;
+    } catch { counts.pending++; sanadLog.warn('plans', 'Activation resume deferred', { activationId: a.activationId }); }
+  }
+  return counts;
+}
