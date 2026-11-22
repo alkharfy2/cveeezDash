@@ -529,7 +529,8 @@ async function main(): Promise<void> {
     assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 1);
     assert.deepEqual(f.calls.find((c) => c.name === 'releaseExtraction')?.args, [{ replacement }]);
   }
-  for (const first of ['invalid_output', 'unavailable'] as const) {
+  // Only an invalid answer is retried (one more claim); an outage is never retried.
+  for (const first of ['invalid_output'] as const) {
     for (const error of ['budget_exhausted', 'no_provider', 'not_cv', 'unreadable', 'invalid_output', 'unavailable'] as const) {
       const f = fake({ extract: [{ ok: false, error: first }, { ok: false, error }] }); const upload = file('pdf');
       const r = await run(state('card'), inbound('', 'pdf', upload), f);
@@ -537,7 +538,6 @@ async function main(): Promise<void> {
       assert.deepEqual(f.calls.filter((c) => c.name === 'claimExtraction').map((c) => c.args), [[{ replacement: true }], [{ replacement: false }]]);
       // A claim is given back when its call ended in an outage (nothing produced); an invalid answer counts.
       const released = [
-        ...(first === 'unavailable' ? [[{ replacement: true }]] : []),
         ...(['budget_exhausted', 'no_provider', 'unavailable'].includes(error) ? [[{ replacement: false }]] : []),
       ];
       assert.deepEqual(f.calls.filter((c) => c.name === 'releaseExtraction').map((c) => c.args), released, `${first}→${error}`);
@@ -553,22 +553,22 @@ async function main(): Promise<void> {
     }
   }
   {
-    // A provider outage (e.g. 503 twice) neither hands off nor burns the free attempts; «1» retries later.
-    const f = fake({ extract: [{ ok: false, error: 'unavailable' }, { ok: false, error: 'unavailable' }] });
+    // A provider outage neither hands off, retries nor burns the free attempt; «1» tries again later.
+    const f = fake({ extract: [{ ok: false, error: 'unavailable' }] });
     const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
     assert.equal(r.handoff, null); assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting');
-    assert.equal(count(f, 'claimExtraction'), 2); assert.equal(count(f, 'releaseExtraction'), 2);
+    assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 1, 'no retry after an outage');
+    assert.deepEqual(f.calls.filter((c) => c.name === 'releaseExtraction').map((c) => c.args), [[{ replacement: false }]]);
     const again = await run(r.state, inbound('1'), fake());
     assert.equal(again.state.stage, 'card', 'the kept CV is extracted on «1»');
-    // Outage then success: only the successful call counts.
-    const g = fake({ extract: [{ ok: false, error: 'unavailable' }, { ok: true, profile: extracted }] });
-    const ok = await run(state(), inbound('', 'pdf', file('pdf')), g);
-    assert.equal(ok.state.stage, 'card');
-    assert.deepEqual(g.calls.filter((c) => c.name === 'releaseExtraction').map((c) => c.args), [[{ replacement: false }]]);
-    // A refused retry claim after an outage still gives the first claim back.
-    const h = fake({ extract: [{ ok: false, error: 'unavailable' }], claims: [{ ok: true }, { ok: false, reason: 'attempts' }] });
-    const busy = await run(state(), inbound('', 'pdf', file('pdf')), h);
-    assert.equal(busy.handoff, null); assert.equal(text(busy), copy.FREE_BUSY); assert.equal(count(h, 'releaseExtraction'), 1);
+    // A replacement upload during an outage gives its replacement claim back too.
+    const g = fake({ extract: [{ ok: false, error: 'unavailable' }] });
+    await run(state('card'), inbound('', 'pdf', file('pdf')), g);
+    assert.deepEqual(g.calls.filter((c) => c.name === 'releaseExtraction').map((c) => c.args), [[{ replacement: true }]]);
+    // Invalid answer, then a refused retry claim → handoff (the invalid call counted).
+    const h = fake({ extract: [{ ok: false, error: 'invalid_output' }], claims: [{ ok: true }, { ok: false, reason: 'attempts' }] });
+    const failed = await run(state(), inbound('', 'pdf', file('pdf')), h);
+    assert.equal(failed.handoff?.reason, 'extraction_failed'); assert.equal(count(h, 'releaseExtraction'), 0);
   }
   console.log('✓ no-provider claims are released without retry; retry outcomes share the first-outcome handling');
   for (const error of ['not_cv', 'unreadable'] as const) {
@@ -903,7 +903,8 @@ async function main(): Promise<void> {
       : ['claimExtraction', 'extractCv'].includes(method) ? inbound('', 'pdf', file('pdf'))
       : method === 'applyCorrection' ? inbound('خبرتي ست سنين') : method === 'priceTextAr' ? inbound('بكام') : method === 'moderatorActive' ? inbound('دفعت') : inbound('1');
     const r = await run(s, input, f); assert.ok(r.replies.length || r.handoff, method);
-    if (method === 'extractCv') assert.equal(count(f, 'extractCv'), 2);
+    // A thrown extraction is an outage: no retry, the busy reply, the claim given back.
+    if (method === 'extractCv') { assert.equal(count(f, 'extractCv'), 1); assert.equal(text(r), copy.FREE_BUSY); assert.equal(count(f, 'releaseExtraction'), 1); }
   }
   console.log('✓ human return prompts, service exceptions and immutable state across every tested transition');
 

@@ -190,12 +190,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const giveBack: boolean[] = [];
     let r: ExtractOutcome = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
     if (!r.ok && outage(r.error) && !preClaimed && !s.paid) giveBack.push(replacement);
-    if (!r.ok && ['invalid_output', 'unavailable'].includes(r.error)) {
+    // Only an invalid answer is retried. An outage is not: each attempt already walks the whole provider ladder,
+    // and retrying timeouts kept a customer waiting ~4 min before «فيه ضغط» (production test, 2026-11-22).
+    if (!r.ok && r.error === 'invalid_output') {
       const retry = s.paid ? { ok: true as const } : await service(() => services.claimExtraction({ replacement: false }), null);
-      if (retry?.ok) {
-        r = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
-        if (!r.ok && outage(r.error) && !s.paid) giveBack.push(false);
-      } else if (r.error === 'invalid_output') { await extractionFailed(r.error); return; }
+      if (!retry?.ok) { await extractionFailed(r.error); return; }
+      r = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
+      if (!r.ok && outage(r.error) && !s.paid) giveBack.push(false);
     }
     for (const rep of giveBack) await service(() => services.releaseExtraction({ replacement: rep }), undefined);
     if (!r.ok) {
