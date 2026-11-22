@@ -54,8 +54,11 @@ async function purgeGateway(db: Firestore, convId: string, gatewayConversationId
     const snap = await notes.get();
     if (snap.empty) break;
     const batch = db.batch();
-    snap.docs.forEach(note => batch.update(note.ref, { text: '', purgedAt: FieldValue.serverTimestamp(), purgeReason: reason }));
-    await batch.commit();
+    // An erasure covers only notes written up to its request: a fresh start's newer handoff note keeps its context.
+    const covered = snap.docs.filter(note => reason === 'retention'
+      || !(note.data().createdAt?.toMillis?.() > requestMs!));
+    covered.forEach(note => batch.update(note.ref, { text: '', purgedAt: FieldValue.serverTimestamp(), purgeReason: reason }));
+    if (covered.length) await batch.commit();
     notes = notes.startAfter(snap.docs[snap.docs.length - 1]);
   }
   await db.runTransaction(async tx => {

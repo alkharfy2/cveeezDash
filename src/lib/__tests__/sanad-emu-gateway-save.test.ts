@@ -224,7 +224,9 @@ async function main() {
       const conv = (await r.conv.get()).data()!;
       assert.equal(conv.optedOut, true); assert.equal(conv.campaignOptedOut, true);
       assert.equal(conv.sanad.stopInboundAtMs, NOW); assert.ok(conv.sanad.stopRequestedAtMs);
-      assert.equal(conv.sanadInputSeq, undefined); assert.equal((await r.work.get()).exists, false);
+      // Control work is durable even with the gate off (the engine records the stop once Sanad runs again).
+      assert.equal(conv.sanadInputSeq, 1); assert.equal((await r.work.get()).data()!.seq, 1);
+      assert.equal(result.sanad?.workId, r.work.id, 'the worker runs controls even while the session is off');
       const optout = track('broadcast_optouts', env.payload.from.split('@')[0]);
       assert.equal((await optout.get()).data()!.source, 'sanad_stop');
     }
@@ -241,7 +243,9 @@ async function main() {
       assert.equal((await r.conv.get()).data()!.sanad.erasureInboundAtMs, NOW);
       assert.ok((await r.conv.get()).data()!.sanad.erasureRequestedAtMs);
       assert.equal((await subject.get()).data()!.revoked, true);
-      assert.equal((await r.work.get()).exists, gate.routing !== 'off');
+      // Erasure work exists with the gate off too: only its turn rotates the revoked subject and schedules the purge.
+      const work = (await r.work.get()).data()!;
+      assert.equal((await r.conv.get()).data()!.sanad.erasureInputSeq, work.seq);
     }
     // A missing production pepper skips only revocation; the erasure and its timestamp still persist.
     {

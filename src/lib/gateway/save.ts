@@ -301,7 +301,13 @@ export async function saveGatewayInboundMessage(
   const adContext = extractAdContext(p);
   let gate = OFF_GATE;
   try { gate = await (deps?.sanadGate ?? getSanadGatewayGate)(session); } catch { /* fail closed */ }
-  const inboundId = gate.routing !== 'off' ? gatewayInboundId(session, p.id) : null;
+  // A STOP / erasure in a chat Sanad has touched needs durable work even with the gate off (its subject is revoked
+  // at once, and only the engine's erasure turn rotates it and schedules the purge). HMAC only: no read.
+  let inboundId: string | null = null;
+  if (gate.routing !== 'off') inboundId = gatewayInboundId(session, p.id);
+  else if (isErasureRequest(text) || isStopRequest(text)) {
+    try { inboundId = gatewayInboundId(session, p.id); } catch { /* no pepper: suppression only, no work */ }
+  }
   const workId = inboundId ? gatewayWorkId(inboundId) : null;
   const workRef = workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(workId) : null;
   const aliasRefs = gate.routing === 'live'
@@ -332,10 +338,14 @@ export async function saveGatewayInboundMessage(
     }
     const sanadConversation = erasureConvId
       ? await tx.get(db.collection('sanad_conversations').doc(erasureConvId)) : null;
+    // Ordinary work only while the gate is on; control work whenever this is a protected chat's control message.
+    const writesWork = (control !== null || (owned && gate.routing !== 'off')) && workRef !== null && inboundId !== null;
+    const seq = writesWork ? (convSnap.data()?.sanadInputSeq ?? 0) + 1 : null;
     const controlPatch = control === 'stop'
       ? { optedOut: true, optedOutAt: now, campaignOptedOut: true, campaignOptedOutAt: now,
         sanad: { ...existing!, stopRequestedAtMs: now.toMillis(), stopInboundAtMs: tsMs } }
-      : control === 'erasure' ? { sanad: { ...existing!, erasureRequestedAtMs: now.toMillis(), erasureInboundAtMs: tsMs } } : {};
+      : control === 'erasure' ? { sanad: { ...existing!, erasureRequestedAtMs: now.toMillis(), erasureInboundAtMs: tsMs,
+        ...(seq !== null ? { erasureInputSeq: seq } : {}) } } : {};
     const stopPhone = control === 'stop' ? normalizePhoneForConversationId(customerPhone ?? convSnap.data()?.clientPhone) : null;
     if (stopPhone) tx.set(db.collection('broadcast_optouts').doc(stopPhone), {
       id: stopPhone, phone: stopPhone, clientName: convSnap.data()?.clientName || null,
@@ -347,7 +357,6 @@ export async function saveGatewayInboundMessage(
     const savedMessage: Record<string, unknown> = { ...messageData, ...(adContext ? { adContext } : {}) };
     if (owned) { savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending; }
     tx.set(msgRef, savedMessage);
-    const seq = (owned || control) && workRef && inboundId ? (convSnap.data()?.sanadInputSeq ?? 0) + 1 : null;
     const inputSeq = seq === null ? {} : { sanadInputSeq: seq };
     if (seq !== null && workRef && inboundId) tx.set(workRef, { ...buildGatewayWorkItem({
       session, gatewayConversationId: conversationId, messageDocId: dedupKey, inboundId,
@@ -371,9 +380,12 @@ export async function saveGatewayInboundMessage(
         { merge: true },
       );
     }
-    return { duplicate: false, owned, protected: (existing ?? field)?.protected === true, control, hasWork: owned || control !== null } as const;
+    return { duplicate: false, owned, protected: (existing ?? field)?.protected === true, control, hasWork: writesWork } as const;
   });
-  if (result.duplicate) return { saved: true, duplicate: true, conversationId, ...(workId ? { sanadWorkId: workId } : {}) };
+  // With the gate off a duplicate reports no work id, so a redelivered sales STOP costs no extra read; the tick
+  // resumes gate-off control work once Sanad runs again.
+  if (result.duplicate) return { saved: true, duplicate: true, conversationId,
+    ...(workId && gate.routing !== 'off' ? { sanadWorkId: workId } : {}) };
 
   const needsMedia = isMediaMsg;
   return {

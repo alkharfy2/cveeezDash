@@ -607,7 +607,36 @@ The conversation engine is a transport-free state machine. **Its first transport
 - **G4** The free preview is kept separate from the paid entitlement.
 - **Tests:** duplicate activation, expiry/renewal races, seat over-booking (L2).
 
-### Phase E — Sanad on gateway number 99 · L (DECISIONS #30, #31; review round 11)
+### Phase E — Sanad on gateway number 99 · L (DECISIONS #30, #31; review round 11) ✅ built, inert
+
+**Status 2026-11-22** (the handoff to the next phase):
+- **Built** (Codex implemented from Claude's briefs; Claude reviewed every diff and ran every suite):
+  - 5b3d2f1 — E4 shared claimant: `claimNumberSendSlot` kinds `ai | campaign | followup | sanad_proactive | sanad_reply` in one transaction (80 automated total, Sanad proactive sub-cap 30, Sanad replies their own 300 throttle, one `lastSendAt`), and the halt moved to a stable `gateway_number_health/{session}` + `gateway_number_health_events` (**fixes the pre-existing midnight-clears-the-halt bug for the AI and campaigns too**).
+  - 89dd8ba — E1/E2/S12: `src/lib/sanad/gateway/` (gate off | transfer_only | live, keyed-hash ids, ownership rules, work items); ownership decided in the first live save's transaction; `privacy: 'sanad'` on every Sanad message; public media paths refuse private messages.
+  - 7e03f52 — E2/E3/E5: worker (`gateway/worker.ts`) runs funnel turns in message order under the turn lease; commitTurn writes the ownership mirror + fenced `sanad_outbox` entries + work completion atomically; CVs go to private storage only; STOP / «امسح بياناتي» take effect inside the save transaction; `/api/cron/sanad-gateway-tick` every 2 min.
+  - 05d5627 — F8 on the gateway: purge tombstones private gateway messages (dedup ids kept, so a backfill can't recreate them).
+  - dbf7130 — E4 dispatcher (`gateway/dispatch.ts`) + delivery acks (`gateway/acks.ts`; `message.ack` registered only for allowlisted sessions); dry runs are mirrored into the inbox with a «تجربة» badge and never sent.
+  - e0e892c — E3 handoff routing (`gateway/sanad-handoff.ts`), AI readers drop `privacy: 'sanad'` messages (draft, manual suggestion, classification, AI stage, quality scoring, CV harvest, transcription, MCP), E5 campaigns / first-contact / «بيفكر» exclude Sanad chats.
+  - f6e3ccd — «حوّل لسند» / «رجّع لسند» (`/api/sanad/gateway/conversation`), the pre-go-live inventory + modes (`/api/sanad/gateway/session`), `/dashboard/sanad/gateway`, inbox labels.
+  - 0871ed3, 945ec6c, and the round-2 commit after it — authz matrix row; review fixes (below).
+- **Decisions taken in this phase (Claude, from the code and the reviews):**
+  - **New chats Sanad does NOT take** (they stay with sales, no Sanad message): ad leads, numbers in the inventory, messages older than go-live, **a file sent first** (most often a CV-writing customer), and a first message that is a CV request / «بكام» / «معنديش CV» / «الاتنين».
+  - **The sales AI keeps minGap 0** on the shared counter (a denied draft has no retry, so pacing it would slow night sales); it still writes `lastSendAt`, so Sanad and campaigns pace against it.
+  - **STOP in a chat the team holds** is confirmed by the existing sales opt-out handler; Sanad records the stop and sends only the erasure confirmation there.
+  - **While Sanad is dry, only admins can press «حوّل لسند» / «رجّع لسند»** (a dry Sanad only records its replies — a real customer would hear nothing).
+  - **'live' needs** a complete inventory **including WAHA's lid list**, a go-live time and real sends; otherwise the gate degrades to transfer_only.
+  - A sales-AI handoff that did not actually reply becomes a visible queue item (escalated `sanad:<reason>`).
+- **Rules later phases rely on:**
+  - Outbox entries carry `ownerSeq`, `triggerAtMs`, `control`; the dispatcher is the only sender. Phase J digests use `kind: 'proactive'` (paid + consent + ≤ 2 a customer a Cairo day, sub-cap 30).
+  - G1 «تفعيل سند» on the gateway is **not built yet** (Phase G): activation still exists only in the simulator.
+- **Reviewed:** Codex xhigh ×3 by area (A inbound, B sending, C handoff/readers/actions) + Gemini 3.8 Flash low ×2 → 37 + 15 findings; 19 fixes (945ec6c). Gemini's 15 did not hold up against the code (partial context, or by design). Codex round 2 (narrow): 7 new majors, 5 fixed inline, the rest rare → **loop closed**. Full texts `docs/sanad/reviews/e1-*.md`, `e2-codex.md`.
+- **Tests:** `npx tsc --noEmit` clean; 53/53 `npm test -- sanad-`; 17/17 emulator suites; campaign, stage-follow-up, ai-stage, quality, mcp, brand-ai, phase5c, access-routes green.
+- **Not live:** no session is in `SANAD_GATEWAY_SESSIONS`, so nothing on production changes (the inbox control renders nothing; every Sanad path returns before reading). **To start staff testing on 99** (owner approval needed): `SANAD_GATEWAY_SESSIONS=gw_cveeez_9b887060` in the VPS `.env` + rollout → «تحديث الويب هوك» (adds `message.ack` for 99) → `/dashboard/sanad/gateway`: run the inventory, mode transfer_only → an admin presses «حوّل لسند» on a test chat (dry: replies appear in the inbox as «تجربة – ما اتبعتش»). Real sends stay off until Phase L.
+- **Known limits / open:**
+  - The inbox «سند» row was not checked visually yet (it renders nothing until 99 is allowlisted) — check at 1366 and 1900 px when staff testing starts.
+  - A STOP during an in-progress campaign or follow-up send to a plain sales chat is still caught only by the final re-read.
+  - Early delivery acks are kept only by the process that sent (one VPS app; a deploy's slot switch can lose one ack — telemetry only).
+  - Pre-existing, outside Sanad (reported to the owner): the campaign fallback to a replacement session sends without claiming that session's slot; campaign/follow-up crash recovery can resend an accepted message.
 
 **E1 Ownership** (Y3)
 - **Field:** `gateway_conversations/{id}.sanad = {owner: 'sanad' | 'human', since, reason, decidedBy}`.
@@ -933,6 +962,9 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 | F-1 | Codex gpt-6.1-sol, xhigh (Phase F at 3911a44) | needs-changes; simulator-safe: no | 15 (2/13/0) | All 15 (6562bef). F3 changed the design: forwards stay private | — | fixed |
 | F-1 | Gemini 3.8 Flash low, split in two (medium ran out of output) | needs-changes ×2 | 17 | 8 new: card button text, human-owned erasure, decorated STOP, captions, `preview_failed`, PDF precheck, dedup markers, upload cleanup (1911770) | Fixed-label place field; files already customer data at the boundary; 2nd claim on retry (by design); invisible-character regex (false); short hotlines; one number = one conversation; collecting fallback (by design) | fixed |
 | F-2 | Codex, xhigh (narrow, on 1911770) | needs-changes | 16 fixed, 5 partly + 5 new | N1–N5, F7 rest (6e9a1e3, by Claude: Codex at its usage limit) | F5 crash window, F10 rare TLDs, F11 1,000-a-day backlog (rare, §9 limits) | **loop closed** |
+| E-1 | Codex gpt-6.1-sol xhigh ×3 by area (on f6e3ccd) | needs-changes ×3 | 37 (1/34/2), heavy overlap | 19 distinct fixes (945ec6c): STOP fence by triggering message, guard right before the HTTP send, halt + pepper in the final check, phone echo privacy, controls with the gate off, lid-list for 'live', input sequence, erasure barrier, controls-only mode off, media retry, campaign/follow-up final re-read, handoff never sales AI while dry, unanswered AI → queue, purge notes, zero-read eligibility, UI refresh | B9 AI minGap 0 (by design); B8, B12 pre-existing campaign/follow-up issues (reported); B10 page split, B11 early acks across processes, B13/A13 mirror replay, C4 erasure during slow AI generation (rare) | fixed |
+| E-1 | Gemini 3.8 Flash low, split in two | needs-changes ×2 | 15 | 0 new (the real ones duplicated Codex: phone echo, lid inventory) | G1 reply throttle (by design, V1), AI reader (filter in a file it wasn't given), stale shift-window comment, worker concurrency (lease + order hold), history-created chats stay sales (E1 by design), mirror fence (the dispatcher fences) | — |
+| E-2 | Codex, xhigh (narrow, on 945ec6c) | needs-changes | 19 fixes: 9 fixed, 10 partly + 7 new (0/7/0) | Fixed inline by Claude: N1 moderator-action replies floored to WhatsApp's second; N2 erasure barrier by input sequence; N4 control work items even with the gate off (subject rotation + purge scheduling); N6 a failed campaign re-read never skips for good; N7 an erasure purge keeps newer notes | N3 >100 pending while off, N5 staff phone media in a Sanad chat (shown locked, it's on the phone), campaign typing-dwell window and handoff generation window (rare), the accepted per-reminder / per-voice-note reads | **loop closed** (rare edge cases, #23/#33 rule) |
 
 ### 10.1 Traceability
 

@@ -69,7 +69,9 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       if (result.handoff) transcript.push({ dir: 'note', kind: 'handoff', text: result.handoff.noteAr, fileId: null, atMs: nowMs, inboundId });
     }
     await commitTurn(deps.db, { convId, owner, nowMs, state: result.state, transcript, inboundId,
-      triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs : nowMs,
+      // Control fences compare against WhatsApp's second-precision timestamps: a moderator action's reply is
+      // floored to its second, so a STOP sent in that same second still cancels it.
+      triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs : Math.floor(nowMs / 1000) * 1000,
       consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase,
       ...(req.gateway ? { gateway: req.gateway, replies: result.replies } : {}) });
   } catch (error) {

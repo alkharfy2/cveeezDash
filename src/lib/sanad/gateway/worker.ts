@@ -69,8 +69,12 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       const gatewayContext = { gatewayConversationId, session: item.session, workId: null,
         messageDocId: null, storedFileId: null };
       const sanad = g.sanad as GatewaySanadField | undefined;
-      // <= : WhatsApp timestamps are seconds, so a CV sent in the erasure's own second is also pre-erasure input.
-      if (!erasure && sanad?.erasureInboundAtMs !== undefined && item.atMs <= sanad.erasureInboundAtMs) {
+      // The input sequence when both sides carry one (exact order, even within one WhatsApp second); otherwise
+      // strictly older by time.
+      const preErasure = sanad?.erasureInputSeq !== undefined && typeof item.seq === 'number'
+        ? item.seq < sanad.erasureInputSeq
+        : sanad?.erasureInboundAtMs !== undefined && item.atMs < sanad.erasureInboundAtMs;
+      if (!erasure && preErasure) {
         await deps.db.runTransaction(async tx => {
           if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
             { status: 'skipped', reason: 'erased', updatedAtMs: pickedAtMs });

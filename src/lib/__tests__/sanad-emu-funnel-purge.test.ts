@@ -262,9 +262,13 @@ async function main() {
       assert.equal('sanadFileId' in data, false);
       assert.deepEqual(data.metadata, { unrelated: 'keep' });
     }
-    async function assertNoteTombstones(fixture: Awaited<ReturnType<typeof gatewayFixture>>, reason: string) {
+    async function assertNoteTombstones(fixture: Awaited<ReturnType<typeof gatewayFixture>>, reason: string, cutoffMs?: number) {
       for (const note of fixture.notes) {
         const data = (await note.get()).data()!;
+        // An erasure covers only notes written up to its request; a fresh start's newer note keeps its text.
+        if (cutoffMs !== undefined && data.createdAt.toMillis() > cutoffMs) {
+          assert.equal(data.text, 'private profile and preview'); assert.equal(data.purgedAt, undefined); continue;
+        }
         assert.equal(data.text, ''); assert.equal(data.purgeReason, reason);
         assert.ok(data.purgedAt instanceof Timestamp); assert.ok(data.createdAt instanceof Timestamp);
       }
@@ -309,7 +313,9 @@ async function main() {
     await gatewayErased.ref.update({ revokedSubjects: ['revoked-gateway-subject'],
       purge: { dueAtMs: requestMs, reason: 'erasure' }, 'state.erasureRequestedAtMs': requestMs });
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, erasure: 1, gatewayMessages: 2 });
-    await assertNoteTombstones(gatewayErased, 'erasure');
+    await assertNoteTombstones(gatewayErased, 'erasure', requestMs);
+    assert.equal((await gatewayErased.notes[0].get()).data()!.text, '', 'the note at the request time is covered');
+    assert.equal((await gatewayErased.notes[1].get()).data()!.text, 'private profile and preview', 'a newer note is kept');
     for (const message of gatewayErased.messages.slice(0, 2)) await assertTombstone(message, 'erasure');
     for (const message of gatewayErased.messages.slice(2)) assert.deepEqual((await message.ref.get()).data(), message.data);
     for (const ref of [...gatewayErased.outbox.slice(0, 2), ...gatewayErased.acks.slice(0, 2), gatewayErased.extraAck,

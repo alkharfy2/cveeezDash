@@ -536,7 +536,7 @@ async function sendOneForSession(
       try {
         const c = (await db.collection('gateway_conversations').doc(r.conversationId).get()).data();
         reason = isSanadExcluded(c) ? 'sanad' : c?.optedOut === true || c?.campaignOptedOut === true ? 'opted_out' : null;
-      } catch { reason = 'revalidate_failed'; }
+      } catch { reason = null; } // revalidateRecipient checked moments ago: a failed re-read never skips for good
       if (!reason) return false;
       await claimed.ref.update({ status: 'skipped', skipReason: reason, skippedAt: Timestamp.now() }).catch(() => {});
       await bumpCampaignStats(campaign.id, { pending: -1, skipped: 1 });
