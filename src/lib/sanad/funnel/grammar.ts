@@ -1,5 +1,6 @@
 import { normalizeLoose } from '../../funnel/arabic';
 import { isOptOutMessage } from '../../whatsapp/opt-out';
+import { classifyRole } from '../jobs/roles';
 
 const list = (entries: string): string[] => entries.split(' · ').map(normalizeLoose);
 const fillers = list('يا فندم · لو سمحت · please');
@@ -19,6 +20,13 @@ const phrase = (text: string, entries: readonly string[]): boolean => {
   const padded = ` ${normalizeLoose(text)} `;
   return entries.some((entry) => padded.includes(` ${entry} `));
 };
+
+const jobPostWords = list('مطلوب · وظيفه · وظائف · فرصه عمل · فرصه شغل · للتقديم · التقديم · ارسال السيره الذاتيه · ابعت cv · ارسل cv · hiring · we are hiring · vacancy · job opening · required · requirements · apply · send your cv · send cv · المتطلبات · الشروط');
+export function looksLikeJobPost(text: string): boolean {
+  if (text.trim().length < 80) return false;
+  const contact = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|\b(?:https?:\/\/|www\.)\S+/i.test(text);
+  return Number(contact) + Number(phrase(text, jobPostWords)) + Number(classifyRole(text) !== null) >= 2;
+}
 
 const erasure = list('امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data · امسح البيانات بتاعتي · امسحوا البيانات · احذف البيانات · احذفوا البيانات · امسح الداتا · امسحوا الداتا · امسح كل حاجه عني');
 export const isErasureRequest = (text: string): boolean => phrase(text, erasure);

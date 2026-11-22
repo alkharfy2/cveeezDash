@@ -157,7 +157,7 @@ export default function SanadSupplyPage() {
       <div className="flex items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>{loading ? 'بيحمّل…' : 'تحديث'}</Button>
         <Button size="sm" onClick={() => void runNow()} disabled={running}>{running ? 'بيجمّع…' : 'شغّل التجميع دلوقتي'}</Button>
-        {r && <span className="text-xs text-muted-foreground">آخر تحديث: {new Date(r.generatedAtMs).toLocaleString('ar-EG')}</span>}
+        {r && <span className="text-xs text-muted-foreground">آخر تحديث: {new Date(r.generatedAtMs).toLocaleString('ar-EG-u-nu-latn')}</span>}
       </div>
       {runNote && <p className="text-sm text-muted-foreground">{runNote}</p>}
       {error && <p className="text-sm text-destructive">{error === 'forbidden' ? 'الصفحة دي للأدمن بس.' : `حصلت مشكلة: ${error}`}</p>}

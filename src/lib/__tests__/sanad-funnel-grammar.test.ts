@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { cardReply, collectDone, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
+import { cardReply, collectDone, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 
 const words = (s: string): string[] => s.split(' · ');
@@ -16,6 +16,21 @@ function check<T>(fn: (text: string) => T, cases: string, expected: T, phrase = 
 }
 
 async function main(): Promise<void> {
+  for (const [post, expected] of [
+    ['مطلوب محاسب تكاليف للعمل في مصنع بالقاهرة بخبرة ثلاث سنوات وإجادة برنامج Excel. للتقديم ارسل CV إلى hr@synthetic.test', true],
+    ['We are hiring a civil engineer for our Cairo office, with three years of experience. Send your CV to hr@synthetic.test', true],
+    ['مطلوب مهندس مدني للعمل في القاهرة بخبرة خمس سنوات وإجادة البرامج الهندسية والعمل مع فريق تنفيذ المشروعات', true],
+    ['Full-time receptionist in Cairo, two years of experience and English required. Apply at https://careers.synthetic.test', true],
+    ['Accountant in Cairo with five years of experience and Excel knowledge. Details at https://careers.synthetic.test', true],
+    ['أنا كنت بتكلم مع صحابي النهارده عن يومنا وروحنا مشوار طويل ورجعنا البيت متأخر وبعد كده اتفقنا نتقابل الأسبوع الجاي', false],
+    ['مطلوب محاسب للتقديم hr@synthetic.test', false],
+    ['requiredness and reapply are different words. We enjoyed a long day in Cairo together and went home.', false],
+    ['We are hiring for a new full-time position in our Cairo office, with excellent benefits and flexible hours.', false],
+  ] as const) assert.equal(looksLikeJobPost(post), expected);
+  const boundary = 'مطلوب محاسب ';
+  assert.equal(looksLikeJobPost(boundary.padEnd(79, 'س')), false);
+  assert.equal(looksLikeJobPost(boundary.padEnd(80, 'س')), true);
+  assert.equal(looksLikeJobPost(' '.repeat(100) + 'مطلوب محاسب'), false);
   check(isErasureRequest, 'امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data', true, true);
   assert.equal(isErasureRequest('امسح بياناتى دلوقتي'), true);
   check(isErasureRequest, 'امسح البيانات بتاعتي · امسحوا البيانات · احذف البيانات · احذفوا البيانات · امسح الداتا · امسحوا الداتا · امسح كل حاجه عني', true, true);

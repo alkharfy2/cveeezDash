@@ -44,7 +44,7 @@ const ERROR: Record<string, string> = {
   synthetic_no_files: 'المحادثة الوهمية بتقبل نصوص بس. استخدم السير التجريبية الجاهزة.', invalid_label: 'اكتب اسم من حرف لـ٤٠ حرف: حروف أو أرقام أو مسافات أو شرطة.',
   invalid_text: 'اكتب رسالة لحد ٤٠٠٠ حرف.', file_too_large: 'الملف أكبر من ١٠ ميجا.', invalid_file: 'اختار ملف صالح.', not_found: 'المحادثة مش موجودة.',
 };
-const date = (ms: number) => new Date(ms).toLocaleString('ar-EG');
+const date = (ms: number) => new Date(ms).toLocaleString('ar-EG-u-nu-latn');
 const field = 'w-full min-w-0 rounded-md border bg-background p-2 text-sm';
 const MEDIAN_LABEL: Record<keyof FunnelSummary['mediansMs'], string> = {
   consentToCv: 'الموافقة ← استلام السيرة', cvToCard: 'استلام السيرة ← عرض البيانات',

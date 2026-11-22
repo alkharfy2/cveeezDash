@@ -5,7 +5,8 @@ import type { SanadBlobStore } from '../storage/blob-store';
 import { purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION } from '../storage/files';
 import { initialFunnelState } from './engine';
 import { newSubjectId } from './ids';
-import { acquireLease, conversationRef, releaseLease, SANAD_CONVERSATIONS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
+import { SANAD_FORWARDS_COLLECTION } from './forwards';
+import { acquireLease, conversationRef, deleteRefs, releaseLease, SANAD_CONVERSATIONS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
   StaleFunnelLease } from './store';
 
 // The job runs daily: starting at 89 days guarantees physical purge no later than 90 days (F8).
@@ -61,6 +62,15 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
     result.messages = await deleteBatches(db, reason === 'retention' ? ref.collection('messages')
       : ref.collection('messages').where('atMs', '<=', requestMs));
     if (reason === 'retention') await deleteBatches(db, ref.collection('inbound'));
+    // Filter the request time in code: a convId + atMs query would require a composite index.
+    let forwards = db.collection(SANAD_FORWARDS_COLLECTION).where('convId', '==', convId).limit(200);
+    for (;;) {
+      const snap = await forwards.get();
+      if (snap.empty) break;
+      await deleteRefs(db, snap.docs.filter(doc => reason === 'retention' || doc.data().atMs <= requestMs!)
+        .map(doc => doc.ref));
+      forwards = forwards.startAfter(snap.docs[snap.docs.length - 1]);
+    }
     let handoffs = db.collection(SANAD_HANDOFFS_COLLECTION).where('convId', '==', convId).limit(200);
     for (;;) {
       const snap = await handoffs.get();

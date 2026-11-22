@@ -6,6 +6,7 @@ import type { SanadBlobStore } from '../storage/blob-store';
 import { MAX_FILE_BYTES, purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION, storeFile } from '../storage/files';
 import { classifyFile, prepareInboundFile } from './cv-input';
 import { initialFunnelState, step } from './engine';
+import { SANAD_FORWARDS_COLLECTION } from './forwards';
 import { conversationIdFor, numberHashFor } from './ids';
 import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
 import { buildFunnelServices, type FunnelServicesContext } from './services';
@@ -110,7 +111,7 @@ export async function resetSimConversation(db: Firestore, blobStore: SanadBlobSt
     await deleteQuery(db, ref.collection('inbound'));
     await deleteQuery(db, ref.collection('messages'));
     await db.collection(SANAD_PREVIEWS_COLLECTION).doc(lease.doc.numberHash).delete();
-    for (const collection of [SANAD_HANDOFFS_COLLECTION, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION]) {
+    for (const collection of [SANAD_HANDOFFS_COLLECTION, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_FORWARDS_COLLECTION]) {
       await deleteQuery(db, db.collection(collection).where('convId', '==', convId));
     }
     await db.runTransaction(async tx => {

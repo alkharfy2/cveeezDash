@@ -51,6 +51,8 @@ const ROUTE_RULES: readonly RouteRule[] = [
   { path: '/dashboard/settings/funnel', caps: ['settings.funnel'] },
   { path: '/dashboard/whatsapp/settings', caps: ['settings.whatsapp'] },
   { path: '/dashboard/read-meter', caps: ['finance.accounting'] },
+  // Sanad staff tools (supply report, simulator): admin-only; their APIs check the admin role too.
+  { path: '/dashboard/sanad', caps: ['settings.funnel'] },
   { path: '/dashboard/settings/notifications', caps: ['settings.notifications'] },
   { path: '/dashboard/profile', caps: ['profile.viewOwn'] },
   { path: '/dashboard/salary', caps: ['salary.viewOwn'] },

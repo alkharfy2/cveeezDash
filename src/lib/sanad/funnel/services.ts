@@ -6,6 +6,7 @@ import type { SanadBlobStore } from '../storage/blob-store';
 import { readFileForSubject } from '../storage/files';
 import { applyCvCorrection, extractCvFacts } from './extract';
 import * as claims from './preview-claim';
+import * as forwards from './forwards';
 import { buildFreePreview, type PreviewDeps } from './preview';
 import type { FunnelServices } from './types';
 
@@ -30,6 +31,8 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     caps: Number.isInteger(capEnv) && capEnv >= 0 ? { ...DEFAULT_CAPS.jsearch, total: capEnv } : DEFAULT_CAPS.jsearch,
   } : undefined);
   return {
+    recordForward: input => forwards.recordForward({ db, env, nowMs, convId, numberHash,
+      providers: providersFor('paid'), readFile }, input),
     previewAvailability: () => claims.previewAvailability(db, identity),
     claimExtraction: opts => claims.claimExtractionAttempt(db, { ...identity, ...opts }),
     releaseExtraction: opts => claims.releaseExtractionAttempt(db, { ...identity, ...opts }),

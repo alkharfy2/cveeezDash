@@ -243,7 +243,7 @@ export const FUNNEL_EVENT_NAMES = [
   'consent_refused', 'cv_received', 'extraction_failed', 'card_shown', 'card_edited', 'card_confirmed',
   'preview_shown', 'preview_none', 'preview_used_before', 'pitch_sent', 'subscribe_requested', 'handoff',
   'returned_to_sanad', 'activated', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
-  'erased', 'stopped',
+  'erased', 'stopped', 'forward_received',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -329,6 +329,9 @@ export interface PreviewResult {
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
 export interface FunnelServices {
+  recordForward(input: { kind: 'text'; text: string; inboundId: string }
+    | { kind: 'image'; file: InboundFile; inboundId: string }):
+    Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected' } | { ok: false }>;
   /** Peek (no write): 'mine' = this conversation holds the number's claimed attempt. */
   previewAvailability(): Promise<'available' | 'mine' | 'used'>;
   /**

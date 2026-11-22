@@ -77,6 +77,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.unknownCount >= FUNNEL_LIMITS.unknownBeforeHandoff) await handoff('unclassified');
     else reply(prompt);
   }
+  async function receiveForward(forward: Parameters<FunnelServices['recordForward']>[0]): Promise<void> {
+    const r = await service(() => services.recordForward(forward), { ok: false } as const);
+    if (r.ok && forward.kind === 'image') consumedFileIds.add(forward.file.fileId);
+    event('forward_received', { kind: forward.kind, status: r.ok ? r.status : 'failed' });
+    reply(!r.ok ? copy.FORWARD_FAILED : r.status === 'rejected' ? copy.FORWARD_REJECTED : copy.FORWARD_ACK);
+  }
   function toConsent(): void {
     go('consent');
     event('routed_job'); event('consent_asked'); reply(copy.CONSENT_NOTICE_V1);
@@ -430,12 +436,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       else reply(copy.ONBOARDING_REASK_PREFIX + onboarding.questionFor(s.onboarding.step));
       break;
     }
-    case 'active':
-      if (m.kind !== 'text') break;
-      if (['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) await handoff('payment');
-      else if (grammar.isCourtesy(m.text)) break;
-      else if (s.unknownCount === 0) { reply(copy.ACTIVE_ACK); s.unknownCount = 1; }
+    case 'active': {
+      // Payment first (V4): a forward that mentions «فيزا»/«ايصال» goes to a human, the cheap mistake.
+      if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) {
+        await handoff('payment'); break;
+      }
+      if (m.kind === 'text' && grammar.isCourtesy(m.text)) break;
+      if (m.kind === 'image') {
+        if (m.file) await receiveForward({ kind: 'image', file: m.file, inboundId: m.id });
+        else {
+          reply(copy.FORWARD_FAILED); event('forward_received', { kind: 'image', status: 'failed' });
+        }
+      } else if (m.kind === 'text') {
+        if (grammar.looksLikeJobPost(m.text)) await receiveForward({ kind: 'text', text: m.text, inboundId: m.id });
+        else if (s.unknownCount === 0) { reply(copy.ACTIVE_ACK); s.unknownCount = 1; }
+      }
       break;
+    }
   }
   return finish();
 }

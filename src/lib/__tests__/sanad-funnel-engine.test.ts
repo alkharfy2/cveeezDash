@@ -28,6 +28,7 @@ interface Config {
   availability?: Awaited<ReturnType<FunnelServices['previewAvailability']>>;
   preview?: Awaited<ReturnType<FunnelServices['buildPreview']>>;
   voice?: Awaited<ReturnType<FunnelServices['transcribe']>>;
+  forward?: Awaited<ReturnType<FunnelServices['recordForward']>>;
   price?: string | null; shift?: boolean; throws?: (keyof FunnelServices)[];
 }
 function fake(config: Config = {}): { services: FunnelServices; calls: { name: keyof FunnelServices; args: unknown[] }[] } {
@@ -37,6 +38,7 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     if (config.throws?.includes(name)) throw new Error('service unavailable');
   };
   const services: FunnelServices = {
+    async recordForward(input) { touch('recordForward', input); return config.forward ?? { ok: true, status: 'pooled' }; },
     async previewAvailability() { touch('previewAvailability'); return config.availability ?? 'available'; },
     async claimExtraction(opts) { touch('claimExtraction', opts); return config.claims?.shift() ?? { ok: true }; },
     async releaseExtraction(opts) { touch('releaseExtraction', opts); },
@@ -77,7 +79,7 @@ async function run(s: FunnelState, input: FunnelInput, f: ReturnType<typeof fake
 const text = (r: StepResult): string => r.replies.map((item) => item.text).join('\n');
 const count = (f: ReturnType<typeof fake>, name: keyof FunnelServices): number => f.calls.filter((c) => c.name === name).length;
 const noAi = (f: ReturnType<typeof fake>): void => {
-  for (const name of ['transcribe', 'extractCv', 'applyCorrection', 'claimExtraction'] as const) assert.equal(count(f, name), 0, name);
+  for (const name of ['transcribe', 'extractCv', 'applyCorrection', 'claimExtraction', 'recordForward'] as const) assert.equal(count(f, name), 0, name);
 };
 
 async function main(): Promise<void> {
@@ -512,7 +514,7 @@ async function main(): Promise<void> {
     let active = await run(r.state, inbound('hello'), f); assert.equal(text(active), copy.ACTIVE_ACK);
     active = await run(active.state, inbound('شكرا'), f); assert.equal(active.replies.length, 0);
     active = await run(active.state, inbound('hello again'), f); assert.equal(active.replies.length, 0);
-    active = await run(active.state, inbound('', 'image', file('image')), f); assert.equal(active.replies.length, 0);
+    active = await run(active.state, inbound('', 'image', file('image')), f); assert.equal(text(active), copy.FORWARD_ACK);
     active = await run(active.state, inbound('دفعت'), f); assert.equal(active.handoff?.reason, 'payment');
     const subscribe = await run(r.state, inbound('اشترك'), f); assert.equal(subscribe.handoff?.reason, 'payment');
   }
@@ -551,6 +553,61 @@ async function main(): Promise<void> {
     }
   }
   console.log('✓ idempotent activation, skipped paid onboarding, conservative consent and active replies');
+
+  const forwardedPost = 'مطلوب محاسب تكاليف للعمل في مصنع بالقاهرة بخبرة ثلاث سنوات وإجادة برنامج Excel. للتقديم ارسل CV إلى hr@synthetic.test';
+  for (const [config, expected, status] of [
+    [{}, copy.FORWARD_ACK, 'pooled'],
+    [{ forward: { ok: true, status: 'private' } }, copy.FORWARD_ACK, 'private'],
+    [{ forward: { ok: true, status: 'rejected' } }, copy.FORWARD_REJECTED, 'rejected'],
+    [{ forward: { ok: false } }, copy.FORWARD_FAILED, 'failed'],
+    [{ throws: ['recordForward'] }, copy.FORWARD_FAILED, 'failed'],
+  ] satisfies [Config, string, string][]) {
+    for (const kind of ['text', 'image'] as const) {
+      const f = fake(config), upload = kind === 'image' ? file('image') : null;
+      const input = inbound(kind === 'text' ? forwardedPost : '', kind, upload);
+      if (input.kind !== 'inbound') throw new Error();
+      const r = await run(state('active'), input, f);
+      assert.equal(text(r), expected); assert.equal(count(f, 'recordForward'), 1);
+      assert.deepEqual(f.calls[0].args, [kind === 'text'
+        ? { kind, text: forwardedPost, inboundId: input.message.id }
+        : { kind, file: upload, inboundId: input.message.id }]);
+      assert.deepEqual(r.events, [{ name: 'forward_received', atMs: input.message.atMs, meta: { kind, status } }]);
+      assert.deepEqual(r.purgeFileIds, upload && status === 'failed' ? [upload.fileId] : []);
+    }
+  }
+  for (const stage of ['new', 'routing', 'consent', 'refused', 'awaiting_cv', 'collecting', 'card', 'editing', 'paywall', 'onboarding', 'erased', 'stopped'] as const) {
+    for (const kind of ['text', 'image'] as const) {
+      const f = fake(); await run(state(stage), inbound(forwardedPost, kind, kind === 'image' ? file('image') : null), f);
+      assert.equal(count(f, 'recordForward'), 0);
+    }
+  }
+  {
+    // A forwarded post that mentions a payment method goes to a human (payment intents first, V4).
+    const f = fake();
+    const r = await run(state('active'), inbound(forwardedPost + ' والمرتب بيتحول فودافون كاش'), f);
+    assert.equal(count(f, 'recordForward'), 0); assert.equal(r.handoff?.reason, 'payment');
+  }
+  {
+    const f = fake(); let r = await run(state('active'), inbound('شكرا'), f);
+    assert.equal(text(r), ''); assert.equal(count(f, 'recordForward'), 0);
+    r = await run(r.state, inbound('عامل ايه'), f); assert.equal(text(r), copy.ACTIVE_ACK);
+    r = await run(r.state, inbound('عامل ايه'), f); assert.equal(text(r), '');
+    assert.equal(count(f, 'recordForward'), 0);
+    for (const command of ['دفعت', 'اشترك']) {
+      const paymentFake = fake();
+      const payment = await run(state('active'), inbound(command + '\n' + forwardedPost), paymentFake);
+      assert.equal(payment.handoff?.reason, 'payment'); assert.equal(count(paymentFake, 'recordForward'), 0);
+    }
+    for (const kind of ['pdf', 'voice', 'file'] as const) {
+      const ignored = file(kind === 'file' ? 'pdf' : kind);
+      const r = await run(state('active'), inbound('', kind, ignored), f);
+      assert.equal(text(r), ''); assert.deepEqual(r.purgeFileIds, [ignored.fileId]);
+      assert.equal(count(f, 'recordForward'), 0);
+    }
+    const missing = await run(state('active'), inbound('', 'image'), f);
+    assert.equal(text(missing), copy.FORWARD_FAILED); assert.equal(count(f, 'recordForward'), 0);
+  }
+  sanadLog.info('test', 'Active forwards use private intake, coded events, file consumption and payment precedence');
 
   for (const [resume, expectedStage, prompt] of [
     ['new', 'routing', copy.ROUTING_QUESTION], ['consent', 'consent', copy.CONSENT_NOTICE_V1],

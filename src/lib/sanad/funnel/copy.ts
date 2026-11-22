@@ -56,6 +56,9 @@ export const Q_APPLY_CONSENT_V1 = 'آخر سؤال: موافق إن سند يق�
 export const ONBOARDING_DONE = 'تمام، كده ملفك جاهز ✅ هبدأ أدوّرلك وأبعتلك الوظايف المناسبة.';
 export const ONBOARDING_DONE_NO_APPLY = 'تمام ✅ مش هقدّم باسمك على أي وظيفة. هبعتلك الوظايف المناسبة والملفات وانت تقدّم بنفسك.';
 export const ACTIVE_ACK = 'تمام 👍 أنا شغال على الوظايف بتاعتك.';
+export const FORWARD_ACK = 'وصلتني الوظيفة ✅ هضيفها للوظايف اللي بشتغل عليها ليك.';
+export const FORWARD_REJECTED = 'الإعلان ده فيه حاجات مش مطمّنة (زي طلب فلوس)، مش هقدّم عليه 🙏';
+export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، ممكن تبعته كتابة؟';
 
 export function previewMessageAr(result: PreviewResult): string {
   if (result.status === 'none') return PREVIEW_NONE;
