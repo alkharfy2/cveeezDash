@@ -476,7 +476,41 @@ Staff-only preparation; it may run in parallel from B onward (F27).
 - **Location matching:** a profile's city matches its **metro area** unless the customer restricts it (X8).
 - **Tests:** one negative test per requirement. Shuffled input still ranks the same.
 
-### Phase F — Funnel + onboarding · L (DECISIONS #25–#31)
+### Phase F — Funnel + onboarding · L (DECISIONS #25–#31) ✅ built, inert (exit gate D6 waits for a funded provider)
+
+**Status 2026-11-22** (the handoff to the next phase):
+- **Built** (Codex implemented from Claude's briefs; Claude reviewed every diff and ran every suite):
+  - 361cb41 — F1+F2: `funnel/types.ts` (the contract), `engine.ts` (pure state machine: routing, consent, intake, card, preview, paywall, onboarding, STOP / erasure), `grammar.ts`, `copy.ts` (all customer Arabic), `profile.ts` (confirmed facts → `SanadMatchProfile`), `onboarding.ts`; PDFs as a model input (≤ 1 document, 1–4 pages, always customer data, reserved per page); `cv-input.ts` (kinds, page count, hidden-text PDFs → scrubbed text); `extract.ts` (CV extraction + correction, strict wire schema, code post-processing); `preview-claim.ts` (`sanad_previews`, one preview per number).
+  - ce150d7 — F3: `preview.ts` (≤ 3 items, exactly one checked contact, items built field by field, free-pool JSearch top-up through `collectSeed`), `scrub.ts`, `match/pool.ts`; **postings now store the public post text** (≤ 12k chars) for the B0 parse and Phase I.
+  - 04eda10, c5f4d74 — F4: `ids.ts` (HMAC ids; production needs `SANAD_ID_PEPPER`), `store.ts` (one fenced transaction per turn), `services.ts`, `runner.ts`, the staff simulator (`/api/sanad/sim`, `/dashboard/sanad/sim`).
+  - 053e974 — F5: `purge.ts` (F8) + `/api/cron/sanad-purge` (daily 02:45 UTC) and `report.ts` (F10) + `/api/sanad/funnel-report`, a card on the simulator page.
+  - 3911a44 — F6: customer forwards (F9, `forwards.ts`, `sanad_forwards`); `/dashboard/sanad/*` in the access map; Sanad's legal deletes listed in the no-delete guard.
+  - b474ab3, 6562bef, 1911770, 6e9a1e3 — review fixes (below).
+- **Decisions taken in this phase (Claude, from the reviews):**
+  - **Forwards never enter the shared pool in Phase F.** A verbatim check can't prove the customer's own words were removed (W1), so forwards stay private to the customer; fee/scam posts are rejected. Phase H may use a customer's private forwards for that customer only.
+  - **The purge cron runs even when Sanad is disabled or killed**: deletion obligations (#20, #28) outlive the switch. It only deletes.
+  - **Synthetic simulator conversations** accept only the built-in fake CVs as CV text (they use the `public` data class); corrections are always customer data.
+  - **Payment intents come before forward detection** in `active`: a forward that mentions «فيزا» goes to a human (the cheap mistake).
+  - **Erasure while a moderator holds the chat** keeps the moderator as owner (data is still erased at once); «رجّع لسند» then gives a silent fresh start.
+  - **Job-post B0 LLM parse is deferred to Phase H/I.** The preview works on the code-extracted fields; the stored post text is ready for it.
+- **Rules later phases rely on:**
+  - **Phase E must pass an opaque inbound id** (a keyed hash of the WhatsApp message id, never the raw id, which can contain the phone number): dedup markers and consent records keep it. Written on `InboundMessage.id`.
+  - Phase E implements `FunnelServices.moderatorActive` from the shift data (`ai-policy.ts`), routes `HandoffEvent`s (`sanad_handoffs`, `status: 'pending'`) and sends `StepResult.replies` through the E4 outbox. The simulator's `sim` transport is the reference.
+  - G1 «تفعيل سند» feeds the engine `{ kind: 'activated', activationId }` (idempotent); «رجّع لسند» feeds `{ kind: 'returned_to_sanad' }`.
+  - Subscriber retention (paid conversations) is not purged yet; it belongs to a later phase.
+- **Reviewed:**
+  - Codex xhigh round 1 (fresh, read-only): 15 findings (2 critical, 13 major), all accepted — consent before activation, synthetic corrections, wrapper leak in forwards, erasure barrier, crash windows, payment intents at the card, spoken STOP / erasure, purge pagination and switch, claim before transcription, conflicting uploads, routing phrases.
+  - Gemini 3.8 Flash low, split in two (medium ran out of output): 9 + 8 findings → 8 new and accepted (button text on the card, human-owned erasure, decorated STOP, captions, `preview_failed`, PDF page precheck, dedup markers, upload cleanup). Rejected: a place field from a fixed label list, files already forced to customer data at the boundary, the 2nd claim on retry (by design), invisible-character regex (false), short hotlines, one number = one conversation.
+  - Codex xhigh round 2 (narrow): 16 of 23 fixed, 5 partly, plus 5 new → 6 fixed inline by Claude (Codex was at its usage limit). **Loop closed after round 2**: what remained were rare edge cases (#23/#33 rule). The owner may ask for another round.
+  - Full texts: `docs/sanad/reviews/f1-*.md`, `f2-codex.md`.
+- **Tests:** `npx tsc --noEmit` clean; 41/41 `npm test -- sanad`; 11/11 emulator suites (`cd C:\cvz; npm run test:emu`); `access-routes` green. Pre-existing, non-Sanad guard failures remain (`no-delete-guard`: sendpulse; `western-digits-guard`: sendpulse page; `ds-lint`: entity-drawer).
+- **Not live:** the simulator needs Sanad enabled on the server (it is, dry) and answers 404 otherwise; nothing sends a message to anyone. **The production server needs `SANAD_ID_PEPPER`** (≥ 32 random chars) in the VPS `.env` before the simulator can run there — without it the API answers `id_key_missing`.
+- **Exit gate (D6):** the owner sends their own CV in the simulator and gets a preview in < 5 minutes. **This needs a funded customer-data provider** (Anthropic key, or Gemini billing + `SANAD_GEMINI_PAID=true`). Until then: «بيانات وهمية» conversations with the built-in fake CVs on the free Gemini key.
+- **Known limits:**
+  - A crash between a free-attempt claim and the turn's commit can leave that attempt consumed (rare).
+  - Bare domains with an unlisted TLD and only two labels (`acme.museum`) are not scrubbed from titles.
+  - The purge handles up to 500 conversations a run inside 240 s; a backlog of more than about 1,000 due the same day would finish a day late.
+  - Grammar covers the listed phrasings; other wording reaches the "unclear" path (re-ask, then a human) rather than a wrong action.
 
 The conversation engine is a transport-free state machine. **Its first transport is a staff-only simulator** (`sanad.sim`), and the second is gateway 99 (Phase E).
 
@@ -891,6 +925,9 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 | H-1 | Gemini 3.8 Flash low, split into parser (A) and matching (B) | needs-changes ×2 | 16 | New and accepted: A-X1 (spelled 11–20), A-X2 (comma split lost the anchor), A-X5 (weak gender words), A-X8 («بدبي»), B-C2 (generic employer words), B-M4 («11–15 سنة»). Duplicates of Codex: A-X6, B-C1 | A-X3 (a vacancy's ranges intersect: conservative by design); A-X4 (false: the regex has the space after «مدينه»); A-X7, A-X9 (no effect for Egyptian users); B-M1 (stable sort over canonical order); B-M2 (missing `ambiguousIdentity` fails closed by design, and the field is always written); B-M3 (cosmetic, near-impossible input); B-M5 (approval is per send, H4/J) | fixed (6b0730e) |
 | H-2 | Codex, xhigh (narrow, on 6b0730e) | needs-changes | 6 fixed, 9 partly + 9 new (0/9/0) | P3, P5, P6, P7, P10, P11, P12, P14, P15 leftovers; N1–N5, N7–N9 | N6 (a two-letter brand over-excludes: the safe direction, from the customer's own list) | fixed (a5f9821) |
 | H-3 | Codex, high (narrow, on a5f9821) | needs-changes | 15 of 17 fixed + 4 new (0/4/0) | R1 (a per-item cue inside a run), R2 (shared negation over an OR run), R3 (a company's "20 years of experience"), R4 (OR experience routes take the smallest) | N8/P7 again (a non-Egyptian alternative nationality: Sanad's users are Egyptian) | fixed (cb5139f); **loop closed** (phrase-level edge cases only, #23/#33 rule) |
+| F-1 | Codex gpt-6.1-sol, xhigh (Phase F at 3911a44) | needs-changes; simulator-safe: no | 15 (2/13/0) | All 15 (6562bef). F3 changed the design: forwards stay private | — | fixed |
+| F-1 | Gemini 3.8 Flash low, split in two (medium ran out of output) | needs-changes ×2 | 17 | 8 new: card button text, human-owned erasure, decorated STOP, captions, `preview_failed`, PDF precheck, dedup markers, upload cleanup (1911770) | Fixed-label place field; files already customer data at the boundary; 2nd claim on retry (by design); invisible-character regex (false); short hotlines; one number = one conversation; collecting fallback (by design) | fixed |
+| F-2 | Codex, xhigh (narrow, on 1911770) | needs-changes | 16 fixed, 5 partly + 5 new | N1–N5, F7 rest (6e9a1e3, by Claude: Codex at its usage limit) | F5 crash window, F10 rare TLDs, F11 1,000-a-day backlog (rare, §9 limits) | **loop closed** |
 
 ### 10.1 Traceability
 
