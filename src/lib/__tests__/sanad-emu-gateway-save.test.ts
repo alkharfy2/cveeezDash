@@ -9,6 +9,7 @@ import { OFF_GATE, type SanadGatewayGate } from '../sanad/gateway/config';
 import { decideNewConversationOwner, textHash } from '../sanad/gateway/ownership';
 import { buildGatewayConversationId, buildGatewayLidConversationId, gatewayDedupKey, lidDigits } from '../gateway/normalize';
 import { validateInboundId } from '../sanad/funnel/store';
+import { conversationIdFor } from '../sanad/funnel/ids';
 import { sanadLog } from '../sanad/redact';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '../types/gateway';
 
@@ -100,13 +101,19 @@ async function main() {
     const work = (await freshRefs.work.get()).data()!;
     validateInboundId(work.inboundId); assert.equal(work.inboundId, freshRefs.inboundId);
     assert.deepEqual(work, { session, gatewayConversationId: freshRefs.convId, messageDocId: freshRefs.msg.id,
-      inboundId: freshRefs.inboundId, atMs: NOW, kind: 'text', status: 'pending', attempts: 0,
+      inboundId: freshRefs.inboundId, atMs: NOW, seq: 1, kind: 'text', status: 'pending', attempts: 0,
       createdAtMs: field.sinceMs, updatedAtMs: field.sinceMs });
+    assert.equal((await freshRefs.conv.get()).data()!.sanadInputSeq, 1);
+    const sameSecond = envelope({ from: fresh.payload.from, body: '1' }), sameSecondRefs = refs(sameSecond);
+    await saveWithGate(sameSecond);
+    assert.equal((await sameSecondRefs.work.get()).data()!.seq, 2);
+    assert.equal((await sameSecondRefs.work.get()).data()!.atMs, work.atMs);
+    assert.equal((await freshRefs.conv.get()).data()!.sanadInputSeq, 2);
     await freshRefs.work.update({ attempts: 2 });
     assert.deepEqual(await saveWithGate(fresh), { saved: true, duplicate: true, conversationId: freshRefs.convId, sanadWorkId: freshRefs.work.id });
     assert.equal((await freshRefs.work.get()).data()!.attempts, 2, 'duplicate never resets worker progress');
-    assert.equal((await db.collection('gateway_messages').where('conversationId', '==', freshRefs.convId).get()).size, 1);
-    assert.equal((await db.collection('sanad_gateway_work').where('gatewayConversationId', '==', freshRefs.convId).get()).size, 1);
+    assert.equal((await db.collection('gateway_messages').where('conversationId', '==', freshRefs.convId).get()).size, 2);
+    assert.equal((await db.collection('sanad_gateway_work').where('gatewayConversationId', '==', freshRefs.convId).get()).size, 2);
 
     async function humanCase(env: WahaWebhookEnvelope<WahaMessagePayload>, reason: string, detail?: string) {
       const r = refs(env), result = await saveWithGate(env);
@@ -182,12 +189,75 @@ async function main() {
         body: echo ? ' Sanad reply ' : 'human reply' }), r = refs(env);
       const sanad = { ...owned(), lastSendTextHash: textHash('Sanad reply'), lastSendAtMs: NOW - 120_000 };
       await r.conv.set({ id: r.convId, sanad });
-      await phoneOutbound(env);
+      const result = await phoneOutbound(env);
+      assert.ok(result.saved && !result.duplicate);
+      assert.equal(result.sanad?.owned, true); assert.equal(result.needsMedia, false);
+      const msg = (await r.msg.get()).data()!;
+      assert.equal(msg.privacy, 'sanad'); assert.equal(msg.mediaPending, undefined);
+      assert.equal(msg.sentBy, echo ? 'sanad-system' : 'phone');
+      if (echo) { assert.equal(msg.sentByName, 'سند'); assert.equal(msg.automated, true); }
       const after = (await r.conv.get()).data()!.sanad;
       if (echo) assert.deepEqual(after, sanad);
       else { assert.equal(after.owner, 'human'); assert.equal(after.reason, 'human_reply'); assert.equal(after.seq, 2);
         assert.equal(after.protected, true); assert.equal(after.decidedBy, 'phone'); }
       await phoneOutbound(env); assert.deepEqual((await r.conv.get()).data()!.sanad, after);
+    }
+    // A genuine phone media reply is private before its ownership flip, including with the gate off.
+    {
+      const env = envelope({ fromMe: true, to: '201' + String(++counter).padStart(9, '0') + '@c.us',
+        type: 'image', hasMedia: true, media: { mimetype: 'image/png' } }), r = refs(env);
+      await r.conv.set({ sanad: owned() });
+      const result = await phoneOutbound(env);
+      assert.ok(result.saved && !result.duplicate);
+      assert.equal(result.needsMedia, false); assert.equal(result.sanad?.owned, true);
+      assert.equal((await r.msg.get()).data()!.privacy, 'sanad');
+      assert.equal((await r.msg.get()).data()!.mediaPending, undefined);
+      assert.equal((await r.conv.get()).data()!.sanad.owner, 'human');
+    }
+    // Control messages survive an off gate in both owned and handed-off protected conversations.
+    for (const owner of ['sanad', 'human']) {
+      const env = envelope({ body: 'STOP' }), r = refs(env);
+      await r.conv.set({ sanad: { ...owned(), owner } });
+      const result = await saveWithGate(env, OFF_GATE);
+      assert.ok(result.saved && !result.duplicate);
+      assert.equal(result.sanad?.control, 'stop');
+      const conv = (await r.conv.get()).data()!;
+      assert.equal(conv.optedOut, true); assert.equal(conv.campaignOptedOut, true);
+      assert.equal(conv.sanad.stopInboundAtMs, NOW); assert.ok(conv.sanad.stopRequestedAtMs);
+      assert.equal(conv.sanadInputSeq, undefined); assert.equal((await r.work.get()).exists, false);
+      const optout = track('broadcast_optouts', env.payload.from.split('@')[0]);
+      assert.equal((await optout.get()).data()!.source, 'sanad_stop');
+    }
+    // Captions use the same control grammar, and revoke the current subject before acknowledgment.
+    for (const gate of [live, OFF_GATE]) {
+      const env = envelope({ body: 'امسح بياناتي', type: 'document', hasMedia: true,
+        media: { mimetype: 'application/pdf' } }), r = refs(env);
+      const subjectId = 'subject-' + randomUUID();
+      await r.conv.set({ sanad: owned() });
+      await track('sanad_conversations', conversationIdFor('gateway', r.convId)).set({ subjectId });
+      const subject = track('sanad_file_subjects', subjectId);
+      const result = await saveWithGate(env, gate);
+      assert.ok(result.saved && !result.duplicate); assert.equal(result.sanad?.control, 'erasure');
+      assert.equal((await r.conv.get()).data()!.sanad.erasureInboundAtMs, NOW);
+      assert.ok((await r.conv.get()).data()!.sanad.erasureRequestedAtMs);
+      assert.equal((await subject.get()).data()!.revoked, true);
+      assert.equal((await r.work.get()).exists, gate.routing !== 'off');
+    }
+    // A missing production pepper skips only revocation; the erasure and its timestamp still persist.
+    {
+      const env = envelope({ body: 'امسح بياناتي' }), r = refs(env);
+      await r.conv.set({ sanad: owned() });
+      const nodeEnv = process.env.NODE_ENV, pepper = process.env.SANAD_ID_PEPPER;
+      try {
+        Object.assign(process.env, { NODE_ENV: 'production' }); delete process.env.SANAD_ID_PEPPER;
+        const result = await saveWithGate(env, OFF_GATE);
+        assert.ok(result.saved && !result.duplicate); assert.equal(result.sanad?.control, 'erasure');
+        assert.equal((await r.conv.get()).data()!.sanad.erasureInboundAtMs, NOW);
+        assert.equal((await r.work.get()).exists, false);
+      } finally {
+        if (nodeEnv === undefined) Reflect.deleteProperty(process.env, 'NODE_ENV'); else Object.assign(process.env, { NODE_ENV: nodeEnv });
+        process.env.SANAD_ID_PEPPER = pepper;
+      }
     }
     // (16) Backfill tags only inbound and never changes ownership or creates work.
     for (const fromMe of [false, true]) {

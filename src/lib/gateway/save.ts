@@ -323,14 +323,19 @@ export async function saveGatewayInboundMessage(
     }) : null;
     const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
     const owned = (existing ?? field)?.owner === 'sanad';
-    const control: 'stop' | 'erasure' | null = gate.routing !== 'off' && convSnap.exists && existing?.protected === true && messageType === 'text'
+    const control: 'stop' | 'erasure' | null = convSnap.exists && existing?.protected === true
       ? isErasureRequest(text) ? 'erasure' : isStopRequest(text) ? 'stop' : null : null;
-    const sanadConversation = control === 'erasure'
-      ? await tx.get(db.collection('sanad_conversations').doc(conversationIdFor('gateway', conversationId))) : null;
+    let erasureConvId: string | null = null;
+    if (control === 'erasure') {
+      // Missing production pepper must not prevent the control message itself from being saved.
+      try { erasureConvId = conversationIdFor('gateway', conversationId); } catch { /* skip revocation only */ }
+    }
+    const sanadConversation = erasureConvId
+      ? await tx.get(db.collection('sanad_conversations').doc(erasureConvId)) : null;
     const controlPatch = control === 'stop'
       ? { optedOut: true, optedOutAt: now, campaignOptedOut: true, campaignOptedOutAt: now,
-        sanad: { ...existing!, stopRequestedAtMs: now.toMillis() } }
-      : control === 'erasure' ? { sanad: { ...existing!, erasureRequestedAtMs: now.toMillis() } } : {};
+        sanad: { ...existing!, stopRequestedAtMs: now.toMillis(), stopInboundAtMs: tsMs } }
+      : control === 'erasure' ? { sanad: { ...existing!, erasureRequestedAtMs: now.toMillis(), erasureInboundAtMs: tsMs } } : {};
     const stopPhone = control === 'stop' ? normalizePhoneForConversationId(customerPhone ?? convSnap.data()?.clientPhone) : null;
     if (stopPhone) tx.set(db.collection('broadcast_optouts').doc(stopPhone), {
       id: stopPhone, phone: stopPhone, clientName: convSnap.data()?.clientName || null,
@@ -342,15 +347,17 @@ export async function saveGatewayInboundMessage(
     const savedMessage: Record<string, unknown> = { ...messageData, ...(adContext ? { adContext } : {}) };
     if (owned) { savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending; }
     tx.set(msgRef, savedMessage);
-    if ((owned || control) && workRef && inboundId) tx.set(workRef, buildGatewayWorkItem({
+    const seq = (owned || control) && workRef && inboundId ? (convSnap.data()?.sanadInputSeq ?? 0) + 1 : null;
+    const inputSeq = seq === null ? {} : { sanadInputSeq: seq };
+    if (seq !== null && workRef && inboundId) tx.set(workRef, { ...buildGatewayWorkItem({
       session, gatewayConversationId: conversationId, messageDocId: dedupKey, inboundId,
       atMs: tsMs, kind: gatewayInboundKind(messageType, mediaMime),
-    }, now.toMillis()));
+    }, now.toMillis()), seq });
     const ad = adContext
       ? { lastAdContext: adContext, lastAdContextAt: now, ...(convSnap.data()?.adContext ? {} : { adContext, adContextAt: now }) }
       : {};
     if (!convSnap.exists) {
-      tx.set(convRef, { ...commonConv, ...ad, ...(field ? { sanad: field } : {}), firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
+      tx.set(convRef, { ...commonConv, ...ad, ...inputSeq, ...(field ? { sanad: field } : {}), firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
     } else {
       // نفس قاعدة القناة الرسمية بالحرف — نداء واحد مشترك عشان القناتين عمرهم
       // ما يختلفوا (`coverageOnInbound` في `ownership.ts`). `null` = ما تلمسش.
@@ -360,7 +367,7 @@ export async function saveGatewayInboundMessage(
         : { needsCoverage: shouldCover, coverageSince: shouldCover ? now : null };
       tx.set(
         convRef,
-        { ...commonConv, ...coverage, ...ad, ...controlPatch, unreadCount: FieldValue.increment(1), messageCount: FieldValue.increment(1) },
+        { ...commonConv, ...coverage, ...ad, ...controlPatch, ...inputSeq, unreadCount: FieldValue.increment(1), messageCount: FieldValue.increment(1) },
         { merge: true },
       );
     }
@@ -386,7 +393,7 @@ export async function saveGatewayInboundMessage(
     text,
     // A Sanad-owned conversation must be reported even while the gate is off (Sanad disabled or killed):
     // the route skips the public media path and the sales AI on `owned`, and the message is already tagged private.
-    ...(gate.routing !== 'off' || result.owned
+    ...(gate.routing !== 'off' || result.owned || result.control
       ? { sanad: { owned: result.owned, workId: result.hasWork ? workId : null, inboundId,
         protected: result.protected, control: result.control } } : {}),
   };
@@ -523,11 +530,20 @@ export async function saveGatewayPhoneOutbound(
     channelNumberId: session,
     channelNumberDisplay,
   });
-  const wasDuplicate = await db.runTransaction(async (tx) => {
+  const result = await db.runTransaction(async (tx) => {
     const msgSnap = await tx.get(msgRef);
     const convSnap = await tx.get(convRef);
-    if (msgSnap.exists) return true;
-    tx.set(msgRef, messageData);
+    if (msgSnap.exists) return { duplicate: true, owned: false };
+    const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
+    const owned = existing?.owner === 'sanad';
+    const echo = owned && isSanadEcho(existing, text, tsMs);
+    const savedMessage: Record<string, unknown> = { ...messageData };
+    if (owned) {
+      savedMessage.privacy = 'sanad';
+      delete savedMessage.mediaPending;
+      if (echo) Object.assign(savedMessage, { sentBy: 'sanad-system', sentByName: 'سند', automated: true });
+    }
+    tx.set(msgRef, savedMessage);
     if (!convSnap.exists) {
       tx.set(convRef, { ...identity, ...summary, clientName: customerPhone || 'عميل واتساب (بلا رقم)', firstMessageAt: msgTimestamp, createdAt: now, messageCount: 1 });
     } else {
@@ -545,19 +561,19 @@ export async function saveGatewayPhoneOutbound(
       const escalatedAtMs = (convSnap.data()?.escalatedAt as Timestamp | undefined)?.toMillis?.() || 0;
       const resolve = isNewest && convSnap.data()?.escalated === true && tsMs - escalatedAtMs > 60_000
         ? { escalated: false, escalationResolvedAt: now } : {};
-      const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
-      const sanad = existing?.owner === 'sanad' && !isSanadEcho(existing, text, tsMs)
+      const sanad = owned && !echo
         ? { sanad: flipToHuman(existing, { reason: 'human_reply', decidedBy: 'phone', nowMs: now.toMillis() }) } : {};
       tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), ...coverage, ...resolve, ...sanad, messageCount: FieldValue.increment(1) }, { merge: true });
     }
-    return false;
+    return { duplicate: false, owned };
   });
-  if (wasDuplicate) return { saved: true, duplicate: true, conversationId };
+  if (result.duplicate) return { saved: true, duplicate: true, conversationId };
 
   return {
     saved: true, duplicate: false, conversationId, brandId, channelNumberId: session,
     customerPhone, messageDocId: dedupKey, providerMessageId: p.id,
-    needsMedia: isMediaMsg, mediaUrl: p.media?.url ?? null, mediaMime, messageType, text,
+    needsMedia: isMediaMsg && !result.owned, mediaUrl: p.media?.url ?? null, mediaMime, messageType, text,
+    ...(result.owned ? { sanad: { owned: true, workId: null, inboundId: null, protected: true, control: null } } : {}),
   };
 }
 

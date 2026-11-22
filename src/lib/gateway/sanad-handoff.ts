@@ -5,6 +5,8 @@ import { hasActiveHuman, isAiNightWindow } from '../whatsapp/ai-policy';
 import { decideHandoffRoute, SANAD_HANDOFF_SYNTHETIC_INBOUND, type SanadHandoffRoute } from '../sanad/gateway/handoff';
 import { assignGatewayConversation } from './save';
 import { generateAndSaveGatewaySuggestion } from './gateway-ai';
+import { readSanadRuntimeFresh, type SanadRuntime } from '../sanad/config';
+import { parseGatewaySessions, type SanadGatewaySessionDoc } from '../sanad/gateway/config';
 
 export interface SanadHandoffDeps {
   db: Firestore;
@@ -13,15 +15,21 @@ export interface SanadHandoffDeps {
   isAiNightWindow: typeof isAiNightWindow;
   salesAi: typeof generateAndSaveGatewaySuggestion;
   assignGatewayConversation: typeof assignGatewayConversation;
+  env?: Record<string, string | undefined>;
+  runtimeFresh: () => Promise<SanadRuntime>;
+  readSession: (session: string) => Promise<SanadGatewaySessionDoc | null>;
 }
 
 /** Gateway-side boundary: Sanad itself must never import the sales model ladder. */
 export async function routeSanadHandoffs(opts: {
   gatewayConversationId?: string; limit?: number; budgetMs?: number;
 } = {}, injected: Partial<SanadHandoffDeps> = {}) {
-  const deps: SanadHandoffDeps = { db: injected.db ?? getAdminDb(), now: Date.now,
-    hasActiveHuman, isAiNightWindow, salesAi: generateAndSaveGatewaySuggestion, assignGatewayConversation, ...injected };
-  const { db } = deps;
+  const db = injected.db ?? getAdminDb();
+  const deps: SanadHandoffDeps = { db, now: Date.now,
+    hasActiveHuman, isAiNightWindow, salesAi: generateAndSaveGatewaySuggestion, assignGatewayConversation,
+    runtimeFresh: () => readSanadRuntimeFresh(injected.env ?? process.env, db),
+    readSession: async session => session ? (await db.collection('sanad_gateway_sessions').doc(session).get()).data() ?? null : null,
+    ...injected };
   const started = Date.now(), clockStarted = deps.now(), budget = Math.max(0, opts.budgetMs ?? 10_000);
   const withinBudget = () => Math.max(Date.now() - started, deps.now() - clockStarted) < budget;
   const counts = { routed: 0, failed: 0, held: 0 };
@@ -76,11 +84,15 @@ export async function routeSanadHandoffs(opts: {
         counts.held++; continue;
       }
       const brandId = String(conversation.brandId ?? 'unknown');
-      const route: SanadHandoffRoute = entry.salesAiStartedAtMs !== undefined && entry.salesAiCompletedAtMs === undefined
+      const session = String(conversation.channelNumberId ?? '');
+      const [runtime, sessionDoc] = await Promise.all([deps.runtimeFresh(), deps.readSession(session)]);
+      let route: SanadHandoffRoute = entry.salesAiStartedAtMs !== undefined && entry.salesAiCompletedAtMs === undefined
         ? 'queue' : (entry.routingRoute as SanadHandoffRoute | undefined) ?? decideHandoffRoute({
         reason: entry.reason, priority: entry.priority, moderatorActive: await deps.hasActiveHuman(brandId),
         aiWindow: deps.isAiNightWindow(deps.now()),
       });
+      if (route === 'sales_ai' && (!runtime.enabled || runtime.killed || runtime.dryRun
+        || !parseGatewaySessions(deps.env ?? process.env).has(session) || !['live', 'transfer_only'].includes(String(sessionDoc?.mode)))) route = 'queue';
       const noteRef = gatewayRef.collection('notes').doc(`sanad_${doc.id}`);
       const prepared = await db.runTransaction(async tx => {
         const current = (await tx.get(doc.ref)).data();
@@ -112,12 +124,17 @@ export async function routeSanadHandoffs(opts: {
             if (owns((await tx.get(doc.ref)).data())) tx.update(doc.ref, { salesAiCompletedAtMs: deps.now() });
           });
         }
+        const latest = (await db.collection('gateway_messages').where('conversationId', '==', gatewayId)
+          .orderBy('timestamp', 'desc').limit(1).get()).docs[0]?.data();
+        if (latest?.sentBy !== 'ai-gateway' || !(latest.timestamp?.toMillis?.() > entry.atMs)) route = 'queue';
       }
       const finished = await db.runTransaction(async tx => {
         const current = (await tx.get(doc.ref)).data();
         const fresh = (await tx.get(gatewayRef)).data();
         if (!owns(current)) return false;
-        tx.update(doc.ref, { status: 'routed', route, routedAtMs: deps.now(), lease: null });
+        tx.update(doc.ref, { status: 'routed', route, routingRoute: route, routedAtMs: deps.now(), lease: null });
+        if (fresh && route === 'queue') tx.set(gatewayRef, { escalated: true, escalatedAt: Timestamp.fromMillis(deps.now()),
+          escalationReason: 'sanad:' + entry.reason }, { merge: true });
         // Never overwrite a newer handoff or recreate a conversation deleted during routing.
         if (fresh && fresh.sanad?.handoff?.atMs === entry.atMs && fresh.sanad.handoff.reason === entry.reason) {
           tx.set(gatewayRef, { sanad: { handoff: { status: 'routed', route } } }, { merge: true });

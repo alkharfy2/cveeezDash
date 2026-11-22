@@ -17,7 +17,7 @@ async function main() {
   process.env.WAHA_BASE_URL = `http://127.0.0.1:${address.port}`;
   process.env.WAHA_API_KEY = 'test-key';
   try {
-    const { fetchWahaMediaBytes } = await import('../gateway/waha-client');
+    const { fetchWahaMediaBytes, sendWahaText, sendWahaTextGuarded } = await import('../gateway/waha-client');
     assert.equal(Buffer.from((await fetchWahaMediaBytes('session space', 'message/id', null, 'application/pdf', 6))!).toString(), 'abcdef');
     assert.equal(paths.at(-1), '/api/files/session%20space/message%2Fid.pdf');
     assert.equal(await fetchWahaMediaBytes('s', 'chunked', null, 'application/pdf', 4), null);
@@ -25,6 +25,26 @@ async function main() {
     assert.equal(await fetchWahaMediaBytes('s', 'missing', null, 'application/pdf', 100), null);
     await fetchWahaMediaBytes('s', 'file', 'https://example.invalid/cv.png', 'application/pdf', 6);
     assert.equal(paths.at(-1), '/api/files/s/file.png', 'payload URL is used for its extension only');
+    // X2: a guarded abort still clears typing, and never reaches the sendText HTTP POST.
+    const realFetch = globalThis.fetch, calls: string[] = [];
+    globalThis.fetch = async input => {
+      calls.push(new URL(String(input)).pathname);
+      return new Response(JSON.stringify({ id: 'guarded-test-id' }), { status: 200 });
+    };
+    try {
+      assert.deepEqual(await sendWahaTextGuarded('s', '201001234567', 'test', async () => {
+        assert.deepEqual(calls, ['/api/sendSeen', '/api/startTyping']); return false;
+      }), { aborted: true });
+      assert.deepEqual(calls, ['/api/sendSeen', '/api/startTyping', '/api/stopTyping']);
+      calls.length = 0;
+      assert.equal(await sendWahaTextGuarded('s', '201001234567', 'test', async () => {
+        assert.deepEqual(calls, ['/api/sendSeen', '/api/startTyping']); return true;
+      }), 'guarded-test-id');
+      assert.deepEqual(calls, ['/api/sendSeen', '/api/startTyping', '/api/sendText', '/api/stopTyping']);
+      calls.length = 0;
+      assert.equal(await sendWahaText('s', '201001234567', 'test'), 'guarded-test-id');
+      assert.deepEqual(calls, ['/api/sendSeen', '/api/startTyping', '/api/sendText', '/api/stopTyping']);
+    } finally { globalThis.fetch = realFetch; }
     // No initialized Firebase app: reaching any Firestore path would fail instead of returning counts.
     assert.equal(getApps().length, 0);
     const { GET, POST } = await import('../../app/api/cron/sanad-gateway-tick/route');

@@ -22,6 +22,7 @@ async function main() {
   let slot = { allowed: true, reason: 'ok' };
   let sendError: Error | null = null, mirrorError = false;
   let duringSend: (() => Promise<void>) | null = null, duringClaim: (() => Promise<void>) | null = null;
+  let beforeGuard: (() => Promise<void>) | null = null;
   const failures: string[] = [], mirrors: Parameters<DispatchDeps['mirror']>[0][] = [], refs = new Map<string, DocumentReference>();
   const track = (ref: DocumentReference) => { refs.set(ref.path, ref); return ref; };
   const ackRef = (id: string, s = session) => track(db.collection('sanad_outbox_acks').doc(gatewayInboundId(s, id, env)));
@@ -30,7 +31,10 @@ async function main() {
       if (p.kind === 'sanad_proactive') assert.equal(p.subCap, 30);
       if (duringClaim) await duringClaim(); return slot; },
     recordSuccess: async () => { successes++; }, recordFailure: async (_s, kind) => { failures.push(kind); },
-    send: async () => { sendCount++; if (duringSend) await duringSend(); if (sendError) throw sendError;
+    send: async (_session, _address, _text, beforeSend) => {
+      if (beforeGuard) await beforeGuard();
+      if (!await beforeSend()) return { aborted: true };
+      sendCount++; if (duringSend) await duringSend(); if (sendError) throw sendError;
       const id = `provider-${session}-${sendCount}`; ackRef(id); return id; },
     mirror: async input => { if (mirrorError) throw new Error('fake mirror outage'); mirrors.push(input); },
   };
@@ -44,7 +48,8 @@ async function main() {
       reason: 'new_after_go_live', decidedBy: 'system', sinceMs: createdAtMs, protected: true, ...gatewayPatch } });
     await conv.set({ state: { paid: { activationId: 'test' }, consent: { version: 'test' }, stage: 'active' } });
     await entry.set({ convId: conv.id, gatewayConversationId: gateway.id, session, kind: 'reply', text: 'رسالة سند',
-      ownerSeq: 1, createdAtMs, turnKey: 'turn', index: 0, notBeforeMs: createdAtMs, attempts: 0, lease: null, status: 'queued', ...patch });
+      ownerSeq: 1, createdAtMs, triggerAtMs: createdAtMs, control: null, turnKey: 'turn', index: 0,
+      notBeforeMs: createdAtMs, attempts: 0, lease: null, status: 'queued', ...patch });
     const daily = track(db.collection('sanad_outbox_daily').doc(`${conv.id}_${outboxCairoDay(clock)}`));
     return { gateway, conv, entry, daily, run: (options = {}) => dispatch(deps, { gatewayConversationId: gateway.id, ...options }),
       data: async () => (await entry.get()).data()! };
@@ -55,6 +60,7 @@ async function main() {
   }
   const sessionRef = track(db.doc(`gateway_sessions/${session}`));
   const gateRef = track(db.doc(`sanad_gateway_sessions/${session}`));
+  const healthRef = track(db.doc(`gateway_number_health/${session}`));
   const ack = (providerMessageId: string, level: -1 | 0 | 1 | 2 | 3 | 4, atMs = clock, s = session) =>
     recordSanadAck({ db, env, now: () => clock }, { session: s, providerMessageId, level, atMs });
   try {
@@ -89,8 +95,27 @@ async function main() {
     item = await seed({}, { stopRequestedAtMs: null }); await item.gateway.update({ optedOut: true });
     before = sendCount; await item.run(); assert.equal((await item.data()).reason, 'opted_out'); assert.equal(sendCount, before);
     item = await seed({}, { stopRequestedAtMs: clock - 50 }); await item.gateway.update({ optedOut: true });
-    const confirmation = await second(item, { text: 'STOPPED', createdAtMs: clock - 10 });
+    const confirmation = await second(item, { text: 'STOPPED', createdAtMs: clock - 10, triggerAtMs: clock - 50, control: 'stop' });
     await item.run(); assert.equal((await item.data()).reason, 'stopped'); assert.equal((await confirmation.get()).data()!.status, 'sent');
+    // X1: a late-processed old turn is fenced by the triggering message, including exact equality.
+    for (const control of ['stop', 'erasure'] as const) {
+      const inboundField = control === 'stop' ? 'stopInboundAtMs' : 'erasureInboundAtMs';
+      const requestedField = control === 'stop' ? 'stopRequestedAtMs' : 'erasureRequestedAtMs';
+      item = await seed({ createdAtMs: clock, triggerAtMs: clock - 200 },
+        { [inboundField]: clock - 100, [requestedField]: clock - 50 });
+      const confirm = await second(item, { createdAtMs: clock + 1, triggerAtMs: clock - 100, control });
+      before = sendCount; await item.run();
+      assert.equal((await item.data()).status, 'cancelled');
+      assert.equal((await item.data()).reason, control === 'stop' ? 'stopped' : 'erased');
+      assert.equal((await confirm.get()).data()!.status, 'sent'); assert.equal(sendCount, before + 1);
+      // The inbound timestamp wins over a later processing timestamp.
+      item = await seed({ createdAtMs: clock, triggerAtMs: clock - 75 },
+        { [inboundField]: clock - 100, [requestedField]: clock - 50 });
+      await item.run(); assert.equal((await item.data()).status, 'sent');
+    }
+    // Legacy entries retain their createdAtMs fallback.
+    item = await seed({}, { erasureRequestedAtMs: clock });
+    await item.entry.update({ triggerAtMs: null }); await item.run(); assert.equal((await item.data()).reason, 'erased');
     // (5) Concurrent dispatchers cannot both send the same entry, nor send entry 1 while 0 is in-flight.
     item = await seed(); before = sendCount;
     await Promise.all([item.run(), item.run()]); assert.equal(sendCount, before + 1);
@@ -180,12 +205,55 @@ async function main() {
       };
       await item.run(); assert.equal(sendCount, before); duringClaim = null; runtime.killed = false; await sessionRef.update({ status: 'WORKING' });
     }
+    // X2: the fake transport's hook models presence/typing before the final guard, not an HTTP POST.
+    for (const change of ['stop', 'erasure', 'owner', 'halt', 'kill', 'dry', 'down', 'session_off', 'opted_out'] as const) {
+      item = await seed({ kind: 'proactive' }); before = sendCount;
+      const haltedUntilMs = clock + 123_456;
+      beforeGuard = async () => {
+        if (change === 'stop') await item.gateway.update({ 'sanad.stopInboundAtMs': clock, 'sanad.stopRequestedAtMs': clock });
+        if (change === 'erasure') await item.gateway.update({ 'sanad.erasureInboundAtMs': clock, 'sanad.erasureRequestedAtMs': clock });
+        if (change === 'owner') await item.gateway.update({ 'sanad.seq': 2 });
+        if (change === 'halt') await healthRef.set({ haltedUntilMs });
+        if (change === 'kill') runtime.killed = true;
+        if (change === 'dry') runtime.dryRun = true;
+        if (change === 'down') await sessionRef.update({ status: 'STOPPED' });
+        if (change === 'session_off') await gateRef.update({ mode: 'off' });
+        if (change === 'opted_out') await item.gateway.update({ optedOut: true });
+      };
+      const failuresBefore = failures.length, mirrorsBefore = mirrors.length;
+      const result = await item.run(); data = await item.data(); beforeGuard = null;
+      assert.equal(sendCount, before, 'guard prevents POST'); assert.equal(result.sent, 0);
+      assert.equal(failures.length, failuresBefore); assert.equal(mirrors.length, mirrorsBefore);
+      assert.equal(data.status, ['halt', 'kill', 'dry', 'down', 'session_off'].includes(change) ? 'queued' : 'cancelled');
+      assert.equal(data.lease, null);
+      assert.equal(Object.keys((await item.daily.get()).data()?.reserved ?? {}).length, 0, 'abort releases the proactive reservation');
+      if (change === 'stop') assert.equal(data.reason, 'stopped');
+      if (change === 'halt') { assert.equal(data.notBeforeMs, haltedUntilMs); assert.equal(result.held, 1); }
+      runtime.killed = false; runtime.dryRun = false;
+      await healthRef.delete(); await sessionRef.update({ status: 'WORKING' }); await gateRef.update({ mode: 'transfer_only' });
+    }
+    // X3: an existing health halt holds before claiming a number slot, until its exact expiry.
+    item = await seed(); const haltUntil = clock + 234_567, claimsBeforeHalt = claimCount; before = sendCount;
+    await healthRef.set({ haltedUntilMs: haltUntil });
+    const halted = await item.run(); data = await item.data();
+    assert.equal(halted.held, 1); assert.equal(data.status, 'queued'); assert.equal(data.notBeforeMs, haltUntil);
+    assert.equal(claimCount, claimsBeforeHalt); assert.equal(sendCount, before);
+    clock = haltUntil; await item.run(); assert.equal((await item.data()).status, 'sent'); await healthRef.delete();
+    // X4: a missing production pepper fails closed before touching any outbox claim.
+    item = await seed(); before = sendCount; const claimsBeforePepper = claimCount;
+    const noPepper = await dispatch({ ...deps, env: { NODE_ENV: 'production', SANAD_GATEWAY_SESSIONS: session } },
+      { gatewayConversationId: item.gateway.id });
+    assert.deepEqual(noPepper, { sent: 0, dryRun: 0, cancelled: 0, denied: 0, failed: 0, needsReview: 0, held: 0, mirrored: 0 });
+    assert.equal(sendCount, before); assert.equal(claimCount, claimsBeforePepper);
+    assert.equal((await item.data()).status, 'queued'); assert.equal((await item.data()).attempts, 0);
     // Mirror outage is retried without another slot claim or send.
     item = await seed(); mirrorError = true; await item.run(); data = await item.data(); assert.equal(data.status, 'sent');
     assert.equal(data.mirroredAtMs, undefined); before = sendCount; const claimBeforeRetry = claimCount;
     mirrorError = false; await item.run(); assert.equal(sendCount, before); assert.equal(claimCount, claimBeforeRetry); assert.ok((await item.data()).mirroredAtMs);
     // A missing provider ID is accepted once and still mirrored.
-    item = await seed(); await dispatch({ ...deps, send: async () => { sendCount++; return null; } }, { gatewayConversationId: item.gateway.id });
+    item = await seed(); await dispatch({ ...deps, send: async (_s, _a, _t, beforeSend) => {
+      if (!await beforeSend()) return { aborted: true }; sendCount++; return null;
+    } }, { gatewayConversationId: item.gateway.id });
     assert.equal((await item.data()).providerMessageId, null); assert.equal(mirrors.at(-1)!.providerMessageId, null);
     // The real save layer adds private/dry metadata without taking human ownership.
     const { saveGatewayOutboundMessage } = await import('../gateway/save');

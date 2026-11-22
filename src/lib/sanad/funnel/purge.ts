@@ -48,6 +48,16 @@ async function purgeGateway(db: Firestore, convId: string, gatewayConversationId
     messages = messages.startAfter(snap.docs[snap.docs.length - 1]);
   }
   const gatewayRef = db.collection('gateway_conversations').doc(gatewayConversationId);
+  // Backtick immediately follows underscore: this range covers exactly the sanad_ id prefix.
+  let notes = gatewayRef.collection('notes').orderBy('__name__').startAt('sanad_').endBefore('sanad`').limit(200);
+  for (;;) {
+    const snap = await notes.get();
+    if (snap.empty) break;
+    const batch = db.batch();
+    snap.docs.forEach(note => batch.update(note.ref, { text: '', purgedAt: FieldValue.serverTimestamp(), purgeReason: reason }));
+    await batch.commit();
+    notes = notes.startAfter(snap.docs[snap.docs.length - 1]);
+  }
   await db.runTransaction(async tx => {
     // Read the summary too, so a concurrent inbound cannot have its fresh preview overwritten.
     const gateway = await tx.get(gatewayRef);

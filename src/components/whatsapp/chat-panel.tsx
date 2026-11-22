@@ -202,7 +202,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   // «ملف العميل» is showing (xl+, open or folded) → the conversation controls live there and the
   // desktop header keeps only who the client is. Below xl the header keeps everything.
   const c360Slots = useCustomer360Slots();
-  const sanadControl = useSanadControl(conversation?.id, channel, conversation?.sanad);
+  const sanadControl = useSanadControl(conversation?.id, channel, conversation?.sanad, conversation?.channelNumberId);
   const inPanel = !!(c360Slots.card || c360Slots.rail);
 
   const gatewayBrands = useGatewayBrands(); // seeds + owner-added, so runtime brands resolve

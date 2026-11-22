@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
 import type { SanadRuntime } from '../config';
+import { sanadIdKey } from '../funnel/ids';
 import { sanadLog } from '../redact';
 import { gatewaySendAddress } from '@/lib/gateway/normalize';
 import { parseGatewaySessions } from './config';
@@ -11,6 +12,7 @@ import { ackStateFromIndex, markSessionInflight, SANAD_ACKS_COLLECTION, type Ack
 export interface SanadOutboxEntry {
   id: string; convId: string; gatewayConversationId: string; session: string; kind: 'reply' | 'proactive';
   text: string; ownerSeq: number; createdAtMs: number; turnKey: string; index: number;
+  triggerAtMs?: number; control?: 'stop' | 'erasure' | null;
   status: 'queued' | 'sending' | 'sent' | 'dry_run' | 'cancelled' | 'denied' | 'failed' | 'needs_review';
   notBeforeMs: number; attempts: number; lease: { owner: string; untilMs: number } | null;
   providerMessageId?: string | null; mirroredAtMs?: number;
@@ -22,7 +24,7 @@ export interface DispatchDeps {
     minGapMs: number; nowMs: number }): Promise<{ allowed: boolean; reason: string }>;
   recordSuccess(session: string): Promise<void>;
   recordFailure(session: string, kind: 'sanad_reply' | 'sanad_proactive'): Promise<void>;
-  send(session: string, address: string, text: string): Promise<string | null>;
+  send(session: string, address: string, text: string, beforeSend: () => Promise<boolean>): Promise<string | null | { aborted: true }>;
   mirror(input: { entry: SanadOutboxEntry; conversation: DocumentData; providerMessageId: string | null; dryRun: boolean }): Promise<void>;
 }
 export interface DispatchOptions { gatewayConversationId?: string; limit?: number; budgetMs?: number }
@@ -42,6 +44,7 @@ const compare = (a: SanadOutboxEntry, b: SanadOutboxEntry) => a.createdAtMs - b.
 export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOptions = {}) {
   const { db } = deps, env = deps.env ?? process.env;
   const counts = { sent: 0, dryRun: 0, cancelled: 0, denied: 0, failed: 0, needsReview: 0, held: 0, mirrored: 0 };
+  try { sanadIdKey(env); } catch { return counts; }
   const started = deps.now(), wallStarted = Date.now(), budget = Math.max(0, opts.budgetMs ?? 40_000);
   const withinBudget = () => Math.max(deps.now() - started, Date.now() - wallStarted) < budget;
   const collection = db.collection('sanad_outbox');
@@ -159,11 +162,14 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const result = await db.runTransaction(async tx => {
             const conversation = (await tx.get(gatewayFor(entry))).data();
             const sanad = conversation?.sanad as GatewaySanadField | undefined;
-            const stopAt = typeof sanad?.stopRequestedAtMs === 'number' && Number.isFinite(sanad.stopRequestedAtMs) ? sanad.stopRequestedAtMs : null;
-            const erasedAt = typeof sanad?.erasureRequestedAtMs === 'number' && Number.isFinite(sanad.erasureRequestedAtMs) ? sanad.erasureRequestedAtMs : null;
+            const stop = sanad?.stopInboundAtMs ?? sanad?.stopRequestedAtMs;
+            const erasure = sanad?.erasureInboundAtMs ?? sanad?.erasureRequestedAtMs;
+            const stopAt = typeof stop === 'number' && Number.isFinite(stop) ? stop : null;
+            const erasedAt = typeof erasure === 'number' && Number.isFinite(erasure) ? erasure : null;
+            const triggerAtMs = entry.triggerAtMs ?? entry.createdAtMs;
             let reason = !conversation ? 'no_conversation' : sanad?.seq !== entry.ownerSeq ? 'owner_changed' : null;
-            if (!reason && stopAt !== null && entry.createdAtMs <= stopAt) reason = 'stopped';
-            if (!reason && erasedAt !== null && entry.createdAtMs <= erasedAt) reason = 'erased';
+            if (!reason && stopAt !== null && triggerAtMs <= stopAt && entry.control !== 'stop') reason = 'stopped';
+            if (!reason && erasedAt !== null && triggerAtMs <= erasedAt && entry.control !== 'erasure') reason = 'erased';
             if (!reason && conversation?.optedOut === true && stopAt === null) reason = 'opted_out';
             const state = !reason && entry.kind === 'proactive'
               ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data()?.state : null;
@@ -174,12 +180,28 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             if (!reason && entry.kind === 'proactive' && (daily?.count ?? 0) + Object.keys(reserved).filter(id => id !== entry.id).length
               >= config.proactivePerCustomerPerDay) reason = 'customer_daily_cap';
             const gatewaySession = !reason ? (await tx.get(db.collection('gateway_sessions').doc(entry.session))).data() : null;
+            const health = !reason ? (await tx.get(db.collection('gateway_number_health').doc(entry.session))).data() : null;
             const current = (await tx.get(refFor(entry))).data();
             if (current?.status !== 'sending' || current.lease?.owner !== owner || current.lease.untilMs <= deps.now()) return null;
+            const reservationRef = current.reservationDay ? dailyFor(entry, current.reservationDay) : null;
+            const reservation = reservationRef ? (await tx.get(reservationRef)).data() : null;
+            const releaseReservation = () => {
+              if (reservationRef) {
+                const remaining = { ...reservation?.reserved }; delete remaining[entry.id];
+                tx.set(reservationRef, { reserved: remaining }, { mergeFields: ['reserved'] });
+              }
+            };
             if (reason) {
+              releaseReservation();
               tx.update(refFor(entry), { status: 'cancelled', reason, lease: null }); return { cancelled: true };
             }
+            if (typeof health?.haltedUntilMs === 'number' && health.haltedUntilMs > deps.now()) {
+              releaseReservation();
+              tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: health.haltedUntilMs, reason: 'number_halted' });
+              return { held: true };
+            }
             if (gatewaySession?.status !== 'WORKING') {
+              releaseReservation();
               tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: deps.now() + 5 * 60_000, reason: 'session_down' });
               return { held: true };
             }
@@ -241,10 +263,27 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         if (!withinBudget()) {
           await finish(entry, owner, { status: 'queued', reason: 'budget' }); counts.held++; break;
         }
-        // There are no awaited operations between the final checks and the transport invocation.
-        markSessionInflight(entry.session, deps.now());
         let providerMessageId: string | null;
-        try { providerMessageId = await deps.send(entry.session, address, entry.text); }
+        try {
+          const result = await deps.send(entry.session, address, entry.text, async () => {
+            try {
+              const final = await check(false);
+              if (!final) return false;
+              if (final.dryRun) {
+                await finish(entry, owner, { status: 'queued', reason: 'runtime_dry' }); held = true; return false;
+              }
+              markSessionInflight(entry.session, deps.now());
+              return true;
+            } catch {
+              await finish(entry, owner, { status: 'queued', reason: 'check_error' }); held = true; return false;
+            }
+          });
+          if (result !== null && typeof result === 'object') {
+            if (held) counts.held++; else { processed++; entry.status = 'cancelled'; }
+            break;
+          }
+          providerMessageId = result;
+        }
         catch (error) {
           const definite = (error instanceof Error ? error.message : String(error)).includes('HTTP 4');
           if (await finish(entry, owner, { status: definite ? 'failed' : 'needs_review', reason: definite ? 'transport_rejected' : 'transport_ambiguous' }, true)) {

@@ -32,9 +32,16 @@ async function main() {
   let now = Date.now(), serial = 0, moderator = false, night = true;
   let salesCalls: Parameters<SanadHandoffDeps['salesAi']>[] = [];
   let assigned = 0;
+  let runtime = { enabled: true, killed: false, dryRun: false };
   const deps: SanadHandoffDeps = { db, now: () => now, hasActiveHuman: async () => moderator,
+    env: { SANAD_GATEWAY_SESSIONS: session }, runtimeFresh: async () => ({ ...runtime }),
+    readSession: async () => ({ mode: 'live' }),
     isAiNightWindow: () => night,
-    salesAi: async (...args) => { salesCalls.push(args); },
+    salesAi: async (...args) => {
+      salesCalls.push(args);
+      await put(`gateway_messages/${prefix}_${args[1]}`, { conversationId: args[0], sentBy: 'ai-gateway',
+        timestamp: Timestamp.fromMillis(now + 1) });
+    },
     assignGatewayConversation: async (id, brandId) => {
       assert.equal(brandId, brand); assigned++;
       await db.collection('gateway_conversations').doc(id).set({ assignedModerator: prefix + '_mod' }, { merge: true });
@@ -119,6 +126,39 @@ async function main() {
     await run(waiting); assert.equal((await waiting.event.get()).data()!.status, 'pending');
     assert.equal(salesCalls.length, 1, 'handoff reply goes out first');
     await reply.update({ status: 'sent' }); await run(waiting); assert.equal(salesCalls.length, 2);
+
+    // X7: runtime and session gates can never hand a dry/off conversation to the sales AI.
+    for (const gate of ['dry', 'disabled', 'killed', 'session_off', 'not_allowlisted'] as const) {
+      const gated = await seed(); const callsBefore: number = salesCalls.length;
+      runtime = { enabled: gate !== 'disabled', killed: gate === 'killed', dryRun: gate === 'dry' };
+      await run(gated, { ...(gate === 'session_off' ? { readSession: async () => ({ mode: 'off' }) } : {}),
+        ...(gate === 'not_allowlisted' ? { env: { SANAD_GATEWAY_SESSIONS: '' } } : {}) });
+      assert.equal(salesCalls.length, callsBefore);
+      assert.equal((await gated.event.get()).data()!.route, 'queue');
+      assert.equal((await gated.gateway.get()).data()!.escalated, true);
+    }
+    runtime = { enabled: true, killed: false, dryRun: false };
+    // A fulfilled AI call is not proof of an answer; only the newest, newer AI message qualifies.
+    for (const answer of ['missing', 'old', 'other_sender', 'newer_inbound'] as const) {
+      const silent = await seed(); let calls = 0;
+      await run(silent, { salesAi: async () => {
+        calls++;
+        if (answer !== 'missing') await put(`gateway_messages/${silent.handoffId}_answer`, {
+          conversationId: silent.gatewayId, sentBy: answer === 'other_sender' ? 'sanad-system' : 'ai-gateway',
+          timestamp: Timestamp.fromMillis(answer === 'old' ? now : now + 1),
+        });
+        if (answer === 'newer_inbound') await put(`gateway_messages/${silent.handoffId}_inbound`, {
+          conversationId: silent.gatewayId, timestamp: Timestamp.fromMillis(now + 2),
+        });
+      } });
+      await run(silent);
+      const event = (await silent.event.get()).data()!, conversation = (await silent.gateway.get()).data()!;
+      assert.equal(calls, 1); assert.equal(event.salesAiStartedAtMs, now);
+      assert.equal(event.route, 'queue'); assert.equal(event.routingRoute, 'queue');
+      assert.equal(conversation.sanad.handoff.route, 'queue');
+      assert.equal(conversation.escalated, true); assert.equal(conversation.escalationReason, 'sanad:cv_request');
+      assert.equal(conversation.escalatedAt.toMillis(), now);
+    }
 
     const missing = await seed(); await missing.gateway.delete(); await run(missing);
     assert.equal((await missing.event.get()).data()!.status, 'failed', 'reverse link resolves a missing gateway conversation');

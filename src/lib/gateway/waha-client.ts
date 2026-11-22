@@ -356,6 +356,19 @@ export async function wahaSessionApi(method: 'GET' | 'POST' | 'PUT' | 'DELETE', 
  * click still feels responsive and the route stays well under the serverless timeout.
  */
 export async function sendWahaText(session: string, phone: string, text: string): Promise<string | null> {
+  return sendWahaTextImpl(session, phone, text);
+}
+
+export function sendWahaTextGuarded(session: string, address: string, text: string,
+  beforeSend: () => Promise<boolean>): Promise<string | null | { aborted: true }> {
+  return sendWahaTextImpl(session, address, text, beforeSend);
+}
+
+async function sendWahaTextImpl(session: string, phone: string, text: string): Promise<string | null>;
+async function sendWahaTextImpl(session: string, phone: string, text: string,
+  beforeSend: () => Promise<boolean>): Promise<string | null | { aborted: true }>;
+async function sendWahaTextImpl(session: string, phone: string, text: string,
+  beforeSend?: () => Promise<boolean>): Promise<string | null | { aborted: true }> {
   const chatId = toWahaChatId(phone);
   // Non-fatal presence hints — short timeouts so worst-case total stays under the route's maxDuration.
   // Fired CONCURRENTLY: they are independent signals, and awaiting them in series paid two full
@@ -372,6 +385,7 @@ export async function sendWahaText(session: string, phone: string, text: string)
   await sleep(Math.min(1800, Math.max(600, text.length * 25)));
   let messageId: string | null = null;
   try {
+    if (beforeSend && !await beforeSend()) return { aborted: true };
     const res = await wahaPost('/api/sendText', { session, chatId, text }, 15000);
     // Only a non-ok HTTP status is a real failure. If res.ok, the message WAS delivered — an odd/
     // non-JSON body must NOT throw (that would 502 → client retry → double-send). Phase-2 review M5.

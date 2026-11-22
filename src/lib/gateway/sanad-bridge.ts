@@ -5,7 +5,7 @@ import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import { processGatewayConversation } from '@/lib/sanad/gateway/worker';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 import { hasActiveHuman } from '@/lib/whatsapp/ai-policy';
-import { fetchWahaMediaBytes, sendWahaText } from './waha-client';
+import { fetchWahaMediaBytes, sendWahaTextGuarded } from './waha-client';
 import { claimNumberSendSlot, recordGatewayAutoSend, recordGatewayAutoSendFailure } from './gateway-autosend';
 import { saveGatewayOutboundMessage } from './save';
 import { routeSanadHandoffs } from './sanad-handoff';
@@ -17,7 +17,7 @@ export async function runSanadDispatch(opts?: DispatchOptions) {
   return dispatchSanadOutbox({ db, now: Date.now, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     runtimeFresh: () => readSanadRuntimeFresh(process.env, db), claimSlot: claimNumberSendSlot,
     recordSuccess: session => recordGatewayAutoSend(session), recordFailure: recordGatewayAutoSendFailure,
-    send: sendWahaText,
+    send: sendWahaTextGuarded,
     mirror: async ({ entry, conversation, providerMessageId, dryRun }) => {
       await saveGatewayOutboundMessage({ session: entry.session, conversationId: entry.gatewayConversationId,
         brandId: String(conversation.brandId ?? 'unknown'), customerPhone: conversation.clientPhone ?? null,

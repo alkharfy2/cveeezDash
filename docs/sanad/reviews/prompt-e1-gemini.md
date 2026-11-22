@@ -1,0 +1,15 @@
+Task: correctness review of the TypeScript code below (a WhatsApp inbox on Firebase Admin / Firestore). Report only REAL mismatches with this specification, each with a concrete input sequence and the wrong result. Answer in English markdown.
+
+Specification. "Sanad" is a job-search assistant whose conversation engine now answers NEW customers on one existing WhatsApp number that also stays a sales number:
+1. Off unless the env allowlist SANAD_GATEWAY_SESSIONS names the session, Sanad is enabled and the session doc mode is on; automatic ownership of new chats ('live') also needs a complete inventory, a go-live time and real sends. Chats Sanad does not own behave exactly as before.
+2. Ownership is decided only for a NEW conversation, inside the same transaction as its first live save; ad leads, numbers known before go-live, a first message that is a CV request, or a file sent first stay with sales. An existing conversation is never taken over by a save; history sync never creates or changes ownership. A human reply (dashboard or phone, but not Sanad's own echo) hands the chat to a human; every owner change increments `sanad.seq`.
+3. Messages of Sanad-owned chats carry privacy:'sanad' and their media never reaches the public storage path.
+4. A durable work item is written in the same transaction as the message; a duplicate webhook or a cron resumes unfinished work; each inbound is processed once, in order.
+5. STOP / «امسح بياناتي» take effect inside the save transaction (opt-out flags, file revocation) before the webhook answers.
+6. Outgoing messages come from an outbox: sent only while the conversation's seq equals the entry's ownerSeq, never after a STOP/erasure (except that request's own confirmation), never twice, never while the number is halted or not WORKING; an ambiguous transport failure is never retried; a shared per-number daily counter enforces 80 automated sends total, a Sanad proactive sub-cap of 30, a separate Sanad reply throttle of 300, and ≤ 2 proactive sends per customer per Cairo day; a failure halt survives midnight.
+7. Handoffs: subscription/payment never go to the sales AI; a CV request goes to a moderator when one is active, to the sales AI only at night (00:00–09:00 Cairo) with no moderator, else to a visible queue. No AI reader gets privacy:'sanad' messages.
+8. Firestore cost: no unbounded query on a hot path.
+
+Priorities: (1) a message sent twice or after STOP/owner change; (2) a sales chat taken over, or a Sanad chat's data reaching a public URL or a non-Sanad AI; (3) lost or duplicated inbound processing; (4) wrong caps; (5) cost.
+
+Output: first line `VERDICT: <ready | needs-changes>`; then `## Findings`, at most 10, most severe first: `### G<n> [critical|major|minor] <title>` with Where (file + function), Input, Wrong result, Fix. Only call something critical or major when you are confident; otherwise minor. No praise.

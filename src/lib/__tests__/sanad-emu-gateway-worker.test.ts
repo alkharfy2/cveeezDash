@@ -59,6 +59,8 @@ async function main() {
   const run = (n: number) => processConversation(deps, id(n));
   try {
     await db.collection('gateway_sessions').doc(session).set({ brandId: 'test' });
+    const sessionRef = db.collection('sanad_gateway_sessions').doc(session);
+    await sessionRef.set({ mode: 'transfer_only' });
     // (1) Greeting commits routing, mirror, work completion and exactly one fenced reply.
     const first = await inbound(1, 'السلام عليكم'); await run(1);
     assert.equal((await conversation(1).get()).data()!.state.stage, 'routing');
@@ -172,6 +174,74 @@ async function main() {
     assert.equal(blobStore.contents.size, beforeBusy);
     assert.equal((await db.doc(`sanad_files/${blobStore.calls.put.at(-1)!.key.split('/').at(-1)}`).get()).data()!.status, 'purged');
     await run(8); assert.equal((await busy.work.get()).data()!.status, 'done');
+    // Same-second input is ordered by the save transaction, even when hash order is the opposite.
+    const sameAt = Math.floor(NOW / 1000);
+    const greeting = await inbound(9, 'السلام عليكم', { timestamp: sameAt });
+    const choice = await inbound(9, '1', { timestamp: sameAt });
+    await greeting.work.update({ inboundId: 'same-second-z' });
+    await choice.work.update({ inboundId: 'same-second-a' });
+    await run(9);
+    assert.equal((await conversation(9).get()).data()!.state.stage, 'consent');
+    assert.deepEqual((await outbox(9)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1]);
+    // A queued CV from a revoked subject never fetches media or retries; erasure still rotates and schedules purge.
+    await inbound(10, 'بدور على شغل'); await inbound(10, 'موافق'); await run(10);
+    const beforeErasure = (await conversation(10).get()).data()!;
+    const waitingCv = await inbound(10, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf' } });
+    const barrier = await inbound(10, 'امسح بياناتي');
+    assert.equal((await db.doc(`sanad_file_subjects/${beforeErasure.subjectId}`).get()).data()!.revoked, true);
+    const beforeFetches = fetches, beforePuts = blobStore.calls.put.length;
+    await run(10);
+    const skippedCv = (await waitingCv.work.get()).data()!;
+    assert.equal(skippedCv.status, 'skipped'); assert.equal(skippedCv.reason, 'erased'); assert.equal(skippedCv.attempts, 0);
+    assert.equal(fetches, beforeFetches); assert.equal(blobStore.calls.put.length, beforePuts);
+    assert.equal((await barrier.work.get()).data()!.status, 'done');
+    const afterErasure = (await conversation(10).get()).data()!;
+    assert.equal(afterErasure.state.stage, 'erased'); assert.ok(afterErasure.purge);
+    assert.ok(afterErasure.revokedSubjects.includes(beforeErasure.subjectId));
+    // STOP and erasure bypass the six-hour stale limit, including control captions.
+    for (const [n, body, stage] of [[11, 'STOP', 'stopped'], [12, 'امسح بياناتي', 'erased']] as const) {
+      await inbound(n, 'السلام عليكم'); await run(n);
+      const control = await inbound(n, body, { type: 'image', hasMedia: true, media: { mimetype: 'image/png' } });
+      await control.work.update({ atMs: clock - 7 * 3600_000 });
+      const beforeControlFetches: number = fetches;
+      await run(n);
+      assert.equal((await control.work.get()).data()!.status, 'done');
+      assert.equal((await conversation(n).get()).data()!.state.stage, stage);
+      assert.equal(fetches, beforeControlFetches);
+    }
+    // Off or missing session mode leaves ordinary work pending while controls are processed in order.
+    for (const [n, mode] of [[13, 'off'], [14, null]] as const) {
+      await sessionRef.set({ mode: 'transfer_only' });
+      await inbound(n, 'السلام عليكم'); await run(n);
+      const ordinary = await inbound(n, '1');
+      const stop = await inbound(n, 'STOP');
+      if (mode === null) await sessionRef.delete(); else await sessionRef.set({ mode });
+      await run(n);
+      assert.equal((await ordinary.work.get()).data()!.status, 'pending');
+      assert.equal((await stop.work.get()).data()!.status, 'done');
+      assert.equal((await conversation(n).get()).data()!.state.stage, 'stopped');
+      const erasure = await inbound(n, 'امسح بياناتي'); await run(n);
+      assert.equal((await erasure.work.get()).data()!.status, 'done');
+      assert.equal((await conversation(n).get()).data()!.state.stage, 'erased');
+      assert.equal((await ordinary.work.get()).data()!.status, 'pending');
+    }
+    await sessionRef.set({ mode: 'live' });
+    // Unavailable media increments only retry progress and blocks later input until retry exhaustion.
+    await inbound(15, 'بدور على شغل'); await inbound(15, 'موافق'); await run(15);
+    const unavailable = await inbound(15, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf' } });
+    const later = await inbound(15, 'تمام');
+    const unavailableDeps = { ...deps, fetchMedia: async () => null };
+    const beforeUnavailable = (await outbox(15)).length;
+    for (let attempts = 1; attempts <= 3; attempts++) {
+      await processConversation(unavailableDeps, id(15));
+      const work = (await unavailable.work.get()).data()!;
+      assert.equal(work.status, 'pending'); assert.equal(work.attempts, attempts); assert.equal(work.lastError, 'MediaUnavailable');
+      assert.equal((await later.work.get()).data()!.status, 'pending');
+      assert.equal((await outbox(15)).length, beforeUnavailable);
+    }
+    await processConversation(unavailableDeps, id(15));
+    assert.equal((await unavailable.work.get()).data()!.status, 'done');
+    assert.equal((await later.work.get()).data()!.status, 'done');
     console.log('Passed gateway worker scenarios 1–11, commit-time takeover and private media');
   } finally {
     // This demo project is dedicated to sequential emulator suites, as in funnel-flow.

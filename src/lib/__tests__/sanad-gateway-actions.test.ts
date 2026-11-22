@@ -49,6 +49,8 @@ assert.equal(liveModeReason(null, { ...runtime, dryRun: false }), 'inventory_inc
 assert.equal(liveModeReason({ status: 'running' }, runtime), 'inventory_incomplete');
 assert.equal(liveModeReason({ status: 'complete' }, runtime), 'runtime_dry');
 assert.equal(liveModeReason({ status: 'complete' }, { ...runtime, dryRun: false }), null);
+assert.equal(liveModeReason({ status: 'complete', notes: ['lids_unavailable'] }, { ...runtime, dryRun: false }), 'inventory_lids_unavailable');
+assert.equal(liveModeReason({ status: 'complete', notes: ['other_note'] }, { ...runtime, dryRun: false }), null);
 assert.equal(gatewayIdentity('chat', { clientLid: '123@lid' }).numberKey, 'gw-lid:123');
 assert.equal(gatewayIdentity('chat', { clientPhone: '+20100', clientLid: '123@lid' }).numberKey, 'gw:20100');
 assert.equal(gatewayIdentity('chat', {}).chatKey, 'chat');

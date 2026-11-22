@@ -36,8 +36,9 @@ export function actionEligibility(input: { conversation: ActionConversation; act
   if (last === null || last > nowMs || nowMs - last > 24 * 60 * 60 * 1000) return no('inbound_too_old');
   return { eligible: true };
 }
-export function liveModeReason(inventory: { status?: unknown } | null | undefined, runtime: SanadRuntime): string | null {
+export function liveModeReason(inventory: { status?: unknown; notes?: unknown } | null | undefined, runtime: SanadRuntime): string | null {
   if (inventory?.status !== 'complete') return 'inventory_incomplete';
+  if (Array.isArray(inventory.notes) && inventory.notes.includes('lids_unavailable')) return 'inventory_lids_unavailable';
   if (runtime.dryRun !== false) return 'runtime_dry';
   return null;
 }

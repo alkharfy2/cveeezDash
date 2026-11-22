@@ -531,8 +531,21 @@ async function sendOneForSession(
     const imageUrl = variant.imageUrl || campaign.imageUrl || null;
     let messageId: string | null = null;
     let sentSession = session;
+    const skipBeforeTransport = async () => {
+      let reason: string | null;
+      try {
+        const c = (await db.collection('gateway_conversations').doc(r.conversationId).get()).data();
+        reason = isSanadExcluded(c) ? 'sanad' : c?.optedOut === true || c?.campaignOptedOut === true ? 'opted_out' : null;
+      } catch { reason = 'revalidate_failed'; }
+      if (!reason) return false;
+      await claimed.ref.update({ status: 'skipped', skipReason: reason, skippedAt: Timestamp.now() }).catch(() => {});
+      await bumpCampaignStats(campaign.id, { pending: -1, skipped: 1 });
+      skipped++;
+      return true;
+    };
 
     try {
+      if (await skipBeforeTransport()) continue;
       messageId = await deliver(session, r.address, messageText, imageUrl);
     } catch (e) {
       // شيل رقم وضيفه تاني = اسم جلسة جديد، والمستلمين لسه شايلين القديم. بندوّر
@@ -542,6 +555,7 @@ async function sendOneForSession(
         const live = await findLiveSessionForLabel(r.numberLabel, session);
         if (live) {
           try {
+            if (await skipBeforeTransport()) continue;
             messageId = await deliver(live, r.address, messageText, imageUrl);
             sentSession = live;
           } catch (e2) {

@@ -175,8 +175,17 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   let imageSent = false;
   let providerId: string | null;
   const sendStartedAt = Date.now();
+  const finalCheck = async () => {
+    const fresh = (await ref.get()).data();
+    if (isSanadExcluded(fresh) || fresh?.sanad?.stopRequestedAtMs != null) {
+      await later(ref, null); return 'sanad';
+    }
+    if (fresh?.optedOut === true) { await later(ref, null); return 'opted_out'; }
+    return null;
+  };
   try {
-    if (isSanadExcluded((await ref.get()).data())) { await later(ref, null); return 'sanad'; }
+    const blocked = await finalCheck();
+    if (blocked) return blocked;
     if (message.kind === 'image' && deps.sendImage) {
       try {
         providerId = await deps.sendImage(session, address, message.imageUrl, message.fileName, message.mimeType, text);
@@ -186,7 +195,8 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
         // connection may still have delivered it, and a second send from a personal number is the worse mistake.
         const refused = e instanceof Error && /failed: HTTP \d{3}/.test(e.message);
         if (deps.isNumberDown(e) || !text || !refused) throw e;
-        if (isSanadExcluded((await ref.get()).data())) { await later(ref, null); return 'sanad'; }
+        const blocked = await finalCheck();
+        if (blocked) return blocked;
         providerId = await deps.sendText(session, address, text);
       }
     } else providerId = await deps.sendText(session, address, text);

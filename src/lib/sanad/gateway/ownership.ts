@@ -7,6 +7,7 @@ export interface GatewaySanadField {
   owner: 'sanad' | 'human'; reason: SanadOwnerReason; detail?: string; decidedBy: string;
   sinceMs: number; seq: number; protected: boolean; lastSendTextHash?: string; lastSendAtMs?: number;
   convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number;
+  stopInboundAtMs?: number; erasureInboundAtMs?: number;
   handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' | 'routed'; route?: 'moderator' | 'sales_ai' | 'queue' };
 }
 /** Shared campaign/follow-up suppression, including after ownership returns to sales. */

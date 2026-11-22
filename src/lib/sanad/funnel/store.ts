@@ -75,7 +75,7 @@ export async function hasProcessedInbound(db: Firestore, convId: string, inbound
 export async function commitTurn(db: Firestore, input: {
   convId: string; owner: string; nowMs: number; state: FunnelState; transcript: TranscriptEntry[];
   inboundId: string | null; consents: ConsentRecord[]; handoff: HandoffEvent | null; events: FunnelEvent[]; rotateSubject: boolean;
-  gateway?: GatewayTurnContext; replies?: OutboundReply[];
+  gateway?: GatewayTurnContext; replies?: OutboundReply[]; triggerAtMs?: number;
 }): Promise<void> {
   if (input.inboundId !== null) validateInboundId(input.inboundId);
   for (const consent of input.consents) validateInboundId(consent.inboundId);
@@ -105,14 +105,16 @@ export async function commitTurn(db: Firestore, input: {
       tx.set(gatewayRef, { sanad }, { merge: true });
       // In a chat the team holds, the sales pipeline's opt-out handler already confirms a STOP, so only the
       // erasure confirmation is Sanad's to send there (a Sanad-held chat skips that handler and gets Sanad's own).
-      const control = input.events.some(event => event.name === 'erased');
-      const cancelled = sanad.owner === 'human' && !flipped && !control;
+      const control = input.events.some(event => event.name === 'erased') ? 'erasure'
+        : input.events.some(event => event.name === 'stopped') ? 'stop' : null;
+      const cancelled = sanad.owner === 'human' && !flipped && control !== 'erasure';
       const turnKey = input.inboundId ?? `evt${input.nowMs}`;
       (input.replies ?? []).forEach((reply, index) => tx.create(db.collection('sanad_outbox')
         .doc(`${input.convId}_${turnKey}_${index}`), {
         convId: input.convId, transport: 'gateway', session: input.gateway!.session,
         gatewayConversationId: input.gateway!.gatewayConversationId, kind: 'reply', text: reply.text, index, turnKey,
         ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
+        triggerAtMs: input.triggerAtMs ?? input.nowMs, control,
         notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: 'not_owner' } : {}),
       }));
       if (workRef && workDoc?.data()?.status === 'pending') tx.update(workRef,

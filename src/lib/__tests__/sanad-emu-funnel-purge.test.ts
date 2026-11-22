@@ -236,8 +236,18 @@ async function main() {
         batch.set(item, { gatewayConversationId: gatewayId, status, atMs: i === 3 ? atMs - 1 : atMs + i - 1 });
         work.push(item);
       }
+      const notes = [];
+      for (let i = 0; i < count; i++) {
+        const note = gatewayRef.collection('notes').doc(`sanad_${String(i).padStart(4, '0')}`);
+        batch.set(note, { text: 'private profile and preview', createdAt: Timestamp.fromMillis(atMs + i) });
+        notes.push(note);
+      }
+      const humanNote = gatewayRef.collection('notes').doc('human_note');
+      const humanNoteData = { text: 'sales note', createdAt: Timestamp.fromMillis(atMs) };
+      batch.set(humanNote, humanNoteData);
       await batch.commit();
       return { convId, ref, gatewayRef, ownership, messages, publicRef, publicData, outbox, acks, extraAck, work,
+        notes, humanNote, humanNoteData,
         envelope: { id: randomUUID(), timestamp: atMs, event: 'message', session, metadata: { brandId: 'test', label: 'test' },
           payload: { id: messages[0].data.providerMessageId, timestamp: (atMs - 1) / 1000, from: `${phone}@c.us`,
             to: '201999999999@c.us', type: 'document', body: 'private CV', hasMedia: true,
@@ -252,6 +262,14 @@ async function main() {
       assert.equal('sanadFileId' in data, false);
       assert.deepEqual(data.metadata, { unrelated: 'keep' });
     }
+    async function assertNoteTombstones(fixture: Awaited<ReturnType<typeof gatewayFixture>>, reason: string) {
+      for (const note of fixture.notes) {
+        const data = (await note.get()).data()!;
+        assert.equal(data.text, ''); assert.equal(data.purgeReason, reason);
+        assert.ok(data.purgedAt instanceof Timestamp); assert.ok(data.createdAt instanceof Timestamp);
+      }
+      assert.deepEqual((await fixture.humanNote.get()).data(), fixture.humanNoteData);
+    }
     const gatewayOld = await gatewayFixture('retention', NOW - 90 * DAY, 203);
     const gatewayPaid = await gatewayFixture('paid', NOW - 120 * DAY);
     await gatewayPaid.ref.update({ 'state.paid': paidBefore.state.paid });
@@ -263,6 +281,7 @@ async function main() {
     await releaseLease(db, gatewayOld.convId, 'gateway-inflight');
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 1, gatewayMessages: 203 });
     for (const message of gatewayOld.messages) await assertTombstone(message, 'retention');
+    await assertNoteTombstones(gatewayOld, 'retention');
     assert.deepEqual((await gatewayOld.publicRef.get()).data(), gatewayOld.publicData);
     assert.equal((await gatewayOld.gatewayRef.get()).data()?.lastMessage, '[محتوى سند اتمسح]');
     assert.deepEqual((await gatewayOld.gatewayRef.get()).data()?.sanad, gatewayOld.ownership);
@@ -271,6 +290,7 @@ async function main() {
     assert.equal((await gatewayOld.work[3].get()).data()?.status, 'pending');
     assert.deepEqual((await gatewayPaid.ref.get()).data(), gatewayPaidBefore);
     for (const message of gatewayPaid.messages) assert.deepEqual((await message.ref.get()).data(), message.data);
+    for (const note of gatewayPaid.notes) assert.equal((await note.get()).data()!.text, 'private profile and preview');
     for (const ref of [...gatewayPaid.outbox, ...gatewayPaid.acks, ...gatewayPaid.work]) assert.equal((await ref.get()).exists, true);
 
     assert.equal(await saveHistoricalGatewayMessage(gatewayOld.envelope), 'duplicate');
@@ -282,12 +302,14 @@ async function main() {
     // Repeating retention never counts old tombstones as freshly purged messages.
     await gatewayOld.ref.update({ 'state.lastGenuineInboundMs': NOW - 90 * DAY });
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 1 });
+    await assertNoteTombstones(gatewayOld, 'retention');
 
     const gatewayErased = await gatewayFixture('erasure', NOW - 10_000, 203);
     const requestMs = NOW - 10_000;
     await gatewayErased.ref.update({ revokedSubjects: ['revoked-gateway-subject'],
       purge: { dueAtMs: requestMs, reason: 'erasure' }, 'state.erasureRequestedAtMs': requestMs });
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, erasure: 1, gatewayMessages: 2 });
+    await assertNoteTombstones(gatewayErased, 'erasure');
     for (const message of gatewayErased.messages.slice(0, 2)) await assertTombstone(message, 'erasure');
     for (const message of gatewayErased.messages.slice(2)) assert.deepEqual((await message.ref.get()).data(), message.data);
     for (const ref of [...gatewayErased.outbox.slice(0, 2), ...gatewayErased.acks.slice(0, 2), gatewayErased.extraAck,

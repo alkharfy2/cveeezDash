@@ -13,8 +13,10 @@ interface SanadSnapshot {
   sanad: { owner: string; seq?: number; protected?: boolean; stopped?: boolean; stage?: string; handoff?: { reason: string } | null } | null;
 }
 class SanadApiError extends Error {}
-export function useSanadControl(conversationId: string | undefined, channel: string, liveSanad?: ConversationItem['sanad']) {
+export function useSanadControl(conversationId: string | undefined, channel: string, liveSanad?: ConversationItem['sanad'], session?: string) {
   const key = channel === 'gateway' ? conversationId : undefined;
+  const hasSanad = liveSanad != null;
+  const eligibilityKey = `${key}:${session}:${liveSanad?.seq ?? ''}:${hasSanad}`;
   const [state, setState] = useState<{ key: string; data: SanadSnapshot } | null>(null);
   const [error, setError] = useState<{ key: string; text: string } | null>(null);
   const [pending, setPending] = useState(false);
@@ -26,8 +28,9 @@ export function useSanadControl(conversationId: string | undefined, channel: str
     let cancelled = false;
     setError(null);
     if (!key) { request.current = null; setState(null); return; }
-    if (request.current?.key !== key) request.current = { key, promise: (async () => {
-      const response = await apiFetch(`/api/sanad/gateway/conversation?conversationId=${encodeURIComponent(key)}`, { cache: 'no-store' });
+    if (request.current?.key !== eligibilityKey) request.current = { key: eligibilityKey, promise: (async () => {
+      const params = new URLSearchParams({ conversationId: key, session: session ?? '', hasSanad: String(hasSanad) });
+      const response = await apiFetch(`/api/sanad/gateway/conversation?${params}`, { cache: 'no-store' });
       const data = await response.json();
       if (!response.ok) throw new SanadApiError(data.error);
       return data as SanadSnapshot;
@@ -35,9 +38,9 @@ export function useSanadControl(conversationId: string | undefined, channel: str
     void request.current.promise.then(data => { if (!cancelled) setState({ key, data }); })
       .catch(e => { if (!cancelled) setError({ key, text: e instanceof SanadApiError ? e.message : '' }); });
     return () => { cancelled = true; };
-  }, [key]);
+  }, [key, eligibilityKey, session, hasSanad]);
   const snapshot = state && state.key === key ? state.data : null;
-  // Reuse the inbox's existing live conversation stream for stage/ownership; eligibility is fetched only on open.
+  // Live stage/ownership updates reuse the inbox stream; eligibility is fetched once per ownership sequence.
   const data = snapshot && liveSanad && liveSanad.seq >= (snapshot.sanad?.seq ?? 0)
     ? { ...snapshot, sanad: liveSanad, eligible: snapshot.eligible && liveSanad.owner === 'human' && !liveSanad.stopped,
       action: liveSanad.protected ? 'return' as const : 'transfer' as const } : snapshot;

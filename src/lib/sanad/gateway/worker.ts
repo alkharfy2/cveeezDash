@@ -1,6 +1,7 @@
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { getSanadRuntime } from '../config';
 import { conversationIdFor, numberHashFor } from '../funnel/ids';
+import { isErasureRequest, isStopRequest } from '../funnel/grammar';
 import { runFunnelTurn, storeInboundFile, type FunnelTurnDeps } from '../funnel/runner';
 import { conversationRef, ensureConversation, type Conversation } from '../funnel/store';
 import { SANAD_FORWARDS_COLLECTION } from '../funnel/forwards';
@@ -31,9 +32,14 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
   if (opts?.debounceMs) await new Promise(resolve => setTimeout(resolve, opts.debounceMs));
   const now = deps.nowMs ?? Date.now;
   const pending = await deps.db.collection(SANAD_GATEWAY_WORK_COLLECTION)
-    .where('gatewayConversationId', '==', gatewayConversationId).where('status', '==', 'pending').limit(25).get();
-  const items = pending.docs.sort((a, b) => a.data().atMs - b.data().atMs
+    .where('gatewayConversationId', '==', gatewayConversationId).where('status', '==', 'pending').limit(100).get();
+  const items = pending.docs.sort((a, b) => (a.data().seq ?? 0) - (b.data().seq ?? 0)
+    || a.data().atMs - b.data().atMs
     || String(a.data().inboundId).localeCompare(String(b.data().inboundId)));
+  const session = items[0]?.data().session as string | undefined;
+  if (!session || !sessions.has(session)) return;
+  const mode = (await deps.db.collection('sanad_gateway_sessions').doc(session).get()).data()?.mode;
+  const controlsOnly = mode !== 'transfer_only' && mode !== 'live';
   const gatewayRef = deps.db.collection('gateway_conversations').doc(gatewayConversationId);
   const convId = conversationIdFor('gateway', gatewayConversationId, env);
   for (const workDoc of items) {
@@ -47,6 +53,13 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       // Check pending again: another worker may have committed since the bounded query.
       const fresh = await workDoc.ref.get();
       if (fresh.data()?.status !== 'pending') continue;
+      const message = await deps.db.collection('gateway_messages').doc(item.messageDocId).get();
+      if (!message.exists) throw new Error('GatewayInputMissing');
+      const m = message.data()!;
+      const text = m.content?.text || m.content?.caption || '';
+      const erasure = isErasureRequest(text);
+      const control = erasure || isStopRequest(text);
+      if (controlsOnly && !control) continue;
       const gateway = await gatewayRef.get();
       if (!gateway.exists) throw new Error('GatewayConversationMissing');
       const g = gateway.data()!;
@@ -56,6 +69,14 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       const gatewayContext = { gatewayConversationId, session: item.session, workId: null,
         messageDocId: null, storedFileId: null };
       const sanad = g.sanad as GatewaySanadField | undefined;
+      // <= : WhatsApp timestamps are seconds, so a CV sent in the erasure's own second is also pre-erasure input.
+      if (!erasure && sanad?.erasureInboundAtMs !== undefined && item.atMs <= sanad.erasureInboundAtMs) {
+        await deps.db.runTransaction(async tx => {
+          if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
+            { status: 'skipped', reason: 'erased', updatedAtMs: pickedAtMs });
+        });
+        continue;
+      }
       let ownershipSynced = false;
       if (sanad?.owner === 'human') {
         const existing = (await conversationRef(deps.db, convId).get()).data() as Conversation | undefined;
@@ -66,7 +87,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
           ownershipSynced = true;
         }
       }
-      if (pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
+      if (!control && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
         await deps.db.runTransaction(async tx => {
           const [work, gateway] = await Promise.all([tx.get(workDoc.ref), tx.get(gatewayRef)]);
           if (work.data()?.status !== 'pending') return;
@@ -78,9 +99,6 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         });
         continue;
       }
-      const message = await deps.db.collection('gateway_messages').doc(item.messageDocId).get();
-      if (!message.exists) throw new Error('GatewayInputMissing');
-      const m = message.data()!;
       if (!phone && !lid) throw new Error('GatewayIdentityMissing');
       const stored = await ensureConversation(deps.db, { convId, transport: 'gateway', numberHash: numberHashFor(numberKey, env),
         nowMs: pickedAtMs, gateway: { conversationId: gatewayConversationId, session: item.session } });
@@ -89,9 +107,12 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
           input: { kind: 'human_took_over', by: sanad.decidedBy, atMs: sanad.sinceMs }, gateway: gatewayContext });
         if (sync.status !== 'ok') return;
       }
-      if (['pdf', 'image', 'voice'].includes(item.kind)) {
+      if (!control && ['pdf', 'image', 'voice'].includes(item.kind)) {
         const bytes = await deps.fetchMedia({ session: item.session, providerMessageId: m.providerMessageId,
           mimeType: m.content?.mimeType ?? null, fileName: m.content?.fileName ?? null, maxBytes: 10 * 1024 * 1024 });
+        if (!bytes && (fresh.data()?.attempts ?? 0) < 3) {
+          const error = new Error('MediaUnavailable'); error.name = 'MediaUnavailable'; throw error;
+        }
         if (bytes) {
           // Track the allocated file even if storage/metadata completion throws before returning it.
           const upload = await storeInboundFile({ db: deps.db, blobStore: {
@@ -107,7 +128,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       }
       const result = await runFunnelTurn(turnDeps, { transport: 'gateway', chatKey: gatewayConversationId, numberKey,
         input: { kind: 'inbound', adLead: false, message: { id: item.inboundId, atMs: item.atMs, kind: item.kind,
-          text: m.content?.text || m.content?.caption || '', file } },
+          text, file } },
         gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId, storedFileId: file?.fileId || null } });
       committed = result.status === 'ok';
       if (result.status === 'duplicate') await deps.db.runTransaction(async tx => {

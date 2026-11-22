@@ -111,7 +111,7 @@ export async function POST(request: NextRequest) {
       console.error('[waha-webhook] outbound save error', e);
       return NextResponse.json({ error: 'processing' }, { status: 500 });
     }
-    if (ores.saved && !ores.duplicate && ores.needsMedia) {
+    if (ores.saved && !ores.duplicate && ores.needsMedia && !ores.sanad?.owned) {
       after(async () => {
         const stored = await downloadWahaMediaToR2(ores.channelNumberId!, ores.providerMessageId!, ores.mediaUrl!, ores.mediaMime!);
         if (stored) await updateGatewayMessageMedia(ores.messageDocId!, stored);
@@ -156,6 +156,7 @@ export async function POST(request: NextRequest) {
       return t ? t * 1000 : Date.now();
     })();
     const isText = res.messageType === 'text' && !!res.text?.trim();
+    const sanadControl = res.sanad?.protected && res.sanad.control;
 
     // ONE after() block running the post-200 work CONCURRENTLY. These four tasks are independent
     // (media fetch, AI draft, heat classification, distribution) and touch disjoint conversation
@@ -190,12 +191,12 @@ export async function POST(request: NextRequest) {
           : null,
         // AI co-pilot draft (Phase 3): brand-gated + cost-guarded internally. The triggering message
         // time lets a burst coalesce to the latest message (no per-message LLM spend).
-        guard('suggestion', generateAndSaveGatewaySuggestion(conversationId, messageDocId, brandId, channelNumberId, triggerTsMs)),
+        !sanadControl ? guard('suggestion', generateAndSaveGatewaySuggestion(conversationId, messageDocId, brandId, channelNumberId, triggerTsMs)) : null,
         // Client heat classification (hot/warm/cold/urgent) so the inbox heat filter works on
         // gateway too. Throttled + kill-switch inside the helper; runs for all brands (not only
         // AI-enabled ones), and marks an urgent conversation with the «عاجل» tag. Text-gated
         // like the official/messenger paths — media-only inbound has no history to classify.
-        isText ? guard('classify', classifyConversationIfDue(conversationId, 'gateway_conversations', 'gateway_messages')) : null,
+        isText && !sanadControl ? guard('classify', classifyConversationIfDue(conversationId, 'gateway_conversations', 'gateway_messages')) : null,
         // Per-brand auto-distribution (Phase-6): assign the conversation to a moderator allowed on
         // this brand (once). Idempotent — skips if already assigned; settings gate it internally.
         guard('assign', assignGatewayConversation(conversationId, brandId)),

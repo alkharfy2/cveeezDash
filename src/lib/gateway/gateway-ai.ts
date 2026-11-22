@@ -186,8 +186,6 @@ export async function generateGatewaySuggestion(
   if (!isAiEnabledBrand(brandId, runtimeBrands)) return null; // B2 (runtime-aware)
 
   if (resolveBrand(brandId, runtimeBrands).features?.aiSuggestions === false) return null;
-  const conversation = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data();
-  if (isSanadAiBlocked(conversation)) return null;
   const brandLabel = resolveBrand(brandId, runtimeBrands).label || 'CVeeez';
   const built = await buildGatewayHistory(conversationId, brandLabel, 10);
   const lastInboundText = opts?.syntheticInbound ?? built.lastInboundText;
@@ -196,6 +194,8 @@ export async function generateGatewaySuggestion(
   if (!lastInboundText) return null;
   // Cost guard: skip trivial acks / emoji-only ("ok", "شكرا", "تمام", 👍) like the official pipeline.
   if (shouldSkipAi(lastInboundText).skip) return null;
+  const conversation = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data();
+  if (isSanadAiBlocked(conversation)) return null;
 
   let customInstructions: string | undefined;
   if (brandId === 'cveeez' || brandId === 'promptmaster') try {

@@ -191,6 +191,19 @@ async function main() {
   const opt = deps(opted.db, { loadOffers: async () => { opted.store.set(CONV, { ...opted.store.get(CONV)!, optedOut: true }); return [offer]; }, claimSlot: async () => { optedSlots++; return { allowed: true, reason: 'ok' }; } });
   assert.equal((await runStageFollowUps(opt.d)).skipped.changed_before_send_opted_out, 1); assert.equal(opt.sent.length, 0); assert.equal(optedSlots, 0); assert.equal(opted.store.get(CONV)![DUE_FIELD], null);
 
+  // X6: consent/ownership changes during the number-slot claim win at the existing final read.
+  for (const patch of [{ optedOut: true }, { sanad: { stopRequestedAtMs: T0 + 13 * H } }, { sanad: { stopRequestedAtMs: 0 } }, { sanad: { owner: 'sanad' } }]) {
+    const raceDb = fakeDb(seed({ followUp: on }));
+    const race = deps(raceDb.db, { claimSlot: async () => {
+      raceDb.store.set(CONV, { ...raceDb.store.get(CONV)!, ...patch }); return { allowed: true, reason: 'ok' };
+    } });
+    const result = await runStageFollowUps(race.d);
+    assert.equal(result.sent, 0); assert.equal(race.sent.length, 0); assert.equal(race.saved.length, 0);
+    assert.equal(result.skipped['optedOut' in patch ? 'opted_out' : 'sanad'], 1);
+    assert.equal(raceDb.store.get(CONV)![DUE_FIELD], null);
+    assert.equal(raceDb.reads.filter(path => path === CONV).length, 2, 'reuse the two existing reads');
+  }
+
   // Number offline → skipped without touching the customer's failure count.
   const down = fakeDb(seed({ followUp: on }));
   await runStageFollowUps(deps(down.db, { sendText: async () => { throw new Error('session status SCAN_QR_CODE'); } }).d);
@@ -235,6 +248,18 @@ async function main() {
   await runStageFollowUps(w.d);
   assert.equal(w.sent.length, 0); assert.equal(wait.store.get(CONV)![DUE_FIELD], T0 + 25 * H);
   const imageConfig = { ...on, steps: [{ ...baseStep, attach: 'folder' as const, folderId: 'photos' }] };
+  // The image-refusal text fallback has the same final check, also without an extra read.
+  for (const patch of [{ optedOut: true }, { sanad: { stopRequestedAtMs: T0 + 13 * H } }]) {
+    const raceDb = fakeDb(seed({ followUp: imageConfig })); let images = 0;
+    const race = deps(raceDb.db, { loadFolderImages: async () => [image], sendImage: async () => {
+      images++; raceDb.store.set(CONV, { ...raceDb.store.get(CONV)!, ...patch });
+      throw new Error('/api/sendImage failed: HTTP 500');
+    } });
+    const result = await runStageFollowUps(race.d);
+    assert.equal(images, 1); assert.equal(result.sent, 0); assert.equal(race.sent.length, 0); assert.equal(race.saved.length, 0);
+    assert.equal(result.skipped['optedOut' in patch ? 'opted_out' : 'sanad'], 1);
+    assert.equal(raceDb.reads.filter(path => path === CONV).length, 3);
+  }
   const photoDb = fakeDb(seed({ followUp: imageConfig }));
   const imageCalls: unknown[][] = [];
   const photo = deps(photoDb.db, { loadFolderImages: async () => [image], sendImage: async (...args) => { imageCalls.push(args); return 'image-id'; } });
