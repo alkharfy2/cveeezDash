@@ -2,7 +2,9 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { buildGatewayConversationId, gatewayDedupKey } from '../gateway/normalize';
+import type { WahaMessagePayload, WahaWebhookEnvelope } from '../types/gateway';
 import { fakeProvider } from '../sanad/llm/fake';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { runFunnelTurn, storeInboundFile, type FunnelTurnDeps } from '../sanad/funnel/runner';
@@ -26,7 +28,10 @@ async function main() {
     sanadLog.info('test', 'Skipped funnel purge: FIRESTORE_EMULATOR_HOST not set'); return;
   }
   const projectId = `demo-sanad-purge-${randomUUID().slice(0, 8)}`;
-  const app = initializeApp({ projectId }, projectId), db = getFirestore(app);
+  const app = initializeApp({ projectId }), db = getFirestore(app);
+  await db.doc('sanad_test/warmup').get();
+  // save.ts uses the default app; import it only after Firestore has warmed up under the guard.
+  const { saveHistoricalGatewayMessage, saveGatewayInboundMessage } = await import('../gateway/save');
   const blobStore = memoryBlobStore(), provider = fakeProvider(raw);
   const deps: FunnelTurnDeps = { db, blobStore, search: null,
     env: { NODE_ENV: 'test', SANAD_ID_PEPPER: 'purge-test-only-'.repeat(3) },
@@ -62,7 +67,7 @@ async function main() {
     return { label, convId: first.convId, ref, subjectId: original.subjectId as string,
       fileId: file.file!.fileId, numberHash: original.numberHash as string };
   }
-  const zeros = { retention: 0, erasure: 0, files: 0, skippedBusy: 0, errors: 0 };
+  const zeros = { retention: 0, erasure: 0, files: 0, gatewayMessages: 0, skippedBusy: 0, errors: 0 };
   try {
     assert.equal(RETENTION_DAYS, 89);
     const recent = await build('recent', 88), old = await build('old', 90), paid = await build('paid', 120);
@@ -109,7 +114,8 @@ async function main() {
     assert.deepEqual((await paid.ref.get()).data(), paidBefore, 'idle paid subscriber stays untouched');
     assert.equal((await db.doc(`sanad_files/${paid.fileId}`).get()).data()?.status, 'active');
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), zeros);
-    assert.deepEqual(await purgeConversation({ db, blobStore }, old.convId, 'retention', NOW), { files: 0, messages: 0 });
+    assert.deepEqual(await purgeConversation({ db, blobStore }, old.convId, 'retention', NOW),
+      { files: 0, messages: 0, gatewayMessages: 0 });
 
     const erased = await build('erasure', 0);
     clock = NOW + 100;
@@ -185,7 +191,121 @@ async function main() {
       await backlog.commit();
       assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 201 });
     }
-    sanadLog.info('test', 'Passed emulator retention, erasure isolation, evidence retention, leases and repeat runs');
+    // Gateway fixtures use real message ids so the real save paths exercise tombstone deduplication.
+    async function gatewayFixture(label: string, atMs: number, count = 3, publicLatest = false) {
+      const convId = `gateway-purge-${label}`, session = `purge-${label}-${randomUUID().slice(0, 8)}`;
+      const phone = '201000000001', gatewayId = buildGatewayConversationId(session, phone);
+      const ref = conversationRef(db, convId), gatewayRef = db.collection('gateway_conversations').doc(gatewayId);
+      await ensureConversation(db, { convId, transport: 'gateway', numberHash: `hash-${label}`, nowMs: atMs,
+        gateway: { conversationId: gatewayId, session } });
+      await ref.update({ 'state.lastGenuineInboundMs': atMs });
+      const ownership = { owner: 'sanad', reason: 'new_after_go_live', decidedBy: 'system', sinceMs: atMs,
+        seq: 1, protected: true, convId };
+      await gatewayRef.set({ id: gatewayId, sanad: ownership, lastMessage: 'private preview',
+        lastMessageAt: Timestamp.fromMillis(atMs + count - 2) });
+      const batch = db.batch(), messages = [];
+      for (let i = 0; i < count; i++) {
+        const providerMessageId = `false_${phone}@c.us_${label}-${i}`;
+        const id = gatewayDedupKey(session, providerMessageId), messageRef = db.collection('gateway_messages').doc(id);
+        const data = { id, conversationId: gatewayId, direction: i % 2 ? 'outbound' : 'inbound',
+          type: i === 0 ? 'document' : 'text', timestamp: Timestamp.fromMillis(atMs + i - 1), privacy: 'sanad',
+          providerMessageId, dedupKey: id, content: i === 0 ? { caption: 'private CV', fileName: 'private.pdf',
+            mediaUrl: 'http://127.0.0.1/private' } : { text: 'private text' },
+          metadata: { profileName: 'private name', unrelated: 'keep' }, sanadFileId: 'private-file' };
+        batch.set(messageRef, data); messages.push({ ref: messageRef, data });
+      }
+      const publicRef = db.collection('gateway_messages').doc(`${convId}-public`);
+      const publicData = { conversationId: gatewayId, direction: 'outbound', type: 'text', content: { text: 'sales reply' },
+        timestamp: Timestamp.fromMillis(publicLatest ? atMs + count : atMs - 2), metadata: { profileName: 'sales name' } };
+      batch.set(publicRef, publicData);
+      if (publicLatest) batch.update(gatewayRef, { lastMessage: 'sales reply', lastMessageAt: publicData.timestamp });
+      const outbox = [], acks = [];
+      for (let i = 0; i < 3; i++) {
+        const entry = db.collection('sanad_outbox').doc(`${convId}-entry-${i}`);
+        const ack = db.collection('sanad_outbox_acks').doc(`${convId}-ack-${i}`);
+        batch.set(entry, { convId, createdAtMs: atMs + i - 1, text: 'private reply', status: 'sent' });
+        batch.set(ack, { entryId: entry.id, providerMessageId: `reply-${i}`, session });
+        outbox.push(entry); acks.push(ack);
+      }
+      // Multiple index rows for the same entry must all go away.
+      const extraAck = db.collection('sanad_outbox_acks').doc(`${convId}-extra-ack`);
+      batch.set(extraAck, { entryId: outbox[0].id, session });
+      const work = [];
+      for (const [i, status] of ['done', 'skipped', 'done', 'pending'].entries()) {
+        const item = db.collection('sanad_gateway_work').doc(`${convId}-work-${i}`);
+        batch.set(item, { gatewayConversationId: gatewayId, status, atMs: i === 3 ? atMs - 1 : atMs + i - 1 });
+        work.push(item);
+      }
+      await batch.commit();
+      return { convId, ref, gatewayRef, ownership, messages, publicRef, publicData, outbox, acks, extraAck, work,
+        envelope: { id: randomUUID(), timestamp: atMs, event: 'message', session, metadata: { brandId: 'test', label: 'test' },
+          payload: { id: messages[0].data.providerMessageId, timestamp: (atMs - 1) / 1000, from: `${phone}@c.us`,
+            to: '201999999999@c.us', type: 'document', body: 'private CV', hasMedia: true,
+            media: { mimetype: 'application/pdf', filename: 'private.pdf' } } } as WahaWebhookEnvelope<WahaMessagePayload> };
+    }
+    async function assertTombstone(message: Awaited<ReturnType<typeof gatewayFixture>>['messages'][number], reason: string) {
+      const data = (await message.ref.get()).data()!;
+      assert.deepEqual(data.content, { purged: true });
+      assert.ok(data.purgedAt instanceof Timestamp); assert.equal(data.purgeReason, reason);
+      for (const field of ['id', 'direction', 'type', 'timestamp', 'conversationId', 'privacy', 'providerMessageId', 'dedupKey'] as const)
+        assert.deepEqual(data[field], message.data[field], `tombstone preserves ${field}`);
+      assert.equal('sanadFileId' in data, false);
+      assert.deepEqual(data.metadata, { unrelated: 'keep' });
+    }
+    const gatewayOld = await gatewayFixture('retention', NOW - 90 * DAY, 203);
+    const gatewayPaid = await gatewayFixture('paid', NOW - 120 * DAY);
+    await gatewayPaid.ref.update({ 'state.paid': paidBefore.state.paid });
+    const gatewayPaidBefore = (await gatewayPaid.ref.get()).data();
+    // The same fenced lease protects gateway data as simulator data.
+    await acquireLease(db, gatewayOld.convId, 'gateway-inflight', NOW);
+    assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, skippedBusy: 1 });
+    assert.deepEqual((await gatewayOld.messages[0].ref.get()).data(), gatewayOld.messages[0].data);
+    await releaseLease(db, gatewayOld.convId, 'gateway-inflight');
+    assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 1, gatewayMessages: 203 });
+    for (const message of gatewayOld.messages) await assertTombstone(message, 'retention');
+    assert.deepEqual((await gatewayOld.publicRef.get()).data(), gatewayOld.publicData);
+    assert.equal((await gatewayOld.gatewayRef.get()).data()?.lastMessage, '[محتوى سند اتمسح]');
+    assert.deepEqual((await gatewayOld.gatewayRef.get()).data()?.sanad, gatewayOld.ownership);
+    for (const ref of [...gatewayOld.outbox, ...gatewayOld.acks, gatewayOld.extraAck, ...gatewayOld.work.slice(0, 3)])
+      assert.equal((await ref.get()).exists, false);
+    assert.equal((await gatewayOld.work[3].get()).data()?.status, 'pending');
+    assert.deepEqual((await gatewayPaid.ref.get()).data(), gatewayPaidBefore);
+    for (const message of gatewayPaid.messages) assert.deepEqual((await message.ref.get()).data(), message.data);
+    for (const ref of [...gatewayPaid.outbox, ...gatewayPaid.acks, ...gatewayPaid.work]) assert.equal((await ref.get()).exists, true);
+
+    assert.equal(await saveHistoricalGatewayMessage(gatewayOld.envelope), 'duplicate');
+    const redelivered = await saveGatewayInboundMessage(gatewayOld.envelope, {
+      sanadGate: async () => ({ routing: 'off', goLiveAtMs: null }),
+    });
+    assert.ok(redelivered.saved && redelivered.duplicate);
+    await assertTombstone(gatewayOld.messages[0], 'retention');
+    // Repeating retention never counts old tombstones as freshly purged messages.
+    await gatewayOld.ref.update({ 'state.lastGenuineInboundMs': NOW - 90 * DAY });
+    assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 1 });
+
+    const gatewayErased = await gatewayFixture('erasure', NOW - 10_000, 203);
+    const requestMs = NOW - 10_000;
+    await gatewayErased.ref.update({ revokedSubjects: ['revoked-gateway-subject'],
+      purge: { dueAtMs: requestMs, reason: 'erasure' }, 'state.erasureRequestedAtMs': requestMs });
+    assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, erasure: 1, gatewayMessages: 2 });
+    for (const message of gatewayErased.messages.slice(0, 2)) await assertTombstone(message, 'erasure');
+    for (const message of gatewayErased.messages.slice(2)) assert.deepEqual((await message.ref.get()).data(), message.data);
+    for (const ref of [...gatewayErased.outbox.slice(0, 2), ...gatewayErased.acks.slice(0, 2), gatewayErased.extraAck,
+      ...gatewayErased.work.slice(0, 2)]) assert.equal((await ref.get()).exists, false);
+    for (const ref of [gatewayErased.outbox[2], gatewayErased.acks[2], ...gatewayErased.work.slice(2)])
+      assert.equal((await ref.get()).exists, true);
+    assert.equal((await gatewayErased.gatewayRef.get()).data()?.lastMessage, 'private preview');
+    assert.deepEqual((await gatewayErased.publicRef.get()).data(), gatewayErased.publicData);
+    assert.deepEqual((await gatewayErased.gatewayRef.get()).data()?.sanad, gatewayErased.ownership);
+    assert.equal(await saveHistoricalGatewayMessage(gatewayErased.envelope), 'duplicate');
+    await assertTombstone(gatewayErased.messages[0], 'erasure');
+    // A public latest message keeps its preview even when older private messages are tombstoned.
+    const publicLatest = await gatewayFixture('public-latest', NOW - 90 * DAY, 3, true);
+    assert.deepEqual(await purgeConversation({ db, blobStore }, publicLatest.convId, 'retention', NOW),
+      { files: 0, messages: 0, gatewayMessages: 3 });
+    assert.equal((await publicLatest.gatewayRef.get()).data()?.lastMessage, 'sales reply');
+    assert.deepEqual((await publicLatest.publicRef.get()).data(), publicLatest.publicData);
+    sanadLog.info('test', 'Passed simulator and gateway retention, erasure isolation, tombstone dedup, leases and repeat runs');
   } finally {
     for (const collection of await db.listCollections()) await db.recursiveDelete(collection);
     await deleteApp(app);
