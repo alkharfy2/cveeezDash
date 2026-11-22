@@ -64,7 +64,10 @@ export interface InboundFile {
 }
 
 export interface InboundMessage {
-  /** The transport's message id — the idempotency key. */
+  /**
+   * The transport's message id — the idempotency key. Opaque: Phase E passes a keyed hash of the WhatsApp
+   * message id, never the raw id (which can contain the phone number); dedup markers and consent records keep it.
+   */
   id: string;
   atMs: number;
   kind: InboundKind;

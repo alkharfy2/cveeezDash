@@ -48,4 +48,12 @@ for (const [input, expected] of [
 for (const suffix of 'finance financial capital fund money bank insurance agency solutions consulting services digital studio design media cloud systems network academy center works team energy engineering construction build homes house legal law health care clinic education school college university travel store shop market express international world today news life live plus top vip art africa arab'.split(' ')) {
   assert.equal(scrubContacts(`محاسب - acme.${suffix}`), 'محاسب', suffix);
 }
+// Round 2 — N5: dotted titles with capitals are not hosts; lower-case multi-label hosts still are.
+for (const title of ['Sr.Civil.Engineer', 'B.Sc.Hons', 'Senior Sr.Civil.Engineer - B.Sc.Hons']) {
+  assert.equal(scrubContacts(title), title, title);
+  assert.equal(containsContact(title), false, title);
+}
+for (const host of ['careers.acme.finance', 'jobs.company.co.uk', 'careers.acme.unknownsuffix']) {
+  assert.equal(scrubContacts(`مهندس مدني - ${host}`), 'مهندس مدني', host);
+}
 sanadLog.info('test', 'Contact leakage and ordinary-title tables passed');

@@ -829,5 +829,51 @@ async function main(): Promise<void> {
     if (method === 'extractCv') assert.equal(count(f, 'extractCv'), 2);
   }
   console.log('✓ human return prompts, service exceptions and immutable state across every tested transition');
+
+  // Round 2 — N3: a paid conversation without processing consent is returned to the consent notice.
+  {
+    const s = state('consent'); s.consent = null; s.owner = 'human';
+    s.paid = { activationId: 'a1', atMs: 3, by: 'staff' };
+    s.handoff = { reason: 'subscribe', atMs: 4, inboundId: 'sub', resumeStage: 'consent' };
+    const f = fake();
+    const r = await run(s, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f);
+    assert.equal(r.state.stage, 'consent'); assert.equal(r.state.owner, 'sanad'); assert.equal(text(r), copy.CONSENT_NOTICE_V1);
+    assert.equal(r.state.onboarding, null);
+    // Consent then starts onboarding (paid), never the free preview.
+    const g = await run(r.state, inbound('موافق'), f);
+    assert.equal(g.state.stage, 'onboarding'); assert.equal(count(f, 'previewAvailability'), 0);
+  }
+  // Round 2 — N4: once a voice intake was transcribed, an extraction without a provider keeps the attempt.
+  for (const error of ['no_provider', 'budget_exhausted'] as const) {
+    const f = fake({ extract: [{ ok: false, error }] });
+    const r = await run(state('awaiting_cv'), inbound('', 'voice', file('voice')), f);
+    assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'transcribe'), 1);
+    assert.equal(count(f, 'releaseExtraction'), 0, `${error}: transcription already ran`);
+    assert.equal(text(r), copy.FREE_BUSY);
+  }
+  {
+    // Typed CV text: nothing ran, so the attempt is still given back.
+    const f = fake({ extract: [{ ok: false, error: 'no_provider' }] });
+    await run(state('awaiting_cv'), inbound('أنا محاسب تكاليف خبرة خمس سنين في مدينة نصر وبشتغل على SAP وExcel'), f);
+    assert.equal(count(f, 'releaseExtraction'), 1);
+  }
+  // Round 2 — F7 rest: a long payment/subscription question at the card or in onboarding reaches a human.
+  {
+    const long = 'I would like to subscribe to Sanad. Please tell me the payment instructions so I can complete it today.';
+    assert.ok(long.length >= 80);
+    for (const stage of ['card', 'editing'] as const) {
+      const f = fake(); const r = await run(state(stage), inbound(long), f);
+      assert.ok(r.handoff); assert.equal(r.state.owner, 'human'); assert.equal(count(f, 'applyCorrection'), 0);
+    }
+    const o = state('onboarding'); o.paid = { activationId: 'a2', atMs: 3, by: 'staff' };
+    o.onboarding = { step: 'salary', retries: 0, answers: {} };
+    const f = fake(); const r = await run(o, inbound('محدش رد عليا من امبارح بخصوص الاشتراك، ازاي ادفع باقي المبلغ لو سمحت؟ مستني رد'), f);
+    assert.equal(r.handoff?.reason, 'payment');
+    // A long CV text in awaiting_cv that mentions «اشتراك» is still a CV (cap 80 there).
+    const g = fake();
+    const cv = await run(state('awaiting_cv'), inbound('محاسب خبرة سبع سنين، عندي اشتراك في نقابة التجاريين، بشتغل على Odoo وExcel في شركة مقاولات بالجيزة'), g);
+    assert.equal(cv.handoff, null); assert.equal(count(g, 'extractCv'), 1);
+  }
+  console.log('✓ round-2 fixes: paid return needs consent, no refund after a paid transcription, long payment questions');
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

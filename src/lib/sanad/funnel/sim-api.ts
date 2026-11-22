@@ -5,9 +5,24 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { getSanadRuntime } from '../config';
 import { getSanadLlmProviders, getSanadTranscribers } from '../llm/providers';
 import { providerRefusal, type SanadEnv } from '../llm/types';
+import type { SanadBlobStore } from '../storage/blob-store';
+import { purgeFile } from '../storage/files';
+import { SANAD_FORWARDS_COLLECTION } from './forwards';
 import { privateR2Store, SanadStorageMisconfigured } from '../storage/r2-private';
 import { conversationIdFor, numberHashFor, sanadIdKey, SanadIdKeyMissing, simChatKey, simNumberKey } from './ids';
 import { conversationRef, type Conversation } from './store';
+
+/**
+ * Purge a simulator upload whose turn did not commit — unless a private forward for the same inbound already
+ * committed and references it (that record owns the screenshot; a retry finds it and returns its status).
+ */
+export async function purgeUnownedSimUpload(deps: { db: Firestore; blobStore: SanadBlobStore },
+  input: { convId: string; inboundId: string; fileId: string }): Promise<'purged' | 'kept'> {
+  const forward = await deps.db.collection(SANAD_FORWARDS_COLLECTION).doc(`${input.convId}_${input.inboundId}`).get();
+  if (forward.data()?.fileId === input.fileId) return 'kept';
+  await purgeFile({ db: deps.db, store: deps.blobStore }, input.fileId);
+  return 'purged';
+}
 
 export function simCapabilities(db: Firestore, env: SanadEnv) {
   const providers = getSanadLlmProviders(env, { db, pool: 'free' });

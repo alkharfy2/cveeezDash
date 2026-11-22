@@ -13,6 +13,7 @@ import { runSanadPurge } from '../sanad/funnel/purge';
 import { runFunnelTurn, resetSimConversation } from '../sanad/funnel/runner';
 import { conversationIdFor } from '../sanad/funnel/ids';
 import { conversationRef, ensureConversation } from '../sanad/funnel/store';
+import { purgeUnownedSimUpload } from '../sanad/funnel/sim-api';
 import { COL } from '../sanad/jobs/store';
 import { sanadLog } from '../sanad/redact';
 
@@ -165,6 +166,15 @@ async function main() {
     assert.equal(await readFileForSubject({ db, store: blobStore }, file.fileId, conv.subjectId), null);
     await resetSimConversation(db, blobStore, erasedId);
     assert.equal((await freshRef.get()).exists, false);
+    // Round 2 (N2): a failed turn's upload cleanup keeps a screenshot that a committed forward references.
+    const owned = await storeFile({ db, store: blobStore }, { kind: 'image', subjectKey: 'subject-n2-test', bytes: Uint8Array.of(9, 9), contentType: 'image/png' });
+    const loose = await storeFile({ db, store: blobStore }, { kind: 'image', subjectKey: 'subject-n2-test', bytes: Uint8Array.of(8, 8), contentType: 'image/png' });
+    if (!owned.fileId || !loose.fileId) throw new Error('store failed');
+    await db.collection(SANAD_FORWARDS_COLLECTION).doc('sim_n2_inbound-1').create({ convId: 'sim_n2', fileId: owned.fileId, status: 'private', atMs: NOW });
+    assert.equal(await purgeUnownedSimUpload({ db, blobStore }, { convId: 'sim_n2', inboundId: 'inbound-1', fileId: owned.fileId }), 'kept');
+    assert.equal((await db.doc(`sanad_files/${owned.fileId}`).get()).data()?.status, 'active');
+    assert.equal(await purgeUnownedSimUpload({ db, blobStore }, { convId: 'sim_n2', inboundId: 'inbound-2', fileId: loose.fileId }), 'purged');
+    assert.equal((await db.doc(`sanad_files/${loose.fileId}`).get()).data()?.status, 'purged');
     sanadLog.info('test', 'Passed private forward intake, wrapper isolation, screenshots, dedup, paid wiring and purge');
   } finally {
     for (const collection of await db.listCollections()) await db.recursiveDelete(collection);

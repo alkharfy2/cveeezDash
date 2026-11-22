@@ -114,6 +114,7 @@ async function main() {
     const erased = await build('erasure', 0);
     clock = NOW + 100;
     await send(erased.label, 'امسح بياناتي');
+    const erasureId = `msg-${serial}`;
     const requestAt = clock;
     const rotated = (await erased.ref.get()).data()!;
     assert.notEqual(rotated.subjectId, erased.subjectId);
@@ -125,25 +126,21 @@ async function main() {
     const restarted = (await erased.ref.get()).data()!;
     const freshMessages = (await erased.ref.collection('messages').where('atMs', '>', requestAt).get()).size;
     assert.ok(freshMessages > 0);
-    // G7: delete old dedup ids (including phone-bearing ids) through the request time, across batches.
-    for (let offset = 0; offset < 405; offset += 400) {
-      const markers = db.batch();
-      for (let i = offset; i < Math.min(405, offset + 400); i++) {
-        markers.set(erased.ref.collection('inbound').doc(`201000000000:old-${i}`), { atMs: requestAt - 1 });
-      }
-      await markers.commit();
-    }
-    await erased.ref.collection('inbound').doc('201000000000:at-erasure').set({ atMs: requestAt });
-    await erased.ref.collection('inbound').doc('201000000000:fresh').set({ atMs: requestAt + 1 });
-    const freshMarkers = (await erased.ref.collection('inbound').where('atMs', '>', requestAt).get()).docs.map(doc => doc.id).sort();
+    // Round 2 (N1): dedup markers survive an erasure purge, so a redelivered erasure is a duplicate.
+    const markersBefore = (await erased.ref.collection('inbound').get()).docs.map(doc => doc.id).sort();
+    assert.ok(markersBefore.includes(erasureId));
     assert.deepEqual(await runSanadPurge({ db, blobStore }, clock), { ...zeros, erasure: 1, files: 1 });
     assert.equal((await db.doc(`sanad_files/${erased.fileId}`).get()).data()?.status, 'purged');
     const freshFile = (await db.doc(`sanad_files/${fresh.file!.fileId}`).get()).data()!;
     assert.equal(freshFile.status, 'active'); assert.ok(blobStore.contents.has(freshFile.objectKey));
     assert.equal((await erased.ref.collection('messages').where('atMs', '<=', requestAt).get()).size, 0);
     assert.equal((await erased.ref.collection('messages').get()).size, freshMessages);
-    assert.equal((await erased.ref.collection('inbound').where('atMs', '<=', requestAt).get()).size, 0);
-    assert.deepEqual((await erased.ref.collection('inbound').get()).docs.map(doc => doc.id).sort(), freshMarkers);
+    assert.deepEqual((await erased.ref.collection('inbound').get()).docs.map(doc => doc.id).sort(), markersBefore);
+    const replay = await runFunnelTurn({ ...deps, nowMs: clock + 1 }, req(erased.label, { kind: 'inbound', adLead: false,
+      message: { id: erasureId, atMs: requestAt, kind: 'text', text: 'امسح بياناتي', file: null } }));
+    assert.equal(replay.status, 'duplicate', 'a redelivered erasure never erases the fresh start');
+    assert.equal((await db.doc(`sanad_files/${fresh.file!.fileId}`).get()).data()?.status, 'active');
+    assert.equal((await erased.ref.get()).data()?.subjectId, rotated.subjectId);
     assert.deepEqual((await erased.ref.get()).data()?.state, restarted.state);
     assert.equal((await erased.ref.get()).data()?.subjectId, rotated.subjectId);
     assert.deepEqual(await runSanadPurge({ db, blobStore }, clock), zeros);

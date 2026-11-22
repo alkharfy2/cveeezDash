@@ -103,8 +103,8 @@ export async function POST(request: NextRequest) {
     const result = await withSimUploadCleanup(stored.file?.fileId, () => runFunnelTurn({ ...ctx, nowMs }, { ...identity, transport: 'sim', synthetic: flag(body.synthetic),
       sim: { staffUid: op.uid, label }, input: { kind: 'inbound', adLead: doc.seq === 0 && flag(body.adLead),
         message: { ...stored, id, atMs: nowMs, text } } }), async fileId => {
-      const { purgeFile } = await import('@/lib/sanad/storage/files');
-      await purgeFile({ db: ctx.db, store: ctx.blobStore }, fileId);
+      const { purgeUnownedSimUpload } = await import('@/lib/sanad/funnel/sim-api');
+      await purgeUnownedSimUpload(ctx, { convId: identity.convId, inboundId: id, fileId });
     });
     return NextResponse.json({ status: result.status, replies: result.status === 'ok' ? result.replies : [],
       stage: result.status === 'ok' ? result.state.stage : doc.state.stage, owner: result.status === 'ok' ? result.state.owner : doc.state.owner });

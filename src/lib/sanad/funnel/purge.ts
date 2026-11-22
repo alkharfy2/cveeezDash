@@ -61,8 +61,9 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
     const ref = conversationRef(db, convId);
     result.messages = await deleteBatches(db, reason === 'retention' ? ref.collection('messages')
       : ref.collection('messages').where('atMs', '<=', requestMs));
-    await deleteBatches(db, reason === 'retention' ? ref.collection('inbound')
-      : ref.collection('inbound').where('atMs', '<=', requestMs));
+    // Dedup markers survive an erasure, so a redelivered erasure message is a duplicate, never a second erasure of
+    // the fresh start. They hold no personal data: the transport passes opaque (keyed-hash) message ids.
+    if (reason === 'retention') await deleteBatches(db, ref.collection('inbound'));
     // Filter the request time in code: a convId + atMs query would require a composite index.
     let forwards = db.collection(SANAD_FORWARDS_COLLECTION).where('convId', '==', convId).limit(200);
     for (;;) {

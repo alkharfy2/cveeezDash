@@ -4,13 +4,14 @@ import { scanEmails } from '../jobs/verify';
 
 const EMAIL_RUN = /[^\s<>"'«»،;:()[\]{}|]+@[^\s<>"'«»،;:()[\]{}|]+\.[^\s<>"'«»،;:()[\]{}|]+/gu;
 // Two-label hosts use known suffixes, preserving abbreviations such as B.Sc and Sr.Accountant.
-// Three or more valid ASCII labels also count as a host, including previously unseen suffixes.
+// Three or more valid lower-case ASCII labels also count as a host, including previously unseen suffixes;
+// matched case-sensitively so dotted titles such as «Sr.Civil.Engineer» or «B.Sc.Hons» survive.
 const TLDS = 'company|careers|online|global|group|email|jobs|info|site|tech|work|page|link|biz|com|net|org|gov|edu'
   + '|app|dev|xyz|pro|io|co|me|ly|ai|eg|sa|ae|qa|kw|bh|om|jo|lb|ma|tn|uk|us|de|fr|in|pk|tv|cc|gl|gd|to|ws'
   + '|finance|financial|capital|fund|money|bank|insurance|agency|solutions|consulting|services|digital|studio|design|media|cloud'
   + '|systems|network|academy|center|works|team|energy|engineering|construction|build|homes|house|legal|law|health|care|clinic'
   + '|education|school|college|university|travel|store|shop|market|express|international|world|today|news|life|live|plus|top|vip|art|africa|arab';
-const MULTILABEL_HOST = /(?<![\p{L}\p{N}_@.-])(?:[a-z0-9-]{1,63}\.){2,}[a-z]{2,24}(?![\p{L}\p{N}_-]|\.[a-z0-9-])(?:[/?#][^\s<>"'«»،|]*)?/giu;
+const MULTILABEL_HOST = /(?<![\p{L}\p{N}_@.-])(?:[a-z0-9-]{1,63}\.){2,}[a-z]{2,24}(?![\p{L}\p{N}_-]|\.[a-z0-9-])(?:[/?#][^\s<>"'«»،|]*)?/gu;
 const WEB_URL = /https?:\/\/[^\s<>"'«»،|]+|www\.[^\s<>"'«»،|]+/giu;
 const BARE_HOST = new RegExp(`(?<![\\p{L}\\p{N}_@-])`
   + `(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?\\.)+(?:${TLDS})(?![\\p{L}\\p{N}])(?:[/?#][^\\s<>"'«»،|]*)?`, 'giu');

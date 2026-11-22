@@ -191,7 +191,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (!r.ok) {
       if (r.error === 'budget_exhausted' || r.error === 'no_provider') {
-        await service(() => services.releaseExtraction({ replacement: releasedReplacement }), undefined);
+        // A voice intake already paid for its transcription: the attempt stays consumed.
+        if (!preClaimed) await service(() => services.releaseExtraction({ replacement: releasedReplacement }), undefined);
         reply(copy.FREE_BUSY); go('collecting');
       } else if (r.error === 'precheck' || r.error === 'not_cv' || r.error === 'unreadable') {
         if (r.error === 'precheck') await service(() => services.releaseExtraction({ replacement: releasedReplacement }), undefined);
@@ -331,7 +332,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     const resume = s.handoff?.resumeStage ?? s.stage;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
-    if (s.paid) {
+    if (s.paid && !s.consent) toConsent();
+    else if (s.paid) {
       if (resume === 'active' || s.stage === 'active') go('active');
       else if (s.onboarding) { go('onboarding'); reply(onboarding.questionFor(s.onboarding.step)); }
       else startOnboarding();
@@ -361,7 +363,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return false;
   }
   async function interceptPayment(text: string): Promise<boolean> {
-    if (s.stage === 'new' || s.stage === 'routing' || text.trim().length >= 80 || grammar.looksLikeJobPost(text)) return false;
+    // Corrections and onboarding answers are not CV texts, so a longer payment question is still caught there.
+    const cap = s.stage === 'card' || s.stage === 'editing' || s.stage === 'onboarding' ? 300 : 80;
+    if (s.stage === 'new' || s.stage === 'routing' || text.trim().length >= cap || grammar.looksLikeJobPost(text)) return false;
     const intent = grammar.paywallIntent(text);
     if (intent !== 'payment' && intent !== 'subscribe') return false;
     await handoff(intent); return true;
