@@ -89,6 +89,12 @@ for (const entry of SANAD_ENTRY_POINTS) {
   assert.deepEqual(exportedMethods(source), [...entry.methods].sort(), `${entry.path}: exported HTTP methods`);
 
   switch (entry.guard) {
+    case 'conversation-access':
+      assert.equal(entry.kind, 'api', entry.path);
+      for (const name of ['requireOperator', 'canSeeConversation', 'canAccessConversationBrand']) {
+        assert(nodes.some(node => calls(node, name)), `${entry.path}: must call ${name}`);
+      }
+      break;
     case 'cron-secret':
       assert.equal(entry.kind, 'cron', entry.path);
       assert(nodes.some(node => ts.isPropertyAccessExpression(node) && node.getText(source) === 'process.env.CRON_SECRET'),

@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import { useCustomer360Slots } from '@/components/inbox/customer-360-slots';
 import { SideControlsCard, SideControlsRail, type SideControlsProps } from './chat-panel/side-controls';
+import { SanadControl, useSanadControl } from './chat-panel/sanad-controls';
 import { useRouter } from 'next/navigation';
 import { LazyEmojiPicker } from './emoji-picker-lazy';
 import { FunnelUnlockBanner } from './funnel-unlock-banner';
@@ -201,6 +202,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   // «ملف العميل» is showing (xl+, open or folded) → the conversation controls live there and the
   // desktop header keeps only who the client is. Below xl the header keeps everything.
   const c360Slots = useCustomer360Slots();
+  const sanadControl = useSanadControl(conversation?.id, channel, conversation?.sanad);
   const inPanel = !!(c360Slots.card || c360Slots.rail);
 
   const gatewayBrands = useGatewayBrands(); // seeds + owner-added, so runtime brands resolve
@@ -1985,6 +1987,8 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     assignedModeratorId: conversation.assignedModeratorId,
     canManageOwnership: canUnlockOwnership,
     signals: ratingBadge || qcBadge ? <>{ratingBadge}{qcBadge}</> : undefined,
+    sanadControl: <SanadControl control={sanadControl} />,
+    sanadRail: <SanadControl control={sanadControl} compact />,
   } : null;
 
   return (
@@ -2572,6 +2576,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       </div>
 
       {/* The header's controls, rendered inside «ملف العميل» (open → cards, folded → icon rail). */}
+      {!inPanel && channel === 'gateway' && <div className="shrink-0 px-3"><SanadControl control={sanadControl} /></div>}
       {sideControls && c360Slots.card && createPortal(<SideControlsCard {...sideControls} />, c360Slots.card)}
       {sideControls && c360Slots.rail && createPortal(<SideControlsRail {...sideControls} />, c360Slots.rail)}
 

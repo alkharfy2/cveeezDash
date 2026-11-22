@@ -11,6 +11,7 @@ export interface MessageItem {
   direction: 'inbound' | 'outbound';
   type: string;
   content: {
+    purged?: boolean;
     text?: string;
     caption?: string;
     fileName?: string;
@@ -40,6 +41,8 @@ export interface MessageItem {
   transcriptionStatus?: 'done' | 'failed';
   transcriptionAttempts?: number;
   sentBy?: string;
+  privacy?: 'sanad' | 'sales';
+  sanadDryRun?: boolean;
   sentByName?: string;
   aiProvider?: string; // which engine produced an AI reply (gemini / diffgemma-fallback / …) — shown as an internal badge
   timestamp: { seconds: number };

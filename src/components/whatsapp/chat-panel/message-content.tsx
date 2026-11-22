@@ -19,7 +19,9 @@ import {
   Play,
   Pause,
   Copy,
+  Lock,
 } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { Badge } from '@/components/ui/badge';
 import { apiFetch } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
@@ -220,6 +222,27 @@ function VoiceMessagePlayer({ src }: { src: string }) {
 }
 
 export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; channel?: WhatsAppChannel }) {
+  const { t } = useLanguage();
+  const purged = msg.content.purged === true;
+  const privateFile = msg.privacy === 'sanad' && !msg.content.mediaUrl
+    && ['image', 'video', 'audio', 'document', 'sticker', 'file', 'voice', 'pdf'].includes(msg.type);
+  // Every other message (all channels) renders exactly as before, with no extra wrapper.
+  if (!purged && !privateFile && msg.sentBy !== 'sanad-system' && msg.sanadDryRun !== true) {
+    return <MessageBody msg={msg} channel={channel} />;
+  }
+  return <div className="min-w-0 space-y-1">
+    {(msg.direction === 'outbound' && msg.sentBy === 'sanad-system' || msg.sanadDryRun === true) &&
+      <div className="flex flex-wrap items-center gap-1 text-[10px]">
+        {msg.direction === 'outbound' && msg.sentBy === 'sanad-system' && <span>{t('inbox.sanad.name')}</span>}
+        {msg.sanadDryRun === true && <Badge variant="outline" className="text-[10px]">{t('inbox.sanad.dry_run')}</Badge>}
+      </div>}
+    {purged ? <p className="text-sm text-muted-foreground">{t('inbox.sanad.purged')}</p>
+      : privateFile ? <p className="flex items-center gap-2 text-sm"><Lock className="h-4 w-4 shrink-0" />{t('inbox.sanad.private_file')}</p>
+        : <MessageBody msg={msg} channel={channel} />}
+  </div>;
+}
+
+function MessageBody({ msg, channel = 'cveeez' }: { msg: MessageItem; channel?: WhatsAppChannel }) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [copiedTranscript, setCopiedTranscript] = useState(false);
   // Manual voice-note transcription (the 📝 line is written server-side on arrival, but that can

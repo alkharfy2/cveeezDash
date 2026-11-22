@@ -43,6 +43,8 @@ export interface SideControlsProps {
   canManageOwnership: boolean;
   /** Rating / QC badges, when the conversation has them. */
   signals?: ReactNode;
+  sanadControl?: ReactNode;
+  sanadRail?: ReactNode;
 }
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('') || '؟';
@@ -88,6 +90,7 @@ export function SideControlsCard(p: SideControlsProps) {
     <div className="space-y-3">
       <section className={card} aria-label="التحكم في المحادثة">
         {heading(<SlidersHorizontal size={16} className="text-primary" />, 'التحكم')}
+        {p.sanadControl}
         <div className={cn('flex items-center justify-between gap-2 rounded-xl px-3 py-2', p.aiPaused ? 'bg-orange-50 dark:bg-orange-950/30' : 'bg-emerald-50 dark:bg-emerald-950/30')}>
           <div className="flex min-w-0 items-center gap-2">
             {p.aiPaused
@@ -178,6 +181,7 @@ export function SideControlsRail(p: SideControlsProps) {
   const stageCfg = p.stage ? LEAD_STAGE_CONFIG[p.stage] : null;
   return (
     <div className="flex flex-col items-center gap-2 py-3">
+      {p.sanadRail}
       <Button
         variant="ghost"
         size="icon"

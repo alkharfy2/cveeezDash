@@ -103,6 +103,11 @@ function convSignature(c: ConversationItem): string {
     (x.stageOverride as string) ?? '',
     (x.hasReceivedQuote as boolean) ?? false,
     (x.optedOut as boolean) ?? false,
+    c.sanad?.seq ?? 0,
+    c.sanad?.owner ?? '',
+    c.sanad?.stage ?? '',
+    c.sanad?.stopped ?? false,
+    c.sanad?.handoff?.reason ?? '',
     // حقول التغطية. من غيرها، محادثة بتتحوّل من «تغطية» لـ«بتاعتي» (أو العكس)
     // بتفضل شايلة الشارة القديمة — التوقيع ما بيتغيّرش فـ`setSelectedConv` ما
     // بتتنفّذش أصلاً. نفس فخ `ownerLocked` اللي فوق.

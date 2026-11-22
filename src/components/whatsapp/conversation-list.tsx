@@ -75,6 +75,10 @@ export interface ConversationItem {
   brandId?: string;
   channelNumberId?: string;
   channelNumberDisplay?: string;
+  sanad?: {
+    owner: 'sanad' | 'human'; seq: number; protected: boolean; stage?: string; stopped?: boolean;
+    handoff?: { reason: string } | null;
+  } | null;
   /** The AI stood down overnight, sent a holding line, and queued this for the morning. */
   needsMorningReview?: boolean;
   aiStuckReason?: string;

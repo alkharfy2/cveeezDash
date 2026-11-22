@@ -1,10 +1,16 @@
 export const SANAD_ENTRY_POINTS: readonly {
   path: string;
   kind: 'api' | 'cron' | 'page';
-  guard: 'cron-secret' | 'admin' | 'signed-link' | 'admin-api-only';
+  guard: 'cron-secret' | 'admin' | 'signed-link' | 'admin-api-only' | 'conversation-access';
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/sanad/gateway/conversation/route.ts', kind: 'api', guard: 'conversation-access', methods: ['GET', 'POST'],
+    note: 'Operators need both conversation visibility and brand access, rechecked in the ownership transaction.' },
+  { path: 'src/app/api/sanad/gateway/session/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
+    note: 'Explicit admin role after requireOperator gates inventory, counts and mode changes.' },
+  { path: 'src/app/dashboard/sanad/gateway/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
+    note: 'Inventory and settings only use the admin Sanad API; no browser Firebase data access.' },
   { path: 'src/app/api/cron/sanad-purge/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
     note: 'CRON_SECRET bearer gates physical retention and erasure purges; disabled Sanad is inert.' },
   { path: 'src/app/api/cron/sanad-gateway-tick/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET', 'POST'],

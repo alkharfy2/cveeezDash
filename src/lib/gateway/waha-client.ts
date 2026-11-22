@@ -70,6 +70,35 @@ export async function wahaListChats(session: string, limit = 300): Promise<strin
   }
 }
 
+/** Keep the timeout alive through JSON consumption, including a stalled response body. */
+async function wahaInventoryPage(path: string): Promise<{ status: number; data: unknown }> {
+  if (!isWahaConfigured()) throw new Error('WAHA not configured');
+  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(`${WAHA_BASE}${path}`, { headers: { 'X-Api-Key': WAHA_KEY }, signal: controller.signal });
+    if (response.status === 404) return { status: 404, data: null };
+    if (!response.ok) throw new Error(`WAHA HTTP ${response.status}`);
+    return { status: response.status, data: await response.json() };
+  } finally { clearTimeout(timeout); }
+}
+
+/** A single unfiltered source page: pagination includes groups even though inventory excludes them. */
+export async function wahaChatOverviewPage(session: string, offset: number): Promise<{ ids: unknown[]; hasMore: boolean }> {
+  const { status, data } = await wahaInventoryPage(`/api/${encodeURIComponent(session)}/chats/overview?limit=100&offset=${offset}`);
+  if (status === 404) throw new Error('WAHA HTTP 404');
+  if (!Array.isArray(data)) throw new Error('WAHA invalid chat page');
+  return { ids: data.map(row => row?.id), hasMore: data.length >= 100 };
+}
+
+export async function wahaLidsPage(session: string, offset: number): Promise<{
+  pairs: { lid?: unknown; pn?: unknown }[]; hasMore: boolean; unavailable?: boolean;
+}> {
+  const { status, data } = await wahaInventoryPage(`/api/${encodeURIComponent(session)}/lids?limit=100&offset=${offset}`);
+  if (status === 404) return { pairs: [], hasMore: false, unavailable: true };
+  if (!Array.isArray(data) || data.some(row => !row || typeof row !== 'object')) throw new Error('WAHA invalid lids page');
+  return { pairs: data, hasMore: data.length >= 100 };
+}
+
 /**
  * قايمة محادثات الجلسة **كاملة** مع بياناتها — بترقيم صفحات حقيقي.
  *

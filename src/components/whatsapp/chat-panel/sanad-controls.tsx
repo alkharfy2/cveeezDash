@@ -1,0 +1,85 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { apiFetch } from '@/lib/api-client';
+import type { ConversationItem } from '../conversation-list';
+
+interface SanadSnapshot {
+  eligible: boolean; action: 'transfer' | 'return'; reasonIfNot?: string; sessionMode: string;
+  sanad: { owner: string; seq?: number; protected?: boolean; stopped?: boolean; stage?: string; handoff?: { reason: string } | null } | null;
+}
+class SanadApiError extends Error {}
+export function useSanadControl(conversationId: string | undefined, channel: string, liveSanad?: ConversationItem['sanad']) {
+  const key = channel === 'gateway' ? conversationId : undefined;
+  const [state, setState] = useState<{ key: string; data: SanadSnapshot } | null>(null);
+  const [error, setError] = useState<{ key: string; text: string } | null>(null);
+  const [pending, setPending] = useState(false);
+  const request = useRef<{ key: string; promise: Promise<SanadSnapshot> } | null>(null);
+  const active = useRef(key), posting = useRef(false);
+  const { t } = useLanguage();
+  active.current = key;
+  useEffect(() => {
+    let cancelled = false;
+    setError(null);
+    if (!key) { request.current = null; setState(null); return; }
+    if (request.current?.key !== key) request.current = { key, promise: (async () => {
+      const response = await apiFetch(`/api/sanad/gateway/conversation?conversationId=${encodeURIComponent(key)}`, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new SanadApiError(data.error);
+      return data as SanadSnapshot;
+    })() };
+    void request.current.promise.then(data => { if (!cancelled) setState({ key, data }); })
+      .catch(e => { if (!cancelled) setError({ key, text: e instanceof SanadApiError ? e.message : '' }); });
+    return () => { cancelled = true; };
+  }, [key]);
+  const snapshot = state && state.key === key ? state.data : null;
+  // Reuse the inbox's existing live conversation stream for stage/ownership; eligibility is fetched only on open.
+  const data = snapshot && liveSanad && liveSanad.seq >= (snapshot.sanad?.seq ?? 0)
+    ? { ...snapshot, sanad: liveSanad, eligible: snapshot.eligible && liveSanad.owner === 'human' && !liveSanad.stopped,
+      action: liveSanad.protected ? 'return' as const : 'transfer' as const } : snapshot;
+  async function act() {
+    if (!key || !data?.eligible || posting.current) return;
+    if (!window.confirm(t(data.action === 'return' ? 'inbox.sanad.confirm_return' : 'inbox.sanad.confirm_transfer'))) return;
+    posting.current = true; setPending(true); setError(null);
+    try {
+      const response = await apiFetch('/api/sanad/gateway/conversation', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: key, action: data.action }) });
+      const body = await response.json();
+      if (!response.ok) throw new SanadApiError(body.error);
+      if (active.current === key) setState({ key, data: { ...data, eligible: false,
+        sanad: body.sanad !== undefined ? body.sanad : { owner: 'sanad', stage: body.stage,
+          seq: (data.sanad?.seq ?? 0) + 1, handoff: null } } });
+    } catch (e) {
+      if (active.current === key) setError({ key, text: e instanceof SanadApiError ? e.message : '' });
+    } finally { posting.current = false; setPending(false); }
+  }
+  return { data, error: error && error.key === key ? error.text : null, pending, act };
+}
+export function SanadControl({ control, compact = false }: { control: ReturnType<typeof useSanadControl>; compact?: boolean }) {
+  const { t } = useLanguage(), { data, error, pending, act } = control;
+  if (!data) return error === null ? null : <p role="alert" className="break-words text-xs text-destructive">{error || t('inbox.sanad.error')}</p>;
+  if (!data.eligible && !data.sanad) return null;
+  const detail = data?.sanad?.handoff?.reason ?? data?.sanad?.stage;
+  const detailKey = detail ? `inbox.sanad.detail.${detail}` : '';
+  const detailText = detailKey && t(detailKey) !== detailKey ? t(detailKey) : '';
+  const row = <div className="min-w-0 space-y-1.5">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-xs text-muted-foreground">{t('inbox.sanad.name')}</span>
+      <Badge variant="secondary" className="max-w-full whitespace-normal text-[10px]">
+        {t(data?.sanad?.owner === 'sanad' ? 'inbox.sanad.owned' : 'inbox.sanad.human')}{detailText && ` · ${detailText}`}
+      </Badge>
+      {data?.eligible && <Button size="sm" variant="outline" className="h-8 min-h-0 px-2 text-xs" disabled={pending} onClick={() => void act()}>
+        {t(pending ? 'inbox.sanad.pending' : data.action === 'return' ? 'inbox.sanad.return' : 'inbox.sanad.transfer')}
+      </Button>}
+    </div>
+    {error !== null && <p role="alert" className="break-words text-xs text-destructive">{error || t('inbox.sanad.error')}</p>}
+  </div>;
+  if (!compact) return row;
+  return <Popover><PopoverTrigger asChild>
+    <Button variant="ghost" size="icon" className="h-9 w-9 min-h-0 rounded-xl text-xs" title={t('inbox.sanad.name')}>{t('inbox.sanad.name')}</Button>
+  </PopoverTrigger><PopoverContent side="left" className="w-72">{row}</PopoverContent></Popover>;
+}

@@ -155,7 +155,10 @@ export default function SanadSupplyPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="سند — الوظايف المتاحة" description="المرحلة B: وظايف عامة بتتجمع أوتوماتيك كل يوم شغل (تجربة جافة — مفيش أي رسالة بتتبعت)." />
-      <Link href="/dashboard/sanad/sim" className="inline-block text-sm text-primary underline">محاكي سند</Link>
+      <nav className="flex flex-wrap gap-4 text-sm text-primary underline">
+        <Link href="/dashboard/sanad/sim">محاكي سند</Link>
+        <Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link>
+      </nav>
       <div className="flex items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>{loading ? 'بيحمّل…' : 'تحديث'}</Button>
         <Button size="sm" onClick={() => void runNow()} disabled={running}>{running ? 'بيجمّع…' : 'شغّل التجميع دلوقتي'}</Button>

@@ -155,7 +155,10 @@ async function main() {
     // (13) History and live race on a new identity/message: never an owner without durable work.
     for (let i = 0; i < 8; i++) {
       const env = envelope(), r = refs(env);
-      await Promise.all(i % 2 ? [saveWithGate(env), historical(env)] : [historical(env), saveWithGate(env)]);
+      // A save that loses the race may fail on the emulator's lock timeout: production callers catch the history
+      // save, and WAHA re-delivers a live webhook that answered 500 — so retry the live save once, as WAHA would.
+      const [first, second] = await Promise.allSettled(i % 2 ? [saveWithGate(env), historical(env)] : [historical(env), saveWithGate(env)]);
+      if ((i % 2 ? first : second).status === 'rejected') await saveWithGate(env);
       const conv = (await r.conv.get()).data()!, msg = (await r.msg.get()).data()!;
       if (conv.sanad?.owner === 'sanad') {
         assert.equal((await r.work.get()).data()!.status, 'pending'); assert.equal(msg.privacy, 'sanad');

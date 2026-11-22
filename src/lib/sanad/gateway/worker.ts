@@ -8,6 +8,7 @@ import type { InboundFile } from '../funnel/types';
 import { sanadLog } from '../redact';
 import { purgeFile } from '../storage/files';
 import { parseGatewaySessions } from './config';
+import { gatewayIdentity } from './identity';
 import { flipToHuman, type GatewaySanadField } from './ownership';
 import { SANAD_GATEWAY_WORK_COLLECTION, type GatewayWorkItem } from './work';
 
@@ -49,9 +50,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       const gateway = await gatewayRef.get();
       if (!gateway.exists) throw new Error('GatewayConversationMissing');
       const g = gateway.data()!;
-      const phone = String(g.clientPhone ?? '').replace(/\D/g, '');
-      const lid = String(g.clientLid ?? '').split('@')[0].replace(/\D/g, '');
-      const numberKey = phone ? `gw:${phone}` : `gw-lid:${lid}`;
+      const { phone, lid, numberKey } = gatewayIdentity(gatewayConversationId, g);
       const turnDeps = { ...deps, env, runtime, nowMs: pickedAtMs,
         moderatorActive: () => deps.moderatorActive(String(g.brandId ?? 'unknown')) };
       const gatewayContext = { gatewayConversationId, session: item.session, workId: null,
