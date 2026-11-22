@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getSanadRuntime, type SanadRuntime } from '../config';
 import { sanadLog } from '../redact';
+import type { GatewayTurnContext } from '../gateway/turn';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { MAX_FILE_BYTES, purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION, storeFile } from '../storage/files';
 import { classifyFile, prepareInboundFile } from './cv-input';
@@ -19,6 +20,7 @@ import { FUNNEL_STATE_VERSION, type FunnelInput, type FunnelState, type HandoffE
 export interface FunnelTurnRequest {
   transport: TransportId; chatKey: string; numberKey: string; input: FunnelInput; synthetic?: boolean;
   sim?: { staffUid: string; label: string };
+  gateway?: GatewayTurnContext;
 }
 export interface FunnelTurnDeps {
   db: Firestore; blobStore: SanadBlobStore; env?: Record<string, string | undefined>; nowMs?: number;
@@ -38,7 +40,8 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const numberHash = numberHashFor(req.numberKey, env);
   const inboundId = req.input.kind === 'inbound' ? req.input.message.id : null;
   if (inboundId !== null) validateInboundId(inboundId);
-  await ensureConversation(deps.db, { convId, transport: req.transport, numberHash, nowMs, synthetic: req.synthetic, sim: req.sim });
+  await ensureConversation(deps.db, { convId, transport: req.transport, numberHash, nowMs, synthetic: req.synthetic, sim: req.sim,
+    ...(req.gateway ? { gateway: { conversationId: req.gateway.gatewayConversationId, session: req.gateway.session } } : {}) });
   const owner = randomUUID();
   const lease = await acquireLease(deps.db, convId, owner, nowMs);
   if (!lease.ok) return { status: 'busy', convId };
@@ -50,6 +53,9 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     const stored = lease.doc;
     const state = stored.state.version === FUNNEL_STATE_VERSION ? stored.state
       : initialFunnelState({ nowMs, synthetic: stored.state.synthetic });
+    // Both transports share the engine's outage handling (a provider outage gives the free attempt back and
+    // replies FREE_BUSY). The provider ladder already falls through a throwing provider to the next one, so a
+    // throw must never abort the turn: that would discard a fallback's good answer and retry it forever.
     result = await step(state, req.input, buildFunnelServices({ ...deps, env, nowMs, convId, numberHash,
       subjectId: stored.subjectId, moderatorActive: deps.moderatorActive ?? (async () =>
         (await conversationRef(deps.db, convId).get()).data()?.sim?.moderatorActive !== false) }));
@@ -63,7 +69,8 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       if (result.handoff) transcript.push({ dir: 'note', kind: 'handoff', text: result.handoff.noteAr, fileId: null, atMs: nowMs, inboundId });
     }
     await commitTurn(deps.db, { convId, owner, nowMs, state: result.state, transcript, inboundId,
-      consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase });
+      consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase,
+      ...(req.gateway ? { gateway: req.gateway, replies: result.replies } : {}) });
   } catch (error) {
     try { await releaseLease(deps.db, convId, owner); }
     catch { sanadLog.error('funnel', 'lease release failed', { convId }); }

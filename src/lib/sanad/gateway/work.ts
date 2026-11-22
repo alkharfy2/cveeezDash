@@ -14,6 +14,7 @@ export function gatewayInboundKind(type: WhatsAppMessageType, mimeType: string |
 export interface GatewayWorkItem {
   session: string; gatewayConversationId: string; messageDocId: string; inboundId: string; atMs: number; kind: InboundKind;
   status: 'pending' | 'done' | 'skipped'; attempts: number; createdAtMs: number; updatedAtMs: number;
+  doneAtMs?: number; reason?: 'stale'; lastError?: string;
 }
 export function buildGatewayWorkItem(input: Pick<GatewayWorkItem,
   'session' | 'gatewayConversationId' | 'messageDocId' | 'inboundId' | 'atMs' | 'kind'>, nowMs: number): GatewayWorkItem {

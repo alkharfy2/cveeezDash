@@ -6,6 +6,8 @@ export type SanadOwnerReason = 'new_after_go_live' | 'inventory_known' | 'before
 export interface GatewaySanadField {
   owner: 'sanad' | 'human'; reason: SanadOwnerReason; detail?: string; decidedBy: string;
   sinceMs: number; seq: number; protected: boolean; lastSendTextHash?: string; lastSendAtMs?: number;
+  convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number;
+  handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' };
 }
 export function decideNewConversationOwner(input: {
   gate: SanadGatewayGate; aliasKnown: boolean; adLead: boolean; firstKind: 'text' | 'media';
@@ -25,9 +27,10 @@ export function decideNewConversationOwner(input: {
   return { owner: 'sanad', reason: 'new_after_go_live', decidedBy: 'system', sinceMs: nowMs, seq: 1, protected: true };
 }
 export function flipToHuman(existing: GatewaySanadField, input: {
-  reason: SanadOwnerReason; decidedBy: string; nowMs: number;
+  reason: SanadOwnerReason; decidedBy: string; nowMs: number; detail?: string;
 }): GatewaySanadField {
-  return { ...existing, owner: 'human', reason: input.reason, decidedBy: input.decidedBy,
+  const { detail: _detail, ...rest } = existing;
+  return { ...rest, ...(input.detail !== undefined ? { detail: input.detail } : {}), owner: 'human', reason: input.reason, decidedBy: input.decidedBy,
     sinceMs: input.nowMs, seq: existing.seq + 1, protected: existing.protected || existing.owner === 'sanad' };
 }
 export function textHash(text: string): string { return createHash('sha256').update(text.trim()).digest('hex').slice(0, 16); }

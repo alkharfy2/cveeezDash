@@ -20,6 +20,7 @@ async function main() {
   // Default app is mandatory: save.ts uses getAdminDb() -> getApp().
   const app = initializeApp({ projectId: 'demo-sanad' });
   const db = getFirestore(app);
+  await db.doc('sanad_test/warmup').get();
   const session = 'sanad-e-t2-' + randomUUID().slice(0, 8);
   const live: SanadGatewayGate = { routing: 'live', goLiveAtMs: NOW - 1000 };
   const transfer: SanadGatewayGate = { ...live, routing: 'transfer_only' };
@@ -91,7 +92,8 @@ async function main() {
     const fresh = envelope(), freshRefs = refs(fresh);
     const freshResult = await saveWithGate(fresh);
     assert.ok(freshResult.saved && !freshResult.duplicate);
-    assert.deepEqual(freshResult.sanad, { owned: true, workId: freshRefs.work.id, inboundId: freshRefs.inboundId });
+    assert.deepEqual(freshResult.sanad, { owned: true, workId: freshRefs.work.id, inboundId: freshRefs.inboundId,
+      protected: true, control: null });
     const field = (await freshRefs.conv.get()).data()!.sanad;
     assert.equal(field.owner, 'sanad'); assert.equal(field.reason, 'new_after_go_live'); assert.equal(field.seq, 1); assert.equal(field.protected, true);
     assert.equal((await freshRefs.msg.get()).data()!.privacy, 'sanad');
@@ -147,7 +149,7 @@ async function main() {
       assert.equal(msg.privacy, 'sanad'); assert.ok(!('mediaPending' in msg));
       assert.equal((await r.work.get()).exists, gate.routing !== 'off');
       // Even with the gate off the route must learn the chat is Sanad's, so it never runs the public media path.
-      if (gate.routing === 'off') assert.deepEqual(result.sanad, { owned: true, workId: null, inboundId: null });
+      if (gate.routing === 'off') assert.deepEqual(result.sanad, { owned: true, workId: null, inboundId: null, protected: true, control: null });
       else { assert.equal(result.sanad?.owned, true); assert.equal((await r.work.get()).data()!.kind, 'voice'); }
     }
     // (13) History and live race on a new identity/message: never an owner without durable work.

@@ -1,0 +1,52 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { NextRequest } from 'next/server';
+import { getApps } from 'firebase-admin/app';
+
+async function main() {
+  const paths: string[] = [];
+  const server = http.createServer((req, res) => {
+    assert.equal(req.headers['x-api-key'], 'test-key'); paths.push(req.url!);
+    if (req.url?.includes('/missing.')) { res.writeHead(404); res.end(); }
+    else if (req.url?.includes('/declared.')) { res.writeHead(200, { 'content-length': '100' }); res.end('small'); }
+    else { res.writeHead(200); res.write('abc'); res.end('def'); }
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  process.env.WAHA_BASE_URL = `http://127.0.0.1:${address.port}`;
+  process.env.WAHA_API_KEY = 'test-key';
+  try {
+    const { fetchWahaMediaBytes } = await import('../gateway/waha-client');
+    assert.equal(Buffer.from((await fetchWahaMediaBytes('session space', 'message/id', null, 'application/pdf', 6))!).toString(), 'abcdef');
+    assert.equal(paths.at(-1), '/api/files/session%20space/message%2Fid.pdf');
+    assert.equal(await fetchWahaMediaBytes('s', 'chunked', null, 'application/pdf', 4), null);
+    assert.equal(await fetchWahaMediaBytes('s', 'declared', null, 'application/pdf', 4), null);
+    assert.equal(await fetchWahaMediaBytes('s', 'missing', null, 'application/pdf', 100), null);
+    await fetchWahaMediaBytes('s', 'file', 'https://example.invalid/cv.png', 'application/pdf', 6);
+    assert.equal(paths.at(-1), '/api/files/s/file.png', 'payload URL is used for its extension only');
+    // No initialized Firebase app: reaching any Firestore path would fail instead of returning counts.
+    assert.equal(getApps().length, 0);
+    const { GET, POST } = await import('../../app/api/cron/sanad-gateway-tick/route');
+    process.env.CRON_SECRET = 'test-secret';
+    const request = (token?: string) => new NextRequest('http://localhost/api/cron/sanad-gateway-tick', {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    });
+    for (const call of [GET, POST]) {
+      for (const token of [undefined, 'wrong']) assert.equal((await call(request(token))).status, 401);
+      for (const [enabled, killed, sessions] of [['true', 'false', ''], ['false', 'false', 's'], ['true', 'true', 's']]) {
+        process.env.SANAD_ENABLED = enabled; process.env.SANAD_KILL = killed; process.env.SANAD_GATEWAY_SESSIONS = sessions;
+        const response = await call(request('test-secret')); assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { pending: 0, recent: 0, conversations: 0, processed: 0 });
+        assert.equal(getApps().length, 0);
+      }
+    }
+    delete process.env.CRON_SECRET;
+    assert.equal((await GET(request('test-secret'))).status, 401);
+    console.log('Passed bounded authenticated private media fetch and inert/authenticated tick');
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -83,6 +83,37 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  // Gateway moderator controls: every branch stays pure and makes no provider/shift call.
+  for (const owner of ['sanad', 'human'] as const) {
+    for (const stage of ['new', 'routing', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing',
+      'paywall', 'onboarding', 'active', 'refused', 'stopped', 'erased'] as const) {
+      const s = state(stage); s.owner = owner; s.unknownCount = 1; s.awaiting = 'pitch';
+      const input = { kind: 'transferred' as const, by: 'staff', atMs: ++clock };
+      const f = fake(), r = await run(s, input, f);
+      if (stage === 'stopped' || (owner === 'sanad' && stage !== 'new' && stage !== 'erased')) {
+        assert.deepEqual(r.state, s); assert.deepEqual(r.events, []); assert.deepEqual(r.replies, []);
+      } else if (owner === 'human') {
+        assert.deepEqual(r, await step(s, { ...input, kind: 'returned_to_sanad' }, fake().services));
+      } else {
+        assert.equal(r.state.stage, 'routing'); assert.equal(text(r), copy.ROUTING_QUESTION);
+        assert.deepEqual(r.events.map(e => e.name), ['transferred', 'routing_asked']);
+        if (stage === 'erased') { assert.equal(r.state.consent, null); assert.equal(r.state.startedAtMs, input.atMs); }
+      }
+      assert.equal(r.handoff, null); noAi(f);
+      const taken = await run(s, { kind: 'human_took_over', by: 'staff', atMs: ++clock }, fake());
+      if (owner === 'human' || stage === 'stopped') {
+        assert.deepEqual(taken.state, s); assert.deepEqual(taken.events, []);
+      } else {
+        assert.equal(taken.state.owner, 'human'); assert.equal(taken.state.stage, stage);
+        assert.deepEqual(taken.state.handoff, { reason: 'moderator', atMs: clock, inboundId: null, resumeStage: stage });
+        assert.equal(taken.state.unknownCount, 0); assert.equal(taken.state.awaiting, null);
+        assert.deepEqual(taken.events, [{ name: 'handoff', atMs: clock, meta: { reason: 'moderator' } }]);
+      }
+      assert.deepEqual(taken.replies, []); assert.equal(taken.handoff, null);
+    }
+  }
+  assert.equal(copy.handoffLineAr('moderator', true), '');
+  assert.equal(copy.handoffLineAr('moderator', false), '');
   // G1: printed card buttons confirm/edit without spending a correction round.
   for (const entry of ['1 صح', '1️⃣ صح', '2 عدّل', '2️⃣ عدل']) {
     const f = fake(); const r = await run(state('card'), inbound(entry), f);

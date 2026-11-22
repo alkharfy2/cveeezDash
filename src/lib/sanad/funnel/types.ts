@@ -155,6 +155,7 @@ export type FunnelStage =
   | 'erased';      // «امسح بياناتي»
 
 export type HandoffReason =
+  | 'moderator'          // a human replied while Sanad held the chat
   | 'ad_lead'            // a CVeeez ad conversation: sales, no Sanad message (F1, V3)
   | 'cv_request'         // wants a CV made (E3)
   | 'both'               // «الاتنين»
@@ -239,14 +240,16 @@ export type FunnelInput =
   /** G1 «تفعيل سند» (in Phase F: the simulator's staff button). Idempotent on `activationId`. */
   | { kind: 'activated'; activationId: string; by: string; atMs: number }
   /** «رجّع لسند»: a moderator gives the conversation back. */
-  | { kind: 'returned_to_sanad'; by: string; atMs: number };
+  | { kind: 'returned_to_sanad'; by: string; atMs: number }
+  | { kind: 'transferred'; by: string; atMs: number }
+  | { kind: 'human_took_over'; by: string; atMs: number };
 
 export const FUNNEL_EVENT_NAMES = [
   'started', 'ad_lead', 'routing_asked', 'routed_job', 'routed_cv', 'consent_asked', 'consent_granted',
   'consent_refused', 'cv_received', 'extraction_failed', 'card_shown', 'card_edited', 'card_confirmed',
   'preview_shown', 'preview_none', 'preview_used_before', 'pitch_sent', 'subscribe_requested', 'handoff',
   'returned_to_sanad', 'activated', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
-  'erased', 'stopped', 'forward_received',
+  'erased', 'stopped', 'forward_received', 'transferred',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 

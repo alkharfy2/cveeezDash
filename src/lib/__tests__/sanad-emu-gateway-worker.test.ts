@@ -1,0 +1,182 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import type { WahaMessagePayload, WahaWebhookEnvelope } from '../types/gateway';
+import { tinyPdf } from './sanad-funnel-fixtures';
+
+async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    console.log('Skipped gateway worker: FIRESTORE_EMULATOR_HOST not set'); return;
+  }
+  // Bind default-app users to the emulator and start gRPC before gateway modules try REST settings.
+  const app = initializeApp({ projectId: 'demo-sanad' }), db = getFirestore(app);
+  await db.doc('sanad_test/warmup').get();
+  const { saveGatewayInboundMessage: save, saveGatewayOutboundMessage: outbound } = await import('../gateway/save');
+  const { processGatewayConversation: processConversation } = await import('../sanad/gateway/worker');
+  const { conversationIdFor } = await import('../sanad/funnel/ids');
+  const { fakeProvider } = await import('../sanad/llm/fake');
+  const { memoryBlobStore } = await import('../sanad/storage/blob-store');
+  const { readFileForSubject } = await import('../sanad/storage/files');
+  const { flipToHuman } = await import('../sanad/gateway/ownership');
+  const { acquireLease, releaseLease, commitTurn } = await import('../sanad/funnel/store');
+  const copy = await import('../sanad/funnel/copy');
+  const session = `worker-${randomUUID().slice(0, 8)}`, NOW = Date.now();
+  process.env.SANAD_ID_PEPPER = 'gateway-worker-test-only-'.repeat(3);
+  const env = { NODE_ENV: 'test', SANAD_ID_PEPPER: process.env.SANAD_ID_PEPPER, SANAD_GATEWAY_SESSIONS: session };
+  const blobStore = memoryBlobStore();
+  const provider = fakeProvider({ isCv: true, track: 'accounting', roleIds: ['acc_cost'], years: 5, cityText: 'القاهرة',
+    gender: 'male', militaryStatus: null, nationality: null, certificates: [], skills: ['excel'],
+    currentEmployer: null, summaryAr: 'محاسب تكاليف تجريبي', facts: [{ type: 'role', valueAr: 'محاسب تكاليف' }] });
+  let clock = NOW + 100_000, serial = 0, fetches = 0, failLlm = false;
+  const deps = { db, blobStore, env, nowMs: () => ++clock, runtime: { enabled: true, killed: false, dryRun: true }, search: null,
+    llm: { providersFor: () => [{ ...provider, async structured(req: Parameters<typeof provider.structured>[0]) {
+      if (failLlm) { failLlm = false; throw new TypeError('private customer text must never be saved'); }
+      return provider.structured(req);
+    } }], transcribersFor: () => [] },
+    fetchMedia: async (input: { maxBytes: number }) => { fetches++; assert.equal(input.maxBytes, 10 * 1024 * 1024); return tinyPdf(); },
+    moderatorActive: async (brandId: string) => { assert.equal(brandId, 'test'); return true; } };
+  const live = { routing: 'live' as const, goLiveAtMs: NOW - 1000 };
+  const phone = (n: number) => '201' + String(n).padStart(9, '0');
+  // Use the real normalizer, so the fixture does not assume the gateway ID encoding.
+  const { buildGatewayConversationId } = await import('../gateway/normalize');
+  const id = (n: number) => buildGatewayConversationId(session, phone(n));
+  const gateway = (n: number) => db.collection('gateway_conversations').doc(id(n));
+  const conversation = (n: number) => db.collection('sanad_conversations').doc(conversationIdFor('gateway', id(n), env));
+  const outbox = async (n: number) => (await db.collection('sanad_outbox').where('gatewayConversationId', '==', id(n)).get())
+    .docs.map(d => d.data() as { text: string; status: string; ownerSeq: number; createdAtMs: number; index: number; reason?: string })
+    .sort((a, b) => a.createdAtMs - b.createdAtMs || a.index - b.index);
+  async function inbound(n: number, body: string, patch: Partial<WahaMessagePayload> = {}) {
+    const envelope: WahaWebhookEnvelope<WahaMessagePayload> = { id: randomUUID(), event: 'message', timestamp: NOW,
+      session, metadata: { brandId: 'test' }, payload: { id: 'message_' + ++serial, from: phone(n) + '@c.us',
+        to: '201999999999@c.us', type: 'chat', body, timestamp: (NOW + serial * 1000) / 1000, ...patch } };
+    const result = await save(envelope, { sanadGate: async () => live });
+    assert.ok(result.saved && !result.duplicate && result.sanad?.workId);
+    return { result, envelope, work: db.collection('sanad_gateway_work').doc(result.sanad.workId) };
+  }
+  const run = (n: number) => processConversation(deps, id(n));
+  try {
+    await db.collection('gateway_sessions').doc(session).set({ brandId: 'test' });
+    // (1) Greeting commits routing, mirror, work completion and exactly one fenced reply.
+    const first = await inbound(1, 'السلام عليكم'); await run(1);
+    assert.equal((await conversation(1).get()).data()!.state.stage, 'routing');
+    assert.equal((await first.work.get()).data()!.status, 'done');
+    assert.deepEqual((await outbox(1)).map(d => [d.text, d.status, d.ownerSeq]), [[copy.ROUTING_QUESTION, 'queued', 1]]);
+    assert.equal((await gateway(1).get()).data()!.sanad.convId, conversation(1).id);
+    assert.equal((await gateway(1).get()).data()!.sanad.stage, 'routing');
+    // (2) Two saved turns are processed in inbound order, despite opaque work IDs.
+    await inbound(1, '1'); await inbound(1, 'موافق'); await run(1);
+    assert.deepEqual((await outbox(1)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1, copy.ASK_CV]);
+    // (3) PDF bytes go only to the private store, with a committed message pointer.
+    const pdf = await inbound(1, '', { type: 'document', hasMedia: true,
+      media: { mimetype: 'application/pdf', filename: 'cv.pdf' } });
+    await run(1); assert.equal(fetches, 1);
+    const message = (await db.collection('gateway_messages').doc(pdf.result.messageDocId).get()).data()!;
+    assert.ok(message.sanadFileId); assert.equal(message.mediaPending, undefined); assert.equal(message.content.mediaUrl, undefined);
+    const file = (await db.doc(`sanad_files/${message.sanadFileId}`).get()).data()!;
+    assert.ok(blobStore.contents.has(file.objectKey)); assert.equal((await conversation(1).get()).data()!.state.stage, 'card');
+    const workerSource = readFileSync('src/lib/sanad/gateway/worker.ts', 'utf8');
+    assert.ok(!workerSource.includes('downloadWahaMediaToR2') && !workerSource.includes("@/lib/r2"));
+    // A replay that creates a new private copy must purge that copy on the duplicate path.
+    const copies = blobStore.contents.size;
+    await pdf.work.update({ status: 'pending' }); await run(1);
+    assert.equal(blobStore.contents.size, copies);
+    assert.equal((await db.doc(`sanad_files/${blobStore.calls.put.at(-1)!.key.split('/').at(-1)}`).get()).data()!.status, 'purged');
+    // (4) A crash after save is recovered exactly once, including a duplicate webhook.
+    const crash = await inbound(2, 'السلام عليكم');
+    const duplicate = await save(crash.envelope, { sanadGate: async () => live });
+    assert.ok(duplicate.saved && duplicate.duplicate && duplicate.sanadWorkId === crash.work.id);
+    await run(2); await run(2); assert.equal((await outbox(2)).length, 1);
+    // (5) A throwing provider is absorbed by the provider ladder and the engine's outage handling: the turn commits
+    // once (never discarded and retried forever), with one reply, and nothing is left pending.
+    await inbound(3, 'السلام عليكم'); await inbound(3, '1'); await inbound(3, 'موافق'); await run(3);
+    const retry = await inbound(3, 'أنا محاسب تكاليف خبرة خمس سنين في القاهرة وبعرف Excel وSAP وبدور على شغل');
+    failLlm = true; await run(3);
+    assert.equal(failLlm, false, 'the provider was called and threw once');
+    assert.equal((await retry.work.get()).data()!.status, 'done');
+    assert.equal((await retry.work.get()).data()!.attempts, 0);
+    assert.equal((await outbox(3)).length, 4);
+    await run(3); assert.equal((await outbox(3)).length, 4);
+    // (6) Overlapping workers cannot process any of the three inbounds twice or reorder their replies.
+    const race = [await inbound(4, 'السلام عليكم'), await inbound(4, '1'), await inbound(4, 'موافق')];
+    await Promise.all([run(4), run(4)]); await run(4);
+    assert.deepEqual((await outbox(4)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1, copy.ASK_CV]);
+    assert.equal((await conversation(4).collection('inbound').get()).size, 3);
+    for (const item of race) assert.equal((await item.work.get()).data()!.status, 'done');
+    // (7) Engine handoff flips ownership once; its reassurance uses the new sequence.
+    await inbound(5, 'السلام عليكم'); await run(5); await inbound(5, '2'); await run(5);
+    const handed = (await gateway(5).get()).data()!.sanad;
+    assert.equal(handed.owner, 'human'); assert.equal(handed.reason, 'handoff'); assert.equal(handed.detail, 'cv_request');
+    assert.equal(handed.seq, 2); assert.equal(handed.handoff.status, 'pending');
+    const handoffReply = (await outbox(5)).at(-1)!;
+    assert.deepEqual([handoffReply.text, handoffReply.status, handoffReply.ownerSeq], [copy.HANDOFF_CV_ON_SHIFT, 'queued', 2]);
+    // (8) STOP suppresses both sales channels before a worker runs, then queues confirmation.
+    const stop = await inbound(4, 'STOP'); assert.equal(stop.result.sanad!.control, 'stop');
+    const suppressed = (await gateway(4).get()).data()!;
+    assert.equal(suppressed.optedOut, true); assert.equal(suppressed.campaignOptedOut, true);
+    assert.ok(suppressed.sanad.stopRequestedAtMs);
+    assert.equal((await db.doc(`broadcast_optouts/${phone(4)}`).get()).data()!.source, 'sanad_stop');
+    assert.equal((await conversation(4).get()).data()!.state.stage, 'awaiting_cv');
+    await run(4); assert.equal((await conversation(4).get()).data()!.state.stage, 'stopped');
+    assert.deepEqual((await outbox(4)).slice(-1).map(d => [d.text, d.status]), [[copy.STOPPED, 'queued']]);
+    // (9) Human-owned protected erasure revokes files in the save transaction and confirms while still human.
+    const before = (await conversation(1).get()).data()!;
+    await gateway(1).set({ sanad: flipToHuman((await gateway(1).get()).data()!.sanad,
+      { reason: 'human_reply', decidedBy: 'moderator', nowMs: ++clock }) }, { merge: true });
+    const erase = await inbound(1, 'امسح بياناتي');
+    assert.equal(erase.result.sanad!.owned, false); assert.equal(erase.result.sanad!.control, 'erasure');
+    assert.equal((await db.doc(`sanad_file_subjects/${before.subjectId}`).get()).data()!.revoked, true);
+    assert.equal(await readFileForSubject({ db, store: blobStore }, message.sanadFileId, before.subjectId), null);
+    await run(1); const erased = (await conversation(1).get()).data()!;
+    assert.equal(erased.state.stage, 'erased'); assert.equal(erased.state.owner, 'human'); assert.notEqual(erased.subjectId, before.subjectId);
+    assert.equal((await gateway(1).get()).data()!.sanad.owner, 'human');
+    assert.deepEqual((await outbox(1)).slice(-1).map(d => [d.text, d.status]), [[copy.ERASED, 'queued']]);
+    // (10) A real dashboard reply takes over before the pending inbound runs; sync is silent.
+    await inbound(6, 'السلام عليكم'); await run(6); const waiting = await inbound(6, '1');
+    const { assignConversation } = await import('../whatsapp/assign');
+    await outbound({ session, brandId: 'test', conversationId: id(6), customerPhone: phone(6), text: 'رد الفريق',
+      providerMessageId: 'out-' + randomUUID(), sentBy: 'moderator-test' },
+    { db, assignConversation, supersedeGatewaySuggestions: async () => {} });
+    await run(6); const human = (await conversation(6).get()).data()!.state;
+    assert.equal(human.owner, 'human'); assert.equal(human.handoff.reason, 'moderator'); assert.equal(human.handoff.resumeStage, 'routing');
+    assert.equal((await outbox(6)).length, 1); assert.equal((await waiting.work.get()).data()!.status, 'done');
+    // (11) Stale work is skipped atomically with a send-denied takeover.
+    const stale = await inbound(7, 'السلام عليكم'); await stale.work.update({ atMs: clock - 6 * 3600_000 - 1 });
+    await run(7); assert.equal((await stale.work.get()).data()!.status, 'skipped');
+    assert.equal((await stale.work.get()).data()!.reason, 'stale');
+    assert.equal((await gateway(7).get()).data()!.sanad.reason, 'send_denied');
+    assert.equal((await gateway(7).get()).data()!.sanad.owner, 'human'); assert.equal((await outbox(7)).length, 0);
+    // Commit-time takeover race: a reply computed before a human reply is cancelled, never flips ownership back.
+    const ref = conversation(2), doc = (await ref.get()).data()!;
+    assert.equal((await acquireLease(db, ref.id, 'test-owner', ++clock)).ok, true);
+    await gateway(2).set({ sanad: flipToHuman((await gateway(2).get()).data()!.sanad,
+      { reason: 'human_reply', decidedBy: 'moderator', nowMs: clock }) }, { merge: true });
+    await commitTurn(db, { convId: ref.id, owner: 'test-owner', nowMs: clock, state: doc.state, transcript: [], inboundId: 'race-at-commit',
+      consents: [], handoff: null, events: [], rotateSubject: false, replies: [{ kind: 'text', text: 'obsolete reply' }],
+      gateway: { gatewayConversationId: id(2), session, workId: null, messageDocId: null, storedFileId: null } });
+    assert.deepEqual((await outbox(2)).slice(-1).map(d => [d.status, d.reason, d.ownerSeq]), [['cancelled', 'not_owner', 2]]);
+    await releaseLease(db, ref.id, 'test-owner');
+    // Busy turns and failed blob puts clean up uploads and leave the item retryable.
+    await inbound(8, 'السلام عليكم'); await run(8);
+    const busy = await inbound(8, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf' } });
+    assert.equal((await acquireLease(db, conversation(8).id, 'held', ++clock)).ok, true);
+    const beforeBusy = blobStore.contents.size;
+    await run(8); assert.equal((await busy.work.get()).data()!.status, 'pending');
+    assert.equal(blobStore.contents.size, beforeBusy); await releaseLease(db, conversation(8).id, 'held');
+    await processConversation({ ...deps, blobStore: { ...blobStore, async put(key, bytes, mime) {
+      await blobStore.put(key, bytes, mime); throw new Error('upload failed after persistence');
+    } } }, id(8));
+    assert.equal((await busy.work.get()).data()!.attempts, 1);
+    assert.equal(blobStore.contents.size, beforeBusy);
+    assert.equal((await db.doc(`sanad_files/${blobStore.calls.put.at(-1)!.key.split('/').at(-1)}`).get()).data()!.status, 'purged');
+    await run(8); assert.equal((await busy.work.get()).data()!.status, 'done');
+    console.log('Passed gateway worker scenarios 1–11, commit-time takeover and private media');
+  } finally {
+    // This demo project is dedicated to sequential emulator suites, as in funnel-flow.
+    for (const collection of await db.listCollections()) await db.recursiveDelete(collection);
+    await deleteApp(app);
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

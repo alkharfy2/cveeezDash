@@ -102,3 +102,4 @@ RUN=/opt/cveeez-dash/cron.sh
 # F8: purge non-subscriber data ≤ 90 days after the last genuine message; «امسح بياناتي» at once.
 # Daily 02:45 UTC; runs even when Sanad is disabled; it only deletes.
 45 2 * * *    root $RUN /api/cron/sanad-purge
+*/2 * * * *   root $RUN /api/cron/sanad-gateway-tick

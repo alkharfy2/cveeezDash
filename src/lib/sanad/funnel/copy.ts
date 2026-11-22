@@ -85,7 +85,7 @@ export function previewMessageAr(result: PreviewResult): string {
 export const CV_HANDOFF_REASONS: readonly HandoffReason[] = ['cv_request', 'both', 'no_cv', 'price_cv', 'mixed'];
 export const HIGH_PRIORITY_REASONS: readonly HandoffReason[] = ['subscribe', 'price', 'payment', 'paywall_media'];
 export function handoffLineAr(reason: HandoffReason, moderatorActive: boolean): string {
-  if (reason === 'ad_lead') return '';
+  if (reason === 'ad_lead' || reason === 'moderator') return '';
   if (CV_HANDOFF_REASONS.includes(reason)) return moderatorActive ? HANDOFF_CV_ON_SHIFT : HANDOFF_CV_OFF_SHIFT;
   if (HIGH_PRIORITY_REASONS.includes(reason)) return moderatorActive ? HANDOFF_SUB_ON_SHIFT : HANDOFF_SUB_OFF_SHIFT;
   return reason === 'no_track' ? NO_TRACK + '\n' + HANDOFF_GENERIC : HANDOFF_GENERIC;

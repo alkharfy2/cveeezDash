@@ -331,6 +331,27 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (next) { o.step = next; reply(onboarding.questionFor(next)); }
   }
 
+  if (input.kind === 'human_took_over') {
+    if (s.owner === 'human' || s.stage === 'stopped') return finish();
+    s.owner = 'human';
+    s.handoff = { reason: 'moderator', atMs: now, inboundId: null, resumeStage: s.stage };
+    s.unknownCount = 0; s.awaiting = null;
+    event('handoff', { reason: 'moderator' });
+    return finish();
+  }
+  if (input.kind === 'transferred') {
+    if (s.stage === 'stopped') return finish();
+    if (s.owner === 'human') return step(state, { ...input, kind: 'returned_to_sanad' }, services);
+    if (s.stage === 'erased') {
+      s = result.state = { ...initialFunnelState({ nowMs: now, synthetic: s.synthetic }),
+        lastGenuineInboundMs: s.lastGenuineInboundMs, preview: s.preview, erasureRequestedAtMs: s.erasureRequestedAtMs,
+        stoppedAtMs: s.stoppedAtMs };
+    }
+    if (s.stage === 'new') {
+      reply(copy.ROUTING_QUESTION); go('routing'); event('transferred'); event('routing_asked');
+    }
+    return finish();
+  }
   if (input.kind === 'activated') {
     if (s.paid || s.stage === 'erased' || s.stage === 'stopped') return finish();
     s.paid = { activationId: input.activationId, atMs: now, by: input.by };

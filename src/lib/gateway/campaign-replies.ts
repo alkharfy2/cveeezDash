@@ -180,7 +180,7 @@ async function anyCampaignExists(): Promise<boolean> {
  * من غير ده، عميل قال «قف» النهاردة كان هيفضل في طابور حملة تانية شغالة وياخد
  * رسالة كمان بكرة — وهو **بالظبط** الموقف اللي بيخلي الناس تبلّغ.
  */
-async function cancelPendingForConversation(conversationId: string): Promise<void> {
+export async function cancelPendingForConversation(conversationId: string): Promise<void> {
   const db = getAdminDb();
 
   // استعلام **مجموعة** واحد على كل مستلمي كل الحملات بدل لفّة على الحملات

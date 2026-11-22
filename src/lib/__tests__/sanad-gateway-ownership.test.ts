@@ -83,6 +83,9 @@ async function main() {
   assert.equal(flipped.protected, true); assert.equal(flipped.sinceMs, 3000); assert.equal(flipped.decidedBy, 'phone');
   assert.equal(sanad.owner, 'sanad', 'pure transition does not mutate its input');
   assert.equal(flipToHuman(flipped, { reason: 'handoff', decidedBy: 'system', nowMs: 4000 }).protected, true);
+  const detailed = flipToHuman(sanad, { reason: 'handoff', detail: 'cv_request', decidedBy: 'sanad', nowMs: 4000 });
+  assert.equal(detailed.detail, 'cv_request');
+  assert.ok(!('detail' in flipToHuman(detailed, { reason: 'human_reply', decidedBy: 'staff', nowMs: 5000 })));
   const echo = { ...sanad, lastSendTextHash: textHash(' hello '), lastSendAtMs: 200_000 };
   assert.equal(textHash('hello'), '2cf24dba5fb0a30e'); assert.equal(textHash(' hello '), textHash('hello'));
   for (const delta of [-120_000, 0, 120_000]) assert.equal(isSanadEcho(echo, 'hello', 200_000 + delta), true);

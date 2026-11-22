@@ -211,10 +211,50 @@ export async function resolveLidToPhone(session: string, lid: string): Promise<s
 }
 
 /**
- * Download a WAHA media file → R2 → return the public URL (or null). Prefers the authenticated
- * WAHA files API over the raw media.url (which defaults to an unreachable http://localhost:3000
- * unless WAHA_BASE_URL is set). Call from webhook `after()` so the 200 returns fast. Phase-0 review H5.
+ * Fetch bounded bytes through WAHA's authenticated files API. The payload URL/file name is
+ * used only to choose the extension; it is never fetched. Both storage paths share this helper.
  */
+export async function fetchWahaMediaBytes(
+  session: string,
+  messageId: string,
+  mediaUrlOrFileName: string | null | undefined,
+  mimetype: string | null | undefined,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const ext = extFromUrlOrMime(mediaUrlOrFileName, mimetype);
+  try {
+    // Authenticated WAHA files API ONLY (no fetch of the payload media.url — it defaults to an
+    // unreachable localhost and fetching a payload-supplied URL is an SSRF vector). messageId encoded.
+    const res = await wahaFetch(`/api/files/${encodeURIComponent(session)}/${encodeURIComponent(messageId)}.${ext}`, 25000);
+    if (res.ok) {
+      const len = Number(res.headers.get('content-length') || '0');
+      if (len && len > maxBytes) {
+        await res.body?.cancel();
+        console.warn(`[waha] media ${messageId} too large (${len}B) — skipping`);
+        return null;
+      }
+      if (!res.body) return null;
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const next = await reader.read();
+          if (next.done) break;
+          size += next.value.byteLength;
+          if (size > maxBytes) { await reader.cancel(); return null; }
+          chunks.push(next.value);
+        }
+      } finally { reader.releaseLock(); }
+      return Buffer.concat(chunks, size);
+    }
+  } catch (e) {
+    console.error('[waha] media fetch failed', messageId, e);
+  }
+  return null;
+}
+
+/** Legacy public gateway upload, retaining its 30 MiB cap and public URL result. */
 export async function downloadWahaMediaToR2(
   session: string,
   messageId: string,
@@ -222,26 +262,9 @@ export async function downloadWahaMediaToR2(
   mimetype?: string | null,
 ): Promise<string | null> {
   const ext = extFromUrlOrMime(mediaUrl, mimetype);
-  const MEDIA_MAX_BYTES = 30 * 1024 * 1024; // 30MB cap — bigger files are skipped, not OOM'd
-  let buf: Buffer | null = null;
-  try {
-    // Authenticated WAHA files API ONLY (no fetch of the payload media.url — it defaults to an
-    // unreachable localhost and fetching a payload-supplied URL is an SSRF vector). messageId encoded.
-    const res = await wahaFetch(`/api/files/${encodeURIComponent(session)}/${encodeURIComponent(messageId)}.${ext}`, 25000);
-    if (res.ok) {
-      const len = Number(res.headers.get('content-length') || '0');
-      if (len && len > MEDIA_MAX_BYTES) {
-        console.warn(`[waha] media ${messageId} too large (${len}B) — skipping`);
-        return null;
-      }
-      const ab = await res.arrayBuffer();
-      if (ab.byteLength > MEDIA_MAX_BYTES) return null;
-      buf = Buffer.from(ab);
-    }
-  } catch (e) {
-    console.error('[waha] media fetch failed', messageId, e);
-  }
-  if (!buf) return null;
+  const bytes = await fetchWahaMediaBytes(session, messageId, mediaUrl, mimetype, 30 * 1024 * 1024);
+  if (!bytes) return null;
+  const buf = Buffer.from(bytes);
   try {
     const { PutObjectCommand } = await import('@aws-sdk/client-s3');
     const { r2Client, R2_BUCKET, R2_PUBLIC_URL } = await import('@/lib/r2');

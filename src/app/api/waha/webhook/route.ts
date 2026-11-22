@@ -7,6 +7,8 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { saveGatewayInboundMessage, updateGatewayMessageMedia, assignGatewayConversation, saveGatewayPhoneOutbound } from '@/lib/gateway/save';
 import { downloadWahaMediaToR2 } from '@/lib/gateway/waha-client';
+import { runSanadGatewayWorker } from '@/lib/gateway/sanad-bridge';
+import { cancelPendingForConversation } from '@/lib/gateway/campaign-replies';
 import { generateAndSaveGatewaySuggestion } from '@/lib/gateway/gateway-ai';
 import { classifyConversationIfDue } from '@/lib/whatsapp/classify-conversation';
 import { transcribeAndStore, isAutoTranscribeDisabled } from '@/lib/transcribe-message';
@@ -117,7 +119,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'processing' }, { status: 500 });
   }
 
-  // The Sanad work item is processed by the Sanad gateway worker.
+  if (res.saved && !res.duplicate) {
+    if (res.sanad?.control === 'stop') {
+      try { await cancelPendingForConversation(res.conversationId); }
+      catch (error) { console.error('[waha-webhook] Sanad STOP cancellation failed', error); }
+    }
+    if (res.sanad?.workId) after(() => runSanadGatewayWorker(res.conversationId, { debounceMs: 1500 }));
+  } else if (res.saved && res.duplicate && res.sanadWorkId) {
+    try {
+      const work = await getAdminDb().collection('sanad_gateway_work').doc(res.sanadWorkId).get();
+      if (work.data()?.status === 'pending') after(() => runSanadGatewayWorker(res.conversationId));
+    } catch (error) { console.error('[waha-webhook] Sanad duplicate work read failed', error); }
+  }
+
+  // Sales keeps its existing post-processing for human-owned conversations.
   if (res.saved && !res.duplicate && !res.sanad?.owned) {
     const { channelNumberId, providerMessageId, messageDocId, mediaUrl, mediaMime, needsMedia, conversationId, brandId, messageType } = res;
     const triggerTsMs = (() => {

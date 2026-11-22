@@ -2,7 +2,10 @@ import type { Firestore, DocumentReference, Query } from 'firebase-admin/firesto
 import { initialFunnelState } from './engine';
 import { newSubjectId } from './ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
-import type { ConsentRecord, FunnelEvent, FunnelState, HandoffEvent, TransportId } from './types';
+import type { GatewayTurnContext } from '../gateway/turn';
+import { flipToHuman, type GatewaySanadField } from '../gateway/ownership';
+import { SANAD_GATEWAY_WORK_COLLECTION } from '../gateway/work';
+import type { ConsentRecord, FunnelEvent, FunnelState, HandoffEvent, OutboundReply, TransportId } from './types';
 
 export const SANAD_CONVERSATIONS_COLLECTION = 'sanad_conversations';
 export const SANAD_CONSENTS_COLLECTION = 'sanad_consents';
@@ -13,6 +16,7 @@ export interface Conversation {
   state: FunnelState; lease: { owner: string; untilMs: number } | null; seq: number;
   createdAtMs: number; updatedAtMs: number; purge: { dueAtMs: number; reason: 'erasure' } | null;
   sim?: { staffUid: string; label: string; moderatorActive: boolean };
+  gateway?: { conversationId: string; session: string };
 }
 export interface TranscriptEntry {
   dir: 'in' | 'out' | 'note'; kind: string; text: string; fileId: string | null; atMs: number; inboundId: string | null;
@@ -31,6 +35,7 @@ export function conversationRef(db: Firestore, convId: string) {
 export async function ensureConversation(db: Firestore, input: {
   convId: string; transport: TransportId; numberHash: string; nowMs: number; synthetic?: boolean;
   sim?: { staffUid: string; label: string };
+  gateway?: { conversationId: string; session: string };
 }): Promise<Conversation> {
   const ref = conversationRef(db, input.convId);
   return db.runTransaction(async tx => {
@@ -41,6 +46,7 @@ export async function ensureConversation(db: Firestore, input: {
       state: initialFunnelState({ nowMs: input.nowMs, synthetic: input.synthetic }), lease: null, seq: 0,
       createdAtMs: input.nowMs, updatedAtMs: input.nowMs, purge: null,
       ...(input.transport === 'sim' && input.sim ? { sim: { ...input.sim, moderatorActive: true } } : {}),
+      ...(input.gateway ? { gateway: input.gateway } : {}),
     };
     tx.create(ref, doc); return doc;
   });
@@ -69,6 +75,7 @@ export async function hasProcessedInbound(db: Firestore, convId: string, inbound
 export async function commitTurn(db: Firestore, input: {
   convId: string; owner: string; nowMs: number; state: FunnelState; transcript: TranscriptEntry[];
   inboundId: string | null; consents: ConsentRecord[]; handoff: HandoffEvent | null; events: FunnelEvent[]; rotateSubject: boolean;
+  gateway?: GatewayTurnContext; replies?: OutboundReply[];
 }): Promise<void> {
   if (input.inboundId !== null) validateInboundId(input.inboundId);
   for (const consent of input.consents) validateInboundId(consent.inboundId);
@@ -80,6 +87,39 @@ export async function commitTurn(db: Firestore, input: {
     const handoffRef = input.handoff ? db.collection(SANAD_HANDOFFS_COLLECTION)
       .doc(`${input.convId}_${input.handoff.inboundId ?? 'evt' + input.handoff.atMs}`) : null;
     const handoffExists = handoffRef ? (await tx.get(handoffRef)).exists : false;
+    const gatewayRef = input.gateway ? db.collection('gateway_conversations').doc(input.gateway.gatewayConversationId) : null;
+    const gatewayDoc = gatewayRef ? await tx.get(gatewayRef) : null;
+    const workRef = input.gateway?.workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(input.gateway.workId) : null;
+    const workDoc = workRef ? await tx.get(workRef) : null;
+    if (gatewayRef && !gatewayDoc?.exists) throw new Error('GatewayConversationMissing');
+    if (gatewayRef && input.gateway) {
+      let sanad = gatewayDoc!.data()?.sanad as GatewaySanadField | undefined;
+      if (!sanad) throw new Error('GatewayOwnershipMissing');
+      const flipped = input.state.owner === 'human' && sanad.owner === 'sanad';
+      if (flipped) sanad = flipToHuman(sanad, { reason: 'handoff', detail: input.state.handoff?.reason,
+        decidedBy: 'sanad', nowMs: input.nowMs });
+      sanad = { ...sanad, convId: input.convId, stage: input.state.stage,
+        ...(input.state.stage === 'stopped' ? { stopped: true } : {}),
+        ...(input.handoff ? { handoff: { reason: input.handoff.reason, priority: input.handoff.priority,
+          atMs: input.handoff.atMs, status: 'pending' as const } } : {}) };
+      tx.set(gatewayRef, { sanad }, { merge: true });
+      // In a chat the team holds, the sales pipeline's opt-out handler already confirms a STOP, so only the
+      // erasure confirmation is Sanad's to send there (a Sanad-held chat skips that handler and gets Sanad's own).
+      const control = input.events.some(event => event.name === 'erased');
+      const cancelled = sanad.owner === 'human' && !flipped && !control;
+      const turnKey = input.inboundId ?? `evt${input.nowMs}`;
+      (input.replies ?? []).forEach((reply, index) => tx.create(db.collection('sanad_outbox')
+        .doc(`${input.convId}_${turnKey}_${index}`), {
+        convId: input.convId, transport: 'gateway', session: input.gateway!.session,
+        gatewayConversationId: input.gateway!.gatewayConversationId, kind: 'reply', text: reply.text, index, turnKey,
+        ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
+        notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: 'not_owner' } : {}),
+      }));
+      if (workRef && workDoc?.data()?.status === 'pending') tx.update(workRef,
+        { status: 'done', doneAtMs: input.nowMs, updatedAtMs: input.nowMs });
+      if (input.gateway.storedFileId && input.gateway.messageDocId) tx.update(
+        db.collection('gateway_messages').doc(input.gateway.messageDocId), { sanadFileId: input.gateway.storedFileId });
+    }
     const entries = doc.transport === 'sim' ? input.transcript : [];
     if (input.rotateSubject) tx.set(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId),
       { revoked: true, revokedAt: new Date(input.nowMs), reason: 'erasure' });
