@@ -194,6 +194,34 @@ async function main(): Promise<void> {
     assert.equal(count(f, 'releaseExtraction'), 1);
     assert.deepEqual(f.calls.find((c) => c.name === 'releaseExtraction')?.args, [{ replacement: false }]);
   }
+  for (const replacement of [false, true]) {
+    const f = fake({ extract: [{ ok: false, error: 'no_provider' }] }); const upload = file('pdf');
+    const r = await run(state(replacement ? 'card' : 'awaiting_cv'), inbound('', 'pdf', upload), f);
+    assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting'); assert.equal(r.handoff, null);
+    assert.equal(r.state.cvParts[0].fileId, upload.fileId); assert.deepEqual(r.purgeFileIds, []);
+    assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 1);
+    assert.deepEqual(f.calls.find((c) => c.name === 'releaseExtraction')?.args, [{ replacement }]);
+  }
+  for (const first of ['invalid_output', 'unavailable'] as const) {
+    for (const error of ['budget_exhausted', 'no_provider', 'not_cv', 'unreadable', 'invalid_output', 'unavailable'] as const) {
+      const f = fake({ extract: [{ ok: false, error: first }, { ok: false, error }] }); const upload = file('pdf');
+      const r = await run(state('card'), inbound('', 'pdf', upload), f);
+      assert.equal(count(f, 'claimExtraction'), 2); assert.equal(count(f, 'extractCv'), 2);
+      assert.deepEqual(f.calls.filter((c) => c.name === 'claimExtraction').map((c) => c.args), [[{ replacement: true }], [{ replacement: false }]]);
+      if (error === 'budget_exhausted' || error === 'no_provider') {
+        assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting'); assert.equal(r.handoff, null);
+        assert.equal(r.state.cvParts[0].fileId, upload.fileId);
+        assert.deepEqual(f.calls.find((c) => c.name === 'releaseExtraction')?.args, [{ replacement: false }]);
+      } else if (error === 'not_cv' || error === 'unreadable') {
+        assert.equal(text(r), error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
+        assert.equal(r.state.stage, 'awaiting_cv'); assert.deepEqual(r.state.cvParts, []); assert.equal(r.handoff, null);
+        assert.equal(count(f, 'releaseExtraction'), 0);
+      } else {
+        assert.equal(r.handoff?.reason, 'extraction_failed'); assert.equal(count(f, 'releaseExtraction'), 0);
+      }
+    }
+  }
+  console.log('✓ no-provider claims are released without retry; retry outcomes share the first-outcome handling');
   for (const error of ['not_cv', 'unreadable'] as const) {
     const f = fake({ extract: [{ ok: false, error }] }); const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
     assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(r.state.cvParts.length, 0);
@@ -204,8 +232,17 @@ async function main(): Promise<void> {
     assert.equal(r.state.stage, 'paywall'); assert.equal(count(f, 'extractCv'), 0);
   }
   for (const reason of ['attempts', 'replacements'] as const) {
-    const f = fake({ claims: [{ ok: false, reason }] }); const r = await run(state('card'), inbound('', 'pdf', file('pdf')), f);
+    const f = fake({ claims: [{ ok: false, reason }] }); const upload = file('pdf');
+    const r = await run(state('card'), inbound('', 'pdf', upload), f);
     assert.equal(r.state.stage, 'card'); assert.ok(text(r).startsWith(copy.ATTEMPTS_USED));
+    assert.deepEqual(r.purgeFileIds, [upload.fileId]); assert.deepEqual(r.state.cvParts, []);
+    assert.deepEqual(r.state.profile, extracted); assert.equal(count(f, 'extractCv'), 0);
+    const photos = fake({ claims: [{ ok: false, reason }] }); const uploads = [file('image'), file('image')];
+    let collected = await run(state('card'), inbound('', 'image', uploads[0]), photos);
+    collected = await run(collected.state, inbound('', 'image', uploads[1]), photos);
+    const refused = await run(collected.state, inbound('1'), photos);
+    assert.deepEqual(refused.purgeFileIds, uploads.map((p) => p.fileId)); assert.deepEqual(refused.state.cvParts, []);
+    assert.equal(refused.state.stage, 'card'); assert.equal(count(photos, 'extractCv'), 0);
   }
   console.log('✓ extraction outcomes, bounded retry, attempt claims and budget release');
 
@@ -225,6 +262,16 @@ async function main(): Promise<void> {
     without.items[1].contact = { kind: 'email', value: 'apply@example.test' };
     assert.ok(copy.previewMessageAr(without).includes('إيميل التقديم على الوظيفة رقم 2: apply@example.test'));
     assert.equal(copy.previewMessageAr({ ...preview, status: 'none', items: [] }), copy.PREVIEW_NONE);
+    const multiple = structuredClone(preview);
+    multiple.items[2].contact = { kind: 'email', value: 'hidden@example.test' };
+    const limited = copy.previewMessageAr(multiple);
+    assert.ok(limited.includes('https://example.test/apply')); assert.ok(!limited.includes('hidden@example.test'));
+    assert.equal((limited.match(/التقديم على الوظيفة رقم/g) ?? []).length, 1);
+    multiple.items[0].contact = { kind: 'email', value: 'first@example.test' };
+    const firstOnly = copy.previewMessageAr(multiple);
+    assert.ok(firstOnly.includes('first@example.test')); assert.ok(!firstOnly.includes('https://example.test/apply'));
+    assert.ok(!firstOnly.includes('hidden@example.test'));
+    assert.equal((firstOnly.match(/التقديم على الوظيفة رقم/g) ?? []).length, 1);
     assert.ok(!handoffNoteAr(r.state, 'subscribe').includes('https://'));
     assert.ok(handoffNoteAr(r.state, 'subscribe').includes('اتعرض عليه 3 وظايف'));
     const sensitive = structuredClone(r.state);
@@ -251,6 +298,31 @@ async function main(): Promise<void> {
     assert.equal(r.state.editRounds, 3);
     r = await run(r.state, inbound('تعديل رابع'), f); assert.equal(r.handoff?.reason, 'edit_rounds');
   }
+  for (const entry of ['2', '٢', 'عدل', 'عدّل', 'تعديل', 'عايز اعدل', 'لا', 'لاء', 'لأ', 'غلط', 'مش صح', 'no']) {
+    const f = fake(); const s = state('editing'); s.editRounds = 3;
+    const r = await run(s, inbound(entry), f);
+    assert.equal(text(r), copy.EDIT_ASK); assert.equal(r.state.stage, 'editing'); assert.equal(r.state.editRounds, 3);
+    assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
+  }
+  for (const stage of ['card', 'editing'] as const) {
+    for (const entry of ['شكرا', 'ربنا يخليك', 'متشكر', '🙏']) {
+      const f = fake(); const s = state(stage); s.editRounds = 2;
+      const r = await run(s, inbound(entry), f);
+      assert.equal(r.replies.length, 0); assert.equal(f.calls.length, 0);
+      assert.equal(r.state.stage, stage); assert.equal(r.state.editRounds, 2); assert.deepEqual(r.state.profile, s.profile);
+    }
+    for (const entry of ['تمام', 'ok']) {
+      const f = fake(); const r = await run(state(stage), inbound(entry), f);
+      assert.equal(r.state.stage, 'paywall'); assert.equal(count(f, 'buildPreview'), 1);
+    }
+  }
+  for (const entry of ['؟', '؟؟', 'xyz', ' ا ', '']) {
+    const f = fake(); let r = await run(state('card'), inbound(entry), f);
+    assert.equal(text(r), copy.CARD_REASK); assert.equal(r.state.unknownCount, 1); assert.equal(r.state.editRounds, 0);
+    assert.equal(f.calls.length, 0);
+    r = await run(r.state, inbound(entry), f); assert.equal(r.handoff?.reason, 'unclassified'); noAi(f);
+  }
+  console.log('✓ repeated edit requests and courtesy preserve edit rounds; short card replies re-ask then hand off');
   {
     const f = fake(); await run(state('card'), inbound('', 'pdf', file('pdf')), f);
     assert.deepEqual(f.calls.find((c) => c.name === 'claimExtraction')?.args, [{ replacement: true }]);
@@ -269,6 +341,17 @@ async function main(): Promise<void> {
   for (const [entry, reason] of [['اه', 'subscribe'], ['دفعت', 'payment'], ['بكام', 'price']] as const) {
     const f = fake(); const r = await run(paywall!, inbound(entry), f);
     assert.equal(r.handoff?.reason, reason); assert.equal(r.handoff.priority, 'high'); noAi(f);
+  }
+  for (const entry of ['تمام', 'ماشي', 'اوك', 'ok', 'حاضر', 'طيب']) {
+    const f = fake(); const r = await run(paywall!, inbound(entry), f);
+    assert.equal(r.handoff?.reason, 'subscribe'); assert.equal(r.handoff.priority, 'high'); noAi(f);
+    const noPitch = structuredClone(paywall!); noPitch.awaiting = null;
+    const quiet = fake(); const acknowledged = await run(noPitch, inbound(entry), quiet);
+    assert.equal(acknowledged.replies.length, 0); assert.equal(acknowledged.handoff, null); assert.equal(quiet.calls.length, 0);
+  }
+  for (const entry of ['شكرا', 'متشكر']) {
+    const f = fake(); const r = await run(paywall!, inbound(entry), f);
+    assert.equal(r.replies.length, 0); assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
   }
   {
     const f = fake({ price: '250 جنيه' }); let r = await run(paywall!, inbound('بكام'), f);
@@ -337,6 +420,13 @@ async function main(): Promise<void> {
     const salary = state('onboarding'); salary.onboarding = { step: 'salary', retries: 0, answers: {} };
     r = await run(salary, inbound('maybe'), f); r = await run(r.state, inbound('maybe'), f);
     assert.equal(r.state.onboarding?.answers.salaryFloorEgp, null);
+  }
+  for (const entry of ['اه', 'ايوه', 'نعم', 'yes', 'ok']) {
+    const f = fake(); const s = state('onboarding'); s.onboarding = { step: 'current_employer', retries: 0, answers: {} };
+    const r = await run(s, inbound(entry), f);
+    assert.equal(text(r), copy.ONBOARDING_REASK_PREFIX + copy.Q_CURRENT_EMPLOYER);
+    assert.equal(r.state.onboarding?.step, 'current_employer'); assert.equal(r.state.onboarding?.retries, 1);
+    assert.equal(r.state.onboarding?.answers.currentEmployer, undefined); assert.equal(f.calls.length, 0);
   }
   {
     const f = fake({ voice: { ok: true, text: 'مدينة نصر' } }); const s = state('onboarding');

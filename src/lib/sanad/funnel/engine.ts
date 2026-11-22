@@ -128,21 +128,22 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!claim) { await extractionFailed('unavailable'); return; }
     if (!claim.ok) {
       if (claim.reason === 'used') usedPreview();
-      else if (s.profile) { reply(copy.ATTEMPTS_USED + '\n' + cardTextAr(s.profile)); go('card'); }
+      else if (s.profile) {
+        purgePending(); reply(copy.ATTEMPTS_USED + '\n' + cardTextAr(s.profile)); go('card');
+      }
       else await extractionFailed(claim.reason);
       return;
     }
     let r: ExtractOutcome = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
     let releasedReplacement = replacement;
-    if (!r.ok && ['invalid_output', 'unavailable', 'no_provider'].includes(r.error)) {
+    if (!r.ok && ['invalid_output', 'unavailable'].includes(r.error)) {
       const retry = await service(() => services.claimExtraction({ replacement: false }), null);
       if (!retry?.ok) { await extractionFailed(r.error); return; }
       releasedReplacement = false;
       r = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
-      if (!r.ok) { await extractionFailed(r.error); return; }
     }
     if (!r.ok) {
-      if (r.error === 'budget_exhausted') {
+      if (r.error === 'budget_exhausted' || r.error === 'no_provider') {
         await service(() => services.releaseExtraction({ replacement: releasedReplacement }), undefined);
         reply(copy.FREE_BUSY); go('collecting');
       } else if (r.error === 'not_cv' || r.error === 'unreadable') {
@@ -378,20 +379,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     case 'card':
     case 'editing': {
       if (m.kind === 'pdf' || m.kind === 'image') { await receiveCv(m, true); break; }
-      const text = m.kind === 'voice' ? await transcribeVoice(m) : m.kind === 'text' ? m.text.trim() : null;
-      if (!text) break;
+      const received = m.kind === 'voice' ? await transcribeVoice(m) : m.kind === 'text' ? m.text : null;
+      if (received === null) break;
+      const text = received.trim();
       const action = grammar.cardReply(text);
       if (action === 'confirm') await confirmCard();
-      else if (action === 'edit' && s.stage === 'card') {
-        if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
+      else if (action === 'edit') {
+        if (s.stage === 'card' && s.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
         else { reply(copy.EDIT_ASK); go('editing'); }
-      } else await applyEdit(text);
+      } else if (grammar.isCourtesy(text)) s.unknownCount = 0;
+      else if (s.stage === 'card' && text.length < 4) await unknown(copy.CARD_REASK);
+      else if (text) await applyEdit(text);
       break;
     }
     case 'paywall': {
       if (['pdf', 'image', 'voice', 'file'].includes(m.kind)) { s.awaiting = null; await handoff('paywall_media'); break; }
       if (m.kind !== 'text') break;
-      if (s.awaiting === 'pitch' && (grammar.yesNo(m.text) === 'yes' || grammar.menuChoice(m.text) === 1)) {
+      if (s.awaiting === 'pitch' && (grammar.yesNo(m.text) === 'yes' || grammar.menuChoice(m.text) === 1 || grammar.isAcknowledgement(m.text))) {
         s.awaiting = null; await handoff('subscribe'); break;
       }
       s.awaiting = null;

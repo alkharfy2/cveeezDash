@@ -20,7 +20,7 @@ const phrase = (text: string, entries: readonly string[]): boolean => {
   return entries.some((entry) => padded.includes(` ${entry} `));
 };
 
-const erasure = list('امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data');
+const erasure = list('امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data · امسح البيانات بتاعتي · امسحوا البيانات · احذف البيانات · احذفوا البيانات · امسح الداتا · امسحوا الداتا · امسح كل حاجه عني');
 export const isErasureRequest = (text: string): boolean => phrase(text, erasure);
 export const isStopRequest = isOptOutMessage;
 
@@ -81,6 +81,8 @@ const how = list('ازاي · بيشتغل ازاي · بتشتغل ازاي · 
 const courtesy = list('شكرا · شكرا جزيلا · متشكر · متشكره · تسلم · تسلمي · تسلم ايدك · ربنا يخليك · تمام · اوك · ok · حاضر · ماشي · طيب');
 const courtesyEmoji = new Set(['👍', '🙏', '❤️', '👌', '✅']);
 export const isCourtesy = (text: string): boolean => courtesyEmoji.has(text.trim()) || exact(text, courtesy);
+const acknowledgement = list('تمام · ماشي · اوك · ok · حاضر · طيب');
+export const isAcknowledgement = (text: string): boolean => exact(text, acknowledgement);
 export function paywallIntent(text: string): 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
   if (phrase(text, payment)) return 'payment';
   const price = phrase(text, prices) || exact(text, barePrice);

@@ -75,20 +75,38 @@ export function parseNotice(text: string): Parsed<NoticePeriod> {
 }
 const salaryAny = entries('مش فارقه · مش فارق');
 const thousands = entries('آلاف · ألف · k');
+const currencies = entries('جنيه · جنية · ج · ج.م · egp · le · pound · pounds');
+function salaryAmount(text: string): number | null {
+  // Parse numeric punctuation before loose normalization; a dot may be a decimal or grouping mark.
+  const match = text.trim().match(/^(\d+(?:[.,٬٫]\d+)*)\s*([\p{L}\p{M}ـ.()\s]*)$/u);
+  if (!match) return null;
+  const suffix = normalizeLoose(match[2]);
+  const unit = thousands.some((word) => suffix === word || currencies.some((currency) => suffix === `${word} ${currency}`));
+  if (!unit && (match[2].trim() ? !currencies.includes(suffix) : false)) return null;
+  if (unit) {
+    if (!/^(?:\d+|\d{1,3}(?:[,٬]\d{3})+)(?:[.٫]\d+)?$/u.test(match[1])) return null;
+    const [whole, fraction = ''] = match[1].replace(/[,٬]/g, '').split(/[.٫]/u);
+    // Scale exactly to pounds, avoiding floating-point rejections of values such as 1.001k.
+    if (/[1-9]/.test(fraction.slice(3))) return null;
+    return Number(whole) * 1000 + Number(fraction.slice(0, 3).padEnd(3, '0'));
+  }
+  if (!/^(?:\d+|\d{1,3}(?:[,٬.]\d{3})+)$/u.test(match[1])) return null;
+  return Number(match[1].replace(/[,٬.]/g, ''));
+}
 export function parseSalary(text: string): Parsed<number> {
   if (is(text, salaryAny)) return ok(0);
-  // Keep decimal/range syntax until it has been checked; loose normalization would lose it.
-  const value = normalizeDigits(text).trim().toLowerCase().replace(/[,٬.]/g, '');
-  const match = value.match(/^(\d+)\s*([\p{L}\p{M}ـ]+)?\s*(?:[-–]\s*(\d+)\s*([\p{L}\p{M}ـ]+)?)?$/u);
-  if (!match) return invalid;
-  if ([match[2], match[4]].some((unit) => unit !== undefined && !is(unit, thousands))) return invalid;
-  const amount = Number(match[1]) * (match[2] ? 1000 : 1);
-  const upper = match[3] === undefined ? amount : Number(match[3]) * (match[4] ? 1000 : 1);
-  return Number.isInteger(amount) && amount >= 0 && amount <= 1_000_000 && upper >= amount && upper <= 1_000_000 ? ok(amount) : invalid;
+  const range = normalizeDigits(text).toLowerCase().split(/[-–]/u);
+  if (range.length > 2) return invalid;
+  const amount = salaryAmount(range[0]);
+  const upper = range.length === 1 ? amount : salaryAmount(range[1]);
+  return amount !== null && upper !== null && Number.isInteger(amount) && amount >= 0 && amount <= 1_000_000
+    && upper >= amount && upper <= 1_000_000 ? ok(amount) : invalid;
 }
 const unemployed = entries('لا · لأ · مش شغال · مش شغاله · لا مش شغال');
+const bareEmployerYes = entries('اه · ايوه · نعم · yes · ok');
 export function parseCurrentEmployer(text: string): Parsed<string | null> {
   if (is(text, unemployed)) return ok(null);
+  if (is(text, bareEmployerYes)) return invalid;
   const value = text.trim().slice(0, 120);
   return value.length >= 2 ? ok(value) : invalid;
 }

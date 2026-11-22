@@ -41,11 +41,22 @@ async function main(): Promise<void> {
   values(p.parseSalary, ['8000', '٨٠٠٠', '۸۰۰۰', '8 آلاف', '8 الاف', '8 الف', '8 أَلْف', '8k', '8 k', '8,000', '8٬000', '8.000', '8000-10000', '٨٠٠٠–١٠٠٠٠', '8k-10k'], 8000);
   values(p.parseSalary, ['0', '٠', 'مش فارقة', 'مش فارق'], 0);
   values(p.parseSalary, ['1,000,000'], 1_000_000);
+  for (const currency of ['جنيه', 'جنية', 'ج', 'ج.م', 'egp', 'EGP', 'le', 'pound', 'pounds']) {
+    values(p.parseSalary, [`8000 ${currency}`, `8 الاف ${currency}`, `8k ${currency}`], 8000);
+  }
+  values(p.parseSalary, ['8.5 الف', '٨٫٥ ألف', '8.5k egp', '٨٫٥ آلاف جنيه', '8.500 ألف'], 8500);
+  values(p.parseSalary, ['1.001k'], 1001);
+  values(p.parseSalary, ['8,000 جنيه', '٨٬٠٠٠ ج.م', '8.000 جنيه', '8000-10000 جنيه', '8k-10k egp'], 8000);
+  values(p.parseSalary, ['8.5 ألف-10k جنيه'], 8500);
+  invalid(p.parseSalary, ['8.5', '٨٫٥', '8.5 جنيه', '٨٫٥ egp', '8.5.5 الف', '8.0001k', '8,00 جنيه', '1000.001 الف', '8000 usd']);
+  console.log('✓ salary currencies, decimal thousands and ranges; bare decimals and malformed amounts rejected');
   invalid(p.parseSalary, ['', 'فلوس', '-1', '1000001', '8 million', '10000-8000', '8000foo', 'Infinity']);
   values(p.parseCurrentEmployer, ['لا', 'لأ', 'مش شغال', 'مش شغالة', 'لا مش شغال'], null);
   values(p.parseCurrentEmployer, [' Acme '], 'Acme');
   values(p.parseCurrentEmployer, ['x'.repeat(130)], 'x'.repeat(120));
-  invalid(p.parseCurrentEmployer, ['', 'x']);
+  invalid(p.parseCurrentEmployer, ['', 'x', 'اه', 'أه', 'ايوه', 'أيوه', 'نعم', 'yes', 'YES', 'ok', ' OK ']);
+  values(p.parseCurrentEmployer, ['Yes Company'], 'Yes Company');
+  values(p.parseCurrentEmployer, ['OK Industries'], 'OK Industries');
   values(p.parseExcluded, ['لا', 'لأ', 'مفيش', 'لا مفيش'], []);
   values(p.parseExcluded, ['ألف، باء, جيم؛ دال; هاء/واو\n زاي و حاء'], ['ألف', 'باء', 'جيم', 'دال', 'هاء', 'واو', 'زاي', 'حاء']);
   const names = Array.from({ length: 21 }, (_, i) => `Company ${i}`);

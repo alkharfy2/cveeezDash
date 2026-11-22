@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { cardReply, collectDone, isCourtesy, isErasureRequest, isStopRequest, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
+import { cardReply, collectDone, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 
 const words = (s: string): string[] => s.split(' · ');
@@ -18,6 +18,12 @@ function check<T>(fn: (text: string) => T, cases: string, expected: T, phrase = 
 async function main(): Promise<void> {
   check(isErasureRequest, 'امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data', true, true);
   assert.equal(isErasureRequest('امسح بياناتى دلوقتي'), true);
+  check(isErasureRequest, 'امسح البيانات بتاعتي · امسحوا البيانات · احذف البيانات · احذفوا البيانات · امسح الداتا · امسحوا الداتا · امسح كل حاجه عني', true, true);
+  for (const sentence of ['لو سمحت امسح البيانات بتاعتي من عندكم', 'ممكن امسحوا البيانات كلها', 'عايزك احذف البيانات دلوقتي',
+    'لو سمحت احذفوا البيانات من النظام', 'ممكن امسح الداتا بتاعتي', 'يا ريت امسحوا الداتا كلها', 'امسح كل حاجة عني لو سمحت']) {
+    assert.equal(isErasureRequest(sentence), true, sentence);
+  }
+  assert.equal(isErasureRequest('امسحوا البياناتهم'), false);
   assert.equal(isErasureRequest('امسح بياناتيهم'), false);
   for (const text of ['وقف', 'STOP', 'وقف التحويل', 'الغاء الاشتراك', 'ممكن إلغاء الموعد', 'مش عايز رسائل', 'stop messages please']) {
     assert.equal(isStopRequest(text), isOptOutMessage(text));
@@ -73,6 +79,9 @@ async function main(): Promise<void> {
   check(paywallIntent, 'ازاي · بيشتغل ازاي · بتشتغل ازاي · ازاي بيشتغل · يعني ايه · ايه هو سند · ايه سند · how does it work', 'how', true);
   const courtesy = 'شكرا · شكرا جزيلا · متشكر · متشكره · تسلم · تسلمي · تسلم ايدك · ربنا يخليك · تمام · اوك · ok · حاضر · ماشي · طيب · 👍 · 🙏 · ❤️ · 👌 · ✅';
   check(isCourtesy, courtesy, true); check(paywallIntent, courtesy, 'courtesy');
+  check(isAcknowledgement, 'تمام · ماشي · اوك · ok · حاضر · طيب', true);
+  assert.equal(isAcknowledgement('تمام يا فندم'), true);
+  for (const text of ['شكرا', 'متشكر', 'ربنا يخليك', 'مش تمام', 'طيب بس بكام', '👍']) assert.equal(isAcknowledgement(text), false, text);
   assert.equal(paywallIntent('ازاي اشترك وادفع فودافون كاش'), 'payment');
   assert.equal(paywallIntent('اشترك بكام'), 'subscribe');
   assert.equal(isCourtesy('مش تمام'), false); assert.equal(isCourtesy('🤷'), false);

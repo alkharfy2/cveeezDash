@@ -24,6 +24,7 @@ export const NOT_CV = 'الملف ده مش باين إنه CV 🤔 ابعت ا�
 export const NO_TRACK = 'سند لسه بيخدم المحاسبين والمهندسين بس 🙏';
 export const FREE_BUSY = 'فيه ضغط على الخدمة المجانية دلوقتي 🙏 جرّب تاني بعد شوية وابعت 1';
 export const ATTEMPTS_USED = 'الفحص المجاني بيشمل ملف واحد بس.';
+export const CARD_REASK = 'ابعت 1 لو الكلام صح، أو 2 لو محتاج تعدّل';
 export const EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل وأنا أظبطه (مثلاً: خبرتي 6 سنين، أو أنا ساكن في الجيزة)';
 export const EDIT_FAILED = 'مقدرتش أفهم التعديل، ممكن تكتبه تاني بشكل أوضح؟';
 export const PREVIEW_USED_BEFORE = 'الرقم ده خد الفحص المجاني قبل كده.';
@@ -65,9 +66,11 @@ export function previewMessageAr(result: PreviewResult): string {
     text += '\n' + (item.channel === 'email' ? '✉️ هقدّم عليها بنفسي' : '📄 هجهزلك الملف وتدوس تقديم');
   }
   for (const item of result.items) {
-    if (item.contact) text += item.contact.kind === 'url'
+    if (!item.contact) continue;
+    text += item.contact.kind === 'url'
       ? `\n🔗 لينك التقديم على الوظيفة رقم ${item.rank}: ${item.contact.value}`
       : `\n✉️ إيميل التقديم على الوظيفة رقم ${item.rank}: ${item.contact.value}`;
+    break;
   }
   return text + (n > 1 ? '\n' + PREVIEW_FOOTER : '');
 }
