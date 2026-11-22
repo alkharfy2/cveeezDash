@@ -5,6 +5,7 @@ import { findTariff, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd
 import { SanadBudgetDenied, type SanadLlmProvider, type SanadTranscriber, type SanadProviderAnswer } from './types';
 import { audioDurationBoundSeconds } from './audio-duration';
 import { structuredJsonSchema } from './schema';
+import { SanadProviderHttpError } from './providers/http';
 
 export interface SanadBudgetOptions {
   db: Firestore;
@@ -19,6 +20,12 @@ async function reserve(options: SanadBudgetOptions, amount: number | null, nowMs
   const decision = await reserveBudget(options.db, { api: 'llm', pool: options.pool, amount, attemptId, nowMs, caps: options.caps });
   if (!decision.ok || !decision.period) throw new SanadBudgetDenied(decision.reason ?? 'total_cap');
   return { api: 'llm' as const, period: decision.period, attemptId };
+}
+
+/** Provider HTTP answers that mean the request was refused before any model work (never billed). */
+const UNBILLED_STATUSES = new Set([400, 401, 403, 404, 413, 429, 500, 502, 503, 529]);
+export function unbilledRefusal(err: unknown): boolean {
+  return err instanceof SanadProviderHttpError && UNBILLED_STATUSES.has(err.status);
 }
 
 export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOptions): SanadLlmProvider {
@@ -37,7 +44,9 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
       try {
         answer = await provider.structured(snapshot);
       } catch (err) {
-        await settleBudget(options.db, { ...reservation, actual: null });
+        // An explicit refusal (overloaded, rate-limited, rejected) is not billed: release it. A timeout or a
+        // 504 is ambiguous and keeps the whole reservation.
+        await settleBudget(options.db, { ...reservation, actual: unbilledRefusal(err) ? 0 : null });
         throw err;
       }
       await settleBudget(options.db, { ...reservation, actual: answer?.usage ? llmActualMicroUsd(answer.usage, tariff) : null });
@@ -63,7 +72,7 @@ export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBud
       try {
         answer = await transcriber.transcribe(snapshot);
       } catch (err) {
-        await settleBudget(options.db, { ...reservation, actual: null });
+        await settleBudget(options.db, { ...reservation, actual: unbilledRefusal(err) ? 0 : null });
         throw err;
       }
       await settleBudget(options.db, { ...reservation, actual: answer?.durationSeconds != null ? audioActualMicroUsd(answer.durationSeconds, tariff) : null });

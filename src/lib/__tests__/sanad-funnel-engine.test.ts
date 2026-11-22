@@ -504,18 +504,40 @@ async function main(): Promise<void> {
       const r = await run(state('card'), inbound('', 'pdf', upload), f);
       assert.equal(count(f, 'claimExtraction'), 2); assert.equal(count(f, 'extractCv'), 2);
       assert.deepEqual(f.calls.filter((c) => c.name === 'claimExtraction').map((c) => c.args), [[{ replacement: true }], [{ replacement: false }]]);
-      if (error === 'budget_exhausted' || error === 'no_provider') {
+      // A claim is given back when its call ended in an outage (nothing produced); an invalid answer counts.
+      const released = [
+        ...(first === 'unavailable' ? [[{ replacement: true }]] : []),
+        ...(['budget_exhausted', 'no_provider', 'unavailable'].includes(error) ? [[{ replacement: false }]] : []),
+      ];
+      assert.deepEqual(f.calls.filter((c) => c.name === 'releaseExtraction').map((c) => c.args), released, `${first}→${error}`);
+      if (error === 'budget_exhausted' || error === 'no_provider' || error === 'unavailable') {
         assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting'); assert.equal(r.handoff, null);
         assert.equal(r.state.cvParts[0].fileId, upload.fileId);
-        assert.deepEqual(f.calls.find((c) => c.name === 'releaseExtraction')?.args, [{ replacement: false }]);
       } else if (error === 'not_cv' || error === 'unreadable') {
         assert.equal(text(r), error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
         assert.equal(r.state.stage, 'awaiting_cv'); assert.deepEqual(r.state.cvParts, []); assert.equal(r.handoff, null);
-        assert.equal(count(f, 'releaseExtraction'), 0);
       } else {
-        assert.equal(r.handoff?.reason, 'extraction_failed'); assert.equal(count(f, 'releaseExtraction'), 0);
+        assert.equal(r.handoff?.reason, 'extraction_failed');
       }
     }
+  }
+  {
+    // A provider outage (e.g. 503 twice) neither hands off nor burns the free attempts; «1» retries later.
+    const f = fake({ extract: [{ ok: false, error: 'unavailable' }, { ok: false, error: 'unavailable' }] });
+    const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
+    assert.equal(r.handoff, null); assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting');
+    assert.equal(count(f, 'claimExtraction'), 2); assert.equal(count(f, 'releaseExtraction'), 2);
+    const again = await run(r.state, inbound('1'), fake());
+    assert.equal(again.state.stage, 'card', 'the kept CV is extracted on «1»');
+    // Outage then success: only the successful call counts.
+    const g = fake({ extract: [{ ok: false, error: 'unavailable' }, { ok: true, profile: extracted }] });
+    const ok = await run(state(), inbound('', 'pdf', file('pdf')), g);
+    assert.equal(ok.state.stage, 'card');
+    assert.deepEqual(g.calls.filter((c) => c.name === 'releaseExtraction').map((c) => c.args), [[{ replacement: false }]]);
+    // A refused retry claim after an outage still gives the first claim back.
+    const h = fake({ extract: [{ ok: false, error: 'unavailable' }], claims: [{ ok: true }, { ok: false, reason: 'attempts' }] });
+    const busy = await run(state(), inbound('', 'pdf', file('pdf')), h);
+    assert.equal(busy.handoff, null); assert.equal(text(busy), copy.FREE_BUSY); assert.equal(count(h, 'releaseExtraction'), 1);
   }
   console.log('✓ no-provider claims are released without retry; retry outcomes share the first-outcome handling');
   for (const error of ['not_cv', 'unreadable'] as const) {

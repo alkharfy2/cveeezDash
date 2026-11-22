@@ -181,21 +181,25 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!s.consent) { toConsent(); return; }
     event('cv_received', { parts: s.cvParts.length });
     if (!preClaimed && !await claimExtraction(replacement)) return;
+    // An attempt counts only when a provider produced something (an answer, or an invalid one). An outage
+    // («unavailable», e.g. an overloaded provider), a budget denial, no provider or a local precheck gives the
+    // claim back — except a voice intake's own claim, whose transcription already ran.
+    const outage = (e: string): boolean => ['unavailable', 'budget_exhausted', 'no_provider', 'precheck'].includes(e);
+    const giveBack: boolean[] = [];
     let r: ExtractOutcome = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
-    let releasedReplacement = replacement;
+    if (!r.ok && outage(r.error) && !preClaimed) giveBack.push(replacement);
     if (!r.ok && ['invalid_output', 'unavailable'].includes(r.error)) {
       const retry = await service(() => services.claimExtraction({ replacement: false }), null);
-      if (!retry?.ok) { await extractionFailed(r.error); return; }
-      releasedReplacement = false;
-      r = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
+      if (retry?.ok) {
+        r = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
+        if (!r.ok && outage(r.error)) giveBack.push(false);
+      } else if (r.error === 'invalid_output') { await extractionFailed(r.error); return; }
     }
+    for (const rep of giveBack) await service(() => services.releaseExtraction({ replacement: rep }), undefined);
     if (!r.ok) {
-      if (r.error === 'budget_exhausted' || r.error === 'no_provider') {
-        // A voice intake already paid for its transcription: the attempt stays consumed.
-        if (!preClaimed) await service(() => services.releaseExtraction({ replacement: releasedReplacement }), undefined);
+      if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
         reply(copy.FREE_BUSY); go('collecting');
       } else if (r.error === 'precheck' || r.error === 'not_cv' || r.error === 'unreadable') {
-        if (r.error === 'precheck') await service(() => services.releaseExtraction({ replacement: releasedReplacement }), undefined);
         reply(r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
         purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error });
       } else await extractionFailed(r.error);

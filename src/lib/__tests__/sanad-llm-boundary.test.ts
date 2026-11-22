@@ -7,7 +7,8 @@ import { fakeProvider, THROW, NO_ANSWER } from '../sanad/llm/fake';
 import { anthropicProvider } from '../sanad/llm/providers/anthropic';
 import { geminiPaidProvider } from '../sanad/llm/providers/gemini';
 import { getSanadLlmProviders, getSanadTranscribers } from '../sanad/llm/providers';
-import { withLlmBudget, withAudioBudget } from '../sanad/llm/budgeted';
+import { withLlmBudget, withAudioBudget, unbilledRefusal } from '../sanad/llm/budgeted';
+import { SanadProviderHttpError } from '../sanad/llm/providers/http';
 import { findTariff, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../sanad/budget/tariffs';
 import { evaluateReserve } from '../sanad/budget/ledger';
 import { sanadLog } from '../sanad/redact';
@@ -194,6 +195,9 @@ async function main() {
   assert.equal(known.calls.length, 0);
   await assert.rejects(withAudioBudget(transcriber, opts).transcribe({ ...audio, bytes: new Uint8Array(), durationBoundSeconds: 0 }), (err: unknown) => err instanceof SanadBudgetDenied && err.reason === 'unbounded_audio');
   await assert.rejects(withAudioBudget({ ...transcriber, model: 'unknown' }, opts).transcribe(audio), (err: unknown) => err instanceof SanadBudgetDenied && err.reason === 'no_tariff');
+  // An explicit provider refusal is not billed (released); a timeout or a 504 keeps the reservation.
+  for (const status of [400, 401, 403, 404, 413, 429, 500, 502, 503, 529]) assert.equal(unbilledRefusal(new SanadProviderHttpError(status)), true, String(status));
+  for (const err of [new SanadProviderHttpError(504), new SanadProviderHttpError(408), new Error('Sanad provider timeout'), null]) assert.equal(unbilledRefusal(err), false);
   sanadLog.info('test', 'customer-data boundary, factory isolation, tariff bounds, and denial outcomes passed');
 }
 
