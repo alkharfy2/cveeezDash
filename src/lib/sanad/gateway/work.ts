@@ -1,0 +1,21 @@
+import type { WhatsAppMessageType } from '@/lib/types/whatsapp';
+import type { InboundKind } from '../funnel/types';
+export const SANAD_GATEWAY_WORK_COLLECTION = 'sanad_gateway_work';
+export const SANAD_GATEWAY_ALIASES_COLLECTION = 'sanad_gateway_aliases';
+export function gatewayInboundKind(type: WhatsAppMessageType, mimeType: string | null): InboundKind {
+  switch (type) {
+    case 'text': return 'text';
+    case 'image': return 'image';
+    case 'document': return mimeType?.split(';', 1)[0].trim().toLowerCase() === 'application/pdf' ? 'pdf' : 'file';
+    case 'audio': return 'voice';
+    default: return 'other';
+  }
+}
+export interface GatewayWorkItem {
+  session: string; gatewayConversationId: string; messageDocId: string; inboundId: string; atMs: number; kind: InboundKind;
+  status: 'pending' | 'done' | 'skipped'; attempts: number; createdAtMs: number; updatedAtMs: number;
+}
+export function buildGatewayWorkItem(input: Pick<GatewayWorkItem,
+  'session' | 'gatewayConversationId' | 'messageDocId' | 'inboundId' | 'atMs' | 'kind'>, nowMs: number): GatewayWorkItem {
+  return { ...input, status: 'pending', attempts: 0, createdAtMs: nowMs, updatedAtMs: nowMs };
+}

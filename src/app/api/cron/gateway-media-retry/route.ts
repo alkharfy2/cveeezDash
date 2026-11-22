@@ -56,7 +56,12 @@ async function run(request: NextRequest): Promise<NextResponse> {
         timestamp?: { toMillis?: () => number };
         createdAt?: { toMillis?: () => number };
         mediaAttempts?: number;
+        privacy?: string;
       };
+      if (d.privacy === 'sanad') {
+        await doc.ref.update({ mediaPending: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp() });
+        continue;
+      }
       const createdMs = d.createdAt?.toMillis?.() ?? 0;
       if (createdMs && nowMs - createdMs < MIN_AGE_MS) continue; // after() may still be downloading
       if (!d.channelNumberId || !d.providerMessageId) {

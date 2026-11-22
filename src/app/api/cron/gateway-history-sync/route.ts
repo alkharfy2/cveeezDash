@@ -4,6 +4,7 @@ import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { wahaListChats, wahaFetchChatMessages } from '@/lib/gateway/waha-client';
 import { saveHistoricalGatewayMessage } from '@/lib/gateway/save';
 import { resolveAttendanceSessionNames } from '@/lib/attendance/employee-checkin';
+import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '@/lib/types/gateway';
 
 export const dynamic = 'force-dynamic';
@@ -46,8 +47,9 @@ async function run(request: NextRequest): Promise<NextResponse> {
   // ويترجع، والمتغيّر بيفضل على الاسم القديم — وساعتها الاستثناء بيتكسر بصمت
   // وخيوط تسجيل حضور الموظفين بتتسحب كمحادثات عملاء.
   const attendanceSessions = await resolveAttendanceSessionNames();
+  const sanadSessions = parseGatewaySessions(process.env);
   const working = sessions.filter(
-    (s) => (!s.status || s.status === 'WORKING' || s.status === 'STARTING') && !attendanceSessions.has(s.name),
+    (s) => (!s.status || s.status === 'WORKING' || s.status === 'STARTING') && !attendanceSessions.has(s.name) && !sanadSessions.has(s.name),
   );
   if (working.length === 0) return NextResponse.json({ ok: true, note: 'no working sessions' });
 

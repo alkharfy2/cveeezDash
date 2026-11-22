@@ -10,6 +10,10 @@ import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 //  - atomic dedup via docRef.create() (not exists()+set())
 //  - Firestore Timestamps + set-once firstMessageAt via a transaction
 import { randomUUID } from 'node:crypto';
+import { getSanadGatewayGate, OFF_GATE, type SanadGatewayGate } from '@/lib/sanad/gateway/config';
+import { gatewayInboundId, gatewayAliasDocId, gatewayWorkId } from '@/lib/sanad/gateway/ids';
+import { decideNewConversationOwner, flipToHuman, isSanadEcho, type GatewaySanadField } from '@/lib/sanad/gateway/ownership';
+import { buildGatewayWorkItem, gatewayInboundKind, SANAD_GATEWAY_WORK_COLLECTION, SANAD_GATEWAY_ALIASES_COLLECTION } from '@/lib/sanad/gateway/work';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { resolveLidToPhone } from './waha-client';
@@ -67,7 +71,7 @@ const NOISE_TYPES = new Set([
 
 export type GatewaySaveResult =
   | { saved: false; reason: string }
-  | { saved: true; duplicate: true; conversationId: string }
+  | { saved: true; duplicate: true; conversationId: string; sanadWorkId?: string }
   | {
       saved: true;
       duplicate: false;
@@ -85,10 +89,12 @@ export type GatewaySaveResult =
       mediaMime: string | null;
       messageType: WhatsAppMessageType;
       text: string;
+      sanad?: { owned: boolean; workId: string | null; inboundId: string | null };
     };
 
 export async function saveGatewayInboundMessage(
   env: WahaWebhookEnvelope<WahaMessagePayload>,
+  deps?: { sanadGate?: (session: string) => Promise<SanadGatewayGate> },
 ): Promise<GatewaySaveResult> {
   const session = env.session;
   const p = env.payload;
@@ -289,17 +295,42 @@ export async function saveGatewayInboundMessage(
 
   // Ad click → which ad (see ad-context.ts). The first ad stays on the conversation; a later click updates `lastAdContext`.
   const adContext = extractAdContext(p);
-  const wasDuplicate = await db.runTransaction(async (tx) => {
+  let gate = OFF_GATE;
+  try { gate = await (deps?.sanadGate ?? getSanadGatewayGate)(session); } catch { /* fail closed */ }
+  const inboundId = gate.routing !== 'off' ? gatewayInboundId(session, p.id) : null;
+  const workId = inboundId ? gatewayWorkId(inboundId) : null;
+  const workRef = workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(workId) : null;
+  const aliasRefs = gate.routing === 'live'
+    ? [customerPhone ? gatewayAliasDocId(session, 'phone', customerPhone) : null,
+      customerLid ? gatewayAliasDocId(session, 'lid', lidDigits(customerLid)!) : null]
+      .filter((id): id is string => id !== null)
+      .map(id => db.collection(SANAD_GATEWAY_ALIASES_COLLECTION).doc(id))
+    : [];
+  const result = await db.runTransaction(async (tx) => {
     // all reads before any writes (Firestore rule)
     const msgSnap = await tx.get(msgRef);
     const convSnap = await tx.get(convRef);
-    if (msgSnap.exists) return true; // truly already fully processed
-    tx.set(msgRef, adContext ? { ...messageData, adContext } : messageData);
+    if (msgSnap.exists) return { duplicate: true, owned: false }; // truly already fully processed
+    const aliases = !convSnap.exists && gate.routing === 'live'
+      ? await Promise.all(aliasRefs.map(ref => tx.get(ref))) : [];
+    const field = !convSnap.exists ? decideNewConversationOwner({
+      gate, aliasKnown: aliases.some(snap => snap.exists), adLead: adContext != null,
+      firstKind: messageType === 'text' ? 'text' : 'media', firstText: text, messageAtMs: tsMs, nowMs: now.toMillis(),
+    }) : null;
+    const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
+    const owned = (existing ?? field)?.owner === 'sanad';
+    const savedMessage: Record<string, unknown> = { ...messageData, ...(adContext ? { adContext } : {}) };
+    if (owned) { savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending; }
+    tx.set(msgRef, savedMessage);
+    if (owned && workRef && inboundId) tx.set(workRef, buildGatewayWorkItem({
+      session, gatewayConversationId: conversationId, messageDocId: dedupKey, inboundId,
+      atMs: tsMs, kind: gatewayInboundKind(messageType, mediaMime),
+    }, now.toMillis()));
     const ad = adContext
       ? { lastAdContext: adContext, lastAdContextAt: now, ...(convSnap.data()?.adContext ? {} : { adContext, adContextAt: now }) }
       : {};
     if (!convSnap.exists) {
-      tx.set(convRef, { ...commonConv, ...ad, firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
+      tx.set(convRef, { ...commonConv, ...ad, ...(field ? { sanad: field } : {}), firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
     } else {
       // نفس قاعدة القناة الرسمية بالحرف — نداء واحد مشترك عشان القناتين عمرهم
       // ما يختلفوا (`coverageOnInbound` في `ownership.ts`). `null` = ما تلمسش.
@@ -313,9 +344,9 @@ export async function saveGatewayInboundMessage(
         { merge: true },
       );
     }
-    return false;
+    return { duplicate: false, owned };
   });
-  if (wasDuplicate) return { saved: true, duplicate: true, conversationId };
+  if (result.duplicate) return { saved: true, duplicate: true, conversationId, ...(workId ? { sanadWorkId: workId } : {}) };
 
   const needsMedia = isMediaMsg;
   return {
@@ -333,6 +364,10 @@ export async function saveGatewayInboundMessage(
     mediaMime,
     messageType,
     text,
+    // A Sanad-owned conversation must be reported even while the gate is off (Sanad disabled or killed):
+    // the route skips the public media path and the sales AI on `owned`, and the message is already tagged private.
+    ...(gate.routing !== 'off' || result.owned
+      ? { sanad: { owned: result.owned, workId: result.owned ? workId : null, inboundId } } : {}),
   };
 }
 
@@ -489,7 +524,10 @@ export async function saveGatewayPhoneOutbound(
       const escalatedAtMs = (convSnap.data()?.escalatedAt as Timestamp | undefined)?.toMillis?.() || 0;
       const resolve = isNewest && convSnap.data()?.escalated === true && tsMs - escalatedAtMs > 60_000
         ? { escalated: false, escalationResolvedAt: now } : {};
-      tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), ...coverage, ...resolve, messageCount: FieldValue.increment(1) }, { merge: true });
+      const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
+      const sanad = existing?.owner === 'sanad' && !isSanadEcho(existing, text, tsMs)
+        ? { sanad: flipToHuman(existing, { reason: 'human_reply', decidedBy: 'phone', nowMs: now.toMillis() }) } : {};
+      tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), ...coverage, ...resolve, ...sanad, messageCount: FieldValue.increment(1) }, { merge: true });
     }
     return false;
   });
@@ -588,7 +626,11 @@ export async function saveHistoricalGatewayMessage(
     const mSnap = await tx.get(msgRef);
     if (mSnap.exists) return 'duplicate' as const;
     const cSnap = await tx.get(convRef);
-    tx.set(msgRef, messageData);
+    const savedMessage: Record<string, unknown> = { ...messageData };
+    if (!outbound && cSnap.data()?.sanad?.owner === 'sanad') {
+      savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending;
+    }
+    tx.set(msgRef, savedMessage);
     if (!cSnap.exists) {
       tx.set(convRef, { ...identity, ...summary, clientName: senderName || customerPhone, firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 0, messageCount: 1 });
     } else {
@@ -728,7 +770,10 @@ export async function saveGatewayOutboundMessage(opts: {
         if (result.changed) ownershipFields = result.ownershipFields || {};
       }
       // Message facts always persist, independently of ownership takeover.
-      tx.set(convRef, { ...patch, ...ownershipFields }, { merge: true });
+      const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
+      const sanad = humanSender && existing?.owner === 'sanad'
+        ? { sanad: flipToHuman(existing, { reason: 'human_reply', decidedBy: opts.sentBy, nowMs: now.toMillis() }) } : {};
+      tx.set(convRef, { ...patch, ...ownershipFields, ...sanad }, { merge: true });
     } else {
       let ownershipFields = {};
       if (humanSender) {

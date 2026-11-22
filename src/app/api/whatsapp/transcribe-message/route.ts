@@ -98,9 +98,14 @@ export async function POST(request: NextRequest) {
     channelNumberId?: string;
     providerMessageId?: string;
     transcriptionAttempts?: number;
+    privacy?: string;
     timestamp?: { toMillis?: () => number };
     content?: { mediaUrl?: string; storedMediaUrl?: string; mimeType?: string; fileName?: string; transcription?: string };
   };
+
+  if (channel === 'gateway' && msg.privacy === 'sanad') {
+    return NextResponse.json({ error: 'sanad_protected' }, { status: 403 });
+  }
 
   if (msg.type !== 'audio') {
     return NextResponse.json({ error: 'هذه الرسالة ليست رسالة صوتية' }, { status: 422 });

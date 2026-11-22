@@ -117,7 +117,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'processing' }, { status: 500 });
   }
 
-  if (res.saved && !res.duplicate) {
+  // The Sanad work item is processed by the Sanad gateway worker.
+  if (res.saved && !res.duplicate && !res.sanad?.owned) {
     const { channelNumberId, providerMessageId, messageDocId, mediaUrl, mediaMime, needsMedia, conversationId, brandId, messageType } = res;
     const triggerTsMs = (() => {
       const t = (env.payload as { timestamp?: number })?.timestamp;

@@ -1,0 +1,107 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import type { Firestore } from 'firebase-admin/firestore';
+import { getSanadGatewayGate, OFF_GATE, parseGatewaySessions, resetSanadGatewayGateCache, resolveGatewayGate } from '../sanad/gateway/config';
+import { decideNewConversationOwner, flipToHuman, isSanadEcho, textHash } from '../sanad/gateway/ownership';
+import { gatewayAliasDocId, gatewayInboundId, gatewayWorkId } from '../sanad/gateway/ids';
+import { buildGatewayWorkItem, gatewayInboundKind } from '../sanad/gateway/work';
+import { validateInboundId } from '../sanad/funnel/store';
+import { sanadLog } from '../sanad/redact';
+
+async function main() {
+  const runtime = { enabled: true, killed: false, dryRun: false };
+  const doc = { mode: 'live', goLiveAtMs: 1000, inventory: { status: 'complete' } };
+  const input = { runtime, allowlisted: true, doc, idKeyOk: true };
+  const live = { routing: 'live' as const, goLiveAtMs: 1000 };
+  assert.deepEqual(parseGatewaySessions({}), new Set());
+  assert.deepEqual(parseGatewaySessions({ SANAD_GATEWAY_SESSIONS: ' a, ,b,a, ' }), new Set(['a', 'b']));
+  assert.deepEqual(resolveGatewayGate(input), live);
+  for (const overrides of [
+    { runtime: { ...runtime, enabled: false } }, { allowlisted: false }, { idKeyOk: false },
+    { doc: null }, { doc: { ...doc, mode: 'off' } }, { doc: { ...doc, mode: 'unexpected' } },
+  ]) assert.deepEqual(resolveGatewayGate({ ...input, ...overrides }), OFF_GATE);
+  for (const overrides of [
+    { runtime: { ...runtime, dryRun: true } }, { doc: { ...doc, mode: 'transfer_only' } },
+    ...['none', 'running', undefined].map(status => ({ doc: { ...doc, inventory: { status } } })),
+    { doc: { ...doc, inventory: null } },
+    ...[null, NaN, Infinity, -Infinity, '1000', undefined].map(goLiveAtMs => ({ doc: { ...doc, goLiveAtMs } })),
+  ]) assert.equal(resolveGatewayGate({ ...input, ...overrides }).routing, 'transfer_only');
+
+  const env = { NODE_ENV: 'test', SANAD_ID_PEPPER: 'gateway-test-pepper-'.repeat(3), SANAD_GATEWAY_SESSIONS: 'session' };
+  let reads = 0;
+  const db = { collection() { return { doc() { return { async get() {
+    reads++; return { exists: true, data: () => doc };
+  } }; } }; } } as unknown as Firestore;
+  resetSanadGatewayGateCache();
+  assert.deepEqual(await getSanadGatewayGate('not-listed', { env, runtime, db }), OFF_GATE);
+  assert.deepEqual(await getSanadGatewayGate('session', { env: { SANAD_ENABLED: 'true' }, runtime, db }), OFF_GATE);
+  assert.deepEqual(await getSanadGatewayGate('session', { env: { SANAD_GATEWAY_SESSIONS: 'session' }, db }), OFF_GATE);
+  assert.deepEqual(await getSanadGatewayGate('session', { env, runtime: { ...runtime, enabled: false }, db }), OFF_GATE);
+  assert.deepEqual(await getSanadGatewayGate('session', { env: { NODE_ENV: 'production', SANAD_GATEWAY_SESSIONS: 'session' }, runtime, db }), OFF_GATE);
+  assert.equal(reads, 0, 'unlisted, disabled and missing-key paths do not read Firestore');
+  assert.deepEqual(await getSanadGatewayGate('session', { env, runtime, db }), live);
+  assert.deepEqual(await getSanadGatewayGate('session', { env, runtime, db }), live);
+  assert.deepEqual(await getSanadGatewayGate('session', { env, runtime: { ...runtime, dryRun: true }, db }),
+    { ...live, routing: 'transfer_only' });
+  assert.equal(reads, 1, 'gate is cached per session without bypassing a dry runtime');
+  const realNow = Date.now;
+  try {
+    const later = realNow() + 30_000;
+    Date.now = () => later;
+    assert.deepEqual(await getSanadGatewayGate('session', { env, runtime, db }), live);
+    assert.equal(reads, 2, 'cached gate expires after 30 seconds');
+  } finally { Date.now = realNow; }
+  resetSanadGatewayGateCache();
+  const brokenDb = { collection() { throw new Error('test read error'); } } as unknown as Firestore;
+  assert.deepEqual(await getSanadGatewayGate('session', { env, runtime, db: brokenDb }), OFF_GATE);
+  resetSanadGatewayGateCache();
+
+  const base = { gate: live, aliasKnown: false, adLead: false, firstKind: 'text' as const,
+    firstText: 'السلام عليكم', messageAtMs: 1000, nowMs: 2000 };
+  const sanad = decideNewConversationOwner(base)!;
+  assert.deepEqual(sanad, { owner: 'sanad', reason: 'new_after_go_live', protected: true, seq: 1, decidedBy: 'system', sinceMs: 2000 });
+  for (const routing of ['off', 'transfer_only'] as const)
+    assert.equal(decideNewConversationOwner({ ...base, gate: { ...live, routing }, adLead: true }), null);
+  const cases = [
+    { args: { adLead: true, aliasKnown: true, messageAtMs: 999, firstKind: 'media' as const, firstText: 'بكام' }, reason: 'ad_lead' },
+    { args: { aliasKnown: true, messageAtMs: 999, firstKind: 'media' as const, firstText: 'بكام' }, reason: 'inventory_known' },
+    { args: { messageAtMs: 999, firstKind: 'media' as const, firstText: 'بكام' }, reason: 'before_go_live' },
+    { args: { firstKind: 'media' as const, firstText: 'عايز اعمل CV' }, reason: 'media_first' },
+  ];
+  for (const c of cases) assert.deepEqual(decideNewConversationOwner({ ...base, ...c.args }), {
+    owner: 'human', reason: c.reason, decidedBy: 'system', sinceMs: 2000, seq: 1, protected: false,
+  });
+  for (const [firstText, detail] of [ ['عايز اعمل CV', 'cv'], ['معنديش cv', 'no_cv'], ['بكام', 'price'],
+    ['الاتنين', 'both'], ['عايز شغل وعايز cv', 'mixed'] ]) {
+    assert.deepEqual(decideNewConversationOwner({ ...base, firstText }), {
+      owner: 'human', reason: 'cv_first_message', detail, decidedBy: 'system', sinceMs: 2000, seq: 1, protected: false,
+    });
+  }
+  assert.equal(decideNewConversationOwner({ ...base, firstText: 'بدور على شغل' })?.owner, 'sanad');
+  const flipped = flipToHuman(sanad, { reason: 'human_reply', decidedBy: 'phone', nowMs: 3000 });
+  assert.equal(flipped.owner, 'human'); assert.equal(flipped.reason, 'human_reply'); assert.equal(flipped.seq, 2);
+  assert.equal(flipped.protected, true); assert.equal(flipped.sinceMs, 3000); assert.equal(flipped.decidedBy, 'phone');
+  assert.equal(sanad.owner, 'sanad', 'pure transition does not mutate its input');
+  assert.equal(flipToHuman(flipped, { reason: 'handoff', decidedBy: 'system', nowMs: 4000 }).protected, true);
+  const echo = { ...sanad, lastSendTextHash: textHash(' hello '), lastSendAtMs: 200_000 };
+  assert.equal(textHash('hello'), '2cf24dba5fb0a30e'); assert.equal(textHash(' hello '), textHash('hello'));
+  for (const delta of [-120_000, 0, 120_000]) assert.equal(isSanadEcho(echo, 'hello', 200_000 + delta), true);
+  for (const delta of [-120_001, 120_001]) assert.equal(isSanadEcho(echo, 'hello', 200_000 + delta), false);
+  assert.equal(isSanadEcho(echo, 'other', 200_000), false); assert.equal(isSanadEcho(sanad, 'hello', 0), false);
+  for (const [type, mime, kind] of [ ['text', null, 'text'], ['image', null, 'image'],
+    ['document', 'application/pdf', 'pdf'], ['document', null, 'file'], ['document', 'text/plain', 'file'],
+    ['audio', 'audio/ogg', 'voice'], ['video', null, 'other'], ['sticker', null, 'other'],
+    ['location', null, 'other'], ['contacts', null, 'other'] ] as const) assert.equal(gatewayInboundKind(type, mime), kind);
+  const id = gatewayInboundId('session', 'false_201000000000@c.us_message', env);
+  assert.doesNotThrow(() => validateInboundId(id)); assert.equal(id.length, 32); assert.ok(!id.includes('201000000000'));
+  assert.equal(id, gatewayInboundId('session', 'false_201000000000@c.us_message', env));
+  assert.notEqual(id, gatewayInboundId('other', 'false_201000000000@c.us_message', env));
+  assert.notEqual(gatewayAliasDocId('session', 'phone', '201000000000', env), gatewayAliasDocId('session', 'lid', '201000000000', env));
+  assert.notEqual(gatewayAliasDocId('session', 'phone', '201000000000', env), gatewayAliasDocId('other', 'phone', '201000000000', env));
+  assert.equal(gatewayWorkId(id), 'w_' + id);
+  assert.deepEqual(buildGatewayWorkItem({ session: 'session', gatewayConversationId: 'conv', messageDocId: 'message',
+    inboundId: id, atMs: 1000, kind: 'text' }, 2000), { session: 'session', gatewayConversationId: 'conv',
+    messageDocId: 'message', inboundId: id, atMs: 1000, kind: 'text', status: 'pending', attempts: 0, createdAtMs: 2000, updatedAtMs: 2000 });
+  sanadLog.info('test', 'Passed gateway ownership, gates, opaque IDs, echoes and inbound kinds');
+}
+main().catch(error => { sanadLog.error('test', 'Gateway ownership suite failed', error); process.exitCode = 1; });

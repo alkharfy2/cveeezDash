@@ -55,7 +55,12 @@ export async function POST(request: NextRequest) {
   if (!convSnap.exists) return NextResponse.json({ error: 'conversation not found' }, { status: 404 });
   const conv = convSnap.data() as {
     channelNumberId?: string; clientPhone?: string; brandId?: string; channelNumberDisplay?: string;
+    sanad?: { protected?: boolean };
   };
+
+  if (conv.sanad?.protected === true) {
+    return NextResponse.json({ error: 'sanad_protected' }, { status: 409 });
+  }
 
   const session = String(conv.channelNumberId || '');
   const phone = normalizePhoneForConversationId(conv.clientPhone);

@@ -1,0 +1,207 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import http from 'node:http';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { gatewayAliasDocId, gatewayInboundId, gatewayWorkId } from '../sanad/gateway/ids';
+import { OFF_GATE, type SanadGatewayGate } from '../sanad/gateway/config';
+import { decideNewConversationOwner, textHash } from '../sanad/gateway/ownership';
+import { buildGatewayConversationId, buildGatewayLidConversationId, gatewayDedupKey, lidDigits } from '../gateway/normalize';
+import { validateInboundId } from '../sanad/funnel/store';
+import { sanadLog } from '../sanad/redact';
+import type { WahaMessagePayload, WahaWebhookEnvelope } from '../types/gateway';
+
+const NOW = 1_795_348_800_000;
+async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    sanadLog.info('test', 'Skipped gateway save: FIRESTORE_EMULATOR_HOST not set'); return;
+  }
+  // Default app is mandatory: save.ts uses getAdminDb() -> getApp().
+  const app = initializeApp({ projectId: 'demo-sanad' });
+  const db = getFirestore(app);
+  const session = 'sanad-e-t2-' + randomUUID().slice(0, 8);
+  const live: SanadGatewayGate = { routing: 'live', goLiveAtMs: NOW - 1000 };
+  const transfer: SanadGatewayGate = { ...live, routing: 'transfer_only' };
+  const server = http.createServer((req, res) => {
+    if (req.method === 'GET' && req.url?.startsWith('/api/' + session + '/lids/')) {
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ pn: null }));
+    } else { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  process.env.WAHA_BASE_URL = 'http://127.0.0.1:' + address.port;
+  process.env.WAHA_API_KEY = 'test';
+  process.env.SANAD_ID_PEPPER = 'sanad-gateway-emulator-only-pepper-'.repeat(2);
+  delete process.env.SANAD_GATEWAY_SESSIONS;
+  const paths = new Set<string>();
+  const track = (collection: string, id: string) => { const ref = db.collection(collection).doc(id); paths.add(ref.path); return ref; };
+  let counter = 0;
+  function envelope(overrides: Partial<WahaMessagePayload> = {}): WahaWebhookEnvelope<WahaMessagePayload> {
+    const phone = '201' + String(++counter).padStart(9, '0');
+    return { id: randomUUID(), timestamp: NOW, event: 'message', session, metadata: { brandId: 'test', label: 'test' },
+      me: { id: '201999999999@c.us' }, payload: { id: 'false_' + phone + '@c.us_' + randomUUID(), timestamp: NOW / 1000,
+        from: phone + '@c.us', to: '201999999999@c.us', body: 'السلام عليكم', type: 'chat', ...overrides } };
+  }
+  function refs(env: WahaWebhookEnvelope<WahaMessagePayload>) {
+    const party = env.payload.fromMe ? env.payload.to : env.payload.from;
+    const convId = party.includes('@lid') ? buildGatewayLidConversationId(session, party)
+      : buildGatewayConversationId(session, party.split('@')[0]);
+    const inboundId = gatewayInboundId(session, env.payload.id);
+    return { convId, inboundId, conv: track('gateway_conversations', convId),
+      msg: track('gateway_messages', gatewayDedupKey(session, env.payload.id)),
+      work: track('sanad_gateway_work', gatewayWorkId(inboundId)) };
+  }
+  const owned = () => decideNewConversationOwner({ gate: live, aliasKnown: false, adLead: false,
+    firstKind: 'text', firstText: 'السلام عليكم', messageAtMs: NOW, nowMs: NOW })!;
+  try {
+    await track('gateway_sessions', session).set({ brandId: 'test', label: 'test' });
+    const { saveGatewayInboundMessage: save, saveHistoricalGatewayMessage: historical,
+      saveGatewayOutboundMessage: outbound, saveGatewayPhoneOutbound: phoneOutbound } = await import('../gateway/save');
+    const { assignConversation } = await import('../whatsapp/assign');
+    const deps = { db, assignConversation, supersedeGatewaySuggestions: async () => {} };
+    const saveWithGate = (env: WahaWebhookEnvelope<WahaMessagePayload>, gate = live) => save(env, { sanadGate: async () => gate });
+
+    // (1) Exact legacy message/conversation/result shape, both default-off and injected-off/error.
+    for (const mode of ['default', 'injected', 'error'] as const) {
+      const env = envelope({ type: 'image', body: 'caption', hasMedia: true,
+        media: { url: 'http://127.0.0.1/media', mimetype: 'image/png', filename: 'test.png' } });
+      const r = refs(env);
+      const result = mode === 'default' ? await save(env) : mode === 'injected' ? await saveWithGate(env, OFF_GATE)
+        : await save(env, { sanadGate: async () => { throw new Error('test gate failure'); } });
+      const msg = (await r.msg.get()).data()!, conv = (await r.conv.get()).data()!;
+      assert.ok(msg.createdAt instanceof Timestamp); assert.ok(msg.updatedAt instanceof Timestamp);
+      const at = Timestamp.fromMillis(NOW), createdAt = msg.createdAt;
+      const phone = env.payload.from.split('@')[0];
+      assert.deepEqual(msg, { id: r.msg.id, conversationId: r.convId, from: phone, to: '201999999999', direction: 'inbound',
+        type: 'image', content: { caption: 'caption', mimeType: 'image/png', fileName: 'test.png' }, status: 'delivered',
+        timestamp: at, metadata: {}, createdAt, updatedAt: msg.updatedAt, transport: 'gateway', brandId: 'test',
+        channelNumberId: session, channelNumberDisplay: 'test', providerMessageId: env.payload.id, dedupKey: r.msg.id, mediaPending: true });
+      assert.deepEqual(conv, { id: r.convId, clientName: phone, clientPhone: '+' + phone, lastMessage: '[image]',
+        lastMessageAt: at, lastMessageDirection: 'inbound', lastInboundAt: at, status: 'active', updatedAt: createdAt,
+        isInServiceWindow: true, transport: 'gateway', brandId: 'test', channelNumberId: session, channelNumberDisplay: 'test',
+        firstMessageAt: at, createdAt, unreadCount: 1, messageCount: 1 });
+      assert.deepEqual(result, { saved: true, duplicate: false, conversationId: r.convId, brandId: 'test', channelNumberId: session,
+        customerPhone: phone, customerLid: null, messageDocId: r.msg.id, providerMessageId: env.payload.id, needsMedia: true,
+        mediaUrl: 'http://127.0.0.1/media', mediaMime: 'image/png', messageType: 'image', text: 'caption' });
+      assert.equal((await r.work.get()).exists, false);
+      assert.deepEqual(await saveWithGate(env, OFF_GATE), { saved: true, duplicate: true, conversationId: r.convId });
+    }
+    // (2), (11) First live greeting: decision + opaque work + privacy, atomically and deduped.
+    const fresh = envelope(), freshRefs = refs(fresh);
+    const freshResult = await saveWithGate(fresh);
+    assert.ok(freshResult.saved && !freshResult.duplicate);
+    assert.deepEqual(freshResult.sanad, { owned: true, workId: freshRefs.work.id, inboundId: freshRefs.inboundId });
+    const field = (await freshRefs.conv.get()).data()!.sanad;
+    assert.equal(field.owner, 'sanad'); assert.equal(field.reason, 'new_after_go_live'); assert.equal(field.seq, 1); assert.equal(field.protected, true);
+    assert.equal((await freshRefs.msg.get()).data()!.privacy, 'sanad');
+    const work = (await freshRefs.work.get()).data()!;
+    validateInboundId(work.inboundId); assert.equal(work.inboundId, freshRefs.inboundId);
+    assert.deepEqual(work, { session, gatewayConversationId: freshRefs.convId, messageDocId: freshRefs.msg.id,
+      inboundId: freshRefs.inboundId, atMs: NOW, kind: 'text', status: 'pending', attempts: 0,
+      createdAtMs: field.sinceMs, updatedAtMs: field.sinceMs });
+    await freshRefs.work.update({ attempts: 2 });
+    assert.deepEqual(await saveWithGate(fresh), { saved: true, duplicate: true, conversationId: freshRefs.convId, sanadWorkId: freshRefs.work.id });
+    assert.equal((await freshRefs.work.get()).data()!.attempts, 2, 'duplicate never resets worker progress');
+    assert.equal((await db.collection('gateway_messages').where('conversationId', '==', freshRefs.convId).get()).size, 1);
+    assert.equal((await db.collection('sanad_gateway_work').where('gatewayConversationId', '==', freshRefs.convId).get()).size, 1);
+
+    async function humanCase(env: WahaWebhookEnvelope<WahaMessagePayload>, reason: string, detail?: string) {
+      const r = refs(env), result = await saveWithGate(env);
+      assert.ok(result.saved && !result.duplicate); assert.equal(result.sanad?.owned, false); assert.equal(result.sanad?.workId, null);
+      const field = (await r.conv.get()).data()!.sanad;
+      assert.equal(field.owner, 'human'); assert.equal(field.reason, reason); assert.equal(field.seq, 1); assert.equal(field.protected, false);
+      assert.equal(field.detail, detail); assert.ok(!('privacy' in (await r.msg.get()).data()!)); assert.equal((await r.work.get()).exists, false);
+    }
+    // (3) Phone alias, (4) LID-only alias: fake WAHA returns pn:null; no production lookup.
+    const known = envelope();
+    await track('sanad_gateway_aliases', gatewayAliasDocId(session, 'phone', known.payload.from.split('@')[0])).set({ inventory: true });
+    await humanCase(known, 'inventory_known');
+    const lid = '88' + String(++counter).padStart(12, '0') + '@lid';
+    const knownLid = envelope({ from: lid });
+    await track('sanad_gateway_aliases', gatewayAliasDocId(session, 'lid', lidDigits(lid)!)).set({ inventory: true });
+    await humanCase(knownLid, 'inventory_known');
+    assert.equal((await refs(knownLid).conv.get()).data()!.clientPhone, null);
+    // (5)-(8) New sales cases retain the usual flow without privacy or work.
+    await humanCase(envelope({ _data: { ctwaContext: { sourceId: 'test-ad' } } }), 'ad_lead');
+    for (const [body, intent] of [['عايز اعمل CV', 'cv'], ['بكام', 'price'], ['معنديش cv', 'no_cv']])
+      await humanCase(envelope({ body }), 'cv_first_message', intent);
+    await humanCase(envelope({ type: 'image', hasMedia: true, media: { mimetype: 'image/png' } }), 'media_first');
+    await humanCase(envelope({ timestamp: (NOW - 2000) / 1000 }), 'before_go_live');
+    // (9) Existing sales has no automatic takeover; preserve an explicit human field too.
+    for (const sanad of [undefined, { ...owned(), owner: 'human', reason: 'handoff', protected: true, seq: 4 }]) {
+      const env = envelope(), r = refs(env);
+      await r.conv.set({ id: r.convId, ...(sanad ? { sanad } : {}) });
+      await saveWithGate(env);
+      assert.deepEqual((await r.conv.get()).data()!.sanad, sanad);
+      assert.ok(!('privacy' in (await r.msg.get()).data()!)); assert.equal((await r.work.get()).exists, false);
+    }
+    // (10), (12) Existing Sanad ownership survives dry/off; privacy survives disablement.
+    for (const gate of [live, transfer, OFF_GATE]) {
+      const env = envelope({ type: 'ptt', hasMedia: true, media: { mimetype: 'audio/ogg' } }), r = refs(env), sanad = owned();
+      await r.conv.set({ id: r.convId, sanad });
+      const result = await saveWithGate(env, gate);
+      assert.ok(result.saved && !result.duplicate);
+      assert.deepEqual((await r.conv.get()).data()!.sanad, sanad);
+      const msg = (await r.msg.get()).data()!;
+      assert.equal(msg.privacy, 'sanad'); assert.ok(!('mediaPending' in msg));
+      assert.equal((await r.work.get()).exists, gate.routing !== 'off');
+      // Even with the gate off the route must learn the chat is Sanad's, so it never runs the public media path.
+      if (gate.routing === 'off') assert.deepEqual(result.sanad, { owned: true, workId: null, inboundId: null });
+      else { assert.equal(result.sanad?.owned, true); assert.equal((await r.work.get()).data()!.kind, 'voice'); }
+    }
+    // (13) History and live race on a new identity/message: never an owner without durable work.
+    for (let i = 0; i < 8; i++) {
+      const env = envelope(), r = refs(env);
+      await Promise.all(i % 2 ? [saveWithGate(env), historical(env)] : [historical(env), saveWithGate(env)]);
+      const conv = (await r.conv.get()).data()!, msg = (await r.msg.get()).data()!;
+      if (conv.sanad?.owner === 'sanad') {
+        assert.equal((await r.work.get()).data()!.status, 'pending'); assert.equal(msg.privacy, 'sanad');
+      } else { assert.ok(!('sanad' in conv)); assert.equal((await r.work.get()).exists, false); }
+    }
+    // (14) Moderator reply changes owner once; Sanad's own mirror does not.
+    for (const sentBy of ['moderator-test', 'sanad-system']) {
+      const env = envelope(), r = refs(env), sanad = owned();
+      await r.conv.set({ id: r.convId, sanad, assignedModerator: 'moderator-test' });
+      const providerMessageId = 'out_' + randomUUID(); track('gateway_messages', gatewayDedupKey(session, providerMessageId));
+      await outbound({ session, brandId: 'test', customerPhone: env.payload.from.split('@')[0], conversationId: r.convId,
+        text: 'reply', providerMessageId, sentBy }, deps);
+      const after = (await r.conv.get()).data()!.sanad;
+      if (sentBy === 'sanad-system') assert.deepEqual(after, sanad);
+      else { assert.equal(after.owner, 'human'); assert.equal(after.reason, 'human_reply'); assert.equal(after.seq, 2);
+        assert.equal(after.protected, true); assert.equal(after.decidedBy, sentBy); }
+    }
+    // (15) Phone echo matching +/-120s keeps ownership; a genuine reply takes over. Duplicate cannot flip again.
+    for (const echo of [true, false]) {
+      const env = envelope({ fromMe: true, from: '201999999999@c.us', to: '201' + String(++counter).padStart(9, '0') + '@c.us',
+        body: echo ? ' Sanad reply ' : 'human reply' }), r = refs(env);
+      const sanad = { ...owned(), lastSendTextHash: textHash('Sanad reply'), lastSendAtMs: NOW - 120_000 };
+      await r.conv.set({ id: r.convId, sanad });
+      await phoneOutbound(env);
+      const after = (await r.conv.get()).data()!.sanad;
+      if (echo) assert.deepEqual(after, sanad);
+      else { assert.equal(after.owner, 'human'); assert.equal(after.reason, 'human_reply'); assert.equal(after.seq, 2);
+        assert.equal(after.protected, true); assert.equal(after.decidedBy, 'phone'); }
+      await phoneOutbound(env); assert.deepEqual((await r.conv.get()).data()!.sanad, after);
+    }
+    // (16) Backfill tags only inbound and never changes ownership or creates work.
+    for (const fromMe of [false, true]) {
+      const env = envelope({ fromMe, type: 'image', hasMedia: true, media: { mimetype: 'image/png' },
+        ...(fromMe ? { from: '201999999999@c.us', to: '201' + String(++counter).padStart(9, '0') + '@c.us' } : {}) });
+      const r = refs(env), sanad = owned(); await r.conv.set({ id: r.convId, sanad });
+      assert.equal(await historical(env), 'saved'); const msg = (await r.msg.get()).data()!;
+      assert.equal(msg.privacy, fromMe ? undefined : 'sanad'); assert.equal(msg.mediaPending, fromMe ? true : undefined);
+      assert.deepEqual((await r.conv.get()).data()!.sanad, sanad); assert.equal((await r.work.get()).exists, false);
+    }
+    sanadLog.info('test', 'Passed all 16 gateway save scenarios, legacy-off shape, privacy, dedup and history races');
+  } finally {
+    try {
+      for (const path of paths) await db.doc(path).delete();
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      await deleteApp(app);
+    }
+  }
+}
+main().catch(error => { sanadLog.error('test', 'Gateway save emulator suite failed', error); process.exitCode = 1; });
