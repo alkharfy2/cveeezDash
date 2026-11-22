@@ -1,0 +1,187 @@
+'use client';
+
+// Arabic-only internal staff tool; deliberately outside the i18n surface.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { PageHeader } from '@/components/ds';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { apiFetch } from '@/lib/api-client';
+import { SYNTHETIC_CVS } from '@/lib/sanad/funnel/fixtures';
+import type { FunnelEvent, FunnelStage, FunnelState, HandoffEvent } from '@/lib/sanad/funnel/types';
+import type { TranscriptMessage } from '@/lib/sanad/funnel/store';
+
+interface Conversation { label: string; stage: FunnelStage; owner: string; synthetic: boolean; updatedAtMs: number }
+interface Snapshot {
+  conversations: Conversation[]; state?: FunnelState | null; transcript?: TranscriptMessage[];
+  moderatorActive?: boolean; previewClaim?: { status: string; attempts: number; replacements: number } | null;
+  handoffs?: HandoffEvent[]; events?: FunnelEvent[];
+}
+const STAGE: Record<FunnelStage, string> = {
+  new: 'جديدة', routing: 'تحديد الطلب', consent: 'الموافقة', awaiting_cv: 'منتظر السيرة', collecting: 'تجميع السيرة',
+  card: 'مراجعة البيانات', editing: 'تعديل البيانات', paywall: 'بعد المعاينة', onboarding: 'أسئلة الاشتراك', active: 'نشط',
+  refused: 'رفض الموافقة', stopped: 'متوقف', erased: 'طلب مسح البيانات',
+};
+const EVENT: Record<string, string> = {
+  started: 'بدأت المحادثة', ad_lead: 'جاي من إعلان', routing_asked: 'سؤال تحديد الطلب', routed_job: 'طلب وظايف', routed_cv: 'طلب سيرة ذاتية',
+  consent_asked: 'طلب الموافقة', consent_granted: 'وافق على المعالجة', consent_refused: 'رفض المعالجة', cv_received: 'استلام السيرة',
+  extraction_failed: 'تعذر استخراج البيانات', card_shown: 'عرض البيانات', card_edited: 'تعديل البيانات', card_confirmed: 'تأكيد البيانات',
+  preview_shown: 'عرض المعاينة', preview_none: 'مفيش نتائج معاينة', preview_used_before: 'المعاينة مستخدمة قبل كده', pitch_sent: 'عرض الاشتراك',
+  subscribe_requested: 'طلب الاشتراك', handoff: 'تحويل للفريق', returned_to_sanad: 'رجوع لسند', activated: 'تفعيل الاشتراك',
+  onboarding_done: 'اكتمال أسئلة الاشتراك', apply_consent_granted: 'وافق على التقديم', apply_consent_refused: 'رفض التقديم', erased: 'طلب المسح', stopped: 'إيقاف',
+};
+const REASON: Record<string, string> = {
+  ad_lead: 'إعلان', cv_request: 'طلب سيرة ذاتية', both: 'شغل وسيرة ذاتية', no_cv: 'مفيش سيرة ذاتية', price_cv: 'سعر السيرة',
+  mixed: 'طلب مختلط', no_track: 'خارج التخصصات', subscribe: 'اشتراك', price: 'سعر الاشتراك', payment: 'دفع', paywall_media: 'مرفق بعد المعاينة',
+  unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة السيرة', preview_failed: 'تعذر المعاينة',
+};
+const ERROR: Record<string, string> = {
+  disabled: 'محاكي سند مش متفعّل على السيرفر دلوقتي.', id_key_missing: 'مفتاح حماية مُعرّفات سند مش متظبط. محتاج مسؤول السيرفر يظبطه.',
+  storage_unconfigured: 'التخزين الخاص بسند مش متظبط. محتاج مسؤول السيرفر يكمّل إعداده.', forbidden: 'الصفحة دي للأدمن بس.',
+  synthetic_no_files: 'المحادثة الوهمية بتقبل نصوص بس. استخدم السير التجريبية الجاهزة.', invalid_label: 'اكتب اسم من حرف لـ٤٠ حرف: حروف أو أرقام أو مسافات أو شرطة.',
+  invalid_text: 'اكتب رسالة لحد ٤٠٠٠ حرف.', file_too_large: 'الملف أكبر من ١٠ ميجا.', invalid_file: 'اختار ملف صالح.', not_found: 'المحادثة مش موجودة.',
+};
+const date = (ms: number) => new Date(ms).toLocaleString('ar-EG');
+const field = 'w-full min-w-0 rounded-md border bg-background p-2 text-sm';
+
+export default function SanadSimulatorPage() {
+  const [data, setData] = useState<Snapshot>({ conversations: [] });
+  const [selected, setSelected] = useState('');
+  const [draftLabel, setDraftLabel] = useState('');
+  const [synthetic, setSynthetic] = useState(true);
+  const [adLead, setAdLead] = useState(false);
+  const [text, setText] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const generation = useRef(0);
+  const inFlight = useRef(false);
+  const state = data.state;
+  const isSynthetic = state?.synthetic ?? synthetic;
+  const label = selected || draftLabel.trim();
+  const refresh = useCallback(async (chosen: string) => {
+    const token = ++generation.current;
+    // Static API target keeps the staff-page authorisation audit simple; GET also supports ?label=.
+    const response = await apiFetch('/api/sanad/sim', { headers: chosen ? { 'x-sanad-sim-label': encodeURIComponent(chosen) } : {}, cache: 'no-store' });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error);
+    if (token === generation.current) {
+      setData(body as Snapshot);
+      if (body.state) { setSynthetic(Boolean(body.state.synthetic)); setAdLead(false); }
+    }
+  }, []);
+  useEffect(() => { void refresh('').catch(e => setNotice(ERROR[e.message] ?? 'مقدرناش نحمّل المحادثات. جرّب تحديث الصفحة.')); }, [refresh]);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [data.transcript]);
+  const choose = async (chosen: string) => {
+    if (inFlight.current) return;
+    inFlight.current = true; setPending(true);
+    setSelected(chosen); setText(''); setFile(null); setConfirmReset(false); setNotice('');
+    setData(old => ({ conversations: old.conversations }));
+    if (picker.current) picker.current.value = '';
+    try { await refresh(chosen); }
+    catch (e) { setNotice(ERROR[e instanceof Error ? e.message : ''] ?? 'مقدرناش نحمّل المحادثة.'); }
+    finally { inFlight.current = false; setPending(false); }
+  };
+  const send = async (fixture?: string) => {
+    if (inFlight.current || !label || (!(fixture ?? text).trim() && !file)) return;
+    inFlight.current = true; setPending(true); setNotice('');
+    try {
+      const inboundId = crypto.randomUUID();
+      let init: RequestInit;
+      if (file && !fixture) {
+        const form = new FormData(); form.set('label', label); form.set('file', file); form.set('caption', text);
+        form.set('inboundId', inboundId); form.set('synthetic', String(isSynthetic)); form.set('adLead', String(adLead && !state));
+        init = { method: 'POST', body: form };
+      } else init = { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ label, text: fixture ?? text, inboundId, synthetic: isSynthetic, adLead: adLead && !state }) };
+      const response = await apiFetch('/api/sanad/sim', init);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error);
+      if (body.status === 'busy') setNotice('سند لسه بيرد على الرسالة اللي فاتت');
+      else {
+        setSelected(label); setText(''); setFile(null); setAdLead(false);
+        if (picker.current) picker.current.value = '';
+      }
+      await refresh(label);
+    } catch (e) { setNotice(ERROR[e instanceof Error ? e.message : ''] ?? 'حصلت مشكلة في الإرسال. جرّب تاني.'); }
+    finally { inFlight.current = false; setPending(false); }
+  };
+  const action = async (actionName: string, value?: boolean) => {
+    if (!selected || inFlight.current) return;
+    inFlight.current = true; setPending(true); setNotice('');
+    try {
+      const response = await apiFetch('/api/sanad/sim/action', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ label: selected, action: actionName, value }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error);
+      if (body.status === 'busy') setNotice('سند لسه بيرد على الرسالة اللي فاتت');
+      if (actionName === 'reset') { setSelected(''); setDraftLabel(selected); setConfirmReset(false); await refresh(''); }
+      else await refresh(selected);
+    } catch (e) { setNotice(ERROR[e instanceof Error ? e.message : ''] ?? 'مقدرناش ننفّذ الإجراء. جرّب تاني.'); }
+    finally { inFlight.current = false; setPending(false); }
+  };
+  return <div dir="rtl" className="mx-auto w-full min-w-0 max-w-[1680px] space-y-4 [overflow-wrap:anywhere]">
+    <PageHeader title="محاكي سند — تجربة داخلية" description="مفيش أي رسالة بتتبعت لحد. البيانات اللي هنا بتتعامل زي بيانات العملاء." />
+    {notice && <div role="alert" className="rounded-lg border bg-muted p-3 text-sm">{notice}</div>}
+    <div className="grid min-w-0 gap-4 xl:grid-cols-[230px_minmax(0,1fr)_320px]">
+      <Card className="min-w-0"><CardHeader><CardTitle className="text-base">المحادثات</CardTitle></CardHeader><CardContent className="space-y-4">
+        <div className="space-y-2">
+          {data.conversations.map(c => <button key={c.label} disabled={pending} onClick={() => void choose(c.label)}
+            className={`w-full rounded-md border p-2 text-start text-sm ${selected === c.label ? 'bg-muted' : ''}`}>
+            <span className="block font-medium">{c.label}</span><span className="text-xs text-muted-foreground">{STAGE[c.stage]}</span>
+            {c.synthetic && <Badge variant="outline" className="ms-1">وهمية</Badge>}
+          </button>)}
+          {!data.conversations.length && <p className="text-xs text-muted-foreground">لسه مفيش محادثات.</p>}
+        </div>
+        <form className="space-y-3 border-t pt-3" onSubmit={e => { e.preventDefault(); void choose(draftLabel.trim()); }}>
+          <label className="block text-sm">اسم المحادثة<input className={field} value={draftLabel} maxLength={40} disabled={pending} onChange={e => setDraftLabel(e.target.value)} /></label>
+          <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={synthetic} disabled={pending || Boolean(state)} onChange={e => setSynthetic(e.target.checked)} />بيانات وهمية بس (CV تجريبي)</label>
+          <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={adLead} disabled={pending || Boolean(state)} onChange={e => setAdLead(e.target.checked)} />جاي من إعلان (أول رسالة بس)</label>
+          <Button type="submit" variant="outline" size="sm" disabled={pending || !draftLabel.trim()}>افتح المحادثة</Button>
+        </form>
+      </CardContent></Card>
+      <Card className="min-w-0"><CardHeader><CardTitle className="text-base">{label ? `المحادثة: ${label}` : 'ابدأ محادثة باسم جديد'}</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div role="log" aria-label="سجل المحادثة" aria-live="polite" className="h-[420px] space-y-3 overflow-y-auto rounded-md border p-3 xl:h-[560px]">
+            {data.transcript?.map(m => <div key={m.seq} className={`flex ${m.dir === 'in' ? 'justify-start' : m.dir === 'out' ? 'justify-end' : 'justify-center'}`}>
+              <div className={`max-w-[92%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm ${m.dir === 'in' ? 'bg-primary/10' : 'bg-muted'} ${m.dir === 'note' ? 'w-full text-xs text-muted-foreground' : ''}`}>
+                <p className="mb-1 text-xs font-medium">{m.dir === 'in' ? 'العميل التجريبي' : m.dir === 'out' ? 'سند' : 'ملاحظة للفريق'}</p>
+                {m.text}{m.kind !== 'text' && m.dir === 'in' && <p className="mt-1 text-xs">مرفق {({ pdf: 'ملف PDF', image: 'صورة', voice: 'صوت', file: 'ملف', other: 'غير مدعوم' } as Record<string, string>)[m.kind]}</p>}
+              </div>
+            </div>)}
+            {!data.transcript?.length && <p className="text-sm text-muted-foreground">الرسائل هتظهر هنا. ابدأ بتحية أو طلب شغل.</p>}<div ref={end} />
+          </div>
+          <textarea aria-label="رسالتك لسند" className={field} rows={3} maxLength={4000} placeholder="اكتب رسالة كأنك العميل…" value={text} disabled={pending || !label}
+            onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={pending || !label || (!text.trim() && !file)} onClick={() => void send()}>{pending ? 'بيستنى الرد…' : 'ابعت'}</Button>
+            {!isSynthetic && <label className="min-w-0 text-xs">ملف خاص<input ref={picker} type="file" className="mt-1 block w-full min-w-0 max-w-[240px] text-xs" disabled={pending || !label}
+              accept=".pdf,image/jpeg,image/png,image/webp,audio/ogg,audio/wav" onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>}
+          </div>
+          {isSynthetic && <div className="flex flex-wrap gap-2">{SYNTHETIC_CVS.map(cv => <Button key={cv.labelAr} variant="outline" size="sm" className="h-auto whitespace-normal py-2" disabled={pending || !label} onClick={() => void send(cv.text)}>{cv.labelAr}</Button>)}</div>}
+        </CardContent>
+      </Card>
+      <Card className="min-w-0"><CardHeader><CardTitle className="text-base">حالة سند</CardTitle></CardHeader><CardContent className="space-y-4 text-sm">
+        {state ? <>
+          <p>المرحلة: <strong>{STAGE[state.stage]}</strong><br />المسؤول: {state.owner === 'human' ? 'الفريق' : 'سند'}</p>
+          <p>موافقة المعالجة: {state.consent ? `${state.consent.version} · ${date(state.consent.atMs)}` : 'لسه مفيش'}</p>
+          {state.applyConsent && <p>موافقة التقديم: {state.applyConsent.decision === 'granted' ? 'موافق' : 'رافض'} · {date(state.applyConsent.atMs)}</p>}
+          {state.profile && <div className="space-y-2 border-t pt-3"><p className="font-medium">{state.profile.summaryAr}</p>{state.profile.facts.map(f => <p key={f.id} className="text-xs">{f.valueAr} {f.confirmed && <Badge variant="outline">متأكد</Badge>}</p>)}</div>}
+          <div className="border-t pt-3">المعاينة: {data.previewClaim ? <>
+            {({ claimed: 'محجوزة', shown: 'اتعرضت', none: 'مفيش نتائج' } as Record<string, string>)[data.previewClaim.status] ?? '—'}
+            <p className="text-xs text-muted-foreground">محاولات: {data.previewClaim.attempts} · استبدالات: {data.previewClaim.replacements}</p></> : 'لسه مفيش'}</div>
+          {data.handoffs?.[0] && <div className="border-t pt-3"><p className="font-medium">آخر تحويل: {REASON[data.handoffs[0].reason]}</p><p className="whitespace-pre-wrap text-xs text-muted-foreground">{data.handoffs[0].noteAr}</p></div>}
+          <div className="space-y-2 border-t pt-3"><div className="flex flex-wrap gap-2"><Button size="sm" disabled={pending} onClick={() => void action('activate')}>تفعيل (محاكاة)</Button><Button variant="outline" size="sm" disabled={pending} onClick={() => void action('return')}>رجّع لسند</Button></div>
+            <label className="flex items-center gap-2"><input type="checkbox" role="switch" checked={data.moderatorActive !== false} disabled={pending} onChange={e => void action('set_moderator', e.target.checked)} />فيه مودريتور شغال؟</label>
+            {confirmReset ? <div role="alert" className="space-y-2 rounded-md border p-2"><p>هنمسح سجل المحادثة ونحذف ملفاتها الخاصة، وتقدر تبدأ بنفس الاسم من جديد. متأكد؟</p><div className="flex flex-wrap gap-2"><Button size="sm" variant="destructive" disabled={pending} onClick={() => void action('reset')}>أيوه، امسح</Button><Button size="sm" variant="outline" disabled={pending} onClick={() => setConfirmReset(false)}>إلغاء</Button></div></div>
+              : <Button variant="ghost" size="sm" className="text-destructive" disabled={pending} onClick={() => setConfirmReset(true)}>امسح المحادثة دي</Button>}
+          </div>
+          <details className="border-t pt-3"><summary className="cursor-pointer">آخر الأحداث ({data.events?.length ?? 0})</summary><ol className="mt-2 max-h-64 space-y-2 overflow-y-auto">{data.events?.map((e, i) => <li key={i} className="text-xs">{EVENT[e.name]}<span className="block text-muted-foreground">{date(e.atMs)}</span></li>)}</ol></details>
+        </> : <p className="text-muted-foreground">الحالة هتظهر بعد أول رسالة.</p>}
+      </CardContent></Card>
+    </div>
+  </div>;
+}

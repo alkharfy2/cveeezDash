@@ -1,0 +1,52 @@
+import { NextResponse } from 'next/server';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { getSanadRuntime } from '../config';
+import { privateR2Store, SanadStorageMisconfigured } from '../storage/r2-private';
+import { conversationIdFor, numberHashFor, sanadIdKey, SanadIdKeyMissing, simChatKey, simNumberKey } from './ids';
+import { conversationRef, type Conversation } from './store';
+
+export const SIM_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export class SimPayloadTooLarge extends Error {}
+/** Bound chunked uploads too, before multipart parsing buffers the whole envelope. */
+export async function boundedSimBody(request: Request): Promise<Response> {
+  const max = SIM_MAX_UPLOAD_BYTES + 64 * 1024;
+  if (Number(request.headers.get('content-length')) > max) throw new SimPayloadTooLarge();
+  if (!request.body) return new Response(null, { headers: request.headers });
+  const reader = request.body.getReader();
+  const chunks: ArrayBuffer[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > max) { await reader.cancel(); throw new SimPayloadTooLarge(); }
+      chunks.push(Uint8Array.from(next.value).buffer);
+    }
+  } finally { reader.releaseLock(); }
+  return new Response(new Blob(chunks), { headers: request.headers });
+}
+export function simLabel(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const label = value.trim();
+  return label.length >= 1 && label.length <= 40 && /^[\p{L}\p{N} _-]+$/u.test(label) ? label : null;
+}
+export async function simContext() {
+  const runtime = await getSanadRuntime();
+  if (!runtime.enabled) return NextResponse.json({ error: 'disabled' }, { status: 404 });
+  sanadIdKey();
+  return { db: getAdminDb(), blobStore: privateR2Store(), runtime };
+}
+export function simIdentity(uid: string, label: string) {
+  const chatKey = simChatKey(uid, label), numberKey = simNumberKey(uid, label);
+  return { chatKey, numberKey, convId: conversationIdFor('sim', chatKey), numberHash: numberHashFor(numberKey) };
+}
+export async function ownSimConversation(db: ReturnType<typeof getAdminDb>, convId: string, uid: string): Promise<Conversation | null> {
+  const doc = (await conversationRef(db, convId).get()).data() as Conversation | undefined;
+  return doc?.transport === 'sim' && doc.sim?.staffUid === uid ? doc : null;
+}
+export function simKnownError(error: unknown): NextResponse | null {
+  if (error instanceof SanadIdKeyMissing) return NextResponse.json({ error: 'id_key_missing' }, { status: 503 });
+  if (error instanceof SanadStorageMisconfigured) return NextResponse.json({ error: 'storage_unconfigured' }, { status: 503 });
+  return null;
+}

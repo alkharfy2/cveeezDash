@@ -5,6 +5,12 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/sanad/sim/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
+    note: 'Authenticated admins read and run only their own private simulator conversations.' },
+  { path: 'src/app/api/sanad/sim/action/route.ts', kind: 'api', guard: 'admin', methods: ['POST'],
+    note: 'Authenticated admins activate, return, configure and reset only their own simulator conversations.' },
+  { path: 'src/app/dashboard/sanad/sim/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
+    note: 'All simulator data flows through admin APIs with apiFetch; no browser Firebase data access.' },
   {
     path: 'src/app/api/cron/sanad-jobs-refresh/route.ts',
     kind: 'cron',

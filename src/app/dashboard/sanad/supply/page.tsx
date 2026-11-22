@@ -3,6 +3,7 @@
 // Sanad Phase B — supply report (PLAN.md v1.4 B9). Internal, admin-only staff screen for the Phase B
 // demo; Arabic-only like the rest of the Sanad staff tools (owner-facing, not part of the i18n surface).
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { PageHeader } from '@/components/ds';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -152,6 +153,7 @@ export default function SanadSupplyPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="سند — الوظايف المتاحة" description="المرحلة B: وظايف عامة بتتجمع أوتوماتيك كل يوم شغل (تجربة جافة — مفيش أي رسالة بتتبعت)." />
+      <Link href="/dashboard/sanad/sim" className="inline-block text-sm text-primary underline">محاكي سند</Link>
       <div className="flex items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>{loading ? 'بيحمّل…' : 'تحديث'}</Button>
         <Button size="sm" onClick={() => void runNow()} disabled={running}>{running ? 'بيجمّع…' : 'شغّل التجميع دلوقتي'}</Button>

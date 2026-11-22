@@ -1,0 +1,120 @@
+import { randomUUID } from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
+import { sanadLog } from '@/lib/sanad/redact';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(request: NextRequest) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  try {
+    const { simContext, simLabel, simIdentity, ownSimConversation } = await import('@/lib/sanad/funnel/sim-api');
+    const { listSimConversations, readTranscript, SANAD_HANDOFFS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION } =
+      await import('@/lib/sanad/funnel/store');
+    const ctx = await simContext();
+    if (ctx instanceof NextResponse) return ctx;
+    const conversations = (await listSimConversations(ctx.db, op.uid)).map(doc => ({
+      label: doc.sim!.label, synthetic: doc.state.synthetic, stage: doc.state.stage, owner: doc.state.owner, updatedAtMs: doc.updatedAtMs,
+    }));
+    const headerLabel = request.headers.get('x-sanad-sim-label');
+    let rawLabel = request.nextUrl.searchParams.get('label');
+    if (rawLabel === null && headerLabel !== null) {
+      try { rawLabel = decodeURIComponent(headerLabel); }
+      catch { return NextResponse.json({ error: 'invalid_label' }, { status: 400 }); }
+    }
+    if (rawLabel === null) return NextResponse.json({ conversations });
+    const label = simLabel(rawLabel);
+    if (!label) return NextResponse.json({ error: 'invalid_label' }, { status: 400 });
+    const { convId, numberHash } = simIdentity(op.uid, label);
+    const doc = await ownSimConversation(ctx.db, convId, op.uid);
+    if (!doc) return NextResponse.json({ conversations, state: null, transcript: [], previewClaim: null, handoffs: [], events: [] });
+    const { SANAD_PREVIEWS_COLLECTION } = await import('@/lib/sanad/funnel/preview-claim');
+    const [transcript, preview, handoffDocs, eventDocs] = await Promise.all([
+      readTranscript(ctx.db, convId), ctx.db.collection(SANAD_PREVIEWS_COLLECTION).doc(numberHash).get(),
+      ctx.db.collection(SANAD_HANDOFFS_COLLECTION).where('convId', '==', convId).get(),
+      ctx.db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('convId', '==', convId).get(),
+    ]);
+    const p = preview.data();
+    return NextResponse.json({ conversations, state: doc.state, transcript,
+      moderatorActive: doc.sim?.moderatorActive !== false,
+      previewClaim: p ? { status: p.status, attempts: p.attempts, replacements: p.replacements } : null,
+      handoffs: handoffDocs.docs.map(d => d.data()).sort((a, b) => b.atMs - a.atMs),
+      events: eventDocs.docs.map(d => d.data()).sort((a, b) => b.atMs - a.atMs || b.turnSeq - a.turnSeq || b.eventIndex - a.eventIndex).slice(0, 100),
+    });
+  } catch (error) {
+    const { simKnownError } = await import('@/lib/sanad/funnel/sim-api');
+    const known = simKnownError(error); if (known) return known;
+    sanadLog.error('sim', 'read failed');
+    return NextResponse.json({ error: 'sim_failed' }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  try {
+    const { simContext, simLabel, simIdentity, SIM_MAX_UPLOAD_BYTES, boundedSimBody, SimPayloadTooLarge } = await import('@/lib/sanad/funnel/sim-api');
+    const ctx = await simContext(); if (ctx instanceof NextResponse) return ctx;
+    // Bound the envelope before formData buffers it; allow bounded multipart headers.
+    const contentLength = Number(request.headers.get('content-length'));
+    if (contentLength > SIM_MAX_UPLOAD_BYTES + 64 * 1024) return NextResponse.json({ error: 'file_too_large' }, { status: 413 });
+    const multipart = request.headers.get('content-type')?.includes('multipart/form-data');
+    let body: Record<string, unknown>, file: File | null = null;
+    try {
+      const bounded = await boundedSimBody(request);
+      if (multipart) {
+        const form = await bounded.formData();
+        body = Object.fromEntries(form.entries());
+        if (!(body.file instanceof File)) return NextResponse.json({ error: 'invalid_file' }, { status: 400 });
+        file = body.file;
+      } else {
+        const json: unknown = await bounded.json();
+        if (!json || typeof json !== 'object' || Array.isArray(json)) return NextResponse.json({ error: 'invalid_input' }, { status: 400 });
+        body = json as Record<string, unknown>;
+      }
+    } catch (error) {
+      if (error instanceof SimPayloadTooLarge) return NextResponse.json({ error: 'file_too_large' }, { status: 413 });
+      return NextResponse.json({ error: 'invalid_input' }, { status: 400 });
+    }
+    const label = simLabel(body.label);
+    if (!label) return NextResponse.json({ error: 'invalid_label' }, { status: 400 });
+    const text = (multipart ? body.caption : body.text) ?? '';
+    if (typeof text !== 'string' || text.length > 4000 || (!file && !text.trim())) return NextResponse.json({ error: 'invalid_text' }, { status: 400 });
+    if (file && file.size > SIM_MAX_UPLOAD_BYTES) return NextResponse.json({ error: 'file_too_large' }, { status: 413 });
+    if (file && file.size === 0) return NextResponse.json({ error: 'invalid_file' }, { status: 400 });
+    const { ensureConversation, validateInboundId, hasProcessedInbound } = await import('@/lib/sanad/funnel/store');
+    const inboundId = body.inboundId ?? randomUUID();
+    try { if (typeof inboundId !== 'string') throw new Error(); validateInboundId(inboundId); }
+    catch { return NextResponse.json({ error: 'invalid_inbound_id' }, { status: 400 }); }
+    const id = inboundId as string;
+    const flag = (value: unknown) => value === true || value === 'true';
+    const identity = simIdentity(op.uid, label), nowMs = Date.now();
+    const doc = await ensureConversation(ctx.db, { ...identity, transport: 'sim', nowMs, synthetic: flag(body.synthetic), sim: { staffUid: op.uid, label } });
+    if (doc.transport !== 'sim' || doc.sim?.staffUid !== op.uid) return NextResponse.json({ error: 'not_found' }, { status: 404 });
+    if (file && doc.state.synthetic) return NextResponse.json({ error: 'synthetic_no_files' }, { status: 400 });
+    if (await hasProcessedInbound(ctx.db, identity.convId, id)) return NextResponse.json({ status: 'duplicate', replies: [], stage: doc.state.stage, owner: doc.state.owner });
+    const { runFunnelTurn, storeInboundFile } = await import('@/lib/sanad/funnel/runner');
+    const stored = file ? await storeInboundFile(ctx, { convId: identity.convId, subjectId: doc.subjectId,
+      bytes: new Uint8Array(await file.arrayBuffer()), mimeType: file.type }) : { kind: 'text' as const, file: null };
+    const result = await runFunnelTurn({ ...ctx, nowMs }, { ...identity, transport: 'sim', synthetic: flag(body.synthetic),
+      sim: { staffUid: op.uid, label }, input: { kind: 'inbound', adLead: doc.seq === 0 && flag(body.adLead),
+        message: { ...stored, id, atMs: nowMs, text } } });
+    if (result.status === 'busy' || result.status === 'duplicate') {
+      if (stored.file?.fileId) {
+        const { purgeFile } = await import('@/lib/sanad/storage/files');
+        try { await purgeFile({ db: ctx.db, store: ctx.blobStore }, stored.file.fileId); }
+        catch { sanadLog.error('sim', 'unused upload cleanup failed', { fileId: stored.file.fileId }); }
+      }
+    }
+    return NextResponse.json({ status: result.status, replies: result.status === 'ok' ? result.replies : [],
+      stage: result.status === 'ok' ? result.state.stage : doc.state.stage, owner: result.status === 'ok' ? result.state.owner : doc.state.owner });
+  } catch (error) {
+    const { simKnownError } = await import('@/lib/sanad/funnel/sim-api');
+    const known = simKnownError(error); if (known) return known;
+    sanadLog.error('sim', 'turn failed');
+    return NextResponse.json({ error: 'sim_failed' }, { status: 500 });
+  }
+}

@@ -1,0 +1,121 @@
+import { randomUUID } from 'node:crypto';
+import type { Firestore } from 'firebase-admin/firestore';
+import { getSanadRuntime, type SanadRuntime } from '../config';
+import { sanadLog } from '../redact';
+import type { SanadBlobStore } from '../storage/blob-store';
+import { MAX_FILE_BYTES, purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION, storeFile } from '../storage/files';
+import { classifyFile, prepareInboundFile } from './cv-input';
+import { initialFunnelState, step } from './engine';
+import { conversationIdFor, numberHashFor } from './ids';
+import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
+import { buildFunnelServices, type FunnelServicesContext } from './services';
+import { acquireLease, commitTurn, conversationRef, deleteQuery, ensureConversation, hasProcessedInbound,
+  releaseLease, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
+  validateInboundId, type Conversation, type TranscriptEntry } from './store';
+import { FUNNEL_STATE_VERSION, type FunnelInput, type FunnelState, type HandoffEvent, type InboundMessage,
+  type OutboundReply, type TransportId } from './types';
+
+export interface FunnelTurnRequest {
+  transport: TransportId; chatKey: string; numberKey: string; input: FunnelInput; synthetic?: boolean;
+  sim?: { staffUid: string; label: string };
+}
+export interface FunnelTurnDeps {
+  db: Firestore; blobStore: SanadBlobStore; env?: Record<string, string | undefined>; nowMs?: number;
+  runtime?: SanadRuntime; moderatorActive?: () => Promise<boolean>;
+  llm?: FunnelServicesContext['llm']; search?: FunnelServicesContext['search'];
+}
+export type FunnelTurnResult =
+  | { status: 'ok'; convId: string; state: FunnelState; replies: OutboundReply[]; handoff: HandoffEvent | null }
+  | { status: 'duplicate' | 'busy'; convId: string } | { status: 'disabled' };
+
+export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest): Promise<FunnelTurnResult> {
+  const env = deps.env ?? process.env;
+  const runtime = deps.runtime ?? await getSanadRuntime(env);
+  if (!runtime.enabled) return { status: 'disabled' };
+  const nowMs = deps.nowMs ?? Date.now();
+  const convId = conversationIdFor(req.transport, req.chatKey, env);
+  const numberHash = numberHashFor(req.numberKey, env);
+  const inboundId = req.input.kind === 'inbound' ? req.input.message.id : null;
+  if (inboundId !== null) validateInboundId(inboundId);
+  await ensureConversation(deps.db, { convId, transport: req.transport, numberHash, nowMs, synthetic: req.synthetic, sim: req.sim });
+  const owner = randomUUID();
+  const lease = await acquireLease(deps.db, convId, owner, nowMs);
+  if (!lease.ok) return { status: 'busy', convId };
+  let result;
+  try {
+    if (inboundId !== null && await hasProcessedInbound(deps.db, convId, inboundId)) {
+      await releaseLease(deps.db, convId, owner); return { status: 'duplicate', convId };
+    }
+    const stored = lease.doc;
+    const state = stored.state.version === FUNNEL_STATE_VERSION ? stored.state
+      : initialFunnelState({ nowMs, synthetic: stored.state.synthetic });
+    result = await step(state, req.input, buildFunnelServices({ ...deps, env, nowMs, convId, numberHash,
+      subjectId: stored.subjectId, moderatorActive: deps.moderatorActive ?? (async () =>
+        (await conversationRef(deps.db, convId).get()).data()?.sim?.moderatorActive !== false) }));
+    const transcript: TranscriptEntry[] = [];
+    if (req.transport === 'sim') {
+      if (req.input.kind === 'inbound') {
+        const m = req.input.message;
+        transcript.push({ dir: 'in', kind: m.kind, text: m.text.slice(0, 4000), fileId: m.file?.fileId || null, atMs: m.atMs, inboundId });
+      }
+      result.replies.forEach(reply => transcript.push({ dir: 'out', ...reply, fileId: null, atMs: nowMs, inboundId }));
+      if (result.handoff) transcript.push({ dir: 'note', kind: 'handoff', text: result.handoff.noteAr, fileId: null, atMs: nowMs, inboundId });
+    }
+    await commitTurn(deps.db, { convId, owner, nowMs, state: result.state, transcript, inboundId,
+      consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase });
+  } catch (error) {
+    try { await releaseLease(deps.db, convId, owner); }
+    catch { sanadLog.error('funnel', 'lease release failed', { convId }); }
+    throw error;
+  }
+  if (result.erase) {
+    try { await revokeSubjectFiles(deps.db, lease.doc.subjectId, 'erasure'); }
+    catch { sanadLog.error('funnel', 'subject revocation failed', { convId, subjectId: lease.doc.subjectId }); }
+  }
+  for (const fileId of result.purgeFileIds) {
+    try { await purgeFile({ db: deps.db, store: deps.blobStore }, fileId); }
+    catch { sanadLog.error('funnel', 'file purge failed', { convId, fileId }); }
+  }
+  return { status: 'ok', convId, state: result.state, replies: result.replies, handoff: result.handoff };
+}
+
+export async function storeInboundFile(deps: Pick<FunnelTurnDeps, 'db' | 'blobStore'>, input: {
+  convId: string; subjectId: string; bytes: Uint8Array; mimeType: string;
+}): Promise<Pick<InboundMessage, 'kind' | 'file'>> {
+  const kind = classifyFile(input.mimeType);
+  if (kind === 'file' || kind === 'other') return { kind, file: null };
+  if (input.bytes.byteLength > MAX_FILE_BYTES) return { kind,
+    file: { fileId: '', mimeType: input.mimeType, bytes: input.bytes.byteLength } };
+  const stored = await storeFile({ db: deps.db, store: deps.blobStore }, { kind: kind === 'voice' ? 'voice' : 'cv',
+    subjectKey: input.subjectId, bytes: input.bytes, contentType: input.mimeType });
+  if (stored.error) throw new Error(stored.error);
+  const { kind: preparedKind, ...details } = await prepareInboundFile(input);
+  return { kind: preparedKind, file: { fileId: stored.fileId, mimeType: input.mimeType, bytes: input.bytes.byteLength, ...details } };
+}
+
+export async function resetSimConversation(db: Firestore, blobStore: SanadBlobStore, convId: string): Promise<void> {
+  const ref = conversationRef(db, convId);
+  const existing = (await ref.get()).data() as Conversation | undefined;
+  if (!existing || existing.transport !== 'sim') throw new Error('Not a simulator conversation');
+  const owner = randomUUID();
+  const lease = await acquireLease(db, convId, owner, Date.now());
+  if (!lease.ok) throw new Error('Simulator conversation busy');
+  try {
+    for (const subjectId of new Set([lease.doc.subjectId, ...lease.doc.revokedSubjects])) {
+      await revokeSubjectFiles(db, subjectId, 'sim_reset');
+      const files = await db.collection(SANAD_FILES_COLLECTION).where('subjectKey', '==', subjectId).get();
+      for (const file of files.docs) await purgeFile({ db, store: blobStore }, file.id);
+      // Keep revoked subject barriers and purged file proofs; reset removes all conversation data.
+    }
+    await deleteQuery(db, ref.collection('inbound'));
+    await deleteQuery(db, ref.collection('messages'));
+    await db.collection(SANAD_PREVIEWS_COLLECTION).doc(lease.doc.numberHash).delete();
+    for (const collection of [SANAD_HANDOFFS_COLLECTION, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION]) {
+      await deleteQuery(db, db.collection(collection).where('convId', '==', convId));
+    }
+    await db.runTransaction(async tx => {
+      if ((await tx.get(ref)).data()?.lease?.owner !== owner) throw new Error('Simulator reset lease lost');
+      tx.delete(ref);
+    });
+  } finally { await releaseLease(db, convId, owner); }
+}
