@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator, type Operator } from '@/lib/api-auth';
+import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { canSeeConversation } from '@/lib/whatsapp/ownership';
-import { canAccessConversationBrand } from '@/lib/whatsapp/brand-access';
 import { hasActiveHuman } from '@/lib/whatsapp/ai-policy';
 import { readSanadRuntimeFresh } from '@/lib/sanad/config';
 import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
@@ -10,31 +8,12 @@ import { actionEligibility } from '@/lib/sanad/gateway/action-rules';
 import { GatewayActionError, performGatewayAction } from '@/lib/sanad/gateway/actions';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 import { runSanadDispatch } from '@/lib/gateway/sanad-bridge';
-import type { DocumentData } from 'firebase-admin/firestore';
+import { sanadConversationAccess } from '@/lib/gateway/sanad-conversation-access';
 import { sanadLog } from '@/lib/sanad/redact';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-async function access(op: Operator, conversationId: unknown) {
-  if (typeof conversationId !== 'string' || !conversationId || conversationId.includes('/') || conversationId.length > 512) {
-    throw new GatewayActionError('invalid_conversation_id', 400);
-  }
-  const db = getAdminDb();
-  const snap = await db.collection('gateway_conversations').doc(conversationId).get();
-  if (!snap.exists) throw new GatewayActionError('conversation_not_found', 404);
-  // Same user-document brand scope and own-customer exception as the WAHA inbox routes.
-  const userSnap = await db.collection('users').doc(op.uid).get();
-  const allowedBrands = userSnap.data()?.allowedBrands as string[] | undefined;
-  const authorize = (conv: DocumentData) => {
-    if (!canSeeConversation({ ...conv, channel: 'gateway' }, op)) throw new GatewayActionError('forbidden', 403);
-    if (!canAccessConversationBrand({ uid: op.uid, role: op.role, allowedBrands }, conv.brandId || 'unknown', conv)) {
-      throw new GatewayActionError('forbidden_brand', 403);
-    }
-  };
-  authorize(snap.data()!);
-  return { db, conversationId, conversation: snap.data()!, authorize };
-}
 function failure(error: unknown) {
   if (error instanceof GatewayActionError) return NextResponse.json({ error: error.message }, { status: error.status });
   sanadLog.error('gateway-conversation', 'action failed', { error: error instanceof Error ? error.name : 'UnknownError' });
@@ -58,7 +37,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ eligible: false, reasonIfNot: 'session_not_allowed', sanad: null, sessionMode: 'off', action: 'transfer' });
       }
     }
-    const { db, conversation } = await access(op, id);
+    const { db, conversation } = await sanadConversationAccess(op, id);
     const session = String(conversation.channelNumberId ?? '');
     const allowed = parseGatewaySessions().has(session);
     const [sessionDoc, runtime] = await Promise.all([
@@ -78,7 +57,7 @@ export async function POST(request: NextRequest) {
     let body;
     try { body = await request.json(); } catch { throw new GatewayActionError('invalid_input', 400); }
     if (!body || (body.action !== 'transfer' && body.action !== 'return')) throw new GatewayActionError('invalid_action', 400);
-    const ctx = await access(op, body.conversationId);
+    const ctx = await sanadConversationAccess(op, body.conversationId);
     // Text-only moderator turns need no storage call; initialise private storage only if a turn uses a file.
     let blobs: ReturnType<typeof privateR2Store> | undefined;
     const store = () => blobs ??= privateR2Store();

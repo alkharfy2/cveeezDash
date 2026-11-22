@@ -1,0 +1,144 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { sanadLog } from '@/lib/sanad/redact';
+import { requireOperator } from '@/lib/api-auth';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { readSanadRuntimeFresh } from '@/lib/sanad/config';
+import { readSanadPlans, saveSanadPlans, parseSanadPlansConfig } from '@/lib/sanad/plans/config';
+import { extendSubscription, listWaitlist, removeFromWaitlist, seatUsage, subscriptionRef } from '@/lib/sanad/plans/store';
+import { endSubscriptionNow } from '@/lib/sanad/plans/expire';
+import type { Activation } from '@/lib/sanad/plans/activate';
+import type { SanadPlansConfig, Subscription } from '@/lib/sanad/plans/types';
+import { subscriptionSummary } from '@/lib/sanad/plans/presentation';
+import { sanadPlanDeps } from '@/lib/gateway/sanad-plan-deps';
+import { runSanadDispatch } from '@/lib/gateway/sanad-bridge';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+function validationArabic(raw: string[], input: unknown, before: SanadPlansConfig): string[] {
+  const plans = (input && typeof input === 'object' && 'plans' in input && Array.isArray(input.plans)) ? input.plans : [];
+  return raw.map(message => {
+    if (message.includes('cannot be deleted')) return 'مينفعش تمسح باقة – وقّفها بدل كده';
+    const id = message.match(/^Plan (\S+)/)?.[1];
+    if (id) return `مينفعش تغيّر مسار باقة "${before.plans.find(p => p.id === id)?.labelAr ?? id}"`;
+    const match = message.match(/^plans\.(\d+)\.(\w+):/);
+    const label = match ? plans[Number(match[1])]?.labelAr ?? `رقم ${Number(match[1]) + 1}` : '';
+    const prefix = `باقة "${String(label).slice(0, 60)}"`;
+    if (match) {
+      switch (match[2]) {
+        case 'priceEgp': return `سعر "${String(label).slice(0, 60)}" لازم يكون رقم صحيح من 1 لـ 100000 أو فاضي`;
+        case 'durationDays': return `مدة ${prefix} لازم تكون رقم صحيح من 1 لـ 90 يوم`;
+        case 'labelAr': return `اسم ${prefix} لازم يكون من 1 لـ 60 حرف`;
+        case 'track': return `مسار ${prefix} لازم يكون هندسة أو محاسبة`;
+        case 'id': return `معرّف ${prefix} لازم يبدأ بـ sanad_ ويحتوي حروف إنجليزية صغيرة وأرقام وشرطة سفلية`;
+        case 'active': return `حالة تشغيل ${prefix} لازم تكون صح أو غلط`;
+        case 'returning': return `اختيار التجديد في ${prefix} لازم يكون صح أو غلط`;
+      }
+    }
+    if (message.startsWith('seats.')) return `مقاعد ${message.includes('engineering') ? 'المهندسين' : 'المحاسبين'} لازم تكون رقم صحيح من 0 لـ 10000 أو فاضية`;
+    if (message.startsWith('guarantee.target.')) return `هدف ضمان ${message.includes('engineering') ? 'المهندسين' : 'المحاسبين'} لازم يكون رقم صحيح من 1 لـ 500`;
+    if (message.startsWith('guarantee.extendStepDays')) return 'أيام تمديد الضمان لازم تكون رقم صحيح من 1 لـ 30';
+    if (message.startsWith('guarantee.guarantee2ApprovedSends')) return 'عدد الإرسالات للضمان الثاني لازم يكون رقم صحيح من 1 لـ 500';
+    if (message.startsWith('plans')) return 'لازم يكون فيه من 1 لـ 20 باقة بمعرّفات مختلفة';
+    if (message.startsWith('version')) return 'إصدار إعدادات الباقات لازم يكون 1';
+    if (message.startsWith('updatedBy')) return 'اسم معدّل الإعدادات لازم يكون نص أو فاضي';
+    if (message.startsWith('updatedAtMs')) return 'وقت تعديل الإعدادات لازم يكون رقم موجب أو فاضي';
+    return 'إعدادات الباقات غير صحيحة؛ راجع الحقول المطلوبة';
+  });
+}
+function failure(error: unknown) {
+  sanadLog.error('sanad-plans', 'request failed', { error: error instanceof Error ? error.name : 'UnknownError' });
+  return NextResponse.json({ error: 'sanad_plans_failed' }, { status: 500 });
+}
+export async function GET(request: NextRequest) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  try {
+    const db = getAdminDb();
+    const [config, storedConfig, seats, subs, waitlist, pending, audit] = await Promise.all([
+      readSanadPlans(db), db.doc('sanad_config/plans').get(), seatUsage(db),
+      db.collection('sanad_subscriptions').where('status', 'in', ['active', 'expired', 'ended']).orderBy('updatedAtMs', 'desc').limit(50).get(),
+      listWaitlist(db, 50),
+      db.collection('sanad_activations').where('status', 'in', ['reserved', 'sale_recorded', 'subscribed']).orderBy('createdAtMs', 'desc').limit(20).get(),
+      db.collection('sanad_config_audit').where('doc', '==', 'plans').orderBy('atMs', 'desc').limit(10).get(),
+    ]);
+    // Cache the bounded joins: at most 100 gateway docs, 50 state docs and 10 user docs.
+    const names = new Map<string, Promise<string | null>>();
+    const clientName = (id: string | null) => {
+      if (!id) return Promise.resolve(null);
+      if (!names.has(id)) names.set(id, db.collection('gateway_conversations').doc(id).get().then(s => s.data()?.clientName ?? null));
+      return names.get(id)!;
+    };
+    const subscriptions = await Promise.all(subs.docs.map(async doc => {
+      const s = doc.data() as Subscription;
+      const [name, state] = await Promise.all([
+        s.transport === 'sim' ? Promise.resolve(s.sim?.label ?? null) : clientName(s.gatewayConversationId),
+        db.collection('sanad_conversations').doc(doc.id).get(),
+      ]);
+      const paid = s.periods.filter(p => p.kind === 'new' || p.kind === 'renewal').at(-1)?.guarantee;
+      return { convId: doc.id, transport: s.transport, test: s.test, status: s.status, track: s.track, planId: s.planId,
+        startedAtMs: s.startedAtMs, endsAtMs: s.endsAtMs, expiredAtMs: s.expiredAtMs, flags: s.flags,
+        guarantee: paid ? { type: paid.type, target: paid.target, count: paid.count, approvedSends: paid.approvedSends } : null,
+        periods: s.periods.length, clientName: name, gatewayConversationId: s.gatewayConversationId, stage: state.data()?.state?.stage ?? null };
+    }));
+    const users = new Map<string, Promise<string>>();
+    const auditRows = await Promise.all(audit.docs.map(async doc => {
+      const a = doc.data(), uid = String(a.by);
+      if (!users.has(uid)) users.set(uid, db.collection('users').doc(uid).get().then(s => s.data()?.name || uid));
+      return { byName: await users.get(uid), atMs: a.atMs };
+    }));
+    return NextResponse.json({ config, defaultsUsed: !storedConfig.exists || !parseSanadPlansConfig(storedConfig.data()).ok,
+      seats, subscriptions, waitlist: await Promise.all(waitlist.map(async w => ({ ...w, clientName: await clientName(w.gatewayConversationId) }))),
+      pendingActivations: pending.docs.map(doc => { const a = doc.data() as Activation;
+        return { activationId: doc.id, status: a.status, planId: a.planId, createdAtMs: a.createdAtMs, by: a.by }; }), audit: auditRows });
+  } catch (error) { return failure(error); }
+}
+export async function POST(request: NextRequest) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  try {
+    let body;
+    try { body = await request.json(); } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }
+    if (!body || !['save', 'extend', 'grant_guarantee2', 'end', 'remove_waitlist'].includes(body.action)) return NextResponse.json({ error: 'invalid_action' }, { status: 400 });
+    const db = getAdminDb(), nowMs = Date.now();
+    if (body.action === 'save') {
+      const result = await saveSanadPlans(db, body.config, { by: op.uid, nowMs });
+      if (!result.ok) return NextResponse.json({ error: 'invalid_config',
+        errors: validationArabic(result.errors, body.config, await readSanadPlans(db)), raw: result.errors }, { status: 400 });
+      return NextResponse.json({ status: 'ok', config: result.config });
+    }
+    if (typeof body.convId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(body.convId)) return NextResponse.json({ error: 'invalid_conv_id' }, { status: 400 });
+    if (body.action === 'remove_waitlist') {
+      await removeFromWaitlist(db, body.convId, { by: op.uid, nowMs });
+      return NextResponse.json({ status: 'ok', waitlisted: false });
+    }
+    if (body.action === 'end') {
+      const sub = (await subscriptionRef(db, body.convId).get()).data() as Subscription | undefined;
+      if (!sub || sub.status !== 'active') return NextResponse.json({ error: 'no_subscription' }, { status: 404 });
+      const gateway = sub.gatewayConversationId ? (await db.collection('gateway_conversations').doc(sub.gatewayConversationId).get()).data() : null;
+      const deps = sanadPlanDeps(db, await readSanadRuntimeFresh(process.env, db), gateway?.brandId ?? 'cveeez');
+      const result = await endSubscriptionNow(deps, body.convId, { by: op.uid, nowMs });
+      if (sub.gatewayConversationId) {
+        try { await runSanadDispatch({ gatewayConversationId: sub.gatewayConversationId }); }
+        catch { sanadLog.error('sanad-plans', 'dispatch deferred'); }
+      }
+      return NextResponse.json({ status: 'ok', ...result });
+    }
+    if (body.action === 'extend' && (!Number.isInteger(body.days) || body.days < 1 || body.days > 90
+      || typeof body.reasonAr !== 'string' || !body.reasonAr.trim() || body.reasonAr.length > 200)) {
+      return NextResponse.json({ error: 'invalid_extension' }, { status: 400 });
+    }
+    try {
+      const sub = await extendSubscription(db, body.convId, { kind: body.action === 'extend' ? 'extension_manual' : 'guarantee2',
+        ...(body.action === 'extend' ? { days: body.days, reasonAr: body.reasonAr } : {}), by: op.uid, nowMs });
+      return NextResponse.json({ status: 'ok', subscription: subscriptionSummary(sub) });
+    } catch (error) {
+      if (error instanceof Error && ['not_active', 'other_activation_pending', 'guarantee2_not_due', 'period_limit', 'invalid_days', 'invalid_reason'].includes(error.message)) {
+        return NextResponse.json({ error: error.message }, { status: 409 });
+      }
+      throw error;
+    }
+  } catch (error) { return failure(error); }
+}

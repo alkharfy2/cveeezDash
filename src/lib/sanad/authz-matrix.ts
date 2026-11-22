@@ -5,6 +5,12 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/sanad/gateway/activate/route.ts', kind: 'api', guard: 'conversation-access', methods: ['GET', 'POST'],
+    note: 'Authenticated operators need conversation visibility and user-document brand access for activation and waitlists.' },
+  { path: 'src/app/api/sanad/plans/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
+    note: 'Explicit admin role after requireOperator gates owner prices, subscriptions, guarantees and waitlists.' },
+  { path: 'src/app/api/cron/sanad-subscriptions/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET', 'POST'],
+    note: 'A nonempty CRON_SECRET bearer gates recovery and expiry; disabled environment performs zero Firestore reads.' },
   { path: 'src/app/api/sanad/gateway/conversation/route.ts', kind: 'api', guard: 'conversation-access', methods: ['GET', 'POST'],
     note: 'Operators need both conversation visibility and brand access, rechecked in the ownership transaction.' },
   { path: 'src/app/api/sanad/gateway/session/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],

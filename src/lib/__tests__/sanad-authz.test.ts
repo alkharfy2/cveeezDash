@@ -91,8 +91,14 @@ for (const entry of SANAD_ENTRY_POINTS) {
   switch (entry.guard) {
     case 'conversation-access':
       assert.equal(entry.kind, 'api', entry.path);
-      for (const name of ['requireOperator', 'canSeeConversation', 'canAccessConversationBrand']) {
-        assert(nodes.some(node => calls(node, name)), `${entry.path}: must call ${name}`);
+      assert(nodes.some(node => calls(node, 'requireOperator')), `${entry.path}: must call requireOperator`);
+      {
+        const accessNodes = nodes.some(node => calls(node, 'sanadConversationAccess'))
+          ? nodesOf(ts.createSourceFile('access.ts', readFileSync('src/lib/gateway/sanad-conversation-access.ts', 'utf8'), ts.ScriptTarget.Latest, true))
+          : nodes;
+        for (const name of ['canSeeConversation', 'canAccessConversationBrand']) {
+          assert(accessNodes.some(node => calls(node, name)), `${entry.path}: access must call ${name}`);
+        }
       }
       break;
     case 'cron-secret':

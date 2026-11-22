@@ -1,0 +1,122 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { sanadLog } from '@/lib/sanad/redact';
+import { requireOperator } from '@/lib/api-auth';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { sanadConversationAccess } from '@/lib/gateway/sanad-conversation-access';
+import { recordSanadSale } from '@/lib/gateway/sanad-sale';
+import { sanadPlanDeps } from '@/lib/gateway/sanad-plan-deps';
+import { runSanadDispatch } from '@/lib/gateway/sanad-bridge';
+import { readSanadRuntimeFresh } from '@/lib/sanad/config';
+import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
+import { activationEligibility } from '@/lib/sanad/gateway/action-rules';
+import { GatewayActionError } from '@/lib/sanad/gateway/actions';
+import { gatewayIdentity } from '@/lib/sanad/gateway/identity';
+import { conversationIdFor } from '@/lib/sanad/funnel/ids';
+import { readSanadPlans } from '@/lib/sanad/plans/config';
+import { activateSanad, resumeActivation, type Activation, type ActivationResult } from '@/lib/sanad/plans/activate';
+import { activePlans, subscriptionSummary } from '@/lib/sanad/plans/presentation';
+import { addToWaitlist, removeFromWaitlist, seatUsage, subscriptionRef } from '@/lib/sanad/plans/store';
+import type { Subscription } from '@/lib/sanad/plans/types';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+const unavailable = () => NextResponse.json({ eligible: false, reasonIfNot: 'session_not_allowed', test: true,
+  plans: [], seats: null, subscription: null, profileTrack: null, waitlisted: false, pendingActivation: null });
+function failure(error: unknown) {
+  if (error instanceof GatewayActionError) return NextResponse.json({ error: error.message }, { status: error.status });
+  sanadLog.error('sanad-activate', 'action failed', { error: error instanceof Error ? error.name : 'UnknownError' });
+  return NextResponse.json({ error: 'sanad_action_failed' }, { status: 500 });
+}
+async function eligibility(ctx: Awaited<ReturnType<typeof sanadConversationAccess>>, role: string) {
+  const session = String(ctx.conversation.channelNumberId ?? ''), allowed = parseGatewaySessions().has(session);
+  const [sessionDoc, runtime] = await Promise.all([
+    allowed ? ctx.db.doc(`sanad_gateway_sessions/${session}`).get() : null,
+    readSanadRuntimeFresh(process.env, ctx.db),
+  ]);
+  return { session, runtime, ...activationEligibility({ conversation: ctx.conversation, allowlisted: allowed,
+    mode: sessionDoc?.data()?.mode, runtime, nowMs: Date.now(), role }) };
+}
+function activationResponse(result: ActivationResult) {
+  if (result.status === 'refused') return NextResponse.json({ error: result.reason,
+    ...(result.reason === 'sale_failed' && result.detail ? { detail: result.detail } : {}) }, { status: 409 });
+  if (result.status === 'pending') return NextResponse.json(result, { status: 202 });
+  const { status, kind, subscription, stage, saleId } = result;
+  return NextResponse.json({ status, kind, subscription, stage, saleId });
+}
+export async function GET(request: NextRequest) {
+  const sessionHint = request.nextUrl.searchParams.get('session');
+  if (sessionHint && request.nextUrl.searchParams.get('hasSanad') === 'false' && !parseGatewaySessions().has(sessionHint)) return unavailable();
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+  try {
+    const id = request.nextUrl.searchParams.get('conversationId');
+    if (typeof id === 'string' && id && !id.includes('/') && id.length <= 512) {
+      const quick = (await getAdminDb().doc(`gateway_conversations/${id}`).get()).data();
+      if (quick && !quick.sanad && !parseGatewaySessions().has(String(quick.channelNumberId ?? ''))) return unavailable();
+    }
+    const ctx = await sanadConversationAccess(op, id), e = await eligibility(ctx, op.role);
+    const convId = conversationIdFor('gateway', gatewayIdentity(ctx.conversationId, ctx.conversation).chatKey);
+    const profileId = ctx.conversation.sanad?.convId;
+    const [config, seats, subDoc, profile, wait] = await Promise.all([
+      readSanadPlans(ctx.db), seatUsage(ctx.db), subscriptionRef(ctx.db, convId).get(),
+      typeof profileId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(profileId)
+        ? ctx.db.doc(`sanad_conversations/${profileId}`).get() : null,
+      ctx.db.doc(`sanad_waitlist/${convId}`).get(),
+    ]);
+    const sub = subDoc.data() as Subscription | undefined;
+    const pending = sub?.pendingActivationId ? (await ctx.db.doc(`sanad_activations/${sub.pendingActivationId}`).get()).data() as Activation | undefined : null;
+    return NextResponse.json({ eligible: e.eligible, ...(e.reasonIfNot ? { reasonIfNot: e.reasonIfNot } : {}),
+      test: e.runtime.dryRun, plans: activePlans(config, e.runtime.dryRun), seats, subscription: subscriptionSummary(sub),
+      profileTrack: profile?.data()?.state?.profile?.track ?? null, waitlisted: wait.data()?.status === 'waiting',
+      pendingActivation: pending && !['done', 'abandoned'].includes(pending.status)
+        ? { activationId: pending.activationId, status: pending.status } : null });
+  } catch (error) { return failure(error); }
+}
+export async function POST(request: NextRequest) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+  try {
+    let body;
+    try { body = await request.json(); } catch { throw new GatewayActionError('invalid_input', 400); }
+    if (!body || !['activate', 'resume', 'waitlist', 'unwaitlist'].includes(body.action)) throw new GatewayActionError('invalid_action', 400);
+    const ctx = await sanadConversationAccess(op, body.conversationId), e = await eligibility(ctx, op.role);
+    if (!e.eligible) throw new GatewayActionError(e.reasonIfNot!);
+    const identity = gatewayIdentity(ctx.conversationId, ctx.conversation);
+    if (!identity.phone && !identity.lid) throw new GatewayActionError('identity_missing', 422);
+    const convId = conversationIdFor('gateway', identity.chatKey), nowMs = Date.now();
+    if (body.action === 'waitlist') {
+      if (body.track !== 'engineering' && body.track !== 'accounting') throw new GatewayActionError('invalid_track', 400);
+      await addToWaitlist(ctx.db, { convId, track: body.track, gatewayConversationId: ctx.conversationId,
+        session: e.session, by: op.uid, atMs: nowMs });
+      return NextResponse.json({ status: 'ok', waitlisted: true });
+    }
+    if (body.action === 'unwaitlist') {
+      await removeFromWaitlist(ctx.db, convId, { by: op.uid, nowMs });
+      return NextResponse.json({ status: 'ok', waitlisted: false });
+    }
+    const deps = sanadPlanDeps(ctx.db, e.runtime, String(ctx.conversation.brandId ?? 'cveeez'));
+    const recordSale = e.runtime.dryRun ? undefined : recordSanadSale.bind(null, op);
+    let result: ActivationResult;
+    if (body.action === 'resume') {
+      if (typeof body.activationId !== 'string' || !/^act_[a-f0-9]{40}$/.test(body.activationId)) throw new GatewayActionError('invalid_activation_id', 400);
+      const a = (await ctx.db.doc(`sanad_activations/${body.activationId}`).get()).data() as Activation | undefined;
+      if (!a || a.convId !== convId || a.gatewayConversationId !== ctx.conversationId) throw new GatewayActionError('activation_not_found', 404);
+      // The sale (seller, commission) belongs to whoever pressed «تفعيل سند»: anyone else may only finish the
+      // steps after a recorded sale, never book it under their own name.
+      result = await resumeActivation(deps, body.activationId, { nowMs, recordSale: a.by?.uid === op.uid ? recordSale : undefined });
+    } else {
+      if (typeof body.planId !== 'string' || !/^sanad_[a-z0-9_]{1,40}$/.test(body.planId)
+        || typeof body.activationKey !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(body.activationKey)
+        || !['vodafone_cash', 'e_wallet', 'kashier', 'other'].includes(body.paymentMethod)) throw new GatewayActionError('invalid_input', 400);
+      if (!e.runtime.dryRun && body.confirmPaid !== true) throw new GatewayActionError('confirm_paid_required', 400);
+      result = await activateSanad({ ...deps, recordSale }, { transport: 'gateway', convId,
+        gateway: { conversationId: ctx.conversationId, session: e.session, chatKey: identity.chatKey, numberKey: identity.numberKey },
+        planId: body.planId, activationKey: body.activationKey, paymentMethod: body.paymentMethod,
+        test: e.runtime.dryRun, nowMs, by: { uid: op.uid, name: op.name || null } });
+    }
+    try { await runSanadDispatch({ gatewayConversationId: ctx.conversationId }); }
+    catch { sanadLog.error('sanad-activate', 'dispatch deferred'); }
+    return activationResponse(result);
+  } catch (error) { return failure(error); }
+}

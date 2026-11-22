@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { actionEligibility, aliasesFromChatId, aliasesFromConversation, aliasesFromLidPair, liveModeReason,
+import { actionEligibility, activationEligibility, aliasesFromChatId, aliasesFromConversation, aliasesFromLidPair, liveModeReason,
   type ActionConversation } from '../sanad/gateway/action-rules';
 import { gatewayIdentity } from '../sanad/gateway/identity';
 
@@ -54,4 +54,22 @@ assert.equal(liveModeReason({ status: 'complete', notes: ['other_note'] }, { ...
 assert.equal(gatewayIdentity('chat', { clientLid: '123@lid' }).numberKey, 'gw-lid:123');
 assert.equal(gatewayIdentity('chat', { clientPhone: '+20100', clientLid: '123@lid' }).numberKey, 'gw:20100');
 assert.equal(gatewayIdentity('chat', {}).chatKey, 'chat');
+const activation = (extra: Partial<Parameters<typeof activationEligibility>[0]> = {}) =>
+  activationEligibility({ conversation: fresh, allowlisted: true, mode: 'transfer_only', runtime, nowMs, role: 'admin', ...extra });
+assert.equal(activation().eligible, true);
+assert.equal(activation({ conversation: { ...fresh, sanad: { owner: 'sanad' } } }).eligible, true);
+assert.equal(activation({ conversation: { ...fresh, lastInboundAt: nowMs - 7 * 86_400_000 } }).eligible, true);
+for (const lastInboundAt of [null, nowMs + 1, nowMs - 7 * 86_400_000 - 1]) {
+  assert.equal(activation({ conversation: { ...fresh, lastInboundAt } }).reasonIfNot, 'inbound_too_old');
+}
+assert.equal(activation({ role: 'moderator' }).reasonIfNot, 'dry_admin_only');
+assert.equal(activation({ role: 'moderator', runtime: { ...runtime, dryRun: false } }).eligible, true);
+assert.equal(activation({ mode: 'live' }).eligible, true);
+assert.equal(activation({ mode: 'off' }).reasonIfNot, 'session_off');
+assert.equal(activation({ allowlisted: false }).reasonIfNot, 'session_not_allowed');
+assert.equal(activation({ runtime: { ...runtime, enabled: false } }).reasonIfNot, 'runtime_disabled');
+assert.equal(activation({ conversation: { ...fresh, channel: 'cveeez' } }).reasonIfNot, 'not_gateway');
+assert.equal(activation({ conversation: { ...fresh, optedOut: true } }).reasonIfNot, 'opted_out');
+assert.equal(activation({ conversation: { ...fresh, sanad: { stopped: true } } }).reasonIfNot, 'sanad_stopped');
+assert.equal(activation({ conversation: { ...fresh, sanad: { stage: 'erased' } } }).reasonIfNot, 'erased');
 console.log('✓ Gateway moderator eligibility, alias extraction, shared identity and live-mode prerequisites');

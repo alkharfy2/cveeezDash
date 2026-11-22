@@ -39,7 +39,7 @@ export type ActivationResult =
   | { status: 'done'; activationId: string; kind: 'new' | 'renewal'; saleId: string | null;
       subscription: Pick<Subscription, 'status' | 'track' | 'planId' | 'endsAtMs'>; stage: FunnelStage }
   | { status: 'pending'; activationId: string; step: 'reserved' | 'sale_recorded' | 'subscribed' }
-  | { status: 'refused'; reason: string };
+  | { status: 'refused'; reason: string; detail?: string };
 const LEASE_MS = 90_000;
 export function activationIdFor(convId: string, activationKey: string): string {
   return 'act_' + createHash('sha256').update(`${convId}:${activationKey}`).digest('hex').slice(0, 40);
@@ -94,9 +94,9 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
           const sale = await deps.recordSale({ saleId: saleId!, activationId: a.activationId, plan: a.plan, priceEgp: a.priceEgp,
             paymentMethod: a.paymentMethod, by: a.by, gatewayConversationId: a.gatewayConversationId, session: a.session });
           if (sale.saleId !== saleId) throw new Error('sale_id_mismatch');
-        } catch {
+        } catch (error) {
           sanadLog.warn('plans', 'Sale recording failed', { activationId: a.activationId });
-          return refused('sale_failed');
+          return { status: 'refused', reason: 'sale_failed', detail: error instanceof Error ? error.message : 'فشل تسجيل البيع' };
         }
       }
       if (!await transition({ status: 'sale_recorded', saleId })) return refused('busy');
@@ -229,4 +229,24 @@ export async function resumeActivations(deps: ActivationDeps, opts: { nowMs: num
     } catch { counts.pending++; sanadLog.warn('plans', 'Activation resume deferred', { activationId: a.activationId }); }
   }
   return counts;
+}
+
+/** An authenticated caller can retry one payment; cron resumption never initiates a new sale. */
+export async function resumeActivation(deps: ActivationDeps, activationId: string,
+  opts: { nowMs: number; recordSale?: ActivationDeps['recordSale'] }): Promise<ActivationResult> {
+  if (!/^act_[a-f0-9]{40}$/.test(activationId) || !Number.isFinite(opts.nowMs) || opts.nowMs < 0) return refused('invalid_request');
+  const owner = randomUUID(), ref = deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).doc(activationId);
+  const a = await deps.db.runTransaction(async tx => {
+    const current = (await tx.get(ref)).data() as Activation | undefined;
+    if (!current) return 'activation_not_found';
+    if (current.status === 'done') return current;
+    if (current.status === 'abandoned') return 'abandoned';
+    if (current.lease && current.lease.untilMs > opts.nowMs) return 'busy';
+    tx.update(ref, { lease: { owner, untilMs: opts.nowMs + LEASE_MS }, updatedAtMs: opts.nowMs });
+    return current;
+  });
+  if (typeof a === 'string') return refused(a);
+  if (a.status === 'done') return doneResult(deps, a);
+  const recordSale = opts.recordSale ?? deps.recordSale;
+  return continueActivation({ ...deps, recordSale }, a, owner, opts.nowMs, !recordSale);
 }

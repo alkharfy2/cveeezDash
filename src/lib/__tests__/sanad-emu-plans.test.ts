@@ -142,7 +142,7 @@ async function main() {
     assert(!transcript.docs.some(d => String(d.data().text).includes('اشتراكك في سند خلص')));
 
     const failed = await request(); failSale = true;
-    assert.deepEqual(await activateSanad(deps, failed), { status: 'refused', reason: 'sale_failed' });
+    assert.deepEqual(await activateSanad(deps, failed), { status: 'refused', reason: 'sale_failed', detail: 'fake failure' });
     assert.equal(await held(), 1); assert.equal((await sub(failed)).status, 'none'); failSale = false;
     done(await activateSanad(deps, failed)); assert.equal(await held(), 1); await cleanup();
 

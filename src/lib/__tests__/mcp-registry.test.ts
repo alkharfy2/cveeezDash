@@ -28,6 +28,7 @@ const excluded = [
 const sanad = [
   'sanad_budget', 'sanad_alerts', 'sanad_config', 'sanad_postings', 'sanad_employers',
   'sanad_employer_alias', 'sanad_vacancy_rounds', 'sanad_vacancies', 'sanad_searches', 'sanad_files', 'sanad_file_subjects',
+  'sanad_subscriptions', 'sanad_activations', 'sanad_seats', 'sanad_waitlist', 'sanad_config_audit',
 ] as const;
 
 async function main() {
@@ -76,7 +77,9 @@ async function main() {
     assert.equal(meta.readable, true, meta.name);
     assert.equal(meta.write, 'locked', meta.name);
     assert(meta.lockReason?.trim(), `${meta.name} needs a concrete write lock reason`);
-    assert.deepEqual(meta.sensitivity, [['sanad_files', 'sanad_file_subjects'].includes(meta.name) ? 'PII' : 'INT'], meta.name);
+    const sensitivity = ['sanad_subscriptions', 'sanad_activations'].includes(meta.name) ? ['FIN', 'PII']
+      : ['sanad_files', 'sanad_file_subjects', 'sanad_waitlist'].includes(meta.name) ? ['PII'] : ['INT'];
+    assert.deepEqual(meta.sensitivity, sensitivity, meta.name);
     assert(meta.defaultOrderBy, `${meta.name} needs a default order`);
     if (meta.defaultOrderBy !== '__name__') assert(meta.keyFields[meta.defaultOrderBy], `${meta.name}: describe the ordering field`);
     assert.throws(() => assertWritable(meta.name), /write-locked via MCP/);

@@ -4,7 +4,7 @@ export type GatewayMode = 'off' | 'transfer_only' | 'live';
 export type ModeratorAction = 'transfer' | 'return';
 export interface ActionConversation {
   channel?: unknown; channelNumberId?: unknown; optedOut?: unknown; lastInboundAt?: unknown;
-  sanad?: { owner?: unknown; stopped?: unknown; protected?: unknown } | null;
+  sanad?: { owner?: unknown; stopped?: unknown; protected?: unknown; stage?: unknown } | null;
 }
 export function timestampMs(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -41,6 +41,23 @@ export function liveModeReason(inventory: { status?: unknown; notes?: unknown } 
   if (Array.isArray(inventory.notes) && inventory.notes.includes('lids_unavailable')) return 'inventory_lids_unavailable';
   if (runtime.dryRun !== false) return 'runtime_dry';
   return null;
+}
+
+/** Paying customers may have messaged within seven days, independently of transfer ownership. */
+export function activationEligibility(input: Omit<Parameters<typeof actionEligibility>[0], 'action'>): { eligible: boolean; reasonIfNot?: string } {
+  const { conversation: c, runtime, nowMs, mode } = input;
+  const no = (reasonIfNot: string) => ({ eligible: false, reasonIfNot });
+  if (!c.channelNumberId || (c.channel && c.channel !== 'gateway')) return no('not_gateway');
+  if (!input.allowlisted) return no('session_not_allowed');
+  if (mode !== 'transfer_only' && mode !== 'live') return no('session_off');
+  if (!runtime.enabled) return no('runtime_disabled');
+  if (runtime.dryRun && input.role !== 'admin') return no('dry_admin_only');
+  if (c.optedOut === true) return no('opted_out');
+  if (c.sanad?.stopped === true) return no('sanad_stopped');
+  if (c.sanad?.stage === 'erased') return no('erased');
+  const last = timestampMs(c.lastInboundAt);
+  if (last === null || last > nowMs || nowMs - last > 7 * 86_400_000) return no('inbound_too_old');
+  return { eligible: true };
 }
 
 export interface InventoryAlias { kind: 'phone' | 'lid'; digits: string }

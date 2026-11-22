@@ -30,7 +30,12 @@ export async function GET(request: NextRequest) {
     if (!label) return NextResponse.json({ error: 'invalid_label' }, { status: 400 });
     const { convId, numberHash } = simIdentity(op.uid, label);
     const doc = await ownSimConversation(ctx.db, convId, op.uid);
-    if (!doc) return NextResponse.json({ conversations, capabilities, state: null, transcript: [], previewClaim: null, handoffs: [], events: [] });
+    const { readSanadPlans } = await import('@/lib/sanad/plans/config');
+    const { activePlans, subscriptionSummary } = await import('@/lib/sanad/plans/presentation');
+    const [config, sub] = await Promise.all([readSanadPlans(ctx.db), ctx.db.doc(`sanad_subscriptions/${convId}`).get()]);
+    const plans = activePlans(config, true);
+    const subscription = subscriptionSummary(sub.data() as import('@/lib/sanad/plans/types').Subscription | undefined);
+    if (!doc) return NextResponse.json({ conversations, capabilities, plans, subscription, state: null, transcript: [], previewClaim: null, handoffs: [], events: [] });
     const { SANAD_PREVIEWS_COLLECTION } = await import('@/lib/sanad/funnel/preview-claim');
     const [transcript, preview, handoffDocs, eventDocs] = await Promise.all([
       readTranscript(ctx.db, convId), ctx.db.collection(SANAD_PREVIEWS_COLLECTION).doc(numberHash).get(),
@@ -38,7 +43,7 @@ export async function GET(request: NextRequest) {
       ctx.db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('convId', '==', convId).get(),
     ]);
     const p = preview.data();
-    return NextResponse.json({ conversations, capabilities, state: doc.state, transcript,
+    return NextResponse.json({ conversations, capabilities, plans, subscription, state: doc.state, transcript,
       moderatorActive: doc.sim?.moderatorActive !== false,
       previewClaim: p ? { status: p.status, attempts: p.attempts, replacements: p.replacements } : null,
       handoffs: handoffDocs.docs.map(d => d.data()).sort((a, b) => b.atMs - a.atMs),

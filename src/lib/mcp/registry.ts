@@ -11,8 +11,8 @@
  * `firestore.indexes.json`). See `MCP_DATA_MODEL.md` at the repo root for the
  * human-readable version of this table.
  *
- * 132 live Firestore paths are represented (123 top-level + 9 subcollection
- * paths) by 130 entries below: the three `notes`
+ * 137 live Firestore paths are represented (128 top-level + 9 subcollection
+ * paths) by 135 entries below: the three `notes`
  * subcollections (`whatsapp_conversations`, `sales_whatsapp_conversations`,
  * `gateway_conversations`) share one registry entry because they are written by
  * one parametrized helper and registry names must be unique.
@@ -2163,6 +2163,47 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
   },
 
   // Sanad writes must retain the collector, budget and private-file safeguards.
+  {
+    name: 'sanad_subscriptions', scope: 'top',
+    purpose: 'Sanad paid entitlement, period history, seats and guarantees; all changes go through plan operations.',
+    keyFields: { convId: 'string', transport: "'gateway'|'sim'", status: 'string', track: 'string|null', planId: 'string|null',
+      test: 'boolean', endsAtMs: 'number|null', updatedAtMs: 'number' },
+    sensitivity: ['FIN', 'PII'], readable: true, write: 'locked',
+    lockReason: 'plan operations fence payments, seats, guarantee periods and activation/expiry turns; direct writes bypass those fences',
+    defaultOrderBy: 'updatedAtMs',
+  },
+  {
+    name: 'sanad_activations', scope: 'top',
+    purpose: 'Idempotent activation saga with the sold plan and configured price snapshot.',
+    keyFields: { activationId: 'string', convId: 'string', status: 'string', planId: 'string', priceEgp: 'number|null',
+      saleId: 'string|null', test: 'boolean', createdAtMs: 'number' },
+    sensitivity: ['FIN', 'PII'], readable: true, write: 'locked',
+    lockReason: 'only the activation saga may reserve a seat, record the verified sale and commit a paid entitlement',
+    defaultOrderBy: 'createdAtMs',
+  },
+  {
+    name: 'sanad_seats', scope: 'top',
+    purpose: 'Held-seat counters per Sanad track; capacity is configured by the owner.',
+    keyFields: { held: 'number' }, sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'activation and expiry transactions update these counters together with subscriptions; direct writes can oversell seats',
+    defaultOrderBy: '__name__',
+  },
+  {
+    name: 'sanad_waitlist', scope: 'top',
+    purpose: 'Conversation waitlist ordered by join time, including operator attribution.',
+    keyFields: { convId: 'string', track: 'string', gatewayConversationId: 'string|null', status: 'string', atMs: 'number', by: 'string' },
+    sensitivity: ['PII'], readable: true, write: 'locked',
+    lockReason: 'conversation access and admin plan operations gate joining or removing a customer and audit the operator',
+    defaultOrderBy: 'atMs',
+  },
+  {
+    name: 'sanad_config_audit', scope: 'top',
+    purpose: 'Owner plan configuration changes with before/after snapshots and operator attribution.',
+    keyFields: { doc: 'string', by: 'string', atMs: 'number' }, sensitivity: ['INT'], readable: true, write: 'locked',
+    secretFields: ['before', 'after'],
+    lockReason: 'saving validated plan configuration appends the audit row atomically; direct writes would forge the audit trail',
+    defaultOrderBy: 'atMs',
+  },
   {
     name: 'sanad_budget', scope: 'top',
     purpose: 'Per-API billing-period spend and reservation ledger; reservation subcollections are not exposed.',

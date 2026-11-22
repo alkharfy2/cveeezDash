@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
     } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }
     const label = simLabel(body.label);
     if (!label) return NextResponse.json({ error: 'invalid_label' }, { status: 400 });
-    if (!['activate', 'return', 'set_moderator', 'reset'].includes(String(body.action))) return NextResponse.json({ error: 'invalid_action' }, { status: 400 });
+    if (!['activate', 'expire', 'return', 'set_moderator', 'reset'].includes(String(body.action))) return NextResponse.json({ error: 'invalid_action' }, { status: 400 });
     const identity = simIdentity(op.uid, label);
     const doc = await ownSimConversation(ctx.db, identity.convId, op.uid);
     if (!doc) return NextResponse.json({ error: 'not_found' }, { status: 404 });
@@ -34,11 +34,39 @@ export async function POST(request: NextRequest) {
       await resetSimConversation(ctx.db, ctx.blobStore, identity.convId);
       return NextResponse.json({ status: 'ok' });
     }
-    const activationId = body.activationId ?? `sim_${randomUUID()}`;
-    if (typeof activationId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(activationId)) return NextResponse.json({ error: 'invalid_activation_id' }, { status: 400 });
     const nowMs = Date.now();
-    const input = body.action === 'activate' ? { kind: 'activated' as const, activationId, by: op.uid, atMs: nowMs }
-      : { kind: 'returned_to_sanad' as const, by: op.uid, atMs: nowMs };
+    if (body.action === 'activate' || body.action === 'expire') {
+      const { readTranscript } = await import('@/lib/sanad/funnel/store');
+      const { subscriptionSummary } = await import('@/lib/sanad/plans/presentation');
+      const { subscriptionRef } = await import('@/lib/sanad/plans/store');
+      const before = await readTranscript(ctx.db, identity.convId);
+      let status: string, kind: string;
+      if (body.action === 'activate') {
+        if (typeof body.planId !== 'string' || !/^sanad_[a-z0-9_]{1,40}$/.test(body.planId)) return NextResponse.json({ error: 'invalid_plan_id' }, { status: 400 });
+        const activationKey = body.activationKey ?? randomUUID();
+        if (typeof activationKey !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(activationKey)) return NextResponse.json({ error: 'invalid_activation_key' }, { status: 400 });
+        const { activateSanad } = await import('@/lib/sanad/plans/activate');
+        const activation = await activateSanad(ctx, { transport: 'sim', convId: identity.convId,
+          sim: { staffUid: op.uid, label, chatKey: identity.chatKey, numberKey: identity.numberKey },
+          planId: body.planId, activationKey, paymentMethod: null, test: true, nowMs, by: { uid: op.uid, name: op.name || null } });
+        if (activation.status === 'refused') return NextResponse.json({ error: activation.reason }, { status: 409 });
+        status = activation.status === 'done' ? 'ok' : 'busy';
+        kind = activation.status === 'done' ? activation.kind : 'pending';
+      } else {
+        const sub = (await subscriptionRef(ctx.db, identity.convId).get()).data();
+        if (sub?.status !== 'active') return NextResponse.json({ error: 'no_subscription' }, { status: 404 });
+        const { endSubscriptionNow } = await import('@/lib/sanad/plans/expire');
+        const result = await endSubscriptionNow(ctx, identity.convId, { by: op.uid, nowMs });
+        status = result.ended && result.delivered ? 'ok' : 'busy'; kind = 'expired';
+      }
+      const [current, transcript, sub] = await Promise.all([ownSimConversation(ctx.db, identity.convId, op.uid),
+        readTranscript(ctx.db, identity.convId), subscriptionRef(ctx.db, identity.convId).get()]);
+      const previousIds = new Set(before.map(entry => entry.seq));
+      return NextResponse.json({ status, kind, subscription: subscriptionSummary(sub.data() as import('@/lib/sanad/plans/types').Subscription | undefined),
+        replies: transcript.filter(entry => !previousIds.has(entry.seq) && entry.dir === 'out').map(({ kind, text }) => ({ kind, text })),
+        stage: current?.state.stage ?? doc.state.stage, owner: current?.state.owner ?? doc.state.owner });
+    }
+    const input = { kind: 'returned_to_sanad' as const, by: op.uid, atMs: nowMs };
     const result = await runFunnelTurn({ ...ctx, nowMs }, { ...identity, transport: 'sim', input,
       synthetic: doc.state.synthetic, sim: { staffUid: op.uid, label } });
     return NextResponse.json({ status: result.status, replies: result.status === 'ok' ? result.replies : [],
