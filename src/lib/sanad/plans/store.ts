@@ -43,7 +43,8 @@ export async function addToWaitlist(db: Firestore, input: Omit<WaitlistEntry, 's
 export async function removeFromWaitlist(db: Firestore, convId: string, opts: { by: string; nowMs: number }): Promise<void> {
   const ref = db.collection(SANAD_WAITLIST_COLLECTION).doc(subscriptionRef(db, convId).id);
   await db.runTransaction(async tx => {
-    if ((await tx.get(ref)).exists) tx.update(ref, { status: 'removed', by: opts.by, updatedAtMs: opts.nowMs });
+    // An activated entry keeps its status: removal only applies to someone still waiting.
+    if ((await tx.get(ref)).data()?.status === 'waiting') tx.update(ref, { status: 'removed', by: opts.by, updatedAtMs: opts.nowMs });
   });
 }
 export async function listWaitlist(db: Firestore, limit = 50): Promise<WaitlistEntry[]> {

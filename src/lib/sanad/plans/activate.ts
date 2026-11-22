@@ -130,10 +130,16 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
     }
     const sub = (await subscriptionRef(db, a.convId).get()).data() as Subscription;
     const transport = await subscriptionTransport(db, sub, deps.env ?? process.env, nowMs);
-    if (!transport) return { status: 'pending', activationId: a.activationId, step: 'subscribed' };
-    const turn = await runFunnelTurn({ ...deps, nowMs }, { ...transport, input: { kind: 'activated', activationId: a.activationId,
-      by: a.by.uid, atMs: nowMs, renewal: a.kind === 'renewal', endsAtMs: sub.endsAtMs } });
-    if (turn.status !== 'ok') return { status: 'pending', activationId: a.activationId, step: 'subscribed' };
+    // The entitlement is already committed. A conversation whose transport can no longer be resolved (deleted, no
+    // phone or LID) would otherwise keep pendingActivationId forever and block expiry and every later activation:
+    // after 2 h the saga finishes without the welcome turn.
+    const unreachable = !transport && resumeOnly && a.createdAtMs <= nowMs - 2 * 60 * 60_000;
+    if (!transport && !unreachable) return { status: 'pending', activationId: a.activationId, step: 'subscribed' };
+    if (transport) {
+      const turn = await runFunnelTurn({ ...deps, nowMs }, { ...transport, input: { kind: 'activated', activationId: a.activationId,
+        by: a.by.uid, atMs: nowMs, renewal: a.kind === 'renewal', endsAtMs: sub.endsAtMs } });
+      if (turn.status !== 'ok') return { status: 'pending', activationId: a.activationId, step: 'subscribed' };
+    } else sanadLog.warn('plans', 'Activation finished without a welcome turn', { activationId: a.activationId });
     const completed = await db.runTransaction(async tx => {
       const current = (await tx.get(ref)).data() as Activation;
       const subRef = subscriptionRef(db, a.convId), currentSub = (await tx.get(subRef)).data() as Subscription;
@@ -247,6 +253,8 @@ export async function resumeActivation(deps: ActivationDeps, activationId: strin
   });
   if (typeof a === 'string') return refused(a);
   if (a.status === 'done') return doneResult(deps, a);
-  const recordSale = opts.recordSale ?? deps.recordSale;
+  // Only the sale recorder passed for THIS call may book the sale (the route passes none for anyone but the
+  // original seller); never fall back to one bound to another operator.
+  const recordSale = opts.recordSale;
   return continueActivation({ ...deps, recordSale }, a, owner, opts.nowMs, !recordSale);
 }
