@@ -99,3 +99,6 @@ RUN=/opt/cveeez-dash/cron.sh
 # (08:30/09:30 Cairo), Sun–Thu. Inert unless SANAD_ENABLED=true AND SANAD_JOBS_COLLECT=true AND
 # JSEARCH_API_KEY are in /opt/cveeez-dash/.env; the route also skips Fri/Sat and holidays. Sends nothing.
 30 6 * * 0-4  root $RUN /api/cron/sanad-jobs-refresh
+# F8: purge non-subscriber data ≤ 90 days after the last genuine message; «امسح بياناتي» at once.
+# Daily 02:45 UTC; the route is inert unless SANAD_ENABLED=true.
+45 2 * * *    root $RUN /api/cron/sanad-purge

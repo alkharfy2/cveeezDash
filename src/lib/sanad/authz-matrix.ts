@@ -5,6 +5,10 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/cron/sanad-purge/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
+    note: 'CRON_SECRET bearer gates physical retention and erasure purges; disabled Sanad is inert.' },
+  { path: 'src/app/api/sanad/funnel-report/route.ts', kind: 'api', guard: 'admin', methods: ['GET'],
+    note: 'requireOperator plus explicit admin role gates the aggregate funnel report.' },
   { path: 'src/app/api/sanad/sim/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
     note: 'Authenticated admins read and run only their own private simulator conversations.' },
   { path: 'src/app/api/sanad/sim/action/route.ts', kind: 'api', guard: 'admin', methods: ['POST'],

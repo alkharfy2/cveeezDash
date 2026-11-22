@@ -11,6 +11,7 @@ import { SYNTHETIC_CVS } from '@/lib/sanad/funnel/fixtures';
 import type { FunnelEvent, FunnelStage, FunnelState, HandoffEvent } from '@/lib/sanad/funnel/types';
 import type { TranscriptMessage } from '@/lib/sanad/funnel/store';
 import type { simCapabilities } from '@/lib/sanad/funnel/sim-api';
+import type { FunnelSummary } from '@/lib/sanad/funnel/report';
 
 interface Conversation { label: string; stage: FunnelStage; owner: string; synthetic: boolean; updatedAtMs: number }
 interface Snapshot {
@@ -45,9 +46,16 @@ const ERROR: Record<string, string> = {
 };
 const date = (ms: number) => new Date(ms).toLocaleString('ar-EG');
 const field = 'w-full min-w-0 rounded-md border bg-background p-2 text-sm';
+const MEDIAN_LABEL: Record<keyof FunnelSummary['mediansMs'], string> = {
+  consentToCv: 'الموافقة ← استلام السيرة', cvToCard: 'استلام السيرة ← عرض البيانات',
+  cardToPreview: 'تأكيد البيانات ← المعاينة', previewToSubscribe: 'المعاينة ← طلب الاشتراك',
+  subscribeToActivation: 'طلب الاشتراك ← التفعيل',
+};
 
 export default function SanadSimulatorPage() {
   const [data, setData] = useState<Snapshot>({ conversations: [] });
+  const [report, setReport] = useState<{ summary: FunnelSummary; truncated: boolean } | null>(null);
+  const [reportError, setReportError] = useState('');
   const [selected, setSelected] = useState('');
   const [draftLabel, setDraftLabel] = useState('');
   const [synthetic, setSynthetic] = useState(true);
@@ -75,6 +83,16 @@ export default function SanadSimulatorPage() {
       if (body.state) { setSynthetic(Boolean(body.state.synthetic)); setAdLead(false); }
     }
   }, []);
+  // Loaded on open and on demand only — not after every message (each load reads the week's events).
+  const loadReport = useCallback(async () => {
+    try {
+      const response = await apiFetch('/api/sanad/funnel-report?days=7', { cache: 'no-store' });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error);
+      setReport(body); setReportError('');
+    } catch { setReportError('تعذر تحميل تقرير القمع.'); }
+  }, []);
+  useEffect(() => { void loadReport(); }, [loadReport]);
   useEffect(() => { void refresh('').catch(e => setNotice(ERROR[e.message] ?? 'مقدرناش نحمّل المحادثات. جرّب تحديث الصفحة.')); }, [refresh]);
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [data.transcript]);
   const choose = async (chosen: string) => {
@@ -192,5 +210,21 @@ export default function SanadSimulatorPage() {
         </> : <p className="text-muted-foreground">الحالة هتظهر بعد أول رسالة.</p>}
       </CardContent></Card>
     </div>
+    <Card><CardHeader className="flex flex-row items-center justify-between gap-2 pb-2"><CardTitle className="text-base">قمع سند — آخر 7 أيام</CardTitle>
+      <Button variant="outline" size="sm" onClick={() => void loadReport()}>تحديث</Button></CardHeader>
+      <CardContent className="text-xs">
+        {reportError ? <p className="text-muted-foreground">{reportError}</p> : report ? <div className="grid gap-4 sm:grid-cols-2">
+          <ul className="space-y-1">{Object.entries(report.summary.counts).map(([name, count]) =>
+            <li key={name} className="flex justify-between gap-4"><span>{EVENT[name]}</span><span className="tabular-nums">{count}</span></li>)}</ul>
+          <div className="space-y-2"><p className="font-medium">وسيط المدة بالدقائق</p>
+            {Object.entries(report.summary.mediansMs).map(([key, ms]) => <p key={key} className="flex justify-between gap-4">
+              <span>{MEDIAN_LABEL[key as keyof typeof MEDIAN_LABEL]}</span><span>{ms === null ? '—' : (ms / 60_000).toFixed(1)}</span></p>)}
+            <p className="text-muted-foreground">المعاينة خلال ٥ دقائق: {report.summary.previewWithin5Min === null ? '—' : `${(report.summary.previewWithin5Min * 100).toFixed(0)}٪`}</p>
+            <p className="text-muted-foreground">حصة طلبات السيرة: {report.summary.cvRouteShare === null ? '—' : `${(report.summary.cvRouteShare * 100).toFixed(0)}٪`}</p>
+            {report.truncated && <p className="text-muted-foreground">التقرير محدود بأول ٥٠٠٠ حدث في الفترة.</p>}
+          </div>
+        </div> : <p className="text-muted-foreground">تحميل التقرير…</p>}
+      </CardContent>
+    </Card>
   </div>;
 }

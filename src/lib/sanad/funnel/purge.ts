@@ -1,0 +1,121 @@
+import { randomUUID } from 'node:crypto';
+import type { Firestore, Query } from 'firebase-admin/firestore';
+import { sanadLog } from '../redact';
+import type { SanadBlobStore } from '../storage/blob-store';
+import { purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION } from '../storage/files';
+import { initialFunnelState } from './engine';
+import { newSubjectId } from './ids';
+import { acquireLease, conversationRef, releaseLease, SANAD_CONVERSATIONS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
+  StaleFunnelLease } from './store';
+
+// The job runs daily: starting at 89 days guarantees physical purge no later than 90 days (F8).
+export const RETENTION_DAYS = 89;
+const DAY_MS = 86_400_000;
+type PurgeDeps = { db: Firestore; blobStore: SanadBlobStore };
+type PurgeReason = 'retention' | 'erasure';
+
+async function deleteBatches(db: Firestore, query: Query): Promise<number> {
+  let count = 0;
+  for (;;) {
+    const snap = await query.limit(200).get();
+    if (snap.empty) return count;
+    const batch = db.batch();
+    snap.docs.forEach(doc => batch.delete(doc.ref));
+    await batch.commit(); count += snap.size;
+  }
+}
+
+async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, reason: PurgeReason, nowMs: number) {
+  const owner = randomUUID();
+  const lease = await acquireLease(db, convId, owner, nowMs);
+  const result = { files: 0, messages: 0, skippedBusy: false, purged: false };
+  if (!lease.ok) {
+    // A turn is in flight; leave everything for the next daily run.
+    result.skippedBusy = (await conversationRef(db, convId).get()).data()?.lease?.untilMs > nowMs;
+    return result;
+  }
+  try {
+    const doc = lease.doc;
+    // Recheck under the lease: the candidate query may have raced a new inbound or activation.
+    if (reason === 'retention' && (doc.state.paid !== null || doc.purge !== null
+      || typeof doc.state.lastGenuineInboundMs !== 'number'
+      || doc.state.lastGenuineInboundMs > nowMs - RETENTION_DAYS * DAY_MS)) return result;
+    const requestMs = doc.purge?.dueAtMs ?? doc.state.erasureRequestedAtMs;
+    if (reason === 'erasure' && (!doc.revokedSubjects.length || requestMs === null || requestMs > nowMs)) return result;
+    const subjects = reason === 'retention' ? [doc.subjectId, ...doc.revokedSubjects] : doc.revokedSubjects;
+    for (const subject of new Set(subjects)) {
+      await revokeSubjectFiles(db, subject, reason);
+      // Metadata survives as purge proof, so paginate by document cursor, never by status/composite index.
+      let query = db.collection(SANAD_FILES_COLLECTION).where('subjectKey', '==', subject).limit(200);
+      for (;;) {
+        const snap = await query.get();
+        if (snap.empty) break;
+        for (const file of snap.docs) {
+          await purgeFile({ db, store: blobStore }, file.id);
+          if (file.data().status !== 'purged') result.files++;
+        }
+        query = query.startAfter(snap.docs[snap.docs.length - 1]);
+      }
+    }
+    const ref = conversationRef(db, convId);
+    result.messages = await deleteBatches(db, reason === 'retention' ? ref.collection('messages')
+      : ref.collection('messages').where('atMs', '<=', requestMs));
+    if (reason === 'retention') await deleteBatches(db, ref.collection('inbound'));
+    let handoffs = db.collection(SANAD_HANDOFFS_COLLECTION).where('convId', '==', convId).limit(200);
+    for (;;) {
+      const snap = await handoffs.get();
+      if (snap.empty) break;
+      const batch = db.batch();
+      snap.docs.forEach(doc => batch.update(doc.ref, { noteAr: '', purgedAtMs: nowMs }));
+      await batch.commit();
+      handoffs = handoffs.startAfter(snap.docs[snap.docs.length - 1]);
+    }
+    // Consents, funnel events and hashed-number preview claims deliberately survive.
+    await db.runTransaction(async tx => {
+      if ((await tx.get(ref)).data()?.lease?.owner !== owner) throw new StaleFunnelLease();
+      tx.update(ref, { revokedSubjects: [], purge: null, purgedAtMs: nowMs, purgeReason: reason,
+        ...(reason === 'retention' ? {
+          state: { ...initialFunnelState({ nowMs, synthetic: doc.state.synthetic }), preview: doc.state.preview },
+          subjectId: newSubjectId(),
+        } : {}),
+      });
+    });
+    result.purged = true;
+    return result;
+  } finally { await releaseLease(db, convId, owner); }
+}
+
+export async function purgeConversation(deps: PurgeDeps, convId: string, reason: PurgeReason, nowMs: number):
+Promise<{ files: number; messages: number }> {
+  const { files, messages } = await purgeWithStatus(deps, convId, reason, nowMs);
+  return { files, messages };
+}
+
+export async function runSanadPurge(deps: PurgeDeps, nowMs: number, opts: { limit?: number; deadlineMs?: number } = {}) {
+  const summary = { retention: 0, erasure: 0, files: 0, skippedBusy: 0, errors: 0 };
+  const attempted = new Set<string>();
+  const limit = opts.limit ?? 100;
+  const expired = () => opts.deadlineMs !== undefined && Date.now() >= opts.deadlineMs;
+  // Erasure first: a pending erasure must never purge the fresh subject through the retention path.
+  for (const reason of ['erasure', 'retention'] as const) {
+    if (expired()) break;
+    const field = reason === 'erasure' ? 'purge.dueAtMs' : 'state.lastGenuineInboundMs';
+    const cutoff = reason === 'erasure' ? nowMs : nowMs - RETENTION_DAYS * DAY_MS;
+    const snap = await deps.db.collection(SANAD_CONVERSATIONS_COLLECTION).where(field, '<=', cutoff).limit(limit).get();
+    // Known limit: > N idle paid conversations can crowd out this batch, since paid is checked after
+    // reading (no composite index). Acceptable until subscribers exist; their retention is a later phase.
+    for (const doc of snap.docs) {
+      if (expired()) break;
+      if (attempted.has(doc.id)) continue;
+      if (reason === 'retention' && doc.data().state.paid !== null) continue;
+      attempted.add(doc.id);
+      try {
+        const result = await purgeWithStatus(deps, doc.id, reason, nowMs);
+        summary.files += result.files;
+        if (result.skippedBusy) summary.skippedBusy++;
+        if (result.purged) summary[reason]++;
+      } catch { summary.errors++; sanadLog.error('purge', 'conversation purge failed', { convId: doc.id }); }
+    }
+  }
+  return summary;
+}
