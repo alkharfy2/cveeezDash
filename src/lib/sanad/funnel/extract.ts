@@ -112,19 +112,20 @@ export async function extractCvFacts(deps: ExtractDeps, parts: CvPart[], opts: {
   const documents: NonNullable<SanadStructuredRequest<unknown>['documents']> = [];
   let dataClass = opts.dataClass;
   if (parts.filter((p) => p.kind === 'image').length > FUNNEL_LIMITS.maxPhotos || parts.filter((p) => p.kind === 'pdf').length > 1) {
-    return { ok: false, error: 'unreadable' };
+    return { ok: false, error: 'precheck' };
   }
   for (const part of parts) {
     if (part.kind === 'text' || part.kind === 'voice_transcript') { texts.push(part.text ?? ''); continue; }
     const bytes = part.fileId ? await deps.readFile(part.fileId) : null;
-    if (!bytes) return { ok: false, error: 'unreadable' };
+    if (!bytes) return { ok: false, error: 'precheck' };
     if (part.kind === 'image') {
       const mime = part.mimeType?.split(';', 1)[0].trim().toLowerCase();
-      if (mime !== 'image/jpeg' && mime !== 'image/png' && mime !== 'image/webp') return { ok: false, error: 'unreadable' };
+      if (mime !== 'image/jpeg' && mime !== 'image/png' && mime !== 'image/webp') return { ok: false, error: 'precheck' };
       images.push({ mimeType: mime, base64: Buffer.from(bytes).toString('base64') });
     } else {
       const input = await pdfModelInput(bytes);
-      if (input.kind === 'unreadable') return { ok: false, error: 'unreadable' };
+      if (input.kind === 'unreadable') return { ok: false, error: 'precheck' };
+      if (input.kind === 'document' && input.pages > FUNNEL_LIMITS.pdfMaxPages) return { ok: false, error: 'precheck' };
       if (input.kind === 'text') {
         texts.push(input.text);
         // Scrubbing removes the document block, but not its customer-data classification.

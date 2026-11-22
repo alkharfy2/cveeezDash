@@ -53,6 +53,7 @@ export async function markPreviewUsed(db: Firestore, input: Identity & {
   const ref = refFor(db, input);
   return db.runTransaction(async (tx) => {
     const data = (await tx.get(ref)).data();
+    if (data?.convId === input.convId && (data.status === 'shown' || data.status === 'none')) return true;
     if (data?.convId !== input.convId || data.status !== 'claimed') return false;
     tx.update(ref, { status: input.status, vacancyIds: input.vacancyIds.slice(0, FUNNEL_LIMITS.previewItems),
       shownAtMs: input.nowMs, updatedAtMs: input.nowMs });

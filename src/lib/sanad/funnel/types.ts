@@ -10,8 +10,8 @@
  *    extracted; files that arrive early wait in `cvParts`.
  *  • One free preview per number (F2/F4): `claimExtraction` claims it atomically before the first paid call.
  *  • A fact counts only once confirmed (F3): extraction yields `confirmed: false`; «1 صح» confirms.
- *  • Customer data reaches only budgeted, non-training providers (S6) — except in `synthetic` simulator
- *    conversations, which carry only built-in fake CVs and use the `public` data class.
+ *  • Customer data reaches only budgeted, non-training providers (S6). Only extraction of built-in
+ *    synthetic CV fixtures uses the `public` data class; corrections always use `customer`.
  */
 import type { BudgetPool } from '../budget/ledger';
 import type { Governorate, Metro } from '../jobs/places';
@@ -204,7 +204,7 @@ export interface FunnelState {
   stage: FunnelStage;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
   owner: 'sanad' | 'human';
-  /** Staff simulator with built-in fake CVs only: LLM calls use the `public` data class; files are refused. */
+  /** Staff simulator: only built-in CV fixture extraction is public; files are refused. */
   synthetic: boolean;
   startedAtMs: number;
   /** Last genuine customer message (F8 clock). Outbound messages, acks and duplicates never move it. */
@@ -294,7 +294,7 @@ export interface StepResult {
 // ── Services the engine calls ────────────────────────────────────────────────
 
 export type ExtractError =
-  | 'not_cv' | 'unreadable' | 'invalid_output' | 'unavailable' | 'budget_exhausted' | 'no_provider';
+  | 'precheck' | 'not_cv' | 'unreadable' | 'invalid_output' | 'unavailable' | 'budget_exhausted' | 'no_provider';
 export type ExtractOutcome = { ok: true; profile: ExtractedProfile } | { ok: false; error: ExtractError };
 
 export type TranscribeOutcome =

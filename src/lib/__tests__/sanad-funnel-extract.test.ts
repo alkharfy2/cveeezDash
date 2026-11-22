@@ -108,10 +108,16 @@ async function main() {
   }
   const noCalls = fakeProvider(accountant);
   const noFile = { providers: [noCalls], readFile: async () => null, env };
-  for (const kind of ['pdf', 'image'] as const) assert.deepEqual(await extractCvFacts(noFile, [part(kind, { fileId: 'missing', mimeType: 'image/png' })], opts), { ok: false, error: 'unreadable' });
+  for (const kind of ['pdf', 'image'] as const) assert.deepEqual(await extractCvFacts(noFile, [part(kind, { fileId: 'missing', mimeType: 'image/png' })], opts), { ok: false, error: 'precheck' });
   assert.equal(noCalls.calls.length, 0);
-  assert.deepEqual(await extractCvFacts(deps, Array.from({ length: 4 }, () => part('image', { fileId: 'image', mimeType: 'image/png' })), opts), { ok: false, error: 'unreadable' });
-  assert.deepEqual(await extractCvFacts({ providers: [noCalls], readFile: async () => tinyPdf(5), env }, [part('pdf', { fileId: 'long' })], opts), { ok: false, error: 'unreadable' });
+  assert.deepEqual(await extractCvFacts(deps, Array.from({ length: 4 }, () => part('image', { fileId: 'image', mimeType: 'image/png' })), opts), { ok: false, error: 'precheck' });
+  assert.deepEqual(await extractCvFacts({ providers: [noCalls], readFile: async () => tinyPdf(5), env }, [part('pdf', { fileId: 'long' })], opts), { ok: false, error: 'precheck' });
+  // F14: all local structural failures are distinguishable from a provider's unreadable result.
+  for (const parts of [
+    [part('pdf', { fileId: 'one' }), part('pdf', { fileId: 'two' })],
+    Array.from({ length: 4 }, () => part('image', { fileId: 'image', mimeType: 'image/png' })),
+    [part('image', { fileId: 'image', mimeType: 'image/gif' })],
+  ]) assert.deepEqual(await extractCvFacts({ ...deps, providers: [noCalls] }, parts, opts), { ok: false, error: 'precheck' });
   assert.equal(noCalls.calls.length, 0);
   const budget: SanadLlmProvider = { ...fakeProvider(accountant), async structured() { throw new SanadBudgetDenied('test'); } };
   for (const [providers, error] of [
@@ -121,6 +127,11 @@ async function main() {
     assert.deepEqual(await extractCvFacts({ providers, readFile: async () => null, env }, textParts, opts), { ok: false, error });
   }
   const original = toExtractedProfile(accountant, 'cv_pdf'); assert.ok(original.ok);
+  // F1: customer-classified corrections cannot use a training-only provider.
+  const trainingCorrection = fakeProvider(accountant, { trainsOnInputs: true });
+  assert.deepEqual(await applyCvCorrection({ ...deps, providers: [trainingCorrection] }, original.profile,
+    'اسمي أحمد ومرتبي الحالي 12000 جنيه', opts), { ok: false, error: 'no_provider' });
+  assert.equal(trainingCorrection.calls.length, 0);
   const correctedRaw = { ...accountant, years: 6, facts: [accountant.facts[0], { type: 'years', valueAr: 'خبرة 6 سنين' }] };
   const correctProvider = fakeProvider(correctedRaw);
   const corrected = await applyCvCorrection({ ...deps, providers: [correctProvider] }, original.profile, 'زود الخبرة لـ6 سنين' + 'س'.repeat(1100), opts);

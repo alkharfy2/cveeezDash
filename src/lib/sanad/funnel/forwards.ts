@@ -6,7 +6,6 @@ import { mxForPostings } from '../jobs/collect';
 import { normalizeKeyText } from '../jobs/fingerprint';
 import { judgePosting, normalizePosting } from '../jobs/normalize';
 import { MAX_POST_CHARS } from '../jobs/parse';
-import { upsertPosting } from '../jobs/store';
 import type { MxDeps } from '../jobs/verify';
 import { callStructured, type SanadEnv, type SanadLlmProvider, type SanadStructuredRequest } from '../llm/types';
 import type { RawPosting } from '../sources/types';
@@ -45,7 +44,7 @@ const collapseWhitespace = (text: string) => text.replace(/\s+/g, ' ').trim();
 const storedStatus = (value: unknown): value is ForwardStatus =>
   value === 'pooled' || value === 'private' || value === 'rejected';
 
-/** W1: only a code-verified verbatim text extract can reach the public pool. */
+/** Forwards remain private: even a verbatim span may contain the customer's own words. */
 export async function recordForward(deps: ForwardDeps, input: ForwardInput): Promise<ForwardResult> {
   validateInboundId(input.inboundId);
   conversationRef(deps.db, deps.convId); // Validate before composing the private document id.
@@ -82,13 +81,9 @@ export async function recordForward(deps: ForwardDeps, input: ForwardInput): Pro
   const judged = judgePosting(normalized, { nowMs: deps.nowMs, mx });
   const span = collapseWhitespace(postText);
   const verbatim = input.kind === 'text' && span.length >= 60 && collapseWhitespace(input.text).includes(span);
-  // A fee or scam post is refused whatever its provenance (the customer is told why). Any other drop (e.g.
-  // nothing to apply to) or hold stays private; only a verbatim, eligible extract reaches the pool.
+  // A fee or scam post is refused whatever its provenance. All other forwards stay private.
   const scam = judged.check.reasons.some((reason) => reason === 'fee_request' || reason === 'scam_signals');
-  const status: ForwardStatus = scam ? 'rejected'
-    : !verbatim || judged.check.disposition === 'drop' || judged.check.disposition === 'hold' ? 'private' : 'pooled';
-  // The pure judge runs before ANY pool write. OCR is never evidence for a public apply address (S4).
-  const pooled = status === 'pooled' ? await upsertPosting(deps.db, normalized, { nowMs: deps.nowMs, mx }) : null;
+  const status: ForwardStatus = scam ? 'rejected' : 'private';
   return deps.db.runTransaction(async tx => {
     const existing = await tx.get(ref);
     if (existing.exists) {
@@ -97,8 +92,7 @@ export async function recordForward(deps: ForwardDeps, input: ForwardInput): Pro
     }
     tx.create(ref, {
       convId: deps.convId, numberHash: deps.numberHash, kind: input.kind, status, postText,
-      disposition: judged.check.disposition, reasons: judged.check.reasons,
-      ...(pooled ? { postingId: pooled.postingId, ...(pooled.vacancyId ? { vacancyId: pooled.vacancyId } : {}) } : {}),
+      disposition: judged.check.disposition, reasons: judged.check.reasons, verbatim,
       ...(input.kind === 'image' ? { fileId: input.file.fileId } : {}), atMs: deps.nowMs,
     });
     return { ok: true, status };

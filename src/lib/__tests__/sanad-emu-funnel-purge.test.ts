@@ -6,7 +6,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { fakeProvider } from '../sanad/llm/fake';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { runFunnelTurn, storeInboundFile, type FunnelTurnDeps } from '../sanad/funnel/runner';
-import { conversationRef, acquireLease, releaseLease } from '../sanad/funnel/store';
+import { conversationRef, acquireLease, releaseLease, ensureConversation } from '../sanad/funnel/store';
 import { runSanadPurge, purgeConversation, RETENTION_DAYS } from '../sanad/funnel/purge';
 import { initialFunnelState } from '../sanad/funnel/engine';
 import type { CvExtractionRaw } from '../sanad/funnel/extract';
@@ -145,6 +145,37 @@ async function main() {
     await releaseLease(db, busy.convId, 'inflight-turn');
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 1, files: 1 });
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), zeros);
+    // F11: cursor past 150 older paid candidates to reach an unpaid conversation in the same run.
+    {
+      const lateId = 'pagination-unpaid';
+      await ensureConversation(db, { convId: lateId, transport: 'sim', numberHash: 'pagination-unpaid-hash', nowMs: NOW - 100 * DAY });
+      await conversationRef(db, lateId).update({ 'state.lastGenuineInboundMs': NOW - 100 * DAY });
+      const batch = db.batch();
+      for (let i = 0; i < 150; i++) batch.set(conversationRef(db, `pagination-paid-${i}`), {
+        ...paidBefore, state: { ...paidBefore.state, lastGenuineInboundMs: NOW - (151 + i) * DAY },
+      });
+      await batch.commit();
+      assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 1 });
+      assert.equal((await conversationRef(db, lateId).get()).data()?.purgeReason, 'retention');
+      // Paid skips also do not spend an explicit eligible-document limit.
+      const limited = db.batch();
+      for (const id of ['limited-one', 'limited-two']) limited.set(conversationRef(db, id), {
+        ...(await conversationRef(db, lateId).get()).data()!,
+        state: { ...initialFunnelState({ nowMs: NOW - 100 * DAY }), lastGenuineInboundMs: NOW - 100 * DAY },
+      });
+      await limited.commit();
+      assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW, { limit: 1 }), { ...zeros, retention: 1 });
+      assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW, { limit: 1 }), { ...zeros, retention: 1 });
+      assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), zeros);
+      // The default eligible limit drains a 201-document backlog across multiple query pages.
+      const backlog = db.batch();
+      const template = (await conversationRef(db, lateId).get()).data()!;
+      for (let i = 0; i < 201; i++) backlog.set(conversationRef(db, `backlog-${i}`), {
+        ...template, state: { ...initialFunnelState({ nowMs: NOW - 100 * DAY }), lastGenuineInboundMs: NOW - 100 * DAY },
+      });
+      await backlog.commit();
+      assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 201 });
+    }
     sanadLog.info('test', 'Passed emulator retention, erasure isolation, evidence retention, leases and repeat runs');
   } finally {
     for (const collection of await db.listCollections()) await db.recursiveDelete(collection);

@@ -78,6 +78,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else reply(prompt);
   }
   async function receiveForward(forward: Parameters<FunnelServices['recordForward']>[0]): Promise<void> {
+    if (!s.consent) { reply(copy.CONSENT_REASK); return; }
     const r = await service(() => services.recordForward(forward), { ok: false } as const);
     if (r.ok && forward.kind === 'image') consumedFileIds.add(forward.file.fileId);
     event('forward_received', { kind: forward.kind, status: r.ok ? r.status : 'failed' });
@@ -112,6 +113,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (file.pages > FUNNEL_LIMITS.pdfMaxPages) { reply(copy.PDF_TOO_MANY_PAGES); return null; }
     } else {
       if (file.bytes > FUNNEL_LIMITS.imageMaxBytes) { reply(copy.IMAGE_TOO_BIG); return null; }
+      if (s.cvParts.some((part) => part.kind === 'pdf')) return null;
       if (s.cvParts.filter((part) => part.kind === 'image').length >= FUNNEL_LIMITS.maxPhotos) return null;
     }
     s.unknownCount = 0;
@@ -121,36 +123,52 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       inboundId: m.id, atMs: m.atMs,
     };
   }
+  function queueFile(part: CvPart, replacePhotos = false): void {
+    if (part.kind === 'pdf' || replacePhotos) purgePending();
+    s.cvParts.push(part);
+  }
   function textPart(text: string, kind: 'text' | 'voice_transcript'): CvPart {
     return { kind, text: text.slice(0, FUNNEL_LIMITS.maxCvTextChars), fileId: null, mimeType: null,
       bytes: 0, pages: null, inboundId: inboundId!, atMs: now };
   }
-  async function transcribeVoice(m: InboundMessage): Promise<string | null> {
+  async function transcribeVoice(m: InboundMessage, cvIntake = false, replacement = false): Promise<string | null> {
     if (s.synthetic) { reply(copy.WRITE_PLEASE); return null; }
     if (!s.consent) { reply(copy.CONSENT_REASK); return null; }
     if (!m.file || m.file.durationBoundSec == null) { reply(copy.VOICE_FORMAT); return null; }
     if (m.file.durationBoundSec > FUNNEL_LIMITS.voiceMaxSeconds) { reply(copy.VOICE_TOO_LONG); return null; }
+    if (cvIntake && !await claimExtraction(replacement)) return null;
     const r = await service(() => services.transcribe(m.file!, { pool }), unavailable);
-    if (r.ok) { consumedFileIds.add(m.file.fileId); s.unknownCount = 0; return r.text; }
+    if (r.ok) {
+      consumedFileIds.add(m.file.fileId); s.unknownCount = 0;
+      if (handleControl(r.text) || await interceptPayment(r.text)) return null;
+      return r.text;
+    }
+    if (cvIntake && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
+      await service(() => services.releaseExtraction({ replacement }), undefined);
+    }
     reply(r.error === 'budget_exhausted' && !s.paid ? copy.FREE_BUSY : copy.VOICE_FAILED);
     return null;
   }
   async function extractionFailed(error: string): Promise<void> {
     event('extraction_failed', { error }); await handoff('extraction_failed');
   }
-  async function runExtraction(replacement: boolean): Promise<void> {
-    if (!s.consent) { toConsent(); return; }
-    event('cv_received', { parts: s.cvParts.length });
+  async function claimExtraction(replacement: boolean): Promise<boolean> {
     const claim = await service(() => services.claimExtraction({ replacement }), null);
-    if (!claim) { await extractionFailed('unavailable'); return; }
+    if (!claim) { await extractionFailed('unavailable'); return false; }
     if (!claim.ok) {
       if (claim.reason === 'used') usedPreview();
       else if (s.profile) {
         purgePending(); reply(copy.ATTEMPTS_USED + '\n' + cardTextAr(s.profile)); go('card');
       }
       else await extractionFailed(claim.reason);
-      return;
+      return false;
     }
+    return true;
+  }
+  async function runExtraction(replacement: boolean, preClaimed = false): Promise<void> {
+    if (!s.consent) { toConsent(); return; }
+    event('cv_received', { parts: s.cvParts.length });
+    if (!preClaimed && !await claimExtraction(replacement)) return;
     let r: ExtractOutcome = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
     let releasedReplacement = replacement;
     if (!r.ok && ['invalid_output', 'unavailable'].includes(r.error)) {
@@ -163,9 +181,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (r.error === 'budget_exhausted' || r.error === 'no_provider') {
         await service(() => services.releaseExtraction({ replacement: releasedReplacement }), undefined);
         reply(copy.FREE_BUSY); go('collecting');
-      } else if (r.error === 'not_cv' || r.error === 'unreadable') {
+      } else if (r.error === 'precheck' || r.error === 'not_cv' || r.error === 'unreadable') {
+        if (r.error === 'precheck') await service(() => services.releaseExtraction({ replacement: releasedReplacement }), undefined);
         reply(r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
-        s.cvParts = []; go('awaiting_cv'); event('extraction_failed', { error: r.error });
+        purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error });
       } else await extractionFailed(r.error);
       return;
     }
@@ -175,6 +194,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.cvParts = []; reply(cardTextAr(s.profile)); go('card'); event('card_shown');
   }
   async function afterConsent(): Promise<void> {
+    if (s.paid) { startOnboarding(); return; }
     const availability = await service(() => services.previewAvailability(), null);
     if (availability === null) { await extractionFailed('unavailable'); return; }
     if (availability === 'used') usedPreview();
@@ -192,7 +212,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!s.consent) { toConsent(); return; }
     if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return; }
     s.unknownCount = 0; s.editRounds += 1;
-    const r = await service(() => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass }), unavailable);
+    const r = await service(() => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
     if (r.ok) {
       s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null;
       if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
@@ -225,16 +245,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (m.kind === 'pdf' || m.kind === 'image') {
       const part = acceptFile(m);
       if (!part) return;
-      if (m.kind === 'pdf') { s.cvParts = [part]; await runExtraction(replacement); }
+      if (m.kind === 'pdf') { queueFile(part); await runExtraction(replacement); }
       else {
         // A first replacement photo begins a fresh collection, subsequent ones append.
-        s.cvParts = replacement && s.stage !== 'collecting' ? [part] : [...s.cvParts, part];
+        queueFile(part, replacement && s.stage !== 'collecting');
         if (s.cvParts.filter((p) => p.kind === 'image').length >= FUNNEL_LIMITS.maxPhotos) await runExtraction(replacement);
         else { reply(copy.PHOTO_ACK); go('collecting'); }
       }
     } else if (m.kind === 'voice') {
-      const text = await transcribeVoice(m);
-      if (text !== null) { s.cvParts.push(textPart(text, 'voice_transcript')); await runExtraction(replacement); }
+      const text = await transcribeVoice(m, true, replacement);
+      if (text !== null) { s.cvParts.push(textPart(text, 'voice_transcript')); await runExtraction(replacement, true); }
     }
   }
 
@@ -283,10 +303,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.paid || s.stage === 'erased' || s.stage === 'stopped') return finish();
     s.paid = { activationId: input.activationId, atMs: now, by: input.by };
     s.owner = 'sanad'; s.handoff = null; s.awaiting = null; s.unknownCount = 0;
-    event('activated'); reply(copy.ACTIVATED); startOnboarding(); return finish();
+    event('activated'); reply(copy.ACTIVATED);
+    if (!s.consent) toConsent(); else startOnboarding();
+    return finish();
   }
   if (input.kind === 'returned_to_sanad') {
-    if (s.owner !== 'human') return finish();
+    if (s.owner !== 'human' || s.stage === 'stopped' || s.stage === 'erased') return finish();
     const resume = s.handoff?.resumeStage ?? s.stage;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
     if (s.paid) {
@@ -305,16 +327,26 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
 
   const m = input.message;
   s.lastGenuineInboundMs = m.atMs;
-  if (grammar.isErasureRequest(m.text)) {
-    purgePending();
-    Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, owner: 'sanad', handoff: null,
-      profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null });
-    result.erase = true; reply(copy.ERASED); event('erased'); return finish();
+  function handleControl(text: string): boolean {
+    if (grammar.isErasureRequest(text)) {
+      purgePending();
+      Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, owner: 'sanad', handoff: null,
+        profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null });
+      result.erase = true; reply(copy.ERASED); event('erased'); return true;
+    }
+    if (grammar.isStopRequest(text)) {
+      if (s.stage !== 'stopped') reply(copy.STOPPED);
+      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; event('stopped'); return true;
+    }
+    return false;
   }
-  if (grammar.isStopRequest(m.text)) {
-    if (s.stage !== 'stopped') reply(copy.STOPPED);
-    go('stopped'); s.stoppedAtMs = now; s.awaiting = null; event('stopped'); return finish();
+  async function interceptPayment(text: string): Promise<boolean> {
+    if (s.stage === 'new' || s.stage === 'routing' || text.trim().length >= 80 || grammar.looksLikeJobPost(text)) return false;
+    const intent = grammar.paywallIntent(text);
+    if (intent !== 'payment' && intent !== 'subscribe') return false;
+    await handoff(intent); return true;
   }
+  if (handleControl(m.text)) return finish();
   if (s.stage === 'stopped') return finish();
   if (s.stage === 'erased') {
     s = result.state = { ...initialFunnelState({ nowMs: now, synthetic: s.synthetic }),
@@ -322,6 +354,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.isCourtesy(m.text)) return finish();
   }
   if (s.owner === 'human') return finish();
+  if (m.kind === 'text' && await interceptPayment(m.text)) return finish();
 
   switch (s.stage) {
     case 'new': {
@@ -331,7 +364,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (m.kind === 'voice') reply(copy.WRITE_PLEASE + '\n' + copy.ROUTING_QUESTION);
       else {
         if (m.kind === 'pdf' || m.kind === 'image') {
-          const part = acceptFile(m); if (!part) break; s.cvParts.push(part);
+          const part = acceptFile(m); if (!part) break; queueFile(part);
         }
         reply(copy.ROUTING_QUESTION);
       }
@@ -346,7 +379,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         else if (choice === 2) await handoff('cv_request');
         else if (!await route(grammar.routingIntent(m.text))) await unknown(copy.ROUTING_REASK);
       } else if (m.kind === 'pdf' || m.kind === 'image') {
-        const part = acceptFile(m); if (!part) break; s.cvParts.push(part);
+        const part = acceptFile(m); if (!part) break; queueFile(part);
         reply(copy.ROUTING_REASK);
       } else await unknown(m.kind === 'voice' ? copy.WRITE_PLEASE : copy.ROUTING_REASK);
       break;
@@ -359,7 +392,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           reply: normalizeLoose(m.text).slice(0, 40), inboundId: m.id, atMs: now });
         event('consent_refused'); reply(copy.CONSENT_REFUSED); go('refused'); purgePending();
       } else if (m.kind === 'pdf' || m.kind === 'image') {
-        const part = acceptFile(m); if (!part) break; s.cvParts.push(part);
+        const part = acceptFile(m); if (!part) break; queueFile(part);
         reply(copy.CONSENT_FILE_WAITING);
       } else if (m.kind === 'voice') reply(copy.CONSENT_REASK);
       else await unknown(copy.CONSENT_REASK);
@@ -437,6 +470,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       break;
     }
     case 'active': {
+      if (m.kind === 'voice' && !s.consent) { reply(copy.CONSENT_REASK); break; }
       // Payment first (V4): a forward that mentions «فيزا»/«ايصال» goes to a human, the cheap mistake.
       if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) {
         await handoff('payment'); break;

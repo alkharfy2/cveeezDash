@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSanadRuntime } from '@/lib/sanad/config';
 import { sanadLog } from '@/lib/sanad/redact';
 import { privateR2Store, SanadStorageMisconfigured } from '@/lib/sanad/storage/r2-private';
 
@@ -12,7 +11,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   try {
-    if (!(await getSanadRuntime()).enabled) return NextResponse.json({ ok: true, skipped: 'disabled' });
+    // Deletion obligations outlive SANAD_ENABLED and the kill switch; this route only deletes.
     const blobStore = privateR2Store();
     const { getAdminDb } = await import('@/lib/firebase-admin');
     const { runSanadPurge } = await import('@/lib/sanad/funnel/purge');

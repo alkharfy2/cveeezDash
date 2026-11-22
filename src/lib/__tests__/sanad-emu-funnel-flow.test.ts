@@ -5,7 +5,7 @@ import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { fakeProvider } from '../sanad/llm/fake';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
-import { MAX_FILE_BYTES, readFileForSubject } from '../sanad/storage/files';
+import { MAX_FILE_BYTES, readFileForSubject, SANAD_FILE_SUBJECTS_COLLECTION } from '../sanad/storage/files';
 import { runFunnelTurn, storeInboundFile, resetSimConversation, type FunnelTurnDeps } from '../sanad/funnel/runner';
 import { conversationIdFor, numberHashFor, simChatKey, simNumberKey } from '../sanad/funnel/ids';
 import { acquireLease, commitTurn, conversationRef, ensureConversation, readTranscript, releaseLease,
@@ -13,6 +13,7 @@ import { acquireLease, commitTurn, conversationRef, ensureConversation, readTran
 import { SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { initialFunnelState } from '../sanad/funnel/engine';
 import { buildFunnelServices } from '../sanad/funnel/services';
+import { markPreviewUsed, claimExtractionAttempt } from '../sanad/funnel/preview-claim';
 import { type CvExtractionRaw } from '../sanad/funnel/extract';
 import type { FunnelTurnRequest } from '../sanad/funnel/runner';
 import type { InboundMessage, FunnelInput, OnboardingStep } from '../sanad/funnel/types';
@@ -180,8 +181,8 @@ async function main() {
     await ensureConversation(db, { convId: leaseId, transport: 'sim', numberHash: 'x'.repeat(32), nowMs: NOW });
     assert.equal((await acquireLease(db, leaseId, 'old', NOW, 1)).ok, true);
     assert.equal((await acquireLease(db, leaseId, 'new', NOW + 2)).ok, true);
-    assert.equal((await conversationRef(db, leaseId).get()).data()?.lease.untilMs, NOW + 2 + 300_000);
-    assert.equal((await acquireLease(db, leaseId, 'too-soon', NOW + 2 + 240_000)).ok, false);
+    assert.equal((await conversationRef(db, leaseId).get()).data()?.lease.untilMs, NOW + 2 + 600_000);
+    assert.equal((await acquireLease(db, leaseId, 'too-soon', NOW + 2 + 599_999)).ok, false);
     await releaseLease(db, leaseId, 'old');
     assert.equal((await conversationRef(db, leaseId).get()).data()?.lease.owner, 'new');
     await assert.rejects(commitTurn(db, { convId: leaseId, owner: 'old', nowMs: NOW + 3,
@@ -200,6 +201,61 @@ async function main() {
     assert.equal(await services.priceTextAr(), null);
     await db.doc('sanad_config/funnel').set({ priceTextAr: '  سعر تجريبي  ' });
     assert.equal(await services.priceTextAr(), 'سعر تجريبي');
+
+    // F4: committing erasure alone immediately denies old-subject reads, before bulk revocation.
+    {
+      const barrierId = conversationIdFor('sim', 'atomic-erasure', env);
+      const doc = await ensureConversation(db, { convId: barrierId, transport: 'sim', numberHash: 'barrier-hash', nowMs: clock });
+      const upload = await storeInboundFile(deps, { convId: barrierId, subjectId: doc.subjectId, bytes: tinyPdf(), mimeType: 'application/pdf' });
+      assert.ok(await readFileForSubject({ db, store: blobStore }, upload.file!.fileId, doc.subjectId));
+      assert.equal((await acquireLease(db, barrierId, 'erase-owner', clock)).ok, true);
+      const erasedState = initialFunnelState({ nowMs: clock }); erasedState.stage = 'erased'; erasedState.erasureRequestedAtMs = clock;
+      await commitTurn(db, { convId: barrierId, owner: 'erase-owner', nowMs: clock, state: erasedState,
+        transcript: [], inboundId: 'erase-atomic', consents: [], handoff: null, events: [], rotateSubject: true });
+      assert.equal((await db.doc(`sanad_files/${upload.file!.fileId}`).get()).data()?.status, 'active', 'bulk revocation never ran');
+      assert.equal(await readFileForSubject({ db, store: blobStore }, upload.file!.fileId, doc.subjectId), null);
+      const barrier = (await db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId).get()).data()!;
+      assert.equal(barrier.revoked, true); assert.equal(barrier.reason, 'erasure'); assert.equal(barrier.revokedAt.toMillis(), clock);
+      await resetSimConversation(db, blobStore, barrierId);
+    }
+    // F5: simulate a crash after marking consumption but before committing the confirmation turn.
+    for (const status of ['shown', 'none'] as const) {
+      const label = `preview-retry-${status}`;
+      await send(label, 'بدور على شغل', {}, true); await send(label, 'موافق');
+      const card = await send(label, SYNTHETIC_CVS[0].text);
+      assert.equal(card.state.stage, 'card');
+      const identity = { convId: card.convId, numberHash: numberHashFor(simNumberKey(staffUid, label), env), nowMs: clock };
+      assert.equal(await markPreviewUsed(db, { ...identity, status, vacancyIds: ['before-crash'] }), true);
+      const claimBeforeRetry = (await db.doc(`sanad_previews/${identity.numberHash}`).get()).data();
+      // This is the uncommitted inbound retried after a restart.
+      const confirmation = request(label, inbound('1'));
+      const retry = await runFunnelTurn({ ...deps, nowMs: clock }, confirmation);
+      assert.equal(retry.status, 'ok'); if (retry.status !== 'ok') throw new Error();
+      assert.equal(retry.state.stage, 'paywall'); assert.equal(retry.handoff, null);
+      assert.ok(retry.replies[0].text.includes('لقيتلك'));
+      assert.deepEqual((await db.doc(`sanad_previews/${identity.numberHash}`).get()).data(), claimBeforeRetry, 'idempotent marking preserves the original claim');
+      assert.equal(await markPreviewUsed(db, { ...identity, convId: 'different_conversation_123', status, vacancyIds: [] }), false);
+      assert.deepEqual(await claimExtractionAttempt(db, { ...identity, replacement: false }), { ok: false, reason: 'used' });
+      assert.equal((await runFunnelTurn({ ...deps, nowMs: clock }, confirmation)).status, 'duplicate');
+      await resetSimConversation(db, blobStore, card.convId);
+    }
+
+    // F14: two PDFs before consent extract only the second and physically purge the replaced file.
+    {
+      const label = 'conflicting-pdfs'; const first = await send(label, 'بدور على شغل');
+      const subjectId = (await conversationRef(db, first.convId).get()).data()!.subjectId;
+      const one = await storeInboundFile(deps, { convId: first.convId, subjectId, bytes: tinyPdf(), mimeType: 'application/pdf' });
+      const two = await storeInboundFile(deps, { convId: first.convId, subjectId, bytes: tinyPdf(2), mimeType: 'application/pdf' });
+      const callsBefore = provider.calls.length;
+      await send(label, '', one); await send(label, '', two);
+      assert.equal(provider.calls.length, callsBefore);
+      const replaced = (await db.doc(`sanad_files/${one.file!.fileId}`).get()).data()!;
+      assert.equal(replaced.status, 'purged'); assert.equal(blobStore.contents.has(replaced.objectKey), false);
+      const card = await send(label, 'موافق'); assert.equal(card.state.stage, 'card');
+      assert.equal(provider.calls.length, callsBefore + 1);
+      assert.equal(provider.calls.at(-1)?.documents?.length, 1); assert.equal(provider.calls.at(-1)?.documents?.[0].pages, 2);
+      await resetSimConversation(db, blobStore, first.convId);
+    }
 
     result = await send('main', 'امسح بياناتي'); assert.equal(result.state.stage, 'erased');
     const erased = (await conversationRef(db, convId).get()).data()!;

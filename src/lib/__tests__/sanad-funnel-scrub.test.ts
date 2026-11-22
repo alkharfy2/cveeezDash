@@ -34,4 +34,18 @@ assert.equal(scrubContacts(': hr@acme.com ، محاسب'), 'محاسب');
 assert.equal(containsContact('  محاسب | '), false, 'cleanup is not contact detection');
 assert.equal(scrubContacts('موعد 2026-11-22 واتساب 01012345678'), 'موعد 2026-11-22');
 assert.equal(scrubContacts('محاسب ٣-٥ سنين'), 'محاسب ٣-٥ سنين', 'digit folding never changes surviving text');
+// F10: exact output is the oracle, independently of containsContact's shared detector.
+for (const [input, expected] of [
+  ['Senior Accountant — careers.acme.finance', 'Senior Accountant'],
+  ['Senior Accountant — jobs.company.co.uk', 'Senior Accountant'],
+  ['Senior Accountant — careers.acme.unknownsuffix', 'Senior Accountant'],
+  ['Senior Accountant — careers.company.unknownsuffix', 'Senior Accountant'],
+  ['Accountant acme.finance Cairo', 'Accountant Cairo'],
+  ['مهندس - jobs.company.engineering/apply', 'مهندس'],
+  ['Analyst careers.acme.finance | jobs.company.co.uk', 'Analyst'],
+  ['Accountant (B.Sc) — careers.acme.finance', 'Accountant (B.Sc)'],
+] as const) assert.equal(scrubContacts(input), expected, input);
+for (const suffix of 'finance financial capital fund money bank insurance agency solutions consulting services digital studio design media cloud systems network academy center works team energy engineering construction build homes house legal law health care clinic education school college university travel store shop market express international world today news life live plus top vip art africa arab'.split(' ')) {
+  assert.equal(scrubContacts(`محاسب - acme.${suffix}`), 'محاسب', suffix);
+}
 sanadLog.info('test', 'Contact leakage and ordinary-title tables passed');

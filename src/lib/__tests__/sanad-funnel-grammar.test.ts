@@ -50,6 +50,11 @@ async function main(): Promise<void> {
   check(routingIntent, 'شغل', 'job');
   check(routingIntent, 'اعمل cv · اعملي cv · اعملى cv · عمل cv · عايز cv · عاوز cv · عايزه cv · محتاج cv · محتاجه cv · cv جديد · تعديل cv · اعدل cv · تصميم cv · اكتب cv · اعمل سيره ذاتيه · سيره ذاتيه جديده · عايز سيره ذاتيه', 'cv', true);
   check(routingIntent, 'cv · سيره ذاتيه', 'cv');
+  // F15: creation/editing requests are distinct from merely owning a CV.
+  check(routingIntent, 'need a cv · need cv · i need a cv · make my cv · make a cv · write my cv · cv writing · update my cv · fix my cv · new cv · create a cv · اظبط cv · اظبطلي cv · ظبطلي cv · تظبيط cv · تعديل ال cv · اعدلي cv · اعدللي cv · عايز اظبط cv · محتاج اظبط cv', 'cv', true);
+  assert.equal(routingIntent('I need a CV and I am looking for a job'), 'mixed');
+  assert.equal(routingIntent('عايز أظبط CV وادور على شغل'), 'mixed');
+  assert.equal(routingIntent('عندي CV وبدور على شغل'), 'job');
   check(routingIntent, 'معنديش cv · ماعنديش cv · ما عنديش cv · مش معايا cv · معييش cv · مفيش cv · معنديش سيره ذاتيه · ماعنديش سيره ذاتيه', 'no_cv', true);
   check(routingIntent, 'الاتنين · الاثنين · الاتنين مع بعض · الاتنين يا ريت', 'both');
   check(routingIntent, 'الاتنين مع بعض', 'both', true);

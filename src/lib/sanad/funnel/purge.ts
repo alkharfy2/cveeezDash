@@ -104,27 +104,33 @@ Promise<{ files: number; messages: number }> {
 export async function runSanadPurge(deps: PurgeDeps, nowMs: number, opts: { limit?: number; deadlineMs?: number } = {}) {
   const summary = { retention: 0, erasure: 0, files: 0, skippedBusy: 0, errors: 0 };
   const attempted = new Set<string>();
-  const limit = opts.limit ?? 100;
+  const limit = opts.limit ?? 500;
   const expired = () => opts.deadlineMs !== undefined && Date.now() >= opts.deadlineMs;
   // Erasure first: a pending erasure must never purge the fresh subject through the retention path.
   for (const reason of ['erasure', 'retention'] as const) {
-    if (expired()) break;
+    if (expired() || attempted.size >= limit) break;
     const field = reason === 'erasure' ? 'purge.dueAtMs' : 'state.lastGenuineInboundMs';
     const cutoff = reason === 'erasure' ? nowMs : nowMs - RETENTION_DAYS * DAY_MS;
-    const snap = await deps.db.collection(SANAD_CONVERSATIONS_COLLECTION).where(field, '<=', cutoff).limit(limit).get();
-    // Known limit: > N idle paid conversations can crowd out this batch, since paid is checked after
-    // reading (no composite index). Acceptable until subscribers exist; their retention is a later phase.
-    for (const doc of snap.docs) {
-      if (expired()) break;
-      if (attempted.has(doc.id)) continue;
-      if (reason === 'retention' && doc.data().state.paid !== null) continue;
-      attempted.add(doc.id);
-      try {
-        const result = await purgeWithStatus(deps, doc.id, reason, nowMs);
-        summary.files += result.files;
-        if (result.skippedBusy) summary.skippedBusy++;
-        if (result.purged) summary[reason]++;
-      } catch { summary.errors++; sanadLog.error('purge', 'conversation purge failed', { convId: doc.id }); }
+    let query = deps.db.collection(SANAD_CONVERSATIONS_COLLECTION).where(field, '<=', cutoff).orderBy(field).limit(100);
+    for (;;) {
+      if (expired() || attempted.size >= limit) break;
+      const snap = await query.get();
+      if (snap.empty) break;
+      for (const doc of snap.docs) {
+        if (expired() || attempted.size >= limit) break;
+        if (attempted.has(doc.id)) continue;
+        if (reason === 'retention' && doc.data().state.paid !== null) continue;
+        if (reason === 'retention' && doc.data().purge !== null) continue;
+        attempted.add(doc.id);
+        try {
+          const result = await purgeWithStatus(deps, doc.id, reason, nowMs);
+          summary.files += result.files;
+          if (result.skippedBusy) summary.skippedBusy++;
+          if (result.purged) summary[reason]++;
+        } catch { summary.errors++; sanadLog.error('purge', 'conversation purge failed', { convId: doc.id }); }
+      }
+      if (snap.size < 100) break;
+      query = query.startAfter(snap.docs[snap.docs.length - 1]);
     }
   }
   return summary;

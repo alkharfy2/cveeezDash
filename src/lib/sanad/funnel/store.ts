@@ -1,6 +1,7 @@
 import type { Firestore, DocumentReference, Query } from 'firebase-admin/firestore';
 import { initialFunnelState } from './engine';
 import { newSubjectId } from './ids';
+import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import type { ConsentRecord, FunnelEvent, FunnelState, HandoffEvent, TransportId } from './types';
 
 export const SANAD_CONVERSATIONS_COLLECTION = 'sanad_conversations';
@@ -44,8 +45,8 @@ export async function ensureConversation(db: Firestore, input: {
     tx.create(ref, doc); return doc;
   });
 }
-// Two providers × (first try + one retry) × 60 s timeouts: a turn must never lose its lease mid-turn.
-export async function acquireLease(db: Firestore, convId: string, owner: string, nowMs: number, leaseMs = 300_000):
+// Two providers × (try + retry) × 60 s + voice transcription + storage latency stay far below 600 s.
+export async function acquireLease(db: Firestore, convId: string, owner: string, nowMs: number, leaseMs = 600_000):
 Promise<{ ok: true; doc: Conversation } | { ok: false }> {
   const ref = conversationRef(db, convId);
   return db.runTransaction(async tx => {
@@ -80,6 +81,8 @@ export async function commitTurn(db: Firestore, input: {
       .doc(`${input.convId}_${input.handoff.inboundId ?? 'evt' + input.handoff.atMs}`) : null;
     const handoffExists = handoffRef ? (await tx.get(handoffRef)).exists : false;
     const entries = doc.transport === 'sim' ? input.transcript : [];
+    if (input.rotateSubject) tx.set(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId),
+      { revoked: true, revokedAt: new Date(input.nowMs), reason: 'erasure' });
     tx.update(ref, {
       state: input.state, seq: doc.seq + entries.length, updatedAtMs: input.nowMs, lease: null,
       ...(input.rotateSubject ? { subjectId: newSubjectId(), revokedSubjects: [...new Set([...doc.revokedSubjects, doc.subjectId])],

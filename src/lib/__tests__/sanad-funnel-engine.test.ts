@@ -38,7 +38,7 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     if (config.throws?.includes(name)) throw new Error('service unavailable');
   };
   const services: FunnelServices = {
-    async recordForward(input) { touch('recordForward', input); return config.forward ?? { ok: true, status: 'pooled' }; },
+    async recordForward(input) { touch('recordForward', input); return config.forward ?? { ok: true, status: 'private' }; },
     async previewAvailability() { touch('previewAvailability'); return config.availability ?? 'available'; },
     async claimExtraction(opts) { touch('claimExtraction', opts); return config.claims?.shift() ?? { ok: true }; },
     async releaseExtraction(opts) { touch('releaseExtraction', opts); },
@@ -83,6 +83,127 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  // F1: arbitrary synthetic corrections still require a customer-safe provider.
+  {
+    const s = state('card'); s.synthetic = true;
+    const f = fake({ corrections: [{ ok: false, error: 'no_provider' }] });
+    const r = await run(s, inbound('اسمي أحمد ومرتبي الحالي 12000 جنيه'), f);
+    assert.equal(text(r), copy.EDIT_FAILED); assert.equal(r.state.stage, 'editing');
+    assert.deepEqual(f.calls.find(c => c.name === 'applyCorrection')?.args[2], { pool: 'free', dataClass: 'customer' });
+  }
+  // F2: activation asks processing consent, and paid consent goes straight to onboarding.
+  {
+    const s = initialFunnelState({ nowMs: 1 }); const f = fake({ availability: 'used' });
+    let r = await run(s, { kind: 'activated', activationId: 'early', by: 'staff', atMs: ++clock }, f);
+    assert.deepEqual(r.replies.map(p => p.text), [copy.ACTIVATED, copy.CONSENT_NOTICE_V1]);
+    assert.equal(r.state.stage, 'consent'); assert.equal(r.state.consent, null); assert.ok(r.state.paid); noAi(f);
+    r = await run(r.state, inbound('موافق'), f);
+    assert.equal(r.state.stage, 'onboarding'); assert.equal(text(r), copy.Q_RESIDENCY);
+    assert.equal(r.consents[0].version, 'consent-v1'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
+  }
+  for (const stage of ['onboarding', 'active'] as const) {
+    const s = state(stage); s.consent = null; s.paid = { activationId: 'early', by: 'staff', atMs: 1 };
+    s.onboarding = { step: 'residency', retries: 0, answers: {} };
+    for (const kind of ['voice', ...(stage === 'active' ? ['image', 'text'] as const : [])] as const) {
+      const f = fake();
+      const post = 'مطلوب محاسب تكاليف للعمل في مصنع بالقاهرة بخبرة ثلاث سنوات وإجادة Excel للتقديم hr@synthetic.test';
+      const r = await run(s, inbound(kind === 'text' ? post : '', kind, kind === 'text' ? null : file(kind)), f);
+      assert.equal(text(r), copy.CONSENT_REASK);
+      noAi(f);
+    }
+  }
+  // F7: short commercial requests precede every owned-stage dispatch, preserving human/STOP precedence.
+  for (const stage of ['consent', 'awaiting_cv', 'collecting', 'card', 'editing', 'onboarding', 'active', 'paywall'] as const) {
+    for (const [entry, reason] of [['اشترك', 'subscribe'], ['ازاي ادفع', 'payment'], ['دفعت', 'payment'], ['محدش رد', 'payment']] as const) {
+      const f = fake(); const s = state(stage); s.onboarding = { step: 'salary', retries: 0, answers: {} };
+      const r = await run(s, inbound(entry), f);
+      assert.equal(r.handoff?.reason, reason, `${stage}: ${entry}`); assert.equal(r.state.owner, 'human');
+      assert.equal(r.state.editRounds, 0); noAi(f);
+      s.owner = 'human'; const human = fake();
+      assert.equal((await run(s, inbound(entry), human)).replies.length, 0); assert.equal(human.calls.length, 0);
+    }
+  }
+  // F8: all stages that obtain a transcript share exactly the typed control-command effects.
+  for (const stage of ['awaiting_cv', 'collecting', 'card', 'editing', 'onboarding'] as const) {
+    for (const command of ['امسح بياناتي', 'stop', 'اشترك', 'ازاي ادفع']) {
+      const s = state(stage); s.onboarding = { step: 'salary', retries: 0, answers: {} };
+      const typed = await run(s, inbound(command), fake());
+      const f = fake({ voice: { ok: true, text: command } });
+      const voiced = await run(s, inbound('', 'voice', file('voice')), f);
+      assert.equal(voiced.state.stage, typed.state.stage); assert.equal(voiced.erase, typed.erase);
+      assert.equal(voiced.state.owner, typed.state.owner); assert.equal(voiced.handoff?.reason, typed.handoff?.reason);
+      assert.deepEqual(voiced.replies, typed.replies); assert.equal(count(f, 'applyCorrection'), 0); assert.equal(count(f, 'extractCv'), 0);
+      if (command === 'امسح بياناتي') assert.equal(voiced.state.profile, null);
+    }
+  }
+  // F9: returning ownership cannot undo a customer STOP or erasure.
+  for (const stage of ['stopped', 'erased'] as const) {
+    const s = state(stage); s.owner = 'human'; s.preview = { status: 'shown', atMs: 1, vacancyIds: [] };
+    s.handoff = { reason: 'subscribe', atMs: 1, inboundId: 'old', resumeStage: 'paywall' };
+    const f = fake(); const r = await run(s, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f);
+    assert.deepEqual(r.state, s); assert.deepEqual(r.replies, []); assert.deepEqual(r.events, []); assert.equal(f.calls.length, 0);
+  }
+  // F13: claim before the first paid call; release only when transcription did not run.
+  for (const stage of ['awaiting_cv', 'collecting'] as const) {
+    for (const reason of ['used', 'attempts', 'replacements'] as const) {
+      const s = state(stage); const f = fake({ claims: [{ ok: false, reason }] });
+      const r = await run(s, inbound('', 'voice', file('voice')), f);
+      assert.equal(count(f, 'transcribe'), 0); assert.equal(count(f, 'extractCv'), 0);
+      assert.equal(reason === 'used' ? r.state.stage : r.handoff?.reason, reason === 'used' ? 'paywall' : 'extraction_failed');
+    }
+    for (const error of ['budget_exhausted', 'no_provider', 'unavailable'] as const) {
+      const f = fake({ voice: { ok: false, error } }); const r = await run(state(stage), inbound('', 'voice', file('voice')), f);
+      assert.deepEqual(f.calls.slice(0, 2).map(c => c.name), ['claimExtraction', 'transcribe']);
+      assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 0);
+      assert.equal(count(f, 'releaseExtraction'), error === 'unavailable' ? 0 : 1);
+      assert.equal(text(r), error === 'budget_exhausted' ? copy.FREE_BUSY : copy.VOICE_FAILED);
+    }
+    const f = fake(); const r = await run(state(stage), inbound('', 'voice', file('voice')), f);
+    assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'claimExtraction'), 1);
+    assert.deepEqual(f.calls.map(c => c.name), ['claimExtraction', 'transcribe', 'extractCv']);
+  }
+  for (const stage of ['card', 'editing', 'onboarding'] as const) {
+    const s = state(stage); s.onboarding = { step: 'salary', retries: 0, answers: {} };
+    const f = fake({ voice: { ok: true, text: stage === 'onboarding' ? '8000' : 'خبرتي ست سنين' } });
+    await run(s, inbound('', 'voice', file('voice')), f);
+    assert.equal(count(f, 'transcribe'), 1); assert.equal(count(f, 'claimExtraction'), 0);
+    assert.equal(count(f, 'applyCorrection'), stage === 'onboarding' ? 0 : 1);
+  }
+  // F14: pending files have one representation, and pre-provider rejection releases the claim.
+  {
+    const first = file('pdf'), second = file('pdf'), dropped = file('image'); const f = fake();
+    const s = initialFunnelState({ nowMs: 1 }); s.stage = 'consent';
+    let r = await run(s, inbound('', 'pdf', first), f);
+    r = await run(r.state, inbound('', 'pdf', second), f);
+    assert.deepEqual(r.purgeFileIds, [first.fileId]); assert.deepEqual(r.state.cvParts.map(p => p.fileId), [second.fileId]);
+    r = await run(r.state, inbound('', 'image', dropped), f);
+    assert.deepEqual(r.purgeFileIds, [dropped.fileId]); assert.equal(r.state.cvParts.length, 1);
+    r = await run(r.state, inbound('موافق'), f);
+    assert.equal(count(f, 'extractCv'), 1); assert.deepEqual((f.calls.find(c => c.name === 'extractCv')!.args[0] as { fileId: string }[]).map(p => p.fileId), [second.fileId]);
+  }
+  for (const stage of ['new', 'routing', 'consent'] as const) {
+    const s = initialFunnelState({ nowMs: 1 }); s.stage = stage; const f = fake(); let r = { state: s } as StepResult;
+    const photos = Array.from({ length: 4 }, () => file('image'));
+    for (const photo of photos) r = await run(r.state, inbound('', 'image', photo), f);
+    assert.equal(r.state.cvParts.length, 3); assert.deepEqual(r.purgeFileIds, [photos[3].fileId]);
+    const pdf = file('pdf'); r = await run(r.state, inbound('', 'pdf', pdf), f);
+    assert.deepEqual(r.purgeFileIds, photos.slice(0, 3).map(p => p.fileId));
+    assert.deepEqual(r.state.cvParts.map(p => p.fileId), [pdf.fileId]); noAi(f);
+  }
+  for (const replacement of [false, true]) {
+    const f = fake({ extract: [{ ok: false, error: 'precheck' }] }); const upload = file('pdf');
+    const r = await run(state(replacement ? 'card' : 'awaiting_cv'), inbound('', 'pdf', upload), f);
+    assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(text(r), copy.FILE_UNREADABLE); assert.equal(r.handoff, null);
+    assert.equal(count(f, 'extractCv'), 1); assert.equal(count(f, 'claimExtraction'), 1);
+    assert.deepEqual(f.calls.find(c => c.name === 'releaseExtraction')?.args, [{ replacement }]);
+    assert.deepEqual(r.state.cvParts, []); assert.deepEqual(r.purgeFileIds, [upload.fileId]);
+  }
+  // F15: explicit CV-creation phrases in mixed requests immediately reach CV sales.
+  for (const entry of ['I need a CV and I am looking for a job', 'عايز أظبط CV وادور على شغل']) {
+    const f = fake(); const r = await run(initialFunnelState({ nowMs: 1 }), inbound(entry), f);
+    assert.equal(r.handoff?.reason, 'mixed'); assert.equal(r.state.owner, 'human'); noAi(f);
+  }
+  sanadLog.info('test', 'F1/F2/F7/F8/F9/F13/F14/F15 engine regressions passed');
   const initial = initialFunnelState({ nowMs: 0 });
   assert.equal(initial.stage, 'new'); assert.equal(initial.owner, 'sanad'); assert.equal(initial.startedAtMs, 0);
   {
@@ -97,7 +218,7 @@ async function main(): Promise<void> {
     r = await run(r.state, inbound('موافق'), f);
     assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 1);
     const parts = f.calls.find((c) => c.name === 'extractCv')!.args[0] as { fileId: string }[];
-    assert.equal(parts[0].fileId, pdf.fileId); assert.equal(parts.length, 2);
+    assert.equal(parts[0].fileId, pdf.fileId); assert.equal(parts.length, 1);
     assert.equal(r.consents[0].decision, 'granted');
   }
   for (const stage of ['new', 'routing', 'consent'] as const) for (const kind of ['pdf', 'image', 'voice'] as const) {
@@ -204,7 +325,7 @@ async function main(): Promise<void> {
     const f = fake(); const s = state(stage); s.synthetic = true;
     const r = await run(s, inbound('خبرتي ست سنين'), f);
     assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'applyCorrection'), 1);
-    assert.deepEqual(f.calls.find(c => c.name === 'applyCorrection')?.args[2], { pool: 'free', dataClass: 'public' });
+    assert.deepEqual(f.calls.find(c => c.name === 'applyCorrection')?.args[2], { pool: 'free', dataClass: 'customer' });
   }
   {
     const f = fake(); const r = await run(state(), inbound('أنا محاسب بخبرة أربع سنين وبعرف Excel وOdoo وساكن في القاهرة'), f);
@@ -516,7 +637,7 @@ async function main(): Promise<void> {
     active = await run(active.state, inbound('hello again'), f); assert.equal(active.replies.length, 0);
     active = await run(active.state, inbound('', 'image', file('image')), f); assert.equal(text(active), copy.FORWARD_ACK);
     active = await run(active.state, inbound('دفعت'), f); assert.equal(active.handoff?.reason, 'payment');
-    const subscribe = await run(r.state, inbound('اشترك'), f); assert.equal(subscribe.handoff?.reason, 'payment');
+    const subscribe = await run(r.state, inbound('اشترك'), f); assert.equal(subscribe.handoff?.reason, 'subscribe');
   }
   {
     const f = fake(); const s = state('onboarding'); s.onboarding = { step: 'apply_consent', retries: 0, answers: {} };
@@ -556,7 +677,7 @@ async function main(): Promise<void> {
 
   const forwardedPost = 'مطلوب محاسب تكاليف للعمل في مصنع بالقاهرة بخبرة ثلاث سنوات وإجادة برنامج Excel. للتقديم ارسل CV إلى hr@synthetic.test';
   for (const [config, expected, status] of [
-    [{}, copy.FORWARD_ACK, 'pooled'],
+    [{}, copy.FORWARD_ACK, 'private'],
     [{ forward: { ok: true, status: 'private' } }, copy.FORWARD_ACK, 'private'],
     [{ forward: { ok: true, status: 'rejected' } }, copy.FORWARD_REJECTED, 'rejected'],
     [{ forward: { ok: false } }, copy.FORWARD_FAILED, 'failed'],
