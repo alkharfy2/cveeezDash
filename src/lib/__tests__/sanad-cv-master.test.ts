@@ -114,7 +114,7 @@ async function main() {
   assert.equal(verbatimChecker('one two three', true)('three two one'), false);
   assert.equal(verbatimChecker('accountant', true)('count'), false);
   assert.equal(verbatimChecker('one two three four', true)('two four'), false);
-  for (const collection of ['sanad_conversations', 'sanad_cv_masters']) {
+  for (const collection of ['sanad_conversations', 'sanad_cv_masters', 'sanad_tailored']) {
     assert.equal(getCollectionMeta(collection), undefined); assert.throws(() => assertReadable(collection)); assert.throws(() => assertWritable(collection));
   }
   console.log('✓ 5 synthetic fixtures; master extraction, provenance, caps, provider isolation and MCP closure');

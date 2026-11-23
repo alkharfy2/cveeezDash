@@ -133,6 +133,14 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
       const master = await tx.get(masterRef);
       if (master.exists && subjects.includes(master.data()!.subjectId)) tx.delete(masterRef);
     });
+    // Subject ownership preserves records from a fresh start while an older subject is erased.
+    let tailored = db.collection('sanad_tailored').where('convId', '==', convId).limit(200);
+    for (;;) {
+      const snap = await tailored.get();
+      if (snap.empty) break;
+      await deleteRefs(db, snap.docs.filter(item => subjects.includes(item.data().subjectId)).map(item => item.ref));
+      tailored = tailored.startAfter(snap.docs[snap.docs.length - 1]);
+    }
     const ref = conversationRef(db, convId);
     result.messages = await deleteBatches(db, reason === 'retention' ? ref.collection('messages')
       : ref.collection('messages').where('atMs', '<=', requestMs));

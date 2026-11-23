@@ -1,3 +1,6 @@
+/** Private derived customer data: Admin SDK only, never exposed by the generic MCP collection tools. */
+export const SANAD_PRIVATE_COLLECTIONS = ['sanad_cv_masters', 'sanad_tailored'] as const;
+
 export const SANAD_ENTRY_POINTS: readonly {
   path: string;
   kind: 'api' | 'cron' | 'page';

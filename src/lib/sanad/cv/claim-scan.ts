@@ -21,7 +21,8 @@ export const isNeutralWord = (word: string): boolean => neutral.has(normalizeVer
 export type ClaimKind = 'number' | 'email' | 'phone' | 'url' | 'skill' | 'cert' | 'degree' | 'seniority' | 'latin';
 export interface ClaimToken { token: string; kind: ClaimKind; start: number; end: number }
 const degrees = new Set(normalizeVerbatim('bachelor bachelors bsc master masters msc mba phd diploma بكالوريوس ليسانس ماجستير دكتوراه دبلوم').split(' '));
-const seniority = new Set(normalizeVerbatim('senior lead head chief principal manager director supervisor team leader مدير رئيس كبير أول مشرف قائد مسؤول مسئول').split(' '));
+// Single words only: "team leader" is caught by "leader"; "team" alone is not a seniority claim.
+const seniority = new Set(normalizeVerbatim('senior lead leader head chief principal manager director supervisor مدير رئيس كبير أول مشرف قائد مسؤول مسئول').split(' '));
 
 /** Conservative light stemming; never apply it to contact identifiers or numbers. */
 export function wordForms(word: string): Set<string> {

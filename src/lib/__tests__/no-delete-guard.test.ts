@@ -30,7 +30,7 @@ const ALLOWED: Record<string, { max: number; why: string }> = {
   'src/lib/whatsapp/starred-replies.ts': { max: 1, why: 'starred reply config' },
   // Sanad customer data MUST be physically deleted (owner decisions, docs/sanad/DECISIONS.md #20 «امسح بياناتي»
   // within 30 days, #28 non-buyers after 90 days; PLAN F8/K4). Proof survives as hashed ids (consents, events).
-  'src/lib/sanad/funnel/purge.ts': { max: 3, why: 'Sanad F8/K4 legal purge of customer data, including master CVs, Phase E private outbox entries and ack indexes' },
+  'src/lib/sanad/funnel/purge.ts': { max: 3, why: 'Sanad F8/K4 legal purge of customer data, including master CVs and sanad_tailored applications, Phase E private outbox entries and ack indexes' },
   'src/lib/sanad/funnel/store.ts': { max: 1, why: 'Sanad batched delete helper used by purge and the staff simulator reset' },
   'src/lib/sanad/funnel/runner.ts': { max: 4, why: 'Sanad staff simulator reset (test conversations only, transport sim)' },
   'src/lib/sanad/storage/r2-private.ts': { max: 1, why: 'Sanad private CV/voice blob purge (D1, #20/#28)' },

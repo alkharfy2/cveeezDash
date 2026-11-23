@@ -4,7 +4,9 @@ import type { MasterCv } from './types';
 import { validateMaster } from './master';
 
 export const SANAD_CV_MASTERS_COLLECTION = 'sanad_cv_masters';
+export type MasterAnswers = Partial<Record<'expected_salary' | 'current_salary', { text: string; atMs: number; inboundId: string }>>;
 export interface MasterDoc {
+  answers: MasterAnswers;
   convId: string; subjectId: string; current: MasterCv; status: 'draft' | 'awaiting_approval' | 'approved';
   approval: { version: number; hash: string; atMs: number; inboundId: string } | null;
   pdf: { fileId: string; sha256: string; pages: number; lang: 'ar' | 'en'; masterHash: string } | null;
@@ -19,7 +21,8 @@ function ref(db: Firestore, convId: string) {
   return db.collection(SANAD_CV_MASTERS_COLLECTION).doc(convId);
 }
 export async function readMaster(db: Firestore, convId: string): Promise<MasterDoc | null> {
-  return (await ref(db, convId).get()).data() as MasterDoc | undefined ?? null;
+  const doc = (await ref(db, convId).get()).data() as MasterDoc | undefined;
+  return doc ? { ...doc, answers: doc.answers ?? {} } : null;
 }
 /** expectedVersion 0/null means absent. Both the stored fence and the proposed next version are checked. */
 export async function saveMasterVersion(db: Firestore, convId: string, subjectId: string, input: MasterCv,
@@ -33,7 +36,7 @@ export async function saveMasterVersion(db: Firestore, convId: string, subjectId
     if (subject.data()?.revoked) return { ok: false, error: 'subject_revoked' };
     if ((old?.current.version ?? 0) !== expected) return { ok: false, error: 'conflict' };
     if (old && old.subjectId !== subjectId) return { ok: false, error: 'subject_mismatch' };
-    const doc: MasterDoc = { convId, subjectId, current: master, status: 'draft', approval: null, pdf: null,
+    const doc: MasterDoc = { convId, subjectId, current: master, status: 'draft', approval: null, pdf: null, answers: old?.answers ?? {},
       history: [...(old?.history ?? []), { version: master.version, hash: master.hash, atMs: opts.nowMs,
         origin: opts.origin }].slice(-20),
       createdAtMs: old?.createdAtMs ?? opts.nowMs, updatedAtMs: opts.nowMs };
@@ -75,6 +78,23 @@ export async function approveMaster(db: Firestore, convId: string,
     if (old.approval?.hash === opts.hash && old.approval.version === old.current.version) return { ok: true, doc: old };
     const doc: MasterDoc = { ...old, status: 'approved', updatedAtMs: opts.nowMs,
       approval: { version: old.current.version, hash: opts.hash, inboundId: opts.inboundId, atMs: opts.nowMs } };
+    tx.set(target, doc); return { ok: true, doc };
+  });
+}
+/** Explicit customer answers survive CV corrections; no onboarding salary inference. */
+export async function setMasterAnswer(db: Firestore, convId: string, key: keyof MasterAnswers,
+  value: NonNullable<MasterAnswers[keyof MasterAnswers]>): Promise<StoreResult> {
+  const answer = { ...value };
+  if (!['expected_salary', 'current_salary'].includes(key) || !answer.text.trim() || !Number.isFinite(answer.atMs)
+    || !answer.inboundId.trim()) throw new Error('Invalid master answer');
+  const target = ref(db, convId);
+  return db.runTransaction(async tx => {
+    const old = (await tx.get(target)).data() as MasterDoc | undefined;
+    if (!old) return { ok: false, error: 'not_found' };
+    if ((await tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(old.subjectId))).data()?.revoked)
+      return { ok: false, error: 'subject_revoked' };
+    if (old.answers?.[key]?.inboundId === answer.inboundId) return { ok: true, doc: old };
+    const doc: MasterDoc = { ...old, answers: { ...old.answers, [key]: answer }, updatedAtMs: answer.atMs };
     tx.set(target, doc); return { ok: true, doc };
   });
 }

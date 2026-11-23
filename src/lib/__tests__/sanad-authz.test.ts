@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
-import { SANAD_ENTRY_POINTS } from '../sanad/authz-matrix';
+import { SANAD_ENTRY_POINTS, SANAD_PRIVATE_COLLECTIONS } from '../sanad/authz-matrix';
+import { getCollectionMeta, assertReadable, assertWritable } from '../mcp/registry';
+
+for (const collection of SANAD_PRIVATE_COLLECTIONS) {
+  assert.equal(getCollectionMeta(collection), undefined);
+  assert.throws(() => assertReadable(collection));
+  assert.throws(() => assertWritable(collection));
+}
 
 const HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE']);
 
