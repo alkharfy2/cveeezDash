@@ -106,3 +106,4 @@ RUN=/opt/cveeez-dash/cron.sh
 
 # Sanad Phase G: resume activations and expire subscriptions; inert while Sanad is disabled.
 */10 * * * *   root $RUN /api/cron/sanad-subscriptions
+*/10 * * * *   root $RUN /api/cron/sanad-allocate

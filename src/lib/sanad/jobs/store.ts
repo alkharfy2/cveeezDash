@@ -27,6 +27,7 @@ import { normalizeKeyText } from './fingerprint';
 import { unionRequirements } from './requirements-extract';
 import type { SanadSeniority } from './roles';
 import { SANAD_SKILL_IDS, type JobRequirements, type SanadSkillId } from './vocab';
+import { planEmployerLedgerMerge } from '../alloc/merge';
 
 export const COL = {
   postings: 'sanad_postings',
@@ -137,9 +138,11 @@ async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence
 
   const id = employerId ?? h(`${websiteDomains[0] ?? ''}|${nameKey ?? ''}|${useApply ?? ''}|${now.getTime()}|${Math.random()}`, 20);
   const isNew = employerId === null;
+  const writeLedgerMerge = await planEmployerLedgerMerge(db, tx, absorbed, id, now.getTime());
   return {
     res: { employerId: id, provisional: websiteDomains.length === 0, ambiguous: false },
     write: () => {
+      writeLedgerMerge();
       const ref = (x: string) => db.doc(`${COL.employers}/${x}`);
       if (isNew) {
         tx.set(ref(id), {

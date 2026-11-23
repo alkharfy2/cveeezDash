@@ -1,0 +1,31 @@
+import type { Allocation, AllocHistory, BackstopEntry, EmployerLedger, ReleaseReason } from './types';
+export const DAY_MS = 86_400_000;
+export function isReofferable(reason: ReleaseReason | null): boolean {
+  return reason === 'ack_timeout' || reason === 'kit_undelivered' || reason === 'subscription_inactive';
+}
+export function pruneBackstop(entries: readonly BackstopEntry[], nowMs: number): BackstopEntry[] {
+  return entries.filter(e => e.state === 'reserved' || e.state === 'authorised' || e.atMs > nowMs - 30 * DAY_MS)
+    .sort((a, b) => a.atMs - b.atMs || a.allocId.localeCompare(b.allocId));
+}
+/** Zero-based position; missing entries are ineligible too. */
+export function backstopPosition(entries: readonly BackstopEntry[], allocId: string, nowMs: number): number {
+  return pruneBackstop(entries, nowMs).findIndex(e => e.allocId === allocId);
+}
+export function pruneEmployer(ledger: EmployerLedger, nowMs: number): EmployerLedger {
+  return { ...ledger, roles: Object.fromEntries(Object.entries(ledger.roles).map(([role, entries]) => [role, pruneBackstop(entries, nowMs)])) };
+}
+export function inReapplyWindow(lastAtMs: number | null | undefined, nowMs: number, days: number): boolean {
+  return lastAtMs != null && lastAtMs > nowMs - days * DAY_MS;
+}
+export const recentInboxSends = (sends: readonly number[], nowMs: number) => sends.filter(at => at > nowMs - 7 * DAY_MS);
+export function historyFor(a: Pick<Allocation, 'history'>, entry: AllocHistory): AllocHistory[] {
+  return [...a.history, entry].slice(-20);
+}
+export function sweepReason(a: Allocation, nowMs: number): ReleaseReason | 'review' | null {
+  if (a.state === 'authorised' && !a.needsReview && a.authLeaseUntilMs !== null && a.authLeaseUntilMs <= nowMs) return 'review';
+  if (a.state !== 'reserved') return null;
+  if (a.ackDeadlineMs <= nowMs && a.digestDeliveredAtMs === null) return 'ack_timeout';
+  if (a.channel === 'email' && a.approvalDeadlineMs !== null && a.approvalDeadlineMs <= nowMs && a.approvedAtMs === null) return 'unapproved';
+  if (a.channel === 'kit' && a.deliverDeadlineMs !== null && a.deliverDeadlineMs <= nowMs) return 'kit_undelivered';
+  return null;
+}

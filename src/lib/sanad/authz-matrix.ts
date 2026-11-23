@@ -5,6 +5,10 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/sanad/allocations/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
+    note: 'Explicit admin role after requireOperator gates allocation previews, runs, config and review decisions.' },
+  { path: 'src/app/api/cron/sanad-allocate/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET', 'POST'],
+    note: 'A nonempty CRON_SECRET bearer gates allocation and sweeping; disabled environment performs zero Firestore reads.' },
   { path: 'src/app/api/sanad/gateway/activate/route.ts', kind: 'api', guard: 'conversation-access', methods: ['GET', 'POST'],
     note: 'Authenticated operators need conversation visibility and user-document brand access for activation and waitlists.' },
   { path: 'src/app/api/sanad/plans/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],

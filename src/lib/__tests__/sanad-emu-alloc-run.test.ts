@@ -1,0 +1,179 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { DEFAULT_ALLOC_CONFIG, cairoAt, type AllocConfig } from '../sanad/alloc/config';
+import { runAllocation } from '../sanad/alloc/run';
+import { loadAllocationSnapshot } from '../sanad/alloc/snapshot';
+import { ALLOC_COL, type Allocation } from '../sanad/alloc/types';
+import { DEFAULT_MATCH_POLICY } from '../sanad/match/policy';
+import { emptySubscription } from '../sanad/plans/subscription';
+import { initialFunnelState } from '../sanad/funnel/engine';
+import { releaseAllocation, reserveAllocation, resolveReview } from '../sanad/alloc/ledger';
+
+const nowMs = cairoAt('2026-11-23', '10:00'), DAY = 86_400_000;
+const options = { nowMs, by: 'synthetic-staff', trigger: 'admin' as const, budgetMs: 45_000 };
+let seq = 0;
+const id = () => `synthetic-${++seq}`;
+async function customer(db: Firestore, opts: { test?: boolean; consent?: boolean; stage?: string } = {}) {
+  const convId = id(), start = nowMs - DAY;
+  await db.doc(`sanad_subscriptions/${convId}`).set({
+    ...emptySubscription({ convId, transport: 'sim', gatewayConversationId: null, session: null,
+      sim: { staffUid: 'synthetic-staff', label: convId }, test: opts.test === true }, start),
+    status: 'active', track: 'accounting', endsAtMs: nowMs + 30 * DAY, startedAtMs: start,
+  });
+  await db.doc(`sanad_conversations/${convId}`).set({ transport: 'sim', sim: { label: convId }, state: {
+    ...initialFunnelState({ nowMs: start }), stage: opts.stage ?? 'active', owner: 'sanad', profileConfirmedAtMs: start,
+    profile: { track: 'accounting', roleIds: ['acc_general'], years: 4, cityText: 'القاهرة', governorate: 'cairo', metro: 'greater_cairo',
+      gender: 'male', militaryStatus: 'completed', nationality: 'EG', certificates: [], skills: ['excel'],
+      currentEmployer: null, summaryAr: 'عميل تجريبي', facts: [] },
+    applyConsent: { decision: opts.consent === false ? 'refused' : 'granted', atMs: start, version: 'test', inboundId: id(), reply: '1' },
+  } });
+  return convId;
+}
+async function vacancy(db: Firestore, opts: { kit?: boolean; conflict?: boolean; employerId?: string; confidential?: boolean } = {}) {
+  const vacancyId = id(), employerId = opts.employerId ?? id(), sourcePostingId = id(), kitId = id(), otherId = id();
+  const email = { disposition: 'email_auto', channel: 'email' }, kit = { disposition: 'kit', channel: 'site' };
+  const members = { [sourcePostingId]: email, ...(opts.kit ? { [kitId]: kit } : {}), ...(opts.conflict ? { [otherId]: email } : {}) };
+  await db.doc(`sanad_employers/${employerId}`).set({ provisional: false });
+  await db.doc(`sanad_vacancies/${vacancyId}`).set({ title: 'محاسب تجريبي', employerId, roleId: 'acc_general', track: 'accounting',
+    employerNameKeys: opts.confidential ? [] : ['synthetic employer'], confidential: opts.confidential === true,
+    governorate: 'cairo', metro: 'greater_cairo', nonEgypt: false, placeConflict: false, seniority: 'mid_3_5',
+    eligible: true, eligibleEmail: true, eligibleKit: opts.kit === true, ambiguousIdentity: false,
+    lastSeenMs: nowMs, earliestMs: nowMs - 3_600_000, skills: ['excel'], members,
+    requirements: { version: 'req-v1', source: 'code', gender: null, militaryRequired: false, nationalities: null,
+      minYears: 1, maxYears: 5, certificates: [], preferredCertificates: [], residency: null, other: [], conflicts: [] },
+  });
+  await db.doc(`sanad_postings/${sourcePostingId}`).set({ ...email, vacancyId, applyEmail: 'hr@example.test', lastSeenMs: nowMs, updatedAtMs: nowMs });
+  if (opts.kit) await db.doc(`sanad_postings/${kitId}`).set({ ...kit, vacancyId, applyUrl: 'https://example.test/apply', lastSeenMs: nowMs, updatedAtMs: nowMs });
+  if (opts.conflict) await db.doc(`sanad_postings/${otherId}`).set({ ...email, vacancyId, applyEmail: 'other@example.test', lastSeenMs: nowMs, updatedAtMs: nowMs });
+  return { vacancyId, employerId, sourcePostingId, kitId };
+}
+const allocationCounts = async (db: Firestore) => Promise.all([...Object.values(ALLOC_COL), 'sanad_alloc_runs']
+  .map(async col => [col, (await db.collection(col).count().get()).data().count]));
+async function scenario(label: string, test: (db: Firestore) => Promise<void>, over: Partial<AllocConfig> = {}) {
+  // Every case has its own emulator-only project, independent of the orchestrator's concurrent suites.
+  const projectId = `demo-alloc-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId }, projectId), db = getFirestore(app);
+  try {
+    await db.doc('sanad_config/alloc').set({ ...DEFAULT_ALLOC_CONFIG, enabled: true, ...over });
+    await test(db);
+    console.log(`✓ ${label}`);
+  } finally { await deleteApp(app); }
+}
+async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped allocation runner emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await scenario('preview is read-only even while disabled; run refuses disabled config', async db => {
+    await customer(db); await vacancy(db);
+    const before = await allocationCounts(db);
+    const preview = await runAllocation(db, { ...options, mode: 'plan' });
+    assert.equal(preview.assignments?.length, 1); assert.equal(preview.summary?.candidatePairs, 1);
+    assert.deepEqual(await allocationCounts(db), before, 'every sanad_alloc* collection is unchanged');
+    assert.equal((await runAllocation(db, { ...options, mode: 'run' })).status, 'alloc_disabled');
+    assert.deepEqual(await allocationCounts(db), before);
+  }, { enabled: false });
+  await scenario('run reserves exactly the plan; cron is done today; admin fills only new gaps', async db => {
+    const first = await customer(db), job = await vacancy(db);
+    const plan = await runAllocation(db, { ...options, mode: 'plan' });
+    const run = await runAllocation(db, { ...options, mode: 'run' });
+    assert.equal(run.status, 'complete'); assert.equal(run.summary?.reserved, plan.assignments?.length);
+    const rows = (await db.collection(ALLOC_COL.allocations).get()).docs.map(d => d.data() as Allocation);
+    assert.deepEqual(rows.map(a => [a.convId, a.vacancyId, a.channel, a.score]), plan.assignments!.map(a => [a.convId, a.vacancyId, a.channel, a.score]));
+    assert.equal(rows[0].runId, '2026-11-23#1');
+    assert.equal((await runAllocation(db, { ...options, mode: 'run', trigger: 'cron' })).status, 'done_today');
+    const second = await customer(db);
+    const rerun = await runAllocation(db, { ...options, mode: 'run' });
+    assert.equal(rerun.summary?.reserved, 1); assert.equal(rerun.assignments?.[0].convId, second);
+    assert.equal((await db.collection(ALLOC_COL.allocations).get()).size, 2);
+    assert.equal((await db.doc(`sanad_alloc_customer_day/live__${first}__2026-11-23`).get()).data()?.reservations, 1);
+    const day = (await db.doc('sanad_alloc_runs/2026-11-23').get()).data()!;
+    assert.equal(day.fence, 2); assert.equal(day.runs, 2); assert.equal(day.state, 'complete');
+    assert.equal(day.summary.reserved, 1); assert.equal(day.summary.reads, rerun.summary?.reads);
+    assert.equal(Object.keys((await db.doc(`sanad_alloc_vacancy/live__${job.vacancyId}`).get()).data()!.holders).length, 2);
+  });
+  await scenario('concurrent daily runs share one fenced lease', async db => {
+    for (let i = 0; i < 4; i++) await customer(db);
+    await vacancy(db);
+    const runs = await Promise.all([runAllocation(db, { ...options, mode: 'run' }), runAllocation(db, { ...options, mode: 'run' })]);
+    assert(runs.some(r => r.status === 'busy') || runs.every(r => r.summary && r.summary.reserved <= 3));
+    assert.equal((await db.collection(ALLOC_COL.allocations).count().get()).data().count, 3);
+    const reservations = await db.collection(ALLOC_COL.customerDay).get();
+    assert.equal(reservations.docs.reduce((sum, d) => sum + d.data().reservations, 0), 3);
+  });
+  await scenario('conflicting contacts use only a kit, otherwise skip', async db => {
+    await customer(db);
+    const kit = await vacancy(db, { kit: true, conflict: true });
+    await vacancy(db, { conflict: true });
+    const run = await runAllocation(db, { ...options, mode: 'run' });
+    assert.equal(run.summary?.reserved, 1); assert.equal(run.assignments?.[0].channel, 'kit');
+    assert.equal(run.assignments?.[0].sourcePostingId, kit.kitId);
+  });
+  await scenario('reserve rechecks a vacancy becoming ambiguous without blocking other reservations', async db => {
+    await customer(db); await vacancy(db); await vacancy(db);
+    const plan = await runAllocation(db, { ...options, mode: 'plan' });
+    assert.equal(plan.assignments?.length, 2);
+    const victim = plan.assignments![0].vacancyId, original = db.runTransaction;
+    let transactions = 0;
+    db.runTransaction = (async (...args: Parameters<Firestore['runTransaction']>) => {
+      if (++transactions === 2) await db.doc(`sanad_vacancies/${victim}`).update({ ambiguousIdentity: true });
+      return Reflect.apply(original, db, args);
+    }) as Firestore['runTransaction'];
+    try {
+      const run = await runAllocation(db, { ...options, mode: 'run' });
+      assert.equal(run.summary?.reserved, 1); assert.equal(run.summary?.refused.ambiguous_identity, 1);
+      assert.equal(run.status, 'complete');
+    } finally { db.runTransaction = original; }
+  });
+  await scenario('snapshot separates test caps, respects consent and validates member contacts', async db => {
+    await customer(db); const test = await customer(db, { test: true, consent: false });
+    await customer(db, { stage: 'stopped' });
+    const v = await vacancy(db, { kit: true, confidential: true });
+    const latest = id();
+    await db.doc(`sanad_vacancies/${v.vacancyId}`).update({ [`members.${latest}`]: { disposition: 'email_needs_approval', channel: 'email' } });
+    await db.doc(`sanad_postings/${latest}`).set({ vacancyId: v.vacancyId, disposition: 'email_needs_approval', channel: 'email',
+      applyEmail: ' HR@EXAMPLE.TEST ', lastSeenMs: nowMs + 1 });
+    const snapshot = await loadAllocationSnapshot(db, { nowMs, config: { ...DEFAULT_ALLOC_CONFIG, enabled: true }, policy: DEFAULT_MATCH_POLICY });
+    assert.equal(snapshot.profiles.length, 2); assert.equal(snapshot.jobs.length, 1);
+    assert.equal(snapshot.jobs[0].email?.sourcePostingId, latest); assert.equal(snapshot.jobs[0].email?.inbox, 'hr@example.test');
+    assert.equal(snapshot.jobs[0].needsApproval, true); assert(snapshot.reads > 0);
+    const run = await runAllocation(db, { ...options, mode: 'run' });
+    assert.equal(run.summary?.reserved, 2);
+    assert.equal(run.assignments?.find(a => a.convId === test)?.channel, 'kit');
+    assert(run.assignments?.every(a => a.employerName === null));
+  });
+  await scenario('exhausted budget leaves a partial run that cron may resume', async db => {
+    await customer(db); await vacancy(db);
+    const partial = await runAllocation(db, { ...options, mode: 'run', budgetMs: 0 });
+    assert.equal(partial.status, 'partial'); assert.equal(partial.summary?.reserved, 0);
+    assert.equal((await db.doc('sanad_alloc_runs/2026-11-23').get()).data()?.state, 'partial');
+    assert.equal((await runAllocation(db, { ...options, mode: 'run', trigger: 'cron' })).summary?.reserved, 1);
+  });
+  await scenario('a stale run owner cannot finish a replaced fence', async db => {
+    await customer(db); await vacancy(db);
+    const original = db.runTransaction;
+    let transactions = 0;
+    db.runTransaction = (async (...args: Parameters<Firestore['runTransaction']>) => {
+      if (++transactions === 2) await db.doc('sanad_alloc_runs/2026-11-23').update({ fence: 99, owner: 'new-owner', leaseUntilMs: nowMs + 300_000 });
+      return Reflect.apply(original, db, args);
+    }) as Firestore['runTransaction'];
+    try {
+      assert.equal((await runAllocation(db, { ...options, mode: 'run' })).status, 'lost_lease');
+      const doc = (await db.doc('sanad_alloc_runs/2026-11-23').get()).data()!;
+      assert.equal(doc.fence, 99); assert.equal(doc.state, 'leased'); assert.equal(doc.summary, null);
+    } finally { db.runTransaction = original; }
+  });
+  await scenario('admin release extension only permits authorised allocations already in review', async db => {
+    const convId = await customer(db), v = await vacancy(db);
+    const reserve = await reserveAllocation(db, { convId, vacancyId: v.vacancyId, sourcePostingId: v.sourcePostingId,
+      channel: 'email', score: 100, tieBreak: 'synthetic', policyVersion: 'match-v1', runId: null, nowMs });
+    assert(reserve.status === 'reserved');
+    const ref = db.doc(`${ALLOC_COL.allocations}/${reserve.allocId}`);
+    await ref.update({ state: 'authorised', needsReview: false });
+    assert.deepEqual(await resolveReview(db, reserve.allocId, { verdict: 'not_sent', by: 'admin', nowMs }), { status: 'refused', reason: 'not_in_review' });
+    await ref.update({ needsReview: true });
+    assert.deepEqual(await releaseAllocation(db, reserve.allocId, { reason: 'admin', by: 'admin', atMs: nowMs }), { status: 'refused', reason: 'in_flight_use_review' });
+    assert.equal((await resolveReview(db, reserve.allocId, { verdict: 'not_sent', by: 'admin', nowMs })).status, 'updated');
+    assert.equal((await ref.get()).data()?.releaseReason, 'send_failed');
+  });
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

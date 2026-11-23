@@ -52,23 +52,31 @@ export async function listWaitlist(db: Firestore, limit = 50): Promise<WaitlistE
     .limit(Math.min(500, Math.max(1, Math.floor(limit)))).get();
   return snap.docs.map(d => d.data() as WaitlistEntry);
 }
-export async function recordGuaranteeProgress(db: Firestore, convId: string, input: {
+export interface GuaranteeProgressInput {
   kind: 'email_send' | 'kit_delivered' | 'approved_send' | 'interview_reported'; atMs: number;
-}): Promise<void> {
-  await db.runTransaction(async tx => {
+}
+/** Plan multiple events together so an email and its approval cannot overwrite one another. Reads only. */
+export async function planGuaranteeProgress(db: Firestore, tx: Transaction, convId: string,
+  input: GuaranteeProgressInput | readonly GuaranteeProgressInput[]): Promise<() => void> {
+    const inputs = Array.isArray(input) ? input : [input as GuaranteeProgressInput];
     const ref = subscriptionRef(db, convId), sub = (await tx.get(ref)).data() as Subscription | undefined;
-    if (!sub || sub.test) return;
-    const period = guaranteePeriod(sub, input.atMs);
-    if (!period?.guarantee) return;
-    const config = await readSanadPlans(db, tx), g = period.guarantee;
-    if (input.kind === 'email_send' || (input.kind === 'kit_delivered' && g.type === 'kits_or_sends')) g.count++;
-    if (input.kind === 'approved_send') g.approvedSends++;
-    if (input.kind === 'interview_reported') g.interviewReported = true;
-    if (guarantee2Due(period, config) && sub.flags.guarantee2 !== 'granted') sub.flags.guarantee2 = 'due';
-    // A later interview report withdraws an ungranted offer.
-    if (input.kind === 'interview_reported' && sub.flags.guarantee2 === 'due') delete sub.flags.guarantee2;
-    tx.set(ref, { ...sub, updatedAtMs: Math.max(sub.updatedAtMs, input.atMs) });
-  });
+    if (!sub || sub.test) return () => {};
+    const events = inputs.filter(event => guaranteePeriod(sub, event.atMs)?.guarantee);
+    if (!events.length) return () => {};
+    const config = await readSanadPlans(db, tx);
+    for (const event of events) {
+      const period = guaranteePeriod(sub, event.atMs)!, g = period.guarantee!;
+      if (event.kind === 'email_send' || (event.kind === 'kit_delivered' && g.type === 'kits_or_sends')) g.count++;
+      if (event.kind === 'approved_send') g.approvedSends++;
+      if (event.kind === 'interview_reported') g.interviewReported = true;
+      if (guarantee2Due(period, config) && sub.flags.guarantee2 !== 'granted') sub.flags.guarantee2 = 'due';
+      if (event.kind === 'interview_reported' && sub.flags.guarantee2 === 'due') delete sub.flags.guarantee2;
+      sub.updatedAtMs = Math.max(sub.updatedAtMs, event.atMs);
+    }
+    return () => { tx.set(ref, sub); };
+}
+export async function recordGuaranteeProgress(db: Firestore, convId: string, input: GuaranteeProgressInput): Promise<void> {
+  await db.runTransaction(async tx => { const write = await planGuaranteeProgress(db, tx, convId, input); write(); });
 }
 export async function extendSubscription(db: Firestore, convId: string, input: {
   days?: number; kind: 'extension_manual' | 'guarantee2'; by: string; reasonAr?: string; nowMs: number;

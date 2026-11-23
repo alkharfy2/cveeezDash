@@ -11,8 +11,8 @@
  * `firestore.indexes.json`). See `MCP_DATA_MODEL.md` at the repo root for the
  * human-readable version of this table.
  *
- * 137 live Firestore paths are represented (128 top-level + 9 subcollection
- * paths) by 135 entries below: the three `notes`
+ * 143 live Firestore paths are represented (134 top-level + 9 subcollection
+ * paths) by 141 entries below: the three `notes`
  * subcollections (`whatsapp_conversations`, `sales_whatsapp_conversations`,
  * `gateway_conversations`) share one registry entry because they are written by
  * one parametrized helper and registry names must be unique.
@@ -2163,6 +2163,40 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
   },
 
   // Sanad writes must retain the collector, budget and private-file safeguards.
+  {
+    name: 'sanad_alloc_runs', scope: 'top', purpose: 'Fenced daily allocation leases and aggregate run results.',
+    keyFields: { state: 'string', fence: 'number', runs: 'number', startedAtMs: 'number', finishedAtMs: 'number|null' },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'only the allocator may claim or finish fenced daily leases; direct writes bypass run ownership',
+    defaultOrderBy: 'startedAtMs',
+  },
+  {
+    name: 'sanad_allocations', scope: 'top', purpose: 'Versioned reservations and fenced application delivery ledger.',
+    keyFields: { convId: 'string', scope: 'string', vacancyId: 'string', state: 'string', updatedAtMs: 'number' },
+    sensitivity: ['PII'], readable: true, write: 'locked',
+    lockReason: 'allocation transactions enforce shared caps, fencing and guarantee accounting; direct writes bypass these safeguards',
+    defaultOrderBy: 'updatedAtMs',
+  },
+  {
+    name: 'sanad_alloc_vacancy', scope: 'top', purpose: 'Scoped vacancy holders, including consumed applications.',
+    keyFields: { holders: 'map' }, sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'only allocation transactions can reserve or release shared vacancy slots', defaultOrderBy: '__name__',
+  },
+  {
+    name: 'sanad_alloc_employer', scope: 'top', purpose: 'Scoped canonical employer role backstop and customer reapply guards.',
+    keyFields: { roles: 'map', applied: 'map', mergedInto: 'string?' }, sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'allocation and employer merge transactions consolidate caps and reapply history atomically', defaultOrderBy: '__name__',
+  },
+  {
+    name: 'sanad_alloc_inbox', scope: 'top', purpose: 'Scoped inbox authorisations in the rolling seven day window.',
+    keyFields: { sends: 'number[]' }, sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'send authorisation alone can claim inbox capacity; direct writes bypass the shared cap', defaultOrderBy: '__name__',
+  },
+  {
+    name: 'sanad_alloc_customer_day', scope: 'top', purpose: 'Scoped Cairo customer day reservation and send counters.',
+    keyFields: { reservations: 'number', sends: 'number' }, sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'reservation and send authorisation transactions claim these counters with all other caps', defaultOrderBy: '__name__',
+  },
   {
     name: 'sanad_subscriptions', scope: 'top',
     purpose: 'Sanad paid entitlement, period history, seats and guarantees; all changes go through plan operations.',
