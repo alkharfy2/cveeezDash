@@ -83,3 +83,6 @@ ui-debug.log
 
 # Graphify knowledge graph — local, rebuilt by git hooks; never commit
 graphify-out/
+
+# Local-only synthetic Sanad master PDF previews.
+.tmp/sanad-masters/

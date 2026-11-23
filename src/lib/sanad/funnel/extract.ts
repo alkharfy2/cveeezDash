@@ -6,7 +6,7 @@ import { resolvePlace } from '../jobs/places';
 import { ROLE_LABEL_AR, SKILL_LABEL, CERTIFICATE_LABEL_AR, formatYearsAr } from '../match/reasons';
 import { callStructured, type SanadEnv, type SanadLlmProvider, type SanadStructuredRequest } from '../llm/types';
 import { FACT_TYPES, FUNNEL_LIMITS, type CvPart, type ExtractedProfile, type ExtractOutcome, type FactSource } from './types';
-import { pdfModelInput } from './cv-input';
+import { prepareCvInput } from './prepare-cv-input';
 
 export const CV_EXTRACT_PROMPT_VERSION = 'cv-extract-v1';
 export interface ExtractDeps {
@@ -107,37 +107,9 @@ async function run(deps: ExtractDeps, request: Omit<SanadStructuredRequest<CvExt
 }
 
 export async function extractCvFacts(deps: ExtractDeps, parts: CvPart[], opts: { dataClass: 'customer' | 'public' }): Promise<ExtractOutcome> {
-  const texts: string[] = [];
-  const images: NonNullable<SanadStructuredRequest<unknown>['images']> = [];
-  const documents: NonNullable<SanadStructuredRequest<unknown>['documents']> = [];
-  let dataClass = opts.dataClass;
-  if (parts.filter((p) => p.kind === 'image').length > FUNNEL_LIMITS.maxPhotos || parts.filter((p) => p.kind === 'pdf').length > 1) {
-    return { ok: false, error: 'precheck' };
-  }
-  if (parts.some(part => part.kind === 'pdf'
-    && (part.pages === null || !Number.isInteger(part.pages) || part.pages < 1 || part.pages > FUNNEL_LIMITS.pdfMaxPages))) {
-    return { ok: false, error: 'precheck' };
-  }
-  for (const part of parts) {
-    if (part.kind === 'text' || part.kind === 'voice_transcript') { texts.push(part.text ?? ''); continue; }
-    const bytes = part.fileId ? await deps.readFile(part.fileId) : null;
-    if (!bytes) return { ok: false, error: 'precheck' };
-    if (part.kind === 'image') {
-      const mime = part.mimeType?.split(';', 1)[0].trim().toLowerCase();
-      if (mime !== 'image/jpeg' && mime !== 'image/png' && mime !== 'image/webp') return { ok: false, error: 'precheck' };
-      images.push({ mimeType: mime, base64: Buffer.from(bytes).toString('base64') });
-    } else {
-      const input = await pdfModelInput(bytes);
-      if (input.kind === 'unreadable') return { ok: false, error: 'precheck' };
-      if (input.kind === 'document' && input.pages > FUNNEL_LIMITS.pdfMaxPages) return { ok: false, error: 'precheck' };
-      if (input.kind === 'text') {
-        texts.push(input.text);
-        // Scrubbing removes the document block, but not its customer-data classification.
-        dataClass = 'customer';
-      }
-      else documents.push({ mimeType: 'application/pdf', base64: Buffer.from(bytes).toString('base64'), pages: input.pages });
-    }
-  }
+  const input = await prepareCvInput(deps, parts, opts);
+  if (!input.ok) return { ok: false, error: 'precheck' };
+  const { texts, images, documents, dataClass } = input;
   const source: FactSource = parts.some((p) => p.kind === 'pdf') ? 'cv_pdf' : parts.some((p) => p.kind === 'image') ? 'cv_image'
     : parts.length > 0 && parts.every((p) => p.kind === 'voice_transcript') ? 'voice' : 'cv_text';
   return run(deps, {

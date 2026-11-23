@@ -3,6 +3,7 @@ import { FieldValue, type Firestore, type Query } from 'firebase-admin/firestore
 import { sanadLog } from '../redact';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION } from '../storage/files';
+import { SANAD_CV_MASTERS_COLLECTION } from '../cv/store';
 import { initialFunnelState } from './engine';
 import { newSubjectId } from './ids';
 import { SANAD_FORWARDS_COLLECTION } from './forwards';
@@ -126,6 +127,12 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
         query = query.startAfter(snap.docs[snap.docs.length - 1]);
       }
     }
+    // Erasure of a retired subject must not remove a master created after the fresh start.
+    const masterRef = db.collection(SANAD_CV_MASTERS_COLLECTION).doc(convId);
+    await db.runTransaction(async tx => {
+      const master = await tx.get(masterRef);
+      if (master.exists && subjects.includes(master.data()!.subjectId)) tx.delete(masterRef);
+    });
     const ref = conversationRef(db, convId);
     result.messages = await deleteBatches(db, reason === 'retention' ? ref.collection('messages')
       : ref.collection('messages').where('atMs', '<=', requestMs));
