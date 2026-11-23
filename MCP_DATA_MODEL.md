@@ -2,7 +2,7 @@
 
 > **الملف التنفيذي المقابل:** `src/lib/mcp/registry.ts` — كل ما في هذا المستند مطبَّق هناك في الكود.
 > **تاريخ الاكتشاف:** 2026-07-23
-> **عدد المسارات:** 132 مسار حي (123 مجموعة top-level + 9 مسارات subcollection)، مُمثَّلة بـ **130 مدخلًا** في `MCP_COLLECTIONS` (تحديث Sanad: 2026-11-21).
+> **عدد المسارات:** 144 مسار حي (135 مجموعة top-level + 9 مسارات subcollection)، مُمثَّلة بـ **142 مدخلًا** في `MCP_COLLECTIONS` (تحديث Sanad: 2026-11-23).
 
 ---
 
@@ -22,7 +22,7 @@
 
 **مستثنى عمدًا:** `whatsapp_sales_conversations` — خطأ إملائي ميت (اسمها الصحيح `sales_whatsapp_conversations`). تُقرأ في مكان واحد فقط، والمجموعة فارغة دائمًا. لم تُدرَج حتى لا تُنتِج نتائج فارغة مضلِّلة.
 
-**لماذا 130 مدخلًا لـ 132 مسارًا:** مجموعة `notes` الفرعية مشتركة بين ثلاث مجموعات أب (`whatsapp_conversations`, `sales_whatsapp_conversations`, `gateway_conversations`) لأنها تُكتب من helper واحد بمعامل — وأسماء السجل يجب أن تكون فريدة، فأُدرجت مرة واحدة بنمط يغطّي الثلاثة.
+**لماذا 142 مدخلًا لـ 144 مسارًا:** مجموعة `notes` الفرعية مشتركة بين ثلاث مجموعات أب (`whatsapp_conversations`, `sales_whatsapp_conversations`, `gateway_conversations`) لأنها تُكتب من helper واحد بمعامل — وأسماء السجل يجب أن تكون فريدة، فأُدرجت مرة واحدة بنمط يغطّي الثلاثة.
 
 **رموز الحساسية:** `PII` بيانات شخصية لعملاء/موظفين · `FIN` مال · `AUTH` بيانات اعتماد/توكنات/مفاتيح إجابات · `INT` تشغيلي داخلي.
 
@@ -30,7 +30,7 @@
 
 ---
 
-## ٢. الجدول الكامل — 132 مسارًا
+## ٢. الجدول الكامل — 144 مسارًا
 
 ### Core business (13)
 
@@ -218,8 +218,11 @@ All rows below are `readable: true`, `write: locked`. Sources are actual writers
 
 Concrete write locks:
 
+`sanad_job_briefs` contains public posting data only: no customer CV data and no customer purge requirement. Browser SDK access remains denied.
+
 | Collection | Why a direct write is wrong |
 |---|---|
+| `sanad_job_briefs` | only the brief builder may save public parser output after verbatim checks under the current posting snapshot fence |
 | `orders` | order routes validate catalog prices and transitions, update stock with movement rows, record payment evidence in the ledger and append events/audits; direct writes bypass those transactions |
 | `items` | catalog mutations validate the brand kind and discount cap and atomically synchronize the media folder identity and archive state; direct writes leave the catalog and folder inconsistent |
 | `brand_forms` | saving a form checks the current version and preserves the previous version in a transaction so historical order answers remain interpretable; direct writes discard that version history |
@@ -267,6 +270,7 @@ All rows below are `readable: true`, `write: locked`. Browser SDK access stays c
 | `sanad_budget` | top | Per-API billing-period spend and reservation ledger; reservation subcollections are not exposed. | `reserved`: number; `spent`: number; `freeUsed`: number; `total`: number; `freePool`: number; `updatedAt`: Date | INT | — | `updatedAt` | src/lib/sanad/budget/ledger.ts |
 | `sanad_alerts` | top | Budget threshold crossings keyed by API, billing period and threshold. | `api`: 'llm'\|'jsearch'\|'serpapi'\|'apify'; `period`: string; `threshold`: number; `usedShare`: number; `at`: Date | INT | — | `at` | src/lib/sanad/budget/ledger.ts |
 | `sanad_config` | top | Runtime kill switch and explicit permission to leave dry-run mode (document runtime). | `killed`: boolean?; `dryRun`: boolean? | INT | — | `__name__` | src/lib/sanad/config.ts |
+| `sanad_job_briefs` | top | Public job brief cache; no customer CV data. | `postingId`: string; `textHash`: string; `briefVersion`: string; `parseVersion`: string or null; `language`: string; `title`: string; `employerName`: string or null; `confidential`: boolean; `roleIds`: string[]; `track`: string or null; `subjectInstruction`: string or null; `requestedFields`: array; `keywords`: map; `parseOk`: boolean; `flags`: string[]; `updatedAtMs`: number | INT | — | `updatedAtMs` | src/lib/sanad/cv/job-brief.ts |
 | `sanad_postings` | top | Latest judged job posting per source and source job id, attached to a canonical vacancy. | `source`: string; `sourceJobId`: string; `title`: string; `roleId`: string \| null; `track`: string \| null; `seniority`: string; `titleSeniority`: string; `governorate`: string \| null; `metro`: string \| null; `nonEgypt`: boolean; `placeConflict`: boolean; `employerName`: string \| null; `employerNameKey`: string \| null; `employerId`: string \| null; `confidential`: boolean; `publisher`: string \| null; `applyUrl`: string \| null; `applyEmail`: string \| null; `applyContext`: 'positive'\|'negative'\|'none'; `deobfuscated`: string[]; `sameDomainJobPage`: boolean; `flags`: string[]; `disposition`: 'email_auto'\|'email_needs_approval'\|'kit'\|'drop'\|'hold'; `channel`: 'email'\|'site'\|null; `reasons`: string[]; `ageLabel`: string \| null; `observedAtMs`: number; `earliestMs`: number \| null; `latestMs`: number \| null; `judgedEarliestMs`: number \| null; `lastSeenMs`: number; `vacancyId`: string \| null; `vacancyBase`: string \| null; `ambiguousIdentity`: boolean; `createdAt`: Date?; `updatedAt`: Date | INT | — | `lastSeenMs` | src/lib/sanad/jobs/store.ts |
 | `sanad_employers` | top | Canonical employer names, website authority and provisional apply-domain identities. | `names`: string[]; `domains`: string[]; `applyDomains`: string[]; `provisional`: boolean; `mergedInto`: string?; `createdAt`: Date; `updatedAt`: Date | INT | — | `updatedAt` | src/lib/sanad/jobs/store.ts |
 | `sanad_employer_alias` | top | Encoded website-domain, normalized-name and apply-domain aliases pointing to canonical employers. | `employerId`: string; `at`: Date | INT | — | `at` | src/lib/sanad/jobs/store.ts |

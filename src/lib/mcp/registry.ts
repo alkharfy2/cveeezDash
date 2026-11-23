@@ -11,8 +11,8 @@
  * `firestore.indexes.json`). See `MCP_DATA_MODEL.md` at the repo root for the
  * human-readable version of this table.
  *
- * 143 live Firestore paths are represented (134 top-level + 9 subcollection
- * paths) by 141 entries below: the three `notes`
+ * 144 live Firestore paths are represented (135 top-level + 9 subcollection
+ * paths) by 142 entries below: the three `notes`
  * subcollections (`whatsapp_conversations`, `sales_whatsapp_conversations`,
  * `gateway_conversations`) share one registry entry because they are written by
  * one parametrized helper and registry names must be unique.
@@ -2163,6 +2163,16 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
   },
 
   // Sanad writes must retain the collector, budget and private-file safeguards.
+  {
+    name: 'sanad_job_briefs', scope: 'top', purpose: 'Cached public job instructions and code vocabulary; contains no customer CV data.',
+    keyFields: { postingId: 'string', textHash: 'string', briefVersion: 'string', parseVersion: 'string|null',
+      language: 'string', title: 'string', employerName: 'string|null', confidential: 'boolean', roleIds: 'string[]',
+      track: 'string|null', subjectInstruction: 'string|null', requestedFields: 'array', keywords: 'map',
+      parseOk: 'boolean', flags: 'string[]', updatedAtMs: 'number' },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'only the brief builder may save public parser output after verbatim checks under the current posting snapshot fence',
+    defaultOrderBy: 'updatedAtMs',
+  },
   {
     name: 'sanad_alloc_runs', scope: 'top', purpose: 'Fenced daily allocation leases and aggregate run results.',
     keyFields: { state: 'string', fence: 'number', runs: 'number', startedAtMs: 'number', finishedAtMs: 'number|null' },

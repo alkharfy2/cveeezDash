@@ -24,7 +24,7 @@ export function makeClause(id: string, kind: ClauseKind, raw: string | null, ori
   const text = full.slice(0, clauseCap(kind)).trim();
   return { id, kind, text, lang: detectClauseLang(text), origin, verbatim: full.length > clauseCap(kind) ? false : check(text) };
 }
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   if (value !== null && typeof value === 'object') return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
     .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(',')}}`;

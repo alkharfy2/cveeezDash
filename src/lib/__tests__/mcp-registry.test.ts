@@ -30,7 +30,7 @@ const sanad = [
   'sanad_employer_alias', 'sanad_vacancy_rounds', 'sanad_vacancies', 'sanad_searches', 'sanad_files', 'sanad_file_subjects',
   'sanad_subscriptions', 'sanad_activations', 'sanad_seats', 'sanad_waitlist', 'sanad_config_audit',
   'sanad_allocations', 'sanad_alloc_vacancy', 'sanad_alloc_employer', 'sanad_alloc_inbox', 'sanad_alloc_customer_day',
-  'sanad_alloc_runs',
+  'sanad_alloc_runs', 'sanad_job_briefs',
 ] as const;
 
 async function main() {
