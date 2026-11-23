@@ -785,7 +785,7 @@ The conversation engine is a transport-free state machine. **Its first transport
     - Planner: `batch.ts` (deterministic global greedy: fresh first, then score, tie-break, ≤ 1 per customer per employer+role). Loader: `snapshot.ts`. Fenced daily run: `run.ts`, recorded in `sanad_alloc_runs/{digestYmd}`.
     - Cron `/api/cron/sanad-allocate` every 10 min (sweep + the daily run between `runAtLocal` 08:45 and the 12:30 cut-off on working days). Admin API `/api/sanad/allocations`.
   - 9d102bd — H-T3: the admin page `/dashboard/sanad/allocations` «توزيع الوظائف» (status, «خطة تجريبية» = plan without writing, «وزّع دلوقتي», settings, reservations with «إلغاء الحجز» / «اتبعت» / «ما اتبعتش»), plus nav links on the other Sanad pages.
-  - 3a0b8b4 — review fixes (below).
+  - 3a0b8b4, 5e81a98 — review fixes, rounds 1 and 2 (below).
 - **Decisions taken in this phase (Claude):**
   - **Caps (brief §8):**
     - 3 per vacancy.
