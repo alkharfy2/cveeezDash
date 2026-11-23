@@ -1,0 +1,128 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { memoryCvDb } from './sanad-cv-model-fakes';
+import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
+import { masterFromRaw } from '../sanad/cv/extract-master';
+import { finishMaster } from '../sanad/cv/master';
+import { fakeProvider } from '../sanad/llm/fake';
+import type { SanadStructuredRequest } from '../sanad/llm/types';
+import { checkTranslatedClause, requestMasterTranslation, reviewMasterTranslation, approvedMasterTranslations } from '../sanad/cv/translate';
+import { clauseNeedsTranslation } from '../sanad/cv/clause-language';
+import type { MasterDoc } from '../sanad/cv/store';
+import type { ClauseLang } from '../sanad/cv/types';
+import { tailorFromMaster, refreshSelection } from '../sanad/cv/tailor-code';
+import { validationBrief } from './sanad-cv-validation-helpers';
+import { validateTailoredCv, expectedPrintedStrings } from '../sanad/cv/validate-cv';
+import { runModelLayer, MODEL_LAYER_PROMPT_VERSION } from '../sanad/cv/model-layer';
+import { attachModelPieces } from '../sanad/cv/model-piece';
+
+async function main() {
+  const clean: [string, string, ClauseLang][] = [
+    ['راجعت الملفات', 'Reviewed files', 'en'],
+    ['أعددت التقارير', 'Prepared reports', 'en'],
+    ['محاسب أول', 'Senior accountant', 'en'],
+    ['مدير', 'Manager', 'en'],
+    ['مشرف', 'Supervisor', 'en'],
+    ['مدير عام', 'Director', 'en'],
+    ['بكالوريوس', 'Bachelor', 'en'],
+    ['ماجستير', 'Master', 'en'],
+    ['راجعت ٢٠٢٠ و٢٠٢١', 'Reviewed 2021 and 2020', 'en'],
+    ['عملت باستخدام Excel', 'Worked with Excel', 'en'],
+    ['راسل a@example.com', 'Email a@example.com', 'en'],
+    ['اتصل +20 100 000 0000', 'Call +20 100 000 0000', 'en'],
+    ['رابط https://example.com/cv', 'Link https://example.com/cv', 'en'],
+    ['Reviewed files', 'راجعت الملفات (Reviewed files)', 'ar'],
+    ['Senior accountant', 'محاسب أول (Senior accountant)', 'ar'],
+    ['Manager', 'مدير (Manager)', 'ar'],
+    ['Supervisor', 'مشرف (Supervisor)', 'ar'],
+    ['Director', 'مدير عام (Director)', 'ar'],
+    ['Bachelor', 'بكالوريوس (Bachelor)', 'ar'],
+    ['Master', 'ماجستير (Master)', 'ar'],
+  ];
+  for (const [source, text, lang] of clean) assert.deepEqual(checkTranslatedClause({ text: source, kind: 'summary' }, text, lang), [], source);
+  const bad: [string, string, ClauseLang, string][] = [
+    ['عملت ٢٠٢٠', 'Worked 2021', 'en', 'digits_changed'],
+    ['عملت 12', 'Worked 21', 'en', 'digits_changed'],
+    ['عملت 2 و2', 'Worked 2', 'en', 'digits_changed'],
+    ['عملت', 'Worked 99', 'en', 'digits_changed'],
+    ['راسل a@example.com', 'Email b@example.com', 'en', 'contacts_changed'],
+    ['اتصل +20 100 000 0000', 'Call +20 100 000 0001', 'en', 'contacts_changed'],
+    ['رابط https://example.com/a', 'Link https://example.com/b', 'en', 'contacts_changed'],
+    ['اتصل +20 100 000 0000', 'Call +201000000000', 'en', 'contacts_changed'],
+    ['عملت باستخدام Excel', 'Worked with spreadsheets', 'en', 'latin_token_missing'],
+    ['عملت باستخدام AutoCAD', 'Worked with Autocad', 'en', 'latin_token_missing'],
+    ['راجعت الملفات', 'Reviewed AutoCAD files', 'en', 'new_skill'],
+    ['راجعت الملفات', 'Reviewed PMP files', 'en', 'new_certificate'],
+    ['محاسب', 'Senior accountant', 'en', 'seniority_upgrade'],
+    ['محاسب', 'Manager accountant', 'en', 'seniority_upgrade'],
+    ['محاسب', 'Supervisor accountant', 'en', 'seniority_upgrade'],
+    ['محاسب', 'Bachelor accountant', 'en', 'degree_upgrade'],
+    ['محاسب', 'Master accountant', 'en', 'degree_upgrade'],
+    ['محاسب', 'PhD accountant', 'en', 'degree_upgrade'],
+    ['Accountant', 'محاسب كبير (Accountant)', 'ar', 'seniority_upgrade'],
+    ['Accountant', 'بكالوريوس محاسب (Accountant)', 'ar', 'degree_upgrade'],
+    ['محاسب', 'محاسب', 'en', 'wrong_language'],
+    ['محاسب', '', 'en', 'empty_translation'],
+    ['محاسب', 'Accountant\u200b', 'en', 'unsafe_text'],
+  ];
+  for (const [source, text, lang, code] of bad) assert(checkTranslatedClause({ text: source, kind: 'summary' }, text, lang).includes(code), `${source}/${code}`);
+  const raw = { ...structuredClone(MASTER_CV_FIXTURES[3].golden), name: 'شخص افتراضي', headline: 'محاسب', summary: ['راجعت الملفات'],
+    experiences: [], education: [], certifications: [], courses: [], skills: [], languages: [], projects: [],
+    contact: { email: 'synthetic@example.com', phone: '+20 100 000 0000', location: null, links: [] } };
+  const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, JSON.stringify(raw), true);
+  assert(extracted.ok); const master = extracted.master;
+  const stored = { current: master, subjectId: 'synthetic-subject', translations: {} };
+  const mem = memoryCvDb({ 'sanad_cv_masters/translate': stored }), { db } = mem;
+  const values: Record<string, string> = { 'شخص افتراضي': 'Synthetic Person', 'محاسب': 'Accountant', 'راجعت الملفات': 'Reviewed files' };
+  const p = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: values[c.text] })) }));
+  const args = { convId: 'translate', lang: 'en' as const };
+  const requested = await requestMasterTranslation({ db, providers: [p], clock: () => 100 }, args); assert(requested.ok);
+  assert.equal(requested.translation.status, 'pending_review'); assert.equal(p.calls.length, 1); assert.equal(p.calls[0].dataClass, 'customer');
+  assert(p.calls[0].jsonSchema); assert(Object.values(requested.translation.clauses).every(c => !c.checks.length));
+  assert.deepEqual(approvedMasterTranslations(mem.docs.get('sanad_cv_masters/translate') as unknown as MasterDoc, 'en'), {});
+  assert.deepEqual(await requestMasterTranslation({ db, providers: [p] }, args), requested); assert.equal(p.calls.length, 1);
+  const summaryId = master.sections.summary[0];
+  const invalidEdit = await reviewMasterTranslation(db, { ...args, masterHash: master.hash, decision: 'approve', by: 'admin-fixture',
+    edits: { [summaryId]: 'Reviewed 999 files' } });
+  assert(!invalidEdit.ok && invalidEdit.error === 'translation_checks_failed');
+  const docAfterFailure = mem.docs.get('sanad_cv_masters/translate') as unknown as MasterDoc;
+  assert(docAfterFailure.translations?.en?.clauses[summaryId].checks.includes('digits_changed'));
+  assert.equal(docAfterFailure.translations!.en!.status, 'pending_review');
+  const reviewed = await reviewMasterTranslation(db, { ...args, masterHash: master.hash, decision: 'approve', by: 'admin-fixture',
+    edits: { [summaryId]: values['راجعت الملفات'] } });
+  assert(reviewed.ok); assert.equal(reviewed.translation.status, 'approved');
+  const approvedDoc = mem.docs.get('sanad_cv_masters/translate') as unknown as MasterDoc;
+  const translations = approvedMasterTranslations(approvedDoc, 'en'); assert.equal(translations[summaryId].text, 'Reviewed files');
+  const selection = tailorFromMaster(master, { ...validationBrief(), language: 'en' }, { years: 1 });
+  assert(selection.needsTranslation.length); assert(validateTailoredCv({ master, selection, lang: 'en', approvedTranslations: translations }).ok);
+  assert(expectedPrintedStrings(master, selection, 'en', translations).includes('Reviewed files'));
+  const translatedPiece = { text: 'Reviewed files.', cites: [summaryId] }, modelProvider = fakeProvider({ summary: { sentences: [translatedPiece] }, bullets: [], whyMe: translatedPiece });
+  const modelResult = await runModelLayer({ db, providers: [modelProvider], modelLayerEnabled: true }, {
+    master, selection, lang: 'en', brief: validationBrief(), approvedTranslations: translations,
+  });
+  assert(modelResult.summary?.ok); assert(modelResult.whyMe?.ok);
+  assert(JSON.parse(modelProvider.calls[0].user).clauses.some((c: { text: string }) => c.text === 'Reviewed files'));
+  const modelSelection = attachModelPieces(selection, { ...modelResult, promptVersion: MODEL_LAYER_PROMPT_VERSION }, master, validationBrief(), translations);
+  assert(validateTailoredCv({ master, selection: modelSelection, lang: 'en', approvedTranslations: translations }).ok);
+  assert(!validateTailoredCv({ master, selection: modelSelection, lang: 'en' }).ok, 'unapproved words never grant model coverage');
+  const changed = structuredClone(master); changed.clauses[0].text = 'شخص افتراضي جديد'; changed.version++; finishMaster(changed);
+  approvedDoc.current = changed; mem.docs.set('sanad_cv_masters/translate', approvedDoc as unknown as Record<string, unknown>);
+  assert.deepEqual(approvedMasterTranslations(approvedDoc, 'en'), {});
+  const stale = await reviewMasterTranslation(db, { ...args, masterHash: master.hash, decision: 'approve', by: 'admin-fixture' });
+  assert(!stale.ok && stale.error === 'stale_hash');
+  const missing = await requestMasterTranslation({ db, providers: [fakeProvider({ clauses: [] })] }, args);
+  assert(!missing.ok && missing.error === 'translation_clause_mismatch');
+  const unavailable = await requestMasterTranslation({ db, env: {} }, args); assert(!unavailable.ok && unavailable.error === 'no_provider');
+  // Rejection does not retranslate this master: the reviewer can edit the stored text.
+  mem.docs.set('sanad_cv_masters/translate', stored);
+  const pending = await requestMasterTranslation({ db, providers: [p] }, args); assert(pending.ok);
+  const rejected = await reviewMasterTranslation(db, { ...args, masterHash: master.hash, decision: 'reject', by: 'admin-fixture' });
+  assert(rejected.ok && rejected.translation.status === 'rejected');
+  const calls = p.calls.length; assert((await requestMasterTranslation({ db, providers: [p] }, args)).ok); assert.equal(p.calls.length, calls);
+  const neutral = master.clauses.find(c => c.kind === 'phone')!; assert(!clauseNeedsTranslation(neutral, 'ar'));
+  const tool = { ...neutral, kind: 'skill' as const, text: 'AutoCAD', lang: 'en' as const };
+  assert(!clauseNeedsTranslation(tool, 'ar'));
+  selection.lang = 'ar'; refreshSelection(selection, master); assert(!selection.needsTranslation.includes(neutral.id));
+  console.log(`✓ translation: ${bad.length} planted failures, 0 misses; ${clean.length} clean translations; reviews, edits, stale hashes and cache`);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

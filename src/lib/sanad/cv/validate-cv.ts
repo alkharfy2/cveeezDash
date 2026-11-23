@@ -9,6 +9,7 @@ import { LINKS_TITLE } from './labels';
 import { pickBilingual } from '../../cv-v2/schema/bilingual';
 import { INVISIBLES, foreignLetters } from './claim-scan';
 import { validationResult, type ValidationResult, type Violation } from './validate';
+import { validateModelPiece } from './model-piece';
 
 export { presetLabels } from './labels';
 export interface ValidateCvInput {
@@ -26,18 +27,24 @@ export function validateMappedCv(input: ValidateCvInput, mapping: Mapping): Vali
     const { master, selection, lang, approvedTranslations } = input;
     if (validateMaster(master).length) throw new Error('Invalid master');
     if (selection.masterHash !== master.hash || selection.masterVersion !== master.version) violations.push({ code: 'stale_master' });
+    if (Object.values(selection.generated?.bullets ?? {}).filter(p => p.ok).length > 6) violations.push({ code: 'unexpected_field', path: 'generated.bullets' });
     const selected = new Set(selectedClauseIds(selection.sections));
     const byId = new Map(master.clauses.map(c => [c.id, c.text]));
     for (const id of selected) if (!byId.has(id)) violations.push({ code: 'unknown_clause', token: id });
     if (violations.some(v => v.code === 'unknown_clause')) return validationResult('', violations);
-    const fields = printedFields(master, selection.sections, lang, { certificationsBeforeEducation: selection.certificationsBeforeEducation });
+    const fields = printedFields(master, selection.sections, lang, { certificationsBeforeEducation: selection.certificationsBeforeEducation, generated: selection.generated });
     const expected = new Map<string, string>();
     for (const f of fields) {
       for (const id of f.clauseIds) {
         if (!byId.has(id)) violations.push({ code: 'unknown_clause', path: f.path });
         if (!selected.has(id)) violations.push({ code: 'clause_not_selected', path: f.path });
       }
-      const text = f.clauseIds.map(id => approvedText(id, byId.get(id)!, approvedTranslations)).join(f.separator);
+      const text = f.generated ? f.piece!.text : f.clauseIds.map(id => approvedText(id, byId.get(id)!, approvedTranslations)).join(f.separator);
+      if (f.generated) {
+        const checked = validateModelPiece(f.piece!, { master, selection, brief: null, lang,
+          kind: f.clauseId ? 'bullet' : 'summary', clauseId: f.clauseId, approvedTranslations });
+        if (!checked.ok) violations.push({ code: 'model_new_content', path: f.path });
+      }
       expected.set(f.path, text);
       if (atPath(mapping, f.path) !== text) violations.push({ code: 'clause_altered', path: f.path });
     }
@@ -110,20 +117,20 @@ export function validateTailoredCv(input: ValidateCvInput): ValidationResult {
       ...(selection.masterHash !== master.hash || selection.masterVersion !== master.version ? [{ code: 'stale_master' as const }] : []),
     ]);
     return validateMappedCv(input, selectionToCvV2(master, selection.sections, lang,
-      { certificationsBeforeEducation: selection.certificationsBeforeEducation, approvedTranslations }));
+      { certificationsBeforeEducation: selection.certificationsBeforeEducation, approvedTranslations, generated: selection.generated }));
   } catch { return validationResult('', [{ code: 'validator_error' }]); }
 }
 /** Clause order follows the field manifest, but each selected clause is expected once.
  * The current renderer repeats the selected headline when it is also an experience title;
  * PDF matching permits only the explicit multiplicities in this list. */
-export function expectedPrintedStrings(master: MasterCv, selection: TailoredSelection, lang: ClauseLang): string[] {
+export function expectedPrintedStrings(master: MasterCv, selection: TailoredSelection, lang: ClauseLang, approvedTranslations?: ApprovedTranslations): string[] {
   if (selection.masterHash !== master.hash || selection.masterVersion !== master.version) throw new Error('Stale selection');
-  return printedFields(master, selection.sections, lang, { certificationsBeforeEducation: selection.certificationsBeforeEducation })
+  return printedFields(master, selection.sections, lang, { certificationsBeforeEducation: selection.certificationsBeforeEducation, generated: selection.generated })
     // socialLinks metadata is not rendered: the adapter prints one custom links block instead.
     .filter(f => !f.path.startsWith('profile.socialLinks.'))
-    .flatMap(f => f.clauseIds.map(id => {
+    .flatMap(f => f.generated ? [f.piece!.text] : f.clauseIds.map(id => {
       const clause = master.clauses.find(c => c.id === id);
       if (!clause) throw new Error('Unknown clause');
-      return clause.text;
+      return approvedText(id, clause.text, approvedTranslations);
     }));
 }

@@ -6,10 +6,10 @@ import { conversationRef, type Conversation } from '../funnel/store';
 import { storeFile, purgeFile, SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { buildJobBrief, jobTextHash, type BriefDeps } from './job-brief';
-import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from './store';
+import { SANAD_CV_MASTERS_COLLECTION, readMaster, type MasterDoc } from './store';
 import type { MasterCv } from './types';
 import { canonical } from './master';
-import { tailorFromMaster, trimForPages } from './tailor-code';
+import { tailorFromMaster, trimForPages, refreshSelection } from './tailor-code';
 import { renderTailoredPdf, maxPagesFor } from './render-master';
 import { checkCvPdf, presetLabels } from './pdf-gate';
 import { validateTailoredCv, expectedPrintedStrings } from './validate-cv';
@@ -20,9 +20,17 @@ import { composeKit } from './kit';
 import { answerRequestedFields, requestedAnswerValues } from './requested';
 import type { ComposedText } from './segments';
 import { selectedClauseIds } from './job-vocabulary';
+import { MODEL_LAYER_PROMPT_VERSION, readModelLayerEnabled, runOrReuseModelLayer, type ModelLayerResult } from './model-layer';
+import { attachModelPieces } from './model-piece';
+import { approvedMasterTranslations } from './translate';
+import type { SanadLlmProvider } from '../llm/types';
 
 export const SANAD_TAILORED_COLLECTION = 'sanad_tailored';
 export interface TailoredRecord {
+  /** Approval snapshot used for translated output; review edits invalidate reads immediately. */
+  translationHash?: string | null;
+  modelLayer?: (ModelLayerResult & { promptVersion: string; selectionHash: string;
+    decisions: Record<string, { status: 'used' | 'fell_back'; violations: string[] }> }) | null;
   applicationId: string; allocId: string; allocVersion: number; convId: string; scope: 'live' | 'test';
   channel: 'email' | 'kit'; postingId: string; vacancyId: string;
   masterVersion: number; masterHash: string; briefTextHash: string; selectionHash: string;
@@ -42,6 +50,7 @@ export interface TailoredRecord {
 }
 type Stored = TailoredRecord & { preparation?: { token: string; untilMs: number } };
 export interface ApplicationDeps extends BriefDeps {
+  modelProviders?: readonly SanadLlmProvider[];
   db: Firestore; blobStore: SanadBlobStore; clock?: () => number;
   /** Local deterministic seams: emulator tests never start Chromium or call a provider. */
   buildBrief?: typeof buildJobBrief; render?: typeof renderTailoredPdf; gate?: typeof checkCvPdf;
@@ -59,7 +68,17 @@ export async function readTailored(db: Firestore, applicationId: string, { maste
   const stored = (await target(db, applicationId).get()).data() as Stored | undefined;
   if (!stored) return null;
   const { preparation: _lease, ...record } = stored;
-  return record.masterHash === master.hash ? record : { ...record, status: 'stale', approval: null, reasons: ['master_changed'] };
+  if (record.masterHash !== master.hash) return { ...record, status: 'stale', approval: null, reasons: ['master_changed'] };
+  if (record.translationHash && record.cv) {
+    try {
+      const doc = await readMaster(db, record.convId);
+      const translations = doc?.current.hash === master.hash ? approvedMasterTranslations(doc, record.cv.lang) : {};
+      if (sha(canonical(translations)) === record.translationHash) return record;
+    } catch { /* Unreadable approval never grants a translated output. */ }
+    return { ...record, status: 'needs_translation', approval: null, cv: null, email: null, kit: null,
+      validation: record.validation ? { ...record.validation, ok: false } : null, reasons: ['translation_changed'] };
+  }
+  return record;
 }
 /** Only the fields that define WHAT is prepared. Delivery/approval timestamps change often (Phase J) and must
  * neither block a preparation nor force a re-render that would drop an approval of identical content. */
@@ -77,7 +96,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   if (!alloc || !['reserved', 'authorised'].includes(alloc.state)) throw new Error('Allocation not preparable');
   const convRef = conversationRef(db, alloc.convId), masterRef = db.collection(SANAD_CV_MASTERS_COLLECTION).doc(alloc.convId);
   const postRef = db.collection('sanad_postings').doc(alloc.sourcePostingId), ref = target(db, alloc.applicationId);
-  const [convSnap, masterSnap, postSnap] = await Promise.all([convRef.get(), masterRef.get(), postRef.get()]);
+  const [convSnap, masterSnap, postSnap, modelLayerEnabled] = await Promise.all([convRef.get(), masterRef.get(), postRef.get(), readModelLayerEnabled(db)]);
   const conv = convSnap.data() as Conversation | undefined, doc = masterSnap.data() as MasterDoc | undefined, post = postSnap.data();
   const master = doc?.current, years = conv?.state.profile?.years ?? null, answers = conv?.state.onboarding?.answers ?? {};
   const subjectId = conv?.subjectId ?? '', token = randomUUID();
@@ -86,7 +105,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     masterVersion: master?.version ?? 0, masterHash: master?.hash ?? '', briefTextHash: '', selectionHash: '',
     cv: null, email: null, kit: null, validation: null, coverage: { before: null, after: null }, status: 'ready',
     reasons: [], needsAnswer: [], reviewReasons: [], contentHash: '', approval: null, inputHash: '', subjectId,
-    createdAtMs: nowMs, updatedAtMs: nowMs };
+    createdAtMs: nowMs, updatedAtMs: nowMs, modelLayer: null, translationHash: null };
   const block = (...reasons: string[]) => { record.status = 'blocked'; record.reasons.push(...reasons); };
   const isBlocked = () => record.status === 'blocked';
   let brief: Awaited<ReturnType<typeof buildJobBrief>> | undefined;
@@ -102,7 +121,9 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
       if (!post || brief.textHash !== jobTextHash(post.description)) block('posting_changed');
       else if (alloc.channel === 'email' && !brief.parseOk) block('brief_unparsed');
       else {
-        selection = tailorFromMaster(master, brief, { years }); record.selectionHash = selection.hash;
+        selection = tailorFromMaster(master, brief, { years });
+        // Preparation targets the employer's language even when the copy-only layer preferred the master language.
+        selection.lang = compositionLanguage(brief); refreshSelection(selection, master); record.selectionHash = selection.hash;
         record.coverage.before = jobCoverage(master, master.sections, brief);
       }
     }
@@ -110,6 +131,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   // Includes metadata, answers, all brief fields and the clock-dependent page rule, not merely description hashes.
   record.inputHash = sha(canonical({ version: 'application-v1', alloc: allocInput(alloc), master: doc ?? null, post: post ?? null,
     conversation: conversationInput(conv), brief: brief ?? null, selection: selection?.hash ?? null,
+    modelLayerEnabled, promptVersion: MODEL_LAYER_PROMPT_VERSION,
     maxPages: master ? maxPagesFor(years, master, nowMs) : null }));
   const subjectRef = subjectId ? db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId) : null;
   // The claim overwrites the record with a placeholder; an approval survives only for byte-identical content.
@@ -133,6 +155,8 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
         && file.subjectKey === subjectId && file.sha256 === old.cv?.sha256)) return old;
     }
     if (old?.preparation && old.preparation.untilMs > (deps.clock?.() ?? nowMs)) throw new Error('Application preparation busy');
+    if (modelLayerEnabled && old?.modelLayer && selection && old.modelLayer.selectionHash === selection.hash
+      && old.modelLayer.promptVersion === MODEL_LAYER_PROMPT_VERSION) record.modelLayer = old.modelLayer;
     record.createdAtMs = old?.createdAtMs ?? nowMs;
     tx.set(ref, { ...record, status: 'blocked', reasons: ['preparing'], preparation: { token, untilMs: (deps.clock?.() ?? nowMs) + 90_000 } });
     return null;
@@ -141,60 +165,92 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   let uploaded: string | null = null, pdf: Uint8Array | null = null;
   try {
     if (!isBlocked() && master && brief && selection) {
-      const violations: unknown[] = [];
-      let gate: Awaited<ReturnType<typeof checkCvPdf>> | null = null;
-      // Initial render plus at most three trim/re-render attempts.
-      for (let attempt = 0; attempt <= 3; attempt++) {
-        const validation = validateTailoredCv({ master, selection, lang: selection.lang });
-        violations.push(...validation.violations);
-        if (!validation.ok) { block('validator'); break; }
-        const rendered = await (deps.render ?? renderTailoredPdf)(master, selection, { years, nowMs });
-        pdf = Uint8Array.from(rendered.pdf);
-        gate = await (deps.gate ?? checkCvPdf)(pdf, { strings: expectedPrintedStrings(master, selection, selection.lang),
-          labels: presetLabels(selection.lang), maxPages: maxPagesFor(years, master, nowMs) });
-        const over = gate.pages > maxPagesFor(years, master, nowMs) || gate.problems.includes('too_many_pages');
-        const problems = gate.problems.filter(p => p !== 'too_many_pages');
-        if (problems.length) { block(...problems); break; }
-        if (!over) { if (!gate.ok) block('pdf_gate'); break; }
-        if (attempt === 3) { block('page_limit'); break; }
-        selection = trimForPages(selection, master, 'one_step');
-      }
-      record.selectionHash = selection.hash;
-      record.coverage.after = jobCoverage(master, selection.sections, brief);
-      // Retain gate diagnostics (including warnings) even on a blocked render; no file is published yet.
-      if (gate && pdf) record.cv = { fileId: '', sha256: sha(pdf), pages: gate.pages, lang: selection.lang, gate };
-      if (!isBlocked()) {
-        const lang = compositionLanguage(brief), ctx = { answers, masterAnswers: doc!.answers, lang };
-        const fields = answerRequestedFields(brief, ctx); record.needsAnswer = fields.needsAnswer;
-        const input = { master, selection, brief, years, variantSeed: alloc.applicationId };
-        const texts: ComposedText[] = [];
-        if (alloc.channel === 'email') {
-          const email = composeEmail({ ...input, answers, masterAnswers: doc!.answers });
-          if ('blocked' in email) {
-            if (email.blocked === 'lang_mismatch') { record.status = 'needs_translation'; record.reasons.push('lang_mismatch'); }
-            else block(email.blocked);
-          } else { record.email = email; texts.push(email.subject, email.body); }
-        } else {
-          if (typeof post?.applyUrl !== 'string' || !post.applyUrl) block('missing_apply_url');
-          else if (master.sections.name && !usableClause(master.clauses.find(c => c.id === master.sections.name)!, lang)) {
-            record.status = 'needs_translation'; record.reasons.push('lang_mismatch');
-          } else { record.kit = { ...composeKit(input), applyUrl: post.applyUrl }; texts.push(record.kit.cover); }
+      const approvedTranslations = approvedMasterTranslations(doc!, selection.lang);
+      const missingTranslation = selection.needsTranslation.some(id => !approvedTranslations[id]);
+      if (missingTranslation) {
+        record.status = 'needs_translation'; record.reasons.push('translation');
+      } else {
+        record.translationHash = selection.needsTranslation.length ? sha(canonical(approvedTranslations)) : null;
+        const codeSelectionHash = selection.hash;
+        const model = await runOrReuseModelLayer({ db, env: deps.env, providers: deps.modelProviders ?? deps.providers,
+          modelLayerEnabled, beforeAttempt: async () => {
+            await db.runTransaction(async tx => {
+              if ((await tx.get(ref)).data()?.preparation?.token !== token) throw new Error('Stale preparation fence');
+              tx.update(ref, { modelLayer: { summary: null, bullets: {}, whyMe: null, attempts: [], usage: [],
+                error: 'model_attempt_incomplete', promptVersion: MODEL_LAYER_PROMPT_VERSION, selectionHash: codeSelectionHash, decisions: {} } });
+            });
+          } }, { master, selection, brief, lang: selection.lang, approvedTranslations }, record.modelLayer);
+        selection = attachModelPieces(selection, { promptVersion: MODEL_LAYER_PROMPT_VERSION,
+          summary: model.summary, bullets: model.bullets, whyMe: model.whyMe }, master, brief, approvedTranslations);
+        record.modelLayer = { ...model, promptVersion: MODEL_LAYER_PROMPT_VERSION, selectionHash: codeSelectionHash, decisions: {} };
+        // Keep even rejected/empty attempts under the existing preparation fence before rendering.
+        // A rendering failure or a later answer edit must not pay for the same selection again.
+        await db.runTransaction(async tx => {
+          if ((await tx.get(ref)).data()?.preparation?.token !== token) throw new Error('Stale preparation fence');
+          tx.update(ref, { modelLayer: record.modelLayer });
+        });
+        const violations: unknown[] = [];
+        let gate: Awaited<ReturnType<typeof checkCvPdf>> | null = null;
+        // Initial render plus at most three trim/re-render attempts.
+        for (let attempt = 0; attempt <= 3; attempt++) {
+          const validation = validateTailoredCv({ master, selection, lang: selection.lang, approvedTranslations });
+          violations.push(...validation.violations);
+          if (!validation.ok) { block('validator'); break; }
+          const rendered = await (deps.render ?? renderTailoredPdf)(master, selection, { years, nowMs, approvedTranslations });
+          pdf = Uint8Array.from(rendered.pdf);
+          gate = await (deps.gate ?? checkCvPdf)(pdf, { strings: expectedPrintedStrings(master, selection, selection.lang, approvedTranslations),
+            labels: presetLabels(selection.lang), maxPages: maxPagesFor(years, master, nowMs) });
+          const over = gate.pages > maxPagesFor(years, master, nowMs) || gate.problems.includes('too_many_pages');
+          const problems = gate.problems.filter(p => p !== 'too_many_pages');
+          if (problems.length) { block(...problems); break; }
+          if (!over) { if (!gate.ok) block('pdf_gate'); break; }
+          if (attempt === 3) { block('page_limit'); break; }
+          selection = trimForPages(selection, master, 'one_step');
+          if (selection.generated) selection = attachModelPieces(selection, selection.generated, master, brief, approvedTranslations);
         }
-        for (const composed of texts) violations.push(...validateComposed({ composed, master, selection, brief,
-          postText: `${post?.title ?? ''}\n${post?.employerName ?? ''}\n${post?.description ?? ''}`, answers: requestedAnswerValues(ctx), years }).violations);
-        if (violations.length) block('validator');
-        const selected = new Set(selectedClauseIds(selection.sections));
-        const translationNeeded = selection.lang !== lang || master.clauses.some(c => selected.has(c.id) && !usableClause(c, lang));
+        record.selectionHash = selection.hash;
+        const generated = selection.generated!;
+        record.modelLayer.decisions = Object.fromEntries([
+          ['summary', generated.summary] as const, ['whyMe', generated.whyMe] as const,
+          ...Object.entries(generated.bullets).map(([id, piece]) => [`bullet:${id}`, piece] as const),
+        ].map(([key, piece]) => [key, { status: piece?.ok ? 'used' : 'fell_back', violations: piece?.violations ?? [] }]));
+        record.coverage.after = jobCoverage(master, selection.sections, brief, { lang: selection.lang, generated: selection.generated,
+          approvedTranslations, certificationsBeforeEducation: selection.certificationsBeforeEducation });
+        // Retain gate diagnostics (including warnings) even on a blocked render; no file is published yet.
+        if (gate && pdf) record.cv = { fileId: '', sha256: sha(pdf), pages: gate.pages, lang: selection.lang, gate };
         if (!isBlocked()) {
-          if (translationNeeded) { record.status = 'needs_translation'; record.reasons.push('translation'); }
-          else if (alloc.channel === 'email' && fields.needsAnswer.length) record.status = 'needs_answer';
+          const lang = compositionLanguage(brief), ctx = { answers, masterAnswers: doc!.answers, lang };
+          const fields = answerRequestedFields(brief, ctx); record.needsAnswer = fields.needsAnswer;
+          const input = { master, selection, brief, years, variantSeed: alloc.applicationId, approvedTranslations };
+          const texts: ComposedText[] = [];
+          if (alloc.channel === 'email') {
+            const email = composeEmail({ ...input, answers, masterAnswers: doc!.answers });
+            if ('blocked' in email) {
+              if (email.blocked === 'lang_mismatch') { record.status = 'needs_translation'; record.reasons.push('lang_mismatch'); }
+              else block(email.blocked);
+            } else { record.email = email; texts.push(email.subject, email.body); }
+          } else {
+            if (typeof post?.applyUrl !== 'string' || !post.applyUrl) block('missing_apply_url');
+            else if (master.sections.name && !usableClause(master.clauses.find(c => c.id === master.sections.name)!, lang, approvedTranslations)) {
+              record.status = 'needs_translation'; record.reasons.push('lang_mismatch');
+            } else { record.kit = { ...composeKit(input), applyUrl: post.applyUrl }; texts.push(record.kit.cover); }
+          }
+          for (const composed of texts) violations.push(...validateComposed({ composed, master, selection, brief,
+            postText: `${post?.title ?? ''}\n${post?.employerName ?? ''}\n${post?.description ?? ''}`, answers: requestedAnswerValues(ctx), years, approvedTranslations }).violations);
+          if (violations.length) block('validator');
+          const selected = new Set(selectedClauseIds(selection.sections));
+          const translationNeeded = selection.lang !== lang || master.clauses.some(c => selected.has(c.id) && !usableClause(c, lang, approvedTranslations));
+          if (!isBlocked()) {
+            if (translationNeeded) { record.status = 'needs_translation'; record.reasons.push('translation'); }
+            else if (alloc.channel === 'email' && fields.needsAnswer.length) record.status = 'needs_answer';
+          }
         }
-      }
-      record.validation = { validatorVersion: 'val-v1', ok: !violations.length && !isBlocked(), violations, atMs: nowMs };
-      if (!isBlocked() && record.cv && pdf) {
-        const stored = await storeFile({ db, store: deps.blobStore }, { kind: alloc.channel === 'kit' ? 'kit' : 'pdf', subjectKey: subjectId, bytes: pdf, contentType: 'application/pdf' });
-        uploaded = stored.fileId ?? null;
-        if (stored.error) block(stored.error); else record.cv.fileId = stored.fileId;
+        record.validation = { validatorVersion: 'val-v1', ok: !violations.length && !isBlocked(), violations, atMs: nowMs };
+        if (!isBlocked() && record.cv && pdf) {
+          const stored = await storeFile({ db, store: deps.blobStore }, { kind: alloc.channel === 'kit' ? 'kit' : 'pdf', subjectKey: subjectId, bytes: pdf, contentType: 'application/pdf' });
+          uploaded = stored.fileId ?? null;
+          if (stored.error) block(stored.error); else record.cv.fileId = stored.fileId;
+        }
       }
     }
   } catch { block('compose_validate_gate_error'); }

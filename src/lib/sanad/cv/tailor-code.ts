@@ -15,8 +15,11 @@ import { canonical, validateMaster } from './master';
 import { distinctiveTerms, type JobBrief } from './job-brief';
 import { clauseRelevance, selectedClauseIds, termHit } from './job-vocabulary';
 import { extractCertificateMentions } from '../jobs/requirements-extract';
+import type { GeneratedPieces } from './model-piece';
+import { clauseNeedsTranslation } from './clause-language';
 
 export interface TailoredSelection {
+  generated?: GeneratedPieces;
   masterVersion: number; masterHash: string; briefTextHash: string; lang: 'ar' | 'en'; sections: MasterSections;
   dropped: { clauseId: string; reason: 'page_budget' | 'cap' }[];
   needsTranslation: string[]; relevance: Record<string, number>; hash: string;
@@ -36,11 +39,15 @@ export function experienceRecency(sections: MasterSections): string[] {
     return end(b.x).localeCompare(end(a.x)) || (b.x.start ?? '').localeCompare(a.x.start ?? '') || a.index - b.index;
   }).map(({ x }) => x.id);
 }
-function finish(selection: TailoredSelection, master: MasterCv): TailoredSelection {
+export function refreshSelection(selection: TailoredSelection, master: MasterCv): TailoredSelection {
   const ids = new Set(selectedClauseIds(selection.sections));
-  selection.needsTranslation = master.clauses.filter(c => ids.has(c.id) && c.lang !== selection.lang).map(c => c.id);
+  selection.needsTranslation = master.clauses.filter(c => ids.has(c.id) && clauseNeedsTranslation(c, selection.lang)).map(c => c.id);
+  const g = selection.generated;
+  const used = g ? { summary: g.summary?.ok ? g.summary : null,
+    bullets: Object.fromEntries(Object.entries(g.bullets).filter(([id, p]) => ids.has(id) && p.ok)), whyMe: g.whyMe?.ok ? g.whyMe : null } : null;
+  const generated = used && (used.summary || Object.keys(used.bullets).length || used.whyMe) ? { promptVersion: g!.promptVersion, ...used } : null;
   selection.hash = createHash('sha256').update(canonical({ sections: selection.sections, lang: selection.lang,
-    masterHash: selection.masterHash, briefTextHash: selection.briefTextHash })).digest('hex');
+    masterHash: selection.masterHash, briefTextHash: selection.briefTextHash, ...(generated ? { generated } : {}) })).digest('hex');
   return selection;
 }
 export function tailorFromMaster(master: MasterCv, brief: JobBrief, opts: { years: number | null }): TailoredSelection {
@@ -76,7 +83,7 @@ export function tailorFromMaster(master: MasterCv, brief: JobBrief, opts: { year
   for (const course of sections.courses.slice(8)) for (const id of [course.name, course.provider, course.date])
     if (id) selection.dropped.push({ clauseId: id, reason: 'cap' });
   sections.courses = sections.courses.slice(0, 8);
-  return finish(selection, master);
+  return refreshSelection(selection, master);
 }
 export function trimForPages(selection: TailoredSelection, master: MasterCv, overBy: 'one_step'): TailoredSelection {
   if (selection.masterHash !== master.hash || selection.masterVersion !== master.version) throw new Error('Stale selection');
@@ -91,5 +98,5 @@ export function trimForPages(selection: TailoredSelection, master: MasterCv, ove
     break;
   }
   void overBy;
-  return finish(next, master);
+  return refreshSelection(next, master);
 }

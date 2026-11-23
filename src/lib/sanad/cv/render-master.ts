@@ -1,6 +1,7 @@
 import type { MasterCv, YearMonth } from './types';
 import { selectionToCvV2 } from './selection-to-cv';
 import type { TailoredSelection } from './tailor-code';
+import type { ApprovedTranslations } from './segments';
 export { printedFields, MASTER_PRESET } from './selection-to-cv';
 export type { PrintedField } from './selection-to-cv';
 type MapOptions = { lang: 'ar' | 'en'; years: number | null };
@@ -43,9 +44,9 @@ async function renderMappedPdf(mapping: ReturnType<typeof selectionToCvV2>, lang
 
 /** I-T4 may supply years/clock from the approved profile for the same page rule as the master. */
 export async function renderTailoredPdf(master: MasterCv, selection: TailoredSelection,
-  opts: { years: number | null; nowMs: number } = { years: selection.years ?? null, nowMs: Date.now() }) {
+  opts: { years: number | null; nowMs: number; approvedTranslations?: ApprovedTranslations } = { years: selection.years ?? null, nowMs: Date.now() }) {
   if (selection.masterHash !== master.hash || selection.masterVersion !== master.version) throw new Error('Stale selection');
   const mapping = selectionToCvV2(master, selection.sections, selection.lang,
-    { certificationsBeforeEducation: selection.certificationsBeforeEducation });
+    { certificationsBeforeEducation: selection.certificationsBeforeEducation, generated: selection.generated, approvedTranslations: opts.approvedTranslations });
   return renderMappedPdf(mapping, selection.lang, maxPagesFor(opts.years, master, opts.nowMs));
 }

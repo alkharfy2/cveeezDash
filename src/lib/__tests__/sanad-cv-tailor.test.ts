@@ -4,6 +4,7 @@ import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
 import { buildJobBrief, type JobBrief } from '../sanad/cv/job-brief';
 import { tailorFromMaster, targetLanguage, trimForPages, experienceRecency } from '../sanad/cv/tailor-code';
+import { clauseNeedsTranslation } from '../sanad/cv/clause-language';
 import { clauseRelevance, selectedClauseIds, termHit } from '../sanad/cv/job-vocabulary';
 import { jobCoverage } from '../sanad/cv/coverage';
 import { printedFields, selectionToCvV2 } from '../sanad/cv/selection-to-cv';
@@ -45,7 +46,7 @@ async function main() {
         assert.deepEqual(exp.bullets, expected.slice(0, recent.has(exp.id) ? 6 : 3));
       }
       assert(selection.sections.summary.length <= 3); assert(selection.sections.skills.length <= 20); assert(selection.sections.courses.length <= 8);
-      assert.deepEqual(selection.needsTranslation, master.clauses.filter(c => ids.includes(c.id) && c.lang !== selection.lang).map(c => c.id));
+      assert.deepEqual(selection.needsTranslation, master.clauses.filter(c => ids.includes(c.id) && clauseNeedsTranslation(c, selection.lang)).map(c => c.id));
       const before = jobCoverage(master, master.sections, brief), after = jobCoverage(master, selection.sections, brief);
       assert(after.pct >= before.pct, `fixture coverage decreased: ${index}/${brief.postingId}`);
       if (brief.postingId === 'unrelated') assert.equal(after.pct, 0);

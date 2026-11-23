@@ -6,10 +6,11 @@ import { LINKS_TITLE } from './labels';
 import { validateMaster } from './master';
 import type { ClauseLang, MasterCv, MasterSections } from './types';
 import { approvedText, type ApprovedTranslations } from './segments';
+import type { GeneratedPieces, ModelPiece } from './model-piece';
 
 export const MASTER_PRESET = 'classic-professional';
-export interface SelectionMapOptions { certificationsBeforeEducation?: boolean; approvedTranslations?: ApprovedTranslations }
-export interface PrintedField { path: string; clauseIds: string[]; separator: string }
+export interface SelectionMapOptions { certificationsBeforeEducation?: boolean; approvedTranslations?: ApprovedTranslations; generated?: GeneratedPieces }
+export interface PrintedField { path: string; clauseIds: string[]; separator: string; generated?: true; piece?: ModelPiece; clauseId?: string }
 
 /** Display adapter, not a translation. Paths are dot-separated, array indexes are numeric,
  * and roots are profile/document (the document.profile snapshot is the same profile).
@@ -22,6 +23,12 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
   const fields: PrintedField[] = [];
   const text = (path: string, ids: (string | null)[], separator = ''): string => {
     const clauseIds = ids.filter((id): id is string => id !== null);
+    const bulletId = /^profile\.experiences\.\d+\.responsibilities\.\d+\.(?:ar|en)$/.test(path) ? clauseIds[0] : undefined;
+    const piece = path === `profile.summary.${lang}` ? opts.generated?.summary : bulletId ? opts.generated?.bullets[bulletId] : null;
+    if (piece?.ok && piece.lang === lang) {
+      fields.push({ path, clauseIds: piece.cites, separator: '', generated: true, piece, ...(bulletId ? { clauseId: bulletId } : {}) });
+      return piece.text;
+    }
     fields.push({ path, clauseIds, separator });
     return clauseIds.map(id => {
       const clause = byId.get(id);

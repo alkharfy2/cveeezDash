@@ -13,14 +13,14 @@ export { NEUTRAL_WORDS, scanClaimTokens } from './claim-scan';
 export type ViolationCode = 'concat_mismatch' | 'unknown_template' | 'template_altered' | 'unknown_clause' | 'clause_altered'
   | 'clause_not_selected' | 'job_field_mismatch' | 'answer_mismatch' | 'derived_mismatch' | 'model_uncited'
   | 'model_cite_unknown' | 'invisible_chars' | 'foreign_script' | 'uncovered_claim' | 'model_new_content'
-  | 'unexpected_field' | 'stale_master' | 'validator_error';
+  | 'unexpected_field' | 'stale_master' | 'validator_error' | 'model_instruction';
 export interface Violation { code: ViolationCode; segment?: number; path?: string; token?: string; kind?: ClaimKind }
 export interface ValidationResult { ok: boolean; violations: Violation[]; validatorVersion: 'val-v1'; outputHash: string }
 export function validationResult(text: string, violations: Violation[]): ValidationResult {
   return { ok: violations.length === 0, violations, validatorVersion: 'val-v1', outputHash: createHash('sha256').update(text).digest('hex') };
 }
 export interface ValidateComposedInput {
-  composed: ComposedText; master: MasterCv; selection: TailoredSelection | null; brief: JobBrief; postText: string;
+  composed: ComposedText; master: MasterCv; selection: TailoredSelection | null; brief: JobBrief | null; postText: string;
   answers: Partial<Record<AnswerKey, string>>; years: number | null; approvedTranslations?: ApprovedTranslations;
 }
 /** A ref has no independent brief slot: accept the literal code value only. Never infer a ref from prose. */
@@ -79,7 +79,7 @@ export function validateComposed(input: ValidateComposedInput): ValidationResult
         }
         case 'job': {
           const needle = normalizeVerbatim(s.text);
-          if (!needle || !jobFieldValues(brief, s.field).includes(s.text)
+          if (!brief || !needle || !jobFieldValues(brief, s.field).includes(s.text)
             || !` ${normalizeVerbatim(postText)} `.includes(` ${needle} `)) add('job_field_mismatch', index);
           else allowed = [s.text];
           break;
@@ -99,10 +99,14 @@ export function validateComposed(input: ValidateComposedInput): ValidationResult
           break;
         }
         case 'model': {
+          if (/\b(?:ignore|disregard|override)\b.{0,50}\b(?:instructions?|rules?|prompts?)\b|\b(?:system|developer)\s+(?:prompt|message)|\b(?:return|output)\s+(?:only\s+)?json|(?:تجاهل|اهمل).{0,40}(?:التعليمات|القواعد)|(?:تعليمات النظام)/iu.test(s.text)) add('model_instruction', index);
           if (!s.cites.length) add('model_uncited', index);
           for (const id of s.cites) {
             if (!byId.has(id) || !selected.has(id)) add('model_cite_unknown', index);
-            else allowed.push(byId.get(id)!.text);
+            else {
+              allowed.push(byId.get(id)!.text);
+              allowed.push(...Object.values(approvedTranslations ?? {}).filter(t => t.sourceClauseId === id).map(t => t.text));
+            }
           }
           // Check every word, even Arabic content outside the closed claim vocabulary.
           for (const word of contentWords(s.text)) if (!isNeutralWord(word) && !allowed.some(t => wordsCovered(word, t)))

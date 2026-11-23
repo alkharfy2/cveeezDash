@@ -2,10 +2,12 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, validFileId, validSubjectKey } from '../storage/files';
 import type { MasterCv } from './types';
 import { validateMaster } from './master';
+import type { MasterTranslation } from './translate';
 
 export const SANAD_CV_MASTERS_COLLECTION = 'sanad_cv_masters';
 export type MasterAnswers = Partial<Record<'expected_salary' | 'current_salary', { text: string; atMs: number; inboundId: string }>>;
 export interface MasterDoc {
+  translations?: Partial<Record<'ar' | 'en', MasterTranslation>>;
   answers: MasterAnswers;
   convId: string; subjectId: string; current: MasterCv; status: 'draft' | 'awaiting_approval' | 'approved';
   approval: { version: number; hash: string; atMs: number; inboundId: string } | null;

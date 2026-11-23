@@ -14,6 +14,10 @@ import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../sanad
 import { purgeConversation, RETENTION_DAYS } from '../sanad/funnel/purge';
 import { tinyPdf } from './sanad-funnel-fixtures';
 import { sanadLog } from '../sanad/redact';
+import { fakeProvider } from '../sanad/llm/fake';
+import type { SanadStructuredRequest } from '../sanad/llm/types';
+import { requestMasterTranslation, reviewMasterTranslation } from '../sanad/cv/translate';
+import { MODEL_LAYER_PROMPT_VERSION } from '../sanad/cv/model-layer';
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { sanadLog.info('test', 'Skipped tailored applications: FIRESTORE_EMULATOR_HOST not set'); return; }
@@ -98,6 +102,20 @@ async function main() {
     await seed('translation');
     const translation = await prepare('translation', { buildBrief: async () => ({ ...brief, language: 'ar' }) });
     assert.equal(translation.status, 'needs_translation'); assert(translation.reviewReasons.includes('translation'));
+    assert.equal(translation.cv, null, 'pending translations never render or publish a PDF');
+    const translator = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
+      .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: `ترجمة ${c.text}` })) }));
+    const requestedTranslation = await requestMasterTranslation({ db, providers: [translator], clock: () => nowMs }, { convId: 'translation', lang: 'ar' });
+    assert(requestedTranslation.ok && requestedTranslation.translation.status === 'pending_review');
+    assert.equal((await prepare('translation', { buildBrief: async () => ({ ...brief, language: 'ar' }) })).status, 'needs_translation');
+    assert((await reviewMasterTranslation(db, { convId: 'translation', lang: 'ar', masterHash: master.hash, decision: 'approve', by: 'synthetic-admin' })).ok);
+    const translated = await prepare('translation', { buildBrief: async () => ({ ...brief, language: 'ar' }) });
+    assert.equal(translated.status, 'ready'); assert.equal(translated.cv?.lang, 'ar'); assert(translated.validation?.ok);
+    assert(translated.email?.body.segments.some(s => s.kind === 'clause' && s.text.startsWith('ترجمة')));
+    assert.equal(translator.calls.length, 1);
+    assert((await reviewMasterTranslation(db, { convId: 'translation', lang: 'ar', masterHash: master.hash, decision: 'reject', by: 'synthetic-admin' })).ok);
+    const revokedTranslation = await readTailored(db, 'translation_app', { master });
+    assert.equal(revokedTranslation?.status, 'needs_translation'); assert.equal(revokedTranslation.cv, null); assert.equal(revokedTranslation.approval, null);
     await seed('pages'); let pageRenders = 0;
     const over = await prepare('pages', { render: async () => { pageRenders++; return { pdf: Buffer.from(tinyPdf()), pages: 2, squeezed: false, overPageLimit: true }; },
       gate: async () => ({ ok: false, pages: 2, problems: ['too_many_pages'], missing: [], extra: [], minFontPt: 10, warnings: [],
@@ -141,6 +159,26 @@ async function main() {
     await purgeConversation({ db, blobStore }, 'fresh-purge', 'erasure', nowMs);
     assert(!(await db.doc(`${SANAD_TAILORED_COLLECTION}/retired`).get()).exists);
     assert((await db.doc(`${SANAD_TAILORED_COLLECTION}/fresh-purge_earlier_0`).get()).exists);
+    await seed('model-enabled'); await db.doc('sanad_config/tailor').set({ modelLayer: true });
+    const modelBullet = master.sections.experiences[0].bullets[0], rejectedBullet = master.sections.experiences[0].bullets[1];
+    const summary = { text: master.clauses.find(c => c.id === master.sections.summary[0])!.text, cites: [master.sections.summary[0]] };
+    const modelProvider = fakeProvider({ summary: { sentences: [summary] }, whyMe: summary, bullets: [
+      { clauseId: modelBullet, text: master.clauses.find(c => c.id === modelBullet)!.text, cites: [modelBullet] },
+      { clauseId: rejectedBullet, text: 'Managed Kubernetes systems.', cites: [rejectedBullet] },
+    ] });
+    const withModel = await prepare('model-enabled', { modelProviders: [modelProvider] });
+    assert.equal(withModel.status, 'ready'); assert.equal(withModel.modelLayer?.promptVersion, MODEL_LAYER_PROMPT_VERSION);
+    assert.equal(withModel.modelLayer.decisions.summary.status, 'used');
+    assert.equal(withModel.modelLayer.decisions[`bullet:${rejectedBullet}`].status, 'fell_back');
+    assert(withModel.modelLayer.decisions[`bullet:${rejectedBullet}`].violations.includes('model_new_content'));
+    assert(withModel.email?.body.segments.some(s => s.kind === 'model')); assert.equal(modelProvider.calls.length, 1);
+    assert.deepEqual(await prepare('model-enabled', { modelProviders: [modelProvider] }), withModel); assert.equal(modelProvider.calls.length, 1);
+    await conversationRef(db, 'model-enabled').update({ 'state.onboarding.answers.salaryFloorEgp': 654321 });
+    const modelReused = await prepare('model-enabled', { modelProviders: [modelProvider] });
+    assert.equal(modelReused.status, 'ready'); assert.equal(modelReused.selectionHash, withModel.selectionHash); assert.equal(modelProvider.calls.length, 1);
+    await db.doc('sanad_config/tailor').set({ modelLayer: false });
+    const disabled = await prepare('model-enabled', { modelProviders: [modelProvider] });
+    assert.equal(disabled.status, 'ready'); assert(!disabled.email?.body.segments.some(s => s.kind === 'model')); assert.equal(modelProvider.calls.length, 1);
     console.log('✓ application readiness, approval/hash invalidation, idempotence, concurrent review counting, answers, gate retries, input fences and purges');
   } finally { await db.terminate(); await deleteApp(app); }
 }
