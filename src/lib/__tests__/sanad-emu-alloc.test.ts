@@ -334,7 +334,9 @@ async function main() {
         : await deliverKit(db, await application(item.allocId), { deliveryRef: id(), atMs: now + 2 });
       assert.deepEqual(result, { status: 'refused', reason: 'over_cap' });
       assert.equal((await allocation(item.allocId)).releaseReason, 'over_cap');
-      assert.deepEqual(await reserve(item.convId, item.v), { status: 'refused', reason: 'final_release' });
+      // over_cap is re-offerable (an in-flight send may have caused it); the caps themselves still refuse here.
+      const again = await reserve(item.convId, item.v);
+      assert(again.status === 'refused' && again.reason !== 'final_release', JSON.stringify(again));
     }
     await config();
     // F3: merged applied entries block the same customer, even without an applied-map timestamp.
@@ -362,13 +364,30 @@ async function main() {
         const auth = await authoriseSend(db, item.allocId, { owner: prefix, nowMs: appliedAt }); assert(auth.status === 'authorised');
         await checkTime(appliedAt, 'authorised');
         await completeSend(db, item.allocId, { fence: auth.fence, result: 'sent', nowMs: appliedAt + 1000 });
-        await checkTime(appliedAt + 1000, 'consumed');
+        // A late completion keeps the application time (authorisation), never the completion time.
+        await checkTime(appliedAt, 'consumed');
       } else {
         assert.equal((await deliverKit(db, await application(item.allocId), { deliveryRef: id(), atMs: appliedAt })).status, 'updated');
         await checkTime(appliedAt, 'delivered');
       }
     }
 
+    // Round 2: a late approval can't revive an unacknowledged item; a failed send frees the customer's claim on the
+    // inbox; a test kit waits (no release) while the test scope is excluded.
+    const ackLateItem = await offer();
+    assert.deepEqual(await markApproved(db, await application(ackLateItem.allocId), { mode: 'customer', by: prefix, atMs: cairoAt('2026-11-23', '14:00') }),
+      { status: 'refused', reason: 'ack_deadline' });
+    const sharedInbox = `same@${id()}.test`, failC = await customer();
+    const first = await offer(await vacancy({ inbox: sharedInbox }), failC); await approve(first.allocId);
+    const firstAuth = await authoriseSend(db, first.allocId, { owner: prefix, nowMs: now }); assert(firstAuth.status === 'authorised');
+    assert.equal((await completeSend(db, first.allocId, { fence: firstAuth.fence, result: 'failed_definite', nowMs: now })).status, 'updated');
+    const second = await offer(await vacancy({ inbox: sharedInbox }), failC); await approve(second.allocId);
+    assert.equal((await authoriseSend(db, second.allocId, { owner: prefix, nowMs: now })).status, 'authorised');
+    const testKit = await offer(await vacancy({ channel: 'kit' }), await customer(true));
+    await config({ includeTest: false });
+    assert.deepEqual(await deliverKit(db, await application(testKit.allocId), { deliveryRef: id(), atMs: now }), { status: 'refused', reason: 'test_excluded' });
+    assert.equal((await allocation(testKit.allocId)).state, 'reserved');
+    await config();
     // F5/F6/F11: re-match policy, profile, freshness and CANONICAL aliases at every transaction boundary.
     const oldMatchConfig = await db.doc('sanad_config/match').get();
     try {

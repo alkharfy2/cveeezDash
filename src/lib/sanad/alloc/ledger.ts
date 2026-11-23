@@ -236,6 +236,8 @@ export async function markApproved(db: Firestore, applicationId: string, opts: {
     if (a.approvedAtMs !== null) return { status: 'already' };
     if (a.approvalDeadlineMs === null || opts.atMs >= a.approvalDeadlineMs) return refused('approval_deadline');
     if (opts.mode === 'autopilot' && a.needsApproval) return refused('customer_approval_required');
+    // The 13:00 rule holds even if the sweeper hasn't run: a late approval can't revive an unacknowledged item.
+    if (a.digestDeliveredAtMs === null && opts.atMs >= a.ackDeadlineMs) return refused('ack_deadline');
     tx.update(allocRef(db, a.allocId), { approvedAtMs: opts.atMs, digestDeliveredAtMs: a.digestDeliveredAtMs ?? opts.atMs, approvalMode: opts.mode, updatedAtMs: opts.atMs,
       history: historyFor(a, { state: a.state, atMs: opts.atMs, by: opts.by, reason: 'approved' }) });
     return { status: 'updated' };
@@ -324,7 +326,9 @@ async function planConsumption(db: Firestore, tx: Transaction, a: Allocation, no
   const events: GuaranteeProgressInput[] = a.channel === 'kit' ? [{ kind: 'kit_delivered', atMs: nowMs }]
     : [{ kind: 'email_send', atMs: a.authorisedAtMs ?? nowMs }, { kind: 'approved_send', atMs: a.authorisedAtMs ?? nowMs }];
   const guarantee = a.scope === 'live' ? await planGuaranteeProgress(db, tx, a.convId, events) : () => {};
-  return () => { writeSlots(tx, a, slots, a.channel === 'kit' ? 'delivered' : 'consumed', nowMs); guarantee(); };
+  // An email applied when it was authorised: a late completion or review must not restart the 30/60-day clocks.
+  const appliedAtMs = a.channel === 'email' ? a.authorisedAtMs ?? nowMs : nowMs;
+  return () => { writeSlots(tx, a, slots, a.channel === 'kit' ? 'delivered' : 'consumed', appliedAtMs); guarantee(); };
 }
 async function finishSend(db: Firestore, tx: Transaction, a: Allocation,
   opts: { result: 'sent' | 'failed_definite' | 'ambiguous'; sendRef?: string; nowMs: number; by: string }): Promise<SimpleResult> {
@@ -335,7 +339,14 @@ async function finishSend(db: Firestore, tx: Transaction, a: Allocation,
   if (opts.result === 'failed_definite') {
     const slots = await readSlots(db, tx, a, opts.nowMs);
     if (!slots) return refused('ambiguous_identity');
+    // Nothing reached the inbox: drop this customer's re-apply claim on it (the 7-day send count stays — conservative).
+    const inboxRef = a.inboxKey ? db.doc(`${ALLOC_COL.inbox}/${scopedKey(a.scope, a.inboxKey)}`) : null;
+    const inbox = inboxRef ? (await tx.get(inboxRef)).data() as InboxLedger | undefined : undefined;
     writeRelease(db, tx, a, slots, 'send_failed', opts.by, opts.nowMs);
+    if (inboxRef && inbox?.customers && inbox.customers[a.convId] === a.authorisedAtMs) {
+      const { [a.convId]: _dropped, ...customers } = inbox.customers;
+      tx.set(inboxRef, { ...inbox, customers });
+    }
   } else {
     const write = await planConsumption(db, tx, a, opts.nowMs);
     if (!write) return refused('ambiguous_identity');
@@ -374,6 +385,7 @@ export async function deliverKit(db: Firestore, applicationId: string, opts: { d
     };
     const expired = sweepReason(a, now);
     if (expired && expired !== 'review') return release(expired);
+    if (a.scope === 'test' && !c.includeTest) return refused('test_excluded');
     const sub = (await tx.get(db.doc(`sanad_subscriptions/${a.convId}`))).data() as Subscription | undefined;
     if (!paying(sub, now) || (sub!.test === true ? 'test' : 'live') !== a.scope) return release('subscription_inactive');
     const state = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data()?.state as FunnelState | undefined;

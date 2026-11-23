@@ -19,7 +19,8 @@ const schema = z.object({
   if (c.ackDeadlineLocal < c.workStartLocal || c.ackDeadlineLocal > c.workEndLocal)
     ctx.addIssue({ code: 'custom', message: 'ackDeadline must be inside working hours' });
   const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
-  if (minutes(c.ackDeadlineLocal) - minutes(c.runAtLocal) < 30)
+  // Strictly more than 30 minutes: the cron and digestYmdFor treat ackDeadline − 30 min as an exclusive cut-off.
+  if (minutes(c.ackDeadlineLocal) - minutes(c.runAtLocal) <= 30)
     ctx.addIssue({ code: 'custom', message: 'runAt must precede ackDeadline by at least 30 minutes' });
 });
 export type AllocConfig = z.infer<typeof schema>;

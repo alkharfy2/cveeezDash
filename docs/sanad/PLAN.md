@@ -773,7 +773,54 @@ The conversation engine is a transport-free state machine. **Its first transport
   - STOP racing dispatch, campaigns and follow-ups;
   - a non-Sanad conversation on 99 is unchanged.
 
-### Phase H — Allocate (H3, H4) · M
+### Phase H — Allocate (H3, H4) · M ✅ built, inert
+
+**Status 2026-11-23** (the handoff to the next phase):
+- **Built** (Codex implemented from Claude's briefs; Claude reviewed every diff and ran every suite):
+  - b02ac72 — H4 ledger `src/lib/sanad/alloc/` + H3 batch:
+    - `sanad_allocations/{allocId}`, one per scope + customer + vacancy, with a versioned `applicationId`.
+    - Email items: reserved → digest delivered → approved → `authoriseSend` (fenced 90 s lease) → `completeSend` (sent / failed_definite / ambiguous → `needsReview`, never resent) or `resolveReview`.
+    - Kits: reserved → `deliverKit` (consumes) → `reportKitSubmission` («قدّمت N», idempotent, no slot) → `recordOutcome`.
+    - Cap docs: `sanad_alloc_vacancy`, `sanad_alloc_employer` (backstop + re-apply map), `sanad_alloc_inbox` (7-day sends + customers), `sanad_alloc_customer_day`.
+    - Planner: `batch.ts` (deterministic global greedy: fresh first, then score, tie-break, ≤ 1 per customer per employer+role). Loader: `snapshot.ts`. Fenced daily run: `run.ts`, recorded in `sanad_alloc_runs/{digestYmd}`.
+    - Cron `/api/cron/sanad-allocate` every 10 min (sweep + the daily run between `runAtLocal` 08:45 and the 12:30 cut-off on working days). Admin API `/api/sanad/allocations`.
+  - 9d102bd — H-T3: the admin page `/dashboard/sanad/allocations` «توزيع الوظائف» (status, «خطة تجريبية» = plan without writing, «وزّع دلوقتي», settings, reservations with «إلغاء الحجز» / «اتبعت» / «ما اتبعتش»), plus nav links on the other Sanad pages.
+  - 3a0b8b4 — review fixes (below).
+- **Decisions taken in this phase (Claude):**
+  - **Caps (brief §8):**
+    - 3 per vacancy.
+    - 3 per canonical employer + role in 30 days, counted from the application time.
+    - 10 per HR inbox in any 7 days.
+    - 5 sends per customer per Cairo day.
+    - 60-day re-apply, per canonical employer + role AND per apply inbox, so the same job reaching the pool twice (an inbox-keyed Telegram post and a website post, PLAN §9) can't be applied to twice.
+    - Config `sanad_config/alloc` may lower a cap, never raise it. Every cap is checked at reservation AND again at the moment of applying (send / kit delivery), so an employer merge or a lowered cap can't overshoot.
+  - **Test (simulator / dry) subscriptions** allocate in a separate 'test' scope: they never use live capacity.
+  - **Deadlines:**
+    - The digest day is today before 12:30 on a working day, otherwise the next working day.
+    - An item expires at 13:00 with no delivered ack (an approval counts as one), or at the end of the working day (17:00) if not approved. A kit expires at the end of its day.
+    - Released for ack timeout, kit not delivered, subscription inactive, or a cap reached at the moment of applying (`over_cap` / `merged_over_cap`, which an in-flight send may cause) → may be offered again (version + 1; reservation re-checks every cap). Any other release is final for that customer + vacancy.
+    - A late approval can't revive an item past 13:00 without a delivered ack. A failed send frees the customer's claim on that inbox, but its 7-day count stays.
+  - **Re-check at reserve, send and kit delivery:** subscription, STOP / erasure / apply consent (a temporary hand-off to the team only waits), source posting and its single inbox, canonical employer, the current match (policy + canonical aliases) and the 10-day age limit.
+  - **An in-flight send is never released blindly:** staff answer «اتبعت» / «ما اتبعتش».
+  - **Merges:** an employer fold consolidates the employer ledgers in the same transaction (closes §9 B3-R7). Guarantee progress is counted in the same transaction as the send or delivery, at the send time.
+  - **Off by default:** `sanad_config/alloc.enabled = false`. While off, the cron does 1 read per tick; when on and idle, about 6.
+- **Rules later phases rely on:**
+  - Phase J (digest) lists only `reserved` items of the day; it must pass the `applicationId` to `markDigestDelivered`, `markApproved` and `deliverKit`, and use `authoriseSend` → `completeSend` around every Gmail send (Phase C sender).
+  - Customer replies («1 3», «كله», «قدّمت 2») map to `applicationId`s of that digest only.
+  - Allocation needs funnel stage 'active' (onboarding done) and, for email, `applyConsent` granted.
+- **Reviewed:**
+  - Gemini 3.8 Flash low: 5 findings, all rejected after checking the code. The "read after write" isn't there, scopes are separate by design, and DST only touches midnight.
+  - Codex xhigh: 14 findings (13 major), all accepted and fixed in 3a0b8b4 (full text `docs/sanad/reviews/halloc1-*.md`).
+  - Codex round 2 (narrow, on the fix commit): 10 of 14 confirmed fixed. 4 incomplete plus 2 new, all real and fixed inline by Claude: late approval past 13:00, the exact 30-minute config boundary, a late completion restarting the 30/60-day clocks, `over_cap` made re-offerable, a failed send's inbox claim, test kits while test scope is off. Each has a test (`halloc2-codex.md`). **Loop closed:** nothing critical or major is open in code that runs today.
+  - Claude's own fixes before the review: a hand-off pauses instead of cancelling; an authorised item can't be released; the vacancy loader runs 20 at a time.
+- **Tests:** `npx tsc --noEmit` clean; all `npm test -- sanad-` suites; 21/21 Sanad emulator suites (new: `sanad-emu-alloc` — every cap, races, midnight, merges, kits, versions, deadlines; `sanad-emu-alloc-run` — plan writes nothing, run = plan, fenced concurrent runs, partial / stale runs). `sanad-emu-gateway-dispatch` failed once under full-suite load and passed alone (Phase E code, untouched; known flake). `sanad-emu-alloc` failed once in four runs (passed the other three).
+- **Visual check:** «توزيع الوظائف» on production at 1366 px (view and «خطة تجريبية» only; nothing saved or run): status «تجربة – مفيش إرسال», switch «موقوف», plan 0 subscribers / 0 proposals, no console errors. Number inputs fixed to western digits.
+- **Live:** code deployed, inert; indexes deployed 2026-11-23 (additive).
+- **Known limits:**
+  - The snapshot ranks on the vacancy's own names; canonical aliases are checked at reservation (a refused item just loses that run's slot).
+  - A released reservation still counts toward that day's reservation count.
+  - Kit delivery isn't gated on working hours (kits go with the 19:00 summary).
+  - Proposals are computed for at most 200 vacancies a run.
 
 - **H3 Batch allocation per canonical vacancy:** eligibility snapshot → descending score → deterministic tie-break → reserve the top ≤ 3 (F16). It covers email jobs and kits, and an ambiguous identity is never allocated (B5).
 - **H4 Reservation ledger**
@@ -961,7 +1008,8 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 
 **Known limits of the Phase B pool, to close before allocation (Phase H)** — from code reviews B1–B3 (`docs/sanad/reviews/b*-codex.md`):
 - **Cross-source double count.** A Telegram post with no employer name is keyed by its apply inbox, and is never matched to a website employer, because an agency's inbox says nothing about the client (B3-R1). So the same job on Telegram and JSearch can count twice in the supply report until the Phase F LLM parse supplies the employer name.
-- **Folded employers.** When a provisional employer is folded into another (`mergedInto`), the report counts its old vacancies once. Stored postings, vacancies and round pointers keep the old id, so allocation must resolve `mergedInto` before reserving any slot (B3-R7).
+  - *Phase H mitigation (2026-11-23):* allocation never lets one customer apply to the same apply inbox twice within the re-apply window, and each inbox has its own 7-day cap, so a double-counted job can't double-apply a customer. The vacancy cap (3) can still be reached twice across the two records until the employer is named.
+- ~~**Folded employers.** When a provisional employer is folded into another (`mergedInto`), the report counts its old vacancies once. Stored postings, vacancies and round pointers keep the old id, so allocation must resolve `mergedInto` before reserving any slot (B3-R7).~~ — closed by Phase H: every ledger operation resolves `mergedInto`, and an employer fold consolidates the allocation ledgers in the same transaction.
 - **Soft deadline.** The run deadline is checked between steps. A single slow Firestore transaction can overrun it, which is harmless for a dry run (B3-R5).
 
 ---

@@ -1,7 +1,9 @@
 import type { Allocation, AllocHistory, BackstopEntry, EmployerLedger, ReleaseReason } from './types';
 export const DAY_MS = 86_400_000;
 export function isReofferable(reason: ReleaseReason | null): boolean {
-  return reason === 'ack_timeout' || reason === 'kit_undelivered' || reason === 'subscription_inactive';
+  // over_cap / merged_over_cap may be caused by sends still in flight; reserve re-checks every cap anyway.
+  return reason === 'ack_timeout' || reason === 'kit_undelivered' || reason === 'subscription_inactive'
+    || reason === 'over_cap' || reason === 'merged_over_cap';
 }
 export function pruneBackstop(entries: readonly BackstopEntry[], nowMs: number): BackstopEntry[] {
   return entries.filter(e => e.state === 'reserved' || e.state === 'authorised' || e.atMs > nowMs - 30 * DAY_MS)

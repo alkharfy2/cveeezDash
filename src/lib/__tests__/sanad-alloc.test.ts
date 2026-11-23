@@ -9,7 +9,9 @@ import type { Allocation, BackstopEntry, ReleaseReason } from '../sanad/alloc/ty
 assert.deepEqual(parseAllocConfig({}), { ok: true, config: C });
 assert.equal(C.enabled, false); assert.equal(C.includeTest, true);
 // F14: a full half hour is required, including across an hour boundary.
-assert.equal(parseAllocConfig({ runAtLocal: '12:30', ackDeadlineLocal: '13:00' }).ok, true);
+assert.equal(parseAllocConfig({ runAtLocal: '12:29', ackDeadlineLocal: '13:00' }).ok, true);
+// Exactly 30 minutes leaves an empty cron window (the cut-off is exclusive).
+assert.equal(parseAllocConfig({ runAtLocal: '12:30', ackDeadlineLocal: '13:00' }).ok, false);
 assert.equal(parseAllocConfig({ runAtLocal: '12:31', ackDeadlineLocal: '13:00' }).ok, false);
 assert.equal(parseAllocConfig({ runAtLocal: '12:59', ackDeadlineLocal: '13:00' }).ok, false);
 for (const [key, max, min] of [['perVacancy', 3, 1], ['perEmployerRole30d', 3, 1], ['perInbox7d', 10, 1],
@@ -50,7 +52,7 @@ console.log('✓ Cairo winter/summer offsets, DST transitions, calendar and dige
 
 const reasons: ReleaseReason[] = ['ack_timeout', 'unapproved', 'kit_undelivered', 'declined', 'subscription_inactive',
   'vacancy_changed', 'send_failed', 'merged_over_cap', 'over_cap', 'admin'];
-for (const reason of reasons) assert.equal(isReofferable(reason), ['ack_timeout', 'kit_undelivered', 'subscription_inactive'].includes(reason));
+for (const reason of reasons) assert.equal(isReofferable(reason), ['ack_timeout', 'kit_undelivered', 'subscription_inactive', 'over_cap', 'merged_over_cap'].includes(reason));
 assert.equal(isReofferable(null), false);
 const now = cairoAt('2026-11-23', '10:00');
 assert.equal(inReapplyWindow(now - 59 * DAY_MS, now, 60), true);
