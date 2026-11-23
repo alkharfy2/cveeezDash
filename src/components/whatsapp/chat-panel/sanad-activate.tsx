@@ -121,7 +121,9 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
           <label className="block space-y-1"><span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.plan')}</span>
             <select className="w-full rounded-md border bg-background px-2 py-1.5 text-sm" value={plan?.id ?? ''} disabled={pending}
               onChange={e => setPlanId(e.target.value)}>
-              {plans.map(p => <option key={p.id} value={p.id}>{p.labelAr} – {p.priceEgp ?? '—'} {t('inbox.sanad.activate.egp')} – {p.durationDays} {t('inbox.sanad.activate.days')}</option>)}
+              {/* The owner's label often names the duration already («… – 30 يوم»): don't repeat it. */}
+              {plans.map(p => <option key={p.id} value={p.id}>{p.labelAr} – {p.priceEgp ?? '—'} {t('inbox.sanad.activate.egp')}
+                {p.labelAr.includes(String(p.durationDays)) ? '' : ` – ${p.durationDays} ${t('inbox.sanad.activate.days')}`}</option>)}
             </select></label>
           {plan && data.profileTrack && plan.track !== data.profileTrack && <p className="text-xs text-destructive">{t('inbox.sanad.activate.track_warning')}</p>}
           {renewal && data.subscription?.endsAtMs && plan && <p className="text-xs text-muted-foreground">
