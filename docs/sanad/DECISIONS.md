@@ -207,8 +207,18 @@ The owner answered the original `AUDIT.md` summary point by point and delegated 
 4. Rotate the R2 keys.
 5. Choose a night window for closing the WAHA port.
 
+### Round 11 follow-up, 2026-11-23
+
+| # | Topic | Decision |
+|---|---|---|
+| 50 | Kashier keys | **Live keys only, no sandbox** (owner). Testing means two things: creating payment sessions, which charges nothing, and one staff payment of a few EGP, refunded from the Kashier dashboard. |
+| 51 | R2 keys | **Rotation waits until development ends** (owner). Checked on 2026-11-23 without printing the key: the access key in git history (`fix-r2-env.ps1`, `ede2257`) **is still the live key** in the VPS `.env`, and the GitHub repo is private. Claude can't rotate it (it needs the Cloudflare dashboard). It goes on the **pre-pilot checklist: rotate before the first real Sanad customer (Phase L).** |
+| 52 | WAHA port window | **03:00 Cairo** (owner). It runs as a one-off systemd timer on **2026-11-24 01:00 UTC** (`cveeez-waha-close.timer`). <br>**How: WAHA is never restarted.** <br>1. `docker network connect` joins it to `cveeez-dash_default` as `waha`. <br>2. The app's `WAHA_BASE_URL` becomes `http://waha:3000`, with a blue/green rollout of the same image. <br>3. A probe from the new slot checks the session list. <br>4. `deploy/vps/waha-fw.sh` drops traffic to 3000 arriving on `eth0` (IPv4 through `DOCKER-USER`, IPv6 through `INPUT`), and the boot unit `cveeez-waha-fw.service` keeps the rule after a reboot. <br>5. `do_update.sh` will publish on 127.0.0.1 only and rejoin the network. <br>**Safety:** steps 1–3 roll back on their own (old `.env`, old slot). The result goes to the admin bell and `/var/log/cveeez-waha-close.log`. Preflight passed on 2026-11-23 (7 sessions, 5 WORKING, 3.1 GB free). <br>**Unknown client:** `169.58.223.101` (Contabo `vmi3679821`) opens TCP connections to :3000. No WAHA session or webhook points to another host, so it looks like a scanner. `cveeez-waha3000-watch` logs paths and sources (never headers) to `/var/log/cveeez-waha3000-watch.log` until the change. |
+
 ## Still open
 
-1. The missing attendance session (side finding above). The public WAHA port is decided (#49) and waits for a window.
-2. ~~Sanad's backup number (#11)~~: superseded by #30 (no backup number).
-3. Whether Kashier's `wallet` method includes Vodafone Cash (#42).
+1. The missing attendance session (side finding above).
+2. After 2026-11-24 03:00: confirm from outside that port 3000 is closed, and update `deploy/vps/README.md` (WAHA is internal now).
+3. ~~Sanad's backup number (#11)~~: superseded by #30 (no backup number).
+4. Whether Kashier's `wallet` method includes Vodafone Cash (#42).
+5. R2 key rotation before the first real Sanad customer (#51).
