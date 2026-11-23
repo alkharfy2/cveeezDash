@@ -2,11 +2,13 @@ import { ProfileSchema, type Profile } from '../../cv-v2/schema/profile';
 import { DocumentSchema, type Document } from '../../cv-v2/schema/document';
 import type { BilingualText } from '../../cv-v2/schema/bilingual';
 import { CLASSIC_PROFESSIONAL } from '../../cv-v2/presets/classic-professional';
+import { LINKS_TITLE } from './labels';
 import { validateMaster } from './master';
 import type { ClauseLang, MasterCv, MasterSections } from './types';
+import { approvedText, type ApprovedTranslations } from './segments';
 
 export const MASTER_PRESET = 'classic-professional';
-export interface SelectionMapOptions { certificationsBeforeEducation?: boolean }
+export interface SelectionMapOptions { certificationsBeforeEducation?: boolean; approvedTranslations?: ApprovedTranslations }
 export interface PrintedField { path: string; clauseIds: string[]; separator: string }
 
 /** Display adapter, not a translation. Paths are dot-separated, array indexes are numeric,
@@ -24,7 +26,7 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
     return clauseIds.map(id => {
       const clause = byId.get(id);
       if (!clause) throw new Error('Unknown master clause');
-      return clause.text;
+      return approvedText(id, clause.text, opts.approvedTranslations);
     }).join(separator);
   };
   // Keep the entire field on the render side, irrespective of each clause's language.
@@ -74,7 +76,7 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
   // Links alone need a custom section: the social-links block repeats label + URL.
   // One compact block, all links together, no per-language runs or blank paragraphs.
   if (s.contact.links.length) blocks.push({ id: 'master-links', type: 'custom-text', column: 'main',
-    order: 0, visible: true, style: { customTitle: { ar: 'روابط', en: 'Links' } },
+    order: 0, visible: true, style: { customTitle: { ...LINKS_TITLE } },
     customContent: bi(`document.blocks.${blocks.length}.customContent`, s.contact.links, '\n') });
   blocks.forEach((b, i) => { b.order = i; });
   const document = DocumentSchema.parse({ ...structuredClone(CLASSIC_PROFESSIONAL), id: 'sanad-master', userId: 'sanad',

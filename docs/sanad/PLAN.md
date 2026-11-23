@@ -1016,6 +1016,7 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 - Sanad's sub-cap on 99 (default 30/day, set from E7).
 - Telegram allowlist.
 - Other gateway numbers after the 99 week.
+- **Arabic PDF text layer (found in Phase I, 2026-11-23).** The cv-v2 renderer (Chromium) stores Arabic as presentation-form glyphs in visual order. The page looks right, but copied or ATS-extracted Arabic comes out letter-reversed, with some words in logical order. This affects every Arabic CVeeez PDF, not only Sanad's. Sanad's PDF gate tolerates it (token-level matching, warning `arabic_visual_text_layer`). A real fix needs a renderer change in both repos (e.g. a ToUnicode/ActualText post-process); this is an owner decision.
 - ~~Accountant plan price (DECISIONS #32)~~ — closed by #36: every price is set by the owner on «باقات سند»; accountant plans can't be sold until priced.
 
 **Known limits of the Phase B pool, to close before allocation (Phase H)** — from code reviews B1–B3 (`docs/sanad/reviews/b*-codex.md`):
