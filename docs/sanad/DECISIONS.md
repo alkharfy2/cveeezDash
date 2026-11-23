@@ -175,6 +175,13 @@ The owner proposed running Sanad on the dashboard's existing WhatsApp instead of
 |---|---|---|
 | 36 | Plan prices | **Prices are not fixed.** Every plan's price is config that the owner edits from the dashboard («باقات سند», `/dashboard/sanad/plans`). The activation charges the plan's price at that moment, recorded in the activation and the sale; a later change doesn't touch existing subscriptions. A plan with no price can't be sold. This closes the "accountant price" item (#32, PLAN §9): the owner sets it on the page whenever ready. Seed values: engineers 990 / 750 (renewal or past buyer) from the brief; accountants empty until the owner sets them. |
 
+## Round 10, 2026-11-23 (Phase I)
+
+| # | Topic | Decision |
+|---|---|---|
+| 37 | Source of the CV Sanad tailors from | **Sanad builds a "master CV" automatically from the customer's own CV** (owner chose option أ). It copies the customer's own wording into an ATS layout; it doesn't write new content. The customer gets it as a PDF on WhatsApp and must approve it («1 تمام / 2 عدّل») before any application. It is stored in the cv-v2 shape, so a designer-made version can replace it later without a rebuild. A designer task per subscriber (option ب) was not chosen. |
+| 38 | Tailoring quality | Owner: the CV build must be **strong, fitting and genuinely tailored to each job**; Claude may use the cveeez site's builder or an open-source one if the current one is weak. **Finding:** the dashboard's renderer *is* the cveeez site's cv-v2 engine, vendored and checksum-locked in Aug 2026. Its Arabic shaping and ATS text layer were already measured, and it has a code-only ATS scorer that accepts job keywords. So it is kept. **The work goes into the content, in two layers:** <br>• **Code layer, always on:** pick the customer's own title that fits the job; order bullets, skills and certificates by the job's keywords; fit the page rule; measure ATS keyword coverage before and after. <br>• **Model layer, when a paid provider is funded:** a summary aimed at this job, and rewrites of a few bullets that bring the job's terms forward. Each sentence cites the clauses it rests on, and a code validator rejects anything not in those clauses. A rejected piece falls back to the customer's original line, so the CV still goes out. |
+
 ## Still open
 
 1. Side findings above: the public WAHA port and the missing attendance session.

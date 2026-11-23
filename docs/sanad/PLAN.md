@@ -834,7 +834,19 @@ The conversation engine is a transport-free state machine. **Its first transport
   - L2: allocation and dispatch racing, merges with reservations, midnight rollover, duplicate reservations.
   - L1: one negative test per cap.
 
-### Phase I — Tailor + validate + PDF (R6) · L (highest product risk)
+### Phase I — Tailor + validate + PDF (R6) · L (highest product risk) 🟡 in progress
+
+**Build plan 2026-11-23** (DECISIONS #37, #38). Code lives in `src/lib/sanad/cv/`; one commit per task.
+
+| Task | What |
+|---|---|
+| I-T1 | **Master CV.** Copy-only extraction from the customer's own CV, using the paid budget and Sanad providers only. Every text leaf is a clause `{id, lang, text, kind, verbatim}`, checked by code against the CV's text layer. Stored in `sanad_cv_masters` (versioned and hashed). Mapped to a cv-v2 Profile + Document and rendered by `renderCvPdf` (ATS preset, no photo, Sanad concurrency 1). The page rule comes from years. The PDF goes to private storage. Covered by purge, erasure and the authz matrix. |
+| I-T2 | **Job brief + code tailoring.** A cached brief per posting: the `parse.ts` fields (language, subject instruction, requested fields) plus code keywords (roles, skills, certificates, post terms). Code-layer selection: the best of the customer's own titles; experiences stay reverse-chronological; bullets, skills and certificates are ordered by relevance; trimmed to the page budget. ATS coverage before and after, via `computeAtsScore` with `ctx.jd`. |
+| I-T3 | **Claim validator (I3) + PDF gate (I4).** A provenance validator: each segment must be a template, a clause, a job field or an answer, plus an independent scan for numbers, dates, contacts, Latin tokens, vocab, employers, degrees and seniority words. At least 50 planted cases, with 0 misses. The PDF gate runs on the extracted text: every clause and section is present and nothing is added; no presentation-form glyphs; the page rule; a minimum font size; no clipping. |
+| I-T4 | **Email + kit + record.** A code-template email, ≤ 120 words, in the post's language, with the exact subject instruction and the requested fields from onboarding answers; a missing answer → `needs_answer`. Kit text. The `sanad_tailored/{applicationId}` record: versions and hashes, and any change invalidates validation and approval. `prepareApplication()` for Phase J. |
+| I-T5 | **Model layer.** A tailored summary, up to 6 bullet rewrites and one "why me" email sentence. Each cites clause ids and is validated; a failed piece falls back to the original. Translation per master version and language, held for one bilingual review. |
+| I-T6 | **Master approval in the funnel.** After apply consent → stage `cv_review` → PDF to the customer → «1 تمام» → `active`, or «2 عدّل» → correction (≤ 3 rounds). A `document` reply kind for the simulator and the gateway, sent as private bytes and never by URL (S12). |
+| I-T7 | **Admin page «تفصيل السيرة»** + I5 eval scripts. Synthetic CVs × real pool posts: the master, the tailored PDF, the email, the kit, validator results, ATS before and after, model changes vs fallbacks; translation and master review actions. This is the tool for the exit gate. |
 
 - **I1 Tailoring:** selecting and reordering confirmed clauses is preferred. New paraphrase or translation only if every claim can be traced; otherwise it goes to reviewer review (K3).
 - **I2 Outputs**
