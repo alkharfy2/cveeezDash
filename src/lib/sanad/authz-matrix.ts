@@ -21,6 +21,8 @@ export const SANAD_ENTRY_POINTS: readonly {
     note: 'Explicit admin role after requireOperator gates inventory, counts and mode changes.' },
   { path: 'src/app/dashboard/sanad/plans/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
     note: 'Plans, prices, seats and subscribers are read and changed only through the admin /api/sanad/plans route.' },
+  { path: 'src/app/dashboard/sanad/allocations/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
+    note: 'Allocation status, plans, config, reservations and review decisions only use the admin /api/sanad/allocations route.' },
   { path: 'src/app/dashboard/sanad/gateway/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
     note: 'Inventory and settings only use the admin Sanad API; no browser Firebase data access.' },
   { path: 'src/app/api/cron/sanad-purge/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
