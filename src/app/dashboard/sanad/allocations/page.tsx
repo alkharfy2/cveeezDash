@@ -33,9 +33,11 @@ const RUN_STATES: Record<AllocationRunDoc['state'], string> = { leased: 'شغّ�
 const RELEASE_REASONS: Record<ReleaseReason, string> = {
   ack_timeout: 'الرسالة ما وصلتش لحد 1 الضهر', unapproved: 'ما وافقش في نفس اليوم', kit_undelivered: 'الملف ما اتسلّمش',
   declined: 'رفض / وقف', subscription_inactive: 'الاشتراك مش شغّال', vacancy_changed: 'الوظيفة اتغيّرت',
-  send_failed: 'الإرسال فشل', merged_over_cap: 'الشركة اتدمجت وعدّت الحد', admin: 'اتلغى من الإدارة',
+  send_failed: 'الإرسال فشل', merged_over_cap: 'الشركة اتدمجت وعدّت الحد', over_cap: 'عدّى الحد', admin: 'اتلغى من الإدارة',
 };
 const REFUSED: Record<string, string> = {
+  match_changed: 'الوظيفة ما بقتش مناسبة', customer_inbox_reapply: 'العميل قدّم على نفس الإيميل قبل كده',
+  lost_lease: 'التوزيع اتنقل لتشغيل أحدث', stale_version: 'نسخة قديمة من الحجز', over_cap: 'عدّى الحد',
   subscription_inactive: 'الاشتراك مش شغّال', test_excluded: 'مشترك تجريبي مستبعد', final_release: 'حجز اتلغى نهائي',
   funnel_inactive: 'مسار العميل مش نشط', no_apply_consent: 'مفيش موافقة على التقديم', ambiguous_identity: 'هوية الشركة مش واضحة',
   vacancy_ineligible: 'الوظيفة مش مؤهلة', source_ineligible: 'مصدر الوظيفة مش مؤهل', conflicting_contacts: 'بيانات التواصل متعارضة',
@@ -202,7 +204,9 @@ export default function SanadAllocationsPage() {
       if (config.workStartLocal >= config.workEndLocal) errors.push('بداية العمل لازم تكون قبل نهاية العمل');
       if (config.ackDeadlineLocal < config.workStartLocal || config.ackDeadlineLocal > config.workEndLocal)
         errors.push('موعد تأكيد الاستلام لازم يكون داخل ساعات العمل');
-      if (config.runAtLocal >= config.ackDeadlineLocal) errors.push('موعد التوزيع لازم يكون قبل موعد تأكيد الاستلام');
+      const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+      if (minutes(config.ackDeadlineLocal) - minutes(config.runAtLocal) < 30)
+        errors.push('موعد التوزيع لازم يكون قبل آخر موعد للاستلام بنص ساعة على الأقل');
     }
     setSaveErrors(errors); setNotice('');
     if (errors.length) return;
@@ -276,7 +280,7 @@ export default function SanadAllocationsPage() {
           disabled={pending} onClick={() => setSettingsOpen(open => !open)}>الإعدادات</Button></div></CardHeader>
         {settingsOpen && <CardContent id="allocation-settings" className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{NUMBER_FIELDS.map(({ key, label, min, max }) => <label key={key} className="block min-w-0 space-y-1">
-            <span className="text-sm">{label}</span><Input type="number" dir="ltr" inputMode="numeric" min={min} max={max} step={1}
+            <span className="text-sm">{label}</span><Input dir="ltr" inputMode="numeric" /* type="number" renders Arabic-Indic digits under lang=ar */
               disabled={pending} value={draft[key]} onChange={e => setDraft({ ...draft, [key]: e.target.value })} />
             <span className="text-xs text-muted-foreground">من {min} لـ {max}</span></label>)}</div>
           <p className="text-xs text-muted-foreground">كل المواعيد بتوقيت القاهرة؛ اكتب ساعة:دقيقة زي 08:45.</p>

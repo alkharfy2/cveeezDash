@@ -18,7 +18,9 @@ const schema = z.object({
   if (c.workStartLocal >= c.workEndLocal) ctx.addIssue({ code: 'custom', message: 'workStart must precede workEnd' });
   if (c.ackDeadlineLocal < c.workStartLocal || c.ackDeadlineLocal > c.workEndLocal)
     ctx.addIssue({ code: 'custom', message: 'ackDeadline must be inside working hours' });
-  if (c.runAtLocal >= c.ackDeadlineLocal) ctx.addIssue({ code: 'custom', message: 'runAt must precede ackDeadline' });
+  const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+  if (minutes(c.ackDeadlineLocal) - minutes(c.runAtLocal) < 30)
+    ctx.addIssue({ code: 'custom', message: 'runAt must precede ackDeadline by at least 30 minutes' });
 });
 export type AllocConfig = z.infer<typeof schema>;
 export const DEFAULT_ALLOC_CONFIG: AllocConfig = schema.parse({});

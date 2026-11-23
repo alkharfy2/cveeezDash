@@ -2,12 +2,16 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { DEFAULT_ALLOC_CONFIG as C, parseAllocConfig, cairoAt, digestYmdFor, inWorkingHours, isWorkingDay, nextWorkingYmd } from '../sanad/alloc/config';
 import { allocationIdFor, inboxKeyFor, scopedKey, customerDayKey } from '../sanad/alloc/keys';
-import { backstopPosition, DAY_MS, historyFor, inReapplyWindow, isReofferable, pruneBackstop, recentInboxSends, sweepReason } from '../sanad/alloc/decisions';
+import { backstopPosition, DAY_MS, historyFor, inReapplyWindow, isReofferable, pruneBackstop, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from '../sanad/alloc/decisions';
 import { emptyEmployerLedger, mergeEmployerLedgers } from '../sanad/alloc/merge';
 import type { Allocation, BackstopEntry, ReleaseReason } from '../sanad/alloc/types';
 
 assert.deepEqual(parseAllocConfig({}), { ok: true, config: C });
 assert.equal(C.enabled, false); assert.equal(C.includeTest, true);
+// F14: a full half hour is required, including across an hour boundary.
+assert.equal(parseAllocConfig({ runAtLocal: '12:30', ackDeadlineLocal: '13:00' }).ok, true);
+assert.equal(parseAllocConfig({ runAtLocal: '12:31', ackDeadlineLocal: '13:00' }).ok, false);
+assert.equal(parseAllocConfig({ runAtLocal: '12:59', ackDeadlineLocal: '13:00' }).ok, false);
 for (const [key, max, min] of [['perVacancy', 3, 1], ['perEmployerRole30d', 3, 1], ['perInbox7d', 10, 1],
   ['perCustomerDaySends', 5, 1], ['perCustomerDayReservations', 10, 1], ['reapplyDays', 365, 60]] as const) {
   for (const value of [min, max]) assert.equal(parseAllocConfig({ [key]: value }).ok, true, key);
@@ -45,7 +49,7 @@ assert.equal(inWorkingHours(cairoAt('2026-11-27', '10:00'), C), false);
 console.log('✓ Cairo winter/summer offsets, DST transitions, calendar and digest cutoff');
 
 const reasons: ReleaseReason[] = ['ack_timeout', 'unapproved', 'kit_undelivered', 'declined', 'subscription_inactive',
-  'vacancy_changed', 'send_failed', 'merged_over_cap', 'admin'];
+  'vacancy_changed', 'send_failed', 'merged_over_cap', 'over_cap', 'admin'];
 for (const reason of reasons) assert.equal(isReofferable(reason), ['ack_timeout', 'kit_undelivered', 'subscription_inactive'].includes(reason));
 assert.equal(isReofferable(null), false);
 const now = cairoAt('2026-11-23', '10:00');
@@ -57,6 +61,15 @@ const entries = [entry('z', 'reserved', now - 40 * DAY_MS), entry('b', 'consumed
   entry('a', 'delivered', now - 1), entry('old', 'consumed', now - 30 * DAY_MS)];
 assert.deepEqual(pruneBackstop(entries, now).map(e => e.allocId), ['z', 'a', 'b']);
 assert.equal(backstopPosition(entries, 'b', now), 2); assert.equal(backstopPosition(entries, 'old', now), -1);
+// F4: application time retains the entry for 30 days; reservation time keeps its priority.
+const appliedLater = { ...entry('first', 'consumed', now), reservedAtMs: now - 40 * DAY_MS };
+assert.equal(backstopPosition([entry('second', 'reserved', now - DAY_MS), appliedLater], 'first', now), 0);
+assert.equal(pruneBackstop([appliedLater], now + 29 * DAY_MS).length, 1);
+assert.equal(pruneBackstop([appliedLater], now + 30 * DAY_MS).length, 0);
+assert.equal(backstopPosition([{ ...appliedLater, allocId: 'b' }, { ...appliedLater, allocId: 'a' }], 'a', now), 0);
+// F2/F13 and F10: only applications count; inbox history has an exclusive reapply boundary.
+assert.deepEqual(['reserved', 'authorised', 'consumed', 'delivered'].map(state => isApplied({ state })), [false, true, true, true]);
+assert.deepEqual(recentInboxCustomers({ old: now - 60 * DAY_MS, recent: now - 1 }, now, 60), { recent: now - 1 });
 assert.deepEqual(recentInboxSends([now - 7 * DAY_MS, now - 1, now], now), [now - 1, now]);
 const merged = mergeEmployerLedgers({ roles: { role: entries.slice(0, 2) }, applied: { c__role: { lastAtMs: 2, activeAllocIds: ['a'] } } },
   { roles: { role: [entries[1], entries[2]] }, applied: { c__role: { lastAtMs: 4, activeAllocIds: ['a', 'b'] } } });

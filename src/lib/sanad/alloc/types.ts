@@ -8,7 +8,7 @@ export type AllocScope = 'live' | 'test';
 export type AllocState = 'reserved' | 'authorised' | 'consumed' | 'delivered' | 'released';
 export type HoldingState = Exclude<AllocState, 'released'>;
 export type ReleaseReason = 'ack_timeout' | 'unapproved' | 'kit_undelivered' | 'declined' | 'subscription_inactive'
-  | 'vacancy_changed' | 'send_failed' | 'merged_over_cap' | 'admin';
+  | 'vacancy_changed' | 'send_failed' | 'merged_over_cap' | 'over_cap' | 'admin';
 export type OutcomeKind = 'called' | 'interview' | 'rejected' | 'no_response';
 export interface AllocHistory { state: AllocState; atMs: number; by: string; reason?: string }
 export interface Allocation {
@@ -25,11 +25,11 @@ export interface Allocation {
   needsReview: boolean; releasedAtMs: number | null; releaseReason: ReleaseReason | null;
   history: AllocHistory[]; createdAtMs: number; updatedAtMs: number;
 }
-export interface VacancyLedger { holders: Record<string, { convId: string; state: HoldingState; atMs: number }> }
-export interface BackstopEntry { allocId: string; convId: string; atMs: number; state: HoldingState }
+export interface VacancyLedger { holders: Record<string, { convId: string; state: HoldingState; atMs: number; reservedAtMs?: number }> }
+export interface BackstopEntry { allocId: string; convId: string; atMs: number; reservedAtMs?: number; state: HoldingState }
 export interface AppliedEntry { lastAtMs: number | null; activeAllocIds: string[] }
 export interface EmployerLedger {
   roles: Record<string, BackstopEntry[]>; applied: Record<string, AppliedEntry>; mergedInto?: string;
 }
-export interface InboxLedger { sends: number[] }
+export interface InboxLedger { sends: number[]; customers?: Record<string, number> }
 export interface CustomerDayLedger { reservations: number; sends: number }

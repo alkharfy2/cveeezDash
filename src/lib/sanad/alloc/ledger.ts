@@ -2,13 +2,17 @@ import type { Firestore, Transaction, DocumentReference, DocumentSnapshot } from
 import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
 import type { Subscription } from '../plans/types';
 import type { FunnelState } from '../funnel/types';
+import { toMatchProfile } from '../funnel/profile';
+import { matchJobFromVacancy } from '../match/job';
+import { resolveMatchPolicy } from '../match/policy';
+import { matchJob, allocationEligible } from '../match/rank';
 import { planGuaranteeProgress, type GuaranteeProgressInput } from '../plans/store';
 import { readAllocConfig, cairoAt, digestYmdFor, inWorkingHours, nextCairoYmd } from './config';
 import { allocationIdFor, appliedKey, customerDayKey, inboxKeyFor, scopedKey } from './keys';
 import { ALLOC_COL, type Allocation, type AllocScope, type EmployerLedger, type VacancyLedger,
-  type CustomerDayLedger, type ReleaseReason, type OutcomeKind, type HoldingState } from './types';
+  type CustomerDayLedger, type ReleaseReason, type OutcomeKind, type HoldingState, type InboxLedger } from './types';
 import { emptyEmployerLedger } from './merge';
-import { backstopPosition, historyFor, inReapplyWindow, isReofferable, pruneEmployer, recentInboxSends, sweepReason } from './decisions';
+import { backstopPosition, historyFor, inReapplyWindow, isReofferable, pruneEmployer, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from './decisions';
 
 type Refusal = { status: 'refused'; reason: string };
 type SimpleResult = { status: 'updated' | 'already' | 'stale' } | Refusal;
@@ -38,7 +42,7 @@ export async function resolveCanonicalEmployer(db: Firestore, tx: EmployerReader
 }
 
 interface Member { disposition: string; channel: string | null }
-interface Vacancy {
+interface Vacancy extends Record<string, unknown> {
   employerId: string; roleId: string; track: Allocation['track']; eligible: boolean; ambiguousIdentity: boolean;
   eligibleEmail: boolean; eligibleKit: boolean; confidential?: boolean; members: Record<string, Member>;
 }
@@ -91,6 +95,30 @@ export async function readEmployer(db: Firestore, tx: EmployerReader, scope: All
 interface Slots {
   vacancyRef: DocumentReference; vacancy: VacancyLedger; employerRef: DocumentReference; employer: EmployerLedger;
 }
+/** Match against current policy and canonical aliases, inside the caller's transaction. */
+async function stillMatches(db: Firestore, tx: Transaction, vacancyId: string, vacancy: Vacancy,
+  canonicalId: string, state: FunnelState, convId: string, nowMs: number) {
+  const policy = resolveMatchPolicy((await tx.get(db.doc('sanad_config/match'))).data());
+  const employer = (await tx.get(db.doc(`sanad_employers/${canonicalId}`))).data();
+  const profile = toMatchProfile(state, convId);
+  if (!profile) return false;
+  const job = matchJobFromVacancy(vacancyId, vacancy, employer);
+  const r = matchJob(profile, job, { nowMs, policy });
+  return allocationEligible(r, policy) && !r.freshness.expired;
+}
+function applicationBlock(a: Allocation, slots: Slots, now: number, c: { perEmployerRole30d: number; perVacancy: number; reapplyDays: number }) {
+  const entries = slots.employer.roles[a.roleId] ?? [];
+  const position = backstopPosition(entries, a.allocId, now);
+  if (position < 0 || position >= c.perEmployerRole30d) return { reason: 'merged_over_cap', detail: 'merged_over_cap' } as const;
+  if (entries.some(e => e.allocId !== a.allocId && e.convId === a.convId && isApplied(e))
+    || inReapplyWindow(slots.employer.applied[appliedKey(a.convId, a.roleId)]?.lastAtMs, now, c.reapplyDays))
+    return { reason: 'vacancy_changed', detail: 'reapply_window' } as const;
+  if (entries.filter(e => e.allocId !== a.allocId && isApplied(e)).length >= c.perEmployerRole30d
+    || Object.entries(slots.vacancy.holders).filter(([id, e]) => id !== a.allocId && isApplied(e)).length >= c.perVacancy)
+    return { reason: 'over_cap', detail: 'over_cap' } as const;
+  return null;
+}
+const allocationIdFromApplication = (id: string) => /^(.*)_v[1-9]\d*$/.exec(id)?.[1] ?? null;
 async function readSlots(db: Firestore, tx: Transaction, a: Allocation, nowMs: number): Promise<Slots | null> {
   const employer = await readEmployer(db, tx, a.scope, a.employerId);
   if (!employer) return null;
@@ -103,9 +131,13 @@ function writeSlots(tx: Transaction, a: Allocation, slots: Slots, state: Holding
   const { vacancy, employer } = slots, key = appliedKey(a.convId, a.roleId);
   const old = employer.applied[key] ?? { lastAtMs: null, activeAllocIds: [] };
   if (state === 'released') delete vacancy.holders[a.allocId];
-  else vacancy.holders[a.allocId] = { convId: a.convId, state, atMs: vacancy.holders[a.allocId]?.atMs ?? nowMs };
+  else {
+    const oldHolder = vacancy.holders[a.allocId];
+    vacancy.holders[a.allocId] = { convId: a.convId, state, atMs: isApplied({ state }) ? nowMs : oldHolder?.atMs ?? nowMs,
+      reservedAtMs: oldHolder?.reservedAtMs ?? oldHolder?.atMs ?? nowMs };
+  }
   employer.roles[a.roleId] = (employer.roles[a.roleId] ?? []).flatMap(e => e.allocId !== a.allocId ? [e]
-    : state === 'released' ? [] : [{ ...e, state }]);
+    : state === 'released' ? [] : [{ ...e, state, reservedAtMs: e.reservedAtMs ?? e.atMs, atMs: isApplied({ state }) ? nowMs : e.atMs }]);
   employer.applied[key] = { lastAtMs: state === 'consumed' || state === 'delivered' ? Math.max(old.lastAtMs ?? 0, nowMs) : old.lastAtMs,
     activeAllocIds: state === 'consumed' || state === 'delivered' || state === 'released' ? old.activeAllocIds.filter(id => id !== a.allocId) : old.activeAllocIds };
   tx.set(slots.vacancyRef, vacancy);
@@ -121,11 +153,16 @@ function writeRelease(db: Firestore, tx: Transaction, a: Allocation, slots: Slot
 export interface ReserveInput {
   convId: string; vacancyId: string; channel: 'email' | 'kit'; sourcePostingId: string; score: number;
   tieBreak: string; policyVersion: string; runId: string | null; nowMs: number; holidays?: ReadonlySet<string>;
+  runFence?: { runYmd: string; fence: number; owner: string };
 }
 export type ReserveResult = { status: 'reserved' | 'already'; allocId: string; version: number } | Refusal;
 export async function reserveAllocation(db: Firestore, input: ReserveInput): Promise<ReserveResult> {
   return db.runTransaction(async tx => {
     const c = await readAllocConfig(db, tx), now = input.nowMs;
+    if (input.runFence) {
+      const f = input.runFence, run = (await tx.get(db.doc(`sanad_alloc_runs/${f.runYmd}`))).data();
+      if (run?.state !== 'leased' || run.fence !== f.fence || run.owner !== f.owner || !(run.leaseUntilMs > now)) return refused('lost_lease');
+    }
     const sub = (await tx.get(db.doc(`sanad_subscriptions/${input.convId}`))).data() as Subscription | undefined;
     if (!paying(sub, now)) return refused('subscription_inactive');
     const scope: AllocScope = sub!.test === true ? 'test' : 'live';
@@ -141,6 +178,11 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     const { v, p, inbox } = source;
     const emp = await readEmployer(db, tx, scope, v.employerId);
     if (!emp) return refused('ambiguous_identity');
+    if (!(await stillMatches(db, tx, input.vacancyId, v, emp.id, state!, input.convId, now))) return refused('match_changed');
+    if (inbox) {
+      const inboxLedger = (await tx.get(db.doc(`${ALLOC_COL.inbox}/${scopedKey(scope, inboxKeyFor(inbox))}`))).data() as InboxLedger | undefined;
+      if (inReapplyWindow(inboxLedger?.customers?.[input.convId], now, c.reapplyDays)) return refused('customer_inbox_reapply');
+    }
     const employer = pruneEmployer(emp.data, now), key = appliedKey(input.convId, v.roleId), applied = employer.applied[key];
     if (inReapplyWindow(applied?.lastAtMs, now, c.reapplyDays)) return refused('reapply_window');
     if (applied?.activeAllocIds.some(other => other !== id)) return refused('employer_role_active');
@@ -166,8 +208,8 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
       releasedAtMs: null, releaseReason: null, history: historyFor(prior ?? { history: [] }, { state: 'reserved', atMs: now, by: input.runId ?? 'allocator' }),
       createdAtMs: prior?.createdAtMs ?? now, updatedAtMs: now,
     };
-    vacancy.holders[id] = { convId: input.convId, state: 'reserved', atMs: now };
-    employer.roles[v.roleId] = [...(employer.roles[v.roleId] ?? []), { allocId: id, convId: input.convId, atMs: now, state: 'reserved' }];
+    vacancy.holders[id] = { convId: input.convId, state: 'reserved', atMs: now, reservedAtMs: now };
+    employer.roles[v.roleId] = [...(employer.roles[v.roleId] ?? []), { allocId: id, convId: input.convId, atMs: now, reservedAtMs: now, state: 'reserved' }];
     employer.applied[key] = { lastAtMs: applied?.lastAtMs ?? null, activeAllocIds: [...new Set([...(applied?.activeAllocIds ?? []), id])] };
     tx.set(allocRef(db, id), a); tx.set(vacancyRef, vacancy); tx.set(emp.ref, employer);
     tx.set(dayRef, { ...day, reservations: day.reservations + 1 });
@@ -175,21 +217,26 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
   });
 }
 
-export async function markDigestDelivered(db: Firestore, allocIds: string[], opts: { atMs: number }): Promise<void> {
+export async function markDigestDelivered(db: Firestore, applicationIds: string[], opts: { atMs: number }): Promise<void> {
   await db.runTransaction(async tx => {
-    const ids = [...new Set(allocIds)], docs = await Promise.all(ids.map(id => readAllocation(db, tx, id)));
-    for (const a of docs) if (a?.state === 'reserved' && a.digestDeliveredAtMs === null)
+    const ids = [...new Set(applicationIds)], docs = await Promise.all(ids.map(id => {
+      const allocId = allocationIdFromApplication(id);
+      return allocId ? readAllocation(db, tx, allocId) : undefined;
+    }));
+    for (const [i, a] of docs.entries()) if (a?.applicationId === ids[i] && a.state === 'reserved' && a.digestDeliveredAtMs === null && a.ackDeadlineMs > opts.atMs)
       tx.update(allocRef(db, a.allocId), { digestDeliveredAtMs: opts.atMs, updatedAtMs: opts.atMs });
   });
 }
-export async function markApproved(db: Firestore, allocId: string, opts: { mode: 'customer' | 'autopilot'; by: string; atMs: number }): Promise<SimpleResult> {
+export async function markApproved(db: Firestore, applicationId: string, opts: { mode: 'customer' | 'autopilot'; by: string; atMs: number }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
-    const a = await readAllocation(db, tx, allocId);
+    const allocId = allocationIdFromApplication(applicationId);
+    const a = allocId ? await readAllocation(db, tx, allocId) : undefined;
+    if (!a || a.applicationId !== applicationId) return refused('stale_version');
     if (!a || a.state !== 'reserved' || a.channel !== 'email') return refused('not_reserved_email');
     if (a.approvedAtMs !== null) return { status: 'already' };
     if (a.approvalDeadlineMs === null || opts.atMs >= a.approvalDeadlineMs) return refused('approval_deadline');
     if (opts.mode === 'autopilot' && a.needsApproval) return refused('customer_approval_required');
-    tx.update(allocRef(db, allocId), { approvedAtMs: opts.atMs, approvalMode: opts.mode, updatedAtMs: opts.atMs,
+    tx.update(allocRef(db, a.allocId), { approvedAtMs: opts.atMs, digestDeliveredAtMs: a.digestDeliveredAtMs ?? opts.atMs, approvalMode: opts.mode, updatedAtMs: opts.atMs,
       history: historyFor(a, { state: a.state, atMs: opts.atMs, by: opts.by, reason: 'approved' }) });
     return { status: 'updated' };
   });
@@ -227,6 +274,8 @@ export async function authoriseSend(db: Firestore, allocId: string, opts: { owne
     const release = (reason: ReleaseReason, detail: string = reason): Refusal => {
       writeRelease(db, tx, a, slots, reason, opts.owner, now); return refused(detail);
     };
+    const expired = sweepReason(a, now);
+    if (expired && expired !== 'review') return release(expired);
     const sub = (await tx.get(db.doc(`sanad_subscriptions/${a.convId}`))).data() as Subscription | undefined;
     if (!paying(sub, now) || (sub!.test === true ? 'test' : 'live') !== a.scope) return release('subscription_inactive');
     const state = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data()?.state as FunnelState | undefined;
@@ -240,10 +289,14 @@ export async function authoriseSend(db: Firestore, allocId: string, opts: { owne
     const allocationEmployer = await resolveCanonicalEmployer(db, tx, a.employerId);
     if (!currentEmployer || currentEmployer !== allocationEmployer || source.v.roleId !== a.roleId || source.inbox !== a.applyInbox)
       return release('vacancy_changed');
-    const position = backstopPosition(slots.employer.roles[a.roleId] ?? [], a.allocId, now);
-    if (position < 0 || position >= c.perEmployerRole30d) return release('merged_over_cap');
-    if (inReapplyWindow(slots.employer.applied[appliedKey(a.convId, a.roleId)]?.lastAtMs, now, c.reapplyDays))
-      return release('vacancy_changed', 'reapply_window');
+    if (!(await stillMatches(db, tx, a.vacancyId, source.v, currentEmployer, state, a.convId, now))) return release('vacancy_changed');
+    const block = applicationBlock(a, slots, now, c);
+    if (block) return release(block.reason, block.detail);
+    const inboxRef = db.doc(`${ALLOC_COL.inbox}/${scopedKey(a.scope, a.inboxKey!)}`);
+    const inboxLedger = (await tx.get(inboxRef)).data() as InboxLedger | undefined;
+    const sends = recentInboxSends(inboxLedger?.sends ?? [], now);
+    const customers = recentInboxCustomers(inboxLedger?.customers ?? {}, now, c.reapplyDays);
+    if (customers[a.convId] !== undefined) return release('vacancy_changed', 'customer_inbox_reapply');
     if (a.needsReview) return defer('needs_review');
     if (a.approvedAtMs === null || ((source.p.disposition === 'email_needs_approval' || source.v.confidential) && a.approvalMode !== 'customer')) return defer('not_approved');
     if (!inWorkingHours(now, c, opts.holidays)) return defer('outside_hours');
@@ -251,8 +304,6 @@ export async function authoriseSend(db: Firestore, allocId: string, opts: { owne
     const dayRef = db.doc(`${ALLOC_COL.customerDay}/${customerDayKey(a.scope, a.convId, businessYmd(now))}`);
     const day = ((await tx.get(dayRef)).data() as CustomerDayLedger | undefined) ?? { reservations: 0, sends: 0 };
     if (day.sends >= c.perCustomerDaySends) return defer('customer_day_cap');
-    const inboxRef = db.doc(`${ALLOC_COL.inbox}/${scopedKey(a.scope, a.inboxKey!)}`);
-    const sends = recentInboxSends((await tx.get(inboxRef)).data()?.sends ?? [], now);
     if (sends.length >= c.perInbox7d) return defer('inbox_cap');
     const leaseMs = opts.leaseMs ?? 90_000;
     if (!Number.isFinite(leaseMs) || leaseMs <= 0) return refused('invalid_lease');
@@ -261,7 +312,7 @@ export async function authoriseSend(db: Firestore, allocId: string, opts: { owne
     tx.update(allocRef(db, allocId), { state: 'authorised', authFence: fence, authOwner: opts.owner,
       authLeaseUntilMs: now + leaseMs, authorisedAtMs: now, updatedAtMs: now,
       history: historyFor(a, { state: 'authorised', atMs: now, by: opts.owner }) });
-    tx.set(inboxRef, { sends: [...sends, now] }); tx.set(dayRef, { ...day, sends: day.sends + 1 });
+    tx.set(inboxRef, { sends: [...sends, now], customers: { ...customers, [a.convId]: now } }); tx.set(dayRef, { ...day, sends: day.sends + 1 });
     return { status: 'authorised', fence, applyInbox: a.applyInbox!, sourcePostingId: a.sourcePostingId, applicationId: a.applicationId };
   });
 }
@@ -271,7 +322,7 @@ async function planConsumption(db: Firestore, tx: Transaction, a: Allocation, no
   const slots = await readSlots(db, tx, a, nowMs);
   if (!slots) return null;
   const events: GuaranteeProgressInput[] = a.channel === 'kit' ? [{ kind: 'kit_delivered', atMs: nowMs }]
-    : [{ kind: 'email_send', atMs: nowMs }, { kind: 'approved_send', atMs: nowMs }];
+    : [{ kind: 'email_send', atMs: a.authorisedAtMs ?? nowMs }, { kind: 'approved_send', atMs: a.authorisedAtMs ?? nowMs }];
   const guarantee = a.scope === 'live' ? await planGuaranteeProgress(db, tx, a.convId, events) : () => {};
   return () => { writeSlots(tx, a, slots, a.channel === 'kit' ? 'delivered' : 'consumed', nowMs); guarantee(); };
 }
@@ -309,26 +360,51 @@ export async function resolveReview(db: Firestore, allocId: string, opts: { verd
     return finishSend(db, tx, a, { result: opts.verdict === 'sent' ? 'sent' : 'failed_definite', by: opts.by, nowMs: opts.nowMs });
   });
 }
-export async function deliverKit(db: Firestore, allocId: string, opts: { deliveryRef: string; atMs: number }): Promise<SimpleResult> {
+export async function deliverKit(db: Firestore, applicationId: string, opts: { deliveryRef: string; atMs: number }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
-    const a = await readAllocation(db, tx, allocId);
+    const allocId = allocationIdFromApplication(applicationId);
+    const a = allocId ? await readAllocation(db, tx, allocId) : undefined, now = opts.atMs;
+    if (!a || a.applicationId !== applicationId) return refused('stale_version');
     if (a?.state === 'delivered' && a.deliveryRef === opts.deliveryRef) return { status: 'already' };
     if (!a || a.channel !== 'kit' || a.state !== 'reserved') return refused('not_reserved_kit');
-    if (a.deliverDeadlineMs === null || opts.atMs >= a.deliverDeadlineMs) return refused('delivery_deadline');
+    const c = await readAllocConfig(db, tx), slots = await readSlots(db, tx, a, now);
+    if (!slots) return refused('ambiguous_identity');
+    const release = (reason: ReleaseReason, detail: string = reason): Refusal => {
+      writeRelease(db, tx, a, slots, reason, 'kit_delivery', now); return refused(detail);
+    };
+    const expired = sweepReason(a, now);
+    if (expired && expired !== 'review') return release(expired);
+    const sub = (await tx.get(db.doc(`sanad_subscriptions/${a.convId}`))).data() as Subscription | undefined;
+    if (!paying(sub, now) || (sub!.test === true ? 'test' : 'live') !== a.scope) return release('subscription_inactive');
+    const state = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data()?.state as FunnelState | undefined;
+    if (!state || state.stoppedAtMs != null || state.erasureRequestedAtMs != null || state.stage === 'stopped' || state.stage === 'erased')
+      return release('declined');
+    if (!funnelAllows(state)) return refused('funnel_paused');
+    const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'kit');
+    if (source.reason) return release('vacancy_changed');
+    const currentEmployer = await resolveCanonicalEmployer(db, tx, source.v.employerId);
+    const allocationEmployer = await resolveCanonicalEmployer(db, tx, a.employerId);
+    if (!currentEmployer || currentEmployer !== allocationEmployer || source.v.roleId !== a.roleId) return release('vacancy_changed');
+    if (!(await stillMatches(db, tx, a.vacancyId, source.v, currentEmployer, state, a.convId, now))) return release('vacancy_changed');
+    const block = applicationBlock(a, slots, now, c);
+    if (block) return release(block.reason, block.detail);
+    if (a.deliverDeadlineMs === null) return refused('delivery_deadline');
     const write = await planConsumption(db, tx, a, opts.atMs);
     if (!write) return refused('ambiguous_identity');
     write();
-    tx.update(allocRef(db, allocId), { state: 'delivered', deliveredAtMs: opts.atMs, deliveryRef: opts.deliveryRef, updatedAtMs: opts.atMs,
+    tx.update(allocRef(db, a.allocId), { state: 'delivered', deliveredAtMs: opts.atMs, deliveryRef: opts.deliveryRef, updatedAtMs: opts.atMs,
       history: historyFor(a, { state: 'delivered', atMs: opts.atMs, by: 'kit_delivery' }) });
     return { status: 'updated' };
   });
 }
-export async function reportKitSubmission(db: Firestore, allocId: string, opts: { itemRef: string; atMs: number }): Promise<SimpleResult> {
+export async function reportKitSubmission(db: Firestore, applicationId: string, opts: { itemRef: string; atMs: number }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
-    const a = await readAllocation(db, tx, allocId);
+    const allocId = allocationIdFromApplication(applicationId);
+    const a = allocId ? await readAllocation(db, tx, allocId) : undefined;
+    if (!a || a.applicationId !== applicationId) return refused('stale_version');
     if (!a || a.state !== 'delivered' || a.channel !== 'kit') return refused('not_delivered');
     if (a.submission) return { status: 'already' };
-    tx.update(allocRef(db, allocId), { submission: opts, updatedAtMs: opts.atMs });
+    tx.update(allocRef(db, a.allocId), { submission: opts, updatedAtMs: opts.atMs });
     return { status: 'updated' };
   });
 }

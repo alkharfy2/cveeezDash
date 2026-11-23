@@ -5,8 +5,9 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { DEFAULT_ALLOC_CONFIG, cairoAt, saveAllocConfig, readAllocConfig } from '../sanad/alloc/config';
 import { ALLOC_COL, type Allocation, type EmployerLedger } from '../sanad/alloc/types';
-import { appliedKey, customerDayKey, scopedKey } from '../sanad/alloc/keys';
+import { appliedKey, customerDayKey, scopedKey, inboxKeyFor } from '../sanad/alloc/keys';
 import { DAY_MS } from '../sanad/alloc/decisions';
+import { mergeEmployerLedgers } from '../sanad/alloc/merge';
 import { reserveAllocation, authoriseSend, completeSend, deliverKit, markApproved, markDigestDelivered,
   recordOutcome, releaseAllocation, reportKitSubmission, resolveCanonicalEmployer, resolveReview, sweepAllocations,
   type ReserveResult } from '../sanad/alloc/ledger';
@@ -33,6 +34,10 @@ async function main() {
         guarantee: { type: track === 'accounting' ? 'kits_or_sends' : 'email_sends', target: 30, count: 0, approvedSends: 0, interviewReported: false } }] };
     await db.doc(`sanad_subscriptions/${convId}`).set(sub);
     await db.doc(`sanad_conversations/${convId}`).set({ state: { ...initialFunnelState({ nowMs: start }), owner: 'sanad', stage: 'active',
+      profileConfirmedAtMs: start,
+      profile: { track: 'engineering', roleIds: [roleId], years: 4, cityText: 'القاهرة', governorate: 'cairo', metro: 'greater_cairo',
+        gender: 'male', militaryStatus: 'completed', nationality: 'EG', certificates: [], skills: ['autocad'],
+        currentEmployer: null, summaryAr: 'عميل تجريبي', facts: [] },
       applyConsent: { decision: 'granted', version: 'test', atMs: start, inboundId: id(), reply: '1' } } });
     return convId;
   }
@@ -41,6 +46,10 @@ async function main() {
     const vacancyId = id(), sourcePostingId = id(), emp = over.employerId ?? await employer(), channel = over.channel ?? 'email';
     const member = { disposition: channel === 'email' ? 'email_auto' : 'kit', channel: channel === 'email' ? 'email' : 'site' };
     await db.doc(`sanad_vacancies/${vacancyId}`).set({ employerId: emp, roleId, track: 'engineering', eligible: true,
+      earliestMs: now, governorate: 'cairo', metro: 'greater_cairo', seniority: 'mid_3_5', skills: ['autocad'],
+      employerNameKeys: ['synthetic employer'],
+      requirements: { version: 'req-v1', source: 'code', gender: null, militaryRequired: false, nationalities: null,
+        minYears: 1, maxYears: 5, certificates: [], preferredCertificates: [], residency: null, other: [], conflicts: [] },
       eligibleEmail: channel === 'email', eligibleKit: channel === 'kit', ambiguousIdentity: false, confidential: false, members: { [sourcePostingId]: member } });
     await db.doc(`sanad_postings/${sourcePostingId}`).set({ ...member, vacancyId, applyEmail: channel === 'email' ? over.inbox ?? `hr@${emp}.test` : null,
       applyUrl: channel === 'kit' ? 'https://example.test/apply' : null, updatedAtMs: now });
@@ -51,7 +60,8 @@ async function main() {
   function reserved(r: ReserveResult): string { assert(r.status === 'reserved', JSON.stringify(r)); return r.allocId; }
   const allocation = async (allocId: string) => (await db.doc(`${ALLOC_COL.allocations}/${allocId}`).get()).data() as Allocation;
   const subscription = async (convId: string) => (await db.doc(`sanad_subscriptions/${convId}`).get()).data() as Subscription;
-  const approve = (allocId: string, atMs = now) => markApproved(db, allocId, { mode: 'customer', by: prefix, atMs });
+  const application = async (allocId: string) => (await allocation(allocId)).applicationId;
+  const approve = async (allocId: string, atMs = now) => markApproved(db, await application(allocId), { mode: 'customer', by: prefix, atMs });
   async function offer(v?: V, convId?: string, at = now) {
     const c = convId ?? await customer(), job = v ?? await vacancy();
     return { allocId: reserved(await reserve(c, job, at)), convId: c, v: job };
@@ -89,8 +99,9 @@ async function main() {
     console.log('✓ vacancy, employer-role, active employer-role and daily reservation caps');
 
     const reapply = await offer(await vacancy({ channel: 'kit' }));
-    await deliverKit(db, reapply.allocId, { deliveryRef: id(), atMs: now });
+    await deliverKit(db, await application(reapply.allocId), { deliveryRef: id(), atMs: now });
     const newJob = await vacancy({ employerId: reapply.v.employerId, channel: 'kit' });
+    await db.doc(`sanad_vacancies/${newJob.vacancyId}`).update({ earliestMs: now + 59 * DAY_MS });
     assert.deepEqual(await reserve(reapply.convId, newJob, now + 59 * DAY_MS), { status: 'refused', reason: 'reapply_window' });
     reserved(await reserve(reapply.convId, newJob, now + 61 * DAY_MS));
 
@@ -197,9 +208,11 @@ async function main() {
 
     for (const track of ['accounting', 'engineering'] as const) {
       const kit = await offer(await vacancy({ channel: 'kit' }), await customer(false, track)), deliveryRef = id();
-      assert.equal((await deliverKit(db, kit.allocId, { deliveryRef, atMs: cairoAt('2026-11-23', '20:00') })).status, 'updated');
-      assert.equal((await deliverKit(db, kit.allocId, { deliveryRef, atMs: now + DAY_MS })).status, 'already');
-      const results = await Promise.all([reportKitSubmission(db, kit.allocId, { itemRef: 'item-2', atMs: now }), reportKitSubmission(db, kit.allocId, { itemRef: 'item-2', atMs: now })]);
+      const kitApplication = await application(kit.allocId);
+      await markDigestDelivered(db, [kitApplication], { atMs: now });
+      assert.equal((await deliverKit(db, kitApplication, { deliveryRef, atMs: cairoAt('2026-11-23', '20:00') })).status, 'updated');
+      assert.equal((await deliverKit(db, kitApplication, { deliveryRef, atMs: now + DAY_MS })).status, 'already');
+      const results = await Promise.all([reportKitSubmission(db, kitApplication, { itemRef: 'item-2', atMs: now }), reportKitSubmission(db, kitApplication, { itemRef: 'item-2', atMs: now })]);
       assert.deepEqual(results.map(r => r.status).sort(), ['already', 'updated']);
       assert.equal((await allocation(kit.allocId)).submission!.itemRef, 'item-2');
       assert.equal((await subscription(kit.convId)).periods[0].guarantee!.count, track === 'accounting' ? 1 : 0);
@@ -255,8 +268,8 @@ async function main() {
     const unapprovedHold = await offer();
     assert.deepEqual(await authoriseSend(db, unapprovedHold.allocId, { owner: prefix, nowMs: now }), { status: 'deferred', reason: 'not_approved' });
     const ack = await offer(), unapproved = await offer(), kitTimeout = await offer(await vacancy({ channel: 'kit' }));
-    await markDigestDelivered(db, [unapproved.allocId, kitTimeout.allocId], { atMs: now });
-    await markDigestDelivered(db, [unapproved.allocId], { atMs: now + 1 });
+    await markDigestDelivered(db, [await application(unapproved.allocId), await application(kitTimeout.allocId)], { atMs: now });
+    await markDigestDelivered(db, [await application(unapproved.allocId)], { atMs: now + 1 });
     assert.equal((await allocation(unapproved.allocId)).digestDeliveredAtMs, now);
     await sweep(cairoAt('2026-11-24', '00:01'));
     assert.equal((await allocation(ack.allocId)).releaseReason, 'ack_timeout');
@@ -272,6 +285,208 @@ async function main() {
     assert.equal((await releaseAllocation(db, declined.allocId, { reason: 'admin', by: prefix, atMs: now })).status, 'already');
     assert.deepEqual(await reserve(declined.convId, declined.v), { status: 'refused', reason: 'final_release' });
     console.log('✓ send-time invalidations, deferred approval, sweep deadlines and versioned re-offers');
+
+    // F1: kits re-check every eligibility boundary, without requiring email consent or working hours.
+    for (const change of ['subscription', 'scope', 'stop', 'erasure', 'source', 'channel', 'human', 'stage'] as const) {
+      const item = await offer(await vacancy({ channel: 'kit' })), appId = await application(item.allocId);
+      if (change === 'subscription') await db.doc(`sanad_subscriptions/${item.convId}`).update({ status: 'ended' });
+      if (change === 'scope') await db.doc(`sanad_subscriptions/${item.convId}`).update({ test: true });
+      if (change === 'stop') await db.doc(`sanad_conversations/${item.convId}`).update({ 'state.stoppedAtMs': now });
+      if (change === 'erasure') await db.doc(`sanad_conversations/${item.convId}`).update({ 'state.erasureRequestedAtMs': now });
+      if (change === 'source') await db.doc(`sanad_postings/${item.v.sourcePostingId}`).update({ disposition: 'drop' });
+      if (change === 'channel') await db.doc(`sanad_vacancies/${item.v.vacancyId}`).update({ eligibleKit: false });
+      if (change === 'human') await db.doc(`sanad_conversations/${item.convId}`).update({ 'state.owner': 'human' });
+      if (change === 'stage') await db.doc(`sanad_conversations/${item.convId}`).update({ 'state.stage': 'handoff' });
+      const paused = change === 'human' || change === 'stage';
+      const before = await allocation(item.allocId);
+      const ledgerRef = db.doc(`${ALLOC_COL.employer}/${scopedKey('live', item.v.employerId)}`), ledgerBefore = (await ledgerRef.get()).data();
+      const expected = paused ? 'funnel_paused' : change === 'subscription' || change === 'scope' ? 'subscription_inactive'
+        : change === 'stop' || change === 'erasure' ? 'declined' : 'vacancy_changed';
+      assert.deepEqual(await deliverKit(db, appId, { deliveryRef: id(), atMs: now }), { status: 'refused', reason: expected });
+      if (paused) { assert.deepEqual(await allocation(item.allocId), before); assert.deepEqual((await ledgerRef.get()).data(), ledgerBefore); }
+      else assert.equal((await allocation(item.allocId)).releaseReason, expected);
+    }
+    const noConsentKit = await offer(await vacancy({ channel: 'kit' }));
+    await db.doc(`sanad_conversations/${noConsentKit.convId}`).update({ 'state.applyConsent.decision': 'refused' });
+    await markDigestDelivered(db, [await application(noConsentKit.allocId)], { atMs: now });
+    assert.equal((await deliverKit(db, await application(noConsentKit.allocId), { deliveryRef: id(), atMs: cairoAt('2026-11-23', '20:00') })).status, 'updated');
+
+    // F2/F13: an early reservation cannot jump ahead of applications merged in later, or a lowered vacancy cap.
+    for (const channel of ['email', 'kit'] as const) for (const cap of ['merged_role', 'lowered_role', 'lowered_vacancy'] as const) {
+      await config();
+      const item = await offer(await vacancy({ channel }));
+      if (channel === 'email') await approve(item.allocId);
+      const empRef = db.doc(`${ALLOC_COL.employer}/${scopedKey('live', item.v.employerId)}`);
+      const ledger = (await empRef.get()).data() as EmployerLedger;
+      const count = cap === 'merged_role' ? 3 : 1;
+      const extra = Array.from({ length: count }, (_, i) => ({ allocId: id(), convId: id(), atMs: now + 1,
+        reservedAtMs: now + 1, state: (['authorised', 'consumed', 'delivered'] as const)[i] }));
+      if (cap === 'lowered_vacancy') {
+        await db.doc(`${ALLOC_COL.vacancy}/${scopedKey('live', item.v.vacancyId)}`).update({
+          [`holders.${extra[0].allocId}`]: { convId: extra[0].convId, state: 'delivered', atMs: now + 1 },
+        });
+        await config({ perVacancy: 1 });
+      } else {
+        await empRef.set(mergeEmployerLedgers({ roles: { [roleId]: extra }, applied: {} }, ledger, now));
+        if (cap === 'lowered_role') await config({ perEmployerRole30d: 1 });
+      }
+      const result = channel === 'email' ? await authoriseSend(db, item.allocId, { owner: prefix, nowMs: now + 2 })
+        : await deliverKit(db, await application(item.allocId), { deliveryRef: id(), atMs: now + 2 });
+      assert.deepEqual(result, { status: 'refused', reason: 'over_cap' });
+      assert.equal((await allocation(item.allocId)).releaseReason, 'over_cap');
+      assert.deepEqual(await reserve(item.convId, item.v), { status: 'refused', reason: 'final_release' });
+    }
+    await config();
+    // F3: merged applied entries block the same customer, even without an applied-map timestamp.
+    for (const channel of ['email', 'kit'] as const) for (const state of ['authorised', 'consumed', 'delivered'] as const) {
+      const item = await offer(await vacancy({ channel }));
+      if (channel === 'email') await approve(item.allocId);
+      const ref = db.doc(`${ALLOC_COL.employer}/${scopedKey('live', item.v.employerId)}`), ledger = (await ref.get()).data() as EmployerLedger;
+      await ref.set(mergeEmployerLedgers({ roles: { [roleId]: [{ allocId: id(), convId: item.convId, state, atMs: now + 1 }] }, applied: {} }, ledger));
+      const result = channel === 'email' ? await authoriseSend(db, item.allocId, { owner: prefix, nowMs: now + 2 })
+        : await deliverKit(db, await application(item.allocId), { deliveryRef: id(), atMs: now + 2 });
+      assert.deepEqual(result, { status: 'refused', reason: 'reapply_window' });
+      assert.equal((await allocation(item.allocId)).releaseReason, 'vacancy_changed');
+    }
+
+    // F4: both ledgers move application timestamps while retaining reservation priority.
+    for (const channel of ['email', 'kit'] as const) {
+      const item = await offer(await vacancy({ channel })), appliedAt = now + 60_000;
+      const checkTime = async (at: number, state: string) => {
+        const e = ((await db.doc(`${ALLOC_COL.employer}/${scopedKey('live', item.v.employerId)}`).get()).data() as EmployerLedger).roles[roleId][0];
+        const h = (await db.doc(`${ALLOC_COL.vacancy}/${scopedKey('live', item.v.vacancyId)}`).get()).data()!.holders[item.allocId];
+        for (const entry of [e, h]) { assert.equal(entry.atMs, at); assert.equal(entry.reservedAtMs, now); assert.equal(entry.state, state); }
+      };
+      if (channel === 'email') {
+        await approve(item.allocId);
+        const auth = await authoriseSend(db, item.allocId, { owner: prefix, nowMs: appliedAt }); assert(auth.status === 'authorised');
+        await checkTime(appliedAt, 'authorised');
+        await completeSend(db, item.allocId, { fence: auth.fence, result: 'sent', nowMs: appliedAt + 1000 });
+        await checkTime(appliedAt + 1000, 'consumed');
+      } else {
+        assert.equal((await deliverKit(db, await application(item.allocId), { deliveryRef: id(), atMs: appliedAt })).status, 'updated');
+        await checkTime(appliedAt, 'delivered');
+      }
+    }
+
+    // F5/F6/F11: re-match policy, profile, freshness and CANONICAL aliases at every transaction boundary.
+    const oldMatchConfig = await db.doc('sanad_config/match').get();
+    try {
+      for (const phase of ['reserve', 'email', 'kit'] as const) for (const change of ['profile', 'experience', 'location', 'current', 'excluded', 'policy', 'expired'] as const) {
+        await db.doc('sanad_config/match').set({ minScore: 60 });
+        const convId = await customer(), v = await vacancy({ channel: phase === 'kit' ? 'kit' : 'email' });
+        const allocId = phase === 'reserve' ? null : reserved(await reserve(convId, v));
+        if (phase === 'email') await approve(allocId!);
+        const convRef = db.doc(`sanad_conversations/${convId}`), jobRef = db.doc(`sanad_vacancies/${v.vacancyId}`);
+        if (change === 'profile') await convRef.update({ 'state.profile': null });
+        if (change === 'experience') await jobRef.update({ 'requirements.minYears': 5 });
+        if (change === 'location') await jobRef.update({ governorate: 'alexandria', metro: 'alexandria' });
+        if (change === 'current' || change === 'excluded') {
+          const aliasId = await employer();
+          await db.doc(`sanad_employers/${aliasId}`).update({ mergedInto: v.employerId, names: [] });
+          await db.doc(`sanad_employers/${v.employerId}`).update({ names: ['unique acme'] });
+          await jobRef.update({ employerId: aliasId, employerNameKeys: [] });
+          await convRef.update(change === 'current' ? { 'state.profile.currentEmployer': 'unique acme' }
+            : { 'state.onboarding.answers.excludedEmployers': ['unique acme'] });
+        }
+        if (change === 'policy') { await jobRef.update({ skills: ['excel'] }); await db.doc('sanad_config/match').set({ minScore: 95 }); }
+        if (change === 'expired') await jobRef.update({ earliestMs: now - 10 * DAY_MS - 1 });
+        const result = phase === 'reserve' ? await reserve(convId, v) : phase === 'email'
+          ? await authoriseSend(db, allocId!, { owner: prefix, nowMs: now })
+          : await deliverKit(db, await application(allocId!), { deliveryRef: id(), atMs: now });
+        assert.deepEqual(result, { status: 'refused', reason: phase === 'reserve' ? 'match_changed' : 'vacancy_changed' }, `${phase}/${change}`);
+        if (allocId) assert.equal((await allocation(allocId)).releaseReason, 'vacancy_changed');
+      }
+    } finally { await db.doc('sanad_config/match').set(oldMatchConfig.exists ? oldMatchConfig.data()! : {}); }
+
+    // F7: old callbacks cannot affect a re-offer, including already-delivered kit callbacks.
+    const versioned = await offer(), version1 = await application(versioned.allocId);
+    await releaseAllocation(db, versioned.allocId, { reason: 'ack_timeout', by: prefix, atMs: now });
+    reserved(await reserve(versioned.convId, versioned.v, now + 1));
+    assert.deepEqual(await markApproved(db, version1, { mode: 'customer', by: prefix, atMs: now + 2 }), { status: 'refused', reason: 'stale_version' });
+    await markDigestDelivered(db, [version1], { atMs: now + 2 });
+    assert.equal((await allocation(versioned.allocId)).digestDeliveredAtMs, null);
+    await markDigestDelivered(db, [await application(versioned.allocId)], { atMs: now + 3 });
+    assert.equal((await allocation(versioned.allocId)).digestDeliveredAtMs, now + 3);
+    const versionedKit = await offer(await vacancy({ channel: 'kit' })), kitV1 = await application(versionedKit.allocId);
+    await releaseAllocation(db, versionedKit.allocId, { reason: 'kit_undelivered', by: prefix, atMs: now });
+    reserved(await reserve(versionedKit.convId, versionedKit.v, now + 1));
+    assert.deepEqual(await deliverKit(db, kitV1, { deliveryRef: 'same', atMs: now + 2 }), { status: 'refused', reason: 'stale_version' });
+    assert.equal((await deliverKit(db, await application(versionedKit.allocId), { deliveryRef: 'same', atMs: now + 2 })).status, 'updated');
+    assert.deepEqual(await deliverKit(db, kitV1, { deliveryRef: 'same', atMs: now + 3 }), { status: 'refused', reason: 'stale_version' });
+    assert.deepEqual(await reportKitSubmission(db, kitV1, { itemRef: id(), atMs: now + 3 }), { status: 'refused', reason: 'stale_version' });
+    assert.equal((await allocation(versionedKit.allocId)).submission, null);
+
+    // F8: deadline checks work without sweep; approval itself acknowledges the digest.
+    const lateAck = await offer(), ackAt = (await allocation(lateAck.allocId)).ackDeadlineMs;
+    await markDigestDelivered(db, [await application(lateAck.allocId)], { atMs: ackAt });
+    assert.equal((await allocation(lateAck.allocId)).digestDeliveredAtMs, null);
+    assert.deepEqual(await authoriseSend(db, lateAck.allocId, { owner: prefix, nowMs: ackAt }), { status: 'refused', reason: 'ack_timeout' });
+    const approvedAck = await offer(); await approve(approvedAck.allocId);
+    assert.equal((await allocation(approvedAck.allocId)).digestDeliveredAtMs, now);
+    assert.equal((await authoriseSend(db, approvedAck.allocId, { owner: prefix, nowMs: ackAt })).status, 'authorised');
+    const lateApproval = await offer();
+    await markDigestDelivered(db, [await application(lateApproval.allocId)], { atMs: now });
+    assert.deepEqual(await authoriseSend(db, lateApproval.allocId, { owner: prefix, nowMs: (await allocation(lateApproval.allocId)).approvalDeadlineMs! }),
+      { status: 'refused', reason: 'unapproved' });
+    for (const acked of [false, true]) {
+      const item = await offer(await vacancy({ channel: 'kit' }));
+      if (acked) await markDigestDelivered(db, [await application(item.allocId)], { atMs: now });
+      const atMs = acked ? (await allocation(item.allocId)).deliverDeadlineMs! : ackAt;
+      const reason = acked ? 'kit_undelivered' : 'ack_timeout';
+      assert.deepEqual(await deliverKit(db, await application(item.allocId), { deliveryRef: id(), atMs }), { status: 'refused', reason });
+      assert.equal((await allocation(item.allocId)).releaseReason, reason);
+    }
+
+    // F9: late completion and review attribute both guarantee events to the actual authorisation period.
+    for (const review of [false, true]) {
+      const item = await offer(); await approve(item.allocId);
+      const auth = await authoriseSend(db, item.allocId, { owner: prefix, nowMs: now }); assert(auth.status === 'authorised');
+      const sub = await subscription(item.convId), first = { ...sub.periods[0], endMs: now + 1 };
+      const second = { ...first, activationId: id(), startMs: now + 1, endMs: now + 500 * DAY_MS, guarantee: { ...first.guarantee!, count: 0, approvedSends: 0 } };
+      await db.doc(`sanad_subscriptions/${item.convId}`).update({ periods: [first, second] });
+      if (review) {
+        await completeSend(db, item.allocId, { fence: auth.fence, result: 'ambiguous', nowMs: now + 2 });
+        await resolveReview(db, item.allocId, { verdict: 'sent', by: prefix, nowMs: now + DAY_MS });
+      } else await completeSend(db, item.allocId, { fence: auth.fence, result: 'sent', nowMs: now + DAY_MS });
+      const periods = (await subscription(item.convId)).periods;
+      assert.equal(periods[0].guarantee!.count, 1); assert.equal(periods[0].guarantee!.approvedSends, 1);
+      assert.equal(periods[1].guarantee!.count, 0); assert.equal(periods[1].guarantee!.approvedSends, 0);
+    }
+
+    // F10: duplicate postings with different identities still share a customer/inbox fence in each scope.
+    const inboxCustomer = await customer(), duplicateInbox = `duplicate@${id()}.test`;
+    const firstInbox = await offer(await vacancy({ inbox: duplicateInbox }), inboxCustomer);
+    const pendingInbox = await offer(await vacancy({ inbox: duplicateInbox }), inboxCustomer); await approve(pendingInbox.allocId);
+    const inboxRef = db.doc(`${ALLOC_COL.inbox}/${scopedKey('live', inboxKeyFor(duplicateInbox))}`);
+    await inboxRef.set({ sends: [], customers: { expired: now - 60 * DAY_MS, retained: now - 1 } });
+    await send(firstInbox.allocId);
+    assert.deepEqual((await inboxRef.get()).data()!.customers, { retained: now - 1, [inboxCustomer]: now });
+    assert.deepEqual(await reserve(inboxCustomer, await vacancy({ inbox: duplicateInbox })), { status: 'refused', reason: 'customer_inbox_reapply' });
+    assert.deepEqual(await authoriseSend(db, pendingInbox.allocId, { owner: prefix, nowMs: now }), { status: 'refused', reason: 'customer_inbox_reapply' });
+    assert.equal((await allocation(pendingInbox.allocId)).releaseReason, 'vacancy_changed');
+    const freshDuplicate = await vacancy({ inbox: duplicateInbox });
+    await db.doc(`sanad_vacancies/${freshDuplicate.vacancyId}`).update({ earliestMs: now + 60 * DAY_MS });
+    reserved(await reserve(inboxCustomer, freshDuplicate, now + 60 * DAY_MS));
+    reserved(await reserve(await customer(true), await vacancy({ inbox: duplicateInbox })));
+    const scopeC = await customer(true), scopeJob = await vacancy({ inbox: duplicateInbox });
+    await db.doc(`${ALLOC_COL.inbox}/${scopedKey('live', inboxKeyFor(duplicateInbox))}`).set({ sends: [], customers: { [scopeC]: now } });
+    reserved(await reserve(scopeC, scopeJob));
+
+    // F12: the transaction fences every reservation, including idempotent calls from an obsolete run.
+    const fencedC = await customer(), fencedV = await vacancy(), runYmd = id(), runRef = db.doc(`sanad_alloc_runs/${runYmd}`);
+    const runFence = { runYmd, fence: 7, owner: prefix };
+    const fencedInput = { convId: fencedC, ...fencedV, score: 100, tieBreak: 'fence', policyVersion: 'test', runId: prefix, nowMs: now, runFence };
+    for (const over of [{ state: 'complete' }, { fence: 8 }, { owner: 'other' }, { leaseUntilMs: now }]) {
+      await runRef.set({ state: 'leased', fence: 7, owner: prefix, leaseUntilMs: now + 1000, ...over });
+      assert.deepEqual(await reserveAllocation(db, fencedInput), { status: 'refused', reason: 'lost_lease' });
+    }
+    await runRef.set({ state: 'leased', fence: 7, owner: prefix, leaseUntilMs: now + 1000 });
+    const fencedId = reserved(await reserveAllocation(db, fencedInput));
+    await runRef.update({ fence: 8 });
+    assert.deepEqual(await reserveAllocation(db, fencedInput), { status: 'refused', reason: 'lost_lease' });
+    assert.equal((await allocation(fencedId)).version, 1);
+    console.log('✓ F1–F13 transactional eligibility, capacities, matching, versions, deadlines, attribution, inbox and run fences');
   } finally {
     await db.doc('sanad_config/alloc').set(oldConfig.exists ? oldConfig.data()! : DEFAULT_ALLOC_CONFIG);
     await deleteApp(app);

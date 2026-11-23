@@ -111,9 +111,10 @@ export async function runAllocation(db: Firestore, opts: {
         }
       }
       const result = await reserveAllocation(reservationDb, { ...planned.assignments[i], runId: `${digestYmd}#${fence}`,
-        nowMs: opts.nowMs, holidays: opts.holidays });
+        nowMs: clockMs(), holidays: opts.holidays, runFence: { runYmd: digestYmd, fence, owner } });
       if (result.status === 'refused') summary.refused[result.reason] = (summary.refused[result.reason] ?? 0) + 1;
       else summary[result.status]++;
+      if (result.status === 'refused' && result.reason === 'lost_lease') { status = 'lost_lease'; break; }
     }
     if (status !== 'lost_lease' && !(await finish(status))) status = 'lost_lease';
     summary.reads += runReads; summary.durationMs = Date.now() - started;

@@ -148,8 +148,8 @@ async function main() {
     assert.equal((await db.doc('sanad_alloc_runs/2026-11-23').get()).data()?.state, 'partial');
     assert.equal((await runAllocation(db, { ...options, mode: 'run', trigger: 'cron' })).summary?.reserved, 1);
   });
-  await scenario('a stale run owner cannot finish a replaced fence', async db => {
-    await customer(db); await vacancy(db);
+  await scenario('a replaced fence stops on the first refused reservation without writing any allocation', async db => {
+    await customer(db); await customer(db); await vacancy(db);
     const original = db.runTransaction;
     let transactions = 0;
     db.runTransaction = (async (...args: Parameters<Firestore['runTransaction']>) => {
@@ -157,7 +157,11 @@ async function main() {
       return Reflect.apply(original, db, args);
     }) as Firestore['runTransaction'];
     try {
-      assert.equal((await runAllocation(db, { ...options, mode: 'run' })).status, 'lost_lease');
+      const result = await runAllocation(db, { ...options, mode: 'run' });
+      assert.equal(result.status, 'lost_lease');
+      assert.equal(result.summary?.reserved, 0); assert.equal(result.summary?.refused.lost_lease, 1);
+      assert.equal(transactions, 2, 'claim and first reservation only; no later reservation or finish');
+      assert.equal((await db.collection(ALLOC_COL.allocations).get()).size, 0);
       const doc = (await db.doc('sanad_alloc_runs/2026-11-23').get()).data()!;
       assert.equal(doc.fence, 99); assert.equal(doc.state, 'leased'); assert.equal(doc.summary, null);
     } finally { db.runTransaction = original; }

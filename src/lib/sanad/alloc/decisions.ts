@@ -5,7 +5,7 @@ export function isReofferable(reason: ReleaseReason | null): boolean {
 }
 export function pruneBackstop(entries: readonly BackstopEntry[], nowMs: number): BackstopEntry[] {
   return entries.filter(e => e.state === 'reserved' || e.state === 'authorised' || e.atMs > nowMs - 30 * DAY_MS)
-    .sort((a, b) => a.atMs - b.atMs || a.allocId.localeCompare(b.allocId));
+    .sort((a, b) => (a.reservedAtMs ?? a.atMs) - (b.reservedAtMs ?? b.atMs) || a.allocId.localeCompare(b.allocId));
 }
 /** Zero-based position; missing entries are ineligible too. */
 export function backstopPosition(entries: readonly BackstopEntry[], allocId: string, nowMs: number): number {
@@ -18,6 +18,9 @@ export function inReapplyWindow(lastAtMs: number | null | undefined, nowMs: numb
   return lastAtMs != null && lastAtMs > nowMs - days * DAY_MS;
 }
 export const recentInboxSends = (sends: readonly number[], nowMs: number) => sends.filter(at => at > nowMs - 7 * DAY_MS);
+export const isApplied = (entry: { state: string }) => ['authorised', 'consumed', 'delivered'].includes(entry.state);
+export const recentInboxCustomers = (customers: Record<string, number>, nowMs: number, days: number) =>
+  Object.fromEntries(Object.entries(customers).filter(([, at]) => inReapplyWindow(at, nowMs, days)));
 export function historyFor(a: Pick<Allocation, 'history'>, entry: AllocHistory): AllocHistory[] {
   return [...a.history, entry].slice(-20);
 }
