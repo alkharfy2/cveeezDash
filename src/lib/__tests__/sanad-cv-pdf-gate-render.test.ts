@@ -28,8 +28,8 @@ async function main() {
     return browser;
   };
   const nowMs = Date.parse('2026-11-23T12:00:00Z');
-  let min = Infinity, renders = 0;
-  const failed: string[] = [];
+  let min = Infinity, renders = 0, popplerMissing = false;
+  const failed: string[] = [], disagreements: string[] = [];
   try {
     for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) {
       const f = MASTER_CV_FIXTURES[i], master = validationMaster(i), brief = validationBrief(i === 3 ? 2 : i === 4 ? 4 : i === 1 ? 3 : 0);
@@ -44,13 +44,23 @@ async function main() {
           : await renderTailoredPdf(master, selection, { years: f.years, nowMs });
         const result = await checkCvPdf(rendered.pdf, { strings: expectedPrintedStrings(master, selection, selection.lang),
           labels: presetLabels(selection.lang), maxPages: maxPagesFor(f.years, master, nowMs) });
-        console.log(`render ${f.id}/${kind}: pages=${result.pages}; minFontPt=${result.minFontPt}; warnings=${result.warnings.join(',') || 'none'}; problems=${result.problems.join(',') || 'none'}; missing=${JSON.stringify(result.missing)}; extra=${JSON.stringify(result.extra)}`);
+        console.log(`render ${f.id}/${kind}: pages=${result.pages}; minFontPt=${result.minFontPt}; warnings=${result.warnings.join(',') || 'none'}; problems=${result.problems.join(',') || 'none'}; disagreement=${result.disagreement}`);
+        if (result.engines.poppler.problems.includes('engine_error') && result.engines.poppler.version === null) {
+          popplerMissing = true;
+          assert(!result.ok, 'poppler missing must fail closed');
+        }
+        if (result.disagreement) disagreements.push(`${f.id}/${kind}`);
         if (!result.ok) failed.push(`${f.id}/${kind}`);
         min = Math.min(min, result.minFontPt ?? Infinity); renders++;
       }
     }
   } finally { puppeteer.launch = launch; }
   console.log(`Chromium PDF gate: ${renders - failed.length}/${renders} renders passed; measured minimum=${min.toFixed(3)} pt`);
+  if (popplerMissing) {
+    console.log('poppler missing: combined gate failed closed');
+    if (!process.env.SANAD_POPPLER_BIN) return;
+  }
+  assert.equal(disagreements.length, 0, `Engine disagreements: ${disagreements.join(', ')}`);
   assert.equal(failed.length, 0, `PDF gate failures: ${failed.join(', ')}`);
 }
 main().catch(error => { console.error(error instanceof Error ? error.message : 'Render test failed'); process.exitCode = 1; });

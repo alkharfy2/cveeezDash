@@ -63,10 +63,11 @@ WORKDIR /app
 # resolves CHROME_EXECUTABLE_PATH, already launching with --no-sandbox.
 # The CV fonts are inlined from public/fonts/cv-v2 by the renderer itself;
 # the Noto packages only cover glyphs outside those files (emoji, CJK).
+# Sanad #43: Poppler is a GPL tool run as a separate process; nothing is linked.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       chromium fonts-noto-core fonts-noto-color-emoji fonts-liberation \
-      ca-certificates \
+      ca-certificates poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \

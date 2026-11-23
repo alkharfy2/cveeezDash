@@ -1,15 +1,25 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { checkCvPdf, type PdfProblem, type PdfExpectation } from '../sanad/cv/pdf-gate';
+import { mock } from 'node:test';
+import { checkCvPdf, type PdfJsProblem, type PdfExpectation } from '../sanad/cv/pdf-gate';
 import { smallPdf, unicodePdf } from './sanad-cv-pdf-helpers';
+import type { PopplerRunner } from '../sanad/cv/pdf-poppler';
+import { sanadLog } from '../sanad/redact';
+
+const fakePoppler = (text: string, pages = 1): PopplerRunner => async (_file, args) => ({
+  stdout: args[0] === '-v' ? 'pdftotext version 26.09.0' : args[0] === '-enc' ? text : `Pages: ${pages}\n`, stderr: '',
+});
 
 async function main() {
+  const log = mock.method(sanadLog, 'warn', () => {});
   let count = 0;
   const base: PdfExpectation = { strings: ['Approved content'], labels: ['Education'], maxPages: 1 };
-  const check = async (pdf: Uint8Array, problems: PdfProblem[], patch: Partial<PdfExpectation> = {}) => {
-    const r = await checkCvPdf(pdf, { ...base, ...patch }); count++;
+  const check = async (pdf: Uint8Array, problems: PdfJsProblem[], patch: Partial<PdfExpectation> = {}) => {
+    const expected = { ...base, ...patch };
+    // Existing geometry/visual-Arabic regressions inspect their independent engine.
+    const r = (await checkCvPdf(pdf, expected, { poppler: fakePoppler(`${[...expected.strings, ...expected.labels].join('\n')}\f`) })).engines.pdfjs; count++;
     for (const p of problems) assert(r.problems.includes(p), `case ${count}: expected ${p}, got ${r.problems.join(',')}`);
-    if (!problems.length) assert(r.ok, `case ${count}: ${JSON.stringify(r)}`);
+    if (!problems.length) assert(r.ok, `case ${count}: ${r.problems.join(',')}`);
     else assert(!r.ok);
     return r;
   };
@@ -72,6 +82,34 @@ async function main() {
   await check(smallPdf([[]]), ['unreadable']);
   await check(good, ['unreadable'], { maxPages: Number.NaN });
   await check(good, ['unreadable'], { minFontPt: Number.NaN });
+  const both = await checkCvPdf(good, base, { poppler: fakePoppler('Education\nApproved content\f') });
+  assert(both.ok); assert(!both.disagreement); assert(both.engines.pdfjs.ok); assert(both.engines.poppler.ok);
+  const bothFail = await checkCvPdf(good, { ...base, strings: ['Approved content', 'Missing'] },
+    { poppler: fakePoppler('Education\nApproved content\f') });
+  assert(!bothFail.ok); assert(!bothFail.disagreement); assert.deepEqual(bothFail.problems, ['missing_text']);
+  const bothExtra = await checkCvPdf(smallPdf([[{ text: 'Approved content extra extra' }]]), base,
+    { poppler: fakePoppler('Approved content extra extra\f') });
+  // pdf.js reports words; poppler reports the leftover letters as one run.
+  assert.deepEqual(bothExtra.engines.pdfjs.extra, ['extra', 'extra']); assert.deepEqual(bothExtra.engines.poppler.extra, ['extraextra']);
+  assert.deepEqual(bothExtra.problems, ['extra_text']);
+  const strictFail = await checkCvPdf(good, base, { poppler: fakePoppler('Education\ncontent Approved\f') });
+  assert(!strictFail.ok); assert(strictFail.disagreement); assert(strictFail.problems.includes('engine_disagreement'));
+  assert(strictFail.problems.includes('poppler:missing_text'));
+  assert.deepEqual(log.mock.calls.at(-1)?.arguments, ['pdf_gate', 'engine_disagreement', { codes: strictFail.problems }]);
+  const geometryFail = await checkCvPdf(smallPdf([[{ text: 'Approved content', size: 7 }]]), base,
+    { poppler: fakePoppler('Approved content\f') });
+  assert(!geometryFail.ok); assert(geometryFail.disagreement); assert(geometryFail.problems.includes('engine_disagreement'));
+  assert(geometryFail.problems.includes('pdfjs:font_too_small'));
+  const mismatch = await checkCvPdf(good, { ...base, maxPages: 2 }, { poppler: fakePoppler('Education\nApproved content\f\f', 2) });
+  assert(mismatch.engines.pdfjs.ok && mismatch.engines.poppler.ok); assert(!mismatch.ok);
+  assert(mismatch.disagreement); assert(mismatch.problems.includes('page_count_mismatch')); assert.equal(mismatch.pages, 0);
+  const reorderedArabic = await checkCvPdf(unicodePdf([...'سنوات خمس خبرة'].reverse().join('')),
+    // A whole-run reversal is poppler's visual word order and passes; a partial reorder must not.
+    { strings: ['خبرة خمس سنوات'], labels: [], maxPages: 1 }, { poppler: fakePoppler('خمس خبرة سنوات\f') });
+  assert(reorderedArabic.engines.pdfjs.ok); assert(!reorderedArabic.engines.poppler.ok); assert(reorderedArabic.disagreement);
+  const absent = await checkCvPdf(good, base, { poppler: async () => { throw Object.assign(new Error('fixture'), { code: 'ENOENT' }); } });
+  assert(!absent.ok); assert(absent.problems.includes('poppler:engine_error'));
+  log.mock.restore();
   console.log(`PDF gate: ${count} generated PDF checks passed; measured synthetic minimum=7 pt`);
 }
 main().catch(error => { console.error(error instanceof Error ? error.message : 'PDF gate logic test failed'); process.exitCode = 1; });

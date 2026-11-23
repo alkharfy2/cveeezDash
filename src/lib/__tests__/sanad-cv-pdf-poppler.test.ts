@@ -1,0 +1,99 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { mock } from 'node:test';
+import { checkPopplerPdf, popplerBin, type PopplerRunner, type PopplerProblem } from '../sanad/cv/pdf-poppler';
+import type { PdfExpectation } from '../sanad/cv/pdf-gate';
+
+async function main() {
+  const pdf = new Uint8Array([1, 2, 3]);
+  const base: PdfExpectation = { strings: ['Approved content'], labels: ['Education'], maxPages: 1 };
+  let count = 0;
+  const fake = (text: string, pages = '1'): PopplerRunner => async (_file, args, options) => {
+    assert.deepEqual(options, { encoding: 'utf8', timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    if (args[0] === '-v') return { stdout: '', stderr: 'pdftotext version 26.09.0\nCopyright fixture' };
+    if (args[0] === '-enc') {
+      assert.deepEqual([args[0], args[1], args[3]], ['-enc', 'UTF-8', '-']);
+      assert.deepEqual(new Uint8Array(await fs.readFile(args[2])), pdf);
+      return { stdout: text, stderr: '' };
+    }
+    assert.equal(args.length, 1);
+    return { stdout: `Title: fixture\nPages: ${pages}\n`, stderr: '' };
+  };
+  const check = async (text: string, problems: PopplerProblem[] = [], patch: Partial<PdfExpectation> = {}, pages = '1') => {
+    const result = await checkPopplerPdf(pdf, { ...base, ...patch }, { poppler: fake(text, pages) }); count++;
+    assert.deepEqual([...result.problems].sort(), [...problems].sort());
+    assert.equal(result.ok, !problems.length); assert.equal(result.engine, 'poppler');
+    assert.equal(result.version, '26.09.0');
+    return result;
+  };
+  assert.equal(popplerBin('pdftotext', {}), 'pdftotext');
+  assert.equal(popplerBin('pdfinfo', { SANAD_POPPLER_BIN: 'fixture dir' }), join('fixture dir', 'pdfinfo'));
+  await check('Education\nApproved\ncontent\n\f');
+  await check('content Approved\f', ['missing_text', 'extra_text']);
+  const ar = { strings: ['خبرة خمس سنوات'], labels: [] };
+  await check('خبرة خمس سنوات\f', [], ar);
+  // pdftotext emits an Arabic run inside a left-to-right line in visual WORD order: a whole-run reversal is
+  // accepted, any other reordering (which pdf.js's multiset would tolerate) is not.
+  await check('سنوات خمس خبرة\f', [], ar);
+  await check('خمس خبرة سنوات\f', ['missing_text', 'extra_text'], ar);
+  await check('Cairo مصر،القاهرة\f', [], { strings: ['Cairo', 'القاهرة، مصر'], labels: [] });
+  // Kerning gaps inside Arabic words carry no claim («تقار ير»); every letter is still required, once.
+  await check('أعددت تقار ير الشهر ية\f', [], { strings: ['أعددت تقارير الشهرية'], labels: [] });
+  await check('أعددت تقار ير الشهر ية مزورة\f', ['extra_text'], { strings: ['أعددت تقارير الشهرية'], labels: [] });
+  // A label removes only a whole line equal to it, never part of a content line.
+  await check('Approved content Education\f', ['extra_text']);
+  await check('Approved content invented\f', ['extra_text']);
+  await check('Approved\f', ['missing_text', 'extra_text']);
+  await check('Approved content Approved content\f', ['extra_text']);
+  await check('Approved content\f', ['missing_text'], { strings: ['Approved content', 'Approved content'] });
+  await check('Approved content Approved content\f', [], { strings: ['Approved content', 'Approved content'] });
+  await check('\ufe8e\f', ['presentation_forms'], { strings: ['ا'], labels: [] });
+  await check('Approved content\ufffd\f', ['replacement_char']);
+  await check('Approved content\fEducation\f', ['too_many_pages'], {}, '2');
+  await check('Approved content\fEducation\f', [], { maxPages: 2 }, '2');
+  // A string may continue on the next page.
+  await check('Approved\fcontent\f', [], { maxPages: 2 }, '2');
+  await check('Approved\finvented content\f', ['missing_text', 'extra_text'], { maxPages: 2 }, '2');
+  await check('Education\n\u202bAp\u200eproved\u202c \u202acontent\u202c\u2066\u2069\u200b\ufeff\f');
+  await check('\u202bخبرة خمس سنوات\u202c\f', [], ar);
+  await check('• Approved | content —\f');
+  await check('Approved content\f', ['engine_error'], {}, 'not-a-number');
+  await check('Approved content', ['engine_error']);
+  await check('Approved content\f\f', ['engine_error']);
+  const files: string[] = [], binaries = 'fixture binaries & spaces';
+  const argsRunner = fake('Approved content\f');
+  assert((await checkPopplerPdf(pdf, base, { env: { SANAD_POPPLER_BIN: binaries }, poppler: async (file, args, options) => {
+    files.push(file); return argsRunner(file, args, options);
+  } })).ok);
+  assert.deepEqual(files, [join(binaries, 'pdftotext'), join(binaries, 'pdfinfo'), join(binaries, 'pdftotext')]);
+  const badVersion = await checkPopplerPdf(pdf, base, { poppler: async () => ({ stdout: 'unparseable', stderr: '' }) });
+  assert(!badVersion.ok); assert.deepEqual(badVersion.problems, ['engine_error']); assert.equal(badVersion.version, null);
+  for (const error of [Object.assign(new Error('fixture'), { code: 'ENOENT' }), Object.assign(new Error('fixture'), { killed: true, signal: 'SIGTERM' })]) {
+    const spy = mock.method(fs, 'rm');
+    try {
+      const result = await checkPopplerPdf(pdf, base, { poppler: async () => { throw error; } });
+      assert.deepEqual(result.problems, ['engine_error']); assert(!result.ok); count++;
+      assert.equal(spy.mock.callCount(), 1);
+      const [directory, options] = spy.mock.calls[0].arguments;
+      assert.deepEqual(options, { recursive: true, force: true });
+      await assert.rejects(fs.access(directory));
+    } finally { spy.mock.restore(); }
+  }
+  // Fail after writing and reading the PDF too, not only during version discovery.
+  const rmSpy = mock.method(fs, 'rm');
+  let path = '', versions = 0;
+  const runner: PopplerRunner = async (file, args, options) => {
+    if (args[0] === '-v') { versions++; return fake('')(file, args, options); }
+    if (args[0] === '-enc') { path = args[2]; throw new Error('fixture crash'); }
+    return fake('')(file, args, options);
+  };
+  try {
+    for (let i = 0; i < 2; i++) assert.deepEqual((await checkPopplerPdf(pdf, base, { poppler: runner })).problems, ['engine_error']);
+    assert.equal(versions, 1); assert.equal(rmSpy.mock.callCount(), 2);
+    await assert.rejects(fs.access(dirname(path)));
+  } finally { rmSpy.mock.restore(); }
+  console.log(`Poppler gate: ${count} strict text/error cases passed; process arguments, version cache and cleanup verified`);
+}
+main().catch((e) => { console.error('Poppler gate unit suite failed', e?.message?.slice(0, 600)); process.exitCode = 1; });

@@ -2,14 +2,22 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { normalizeVerbatim } from './verbatim';
+import { checkPopplerPdf, type PopplerRunner, type PopplerResult, type PopplerProblem, type PopplerEnv } from './pdf-poppler';
+import { sanadLog } from '../redact';
 export { presetLabels } from './labels';
+export type { PopplerRunner } from './pdf-poppler';
 
-export type PdfProblem = 'too_many_pages' | 'missing_text' | 'extra_text' | 'replacement_char'
+export type PdfJsProblem = 'too_many_pages' | 'missing_text' | 'extra_text' | 'replacement_char'
   | 'font_too_small' | 'clipped' | 'unreadable';
+export type PdfProblem = PdfJsProblem | PopplerProblem | `pdfjs:${PdfJsProblem}` | `poppler:${PopplerProblem}`
+  | 'engine_disagreement' | 'page_count_mismatch';
 export type PdfWarning = 'arabic_visual_text_layer';
-export interface PdfGateResult {
-  ok: boolean; pages: number; problems: PdfProblem[]; missing: string[]; extra: string[]; minFontPt: number | null;
+export interface PdfJsResult {
+  ok: boolean; pages: number; problems: PdfJsProblem[]; missing: string[]; extra: string[]; minFontPt: number | null;
   warnings: PdfWarning[];
+}
+export interface PdfGateResult extends Omit<PdfJsResult, 'problems'> {
+  problems: PdfProblem[]; engines: { pdfjs: PdfJsResult; poppler: PopplerResult }; disagreement: boolean;
 }
 export interface PdfExpectation { strings: string[]; labels: string[]; maxPages: number; minFontPt?: number }
 interface Token { text: string; id: number }
@@ -66,9 +74,9 @@ async function hasOffPageText(page: import('pdfjs-dist').PDFPageProxy, pdfjs: ty
 
 /** Geometry and raw Unicode come directly from the pdf.js already installed with pdf-parse.
  * No private PDFParse.doc access, shelling out, remote font/CMAP URLs or network requests. */
-export async function checkCvPdf(pdf: Uint8Array, expect: PdfExpectation): Promise<PdfGateResult> {
-  const result: PdfGateResult = { ok: false, pages: 0, problems: [], missing: [], extra: [], minFontPt: null, warnings: [] };
-  const problems = new Set<PdfProblem>();
+async function checkPdfJs(pdf: Uint8Array, expect: PdfExpectation): Promise<PdfJsResult> {
+  const result: PdfJsResult = { ok: false, pages: 0, problems: [], missing: [], extra: [], minFontPt: null, warnings: [] };
+  const problems = new Set<PdfJsProblem>();
   const warnings = new Set<PdfWarning>();
   let document: import('pdfjs-dist').PDFDocumentProxy | undefined;
   let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined;
@@ -195,4 +203,33 @@ export async function checkCvPdf(pdf: Uint8Array, expect: PdfExpectation): Promi
   }
   result.problems = [...problems]; result.warnings = [...warnings]; result.ok = !result.problems.length;
   return result;
+}
+
+/** Preserve repeat counts without reporting the same finding twice. */
+function diagnosticUnion(left: string[], right: string[]): string[] {
+  const remaining = new Map<string, number>(), result = [...left];
+  for (const value of left) remaining.set(value, (remaining.get(value) ?? 0) + 1);
+  for (const value of right) {
+    const count = remaining.get(value) ?? 0;
+    if (count) remaining.set(value, count - 1); else result.push(value);
+  }
+  return result;
+}
+
+/** Both independent engines must pass. Only static diagnostic codes reach logs. */
+export async function checkCvPdf(pdf: Uint8Array, expect: PdfExpectation,
+  opts: { env?: PopplerEnv; poppler?: PopplerRunner } = {}): Promise<PdfGateResult> {
+  const [pdfjs, poppler] = await Promise.all([checkPdfJs(pdf, expect), checkPopplerPdf(pdf, expect, opts)]);
+  const problems = new Set<PdfProblem>();
+  for (const problem of pdfjs.problems) problems.add(poppler.problems.some(p => p === problem) ? problem : `pdfjs:${problem}`);
+  for (const problem of poppler.problems) problems.add(pdfjs.problems.some(p => p === problem) ? problem : `poppler:${problem}`);
+  const pageMismatch = pdfjs.pages !== poppler.pages;
+  if (pageMismatch) problems.add('page_count_mismatch');
+  if (pdfjs.ok !== poppler.ok) problems.add('engine_disagreement');
+  const disagreement = pdfjs.ok !== poppler.ok || pageMismatch;
+  if (disagreement) sanadLog.warn('pdf_gate', 'engine_disagreement', { codes: [...problems] });
+  return { ok: pdfjs.ok && poppler.ok && !pageMismatch, pages: pageMismatch ? 0 : poppler.pages,
+    problems: [...problems], missing: diagnosticUnion(pdfjs.missing, poppler.missing),
+    extra: diagnosticUnion(pdfjs.extra, poppler.extra), minFontPt: pdfjs.minFontPt, warnings: pdfjs.warnings,
+    engines: { pdfjs, poppler }, disagreement };
 }

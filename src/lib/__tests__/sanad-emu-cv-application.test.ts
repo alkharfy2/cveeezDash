@@ -24,7 +24,9 @@ async function main() {
   const deps: ApplicationDeps = { db, blobStore, providers: [], clock: () => nowMs,
     buildBrief: async () => brief,
     render: async () => { renders++; return { pdf: Buffer.from(tinyPdf()), pages: 1, squeezed: false, overPageLimit: false }; },
-    gate: async () => { gates++; return { ok: true, pages: 1, problems: [], missing: [], extra: [], minFontPt: 10, warnings: ['arabic_visual_text_layer'] }; },
+    gate: async () => { gates++; return { ok: true, pages: 1, problems: [], missing: [], extra: [], minFontPt: 10, warnings: ['arabic_visual_text_layer'],
+      engines: { pdfjs: { ok: true, pages: 1, problems: [], missing: [], extra: [], minFontPt: 10, warnings: ['arabic_visual_text_layer'] },
+        poppler: { ok: true, pages: 1, problems: [], missing: [], extra: [], engine: 'poppler', version: 'fixture' } }, disagreement: false }; },
   };
   async function seed(id: string, opts: { channel?: 'email' | 'kit'; approved?: boolean; earlier?: number; old?: boolean } = {}) {
     const at = opts.old ? nowMs - (RETENTION_DAYS + 1) * 86_400_000 : nowMs;
@@ -50,6 +52,7 @@ async function main() {
     const ready = await prepare('ready');
     assert.equal(ready.status, 'ready'); assert(ready.cv?.fileId); assert(ready.email); assert.equal(ready.kit, null);
     assert.deepEqual(ready.cv.gate.warnings, ['arabic_visual_text_layer']); assert(ready.validation?.ok);
+    assert(ready.cv.gate.engines.pdfjs.ok && ready.cv.gate.engines.poppler.ok); assert.equal(ready.cv.gate.disagreement, false);
     assert.equal(ready.contentHash, applicationContentHash(ready));
     const puts = blobStore.calls.put.length, rendered = renders, gated = gates;
     await db.doc(`${SANAD_TAILORED_COLLECTION}/ready_app`).update({ approval: { contentHash: ready.contentHash, atMs: nowMs, by: 'customer' } });
@@ -97,7 +100,10 @@ async function main() {
     assert.equal(translation.status, 'needs_translation'); assert(translation.reviewReasons.includes('translation'));
     await seed('pages'); let pageRenders = 0;
     const over = await prepare('pages', { render: async () => { pageRenders++; return { pdf: Buffer.from(tinyPdf()), pages: 2, squeezed: false, overPageLimit: true }; },
-      gate: async () => ({ ok: false, pages: 2, problems: ['too_many_pages'], missing: [], extra: [], minFontPt: 10, warnings: [] }) });
+      gate: async () => ({ ok: false, pages: 2, problems: ['too_many_pages'], missing: [], extra: [], minFontPt: 10, warnings: [],
+        disagreement: false, engines: {
+          pdfjs: { ok: false, pages: 2, problems: ['too_many_pages'], missing: [], extra: [], minFontPt: 10, warnings: [] },
+          poppler: { ok: false, pages: 2, problems: ['too_many_pages'], missing: [], extra: [], engine: 'poppler', version: 'fixture' } } }) });
     assert.equal(over.status, 'blocked'); assert(over.reasons.includes('page_limit')); assert.equal(pageRenders, 4);
     await seed('gate-error');
     assert.equal((await prepare('gate-error', { gate: async () => { throw new Error('synthetic'); } })).status, 'blocked');
@@ -105,8 +111,11 @@ async function main() {
     const bad = await prepare('validator', { buildBrief: async () => ({ ...brief, subjectInstruction: 'Invented Subject' }) });
     assert.equal(bad.status, 'blocked'); assert(bad.reasons.includes('validator')); assert(bad.validation!.violations.length > 0);
     await seed('gate-problem');
-    const problem = await prepare('gate-problem', { gate: async () => ({ ok: false, pages: 1, problems: ['clipped'], missing: [], extra: [], minFontPt: 10, warnings: [] }) });
-    assert(problem.reasons.includes('clipped'));
+    const problem = await prepare('gate-problem', { gate: async () => ({ ok: false, pages: 1, missing: [], extra: [], minFontPt: 10, warnings: [],
+      problems: ['pdfjs:clipped', 'engine_disagreement'], disagreement: true,
+      engines: { pdfjs: { ok: false, pages: 1, problems: ['clipped'], missing: [], extra: [], minFontPt: 10, warnings: [] },
+        poppler: { ok: true, pages: 1, problems: [], missing: [], extra: [], engine: 'poppler', version: 'fixture' } } }) });
+    assert(problem.reasons.includes('pdfjs:clipped'));
     await seed('fence');
     const fenced = await prepare('fence', { render: async (...args) => {
       await db.doc('sanad_allocations/fence').update({ version: 2 }); return deps.render!(...args);

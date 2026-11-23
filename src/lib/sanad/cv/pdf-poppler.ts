@@ -1,0 +1,135 @@
+import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { PdfExpectation } from './pdf-gate';
+import { normalizeVerbatim } from './verbatim';
+
+export type PopplerProblem = 'too_many_pages' | 'missing_text' | 'extra_text' | 'presentation_forms'
+  | 'replacement_char' | 'engine_error';
+export interface PopplerResult {
+  ok: boolean; pages: number; problems: PopplerProblem[]; missing: string[]; extra: string[];
+  engine: 'poppler'; version: string | null;
+}
+export interface PopplerOptions {
+  encoding: 'utf8'; timeout: number; maxBuffer: number; windowsHide: boolean;
+}
+/** Process seam: tests supply stdout/stderr without launching any binary. */
+export type PopplerRunner = (file: string, args: string[], options: PopplerOptions) => Promise<{ stdout: string; stderr: string }>;
+export type PopplerEnv = Readonly<Record<string, string | undefined>>;
+const run: PopplerRunner = (file, args, options) => new Promise((resolve, reject) => {
+  execFile(file, args, options, (error, stdout, stderr) => error ? reject(error) : resolve({ stdout, stderr }));
+});
+const processOptions: PopplerOptions = { encoding: 'utf8', timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true };
+const versions = new WeakMap<PopplerRunner, Promise<string>>();
+
+export function popplerBin(name: 'pdftotext' | 'pdfinfo', env: PopplerEnv = process.env): string {
+  return env.SANAD_POPPLER_BIN ? join(env.SANAD_POPPLER_BIN, name) : name;
+}
+function version(runner: PopplerRunner, env: PopplerEnv): Promise<string> {
+  let cached = versions.get(runner);
+  if (!cached) {
+    cached = runner(popplerBin('pdftotext', env), ['-v'], { ...processOptions }).then(({ stdout, stderr }) => {
+      const value = `${stdout}\n${stderr}`.match(/^pdftotext version ([\d]+(?:\.[\d]+)+(?:[-\w.]*)?)\s*$/m)?.[1];
+      if (!value) throw new Error('Invalid version');
+      return value;
+    });
+    versions.set(runner, cached);
+  }
+  return cached;
+}
+/**
+ * Letters and digits only, in logical order (pdftotext's default mode already reorders RTL runs).
+ * Measured on Chromium renders (poppler 26.09, 2026-11-23): poppler inserts spaces inside Arabic words where the font
+ * kerns \u0631/\u0632 + \u064a (\u00ab\u062a\u0642\u0627\u0631 \u064a\u0631\u00bb, \u00ab\u0627\u0644\u0625\u0646\u062c\u0644\u064a\u0632 \u064a\u0629\u00bb), and puts a neutral "-" between two number runs on either side
+ * (\u00ab\u064a\u0646\u0627\u064a\u0631 - 2020 \u064a\u0646\u0627\u064a\u0631 2024\u00bb). Raw mode is worse (it drops every space in English text). Spacing and neutral
+ * punctuation carry no claim, so they are ignored; every letter and digit must still be present, contiguous per
+ * expected string, in logical order, exactly once. Controls are stripped before anything else.
+ */
+const CONTROLS = /[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu;
+export const letterDigits = (text: string): string =>
+  normalizeVerbatim(text.normalize('NFKC').replace(CONTROLS, '')).replace(/[^\p{L}\p{N}]/gu, '');
+/** Inside a left-to-right line, pdftotext emits a multi-word Arabic run in visual WORD order («مصر،القاهرة» for
+ * «القاهرة، مصر»); letters inside each word stay logical. This variant reverses only those runs' word order. */
+export function arabicRunsReversed(text: string): string {
+  const tokens = text.normalize('NFKC').replace(CONTROLS, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const out: string[] = [];
+  let run: string[] = [];
+  const flush = () => { out.push(...run.reverse()); run = []; };
+  for (const token of tokens) {
+    if (/\p{Script=Arabic}/u.test(token)) run.push(token); else { flush(); out.push(token); }
+  }
+  flush();
+  return letterDigits(out.join(' '));
+}
+const CONSUMED = '\u0000';
+/** Leftover letters/digits as readable fragments (consumed regions separate them). */
+const fragments = (text: string): string[] => text.split(CONSUMED).filter(Boolean);
+
+export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
+  opts: { env?: PopplerEnv; poppler?: PopplerRunner } = {}): Promise<PopplerResult> {
+  const result: PopplerResult = { ok: false, pages: 0, problems: [], missing: [], extra: [], engine: 'poppler', version: null };
+  const problems = new Set<PopplerProblem>(), env = opts.env ?? process.env, runner = opts.poppler ?? run;
+  let directory: string | undefined;
+  try {
+    if (!Number.isSafeInteger(expect.maxPages) || expect.maxPages < 1) throw new Error('Invalid page limit');
+    directory = await fs.mkdtemp(join(tmpdir(), 'sanad-pdf-'));
+    const path = join(directory, 'input.pdf');
+    await fs.writeFile(path, pdf, { mode: 0o600, flag: 'wx' });
+    result.version = await version(runner, env);
+    const info = await runner(popplerBin('pdfinfo', env), [path], { ...processOptions });
+    const matches = [...info.stdout.matchAll(/^Pages:[ \t]*(\d+)[ \t]*\r?$/gm)];
+    const pages = Number(matches[0]?.[1]);
+    if (matches.length !== 1 || !Number.isSafeInteger(pages) || pages < 1) throw new Error('Invalid pages');
+    result.pages = pages;
+    if (pages > expect.maxPages) problems.add('too_many_pages');
+    const { stdout } = await runner(popplerBin('pdftotext', env), ['-enc', 'UTF-8', path, '-'], { ...processOptions });
+    // Poppler terminates every page with FF, including the final (possibly blank) page.
+    const rawPages = stdout.split('\f');
+    if (rawPages.at(-1)?.trim() === '') rawPages.pop();
+    if (rawPages.length !== pages || !stdout.includes('\f') || stdout.includes('\0')) throw new Error('Invalid text pages');
+    if (/[\ufb50-\ufdff\ufe70-\ufefc]/u.test(stdout)) problems.add('presentation_forms');
+    if (/\ufffd/u.test(stdout)) problems.add('replacement_char');
+    // 1. Section labels are whole lines: each label removes at most one line that equals it exactly.
+    const labels = new Map<string, number>();
+    for (const label of expect.labels) {
+      const key = letterDigits(label);
+      if (key) labels.set(key, (labels.get(key) ?? 0) + 1);
+    }
+    const pageText = rawPages.map(page => page.split(/\r?\n/u).map(letterDigits).filter(line => {
+      const left = labels.get(line) ?? 0;
+      if (!line || !left) return true;
+      labels.set(line, left - 1);
+      return false;
+    }).join(''));
+    // 2. Each expected string must appear contiguously, in logical order, in a region no other string has used.
+    //    Pages are joined (a long bullet may continue on the next page; cv-v2 prints no running headers).
+    //    Longest first; consumed regions become separators, so no later match spans them.
+    //    String order across the document is free (tailoring reorders sections).
+    const pagesLeft = [pageText.join('')];
+    for (const text of [...expect.strings].sort((a, b) => letterDigits(b).length - letterDigits(a).length)) {
+      const logical = letterDigits(text);
+      if (!logical) continue;
+      let needle = logical, page = pagesLeft.findIndex(p => p.includes(logical));
+      if (page < 0 && /\p{Script=Arabic}/u.test(text)) {
+        needle = arabicRunsReversed(text);
+        page = needle.length === logical.length ? pagesLeft.findIndex(p => p.includes(needle)) : -1;
+      }
+      if (page < 0) { result.missing.push(text); continue; }
+      const at = pagesLeft[page].indexOf(needle);
+      pagesLeft[page] = pagesLeft[page].slice(0, at) + CONSUMED.repeat(needle.length) + pagesLeft[page].slice(at + needle.length);
+    }
+    // 3. Anything left is text nobody approved.
+    result.extra = pagesLeft.flatMap(fragments);
+    if (result.missing.length) problems.add('missing_text');
+    if (result.extra.length) problems.add('extra_text');
+  } catch { problems.add('engine_error'); }
+  finally {
+    if (directory) {
+      try { await fs.rm(directory, { recursive: true, force: true }); }
+      catch { problems.add('engine_error'); }
+    }
+  }
+  result.problems = [...problems]; result.ok = !result.problems.length;
+  return result;
+}
