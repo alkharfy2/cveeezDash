@@ -17,9 +17,9 @@ export type DailyReply = string | { autopilot: 'on' | 'off'; text: string };
 
 export async function replyToDaily(db: Firestore, convId: string, text: string, opts: { nowMs: number; inboundAtMs: number; inboundId: string; env?: Record<string, string | undefined> }): Promise<DailyReply | null> {
   const config = await readDailyConfig(db);
-  // A customer's withdrawal must survive a temporarily disabled daily loop.
-  if (!config.enabled && !grammar.autopilotStop(text)) return null;
+  // A customer's withdrawal must survive a temporarily disabled daily loop. One conversation read either way.
   const convRef = db.doc(`sanad_conversations/${convId}`), conv = (await convRef.get()).data() as Conversation | undefined;
+  if (!config.enabled && !grammar.autopilotStop(text) && conv?.transport !== 'sim') return null;
   if (!conv || conv.purge || digestSkipReason(conv.state)) return null;
   if (config.statusPageEnabled && grammar.statusLinkRequest(text)) {
     const url = await issueStatusLink(db, convId, { env: opts.env, nowMs: opts.nowMs });

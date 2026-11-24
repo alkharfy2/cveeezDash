@@ -150,7 +150,7 @@ export async function commitTurn(db: Firestore, input: {
           ?? (!summaryHasContent(summary) ? 'nothing_to_say' : null);
       if (!summaryReason && summary?.offers?.includes('autopilot')) {
         const daily = await readDailyConfig(db, tx);
-        if (!daily.enabled || !daily.autopilotEnabled) summaryReason = 'autopilot_disabled';
+        if ((!daily.enabled && doc.transport !== 'sim') || !daily.autopilotEnabled) summaryReason = 'autopilot_disabled';
       }
       if (summaryReason || !(input.replies?.length || input.transcript.some(e => e.dir === 'out'))) {
         summaryReason ??= 'no_reply'; input.replies = []; input.transcript = [];

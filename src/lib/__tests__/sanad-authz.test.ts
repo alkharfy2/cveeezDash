@@ -169,3 +169,13 @@ for (const entry of SANAD_ENTRY_POINTS) {
 const rules = readFileSync('firestore.rules', 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, '');
 assert.doesNotMatch(rules, /\bmatch\s+\/[^\s]*sanad_/, 'Sanad collections must stay closed to browser SDKs');
 console.log('✓ Sanad entry point coverage, authorisation guards, HTTP methods and closed browser access');
+
+const dailyRoute = SANAD_ENTRY_POINTS.find(e => e.path === 'src/app/api/sanad/daily/route.ts');
+assert.equal(dailyRoute?.guard, 'admin');
+assert.deepEqual(dailyRoute?.methods, ['GET', 'POST']);
+const dailyPage = SANAD_ENTRY_POINTS.find(e => e.path === 'src/app/dashboard/sanad/daily/page.tsx');
+assert.equal(dailyPage?.guard, 'admin-api-only');
+const simAction = readFileSync('src/app/api/sanad/sim/action/route.ts', 'utf8');
+assert(simAction.indexOf('ownSimConversation(ctx.db') < simAction.indexOf('runDailySimAction(ctx'));
+const simScope = readFileSync('src/lib/sanad/daily/sim-scope.ts', 'utf8');
+assert.match(simScope, /conv\?\.transport !== 'sim'/);

@@ -17,6 +17,8 @@ const schema = z.object({
   updatedAtMs: z.number().finite().nonnegative().nullable().default(null),
 }).refine(c => c.minGapMinutes <= c.maxGapMinutes, { message: 'minGap must not exceed maxGap' })
   .refine(c => c.summaryAtLocal < c.summaryUntilLocal, { message: 'summaryAt must precede summaryUntil' });
+export const DAILY_SWITCHES = ['enabled', 'sendEnabled', 'autopilotEnabled', 'statusPageEnabled', 'testScope'] as const;
+export type DailySwitch = typeof DAILY_SWITCHES[number];
 export type DailyConfig = z.infer<typeof schema>;
 export const DEFAULT_DAILY_CONFIG = schema.parse({});
 export type DailyValidation = { ok: true; config: DailyConfig } | { ok: false; errors: string[] };
@@ -34,14 +36,16 @@ export async function readDailyConfig(db: Firestore, tx?: Transaction): Promise<
   }
   return { ...DEFAULT_DAILY_CONFIG };
 }
-/** Only the existing admin settings API exposes this write. */
-export async function saveDailyConfig(db: Firestore, input: unknown, opts: { by: string; nowMs: number }): Promise<DailyValidation> {
+/** Admin settings only; a single-switch patch merges inside the audited transaction. */
+export async function saveDailyConfig(db: Firestore, input: unknown, opts: { by: string; nowMs: number; onlySwitch?: DailySwitch }): Promise<DailyValidation> {
   const result = parseDailyConfig(input);
   if (!result.ok) return result;
   if (!opts.by.trim() || !Number.isFinite(opts.nowMs) || opts.nowMs < 0) return { ok: false, errors: ['Invalid update metadata'] };
-  const after = { ...result.config, updatedBy: opts.by, updatedAtMs: opts.nowMs }, audit = db.collection('sanad_config_audit').doc();
+  const audit = db.collection('sanad_config_audit').doc();
   return db.runTransaction(async tx => {
     const before = await readDailyConfig(db, tx);
+    const after = { ...(opts.onlySwitch ? { ...before, [opts.onlySwitch]: result.config[opts.onlySwitch] } : result.config),
+      updatedBy: opts.by, updatedAtMs: opts.nowMs };
     tx.set(db.doc('sanad_config/daily'), after);
     tx.create(audit, { doc: 'daily', by: opts.by, atMs: opts.nowMs, before, after });
     return { ok: true, config: after };

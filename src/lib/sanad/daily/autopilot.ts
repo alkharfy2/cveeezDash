@@ -1,3 +1,4 @@
+import { dailySimScope } from './sim-scope';
 import { FieldPath, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
@@ -29,16 +30,17 @@ export function previousWorkingDays(ymd: string, holidays?: ReadonlySet<string>)
   for (let day = shiftYmd(ymd, -1); days.length < 2; day = shiftYmd(day, -1)) if (isWorkingDay(day, holidays)) days.push(day);
   return days as [string, string];
 }
-export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string> }) {
+export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string>; onlyConvId?: string }) {
   const { db } = deps, started = Date.now(), now = () => opts.nowMs + Date.now() - started;
   const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 20_000, 40_000);
   const counts = { approved: 0, needsReview: 0, alerts: 0, failed: 0 };
+  const simOnly = await dailySimScope(db, opts.onlyConvId);
   const config = await readDailyConfig(db);
-  if (!config.enabled || !config.autopilotEnabled) return { status: 'autopilot_disabled', ...counts };
+  if ((!config.enabled && !simOnly) || !config.autopilotEnabled) return { status: 'autopilot_disabled', ...counts };
   const runtime = deps.runtime ?? await readSanadRuntimeFresh(deps.env, db);
   if (!runtime.enabled || runtime.killed) return { status: 'disabled', ...counts };
   const allocConfig = await readAllocConfig(db);
-  if (!inWorkingHours(now(), allocConfig, opts.holidays)) return { status: 'outside_hours', ...counts };
+  if (!simOnly && !inWorkingHours(now(), allocConfig, opts.holidays)) return { status: 'outside_hours', ...counts };
   const ymd = businessYmd(opts.nowMs), prior = previousWorkingDays(ymd, opts.holidays);
   // Today's missing ack is evidence only after the ledger's ack deadline.
   const days = now() >= cairoAt(ymd, allocConfig.ackDeadlineLocal) ? [ymd, prior[0]] : prior;
@@ -46,6 +48,7 @@ export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budg
   while (withinBudget() && scanned < 2000) {
     // Include on customers without today's digest: their previous two days can still expose a webhook fault.
     let q = db.collection('sanad_conversations').orderBy(FieldPath.documentId()).limit(100);
+    if (opts.onlyConvId) q = q.where(FieldPath.documentId(), '==', opts.onlyConvId);
     if (cursor) q = q.startAfter(cursor);
     const page = await q.get();
     if (page.empty) break;
@@ -53,10 +56,11 @@ export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budg
     for (const row of page.docs) {
       if (!withinBudget()) break;
       const convId = row.id, conv = row.data() as Conversation;
+      if (simOnly && conv.transport !== 'sim') continue;
       // Retry the off-turn release for a day only: offered-but-never-on customers must not cost a query every tick.
       const off = conv.state.autopilot;
       if (off?.status === 'off') { if (off.offAtMs != null && now() - off.offAtMs < 86_400_000) await releaseAutopilotReservations(db, convId, now()); continue; }
-      if (conv.purge || !autopilotEffective(conv.state, config)) continue;
+      if (conv.purge || !autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })) continue;
       try {
         const sub = (await db.doc(`sanad_subscriptions/${convId}`).get()).data();
         if (sub?.status !== 'active' || sub.endsAtMs == null || sub.endsAtMs <= now() || sub.expiredAtMs != null
@@ -94,7 +98,7 @@ export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budg
           const fresh = deps.runtime ?? await readSanadRuntimeFresh(deps.env, db);
           if (!fresh.enabled || fresh.killed) continue;
           const result = await markApproved(db, a.applicationId, { mode: 'autopilot', by: 'autopilot', atMs: now(),
-            convId, subjectId: digest.subjectId, autopilotDigestId: digestId });
+            convId, subjectId: digest.subjectId, autopilotDigestId: digestId, simOnly });
           if (result.status === 'updated') counts.approved++;
         }
       } catch { counts.failed++; sanadLog.error('daily:autopilot', 'approval tick failed', { convId }); }

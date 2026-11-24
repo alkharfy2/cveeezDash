@@ -9,6 +9,10 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/sanad/daily/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
+    note: 'requireOperator and explicit admin role gate bounded daily counts and audited single-switch updates.' },
+  { path: 'src/app/dashboard/sanad/daily/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
+    note: 'Daily counts and switches use only the authenticated admin daily API.' },
   { path: 'src/app/s/[token]/page.tsx', kind: 'page', guard: 'signed-link', methods: [],
     note: 'No login: loadStatusPage verifies a domain-separated HMAC bearer and freshly checks runtime, link rotation, revocation and subject ownership; only job labels and counters are returned.' },
   { path: 'src/app/api/cron/sanad-daily/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET', 'POST'],

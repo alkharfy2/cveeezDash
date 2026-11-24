@@ -125,6 +125,7 @@ export default function SanadSimulatorPage() {
       const response = await apiFetch('/api/sanad/sim', init);
       const body = await response.json();
       if (!response.ok) throw new Error(body.error);
+      if (body.message) setNotice(body.message);
       if (body.status === 'busy') setNotice('سند لسه بيرد على الرسالة اللي فاتت');
       else {
         setSelected(label); setText(''); setFile(null); setAdLead(false);
@@ -142,6 +143,7 @@ export default function SanadSimulatorPage() {
         body: JSON.stringify({ label: selected, action: actionName, value, ...(actionName === 'activate' ? { planId: planId || data.plans?.[0]?.id } : {}) }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error);
+      if (body.message) setNotice(body.message);
       if (body.status === 'busy') setNotice('سند لسه بيرد على الرسالة اللي فاتت');
       if (actionName === 'reset') { setSelected(''); setDraftLabel(selected); setConfirmReset(false); await refresh(''); }
       else await refresh(selected);
@@ -150,9 +152,23 @@ export default function SanadSimulatorPage() {
   };
   return <div dir="rtl" className="mx-auto w-full min-w-0 max-w-[1680px] space-y-4 [overflow-wrap:anywhere]">
     <PageHeader title="محاكي سند — تجربة داخلية" description="مفيش أي رسالة بتتبعت لحد. البيانات اللي هنا بتتعامل زي بيانات العملاء." />
+    <Card><CardHeader><CardTitle>تجربة يوم سند</CardTitle></CardHeader><CardContent className="space-y-3">
+      <p className="text-sm text-muted-foreground">تشتغل للمحادثة المختارة بس، حتى لو الحلقة اليومية موقوفة. باقي مفاتيح التلقائي والاختبار تفضل مطلوبة. كل المواعيد بتوقيت القاهرة.</p>
+      <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 xl:grid-cols-4">
+        {([
+          ['seed_jobs', 'جهّز وظائف وهمية', 'يحجز لحد 3 وظائف اختبار مناسبة للاشتراك التجريبي.'],
+          ['digest_now', 'قائمة الصباح دلوقتي', 'يبني قائمة اليوم ويعرضها هنا من غير انتظار الساعة 09:00.'],
+          ['autopilot_tick', 'راجع التلقائي', 'يراجع موافقات التلقائي؛ مهلة الساعتين بعد الاستلام تفضل مطلوبة.'],
+          ['summary_now', 'ملخص اليوم دلوقتي', 'يقفل قائمة اليوم ويعرض الملخص والملفات الجاهزة هنا.'],
+        ] as const).map(([key, title, note]) => <div key={key} className="space-y-2">
+          <Button variant="outline" className="w-full" disabled={pending || !selected} onClick={() => void action(key)}>{title}</Button>
+          <p className="text-xs text-muted-foreground">{note}</p>
+        </div>)}
+      </div>
+    </CardContent></Card>
     <nav className="flex flex-wrap gap-4 text-sm text-primary underline">
       <Link href="/dashboard/sanad/plans">باقات سند</Link><Link href="/dashboard/sanad/supply">الوظايف المتاحة</Link>
-      <Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link><Link href="/dashboard/sanad/tailor">تفصيل السيرة</Link><Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
+      <Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link><Link href="/dashboard/sanad/tailor">تفصيل السيرة</Link><Link href="/dashboard/sanad/daily">متابعة اليوم</Link><Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
     </nav>
     {notice && <div role="alert" className="rounded-lg border bg-muted p-3 text-sm">{notice}</div>}
     <div className="grid min-w-0 gap-4 xl:grid-cols-[230px_minmax(0,1fr)_320px]">

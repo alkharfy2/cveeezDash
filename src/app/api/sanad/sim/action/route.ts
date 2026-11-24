@@ -1,3 +1,4 @@
+import { DAILY_SIM_ACTIONS, runDailySimAction, type DailySimAction } from '@/lib/sanad/daily/sim';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
@@ -21,10 +22,14 @@ export async function POST(request: NextRequest) {
     } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }
     const label = simLabel(body.label);
     if (!label) return NextResponse.json({ error: 'invalid_label' }, { status: 400 });
-    if (!['activate', 'expire', 'return', 'set_moderator', 'reset'].includes(String(body.action))) return NextResponse.json({ error: 'invalid_action' }, { status: 400 });
+    if (!['activate', 'expire', 'return', 'set_moderator', 'reset', ...DAILY_SIM_ACTIONS].includes(String(body.action))) return NextResponse.json({ error: 'invalid_action' }, { status: 400 });
     const identity = simIdentity(op.uid, label);
     const doc = await ownSimConversation(ctx.db, identity.convId, op.uid);
     if (!doc) return NextResponse.json({ error: 'not_found' }, { status: 404 });
+    if ((DAILY_SIM_ACTIONS as readonly string[]).includes(String(body.action))) {
+      const result = await runDailySimAction(ctx, { convId: identity.convId, uid: op.uid, action: body.action as DailySimAction, nowMs: Date.now() });
+      return NextResponse.json(result, { status: result.status === 'refused' ? 409 : 200 });
+    }
     const { conversationRef } = await import('@/lib/sanad/funnel/store');
     if (body.action === 'set_moderator') {
       await conversationRef(ctx.db, identity.convId).update({ 'sim.moderatorActive': Boolean(body.value) });

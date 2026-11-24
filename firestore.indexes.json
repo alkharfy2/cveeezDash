@@ -1,5 +1,16 @@
 {
   "indexes": [
+    {"collectionGroup": "sanad_digests", "queryScope": "COLLECTION", "fields": [{"fieldPath": "ymd", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_digests", "queryScope": "COLLECTION", "fields": [{"fieldPath": "ymd", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "reason", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_digests", "queryScope": "COLLECTION", "fields": [{"fieldPath": "ymd", "order": "ASCENDING"}, {"fieldPath": "deliveredAtMs", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_summaries", "queryScope": "COLLECTION", "fields": [{"fieldPath": "ymd", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_summaries", "queryScope": "COLLECTION", "fields": [{"fieldPath": "ymd", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "reason", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_summaries", "queryScope": "COLLECTION", "fields": [{"fieldPath": "ymd", "order": "ASCENDING"}, {"fieldPath": "deliveredAtMs", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "channel", "order": "ASCENDING"}, {"fieldPath": "state", "order": "ASCENDING"}, {"fieldPath": "consumedAtMs", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "channel", "order": "ASCENDING"}, {"fieldPath": "state", "order": "ASCENDING"}, {"fieldPath": "deliveredAtMs", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "needsReview", "order": "ASCENDING"}, {"fieldPath": "state", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_alerts", "queryScope": "COLLECTION", "fields": [{"fieldPath": "kind", "order": "ASCENDING"}, {"fieldPath": "ymd", "order": "ASCENDING"}]},
+
     {"collectionGroup": "sanad_tailored", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "createdAtMs", "order": "DESCENDING"}]},
     {"collectionGroup": "sanad_cv_masters", "queryScope": "COLLECTION", "fields": [{"fieldPath": "translations.ar.status", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "DESCENDING"}]},
     {"collectionGroup": "sanad_cv_masters", "queryScope": "COLLECTION", "fields": [{"fieldPath": "translations.en.status", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "DESCENDING"}]},

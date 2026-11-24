@@ -1,3 +1,4 @@
+import { dailySimScope } from './sim-scope';
 import { randomUUID } from 'node:crypto';
 import { FieldPath, type Firestore, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
@@ -27,19 +28,20 @@ export async function releaseDailyBuild(db: Firestore, id: string, token: string
   });
 }
 /** No transport call: the existing funnel commits proactive work for the dry dispatcher. */
-export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string> }) {
+export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string>; onlyConvId?: string }) {
   const started = Date.now(), { db } = deps, now = () => opts.nowMs + Date.now() - started;
   const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 45_000, 45_000);
   const counts = { built: 0, queued: 0, skipped: 0, prepared: 0, failed: 0 };
   // Exactly one config read while daily is off; do not instantiate providers or storage here.
+  const simOnly = await dailySimScope(db, opts.onlyConvId);
   const config = await readDailyConfig(db);
-  if (!config.enabled) return { status: 'daily_disabled', ...counts };
+  if (!config.enabled && !simOnly) return { status: 'daily_disabled', ...counts };
   const runtime = deps.runtime ?? await readSanadRuntimeFresh(deps.env, db);
   if (!runtime.enabled) return { status: 'disabled', ...counts };
   const ymd = businessYmd(opts.nowMs);
-  if (!isWorkingDay(ymd, opts.holidays)) return { status: 'not_a_working_day', ...counts };
-  if (opts.nowMs < cairoAt(ymd, config.digestAtLocal)) return { status: 'too_early', ...counts };
-  if ((await db.doc(`sanad_alloc_runs/${ymd}`).get()).data()?.state !== 'complete') return { status: 'allocation_pending', ...counts };
+  if (!simOnly && !isWorkingDay(ymd, opts.holidays)) return { status: 'not_a_working_day', ...counts };
+  if (!simOnly && opts.nowMs < cairoAt(ymd, config.digestAtLocal)) return { status: 'too_early', ...counts };
+  if (!simOnly && (await db.doc(`sanad_alloc_runs/${ymd}`).get()).data()?.state !== 'complete') return { status: 'allocation_pending', ...counts };
 
   // Stable pagination lets later ticks advance beyond customers whose digest is already immutable.
   // Only today's allocations are read; bound reads as well as expensive preparations.
@@ -47,6 +49,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   let scanned = 0, partial = false;
   while (withinBudget() && scanned < 2000 && counts.prepared < 200) {
     let query = db.collection(ALLOC_COL.allocations).where('digestYmd', '==', ymd).orderBy(FieldPath.documentId()).limit(200);
+    if (opts.onlyConvId) query = query.where('convId', '==', opts.onlyConvId);
     if (cursor) query = query.startAfter(cursor);
     const page = await query.get();
     if (page.empty) break;
@@ -70,7 +73,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
         if (!claim) continue;
         try {
           const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
-          if (!conv) continue;
+          if (!conv || (simOnly && conv.transport !== 'sim')) continue;
           const rows = await db.collection(ALLOC_COL.allocations).where('convId', '==', convId).where('digestYmd', '==', ymd).limit(100).get();
           const allocations = rows.docs.map(d => d.data() as Allocation).filter(a => a.state === 'reserved' && (a.scope === 'live' || config.testScope))
             .sort((a, b) => a.allocId.localeCompare(b.allocId)).slice(0, config.maxItems);
@@ -87,7 +90,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
             if (!['ready', 'needs_review'].includes(record.status) || record.applicationId !== a.applicationId) continue;
             const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
             if (post.exists) items.push({ ...digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true, record.contentHash ?? ''),
-              auto: activeSubscription && !conv.purge && autopilotEffective(conv.state, config)
+              auto: activeSubscription && !conv.purge && autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })
                 && autopilotItemEligible(a, record, vacancy.data()?.confidential === true || post.data()?.confidential === true, minScore) });
           }
           if (partial) break;
@@ -113,7 +116,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
       }
       if (!digest || !withinBudget()) continue;
       const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
-      if (!conv) continue;
+      if (!conv || (simOnly && conv.transport !== 'sim')) continue;
       const result = await runFunnelTurn({ db, blobStore: deps.blobStore, env: deps.env, nowMs: now(), runtime }, {
         transport: conv.transport, existingConvId: convId, chatKey: '', numberKey: '',
         input: { kind: 'digest', digestId: ref.id, atMs: now() },

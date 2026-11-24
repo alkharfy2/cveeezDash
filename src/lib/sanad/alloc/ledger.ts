@@ -157,6 +157,8 @@ function writeRelease(db: Firestore, tx: Transaction, a: Allocation, slots: Slot
 export interface ReserveInput {
   convId: string; vacancyId: string; channel: 'email' | 'kit'; sourcePostingId: string; score: number;
   tieBreak: string; policyVersion: string; runId: string | null; nowMs: number; holidays?: ReadonlySet<string>;
+  /** Staff simulator only: use today's ledger/day even outside the allocation clock window. */
+  simToday?: boolean;
   runFence?: { runYmd: string; fence: number; owner: string };
 }
 export type ReserveResult = { status: 'reserved' | 'already'; allocId: string; version: number } | Refusal;
@@ -174,7 +176,8 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     const id = allocationIdFor(scope, input.convId, input.vacancyId), prior = await readAllocation(db, tx, id);
     if (prior && prior.state !== 'released') return { status: 'already', allocId: id, version: prior.version };
     if (prior && !isReofferable(prior.releaseReason)) return refused('final_release');
-    const state = (await tx.get(db.doc(`sanad_conversations/${input.convId}`))).data()?.state as FunnelState | undefined;
+    const conversation = (await tx.get(db.doc(`sanad_conversations/${input.convId}`))).data();
+    const state = conversation?.state as FunnelState | undefined;
     if (!funnelAllows(state)) return refused('funnel_inactive');
     if (input.channel === 'email' && state!.applyConsent?.decision !== 'granted') return refused('no_apply_consent');
     const source = await readSource(db, tx, input.vacancyId, input.sourcePostingId, input.channel);
@@ -196,7 +199,9 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     const vacancy = ((await tx.get(vacancyRef)).data() as VacancyLedger | undefined) ?? { holders: {} };
     if (Object.keys(vacancy.holders).length >= c.perVacancy) return refused('vacancy_full');
     if ((employer.roles[v.roleId] ?? []).length >= c.perEmployerRole30d) return refused('employer_role_full');
-    const digestYmd = digestYmdFor(now, c, input.holidays), dayRef = db.doc(`${ALLOC_COL.customerDay}/${customerDayKey(scope, input.convId, digestYmd)}`);
+    const digestYmd = input.simToday && scope === 'test' && conversation?.transport === 'sim'
+      ? businessYmd(now) : digestYmdFor(now, c, input.holidays);
+    const dayRef = db.doc(`${ALLOC_COL.customerDay}/${customerDayKey(scope, input.convId, digestYmd)}`);
     const day = ((await tx.get(dayRef)).data() as CustomerDayLedger | undefined) ?? { reservations: 0, sends: 0 };
     if (day.reservations >= c.perCustomerDayReservations) return refused('customer_day_full');
     const version = (prior?.version ?? 0) + 1;
@@ -246,7 +251,7 @@ export async function markDigestDelivered(db: Firestore, applicationIds: string[
   if (opts.tx) await update(opts.tx); else await db.runTransaction(update);
 }
 export async function markApproved(db: Firestore, applicationId: string, opts: { mode: 'customer' | 'autopilot'; by: string; atMs: number; convId?: string; subjectId?: string;
-  autopilotDigestId?: string }): Promise<SimpleResult> {
+  autopilotDigestId?: string; simOnly?: boolean }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
     const allocId = allocationIdFromApplication(applicationId);
     const a = allocId ? await readAllocation(db, tx, allocId) : undefined;
@@ -273,8 +278,9 @@ export async function markApproved(db: Firestore, applicationId: string, opts: {
       const hours = await readAllocConfig(db, tx);
       const item = digest?.items.find(i => i.allocId === a.allocId && i.applicationId === applicationId);
       const auto = conv?.state.autopilot;
-      if (opts.mode !== 'autopilot' || !conv || conv.purge || !autopilotEffective(conv.state, config)
-        || !inWorkingHours(opts.atMs, hours)
+      const simOnly = opts.simOnly === true && conv?.transport === 'sim';
+      if (opts.mode !== 'autopilot' || !conv || conv.purge || !autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })
+        || (!simOnly && !inWorkingHours(opts.atMs, hours))
         || !paying(sub, opts.atMs) || (sub!.test ? 'test' : 'live') !== a.scope || (a.scope === 'test' && !config.testScope)
         || digest?.status !== 'built' || digest.convId !== a.convId || digest.subjectId !== conv.subjectId
         || digest.ymd !== businessYmd(opts.atMs) || digest.ymd !== a.digestYmd || digest.turnCommittedAtMs === undefined

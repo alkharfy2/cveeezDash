@@ -170,7 +170,7 @@ export default function SanadTailorPage() {
   }
   return <div dir="rtl" className="mx-auto w-full max-w-[1700px] space-y-6 p-4 md:p-6">
     <PageHeader title="تفصيل السيرة" description="اقرأ السيرة والإيميل وخطاب التقديم، وراجع مصادر كل عبارة قبل الاعتماد." />
-    <nav className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-primary"><Link href="/dashboard/sanad/supply">الوظايف المتاحة</Link><Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
+    <nav className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-primary"><Link href="/dashboard/sanad/supply">الوظايف المتاحة</Link><Link href="/dashboard/sanad/daily">متابعة اليوم</Link><Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
       <Link href="/dashboard/sanad/plans">باقات سند</Link><Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link><Link href="/dashboard/sanad/sim">محاكي سند</Link><Link href="/dashboard/sanad/tailor" aria-current="page">تفصيل السيرة</Link></nav>
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{error}</div>}
     {notice && <p role="status" className="rounded-lg bg-green-50 p-3 text-green-800">{notice}</p>}

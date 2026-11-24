@@ -159,7 +159,7 @@ export default function SanadSupplyPage() {
         <Link href="/dashboard/sanad/sim">محاكي سند</Link>
         <Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link>
         <Link href="/dashboard/sanad/plans">باقات سند</Link>
-        <Link href="/dashboard/sanad/tailor">تفصيل السيرة</Link><Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
+        <Link href="/dashboard/sanad/tailor">تفصيل السيرة</Link><Link href="/dashboard/sanad/daily">متابعة اليوم</Link><Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
       </nav>
       <div className="flex items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>{loading ? 'بيحمّل…' : 'تحديث'}</Button>

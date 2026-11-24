@@ -38,7 +38,7 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
   nowMs: number; inboundAtMs: number;
 }): Promise<DigestReply> {
   const config = await readDailyConfig(db), today = businessYmd(opts.nowMs);
-  if (!config.enabled || businessYmd(opts.inboundAtMs) !== today) return { kind: 'clarify' };
+  if ((!config.enabled && (await db.doc(`sanad_conversations/${convId}`).get()).data()?.transport !== 'sim') || businessYmd(opts.inboundAtMs) !== today) return { kind: 'clarify' };
   const summary = (await db.doc(`sanad_summaries/${digestIdFor(convId, today)}`).get()).data();
   const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
   if (summary?.status === 'built' && summary.subjectId === conv?.subjectId

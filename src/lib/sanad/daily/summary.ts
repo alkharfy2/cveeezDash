@@ -1,3 +1,4 @@
+import { dailySimScope } from './sim-scope';
 import { randomUUID } from 'node:crypto';
 import { FieldPath, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
@@ -21,26 +22,28 @@ export interface SummaryDeps extends DigestDeps {
   /** J-T3 adds its offer/held-items block before this immutable record is published. */
   extras?: (convId: string, ymd: string) => Promise<string[] | { extras: string[]; offers: ('autopilot')[] }>;
 }
-export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string> }) {
+export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string>; onlyConvId?: string }) {
   const started = Date.now(), { db } = deps, now = () => opts.nowMs + Date.now() - started;
   const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 45_000, 45_000);
   const counts = { built: 0, queued: 0, skipped: 0, prepared: 0, failed: 0 };
+  const simOnly = await dailySimScope(db, opts.onlyConvId);
   const config = await readDailyConfig(db);
-  if (!config.enabled) return { status: 'daily_disabled', ...counts };
+  if (!config.enabled && !simOnly) return { status: 'daily_disabled', ...counts };
   const runtime = deps.runtime ?? await readSanadRuntimeFresh(deps.env, db);
   if (!runtime.enabled || runtime.killed) return { status: 'disabled', ...counts };
   // Recovery work runs on every enabled tick, including mornings/weekends, without starting a summary.
-  if (withinBudget()) await retryKitDeliveries(db, { withinBudget });
-  if (withinBudget()) await finishSuppressedInboxes(db, { nowMs: now(), withinBudget });
+  if (!simOnly && withinBudget()) await retryKitDeliveries(db, { withinBudget });
+  if (!simOnly && withinBudget()) await finishSuppressedInboxes(db, { nowMs: now(), withinBudget });
   const ymd = businessYmd(opts.nowMs);
-  if (!isWorkingDay(ymd, opts.holidays)) return { status: 'not_a_working_day', ...counts };
-  if (now() < cairoAt(ymd, config.summaryAtLocal)) return { status: 'too_early', ...counts };
+  if (!simOnly && !isWorkingDay(ymd, opts.holidays)) return { status: 'not_a_working_day', ...counts };
+  if (!simOnly && now() < cairoAt(ymd, config.summaryAtLocal)) return { status: 'too_early', ...counts };
   const until = cairoAt(ymd, config.summaryUntilLocal);
-  if (now() >= until) return { status: 'too_late', ...counts };
-  const canStart = () => withinBudget() && now() < until;
+  if (!simOnly && now() >= until) return { status: 'too_late', ...counts };
+  const canStart = () => withinBudget() && (simOnly || now() < until);
   let cursor: QueryDocumentSnapshot | undefined, scanned = 0;
   while (canStart() && scanned < 2000 && counts.prepared < 200) {
     let query = db.collection('sanad_conversations').orderBy(FieldPath.documentId()).limit(100);
+    if (opts.onlyConvId) query = query.where(FieldPath.documentId(), '==', opts.onlyConvId);
     if (cursor) query = query.startAfter(cursor);
     const page = await query.get();
     if (page.empty) break;
@@ -48,6 +51,7 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
     for (const row of page.docs) {
       if (!canStart() || counts.prepared >= 200) break;
       const convId = row.id, conv = row.data() as Conversation;
+      if (simOnly && conv.transport !== 'sim') continue;
       const ref = db.collection(SUMMARIES).doc(summaryIdFor(convId, ymd));
       const buildRef = db.collection('sanad_digest_builds').doc(`summary_${ref.id}`);
       let summary = (await ref.get()).data() as Summary | undefined;
