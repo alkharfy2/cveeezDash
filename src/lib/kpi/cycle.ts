@@ -6,6 +6,8 @@ export const ASSIGNMENT_LOG_SINCE = '2026-10-08';
 export const KPI_EPOCH_MS = businessStartOfDayMsForYmd('2026-10-01');
 /** Ceiling for "every moderator account" reads (active + deactivated). 32 broke production on Oct-10. */
 export const TEAM_READ_CAP = 300;
+/** Reserve one overflow row within Firestore's 10000-document query limit. */
+export const TEAM_MONEY_CAP = 9999;
 export function nextYmd(ymd: string, days = 1): string {
   const d = new Date(ymd + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + days);

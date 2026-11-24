@@ -6,7 +6,7 @@ import { saleLines, reviewedSaleLines, collectedSaleLines, taskCollected, orderC
 import { readSaleReviewState, applyStatementSaleReviews } from './sale-reviews';
 import { classifyRefunds } from './refunds';
 import { getAdminDb } from '../../firebase-admin';
-import { cycleBounds, cycleYmds, workingDays, TEAM_READ_CAP } from '../cycle';
+import { cycleBounds, cycleYmds, workingDays, TEAM_READ_CAP, TEAM_MONEY_CAP } from '../cycle';
 import { aggregateDaily } from '../aggregate';
 import type { Daily } from './processor';
 import { scorecard } from '../scorecard';
@@ -23,7 +23,7 @@ import type { EmployeeConfigInput } from '../../attendance/employee-config';
 import { isLivePayrollEntry } from '../../payroll';
 import type { Query, DocumentData } from 'firebase-admin/firestore';
 
-async function bounded(query: Query, cap = 20000) {
+async function bounded(query: Query, cap = TEAM_MONEY_CAP) {
   const result = await query.limit(cap + 1).get();
   if (result.docs.length > cap) throw new RangeError('بيانات الدورة تجاوزت حد القراءة؛ يلزم تقسيم القراءة قبل الحساب أو القفل');
   return result;

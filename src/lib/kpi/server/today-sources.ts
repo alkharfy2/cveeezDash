@@ -2,7 +2,7 @@ import { FieldPath, Filter, Timestamp, type Firestore, type Query } from 'fireba
 import type { Operator } from '../../api-auth';
 import { can } from '../../access/capabilities';
 import { businessYmd, businessStartOfDayMsForYmd } from '../../tz';
-import { cycleBounds, cycleKeyFor, nextYmd, TEAM_READ_CAP } from '../cycle';
+import { cycleBounds, cycleKeyFor, nextYmd, TEAM_READ_CAP, TEAM_MONEY_CAP } from '../cycle';
 import { saleLines, reviewedSaleLines, collectedSaleLines, moneyMillis, type SaleReview } from '../statement-money';
 import { boundedPages } from './bounded-pages';
 import { aggregateToday, type TodayDaily, type Decision, type TodayPayload, type SourceAvailability } from '../today-aggregations';
@@ -31,8 +31,7 @@ export function createTodaySourceLoader(log: (source: string, error: unknown) =>
 const CONVERSATIONS = ['whatsapp_conversations', 'sales_whatsapp_conversations', 'gateway_conversations', 'messenger_conversations'];
 const WAITING_WINDOW_MS = 24 * 60 * 60 * 1000;
 // Exact evidence is necessary to flag receipt/SMS and duplicate task pairs.
-const MONEY_CAP = 3000;
-const TEAM_MONEY_CAP = 20000;
+export const MONEY_CAP = 3000;
 type Bounds = { startMs: number; endMs: number };
 type Load = ReturnType<typeof createTodaySourceLoader>['load'];
 
@@ -53,8 +52,8 @@ async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, 
       .orderBy('updatedAt').orderBy(FieldPath.documentId()), TEAM_MONEY_CAP, 'الطلبات تجاوزت حد القراءة'), null),
     load('saleReviews', async () => {
       if (live) return live.saleReviews(key);
-      const rows = await db.collection('kpi_sale_reviews').where('cycleKey', '==', key).limit(20001).get();
-      if (rows.docs.length > 20000) throw new RangeError('مراجعات المبيعات تجاوزت حد القراءة');
+      const rows = await db.collection('kpi_sale_reviews').where('cycleKey', '==', key).limit(TEAM_MONEY_CAP + 1).get();
+      if (rows.docs.length > TEAM_MONEY_CAP) throw new RangeError('مراجعات المبيعات تجاوزت حد القراءة');
       return rows.docs.map(d => d.data() as SaleReview);
     }, null),
   ]);
@@ -68,7 +67,7 @@ async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, 
   return { cycle: collectedSaleLines(lines, uid), today: collectedSaleLines(lines, uid, day, orders), orders, tasks, lines };
 }
 // 50 accounts × 7 days × 5, plus team rows.
-const DAILY_CAP = 2000;
+export const DAILY_CAP = 2000;
 /** Production wiring (see /api/today): one shared set of live listeners per server process. */
 let liveSources: { db: Firestore; sources: TodayLiveSources } | null = null;
 export function todayLiveSources(db: Firestore): TodayLiveSources {

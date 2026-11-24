@@ -3,7 +3,7 @@ import { Timestamp, type Firestore, type DocumentData } from 'firebase-admin/fir
 import type { Operator } from '../../api-auth';
 import { voidPayrollEntryFields, isLivePayrollEntry } from '../../payroll';
 import { usesPolicy4 } from '../policy';
-import { cycleBounds, TEAM_READ_CAP } from '../cycle';
+import { cycleBounds, TEAM_READ_CAP, TEAM_MONEY_CAP } from '../cycle';
 import { assertSalesReviewed } from '../statement-money';
 import { transactionSaleReviews, applyStatementSaleReviews } from './sale-reviews';
 import { documentId } from './refunds';
@@ -69,15 +69,15 @@ export async function approveStatement(db: Firestore, raw: unknown, owner: Opera
       throw new RangeError('قرارات المبيعات اتغيرت؛ أعيدي إنشاء الكشف قبل الاعتماد');
     }
     assertSalesReviewed(snapshot.sales ?? []);
-    const cycleRefunds = closed ? { docs: [] } : await tx.get(db.collection('refunds').where('appliesToCycle', '==', cycleKey).limit(20001));
-    if (cycleRefunds.docs.length > 20000) throw new RangeError('الاستردادات تجاوزت حد القراءة');
+    const cycleRefunds = closed ? { docs: [] } : await tx.get(db.collection('refunds').where('appliesToCycle', '==', cycleKey).limit(TEAM_MONEY_CAP + 1));
+    if (cycleRefunds.docs.length > TEAM_MONEY_CAP) throw new RangeError('الاستردادات تجاوزت حد القراءة');
     const activeRefunds = cycleRefunds.docs.map(d => ({ id: d.id, ...d.data() })).filter((r: DocumentData) => r.voided !== true && r.closerUid === uid);
     if (!closed && JSON.stringify(activeRefunds) !== JSON.stringify(snapshot.refundRows ?? [])) throw new RangeError('Refund evidence changed; regenerate statement');
     const previous = history.docs.map(d => d.data()).filter(d => d.cycleKey < cycleKey).sort((a, b) => b.cycleKey.localeCompare(a.cycleKey))[0];
     if (!closed && (snapshot.previousApprovedVersionId ?? null) !== (previous?.approvedVersionId ?? null)) throw new RangeError('Previous carry changed; regenerate statement');
     const lines = payrollLines(snapshot.payroll);
-    const entries = await tx.get(db.collection('payroll_entries').where('userId', '==', uid).limit(20001));
-    if (entries.docs.length > 20000) throw new RangeError('قيود المرتب تجاوزت حد القراءة');
+    const entries = await tx.get(db.collection('payroll_entries').where('userId', '==', uid).limit(TEAM_MONEY_CAP + 1));
+    if (entries.docs.length > TEAM_MONEY_CAP) throw new RangeError('قيود المرتب تجاوزت حد القراءة');
     const now = Timestamp.now();
     const prefix = 'v4_' + cycleKey + '_' + uid + '_';
     for (const entry of entries.docs) {

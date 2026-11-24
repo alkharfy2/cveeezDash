@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { Timestamp, type DocumentData, type Firestore, type Transaction } from 'firebase-admin/firestore';
-import { cycleBounds } from '../cycle';
+import { cycleBounds, TEAM_MONEY_CAP } from '../cycle';
 import { saleKey, reviewedSaleLines, collectedSaleLines, type SaleLine, type SaleReview } from '../statement-money';
 import { scorecard } from '../scorecard';
 import { payrollV4, type PayrollV4Input } from '../../payroll-v4';
@@ -12,8 +12,8 @@ export const saleReviewSchema = z.object({ cycleKey: z.string(), uid: documentId
   decision: z.enum(['include', 'exclude']), note: z.string().trim().max(1000).default('') }).strict();
 export const saleReviewId = (cycleKey: string, line: { uid: string; kind: string; id: string }) => createHash('sha256').update(JSON.stringify([cycleKey, line.uid, line.kind, line.id])).digest('hex');
 export async function transactionSaleReviews(tx: Transaction, db: Firestore, cycleKey: string) {
-  const rows = await tx.get(db.collection('kpi_sale_reviews').where('cycleKey', '==', cycleKey).limit(20001));
-  if (rows.docs.length > 20000) throw new RangeError('مراجعات المبيعات تجاوزت حد القراءة');
+  const rows = await tx.get(db.collection('kpi_sale_reviews').where('cycleKey', '==', cycleKey).limit(TEAM_MONEY_CAP + 1));
+  if (rows.docs.length > TEAM_MONEY_CAP) throw new RangeError('مراجعات المبيعات تجاوزت حد القراءة');
   return rows.docs.map(d => d.data() as SaleReview);
 }
 export async function readSaleReviewState(db: Firestore, cycleKey: string) {
