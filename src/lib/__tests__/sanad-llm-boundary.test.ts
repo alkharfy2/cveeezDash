@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { callStructured, providerRefusal, transcribeAudio, SanadBudgetDenied, CUSTOMER_DATA_PROVIDERS, type SanadTranscriber, type SanadStructuredRequest } from '../sanad/llm/types';
 import { fakeProvider, THROW, NO_ANSWER } from '../sanad/llm/fake';
 import { anthropicProvider } from '../sanad/llm/providers/anthropic';
-import { geminiPaidProvider } from '../sanad/llm/providers/gemini';
+import { geminiPaidProvider, GEMINI_THINKING_BUDGET } from '../sanad/llm/providers/gemini';
 import { getSanadLlmProviders, getSanadTranscribers } from '../sanad/llm/providers';
 import { withLlmBudget, withAudioBudget, unbilledRefusal } from '../sanad/llm/budgeted';
 import { SanadProviderHttpError } from '../sanad/llm/providers/http';
@@ -173,9 +173,12 @@ async function main() {
   assert.equal(findTariff('gemini-paid', 'gemini-pro', nowMs), null);
   const worked: SanadStructuredRequest<string> = { ...req, schema: z.string(), system: 'س', user: 'u', images: [image] };
   // UTF-8 input: 2 + 1 + 17 schema bytes + 200 overhead = 220, plus the image bound
-  // (Haiku 5,000 → 5,220 in; 100 out). Gemini: 8,000 → 8,220 in; 100 + 24,576 thinking allowance out.
+  // (Haiku 5,000 → 5,220 in; 100 out). Gemini: 8,000 → 8,220 in; 100 + 512 capped thinking tokens out.
   assert.equal(llmReserveMicroUsd(worked, haiku), 572);
-  assert.equal(llmReserveMicroUsd(worked, gemini), 197_400);
+  assert.equal(gemini.extraOutputTokenBound, GEMINI_THINKING_BUDGET);
+  assert.equal(llmReserveMicroUsd(worked, gemini), 16_920);
+  assert.ok(llmReserveMicroUsd(worked, gemini)! >= llmActualMicroUsd({ provider: 'gemini-paid', model: 'gemini-flash-latest',
+    inputTokens: 8_220, outputTokens: worked.maxTokens! + GEMINI_THINKING_BUDGET }, gemini)!);
   assert.equal(llmActualMicroUsd({ provider: 'anthropic', model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 8 }, haiku), 5);
   for (const maxTokens of [undefined, 0, -1, Infinity, NaN]) assert.equal(llmReserveMicroUsd({ ...req, maxTokens }, haiku), null);
   assert.equal(audioReserveMicroUsd(3, groq), 309);

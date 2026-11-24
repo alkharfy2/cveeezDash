@@ -1,4 +1,4 @@
-import type { SanadStructuredRequest, SanadUsage } from '../llm/types';
+import { GEMINI_THINKING_BUDGET, type SanadStructuredRequest, type SanadUsage } from '../llm/types';
 import { structuredJsonSchema } from '../llm/schema';
 
 interface TariffVersion {
@@ -43,10 +43,10 @@ export const TARIFFS: readonly SanadTariff[] = [
     validFrom: '2026-11-19', validUntil: '2027-07-01', checkedOn: '2026-11-19',
     source: 'ai.google.dev/gemini-api/docs/pricing, DECISIONS.md 2026-11-19',
     // The moving alias uses the higher announced price to keep reservations conservative.
-    // 8,000 covers a large photo tiled at 768 px (24 tiles × 258 tokens); 24,576 is the largest
-    // Gemini Flash thinking budget, reserved because it is not yet verified that maxOutputTokens caps it.
+    // 8,000 covers a large photo tiled at 768 px (24 tiles × 258 tokens).
+    // Thinking is capped by the request and reserved on top of the caller's answer budget.
     kind: 'llm', inMicroUsdPerMTok: 1_500_000, outMicroUsdPerMTok: 7_500_000, imageTokenBound: 8_000, pdfPageTokenBound: 3_000,
-    extraOutputTokenBound: 24_576,
+    extraOutputTokenBound: GEMINI_THINKING_BUDGET,
   },
   {
     id: 'groq-whisper-2026-11-21', provider: 'groq-whisper', model: 'whisper-large-v3',

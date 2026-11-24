@@ -1,9 +1,11 @@
-import type { SanadLlmProvider } from '../types';
+import { GEMINI_THINKING_BUDGET, type SanadLlmProvider } from '../types';
 import { structuredJsonSchema } from '../schema';
 import { isTestEndpoint, postJson, requiredMaxTokens, type ProviderOptions } from './http';
 
+export { GEMINI_THINKING_BUDGET };
+
 interface GeminiResponse {
-  candidates?: { content?: { parts?: { text?: string }[] } }[];
+  candidates?: { finishReason?: string; content?: { parts?: { text?: string }[] } }[];
   usageMetadata?: { promptTokenCount: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
 }
 
@@ -19,18 +21,26 @@ export function geminiPaidProvider({ apiKey, model, baseUrl = 'https://generativ
           ...(req.images ?? []).map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.base64 } })),
           { text: req.user },
         ] }],
-        generationConfig: { responseMimeType: 'application/json', maxOutputTokens: requiredMaxTokens(req.maxTokens) },
+        generationConfig: {
+          responseMimeType: 'application/json',
+          maxOutputTokens: requiredMaxTokens(req.maxTokens) + GEMINI_THINKING_BUDGET,
+          thinkingConfig: { thinkingBudget: GEMINI_THINKING_BUDGET },
+        },
       };
       const answer = await postJson<GeminiResponse>(`${baseUrl.replace(/\/$/, '')}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' }, body: JSON.stringify(body),
       }, timeoutMs);
       const meta = answer.usageMetadata;
       const usage = meta ? { provider: 'gemini-paid', model, inputTokens: meta.promptTokenCount, outputTokens: (meta.candidatesTokenCount ?? 0) + (meta.thoughtsTokenCount ?? 0) } : undefined;
-      const text = answer.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('') ?? '';
+      const candidate = answer.candidates?.[0];
+      if (candidate?.finishReason === 'MAX_TOKENS') {
+        return { json: undefined, usage, noAnswer: true, reason: 'max_tokens' };
+      }
+      const text = candidate?.content?.parts?.map((part) => part.text ?? '').join('') ?? '';
       try {
         return { json: JSON.parse(text) as unknown, usage };
       } catch {
-        return { json: undefined, usage, noAnswer: true };
+        return { json: undefined, usage, noAnswer: true, reason: 'unparseable' };
       }
     },
   };

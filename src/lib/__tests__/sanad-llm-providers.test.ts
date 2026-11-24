@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { anthropicProvider } from '../sanad/llm/providers/anthropic';
-import { geminiPaidProvider } from '../sanad/llm/providers/gemini';
+import { geminiPaidProvider, GEMINI_THINKING_BUDGET } from '../sanad/llm/providers/gemini';
 import { groqWhisperTranscriber } from '../sanad/llm/providers/groq-whisper';
 import { callStructured, type SanadStructuredRequest } from '../sanad/llm/types';
 import { structuredJsonSchema } from '../sanad/llm/schema';
@@ -71,8 +71,9 @@ async function main() {
     }
   });
 
-  await withLoopback(async ({ baseUrl, requests, respond }) => {
-    const provider = geminiPaidProvider({ apiKey, baseUrl, model: 'gemini-flash-latest', paidConfirmed: true });
+  assert.equal(GEMINI_THINKING_BUDGET, 512);
+  for (const model of ['gemini-flash-latest', 'gemini-3.6-flash']) await withLoopback(async ({ baseUrl, requests, respond }) => {
+    const provider = geminiPaidProvider({ apiKey, baseUrl, model, paidConfirmed: true });
     const usageMetadata = { promptTokenCount: 19, candidatesTokenCount: 4, thoughtsTokenCount: 6 };
     respond({ candidates: [{ content: { parts: [{ text: '{"a":' }, { text: '8}' }] } }], usageMetadata });
     const answer = await provider.structured(req);
@@ -80,11 +81,14 @@ async function main() {
     assert.deepEqual(answer?.usage, { provider: 'gemini-paid', model: provider.model, inputTokens: 19, outputTokens: 10 });
     const wire = requests[0];
     assert.equal(wire.method, 'POST');
-    assert.equal(wire.url, '/v1beta/models/gemini-flash-latest:generateContent');
+    assert.equal(wire.url, `/v1beta/models/${model}:generateContent`);
     assert.ok(!wire.url.includes(apiKey));
     assert.equal(wire.headers['x-goog-api-key'], apiKey);
     const body = JSON.parse(wire.body);
-    assert.deepEqual(body.generationConfig, { responseMimeType: 'application/json', maxOutputTokens: 321 });
+    assert.deepEqual(body.generationConfig, {
+      responseMimeType: 'application/json', maxOutputTokens: req.maxTokens! + GEMINI_THINKING_BUDGET,
+      thinkingConfig: { thinkingBudget: GEMINI_THINKING_BUDGET },
+    });
     assert.deepEqual(body.systemInstruction, { parts: [{ text: req.system + '\n\nAnswer with JSON only, matching this JSON Schema:\n' + JSON.stringify(structuredJsonSchema(req)) }] });
     assert.deepEqual(body.contents, [{ role: 'user', parts: [
       ...req.documents!.map((doc) => ({ inlineData: { mimeType: doc.mimeType, data: doc.base64 } })),
@@ -94,12 +98,25 @@ async function main() {
       respond({ candidates: [{ content: { parts: [{ text }] } }], usageMetadata });
       const result = await callStructured([provider], req, env);
       assert.equal(result.value, null);
-      assert.deepEqual(result.attempts.map((a) => a.outcome), ['null']);
+      assert.deepEqual(result.attempts, [{ provider: 'gemini-paid', outcome: 'null', reason: 'unparseable' }]);
       assert.equal(result.usage[0].outputTokens, 10);
+    }
+    // A truncated answer is unusable even when its JSON happens to parse.
+    for (const text of ['{"a":8}', '{"a":', '']) {
+      respond({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text }] } }], usageMetadata });
+      const answer = await provider.structured(req);
+      assert.equal(answer?.noAnswer, true);
+      assert.equal(answer?.reason, 'max_tokens');
+      const result = await callStructured([provider], req, env);
+      assert.equal(result.value, null);
+      assert.equal(result.error, 'unavailable');
+      assert.deepEqual(result.attempts, [{ provider: 'gemini-paid', outcome: 'null', reason: 'max_tokens' }]);
+      assert.equal(result.usage[0].outputTokens, 10, 'truncation preserves billed thinking and answer tokens');
     }
     respond({ usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2 } });
     const empty = await provider.structured(req);
     assert.equal(empty?.noAnswer, true);
+    assert.equal(empty?.reason, 'unparseable');
     assert.equal(empty?.usage?.outputTokens, 2);
     for (const value of ['', '  ']) {
       respond({ candidates: [{ content: { parts: [{ text: JSON.stringify(value) }] } }], usageMetadata });

@@ -42,11 +42,16 @@ export interface SanadUsage {
   outputTokens: number;
 }
 
+export type SanadNoAnswerReason = 'max_tokens' | 'unparseable';
+/** Gemini counts thinking inside maxOutputTokens; the adapter caps it and the tariff reserves it (tariffs may not import adapters). */
+export const GEMINI_THINKING_BUDGET = 512;
+
 export interface SanadProviderAnswer {
   /** Raw JSON is validated at this boundary, regardless of provider guarantees. */
   json: unknown;
   usage?: SanadUsage;
   noAnswer?: true;
+  reason?: SanadNoAnswerReason;
 }
 
 interface ProviderIdentity {
@@ -81,7 +86,7 @@ export class SanadBudgetDenied extends Error {
 }
 
 export type SanadLlmError = 'no_provider' | 'unavailable' | 'invalid_output' | 'invalid_request' | 'budget_exhausted';
-export type SanadAttempt = { provider: string; outcome: 'ok' | 'null' | 'threw' | 'invalid' | 'skipped' | 'budget' };
+export type SanadAttempt = { provider: string; outcome: 'ok' | 'null' | 'threw' | 'invalid' | 'skipped' | 'budget'; reason?: SanadNoAnswerReason };
 
 export interface SanadStructuredResult<T> {
   value: T | null;
@@ -145,7 +150,7 @@ export async function callStructured<T>(
     }
     if (answer?.usage) usage.push(answer.usage);
     if (!answer || answer.noAnswer || answer.json == null || (typeof answer.json === 'string' && !answer.json.trim())) {
-      attempts.push({ provider: p.id, outcome: 'null' });
+      attempts.push({ provider: p.id, outcome: 'null', ...(answer?.reason ? { reason: answer.reason } : {}) });
       continue;
     }
     const parsed = req.schema.safeParse(answer.json);
