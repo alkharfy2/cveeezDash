@@ -24,6 +24,7 @@ export interface Allocation {
   submission: { itemRef: string; atMs: number } | null; outcomes: Partial<Record<OutcomeKind, number>>;
   needsReview: boolean; releasedAtMs: number | null; releaseReason: ReleaseReason | null;
   reviewReason?: 'content_changed_after_approval';
+  bounce?: { atMs: number; by: 'customer' };
   history: AllocHistory[]; createdAtMs: number; updatedAtMs: number;
 }
 export interface VacancyLedger { holders: Record<string, { convId: string; state: HoldingState; atMs: number; reservedAtMs?: number }> }

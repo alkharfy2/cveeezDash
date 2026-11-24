@@ -9,6 +9,8 @@ import type { ConsentRecord, FunnelEvent, FunnelState, HandoffEvent, OutboundRep
 import { digestSkipReason, digestSubjectAvailable } from '../daily/store';
 import type { Digest } from '../daily/types';
 import { recordDigestDelivery } from '../daily/delivery';
+import type { Summary } from '../daily/types';
+import { summaryHasContent } from '../daily/summary-store';
 
 export const SANAD_CONVERSATIONS_COLLECTION = 'sanad_conversations';
 export const SANAD_CONSENTS_COLLECTION = 'sanad_consents';
@@ -89,6 +91,7 @@ export async function commitTurn(db: Firestore, input: {
   expiryAtMs?: number;
   activationId?: string;
   digestId?: string;
+  summaryId?: string;
 }): Promise<void> {
   if (input.inboundId !== null) validateInboundId(input.inboundId);
   for (const consent of input.consents) validateInboundId(consent.inboundId);
@@ -134,11 +137,28 @@ export async function commitTurn(db: Firestore, input: {
       // A concurrent STOP / erasure may have changed the state outside this turn's lease.
       input.state = doc.state;
     }
+    const summaryRef = input.summaryId ? db.collection('sanad_summaries').doc(input.summaryId) : null;
+    const summary = summaryRef ? (await tx.get(summaryRef)).data() as Summary | undefined : undefined;
+    let summaryReason: string | null = null;
+    if (summaryRef) {
+      const g = gatewayDoc?.data();
+      summaryReason = !summary || summary.status !== 'built' ? 'unavailable'
+        : doc.purge || summary.subjectId !== doc.subjectId ? 'erased' : digestSkipReason(doc.state)
+          ?? (g && (g.sanad?.owner !== 'sanad' || g.optedOut || g.sanad?.stopped || g.sanad?.stopRequestedAtMs != null
+            || g.sanad?.stopInboundAtMs != null || g.sanad?.erasureRequestedAtMs != null || g.sanad?.erasureInboundAtMs != null) ? 'gateway_control' : null)
+          ?? (!summaryHasContent(summary) ? 'nothing_to_say' : null);
+      if (summaryReason || !(input.replies?.length || input.transcript.some(e => e.dir === 'out'))) {
+        summaryReason ??= 'no_reply'; input.replies = []; input.transcript = [];
+      }
+      input.state = doc.state;
+    }
     const deliverInSim = digestRef && digest && !digestReason && doc.transport === 'sim' && digest.deliveredAtMs === undefined;
     if (gatewayRef && !gatewayDoc?.exists) throw new Error('GatewayConversationMissing');
     if (deliverInSim) await recordDigestDelivery(db, tx, input.digestId!, input.nowMs);
     if (digestRef && digest) tx.update(digestRef, { turnCommittedAtMs: input.nowMs,
       ...(digestReason ? { status: 'skipped', reason: digestReason } : {}) });
+    if (summaryRef && summary) tx.update(summaryRef, { turnCommittedAtMs: input.nowMs,
+      ...(summaryReason ? { status: 'skipped', reason: summaryReason } : {}) });
     if (gatewayRef && input.gateway) {
       let sanad = gatewayDoc!.data()?.sanad as GatewaySanadField | undefined;
       if (!sanad) throw new Error('GatewayOwnershipMissing');
@@ -155,12 +175,14 @@ export async function commitTurn(db: Firestore, input: {
       const control = input.events.some(event => event.name === 'erased') ? 'erasure'
         : input.events.some(event => event.name === 'stopped') ? 'stop' : null;
       const cancelled = sanad.owner === 'human' && !flipped && control !== 'erasure';
-      const turnKey = input.inboundId ?? `evt${input.nowMs}`;
+      const turnKey = input.summaryId ?? input.inboundId ?? `evt${input.nowMs}`;
       (input.replies ?? []).forEach((reply, index) => tx.create(db.collection('sanad_outbox')
-        .doc(`${input.convId}_${turnKey}_${index}`), {
+        .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {
         convId: input.convId, transport: 'gateway', session: input.gateway!.session,
-        gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId ? 'proactive' : 'reply',
+        gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId ? 'proactive' : 'reply',
         ...(input.digestId ? { digestId: input.digestId } : {}),
+        ...(input.summaryId ? { summaryId: input.summaryId } : {}),
+        ...(reply.kind === 'document' && reply.kitApplicationId ? { kitApplicationId: reply.kitApplicationId } : {}),
         text: reply.kind === 'text' ? reply.text : reply.caption,
         ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
           mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,

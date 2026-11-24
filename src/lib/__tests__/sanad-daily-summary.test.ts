@@ -1,0 +1,57 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { bounceReport, outcomeReport } from '../sanad/funnel/grammar';
+import { summaryTextAr, bounceClarifyAr, DIGEST_CLOSED, digestReplyAr } from '../sanad/funnel/copy';
+import { digestItem } from '../sanad/daily/store';
+import { lastWorkingDayOfWeek, weekStartYmd } from '../sanad/daily/summary-store';
+import { cairoAt } from '../sanad/alloc/config';
+import { businessYmd } from '../tz';
+import { DEFAULT_DAILY_CONFIG, parseDailyConfig } from '../sanad/daily/config';
+import type { Summary } from '../sanad/daily/types';
+import type { Allocation } from '../sanad/alloc/types';
+
+assert.equal(DEFAULT_DAILY_CONFIG.enabled, false);
+assert.equal(DEFAULT_DAILY_CONFIG.summaryUntilLocal, '21:00');
+for (const raw of [{ summaryAtLocal: '21:00' }, { summaryUntilLocal: '18:59' }, { summaryUntilLocal: '9:00' }]) assert.equal(parseDailyConfig(raw).ok, false);
+for (const phrase of ['الإيميل رجع', 'الايميل رجع', 'الميل رجع', 'رجعلي الإيميل', 'جالي إن الإيميل مارحش', 'bounce']) {
+  assert.deepEqual(bounceReport(phrase), { n: null });
+  for (const digit of ['2', '٢', '۲']) {
+    assert.deepEqual(bounceReport(`${phrase} ${digit}`), { n: 2 });
+    assert.deepEqual(bounceReport(`${phrase} رقم ${digit}`), { n: 2 });
+  }
+}
+assert.deepEqual(bounceReport('رقم ٢ رجع'), { n: 2 });
+assert.deepEqual(bounceReport('إلإيمـيل رَجَع ۲'), { n: 2 });
+assert.deepEqual(bounceReport('رجعلى الايميل ٢'), { n: 2 });
+for (const text of ['هرجع', 'رجعت البيت', 'الإيميل هرجعله', 'الايميل رجعت البيت', 'bounceback', 'لا الإيميل رجع', 'رقم 2 رجعت', 'الايميل رجع 2 3', 'bounce 0']) assert.equal(bounceReport(text), null);
+for (const text of ['2 5', '٢، ٥', '۲ و ۵']) assert.deepEqual(outcomeReport(text), { kind: 'called', numbers: [2, 5], explicit: false });
+for (const text of ['اه 2', 'رقم ٢ كلموني']) assert.deepEqual(outcomeReport(text), { kind: 'called', numbers: [2], explicit: true });
+for (const text of ['انترفيو ٢', 'مقابلة 2', 'عندي مقابلة من ۲']) assert.deepEqual(outcomeReport(text), { kind: 'interview', numbers: [2], explicit: true });
+for (const text of ['محدش', 'لا', 'لسه']) assert.equal(outcomeReport(text)?.kind, 'none');
+for (const text of ['انترفيو', 'عندي مقابلة', '2 5 ابعت', 'يمكن 2', 'المقابله صعبة', 'كله']) assert.equal(outcomeReport(text), null);
+
+const a = { allocId: 'private_alloc', applicationId: 'private_app', channel: 'email' } as Allocation;
+const display = digestItem(a, { title: 'محاسب', employerName: 'اسم مخفي' }, 1, true);
+const item = { n: display.n, allocId: a.allocId, applicationId: a.applicationId, title: display.title, employerLabel: display.employerLabel };
+const summary: Summary = { convId: 'private_conv', subjectId: 'private_subject', ymd: '2026-11-26', createdAtMs: 1,
+  status: 'built', sent: [item], unanswered: 2, kits: [{ ...item, fileId: 'private_file', contentHash: 'private_hash', coverText: 'cover', applyUrl: 'https://example.test' }],
+  weekly: { emailsSent: 3, kitsDelivered: 1, asked: [item] }, extras: ['معلومة إضافية'] };
+const text = summaryTextAr(summary);
+for (const wanted of ['1. محاسب — جهة سرية', '2 وظيفة', '3 إيميل', '1 ملف', 'حد كلمك؟', 'معلومة إضافية']) assert(text.includes(wanted));
+for (const forbidden of ['private_', 'اسم مخفي', 'cover', 'https:', 'وظيفة مضمونة']) assert(!text.includes(forbidden));
+assert(bounceClarifyAr([item]).includes('1. محاسب — جهة سرية'));
+assert.equal(digestReplyAr({ kind: 'closed' }), DIGEST_CLOSED);
+assert.equal(weekStartYmd('2026-11-26'), '2026-11-22');
+for (const day of ['2026-11-26', '2026-04-23', '2026-04-30', '2026-10-29', '2026-11-05']) {
+  assert(lastWorkingDayOfWeek(day, new Set()));
+  assert.equal(businessYmd(cairoAt(day, '19:00')), day);
+}
+assert(!lastWorkingDayOfWeek('2026-11-25', new Set()));
+assert(lastWorkingDayOfWeek('2026-11-25', new Set(['2026-11-26'])));
+assert(lastWorkingDayOfWeek('2026-11-24', new Set(['2026-11-25', '2026-11-26'])));
+for (const day of ['2026-11-27', '2026-11-28', '2026-11-26']) assert(!lastWorkingDayOfWeek(day, new Set(['2026-11-26'])));
+assert.equal(cairoAt('2026-04-23', '19:00') - Date.parse('2026-04-23T17:00:00Z'), 0);
+assert.equal(cairoAt('2026-04-30', '19:00') - Date.parse('2026-04-30T16:00:00Z'), 0);
+assert.equal(cairoAt('2026-10-29', '19:00') - Date.parse('2026-10-29T16:00:00Z'), 0);
+assert.equal(cairoAt('2026-11-05', '19:00') - Date.parse('2026-11-05T17:00:00Z'), 0);
+console.log('✓ summary config/copy, bounce and outcome grammar, Cairo weekly holidays and DST');

@@ -489,6 +489,20 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
 
+  if (input.kind === 'summary') {
+    if (digestSkipReason(s) === null) {
+      const summary = await services.summary?.(input.summaryId);
+      if (summary) {
+        reply(copy.summaryTextAr(summary));
+        for (const kit of summary.kits) {
+          result.replies.push({ kind: 'document', fileId: kit.fileId, fileName: 'CV.pdf', mimeType: 'application/pdf',
+            caption: '', kitApplicationId: kit.applicationId });
+          reply(`${kit.coverText}\n${kit.applyUrl}`);
+        }
+      }
+    }
+    return finish();
+  }
   if (input.kind === 'digest') {
     if (digestSkipReason(s) === null) {
       const items = await services.digestItems?.(input.digestId);
@@ -670,10 +684,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         await handoff('payment'); break;
       }
       if (m.kind === 'text') {
+        // One open number list: explicit bounce (or its clarification), then delivered weekly after today's
+        // summary committed, otherwise the open digest. The daily service returns null only to fall through.
+        const dailyReply = await services.replyToDaily?.(m.text, m.atMs, m.id);
+        if (dailyReply) { s.unknownCount = 0; reply(dailyReply); break; }
         const selection = grammar.digestSelection(m.text);
         if (selection) {
           const answer = await services.replyToDigest?.(selection, m.atMs) ?? { kind: 'clarify' as const };
-          if (answer.kind === 'clarify') await unknown(copy.DIGEST_CLARIFY);
+          if (answer.kind === 'closed') { s.unknownCount = 0; reply(copy.DIGEST_CLOSED); }
+          else if (answer.kind === 'clarify') await unknown(copy.DIGEST_CLARIFY);
           else { s.unknownCount = 0; reply(copy.digestReplyAr(answer)); }
           break;
         }

@@ -180,6 +180,8 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     if (!emp) return refused('ambiguous_identity');
     if (!(await stillMatches(db, tx, input.vacancyId, v, emp.id, state!, input.convId, now))) return refused('match_changed');
     if (inbox) {
+      // A bounce closes this inbox globally. Reading the barrier here also fences a reservation racing the report.
+      if ((await tx.get(db.doc(`sanad_suppressed_inboxes/${inboxKeyFor(inbox)}`))).exists) return refused('inbox_suppressed');
       const inboxLedger = (await tx.get(db.doc(`${ALLOC_COL.inbox}/${scopedKey(scope, inboxKeyFor(inbox))}`))).data() as InboxLedger | undefined;
       if (inReapplyWindow(inboxLedger?.customers?.[input.convId], now, c.reapplyDays)) return refused('customer_inbox_reapply');
     }

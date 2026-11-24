@@ -1,4 +1,5 @@
 import type { HandoffReason, PreviewResult } from './types';
+import type { DigestItem, DigestReply, Summary, SummarySent } from '../daily/types';
 
 export const ROUTING_QUESTION = 'أهلاً بيك 👋 معاك سند، مساعد CVeeez للوظايف.\nحضرتك بتدوّر على شغل ولا عايز تعمل CV؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV';
 export const ROUTING_REASK = 'معلش مفهمتش 🙏 ابعت 1 لو بتدوّر على شغل، أو 2 لو عايز تعمل CV';
@@ -102,7 +103,6 @@ export function expiredNoticeAr(atMs: number): string {
 export const MASTER_CAPTION = 'ده الـ CV اللي هقدّم بيه 📄';
 export const MASTER_REVIEW = 'راجعه كويس: الأسماء والتواريخ والأرقام.\n1️⃣ تمام\n2️⃣ عدّل';
 export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل في الـ CV (مثلاً: التاريخ في شركة X غلط)';
-import type { DigestItem, DigestReply } from '../daily/types';
 
 export const DIGEST_CLARIFY = 'تقصد أنهي أرقام من وظايف النهارده؟ لو مفيش قائمة مفتوحة النهارده، استنى القائمة الجديدة.';
 export function digestTextAr(items: readonly DigestItem[]): string {
@@ -111,10 +111,37 @@ export function digestTextAr(items: readonly DigestItem[]): string {
     'ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد الساعة 1 الضهر.'].join('\n');
 }
 export function digestReplyAr(result: DigestReply): string {
+  if (result.kind === 'closed') return DIGEST_CLOSED;
   if (result.kind === 'clarify') return DIGEST_CLARIFY;
   if (result.declined && !result.refused.length) return 'تمام، مش هقدّم على حاجة النهارده.';
   const lines = result.approved.length ? [`تمام ✅ هقدّم على: ${result.approved.join('، ')}. هبعتلك ملخص الساعة 7 بالليل.`] : [];
   for (const item of result.refused) lines.push(['approval_deadline', 'ack_deadline', 'closed'].includes(item.reason)
     ? `رقم ${item.n} خلص ميعاده` : `رقم ${item.n} مش متاح دلوقتي، الفريق هيراجعه.`);
+  return lines.join('\n');
+}
+
+export const DIGEST_CLOSED = 'قائمة النهارده اتقفلت. بكرة توصلك قائمة جديدة.';
+export const BOUNCE_NOT_FOUND = 'مش لاقي إيميل اتبعت نقدر نربط بيه البلاغ.';
+export const BOUNCE_CONFIRMED = 'تمام، وقفنا الإرسال للإيميل ده لكل العملاء، وسند مش هيبعتله تاني.';
+export const OUTCOME_CLARIFY = 'تقصد أنهي أرقام من تقرير الأسبوع اللي وصلك؟';
+export const OUTCOME_NONE = 'تمام. لو حد كلمك بعد كده ابعتلي رقمه من التقرير.';
+export const OUTCOME_RECORDED = 'تمام، سجلت إنهم تواصلوا معاك.';
+export const OUTCOME_ALREADY = 'الرد ده متسجل قبل كده، شكرًا ليك.';
+const summaryLine = (item: { n: number; title: string; employerLabel: string }) =>
+  `${item.n}. ${item.title.replace(/\s+/g, ' ').slice(0, 80)} — ${item.employerLabel.replace(/\s+/g, ' ').slice(0, 60)}`;
+export function bounceClarifyAr(sent: readonly SummarySent[]): string {
+  return ['أنهي إيميل رجع؟ ابعت رقمه من آخر ملخص:', ...sent.map(summaryLine)].join('\n');
+}
+export function summaryTextAr(summary: Summary): string {
+  const lines = ['ملخص النهارده:'];
+  if (summary.sent.length) lines.push(`اتبعت ${summary.sent.length} إيميل:`, ...summary.sent.map(summaryLine));
+  if (summary.unanswered) lines.push(`${summary.unanswered} وظيفة إيميل خلص ميعادها من غير موافقة.`);
+  if (summary.kits.length) lines.push(`معاك ${summary.kits.length} ملف تقديم، ابعتهم بنفسك من الروابط اللي معاهم.`, ...summary.kits.map(summaryLine));
+  if (summary.weekly) {
+    lines.push(`الأسبوع ده: ${summary.weekly.emailsSent} إيميل اتبعت، و${summary.weekly.kitsDelivered} ملف تقديم وصلك.`,
+      ...summary.weekly.asked.map(summaryLine));
+    if (summary.weekly.asked.length) lines.push('حد كلمك؟ ابعت الأرقام (مثلاً 2 5)، أو «انترفيو 2» لو عندك مقابلة، أو «محدش».');
+  }
+  lines.push(...summary.extras);
   return lines.join('\n');
 }

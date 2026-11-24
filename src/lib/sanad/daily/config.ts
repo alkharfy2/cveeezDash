@@ -9,11 +9,12 @@ const schema = z.object({
   minGapMinutes: z.number().int().min(8).max(25).default(8),
   maxGapMinutes: z.number().int().min(8).max(25).default(25),
   maxPerRun: z.number().int().min(1).max(20).default(20),
-  digestAtLocal: time.default('09:00'), summaryAtLocal: time.default('19:00'),
+  digestAtLocal: time.default('09:00'), summaryAtLocal: time.default('19:00'), summaryUntilLocal: time.default('21:00'),
   maxItems: z.number().int().min(1).max(10).default(10),
   updatedBy: z.string().nullable().default(null),
   updatedAtMs: z.number().finite().nonnegative().nullable().default(null),
-}).refine(c => c.minGapMinutes <= c.maxGapMinutes, { message: 'minGap must not exceed maxGap' });
+}).refine(c => c.minGapMinutes <= c.maxGapMinutes, { message: 'minGap must not exceed maxGap' })
+  .refine(c => c.summaryAtLocal < c.summaryUntilLocal, { message: 'summaryAt must precede summaryUntil' });
 export type DailyConfig = z.infer<typeof schema>;
 export const DEFAULT_DAILY_CONFIG = schema.parse({});
 export type DailyValidation = { ok: true; config: DailyConfig } | { ok: false; errors: string[] };

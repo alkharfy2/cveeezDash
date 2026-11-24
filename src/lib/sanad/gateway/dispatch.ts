@@ -13,9 +13,12 @@ import type { SanadBlobStore } from '../storage/blob-store';
 import { recordDigestDelivery } from '../daily/delivery';
 import { readDailyConfig } from '../daily/config';
 import { businessYmd } from '@/lib/tz';
+import { applyKitDelivery, recordSummaryDelivery } from '../daily/summary-delivery';
 
 export interface SanadOutboxEntry {
   digestId?: string;
+  summaryId?: string;
+  kitApplicationId?: string;
   id: string; convId: string; gatewayConversationId: string; session: string; kind: 'reply' | 'proactive';
   text: string; ownerSeq: number; createdAtMs: number; turnKey: string; index: number;
   document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
@@ -49,6 +52,14 @@ const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cair
 export function outboxCairoDay(now: number): string { return cairoFormatter.format(new Date(now)); }
 const compare = (a: SanadOutboxEntry, b: SanadOutboxEntry) => a.createdAtMs - b.createdAtMs
   || a.turnKey.localeCompare(b.turnKey) || a.index - b.index || a.id.localeCompare(b.id);
+const proactiveTurn = (entry: SanadOutboxEntry) => entry.digestId ? `digest_${entry.digestId}`
+  : entry.summaryId ? `summary_${entry.summaryId}` : `entry_${entry.id}`;
+function commitProactiveTurn(daily: DocumentData | null | undefined, entry: SanadOutboxEntry) {
+  const turns = { ...daily?.turns }, reserved = { ...daily?.reserved }, reservedTurns = { ...daily?.reservedTurns };
+  const key = proactiveTurn(entry), count = (daily?.count ?? 0) + (turns[key] ? 0 : 1);
+  turns[key] = true; delete reserved[entry.id]; delete reservedTurns[entry.id];
+  return { count, turns, reserved, reservedTurns };
+}
 
 /** No transport is retried after it has possibly been called. Only queued entries can be claimed. */
 export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOptions = {}) {
@@ -75,12 +86,14 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       const gateway = handoff ? await tx.get(gatewayFor(entry)) : null;
       const queued = handoff ? await tx.get(collection.where('gatewayConversationId', '==', entry.gatewayConversationId)
         .where('status', '==', 'queued')) : null;
-      const dailyRef = current.reservationDay ? dailyFor(entry, current.reservationDay) : null;
+      const dailyRef = current.reservationDay || (patch.status === 'dry_run' && entry.kind === 'proactive') ? dailyFor(entry, current.reservationDay) : null;
       const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
       // Ambiguous sends retain their daily reservation: they may have reached the customer.
       if (dailyRef && patch.status !== 'needs_review') {
         const reserved = { ...daily?.reserved }; delete reserved[entry.id];
-        tx.set(dailyRef, { reserved }, { mergeFields: ['reserved'] });
+        const reservedTurns = { ...daily?.reservedTurns }; delete reservedTurns[entry.id];
+        const dailyPatch = patch.status === 'dry_run' ? commitProactiveTurn(daily, entry) : { reserved, reservedTurns };
+        tx.set(dailyRef, dailyPatch, { mergeFields: Object.keys(dailyPatch) });
       }
       tx.update(refFor(entry), { ...patch, lease: null, updatedAtMs: deps.now() });
       const sanad = gateway?.data()?.sanad as GatewaySanadField | undefined;
@@ -163,7 +176,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const freshRuntime = await deps.runtimeFresh();
           // J-T1 stays dry in production, including if the older gateway transport has been enabled.
           // Loopback/fake test transports can still exercise the real ack/commit path.
-          const runtime = entry.digestId && env.NODE_ENV === 'production' ? { ...freshRuntime, dryRun: true } : freshRuntime;
+          const runtime = (entry.digestId || entry.summaryId || entry.kitApplicationId) && env.NODE_ENV === 'production' ? { ...freshRuntime, dryRun: true } : freshRuntime;
           if (!runtime.enabled || runtime.killed) {
             await finish(entry, owner, { status: 'queued', reason: 'runtime_off' }); stopRun = true; held = true; return null;
           }
@@ -196,7 +209,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const state = !reason && entry.kind === 'proactive'
               ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data()?.state : null;
             if (!reason && entry.kind === 'proactive' && (!state?.paid || !state?.consent || ['stopped', 'erased'].includes(state.stage))) reason = 'no_opt_in';
-            const digestRef = entry.digestId ? db.collection('sanad_digests').doc(entry.digestId) : null;
+            const digestRef = entry.digestId ? db.collection('sanad_digests').doc(entry.digestId)
+              : entry.summaryId ? db.collection('sanad_summaries').doc(entry.summaryId) : null;
             const digest = digestRef ? (await tx.get(digestRef)).data() : null;
             if (!reason && digestRef) {
               const daily = await readDailyConfig(db, tx);
@@ -208,8 +222,12 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const day = outboxCairoDay(deps.now()), dailyRef = dailyFor(entry, day);
             const daily = !reason && entry.kind === 'proactive' ? (await tx.get(dailyRef)).data() : null;
             const reserved = { ...daily?.reserved } as Record<string, string>;
-            if (!reason && entry.kind === 'proactive' && (daily?.count ?? 0) + Object.keys(reserved).filter(id => id !== entry.id).length
-              >= config.proactivePerCustomerPerDay) reason = 'customer_daily_cap';
+            const reservedTurns = { ...daily?.reservedTurns } as Record<string, string>;
+            const turn = proactiveTurn(entry);
+            const heldTurns = new Set(Object.keys(reserved).map(id => reservedTurns[id] ?? id));
+            const ownsTurn = daily?.turns?.[turn] || heldTurns.has(turn);
+            if (!reason && entry.kind === 'proactive' && !ownsTurn && (daily?.count ?? 0)
+              + [...heldTurns].filter(key => !daily?.turns?.[key]).length >= config.proactivePerCustomerPerDay) reason = 'customer_daily_cap';
             const gatewaySession = !reason ? (await tx.get(db.collection('gateway_sessions').doc(entry.session))).data() : null;
             const health = !reason ? (await tx.get(db.collection('gateway_number_health').doc(entry.session))).data() : null;
             const current = (await tx.get(refFor(entry))).data();
@@ -219,7 +237,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const releaseReservation = () => {
               if (reservationRef) {
                 const remaining = { ...reservation?.reserved }; delete remaining[entry.id];
-                tx.set(reservationRef, { reserved: remaining }, { mergeFields: ['reserved'] });
+                const remainingTurns = { ...reservation?.reservedTurns }; delete remainingTurns[entry.id];
+                tx.set(reservationRef, { reserved: remaining, reservedTurns: remainingTurns }, { mergeFields: ['reserved', 'reservedTurns'] });
               }
             };
             if (reason) {
@@ -237,9 +256,10 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: deps.now() + 5 * 60_000, reason: 'session_down' });
               return { held: true };
             }
-            if (reserve && !runtime.dryRun && entry.kind === 'proactive') {
+            if (reserve && entry.kind === 'proactive') {
               reserved[entry.id] = owner;
-              tx.set(dailyRef, { reserved }, { mergeFields: ['reserved'] });
+              reservedTurns[entry.id] = turn;
+              tx.set(dailyRef, { reserved, reservedTurns }, { mergeFields: ['reserved', 'reservedTurns'] });
               tx.update(refFor(entry), { reservationDay: day });
             }
             // The echo guard must exist BEFORE the transport call: WhatsApp's fromMe echo of this very message can
@@ -259,6 +279,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         catch { await finish(entry, owner, { status: 'queued', reason: 'check_error' }); held = true; checked = null; }
         if (!checked) { if (held) counts.held++; else processed++; if (held) break; else { entry.status = 'cancelled'; break; } }
         if (checked.dryRun) {
+          // Dry proactive turns reserve the same customer slot transactionally, without claiming a number slot.
+          // This also keeps concurrent dry dispatchers from both admitting the third turn.
+          if (entry.kind === 'proactive' && !await check(true)) { if (held) counts.held++; else processed++; break; }
           if (await finish(entry, owner, { status: 'dry_run', mirrorPending: true })) { counts.dryRun++; await mirror(entry); }
           processed++; entry.status = 'dry_run'; break;
         }
@@ -360,6 +383,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
           const delivered = early ? ackStateFromIndex(early).ack : undefined;
           if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
+          if (entry.summaryId && delivered && delivered.level >= 2) await recordSummaryDelivery(db, tx, entry.id, entry, delivered.atMs);
           if (review && funnel?.state?.master?.hash === review.hash && funnel.state.master.version === review.version) {
             tx.update(funnelRef, { 'state.master.offered': { ...review, sentAtMs: deps.now() } });
           }
@@ -371,13 +395,15 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           if (ackRef) tx.set(ackRef, { ...(early ?? { level: 0, levelAtMs: deps.now(), history: [] }),
             entryId: entry.id, session: entry.session, early: false });
           if (dailyRef) {
-            const reserved = { ...daily?.reserved }; delete reserved[entry.id];
-            tx.set(dailyRef, { count: (daily?.count ?? 0) + 1, reserved }, { mergeFields: ['count', 'reserved'] });
+            tx.set(dailyRef, commitProactiveTurn(daily, entry), { mergeFields: ['count', 'turns', 'reserved', 'reservedTurns'] });
           }
           return true;
         });
         if (sent) {
           counts.sent++;
+          if (entry.kitApplicationId) {
+            try { await applyKitDelivery(db, entry.id); } catch { sanadLog.error('daily:kit', 'delivery pending', { entryId: entry.id }); }
+          }
           try { await deps.recordSuccess(entry.session); } catch { sanadLog.error('gateway-dispatch', 'success health write failed'); }
           await mirror(entry);
         }

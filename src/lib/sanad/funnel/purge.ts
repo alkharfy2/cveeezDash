@@ -136,7 +136,7 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
       if (master.exists && subjects.includes(master.data()!.subjectId)) tx.delete(masterRef);
     });
     // Subject ownership preserves records from a fresh start while an older subject is erased.
-    for (const collection of ['sanad_tailored', 'sanad_digests']) {
+    for (const collection of ['sanad_tailored', 'sanad_digests', 'sanad_summaries', 'sanad_digest_builds', 'sanad_bounce_reports']) {
       let query = db.collection(collection).where('convId', '==', convId).limit(200);
       for (;;) {
         const snap = await query.get();

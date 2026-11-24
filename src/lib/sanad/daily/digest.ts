@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FieldPath, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { FieldPath, type Firestore, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import { cairoAt, isWorkingDay } from '../alloc/config';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
@@ -16,6 +16,13 @@ export interface DigestDeps extends ApplicationDeps {
   runtime?: FunnelTurnDeps['runtime'];
   /** Test seams keep all providers, rendering and storage local. */
   prepare?: typeof prepareApplication;
+}
+/** Summary and digest share this fenced build-lease store and its single legal lease delete. */
+export async function releaseDailyBuild(db: Firestore, id: string, token: string) {
+  const buildRef = db.collection('sanad_digest_builds').doc(id);
+  await db.runTransaction(async tx => {
+    if ((await tx.get(buildRef)).data()?.token === token) tx.delete(buildRef);
+  });
 }
 /** No transport call: the existing funnel commits proactive work for the dry dispatcher. */
 export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string> }) {
@@ -54,7 +61,9 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
         const claim = await db.runTransaction(async tx => {
           const [old, lease] = await tx.getAll(ref, buildRef);
           if (old.exists || (lease.data()?.untilMs ?? 0) > now()) return false;
-          tx.set(buildRef, { convId, token, untilMs: now() + 5 * 60_000 }); return true;
+          const conv = (await tx.get(db.doc(`sanad_conversations/${convId}`))).data();
+          if (!conv) return false;
+          tx.set(buildRef, { convId, subjectId: conv.subjectId, token, untilMs: now() + 5 * 60_000 }); return true;
         });
         if (!claim) continue;
         try {
@@ -92,9 +101,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           if (created) counts.built++;
         } catch { counts.failed++; sanadLog.error('daily:digest', 'preparation failed', { convId }); }
         finally {
-          await db.runTransaction(async tx => {
-            if ((await tx.get(buildRef)).data()?.token === token) tx.delete(buildRef);
-          });
+          await releaseDailyBuild(db, ref.id, token);
         }
       }
       if (!digest || !withinBudget()) continue;

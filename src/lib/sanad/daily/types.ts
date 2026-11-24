@@ -9,4 +9,17 @@ export interface Digest {
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
 }
 export type DigestSelection = { kind: 'numbers'; numbers: number[] } | { kind: 'all' } | { kind: 'none' };
-export type DigestReply = { kind: 'clarify' } | { kind: 'result'; approved: number[]; refused: { n: number; reason: string }[]; declined: boolean };
+export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; refused: { n: number; reason: string }[]; declined: boolean };
+
+export interface SummarySent { n: number; allocId: string; applicationId: string; title: string; employerLabel: string }
+export interface SummaryKit extends SummarySent { fileId: string; contentHash: string; coverText: string; applyUrl: string }
+export interface WeeklyReport {
+  emailsSent: number; kitsDelivered: number;
+  asked: { n: number; allocId: string; title: string; employerLabel: string }[];
+}
+/** Content and numbering are immutable; only turn/delivery metadata may change. */
+export interface Summary {
+  convId: string; subjectId: string; ymd: string; createdAtMs: number;
+  status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
+  sent: SummarySent[]; unanswered: number; kits: SummaryKit[]; weekly: WeeklyReport | null; extras: string[];
+}

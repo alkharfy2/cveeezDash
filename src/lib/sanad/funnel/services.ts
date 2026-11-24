@@ -12,6 +12,8 @@ import { buildFreePreview, type PreviewDeps } from './preview';
 import type { FunnelServices } from './types';
 import { masterServices, type MasterRenderer } from './master-services';
 import { digestForTurn, replyToDigest } from '../daily/store';
+import { summaryForTurn } from '../daily/summary-store';
+import { replyToDaily } from '../daily/replies';
 
 export interface FunnelLlm {
   providersFor(pool: BudgetPool): readonly SanadLlmProvider[];
@@ -36,6 +38,8 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     caps: Number.isInteger(capEnv) && capEnv >= 0 ? { ...DEFAULT_CAPS.jsearch, total: capEnv } : DEFAULT_CAPS.jsearch,
   } : undefined);
   return {
+    summary: id => summaryForTurn(db, convId, id, nowMs),
+    replyToDaily: (text, inboundAtMs, inboundId) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId }),
     async digestItems(digestId) { return (await digestForTurn(db, convId, digestId, nowMs))?.items ?? null; },
     replyToDigest: (selection, inboundAtMs) => replyToDigest(db, convId, selection, { nowMs, inboundAtMs }),
     ...masterServices(ctx, () => ({ providers: providersFor('paid'), readFile, env })),

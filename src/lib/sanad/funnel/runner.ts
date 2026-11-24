@@ -40,12 +40,13 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const runtime = deps.runtime ?? await getSanadRuntime(env);
   if (!runtime.enabled) return { status: 'disabled' };
   const nowMs = deps.nowMs ?? Date.now();
-  if (req.existingConvId && req.input.kind !== 'digest') throw new Error('Existing identity is digest-only');
+  if (req.existingConvId && !['digest', 'summary'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
   const existing = req.existingConvId ? (await conversationRef(deps.db, req.existingConvId).get()).data() as Conversation | undefined : undefined;
   if (req.existingConvId && (!existing || existing.transport !== req.transport)) throw new Error('Digest conversation missing');
   const convId = req.existingConvId ?? conversationIdFor(req.transport, req.chatKey, env);
   const numberHash = existing?.numberHash ?? numberHashFor(req.numberKey, env);
-  const inboundId = req.input.kind === 'inbound' ? req.input.message.id : req.input.kind === 'digest' ? req.input.digestId : null;
+  const inboundId = req.input.kind === 'inbound' ? req.input.message.id : req.input.kind === 'digest' ? req.input.digestId
+    : req.input.kind === 'summary' ? `summary_${req.input.summaryId}` : null;
   if (inboundId !== null) validateInboundId(inboundId);
   if (!existing) await ensureConversation(deps.db, { convId, transport: req.transport, numberHash, nowMs, synthetic: req.synthetic, sim: req.sim,
     ...(req.gateway ? { gateway: { conversationId: req.gateway.gatewayConversationId, session: req.gateway.session } } : {}) });
@@ -88,6 +89,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       ...(req.input.kind === 'expired' ? { expiryAtMs: req.input.atMs } : {}),
       ...(req.input.kind === 'activated' ? { activationId: req.input.activationId } : {}),
       ...(req.input.kind === 'digest' ? { digestId: req.input.digestId } : {}),
+      ...(req.input.kind === 'summary' ? { summaryId: req.input.summaryId } : {}),
       ...(req.gateway ? { gateway: req.gateway, replies: result.replies } : {}) });
   } catch (error) {
     try { await releaseLease(deps.db, convId, owner); }
@@ -140,6 +142,8 @@ export async function resetSimConversation(db: Firestore, blobStore: SanadBlobSt
     await db.collection('sanad_waitlist').doc(convId).delete();
     await db.collection('sanad_cv_masters').doc(convId).delete();
     await deleteQuery(db, db.collection('sanad_digests').where('convId', '==', convId));
+    await deleteQuery(db, db.collection('sanad_summaries').where('convId', '==', convId));
+    await deleteQuery(db, db.collection('sanad_bounce_reports').where('convId', '==', convId));
     await deleteQuery(db, db.collection('sanad_digest_builds').where('convId', '==', convId));
     await deleteQuery(db, db.collection('sanad_activations').where('convId', '==', convId));
     await db.collection(SANAD_PREVIEWS_COLLECTION).doc(lease.doc.numberHash).delete();

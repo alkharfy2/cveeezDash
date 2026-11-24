@@ -3,6 +3,40 @@ import { isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
 import type { DigestSelection } from '../daily/types';
 
+/** Normalize the phrases AND customer text identically; Arabic letters have no JS word boundary. */
+const bouncePhrases = ['الإيميل رجع', 'الايميل رجع', 'الميل رجع', 'رجعلي الإيميل', 'جالي إن الإيميل مارحش',
+  'جالي إن الإيميل ما راحش', 'bounce'].map(normalizeText);
+export function bounceReport(text: string): { n: number | null } | null {
+  const value = normalizeText(text).replace(/[.!؟?،]+$/u, '').trim();
+  for (const phrase of bouncePhrases) {
+    if (value === phrase) return { n: null };
+    const tail = value.startsWith(`${phrase} `) ? value.slice(phrase.length).trim().replace(/^رقم\s+/u, '') : '';
+    if (/^[1-9]\d*$/.test(tail) && Number.isSafeInteger(Number(tail))) return { n: Number(tail) };
+    const prefix = value.endsWith(` ${phrase}`) ? value.slice(0, -phrase.length).trim().replace(/^رقم\s+/u, '') : '';
+    if (/^[1-9]\d*$/.test(prefix) && Number.isSafeInteger(Number(prefix))) return { n: Number(prefix) };
+  }
+  const numbered = /^رقم\s+([1-9]\d*)\s+رجع$/u.exec(value);
+  return numbered && Number.isSafeInteger(Number(numbered[1])) ? { n: Number(numbered[1]) } : null;
+}
+export type OutcomeReport = { kind: 'none'; explicit: boolean } | { kind: 'called' | 'interview'; numbers: number[]; explicit: boolean };
+export function outcomeReport(text: string): OutcomeReport | null {
+  const value = normalizeText(text).trim();
+  if (['محدش', 'لا', 'لسه'].map(normalizeText).includes(value)) return { kind: 'none', explicit: value !== normalizeText('لا') };
+  const patterns = [
+    { words: ['انترفيو', 'مقابلة', 'عندي مقابلة من'], kind: 'interview' as const },
+    { words: ['اه', 'ايوه', 'نعم'], kind: 'called' as const },
+  ];
+  for (const { words, kind } of patterns) for (const word of words.map(normalizeText)) {
+    if (!value.startsWith(`${word} `)) continue;
+    const selection = digestSelection(value.slice(word.length).trim().replace(/^رقم\s+/u, ''));
+    if (selection?.kind === 'numbers') return { kind, numbers: selection.numbers, explicit: true };
+  }
+  const suffix = /^رقم\s+(\d+)\s+كلموني$/u.exec(value);
+  if (suffix) return { kind: 'called', numbers: [Number(suffix[1])], explicit: true };
+  const selection = digestSelection(value);
+  return selection?.kind === 'numbers' ? { kind: 'called', numbers: selection.numbers, explicit: false } : null;
+}
+
 /** Strict list grammar: unrelated text can never become approval. Range is checked against the stored digest. */
 export function digestSelection(text: string): DigestSelection | null {
   const value = text.trim().replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) - (c <= '٩' ? 0x660 : 0x6f0)));

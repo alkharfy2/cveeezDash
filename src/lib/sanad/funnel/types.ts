@@ -250,6 +250,7 @@ export interface FunnelState {
 // ── Inputs and results ───────────────────────────────────────────────────────
 
 export type FunnelInput =
+  | { kind: 'summary'; summaryId: string; atMs: number }
   | { kind: 'digest'; digestId: string; atMs: number }
   | { kind: 'inbound'; message: InboundMessage; /** Transport says the chat started from a CVeeez ad. */ adLead: boolean }
   /** G1 «تفعيل سند» (in Phase F: the simulator's staff button). Idempotent on `activationId`. */
@@ -297,7 +298,7 @@ export interface HandoffEvent {
   priority: 'normal' | 'high';
 }
 
-export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
+export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string } | ({ kind: 'document' } & MasterDocument);
 export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string }
   | { ok: false; error: 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' };
@@ -352,6 +353,8 @@ export interface PreviewResult {
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
 export interface FunnelServices {
+  summary?(summaryId: string): Promise<import('../daily/types').Summary | null>;
+  replyToDaily?(text: string, inboundAtMs: number, inboundId: string): Promise<string | null>;
   digestItems?(digestId: string): Promise<import('../daily/types').DigestItem[] | null>;
   replyToDigest?(selection: import('../daily/types').DigestSelection, inboundAtMs: number): Promise<import('../daily/types').DigestReply>;
   buildMaster(opts: { pool: 'paid'; dataClass: 'customer' | 'public';

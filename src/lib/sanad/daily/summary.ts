@@ -1,0 +1,158 @@
+import { randomUUID } from 'node:crypto';
+import { FieldPath, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
+import { cairoAt, isWorkingDay, nextCairoYmd } from '../alloc/config';
+import type { Allocation } from '../alloc/types';
+import { prepareApplication } from '../cv/application';
+import { runFunnelTurn } from '../funnel/runner';
+import type { Conversation } from '../funnel/store';
+import { readSanadRuntimeFresh } from '../config';
+import { sanadLog } from '../redact';
+import { readDailyConfig } from './config';
+import { releaseDailyBuild, type DigestDeps } from './digest';
+import { digestIdFor, digestItem, digestSkipReason } from './store';
+import type { Digest, Summary, SummaryKit, SummarySent } from './types';
+import { SUMMARIES, lastWorkingDayOfWeek, summaryHasContent, summaryIdFor, weekStartYmd } from './summary-store';
+import { finishSuppressedInboxes } from './bounce';
+import { retryKitDeliveries } from './summary-delivery';
+
+export interface SummaryDeps extends DigestDeps {
+  /** J-T3 adds its offer/held-items block before this immutable record is published. */
+  extras?: (convId: string, ymd: string) => Promise<string[]>;
+}
+export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string> }) {
+  const started = Date.now(), { db } = deps, now = () => opts.nowMs + Date.now() - started;
+  const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 45_000, 45_000);
+  const counts = { built: 0, queued: 0, skipped: 0, prepared: 0, failed: 0 };
+  const config = await readDailyConfig(db);
+  if (!config.enabled) return { status: 'daily_disabled', ...counts };
+  const runtime = deps.runtime ?? await readSanadRuntimeFresh(deps.env, db);
+  if (!runtime.enabled || runtime.killed) return { status: 'disabled', ...counts };
+  // Recovery work runs on every enabled tick, including mornings/weekends, without starting a summary.
+  if (withinBudget()) await retryKitDeliveries(db, { withinBudget });
+  if (withinBudget()) await finishSuppressedInboxes(db, { nowMs: now(), withinBudget });
+  const ymd = businessYmd(opts.nowMs);
+  if (!isWorkingDay(ymd, opts.holidays)) return { status: 'not_a_working_day', ...counts };
+  if (now() < cairoAt(ymd, config.summaryAtLocal)) return { status: 'too_early', ...counts };
+  const until = cairoAt(ymd, config.summaryUntilLocal);
+  if (now() >= until) return { status: 'too_late', ...counts };
+  const canStart = () => withinBudget() && now() < until;
+  let cursor: QueryDocumentSnapshot | undefined, scanned = 0;
+  while (canStart() && scanned < 2000 && counts.prepared < 200) {
+    let query = db.collection('sanad_conversations').orderBy(FieldPath.documentId()).limit(100);
+    if (cursor) query = query.startAfter(cursor);
+    const page = await query.get();
+    if (page.empty) break;
+    cursor = page.docs.at(-1); scanned += page.size;
+    for (const row of page.docs) {
+      if (!canStart() || counts.prepared >= 200) break;
+      const convId = row.id, conv = row.data() as Conversation;
+      const ref = db.collection(SUMMARIES).doc(summaryIdFor(convId, ymd));
+      const buildRef = db.collection('sanad_digest_builds').doc(`summary_${ref.id}`);
+      let summary = (await ref.get()).data() as Summary | undefined;
+      if (summary?.turnCommittedAtMs !== undefined || summary?.status === 'skipped') continue;
+      if (!summary) {
+        const token = randomUUID();
+        const claimed = await db.runTransaction(async tx => {
+          const [old, lease] = await tx.getAll(ref, buildRef);
+          if (old.exists || (lease.data()?.untilMs ?? 0) > now() || !canStart()) return false;
+          tx.set(buildRef, { convId, subjectId: conv.subjectId, token, untilMs: now() + 300_000 }); return true;
+        });
+        if (!claimed) continue;
+        try {
+          summary = { convId, subjectId: conv.subjectId, ymd, createdAtMs: now(), status: 'built',
+            sent: [], unanswered: 0, kits: [], weekly: null, extras: [] };
+          const skip = digestSkipReason(conv.state) ?? (conv.purge ? 'erased' : null);
+          if (skip) { summary.status = 'skipped'; summary.reason = skip; }
+          else {
+            const from = businessStartOfDayMsForYmd(weekStartYmd(ymd));
+            const end = businessStartOfDayMsForYmd(nextCairoYmd(ymd));
+            const today = businessStartOfDayMsForYmd(ymd);
+            const [sentRows, deliveredRows, todayRows, digestSnap] = await Promise.all([
+              db.collection('sanad_allocations').where('convId', '==', convId).where('consumedAtMs', '>=', from).where('consumedAtMs', '<', end).limit(200).get(),
+              db.collection('sanad_allocations').where('convId', '==', convId).where('deliveredAtMs', '>=', from).where('deliveredAtMs', '<', end).limit(200).get(),
+              db.collection('sanad_allocations').where('convId', '==', convId).where('digestYmd', '==', ymd).limit(100).get(),
+              db.doc(`sanad_digests/${digestIdFor(convId, ymd)}`).get(),
+            ]);
+            const allowed = (a: Allocation) => a.scope === 'live' || config.testScope;
+            // Allocations survive erasure; tailored records carry the subject fence, including re-offered versions.
+            const eventRows = [...sentRows.docs, ...deliveredRows.docs];
+            const eventRecords = eventRows.length ? await db.getAll(...eventRows.map(d => db.doc(`sanad_tailored/${d.data().applicationId}`))) : [];
+            const currentApplications = new Set(eventRecords.filter(r => r.data()?.subjectId === conv.subjectId && r.data()?.convId === convId).map(r => r.id));
+            const emails = sentRows.docs.map(d => d.data() as Allocation).filter(a => allowed(a) && currentApplications.has(a.applicationId) && a.state === 'consumed' && a.channel === 'email');
+            const delivered = deliveredRows.docs.map(d => d.data() as Allocation).filter(a => allowed(a) && currentApplications.has(a.applicationId) && a.state === 'delivered' && a.channel === 'kit');
+            const allocations = todayRows.docs.map(d => d.data() as Allocation).filter(allowed).sort((a, b) => a.allocId.localeCompare(b.allocId));
+            const digest = digestSnap.data() as Digest | undefined;
+            const display = async (a: Allocation, n: number): Promise<SummarySent> => {
+              const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
+              const item = digestItem(a, post.data() ?? {}, n, vacancy.data()?.confidential === true);
+              return { n, allocId: a.allocId, applicationId: a.applicationId, title: item.title, employerLabel: item.employerLabel };
+            };
+            for (const a of emails.filter(a => a.consumedAtMs! >= today).sort((a, b) => a.allocId.localeCompare(b.allocId))) summary.sent.push(await display(a, summary.sent.length + 1));
+            summary.unanswered = allocations.filter(a => a.channel === 'email' && a.state === 'released' && a.releaseReason === 'unapproved'
+              && digest?.subjectId === conv.subjectId && digest.items.some(i => i.applicationId === a.applicationId)).length;
+            let incompleteKits = false;
+            for (const a of allocations.filter(a => a.channel === 'kit' && a.state === 'reserved' && a.approvedAtMs != null)) {
+              if (!canStart() || counts.prepared >= 200) { incompleteKits = true; break; }
+              counts.prepared++;
+              const record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
+              const listed = digest?.subjectId === conv.subjectId ? digest.items.find(i => i.applicationId === a.applicationId) : undefined;
+              if (listed && record.contentHash && (record.contentHash !== listed.contentHash
+                || (record.approval && record.approval.contentHash !== record.contentHash))) {
+                await db.runTransaction(async tx => {
+                  const current = (await tx.get(db.doc(`sanad_allocations/${a.allocId}`))).data();
+                  if (current?.applicationId === a.applicationId && current.state === 'reserved') tx.update(db.doc(`sanad_allocations/${a.allocId}`),
+                    { needsReview: true, reviewReason: 'content_changed_after_approval' });
+                });
+                continue;
+              }
+              if (!listed?.contentHash || record.applicationId !== a.applicationId || record.status !== 'ready'
+                || record.convId !== convId || record.channel !== 'kit' || record.subjectId !== conv.subjectId
+                || record.approval?.contentHash !== record.contentHash || !record.cv || !record.kit) continue;
+              summary.kits.push({ ...await display(a, summary.kits.length + 1), fileId: record.cv.fileId, contentHash: record.contentHash,
+                coverText: record.kit.cover.text, applyUrl: record.kit.applyUrl });
+            }
+            if (!canStart() || incompleteKits) continue; // Never publish partial kit content.
+            if (lastWorkingDayOfWeek(ymd, opts.holidays)) {
+              const asked = [];
+              for (const a of [...emails, ...delivered].sort((a, b) => a.allocId.localeCompare(b.allocId))) {
+                const { applicationId: _id, ...item } = await display(a, asked.length + 1); asked.push(item);
+              }
+              summary.weekly = { emailsSent: emails.length, kitsDelivered: delivered.length, asked };
+            }
+            summary.extras = await deps.extras?.(convId, ymd) ?? [];
+            if (!summaryHasContent(summary)) { summary.status = 'skipped'; summary.reason = 'nothing_to_say'; }
+          }
+          const built = summary;
+          const created = await db.runTransaction(async tx => {
+            const [old, lease, current] = await tx.getAll(ref, buildRef, row.ref);
+            if (old.exists || lease.data()?.token !== token || lease.data()!.untilMs <= now() || !canStart() || !current.exists) return false;
+            const latest = current.data() as Conversation;
+            const reason = latest.subjectId !== built.subjectId || latest.purge ? 'erased' : digestSkipReason(latest.state);
+            if (reason) { built.status = 'skipped'; built.reason = reason; built.kits = []; }
+            const kitRows = built.kits.length ? await tx.getAll(...built.kits.map(k => db.doc(`sanad_allocations/${k.allocId}`))) : [];
+            const kitRecords = built.kits.length ? await tx.getAll(...built.kits.map(k => db.doc(`sanad_tailored/${k.applicationId}`))) : [];
+            const valid = built.kits.every((k: SummaryKit, i) => kitRows[i].data()?.state === 'reserved'
+              && kitRows[i].data()?.applicationId === k.applicationId && kitRows[i].data()?.approvedAtMs != null
+              && kitRecords[i].data()?.status === 'ready' && kitRecords[i].data()?.contentHash === k.contentHash
+              && kitRecords[i].data()?.approval?.contentHash === k.contentHash && kitRecords[i].data()?.cv?.fileId === k.fileId);
+            if (!valid) return false; // Rebuild next tick rather than change immutable numbering.
+            tx.create(ref, built); return true;
+          });
+          if (!created) continue;
+          counts.built++; if (summary.status === 'skipped') counts.skipped++;
+        } catch { counts.failed++; summary = undefined; sanadLog.error('daily:summary', 'build failed', { convId }); }
+        finally { await releaseDailyBuild(db, buildRef.id, token); }
+      }
+      if (!summary || summary.status === 'skipped' || !canStart()) continue;
+      const result = await runFunnelTurn({ db, blobStore: deps.blobStore, env: deps.env, nowMs: now(), runtime }, {
+        transport: conv.transport, existingConvId: convId, chatKey: '', numberKey: '', input: { kind: 'summary', summaryId: ref.id, atMs: now() },
+        ...(conv.gateway ? { gateway: { gatewayConversationId: conv.gateway.conversationId, session: conv.gateway.session,
+          workId: null, messageDocId: null, storedFileId: null } } : {}),
+      });
+      if (result.status === 'ok') counts.queued++;
+    }
+    if (page.size < 100) break;
+  }
+  return { status: !canStart() || scanned >= 2000 || counts.prepared >= 200 ? 'partial' : 'complete', ...counts };
+}

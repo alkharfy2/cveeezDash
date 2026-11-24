@@ -39,10 +39,13 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
 }): Promise<DigestReply> {
   const config = await readDailyConfig(db), today = businessYmd(opts.nowMs);
   if (!config.enabled || businessYmd(opts.inboundAtMs) !== today) return { kind: 'clarify' };
+  const summary = (await db.doc(`sanad_summaries/${digestIdFor(convId, today)}`).get()).data();
+  const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
+  if (summary?.status === 'built' && summary.subjectId === conv?.subjectId
+    && summary.turnCommittedAtMs !== undefined && summary.turnCommittedAtMs <= opts.inboundAtMs) return { kind: 'closed' };
   // One immutable digest per customer/day: a new allocation order can never change these numbers.
   const digest = await digestForTurn(db, convId, digestIdFor(convId, today), opts.nowMs);
   if (!digest || digest.turnCommittedAtMs === undefined || Math.floor(opts.inboundAtMs / 1000) < Math.floor(digest.createdAtMs / 1000)) return { kind: 'clarify' };
-  const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
   if (!conv || !digestSubjectAvailable(digest, conv) || digestSkipReason(conv.state)) return { kind: 'clarify' };
   const chosen = bindDigestSelection(digest.items, selection);
   if (!chosen) return { kind: 'clarify' };
