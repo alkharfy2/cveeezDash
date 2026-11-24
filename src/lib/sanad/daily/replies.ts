@@ -2,22 +2,48 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import type { Conversation } from '../funnel/store';
 import type { Allocation } from '../alloc/types';
-import { recordOutcome } from '../alloc/ledger';
+import { recordOutcome, releaseAllocation } from '../alloc/ledger';
 import * as grammar from '../funnel/grammar';
 import * as copy from '../funnel/copy';
-import { digestSkipReason } from './store';
+import { digestSkipReason, digestForTurn, digestIdFor, bindDigestSelection, digestSubjectAvailable } from './store';
 import { readDailyConfig } from './config';
 import { latestDeliveredSummary, summaryIdFor } from './summary-store';
 import type { Summary } from './types';
 import { reportBounce } from './bounce';
+import { AUTOPILOT_ON, AUTOPILOT_OFF } from './autopilot-policy';
 
-export async function replyToDaily(db: Firestore, convId: string, text: string, opts: { nowMs: number; inboundAtMs: number; inboundId: string }): Promise<string | null> {
-  if (!(await readDailyConfig(db)).enabled) return null;
+export type DailyReply = string | { autopilot: 'on' | 'off'; text: string };
+
+export async function replyToDaily(db: Firestore, convId: string, text: string, opts: { nowMs: number; inboundAtMs: number; inboundId: string }): Promise<DailyReply | null> {
+  const config = await readDailyConfig(db);
+  // A customer's withdrawal must survive a temporarily disabled daily loop.
+  if (!config.enabled && !grammar.autopilotStop(text)) return null;
   const convRef = db.doc(`sanad_conversations/${convId}`), conv = (await convRef.get()).data() as Conversation | undefined;
   if (!conv || conv.purge || digestSkipReason(conv.state)) return null;
   const atMs = Math.min(opts.nowMs, opts.inboundAtMs), bounce = grammar.bounceReport(text);
   const pending = (conv as Conversation & { bounceClarify?: { summaryId: string; subjectId: string; atMs: number } }).bounceClarify;
   const selection = grammar.digestSelection(text);
+  if (grammar.autopilotStop(text)) return { autopilot: 'off', text: AUTOPILOT_OFF };
+  const cancel = grammar.autopilotCancel(text);
+  if (cancel) {
+    const today = businessYmd(opts.nowMs), summary = (await db.doc(`sanad_summaries/${summaryIdFor(convId, today)}`).get()).data() as Summary | undefined;
+    if (businessYmd(atMs) !== today || (summary?.subjectId === conv.subjectId && summary.status === 'built'
+      && summary.turnCommittedAtMs !== undefined && summary.turnCommittedAtMs <= atMs)) return copy.DIGEST_CLOSED;
+    const digest = await digestForTurn(db, convId, digestIdFor(convId, today), opts.nowMs);
+    if (!digest || !digestSubjectAvailable(digest, conv) || digest.turnCommittedAtMs === undefined
+      || Math.floor(atMs / 1000) < Math.floor(digest.createdAtMs / 1000)) return copy.DIGEST_CLARIFY;
+    const chosen = bindDigestSelection(digest.items, { kind: 'numbers', numbers: cancel.numbers });
+    if (!chosen) return copy.DIGEST_CLARIFY;
+    const lines: string[] = [];
+    for (const item of chosen) {
+      const a = (await db.doc(`sanad_allocations/${item.allocId}`).get()).data() as Allocation | undefined;
+      if (!a || a.convId !== convId || a.applicationId !== item.applicationId || a.digestYmd !== today) { lines.push(copy.DIGEST_CLARIFY); continue; }
+      if (a.state === 'consumed' || a.state === 'delivered') { lines.push(`رقم ${item.n} اتبعت بالفعل.`); continue; }
+      const r = await releaseAllocation(db, a.allocId, { reason: 'declined', by: 'customer', atMs: opts.nowMs, applicationId: item.applicationId });
+      lines.push(r.status === 'updated' || r.status === 'already' ? `تمام، لغينا رقم ${item.n}.` : `رقم ${item.n} بدأ إرساله، مش نقدر نأكد إلغاءه دلوقتي.`);
+    }
+    return lines.join('\n');
+  }
   // Explicit bounce always wins; its next bare number is bound to the saved summary, never to another list.
   if (bounce || (pending?.subjectId === conv.subjectId && atMs >= pending.atMs && atMs - pending.atMs <= 7 * 86_400_000
     && selection?.kind === 'numbers')) {
@@ -50,6 +76,19 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
     if (!await reportBounce(db, convId, conv.subjectId, a, { atMs: opts.nowMs, inboundId: opts.inboundId })) return copy.BOUNCE_NOT_FOUND;
     await convRef.update({ bounceClarify: null });
     return copy.BOUNCE_CONFIRMED;
+  }
+  if (config.autopilotEnabled && grammar.autopilotReply(text) && conv.state.autopilot?.status !== 'on') {
+    const a = conv.state.autopilot;
+    const offered = a?.offerSummaryId ? (await db.doc(`sanad_summaries/${a.offerSummaryId}`).get()).data() as Summary | undefined : undefined;
+    const delivered = a?.offeredAtMs != null && offered?.convId === convId && offered.subjectId === conv.subjectId
+      && offered.status === 'built' && offered.turnCommittedAtMs !== undefined && offered.offers?.includes('autopilot')
+      && !offered.weekly && offered.deliveredAtMs !== undefined && atMs > offered.deliveredAtMs;
+    if (delivered && (grammar.autopilotStart(text) || (businessYmd(opts.nowMs) === businessYmd(atMs)
+      && a!.offerSummaryId === summaryIdFor(convId, businessYmd(atMs))))) {
+      const sub = (await db.doc(`sanad_subscriptions/${convId}`).get()).data();
+      if (sub?.status === 'active' && sub.endsAtMs != null && sub.endsAtMs > opts.nowMs && sub.expiredAtMs == null
+        && conv.state.applyConsent?.decision === 'granted') return { autopilot: 'on', text: AUTOPILOT_ON };
+    }
   }
   const outcome = grammar.outcomeReport(text);
   if (!outcome) return null;

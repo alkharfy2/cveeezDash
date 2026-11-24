@@ -215,6 +215,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             if (!reason && digestRef) {
               const daily = await readDailyConfig(db, tx);
               if (!daily.enabled) reason = 'daily_disabled';
+              else if (digest?.offers?.includes('autopilot') && !daily.autopilotEnabled) reason = 'autopilot_disabled';
               else if (!digest || digest.status !== 'built' || digest.ymd !== businessYmd(deps.now())) reason = 'stale_digest';
               else if (state?.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null
                 || state.erasureRequestedAtMs != null || state.expiredAtMs != null) reason = 'funnel_paused';

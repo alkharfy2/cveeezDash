@@ -1,3 +1,4 @@
+import { releaseAutopilotReservations } from '../daily/autopilot';
 import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getSanadRuntime, type SanadRuntime } from '../config';
@@ -96,6 +97,9 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     catch { sanadLog.error('funnel', 'lease release failed', { convId }); }
     if (error instanceof StaleSubscriptionExpiry || error instanceof StaleSubscriptionActivation) return { status: 'busy', convId };
     throw error;
+  }
+  if (result.events.some(e => e.name === 'autopilot_off')) {
+    await releaseAutopilotReservations(deps.db, convId, nowMs);
   }
   if (result.erase) {
     try { await revokeSubjectFiles(deps.db, lease.doc.subjectId, 'erasure'); }

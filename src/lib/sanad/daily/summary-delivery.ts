@@ -4,6 +4,7 @@ import type { Summary } from './types';
 import { sanadLog } from '../redact';
 
 export interface SummaryDeliveryEntry {
+  index?: number;
   summaryId?: string; kitApplicationId?: string; convId?: string; document?: { fileId: string };
   kitDeliveryAtMs?: number; kitDeliveryPending?: boolean;
 }
@@ -14,7 +15,9 @@ export async function recordSummaryDelivery(db: Firestore, tx: Transaction, entr
   const summary = (await tx.get(ref)).data() as Summary | undefined;
   if (!summary || summary.status !== 'built' || summary.turnCommittedAtMs === undefined
     || (entry.convId && summary.convId !== entry.convId)) return;
-  if (summary.deliveredAtMs === undefined) tx.update(ref, { deliveredAtMs: atMs });
+  // An autopilot offer is in the first text entry. A kit/document ack cannot prove that offer arrived.
+  const offerText = !summary.offers?.includes('autopilot') || (!entry.document && !entry.kitApplicationId && (entry.index ?? 0) === 0);
+  if (summary.deliveredAtMs === undefined && offerText) tx.update(ref, { deliveredAtMs: atMs });
   if (entry.kitApplicationId && summary.kits.some(k => k.applicationId === entry.kitApplicationId && k.fileId === entry.document?.fileId)
     && entry.kitDeliveryAtMs === undefined) tx.update(db.doc(`sanad_outbox/${entryId}`),
     { kitDeliveryPending: true, kitDeliveryAtMs: atMs });

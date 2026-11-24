@@ -23,6 +23,7 @@ export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
 export const CONSENT_NOTICE_VERSION = 'consent-v1';
 export const APPLY_CONSENT_VERSION = 'apply-v1';
+export const AUTOPILOT_CONSENT_VERSION = 'autopilot-v1';
 
 export const FUNNEL_LIMITS = {
   pdfMaxBytes: 5 * 1024 * 1024,
@@ -243,6 +244,8 @@ export interface FunnelState {
   paid: { activationId: string; atMs: number; by: string } | null;
   onboarding: OnboardingState | null;
   applyConsent: (ConsentSnapshot & { decision: 'granted' | 'refused' }) | null;
+  autopilot: { status: 'off' | 'on'; offeredAtMs: number | null; offerSummaryId: string | null;
+    onAtMs: number | null; offAtMs: number | null; consent: ConsentSnapshot | null } | null;
   stoppedAtMs: number | null;
   erasureRequestedAtMs: number | null;
 }
@@ -268,6 +271,7 @@ export const FUNNEL_EVENT_NAMES = [
   'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',
   'master_sent', 'master_approved', 'master_edited', 'master_failed',
+  'autopilot_on', 'autopilot_off',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -279,7 +283,7 @@ export interface FunnelEvent {
 }
 
 export interface ConsentRecord {
-  kind: 'processing' | 'apply';
+  kind: 'processing' | 'apply' | 'autopilot';
   version: string;
   decision: 'granted' | 'refused';
   reply: string;
@@ -354,7 +358,7 @@ export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; 
 
 export interface FunnelServices {
   summary?(summaryId: string): Promise<import('../daily/types').Summary | null>;
-  replyToDaily?(text: string, inboundAtMs: number, inboundId: string): Promise<string | null>;
+  replyToDaily?(text: string, inboundAtMs: number, inboundId: string): Promise<import('../daily/replies').DailyReply | null>;
   digestItems?(digestId: string): Promise<import('../daily/types').DigestItem[] | null>;
   replyToDigest?(selection: import('../daily/types').DigestSelection, inboundAtMs: number): Promise<import('../daily/types').DigestReply>;
   buildMaster(opts: { pool: 'paid'; dataClass: 'customer' | 'public';

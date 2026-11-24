@@ -2,6 +2,7 @@ export interface DigestItem {
   n: number; applicationId: string; allocId: string; channel: 'email' | 'kit';
   title: string; employerLabel: string; city: string | null;
   contentHash: string;
+  auto?: boolean;
 }
 /** The item mapping is created once. Only delivery/turn metadata may change afterwards. */
 export interface Digest {
@@ -22,4 +23,5 @@ export interface Summary {
   convId: string; subjectId: string; ymd: string; createdAtMs: number;
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
   sent: SummarySent[]; unanswered: number; kits: SummaryKit[]; weekly: WeeklyReport | null; extras: string[];
+  offers: ('autopilot')[];
 }

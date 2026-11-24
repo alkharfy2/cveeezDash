@@ -3,6 +3,23 @@ import { isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
 import type { DigestSelection } from '../daily/types';
 
+export function autopilotReply(text: string): string | null {
+  const value = normalizeText(text);
+  // #55: an explicit «1» only. «تمام»/«اه»/«موافق» are everyday acknowledgements and must never become Gmail-send consent.
+  return ['1', 'شغّل التلقائي', 'شغل التلقائي'].map(normalizeText).includes(value) ? value : null;
+}
+export const autopilotStart = (text: string): boolean => normalizeText(text) === normalizeText('شغّل التلقائي');
+export const autopilotStop = (text: string): boolean => ['وقّف التلقائي', 'وقف التلقائي', 'بطّل التلقائي'].map(normalizeText).includes(normalizeText(text));
+export function autopilotCancel(text: string): { numbers: number[] } | null {
+  const value = normalizeText(text);
+  for (const word of ['الغي', 'متبعتش', 'لا'].map(normalizeText)) {
+    if (!value.startsWith(`${word} `)) continue;
+    const selection = digestSelection(value.slice(word.length).trim());
+    if (selection?.kind === 'numbers' && selection.numbers.every(n => Number.isSafeInteger(n) && n > 0)) return { numbers: selection.numbers };
+  }
+  return null;
+}
+
 /** Normalize the phrases AND customer text identically; Arabic letters have no JS word boundary. */
 const bouncePhrases = ['الإيميل رجع', 'الايميل رجع', 'الميل رجع', 'رجعلي الإيميل', 'جالي إن الإيميل مارحش',
   'جالي إن الإيميل ما راحش', 'bounce'].map(normalizeText);

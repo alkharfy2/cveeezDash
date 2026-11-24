@@ -15,10 +15,11 @@ import type { Digest, Summary, SummaryKit, SummarySent } from './types';
 import { SUMMARIES, lastWorkingDayOfWeek, summaryHasContent, summaryIdFor, weekStartYmd } from './summary-store';
 import { finishSuppressedInboxes } from './bounce';
 import { retryKitDeliveries } from './summary-delivery';
+import { autopilotExtras } from './autopilot-policy';
 
 export interface SummaryDeps extends DigestDeps {
   /** J-T3 adds its offer/held-items block before this immutable record is published. */
-  extras?: (convId: string, ymd: string) => Promise<string[]>;
+  extras?: (convId: string, ymd: string) => Promise<string[] | { extras: string[]; offers: ('autopilot')[] }>;
 }
 export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string> }) {
   const started = Date.now(), { db } = deps, now = () => opts.nowMs + Date.now() - started;
@@ -61,7 +62,7 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
         if (!claimed) continue;
         try {
           summary = { convId, subjectId: conv.subjectId, ymd, createdAtMs: now(), status: 'built',
-            sent: [], unanswered: 0, kits: [], weekly: null, extras: [] };
+            sent: [], unanswered: 0, kits: [], weekly: null, extras: [], offers: [] };
           const skip = digestSkipReason(conv.state) ?? (conv.purge ? 'erased' : null);
           if (skip) { summary.status = 'skipped'; summary.reason = skip; }
           else {
@@ -120,7 +121,10 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
               }
               summary.weekly = { emailsSent: emails.length, kitsDelivered: delivered.length, asked };
             }
-            summary.extras = await deps.extras?.(convId, ymd) ?? [];
+            const extra = await (deps.extras ? deps.extras(convId, ymd) : autopilotExtras(db, convId, conv,
+              { enabled: config.autopilotEnabled, weekly: summary.weekly !== null, nowMs: now() }));
+            summary.extras = Array.isArray(extra) ? extra : extra.extras;
+            summary.offers = !Array.isArray(extra) && config.autopilotEnabled && !summary.weekly ? extra.offers : [];
             if (!summaryHasContent(summary)) { summary.status = 'skipped'; summary.reason = 'nothing_to_say'; }
           }
           const built = summary;

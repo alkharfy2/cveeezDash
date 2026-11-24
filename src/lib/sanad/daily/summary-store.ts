@@ -4,6 +4,7 @@ import { isWorkingDay, nextCairoYmd } from '../alloc/config';
 import { digestIdFor, digestSkipReason } from './store';
 import type { Conversation } from '../funnel/store';
 import type { Summary } from './types';
+import { readDailyConfig } from './config';
 
 export const SUMMARIES = 'sanad_summaries';
 export const summaryIdFor = digestIdFor;
@@ -25,6 +26,7 @@ export async function summaryForTurn(db: Firestore, convId: string, id: string, 
   if (id !== summaryIdFor(convId, businessYmd(nowMs))) return null;
   const [snap, convSnap] = await db.getAll(db.collection(SUMMARIES).doc(id), db.doc(`sanad_conversations/${convId}`));
   const summary = snap.data() as Summary | undefined, conv = convSnap.data() as Conversation | undefined;
+  if (summary?.offers?.includes('autopilot') && !(await readDailyConfig(db)).autopilotEnabled) return null;
   return summary?.convId === convId && summary.status === 'built' && conv && !conv.purge
     && summary.subjectId === conv.subjectId && !digestSkipReason(conv.state) ? summary : null;
 }

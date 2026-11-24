@@ -11,6 +11,8 @@ import { sanadLog } from '../redact';
 import { readDailyConfig } from './config';
 import { DIGESTS, digestIdFor, digestItem } from './store';
 import type { Digest, DigestItem } from './types';
+import { loadMatchPolicy } from '../match/policy';
+import { autopilotEffective, autopilotItemEligible } from './autopilot-policy';
 
 export interface DigestDeps extends ApplicationDeps {
   runtime?: FunnelTurnDeps['runtime'];
@@ -75,13 +77,18 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           // Never publish a partial per-customer mapping because this run exhausted its item/time budget.
           if (counts.prepared + allocations.length > 200) { partial = true; break; }
           const items: DigestItem[] = [];
+          const minScore = config.autopilotEnabled ? (await loadMatchPolicy(db)).autopilotMinScore : 80;
+          const subscription = config.autopilotEnabled ? (await db.doc(`sanad_subscriptions/${convId}`).get()).data() : null;
+          const activeSubscription = subscription?.status === 'active' && subscription.endsAtMs != null && subscription.endsAtMs > now() && subscription.expiredAtMs == null;
           for (const a of allocations) {
             if (!withinBudget()) { partial = true; break; }
             counts.prepared++;
             const record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
             if (!['ready', 'needs_review'].includes(record.status) || record.applicationId !== a.applicationId) continue;
             const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
-            if (post.exists) items.push(digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true, record.contentHash ?? ''));
+            if (post.exists) items.push({ ...digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true, record.contentHash ?? ''),
+              auto: activeSubscription && !conv.purge && autopilotEffective(conv.state, config)
+                && autopilotItemEligible(a, record, vacancy.data()?.confidential === true || post.data()?.confidential === true, minScore) });
           }
           if (partial) break;
           digest = { convId, ymd, createdAtMs: now(), subjectId: conv.subjectId, items, status: 'built' };

@@ -12,6 +12,7 @@ import { checkMx, parseMailbox, type MxDeps } from '../jobs/verify';
 import { readFileForSubject } from '../storage/files';
 import { sanadLog } from '../redact';
 import { readDailyConfig, type DailyConfig } from './config';
+import { autopilotEffective } from './autopilot-policy';
 import { DIGESTS, digestIdFor, digestSkipReason } from './store';
 import type { Digest } from './types';
 import { DRY_SENDS, mailHash, selectMailSender, type SanadMailMessage, type SanadMailSender, type SanadSendOutcome } from './sender';
@@ -155,6 +156,10 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
           || gateway.sanad.stopRequestedAtMs != null || gateway.sanad.stopInboundAtMs != null
           || gateway.sanad.erasureRequestedAtMs != null || gateway.sanad.erasureInboundAtMs != null))
         || current?.applicationId !== a.applicationId || current.needsReview || current.approvedAtMs == null
+        || (current.approvalMode === 'autopilot' && (!autopilotEffective(c.state, daily)
+          || c.state.autopilot?.onAtMs == null || digest.deliveredAtMs === undefined
+          || c.state.autopilot.onAtMs >= digest.deliveredAtMs
+          || (c.state.autopilot.offAtMs != null && c.state.autopilot.offAtMs >= digest.createdAtMs)))
         || current.state !== (sender.kind === 'dry' ? 'reserved' : 'authorised')
         || (fence !== undefined && (current.authFence !== fence || (current.authLeaseUntilMs ?? 0) <= now()))
         || latest?.status !== 'ready' || latest.subjectId !== record.subjectId || latest.cv?.fileId !== record.cv.fileId

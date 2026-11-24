@@ -106,9 +106,10 @@ export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل
 
 export const DIGEST_CLARIFY = 'تقصد أنهي أرقام من وظايف النهارده؟ لو مفيش قائمة مفتوحة النهارده، استنى القائمة الجديدة.';
 export function digestTextAr(items: readonly DigestItem[]): string {
-  const line = (item: DigestItem) => Array.from(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`.replace(/[\r\n\s]+/g, ' ')).slice(0, 80).join('');
+  const line = (item: DigestItem) => Array.from(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`.replace(/[\r\n\s]+/g, ' ')).slice(0, 80).join('') + (item.auto ? ' (هيتبعت تلقائي)' : '');
   return [`وظايف النهارده (${items.length}):`, ...items.map(line),
-    'ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد الساعة 1 الضهر.'].join('\n');
+    ...(items.some(i => i.auto) ? ['الوظايف المعلّمة تلقائي هتتقدّم بعد ساعتين من وصول الرسالة دي ليك، إلا لو تبعت «الغي» ورقمها (مثلاً «الغي 2»)، أو «لا» لإلغاء الكل. ابعت أرقام الباقي للموافقة عليها.']
+      : ['ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد الساعة 1 الضهر.'])].join('\n');
 }
 export function digestReplyAr(result: DigestReply): string {
   if (result.kind === 'closed') return DIGEST_CLOSED;

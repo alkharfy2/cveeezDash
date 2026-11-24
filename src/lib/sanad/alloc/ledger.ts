@@ -12,6 +12,10 @@ import { allocationIdFor, appliedKey, customerDayKey, inboxKeyFor, scopedKey } f
 import { ALLOC_COL, type Allocation, type AllocScope, type EmployerLedger, type VacancyLedger,
   type CustomerDayLedger, type ReleaseReason, type OutcomeKind, type HoldingState, type InboxLedger } from './types';
 import { emptyEmployerLedger } from './merge';
+import { autopilotEffective, autopilotItemEligible } from '../daily/autopilot-policy';
+import { readDailyConfig } from '../daily/config';
+import type { Digest } from '../daily/types';
+import type { TailoredRecord } from '../cv/application';
 import { backstopPosition, historyFor, inReapplyWindow, isReofferable, pruneEmployer, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from './decisions';
 
 type Refusal = { status: 'refused'; reason: string };
@@ -241,7 +245,8 @@ export async function markDigestDelivered(db: Firestore, applicationIds: string[
   };
   if (opts.tx) await update(opts.tx); else await db.runTransaction(update);
 }
-export async function markApproved(db: Firestore, applicationId: string, opts: { mode: 'customer' | 'autopilot'; by: string; atMs: number; convId?: string; subjectId?: string }): Promise<SimpleResult> {
+export async function markApproved(db: Firestore, applicationId: string, opts: { mode: 'customer' | 'autopilot'; by: string; atMs: number; convId?: string; subjectId?: string;
+  autopilotDigestId?: string }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
     const allocId = allocationIdFromApplication(applicationId);
     const a = allocId ? await readAllocation(db, tx, allocId) : undefined;
@@ -257,6 +262,37 @@ export async function markApproved(db: Firestore, applicationId: string, opts: {
         if (g?.sanad?.owner !== 'sanad' || g.optedOut || g.sanad.stopped || g.sanad.stopRequestedAtMs != null
           || g.sanad.stopInboundAtMs != null || g.sanad.erasureRequestedAtMs != null || g.sanad.erasureInboundAtMs != null) return refused('funnel_paused');
       }
+    }
+    if (opts.autopilotDigestId !== undefined) {
+      const [convSnap, digestSnap, recordSnap, subSnap, vacancySnap, postSnap, policySnap] = await tx.getAll(
+        db.doc(`sanad_conversations/${a.convId}`), db.doc(`sanad_digests/${opts.autopilotDigestId}`),
+        db.doc(`sanad_tailored/${applicationId}`), db.doc(`sanad_subscriptions/${a.convId}`),
+        db.doc(`sanad_vacancies/${a.vacancyId}`), db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc('sanad_config/match'));
+      const conv = convSnap.data(), digest = digestSnap.data() as Digest | undefined, record = recordSnap.data() as TailoredRecord | undefined;
+      const config = await readDailyConfig(db, tx), sub = subSnap.data() as Subscription | undefined;
+      const hours = await readAllocConfig(db, tx);
+      const item = digest?.items.find(i => i.allocId === a.allocId && i.applicationId === applicationId);
+      const auto = conv?.state.autopilot;
+      if (opts.mode !== 'autopilot' || !conv || conv.purge || !autopilotEffective(conv.state, config)
+        || !inWorkingHours(opts.atMs, hours)
+        || !paying(sub, opts.atMs) || (sub!.test ? 'test' : 'live') !== a.scope || (a.scope === 'test' && !config.testScope)
+        || digest?.status !== 'built' || digest.convId !== a.convId || digest.subjectId !== conv.subjectId
+        || digest.ymd !== businessYmd(opts.atMs) || digest.ymd !== a.digestYmd || digest.turnCommittedAtMs === undefined
+        || digest.deliveredAtMs === undefined || opts.atMs < digest.deliveredAtMs + 2 * 60 * 60_000
+        || auto?.onAtMs == null || auto.onAtMs >= digest.deliveredAtMs || (auto.offAtMs != null && auto.offAtMs >= digest.createdAtMs)
+        || !item?.auto || !item.contentHash || !record || record.applicationId !== applicationId || record.convId !== a.convId
+        || record.subjectId !== conv.subjectId || record.approval) return refused('autopilot_paused');
+      if (record.status !== 'ready' || record.contentHash !== item.contentHash) {
+        tx.update(allocRef(db, a.allocId), { needsReview: true, reviewReason: 'content_changed_after_approval', updatedAtMs: opts.atMs });
+        return refused('content_changed_after_approval');
+      }
+      if (!autopilotItemEligible(a, record, vacancySnap.data()?.confidential === true || postSnap.data()?.confidential === true,
+        resolveMatchPolicy(policySnap.data()).autopilotMinScore)) return refused('autopilot_paused');
+      // Same transaction as the ledger approval: a STOP, off, edit or cancellation cannot slip between them.
+      if (a.approvedAtMs !== null) return { status: 'already' };
+      const deadline = a.approvalDeadlineMs;
+      if (deadline === null || opts.atMs >= deadline || (a.digestDeliveredAtMs === null && opts.atMs >= a.ackDeadlineMs)) return refused('approval_deadline');
+      tx.update(recordSnap.ref, { approval: { contentHash: item.contentHash, atMs: opts.atMs, by: 'autopilot' } });
     }
     if (a.approvedAtMs !== null) return { status: 'already' };
     const deadline = a.approvalDeadlineMs ?? (a.channel === 'kit' ? a.deliverDeadlineMs : null);

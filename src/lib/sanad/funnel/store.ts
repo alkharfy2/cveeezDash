@@ -11,6 +11,7 @@ import type { Digest } from '../daily/types';
 import { recordDigestDelivery } from '../daily/delivery';
 import type { Summary } from '../daily/types';
 import { summaryHasContent } from '../daily/summary-store';
+import { readDailyConfig } from '../daily/config';
 
 export const SANAD_CONVERSATIONS_COLLECTION = 'sanad_conversations';
 export const SANAD_CONSENTS_COLLECTION = 'sanad_consents';
@@ -147,10 +148,18 @@ export async function commitTurn(db: Firestore, input: {
           ?? (g && (g.sanad?.owner !== 'sanad' || g.optedOut || g.sanad?.stopped || g.sanad?.stopRequestedAtMs != null
             || g.sanad?.stopInboundAtMs != null || g.sanad?.erasureRequestedAtMs != null || g.sanad?.erasureInboundAtMs != null) ? 'gateway_control' : null)
           ?? (!summaryHasContent(summary) ? 'nothing_to_say' : null);
+      if (!summaryReason && summary?.offers?.includes('autopilot')) {
+        const daily = await readDailyConfig(db, tx);
+        if (!daily.enabled || !daily.autopilotEnabled) summaryReason = 'autopilot_disabled';
+      }
       if (summaryReason || !(input.replies?.length || input.transcript.some(e => e.dir === 'out'))) {
         summaryReason ??= 'no_reply'; input.replies = []; input.transcript = [];
       }
       input.state = doc.state;
+      if (!summaryReason && summary?.offers?.includes('autopilot') && !summary.weekly) {
+        input.state = { ...doc.state, autopilot: { status: 'off', onAtMs: null, offAtMs: null, consent: null,
+          ...doc.state.autopilot, offeredAtMs: input.nowMs, offerSummaryId: input.summaryId! } };
+      }
     }
     const deliverInSim = digestRef && digest && !digestReason && doc.transport === 'sim' && digest.deliveredAtMs === undefined;
     if (gatewayRef && !gatewayDoc?.exists) throw new Error('GatewayConversationMissing');
@@ -158,6 +167,7 @@ export async function commitTurn(db: Firestore, input: {
     if (digestRef && digest) tx.update(digestRef, { turnCommittedAtMs: input.nowMs,
       ...(digestReason ? { status: 'skipped', reason: digestReason } : {}) });
     if (summaryRef && summary) tx.update(summaryRef, { turnCommittedAtMs: input.nowMs,
+      ...(!summaryReason && doc.transport === 'sim' && summary.deliveredAtMs === undefined ? { deliveredAtMs: input.nowMs } : {}),
       ...(summaryReason ? { status: 'skipped', reason: summaryReason } : {}) });
     if (gatewayRef && input.gateway) {
       let sanad = gatewayDoc!.data()?.sanad as GatewaySanadField | undefined;

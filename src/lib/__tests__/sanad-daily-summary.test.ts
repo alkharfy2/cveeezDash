@@ -35,7 +35,7 @@ const display = digestItem(a, { title: 'محاسب', employerName: 'اسم مخ�
 const item = { n: display.n, allocId: a.allocId, applicationId: a.applicationId, title: display.title, employerLabel: display.employerLabel };
 const summary: Summary = { convId: 'private_conv', subjectId: 'private_subject', ymd: '2026-11-26', createdAtMs: 1,
   status: 'built', sent: [item], unanswered: 2, kits: [{ ...item, fileId: 'private_file', contentHash: 'private_hash', coverText: 'cover', applyUrl: 'https://example.test' }],
-  weekly: { emailsSent: 3, kitsDelivered: 1, asked: [item] }, extras: ['معلومة إضافية'] };
+  weekly: { emailsSent: 3, kitsDelivered: 1, asked: [item] }, offers: [], extras: ['معلومة إضافية'] };
 const text = summaryTextAr(summary);
 for (const wanted of ['1. محاسب — جهة سرية', '2 وظيفة', '3 إيميل', '1 ملف', 'حد كلمك؟', 'معلومة إضافية']) assert(text.includes(wanted));
 for (const forbidden of ['private_', 'اسم مخفي', 'cover', 'https:', 'وظيفة مضمونة']) assert(!text.includes(forbidden));

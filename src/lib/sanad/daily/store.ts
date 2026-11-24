@@ -56,7 +56,7 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
       result.refused.push({ n: item.n, reason: 'stale_version' }); continue;
     }
     const deadline = a.approvalDeadlineMs ?? a.deliverDeadlineMs;
-    if (deadline === null || opts.nowMs >= deadline || (a.digestDeliveredAtMs === null && opts.nowMs >= a.ackDeadlineMs)) {
+    if (selection.kind !== 'none' && (deadline === null || opts.nowMs >= deadline || (a.digestDeliveredAtMs === null && opts.nowMs >= a.ackDeadlineMs))) {
       result.refused.push({ n: item.n, reason: 'approval_deadline' }); continue;
     }
     if (selection.kind === 'none' && a.state !== 'reserved') continue;

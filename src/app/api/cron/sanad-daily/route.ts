@@ -3,6 +3,7 @@ import { promises as dns } from 'node:dns';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { resolveSanadRuntime } from '@/lib/sanad/config';
 import { runDigests } from '@/lib/sanad/daily/digest';
+import { runAutopilot } from '@/lib/sanad/daily/autopilot';
 import { runSendQueue } from '@/lib/sanad/daily/send';
 import { runSummaries } from '@/lib/sanad/daily/summary';
 import { dryMailSender } from '@/lib/sanad/daily/sender';
@@ -27,12 +28,13 @@ export async function GET(request: NextRequest) {
       delete: (...args) => (store ??= privateR2Store()).delete(...args),
     };
     const started = Date.now(), db = getAdminDb(), deps = { db, blobStore: lazyStore };
-    const result = await runDigests(deps, { nowMs: started, budgetMs: 35_000 });
+    const result = await runDigests(deps, { nowMs: started, budgetMs: 28_000 });
     if (result.status === 'daily_disabled') return NextResponse.json(result);
+    const autopilot = await runAutopilot(deps, { nowMs: Date.now(), budgetMs: Math.max(0, 35_000 - (Date.now() - started)) });
     const sendQueue = await runSendQueue(deps, { nowMs: Date.now(), sender: dryMailSender(db),
       mx: { resolveMx: domain => dns.resolveMx(domain) }, budgetMs: Math.max(0, 40_000 - (Date.now() - started)) });
     const summaries = await runSummaries(deps, { nowMs: Date.now(), budgetMs: Math.max(0, 55_000 - (Date.now() - started)) });
-    return NextResponse.json({ ...result, sendQueue, summaries });
+    return NextResponse.json({ ...result, autopilot, sendQueue, summaries });
   } catch {
     sanadLog.error('cron:sanad-daily', 'tick failed');
     return NextResponse.json({ error: 'sanad_daily_failed' }, { status: 500 });

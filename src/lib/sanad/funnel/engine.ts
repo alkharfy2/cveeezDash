@@ -6,7 +6,7 @@ import { digestSkipReason } from '../daily/store';
 import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, handoffNoteAr, toMatchProfile } from './profile';
 import {
-  APPLY_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
+  APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
   type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type StepResult,
 } from './types';
@@ -15,7 +15,7 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
   return {
     version: FUNNEL_STATE_VERSION, stage: 'new', owner: 'sanad', synthetic: opts.synthetic ?? false,
     startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null,
-    consent: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, preview: null,
+    consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, preview: null,
     handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
   };
 }
@@ -24,7 +24,7 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
 export function upgradeFunnelState(state: FunnelState): FunnelState {
   // Take the nested fields from the CLONE: the caller's state must never be mutated.
   const clone = structuredClone(state);
-  return { ...clone, version: FUNNEL_STATE_VERSION, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
+  return { ...clone, version: FUNNEL_STATE_VERSION, autopilot: clone.autopilot ?? null, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
 }
 
 /** Catch only the invocation boundary: engine/programming errors must still surface. */
@@ -493,6 +493,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (digestSkipReason(s) === null) {
       const summary = await services.summary?.(input.summaryId);
       if (summary) {
+        if (summary.offers?.includes('autopilot') && !summary.weekly) s.autopilot = { status: 'off', onAtMs: null, offAtMs: null,
+          consent: null, ...s.autopilot, offeredAtMs: now, offerSummaryId: input.summaryId };
         reply(copy.summaryTextAr(summary));
         for (const kit of summary.kits) {
           result.replies.push({ kind: 'document', fileId: kit.fileId, fileName: 'CV.pdf', mimeType: 'application/pdf',
@@ -687,7 +689,20 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         // One open number list: explicit bounce (or its clarification), then delivered weekly after today's
         // summary committed, otherwise the open digest. The daily service returns null only to fall through.
         const dailyReply = await services.replyToDaily?.(m.text, m.atMs, m.id);
-        if (dailyReply) { s.unknownCount = 0; reply(dailyReply); break; }
+        if (dailyReply) {
+          s.unknownCount = 0;
+          if (typeof dailyReply === 'string') reply(dailyReply);
+          else {
+            const previous = s.autopilot ?? { status: 'off' as const, offeredAtMs: null, offerSummaryId: null, onAtMs: null, offAtMs: null, consent: null };
+            if (dailyReply.autopilot === 'on') {
+              const snapshot = { kind: 'autopilot' as const, version: AUTOPILOT_CONSENT_VERSION, atMs: now, inboundId: m.id, reply: grammar.autopilotReply(m.text)! };
+              s.autopilot = { ...previous, status: 'on', onAtMs: now, consent: snapshot };
+              result.consents.push({ ...snapshot, kind: 'autopilot', decision: 'granted' }); event('autopilot_on');
+            } else { s.autopilot = { ...previous, status: 'off', offAtMs: now }; event('autopilot_off'); }
+            reply(dailyReply.text);
+          }
+          break;
+        }
         const selection = grammar.digestSelection(m.text);
         if (selection) {
           const answer = await services.replyToDigest?.(selection, m.atMs) ?? { kind: 'clarify' as const };

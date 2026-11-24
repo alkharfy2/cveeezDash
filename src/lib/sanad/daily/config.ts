@@ -6,6 +6,7 @@ const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const schema = z.object({
   enabled: z.boolean().default(false), testScope: z.boolean().default(true),
   sendEnabled: z.boolean().default(false),
+  autopilotEnabled: z.boolean().default(false),
   minGapMinutes: z.number().int().min(8).max(25).default(8),
   maxGapMinutes: z.number().int().min(8).max(25).default(25),
   maxPerRun: z.number().int().min(1).max(20).default(20),
