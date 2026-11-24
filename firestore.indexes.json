@@ -1499,7 +1499,8 @@
     {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "state", "order": "ASCENDING"}, {"fieldPath": "authLeaseUntilMs", "order": "ASCENDING"}]},
     {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "state", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "DESCENDING"}]},
     {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "convId", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "DESCENDING"}]},
-    {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "convId", "order": "ASCENDING"}, {"fieldPath": "state", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "DESCENDING"}]}
+    {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "convId", "order": "ASCENDING"}, {"fieldPath": "state", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "DESCENDING"}]},
+    {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "state", "order": "ASCENDING"}, {"fieldPath": "channel", "order": "ASCENDING"}, {"fieldPath": "approvedAtMs", "order": "ASCENDING"}]}
   ],
   "fieldOverrides": [
     {"collectionGroup":"employees","fieldPath":"statement","indexes":[]},

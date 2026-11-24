@@ -31,7 +31,7 @@ async function fixture(db: Firestore) {
   const deps: DigestDeps = { db, blobStore, env, runtime, prepare: async (_deps, { allocId }) => {
     prepared.push(allocId);
     const a = (await db.doc(`sanad_allocations/${allocId}`).get()).data() as Allocation;
-    return { applicationId: a.applicationId, status: statuses.get(allocId) ?? 'ready' } as TailoredRecord;
+    return { applicationId: a.applicationId, status: statuses.get(allocId) ?? 'ready', contentHash: `synthetic-hash-${allocId}` } as TailoredRecord;
   } };
   await db.doc('sanad_config/daily').set({ ...DEFAULT_DAILY_CONFIG, enabled: true });
   await db.doc(`sanad_alloc_runs/${ymd}`).set({ state: 'complete' });
@@ -125,6 +125,7 @@ async function main() {
     const c = await f.customer(); await c.item(); await c.item('kit');
     await Promise.all([f.run(), f.run()]); await f.run();
     const d = await c.digest(); assert.equal(d.items.length, 2); assert.equal(d.status, 'built'); assert(d.deliveredAtMs);
+    for (const item of d.items) assert.equal(item.contentHash, `synthetic-hash-${item.allocId}`);
     const messages = await readTranscript(f.db, c.convId); assert.equal(messages.length, 1); assert(messages[0].text.startsWith('وظايف النهارده (2):'));
     assert.equal((await f.db.collection('sanad_digests').get()).size, 1);
     const original = JSON.stringify(d.items); await c.item(); await f.run(); assert.equal(JSON.stringify((await c.digest()).items), original);

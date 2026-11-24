@@ -1,6 +1,7 @@
 export interface DigestItem {
   n: number; applicationId: string; allocId: string; channel: 'email' | 'kit';
   title: string; employerLabel: string; city: string | null;
+  contentHash: string;
 }
 /** The item mapping is created once. Only delivery/turn metadata may change afterwards. */
 export interface Digest {

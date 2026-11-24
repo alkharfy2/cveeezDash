@@ -1,0 +1,60 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import type { Firestore } from 'firebase-admin/firestore';
+import { DEFAULT_DAILY_CONFIG, parseDailyConfig } from '../sanad/daily/config';
+import { buildMailMessage, sendGapMs } from '../sanad/daily/send';
+import { dryMailSender, mailHash, selectMailSender, type SanadMailSender } from '../sanad/daily/sender';
+import type { TailoredRecord } from '../sanad/cv/application';
+
+async function main() {
+  assert.equal(DEFAULT_DAILY_CONFIG.sendEnabled, false);
+  assert.deepEqual([DEFAULT_DAILY_CONFIG.minGapMinutes, DEFAULT_DAILY_CONFIG.maxGapMinutes, DEFAULT_DAILY_CONFIG.maxPerRun], [8, 25, 20]);
+  for (const invalid of [{ sendEnabled: 'true' }, { minGapMinutes: 7 }, { maxGapMinutes: 26 }, { minGapMinutes: 20, maxGapMinutes: 10 },
+    { maxPerRun: 21 }, { maxPerRun: 0 }]) assert.equal(parseDailyConfig(invalid).ok, false);
+  const values = new Set<number>();
+  for (let attempts = 0; attempts < 1000; attempts++) {
+    const gap = sendGapMs('synthetic-conversation', attempts, DEFAULT_DAILY_CONFIG);
+    assert.equal(gap, sendGapMs('synthetic-conversation', attempts, { ...DEFAULT_DAILY_CONFIG }));
+    assert(gap >= 8 * 60_000 && gap <= 25 * 60_000); values.add(gap);
+  }
+  assert(values.size > 900);
+  assert.notEqual(sendGapMs('synthetic-other', 1, DEFAULT_DAILY_CONFIG), sendGapMs('synthetic-conversation', 1, DEFAULT_DAILY_CONFIG));
+  assert.equal(sendGapMs('any', 5, { minGapMinutes: 8, maxGapMinutes: 8 }), 480_000);
+  assert.equal(sendGapMs('any', 5, { minGapMinutes: 25, maxGapMinutes: 25 }), 1_500_000);
+  const record = { applicationId: 'synthetic-application', channel: 'email',
+    email: { subject: { text: 'Synthetic subject — exact' }, body: { text: 'Synthetic body\nwith a second line' } },
+    cv: { fileId: 'synthetic-file', sha256: mailHash('synthetic-pdf') } } as TailoredRecord;
+  const message = buildMailMessage(record, 'private-recipient@example.test');
+  assert.deepEqual(message, { applicationId: record.applicationId, to: 'private-recipient@example.test',
+    subject: record.email!.subject.text, body: record.email!.body.text,
+    attachment: { fileId: record.cv!.fileId, fileName: 'CV.pdf', sha256: record.cv!.sha256 } });
+  assert.throws(() => buildMailMessage({ ...record, cv: null }, message.to));
+  assert.throws(() => buildMailMessage(record, 'invalid'));
+
+  // Tiny in-memory database: the unit suite never opens a socket or needs an emulator.
+  const rows = new Map<string, Record<string, unknown>>();
+  const db = {
+    collection: (name: string) => ({ doc: (id: string) => ({ path: `${name}/${id}` }) }),
+    runTransaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({
+      get: async (ref: { path: string }) => ({ exists: rows.has(ref.path) }),
+      create: (ref: { path: string }, data: Record<string, unknown>) => rows.set(ref.path, data),
+    }),
+  } as unknown as Firestore;
+  const dry = dryMailSender(db, () => 1234);
+  assert.deepEqual(await dry.send('synthetic-conv', message), { result: 'sent', providerRef: 'dry:synthetic-application' });
+  const stored = rows.get('sanad_dry_sends/synthetic-application')!;
+  assert.deepEqual(stored, { applicationId: message.applicationId, convId: 'synthetic-conv', toDomain: 'example.test',
+    subjectHash: mailHash(message.subject), bodyHash: mailHash(message.body), attachmentSha256: message.attachment.sha256, atMs: 1234 });
+  const json = JSON.stringify(stored);
+  for (const forbidden of [message.to, message.subject, message.body, 'private-recipient', 'synthetic-file']) assert(!json.includes(forbidden));
+  await dryMailSender(db, () => 9999).send('synthetic-conv', message);
+  assert.equal(rows.size, 1); assert.equal(stored.atMs, 1234);
+  let wetCalls = 0;
+  const fake: SanadMailSender = { kind: 'gmail', send: async () => { wetCalls++; return { result: 'sent', providerRef: 'fake' }; } };
+  const production = selectMailSender(db, fake, { NODE_ENV: 'production' }, false, () => 1234);
+  assert.equal(production.kind, 'dry'); await production.send('synthetic-conv', message); assert.equal(wetCalls, 0);
+  assert.equal(selectMailSender(db, fake, { NODE_ENV: 'test' }, true).kind, 'dry');
+  assert.equal(selectMailSender(db, fake, { NODE_ENV: 'test' }, false), fake);
+  console.log('✓ mail queue defaults, deterministic bounded gaps, exact prepared mail, private idempotent dry records and production force-dry');
+}
+main().catch(() => { console.error('Daily send unit suite failed'); process.exitCode = 1; });

@@ -5,11 +5,15 @@ import { sanadLog } from '../redact';
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const schema = z.object({
   enabled: z.boolean().default(false), testScope: z.boolean().default(true),
+  sendEnabled: z.boolean().default(false),
+  minGapMinutes: z.number().int().min(8).max(25).default(8),
+  maxGapMinutes: z.number().int().min(8).max(25).default(25),
+  maxPerRun: z.number().int().min(1).max(20).default(20),
   digestAtLocal: time.default('09:00'), summaryAtLocal: time.default('19:00'),
   maxItems: z.number().int().min(1).max(10).default(10),
   updatedBy: z.string().nullable().default(null),
   updatedAtMs: z.number().finite().nonnegative().nullable().default(null),
-});
+}).refine(c => c.minGapMinutes <= c.maxGapMinutes, { message: 'minGap must not exceed maxGap' });
 export type DailyConfig = z.infer<typeof schema>;
 export const DEFAULT_DAILY_CONFIG = schema.parse({});
 export type DailyValidation = { ok: true; config: DailyConfig } | { ok: false; errors: string[] };

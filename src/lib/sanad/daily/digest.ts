@@ -72,7 +72,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
             const record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
             if (!['ready', 'needs_review'].includes(record.status) || record.applicationId !== a.applicationId) continue;
             const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
-            if (post.exists) items.push(digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true));
+            if (post.exists) items.push(digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true, record.contentHash ?? ''));
           }
           if (partial) break;
           digest = { convId, ymd, createdAtMs: now(), subjectId: conv.subjectId, items, status: 'built' };

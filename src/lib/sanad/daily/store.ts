@@ -6,6 +6,7 @@ import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { markApproved, releaseAllocation } from '../alloc/ledger';
 import { allocationDisplayText } from '../alloc/presentation';
 import { readDailyConfig } from './config';
+import type { TailoredRecord } from '../cv/application';
 import type { Digest, DigestItem, DigestReply, DigestSelection } from './types';
 
 export const DIGESTS = 'sanad_digests';
@@ -16,8 +17,8 @@ export function digestSkipReason(s: FunnelState): string | null {
     : s.owner !== 'sanad' || s.handoff ? 'handoff' : s.stage !== 'active' ? 'not_active'
     : !s.paid || s.expiredAtMs != null || !s.consent ? 'not_opted_in' : null;
 }
-export function digestItem(a: Allocation, post: Record<string, unknown>, n: number, confidential = false): DigestItem {
-  return { n, applicationId: a.applicationId, allocId: a.allocId, channel: a.channel,
+export function digestItem(a: Allocation, post: Record<string, unknown>, n: number, confidential = false, contentHash = ''): DigestItem {
+  return { n, applicationId: a.applicationId, allocId: a.allocId, channel: a.channel, contentHash,
     title: allocationDisplayText(post.title)?.replace(/\s+/g, ' ').trim() || 'وظيفة',
     employerLabel: confidential || post.confidential === true ? 'جهة سرية'
       : allocationDisplayText(post.employerName)?.replace(/\s+/g, ' ').trim() || 'جهة سرية',
@@ -59,7 +60,20 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
     const r = selection.kind === 'none'
       ? await releaseAllocation(db, item.allocId, { reason: 'declined', by: 'customer', atMs: opts.nowMs, applicationId: item.applicationId })
       : await markApproved(db, item.applicationId, { mode: 'customer', by: 'customer', atMs: opts.nowMs, convId, subjectId: digest.subjectId });
-    if (r.status === 'updated' || r.status === 'already') { if (selection.kind !== 'none') result.approved.push(item.n); }
+    if (r.status === 'updated' || r.status === 'already') {
+      if (selection.kind !== 'none') {
+        // Bind the Phase I approval to the immutable content the customer saw, never a newer draft.
+        await db.runTransaction(async tx => {
+          const ref = db.collection('sanad_tailored').doc(item.applicationId);
+          const record = (await tx.get(ref)).data() as TailoredRecord | undefined;
+          if (item.contentHash && record?.contentHash === item.contentHash && record.convId === convId
+            // `ready` only: a customer's «1» never clears a needs_review record, that approval is the reviewer's (K3).
+            && record.subjectId === digest.subjectId && record.status === 'ready'
+            && !record.approval) tx.update(ref, { approval: { contentHash: item.contentHash, atMs: opts.nowMs, by: 'customer' } });
+        });
+        result.approved.push(item.n);
+      }
+    }
     else result.refused.push({ n: item.n, reason: r.status === 'refused' ? r.reason : 'stale_version' });
   }
   return result;

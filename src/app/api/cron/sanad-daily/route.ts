@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { promises as dns } from 'node:dns';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { resolveSanadRuntime } from '@/lib/sanad/config';
 import { runDigests } from '@/lib/sanad/daily/digest';
+import { runSendQueue } from '@/lib/sanad/daily/send';
+import { dryMailSender } from '@/lib/sanad/daily/sender';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 import type { SanadBlobStore } from '@/lib/sanad/storage/blob-store';
 import { sanadLog } from '@/lib/sanad/redact';
@@ -22,8 +25,12 @@ export async function GET(request: NextRequest) {
       get: (...args) => (store ??= privateR2Store()).get(...args),
       delete: (...args) => (store ??= privateR2Store()).delete(...args),
     };
-    const result = await runDigests({ db: getAdminDb(), blobStore: lazyStore }, { nowMs: Date.now(), budgetMs: 45_000 });
-    return NextResponse.json(result);
+    const started = Date.now(), db = getAdminDb(), deps = { db, blobStore: lazyStore };
+    const result = await runDigests(deps, { nowMs: started, budgetMs: 35_000 });
+    if (result.status === 'daily_disabled') return NextResponse.json(result);
+    const sendQueue = await runSendQueue(deps, { nowMs: Date.now(), sender: dryMailSender(db),
+      mx: { resolveMx: domain => dns.resolveMx(domain) }, budgetMs: Math.max(0, 55_000 - (Date.now() - started)) });
+    return NextResponse.json({ ...result, sendQueue });
   } catch {
     sanadLog.error('cron:sanad-daily', 'tick failed');
     return NextResponse.json({ error: 'sanad_daily_failed' }, { status: 500 });
