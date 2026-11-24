@@ -102,3 +102,19 @@ export function expiredNoticeAr(atMs: number): string {
 export const MASTER_CAPTION = 'ده الـ CV اللي هقدّم بيه 📄';
 export const MASTER_REVIEW = 'راجعه كويس: الأسماء والتواريخ والأرقام.\n1️⃣ تمام\n2️⃣ عدّل';
 export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل في الـ CV (مثلاً: التاريخ في شركة X غلط)';
+import type { DigestItem, DigestReply } from '../daily/types';
+
+export const DIGEST_CLARIFY = 'تقصد أنهي أرقام من وظايف النهارده؟ لو مفيش قائمة مفتوحة النهارده، استنى القائمة الجديدة.';
+export function digestTextAr(items: readonly DigestItem[]): string {
+  const line = (item: DigestItem) => Array.from(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`.replace(/[\r\n\s]+/g, ' ')).slice(0, 80).join('');
+  return [`وظايف النهارده (${items.length}):`, ...items.map(line),
+    'ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد الساعة 1 الضهر.'].join('\n');
+}
+export function digestReplyAr(result: DigestReply): string {
+  if (result.kind === 'clarify') return DIGEST_CLARIFY;
+  if (result.declined && !result.refused.length) return 'تمام، مش هقدّم على حاجة النهارده.';
+  const lines = result.approved.length ? [`تمام ✅ هقدّم على: ${result.approved.join('، ')}. هبعتلك ملخص الساعة 7 بالليل.`] : [];
+  for (const item of result.refused) lines.push(['approval_deadline', 'ack_deadline', 'closed'].includes(item.reason)
+    ? `رقم ${item.n} خلص ميعاده` : `رقم ${item.n} مش متاح دلوقتي، الفريق هيراجعه.`);
+  return lines.join('\n');
+}

@@ -217,24 +217,49 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
   });
 }
 
-export async function markDigestDelivered(db: Firestore, applicationIds: string[], opts: { atMs: number }): Promise<void> {
-  await db.runTransaction(async tx => {
-    const ids = [...new Set(applicationIds)], docs = await Promise.all(ids.map(id => {
-      const allocId = allocationIdFromApplication(id);
-      return allocId ? readAllocation(db, tx, allocId) : undefined;
-    }));
-    for (const [i, a] of docs.entries()) if (a?.applicationId === ids[i] && a.state === 'reserved' && a.digestDeliveredAtMs === null && a.ackDeadlineMs > opts.atMs)
-      tx.update(allocRef(db, a.allocId), { digestDeliveredAtMs: opts.atMs, updatedAtMs: opts.atMs });
-  });
+/** Read phase of delivery; the caller can append its own writes atomically. */
+async function stageDigestDelivered(db: Firestore, tx: Transaction, applicationIds: string[], atMs: number): Promise<() => void> {
+  const ids = [...new Set(applicationIds)], docs = await Promise.all(ids.map(id => {
+    const allocId = allocationIdFromApplication(id);
+    return allocId ? readAllocation(db, tx, allocId) : undefined;
+  }));
+  return () => {
+    for (const [i, a] of docs.entries()) if (a?.applicationId === ids[i] && a.state === 'reserved' && a.digestDeliveredAtMs === null && a.ackDeadlineMs > atMs)
+      tx.update(allocRef(db, a.allocId), { digestDeliveredAtMs: atMs, updatedAtMs: atMs });
+  };
 }
-export async function markApproved(db: Firestore, applicationId: string, opts: { mode: 'customer' | 'autopilot'; by: string; atMs: number }): Promise<SimpleResult> {
+export async function markDigestDelivered(db: Firestore, applicationIds: string[], opts: { atMs: number; digestId?: string; tx?: Transaction }): Promise<void> {
+  const update = async (tx: Transaction) => {
+    const ref = opts.digestId ? db.collection('sanad_digests').doc(opts.digestId) : null;
+    const digest = ref ? (await tx.get(ref)).data() : null;
+    if (ref && (!digest || digest.status !== 'built' || digest.deliveredAtMs !== undefined)) return;
+    const write = await stageDigestDelivered(db, tx, applicationIds, opts.atMs);
+    write();
+    if (ref) tx.update(ref, { deliveredAtMs: opts.atMs });
+  };
+  if (opts.tx) await update(opts.tx); else await db.runTransaction(update);
+}
+export async function markApproved(db: Firestore, applicationId: string, opts: { mode: 'customer' | 'autopilot'; by: string; atMs: number; convId?: string; subjectId?: string }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
     const allocId = allocationIdFromApplication(applicationId);
     const a = allocId ? await readAllocation(db, tx, allocId) : undefined;
     if (!a || a.applicationId !== applicationId) return refused('stale_version');
-    if (!a || a.state !== 'reserved' || a.channel !== 'email') return refused('not_reserved_email');
+    if (a.state !== 'reserved') return refused('not_reserved_email');
+    if (opts.convId !== undefined) {
+      if (a.convId !== opts.convId) return refused('wrong_customer');
+      const conv = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data();
+      if (!funnelAllows(conv?.state) || conv?.purge) return refused('funnel_paused');
+      if (opts.subjectId !== undefined && conv?.subjectId !== opts.subjectId) return refused('subject_changed');
+      if (conv?.gateway) {
+        const g = (await tx.get(db.doc(`gateway_conversations/${conv.gateway.conversationId}`))).data();
+        if (g?.sanad?.owner !== 'sanad' || g.optedOut || g.sanad.stopped || g.sanad.stopRequestedAtMs != null
+          || g.sanad.stopInboundAtMs != null || g.sanad.erasureRequestedAtMs != null || g.sanad.erasureInboundAtMs != null) return refused('funnel_paused');
+      }
+    }
     if (a.approvedAtMs !== null) return { status: 'already' };
-    if (a.approvalDeadlineMs === null || opts.atMs >= a.approvalDeadlineMs) return refused('approval_deadline');
+    const deadline = a.approvalDeadlineMs ?? (a.channel === 'kit' ? a.deliverDeadlineMs : null);
+    if (deadline === null || opts.atMs >= deadline) return refused('approval_deadline');
+    if (a.channel === 'kit' && opts.mode !== 'customer') return refused('customer_approval_required');
     if (opts.mode === 'autopilot' && a.needsApproval) return refused('customer_approval_required');
     // The 13:00 rule holds even if the sweeper hasn't run: a late approval can't revive an unacknowledged item.
     if (a.digestDeliveredAtMs === null && opts.atMs >= a.ackDeadlineMs) return refused('ack_deadline');
@@ -243,10 +268,11 @@ export async function markApproved(db: Firestore, applicationId: string, opts: {
     return { status: 'updated' };
   });
 }
-export async function releaseAllocation(db: Firestore, allocId: string, opts: { reason: ReleaseReason; by: string; atMs: number }): Promise<SimpleResult> {
+export async function releaseAllocation(db: Firestore, allocId: string, opts: { reason: ReleaseReason; by: string; atMs: number; applicationId?: string }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
     const a = await readAllocation(db, tx, allocId);
     if (!a) return refused('not_found');
+    if (opts.applicationId !== undefined && a.applicationId !== opts.applicationId) return refused('stale_version');
     if (a.state === 'released') return { status: 'already' };
     // An authorised item may already be at Gmail: only completeSend / resolveReview may end it (never a blind release).
     if (a.state !== 'reserved') return refused(a.state === 'authorised' ? 'in_flight_use_review' : 'not_releasable');

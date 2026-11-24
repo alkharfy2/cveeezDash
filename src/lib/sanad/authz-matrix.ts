@@ -1,5 +1,5 @@
 /** Private derived customer data: Admin SDK only, never exposed by the generic MCP collection tools. */
-export const SANAD_PRIVATE_COLLECTIONS = ['sanad_cv_masters', 'sanad_tailored'] as const;
+export const SANAD_PRIVATE_COLLECTIONS = ['sanad_cv_masters', 'sanad_tailored', 'sanad_digests', 'sanad_digest_builds'] as const;
 
 export const SANAD_ENTRY_POINTS: readonly {
   path: string;
@@ -8,6 +8,8 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/cron/sanad-daily/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET', 'POST'],
+    note: 'A nonempty CRON_SECRET bearer gates the daily loop; disabled environment reads nothing, disabled daily config costs one read.' },
   { path: 'src/app/api/sanad/tailor/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
     note: 'requireOperator and explicit admin role gate fictional demos, private record reads and translation reviews.' },
   { path: 'src/app/dashboard/sanad/tailor/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],

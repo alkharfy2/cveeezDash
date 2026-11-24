@@ -1,6 +1,16 @@
 import { normalizeLoose, normalizeText } from '../../funnel/arabic';
 import { isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
+import type { DigestSelection } from '../daily/types';
+
+/** Strict list grammar: unrelated text can never become approval. Range is checked against the stored digest. */
+export function digestSelection(text: string): DigestSelection | null {
+  const value = text.trim().replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) - (c <= '٩' ? 0x660 : 0x6f0)));
+  if (normalizeLoose(value) === normalizeLoose('كله')) return { kind: 'all' };
+  if (['ولا واحدة', 'لا'].some(v => normalizeLoose(value) === normalizeLoose(v))) return { kind: 'none' };
+  if (!/^\d+(?:(?:\s+|\s*[,،]\s*|\s*و\s*)\d+)*$/.test(value)) return null;
+  return { kind: 'numbers', numbers: [...new Set(value.match(/\d+/g)!.map(Number))] };
+}
 
 const list = (entries: string): string[] => entries.split(' · ').map(normalizeLoose);
 const fillers = list('يا فندم · لو سمحت · please');

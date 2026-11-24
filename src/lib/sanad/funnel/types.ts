@@ -250,6 +250,7 @@ export interface FunnelState {
 // ── Inputs and results ───────────────────────────────────────────────────────
 
 export type FunnelInput =
+  | { kind: 'digest'; digestId: string; atMs: number }
   | { kind: 'inbound'; message: InboundMessage; /** Transport says the chat started from a CVeeez ad. */ adLead: boolean }
   /** G1 «تفعيل سند» (in Phase F: the simulator's staff button). Idempotent on `activationId`. */
   | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null }
@@ -351,6 +352,8 @@ export interface PreviewResult {
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
 export interface FunnelServices {
+  digestItems?(digestId: string): Promise<import('../daily/types').DigestItem[] | null>;
+  replyToDigest?(selection: import('../daily/types').DigestSelection, inboundAtMs: number): Promise<import('../daily/types').DigestReply>;
   buildMaster(opts: { pool: 'paid'; dataClass: 'customer' | 'public';
     /** A recovered source extracted in this same, not-yet-committed turn. */
     source?: CvPart[];

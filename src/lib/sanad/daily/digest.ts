@@ -1,0 +1,116 @@
+import { randomUUID } from 'node:crypto';
+import { FieldPath, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { businessYmd } from '@/lib/tz';
+import { cairoAt, isWorkingDay } from '../alloc/config';
+import { ALLOC_COL, type Allocation } from '../alloc/types';
+import { prepareApplication, type ApplicationDeps } from '../cv/application';
+import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
+import type { Conversation } from '../funnel/store';
+import { readSanadRuntimeFresh } from '../config';
+import { sanadLog } from '../redact';
+import { readDailyConfig } from './config';
+import { DIGESTS, digestIdFor, digestItem } from './store';
+import type { Digest, DigestItem } from './types';
+
+export interface DigestDeps extends ApplicationDeps {
+  runtime?: FunnelTurnDeps['runtime'];
+  /** Test seams keep all providers, rendering and storage local. */
+  prepare?: typeof prepareApplication;
+}
+/** No transport call: the existing funnel commits proactive work for the dry dispatcher. */
+export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string> }) {
+  const started = Date.now(), { db } = deps, now = () => opts.nowMs + Date.now() - started;
+  const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 45_000, 45_000);
+  const counts = { built: 0, queued: 0, skipped: 0, prepared: 0, failed: 0 };
+  // Exactly one config read while daily is off; do not instantiate providers or storage here.
+  const config = await readDailyConfig(db);
+  if (!config.enabled) return { status: 'daily_disabled', ...counts };
+  const runtime = deps.runtime ?? await readSanadRuntimeFresh(deps.env, db);
+  if (!runtime.enabled) return { status: 'disabled', ...counts };
+  const ymd = businessYmd(opts.nowMs);
+  if (!isWorkingDay(ymd, opts.holidays)) return { status: 'not_a_working_day', ...counts };
+  if (opts.nowMs < cairoAt(ymd, config.digestAtLocal)) return { status: 'too_early', ...counts };
+  if ((await db.doc(`sanad_alloc_runs/${ymd}`).get()).data()?.state !== 'complete') return { status: 'allocation_pending', ...counts };
+
+  // Stable pagination lets later ticks advance beyond customers whose digest is already immutable.
+  // Only today's allocations are read; bound reads as well as expensive preparations.
+  let cursor: QueryDocumentSnapshot | undefined;
+  let scanned = 0, partial = false;
+  while (withinBudget() && scanned < 2000 && counts.prepared < 200) {
+    let query = db.collection(ALLOC_COL.allocations).where('digestYmd', '==', ymd).orderBy(FieldPath.documentId()).limit(200);
+    if (cursor) query = query.startAfter(cursor);
+    const page = await query.get();
+    if (page.empty) break;
+    scanned += page.size; cursor = page.docs.at(-1);
+    const convIds = [...new Set(page.docs.map(d => d.data() as Allocation)
+      .filter(a => a.state === 'reserved' && (a.scope === 'live' || config.testScope)).map(a => a.convId))];
+    for (const convId of convIds) {
+      if (!withinBudget() || counts.prepared >= 200) { partial = true; break; }
+      const ref = db.collection(DIGESTS).doc(digestIdFor(convId, ymd)), buildRef = db.collection('sanad_digest_builds').doc(ref.id);
+      let digest = (await ref.get()).data() as Digest | undefined;
+      if (digest?.turnCommittedAtMs !== undefined || digest?.status === 'skipped') continue;
+      if (!digest) {
+        const token = randomUUID();
+        const claim = await db.runTransaction(async tx => {
+          const [old, lease] = await tx.getAll(ref, buildRef);
+          if (old.exists || (lease.data()?.untilMs ?? 0) > now()) return false;
+          tx.set(buildRef, { convId, token, untilMs: now() + 5 * 60_000 }); return true;
+        });
+        if (!claim) continue;
+        try {
+          const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
+          if (!conv) continue;
+          const rows = await db.collection(ALLOC_COL.allocations).where('convId', '==', convId).where('digestYmd', '==', ymd).limit(100).get();
+          const allocations = rows.docs.map(d => d.data() as Allocation).filter(a => a.state === 'reserved' && (a.scope === 'live' || config.testScope))
+            .sort((a, b) => a.allocId.localeCompare(b.allocId)).slice(0, config.maxItems);
+          // Never publish a partial per-customer mapping because this run exhausted its item/time budget.
+          if (counts.prepared + allocations.length > 200) { partial = true; break; }
+          const items: DigestItem[] = [];
+          for (const a of allocations) {
+            if (!withinBudget()) { partial = true; break; }
+            counts.prepared++;
+            const record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
+            if (!['ready', 'needs_review'].includes(record.status) || record.applicationId !== a.applicationId) continue;
+            const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
+            if (post.exists) items.push(digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true));
+          }
+          if (partial) break;
+          digest = { convId, ymd, createdAtMs: now(), subjectId: conv.subjectId, items, status: 'built' };
+          const created = await db.runTransaction(async tx => {
+            const [old, lease, current] = await tx.getAll(ref, buildRef, db.doc(`sanad_conversations/${convId}`));
+            if (old.exists || lease.data()?.token !== token || lease.data()!.untilMs <= now()) return false;
+            // Keep the old subject fence even when erasure raced preparation: the funnel will skip it.
+            if (!current.exists) return false;
+            const latest = items.length ? await tx.getAll(...items.map(i => db.doc(`sanad_allocations/${i.allocId}`))) : [];
+            digest!.items = items.filter((item, index) => {
+              const a = latest[index].data() as Allocation | undefined;
+              return a?.state === 'reserved' && a.applicationId === item.applicationId && a.digestYmd === ymd
+                && a.convId === convId && (a.scope === 'live' || config.testScope);
+            }).map((item, index) => ({ ...item, n: index + 1 }));
+            tx.create(ref, digest!); return true;
+          });
+          if (created) counts.built++;
+        } catch { counts.failed++; sanadLog.error('daily:digest', 'preparation failed', { convId }); }
+        finally {
+          await db.runTransaction(async tx => {
+            if ((await tx.get(buildRef)).data()?.token === token) tx.delete(buildRef);
+          });
+        }
+      }
+      if (!digest || !withinBudget()) continue;
+      const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
+      if (!conv) continue;
+      const result = await runFunnelTurn({ db, blobStore: deps.blobStore, env: deps.env, nowMs: now(), runtime }, {
+        transport: conv.transport, existingConvId: convId, chatKey: '', numberKey: '',
+        input: { kind: 'digest', digestId: ref.id, atMs: now() },
+        ...(conv.gateway ? { gateway: { gatewayConversationId: conv.gateway.conversationId, session: conv.gateway.session,
+          workId: null, messageDocId: null, storedFileId: null } } : {}),
+      });
+      if (result.status === 'ok') {
+        if ((await ref.get()).data()?.status === 'skipped') counts.skipped++; else counts.queued++;
+      }
+    }
+    if (partial || page.size < 200) break;
+  }
+  return { status: partial || !withinBudget() || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts };
+}

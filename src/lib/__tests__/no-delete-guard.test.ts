@@ -32,7 +32,8 @@ const ALLOWED: Record<string, { max: number; why: string }> = {
   // within 30 days, #28 non-buyers after 90 days; PLAN F8/K4). Proof survives as hashed ids (consents, events).
   'src/lib/sanad/funnel/purge.ts': { max: 3, why: 'Sanad F8/K4 legal purge of customer data, including master CVs and sanad_tailored applications, Phase E private outbox entries and ack indexes' },
   'src/lib/sanad/funnel/store.ts': { max: 1, why: 'Sanad batched delete helper used by purge and the staff simulator reset' },
-  'src/lib/sanad/funnel/runner.ts': { max: 4, why: 'Sanad staff simulator reset (test conversations only, transport sim)' },
+  'src/lib/sanad/funnel/runner.ts': { max: 5, why: 'Sanad staff simulator reset (test conversations only, transport sim)' },
+  'src/lib/sanad/daily/digest.ts': { max: 1, why: 'ephemeral: fenced digest preparation lease only; immutable digest records are retained until legal purge' },
   'src/lib/sanad/storage/r2-private.ts': { max: 1, why: 'Sanad private CV/voice blob purge (D1, #20/#28)' },
 };
 

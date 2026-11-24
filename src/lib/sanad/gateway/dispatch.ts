@@ -10,8 +10,12 @@ import { flipToHuman, textHash, type GatewaySanadField } from './ownership';
 import { ackStateFromIndex, markSessionInflight, SANAD_ACKS_COLLECTION, type AckIndex } from './acks';
 import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, readFileForSubject } from '../storage/files';
 import type { SanadBlobStore } from '../storage/blob-store';
+import { recordDigestDelivery } from '../daily/delivery';
+import { readDailyConfig } from '../daily/config';
+import { businessYmd } from '@/lib/tz';
 
 export interface SanadOutboxEntry {
+  digestId?: string;
   id: string; convId: string; gatewayConversationId: string; session: string; kind: 'reply' | 'proactive';
   text: string; ownerSeq: number; createdAtMs: number; turnKey: string; index: number;
   document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
@@ -156,7 +160,10 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         let held = false;
         // Repeated after claimSlot: that awaited call must not hide a STOP, kill or owner change.
         async function check(reserve: boolean, documentSubjectId?: string): Promise<{ conversation: DocumentData; dryRun: boolean } | null> {
-          const runtime = await deps.runtimeFresh();
+          const freshRuntime = await deps.runtimeFresh();
+          // J-T1 stays dry in production, including if the older gateway transport has been enabled.
+          // Loopback/fake test transports can still exercise the real ack/commit path.
+          const runtime = entry.digestId && env.NODE_ENV === 'production' ? { ...freshRuntime, dryRun: true } : freshRuntime;
           if (!runtime.enabled || runtime.killed) {
             await finish(entry, owner, { status: 'queued', reason: 'runtime_off' }); stopRun = true; held = true; return null;
           }
@@ -189,6 +196,15 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const state = !reason && entry.kind === 'proactive'
               ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data()?.state : null;
             if (!reason && entry.kind === 'proactive' && (!state?.paid || !state?.consent || ['stopped', 'erased'].includes(state.stage))) reason = 'no_opt_in';
+            const digestRef = entry.digestId ? db.collection('sanad_digests').doc(entry.digestId) : null;
+            const digest = digestRef ? (await tx.get(digestRef)).data() : null;
+            if (!reason && digestRef) {
+              const daily = await readDailyConfig(db, tx);
+              if (!daily.enabled) reason = 'daily_disabled';
+              else if (!digest || digest.status !== 'built' || digest.ymd !== businessYmd(deps.now())) reason = 'stale_digest';
+              else if (state?.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null
+                || state.erasureRequestedAtMs != null || state.expiredAtMs != null) reason = 'funnel_paused';
+            }
             const day = outboxCairoDay(deps.now()), dailyRef = dailyFor(entry, day);
             const daily = !reason && entry.kind === 'proactive' ? (await tx.get(dailyRef)).data() : null;
             const reserved = { ...daily?.reserved } as Record<string, string>;
@@ -208,6 +224,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             };
             if (reason) {
               releaseReservation();
+              if (digestRef && digest?.status === 'built' && digest.deliveredAtMs === undefined) tx.update(digestRef, { status: 'skipped', reason });
               tx.update(refFor(entry), { status: 'cancelled', reason, lease: null }); return { cancelled: true };
             }
             if (typeof health?.haltedUntilMs === 'number' && health.haltedUntilMs > deps.now()) {
@@ -341,6 +358,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const early = ackRef ? (await tx.get(ackRef)).data() as AckIndex | undefined : undefined;
           const dailyRef = entry.kind === 'proactive' ? dailyFor(entry, current.reservationDay) : null;
           const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
+          const delivered = early ? ackStateFromIndex(early).ack : undefined;
+          if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
           if (review && funnel?.state?.master?.hash === review.hash && funnel.state.master.version === review.version) {
             tx.update(funnelRef, { 'state.master.offered': { ...review, sentAtMs: deps.now() } });
           }

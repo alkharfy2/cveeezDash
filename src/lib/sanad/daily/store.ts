@@ -1,0 +1,70 @@
+import type { Firestore } from 'firebase-admin/firestore';
+import { businessYmd } from '@/lib/tz';
+import type { Conversation } from '../funnel/store';
+import type { FunnelState } from '../funnel/types';
+import { ALLOC_COL, type Allocation } from '../alloc/types';
+import { markApproved, releaseAllocation } from '../alloc/ledger';
+import { allocationDisplayText } from '../alloc/presentation';
+import { readDailyConfig } from './config';
+import type { Digest, DigestItem, DigestReply, DigestSelection } from './types';
+
+export const DIGESTS = 'sanad_digests';
+export const digestIdFor = (convId: string, ymd: string) => `${convId}_${ymd}`;
+export function digestSkipReason(s: FunnelState): string | null {
+  return s.erasureRequestedAtMs != null || s.stage === 'erased' ? 'erased'
+    : s.stoppedAtMs != null || s.stage === 'stopped' ? 'stopped'
+    : s.owner !== 'sanad' || s.handoff ? 'handoff' : s.stage !== 'active' ? 'not_active'
+    : !s.paid || s.expiredAtMs != null || !s.consent ? 'not_opted_in' : null;
+}
+export function digestItem(a: Allocation, post: Record<string, unknown>, n: number, confidential = false): DigestItem {
+  return { n, applicationId: a.applicationId, allocId: a.allocId, channel: a.channel,
+    title: allocationDisplayText(post.title)?.replace(/\s+/g, ' ').trim() || 'وظيفة',
+    employerLabel: confidential || post.confidential === true ? 'جهة سرية'
+      : allocationDisplayText(post.employerName)?.replace(/\s+/g, ' ').trim() || 'جهة سرية',
+    city: allocationDisplayText(post.city ?? post.governorate) };
+}
+export function bindDigestSelection(items: readonly DigestItem[], selection: DigestSelection): DigestItem[] | null {
+  if (selection.kind !== 'numbers') return [...items];
+  if (selection.numbers.some(n => !Number.isSafeInteger(n) || !items.some(i => i.n === n))) return null;
+  return [...new Set(selection.numbers)].map(n => items.find(i => i.n === n)!);
+}
+export async function digestForTurn(db: Firestore, convId: string, digestId: string, nowMs: number): Promise<Digest | null> {
+  if (digestId !== digestIdFor(convId, businessYmd(nowMs))) return null;
+  const digest = (await db.collection(DIGESTS).doc(digestId).get()).data() as Digest | undefined;
+  return digest?.convId === convId && digest.status === 'built' && digest.items.length ? digest : null;
+}
+export async function replyToDigest(db: Firestore, convId: string, selection: DigestSelection, opts: {
+  nowMs: number; inboundAtMs: number;
+}): Promise<DigestReply> {
+  const config = await readDailyConfig(db), today = businessYmd(opts.nowMs);
+  if (!config.enabled || businessYmd(opts.inboundAtMs) !== today) return { kind: 'clarify' };
+  // One immutable digest per customer/day: a new allocation order can never change these numbers.
+  const digest = await digestForTurn(db, convId, digestIdFor(convId, today), opts.nowMs);
+  if (!digest || digest.turnCommittedAtMs === undefined || Math.floor(opts.inboundAtMs / 1000) < Math.floor(digest.createdAtMs / 1000)) return { kind: 'clarify' };
+  const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
+  if (!conv || !digestSubjectAvailable(digest, conv) || digestSkipReason(conv.state)) return { kind: 'clarify' };
+  const chosen = bindDigestSelection(digest.items, selection);
+  if (!chosen) return { kind: 'clarify' };
+  const result: DigestReply = { kind: 'result', approved: [], refused: [], declined: selection.kind === 'none' };
+  for (const item of chosen) {
+    const a = (await db.collection(ALLOC_COL.allocations).doc(item.allocId).get()).data() as Allocation | undefined;
+    if (!a || a.applicationId !== item.applicationId || a.convId !== convId || a.digestYmd !== today) {
+      result.refused.push({ n: item.n, reason: 'stale_version' }); continue;
+    }
+    const deadline = a.approvalDeadlineMs ?? a.deliverDeadlineMs;
+    if (deadline === null || opts.nowMs >= deadline || (a.digestDeliveredAtMs === null && opts.nowMs >= a.ackDeadlineMs)) {
+      result.refused.push({ n: item.n, reason: 'approval_deadline' }); continue;
+    }
+    if (selection.kind === 'none' && a.state !== 'reserved') continue;
+    const r = selection.kind === 'none'
+      ? await releaseAllocation(db, item.allocId, { reason: 'declined', by: 'customer', atMs: opts.nowMs, applicationId: item.applicationId })
+      : await markApproved(db, item.applicationId, { mode: 'customer', by: 'customer', atMs: opts.nowMs, convId, subjectId: digest.subjectId });
+    if (r.status === 'updated' || r.status === 'already') { if (selection.kind !== 'none') result.approved.push(item.n); }
+    else result.refused.push({ n: item.n, reason: r.status === 'refused' ? r.reason : 'stale_version' });
+  }
+  return result;
+}
+
+export function digestSubjectAvailable(digest: Digest, conv: Conversation): boolean {
+  return !conv.purge && digest.subjectId === conv.subjectId;
+}

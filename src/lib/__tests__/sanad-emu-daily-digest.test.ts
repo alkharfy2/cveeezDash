@@ -1,0 +1,270 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { cairoAt } from '../sanad/alloc/config';
+import { allocationIdFor, scopedKey, appliedKey } from '../sanad/alloc/keys';
+import type { Allocation } from '../sanad/alloc/types';
+import { runDigests, type DigestDeps } from '../sanad/daily/digest';
+import { DEFAULT_DAILY_CONFIG, saveDailyConfig } from '../sanad/daily/config';
+import { digestIdFor, replyToDigest } from '../sanad/daily/store';
+import type { Digest } from '../sanad/daily/types';
+import type { TailoredRecord } from '../sanad/cv/application';
+import { ensureConversation, readTranscript } from '../sanad/funnel/store';
+import { runFunnelTurn } from '../sanad/funnel/runner';
+import { conversationIdFor, numberHashFor } from '../sanad/funnel/ids';
+import { initialFunnelState } from '../sanad/funnel/engine';
+import { memoryBlobStore } from '../sanad/storage/blob-store';
+import { dispatchSanadOutbox, type DispatchDeps } from '../sanad/gateway/dispatch';
+import { recordSanadAck, markSessionInflight } from '../sanad/gateway/acks';
+import { gatewayInboundId } from '../sanad/gateway/ids';
+import { purgeConversation } from '../sanad/funnel/purge';
+
+const ymd = '2026-11-23', nowMs = cairoAt(ymd, '10:00');
+const runtime = { enabled: true, killed: false, dryRun: true };
+const session = 'synthetic-daily-session';
+const env = { NODE_ENV: 'test', SANAD_ENABLED: 'true', SANAD_ID_PEPPER: 'synthetic-daily-pepper-'.repeat(3), SANAD_GATEWAY_SESSIONS: session };
+let serial = 0;
+async function fixture(db: Firestore) {
+  const blobStore = memoryBlobStore(), statuses = new Map<string, TailoredRecord['status']>(), prepared: string[] = [];
+  const deps: DigestDeps = { db, blobStore, env, runtime, prepare: async (_deps, { allocId }) => {
+    prepared.push(allocId);
+    const a = (await db.doc(`sanad_allocations/${allocId}`).get()).data() as Allocation;
+    return { applicationId: a.applicationId, status: statuses.get(allocId) ?? 'ready' } as TailoredRecord;
+  } };
+  await db.doc('sanad_config/daily').set({ ...DEFAULT_DAILY_CONFIG, enabled: true });
+  await db.doc(`sanad_alloc_runs/${ymd}`).set({ state: 'complete' });
+  async function customer(transport: 'sim' | 'gateway' = 'sim', scope: 'test' | 'live' = 'test') {
+    const chatKey = `synthetic-chat-${++serial}`, numberKey = `synthetic-number-${serial}`, convId = conversationIdFor(transport, chatKey, env);
+    const base = initialFunnelState({ nowMs: nowMs - 1000, synthetic: true });
+    const state = { ...base, stage: 'active' as const, consent: { version: 'test', atMs: nowMs - 1000, inboundId: 'consent', reply: '1' },
+      paid: { activationId: 'synthetic-active', by: 'staff', atMs: nowMs - 1000 },
+      applyConsent: { version: 'test', atMs: nowMs - 1000, inboundId: 'apply', reply: '1', decision: 'granted' as const } };
+    const gatewayId = `synthetic-gateway-${serial}`;
+    await ensureConversation(db, { convId, transport, numberHash: numberHashFor(numberKey, env), nowMs: nowMs - 1000,
+      sim: { staffUid: 'synthetic-staff', label: chatKey },
+      ...(transport === 'gateway' ? { gateway: { conversationId: gatewayId, session } } : {}) });
+    const ref = db.doc(`sanad_conversations/${convId}`);
+    await ref.update({ state });
+    if (transport === 'gateway') {
+      await db.doc(`gateway_conversations/${gatewayId}`).set({ clientPhone: '+201001234567', sanad: {
+        owner: 'sanad', seq: 1, reason: 'moderator_transfer', decidedBy: 'staff', sinceMs: nowMs - 1000, protected: true,
+      } });
+      await db.doc(`gateway_sessions/${session}`).set({ status: 'WORKING' });
+      await db.doc(`sanad_gateway_sessions/${session}`).set({ mode: 'transfer_only' });
+    }
+    const allocations: Allocation[] = [];
+    async function item(channel: 'email' | 'kit' = 'email', status: TailoredRecord['status'] = 'ready') {
+      const vacancyId = `synthetic-vacancy-${++serial}`, employerId = `synthetic-employer-${serial}`, sourcePostingId = `synthetic-post-${serial}`;
+      const allocId = allocationIdFor(scope, convId, vacancyId);
+      const a: Allocation = { allocId, convId, scope, vacancyId, employerId, vacancyEmployerId: employerId, roleId: 'acc_general', track: 'accounting',
+        sourcePostingId, sourcePostingUpdatedAtMs: nowMs, channel, applyInbox: channel === 'email' ? 'hr@example.test' : null,
+        inboxKey: null, needsApproval: false, score: 90, tieBreak: 'test', policyVersion: 'test', runId: 'test',
+        state: 'reserved', version: 1, applicationId: `${allocId}_v1`, digestYmd: ymd, ackDeadlineMs: cairoAt(ymd, '13:00'),
+        approvalDeadlineMs: channel === 'email' ? cairoAt(ymd, '17:00') : null,
+        deliverDeadlineMs: channel === 'kit' ? cairoAt('2026-11-24', '00:00') : null, digestDeliveredAtMs: null,
+        approvedAtMs: null, approvalMode: null, authorisedAtMs: null, authFence: 0, authLeaseUntilMs: null, authOwner: null,
+        consumedAtMs: null, sendRef: null, deliveredAtMs: null, deliveryRef: null, submission: null, outcomes: {}, needsReview: false,
+        releasedAtMs: null, releaseReason: null, history: [], createdAtMs: nowMs, updatedAtMs: nowMs };
+      const batch = db.batch();
+      batch.set(db.doc(`sanad_allocations/${allocId}`), a);
+      batch.set(db.doc(`sanad_postings/${sourcePostingId}`), { title: 'محاسب تجريبي', employerName: 'جهة تجريبية', city: 'القاهرة' });
+      batch.set(db.doc(`sanad_vacancies/${vacancyId}`), { confidential: false });
+      batch.set(db.doc(`sanad_employers/${employerId}`), { provisional: false });
+      batch.set(db.doc(`sanad_alloc_vacancy/${scopedKey(scope, vacancyId)}`), { holders: { [allocId]: { convId, state: 'reserved', atMs: nowMs } } });
+      batch.set(db.doc(`sanad_alloc_employer/${scopedKey(scope, employerId)}`), {
+        roles: { acc_general: [{ allocId, convId, state: 'reserved', atMs: nowMs }] },
+        applied: { [appliedKey(convId, 'acc_general')]: { lastAtMs: null, activeAllocIds: [allocId] } },
+      });
+      await batch.commit(); statuses.set(allocId, status); allocations.push(a); return a;
+    }
+    const digestRef = db.doc(`sanad_digests/${digestIdFor(convId, ymd)}`);
+    const gateway = transport === 'gateway' ? { gatewayConversationId: gatewayId, session, workId: null, messageDocId: null, storedFileId: null } : undefined;
+    return { convId, ref, digestRef, gatewayId, item, allocations,
+      digest: async () => (await digestRef.get()).data() as Digest,
+      send: (text: string, atMs = nowMs + 60_000) => runFunnelTurn({ db, blobStore, env, runtime, nowMs: atMs }, {
+        transport, chatKey, numberKey, gateway, input: { kind: 'inbound', adLead: false, message: {
+          id: `synthetic-inbound-${++serial}`, atMs, kind: 'text', text, file: null,
+        } },
+      }),
+    };
+  }
+  return { db, blobStore, deps, statuses, prepared, customer, run: (opts = {}) => runDigests(deps, { nowMs, ...opts }) };
+}
+async function scenario(label: string, test: (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
+  const projectId = `demo-daily-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId }, projectId), db = getFirestore(app);
+  try { await test(await fixture(db)); console.log(`✓ ${label}`); } finally { await deleteApp(app); }
+}
+async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped daily digest emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await scenario('off config is one read and zero writes; config save is audited', async f => {
+    await f.db.doc('sanad_config/daily').set({ enabled: false });
+    let reads = 0;
+    const db = new Proxy(f.db, { get(target, key) {
+      if (key === 'doc') return (path: string) => { assert.equal(path, 'sanad_config/daily'); reads++; return target.doc(path); };
+      throw new Error('Off tick touched another database operation');
+    } });
+    assert.equal((await runDigests({ ...f.deps, db }, { nowMs })).status, 'daily_disabled'); assert.equal(reads, 1);
+    assert((await saveDailyConfig(f.db, { enabled: true }, { by: 'staff', nowMs })).ok);
+    assert.equal((await f.db.collection('sanad_config_audit').get()).size, 1);
+  });
+  await scenario('waits for allocation completion and Cairo time; Friday and holidays stay inert', async f => {
+    const c = await f.customer(); await c.item();
+    for (const state of [null, 'leased', 'partial', 'failed']) {
+      if (state) await f.db.doc(`sanad_alloc_runs/${ymd}`).set({ state }); else await f.db.doc(`sanad_alloc_runs/${ymd}`).delete();
+      assert.equal((await f.run()).status, 'allocation_pending');
+    }
+    await f.db.doc(`sanad_alloc_runs/${ymd}`).set({ state: 'complete' });
+    assert.equal((await f.run({ nowMs: cairoAt(ymd, '08:59') })).status, 'too_early');
+    assert.equal((await f.run({ nowMs: cairoAt('2026-11-27', '10:00') })).status, 'not_a_working_day');
+    assert.equal((await f.run({ holidays: new Set([ymd]) })).status, 'not_a_working_day');
+    assert.equal(f.prepared.length, 0); assert(!(await c.digestRef.get()).exists);
+  });
+  await scenario('concurrent runs build once; simulator transcript commits delivery atomically', async f => {
+    const c = await f.customer(); await c.item(); await c.item('kit');
+    await Promise.all([f.run(), f.run()]); await f.run();
+    const d = await c.digest(); assert.equal(d.items.length, 2); assert.equal(d.status, 'built'); assert(d.deliveredAtMs);
+    const messages = await readTranscript(f.db, c.convId); assert.equal(messages.length, 1); assert(messages[0].text.startsWith('وظايف النهارده (2):'));
+    assert.equal((await f.db.collection('sanad_digests').get()).size, 1);
+    const original = JSON.stringify(d.items); await c.item(); await f.run(); assert.equal(JSON.stringify((await c.digest()).items), original);
+    for (const item of d.items) assert.equal((await f.db.doc(`sanad_allocations/${item.allocId}`).get()).data()?.digestDeliveredAtMs, d.deliveredAtMs);
+  });
+  await scenario('a busy funnel resumes the immutable digest without preparing or queuing twice', async f => {
+    const c = await f.customer(); await c.item();
+    await c.ref.update({ lease: { owner: 'synthetic-busy-turn', untilMs: nowMs + 600_000 } });
+    await f.run(); assert.equal((await c.digest()).turnCommittedAtMs, undefined); assert.equal(f.prepared.length, 1);
+    await c.ref.update({ lease: null }); await f.run(); await f.run();
+    assert.equal(f.prepared.length, 1); assert.equal((await readTranscript(f.db, c.convId)).length, 1);
+  });
+  await scenario('maxItems and exhausted time budget bound preparations without publishing an incomplete mapping', async f => {
+    const c = await f.customer(); for (let n = 0; n < 5; n++) await c.item();
+    assert.equal((await f.run({ budgetMs: 0 })).status, 'partial'); assert.equal(f.prepared.length, 0); assert(!(await c.digestRef.get()).exists);
+    await f.db.doc('sanad_config/daily').update({ maxItems: 2 }); await f.run();
+    assert.equal(f.prepared.length, 2); assert.equal((await c.digest()).items.length, 2);
+  });
+  await scenario('one run prepares at most 200 items; later ticks finish the remaining customers', async f => {
+    const customers = await Promise.all(Array.from({ length: 21 }, () => f.customer()));
+    for (const c of customers) await Promise.all(Array.from({ length: 10 }, () => c.item()));
+    const first = await f.run(); assert(first.prepared <= 200); assert(first.prepared > 0);
+    for (let n = 0; n < 5 && (await f.db.collection('sanad_digests').get()).size < 21; n++) await f.run();
+    assert.equal((await f.db.collection('sanad_digests').get()).size, 21);
+    for (const c of customers) assert.equal((await c.digest()).items.length, 10);
+  });
+  await scenario('only ready and needs_review appear; confidential labels and test scope are respected', async f => {
+    const c = await f.customer(); await c.item('email', 'ready'); const hidden = await c.item('kit', 'needs_review');
+    for (const status of ['blocked', 'needs_answer', 'needs_translation', 'stale'] as const) await c.item('email', status);
+    await f.db.doc(`sanad_vacancies/${hidden.vacancyId}`).update({ confidential: true });
+    await f.db.doc('sanad_config/daily').update({ testScope: false }); await f.run(); assert(!(await c.digestRef.get()).exists);
+    await f.db.doc('sanad_config/daily').update({ testScope: true }); await f.run();
+    const d = await c.digest(); assert.equal(d.items.length, 2); assert.equal(f.prepared.length, 6);
+    assert.equal(d.items.find(i => i.allocId === hidden.allocId)?.employerLabel, 'جهة سرية');
+    for (const a of c.allocations) assert.equal((await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data()?.state, 'reserved');
+  });
+  await scenario('STOP, handoff and erasure skip with reasons and no proactive reply', async f => {
+    for (const reason of ['stopped', 'handoff', 'erased'] as const) {
+      const c = await f.customer(); await c.item();
+      await c.ref.update(reason === 'stopped' ? { 'state.stage': 'stopped', 'state.stoppedAtMs': nowMs }
+        : reason === 'erased' ? { 'state.stage': 'erased', 'state.erasureRequestedAtMs': nowMs }
+          : { 'state.owner': 'human' });
+      await f.run(); assert.equal((await c.digest()).status, 'skipped'); assert.equal((await c.digest()).reason, reason);
+      assert.equal((await readTranscript(f.db, c.convId)).length, 0);
+    }
+  });
+  await scenario('gateway STOP racing preparation and a changed allocation version cannot queue stale content', async f => {
+    const c = await f.customer('gateway', 'live'), a = await c.item();
+    const prepare = f.deps.prepare!;
+    f.deps.prepare = async (...args) => {
+      const result = await prepare(...args);
+      await f.db.doc(`gateway_conversations/${c.gatewayId}`).update({ 'sanad.stopInboundAtMs': nowMs });
+      return result;
+    };
+    await f.run(); assert.equal((await c.digest()).status, 'skipped'); assert.equal((await c.digest()).reason, 'gateway_control');
+    assert.equal((await f.db.collection('sanad_outbox').get()).size, 0);
+    const changed = await f.customer(); const original = await changed.item();
+    f.deps.prepare = async (...args) => {
+      const result = await prepare(...args);
+      await f.db.doc(`sanad_allocations/${original.allocId}`).update({ applicationId: `${original.allocId}_v2`, version: 2 });
+      return result;
+    };
+    await f.run(); assert.equal((await changed.digest()).items.length, 0);
+    assert.equal((await changed.digest()).reason, 'no_ready_items');
+    assert.equal((await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data()?.approvedAtMs, null);
+  });
+  await scenario('numbers bind to stored application IDs, duplicates are harmless; invalid lists approve nothing', async f => {
+    const c = await f.customer(); for (let n = 0; n < 3; n++) await c.item(); await f.run();
+    const d = await c.digest(); const extra = await c.item();
+    const invalid = await c.send('1 4'); assert(invalid.status === 'ok'); assert(invalid.replies[0].kind === 'text' && invalid.replies[0].text.includes('تقصد'));
+    assert.equal((await f.db.doc(`sanad_allocations/${d.items[0].allocId}`).get()).data()?.approvedAtMs, null);
+    const answer = await c.send('١، ٣ ٣'); assert(answer.status === 'ok'); assert.deepEqual(answer.replies, [{ kind: 'text', text: 'تمام ✅ هقدّم على: 1، 3. هبعتلك ملخص الساعة 7 بالليل.' }]);
+    for (const item of d.items) assert.equal((await f.db.doc(`sanad_allocations/${item.allocId}`).get()).data()?.approvedAtMs !== null, [1, 3].includes(item.n));
+    assert.equal((await f.db.doc(`sanad_allocations/${extra.allocId}`).get()).data()?.approvedAtMs, null);
+    await c.send('1 3');
+    assert.equal((await f.db.doc(`sanad_allocations/${d.items[0].allocId}`).get()).data()?.history.length, 1, 'repeat approval does not repeat history');
+  });
+  await scenario('all selects email and kits; none releases every open stored item', async f => {
+    const all = await f.customer(); await all.item(); await all.item('kit'); await f.run(); await all.send('كله');
+    for (const a of all.allocations) assert((await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data()?.approvedAtMs);
+    const c = await f.customer(); await c.item(); await c.item('kit'); await f.run();
+    const answer = await c.send('ولا واحدة'); assert(answer.status === 'ok'); assert.deepEqual(answer.replies, [{ kind: 'text', text: 'تمام، مش هقدّم على حاجة النهارده.' }]);
+    for (const a of c.allocations) { const row = (await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data(); assert.equal(row?.state, 'released'); assert.equal(row?.releaseReason, 'declined'); }
+  });
+  await scenario('deadline refusal is honest; tomorrow cannot approve yesterday; unknown counter applies', async f => {
+    const c = await f.customer(); await c.item(); await f.run();
+    const late = await c.send('1', cairoAt(ymd, '17:01')); assert(late.status === 'ok'); assert.deepEqual(late.replies, [{ kind: 'text', text: 'رقم 1 خلص ميعاده' }]);
+    const tomorrow = await c.send('1', cairoAt('2026-11-24', '10:00')); assert(tomorrow.status === 'ok'); assert(tomorrow.replies[0].kind === 'text' && tomorrow.replies[0].text.includes('تقصد'));
+    const fresh = await f.customer(); const noDigest = await fresh.send('1'); assert(noDigest.status === 'ok'); assert.equal(noDigest.state.unknownCount, 1);
+    const second = await fresh.send('1'); assert(second.status === 'ok'); assert.equal(second.state.owner, 'human');
+    const stale = await replyToDigest(f.db, c.convId, { kind: 'all' }, { nowMs: cairoAt('2026-11-24', '10:00'), inboundAtMs: nowMs }); assert.equal(stale.kind, 'clarify');
+  });
+  await scenario('gateway digest is proactive, passes dry opt-in guards; delivery ack is idempotent', async f => {
+    const c = await f.customer('gateway', 'live'); await c.item(); await f.run();
+    const outbox = await f.db.collection('sanad_outbox').where('convId', '==', c.convId).get(); assert.equal(outbox.size, 1);
+    const entry = outbox.docs[0]; assert.equal(entry.data().kind, 'proactive'); assert.equal(entry.data().digestId, c.digestRef.id);
+    assert.equal((await c.digest()).deliveredAtMs, undefined);
+    let sends = 0, claims = 0, mirrored = 0;
+    const dispatch: DispatchDeps = { db: f.db, env, now: () => nowMs + 60_000, sleep: async () => {}, runtimeFresh: async () => runtime,
+      send: async () => { sends++; throw new Error('Dry test called transport'); },
+      claimSlot: async () => { claims++; throw new Error('Dry test claimed quota'); },
+      recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => { mirrored++; } };
+    const result = await dispatchSanadOutbox(dispatch, { gatewayConversationId: c.gatewayId });
+    assert.equal(result.dryRun, 1); assert.equal(sends, 0); assert.equal(claims, 0); assert.equal(mirrored, 1);
+    const prod = await f.customer('gateway', 'live'); await prod.item(); await f.run();
+    const prodResult = await dispatchSanadOutbox({ ...dispatch, env: { ...env, NODE_ENV: 'production' },
+      runtimeFresh: async () => ({ ...runtime, dryRun: false }) }, { gatewayConversationId: prod.gatewayId });
+    assert.equal(prodResult.dryRun, 1); assert.equal(sends, 0); assert.equal(claims, 0); assert.equal(mirrored, 2);
+    const providerMessageId = 'synthetic-delivery-id';
+    await f.db.doc(`sanad_outbox_acks/${gatewayInboundId(session, providerMessageId, env)}`).set({ entryId: entry.id, session, level: 0, levelAtMs: nowMs, history: [] });
+    const ack = (level: 1 | 2 | 3, atMs: number) => recordSanadAck({ db: f.db, env }, { session, providerMessageId, level, atMs });
+    await ack(1, nowMs + 60_000); assert.equal((await c.digest()).deliveredAtMs, undefined);
+    await Promise.all([ack(2, nowMs + 61_000), ack(2, nowMs + 61_000)]);
+    await ack(3, nowMs + 62_000); assert.equal((await c.digest()).deliveredAtMs, nowMs + 61_000);
+    const row = (await f.db.doc(`sanad_allocations/${c.allocations[0].allocId}`).get()).data(); assert.equal(row?.digestDeliveredAtMs, nowMs + 61_000);
+    // Removing consent fails the existing proactive opt-in check even in dry mode.
+    const refused = await f.customer('gateway', 'live'); await refused.item(); await f.run(); await refused.ref.update({ 'state.consent': null });
+    const denied = await dispatchSanadOutbox(dispatch, { gatewayConversationId: refused.gatewayId }); assert.equal(denied.cancelled, 1); assert.equal(mirrored, 2);
+    assert.equal((await refused.digest()).status, 'skipped');
+    const disabled = await f.customer('gateway', 'live'); await disabled.item(); await f.run();
+    await f.db.doc('sanad_config/daily').update({ enabled: false });
+    assert.equal((await dispatchSanadOutbox(dispatch, { gatewayConversationId: disabled.gatewayId })).cancelled, 1);
+    assert.equal((await disabled.digest()).reason, 'daily_disabled');
+  });
+  await scenario('early delivery ack joins the digest at the fake dispatch commit', async f => {
+    const c = await f.customer('gateway', 'live'); await c.item(); await f.run();
+    const providerMessageId = 'synthetic-early-id', atMs = nowMs + 60_000;
+    const dispatch: DispatchDeps = { db: f.db, env, now: () => atMs, sleep: async () => {}, runtimeFresh: async () => ({ ...runtime, dryRun: false }),
+      claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {},
+      send: async (_session, _address, _text, beforeSend) => {
+        assert(await beforeSend()); markSessionInflight(session, atMs);
+        await recordSanadAck({ db: f.db, env, now: () => atMs }, { session, providerMessageId, level: 3, atMs }); return providerMessageId;
+      } };
+    assert.equal((await dispatchSanadOutbox(dispatch, { gatewayConversationId: c.gatewayId })).sent, 1);
+    assert.equal((await c.digest()).deliveredAtMs, atMs);
+  });
+  await scenario('purge removes private digest mapping for the erased subject', async f => {
+    const c = await f.customer(); await c.item(); await f.run(); await c.send('امسح بياناتي');
+    await purgeConversation({ db: f.db, blobStore: f.blobStore }, c.convId, 'erasure', nowMs + 120_000);
+    assert(!(await c.digestRef.get()).exists);
+  });
+}
+main().catch(() => { console.error('Daily digest emulator suite failed'); process.exitCode = 1; });

@@ -11,6 +11,7 @@ import { releaseAllocation, resolveReview } from '@/lib/sanad/alloc/ledger';
 import { runAllocation, type AllocationRunDoc } from '@/lib/sanad/alloc/run';
 import { allocationCustomerLabel, jobDisplay } from '@/lib/sanad/alloc/presentation';
 import { ALLOC_COL, type Allocation, type AllocState } from '@/lib/sanad/alloc/types';
+import { readDailyConfig, saveDailyConfig } from '@/lib/sanad/daily/config';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
     if ((state && !states.includes(state as AllocState)) || (convId && !validId(convId))
       || !Number.isInteger(limit) || limit < 1 || limit > 100) return NextResponse.json({ error: 'invalid_input' }, { status: 400 });
     const db = getAdminDb(), collection = db.collection(ALLOC_COL.allocations);
-    const [config, runtime] = await Promise.all([readAllocConfig(db), readSanadRuntimeFresh(process.env, db)]);
+    const [config, dailyConfig, runtime] = await Promise.all([readAllocConfig(db), readDailyConfig(db), readSanadRuntimeFresh(process.env, db)]);
     const digestYmd = digestYmdFor(Date.now(), config);
     let query: Query = collection;
     if (state) query = query.where('state', '==', state);
@@ -76,7 +77,7 @@ export async function GET(request: NextRequest) {
         customer: allocationCustomerLabel(conversationById.get(a.convId)) };
     });
     const todayRun = run.data() as AllocationRunDoc | undefined;
-    return NextResponse.json({ config, runtime: { enabled: runtime.enabled, dryRun: runtime.dryRun },
+    return NextResponse.json({ config, dailyConfig, runtime: { enabled: runtime.enabled, dryRun: runtime.dryRun },
       today: { digestYmd, run: todayRun ? { state: todayRun.state, summary: todayRun.summary, runs: todayRun.runs, finishedAtMs: todayRun.finishedAtMs } : null },
       counts: Object.fromEntries(states.map((s, i) => [s, aggregateCounts[i].data().count])), needsReview: review.data().count, items });
   } catch { return failure(); }
@@ -88,8 +89,13 @@ export async function POST(request: NextRequest) {
   try {
     let body;
     try { body = await request.json(); } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }
-    if (!body || !['save_config', 'plan', 'run', 'release', 'resolve_review'].includes(body.action)) return NextResponse.json({ error: 'invalid_action' }, { status: 400 });
+    if (!body || !['save_config', 'save_daily_config', 'plan', 'run', 'release', 'resolve_review'].includes(body.action)) return NextResponse.json({ error: 'invalid_action' }, { status: 400 });
     const db = getAdminDb(), nowMs = Date.now();
+    if (body.action === 'save_daily_config') {
+      const result = await saveDailyConfig(db, body.config, { by: op.uid, nowMs });
+      if (!result.ok) return NextResponse.json({ error: 'invalid_config', errors: result.errors }, { status: 400 });
+      return NextResponse.json({ status: 'ok', dailyConfig: result.config });
+    }
     if (body.action === 'save_config') {
       const result = await saveAllocConfig(db, body.config, { by: op.uid, nowMs });
       if (!result.ok) return NextResponse.json({ error: 'invalid_config', errors: validationArabic(result.errors) }, { status: 400 });

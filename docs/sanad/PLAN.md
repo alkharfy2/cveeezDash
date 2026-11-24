@@ -840,7 +840,7 @@ The conversation engine is a transport-free state machine. **Its first transport
 - **Built** (Codex implemented from Claude's briefs; Claude reviewed every diff and ran every suite):
   - 1b35672 I-T1 master CV · f39e381 I-T2 job brief + code tailoring · 6eabef1 I-T3 validator + PDF gate · 00bed77 I-T3b poppler engine · cb39530 I-T4 email, kit, application record · 1aabb97 I-T5 model layer + translation (off) · d5162f2 I-T6 master approval in the funnel + private PDF replies · 1e5eff2 I-T7 «تفصيل السيرة» + evals.
   - d11f019, e485ac4 — **production fix:** pdf.js never loaded in the Next server bundle (missing traced files, then webpack compiling `createRequire().resolve` to `(void 0)`), so every live render failed closed as `pdfjs:unreadable`. Found only by trying the page on production. Fixed with `process.getBuiltinModule('module')`, `serverExternalPackages` and `SANAD_PDF_TRACED_FILES`.
-  - 33a932c review round 1, and the round-2 commit (below).
+  - 33a932c review round 1 · 5f535ef review round 2.
 - **Decisions:** #37 automatic master CV, #38 two layers (code first, validated model layer), #43 two PDF engines.
 - **Rules later phases rely on:**
   - **Send only what `prepareApplication` returns right before sending.** `readTailored` is display-only. Send a record only when its status is `ready` (or `needs_review` after a reviewer approves) and `approval.contentHash === contentHash`.

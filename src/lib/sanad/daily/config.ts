@@ -1,0 +1,42 @@
+import { z } from 'zod';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import { sanadLog } from '../redact';
+
+const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+const schema = z.object({
+  enabled: z.boolean().default(false), testScope: z.boolean().default(true),
+  digestAtLocal: time.default('09:00'), summaryAtLocal: time.default('19:00'),
+  maxItems: z.number().int().min(1).max(10).default(10),
+  updatedBy: z.string().nullable().default(null),
+  updatedAtMs: z.number().finite().nonnegative().nullable().default(null),
+});
+export type DailyConfig = z.infer<typeof schema>;
+export const DEFAULT_DAILY_CONFIG = schema.parse({});
+export type DailyValidation = { ok: true; config: DailyConfig } | { ok: false; errors: string[] };
+export function parseDailyConfig(raw: unknown): DailyValidation {
+  const parsed = schema.safeParse(raw);
+  return parsed.success ? { ok: true, config: parsed.data }
+    : { ok: false, errors: parsed.error.issues.map(e => `${e.path.join('.')}: ${e.message}`) };
+}
+export async function readDailyConfig(db: Firestore, tx?: Transaction): Promise<DailyConfig> {
+  const ref = db.doc('sanad_config/daily'), snap = await (tx ? tx.get(ref) : ref.get());
+  if (snap.exists) {
+    const parsed = parseDailyConfig(snap.data());
+    if (parsed.ok) return parsed.config;
+    sanadLog.warn('daily', 'Invalid stored daily config; using defaults');
+  }
+  return { ...DEFAULT_DAILY_CONFIG };
+}
+/** Only the existing admin settings API exposes this write. */
+export async function saveDailyConfig(db: Firestore, input: unknown, opts: { by: string; nowMs: number }): Promise<DailyValidation> {
+  const result = parseDailyConfig(input);
+  if (!result.ok) return result;
+  if (!opts.by.trim() || !Number.isFinite(opts.nowMs) || opts.nowMs < 0) return { ok: false, errors: ['Invalid update metadata'] };
+  const after = { ...result.config, updatedBy: opts.by, updatedAtMs: opts.nowMs }, audit = db.collection('sanad_config_audit').doc();
+  return db.runTransaction(async tx => {
+    const before = await readDailyConfig(db, tx);
+    tx.set(db.doc('sanad_config/daily'), after);
+    tx.create(audit, { doc: 'daily', by: opts.by, atMs: opts.nowMs, before, after });
+    return { ok: true, config: after };
+  });
+}

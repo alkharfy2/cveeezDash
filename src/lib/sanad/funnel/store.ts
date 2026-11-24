@@ -6,6 +6,9 @@ import type { GatewayTurnContext } from '../gateway/turn';
 import { flipToHuman, type GatewaySanadField } from '../gateway/ownership';
 import { SANAD_GATEWAY_WORK_COLLECTION } from '../gateway/work';
 import type { ConsentRecord, FunnelEvent, FunnelState, HandoffEvent, OutboundReply, TransportId } from './types';
+import { digestSkipReason, digestSubjectAvailable } from '../daily/store';
+import type { Digest } from '../daily/types';
+import { recordDigestDelivery } from '../daily/delivery';
 
 export const SANAD_CONVERSATIONS_COLLECTION = 'sanad_conversations';
 export const SANAD_CONSENTS_COLLECTION = 'sanad_consents';
@@ -85,6 +88,7 @@ export async function commitTurn(db: Firestore, input: {
   /** Fence a delayed expiry against a subsequent activation, inside the turn commit itself. */
   expiryAtMs?: number;
   activationId?: string;
+  digestId?: string;
 }): Promise<void> {
   if (input.inboundId !== null) validateInboundId(input.inboundId);
   for (const consent of input.consents) validateInboundId(consent.inboundId);
@@ -114,7 +118,27 @@ export async function commitTurn(db: Firestore, input: {
     const gatewayDoc = gatewayRef ? await tx.get(gatewayRef) : null;
     const workRef = input.gateway?.workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(input.gateway.workId) : null;
     const workDoc = workRef ? await tx.get(workRef) : null;
+    const digestRef = input.digestId ? db.collection('sanad_digests').doc(input.digestId) : null;
+    const digest = digestRef ? (await tx.get(digestRef)).data() as Digest | undefined : undefined;
+    let digestReason: string | null = null;
+    if (digestRef) {
+      const g = gatewayDoc?.data();
+      digestReason = !digest || digest.status !== 'built' ? 'unavailable'
+        : !digestSubjectAvailable(digest, doc) ? 'erased' : digestSkipReason(doc.state)
+          ?? (g && (g.sanad?.owner !== 'sanad' || g.optedOut || g.sanad?.stopped || g.sanad?.stopRequestedAtMs != null
+            || g.sanad?.stopInboundAtMs != null || g.sanad?.erasureRequestedAtMs != null || g.sanad?.erasureInboundAtMs != null) ? 'gateway_control' : null)
+          ?? (!digest.items.length ? 'no_ready_items' : null);
+      if (digestReason || !(input.replies?.length || input.transcript.some(e => e.dir === 'out'))) {
+        digestReason ??= 'no_reply'; input.replies = []; input.transcript = [];
+      }
+      // A concurrent STOP / erasure may have changed the state outside this turn's lease.
+      input.state = doc.state;
+    }
+    const deliverInSim = digestRef && digest && !digestReason && doc.transport === 'sim' && digest.deliveredAtMs === undefined;
     if (gatewayRef && !gatewayDoc?.exists) throw new Error('GatewayConversationMissing');
+    if (deliverInSim) await recordDigestDelivery(db, tx, input.digestId!, input.nowMs);
+    if (digestRef && digest) tx.update(digestRef, { turnCommittedAtMs: input.nowMs,
+      ...(digestReason ? { status: 'skipped', reason: digestReason } : {}) });
     if (gatewayRef && input.gateway) {
       let sanad = gatewayDoc!.data()?.sanad as GatewaySanadField | undefined;
       if (!sanad) throw new Error('GatewayOwnershipMissing');
@@ -135,7 +159,8 @@ export async function commitTurn(db: Firestore, input: {
       (input.replies ?? []).forEach((reply, index) => tx.create(db.collection('sanad_outbox')
         .doc(`${input.convId}_${turnKey}_${index}`), {
         convId: input.convId, transport: 'gateway', session: input.gateway!.session,
-        gatewayConversationId: input.gateway!.gatewayConversationId, kind: 'reply',
+        gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId ? 'proactive' : 'reply',
+        ...(input.digestId ? { digestId: input.digestId } : {}),
         text: reply.kind === 'text' ? reply.text : reply.caption,
         ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
           mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,

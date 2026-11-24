@@ -2,6 +2,7 @@ import { normalizeLoose } from '../../funnel/arabic';
 import * as copy from './copy';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
+import { digestSkipReason } from '../daily/store';
 import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, handoffNoteAr, toMatchProfile } from './profile';
 import {
@@ -488,6 +489,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
 
+  if (input.kind === 'digest') {
+    if (digestSkipReason(s) === null) {
+      const items = await services.digestItems?.(input.digestId);
+      if (items?.length) reply(copy.digestTextAr(items));
+    }
+    return finish();
+  }
+
   const m = input.message;
   s.lastGenuineInboundMs = m.atMs;
   function handleControl(text: string): boolean {
@@ -659,6 +668,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // Payment first (V4): a forward that mentions «فيزا»/«ايصال» goes to a human, the cheap mistake.
       if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) {
         await handoff('payment'); break;
+      }
+      if (m.kind === 'text') {
+        const selection = grammar.digestSelection(m.text);
+        if (selection) {
+          const answer = await services.replyToDigest?.(selection, m.atMs) ?? { kind: 'clarify' as const };
+          if (answer.kind === 'clarify') await unknown(copy.DIGEST_CLARIFY);
+          else { s.unknownCount = 0; reply(copy.digestReplyAr(answer)); }
+          break;
+        }
       }
       if (m.kind === 'text' && grammar.isCourtesy(m.text)) break;
       if (m.kind === 'image') {

@@ -21,6 +21,8 @@ export interface FunnelTurnRequest {
   transport: TransportId; chatKey: string; numberKey: string; input: FunnelInput; synthetic?: boolean;
   sim?: { staffUid: string; label: string };
   gateway?: GatewayTurnContext;
+  /** Internal daily runner only; digest turns resume an existing opaque conversation identity. */
+  existingConvId?: string;
 }
 export interface FunnelTurnDeps {
   db: Firestore; blobStore: SanadBlobStore; env?: Record<string, string | undefined>; nowMs?: number;
@@ -38,11 +40,14 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const runtime = deps.runtime ?? await getSanadRuntime(env);
   if (!runtime.enabled) return { status: 'disabled' };
   const nowMs = deps.nowMs ?? Date.now();
-  const convId = conversationIdFor(req.transport, req.chatKey, env);
-  const numberHash = numberHashFor(req.numberKey, env);
-  const inboundId = req.input.kind === 'inbound' ? req.input.message.id : null;
+  if (req.existingConvId && req.input.kind !== 'digest') throw new Error('Existing identity is digest-only');
+  const existing = req.existingConvId ? (await conversationRef(deps.db, req.existingConvId).get()).data() as Conversation | undefined : undefined;
+  if (req.existingConvId && (!existing || existing.transport !== req.transport)) throw new Error('Digest conversation missing');
+  const convId = req.existingConvId ?? conversationIdFor(req.transport, req.chatKey, env);
+  const numberHash = existing?.numberHash ?? numberHashFor(req.numberKey, env);
+  const inboundId = req.input.kind === 'inbound' ? req.input.message.id : req.input.kind === 'digest' ? req.input.digestId : null;
   if (inboundId !== null) validateInboundId(inboundId);
-  await ensureConversation(deps.db, { convId, transport: req.transport, numberHash, nowMs, synthetic: req.synthetic, sim: req.sim,
+  if (!existing) await ensureConversation(deps.db, { convId, transport: req.transport, numberHash, nowMs, synthetic: req.synthetic, sim: req.sim,
     ...(req.gateway ? { gateway: { conversationId: req.gateway.gatewayConversationId, session: req.gateway.session } } : {}) });
   const owner = randomUUID();
   const lease = await acquireLease(deps.db, convId, owner, nowMs);
@@ -82,6 +87,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase,
       ...(req.input.kind === 'expired' ? { expiryAtMs: req.input.atMs } : {}),
       ...(req.input.kind === 'activated' ? { activationId: req.input.activationId } : {}),
+      ...(req.input.kind === 'digest' ? { digestId: req.input.digestId } : {}),
       ...(req.gateway ? { gateway: req.gateway, replies: result.replies } : {}) });
   } catch (error) {
     try { await releaseLease(deps.db, convId, owner); }
@@ -133,6 +139,8 @@ export async function resetSimConversation(db: Firestore, blobStore: SanadBlobSt
     await db.collection('sanad_subscriptions').doc(convId).delete();
     await db.collection('sanad_waitlist').doc(convId).delete();
     await db.collection('sanad_cv_masters').doc(convId).delete();
+    await deleteQuery(db, db.collection('sanad_digests').where('convId', '==', convId));
+    await deleteQuery(db, db.collection('sanad_digest_builds').where('convId', '==', convId));
     await deleteQuery(db, db.collection('sanad_activations').where('convId', '==', convId));
     await db.collection(SANAD_PREVIEWS_COLLECTION).doc(lease.doc.numberHash).delete();
     for (const collection of [SANAD_HANDOFFS_COLLECTION, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_FORWARDS_COLLECTION]) {
