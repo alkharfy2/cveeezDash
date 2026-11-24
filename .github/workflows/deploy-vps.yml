@@ -69,6 +69,26 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
+  # Sanad DECISIONS #49: typecheck + Sanad unit suites (emulator suites skip without an emulator; network is
+  # blocked by sanad-test-guard). Stage 1: runs beside the deploy and reports; once it has been green on Linux
+  # the deploy job will `need` it, so a red check blocks the rollout.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test -- sanad-
+
   build-and-deploy:
     needs: preflight
     if: needs.preflight.outputs.ready == 'true'
