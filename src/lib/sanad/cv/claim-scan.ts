@@ -2,8 +2,9 @@ import { normalizeDigits } from '../../funnel/arabic';
 import { extractSkills, extractCertificateMentions } from '../jobs/requirements-extract';
 import { scanEmails } from '../jobs/verify';
 import { normalizeVerbatim } from './verbatim';
+import type { ClauseKind } from './types';
 
-export const INVISIBLES = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u;
+export const INVISIBLES = /[\p{Default_Ignorable_Code_Point}\u061c\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u;
 export const scanText = (text: string): string => text.normalize('NFKC').replace(new RegExp(INVISIBLES.source, 'gu'), '');
 /** Intentionally small. No skills, credentials, seniority or degree terms belong here.
  * Neutral Latin function words are the sole exception to the broad Latin claim rule. */
@@ -16,9 +17,16 @@ export const NEUTRAL_WORDS = Object.freeze([
   'في', 'من', 'على', 'الى', 'عن', 'مع', 'و', 'او', 'ان', 'انا', 'نحن', 'هو', 'هي', 'هم', 'هذا', 'هذه',
   'كان', 'كانت', 'عملت', 'لدي', 'ذو', 'ذات', 'بما', 'يشمل', 'تحية', 'طيبة', 'الشكر',
 ]);
-const neutral = new Set(NEUTRAL_WORDS.map(normalizeVerbatim));
-export const isNeutralWord = (word: string): boolean => neutral.has(normalizeVerbatim(word));
-export type ClaimKind = 'number' | 'email' | 'phone' | 'url' | 'skill' | 'cert' | 'degree' | 'seniority' | 'latin';
+const neutralForm = (word: string) => word.normalize('NFKC').toLowerCase()
+  .replace(/[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/g, '');
+const neutral = new Set(NEUTRAL_WORDS.map(neutralForm));
+export const isAcronym = (word: string): boolean => /^\p{Lu}{2,}$/u.test(word) && /^\p{Script=Latin}+$/u.test(word);
+export const isNeutralWord = (word: string): boolean => !isAcronym(word) && neutral.has(neutralForm(word));
+export function hasNegation(text: string): boolean {
+  return /n['’]t\b/iu.test(text) || normalizeVerbatim(text).split(' ')
+    .some(w => ['no', 'not', 'never', 'without', 'none', 'cannot', 'لا', 'لم', 'لن', 'ليس', 'ليست', 'بدون', 'غير', 'عدم', 'ما'].includes(w));
+}
+export type ClaimKind = 'date' | 'number' | 'email' | 'phone' | 'url' | 'skill' | 'cert' | 'degree' | 'seniority' | 'latin';
 export interface ClaimToken { token: string; kind: ClaimKind; start: number; end: number }
 const degrees = new Set(normalizeVerbatim('bachelor bachelors bsc master masters msc mba phd diploma بكالوريوس ليسانس ماجستير دكتوراه دبلوم').split(' '));
 // Single words only: "team leader" is caught by "leader"; "team" alone is not a seniority claim.
@@ -47,8 +55,17 @@ export function wordForms(word: string): Set<string> {
   return forms;
 }
 export function wordsCovered(word: string, source: string): boolean {
+  if (isAcronym(word)) return contentWords(source).includes(word);
   const forms = wordForms(word);
   return normalizeVerbatim(source).split(' ').some(w => [...wordForms(w)].some(f => forms.has(f)));
+}
+const titleKinds: ClauseKind[] = ['headline', 'exp_title', 'edu_degree', 'edu_field', 'cert_name', 'course_name', 'summary'];
+const protectedWord = (word: string) => [...wordForms(word)].some(w => degrees.has(w) || seniority.has(w));
+export function modelWordCovered(word: string, source: string, kind?: ClauseKind): boolean {
+  if (isAcronym(word) && !contentWords(source).includes(word)) return false;
+  if (protectedWord(word)) return (kind === undefined || titleKinds.includes(kind))
+    && normalizeVerbatim(source).split(' ').includes(normalizeVerbatim(word));
+  return wordsCovered(word, source);
 }
 export const contentWords = (text: string): string[] => scanText(text).match(/\p{L}[\p{L}\p{M}]*/gu) ?? [];
 export function foreignLetters(text: string): boolean {
@@ -62,9 +79,14 @@ export function scanClaimTokens(input: string): ClaimToken[] {
   const text = scanText(input), digits = normalizeDigits(text), out: ClaimToken[] = [];
   const add = (token: string, kind: ClaimKind, start: number, end: number) => out.push({ token, kind, start, end });
   const regex = (re: RegExp, kind: ClaimKind) => {
-    for (const m of digits.matchAll(re)) add(m[0], kind, m.index!, m.index! + m[0].length);
+    for (const m of digits.matchAll(re)) {
+      const start = m.index!, end = start + m[0].length;
+      if (['number', 'phone'].includes(kind) && out.some(c => c.kind === 'date' && start < c.end && end > c.start)) continue;
+      add(m[0], kind, start, end);
+    }
   };
-  regex(/(?:[$€£]|(?:EGP|USD|EUR|SAR|AED)\s*)?\d+(?:[.,٫٬]\d+)*(?:\s*[-–—]\s*\d+(?:[.,٫٬]\d+)*)?(?:\s*[%٪]|\s*(?:EGP|USD|EUR|SAR|AED|جنيه|ريال|دولار)\b)?/giu, 'number');
+  regex(/(?<![\p{L}\p{N}])(?:\d{4}[/.-]\d{1,2}(?:[/.-]\d{1,2})?|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}[/.-]\d{4})(?!\d)/gu, 'date');
+  regex(/(?:(?<![\p{L}\p{N}])[-−])?(?:[$€£]|(?:EGP|USD|EUR|SAR|AED)\s*)?\d+(?:[.,٫٬]\d+)*(?:\s*[-–—]\s*\d+(?:[.,٫٬]\d+)*)?(?:\s*[%٪]|\s*(?:EGP|USD|EUR|SAR|AED|جنيه|ريال|دولار)\b)?/giu, 'number');
   const emailScan = scanEmails(digits);
   for (const token of [...emailScan.emails, ...emailScan.malformed]) {
     let at = digits.toLowerCase().indexOf(token.toLowerCase());
@@ -78,7 +100,7 @@ export function scanClaimTokens(input: string): ClaimToken[] {
     const w = normalizeVerbatim(m[0]), forms = wordForms(w), start = m.index!, end = start + m[0].length;
     if ([...forms].some(f => degrees.has(f))) add(w, 'degree', start, end);
     if ([...forms].some(f => seniority.has(f))) add(w, 'seniority', start, end);
-    if (/^\p{Script=Latin}{2,}$/u.test(m[0]) && !isNeutralWord(w)) add(w, 'latin', start, end);
+    if (/^\p{Script=Latin}{2,}$/u.test(m[0]) && !isNeutralWord(m[0])) add(m[0], 'latin', start, end);
   }
   // Dotted abbreviations are degrees too (the Latin scanner separately catches their pieces).
   regex(/\b(?:B\.?Sc\.?|M\.?Sc\.?|Ph\.?D\.?)\b/giu, 'degree');
@@ -103,12 +125,15 @@ export function scanClaimTokens(input: string): ClaimToken[] {
     && (other.start > c.start || other.end < c.end)));
 }
 function claimKey(c: ClaimToken): string {
+  if (c.kind === 'date') return normalizeDigits(c.token).replace(/[/.-]/g, '/');
   if (c.kind === 'phone') return normalizeDigits(c.token).replace(/\D/g, '');
   if (['number', 'email', 'url'].includes(c.kind)) return normalizeDigits(c.token.normalize('NFKC')).toLowerCase().replace(/\s+/gu, '');
   return normalizeVerbatim(c.token);
 }
-export function claimCovered(claim: ClaimToken, source: string, scanned: ClaimToken[]): boolean {
+export function claimCovered(claim: ClaimToken, source: string, scanned: ClaimToken[], kind?: ClauseKind): boolean {
   if (claim.kind === 'latin') return wordsCovered(claim.token, source);
+  const titleClaim = ['degree', 'seniority'].includes(claim.kind);
+  if (titleClaim && kind !== undefined && !titleKinds.includes(kind)) return false;
   return scanned.some(c => c.kind === claim.kind && (claimKey(c) === claimKey(claim)
-    || (['degree', 'seniority'].includes(claim.kind) && wordsCovered(claim.token, c.token))));
+    || (titleClaim && kind === undefined && wordsCovered(claim.token, c.token))));
 }

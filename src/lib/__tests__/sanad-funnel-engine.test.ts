@@ -806,6 +806,9 @@ async function main(): Promise<void> {
     r = await run(r.state, inbound('لا'), f); assert.equal(text(r), copy.Q_APPLY_CONSENT_V1);
     r = await run(r.state, inbound('١'), f); assert.equal(r.state.stage, 'cv_review');
     assert.equal(r.consents[0].decision, 'granted'); assert.ok(r.events.some(e => e.name === 'onboarding_done'));
+    // D2: «1 تمام» approves only a master whose review PDF was dispatched before the reply (runner/dispatcher set this).
+    const unsent = await run(r.state, inbound('1'), f); assert.equal(unsent.state.stage, 'cv_review');
+    r.state.master!.offered = { hash: r.state.master!.hash!, version: r.state.master!.version!, sentAtMs: clock };
     r = await run(r.state, inbound('1'), f); assert.equal(r.state.stage, 'active');
     assert.equal(text(r), copy.ONBOARDING_DONE);
     const originalFacts = extracted.facts; assert.deepEqual(r.state.profile!.facts.map((p) => p.valueAr), originalFacts.map((p) => p.valueAr));
@@ -838,6 +841,7 @@ async function main(): Promise<void> {
     assert.equal(f.calls.find((c) => c.name === 'extractCv')?.args[1] && (f.calls.find((c) => c.name === 'extractCv')!.args[1] as { pool: string }).pool, 'paid');
     r = await run(r.state, inbound('1'), f);
     assert.equal(r.state.stage, 'cv_review');
+    r.state.master!.offered = { hash: r.state.master!.hash!, version: r.state.master!.version!, sentAtMs: clock };
     r = await run(r.state, inbound('1'), f); assert.equal(r.state.stage, 'active'); assert.equal(text(r), copy.ONBOARDING_DONE);
     assert.equal(count(f, 'buildPreview'), 0); assert.equal(count(f, 'markPreviewUsed'), 0); assert.ok(r.state.profileConfirmedAtMs);
     // An outage while a subscriber's CV is read: the paid wording, no release of a free claim.

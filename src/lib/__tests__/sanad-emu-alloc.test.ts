@@ -34,7 +34,7 @@ async function main() {
         guarantee: { type: track === 'accounting' ? 'kits_or_sends' : 'email_sends', target: 30, count: 0, approvedSends: 0, interviewReported: false } }] };
     await db.doc(`sanad_subscriptions/${convId}`).set(sub);
     await db.doc(`sanad_conversations/${convId}`).set({ state: { ...initialFunnelState({ nowMs: start }), owner: 'sanad', stage: 'active',
-      profileConfirmedAtMs: start,
+      profileConfirmedAtMs: start, master: { status: 'approved', hash: 'synthetic-master-hash', version: 1, failures: 0, editRounds: 0 },
       profile: { track: 'engineering', roleIds: [roleId], years: 4, cityText: 'القاهرة', governorate: 'cairo', metro: 'greater_cairo',
         gender: 'male', militaryStatus: 'completed', nationality: 'EG', certificates: [], skills: ['autocad'],
         currentEmployer: null, summaryAr: 'عميل تجريبي', facts: [] },

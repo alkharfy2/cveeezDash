@@ -80,11 +80,12 @@ async function main() {
     assert.ok(handoffs.docs[0].data().noteAr.length > 0);
     clock = NOW - DAY;
     await turn(paid.label, { kind: 'activated', activationId: 'paid-activation', by: 'staff-test', atMs: clock });
+    await db.doc(`sanad_subscriptions/${paid.convId}`).set({ status: 'active', endsAtMs: NOW + DAY, expiredAtMs: null });
     const paidBefore = (await paid.ref.get()).data()!;
     assert.ok(paidBefore.state.lastGenuineInboundMs < NOW - 120 * DAY);
 
     // An activation input does not move the genuine inbound clock. Stopped conversations reject it;
-    // successful activations become paid and are explicitly exempt from this phase's retention.
+    // current subscription entitlements are exempt from retention.
     const inactive = await build('ignored-activation', 95);
     await send(inactive.label, 'STOP');
     const idleBefore = (await inactive.ref.get()).data()!;
@@ -166,9 +167,13 @@ async function main() {
       await ensureConversation(db, { convId: lateId, transport: 'sim', numberHash: 'pagination-unpaid-hash', nowMs: NOW - 100 * DAY });
       await conversationRef(db, lateId).update({ 'state.lastGenuineInboundMs': NOW - 100 * DAY });
       const batch = db.batch();
-      for (let i = 0; i < 150; i++) batch.set(conversationRef(db, `pagination-paid-${i}`), {
-        ...paidBefore, state: { ...paidBefore.state, lastGenuineInboundMs: NOW - (151 + i) * DAY },
-      });
+      for (let i = 0; i < 150; i++) {
+        batch.set(conversationRef(db, `pagination-paid-${i}`), {
+          ...paidBefore, state: { ...paidBefore.state, lastGenuineInboundMs: NOW - (151 + i) * DAY },
+        });
+        // D5: only a current subscription exempts a conversation from retention.
+        batch.set(db.doc(`sanad_subscriptions/pagination-paid-${i}`), { status: 'active', endsAtMs: NOW + DAY, expiredAtMs: null });
+      }
       await batch.commit();
       assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 1 });
       assert.equal((await conversationRef(db, lateId).get()).data()?.purgeReason, 'retention');
@@ -277,6 +282,7 @@ async function main() {
     const gatewayOld = await gatewayFixture('retention', NOW - 90 * DAY, 203);
     const gatewayPaid = await gatewayFixture('paid', NOW - 120 * DAY);
     await gatewayPaid.ref.update({ 'state.paid': paidBefore.state.paid });
+    await db.doc(`sanad_subscriptions/${gatewayPaid.convId}`).set({ status: 'active', endsAtMs: NOW + DAY, expiredAtMs: null });
     const gatewayPaidBefore = (await gatewayPaid.ref.get()).data();
     // The same fenced lease protects gateway data as simulator data.
     await acquireLease(db, gatewayOld.convId, 'gateway-inflight', NOW);

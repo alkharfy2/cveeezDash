@@ -65,6 +65,14 @@ export function arabicRunsReversed(text: string): string {
 const CONSUMED = '\u0000';
 /** Leftover letters/digits as readable fragments (consumed regions separate them). */
 const fragments = (text: string): string[] => text.split(CONSUMED).filter(Boolean);
+const compactIdentifier = (text: string) => text.normalize('NFKC').replace(/\s/gu, '');
+function identifierKey(text: string): string {
+  // URL paths/queries keep their case; only scheme and host are insensitive.
+  if (/^(?:https?:\/\/|www\.)/i.test(text) || (!text.includes('@') && /^[a-z\d-]+\./i.test(text)))
+    return text.replace(/^(?:https?:\/\/)?[^/?#]+/i, host => host.toLowerCase());
+  if (text.includes('@')) return text.toLowerCase();
+  return text;
+}
 
 export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
   opts: { env?: PopplerEnv; poppler?: PopplerRunner } = {}): Promise<PopplerResult> {
@@ -90,6 +98,15 @@ export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
     if (rawPages.length !== pages || !stdout.includes('\f') || stdout.includes('\0')) throw new Error('Invalid text pages');
     if (/[\ufb50-\ufdff\ufe70-\ufefc]/u.test(stdout)) problems.add('presentation_forms');
     if (/\ufffd/u.test(stdout)) problems.add('replacement_char');
+    const rawIdentifiers = compactIdentifier(stdout);
+    for (const identifier of expect.identifiers ?? []) {
+      const needle = compactIdentifier(identifier), key = identifierKey(needle);
+      let found = false;
+      for (let at = 0; at <= rawIdentifiers.length - needle.length; at++) {
+        if (identifierKey(rawIdentifiers.slice(at, at + needle.length)) === key) { found = true; break; }
+      }
+      if (!found) result.missing.push(identifier);
+    }
     // 1. Section labels are whole lines: each label removes at most one line that equals it exactly.
     const labels = new Map<string, number>();
     for (const label of expect.labels) {

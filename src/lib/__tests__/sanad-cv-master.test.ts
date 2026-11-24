@@ -1,13 +1,14 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
-import { extractMasterCv } from '../sanad/cv/extract-master';
+import { extractMasterCv, masterFromRaw } from '../sanad/cv/extract-master';
 import { validateMaster, masterHash, dominantClauseLang, makeClause } from '../sanad/cv/master';
 import { normalizeVerbatim, verbatimChecker, isLangNeutral, detectClauseLang } from '../sanad/cv/verbatim';
 import { fakeProvider, THROW } from '../sanad/llm/fake';
 import { SanadBudgetDenied } from '../sanad/llm/types';
 import { assertReadable, assertWritable, getCollectionMeta } from '../mcp/registry';
 import { fixtureMaster, textPart } from './sanad-cv-helpers';
+import { FUNNEL_LIMITS } from '../sanad/funnel/types';
 import { tinyPdf } from './sanad-funnel-fixtures';
 
 async function main() {
@@ -43,6 +44,63 @@ async function main() {
     const duplicate = structuredClone(master); duplicate.clauses.push(duplicate.clauses[0]);
     assert(validateMaster(duplicate).length);
   }
+  // C1: same normalised words cannot exchange identifier punctuation.
+  for (const [source, planted] of [['C++', 'C#'], ['ali.hassan@example.com', 'ali-hassan@example.com'], ['1.5', '1-5'], ['NET', '.NET'], ['https://example.com/a_b', 'https://example.com/a-b']]) {
+    assert.equal(verbatimChecker(source, true)(source), true, 'C1-identifier-control');
+    assert.equal(verbatimChecker(source, true)(planted), false, 'C1-identifier-punctuation');
+  }
+  assert.equal(verbatimChecker('C++ ALI.HASSAN@example.com', true)('c++ ali.hassan@EXAMPLE.COM'), true, 'C1-case-insensitive');
+  for (const kind of ['headline', 'exp_title', 'edu_degree', 'cert_name', 'course_name', 'language_level'] as const) {
+    assert.equal(verbatimChecker('CMA in progress', true)('CMA', kind), false, `C2-${kind}-suffix`);
+    assert.equal(verbatimChecker('Assistant to the Senior Accountant', true)('Senior Accountant', kind), false, `C2-${kind}-prefix`);
+    assert.equal(verbatimChecker('Senior Accountant', true)('Senior Accountant', kind), true, `C2-${kind}-control`);
+    for (const separator of ['\n', '|', ',', '،', ';', ':', '–', '—', '-', '•', '(', ')', '[', ']', '\t', '  '])
+      assert.equal(verbatimChecker(`Other${separator}Senior Accountant${separator}Other`, true)('Senior Accountant', kind), true, `C2-${kind}-separator`);
+  }
+  assert.equal(verbatimChecker('2019 - 2023', true, '2019 - 2023')('2023 - 2019'), false, 'C3-pdf-date-reversal');
+  assert.equal(verbatimChecker('one two', true, 'one two')('two one'), false, 'C3-pdf-Latin-reversal');
+  assert.equal(verbatimChecker('التكاليف محاسب', true, 'التكاليف محاسب')('محاسب التكاليف'), true, 'C3-Arabic-control');
+  const minimal = { ...structuredClone(MASTER_CV_FIXTURES[0].golden), name: 'Synthetic Person', headline: null, summary: [],
+    contact: { email: null, phone: null, location: null, links: [] }, experiences: [], education: [], certifications: [], courses: [], skills: [], languages: [], projects: [] };
+  const sourceInfo = { kinds: ['text' as const], textLayer: true, promptVersion: 'fixture' };
+  const partialCredential = masterFromRaw({ ...minimal, certifications: [{ name: 'CMA', issuer: null, date: null }] }, sourceInfo, 'Synthetic Person\nCMA in progress', true);
+  assert(partialCredential.ok); assert.equal(partialCredential.master.clauses.find(c => c.kind === 'cert_name')?.verbatim, false, 'C2-extraction-kind-wiring');
+  const groupedRaw = { ...minimal,
+    experiences: [
+      { title: 'Engineer Alpha', company: 'OldCo', location: null, dates: '2019 - 2020', bullets: ['Documented Alpha.'] },
+      { title: 'Engineer Beta', company: 'OtherCo', location: null, dates: '2021 - 2022', bullets: ['Documented Beta.'] },
+    ], education: [
+      { degree: 'Bachelor Alpha', field: null, institution: 'OldUni', dates: '2015', notes: ['Alpha note.'] },
+      { degree: 'Bachelor Beta', field: null, institution: 'OtherUni', dates: '2017', notes: ['Beta note.'] },
+    ] };
+  const gap = '\nSpacer\nSpacer\nSpacer\nSpacer\nSpacer\nSpacer\n';
+  const groupedSource = 'Synthetic Person\nEngineer Alpha\nOldCo\n2019 - 2020\nDocumented Alpha.' + gap
+    + 'Engineer Beta\nOtherCo\n2021 - 2022\nDocumented Beta.' + gap
+    + 'Bachelor Alpha\nOldUni\n2015\nAlpha note.' + gap + 'Bachelor Beta\nOtherUni\n2017\nBeta note.';
+  for (const reverse of [false, true]) {
+    const raw = structuredClone(groupedRaw);
+    if (reverse) { raw.experiences.reverse(); raw.education.reverse(); }
+    const r = masterFromRaw(raw, sourceInfo, groupedSource, true);
+    assert(r.ok); assert(r.master.clauses.every(c => c.verbatim), 'C4-grouping-order-control');
+  }
+  const swapped = structuredClone(groupedRaw);
+  [swapped.experiences[0].company, swapped.experiences[1].company] = [swapped.experiences[1].company, swapped.experiences[0].company];
+  [swapped.education[0].institution, swapped.education[1].institution] = [swapped.education[1].institution, swapped.education[0].institution];
+  const mixedItems = masterFromRaw(swapped, sourceInfo, groupedSource, true);
+  assert(mixedItems.ok); assert(mixedItems.master.reviewRequired);
+  assert(mixedItems.master.clauses.filter(c => /^(exp_|edu_)/u.test(c.kind)).every(c => c.verbatim === false), 'C4-swapped-items-all-clauses');
+  const distantSource = groupedSource.replace('Engineer Alpha\nOldCo', `Engineer Alpha${gap}OldCo`);
+  const distant = masterFromRaw(groupedRaw, sourceInfo, distantSource, true);
+  assert(distant.ok); assert(distant.master.clauses.filter(c => [distant.master.sections.experiences[0].title, distant.master.sections.experiences[0].company, distant.master.sections.experiences[0].dates, ...distant.master.sections.experiences[0].bullets].includes(c.id)).every(c => c.verbatim === false), 'C4-six-line-limit');
+  // C6 also fences direct extraction, where the engine has not bounded the text yet.
+  const prefix = 'Synthetic Person\n', padding = 'x'.repeat(FUNNEL_LIMITS.maxCvTextChars - prefix.length - 4);
+  const longText = `${prefix}${padding}\nCMA in progress`;
+  const truncatedProvider = fakeProvider(minimal);
+  const truncated = await extractMasterCv({ providers: [truncatedProvider], readFile: async () => null }, [textPart(longText)], { dataClass: 'customer' });
+  assert(truncated.ok); assert(truncated.master.reviewRequired); assert(truncated.master.reviewReasons.includes('truncated_intake'), 'C6-direct-extraction-review');
+  assert(!truncatedProvider.calls[0].user.includes('CMA'), 'C6-no-partial-credential');
+  const flagged = await extractMasterCv({ providers: [fakeProvider(minimal)], readFile: async () => null }, [{ ...textPart('Synthetic Person'), truncated: true }], { dataClass: 'customer' });
+  assert(flagged.ok); assert(flagged.master.reviewRequired); assert.deepEqual(validateMaster(flagged.master), [], 'C6-engine-flag-survives');
   const f = MASTER_CV_FIXTURES[0];
   async function run(raw: unknown, part = textPart(f.text), opts: { dataClass: 'customer' | 'public' } = { dataClass: 'public' }) {
     const provider = fakeProvider(raw);

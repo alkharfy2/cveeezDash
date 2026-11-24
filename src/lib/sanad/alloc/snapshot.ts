@@ -50,6 +50,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
   const profiles: AllocationProfile[] = [];
   for (let i = 0; i < subscriptions.length; i++) {
     const { convId, sub } = subscriptions[i], state = conversations[i].data()?.state as FunnelState | undefined;
+    if (!state?.master?.hash || state.master.status !== 'approved' || !state.master.version) continue;
     if (!state || state.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null || state.erasureRequestedAtMs != null) continue;
     const profile = toMatchProfile(state, convId);
     if (!profile) continue;

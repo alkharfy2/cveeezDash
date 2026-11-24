@@ -93,6 +93,9 @@ export async function commitTurn(db: Firestore, input: {
   await db.runTransaction(async tx => {
     const doc = (await tx.get(ref)).data() as Conversation | undefined;
     if (!doc || doc.lease?.owner !== input.owner) throw new StaleFunnelLease();
+    const offered = doc.state.master?.offered;
+    if (offered && input.state.master?.hash === offered.hash && input.state.master.version === offered.version
+      && (!input.state.master.offered || input.state.master.offered.sentAtMs < offered.sentAtMs)) input.state.master.offered = offered;
     if (input.expiryAtMs !== undefined) {
       const sub = (await tx.get(db.collection('sanad_subscriptions').doc(input.convId))).data();
       if (!sub?.expiryTurnPending || sub.pendingActivationId || !['expired', 'ended'].includes(sub.status)
@@ -135,7 +138,7 @@ export async function commitTurn(db: Firestore, input: {
         gatewayConversationId: input.gateway!.gatewayConversationId, kind: 'reply',
         text: reply.kind === 'text' ? reply.text : reply.caption,
         ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
-          mimeType: reply.mimeType, caption: reply.caption } } : {}), index, turnKey,
+          mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,
         ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
         triggerAtMs: input.triggerAtMs ?? input.nowMs, control,
         notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: 'not_owner' } : {}),

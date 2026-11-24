@@ -5,7 +5,7 @@ import * as onboarding from './onboarding';
 import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, handoffNoteAr, toMatchProfile } from './profile';
 import {
-  APPLY_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION,
+  APPLY_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
   type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type StepResult,
 } from './types';
@@ -148,7 +148,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.cvParts.push(part);
   }
   function textPart(text: string, kind: 'text' | 'voice_transcript'): CvPart {
-    return { kind, text: text.slice(0, FUNNEL_LIMITS.maxCvTextChars), fileId: null, mimeType: null,
+    const bounded = truncateCvText(text, FUNNEL_LIMITS.maxCvTextChars);
+    return { kind, text: bounded.text, ...(bounded.truncated ? { truncated: true } : {}), fileId: null, mimeType: null,
       bytes: 0, pages: null, inboundId: inboundId!, atMs: now };
   }
   async function transcribeVoice(m: InboundMessage, cvIntake = false, replacement = false): Promise<string | null> {
@@ -312,8 +313,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       ...(source ? { source } : {}) }), unavailable);
     if (built.ok) {
       s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0 };
-      result.replies.push({ kind: 'document', ...built.document, caption: copy.MASTER_CAPTION });
+      result.replies.push({ kind: 'document', ...built.document, masterReview: { version: built.version, hash: built.hash }, caption: copy.MASTER_CAPTION });
       reply(copy.MASTER_REVIEW); event('master_sent', { version: built.version, hash: built.hash });
+    } else if (built.error === 'master_pdf_gate') { await handoff('master_pdf_gate');
     } else if (built.error === 'no_source') {
       s.master.status = 'failed'; reply(copy.PAID_NEED_CV); go('awaiting_cv');
     } else {
@@ -336,15 +338,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!text.trim()) { await unknown(copy.MASTER_EDIT_ASK); return; }
       if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return; }
       s.master.editRounds += 1; s.unknownCount = 0;
-      const edited = await service(() => services.correctMaster({ text: text.slice(0, FUNNEL_LIMITS.maxCorrectionChars) }), unavailable);
-      if (!edited.ok) { reply(copy.EDIT_FAILED); return; }
+      const edited = await service(() => services.correctMaster({ text: text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
+      if (!edited.ok) {
+        if (edited.error === 'master_pdf_gate') { await handoff('master_pdf_gate'); return; }
+        if (edited.error === 'ambiguous_target') { await handoff('extraction_failed'); return; }
+        reply(copy.EDIT_FAILED); return;
+      }
       s.master = { ...s.master, status: 'awaiting', version: edited.version, hash: edited.hash, failures: 0 };
-      result.replies.push({ kind: 'document', ...edited.document, caption: copy.MASTER_CAPTION });
+      result.replies.push({ kind: 'document', ...edited.document, masterReview: { version: edited.version, hash: edited.hash }, caption: [copy.MASTER_CAPTION, edited.changes].filter(Boolean).join('\n') });
       reply(copy.MASTER_REVIEW); event('master_edited', { version: edited.version, hash: edited.hash }); return;
     }
     const action = grammar.masterReply(text);
     if (action === 'confirm') {
       if (!s.master.hash) { await sendMaster(); return; }
+      const offered = s.master.offered;
+      if (!offered || offered.hash !== s.master.hash || offered.version !== s.master.version || now <= offered.sentAtMs) {
+        reply('النسخة الجديدة في الطريق. راجع ملف الـ CV لما يوصلك وبعدين أكد الموافقة.'); return;
+      }
       const approved = await service(() => services.approveMaster({ hash: s.master!.hash!, inboundId: inboundId! }), unavailable);
       if (approved.ok) {
         if (s.profile && s.profileConfirmedAtMs === null) {

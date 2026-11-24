@@ -27,6 +27,7 @@ export interface FunnelTurnDeps {
   runtime?: SanadRuntime; moderatorActive?: () => Promise<boolean>;
   llm?: FunnelServicesContext['llm']; search?: FunnelServicesContext['search'];
   renderMaster?: FunnelServicesContext['renderMaster'];
+  gate?: FunnelServicesContext['gate'];
 }
 export type FunnelTurnResult =
   | { status: 'ok'; convId: string; state: FunnelState; replies: OutboundReply[]; handoff: HandoffEvent | null }
@@ -59,6 +60,10 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     result = await step(state, req.input, buildFunnelServices({ ...deps, env, nowMs, convId, numberHash,
       subjectId: stored.subjectId, moderatorActive: deps.moderatorActive ?? (async () =>
         (await conversationRef(deps.db, convId).get()).data()?.sim?.moderatorActive !== false) }));
+    // Simulator returns the document directly; gateway delivery is recorded by the dispatcher.
+    if (req.transport === 'sim' && result.replies.some(r => r.kind === 'document') && result.state.master?.hash && result.state.master.version) {
+      result.state.master.offered = { hash: result.state.master.hash, version: result.state.master.version, sentAtMs: nowMs };
+    }
     const transcript: TranscriptEntry[] = [];
     if (req.transport === 'sim') {
       if (req.input.kind === 'inbound') {

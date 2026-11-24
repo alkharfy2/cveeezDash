@@ -59,6 +59,8 @@ export function checkTranslatedClause(source: Pick<Clause, 'text' | 'kind'>, tex
   if (lang === 'en' ? arabicLetters : !arabicLetters) checks.add('wrong_language');
   const numbers = (s: string) => normalizeDigits(s).match(/\d+/gu) ?? [];
   if (sorted(numbers(source.text)) !== sorted(numbers(text))) checks.add('digits_changed');
+  const percentages = (s: string) => normalizeDigits(s).match(/[-−]?\d+(?:[.,٫٬]\d+)*\s*[%٪]/gu)?.map(n => n.replace(/\s/gu, '').replace('٪', '%')) ?? [];
+  if (sorted(percentages(source.text)) !== sorted(percentages(text))) checks.add('percent_changed');
   const contacts = (s: string) => scanClaimTokens(s).filter(t => ['email', 'phone', 'url'].includes(t.kind))
     .map(t => `${t.kind}:${s.slice(t.start, t.end)}`);
   if (sorted(contacts(source.text)) !== sorted(contacts(text))) checks.add('contacts_changed');

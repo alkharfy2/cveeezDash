@@ -85,6 +85,20 @@ async function main() {
       fallback.sections.experiences[0].bullets.indexOf(bullet)].en, master.clauses.find(c => c.id === bullet)!.text, label);
     assert(r.whyMe?.ok, 'independent valid whyMe survives'); planted++;
   }
+  // A2/A7: a rejected rewrite uses the original bullet through the actual mapper.
+  for (const [source, text, code] of [
+    ['No experience with SAP.', 'Experienced with SAP.', 'model_negation'],
+    ['Processed 102 invoices.', 'Processed 10² invoices.', 'model_unsafe_notation'],
+  ]) {
+    const m = structuredClone(master); m.clauses.find(c => c.id === bullet)!.text = source; finishMaster(m);
+    const sel = tailorFromMaster(m, brief, { years: 6 });
+    const r = await runModelLayer({ db, providers: [fakeProvider({ summary: null, whyMe: null, bullets: [{ clauseId: bullet, text, cites: [bullet] }] })] }, { ...input, master: m, selection: sel });
+    assert.equal(r.bullets[bullet].ok, false, code); assert(r.bullets[bullet].violations.includes(code), code);
+    const fallback = attachModelPieces(sel, { ...r, promptVersion: MODEL_LAYER_PROMPT_VERSION }, m, brief);
+    const fields = printedFields(m, fallback.sections, fallback.lang, { generated: fallback.generated });
+    assert(!fields.some(f => f.generated && f.clauseId === bullet), `${code}-fallback`);
+    assert(expectedPrintedStrings(m, fallback, fallback.lang).includes(source), `${code}-original-retained`);
+  }
   const old = await runModelLayer({ db, providers: [fakeProvider({ summary: null, whyMe: null,
     bullets: [{ clauseId: hidden, text: master.clauses.find(c => c.id === hidden)!.text, cites: [hidden] }] })] }, input);
   assert(old.bullets[hidden].violations.includes('model_bullet_ineligible')); planted++;

@@ -117,10 +117,39 @@ async function main() {
       assert.equal(sendCount, before); assert.equal(claimCount, claims); assert.equal(mirrors.at(-1)!.entry.document?.fileId, doc.fileId);
       runtime.dryRun = false;
       const real = await seedDocument(); await real.run(); assert.equal((await real.data()).status, 'sent');
-      const sent = documentSends.at(-1)!;
+      // D2 only the sent outbox marker may establish the offered master version.
+      const offered = await seedDocument();
+      await offered.conv.update({ 'state.master': { status: 'awaiting', version: 2, hash: 'v2', failures: 0, editRounds: 0 } });
+      await offered.entry.update({ 'document.masterReview': { version: 2, hash: 'v2' } });
+      assert.equal((await offered.conv.get()).data()?.state.master.offered, undefined, 'D2-queued-has-no-offer');
+      runtime.dryRun = true; await offered.run(); runtime.dryRun = false;
+      assert.equal((await offered.conv.get()).data()?.state.master.offered, undefined, 'D2-dry-run-has-no-offer');
+      await offered.entry.update({ status: 'queued', mirroredAtMs: null });
+      await offered.run();
+      assert.deepEqual((await offered.conv.get()).data()?.state.master.offered, { version: 2, hash: 'v2', sentAtMs: clock }, 'D2-offer-from-sent-marker');
+      const sent = documentSends.find(x => Buffer.from(x.data, 'base64').equals(real.bytes))!;
       assert.deepEqual(Buffer.from(sent.data, 'base64'), real.bytes); assert(!('url' in sent));
       assert.equal(sent.filename, 'Sanad-CV.pdf'); assert.equal(sent.mimetype, 'application/pdf');
       assert.equal(mirrors.at(-1)!.entry.document?.caption, sent.caption);
+      // D4 mutate only after readFileForSubject has returned, at the final runtime refresh.
+      for (const revocation of ['file', 'subject', 'subject_changed'] as const) {
+        const raced = await seedDocument(), sendsBefore = sendCount;
+        const subjectId = (await raced.conv.get()).data()!.subjectId;
+        const get = blobStore.get, refresh = deps.runtimeFresh; let read = false;
+        blobStore.get = async key => { const value = await get(key); read = true; return value; };
+        deps.runtimeFresh = async () => {
+          if (read) {
+            read = false;
+            if (revocation === 'file') await revokeFile(db, raced.fileId, 'test');
+            if (revocation === 'subject') await db.doc(`sanad_file_subjects/${subjectId}`).set({ revoked: true });
+            if (revocation === 'subject_changed') await raced.conv.update({ subjectId: newSubjectId() });
+          }
+          return refresh();
+        };
+        try { await raced.run(); } finally { blobStore.get = get; deps.runtimeFresh = refresh; }
+        assert.equal(sendCount, sendsBefore, `D4-final-authorization-${revocation}`);
+        assert.equal((await raced.data()).reason, 'file_unavailable');
+      }
       const revoked = await seedDocument(); await revokeFile(db, revoked.fileId, 'test');
       const beforeRevoked = sendCount; await revoked.run(); assert.equal((await revoked.data()).status, 'cancelled');
       assert.equal((await revoked.data()).reason, 'file_unavailable'); assert.equal(sendCount, beforeRevoked);

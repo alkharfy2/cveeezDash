@@ -30,6 +30,21 @@ async function main() {
   };
   assert.equal(popplerBin('pdftotext', {}), 'pdftotext');
   assert.equal(popplerBin('pdfinfo', { SANAD_POPPLER_BIN: 'fixture dir' }), join('fixture dir', 'pdfinfo'));
+  // B2: the prose checker sees the same letters; identifier punctuation must still match.
+  for (const [expected, altered] of [
+    ['ali.salem@example.com', 'ali-salem@example.com'],
+    ['+20 100 000 0000', '+20-100-000-0000'],
+    ['https://example.com/a-b', 'https://example.com/a.b'],
+    ['https://example.com/Path', 'https://example.com/path'],
+  ]) {
+    const patch = { strings: [expected], identifiers: [expected], labels: [] };
+    await check(`${expected}\f`, [], patch);
+    const r = await check(`${altered}\f`, ['missing_text'], patch);
+    assert.deepEqual(r.missing, [expected], 'B2-exact-identifier');
+  }
+  await check('ALI.SALEM@EXAMPLE.COM\f', [], { strings: ['ali.salem@example.com'], identifiers: ['ali.salem@example.com'], labels: [] });
+  await check('https://EXAMPLE.COM/Path\f', [], { strings: ['https://example.com/Path'], identifiers: ['https://example.com/Path'], labels: [] });
+  await check('ali. salem@ example.com\f', [], { strings: ['ali.salem@example.com'], identifiers: ['ali.salem@example.com'], labels: [] });
   await check('Education\nApproved\ncontent\n\f');
   await check('content Approved\f', ['missing_text', 'extra_text']);
   const ar = { strings: ['خبرة خمس سنوات'], labels: [] };

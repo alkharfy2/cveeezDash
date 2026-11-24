@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { fakeProvider } from '../sanad/llm/fake';
 import { applyMasterCorrection } from '../sanad/cv/correct-master';
-import { validateMaster } from '../sanad/cv/master';
+import { validateMaster, finishMaster } from '../sanad/cv/master';
 import { fixtureMaster } from './sanad-cv-helpers';
 import type { CorrectionOp } from '../sanad/cv/correct-ops';
 
@@ -20,9 +20,9 @@ async function main() {
   assert(invented.ok); assert.equal(invented.master.clauses.find(c => c.id === name)?.verbatim, false); assert(invented.master.reviewRequired);
   const reordered = await run([{ op: 'replace', clauseId: name, text: 'Name Synthetic New' }], 'New Synthetic Name');
   assert(reordered.ok); assert.equal(reordered.master.clauses.find(c => c.id === name)?.verbatim, false);
-  const deleted = await run([{ op: 'delete', clauseId: bullet }], 'Remove the first responsibility.');
+  const deleted = await run([{ op: 'delete', clauseId: bullet }], `Remove ${master.clauses.find(c => c.id === bullet)!.text}`);
   assert(deleted.ok); assert(!deleted.master.clauses.some(c => c.id === bullet)); assert(!deleted.master.sections.experiences[0].bullets.includes(bullet));
-  const removedRole = await run([{ op: 'delete', clauseId: master.sections.experiences[0].title }], 'Remove the first role.');
+  const removedRole = await run([{ op: 'delete', clauseId: master.sections.experiences[0].title }], `Remove ${master.clauses.find(c => c.id === master.sections.experiences[0].title)!.text}`);
   assert(removedRole.ok); assert.equal(removedRole.master.sections.experiences.length, 2);
   assert.equal(removedRole.master.sections.experiences[0].id, 'x2');
   assert(!removedRole.master.clauses.some(c => c.id === bullet)); assert.deepEqual(validateMaster(removedRole.master), []);
@@ -37,8 +37,27 @@ async function main() {
   assert(addRole.ok); assert.equal(addRole.master.sections.experiences[3].start, '2024-00');
   assert.equal(addRole.master.sections.experiences[3].end, '2025-00');
   const dates = master.sections.experiences[0].dates!;
-  const newDates = await run([{ op: 'replace', clauseId: dates, text: '2023 - Present' }], '2023 - Present');
+  const newDates = await run([{ op: 'replace', clauseId: dates, text: '2023 - Present' }], `Change ${master.clauses.find(c => c.id === dates)!.text} to 2023 - Present`);
   assert(newDates.ok); assert.equal(newDates.master.sections.experiences[0].start, '2023-00'); assert.equal(newDates.master.sections.experiences[0].end, 'present');
+  // C5: the company named by the customer binds the target, even if the model copies the new text.
+  const companies = structuredClone(master), companyIds = companies.sections.experiences.map(x => x.company!);
+  ['OldCo', 'OtherCo', 'ThirdCo'].forEach((text, i) => { companies.clauses.find(c => c.id === companyIds[i])!.text = text; }); finishMaster(companies);
+  const companyBefore = structuredClone(companies);
+  const changeCompany = (ops: CorrectionOp[], message = 'Change OldCo to NewCo') => applyMasterCorrection({ providers: [fakeProvider({ ops })], readFile: async () => null }, companies, message, { dataClass: 'customer' });
+  for (const op of [{ op: 'replace' as const, clauseId: companyIds[1], text: 'NewCo' }, { op: 'delete' as const, clauseId: companyIds[1] }])
+    assert.deepEqual(await changeCompany([op]), { ok: false, error: 'ambiguous_target' }, 'C5-wrong-company-target');
+  assert.deepEqual(await changeCompany([{ op: 'replace', clauseId: name, text: 'NewCo' }, { op: 'replace', clauseId: companyIds[1], text: 'NewCo' }]), { ok: false, error: 'ambiguous_target' }, 'C5-whole-correction-rejected');
+  const correctCompany = await changeCompany([{ op: 'replace', clauseId: companyIds[0], text: 'NewCo' }]);
+  assert(correctCompany.ok); assert.equal(correctCompany.changes, 'OldCo → NewCo', 'C5-code-rendered-replace');
+  const byWord = await run([{ op: 'replace', clauseId: master.sections.experiences[0].company!, text: 'NewCo' }], 'Change Imaginary to NewCo');
+  assert(byWord.ok, 'C5-distinct-source-word');
+  assert.equal(changed.changes, `${master.clauses.find(c => c.id === name)!.text} → New Synthetic Person`, 'C5-unique-kind-control');
+  assert.equal(deleted.changes, `− ${master.clauses.find(c => c.id === bullet)!.text}`, 'C5-code-rendered-delete');
+  assert.equal(added.changes, '+ BIM coordination', 'C5-code-rendered-add');
+  const manyOps: CorrectionOp[] = Array.from({ length: 7 }, (_, i) => ({ op: 'add', section: 'skills', kind: 'skill', text: `Added skill ${i}` }));
+  const many = await run(manyOps, manyOps.map(op => op.op === 'add' ? op.text : '').join('\n'));
+  assert(many.ok); assert.equal(many.changes, '+ Added skill 0\n+ Added skill 1\n+ Added skill 2\n+ Added skill 3\n+ Added skill 4\nو 2 تعديلات تانية', 'C5-five-line-summary');
+  assert.deepEqual(companies, companyBefore, 'C5-atomic-target-rejection');
   const invalidOps: CorrectionOp[][] = [
     [{ op: 'replace', clauseId: 'c9999', text: 'No' }], [{ op: 'delete', clauseId: 'c9999' }],
     [{ op: 'add', section: 'skills', kind: 'exp_title', text: 'Engineer' }],

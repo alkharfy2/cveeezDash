@@ -21,7 +21,9 @@ for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) for (let j = 0; j < JOB_POST
   if ('blocked' in email) { assert.equal(email.blocked, 'lang_mismatch'); languageHolds++; continue; }
   outputs++; assert.equal(email.words, wordCount(email.body.text)); assert(email.words <= 120);
   assert(!email.body.text.includes('987654'));
-  if (brief.subjectInstruction) assert.equal(email.subject.text, brief.subjectInstruction);
+  if (j === 0) assert.equal(email.subject.text, 'Site Engineer – Ref SE-12', 'F3-literal-label-stripped');
+  if (j === 1) assert.equal(email.subject.text, brief.title, 'F3-Arabic-title-instruction-resolved');
+  if (j === 2) assert.equal(email.subject.text, 'Cost Accountant / CA-7');
   if (brief.confidential) assert(!email.body.segments.some(s => s.kind === 'job' && s.field === 'employer'));
   const lang = compositionLanguage(brief);
   const ctx = { answers: args.answers, masterAnswers, lang };
@@ -42,6 +44,21 @@ assert.equal(new Set(Array.from({ length: 30 }, (_, n) => {
   const email = composeEmail({ ...args, variantSeed: String(n) }); assert(!('blocked' in email)); return email.body.text;
 })).size, 3);
 assert.equal(new Set(Array.from({ length: 30 }, (_, n) => phrasingVariant(String(n)))).size, 3);
+for (const [instruction, expected] of [
+  ['Put the job title in the subject line.', brief.title],
+  ['Use exactly [ACC-24] as the subject.', '[ACC-24]'],
+  ['Subject line: "Site Engineer – Ref SE-12"', 'Site Engineer – Ref SE-12'],
+  ['العنوان: "ACC-24"', 'ACC-24'], ['الموضوع: "ACC-24"', 'ACC-24'],
+] as const) {
+  const result = composeEmail({ ...args, brief: { ...brief, subjectInstruction: instruction } });
+  assert(!('blocked' in result)); assert.equal(result.subject.text, expected, 'F3/F4-subject-value');
+}
+assert.deepEqual(composeEmail({ ...args, brief: { ...brief, subjectInstruction: 'Follow the special directions in the subject.' } }),
+  { blocked: 'subject_unresolved' }, 'F3-unknown-instruction-held');
+const referenced = composeEmail({ ...args, brief: { ...brief, subjectInstruction: 'Put the job title, code and your name in the subject line.',
+  requestedFields: [{ kind: 'code', label: 'Quote code ACC-24', value: 'ACC-24' }] } });
+assert(!('blocked' in referenced)); assert(referenced.subject.segments.some(s => s.kind === 'clause'));
+assert(referenced.subject.segments.some(s => s.kind === 'job' && s.field === 'code'));
 const confidential = composeEmail({ ...args, brief: { ...brief, confidential: true, employerName: 'Hidden Employer' } });
 assert(!('blocked' in confidential)); assert(!confidential.body.text.includes('Hidden Employer'));
 assert.deepEqual(composeEmail({ ...args, selection: { ...selection, sections: { ...selection.sections, name: null } } }), { blocked: 'no_name' });

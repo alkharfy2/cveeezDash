@@ -5,7 +5,7 @@ import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
 import { tailorFromMaster } from '../sanad/cv/tailor-code';
 import { selectionToCvV2 } from '../sanad/cv/selection-to-cv';
-import { validateTailoredCv, validateMappedCv, expectedPrintedStrings, presetLabels } from '../sanad/cv/validate-cv';
+import { validateTailoredCv, validateMappedCv, expectedPrintedStrings, expectedPrintedIdentifiers, presetLabels } from '../sanad/cv/validate-cv';
 
 let pairs = 0;
 for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) for (let j = 0; j < JOB_POST_FIXTURES.length; j++) {
@@ -18,6 +18,18 @@ for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) for (let j = 0; j < JOB_POST
 const master = validationMaster(), selection = tailorFromMaster(master, validationBrief(), { years: 6 });
 const input = { master, selection, lang: selection.lang };
 const has = (code: string, r: ReturnType<typeof validateTailoredCv>) => assert(!r.ok && r.violations.some(v => v.code === code), `expected ${code}`);
+// B1: an existing id cannot reclassify a course as a certification.
+const courseAsCert = structuredClone(selection), course = master.sections.courses[0];
+courseAsCert.sections.certifications = [{ id: 't99', name: course.name, issuer: null, date: null }];
+const wrongSlot = validateTailoredCv({ ...input, selection: courseAsCert });
+assert(wrongSlot.violations.some(v => v.code === 'clause_wrong_slot' && v.token === course.name && v.path === 'certifications.t99.name'), 'B1-course-reclassification');
+assert(validateTailoredCv(input).ok, 'B1-original-slots-control');
+assert.deepEqual(new Set(expectedPrintedIdentifiers(master, selection, selection.lang)), new Set(master.clauses.filter(c => ['email', 'phone', 'link'].includes(c.kind)).map(c => c.text)), 'B2-contact-expectations');
+for (const control of ['\u00ad', '\u061c']) {
+  const m = selectionToCvV2(master, selection.sections, selection.lang);
+  m.profile.summary[selection.lang] += control;
+  has('invisible_chars', validateMappedCv(input, m));
+}
 const foreign = structuredClone(selection); foreign.sections.skills.push('c9999');
 has('unknown_clause', validateTailoredCv({ ...input, selection: foreign }));
 has('stale_master', validateTailoredCv({ ...input, selection: { ...selection, masterHash: 'stale' } }));

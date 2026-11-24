@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { validationMaster, validationBrief } from './sanad-cv-validation-helpers';
 import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
 import { prepareApplication, readTailored, SANAD_TAILORED_COLLECTION, applicationContentHash, type ApplicationDeps } from '../sanad/cv/application';
@@ -10,13 +10,14 @@ import { finishMaster } from '../sanad/cv/master';
 import { saveMasterVersion, readMaster, setMasterAnswer } from '../sanad/cv/store';
 import { ensureConversation, conversationRef } from '../sanad/funnel/store';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
-import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../sanad/storage/files';
+import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, storeFile } from '../sanad/storage/files';
 import { purgeConversation, RETENTION_DAYS } from '../sanad/funnel/purge';
 import { tinyPdf } from './sanad-funnel-fixtures';
 import { sanadLog } from '../sanad/redact';
 import { fakeProvider } from '../sanad/llm/fake';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
 import { requestMasterTranslation, reviewMasterTranslation } from '../sanad/cv/translate';
+import { checkedInstructions, jobTextHash } from '../sanad/cv/job-brief';
 import { MODEL_LAYER_PROMPT_VERSION } from '../sanad/cv/model-layer';
 
 async function main() {
@@ -72,14 +73,14 @@ async function main() {
     assert.deepEqual(rerendered.approval, approved!.approval);
     assert.notEqual(rerendered.cv?.fileId, ready.cv.fileId);
     assert.equal((await db.doc(`sanad_files/${ready.cv.fileId}`).get()).data()?.status, 'purged');
-    const nextBrief = { ...brief, subjectInstruction: 'Mechanical Engineer' };
+    const nextBrief = { ...brief, subjectInstruction: 'Subject: Mechanical Engineer' };
     const edited = await prepare('ready', { buildBrief: async () => nextBrief });
     assert.equal(edited.status, 'ready'); assert.equal(edited.approval, null); assert.notEqual(edited.contentHash, ready.contentHash);
     await seed('unapproved', { approved: false });
     const unapproved = await prepare('unapproved'); assert.equal(unapproved.status, 'blocked'); assert(unapproved.reasons.includes('master_not_approved'));
     const changed = structuredClone(master); changed.version++; changed.clauses[0].text = 'Changed Synthetic Name'; finishMaster(changed);
     assert((await saveMasterVersion(db, 'ready', ready.subjectId, changed, { expectedVersion: 1, nowMs, origin: 'customer_edit' })).ok);
-    assert.equal((await readTailored(db, 'ready_app', { master: changed }))?.status, 'stale');
+    assert.equal((await readTailored(db, 'ready_app', { master: changed }))?.status, 'blocked', 'E1-current-master-must-be-approved');
     await seed('answer');
     const salary = { ...brief, requestedFields: [{ kind: 'expected_salary' as const, label: 'expected salary', value: null }] };
     const needs = await prepare('answer', { buildBrief: async () => salary });
@@ -87,9 +88,56 @@ async function main() {
     assert(!needs.email?.body.text.includes('987654'));
     assert((await setMasterAnswer(db, 'answer', 'expected_salary', { text: '14000 EGP', atMs: nowMs, inboundId: 'salary' })).ok);
     const answered = await prepare('answer', { buildBrief: async () => salary }); assert.equal(answered.status, 'ready'); assert(answered.email?.body.text.includes('14000 EGP'));
+    // F10 answers are inputs even while the master hash is unchanged; never carry old approval.
+    await db.doc(`${SANAD_TAILORED_COLLECTION}/answer_app`).update({ approval: { contentHash: answered.contentHash, atMs: nowMs, by: 'customer' } });
+    assert((await setMasterAnswer(db, 'answer', 'expected_salary', { text: '16000 EGP', atMs: nowMs + 1, inboundId: 'new-salary' })).ok);
+    const reanswered = await prepare('answer', { buildBrief: async () => salary });
+    assert.equal(reanswered.status, 'ready'); assert(reanswered.email?.body.text.includes('16000 EGP'));
+    assert.notEqual(reanswered.contentHash, answered.contentHash); assert.equal(reanswered.approval, null, 'F10-answer-change-invalidates-approval');
     const doc = await readMaster(db, 'answer'); assert(doc);
     assert((await saveMasterVersion(db, 'answer', doc.subjectId, { ...master, version: 2 }, { expectedVersion: 1, nowMs, origin: 'customer_edit' })).ok);
-    assert.equal((await readMaster(db, 'answer'))?.answers.expected_salary?.text, '14000 EGP');
+    assert.equal((await readMaster(db, 'answer'))?.answers.expected_salary?.text, '16000 EGP');
+    // E1 display reads fail closed after legal/control changes and revoked master approval.
+    for (const reason of ['stopped', 'erasure', 'purge', 'master_not_approved'] as const) {
+      const id = `read-${reason}`; await seed(id); const result = await prepare(id);
+      await db.doc(`${SANAD_TAILORED_COLLECTION}/${id}_app`).update({ approval: { contentHash: result.contentHash, atMs: nowMs, by: 'customer' } });
+      if (reason === 'master_not_approved') await db.doc(`sanad_cv_masters/${id}`).update({ approval: null });
+      else await conversationRef(db, id).update(reason === 'stopped' ? { 'state.stoppedAtMs': nowMs }
+        : reason === 'erasure' ? { 'state.erasureRequestedAtMs': nowMs } : { purge: { dueAtMs: nowMs } });
+      const read = await readTailored(db, `${id}_app`, { master });
+      assert.equal(read?.status, 'blocked'); assert.equal(read?.approval, null);
+      assert.deepEqual(read?.reasons, [reason === 'erasure' || reason === 'purge' ? 'subject_unavailable' : reason], `E1-${reason}`);
+    }
+    for (const unresolved of ['field_not_verbatim', 'subject_not_verbatim'] as const) {
+      const id = `unverified-${unresolved}`; await seed(id);
+      const prior = await prepare(id);
+      await db.doc(`${SANAD_TAILORED_COLLECTION}/${id}_app`).update({ approval: { contentHash: prior.contentHash, atMs: nowMs, by: 'customer' } });
+      const hold = await prepare(id, { buildBrief: async () => ({ ...brief, flags: [unresolved] }) });
+      assert.equal(hold.status, 'needs_review'); assert(hold.reasons.includes('requested_field_unverified'), 'F1-unverified-request-holds-email');
+      assert.equal(hold.approval, null, 'F1-unverified-request-requires-new-review');
+    }
+    // F1 planted parser output: dropping a non-verbatim salary label must not make the email ready.
+    await seed('salary-rejected');
+    const salaryPost = 'Accountant required. State your expected salary. Send your CV to hr@acme.com.';
+    await db.doc('sanad_postings/salary-rejected').update({ title: 'Accountant', description: salaryPost });
+    const rejectedFlags = new Set<import('../sanad/cv/job-brief').JobBrief['flags'][number]>();
+    const rejectedFields = checkedInstructions({ subjectInstruction: null, requestedFields: [
+      { kind: 'expected_salary', label: 'Tell us your salary expectation', value: null },
+    ] }, salaryPost, rejectedFlags);
+    const rejectedSalary = await prepare('salary-rejected', { buildBrief: async () => ({ ...brief, ...rejectedFields,
+      title: 'Accountant', textHash: jobTextHash(salaryPost), flags: [...rejectedFlags] }) });
+    assert.equal(rejectedSalary.status, 'needs_review'); assert(rejectedSalary.reasons.includes('requested_field_unverified'), 'F1-planted-salary-requirement');
+    await seed('unknown-subject');
+    const subjectHold = await prepare('unknown-subject', { buildBrief: async () => ({ ...brief, subjectInstruction: 'Follow the special subject directions.' }) });
+    assert.equal(subjectHold.status, 'needs_review'); assert(subjectHold.reasons.includes('subject_unresolved'), 'F3-unresolved-subject-hold');
+    await seed('kit-unverified', { channel: 'kit' });
+    assert.equal((await prepare('kit-unverified', { buildBrief: async () => ({ ...brief, flags: ['field_not_verbatim'] }) })).status, 'ready', 'F1-kit-does-not-use-requested-fields');
+    await seed('answer-approval');
+    const awaitingAnswer = await prepare('answer-approval', { buildBrief: async () => salary });
+    await db.doc(`${SANAD_TAILORED_COLLECTION}/answer-approval_app`).update({ approval: { contentHash: awaitingAnswer.contentHash, atMs: nowMs, by: 'customer' } });
+    const stillAwaiting = await prepare('answer-approval', { buildBrief: async () => salary });
+    assert.equal(stillAwaiting.contentHash, awaitingAnswer.contentHash); assert.equal(stillAwaiting.status, 'needs_answer');
+    assert.equal(stillAwaiting.approval, null, 'E2-needs-answer-never-carries-approval');
     await seed('unparsed-email'); await seed('unparsed-kit', { channel: 'kit' });
     assert((await prepare('unparsed-email', { buildBrief: async () => ({ ...brief, parseOk: false }) })).reasons.includes('brief_unparsed'));
     const kit = await prepare('unparsed-kit', { buildBrief: async () => ({ ...salary, parseOk: false }) });
@@ -102,6 +150,9 @@ async function main() {
     await seed('translation');
     const translation = await prepare('translation', { buildBrief: async () => ({ ...brief, language: 'ar' }) });
     assert.equal(translation.status, 'needs_translation'); assert(translation.reviewReasons.includes('translation'));
+    await db.doc(`${SANAD_TAILORED_COLLECTION}/translation_app`).update({ approval: { contentHash: translation.contentHash, atMs: nowMs, by: 'customer' } });
+    const pendingTranslation = await prepare('translation', { buildBrief: async () => ({ ...brief, language: 'ar' }) });
+    assert.equal(pendingTranslation.approval, null, 'E2-needs-translation-never-carries-approval');
     assert.equal(translation.cv, null, 'pending translations never render or publish a PDF');
     const translator = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
       .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: `ترجمة ${c.text}` })) }));
@@ -125,8 +176,49 @@ async function main() {
     assert.equal(over.status, 'blocked'); assert(over.reasons.includes('page_limit')); assert.equal(pageRenders, 4);
     await seed('gate-error');
     assert.equal((await prepare('gate-error', { gate: async () => { throw new Error('synthetic'); } })).status, 'blocked');
+    assert.equal((await prepare('gate-error')).status, 'ready', 'F8-transient-gate-error-retries');
+    // E3/F9: emulate a worker dying at publication, after staging the new file.
+    await seed('crash'); const original = await prepare('crash');
+    await conversationRef(db, 'crash').update({ 'state.onboarding.answers.salaryFloorEgp': 4321 });
+    const appRef = db.doc(`${SANAD_TAILORED_COLLECTION}/crash_app`);
+    let sawStaged = false;
+    const crashingDb = new Proxy(db, { get(target, key) {
+      if (key === 'runTransaction') return (fn: Parameters<Firestore['runTransaction']>[0]) => target.runTransaction(async tx =>
+        fn(new Proxy(tx, { get(transaction, operation) {
+          if (operation === 'set') return (ref: { path: string }, data: Record<string, unknown>) => {
+            if (ref.path === appRef.path && !data.preparation) {
+              const placeholder = data; // publication is the injected crash boundary
+              assert(placeholder); throw new Error('synthetic-publication-crash');
+            }
+            return transaction.set(ref as never, data);
+          };
+          const value = Reflect.get(transaction, operation); return typeof value === 'function' ? value.bind(transaction) : value;
+        } })));
+      const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+    } }) as Firestore;
+    await assert.rejects(prepare('crash', { db: crashingDb }), /synthetic-publication-crash/);
+    const placeholder = (await appRef.get()).data()!;
+    assert.equal(placeholder.cv.fileId, original.cv!.fileId, 'E3-claim-keeps-previous-CV');
+    sawStaged = placeholder.preparation.stagedFileIds.length > 1;
+    assert(sawStaged, 'F9-upload-recorded-before-publication');
+    // A process crash also skips finally. Plant that exact active staged-file state.
+    const staged = await storeFile({ db, store: blobStore }, { kind: 'pdf', subjectKey: original.subjectId,
+      bytes: tinyPdf(), contentType: 'application/pdf' }); assert(!staged.error);
+    await appRef.update({ 'preparation.stagedFileIds': [...placeholder.preparation.stagedFileIds, staged.fileId] });
+    const recovered = await prepare('crash', { clock: () => nowMs + 90_001 });
+    assert.equal(recovered.status, 'ready');
+    for (const id of [original.cv!.fileId, staged.fileId]) assert.equal((await db.doc(`sanad_files/${id}`).get()).data()?.status, 'purged', 'F9-recovery-purges-superseded-and-staged');
+    // F9 cleanup remains owned if the worker stops after publication, before old blob deletion.
+    await seed('cleanup-crash'); const cleanupOld = await prepare('cleanup-crash');
+    await conversationRef(db, 'cleanup-crash').update({ 'state.onboarding.answers.salaryFloorEgp': 987 });
+    const cleanupNew = await prepare('cleanup-crash', { blobStore: { ...blobStore, delete: async () => { throw new Error('synthetic-delete-outage'); } } });
+    const cleanupRef = db.doc(`${SANAD_TAILORED_COLLECTION}/cleanup-crash_app`);
+    assert((await cleanupRef.get()).data()?.cleanupFileIds.includes(cleanupOld.cv!.fileId), 'F9-cleanup-owned-after-publish');
+    assert.deepEqual(await prepare('cleanup-crash'), cleanupNew, 'F9-cached-claim-resumes-cleanup');
+    assert.equal((await db.doc(`sanad_files/${cleanupOld.cv!.fileId}`).get()).data()?.status, 'purged');
+    assert.deepEqual((await cleanupRef.get()).data()?.cleanupFileIds, []);
     await seed('validator');
-    const bad = await prepare('validator', { buildBrief: async () => ({ ...brief, subjectInstruction: 'Invented Subject' }) });
+    const bad = await prepare('validator', { buildBrief: async () => ({ ...brief, subjectInstruction: 'Subject: Invented Subject' }) });
     assert.equal(bad.status, 'blocked'); assert(bad.reasons.includes('validator')); assert(bad.validation!.violations.length > 0);
     await seed('gate-problem');
     const problem = await prepare('gate-problem', { gate: async () => ({ ok: false, pages: 1, missing: [], extra: [], minFontPt: 10, warnings: [],

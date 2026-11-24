@@ -38,3 +38,35 @@ export function answerRequestedFields(brief: JobBrief, ctx: RequestedContext): {
   }
   return { lines, needsAnswer };
 }
+
+/** Strip presentation labels/quotes while preserving punctuation inside the literal subject. */
+export function literalSubject(instruction: string): string | null {
+  const unquote = (s: string) => s.trim().replace(/^["'“«]|["'”»]$/gu, '').trim();
+  const clean = (s: string) => unquote(unquote(s).replace(/^(?:subject(?: line)?|العنوان|الموضوع)\s*[:：]\s*/iu, ''));
+  const outerQuoted = /^["'“«].*["'”»]$/u.test(instruction.trim());
+  const raw = unquote(instruction);
+  const labelled = /^(?:subject(?: line)?|العنوان|الموضوع)\s*[:：]\s*(.+)$/iu.exec(raw);
+  if (labelled) return clean(labelled[1]);
+  if (outerQuoted) return clean(raw);
+  const quoted = /["'“«]([^"'”»]+)["'”»]|(\[[^\]]+\])/u.exec(raw);
+  if (quoted) return clean(quoted[1] ?? quoted[2]);
+  const asSubject = /^(?:please\s+)?(?:use(?: exactly)?|put|write)\s+(.+?)\s+as (?:the )?subject(?: line)?[.!]?$/iu.exec(raw);
+  if (asSubject && !/job title|name|code|reference|ref\b/iu.test(asSubject[1])) return clean(asSubject[1]);
+  return null;
+}
+export function subjectSegments(brief: JobBrief, name: Segment | null): Segment[] | null {
+  const instruction = brief.subjectInstruction;
+  if (!instruction) return [template(`subject.${brief.language === 'ar' ? 'ar' : 'en'}`), { kind: 'job', field: 'title', text: brief.title }];
+  const literal = literalSubject(instruction);
+  if (literal) return [{ kind: 'job', field: 'subject', text: literal }];
+  const title = /job title|position title|اسم الوظيفة|اسم الوظيفه|المسمى الوظيفي/iu.test(instruction);
+  const code = /\b(?:code|reference|ref)\b|كود|رمز|مرجع/iu.test(instruction);
+  const applicant = /(?:applicant(?:['’]s)?|your)\s+name|اسم المتقدم|اسم مقدم الطلب|اسمك/iu.test(instruction);
+  const codeValue = brief.requestedFields.find(f => f.kind === 'code' && f.value)?.value;
+  if ((!title && !code && !applicant) || (title && !brief.title) || (code && !codeValue) || (applicant && !name)) return null;
+  const parts: Segment[] = [];
+  if (title) parts.push({ kind: 'job', field: 'title', text: brief.title });
+  if (code) { if (parts.length) parts.push(template('join.space')); parts.push({ kind: 'job', field: 'code', text: codeValue! }); }
+  if (applicant) { if (parts.length) parts.push(template('join.space')); parts.push(name!); }
+  return parts;
+}

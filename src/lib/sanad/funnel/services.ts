@@ -21,6 +21,7 @@ export interface FunnelServicesContext {
   subjectId: string; blobStore: SanadBlobStore; moderatorActive(): Promise<boolean>;
   llm?: FunnelLlm; search?: PreviewDeps['search'] | null;
   renderMaster?: MasterRenderer;
+  gate?: typeof import('../cv/pdf-gate').checkCvPdf;
 }
 export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices {
   const { db, env, nowMs, convId, numberHash, subjectId, blobStore } = ctx;

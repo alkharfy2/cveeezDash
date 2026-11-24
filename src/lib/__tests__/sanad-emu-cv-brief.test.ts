@@ -58,6 +58,11 @@ async function main() {
     const unused = fakeProvider(fixture.golden);
     assert.deepEqual(await buildJobBrief({ db, providers: [unused] }, 'fail', { nowMs: 101 }), failure);
     assert.equal(unused.calls.length, 0);
+    const recovered = await buildJobBrief({ db, providers: [unused] }, 'fail', { nowMs: 31 * 60_000 });
+    assert(recovered.parseOk, 'F7-failed-parse-retries-after-30-minutes'); assert.equal(unused.calls.length, 1);
+    await pref.update({ confidential: true, employerName: 'Acme', title: 'Current title' });
+    const freshMetadata = await buildJobBrief(deps, 'test', { nowMs: 32 * 60_000 });
+    assert.equal(freshMetadata.employerName, null, 'F5-current-confidentiality'); assert.equal(freshMetadata.title, 'Current title');
     console.log('✓ emulator: brief create/reuse, invalidation, concurrent creates and stale-worker hash fence');
   } finally { await db.terminate(); await deleteApp(app); }
 }

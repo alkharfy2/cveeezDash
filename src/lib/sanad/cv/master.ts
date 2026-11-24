@@ -42,11 +42,12 @@ export function finishMaster(master: MasterCv): MasterCv {
   refreshDates(master);
   master.lang = dominantClauseLang(master.clauses);
   master.reviewReasons = [
+    ...(master.source.truncated ? ['truncated_intake' as const] : []),
     ...(!master.source.textLayer ? ['no_text_layer' as const] : []),
     ...(master.source.kinds.includes('voice_transcript') ? ['voice_source' as const] : []),
     ...(master.clauses.some(c => c.verbatim === false) ? ['not_verbatim' as const] : []),
   ];
-  master.reviewRequired = master.clauses.some(c => c.verbatim !== true);
+  master.reviewRequired = !!master.source.truncated || master.clauses.some(c => c.verbatim !== true);
   master.hash = masterHash(master);
   return master;
 }
@@ -70,8 +71,8 @@ const masterSchema = z.object({
   lang: z.enum(['ar', 'en', 'mixed']), clauses: z.array(z.object({ id, kind: z.enum(CLAUSE_KINDS), lang: z.enum(['ar', 'en']),
     text: z.string().min(1), verbatim: z.boolean().nullable(), origin: z.enum(['extracted', 'customer_edit']) }).strict()).max(1000),
   sections: sectionsSchema,
-  source: z.object({ kinds: z.array(z.enum(['pdf', 'image', 'text', 'voice_transcript'])).min(1), textLayer: z.boolean(), promptVersion: z.string().min(1) }).strict(),
-  reviewRequired: z.boolean(), reviewReasons: z.array(z.enum(['not_verbatim', 'no_text_layer', 'voice_source'])),
+  source: z.object({ kinds: z.array(z.enum(['pdf', 'image', 'text', 'voice_transcript'])).min(1), textLayer: z.boolean(), promptVersion: z.string().min(1), truncated: z.boolean().optional() }).strict(),
+  reviewRequired: z.boolean(), reviewReasons: z.array(z.enum(['not_verbatim', 'no_text_layer', 'voice_source', 'truncated_intake'])),
 }).strict();
 /** Safe before every persistence boundary; problems contain paths/codes only, never customer text. */
 export function validateMaster(master: MasterCv): string[] {

@@ -83,7 +83,7 @@ export async function POST(request: NextRequest) {
       for (const pair of exitGatePairs()) {
         const post = JOB_POST_FIXTURES.find(p => p.id === pair.postId)!;
         pairs.push(await buildTailorDemo({ db }, { fixtureId: pair.fixtureId, brief: fixtureBrief(post),
-          postText: `${post.title}\n${post.employerName ?? ''}\n${post.description}`, modelLayer: true, nowMs: Date.now() }));
+          postText: `${post.title}\n${post.confidential ? '' : post.employerName ?? ''}\n${post.description}`, modelLayer: true, nowMs: Date.now() }));
       }
       return reply({ pairs });
     }
@@ -95,7 +95,7 @@ export async function POST(request: NextRequest) {
     const data = posting?.data();
     const brief = post ? fixtureBrief(post) : await buildJobBrief({ db }, input.post.id, { nowMs: Date.now() });
     return reply(await buildTailorDemo({ db }, { fixtureId: input.fixtureId, brief,
-      postText: post ? `${post.title}\n${post.employerName ?? ''}\n${post.description}` : `${data?.title ?? ''}\n${data?.employerName ?? ''}\n${data?.description ?? ''}`,
+      postText: post ? `${post.title}\n${post.confidential ? '' : post.employerName ?? ''}\n${post.description}` : `${data?.title ?? ''}\n${data?.confidential ? '' : data?.employerName ?? ''}\n${data?.description ?? ''}`,
       modelLayer: input.modelLayer, nowMs: Date.now() }));
   } catch { return failure(); }
 }

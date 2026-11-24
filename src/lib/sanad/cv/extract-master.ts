@@ -1,7 +1,7 @@
 import { callStructured } from '../llm/types';
 import type { ExtractDeps } from '../funnel/extract';
 import { prepareCvInput } from '../funnel/prepare-cv-input';
-import { FUNNEL_LIMITS, type CvPart } from '../funnel/types';
+import { FUNNEL_LIMITS, truncateCvText, type CvPart } from '../funnel/types';
 import { type ClauseKind, type MasterCv, type MasterOutcome } from './types';
 import { finishMaster, makeClause, validateMaster } from './master';
 import { verbatimChecker } from './verbatim';
@@ -23,7 +23,7 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
   if (!raw.isCv) return { ok: false, error: 'not_cv' };
   const clauses: MasterCv['clauses'] = [], check = verbatimChecker(sourceText, hasText, pdfText);
   const add = (kind: ClauseKind, value: string | null): string | null => {
-    const clause = makeClause(`c${clauses.length + 1}`, kind, value, 'extracted', check);
+    const clause = makeClause(`c${clauses.length + 1}`, kind, value, 'extracted', text => check(text, kind));
     if (!clause) return null; clauses.push(clause); return clause.id;
   };
   const list = (kind: ClauseKind, values: string[], cap: number) => values.filter(v => v.trim()).slice(0, cap)
@@ -48,6 +48,21 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
     name: add('language_name', x.name)!, level: add('language_level', x.level) }));
   const projects = raw.projects.filter(x => x.name.trim()).slice(0, 8).map((x, i) => ({ id: `p${i + 1}`,
     name: add('project_name', x.name)!, description: add('project_desc', x.description) }));
+  // Validate grouping independently of model item order. A reversed chronological order is fine.
+  if (hasText) {
+    const lines = sourceText.split(/\r?\n/u).filter(line => line.trim());
+    const grouped = (anchors: (string | null)[], ids: (string | null)[]) => {
+      const required = anchors.filter((id): id is string => !!id).map(id => clauses.find(c => c.id === id)!);
+      const together = lines.some((_, start) => {
+        const window = lines.slice(start, start + 6).join('\n');
+        const inWindow = verbatimChecker(window, true, pdfText ? window : '');
+        return required.every(c => inWindow(c.text, c.kind));
+      });
+      if (!together) for (const id of ids) { const clause = clauses.find(c => c.id === id); if (clause) clause.verbatim = false; }
+    };
+    for (const x of experiences) grouped([x.title, x.company, x.dates], [x.title, x.company, x.location, x.dates, ...x.bullets]);
+    for (const x of education) grouped([x.degree, x.field, x.institution, x.dates], [x.degree, x.field, x.institution, x.dates, ...x.notes]);
+  }
   const master = finishMaster({ schemaVersion: 1, version: 1, hash: '', lang: 'mixed', clauses,
     sections: { name, headline, summary, contact, experiences, education, certifications, courses, skills, languages, projects },
     source, reviewRequired: false, reviewReasons: [] });
@@ -60,13 +75,15 @@ export async function extractMasterCv(deps: ExtractDeps, parts: CvPart[],
   catch { return { ok: false, error: 'precheck' }; }
   if (!input.ok) return { ok: false, error: 'precheck' };
   if (!input.hasText && !input.images.length && !input.documents.length) return { ok: false, error: 'unreadable' };
+  const bounded = truncateCvText(input.texts.join('\n\n'), FUNNEL_LIMITS.maxCvTextChars);
+  const truncated = bounded.truncated || parts.some(p => p.truncated);
   const result = await callStructured(deps.providers, {
     label: 'sanad.master-extract', system,
-    user: `<<<CV>>>\n${input.texts.join('\n\n').slice(0, FUNNEL_LIMITS.maxCvTextChars)}\n<<<END>>>`,
+    user: `<<<CV>>>\n${bounded.text}\n<<<END>>>`,
     dataClass: input.dataClass, images: input.images, documents: input.documents,
     schema: MasterRawSchema, jsonSchema: masterJsonSchema, maxTokens: 6000,
   }, deps.env);
   if (!result.value) return { ok: false, error: result.error === 'invalid_request' ? 'unreadable' : result.error ?? 'unavailable' };
   return masterFromRaw(result.value, { kinds: [...new Set(parts.map(p => p.kind))], textLayer: !input.missingTextLayer,
-    promptVersion: MASTER_PROMPT_VERSION }, input.sourceText, input.hasText, input.pdfText);
+    promptVersion: MASTER_PROMPT_VERSION, ...(truncated ? { truncated: true } : {}) }, input.sourceText, input.hasText, input.pdfText);
 }

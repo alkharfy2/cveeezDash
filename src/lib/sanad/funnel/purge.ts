@@ -107,7 +107,9 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
   try {
     const doc = lease.doc;
     // Recheck under the lease: the candidate query may have raced a new inbound or activation.
-    if (reason === 'retention' && (doc.state.paid !== null || doc.purge !== null
+    const sub = reason === 'retention' ? (await db.collection('sanad_subscriptions').doc(convId).get()).data() : null;
+    const entitled = sub?.status === 'active' && sub.endsAtMs > nowMs && sub.expiredAtMs == null;
+    if (reason === 'retention' && (entitled || doc.purge !== null
       || typeof doc.state.lastGenuineInboundMs !== 'number'
       || doc.state.lastGenuineInboundMs > nowMs - RETENTION_DAYS * DAY_MS)) return result;
     const requestMs = doc.purge?.dueAtMs ?? doc.state.erasureRequestedAtMs;
@@ -202,10 +204,15 @@ export async function runSanadPurge(deps: PurgeDeps, nowMs: number, opts: { limi
       if (expired() || attempted.size >= limit) break;
       const snap = await query.get();
       if (snap.empty) break;
+      // Exempt current subscribers before counting the work limit; they must not starve expired subjects.
+      const subscriptions = reason === 'retention' ? await deps.db.getAll(...snap.docs.map(doc =>
+        deps.db.collection('sanad_subscriptions').doc(doc.id))) : [];
+      const entitled = new Set(subscriptions.filter(sub => {
+        const data = sub.data(); return data?.status === 'active' && data.endsAtMs > nowMs && data.expiredAtMs == null;
+      }).map(sub => sub.id));
       for (const doc of snap.docs) {
         if (expired() || attempted.size >= limit) break;
-        if (attempted.has(doc.id)) continue;
-        if (reason === 'retention' && doc.data().state.paid !== null) continue;
+        if (attempted.has(doc.id) || entitled.has(doc.id)) continue;
         if (reason === 'retention' && doc.data().purge !== null) continue;
         attempted.add(doc.id);
         try {

@@ -3,7 +3,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
-import { parseJobPost, MAX_POST_CHARS } from '../jobs/parse';
+import { parseJobPost, MAX_POST_CHARS, SANAD_PARSE_PROMPT_VERSION } from '../jobs/parse';
 import { extractSkills, extractCertificateMentions } from '../jobs/requirements-extract';
 import { SANAD_ROLES, classifyRole, type SanadRoleId } from '../jobs/roles';
 import { getSanadLlmProviders } from '../llm/providers';
@@ -27,14 +27,16 @@ export interface BriefDeps {
 }
 /** Normalize presentation whitespace/NFKC, preserving case and punctuation of literal application codes. */
 export const jobTextHash = (description: string): string => createHash('sha256').update(collapseText(description.normalize('NFKC'))).digest('hex');
-/** Letter counts exclude contacts/URLs. A minority script needs >=20% of letters to count as mixed. */
+/** Explicit instructions win. Otherwise count prose, excluding vocabulary tokens and contacts. */
 export function detectJobLanguage(text: string): JobBrief['language'] {
-  const clean = stripContacts(text);
+  const arInstruction = /بالعربي|بالعربى|باللغة العربية|باللغه العربيه|in Arabic|Arabic (?:CV|email)/iu.exec(text);
+  const enInstruction = /بالانجليزي|بالإنجليزي|باللغة الإنجليزية|باللغه الانجليزيه|in English|English (?:CV|email)/iu.exec(text);
+  if (arInstruction || enInstruction) return (arInstruction?.index ?? -1) > (enInstruction?.index ?? -1) ? 'ar' : 'en';
+  const clean = stripContacts(text).replace(/[\p{L}\p{N}]+/gu, token =>
+    /^[A-Z][A-Z\d]+$/.test(token) || extractSkills(token).length || extractCertificateMentions(token).length ? ' ' : token);
   const ar = (clean.match(/(?=\p{Script=Arabic})\p{L}/gu) ?? []).length;
   const en = (clean.match(/(?=\p{Script=Latin})\p{L}/gu) ?? []).length;
-  if (!ar) return 'en';
-  if (!en) return 'ar';
-  return Math.min(ar, en) / (ar + en) >= .2 ? 'mixed' : ar > en ? 'ar' : 'en';
+  return ar === en && ar > 0 ? 'mixed' : ar > en ? 'ar' : 'en';
 }
 function stripContacts(text: string): string {
   return text.replace(/https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:[a-z\d-]+\.)+[a-z]{2,}(?:\/\S*)?/giu, ' ')
@@ -65,6 +67,7 @@ function postingData(data: FirebaseFirestore.DocumentData | undefined): Posting 
 }
 /** Recover the post's spelling/punctuation, even if the model changed case or Arabic letter forms. */
 export function postVerbatimSpan(source: string, proposed: string): string | null {
+  if (proposed && source.includes(proposed)) return proposed;
   const needle = normalizeVerbatim(proposed);
   if (!needle) return null;
   // Retain original character offsets while normalizing. This also handles Arabic's attached و.
@@ -83,26 +86,62 @@ export function postVerbatimSpan(source: string, proposed: string): string | nul
   return normalizeVerbatim(span) === normalizeVerbatim(proposed) ? span : null;
 }
 function storedBrief(data: FirebaseFirestore.DocumentData | undefined): JobBrief | undefined {
-  if (!data) return undefined;
-  const { updatedAtMs: _time, ...brief } = data;
+  if (!data?.textHash) return undefined;
+  const { updatedAtMs: _time, parseAttemptAtMs: _attemptTime, parseAttemptDay: _day, parseAttempts: _attempts, ...brief } = data;
   return brief as JobBrief;
+}
+/** A code belongs to its instruction, never to an unrelated salary sentence nearby. */
+export function codeValueBound(description: string, label: string, value: string | null): boolean {
+  if (!value || !label) return false;
+  let at = description.indexOf(label);
+  while (at >= 0) {
+    if (label.includes(value)) return true;
+    const after = description.slice(at + label.length, at + label.length + 60).split(/[.!?;؛\n\r]/u)[0];
+    if (after.includes(value)) return true;
+    at = description.indexOf(label, at + 1);
+  }
+  return false;
+}
+/** Subjects preserve punctuation and case. Normalized prose recovery cannot alter a literal. */
+export function exactSubjectSpan(source: string, value: string): string | null {
+  if (value && source.includes(value)) return value;
+  if (value.trim()) {
+    const pattern = value.trim().split(/\s+/u).map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('\\s+');
+    const whitespaceMatch = new RegExp(pattern, 'u').exec(source)?.[0];
+    if (whitespaceMatch && collapseText(whitespaceMatch) === collapseText(value)) return whitespaceMatch;
+  }
+  const span = postVerbatimSpan(source, value);
+  return span && collapseText(span) === collapseText(value) ? span : null;
 }
 export function checkedInstructions(input: Pick<JobBrief, 'subjectInstruction' | 'requestedFields'>, description: string,
   flags: Set<JobBrief['flags'][number]>): Pick<JobBrief, 'subjectInstruction' | 'requestedFields'> {
   let subjectInstruction = input.subjectInstruction;
   if (subjectInstruction) {
-    subjectInstruction = postVerbatimSpan(description, subjectInstruction);
+    subjectInstruction = exactSubjectSpan(description, subjectInstruction);
     if (!subjectInstruction) flags.add('subject_not_verbatim');
   }
   const requestedFields = input.requestedFields.flatMap(field => {
     const label = postVerbatimSpan(description, field.label);
     // Identifiers require literal case/punctuation even on a normalization-equivalent cache hit.
-    const valid = label && (field.kind !== 'code' || (!!field.value && description.includes(field.value)));
+    const valid = label && (field.kind !== 'code' || codeValueBound(description, label, field.value));
     if (!valid) flags.add('field_not_verbatim');
     return valid ? [{ ...field, label: label! }] : [];
   });
   return { subjectInstruction, requestedFields };
 }
+
+function currentMetadata(brief: JobBrief, post: Posting): JobBrief {
+  const role = post.roleId && Object.hasOwn(SANAD_ROLES, post.roleId) ? post.roleId : classifyRole(post.title);
+  const roleIds = role ? [role] : [];
+  return { ...brief, title: post.title, employerName: post.confidential ? null : post.employerName ?? null,
+    confidential: post.confidential ?? false, language: detectJobLanguage(`${post.title}\n${post.description}`),
+    roleIds, track: post.track ?? null, keywords: jobKeywords(post.title, post.description, roleIds) };
+}
+const cacheValid = (brief: JobBrief | undefined, textHash: string) => brief?.textHash === textHash
+  && brief.briefVersion === BRIEF_VERSION && brief.parseVersion === SANAD_PARSE_PROMPT_VERSION;
+const retryDue = (data: FirebaseFirestore.DocumentData | undefined, nowMs: number) =>
+  nowMs - (data?.updatedAtMs ?? 0) >= 30 * 60_000
+  && (data?.parseAttemptDay !== Math.floor(nowMs / 86_400_000) || (data?.parseAttempts ?? 0) < 3);
 
 export async function buildJobBrief(deps: BriefDeps, postingId: string, { nowMs }: { nowMs: number }): Promise<JobBrief> {
   if (!/^[A-Za-z0-9_-]{1,200}$/.test(postingId)) throw new Error('Invalid posting id');
@@ -111,13 +150,24 @@ export async function buildJobBrief(deps: BriefDeps, postingId: string, { nowMs 
   // Bounded retry if the posting changes while a model call is in flight. Never return that stale parse.
   for (let attempt = 0; attempt < 3; attempt++) {
     const snap = await postRef.get(), post = postingData(snap.data()), textHash = jobTextHash(post.description);
-    const cached = storedBrief((await briefRef.get()).data());
-    if (cached?.textHash === textHash && cached.briefVersion === BRIEF_VERSION) {
-      const flags = new Set(cached.flags);
-      return { ...cached, ...checkedInstructions(cached, post.description, flags), flags: [...flags] };
+    const cacheData = (await briefRef.get()).data(), cached = storedBrief(cacheData);
+    if (cacheValid(cached, textHash) && (cached!.parseOk || !retryDue(cacheData, nowMs))) {
+      const flags = new Set(cached!.flags);
+      return currentMetadata({ ...cached!, ...checkedInstructions(cached!, post.description, flags), flags: [...flags] }, post);
     }
-    const result = await parseJobPost({ rawText: post.description, env: deps.env,
-      providers: deps.providers ?? getSanadLlmProviders(deps.env, { db: deps.db, pool: 'free' }) });
+    // Reserve an attempt transactionally, so concurrent workers cannot exceed the daily cap.
+    const reserved = await deps.db.runTransaction(async tx => {
+      const [latest, old] = await Promise.all([tx.get(postRef), tx.get(briefRef)]);
+      if (!latest.exists || !latest.updateTime?.isEqual(snap.updateTime!)) return false;
+      const data = old.data(), day = Math.floor(nowMs / 86_400_000);
+      const attempts = data?.parseAttemptDay === day ? data.parseAttempts ?? 0 : 0;
+      if (attempts >= 3) return false;
+      tx.set(briefRef, { ...data, parseAttemptDay: day, parseAttempts: attempts + 1, parseAttemptAtMs: nowMs });
+      return true;
+    });
+    const result = reserved ? await parseJobPost({ rawText: post.description, env: deps.env,
+      providers: deps.providers ?? getSanadLlmProviders(deps.env, { db: deps.db, pool: 'free' }) })
+      : { parsed: null, flags: [] as string[], promptVersion: SANAD_PARSE_PROMPT_VERSION };
     const flags = new Set<JobBrief['flags'][number]>();
     if (!result.parsed) flags.add('parse_failed');
     if (result.flags.includes('truncated') || post.description.length > MAX_POST_CHARS) flags.add('truncated');
@@ -135,9 +185,8 @@ export async function buildJobBrief(deps: BriefDeps, postingId: string, { nowMs 
       // Firestore's MVCC fence also catches A -> B -> A edits and metadata changes.
       if (!latest.exists || !latest.updateTime?.isEqual(snap.updateTime!)) return null;
       const existing = storedBrief(old.data());
-      if (existing?.textHash === textHash && existing.briefVersion === BRIEF_VERSION) return existing;
-      if (old.exists) tx.set(briefRef, { ...brief, updatedAtMs: nowMs });
-      else tx.create(briefRef, { ...brief, updatedAtMs: nowMs });
+      if (cacheValid(existing, textHash) && existing!.parseOk) return currentMetadata(existing!, post);
+      tx.set(briefRef, { ...old.data(), ...brief, updatedAtMs: nowMs });
       return brief;
     });
     if (saved) return saved;

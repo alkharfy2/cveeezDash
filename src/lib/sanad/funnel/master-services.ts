@@ -1,7 +1,10 @@
 import { extractMasterCv } from '../cv/extract-master';
 import { applyMasterCorrection } from '../cv/correct-master';
 import { finishMaster } from '../cv/master';
-import { renderMasterPdf } from '../cv/render-master';
+import { checkCvPdf, presetLabels } from '../cv/pdf-gate';
+import { expectedPrintedStrings, expectedPrintedIdentifiers } from '../cv/validate-cv';
+import type { TailoredSelection } from '../cv/tailor-code';
+import { maxPagesFor, renderMasterPdf } from '../cv/render-master';
 import { approveMaster, readMaster, saveMasterVersion, type MasterDoc } from '../cv/store';
 import { storeMasterPdf } from '../cv/store-pdf';
 import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
@@ -21,7 +24,7 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
   const { db, convId, subjectId, nowMs, blobStore } = ctx;
   const state = async () => (await db.collection('sanad_conversations').doc(convId).get()).data()?.state as FunnelState | undefined;
   const failed = (error: string): MasterReplyOutcome => ({ ok: false,
-    error: error === 'budget_exhausted' ? error : error === 'invalid_output' ? error : 'unavailable' });
+    error: error === 'ambiguous_target' ? error : error === 'budget_exhausted' ? error : error === 'invalid_output' ? error : 'unavailable' });
   async function document(doc: MasterDoc, years: number | null): Promise<MasterReplyOutcome> {
     if (doc.subjectId !== subjectId) return failed('unavailable');
     let usablePdf = false;
@@ -33,10 +36,17 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     }
     if (!usablePdf) {
       const lang = doc.current.lang === 'en' ? 'en' : 'ar';
-      // Full master is shown even when over the tailoring page limit.
       const rendered = await (ctx.renderMaster ?? renderMasterPdf)(doc.current, { lang, years, nowMs });
+      const selection = { masterHash: doc.current.hash, masterVersion: doc.current.version,
+        sections: doc.current.sections } as TailoredSelection;
+      const gate = await (ctx.gate ?? checkCvPdf)(rendered.pdf, {
+        strings: expectedPrintedStrings(doc.current, selection, lang),
+        identifiers: expectedPrintedIdentifiers(doc.current, selection, lang), labels: presetLabels(lang),
+        maxPages: maxPagesFor(years, doc.current, nowMs),
+      }).catch(() => null);
+      if (!gate?.ok) return { ok: false, error: 'master_pdf_gate' };
       const stored = await storeMasterPdf({ db, store: blobStore }, convId,
-        { masterHash: doc.current.hash, pdf: rendered.pdf, pages: rendered.pages, lang, nowMs });
+        { masterHash: doc.current.hash, pdf: rendered.pdf, pages: gate.pages, lang, nowMs });
       if (!stored.ok) return failed(stored.error);
       doc = stored.doc;
     }
@@ -59,14 +69,17 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
         { expectedVersion: old?.current.version ?? null, nowMs, origin: 'extracted' });
       return saved.ok ? document(saved.doc, years) : failed(saved.error);
     },
-    async correctMaster({ text }) {
+    async correctMaster({ text, inboundId }) {
       const old = await readMaster(db, convId), s = await state();
       if (!old || old.subjectId !== subjectId) return failed('unavailable');
+      if (old.sourceInboundId === inboundId) return document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null);
       const corrected = await applyMasterCorrection(extractionDeps(), old.current, text, { dataClass: 'customer' });
       if (!corrected.ok) return failed(corrected.error);
       const saved = await saveMasterVersion(db, convId, subjectId, corrected.master,
-        { expectedVersion: old.current.version, nowMs, origin: 'customer_edit' });
-      return saved.ok ? document(saved.doc, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null) : failed(saved.error);
+        { expectedVersion: old.current.version, nowMs, origin: 'customer_edit', inboundId });
+      if (!saved.ok) return failed(saved.error);
+      const reply = await document(saved.doc, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null);
+      return reply.ok ? { ...reply, changes: corrected.changes } : reply;
     },
     async approveMaster(opts) {
       const old = await readMaster(db, convId);

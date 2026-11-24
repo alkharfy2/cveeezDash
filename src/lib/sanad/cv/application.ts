@@ -6,13 +6,13 @@ import { conversationRef, type Conversation } from '../funnel/store';
 import { storeFile, purgeFile, SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { buildJobBrief, jobTextHash, type BriefDeps } from './job-brief';
-import { SANAD_CV_MASTERS_COLLECTION, readMaster, type MasterDoc } from './store';
+import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from './store';
 import type { MasterCv } from './types';
 import { canonical } from './master';
 import { tailorFromMaster, trimForPages, refreshSelection } from './tailor-code';
 import { renderTailoredPdf, maxPagesFor } from './render-master';
 import { checkCvPdf, presetLabels } from './pdf-gate';
-import { validateTailoredCv, expectedPrintedStrings } from './validate-cv';
+import { validateTailoredCv, expectedPrintedStrings, expectedPrintedIdentifiers } from './validate-cv';
 import { validateComposed } from './validate';
 import { jobCoverage } from './coverage';
 import { composeEmail, compositionLanguage, usableClause } from './email';
@@ -48,7 +48,9 @@ export interface TailoredRecord {
   /** Internal input fence and erasure ownership; not employer-facing. */
   inputHash: string; subjectId: string;
 }
-type Stored = TailoredRecord & { preparation?: { token: string; untilMs: number } };
+type Stored = TailoredRecord & { cleanupFileIds?: string[]; preparation?: { token: string; untilMs: number; stagedFileIds?: string[] } };
+const STABLE_BLOCKS = new Set(['master_not_approved', 'subject_unavailable', 'stopped', 'posting_changed',
+  'brief_unparsed', 'validator', 'page_limit', 'missing_apply_url', 'subject_revoked']);
 export interface ApplicationDeps extends BriefDeps {
   modelProviders?: readonly SanadLlmProvider[];
   db: Firestore; blobStore: SanadBlobStore; clock?: () => number;
@@ -64,14 +66,24 @@ function target(db: Firestore, applicationId: string) {
   if (!/^[A-Za-z0-9_-]{1,240}$/.test(applicationId)) throw new Error('Invalid application id');
   return db.collection(SANAD_TAILORED_COLLECTION).doc(applicationId);
 }
+/** Display-only snapshot. Phase J MUST call prepareApplication immediately before sending: its inputHash
+ * covers the master document (including answers), posting, conversation and allocation. Send only the returned
+ * ready record (or approved needs_review) with approval.contentHash === contentHash. */
 export async function readTailored(db: Firestore, applicationId: string, { master }: { master: MasterCv }): Promise<TailoredRecord | null> {
   const stored = (await target(db, applicationId).get()).data() as Stored | undefined;
   if (!stored) return null;
-  const { preparation: _lease, ...record } = stored;
+  const { preparation: _lease, cleanupFileIds: _cleanup, ...record } = stored;
+  const [convSnap, masterSnap] = await db.getAll(conversationRef(db, record.convId),
+    db.collection(SANAD_CV_MASTERS_COLLECTION).doc(record.convId));
+  const conv = convSnap.data() as Conversation | undefined, doc = masterSnap.data() as MasterDoc | undefined;
+  const reason = !conv || conv.subjectId !== record.subjectId || conv.purge || conv.state.erasureRequestedAtMs != null
+    ? 'subject_unavailable' : conv.state.stoppedAtMs != null ? 'stopped'
+    : !doc || doc.subjectId !== record.subjectId || doc.status !== 'approved' || doc.current.hash !== record.masterHash
+      || doc.approval?.hash !== record.masterHash || doc.approval.version !== doc.current.version ? 'master_not_approved' : null;
+  if (reason) return { ...record, status: 'blocked', approval: null, reasons: [reason] };
   if (record.masterHash !== master.hash) return { ...record, status: 'stale', approval: null, reasons: ['master_changed'] };
   if (record.translationHash && record.cv) {
     try {
-      const doc = await readMaster(db, record.convId);
       const translations = doc?.current.hash === master.hash ? approvedMasterTranslations(doc, record.cv.lang) : {};
       if (sha(canonical(translations)) === record.translationHash) return record;
     } catch { /* Unreadable approval never grants a translated output. */ }
@@ -129,19 +141,21 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     }
   } catch { block('prepare_error'); }
   // Includes metadata, answers, all brief fields and the clock-dependent page rule, not merely description hashes.
-  record.inputHash = sha(canonical({ version: 'application-v1', alloc: allocInput(alloc), master: doc ?? null, post: post ?? null,
+  record.inputHash = sha(canonical({ version: 'application-i-review-1', alloc: allocInput(alloc), master: doc ?? null, post: post ?? null,
     conversation: conversationInput(conv), brief: brief ?? null, selection: selection?.hash ?? null,
     modelLayerEnabled, promptVersion: MODEL_LAYER_PROMPT_VERSION,
     maxPages: master ? maxPagesFor(years, master, nowMs) : null }));
   const subjectRef = subjectId ? db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId) : null;
   // The claim overwrites the record with a placeholder; an approval survives only for byte-identical content.
-  let priorApproval: TailoredRecord['approval'] = null, priorFileId: string | null = null;
+  let priorApproval: TailoredRecord['approval'] = null;
+  let obsoleteFileIds: string[] = [];
   const claimed = await db.runTransaction(async tx => {
     const [oldSnap, currentAlloc, currentMaster, currentConv, currentPost, subject] = await Promise.all([
       tx.get(ref), tx.get(allocRef), tx.get(masterRef), tx.get(convRef), tx.get(postRef), subjectRef ? tx.get(subjectRef) : Promise.resolve(null),
     ]);
     const old = oldSnap.data() as Stored | undefined;
-    priorApproval = old?.approval ?? null; priorFileId = old?.cv?.fileId || null;
+    priorApproval = old?.approval ?? null;
+    obsoleteFileIds = [...new Set([...(old?.cleanupFileIds ?? []), ...(old?.preparation?.stagedFileIds ?? []), ...(old?.cv?.fileId ? [old.cv.fileId] : [])])];
     if (canonical(allocInput(currentAlloc.data() as Allocation | undefined)) !== canonical(allocInput(alloc))
       || canonical(currentMaster.data() ?? null) !== canonical(doc ?? null)
       || canonical(conversationInput(currentConv.data() as Conversation | undefined)) !== canonical(conversationInput(conv))
@@ -149,19 +163,35 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     // Do not resurrect even a blocked record after the legal purge barrier has gone up.
     if (subject?.data()?.revoked) return { ...record, status: 'blocked' as const, reasons: ['subject_revoked'] };
     if (old && !old.preparation && old.inputHash === record.inputHash && old.contentHash === applicationContentHash(old)
-      && (!old.approval || old.approval.contentHash === old.contentHash)) {
+      && (!old.approval || (['ready', 'needs_review'].includes(old.status) && old.approval.contentHash === old.contentHash))) {
       const file = old.cv?.fileId ? (await tx.get(db.collection(SANAD_FILES_COLLECTION).doc(old.cv.fileId))).data() : null;
-      if (old.status === 'blocked' || (old.validation?.ok && file?.status === 'active'
+      if ((old.status === 'blocked' && old.reasons.length > 0 && old.reasons.every(r => STABLE_BLOCKS.has(r))) || (old.status !== 'blocked' && old.validation?.ok && file?.status === 'active'
         && file.subjectKey === subjectId && file.sha256 === old.cv?.sha256)) return old;
     }
     if (old?.preparation && old.preparation.untilMs > (deps.clock?.() ?? nowMs)) throw new Error('Application preparation busy');
     if (modelLayerEnabled && old?.modelLayer && selection && old.modelLayer.selectionHash === selection.hash
       && old.modelLayer.promptVersion === MODEL_LAYER_PROMPT_VERSION) record.modelLayer = old.modelLayer;
     record.createdAtMs = old?.createdAtMs ?? nowMs;
-    tx.set(ref, { ...record, status: 'blocked', reasons: ['preparing'], preparation: { token, untilMs: (deps.clock?.() ?? nowMs) + 90_000 } });
+    tx.set(ref, { ...record, cv: old?.cv ?? null, status: 'blocked', reasons: ['preparing'],
+      preparation: { token, untilMs: (deps.clock?.() ?? nowMs) + 90_000, stagedFileIds: obsoleteFileIds } });
     return null;
   });
-  if (claimed) return claimed;
+  async function cleanObsolete(keepFileId: string | undefined) {
+    const cleaned: string[] = [];
+    for (const fileId of obsoleteFileIds.filter(id => id !== keepFileId)) {
+      try { await purgeFile({ db, store: deps.blobStore }, fileId); cleaned.push(fileId); }
+      catch { /* Keep durable cleanup ownership for the next claim, including a cached read. */ }
+    }
+    if (cleaned.length) await db.runTransaction(async tx => {
+      const current = (await tx.get(ref)).data() as Stored | undefined;
+      if (current?.cleanupFileIds) tx.update(ref, { cleanupFileIds: current.cleanupFileIds.filter(id => !cleaned.includes(id)) });
+    });
+  }
+  if (claimed) {
+    await cleanObsolete(claimed.cv?.fileId);
+    const { preparation: _lease, cleanupFileIds: _cleanup, ...visible } = claimed as Stored;
+    return visible;
+  }
   let uploaded: string | null = null, pdf: Uint8Array | null = null;
   try {
     if (!isBlocked() && master && brief && selection) {
@@ -199,6 +229,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
           const rendered = await (deps.render ?? renderTailoredPdf)(master, selection, { years, nowMs, approvedTranslations });
           pdf = Uint8Array.from(rendered.pdf);
           gate = await (deps.gate ?? checkCvPdf)(pdf, { strings: expectedPrintedStrings(master, selection, selection.lang, approvedTranslations),
+            identifiers: expectedPrintedIdentifiers(master, selection, selection.lang, approvedTranslations),
             labels: presetLabels(selection.lang), maxPages: maxPagesFor(years, master, nowMs) });
           const over = gate.pages > maxPagesFor(years, master, nowMs) || gate.problems.includes('too_many_pages');
           const problems = gate.problems.filter(p => p !== 'too_many_pages');
@@ -227,6 +258,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
             const email = composeEmail({ ...input, answers, masterAnswers: doc!.answers });
             if ('blocked' in email) {
               if (email.blocked === 'lang_mismatch') { record.status = 'needs_translation'; record.reasons.push('lang_mismatch'); }
+              else if (email.blocked === 'subject_unresolved') { record.status = 'needs_review'; record.reasons.push('subject_unresolved'); }
               else block(email.blocked);
             } else { record.email = email; texts.push(email.subject, email.body); }
           } else {
@@ -236,19 +268,31 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
             } else { record.kit = { ...composeKit(input), applyUrl: post.applyUrl }; texts.push(record.kit.cover); }
           }
           for (const composed of texts) violations.push(...validateComposed({ composed, master, selection, brief,
-            postText: `${post?.title ?? ''}\n${post?.employerName ?? ''}\n${post?.description ?? ''}`, answers: requestedAnswerValues(ctx), years, approvedTranslations }).violations);
+            postText: `${post?.title ?? ''}\n${post?.confidential ? '' : post?.employerName ?? ''}\n${post?.description ?? ''}`, answers: requestedAnswerValues(ctx), years, approvedTranslations }).violations);
           if (violations.length) block('validator');
           const selected = new Set(selectedClauseIds(selection.sections));
           const translationNeeded = selection.lang !== lang || master.clauses.some(c => selected.has(c.id) && !usableClause(c, lang, approvedTranslations));
           if (!isBlocked()) {
             if (translationNeeded) { record.status = 'needs_translation'; record.reasons.push('translation'); }
             else if (alloc.channel === 'email' && fields.needsAnswer.length) record.status = 'needs_answer';
+            if (alloc.channel === 'email' && (brief.flags.includes('field_not_verbatim') || brief.flags.includes('subject_not_verbatim'))) {
+              record.status = 'needs_review'; record.reasons.push('requested_field_unverified');
+            }
+            if (alloc.channel === 'email' && record.reasons.includes('subject_unresolved')) record.status = 'needs_review';
           }
         }
         record.validation = { validatorVersion: 'val-v1', ok: !violations.length && !isBlocked(), violations, atMs: nowMs };
         if (!isBlocked() && record.cv && pdf) {
           const stored = await storeFile({ db, store: deps.blobStore }, { kind: alloc.channel === 'kit' ? 'kit' : 'pdf', subjectKey: subjectId, bytes: pdf, contentType: 'application/pdf' });
           uploaded = stored.fileId ?? null;
+          if (uploaded) {
+            // Persist ownership immediately, under the same fence, before publication can fail.
+            await db.runTransaction(async tx => {
+              const current = (await tx.get(ref)).data() as Stored | undefined;
+              if (current?.preparation?.token !== token) throw new Error('Stale preparation fence');
+              tx.update(ref, { 'preparation.stagedFileIds': [...new Set([...(current.preparation.stagedFileIds ?? []), uploaded!])] });
+            });
+          }
           if (stored.error) block(stored.error); else record.cv.fileId = stored.fileId;
         }
       }
@@ -278,18 +322,16 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
       if (final.status === 'ready' && final.reviewReasons.length) final.status = 'needs_review';
       if (final.status === 'blocked' && final.validation) final.validation.ok = false;
       // An edit invalidates approval (I3); unchanged content keeps it.
-      final.approval = final.status !== 'blocked' && priorApproval?.contentHash === final.contentHash ? priorApproval : null;
-      tx.set(ref, final);
+      final.approval = ['ready', 'needs_review'].includes(final.status)
+        && !final.reasons.some(r => ['requested_field_unverified', 'subject_unresolved'].includes(r)) && priorApproval?.contentHash === final.contentHash ? priorApproval : null;
+      tx.set(ref, { ...final, cleanupFileIds: obsoleteFileIds.filter(id => id !== final.cv?.fileId) });
       // Serializes first-three counting for concurrent applications belonging to the same conversation.
       if (c.exists) tx.update(convRef, { tailoredRevision: FieldValue.increment(1) });
       return final;
     });
     published = result.status !== 'blocked';
-    // The superseded PDF is no longer referenced by any record: remove it now, not at the subject purge.
-    if (priorFileId && priorFileId !== result.cv?.fileId) {
-      try { await purgeFile({ db, store: deps.blobStore }, priorFileId); }
-      catch { /* best effort: the subject purge removes it later */ }
-    }
+    // Cleanup ownership survives a crash after publication, until deletion succeeds.
+    await cleanObsolete(result.cv?.fileId);
     return result;
   } finally {
     // A failed publication or revoked/stale input never leaves an accessible unreferenced upload.

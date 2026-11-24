@@ -35,12 +35,12 @@ export interface MasterCv {
   schemaVersion: 1; version: number;
   /** sha256 of canonical JSON {clauses, sections}; excludes version and review metadata. */
   hash: string; lang: 'ar' | 'en' | 'mixed'; clauses: Clause[]; sections: MasterSections;
-  source: { kinds: ('pdf' | 'image' | 'text' | 'voice_transcript')[]; textLayer: boolean; promptVersion: string };
+  source: { kinds: ('pdf' | 'image' | 'text' | 'voice_transcript')[]; textLayer: boolean; promptVersion: string; truncated?: boolean };
   reviewRequired: boolean;
-  reviewReasons: ('not_verbatim' | 'no_text_layer' | 'voice_source')[];
+  reviewReasons: ('not_verbatim' | 'no_text_layer' | 'voice_source' | 'truncated_intake')[];
 }
-export type MasterOutcome = { ok: true; master: MasterCv } | { ok: false;
-  error: 'precheck' | 'not_cv' | 'unreadable' | 'invalid_output' | 'unavailable' | 'budget_exhausted' | 'no_provider' };
+export type MasterOutcome = { ok: true; master: MasterCv; changes?: string } | { ok: false;
+  error: 'ambiguous_target' | 'precheck' | 'not_cv' | 'unreadable' | 'invalid_output' | 'unavailable' | 'budget_exhausted' | 'no_provider' };
 export function clauseCap(kind: ClauseKind): number {
   return kind === 'name' ? 120 : kind === 'summary' || kind === 'exp_bullet' ? 400 : kind === 'skill' ? 80 : 200;
 }

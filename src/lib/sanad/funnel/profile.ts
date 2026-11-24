@@ -39,6 +39,7 @@ const REASON_LABELS: Record<HandoffReason, string> = {
   price_cv: 'سعر CV', mixed: 'طلب شغل وعمل CV', no_track: 'خارج التخصصات المتاحة',
   subscribe: 'طلب اشتراك', price: 'سعر الاشتراك', payment: 'الدفع', paywall_media: 'مرفق بعد المعاينة',
   unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة CV',
+  master_pdf_gate: 'تعذر التحقق من ملف CV',
   preview_failed: 'تعذر تجهيز المعاينة',
 };
 function noteSummary(state: FunnelState): string {

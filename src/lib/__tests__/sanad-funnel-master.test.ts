@@ -1,9 +1,10 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { initialFunnelState, step, upgradeFunnelState } from '../sanad/funnel/engine';
+import { initialFunnelState, step as engineStep, upgradeFunnelState } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
 import { SYNTHETIC_CVS, isSyntheticFixtureText } from '../sanad/funnel/fixtures';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
+import { FUNNEL_LIMITS } from '../sanad/funnel/types';
 import { sanadLog } from '../sanad/redact';
 import type { ExtractedProfile, ExtractOutcome, FunnelInput, FunnelServices, FunnelState, MasterReplyOutcome, StepResult } from '../sanad/funnel/types';
 
@@ -49,6 +50,14 @@ function fake() {
   return { services, calls, builds, edits, extracts, setApproved(value: typeof approved) { approved = value; },
     stale() { stale = true; }, voice(text: string) { voice = text; } };
 }
+// This unit driver explicitly simulates successful document dispatch after the engine queues it.
+async function step(...args: Parameters<typeof engineStep>) {
+  const r = await engineStep(...args);
+  if (r.replies.some(x => x.kind === 'document') && r.state.master?.hash && r.state.master.version) {
+    r.state.master.offered = { hash: r.state.master.hash, version: r.state.master.version, sentAtMs: clock };
+  }
+  return r;
+}
 const text = (r: StepResult) => r.replies.filter(x => x.kind === 'text').map(x => x.text).join('\n');
 async function main() {
   for (const fixture of MASTER_CV_FIXTURES) assert(isSyntheticFixtureText(fixture.text));
@@ -73,6 +82,19 @@ async function main() {
     assert.equal(a.state.stage, 'active'); assert.equal(a.state.master?.status, 'approved'); assert.equal(text(a), copy.ONBOARDING_DONE);
     assert(a.events.some(e => e.name === 'master_approved'));
   }
+  // D2: queuing v2 cannot approve it, nor can an inbound older than its eventual dispatch.
+  const delayed = fake(), queued = await engineStep(paid(), inbound('1'), delayed.services);
+  assert.equal(queued.state.master?.offered, undefined, 'D2-queue-is-not-offer');
+  let delayResult = await engineStep(queued.state, inbound('1 تمام'), delayed.services);
+  assert(!delayed.calls.includes('approve'), 'D2-no-approval-before-dispatch');
+  queued.state.master!.offered = { hash: 'hash1', version: 1, sentAtMs: clock + 10 };
+  delayResult = await engineStep(queued.state, inbound('1 تمام'), delayed.services);
+  assert(!delayed.calls.includes('approve'), 'D2-delayed-inbound-not-approved');
+  queued.state.master!.offered = { hash: 'old-hash', version: 1, sentAtMs: 0 };
+  await engineStep(queued.state, inbound('1 تمام'), delayed.services);
+  assert(!delayed.calls.includes('approve'), 'D2-offer-must-match-current-hash');
+  const pdfFailure = fake(); pdfFailure.builds.push({ ok: false, error: 'master_pdf_gate' });
+  assert.equal((await engineStep(paid(), inbound('1'), pdfFailure.services)).handoff?.reason, 'master_pdf_gate', 'D1-gate-handoff');
   const f = fake(); let r = await step(paid(), inbound('صح'), f.services);
   f.stale(); f.builds.push(master(2)); r = await step(r.state, inbound('١'), f.services);
   assert.equal(r.state.stage, 'cv_review'); assert.equal(r.state.master?.hash, 'hash2'); assert.equal(r.replies[0].kind, 'document');
@@ -95,6 +117,27 @@ async function main() {
   r = await step(r.state, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), failedEdit.services);
   assert.equal(r.state.master?.status, 'awaiting'); assert(failedEdit.calls.includes('voice'));
 
+  // C5: carry the code-rendered changes with the actual corrected document; ambiguous targets hand off.
+  const changes = fake(); let correctedReply = await step(paid(), inbound('1'), changes.services);
+  correctedReply = await step(correctedReply.state, inbound('عدل'), changes.services);
+  const editedMaster = master(2); assert(editedMaster.ok); changes.edits.push({ ...editedMaster, changes: 'OldCo → NewCo' });
+  correctedReply = await step(correctedReply.state, inbound('Change OldCo to NewCo'), changes.services);
+  const correctedDocument = correctedReply.replies.find(x => x.kind === 'document');
+  assert.equal(correctedDocument?.caption, `${copy.MASTER_CAPTION}\nOldCo → NewCo`, 'C5-corrected-PDF-changes');
+  const ambiguous = fake(); let ambiguousReply = await step(paid(), inbound('1'), ambiguous.services);
+  ambiguousReply = await step(ambiguousReply.state, inbound('عدل'), ambiguous.services);
+  ambiguous.edits.push({ ok: false, error: 'ambiguous_target' });
+  ambiguousReply = await step(ambiguousReply.state, inbound('Change OldCo to NewCo'), ambiguous.services);
+  assert.equal(ambiguousReply.state.owner, 'human', 'C5-ambiguous-target-handoff');
+  assert(!ambiguousReply.replies.some(x => x.kind === 'document'), 'C5-no-wrong-PDF');
+  // C6: cap falls after CMA but before "in progress"; the entire credential line is dropped.
+  const intake = fake(), intakeState = paid(); intakeState.stage = 'awaiting_cv'; intakeState.cvSource = null;
+  const prefix = SYNTHETIC_CVS[0].text + '\n';
+  const padded = prefix + 'x'.repeat(FUNNEL_LIMITS.maxCvTextChars - prefix.length - 4) + '\nCMA in progress';
+  const boundedIntake = await step(intakeState, inbound(padded), intake.services);
+  assert.equal(boundedIntake.state.cvSource?.[0].text, padded.slice(0, padded.lastIndexOf('\n', FUNNEL_LIMITS.maxCvTextChars)), 'C6-last-complete-line');
+  assert.equal(boundedIntake.state.cvSource?.[0].truncated, true, 'C6-intake-truncation-flag');
+  assert(!boundedIntake.state.cvSource?.[0].text?.endsWith('CMA'), 'C6-no-partial-claim');
   const outage = fake(); outage.builds.push(...Array.from({ length: 3 }, (): MasterReplyOutcome => ({ ok: false, error: 'budget_exhausted' })));
   r = await step(paid(), inbound('1'), outage.services);
   for (let i = 1; i <= 3; i++) {

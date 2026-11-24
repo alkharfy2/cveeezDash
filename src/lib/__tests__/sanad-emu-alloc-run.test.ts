@@ -24,7 +24,7 @@ async function customer(db: Firestore, opts: { test?: boolean; consent?: boolean
     status: 'active', track: 'accounting', endsAtMs: nowMs + 30 * DAY, startedAtMs: start,
   });
   await db.doc(`sanad_conversations/${convId}`).set({ transport: 'sim', sim: { label: convId }, state: {
-    ...initialFunnelState({ nowMs: start }), stage: opts.stage ?? 'active', owner: 'sanad', profileConfirmedAtMs: start,
+    ...initialFunnelState({ nowMs: start }), stage: opts.stage ?? 'active', owner: 'sanad', profileConfirmedAtMs: start, master: { status: 'approved', hash: 'synthetic-master-hash', version: 1, failures: 0, editRounds: 0 },
     profile: { track: 'accounting', roleIds: ['acc_general'], years: 4, cityText: 'القاهرة', governorate: 'cairo', metro: 'greater_cairo',
       gender: 'male', militaryStatus: 'completed', nationality: 'EG', certificates: [], skills: ['excel'],
       currentEmployer: null, summaryAr: 'عميل تجريبي', facts: [] },
@@ -63,6 +63,14 @@ async function scenario(label: string, test: (db: Firestore) => Promise<void>, o
 }
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped allocation runner emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await scenario('D6 legacy active without an approved master is excluded', async db => {
+    const convId = await customer(db); await vacancy(db);
+    for (const master of [null, { status: 'awaiting', hash: 'new-hash', version: 2, failures: 0, editRounds: 0 }]) {
+      await db.doc(`sanad_conversations/${convId}`).update({ 'state.master': master });
+      const snapshot = await loadAllocationSnapshot(db, { nowMs, config: { ...DEFAULT_ALLOC_CONFIG, enabled: true }, policy: DEFAULT_MATCH_POLICY });
+      assert.equal(snapshot.profiles.length, 0, 'D6-approved-master-required');
+    }
+  });
   await scenario('preview is read-only even while disabled; run refuses disabled config', async db => {
     await customer(db); await vacancy(db);
     const before = await allocationCounts(db);

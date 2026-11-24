@@ -8,13 +8,13 @@ import { parseGatewaySessions } from './config';
 import { gatewayInboundId } from './ids';
 import { flipToHuman, textHash, type GatewaySanadField } from './ownership';
 import { ackStateFromIndex, markSessionInflight, SANAD_ACKS_COLLECTION, type AckIndex } from './acks';
-import { readFileForSubject } from '../storage/files';
+import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, readFileForSubject } from '../storage/files';
 import type { SanadBlobStore } from '../storage/blob-store';
 
 export interface SanadOutboxEntry {
   id: string; convId: string; gatewayConversationId: string; session: string; kind: 'reply' | 'proactive';
   text: string; ownerSeq: number; createdAtMs: number; turnKey: string; index: number;
-  document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string };
+  document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
   triggerAtMs?: number; control?: 'stop' | 'erasure' | null;
   status: 'queued' | 'sending' | 'sent' | 'dry_run' | 'cancelled' | 'denied' | 'failed' | 'needs_review';
   notBeforeMs: number; attempts: number; lease: { owner: string; untilMs: number } | null;
@@ -155,7 +155,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         if (!claimed) { counts.held++; break; }
         let held = false;
         // Repeated after claimSlot: that awaited call must not hide a STOP, kill or owner change.
-        async function check(reserve: boolean): Promise<{ conversation: DocumentData; dryRun: boolean } | null> {
+        async function check(reserve: boolean, documentSubjectId?: string): Promise<{ conversation: DocumentData; dryRun: boolean } | null> {
           const runtime = await deps.runtimeFresh();
           if (!runtime.enabled || runtime.killed) {
             await finish(entry, owner, { status: 'queued', reason: 'runtime_off' }); stopRun = true; held = true; return null;
@@ -177,6 +177,15 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             if (!reason && stopAt !== null && triggerAtMs <= stopAt && entry.control !== 'stop') reason = 'stopped';
             if (!reason && erasedAt !== null && triggerAtMs <= erasedAt && entry.control !== 'erasure') reason = 'erased';
             if (!reason && conversation?.optedOut === true && stopAt === null) reason = 'opted_out';
+            if (!reason && entry.document && documentSubjectId !== undefined) {
+              const [conv, file, subject] = await Promise.all([
+                tx.get(db.collection('sanad_conversations').doc(entry.convId)),
+                tx.get(db.collection(SANAD_FILES_COLLECTION).doc(entry.document.fileId)),
+                tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(documentSubjectId)),
+              ]);
+              if (conv.data()?.subjectId !== documentSubjectId || file.data()?.status !== 'active'
+                || file.data()?.subjectKey !== documentSubjectId || subject.data()?.revoked) reason = 'file_unavailable';
+            }
             const state = !reason && entry.kind === 'proactive'
               ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data()?.state : null;
             if (!reason && entry.kind === 'proactive' && (!state?.paid || !state?.consent || ['stopped', 'erased'].includes(state.stage))) reason = 'no_opt_in';
@@ -275,9 +284,11 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         try {
           const beforeSend = async () => {
             try {
+              let documentSubjectId: string | undefined;
               if (entry.document && filePayload) {
                 // Read inside the guarded boundary, then re-check every runtime/ownership fence after I/O.
                 const subjectId = (await db.collection('sanad_conversations').doc(entry.convId).get()).data()?.subjectId;
+                documentSubjectId = subjectId;
                 const blobStore = typeof subjectId === 'string' ? deps.blobStore : undefined;
                 const file = blobStore && typeof subjectId === 'string'
                   ? await readFileForSubject({ db, store: blobStore }, entry.document.fileId, subjectId) : null;
@@ -287,7 +298,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                 }
                 filePayload.data = Buffer.from(file.bytes).toString('base64');
               }
-              const final = await check(false);
+              const final = await check(false, documentSubjectId);
               if (!final) return false;
               if (final.dryRun) {
                 await finish(entry, owner, { status: 'queued', reason: 'runtime_dry' }); held = true; return false;
@@ -323,10 +334,16 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const current = (await tx.get(refFor(entry))).data();
           if (current?.status !== 'sending' || current.lease?.owner !== owner) return false;
           const conversation = await tx.get(gatewayFor(entry));
+          const review = entry.document?.masterReview;
+          const funnelRef = db.collection('sanad_conversations').doc(entry.convId);
+          const funnel = review ? (await tx.get(funnelRef)).data() : null;
           const ackRef = providerMessageId ? db.collection(SANAD_ACKS_COLLECTION).doc(gatewayInboundId(entry.session, providerMessageId, env)) : null;
           const early = ackRef ? (await tx.get(ackRef)).data() as AckIndex | undefined : undefined;
           const dailyRef = entry.kind === 'proactive' ? dailyFor(entry, current.reservationDay) : null;
           const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
+          if (review && funnel?.state?.master?.hash === review.hash && funnel.state.master.version === review.version) {
+            tx.update(funnelRef, { 'state.master.offered': { ...review, sentAtMs: deps.now() } });
+          }
           tx.update(refFor(entry), { status: 'sent', providerMessageId, sentAtMs: deps.now(), lease: null, mirrorPending: true,
             ...(early ? ackStateFromIndex(early) : {}) });
           if (conversation.exists) tx.update(gatewayFor(entry), {

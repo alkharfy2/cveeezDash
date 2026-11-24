@@ -6,7 +6,7 @@ import { FUNNEL_LIMITS } from '../funnel/types';
 import type { MasterCv, MasterOutcome } from './types';
 import { finishMaster, validateMaster } from './master';
 import { clauseSlots } from './structure';
-import { applyCorrectionOps, CorrectionOpSchema } from './correct-ops';
+import { applyCorrectionOps, correctionTargetsBound, renderCorrectionChanges, CorrectionOpSchema } from './correct-ops';
 
 const schema = z.object({ ops: z.array(CorrectionOpSchema).min(1).max(20) }).strict();
 const { $schema: _dialect, ...jsonSchema } = zodToJsonSchema(schema, { $refStrategy: 'none' });
@@ -32,9 +32,10 @@ Optional after must be an existing clause in the same list.`,
   }, deps.env);
   void opts;
   if (!result.value) return { ok: false, error: result.error === 'invalid_request' ? 'unreadable' : result.error ?? 'unavailable' };
-  const updated = structuredClone(master);
-  if (!applyCorrectionOps(updated, result.value.ops, correction)) return { ok: false, error: 'invalid_output' };
+  if (!correctionTargetsBound(master, result.value.ops, correction)) return { ok: false, error: 'ambiguous_target' };
+  const updated = structuredClone(master), changes: string[] = [];
+  if (!applyCorrectionOps(updated, result.value.ops, correction, changes)) return { ok: false, error: 'invalid_output' };
   updated.version++;
   finishMaster(updated);
-  return validateMaster(updated).length || updated.hash === master.hash ? { ok: false, error: 'invalid_output' } : { ok: true, master: updated };
+  return validateMaster(updated).length || updated.hash === master.hash ? { ok: false, error: 'invalid_output' } : { ok: true, master: updated, changes: renderCorrectionChanges(changes) };
 }

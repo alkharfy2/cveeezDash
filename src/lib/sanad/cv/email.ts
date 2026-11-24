@@ -6,7 +6,7 @@ import { clauseRelevance } from './job-vocabulary';
 import { usableClause } from './clause-language';
 export { usableClause } from './clause-language';
 import { validateModelPiece } from './model-piece';
-import { answerRequestedFields, type RequestedContext } from './requested';
+import { answerRequestedFields, subjectSegments, type RequestedContext } from './requested';
 import { composed, template, formatYears, wordCount, type Segment, type ComposedText, type ApprovedTranslations } from './segments';
 
 export interface CompositionInput {
@@ -48,14 +48,14 @@ export function compositionParts(input: CompositionInput) {
   return { lang, name, application, identity, skills, closing };
 }
 export function composeEmail(input: CompositionInput & { answers: RequestedContext['answers']; masterAnswers?: RequestedContext['masterAnswers'] }):
-  { subject: ComposedText; body: ComposedText; words: number } | { blocked: 'too_long' | 'no_name' | 'lang_mismatch' } {
+  { subject: ComposedText; body: ComposedText; words: number } | { blocked: 'too_long' | 'no_name' | 'lang_mismatch' | 'subject_unresolved' } {
   if (!input.master.clauses.some(c => c.id === input.selection.sections.name && c.kind === 'name')) return { blocked: 'no_name' };
   const p = compositionParts(input);
   if (!p.name) return { blocked: 'lang_mismatch' };
   const fields = answerRequestedFields(input.brief, { answers: input.answers, masterAnswers: input.masterAnswers, lang: p.lang });
-  const subject = composed(input.brief.subjectInstruction
-    ? [{ kind: 'job', field: 'subject', text: input.brief.subjectInstruction }]
-    : [template(`subject.${p.lang}`), { kind: 'job', field: 'title', text: input.brief.title }]);
+  const subjectParts = subjectSegments(input.brief, p.name);
+  if (!subjectParts) return { blocked: 'subject_unresolved' };
+  const subject = composed(subjectParts);
   const bodyFor = (skills: Segment[]) => composed([template(`greeting.${p.lang}`), ...p.application, ...p.identity, ...skills,
     ...fields.lines.flatMap(line => [...line, template('join.line')]), template(`attached.${p.lang}`), ...p.closing]);
   let body = bodyFor(p.skills);

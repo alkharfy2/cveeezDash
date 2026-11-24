@@ -78,6 +78,12 @@ export interface InboundMessage {
 
 // ── CV and profile ───────────────────────────────────────────────────────────
 
+/** Drop the entire partial line; never turn an unfinished credential into a full one. */
+export function truncateCvText(text: string, cap: number): { text: string; truncated: boolean } {
+  if (text.length <= cap) return { text, truncated: false };
+  const end = text.lastIndexOf('\n', cap);
+  return { text: end < 0 ? '' : text.slice(0, end).replace(/\r$/u, ''), truncated: true };
+}
 /** Something received as (part of) a CV and not yet extracted. */
 export interface CvPart {
   kind: 'pdf' | 'image' | 'text' | 'voice_transcript';
@@ -85,6 +91,7 @@ export interface CvPart {
   fileId: string | null;
   /** Typed text or a voice transcript; null for files. */
   text: string | null;
+  truncated?: boolean;
   mimeType: string | null;
   bytes: number;
   pages: number | null;
@@ -171,6 +178,7 @@ export type HandoffReason =
   | 'unclassified'       // repeated replies Sanad can't classify
   | 'edit_rounds'        // edit rounds used up
   | 'extraction_failed'  // the CV couldn't be read within the allowed attempts
+  | 'master_pdf_gate'
   | 'preview_failed';    // the preview couldn't be built
 
 export const ONBOARDING_STEPS = [
@@ -223,7 +231,7 @@ export interface FunnelState {
   cvParts: CvPart[];
   cvSource: CvPart[] | null;
   master: { status: 'building' | 'awaiting' | 'editing' | 'approved' | 'failed'; version: number | null;
-    hash: string | null; editRounds: number; failures: number } | null;
+    hash: string | null; offered?: { version: number; hash: string; sentAtMs: number }; editRounds: number; failures: number } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
   profileConfirmedAtMs: number | null;
@@ -288,10 +296,10 @@ export interface HandoffEvent {
   priority: 'normal' | 'high';
 }
 
-export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string };
+export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string } | ({ kind: 'document' } & MasterDocument);
-export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument }
-  | { ok: false; error: 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' };
+export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string }
+  | { ok: false; error: 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' };
 
 export interface StepResult {
   state: FunnelState;
@@ -348,7 +356,7 @@ export interface FunnelServices {
     source?: CvPart[];
     /** Includes a profile confirmed in this same turn. */
     years?: number | null }): Promise<MasterReplyOutcome>;
-  correctMaster(opts: { text: string }): Promise<MasterReplyOutcome>;
+  correctMaster(opts: { text: string; inboundId: string }): Promise<MasterReplyOutcome>;
   approveMaster(opts: { hash: string; inboundId: string }): Promise<{ ok: true } | { ok: false; error: 'stale_hash' | 'unavailable' }>;
   masterApproved(): Promise<{ hash: string; version: number } | null>;
   recordForward(input: { kind: 'text'; text: string; inboundId: string }

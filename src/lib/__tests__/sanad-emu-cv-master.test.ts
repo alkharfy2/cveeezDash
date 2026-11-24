@@ -10,7 +10,7 @@ import { storeMasterPdf } from '../sanad/cv/store-pdf';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { readFileForSubject, SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../sanad/storage/files';
 import { ensureConversation, conversationRef } from '../sanad/funnel/store';
-import { purgeConversation, RETENTION_DAYS } from '../sanad/funnel/purge';
+import { purgeConversation, runSanadPurge, RETENTION_DAYS } from '../sanad/funnel/purge';
 import { sanadLog } from '../sanad/redact';
 import { tinyPdf } from './sanad-funnel-fixtures';
 
@@ -59,10 +59,15 @@ async function main() {
       await conversationRef(db, convId).update({ 'state.lastGenuineInboundMs': old });
       assert((await saveMasterVersion(db, convId, conv.subjectId, master, { origin: 'extracted', expectedVersion: 0, nowMs: old })).ok);
       assert((await storeMasterPdf({ db, store }, convId, { masterHash: master.hash, pdf: tinyPdf(), pages: 1, lang: 'en', nowMs: old })).ok);
+      if (reason === 'retention') {
+        await conversationRef(db, convId).update({ 'state.paid': { activationId: 'expired-subscriber', atMs: old, by: 'test' } });
+        await db.doc(`sanad_subscriptions/${convId}`).set({ status: 'active', endsAtMs: nowMs - 1, expiredAtMs: null });
+      }
       if (reason === 'erasure') await conversationRef(db, convId).update({ subjectId: 'fresh-synthetic-subject', revokedSubjects: [conv.subjectId],
         purge: { dueAtMs: nowMs - 1 }, 'state.erasureRequestedAtMs': nowMs - 1 });
-      await purgeConversation({ db, blobStore: store }, convId, reason, nowMs);
-      assert.equal(await readMaster(db, convId), null, `${reason} deletes master`);
+      if (reason === 'retention') assert.equal((await runSanadPurge({ db, blobStore: store }, nowMs)).retention, 1, 'D5-expired-subscriber-discovered');
+      else await purgeConversation({ db, blobStore: store }, convId, reason, nowMs);
+      assert.equal(await readMaster(db, convId), null, `${reason} deletes master, including D5 expired subscribers`);
       const files = await db.collection(SANAD_FILES_COLLECTION).where('subjectKey', '==', conv.subjectId).get();
       assert(files.docs.every(file => file.data().status === 'purged'));
       assert.deepEqual(await saveMasterVersion(db, convId, conv.subjectId, master, { origin: 'extracted', expectedVersion: 0, nowMs }), { ok: false, error: 'subject_revoked' });

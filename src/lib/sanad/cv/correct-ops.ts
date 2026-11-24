@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { CLAUSE_KINDS, type MasterCv, type ClauseKind } from './types';
 import { clauseSlots } from './structure';
 import { makeClause } from './master';
-import { verbatimChecker } from './verbatim';
+import { verbatimChecker, normalizeVerbatim } from './verbatim';
 
 /** Add destinations: top-level slots, contact.<field>, or <section>.<itemId>.<field>.
  * Adding to an item section itself creates an item, starting with its required name/title.
@@ -50,20 +50,40 @@ function deleteClause(master: MasterCv, id: string): void {
   const used = new Set(clauseSlots(s).flatMap(slot => slot.ids));
   master.clauses = master.clauses.filter(c => used.has(c.id));
 }
+export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], correction: string): boolean {
+  const message = ` ${normalizeVerbatim(correction)} `;
+  return ops.every(op => {
+    if (op.op === 'add') return true;
+    const target = master.clauses.find(c => c.id === op.clauseId);
+    if (!target) return true; // Invalid ids are rejected by the operation validator.
+    const text = normalizeVerbatim(target.text);
+    return master.clauses.filter(c => c.kind === target.kind).length === 1
+      || message.includes(` ${text} `)
+      || text.split(' ').some(word => /^\p{L}{3,}$/u.test(word) && message.includes(` ${word} `));
+  });
+}
+export function renderCorrectionChanges(changes: string[]): string {
+  return [...changes.slice(0, 5), ...(changes.length > 5 ? [`و ${changes.length - 5} تعديلات تانية`] : [])].join('\n');
+}
 /** Atomic on a detached master: callers discard it on any invalid operation. */
-export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correction: string): boolean {
+export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correction: string, changes: string[] = []): boolean {
+  if (!correctionTargetsBound(master, ops, correction)) return false;
   let serial = Math.max(0, ...master.clauses.map(c => Number(c.id.slice(1))));
   const check = verbatimChecker(correction, !!correction.trim());
   for (const op of ops) {
     if (op.op === 'delete') {
-      if (!master.clauses.some(c => c.id === op.clauseId)) return false;
+      const old = master.clauses.find(c => c.id === op.clauseId);
+      if (!old) return false;
+      changes.push(`− ${old.text}`);
       deleteClause(master, op.clauseId); continue;
     }
     if (op.op === 'replace') {
       const index = master.clauses.findIndex(c => c.id === op.clauseId);
       if (index < 0) return false;
-      const clause = makeClause(op.clauseId, master.clauses[index].kind, op.text, 'customer_edit', check);
-      if (!clause) return false; master.clauses[index] = clause; continue;
+      const old = master.clauses[index];
+      const clause = makeClause(op.clauseId, old.kind, op.text, 'customer_edit', text => check(text, old.kind));
+      if (!clause) return false;
+      changes.push(`${old.text} → ${clause.text}`); master.clauses[index] = clause; continue;
     }
     let slot = clauseSlots(master.sections).find(s => s.section === op.section);
     if (!slot) {
@@ -74,8 +94,9 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     if (!slot || slot.kind !== op.kind || (!slot.list && slot.ids.length) || (op.after && !slot.list)) return false;
     const afterIndex = op.after ? slot.ids.indexOf(op.after) : slot.ids.length - 1;
     if (op.after && afterIndex < 0) return false;
-    const clause = makeClause(`c${++serial}`, op.kind, op.text, 'customer_edit', check);
+    const clause = makeClause(`c${++serial}`, op.kind, op.text, 'customer_edit', text => check(text, op.kind));
     if (!clause) return false;
+    changes.push(`+ ${clause.text}`);
     const ids = [...slot.ids]; ids.splice(afterIndex + 1, 0, clause.id); slot.set(ids); master.clauses.push(clause);
   }
   return true;

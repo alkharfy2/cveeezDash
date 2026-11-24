@@ -3,6 +3,7 @@ import type { TailoredSelection } from './tailor-code';
 import type { ApprovedTranslations } from './segments';
 import { approvedText } from './segments';
 import { validateMaster } from './master';
+import { clauseSlots } from './structure';
 import { selectedClauseIds } from './job-vocabulary';
 import { printedFields, selectionToCvV2 } from './selection-to-cv';
 import { LINKS_TITLE } from './labels';
@@ -32,6 +33,11 @@ export function validateMappedCv(input: ValidateCvInput, mapping: Mapping): Vali
     const byId = new Map(master.clauses.map(c => [c.id, c.text]));
     for (const id of selected) if (!byId.has(id)) violations.push({ code: 'unknown_clause', token: id });
     if (violations.some(v => v.code === 'unknown_clause')) return validationResult('', violations);
+    const kinds = new Map(master.clauses.map(c => [c.id, c.kind]));
+    for (const slot of clauseSlots(selection.sections)) for (const id of slot.ids)
+      // The headline is the best of the customer's own titles (I-T2): its headline or one of its experience titles.
+      if (kinds.get(id) !== slot.kind && !(slot.kind === 'headline' && kinds.get(id) === 'exp_title'))
+        violations.push({ code: 'clause_wrong_slot', path: slot.section, token: id });
     const fields = printedFields(master, selection.sections, lang, { certificationsBeforeEducation: selection.certificationsBeforeEducation, generated: selection.generated });
     const expected = new Map<string, string>();
     for (const f of fields) {
@@ -133,4 +139,12 @@ export function expectedPrintedStrings(master: MasterCv, selection: TailoredSele
       if (!clause) throw new Error('Unknown clause');
       return approvedText(id, clause.text, approvedTranslations);
     }));
+}
+
+/** Contacts bypass punctuation-insensitive prose matching in the PDF gate. */
+export function expectedPrintedIdentifiers(master: MasterCv, selection: TailoredSelection, lang: ClauseLang, approvedTranslations?: ApprovedTranslations): string[] {
+  const printed = expectedPrintedStrings(master, selection, lang, approvedTranslations);
+  const ids = new Set(selectedClauseIds(selection.sections));
+  return master.clauses.filter(c => ids.has(c.id) && ['email', 'phone', 'link'].includes(c.kind))
+    .map(c => approvedText(c.id, c.text, approvedTranslations)).filter(text => printed.includes(text));
 }

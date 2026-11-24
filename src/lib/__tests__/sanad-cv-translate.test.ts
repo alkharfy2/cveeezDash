@@ -66,6 +66,11 @@ async function main() {
     ['محاسب', 'Accountant\u200b', 'en', 'unsafe_text'],
   ];
   for (const [source, text, lang, code] of bad) assert(checkTranslatedClause({ text: source, kind: 'summary' }, text, lang).includes(code), `${source}/${code}`);
+  // A8: digits are unchanged, only their percentage/unit roles are swapped.
+  assert.deepEqual(checkTranslatedClause({ kind: 'summary', text: 'خفضت التكاليف 10٪ خلال 2 سنة' }, 'Reduced costs 10% over 2 years.', 'en'), []);
+  assert.deepEqual(checkTranslatedClause({ kind: 'summary', text: 'خفضت التكاليف 10٪ خلال 2 سنة' }, 'Reduced costs 2% over 10 years.', 'en'), ['percent_changed']);
+  assert.deepEqual(checkTranslatedClause({ kind: 'summary', text: 'خفضت ١٠٪ و١٠٪ خلال 2 سنة' }, 'Reduced 10% and 10 over 2 years.', 'en'), ['percent_changed']);
+  for (const control of ['\u00ad', '\u061c']) assert(checkTranslatedClause({ kind: 'summary', text: 'محاسب' }, `Accountant${control}`, 'en').includes('unsafe_text'), 'A1-shared-translation-invisibles');
   const raw = { ...structuredClone(MASTER_CV_FIXTURES[3].golden), name: 'شخص افتراضي', headline: 'محاسب', summary: ['راجعت الملفات'],
     experiences: [], education: [], certifications: [], courses: [], skills: [], languages: [], projects: [],
     contact: { email: 'synthetic@example.com', phone: '+20 100 000 0000', location: null, links: [] } };

@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { passingReviewGate } from './sanad-cv-review-helpers';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
@@ -57,7 +58,8 @@ async function main() {
     SANAD_FILE_LINK_KEY: Buffer.alloc(32, 7).toString('base64') };
   const runtime = { enabled: true, killed: false, dryRun: true };
   const deps: FunnelTurnDeps = { db, blobStore, env, runtime, search: null,
-    renderMaster: async (_master, opts) => { assert(opts.years === 5 || opts.years === null); assert.equal(opts.nowMs, clock); return { pdf: tinyPdf(3), pages: 3 }; },
+    gate: passingReviewGate,
+    renderMaster: async (_master, opts) => { assert(opts.years === 5 || opts.years === null); assert.equal(opts.nowMs, clock); return { pdf: tinyPdf(), pages: 1 }; },
     llm: { providersFor: () => [provider], transcribersFor: () => [] } };
   let clock = NOW, counter = 0;
   const staffUid = 'staff-test';

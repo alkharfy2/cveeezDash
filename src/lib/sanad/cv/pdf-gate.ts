@@ -18,7 +18,7 @@ export interface PdfJsResult {
 export interface PdfGateResult extends Omit<PdfJsResult, 'problems'> {
   problems: PdfProblem[]; engines: { pdfjs: PdfJsResult; poppler: PopplerResult }; disagreement: boolean;
 }
-export interface PdfExpectation { strings: string[]; labels: string[]; maxPages: number; minFontPt?: number }
+export interface PdfExpectation { strings: string[]; identifiers?: string[]; labels: string[]; maxPages: number; minFontPt?: number }
 interface Token { text: string; id: number }
 interface TextItem { str: string; dir: string; transform: number[]; width: number; height: number; fontName: string; hasEOL: boolean }
 const words = (text: string) => normalizeVerbatim(text).split(' ').filter(Boolean);
