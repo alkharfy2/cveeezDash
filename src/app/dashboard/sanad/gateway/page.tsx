@@ -71,7 +71,7 @@ export default function SanadGatewayPage() {
     <PageHeader title="سند — رقم البوابة" description="جرد المحادثات القديمة والتحكم في وضع سند لكل جلسة مسموحة." />
     <nav className="flex flex-wrap gap-4 text-sm text-primary underline">
       <Link href="/dashboard/sanad/supply">الوظايف المتاحة</Link><Link href="/dashboard/sanad/sim">محاكي سند</Link><Link href="/dashboard/sanad/plans">باقات سند</Link>
-      <Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
+      <Link href="/dashboard/sanad/tailor">تفصيل السيرة</Link><Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
     </nav>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {loading ? <p className="text-sm text-muted-foreground">بيحمّل…</p> : sessions.length === 0 &&

@@ -152,7 +152,7 @@ export default function SanadSimulatorPage() {
     <PageHeader title="محاكي سند — تجربة داخلية" description="مفيش أي رسالة بتتبعت لحد. البيانات اللي هنا بتتعامل زي بيانات العملاء." />
     <nav className="flex flex-wrap gap-4 text-sm text-primary underline">
       <Link href="/dashboard/sanad/plans">باقات سند</Link><Link href="/dashboard/sanad/supply">الوظايف المتاحة</Link>
-      <Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link><Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
+      <Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link><Link href="/dashboard/sanad/tailor">تفصيل السيرة</Link><Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link>
     </nav>
     {notice && <div role="alert" className="rounded-lg border bg-muted p-3 text-sm">{notice}</div>}
     <div className="grid min-w-0 gap-4 xl:grid-cols-[230px_minmax(0,1fr)_320px]">

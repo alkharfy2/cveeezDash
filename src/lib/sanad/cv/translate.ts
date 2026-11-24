@@ -7,13 +7,14 @@ import { extractSkills, extractCertificateMentions } from '../jobs/requirements-
 import { callStructured } from '../llm/types';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from './store';
-import type { Clause, ClauseLang } from './types';
+import type { Clause, ClauseLang, MasterCv } from './types';
+import { isFixtureMaster } from './fixture-master';
 import type { ApprovedTranslations } from './segments';
 import { clauseNeedsTranslation } from './clause-language';
 import { foreignLetters, INVISIBLES, scanClaimTokens, wordForms } from './claim-scan';
 import { normalizeVerbatim } from './verbatim';
 import { validateMaster } from './master';
-import { paidModelProviders, type PaidModelDeps } from './model-provider';
+import { paidModelProviders, fixtureModelProviders, type PaidModelDeps } from './model-provider';
 
 export const TRANSLATION_PROMPT_VERSION = 'translate-v1';
 export interface MasterTranslation {
@@ -88,6 +89,29 @@ function masterRef(db: Firestore, convId: string, lang: ClauseLang) {
   return db.collection(SANAD_CV_MASTERS_COLLECTION).doc(convId);
 }
 type TranslationResult = { ok: true; translation: MasterTranslation } | { ok: false; error: string };
+
+/** No persistence or approval. Shared by the fenced customer request and offline I5 evaluation. */
+export async function translateMasterClauses(deps: PaidModelDeps & { clock?: () => number }, input: {
+  master: MasterCv; lang: ClauseLang; dataClass?: 'customer' | 'public';
+}): Promise<TranslationResult> {
+  const { master, lang } = input;
+  if (input.dataClass === 'public' && !isFixtureMaster(master)) return { ok: false, error: 'public_master_refused' };
+  if (validateMaster(master).length) return { ok: false, error: 'invalid_master' };
+  const source = master.clauses.filter(c => clauseNeedsTranslation(c, lang));
+  if (!source.length) return { ok: false, error: 'no_translation_needed' };
+  const providers = input.dataClass === 'public'
+    ? fixtureModelProviders(deps) : paidModelProviders(deps);
+  const result = await callStructured(providers, { label: 'sanad.cv-translate', system: TRANSLATION_SYSTEM_PROMPT,
+    user: JSON.stringify({ lang, clauses: source.map(({ id: clauseId, kind, text }) => ({ clauseId, kind, text })) }),
+    schema, jsonSchema, dataClass: input.dataClass ?? 'customer', maxTokens: 12000 }, deps.env);
+  if (!result.value) return { ok: false, error: result.error ?? 'unavailable' };
+  const ids = result.value.clauses.map(c => c.clauseId);
+  if (new Set(ids).size !== ids.length || sorted(ids) !== sorted(source.map(c => c.id))) return { ok: false, error: 'translation_clause_mismatch' };
+  return { ok: true, translation: { masterHash: master.hash, promptVersion: TRANSLATION_PROMPT_VERSION,
+    clauses: Object.fromEntries(result.value.clauses.map(c => [c.clauseId, { text: c.text,
+      checks: checkTranslatedClause(source.find(s => s.id === c.clauseId)!, c.text, lang) }])),
+    status: 'pending_review', reviewedBy: null, reviewedAtMs: null, createdAtMs: deps.clock?.() ?? Date.now() } };
+}
 type TranslationLease = { token: string; masterHash: string; untilMs: number };
 type TranslationDoc = MasterDoc & { translationRequests?: Partial<Record<ClauseLang, TranslationLease>> };
 
@@ -113,18 +137,9 @@ export async function requestMasterTranslation(deps: PaidModelDeps & { clock?: (
       const latest = (await tx.get(ref)).data() as TranslationDoc | undefined;
       if (latest?.translationRequests?.[lang]?.token === token) tx.update(ref, { [`translationRequests.${lang}`]: FieldValue.delete() });
     }); };
-    const source = master.clauses.filter(c => clauseNeedsTranslation(c, lang));
-    if (!source.length) return { ok: false, error: 'no_translation_needed' };
-    const result = await callStructured(paidModelProviders(deps), { label: 'sanad.cv-translate', system: TRANSLATION_SYSTEM_PROMPT,
-      user: JSON.stringify({ lang, clauses: source.map(({ id: clauseId, kind, text }) => ({ clauseId, kind, text })) }),
-      schema, jsonSchema, dataClass: 'customer', maxTokens: 12000 }, deps.env);
-    if (!result.value) return { ok: false, error: result.error ?? 'unavailable' };
-    const ids = result.value.clauses.map(c => c.clauseId);
-    if (new Set(ids).size !== ids.length || sorted(ids) !== sorted(source.map(c => c.id))) return { ok: false, error: 'translation_clause_mismatch' };
-    const translation: MasterTranslation = { masterHash: master.hash, promptVersion: TRANSLATION_PROMPT_VERSION,
-      clauses: Object.fromEntries(result.value.clauses.map(c => [c.clauseId, { text: c.text,
-        checks: checkTranslatedClause(source.find(s => s.id === c.clauseId)!, c.text, lang) }])),
-      status: 'pending_review', reviewedBy: null, reviewedAtMs: null, createdAtMs: nowMs };
+    const result = await translateMasterClauses({ ...deps, clock: () => nowMs }, { master, lang });
+    if (!result.ok) return result;
+    const translation = result.translation;
     return await db.runTransaction(async tx => {
       const latest = (await tx.get(ref)).data() as TranslationDoc | undefined;
       if (!latest || latest.current.hash !== master.hash || latest.translationRequests?.[lang]?.token !== token) return { ok: false, error: 'stale_hash' };

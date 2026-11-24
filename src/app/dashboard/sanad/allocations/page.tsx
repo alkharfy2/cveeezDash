@@ -243,7 +243,7 @@ export default function SanadAllocationsPage() {
     <nav className="flex flex-wrap gap-4 text-sm text-primary underline">
       <Link href="/dashboard/sanad/plans">باقات سند</Link><Link href="/dashboard/sanad/supply">الوظايف المتاحة</Link>
       <Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link><Link href="/dashboard/sanad/sim">محاكي سند</Link>
-      <Link href="/dashboard/sanad/allocations" aria-current="page">توزيع الوظائف</Link>
+      <Link href="/dashboard/sanad/tailor">تفصيل السيرة</Link><Link href="/dashboard/sanad/allocations" aria-current="page">توزيع الوظائف</Link>
     </nav>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {notice && !forbidden && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}

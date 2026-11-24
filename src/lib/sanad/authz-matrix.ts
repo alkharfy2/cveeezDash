@@ -8,6 +8,10 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/sanad/tailor/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
+    note: 'requireOperator and explicit admin role gate fictional demos, private record reads and translation reviews.' },
+  { path: 'src/app/dashboard/sanad/tailor/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
+    note: 'Tailoring review uses only the authenticated admin tailor API through apiFetch.' },
   { path: 'src/app/api/sanad/allocations/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
     note: 'Explicit admin role after requireOperator gates allocation previews, runs, config and review decisions.' },
   { path: 'src/app/api/cron/sanad-allocate/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET', 'POST'],

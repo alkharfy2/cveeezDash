@@ -6,9 +6,10 @@ import type { TailoredSelection } from './tailor-code';
 import type { JobBrief } from './job-brief';
 import { selectedClauseIds } from './job-vocabulary';
 import { eligibleBulletIds, validateModelPiece, attachModelPieces, type ModelPiece } from './model-piece';
-import { paidModelProviders, type PaidModelDeps } from './model-provider';
+import { paidModelProviders, fixtureModelProviders, type PaidModelDeps } from './model-provider';
 import { validateMaster } from './master';
 import { approvedText, type ApprovedTranslations } from './segments';
+import { isFixtureMaster } from './fixture-master';
 export type { ModelPiece } from './model-piece';
 
 export const MODEL_LAYER_PROMPT_VERSION = 'tailor-v1';
@@ -33,6 +34,8 @@ export interface ModelLayerResult {
   attempts: SanadAttempt[]; usage: SanadUsage[]; error?: string;
 }
 export interface ModelLayerDeps extends PaidModelDeps {
+  /** Public is restricted to hash-verified built-in fictional fixtures. Defaults to customer. */
+  dataClass?: 'customer' | 'public';
   modelLayerEnabled?: boolean;
   /** Application's fenced attempt marker prevents a second call after an ambiguous crash. */
   beforeAttempt?: () => Promise<void>;
@@ -45,6 +48,7 @@ export async function runModelLayer(deps: ModelLayerDeps, input: {
   master: MasterCv; selection: TailoredSelection; brief: JobBrief; lang: ClauseLang; approvedTranslations?: ApprovedTranslations;
 }): Promise<ModelLayerResult> {
   const empty = (error: string): ModelLayerResult => ({ summary: null, bullets: {}, whyMe: null, attempts: [], usage: [], error });
+  if (deps.dataClass === 'public' && (!isFixtureMaster(input.master) || Object.keys(input.approvedTranslations ?? {}).length)) return empty('public_master_refused');
   try {
     if (!(deps.modelLayerEnabled ?? await readModelLayerEnabled(deps.db))) return empty('model_layer_off');
     const { master, selection, brief, lang } = input;
@@ -52,12 +56,14 @@ export async function runModelLayer(deps: ModelLayerDeps, input: {
     if (master.hash !== selection.masterHash || master.version !== selection.masterVersion || lang !== selection.lang) return empty('stale_selection');
     const selected = new Set(selectedClauseIds(selection.sections));
     await deps.beforeAttempt?.();
-    const result = await callStructured(paidModelProviders(deps), { label: 'sanad.cv-model', system: MODEL_LAYER_SYSTEM_PROMPT,
+    const providers = deps.dataClass === 'public'
+      ? fixtureModelProviders(deps) : paidModelProviders(deps);
+    const result = await callStructured(providers, { label: 'sanad.cv-model', system: MODEL_LAYER_SYSTEM_PROMPT,
       user: JSON.stringify({ lang, job: { title: brief.title, language: brief.language, ...brief.keywords },
         clauses: master.clauses.filter(c => selected.has(c.id)).map(({ id, kind, text }) => ({ id, kind,
           text: approvedText(id, text, input.approvedTranslations) })),
         eligibleBulletIds: [...eligibleBulletIds(selection)] }),
-      schema: ModelLayerSchema, jsonSchema, dataClass: 'customer', maxTokens: 2200 }, deps.env);
+      schema: ModelLayerSchema, jsonSchema, dataClass: deps.dataClass ?? 'customer', maxTokens: 2200 }, deps.env);
     if (!result.value) return { ...empty(result.error ?? 'unavailable'), attempts: result.attempts, usage: result.usage };
     const check = (p: { text: string; cites: string[]; sentences?: ModelPiece['sentences'] }, kind: 'summary' | 'bullet' | 'whyMe', clauseId?: string) =>
       validateModelPiece({ text: p.text, cites: p.cites, ...(p.sentences ? { sentences: p.sentences } : {}), lang, ok: false, violations: [] }, { ...input, kind, clauseId });
@@ -78,6 +84,8 @@ export async function runModelLayer(deps: ModelLayerDeps, input: {
 export async function runOrReuseModelLayer(deps: ModelLayerDeps, input: Parameters<typeof runModelLayer>[1],
   cached?: (ModelLayerResult & { promptVersion: string; selectionHash: string }) | null): Promise<ModelLayerResult> {
   try {
+    if (deps.dataClass === 'public' && (!isFixtureMaster(input.master) || Object.keys(input.approvedTranslations ?? {}).length)) return { summary: null, bullets: {}, whyMe: null,
+      attempts: [], usage: [], error: 'public_master_refused' };
     const enabled = deps.modelLayerEnabled ?? await readModelLayerEnabled(deps.db);
     if (enabled && cached?.error !== 'model_layer_off' && input.lang === input.selection.lang
       && cached?.promptVersion === MODEL_LAYER_PROMPT_VERSION && cached.selectionHash === input.selection.hash) {

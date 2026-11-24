@@ -141,7 +141,9 @@ for (const entry of SANAD_ENTRY_POINTS) {
       for (const node of fetches) {
         assert(ts.isCallExpression(node));
         const target = node.arguments[0];
-        assert(target && ts.isStringLiteralLike(target) && target.text.startsWith('/api/sanad/'),
+        // Dynamic query values are allowed only after a fixed Sanad API path and '?' (never a dynamic path).
+        assert(target && ((ts.isStringLiteralLike(target) && target.text.startsWith('/api/sanad/'))
+          || (ts.isTemplateExpression(target) && /^\/api\/sanad\/[^?]*\?/.test(target.head.text))),
           `${entry.path}: every fetch/apiFetch must target /api/sanad/`);
       }
       break;

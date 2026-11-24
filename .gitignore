@@ -86,3 +86,4 @@ graphify-out/
 
 # Local-only synthetic Sanad master PDF previews.
 .tmp/sanad-masters/
+.tmp/sanad-evals/

@@ -1,0 +1,107 @@
+[
+  {
+    "id": "fixture:site", "source": "src/lib/sanad/cv/fixtures-posts.ts#site",
+    "rawText": "Fictional Public Works seeks a Site Engineer for concrete inspection and quantity surveying.\nAutoCAD and Microsoft Excel required. Subject: Site Engineer – Ref SE-12\nSend to careers@example.com. State expected salary and notice period. Quote code SE-12.",
+    "expected": { "language": "en", "subjectInstruction": "Subject: Site Engineer – Ref SE-12", "requestedFields": [{ "kind": "expected_salary", "label": "expected salary", "value": null }, { "kind": "notice_period", "label": "notice period", "value": null }, { "kind": "code", "label": "Quote code SE-12", "value": "SE-12" }], "applyEmail": "careers@example.com", "employer": "Fictional Public Works", "confidential": false, "role": "Site Engineer" }
+  },
+  {
+    "id": "fixture:accountant-ar", "source": "src/lib/sanad/cv/fixtures-posts.ts#accountant-ar",
+    "rawText": "تعلن شركة الحسابات الوهمية عن وظيفة محاسب عام لمتابعة الضرائب والفاتورة الإلكترونية.\nيشترط إجادة اكسل. اكتب في عنوان الإيميل اسم الوظيفة.\nيرجى كتابة الراتب المتوقع وفترة الإخطار. أرسل إلى jobs@example.com.",
+    "expected": { "language": "ar", "subjectInstruction": "اكتب في عنوان الإيميل اسم الوظيفة", "requestedFields": [{ "kind": "expected_salary", "label": "الراتب المتوقع", "value": null }, { "kind": "notice_period", "label": "فترة الإخطار", "value": null }], "applyEmail": "jobs@example.com", "employer": "شركة الحسابات الوهمية", "confidential": false, "role": "محاسب عام" }
+  },
+  {
+    "id": "fixture:cost", "source": "src/lib/sanad/cv/fixtures-posts.ts#cost",
+    "rawText": "Fictional Public Works is hiring a Cost Accountant for inventory and cost accounting.\nSAP, Excel and CMA preferred. Subject: Cost Accountant / CA-7.",
+    "expected": { "language": "en", "subjectInstruction": "Subject: Cost Accountant / CA-7", "requestedFields": [], "applyEmail": null, "employer": "Fictional Public Works", "confidential": false, "role": "Cost Accountant" }
+  },
+  {
+    "id": "fixture:mechanical", "source": "src/lib/sanad/cv/fixtures-posts.ts#mechanical",
+    "rawText": "Fictional Public Works needs a Mechanical Engineer for manufacturing maintenance.\nSolidWorks, preventive maintenance and pumps.",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": "Fictional Public Works", "confidential": false, "role": "Mechanical Engineer" }
+  },
+  {
+    "id": "fixture:electrical-ar", "source": "src/lib/sanad/cv/fixtures-posts.ts#electrical-ar",
+    "rawText": "مطلوب مهندس كهرباء لدى شركة الطاقة الافتراضية لتصميم الإضاءة وحساب الأحمال.\nيشترط تنسيق الموقع ومراجعة اللوحات الكهربائية وإجادة اوتوكاد.",
+    "expected": { "language": "ar", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": "شركة الطاقة الافتراضية", "confidential": false, "role": "مهندس كهرباء" }
+  },
+  {
+    "id": "fixture:confidential", "source": "src/lib/sanad/cv/fixtures-posts.ts#confidential",
+    "rawText": "Confidential employer seeks an Internal Auditor with CPA or CIA and IFRS.\nReview controls and financial statements.",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": null, "confidential": true, "role": "Internal Auditor" }
+  },
+  {
+    "id": "fixture:mixed", "source": "src/lib/sanad/cv/fixtures-posts.ts#mixed (invented golden instructions intentionally absent)",
+    "rawText": "مطلوب مهندس مدني لمشروعات افتراضية. Civil Engineer for concrete inspection.\nAutoCAD and quantity surveying. يرجى إرسال السيرة الذاتية لمراجعة الخبرات.",
+    "expected": { "language": "mixed", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": null, "confidential": false, "role": "Civil Engineer" }
+  },
+  {
+    "id": "fixture:unrelated", "source": "src/lib/sanad/cv/fixtures-posts.ts#unrelated",
+    "rawText": "Fictional Ocean Laboratory seeks a Marine Biologist for coral genomics,\nplankton taxonomy, underwater acoustics and pelagic ecosystem research.",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": "Fictional Ocean Laboratory", "confidential": false, "role": "Marine Biologist" }
+  },
+  {
+    "id": "jsearch:J1-email-auto", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json (title + employer + description)",
+    "rawText": "General Accountant\nAcme Egypt\nAcme Egypt is hiring a General Accountant with 2-4 years of experience. Send your CV to careers@acme-eg.test with the job title in the subject.",
+    "expected": { "language": "en", "subjectInstruction": "with the job title in the subject", "requestedFields": [], "applyEmail": "careers@acme-eg.test", "employer": "Acme Egypt", "confidential": false, "role": "General Accountant" }
+  },
+  {
+    "id": "jsearch:J2-publisher-footer", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json (recipient extraction; publisher authority is a separate gate)",
+    "rawText": "Civil Site Engineer\nBuilders Co\nCivil site engineer for residential projects. Apply through the button. Questions about your account: support@wuzzuf.net",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": "support@wuzzuf.net", "employer": "Builders Co", "confidential": false, "role": "Civil Site Engineer" }
+  },
+  {
+    "id": "jsearch:J3-generic-no-authority", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json",
+    "rawText": "Mechanical Engineer -Technical Office [ MEP ]\nMEP Builders\nMechanical engineer, 3+ years. Send CV to info@mep-builders.test",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": "info@mep-builders.test", "employer": "MEP Builders", "confidential": false, "role": "Mechanical Engineer -Technical Office [ MEP ]" }
+  },
+  {
+    "id": "jsearch:J4-two-emails", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json",
+    "rawText": "Electrical Engineer\nVolt\nSend CV to hr@volt.test or jobs@volt.test",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": "Volt", "confidential": false, "role": "Electrical Engineer" }
+  },
+  {
+    "id": "jsearch:J5-fee", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json",
+    "rawText": "مطلوب محاسبين\nشركة\nبدون خبرة، لازم تدفع رسوم ملف 200ج. ابعت على apply@cash-jobs.test",
+    "expected": { "language": "ar", "subjectInstruction": null, "requestedFields": [], "applyEmail": "apply@cash-jobs.test", "employer": null, "confidential": false, "role": "محاسب" }
+  },
+  {
+    "id": "jsearch:J6-free-mail", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json",
+    "rawText": "Senior Accountant\nSmall Trading\nSenior accountant needed. CV: smalltrading.hr@gmail.com",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": "smalltrading.hr@gmail.com", "employer": "Small Trading", "confidential": false, "role": "Senior Accountant" }
+  },
+  {
+    "id": "jsearch:J7-no-description", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json (title only)",
+    "rawText": "Accountant",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": null, "confidential": false, "role": "Accountant" }
+  },
+  {
+    "id": "jsearch:J8-obfuscated", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json",
+    "rawText": "Cost Accountant\nObfus Co\nCost accountant. Email hr [at] obfus-co [dot] test",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": "Obfus Co", "confidential": false, "role": "Cost Accountant" }
+  },
+  {
+    "id": "jsearch:J9-stale", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json",
+    "rawText": "Auditor\nAcme Egypt\nInternal auditor. CV to audit@acme-eg.test",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": "audit@acme-eg.test", "employer": "Acme Egypt", "confidential": false, "role": "Internal Auditor" }
+  },
+  {
+    "id": "jsearch:J10-riyadh", "source": "src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json",
+    "rawText": "Site Engineer\nGulf Build\nSite engineer in Riyadh.",
+    "expected": { "language": "en", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": "Gulf Build", "confidential": false, "role": "Site Engineer" }
+  },
+  {
+    "id": "telegram:101", "source": "src/lib/__tests__/fixtures/sanad/telegram-preview.html#Test_Jobs_Eg/101",
+    "rawText": "مطلوب مهندس مدني تنفيذ\nلشركة مقاولات بالقاهرة الجديدة\nخبرة من 3 الى 5 سنوات\nارسال السيرة الذاتية على jobs@nile-build.test",
+    "expected": { "language": "ar", "subjectInstruction": null, "requestedFields": [], "applyEmail": "jobs@nile-build.test", "employer": null, "confidential": false, "role": "مهندس مدني تنفيذ" }
+  },
+  {
+    "id": "telegram:103", "source": "src/lib/__tests__/fixtures/sanad/telegram-preview.html#Test_Jobs_Eg/103",
+    "rawText": "Sky Build are hiring\n• مهندسين مكتب فني\nيرجى إرسال CV على واتساب :\n0155 000 0000 & شكراً",
+    "expected": { "language": "mixed", "subjectInstruction": null, "requestedFields": [], "applyEmail": null, "employer": "Sky Build", "confidential": false, "role": "مهندسين مكتب فني" }
+  },
+  {
+    "id": "telegram:90", "source": "src/lib/__tests__/fixtures/sanad/telegram-preview.html#Test_Jobs_Eg/90",
+    "rawText": "مطلوب محاسب عام\nCV: hr@old-co.test",
+    "expected": { "language": "ar", "subjectInstruction": null, "requestedFields": [], "applyEmail": "hr@old-co.test", "employer": null, "confidential": false, "role": "محاسب عام" }
+  }
+]

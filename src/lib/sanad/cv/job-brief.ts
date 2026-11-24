@@ -87,7 +87,7 @@ function storedBrief(data: FirebaseFirestore.DocumentData | undefined): JobBrief
   const { updatedAtMs: _time, ...brief } = data;
   return brief as JobBrief;
 }
-function checkedInstructions(input: Pick<JobBrief, 'subjectInstruction' | 'requestedFields'>, description: string,
+export function checkedInstructions(input: Pick<JobBrief, 'subjectInstruction' | 'requestedFields'>, description: string,
   flags: Set<JobBrief['flags'][number]>): Pick<JobBrief, 'subjectInstruction' | 'requestedFields'> {
   let subjectInstruction = input.subjectInstruction;
   if (subjectInstruction) {

@@ -1,5 +1,8 @@
 {
   "indexes": [
+    {"collectionGroup": "sanad_tailored", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "createdAtMs", "order": "DESCENDING"}]},
+    {"collectionGroup": "sanad_cv_masters", "queryScope": "COLLECTION", "fields": [{"fieldPath": "translations.ar.status", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "DESCENDING"}]},
+    {"collectionGroup": "sanad_cv_masters", "queryScope": "COLLECTION", "fields": [{"fieldPath": "translations.en.status", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "DESCENDING"}]},
     { "collectionGroup": "kpi_daily", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "uid", "order": "ASCENDING" }, { "fieldPath": "cycleKey", "order": "ASCENDING" }] },
     {"collectionGroup":"kpi_policy","queryScope":"COLLECTION","fields":[{"fieldPath":"effectiveFrom","order":"DESCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
     {"collectionGroup":"whatsapp_conversations","queryScope":"COLLECTION","fields":[{"order":"ASCENDING","fieldPath":"status"},{"order":"ASCENDING","fieldPath":"lastMessageDirection"},{"order":"ASCENDING","fieldPath":"assignedToAi"},{"order":"ASCENDING","fieldPath":"assignedModerator"}]},

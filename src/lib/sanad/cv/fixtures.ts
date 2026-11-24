@@ -83,3 +83,22 @@ export const MASTER_CV_FIXTURES: readonly Fixture[] = [
   { id: 'cost', years: 8, golden: cost, text: plain(cost) },
   { id: 'electrical', years: 4, golden: electrical, text: plain(electrical) },
 ];
+
+/** Six Arabic-only profiles for I5. Invented people, employers and universities, never customer data. */
+export const ARABIC_EVAL_FIXTURES: readonly Fixture[] = [
+  ['مدني', 'مهندس مدني', 'راجعت أعمال الخرسانة في مشروع افتراضي.', 'حصر الكميات'],
+  ['كهرباء', 'مهندس كهرباء', 'راجعت لوحات توزيع الأحمال في مبنى افتراضي.', 'تصميم الإضاءة'],
+  ['ميكانيكا', 'مهندس ميكانيكا', 'تابعت صيانة المضخات في مصنع افتراضي.', 'الصيانة الوقائية'],
+  ['حسابات', 'محاسب عام', 'راجعت التسويات البنكية في شركة افتراضية.', 'التسويات البنكية'],
+  ['تكاليف', 'محاسب تكاليف', 'أعددت تقارير تكلفة الإنتاج في مصنع افتراضي.', 'تحليل التكاليف'],
+  ['مراجعة', 'مراجع داخلي', 'راجعت المستندات المالية في شركة افتراضية.', 'المراجعة الداخلية'],
+].map(([name, headline, bullet, skill], index) => {
+  const id = `arabic-eval-${index + 1}`;
+  const golden: MasterRaw = { isCv: true, name: `شخصية ${name} خيالية`, headline,
+    summary: [`${headline} يعمل في منشآت خيالية للاختبار فقط.`], contact: contact(id, 'القاهرة، مصر'),
+    experiences: [{ title: headline, company: 'الشركة الخيالية للاختبار', location: 'القاهرة',
+      dates: 'يناير 2021 - يناير 2024', bullets: [bullet] }],
+    education: [{ degree: 'بكالوريوس', field: name, institution: 'الجامعة الخيالية للاختبار', dates: '2020', notes: [] }],
+    certifications: [], courses: [], skills: [skill], languages: [{ name: 'العربية', level: 'اللغة الأم' }], projects: [] };
+  return { id, years: 3, golden, text: plain(golden) };
+});
