@@ -17,7 +17,9 @@ for (const value of ['1 3', '١ ٣', '۱ ۳', '1،3', '1,3', '1 و 3', '1و3', '
 }
 assert.deepEqual(digestSelection('كله'), { kind: 'all' });
 for (const value of ['ولا واحدة', 'لا']) assert.deepEqual(digestSelection(value), { kind: 'none' });
-for (const value of ['قدمت 1', '-1', '1.3', '1 3 ابعت', '', '1،', 'كله إلا 2']) assert.equal(digestSelection(value), null);
+for (const value of ['قدمت 1', '-1', '1.3', '1 3 ابعت', '', 'كله إلا 2', '👍']) assert.equal(digestSelection(value), null);
+// Trailing punctuation or an emoji does not change the numbers.
+for (const value of ['1،', '1.', '1 3!', '2 👍']) assert.equal(digestSelection(value)?.kind, 'numbers');
 const allocation = (n: number) => ({ allocId: `stored_${n}`, applicationId: `stored_${n}_v2`, channel: n === 2 ? 'kit' : 'email' }) as Allocation;
 const items = [1, 2, 3].map(n => digestItem(allocation(n), { title: `وظيفة ${n}`, employerName: 'جهة معلنة', city: 'القاهرة', confidential: n === 3 }, n));
 assert.equal(items[2].employerLabel, 'جهة سرية');

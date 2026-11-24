@@ -211,18 +211,26 @@ async function main() {
     assert.equal((await f.sendState(x.convId)).attempts, 1);
   });
   await scenario('daily and runtime kill switches flipped after preparation, including after authorization, block send', async f => {
+    const offered: string[] = [];
     for (const kind of ['daily', 'runtime', 'final'] as const) {
       await f.db.doc('sanad_config/daily').update({ sendEnabled: true }); await f.db.doc('sanad_config/runtime').set({ killed: false });
-      const x = await f.offer(), prepare = f.deps.prepare!, runtime = f.deps.runtimeFresh!;
+      const x = await f.offer(), prepare = f.deps.prepare!, runtime = f.deps.runtimeFresh!; offered.push(x.a.allocId);
       if (kind === 'final') {
         let calls = 0;
-        f.deps.runtimeFresh = async () => { if (++calls === 2) await f.db.doc('sanad_config/runtime').set({ killed: true }); return runtime(); };
+        // Call 1 = tick start, 2 = check before authorising, 3 = final check after authorising.
+        f.deps.runtimeFresh = async () => { if (++calls === 3) await f.db.doc('sanad_config/runtime').set({ killed: true }); return runtime(); };
       } else f.deps.prepare = async (...args) => {
         const result = await prepare(...args);
         await f.db.doc(kind === 'daily' ? 'sanad_config/daily' : 'sanad_config/runtime').update(kind === 'daily' ? { sendEnabled: false } : { killed: true });
         return result;
       };
       await f.run(); assert.equal(f.sent.length, 0); assert.notEqual((await f.allocation(x.a.allocId)).state, 'consumed');
+      // Blocked after authorisation with no transport call: closed as not sent, never left authorised for review.
+      if (kind === 'final') {
+        const states = await Promise.all(offered.map(id => f.allocation(id)));
+        assert(states.every(s => s.state !== 'authorised' && s.state !== 'consumed'));
+        assert(states.some(s => s.state === 'released' && s.releaseReason === 'send_failed'));
+      }
       f.deps.prepare = prepare; f.deps.runtimeFresh = runtime;
     }
   });
@@ -272,6 +280,15 @@ async function main() {
     await f.db.doc('sanad_config/daily').update({ testScope: false });
     await f.db.doc(`sanad_allocations/${second.a.allocId}`).update({ scope: 'test' });
     await f.run(); assert.equal(f.sent.length, 1);
+  });
+  await scenario('older approved rows that cannot be worked on never starve a later sendable item', async f => {
+    const x = await f.offer(), base = await f.allocation(x.a.allocId), batch = f.db.batch();
+    // 130 > one 100-row page: the queue must page past them instead of re-reading the same stuck head every tick.
+    for (let i = 0; i < 130; i++) batch.set(f.db.doc(`sanad_allocations/synthetic-held-${i}`), { ...base,
+      allocId: `synthetic-held-${i}`, applicationId: `synthetic-held-${i}_v1`, needsReview: true, approvedAtMs: start - 10_000 - i });
+    await batch.commit();
+    const result = await f.run();
+    assert.equal(f.sent.length, 1); assert.equal(f.sent[0].message.applicationId, x.a.applicationId); assert(result.candidates > 100);
   });
 }
 main().catch(() => { console.error('Daily send emulator suite failed'); process.exitCode = 1; });

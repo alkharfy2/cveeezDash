@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { suppressionReadIds, suppressionWriteId } from '../sanad/alloc/keys';
 import assert from 'node:assert/strict';
 import { bounceReport, outcomeReport } from '../sanad/funnel/grammar';
 import { summaryTextAr, bounceClarifyAr, DIGEST_CLOSED, digestReplyAr } from '../sanad/funnel/copy';
@@ -25,9 +26,14 @@ assert.deepEqual(bounceReport('إلإيمـيل رَجَع ۲'), { n: 2 });
 assert.deepEqual(bounceReport('رجعلى الايميل ٢'), { n: 2 });
 for (const text of ['هرجع', 'رجعت البيت', 'الإيميل هرجعله', 'الايميل رجعت البيت', 'bounceback', 'لا الإيميل رجع', 'رقم 2 رجعت', 'الايميل رجع 2 3', 'bounce 0']) assert.equal(bounceReport(text), null);
 for (const text of ['2 5', '٢، ٥', '۲ و ۵']) assert.deepEqual(outcomeReport(text), { kind: 'called', numbers: [2, 5], explicit: false });
-for (const text of ['اه 2', 'رقم ٢ كلموني']) assert.deepEqual(outcomeReport(text), { kind: 'called', numbers: [2], explicit: true });
+assert.deepEqual(outcomeReport('رقم ٢ كلموني'), { kind: 'called', numbers: [2], explicit: true });
+// «اه 2» also reads as "yes, job 2" while a digest is open: it follows the bare-number rule, never explicit.
+for (const text of ['اه 2', 'ايوه ٢']) assert.deepEqual(outcomeReport(text), { kind: 'called', numbers: [2], explicit: false });
 for (const text of ['انترفيو ٢', 'مقابلة 2', 'عندي مقابلة من ۲']) assert.deepEqual(outcomeReport(text), { kind: 'interview', numbers: [2], explicit: true });
 for (const text of ['محدش', 'لا', 'لسه']) assert.equal(outcomeReport(text)?.kind, 'none');
+// A staff (test-scope) bounce never blocks or releases a live customer's application; a live bounce covers both.
+assert.equal(suppressionWriteId('live', 'k'), 'k'); assert.equal(suppressionWriteId('test', 'k'), 'test__k');
+assert.deepEqual(suppressionReadIds('live', 'k'), ['k']); assert.deepEqual(suppressionReadIds('test', 'k'), ['k', 'test__k']);
 for (const text of ['انترفيو', 'عندي مقابلة', '2 5 ابعت', 'يمكن 2', 'المقابله صعبة', 'كله']) assert.equal(outcomeReport(text), null);
 
 const a = { allocId: 'private_alloc', applicationId: 'private_app', channel: 'email' } as Allocation;

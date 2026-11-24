@@ -1,5 +1,7 @@
 {
   "indexes": [
+    {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "inboxKey", "order": "ASCENDING"}, {"fieldPath": "scope", "order": "ASCENDING"}, {"fieldPath": "state", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_conversations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "state.autopilot.status", "order": "ASCENDING"}, {"fieldPath": "state.autopilot.offAtMs", "order": "ASCENDING"}]},
     {"collectionGroup": "sanad_digests", "queryScope": "COLLECTION", "fields": [{"fieldPath": "ymd", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}]},
     {"collectionGroup": "sanad_digests", "queryScope": "COLLECTION", "fields": [{"fieldPath": "ymd", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "reason", "order": "ASCENDING"}]},
     {"collectionGroup": "sanad_digests", "queryScope": "COLLECTION", "fields": [{"fieldPath": "ymd", "order": "ASCENDING"}, {"fieldPath": "deliveredAtMs", "order": "ASCENDING"}]},

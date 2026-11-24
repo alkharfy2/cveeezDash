@@ -19,7 +19,9 @@ for (const text of ['التلقائي ده ايه؟', 'شغل التلقائي؟
   assert.equal(autopilotReply(text), null); assert(!autopilotStart(text)); assert(!autopilotStop(text));
 }
 for (const text of ['الغي 2 4', 'ألغـي ٢ ٤', 'متبعتش ۲،۴', 'لا 2 و4']) assert.deepEqual(autopilotCancel(text), { numbers: [2, 4] });
-for (const text of ['الغي', 'لا', 'الغي كله', 'الغي 0', 'الغي -2', 'الغي 2 بكرة', 'متبعتش', 'إلغاء 2']) assert.equal(autopilotCancel(text), null);
+for (const text of ['الغي كله', 'متبعتش الكل', 'الغي كله.', 'الغي الكل 👍']) assert.deepEqual(autopilotCancel(text), { all: true });
+for (const text of ['الغي رقم 2', 'الغي رقم ٢']) assert.deepEqual(autopilotCancel(text), { numbers: [2] });
+for (const text of ['الغي', 'لا', 'لا كله', 'الغي 0', 'الغي -2', 'الغي 2 بكرة', 'متبعتش', 'إلغاء 2']) assert.equal(autopilotCancel(text), null);
 
 const nowMs = 2_000_000_000_000, state = initialFunnelState({ nowMs });
 assert.equal(DEFAULT_DAILY_CONFIG.autopilotEnabled, false);

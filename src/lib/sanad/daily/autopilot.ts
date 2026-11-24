@@ -44,11 +44,19 @@ export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budg
   const ymd = businessYmd(opts.nowMs), prior = previousWorkingDays(ymd, opts.holidays);
   // Today's missing ack is evidence only after the ledger's ack deadline.
   const days = now() >= cairoAt(ymd, allocConfig.ackDeadlineLocal) ? [ymd, prior[0]] : prior;
+  // Retry the off-turn release (the turn already released; this covers a crash) for customers switched off in the last
+  // day only. Bounded query: never a scan of every conversation on every 5-minute tick.
+  if (!opts.onlyConvId && withinBudget()) {
+    const offs = await db.collection('sanad_conversations').where('state.autopilot.status', '==', 'off')
+      .where('state.autopilot.offAtMs', '>=', now() - 86_400_000).limit(100).get();
+    for (const row of offs.docs) { if (!withinBudget()) break; await releaseAutopilotReservations(db, row.id, now()); }
+  }
   let cursor: QueryDocumentSnapshot | undefined, scanned = 0;
   while (withinBudget() && scanned < 2000) {
-    // Include on customers without today's digest: their previous two days can still expose a webhook fault.
-    let q = db.collection('sanad_conversations').orderBy(FieldPath.documentId()).limit(100);
-    if (opts.onlyConvId) q = q.where(FieldPath.documentId(), '==', opts.onlyConvId);
+    // Only customers whose autopilot is on (no-ack alerts included: they matter only for them).
+    let q = opts.onlyConvId
+      ? db.collection('sanad_conversations').where(FieldPath.documentId(), '==', opts.onlyConvId).limit(1)
+      : db.collection('sanad_conversations').where('state.autopilot.status', '==', 'on').orderBy(FieldPath.documentId()).limit(100);
     if (cursor) q = q.startAfter(cursor);
     const page = await q.get();
     if (page.empty) break;
@@ -57,9 +65,8 @@ export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budg
       if (!withinBudget()) break;
       const convId = row.id, conv = row.data() as Conversation;
       if (simOnly && conv.transport !== 'sim') continue;
-      // Retry the off-turn release for a day only: offered-but-never-on customers must not cost a query every tick.
       const off = conv.state.autopilot;
-      if (off?.status === 'off') { if (off.offAtMs != null && now() - off.offAtMs < 86_400_000) await releaseAutopilotReservations(db, convId, now()); continue; }
+      if (off?.status === 'off') { if (opts.onlyConvId && off.offAtMs != null && now() - off.offAtMs < 86_400_000) await releaseAutopilotReservations(db, convId, now()); continue; }
       if (conv.purge || !autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })) continue;
       try {
         const sub = (await db.doc(`sanad_subscriptions/${convId}`).get()).data();

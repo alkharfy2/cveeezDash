@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import { inWorkingHours, readAllocConfig } from '../alloc/config';
 import { authoriseSend, completeSend, releaseAllocation } from '../alloc/ledger';
-import { inboxKeyFor } from '../alloc/keys';
+import { inboxKeyFor, suppressionReadIds } from '../alloc/keys';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { applicationContentHash, prepareApplication, type ApplicationDeps, type TailoredRecord } from '../cv/application';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
@@ -18,6 +18,8 @@ import type { Digest } from './types';
 import { DRY_SENDS, mailHash, selectMailSender, type SanadMailMessage, type SanadMailSender, type SanadSendOutcome } from './sender';
 
 export const SEND_STATE = 'sanad_send_state';
+/** Rows read per tick while looking for sendable items; maxPerRun bounds the items actually worked on. */
+export const SEND_SCAN_CAP = 400;
 export interface SendState {
   attempts: number; lastAttemptAtMs: number | null; ymd: string; attemptsToday: number;
   lease: { token: string; untilMs: number } | null;
@@ -63,13 +65,27 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
   const allocConfig = await readAllocConfig(db);
   if (!inWorkingHours(now(), allocConfig, opts.holidays)) return { status: 'outside_hours', ...counts };
   const sender = selectMailSender(db, opts.sender, env, runtime.dryRun, now);
-  const page = await db.collection(ALLOC_COL.allocations).where('state', '==', 'reserved').where('channel', '==', 'email')
-    .where('approvedAtMs', '!=', null).orderBy('approvedAtMs').limit(config.maxPerRun).get();
-  for (const snap of page.docs) {
-    if (!withinBudget()) break;
+  const base = db.collection(ALLOC_COL.allocations).where('state', '==', 'reserved').where('channel', '==', 'email')
+    .where('approvedAtMs', '!=', null).orderBy('approvedAtMs');
+  // Page past rows this tick cannot use (needs review, paced, over the day cap, already dry-sent): they keep the oldest
+  // approvedAtMs, so a single first page of them would otherwise starve every later customer indefinitely.
+  async function* candidates() {
+    let cursor: QueryDocumentSnapshot | undefined, scanned = 0;
+    while (scanned < SEND_SCAN_CAP && withinBudget()) {
+      const page = await (cursor ? base.startAfter(cursor) : base).limit(100).get();
+      for (const doc of page.docs) { scanned++; yield doc; }
+      if (page.size < 100) return;
+      cursor = page.docs[page.size - 1];
+    }
+  }
+  let attempted = 0;
+  for await (const snap of candidates()) {
+    if (!withinBudget() || attempted >= config.maxPerRun) break;
     counts.candidates++;
     const a = snap.data() as Allocation, token = randomUUID(), stateRef = stateFor(db, a.convId);
     if (a.needsReview || (a.scope === 'test' && !config.testScope)) { counts.skipped++; continue; }
+    // Idempotent dry records must not repeatedly occupy the head of this customer's queue.
+    if (sender.kind === 'dry' && (await db.collection(DRY_SENDS).doc(a.applicationId).get()).exists) { counts.skipped++; continue; }
     // The customer lease serializes pacing and the second daily cap across overlapping cron ticks.
     const claimed = await db.runTransaction(async tx => {
       const s = (await tx.get(stateRef)).data() as SendState | undefined;
@@ -79,10 +95,9 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       return true;
     });
     if (!claimed) { counts.skipped++; continue; }
+    attempted++;
     let fence: number | undefined;
     try {
-      // Idempotent dry records must not repeatedly occupy the head of this customer's queue.
-      if (sender.kind === 'dry' && (await db.collection(DRY_SENDS).doc(a.applicationId).get()).exists) { counts.skipped++; continue; }
       const record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
       const digest = (await db.collection(DIGESTS).doc(digestIdFor(a.convId, a.digestYmd)).get()).data() as Digest | undefined;
       const item = digest?.items.find(i => i.applicationId === a.applicationId && i.allocId === a.allocId);
@@ -103,9 +118,10 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         || applicationContentHash(record) !== record.contentHash) { counts.skipped++; continue; }
       const mailbox = a.applyInbox ? parseMailbox(a.applyInbox) : null;
       if (!mailbox || !a.inboxKey || a.inboxKey !== inboxKeyFor(mailbox)) { counts.skipped++; continue; }
-      const suppressedRef = db.doc(`sanad_suppressed_inboxes/${a.inboxKey}`);
-      const [mx, suppressed] = await Promise.all([checkMx(mailbox.split('@')[1], opts.mx), suppressedRef.get()]);
-      if (suppressed.exists || ['no_mx', 'null_mx', 'nxdomain'].includes(mx.reason)) {
+      const suppressedRefs = suppressionReadIds(a.scope, a.inboxKey).map(id => db.doc(`sanad_suppressed_inboxes/${id}`));
+      const suppressedNowFn = async () => (await db.getAll(...suppressedRefs)).some(d => d.exists);
+      const [mx, suppressed] = await Promise.all([checkMx(mailbox.split('@')[1], opts.mx), suppressedNowFn()]);
+      if (suppressed || ['no_mx', 'null_mx', 'nxdomain'].includes(mx.reason)) {
         const released = await releaseAllocation(db, a.allocId, { reason: 'vacancy_changed', by: 'daily-send', atMs: now(), applicationId: a.applicationId });
         if (released.status === 'updated') counts.released++; else counts.skipped++;
         continue;
@@ -118,7 +134,43 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         counts.skipped++; continue;
       }
       const message = buildMailMessage(record, mailbox);
+      // Every switch and customer state, read uncached. Run BEFORE authoriseSend too: a failure after authorisation
+      // leaves the slot authorised (day/inbox counters spent) for review, so only a flip inside that last window may.
+      // 'pre' leaves STOP / erasure / consent / subscription to authoriseSend, which RELEASES the item for good.
+      const blocked = async (expected: 'reserved' | 'authorised', phase: 'pre' | 'final' = 'final'): Promise<boolean> => {
+        const [currentConv, currentAlloc, currentRecord, suppressedNow, barrier, subscription] = await Promise.all([
+          db.doc(`sanad_conversations/${a.convId}`).get(),
+          snap.ref.get(), db.doc(`sanad_tailored/${a.applicationId}`).get(), suppressedNowFn(),
+          db.doc(`sanad_file_subjects/${record.subjectId}`).get(), db.doc(`sanad_subscriptions/${a.convId}`).get(),
+        ]);
+        const c = currentConv.data() as Conversation | undefined, current = currentAlloc.data() as Allocation | undefined;
+        const latest = currentRecord.data() as TailoredRecord | undefined;
+        const gateway = c?.gateway ? (await db.doc(`gateway_conversations/${c.gateway.conversationId}`).get()).data() : null;
+        const sub = subscription.data();
+        const [daily, freshRuntime, hours] = await Promise.all([readDailyConfig(db), runtimeFresh(), readAllocConfig(db)]);
+        const systemBlocked = !daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed
+          || (sender.kind !== 'dry' && freshRuntime.dryRun) || !inWorkingHours(now(), hours, opts.holidays)
+          || (a.scope === 'test' && !daily.testScope) || !c || c.subjectId !== record.subjectId
+          || suppressedNow || !!barrier.data()?.revoked
+          || current?.applicationId !== a.applicationId || current.needsReview || current.approvedAtMs == null
+          || (current.approvalMode === 'autopilot' && (!autopilotEffective(c.state, daily)
+            || c.state.autopilot?.onAtMs == null || digest.deliveredAtMs === undefined
+            || c.state.autopilot.onAtMs >= digest.deliveredAtMs
+            || (c.state.autopilot.offAtMs != null && c.state.autopilot.offAtMs >= digest.createdAtMs)))
+          || current.state !== expected
+          || (expected === 'authorised' && (current.authFence !== fence || (current.authLeaseUntilMs ?? 0) <= now()))
+          || latest?.status !== 'ready' || latest.subjectId !== record.subjectId || latest.cv?.fileId !== record.cv!.fileId
+          || latest.contentHash !== record.contentHash || latest.approval?.contentHash !== record.contentHash;
+        if (systemBlocked || phase === 'pre') return systemBlocked;
+        return !!digestSkipReason(c!.state) || c!.state.applyConsent?.decision !== 'granted'
+          || sub?.status !== 'active' || sub.endsAtMs == null || sub.endsAtMs <= now() || sub.expiredAtMs != null
+          || (sub.test === true ? 'test' : 'live') !== a.scope
+          || !!(c!.gateway && (!gateway || gateway.sanad?.owner !== 'sanad' || gateway.optedOut || gateway.sanad.stopped
+            || gateway.sanad.stopRequestedAtMs != null || gateway.sanad.stopInboundAtMs != null
+            || gateway.sanad.erasureRequestedAtMs != null || gateway.sanad.erasureInboundAtMs != null));
+      };
       if (sender.kind !== 'dry') {
+        if (await blocked('reserved', 'pre')) { counts.skipped++; continue; }
         const auth = await authoriseSend(db, a.allocId, { owner: token, nowMs: now(), holidays: opts.holidays });
         if (auth.status !== 'authorised') { counts.skipped++; continue; }
         fence = auth.fence;
@@ -135,35 +187,11 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         return true;
       });
       if (!attempt) { counts.skipped++; continue; }
-      // All switches are uncached and read AFTER preparation, MX, blob I/O and authorization.
-      const [currentConv, currentAlloc, currentRecord, suppressedNow, barrier, subscription] = await Promise.all([
-        db.doc(`sanad_conversations/${a.convId}`).get(),
-        snap.ref.get(), db.doc(`sanad_tailored/${a.applicationId}`).get(), suppressedRef.get(),
-        db.doc(`sanad_file_subjects/${record.subjectId}`).get(), db.doc(`sanad_subscriptions/${a.convId}`).get(),
-      ]);
-      const c = currentConv.data() as Conversation | undefined, current = currentAlloc.data() as Allocation | undefined;
-      const latest = currentRecord.data() as TailoredRecord | undefined;
-      const gateway = c?.gateway ? (await db.doc(`gateway_conversations/${c.gateway.conversationId}`).get()).data() : null;
-      const sub = subscription.data();
-      const [daily, freshRuntime, hours] = await Promise.all([readDailyConfig(db), runtimeFresh(), readAllocConfig(db)]);
-      if (!daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed
-        || (sender.kind !== 'dry' && freshRuntime.dryRun) || !inWorkingHours(now(), hours, opts.holidays)
-        || (a.scope === 'test' && !daily.testScope) || !c || c.subjectId !== record.subjectId || digestSkipReason(c.state)
-        || c.state.applyConsent?.decision !== 'granted' || suppressedNow.exists || barrier.data()?.revoked
-        || sub?.status !== 'active' || sub.endsAtMs == null || sub.endsAtMs <= now() || sub.expiredAtMs != null
-        || (sub.test === true ? 'test' : 'live') !== a.scope
-        || (c.gateway && (!gateway || gateway.sanad?.owner !== 'sanad' || gateway.optedOut || gateway.sanad.stopped
-          || gateway.sanad.stopRequestedAtMs != null || gateway.sanad.stopInboundAtMs != null
-          || gateway.sanad.erasureRequestedAtMs != null || gateway.sanad.erasureInboundAtMs != null))
-        || current?.applicationId !== a.applicationId || current.needsReview || current.approvedAtMs == null
-        || (current.approvalMode === 'autopilot' && (!autopilotEffective(c.state, daily)
-          || c.state.autopilot?.onAtMs == null || digest.deliveredAtMs === undefined
-          || c.state.autopilot.onAtMs >= digest.deliveredAtMs
-          || (c.state.autopilot.offAtMs != null && c.state.autopilot.offAtMs >= digest.createdAtMs)))
-        || current.state !== (sender.kind === 'dry' ? 'reserved' : 'authorised')
-        || (fence !== undefined && (current.authFence !== fence || (current.authLeaseUntilMs ?? 0) <= now()))
-        || latest?.status !== 'ready' || latest.subjectId !== record.subjectId || latest.cv?.fileId !== record.cv.fileId
-        || latest.contentHash !== record.contentHash || latest.approval?.contentHash !== record.contentHash) {
+      // All switches are uncached and read again AFTER preparation, MX, blob I/O and authorization.
+      if (await blocked(sender.kind === 'dry' ? 'reserved' : 'authorised')) {
+        // Authorised but the transport was never called: definitely not sent, so close it now instead of leaving the
+        // lease to expire into a manual review (and the day/inbox counters held until then).
+        if (fence !== undefined) { await completeSend(db, a.allocId, { fence, result: 'failed_definite', nowMs: now() }); fence = undefined; }
         counts.skipped++; continue;
       }
       let outcome: SanadSendOutcome;

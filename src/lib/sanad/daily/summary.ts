@@ -42,15 +42,20 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
   const canStart = () => withinBudget() && (simOnly || now() < until);
   let cursor: QueryDocumentSnapshot | undefined, scanned = 0;
   while (canStart() && scanned < 2000 && counts.prepared < 200) {
-    let query = db.collection('sanad_conversations').orderBy(FieldPath.documentId()).limit(100);
-    if (opts.onlyConvId) query = query.where(FieldPath.documentId(), '==', opts.onlyConvId);
+    // Only paying customers can get a summary (digestSkipReason): page active subscriptions (doc id = convId), not every
+    // conversation, so the 19:00–21:00 ticks cost reads per subscriber rather than per conversation ever opened.
+    let query = opts.onlyConvId
+      ? db.collection('sanad_conversations').where(FieldPath.documentId(), '==', opts.onlyConvId).limit(1)
+      : db.collection('sanad_subscriptions').where('status', '==', 'active').orderBy(FieldPath.documentId()).limit(100);
     if (cursor) query = query.startAfter(cursor);
     const page = await query.get();
     if (page.empty) break;
     cursor = page.docs.at(-1); scanned += page.size;
     for (const row of page.docs) {
       if (!canStart() || counts.prepared >= 200) break;
-      const convId = row.id, conv = row.data() as Conversation;
+      const convId = row.id, convRef = db.doc(`sanad_conversations/${convId}`);
+      const conv = (opts.onlyConvId ? row.data() : (await convRef.get()).data()) as Conversation | undefined;
+      if (!conv) continue;
       if (simOnly && conv.transport !== 'sim') continue;
       const ref = db.collection(SUMMARIES).doc(summaryIdFor(convId, ymd));
       const buildRef = db.collection('sanad_digest_builds').doc(`summary_${ref.id}`);
@@ -133,7 +138,7 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
           }
           const built = summary;
           const created = await db.runTransaction(async tx => {
-            const [old, lease, current] = await tx.getAll(ref, buildRef, row.ref);
+            const [old, lease, current] = await tx.getAll(ref, buildRef, convRef);
             if (old.exists || lease.data()?.token !== token || lease.data()!.untilMs <= now() || !canStart() || !current.exists) return false;
             const latest = current.data() as Conversation;
             const reason = latest.subjectId !== built.subjectId || latest.purge ? 'erased' : digestSkipReason(latest.state);

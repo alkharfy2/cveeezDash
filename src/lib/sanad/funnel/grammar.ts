@@ -13,11 +13,15 @@ export function autopilotReply(text: string): string | null {
 }
 export const autopilotStart = (text: string): boolean => normalizeText(text) === normalizeText('شغّل التلقائي');
 export const autopilotStop = (text: string): boolean => ['وقّف التلقائي', 'وقف التلقائي', 'بطّل التلقائي'].map(normalizeText).includes(normalizeText(text));
-export function autopilotCancel(text: string): { numbers: number[] } | null {
+export function autopilotCancel(text: string): { numbers: number[] } | { all: true } | null {
   const value = normalizeText(text);
   for (const word of ['الغي', 'متبعتش', 'لا'].map(normalizeText)) {
     if (!value.startsWith(`${word} `)) continue;
-    const selection = digestSelection(value.slice(word.length).trim());
+    const rest = value.slice(word.length).trim().replace(/^رقم\s+/u, '')
+      .replace(/[\s.!؟?،,\p{Extended_Pictographic}\uFE0F\u200D]+$/u, '');
+    const selection = digestSelection(rest);
+    // «الغي كله» / «الغي الكل»: cancel the whole open list (only for the explicit cancel verbs, never «لا كله»).
+    if (word !== normalizeText('لا') && (['كله', 'الكل'].map(normalizeText).includes(rest) || selection?.kind === 'all')) return { all: true };
     if (selection?.kind === 'numbers' && selection.numbers.every(n => Number.isSafeInteger(n) && n > 0)) return { numbers: selection.numbers };
   }
   return null;
@@ -42,14 +46,16 @@ export type OutcomeReport = { kind: 'none'; explicit: boolean } | { kind: 'calle
 export function outcomeReport(text: string): OutcomeReport | null {
   const value = normalizeText(text).trim();
   if (['محدش', 'لا', 'لسه'].map(normalizeText).includes(value)) return { kind: 'none', explicit: value !== normalizeText('لا') };
+  // Only interview wording is explicit. «اه 2» / «ايوه 1 3» also reads as "yes, job 2" while a digest is open, so it
+  // follows the bare-number rule (weekly list only after today's summary turn), never recording a call early.
   const patterns = [
-    { words: ['انترفيو', 'مقابلة', 'عندي مقابلة من'], kind: 'interview' as const },
-    { words: ['اه', 'ايوه', 'نعم'], kind: 'called' as const },
+    { words: ['انترفيو', 'مقابلة', 'عندي مقابلة من'], kind: 'interview' as const, explicit: true },
+    { words: ['اه', 'ايوه', 'نعم'], kind: 'called' as const, explicit: false },
   ];
-  for (const { words, kind } of patterns) for (const word of words.map(normalizeText)) {
+  for (const { words, kind, explicit } of patterns) for (const word of words.map(normalizeText)) {
     if (!value.startsWith(`${word} `)) continue;
     const selection = digestSelection(value.slice(word.length).trim().replace(/^رقم\s+/u, ''));
-    if (selection?.kind === 'numbers') return { kind, numbers: selection.numbers, explicit: true };
+    if (selection?.kind === 'numbers') return { kind, numbers: selection.numbers, explicit };
   }
   const suffix = /^رقم\s+(\d+)\s+كلموني$/u.exec(value);
   if (suffix) return { kind: 'called', numbers: [Number(suffix[1])], explicit: true };
@@ -59,7 +65,9 @@ export function outcomeReport(text: string): OutcomeReport | null {
 
 /** Strict list grammar: unrelated text can never become approval. Range is checked against the stored digest. */
 export function digestSelection(text: string): DigestSelection | null {
-  const value = text.trim().replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) - (c <= '٩' ? 0x660 : 0x6f0)));
+  // Trailing punctuation or an emoji («1 3.», «2 👍») does not change the numbers.
+  const value = text.trim().replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) - (c <= '٩' ? 0x660 : 0x6f0)))
+    .replace(/[\s.!؟?،,\p{Extended_Pictographic}️‍]+$/u, '');
   if (normalizeLoose(value) === normalizeLoose('كله')) return { kind: 'all' };
   if (['ولا واحدة', 'لا'].some(v => normalizeLoose(value) === normalizeLoose(v))) return { kind: 'none' };
   if (!/^\d+(?:(?:\s+|\s*[,،]\s*|\s*و\s*)\d+)*$/.test(value)) return null;

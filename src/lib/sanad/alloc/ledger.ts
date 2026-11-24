@@ -8,7 +8,7 @@ import { resolveMatchPolicy } from '../match/policy';
 import { matchJob, allocationEligible } from '../match/rank';
 import { planGuaranteeProgress, type GuaranteeProgressInput } from '../plans/store';
 import { readAllocConfig, cairoAt, digestYmdFor, inWorkingHours, nextCairoYmd } from './config';
-import { allocationIdFor, appliedKey, customerDayKey, inboxKeyFor, scopedKey } from './keys';
+import { allocationIdFor, appliedKey, customerDayKey, inboxKeyFor, scopedKey, suppressionReadIds } from './keys';
 import { ALLOC_COL, type Allocation, type AllocScope, type EmployerLedger, type VacancyLedger,
   type CustomerDayLedger, type ReleaseReason, type OutcomeKind, type HoldingState, type InboxLedger } from './types';
 import { emptyEmployerLedger } from './merge';
@@ -188,7 +188,8 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     if (!(await stillMatches(db, tx, input.vacancyId, v, emp.id, state!, input.convId, now))) return refused('match_changed');
     if (inbox) {
       // A bounce closes this inbox globally. Reading the barrier here also fences a reservation racing the report.
-      if ((await tx.get(db.doc(`sanad_suppressed_inboxes/${inboxKeyFor(inbox)}`))).exists) return refused('inbox_suppressed');
+      const barriers = await tx.getAll(...suppressionReadIds(scope, inboxKeyFor(inbox)).map(id => db.doc(`sanad_suppressed_inboxes/${id}`)));
+      if (barriers.some(b => b.exists)) return refused('inbox_suppressed');
       const inboxLedger = (await tx.get(db.doc(`${ALLOC_COL.inbox}/${scopedKey(scope, inboxKeyFor(inbox))}`))).data() as InboxLedger | undefined;
       if (inReapplyWindow(inboxLedger?.customers?.[input.convId], now, c.reapplyDays)) return refused('customer_inbox_reapply');
     }

@@ -14,6 +14,7 @@ import { AUTOPILOT_ON, AUTOPILOT_OFF } from './autopilot-policy';
 import { issueStatusLink } from './status-link';
 
 export type DailyReply = string | { autopilot: 'on' | 'off'; text: string };
+export const BOUNCE_CLARIFY_WINDOW_MS = 2 * 60 * 60_000;
 
 export async function replyToDaily(db: Firestore, convId: string, text: string, opts: { nowMs: number; inboundAtMs: number; inboundId: string; env?: Record<string, string | undefined> }): Promise<DailyReply | null> {
   const config = await readDailyConfig(db);
@@ -38,7 +39,7 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
     const digest = await digestForTurn(db, convId, digestIdFor(convId, today), opts.nowMs);
     if (!digest || !digestSubjectAvailable(digest, conv) || digest.turnCommittedAtMs === undefined
       || Math.floor(atMs / 1000) < Math.floor(digest.createdAtMs / 1000)) return copy.DIGEST_CLARIFY;
-    const chosen = bindDigestSelection(digest.items, { kind: 'numbers', numbers: cancel.numbers });
+    const chosen = bindDigestSelection(digest.items, 'all' in cancel ? { kind: 'all' } : { kind: 'numbers', numbers: cancel.numbers });
     if (!chosen) return copy.DIGEST_CLARIFY;
     const lines: string[] = [];
     for (const item of chosen) {
@@ -50,15 +51,19 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
     }
     return lines.join('\n');
   }
-  // Explicit bounce always wins; its next bare number is bound to the saved summary, never to another list.
-  if (bounce || (pending?.subjectId === conv.subjectId && atMs >= pending.atMs && atMs - pending.atMs <= 7 * 86_400_000
-    && selection?.kind === 'numbers')) {
+  // Explicit bounce always wins. A pending «which one?» question binds only ONE bare number, the same Cairo day and
+  // within 2 hours: it suppresses an inbox for every customer, so a later «2» or «1 3» meant for the next digest must
+  // never be read as a bounce answer.
+  const pendingOpen = !bounce && pending?.subjectId === conv.subjectId && atMs >= pending.atMs
+    && atMs - pending.atMs <= BOUNCE_CLARIFY_WINDOW_MS && businessYmd(pending.atMs) === businessYmd(atMs)
+    && selection?.kind === 'numbers' && selection.numbers.length === 1;
+  if (bounce || pendingOpen) {
     const latest = await latestDeliveredSummary(db, convId, conv.subjectId, atMs);
-    const bound = !bounce && pending ? (await db.doc(`sanad_summaries/${pending.summaryId}`).get()).data() as Summary | undefined : latest;
+    const bound = pendingOpen ? (await db.doc(`sanad_summaries/${pending!.summaryId}`).get()).data() as Summary | undefined : latest;
     const summary = bound?.subjectId === conv.subjectId && bound.status === 'built' && bound.turnCommittedAtMs !== undefined
       && bound.deliveredAtMs !== undefined && bound.deliveredAtMs <= atMs
       && bound.createdAtMs <= atMs && atMs - bound.createdAtMs <= 7 * 86_400_000 ? bound : null;
-    const n = bounce?.n ?? (!bounce && selection?.kind === 'numbers' && selection.numbers.length === 1 ? selection.numbers[0] : null);
+    const n = bounce?.n ?? (pendingOpen && selection?.kind === 'numbers' ? selection.numbers[0] : null);
     let a: Allocation | undefined;
     if (n !== null) {
       const item = summary?.sent.find(i => i.n === n);

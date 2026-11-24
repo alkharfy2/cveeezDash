@@ -49,7 +49,7 @@ export function statusPageItem(a: Allocation, post: Record<string, unknown>, con
   const item = digestItem(a, post, 1, confidential);
   // Use the shared job-label scrubber, also remove malformed contacts and arbitrary long digit runs.
   const safe = (value: string) => (allocationDisplayText(value) ?? '').replace(/(?:https?:\/\/|www\.)\S+/gi, '[رابط]')
-    .replace(/\S*@\S*/g, '[بريد]').replace(/\d{8,}/g, '[رقم]');
+    .replace(/\S*@\S*/g, '[بريد]').replace(/[0-9٠-٩۰-۹]{8,}/g, '[رقم]');
   return { title: safe(item.title), employerLabel: safe(item.employerLabel), statusLabel: allocationStatusLabel(a, opts) };
 }
 

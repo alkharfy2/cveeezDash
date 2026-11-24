@@ -209,7 +209,7 @@ async function main() {
       sourcePostingId: x.a.sourcePostingId, channel: 'email', score: 90, tieBreak: 'synthetic', policyVersion: 'test', runId: 'test', nowMs: f.start });
     assert.equal(blockedReserve.status, 'refused');
     assert(blockedReserve.status === 'refused' && blockedReserve.reason === 'inbox_suppressed');
-    assert.deepEqual(Object.keys((await suppression.get()).data()!).sort(), ['atMs', 'inboxKey', 'reason', 'releaseCursor', 'releasedAtMs', 'reports'].sort());
+    assert.deepEqual(Object.keys((await suppression.get()).data()!).sort(), ['atMs', 'inboxKey', 'reason', 'releaseCursor', 'releasedAtMs', 'reports', 'scope'].sort());
     // Requeue a synthetic reserved item to verify J-T2 still independently checks suppression.
     await f.db.doc(`sanad_allocations/${other.a.allocId}`).update({ state: 'reserved' });
     const before = f.sent.length; await f.run(f.start + 40 * 60_000); assert.equal(f.sent.length, before);
@@ -222,6 +222,12 @@ async function main() {
     const summary = await f.summary(c.convId); assert.equal(summary.sent.length, 2);
     const clarification = await f.send(c, 'الإيميل رجع'); assert(clarification.status === 'ok');
     assert(clarification.replies[0].kind === 'text' && clarification.replies[0].text.includes('أنهي إيميل'));
+    // The pending question never captures a multi-number reply, nor a number outside its same-day 2-hour window:
+    // either would suppress an employer inbox for every customer from a reply meant for a list.
+    const pendingAt = (await f.db.doc(`sanad_conversations/${c.convId}`).get()).data()!.bounceClarify.atMs as number;
+    for (const [text, at, id] of [['1 2', pendingAt + 60_000, 'multi'], ['2', pendingAt + 3 * 3_600_000, 'late']] as const)
+      assert.notEqual(await replyToDaily(f.db, c.convId, text, { nowMs: at, inboundAtMs: at, inboundId: id }), copy.BOUNCE_CONFIRMED);
+    for (const x of [first, second]) assert.equal((await f.allocation(x.a.allocId)).bounce, undefined);
     const bound = summary.sent[1]; const reply = await f.send(c, '٢'); assert(reply.status === 'ok'); assert.deepEqual(reply.replies, [{ kind: 'text', text: copy.BOUNCE_CONFIRMED }]);
     assert((await f.allocation(bound.allocId)).bounce);
     const unbound = [first, second].find(x => x.a.allocId !== bound.allocId)!; assert.equal((await f.allocation(unbound.a.allocId)).bounce, undefined);

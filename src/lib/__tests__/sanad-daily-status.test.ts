@@ -95,6 +95,8 @@ const json = JSON.stringify(item);
 // The display helper's own redaction placeholders ([phone], [email], …) are the expected output, not a leak.
 assert.doesNotMatch(json.replace(/\[(?:email|phone|رابط|بريد)\]/g, ''), /@|applyInbox|phone|name|cv|\d{8,}|https?:/i);
 assert(!json.includes('اسم عميل') && !json.includes('private CV'));
+// Arabic-Indic and Persian digit runs are scrubbed like ASCII ones.
+assert.equal(statusPageItem(a, { ...privatePost, title: 'مهندس ٠١٠١٢٣٤٥٦٧٨', employerName: 'جهة ۰۱۲۳۴۵۶۷۸۹' }, false, { nowMs, auto: false }).title.includes('٠١٠١'), false);
 
 // Guard the server page's privacy headers and the independent service-worker caching path.
 const nextConfig = readFileSync('next.config.ts', 'utf8');
