@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { normalizeVerbatim } from './verbatim';
@@ -85,8 +84,10 @@ async function checkPdfJs(pdf: Uint8Array, expect: PdfExpectation): Promise<PdfJ
     if (!Number.isInteger(expect.maxPages) || expect.maxPages < 1 || !Number.isFinite(minFontPt)
       || minFontPt <= 0) throw new Error('Invalid PDF expectation');
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    const require = createRequire(join(process.cwd(), 'package.json'));
-    const root = dirname(require.resolve('pdfjs-dist/package.json'));
+    // Not a static `createRequire` import: webpack parses it and compiles `.resolve` to `(void 0).resolve`, which threw
+    // in production only and failed every render closed as `unreadable` (2026-11-24). Node's own module, as pdf.js does.
+    const nodeRequire = process.getBuiltinModule('module').createRequire(join(process.cwd(), 'package.json'));
+    const root = dirname(nodeRequire.resolve('pdfjs-dist/package.json'));
     pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(join(root, 'legacy/build/pdf.worker.mjs')).href;
     task = pdfjs.getDocument({ data: new Uint8Array(pdf), verbosity: 0, isEvalSupported: false, useWorkerFetch: false,
       disableFontFace: true, useSystemFonts: false, cMapUrl: join(root, 'cmaps').replace(/\\/g, '/') + '/',

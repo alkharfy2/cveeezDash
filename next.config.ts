@@ -163,7 +163,8 @@ const nextConfig: NextConfig = {
    * Next traces per-route, so this weight lands only in the one CV render
    * function, not in every serverless function in the app.
    */
-  serverExternalPackages: ['puppeteer-core', '@sparticuz/chromium'],
+  // pdfjs-dist: Sanad's PDF gate loads it natively (worker, cmaps and fonts by path), exactly as its tests do.
+  serverExternalPackages: ['puppeteer-core', '@sparticuz/chromium', 'pdfjs-dist'],
   /** See CV_RENDER_TRACED_FILES above for what each entry is and why. */
   outputFileTracingIncludes: {
     '/api/cv-v2/render-pdf': CV_RENDER_TRACED_FILES,
