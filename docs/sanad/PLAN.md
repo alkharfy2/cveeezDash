@@ -340,6 +340,12 @@ Checks run at intake and again at send. Every decision is logged with its reason
 
 Staff-only preparation; it may run in parallel from B onward (F27).
 
+**Start note 2026-11-24** (owner: start C in a new conversation):
+- Codex is at its weekly cap until **2026-11-29 13:08**. Ask the owner first: wait for Codex, or Claude writes and Gemini reviews (the «ب» arrangement used for the Phase J fixes). The Codex xhigh review of Phase J is also owed after that date (`reviews/prompt-j1-codex-{a,b}.md`).
+- Owner-side prerequisites to list on day one: a GCP project + OAuth consent screen for `gmail.send`, DNS for `sanad.cveeez.net`, and the Google verification submission (waits for a real staff send, D2).
+- Hook point: `selectMailSender` in `src/lib/sanad/daily/sender.ts` (one commented line); nothing else may call a transport (Phase J status).
+- Fix before the first real send: `sanad_send_state.attempts` carries over across days, and the ledger's `inWorkingHours` gets no holiday set (Phase J known limits).
+
 - **C1 Token crypto:** AES-256-GCM with `SANAD_TOKEN_KEY`; the key id is stored with each ciphertext.
 - **C2 OAuth**
   - **In-app browsers:** detect the embedded browsers Google blocks (`disallowed_useragent`) and show "open in Chrome" on Android or "open in Safari" on iOS.
