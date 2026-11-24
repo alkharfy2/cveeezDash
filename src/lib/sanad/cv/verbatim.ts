@@ -21,9 +21,13 @@ export function normalizeVerbatim(text: string): string {
     .replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/gu, ' ').trim();
 }
 const wholeFieldKinds: ClauseKind[] = ['headline', 'exp_title', 'edu_degree', 'cert_name', 'course_name', 'language_level'];
+const qualifiedKinds: ClauseKind[] = ['headline', 'exp_title', 'edu_degree', 'cert_name', 'course_name'];
+const qualifiers = ['in progress', 'ongoing', 'expected', 'candidate', 'pending', 'studying', 'pursuing',
+  'incomplete', 'not completed', 'part', 'level', 'جاري', 'جارى', 'قيد', 'متوقع', 'حاليا', 'حالياً',
+  'تحت الدراسة', 'لم يكتمل', 'مستوى', 'جزء'].map(normalizeVerbatim);
 const beforeField = /(?:^|[\r\n|,،;:–—\-•()[\]\t]| {2,}) *$/u;
 const afterField = /^ *(?:$|[\r\n|,،;:–—\-•()[\]\t]| {2,})/u;
-function wholeFieldMatch(source: string, text: string): boolean {
+function wholeFieldMatch(source: string, text: string, kind: ClauseKind): boolean {
   const raw = source.normalize('NFKC');
   const words = [...raw.matchAll(/[\p{L}\p{N}\p{M}\u0640]+/gu)].filter(m => normalizeVerbatim(m[0]));
   const literal = text.normalize('NFKC').trim(), target = normalizeVerbatim(text).split(' ');
@@ -33,6 +37,9 @@ function wholeFieldMatch(source: string, text: string): boolean {
     if (!target.every((token, j) => words[i + j] && normalizeVerbatim(words[i + j][0]) === token)) return false;
     const last = words[i + target.length - 1];
     const start = word.index! - prefix.length, end = last.index! + last[0].length;
+    const restOfLine = ` ${normalizeVerbatim(raw.slice(end + suffix.length).split(/[\r\n]/u)[0])} `;
+    const clauseText = ` ${normalizeVerbatim(text)} `;
+    if (qualifiedKinds.includes(kind) && qualifiers.some(q => restOfLine.includes(` ${q} `) && !clauseText.includes(` ${q} `))) return false;
     return start >= 0 && raw.slice(start, word.index!) === prefix && raw.slice(end, end + suffix.length) === suffix
       && beforeField.test(raw.slice(0, start)) && afterField.test(raw.slice(end + suffix.length));
   });
@@ -53,8 +60,8 @@ export function verbatimChecker(source: string, hasText: boolean, pdfText = ''):
     const needle = normalizeVerbatim(text);
     if (!needle || identifierTokens(text).some(token => !sourceIdentifiers.has(token))) return false;
     const arabic = /(?=\p{Script=Arabic})\p{L}/u.test(text);
-    if (kind && wholeFieldKinds.includes(kind)) return wholeFieldMatch(source, text)
-      || (arabic && pdfText.split(/\r?\n/).some(line => wholeFieldMatch(line.split(/\s+/u).reverse().join(' '), text)));
+    if (kind && wholeFieldKinds.includes(kind)) return wholeFieldMatch(source, text, kind)
+      || (arabic && pdfText.split(/\r?\n/).some(line => wholeFieldMatch(line.split(/\s+/u).reverse().join(' '), text, kind)));
     return forward.includes(` ${needle} `) || (arabic && reversed.some(value => ` ${value} `.includes(` ${needle} `)));
   };
 }

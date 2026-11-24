@@ -57,9 +57,11 @@ export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], co
     const target = master.clauses.find(c => c.id === op.clauseId);
     if (!target) return true; // Invalid ids are rejected by the operation validator.
     const text = normalizeVerbatim(target.text);
-    return master.clauses.filter(c => c.kind === target.kind).length === 1
+    const sameKind = master.clauses.filter(c => c.kind === target.kind);
+    return sameKind.length === 1
       || message.includes(` ${text} `)
-      || text.split(' ').some(word => /^\p{L}{3,}$/u.test(word) && message.includes(` ${word} `));
+      || text.split(' ').some(word => /^\p{L}{3,}$/u.test(word) && message.includes(` ${word} `)
+        && !sameKind.some(c => c.id !== target.id && normalizeVerbatim(c.text).split(' ').includes(word)));
   });
 }
 export function renderCorrectionChanges(changes: string[]): string {

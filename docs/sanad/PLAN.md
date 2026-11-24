@@ -834,7 +834,32 @@ The conversation engine is a transport-free state machine. **Its first transport
   - L2: allocation and dispatch racing, merges with reservations, midnight rollover, duplicate reservations.
   - L1: one negative test per cap.
 
-### Phase I — Tailor + validate + PDF (R6) · L (highest product risk) 🟡 in progress
+### Phase I — Tailor + validate + PDF (R6) · L (highest product risk) ✅ built, inert (exit gate: the owner reads 10 pairs)
+
+**Status 2026-11-24** (the handoff to the next phase):
+- **Built** (Codex implemented from Claude's briefs; Claude reviewed every diff and ran every suite):
+  - 1b35672 I-T1 master CV · f39e381 I-T2 job brief + code tailoring · 6eabef1 I-T3 validator + PDF gate · 00bed77 I-T3b poppler engine · cb39530 I-T4 email, kit, application record · 1aabb97 I-T5 model layer + translation (off) · d5162f2 I-T6 master approval in the funnel + private PDF replies · 1e5eff2 I-T7 «تفصيل السيرة» + evals.
+  - d11f019, e485ac4 — **production fix:** pdf.js never loaded in the Next server bundle (missing traced files, then webpack compiling `createRequire().resolve` to `(void 0)`), so every live render failed closed as `pdfjs:unreadable`. Found only by trying the page on production. Fixed with `process.getBuiltinModule('module')`, `serverExternalPackages` and `SANAD_PDF_TRACED_FILES`.
+  - 33a932c review round 1, and the round-2 commit (below).
+- **Decisions:** #37 automatic master CV, #38 two layers (code first, validated model layer), #43 two PDF engines.
+- **Rules later phases rely on:**
+  - **Send only what `prepareApplication` returns right before sending.** `readTailored` is display-only. Send a record only when its status is `ready` (or `needs_review` after a reviewer approves) and `approval.contentHash === contentHash`.
+  - `needs_review` reasons: `first_three`, `master_unverified`, `translation`, `requested_field_unverified`, `subject_unresolved`. K3 reviewers clear them; until K3, those records are not sent.
+  - A master is usable only when the customer's «1 تمام» came after the review PDF for that exact version was dispatched (`state.master.offered`). Allocation also needs `state.master.status = 'approved'`; `prepareApplication` re-checks the master document.
+  - Every PDF passes both engines (pdf.js geometry + poppler text). Missing poppler or a disagreement fails closed.
+  - Model layer: `sanad_config/tailor.modelLayer` (default false). Each piece falls back to the customer's own text on any doubt (negation, new words, unsafe notation, seniority/degree words not in a title field).
+- **Reviewed:**
+  - Round 1: Codex xhigh ×3 (40 findings) + Gemini 3.8 flash ×2 (18). Claude verified each against the code: 41 accepted and fixed (33a932c). Rejected or dropped as not reaching an employer or rare (#23/#33 rule): Gemini G3, G4, G6, G9 (the model word check already rejects these, or there is no such template), G7 (generic framing words; negation now handled), G8, G10, H01, H02, H06, H07, H08; Codex B4, B6 (the PDF comes from Sanad's own renderer after a field-level mapping check), B13 (translations go to a bilingual reviewer by design), A13 (a fresh start after erasure, before the nightly purge). Full texts: `docs/sanad/reviews/i1-*.md`.
+  - Round 2 (Codex xhigh, narrow, `i2-codex.md`): 25 of 33 items fixed. Six real gaps fixed in the round-2 commit: N1, N2, N3, N4, N7, F3. Dropped: N5 (allocation on stale funnel approval; `prepareApplication` blocks it, so only a slot is wasted), N6 (a crash in a millisecond window leaves a private subject-owned PDF until the subject purge), N8 (concurrent parse retries).
+- **Tests:** `npx tsc --noEmit` clean; 85/85 `npm test -- sanad-` suites; 24/24 emulator suites; real renders 10/10 on both engines; planted cases 0 misses. The CI `checks` job now gates every deploy (J-T0).
+- **Visual check (production, 1366 px; the 1900 px window does not fit this screen):** «تجربة» renders a two-page PDF «سليم» for a six-year profile; «جهّز 10 أزواج» returns all 10 (6 «سليم», 4 «يحتاج مراجعة» for missing approved translations). Nothing saved.
+- **Live:** deployed, inert. `poppler-utils` in the image. The model layer is off; the paid Gemini key currently returns `provider_error`, so model pieces fall back to the original text.
+- **Known limits:**
+  - Chromium writes Arabic in visual-order presentation forms; pdf.js accepts it with a warning, and poppler gives the strict check (§9).
+  - DECISIONS #40 per-provider caps are not built; evals need a funded provider.
+  - An interrupted master build can leave a draft PDF until the purge.
+  - Subject «Subject: …» found on the live demo was fixed in round 1 (F3).
+- **Exit gate (owner):** read the 10 pairs in «تفصيل السيرة» → «جهّز 10 أزواج» and confirm no invented claim.
 
 **Build plan 2026-11-23** (DECISIONS #37, #38). Code lives in `src/lib/sanad/cv/`; one commit per task.
 

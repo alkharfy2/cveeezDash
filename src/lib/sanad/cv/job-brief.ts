@@ -93,12 +93,14 @@ function storedBrief(data: FirebaseFirestore.DocumentData | undefined): JobBrief
 /** A code belongs to its instruction, never to an unrelated salary sentence nearby. */
 export function codeValueBound(description: string, label: string, value: string | null): boolean {
   if (!value || !label) return false;
-  let at = description.indexOf(label);
+  const instruction = label.trim().replace(/[.!?؟؛;]+$/u, '').trimEnd();
+  if (!instruction) return false;
+  let at = description.indexOf(instruction);
   while (at >= 0) {
-    if (label.includes(value)) return true;
-    const after = description.slice(at + label.length, at + label.length + 60).split(/[.!?;؛\n\r]/u)[0];
+    if (instruction.includes(value)) return true;
+    const after = description.slice(at + instruction.length, at + instruction.length + 60).split(/[.!?؟;؛\n\r]/u)[0];
     if (after.includes(value)) return true;
-    at = description.indexOf(label, at + 1);
+    at = description.indexOf(instruction, at + 1);
   }
   return false;
 }

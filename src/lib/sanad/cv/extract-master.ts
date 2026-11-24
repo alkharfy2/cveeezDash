@@ -51,17 +51,27 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
   // Validate grouping independently of model item order. A reversed chronological order is fine.
   if (hasText) {
     const lines = sourceText.split(/\r?\n/u).filter(line => line.trim());
-    const grouped = (anchors: (string | null)[], ids: (string | null)[]) => {
+    const lineChecks = lines.map(line => verbatimChecker(line, true, pdfText ? line : ''));
+    const conflictingRow = (anchor: string | null, own: string | null, others: (string | null)[]) => {
+      const text = (id: string | null) => clauses.find(c => c.id === id)?.text;
+      const title = clauses.find(c => c.id === anchor), field = text(own), peers = others.map(text).filter((s): s is string => !!s);
+      return !!title && lineChecks.some(inLine => inLine(title.text, title.kind) && (!field || !inLine(field)) && peers.some(s => inLine(s)));
+    };
+    const grouped = (anchors: (string | null)[], ids: (string | null)[], conflict: boolean) => {
       const required = anchors.filter((id): id is string => !!id).map(id => clauses.find(c => c.id === id)!);
       const together = lines.some((_, start) => {
         const window = lines.slice(start, start + 6).join('\n');
         const inWindow = verbatimChecker(window, true, pdfText ? window : '');
         return required.every(c => inWindow(c.text, c.kind));
       });
-      if (!together) for (const id of ids) { const clause = clauses.find(c => c.id === id); if (clause) clause.verbatim = false; }
+      if (!together || conflict) for (const id of ids) { const clause = clauses.find(c => c.id === id); if (clause) clause.verbatim = false; }
     };
-    for (const x of experiences) grouped([x.title, x.company, x.dates], [x.title, x.company, x.location, x.dates, ...x.bullets]);
-    for (const x of education) grouped([x.degree, x.field, x.institution, x.dates], [x.degree, x.field, x.institution, x.dates, ...x.notes]);
+    for (const x of experiences) grouped([x.title, x.company, x.dates], [x.title, x.company, x.location, x.dates, ...x.bullets],
+      conflictingRow(x.title, x.company, experiences.filter(other => other !== x).map(other => other.company))
+      || conflictingRow(x.title, x.dates, experiences.filter(other => other !== x).map(other => other.dates)));
+    for (const x of education) grouped([x.degree, x.field, x.institution, x.dates], [x.degree, x.field, x.institution, x.dates, ...x.notes],
+      conflictingRow(x.degree, x.institution, education.filter(other => other !== x).map(other => other.institution))
+      || conflictingRow(x.degree, x.dates, education.filter(other => other !== x).map(other => other.dates)));
   }
   const master = finishMaster({ schemaVersion: 1, version: 1, hash: '', lang: 'mixed', clauses,
     sections: { name, headline, summary, contact, experiences, education, certifications, courses, skills, languages, projects },
