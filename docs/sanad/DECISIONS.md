@@ -215,6 +215,18 @@ The owner answered the original `AUDIT.md` summary point by point and delegated 
 | 51 | R2 keys | **Rotation waits until development ends** (owner). Checked on 2026-11-23 without printing the key: the access key in git history (`fix-r2-env.ps1`, `ede2257`) **is still the live key** in the VPS `.env`, and the GitHub repo is private. Claude can't rotate it (it needs the Cloudflare dashboard). It goes on the **pre-pilot checklist: rotate before the first real Sanad customer (Phase L).** |
 | 52 | WAHA port window | **03:00 Cairo** (owner). It runs as a one-off systemd timer on **2026-11-24 01:00 UTC** (`cveeez-waha-close.timer`). <br>**How: WAHA is never restarted.** <br>1. `docker network connect` joins it to `cveeez-dash_default` as `waha`. <br>2. The app's `WAHA_BASE_URL` becomes `http://waha:3000`, with a blue/green rollout of the same image. <br>3. A probe from the new slot checks the session list. <br>4. `deploy/vps/waha-fw.sh` drops traffic to 3000 arriving on `eth0` (IPv4 through `DOCKER-USER`, IPv6 through `INPUT`), and the boot unit `cveeez-waha-fw.service` keeps the rule after a reboot. <br>5. `do_update.sh` will publish on 127.0.0.1 only and rejoin the network. <br>**Safety:** steps 1–3 roll back on their own (old `.env`, old slot). The result goes to the admin bell and `/var/log/cveeez-waha-close.log`. Preflight passed on 2026-11-23 (7 sessions, 5 WORKING, 3.1 GB free). <br>**Unknown client:** `169.58.223.101` (Contabo `vmi3679821`) opens TCP connections to :3000. No WAHA session or webhook points to another host, so it looks like a scanner. `cveeez-waha3000-watch` logs paths and sources (never headers) to `/var/log/cveeez-waha3000-watch.log` until the change. |
 
+## Round 12, 2026-11-24 (Phase J — Claude's choices while the owner was away; the owner may veto any)
+
+The owner asked Claude to start the next phase in the same conversation without waiting. These are the defaults Claude took.
+
+| # | Topic | Decision | Why |
+|---|---|---|---|
+| 53 | J before C | Phase J is built against a `SanadMailSender` interface. **Until Phase C ships, its only implementation is dry:** it records "would send" and never consumes a ledger slot. Everything is behind `sanad_config/daily.enabled = false`. Phase C later plugs in the Gmail sender (C3). | C needs owner steps (GCP projects, OAuth client, KMS #47, DNS). Waiting would idle the build; a dry sender keeps J testable end to end on fakes. |
+| 54 | Digest transport | The digest is a **funnel input through the existing runner** (lease, dedup, STOP/erasure checks); its reply is a `proactive` outbox entry and counts in the 2-a-day allowance together with the 19:00 summary. | One path for every message to a customer; nothing bypasses STOP, ownership or the gateway caps. |
+| 55 | Autopilot consent | Autopilot is **offered** after 5 distinct approvals and turns on only after the customer's explicit «1». «وقّف التلقائي» turns it off. | It sends from the customer's own Gmail; an explicit yes is safer than switching it on silently. |
+| 56 | Send window | Sends follow the allocation config's working hours (09:00–17:00 Cairo, Sun–Thu, holidays), with a random 8–25 min gap between one customer's sends and ≤ 5 a day (H4). | Reuses the hours already enforced by `authoriseSend`; gaps look human to Gmail and to HR inboxes. |
+| 57 | Kits | Kits chosen in the digest are delivered with the 19:00 summary (as Phase H assumed). | Matches the H ledger deadlines; keeps the day to two proactive messages. |
+
 ## Still open
 
 1. The missing attendance session (side finding above).

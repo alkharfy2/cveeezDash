@@ -864,7 +864,19 @@ The conversation engine is a transport-free state machine. **Its first transport
   - the false-block rate is ≤ 10% on 30 Arabic-profile / English-post pairs.
 - **Exit:** the owner reads 10 tailored pairs (emails and kits) and finds no invented claim.
 
-### Phase J — Daily loop · L
+### Phase J — Daily loop · L 🟡 in progress
+
+**Build plan 2026-11-24** (DECISIONS #53–#57). Code lives in `src/lib/sanad/daily/`; one commit per task. Phase C (Gmail) is not built, so every send goes through a `SanadMailSender` interface whose only implementation until Phase C is **dry** (#53).
+
+| Task | What |
+|---|---|
+| J-T0 | **CI gate (#49).** A `checks` job (tsc + Sanad unit suites) in the deploy workflow; reports first, then the deploy `needs` it once it is green on Linux. |
+| J-T1 | **Digest (J1).** At 09:00 Cairo on working days, after the 08:45 allocation run: one digest per active customer from that day's `reserved` items, each prepared with `prepareApplication`. A `digest` funnel input runs through the existing runner and lease; its reply goes to the outbox as `proactive`. An immutable `sanad_digests/{convId}_{ymd}` maps numbers → `applicationId`s. Delivered/read ack → `markDigestDelivered`. Replies «1 3» / «كله» / «لا» map to that digest only (`markApproved`); a reply to an older digest gets a clarifying question. |
+| J-T2 | **Send queue (J3).** A cron picks approved email items inside working hours, re-runs `prepareApplication` right before each send (F10), re-checks MX + suppression, then `authoriseSend` → sender → `completeSend`. Random 8–25 min gap per customer, ≤ 5 a day (H4). Kill switch `sanad_config/daily`. |
+| J-T3 | **Autopilot (J2).** Offered once a customer has 5 distinct approvals; on only after an explicit «1» (#55). Email items with `needsApproval = false` and score ≥ 80 are listed as «هيتبعت تلقائي الساعة …»; the cancel window is 2 h from a delivered/read ack of that digest; no ack → held to the next digest; 2 days with no ack → staff alert. |
+| J-T4 | **Bounce + evening + weekly (J4, J5).** «الإيميل رجع» suppresses that inbox for everyone and cancels its queue. 19:00 summary: sent today, held items waiting for «كله» or numbers, and the day's approved kits (`deliverKit`). Thursday report + «حد كلمك؟» → `recordOutcome`. |
+| J-T5 | **Status page (J7).** A signed, expiring, rotatable link with no PII in the URL: today's items, sent, held, kits, outcomes. |
+| J-T6 | **Simulated week (L3)** on fakes across DST and holidays, plus the admin view of digests and the send queue. |
 
 - **J1 Digest at 09:00 Cairo:** numbered items, each labelled email or kit, with an immutable mapping. «1 3» and «كله» bind to that digest only, and stale replies get a clarifying question.
 - **J2 Autopilot**

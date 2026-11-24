@@ -70,8 +70,8 @@ jobs:
           fi
 
   # Sanad DECISIONS #49: typecheck + Sanad unit suites (emulator suites skip without an emulator; network is
-  # blocked by sanad-test-guard). Stage 1: runs beside the deploy and reports; once it has been green on Linux
-  # the deploy job will `need` it, so a red check blocks the rollout.
+  # blocked by sanad-test-guard). The deploy job `needs` it: a red typecheck or Sanad suite blocks the rollout
+  # (first green on Linux: run 45328793499, 2026-11-24).
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -90,7 +90,7 @@ jobs:
       - run: npm test -- sanad-
 
   build-and-deploy:
-    needs: preflight
+    needs: [preflight, checks]
     if: needs.preflight.outputs.ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
