@@ -121,6 +121,26 @@ const CV_RENDER_TRACED_FILES = [
   './node_modules/next/dist/compiled/react/**',
 ];
 
+/**
+ * Sanad's PDF gate (src/lib/sanad/cv/pdf-gate.ts) loads pdf.js through a
+ * dynamic import and resolves its worker, cmaps and standard fonts by file
+ * path, so the tracer ships none of it. Production returned
+ * "Cannot find module /app/node_modules/pdfjs-dist/legacy/build/pdf.mjs" and
+ * every render failed closed as `pdfjs:unreadable` (found 2026-11-24).
+ * pdf.js loads @napi-rs/canvas with a runtime require for its Node polyfills,
+ * so that package and its platform binary (canvas-linux-x64-gnu in Docker)
+ * ship too. Sanad routes also render through the cv-v2 engine, hence
+ * CV_RENDER_TRACED_FILES.
+ */
+const SANAD_PDF_TRACED_FILES = [
+  ...CV_RENDER_TRACED_FILES,
+  './node_modules/pdfjs-dist/package.json',
+  './node_modules/pdfjs-dist/legacy/build/**',
+  './node_modules/pdfjs-dist/cmaps/**',
+  './node_modules/pdfjs-dist/standard_fonts/**',
+  './node_modules/@napi-rs/canvas*/**',
+];
+
 const nextConfig: NextConfig = {
   // 'standalone' only inside the Docker build (Dockerfile sets DOCKER_BUILD=1):
   // it emits .next/standalone/server.js + a traced node_modules subset, which
@@ -150,6 +170,9 @@ const nextConfig: NextConfig = {
     '/api/cv-v2/export-cover-letter': CV_RENDER_TRACED_FILES,
     '/api/cv-v2/export-docx': CV_RENDER_TRACED_FILES,
     '/api/cv/render': CV_RENDER_TRACED_FILES,
+    '/api/sanad/**': SANAD_PDF_TRACED_FILES,
+    '/api/waha/webhook': SANAD_PDF_TRACED_FILES,
+    '/api/cron/sanad-*': SANAD_PDF_TRACED_FILES,
   },
   eslint: {
     ignoreDuringBuilds: false,
