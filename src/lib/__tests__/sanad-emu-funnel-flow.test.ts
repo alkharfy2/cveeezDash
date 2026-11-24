@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { fakeProvider } from '../sanad/llm/fake';
+import type { SanadStructuredRequest } from '../sanad/llm/types';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { MAX_FILE_BYTES, readFileForSubject, SANAD_FILE_SUBJECTS_COLLECTION } from '../sanad/storage/files';
 import { runFunnelTurn, storeInboundFile, resetSimConversation, type FunnelTurnDeps } from '../sanad/funnel/runner';
@@ -21,7 +22,10 @@ import type { InboundMessage, FunnelInput, OnboardingStep } from '../sanad/funne
 import { COL } from '../sanad/jobs/store';
 import { sanadLog } from '../sanad/redact';
 import { tinyPdf, tinyWav } from './sanad-funnel-fixtures';
-import { boundedSimBody, ownSimConversation, simLabel, SIM_MAX_UPLOAD_BYTES, SimPayloadTooLarge } from '../sanad/funnel/sim-api';
+import { boundedSimBody, ownSimConversation, simLabel, SIM_MAX_UPLOAD_BYTES, SimPayloadTooLarge, simTranscriptView, simStateView, simReplyView } from '../sanad/funnel/sim-api';
+import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
+import { readMaster } from '../sanad/cv/store';
+import { verifyFileToken } from '../sanad/storage/links';
 
 const NOW = Date.parse('2026-11-22T12:00:00Z');
 const raw: CvExtractionRaw = {
@@ -41,10 +45,19 @@ async function main() {
   }
   const projectId = `demo-sanad-funnel-${randomUUID().slice(0, 8)}`;
   const app = initializeApp({ projectId }, projectId), db = getFirestore(app);
-  const blobStore = memoryBlobStore(), provider = fakeProvider(raw);
-  const env = { NODE_ENV: 'test', SANAD_ID_PEPPER: 'funnel-test-only-'.repeat(3) };
+  const pdfMaster = { isCv: true, name: 'Accountant with five years of experience', headline: null, summary: [],
+    contact: { email: null, phone: null, location: null, links: [] }, experiences: [], education: [], certifications: [],
+    courses: [], skills: [], languages: [], projects: [] };
+  const blobStore = memoryBlobStore(), provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+    if (req.label === 'sanad.master-extract') return MASTER_CV_FIXTURES.find(f => req.user.includes(f.golden.name!))?.golden ?? pdfMaster;
+    if (req.label === 'sanad.master-correct') return { ops: [{ op: 'replace', clauseId: 'c1', text: 'Synthetic Reviewed' }] };
+    return raw;
+  });
+  const env = { NODE_ENV: 'test', SANAD_ID_PEPPER: 'funnel-test-only-'.repeat(3),
+    SANAD_FILE_LINK_KEY: Buffer.alloc(32, 7).toString('base64') };
   const runtime = { enabled: true, killed: false, dryRun: true };
   const deps: FunnelTurnDeps = { db, blobStore, env, runtime, search: null,
+    renderMaster: async (_master, opts) => { assert(opts.years === 5 || opts.years === null); assert.equal(opts.nowMs, clock); return { pdf: tinyPdf(3), pages: 3 }; },
     llm: { providersFor: () => [provider], transcribersFor: () => [] } };
   let clock = NOW, counter = 0;
   const staffUid = 'staff-test';
@@ -81,7 +94,7 @@ async function main() {
     }
     await batch.commit();
     let result = await send('main', 'السلام عليكم');
-    assert.equal(result.state.stage, 'routing'); assert.ok(result.replies[0].text.includes('بتدوّر على شغل'));
+    assert.equal(result.state.stage, 'routing'); assert.ok((result.replies[0].kind === 'text' ? result.replies[0].text : result.replies[0].caption).includes('بتدوّر على شغل'));
     const before = (await conversationRef(db, convId).get()).data()!;
     assert.ok(await ownSimConversation(db, convId, staffUid));
     assert.equal(await ownSimConversation(db, convId, 'another-staff'), null);
@@ -117,7 +130,7 @@ async function main() {
     result = await send('main', '1'); assert.equal(result.state.stage, 'paywall');
     assert.ok(result.state.profile?.facts.every(f => f.confirmed));
     assert.equal(result.state.preview?.vacancyIds.length, 3);
-    const previewText = result.replies.map(r => r.text).join('\n');
+    const previewText = result.replies.map(r => r.kind === 'text' ? r.text : r.caption).join('\n');
     assert.equal((previewText.match(/https:\/\/careers\.synthetic\.test\/apply/g) ?? []).length, 1);
     assert.equal(previewText.includes('@synthetic.test'), false); assert.ok(previewText.includes('تحب تشترك'));
     const numberHash = numberHashFor(simNumberKey(staffUid, 'main'), env);
@@ -132,19 +145,36 @@ async function main() {
     let state = activated.state;
     const answers: Record<OnboardingStep, string> = { residency: 'مدينة نصر القاهرة', restrict: '1', military: '2', notice: '1',
       salary: '15000', current_employer: 'لا', excluded: 'لا', apply_consent: 'موافق' };
-    for (let i = 0; state.stage !== 'active' && i < 10; i++) {
+    for (let i = 0; state.stage === 'onboarding' && i < 10; i++) {
       result = await send('main', answers[state.onboarding!.step]); state = result.state;
     }
+    assert.equal(state.stage, 'cv_review'); assert.equal(state.master?.status, 'awaiting');
+    assert.deepEqual(result.replies.map(reply => reply.kind), ['document', 'text']);
+    const review = simReplyView(result.replies, env, clock)[0]; assert.equal(review.kind, 'document');
+    assert(!('fileId' in review));
+    result = await send('main', '2'); assert.equal(result.state.master?.status, 'editing');
+    result = await send('main', 'الاسم الصحيح Synthetic Reviewed'); assert.equal(result.state.master?.version, 2);
+    assert.equal(provider.calls.at(-1)?.dataClass, 'customer');
+    result = await send('main', '1'); state = result.state;
     assert.equal(state.stage, 'active'); assert.equal(state.lastGenuineInboundMs, clock);
+    const approvedMaster = await readMaster(db, convId); assert.equal(approvedMaster?.status, 'approved');
+    assert.equal(approvedMaster?.approval?.hash, state.master?.hash);
+    assert.deepEqual(approvedMaster?.history.map(h => h.origin), ['extracted', 'customer_edit']);
     const consents = await db.collection('sanad_consents').where('convId', '==', convId).get();
     assert.equal(consents.size, 2); assert.deepEqual(consents.docs.map(d => d.data().kind).sort(), ['apply', 'processing']);
     let transcript = await readTranscript(db, convId);
+    const view = simTranscriptView(transcript, env, clock), document = view.find(entry => entry.kind === 'document')!;
+    assert(document.fileUrl); assert(!('fileId' in document));
+    assert.equal(verifyFileToken(document.fileUrl.split('/').at(-1)!, env, clock)?.audience, 'staff');
+    assert.equal(verifyFileToken(document.fileUrl.split('/').at(-1)!, env, clock + 300_000), null);
+    assert(simStateView(state).cvSource!.every(part => part.fileId === null));
     assert.deepEqual(transcript.map(m => m.seq), transcript.map((_, i) => i + 1));
     const eventDocs = await db.collection('sanad_funnel_events').where('convId', '==', convId).get();
     const events = eventDocs.docs.map(d => d.data()).sort((a, b) => a.atMs - b.atMs || a.turnSeq - b.turnSeq || a.eventIndex - b.eventIndex);
     const names = events.map(e => e.name);
     const expected = ['started', 'routing_asked', 'routed_job', 'consent_asked', 'consent_granted', 'cv_received', 'card_shown',
-      'card_confirmed', 'preview_shown', 'pitch_sent', 'handoff', 'subscribe_requested', 'activated', 'apply_consent_granted', 'onboarding_done'];
+      'card_confirmed', 'preview_shown', 'pitch_sent', 'handoff', 'subscribe_requested', 'activated', 'apply_consent_granted', 'onboarding_done',
+      'master_sent', 'master_edited', 'master_approved'];
     assert.deepEqual(names, expected);
     const duplicateInput = inbound('شكرا');
     const duplicateRequest = request('main', duplicateInput);
@@ -161,6 +191,45 @@ async function main() {
     assert.equal(provider.calls.at(-1)?.dataClass, 'public');
     result = await send('second', '1'); assert.equal(result.state.preview?.status, 'shown');
     assert.notEqual(result.convId, convId);
+
+    // The I-T1 fixtures are available in the simulator and build a full master, with no Chromium.
+    await send('full-master', 'بدور على شغل', {}, true); await send('full-master', 'موافق');
+    await send('full-master', MASTER_CV_FIXTURES[0].text); await send('full-master', '1');
+    const fullActivation = await runFunnelTurn({ ...deps, nowMs: ++clock }, request('full-master',
+      { kind: 'activated', activationId: 'full', by: staffUid, atMs: clock }));
+    assert.equal(fullActivation.status, 'ok');
+    if (fullActivation.status !== 'ok') throw new Error();
+    let fullState = fullActivation.state;
+    for (let i = 0; fullState.stage === 'onboarding' && i < 10; i++) fullState = (await send('full-master', answers[fullState.onboarding!.step])).state;
+    assert.equal(fullState.stage, 'cv_review');
+    assert.equal(provider.calls.at(-1)?.dataClass, 'public');
+    const fullId = fullActivation.convId, fullMaster = await readMaster(db, fullId);
+    assert(fullMaster!.current.sections.experiences.length > 1);
+    assert.equal((await send('full-master', MASTER_CV_FIXTURES[2].text)).state.stage, 'card');
+    assert.equal((await send('full-master', '1')).state.stage, 'cv_review');
+    assert.deepEqual((await readMaster(db, fullId))!.history.map(h => h.origin), ['extracted', 'extracted']);
+    await send('full-master', '2'); await send('full-master', 'الاسم الصحيح Synthetic Reviewed');
+    assert.equal((await send('full-master', '1')).state.stage, 'active');
+    assert.equal((await readMaster(db, fullId))?.status, 'approved');
+    assert.deepEqual((await readMaster(db, fullId))!.history.map(h => h.origin), ['extracted', 'extracted', 'customer_edit']);
+    await resetSimConversation(db, blobStore, fullId);
+    // The runner migrates v1 additively instead of losing consent/preview or starting again.
+    const legacyRef = conversationRef(db, result.convId), legacy = (await legacyRef.get()).data()!.state;
+    delete legacy.cvSource; delete legacy.master; legacy.version = 1;
+    await legacyRef.update({ state: legacy });
+    const migrated = await send('second', 'شكرا');
+    assert.equal(migrated.state.version, 2); assert.equal(migrated.state.cvSource, null); assert.equal(migrated.state.master, null);
+    assert.deepEqual(migrated.state.consent, legacy.consent); assert.deepEqual(migrated.state.preview, legacy.preview);
+    const recovered = await runFunnelTurn({ ...deps, nowMs: ++clock }, request('second',
+      { kind: 'activated', activationId: 'recover-source', by: staffUid, atMs: clock }));
+    assert.equal(recovered.status, 'ok'); if (recovered.status !== 'ok') throw new Error();
+    let recoveredState = recovered.state;
+    for (let i = 0; recoveredState.stage === 'onboarding' && i < 10; i++) recoveredState = (await send('second', answers[recoveredState.onboarding!.step])).state;
+    assert.equal(recoveredState.stage, 'awaiting_cv');
+    recoveredState = (await send('second', MASTER_CV_FIXTURES[0].text)).state;
+    assert.equal(recoveredState.stage, 'cv_review', 'source recovery builds in the extraction turn');
+    assert.equal((await send('second', '1')).state.stage, 'active');
+    await resetSimConversation(db, blobStore, migrated.convId);
 
     // Hold an actual provider call open so the second runner deterministically observes the lease.
     await send('race', 'بدور على شغل', {}, true); await send('race', 'موافق');
@@ -213,7 +282,7 @@ async function main() {
       await send(label, '', upload);
       const erased = await send(label, 'امسح بياناتي');
       assert.equal(erased.state.stage, 'erased'); assert.equal(erased.state.owner, 'human');
-      assert.deepEqual(erased.state.handoff, handoff); assert.equal(erased.replies[0].text, copy.ERASED);
+      assert.deepEqual(erased.state.handoff, handoff); assert.equal((erased.replies[0].kind === 'text' ? erased.replies[0].text : erased.replies[0].caption), copy.ERASED);
       assert.notEqual((await ref.get()).data()!.subjectId, oldSubject);
       assert.equal((await db.doc(`sanad_files/${upload.file!.fileId}`).get()).data()?.status, 'revoked');
       assert.equal(await readFileForSubject({ db, store: blobStore }, upload.file!.fileId, oldSubject), null);
@@ -253,7 +322,7 @@ async function main() {
       const retry = await runFunnelTurn({ ...deps, nowMs: clock }, confirmation);
       assert.equal(retry.status, 'ok'); if (retry.status !== 'ok') throw new Error();
       assert.equal(retry.state.stage, 'paywall'); assert.equal(retry.handoff, null);
-      assert.ok(retry.replies[0].text.includes('لقيتلك'));
+      assert.ok((retry.replies[0].kind === 'text' ? retry.replies[0].text : retry.replies[0].caption).includes('لقيتلك'));
       assert.deepEqual((await db.doc(`sanad_previews/${identity.numberHash}`).get()).data(), claimBeforeRetry, 'idempotent marking preserves the original claim');
       assert.equal(await markPreviewUsed(db, { ...identity, convId: 'different_conversation_123', status, vacancyIds: [] }), false);
       assert.deepEqual(await claimExtractionAttempt(db, { ...identity, replacement: false }), { ok: false, reason: 'used' });
@@ -309,6 +378,24 @@ async function main() {
     assert.equal(await ownSimConversation(db, gateway.convId, staffUid), null);
     transcript = await readTranscript(db, gateway.convId); assert.equal(transcript.length, 0);
     await assert.rejects(resetSimConversation(db, blobStore, gateway.convId), /Not a simulator/);
+    // The fenced worker/runner commit writes document and question as ordered, separate outbox replies.
+    const gatewayId = 'gateway-document-test', gatewayState = initialFunnelState({ nowMs: clock, synthetic: true });
+    Object.assign(gatewayState, { stage: 'card', profile: state.profile, profileConfirmedAtMs: clock,
+      paid: state.paid, consent: state.consent, applyConsent: state.applyConsent,
+      cvSource: [{ kind: 'text', text: MASTER_CV_FIXTURES[0].text, fileId: null, mimeType: null, bytes: 0, pages: null, inboundId: 'source', atMs: clock }],
+      master: { status: 'building', hash: null, version: null, editRounds: 0, failures: 0 } });
+    await conversationRef(db, gateway.convId).update({ state: gatewayState });
+    await db.doc(`gateway_conversations/${gatewayId}`).set({ sanad: { owner: 'sanad', seq: 1, protected: true } });
+    const gatewayInput = inbound('1');
+    const gatewayMaster = await runFunnelTurn({ ...deps, nowMs: clock }, { transport: 'gateway', chatKey: 'fake-gateway',
+      numberKey: '01000000000', input: gatewayInput,
+      gateway: { gatewayConversationId: gatewayId, session: 'test-99', workId: null, messageDocId: null, storedFileId: null } });
+    assert.equal(gatewayMaster.status, 'ok');
+    const queued = (await db.collection('sanad_outbox').where('convId', '==', gateway.convId).get()).docs.map(d => d.data()).sort((a, b) => a.index - b.index);
+    assert.deepEqual(queued.map(entry => entry.index), [0, 1]); assert.equal(queued[0].document.mimeType, 'application/pdf');
+    assert.equal(queued[0].document.caption, copy.MASTER_CAPTION); assert.equal(queued[1].text, copy.MASTER_REVIEW);
+    assert.equal(queued[1].document, undefined); assert(queued.every(entry => entry.status === 'queued'));
+    assert.equal((await readTranscript(db, gateway.convId)).length, 0);
     sanadLog.info('test', 'Passed emulator funnel flow, dedup, leases, erasure, reset and transport isolation');
   } finally {
     for (const collection of await db.listCollections()) await db.recursiveDelete(collection);

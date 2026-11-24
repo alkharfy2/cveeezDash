@@ -47,7 +47,7 @@ function noteSummary(state: FunnelState): string {
     .replace(/[^\s@]+@[^\s@]+/gu, '')
     .replace(/@[^\s،,;؛]+/gu, '')
     .replace(/\+?\d(?:[\s()./-]*\d){7,}/gu, '');
-  for (const part of state.cvParts) if (part.fileId) summary = summary.split(part.fileId).join('');
+  for (const part of [...state.cvParts, ...state.cvSource ?? []]) if (part.fileId) summary = summary.split(part.fileId).join('');
   return summary.trim().slice(0, 200);
 }
 export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string {

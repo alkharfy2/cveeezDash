@@ -1,0 +1,156 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { initialFunnelState, step, upgradeFunnelState } from '../sanad/funnel/engine';
+import * as copy from '../sanad/funnel/copy';
+import { SYNTHETIC_CVS, isSyntheticFixtureText } from '../sanad/funnel/fixtures';
+import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
+import { sanadLog } from '../sanad/redact';
+import type { ExtractedProfile, ExtractOutcome, FunnelInput, FunnelServices, FunnelState, MasterReplyOutcome, StepResult } from '../sanad/funnel/types';
+
+const profile: ExtractedProfile = { track: 'accounting', roleIds: ['acc_general'], years: 4, cityText: 'القاهرة',
+  governorate: 'cairo', metro: 'greater_cairo', gender: 'male', militaryStatus: 'completed', nationality: 'EG',
+  certificates: [], skills: ['excel'], currentEmployer: null, summaryAr: 'محاسب', facts: [] };
+const master = (version = 1): MasterReplyOutcome => ({ ok: true, version, hash: `hash${version}`,
+  document: { fileId: `private${version}`, fileName: 'CV.pdf', mimeType: 'application/pdf', caption: copy.MASTER_CAPTION } });
+function paid(): FunnelState {
+  const s = initialFunnelState({ nowMs: 0 });
+  Object.assign(s, { stage: 'card', paid: { activationId: 'paid', atMs: 1, by: 'staff' }, profile: structuredClone(profile),
+    profileConfirmedAtMs: 1, consent: { version: 'consent-v1', atMs: 1, inboundId: 'consent', reply: '1' },
+    applyConsent: { version: 'apply-v1', atMs: 1, inboundId: 'apply', reply: '1', decision: 'granted' } });
+  s.cvSource = [{ kind: 'text', text: SYNTHETIC_CVS[0].text, fileId: null, mimeType: null, bytes: 0, pages: null, inboundId: 'source', atMs: 0 }];
+  return s;
+}
+let clock = 10;
+const inbound = (text: string, patch: Partial<Extract<FunnelInput, { kind: 'inbound' }>['message']> = {}): FunnelInput =>
+  ({ kind: 'inbound', adLead: false, message: { id: `in${++clock}`, atMs: clock, kind: 'text', text, file: null, ...patch } });
+function fake() {
+  const calls: string[] = [], builds: MasterReplyOutcome[] = [], edits: MasterReplyOutcome[] = [], extracts: ExtractOutcome[] = [];
+  let approved: { hash: string; version: number } | null = null, stale = false;
+  const services: FunnelServices = {
+    async buildMaster(opts) { calls.push('build'); assert.equal(opts.pool, 'paid'); return builds.shift() ?? master(); },
+    async correctMaster(opts) { calls.push('correct'); assert(opts.text); return edits.shift() ?? master(2); },
+    async approveMaster(opts) { calls.push('approve'); assert(opts.inboundId.startsWith('in'));
+      if (stale) return { ok: false, error: 'stale_hash' };
+      approved = { hash: opts.hash, version: Number(opts.hash.slice(4)) }; return { ok: true }; },
+    async masterApproved() { calls.push('approval'); return approved; },
+    async extractCv(_parts, opts) { calls.push('extract'); assert.equal(opts.pool, 'paid'); return extracts.shift() ?? { ok: true, profile }; },
+    async transcribe(_file, opts) { calls.push('voice'); assert.equal(opts.pool, 'paid'); return { ok: true, text: voice }; },
+    async moderatorActive() { return true; },
+    async recordForward() { throw new Error('Unexpected forward'); },
+    async previewAvailability() { throw new Error('Unexpected preview'); },
+    async claimExtraction() { throw new Error('Unexpected free claim'); },
+    async releaseExtraction() { throw new Error('Unexpected release'); },
+    async applyCorrection() { throw new Error('Unexpected profile correction'); },
+    async buildPreview() { throw new Error('Unexpected preview'); },
+    async markPreviewUsed() { throw new Error('Unexpected preview'); },
+    async priceTextAr() { return null; }, profileId: () => 'test',
+  };
+  let voice = 'التاريخ في الشركة 2020';
+  return { services, calls, builds, edits, extracts, setApproved(value: typeof approved) { approved = value; },
+    stale() { stale = true; }, voice(text: string) { voice = text; } };
+}
+const text = (r: StepResult) => r.replies.filter(x => x.kind === 'text').map(x => x.text).join('\n');
+async function main() {
+  for (const fixture of MASTER_CV_FIXTURES) assert(isSyntheticFixtureText(fixture.text));
+  // All former active paths must consult the same gate.
+  for (const path of ['card', 'onboarding', 'renewal', 'return', 'legacy_return'] as const) {
+    const f = fake(), s = paid(); let input: FunnelInput;
+    if (path === 'card') input = inbound('١');
+    else if (path === 'onboarding') {
+      s.stage = 'onboarding'; s.applyConsent = null; s.onboarding = { step: 'apply_consent', retries: 0, answers: {} }; input = inbound('1');
+    } else if (path === 'renewal') input = { kind: 'activated', activationId: 'renewal', atMs: ++clock, by: 'staff' };
+    else {
+      s.stage = 'active'; s.owner = 'human';
+      if (path === 'legacy_return') s.applyConsent = null;
+      input = { kind: 'returned_to_sanad', atMs: ++clock, by: 'staff' };
+    }
+    const before = structuredClone(s), r = await step(s, input, f.services);
+    assert.deepEqual(s, before); assert.equal(r.state.stage, 'cv_review', path); assert.equal(r.state.master?.status, 'awaiting');
+    assert.deepEqual(r.replies.map(x => x.kind), path === 'renewal' ? ['text', 'document', 'text'] : ['document', 'text']);
+    assert(text(r).endsWith(copy.MASTER_REVIEW));
+    assert(r.events.some(e => e.name === 'master_sent')); assert.deepEqual(f.calls, ['approval', 'build']);
+    const a = await step(r.state, inbound(path === 'card' ? '١ تمام' : 'تمام'), f.services);
+    assert.equal(a.state.stage, 'active'); assert.equal(a.state.master?.status, 'approved'); assert.equal(text(a), copy.ONBOARDING_DONE);
+    assert(a.events.some(e => e.name === 'master_approved'));
+  }
+  const f = fake(); let r = await step(paid(), inbound('صح'), f.services);
+  f.stale(); f.builds.push(master(2)); r = await step(r.state, inbound('١'), f.services);
+  assert.equal(r.state.stage, 'cv_review'); assert.equal(r.state.master?.hash, 'hash2'); assert.equal(r.replies[0].kind, 'document');
+  assert(!r.events.some(e => e.name === 'master_approved'));
+
+  const editing = fake(); r = await step(paid(), inbound('1'), editing.services);
+  for (let i = 1; i <= 3; i++) {
+    r = await step(r.state, inbound('٢'), editing.services); assert.equal(r.state.master?.status, 'editing');
+    assert.equal(text(r), copy.MASTER_EDIT_ASK); editing.edits.push(master(i + 1));
+    r = await step(r.state, inbound('التاريخ 2020'), editing.services);
+    assert.equal(r.state.master?.editRounds, i); assert.equal(r.state.master.status, 'awaiting'); assert.equal(r.replies[0].kind, 'document');
+    assert(r.events.some(e => e.name === 'master_edited'));
+  }
+  r = await step(r.state, inbound('2'), editing.services); assert.equal(r.handoff?.reason, 'edit_rounds');
+  assert.equal(editing.calls.filter(x => x === 'correct').length, 3);
+  const failedEdit = fake(); r = await step(paid(), inbound('1'), failedEdit.services);
+  r = await step(r.state, inbound('عدل'), failedEdit.services); failedEdit.edits.push({ ok: false, error: 'invalid_output' });
+  r = await step(r.state, inbound('غير التاريخ'), failedEdit.services);
+  assert.equal(r.state.master?.status, 'editing'); assert.equal(text(r), copy.EDIT_FAILED);
+  r = await step(r.state, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), failedEdit.services);
+  assert.equal(r.state.master?.status, 'awaiting'); assert(failedEdit.calls.includes('voice'));
+
+  const outage = fake(); outage.builds.push(...Array.from({ length: 3 }, (): MasterReplyOutcome => ({ ok: false, error: 'budget_exhausted' })));
+  r = await step(paid(), inbound('1'), outage.services);
+  for (let i = 1; i <= 3; i++) {
+    assert.equal(r.state.master?.failures, i); assert(r.events.some(e => e.name === 'master_failed'));
+    if (i < 3) { assert.equal(text(r), copy.BUSY_PAID); r = await step(r.state, inbound('حاول'), outage.services); }
+  }
+  assert.equal(r.handoff?.reason, 'extraction_failed'); assert.equal(outage.calls.filter(x => x === 'build').length, 3);
+  const missing = fake(); missing.builds.push({ ok: false, error: 'no_source' });
+  const noSource = paid(); noSource.cvSource = null;
+  r = await step(noSource, inbound('1'), missing.services); assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(text(r), copy.PAID_NEED_CV);
+  r = await step(r.state, inbound(SYNTHETIC_CVS[0].text), missing.services); assert.equal(r.state.stage, 'cv_review');
+  assert.deepEqual(r.state.cvSource?.map(p => p.text), [SYNTHETIC_CVS[0].text]);
+  r = await step(r.state, inbound('1'), missing.services); assert.equal(r.state.stage, 'active'); assert(r.state.profileConfirmedAtMs);
+
+  const replacement = fake(); r = await step(paid(), inbound('1'), replacement.services);
+  const pdf = { fileId: 'replacement', bytes: 100, mimeType: 'application/pdf', pages: 2 };
+  r = await step(r.state, inbound('', { kind: 'pdf', file: pdf }), replacement.services);
+  assert.equal(r.state.stage, 'card'); assert.equal(r.state.cvSource?.[0].fileId, pdf.fileId); assert.equal(r.state.master?.hash, null);
+  assert(!r.purgeFileIds.includes(pdf.fileId));
+  r = await step(r.state, inbound('1'), replacement.services); assert.equal(r.state.stage, 'cv_review');
+  const previousSource = structuredClone(r.state.cvSource);
+  replacement.extracts.push({ ok: false, error: 'not_cv' });
+  r = await step(r.state, inbound('', { kind: 'pdf', file: { ...pdf, fileId: 'bad-replacement' } }), replacement.services);
+  assert.deepEqual(r.state.cvSource, previousSource, 'a failed extraction cannot replace the source');
+
+  for (const command of ['STOP', 'امسح بياناتي', 'دفعت', 'اشترك', 'عايز اعمل CV']) {
+    const control = fake(); const review = (await step(paid(), inbound('1'), control.services)).state;
+    control.calls.length = 0; r = await step(review, inbound(command), control.services);
+    assert.equal(control.calls.length, 0, command);
+    if (command === 'STOP') assert.equal(r.state.stage, 'stopped');
+    else if (command === 'امسح بياناتي') { assert(r.erase); assert.equal(r.state.cvSource, null); assert.equal(r.state.master, null); }
+    else assert.equal(r.state.owner, 'human');
+  }
+  for (const command of ['STOP', 'امسح بياناتي']) {
+    const spoken = fake(); r = await step(paid(), inbound('1'), spoken.services); spoken.voice(command);
+    r = await step(r.state, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), spoken.services);
+    assert.equal(r.state.stage, command === 'STOP' ? 'stopped' : 'erased');
+    assert.equal(spoken.calls.filter(x => x === 'build').length, 1);
+  }
+  const renewal = fake(), s = paid(); s.master = { status: 'approved', hash: 'hash1', version: 1, failures: 0, editRounds: 1 };
+  renewal.setApproved({ hash: 'hash1', version: 1 });
+  r = await step(s, { kind: 'activated', activationId: 'renewed', by: 'staff', atMs: ++clock }, renewal.services);
+  assert.equal(r.state.stage, 'active'); assert(!renewal.calls.includes('build')); assert.equal(r.replies.length, 1);
+  // Legacy state preserves paid/consent/control fields and adds nulls.
+  const { cvSource: _source, master: _master, ...old } = paid();
+  const upgraded = upgradeFunnelState({ ...old, version: 1 } as unknown as FunnelState);
+  assert.equal(upgraded.version, 2); assert.equal(upgraded.cvSource, null); assert.equal(upgraded.master, null);
+  assert.deepEqual(upgraded.paid, old.paid); assert.deepEqual(upgraded.consent, old.consent);
+  const noApply = fake(), refused = paid(); refused.applyConsent!.decision = 'refused';
+  r = await step(refused, inbound('1'), noApply.services); r = await step(r.state, inbound('صح'), noApply.services);
+  assert.equal(r.state.stage, 'active'); assert.equal(text(r), copy.ONBOARDING_DONE_NO_APPLY);
+  const unknown = fake(); r = await step(paid(), inbound('1'), unknown.services);
+  r = await step(r.state, inbound('???'), unknown.services); r = await step(r.state, inbound('???'), unknown.services);
+  assert.equal(r.handoff?.reason, 'unclassified');
+  const expiry = fake(); r = await step(paid(), inbound('1'), expiry.services);
+  r = await step(r.state, { kind: 'expired', atMs: ++clock }, expiry.services); assert.equal(r.state.stage, 'paywall');
+  sanadLog.info('test', 'Passed master gate paths, approval/staleness, edits, failures, source replacement, controls and migration');
+}
+main().catch(error => { sanadLog.error('test', 'Master funnel suite failed', error); process.exitCode = 1; });

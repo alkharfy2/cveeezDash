@@ -14,9 +14,16 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
   return {
     version: FUNNEL_STATE_VERSION, stage: 'new', owner: 'sanad', synthetic: opts.synthetic ?? false,
     startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null,
-    consent: null, cvParts: [], profile: null, profileConfirmedAtMs: null, editRounds: 0, preview: null,
+    consent: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, preview: null,
     handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
   };
+}
+
+/** Additive migration: never discard consent, entitlement or STOP when loading v1. */
+export function upgradeFunnelState(state: FunnelState): FunnelState {
+  // Take the nested fields from the CLONE: the caller's state must never be mutated.
+  const clone = structuredClone(state);
+  return { ...clone, version: FUNNEL_STATE_VERSION, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
 }
 
 /** Catch only the invocation boundary: engine/programming errors must still surface. */
@@ -27,7 +34,7 @@ const unavailable = { ok: false, error: 'unavailable' } as const;
 
 export async function step(state: FunnelState, input: FunnelInput, services: FunnelServices): Promise<StepResult> {
   const result: StepResult = {
-    state: structuredClone(state), replies: [], events: [], consents: [], handoff: null, erase: false, purgeFileIds: [],
+    state: upgradeFunnelState(state), replies: [], events: [], consents: [], handoff: null, erase: false, purgeFileIds: [],
   };
   let s = result.state;
   const message = input.kind === 'inbound' ? input.message : null;
@@ -36,7 +43,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const consumedFileIds = new Set<string>();
   function finish(): StepResult {
     const fileId = message?.file?.fileId;
-    if (fileId && !result.state.cvParts.some(part => part.fileId === fileId)
+    if (fileId && ![...result.state.cvParts, ...result.state.cvSource ?? []].some(part => part.fileId === fileId)
       && !consumedFileIds.has(fileId) && !result.handoff && result.state.owner !== 'human') {
       result.purgeFileIds.push(fileId);
     }
@@ -153,7 +160,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const r = await service(() => services.transcribe(m.file!, { pool }), unavailable);
     if (r.ok) {
       consumedFileIds.add(m.file.fileId); s.unknownCount = 0;
-      if (handleControl(r.text) || await interceptPayment(r.text)) return null;
+      if (handleControl(r.text) || await interceptPayment(r.text) || await interceptCvRequest(r.text)) return null;
       return r.text;
     }
     if (cvIntake && !entitled() && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
@@ -182,6 +189,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function runExtraction(replacement: boolean, preClaimed = false): Promise<void> {
     if (!s.consent) { toConsent(); return; }
+    const recoveringMaster = entitled() && !!s.applyConsent && s.master?.status === 'failed' && !s.cvSource?.length;
     event('cv_received', { parts: s.cvParts.length });
     if (!preClaimed && !await claimExtraction(replacement)) return;
     // An attempt counts only when a provider produced something (an answer, or an invalid one). An outage
@@ -210,9 +218,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       return;
     }
     s.cvParts.forEach(part => { if (part.fileId) consumedFileIds.add(part.fileId); });
+    s.cvSource = structuredClone(s.cvParts);
+    s.master = { status: 'building', version: null, hash: null, editRounds: 0, failures: 0 };
     s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null;
     if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
-    s.cvParts = []; reply(cardTextAr(s.profile)); go('card'); event('card_shown');
+    s.cvParts = [];
+    if (recoveringMaster) { await sendMaster(s.cvSource); return; }
+    reply(cardTextAr(s.profile)); go('card'); event('card_shown');
   }
   async function afterConsent(): Promise<void> {
     if (entitled()) { startOnboarding(); return; }
@@ -247,7 +259,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.profileConfirmedAtMs = now; s.unknownCount = 0; event('card_confirmed');
     // A subscriber gets no free preview: the confirmed profile goes straight to the paid service.
     if (entitled()) {
-      if (s.applyConsent) { reply(copy.ONBOARDING_DONE); go('active'); } else startOnboarding();
+      if (s.applyConsent) await enterActive(); else startOnboarding();
       return;
     }
     const id = await service(() => services.profileId(), null);
@@ -285,10 +297,69 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
 
   /** After onboarding (or a moderator's return): active with a confirmed profile, else the card or a CV request. */
-  function resumeAfterOnboarding(silentWhenActive = false): void {
-    if (s.profileConfirmedAtMs !== null) { go('active'); if (!silentWhenActive) reply(copy.ONBOARDING_DONE); }
+  async function resumeAfterOnboarding(silentWhenActive = false): Promise<void> {
+    if (s.profileConfirmedAtMs !== null) await enterActive(silentWhenActive);
     else if (s.profile) { reply(copy.PAID_REVIEW_CARD + '\n\n' + cardTextAr(s.profile)); go('card'); }
     else { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
+  }
+  const doneCopy = () => s.applyConsent?.decision === 'refused' ? copy.ONBOARDING_DONE_NO_APPLY : copy.ONBOARDING_DONE;
+  async function sendMaster(source?: CvPart[]): Promise<void> {
+    go('cv_review');
+    s.master ??= { status: 'building', version: null, hash: null, editRounds: 0, failures: 0 };
+    s.master.status = 'building';
+    const built = await service(() => services.buildMaster({ pool: 'paid', dataClass,
+      years: s.profileConfirmedAtMs !== null ? s.profile?.years ?? null : null,
+      ...(source ? { source } : {}) }), unavailable);
+    if (built.ok) {
+      s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0 };
+      result.replies.push({ kind: 'document', ...built.document, caption: copy.MASTER_CAPTION });
+      reply(copy.MASTER_REVIEW); event('master_sent', { version: built.version, hash: built.hash });
+    } else if (built.error === 'no_source') {
+      s.master.status = 'failed'; reply(copy.PAID_NEED_CV); go('awaiting_cv');
+    } else {
+      s.master.status = 'failed'; s.master.failures += 1; event('master_failed', { error: built.error });
+      if (s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
+    }
+  }
+  /** The single gate into active: approval must still match the stored current master. */
+  async function enterActive(silent = false): Promise<void> {
+    const approved = await service(() => services.masterApproved(), null);
+    if (approved && (s.master === null || s.master.hash === approved.hash)) {
+      s.master = { status: 'approved', hash: approved.hash, version: approved.version,
+        editRounds: s.master?.editRounds ?? 0, failures: 0 };
+      go('active'); if (!silent) reply(doneCopy());
+    } else await sendMaster();
+  }
+  async function masterAnswer(text: string): Promise<void> {
+    if (s.master?.status === 'failed' || !s.master) { await sendMaster(); return; }
+    if (s.master.status === 'editing') {
+      if (!text.trim()) { await unknown(copy.MASTER_EDIT_ASK); return; }
+      if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return; }
+      s.master.editRounds += 1; s.unknownCount = 0;
+      const edited = await service(() => services.correctMaster({ text: text.slice(0, FUNNEL_LIMITS.maxCorrectionChars) }), unavailable);
+      if (!edited.ok) { reply(copy.EDIT_FAILED); return; }
+      s.master = { ...s.master, status: 'awaiting', version: edited.version, hash: edited.hash, failures: 0 };
+      result.replies.push({ kind: 'document', ...edited.document, caption: copy.MASTER_CAPTION });
+      reply(copy.MASTER_REVIEW); event('master_edited', { version: edited.version, hash: edited.hash }); return;
+    }
+    const action = grammar.masterReply(text);
+    if (action === 'confirm') {
+      if (!s.master.hash) { await sendMaster(); return; }
+      const approved = await service(() => services.approveMaster({ hash: s.master!.hash!, inboundId: inboundId! }), unavailable);
+      if (approved.ok) {
+        if (s.profile && s.profileConfirmedAtMs === null) {
+          s.profile.facts = s.profile.facts.map(fact => ({ ...fact, confirmed: true }));
+          s.profileConfirmedAtMs = now; event('card_confirmed');
+        }
+        s.master.status = 'approved'; event('master_approved', { version: s.master.version!, hash: s.master.hash });
+        await enterActive();
+      } else if (approved.error === 'stale_hash') await sendMaster();
+      else reply(copy.BUSY_PAID);
+    } else if (action === 'edit') {
+      s.unknownCount = 0;
+      if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
+      else { s.master.status = 'editing'; reply(copy.MASTER_EDIT_ASK); }
+    } else await unknown(copy.MASTER_REVIEW);
   }
   function startOnboarding(): void {
     const first = onboarding.firstStep(s);
@@ -321,8 +392,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.applyConsent = snapshot;
       result.consents.push({ ...snapshot, kind: 'apply' });
       event(decision === 'granted' ? 'apply_consent_granted' : 'apply_consent_refused'); event('onboarding_done');
-      if (s.profileConfirmedAtMs !== null) { reply(decision === 'granted' ? copy.ONBOARDING_DONE : copy.ONBOARDING_DONE_NO_APPLY); go('active'); }
-      else resumeAfterOnboarding();
+      await resumeAfterOnboarding();
       return;
     }
     const key = { residency: 'residency', restrict: 'restrictToGovernorate', military: 'militaryStatus',
@@ -362,7 +432,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.owner = 'sanad'; s.handoff = null; s.awaiting = null; s.unknownCount = 0;
     event(renewal ? 'renewed' : 'activated'); reply(renewal ? copy.renewedAr(input.endsAtMs) : copy.ACTIVATED);
     if (!s.consent) toConsent();
-    else if (renewal && s.applyConsent) resumeAfterOnboarding(true);
+    else if (renewal && s.applyConsent) await resumeAfterOnboarding(true);
     else if (renewal && s.onboarding) { go('onboarding'); reply(onboarding.questionFor(s.onboarding.step)); }
     else startOnboarding();
     return finish();
@@ -393,9 +463,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else reply(copy.PAYWALL_MENU);
     }
     else if (entitled() && !s.consent) toConsent();
-    else if (entitled() && s.applyConsent) resumeAfterOnboarding(true);
+    else if (entitled() && s.applyConsent) await resumeAfterOnboarding(true);
     else if (entitled()) {
-      if (resume === 'active' || s.stage === 'active') go('active');
+      if (resume === 'active' || s.stage === 'active') await enterActive(true);
       else if (s.onboarding) { go('onboarding'); reply(onboarding.questionFor(s.onboarding.step)); }
       else startOnboarding();
     } else if (s.preview) { go('paywall'); reply(copy.PAYWALL_MENU); }
@@ -414,7 +484,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.isErasureRequest(text)) {
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
-        profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null });
+        cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (grammar.isStopRequest(text)) {
@@ -425,11 +495,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function interceptPayment(text: string): Promise<boolean> {
     // Corrections and onboarding answers are not CV texts, so a longer payment question is still caught there.
-    const cap = s.stage === 'card' || s.stage === 'editing' || s.stage === 'onboarding' ? 300 : 80;
+    const cap = s.stage === 'card' || s.stage === 'editing' || s.stage === 'onboarding' || s.stage === 'cv_review' ? 300 : 80;
     if (s.stage === 'new' || s.stage === 'routing' || text.trim().length >= cap || grammar.looksLikeJobPost(text)) return false;
     const intent = grammar.paywallIntent(text);
     if (intent !== 'payment' && intent !== 'subscribe') return false;
     await handoff(intent); return true;
+  }
+  async function interceptCvRequest(text: string): Promise<boolean> {
+    if (s.stage !== 'cv_review' || text.trim().length >= 300) return false;
+    const intent = grammar.routingIntent(text);
+    return intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent) ? route(intent) : false;
   }
   if (handleControl(m.text)) return finish();
   if (s.stage === 'stopped') return finish();
@@ -440,6 +515,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.isCourtesy(m.text)) return finish();
   }
   if (m.kind === 'text' && await interceptPayment(m.text)) return finish();
+  if (await interceptCvRequest(m.text)) return finish();
 
   switch (s.stage) {
     case 'new': {
@@ -554,6 +630,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (m.kind === 'text') await onboardingAnswer(m.text);
       else if (m.kind === 'voice') { const text = await transcribeVoice(m); if (text !== null) await onboardingAnswer(text); }
       else reply(copy.ONBOARDING_REASK_PREFIX + onboarding.questionFor(s.onboarding.step));
+      break;
+    }
+    case 'cv_review': {
+      if (m.kind === 'pdf' || m.kind === 'image') { await receiveCv(m, true); break; }
+      if (m.kind === 'text' && isSyntheticFixtureText(m.text)) {
+        s.cvParts = [textPart(m.text.trim(), 'text')]; await runExtraction(true); break;
+      }
+      const text = m.kind === 'voice' ? await transcribeVoice(m) : m.kind === 'text' ? m.text : null;
+      if (text !== null) await masterAnswer(text);
+      else if (s.stage === 'cv_review' && s.owner === 'sanad') {
+        if (s.master?.status === 'failed') await sendMaster(); else if (m.kind !== 'voice') await unknown(copy.MASTER_REVIEW);
+      }
       break;
     }
     case 'active': {

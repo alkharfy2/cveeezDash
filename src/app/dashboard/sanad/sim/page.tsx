@@ -10,13 +10,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { apiFetch } from '@/lib/api-client';
 import { SYNTHETIC_CVS } from '@/lib/sanad/funnel/fixtures';
 import type { FunnelEvent, FunnelStage, FunnelState, HandoffEvent } from '@/lib/sanad/funnel/types';
-import type { TranscriptMessage } from '@/lib/sanad/funnel/store';
+import type { SimTranscriptMessage } from '@/lib/sanad/funnel/sim-api';
 import type { simCapabilities } from '@/lib/sanad/funnel/sim-api';
 import type { FunnelSummary } from '@/lib/sanad/funnel/report';
 
 interface Conversation { label: string; stage: FunnelStage; owner: string; synthetic: boolean; updatedAtMs: number }
 interface Snapshot {
-  conversations: Conversation[]; state?: FunnelState | null; transcript?: TranscriptMessage[];
+  conversations: Conversation[]; state?: FunnelState | null; transcript?: SimTranscriptMessage[];
   moderatorActive?: boolean; previewClaim?: { status: string; attempts: number; replacements: number } | null;
   handoffs?: HandoffEvent[]; events?: FunnelEvent[];
   capabilities?: ReturnType<typeof simCapabilities>;
@@ -25,13 +25,14 @@ interface Snapshot {
 }
 const STAGE: Record<FunnelStage, string> = {
   new: 'جديدة', routing: 'تحديد الطلب', consent: 'الموافقة', awaiting_cv: 'منتظر السيرة', collecting: 'تجميع السيرة',
-  card: 'مراجعة البيانات', editing: 'تعديل البيانات', paywall: 'بعد المعاينة', onboarding: 'أسئلة الاشتراك', active: 'نشط',
+  card: 'مراجعة البيانات', editing: 'تعديل البيانات', paywall: 'بعد المعاينة', onboarding: 'أسئلة الاشتراك', cv_review: 'مراجعة السيرة', active: 'نشط',
   refused: 'رفض الموافقة', stopped: 'متوقف', erased: 'طلب مسح البيانات',
 };
 const EVENT: Record<string, string> = {
   started: 'بدأت المحادثة', ad_lead: 'جاي من إعلان', routing_asked: 'سؤال تحديد الطلب', routed_job: 'طلب وظايف', routed_cv: 'طلب سيرة ذاتية',
   consent_asked: 'طلب الموافقة', consent_granted: 'وافق على المعالجة', consent_refused: 'رفض المعالجة', cv_received: 'استلام السيرة',
   extraction_failed: 'تعذر استخراج البيانات', card_shown: 'عرض البيانات', card_edited: 'تعديل البيانات', card_confirmed: 'تأكيد البيانات',
+  master_sent: 'عرض السيرة', master_approved: 'موافقة على السيرة', master_edited: 'تعديل السيرة', master_failed: 'تعذر تجهيز السيرة',
   preview_shown: 'عرض المعاينة', preview_none: 'مفيش نتائج معاينة', preview_used_before: 'المعاينة مستخدمة قبل كده', pitch_sent: 'عرض الاشتراك',
   subscribe_requested: 'طلب الاشتراك', handoff: 'تحويل للفريق', returned_to_sanad: 'رجوع لسند', activated: 'تفعيل الاشتراك', renewed: 'تجديد', expired: 'انتهاء الاشتراك',
   onboarding_done: 'اكتمال أسئلة الاشتراك', apply_consent_granted: 'وافق على التقديم', apply_consent_refused: 'رفض التقديم', erased: 'طلب المسح', stopped: 'إيقاف',
@@ -177,7 +178,8 @@ export default function SanadSimulatorPage() {
             {data.transcript?.map(m => <div key={m.seq} className={`flex ${m.dir === 'in' ? 'justify-start' : m.dir === 'out' ? 'justify-end' : 'justify-center'}`}>
               <div className={`max-w-[92%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm ${m.dir === 'in' ? 'bg-primary/10' : 'bg-muted'} ${m.dir === 'note' ? 'w-full text-xs text-muted-foreground' : ''}`}>
                 <p className="mb-1 text-xs font-medium">{m.dir === 'in' ? 'العميل التجريبي' : m.dir === 'out' ? 'سند' : 'ملاحظة للفريق'}</p>
-                {m.text}{m.kind !== 'text' && m.dir === 'in' && <p className="mt-1 text-xs">مرفق {({ pdf: 'ملف PDF', image: 'صورة', voice: 'صوت', file: 'ملف', other: 'غير مدعوم' } as Record<string, string>)[m.kind]}</p>}
+                {m.text}{m.fileUrl && <p><a className="underline" href={m.fileUrl} target="_blank" rel="noreferrer">افتح الملف</a></p>}
+                {m.kind !== 'text' && m.dir === 'in' && <p className="mt-1 text-xs">مرفق {({ pdf: 'ملف PDF', image: 'صورة', voice: 'صوت', file: 'ملف', other: 'غير مدعوم' } as Record<string, string>)[m.kind]}</p>}
               </div>
             </div>)}
             {!data.transcript?.length && <p className="text-sm text-muted-foreground">الرسائل هتظهر هنا. ابدأ بتحية أو طلب شغل.</p>}<div ref={end} />

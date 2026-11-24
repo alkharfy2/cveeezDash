@@ -451,6 +451,25 @@ export async function sendWahaMedia(
   return messageId;
 }
 
+/** Sanad private document send: bytes only, with its final guard immediately before POST. */
+export async function sendWahaFileGuarded(session: string, address: string,
+  file: { data: string; filename: string; mimetype: string; caption: string },
+  beforeSend: () => Promise<boolean>): Promise<string | null | { aborted: true }> {
+  const chatId = toWahaChatId(address);
+  if (!await beforeSend()) return { aborted: true };
+  const res = await wahaPost('/api/sendFile', { session, chatId,
+    file: { data: file.data, filename: file.filename, mimetype: file.mimetype }, caption: file.caption }, 25000);
+  if (!res.ok) {
+    let detail = '';
+    try { detail = (await res.text()).slice(0, 300); } catch { /* unreadable body */ }
+    throw new Error(`/api/sendFile failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`);
+  }
+  try {
+    const data = (await res.json()) as { id?: { _serialized?: string } | string };
+    return typeof data.id === 'string' ? data.id : data.id?._serialized ?? null;
+  } catch { return null; }
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }

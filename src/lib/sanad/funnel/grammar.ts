@@ -82,6 +82,10 @@ export function cardReply(text: string): 'confirm' | 'edit' | null {
   const choice = menuChoice(text);
   return choice === 1 || exact(text, confirm) ? 'confirm' : choice === 2 || exact(text, edit) ? 'edit' : null;
 }
+/** The master menu uses «تمام», while the profile card's numbered label is «صح». */
+export function masterReply(text: string): 'confirm' | 'edit' | null {
+  return exactText(text) === '1 تمام' ? 'confirm' : cardReply(text);
+}
 const done = list('1 · خلاص · خلصت · بس كده · كده خلاص · تمام · done · بس');
 export const collectDone = (text: string): boolean => exact(text, done);
 

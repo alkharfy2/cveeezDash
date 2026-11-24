@@ -5,7 +5,7 @@ import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import { processGatewayConversation } from '@/lib/sanad/gateway/worker';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 import { hasActiveHuman } from '@/lib/whatsapp/ai-policy';
-import { fetchWahaMediaBytes, sendWahaTextGuarded } from './waha-client';
+import { fetchWahaMediaBytes, sendWahaTextGuarded, sendWahaFileGuarded } from './waha-client';
 import { claimNumberSendSlot, recordGatewayAutoSend, recordGatewayAutoSendFailure } from './gateway-autosend';
 import { saveGatewayOutboundMessage } from './save';
 import { routeSanadHandoffs } from './sanad-handoff';
@@ -18,11 +18,14 @@ export async function runSanadDispatch(opts?: DispatchOptions) {
     runtimeFresh: () => readSanadRuntimeFresh(process.env, db), claimSlot: claimNumberSendSlot,
     recordSuccess: session => recordGatewayAutoSend(session), recordFailure: recordGatewayAutoSendFailure,
     send: sendWahaTextGuarded,
+    sendFile: sendWahaFileGuarded,
+    get blobStore() { return privateR2Store(); },
     mirror: async ({ entry, conversation, providerMessageId, dryRun }) => {
       await saveGatewayOutboundMessage({ session: entry.session, conversationId: entry.gatewayConversationId,
         brandId: String(conversation.brandId ?? 'unknown'), customerPhone: conversation.clientPhone ?? null,
         customerLid: conversation.clientLid ?? null, channelNumberDisplay: conversation.channelNumberDisplay ?? null,
-        text: entry.text, providerMessageId: dryRun ? `sanad_${entry.id}` : providerMessageId ?? `sanad_${entry.id}`,
+        text: entry.document ? `${entry.document.caption}\n📄 ملف` : entry.text,
+        providerMessageId: dryRun ? `sanad_${entry.id}` : providerMessageId ?? `sanad_${entry.id}`,
         sentBy: 'sanad-system', sentByName: 'سند', automated: true, privacy: 'sanad',
         ...(dryRun ? { sanadDryRun: true } : {}),
       });

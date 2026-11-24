@@ -10,7 +10,26 @@ import { purgeFile } from '../storage/files';
 import { SANAD_FORWARDS_COLLECTION } from './forwards';
 import { privateR2Store, SanadStorageMisconfigured } from '../storage/r2-private';
 import { conversationIdFor, numberHashFor, sanadIdKey, SanadIdKeyMissing, simChatKey, simNumberKey } from './ids';
-import { conversationRef, type Conversation } from './store';
+import { conversationRef, type Conversation, type TranscriptMessage } from './store';
+import { fileLinkUrl, mintFileToken } from '../storage/links';
+import type { FunnelState, OutboundReply } from './types';
+import { upgradeFunnelState } from './engine';
+
+export type SimTranscriptMessage = Omit<TranscriptMessage, 'fileId'> & { fileUrl: string | null };
+export function simTranscriptView(messages: TranscriptMessage[], env: Record<string, string | undefined> = process.env, nowMs = Date.now()): SimTranscriptMessage[] {
+  return messages.map(({ fileId, ...message }) => ({ ...message,
+    fileUrl: message.kind === 'document' && fileId
+      ? fileLinkUrl(mintFileToken(fileId, { audience: 'staff', ttlSeconds: 300 }, env, nowMs)) : null }));
+}
+export function simReplyView(replies: OutboundReply[], env: Record<string, string | undefined> = process.env, nowMs = Date.now()) {
+  return replies.map(reply => reply.kind === 'text' ? reply : { kind: 'document' as const, caption: reply.caption,
+    fileUrl: fileLinkUrl(mintFileToken(reply.fileId, { audience: 'staff', ttlSeconds: 300 }, env, nowMs)) });
+}
+export function simStateView(state: FunnelState): FunnelState {
+  const upgraded = upgradeFunnelState(state);
+  return { ...upgraded, cvParts: upgraded.cvParts.map(p => ({ ...p, fileId: null })),
+    cvSource: upgraded.cvSource?.map(p => ({ ...p, fileId: null })) ?? null };
+}
 
 /**
  * Purge a simulator upload whose turn did not commit — unless a private forward for the same inbound already
@@ -20,6 +39,8 @@ export async function purgeUnownedSimUpload(deps: { db: Firestore; blobStore: Sa
   input: { convId: string; inboundId: string; fileId: string }): Promise<'purged' | 'kept'> {
   const forward = await deps.db.collection(SANAD_FORWARDS_COLLECTION).doc(`${input.convId}_${input.inboundId}`).get();
   if (forward.data()?.fileId === input.fileId) return 'kept';
+  const state = (await conversationRef(deps.db, input.convId).get()).data()?.state as FunnelState | undefined;
+  if ([...state?.cvParts ?? [], ...state?.cvSource ?? []].some(p => p.fileId === input.fileId)) return 'kept';
   await purgeFile({ db: deps.db, store: deps.blobStore }, input.fileId);
   return 'purged';
 }

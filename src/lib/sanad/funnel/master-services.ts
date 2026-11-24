@@ -1,0 +1,88 @@
+import { extractMasterCv } from '../cv/extract-master';
+import { applyMasterCorrection } from '../cv/correct-master';
+import { finishMaster } from '../cv/master';
+import { renderMasterPdf } from '../cv/render-master';
+import { approveMaster, readMaster, saveMasterVersion, type MasterDoc } from '../cv/store';
+import { storeMasterPdf } from '../cv/store-pdf';
+import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
+import type { MasterCv } from '../cv/types';
+import type { ExtractDeps } from './extract';
+import { isSyntheticFixtureText } from './fixtures';
+import { MASTER_CAPTION } from './copy';
+import type { FunnelServicesContext } from './services';
+import type { FunnelServices, FunnelState, MasterReplyOutcome } from './types';
+
+export type MasterRenderer = (master: MasterCv, opts: { lang: 'ar' | 'en'; years: number | null; nowMs: number }) =>
+  Promise<{ pdf: Uint8Array; pages: number }>;
+
+/** `extraction` is a thunk: paid providers are built only when a master call actually needs a model. */
+export function masterServices(ctx: FunnelServicesContext, extractionDeps: () => ExtractDeps):
+Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'masterApproved'> {
+  const { db, convId, subjectId, nowMs, blobStore } = ctx;
+  const state = async () => (await db.collection('sanad_conversations').doc(convId).get()).data()?.state as FunnelState | undefined;
+  const failed = (error: string): MasterReplyOutcome => ({ ok: false,
+    error: error === 'budget_exhausted' ? error : error === 'invalid_output' ? error : 'unavailable' });
+  async function document(doc: MasterDoc, years: number | null): Promise<MasterReplyOutcome> {
+    if (doc.subjectId !== subjectId) return failed('unavailable');
+    let usablePdf = false;
+    if (doc.pdf?.masterHash === doc.current.hash) {
+      const [file, subject] = await Promise.all([db.collection(SANAD_FILES_COLLECTION).doc(doc.pdf.fileId).get(),
+        db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId).get()]);
+      if (subject.data()?.revoked) return failed('unavailable');
+      usablePdf = file.data()?.status === 'active' && file.data()?.subjectKey === subjectId && file.data()?.sha256 === doc.pdf.sha256;
+    }
+    if (!usablePdf) {
+      const lang = doc.current.lang === 'en' ? 'en' : 'ar';
+      // Full master is shown even when over the tailoring page limit.
+      const rendered = await (ctx.renderMaster ?? renderMasterPdf)(doc.current, { lang, years, nowMs });
+      const stored = await storeMasterPdf({ db, store: blobStore }, convId,
+        { masterHash: doc.current.hash, pdf: rendered.pdf, pages: rendered.pages, lang, nowMs });
+      if (!stored.ok) return failed(stored.error);
+      doc = stored.doc;
+    }
+    return { ok: true, version: doc.current.version, hash: doc.current.hash,
+      document: { fileId: doc.pdf!.fileId, fileName: 'Sanad-CV.pdf', mimeType: 'application/pdf', caption: MASTER_CAPTION } };
+  }
+  return {
+    async buildMaster({ dataClass, source, years: confirmedYears }) {
+      const s = await state(), old = await readMaster(db, convId);
+      const years = confirmedYears !== undefined ? confirmedYears : s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null;
+      // Re-send the authoritative version on a stale approval, without another extraction.
+      if (!source && s?.master?.hash && old?.subjectId === subjectId) return document(old, years);
+      const parts = source ?? s?.cvSource;
+      if (!parts?.length) return { ok: false, error: 'no_source' };
+      const publicFixture = s?.synthetic && parts.every(p => p.kind === 'text' && p.text && isSyntheticFixtureText(p.text));
+      const extracted = await extractMasterCv(extractionDeps(), parts, { dataClass: dataClass === 'public' && publicFixture ? 'public' : 'customer' });
+      if (!extracted.ok) return failed(extracted.error);
+      const master = finishMaster({ ...extracted.master, version: (old?.current.version ?? 0) + 1 });
+      const saved = await saveMasterVersion(db, convId, subjectId, master,
+        { expectedVersion: old?.current.version ?? null, nowMs, origin: 'extracted' });
+      return saved.ok ? document(saved.doc, years) : failed(saved.error);
+    },
+    async correctMaster({ text }) {
+      const old = await readMaster(db, convId), s = await state();
+      if (!old || old.subjectId !== subjectId) return failed('unavailable');
+      const corrected = await applyMasterCorrection(extractionDeps(), old.current, text, { dataClass: 'customer' });
+      if (!corrected.ok) return failed(corrected.error);
+      const saved = await saveMasterVersion(db, convId, subjectId, corrected.master,
+        { expectedVersion: old.current.version, nowMs, origin: 'customer_edit' });
+      return saved.ok ? document(saved.doc, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null) : failed(saved.error);
+    },
+    async approveMaster(opts) {
+      const old = await readMaster(db, convId);
+      if (old?.subjectId !== subjectId) return { ok: false, error: 'unavailable' };
+      const r = await approveMaster(db, convId, { ...opts, nowMs });
+      return r.ok ? { ok: true } : { ok: false, error: r.error === 'stale_hash' ? 'stale_hash' : 'unavailable' };
+    },
+    async masterApproved() {
+      const doc = await readMaster(db, convId);
+      if (doc?.subjectId !== subjectId || doc.status !== 'approved' || doc.approval?.hash !== doc.current.hash
+        || doc.approval.version !== doc.current.version || doc.pdf?.masterHash !== doc.current.hash) return null;
+      const [subject, file] = await Promise.all([db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId).get(),
+        db.collection(SANAD_FILES_COLLECTION).doc(doc.pdf.fileId).get()]);
+      return subject.data()?.revoked !== true && file.data()?.status === 'active' && file.data()?.subjectKey === subjectId
+        && file.data()?.sha256 === doc.pdf.sha256
+        ? { hash: doc.current.hash, version: doc.current.version } : null;
+    },
+  };
+}

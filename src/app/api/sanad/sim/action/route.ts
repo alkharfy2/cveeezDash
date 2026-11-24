@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { sanadLog } from '@/lib/sanad/redact';
+import { simTranscriptView, simReplyView } from '@/lib/sanad/funnel/sim-api';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,13 +64,13 @@ export async function POST(request: NextRequest) {
         readTranscript(ctx.db, identity.convId), subscriptionRef(ctx.db, identity.convId).get()]);
       const previousIds = new Set(before.map(entry => entry.seq));
       return NextResponse.json({ status, kind, subscription: subscriptionSummary(sub.data() as import('@/lib/sanad/plans/types').Subscription | undefined),
-        replies: transcript.filter(entry => !previousIds.has(entry.seq) && entry.dir === 'out').map(({ kind, text }) => ({ kind, text })),
+        replies: simTranscriptView(transcript.filter(entry => !previousIds.has(entry.seq) && entry.dir === 'out')),
         stage: current?.state.stage ?? doc.state.stage, owner: current?.state.owner ?? doc.state.owner });
     }
     const input = { kind: 'returned_to_sanad' as const, by: op.uid, atMs: nowMs };
     const result = await runFunnelTurn({ ...ctx, nowMs }, { ...identity, transport: 'sim', input,
       synthetic: doc.state.synthetic, sim: { staffUid: op.uid, label } });
-    return NextResponse.json({ status: result.status, replies: result.status === 'ok' ? result.replies : [],
+    return NextResponse.json({ status: result.status, replies: result.status === 'ok' ? simReplyView(result.replies) : [],
       stage: result.status === 'ok' ? result.state.stage : doc.state.stage, owner: result.status === 'ok' ? result.state.owner : doc.state.owner });
   } catch (error) {
     const { simKnownError } = await import('@/lib/sanad/funnel/sim-api');

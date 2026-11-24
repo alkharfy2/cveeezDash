@@ -4,6 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, type DocumentData, type DocumentReference } from 'firebase-admin/firestore';
 import type { DispatchDeps } from '../sanad/gateway/dispatch';
+import { memoryBlobStore } from '../sanad/storage/blob-store';
+import { storeFile, revokeFile } from '../sanad/storage/files';
+import { newSubjectId } from '../sanad/funnel/ids';
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) {
@@ -24,9 +27,18 @@ async function main() {
   let duringSend: (() => Promise<void>) | null = null, duringClaim: (() => Promise<void>) | null = null;
   let beforeGuard: (() => Promise<void>) | null = null;
   const failures: string[] = [], mirrors: Parameters<DispatchDeps['mirror']>[0][] = [], refs = new Map<string, DocumentReference>();
+  const blobStore = memoryBlobStore(), documentSends: { data: string; filename: string; mimetype: string; caption: string }[] = [];
   const track = (ref: DocumentReference) => { refs.set(ref.path, ref); return ref; };
   const ackRef = (id: string, s = session) => track(db.collection('sanad_outbox_acks').doc(gatewayInboundId(s, id, env)));
   const deps: DispatchDeps = { db, env, now: () => clock, sleep: async ms => { clock += ms; }, runtimeFresh: async () => ({ ...runtime }),
+    blobStore,
+    sendFile: async (_session, _address, file, beforeSend) => {
+      if (beforeGuard) await beforeGuard();
+      if (!await beforeSend()) return { aborted: true };
+      assert(!('url' in file)); assert(file.data); documentSends.push({ ...file });
+      sendCount++; if (duringSend) await duringSend(); if (sendError) throw sendError;
+      const id = `provider-${session}-${sendCount}`; ackRef(id); return id;
+    },
     claimSlot: async p => { claimCount++; assert.equal(p.dailyCap, p.kind === 'sanad_reply' ? 300 : 80);
       if (p.kind === 'sanad_proactive') assert.equal(p.subCap, 30);
       if (duringClaim) await duringClaim(); return slot; },
@@ -57,6 +69,15 @@ async function main() {
   async function second(first: Awaited<ReturnType<typeof seed>>, patch: DocumentData = {}) {
     const ref = track(db.collection('sanad_outbox').doc(first.entry.id.replace(/_0$/, '_1')));
     await ref.set({ ...await first.data(), index: 1, ...patch }); return ref;
+  }
+  async function seedDocument() {
+    const item = await seed(), subjectId = newSubjectId(), bytes = Buffer.from('%PDF-fixed-document-bytes');
+    await item.conv.update({ subjectId });
+    const stored = await storeFile({ db, store: blobStore }, { kind: 'pdf', subjectKey: subjectId, bytes, contentType: 'application/pdf' });
+    assert(!stored.error);
+    track(db.doc(`sanad_files/${stored.fileId}`)); track(db.doc(`sanad_file_subjects/${subjectId}`));
+    await item.entry.update({ document: { fileId: stored.fileId, fileName: 'Sanad-CV.pdf', mimeType: 'application/pdf', caption: 'ده الـ CV' } });
+    return { ...item, fileId: stored.fileId, bytes };
   }
   const sessionRef = track(db.doc(`gateway_sessions/${session}`));
   const gateRef = track(db.doc(`sanad_gateway_sessions/${session}`));
@@ -89,6 +110,34 @@ async function main() {
     await item.run(); assert.equal((await item.data()).status, 'dry_run');
     assert.equal(sendCount, before); assert.equal(claimCount, claimsBefore); assert.equal(mirrors.at(-1)!.dryRun, true);
     runtime.dryRun = false;
+    // Documents share the complete text dispatcher path, including dry mode and final guards.
+    {
+      runtime.dryRun = true; const doc = await seedDocument(), before = sendCount, claims = claimCount;
+      await doc.run(); assert.equal((await doc.data()).status, 'dry_run');
+      assert.equal(sendCount, before); assert.equal(claimCount, claims); assert.equal(mirrors.at(-1)!.entry.document?.fileId, doc.fileId);
+      runtime.dryRun = false;
+      const real = await seedDocument(); await real.run(); assert.equal((await real.data()).status, 'sent');
+      const sent = documentSends.at(-1)!;
+      assert.deepEqual(Buffer.from(sent.data, 'base64'), real.bytes); assert(!('url' in sent));
+      assert.equal(sent.filename, 'Sanad-CV.pdf'); assert.equal(sent.mimetype, 'application/pdf');
+      assert.equal(mirrors.at(-1)!.entry.document?.caption, sent.caption);
+      const revoked = await seedDocument(); await revokeFile(db, revoked.fileId, 'test');
+      const beforeRevoked = sendCount; await revoked.run(); assert.equal((await revoked.data()).status, 'cancelled');
+      assert.equal((await revoked.data()).reason, 'file_unavailable'); assert.equal(sendCount, beforeRevoked);
+      const missing = await seedDocument(); await db.doc(`sanad_files/${missing.fileId}`).delete(); await missing.run();
+      assert.equal((await missing.data()).reason, 'file_unavailable'); assert.equal(sendCount, beforeRevoked);
+      const ambiguous = await seedDocument(); sendError = new Error('fake timeout'); await ambiguous.run(); sendError = null;
+      assert.equal((await ambiguous.data()).status, 'needs_review'); const afterAmbiguous = sendCount;
+      await ambiguous.run(); assert.equal(sendCount, afterAmbiguous);
+      const denied = await seedDocument(); slot = { allowed: false, reason: 'number_cap_reached' };
+      await denied.run(); slot = { allowed: true, reason: 'ok' }; assert.equal((await denied.data()).status, 'denied');
+      assert.equal(sendCount, afterAmbiguous);
+      const stopped = await seedDocument(); beforeGuard = async () => { await stopped.gateway.update({ 'sanad.stopInboundAtMs': clock }); };
+      await stopped.run(); beforeGuard = null; assert.equal((await stopped.data()).reason, 'stopped'); assert.equal(sendCount, afterAmbiguous);
+      const revokedAtCall = await seedDocument(); beforeGuard = async () => { await revokeFile(db, revokedAtCall.fileId, 'test'); };
+      await revokedAtCall.run(); beforeGuard = null; assert.equal((await revokedAtCall.data()).reason, 'file_unavailable');
+      assert.equal(sendCount, afterAmbiguous);
+    }
     // (3,4) Owner sequence and inbound STOP barriers. The later confirmation remains sendable.
     item = await seed({}, { seq: 2 }); before = sendCount; await item.run();
     assert.equal((await item.data()).reason, 'owner_changed'); assert.equal(sendCount, before);

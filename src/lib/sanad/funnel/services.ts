@@ -10,6 +10,7 @@ import * as claims from './preview-claim';
 import * as forwards from './forwards';
 import { buildFreePreview, type PreviewDeps } from './preview';
 import type { FunnelServices } from './types';
+import { masterServices, type MasterRenderer } from './master-services';
 
 export interface FunnelLlm {
   providersFor(pool: BudgetPool): readonly SanadLlmProvider[];
@@ -19,6 +20,7 @@ export interface FunnelServicesContext {
   db: Firestore; env: Record<string, string | undefined>; nowMs: number; convId: string; numberHash: string;
   subjectId: string; blobStore: SanadBlobStore; moderatorActive(): Promise<boolean>;
   llm?: FunnelLlm; search?: PreviewDeps['search'] | null;
+  renderMaster?: MasterRenderer;
 }
 export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices {
   const { db, env, nowMs, convId, numberHash, subjectId, blobStore } = ctx;
@@ -32,6 +34,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     caps: Number.isInteger(capEnv) && capEnv >= 0 ? { ...DEFAULT_CAPS.jsearch, total: capEnv } : DEFAULT_CAPS.jsearch,
   } : undefined);
   return {
+    ...masterServices(ctx, () => ({ providers: providersFor('paid'), readFile, env })),
     recordForward: input => forwards.recordForward({ db, env, nowMs, convId, numberHash,
       providers: providersFor('paid'), readFile }, input),
     previewAvailability: () => claims.previewAvailability(db, identity),

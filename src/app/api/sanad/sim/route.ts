@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { sanadLog } from '@/lib/sanad/redact';
+import { simTranscriptView, simReplyView, simStateView } from '@/lib/sanad/funnel/sim-api';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
       ctx.db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('convId', '==', convId).get(),
     ]);
     const p = preview.data();
-    return NextResponse.json({ conversations, capabilities, plans, subscription, state: doc.state, transcript,
+    return NextResponse.json({ conversations, capabilities, plans, subscription, state: simStateView(doc.state), transcript: simTranscriptView(transcript),
       moderatorActive: doc.sim?.moderatorActive !== false,
       previewClaim: p ? { status: p.status, attempts: p.attempts, replacements: p.replacements } : null,
       handoffs: handoffDocs.docs.map(d => d.data()).sort((a, b) => b.atMs - a.atMs),
@@ -111,7 +112,7 @@ export async function POST(request: NextRequest) {
       const { purgeUnownedSimUpload } = await import('@/lib/sanad/funnel/sim-api');
       await purgeUnownedSimUpload(ctx, { convId: identity.convId, inboundId: id, fileId });
     });
-    return NextResponse.json({ status: result.status, replies: result.status === 'ok' ? result.replies : [],
+    return NextResponse.json({ status: result.status, replies: result.status === 'ok' ? simReplyView(result.replies) : [],
       stage: result.status === 'ok' ? result.state.stage : doc.state.stage, owner: result.status === 'ok' ? result.state.owner : doc.state.owner });
   } catch (error) {
     const { simKnownError } = await import('@/lib/sanad/funnel/sim-api');

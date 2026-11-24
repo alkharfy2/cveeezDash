@@ -8,10 +8,13 @@ import { parseGatewaySessions } from './config';
 import { gatewayInboundId } from './ids';
 import { flipToHuman, textHash, type GatewaySanadField } from './ownership';
 import { ackStateFromIndex, markSessionInflight, SANAD_ACKS_COLLECTION, type AckIndex } from './acks';
+import { readFileForSubject } from '../storage/files';
+import type { SanadBlobStore } from '../storage/blob-store';
 
 export interface SanadOutboxEntry {
   id: string; convId: string; gatewayConversationId: string; session: string; kind: 'reply' | 'proactive';
   text: string; ownerSeq: number; createdAtMs: number; turnKey: string; index: number;
+  document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string };
   triggerAtMs?: number; control?: 'stop' | 'erasure' | null;
   status: 'queued' | 'sending' | 'sent' | 'dry_run' | 'cancelled' | 'denied' | 'failed' | 'needs_review';
   notBeforeMs: number; attempts: number; lease: { owner: string; untilMs: number } | null;
@@ -25,6 +28,9 @@ export interface DispatchDeps {
   recordSuccess(session: string): Promise<void>;
   recordFailure(session: string, kind: 'sanad_reply' | 'sanad_proactive'): Promise<void>;
   send(session: string, address: string, text: string, beforeSend: () => Promise<boolean>): Promise<string | null | { aborted: true }>;
+  blobStore?: SanadBlobStore;
+  sendFile?(session: string, address: string, file: { data: string; filename: string; mimetype: string; caption: string },
+    beforeSend: () => Promise<boolean>): Promise<string | null | { aborted: true }>;
   mirror(input: { entry: SanadOutboxEntry; conversation: DocumentData; providerMessageId: string | null; dryRun: boolean }): Promise<void>;
 }
 export interface DispatchOptions { gatewayConversationId?: string; limit?: number; budgetMs?: number }
@@ -264,9 +270,23 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           await finish(entry, owner, { status: 'queued', reason: 'budget' }); counts.held++; break;
         }
         let providerMessageId: string | null;
+        const filePayload = entry.document ? { data: '', filename: entry.document.fileName,
+          mimetype: entry.document.mimeType, caption: entry.document.caption } : null;
         try {
-          const result = await deps.send(entry.session, address, entry.text, async () => {
+          const beforeSend = async () => {
             try {
+              if (entry.document && filePayload) {
+                // Read inside the guarded boundary, then re-check every runtime/ownership fence after I/O.
+                const subjectId = (await db.collection('sanad_conversations').doc(entry.convId).get()).data()?.subjectId;
+                const blobStore = typeof subjectId === 'string' ? deps.blobStore : undefined;
+                const file = blobStore && typeof subjectId === 'string'
+                  ? await readFileForSubject({ db, store: blobStore }, entry.document.fileId, subjectId) : null;
+                if (!file || file.contentType !== 'application/pdf') {
+                  if (await finish(entry, owner, { status: 'cancelled', reason: 'file_unavailable' })) counts.cancelled++;
+                  return false;
+                }
+                filePayload.data = Buffer.from(file.bytes).toString('base64');
+              }
               const final = await check(false);
               if (!final) return false;
               if (final.dryRun) {
@@ -277,7 +297,13 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             } catch {
               await finish(entry, owner, { status: 'queued', reason: 'check_error' }); held = true; return false;
             }
-          });
+          };
+          const result = filePayload
+            ? await (() => {
+              if (!deps.sendFile) throw new Error('Document transport unavailable');
+              return deps.sendFile(entry.session, address, filePayload!, beforeSend);
+            })()
+            : await deps.send(entry.session, address, entry.text, beforeSend);
           if (result !== null && typeof result === 'object') {
             if (held) counts.held++; else { processed++; entry.status = 'cancelled'; }
             break;

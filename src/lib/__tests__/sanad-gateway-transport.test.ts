@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { NextRequest } from 'next/server';
 import { getApps } from 'firebase-admin/app';
+import { readFileSync } from 'node:fs';
 
 async function main() {
   const paths: string[] = [];
@@ -17,7 +18,7 @@ async function main() {
   process.env.WAHA_BASE_URL = `http://127.0.0.1:${address.port}`;
   process.env.WAHA_API_KEY = 'test-key';
   try {
-    const { fetchWahaMediaBytes, sendWahaText, sendWahaTextGuarded } = await import('../gateway/waha-client');
+    const { fetchWahaMediaBytes, sendWahaText, sendWahaTextGuarded, sendWahaFileGuarded } = await import('../gateway/waha-client');
     assert.equal(Buffer.from((await fetchWahaMediaBytes('session space', 'message/id', null, 'application/pdf', 6))!).toString(), 'abcdef');
     assert.equal(paths.at(-1), '/api/files/session%20space/message%2Fid.pdf');
     assert.equal(await fetchWahaMediaBytes('s', 'chunked', null, 'application/pdf', 4), null);
@@ -42,6 +43,30 @@ async function main() {
       }), 'guarded-test-id');
       assert.deepEqual(calls, ['/api/sendSeen', '/api/startTyping', '/api/sendText', '/api/stopTyping']);
       calls.length = 0;
+      const file = { data: Buffer.from('%PDF-private').toString('base64'), filename: 'CV.pdf', mimetype: 'application/pdf', caption: 'سند' };
+      let guarded = false, payload: Record<string, unknown> = {};
+      globalThis.fetch = async (input, init) => {
+        assert(guarded); calls.push(new URL(String(input)).pathname); payload = JSON.parse(String(init?.body));
+        return new Response('non-JSON accepted body', { status: 200 });
+      };
+      assert.deepEqual(await sendWahaFileGuarded('s', '201001234567', file, async () => false), { aborted: true });
+      assert.equal(calls.length, 0);
+      assert.equal(await sendWahaFileGuarded('s', '201001234567', file, async () => { guarded = true; return true; }), null);
+      assert.deepEqual(calls, ['/api/sendFile']);
+      assert.deepEqual(payload.file, { data: file.data, filename: file.filename, mimetype: file.mimetype });
+      assert(!('url' in (payload.file as object))); assert.equal(payload.caption, file.caption);
+      globalThis.fetch = async () => new Response('rejected detail', { status: 422 });
+      await assert.rejects(sendWahaFileGuarded('s', '201001234567', file, async () => true), /HTTP 422.*rejected detail/);
+      // Source-level boundary: the only Sanad sendFile payload contains bytes and no URL key.
+      const source = readFileSync('src/lib/gateway/waha-client.ts', 'utf8').split('export async function sendWahaFileGuarded')[1].split('function sleep')[0];
+      assert(!/\burl\s*:/.test(source)); assert(/data: file\.data/.test(source));
+      const bridge = readFileSync('src/lib/gateway/sanad-bridge.ts', 'utf8');
+      assert(bridge.includes('sendFile: sendWahaFileGuarded')); assert(!bridge.includes('sendWahaMedia'));
+      calls.length = 0;
+      globalThis.fetch = async input => {
+        calls.push(new URL(String(input)).pathname);
+        return new Response(JSON.stringify({ id: 'guarded-test-id' }), { status: 200 });
+      };
       assert.equal(await sendWahaText('s', '201001234567', 'test'), 'guarded-test-id');
       assert.deepEqual(calls, ['/api/sendSeen', '/api/startTyping', '/api/sendText', '/api/stopTyping']);
     } finally { globalThis.fetch = realFetch; }

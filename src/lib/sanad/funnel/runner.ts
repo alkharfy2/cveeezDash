@@ -6,7 +6,7 @@ import type { GatewayTurnContext } from '../gateway/turn';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { MAX_FILE_BYTES, purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION, storeFile } from '../storage/files';
 import { classifyFile, prepareInboundFile } from './cv-input';
-import { initialFunnelState, step } from './engine';
+import { upgradeFunnelState, step } from './engine';
 import { SANAD_FORWARDS_COLLECTION } from './forwards';
 import { conversationIdFor, numberHashFor } from './ids';
 import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
@@ -14,7 +14,7 @@ import { buildFunnelServices, type FunnelServicesContext } from './services';
 import { acquireLease, commitTurn, conversationRef, deleteQuery, ensureConversation, hasProcessedInbound,
   releaseLease, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
   validateInboundId, StaleSubscriptionExpiry, StaleSubscriptionActivation, type Conversation, type TranscriptEntry } from './store';
-import { FUNNEL_STATE_VERSION, type FunnelInput, type FunnelState, type HandoffEvent, type InboundMessage,
+import { type FunnelInput, type FunnelState, type HandoffEvent, type InboundMessage,
   type OutboundReply, type TransportId } from './types';
 
 export interface FunnelTurnRequest {
@@ -26,6 +26,7 @@ export interface FunnelTurnDeps {
   db: Firestore; blobStore: SanadBlobStore; env?: Record<string, string | undefined>; nowMs?: number;
   runtime?: SanadRuntime; moderatorActive?: () => Promise<boolean>;
   llm?: FunnelServicesContext['llm']; search?: FunnelServicesContext['search'];
+  renderMaster?: FunnelServicesContext['renderMaster'];
 }
 export type FunnelTurnResult =
   | { status: 'ok'; convId: string; state: FunnelState; replies: OutboundReply[]; handoff: HandoffEvent | null }
@@ -51,8 +52,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       await releaseLease(deps.db, convId, owner); return { status: 'duplicate', convId };
     }
     const stored = lease.doc;
-    const state = stored.state.version === FUNNEL_STATE_VERSION ? stored.state
-      : initialFunnelState({ nowMs, synthetic: stored.state.synthetic });
+    const state = upgradeFunnelState(stored.state);
     // Both transports share the engine's outage handling (a provider outage gives the free attempt back and
     // replies FREE_BUSY). The provider ladder already falls through a throwing provider to the next one, so a
     // throw must never abort the turn: that would discard a fallback's good answer and retry it forever.
@@ -65,7 +65,9 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
         const m = req.input.message;
         transcript.push({ dir: 'in', kind: m.kind, text: m.text.slice(0, 4000), fileId: m.file?.fileId || null, atMs: m.atMs, inboundId });
       }
-      result.replies.forEach(reply => transcript.push({ dir: 'out', ...reply, fileId: null, atMs: nowMs, inboundId }));
+      result.replies.forEach(reply => transcript.push({ dir: 'out', kind: reply.kind,
+        text: reply.kind === 'text' ? reply.text : reply.caption, fileId: reply.kind === 'document' ? reply.fileId : null,
+        atMs: nowMs, inboundId }));
       if (result.handoff) transcript.push({ dir: 'note', kind: 'handoff', text: result.handoff.noteAr, fileId: null, atMs: nowMs, inboundId });
     }
     await commitTurn(deps.db, { convId, owner, nowMs, state: result.state, transcript, inboundId,
@@ -125,6 +127,7 @@ export async function resetSimConversation(db: Firestore, blobStore: SanadBlobSt
     await deleteQuery(db, ref.collection('messages'));
     await db.collection('sanad_subscriptions').doc(convId).delete();
     await db.collection('sanad_waitlist').doc(convId).delete();
+    await db.collection('sanad_cv_masters').doc(convId).delete();
     await deleteQuery(db, db.collection('sanad_activations').where('convId', '==', convId));
     await db.collection(SANAD_PREVIEWS_COLLECTION).doc(lease.doc.numberHash).delete();
     for (const collection of [SANAD_HANDOFFS_COLLECTION, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_FORWARDS_COLLECTION]) {

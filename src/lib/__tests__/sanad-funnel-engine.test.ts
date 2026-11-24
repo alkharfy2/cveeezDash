@@ -38,6 +38,11 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     if (config.throws?.includes(name)) throw new Error('service unavailable');
   };
   const services: FunnelServices = {
+    async buildMaster() { return { ok: true, hash: 'approved-master', version: 1,
+      document: { fileId: 'private-master', fileName: 'CV.pdf', mimeType: 'application/pdf', caption: copy.MASTER_CAPTION } }; },
+    async correctMaster() { throw new Error('Use master suite'); },
+    async approveMaster() { return { ok: true }; },
+    async masterApproved() { return { hash: 'approved-master', version: 1 }; },
     async recordForward(input) { touch('recordForward', input); return config.forward ?? { ok: true, status: 'private' }; },
     async previewAvailability() { touch('previewAvailability'); return config.availability ?? 'available'; },
     async claimExtraction(opts) { touch('claimExtraction', opts); return config.claims?.shift() ?? { ok: true }; },
@@ -64,6 +69,11 @@ function file(kind: 'pdf' | 'image' | 'voice', patch: Partial<InboundFile> = {})
 }
 function state(stage: FunnelStage = 'awaiting_cv'): FunnelState {
   const s = initialFunnelState({ nowMs: 1 }); s.stage = stage;
+  if (stage === 'active' || stage === 'onboarding') {
+    s.master = { status: 'approved', hash: 'approved-master', version: 1, editRounds: 0, failures: 0 };
+  } else if (stage === 'card' || stage === 'editing') {
+    s.master = { status: 'building', hash: null, version: null, editRounds: 0, failures: 0 };
+  }
   s.consent = { version: 'consent-v1', atMs: 2, inboundId: 'consent', reply: '1' };
   if (stage === 'card' || stage === 'editing') s.profile = structuredClone(extracted);
   return s;
@@ -76,7 +86,7 @@ async function run(s: FunnelState, input: FunnelInput, f: ReturnType<typeof fake
   else assert.equal(r.state.lastGenuineInboundMs, s.lastGenuineInboundMs);
   return r;
 }
-const text = (r: StepResult): string => r.replies.map((item) => item.text).join('\n');
+const text = (r: StepResult): string => r.replies.map((item) => item.kind === 'text' ? item.text : item.caption).join('\n');
 const count = (f: ReturnType<typeof fake>, name: keyof FunnelServices): number => f.calls.filter((c) => c.name === name).length;
 const noAi = (f: ReturnType<typeof fake>): void => {
   for (const name of ['transcribe', 'extractCv', 'applyCorrection', 'claimExtraction', 'recordForward'] as const) assert.equal(count(f, name), 0, name);
@@ -225,7 +235,7 @@ async function main(): Promise<void> {
   {
     const s = initialFunnelState({ nowMs: 1 }); const f = fake({ availability: 'used' });
     let r = await run(s, { kind: 'activated', activationId: 'early', by: 'staff', atMs: ++clock }, f);
-    assert.deepEqual(r.replies.map(p => p.text), [copy.ACTIVATED, copy.CONSENT_NOTICE_V1]);
+    assert.deepEqual(r.replies.map(p => p.kind === 'text' ? p.text : p.caption), [copy.ACTIVATED, copy.CONSENT_NOTICE_V1]);
     assert.equal(r.state.stage, 'consent'); assert.equal(r.state.consent, null); assert.ok(r.state.paid); noAi(f);
     r = await run(r.state, inbound('موافق'), f);
     assert.equal(r.state.stage, 'onboarding'); assert.equal(text(r), copy.Q_RESIDENCY);
@@ -640,7 +650,7 @@ async function main(): Promise<void> {
   let paywall: FunnelState;
   {
     const f = fake(); const r = await run(state('card'), inbound('1'), f); paywall = r.state;
-    assert.equal(r.replies.length, 2); assert.equal(r.replies[1].text, copy.PITCH);
+    assert.equal(r.replies.length, 2); assert.equal((r.replies[1].kind === 'text' ? r.replies[1].text : r.replies[1].caption), copy.PITCH);
     assert.equal(r.state.stage, 'paywall'); assert.equal(r.state.awaiting, 'pitch');
     const mp = f.calls.find((c) => c.name === 'buildPreview')!.args[0]; assert.ok(SanadMatchProfileSchema.safeParse(mp).success);
     assert.equal(count(f, 'markPreviewUsed'), 1); assert.ok(r.state.profile!.facts.every((fact) => fact.confirmed));
@@ -674,7 +684,7 @@ async function main(): Promise<void> {
   {
     const f = fake({ preview: { ok: true, result: { ...preview, status: 'none', items: [] } } });
     const r = await run(state('card'), inbound('صح'), f);
-    assert.equal(r.replies[0].text, copy.PREVIEW_NONE); assert.equal(r.replies[1].text, copy.PITCH);
+    assert.equal((r.replies[0].kind === 'text' ? r.replies[0].text : r.replies[0].caption), copy.PREVIEW_NONE); assert.equal((r.replies[1].kind === 'text' ? r.replies[1].text : r.replies[1].caption), copy.PITCH);
     assert.ok(r.events.some((e) => e.name === 'preview_none'));
     const voice = fake({ voice: { ok: true, text: 'صح' } });
     assert.equal((await run(state('card'), inbound('', 'voice', file('voice')), voice)).state.stage, 'paywall');
@@ -781,12 +791,12 @@ async function main(): Promise<void> {
     const f = fake(); const s = structuredClone(paywall!); s.profile!.gender = 'female'; s.profile!.currentEmployer = 'Acme';
     const activation: FunnelInput = { kind: 'activated', activationId: 'a1', by: 'staff', atMs: ++clock };
     let r = await run(s, activation, f);
-    assert.deepEqual(r.replies.map((p) => p.text), [copy.ACTIVATED, copy.Q_RESIDENCY]); assert.equal(r.state.stage, 'onboarding');
+    assert.deepEqual(r.replies.map((p) => p.kind === 'text' ? p.text : p.caption), [copy.ACTIVATED, copy.Q_RESIDENCY]); assert.equal(r.state.stage, 'onboarding');
     const activated = structuredClone(r.state);
     let duplicate = await run(r.state, activation, f); assert.deepEqual(duplicate.state, activated); assert.equal(duplicate.replies.length, 0);
     duplicate = await run(r.state, { ...activation, activationId: 'renewal' }, f);
     assert.equal(duplicate.state.paid!.activationId, 'renewal');
-    assert.deepEqual(duplicate.replies.map(p => p.text), [copy.renewedAr(null), copy.Q_RESIDENCY]);
+    assert.deepEqual(duplicate.replies.map(p => p.kind === 'text' ? p.text : p.caption), [copy.renewedAr(null), copy.Q_RESIDENCY]);
     r = await run(r.state, inbound('مدينة نصر'), f); assert.equal(text(r), copy.Q_RESTRICT);
     r = await run(r.state, inbound('1'), f); assert.equal(text(r), copy.Q_NOTICE);
     assert.equal(r.state.onboarding!.answers.militaryStatus, 'not_applicable');
@@ -794,9 +804,10 @@ async function main(): Promise<void> {
     r = await run(r.state, inbound('٨ آلاف'), f); assert.equal(text(r), copy.Q_EXCLUDED);
     assert.equal(r.state.onboarding!.answers.currentEmployer, 'Acme');
     r = await run(r.state, inbound('لا'), f); assert.equal(text(r), copy.Q_APPLY_CONSENT_V1);
-    r = await run(r.state, inbound('١'), f); assert.equal(r.state.stage, 'active');
-    assert.equal(r.consents[0].kind, 'apply'); assert.equal(r.consents[0].decision, 'granted');
-    assert.ok(r.events.some((e) => e.name === 'onboarding_done')); assert.equal(text(r), copy.ONBOARDING_DONE);
+    r = await run(r.state, inbound('١'), f); assert.equal(r.state.stage, 'cv_review');
+    assert.equal(r.consents[0].decision, 'granted'); assert.ok(r.events.some(e => e.name === 'onboarding_done'));
+    r = await run(r.state, inbound('1'), f); assert.equal(r.state.stage, 'active');
+    assert.equal(text(r), copy.ONBOARDING_DONE);
     const originalFacts = extracted.facts; assert.deepEqual(r.state.profile!.facts.map((p) => p.valueAr), originalFacts.map((p) => p.valueAr));
     let active = await run(r.state, inbound('hello'), f); assert.equal(text(active), copy.ACTIVE_ACK);
     active = await run(active.state, inbound('شكرا'), f); assert.equal(active.replies.length, 0);
@@ -826,7 +837,8 @@ async function main(): Promise<void> {
     assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'claimExtraction'), 0); assert.equal(count(f, 'extractCv'), 1);
     assert.equal(f.calls.find((c) => c.name === 'extractCv')?.args[1] && (f.calls.find((c) => c.name === 'extractCv')!.args[1] as { pool: string }).pool, 'paid');
     r = await run(r.state, inbound('1'), f);
-    assert.equal(r.state.stage, 'active'); assert.equal(text(r), copy.ONBOARDING_DONE);
+    assert.equal(r.state.stage, 'cv_review');
+    r = await run(r.state, inbound('1'), f); assert.equal(r.state.stage, 'active'); assert.equal(text(r), copy.ONBOARDING_DONE);
     assert.equal(count(f, 'buildPreview'), 0); assert.equal(count(f, 'markPreviewUsed'), 0); assert.ok(r.state.profileConfirmedAtMs);
     // An outage while a subscriber's CV is read: the paid wording, no release of a free claim.
     const g = fake({ extract: [{ ok: false, error: 'unavailable' }, { ok: false, error: 'unavailable' }] });

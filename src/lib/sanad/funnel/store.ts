@@ -132,7 +132,10 @@ export async function commitTurn(db: Firestore, input: {
       (input.replies ?? []).forEach((reply, index) => tx.create(db.collection('sanad_outbox')
         .doc(`${input.convId}_${turnKey}_${index}`), {
         convId: input.convId, transport: 'gateway', session: input.gateway!.session,
-        gatewayConversationId: input.gateway!.gatewayConversationId, kind: 'reply', text: reply.text, index, turnKey,
+        gatewayConversationId: input.gateway!.gatewayConversationId, kind: 'reply',
+        text: reply.kind === 'text' ? reply.text : reply.caption,
+        ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
+          mimeType: reply.mimeType, caption: reply.caption } } : {}), index, turnKey,
         ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
         triggerAtMs: input.triggerAtMs ?? input.nowMs, control,
         notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: 'not_owner' } : {}),

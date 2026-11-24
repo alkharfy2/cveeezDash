@@ -19,7 +19,7 @@ import type { SanadRoleId, SanadTrack } from '../jobs/roles';
 import type { SanadCertificateId, SanadSkillId } from '../jobs/vocab';
 import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
 
-export const FUNNEL_STATE_VERSION = 1 as const;
+export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
 export const CONSENT_NOTICE_VERSION = 'consent-v1';
 export const APPLY_CONSENT_VERSION = 'apply-v1';
@@ -149,6 +149,7 @@ export type FunnelStage =
   | 'editing'      // asked what to change
   | 'paywall'      // after the preview (or a preview used before): canned replies only (F6)
   | 'onboarding'   // paid: F7 questions
+  | 'cv_review'    // paid: explicit approval of the current master PDF
   | 'active'       // paid, onboarding done — Phases H/J take over
   | 'refused'      // processing consent refused
   | 'stopped'      // STOP
@@ -220,6 +221,9 @@ export interface FunnelState {
   consent: ConsentSnapshot | null;
   /** Received but not yet extracted (before consent, or while photos are being collected). */
   cvParts: CvPart[];
+  cvSource: CvPart[] | null;
+  master: { status: 'building' | 'awaiting' | 'editing' | 'approved' | 'failed'; version: number | null;
+    hash: string | null; editRounds: number; failures: number } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
   profileConfirmedAtMs: number | null;
@@ -253,6 +257,7 @@ export const FUNNEL_EVENT_NAMES = [
   'preview_shown', 'preview_none', 'preview_used_before', 'pitch_sent', 'subscribe_requested', 'handoff',
   'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',
+  'master_sent', 'master_approved', 'master_edited', 'master_failed',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -283,10 +288,10 @@ export interface HandoffEvent {
   priority: 'normal' | 'high';
 }
 
-export interface OutboundReply {
-  kind: 'text';
-  text: string;
-}
+export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string };
+export type OutboundReply = { kind: 'text'; text: string } | ({ kind: 'document' } & MasterDocument);
+export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument }
+  | { ok: false; error: 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' };
 
 export interface StepResult {
   state: FunnelState;
@@ -338,6 +343,14 @@ export interface PreviewResult {
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
 export interface FunnelServices {
+  buildMaster(opts: { pool: 'paid'; dataClass: 'customer' | 'public';
+    /** A recovered source extracted in this same, not-yet-committed turn. */
+    source?: CvPart[];
+    /** Includes a profile confirmed in this same turn. */
+    years?: number | null }): Promise<MasterReplyOutcome>;
+  correctMaster(opts: { text: string }): Promise<MasterReplyOutcome>;
+  approveMaster(opts: { hash: string; inboundId: string }): Promise<{ ok: true } | { ok: false; error: 'stale_hash' | 'unavailable' }>;
+  masterApproved(): Promise<{ hash: string; version: number } | null>;
   recordForward(input: { kind: 'text'; text: string; inboundId: string }
     | { kind: 'image'; file: InboundFile; inboundId: string }):
     Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected' } | { ok: false }>;

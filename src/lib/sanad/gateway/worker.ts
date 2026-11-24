@@ -161,7 +161,8 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
           ]);
           const state = (conversation.data() as Conversation | undefined)?.state;
           if (forward.data()?.fileId !== unusedFileId && message.data()?.sanadFileId !== unusedFileId
-            && !state?.cvParts.some(part => part.fileId === unusedFileId)) {
+            && !state?.cvParts.some(part => part.fileId === unusedFileId)
+            && !state?.cvSource?.some(part => part.fileId === unusedFileId)) {
             await purgeFile({ db: deps.db, store: deps.blobStore }, unusedFileId);
           }
         } catch { sanadLog.error('gateway-worker', 'unused upload cleanup failed', { fileId: unusedFileId }); }

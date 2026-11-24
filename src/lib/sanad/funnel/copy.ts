@@ -99,3 +99,6 @@ export function renewedAr(endsAtMs: number | null | undefined): string {
 export function expiredNoticeAr(atMs: number): string {
   return `اشتراكك في سند خلص يوم ${cairoDayMonth.format(atMs)}. تحب تجدّد؟ ابعت «اشترك» وحد من الفريق هيكلمك.`;
 }
+export const MASTER_CAPTION = 'ده الـ CV اللي هقدّم بيه 📄';
+export const MASTER_REVIEW = 'راجعه كويس: الأسماء والتواريخ والأرقام.\n1️⃣ تمام\n2️⃣ عدّل';
+export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل في الـ CV (مثلاً: التاريخ في شركة X غلط)';
