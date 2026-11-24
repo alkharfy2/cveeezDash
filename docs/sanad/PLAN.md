@@ -853,7 +853,8 @@ The conversation engine is a transport-free state machine. **Its first transport
   - Round 2 (Codex xhigh, narrow, `i2-codex.md`): 25 of 33 items fixed. Six real gaps fixed in the round-2 commit: N1, N2, N3, N4, N7, F3. Dropped: N5 (allocation on stale funnel approval; `prepareApplication` blocks it, so only a slot is wasted), N6 (a crash in a millisecond window leaves a private subject-owned PDF until the subject purge), N8 (concurrent parse retries).
 - **Tests:** `npx tsc --noEmit` clean; 85/85 `npm test -- sanad-` suites; 24/24 emulator suites; real renders 10/10 on both engines; planted cases 0 misses. The CI `checks` job now gates every deploy (J-T0).
 - **Visual check (production, 1366 px; the 1900 px window does not fit this screen):** «تجربة» renders a two-page PDF «سليم» for a six-year profile; «جهّز 10 أزواج» returns all 10 (6 «سليم», 4 «يحتاج مراجعة» for missing approved translations). Nothing saved.
-- **Live:** deployed, inert. `poppler-utils` in the image. The model layer is off; the paid Gemini key currently returns `provider_error`, so model pieces fall back to the original text.
+- **Live:** deployed, inert. `poppler-utils` in the image. The model layer is off by default. 2026-11-24: a paid Gemini key (`SANAD_GEMINI_PAID=true`) is installed; the earlier `provider_error` was Gemini 3.x spending the whole `maxOutputTokens` on thinking (fixed in 71ffe05: `thinkingBudget` 512 on top of the answer budget).
+- **Exit gate check by Claude (owner asked Claude to do it, 2026-11-24):** two production runs of «جهّز 10 أزواج». Every phrase in the emails and kit covers maps to a master clause, the posting, an onboarding answer or a computed value (experience years 6/3/4/8 recomputed from the dates); 0 invented claims. The model layer had produced only 3 accepted pieces (all faithful: a summary without «Mechanical», «General Accountant» from the customer's own title, a whyMe built from title + degree + field) because of the thinking-budget bug; a re-run after 71ffe05 is the remaining check of the model layer itself.
 - **Known limits:**
   - Chromium writes Arabic in visual-order presentation forms; pdf.js accepts it with a warning, and poppler gives the strict check (§9).
   - DECISIONS #40 per-provider caps are not built; evals need a funded provider.
@@ -889,7 +890,29 @@ The conversation engine is a transport-free state machine. **Its first transport
   - the false-block rate is ≤ 10% on 30 Arabic-profile / English-post pairs.
 - **Exit:** the owner reads 10 tailored pairs (emails and kits) and finds no invented claim.
 
-### Phase J — Daily loop · L 🟡 in progress
+### Phase J — Daily loop · L ✅ built, inert (all switches off; production forced dry)
+
+**Status 2026-11-24** (the handoff to the next phase):
+- **Built** (Codex implemented J-T0..J-T6 from Claude's briefs; Claude reviewed every diff and ran every suite):
+  - 7cf9a1b, e9abcec J-T0 CI gate · 8b9b8c4 J-T1 digest · 841fbe5 J-T2 send queue + dry sender · 70e7cf5 J-T4 summary, kits, bounce, weekly · 9cd33b3 J-T3 autopilot · 6e562b9 J-T5 status page · 81a4783 J-T6 simulated week, admin «متابعة اليوم», simulator day.
+  - 71ffe05 Gemini thinking budget (model layer returned nothing) · e327592 KPI query limits (outside Sanad: «اليوم» money sources were failing on limit 20001).
+  - c69b97f review round 1 fixes — **written by Claude**: Codex hit its weekly cap (back 2026-11-29 13:08); the owner chose Claude-written fixes reviewed by Gemini over waiting.
+- **Switches** (`sanad_config/daily`, admin page `/dashboard/sanad/daily`, each flip audited): `enabled`, `sendEnabled`, `autopilotEnabled`, `statusPageEnabled`, `testScope`. All default false. Production also forces the dry mail sender (until Phase C) and dry WhatsApp for digest/summary/kit entries.
+- **Rules later phases rely on:**
+  - **The only mail boundary is `SanadMailSender`.** Phase C replaces `dryMailSender` in `selectMailSender` (one commented line) with the Gmail sender; nothing else may call a transport. The queue re-prepares each item and sends only `ready` + `approval.contentHash === contentHash` + the hash the digest listed.
+  - **Consent words:** only «1» bound to a delivered autopilot offer (or «شغّل التلقائي» after one) turns autopilot on; «تمام/اه/موافق» never do (#55). The offer never rides in a weekly summary, so «1» is never two things.
+  - **One open number list:** a pending bounce question (one number, same day, 2 h) → today's digest until the 19:00 summary turn → the weekly list after it on the last working day.
+  - **Proactive cap counts turns:** the digest and the summary are the 2 a day; all entries of one turn share a slot.
+  - **Suppression is scoped:** a live bounce writes `sanad_suppressed_inboxes/<inboxKey>` (blocks every scope); a staff test bounce writes `test__<inboxKey>` (test allocations only).
+  - **Kit delivery** is recorded from a delivered ack, applied by `deliverKit` in its own transaction, retried by the cron.
+  - **Status link:** HMAC on the file-link keys with domain separation, 7 days, one live link per customer, every request re-checks runtime, switches, revocation, subject and STOP/erasure.
+- **Reviewed:** Codex reviews were blocked by the cap. Claude's own pass + Gemini ×3 (`j1-gemini*.md`, 37 findings) + Gemini on the fix diff (`j2-gemini.md`, 3). Claude verified each: 11 confirmed and fixed in c69b97f; refuted by reading or probing the code: Arabic-Indic digits (already normalised), «لأ»/«لاء» (normalised), summary id mismatch (`summaryIdFor` = `digestIdFor`), the offer's `offeredAtMs` (set at commit), the dry path "starving" (fixed by paging, not by state changes: dry must never touch the ledger), the STOP gate in dispatch (time-ordered by design, and proactive entries are separately refused on a stopped/erased funnel stage), purge paging (a `startAfter` snapshot cursor is a field-value position, valid after the document is deleted), and others in the review files. **Owed:** a Codex xhigh review of Phase J after 2026-11-29 (`prompt-j1-codex-{a,b}.md` are ready).
+- **Tests:** `npx tsc --noEmit` clean; 98/98 unit suites; 31/31 emulator suites (the digest and dispatch suites each flaked once under full load and pass alone, 3/3).
+- **Live:** deployed, inert. The CI `checks` job gates every deploy.
+- **Known limits:**
+  - Holidays come from `DEFAULT_EG_HOLIDAYS` in code; the ledger's working-hours check does not receive a holiday set from config.
+  - Before real sends (Phase C): the send state document keeps yesterday's `attempts` (only the gap draw uses it; the day cap uses `attemptsToday`).
+- **Exit check (owner):** in `/dashboard/sanad/sim`, «جهّز وظايف وهمية» → «القائمة دلوقتي» → reply «1» → «الملخص دلوقتي», and read the messages.
 
 **Build plan 2026-11-24** (DECISIONS #53–#57). Code lives in `src/lib/sanad/daily/`; one commit per task. Phase C (Gmail) is not built, so every send goes through a `SanadMailSender` interface whose only implementation until Phase C is **dry** (#53).
 
