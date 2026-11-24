@@ -3,6 +3,9 @@ import { isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
 import type { DigestSelection } from '../daily/types';
 
+const statusLinkPhrases = ['حالتي', 'الحالة', 'رابط الحالة', 'رابط المتابعة', 'ابعتلي الرابط', 'رابط جديد'].map(normalizeText);
+export const statusLinkRequest = (text: string): boolean => statusLinkPhrases.includes(normalizeText(text));
+
 export function autopilotReply(text: string): string | null {
   const value = normalizeText(text);
   // #55: an explicit «1» only. «تمام»/«اه»/«موافق» are everyday acknowledgements and must never become Gmail-send consent.

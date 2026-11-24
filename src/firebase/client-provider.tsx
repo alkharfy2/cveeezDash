@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { FirebaseProvider, initializeFirebase } from ".";
 
 export function FirebaseClientProvider({
@@ -8,6 +9,13 @@ export function FirebaseClientProvider({
 }: {
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
+  // Public signed status pages use the Admin SDK on the server only.
+  if (pathname?.startsWith('/s/')) return <>{children}</>;
+  return <InitializedFirebaseProvider>{children}</InitializedFirebaseProvider>;
+}
+
+function InitializedFirebaseProvider({ children }: { children: React.ReactNode }) {
   const { app, firestore, auth, storage } = useMemo(() => initializeFirebase(), []);
 
   // On Capacitor mobile: bridge native auth → JS SDK on app start

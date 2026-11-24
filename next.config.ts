@@ -4,8 +4,10 @@ import withPWAInit from '@ducanh2912/next-pwa';
 const withPWA = withPWAInit({
   dest: 'public',
   register: true,
-  cacheOnFrontEndNav: true,
-  aggressiveFrontEndNavCaching: true,
+  // next-pwa's navigation worker writes HTML directly to CacheStorage, ignoring no-store.
+  // Keep runtime caching below, but disable that independent writer for signed bearer pages.
+  cacheOnFrontEndNav: false,
+  aggressiveFrontEndNavCaching: false,
   reloadOnOnline: true,
   disable: process.env.NODE_ENV === 'development',
   workboxOptions: {
@@ -13,6 +15,11 @@ const withPWA = withPWAInit({
     runtimeCaching: [
       {
         urlPattern: ({ url }: { request: Request; url: URL }) => url.pathname.startsWith('/api/sanad/'),
+        handler: 'NetworkOnly',
+      },
+      {
+        // Bearer pages (including RSC requests) must never enter the PWA's page cache.
+        urlPattern: ({ url }: { request: Request; url: URL }) => url.pathname.startsWith('/s/'),
         handler: 'NetworkOnly',
       },
       // Don't cache API routes — always fresh
@@ -219,6 +226,14 @@ const nextConfig: NextConfig = {
       {
         source: '/.git/:path*',
         headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+      {
+        source: '/s/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'private, no-store' },
+          { key: 'X-Robots-Tag', value: 'noindex' },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+        ],
       },
       // Service worker scope — ensure correct serving
       {

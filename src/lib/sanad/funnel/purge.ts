@@ -135,8 +135,15 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
       const master = await tx.get(masterRef);
       if (master.exists && subjects.includes(master.data()!.subjectId)) tx.delete(masterRef);
     });
+    // The head contains only a link id. Inspect its subject before purging links, under the conversation lease,
+    // so erasing an older subject preserves the fresh start's head and link.
+    const headRef = db.doc(`sanad_status_link_heads/${convId}`), head = (await headRef.get()).data();
+    if (typeof head?.linkId === 'string' && /^[A-Za-z0-9_-]{43}$/.test(head.linkId)) {
+      const link = (await db.doc(`sanad_status_links/${head.linkId}`).get()).data();
+      if (!link || (link.convId === convId && subjects.includes(link.subjectId))) await deleteRefs(db, [headRef]);
+    }
     // Subject ownership preserves records from a fresh start while an older subject is erased.
-    for (const collection of ['sanad_tailored', 'sanad_digests', 'sanad_summaries', 'sanad_digest_builds', 'sanad_bounce_reports']) {
+    for (const collection of ['sanad_tailored', 'sanad_digests', 'sanad_summaries', 'sanad_digest_builds', 'sanad_bounce_reports', 'sanad_status_links']) {
       let query = db.collection(collection).where('convId', '==', convId).limit(200);
       for (;;) {
         const snap = await query.get();

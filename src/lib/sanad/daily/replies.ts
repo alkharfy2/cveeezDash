@@ -11,15 +11,21 @@ import { latestDeliveredSummary, summaryIdFor } from './summary-store';
 import type { Summary } from './types';
 import { reportBounce } from './bounce';
 import { AUTOPILOT_ON, AUTOPILOT_OFF } from './autopilot-policy';
+import { issueStatusLink } from './status-link';
 
 export type DailyReply = string | { autopilot: 'on' | 'off'; text: string };
 
-export async function replyToDaily(db: Firestore, convId: string, text: string, opts: { nowMs: number; inboundAtMs: number; inboundId: string }): Promise<DailyReply | null> {
+export async function replyToDaily(db: Firestore, convId: string, text: string, opts: { nowMs: number; inboundAtMs: number; inboundId: string; env?: Record<string, string | undefined> }): Promise<DailyReply | null> {
   const config = await readDailyConfig(db);
   // A customer's withdrawal must survive a temporarily disabled daily loop.
   if (!config.enabled && !grammar.autopilotStop(text)) return null;
   const convRef = db.doc(`sanad_conversations/${convId}`), conv = (await convRef.get()).data() as Conversation | undefined;
   if (!conv || conv.purge || digestSkipReason(conv.state)) return null;
+  if (config.statusPageEnabled && grammar.statusLinkRequest(text)) {
+    const url = await issueStatusLink(db, convId, { env: opts.env, nowMs: opts.nowMs });
+    return url ? `ده رابط حالتك، شغّال لمدة 7 أيام وبيعرِض وظايفك بس. ابعت «رابط جديد» علشان تستبدله:\n${url}`
+      : 'صفحة الحالة مش متاحة دلوقتي. جرّب تاني بعد شوية.';
+  }
   const atMs = Math.min(opts.nowMs, opts.inboundAtMs), bounce = grammar.bounceReport(text);
   const pending = (conv as Conversation & { bounceClarify?: { summaryId: string; subjectId: string; atMs: number } }).bounceClarify;
   const selection = grammar.digestSelection(text);

@@ -39,7 +39,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
   } : undefined);
   return {
     summary: id => summaryForTurn(db, convId, id, nowMs),
-    replyToDaily: (text, inboundAtMs, inboundId) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId }),
+    replyToDaily: (text, inboundAtMs, inboundId) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, env }),
     async digestItems(digestId) { return (await digestForTurn(db, convId, digestId, nowMs))?.items ?? null; },
     replyToDigest: (selection, inboundAtMs) => replyToDigest(db, convId, selection, { nowMs, inboundAtMs }),
     ...masterServices(ctx, () => ({ providers: providersFor('paid'), readFile, env })),

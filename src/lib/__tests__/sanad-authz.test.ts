@@ -74,7 +74,7 @@ function importedModules(nodes: ts.Node[]): string[] {
 }
 
 function isSanadEntryPoint(path: string): boolean {
-  return (/\/route\.(?:ts|tsx|js|mjs)$/.test(path) && path.includes('/sanad'))
+  return path === 'src/app/s/[token]/page.tsx' || (/\/route\.(?:ts|tsx|js|mjs)$/.test(path) && path.includes('/sanad'))
     || (path.startsWith('src/app/dashboard/sanad/') && /\/page\.(?:tsx|ts|js|jsx)$/.test(path));
 }
 for (const extension of ['ts', 'tsx', 'js', 'mjs']) assert(isSanadEntryPoint(`src/app/api/sanad/new/route.${extension}`));
@@ -125,6 +125,19 @@ for (const entry of SANAD_ENTRY_POINTS) {
       `${entry.path}: must reject role !== 'admin'`);
       break;
     case 'signed-link':
+      if (entry.kind === 'page') {
+        assert.equal(entry.path, 'src/app/s/[token]/page.tsx');
+        assert(!text.includes("'use client'") && !text.includes('"use client"'), 'status page is server-only');
+        assert(nodes.some(node => calls(node, 'loadStatusPage')), 'status page must use the signed loader');
+        assert(nodes.some(node => calls(node, 'notFound')), 'unavailable status pages return 404');
+        assert.match(text, /force-dynamic/);
+        assert.match(text, /revalidate\s*=\s*0/);
+        assert.deepEqual(exportedMethods(source), []);
+        const loader = readFileSync('src/lib/sanad/daily/status-page.ts', 'utf8');
+        assert.match(loader, /verifyStatusToken\(token, env, nowMs\)/);
+        for (const module of importedModules(nodes)) assert(!/^firebase\//.test(module), 'no browser Firebase');
+        break;
+      }
       assert.equal(entry.kind, 'api', entry.path);
       assert(nodes.some(node => calls(node, 'handleSanadFileRequest') || calls(node, 'verifyFileToken')),
         `${entry.path}: must verify the signed file link`);
