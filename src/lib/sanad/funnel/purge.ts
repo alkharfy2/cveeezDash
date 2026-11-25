@@ -4,6 +4,8 @@ import { sanadLog } from '../redact';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION } from '../storage/files';
 import { SANAD_CV_MASTERS_COLLECTION } from '../cv/store';
+import { readGmailConfig } from '../gmail/config';
+import { cleanupOAuthArtifacts, endGmailForErasure, retryPendingRevokes } from '../gmail/oauth';
 import { initialFunnelState } from './engine';
 import { newSubjectId } from './ids';
 import { SANAD_FORWARDS_COLLECTION } from './forwards';
@@ -152,6 +154,8 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
         query = query.startAfter(snap.docs[snap.docs.length - 1]);
       }
     }
+    // K4: Gmail access ends with the subject (revoked at Google; only hashed proof is kept).
+    await endGmailForErasure(db, convId, subjects, { config: readGmailConfig(), nowMs });
     const ref = conversationRef(db, convId);
     result.messages = await deleteBatches(db, reason === 'retention' ? ref.collection('messages')
       : ref.collection('messages').where('atMs', '<=', requestMs));
@@ -199,7 +203,7 @@ Promise<{ files: number; messages: number; gatewayMessages: number }> {
 }
 
 export async function runSanadPurge(deps: PurgeDeps, nowMs: number, opts: { limit?: number; deadlineMs?: number } = {}) {
-  const summary = { retention: 0, erasure: 0, files: 0, gatewayMessages: 0, skippedBusy: 0, errors: 0 };
+  const summary = { retention: 0, erasure: 0, files: 0, gatewayMessages: 0, skippedBusy: 0, errors: 0, gmailRevoked: 0, oauthCleaned: 0 };
   const attempted = new Set<string>();
   const limit = opts.limit ?? 500;
   const expired = () => opts.deadlineMs !== undefined && Date.now() >= opts.deadlineMs;
@@ -236,5 +240,11 @@ export async function runSanadPurge(deps: PurgeDeps, nowMs: number, opts: { limi
       query = query.startAfter(snap.docs[snap.docs.length - 1]);
     }
   }
+  // Gmail revocations that could not reach KMS or Google earlier, and expired connect links/states.
+  try {
+    const gmail = readGmailConfig();
+    if (gmail && !expired()) summary.gmailRevoked = await retryPendingRevokes(deps.db, { config: gmail, nowMs, limit: 20 });
+    if (!expired()) summary.oauthCleaned = await cleanupOAuthArtifacts(deps.db, nowMs);
+  } catch { summary.errors++; sanadLog.error('purge', 'gmail cleanup failed'); }
   return summary;
 }

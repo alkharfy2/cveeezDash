@@ -1,0 +1,90 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { readGmailConfig } from '../sanad/gmail/config';
+import { browserContext, exactScopes, idTokenClaims, normaliseScopes, ownerKindOf, pkceVerifier, SANAD_GMAIL_SCOPES, staffOwnerId } from '../sanad/gmail/oauth';
+import { gmailConnectRequest, gmailDisconnectRequest, isStopRequest } from '../sanad/funnel/grammar';
+import { FAKE_CLIENT_ID, fakeIdToken, fakeKek, FULL_SCOPE } from './sanad-gmail-fixtures';
+
+// C2 (L1): scope set, embedded browsers, id_token claims, owner ids, config validation.
+const nowMs = Date.parse('2026-11-24T12:00:00Z');
+
+assert.deepEqual(normaliseScopes(FULL_SCOPE), [...SANAD_GMAIL_SCOPES]);
+assert(exactScopes(FULL_SCOPE));
+assert(exactScopes('email openid https://www.googleapis.com/auth/gmail.send'));
+assert(exactScopes(` openid  ${FULL_SCOPE} `), 'duplicates and whitespace');
+assert(!exactScopes('openid https://www.googleapis.com/auth/userinfo.email'), 'gmail.send unchecked on granular consent');
+assert(!exactScopes(`${FULL_SCOPE} https://www.googleapis.com/auth/gmail.readonly`), 'extra scope refused');
+assert(!exactScopes(`${FULL_SCOPE} profile`));
+assert(!exactScopes(undefined) && !exactScopes(''));
+
+const UA = {
+  chromeAndroid: 'Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+  webviewAndroid: 'Mozilla/5.0 (Linux; Android 14; SM-A546E; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36',
+  fbAndroid: 'Mozilla/5.0 (Linux; Android 14; SM-A546E Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/489.0.0.53.79;]',
+  safariIos: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+  chromeIos: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1',
+  fbIos: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/489.0.0.38.107;FBBV/1;FBDV/iPhone15,2]',
+  wkIos: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+  instagram: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 357.0.0.25.101',
+  whatsapp: 'WhatsApp/2.24.25.80 A',
+  desktop: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+};
+for (const [name, embedded, platform] of [
+  ['chromeAndroid', false, 'android'], ['webviewAndroid', true, 'android'], ['fbAndroid', true, 'android'],
+  ['safariIos', false, 'ios'], ['chromeIos', false, 'ios'], ['fbIos', true, 'ios'], ['wkIos', true, 'ios'],
+  ['instagram', true, 'ios'], ['whatsapp', true, 'other'], ['desktop', false, 'other'],
+] as const) assert.deepEqual(browserContext(UA[name]), { embedded, platform }, name);
+assert.equal(browserContext(null).embedded, false);
+
+const claims = { iss: 'https://accounts.google.com', aud: FAKE_CLIENT_ID, sub: '100000000000000000001',
+  email: 'Staff.One@Gmail.com', email_verified: true, exp: nowMs / 1000 + 600 };
+assert.deepEqual(idTokenClaims(fakeIdToken(claims), FAKE_CLIENT_ID, nowMs), { sub: claims.sub, email: 'staff.one@gmail.com' });
+assert(idTokenClaims(fakeIdToken({ ...claims, iss: 'accounts.google.com', email_verified: 'true' }), FAKE_CLIENT_ID, nowMs));
+assert(idTokenClaims(fakeIdToken({ ...claims, aud: [FAKE_CLIENT_ID, 'other'], azp: FAKE_CLIENT_ID }), FAKE_CLIENT_ID, nowMs));
+for (const bad of [
+  { iss: 'https://evil.example' }, { aud: 'other.apps.googleusercontent.com' }, { aud: [FAKE_CLIENT_ID], azp: 'other' },
+  { exp: nowMs / 1000 - 1 }, { email_verified: false }, { email: 'not-an-email' }, { sub: 'abc' }, { sub: undefined },
+]) assert.equal(idTokenClaims(fakeIdToken({ ...claims, ...bad }), FAKE_CLIENT_ID, nowMs), null, JSON.stringify(bad));
+assert.equal(idTokenClaims('a.b', FAKE_CLIENT_ID, nowMs), null);
+assert.equal(idTokenClaims(undefined, FAKE_CLIENT_ID, nowMs), null);
+
+assert.equal(staffOwnerId('Uid12345678'), 'staff_Uid12345678');
+assert.equal(staffOwnerId('bad/uid'), null);
+assert.equal(ownerKindOf('staff_Uid12345678'), 'staff');
+assert.equal(ownerKindOf('gateway_abcdefghijklmnopqrstuvwxyz012345'), 'customer');
+assert.equal(ownerKindOf('sim_abcdefghijklmnopqrstuvwxyz012345'), 'customer');
+assert.equal(ownerKindOf('other_abcdefghijk'), null);
+assert.equal(ownerKindOf('staff_x'), null);
+
+const linkEnv = { SANAD_FILE_LINK_KEY: Buffer.alloc(32, 5).toString('base64'), SANAD_FILE_LINK_KEY_ID: 'k1' };
+const v = pkceVerifier('s'.repeat(43), linkEnv)!;
+assert.equal(v.kid, 'k1');
+assert.match(v.verifier, /^[A-Za-z0-9_-]{43}$/, 'RFC 7636 verifier length');
+assert.notEqual(v.verifier, pkceVerifier('t'.repeat(43), linkEnv)!.verifier);
+assert.equal(pkceVerifier('s'.repeat(43), {}), null);
+// Key rotation between start and callback: the recorded kid still selects the old key.
+const rotated = { SANAD_FILE_LINK_KEY: Buffer.alloc(32, 6).toString('base64'), SANAD_FILE_LINK_KEY_ID: 'k2',
+  SANAD_FILE_LINK_KEY_PREV: linkEnv.SANAD_FILE_LINK_KEY, SANAD_FILE_LINK_KEY_PREV_ID: 'k1' };
+assert.equal(pkceVerifier('s'.repeat(43), rotated, 'k1')!.verifier, v.verifier);
+assert.notEqual(pkceVerifier('s'.repeat(43), rotated)!.verifier, v.verifier);
+assert.equal(pkceVerifier('s'.repeat(43), rotated, 'k0'), null);
+
+const kek = fakeKek(), base = { SANAD_GOOGLE_CLIENT_ID: FAKE_CLIENT_ID, SANAD_GOOGLE_CLIENT_SECRET: 'secret-value-123' };
+assert.equal(readGmailConfig(base, { kek })?.redirectUri, 'https://sanad.cveeez.net/api/sanad/oauth/callback');
+assert.equal(readGmailConfig({ ...base, SANAD_PUBLIC_ORIGIN: 'http://localhost:9002' }, { kek })?.redirectUri, 'http://localhost:9002/api/sanad/oauth/callback');
+for (const origin of ['http://sanad.cveeez.net', 'https://sanad.cveeez.net/x', 'https://u:p@sanad.cveeez.net', 'nope']) {
+  assert.equal(readGmailConfig({ ...base, SANAD_PUBLIC_ORIGIN: origin }, { kek }), null, origin);
+}
+assert.equal(readGmailConfig({ ...base, SANAD_GOOGLE_CLIENT_ID: 'x' }, { kek }), null);
+assert.equal(readGmailConfig({ ...base, SANAD_GOOGLE_CLIENT_SECRET: '' }, { kek }), null);
+assert.equal(readGmailConfig(base), null, 'no KMS configured → no Gmail at all');
+// «اربط الإيميل» / «افصل الإيميل»: exact short commands; never STOP; sentences that mention the email are not commands.
+for (const t of ['اربط الإيميل', 'اربط الايميل', 'اربط Gmail', 'اربطلي جيميل', 'لينك الربط', 'ربط الإيميل.', 'اربط الإيميل؟']) assert(gmailConnectRequest(t), t);
+for (const t of ['افصل الإيميل', 'افصل الايميل', 'فصل جيميل', 'الغي ربط الإيميل', 'شيل الإيميل', 'disconnect Gmail', 'افصل الإيميل!']) {
+  assert(gmailDisconnectRequest(t), t); assert(!isStopRequest(t), `${t} must not be STOP`);
+}
+for (const t of ['الإيميل بتاع الشركة غلط', 'ابعت على الإيميل', 'اربط', 'افصل', 'الغي', 'رقم 2']) {
+  assert(!gmailConnectRequest(t) && !gmailDisconnectRequest(t), t);
+}
+assert(!gmailDisconnectRequest('اربط الإيميل') && !gmailConnectRequest('افصل الإيميل'));
+console.log('✓ sanad-gmail-oauth');

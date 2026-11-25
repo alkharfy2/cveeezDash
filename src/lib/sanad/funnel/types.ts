@@ -255,6 +255,8 @@ export interface FunnelState {
 export type FunnelInput =
   | { kind: 'summary'; summaryId: string; atMs: number }
   | { kind: 'digest'; digestId: string; atMs: number }
+  /** Phase C: the customer just finished the Gmail OAuth flow (callback). A reply to their own action. */
+  | { kind: 'gmail_connected'; email: string; atMs: number }
   | { kind: 'inbound'; message: InboundMessage; /** Transport says the chat started from a CVeeez ad. */ adLead: boolean }
   /** G1 «تفعيل سند» (in Phase F: the simulator's staff button). Idempotent on `activationId`. */
   | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null }
@@ -357,6 +359,10 @@ export interface PreviewResult {
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
 export interface FunnelServices {
+  /** Phase C: «اربط الإيميل» / «افصل الإيميل». Returns the reply text. */
+  gmailCommand?(kind: 'connect' | 'disconnect'): Promise<string>;
+  /** Phase C: a Gmail client + KMS are configured (the onboarding-done reply then names «اربط الإيميل»). */
+  gmailAvailable?(): boolean;
   summary?(summaryId: string): Promise<import('../daily/types').Summary | null>;
   replyToDaily?(text: string, inboundAtMs: number, inboundId: string): Promise<import('../daily/replies').DailyReply | null>;
   digestItems?(digestId: string): Promise<import('../daily/types').DigestItem[] | null>;

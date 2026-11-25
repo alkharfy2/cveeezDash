@@ -1,9 +1,10 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { resolveSanadRuntime } from '../config';
 import type { Conversation } from '../funnel/store';
 import { SANAD_FILE_SUBJECTS_COLLECTION, validSubjectKey } from '../storage/files';
 import { sanadLog } from '../redact';
+import { mintSignedLinkToken, validLinkId, verifySignedLinkToken, type SignedLinkKind } from '../signed-link';
 import { readDailyConfig } from './config';
 import { digestSkipReason } from './store';
 
@@ -11,57 +12,16 @@ type Env = Record<string, string | undefined>;
 export const STATUS_LINK_TTL_SECONDS = 7 * 86_400;
 export const STATUS_LINKS = 'sanad_status_links';
 export const STATUS_LINK_HEADS = 'sanad_status_link_heads';
-const DOMAIN = 'sanad-status-v1|';
-const validKid = (kid: string) => /^[A-Za-z0-9_-]{1,64}$/.test(kid);
-export const validStatusLinkId = (id: string) => /^[A-Za-z0-9_-]{43}$/.test(id)
-  && Buffer.from(id, 'base64url').length === 32 && Buffer.from(id, 'base64url').toString('base64url') === id;
-
-function decodeKey(raw: string | undefined): Buffer | null {
-  const encoded = raw?.trim() ?? '';
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
-  const bytes = Buffer.from(encoded, 'base64');
-  return bytes.length >= 32 && bytes.toString('base64').replace(/=+$/, '') === encoded.replace(/=+$/, '') ? bytes : null;
-}
-function currentKey(env: Env): { kid: string; key: Buffer } | null {
-  const kid = env.SANAD_FILE_LINK_KEY_ID?.trim() || 'k1', key = decodeKey(env.SANAD_FILE_LINK_KEY);
-  return key && validKid(kid) ? { kid, key } : null;
-}
+const KIND: SignedLinkKind = { domain: 'sanad-status-v1|', maxTtlSeconds: STATUS_LINK_TTL_SECONDS, label: 'status' };
+export const validStatusLinkId = validLinkId;
 
 export function mintStatusToken(linkId: string, { ttlSeconds = STATUS_LINK_TTL_SECONDS }: { ttlSeconds?: number },
   env: Env = process.env, nowMs = Date.now()): string {
-  const current = currentKey(env);
-  if (!current) throw new Error('Sanad status link signing key is misconfigured');
-  if (!validStatusLinkId(linkId) || !Number.isFinite(nowMs) || !Number.isSafeInteger(ttlSeconds)
-    || ttlSeconds < 1 || ttlSeconds > STATUS_LINK_TTL_SECONDS) throw new Error('Invalid Sanad status link input');
-  const payload = Buffer.from(JSON.stringify({ l: linkId, exp: Math.floor(nowMs / 1000) + ttlSeconds })).toString('base64url');
-  const signed = `${current.kid}.${payload}`;
-  return `${signed}.${createHmac('sha256', current.key).update(DOMAIN + signed).digest('base64url')}`;
+  return mintSignedLinkToken(KIND, linkId, ttlSeconds, env, nowMs);
 }
 
 export function verifyStatusToken(token: string, env: Env = process.env, nowMs = Date.now()): { linkId: string } | null {
-  const current = currentKey(env);
-  if (!current || !Number.isFinite(nowMs) || typeof token !== 'string' || token.length > 2048) return null;
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const [kid, payload, signature] = parts;
-  if (!validKid(kid) || !/^[A-Za-z0-9_-]+$/.test(payload) || !/^[A-Za-z0-9_-]+$/.test(signature)) return null;
-  let key: Buffer | null = kid === current.kid ? current.key : null;
-  const previousKid = env.SANAD_FILE_LINK_KEY_PREV_ID?.trim();
-  if (!key && previousKid && validKid(previousKid) && kid === previousKid) key = decodeKey(env.SANAD_FILE_LINK_KEY_PREV);
-  if (!key) return null;
-  const expected = createHmac('sha256', key).update(DOMAIN + `${kid}.${payload}`).digest();
-  const received = Buffer.from(signature, 'base64url');
-  if (received.length !== expected.length || received.toString('base64url') !== signature || !timingSafeEqual(expected, received)) return null;
-  try {
-    const decoded = Buffer.from(payload, 'base64url');
-    if (decoded.toString('base64url') !== payload || !Buffer.from(decoded.toString('utf8')).equals(decoded)) return null;
-    const data: unknown = JSON.parse(decoded.toString('utf8'));
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-    const { l, exp } = data as Record<string, unknown>, now = Math.floor(nowMs / 1000);
-    if (Object.keys(data).sort().join(',') !== 'exp,l' || typeof l !== 'string' || !validStatusLinkId(l)
-      || typeof exp !== 'number' || !Number.isSafeInteger(exp) || exp <= now || exp > now + STATUS_LINK_TTL_SECONDS) return null;
-    return { linkId: l };
-  } catch { return null; }
+  return verifySignedLinkToken(KIND, token, env, nowMs);
 }
 
 export interface StatusLink {

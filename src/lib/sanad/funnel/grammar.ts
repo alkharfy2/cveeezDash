@@ -5,6 +5,14 @@ import type { DigestSelection } from '../daily/types';
 
 const statusLinkPhrases = ['حالتي', 'الحالة', 'رابط الحالة', 'رابط المتابعة', 'ابعتلي الرابط', 'رابط جديد'].map(normalizeText);
 export const statusLinkRequest = (text: string): boolean => statusLinkPhrases.includes(normalizeText(text));
+// Phase C: exact short commands only, so a sentence that merely mentions «الإيميل» is never a command.
+const mailWords = ['الايميل', 'الإيميل', 'الميل', 'جيميل', 'جي ميل', 'gmail', 'الجيميل', 'ايميلي', 'إيميلي'];
+const gmailConnectPhrases = [...mailWords.flatMap(w => [`اربط ${w}`, `اربطلي ${w}`, `ربط ${w}`]), 'لينك الربط', 'connect gmail'].map(normalizeText);
+const gmailDisconnectPhrases = [...mailWords.flatMap(w => [`افصل ${w}`, `افصلي ${w}`, `فصل ${w}`, `الغي ربط ${w}`, `شيل ${w}`]),
+  'disconnect gmail'].map(normalizeText);
+const commandText = (text: string) => normalizeText(text.replace(/[.!؟?،,…\s]+$/u, ''));
+export const gmailConnectRequest = (text: string): boolean => gmailConnectPhrases.includes(commandText(text));
+export const gmailDisconnectRequest = (text: string): boolean => gmailDisconnectPhrases.includes(commandText(text));
 
 export function autopilotReply(text: string): string | null {
   const value = normalizeText(text);

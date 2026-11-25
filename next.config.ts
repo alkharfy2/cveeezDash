@@ -235,6 +235,15 @@ const nextConfig: NextConfig = {
           { key: 'Referrer-Policy', value: 'no-referrer' },
         ],
       },
+      {
+        // Sanad Gmail connect links carry a bearer token in the path (Phase C).
+        source: '/connect/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'private, no-store' },
+          { key: 'X-Robots-Tag', value: 'noindex' },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+        ],
+      },
       // Service worker scope — ensure correct serving
       {
         source: '/sw.js',

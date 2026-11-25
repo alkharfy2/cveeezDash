@@ -67,7 +67,7 @@ async function main() {
     return { label, convId: first.convId, ref, subjectId: original.subjectId as string,
       fileId: file.file!.fileId, numberHash: original.numberHash as string };
   }
-  const zeros = { retention: 0, erasure: 0, files: 0, gatewayMessages: 0, skippedBusy: 0, errors: 0 };
+  const zeros = { retention: 0, erasure: 0, files: 0, gatewayMessages: 0, skippedBusy: 0, errors: 0, gmailRevoked: 0, oauthCleaned: 0 };
   try {
     assert.equal(RETENTION_DAYS, 89);
     const recent = await build('recent', 88), old = await build('old', 90), paid = await build('paid', 120);

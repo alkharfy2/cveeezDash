@@ -304,7 +304,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else if (s.profile) { reply(copy.PAID_REVIEW_CARD + '\n\n' + cardTextAr(s.profile)); go('card'); }
     else { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
   }
-  const doneCopy = () => s.applyConsent?.decision === 'refused' ? copy.ONBOARDING_DONE_NO_APPLY : copy.ONBOARDING_DONE;
+  const doneCopy = () => s.applyConsent?.decision === 'refused' ? copy.ONBOARDING_DONE_NO_APPLY
+    : services.gmailAvailable?.() ? `${copy.ONBOARDING_DONE}\n${copy.GMAIL_CONNECT_HINT}` : copy.ONBOARDING_DONE;
   async function sendMaster(source?: CvPart[]): Promise<void> {
     go('cv_review');
     s.master ??= { status: 'building', version: null, hash: null, editRounds: 0, failures: 0 };
@@ -512,6 +513,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     return finish();
   }
+  if (input.kind === 'gmail_connected') {
+    if (digestSkipReason(s) === null) reply(copy.gmailConnectedAr(input.email));
+    return finish();
+  }
 
   const m = input.message;
   s.lastGenuineInboundMs = m.atMs;
@@ -542,6 +547,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent) ? route(intent) : false;
   }
   if (handleControl(m.text)) return finish();
+  // «افصل الإيميل» is a withdrawal: the revoke runs from any stage; Sanad replies only where it speaks.
+  if (m.kind === 'text' && services.gmailCommand && grammar.gmailDisconnectRequest(m.text)) {
+    const text = await services.gmailCommand('disconnect');
+    if (s.stage !== 'stopped' && s.owner !== 'human') { s.unknownCount = 0; reply(text); }
+    return finish();
+  }
   if (s.stage === 'stopped') return finish();
   if (s.owner === 'human') return finish();
   if (s.stage === 'erased') {
@@ -684,6 +695,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // Payment first (V4): a forward that mentions «فيزا»/«ايصال» goes to a human, the cheap mistake.
       if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) {
         await handoff('payment'); break;
+      }
+      if (m.kind === 'text' && services.gmailCommand && grammar.gmailConnectRequest(m.text)) {
+        s.unknownCount = 0; reply(await services.gmailCommand('connect')); break;
       }
       if (m.kind === 'text') {
         // One open number list: explicit bounce (or its clarification), then delivered weekly after today's

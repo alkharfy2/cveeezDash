@@ -10,7 +10,7 @@ export function sanadIdKey(env: Env = process.env): Buffer {
   if (env.NODE_ENV === 'production' || process.env.NODE_ENV === 'production') throw new SanadIdKeyMissing();
   return Buffer.from('sanad-dev-id-pepper-not-for-production-only');
 }
-export function hmacId(key: Buffer, purpose: 'conv' | 'num' | 'msg' | 'alias', value: string): string {
+export function hmacId(key: Buffer, purpose: 'conv' | 'num' | 'msg' | 'alias' | 'gmail', value: string): string {
   return createHmac('sha256', key).update(`${purpose}|${value}`).digest('base64url').slice(0, 32);
 }
 export function conversationIdFor(transport: string, chatKey: string, env?: Env): string {

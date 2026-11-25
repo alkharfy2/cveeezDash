@@ -31,6 +31,7 @@ export interface FunnelTurnDeps {
   llm?: FunnelServicesContext['llm']; search?: FunnelServicesContext['search'];
   renderMaster?: FunnelServicesContext['renderMaster'];
   gate?: FunnelServicesContext['gate'];
+  gmail?: FunnelServicesContext['gmail'];
 }
 export type FunnelTurnResult =
   | { status: 'ok'; convId: string; state: FunnelState; replies: OutboundReply[]; handoff: HandoffEvent | null }
@@ -41,7 +42,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const runtime = deps.runtime ?? await getSanadRuntime(env);
   if (!runtime.enabled) return { status: 'disabled' };
   const nowMs = deps.nowMs ?? Date.now();
-  if (req.existingConvId && !['digest', 'summary'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
+  if (req.existingConvId && !['digest', 'summary', 'gmail_connected'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
   const existing = req.existingConvId ? (await conversationRef(deps.db, req.existingConvId).get()).data() as Conversation | undefined : undefined;
   if (req.existingConvId && (!existing || existing.transport !== req.transport)) throw new Error('Digest conversation missing');
   const convId = req.existingConvId ?? conversationIdFor(req.transport, req.chatKey, env);

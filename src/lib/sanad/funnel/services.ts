@@ -14,6 +14,8 @@ import { masterServices, type MasterRenderer } from './master-services';
 import { digestForTurn, replyToDigest } from '../daily/store';
 import { summaryForTurn } from '../daily/summary-store';
 import { replyToDaily } from '../daily/replies';
+import { gmailAvailable, gmailCommandReply } from '../gmail/commands';
+import type { GmailConfig } from '../gmail/config';
 
 export interface FunnelLlm {
   providersFor(pool: BudgetPool): readonly SanadLlmProvider[];
@@ -25,6 +27,8 @@ export interface FunnelServicesContext {
   llm?: FunnelLlm; search?: PreviewDeps['search'] | null;
   renderMaster?: MasterRenderer;
   gate?: typeof import('../cv/pdf-gate').checkCvPdf;
+  /** Tests inject a Gmail config (loopback Google + fake KEK); undefined = read env. */
+  gmail?: GmailConfig | null;
 }
 export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices {
   const { db, env, nowMs, convId, numberHash, subjectId, blobStore } = ctx;
@@ -38,6 +42,8 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     caps: Number.isInteger(capEnv) && capEnv >= 0 ? { ...DEFAULT_CAPS.jsearch, total: capEnv } : DEFAULT_CAPS.jsearch,
   } : undefined);
   return {
+    gmailCommand: kind => gmailCommandReply(db, convId, kind, { nowMs, env, ...(ctx.gmail !== undefined ? { config: ctx.gmail } : {}) }),
+    gmailAvailable: () => ctx.gmail !== undefined ? !!ctx.gmail : gmailAvailable(env),
     summary: id => summaryForTurn(db, convId, id, nowMs),
     replyToDaily: (text, inboundAtMs, inboundId) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, env }),
     async digestItems(digestId) { return (await digestForTurn(db, convId, digestId, nowMs))?.items ?? null; },
