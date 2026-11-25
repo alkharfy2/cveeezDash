@@ -336,9 +336,36 @@ Checks run at intake and again at send. Every decision is logged with its reason
   - **Accountants:** counted on email and kit vacancies (#32).
   - **A track that fails waits; the other track starts** (DECISIONS #18; Gemini X1).
 
-### Phase C — Gmail + Google verification (R4) · L
+### Phase C — Gmail + Google verification (R4) · L 🟡 in progress
 
 Staff-only preparation; it may run in parallel from B onward (F27).
+
+**Build plan 2026-11-24** (DECISIONS #58–#60: Claude writes, Gemini reviews each task, Codex xhigh reviews C + J after 2026-11-29). Code lives in `src/lib/sanad/gmail/`; one commit per task; everything stays inert (no client id configured → no route works; production keeps the dry mail sender until every real-send condition holds).
+
+| Task | What |
+|---|---|
+| C-T0 ✅ | GCP projects, billing, Gmail API, KMS key `refresh-token-kek`, KMS-only service account (#59). Owner steps in `GOOGLE_SETUP.md`. |
+| C-T1 ✅ | **Token crypto (C1, #47).** Envelope: a fresh AES-256-GCM data key per token, wrapped by Cloud KMS (REST + service-account JWT, no SDK); AAD binds purpose + conversation. Fake KEK for tests. |
+| C-T2 ✅ | **OAuth (C2).** Signed connect link (24 h, one live per conversation) → `sanad.cveeez.net/connect` (in-app browser detection) → start (PKCE S256, single-use 10-min state bound to a `__Host-` cookie) → callback (exact scope set, id_token checks, encrypt + store) → revoke. Fake Google for L3. |
+| C-T3 ✅ | **Gmail sender (C3).** MIME + PDF; `preflight` gets the access token **before** `authoriseSend` (a token failure never burns an allocation); one create-once attempt doc per `applicationId`; no retries; 5xx/timeout → `ambiguous` → review; `invalid_grant` → disconnected. Plugged into `selectMailSender`; the queue holds items of customers with no live Gmail. Phase J limits fixed (`attempts` per day, holidays into `inWorkingHours`). |
+| C-T4 ✅ | **`sanad.cveeez.net` (C4).** Caddy site that serves only the public Sanad pages and OAuth routes; home, privacy and terms pages. |
+| C-T5 ✅ | **Funnel + admin.** The connect link after apply consent and on request; Gmail status on the admin page; staff L5 smoke (admin-only, staff test inbox allowlist). |
+| C-T6 ✅ | **Verification pack (C5)** `GOOGLE_VERIFICATION.md`: scope justification, video script, homepage checklist, Search Console steps. |
+
+**Status 2026-11-24** (the handoff; built in one conversation, inert until the VPS has a Gmail client + KMS key):
+- **Code** (`src/lib/sanad/gmail/`): `google-sa.ts` + `kms.ts` + `token-crypto.ts` (C1), `oauth.ts` + `config.ts` + `notify.ts` (C2), `mime.ts` + `sender.ts` (C3), `commands.ts` (customer commands), `smoke.ts` (L5). Routes: `/connect/[token]`, `/connect/done`, `/api/sanad/oauth/{start,callback}`, `/api/sanad/gmail` + `/dashboard/sanad/gmail` (admin). Public pages `/sanad`, `/sanad/privacy`, `/sanad/terms` (served at `sanad.cveeez.net/`, `/privacy`, `/terms` by the Caddy site). `signed-link.ts` is now shared by the status link and the connect link.
+- **Rules later phases rely on:**
+  - The only mail transport is still `SanadMailSender`. The daily cron passes `gmailMailSender` when `readGmailConfig()` is non-null; `selectMailSender` records dry sends unless the runtime allows real sends (four conditions, `config.ts`).
+  - `preflight` runs **before** `authoriseSend`: no Gmail, a revoked grant, KMS or Google down → the item waits (`gmailHeld`), nothing is spent. After authorisation, one create-once `sanad_mail_attempts/{applicationId}` → at most one Gmail call per application, ever; 5xx/408/timeout/dropped = `ambiguous` (review), other 4xx = `failed_definite`.
+  - Test-scope items go only to `SANAD_GMAIL_TEST_INBOXES[0]`, else held (#62).
+  - Google revokes per account: a token is never revoked while another owner (or the live connection) uses the same account (#63). A replaced account's grant is queued in `sanad_oauth_retired` in the same commit and revoked by the purge cron if Google/KMS was down.
+  - One completion per connect link at a time (`completing` claim, 2 min): a second tab gets «busy», never a parallel exchange.
+  - Erasure revokes Gmail (K4, `endGmailForErasure` in purge); «افصل الإيميل» revokes from any stage (#64).
+- **Fixed from Phase J:** `sanad_send_state` counters reset per Cairo day; holidays come from `sanad_config/holidays {dates}` (built-in list otherwise) for the queue and `authoriseSend`.
+- **Reviews:** Gemini ×3 (`c1`/`c2`/`c3` in the session scratchpad): crypto R1/R3/R4/R5 fixed (a disabled KMS key version no longer looks like tampering); OAuth R1–R4 fixed (parallel callbacks, lost revoke of a replaced account, revoke vs reconnect, PKCE across key rotation); refuted: `/connect/done` routing (static segment wins), localhost `__Host-` cookies. Sender (c3, Gemini low; high ran out of output): R6 fixed (403 `insufficientPermissions` → disconnected); rejected by design: 429/403-quota and post-authorisation token failures are `failed_definite` (nothing was sent; ≤ 5 a day never meets Gmail quotas), RFC 2231/2047 claims (refuted by the round-trip test), yesterday's last attempt pacing today (sends are 09–17). **Owed:** Codex xhigh review of C (and J) after 2026-11-29 13:08.
+- **Known limits:** «افصل الإيميل» only reaches Sanad from stages the funnel processes (a STOPped conversation revokes silently); the digest does not yet remind a customer whose email jobs wait for a Gmail connection (they see «اربط الإيميل» after apply consent); the unverified-app screen shows until Google verification (D2).
+- **To go live (owner + Claude):** DNS (#60) → owner console steps (`GOOGLE_SETUP.md`) → Claude creates the KMS service-account key and sets on the VPS: `SANAD_GOOGLE_CLIENT_ID`, `SANAD_GOOGLE_CLIENT_SECRET`, `SANAD_KMS_KEY_NAME=projects/cveeez-sanad/locations/global/keyRings/sanad/cryptoKeys/refresh-token-kek`, `SANAD_KMS_SA_JSON`, `SANAD_GMAIL_TEST_INBOXES`, `SANAD_CONTACT_EMAIL` → rollout → exit check.
+- **Exit check (staff, L5):** on `/dashboard/sanad/gmail` «لينك ربط حسابي» → open on an Android phone from WhatsApp and from Facebook (expect «افتح في Chrome»), and on an iPhone → connect → «إرسال تجريبي» → the email + PDF arrive in the staff test inbox and show in the sender's Sent folder. Then submit verification (`GOOGLE_VERIFICATION.md`).
 
 **Start note 2026-11-24** (owner: start C in a new conversation):
 - Codex is at its weekly cap until **2026-11-29 13:08**. Ask the owner first: wait for Codex, or Claude writes and Gemini reviews (the «ب» arrangement used for the Phase J fixes). The Codex xhigh review of Phase J is also owed after that date (`reviews/prompt-j1-codex-{a,b}.md`).
@@ -346,7 +373,7 @@ Staff-only preparation; it may run in parallel from B onward (F27).
 - Hook point: `selectMailSender` in `src/lib/sanad/daily/sender.ts` (one commented line); nothing else may call a transport (Phase J status).
 - Fix before the first real send: `sanad_send_state.attempts` carries over across days, and the ledger's `inWorkingHours` gets no holiday set (Phase J known limits).
 
-- **C1 Token crypto:** AES-256-GCM with `SANAD_TOKEN_KEY`; the key id is stored with each ciphertext.
+- **C1 Token crypto:** AES-256-GCM envelope; each data key is wrapped by Cloud KMS (DECISIONS #47, replacing `SANAD_TOKEN_KEY`); the KEK id is stored with each ciphertext.
 - **C2 OAuth**
   - **In-app browsers:** detect the embedded browsers Google blocks (`disallowed_useragent`) and show "open in Chrome" on Android or "open in Safari" on iOS.
   - **Real-device check:** Android and iOS, from WhatsApp and from Facebook.

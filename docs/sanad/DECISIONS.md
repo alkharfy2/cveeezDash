@@ -227,6 +227,23 @@ The owner asked Claude to start the next phase in the same conversation without 
 | 56 | Send window | Sends follow the allocation config's working hours (09:00–17:00 Cairo, Sun–Thu, holidays), with a random 8–25 min gap between one customer's sends and ≤ 5 a day (H4). | Reuses the hours already enforced by `authoriseSend`; gaps look human to Gmail and to HR inboxes. |
 | 57 | Kits | Kits chosen in the digest are delivered with the 19:00 summary (as Phase H assumed). | Matches the H ledger deadlines; keeps the day to two proactive messages. |
 
+## Round 13, 2026-11-24 (Phase C start; the owner accepted all three proposals)
+
+| # | Topic | Decision |
+|---|---|---|
+| 58 | Who builds C | **Claude writes Phase C now; Gemini reviews each part.** Codex is at its weekly cap until 2026-11-29 13:08 (probed); it then runs the xhigh review of C and of J. Reason: Google's sensitive-scope review can take up to 10 days and can only be submitted after a real staff send (D2), so waiting would delay that clock by 5 days. |
+| 59 | Google Cloud setup | **Claude creates it with `gcloud`; the owner does the console-only parts.** Done 2026-11-24 on account `alkharfy.khalifa2`: <br>• projects `cveeez-sanad` (production) and `cveeez-sanad-dev`, both on billing account `cveeez8-1` (the dashboard's); <br>• Gmail API + Cloud KMS enabled on both; <br>• KMS key ring `sanad` (global), key `refresh-token-kek` (symmetric, 90-day rotation); <br>• service account `sanad-token-crypto@<project>` holding only `cloudkms.cryptoKeyEncrypterDecrypter` on that key. Its key file is created when the VPS is wired, never before. <br>**Owner:** consent screen + Web OAuth client in both projects (Google offers no API for external apps), steps in `GOOGLE_SETUP.md`. |
+| 60 | DNS | **The owner adds** `A sanad → 169.58.4.4`, DNS only. ✅ Done 2026-11-25 in the Cloudflare account `alkharfy.khalifa2@gmail.com` (the zone's account; GoDaddy is the registrar). Before that, `sanad` fell under the `*` wildcard → 16.171.120.128 (the cveeez.net site). |
+
+**Claude's defaults while building C (the owner may veto any):**
+
+| # | Topic | Decision | Why |
+|---|---|---|---|
+| 61 | Staff smoke send (C exit, L5) | The admin page `/dashboard/sanad/gmail` sends **one** test email from the admin's **own** connected Gmail to an address on `SANAD_GMAIL_TEST_INBOXES`, at most 5 a day. It runs while customer sends stay dry (it is not a customer send), but needs Sanad enabled and not killed. | The exit gate needs a real send before the four real-send conditions are ever set for customers. |
+| 62 | Test-scope recipients | Every **test-scope** allocation sent through Gmail goes to the first `SANAD_GMAIL_TEST_INBOXES` address, never to the employer; none configured → the item is held. | L6 rule ("recipients replaced by a test inbox, failing closed") enforced in the transport itself, from the first real sender. |
+| 63 | One Google account, several owners | Google revokes a grant per account, so revoking one owner's connection skips Google while another owner (e.g. staff smoke + a sim customer) is connected with the same account; only our copy is deleted. | Prevents one disconnect from silently killing another live connection. |
+| 64 | Customer commands | «اربط الإيميل» returns a fresh 24 h connect link (active subscribers who granted apply consent); «افصل الإيميل» revokes at Google and deletes the token, from any stage. Erasure revokes too (K4). | Matches the privacy policy and the verification video. |
+
 ## Still open
 
 1. The missing attendance session (side finding above).
