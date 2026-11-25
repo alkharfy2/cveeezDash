@@ -75,7 +75,8 @@ function importedModules(nodes: ts.Node[]): string[] {
 
 function isSanadEntryPoint(path: string): boolean {
   return path === 'src/app/s/[token]/page.tsx' || (/\/route\.(?:ts|tsx|js|mjs)$/.test(path) && path.includes('/sanad'))
-    || (path.startsWith('src/app/dashboard/sanad/') && /\/page\.(?:tsx|ts|js|jsx)$/.test(path));
+    || ((path.startsWith('src/app/dashboard/sanad/') || path.startsWith('src/app/connect/') || path.startsWith('src/app/sanad/'))
+      && /\/page\.(?:tsx|ts|js|jsx)$/.test(path));
 }
 for (const extension of ['ts', 'tsx', 'js', 'mjs']) assert(isSanadEntryPoint(`src/app/api/sanad/new/route.${extension}`));
 for (const extension of ['tsx', 'ts', 'js', 'jsx']) assert(isSanadEntryPoint(`src/app/dashboard/sanad/new/page.${extension}`));
@@ -161,6 +162,25 @@ for (const entry of SANAD_ENTRY_POINTS) {
       }
       break;
     }
+    case 'oauth-flow':
+      assert(nodes.some(node => calls(node, 'readGmailConfig')), `${entry.path}: inert without a Gmail config`);
+      assert(nodes.some(node => calls(node, 'resolveSanadRuntime')), `${entry.path}: inert while Sanad is off`);
+      for (const module of importedModules(nodes)) assert(!/^firebase\//.test(module), `${entry.path}: no browser Firebase`);
+      if (entry.kind === 'page') {
+        assert(!text.includes("'use client'") && !text.includes('"use client"'), `${entry.path}: server-only`);
+        assert(nodes.some(node => calls(node, 'inspectConnectLink')), `${entry.path}: must verify the signed connect link`);
+        assert(nodes.some(node => calls(node, 'notFound')), `${entry.path}: unavailable → 404`);
+        assert.match(text, /force-dynamic/);
+      } else {
+        assert(nodes.some(node => calls(node, 'startConnect') || calls(node, 'completeConnect')), `${entry.path}: must run the OAuth library`);
+      }
+      break;
+    case 'public-static':
+      assert.equal(entry.kind, 'page', entry.path);
+      for (const module of importedModules(nodes)) {
+        assert(!/^(?:firebase(?:-admin)?(?:\/|$)|@\/lib\/(?:firebase|sanad)(?:$|[-/]))/.test(module), `${entry.path}: static pages read no data (${module})`);
+      }
+      break;
     default:
       assert.fail(`${entry.path}: unknown guard`);
   }

@@ -5,10 +5,28 @@ export const SANAD_PRIVATE_COLLECTIONS = ['sanad_cv_masters', 'sanad_tailored', 
 export const SANAD_ENTRY_POINTS: readonly {
   path: string;
   kind: 'api' | 'cron' | 'page';
-  guard: 'cron-secret' | 'admin' | 'signed-link' | 'admin-api-only' | 'conversation-access';
+  guard: 'cron-secret' | 'admin' | 'signed-link' | 'admin-api-only' | 'conversation-access' | 'oauth-flow' | 'public-static';
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/connect/[token]/page.tsx', kind: 'page', guard: 'oauth-flow', methods: [],
+    note: 'No login: inspectConnectLink verifies the domain-separated connect-link HMAC and the live link doc; GET writes nothing (link previews), the flow starts only from its form POST.' },
+  { path: 'src/app/api/sanad/oauth/start/route.ts', kind: 'api', guard: 'oauth-flow', methods: ['POST'],
+    note: 'Same-origin form POST only; startConnect re-verifies the signed link, runtime and customer eligibility in one transaction and binds the single-use state to an HttpOnly __Host- cookie.' },
+  { path: 'src/app/api/sanad/oauth/callback/route.ts', kind: 'api', guard: 'oauth-flow', methods: ['GET'],
+    note: 'Google redirect target: completeConnect spends the state first, requires the matching cookie, PKCE, the exact scope set and id_token claims before sealing the token.' },
+  { path: 'src/app/api/sanad/gmail/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
+    note: 'requireOperator and explicit admin role gate the Gmail status counts and the admin\'s OWN staff connection: link, one test send to the staff test inbox allowlist, revoke.' },
+  { path: 'src/app/dashboard/sanad/gmail/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
+    note: 'Gmail status and staff smoke actions only through the admin /api/sanad/gmail route.' },
+  { path: 'src/app/connect/done/page.tsx', kind: 'page', guard: 'public-static', methods: [],
+    note: 'Static result messages chosen from a fixed table; reads no data.' },
+  { path: 'src/app/sanad/page.tsx', kind: 'page', guard: 'public-static', methods: [],
+    note: 'Public homepage for Google verification (sanad.cveeez.net/); static text, reads no data.' },
+  { path: 'src/app/sanad/privacy/page.tsx', kind: 'page', guard: 'public-static', methods: [],
+    note: 'Public privacy policy; static text, reads no data.' },
+  { path: 'src/app/sanad/terms/page.tsx', kind: 'page', guard: 'public-static', methods: [],
+    note: 'Public terms; static text, reads no data.' },
   { path: 'src/app/api/sanad/daily/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
     note: 'requireOperator and explicit admin role gate bounded daily counts and audited single-switch updates.' },
   { path: 'src/app/dashboard/sanad/daily/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],

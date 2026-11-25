@@ -3,6 +3,42 @@
 # Certificates are issued the first time the domain resolves to this box;
 # until then Caddy just retries quietly.
 
+# Two app slots for zero-downtime deploys (rollout.sh). `first` = always the
+# first HEALTHY upstream, so traffic is deterministic outside a rollout; the
+# active health check on /api/health is what moves it: a draining slot answers
+# 503 and is dropped within one interval while its in-flight requests finish.
+# A stopped slot simply fails DNS and stays marked down.
+# Tolerance (Oct-10): /api/health normally answers in ~250 ms but spikes to 7–8 s now and then.
+# With health_timeout 5s + one failure, a single spike marked the ONLY running slot down and every
+# request got an empty 503 (attendance heartbeats included). Now a check may take 10 s, two checks in
+# a row must fail, and passive failures need 3 within 10 s. A draining slot (503 on health) is still
+# dropped within 2 intervals (10 s) — rollout.sh waits 12 s + 10 s before stopping it.
+(app_upstream) {
+	reverse_proxy app_a:3000 app_b:3000 {
+		lb_policy first
+		lb_try_duration 10s
+		lb_try_interval 250ms
+		health_uri /api/health
+		health_interval 5s
+		health_timeout 10s
+		health_fails 2
+		fail_duration 10s
+		max_fails 3
+		# Vercel set x-real-ip; the app's rate limiter reads it before falling
+		# back to x-forwarded-for. Set it from the TCP peer so per-IP buckets
+		# (login, SMS webhook) stay per-client and unspoofable.
+		header_up X-Real-IP {remote_host}
+		# AI routes (CV import/rewrite, webhook) legitimately run for minutes.
+		transport http {
+			response_header_timeout 600s
+			# Node closes an idle keep-alive socket after 5 s. Caddy kept idle upstream sockets for 2 min and
+			# sometimes sent a request down one Node had just closed: GETs are retried, POSTs (attendance
+			# heartbeats, message sends, saves) came back as bare 502s. Drop idle sockets before Node does.
+			keepalive 4s
+		}
+	}
+}
+
 {$DASH_DOMAIN:dash.cveeez.net} {
 	# The inbox stream (Server-Sent Events) must reach the browser event by event; compressing it
 	# would hold events in the encoder's buffer. Everything else is compressed as before.
@@ -31,37 +67,40 @@
 		max_size 60MB
 	}
 
-	# Two app slots for zero-downtime deploys (rollout.sh). `first` = always the
-	# first HEALTHY upstream, so traffic is deterministic outside a rollout; the
-	# active health check on /api/health is what moves it: a draining slot answers
-	# 503 and is dropped within one interval while its in-flight requests finish.
-	# A stopped slot simply fails DNS and stays marked down.
-	# Tolerance (Oct-10): /api/health normally answers in ~250 ms but spikes to 7–8 s now and then.
-	# With health_timeout 5s + one failure, a single spike marked the ONLY running slot down and every
-	# request got an empty 503 (attendance heartbeats included). Now a check may take 10 s, two checks in
-	# a row must fail, and passive failures need 3 within 10 s. A draining slot (503 on health) is still
-	# dropped within 2 intervals (10 s) — rollout.sh waits 12 s + 10 s before stopping it.
-	reverse_proxy app_a:3000 app_b:3000 {
-		lb_policy first
-		lb_try_duration 10s
-		lb_try_interval 250ms
-		health_uri /api/health
-		health_interval 5s
-		health_timeout 10s
-		health_fails 2
-		fail_duration 10s
-		max_fails 3
-		# Vercel set x-real-ip; the app's rate limiter reads it before falling
-		# back to x-forwarded-for. Set it from the TCP peer so per-IP buckets
-		# (login, SMS webhook) stay per-client and unspoofable.
-		header_up X-Real-IP {remote_host}
-		# AI routes (CV import/rewrite, webhook) legitimately run for minutes.
-		transport http {
-			response_header_timeout 600s
-			# Node closes an idle keep-alive socket after 5 s. Caddy kept idle upstream sockets for 2 min and
-			# sometimes sent a request down one Node had just closed: GETs are retried, POSTs (attendance
-			# heartbeats, message sends, saves) came back as bare 502s. Drop idle sockets before Node does.
-			keepalive 4s
+	import app_upstream
+}
+
+# Sanad's public host (Phase C, DECISIONS #60): only the public Sanad pages and the Gmail OAuth routes.
+# Everything else — the whole dashboard — answers 404 here. Connect links carry a bearer token in the
+# path, so they are never written to the access log.
+{$SANAD_DOMAIN:sanad.cveeez.net} {
+	encode zstd gzip
+	@sanad_nolog path /connect/* /api/sanad/oauth/*
+	log_skip @sanad_nolog
+	log {
+		output file /data/access-sanad.log {
+			roll_size 5mb
+			roll_keep 3
 		}
+		format json
+	}
+	request_body {
+		max_size 64KB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+	}
+	@public path / /privacy /terms /connect/* /api/sanad/oauth/start /api/sanad/oauth/callback /_next/static/* /favicon.ico /icons/*
+	handle @public {
+		rewrite / /sanad
+		rewrite /privacy /sanad/privacy
+		rewrite /terms /sanad/terms
+		import app_upstream
+	}
+	handle {
+		respond 404
 	}
 }
