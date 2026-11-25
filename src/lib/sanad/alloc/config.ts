@@ -71,6 +71,21 @@ export function cairoAt(ymd: string, hhmm: string): number {
   throw new RangeError('Nonexistent Cairo wall time');
 }
 const defaultHolidays = new Set(DEFAULT_EG_HOLIDAYS);
+export const SANAD_HOLIDAYS_DOC = 'sanad_config/holidays';
+/**
+ * Egyptian public holidays as owner config: `sanad_config/holidays { dates: ['YYYY-MM-DD', …] }` replaces the
+ * built-in list (the government moves holidays every year). Missing, empty or unreadable → the built-in list.
+ */
+export async function readSanadHolidays(db: Firestore): Promise<ReadonlySet<string>> {
+  try {
+    const dates = (await db.doc(SANAD_HOLIDAYS_DOC).get()).data()?.dates;
+    const valid = Array.isArray(dates) ? dates.filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) : [];
+    return valid.length ? new Set(valid) : defaultHolidays;
+  } catch {
+    sanadLog.warn('alloc:config', 'holidays unreadable — built-in list');
+    return defaultHolidays;
+  }
+}
 export function isWorkingDay(ymd: string, holidays: ReadonlySet<string> = defaultHolidays): boolean {
   const weekday = businessWeekday(businessStartOfDayMsForYmd(ymd) + 12 * 3_600_000);
   return weekday !== 'friday' && weekday !== 'saturday' && !holidays.has(ymd);

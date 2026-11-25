@@ -26,8 +26,10 @@ async function main() {
     cv: { fileId: 'synthetic-file', sha256: mailHash('synthetic-pdf') } } as TailoredRecord;
   const message = buildMailMessage(record, 'private-recipient@example.test');
   assert.deepEqual(message, { applicationId: record.applicationId, to: 'private-recipient@example.test',
-    subject: record.email!.subject.text, body: record.email!.body.text,
+    subject: record.email!.subject.text, body: record.email!.body.text, scope: 'live',
     attachment: { fileId: record.cv!.fileId, fileName: 'CV.pdf', sha256: record.cv!.sha256 } });
+  const withBytes = buildMailMessage(record, message.to, { scope: 'test', bytes: Buffer.from('synthetic-pdf') });
+  assert.equal(withBytes.scope, 'test'); assert.equal(mailHash(withBytes.attachment.bytes!), record.cv!.sha256);
   assert.throws(() => buildMailMessage({ ...record, cv: null }, message.to));
   assert.throws(() => buildMailMessage(record, 'invalid'));
 
@@ -51,10 +53,11 @@ async function main() {
   assert.equal(rows.size, 1); assert.equal(stored.atMs, 1234);
   let wetCalls = 0;
   const fake: SanadMailSender = { kind: 'gmail', send: async () => { wetCalls++; return { result: 'sent', providerRef: 'fake' }; } };
-  const production = selectMailSender(db, fake, { NODE_ENV: 'production' }, false, () => 1234);
-  assert.equal(production.kind, 'dry'); await production.send('synthetic-conv', message); assert.equal(wetCalls, 0);
-  assert.equal(selectMailSender(db, fake, { NODE_ENV: 'test' }, true).kind, 'dry');
-  assert.equal(selectMailSender(db, fake, { NODE_ENV: 'test' }, false), fake);
-  console.log('✓ mail queue defaults, deterministic bounded gaps, exact prepared mail, private idempotent dry records and production force-dry');
+  // dryRun comes from resolveSanadRuntime: false only in production with every real-send switch set.
+  const dryRuntime = selectMailSender(db, fake, true, () => 1234);
+  assert.equal(dryRuntime.kind, 'dry'); await dryRuntime.send('synthetic-conv', message); assert.equal(wetCalls, 0);
+  assert.equal(selectMailSender(db, null, false).kind, 'dry', 'no Gmail configured → dry even when real sends are allowed');
+  assert.equal(selectMailSender(db, fake, false), fake);
+  console.log('✓ mail queue defaults, deterministic bounded gaps, exact prepared mail, private idempotent dry records and dry unless allowed');
 }
 main().catch(() => { console.error('Daily send unit suite failed'); process.exitCode = 1; });

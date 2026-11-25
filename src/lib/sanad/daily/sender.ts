@@ -4,12 +4,17 @@ import { parseMailbox } from '../jobs/verify';
 
 export interface SanadMailMessage {
   applicationId: string; to: string; subject: string; body: string;
-  attachment: { fileId: string; fileName: string; sha256: string };
+  /** 'test' = staff allocation: the Gmail sender delivers it to a staff test inbox, never to `to` (L6). */
+  scope: 'live' | 'test';
+  attachment: { fileId: string; fileName: string; sha256: string; bytes?: Uint8Array };
 }
 export type SanadSendOutcome = { result: 'sent'; providerRef: string }
   | { result: 'failed_definite'; code: string } | { result: 'ambiguous'; code: string };
+export type SanadPreflight = { ok: true } | { ok: false; code: string };
 export interface SanadMailSender {
   readonly kind: 'dry' | 'gmail';
+  /** Called BEFORE `authoriseSend`: a missing or broken Gmail connection never spends a ledger slot. Never sends. */
+  preflight?(convId: string, scope: 'live' | 'test'): Promise<SanadPreflight>;
   send(convId: string, m: SanadMailMessage): Promise<SanadSendOutcome>;
 }
 export const DRY_SENDS = 'sanad_dry_sends';
@@ -32,9 +37,12 @@ export function dryMailSender(db: Firestore, now: () => number = Date.now): Sana
   } };
 }
 
-/** Phase C replaces this production force-dry line when the Gmail sender is ready. */
-export function selectMailSender(db: Firestore, sender: SanadMailSender, env: Record<string, string | undefined>,
-  dryRun: boolean, now: () => number = Date.now): SanadMailSender {
-  return process.env.NODE_ENV === 'production' || env.NODE_ENV === 'production' || dryRun
-    ? dryMailSender(db, now) : sender;
+/**
+ * The real transport only when the runtime allows real sends (production + SANAD_DRY_RUN=false +
+ * `sanad_config/runtime {dryRun:false}`, see config.ts) AND a Gmail sender exists (client + KMS configured).
+ * Every other combination records a dry send.
+ */
+export function selectMailSender(db: Firestore, sender: SanadMailSender | null, dryRun: boolean,
+  now: () => number = Date.now): SanadMailSender {
+  return dryRun || !sender ? dryMailSender(db, now) : sender;
 }

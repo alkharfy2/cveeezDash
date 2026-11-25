@@ -122,8 +122,10 @@ async function main() {
     assert.equal((await f.db.doc(`sanad_tailored/${x.a.applicationId}`).get()).data()?.approval.contentHash, x.record.contentHash);
     assert.equal((await f.run()).sent, 1); await f.run(start + 30 * 60_000);
     assert.equal(f.sent.length, 1); assert.equal((await f.allocation(x.a.allocId)).state, 'consumed');
-    assert.deepEqual(f.sent[0].message, { applicationId: x.a.applicationId, to: x.a.applyInbox, subject: x.record.email!.subject.text,
-      body: x.record.email!.body.text, attachment: { fileId: x.record.cv!.fileId, fileName: 'CV.pdf', sha256: x.record.cv!.sha256 } });
+    const { bytes, ...attachment } = f.sent[0].message.attachment;
+    assert.deepEqual({ ...f.sent[0].message, attachment }, { applicationId: x.a.applicationId, to: x.a.applyInbox, subject: x.record.email!.subject.text,
+      body: x.record.email!.body.text, scope: 'live', attachment: { fileId: x.record.cv!.fileId, fileName: 'CV.pdf', sha256: x.record.cv!.sha256 } });
+    assert(bytes && mailHash(bytes) === x.record.cv!.sha256, 'the exact stored PDF bytes reach the sender');
     const day = (await f.db.doc(`sanad_alloc_customer_day/${customerDayKey('live', x.convId, ymd)}`).get()).data();
     assert.equal(day?.sends, 1);
     const sub = (await f.db.doc(`sanad_subscriptions/${x.convId}`).get()).data(); assert.equal(sub?.periods[0].guarantee.count, 1);
@@ -257,10 +259,13 @@ async function main() {
     assert(!JSON.stringify(stored).includes(x.a.applyInbox!));
     await f.run(start + 30 * 60_000, { sender: dryMailSender(f.db) }); assert.equal((await f.sendState(x.convId)).attempts, 1);
   });
-  await scenario('production overrides a fake wet sender; revoked subjects and corrupt PDF bytes block even dry sends', async f => {
-    const x = await f.offer(); f.deps.env = { ...env, NODE_ENV: 'production' };
+  await scenario('production stays dry unless every real-send switch is set; revoked subjects and corrupt PDF bytes block even dry sends', async f => {
+    // Phase C: the real runtime (not the fixture's forced dryRun:false) decides. Production with SANAD_ENABLED but
+    // without SANAD_DRY_RUN=false and sanad_config/runtime {dryRun:false} records a dry send, never calls the sender.
+    const x = await f.offer(), fixtureRuntime = f.deps.runtimeFresh!, prodEnv = { ...env, NODE_ENV: 'production' };
+    f.deps.runtimeFresh = () => readSanadRuntimeFresh(prodEnv, f.db);
     assert.equal((await f.run()).dryRun, 1); assert.equal(f.sent.length, 0); assert.equal((await f.allocation(x.a.allocId)).state, 'reserved');
-    f.deps.env = env;
+    f.deps.runtimeFresh = fixtureRuntime;
     const revoked = await f.offer(); await f.db.doc(`sanad_file_subjects/${revoked.subjectId}`).set({ revoked: true });
     const corrupt = await f.offer();
     const file = (await f.db.doc(`sanad_files/${corrupt.record.cv!.fileId}`).get()).data()!;
@@ -291,4 +296,4 @@ async function main() {
     assert.equal(f.sent.length, 1); assert.equal(f.sent[0].message.applicationId, x.a.applicationId); assert(result.candidates > 100);
   });
 }
-main().catch(() => { console.error('Daily send emulator suite failed'); process.exitCode = 1; });
+main().catch((error) => { console.error(error); console.error('Daily send emulator suite failed'); process.exitCode = 1; });

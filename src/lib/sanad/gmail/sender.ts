@@ -1,0 +1,140 @@
+/**
+ * C3 — the Gmail implementation of `SanadMailSender` (the only mail transport).
+ *
+ * - `preflight` (before `authoriseSend`) opens the sealed refresh token and gets an access token, so a
+ *   missing/broken connection or a KMS/Google outage never spends a ledger slot.
+ * - `send` makes AT MOST ONE Gmail call per `applicationId`, ever: a create-once attempt record is written
+ *   before the call. A second attempt, a 5xx, a timeout or a lost connection is `ambiguous` → review,
+ *   never retried automatically. No SDK and no retries.
+ * - Test-scope (staff) items go to a staff test inbox from `SANAD_GMAIL_TEST_INBOXES`, never to the employer.
+ */
+import type { DocumentReference, Firestore } from 'firebase-admin/firestore';
+import { mailHash, type SanadMailMessage, type SanadMailSender, type SanadPreflight, type SanadSendOutcome } from '../daily/sender';
+import { parseMailbox } from '../jobs/verify';
+import { sanadLog } from '../redact';
+import type { GmailConfig } from './config';
+import { buildMime, SanadMimeError } from './mime';
+import { GMAIL_SEND_SCOPE, markDisconnected, normaliseScopes, postForm, readGmailToken } from './oauth';
+import { openSecret, tokenAad } from './token-crypto';
+
+type Env = Record<string, string | undefined>;
+export const MAIL_ATTEMPTS = 'sanad_mail_attempts';
+export interface MailAttempt {
+  applicationId: string; convId: string; scope: 'live' | 'test'; toDomain: string;
+  state: 'sending' | 'sent' | 'failed' | 'ambiguous'; gmailId: string | null; code: string | null;
+  startedAtMs: number; doneAtMs: number | null;
+}
+export function testInboxes(env: Env = process.env): string[] {
+  return (env.SANAD_GMAIL_TEST_INBOXES ?? '').split(',').map(s => parseMailbox(s.trim())).filter((m): m is string => !!m);
+}
+
+export interface GmailSenderDeps {
+  db: Firestore; config: GmailConfig; env?: Env; now?: () => number; sendTimeoutMs?: number;
+}
+type Access = { ok: true; token: string; generation: number } | { ok: false; code: string };
+const definite = (code: string): SanadSendOutcome => ({ result: 'failed_definite', code });
+const ambiguous = (code: string): SanadSendOutcome => ({ result: 'ambiguous', code });
+
+export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
+  const { db, config } = deps, env = deps.env ?? process.env, now = deps.now ?? Date.now;
+  const cache = new Map<string, { token: string; untilMs: number; generation: number }>();
+
+  async function access(ownerId: string): Promise<Access> {
+    const t = await readGmailToken(db, ownerId);
+    if (!t || t.status !== 'connected' || !t.sealed || !t.scopes.includes(GMAIL_SEND_SCOPE)) return { ok: false, code: 'gmail_not_connected' };
+    const hit = cache.get(ownerId);
+    if (hit && hit.generation === t.generation && hit.untilMs > now()) return { ok: true, token: hit.token, generation: t.generation };
+    const disconnect = async (reason: string): Promise<Access> => {
+      cache.delete(ownerId);
+      await markDisconnected(db, ownerId, { generation: t.generation, reason, nowMs: now() });
+      return { ok: false, code: 'gmail_disconnected' };
+    };
+    let refresh: string;
+    try { refresh = await openSecret(config.kek, t.sealed, tokenAad('gmail_refresh', ownerId)); }
+    catch (error) {
+      if ((error as { code?: string }).code === 'kms_unavailable') return { ok: false, code: 'kms_unavailable' };
+      sanadLog.warn('gmail:send', 'sealed token does not open');
+      return disconnect('token_unopenable');
+    }
+    let r: Awaited<ReturnType<typeof postForm>>;
+    try {
+      r = await postForm(config, config.endpoints.token, { grant_type: 'refresh_token', refresh_token: refresh,
+        client_id: config.clientId, client_secret: config.clientSecret }, 10_000);
+    } catch { return { ok: false, code: 'token_unavailable' }; }
+    if (r.status === 400 && r.body?.error === 'invalid_grant') return disconnect('invalid_grant');
+    const token = r.body?.access_token;
+    if (r.status !== 200 || typeof token !== 'string' || !token) return { ok: false, code: 'token_unavailable' };
+    // The customer can remove gmail.send in their Google account while keeping the grant.
+    if (typeof r.body?.scope === 'string' && !normaliseScopes(r.body.scope).includes(GMAIL_SEND_SCOPE)) return disconnect('scope_removed');
+    const ttl = typeof r.body?.expires_in === 'number' ? r.body.expires_in : 3600;
+    cache.set(ownerId, { token, untilMs: now() + Math.max(0, ttl - 120) * 1000, generation: t.generation });
+    return { ok: true, token, generation: t.generation };
+  }
+
+  async function settle(ref: DocumentReference, patch: Partial<MailAttempt>) {
+    try { await ref.update({ ...patch, doneAtMs: now() }); }
+    catch { sanadLog.error('gmail:send', 'attempt record not updated', { state: patch.state }); }
+  }
+
+  return {
+    kind: 'gmail',
+    async preflight(convId, scope): Promise<SanadPreflight> {
+      if (scope === 'test' && !testInboxes(env).length) return { ok: false, code: 'no_test_inbox' };
+      const a = await access(convId);
+      return a.ok ? { ok: true } : a;
+    },
+    async send(convId: string, m: SanadMailMessage): Promise<SanadSendOutcome> {
+      if (!/^[A-Za-z0-9_-]{1,240}$/.test(m.applicationId)) return definite('invalid_message');
+      const to = m.scope === 'test' ? testInboxes(env)[0] ?? null : parseMailbox(m.to);
+      if (!to) return definite(m.scope === 'test' ? 'no_test_inbox' : 'invalid_recipient');
+      const bytes = m.attachment.bytes;
+      if (!bytes || mailHash(bytes) !== m.attachment.sha256) return definite('attachment_mismatch');
+      let raw: string;
+      try {
+        raw = Buffer.from(buildMime({ to, subject: m.subject, body: m.body,
+          attachment: { fileName: m.attachment.fileName, bytes, contentType: 'application/pdf' } }), 'utf8').toString('base64url');
+      } catch (error) { return definite(error instanceof SanadMimeError ? error.code : 'mime_failed'); }
+      const a = await access(convId);
+      if (!a.ok) return definite(a.code);
+      const ref = db.collection(MAIL_ATTEMPTS).doc(m.applicationId);
+      try {
+        await ref.create({ applicationId: m.applicationId, convId, scope: m.scope, toDomain: to.split('@')[1], state: 'sending',
+          gmailId: null, code: null, startedAtMs: now(), doneAtMs: null } satisfies MailAttempt);
+      } catch {
+        // Already attempted (or the record could not be written): never a second Gmail call for this application.
+        return ambiguous('already_attempted');
+      }
+      let res: Response;
+      try {
+        res = await config.fetchImpl(`${config.endpoints.gmail}/gmail/v1/users/me/messages/send`, {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(deps.sendTimeoutMs ?? 30_000),
+          headers: { authorization: `Bearer ${a.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ raw }),
+        });
+      } catch {
+        await settle(ref, { state: 'ambiguous', code: 'gmail_network' });
+        return ambiguous('gmail_network');
+      }
+      const body = await res.json().catch(() => null) as { id?: unknown; error?: { errors?: { reason?: unknown }[]; status?: unknown } } | null;
+      if (res.ok && typeof body?.id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(body.id)) {
+        await settle(ref, { state: 'sent', gmailId: body.id });
+        return { result: 'sent', providerRef: `gmail:${body.id}` };
+      }
+      if (res.ok || res.status >= 500 || res.status === 408) {
+        const code = res.ok ? 'gmail_no_id' : `gmail_${res.status}`;
+        await settle(ref, { state: 'ambiguous', code });
+        return ambiguous(code);
+      }
+      // 4xx: Google refused the request, so nothing was sent.
+      if (res.status === 401) cache.delete(convId);
+      const reason = body?.error?.errors?.[0]?.reason;
+      const code = `gmail_${res.status}${typeof reason === 'string' && /^[A-Za-z]{1,40}$/.test(reason) ? `_${reason}` : ''}`;
+      // The customer removed gmail.send in their Google account: later items wait for a new connection instead of failing.
+      if (res.status === 403 && reason === 'insufficientPermissions') {
+        cache.delete(convId);
+        await markDisconnected(db, convId, { generation: a.generation, reason: 'scope_removed', nowMs: now() }).catch(() => false);
+      }
+      await settle(ref, { state: 'failed', code });
+      return definite(code);
+    },
+  };
+}

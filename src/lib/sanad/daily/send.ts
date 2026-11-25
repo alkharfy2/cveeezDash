@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
-import { inWorkingHours, readAllocConfig } from '../alloc/config';
+import { inWorkingHours, readAllocConfig, readSanadHolidays } from '../alloc/config';
 import { authoriseSend, completeSend, releaseAllocation } from '../alloc/ledger';
 import { inboxKeyFor, suppressionReadIds } from '../alloc/keys';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
@@ -35,18 +35,24 @@ export function sendGapMs(convId: string, attempts: number, config: Pick<DailyCo
   const draw = createHash('sha256').update(JSON.stringify([convId, attempts])).digest().readUInt32BE(0);
   return min + draw % (max - min + 1);
 }
-export function buildMailMessage(record: TailoredRecord, to: string): SanadMailMessage {
+export function buildMailMessage(record: TailoredRecord, to: string,
+  opts: { scope: 'live' | 'test'; bytes?: Uint8Array } = { scope: 'live' }): SanadMailMessage {
   if (record.channel !== 'email' || !record.email || !record.cv || !parseMailbox(to)) throw new Error('Invalid prepared mail');
-  return { applicationId: record.applicationId, to, subject: record.email.subject.text, body: record.email.body.text,
-    attachment: { fileId: record.cv.fileId, fileName: 'CV.pdf', sha256: record.cv.sha256 } };
+  return { applicationId: record.applicationId, to, subject: record.email.subject.text, body: record.email.body.text, scope: opts.scope,
+    attachment: { fileId: record.cv.fileId, fileName: 'CV.pdf', sha256: record.cv.sha256, ...(opts.bytes ? { bytes: opts.bytes } : {}) } };
 }
 const stateFor = (db: Firestore, convId: string) => db.collection(SEND_STATE).doc(convId);
-function paced(s: SendState | undefined, convId: string, now: number, c: DailyConfig): boolean {
-  return !!s && ((s.ymd === businessYmd(now) && s.attemptsToday >= 5)
+/** Counters are per Cairo business day: yesterday's attempts neither pace nor seed today's gaps. */
+function today(s: SendState | undefined, now: number): SendState | undefined {
+  return s && s.ymd !== businessYmd(now) ? { ...s, attempts: 0, attemptsToday: 0, ymd: businessYmd(now) } : s;
+}
+function paced(stored: SendState | undefined, convId: string, now: number, c: DailyConfig): boolean {
+  const s = today(stored, now);
+  return !!s && (s.attemptsToday >= 5
     || (s.lastAttemptAtMs != null && now - s.lastAttemptAtMs < sendGapMs(convId, s.attempts, c)));
 }
 
-/** Only this queue calls the mail boundary. No Gmail implementation exists until Phase C. */
+/** Only this queue calls the mail boundary (the dry recorder, or the Gmail sender of Phase C). */
 export async function runSendQueue(deps: SendQueueDeps, opts: {
   nowMs: number; sender: SanadMailSender;
   /** Required resolver: this queue never falls back to a real DNS lookup. */
@@ -57,14 +63,14 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
   const now = deps.clock ?? (() => opts.nowMs + Date.now() - started);
   const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 40_000, 40_000);
   const runtimeFresh = deps.runtimeFresh ?? (() => readSanadRuntimeFresh(env, db));
-  const counts = { candidates: 0, sent: 0, dryRun: 0, skipped: 0, released: 0, needsReview: 0, failed: 0 };
+  const counts = { candidates: 0, sent: 0, dryRun: 0, skipped: 0, released: 0, needsReview: 0, failed: 0, gmailHeld: 0 };
   const config = await readDailyConfig(db);
   if (!config.enabled || !config.sendEnabled) return { status: 'send_disabled', ...counts };
   const runtime = await runtimeFresh();
   if (!runtime.enabled || runtime.killed) return { status: 'disabled', ...counts };
-  const allocConfig = await readAllocConfig(db);
-  if (!inWorkingHours(now(), allocConfig, opts.holidays)) return { status: 'outside_hours', ...counts };
-  const sender = selectMailSender(db, opts.sender, env, runtime.dryRun, now);
+  const allocConfig = await readAllocConfig(db), holidays = opts.holidays ?? await readSanadHolidays(db);
+  if (!inWorkingHours(now(), allocConfig, holidays)) return { status: 'outside_hours', ...counts };
+  const sender = selectMailSender(db, opts.sender, runtime.dryRun, now);
   const base = db.collection(ALLOC_COL.allocations).where('state', '==', 'reserved').where('channel', '==', 'email')
     .where('approvedAtMs', '!=', null).orderBy('approvedAtMs');
   // Page past rows this tick cannot use (needs review, paced, over the day cap, already dry-sent): they keep the oldest
@@ -90,7 +96,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
     const claimed = await db.runTransaction(async tx => {
       const s = (await tx.get(stateRef)).data() as SendState | undefined;
       if ((s?.lease?.untilMs ?? 0) > now() || paced(s, a.convId, now(), config)) return false;
-      tx.set(stateRef, { attempts: 0, lastAttemptAtMs: null, ymd: businessYmd(now()), attemptsToday: 0, ...s,
+      tx.set(stateRef, { attempts: 0, lastAttemptAtMs: null, ymd: businessYmd(now()), attemptsToday: 0, ...today(s, now()),
         lease: { token, untilMs: now() + 5 * 60_000 } });
       return true;
     });
@@ -133,7 +139,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       if (!pdf || pdf.contentType !== 'application/pdf' || mailHash(pdf.bytes) !== record.cv.sha256 || !withinBudget()) {
         counts.skipped++; continue;
       }
-      const message = buildMailMessage(record, mailbox);
+      const message = buildMailMessage(record, mailbox, { scope: a.scope, bytes: pdf.bytes });
       // Every switch and customer state, read uncached. Run BEFORE authoriseSend too: a failure after authorisation
       // leaves the slot authorised (day/inbox counters spent) for review, so only a flip inside that last window may.
       // 'pre' leaves STOP / erasure / consent / subscription to authoriseSend, which RELEASES the item for good.
@@ -149,7 +155,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         const sub = subscription.data();
         const [daily, freshRuntime, hours] = await Promise.all([readDailyConfig(db), runtimeFresh(), readAllocConfig(db)]);
         const systemBlocked = !daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed
-          || (sender.kind !== 'dry' && freshRuntime.dryRun) || !inWorkingHours(now(), hours, opts.holidays)
+          || (sender.kind !== 'dry' && freshRuntime.dryRun) || !inWorkingHours(now(), hours, holidays)
           || (a.scope === 'test' && !daily.testScope) || !c || c.subjectId !== record.subjectId
           || suppressedNow || !!barrier.data()?.revoked
           || current?.applicationId !== a.applicationId || current.needsReview || current.approvedAtMs == null
@@ -171,7 +177,10 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       };
       if (sender.kind !== 'dry') {
         if (await blocked('reserved', 'pre')) { counts.skipped++; continue; }
-        const auth = await authoriseSend(db, a.allocId, { owner: token, nowMs: now(), holidays: opts.holidays });
+        // No live Gmail (never connected, disconnected, KMS or Google down): the item waits, nothing is spent.
+        const ready = sender.preflight ? await sender.preflight(a.convId, a.scope) : { ok: true as const };
+        if (!ready.ok) { counts.gmailHeld++; continue; }
+        const auth = await authoriseSend(db, a.allocId, { owner: token, nowMs: now(), holidays });
         if (auth.status !== 'authorised') { counts.skipped++; continue; }
         fence = auth.fence;
         if (auth.applicationId !== a.applicationId || auth.applyInbox !== mailbox) { counts.skipped++; continue; }
@@ -182,8 +191,8 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         const freshConfig = await readDailyConfig(db, tx);
         if (s?.lease?.token !== token || s.lease.untilMs <= now() || !freshConfig.enabled || !freshConfig.sendEnabled
           || paced(s, a.convId, now(), freshConfig)) return false;
-        tx.update(stateRef, { attempts: s.attempts + 1, lastAttemptAtMs: now(), ymd: businessYmd(now()),
-          attemptsToday: (s.ymd === businessYmd(now()) ? s.attemptsToday : 0) + 1 });
+        const day = today(s, now())!;
+        tx.update(stateRef, { attempts: day.attempts + 1, lastAttemptAtMs: now(), ymd: day.ymd, attemptsToday: day.attemptsToday + 1 });
         return true;
       });
       if (!attempt) { counts.skipped++; continue; }
