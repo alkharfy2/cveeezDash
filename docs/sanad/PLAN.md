@@ -382,7 +382,11 @@ Staff-only preparation; it may run in parallel from B onward (F27).
     - Checked on prod: `null` + same-origin is accepted; `null` alone, `null` + cross-site, a foreign origin and same-site (dash) are refused.
     - Lesson: every test before this one used curl, which never sends `Origin: null`.
   - **Staff L5 ✅ 2026-11-26 10:03 (Cairo).** The owner connected alkharfy.khalifa2@gmail.com from the dashboard link and pressed «إرسال تجريبي». The email + `Sanad-test.pdf` arrived at alkharfy@outlook.com and show in the Gmail Sent folder. No Sanad errors in the logs.
-    - ⚠️ Outlook.com put it in **Junk**, and Outlook blocks attachments in Junk. Not judged yet from one test email (first contact, "test" wording, 924-byte PDF). The owner's next step: check SPF/DKIM/DMARC in the message source.
+    - ⚠️ Outlook.com put it in **Junk**, and Outlook blocks attachments in Junk. Message source checked:
+      - SPF, DKIM (d=gmail.com), DMARC and compauth all **pass**; BCL 0.
+      - **SCL 5** from the content/reputation filter (`OFR:SpamFilterAuthJ`). So authentication is clean, and the cause is content or first contact.
+      - The smoke email says "test" and "Gmail API", carries a 924-byte PDF, and is the first message ever between the two addresses. Gmail rewrote the MIME (its own boundary) and added the standard `gmailapi.google.com … HTTPREST` Received line.
+      - If the owner marks it "Not junk", later tests to that inbox stop being a fair placement test.
     - Phase J pilot must measure where real applications land (Junk vs Inbox) before scaling.
   - Still open: the real-device in-app browser check (WhatsApp/Facebook on Android, iPhone), then «Publish app» + verification.
 - **Exit check (staff, L5):** on `/dashboard/sanad/gmail` «لينك ربط حسابي» → open on an Android phone from WhatsApp and from Facebook (expect «افتح في Chrome»), and on an iPhone → connect → «إرسال تجريبي» → the email + PDF arrive in the staff test inbox and show in the sender's Sent folder. Then submit verification (`GOOGLE_VERIFICATION.md`).
