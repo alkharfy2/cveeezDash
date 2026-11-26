@@ -159,8 +159,14 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
     // revoked it at the request (#71); this retries a failure.
     await endGmailForErasure(db, convId, subjects, { config: readGmailConfig(), nowMs });
     // K4 inventory: the seat waitlist entry (an erasure covers only an entry made before the request).
-    const waitRef = db.collection(SANAD_WAITLIST_COLLECTION).doc(convId), wait = (await waitRef.get()).data();
-    if (wait && (reason === 'retention' || !(wait.atMs > requestMs!))) await deleteRefs(db, [waitRef]);
+    const waitRef = db.collection(SANAD_WAITLIST_COLLECTION).doc(convId), waitSnap = await waitRef.get(), wait = waitSnap.data();
+    if (wait && (reason === 'retention' || !(wait.atMs > requestMs!))) {
+      try { await waitRef.delete({ lastUpdateTime: waitSnap.updateTime! }); }
+      catch (error) {
+        // A staff re-add after this read belongs to a fresh start; never delete the replacement.
+        if ((error as { code?: number }).code !== 9) throw error; // FAILED_PRECONDITION
+      }
+    }
     const ref = conversationRef(db, convId);
     result.messages = await deleteBatches(db, reason === 'retention' ? ref.collection('messages')
       : ref.collection('messages').where('atMs', '<=', requestMs));

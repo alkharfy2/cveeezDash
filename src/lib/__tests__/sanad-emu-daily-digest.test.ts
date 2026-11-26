@@ -18,7 +18,9 @@ import { initialFunnelState } from '../sanad/funnel/engine';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { dispatchSanadOutbox, type DispatchDeps } from '../sanad/gateway/dispatch';
 import { recordSanadAck, markSessionInflight } from '../sanad/gateway/acks';
-import { gatewayInboundId } from '../sanad/gateway/ids';
+import { gatewayInboundId, gatewayMessageRef } from '../sanad/gateway/ids';
+import { DIGEST_CLARIFY } from '../sanad/funnel/copy';
+import { replyToDaily } from '../sanad/daily/replies';
 import { purgeConversation } from '../sanad/funnel/purge';
 
 const ymd = '2026-11-23', nowMs = cairoAt(ymd, '10:00');
@@ -83,9 +85,9 @@ async function fixture(db: Firestore) {
     const gateway = transport === 'gateway' ? { gatewayConversationId: gatewayId, session, workId: null, messageDocId: null, storedFileId: null } : undefined;
     return { convId, ref, digestRef, gatewayId, item, allocations,
       digest: async () => (await digestRef.get()).data() as Digest,
-      send: (text: string, atMs = nowMs + 60_000) => runFunnelTurn({ db, blobStore, env, runtime, nowMs: atMs }, {
+      send: (text: string, atMs = nowMs + 60_000, quotedRef?: string) => runFunnelTurn({ db, blobStore, env, runtime, nowMs: atMs }, {
         transport, chatKey, numberKey, gateway, input: { kind: 'inbound', adLead: false, message: {
-          id: `synthetic-inbound-${++serial}`, atMs, kind: 'text', text, file: null,
+          id: `synthetic-inbound-${++serial}`, atMs, kind: 'text', text, file: null, ...(quotedRef ? { quotedRef } : {}),
         } },
       }),
     };
@@ -210,6 +212,43 @@ async function main() {
     const answer = await c.send('ولا واحدة'); assert(answer.status === 'ok'); assert.deepEqual(answer.replies, [{ kind: 'text', text: 'تمام، مش هقدّم على حاجة النهارده.' }]);
     for (const a of c.allocations) { const row = (await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data(); assert.equal(row?.state, 'released'); assert.equal(row?.releaseReason, 'declined'); }
   });
+  for (const [name, quoted, approve] of [
+    ['quoted yesterday digest item one clarifies without approving either delivered list', 'yesterday', false],
+    ['quoted today digest item one approves only the chosen item from today', 'today', true],
+    ['unquoted item one keeps approving today with two delivered digests', 'unquoted', true],
+    ['unknown quoted message item one clarifies without approving today', 'unknown', false],
+  ] as const) await scenario(name, async f => {
+    const c = await f.customer(); const today = await c.item(); await f.run();
+    const digest = await c.digest(), yesterday = await c.item();
+    const oldDay = '2026-11-22', oldAtMs = cairoAt(oldDay, '09:10');
+    const oldRef = gatewayMessageRef(session, 'true_201555555555@c.us_yesterday-key', env);
+    const todayRef = gatewayMessageRef(session, 'today-key', env);
+    await f.db.doc(`sanad_allocations/${yesterday.allocId}`).update({ digestYmd: oldDay, digestDeliveredAtMs: oldAtMs });
+    await f.db.doc(`sanad_allocations/${today.allocId}`).update({ digestDeliveredAtMs: nowMs });
+    await f.db.doc(`sanad_digests/${digestIdFor(c.convId, oldDay)}`).set({ ...digest, ymd: oldDay,
+      createdAtMs: oldAtMs, turnCommittedAtMs: oldAtMs, deliveredAtMs: oldAtMs, messageRef: oldRef,
+      items: [{ ...digest.items[0], allocId: yesterday.allocId, applicationId: yesterday.applicationId }] });
+    await c.digestRef.update({ deliveredAtMs: nowMs, messageRef: todayRef });
+    const ref = quoted === 'yesterday' ? oldRef : quoted === 'today' ? todayRef
+      : quoted === 'unknown' ? gatewayMessageRef(session, 'not-a-list', env) : undefined;
+    const answer = await c.send('1', nowMs + 60_000, ref);
+    assert(answer.status === 'ok');
+    if (!approve) assert.deepEqual(answer.replies, [{ kind: 'text', text: DIGEST_CLARIFY }]);
+    assert.equal((await f.db.doc(`sanad_allocations/${today.allocId}`).get()).data()?.approvedAtMs !== null, approve);
+    assert.equal((await f.db.doc(`sanad_allocations/${yesterday.allocId}`).get()).data()?.approvedAtMs, null);
+  });
+  await scenario('quoted old digest all none and cancel never mutate today allocations', async f => {
+    const c = await f.customer(); const a = await c.item(); await f.run();
+    const oldRef = gatewayMessageRef(session, 'old-digest-key', env), digest = await c.digest();
+    await f.db.doc(`sanad_digests/${digestIdFor(c.convId, '2026-11-22')}`).set({ ...digest,
+      ymd: '2026-11-22', deliveredAtMs: nowMs - 86_400_000, messageRef: oldRef });
+    for (const text of ['كله', 'لا', 'الغي 1']) {
+      assert.equal(await replyToDaily(f.db, c.convId, text, { nowMs, inboundAtMs: nowMs,
+        inboundId: 'synthetic-quoted-control', quotedRef: oldRef }), DIGEST_CLARIFY);
+      assert.equal((await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data()?.state, 'reserved');
+      assert.equal((await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data()?.approvedAtMs, null);
+    }
+  });
   await scenario('deadline refusal is honest; tomorrow cannot approve yesterday; unknown counter applies', async f => {
     const c = await f.customer(); await c.item(); await f.run();
     const late = await c.send('1', cairoAt(ymd, '17:01')); assert(late.status === 'ok'); assert.deepEqual(late.replies, [{ kind: 'text', text: 'رقم 1 خلص ميعاده' }]);
@@ -261,6 +300,7 @@ async function main() {
       } };
     assert.equal((await dispatchSanadOutbox(dispatch, { gatewayConversationId: c.gatewayId })).sent, 1);
     assert.equal((await c.digest()).deliveredAtMs, atMs);
+    assert.equal((await c.digest()).messageRef, gatewayMessageRef(session, providerMessageId, env));
   });
   await scenario('purge removes private digest mapping for the erased subject', async f => {
     const c = await f.customer(); await c.item(); await f.run(); await c.send('امسح بياناتي');

@@ -2,6 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { cardReply, collectDone, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
+import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport } from '../sanad/funnel/grammar';
 
 const words = (s: string): string[] => s.split(' · ');
 function variants(s: string): string[] {
@@ -16,6 +17,44 @@ function check<T>(fn: (text: string) => T, cases: string, expected: T, phrase = 
 }
 
 async function main(): Promise<void> {
+  for (const marker of ['👎', '❌', '✖', '✖️', '🚫', '⛔', '🙅', '👎🏽', '🙅🏿‍♀️']) {
+    for (const text of [`1 ${marker}`, `${marker} 1`, `كله ${marker}`]) assert.equal(digestSelection(text), null, text);
+    assert.equal(autopilotCancel(`الغي 1 ${marker}`), null);
+    assert.equal(outcomeReport(`انترفيو 1 ${marker}`), null);
+    assert.equal(outcomeReport(`اه 1 ${marker}`), null);
+  }
+  for (const emoji of ['👍', '✅', '🙏', '👍🏽', '…']) assert.deepEqual(digestSelection(`1 3 ${emoji}`), { kind: 'numbers', numbers: [1, 3] });
+  console.log('negative emoji never approve cancel or record numbered outcomes');
+
+  for (const mark of ['\u200B', '\u200C', '\u200D', '\u200E', '\u200F', '\u061C', '\uFEFF', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2066', '\u2067', '\u2068', '\u2069']) {
+    assert.deepEqual(digestSelection(`١${mark}`), { kind: 'numbers', numbers: [1] });
+    assert.deepEqual(digestSelection(`۱!${mark}`), { kind: 'numbers', numbers: [1] });
+    assert(gmailDisconnectRequest(`افصل الإيميل!${mark}`));
+    assert.deepEqual(bounceReport(`الإيميل رجع ٢!${mark}`), { n: 2 });
+    assert.deepEqual(autopilotCancel(`الغي ٢!${mark}`), { numbers: [2] });
+    assert(autopilotStart(`شغّل التلقائي${mark}`));
+    assert.equal(autopilotReply(`١${mark}`), '1');
+  }
+  console.log('invisible marks are removed before daily command punctuation');
+
+  for (const text of ['وقّف التلقائي.', 'بطّل التلقائي ✅', 'وقّف التلقائي!\u200F', 'وقف التلقائي 🙏🏽\u061C']) assert(autopilotStop(text), text);
+  for (const text of ['شغّل التلقائي.', 'شغل التلقائي ✅', '1 👍', '1.', 'تمام', 'اه', 'موافق']) {
+    assert.equal(autopilotStart(text), false, text); assert.equal(autopilotReply(text), null, text);
+  }
+  assert.equal(autopilotStop('وقّف التلقائي بكرة'), false);
+  console.log('decorated autopilot stop keeps activation consent grammar strict');
+
+  for (const text of ['قدّمت 1', 'قدمت ١', 'قدمت رقم ۱!\u200F']) assert.deepEqual(kitSubmission(text), { kind: 'numbers', numbers: [1] });
+  assert.deepEqual(kitSubmission('قدمت ١ و ۲ ✅\u200F'), { kind: 'numbers', numbers: [1, 2] });
+  assert.deepEqual(kitSubmission('قدّمت.\u200F'), { kind: 'which' });
+  for (const text of ['هقدم 1', 'قدمت 0', 'قدمت كله', 'قدمت 1 👎', 'قدمت 9007199254740992']) assert.equal(kitSubmission(text), null, text);
+  console.log('kit submission grammar accepts numbered reports and asks for missing numbers');
+
+  for (const text of ['قدمت على 2', 'قدّمت ع 2', 'قدمت على رقم 2']) {
+    assert.deepEqual(kitSubmission(text), { kind: 'numbers', numbers: [2] });
+  }
+  console.log('kit submission accepts Arabic prepositions before the application number');
+
   for (const [post, expected] of [
     ['مطلوب محاسب تكاليف للعمل في مصنع بالقاهرة بخبرة ثلاث سنوات وإجادة برنامج Excel. للتقديم ارسل CV إلى hr@synthetic.test', true],
     ['We are hiring a civil engineer for our Cairo office, with three years of experience. Send your CV to hr@synthetic.test', true],

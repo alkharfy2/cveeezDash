@@ -9,7 +9,7 @@
  * - Test-scope (staff) items go to a staff test inbox from `SANAD_GMAIL_TEST_INBOXES`, never to the employer.
  */
 import type { DocumentReference, Firestore } from 'firebase-admin/firestore';
-import { mailHash, type SanadMailMessage, type SanadMailSender, type SanadPreflight, type SanadSendOutcome } from '../daily/sender';
+import { finalMailAuthorisation, mailHash, type SanadMailMessage, type SanadMailSender, type SanadPreflight, type SanadSendOutcome } from '../daily/sender';
 import { parseMailbox } from '../jobs/verify';
 import { sanadLog } from '../redact';
 import type { GmailConfig } from './config';
@@ -21,7 +21,7 @@ type Env = Record<string, string | undefined>;
 export const MAIL_ATTEMPTS = 'sanad_mail_attempts';
 export interface MailAttempt {
   applicationId: string; convId: string; scope: 'live' | 'test'; toDomain: string;
-  state: 'sending' | 'sent' | 'failed' | 'ambiguous'; gmailId: string | null; code: string | null;
+  state: 'sending' | 'sent' | 'failed' | 'ambiguous' | 'aborted'; gmailId: string | null; code: string | null;
   startedAtMs: number; doneAtMs: number | null;
 }
 export function testInboxes(env: Env = process.env): string[] {
@@ -31,9 +31,10 @@ export function testInboxes(env: Env = process.env): string[] {
 export interface GmailSenderDeps {
   db: Firestore; config: GmailConfig; env?: Env; now?: () => number; sendTimeoutMs?: number;
 }
-type Access = { ok: true; token: string; generation: number } | { ok: false; code: string };
+type Access = { ok: true; token: string; generation: number; subHash: string } | { ok: false; code: string };
 const definite = (code: string): SanadSendOutcome => ({ result: 'failed_definite', code });
 const ambiguous = (code: string): SanadSendOutcome => ({ result: 'ambiguous', code });
+const aborted = (code: string): SanadSendOutcome => ({ result: 'aborted', code });
 
 export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
   const { db, config } = deps, env = deps.env ?? process.env, now = deps.now ?? Date.now;
@@ -43,7 +44,7 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
     const t = await readGmailToken(db, ownerId);
     if (!t || t.status !== 'connected' || !t.sealed || !t.scopes.includes(GMAIL_SEND_SCOPE)) return { ok: false, code: 'gmail_not_connected' };
     const hit = cache.get(ownerId);
-    if (hit && hit.generation === t.generation && hit.untilMs > now()) return { ok: true, token: hit.token, generation: t.generation };
+    if (hit && hit.generation === t.generation && hit.untilMs > now()) return { ok: true, token: hit.token, generation: t.generation, subHash: t.subHash };
     const disconnect = async (reason: string): Promise<Access> => {
       cache.delete(ownerId);
       await markDisconnected(db, ownerId, { generation: t.generation, reason, nowMs: now() });
@@ -68,7 +69,7 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
     if (typeof r.body?.scope === 'string' && !normaliseScopes(r.body.scope).includes(GMAIL_SEND_SCOPE)) return disconnect('scope_removed');
     const ttl = typeof r.body?.expires_in === 'number' ? r.body.expires_in : 3600;
     cache.set(ownerId, { token, untilMs: now() + Math.max(0, ttl - 120) * 1000, generation: t.generation });
-    return { ok: true, token, generation: t.generation };
+    return { ok: true, token, generation: t.generation, subHash: t.subHash };
   }
 
   async function settle(ref: DocumentReference, patch: Partial<MailAttempt>) {
@@ -81,9 +82,9 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
     async preflight(convId, scope): Promise<SanadPreflight> {
       if (scope === 'test' && !testInboxes(env).length) return { ok: false, code: 'no_test_inbox' };
       const a = await access(convId);
-      return a.ok ? { ok: true } : a;
+      return a.ok ? { ok: true, grant: { generation: a.generation, subHash: a.subHash } } : a;
     },
-    async send(convId: string, m: SanadMailMessage): Promise<SanadSendOutcome> {
+    async send(convId: string, m: SanadMailMessage, authorise: () => Promise<boolean>): Promise<SanadSendOutcome> {
       if (!/^[A-Za-z0-9_-]{1,240}$/.test(m.applicationId)) return definite('invalid_message');
       const to = m.scope === 'test' ? testInboxes(env)[0] ?? null : parseMailbox(m.to);
       if (!to) return definite(m.scope === 'test' ? 'no_test_inbox' : 'invalid_recipient');
@@ -94,15 +95,28 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
         raw = Buffer.from(buildMime({ to, subject: m.subject, body: m.body,
           attachment: { fileName: m.attachment.fileName, bytes, contentType: 'application/pdf' } }), 'utf8').toString('base64url');
       } catch (error) { return definite(error instanceof SanadMimeError ? error.code : 'mime_failed'); }
-      const a = await access(convId);
-      if (!a.ok) return definite(a.code);
+      let a: Access;
+      try { a = await access(convId); }
+      catch { return aborted('token_unavailable'); }
+      if (!a.ok) return aborted(a.code);
       const ref = db.collection(MAIL_ATTEMPTS).doc(m.applicationId);
       try {
-        await ref.create({ applicationId: m.applicationId, convId, scope: m.scope, toDomain: to.split('@')[1], state: 'sending',
-          gmailId: null, code: null, startedAtMs: now(), doneAtMs: null } satisfies MailAttempt);
-      } catch {
-        // Already attempted (or the record could not be written): never a second Gmail call for this application.
-        return ambiguous('already_attempted');
+        await db.runTransaction(async tx => {
+          const prior = (await tx.get(ref)).data() as MailAttempt | undefined;
+          // Only a definite pre-HTTP abort can be reclaimed. Sending/unknown attempts are never retried.
+          if (prior && prior.state !== 'aborted') throw new Error('already_attempted');
+          const attempt: MailAttempt = { applicationId: m.applicationId, convId, scope: m.scope, toDomain: to.split('@')[1], state: 'sending',
+            gmailId: null, code: null, startedAtMs: now(), doneAtMs: null };
+          if (prior) tx.set(ref, attempt); else tx.create(ref, attempt);
+        });
+      } catch (error) {
+        // A prior attempt may have sent. A failed write in this invocation never crossed HTTP.
+        return error instanceof Error && error.message === 'already_attempted'
+          ? ambiguous('already_attempted') : aborted('attempt_write_failed');
+      }
+      if (!await finalMailAuthorisation(authorise)) {
+        await settle(ref, { state: 'aborted', code: 'authorisation_refused' });
+        return { result: 'aborted', code: 'authorisation_refused' };
       }
       let res: Response;
       try {

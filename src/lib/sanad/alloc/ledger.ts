@@ -435,6 +435,37 @@ export async function completeSend(db: Firestore, allocId: string, opts: { fence
     return finishSend(db, tx, a, { ...opts, by: a.authOwner ?? 'sender' });
   });
 }
+/** Definitely never crossed the transport boundary: keep approval and reservations while a switch is off. */
+export async function cancelAuthorisation(db: Firestore, allocId: string, opts: { fence: number; nowMs: number }): Promise<SimpleResult> {
+  return db.runTransaction(async tx => {
+    const a = await readAllocation(db, tx, allocId);
+    if (!a || a.authFence !== opts.fence) return { status: 'stale' };
+    if (a.state === 'reserved') return { status: 'already' };
+    if (a.state !== 'authorised' || a.needsReview || a.authorisedAtMs == null || !a.inboxKey) return { status: 'stale' };
+    const slots = await readSlots(db, tx, a, opts.nowMs);
+    if (!slots) return refused('ambiguous_identity');
+    const inboxRef = db.doc(`${ALLOC_COL.inbox}/${scopedKey(a.scope, a.inboxKey)}`);
+    const dayRef = db.doc(`${ALLOC_COL.customerDay}/${customerDayKey(a.scope, a.convId, businessYmd(a.authorisedAtMs))}`);
+    const [inboxSnap, daySnap] = await tx.getAll(inboxRef, dayRef);
+    const inbox = inboxSnap.data() as InboxLedger | undefined, day = daySnap.data() as CustomerDayLedger | undefined;
+    if (inbox) {
+      const sends = [...inbox.sends], index = sends.indexOf(a.authorisedAtMs);
+      if (index >= 0) sends.splice(index, 1);
+      const customers = { ...inbox.customers };
+      if (customers[a.convId] === a.authorisedAtMs) delete customers[a.convId];
+      tx.set(inboxRef, { ...inbox, sends, customers });
+    }
+    if (day) tx.set(dayRef, { ...day, sends: Math.max(0, day.sends - 1) });
+    const holder = slots.vacancy.holders[a.allocId];
+    if (holder) holder.atMs = holder.reservedAtMs ?? a.createdAtMs;
+    for (const entry of slots.employer.roles[a.roleId] ?? []) if (entry.allocId === a.allocId)
+      entry.atMs = entry.reservedAtMs ?? a.createdAtMs;
+    writeSlots(tx, a, slots, 'reserved', opts.nowMs);
+    tx.update(allocRef(db, allocId), { state: 'reserved', authOwner: null, authLeaseUntilMs: null, authorisedAtMs: null,
+      updatedAtMs: opts.nowMs, history: historyFor(a, { state: 'reserved', atMs: opts.nowMs, by: 'cancel_authorisation' }) });
+    return { status: 'updated' };
+  });
+}
 export async function resolveReview(db: Firestore, allocId: string, opts: { verdict: 'sent' | 'not_sent'; by: string; nowMs: number }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
     const a = await readAllocation(db, tx, allocId);

@@ -17,7 +17,8 @@ import {
   readGmailToken, retryPendingRevokes, revokeGmail, staffOwnerId, startConnect,
 } from '../sanad/gmail/oauth';
 import { openSecret, tokenAad } from '../sanad/gmail/token-crypto';
-import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, fakeIdToken, fakeKek, startFakeGoogle, type FakeGoogle } from './sanad-gmail-fixtures';
+import { MAIL_ATTEMPTS } from '../sanad/gmail/sender';
+import { afterMailAttemptWrite, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, fakeIdToken, fakeKek, startFakeGoogle, type FakeGoogle } from './sanad-gmail-fixtures';
 
 // C2 (L3): the whole connect flow against the Firestore emulator and a loopback Google.
 const nowMs = Date.parse('2026-11-24T10:00:00Z');
@@ -278,6 +279,24 @@ async function main() {
     assert.equal(await revokeGmail(f.db, staff, { config: f.config, nowMs: nowMs + 2000, reason: 'staff' }), 'revoked');
     assert.equal(f.google.grants.get('1300')?.revoked, true, 'last owner revokes at Google');
   });
+  await scenario('twenty retained revoked token rows cannot hide a connected owner of the shared Google grant', async f => {
+    const staff = staffOwnerId('LiveOwnerBehindRevokedRows')!, convId = await f.customer();
+    for (const owner of [staff, convId]) {
+      const b = await f.begin(owner);
+      await f.finish(b.state, b.start.cookie, f.google.issueCode({ challenge: b.challenge, sub: '1350' }));
+    }
+    const token = (await readGmailToken(f.db, convId))!, batch = f.db.batch();
+    for (let n = 0; n < 20; n++) batch.set(f.db.doc(`${OAUTH.tokens}/000-revoked-${n}`), {
+      ...token, ownerId: `000-revoked-${n}`, status: 'revoked', sealed: null,
+    });
+    await batch.commit();
+    assert.equal(await revokeGmail(f.db, convId, { config: f.config, nowMs, reason: 'customer' }), 'revoked');
+    assert.equal(f.google.requests.filter(r => r.path === '/revoke').length, 0);
+    assert.equal(f.google.grants.get('1350')?.revoked, false);
+    assert.equal((await readGmailToken(f.db, staff))?.status, 'connected');
+    await revokeGmail(f.db, staff, { config: f.config, nowMs, reason: 'staff' });
+    assert.equal(f.google.grants.get('1350')?.revoked, true, 'the last live owner still revokes');
+  });
 
   await scenario('a revoke racing a same-account reconnect marks the new connection disconnected', async f => {
     const convId = await f.customer(), first = await f.begin(convId);
@@ -332,6 +351,32 @@ async function main() {
     const view = await gmailAdminView(f.db, uid, { config: f.config, env: smokeEnv, nowMs });
     assert.deepEqual([view.configured, view.testInboxes, view.me?.status, view.smokeToday, view.counts.connected], [true, 1, 'connected', 5, 1]);
   });
+  async function lateSmoke(name: string, control: 'kill' | 'disconnect' | 'replace' | 'disabled') {
+    await scenario(name, async f => {
+      const uid = 'LateSmokeAuthorisation', owner = staffOwnerId(uid)!, b = await f.begin(owner);
+      await f.finish(b.state, b.start.cookie, f.google.issueCode({ challenge: b.challenge, sub: '1650' }));
+      const smokeEnv = { ...env, SANAD_GMAIL_TEST_INBOXES: 'team-inbox@example.test' };
+      let changed = false;
+      const db = afterMailAttemptWrite(f.db, async () => {
+        const attempts = await f.db.collection(MAIL_ATTEMPTS).where('convId', '==', owner).get();
+        if (changed || !attempts.docs.some(d => d.data().state === 'sending')) return;
+        changed = true;
+        if (control === 'kill') await f.db.doc('sanad_config/runtime').set({ killed: true });
+        if (control === 'disabled') smokeEnv.SANAD_ENABLED = 'false';
+        if (control === 'disconnect') await f.db.doc(`${OAUTH.tokens}/${owner}`).update({ status: 'disconnected', sealed: null });
+        if (control === 'replace') await f.db.doc(`${OAUTH.tokens}/${owner}`).update({ generation: 2, subHash: 'replacement' });
+      });
+      const result = await staffSmokeSend(db, uid, { config: f.config, env: smokeEnv, nowMs });
+      assert(changed); assert.equal(result.status, 'failed');
+      assert.equal(f.google.requests.filter(r => r.path === '/gmail/v1/users/me/messages/send').length, 0);
+      const attempts = await f.db.collection(MAIL_ATTEMPTS).get();
+      assert.equal(attempts.docs[0].data().state, 'aborted');
+    });
+  }
+  await lateSmoke('staff smoke rechecks global kill committed during the Gmail attempt write', 'kill');
+  await lateSmoke('staff smoke rechecks disconnected grant committed during the Gmail attempt write', 'disconnect');
+  await lateSmoke('staff smoke rejects a replaced preflight grant at the final Gmail boundary', 'replace');
+  await lateSmoke('staff smoke rechecks runtime enabled at the final Gmail transport boundary', 'disabled');
 
   await scenario('staff owner (L5 smoke) + the customer confirmation turn', async f => {
     const staff = staffOwnerId('SyntheticStaff01')!, b = await f.begin(staff);

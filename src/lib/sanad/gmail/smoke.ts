@@ -7,6 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import type { SanadMailMessage } from '../daily/sender';
+import { readSanadRuntimeFresh } from '../config';
 import type { GmailConfig } from './config';
 import { issueConnectLink, OAUTH, readGmailToken, revokeGmail, staffOwnerId, type GmailTokenStatus } from './oauth';
 import { gmailMailSender, testInboxes } from './sender';
@@ -89,7 +90,12 @@ export async function staffSmokeSend(db: Firestore, uid: string, opts: { config:
     body: 'This is a staff test email from Sanad by CVeeez, sent through the Gmail API from the connected staff account.\n\nده إيميل تجربة من سند، اتبعت من حساب Gmail المربوط.',
     attachment: { fileId: 'smoke', fileName: 'Sanad-test.pdf', sha256: createHash('sha256').update(pdf).digest('hex'), bytes: pdf },
   };
-  const outcome = await sender.send(owner, message);
+  const outcome = await sender.send(owner, message, async () => {
+    const [runtime, token] = await Promise.all([readSanadRuntimeFresh(env, db), readGmailToken(db, owner)]);
+    // Staff smoke deliberately ignores customer dry mode, but never a kill or a replaced/disconnected grant.
+    return runtime.enabled && !runtime.killed && token?.status === 'connected'
+      && token.generation === ready.grant?.generation && token.subHash === ready.grant?.subHash;
+  });
   return outcome.result === 'sent' ? { status: 'sent', providerRef: outcome.providerRef }
     : { status: outcome.result === 'ambiguous' ? 'ambiguous' : 'failed', code: outcome.code };
 }

@@ -9,7 +9,8 @@ export async function GET(request: NextRequest) {
   const op = await requireOperator(request);
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const scope = request.nextUrl.searchParams.get('scope') === 'test' ? 'test' : 'live';
+  const scope = request.nextUrl.searchParams.get('scope') ?? 'live';
+  if (scope !== 'live' && scope !== 'test') return NextResponse.json({ error: 'invalid_input' }, { status: 400 });
   try {
     return NextResponse.json(await metricsView(getAdminDb(), Date.now(), { scope }), { headers: { 'Cache-Control': 'no-store' } });
   } catch {

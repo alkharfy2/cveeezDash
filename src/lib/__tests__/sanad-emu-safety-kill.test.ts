@@ -11,6 +11,9 @@ import { digestIdFor } from '../sanad/daily/store';
 import { dispatchSanadOutbox, type DispatchDeps } from '../sanad/gateway/dispatch';
 import { readCustomerKill, setCustomerKill, setRuntimeSwitch } from '../sanad/safety/kill';
 import { resolveSanadRuntime } from '../sanad/config';
+import { cancelAuthorisation } from '../sanad/alloc/ledger';
+import { customerDayKey, scopedKey } from '../sanad/alloc/keys';
+import type { SanadMailSender } from '../sanad/daily/sender';
 import { dailyFixture, env, runtime, session } from './sanad-daily-fixtures';
 
 type Fixture = Awaited<ReturnType<typeof dailyFixture>>;
@@ -132,6 +135,37 @@ async function main() {
     const snapshot = await loadAllocationSnapshot(f.db, { nowMs: f.start, config: { ...DEFAULT_ALLOC_CONFIG, enabled: true }, policy: { ...DEFAULT_MATCH_POLICY } });
     const ids = snapshot.profiles.map(p => p.convId);
     assert(!ids.includes(killed.convId)); assert(ids.includes(kept.convId));
+  });
+  await scenario('late customer and global kills return authorised mail to reserved and send after lift', async f => {
+    for (const scope of ['customer', 'global'] as const) {
+      const x = await f.offer();
+      const flip = async (value: boolean) => {
+        if (scope === 'customer') await kill(f.db, x.convId, value);
+        else await setRuntimeSwitch(f.db, { key: 'killed', value, by: 'admin-slot-b', nowMs: f.start });
+      };
+      const sender: SanadMailSender = { kind: 'gmail', async send(convId, message, authorise) {
+        assert.equal((await f.allocation(x.a.allocId)).state, 'authorised');
+        await flip(true);
+        return f.sender.send(convId, message, authorise);
+      } };
+      const approval = (await f.db.doc(`sanad_tailored/${x.a.applicationId}`).get()).data()?.approval;
+      const before = f.sent.length;
+      await f.run(f.start, { sender });
+      const a = await f.allocation(x.a.allocId);
+      assert.equal(f.sent.length, before); assert.equal(a.state, 'reserved'); assert(a.approvedAtMs !== null);
+      assert.deepEqual((await f.db.doc(`sanad_tailored/${x.a.applicationId}`).get()).data()?.approval, approval);
+      const day = f.db.doc(`sanad_alloc_customer_day/${customerDayKey('live', x.convId, f.ymd)}`);
+      assert.equal((await day.get()).data()?.sends, 0);
+      assert.deepEqual((await f.db.doc(`sanad_alloc_inbox/${scopedKey('live', x.a.inboxKey!)}`).get()).data()?.sends, []);
+      assert.equal((await f.sendState(x.convId)).attemptsToday, 0);
+      assert.equal((await cancelAuthorisation(f.db, a.allocId, { fence: a.authFence, nowMs: f.start })).status, 'already');
+      assert.equal((await day.get()).data()?.sends, 0, 'cancellation is idempotent');
+      await flip(false);
+      await f.run(f.start);
+      assert.equal(f.sent.length, before + 1); assert.equal((await f.allocation(a.allocId)).state, 'consumed');
+      assert.equal((await cancelAuthorisation(f.db, a.allocId, { fence: a.authFence, nowMs: f.start })).status, 'stale');
+      assert.equal((await day.get()).data()?.sends, 1);
+    }
   });
   await scenario('builders: no digest (and no preparation) while killed; the lift lets a later tick build it', async f => {
     const a = await f.offer(undefined, false);

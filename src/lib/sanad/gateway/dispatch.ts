@@ -5,7 +5,7 @@ import { sanadIdKey } from '../funnel/ids';
 import { sanadLog } from '../redact';
 import { gatewaySendAddress } from '@/lib/gateway/normalize';
 import { parseGatewaySessions } from './config';
-import { gatewayInboundId } from './ids';
+import { gatewayInboundId, gatewayMessageRef } from './ids';
 import { flipToHuman, textHash, type GatewaySanadField } from './ownership';
 import { ackStateFromIndex, markSessionInflight, SANAD_ACKS_COLLECTION, type AckIndex } from './acks';
 import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, readFileForSubject } from '../storage/files';
@@ -15,6 +15,9 @@ import { readDailyConfig } from '../daily/config';
 import { businessYmd } from '@/lib/tz';
 import { applyKitDelivery, recordSummaryDelivery } from '../daily/summary-delivery';
 import { readCustomerKill } from '../safety/kill';
+import type { Summary } from '../daily/types';
+import type { Allocation } from '../alloc/types';
+import type { TailoredRecord } from '../cv/application';
 
 export interface SanadOutboxEntry {
   digestId?: string;
@@ -215,6 +218,19 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const digestRef = entry.digestId ? db.collection('sanad_digests').doc(entry.digestId)
               : entry.summaryId ? db.collection('sanad_summaries').doc(entry.summaryId) : null;
             const digest = digestRef ? (await tx.get(digestRef)).data() : null;
+            if (!reason && entry.kitApplicationId) {
+              const kit = entry.summaryId ? (digest as Summary | null)?.kits?.find(k => k.applicationId === entry.kitApplicationId) : undefined;
+              const [allocation, tailored, conv] = kit ? await tx.getAll(db.doc(`sanad_allocations/${kit.allocId}`),
+                db.doc(`sanad_tailored/${kit.applicationId}`), db.doc(`sanad_conversations/${entry.convId}`)) : [];
+              const a = allocation?.data() as Allocation | undefined, record = tailored?.data() as TailoredRecord | undefined;
+              if (!kit || digest?.convId !== entry.convId || digest?.subjectId !== conv?.data()?.subjectId
+                || a?.convId !== entry.convId || a?.applicationId !== kit.applicationId || a.channel !== 'kit'
+                || (a.state !== 'reserved' && (!!entry.document || a.state !== 'delivered'))
+                || (a.state === 'reserved' && (a.deliverDeadlineMs == null || a.deliverDeadlineMs <= deps.now()))
+                || record?.applicationId !== kit.applicationId || record.convId !== entry.convId || record.subjectId !== digest?.subjectId
+                || record.status !== 'ready' || record.contentHash !== kit.contentHash || record.approval?.contentHash !== kit.contentHash
+                || record.review?.verdict === 'rejected') reason = 'kit_unavailable';
+            }
             if (!reason && digestRef) {
               const daily = await readDailyConfig(db, tx);
               if (!daily.enabled) reason = 'daily_disabled';
@@ -247,7 +263,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             };
             if (reason) {
               releaseReservation();
-              if (digestRef && digest?.status === 'built' && digest.deliveredAtMs === undefined) tx.update(digestRef, { status: 'skipped', reason });
+              if (reason !== 'kit_unavailable' && digestRef && digest?.status === 'built' && digest.deliveredAtMs === undefined) tx.update(digestRef, { status: 'skipped', reason });
               tx.update(refFor(entry), { status: 'cancelled', reason, lease: null }); return { cancelled: true };
             }
             if (typeof health?.haltedUntilMs === 'number' && health.haltedUntilMs > deps.now()) {
@@ -380,7 +396,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const conversation = await tx.get(gatewayFor(entry));
           const review = entry.document?.masterReview;
           const funnelRef = db.collection('sanad_conversations').doc(entry.convId);
-          const funnel = review ? (await tx.get(funnelRef)).data() : null;
+          const funnel = review || entry.kind === 'reply' ? (await tx.get(funnelRef)).data() : null;
           const ackRef = providerMessageId ? db.collection(SANAD_ACKS_COLLECTION).doc(gatewayInboundId(entry.session, providerMessageId, env)) : null;
           const early = ackRef ? (await tx.get(ackRef)).data() as AckIndex | undefined : undefined;
           const dailyRef = entry.kind === 'proactive' ? dailyFor(entry, current.reservationDay) : null;
@@ -388,6 +404,22 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const delivered = early ? ackStateFromIndex(early).ack : undefined;
           if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
           if (entry.summaryId && delivered && delivered.level >= 2) await recordSummaryDelivery(db, tx, entry.id, entry, delivered.atMs);
+          // Keep only the opaque message key on the list. Kit follow-ups are not the numbered summary.
+          const listRef = entry.digestId ? db.doc(`sanad_digests/${entry.digestId}`)
+            : entry.summaryId && !entry.kitApplicationId && !entry.document && entry.index === 0
+              ? db.doc(`sanad_summaries/${entry.summaryId}`) : null;
+          if (listRef && providerMessageId) tx.update(listRef, { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) });
+          if (entry.summaryId && entry.kitApplicationId && providerMessageId) {
+            tx.update(db.doc(`sanad_summaries/${entry.summaryId}`), {
+              [`kitRefs.${gatewayMessageRef(entry.session, providerMessageId, env)}`]: entry.kitApplicationId,
+            });
+          }
+          // Bind the pending question to its own reply turn, never an unrelated or superseded outbound.
+          const pendingBounce = funnel?.bounceClarify;
+          if (providerMessageId && entry.kind === 'reply' && entry.index === 0 && !entry.document
+            && pendingBounce?.subjectId === funnel?.subjectId && pendingBounce?.inboundId === entry.turnKey) {
+            tx.update(funnelRef, { 'bounceClarify.messageRef': gatewayMessageRef(entry.session, providerMessageId, env) });
+          }
           if (review && funnel?.state?.master?.hash === review.hash && funnel.state.master.version === review.version) {
             tx.update(funnelRef, { 'state.master.offered': { ...review, sentAtMs: deps.now() } });
           }

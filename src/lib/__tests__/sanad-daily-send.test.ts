@@ -43,19 +43,19 @@ async function main() {
     }),
   } as unknown as Firestore;
   const dry = dryMailSender(db, () => 1234);
-  assert.deepEqual(await dry.send('synthetic-conv', message), { result: 'sent', providerRef: 'dry:synthetic-application' });
+  assert.deepEqual(await dry.send('synthetic-conv', message, async () => true), { result: 'sent', providerRef: 'dry:synthetic-application' });
   const stored = rows.get('sanad_dry_sends/synthetic-application')!;
   assert.deepEqual(stored, { applicationId: message.applicationId, convId: 'synthetic-conv', toDomain: 'example.test',
     subjectHash: mailHash(message.subject), bodyHash: mailHash(message.body), attachmentSha256: message.attachment.sha256, atMs: 1234 });
   const json = JSON.stringify(stored);
   for (const forbidden of [message.to, message.subject, message.body, 'private-recipient', 'synthetic-file']) assert(!json.includes(forbidden));
-  await dryMailSender(db, () => 9999).send('synthetic-conv', message);
+  await dryMailSender(db, () => 9999).send('synthetic-conv', message, async () => true);
   assert.equal(rows.size, 1); assert.equal(stored.atMs, 1234);
   let wetCalls = 0;
   const fake: SanadMailSender = { kind: 'gmail', send: async () => { wetCalls++; return { result: 'sent', providerRef: 'fake' }; } };
   // dryRun comes from resolveSanadRuntime: false only in production with every real-send switch set.
   const dryRuntime = selectMailSender(db, fake, true, () => 1234);
-  assert.equal(dryRuntime.kind, 'dry'); await dryRuntime.send('synthetic-conv', message); assert.equal(wetCalls, 0);
+  assert.equal(dryRuntime.kind, 'dry'); await dryRuntime.send('synthetic-conv', message, async () => true); assert.equal(wetCalls, 0);
   assert.equal(selectMailSender(db, null, false).kind, 'dry', 'no Gmail configured → dry even when real sends are allowed');
   assert.equal(selectMailSender(db, fake, false), fake);
   console.log('✓ mail queue defaults, deterministic bounded gaps, exact prepared mail, private idempotent dry records and dry unless allowed');

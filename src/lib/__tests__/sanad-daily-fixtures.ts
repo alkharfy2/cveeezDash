@@ -34,7 +34,7 @@ export async function dailyFixture(db: Firestore, ymd = '2026-11-23', options: {
   const id = () => `synthetic-${++serial}`;
   const blobStore = memoryBlobStore(), sent: { convId: string; message: SanadMailMessage; atMs: number }[] = [], prepared: string[] = [];
   let outcome: SanadSendOutcome = { result: 'sent', providerRef: 'fake-provider' };
-  const sender: SanadMailSender = { kind: 'gmail', async send(convId, message) { sent.push({ convId, message, atMs: nowMs }); return outcome; } };
+  const sender: SanadMailSender = { kind: 'gmail', async send(convId, message, authorise) { if (!await authorise()) return { result: 'aborted', code: 'fake_authorisation_refused' }; sent.push({ convId, message, atMs: nowMs }); return outcome; } };
   const mx: MxDeps & Required<Pick<MxDeps, 'resolveMx'>> = {
     resolveMx: async () => [{ exchange: 'fake-mx.example.test', priority: 10 }], now: () => new Date(nowMs), timeoutMs: 5,
   };

@@ -21,15 +21,16 @@ export function normalizeDigits(s: string): string {
           .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
 }
 
+export const stripInvisibleMarks = (s: string): string => s.replace(/[\u200B-\u200F\u061C\uFEFF\u202A-\u202E\u2066-\u2069]/g, '');
+
 export function normalizeText(s: string): string {
-  return normalizeDigits(s)
+  return normalizeDigits(stripInvisibleMarks(s))
     // INVISIBLE CHARACTERS FIRST. Zero-width joiners and bidi marks ride along
     // in anything copied, pasted or forwarded — and WhatsApp is a paste-heavy
     // medium. They survived every other rule here, so `^لا(\s|$)` failed on a
     // "لا" carrying a trailing RLM: the client said no, the character after it
     // was U+200F rather than whitespace, and they were asked for the file
     // again until the stall rule paged a human.
-    .replace(/[​-‏؜﻿‪-‮⁦-⁩]/g, '')
     .trim()
     .toLowerCase()
     // Strip Arabic diacritics and tatweel — clients type both forms freely.

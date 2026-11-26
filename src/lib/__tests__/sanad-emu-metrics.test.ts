@@ -41,6 +41,21 @@ async function main() {
     await db.doc('sanad_tailored/r1').set({ status: 'needs_review', createdAtMs: nowMs - 5 * 3_600_000 });
     await db.doc('sanad_customer_kills/c3').set({ killed: true });
 
+    await db.doc('sanad_conversations/c3').set({ transport: 'gateway' });
+    await db.doc('sanad_conversations/simulator').set({ transport: 'sim' });
+    await db.doc('sanad_conversations/synthetic').set({ transport: 'gateway', state: { synthetic: true } });
+    // Events carry transport today; legacy rows use their conversation. Staff gateway tests use subscription.test.
+    for (const [id, marker, gap] of [
+      ['c1', { transport: 'gateway' }, 1000], ['c3', {}, 1000],
+      ['simulator', { transport: 'sim' }, 10_000], ['t1', { transport: 'gateway' }, 10_000],
+      ['synthetic', { transport: 'gateway' }, 10_000], ['event_test', { transport: 'gateway', test: true }, 10_000],
+      ['unknown', {}, 50_000],
+    ] as const) {
+      for (const [name, offset] of [['started', 0], ['consent_granted', 0], ['cv_received', gap]] as const) {
+        await db.doc(`sanad_funnel_events/${id}_${name}`).set({ convId: id, name, atMs: nowMs - 60_000 + offset, ...marker });
+      }
+    }
+
     // Before today's allocation run completes, today is left out (it would read as a day with no jobs).
     const early = await metricsView(db, nowMs);
     assert.equal(early.o1.days[0].ymd, '2026-11-25');
@@ -70,6 +85,11 @@ async function main() {
     const test = await metricsView(db, nowMs, { scope: 'test' });
     assert.equal(test.subscribers.active, 1); assert.equal(test.o1.days[0].email, 1);
     assert.equal(test.o6.llmUsdPerSubscriber, null, 'per-subscriber cost is a live figure');
+    assert.equal(m.o7.counts.started, 2); assert.equal(m.o7.counts.cv_received, 2);
+    assert.equal(m.o7.mediansMs.consentToCv, 1000);
+    assert.equal(test.o7.counts.started, 4); assert.equal(test.o7.counts.cv_received, 4);
+    assert.equal(test.o7.mediansMs.consentToCv, 10_000);
+    console.log('✓ funnel metrics isolate live customers from simulator and marked test conversations');
     console.log('✓ metrics: O1 per working day, O2/O3 unknowns apart, O4 day-14 cutoff, spend, 99 counter, kill criteria');
   } finally { await deleteApp(app); }
 }

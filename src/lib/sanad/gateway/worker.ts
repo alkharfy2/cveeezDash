@@ -1,7 +1,8 @@
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { getSanadRuntime } from '../config';
 import { conversationIdFor, numberHashFor } from '../funnel/ids';
-import { isErasureRequest, isStopRequest } from '../funnel/grammar';
+import { isErasureRequest, isStopRequest, gmailDisconnectRequest } from '../funnel/grammar';
+import { gmailCommandReply } from '../gmail/commands';
 import { runFunnelTurn, storeInboundFile, type FunnelTurnDeps } from '../funnel/runner';
 import { conversationRef, ensureConversation, type Conversation } from '../funnel/store';
 import { SANAD_FORWARDS_COLLECTION } from '../funnel/forwards';
@@ -58,7 +59,8 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       const m = message.data()!;
       const text = m.content?.text || m.content?.caption || '';
       const erasure = isErasureRequest(text);
-      const control = erasure || isStopRequest(text);
+      const disconnect = gmailDisconnectRequest(text);
+      const control = erasure || isStopRequest(text) || disconnect;
       if (controlsOnly && !control) continue;
       const gateway = await gatewayRef.get();
       if (!gateway.exists) throw new Error('GatewayConversationMissing');
@@ -69,6 +71,16 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       const gatewayContext = { gatewayConversationId, session: item.session, workId: null,
         messageDocId: null, storedFileId: null };
       const sanad = g.sanad as GatewaySanadField | undefined;
+      if (disconnect && (controlsOnly || sanad?.owner !== 'sanad')) {
+        // Consent withdrawal survives routing/ownership changes; the moderator's chat stays silent.
+        await gmailCommandReply(deps.db, convId, 'disconnect', { nowMs: pickedAtMs, env,
+          ...(deps.gmail !== undefined ? { config: deps.gmail } : {}) });
+        await deps.db.runTransaction(async tx => {
+          if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
+            { status: 'done', doneAtMs: pickedAtMs, updatedAtMs: pickedAtMs });
+        });
+        continue;
+      }
       // The input sequence when both sides carry one (exact order, even within one WhatsApp second); otherwise
       // strictly older by time.
       const preErasure = sanad?.erasureInputSeq !== undefined && typeof item.seq === 'number'
@@ -132,7 +144,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       }
       const result = await runFunnelTurn(turnDeps, { transport: 'gateway', chatKey: gatewayConversationId, numberKey,
         input: { kind: 'inbound', adLead: false, message: { id: item.inboundId, atMs: item.atMs, kind: item.kind,
-          text, file } },
+          text, file, ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
         gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId, storedFileId: file?.fileId || null } });
       committed = result.status === 'ok';
       if (result.status === 'duplicate') await deps.db.runTransaction(async tx => {

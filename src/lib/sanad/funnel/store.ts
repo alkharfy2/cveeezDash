@@ -6,7 +6,7 @@ import type { GatewayTurnContext } from '../gateway/turn';
 import { flipToHuman, type GatewaySanadField } from '../gateway/ownership';
 import { SANAD_GATEWAY_WORK_COLLECTION } from '../gateway/work';
 import type { ConsentRecord, FunnelEvent, FunnelState, HandoffEvent, OutboundReply, TransportId } from './types';
-import { digestSkipReason, digestSubjectAvailable } from '../daily/store';
+import { digestSkipReason, digestSubjectAvailable, type BounceClarify } from '../daily/store';
 import type { Digest } from '../daily/types';
 import { recordDigestDelivery } from '../daily/delivery';
 import type { Summary } from '../daily/types';
@@ -23,6 +23,7 @@ export interface Conversation {
   createdAtMs: number; updatedAtMs: number; purge: { dueAtMs: number; reason: 'erasure' } | null;
   sim?: { staffUid: string; label: string; moderatorActive: boolean };
   gateway?: { conversationId: string; session: string };
+  bounceClarify?: BounceClarify | null;
 }
 export interface TranscriptEntry {
   dir: 'in' | 'out' | 'note'; kind: string; text: string; fileId: string | null; atMs: number; inboundId: string | null;
@@ -192,7 +193,7 @@ export async function commitTurn(db: Firestore, input: {
         gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId ? 'proactive' : 'reply',
         ...(input.digestId ? { digestId: input.digestId } : {}),
         ...(input.summaryId ? { summaryId: input.summaryId } : {}),
-        ...(reply.kind === 'document' && reply.kitApplicationId ? { kitApplicationId: reply.kitApplicationId } : {}),
+        ...(reply.kitApplicationId ? { kitApplicationId: reply.kitApplicationId } : {}),
         text: reply.kind === 'text' ? reply.text : reply.caption,
         ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
           mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,

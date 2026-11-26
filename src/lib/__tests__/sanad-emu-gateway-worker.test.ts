@@ -6,6 +6,16 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '../types/gateway';
 import { tinyPdf } from './sanad-funnel-fixtures';
+import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, fakeKek, startFakeGoogle } from './sanad-gmail-fixtures';
+import { readGmailConfig } from '../sanad/gmail/config';
+import { OAUTH, readGmailToken, SANAD_GMAIL_SCOPES, type GmailToken } from '../sanad/gmail/oauth';
+import { sealSecret, tokenAad } from '../sanad/gmail/token-crypto';
+import { GMAIL_DISCONNECTED } from '../sanad/gmail/commands';
+import { OFF_GATE, type SanadGatewayGate } from '../sanad/gateway/config';
+
+async function scenario(name: string, run: () => Promise<void>) {
+  await run(); console.log(`✓ ${name}`);
+}
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) {
@@ -48,11 +58,11 @@ async function main() {
   const outbox = async (n: number) => (await db.collection('sanad_outbox').where('gatewayConversationId', '==', id(n)).get())
     .docs.map(d => d.data() as { text: string; status: string; ownerSeq: number; createdAtMs: number; index: number; reason?: string })
     .sort((a, b) => a.createdAtMs - b.createdAtMs || a.index - b.index);
-  async function inbound(n: number, body: string, patch: Partial<WahaMessagePayload> = {}) {
+  async function inbound(n: number, body: string, patch: Partial<WahaMessagePayload> = {}, gate: SanadGatewayGate = live) {
     const envelope: WahaWebhookEnvelope<WahaMessagePayload> = { id: randomUUID(), event: 'message', timestamp: NOW,
       session, metadata: { brandId: 'test' }, payload: { id: 'message_' + ++serial, from: phone(n) + '@c.us',
         to: '201999999999@c.us', type: 'chat', body, timestamp: (NOW + serial * 1000) / 1000, ...patch } };
-    const result = await save(envelope, { sanadGate: async () => live });
+    const result = await save(envelope, { sanadGate: async () => gate });
     assert.ok(result.saved && !result.duplicate && result.sanad?.workId);
     return { result, envelope, work: db.collection('sanad_gateway_work').doc(result.sanad.workId) };
   }
@@ -242,6 +252,49 @@ async function main() {
     await processConversation(unavailableDeps, id(15));
     assert.equal((await unavailable.work.get()).data()!.status, 'done');
     assert.equal((await later.work.get()).data()!.status, 'done');
+    for (const [name, n, humanOwned, routingOff] of [
+      ['handed-off Gmail disconnect revokes the grant silently and remains idempotent', 16, true, false],
+      ['routing-off Gmail disconnect revokes the grant silently and remains idempotent', 17, false, true],
+      ['Sanad-owned Gmail disconnect revokes the grant and queues its confirmation', 18, false, false],
+    ] as const) await scenario(name, async () => {
+      await sessionRef.set({ mode: 'live' });
+      await inbound(n, 'السلام عليكم'); await run(n);
+      const google = await startFakeGoogle();
+      try {
+        const kek = fakeKek(), config = readGmailConfig({ ...env,
+          SANAD_GOOGLE_CLIENT_ID: FAKE_CLIENT_ID, SANAD_GOOGLE_CLIENT_SECRET: FAKE_CLIENT_SECRET,
+        }, { kek, endpoints: { auth: 'https://accounts.google.com/o/oauth2/v2/auth', token: `${google.url}/token`,
+          revoke: `${google.url}/revoke`, gmail: google.url } });
+        assert(config);
+        const ownerId = conversation(n).id, sub = `synthetic-google-${n}`;
+        const refresh = google.seedGrant({ sub });
+        const token: GmailToken = { ownerId, kind: 'customer', subjectId: (await conversation(n).get()).data()!.subjectId,
+          status: 'connected', email: 'synthetic@gmail.com', emailHash: sub, subHash: sub, scopes: [...SANAD_GMAIL_SCOPES],
+          sealed: await sealSecret(kek, refresh, tokenAad('gmail_refresh', ownerId)), generation: 1,
+          connectedAtMs: clock, updatedAtMs: clock, endedAtMs: null, reason: null };
+        await db.doc(`${OAUTH.tokens}/${ownerId}`).set(token);
+        if (humanOwned) await gateway(n).set({ sanad: flipToHuman((await gateway(n).get()).data()!.sanad,
+          { reason: 'human_reply', decidedBy: 'moderator', nowMs: ++clock }) }, { merge: true });
+        if (routingOff) await sessionRef.set({ mode: 'off' });
+        const before = (await outbox(n)).length;
+        const work = await inbound(n, 'افصل الإيميل', {}, routingOff ? OFF_GATE : live);
+        const workerDeps = { ...deps, gmail: config };
+        await processConversation(workerDeps, id(n)); await processConversation(workerDeps, id(n));
+        assert.equal((await readGmailToken(db, ownerId))?.status, 'revoked');
+        assert.equal((await readGmailToken(db, ownerId))?.sealed, null);
+        assert.equal(google.grants.get(sub)?.revoked, true);
+        assert.equal((await work.work.get()).data()!.status, 'done');
+        const replies = (await outbox(n)).slice(before);
+        assert.deepEqual(replies.map(r => r.text), humanOwned || routingOff ? [] : [GMAIL_DISCONNECTED]);
+        assert.equal((await gateway(n).get()).data()!.sanad.owner, humanOwned ? 'human' : 'sanad');
+        const repeat = await inbound(n, 'disconnect gmail', {}, routingOff ? OFF_GATE : live);
+        await processConversation(workerDeps, id(n));
+        assert.equal((await repeat.work.get()).data()!.status, 'done');
+        assert.equal(google.requests.filter(r => r.path === '/revoke').length, 1);
+        assert.equal(google.sentRaw.length, 0);
+        if (humanOwned || routingOff) assert.equal((await outbox(n)).length, before);
+      } finally { await google.close(); }
+    });
     console.log('Passed gateway worker scenarios 1–11, commit-time takeover and private media');
   } finally {
     // This demo project is dedicated to sequential emulator suites, as in funnel-flow.

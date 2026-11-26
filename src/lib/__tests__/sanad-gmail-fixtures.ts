@@ -6,6 +6,20 @@ import { createCipheriv, createDecipheriv, createHash, createPublicKey, createVe
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { SanadKek } from '../sanad/gmail/kms';
+import type { Firestore } from 'firebase-admin/firestore';
+
+/** Commit the sender's attempt, then hold its transaction promise while another slot changes control state. */
+export function afterMailAttemptWrite(db: Firestore, hook: () => Promise<void>): Firestore {
+  return new Proxy(db, { get(target, key) {
+    if (key === 'runTransaction') return (async (...args: Parameters<Firestore['runTransaction']>) => {
+      const result = await db.runTransaction(...args);
+      await hook();
+      return result;
+    }) as Firestore['runTransaction'];
+    const value = Reflect.get(target, key);
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
+}
 
 function gcmSeal(key: Buffer, plain: Buffer, aad: Buffer): Buffer {
   const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv).setAAD(aad);

@@ -406,6 +406,6 @@ export async function retryPendingRevokes(db: Firestore, opts: { config: GmailCo
 
 /** True when an owner other than `exceptOwnerId` is connected with this Google account (Google revokes per account). */
 async function grantInUse(db: Firestore, subHash: string, exceptOwnerId: string | null): Promise<boolean> {
-  const rows = await db.collection(OAUTH.tokens).where('subHash', '==', subHash).limit(20).get();
+  const rows = await db.collection(OAUTH.tokens).where('subHash', '==', subHash).where('status', '==', 'connected').limit(20).get();
   return rows.docs.some(d => d.id !== exceptOwnerId && (d.data() as GmailToken).status === 'connected');
 }

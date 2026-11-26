@@ -52,7 +52,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 | `gateway_conversations` (the chat itself), and messages from before Sanad owned the chat | Sales data | **Not Sanad's** (#67): they stay with sales |
 | R2 bucket `sanad-private` | CVs, voice notes, PDFs (D1, private, HMAC links) | Object deleted by the purge; links die at the request |
 | R2 public `gateway-media/` | Media a customer sent in a **sales** chat before it was handed to Sanad | **Not touched** (#67). Sanad-owned chats never write there (S12) |
-| WAHA host `/opt/waha/media/gw_cveeez_9b887060` | WAHA's own cache of every media file number 99 received | `deploy/vps/waha-media-prune.sh`, hourly: files older than **24 h** are deleted (#66). No WAHA restart, other numbers untouched |
+| WAHA host `/opt/waha/media/gw_cveeez_9b887060` | WAHA's own cache of every media file number 99 received | `deploy/vps/waha-media-prune.sh`, hourly: files older than **72 h** are deleted (#66). No WAHA restart, other numbers untouched |
 | App logs | `sanadLog` redacts phones, emails and ids before writing; Docker keeps 5 × 20 MB per slot | Rotated away |
 | Firestore backups | Managed daily backups, 30-day retention; the legacy export bucket has a 30-day delete lifecycle (checked 2026-11-26) | A purged row can survive in a backup **up to 30 days after the purge**, i.e. ≤ 60 days after an erasure request. Backups are restored only for disaster recovery; a restore must re-run the purge |
 | AI providers | Paid Gemini, Anthropic and Groq Whisper (S6: no training on inputs) | Provider-side retention, under each provider's terms |

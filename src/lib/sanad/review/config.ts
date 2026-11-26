@@ -12,14 +12,16 @@ import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { sanadLog } from '../redact';
 
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
-const schema = z.object({
+const fields = z.object({
   reviewerUids: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).max(10).default([]),
   samplePct: z.number().min(0).max(100).default(5),
   jobSamplePct: z.number().min(0).max(100).default(5),
   onDutyFromLocal: time.default('10:00'), onDutyUntilLocal: time.default('18:00'),
   updatedBy: z.string().nullable().default(null),
   updatedAtMs: z.number().finite().nonnegative().nullable().default(null),
-}).refine(c => c.onDutyFromLocal < c.onDutyUntilLocal, { message: 'onDutyFrom must precede onDutyUntil' });
+}).strict();
+export const REVIEW_CONFIG_PATCH_SCHEMA = fields.omit({ updatedBy: true, updatedAtMs: true }).partial().strict();
+const schema = fields.refine(c => c.onDutyFromLocal < c.onDutyUntilLocal, { message: 'onDutyFrom must precede onDutyUntil' });
 export type ReviewConfig = z.infer<typeof schema>;
 export const DEFAULT_REVIEW_CONFIG: ReviewConfig = schema.parse({});
 export const REVIEW_CONFIG_DOC = 'sanad_config/review';
@@ -35,12 +37,14 @@ export async function readReviewConfig(db: Firestore, tx?: Transaction): Promise
 }
 export async function saveReviewConfig(db: Firestore, input: unknown, opts: { by: string; nowMs: number }):
 Promise<{ ok: true; config: ReviewConfig } | { ok: false; errors: string[] }> {
-  const parsed = schema.safeParse(input);
+  const parsed = REVIEW_CONFIG_PATCH_SCHEMA.safeParse(input);
   if (!parsed.success) return { ok: false, errors: parsed.error.issues.map(e => `${e.path.join('.')}: ${e.message}`) };
   const audit = db.collection('sanad_config_audit').doc();
   return db.runTransaction(async tx => {
     const before = await readReviewConfig(db, tx);
-    const after = { ...parsed.data, reviewerUids: [...new Set(parsed.data.reviewerUids)], updatedBy: opts.by, updatedAtMs: opts.nowMs };
+    const merged = schema.safeParse({ ...before, ...parsed.data, updatedBy: opts.by, updatedAtMs: opts.nowMs });
+    if (!merged.success) return { ok: false as const, errors: merged.error.issues.map(e => `${e.path.join('.')}: ${e.message}`) };
+    const after = { ...merged.data, reviewerUids: [...new Set(merged.data.reviewerUids)] };
     tx.set(db.doc(REVIEW_CONFIG_DOC), after);
     tx.create(audit, { doc: 'review', by: opts.by, atMs: opts.nowMs, before, after });
     return { ok: true as const, config: after };

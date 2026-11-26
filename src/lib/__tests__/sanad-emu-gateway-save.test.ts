@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
-import { gatewayAliasDocId, gatewayInboundId, gatewayWorkId } from '../sanad/gateway/ids';
+import { gatewayAliasDocId, gatewayInboundId, gatewayMessageRef, gatewayWorkId } from '../sanad/gateway/ids';
 import { OFF_GATE, type SanadGatewayGate } from '../sanad/gateway/config';
 import { decideNewConversationOwner, textHash } from '../sanad/gateway/ownership';
 import { buildGatewayConversationId, buildGatewayLidConversationId, gatewayDedupKey, lidDigits } from '../gateway/normalize';
@@ -14,6 +14,9 @@ import { sanadLog } from '../sanad/redact';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '../types/gateway';
 
 const NOW = 1_795_348_800_000;
+async function scenario(name: string, run: () => Promise<void>) {
+  await run(); sanadLog.info('test', name);
+}
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) {
     sanadLog.info('test', 'Skipped gateway save: FIRESTORE_EMULATOR_HOST not set'); return;
@@ -114,6 +117,33 @@ async function main() {
     assert.equal((await freshRefs.work.get()).data()!.attempts, 2, 'duplicate never resets worker progress');
     assert.equal((await db.collection('gateway_messages').where('conversationId', '==', freshRefs.convId).get()).size, 2);
     assert.equal((await db.collection('sanad_gateway_work').where('gatewayConversationId', '==', freshRefs.convId).get()).size, 2);
+    await scenario('quoted WhatsApp ids are normalized and only keyed hashes reach saved Sanad work', async () => {
+      const key = 'quoted-private-key-' + randomUUID();
+      for (const raw of [`true_201555555555@c.us_${key}`, key]) {
+        const env = envelope({ body: '1', replyTo: { id: raw } }), r = refs(env);
+        await r.conv.set({ sanad: owned() });
+        await saveWithGate(env);
+        const expected = gatewayInboundId(session, key);
+        assert.equal(gatewayMessageRef(session, raw), expected);
+        const work = (await r.work.get()).data()!, message = (await r.msg.get()).data()!;
+        assert.equal(work.quotedRef, expected); assert.equal(message.quotedRef, expected);
+        for (const row of [work, message]) {
+          assert(!JSON.stringify(row).includes(raw)); assert(!JSON.stringify(row).includes(key));
+        }
+      }
+    });
+    await scenario('Gmail disconnect creates durable control work after handoff and with routing off', async () => {
+      for (const owner of ['human', 'sanad']) for (const gate of [live, OFF_GATE]) {
+        const env = envelope({ body: owner === 'human' ? 'افصل الإيميل' : 'disconnect gmail' }), r = refs(env);
+        await r.conv.set({ sanad: { ...owned(), owner } });
+        const result = await saveWithGate(env, gate);
+        assert.ok(result.saved && !result.duplicate);
+        assert.equal(result.sanad?.control, 'gmail_disconnect'); assert.equal(result.sanad?.workId, r.work.id);
+        assert.equal((await r.work.get()).data()!.status, 'pending');
+        assert.equal((await r.conv.get()).data()!.sanad.owner, owner);
+        assert.equal((await r.conv.get()).data()!.optedOut, undefined);
+      }
+    });
 
     async function humanCase(env: WahaWebhookEnvelope<WahaMessagePayload>, reason: string, detail?: string) {
       const r = refs(env), result = await saveWithGate(env);

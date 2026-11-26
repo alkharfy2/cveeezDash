@@ -169,6 +169,10 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
               for (const a of [...emails, ...delivered].sort((a, b) => a.allocId.localeCompare(b.allocId))) {
                 const { applicationId: _id, ...item } = await display(a, asked.length + 1); asked.push(item);
               }
+              // These kits arrive with this report; recordOutcome refuses them until their document ack lands.
+              for (const kit of summary.kits) {
+                asked.push({ n: asked.length + 1, allocId: kit.allocId, title: kit.title, employerLabel: kit.employerLabel });
+              }
               summary.weekly = { emailsSent: emails.length, kitsDelivered: delivered.length, asked };
             }
             const extra = await (deps.extras ? deps.extras(convId, ymd) : autopilotExtras(db, convId, conv,

@@ -1,8 +1,10 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { mock } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp, type DocumentReference } from 'firebase-admin/firestore';
 import { runSanadPurge } from '../sanad/funnel/purge';
 import { SANAD_DATA_INVENTORY } from '../sanad/safety/data-inventory';
 import { dailyFixture } from './sanad-daily-fixtures';
@@ -12,6 +14,9 @@ import { dailyFixture } from './sanad-daily-fixtures';
  * Afterwards only the documented proofs and records remain, and they carry no customer content.
  */
 async function main() {
+  assert.match(readFileSync('deploy/vps/waha-media-prune.sh', 'utf8'), /^MAX_AGE_MIN=4320$/m);
+  assert.match(readFileSync('docs/sanad/DATA_INVENTORY.md', 'utf8'), /files older than \*\*72 h\*\*/);
+  console.log('✓ media prune keeps a 72-hour margin for the retry backlog');
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped erasure emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
   const projectId = `demo-erasure-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId }, projectId);
   try {
@@ -84,6 +89,27 @@ async function main() {
       for (const row of rows.docs) assert(!JSON.stringify(row.data()).includes('01001234567'), `${collection}/${row.id} still holds the planted content`);
     }
     console.log('✓ erasure: access ends at once (subject, files, Gmail); the purge leaves only documented proofs and records');
+
+    const fresh = await f.offer(), waitRef = db.doc(`sanad_waitlist/${fresh.convId}`);
+    await waitRef.set({ convId: fresh.convId, atMs: before, status: 'waiting' });
+    assert.equal((await f.send(fresh, 'امسح بياناتي', requestAt)).status, 'ok');
+    const proto = Object.getPrototypeOf(waitRef) as DocumentReference, originalGet = proto.get;
+    let raced = false;
+    const spy = mock.method(proto, 'get', async function (this: DocumentReference) {
+      const snap = await originalGet.call(this);
+      if (this.path === waitRef.path && !raced) {
+        raced = true;
+        // Force a staff re-add after the purge's read, before its delete. Return the stale snapshot.
+        await waitRef.set({ convId: fresh.convId, atMs: requestAt + 1, status: 'waiting', track: 'engineering' });
+      }
+      return snap;
+    });
+    try {
+      const racedPurge = await runSanadPurge({ db, blobStore: f.blobStore }, requestAt + 86_400_000);
+      assert.equal(racedPurge.errors, 0); assert.equal(racedPurge.erasure, 1); assert.equal(raced, true);
+    } finally { spy.mock.restore(); }
+    assert.equal((await waitRef.get()).data()?.atMs, requestAt + 1);
+    console.log('✓ erasure preserves a waitlist re-add between the cutoff read and delete');
   } finally { await deleteApp(app); }
 }
 main().catch(error => { console.error(error); console.error('Erasure emulator suite failed'); process.exitCode = 1; });

@@ -7,6 +7,7 @@ import type { DispatchDeps } from '../sanad/gateway/dispatch';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { storeFile, revokeFile } from '../sanad/storage/files';
 import { newSubjectId } from '../sanad/funnel/ids';
+import { dailyFixture, env as dailyEnv } from './sanad-daily-fixtures';
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) {
@@ -18,6 +19,33 @@ async function main() {
   const { recordSanadAck, markSessionInflight } = await import('../sanad/gateway/acks');
   const { gatewayInboundId } = await import('../sanad/gateway/ids');
   const { textHash } = await import('../sanad/gateway/ownership');
+  {
+    const name = 'PDF delivered and acked before cover dispatch still sends the cover text';
+    const projectId = `demo-kit-ack-${randomUUID().slice(0, 8)}`, kitApp = initializeApp({ projectId }, projectId), kitDb = getFirestore(kitApp);
+    try {
+      const f = await dailyFixture(kitDb), x = await f.offer(undefined, true, 'kit'); await f.summaries();
+      let sends = 0;
+      const fakeSend = async (_session: string, _address: string, _payload: unknown, beforeSend: () => Promise<boolean>) => {
+        assert(await beforeSend()); return `synthetic-kit-ack-${++sends}`;
+      };
+      const deps: DispatchDeps = { ...f.dispatch(), blobStore: f.blobStore, runtimeFresh: async () => ({ enabled: true, killed: false, dryRun: false }),
+        claimSlot: async () => ({ allowed: true, reason: 'ok' }), send: fakeSend, sendFile: fakeSend };
+      const entries = (await kitDb.collection('sanad_outbox').where('kitApplicationId', '==', x.a.applicationId).get()).docs;
+      const pdf = entries.find(d => d.data().document)!, cover = entries.find(d => !d.data().document)!;
+      assert.equal((await dispatch(deps, { gatewayConversationId: x.gatewayId, limit: 2 })).sent, 2, name);
+      assert.equal((await cover.ref.get()).data()!.status, 'queued', name);
+      const sentPdf = (await pdf.ref.get()).data()!;
+      await recordSanadAck({ db: kitDb, env: dailyEnv, now: () => f.evening + 60_000 }, {
+        session: sentPdf.session, providerMessageId: sentPdf.providerMessageId, level: 2, atMs: f.evening + 60_000 });
+      assert.equal((await f.allocation(x.a.allocId)).state, 'delivered', name);
+      // A delivered kit no longer needs a reservation deadline for its remaining cover text.
+      await kitDb.doc(`sanad_allocations/${x.a.allocId}`).update({ deliverDeadlineMs: null });
+      assert.equal((await dispatch(deps, { gatewayConversationId: x.gatewayId })).sent, 1, name);
+      assert.equal((await cover.ref.get()).data()!.status, 'sent', name); assert.equal(sends, 3, name);
+      assert.equal((await f.allocation(x.a.allocId)).state, 'delivered', name);
+      console.log(`✓ ${name}`);
+    } finally { await kitDb.terminate(); await deleteApp(kitApp); }
+  }
   const session = `dispatch-${randomUUID().slice(0, 8)}`;
   const env = { NODE_ENV: 'test', SANAD_GATEWAY_SESSIONS: session, SANAD_ID_PEPPER: 'dispatch-test-only-'.repeat(3) };
   let clock = Date.now(), serial = 0, sendCount = 0, claimCount = 0, successes = 0;
@@ -79,6 +107,23 @@ async function main() {
     await item.entry.update({ document: { fileId: stored.fileId, fileName: 'Sanad-CV.pdf', mimeType: 'application/pdf', caption: 'ده الـ CV' } });
     return { ...item, fileId: stored.fileId, bytes };
   }
+  async function seedKit() {
+    const item = await seedDocument(), subjectId = (await item.conv.get()).data()!.subjectId;
+    const applicationId = `synthetic-kit-${session}-${serial}_v1`, allocId = applicationId.slice(0, -3);
+    const summary = track(db.doc(`sanad_summaries/summary-${session}-${serial}`));
+    const allocation = track(db.doc(`sanad_allocations/${allocId}`)), tailored = track(db.doc(`sanad_tailored/${applicationId}`));
+    await item.conv.update({ 'state.owner': 'sanad' });
+    await summary.set({ convId: item.conv.id, subjectId, status: 'built', ymd: outboxCairoDay(clock),
+      kits: [{ n: 1, allocId, applicationId, fileId: item.fileId, contentHash: 'synthetic-approved-hash' }] });
+    await allocation.set({ convId: item.conv.id, applicationId, channel: 'kit', state: 'reserved', deliverDeadlineMs: clock + 3_600_000 });
+    await tailored.set({ convId: item.conv.id, subjectId, applicationId, status: 'ready', contentHash: 'synthetic-approved-hash',
+      approval: { contentHash: 'synthetic-approved-hash' }, review: null });
+    await item.entry.update({ kind: 'proactive', summaryId: summary.id, kitApplicationId: applicationId });
+    const { document: _document, ...base } = await item.data();
+    const cover = track(db.doc(`sanad_outbox/${item.entry.id.replace(/_0$/, '_1')}`));
+    await cover.set({ ...base, index: 1, text: 'Synthetic cover letter' });
+    return { ...item, summary, allocation, tailored, cover };
+  }
   const sessionRef = track(db.doc(`gateway_sessions/${session}`));
   const gateRef = track(db.doc(`sanad_gateway_sessions/${session}`));
   const healthRef = track(db.doc(`gateway_number_health/${session}`));
@@ -86,6 +131,46 @@ async function main() {
     recordSanadAck({ db, env, now: () => clock }, { session: s, providerMessageId, level, atMs });
   try {
     await sessionRef.set({ status: 'WORKING' }); await gateRef.set({ mode: 'transfer_only' });
+    const dailyConfig = db.doc('sanad_config/daily'), previousDaily = await dailyConfig.get();
+    try {
+      await dailyConfig.set({ enabled: true });
+      const valid = await seedKit(), validBefore = sendCount;
+      await valid.run(); assert.equal(sendCount, validBefore + 2);
+      assert.equal((await valid.data()).status, 'sent'); assert.equal((await valid.cover.get()).data()!.status, 'sent');
+      for (const stage of ['before_dispatch', 'during_claim', 'before_transport'] as const) {
+        for (const change of ['admin_release', 'customer_cancel', 'reviewer_release', 'stale_application', 'authorised', 'delivered',
+          'expired', 'no_deadline', 'not_ready', 'no_approval', 'approval_changed', 'content_changed', 'review_rejected'] as const) {
+          const kit = await seedKit(), beforeKit = sendCount;
+          const mutate = async () => {
+            if (['admin_release', 'customer_cancel', 'reviewer_release'].includes(change)) await kit.allocation.update({ state: 'released',
+              releaseReason: change === 'admin_release' ? 'admin' : change === 'customer_cancel' ? 'declined' : 'review_rejected' });
+            if (change === 'stale_application') await kit.allocation.update({ applicationId: 'synthetic-new-version' });
+            if (change === 'authorised' || change === 'delivered') await kit.allocation.update({ state: change });
+            if (change === 'expired') await kit.allocation.update({ deliverDeadlineMs: clock });
+            if (change === 'no_deadline') await kit.allocation.update({ deliverDeadlineMs: null });
+            if (change === 'not_ready') await kit.tailored.update({ status: 'needs_review' });
+            if (change === 'no_approval') await kit.tailored.update({ approval: null });
+            if (change === 'approval_changed') await kit.tailored.update({ 'approval.contentHash': 'synthetic-other-hash' });
+            if (change === 'content_changed') await kit.tailored.update({ contentHash: 'synthetic-other-hash', 'approval.contentHash': 'synthetic-other-hash' });
+            if (change === 'review_rejected') await kit.tailored.update({ review: { verdict: 'rejected' } });
+          };
+          if (stage === 'before_dispatch') await mutate();
+          else if (stage === 'during_claim') duringClaim = mutate;
+          else beforeGuard = mutate;
+          await kit.run(); duringClaim = null; beforeGuard = null;
+          assert.equal(sendCount, beforeKit + (change === 'delivered' ? 1 : 0), `${stage}: ${change}`);
+          for (const entry of [await kit.data(), (await kit.cover.get()).data()!]) {
+            if (change === 'delivered' && !entry.document) { assert.equal(entry.status, 'sent', `${stage}: ${change}`); continue; }
+            assert.equal(entry.status, 'cancelled', `${stage}: ${change}`); assert.equal(entry.reason, 'kit_unavailable', `${stage}: ${change}`);
+          }
+          assert.equal((await kit.summary.get()).data()!.status, 'built');
+        }
+      }
+      console.log('kit transport revalidates allocation and approval for PDF and cover text');
+    } finally {
+      duringClaim = null; beforeGuard = null;
+      if (previousDaily.exists) await dailyConfig.set(previousDaily.data()!); else await dailyConfig.delete();
+    }
     // (1) Success commits provider ID, echo guard and ack lookup before mirroring once.
     let item = await seed(); let before = sendCount, mirrorBefore = mirrors.length;
     await item.run(); let data = await item.data();

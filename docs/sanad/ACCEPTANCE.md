@@ -61,7 +61,7 @@ Rows marked `manual` are not code properties. They are proven in Phase L (dogfoo
 | G12 | First 3 CVs + 5% held for a person | `sanad-emu-review.test.ts` | `an email under review waits (even approved by the customer) until a reviewer approves the exact bytes` |
 | G12 | The sample is deterministic | `sanad-review.test.ts` | `review sample determinism, reviewer list, summary review lines` |
 | G13 | `gmail.send` only, encrypted, one-tap revoke | `sanad-emu-gmail-oauth.test.ts` | `granular consent without gmail.send → refused and the new grant revoked; a live same-account grant survives` |
-| G13 | Token encryption | `sanad-gmail-crypto.test.ts` | `sanad-gmail-crypto` |
+| G13 | Token encryption | `sanad-gmail-crypto.test.ts` | `Tamper: every field, a copy onto another customer, another KEK, extra and missing fields.` |
 | G14 | No automatic submission on job boards | manual | By construction: the only transports are WhatsApp (dispatcher) and `gmail.send` (mail queue); site jobs go to the customer as a kit. Checked in Phase L. |
 | G15 | Consent stored; application log; «امسح بياناتي» | `sanad-emu-erasure.test.ts` | `erasure: access ends at once (subject, files, Gmail); the purge leaves only documented proofs and records` |
 | G15 | Every collection has a deletion rule | `sanad-data-inventory.test.ts` | `every collection has a deletion rule and is documented` |
@@ -125,4 +125,40 @@ Plan rounds 1–12 changed the plan; their resolutions are traced in `PLAN.md` �
 | K-T2 (Gemini) | Release that did not land | `sanad-emu-review.test.ts` | `a rejection whose release did not land is finished by the mail queue, never sent` |
 | K-T4 (Gemini) | Kill criterion before the morning run | `sanad-emu-metrics.test.ts` | `Before today's allocation run completes, today is left out` |
 
-**Still owed:** the Codex xhigh reviews of C, J and K. They started 2026-11-26, when Codex's weekly cap reset early. Their accepted findings get rows here.
+| Codex C/J/K A1, B1 | A quoted older digest never approves today | `sanad-emu-daily-digest.test.ts` | `quoted yesterday digest item one clarifies without approving either delivered list` |
+| Codex C/J/K A1, B1 | A quoted cancel never touches today | `sanad-emu-daily-digest.test.ts` | `quoted old digest all none and cancel never mutate today allocations` |
+| Codex C/J/K A1 | Raw quoted ids never stored | `sanad-emu-gateway-save.test.ts` | `quoted WhatsApp ids are normalized and only keyed hashes reach saved Sanad work` |
+| Codex C/J/K C5 | Gmail disconnect after a handoff | `sanad-emu-gateway-worker.test.ts` | `handed-off Gmail disconnect revokes the grant silently and remains idempotent` |
+| Codex C/J/K C5 | Gmail disconnect with routing off | `sanad-emu-gateway-worker.test.ts` | `routing-off Gmail disconnect revokes the grant silently and remains idempotent` |
+| Fix review R1 | A token failure inside the sender waits | `sanad-emu-gmail-send.test.ts` | `disconnect after preflight before sender token read preserves approval and reconnect sends later` |
+| Fix review R2 | Quoted «1» on the autopilot offer | `sanad-emu-daily-summary.test.ts` | `quoted evening summary enables autopilot only after the existing consent and delivery checks` |
+| Fix review R2 | Quoted answer to the bounce question | `sanad-emu-daily-summary.test.ts` | `quoted dispatched bounce question binds one number only within its same day two hour window` |
+| Fix review R2 | Quoted outcome on a later day | `sanad-emu-daily-summary.test.ts` | `quoted latest weekly report accepts explicit interviews on a later day while an open digest waits` |
+| Fix review R4 | «قدّمت 1» honours the quoted summary | `sanad-emu-daily-summary.test.ts` | `quoted Monday kit submission records Monday item A instead of Tuesday item B` |
+| Fix review (kit PDF quote) | «قدّمت 1» quoting the kit PDF | `sanad-emu-daily-summary.test.ts` | `quoted Monday kit PDF records Monday kit despite Tuesday also numbering its kit one` |
+| Fix review G4 | «قدمت على 2» | `sanad-funnel-grammar.test.ts` | `kit submission accepts Arabic prepositions before the application number` |
+| Codex C/J/K B2 | Negative emoji never approve | `sanad-funnel-grammar.test.ts` | `negative emoji never approve cancel or record numbered outcomes` |
+| Codex C/J/K B11, C11 | Invisible marks before punctuation | `sanad-funnel-grammar.test.ts` | `invisible marks are removed before daily command punctuation` |
+| Codex C/J/K B3 | «وقّف التلقائي.» stops autopilot | `sanad-funnel-grammar.test.ts` | `decorated autopilot stop keeps activation consent grammar strict` |
+| Codex C/J/K B8 | «قدّمت N» recorded | `sanad-emu-daily-summary.test.ts` | `kit submission binds each number to the newest delivered current subject summary without another slot` |
+| Codex C/J/K B4, A6, K7 | Kit revalidated before transport | `sanad-emu-gateway-dispatch.test.ts` | `kit transport revalidates allocation and approval for PDF and cover text` |
+| Codex C/J/K B4 (follow-up) | Cover letter after an early PDF ack | `sanad-emu-gateway-dispatch.test.ts` | `PDF delivered and acked before cover dispatch still sends the cover text` |
+| Codex C/J/K B7 | The link rides in the PDF caption | `sanad-emu-daily-summary.test.ts` | `kit PDF caption carries apply link and submission number before the separate cover letter` |
+| Codex C/J/K B7 (follow-up) | A long link never breaks the summary | `sanad-cv-kit.test.ts` | `2000-character apply URL keeps the summary and starts the cover text` |
+| Codex C/J/K B9 | Thursday kits get an outcome question | `sanad-emu-daily-summary.test.ts` | `Thursday summary asks about its new kits and refuses outcomes until PDF delivery` |
+| Codex C/J/K A2, K2 | Kill during the Gmail token wait | `sanad-emu-gmail-send.test.ts` | `customer kill committed during Gmail token wait prevents HTTP and resumes after lift` |
+| Codex C/J/K A2 | STOP during the Gmail attempt write | `sanad-emu-gmail-send.test.ts` | `gateway STOP committed during Gmail attempt write prevents the HTTP request` |
+| Codex C/J/K C1 | Disconnect during the send waits | `sanad-emu-gmail-send.test.ts` | `Gmail disconnect during send preserves the approved reserved allocation` |
+| Codex C/J/K C2 | Staff smoke re-checks the kill | `sanad-emu-gmail-oauth.test.ts` | `staff smoke rechecks global kill committed during the Gmail attempt write` |
+| Codex C/J/K K3 | A late kill keeps the approved email | `sanad-emu-safety-kill.test.ts` | `late customer and global kills return authorised mail to reserved and send after lift` |
+| Codex C/J/K K3 (follow-up) | A failing final check keeps it too | `sanad-emu-gmail-send.test.ts` | `throwing final queue check preserves approval and returns the allocation to reserved` |
+| Codex C/J/K A8 | The queue scan never starves | `sanad-emu-daily-send.test.ts` | `persistent scan cursor reaches a sendable item beyond four hundred blockers and wraps` |
+| Codex C/J/K C6 | Revoked rows cannot hide a live owner | `sanad-emu-gmail-oauth.test.ts` | `twenty retained revoked token rows cannot hide a connected owner of the shared Google grant` |
+| Codex C/J/K K1 | Media prune age 72 h | `sanad-emu-erasure.test.ts` | `media prune keeps a 72-hour margin for the retry backlog` |
+| Codex C/J/K K8 | Waitlist re-add survives the purge | `sanad-emu-erasure.test.ts` | `erasure preserves a waitlist re-add between the cutoff read and delete` |
+| Codex C/J/K K9, K10 | Strict Phase K inputs | `sanad-authz.test.ts` | `review config rejects misspellings and merges partial updates onto current settings` |
+| Codex C/J/K K10 | Strict safety route | `sanad-authz.test.ts` | `safety refuses unknown keys, wrong types and malformed optional confirmations` |
+| Codex C/J/K K11 | Simulator outside live funnel metrics | `sanad-emu-metrics.test.ts` | `funnel metrics isolate live customers from simulator and marked test conversations` |
+| Codex C/J/K K13 | Acceptance refuses trivial evidence | `sanad-acceptance.test.ts` | `acceptance refuses trivial tokens and manual-only safety evidence` |
+
+The Codex xhigh reviews of C, J and K ran 2026-11-26. `reviews/ckj-codex-triage.md` lists the items deferred as rare races.

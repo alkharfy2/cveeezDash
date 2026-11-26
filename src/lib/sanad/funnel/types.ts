@@ -70,6 +70,8 @@ export interface InboundMessage {
    * message id, never the raw id (which can contain the phone number); dedup markers and consent records keep it.
    */
   id: string;
+  /** Keyed hash of the quoted WhatsApp message key, never a raw provider id. */
+  quotedRef?: string;
   atMs: number;
   kind: InboundKind;
   /** Body or caption; '' when there is none. */
@@ -305,7 +307,7 @@ export interface HandoffEvent {
 }
 
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
-export type OutboundReply = { kind: 'text'; text: string } | ({ kind: 'document' } & MasterDocument);
+export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string } | ({ kind: 'document' } & MasterDocument);
 export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string }
   | { ok: false; error: 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' };
 
@@ -364,9 +366,9 @@ export interface FunnelServices {
   /** Phase C: a Gmail client + KMS are configured (the onboarding-done reply then names «اربط الإيميل»). */
   gmailAvailable?(): boolean;
   summary?(summaryId: string): Promise<import('../daily/types').Summary | null>;
-  replyToDaily?(text: string, inboundAtMs: number, inboundId: string): Promise<import('../daily/replies').DailyReply | null>;
+  replyToDaily?(text: string, inboundAtMs: number, inboundId: string, quotedRef?: string): Promise<import('../daily/replies').DailyReply | null>;
   digestItems?(digestId: string): Promise<import('../daily/types').DigestItem[] | null>;
-  replyToDigest?(selection: import('../daily/types').DigestSelection, inboundAtMs: number): Promise<import('../daily/types').DigestReply>;
+  replyToDigest?(selection: import('../daily/types').DigestSelection, inboundAtMs: number, quotedRef?: string): Promise<import('../daily/types').DigestReply>;
   buildMaster(opts: { pool: 'paid'; dataClass: 'customer' | 'public';
     /** A recovered source extracted in this same, not-yet-committed turn. */
     source?: CvPart[];

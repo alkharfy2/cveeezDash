@@ -9,20 +9,26 @@ export interface SanadMailMessage {
   attachment: { fileId: string; fileName: string; sha256: string; bytes?: Uint8Array };
 }
 export type SanadSendOutcome = { result: 'sent'; providerRef: string }
+  | { result: 'aborted'; code: string }
   | { result: 'failed_definite'; code: string } | { result: 'ambiguous'; code: string };
-export type SanadPreflight = { ok: true } | { ok: false; code: string };
+export type GmailGrant = { generation: number; subHash: string };
+export type SanadPreflight = { ok: true; grant?: GmailGrant } | { ok: false; code: string };
 export interface SanadMailSender {
   readonly kind: 'dry' | 'gmail';
   /** Called BEFORE `authoriseSend`: a missing or broken Gmail connection never spends a ledger slot. Never sends. */
   preflight?(convId: string, scope: 'live' | 'test'): Promise<SanadPreflight>;
-  send(convId: string, m: SanadMailMessage): Promise<SanadSendOutcome>;
+  send(convId: string, m: SanadMailMessage, authorise: () => Promise<boolean>): Promise<SanadSendOutcome>;
 }
 export const DRY_SENDS = 'sanad_dry_sends';
 export const mailHash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+export async function finalMailAuthorisation(authorise: () => Promise<boolean>): Promise<boolean> {
+  try { return await authorise(); } catch { return false; }
+}
 
 /** No transport, address, text, CV bytes or file id is persisted here. */
 export function dryMailSender(db: Firestore, now: () => number = Date.now): SanadMailSender {
-  return { kind: 'dry', async send(convId, m) {
+  return { kind: 'dry', async send(convId, m, authorise) {
+    if (!await finalMailAuthorisation(authorise)) return { result: 'aborted', code: 'authorisation_refused' };
     const mailbox = parseMailbox(m.to);
     if (!mailbox || !/^[A-Za-z0-9_-]{1,240}$/.test(m.applicationId)) {
       return { result: 'failed_definite', code: 'invalid_message' };

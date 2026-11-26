@@ -3,6 +3,11 @@ type Env = Record<string, string | undefined>;
 export function gatewayInboundId(session: string, providerMessageId: string, env?: Env): string {
   return hmacId(sanadIdKey(env), 'msg', session + '|' + providerMessageId);
 }
+/** WAHA quotes may contain just the key or its true/false_<chat>_<key> wrapper. */
+export function gatewayMessageRef(session: string, providerMessageId: string, env?: Env): string {
+  const key = providerMessageId.replace(/^(?:true|false)_[^_]+_/, '');
+  return gatewayInboundId(session, key, env);
+}
 export function gatewayAliasDocId(session: string, kind: 'phone' | 'lid', digits: string, env?: Env): string {
   return hmacId(sanadIdKey(env), 'alias', session + '|' + kind + '|' + digits);
 }

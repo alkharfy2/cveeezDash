@@ -131,6 +131,11 @@ export const OUTCOME_CLARIFY = 'تقصد أنهي أرقام من تقرير ا�
 export const OUTCOME_NONE = 'تمام. لو حد كلمك بعد كده ابعتلي رقمه من التقرير.';
 export const OUTCOME_RECORDED = 'تمام، سجلت إنهم تواصلوا معاك.';
 export const OUTCOME_ALREADY = 'الرد ده متسجل قبل كده، شكرًا ليك.';
+export const KIT_SUBMISSION_WHICH = 'قدّمت على أنهي رقم من ملفات التقديم؟ ابعت مثلاً «قدّمت 2».';
+export function kitSubmissionReplyAr(n: number, result: 'recorded' | 'already' | 'not_found'): string {
+  return result === 'recorded' ? `تمام، سجلت إنك قدّمت على رقم ${n}.`
+    : result === 'already' ? `تقديمك على رقم ${n} متسجل قبل كده.` : `مش لاقي ملف تقديم وصلك برقم ${n} في آخر 14 يوم.`;
+}
 const summaryLine = (item: { n: number; title: string; employerLabel: string }) =>
   `${item.n}. ${item.title.replace(/\s+/g, ' ').slice(0, 80)} — ${item.employerLabel.replace(/\s+/g, ' ').slice(0, 60)}`;
 export function bounceClarifyAr(sent: readonly SummarySent[]): string {

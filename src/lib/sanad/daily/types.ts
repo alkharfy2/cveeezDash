@@ -6,6 +6,7 @@ export interface DigestItem {
 }
 /** The item mapping is created once. Only delivery/turn metadata may change afterwards. */
 export interface Digest {
+  messageRef?: string;
   convId: string; ymd: string; createdAtMs: number; subjectId: string; items: DigestItem[];
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
 }
@@ -20,6 +21,8 @@ export interface WeeklyReport {
 }
 /** Content and numbering are immutable; only turn/delivery metadata may change. */
 export interface Summary {
+  messageRef?: string;
+  kitRefs?: Record<string, string>;
   convId: string; subjectId: string; ymd: string; createdAtMs: number;
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
   sent: SummarySent[]; unanswered: number; kits: SummaryKit[]; weekly: WeeklyReport | null; extras: string[];

@@ -3,6 +3,7 @@ import * as copy from './copy';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
+import { kitCaptionAr } from '../cv/kit';
 import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, handoffNoteAr, toMatchProfile } from './profile';
 import {
@@ -498,9 +499,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           consent: null, ...s.autopilot, offeredAtMs: now, offerSummaryId: input.summaryId };
         reply(copy.summaryTextAr(summary));
         for (const kit of summary.kits) {
+          const caption = kitCaptionAr(kit, kit.n);
           result.replies.push({ kind: 'document', fileId: kit.fileId, fileName: 'CV.pdf', mimeType: 'application/pdf',
-            caption: '', kitApplicationId: kit.applicationId });
-          reply(`${kit.coverText}\n${kit.applyUrl}`);
+            caption, kitApplicationId: kit.applicationId });
+          result.replies.push({ kind: 'text', text: `${caption.includes(kit.applyUrl) ? '' : `${kit.applyUrl}\n`}لو الموقع طلب خطاب تقديم، انسخ النص ده:\n\n${kit.coverText}`,
+            kitApplicationId: kit.applicationId });
         }
       }
     }
@@ -702,7 +705,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (m.kind === 'text') {
         // One open number list: explicit bounce (or its clarification), then delivered weekly after today's
         // summary committed, otherwise the open digest. The daily service returns null only to fall through.
-        const dailyReply = await services.replyToDaily?.(m.text, m.atMs, m.id);
+        const dailyReply = await services.replyToDaily?.(m.text, m.atMs, m.id, m.quotedRef);
         if (dailyReply) {
           s.unknownCount = 0;
           if (typeof dailyReply === 'string') reply(dailyReply);
@@ -719,7 +722,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         }
         const selection = grammar.digestSelection(m.text);
         if (selection) {
-          const answer = await services.replyToDigest?.(selection, m.atMs) ?? { kind: 'clarify' as const };
+          const answer = await services.replyToDigest?.(selection, m.atMs, m.quotedRef) ?? { kind: 'clarify' as const };
           if (answer.kind === 'closed') { s.unknownCount = 0; reply(copy.DIGEST_CLOSED); }
           else if (answer.kind === 'clarify') await unknown(copy.DIGEST_CLARIFY);
           else { s.unknownCount = 0; reply(copy.digestReplyAr(answer)); }

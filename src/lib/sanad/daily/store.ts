@@ -10,6 +10,9 @@ import type { TailoredRecord } from '../cv/application';
 import type { Digest, DigestItem, DigestReply, DigestSelection } from './types';
 
 export const DIGESTS = 'sanad_digests';
+export interface BounceClarify {
+  summaryId: string; subjectId: string; atMs: number; inboundId?: string; messageRef?: string;
+}
 export const digestIdFor = (convId: string, ymd: string) => `${convId}_${ymd}`;
 export function digestSkipReason(s: FunnelState): string | null {
   return s.erasureRequestedAtMs != null || s.stage === 'erased' ? 'erased'
@@ -35,16 +38,18 @@ export async function digestForTurn(db: Firestore, convId: string, digestId: str
   return digest?.convId === convId && digest.status === 'built' && digest.items.length ? digest : null;
 }
 export async function replyToDigest(db: Firestore, convId: string, selection: DigestSelection, opts: {
-  nowMs: number; inboundAtMs: number;
+  nowMs: number; inboundAtMs: number; quotedRef?: string;
 }): Promise<DigestReply> {
   const config = await readDailyConfig(db), today = businessYmd(opts.nowMs);
   if ((!config.enabled && (await db.doc(`sanad_conversations/${convId}`).get()).data()?.transport !== 'sim') || businessYmd(opts.inboundAtMs) !== today) return { kind: 'clarify' };
   const summary = (await db.doc(`sanad_summaries/${digestIdFor(convId, today)}`).get()).data();
   const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
-  if (summary?.status === 'built' && summary.subjectId === conv?.subjectId
-    && summary.turnCommittedAtMs !== undefined && summary.turnCommittedAtMs <= opts.inboundAtMs) return { kind: 'closed' };
-  // One immutable digest per customer/day: a new allocation order can never change these numbers.
+  // A quote is an explicit binding. Old/unknown messages can never fall back to today's numbers.
   const digest = await digestForTurn(db, convId, digestIdFor(convId, today), opts.nowMs);
+  if (opts.quotedRef !== undefined && digest?.messageRef !== opts.quotedRef) return { kind: 'clarify' };
+  if (summary?.status === 'built' && summary.subjectId === conv?.subjectId
+    && summary.turnCommittedAtMs !== undefined && summary.turnCommittedAtMs <= opts.inboundAtMs) return { kind: opts.quotedRef === undefined ? 'closed' : 'clarify' };
+  // One immutable digest per customer/day: a new allocation order can never change these numbers.
   if (!digest || digest.turnCommittedAtMs === undefined || Math.floor(opts.inboundAtMs / 1000) < Math.floor(digest.createdAtMs / 1000)) return { kind: 'clarify' };
   if (!conv || !digestSubjectAvailable(digest, conv) || digestSkipReason(conv.state)) return { kind: 'clarify' };
   const chosen = bindDigestSelection(digest.items, selection);

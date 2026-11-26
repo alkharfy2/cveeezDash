@@ -1,4 +1,4 @@
-import { normalizeLoose, normalizeText } from '../../funnel/arabic';
+import { normalizeDigits, normalizeLoose, normalizeText, stripInvisibleMarks } from '../../funnel/arabic';
 import { isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
 import type { DigestSelection } from '../daily/types';
@@ -10,23 +10,26 @@ const mailWords = ['الايميل', 'الإيميل', 'الميل', 'جيميل
 const gmailConnectPhrases = [...mailWords.flatMap(w => [`اربط ${w}`, `اربطلي ${w}`, `ربط ${w}`]), 'لينك الربط', 'connect gmail'].map(normalizeText);
 const gmailDisconnectPhrases = [...mailWords.flatMap(w => [`افصل ${w}`, `افصلي ${w}`, `فصل ${w}`, `الغي ربط ${w}`, `شيل ${w}`]),
   'disconnect gmail'].map(normalizeText);
-const commandText = (text: string) => normalizeText(text.replace(/[.!؟?،,…\s]+$/u, ''));
+const trailingDecoration = /[\s.!؟?،,…\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]+$/u;
+const negativeMarker = /[👎❌✖🚫⛔🙅]/u;
+const commandText = (text: string) => normalizeText(stripInvisibleMarks(text).replace(trailingDecoration, ''));
 export const gmailConnectRequest = (text: string): boolean => gmailConnectPhrases.includes(commandText(text));
 export const gmailDisconnectRequest = (text: string): boolean => gmailDisconnectPhrases.includes(commandText(text));
 
 export function autopilotReply(text: string): string | null {
-  const value = normalizeText(text);
+  const value = normalizeText(stripInvisibleMarks(text));
   // #55: an explicit «1» only. «تمام»/«اه»/«موافق» are everyday acknowledgements and must never become Gmail-send consent.
   return ['1', 'شغّل التلقائي', 'شغل التلقائي'].map(normalizeText).includes(value) ? value : null;
 }
-export const autopilotStart = (text: string): boolean => normalizeText(text) === normalizeText('شغّل التلقائي');
-export const autopilotStop = (text: string): boolean => ['وقّف التلقائي', 'وقف التلقائي', 'بطّل التلقائي'].map(normalizeText).includes(normalizeText(text));
+export const autopilotStart = (text: string): boolean => normalizeText(stripInvisibleMarks(text)) === normalizeText('شغّل التلقائي');
+export const autopilotStop = (text: string): boolean => ['وقّف التلقائي', 'وقف التلقائي', 'بطّل التلقائي'].map(normalizeText).includes(commandText(text));
 export function autopilotCancel(text: string): { numbers: number[] } | { all: true } | null {
-  const value = normalizeText(text);
+  const value = normalizeText(stripInvisibleMarks(text));
+  if (negativeMarker.test(value)) return null;
   for (const word of ['الغي', 'متبعتش', 'لا'].map(normalizeText)) {
     if (!value.startsWith(`${word} `)) continue;
     const rest = value.slice(word.length).trim().replace(/^رقم\s+/u, '')
-      .replace(/[\s.!؟?،,\p{Extended_Pictographic}\uFE0F\u200D]+$/u, '');
+      .replace(trailingDecoration, '');
     const selection = digestSelection(rest);
     // «الغي كله» / «الغي الكل»: cancel the whole open list (only for the explicit cancel verbs, never «لا كله»).
     if (word !== normalizeText('لا') && (['كله', 'الكل'].map(normalizeText).includes(rest) || selection?.kind === 'all')) return { all: true };
@@ -39,7 +42,7 @@ export function autopilotCancel(text: string): { numbers: number[] } | { all: tr
 const bouncePhrases = ['الإيميل رجع', 'الايميل رجع', 'الميل رجع', 'رجعلي الإيميل', 'جالي إن الإيميل مارحش',
   'جالي إن الإيميل ما راحش', 'bounce'].map(normalizeText);
 export function bounceReport(text: string): { n: number | null } | null {
-  const value = normalizeText(text).replace(/[.!؟?،]+$/u, '').trim();
+  const value = commandText(text);
   for (const phrase of bouncePhrases) {
     if (value === phrase) return { n: null };
     const tail = value.startsWith(`${phrase} `) ? value.slice(phrase.length).trim().replace(/^رقم\s+/u, '') : '';
@@ -52,6 +55,7 @@ export function bounceReport(text: string): { n: number | null } | null {
 }
 export type OutcomeReport = { kind: 'none'; explicit: boolean } | { kind: 'called' | 'interview'; numbers: number[]; explicit: boolean };
 export function outcomeReport(text: string): OutcomeReport | null {
+  if (negativeMarker.test(text)) return null;
   const value = normalizeText(text).trim();
   if (['محدش', 'لا', 'لسه'].map(normalizeText).includes(value)) return { kind: 'none', explicit: value !== normalizeText('لا') };
   // Only interview wording is explicit. «اه 2» / «ايوه 1 3» also reads as "yes, job 2" while a digest is open, so it
@@ -73,13 +77,23 @@ export function outcomeReport(text: string): OutcomeReport | null {
 
 /** Strict list grammar: unrelated text can never become approval. Range is checked against the stored digest. */
 export function digestSelection(text: string): DigestSelection | null {
+  const clean = stripInvisibleMarks(text);
+  if (negativeMarker.test(clean)) return null;
   // Trailing punctuation or an emoji («1 3.», «2 👍») does not change the numbers.
-  const value = text.trim().replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) - (c <= '٩' ? 0x660 : 0x6f0)))
-    .replace(/[\s.!؟?،,\p{Extended_Pictographic}️‍]+$/u, '');
+  const value = normalizeDigits(clean.trim()).replace(trailingDecoration, '');
   if (normalizeLoose(value) === normalizeLoose('كله')) return { kind: 'all' };
   if (['ولا واحدة', 'لا'].some(v => normalizeLoose(value) === normalizeLoose(v))) return { kind: 'none' };
   if (!/^\d+(?:(?:\s+|\s*[,،]\s*|\s*و\s*)\d+)*$/.test(value)) return null;
   return { kind: 'numbers', numbers: [...new Set(value.match(/\d+/g)!.map(Number))] };
+}
+
+export function kitSubmission(text: string): { kind: 'which' } | { kind: 'numbers'; numbers: number[] } | null {
+  const value = normalizeText(stripInvisibleMarks(text));
+  if (negativeMarker.test(value)) return null;
+  if (commandText(value) === 'قدمت') return { kind: 'which' };
+  if (!value.startsWith('قدمت ')) return null;
+  const selection = digestSelection(value.slice('قدمت '.length).replace(/^(?:علي|ع)\s+/u, '').replace(/^رقم\s+/u, ''));
+  return selection?.kind === 'numbers' && selection.numbers.every(n => Number.isSafeInteger(n) && n > 0) ? selection : null;
 }
 
 const list = (entries: string): string[] => entries.split(' · ').map(normalizeLoose);

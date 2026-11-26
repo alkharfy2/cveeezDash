@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
+import { runInNewContext } from 'node:vm';
+import { z } from 'zod';
+import { NextRequest, NextResponse } from 'next/server';
+import type { Firestore } from 'firebase-admin/firestore';
+import { DEFAULT_REVIEW_CONFIG, REVIEW_CONFIG_PATCH_SCHEMA, saveReviewConfig } from '../sanad/review/config';
+import { KILL_REASONS, RUNTIME_SWITCHES } from '../sanad/safety/kill';
+import { REVIEW_REJECT_REASONS } from '../sanad/review/decide';
+import { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS } from '../sanad/review/queue';
 import { SANAD_ENTRY_POINTS, SANAD_PRIVATE_COLLECTIONS } from '../sanad/authz-matrix';
 import { getCollectionMeta, assertReadable, assertWritable } from '../mcp/registry';
 
@@ -208,3 +216,104 @@ const simAction = readFileSync('src/app/api/sanad/sim/action/route.ts', 'utf8');
 assert(simAction.indexOf('ownSimConversation(ctx.db') < simAction.indexOf('runDailySimAction(ctx'));
 const simScope = readFileSync('src/lib/sanad/daily/sim-scope.ts', 'utf8');
 assert.match(simScope, /conv\?\.transport !== 'sim'/);
+
+// Execute the route handlers with local auth/storage fakes. No transport or external service is loaded.
+async function strictAdminInputs() {
+  let mutations = 0;
+  let stored = { ...DEFAULT_REVIEW_CONFIG, reviewerUids: ['reviewer'], samplePct: 17, jobSamplePct: 23,
+    onDutyFromLocal: '08:00', onDutyUntilLocal: '16:00' };
+  const db = {
+    doc: (path: string) => ({ path }), collection: () => ({ doc: () => ({ path: 'audit' }) }),
+    runTransaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({
+      get: async () => ({ exists: true, data: () => ({ ...stored }) }),
+      set: (_ref: unknown, data: typeof stored) => { stored = data; mutations++; },
+      create: () => { mutations++; },
+    }),
+  } as unknown as Firestore;
+  const success = async () => { mutations++; return { ok: true, status: 'approved' }; };
+  const mocks: Record<string, unknown> = {
+    'next/server': { NextResponse }, zod: { z },
+    '@/lib/api-auth': { requireOperator: async () => ({ uid: 'admin', role: 'admin' }) },
+    '@/lib/firebase-admin': { getAdminDb: () => db },
+    '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected handler failure') } },
+    '@/lib/sanad/safety/admin': {},
+    '@/lib/sanad/safety/kill': { KILL_REASONS, RUNTIME_SWITCHES, setRuntimeSwitch: success, setCustomerKill: success },
+    '@/lib/sanad/review/config': { REVIEW_CONFIG_PATCH_SCHEMA, readReviewConfig: async () => stored, isReviewer: () => false, saveReviewConfig },
+    '@/lib/sanad/review/decide': { REVIEW_REJECT_REASONS, decideReview: success },
+    '@/lib/sanad/review/queue': { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS, recordJobAudit: success },
+    '@/lib/sanad/metrics/view': { metricsView: async () => { mutations++; return {}; } },
+  };
+  function loadRoute(name: string) {
+    const compiled = ts.transpileModule(readFileSync(`src/app/api/sanad/${name}/route.ts`, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const exports = {} as Record<'POST' | 'GET', (request: NextRequest) => Promise<NextResponse>>;
+    runInNewContext(compiled, { exports, Date, require: (id: string) => {
+      assert(id in mocks, `unexpected route dependency: ${id}`); return mocks[id];
+    } });
+    return exports;
+  }
+  const safety = loadRoute('safety'), review = loadRoute('review'), metrics = loadRoute('metrics');
+  const post = (route: typeof safety, body: unknown) => route.POST(new NextRequest('http://localhost/api/sanad/test', {
+    method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' },
+  }));
+  const runtime = { action: 'runtime', key: 'killed', value: true };
+  const customer = { action: 'customer', convId: 'c1', killed: false };
+  for (const body of [null, [], 'runtime', { action: 'unknown' },
+    { ...runtime, extra: true }, { ...runtime, key: 1 }, { ...runtime, value: 'true' },
+    { ...runtime, confirm: 1 }, { ...runtime, confirm: 'wrong' },
+    { ...runtime, key: 'dryRun', value: false },
+    { ...customer, extra: true }, { ...customer, convId: 1 }, { ...customer, killed: 'false' },
+    { ...customer, reason: 7 }, { ...customer, reason: 'misspelled' }, { ...customer, killed: true }]) {
+    const before = mutations;
+    assert.equal((await post(safety, body)).status, 400, JSON.stringify(body));
+    assert.equal(mutations, before, 'refused safety input must not write');
+  }
+  assert.equal((await post(safety, runtime)).status, 200);
+  assert.equal((await post(safety, customer)).status, 200);
+  assert.equal((await post(safety, { action: 'runtime', key: 'dryRun', value: false, confirm: 'real-sends' })).status, 200);
+  console.log('✓ safety refuses unknown keys, wrong types and malformed optional confirmations');
+
+  const decide = { action: 'decide', applicationId: 'a1', contentHash: 'hash', verdict: 'approved' };
+  const job = { action: 'job', postingId: 'p1', verdict: 'ok' };
+  for (const body of [null, [], 'decide', { action: 'unknown' },
+    { ...decide, extra: true }, { ...decide, applicationId: 1 }, { ...decide, contentHash: false }, { ...decide, verdict: 1 },
+    { ...decide, reason: 'other' }, { ...decide, verdict: 'rejected' },
+    { ...decide, verdict: 'rejected', reason: 'typo' }, { ...decide, verdict: 'rejected', reason: 1 },
+    { ...job, extra: true }, { ...job, postingId: 1 }, { ...job, verdict: true }, { ...job, reason: 'other' },
+    { ...job, verdict: 'wrong' }, { ...job, verdict: 'wrong', reason: 'typo' }, { ...job, verdict: 'wrong', reason: 1 },
+    { action: 'config', samplePercent: 10 }, { action: 'config', samplePct: '10' },
+    { action: 'config', reviewerUids: [1] }, { action: 'config', onDutyFromLocal: false },
+    { action: 'config', updatedBy: 'spoofed' }]) {
+    const before = mutations;
+    assert.equal((await post(review, body)).status, 400, JSON.stringify(body));
+    assert.equal(mutations, before, 'refused review input must not write');
+  }
+  for (const body of [decide, { ...decide, verdict: 'rejected', reason: 'other' }, job, { ...job, verdict: 'wrong', reason: 'other' }]) {
+    assert.equal((await post(review, body)).status, 200);
+  }
+  console.log('✓ review refuses unknown keys, wrong types and reasons outside rejections');
+
+  assert.equal((await post(review, { action: 'config', samplePct: 31 })).status, 200);
+  assert.equal(stored.samplePct, 31); assert.equal(stored.jobSamplePct, 23);
+  assert.deepEqual(stored.reviewerUids, ['reviewer']);
+  assert.equal(stored.onDutyFromLocal, '08:00'); assert.equal(stored.onDutyUntilLocal, '16:00');
+  const before = mutations;
+  assert.equal((await post(review, { action: 'config', onDutyFromLocal: '17:00' })).status, 400);
+  for (const input of [{ samplePercent: 5 }, { samplePct: '5' }, { updatedAtMs: 1 }]) {
+    assert.equal((await saveReviewConfig(db, input, { by: 'admin', nowMs: 1 })).ok, false);
+  }
+  assert.equal(mutations, before);
+  console.log('✓ review config rejects misspellings and merges partial updates onto current settings');
+
+  for (const scope of ['', 'typo', 'LIVE']) {
+    const before = mutations;
+    assert.equal((await metrics.GET(new NextRequest(`http://localhost/api/sanad/metrics?scope=${scope}`))).status, 400);
+    assert.equal(mutations, before);
+  }
+  for (const query of ['', '?scope=live', '?scope=test']) {
+    assert.equal((await metrics.GET(new NextRequest(`http://localhost/api/sanad/metrics${query}`))).status, 200);
+  }
+  console.log('✓ metrics refuses every scope other than live or test');
+}
+strictAdminInputs().catch(error => { console.error(error); process.exitCode = 1; });

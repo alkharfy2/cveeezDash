@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { FieldPath, type Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import { inWorkingHours, readAllocConfig, readSanadHolidays } from '../alloc/config';
-import { authoriseSend, completeSend, releaseAllocation } from '../alloc/ledger';
+import { authoriseSend, cancelAuthorisation, completeSend, releaseAllocation } from '../alloc/ledger';
+import { readGmailToken } from '../gmail/oauth';
 import { inboxKeyFor, suppressionReadIds } from '../alloc/keys';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { applicationContentHash, prepareApplication, type ApplicationDeps, type TailoredRecord } from '../cv/application';
@@ -16,11 +17,12 @@ import { readDailyConfig, type DailyConfig } from './config';
 import { autopilotEffective } from './autopilot-policy';
 import { DIGESTS, digestIdFor, digestSkipReason } from './store';
 import type { Digest } from './types';
-import { DRY_SENDS, mailHash, selectMailSender, type SanadMailMessage, type SanadMailSender, type SanadSendOutcome } from './sender';
+import { DRY_SENDS, mailHash, selectMailSender, type SanadMailMessage, type SanadMailSender, type SanadPreflight, type SanadSendOutcome } from './sender';
 
 export const SEND_STATE = 'sanad_send_state';
 /** Rows read per tick while looking for sendable items; maxPerRun bounds the items actually worked on. */
 export const SEND_SCAN_CAP = 400;
+export const SEND_SCAN_STATE_ID = '__queue_scan';
 export interface SendState {
   attempts: number; lastAttemptAtMs: number | null; ymd: string; attemptsToday: number;
   lease: { token: string; untilMs: number } | null;
@@ -73,19 +75,29 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
   if (!inWorkingHours(now(), allocConfig, holidays)) return { status: 'outside_hours', ...counts };
   const sender = selectMailSender(db, opts.sender, runtime.dryRun, now);
   const base = db.collection(ALLOC_COL.allocations).where('state', '==', 'reserved').where('channel', '==', 'email')
-    .where('approvedAtMs', '!=', null).orderBy('approvedAtMs');
-  // Page past rows this tick cannot use (needs review, paced, over the day cap, already dry-sent): they keep the oldest
-  // approvedAtMs, so a single first page of them would otherwise starve every later customer indefinitely.
+    .where('approvedAtMs', '!=', null).orderBy('approvedAtMs').orderBy(FieldPath.documentId());
+  const scanRef = stateFor(db, SEND_SCAN_STATE_ID);
+  type ScanCursor = { approvedAtMs: number; allocId: string };
+  let scanCursor = (await scanRef.get()).data()?.cursor as ScanCursor | null | undefined;
+  let attempted = 0;
+  // Persist a field-value cursor across ticks, including when the scanned allocation is subsequently consumed.
   async function* candidates() {
-    let cursor: QueryDocumentSnapshot | undefined, scanned = 0;
-    while (scanned < SEND_SCAN_CAP && withinBudget()) {
-      const page = await (cursor ? base.startAfter(cursor) : base).limit(100).get();
-      for (const doc of page.docs) { scanned++; yield doc; }
-      if (page.size < 100) return;
-      cursor = page.docs[page.size - 1];
+    let scanned = 0;
+    try {
+      while (scanned < SEND_SCAN_CAP && withinBudget() && attempted < config.maxPerRun) {
+        const size = Math.min(100, SEND_SCAN_CAP - scanned);
+        const page = await (scanCursor ? base.startAfter(scanCursor.approvedAtMs, scanCursor.allocId) : base).limit(size).get();
+        for (const doc of page.docs) {
+          if (!withinBudget() || attempted >= config.maxPerRun) return;
+          scanCursor = { approvedAtMs: doc.data().approvedAtMs as number, allocId: doc.id };
+          scanned++; yield doc;
+        }
+        if (page.size < size) { scanCursor = null; return; } // End reached: wrap on the next tick.
+      }
+    } finally {
+      await scanRef.set({ cursor: scanCursor ?? null });
     }
   }
-  let attempted = 0;
   for await (const snap of candidates()) {
     if (!withinBudget() || attempted >= config.maxPerRun) break;
     counts.candidates++;
@@ -149,10 +161,11 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         counts.skipped++; continue;
       }
       const message = buildMailMessage(record, mailbox, { scope: a.scope, bytes: pdf.bytes });
-      // Every switch and customer state, read uncached. Run BEFORE authoriseSend too: a failure after authorisation
-      // leaves the slot authorised (day/inbox counters spent) for review, so only a flip inside that last window may.
+      // Every switch and customer state, read uncached. Temporary switch holds preserve the approval.
       // 'pre' leaves STOP / erasure / consent / subscription to authoriseSend, which RELEASES the item for good.
+      let waitingBlock = false;
       const blocked = async (expected: 'reserved' | 'authorised', phase: 'pre' | 'final' = 'final'): Promise<boolean> => {
+        waitingBlock = false;
         const [currentConv, currentAlloc, currentRecord, suppressedNow, barrier, subscription] = await Promise.all([
           db.doc(`sanad_conversations/${a.convId}`).get(),
           snap.ref.get(), db.doc(`sanad_tailored/${a.applicationId}`).get(), suppressedNowFn(),
@@ -164,12 +177,13 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         const sub = subscription.data();
         const [daily, freshRuntime, hours, customerKilled] = await Promise.all([readDailyConfig(db), runtimeFresh(), readAllocConfig(db),
           readCustomerKill(db, a.convId)]);
-        const systemBlocked = !daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed || customerKilled
+        const waiting = !daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed || customerKilled
           || (sender.kind !== 'dry' && freshRuntime.dryRun) || !inWorkingHours(now(), hours, holidays)
-          || (a.scope === 'test' && !daily.testScope) || !c || c.subjectId !== record.subjectId
+          || (a.scope === 'test' && !daily.testScope) || (current?.approvalMode === 'autopilot' && !daily.autopilotEnabled);
+        const systemBlocked = !c || c.subjectId !== record.subjectId
           || suppressedNow || !!barrier.data()?.revoked
           || current?.applicationId !== a.applicationId || current.needsReview || current.approvedAtMs == null
-          || (current.approvalMode === 'autopilot' && (!autopilotEffective(c.state, daily)
+          || (current.approvalMode === 'autopilot' && (!autopilotEffective(c.state, { enabled: true, autopilotEnabled: true })
             || c.state.autopilot?.onAtMs == null || digest.deliveredAtMs === undefined
             || c.state.autopilot.onAtMs >= digest.deliveredAtMs
             || (c.state.autopilot.offAtMs != null && c.state.autopilot.offAtMs >= digest.createdAtMs)))
@@ -177,24 +191,41 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
           || (expected === 'authorised' && (current.authFence !== fence || (current.authLeaseUntilMs ?? 0) <= now()))
           || latest?.status !== 'ready' || latest.subjectId !== record.subjectId || latest.cv?.fileId !== record.cv!.fileId
           || latest.contentHash !== record.contentHash || latest.approval?.contentHash !== record.contentHash;
-        if (systemBlocked || phase === 'pre') return systemBlocked;
-        return !!digestSkipReason(c!.state) || c!.state.applyConsent?.decision !== 'granted'
+        const customerBlocked = phase !== 'pre' && (!c || !!digestSkipReason(c.state) || c.state.applyConsent?.decision !== 'granted'
           || sub?.status !== 'active' || sub.endsAtMs == null || sub.endsAtMs <= now() || sub.expiredAtMs != null
           || (sub.test === true ? 'test' : 'live') !== a.scope
-          || !!(c!.gateway && (!gateway || gateway.sanad?.owner !== 'sanad' || gateway.optedOut || gateway.sanad.stopped
+          || !!(c?.gateway && (!gateway || gateway.sanad?.owner !== 'sanad' || gateway.optedOut || gateway.sanad.stopped
             || gateway.sanad.stopRequestedAtMs != null || gateway.sanad.stopInboundAtMs != null
-            || gateway.sanad.erasureRequestedAtMs != null || gateway.sanad.erasureInboundAtMs != null));
+            || gateway.sanad.erasureRequestedAtMs != null || gateway.sanad.erasureInboundAtMs != null)));
+        waitingBlock = waiting && !systemBlocked && !customerBlocked;
+        return waiting || systemBlocked || customerBlocked;
       };
+      let grant: { generation: number; subHash: string } | undefined;
       if (sender.kind !== 'dry') {
         if (await blocked('reserved', 'pre')) { counts.skipped++; continue; }
         // No live Gmail (never connected, disconnected, KMS or Google down): the item waits, nothing is spent.
-        const ready = sender.preflight ? await sender.preflight(a.convId, a.scope) : { ok: true as const };
+        const ready: SanadPreflight = sender.preflight ? await sender.preflight(a.convId, a.scope) : { ok: true };
         if (!ready.ok) { counts.gmailHeld++; continue; }
+        grant = ready.grant;
         const auth = await authoriseSend(db, a.allocId, { owner: token, nowMs: now(), holidays });
         if (auth.status !== 'authorised') { counts.skipped++; continue; }
         fence = auth.fence;
         if (auth.applicationId !== a.applicationId || auth.applyInbox !== mailbox) { counts.skipped++; continue; }
       }
+      let previousAttempt: SendState | undefined;
+      const closeNotSent = async () => {
+        if (fence === undefined) return;
+        if (waitingBlock) {
+          const result = await cancelAuthorisation(db, a.allocId, { fence, nowMs: now() });
+          if (result.status === 'updated' && previousAttempt) await db.runTransaction(async tx => {
+            if ((await tx.get(stateRef)).data()?.lease?.token === token) tx.update(stateRef, {
+              attempts: previousAttempt!.attempts, attemptsToday: previousAttempt!.attemptsToday,
+              lastAttemptAtMs: previousAttempt!.lastAttemptAtMs,
+            });
+          });
+        } else await completeSend(db, a.allocId, { fence, result: 'failed_definite', nowMs: now() });
+        fence = undefined;
+      };
       // Persist an attempt before crossing the boundary: a crash cannot bypass pacing or the daily guard.
       const attempt = await db.runTransaction(async tx => {
         const s = (await tx.get(stateRef)).data() as SendState | undefined;
@@ -202,23 +233,43 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         if (s?.lease?.token !== token || s.lease.untilMs <= now() || !freshConfig.enabled || !freshConfig.sendEnabled
           || paced(s, a.convId, now(), freshConfig)) return false;
         const day = today(s, now())!;
+        previousAttempt = day;
         tx.update(stateRef, { attempts: day.attempts + 1, lastAttemptAtMs: now(), ymd: day.ymd, attemptsToday: day.attemptsToday + 1 });
         return true;
       });
-      if (!attempt) { counts.skipped++; continue; }
+      if (!attempt) {
+        if (fence !== undefined && await blocked('authorised')) await closeNotSent();
+        counts.skipped++; continue;
+      }
       // All switches are uncached and read again AFTER preparation, MX, blob I/O and authorization.
       if (await blocked(sender.kind === 'dry' ? 'reserved' : 'authorised')) {
-        // Authorised but the transport was never called: definitely not sent, so close it now instead of leaving the
-        // lease to expire into a manual review (and the day/inbox counters held until then).
-        if (fence !== undefined) { await completeSend(db, a.allocId, { fence, result: 'failed_definite', nowMs: now() }); fence = undefined; }
+        await closeNotSent();
         counts.skipped++; continue;
       }
       let outcome: SanadSendOutcome;
-      try { outcome = await sender.send(a.convId, message); }
+      try { outcome = await sender.send(a.convId, message, async () => {
+        try {
+          const isBlocked = await blocked(sender.kind === 'dry' ? 'reserved' : 'authorised');
+          if (isBlocked) return false;
+          if (grant) {
+            const current = await readGmailToken(db, a.convId);
+            if (current?.status !== 'connected' || current.generation !== grant.generation || current.subHash !== grant.subHash) {
+              waitingBlock = true; return false;
+            }
+          }
+          return true;
+        } catch { waitingBlock = true; return false; }
+      }); }
       catch { outcome = { result: 'ambiguous', code: 'sender_exception' }; }
       if (sender.kind === 'dry') {
         if (outcome.result === 'sent') counts.dryRun++; else counts.failed++;
         continue; // Dry runs never authorise, complete, consume or release a ledger slot.
+      }
+      if (outcome.result === 'aborted') {
+        // Every definite pre-HTTP abort waits, unless a fresh control check requires permanent release.
+        try { if (!await blocked('authorised')) waitingBlock = true; }
+        catch { waitingBlock = true; }
+        await closeNotSent(); counts.skipped++; continue;
       }
       await completeSend(db, a.allocId, { fence: fence!, result: outcome.result,
         ...(outcome.result === 'sent' ? { sendRef: outcome.providerRef } : {}), nowMs: now() });

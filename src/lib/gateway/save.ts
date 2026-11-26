@@ -10,11 +10,11 @@ import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 //  - atomic dedup via docRef.create() (not exists()+set())
 //  - Firestore Timestamps + set-once firstMessageAt via a transaction
 import { randomUUID } from 'node:crypto';
-import { isStopRequest, isErasureRequest } from '@/lib/sanad/funnel/grammar';
+import { isStopRequest, isErasureRequest, gmailDisconnectRequest } from '@/lib/sanad/funnel/grammar';
 import { conversationIdFor } from '@/lib/sanad/funnel/ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '@/lib/sanad/storage/files';
 import { getSanadGatewayGate, OFF_GATE, type SanadGatewayGate } from '@/lib/sanad/gateway/config';
-import { gatewayInboundId, gatewayAliasDocId, gatewayWorkId } from '@/lib/sanad/gateway/ids';
+import { gatewayInboundId, gatewayMessageRef, gatewayAliasDocId, gatewayWorkId } from '@/lib/sanad/gateway/ids';
 import { decideNewConversationOwner, flipToHuman, isSanadEcho, type GatewaySanadField } from '@/lib/sanad/gateway/ownership';
 import { buildGatewayWorkItem, gatewayInboundKind, SANAD_GATEWAY_WORK_COLLECTION, SANAD_GATEWAY_ALIASES_COLLECTION } from '@/lib/sanad/gateway/work';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -93,7 +93,7 @@ export type GatewaySaveResult =
       messageType: WhatsAppMessageType;
       text: string;
       sanad?: { owned: boolean; workId: string | null; inboundId: string | null;
-        protected: boolean; control: 'stop' | 'erasure' | null };
+        protected: boolean; control: 'stop' | 'erasure' | 'gmail_disconnect' | null };
     };
 
 export async function saveGatewayInboundMessage(
@@ -301,11 +301,11 @@ export async function saveGatewayInboundMessage(
   const adContext = extractAdContext(p);
   let gate = OFF_GATE;
   try { gate = await (deps?.sanadGate ?? getSanadGatewayGate)(session); } catch { /* fail closed */ }
-  // A STOP / erasure in a chat Sanad has touched needs durable work even with the gate off (its subject is revoked
+  // A STOP / erasure / Gmail withdrawal in a chat Sanad has touched needs durable work even with the gate off (its subject is revoked
   // at once, and only the engine's erasure turn rotates it and schedules the purge). HMAC only: no read.
   let inboundId: string | null = null;
   if (gate.routing !== 'off') inboundId = gatewayInboundId(session, p.id);
-  else if (isErasureRequest(text) || isStopRequest(text)) {
+  else if (isErasureRequest(text) || isStopRequest(text) || gmailDisconnectRequest(text)) {
     try { inboundId = gatewayInboundId(session, p.id); } catch { /* no pepper: suppression only, no work */ }
   }
   const workId = inboundId ? gatewayWorkId(inboundId) : null;
@@ -329,8 +329,14 @@ export async function saveGatewayInboundMessage(
     }) : null;
     const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
     const owned = (existing ?? field)?.owner === 'sanad';
-    const control: 'stop' | 'erasure' | null = convSnap.exists && existing?.protected === true
-      ? isErasureRequest(text) ? 'erasure' : isStopRequest(text) ? 'stop' : null : null;
+    const control: 'stop' | 'erasure' | 'gmail_disconnect' | null = convSnap.exists && existing?.protected === true
+      ? isErasureRequest(text) ? 'erasure' : isStopRequest(text) ? 'stop'
+        : gmailDisconnectRequest(text) ? 'gmail_disconnect' : null : null;
+    const replyTo = p.replyTo as { id?: unknown } | null | undefined;
+    let quotedRef: string | undefined;
+    if (owned && typeof replyTo?.id === 'string' && replyTo.id) {
+      try { quotedRef = gatewayMessageRef(session, replyTo.id); } catch { /* no pepper: no Sanad work either */ }
+    }
     let erasureConvId: string | null = null;
     if (control === 'erasure') {
       // Missing production pepper must not prevent the control message itself from being saved.
@@ -355,12 +361,14 @@ export async function saveGatewayInboundMessage(
       db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(sanadConversation.data()!.subjectId),
       { revoked: true, revokedAt: now.toDate(), reason: 'erasure' });
     const savedMessage: Record<string, unknown> = { ...messageData, ...(adContext ? { adContext } : {}) };
+    if (quotedRef) savedMessage.quotedRef = quotedRef;
     if (owned) { savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending; }
     tx.set(msgRef, savedMessage);
     const inputSeq = seq === null ? {} : { sanadInputSeq: seq };
     if (seq !== null && workRef && inboundId) tx.set(workRef, { ...buildGatewayWorkItem({
       session, gatewayConversationId: conversationId, messageDocId: dedupKey, inboundId,
       atMs: tsMs, kind: gatewayInboundKind(messageType, mediaMime),
+      ...(quotedRef ? { quotedRef } : {}),
     }, now.toMillis()), seq });
     const ad = adContext
       ? { lastAdContext: adContext, lastAdContextAt: now, ...(convSnap.data()?.adContext ? {} : { adContext, adContextAt: now }) }

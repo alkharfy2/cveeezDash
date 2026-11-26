@@ -261,6 +261,21 @@ The owner asked Claude to start the next phase in the same conversation without 
 | 70 | Review outcomes | **Reject** → the allocation is released and the evening summary names it. A kit still under review at 19:00 keeps its slot for one more business day, and the summary says it is being checked. Nothing is sent unreviewed when no reviewer is on duty: items wait. | Reviewers work 10–18 and summaries go at 19:00; without the extra day every reviewed kit would be lost. |
 | 71 | Gmail at erasure | Revoked **at the request** (best effort); the 30-day purge retries. | The customer was told «وقفنا أي استخدام لبياناتك»; a live refresh token for 30 days contradicts it. |
 
+## Round 15, 2026-11-26 (Codex xhigh reviews of C, J and K)
+Codex's weekly cap reset early (the owner said so), so the owed reviews ran the same day. Findings per review:
+- C: 11
+- J part a: 9
+- J part b: 12
+- K: 14
+
+The reviews are in `reviews/{c1,j1-codex-a,j1-codex-b,k1}-codex.md`. Claude checked each finding against the code; the verdict on each is in `reviews/ckj-codex-triage.md`.
+
+| # | Topic | Decision | Why |
+|---|---|---|---|
+| 72 | What gets fixed | **Codex fixes these** (fix tasks F1–F4): quoted replies to an older list; negative emoji; invisible marks; punctuation on «وقّف التلقائي»; «قدّمت N»; kit revalidation before transport; the link in the kit PDF caption; Thursday kits in the outcome list; final authorisation inside the Gmail sender (STOP, kill, disconnect, staff smoke); a late kill returns an approved email to `reserved`; a persistent queue scan; the `grantInUse` query; Gmail disconnect as a control input; an atomic waitlist delete; strict Phase K inputs; the simulator kept out of live metrics; a stricter acceptance test. **Not fixed:** the rest, as rare races and edge cases (owner's rules #23 and #33). The triage file gives the reason for each. | Each fixed item can happen in normal use or breaks a stated rule (#55, #68, consent withdrawal). Each deferred item needs a crash, a millisecond window or an unusual setup, and none of them sends anything the customer did not approve. |
+| 73 | Media prune age | #66 amended: **72 hours**, not 24. | Codex K1: a large backlog drains at 25 files per 10 minutes, so 24 hours can delete a file that is still pending. 72 hours leaves a wide margin, and disk use stays small. |
+| 74 | Which items are reviewed (#69 wording) | #69 means the customer's **first 3 prepared CVs**, as brief G12 says ("first 3 CVs"), not their first 3 customer approvals. The code holds the first three prepared records for a person. | Codex K5 read #69 as "approved". The reviewer's job is to check the first tailoring a customer gets, and that holds whether or not the customer approves those three. |
+
 ## Still open
 
 1. The missing attendance session (side finding above).

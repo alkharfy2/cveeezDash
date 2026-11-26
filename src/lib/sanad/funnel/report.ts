@@ -1,13 +1,13 @@
 import type { Firestore } from 'firebase-admin/firestore';
-import { SANAD_FUNNEL_EVENTS_COLLECTION } from './store';
-import type { FunnelEventName } from './types';
+import { SANAD_CONVERSATIONS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION } from './store';
+import type { FunnelEventName, TransportId } from './types';
 
 export const FUNNEL_REPORT_STEPS = [
   'started', 'ad_lead', 'routed_job', 'routed_cv', 'consent_granted', 'consent_refused', 'cv_received',
   'card_shown', 'card_confirmed', 'preview_shown', 'preview_none', 'preview_used_before',
   'subscribe_requested', 'activated', 'renewed', 'expired', 'onboarding_done', 'erased', 'stopped',
 ] as const satisfies readonly FunnelEventName[];
-type ReportEvent = { convId: string; name: FunnelEventName; atMs: number };
+type ReportEvent = { convId: string; name: FunnelEventName; atMs: number; transport?: TransportId; test?: boolean };
 export interface FunnelSummary {
   counts: Record<(typeof FUNNEL_REPORT_STEPS)[number], number>;
   mediansMs: {
@@ -58,8 +58,27 @@ export function summarizeFunnel(events: ReportEvent[]): FunnelSummary {
   cvRouteShare: counts.started ? counts.routed_cv / counts.started : null };
 }
 
-export async function loadFunnelEvents(db: Firestore, fromMs: number, toMs: number, limit = 5000): Promise<ReportEvent[]> {
+export async function loadFunnelEvents(db: Firestore, fromMs: number, toMs: number, limit = 5000,
+  scope?: 'live' | 'test'): Promise<ReportEvent[]> {
   const snap = await db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('atMs', '>=', fromMs).where('atMs', '<', toMs)
-    .select('convId', 'name', 'atMs').limit(limit).get();
-  return snap.docs.map(doc => doc.data() as ReportEvent);
+    .select('convId', 'name', 'atMs', 'transport', 'test').limit(limit).get();
+  const events = snap.docs.map(doc => doc.data() as ReportEvent);
+  if (!scope) return events;
+  // Events carry transport; older events can use the conversation. Gateway staff tests also carry a
+  // subscription.test marker, including expired tests. Never infer live traffic from an unknown transport.
+  const ids = [...new Set(events.map(e => e.convId))], scopes = new Map<string, { transport?: TransportId; test: boolean }>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    const rows = await db.getAll(...chunk.flatMap(id => [db.doc(`${SANAD_CONVERSATIONS_COLLECTION}/${id}`), db.doc(`sanad_subscriptions/${id}`)]),
+      { fieldMask: ['transport', 'test', 'state.synthetic'] });
+    chunk.forEach((id, n) => {
+      const conv = rows[n * 2].data(), sub = rows[n * 2 + 1].data();
+      scopes.set(id, { transport: conv?.transport, test: conv?.test === true || conv?.state?.synthetic === true || sub?.test === true });
+    });
+  }
+  return events.filter(event => {
+    const conv = scopes.get(event.convId)!;
+    const test = event.transport === 'sim' || conv.transport === 'sim' || event.test === true || conv.test;
+    return scope === 'test' ? test : !test && (event.transport === 'gateway' || conv.transport === 'gateway');
+  });
 }

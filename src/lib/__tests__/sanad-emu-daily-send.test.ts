@@ -10,7 +10,7 @@ import type { Allocation } from '../sanad/alloc/types';
 import { applicationContentHash, type TailoredRecord } from '../sanad/cv/application';
 import { readSanadRuntimeFresh } from '../sanad/config';
 import { DEFAULT_DAILY_CONFIG } from '../sanad/daily/config';
-import { runSendQueue, sendGapMs, type SendQueueDeps, type SendState } from '../sanad/daily/send';
+import { runSendQueue, SEND_SCAN_CAP, SEND_SCAN_STATE_ID, sendGapMs, type SendQueueDeps, type SendState } from '../sanad/daily/send';
 import { dryMailSender, mailHash, type SanadMailMessage, type SanadMailSender, type SanadSendOutcome } from '../sanad/daily/sender';
 import { digestIdFor, digestItem, replyToDigest } from '../sanad/daily/store';
 import type { Digest } from '../sanad/daily/types';
@@ -29,7 +29,7 @@ async function fixture(db: Firestore) {
   const id = () => `synthetic-${++serial}`;
   const blobStore = memoryBlobStore(), sent: { convId: string; message: SanadMailMessage }[] = [], prepared: string[] = [];
   let outcome: SanadSendOutcome = { result: 'sent', providerRef: 'fake-provider' };
-  const sender: SanadMailSender = { kind: 'gmail', async send(convId, message) { sent.push({ convId, message }); return outcome; } };
+  const sender: SanadMailSender = { kind: 'gmail', async send(convId, message, authorise) { if (!await authorise()) return { result: 'aborted', code: 'fake_authorisation_refused' }; sent.push({ convId, message }); return outcome; } };
   const mx: MxDeps & Required<Pick<MxDeps, 'resolveMx'>> = {
     resolveMx: async () => [{ exchange: 'fake-mx.example.test', priority: 10 }], now: () => new Date(nowMs), timeoutMs: 5,
   };
@@ -227,11 +227,11 @@ async function main() {
         return result;
       };
       await f.run(); assert.equal(f.sent.length, 0); assert.notEqual((await f.allocation(x.a.allocId)).state, 'consumed');
-      // Blocked after authorisation with no transport call: closed as not sent, never left authorised for review.
+      // Temporary holds after authorisation preserve approved reservations.
       if (kind === 'final') {
         const states = await Promise.all(offered.map(id => f.allocation(id)));
         assert(states.every(s => s.state !== 'authorised' && s.state !== 'consumed'));
-        assert(states.some(s => s.state === 'released' && s.releaseReason === 'send_failed'));
+        assert(states.every(s => s.state === 'reserved' && s.approvedAtMs !== null));
       }
       f.deps.prepare = prepare; f.deps.runtimeFresh = runtime;
     }
@@ -294,6 +294,38 @@ async function main() {
     await batch.commit();
     const result = await f.run();
     assert.equal(f.sent.length, 1); assert.equal(f.sent[0].message.applicationId, x.a.applicationId); assert(result.candidates > 100);
+  });
+  await scenario('persistent scan cursor reaches a sendable item beyond four hundred blockers and wraps', async f => {
+    const x = await f.offer(), base = await f.allocation(x.a.allocId), batch = f.db.batch();
+    // Equal timestamps also exercise the document-id tie breaker across ticks.
+    for (let i = 0; i < SEND_SCAN_CAP + 25; i++) batch.set(f.db.doc(`sanad_allocations/held-${i}`), {
+      ...base, allocId: `held-${i}`, applicationId: `held-${i}_v1`, needsReview: true, approvedAtMs: start - 1,
+    });
+    await batch.commit();
+    const first = await f.run();
+    assert.equal(first.candidates, SEND_SCAN_CAP); assert.equal(f.sent.length, 0);
+    const scan = f.db.doc(`sanad_send_state/${SEND_SCAN_STATE_ID}`);
+    assert((await scan.get()).data()?.cursor);
+    const second = await f.run();
+    assert(second.candidates <= SEND_SCAN_CAP); assert.equal(f.sent.length, 1);
+    assert.equal(f.sent[0].message.applicationId, x.a.applicationId);
+    assert.equal((await scan.get()).data()?.cursor, null);
+    assert.equal((await f.run()).candidates, SEND_SCAN_CAP, 'the next tick wraps to the held head');
+  });
+  await scenario('late daily switch holds preserve approval and restore counters before resuming', async f => {
+    const x = await f.offer();
+    const sender: SanadMailSender = { kind: 'gmail', async send(convId, message, authorise) {
+      await f.db.doc('sanad_config/daily').update({ sendEnabled: false });
+      return f.sender.send(convId, message, authorise);
+    } };
+    await f.run(start, { sender });
+    const held = await f.allocation(x.a.allocId);
+    assert.equal(held.state, 'reserved'); assert(held.approvedAtMs !== null);
+    assert.equal((await f.sendState(x.convId)).attemptsToday, 0);
+    assert.equal((await f.db.doc(`sanad_alloc_customer_day/${customerDayKey('live', x.convId, ymd)}`).get()).data()?.sends, 0);
+    assert.deepEqual((await f.db.doc(`sanad_alloc_inbox/${scopedKey('live', x.a.inboxKey!)}`).get()).data()?.sends, []);
+    await f.db.doc('sanad_config/daily').update({ sendEnabled: true });
+    assert.equal((await f.run()).sent, 1);
   });
 }
 main().catch((error) => { console.error(error); console.error('Daily send emulator suite failed'); process.exitCode = 1; });

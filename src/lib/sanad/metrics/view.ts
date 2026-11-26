@@ -85,7 +85,7 @@ export async function metricsView(db: Firestore, nowMs: number, opts: { scope?: 
   const llmUsdPerSubscriber = scope === 'live' && active.length ? (llm.spent / 1_000_000) / active.length : null;
 
   // ── O7 funnel, last 7 days ──
-  const funnel = summarizeFunnel(await loadFunnelEvents(db, nowMs - 7 * DAY, nowMs, 5000));
+  const funnel = summarizeFunnel(await loadFunnelEvents(db, nowMs - 7 * DAY, nowMs, 5000, scope));
 
   // ── Number 99 today (S5): the shared counter, Sanad's kinds, the failure halt ──
   const [limits, health] = await db.getAll(db.doc(`gateway_autosend_limits/${session}_${dayKey(new Date(nowMs))}`),

@@ -29,12 +29,13 @@ import { runFunnelTurn } from '../sanad/funnel/runner';
 import { conversationIdFor, numberHashFor } from '../sanad/funnel/ids';
 import { dispatchSanadOutbox, outboxCairoDay, type DispatchDeps } from '../sanad/gateway/dispatch';
 import { recordSanadAck } from '../sanad/gateway/acks';
-import { gatewayInboundId } from '../sanad/gateway/ids';
+import { gatewayInboundId, gatewayMessageRef } from '../sanad/gateway/ids';
 import { recordSummaryDelivery, applyKitDelivery, retryKitDeliveries } from '../sanad/daily/summary-delivery';
 import { releaseSuppressedInbox } from '../sanad/daily/bounce';
 import { replyToDaily } from '../sanad/daily/replies';
 import { purgeConversation } from '../sanad/funnel/purge';
 import * as copy from '../sanad/funnel/copy';
+import { AUTOPILOT_ON } from '../sanad/daily/autopilot-policy';
 
 import { dailyFixture as fixture, DAY, session, env, runtime } from './sanad-daily-fixtures';
 
@@ -51,8 +52,181 @@ async function ackEntry(f: Awaited<ReturnType<typeof fixture>>, entryId: string,
   await recordSanadAck({ db: f.db, env }, { session, providerMessageId, level: 2, atMs });
   return providerMessageId;
 }
+async function dispatchKitMessages(f: Awaited<ReturnType<typeof fixture>>, c: { convId: string; gatewayId: string }) {
+  let serial = 0;
+  const fakeSend = async (_session: string, _address: string, _payload: unknown, beforeSend: () => Promise<boolean>) => {
+    assert(await beforeSend()); return `synthetic-quoted-kit-${++serial}`;
+  };
+  const deps: DispatchDeps = { ...f.dispatch(), blobStore: f.blobStore, runtimeFresh: async () => ({ ...runtime, dryRun: false }),
+    claimSlot: async () => ({ allowed: true, reason: 'ok' }), send: fakeSend, sendFile: fakeSend };
+  const summary = await f.summary(c.convId);
+  assert.equal((await dispatchSanadOutbox(deps, { gatewayConversationId: c.gatewayId })).sent, 1 + summary.kits.length * 2);
+  const entries = (await f.db.collection('sanad_outbox').where('summaryId', '==', summaryIdFor(c.convId, f.ymd)).get()).docs;
+  const expectedRefs: Record<string, string> = {};
+  for (const row of entries) {
+    const entry = row.data();
+    if (entry.kitApplicationId) expectedRefs[gatewayMessageRef(session, entry.providerMessageId, env)] = entry.kitApplicationId;
+    await recordSanadAck({ db: f.db, env }, { session, providerMessageId: entry.providerMessageId, level: 2, atMs: f.evening + 61_000 });
+  }
+  assert.deepEqual((await f.summary(c.convId)).kitRefs, expectedRefs);
+  return summary.kits.map(kit => {
+    const messages = entries.filter(row => row.data().kitApplicationId === kit.applicationId);
+    return { ...kit,
+      pdfRef: gatewayMessageRef(session, messages.find(row => row.data().document)!.data().providerMessageId, env),
+      coverRef: gatewayMessageRef(session, messages.find(row => !row.data().document)!.data().providerMessageId, env) };
+  });
+}
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped daily summary emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await scenario('quoted Monday kit PDF records Monday kit despite Tuesday also numbering its kit one', async f => {
+    const c = await f.customer(); await f.offer(c, true, 'kit'); await f.offer(c, true, 'kit');
+    await f.summaries();
+    const [mondayKit, tuesdayKit] = await dispatchKitMessages(f, c), monday = await f.summary(c.convId);
+    await c.summaryRef.update({ kits: [monday.kits.find(k => k.applicationId === mondayKit.applicationId)!] });
+    const tuesday = '2026-11-24', tuesdayKitRef = gatewayMessageRef(session, 'synthetic-tuesday-kit-pdf', env);
+    await f.db.doc(`sanad_summaries/${summaryIdFor(c.convId, tuesday)}`).set({ ...monday, ymd: tuesday,
+      createdAtMs: f.evening + DAY, turnCommittedAtMs: f.evening + DAY, deliveredAtMs: f.evening + DAY + 1000,
+      messageRef: gatewayMessageRef(session, 'synthetic-tuesday-summary', env),
+      kitRefs: { [tuesdayKitRef]: tuesdayKit.applicationId }, kits: [{ ...monday.kits.find(k => k.applicationId === tuesdayKit.applicationId)!, n: 1 }] });
+    const atMs = f.evening + DAY + 120_000, opts = { nowMs: atMs, inboundAtMs: atMs, inboundId: 'quoted-monday-kit-pdf' };
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت 1', { ...opts, quotedRef: mondayKit.pdfRef }), copy.kitSubmissionReplyAr(1, 'recorded'));
+    assert.equal((await f.allocation(mondayKit.allocId)).submission?.itemRef, opts.inboundId);
+    assert.equal((await f.allocation(tuesdayKit.allocId)).submission, null);
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت 1', { ...opts, quotedRef: mondayKit.coverRef }), copy.kitSubmissionReplyAr(1, 'already'));
+  });
+  await scenario('quoted bare submission on a kit PDF records that kit without asking for a number', async f => {
+    const c = await f.customer(); await f.offer(c, true, 'kit'); await f.offer(c, true, 'kit');
+    await f.summaries(); const [first, second] = await dispatchKitMessages(f, c);
+    const atMs = f.evening + 120_000, opts = { nowMs: atMs, inboundAtMs: atMs, inboundId: 'quoted-bare-kit-pdf', quotedRef: second.pdfRef };
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت', opts), copy.kitSubmissionReplyAr(second.n, 'recorded'));
+    assert.equal((await f.allocation(second.allocId)).submission?.itemRef, opts.inboundId);
+    assert.equal((await f.allocation(first.allocId)).submission, null);
+  });
+  await scenario('quoted submission number two on kit one PDF returns not found without recording either kit', async f => {
+    const c = await f.customer(); await f.offer(c, true, 'kit'); await f.offer(c, true, 'kit');
+    await f.summaries(); const [first, second] = await dispatchKitMessages(f, c);
+    const atMs = f.evening + 120_000, opts = { nowMs: atMs, inboundAtMs: atMs, inboundId: 'quoted-wrong-kit-number', quotedRef: first.pdfRef };
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت 2', opts), copy.kitSubmissionReplyAr(2, 'not_found'));
+    const unknown = { ...opts, quotedRef: gatewayMessageRef(session, 'synthetic-unknown-kit-pdf', env) };
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت 1', unknown), copy.kitSubmissionReplyAr(1, 'not_found'));
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت', unknown), 'مش لاقي ملف تقديم وصلك في آخر 14 يوم.');
+    const other = await f.customer();
+    assert.equal(await replyToDaily(f.db, other.convId, 'قدّمت 1', opts), copy.kitSubmissionReplyAr(1, 'not_found'));
+    for (const patch of [{ deliveredAtMs: atMs + 1 }, { deliveredAtMs: f.evening + 61_000, subjectId: 'old-subject' },
+      { subjectId: c.subjectId, createdAtMs: atMs - 14 * DAY - 1 }]) {
+      await c.summaryRef.update(patch);
+      assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت 1', opts), copy.kitSubmissionReplyAr(1, 'not_found'));
+    }
+    assert.equal((await f.allocation(first.allocId)).submission, null);
+    assert.equal((await f.allocation(second.allocId)).submission, null);
+  });
+  await scenario('quoted evening summary enables autopilot only after the existing consent and delivery checks', async f => {
+    await f.db.doc('sanad_config/daily').update({ autopilotEnabled: true });
+    const c = await f.customer();
+    for (let n = 0; n < 5; n++) await f.offer(c);
+    await f.summaries(); assert.deepEqual((await f.summary(c.convId)).offers, ['autopilot']);
+    const providerMessageId = 'synthetic-quoted-autopilot-offer';
+    const quotedRef = gatewayMessageRef(session, providerMessageId, env);
+    const opts = { nowMs: f.evening + 120_000, inboundAtMs: f.evening + 120_000, inboundId: 'quoted-auto', quotedRef };
+    const report = () => replyToDaily(f.db, c.convId, '1', opts);
+    assert.equal(await report(), copy.DIGEST_CLARIFY);
+    const deps: DispatchDeps = { ...f.dispatch(), runtimeFresh: async () => ({ ...runtime, dryRun: false }),
+      claimSlot: async () => ({ allowed: true, reason: 'ok' }),
+      send: async (_session, _address, _text, beforeSend) => { assert(await beforeSend()); return providerMessageId; } };
+    assert.equal((await dispatchSanadOutbox(deps, { gatewayConversationId: c.gatewayId })).sent, 1);
+    assert.equal((await f.summary(c.convId)).messageRef, quotedRef);
+    assert.equal(await report(), copy.DIGEST_CLARIFY, 'dispatch alone does not establish delivery');
+    await recordSanadAck({ db: f.db, env }, { session, providerMessageId, level: 2, atMs: f.evening + 61_000 });
+    await c.ref.update({ 'state.applyConsent.decision': 'declined' });
+    assert.equal(await report(), copy.DIGEST_CLARIFY);
+    await c.ref.update({ 'state.applyConsent.decision': 'granted' });
+    await f.db.doc(`sanad_subscriptions/${c.convId}`).update({ endsAtMs: opts.nowMs });
+    assert.equal(await report(), copy.DIGEST_CLARIFY);
+    await f.db.doc(`sanad_subscriptions/${c.convId}`).update({ endsAtMs: opts.nowMs + DAY });
+    const answer = await runFunnelTurn({ db: f.db, blobStore: f.blobStore, env, runtime, nowMs: opts.nowMs }, {
+      transport: 'gateway', chatKey: c.chatKey, numberKey: c.numberKey, gateway: c.gateway,
+      input: { kind: 'inbound', adLead: false, message: { id: opts.inboundId, atMs: opts.inboundAtMs, kind: 'text', text: '1', file: null, quotedRef } },
+    });
+    assert(answer.status === 'ok'); assert.deepEqual(answer.replies, [{ kind: 'text', text: AUTOPILOT_ON }]);
+    assert.equal((await c.ref.get()).data()?.state.autopilot.status, 'on');
+  });
+
+  await scenario('quoted dispatched bounce question binds one number only within its same day two hour window', async f => {
+    const c = await f.customer(); await f.offer(c); await f.offer(c);
+    await f.run(f.start); await f.run(f.start + 30 * 60_000); await f.summaries();
+    const entry = (await f.db.collection('sanad_outbox').where('summaryId', '==', c.summaryRef.id).get()).docs[0];
+    await ackEntry(f, entry.id);
+    const question = await f.send(c, 'الإيميل رجع'); assert(question.status === 'ok');
+    const pending = (await c.ref.get()).data()!.bounceClarify;
+    assert.equal(pending.messageRef, undefined);
+    const providerMessageId = 'synthetic-dispatched-bounce-question';
+    const deps: DispatchDeps = { ...f.dispatch(f.evening + 90_000), runtimeFresh: async () => ({ ...runtime, dryRun: false }),
+      claimSlot: async () => ({ allowed: true, reason: 'ok' }),
+      send: async (_session, _address, text, beforeSend) => {
+        assert(await beforeSend()); return text.includes('أنهي إيميل') ? providerMessageId : 'synthetic-bounce-summary';
+      } };
+    assert.equal((await dispatchSanadOutbox(deps, { gatewayConversationId: c.gatewayId })).sent, 2);
+    const quotedRef = gatewayMessageRef(session, providerMessageId, env);
+    assert.equal((await c.ref.get()).data()!.bounceClarify.messageRef, quotedRef);
+    const opts = { nowMs: pending.atMs + 60_000, inboundAtMs: pending.atMs + 60_000, inboundId: 'quoted-bounce', quotedRef };
+    for (const text of ['1 2', 'كله']) assert.equal(await replyToDaily(f.db, c.convId, text, opts), copy.DIGEST_CLARIFY);
+    for (const atMs of [pending.atMs + 3 * 3_600_000, cairoAt('2026-11-24', '00:01')]) {
+      assert.equal(await replyToDaily(f.db, c.convId, '2', { ...opts, nowMs: atMs, inboundAtMs: atMs }), copy.DIGEST_CLARIFY);
+    }
+    const sent = (await f.summary(c.convId)).sent;
+    for (const item of sent) assert.equal((await f.allocation(item.allocId)).bounce, undefined);
+    assert.equal(await replyToDaily(f.db, c.convId, '2', opts), copy.BOUNCE_CONFIRMED);
+    assert((await f.allocation(sent.find(i => i.n === 2)!.allocId)).bounce);
+    assert.equal((await f.allocation(sent.find(i => i.n === 1)!.allocId)).bounce, undefined);
+    assert.equal((await c.ref.get()).data()!.bounceClarify, null);
+  });
+
+  await scenario('quoted latest weekly report accepts explicit interviews on a later day while an open digest waits', async f => {
+    const c = await f.customer(); await f.offer(c); await f.offer(c);
+    await f.run(f.start); await f.run(f.start + 30 * 60_000); await f.summaries();
+    const entry = (await f.db.collection('sanad_outbox').where('summaryId', '==', c.summaryRef.id).get()).docs[0];
+    await ackEntry(f, entry.id);
+    const quotedRef = gatewayMessageRef(session, 'synthetic-latest-weekly-later-day', env);
+    await c.summaryRef.update({ messageRef: quotedRef });
+    const atMs = cairoAt('2026-11-29', '10:00'), summary = await f.summary(c.convId);
+    const digest = (await f.db.doc(`sanad_digests/${digestIdFor(c.convId, f.ymd)}`).get()).data()!;
+    await f.db.doc(`sanad_digests/${digestIdFor(c.convId, '2026-11-29')}`).set({ ...digest,
+      ymd: '2026-11-29', createdAtMs: atMs - 1000, turnCommittedAtMs: atMs - 1000,
+      messageRef: gatewayMessageRef(session, 'synthetic-new-open-digest', env) });
+    const opts = { nowMs: atMs, inboundAtMs: atMs, inboundId: 'quoted-later-weekly', quotedRef };
+    assert.equal(await replyToDaily(f.db, c.convId, '1', opts), copy.DIGEST_CLARIFY);
+    for (const [n, text] of [[1, 'انترفيو 1'], [2, 'عندي مقابلة من 2']] as const) {
+      assert.equal(await replyToDaily(f.db, c.convId, text, opts), copy.OUTCOME_RECORDED);
+      assert((await f.allocation(summary.weekly!.asked.find(i => i.n === n)!.allocId)).outcomes.interview);
+    }
+  }, '2026-11-26');
+
+  await scenario('quoted Monday kit submission records Monday item A instead of Tuesday item B', async f => {
+    const c = await f.customer(); await f.offer(c, true, 'kit'); await f.offer(c, true, 'kit');
+    await f.summaries(); const monday = await f.summary(c.convId), [a, b] = monday.kits;
+    for (const kit of [a, b]) await deliverKit(f.db, kit.applicationId, { deliveryRef: `synthetic-${kit.n}`, atMs: f.evening + 1000 });
+    const mondayRef = gatewayMessageRef(session, 'synthetic-monday-kits', env);
+    await c.summaryRef.update({ kits: [{ ...a, n: 1 }], messageRef: mondayRef, deliveredAtMs: f.evening + 1000 });
+    const tuesday = '2026-11-24', tuesdayRef = gatewayMessageRef(session, 'synthetic-tuesday-kits', env);
+    await f.db.doc(`sanad_summaries/${summaryIdFor(c.convId, tuesday)}`).set({ ...monday, ymd: tuesday,
+      createdAtMs: f.evening + DAY, turnCommittedAtMs: f.evening + DAY, deliveredAtMs: f.evening + DAY + 1000,
+      messageRef: tuesdayRef, kits: [{ ...b, n: 1 }] });
+    const atMs = f.evening + DAY + 60_000;
+    const opts = { nowMs: atMs, inboundAtMs: atMs, inboundId: 'quoted-monday-submission' };
+    for (const quotedRef of [gatewayMessageRef(session, 'unknown-kit-list', env), tuesdayRef]) {
+      if (quotedRef === tuesdayRef) {
+        await f.db.doc(`sanad_summaries/${summaryIdFor(c.convId, tuesday)}`).update({ subjectId: 'prior-subject' });
+      }
+      assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت 1', { ...opts, quotedRef }), copy.kitSubmissionReplyAr(1, 'not_found'));
+      assert.equal((await f.allocation(a.allocId)).submission, null);
+      assert.equal((await f.allocation(b.allocId)).submission, null);
+    }
+    await f.db.doc(`sanad_summaries/${summaryIdFor(c.convId, tuesday)}`).update({ subjectId: c.subjectId });
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت 1', { ...opts, quotedRef: mondayRef }), copy.kitSubmissionReplyAr(1, 'recorded'));
+    assert.equal((await f.allocation(a.allocId)).submission?.itemRef, opts.inboundId);
+    assert.equal((await f.allocation(b.allocId)).submission, null);
+  });
+
   await scenario('off, time window, working days and budget keep summary inert', async f => {
     const c = await f.customer();
     await f.db.doc('sanad_config/daily').set({ enabled: false });
@@ -100,7 +274,7 @@ async function main() {
     await f.db.doc(`sanad_postings/${email.a.sourcePostingId}`).update({ title: 'Changed title' });
     await f.summaries(); assert.equal(JSON.stringify({ ...(await f.summary(c.convId)), turnCommittedAtMs: 0 }), content);
     const outbox = await f.db.collection('sanad_outbox').where('summaryId', '==', c.summaryRef.id).get();
-    assert.equal(outbox.size, 3); assert.equal(outbox.docs.filter(d => d.data().kitApplicationId === kit.a.applicationId).length, 1);
+    assert.equal(outbox.size, 3); assert.equal(outbox.docs.filter(d => d.data().kitApplicationId === kit.a.applicationId).length, 2);
     assert(outbox.docs.every(d => d.data().turnKey === c.summaryRef.id && d.data().kind === 'proactive'));
   });
   await scenario('only ready kit with matching digest and approval hashes survives; hidden employer stays hidden', async f => {
@@ -141,8 +315,16 @@ async function main() {
       claimSlot: async () => ({ allowed: true, reason: 'ok' }), send: fakeSend, sendFile: fakeSend };
     assert.equal((await dispatchSanadOutbox(deps, { gatewayConversationId: x.gatewayId })).sent, 3);
     assert.equal((await f.summary(x.convId)).deliveredAtMs, f.evening + 60_000);
+    assert.equal((await f.summary(x.convId)).messageRef, gatewayMessageRef(session, 'synthetic-early-summary-1', env),
+      'the numbered summary reference is never replaced by its kit follow-ups');
+    assert.deepEqual((await f.summary(x.convId)).kitRefs, {
+      [gatewayMessageRef(session, 'synthetic-early-summary-2', env)]: x.a.applicationId,
+      [gatewayMessageRef(session, 'synthetic-early-summary-3', env)]: x.a.applicationId,
+    });
     const kit = await f.allocation(x.a.allocId); assert.equal(kit.state, 'delivered');
     assert.equal(kit.history.filter(h => h.by === 'kit_delivery').length, 1);
+    const cover = (await f.db.collection('sanad_outbox').where('kitApplicationId', '==', x.a.applicationId).get()).docs.find(d => !d.data().document)!;
+    assert.equal(cover.data().status, 'sent');
   });
   await scenario('weekly counts delivered kits and sent emails, keeping their own immutable numbering', async f => {
     const c = await f.customer(), email = await f.offer(c), kit = await f.offer(c, true, 'kit');
@@ -152,6 +334,92 @@ async function main() {
     assert.equal(summary.weekly?.emailsSent, 1); assert.equal(summary.weekly?.kitsDelivered, 1);
     assert.deepEqual(new Set(summary.weekly?.asked.map(i => i.allocId)), new Set([email.a.allocId, kit.a.allocId]));
     assert.equal(summary.kits.length, 0);
+  }, '2026-11-26');
+  await scenario('kit PDF caption carries apply link and submission number before the separate cover letter', async f => {
+    const x = await f.offer(undefined, true, 'kit'); await f.summaries();
+    const summary = await f.summary(x.convId), kit = summary.kits[0];
+    const entries = (await f.db.collection('sanad_outbox').where('kitApplicationId', '==', kit.applicationId).get()).docs;
+    const pdf = entries.find(d => d.data().document)!, cover = entries.find(d => !d.data().document)!;
+    const caption = pdf.data().document.caption as string;
+    assert(caption.includes(kit.title)); assert(caption.includes(kit.employerLabel)); assert(caption.includes(kit.applyUrl));
+    assert(caption.includes(`لما تقدّم ابعتلي «قدّمت ${kit.n}»`)); assert(caption.length <= 900);
+    assert(!caption.includes(kit.coverText)); assert(cover.data().text.includes(kit.coverText));
+    assert.equal(cover.data().index, pdf.data().index + 1);
+    await ackEntry(f, cover.id); assert.equal((await f.allocation(kit.allocId)).state, 'reserved');
+    await ackEntry(f, pdf.id); assert.equal((await f.allocation(kit.allocId)).state, 'delivered');
+  });
+  await scenario('kit submission binds each number to the newest delivered current subject summary without another slot', async f => {
+    const c = await f.customer(); for (let i = 0; i < 3; i++) await f.offer(c, true, 'kit');
+    await f.summaries(); const summary = await f.summary(c.convId), kits = summary.kits;
+    for (const kit of kits) assert.equal((await deliverKit(f.db, kit.applicationId, { deliveryRef: `synthetic-${kit.n}`, atMs: f.evening + 1000 })).status, 'updated');
+    await c.summaryRef.update({ deliveredAtMs: f.evening + 1000 });
+    const nextDay = '2026-11-24', newer = { ...summary, ymd: nextDay, createdAtMs: f.evening + DAY,
+      turnCommittedAtMs: f.evening + DAY, deliveredAtMs: f.evening + DAY + 1000, kits: [{ ...kits[1], n: 1 }] };
+    await f.db.doc(`sanad_summaries/${summaryIdFor(c.convId, nextDay)}`).set(newer);
+    await f.db.doc(`sanad_summaries/${summaryIdFor(c.convId, '2026-11-25')}`).set({ ...newer, ymd: '2026-11-25', subjectId: 'erased-subject', kits: [{ ...kits[0], n: 1 }] });
+    const undelivered = { ...newer, ymd: '2026-11-26', kits: [{ ...kits[0], n: 1 }] };
+    delete (undelivered as Partial<Summary>).deliveredAtMs;
+    await f.db.doc(`sanad_summaries/${summaryIdFor(c.convId, undelivered.ymd)}`).set(undelivered);
+    const nowMs = f.evening + 4 * DAY, opts = { nowMs, inboundAtMs: nowMs, inboundId: 'synthetic-submission' };
+    const ledgerBefore = (await f.db.collection('sanad_alloc_customer_day').get()).docs.map(d => d.data());
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدمت ١ و ٣!\u200F', opts), [1, 3].map(n => copy.kitSubmissionReplyAr(n, 'recorded')).join('\n'));
+    assert.equal((await f.allocation(kits[0].allocId)).submission, null);
+    for (const kit of [kits[1], kits[2]]) {
+      const a = await f.allocation(kit.allocId); assert.equal(a.state, 'delivered'); assert.equal(a.submission?.itemRef, opts.inboundId);
+      assert.equal(a.history.filter(h => h.by === 'kit_delivery').length, 1);
+    }
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت 1', opts), copy.kitSubmissionReplyAr(1, 'already'));
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدّمت', opts), copy.KIT_SUBMISSION_WHICH);
+    assert.equal(await replyToDaily(f.db, c.convId, 'قدمت 99', opts), copy.kitSubmissionReplyAr(99, 'not_found'));
+    assert.deepEqual((await f.db.collection('sanad_alloc_customer_day').get()).docs.map(d => d.data()), ledgerBefore);
+  });
+  await scenario('kit submission refuses unacknowledged kits stale lists and old subjects', async f => {
+    const x = await f.offer(undefined, true, 'kit'); await f.summaries();
+    const opts = { nowMs: f.evening + 60_000, inboundAtMs: f.evening + 60_000, inboundId: 'synthetic-unavailable' };
+    const report = () => replyToDaily(f.db, x.convId, 'قدمت 1', opts);
+    assert.equal(await report(), copy.kitSubmissionReplyAr(1, 'not_found'));
+    await x.summaryRef.update({ deliveredAtMs: f.evening + 1000 });
+    assert.equal(await report(), copy.kitSubmissionReplyAr(1, 'not_found'));
+    await deliverKit(f.db, x.a.applicationId, { deliveryRef: 'synthetic-delivered', atMs: f.evening + 1000 });
+    for (const patch of [{ status: 'skipped' }, { status: 'built', subjectId: 'old-subject' },
+      { subjectId: x.subjectId, createdAtMs: opts.nowMs - 14 * DAY - 1 }]) {
+      await x.summaryRef.update(patch); assert.equal(await report(), copy.kitSubmissionReplyAr(1, 'not_found'));
+    }
+    assert.equal((await f.allocation(x.a.allocId)).submission, null);
+  });
+  await scenario('Thursday summary asks about its new kits and refuses outcomes until PDF delivery', async f => {
+    const x = await f.offer(undefined, true, 'kit'); await f.summaries();
+    const summary = await f.summary(x.convId), asked = summary.weekly!.asked.find(i => i.allocId === x.a.allocId)!;
+    assert(asked); assert.equal(summary.weekly!.kitsDelivered, 0);
+    const entries = (await f.db.collection('sanad_outbox').where('summaryId', '==', x.summaryRef.id).get()).docs;
+    await ackEntry(f, entries.find(d => d.data().index === 0)!.id);
+    const opts = { nowMs: f.evening + 60_000, inboundAtMs: f.evening + 60_000, inboundId: 'synthetic-outcome' };
+    assert.equal(await replyToDaily(f.db, x.convId, `انترفيو ${asked.n}`, opts), copy.OUTCOME_CLARIFY);
+    assert.deepEqual((await f.allocation(x.a.allocId)).outcomes, {});
+    await ackEntry(f, entries.find(d => d.data().document)!.id);
+    assert.equal(await replyToDaily(f.db, x.convId, `انترفيو ${asked.n}`, opts), copy.OUTCOME_RECORDED);
+    assert.equal(await replyToDaily(f.db, x.convId, `${asked.n}`, opts), copy.OUTCOME_RECORDED);
+    assert.equal(await replyToDaily(f.db, x.convId, `انترفيو ${asked.n}`, opts), copy.OUTCOME_ALREADY);
+    assert.deepEqual((await f.summary(x.convId)).weekly, summary.weekly);
+  }, '2026-11-26');
+  await scenario('quoted weekly outcomes bind only to the current delivered summary', async f => {
+    const x = await f.offer(); await f.run(f.start); await f.summaries();
+    const summary = await f.summary(x.convId), n = summary.weekly!.asked[0].n;
+    const entry = (await f.db.collection('sanad_outbox').where('summaryId', '==', x.summaryRef.id).get()).docs.find(d => d.data().index === 0)!;
+    await ackEntry(f, entry.id);
+    const currentRef = gatewayMessageRef(session, 'current-weekly', env), oldRef = gatewayMessageRef(session, 'older-weekly', env);
+    await x.summaryRef.update({ messageRef: currentRef });
+    await f.db.doc(`sanad_summaries/${summaryIdFor(x.convId, '2026-11-19')}`).set({ ...summary,
+      ymd: '2026-11-19', createdAtMs: f.evening - 7 * DAY, deliveredAtMs: f.evening - 7 * DAY, messageRef: oldRef });
+    const opts = { nowMs: f.evening + 60_000, inboundAtMs: f.evening + 60_000, inboundId: 'synthetic-quoted-weekly' };
+    for (const quotedRef of [oldRef, gatewayMessageRef(session, 'not-a-list', env)]) {
+      for (const text of [`${n}`, `انترفيو ${n}`, 'لا']) {
+        assert.equal(await replyToDaily(f.db, x.convId, text, { ...opts, quotedRef }), copy.DIGEST_CLARIFY);
+        assert.deepEqual((await f.allocation(x.a.allocId)).outcomes, {});
+      }
+    }
+    assert.equal(await replyToDaily(f.db, x.convId, `${n}`, { ...opts, quotedRef: currentRef }), copy.OUTCOME_RECORDED);
+    assert((await f.allocation(x.a.allocId)).outcomes.called);
   }, '2026-11-26');
   await scenario('digest plus summary and three kits take two slots; third proactive turn is capped, including production dry', async f => {
     const c = await f.customer(); for (let n = 0; n < 3; n++) await f.offer(c, true, 'kit');
@@ -172,14 +440,14 @@ async function main() {
   });
   await scenario('kit ack consumes once, duplicate acks are harmless, pending ack survives crash before/after ledger', async f => {
     const c = await f.customer(), x = await f.offer(c, true, 'kit'); await f.summaries();
-    const entry = (await f.db.collection('sanad_outbox').where('kitApplicationId', '==', x.a.applicationId).get()).docs[0];
+    const entry = (await f.db.collection('sanad_outbox').where('kitApplicationId', '==', x.a.applicationId).get()).docs.find(d => d.data().document)!;
     const providerMessageId = await ackEntry(f, entry.id);
     assert.equal((await f.summary(c.convId)).deliveredAtMs, f.evening + 30_000);
     const consumed = await f.allocation(x.a.allocId); assert.equal(consumed.state, 'delivered'); assert.equal(consumed.deliveryRef, entry.id);
     await Promise.all([2, 3, 2].map(level => recordSanadAck({ db: f.db, env }, { session, providerMessageId, level: level as 2 | 3, atMs: f.evening + 2000 })));
     assert.deepEqual(await f.allocation(x.a.allocId), consumed);
     const other = await f.customer(), pendingKit = await f.offer(other, true, 'kit'); await f.summaries();
-    const pending = (await f.db.collection('sanad_outbox').where('kitApplicationId', '==', pendingKit.a.applicationId).get()).docs[0];
+    const pending = (await f.db.collection('sanad_outbox').where('kitApplicationId', '==', pendingKit.a.applicationId).get()).docs.find(d => d.data().document)!;
     // Commit just the durable ack half, then emulate a process death before calling the ledger.
     await f.db.runTransaction(async tx => { await recordSummaryDelivery(f.db, tx, pending.id, pending.data(), f.evening + 1000); });
     assert.equal((await f.allocation(pendingKit.a.allocId)).state, 'reserved');

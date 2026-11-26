@@ -1,15 +1,49 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { validationMaster, validationBrief } from './sanad-cv-validation-helpers';
-import { composeKit, kitMessageAr } from '../sanad/cv/kit';
+import { composeKit, kitCaptionAr, kitMessageAr } from '../sanad/cv/kit';
 import { compositionLanguage, usableClause } from '../sanad/cv/email';
 import { tailorFromMaster } from '../sanad/cv/tailor-code';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
 import { validateComposed } from '../sanad/cv/validate';
 import { wordCount } from '../sanad/cv/segments';
+import { initialFunnelState, step } from '../sanad/funnel/engine';
+import type { FunnelServices } from '../sanad/funnel/types';
+import type { Summary } from '../sanad/daily/types';
 
 let outputs = 0;
+const captionUrl = `https://example.test/apply?token=${'a'.repeat(700)}`;
+const caption = kitCaptionAr({ title: 'Role '.repeat(300), employerLabel: 'Employer '.repeat(200), applyUrl: captionUrl }, 7);
+assert(caption.length <= 900); assert(caption.includes(captionUrl)); assert(caption.includes('«قدّمت 7»'));
+console.log('kit document caption preserves complete apply URL within WhatsApp limits');
+test('2000-character apply URL keeps the summary and starts the cover text', async () => {
+  const prefix = 'https://example.test/apply?token=', applyUrl = prefix + 'a'.repeat(2000 - prefix.length);
+  assert.equal(applyUrl.length, 2000);
+  const kit = { n: 7, applicationId: 'synthetic-kit_v1', allocId: 'synthetic-kit', fileId: 'synthetic-pdf',
+    title: 'Synthetic role', employerLabel: 'Synthetic employer', contentHash: 'synthetic-hash', coverText: 'Synthetic cover', applyUrl };
+  const caption = kitCaptionAr(kit, kit.n);
+  assert(caption.length <= 900); assert(caption.includes(kit.title)); assert(caption.includes(kit.employerLabel));
+  assert(caption.includes('لما تقدّم ابعتلي «قدّمت 7»')); assert(!caption.includes('https://'));
+  const state = initialFunnelState({ nowMs: 1, synthetic: true });
+  state.stage = 'active'; state.paid = { activationId: 'synthetic', by: 'test', atMs: 1 };
+  state.consent = { version: 'test', atMs: 1, inboundId: 'synthetic', reply: '1' };
+  const summary: Summary = { convId: 'synthetic', subjectId: 'synthetic', ymd: '2026-11-23', createdAtMs: 1,
+    status: 'built', sent: [], unanswered: 0, kits: [kit], weekly: null, extras: [], offers: [] };
+  const unexpected = (): never => { throw new Error('Summary called an unrelated service'); };
+  const services: FunnelServices = { summary: async () => summary,
+    buildMaster: unexpected, correctMaster: unexpected, approveMaster: unexpected, masterApproved: unexpected,
+    recordForward: unexpected, previewAvailability: unexpected, claimExtraction: unexpected, releaseExtraction: unexpected,
+    transcribe: unexpected, extractCv: unexpected, applyCorrection: unexpected, buildPreview: unexpected,
+    markPreviewUsed: unexpected, priceTextAr: unexpected, moderatorActive: unexpected, profileId: unexpected };
+  const result = await step(state, { kind: 'summary', summaryId: 'synthetic', atMs: 2 }, services);
+  assert.equal(result.replies.length, 3);
+  const document = result.replies[1], cover = result.replies[2];
+  assert(document.kind === 'document'); assert.equal(document.caption, caption);
+  assert(cover.kind === 'text'); assert(cover.text.startsWith(`${applyUrl}\n`)); assert(cover.text.includes(kit.coverText));
+  assert.equal(cover.kitApplicationId, kit.applicationId);
+});
 for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) for (let j = 0; j < JOB_POST_FIXTURES.length; j++) {
   const master = validationMaster(i), brief = validationBrief(j), selection = tailorFromMaster(master, brief, { years: 5 });
   const args = { master, brief, selection, years: 5, variantSeed: 'kit-fixture' };
