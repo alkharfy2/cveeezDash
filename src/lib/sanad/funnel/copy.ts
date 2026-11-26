@@ -144,15 +144,17 @@ export function bounceClarifyAr(sent: readonly SummarySent[]): string {
 }
 export function summaryTextAr(summary: Summary): string {
   const lines = ['ملخص النهارده:'];
-  if (summary.sent.length) lines.push(`اتبعت ${summary.sent.length} إيميل:`, ...summary.sent.map(summaryLine));
+  if (summary.sent.length) lines.push('قائمة الإيميلات اللي اتبعتت:', `اتبعت ${summary.sent.length} إيميل:`, ...summary.sent.map(summaryLine),
+    'لو إيميل رجع، ابعت «الإيميل رجع 1» برقم الوظيفة من قائمة الإيميلات اللي اتبعتت.');
   if (summary.unanswered) lines.push(`${summary.unanswered} وظيفة إيميل خلص ميعادها من غير موافقة.`);
-  if (summary.kits.length) lines.push(`معاك ${summary.kits.length} ملف تقديم، ابعتهم بنفسك من الروابط اللي معاهم.`, ...summary.kits.map(summaryLine));
+  if (summary.kits.length) lines.push('قائمة ملفات التقديم:', `معاك ${summary.kits.length} ملف تقديم، ابعتهم بنفسك من الروابط اللي معاهم.`, ...summary.kits.map(summaryLine),
+    'لما تقدّم بنفسك، ابعت «قدّمت 1» برقم الوظيفة من قائمة ملفات التقديم.');
   if (summary.reviewing) lines.push(`${summary.reviewing} من الطلبات اللي وافقت عليها لسه بيراجعها فريقنا قبل ما تتبعت، وهتوصلك أول ما المراجعة تخلص.`);
   if (summary.rejected) lines.push(`${summary.rejected} وظيفة شلناها بعد مراجعة الجودة ومش هتتبعت.`);
   if (summary.weekly) {
     lines.push(`الأسبوع ده: ${summary.weekly.emailsSent} إيميل اتبعت، و${summary.weekly.kitsDelivered} ملف تقديم وصلك.`,
-      ...summary.weekly.asked.map(summaryLine));
-    if (summary.weekly.asked.length) lines.push('حد كلمك؟ ابعت الأرقام (مثلاً 2 5)، أو «انترفيو 2» لو عندك مقابلة، أو «محدش».');
+      ...(summary.weekly.asked.length ? ['قائمة متابعة الأسبوع:'] : []), ...summary.weekly.asked.map(summaryLine));
+    if (summary.weekly.asked.length) lines.push('حد كلمك؟ ابعت الأرقام من قائمة متابعة الأسبوع (مثلاً 2 5)، أو «انترفيو 2» برقم الوظيفة من قائمة متابعة الأسبوع لو عندك مقابلة، أو «محدش».');
   }
   lines.push(...summary.extras);
   return lines.join('\n');
