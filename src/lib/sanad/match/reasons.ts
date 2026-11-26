@@ -113,7 +113,7 @@ export function questionAr(q: Question): string {
     case 'years': return 'حضرتك خبرتك كام سنة في المجال؟';
     case 'city': return 'حضرتك عايز تشتغل في أنهي مدينة؟';
     case 'gender': return 'ممكن أعرف حضرتك أستاذ ولا أستاذة؟';
-    case 'military_status': return 'موقفك من التجنيد إيه؟ 1 أدّيت الخدمة 2 معفي 3 مؤجل';
+    case 'military_status': return 'موقفك من التجنيد إيه؟\n1️⃣ أدّيت الخدمة\n2️⃣ معفي\n3️⃣ إعفاء مؤقت\n4️⃣ مؤجل\n5️⃣ مش منطبق عليّا';
     case 'nationality': return 'حضرتك جنسيتك إيه؟';
     default:
       if (q.key.startsWith('certificate:')) return `معاك ${certificateLabels(q.key.slice('certificate:'.length).split('|'))}؟ 1 أيوه 2 لأ`;

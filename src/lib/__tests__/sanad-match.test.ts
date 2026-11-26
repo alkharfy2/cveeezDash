@@ -428,7 +428,15 @@ async function main(): Promise<void> {
   assert.equal(questionAr({ key: 'years', kind: 'profile' }), 'حضرتك خبرتك كام سنة في المجال؟');
   assert.equal(questionAr({ key: certKey, kind: 'profile' }), 'معاك CMA أو CPA؟ 1 أيوه 2 لأ');
   assert.equal(questionAr({ key, kind: 'job', text }), `الإعلان طالب «${text}» — ينطبق عليك؟ 1 أيوه 2 لأ`);
-  for (const key of ['city', 'gender', 'military_status', 'nationality']) assert.ok(questionAr({ key, kind: 'profile' }));
+  assert.deepEqual(questionAr({ key: 'military_status', kind: 'profile' }).split('\n'), [
+    'موقفك من التجنيد إيه؟',
+    '1️⃣ أدّيت الخدمة',
+    '2️⃣ معفي',
+    '3️⃣ إعفاء مؤقت',
+    '4️⃣ مؤجل',
+    '5️⃣ مش منطبق عليّا',
+  ]);
+  for (const key of ['city', 'gender', 'nationality']) assert.ok(questionAr({ key, kind: 'profile' }));
   assert.deepEqual(Object.keys(SKILL_LABEL).sort(), [...SANAD_SKILL_IDS].sort());
   assert.deepEqual(Object.keys(CERTIFICATE_LABEL_AR).sort(), [...SANAD_CERTIFICATE_IDS].sort());
   console.log('✓ exact Egyptian Arabic reasons, every fail/question, year formatting and complete labels');
