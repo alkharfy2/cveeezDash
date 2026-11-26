@@ -241,7 +241,8 @@ const nextConfig: NextConfig = {
         headers: [
           { key: 'Cache-Control', value: 'private, no-store' },
           { key: 'X-Robots-Tag', value: 'noindex' },
-          { key: 'Referrer-Policy', value: 'no-referrer' },
+          // strict-origin keeps the form POST's Origin real (no-referrer sends `null`); path never leaks.
+          { key: 'Referrer-Policy', value: 'strict-origin' },
         ],
       },
       // Service worker scope — ensure correct serving

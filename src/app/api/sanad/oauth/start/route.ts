@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { resolveSanadRuntime } from '@/lib/sanad/config';
-import { readGmailConfig } from '@/lib/sanad/gmail/config';
+import { readGmailConfig, sameOriginForm } from '@/lib/sanad/gmail/config';
 import { OAUTH_COOKIE, OAUTH_STATE_TTL_MS, startConnect } from '@/lib/sanad/gmail/oauth';
 import { sanadLog } from '@/lib/sanad/redact';
 
@@ -18,8 +18,7 @@ export async function POST(req: NextRequest) {
   const config = readGmailConfig();
   if (!resolveSanadRuntime(process.env, null).enabled || !config) return notFound();
   const home = new URL(config.publicOrigin), done = (r: string) => NextResponse.redirect(new URL(`/connect/done?r=${r}`, home), 303);
-  const site = req.headers.get('sec-fetch-site'), origin = req.headers.get('origin');
-  if ((site && site !== 'same-origin') || (origin && origin !== home.origin) || req.headers.get('host') !== home.host) return done('invalid');
+  if (!sameOriginForm(req.headers, home)) return done('invalid');
   let token = '';
   try {
     const form = await req.formData(), value = form.get('token');

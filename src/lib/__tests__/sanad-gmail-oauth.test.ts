@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { readGmailConfig } from '../sanad/gmail/config';
+import { readGmailConfig, sameOriginForm } from '../sanad/gmail/config';
 import { browserContext, exactScopes, idTokenClaims, normaliseScopes, ownerKindOf, pkceVerifier, SANAD_GMAIL_SCOPES, staffOwnerId } from '../sanad/gmail/oauth';
 import { gmailConnectRequest, gmailDisconnectRequest, isStopRequest } from '../sanad/funnel/grammar';
 import { FAKE_CLIENT_ID, fakeIdToken, fakeKek, FULL_SCOPE } from './sanad-gmail-fixtures';
@@ -87,4 +87,22 @@ for (const t of ['الإيميل بتاع الشركة غلط', 'ابعت على
   assert(!gmailConnectRequest(t) && !gmailDisconnectRequest(t), t);
 }
 assert(!gmailDisconnectRequest('اربط الإيميل') && !gmailConnectRequest('افصل الإيميل'));
+
+// Start-route CSRF guard. Live bug 2026-11-26: the no-referrer connect page made Chrome send
+// `Origin: null` on its own form POST → every real connect ended on «افتح اللينك من نفس المتصفح».
+{
+  const home = new URL('https://sanad.cveeez.net');
+  const h = (o: Record<string, string>) => new Headers({ host: 'sanad.cveeez.net', ...o });
+  const ok = (o: Record<string, string>) => sameOriginForm(h(o), home);
+  assert(ok({ origin: 'https://sanad.cveeez.net', 'sec-fetch-site': 'same-origin' }));
+  assert(ok({ origin: 'null', 'sec-fetch-site': 'same-origin' }), 'no-referrer page: browser-vouched null origin');
+  assert(ok({}), 'old browser without Origin or Sec-Fetch-*');
+  assert(ok({ origin: 'https://sanad.cveeez.net' }));
+  assert(!ok({ origin: 'null' }), 'null origin without Sec-Fetch-Site (sandboxed iframe / old Safari) refused');
+  assert(!ok({ origin: 'null', 'sec-fetch-site': 'cross-site' }));
+  assert(!ok({ origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' }));
+  assert(!ok({ origin: 'https://sanad.cveeez.net', 'sec-fetch-site': 'same-site' }), 'dash.cveeez.net is same-site, not same-origin');
+  assert(!ok({ 'sec-fetch-site': 'cross-site' }));
+  assert(!sameOriginForm(new Headers({ host: 'dash.cveeez.net', origin: 'https://sanad.cveeez.net' }), home), 'wrong Host');
+}
 console.log('✓ sanad-gmail-oauth');

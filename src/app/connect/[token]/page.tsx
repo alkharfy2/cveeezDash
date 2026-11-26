@@ -12,7 +12,9 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 export const metadata: Metadata = {
   title: 'ربط Gmail مع سند', description: 'Sanad by CVeeez',
-  robots: { index: false, follow: false }, referrer: 'no-referrer',
+  // strict-origin, not no-referrer: no-referrer turns the form POST's Origin into `null` (start
+  // route refused it); strict-origin still never sends the token-bearing path in a Referer.
+  robots: { index: false, follow: false }, referrer: 'strict-origin',
 };
 
 const box = 'mx-auto w-full max-w-[560px] space-y-5 px-4 py-8 text-right leading-relaxed sm:py-12';

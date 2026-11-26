@@ -17,6 +17,19 @@ export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
 export const SANAD_PUBLIC_ORIGIN = 'https://sanad.cveeez.net';
 export const OAUTH_CALLBACK_PATH = '/api/sanad/oauth/callback';
 
+/**
+ * The connect form's POST came from our own page (CSRF guard for /api/sanad/oauth/start).
+ * A page under a no-referrer policy makes the browser send `Origin: null` on its own form POST,
+ * so `null` passes only when the browser-set Sec-Fetch-Site vouches same-origin (a cross-site
+ * page cannot forge it). No Origin at all keeps the old-browser path.
+ */
+export function sameOriginForm(h: { get(name: string): string | null }, home: URL): boolean {
+  const site = h.get('sec-fetch-site'), origin = h.get('origin');
+  if (h.get('host') !== home.host || (site && site !== 'same-origin')) return false;
+  if (origin === null || origin === home.origin) return true;
+  return origin === 'null' && site === 'same-origin';
+}
+
 export interface GmailConfig {
   clientId: string; clientSecret: string; redirectUri: string; publicOrigin: string;
   kek: SanadKek; endpoints: GoogleEndpoints; fetchImpl: typeof fetch;
