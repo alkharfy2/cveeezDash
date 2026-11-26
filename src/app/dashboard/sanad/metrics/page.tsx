@@ -72,15 +72,15 @@ export default function SanadMetricsPage() {
       </div>
       <div className="grid grid-cols-1 gap-4 min-[1000px]:grid-cols-2">
         <Card><CardHeader><CardTitle>الوظايف المتوزعة آخر 5 أيام شغل</CardTitle></CardHeader><CardContent>
-          <table className="w-full text-sm"><thead><tr className="text-muted-foreground"><th className="text-start">اليوم</th><th className="text-start">مشتركين</th>
+          <table className="w-full text-sm [&_td]:px-2 [&_td]:py-1 [&_th]:px-2"><thead><tr className="text-muted-foreground"><th className="text-start">اليوم</th><th className="text-start">مشتركين</th>
             <th className="text-start">إيميل</th><th className="text-start">ملف تقديم</th><th className="text-start">لكل مشترك</th></tr></thead>
-            <tbody>{data.o1.days.map(d => <tr key={d.ymd} className="border-t"><td dir="ltr" className="text-start">{d.ymd}</td><td>{d.subscribers}</td><td>{d.email}</td><td>{d.kit}</td>
+            <tbody>{data.o1.days.map(d => <tr key={d.ymd} className="border-t"><td><span dir="ltr">{d.ymd}</span></td><td>{d.subscribers}</td><td>{d.email}</td><td>{d.kit}</td>
               <td className={(d.perSubscriber ?? 0) < 3 && d.subscribers ? 'text-destructive' : ''}>{num(d.perSubscriber)}</td></tr>)}</tbody></table>
         </CardContent></Card>
         <Card><CardHeader><CardTitle>الإشارة المبكرة: ردود على الإيميلات عند يوم 14</CardTitle></CardHeader><CardContent className="space-y-2">
-          {data.o4.cohorts.length ? <table className="w-full text-sm"><thead><tr className="text-muted-foreground"><th className="text-start">أسبوع التفعيل</th>
+          {data.o4.cohorts.length ? <table className="w-full text-sm [&_td]:px-2 [&_td]:py-1 [&_th]:px-2"><thead><tr className="text-muted-foreground"><th className="text-start">أسبوع التفعيل</th>
             <th className="text-start">عملاء</th><th className="text-start">إيميلات</th><th className="text-start">ردود</th><th className="text-start">النسبة</th></tr></thead>
-            <tbody>{data.o4.cohorts.map(c => <tr key={c.week} className="border-t"><td dir="ltr" className="text-start">{c.week}</td><td>{c.customers}</td><td>{c.sends}</td><td>{c.replied}</td>
+            <tbody>{data.o4.cohorts.map(c => <tr key={c.week} className="border-t"><td><span dir="ltr">{c.week}</span></td><td>{c.customers}</td><td>{c.sends}</td><td>{c.replied}</td>
               <td>{c.open ? 'لسه' : c.ownerReview ? 'أقل من 20 إيميل: يراجعها المالك' : <span className={c.belowTarget ? 'text-destructive' : ''}>{pct(c.rate)}</span>}</td></tr>)}</tbody></table>
             : <p>مفيش مجموعات تفعيل لسه.</p>}
           <p className="text-xs text-muted-foreground">إيميل من غير رد متسجل لحد يوم 14 بيتحسب «مفيش رد». الهدف 4%.</p>

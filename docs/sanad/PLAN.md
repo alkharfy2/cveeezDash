@@ -1004,7 +1004,65 @@ The conversation engine is a transport-free state machine. **Its first transport
   - L2: cancel vs dispatch, edit after approval.
   - L3: a simulated week on fakes.
 
-### Phase K — Admin + safety · M 🟡 in progress
+### Phase K — Admin + safety · M ✅ built, inert (K-R Codex review running)
+
+**Status 2026-11-26** (the handoff; built by Claude in one conversation, because Codex was capped, #65):
+- **Built:** 73295fe K-T1 kill switches · d53ebe3 K-T2 quality review · 0667aa9 K-T3 deletion · 01f6185 K-T4 metrics · K-T5 acceptance matrix (with the fix for the metrics date column).
+- **Pages (admin):**
+  - «أمان سند» `/dashboard/sanad/safety`
+  - «مراجعة جودة سند» `/dashboard/sanad/review`, for admins and the configured reviewers
+  - «أرقام سند» `/dashboard/sanad/metrics`
+  - All three are linked from «متابعة اليوم».
+- **Rules later phases rely on:**
+  - **Kill.** A new transport or proactive path must call `readCustomerKill` (uncached) in its final check, next to `readSanadRuntimeFresh`. Kill state lives only in Firestore, so both blue/green slots see a flip on their next check.
+  - **Review holds reuse `status === 'ready'`.** A new path that sends or delivers must require `ready` plus a matching approval hash. First-3 and sampled items then wait for a person with no extra code.
+  - **The reviewer's verdict is bound to `contentHash`** (`sanad_tailored.review`). New bytes need a new review.
+  - **A new `sanad_*` collection** goes in `safety/data-inventory.ts` and `DATA_INVENTORY.md` (`sanad-data-inventory` fails otherwise). If it holds customer data, it also goes in the purge.
+  - **A new requirement or accepted finding** gets a row in `ACCEPTANCE.md` that names a test case verbatim. `sanad-acceptance` fails on a missing file or case.
+- **Reviewed:** Gemini ×3 (`reviews/k1-gemini.md`, `k2-gemini.md`, `k34-gemini.md`). Claude checked every finding against the code:
+  - **K-T1:** 6 findings, none real.
+    - A kill landing during preparation is caught by the final transport check.
+    - A re-kill resets the lift fields by design; every flip is audited.
+    - The 200 cap is shown on the page.
+    - The route already validates its input.
+  - **K-T2:** all 6 fixed before the commit:
+    - a separate `review` field, so an earlier customer approval can't hide the reviewer's verdict and a re-preparation can't lose it;
+    - held kits that were rejected are now counted;
+    - a guard for an empty subject id;
+    - two stronger tests.
+  - **K-T3/K-T4:** 4 fixed.
+    - `find` no longer fails the script under `pipefail` when a file vanishes.
+    - Today isn't counted before its allocation run.
+    - Shared figures are labelled as shared.
+    - The oldest-review age is marked approximate past 200.
+  - **K-T3/K-T4, refuted:**
+    - the waitlist purge being "inverted": it keeps an entry made after the request, by design;
+    - `env` undefined in the runner;
+    - `requestMs` undefined;
+    - a UTC `dayKey`: it is Cairo;
+    - an inventory "missing" collection.
+  - **K-R:** Codex xhigh reviews of C, J (a + b) and K started 2026-11-26, once Codex's weekly cap reset (`reviews/prompt-{c1,j1-codex-a,j1-codex-b,k1}-codex.md`).
+- **Tests:**
+  - `npx tsc --noEmit` is clean.
+  - 110/110 unit suites pass.
+  - 37/37 emulator suites pass in one full run. The simulated-week suite takes about 50 minutes.
+  - Acceptance matrix: 38 ids, 90 evidence rows found verbatim in their tests, 3 manual (G14; S5, the 99 week; S8, legal).
+- **Live:** deployed (all K deploys green) and inert: the runtime is dry, and real sends need all four conditions.
+  - Tried on production: the three pages load.
+  - The «آخر 5 أيام» date was stuck to the next column; fixed in K-T5.
+  - The window could not go below the screen's 1568 px, so 1366 wasn't checked.
+  - VPS: the prune script and its cron are installed. Its first run deleted 1780 of 99's cached files (815 MB → 4.4 MB).
+- **Known limits:**
+  - **No reviewer is configured yet.** Every first-3 or sampled item waits until an admin ticks the reviewers in «مراجعة جودة سند».
+  - **Metrics gaps:**
+    - Moderator minutes (O6) aren't recorded.
+    - The review-queue age is approximate past 200 items.
+    - LLM cost per subscriber is computed for live customers only.
+  - **Backups:** a purged row can survive up to 60 days after a request (30-day purge plus 30-day backups). `DATA_INVENTORY.md` says so.
+- **Exit check (owner):**
+  1. In «مراجعة جودة سند», open the settings and tick آيات/آية as reviewers.
+  2. In «أمان سند», check that dry mode is on. The per-customer kill can be tried once a test subscriber exists (none today): kill, then lift, and check the audit.
+  3. Read the manual rows in `ACCEPTANCE.md` (G14, S5, S8).
 
 **Build plan 2026-11-26** (Claude). One commit per task; everything stays inert. New code lives in `src/lib/sanad/safety/`, `src/lib/sanad/review/` and `src/lib/sanad/metrics/`.
 
@@ -1021,8 +1079,9 @@ The conversation engine is a transport-free state machine. **Its first transport
 | K-T3 (plan) | **Deletion (K4).** `docs/sanad/DATA_INVENTORY.md`: every collection, bucket, host folder, log and backup that can hold Sanad data, who deletes it and when. Code: Gmail revoked at the erasure request (purge retries); `ERASED` copy gains the Sent-folder sentence; any collection the inventory finds outside `purge.ts` is added. Emulator test: seed every Sanad collection for one customer → erase → purge → only the documented proofs remain (consents, hashed events, tombstones). Ops: a host job deletes 99's cached WAHA media older than 1 h, without a WAHA restart (#66). Earlier public R2 copies from the sales era stay with sales (#67). |
 | K-T4 ✅ | **Metrics (K2, R10).** Built as «أرقام سند» `/dashboard/sanad/metrics` + `metrics/view.ts`, live/test switch. Spend, 99's counter, the review queue and kills are shared by both scopes and labelled so. Today counts only after its allocation run is complete. Test `sanad-emu-metrics`. Plan as written: |
 | K-T4 (plan) | **Metrics (K2, R10).** `/dashboard/sanad/metrics` (admin), one bounded route: O1 per working day (email and kit apart), O2, O3, O4 by activation cohort at day 14 (unresolved apart; < 20 sends → owner review), O6 (LLM ledger + JSearch requests; moderator minutes shown as unknown), O7 (reuses the funnel report), 99's counter today (`gateway_autosend_limits` by kind vs caps, halt), spend vs caps (per provider, free sub-budget, 50/80 %), the review queue and its age, kills in force. Every metric shows its unknowns separately; the two brief §12 kill criteria are flagged. |
-| K-T5 | **Acceptance matrix (K5).** `docs/sanad/ACCEPTANCE.md`: R1–R10, G1–G16, S1–S12 and every accepted review finding → the test file and case that prove it. A unit test checks that every referenced file and case exists; gaps get tests. Exit = the matrix's suites are green. |
-| K-R | **Phase review** (Codex xhigh after its cap, with the owed C + J reviews; Gemini low per task). |
+| K-T5 ✅ | **Acceptance matrix (K5).** Built: `ACCEPTANCE.md` + unit test `sanad-acceptance` (every id R1–R10, G1–G16, S1–S12 covered; each row's case text must appear verbatim in the named test file; manual only for G14, S5, S8, and S5/S8 also need a coded row). Plan as written: |
+| K-T5 (plan) | **Acceptance matrix (K5).** `docs/sanad/ACCEPTANCE.md`: R1–R10, G1–G16, S1–S12 and every accepted review finding → the test file and case that prove it. A unit test checks that every referenced file and case exists; gaps get tests. Exit = the matrix's suites are green. |
+| K-R 🟡 | **Phase review** (Codex xhigh after its cap, with the owed C + J reviews; Gemini low per task). Gemini ×3 done; Codex C, J-a, J-b and K started 2026-11-26. |
 
 - **K1 Global and per-customer kill:** checked uncached before each transport call. Stop latency ≤ 1 dispatch cycle. Tested across both slots.
 - **K2 Metrics page:** §1 goals, O7, the 99 counter, spend; unknowns shown separately.
