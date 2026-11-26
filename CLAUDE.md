@@ -8,12 +8,13 @@
 - Manual fallback: `deploy/vps/README.md` (build on the VPS or roll back to the previous image)
 
 ## Stack
-Next.js 15, TypeScript strict, Firebase/Firestore, Docker on a Contabo VPS (Caddy), WhatsApp Business API, Genkit AI (Gemini 2.5 Flash + Claude Haiku)
+Next.js 15, TypeScript strict, Firebase/Firestore, Docker on a Contabo VPS (Caddy), WhatsApp Business API, Genkit AI (Gemini 3.6 Flash with model/key failover and provider fallbacks)
 
 ## AI System
 - Main webhook: `src/app/api/whatsapp/webhook/route.ts`
-- AI flow: `src/ai/flows/whatsapp-ai.ts`
-- Claude closing: `src/ai/flows/claude-closing.ts`
+- Sales AI: `src/ai/flows/whatsapp-ai.ts` uses Genkit with Gemini 3.6 Flash → gemini-flash-latest (configurable), rotating across keys; recovery tries DiffusionGemma → NVIDIA NIM → MiniMax → OpenCode Zen (quota failures only) → Groq → deterministic replies (`src/lib/ai-fallback.ts`).
+- Gateway AI: `src/lib/gateway/gateway-ai.ts` routes CVeeez to the WhatsApp flow, PromptMaster to `src/lib/sales-ai-service.ts` (Gemini → Groq), and brand knowledge replies to `src/lib/brands/brand-ai.ts` (Gemini → DiffusionGemma → Groq).
+- Sanad lives in `src/lib/sanad` (plan: `docs/sanad/PLAN.md`) and has an optional budgeted Anthropic provider (`src/lib/sanad/llm/providers/index.ts`).
 - All helpers in `src/lib/` — READ before adding similar files
 
 ## Rules
