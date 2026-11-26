@@ -7,6 +7,7 @@ import { markApproved, releaseAllocation } from '../alloc/ledger';
 import type { Allocation } from '../alloc/types';
 import { prepareApplication } from '../cv/application';
 import { readSanadRuntimeFresh } from '../config';
+import { readCustomerKills } from '../safety/kill';
 import type { Conversation } from '../funnel/store';
 import { sanadLog } from '../redact';
 import type { DigestDeps } from './digest';
@@ -61,8 +62,10 @@ export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budg
     const page = await q.get();
     if (page.empty) break;
     cursor = page.docs.at(-1); scanned += page.size;
+    const killed = await readCustomerKills(db, page.docs.map(row => row.id));
     for (const row of page.docs) {
       if (!withinBudget()) break;
+      if (killed.has(row.id)) continue; // K1: autopilot approves nothing for a killed customer.
       const convId = row.id, conv = row.data() as Conversation;
       if (simOnly && conv.transport !== 'sim') continue;
       const off = conv.state.autopilot;

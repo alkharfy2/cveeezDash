@@ -7,6 +7,7 @@ import { inboxKeyFor, suppressionReadIds } from '../alloc/keys';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { applicationContentHash, prepareApplication, type ApplicationDeps, type TailoredRecord } from '../cv/application';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
+import { readCustomerKill } from '../safety/kill';
 import type { Conversation } from '../funnel/store';
 import { checkMx, parseMailbox, type MxDeps } from '../jobs/verify';
 import { readFileForSubject } from '../storage/files';
@@ -90,6 +91,8 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
     counts.candidates++;
     const a = snap.data() as Allocation, token = randomUUID(), stateRef = stateFor(db, a.convId);
     if (a.needsReview || (a.scope === 'test' && !config.testScope)) { counts.skipped++; continue; }
+    // Early and cheap: a killed customer's item is not even prepared (no model spend). blocked() re-checks at the boundary.
+    if (await readCustomerKill(db, a.convId)) { counts.skipped++; continue; }
     // Idempotent dry records must not repeatedly occupy the head of this customer's queue.
     if (sender.kind === 'dry' && (await db.collection(DRY_SENDS).doc(a.applicationId).get()).exists) { counts.skipped++; continue; }
     // The customer lease serializes pacing and the second daily cap across overlapping cron ticks.
@@ -153,8 +156,9 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         const latest = currentRecord.data() as TailoredRecord | undefined;
         const gateway = c?.gateway ? (await db.doc(`gateway_conversations/${c.gateway.conversationId}`).get()).data() : null;
         const sub = subscription.data();
-        const [daily, freshRuntime, hours] = await Promise.all([readDailyConfig(db), runtimeFresh(), readAllocConfig(db)]);
-        const systemBlocked = !daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed
+        const [daily, freshRuntime, hours, customerKilled] = await Promise.all([readDailyConfig(db), runtimeFresh(), readAllocConfig(db),
+          readCustomerKill(db, a.convId)]);
+        const systemBlocked = !daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed || customerKilled
           || (sender.kind !== 'dry' && freshRuntime.dryRun) || !inWorkingHours(now(), hours, holidays)
           || (a.scope === 'test' && !daily.testScope) || !c || c.subjectId !== record.subjectId
           || suppressedNow || !!barrier.data()?.revoked

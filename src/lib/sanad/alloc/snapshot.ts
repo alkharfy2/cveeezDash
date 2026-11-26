@@ -13,6 +13,7 @@ import { inReapplyWindow, pruneEmployer } from './decisions';
 import { appliedKey, customerDayKey, scopedKey } from './keys';
 import { readEmployer } from './ledger';
 import { ALLOC_COL, type VacancyLedger } from './types';
+import { customerKillRef } from '../safety/kill';
 
 interface Member { disposition: string; channel: string | null }
 interface Posting extends Member {
@@ -47,8 +48,11 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
   const subscriptions = active.docs.map(d => ({ convId: d.id, sub: d.data() as Subscription }))
     .filter(({ sub }) => sub.endsAtMs != null && sub.endsAtMs > nowMs && sub.expiredAtMs == null && (sub.test !== true || config.includeTest));
   const conversations = await getAll(subscriptions.map(s => db.doc(`sanad_conversations/${s.convId}`)));
+  // K1: a killed customer holds no vacancy slot another customer could use.
+  const kills = await getAll(subscriptions.map(s => customerKillRef(db, s.convId)));
   const profiles: AllocationProfile[] = [];
   for (let i = 0; i < subscriptions.length; i++) {
+    if (kills[i].data()?.killed === true) continue;
     const { convId, sub } = subscriptions[i], state = conversations[i].data()?.state as FunnelState | undefined;
     if (!state?.master?.hash || state.master.status !== 'approved' || !state.master.version) continue;
     if (!state || state.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null || state.erasureRequestedAtMs != null) continue;

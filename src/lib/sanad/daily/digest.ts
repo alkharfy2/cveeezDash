@@ -8,6 +8,7 @@ import { prepareApplication, type ApplicationDeps } from '../cv/application';
 import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
+import { readCustomerKills } from '../safety/kill';
 import { sanadLog } from '../redact';
 import { readDailyConfig } from './config';
 import { DIGESTS, digestIdFor, digestItem } from './store';
@@ -56,8 +57,11 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     scanned += page.size; cursor = page.docs.at(-1);
     const convIds = [...new Set(page.docs.map(d => d.data() as Allocation)
       .filter(a => a.state === 'reserved' && (a.scope === 'live' || config.testScope)).map(a => a.convId))];
+    // K1: no digest (and no preparation spend) for a killed customer; lifting the kill lets a later tick build it.
+    const killed = await readCustomerKills(db, convIds);
     for (const convId of convIds) {
       if (!withinBudget() || counts.prepared >= 200) { partial = true; break; }
+      if (killed.has(convId)) { counts.skipped++; continue; }
       const ref = db.collection(DIGESTS).doc(digestIdFor(convId, ymd)), buildRef = db.collection('sanad_digest_builds').doc(ref.id);
       let digest = (await ref.get()).data() as Digest | undefined;
       if (digest?.turnCommittedAtMs !== undefined || digest?.status === 'skipped') continue;

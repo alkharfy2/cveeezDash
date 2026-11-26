@@ -8,6 +8,7 @@ import { prepareApplication } from '../cv/application';
 import { runFunnelTurn } from '../funnel/runner';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
+import { readCustomerKills } from '../safety/kill';
 import { sanadLog } from '../redact';
 import { readDailyConfig } from './config';
 import { releaseDailyBuild, type DigestDeps } from './digest';
@@ -51,8 +52,10 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
     const page = await query.get();
     if (page.empty) break;
     cursor = page.docs.at(-1); scanned += page.size;
+    const killed = await readCustomerKills(db, page.docs.map(row => row.id));
     for (const row of page.docs) {
       if (!canStart() || counts.prepared >= 200) break;
+      if (killed.has(row.id)) continue; // K1: no summary while killed; a lift before 21:00 lets a later tick build it.
       const convId = row.id, convRef = db.doc(`sanad_conversations/${convId}`);
       const conv = (opts.onlyConvId ? row.data() : (await convRef.get()).data()) as Conversation | undefined;
       if (!conv) continue;

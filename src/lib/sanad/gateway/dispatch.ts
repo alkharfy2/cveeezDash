@@ -14,6 +14,7 @@ import { recordDigestDelivery } from '../daily/delivery';
 import { readDailyConfig } from '../daily/config';
 import { businessYmd } from '@/lib/tz';
 import { applyKitDelivery, recordSummaryDelivery } from '../daily/summary-delivery';
+import { readCustomerKill } from '../safety/kill';
 
 export interface SanadOutboxEntry {
   digestId?: string;
@@ -194,6 +195,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const erasedAt = typeof erasure === 'number' && Number.isFinite(erasure) ? erasure : null;
             const triggerAtMs = entry.triggerAtMs ?? entry.createdAtMs;
             let reason = !conversation ? 'no_conversation' : sanad?.seq !== entry.ownerSeq ? 'owner_changed' : null;
+            // K1: a killed customer gets nothing, control replies included; queued turns are dropped, never sent late.
+            if (!reason && await readCustomerKill(db, entry.convId, tx)) reason = 'customer_killed';
             if (!reason && stopAt !== null && triggerAtMs <= stopAt && entry.control !== 'stop') reason = 'stopped';
             if (!reason && erasedAt !== null && triggerAtMs <= erasedAt && entry.control !== 'erasure') reason = 'erased';
             if (!reason && conversation?.optedOut === true && stopAt === null) reason = 'opted_out';

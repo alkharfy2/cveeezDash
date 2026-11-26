@@ -244,6 +244,23 @@ The owner asked Claude to start the next phase in the same conversation without 
 | 63 | One Google account, several owners | Google revokes a grant per account, so revoking one owner's connection skips Google while another owner (e.g. staff smoke + a sim customer) is connected with the same account; only our copy is deleted. | Prevents one disconnect from silently killing another live connection. |
 | 64 | Customer commands | «اربط الإيميل» returns a fresh 24 h connect link (active subscribers who granted apply consent); «افصل الإيميل» revokes at Google and deletes the token, from any stage. Erasure revokes too (K4). | Matches the privacy policy and the verification video. |
 
+## Round 14, 2026-11-26 (Phase K start)
+
+| # | Topic | Decision |
+|---|---|---|
+| 65 | Who builds K | **Claude writes Phase K now; Gemini reviews each task** (owner 1-أ). Codex is at its weekly cap until 2026-11-29 13:08 (probed today). It then runs the xhigh review of K, together with the owed reviews of C and J. |
+| 66 | WAHA media on the host | **Number 99 only** (owner 2-أ). WAHA keeps every media file forever (`WHATSAPP_FILES_LIFETIME=0`, shared by all numbers). A host cleanup deletes 99's cached media files older than 1 hour. WAHA is not restarted, and the sales R2 copies are not touched. |
+| 67 | Earlier public R2 copies | **Not touched** (owner 3-ج). Files a customer sent in a sales chat before it was handed to Sanad stay with sales. «امسح بياناتي» erases Sanad's own data only. The data inventory lists these copies as out of scope. |
+
+**Claude's defaults while building K (the owner may veto any):**
+
+| # | Topic | Decision | Why |
+|---|---|---|---|
+| 68 | Per-customer kill | A killed customer gets **no Sanad message, email or kit**. Inbound is still saved, and STOP and erasure are still recorded. WhatsApp messages queued while killed are dropped, so lifting the kill never sends a backlog. Approved emails wait and go after the lift. No digest, summary, autopilot approval or new allocation is made while killed. | R10: "kill" must silence, not hand the customer to the sales AI. |
+| 69 | Which items are reviewed | The customer's **first 3 approved applications** (email or kit), plus a deterministic **5% sample** by `applicationId` hash. Test-scope items are reviewed too, so the dogfood exercises the queue. | G12 and K3. A hash, not a random draw, gives the same answer on every retry and in every slot. |
+| 70 | Review outcomes | **Reject** → the allocation is released and the evening summary names it. A kit still under review at 19:00 keeps its slot for one more business day, and the summary says it is being checked. Nothing is sent unreviewed when no reviewer is on duty: items wait. | Reviewers work 10–18 and summaries go at 19:00; without the extra day every reviewed kit would be lost. |
+| 71 | Gmail at erasure | Revoked **at the request** (best effort); the 30-day purge retries. | The customer was told «وقفنا أي استخدام لبياناتك»; a live refresh token for 30 days contradicts it. |
+
 ## Still open
 
 1. The missing attendance session (side finding above).
