@@ -364,7 +364,18 @@ Staff-only preparation; it may run in parallel from B onward (F27).
 - **Fixed from Phase J:** `sanad_send_state` counters reset per Cairo day; holidays come from `sanad_config/holidays {dates}` (built-in list otherwise) for the queue and `authoriseSend`.
 - **Reviews:** Gemini ×3 (`c1`/`c2`/`c3` in the session scratchpad): crypto R1/R3/R4/R5 fixed (a disabled KMS key version no longer looks like tampering); OAuth R1–R4 fixed (parallel callbacks, lost revoke of a replaced account, revoke vs reconnect, PKCE across key rotation); refuted: `/connect/done` routing (static segment wins), localhost `__Host-` cookies. Sender (c3, Gemini low; high ran out of output): R6 fixed (403 `insufficientPermissions` → disconnected); rejected by design: 429/403-quota and post-authorisation token failures are `failed_definite` (nothing was sent; ≤ 5 a day never meets Gmail quotas), RFC 2231/2047 claims (refuted by the round-trip test), yesterday's last attempt pacing today (sends are 09–17). **Owed:** Codex xhigh review of C (and J) after 2026-11-29 13:08.
 - **Known limits:** «افصل الإيميل» only reaches Sanad from stages the funnel processes (a STOPped conversation revokes silently); the digest does not yet remind a customer whose email jobs wait for a Gmail connection (they see «اربط الإيميل» after apply consent); the unverified-app screen shows until Google verification (D2).
-- **To go live (owner + Claude):** DNS (#60) → owner console steps (`GOOGLE_SETUP.md`) → Claude creates the KMS service-account key and sets on the VPS: `SANAD_GOOGLE_CLIENT_ID`, `SANAD_GOOGLE_CLIENT_SECRET`, `SANAD_KMS_KEY_NAME=projects/cveeez-sanad/locations/global/keyRings/sanad/cryptoKeys/refresh-token-kek`, `SANAD_KMS_SA_JSON`, `SANAD_GMAIL_TEST_INBOXES`, `SANAD_CONTACT_EMAIL` → rollout → exit check.
+- **LIVE 2026-11-26** (commits 27a8c73 → 571d711, deploy run 45709682324 green):
+  - The DNS record `A sanad` is set; HTTPS works with a valid certificate.
+  - The owner created the consent screens + Web clients in both projects (Testing mode).
+  - Claude created one KMS service-account key per project and checked both against the real KMS: the token round-trips, and a copy under another owner is refused.
+  - The VPS `.env` now has `SANAD_GOOGLE_CLIENT_ID/SECRET` (prod client), `SANAD_KMS_KEY_NAME`, `SANAD_KMS_SA_JSON`, `SANAD_GMAIL_TEST_INBOXES=alkharfy@outlook.com,…` and `SANAD_CONTACT_EMAIL`. Backup `.env.bak-sanad-c-20261125T221823Z`; rollout → slot b.
+  - The local `.env.local` has the **dev** client and dev KMS, with origin `http://localhost:9002`.
+  - Checked on production:
+    - `/`, `/privacy` (Limited Use + contact email) and `/terms` return 200; `/dashboard` and `/api/health` on the sanad host return 404.
+    - Google's auth endpoint accepts both clients with their redirect URIs, and a wrong redirect is rejected.
+    - Callback without a session → `invalid`; cross-site start → `invalid`; the admin API needs a login (401).
+    - Connect pages are `no-store` + `noindex`. No Sanad errors in the logs.
+  - **Not done yet: the staff L5 send.** It needs a person to sign in to Google; the Chrome extension wasn't connected, and Claude does not sign in to the owner's account.
 - **Exit check (staff, L5):** on `/dashboard/sanad/gmail` «لينك ربط حسابي» → open on an Android phone from WhatsApp and from Facebook (expect «افتح في Chrome»), and on an iPhone → connect → «إرسال تجريبي» → the email + PDF arrive in the staff test inbox and show in the sender's Sent folder. Then submit verification (`GOOGLE_VERIFICATION.md`).
 
 **Start note 2026-11-24** (owner: start C in a new conversation):
