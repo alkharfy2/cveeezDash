@@ -44,6 +44,10 @@ export default function GatewayNumbersPage() {
   const [newLabel, setNewLabel] = useState('');
   const [pending, setPending] = useState<string | null>(null); // session name awaiting scan
   const [qr, setQr] = useState<string | null>(null);
+  // true = `qr` is a screenshot of the WhatsApp Web login page (WAHA can't read the new page's QR,
+  // Nov-2026), shown cropped to the QR; fullShot shows the whole page in case the crop misses.
+  const [qrShot, setQrShot] = useState(false);
+  const [fullShot, setFullShot] = useState(false);
   const [pairPhone, setPairPhone] = useState('');
   const [pairCode, setPairCode] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -103,7 +107,12 @@ export default function GatewayNumbersPage() {
         }
         const q = await apiFetch(`/api/waha/sessions/qr?name=${encodeURIComponent(name)}`);
         if (!aliveRef.current) { stopPolling(); return; }
-        if (q.ok) { const d = await q.json(); if (d?.data) setQr(`data:${d.mimetype || 'image/png'};base64,${d.data}`); }
+        if (q.ok) {
+          const d = await q.json();
+          if (d?.data) { setQr(`data:${d.mimetype || 'image/png'};base64,${d.data}`); setQrShot(d.source === 'screenshot'); }
+        } else {
+          setQr(null); // the browser is relaunching — an old code is dead, don't leave it up to be scanned
+        }
       } catch { /* keep polling */ }
     }, 3500);
   }, [load]);
@@ -325,11 +334,29 @@ export default function GatewayNumbersPage() {
                 <div className="text-sm font-medium">امسح الـ QR بموبايل الرقم — أو استخدم كود الإقران</div>
                 <Button variant="ghost" size="sm" onClick={cancelAdd}>إلغاء</Button>
               </div>
-              <div className="flex flex-col sm:flex-row gap-4 items-start">
+              <div className="flex flex-col sm:flex-row flex-wrap gap-4 items-start">
                 <div className="flex flex-col items-center gap-1">
-                  {qr ? <img src={qr} alt="QR" width={200} height={200} className="rounded bg-white p-1" />
+                  {qr && qrShot ? (
+                    fullShot ? (
+                      <img src={qr} alt="WhatsApp Web" style={{ width: 'min(640px, 100%)', height: 'auto' }} className="rounded border border-border bg-white" />
+                    ) : (
+                      // The page is a fixed 1280×633 viewport; this window frames its QR (~228px + quiet zone) 1:1.
+                      <div className="relative overflow-hidden rounded bg-white" style={{ width: 272, height: 272 }}>
+                        <img src={qr} alt="QR" style={{ position: 'absolute', left: -777, top: -121, width: 1280, height: 633, maxWidth: 'none' }} />
+                      </div>
+                    )
+                  ) : qr ? <img src={qr} alt="QR" width={200} height={200} className="rounded bg-white p-1" />
                     : <div className="w-[200px] h-[200px] flex items-center justify-center border border-border rounded"><Loader2 className="h-5 w-5 animate-spin" /></div>}
-                  <span className="text-[11px] text-text-muted">بيتحدّث تلقائيًا — امسح بسرعة</span>
+                  {qr && qrShot ? (
+                    <>
+                      <span className="text-[11px] text-text-muted max-w-[272px] text-center">
+                        الكود ده من صفحة واتساب نفسها — امسحه من: واتساب ← الأجهزة المرتبطة ← ربط جهاز. بيتجدد كل ~30 ثانية؛ لو اختفى استنى الجديد وامسحه أول ما يظهر.
+                      </span>
+                      <button type="button" className="text-[11px] text-info underline" onClick={() => setFullShot((v) => !v)}>
+                        {fullShot ? 'عرض الكود بس' : 'الكود مش باين؟ اعرض الصفحة كاملة'}
+                      </button>
+                    </>
+                  ) : <span className="text-[11px] text-text-muted">بيتحدّث تلقائيًا — امسح بسرعة</span>}
                 </div>
                 <div className="space-y-2 text-sm">
                   <div className="text-text-muted">أو الربط برقم الهاتف:</div>

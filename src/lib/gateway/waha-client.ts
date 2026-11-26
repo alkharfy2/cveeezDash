@@ -40,6 +40,23 @@ export async function wahaGetQr(session: string): Promise<{ mimetype: string; da
   }
 }
 
+/** Screenshot of the session's WhatsApp Web page as base64 PNG, or null. Fallback for the QR:
+ *  since 2026-11-24 WA Web's new «Scan to log in» page renders a QR that WEBJS never detects
+ *  (devlikeapro/waha#2379) — the session loops STARTING→FAILED every ~32s and /auth/qr has
+ *  nothing, but the QR is on the page. Callers must only use this while the session is NOT
+ *  linked: on a WORKING session the page shows the number's chats. */
+export async function wahaGetScreenshot(session: string): Promise<{ mimetype: string; data: string } | null> {
+  try {
+    const res = await wahaFetch(`/api/screenshot?session=${encodeURIComponent(session)}`, 15000);
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 2000) return null; // blank/relaunching browser — not worth showing
+    return { mimetype: res.headers.get('content-type')?.split(';')[0] || 'image/png', data: buf.toString('base64') };
+  } catch {
+    return null;
+  }
+}
+
 /** Request a pairing code for a session (phone-number login instead of QR). */
 export async function wahaRequestPairing(session: string, phoneNumber: string): Promise<{ code?: string } | null> {
   try {
