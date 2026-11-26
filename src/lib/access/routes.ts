@@ -54,6 +54,9 @@ const ROUTE_RULES: readonly RouteRule[] = [
   // Sanad staff tools (supply report, simulator): admin-only; their APIs check the admin role too.
   { path: '/dashboard/sanad', caps: ['settings.funnel'] },
   { path: '/dashboard/sanad/tailor', caps: ['settings.funnel'] },
+  // Sanad quality review (K3): the reviewers are moderators. The page shell opens for the inbox capability; the
+  // API itself admits only the reviewers named on the page's settings, plus admins.
+  { path: '/dashboard/sanad/review', caps: ['inbox.view'] },
   { path: '/dashboard/settings/notifications', caps: ['settings.notifications'] },
   { path: '/dashboard/profile', caps: ['profile.viewOwn'] },
   { path: '/dashboard/salary', caps: ['salary.viewOwn'] },

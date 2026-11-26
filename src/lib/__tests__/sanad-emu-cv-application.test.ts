@@ -147,6 +147,33 @@ async function main() {
     const concurrent = await Promise.all([prepare('race-a'), prepare('race-b')]);
     assert(concurrent.every(r => r.status === 'needs_review' && r.reviewReasons.includes('first_three')));
     assert(concurrent.every(r => r.reviewReasons.filter(x => x === 'first_three').length === 1));
+    // K3 sample: deterministic by application id, on top of the first three; a reviewer's approval of the same bytes
+    // survives a re-preparation, while different bytes need a new review.
+    await db.doc('sanad_config/review').set({ samplePct: 100 });
+    await seed('sampled');
+    const sampled = await prepare('sampled');
+    await db.doc('sanad_config/review').delete();
+    assert.equal(sampled.status, 'needs_review'); assert.deepEqual(sampled.reviewReasons, ['sample']);
+    // A customer approval of the same bytes is already there: the reviewer's verdict must still be what counts.
+    const customerApproval = { contentHash: sampled.contentHash, atMs: nowMs, by: 'customer' as const };
+    const review = { verdict: 'approved' as const, by: 'reviewer-uid', atMs: nowMs, contentHash: sampled.contentHash };
+    await db.doc(`${SANAD_TAILORED_COLLECTION}/sampled_app`).update({ status: 'ready', approval: customerApproval, review });
+    await db.doc('sanad_config/review').set({ samplePct: 100 });
+    await conversationRef(db, 'sampled').update({ 'state.onboarding.answers.salaryFloorEgp': 111111 });
+    const reprepared = await prepare('sampled');
+    assert.equal(reprepared.contentHash, sampled.contentHash); assert.equal(reprepared.status, 'ready');
+    assert.deepEqual(reprepared.review, review); assert.deepEqual(reprepared.approval, customerApproval);
+    // A verdict given for other bytes does not count: the new content goes back to the reviewers.
+    await db.doc(`${SANAD_TAILORED_COLLECTION}/sampled_app`).update({ review: { ...review, contentHash: 'bytes-the-reviewer-did-not-see' } });
+    await conversationRef(db, 'sampled').update({ 'state.onboarding.answers.salaryFloorEgp': 222222 });
+    const unreviewed = await prepare('sampled');
+    assert.equal(unreviewed.status, 'needs_review'); assert.equal(unreviewed.review, null);
+    // A rejection of these exact bytes sticks through a re-preparation.
+    await db.doc(`${SANAD_TAILORED_COLLECTION}/sampled_app`).update({ review: { ...review, verdict: 'rejected', reason: 'invented_claim' } });
+    await conversationRef(db, 'sampled').update({ 'state.onboarding.answers.salaryFloorEgp': 333333 });
+    const stillRejected = await prepare('sampled');
+    await db.doc('sanad_config/review').delete();
+    assert.equal(stillRejected.status, 'blocked'); assert(stillRejected.reasons.includes('review_rejected'));
     await seed('translation');
     const translation = await prepare('translation', { buildBrief: async () => ({ ...brief, language: 'ar' }) });
     assert.equal(translation.status, 'needs_translation'); assert(translation.reviewReasons.includes('translation'));

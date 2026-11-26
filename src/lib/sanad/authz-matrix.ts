@@ -5,7 +5,7 @@ export const SANAD_PRIVATE_COLLECTIONS = ['sanad_cv_masters', 'sanad_tailored', 
 export const SANAD_ENTRY_POINTS: readonly {
   path: string;
   kind: 'api' | 'cron' | 'page';
-  guard: 'cron-secret' | 'admin' | 'signed-link' | 'admin-api-only' | 'conversation-access' | 'oauth-flow' | 'public-static';
+  guard: 'cron-secret' | 'admin' | 'reviewer' | 'signed-link' | 'admin-api-only' | 'conversation-access' | 'oauth-flow' | 'public-static';
   methods: string[];
   note: string;
 }[] = [
@@ -35,6 +35,10 @@ export const SANAD_ENTRY_POINTS: readonly {
     note: 'requireOperator and explicit admin role gate the kill switches, the dry switch (typed confirmation to leave dry) and per-customer kills; every flip is audited.' },
   { path: 'src/app/dashboard/sanad/safety/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
     note: 'Kill and dry switches are read and changed only through the admin /api/sanad/safety route.' },
+  { path: 'src/app/api/sanad/review/route.ts', kind: 'api', guard: 'reviewer', methods: ['GET', 'POST'],
+    note: 'requireOperator, then only admins or the uids on sanad_config/review pass (they see customer CVs); config changes are admin-only.' },
+  { path: 'src/app/dashboard/sanad/review/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
+    note: 'The review queue, verdicts and settings flow only through /api/sanad/review, which admits reviewers and admins.' },
   { path: 'src/app/s/[token]/page.tsx', kind: 'page', guard: 'signed-link', methods: [],
     note: 'No login: loadStatusPage verifies a domain-separated HMAC bearer and freshly checks runtime, link rotation, revocation and subject ownership; only job labels and counters are returned.' },
   { path: 'src/app/api/cron/sanad-daily/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET', 'POST'],

@@ -24,6 +24,7 @@ import { MODEL_LAYER_PROMPT_VERSION, readModelLayerEnabled, runOrReuseModelLayer
 import { attachModelPieces } from './model-piece';
 import { approvedMasterTranslations } from './translate';
 import type { SanadLlmProvider } from '../llm/types';
+import { inSample, readReviewConfig } from '../review/config';
 
 export const SANAD_TAILORED_COLLECTION = 'sanad_tailored';
 export interface TailoredRecord {
@@ -41,7 +42,10 @@ export interface TailoredRecord {
   coverage: { before: unknown; after: unknown };
   status: 'ready' | 'blocked' | 'needs_answer' | 'needs_translation' | 'needs_review' | 'stale';
   reasons: string[]; needsAnswer: { kind: string; label: string }[];
-  reviewReasons: ('first_three' | 'master_unverified' | 'translation')[];
+  /** K3: why a person must approve this content before it can go (first_three and sample = brief G12). */
+  reviewReasons: ('first_three' | 'master_unverified' | 'translation' | 'sample')[];
+  /** K3 reviewer verdict, bound to the content hash it was given for. */
+  review?: { verdict: 'approved' | 'rejected'; by: string; atMs: number; contentHash: string; reason?: string } | null;
   contentHash: string;
   approval: { contentHash: string; atMs: number; by: 'customer' | 'autopilot' | 'reviewer' } | null;
   createdAtMs: number; updatedAtMs: number;
@@ -50,7 +54,7 @@ export interface TailoredRecord {
 }
 type Stored = TailoredRecord & { cleanupFileIds?: string[]; preparation?: { token: string; untilMs: number; stagedFileIds?: string[] } };
 const STABLE_BLOCKS = new Set(['master_not_approved', 'subject_unavailable', 'stopped', 'posting_changed',
-  'brief_unparsed', 'validator', 'page_limit', 'missing_apply_url', 'subject_revoked']);
+  'brief_unparsed', 'validator', 'page_limit', 'missing_apply_url', 'subject_revoked', 'review_rejected']);
 export interface ApplicationDeps extends BriefDeps {
   modelProviders?: readonly SanadLlmProvider[];
   db: Firestore; blobStore: SanadBlobStore; clock?: () => number;
@@ -108,7 +112,8 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   if (!alloc || !['reserved', 'authorised'].includes(alloc.state)) throw new Error('Allocation not preparable');
   const convRef = conversationRef(db, alloc.convId), masterRef = db.collection(SANAD_CV_MASTERS_COLLECTION).doc(alloc.convId);
   const postRef = db.collection('sanad_postings').doc(alloc.sourcePostingId), ref = target(db, alloc.applicationId);
-  const [convSnap, masterSnap, postSnap, modelLayerEnabled] = await Promise.all([convRef.get(), masterRef.get(), postRef.get(), readModelLayerEnabled(db)]);
+  const [convSnap, masterSnap, postSnap, modelLayerEnabled, reviewConfig] = await Promise.all([convRef.get(), masterRef.get(), postRef.get(),
+    readModelLayerEnabled(db), readReviewConfig(db)]);
   const conv = convSnap.data() as Conversation | undefined, doc = masterSnap.data() as MasterDoc | undefined, post = postSnap.data();
   const master = doc?.current, years = conv?.state.profile?.years ?? null, answers = conv?.state.onboarding?.answers ?? {};
   const subjectId = conv?.subjectId ?? '', token = randomUUID();
@@ -148,6 +153,8 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   const subjectRef = subjectId ? db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId) : null;
   // The claim overwrites the record with a placeholder; an approval survives only for byte-identical content.
   let priorApproval: TailoredRecord['approval'] = null;
+  // K3: the reviewer's verdict is its own field, so a customer approval of the same bytes can never hide it.
+  let priorReview: TailoredRecord['review'] = null;
   let obsoleteFileIds: string[] = [];
   const claimed = await db.runTransaction(async tx => {
     const [oldSnap, currentAlloc, currentMaster, currentConv, currentPost, subject] = await Promise.all([
@@ -155,6 +162,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     ]);
     const old = oldSnap.data() as Stored | undefined;
     priorApproval = old?.approval ?? null;
+    priorReview = old?.review ?? null;
     obsoleteFileIds = [...new Set([...(old?.cleanupFileIds ?? []), ...(old?.preparation?.stagedFileIds ?? []), ...(old?.cv?.fileId ? [old.cv.fileId] : [])])];
     if (canonical(allocInput(currentAlloc.data() as Allocation | undefined)) !== canonical(allocInput(alloc))
       || canonical(currentMaster.data() ?? null) !== canonical(doc ?? null)
@@ -172,7 +180,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     if (modelLayerEnabled && old?.modelLayer && selection && old.modelLayer.selectionHash === selection.hash
       && old.modelLayer.promptVersion === MODEL_LAYER_PROMPT_VERSION) record.modelLayer = old.modelLayer;
     record.createdAtMs = old?.createdAtMs ?? nowMs;
-    tx.set(ref, { ...record, cv: old?.cv ?? null, status: 'blocked', reasons: ['preparing'],
+    tx.set(ref, { ...record, cv: old?.cv ?? null, review: old?.review ?? null, status: 'blocked', reasons: ['preparing'],
       preparation: { token, untilMs: (deps.clock?.() ?? nowMs) + 90_000, stagedFileIds: obsoleteFileIds } });
     return null;
   });
@@ -319,7 +327,12 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
       if (earlier.docs.filter(d => d.id !== alloc.applicationId && d.data().status === 'ready').length < 3) final.reviewReasons.push('first_three');
       if (master?.reviewRequired) final.reviewReasons.push('master_unverified');
       if (final.status === 'needs_translation') final.reviewReasons.push('translation');
-      if (final.status === 'ready' && final.reviewReasons.length) final.status = 'needs_review';
+      if (inSample('application', alloc.applicationId, reviewConfig.samplePct)) final.reviewReasons.push('sample');
+      // A reviewer's verdict on these exact bytes survives a re-preparation (K3); new content needs a new review.
+      const review = priorReview?.contentHash === final.contentHash ? priorReview : null;
+      final.review = review;
+      if (review?.verdict === 'rejected') finalBlock('review_rejected');
+      if (final.status === 'ready' && final.reviewReasons.length && review?.verdict !== 'approved') final.status = 'needs_review';
       if (final.status === 'blocked' && final.validation) final.validation.ok = false;
       // An edit invalidates approval (I3); unchanged content keeps it.
       final.approval = ['ready', 'needs_review'].includes(final.status)

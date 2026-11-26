@@ -123,6 +123,12 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         });
         counts.needsReview++; continue;
       }
+      if (record.status === 'blocked' && record.reasons.includes('review_rejected')) {
+        // K3: finish a reviewer's rejection whose allocation release did not land (approved emails never expire).
+        const released = await releaseAllocation(db, a.allocId, { reason: 'review_rejected', by: 'daily-send', atMs: now(), applicationId: a.applicationId });
+        if (released.status === 'updated') counts.released++; else counts.skipped++;
+        continue;
+      }
       if (record.status !== 'ready' || record.approval?.contentHash !== record.contentHash
         || applicationContentHash(record) !== record.contentHash) { counts.skipped++; continue; }
       const mailbox = a.applyInbox ? parseMailbox(a.applyInbox) : null;

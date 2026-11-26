@@ -1,0 +1,126 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { cairoAt } from '../sanad/alloc/config';
+import type { Allocation } from '../sanad/alloc/types';
+import type { TailoredRecord } from '../sanad/cv/application';
+import { replyToDigest } from '../sanad/daily/store';
+import { summaryIdFor } from '../sanad/daily/summary-store';
+import type { Summary } from '../sanad/daily/types';
+import { summaryTextAr } from '../sanad/funnel/copy';
+import { decideReview } from '../sanad/review/decide';
+import { reviewDetail, reviewQueue } from '../sanad/review/queue';
+import { dailyFixture, env } from './sanad-daily-fixtures';
+
+type Fixture = Awaited<ReturnType<typeof dailyFixture>>;
+async function scenario(label: string, test: (f: Fixture) => Promise<void>) {
+  const projectId = `demo-review-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId }, projectId);
+  try { await test(await dailyFixture(getFirestore(app))); console.log(`✓ ${label}`); }
+  finally { await deleteApp(app); }
+}
+/** An offer whose tailored record needs a person (first three), approved by the customer from the digest. */
+async function underReview(f: Fixture, channel: 'email' | 'kit' = 'email') {
+  const x = await f.offer(undefined, false, channel);
+  const ref = f.db.doc(`sanad_tailored/${x.a.applicationId}`);
+  await ref.update({ status: 'needs_review', reviewReasons: ['first_three'] });
+  const reply = await replyToDigest(f.db, x.convId, { kind: 'numbers', numbers: [1] }, { nowMs: f.start, inboundAtMs: f.start });
+  assert(reply.kind === 'result'); assert.deepEqual(reply.approved, [1]);
+  assert.equal(((await ref.get()).data() as TailoredRecord).approval, null, "the customer's «1» never clears a review");
+  return { ...x, ref };
+}
+const decide = (f: Fixture, x: { a: Allocation; record: TailoredRecord }, verdict: 'approved' | 'rejected', contentHash = x.record.contentHash) =>
+  decideReview(f.db, { applicationId: x.a.applicationId, contentHash, verdict, ...(verdict === 'rejected' ? { reason: 'invented_claim' as const } : {}),
+    by: 'reviewer-uid', nowMs: f.start + 60_000 });
+
+async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped review emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  process.env.SANAD_FILE_LINK_KEY = env.SANAD_FILE_LINK_KEY; // fixture key: the reviewer detail mints a 5-minute staff link
+
+  await scenario('an email under review waits (even approved by the customer) until a reviewer approves the exact bytes', async f => {
+    const x = await underReview(f);
+    assert.equal((await reviewQueue(f.db, f.start)).items[0]?.applicationId, x.a.applicationId);
+    const detail = await reviewDetail(f.db, x.a.applicationId);
+    assert.equal(detail?.contentHash, x.record.contentHash); assert(detail?.pdfUrl);
+    await f.run(f.start); assert.equal(f.sent.length, 0, 'nothing is sent unreviewed');
+    assert.deepEqual(await decide(f, x, 'approved', 'some-other-hash'), { ok: false, error: 'stale' });
+    assert.deepEqual(await decide(f, x, 'approved'), { ok: true, status: 'approved' });
+    const record = (await x.ref.get()).data() as TailoredRecord;
+    assert.equal(record.status, 'ready'); assert.equal(record.approval?.by, 'reviewer'); assert.equal(record.review?.by, 'reviewer-uid');
+    assert.equal((await reviewQueue(f.db, f.start)).items.length, 0);
+    assert.deepEqual(await decide(f, x, 'approved'), { ok: false, error: 'not_reviewable' });
+    await f.run(f.start + 60_000); assert.equal(f.sent.length, 1); assert.equal((await f.allocation(x.a.allocId)).state, 'consumed');
+    const log = await f.db.collection('sanad_review_log').get();
+    assert.equal(log.size, 1); assert.deepEqual(Object.keys(log.docs[0].data()).sort(),
+      ['applicationId', 'atMs', 'by', 'channel', 'contentHash', 'convId', 'reason', 'reviewReasons', 'scope', 'verdict'].sort());
+  });
+
+  await scenario('a rejection blocks the record, releases the allocation (idempotent) and the summary says so', async f => {
+    const x = await underReview(f);
+    assert.deepEqual(await decide(f, x, 'rejected'), { ok: true, status: 'rejected' });
+    assert.deepEqual(await decide(f, x, 'rejected'), { ok: true, status: 'rejected' }, 'a retry is harmless');
+    const record = (await x.ref.get()).data() as TailoredRecord;
+    assert.equal(record.status, 'blocked'); assert(record.reasons.includes('review_rejected')); assert.equal(record.approval, null);
+    const a = await f.allocation(x.a.allocId); assert.equal(a.state, 'released'); assert.equal(a.releaseReason, 'review_rejected');
+    await f.run(f.start + 60_000); assert.equal(f.sent.length, 0);
+    await f.summaries();
+    const summary = await f.summary(x.convId);
+    assert.equal(summary.rejected, 1); assert.match(summaryTextAr(summary), /شلناها بعد مراجعة الجودة/);
+  });
+
+  await scenario('a rejection whose release did not land is finished by the mail queue, never sent', async f => {
+    const x = await underReview(f);
+    // As if the process died between the record transaction and the release.
+    await x.ref.update({ status: 'blocked', reasons: ['review_rejected'], approval: null,
+      review: { verdict: 'rejected', by: 'reviewer-uid', atMs: f.start, contentHash: x.record.contentHash, reason: 'invented_claim' } });
+    assert.equal((await f.allocation(x.a.allocId)).state, 'reserved');
+    const result = await f.run(f.start + 60_000);
+    assert.equal(f.sent.length, 0); assert.equal(result.released, 1);
+    assert.equal((await f.allocation(x.a.allocId)).releaseReason, 'review_rejected');
+  });
+
+  await scenario('a kit still under review at 19:00 keeps its slot one more business day and goes in the next summary', async f => {
+    const x = await underReview(f, 'kit');
+    await f.summaries();
+    const day1 = await f.summary(x.convId);
+    assert.equal(day1.kits.length, 0); assert.equal(day1.reviewing, 1); assert.match(summaryTextAr(day1), /لسه بيراجعها فريقنا/);
+    const held = await f.allocation(x.a.allocId);
+    assert.equal(held.state, 'reserved'); assert.equal(held.kitHeldForYmd, '2026-11-24');
+    assert.equal(held.deliverDeadlineMs, Date.parse('2026-11-24T22:00:00Z'), 'start of the day after the next working day (Cairo)');
+    assert.deepEqual(await decide(f, x, 'approved'), { ok: true, status: 'approved' });
+    await f.summaries(cairoAt('2026-11-24', '19:00'));
+    const day2 = (await f.db.doc(`sanad_summaries/${summaryIdFor(x.convId, '2026-11-24')}`).get()).data() as Summary;
+    assert.equal(day2.kits.length, 1); assert.equal(day2.kits[0].applicationId, x.a.applicationId);
+    assert.equal((await f.allocation(x.a.allocId)).kitHeldForYmd, '2026-11-24', 'held once only');
+  });
+
+  await scenario('a kit still under review on its extra day is not held again; a rejection that day is reported', async f => {
+    const x = await underReview(f, 'kit');
+    await f.summaries();
+    const first = await f.allocation(x.a.allocId);
+    await f.summaries(cairoAt('2026-11-24', '19:00'));
+    const day2 = (await f.db.doc(`sanad_summaries/${summaryIdFor(x.convId, '2026-11-24')}`).get()).data() as Summary;
+    assert.equal(day2.kits.length, 0); assert.equal(day2.reviewing, 1);
+    const second = await f.allocation(x.a.allocId);
+    assert.equal(second.kitHeldForYmd, '2026-11-24'); assert.equal(second.deliverDeadlineMs, first.deliverDeadlineMs, 'never extended twice');
+    // Same, but the reviewer rejects it during its extra day: that day's summary says so.
+    const y = await underReview(f, 'kit');
+    await f.summaries();
+    assert.deepEqual(await decide(f, y, 'rejected'), { ok: true, status: 'rejected' });
+    await f.db.doc(`sanad_summaries/${summaryIdFor(y.convId, '2026-11-24')}`).delete();
+    await f.summaries(cairoAt('2026-11-24', '19:00'));
+    const rejectedDay = (await f.db.doc(`sanad_summaries/${summaryIdFor(y.convId, '2026-11-24')}`).get()).data() as Summary;
+    assert.equal(rejectedDay.rejected, 1);
+  });
+
+  await scenario('approved emails still under review are counted in the summary; a released record is not reviewable', async f => {
+    const x = await underReview(f);
+    await f.summaries();
+    assert.equal((await f.summary(x.convId)).reviewing, 1);
+    await f.db.doc(`sanad_allocations/${x.a.allocId}`).update({ state: 'released', releaseReason: 'admin' });
+    assert.deepEqual(await decide(f, x, 'approved'), { ok: false, error: 'not_reviewable' });
+    assert.equal((await reviewQueue(f.db, f.start)).items.length, 0, 'released work leaves the queue');
+  });
+}
+main().catch(error => { console.error(error); console.error('Review emulator suite failed'); process.exitCode = 1; });

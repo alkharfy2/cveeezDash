@@ -24,4 +24,6 @@ export interface Summary {
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
   sent: SummarySent[]; unanswered: number; kits: SummaryKit[]; weekly: WeeklyReport | null; extras: string[];
   offers: ('autopilot')[];
+  /** K3: today's approved items still with the reviewers, and items the reviewers took out. */
+  reviewing?: number; rejected?: number;
 }

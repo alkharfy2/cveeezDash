@@ -125,6 +125,15 @@ for (const entry of SANAD_ENTRY_POINTS) {
         && ts.isStringLiteralLike(node.expression.right) && node.expression.right.text === 'admin'),
       `${entry.path}: must reject role !== 'admin'`);
       break;
+    case 'reviewer':
+      // Customer CVs: an authenticated operator who is an admin OR on the configured reviewer list, nobody else.
+      assert.equal(entry.kind, 'api', entry.path);
+      assert(nodes.some(node => calls(node, 'requireOperator')), `${entry.path}: must call requireOperator`);
+      assert(nodes.some(node => calls(node, 'readReviewConfig')) && nodes.some(node => calls(node, 'isReviewer')),
+        `${entry.path}: must check the configured reviewer list`);
+      assert(text.includes("if (op.role !== 'admin' && !isReviewer(config, op.uid)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });"),
+        `${entry.path}: must refuse non-admin non-reviewers with 403`);
+      break;
     case 'signed-link':
       if (entry.kind === 'page') {
         assert.equal(entry.path, 'src/app/s/[token]/page.tsx');

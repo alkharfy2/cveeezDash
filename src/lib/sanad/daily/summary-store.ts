@@ -20,7 +20,7 @@ export function lastWorkingDayOfWeek(ymd: string, holidays?: ReadonlySet<string>
   return true;
 }
 export function summaryHasContent(s: Summary): boolean {
-  return !!(s.sent.length || s.unanswered || s.kits.length || s.weekly || s.extras.length);
+  return !!(s.sent.length || s.unanswered || s.kits.length || s.weekly || s.extras.length || s.reviewing || s.rejected);
 }
 export async function summaryForTurn(db: Firestore, convId: string, id: string, nowMs: number): Promise<Summary | null> {
   if (id !== summaryIdFor(convId, businessYmd(nowMs))) return null;

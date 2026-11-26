@@ -81,11 +81,13 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
             const from = businessStartOfDayMsForYmd(weekStartYmd(ymd));
             const end = businessStartOfDayMsForYmd(nextCairoYmd(ymd));
             const today = businessStartOfDayMsForYmd(ymd);
-            const [sentRows, deliveredRows, todayRows, digestSnap] = await Promise.all([
+            const [sentRows, deliveredRows, todayRows, digestSnap, heldRows] = await Promise.all([
               db.collection('sanad_allocations').where('convId', '==', convId).where('consumedAtMs', '>=', from).where('consumedAtMs', '<', end).limit(200).get(),
               db.collection('sanad_allocations').where('convId', '==', convId).where('deliveredAtMs', '>=', from).where('deliveredAtMs', '<', end).limit(200).get(),
               db.collection('sanad_allocations').where('convId', '==', convId).where('digestYmd', '==', ymd).limit(100).get(),
               db.doc(`sanad_digests/${digestIdFor(convId, ymd)}`).get(),
+              // K3: kits an earlier summary held for review get one more summary, today (DECISIONS #70).
+              db.collection('sanad_allocations').where('convId', '==', convId).where('kitHeldForYmd', '==', ymd).limit(20).get(),
             ]);
             const allowed = (a: Allocation) => a.scope === 'live' || config.testScope;
             // Allocations survive erasure; tailored records carry the subject fence, including re-offered versions.
@@ -96,6 +98,19 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
             const delivered = deliveredRows.docs.map(d => d.data() as Allocation).filter(a => allowed(a) && currentApplications.has(a.applicationId) && a.state === 'delivered' && a.channel === 'kit');
             const allocations = todayRows.docs.map(d => d.data() as Allocation).filter(allowed).sort((a, b) => a.allocId.localeCompare(b.allocId));
             const digest = digestSnap.data() as Digest | undefined;
+            const heldDigests = new Map<string, Digest | undefined>(), listedBefore = new Set<string>();
+            const heldDays = new Set(heldRows.docs.map(d => (d.data() as Allocation).digestYmd).filter(day => day !== ymd));
+            for (const day of heldDays) {
+              const [d, s] = await db.getAll(db.doc(`sanad_digests/${digestIdFor(convId, day)}`), db.doc(`sanad_summaries/${summaryIdFor(convId, day)}`));
+              heldDigests.set(day, d.data() as Digest | undefined);
+              // A kit approved just in time may have gone in that day's (rebuilt) summary after the hold was written.
+              for (const k of (s.data() as Summary | undefined)?.kits ?? []) listedBefore.add(k.applicationId);
+            }
+            const held = heldRows.docs.map(d => d.data() as Allocation)
+              .filter(a => allowed(a) && a.digestYmd !== ymd && !listedBefore.has(a.applicationId));
+            const digestFor = (a: Allocation) => a.digestYmd === ymd ? digest : heldDigests.get(a.digestYmd);
+            const nextWorkingYmd = () => { let d = nextCairoYmd(ymd); while (!isWorkingDay(d, opts.holidays)) d = nextCairoYmd(d); return d; };
+            let reviewing = 0;
             const display = async (a: Allocation, n: number): Promise<SummarySent> => {
               const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
               const item = digestItem(a, post.data() ?? {}, n, vacancy.data()?.confidential === true);
@@ -105,11 +120,13 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
             summary.unanswered = allocations.filter(a => a.channel === 'email' && a.state === 'released' && a.releaseReason === 'unapproved'
               && digest?.subjectId === conv.subjectId && digest.items.some(i => i.applicationId === a.applicationId)).length;
             let incompleteKits = false;
-            for (const a of allocations.filter(a => a.channel === 'kit' && a.state === 'reserved' && a.approvedAtMs != null)) {
+            const kitCandidates = [...allocations, ...held].filter(a => a.channel === 'kit' && a.state === 'reserved' && a.approvedAtMs != null);
+            for (const a of kitCandidates) {
               if (!canStart() || counts.prepared >= 200) { incompleteKits = true; break; }
               counts.prepared++;
               const record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
-              const listed = digest?.subjectId === conv.subjectId ? digest.items.find(i => i.applicationId === a.applicationId) : undefined;
+              const kitDigest = digestFor(a);
+              const listed = kitDigest?.subjectId === conv.subjectId ? kitDigest.items.find(i => i.applicationId === a.applicationId) : undefined;
               if (listed && record.contentHash && (record.contentHash !== listed.contentHash
                 || (record.approval && record.approval.contentHash !== record.contentHash))) {
                 await db.runTransaction(async tx => {
@@ -119,6 +136,19 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
                 });
                 continue;
               }
+              if (listed?.contentHash && record.status === 'needs_review' && record.applicationId === a.applicationId && record.contentHash === listed.contentHash) {
+                // Still with the reviewers (10:00–18:00): keep the slot for one more business day, once, and say so.
+                reviewing++;
+                if (!a.kitHeldForYmd) {
+                  const heldFor = nextWorkingYmd();
+                  await db.runTransaction(async tx => {
+                    const ref = db.doc(`sanad_allocations/${a.allocId}`), current = (await tx.get(ref)).data() as Allocation | undefined;
+                    if (current?.applicationId === a.applicationId && current.state === 'reserved' && !current.kitHeldForYmd) tx.update(ref, {
+                      kitHeldForYmd: heldFor, deliverDeadlineMs: businessStartOfDayMsForYmd(nextCairoYmd(heldFor)), updatedAtMs: now() });
+                  });
+                }
+                continue;
+              }
               if (!listed?.contentHash || record.applicationId !== a.applicationId || record.status !== 'ready'
                 || record.convId !== convId || record.channel !== 'kit' || record.subjectId !== conv.subjectId
                 || record.approval?.contentHash !== record.contentHash || !record.cv || !record.kit) continue;
@@ -126,6 +156,14 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
                 coverText: record.kit.cover.text, applyUrl: record.kit.applyUrl });
             }
             if (!canStart() || incompleteKits) continue; // Never publish partial kit content.
+            // Approved emails still with the reviewers, and items the reviewers took out (K3).
+            const waitingEmails = allocations.filter(a => a.channel === 'email' && a.state === 'reserved' && a.approvedAtMs != null);
+            const waitingRecords = waitingEmails.length ? await db.getAll(...waitingEmails.map(a => db.doc(`sanad_tailored/${a.applicationId}`)), { fieldMask: ['status'] }) : [];
+            reviewing += waitingRecords.filter(r => r.data()?.status === 'needs_review').length;
+            if (reviewing) summary.reviewing = reviewing;
+            const rejected = [...allocations, ...heldRows.docs.map(d => d.data() as Allocation).filter(a => allowed(a) && a.digestYmd !== ymd)]
+              .filter(a => a.state === 'released' && a.releaseReason === 'review_rejected').length;
+            if (rejected) summary.rejected = rejected;
             if (lastWorkingDayOfWeek(ymd, opts.holidays)) {
               const asked = [];
               for (const a of [...emails, ...delivered].sort((a, b) => a.allocId.localeCompare(b.allocId))) {

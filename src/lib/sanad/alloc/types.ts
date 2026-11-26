@@ -8,7 +8,7 @@ export type AllocScope = 'live' | 'test';
 export type AllocState = 'reserved' | 'authorised' | 'consumed' | 'delivered' | 'released';
 export type HoldingState = Exclude<AllocState, 'released'>;
 export type ReleaseReason = 'ack_timeout' | 'unapproved' | 'kit_undelivered' | 'declined' | 'subscription_inactive'
-  | 'vacancy_changed' | 'send_failed' | 'merged_over_cap' | 'over_cap' | 'admin';
+  | 'vacancy_changed' | 'send_failed' | 'merged_over_cap' | 'over_cap' | 'admin' | 'review_rejected';
 export type OutcomeKind = 'called' | 'interview' | 'rejected' | 'no_response';
 export interface AllocHistory { state: AllocState; atMs: number; by: string; reason?: string }
 export interface Allocation {
@@ -25,6 +25,8 @@ export interface Allocation {
   needsReview: boolean; releasedAtMs: number | null; releaseReason: ReleaseReason | null;
   reviewReason?: 'content_changed_after_approval';
   bounce?: { atMs: number; by: 'customer' };
+  /** K3: an approved kit still under review at the summary keeps its slot until this day's summary (once). */
+  kitHeldForYmd?: string;
   history: AllocHistory[]; createdAtMs: number; updatedAtMs: number;
 }
 export interface VacancyLedger { holders: Record<string, { convId: string; state: HoldingState; atMs: number; reservedAtMs?: number }> }
