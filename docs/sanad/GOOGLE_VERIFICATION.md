@@ -8,14 +8,14 @@
 
 | # | البند | الحالة |
 |---|---|---|
-| 1 | `https://sanad.cveeez.net/` بتفتح من غير تسجيل دخول، اسمها **Sanad by CVeeez** (نفس اسم شاشة الموافقة)، وبتشرح استخدام Gmail | بعد سجل الـ DNS |
-| 2 | `/privacy` فيها: البيانات اللي بنجمعها، استخدام Gmail، التخزين والتشفير، المسح، **جملة Limited Use** | جاهزة في الكود |
-| 3 | `/terms` | جاهزة في الكود |
-| 4 | `SANAD_CONTACT_EMAIL` متحطّ على السيرفر (بيظهر في صفحة الخصوصية) | ⏳ محتاج الإيميل منك |
-| 5 | Search Console: ملكية `cveeez.net` متأكدة بنفس حساب Google اللي عليه المشروع | خطوة 2 تحت |
-| 6 | شاشة الموافقة في `cveeez-sanad`: نفس الروابط، Authorized domain = `cveeez.net`، الصلاحيات التلاتة بس | `GOOGLE_SETUP.md` |
-| 7 | «Publish app» (من Testing لـ In production) | بعد الإرسال التجريبي |
-| 8 | فيديو التجربة على YouTube (Unlisted) | خطوة 3 تحت |
+| 1 | `https://sanad.cveeez.net/` بتفتح من غير تسجيل دخول، اسمها **Sanad by CVeeez** (نفس اسم شاشة الموافقة)، وبتشرح استخدام Gmail | ✅ شغالة (2026-11-26) |
+| 2 | `/privacy` فيها: البيانات اللي بنجمعها، استخدام Gmail، التخزين والتشفير، المسح، **جملة Limited Use** | ✅ شغالة |
+| 3 | `/terms` | ✅ شغالة |
+| 4 | `SANAD_CONTACT_EMAIL` متحطّ على السيرفر (بيظهر في صفحة الخصوصية) | ✅ متحط |
+| 5 | Search Console: ملكية `cveeez.net` متأكدة بنفس حساب Google اللي عليه المشروع | ⏳ خطوة 2 تحت |
+| 6 | شاشة الموافقة في `cveeez-sanad`: نفس الروابط، Authorized domain = `cveeez.net`، الصلاحيات التلاتة بس | ✅ معمولة (`GOOGLE_SETUP.md`) |
+| 7 | «Publish app» (من Testing لـ In production). **مهم:** في وضع Testing صلاحية الربط بتخلص بعد 7 أيام | ⏳ الإرسال التجريبي نجح 2026-11-26، فاتفتح |
+| 8 | فيديو التجربة على YouTube (Unlisted) | ⏳ خطوة 3 تحت |
 
 ## 2) Search Console (إثبات ملكية الدومين)
 
@@ -28,14 +28,29 @@
 
 Google بيطلب يشوف: شاشة الموافقة كاملة **وشريط العنوان فيه client_id**، وكل صلاحية بتتستخدم إزاي جوه التطبيق.
 
-1. **(0:00)** افتح `https://sanad.cveeez.net` في Chrome على الموبايل أو الكمبيوتر. وضّح اسم Sanad by CVeeez ولينك Privacy.
-2. **(0:15)** واتساب: موظف تجريبي بيبعت لسند، وسند بيرد بلينك «اربط الإيميل».
-3. **(0:30)** افتح اللينك ← صفحة «اربط Gmail» ← دوس «ربط Gmail».
-4. **(0:40)** صفحة Google: **اعمل zoom على شريط العنوان** لحد ما الـ `client_id=…apps.googleusercontent.com` يبان. اختار الحساب، ووقف على شاشة الصلاحيات: «Send email on your behalf» + الإيميل. علّم ← Continue.
-5. **(1:05)** صفحة «تم الربط ✅» ← رسالة التأكيد على واتساب فيها الإيميل.
-6. **(1:20)** في لوحة سند (staff): «إرسال تجريبي» لإيميل موظف تاني ← افتح Gmail الموظف ← **Sent** فيه الإيميل والـ CV PDF ← افتح صندوق الاستلام عند المستلم وورّي نفس الإيميل.
-7. **(1:50)** ورّي إن مفيش أي قراءة للإيميلات: اكتب على الشاشة "Sanad never reads, deletes or modifies email; it only sends applications the user approved."
-8. **(2:05)** الفصل: ابعت «افصل الإيميل» على واتساب ← رسالة التأكيد ← افتح myaccount.google.com/permissions وورّي إن Sanad اختفى.
+**السكريبت ده بيستخدم صفحة الأدمن** (`dash.cveeez.net/dashboard/sanad/gmail`)، لأن سند على واتساب لسه مقفول. اللينك اللي العميل هياخده على واتساب هو نفس صفحة الربط بالظبط.
+- **الشاشات عربي:** اكتب على الشاشة جملة إنجليزي قصيرة لكل خطوة (المقترح بين القوسين).
+- **قبل ما تسجّل:** علّم إيميل التجربة الأولاني في Outlook «ليس بريد غير هام»، عشان إيميل الفيديو يوصل الـ Inbox.
+
+1. **(0:00)** افتح `https://sanad.cveeez.net` في Chrome. وضّح اسم Sanad by CVeeez ولينك Privacy. ("Sanad by CVeeez — home page and privacy policy")
+2. **(0:15)** في صفحة الأدمن دوس «لينك ربط حسابي» وافتح اللينك. ("Customers receive this same connect link from Sanad on WhatsApp")
+3. **(0:30)** صفحة «اربط Gmail»، ودوس «ربط Gmail». ("The user starts the connection")
+4. **(0:40)** صفحة Google:
+   - **اعمل zoom على شريط العنوان** لحد ما الـ `client_id=…apps.googleusercontent.com` يبان.
+   - اختار الحساب، ووقف على شاشة الصلاحيات: «Send email on your behalf» + الإيميل.
+   - علّم، وبعدين Continue.
+   - ("OAuth consent: only gmail.send + email address")
+5. **(1:05)** صفحة «تم الربط ✅»، وبعدها صفحة الأدمن بتقول «مربوط» وفيها الإيميل. ("Connected — Sanad shows which address will send")
+6. **(1:20)** دوس «إرسال تجريبي»:
+   - افتح Gmail الموظف، وورّي إن فولدر **Sent** فيه الإيميل والـ PDF.
+   - افتح صندوق الاستلام عند المستلم (`alkharfy@outlook.com`) وورّي نفس الإيميل.
+   - ("One email is sent from the user's own Gmail, with the CV PDF attached")
+7. **(1:50)** اكتب على الشاشة: "Sanad never reads, deletes or modifies email; it only sends applications the user approved."
+8. **(2:05)** الفصل:
+   - دوس «فصل حسابي» في صفحة الأدمن.
+   - افتح myaccount.google.com/permissions، وورّي إن Sanad اختفى.
+   - ("Disconnect revokes the access at Google. Customers send «افصل الإيميل» on WhatsApp")
+   - بعد التسجيل اربط الحساب تاني لو محتاجه.
 
 ## 4) النصوص اللي هتتلصق في فورم Google (بالإنجليزي)
 
