@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isCronAuthorized } from '@/lib/server/cron-auth';
 import { sanadLog } from '@/lib/sanad/redact';
 import { privateR2Store, SanadStorageMisconfigured } from '@/lib/sanad/storage/r2-private';
 
@@ -7,7 +8,7 @@ export const maxDuration = 300;
 
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim();
-  if (!secret || request.headers.get('authorization')?.trim() !== `Bearer ${secret}`) {
+  if (!isCronAuthorized(request.headers.get('authorization'), secret)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   try {

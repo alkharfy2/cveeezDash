@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isCronAuthorized } from '@/lib/server/cron-auth';
 import { sanadLog } from '@/lib/sanad/redact';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getSanadRuntime, resolveSanadRuntime } from '@/lib/sanad/config';
@@ -11,7 +12,7 @@ export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim();
-  if (!secret || request.headers.get('authorization')?.trim() !== `Bearer ${secret}`) {
+  if (!isCronAuthorized(request.headers.get('authorization'), secret)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   const counts = { activations: { done: 0, abandoned: 0, pending: 0 }, subscriptions: { expired: 0, extended: 0, turns: 0 } };
