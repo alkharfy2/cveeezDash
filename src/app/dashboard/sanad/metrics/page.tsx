@@ -1,0 +1,114 @@
+'use client';
+
+// Arabic-only internal view. All data comes from the admin metrics API (counts only).
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { PageHeader } from '@/components/ds';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { apiFetch } from '@/lib/api-client';
+import type { SanadMetricsView } from '@/lib/sanad/metrics/view';
+
+const pct = (v: number | null) => v == null ? '—' : `${Math.round(v * 100)}%`;
+const num = (v: number | null, digits = 1) => v == null ? '—' : v.toFixed(digits);
+const apiLabels: Record<string, string> = { llm: 'الذكاء الاصطناعي', jsearch: 'بحث الوظايف JSearch', serpapi: 'SerpApi', apify: 'Apify' };
+const kindLabels: Record<string, string> = { sanad_reply: 'ردود سند', sanad_proactive: 'رسايل سند المبادرة', ai_reply: 'ردود الذكاء الاصطناعي للمبيعات',
+  campaign: 'الحملات', follow_up: 'المتابعات' };
+function Stat({ title, value, sub, tone }: { title: string; value: string; sub?: string; tone?: 'bad' | 'ok' }) {
+  return <Card><CardContent className="space-y-1 p-4">
+    <p className="text-sm text-muted-foreground">{title}</p>
+    <p className={`text-2xl font-semibold ${tone === 'bad' ? 'text-destructive' : ''}`} dir="ltr">{value}</p>
+    {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
+  </CardContent></Card>;
+}
+const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`;
+const amount = (api: string, v: number) => api === 'llm' ? usd(v) : String(v);
+
+export default function SanadMetricsPage() {
+  const [data, setData] = useState<SanadMetricsView | null>(null), [scope, setScope] = useState<'live' | 'test'>('live');
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const load = useCallback(async (s: 'live' | 'test') => {
+    setBusy(true); setError('');
+    try {
+      const response = await apiFetch(`/api/sanad/metrics?scope=${s}`, { cache: 'no-store' });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error);
+      setData(body);
+    } catch (e) { setError(e instanceof Error && e.message === 'forbidden' ? 'الصفحة دي للأدمن بس.' : 'تعذر التحميل. حاول تاني.'); }
+    finally { setBusy(false); }
+  }, []);
+  useEffect(() => { void load(scope); }, [load, scope]);
+  const latest = data?.o1.days.find(d => d.subscribers > 0);
+  return <div dir="rtl" className="mx-auto w-full min-w-0 max-w-[1500px] space-y-5 [overflow-wrap:anywhere]">
+    <PageHeader title="أرقام سند" description="أهداف التجربة ومؤشرات الأمان. «مش معروف» معروض لوحده ومش محسوب نجاح ولا فشل." />
+    <nav className="flex flex-wrap items-center gap-4 text-sm text-primary underline">
+      <Link href="/dashboard/sanad/daily">متابعة اليوم</Link><Link href="/dashboard/sanad/safety">أمان سند</Link>
+      <Link href="/dashboard/sanad/review">مراجعة الجودة</Link><Link href="/dashboard/sanad/supply">الوظائف المتاحة</Link>
+      <span className="no-underline text-foreground">
+        <Button variant={scope === 'live' ? 'default' : 'outline'} size="sm" onClick={() => setScope('live')}>العملاء</Button>{' '}
+        <Button variant={scope === 'test' ? 'default' : 'outline'} size="sm" onClick={() => setScope('test')}>اختبارات الفريق</Button>
+      </span>
+    </nav>
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+    {busy && <p role="status">جاري التحميل…</p>}
+    {data && <>
+      {(data.killCriteria.supplyBelowSeats || data.killCriteria.earlySignalBelow4pct) && <div role="alert" className="space-y-1 rounded-lg border border-destructive p-4">
+        <p className="font-semibold text-destructive">معيار إيقاف من البريف اتحقق</p>
+        {data.killCriteria.supplyBelowSeats && <p>الوظايف المناسبة أقل من 3 لكل مشترك في اليوم لمدة أسبوع: قلّل المقاعد أو مدّد أيام الباقة. متقللش حد المطابقة.</p>}
+        {data.killCriteria.earlySignalBelow4pct && <p>الردود أو المكالمات أقل من 4% من الإيميلات عند يوم 14: وقّف التقديم التلقائي وراجع السير والاستهداف.</p>}
+      </div>}
+      <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 xl:grid-cols-4">
+        <Stat title="مشتركين نشطين" value={String(data.subscribers.active)} sub={`من ${data.subscribers.total} اشتركوا قبل كده`} />
+        <Stat title="وظايف لكل مشترك (آخر يوم شغل)" value={num(latest?.perSubscriber ?? null)} sub={`الهدف 3 · منها إيميل ${num(latest?.emailPerSubscriber ?? null)}`}
+          tone={latest && (latest.perSubscriber ?? 0) < 3 ? 'bad' : 'ok'} />
+        <Stat title="مكالمة أو انترفيو عند يوم 30" value={pct(data.o2.rate)} sub={`الهدف 40% · ${data.o2.interviewReported} من ${data.o2.denominator} · ${data.o2.unknown} مش معروف`} />
+        <Stat title="تجديد عند يوم 30" value={pct(data.o3.rate)} sub={`الهدف 30% · ${data.o3.renewed} من ${data.o3.denominator} · اللي اشتغلوا مش متسجلين`} />
+        <Stat title="تكلفة الذكاء الاصطناعي لكل مشترك (الشهر)" value={data.o6.llmUsdPerSubscriber == null ? '—' : `$${data.o6.llmUsdPerSubscriber.toFixed(2)}`} sub={scope === 'live' ? 'وقت المودريتور: مش متسجل' : 'بيتحسب للعملاء بس'} />
+        <Stat title="مستني مراجعة جودة" value={String(data.ops.reviewWaiting)} sub={`${data.ops.oldestReviewMs ? `${data.ops.oldestApprox ? 'من آخر 200: ' : ''}أقدم واحد من ${Math.round((data.asOfMs - data.ops.oldestReviewMs) / 3_600_000)} ساعة · ` : ''}العملاء والاختبارات مع بعض`} />
+        <Stat title="عملاء موقوفين" value={String(data.ops.killedCustomers)} sub="العملاء والاختبارات مع بعض" />
+        <Stat title={`رقم 99 النهارده`} value={`${data.number.count}/${data.number.cap}`} sub={data.number.haltedUntilMs && data.number.haltedUntilMs > data.asOfMs ? 'الرقم متوقف بعد أخطاء إرسال' : 'من غير توقف'}
+          tone={data.number.haltedUntilMs && data.number.haltedUntilMs > data.asOfMs ? 'bad' : 'ok'} />
+      </div>
+      <div className="grid grid-cols-1 gap-4 min-[1000px]:grid-cols-2">
+        <Card><CardHeader><CardTitle>الوظايف المتوزعة آخر 5 أيام شغل</CardTitle></CardHeader><CardContent>
+          <table className="w-full text-sm"><thead><tr className="text-muted-foreground"><th className="text-start">اليوم</th><th className="text-start">مشتركين</th>
+            <th className="text-start">إيميل</th><th className="text-start">ملف تقديم</th><th className="text-start">لكل مشترك</th></tr></thead>
+            <tbody>{data.o1.days.map(d => <tr key={d.ymd} className="border-t"><td dir="ltr" className="text-start">{d.ymd}</td><td>{d.subscribers}</td><td>{d.email}</td><td>{d.kit}</td>
+              <td className={(d.perSubscriber ?? 0) < 3 && d.subscribers ? 'text-destructive' : ''}>{num(d.perSubscriber)}</td></tr>)}</tbody></table>
+        </CardContent></Card>
+        <Card><CardHeader><CardTitle>الإشارة المبكرة: ردود على الإيميلات عند يوم 14</CardTitle></CardHeader><CardContent className="space-y-2">
+          {data.o4.cohorts.length ? <table className="w-full text-sm"><thead><tr className="text-muted-foreground"><th className="text-start">أسبوع التفعيل</th>
+            <th className="text-start">عملاء</th><th className="text-start">إيميلات</th><th className="text-start">ردود</th><th className="text-start">النسبة</th></tr></thead>
+            <tbody>{data.o4.cohorts.map(c => <tr key={c.week} className="border-t"><td dir="ltr" className="text-start">{c.week}</td><td>{c.customers}</td><td>{c.sends}</td><td>{c.replied}</td>
+              <td>{c.open ? 'لسه' : c.ownerReview ? 'أقل من 20 إيميل: يراجعها المالك' : <span className={c.belowTarget ? 'text-destructive' : ''}>{pct(c.rate)}</span>}</td></tr>)}</tbody></table>
+            : <p>مفيش مجموعات تفعيل لسه.</p>}
+          <p className="text-xs text-muted-foreground">إيميل من غير رد متسجل لحد يوم 14 بيتحسب «مفيش رد». الهدف 4%.</p>
+        </CardContent></Card>
+        <Card><CardHeader><CardTitle>الصرف مقابل الحد (الفترة الحالية)</CardTitle></CardHeader><CardContent className="space-y-2">
+          <p className="text-xs text-muted-foreground">الصرف واحد للعملاء والاختبارات، والاتنين بيتحسبوا من نفس الحد.</p>
+          {data.spend.map(s => <div key={s.api} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm">
+            <span>{apiLabels[s.api] ?? s.api}</span>
+            <span dir="ltr">{amount(s.api, s.spent + s.reserved)} / {amount(s.api, s.total)}</span>
+            <span className="text-muted-foreground">المعاينات المجانية {amount(s.api, s.freeUsed)} / {amount(s.api, s.freePool)}</span>
+            {s.alert && <Badge variant="destructive">عدّى {s.alert}%</Badge>}
+          </div>)}
+        </CardContent></Card>
+        <Card><CardHeader><CardTitle>رقم 99 النهارده حسب النوع</CardTitle></CardHeader><CardContent className="space-y-1 text-sm">
+          {Object.keys(data.number.kinds).length ? Object.entries(data.number.kinds).map(([k, v]) => <p key={k}>{kindLabels[k] ?? k}: <span dir="ltr">{v}</span></p>)
+            : <p>مفيش إرسال آلي النهارده.</p>}
+          <p className="text-xs text-muted-foreground">الحد المشترك 80 رسالة آلية في اليوم للرقم؛ ردود سند ليها حد منفصل 300.</p>
+        </CardContent></Card>
+        <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>مسار العميل آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+          <div className="grid grid-cols-2 gap-2 min-[700px]:grid-cols-4">
+            {([['بدأوا', data.o7.counts.started], ['بعتوا CV', data.o7.counts.cv_received], ['شافوا البطاقة', data.o7.counts.card_shown],
+              ['أكدوا البطاقة', data.o7.counts.card_confirmed], ['شافوا 3 وظايف', data.o7.counts.preview_shown], ['طلبوا اشتراك', data.o7.counts.subscribe_requested],
+              ['اتفعّلوا', data.o7.counts.activated], ['طلبوا مسح', data.o7.counts.erased]] as [string, number][]).map(([label, n]) =>
+              <p key={label} className="rounded-md border p-2">{label}: <span dir="ltr">{n}</span></p>)}
+          </div>
+          <p>المعاينة خلال 5 دقايق من تأكيد البطاقة: {pct(data.o7.previewWithin5Min)} · نسبة اللي راحوا لطلب CV: {pct(data.o7.cvRouteShare)}</p>
+        </CardContent></Card>
+      </div>
+    </>}
+  </div>;
+}

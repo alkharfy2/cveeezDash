@@ -18,7 +18,8 @@ for s in "${SESSIONS[@]}"; do
   [[ "$s" =~ ^gw_[a-z0-9]+_[a-f0-9]{8}$ ]] || { log "skip invalid session name"; continue; }
   dir="$MEDIA_ROOT/$s"
   [ -d "$dir" ] || continue
-  n=$(find "$dir" -maxdepth 1 -type f -mmin +"$MAX_AGE_MIN" -print -delete | wc -l)
+  # A file WAHA removes between the listing and the unlink makes find exit 1; that is not an error here.
+  n=$( { find "$dir" -maxdepth 1 -type f -mmin +"$MAX_AGE_MIN" -print -delete 2>/dev/null || true; } | wc -l)
   if [ "$n" -gt 0 ]; then log "$s: deleted $n cached media files older than ${MAX_AGE_MIN} min"; fi
 done
 exit 0

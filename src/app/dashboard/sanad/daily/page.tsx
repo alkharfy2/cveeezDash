@@ -64,7 +64,7 @@ export default function SanadDailyPage() {
       <Link href="/dashboard/sanad/allocations">توزيع الوظائف</Link><Link href="/dashboard/sanad/sim">المحاكي</Link>
       <Link href="/dashboard/sanad/plans">باقات سند</Link><Link href="/dashboard/sanad/gateway">رقم بوابة سند</Link>
       <Link href="/dashboard/sanad/supply">الوظائف المتاحة</Link><Link href="/dashboard/sanad/tailor">تفصيل السيرة</Link>
-      <Link href="/dashboard/sanad/safety">أمان سند</Link>
+      <Link href="/dashboard/sanad/safety">أمان سند</Link><Link href="/dashboard/sanad/metrics">أرقام سند</Link><Link href="/dashboard/sanad/review">مراجعة الجودة</Link>
     </nav>
     <p className="rounded-lg border p-4 text-sm">الإنتاج يفضل تجربة جافة من غير إرسال حقيقي لحد اكتمال مرحلة ربط جيميل، حتى لو مفاتيح الإرسال أو التلقائي اشتغلت هنا.</p>
     <div className="flex flex-wrap items-end gap-3">

@@ -1,0 +1,19 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { metricsView } from '@/lib/sanad/metrics/view';
+import { sanadLog } from '@/lib/sanad/redact';
+
+export const dynamic = 'force-dynamic';
+export async function GET(request: NextRequest) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  const scope = request.nextUrl.searchParams.get('scope') === 'test' ? 'test' : 'live';
+  try {
+    return NextResponse.json(await metricsView(getAdminDb(), Date.now(), { scope }), { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    sanadLog.error('metrics:admin', 'request failed');
+    return NextResponse.json({ error: 'metrics_failed' }, { status: 500 });
+  }
+}
