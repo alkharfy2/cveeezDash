@@ -1,0 +1,89 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { runSanadPurge } from '../sanad/funnel/purge';
+import { SANAD_DATA_INVENTORY } from '../sanad/safety/data-inventory';
+import { dailyFixture } from './sanad-daily-fixtures';
+
+/**
+ * K4 acceptance: one customer with rows in every customer-data collection → «امسح بياناتي» → the daily purge.
+ * Afterwards only the documented proofs and records remain, and they carry no customer content.
+ */
+async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped erasure emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  const projectId = `demo-erasure-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId }, projectId);
+  try {
+    const db = getFirestore(app), f = await dailyFixture(db);
+    const x = await f.offer(), other = await f.offer();
+    const before = f.evening - 60_000, CONTENT = 'سيرتي الذاتية: مهندس مدني في شركة كذا 01001234567';
+    const seed: [string, Record<string, unknown>][] = [
+      [`sanad_cv_masters/${x.convId}`, { convId: x.convId, subjectId: x.subjectId, current: { clauses: [{ id: 'c1', text: CONTENT }] } }],
+      [`sanad_forwards/fw_${x.convId}`, { convId: x.convId, subjectId: x.subjectId, atMs: before, text: CONTENT }],
+      [`sanad_bounce_reports/br_${x.convId}`, { convId: x.convId, subjectId: x.subjectId, atMs: before }],
+      [`sanad_status_links/link_${x.convId}`, { convId: x.convId, subjectId: x.subjectId }],
+      [`sanad_summaries/${x.convId}_2026-11-20`, { convId: x.convId, subjectId: x.subjectId, status: 'built' }],
+      [`sanad_digest_builds/b_${x.convId}`, { convId: x.convId, subjectId: x.subjectId }],
+      [`sanad_outbox/out_${x.convId}`, { convId: x.convId, gatewayConversationId: x.gatewayId, createdAtMs: before, text: CONTENT, status: 'sent' }],
+      [`sanad_outbox_acks/ack_${x.convId}`, { entryId: `out_${x.convId}`, session: 's', level: 3 }],
+      [`sanad_gateway_work/w_${x.convId}`, { gatewayConversationId: x.gatewayId, status: 'done', atMs: before }],
+      [`sanad_waitlist/${x.convId}`, { convId: x.convId, track: 'engineering', gatewayConversationId: x.gatewayId, atMs: before, status: 'waiting' }],
+      [`sanad_handoffs/h_${x.convId}`, { convId: x.convId, noteAr: CONTENT, atMs: before }],
+      [`sanad_oauth_tokens/${x.convId}`, { ownerId: x.convId, kind: 'customer', subjectId: x.subjectId, status: 'active', email: 'customer@gmail.test',
+        emailHash: 'h', subHash: 'h', scopes: ['gmail.send'], sealed: { kek: 'fake', data: 'ciphertext' }, generation: 1, connectedAtMs: before,
+        updatedAtMs: before, endedAtMs: null, reason: null }],
+      [`gateway_messages/m_${x.convId}`, { conversationId: x.gatewayId, privacy: 'sanad', content: { text: CONTENT }, timestamp: Timestamp.fromMillis(before) }],
+      [`sanad_consents/${x.convId}_processing_in1`, { convId: x.convId, kind: 'processing', version: 'v1', atMs: before, inboundId: 'in1', reply: '1' }],
+    ];
+    for (const [path, data] of seed) await db.doc(path).set(data);
+    await db.doc(`sanad_status_link_heads/${x.convId}`).set({ linkId: 'L'.repeat(43) });
+    await db.doc(`sanad_status_links/${'L'.repeat(43)}`).set({ convId: x.convId, subjectId: x.subjectId });
+    await db.doc(`sanad_forwards/fw_${other.convId}`).set({ convId: other.convId, subjectId: other.subjectId, atMs: before, text: 'other' });
+
+    // The request: access ends at once.
+    const requestAt = f.evening;
+    assert.equal((await f.send(x, 'امسح بياناتي', requestAt)).status, 'ok');
+    const conv = (await db.doc(`sanad_conversations/${x.convId}`).get()).data()!;
+    assert.equal(conv.state.stage, 'erased'); assert.equal(conv.state.profile, null); assert.equal(conv.state.master, null);
+    assert.notEqual(conv.subjectId, x.subjectId, 'subject rotated');
+    assert.equal((await db.doc(`sanad_file_subjects/${x.subjectId}`).get()).data()?.revoked, true, 'every file link dies at once');
+    const token = (await db.doc(`sanad_oauth_tokens/${x.convId}`).get()).data()!;
+    assert.equal(token.status, 'revoked'); assert.equal(token.sealed, null); assert.equal(token.email, null, 'Gmail ends at the request (#71)');
+
+    // The next daily purge run.
+    const summary = await runSanadPurge({ db, blobStore: f.blobStore }, requestAt + 86_400_000);
+    assert.equal(summary.erasure, 1); assert.equal(summary.errors, 0);
+    const gone = ['sanad_cv_masters', 'sanad_forwards', 'sanad_bounce_reports', 'sanad_status_links', 'sanad_summaries',
+      'sanad_digest_builds', 'sanad_tailored', 'sanad_digests', 'sanad_waitlist'];
+    for (const collection of gone) {
+      assert.equal(SANAD_DATA_INVENTORY[collection].rule, 'erased', collection);
+      const rows = await db.collection(collection).where('convId', '==', x.convId).get();
+      assert.equal(rows.size, 0, `${collection} still has the erased customer's rows`);
+    }
+    for (const path of [`sanad_outbox/out_${x.convId}`, `sanad_outbox_acks/ack_${x.convId}`, `sanad_gateway_work/w_${x.convId}`,
+      `sanad_status_link_heads/${x.convId}`]) assert.equal((await db.doc(path).get()).exists, false, path);
+    // Scrubbed tombstones.
+    assert.equal((await db.doc(`sanad_handoffs/h_${x.convId}`).get()).data()!.noteAr, '');
+    assert.deepEqual((await db.doc(`gateway_messages/m_${x.convId}`).get()).data()!.content, { purged: true });
+    const files = await db.collection('sanad_files').where('subjectKey', '==', x.subjectId).get();
+    assert(files.size > 0 && files.docs.every(d => d.data().status === 'purged'));
+    assert.equal(f.blobStore.calls.delete.length >= files.size, true, 'private blobs deleted');
+    // Kept on purpose, with no customer content.
+    assert.equal((await db.doc(`sanad_consents/${x.convId}_processing_in1`).get()).exists, true);
+    assert.equal((await db.doc(`sanad_subscriptions/${x.convId}`).get()).exists, true);
+    const allocation = (await db.doc(`sanad_allocations/${x.a.allocId}`).get()).data()!;
+    assert(!JSON.stringify(allocation).includes('مهندس مدني'));
+    // Another customer is untouched.
+    assert.equal((await db.doc(`sanad_forwards/fw_${other.convId}`).get()).exists, true);
+    assert.equal((await db.doc(`sanad_tailored/${other.a.applicationId}`).get()).exists, true);
+    // Nothing anywhere still holds the planted content (scan of every documented customer-data collection).
+    for (const [collection, entry] of Object.entries(SANAD_DATA_INVENTORY)) {
+      if (entry.rule === 'public' || entry.rule === 'config') continue;
+      const rows = await db.collection(collection).limit(500).get();
+      for (const row of rows.docs) assert(!JSON.stringify(row.data()).includes('01001234567'), `${collection}/${row.id} still holds the planted content`);
+    }
+    console.log('✓ erasure: access ends at once (subject, files, Gmail); the purge leaves only documented proofs and records');
+  } finally { await deleteApp(app); }
+}
+main().catch(error => { console.error(error); console.error('Erasure emulator suite failed'); process.exitCode = 1; });

@@ -19,6 +19,9 @@ RUN=/opt/cveeez-dash/cron.sh
 # WAHA guard (18-Oct-2026 outage): stops a second WAHA on the sessions volume (a rollback copy a
 # reboot resurrected), restarts numbers stuck in STARTING 8+ min, alerts admins. See the script header.
 */2 * * * *   root /opt/cveeez-dash/waha-guard.sh
+# Sanad K4 (DECISIONS #66): delete number 99's WAHA-cached media older than 24 h (the dashboard keeps its
+# own copies). No WAHA restart; other numbers untouched. See the script header.
+17 * * * *    root /opt/cveeez-dash/waha-media-prune.sh
 
 # Verify managed daily backups (>=30-day retention); keep the billable Cloud Storage
 # export fallback until a READY copy of this database is verified within 36 hours.

@@ -1,0 +1,90 @@
+/**
+ * K4 data inventory: every Firestore collection Sanad writes, and what happens to a customer's rows on
+ * «امسح بياناتي» (erasure: access revoked at once, physical purge at 30 days) and on the 90-day non-payer purge.
+ * `docs/sanad/DATA_INVENTORY.md` explains it for people; the unit test `sanad-data-inventory` fails when code
+ * uses a `sanad_*` collection that is not listed here, so a new collection cannot ship without a deletion rule.
+ *
+ *   erased     the customer's rows are deleted (subject-scoped on erasure: a fresh start's newer rows stay).
+ *   scrubbed   the row stays as a tombstone; the listed fields are emptied.
+ *   proof      kept on purpose; holds only ids, enums, hashes, counters or a domain — never a CV, a name,
+ *              a phone, a message body or an email address of the customer.
+ *   record     a business or ledger record (sale, subscription, application log) kept for accounting and for
+ *              the guarantee; it holds no CV content or message text.
+ *   public     job data from public posts and employers; not customer data.
+ *   config     settings, audits of settings, operational state.
+ */
+export type InventoryRule = 'erased' | 'scrubbed' | 'proof' | 'record' | 'public' | 'config';
+export interface InventoryEntry { rule: InventoryRule; note: string; scrubbed?: readonly string[] }
+
+export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
+  // ── Customer content: erased ──────────────────────────────────────────────────────────────────────────
+  sanad_conversations: { rule: 'scrubbed', scrubbed: ['state.profile', 'state.master', 'state.cvSource', 'state.onboarding'],
+    note: 'Funnel state. Erasure clears profile/CV/master/onboarding at the request; retention resets the whole state and rotates the subject.' },
+  sanad_cv_masters: { rule: 'erased', note: "The customer's master CV (their own clauses) and translations." },
+  sanad_tailored: { rule: 'erased', note: 'Tailored CV + email/kit text per application (subject-scoped).' },
+  sanad_files: { rule: 'scrubbed', scrubbed: ['bytes'], note: 'Blob metadata; the private R2 object is deleted, the row stays as purge proof (status purged).' },
+  sanad_file_subjects: { rule: 'proof', note: 'Revocation barrier per subject id (revoked flag); stops every file link at once.' },
+  sanad_forwards: { rule: 'erased', note: 'Job posts the customer forwarded (private: they may carry the customer\'s words).' },
+  sanad_digests: { rule: 'erased', note: 'Morning lists shown to the customer.' },
+  sanad_summaries: { rule: 'erased', note: 'Evening summaries.' },
+  sanad_digest_builds: { rule: 'erased', note: 'Build leases of digests/summaries.' },
+  sanad_bounce_reports: { rule: 'erased', note: '«الإيميل رجع» reports.' },
+  sanad_status_links: { rule: 'erased', note: 'Status-page links.' },
+  sanad_status_link_heads: { rule: 'erased', note: 'Current status link per customer.' },
+  sanad_outbox: { rule: 'erased', note: 'WhatsApp messages Sanad sent or queued (text).' },
+  sanad_outbox_acks: { rule: 'erased', note: 'Delivery acks of those messages.' },
+  sanad_gateway_work: { rule: 'erased', note: 'Inbound work items (opaque ids, media pointers).' },
+  sanad_waitlist: { rule: 'erased', note: 'Seat waitlist entry.' },
+  sanad_handoffs: { rule: 'scrubbed', scrubbed: ['noteAr'], note: 'Hand-offs to the team; the note text is emptied.' },
+  // Gmail: the token is revoked at Google and deleted at the request (#71); the purge retries a failure.
+  sanad_oauth_tokens: { rule: 'scrubbed', scrubbed: ['sealed', 'email'], note: 'Encrypted refresh token; revoked at Google, ciphertext and address removed, status kept.' },
+  sanad_oauth_retired: { rule: 'erased', note: 'Grants queued for revocation; deleted once revoked.' },
+  sanad_oauth_links: { rule: 'config', note: 'Connect links; deleted a day after expiry (cleanupOAuthArtifacts).' },
+  sanad_oauth_link_heads: { rule: 'config', note: 'Current connect link per owner (link id only).' },
+  sanad_oauth_states: { rule: 'config', note: 'OAuth states; deleted a day after expiry.' },
+  sanad_oauth_events: { rule: 'proof', note: 'connected/disconnected/revoked events with the email DOMAIN only.' },
+  sanad_oauth_smoke_days: { rule: 'config', note: 'Staff smoke-send day counters.' },
+  // ── Kept on purpose: proofs (ids, enums, hashes) ──────────────────────────────────────────────────────
+  sanad_consents: { rule: 'proof', note: 'Consent records (notice version, time, the ≤40-char reply). Required by PDPL/brief G15.' },
+  sanad_funnel_events: { rule: 'proof', note: 'Funnel step events (names, times, ids) for O7.' },
+  sanad_previews: { rule: 'proof', note: 'One free preview per number: keyed-hash number claims.' },
+  sanad_gateway_aliases: { rule: 'proof', note: 'Keyed-hash chat aliases from the go-live inventory.' },
+  sanad_dry_sends: { rule: 'proof', note: 'Dry-run mail records: recipient domain + content hashes.' },
+  sanad_mail_attempts: { rule: 'proof', note: 'One attempt per application: recipient domain, state, Gmail id.' },
+  sanad_send_state: { rule: 'proof', note: 'Per-customer send pacing counters.' },
+  sanad_outbox_daily: { rule: 'proof', note: 'Per-customer proactive-turn counters per day.' },
+  sanad_alerts: { rule: 'proof', note: 'Staff alerts (kind, day, conversation id).' },
+  sanad_customer_kills: { rule: 'proof', note: 'Per-customer kill switch: fixed reason enum, staff uid, times.' },
+  sanad_review_log: { rule: 'proof', note: 'Who reviewed which application: ids, enums, content hash.' },
+  sanad_suppressed_inboxes: { rule: 'proof', note: 'Bounced employer inboxes (keyed); an employer address, not customer data.' },
+  // ── Business records ──────────────────────────────────────────────────────────────────────────────────
+  sanad_subscriptions: { rule: 'record', note: 'Paid periods, plan, price, guarantee counters.' },
+  sanad_activations: { rule: 'record', note: 'Activation sagas tied to the sale and the payment record.' },
+  sanad_seats: { rule: 'record', note: 'Seat counters per track.' },
+  sanad_allocations: { rule: 'record', note: 'Application log (brief G15): job, employer inbox, state, times. No CV or email text.' },
+  sanad_alloc_vacancy: { rule: 'record', note: 'Cap ledger per vacancy.' },
+  sanad_alloc_employer: { rule: 'record', note: 'Cap ledger per employer.' },
+  sanad_alloc_inbox: { rule: 'record', note: 'Cap ledger per employer inbox.' },
+  sanad_alloc_customer_day: { rule: 'record', note: 'Cap ledger per customer and day (counters).' },
+  sanad_alloc_runs: { rule: 'config', note: 'Allocation run leases and summaries.' },
+  sanad_budget: { rule: 'record', note: 'Provider spend ledger (amounts only).' },
+  // ── Public job data ───────────────────────────────────────────────────────────────────────────────────
+  sanad_postings: { rule: 'public', note: 'Job posts from public sources.' },
+  sanad_vacancies: { rule: 'public', note: 'Vacancies built from postings.' },
+  sanad_vacancy_rounds: { rule: 'public', note: 'Vacancy round pointers.' },
+  sanad_employers: { rule: 'public', note: 'Canonical employers.' },
+  sanad_employer_alias: { rule: 'public', note: 'Employer name aliases.' },
+  sanad_job_briefs: { rule: 'public', note: 'Parsed job briefs.' },
+  sanad_job_audits: { rule: 'public', note: 'Reviewer audit of automatic job decisions.' },
+  sanad_searches: { rule: 'public', note: 'Cached job-search responses (role/city queries only, S10).' },
+  // ── Config and operations ─────────────────────────────────────────────────────────────────────────────
+  sanad_config: { rule: 'config', note: 'Switches and settings.' },
+  sanad_config_audit: { rule: 'config', note: 'Who changed which setting (staff uids).' },
+  sanad_gateway_sessions: { rule: 'config', note: 'Gateway number mode and inventory progress.' },
+};
+
+/** Strings in code that look like collections but are ids or kinds (plan ids, outbox kinds, test docs). */
+export const NOT_COLLECTIONS: readonly string[] = ['sanad_acc_30d', 'sanad_acc_30d_returning', 'sanad_eng_30d',
+  'sanad_eng_30d_returning', 'sanad_proactive', 'sanad_reply', 'sanad_stop',
+  // API error codes and name prefixes.
+  'sanad_off', 'sanad_protected', 'sanad_acc_', 'sanad_eng_', 'sanad_oauth'];

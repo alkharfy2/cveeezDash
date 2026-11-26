@@ -9,6 +9,7 @@ import { cleanupOAuthArtifacts, endGmailForErasure, retryPendingRevokes } from '
 import { initialFunnelState } from './engine';
 import { newSubjectId } from './ids';
 import { SANAD_FORWARDS_COLLECTION } from './forwards';
+import { SANAD_WAITLIST_COLLECTION } from '../plans/store';
 import { acquireLease, conversationRef, deleteRefs, releaseLease, SANAD_CONVERSATIONS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
   StaleFunnelLease } from './store';
 
@@ -154,8 +155,12 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
         query = query.startAfter(snap.docs[snap.docs.length - 1]);
       }
     }
-    // K4: Gmail access ends with the subject (revoked at Google; only hashed proof is kept).
+    // K4: Gmail access ends with the subject (revoked at Google; only hashed proof is kept). The funnel already
+    // revoked it at the request (#71); this retries a failure.
     await endGmailForErasure(db, convId, subjects, { config: readGmailConfig(), nowMs });
+    // K4 inventory: the seat waitlist entry (an erasure covers only an entry made before the request).
+    const waitRef = db.collection(SANAD_WAITLIST_COLLECTION).doc(convId), wait = (await waitRef.get()).data();
+    if (wait && (reason === 'retention' || !(wait.atMs > requestMs!))) await deleteRefs(db, [waitRef]);
     const ref = conversationRef(db, convId);
     result.messages = await deleteBatches(db, reason === 'retention' ? ref.collection('messages')
       : ref.collection('messages').where('atMs', '<=', requestMs));

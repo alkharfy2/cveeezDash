@@ -249,7 +249,7 @@ The owner asked Claude to start the next phase in the same conversation without 
 | # | Topic | Decision |
 |---|---|---|
 | 65 | Who builds K | **Claude writes Phase K now; Gemini reviews each task** (owner 1-أ). Codex is at its weekly cap until 2026-11-29 13:08 (probed today). It then runs the xhigh review of K, together with the owed reviews of C and J. |
-| 66 | WAHA media on the host | **Number 99 only** (owner 2-أ). WAHA keeps every media file forever (`WHATSAPP_FILES_LIFETIME=0`, shared by all numbers). A host cleanup deletes 99's cached media files older than 1 hour. WAHA is not restarted, and the sales R2 copies are not touched. |
+| 66 | WAHA media on the host | **Number 99 only** (owner 2-أ). WAHA keeps every media file forever (`WHATSAPP_FILES_LIFETIME=0`, shared by all numbers). A host cleanup deletes 99's cached media files older than **24 hours** (`deploy/vps/waha-media-prune.sh`, hourly). WAHA is not restarted, and the sales R2 copies are not touched. Claude changed the proposed 1 hour to 24 hours: the dashboard's media-retry cron re-fetches a failed file for up to 50 minutes, and a backlog (a history import queues 25 files per 10 minutes) can keep a file pending for longer, so 1 hour could lose files for good. |
 | 67 | Earlier public R2 copies | **Not touched** (owner 3-ج). Files a customer sent in a sales chat before it was handed to Sanad stay with sales. «امسح بياناتي» erases Sanad's own data only. The data inventory lists these copies as out of scope. |
 
 **Claude's defaults while building K (the owner may veto any):**

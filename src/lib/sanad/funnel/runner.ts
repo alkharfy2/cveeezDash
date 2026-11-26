@@ -2,6 +2,8 @@ import { releaseAutopilotReservations } from '../daily/autopilot';
 import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getSanadRuntime, type SanadRuntime } from '../config';
+import { readGmailConfig } from '../gmail/config';
+import { endGmailForErasure } from '../gmail/oauth';
 import { sanadLog } from '../redact';
 import type { GatewayTurnContext } from '../gateway/turn';
 import type { SanadBlobStore } from '../storage/blob-store';
@@ -105,6 +107,11 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   if (result.erase) {
     try { await revokeSubjectFiles(deps.db, lease.doc.subjectId, 'erasure'); }
     catch { sanadLog.error('funnel', 'subject revocation failed', { convId, subjectId: lease.doc.subjectId }); }
+    // K4 (DECISIONS #71): Gmail access ends at the request, not at the 30-day purge, which retries a failure.
+    try {
+      await endGmailForErasure(deps.db, convId, [lease.doc.subjectId],
+        { config: deps.gmail !== undefined ? deps.gmail : readGmailConfig(env), nowMs });
+    } catch { sanadLog.error('funnel', 'gmail revoke at erasure failed; the purge retries', { convId }); }
   }
   for (const fileId of result.purgeFileIds) {
     try { await purgeFile({ db: deps.db, store: deps.blobStore }, fileId); }
