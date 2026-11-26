@@ -656,9 +656,9 @@ async function main(): Promise<void> {
     assert.equal(count(f, 'markPreviewUsed'), 1); assert.ok(r.state.profile!.facts.every((fact) => fact.confirmed));
     assert.deepEqual(f.calls.find((c) => c.name === 'markPreviewUsed')?.args, [{ status: 'shown', vacancyIds: ['v1', 'v2', 'v3'] }]);
     const formatted = copy.previewMessageAr(preview);
-    for (const [n, wording] of [[1, '1 وظيفة'], [2, 'وظيفتين'], [3, '3 وظايف'], [10, '10 وظايف'], [11, '11 وظيفة']] as const) {
+    for (const [n, wording] of [[1, '1 وظيفة مناسبة'], [2, 'وظيفتين مناسبين'], [3, '3 وظايف مناسبة'], [10, '10 وظايف مناسبة'], [11, '11 وظيفة مناسبة']] as const) {
       const message = copy.previewMessageAr({ ...preview, items: Array.from({ length: n }, (_, i) => ({ ...preview.items[0], rank: i + 1 })) });
-      assert.equal(message.split('\n')[0], `لقيتلك ${wording} مناسبة ليك 👇`, `preview count wording for ${n}`);
+      assert.equal(message.split('\n')[0], `لقيتلك ${wording} ليك 👇`, `preview count wording for ${n}`);
       assert.equal(message.includes(copy.PREVIEW_FOOTER), n > 1, `preview footer for ${n}`);
     }
     assert.equal((formatted.match(/https:\/\//g) ?? []).length, 1); assert.ok(formatted.includes('رقم 2: https://example.test/apply'));
