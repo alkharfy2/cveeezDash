@@ -70,7 +70,8 @@ export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، مم�
 export function previewMessageAr(result: PreviewResult): string {
   if (result.status === 'none') return PREVIEW_NONE;
   const n = result.items.length;
-  let text = `لقيتلك ${n} ${n === 1 ? 'وظيفة مناسبة' : 'وظايف مناسبة'} ليك 👇`;
+  const countText = n === 2 ? 'وظيفتين' : `${n} ${n >= 3 && n <= 10 ? 'وظايف' : 'وظيفة'}`;
+  let text = `لقيتلك ${countText} مناسبة ليك 👇`;
   for (const item of result.items) {
     text += `\n\n${item.rank}) ${item.titleAr}${item.employerAr ? ` — ${item.employerAr}` : ''}${item.placeAr ? ` — ${item.placeAr}` : ''}${item.fresh ? ' 🆕' : ''}`;
     if (item.reasonsAr.length) text += `\nليه مناسبة: ${item.reasonsAr.join('، ')}`;
