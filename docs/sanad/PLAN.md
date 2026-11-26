@@ -376,6 +376,11 @@ Staff-only preparation; it may run in parallel from B onward (F27).
     - Callback without a session → `invalid`; cross-site start → `invalid`; the admin API needs a login (401).
     - Connect pages are `no-store` + `noindex`. No Sanad errors in the logs.
   - **Not done yet: the staff L5 send.** It needs a person to sign in to Google; the Chrome extension wasn't connected, and Claude does not sign in to the owner's account.
+  - **Fix 99866af (2026-11-26):** the owner's first real try (desktop + phone) always ended on «افتح اللينك من نفس المتصفح». Cause: under `Referrer-Policy: no-referrer` the browser sends `Origin: null` on the page's own form POST, and the start route refused it. Fixes:
+    - The connect page now uses `strict-origin`.
+    - `sameOriginForm()` accepts `null` only when the browser-set `Sec-Fetch-Site` is `same-origin`.
+    - Checked on prod: `null` + same-origin is accepted; `null` alone, `null` + cross-site, a foreign origin and same-site (dash) are refused.
+    - Lesson: every test before this one used curl, which never sends `Origin: null`.
 - **Exit check (staff, L5):** on `/dashboard/sanad/gmail` «لينك ربط حسابي» → open on an Android phone from WhatsApp and from Facebook (expect «افتح في Chrome»), and on an iPhone → connect → «إرسال تجريبي» → the email + PDF arrive in the staff test inbox and show in the sender's Sent folder. Then submit verification (`GOOGLE_VERIFICATION.md`).
 
 **Start note 2026-11-24** (owner: start C in a new conversation):
