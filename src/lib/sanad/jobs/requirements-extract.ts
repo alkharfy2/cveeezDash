@@ -1,6 +1,6 @@
 /** Deterministic intake facts. Keep aliases in normalizeText form; no raw description is persisted. */
 import { normalizeText } from '@/lib/funnel/arabic';
-import { resolvePlace } from './places';
+import { GOVERNORATE_ALIASES, resolvePlace } from './places';
 import type { SanadJobParsed } from './schema';
 import {
   REQUIREMENT_FIELDS, REQUIREMENTS_EXTRACT_VERSION, SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS,
@@ -328,17 +328,10 @@ function residencyClause(c: Clause): Clause {
   // Arabic ب is normally attached to the place, e.g. «المقيمين بالقاهره».
   return clause(c.text.replace(/((?:للمقيمين|المقيمين|مقيم|يقيم|القاطنين)\s+)ب(?=[\p{L}])/gu, '$1ب '));
 }
-const GOVERNORATE_NAMES = new Set([
-  'القاهره', 'محافظه القاهره', 'cairo', 'cairo governorate', 'الجيزه', 'جيزه', 'محافظه الجيزه', 'giza',
-  'الاسكندريه', 'اسكندريه', 'محافظه الاسكندريه', 'alexandria', 'alex', 'القليوبيه', 'qalyubia',
-  'الشرقيه', 'sharqia', 'السويس', 'suez', 'الاسماعيليه', 'ismailia', 'بورسعيد', 'port said',
-  'الدقهليه', 'dakahlia', 'الغربيه', 'gharbia', 'المنوفيه', 'monufia', 'البحيره', 'beheira',
-  'البحر الاحمر', 'red sea', 'جنوب سينا', 'دمياط', 'damietta',
-]);
 function setResidency(r: JobRequirements, text: string, fallback = text) {
   const p = resolvePlace(text);
   const greaterCairo = /(?<![\p{L}\p{N}])(?:القاهره الكبري|greater cairo)(?![\p{L}\p{N}])/u.test(text);
-  if (!p.nonEgypt && !p.conflict && (greaterCairo || (p.governorate && p.matched.every((a) => GOVERNORATE_NAMES.has(a))))) {
+  if (!p.nonEgypt && !p.conflict && (greaterCairo || (p.governorate && p.matched.every((a) => GOVERNORATE_ALIASES.has(a))))) {
     const next = { governorate: greaterCairo ? null : p.governorate, metro: greaterCairo ? 'greater_cairo' as const : p.metro, text: short(text) };
     if (r.conflicts.includes('residency')) return;
     if (r.residency && (r.residency.governorate !== next.governorate || r.residency.metro !== next.metro)) {

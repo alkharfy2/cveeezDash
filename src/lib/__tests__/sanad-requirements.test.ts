@@ -1,8 +1,14 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
+import { normalizeText } from '../funnel/arabic';
+import { GOVERNORATE_ALIASES, GOVERNORATE_IDS, resolvePlace } from '../sanad/jobs/places';
 import { extractCertificateMentions, extractJobRequirements, extractSkills, mapNationality, mergeParsedRequirements, unionRequirements } from '../sanad/jobs/requirements-extract';
 import { JobRequirementsSchema, REQUIREMENTS_EXTRACT_VERSION, SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS, type JobRequirements } from '../sanad/jobs/vocab';
 import { aggregateMembers, type VacancyMember } from '../sanad/jobs/store';
+import { matchJobFromVacancy } from '../sanad/match/job';
+import { DEFAULT_MATCH_POLICY } from '../sanad/match/policy';
+import { evaluateRequirements } from '../sanad/match/requirements';
+import type { SanadMatchProfile } from '../sanad/match/types';
 
 async function main() {
   const cases: [string, Partial<JobRequirements>][] = [
@@ -372,6 +378,60 @@ async function main() {
     for (const [field, value] of Object.entries(want)) assert.deepEqual(result[field as keyof JobRequirements], value, `${text}: ${field}`);
   }
   console.log(`✓ requirements: ${cases.length} Arabic/English field, cue, boundary and negative cases pass schema`);
+
+  const governorates = [
+    ['cairo', 'القاهرة', 'Cairo'], ['giza', 'الجيزة', 'Giza'], ['qalyubia', 'القليوبية', 'Qalyubia'],
+    ['alexandria', 'الإسكندرية', 'Alexandria'], ['sharqia', 'الشرقية', 'Sharqia'], ['suez', 'السويس', 'Suez'],
+    ['ismailia', 'الإسماعيلية', 'Ismailia'], ['port_said', 'بورسعيد', 'Port Said'],
+    ['dakahlia', 'الدقهلية', 'Dakahlia'], ['gharbia', 'الغربية', 'Gharbia'], ['monufia', 'المنوفية', 'Monufia'],
+    ['beheira', 'البحيرة', 'Beheira'], ['red_sea', 'البحر الأحمر', 'Red Sea'], ['south_sinai', 'جنوب سينا', 'South Sinai'],
+    ['damietta', 'دمياط', 'Damietta'], ['kafr_el_sheikh', 'كفر الشيخ', 'Kafr El Sheikh'],
+    ['fayoum', 'الفيوم', 'Fayoum'], ['beni_suef', 'بني سويف', 'Beni Suef'], ['minya', 'المنيا', 'Minya'],
+    ['assiut', 'أسيوط', 'Assiut'], ['sohag', 'سوهاج', 'Sohag'], ['qena', 'قنا', 'Qena'],
+    ['luxor', 'الأقصر', 'Luxor'], ['aswan', 'أسوان', 'Aswan'], ['matrouh', 'مطروح', 'Matrouh'],
+    ['new_valley', 'الوادي الجديد', 'New Valley'], ['north_sinai', 'شمال سينا', 'North Sinai'],
+  ] as const;
+  assert.equal(governorates.length, 27);
+  assert.deepEqual(governorates.map(([id]) => id).sort(), [...GOVERNORATE_IDS].sort());
+  const resident: SanadMatchProfile = {
+    id: 'resident', track: 'accounting', roleIds: ['acc_general'], years: null,
+    city: { governorate: null, metro: null }, restrictToGovernorate: false,
+    gender: null, militaryStatus: null, nationality: null, certificates: [], certificatesComplete: false,
+    skills: [], currentEmployer: null, excludedEmployers: [], answers: {},
+  };
+  const residencyContext = { nowMs: Date.parse('2026-11-23T10:00:00+02:00'), policy: DEFAULT_MATCH_POLICY };
+  for (const [governorate, arabic, english] of governorates) {
+    const aliases = [...new Set([arabic, english, ...[...GOVERNORATE_ALIASES].filter((alias) => resolvePlace(alias).governorate === governorate)])];
+    for (const alias of aliases) {
+      const text = /[a-z]/i.test(alias) ? `Residents of ${alias}` : `من سكان ${alias}`;
+      const result = extractJobRequirements('', text);
+      JobRequirementsSchema.parse(result);
+      assert.deepEqual(result.residency, {
+        governorate, metro: resolvePlace(alias).metro, text: normalizeText(alias),
+      }, text);
+      assert.deepEqual(result.other, [], text);
+      const residencyJob = matchJobFromVacancy('residency', { requirements: result });
+      for (const [actual, status, code] of [
+        [governorate, 'pass', 'residency_ok'],
+        [governorate === 'cairo' ? 'sohag' : 'cairo', 'fail', 'residency_mismatch'],
+      ] as const) {
+        const checked = evaluateRequirements({ ...resident, city: { governorate: actual, metro: null } }, residencyJob, residencyContext)
+          .checks.find((c) => c.id === 'residency');
+        assert.equal(checked?.status, status, `${text}: ${actual}`);
+        assert.equal(checked?.code, code, `${text}: ${actual}`);
+      }
+    }
+  }
+  console.log('✓ residency: all 27 governorates, Arabic/English aliases and matching/mismatching profiles');
+
+  for (const district of ['مدينة نصر', 'القاهرة الجديدة', 'بني سويف الجديدة', 'مرسى مطروح', 'جرجا', 'دسوق',
+    'العبور', 'شبرا الخيمة', 'بنها', 'Nasr City', 'New Cairo', 'Marsa Matrouh', 'Benha']) {
+    const text = /[a-z]/i.test(district) ? `Residents of ${district}` : `من سكان ${district}`;
+    const result = extractJobRequirements('', text);
+    assert.equal(result.residency, null, text);
+    assert.deepEqual(result.other, [{ field: 'residency', text: normalizeText(text) }], text);
+  }
+  console.log('✓ residency: district/town restrictions remain customer questions');
 
   for (const [gender, phrases] of [
     ['male', ['ذكور', 'للذكور', 'الذكور', 'النوع ذكر', 'الجنس ذكر', 'ذكر فقط', 'رجال فقط',

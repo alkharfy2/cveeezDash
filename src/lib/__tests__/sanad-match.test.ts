@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { normalizeText } from '../funnel/arabic';
+import { resolvePlace } from '../sanad/jobs/places';
 import { sanadLog } from '../sanad/redact';
 import type { JobRequirements } from '../sanad/jobs/vocab';
 import { SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS } from '../sanad/jobs/vocab';
@@ -150,6 +151,21 @@ async function main(): Promise<void> {
   assert.equal(check(profile({ city: { governorate: 'sharqia', metro: null } }), job({ place: { ...job().place, governorate: 'sharqia', metro: null } }), 'location').code, 'same_governorate');
   const metroResidency = job({ requirements: requirements({ residency: { governorate: null, metro: 'greater_cairo', text: 'القاهرة الكبرى' } }) });
   assert.equal(check(profile(), metroResidency, 'residency').code, 'residency_ok');
+  const qalyubiaResidency = check(profile({ city: { governorate: 'qalyubia', metro: null } }), metroResidency, 'residency');
+  assert.equal(qalyubiaResidency.status, 'unknown');
+  assert.equal(qalyubiaResidency.code, 'profile_city_unknown');
+  assert.equal(qalyubiaResidency.question?.key, 'city');
+  for (const city of ['العبور', 'Obour', 'شبرا الخيمة', 'Shubra El Kheima', 'بنها', 'Benha']) {
+    const place = resolvePlace(city);
+    const benha = city === 'بنها' || city === 'Benha';
+    assert.equal(place.governorate, 'qalyubia', city);
+    assert.equal(place.metro, benha ? null : 'greater_cairo', city);
+    const residency = check(profile({ city: { governorate: place.governorate, metro: place.metro } }), metroResidency, 'residency');
+    assert.equal(residency.status, benha ? 'unknown' : 'pass', city);
+    assert.equal(residency.code, benha ? 'profile_city_unknown' : 'residency_ok', city);
+    assert.equal(residency.question?.key, benha ? 'city' : undefined, city);
+  }
+  console.log('✓ residency: Qalyubia without metro and Benha unknown; Obour/Shubra El Kheima in Greater Cairo');
   for (const governorate of ['cairo', 'giza'] as const) {
     const residency = check(profile({ city: { governorate, metro: null } }), metroResidency, 'residency');
     assert.equal(residency.code, 'residency_ok');
