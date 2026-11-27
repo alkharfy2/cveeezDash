@@ -13,6 +13,7 @@ import { REVIEW_REJECT_REASONS } from '../sanad/review/decide';
 import { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS } from '../sanad/review/queue';
 import { SANAD_ENTRY_POINTS, SANAD_PRIVATE_COLLECTIONS } from '../sanad/authz-matrix';
 import { getCollectionMeta, assertReadable, assertWritable } from '../mcp/registry';
+import * as cronAuth from '../server/cron-auth';
 
 for (const collection of SANAD_PRIVATE_COLLECTIONS) {
   assert.equal(getCollectionMeta(collection), undefined);
@@ -316,4 +317,143 @@ async function strictAdminInputs() {
   }
   console.log('✓ metrics refuses every scope other than live or test');
 }
-strictAdminInputs().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function privilegedAuthRevocation() {
+  let nowMs = 1_000, userReads = 0, handlerAccesses = 0;
+  const authState = new Map<string, string>();
+  const checked = new Map<string, number>();
+  const tokens = new Map<string, { uid: string; auth_time: number }>();
+  let pendingCheck: Promise<void> | undefined;
+  const mocks: Record<string, unknown> = {
+    'next/server': { NextResponse },
+    '@/lib/server/cron-auth': cronAuth,
+    '@/lib/access/guard': { createCapabilityGuard: () => undefined },
+    '@/lib/firestore-errors': {},
+    '@/lib/firebase-admin': {
+      getAdminAuth: () => ({ verifyIdToken: async (token: string, checkRevoked?: boolean) => {
+        const decoded = tokens.get(token);
+        if (!decoded) throw new Error('invalid fake token');
+        if (checkRevoked) {
+          checked.set(decoded.uid, (checked.get(decoded.uid) ?? 0) + 1);
+          await pendingCheck;
+          const code = authState.get(decoded.uid);
+          if (code) throw Object.assign(new Error('fake Auth rejection'), { code });
+        }
+        return decoded;
+      } }),
+      getAdminDb: () => ({ collection: (name: string) => {
+        assert.equal(name, 'users');
+        return { doc: (uid: string) => ({ get: async () => {
+          userReads++;
+          return { data: () => ({ role: uid === 'reviewer' ? 'moderator' : 'admin', isActive: true }) };
+        } }) };
+      } }),
+    },
+  };
+  const guards = {} as Pick<typeof import('../api-auth'), 'requireOperator' | 'invalidateGuardUser'>;
+  const compiled = ts.transpileModule(readFileSync('src/lib/api-auth.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  runInNewContext(compiled, { exports: guards, Date: { now: () => nowMs }, require: (id: string) => {
+    assert(id in mocks, `unexpected auth dependency: ${id}`); return mocks[id];
+  } });
+  const request = (token: string) => new NextRequest('http://localhost/api/sanad/test', {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  const addToken = (token: string, uid = token, authTime = 100) => tokens.set(token, { uid, auth_time: authTime });
+  const guard = (token: string) => guards.requireOperator(request(token), { checkRevoked: true });
+  const expectActive = (result: Awaited<ReturnType<typeof guard>>) => assert(!(result instanceof NextResponse));
+  const expectUnauthorized = (result: Awaited<ReturnType<typeof guard>>) => {
+    assert(result instanceof NextResponse); assert.equal(result.status, 401);
+    assert.equal(result.headers.get('x-auth-retryable'), '1');
+  };
+
+  // Exercise the actual sensitive route handlers with the real guard and inert dependencies.
+  const routeMocks: Record<string, unknown> = {
+    'next/server': { NextResponse }, zod: { z }, '@/lib/api-auth': guards,
+    '@/lib/firebase-admin': { getAdminDb: () => { handlerAccesses++; return {}; } },
+    '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected handler failure') } },
+    '@/lib/sanad/safety/admin': { safetyAdminView: async () => ({ ok: true }) },
+    '@/lib/sanad/safety/kill': { KILL_REASONS, RUNTIME_SWITCHES },
+    '@/lib/sanad/review/config': { REVIEW_CONFIG_PATCH_SCHEMA,
+      readReviewConfig: async () => ({ ...DEFAULT_REVIEW_CONFIG, reviewerUids: ['reviewer'] }),
+      isReviewer: (_config: unknown, uid: string) => uid === 'reviewer' },
+    '@/lib/sanad/review/decide': { REVIEW_REJECT_REASONS, decideReview: async () => ({ ok: true, status: 'approved' }) },
+    '@/lib/sanad/review/queue': { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS },
+  };
+  function loadRoute(name: string) {
+    const exports = {} as Record<'GET' | 'POST', (req: NextRequest) => Promise<NextResponse>>;
+    const source = ts.transpileModule(readFileSync(`src/app/api/sanad/${name}/route.ts`, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    runInNewContext(source, { exports, Date, require: (id: string) => {
+      if (id in routeMocks) return routeMocks[id];
+      assert(id.startsWith('@/lib/'), `unexpected route dependency: ${id}`);
+      return {}; // Never load real Gmail, gateway or storage dependencies.
+    } });
+    return exports;
+  }
+  const routes = ['safety', 'gmail', 'plans', 'daily', 'review'].map(loadRoute);
+  for (const code of ['auth/id-token-revoked', 'auth/user-disabled']) {
+    addToken(code); authState.set(code, code);
+    const before = handlerAccesses;
+    for (const route of routes) {
+      assert.equal((await route.GET(request(code))).status, 401, `${code}: GET`);
+      assert.equal((await route.POST(new NextRequest(request(code), { method: 'POST',
+        body: JSON.stringify({ action: 'decide', applicationId: 'a1', contentHash: 'hash', verdict: 'approved' }),
+      }))).status, 401, `${code}: POST`);
+    }
+    assert.equal(handlerAccesses, before, 'rejected Auth users cannot reach privileged storage or handlers');
+    assert.equal(checked.get(code), 1, 'Auth rejection is shared across sensitive routes');
+  }
+  assert.equal(userReads, 0, 'active user documents cannot override Auth rejection');
+  console.log('✓ revoked and disabled Auth users receive 401 before sensitive GET/POST handlers');
+
+  addToken('admin'); addToken('reviewer');
+  assert.equal((await routes[0].GET(request('admin'))).status, 200);
+  assert.equal((await routes[4].POST(new NextRequest(request('reviewer'), { method: 'POST',
+    body: JSON.stringify({ action: 'decide', applicationId: 'a1', contentHash: 'hash', verdict: 'approved' }),
+  }))).status, 200);
+  console.log('✓ active admins and configured reviewers retain privileged access');
+
+  addToken('cached');
+  // A previous role-only check must not stand in for a revocation check.
+  expectActive(await guards.requireOperator(request('cached')));
+  expectActive(await guard('cached'));
+  authState.set('cached', 'auth/user-disabled');
+  nowMs += 59_999;
+  expectActive(await guard('cached')); assert.equal(checked.get('cached'), 1);
+  nowMs += 1;
+  const readsBeforeExpiry = userReads;
+  expectUnauthorized(await guard('cached')); assert.equal(checked.get('cached'), 2);
+  assert.equal(userReads, readsBeforeExpiry, 'Auth denial requires no extra Firestore reads');
+  expectUnauthorized(await guard('cached')); assert.equal(checked.get('cached'), 2);
+  console.log('✓ role cache does not bypass Auth checks; disablement is noticed at the 60-second boundary');
+
+  addToken('parallel');
+  let release!: () => void;
+  pendingCheck = new Promise<void>(resolve => { release = resolve; });
+  const first = guard('parallel'), second = guard('parallel');
+  await Promise.resolve();
+  release(); pendingCheck = undefined;
+  for (const result of await Promise.all([first, second])) expectActive(result);
+  assert.equal(checked.get('parallel'), 1, 'concurrent requests share one Auth lookup');
+  expectActive(await guard('parallel')); assert.equal(checked.get('parallel'), 1);
+  nowMs += 60_000;
+  expectActive(await guard('parallel')); assert.equal(checked.get('parallel'), 2);
+  guards.invalidateGuardUser('parallel');
+  expectActive(await guard('parallel')); assert.equal(checked.get('parallel'), 3);
+  console.log('✓ successful Auth checks are shared, expire after 60 seconds and clear on explicit invalidation');
+
+  addToken('new-login', 'sessions', 200); addToken('old-login', 'sessions', 100);
+  expectActive(await guard('new-login'));
+  expectUnauthorized(await guard('old-login')); assert.equal(checked.get('sessions'), 1);
+  expectUnauthorized(await guard('invalid-token'));
+  console.log('✓ cached newer logins cannot admit older sessions or invalid tokens');
+}
+
+async function main() {
+  await strictAdminInputs();
+  await privilegedAuthRevocation();
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

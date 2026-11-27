@@ -27,7 +27,7 @@ function failure() {
 }
 /** Reviewers see customer CVs: only the configured reviewers (آيات, آية) and admins pass. */
 async function reviewerOnly(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   const db = getAdminDb(), config = await readReviewConfig(db);
   if (op.role !== 'admin' && !isReviewer(config, op.uid)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });

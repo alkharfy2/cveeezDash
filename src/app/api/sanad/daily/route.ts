@@ -12,7 +12,7 @@ function failure() {
   return NextResponse.json({ error: 'daily_failed' }, { status: 500 });
 }
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const ymd = request.nextUrl.searchParams.get('ymd') ?? businessYmd(Date.now());
@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
   catch { return failure(); }
 }
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   let body;
