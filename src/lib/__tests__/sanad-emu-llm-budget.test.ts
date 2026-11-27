@@ -7,6 +7,7 @@ import { isLoopbackUrl } from './sanad-test-guard';
 import { callStructured, transcribeAudio, type SanadStructuredRequest, type SanadTranscriber } from '../sanad/llm/types';
 import { fakeProvider, THROW } from '../sanad/llm/fake';
 import { withLlmBudget, withAudioBudget } from '../sanad/llm/budgeted';
+import { SanadProviderHttpError } from '../sanad/llm/providers/http';
 import { findTariff, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../sanad/budget/tariffs';
 import { periodKey } from '../sanad/budget/ledger';
 import { sanadLog } from '../sanad/redact';
@@ -108,6 +109,17 @@ async function main() {
     assert.equal(empty.usage.length, 1);
     assert.equal((await ledgerRef(ambiguousTime).get()).data()!.spent, 2 * reserved + actual);
 
+    const generatedThenFailed = llmFake();
+    const serverError = { ...generatedThenFailed, async structured(input: SanadStructuredRequest<unknown>) {
+      await generatedThenFailed.structured(input);
+      throw new SanadProviderHttpError(500);
+    } };
+    assert.equal((await callStructured([withLlmBudget(serverError, ambiguousOpts)], req, env)).error, 'unavailable');
+    assert.equal(generatedThenFailed.calls.length, 1, 'fake generation completes before the server error');
+    state = (await ledgerRef(ambiguousTime).get()).data()!;
+    assert.equal(state.reserved, 0);
+    assert.equal(state.spent, 3 * reserved + actual, 'generation followed by HTTP 500 retains its reservation as spend');
+
     // Both failures and fallbacks are separate billable attempts.
     const fallbackTime = at('2027-02');
     const fallbackOpts = { db, pool: 'paid' as const, nowMs: fallbackTime, caps: { total: reserved * 20, freePool: reserved * 20, anchorDay: 1 } };
@@ -156,9 +168,14 @@ async function main() {
     const audioUnknown = { ...transcriber, async transcribe() { return { text: 'unknown duration', durationSeconds: null }; } };
     await transcribeAudio([withAudioBudget(audioUnknown, audioOpts)], audio, env);
     await transcribeAudio([withAudioBudget({ ...transcriber, async transcribe() { return null; } }, audioOpts)], audio, env);
+    const audioServerError = { ...transcriber, async transcribe() {
+      await transcriber.transcribe(audio);
+      throw new SanadProviderHttpError(500);
+    } };
+    await transcribeAudio([withAudioBudget(audioServerError, audioOpts)], audio, env);
     state = (await ledgerRef(audioAmbiguousTime).get()).data()!;
     assert.equal(state.reserved, 0);
-    assert.equal(state.spent, 3 * audioReserved, 'thrown, missing duration, and empty audio all retain reservations');
+    assert.equal(state.spent, 4 * audioReserved, 'thrown, missing duration, empty audio, and HTTP 500 all retain reservations');
 
     const sharedTime = at('2027-04');
     const sharedOpts = { db, pool: 'paid' as const, nowMs: sharedTime, caps: { total: audioReserved, freePool: audioReserved, anchorDay: 1 } };

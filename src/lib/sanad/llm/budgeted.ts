@@ -23,7 +23,7 @@ async function reserve(options: SanadBudgetOptions, amount: number | null, nowMs
 }
 
 /** Provider HTTP answers that mean the request was refused before any model work (never billed). */
-const UNBILLED_STATUSES = new Set([400, 401, 403, 404, 413, 429, 500, 502, 503, 529]);
+const UNBILLED_STATUSES = new Set([400, 401, 403, 404, 413, 429]);
 export function unbilledRefusal(err: unknown): boolean {
   return err instanceof SanadProviderHttpError && UNBILLED_STATUSES.has(err.status);
 }
@@ -44,8 +44,8 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
       try {
         answer = await provider.structured(snapshot);
       } catch (err) {
-        // An explicit refusal (overloaded, rate-limited, rejected) is not billed: release it. A timeout or a
-        // 504 is ambiguous and keeps the whole reservation.
+        // Definite request rejections release the reservation. Timeouts and generic server errors
+        // may follow billable work, so keep the whole reservation.
         await settleBudget(options.db, { ...reservation, actual: unbilledRefusal(err) ? 0 : null });
         throw err;
       }

@@ -106,10 +106,15 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
     counts.candidates++;
     const a = snap.data() as Allocation, token = randomUUID(), stateRef = stateFor(db, a.convId);
     if (a.needsReview || (a.scope === 'test' && !config.testScope)) { counts.skipped++; continue; }
+    if (sender.kind === 'dry' && a.dryRecordedApplicationId === a.applicationId) { counts.skipped++; continue; }
+    if (sender.kind === 'gmail' && (a.gmailRetryAtMs ?? 0) > now()) { counts.gmailHeld++; continue; }
     // Early and cheap: a killed customer's item is not even prepared (no model spend). blocked() re-checks at the boundary.
     if (await readCustomerKill(db, a.convId)) { counts.skipped++; continue; }
     // Idempotent dry records must not repeatedly occupy the head of this customer's queue.
-    if (sender.kind === 'dry' && (await db.collection(DRY_SENDS).doc(a.applicationId).get()).exists) { counts.skipped++; continue; }
+    if (sender.kind === 'dry' && (await db.collection(DRY_SENDS).doc(a.applicationId).get()).exists) {
+      await snap.ref.update({ dryRecordedApplicationId: a.applicationId });
+      counts.skipped++; continue;
+    }
     // The customer lease serializes pacing and the second daily cap across overlapping cron ticks.
     const claimed = await db.runTransaction(async tx => {
       const s = (await tx.get(stateRef)).data() as SendState | undefined;
@@ -265,8 +270,18 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       }); }
       catch { outcome = { result: 'ambiguous', code: 'sender_exception' }; }
       if (sender.kind === 'dry') {
-        if (outcome.result === 'sent') counts.dryRun++; else counts.failed++;
+        if (outcome.result === 'sent') {
+          await snap.ref.update({ dryRecordedApplicationId: a.applicationId });
+          counts.dryRun++;
+        } else counts.failed++;
         continue; // Dry runs never authorise, complete, consume or release a ledger slot.
+      }
+      if (outcome.result === 'retryable_rejection') {
+        await snap.ref.update({ gmailRetryAtMs: outcome.retryAtMs });
+        // No accepted send: retain approval, refund authorization/pacing, and wait for the quota backoff.
+        try { if (!await blocked('authorised')) waitingBlock = true; }
+        catch { waitingBlock = true; }
+        await closeNotSent(); counts.gmailHeld++; continue;
       }
       if (outcome.result === 'aborted') {
         // Every definite pre-HTTP abort waits, unless a fresh control check requires permanent release.

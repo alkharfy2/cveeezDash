@@ -8,11 +8,12 @@ import { anthropicProvider } from '../sanad/llm/providers/anthropic';
 import { geminiPaidProvider, GEMINI_THINKING_BUDGET } from '../sanad/llm/providers/gemini';
 import { getSanadLlmProviders, getSanadTranscribers } from '../sanad/llm/providers';
 import { withLlmBudget, withAudioBudget, unbilledRefusal } from '../sanad/llm/budgeted';
-import { SanadProviderHttpError } from '../sanad/llm/providers/http';
-import { findTariff, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../sanad/budget/tariffs';
+import { SanadProviderHttpError, SanadProviderParseError } from '../sanad/llm/providers/http';
+import { TARIFFS, findTariff, tariffExpiryWarnings, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../sanad/budget/tariffs';
 import { evaluateReserve } from '../sanad/budget/ledger';
 import { sanadLog } from '../sanad/redact';
 import { withLoopback } from './sanad-llm-test-server';
+import { tinyWav } from './sanad-funnel-fixtures';
 
 const env = { NODE_ENV: 'test' };
 const factoryBudget = { db: {} as Firestore, pool: 'paid' as const, nowMs: Date.parse('2026-11-22') };
@@ -162,12 +163,54 @@ async function main() {
   assert.equal((await transcribeAudio([{ ...transcriber, testOnly: true }], audio, { NODE_ENV: 'production' })).error, 'no_provider');
   assert.equal((await transcribeAudio([{ ...transcriber, async transcribe() { return null; } }], audio, env)).error, 'unavailable');
 
+  // Both boundaries log only fixed error classes and numeric HTTP status, never provider prose.
+  const originalConsoleWarn = console.warn;
+  const failureLogs: string[] = [];
+  console.warn = (...args: unknown[]) => { failureLogs.push(args.map(String).join(' ')); };
+  try {
+    for (const error of [new Error('SYNTHETIC PRIVATE CV PROSE'), new SanadProviderHttpError(503),
+      new SanadProviderParseError(), { name: 'SYNTHETIC PRIVATE CV PROSE', status: 'SYNTHETIC PRIVATE CV PROSE' }]) {
+      if (error instanceof Error) { error.name = 'SYNTHETIC PRIVATE CV PROSE'; error.message = 'SYNTHETIC PRIVATE CV PROSE'; }
+      const failed = { ...fakeProvider({ a: 1 }), async structured() { throw error; } };
+      const failedAudio = { ...transcriber, async transcribe() { throw error; } };
+      assert.equal((await callStructured([failed], { ...req, label: 'SYNTHETIC PRIVATE CV PROSE' }, env)).error, 'unavailable');
+      assert.equal((await transcribeAudio([failedAudio], audio, env)).error, 'unavailable');
+    }
+    assert.equal(failureLogs.length, 8);
+    assert.doesNotMatch(failureLogs.join('\n'), /SYNTHETIC PRIVATE CV PROSE/);
+    assert.match(failureLogs.join('\n'), /"provider":"groq-whisper"/);
+    for (const errorClass of ['error', 'http', 'parse', 'unknown']) assert.match(failureLogs.join('\n'), new RegExp(`"errorClass":"${errorClass}"`));
+    assert.match(failureLogs.join('\n'), /"status":503/);
+  } finally { console.warn = originalConsoleWarn; }
+
   const nowMs = Date.parse('2026-11-22T12:00:00Z');
   const haiku = findTariff('anthropic', 'claude-haiku-5-5', nowMs);
   const gemini = findTariff('gemini-paid', 'gemini-flash-latest', nowMs);
   const groq = findTariff('groq-whisper', 'whisper-large-v3', nowMs);
   assert.ok(haiku?.kind === 'llm' && gemini?.kind === 'llm' && groq?.kind === 'audio');
-  assert.equal(findTariff('anthropic', 'claude-haiku-5-5', Date.parse('2027-07-02')), null);
+  const freshnessDeadline = Date.now() + 60 * 86_400_000;
+  const expiryMs = Date.parse('2027-07-01');
+  for (const tariff of TARIFFS) {
+    assert.ok(tariff.validUntil === undefined || Date.parse(tariff.validUntil) > freshnessDeadline,
+      `${tariff.id}: explicit tariff expiry must stay more than 60 days ahead of the test run`);
+    const expiring = { ...tariff, validUntil: '2027-07-01' };
+    for (const model of typeof tariff.model === 'string' ? [tariff.model] : tariff.model) {
+      assert.equal(findTariff(tariff.provider, model, expiryMs, [expiring]), expiring, `${tariff.id}: exact expiry is inclusive`);
+      assert.equal(findTariff(tariff.provider, model, expiryMs + 1, [expiring]), null, `${tariff.id}: expiry +1ms fails closed`);
+      assert.equal(findTariff(tariff.provider, model, Date.parse(tariff.validFrom) - 1, [tariff]), null);
+      assert.equal(findTariff(tariff.provider, model, expiryMs + 1), tariff, `${tariff.id}: current rate survives the old cutoff`);
+      assert.equal(findTariff(tariff.provider, model, Date.parse('2030-01-01')), tariff, `${tariff.id}: current rate is open-ended`);
+    }
+    const threshold = expiryMs - 60 * 86_400_000;
+    assert.deepEqual(tariffExpiryWarnings(threshold - 1, [expiring]), [], `${tariff.id}: no warning before 60 days`);
+    assert.deepEqual(tariffExpiryWarnings(threshold, [expiring]),
+      [{ id: tariff.id, provider: tariff.provider, validUntil: expiring.validUntil }], `${tariff.id}: warn at 60 days`);
+    assert.equal(tariffExpiryWarnings(expiryMs + 1, [expiring]).length, 1, 'expired rates still warn');
+  }
+  assert.deepEqual(tariffExpiryWarnings(nowMs), [], 'open-ended rates need no expiry warning');
+  const later = { ...TARIFFS[0], id: 'later', validUntil: '2027-07-02' };
+  const sooner = { ...TARIFFS[0], id: 'sooner', validUntil: '2027-07-01' };
+  assert.deepEqual(tariffExpiryWarnings(expiryMs - 30 * 86_400_000, [later, sooner]).map(t => t.id), ['sooner', 'later'], 'nearest expiry first');
   assert.equal(findTariff('anthropic', 'claude-haiku-5-5', Date.parse('2026-11-18')), null);
   assert.equal(findTariff('anthropic', 'unknown', nowMs), null);
   assert.equal(findTariff('gemini-paid', 'gemini-pro', nowMs), null);
@@ -201,9 +244,40 @@ async function main() {
   assert.equal(known.calls.length, 0);
   await assert.rejects(withAudioBudget(transcriber, opts).transcribe({ ...audio, bytes: new Uint8Array(), durationBoundSeconds: 0 }), (err: unknown) => err instanceof SanadBudgetDenied && err.reason === 'unbounded_audio');
   await assert.rejects(withAudioBudget({ ...transcriber, model: 'unknown' }, opts).transcribe(audio), (err: unknown) => err instanceof SanadBudgetDenied && err.reason === 'no_tariff');
-  // An explicit provider refusal is not billed (released); a timeout or a 504 keeps the reservation.
-  for (const status of [400, 401, 403, 404, 413, 429, 500, 502, 503, 529]) assert.equal(unbilledRefusal(new SanadProviderHttpError(status)), true, String(status));
-  for (const err of [new SanadProviderHttpError(504), new SanadProviderHttpError(408), new Error('Sanad provider timeout'), null]) assert.equal(unbilledRefusal(err), false);
+
+  // Inject a failed transaction or a full ledger: neither may reach an LLM or audio provider.
+  function budgetDb(storeFailure: boolean): Firestore {
+    const doc = (path: string): unknown => ({ path, collection: (name: string) => ({ doc: (id: string) => doc(`${path}/${name}/${id}`) }) });
+    return {
+      doc,
+      async runTransaction<T>(callback: (tx: unknown) => Promise<T>): Promise<T> {
+        if (storeFailure) throw new Error('synthetic transaction failure');
+        return callback({
+          async get(ref: { path: string }) { return { exists: ref.path.split('/').length === 2,
+            data: () => ({ reserved: 0, spent: 30_000_000, freeUsed: 0 }) }; },
+          set() { assert.fail('a denied reservation must not write'); },
+        });
+      },
+    } as unknown as Firestore;
+  }
+  const validAudio = { ...audio, bytes: tinyWav(), mimeType: 'audio/wav' };
+  for (const storeFailure of [true, false]) {
+    const options = { ...opts, db: budgetDb(storeFailure) };
+    const provider = fakeProvider({ a: 1 }, { id: 'anthropic', model: 'claude-haiku-5-5' });
+    const audioCallsBefore: number = audioCalls;
+    const llmResult = await callStructured([withLlmBudget(provider, options)], req, env);
+    const audioResult = await transcribeAudio([withAudioBudget(transcriber, options)], validAudio, env);
+    for (const result of [llmResult, audioResult]) {
+      assert.equal(result.error, storeFailure ? 'unavailable' : 'budget_exhausted', 'store outage stays distinct from cap exhaustion');
+      assert.deepEqual(result.attempts.map(a => a.outcome), [storeFailure ? 'threw' : 'budget']);
+    }
+    assert.equal(provider.calls.length, 0, 'denied LLM reservation never invokes the provider');
+    assert.equal(audioCalls, audioCallsBefore, 'denied audio reservation never invokes the provider');
+  }
+  // Definite request rejections release reservations; server errors and timeouts remain ambiguous.
+  for (const status of [400, 401, 403, 404, 413, 429]) assert.equal(unbilledRefusal(new SanadProviderHttpError(status)), true, String(status));
+  for (const status of [500, 502, 503, 504, 529]) assert.equal(unbilledRefusal(new SanadProviderHttpError(status)), false, String(status));
+  for (const err of [new SanadProviderHttpError(408), new Error('Sanad provider timeout'), null]) assert.equal(unbilledRefusal(err), false);
   sanadLog.info('test', 'customer-data boundary, factory isolation, tariff bounds, and denial outcomes passed');
 }
 

@@ -12,7 +12,7 @@ import { runDigests } from '../sanad/daily/digest';
 import { GET, POST } from '../../app/api/sanad/daily/route';
 import { dailyFixture, env, runtime } from './sanad-daily-fixtures';
 import { cairoAt } from '../sanad/alloc/config';
-import { readDailyConfig, DEFAULT_DAILY_CONFIG } from '../sanad/daily/config';
+import { readDailyConfig, readDailyConfigWithStatus, DEFAULT_DAILY_CONFIG } from '../sanad/daily/config';
 import { dailyAdminView } from '../sanad/daily/admin';
 import { runDailySimAction } from '../sanad/daily/sim';
 import { replyToDigest } from '../sanad/daily/store';
@@ -35,6 +35,8 @@ async function main() {
     await db.doc('users/daily-staff').set({ role: 'moderator', isActive: true });
     for (const handler of [GET, POST]) assert.equal((await handler(request(handler === GET ? 'GET' : 'POST', undefined, 'daily-staff'))).status, 403);
     assert.equal((await GET(request('GET', undefined, 'daily-admin', 'ymd=2026-02-30'))).status, 400);
+    // Missing configuration is a normal, valid disabled default.
+    assert.deepEqual(await readDailyConfigWithStatus(db), { valid: true, config: DEFAULT_DAILY_CONFIG });
     // The route itself refuses a gateway document even under a staff simulator identity.
     Object.assign(process.env, { SANAD_ID_PEPPER: env.SANAD_ID_PEPPER, SANAD_R2_BUCKET: 'synthetic-private',
       SANAD_R2_ACCESS_KEY_ID: 'synthetic-access', SANAD_R2_SECRET_ACCESS_KEY: 'synthetic-secret',
@@ -65,6 +67,7 @@ async function main() {
     await db.doc('sanad_alerts/other').set({ kind: 'other', ymd, convId: c.convId });
     const response = await GET(request()); assert.equal(response.status, 200);
     const view = await response.json();
+    assert.equal(view.configValid, true);
     assert.deepEqual(view.digests, { built: 1, skipped: 1, delivered: 1, skippedByReason: { stopped: 1 } });
     assert.deepEqual(view.summaries, { built: 1, skipped: 1, delivered: 1, skippedByReason: { nothing_to_say: 1 } });
     assert.equal(view.queue.approvedWaiting, 1); assert.equal(view.queue.sentToday, 1); assert.equal(view.queue.dryToday, 1);
@@ -94,6 +97,37 @@ async function main() {
     assert.equal(bounded.queue.needsReview, 207); assert.equal(bounded.queue.items.length, 200); assert(bounded.queue.truncated);
     assert.equal(bounded.alerts.count, 206); assert.equal(bounded.alerts.items.length, 200); assert(bounded.alerts.truncated);
     assert.doesNotMatch(JSON.stringify(bounded), /applyInbox|@|token|secret-bearer|PRIVATE MESSAGE/);
+    // Intentional shutdown stays distinguishable from malformed stored settings.
+    await db.doc('sanad_config/daily').set(DEFAULT_DAILY_CONFIG);
+    const disabled = await (await GET(request())).json();
+    assert.equal(disabled.configValid, true); assert.equal(disabled.config.enabled, false);
+    const disabledRun = await runDigests(f.deps, { nowMs: atMs });
+    assert.equal(disabledRun.status, 'daily_disabled'); assert.equal(disabledRun.diagnostic, undefined);
+    // Corrupt stored configuration is visible to admins, but never enables sends or writes a repair.
+    const auditCount = (await db.collection('sanad_config_audit').get()).size;
+    for (const corrupt of [
+      { ...DEFAULT_DAILY_CONFIG, enabled: 'true', sendEnabled: true },
+      { ...DEFAULT_DAILY_CONFIG, enabled: true, sendEnabled: true, autopilotEnabled: true, statusPageEnabled: true,
+        minGapMinutes: 25, maxGapMinutes: 8, updatedBy: 'PRIVATE CONFIG' },
+    ]) {
+      await db.doc('sanad_config/daily').set(corrupt);
+      const invalidResponse = await GET(request()); assert.equal(invalidResponse.status, 200);
+      const invalid = await invalidResponse.json();
+      assert.equal(invalid.configValid, false);
+      for (const key of ['enabled', 'sendEnabled', 'autopilotEnabled', 'statusPageEnabled']) assert.equal(invalid.config[key], false);
+      assert.doesNotMatch(JSON.stringify(invalid), /PRIVATE CONFIG/);
+      assert.deepEqual(await readDailyConfig(db), DEFAULT_DAILY_CONFIG);
+      const diagnostic = await runDigests(f.deps, { nowMs: atMs });
+      assert.equal(diagnostic.status, 'daily_disabled'); assert.equal(diagnostic.diagnostic, 'invalid_daily_config');
+      assert.equal(diagnostic.built, 0); assert.equal(diagnostic.queued, 0);
+      const send = await f.run(atMs, { sender: { kind: 'gmail', async send() { assert.fail('Invalid config must not send'); } } });
+      assert.equal(send.status, 'send_disabled'); assert.equal(send.sent, 0); assert.equal(send.dryRun, 0);
+      assert.equal(f.prepared.length, 0); assert.equal(f.sent.length, 0);
+      assert.deepEqual((await db.doc('sanad_config/daily').get()).data(), corrupt);
+      assert.equal((await db.collection('sanad_config_audit').get()).size, auditCount);
+      assert.equal((await db.collection('sanad_dry_sends').get()).size, 2);
+    }
+    await db.doc('sanad_config/daily').set(merged);
     // A separate project keeps count-only seed records out of builder tests.
     const simApp = initializeApp({ projectId: `demo-daily-sim-${randomUUID().slice(0, 8)}` }, 'daily-sim');
     try {

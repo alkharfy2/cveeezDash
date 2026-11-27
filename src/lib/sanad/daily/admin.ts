@@ -4,7 +4,8 @@ import { nextCairoYmd, readAllocConfig } from '../alloc/config';
 import { allocationCustomerLabel } from '../alloc/presentation';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
-import { readDailyConfig } from './config';
+import { readDailyConfigWithStatus } from './config';
+import { tariffExpiryWarnings } from '../budget/tariffs';
 
 export function validDailyDay(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T12:00:00Z`))
@@ -34,9 +35,9 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     if (other) skippedByReason.other = other;
     return { built, skipped, skippedByReason, delivered };
   }
-  const [config, hours, runtime, digests, summaries, approvedWaiting, sentToday, dryToday, needsReview,
+  const [configRead, hours, runtime, digests, summaries, approvedWaiting, sentToday, dryToday, needsReview,
     ambiguous, kitsDelivered, suppressedAdded, releasesPending, autopilotCustomers, alertCount, reviewRows, alertRows] = await Promise.all([
-    readDailyConfig(db), readAllocConfig(db), readSanadRuntimeFresh(env, db), turns('sanad_digests'), turns('sanad_summaries'),
+    readDailyConfigWithStatus(db), readAllocConfig(db), readSanadRuntimeFresh(env, db), turns('sanad_digests'), turns('sanad_summaries'),
     count(allocations.where('state', '==', 'reserved').where('channel', '==', 'email').where('approvedAtMs', '!=', null)),
     count(range('sanad_allocations', 'consumedAtMs').where('channel', '==', 'email').where('state', '==', 'consumed')),
     count(range('sanad_dry_sends', 'atMs')), count(review), count(review.where('state', '==', 'authorised')),
@@ -57,12 +58,14 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     rows.forEach(row => labels.set(row.id, allocationCustomerLabel(row.data() as Partial<Conversation> | undefined)));
   }
   const customer = (id: unknown) => typeof id === 'string' ? labels.get(id) ?? allocationCustomerLabel(undefined) : allocationCustomerLabel(undefined);
-  return { ymd, config: { enabled: config.enabled, sendEnabled: config.sendEnabled, autopilotEnabled: config.autopilotEnabled,
+  const { config, valid } = configRead;
+  return { ymd, configValid: valid, config: { enabled: config.enabled, sendEnabled: config.sendEnabled, autopilotEnabled: config.autopilotEnabled,
     statusPageEnabled: config.statusPageEnabled, testScope: config.testScope, digestAtLocal: config.digestAtLocal,
     summaryAtLocal: config.summaryAtLocal, summaryUntilLocal: config.summaryUntilLocal,
     minGapMinutes: config.minGapMinutes, maxGapMinutes: config.maxGapMinutes,
     workStartLocal: hours.workStartLocal, workEndLocal: hours.workEndLocal, ackDeadlineLocal: hours.ackDeadlineLocal },
   runtime: { enabled: runtime.enabled, dryRun: runtime.dryRun, killed: runtime.killed }, digests, summaries,
+  tariffWarnings: tariffExpiryWarnings(Date.now()),
   queue: { approvedWaiting, sentToday, dryToday, needsReview, ambiguous,
     items: reviewRows.docs.map(row => ({ customer: customer(row.data().convId),
       ambiguous: row.data().state === 'authorised',

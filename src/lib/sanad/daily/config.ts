@@ -27,14 +27,19 @@ export function parseDailyConfig(raw: unknown): DailyValidation {
   return parsed.success ? { ok: true, config: parsed.data }
     : { ok: false, errors: parsed.error.issues.map(e => `${e.path.join('.')}: ${e.message}`) };
 }
-export async function readDailyConfig(db: Firestore, tx?: Transaction): Promise<DailyConfig> {
+/** Missing settings use valid disabled defaults; malformed stored settings fail closed. */
+export async function readDailyConfigWithStatus(db: Firestore, tx?: Transaction): Promise<{ valid: boolean; config: DailyConfig }> {
   const ref = db.doc('sanad_config/daily'), snap = await (tx ? tx.get(ref) : ref.get());
   if (snap.exists) {
     const parsed = parseDailyConfig(snap.data());
-    if (parsed.ok) return parsed.config;
+    if (parsed.ok) return { valid: true, config: parsed.config };
     sanadLog.warn('daily', 'Invalid stored daily config; using defaults');
+    return { valid: false, config: { ...DEFAULT_DAILY_CONFIG } };
   }
-  return { ...DEFAULT_DAILY_CONFIG };
+  return { valid: true, config: { ...DEFAULT_DAILY_CONFIG } };
+}
+export async function readDailyConfig(db: Firestore, tx?: Transaction): Promise<DailyConfig> {
+  return (await readDailyConfigWithStatus(db, tx)).config;
 }
 /** Admin settings only; a single-switch patch merges inside the audited transaction. */
 export async function saveDailyConfig(db: Firestore, input: unknown, opts: { by: string; nowMs: number; onlySwitch?: DailySwitch }): Promise<DailyValidation> {

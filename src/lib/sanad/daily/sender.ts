@@ -10,6 +10,7 @@ export interface SanadMailMessage {
 }
 export type SanadSendOutcome = { result: 'sent'; providerRef: string }
   | { result: 'aborted'; code: string }
+  | { result: 'retryable_rejection'; code: string; retryAtMs: number }
   | { result: 'failed_definite'; code: string } | { result: 'ambiguous'; code: string };
 export type GmailGrant = { generation: number; subHash: string };
 export type SanadPreflight = { ok: true; grant?: GmailGrant } | { ok: false; code: string };

@@ -100,6 +100,42 @@ async function scenario(label: string, test: (f: Awaited<ReturnType<typeof fixtu
 }
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped daily digest emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  for (const enabled of [true, false]) await scenario(`shared policy reads are ${enabled ? 'one' : 'zero'} per run with autopilot ${enabled ? 'enabled' : 'disabled'}`, async f => {
+    await f.db.doc('sanad_config/daily').update({ autopilotEnabled: enabled });
+    for (let n = 0; n < 3; n++) {
+      const c = await f.customer(); await c.item();
+      // Leave delivery for a later tick so this measures only builder policy reads.
+      await c.ref.update({ lease: { owner: 'synthetic-busy-turn', untilMs: nowMs + 600_000 } });
+    }
+    let policyReads = 0, subscriptionReads = 0;
+    const db = new Proxy(f.db, { get(target, key) {
+      if (key === 'doc') return (path: string) => {
+        if (path === 'sanad_config/match') policyReads++;
+        if (path.startsWith('sanad_subscriptions/')) subscriptionReads++;
+        return target.doc(path);
+      };
+      const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    const result = await runDigests({ ...f.deps, db }, { nowMs });
+    assert.equal(result.built, 3); assert.equal(policyReads, enabled ? 1 : 0);
+    assert.equal(subscriptionReads, enabled ? 3 : 0);
+  });
+  await scenario('delayed final preparation exhausts budget without publishing an incomplete customer digest', async f => {
+    const c = await f.customer(); await c.item();
+    const prepare = f.deps.prepare!, realNow = Date.now;
+    let clockMs = realNow();
+    f.deps.prepare = async (...args) => { const record = await prepare(...args); clockMs += 1001; return record; };
+    Date.now = () => clockMs;
+    try {
+      const result = await f.run({ budgetMs: 1000 });
+      assert.equal(result.status, 'partial'); assert.equal(result.prepared, 1); assert.equal(result.built, 0);
+    } finally { Date.now = realNow; }
+    assert(!(await c.digestRef.get()).exists);
+    assert.equal((await f.db.collection('sanad_outbox').get()).size, 0);
+    assert.equal((await f.db.collection('sanad_digest_builds').get()).size, 0);
+    f.deps.prepare = prepare;
+    await f.run(); assert.equal((await c.digest()).items.length, 1);
+  });
   await scenario('off config is one read and zero writes; config save is audited', async f => {
     await f.db.doc('sanad_config/daily').set({ enabled: false });
     let reads = 0;

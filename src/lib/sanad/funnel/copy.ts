@@ -2,6 +2,7 @@ import type { HandoffReason, PreviewResult } from './types';
 import type { DigestItem, DigestReply, Summary, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
+import { stripInvisibleMarks } from '@/lib/funnel/arabic';
 
 export const ROUTING_QUESTION = 'أهلاً بيك 👋 معاك سند، مساعد CVeeez للوظايف.\nحضرتك بتدوّر على شغل ولا عايز تعمل CV؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV';
 export const ROUTING_REASK = 'معلش مفهمتش 🙏 ابعت 1 لو بتدوّر على شغل، أو 2 لو عايز تعمل CV';
@@ -117,9 +118,12 @@ function localTimeAr(hhmm: string): string {
   const period = hour === 0 ? 'بالليل' : hour < 6 ? 'الفجر' : hour < 12 ? 'الصبح' : hour < 15 ? 'الضهر' : hour < 18 ? 'العصر' : 'بالليل';
   return `الساعة ${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''} ${period}`;
 }
+const dailyDisplayText = (text: string) => stripInvisibleMarks(text).replace(/\s+/g, ' ');
 export function digestTextAr(items: readonly DigestItem[]): string {
   const deadline = items.map(item => item.replyDeadlineLocal ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal).sort()[0] ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal;
-  const line = (item: DigestItem) => Array.from(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`.replace(/[\r\n\s]+/g, ' ')).slice(0, 80).join('') + (item.auto ? ' (هيتبعت تلقائي)' : '');
+  const line = (item: DigestItem) => Array.from(dailyDisplayText(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`)).slice(0, 80).join('')
+    + (item.channel === 'email' && item.destinationDomain ? ` — هيتبعت على: ${dailyDisplayText(item.destinationDomain)}` : '')
+    + (item.auto ? ' (هيتبعت تلقائي)' : '');
   return [`وظايف النهارده (${items.length}):`, ...items.map(line),
     ...(items.some(i => i.auto) ? ['الوظايف المعلّمة تلقائي هتتقدّم بعد ساعتين من وصول الرسالة دي ليك، إلا لو تبعت «الغي» ورقمها (مثلاً «الغي 2»)، أو «لا» لإلغاء الكل. ابعت أرقام الباقي للموافقة عليها.']
       : [`ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد ${localTimeAr(deadline)}.`])].join('\n');
@@ -148,9 +152,12 @@ export function kitSubmissionReplyAr(n: number, result: 'recorded' | 'already' |
     : result === 'already' ? `تقديمك على رقم ${n} متسجل قبل كده.` : `مش لاقي ملف تقديم وصلك برقم ${n} في آخر 14 يوم.`;
 }
 const summaryLine = (item: { n: number; title: string; employerLabel: string }) =>
-  `${item.n}. ${item.title.replace(/\s+/g, ' ').slice(0, 80)} — ${item.employerLabel.replace(/\s+/g, ' ').slice(0, 60)}`;
+  `${item.n}. ${dailyDisplayText(item.title).slice(0, 80)} — ${dailyDisplayText(item.employerLabel).slice(0, 60)}`;
 export function bounceClarifyAr(sent: readonly SummarySent[]): string {
   return ['أنهي إيميل رجع؟ ابعت رقمه من آخر ملخص:', ...sent.map(summaryLine)].join('\n');
+}
+export function summaryGmailReconnectAr(): string {
+  return `ربط Gmail انتهت صلاحيته، وطلبات التقديم اللي وافقت عليها مستنية لحد ما تربطه تاني.\n${GMAIL_CONNECT_HINT}`;
 }
 export function summaryTextAr(summary: Summary): string {
   const lines = ['ملخص النهارده:'];

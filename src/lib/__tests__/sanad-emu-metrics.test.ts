@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mock } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { cairoAt } from '../sanad/alloc/config';
@@ -11,6 +12,9 @@ const DAY = 86_400_000, nowMs = cairoAt('2026-11-26', '20:00'), SESSION = 'gw_cv
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped metrics emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
   const projectId = `demo-metrics-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId }, projectId);
+  let cacheClock = Date.now();
+  mock.method(Date, 'now', () => cacheClock);
+  const expireCache = () => { cacheClock += 30_001; };
   try {
     const db = getFirestore(app);
     const period = (startMs: number, endMs: number, kind = 'new', interview = false) => ({ activationId: 'a', planId: 'p', priceEgp: 990, startMs, endMs, kind, by: 'staff',
@@ -57,10 +61,15 @@ async function main() {
     }
 
     // Before today's allocation run completes, today is left out (it would read as a day with no jobs).
-    const early = await metricsView(db, nowMs);
+    const [early, concurrent] = await Promise.all([metricsView(db, nowMs), metricsView(db, nowMs)]);
+    assert.strictEqual(concurrent, early, 'concurrent requests share one metrics load');
     assert.equal(early.o1.days[0].ymd, '2026-11-25');
     await db.doc('sanad_alloc_runs/2026-11-26').set({ state: 'complete' });
+    assert.strictEqual(await metricsView(db, nowMs + 1), early, 'repeated requests reuse cached results and asOfMs');
+    assert.equal(early.asOfMs, nowMs);
+    expireCache();
     const m = await metricsView(db, nowMs);
+    assert.notStrictEqual(m, early, 'expiry refreshes the metrics');
     assert.equal(m.subscribers.active, 2); assert.equal(m.subscribers.total, 3, 'the staff test subscriber is out of the live view');
     const today = m.o1.days[0];
     assert.equal(today.ymd, '2026-11-26'); assert.equal(today.subscribers, 2); assert.equal(today.email, 2); assert.equal(today.kit, 3);
@@ -80,6 +89,7 @@ async function main() {
     assert.equal(m.killCriteria.earlySignalBelow4pct, false);
     // One day at 3 per subscriber breaks the run.
     await alloc('c1', { digestYmd: '2026-11-26', channel: 'kit', state: 'reserved' });
+    expireCache();
     const after = await metricsView(db, nowMs);
     assert.equal(after.o1.days[0].perSubscriber, 3); assert.equal(after.killCriteria.supplyBelowSeats, false);
     const test = await metricsView(db, nowMs, { scope: 'test' });
@@ -89,8 +99,70 @@ async function main() {
     assert.equal(m.o7.mediansMs.consentToCv, 1000);
     assert.equal(test.o7.counts.started, 4); assert.equal(test.o7.counts.cv_received, 4);
     assert.equal(test.o7.mediansMs.consentToCv, 10_000);
+    assert.strictEqual(await metricsView(db, nowMs), after, 'loading test scope does not replace the live cache');
+    const otherSession = await metricsView(db, nowMs, { session: 'other-session' });
+    assert.equal(otherSession.number.count, 0, 'number sessions have separate cache entries');
+    assert.equal(after.number.count, 12);
+    console.log('✓ repeated/concurrent metrics reuse results; expiry, live/test and session isolation');
+
+    // Seed capped inputs in batches so this remains an emulator-only suite.
+    const seed = async (collection: string, prefix: string, total: number, data: (i: number) => Record<string, unknown>) => {
+      for (let offset = 0; offset < total; offset += 400) {
+        const batch = db.batch();
+        for (let i = offset; i < Math.min(offset + 400, total); i++) batch.set(db.collection(collection).doc(`${prefix}${i}`), data(i));
+        await batch.commit();
+      }
+    };
+    await seed('sanad_allocations', 'history_', 476, () => ({ convId: 'c1', scope: 'live', channel: 'email',
+      state: 'consumed', consumedAtMs: c1Start + DAY }));
+    expireCache();
+    const history501 = await metricsView(db, nowMs);
+    assert.equal(history501.o4.cohorts.find(c => c.sends > 0)!.sends, 501, 'a customer history is no longer cut off at 500');
+    assert.equal(history501.o4.truncated, false);
+    await seed('sanad_allocations', 'overflow_history_', 9500, () => ({ convId: 'c1', scope: 'live', channel: 'email',
+      state: 'consumed', consumedAtMs: c1Start + DAY }));
+    expireCache();
+    const historyOverflow = await metricsView(db, nowMs);
+    assert.equal(historyOverflow.o4.truncated, true, '10,001 consumed rows flag the bounded collection sample');
+    assert.equal(historyOverflow.o4.cohorts.find(c => c.sends > 0)!.sends, 10_000, 'the sentinel is excluded');
+    assert.equal(historyOverflow.killCriteria.earlySignalBelow4pct, null, 'an incomplete history cannot decide a kill criterion');
+    assert(historyOverflow.o4.cohorts.every(c => c.belowTarget === null && !c.ownerReview));
+
+    // Seven daily rows already exist (including a test row): hit the exact cap before overflowing.
+    await seed('sanad_allocations', 'daily_', 1993, () => ({ convId: 'c1', digestYmd: '2026-11-26', scope: 'live', channel: 'kit' }));
+    expireCache();
+    assert.equal((await metricsView(db, nowMs)).o1.truncated, false, 'exactly 2,000 daily rows are complete');
+    await seed('sanad_allocations', 'daily_overflow_', 1, () => ({ convId: 'c1', digestYmd: '2026-11-26', scope: 'live', channel: 'kit' }));
+    expireCache();
+    const dailyOverflow = await metricsView(db, nowMs);
+    assert.equal(dailyOverflow.o1.truncated, true, '2,001 daily rows flag supply metrics');
+    assert.equal(dailyOverflow.o1.days[0].truncated, true);
+    assert.equal(dailyOverflow.killCriteria.supplyBelowSeats, null);
+
+    // 21 existing events + 4,980 simulator events: truncation survives live scope filtering.
+    await seed('sanad_funnel_events', 'overflow_', 4980, () => ({ convId: 'simulator', name: 'started',
+      atMs: nowMs - 1000, transport: 'sim' }));
+    await seed('sanad_tailored', 'review_', 200, i => ({ status: 'needs_review', createdAtMs: nowMs - i }));
+    expireCache();
+    const funnelOverflow = await metricsView(db, nowMs);
+    assert.equal(funnelOverflow.o7.truncated, true, '5,001 events remain partial after scope filtering');
+    assert(funnelOverflow.o7.counts.started < 5000);
+    assert.equal(funnelOverflow.ops.truncated, true, '201 review rows flag the oldest-row sample');
+
+    // Four existing subscriptions + 996 = exactly the cap; one more must flag every dependent section.
+    await seed('sanad_subscriptions', 'limit_', 996, i => ({ convId: `limit_${i}`, status: 'active', test: true,
+      periods: [period(nowMs - DAY, nowMs + DAY)], endsAtMs: nowMs + DAY }));
+    expireCache();
+    assert.equal((await metricsView(db, nowMs)).subscribers.truncated, false);
+    await sub('subscription_overflow', [period(nowMs - DAY, nowMs + DAY)], 'active', true);
+    expireCache();
+    const subsOverflow = await metricsView(db, nowMs);
+    for (const section of [subsOverflow.subscribers, subsOverflow.o1, subsOverflow.o2, subsOverflow.o3, subsOverflow.o4, subsOverflow.o6]) {
+      assert.equal(section.truncated, true, '1,001 subscriptions flag all dependent metrics before scope filtering');
+    }
+    console.log('✓ sentinel caps: subscriptions, daily allocations, consumed history, scoped funnel and review queue');
     console.log('✓ funnel metrics isolate live customers from simulator and marked test conversations');
     console.log('✓ metrics: O1 per working day, O2/O3 unknowns apart, O4 day-14 cutoff, spend, 99 counter, kill criteria');
-  } finally { await deleteApp(app); }
+  } finally { mock.restoreAll(); await deleteApp(app); }
 }
 main().catch(error => { console.error(error); console.error('Metrics emulator suite failed'); process.exitCode = 1; });
