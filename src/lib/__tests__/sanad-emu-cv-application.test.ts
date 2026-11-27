@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getFirestore, Query, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import { validationMaster, validationBrief } from './sanad-cv-validation-helpers';
 import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
 import { prepareApplication, readTailored, SANAD_TAILORED_COLLECTION, applicationContentHash, type ApplicationDeps } from '../sanad/cv/application';
@@ -57,7 +57,7 @@ async function main() {
     const ready = await prepare('ready');
     assert.equal(ready.status, 'ready'); assert(ready.cv?.fileId); assert(ready.email); assert.equal(ready.kit, null);
     assert.deepEqual(ready.cv.gate.warnings, ['arabic_visual_text_layer']); assert(ready.validation?.ok);
-    assert(ready.cv.gate.engines.pdfjs.ok && ready.cv.gate.engines.poppler.ok); assert.equal(ready.cv.gate.disagreement, false);
+    assert.deepEqual(Object.keys(ready.cv.gate).sort(), ['ok', 'pages', 'problems', 'minFontPt', 'warnings'].sort());
     assert.equal(ready.contentHash, applicationContentHash(ready));
     const puts = blobStore.calls.put.length, rendered = renders, gated = gates;
     await db.doc(`${SANAD_TAILORED_COLLECTION}/ready_app`).update({ approval: { contentHash: ready.contentHash, atMs: nowMs, by: 'customer' } });
@@ -147,6 +147,40 @@ async function main() {
     const concurrent = await Promise.all([prepare('race-a'), prepare('race-b')]);
     assert(concurrent.every(r => r.status === 'needs_review' && r.reviewReasons.includes('first_three')));
     assert(concurrent.every(r => r.reviewReasons.filter(x => x === 'first_three').length === 1));
+    // APP-1: mixed history and a previously ready current application never inflate the bounded count.
+    for (const earlier of [2, 3, 40]) {
+      const id = `bounded-${earlier}`;
+      await seed(id, { earlier });
+      const batch = db.batch();
+      for (let n = 0; n < 80; n++) batch.set(db.doc(`${SANAD_TAILORED_COLLECTION}/${id}_mixed_${n}`),
+        { convId: id, status: n % 2 ? 'blocked' : 'needs_review', customerText: 'synthetic-private-history' });
+      batch.set(db.doc(`${SANAD_TAILORED_COLLECTION}/${id}_app`), { convId: id, status: 'ready' });
+      await batch.commit();
+      let queryReads = 0;
+      const expectedQuery = db.collection(SANAD_TAILORED_COLLECTION).where('convId', '==', id)
+        .where('status', '==', 'ready').select('status').limit(3);
+      const boundedDb = new Proxy(db, { get(target, key) {
+        if (key === 'runTransaction') return (fn: Parameters<Firestore['runTransaction']>[0]) => target.runTransaction(async tx =>
+          fn(new Proxy(tx, { get(transaction, operation) {
+            if (operation === 'get') return async (ref: DocumentReference | Query) => {
+              if (ref instanceof Query) {
+                assert(ref.isEqual(expectedQuery), 'APP-1-ready-query-projects-status-and-limits-three');
+                const snap = await transaction.get(ref); queryReads++;
+                assert.equal(snap.size, Math.min(earlier, 3));
+                assert(snap.docs.every(d => d.id !== `${id}_app`), 'APP-1-current-placeholder-is-not-ready');
+                for (const d of snap.docs) assert.deepEqual(d.data(), { status: 'ready' });
+                return snap;
+              }
+              return transaction.get(ref);
+            };
+            const value = Reflect.get(transaction, operation); return typeof value === 'function' ? value.bind(transaction) : value;
+          } })));
+        const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+      } }) as Firestore;
+      const result = await prepare(id, { db: boundedDb });
+      assert(queryReads > 0); assert.equal(result.reviewReasons.includes('first_three'), earlier < 3);
+      assert.equal(result.status, earlier < 3 ? 'needs_review' : 'ready');
+    }
     // K3 sample: deterministic by application id, on top of the first three; a reviewer's approval of the same bytes
     // survives a re-preparation, while different bytes need a new review.
     await db.doc('sanad_config/review').set({ samplePct: 100 });
@@ -204,6 +238,42 @@ async function main() {
     await seed('gate-error');
     assert.equal((await prepare('gate-error', { gate: async () => { throw new Error('synthetic'); } })).status, 'blocked');
     assert.equal((await prepare('gate-error')).status, 'ready', 'F8-transient-gate-error-retries');
+    // APP-2: distinct stages/classes/statuses survive without arbitrary exception text or properties.
+    const diagnostics: string[] = [], originalError = console.error;
+    console.error = (...args: unknown[]) => { diagnostics.push(args.join(' ')); };
+    try {
+      await seed('brief-error');
+      const briefError = Object.assign(new TypeError('synthetic-customer-private-text'), { status: 429, body: 'synthetic-private-response' });
+      const failedBrief = await prepare('brief-error', { buildBrief: async () => { throw briefError; } });
+      assert(failedBrief.reasons.includes('prepare_error'));
+      await seed('render-error');
+      const failedRender = await prepare('render-error', { render: async () => { throw new RangeError('synthetic-customer-private-text'); } });
+      assert(failedRender.reasons.includes('compose_validate_gate_error'));
+      await seed('unknown-error');
+      await prepare('unknown-error', { render: async () => { throw Object.assign(new Error('synthetic-customer-private-text'),
+        { name: 'synthetic-private-class', status: 'synthetic-private-status', code: 'synthetic-private-code' }); } });
+    } finally { console.error = originalError; }
+    assert.equal(diagnostics.length, 3);
+    assert(diagnostics[0].includes('brief-error_app') && diagnostics[0].includes('"stage":"brief"')
+      && diagnostics[0].includes('"errorClass":"TypeError"') && diagnostics[0].includes('"status":429'));
+    assert(diagnostics[1].includes('render-error_app') && diagnostics[1].includes('"stage":"render"')
+      && diagnostics[1].includes('"errorClass":"RangeError"'));
+    assert(diagnostics[2].includes('"errorClass":"Error"') && diagnostics[2].includes('"status":null'));
+    assert(!diagnostics.join('\n').includes('synthetic-private'));
+    assert(!diagnostics.join('\n').includes('synthetic-customer-private-text'));
+    // REQ-F2: MIME subject constraints apply before publication/upload, including bracketed literals.
+    for (const [id, subjectInstruction] of [
+      ['subject-injection', '[Mechanical Engineer\r\nBcc: synthetic@example.test]'],
+      ['subject-nul', '[Mechanical\0Engineer]'],
+      ['subject-length', `[${'x'.repeat(299)}]`],
+    ]) {
+      await seed(id);
+      const uploads = blobStore.calls.put.length;
+      const invalid = await prepare(id, { buildBrief: async () => ({ ...brief, subjectInstruction }) });
+      assert.equal(invalid.status, 'blocked'); assert(invalid.reasons.includes('invalid_subject'));
+      assert.equal(invalid.email, null); assert.equal(invalid.approval, null); assert.equal(blobStore.calls.put.length, uploads);
+      assert.equal((await db.doc(`${SANAD_TAILORED_COLLECTION}/${id}_app`).get()).data()?.status, 'blocked');
+    }
     // E3/F9: emulate a worker dying at publication, after staging the new file.
     await seed('crash'); const original = await prepare('crash');
     await conversationRef(db, 'crash').update({ 'state.onboarding.answers.salaryFloorEgp': 4321 });

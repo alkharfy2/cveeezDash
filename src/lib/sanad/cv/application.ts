@@ -25,6 +25,7 @@ import { attachModelPieces } from './model-piece';
 import { approvedMasterTranslations } from './translate';
 import type { SanadLlmProvider } from '../llm/types';
 import { inSample, readReviewConfig } from '../review/config';
+import { sanadLog } from '../redact';
 
 export const SANAD_TAILORED_COLLECTION = 'sanad_tailored';
 export interface TailoredRecord {
@@ -35,7 +36,8 @@ export interface TailoredRecord {
   applicationId: string; allocId: string; allocVersion: number; convId: string; scope: 'live' | 'test';
   channel: 'email' | 'kit'; postingId: string; vacancyId: string;
   masterVersion: number; masterHash: string; briefTextHash: string; selectionHash: string;
-  cv: { fileId: string; sha256: string; pages: number; lang: 'ar' | 'en'; gate: Awaited<ReturnType<typeof checkCvPdf>> } | null;
+  cv: { fileId: string; sha256: string; pages: number; lang: 'ar' | 'en';
+    gate: Pick<Awaited<ReturnType<typeof checkCvPdf>>, 'ok' | 'pages' | 'problems' | 'minFontPt' | 'warnings'> } | null;
   email: { subject: ComposedText; body: ComposedText; words: number } | null;
   kit: { cover: ComposedText; applyUrl: string } | null;
   validation: { validatorVersion: string; ok: boolean; violations: unknown[]; atMs: number } | null;
@@ -62,6 +64,17 @@ export interface ApplicationDeps extends BriefDeps {
   buildBrief?: typeof buildJobBrief; render?: typeof renderTailoredPdf; gate?: typeof checkCvPdf;
 }
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+/** Never copy exception messages, stacks, bodies or arbitrary class names into logs. */
+function logPreparationError(applicationId: string, stage: string, error: unknown): void {
+  let errorClass = 'unknown', status: number | null = null;
+  try {
+    if (error instanceof Error) errorClass = ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError',
+      'SanadBudgetDenied', 'SanadMimeError', 'AbortError', 'TimeoutError'].includes(error.name) ? error.name : 'Error';
+    const candidate = error && typeof error === 'object' && 'status' in error ? error.status : null;
+    if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) status = candidate;
+  } catch { /* Untrusted exception properties may throw; keep the safe fallback. */ }
+  sanadLog.error('application', 'preparation_failed', { applicationId, stage, errorClass, status });
+}
 export function applicationContentHash(record: Pick<TailoredRecord, 'email' | 'kit' | 'cv'>): string {
   return sha(canonical({ subject: record.email?.subject.text ?? '', body: record.email?.body.text ?? '',
     cover: record.kit?.cover.text ?? '', cv: record.cv?.sha256 ?? '', applyUrl: record.kit?.applyUrl ?? '' }));
@@ -127,26 +140,30 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   const isBlocked = () => record.status === 'blocked';
   let brief: Awaited<ReturnType<typeof buildJobBrief>> | undefined;
   let selection: ReturnType<typeof tailorFromMaster> | undefined;
+  let stage = 'inputs';
   try {
     if (!master || doc?.status !== 'approved' || doc.approval?.hash !== master.hash || doc.approval.version !== master.version)
       block('master_not_approved');
     else if (!conv || subjectId !== doc.subjectId || conv.purge || conv.state.erasureRequestedAtMs !== null) block('subject_unavailable');
     else if (conv.state.stoppedAtMs !== null) block('stopped');
     else {
+      stage = 'brief';
       brief = await (deps.buildBrief ?? buildJobBrief)(deps, alloc.sourcePostingId, { nowMs });
       record.briefTextHash = brief.textHash;
       if (!post || brief.textHash !== jobTextHash(post.description)) block('posting_changed');
       else if (alloc.channel === 'email' && !brief.parseOk) block('brief_unparsed');
       else {
+        stage = 'selection';
         selection = tailorFromMaster(master, brief, { years });
         // Preparation targets the employer's language even when the copy-only layer preferred the master language.
         selection.lang = compositionLanguage(brief); refreshSelection(selection, master); record.selectionHash = selection.hash;
         record.coverage.before = jobCoverage(master, master.sections, brief);
       }
     }
-  } catch { block('prepare_error'); }
+  } catch (error) { logPreparationError(alloc.applicationId, stage, error); block('prepare_error'); }
   // Includes metadata, answers, all brief fields and the clock-dependent page rule, not merely description hashes.
-  record.inputHash = sha(canonical({ version: 'application-i-review-1', alloc: allocInput(alloc), master: doc ?? null, post: post ?? null,
+  // Reprepare older snapshots so subject checks and the codes-only gate projection also apply to cached records.
+  record.inputHash = sha(canonical({ version: 'application-i-review-2', alloc: allocInput(alloc), master: doc ?? null, post: post ?? null,
     conversation: conversationInput(conv), brief: brief ?? null, selection: selection?.hash ?? null,
     modelLayerEnabled, promptVersion: MODEL_LAYER_PROMPT_VERSION,
     maxPages: master ? maxPagesFor(years, master, nowMs) : null }));
@@ -203,6 +220,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   let uploaded: string | null = null, pdf: Uint8Array | null = null;
   try {
     if (!isBlocked() && master && brief && selection) {
+      stage = 'translation';
       const approvedTranslations = approvedMasterTranslations(doc!, selection.lang);
       const missingTranslation = selection.needsTranslation.some(id => !approvedTranslations[id]);
       if (missingTranslation) {
@@ -210,6 +228,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
       } else {
         record.translationHash = selection.needsTranslation.length ? sha(canonical(approvedTranslations)) : null;
         const codeSelectionHash = selection.hash;
+        stage = 'model';
         const model = await runOrReuseModelLayer({ db, env: deps.env, providers: deps.modelProviders ?? deps.providers,
           modelLayerEnabled, beforeAttempt: async () => {
             await db.runTransaction(async tx => {
@@ -231,11 +250,14 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
         let gate: Awaited<ReturnType<typeof checkCvPdf>> | null = null;
         // Initial render plus at most three trim/re-render attempts.
         for (let attempt = 0; attempt <= 3; attempt++) {
+          stage = 'validation';
           const validation = validateTailoredCv({ master, selection, lang: selection.lang, approvedTranslations });
           violations.push(...validation.violations);
           if (!validation.ok) { block('validator'); break; }
+          stage = 'render';
           const rendered = await (deps.render ?? renderTailoredPdf)(master, selection, { years, nowMs, approvedTranslations });
           pdf = Uint8Array.from(rendered.pdf);
+          stage = 'gate';
           gate = await (deps.gate ?? checkCvPdf)(pdf, { strings: expectedPrintedStrings(master, selection, selection.lang, approvedTranslations),
             identifiers: expectedPrintedIdentifiers(master, selection, selection.lang, approvedTranslations),
             labels: presetLabels(selection.lang), maxPages: maxPagesFor(years, master, nowMs) });
@@ -255,9 +277,11 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
         ].map(([key, piece]) => [key, { status: piece?.ok ? 'used' : 'fell_back', violations: piece?.violations ?? [] }]));
         record.coverage.after = jobCoverage(master, selection.sections, brief, { lang: selection.lang, generated: selection.generated,
           approvedTranslations, certificationsBeforeEducation: selection.certificationsBeforeEducation });
-        // Retain gate diagnostics (including warnings) even on a blocked render; no file is published yet.
-        if (gate && pdf) record.cv = { fileId: '', sha256: sha(pdf), pages: gate.pages, lang: selection.lang, gate };
+        // Persist codes only, including review warnings; extracted text and engine payloads stay transient.
+        if (gate && pdf) record.cv = { fileId: '', sha256: sha(pdf), pages: gate.pages, lang: selection.lang,
+          gate: { ok: gate.ok, pages: gate.pages, problems: gate.problems, minFontPt: gate.minFontPt, warnings: gate.warnings } };
         if (!isBlocked()) {
+          stage = 'composition';
           const lang = compositionLanguage(brief), ctx = { answers, masterAnswers: doc!.answers, lang };
           const fields = answerRequestedFields(brief, ctx); record.needsAnswer = fields.needsAnswer;
           const input = { master, selection, brief, years, variantSeed: alloc.applicationId, approvedTranslations };
@@ -291,6 +315,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
         }
         record.validation = { validatorVersion: 'val-v1', ok: !violations.length && !isBlocked(), violations, atMs: nowMs };
         if (!isBlocked() && record.cv && pdf) {
+          stage = 'storage';
           const stored = await storeFile({ db, store: deps.blobStore }, { kind: alloc.channel === 'kit' ? 'kit' : 'pdf', subjectKey: subjectId, bytes: pdf, contentType: 'application/pdf' });
           uploaded = stored.fileId ?? null;
           if (uploaded) {
@@ -305,7 +330,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
         }
       }
     }
-  } catch { block('compose_validate_gate_error'); }
+  } catch (error) { logPreparationError(alloc.applicationId, stage, error); block('compose_validate_gate_error'); }
   if (record.status === 'blocked' && record.validation) record.validation.ok = false;
   record.contentHash = applicationContentHash(record);
   let published = false;
@@ -316,7 +341,9 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
       const [latest, a, m, c, p, subject, earlier, file] = await Promise.all([
         tx.get(ref), tx.get(allocRef), tx.get(masterRef), tx.get(convRef), tx.get(postRef),
         subjectRef ? tx.get(subjectRef) : Promise.resolve(null),
-        tx.get(db.collection(SANAD_TAILORED_COLLECTION).where('convId', '==', alloc.convId)),
+        // The current record is blocked/preparing under our token, so it cannot consume a ready slot.
+        tx.get(db.collection(SANAD_TAILORED_COLLECTION).where('convId', '==', alloc.convId)
+          .where('status', '==', 'ready').select('status').limit(3)),
         uploaded ? tx.get(db.collection(SANAD_FILES_COLLECTION).doc(uploaded)) : Promise.resolve(null),
       ]);
       if ((latest.data() as Stored | undefined)?.preparation?.token !== token) throw new Error('Stale preparation fence');
