@@ -27,7 +27,7 @@ function failure() {
 }
 /** Reviewers see customer CVs: only the configured reviewers (آيات, آية) and admins pass. */
 async function reviewerOnly(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   const db = getAdminDb(), config = await readReviewConfig(db);
   if (op.role !== 'admin' && !isReviewer(config, op.uid)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
@@ -56,14 +56,14 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  let input: unknown;
-  try { input = await request.json(); } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }
-  const parsed = inputSchema.safeParse(input);
-  if (!parsed.success) return NextResponse.json({ error: 'invalid_input' }, { status: 400 });
-  const body = parsed.data;
   try {
     const ctx = await reviewerOnly(request);
     if (ctx instanceof NextResponse) return ctx;
+    let input: unknown;
+    try { input = await request.json(); } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }
+    const parsed = inputSchema.safeParse(input);
+    if (!parsed.success) return NextResponse.json({ error: 'invalid_input' }, { status: 400 });
+    const body = parsed.data;
     const { db, op, admin } = ctx, nowMs = Date.now();
     if (body.action === 'decide') {
       const result = await decideReview(db, { applicationId: body.applicationId, contentHash: body.contentHash, verdict: body.verdict,

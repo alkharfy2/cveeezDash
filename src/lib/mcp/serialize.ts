@@ -8,6 +8,7 @@
  */
 
 import type { McpCollectionMeta } from './registry';
+import { isSanadProtectedConversation } from './sanad-policy';
 
 /** Hard cap on the characters a single tool result may return to the model. */
 export const MAX_RESULT_CHARS = 120000;
@@ -221,7 +222,7 @@ export function docToJson(
     || /^gateway_conversations\/[^/]+\/notes\/sanad_/.test(snap.ref.path)) {
     return { id: snap.id, _path: snap.ref.path, privacy: 'sanad', _redacted: true };
   }
-  const safeData = /^gateway_conversations\/[^/]+$/.test(snap.ref.path) && (data.sanad?.protected === true || data.sanad?.owner === 'sanad')
+  const safeData = /^gateway_conversations\/[^/]+$/.test(snap.ref.path) && isSanadProtectedConversation(data)
     ? { ...data, lastMessage: '[sanad private preview]' } : data;
   const serialized = toPlainJson(redactSecrets(safeData as Record<string, unknown>, meta));
   const fields = isObjectLike(serialized) ? (serialized as Record<string, unknown>) : {};

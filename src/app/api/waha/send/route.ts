@@ -7,6 +7,12 @@ import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId, gatewaySendAddress } from '@/lib/gateway/normalize';
 import { findLiveSessionForLabel, isSessionUnusableError, describeUnusableSession } from '@/lib/gateway/session-heal';
 import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
+import { canSeeConversation, type OwnableConversation } from '@/lib/whatsapp/ownership';
+import { canAccessConversationBrand, conversationBrand } from '@/lib/whatsapp/brand-access';
+import { resolveSanadRuntime, SANAD_RUNTIME_DOC } from '@/lib/sanad/config';
+import { readCustomerKill } from '@/lib/sanad/safety/kill';
+import { conversationIdFor } from '@/lib/sanad/funnel/ids';
+import type { GatewaySanadField } from '@/lib/sanad/gateway/ownership';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // WAHA seen+typing+send can take a few seconds (Phase-2 review M6)
@@ -31,6 +37,71 @@ export async function POST(request: NextRequest) {
   if (!conversationId) return NextResponse.json({ error: 'conversationId required' }, { status: 400 });
   if (!text) return NextResponse.json({ error: 'empty text' }, { status: 400 });
   if (text.length > 4096) return NextResponse.json({ error: 'text too long' }, { status: 400 });
+
+  // Load the conversation — it MUST already exist. This is the authorization anchor: operators can
+  // only reply to inbound gateway threads, never originate arbitrary outbound.
+  const convRef = getAdminDb().collection('gateway_conversations').doc(conversationId);
+  let convSnap;
+  try {
+    convSnap = await convRef.get();
+  } catch (e) {
+    // Uncaught, this threw the whole handler into a non-JSON 500, so the inbox fell back to its
+    // generic "الرسالة لم تُرسل" and a quota outage looked identical to a bad conversation id.
+    console.error('[waha-send] conversation lookup failed', e);
+    return NextResponse.json(
+      { error: toOperatorErrorMessage(e, 'تعذّر قراءة المحادثة — حاول تاني') },
+      { status: 503 },
+    );
+  }
+  if (!convSnap.exists) {
+    return NextResponse.json({ error: 'conversation not found' }, { status: 404 });
+  }
+  const conv = convSnap.data() as OwnableConversation & {
+    channelNumberId?: string; clientPhone?: string | null; clientLid?: string | null;
+    brandId?: string; channelNumberDisplay?: string; optedOut?: boolean; sanad?: GatewaySanadField;
+  };
+
+  if (!canSeeConversation({ ...conv, channel: 'gateway' }, auth)
+    || !canAccessConversationBrand({ ...auth.access, uid: auth.uid, role: auth.role },
+      conversationBrand('gateway', conv.brandId), conv)) {
+    return NextResponse.json({ error: 'مش مسموح لك ترد على المحادثة دي' }, { status: 403 });
+  }
+  // Human takeover and handoff replies remain allowed; only the customer's safety barriers apply.
+  if (conv.sanad) {
+    const sanad = conv.sanad;
+    if (conv.optedOut === true || sanad.stopped === true || sanad.stage === 'stopped'
+      || sanad.stopRequestedAtMs != null || sanad.stopInboundAtMs != null) {
+      return NextResponse.json({ error: 'مينفعش نبعت رسالة — العميل وقف رسايل سند' }, { status: 409 });
+    }
+    if (sanad.stage === 'erased' || sanad.erasureRequestedAtMs != null || sanad.erasureInboundAtMs != null) {
+      return NextResponse.json({ error: 'مينفعش نبعت رسالة — العميل طلب مسح بياناته من سند' }, { status: 409 });
+    }
+    try {
+      const db = getAdminDb();
+      // Staff replies remain possible while automation is disabled/dry, but a kill still applies.
+      const runtimeDoc = await db.doc(SANAD_RUNTIME_DOC).get();
+      if (resolveSanadRuntime(process.env, runtimeDoc.data() ?? null).killed
+        || await readCustomerKill(db, sanad.convId || conversationIdFor('gateway', conversationId))) {
+        return NextResponse.json({ error: 'مينفعش نبعت رسالة — الإرسال من سند موقوف للأمان' }, { status: 409 });
+      }
+    } catch (e) {
+      console.error('[waha-send] Sanad safety lookup failed', e);
+      return NextResponse.json(
+        { error: toOperatorErrorMessage(e, 'تعذّر التحقق من أمان الإرسال — حاول تاني') },
+        { status: 503 },
+      );
+    }
+  }
+
+  const session = String(conv.channelNumberId || '');
+  // الرقم لو موجود، وإلا عنوان الـlid — عملاء واتساب اللي WAHA مش كاشف رقمهم
+  // محادثتهم مفتوحة على الـlid، والرد لازم يمشي على نفس العنوان.
+  const address = gatewaySendAddress(conv);
+  const phone = normalizePhoneForConversationId(conv.clientPhone);
+  if (!session || !address) {
+    return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
+  }
+  const brandId = conv.brandId || 'unknown';
 
   // Idempotency: a client retry (or apiFetch re-send) reuses the same key → we send exactly once.
   // A create()-lock is atomic; ALREADY_EXISTS means the first attempt already sent it.
@@ -57,39 +128,6 @@ export async function POST(request: NextRequest) {
       );
     }
   }
-
-  // Load the conversation — it MUST already exist. This is the authorization anchor: operators can
-  // only reply to inbound gateway threads, never originate arbitrary outbound.
-  const convRef = getAdminDb().collection('gateway_conversations').doc(conversationId);
-  let convSnap;
-  try {
-    convSnap = await convRef.get();
-  } catch (e) {
-    // Uncaught, this threw the whole handler into a non-JSON 500, so the inbox fell back to its
-    // generic "الرسالة لم تُرسل" and a quota outage looked identical to a bad conversation id.
-    console.error('[waha-send] conversation lookup failed', e);
-    return NextResponse.json(
-      { error: toOperatorErrorMessage(e, 'تعذّر قراءة المحادثة — حاول تاني') },
-      { status: 503 },
-    );
-  }
-  if (!convSnap.exists) {
-    return NextResponse.json({ error: 'conversation not found' }, { status: 404 });
-  }
-  const conv = convSnap.data() as {
-    channelNumberId?: string; clientPhone?: string | null; clientLid?: string | null;
-    brandId?: string; channelNumberDisplay?: string;
-  };
-
-  const session = String(conv.channelNumberId || '');
-  // الرقم لو موجود، وإلا عنوان الـlid — عملاء واتساب اللي WAHA مش كاشف رقمهم
-  // محادثتهم مفتوحة على الـlid، والرد لازم يمشي على نفس العنوان.
-  const address = gatewaySendAddress(conv);
-  const phone = normalizePhoneForConversationId(conv.clientPhone);
-  if (!session || !address) {
-    return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
-  }
-  const brandId = conv.brandId || 'unknown';
 
   let messageId: string | null = null;
   let sentSession = session;

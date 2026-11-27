@@ -35,6 +35,7 @@ import {
   type McpCollectionMeta,
 } from './registry';
 import { clampLimit, docToJson, guarded, toPlainJson } from './serialize';
+import { assertConversationWritable, assertMcpDocumentWritable, isMcpDocumentVisible } from './sanad-policy';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRole } from './oauth';
 
@@ -478,35 +479,29 @@ async function runPagedQuery(
   if (opts.cursor) {
     q = q.startAfter(await cursorSnapshot(opts.cursor, built.colRef));
   }
-  q = q.limit(fetchLimit);
-
-  const snap = await q.get();
-  const raw = snap.docs.filter((doc) => {
-    try { assertPathAllowed(doc.ref.path); return true; }
-    catch { return false; }
-  });
-
-  const kept = opts.includeDeleted
-    ? raw
-    : raw.filter((d) => (d.get('deleted') as unknown) !== true);
+  // If an entire window is private, continue internally instead of returning
+  // a protected document id/path as the pagination cursor.
+  let snap: FirebaseFirestore.QuerySnapshot;
+  let kept: FirebaseFirestore.QueryDocumentSnapshot[];
+  do {
+    snap = await q.limit(fetchLimit).get();
+    kept = [];
+    for (const doc of snap.docs) {
+      try { assertPathAllowed(doc.ref.path); }
+      catch { continue; }
+      if (!opts.includeDeleted && doc.get('deleted') === true) continue;
+      if (!await isMcpDocumentVisible(doc)) continue;
+      kept.push(doc);
+    }
+    if (kept.length || snap.size < fetchLimit) break;
+    q = q.startAfter(snap.docs[snap.docs.length - 1]);
+  } while (true);
 
   const page = kept.slice(0, pageSize);
   const items = page.map((d) => docToJson(d, built.meta));
-
-  // More may exist if we filled the fetch window, or if filtering still left
-  // more than one page's worth of documents.
   const hasMore = snap.size === fetchLimit || kept.length > pageSize;
-  let nextCursor: string | null = null;
-  if (hasMore) {
-    const last = page[page.length - 1];
-    if (last) {
-      nextCursor = built.isGroup ? last.ref.path : last.id;
-    } else if (raw.length > 0) {
-      // Whole window was soft-deleted: advance past it so paging still progresses.
-      const lastRaw = raw[raw.length - 1];
-      nextCursor = built.isGroup ? lastRaw.ref.path : lastRaw.id;
-    }
-  }
+  const last = page[page.length - 1];
+  const nextCursor = hasMore && last ? (built.isGroup ? last.ref.path : last.id) : null;
 
   return { count: items.length, items, nextCursor };
 }
@@ -649,6 +644,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
         for (const doc of snap.docs) {
           try { assertPathAllowed(doc.ref.path); }
           catch { continue; }
+          if (!await isMcpDocumentVisible(doc)) continue;
           sampledDocs++;
           const data = doc.data() as Record<string, unknown>;
           for (const [key, value] of Object.entries(data)) {
@@ -781,7 +777,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
         }
         const ref = resolveRef(collection, id, parentPath);
         const snap = await ref.get();
-        if (!snap.exists) {
+        if (!snap.exists || !await isMcpDocumentVisible(snap)) {
           return {
             found: false,
             path: ref.path,
@@ -850,6 +846,11 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
     }) =>
       guarded(async () => {
         if (args.cursor?.includes('/')) assertParentPath(args.cursor);
+        if (args.countOnly && (args.collection === 'gateway_conversations' || args.collection === 'notes')) {
+          assertReadable(args.collection);
+          if (args.parentPath) assertParentPath(args.parentPath);
+          throw new McpToolError('Aggregate counts are unavailable for conversations and notes with private Sanad records. Use a paged read.');
+        }
         if (args.countOnly) {
           // No orderBy / projection / cursor: aggregates only need the filters.
           const counted = buildBaseQuery({
@@ -964,6 +965,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
           ? db.doc(assertParentPath(parentPath)).collection(colId)
           : db.collection(colId);
 
+        if (parentPath) await assertMcpDocumentWritable(await db.doc(assertParentPath(parentPath)).get());
         if (id) {
           const ref = colRef.doc(assertDocId(id));
           try {
@@ -974,6 +976,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
                 return assignmentDb.runTransaction(async tx => {
                   const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
                   const currentSnap = await tx.get(assignmentRef);
+                  assertConversationWritable(collection, currentSnap.data() ?? {});
                   const callerPatch: Record<string, unknown> = payload;
                   const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
                   const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx, createIfMissing: true });
@@ -1004,6 +1007,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
             return assignmentDb.runTransaction(async tx => {
               const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
               const currentSnap = await tx.get(assignmentRef);
+              assertConversationWritable(collection, currentSnap.data() ?? {});
               const callerPatch: Record<string, unknown> = payload;
               const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
               const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx, createIfMissing: true });
@@ -1074,6 +1078,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
 
         const ref = resolveRef(collection, id, parentPath);
         const snap = await ref.get();
+        await assertMcpDocumentWritable(snap);
         if (!snap.exists) {
           throw new McpToolError(
             `No document at "${ref.path}". Nothing was written. Use create_document to create it.`,
@@ -1096,6 +1101,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
             return assignmentDb.runTransaction(async tx => {
               const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
               const currentSnap = await tx.get(assignmentRef);
+              assertConversationWritable(collection, currentSnap.data() ?? {});
               const callerPatch: Record<string, unknown> = payload;
               const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
               const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
@@ -1153,6 +1159,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
         const meta = assertWritable(collection);
         const ref = resolveRef(collection, id, parentPath);
         const snap = await ref.get();
+        await assertMcpDocumentWritable(snap);
         if (!snap.exists) {
           throw new McpToolError(`No document at "${ref.path}". Nothing was changed.`);
         }
@@ -1200,6 +1207,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
         const meta = assertWritable(collection);
         const ref = resolveRef(collection, id, parentPath);
         const snap = await ref.get();
+        await assertMcpDocumentWritable(snap);
         if (!snap.exists) {
           throw new McpToolError(`No document at "${ref.path}". Nothing was changed.`);
         }

@@ -16,7 +16,7 @@ function failure() {
 }
 
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
 
 /** The admin's OWN staff connection only: a connect link, one test send to the staff test inbox, or revoke. */
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   let body: { action?: unknown } | null;
