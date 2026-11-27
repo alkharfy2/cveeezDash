@@ -4,6 +4,15 @@ import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_
 import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types';
 import type { ExtractedProfile, FunnelState, HandoffReason } from './types';
 
+export function demographicsShown(state: FunnelState): boolean {
+  const shown = state.profileDemographics, profile = state.profile;
+  return !!shown && !!profile && shown.gender === profile.gender
+    && shown.militaryStatus === profile.militaryStatus && shown.nationality === profile.nationality;
+}
+export function demographicsConfirmed(state: FunnelState): boolean {
+  return state.profileConfirmedAtMs !== null && state.profileDemographics?.confirmed === true && demographicsShown(state);
+}
+
 export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfile | null {
   const p = state.profile;
   if (!p || state.profileConfirmedAtMs === null || p.track === null) return null;
@@ -14,7 +23,9 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
     id, track: p.track, roleIds, years: p.years,
     city: a.residency ?? { governorate: p.governorate, metro: p.metro },
     restrictToGovernorate: a.restrictToGovernorate === true,
-    gender: p.gender, militaryStatus: a.militaryStatus ?? p.militaryStatus, nationality: p.nationality,
+    gender: demographicsConfirmed(state) ? p.gender : null,
+    militaryStatus: a.militaryStatus !== undefined ? a.militaryStatus : demographicsConfirmed(state) ? p.militaryStatus : null,
+    nationality: demographicsConfirmed(state) ? p.nationality : null,
     certificates: p.certificates, certificatesComplete: false, skills: p.skills,
     currentEmployer: a.currentEmployer !== undefined ? a.currentEmployer : p.currentEmployer,
     excludedEmployers: a.excludedEmployers ?? [], answers: {},
@@ -24,6 +35,10 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
 
 export function cardTextAr(profile: ExtractedProfile): string {
   const lines = [`انت: ${profile.summaryAr}`];
+  lines.push(`• النوع: ${profile.gender === 'female' ? 'أنثى' : profile.gender === 'male' ? 'ذكر' : 'مش معروف'}`);
+  lines.push(`• الجنسية: ${profile.nationality === 'EG' ? 'مصري' : profile.nationality ?? 'مش معروف'}`);
+  const military = { completed: 'أديت الخدمة', exempted: 'إعفاء نهائي', temporary_exemption: 'إعفاء مؤقت', postponed: 'مؤجل', not_applicable: 'مش منطبق' };
+  lines.push(`• موقف الجيش: ${profile.militaryStatus ? military[profile.militaryStatus] : 'مش معروف'}`);
   if (profile.years !== null) lines.push(`• الخبرة: ${formatYearsAr(profile.years)}`);
   const city = profile.cityText ?? (profile.governorate ? GOVERNORATE_LABEL_AR[profile.governorate] : null);
   if (city || profile.metro) lines.push(`• المكان: ${city ?? ''}${profile.metro ? ` (${METRO_LABEL_AR[profile.metro]})` : ''}`);
@@ -54,7 +69,7 @@ function noteSummary(state: FunnelState): string {
 export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string {
   const lines = [`سند — سبب التحويل: ${REASON_LABELS[reason]}`];
   if (state.profile) {
-    lines.push(`انت: ${noteSummary(state)}`);
+    lines.push(`العميل: ${noteSummary(state)}`);
     lines.push(`الوظايف: ${state.profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
   }
   if (state.preview?.status === 'shown') lines.push(`المعاينة: اتعرض عليه ${state.preview.vacancyIds.length} وظايف`);

@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
-import { cardTextAr, handoffNoteAr } from '../sanad/funnel/profile';
+import { cardTextAr, handoffNoteAr, toMatchProfile } from '../sanad/funnel/profile';
 import type { ExtractedProfile, ExtractOutcome, FunnelInput, FunnelServices, FunnelStage, FunnelState, InboundFile, InboundKind, PreviewResult, StepResult } from '../sanad/funnel/types';
 import { SanadMatchProfileSchema } from '../sanad/match/types';
 import { isSyntheticFixtureText, SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
@@ -77,7 +77,10 @@ function state(stage: FunnelStage = 'awaiting_cv'): FunnelState {
     s.master = { status: 'building', hash: null, version: null, editRounds: 0, failures: 0 };
   }
   s.consent = { version: 'consent-v1', atMs: 2, inboundId: 'consent', reply: '1' };
-  if (stage === 'card' || stage === 'editing') s.profile = structuredClone(extracted);
+  if (stage === 'card' || stage === 'editing') {
+    s.profile = structuredClone(extracted);
+    s.profileDemographics = { gender: extracted.gender, militaryStatus: extracted.militaryStatus, nationality: extracted.nationality, confirmed: false };
+  }
   return s;
 }
 async function run(s: FunnelState, input: FunnelInput, f: ReturnType<typeof fake>): Promise<StepResult> {
@@ -95,6 +98,57 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  // EXT-1: injected female output is displayed but cannot skip military before confirmation.
+  {
+    const mistaken = { ...structuredClone(extracted), gender: 'female' as const, militaryStatus: 'not_applicable' as const };
+    const f = fake({ extract: [{ ok: true, profile: mistaken }] });
+    let r = await run(state(), inbound('', 'pdf', file('pdf')), f);
+    assert.ok(text(r).includes('النوع: أنثى'));
+    assert.equal(r.state.profileDemographics?.confirmed, false);
+    r = await run(r.state, { kind: 'activated', activationId: 'unconfirmed', by: 'staff', atMs: ++clock }, f);
+    r = await run(r.state, inbound('مدينة نصر'), f);
+    r = await run(r.state, inbound('1'), f);
+    assert.equal(text(r), copy.Q_MILITARY);
+    assert.equal(r.state.onboarding?.answers.militaryStatus, undefined);
+  }
+  // EXT-1: old cards and changed model demographics need a fresh, visible confirmation.
+  {
+    const s = state('card'); s.profile!.gender = 'female'; s.profile!.nationality = 'US';
+    s.profileConfirmedAtMs = 4;
+    delete s.profileDemographics;
+    const f = fake();
+    let r = await run(s, inbound('1'), f);
+    assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'buildPreview'), 0);
+    assert.equal(r.state.profileDemographics?.confirmed, false);
+    assert.ok(text(r).includes('النوع: أنثى')); assert.ok(text(r).includes('الجنسية: US'));
+    assert.ok(text(r).includes('موقف الجيش: أديت الخدمة'));
+    assert.equal(toMatchProfile(r.state, 'id')?.gender, null);
+    assert.equal(toMatchProfile(r.state, 'id')?.militaryStatus, null);
+    assert.equal(toMatchProfile(r.state, 'id')?.nationality, null);
+    const activated = await run(r.state, { kind: 'activated', activationId: 'legacy', by: 'staff', atMs: ++clock }, f);
+    let o = await run(activated.state, inbound('مدينة نصر'), f);
+    o = await run(o.state, inbound('1'), f);
+    assert.equal(text(o), copy.Q_MILITARY);
+    r = await run(r.state, inbound('1'), f);
+    assert.equal(r.state.profileDemographics?.confirmed, true);
+    assert.equal(count(f, 'buildPreview'), 1);
+    // A changed value cannot inherit even a new card's earlier confirmation.
+    r.state.profile!.gender = 'male';
+    assert.equal(toMatchProfile(r.state, 'id')?.gender, null);
+  }
+  // ONB-3/4: unclear commitments stay unknown and re-ask without AI calls.
+  for (const [step, answer, key, question] of [
+    ['military', 'مش اديت', 'militaryStatus', copy.Q_MILITARY],
+    ['military', 'لسه ماخلصتش', 'militaryStatus', copy.Q_MILITARY],
+    ['notice', 'مش فورا', 'noticePeriod', copy.Q_NOTICE],
+    ['notice', 'مش شهر', 'noticePeriod', copy.Q_NOTICE],
+  ] as const) {
+    const s = state('onboarding'); s.onboarding = { step, retries: 0, answers: {} };
+    const f = fake(); const r = await run(s, inbound(answer), f);
+    assert.equal(r.state.onboarding?.answers[key], null);
+    assert.equal(r.state.onboarding?.step, step);
+    assert.equal(text(r), copy.ONBOARDING_REASK_PREFIX + question); noAi(f);
+  }
   // STOP: long pasted text asks once; only the next written answer to a delivered question executes it.
   for (const [command, kind, question] of [['delete my data', 'erasure', copy.CONFIRM_ERASURE],
     ['stop messages', 'stop', copy.CONFIRM_STOP]] as const) {
@@ -887,6 +941,7 @@ async function main(): Promise<void> {
 
   {
     const f = fake(); const s = structuredClone(paywall!); s.profile!.gender = 'female'; s.profile!.currentEmployer = 'Acme';
+    s.profileDemographics = { gender: 'female', militaryStatus: s.profile!.militaryStatus, nationality: s.profile!.nationality, confirmed: true };
     const activation: FunnelInput = { kind: 'activated', activationId: 'a1', by: 'staff', atMs: ++clock };
     let r = await run(s, activation, f);
     assert.deepEqual(r.replies.map((p) => p.kind === 'text' ? p.text : p.caption), [copy.ACTIVATED, copy.Q_RESIDENCY]); assert.equal(r.state.stage, 'onboarding');

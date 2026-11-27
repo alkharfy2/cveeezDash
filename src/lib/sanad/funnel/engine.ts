@@ -6,7 +6,7 @@ import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
 import { kitCaptionAr } from '../cv/kit';
 import { isSyntheticFixtureText } from './fixtures';
-import { cardTextAr, handoffNoteAr, toMatchProfile } from './profile';
+import { cardTextAr, demographicsShown, handoffNoteAr, toMatchProfile } from './profile';
 import {
   APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
@@ -17,7 +17,7 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
   return {
     version: FUNNEL_STATE_VERSION, stage: 'new', owner: 'sanad', synthetic: opts.synthetic ?? false,
     startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null, pendingControl: null,
-    consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, preview: null,
+    consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, preview: null,
     handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
   };
 }
@@ -26,6 +26,10 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
 export function upgradeFunnelState(state: FunnelState): FunnelState {
   // Take the nested fields from the CLONE: the caller's state must never be mutated.
   const clone = structuredClone(state);
+  // Older female profiles could have received this answer automatically from unseen model output.
+  if (clone.profileDemographics === undefined && clone.profile?.gender === 'female'
+    && clone.onboarding?.answers.militaryStatus === 'not_applicable') clone.onboarding.answers.militaryStatus = null;
+  clone.profileDemographics ??= null;
   return { ...clone, version: FUNNEL_STATE_VERSION, pendingControl: clone.pendingControl ?? null, autopilot: clone.autopilot ?? null, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
 }
 
@@ -69,6 +73,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const pool = entitled() ? 'paid' : 'free';
   const dataClass = s.synthetic ? 'public' : 'customer';
   const reply = (text: string): void => { if (text) result.replies.push({ kind: 'text', text }); };
+  function showCard(prefix = ''): void {
+    if (!s.profile) return;
+    const { gender, militaryStatus, nationality } = s.profile;
+    s.profileDemographics = { gender, militaryStatus, nationality, confirmed: false };
+    reply(prefix + cardTextAr(s.profile));
+  }
   const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean>): void => {
     result.events.push({ name, atMs: now, ...(meta ? { meta } : {}) });
   };
@@ -201,7 +211,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!claim.ok) {
       if (claim.reason === 'used') usedPreview();
       else if (s.profile) {
-        purgePending(); reply(copy.ATTEMPTS_USED + '\n' + cardTextAr(s.profile)); go('card');
+        purgePending(); showCard(copy.ATTEMPTS_USED + '\n'); go('card');
       }
       else await extractionFailed(claim.reason);
       return false;
@@ -241,11 +251,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.cvParts.forEach(part => { if (part.fileId) consumedFileIds.add(part.fileId); });
     s.cvSource = structuredClone(s.cvParts);
     s.master = { status: 'building', version: null, hash: null, editRounds: 0, failures: 0 };
-    s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null;
+    s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
     if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
     s.cvParts = [];
     if (recoveringMaster) { await sendMaster(s.cvSource); return; }
-    reply(cardTextAr(s.profile)); go('card'); event('card_shown');
+    showCard(); go('card'); event('card_shown');
   }
   async function afterConsent(): Promise<void> {
     if (entitled()) { startOnboarding(); return; }
@@ -268,9 +278,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.unknownCount = 0; s.editRounds += 1;
     const r = await service('applyCorrection', () => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
     if (r.ok) {
-      s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null;
+      s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
       if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
-      reply(cardTextAr(s.profile)); go('card'); event('card_edited');
+      showCard(); go('card'); event('card_edited');
     } else {
       if (['budget_exhausted', 'no_provider', 'unavailable'].includes(r.error)) s.editRounds -= 1;
       if (r.error === 'budget_exhausted') reply(copy.FREE_BUSY);
@@ -279,6 +289,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function confirmCard(): Promise<void> {
     if (!s.profile) return;
+    // A reply to an older card cannot confirm demographics it never displayed.
+    if (!demographicsShown(s)) { showCard(); go('card'); return; }
+    s.profileDemographics!.confirmed = true;
     s.profile.facts = s.profile.facts.map((fact) => ({ ...fact, confirmed: true }));
     s.profileConfirmedAtMs = now; s.unknownCount = 0; event('card_confirmed');
     // A subscriber gets no free preview: the confirmed profile goes straight to the paid service.
@@ -323,7 +336,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** After onboarding (or a moderator's return): active with a confirmed profile, else the card or a CV request. */
   async function resumeAfterOnboarding(silentWhenActive = false): Promise<void> {
     if (s.profileConfirmedAtMs !== null) await enterActive(silentWhenActive);
-    else if (s.profile) { reply(copy.PAID_REVIEW_CARD + '\n\n' + cardTextAr(s.profile)); go('card'); }
+    else if (s.profile) { showCard(copy.PAID_REVIEW_CARD + '\n\n'); go('card'); }
     else { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
   }
   const doneCopy = () => s.applyConsent?.decision === 'refused' ? copy.ONBOARDING_DONE_NO_APPLY
@@ -413,6 +426,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       : current === 'current_employer' ? onboarding.parseCurrentEmployer(text)
       : current === 'excluded' ? onboarding.parseExcluded(text) : onboarding.parseApplyConsent(text);
     if (!parsed.ok && o.retries < FUNNEL_LIMITS.onboardingRetries) {
+      if (current === 'military') o.answers.militaryStatus = null;
+      if (current === 'notice') o.answers.noticePeriod = null;
       o.retries += 1; reply(copy.ONBOARDING_REASK_PREFIX + onboarding.questionFor(current)); return;
     }
     s.unknownCount = 0; o.retries = 0;
@@ -506,7 +521,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else if (resume === 'new' || resume === 'routing') { go('routing'); reply(copy.ROUTING_QUESTION); }
     else if (resume === 'consent') { go('consent'); reply(copy.CONSENT_NOTICE_V1); }
     else if (resume === 'card' || resume === 'editing') {
-      if (s.profile) { go('card'); reply(cardTextAr(s.profile)); }
+      if (s.profile) { go('card'); showCard(); }
       else { go('awaiting_cv'); reply(copy.ASK_CV); }
     } else if (resume === 'awaiting_cv' || resume === 'collecting') { go('awaiting_cv'); reply(copy.ASK_CV); }
     return finish();
@@ -548,7 +563,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (confirmed === 'erasure' || grammar.isErasureRequest(text)) {
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
-        cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null });
+        cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {

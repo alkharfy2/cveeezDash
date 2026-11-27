@@ -240,6 +240,8 @@ export interface FunnelState {
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
   profileConfirmedAtMs: number | null;
+  /** Exact demographics displayed on the latest card; absent on legacy cards. */
+  profileDemographics?: (Pick<ExtractedProfile, 'gender' | 'militaryStatus' | 'nationality'> & { confirmed: boolean }) | null;
   editRounds: number;
   preview: { status: 'shown' | 'none' | 'used_before'; atMs: number; vacancyIds: string[] } | null;
   handoff: { reason: HandoffReason; atMs: number; inboundId: string | null; resumeStage: FunnelStage } | null;
