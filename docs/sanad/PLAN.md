@@ -1006,6 +1006,8 @@ The conversation engine is a transport-free state machine. **Its first transport
 
 ### Phase K — Admin + safety · M ✅ built, inert (K-R done: Codex reviews of C, J, K fixed)
 
+Operational response: [suspected data breach runbook](INCIDENT.md) (owner contacts and counsel validation pending).
+
 **Status 2026-11-26** (the handoff; built by Claude in one conversation, because Codex was capped, #65):
 - **Built:** 73295fe K-T1 kill switches · d53ebe3 K-T2 quality review · 0667aa9 K-T3 deletion · 01f6185 K-T4 metrics · K-T5 acceptance matrix (with the fix for the metrics date column).
 - **Pages (admin):**

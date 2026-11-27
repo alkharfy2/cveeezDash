@@ -52,5 +52,23 @@ const matches = new Function(ts.transpile(`return (${matcher.initializer.getText
 assert.equal(matches({ url: new URL('https://dash.example/api/sanad/files/bearer?x=cv.png') }), true);
 assert.equal(matches({ url: new URL('https://dash.example/api/sanad/status') }), true);
 assert.equal(matches({ url: new URL('https://dash.example/icons/cv.png') }), false);
+
+const mediaProxyUrl = new URL('https://dash.example/api/whatsapp/media-proxy?url=https%3A%2F%2Fexample.invalid%2Fphoto.png');
+const mediaProxyRequest = new Request(mediaProxyUrl);
+const mediaProxyRule = runtimeCaching.elements.find((rule) => {
+  assert(ts.isObjectLiteralExpression(rule));
+  const pattern = rule.properties.find((node): node is ts.PropertyAssignment => ts.isPropertyAssignment(node) && node.name.getText(configSource) === 'urlPattern');
+  assert(pattern);
+  const match = new Function(ts.transpile(`return (${pattern.initializer.getText(configSource)});`))() as RegExp | ((input: { request: Request; url: URL }) => boolean);
+  return match instanceof RegExp
+    ? match.test(mediaProxyUrl.href)
+    : match({ request: mediaProxyRequest, url: mediaProxyUrl });
+});
+assert(mediaProxyRule && ts.isObjectLiteralExpression(mediaProxyRule));
+const mediaProxyHandler = mediaProxyRule.properties.find((node): node is ts.PropertyAssignment => ts.isPropertyAssignment(node) && node.name.getText(configSource) === 'handler');
+assert(mediaProxyHandler);
+assert.equal(mediaProxyHandler.initializer.getText(configSource), "'NetworkOnly'");
+console.log('✓ media-proxy image URLs hit NetworkOnly before asset caching rules');
+
 const caddy = readFileSync('deploy/vps/Caddyfile', 'utf8');
 assert.match(caddy, /@sanadfiles path \/api\/sanad\/files\/\*\r?\n\s*log_skip @sanadfiles/);

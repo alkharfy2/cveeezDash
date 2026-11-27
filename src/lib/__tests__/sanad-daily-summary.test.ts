@@ -45,8 +45,25 @@ const summary: Summary = { convId: 'private_conv', subjectId: 'private_subject',
 const text = summaryTextAr(summary);
 for (const wanted of ['1. محاسب — جهة سرية', '2 وظيفة', '3 إيميل', '1 ملف', 'حد كلمك؟', 'معلومة إضافية']) assert(text.includes(wanted));
 for (const forbidden of ['private_', 'اسم مخفي', 'cover', 'https:', 'وظيفة مضمونة']) assert(!text.includes(forbidden));
+// Shared number 1 keeps distinct email, kit and weekly list contexts and reply instructions.
+{
+  const email = { ...item, title: 'محاسب إيميل' };
+  const kit = { ...summary.kits[0], allocId: 'private_kit_alloc', applicationId: 'private_kit_app', title: 'محاسب موقع' };
+  const numberedText = summaryTextAr({ ...summary, sent: [email], kits: [kit],
+    weekly: { emailsSent: 1, kitsDelivered: 1, asked: [email, { ...kit, n: 2 }] } });
+  assert(numberedText.includes('قائمة الإيميلات اللي اتبعتت:\nاتبعت 1 إيميل:\n1. محاسب إيميل — جهة سرية\nلو إيميل رجع، ابعت «الإيميل رجع 1» برقم الوظيفة من قائمة الإيميلات اللي اتبعتت.'));
+  assert(numberedText.includes('قائمة ملفات التقديم:\nمعاك 1 ملف تقديم، ابعتهم بنفسك من الروابط اللي معاهم.\n1. محاسب موقع — جهة سرية\nلما تقدّم بنفسك، ابعت «قدّمت 1» برقم الوظيفة من قائمة ملفات التقديم.'));
+  assert(numberedText.includes('قائمة متابعة الأسبوع:\n1. محاسب إيميل — جهة سرية\n2. محاسب موقع — جهة سرية\nحد كلمك؟ ابعت الأرقام من قائمة متابعة الأسبوع (مثلاً 2 5)، أو «انترفيو 2» برقم الوظيفة من قائمة متابعة الأسبوع لو عندك مقابلة، أو «محدش».'));
+}
 assert(bounceClarifyAr([item]).includes('1. محاسب — جهة سرية'));
 assert.equal(digestReplyAr({ kind: 'closed' }), DIGEST_CLOSED);
+for (const [time, expected] of [['20:30', '8:30 بالليل'], ['12:00', '12 الضهر'], ['00:05', '12:05 بالليل']]) {
+  const configured = parseDailyConfig({ summaryAtLocal: time });
+  assert(configured.ok);
+  assert.equal(digestReplyAr({ kind: 'result', approved: [1], awaitingReview: [], refused: [], declined: false,
+    summaryAtLocal: configured.config.summaryAtLocal }), `تمام ✅ هقدّم على: 1. هبعتلك ملخص الساعة ${expected}.`,
+    `approval reply shows configured summary time ${time}`);
+}
 assert.equal(weekStartYmd('2026-11-26'), '2026-11-22');
 for (const day of ['2026-11-26', '2026-04-23', '2026-04-30', '2026-10-29', '2026-11-05']) {
   assert(lastWorkingDayOfWeek(day, new Set()));

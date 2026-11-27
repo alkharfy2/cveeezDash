@@ -61,18 +61,21 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
   /** Required resolver: this queue never falls back to a real DNS lookup. */
   mx: MxDeps & Required<Pick<MxDeps, 'resolveMx'>>;
   holidays?: ReadonlySet<string>; budgetMs?: number;
+  /** Elapsed-time source for the budget only; independent of the business clock. */
+  elapsedNowMs?: () => number;
 }) {
   const { db } = deps, env = deps.env ?? process.env, started = Date.now();
   const now = deps.clock ?? (() => opts.nowMs + Date.now() - started);
-  const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 40_000, 40_000);
+  const elapsedNowMs = opts.elapsedNowMs ?? Date.now, elapsedStarted = elapsedNowMs();
+  const withinBudget = () => elapsedNowMs() - elapsedStarted < Math.min(opts.budgetMs ?? 40_000, 40_000);
   const runtimeFresh = deps.runtimeFresh ?? (() => readSanadRuntimeFresh(env, db));
   const counts = { candidates: 0, sent: 0, dryRun: 0, skipped: 0, released: 0, needsReview: 0, failed: 0, gmailHeld: 0 };
   const config = await readDailyConfig(db);
-  if (!config.enabled || !config.sendEnabled) return { status: 'send_disabled', ...counts };
+  if (!config.enabled || !config.sendEnabled) return { status: 'send_disabled', ...counts, budgetExhausted: false };
   const runtime = await runtimeFresh();
-  if (!runtime.enabled || runtime.killed) return { status: 'disabled', ...counts };
+  if (!runtime.enabled || runtime.killed) return { status: 'disabled', ...counts, budgetExhausted: false };
   const allocConfig = await readAllocConfig(db), holidays = opts.holidays ?? await readSanadHolidays(db);
-  if (!inWorkingHours(now(), allocConfig, holidays)) return { status: 'outside_hours', ...counts };
+  if (!inWorkingHours(now(), allocConfig, holidays)) return { status: 'outside_hours', ...counts, budgetExhausted: false };
   const sender = selectMailSender(db, opts.sender, runtime.dryRun, now);
   const base = db.collection(ALLOC_COL.allocations).where('state', '==', 'reserved').where('channel', '==', 'email')
     .where('approvedAtMs', '!=', null).orderBy('approvedAtMs').orderBy(FieldPath.documentId());
@@ -288,5 +291,6 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       });
     }
   }
-  return { status: withinBudget() ? 'complete' : 'partial', ...counts };
+  const budgetExhausted = !withinBudget();
+  return { status: budgetExhausted ? 'partial' : 'complete', ...counts, budgetExhausted };
 }

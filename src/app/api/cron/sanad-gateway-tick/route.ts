@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isCronAuthorized } from '@/lib/server/cron-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getSanadRuntime, resolveSanadRuntime } from '@/lib/sanad/config';
 import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
@@ -11,7 +12,7 @@ export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim();
-  if (!secret || request.headers.get('authorization')?.trim() !== `Bearer ${secret}`) {
+  if (!isCronAuthorized(request.headers.get('authorization'), secret)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   const counts = { pending: 0, recent: 0, conversations: 0, processed: 0 };

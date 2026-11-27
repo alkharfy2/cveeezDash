@@ -1,4 +1,4 @@
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import { getSanadRuntime } from '../config';
 import { conversationIdFor, numberHashFor } from '../funnel/ids';
 import { isErasureRequest, isStopRequest, gmailDisconnectRequest } from '../funnel/grammar';
@@ -43,26 +43,97 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
   const controlsOnly = mode !== 'transfer_only' && mode !== 'live';
   const gatewayRef = deps.db.collection('gateway_conversations').doc(gatewayConversationId);
   const convId = conversationIdFor('gateway', gatewayConversationId, env);
+  // Share the stale-work takeover path with exhausted retries. All reads precede writes.
+  async function failOrExpire(workRef: DocumentReference, control: boolean | undefined, atMs: number, lastError?: string) {
+    const missingGatewayAlert = await deps.db.runTransaction(async tx => {
+      const work = (await tx.get(workRef)).data() as GatewayWorkItem | undefined;
+      if (work?.status !== 'pending' || (work.nextAttemptAt ?? 0) > atMs) return false;
+      const attempts = work.attempts + (lastError === undefined ? 0 : 1);
+      const terminal = lastError === undefined || (control === false && attempts >= 5);
+      const progress = { attempts, updatedAtMs: atMs, ...(lastError === undefined ? {} : { lastError }) };
+      if (!terminal) {
+        const delays = [30_000, 120_000, 600_000, 1_800_000];
+        tx.update(workRef, { ...progress, nextAttemptAt: atMs + delays[Math.min(attempts - 1, delays.length - 1)] });
+        return false;
+      }
+      const noteRef = gatewayRef.collection('notes').doc(`sanad_worker_${workRef.id}`);
+      const [gateway, queued, note] = await Promise.all([tx.get(gatewayRef), tx.get(deps.db.collection('sanad_outbox')
+        .where('gatewayConversationId', '==', gatewayConversationId).where('status', '==', 'queued')), tx.get(noteRef)]);
+      const reason = lastError === undefined ? 'send_denied' : 'worker_failed';
+      const sanad = gateway.data()?.sanad as GatewaySanadField | undefined;
+      tx.update(workRef, { ...progress, status: 'skipped', reason: lastError === undefined ? 'stale' : reason,
+        nextAttemptAt: FieldValue.delete() });
+      if (sanad?.owner === 'sanad') tx.set(gatewayRef, { sanad: flipToHuman(sanad,
+        { reason, decidedBy: 'sanad', nowMs: atMs }) }, { merge: true });
+      for (const reply of queued.docs) tx.update(reply.ref, { status: 'cancelled', reason, lease: null });
+      // Use the same staff note/escalation channel as the gateway handoff router.
+      if (lastError !== undefined && gateway.exists) {
+        if (!note.exists) tx.create(noteRef, { text: 'سند محتاج مساعدة الفريق: معالجة الرسالة فشلت بعد ٥ محاولات.',
+          createdBy: 'sanad-system', createdByName: 'سند', createdAt: Timestamp.fromMillis(atMs), isPinned: false });
+        tx.set(gatewayRef, { escalated: true, escalatedAt: Timestamp.fromMillis(atMs),
+          escalationReason: 'sanad:worker_failed' }, { merge: true });
+      }
+      return lastError !== undefined && !gateway.exists;
+    });
+    if (missingGatewayAlert) sanadLog.warn('gateway-worker', 'worker failed; staff handoff required; gateway missing',
+      { convId, workId: workRef.id });
+  }
+  let ordinaryBlocked = false;
   for (const workDoc of items) {
     const item = workDoc.data() as GatewayWorkItem;
     if (!sessions.has(item.session)) return;
     let file: InboundFile | null = null;
     let uploadFileId: string | null = null;
     let committed = false;
+    let control: boolean | undefined = item.control === undefined ? undefined : item.control !== null;
     try {
       const pickedAtMs = now();
       // Check pending again: another worker may have committed since the bounded query.
       const fresh = await workDoc.ref.get();
       if (fresh.data()?.status !== 'pending') continue;
+      const current = fresh.data() as GatewayWorkItem;
+      control = current.control === undefined ? undefined : current.control !== null;
+      if ((current.nextAttemptAt ?? 0) > pickedAtMs) { ordinaryBlocked = true; continue; }
+      if (controlsOnly && control === false) continue;
+      if (ordinaryBlocked && control === false) continue;
+      const gateway = await gatewayRef.get();
+      const sanad = gateway.data()?.sanad as GatewaySanadField | undefined;
+      // The input sequence when both sides carry one (exact order, even within one WhatsApp second); otherwise
+      // strictly older by time. Apply the fence before stale expiry, without requiring ordinary message input.
+      const preErasure = sanad?.erasureInputSeq !== undefined && typeof item.seq === 'number'
+        ? item.seq < sanad.erasureInputSeq
+        : sanad?.erasureInboundAtMs !== undefined && item.atMs < sanad.erasureInboundAtMs;
+      if (preErasure && control === false) {
+        await deps.db.runTransaction(async tx => {
+          if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
+            { status: 'skipped', reason: 'erased', updatedAtMs: pickedAtMs });
+        });
+        continue;
+      }
+      if (control === false && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
+        await failOrExpire(workDoc.ref, false, pickedAtMs); continue;
+      }
       const message = await deps.db.collection('gateway_messages').doc(item.messageDocId).get();
       if (!message.exists) throw new Error('GatewayInputMissing');
       const m = message.data()!;
       const text = m.content?.text || m.content?.caption || '';
       const erasure = isErasureRequest(text);
       const disconnect = gmailDisconnectRequest(text);
-      const control = erasure || isStopRequest(text) || disconnect;
+      control = erasure || isStopRequest(text) || disconnect;
       if (controlsOnly && !control) continue;
-      const gateway = await gatewayRef.get();
+      if (ordinaryBlocked && !control) continue;
+      // Legacy work needs classification; silently handled disconnects still withdraw consent below.
+      if (!erasure && preErasure && !(disconnect && (controlsOnly || sanad?.owner !== 'sanad'))) {
+        await deps.db.runTransaction(async tx => {
+          if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
+            { status: 'skipped', reason: 'erased', updatedAtMs: pickedAtMs });
+        });
+        continue;
+      }
+      // Legacy work has no persisted control kind; classify it before expiring it.
+      if (!control && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
+        await failOrExpire(workDoc.ref, false, pickedAtMs); continue;
+      }
       if (!gateway.exists) throw new Error('GatewayConversationMissing');
       const g = gateway.data()!;
       const { phone, lid, numberKey } = gatewayIdentity(gatewayConversationId, g);
@@ -70,7 +141,6 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         moderatorActive: () => deps.moderatorActive(String(g.brandId ?? 'unknown')) };
       const gatewayContext = { gatewayConversationId, session: item.session, workId: null,
         messageDocId: null, storedFileId: null };
-      const sanad = g.sanad as GatewaySanadField | undefined;
       if (disconnect && (controlsOnly || sanad?.owner !== 'sanad')) {
         // Consent withdrawal survives routing/ownership changes; the moderator's chat stays silent.
         await gmailCommandReply(deps.db, convId, 'disconnect', { nowMs: pickedAtMs, env,
@@ -78,18 +148,6 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         await deps.db.runTransaction(async tx => {
           if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
             { status: 'done', doneAtMs: pickedAtMs, updatedAtMs: pickedAtMs });
-        });
-        continue;
-      }
-      // The input sequence when both sides carry one (exact order, even within one WhatsApp second); otherwise
-      // strictly older by time.
-      const preErasure = sanad?.erasureInputSeq !== undefined && typeof item.seq === 'number'
-        ? item.seq < sanad.erasureInputSeq
-        : sanad?.erasureInboundAtMs !== undefined && item.atMs < sanad.erasureInboundAtMs;
-      if (!erasure && preErasure) {
-        await deps.db.runTransaction(async tx => {
-          if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
-            { status: 'skipped', reason: 'erased', updatedAtMs: pickedAtMs });
         });
         continue;
       }
@@ -102,18 +160,6 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
           if (sync.status !== 'ok') return;
           ownershipSynced = true;
         }
-      }
-      if (!control && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
-        await deps.db.runTransaction(async tx => {
-          const [work, gateway] = await Promise.all([tx.get(workDoc.ref), tx.get(gatewayRef)]);
-          if (work.data()?.status !== 'pending') return;
-          if (!gateway.exists) throw new Error('GatewayConversationMissing');
-          const sanad = gateway.data()?.sanad as GatewaySanadField | undefined;
-          tx.update(workDoc.ref, { status: 'skipped', reason: 'stale', updatedAtMs: pickedAtMs });
-          if (sanad?.owner === 'sanad') tx.set(gatewayRef, { sanad: flipToHuman(sanad,
-            { reason: 'send_denied', decidedBy: 'sanad', nowMs: pickedAtMs }) }, { merge: true });
-        });
-        continue;
       }
       if (!phone && !lid) throw new Error('GatewayIdentityMissing');
       const stored = await ensureConversation(deps.db, { convId, transport: 'gateway', numberHash: numberHashFor(numberKey, env),
@@ -156,10 +202,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       const lastError = error instanceof Error ? error.name : 'UnknownError';
       sanadLog.error('gateway-worker', 'turn failed', { lastError });
       try {
-        await deps.db.runTransaction(async tx => {
-          if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
-            { attempts: FieldValue.increment(1), lastError, updatedAtMs: now() });
-        });
+        await failOrExpire(workDoc.ref, control, now(), lastError);
       } catch { sanadLog.error('gateway-worker', 'failure progress write failed'); }
       return;
     } finally {

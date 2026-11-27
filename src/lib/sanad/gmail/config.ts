@@ -32,6 +32,7 @@ export function sameOriginForm(h: { get(name: string): string | null }, home: UR
 
 export interface GmailConfig {
   clientId: string; clientSecret: string; redirectUri: string; publicOrigin: string;
+  appVerified: boolean;
   kek: SanadKek; endpoints: GoogleEndpoints; fetchImpl: typeof fetch;
 }
 export interface GmailConfigOverrides { kek?: SanadKek; endpoints?: GoogleEndpoints; fetchImpl?: typeof fetch }
@@ -65,5 +66,6 @@ export function readGmailConfig(env: Env = process.env, overrides: GmailConfigOv
   const kek = overrides.kek ?? cachedKek(env);
   if (!kek) return null;
   return { clientId, clientSecret, publicOrigin, redirectUri: `${publicOrigin}${OAUTH_CALLBACK_PATH}`,
+    appVerified: env.SANAD_GMAIL_APP_VERIFIED === 'true',
     kek, endpoints: overrides.endpoints ?? GOOGLE_ENDPOINTS, fetchImpl: overrides.fetchImpl ?? fetch };
 }

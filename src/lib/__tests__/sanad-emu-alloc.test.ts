@@ -18,8 +18,35 @@ import { resolveEmployer, upsertPosting } from '../sanad/jobs/store';
 import { normalizePosting } from '../sanad/jobs/normalize';
 import { normalizeCompany } from '../sanad/jobs/fingerprint';
 
+async function sweepBudgetScenario() {
+  const projectId = `demo-alloc-budget-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId }, projectId), db = getFirestore(app);
+  const nowMs = cairoAt('2026-11-23', '10:00');
+  try {
+    // Expired authorisations only need their lease fields to be flagged for review.
+    const refs = ['first', 'second'].map(id => db.doc(`${ALLOC_COL.allocations}/${id}`));
+    for (const ref of refs) await ref.set({ allocId: ref.id, state: 'authorised', needsReview: false, authLeaseUntilMs: nowMs - 1 });
+    let reads = 0;
+    const partial = await sweepAllocations(db, { nowMs, budgetMs: 1000, limit: 500,
+      // Start + four query checks + four page checks + the first transaction fit; the next check expires.
+      elapsedNowMs: () => ++reads <= 10 ? 0 : 1001,
+    });
+    assert.equal(partial.budgetExhausted, true); assert.equal(partial.flaggedReview, 1);
+    assert.deepEqual(partial.released, {});
+    assert.equal((await refs[0].get()).data()?.needsReview, true);
+    assert.equal((await refs[1].get()).data()?.needsReview, false);
+    const finished = await sweepAllocations(db, { nowMs, budgetMs: 1000, limit: 500, elapsedNowMs: () => 0 });
+    assert.equal(finished.budgetExhausted, false); assert.equal(finished.flaggedReview, 1);
+    for (const ref of refs) {
+      const a = (await ref.get()).data()!;
+      assert.equal(a.state, 'authorised'); assert.equal(a.needsReview, true); assert.equal(a.updatedAtMs, nowMs);
+    }
+    console.log('✓ elapsed budget exhaustion reports partial sweep work and the next run finishes with frozen business time');
+  } finally { await deleteApp(app); }
+}
+
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped allocation emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await sweepBudgetScenario();
   const prefix = `alloc-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId: 'demo-sanad' }, prefix), db = getFirestore(app);
   const now = cairoAt('2026-11-23', '10:00'), roleId = 'eng_civil';
   let seq = 0;
@@ -73,7 +100,7 @@ async function main() {
     assert.equal((await completeSend(db, allocId, { fence: a.fence, result: 'sent', sendRef: id(), nowMs: at })).status, 'updated');
     return a;
   }
-  const sweep = (nowMs: number) => sweepAllocations(db, { nowMs, budgetMs: 60_000, limit: 500 });
+  const sweep = (nowMs: number) => sweepAllocations(db, { nowMs, budgetMs: 60_000, limit: 500, elapsedNowMs: () => 0 });
   try {
     await config();
     const saved = await saveAllocConfig(db, { ...DEFAULT_ALLOC_CONFIG, enabled: true }, { by: prefix, nowMs: now });

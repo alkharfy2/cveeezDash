@@ -24,7 +24,7 @@ const withPWA = withPWAInit({
       },
       // Don't cache API routes — always fresh
       {
-        urlPattern: /^\/api\//,
+        urlPattern: ({ url }: { request: Request; url: URL }) => url.pathname.startsWith('/api/'),
         handler: 'NetworkOnly',
       },
       // Firestore + Firebase Auth — never cache

@@ -25,6 +25,13 @@ export class SanadProviderHttpError extends Error {
   }
 }
 
+export class SanadProviderParseError extends Error {
+  constructor() {
+    super('Sanad provider invalid JSON');
+    this.name = 'SanadProviderParseError';
+  }
+}
+
 /** Never include response bodies or underlying fetch errors, which may echo private inputs. */
 export async function postJson<T>(url: string, init: RequestInit, timeoutMs = 60_000): Promise<T> {
   const controller = new AbortController();
@@ -37,8 +44,9 @@ export async function postJson<T>(url: string, init: RequestInit, timeoutMs = 60
     return await response.json() as T;
   } catch (err) {
     if (err instanceof SanadProviderHttpError) throw err;
-    if (status !== undefined) throw new SanadProviderHttpError(status);
-    throw new Error(controller.signal.aborted ? 'Sanad provider timeout' : 'Sanad provider request failed');
+    if (controller.signal.aborted) throw new Error('Sanad provider timeout');
+    if (status !== undefined) throw new SanadProviderParseError();
+    throw new Error('Sanad provider request failed');
   } finally {
     clearTimeout(timer);
   }

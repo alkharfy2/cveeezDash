@@ -313,13 +313,23 @@ async function main() {
     assert.equal((await item.gateway.get()).data()!.sanad.reason, 'send_denied');
     assert.equal((await deniedSibling.get()).data()!.status, 'cancelled'); slot = { allowed: true, reason: 'ok' };
     // (10) Definite 4xx versus ambiguous transport rejection; neither is resent.
-    for (const [error, status] of [[new Error('sendText failed: HTTP 422 invalid'), 'failed'],
+    for (const [error, status] of [[Object.assign(new Error('sendText failed: HTTP 422 invalid'), { status: 422 }), 'failed'],
+      [new Error('sendText failed: HTTP 422 without status'), 'needs_review'],
       [Object.assign(new Error('aborted'), { name: 'AbortError' }), 'needs_review']] as const) {
       item = await seed(); sendError = error; before = sendCount; const failuresBefore = failures.length;
       await item.run(); assert.equal((await item.data()).status, status); assert.equal(failures.length, failuresBefore + 1);
       assert.equal(failures.at(-1), 'sanad_reply'); assert.equal((await item.gateway.get()).data()!.sanad.owner, 'human');
       sendError = null; await item.run(); assert.equal(sendCount, before + 1);
     }
+    // S-36: a 5xx body mentioning a 4xx is ambiguous and retains its proactive reservation.
+    item = await seed({ kind: 'proactive' }); before = sendCount;
+    sendError = Object.assign(new Error('sendText failed: HTTP 500 — upstream reported HTTP 422'), { status: 500 });
+    await item.run(); data = await item.data();
+    assert.equal(data.status, 'needs_review'); assert.equal(data.reason, 'transport_ambiguous');
+    const reserved = (await item.daily.get()).data()!;
+    assert.ok(reserved.reserved[item.entry.id]); assert.ok(reserved.reservedTurns[item.entry.id]);
+    sendError = null; await item.run(); assert.equal(sendCount, before + 1);
+    assert.ok((await item.daily.get()).data()!.reserved[item.entry.id]);
     // (11) Early ack races the success transaction; late/repeat/out-of-order/error semantics.
     item = await seed(); const earlyId = `provider-${session}-${sendCount + 1}`;
     duringSend = async () => { await ack(earlyId, 2); assert.equal((await ackRef(earlyId).get()).data()!.early, true); };

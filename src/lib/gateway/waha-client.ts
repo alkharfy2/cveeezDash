@@ -411,7 +411,7 @@ async function sendWahaTextImpl(session: string, phone: string, text: string,
     if (!res.ok) {
       let detail = '';
       try { detail = (await res.text()).slice(0, 300); } catch { /* body unreadable */ }
-      throw new Error(`sendText failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`);
+      throw Object.assign(new Error(`sendText failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`), { status: res.status });
     }
     try {
       const data = (await res.json()) as { id?: { _serialized?: string } | string };
@@ -479,7 +479,7 @@ export async function sendWahaFileGuarded(session: string, address: string,
   if (!res.ok) {
     let detail = '';
     try { detail = (await res.text()).slice(0, 300); } catch { /* unreadable body */ }
-    throw new Error(`/api/sendFile failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`);
+    throw Object.assign(new Error(`/api/sendFile failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`), { status: res.status });
   }
   try {
     const data = (await res.json()) as { id?: { _serialized?: string } | string };

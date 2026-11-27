@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { normalizeText } from '../funnel/arabic';
+import { resolvePlace } from '../sanad/jobs/places';
 import { sanadLog } from '../sanad/redact';
 import type { JobRequirements } from '../sanad/jobs/vocab';
 import { SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS } from '../sanad/jobs/vocab';
@@ -150,6 +151,21 @@ async function main(): Promise<void> {
   assert.equal(check(profile({ city: { governorate: 'sharqia', metro: null } }), job({ place: { ...job().place, governorate: 'sharqia', metro: null } }), 'location').code, 'same_governorate');
   const metroResidency = job({ requirements: requirements({ residency: { governorate: null, metro: 'greater_cairo', text: 'القاهرة الكبرى' } }) });
   assert.equal(check(profile(), metroResidency, 'residency').code, 'residency_ok');
+  const qalyubiaResidency = check(profile({ city: { governorate: 'qalyubia', metro: null } }), metroResidency, 'residency');
+  assert.equal(qalyubiaResidency.status, 'unknown');
+  assert.equal(qalyubiaResidency.code, 'profile_city_unknown');
+  assert.equal(qalyubiaResidency.question?.key, 'city');
+  for (const city of ['العبور', 'Obour', 'شبرا الخيمة', 'Shubra El Kheima', 'بنها', 'Benha']) {
+    const place = resolvePlace(city);
+    const benha = city === 'بنها' || city === 'Benha';
+    assert.equal(place.governorate, 'qalyubia', city);
+    assert.equal(place.metro, benha ? null : 'greater_cairo', city);
+    const residency = check(profile({ city: { governorate: place.governorate, metro: place.metro } }), metroResidency, 'residency');
+    assert.equal(residency.status, benha ? 'unknown' : 'pass', city);
+    assert.equal(residency.code, benha ? 'profile_city_unknown' : 'residency_ok', city);
+    assert.equal(residency.question?.key, benha ? 'city' : undefined, city);
+  }
+  console.log('✓ residency: Qalyubia without metro and Benha unknown; Obour/Shubra El Kheima in Greater Cairo');
   for (const governorate of ['cairo', 'giza'] as const) {
     const residency = check(profile({ city: { governorate, metro: null } }), metroResidency, 'residency');
     assert.equal(residency.code, 'residency_ok');
@@ -428,7 +444,15 @@ async function main(): Promise<void> {
   assert.equal(questionAr({ key: 'years', kind: 'profile' }), 'حضرتك خبرتك كام سنة في المجال؟');
   assert.equal(questionAr({ key: certKey, kind: 'profile' }), 'معاك CMA أو CPA؟ 1 أيوه 2 لأ');
   assert.equal(questionAr({ key, kind: 'job', text }), `الإعلان طالب «${text}» — ينطبق عليك؟ 1 أيوه 2 لأ`);
-  for (const key of ['city', 'gender', 'military_status', 'nationality']) assert.ok(questionAr({ key, kind: 'profile' }));
+  assert.deepEqual(questionAr({ key: 'military_status', kind: 'profile' }).split('\n'), [
+    'موقفك من التجنيد إيه؟',
+    '1️⃣ أدّيت الخدمة',
+    '2️⃣ معفي',
+    '3️⃣ إعفاء مؤقت',
+    '4️⃣ مؤجل',
+    '5️⃣ مش منطبق عليّا',
+  ]);
+  for (const key of ['city', 'gender', 'nationality']) assert.ok(questionAr({ key, kind: 'profile' }));
   assert.deepEqual(Object.keys(SKILL_LABEL).sort(), [...SANAD_SKILL_IDS].sort());
   assert.deepEqual(Object.keys(CERTIFICATE_LABEL_AR).sort(), [...SANAD_CERTIFICATE_IDS].sort());
   console.log('✓ exact Egyptian Arabic reasons, every fail/question, year formatting and complete labels');

@@ -12,6 +12,10 @@ push على main
        └─ /opt/cveeez-dash → docker compose up -d (ويحتفظ باللي كان شغال كـ cveeezdash:previous)
 ```
 
+> `firestore.rules` و`firestore.indexes.json` و`storage.rules` مش بيتنشروا من `deploy-vps.yml`؛ انشرهم يدويًا من جذر الريبو:
+> `firebase deploy --only firestore:rules,firestore:indexes,storage --project cveeezdashfinal`
+> [تذكير GitHub Actions](../../.github/workflows/firebase-rules-reminder.yml) بيظهر تحذير لما الملفات دي تتغيّر.
+
 على السيرفر في `/opt/cveeez-dash/`:
 
 | الملف | وظيفته |

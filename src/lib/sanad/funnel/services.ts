@@ -11,7 +11,7 @@ import * as forwards from './forwards';
 import { buildFreePreview, type PreviewDeps } from './preview';
 import type { FunnelServices } from './types';
 import { masterServices, type MasterRenderer } from './master-services';
-import { digestForTurn, replyToDigest } from '../daily/store';
+import { digestItemsForTurn, replyToDigest } from '../daily/store';
 import { summaryForTurn } from '../daily/summary-store';
 import { replyToDaily } from '../daily/replies';
 import { gmailAvailable, gmailCommandReply } from '../gmail/commands';
@@ -46,7 +46,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     gmailAvailable: () => ctx.gmail !== undefined ? !!ctx.gmail : gmailAvailable(env),
     summary: id => summaryForTurn(db, convId, id, nowMs),
     replyToDaily: (text, inboundAtMs, inboundId, quotedRef) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, quotedRef, env }),
-    async digestItems(digestId) { return (await digestForTurn(db, convId, digestId, nowMs))?.items ?? null; },
+    digestItems: digestId => digestItemsForTurn(db, convId, digestId, nowMs),
     replyToDigest: (selection, inboundAtMs, quotedRef) => replyToDigest(db, convId, selection, { nowMs, inboundAtMs, quotedRef }),
     ...masterServices(ctx, () => ({ providers: providersFor('paid'), readFile, env })),
     recordForward: input => forwards.recordForward({ db, env, nowMs, convId, numberHash,

@@ -25,9 +25,42 @@ const GC = 'greater_cairo' as const;
 const ALX = 'alexandria' as const;
 
 // Aliases are written in normalizeText form (ة→ه, أ/إ/آ→ا, ى→ي, lower-case, Latin digits).
-const RAW: [string[], Governorate | null, Metro | null][] = [
-  // Cairo governorate
+const GOVERNORATES: [string[], Governorate, Metro | null][] = [
   [['القاهره', 'محافظه القاهره', 'cairo', 'cairo governorate'], 'cairo', GC],
+  [['الجيزه', 'جيزه', 'محافظه الجيزه', 'giza'], 'giza', GC],
+  [['القليوبيه', 'qalyubia'], 'qalyubia', null],
+  [['الاسكندريه', 'اسكندريه', 'محافظه الاسكندريه', 'alexandria', 'alex'], 'alexandria', ALX],
+  [['الشرقيه', 'sharqia'], 'sharqia', null],
+  [['السويس', 'suez'], 'suez', null],
+  [['الاسماعيليه', 'ismailia'], 'ismailia', null],
+  [['بورسعيد', 'port said'], 'port_said', null],
+  [['الدقهليه', 'dakahlia'], 'dakahlia', null],
+  [['الغربيه', 'gharbia'], 'gharbia', null],
+  [['المنوفيه', 'monufia'], 'monufia', null],
+  [['البحيره', 'beheira'], 'beheira', null],
+  [['البحر الاحمر', 'red sea'], 'red_sea', null],
+  [['جنوب سينا', 'south sinai'], 'south_sinai', null],
+  [['دمياط', 'damietta'], 'damietta', null],
+  [['كفر الشيخ', 'محافظه كفر الشيخ', 'kafr el sheikh', 'kafr elsheikh'], 'kafr_el_sheikh', null],
+  [['الفيوم', 'فيوم', 'محافظه الفيوم', 'fayoum', 'faiyum', 'el fayoum'], 'fayoum', null],
+  [['بني سويف', 'محافظه بني سويف', 'beni suef', 'beni sweif'], 'beni_suef', null],
+  [['المنيا', 'منيا', 'محافظه المنيا', 'minya', 'el minya'], 'minya', null],
+  [['اسيوط', 'محافظه اسيوط', 'assiut', 'asyut'], 'assiut', null],
+  [['سوهاج', 'محافظه سوهاج', 'sohag', 'suhag'], 'sohag', null],
+  [['قنا', 'محافظه قنا', 'qena'], 'qena', null],
+  [['الاقصر', 'محافظه الاقصر', 'luxor'], 'luxor', null],
+  [['اسوان', 'محافظه اسوان', 'aswan'], 'aswan', null],
+  [['مطروح', 'محافظه مطروح', 'matrouh'], 'matrouh', null],
+  [['الوادي الجديد', 'new valley'], 'new_valley', null],
+  [['شمال سينا', 'north sinai'], 'north_sinai', null],
+];
+
+/** Only governorate-level names; town/district residency must stay a customer question. */
+export const GOVERNORATE_ALIASES: ReadonlySet<string> = new Set(GOVERNORATES.flatMap(([aliases]) => aliases));
+
+const RAW: [string[], Governorate | null, Metro | null][] = [
+  ...GOVERNORATES,
+  // Cairo districts
   [['القاهره الجديده', 'new cairo', 'التجمع', 'التجمع الخامس', 'التجمع الاول', 'fifth settlement', 'tagamoa'], 'cairo', GC],
   [['مدينه نصر', 'nasr city'], 'cairo', GC],
   [['مصر الجديده', 'heliopolis', 'النزهه', 'شيراتون'], 'cairo', GC],
@@ -36,40 +69,34 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
   [['العاصمه الاداريه', 'العاصمه الاداريه الجديده', 'new administrative capital', 'nac'], 'cairo', GC],
   [['وسط البلد', 'downtown', 'الزمالك', 'zamalek', 'جاردن سيتي', 'garden city', 'شبرا', 'العباسيه', 'عين شمس', 'المرج', 'مدينه السلام', 'حدائق الزيتون'], 'cairo', GC],
   // Giza governorate
-  [['الجيزه', 'جيزه', 'محافظه الجيزه', 'giza'], 'giza', GC],
   [['6 اكتوبر', 'مدينه 6 اكتوبر', 'السادس من اكتوبر', 'مدينه اكتوبر', '6th of october', '6 october', 'october city', 'sixth of october'], 'giza', GC],
   [['الشيخ زايد', 'sheikh zayed', 'el sheikh zayed'], 'giza', GC],
   [['القريه الذكيه', 'smart village'], 'giza', GC],
   [['الدقي', 'dokki', 'حي المهندسين', 'المهندسين الجيزه', 'mohandessin', 'mohandeseen', 'الهرم', 'haram', 'العمرانيه', 'امبابه', 'imbaba', 'حدائق الاهرام', 'الوراق', 'بولاق الدكرور', 'ابو رواش', 'abu rawash'], 'giza', GC],
   // Qalyubia — only its Greater-Cairo edge is in the metro
   [['العبور', 'مدينه العبور', 'obour', 'el obour', 'شبرا الخيمه', 'shubra el kheima', 'الخانكه', 'قليوب'], 'qalyubia', GC],
-  [['القليوبيه', 'qalyubia', 'بنها', 'benha'], 'qalyubia', null],
+  [['بنها', 'benha'], 'qalyubia', null],
   // Alexandria
-  [['الاسكندريه', 'اسكندريه', 'محافظه الاسكندريه', 'alexandria', 'alex', 'سموحه', 'smouha', 'برج العرب', 'borg el arab', 'العامريه', 'سيدي جابر', 'المنتزه'], 'alexandria', ALX],
+  [['سموحه', 'smouha', 'برج العرب', 'borg el arab', 'العامريه', 'سيدي جابر', 'المنتزه'], 'alexandria', ALX],
   // Other governorates (no metro in v1)
-  [['الشرقيه', 'sharqia', 'العاشر من رمضان', '10th of ramadan', 'الزقازيق', 'zagazig'], 'sharqia', null],
-  [['السويس', 'suez', 'العين السخنه', 'ain sokhna', 'السخنه', 'sokhna'], 'suez', null],
-  [['الاسماعيليه', 'ismailia'], 'ismailia', null],
-  [['بورسعيد', 'port said'], 'port_said', null],
-  [['المنصوره', 'mansoura', 'الدقهليه', 'dakahlia'], 'dakahlia', null],
-  [['طنطا', 'tanta', 'الغربيه', 'gharbia', 'المحله', 'المحله الكبري'], 'gharbia', null],
-  [['المنوفيه', 'monufia', 'مدينه السادات', 'sadat city'], 'monufia', null],
-  [['البحيره', 'beheira', 'دمنهور'], 'beheira', null],
-  [['الغردقه', 'hurghada', 'البحر الاحمر', 'red sea'], 'red_sea', null],
-  [['شرم الشيخ', 'sharm el sheikh', 'جنوب سينا'], 'south_sinai', null],
-  [['دمياط', 'damietta'], 'damietta', null],
-  [['كفر الشيخ', 'محافظه كفر الشيخ', 'kafr el sheikh', 'kafr elsheikh', 'دسوق'], 'kafr_el_sheikh', null],
-  [['الفيوم', 'فيوم', 'محافظه الفيوم', 'fayoum', 'faiyum', 'el fayoum'], 'fayoum', null],
-  [['بني سويف', 'محافظه بني سويف', 'beni suef', 'beni sweif', 'بني سويف الجديده'], 'beni_suef', null],
-  [['المنيا', 'منيا', 'محافظه المنيا', 'minya', 'el minya', 'ملوي', 'مغاغه'], 'minya', null],
-  [['اسيوط', 'محافظه اسيوط', 'assiut', 'asyut', 'منفلوط', 'ديروط'], 'assiut', null],
-  [['سوهاج', 'محافظه سوهاج', 'sohag', 'suhag', 'جرجا', 'طهطا', 'اخميم'], 'sohag', null],
-  [['قنا', 'محافظه قنا', 'qena', 'نجع حمادي'], 'qena', null],
-  [['الاقصر', 'محافظه الاقصر', 'luxor'], 'luxor', null],
-  [['اسوان', 'محافظه اسوان', 'aswan', 'كوم امبو'], 'aswan', null],
-  [['مطروح', 'مرسي مطروح', 'محافظه مطروح', 'matrouh', 'marsa matrouh', 'العلمين', 'العلمين الجديده', 'new alamein', 'alamein'], 'matrouh', null],
-  [['الوادي الجديد', 'الخارجه', 'new valley', 'kharga'], 'new_valley', null],
-  [['شمال سينا', 'العريش', 'north sinai', 'arish', 'el arish'], 'north_sinai', null],
+  [['العاشر من رمضان', '10th of ramadan', 'الزقازيق', 'zagazig'], 'sharqia', null],
+  [['العين السخنه', 'ain sokhna', 'السخنه', 'sokhna'], 'suez', null],
+  [['المنصوره', 'mansoura'], 'dakahlia', null],
+  [['طنطا', 'tanta', 'المحله', 'المحله الكبري'], 'gharbia', null],
+  [['مدينه السادات', 'sadat city'], 'monufia', null],
+  [['دمنهور'], 'beheira', null],
+  [['الغردقه', 'hurghada'], 'red_sea', null],
+  [['شرم الشيخ', 'sharm el sheikh'], 'south_sinai', null],
+  [['دسوق'], 'kafr_el_sheikh', null],
+  [['بني سويف الجديده'], 'beni_suef', null],
+  [['ملوي', 'مغاغه'], 'minya', null],
+  [['منفلوط', 'ديروط'], 'assiut', null],
+  [['جرجا', 'طهطا', 'اخميم'], 'sohag', null],
+  [['نجع حمادي'], 'qena', null],
+  [['كوم امبو'], 'aswan', null],
+  [['مرسي مطروح', 'marsa matrouh', 'العلمين', 'العلمين الجديده', 'new alamein', 'alamein'], 'matrouh', null],
+  [['الخارجه', 'kharga'], 'new_valley', null],
+  [['العريش', 'arish', 'el arish'], 'north_sinai', null],
 ];
 
 const NON_EGYPT = [
