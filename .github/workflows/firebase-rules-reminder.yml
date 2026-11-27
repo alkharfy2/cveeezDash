@@ -1,0 +1,27 @@
+name: Firebase rules deployment reminder
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'firestore.rules'
+      - 'firestore.indexes.json'
+      - 'storage.rules'
+  pull_request:
+    paths:
+      - 'firestore.rules'
+      - 'firestore.indexes.json'
+      - 'storage.rules'
+
+permissions: {}
+
+jobs:
+  reminder:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Remind about manual Firebase deployment
+        run: |
+          message='firestore.rules, firestore.indexes.json and storage.rules are NOT deployed by deploy-vps.yml. Deploy manually: firebase deploy --only firestore:rules,firestore:indexes,storage --project cveeezdashfinal'
+          echo "::warning::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
