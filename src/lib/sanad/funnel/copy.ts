@@ -67,6 +67,7 @@ export const BUSY_PAID = 'فيه ضغط على الخدمة دلوقتي 🙏 ج
 export const PAID_NEED_CV = 'تمام ✅ فاضل حاجة واحدة: ابعتلي الـ CV بتاعك (ملف PDF أو صور، أو اكتبلي خبرتك في رسالة) عشان أبدأ أدوّرلك.';
 export const PAID_REVIEW_CARD = 'تمام ✅ راجع بياناتك الأول:';
 export const ACTIVE_ACK = 'تمام 👍 أنا شغال على الوظايف بتاعتك.';
+export const ACTIVE_VOICE_CONTROL_HINT = 'لو عايز توقف الرسايل اكتب «وقف»، ولو عايز تمسح بياناتك اكتب «امسح بياناتي».';
 export const FORWARD_ACK = 'وصلتني الوظيفة ✅ هضيفها للوظايف اللي بشتغل عليها ليك.';
 export const FORWARD_REJECTED = 'الإعلان ده فيه حاجات مش مطمّنة (زي طلب فلوس)، مش هقدّم عليه 🙏';
 export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، ممكن تبعته كتابة؟';

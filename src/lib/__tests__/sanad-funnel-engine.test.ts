@@ -815,9 +815,26 @@ async function main(): Promise<void> {
   {
     const f = fake({ corrections: [{ ok: false, error: 'budget_exhausted' }] });
     const r = await run(state('card'), inbound('تعديل الخبرة'), f); assert.equal(r.state.editRounds, 0); assert.equal(r.state.stage, 'card');
-    const failed = fake({ corrections: [{ ok: false, error: 'unavailable' }] });
-    assert.equal((await run(state('card'), inbound('تعديل الخبرة'), failed)).state.stage, 'editing');
   }
+  // E-2: repeated outages preserve the remaining round; invalid answers still use it.
+  for (const error of ['unavailable', 'no_provider', 'budget_exhausted'] as const) {
+    const f = fake({ corrections: Array.from({ length: 4 }, () => ({ ok: false as const, error })) });
+    let current = state('editing'); current.editRounds = 2;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const r = await run(current, inbound('خبرتي ست سنين'), f);
+      assert.equal(r.state.editRounds, 2); assert.equal(r.handoff, null);
+      assert.equal(text(r), error === 'budget_exhausted' ? copy.FREE_BUSY : copy.EDIT_FAILED);
+      assert.equal(r.state.stage, 'editing'); assert.deepEqual(r.state.profile, current.profile);
+      current = r.state;
+    }
+    assert.equal(count(f, 'applyCorrection'), 4);
+    const invalid = fake({ corrections: [{ ok: false, error: 'invalid_output' }] });
+    const r = await run(current, inbound('خبرتي ست سنين'), invalid);
+    assert.equal(r.state.editRounds, 3); assert.equal(text(r), copy.EDIT_FAILED);
+    const capped = await run(r.state, inbound('خبرتي سبع سنين'), invalid);
+    assert.equal(capped.handoff?.reason, 'edit_rounds'); assert.equal(count(invalid, 'applyCorrection'), 1);
+  }
+  console.log('✓ edit outages preserve rounds and invalid correction answers consume a round');
   console.log('✓ confirmation, projected preview contacts, correction caps and replacement claims');
 
   for (const [entry, reason] of [['اه', 'subscribe'], ['دفعت', 'payment'], ['بكام', 'price']] as const) {
@@ -1006,7 +1023,7 @@ async function main(): Promise<void> {
       const payment = await run(state('active'), inbound(command + '\n' + forwardedPost), paymentFake);
       assert.equal(payment.handoff?.reason, 'payment'); assert.equal(count(paymentFake, 'recordForward'), 0);
     }
-    for (const kind of ['pdf', 'voice', 'file'] as const) {
+    for (const kind of ['pdf', 'file'] as const) {
       const ignored = file(kind === 'file' ? 'pdf' : kind);
       const r = await run(state('active'), inbound('', kind, ignored), f);
       assert.equal(text(r), ''); assert.deepEqual(r.purgeFileIds, [ignored.fileId]);
@@ -1015,6 +1032,53 @@ async function main(): Promise<void> {
     const missing = await run(state('active'), inbound('', 'image'), f);
     assert.equal(text(missing), copy.FORWARD_FAILED); assert.equal(count(f, 'recordForward'), 0);
   }
+  // E-V1: active voice uses the consented, budgeted transcription path before any handoff.
+  for (const paid of [false, true]) {
+    const active = state('active');
+    if (paid) active.paid = { activationId: 'paid', atMs: 3, by: 'staff' };
+    const f = fake({ voice: { ok: true, text: 'عندي طلب بخصوص الخدمة' } });
+    const r = await run(active, inbound('', 'voice', file('voice')), f);
+    assert.equal(r.handoff?.reason, 'unclassified'); assert.equal(r.state.owner, 'human');
+    assert.deepEqual(r.replies, [{ kind: 'text', text: copy.HANDOFF_GENERIC }, { kind: 'text', text: copy.ACTIVE_VOICE_CONTROL_HINT }]);
+    assert.deepEqual(f.calls.find(c => c.name === 'transcribe')?.args[1], { pool: paid ? 'paid' : 'free' });
+    assert.equal(count(f, 'transcribe'), 1); assert.equal(count(f, 'claimExtraction'), 0);
+    assert.equal(count(f, 'extractCv'), 0); assert.equal(count(f, 'recordForward'), 0);
+    assert.deepEqual(r.purgeFileIds, []);
+    for (const [command, kind, question] of [['stop please', 'stop', copy.CONFIRM_STOP],
+      ['امسح بياناتي', 'erasure', copy.CONFIRM_ERASURE]] as const) {
+      const control = fake({ voice: { ok: true, text: command } });
+      const stopped = await run(active, inbound('', 'voice', file('voice')), control);
+      assert.equal(stopped.state.stage, kind === 'stop' ? 'stopped' : 'erased');
+      assert.equal(stopped.erase, kind === 'erasure'); assert.equal(stopped.handoff, null);
+      assert.deepEqual(stopped.replies, [{ kind: 'text', text: kind === 'stop' ? copy.STOPPED : copy.ERASED }]);
+      const pasted = 'ملاحظات من الشغل السابق '.repeat(5) + command;
+      const long = fake({ voice: { ok: true, text: pasted }, controlDelivered: true });
+      const prompted = await run(active, inbound('', 'voice', file('voice')), long);
+      assert.equal(prompted.state.stage, 'confirming_control'); assert.equal(prompted.state.pendingControl?.kind, kind);
+      assert.deepEqual(prompted.replies, [{ kind: 'text', text: question }]);
+      assert.equal(prompted.erase, false); assert.equal(prompted.handoff, null);
+      const confirmed = await run(prompted.state, inbound('1'), long);
+      assert.equal(confirmed.state.stage, kind === 'stop' ? 'stopped' : 'erased');
+    }
+    for (const error of ['unavailable', 'no_provider', 'budget_exhausted', 'format', 'too_long'] as const) {
+      const failed = fake({ voice: { ok: false, error } }); const upload = file('voice');
+      const r = await run(active, inbound('', 'voice', upload), failed);
+      assert.deepEqual(r.replies, [{ kind: 'text', text: copy.VOICE_FAILED }]);
+      assert.equal(r.state.stage, 'active'); assert.equal(r.handoff, null);
+      assert.equal(count(failed, 'transcribe'), 1); assert.equal(count(failed, 'claimExtraction'), 0);
+      assert.deepEqual(r.purgeFileIds, [upload.fileId]);
+    }
+    const throwing = fake({ throws: ['transcribe'] }); const upload = file('voice');
+    const failed = await run(active, inbound('', 'voice', upload), throwing);
+    assert.deepEqual(failed.replies, [{ kind: 'text', text: copy.VOICE_FAILED }]);
+    assert.equal(failed.handoff, null); assert.equal(failed.state.stage, 'active');
+    assert.deepEqual(failed.purgeFileIds, [upload.fileId]);
+    const human = { ...active, owner: 'human' as const }; const silent = fake();
+    assert.equal((await run(human, inbound('', 'voice', file('voice')), silent)).replies.length, 0); noAi(silent);
+    const synthetic = { ...active, synthetic: true }; const refused = fake();
+    assert.deepEqual((await run(synthetic, inbound('', 'voice', file('voice')), refused)).replies, [{ kind: 'text', text: copy.WRITE_PLEASE }]); noAi(refused);
+  }
+  console.log('✓ active voice handles controls, confirms long mentions, hands off other requests and asks for text on failure');
   sanadLog.info('test', 'Active forwards use private intake, coded events, file consumption and payment precedence');
 
   for (const [resume, expectedStage, prompt] of [
@@ -1047,6 +1111,29 @@ async function main(): Promise<void> {
     // A thrown extraction is an outage: no retry, the busy reply, the claim given back.
     if (method === 'extractCv') { assert.equal(count(f, 'extractCv'), 1); assert.equal(text(r), copy.FREE_BUSY); assert.equal(count(f, 'releaseExtraction'), 1); }
   }
+  // ENG-1: operation and allowlisted class/code survive, with no arbitrary exception or customer text.
+  for (const [error, errorClass, errorCode] of [
+    [Object.assign(new TypeError('private exception body'), { code: 'ETIMEDOUT' }), 'TypeError', 'ETIMEDOUT'],
+    [Object.assign(new Error('private exception body'), { name: 'private exception name', code: 'private exception code' }), 'UnknownError', 'unknown'],
+    ['private thrown text', 'UnknownError', 'unknown'],
+  ] as const) {
+    const lines: string[] = []; const previousWarn = console.warn;
+    console.warn = (...args: unknown[]) => { lines.push(args.map(String).join(' ')); };
+    try {
+      const f = fake(); f.services.applyCorrection = async () => { throw error; };
+      const s = state('editing'); s.editRounds = 2;
+      const r = await run(s, inbound('private customer correction'), f);
+      assert.equal(r.state.editRounds, 2); assert.equal(r.state.stage, 'editing');
+      assert.equal(text(r), copy.EDIT_FAILED); assert.deepEqual(r.state.profile, s.profile);
+      assert.equal(lines.length, 1);
+      assert.ok(lines[0].includes('service_failed'));
+      assert.ok(lines[0].includes('"operation":"applyCorrection"'));
+      assert.ok(lines[0].includes(`"errorClass":"${errorClass}"`));
+      assert.ok(lines[0].includes(`"errorCode":"${errorCode}"`));
+      assert.ok(!lines[0].includes('private')); assert.ok(!lines[0].includes(extracted.summaryAr!));
+    } finally { console.warn = previousWarn; }
+  }
+  console.log('✓ throwing correction services preserve fallback and rounds and log only fixed operation/class/code');
   console.log('✓ human return prompts, service exceptions and immutable state across every tested transition');
 
   // Round 2 — N3: a paid conversation without processing consent is returned to the consent notice.
