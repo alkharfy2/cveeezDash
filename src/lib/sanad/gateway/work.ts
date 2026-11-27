@@ -14,9 +14,12 @@ export function gatewayInboundKind(type: WhatsAppMessageType, mimeType: string |
 export interface GatewayWorkItem {
   session: string; gatewayConversationId: string; messageDocId: string; inboundId: string; atMs: number; kind: InboundKind;
   status: 'pending' | 'done' | 'skipped'; attempts: number; createdAtMs: number; updatedAtMs: number;
-  quotedRef?: string; seq?: number; doneAtMs?: number; reason?: 'stale' | 'erased'; lastError?: string;
+  quotedRef?: string; seq?: number; doneAtMs?: number; reason?: 'stale' | 'erased' | 'worker_failed'; lastError?: string;
+  nextAttemptAt?: number;
+  /** Undefined on legacy work: classify from the message before applying a retry ceiling. */
+  control?: 'stop' | 'erasure' | 'gmail_disconnect' | null;
 }
 export function buildGatewayWorkItem(input: Pick<GatewayWorkItem,
-  'session' | 'gatewayConversationId' | 'messageDocId' | 'inboundId' | 'atMs' | 'kind' | 'quotedRef'>, nowMs: number): GatewayWorkItem {
+  'session' | 'gatewayConversationId' | 'messageDocId' | 'inboundId' | 'atMs' | 'kind' | 'quotedRef' | 'control'>, nowMs: number): GatewayWorkItem {
   return { ...input, status: 'pending', attempts: 0, createdAtMs: nowMs, updatedAtMs: nowMs };
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '../types/gateway';
 import { tinyPdf } from './sanad-funnel-fixtures';
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, fakeKek, startFakeGoogle } from './sanad-gmail-fixtures';
@@ -183,6 +183,7 @@ async function main() {
     assert.equal((await busy.work.get()).data()!.attempts, 1);
     assert.equal(blobStore.contents.size, beforeBusy);
     assert.equal((await db.doc(`sanad_files/${blobStore.calls.put.at(-1)!.key.split('/').at(-1)}`).get()).data()!.status, 'purged');
+    clock = (await busy.work.get()).data()!.nextAttemptAt;
     await run(8); assert.equal((await busy.work.get()).data()!.status, 'done');
     // Same-second input is ordered by the save transaction, even when hash order is the opposite.
     const sameAt = Math.floor(NOW / 1000);
@@ -248,10 +249,123 @@ async function main() {
       assert.equal(work.status, 'pending'); assert.equal(work.attempts, attempts); assert.equal(work.lastError, 'MediaUnavailable');
       assert.equal((await later.work.get()).data()!.status, 'pending');
       assert.equal((await outbox(15)).length, beforeUnavailable);
+      clock = work.nextAttemptAt;
     }
     await processConversation(unavailableDeps, id(15));
     assert.equal((await unavailable.work.get()).data()!.status, 'done');
     assert.equal((await later.work.get()).data()!.status, 'done');
+    await scenario('persistent non-media failure backs off, preserves order and hands off after five attempts with one staff alert', async () => {
+      await inbound(19, 'السلام عليكم'); await run(19);
+      const broken = await inbound(19, '1');
+      await db.collection('gateway_messages').doc(broken.result.messageDocId).delete();
+      const following = await inbound(19, 'موافق');
+      const ownerSeq = (await gateway(19).get()).data()!.sanad.seq;
+      const delays = [30_000, 120_000, 600_000, 1_800_000];
+      for (let attempts = 1; attempts <= 5; attempts++) {
+        // Overlapping failures must neither consume another attempt during backoff nor alert twice.
+        await Promise.all([run(19), run(19)]);
+        const work = (await broken.work.get()).data()!;
+        assert.equal(work.attempts, attempts);
+        assert.equal(work.lastError, 'Error');
+        if (attempts === 5) {
+          assert.equal(work.status, 'skipped'); assert.equal(work.reason, 'worker_failed');
+          assert.equal(work.nextAttemptAt, undefined);
+          break;
+        }
+        assert.equal(work.status, 'pending');
+        assert.equal(work.nextAttemptAt - work.updatedAtMs, delays[attempts - 1]);
+        const beforeRetry = clock;
+        clock = work.nextAttemptAt - 2;
+        await run(19);
+        assert.equal((await broken.work.get()).data()!.attempts, attempts);
+        assert.equal((await following.work.get()).data()!.status, 'pending');
+        assert.equal((await conversation(19).get()).data()!.state.stage, 'routing');
+        assert.equal((await gateway(19).get()).data()!.sanad.owner, 'sanad');
+        assert.equal((await gateway(19).collection('notes').get()).size, 0);
+        assert.ok(clock >= beforeRetry);
+        clock = work.nextAttemptAt;
+      }
+      const handed = (await gateway(19).get()).data()!;
+      assert.equal(handed.sanad.owner, 'human'); assert.equal(handed.sanad.reason, 'worker_failed');
+      assert.equal(handed.sanad.seq, ownerSeq + 1);
+      assert.equal(handed.escalated, true); assert.equal(handed.escalationReason, 'sanad:worker_failed');
+      assert.deepEqual((await outbox(19)).map(r => [r.status, r.reason]), [['cancelled', 'worker_failed']]);
+      const notes = await gateway(19).collection('notes').get();
+      assert.equal(notes.size, 1); assert.equal(notes.docs[0].data().createdBy, 'sanad-system');
+      await Promise.all([run(19), run(19)]);
+      assert.equal((await broken.work.get()).data()!.attempts, 5);
+      assert.equal((await gateway(19).collection('notes').get()).size, 1);
+      assert.equal((await gateway(19).get()).data()!.sanad.seq, ownerSeq + 1);
+    });
+    await scenario('stale ordinary work expires before missing message or gateway input is loaded', async () => {
+      await inbound(20, 'السلام عليكم'); await run(20);
+      const staleMissing = await inbound(20, '1');
+      await staleMissing.work.update({ atMs: clock - 7 * 3600_000 });
+      await db.collection('gateway_messages').doc(staleMissing.result.messageDocId).delete();
+      await run(20);
+      const expired = (await staleMissing.work.get()).data()!;
+      assert.equal(expired.status, 'skipped'); assert.equal(expired.reason, 'stale'); assert.equal(expired.attempts, 0);
+      assert.equal((await gateway(20).get()).data()!.sanad.reason, 'send_denied');
+      assert.deepEqual((await outbox(20)).map(r => [r.status, r.reason]), [['cancelled', 'send_denied']]);
+      const noGateway = await inbound(24, 'السلام عليكم');
+      await noGateway.work.update({ atMs: clock - 7 * 3600_000 });
+      await gateway(24).delete();
+      await run(24);
+      assert.equal((await noGateway.work.get()).data()!.status, 'skipped');
+      assert.equal((await noGateway.work.get()).data()!.attempts, 0);
+      assert.equal((await gateway(24).get()).exists, false);
+    });
+    await scenario('STOP erasure and disconnect remain retryable beyond five failures and six hours', async () => {
+      const startClock = clock;
+      for (const [n, body, kind] of [[21, 'STOP', 'stop'], [22, 'امسح بياناتي', 'erasure'],
+        [23, 'افصل الإيميل', 'gmail_disconnect']] as const) {
+        clock = startClock;
+        await inbound(n, 'السلام عليكم'); await run(n);
+        const pendingControl = await inbound(n, body);
+        assert.equal((await pendingControl.work.get()).data()!.control, kind);
+        await pendingControl.work.update({ atMs: clock - 7 * 3600_000 });
+        const messageRef = db.collection('gateway_messages').doc(pendingControl.result.messageDocId);
+        const message = (await messageRef.get()).data()!;
+        await messageRef.delete();
+        for (let attempts = 1; attempts <= 6; attempts++) {
+          await run(n);
+          const work = (await pendingControl.work.get()).data()!;
+          assert.equal(work.status, 'pending'); assert.equal(work.attempts, attempts);
+          assert.ok(work.nextAttemptAt > work.updatedAtMs);
+          clock = work.nextAttemptAt;
+        }
+        assert.equal((await gateway(n).get()).data()!.sanad.owner, 'sanad');
+        assert.equal((await gateway(n).collection('notes').get()).size, 0);
+        await messageRef.set(message); await run(n);
+        assert.equal((await pendingControl.work.get()).data()!.status, 'done');
+      }
+      clock = startClock;
+    });
+    await scenario('backoff blocks later ordinary work while allowing STOP through', async () => {
+      await inbound(25, 'السلام عليكم'); await run(25);
+      const broken = await inbound(25, '1');
+      await db.collection('gateway_messages').doc(broken.result.messageDocId).delete();
+      await run(25);
+      const following = await inbound(25, 'موافق');
+      const stop = await inbound(25, 'STOP');
+      await run(25);
+      assert.equal((await broken.work.get()).data()!.attempts, 1);
+      assert.equal((await following.work.get()).data()!.status, 'pending');
+      assert.equal((await stop.work.get()).data()!.status, 'done');
+      assert.equal((await conversation(25).get()).data()!.state.stage, 'stopped');
+    });
+    await scenario('legacy work with missing input stays retryable when its control kind cannot be recovered', async () => {
+      await inbound(26, 'السلام عليكم'); await run(26);
+      const legacy = await inbound(26, 'STOP');
+      await legacy.work.update({ control: FieldValue.delete(), attempts: 5, atMs: clock - 7 * 3600_000 });
+      await db.collection('gateway_messages').doc(legacy.result.messageDocId).delete();
+      await run(26);
+      const work = (await legacy.work.get()).data()!;
+      assert.equal(work.status, 'pending'); assert.equal(work.attempts, 6);
+      assert.ok(work.nextAttemptAt > work.updatedAtMs);
+      assert.equal((await gateway(26).get()).data()!.sanad.owner, 'sanad');
+      assert.equal((await gateway(26).collection('notes').get()).size, 0);
+    });
     for (const [name, n, humanOwned, routingOff] of [
       ['handed-off Gmail disconnect revokes the grant silently and remains idempotent', 16, true, false],
       ['routing-off Gmail disconnect revokes the grant silently and remains idempotent', 17, false, true],

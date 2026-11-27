@@ -368,6 +368,8 @@ export async function saveGatewayInboundMessage(
     if (seq !== null && workRef && inboundId) tx.set(workRef, { ...buildGatewayWorkItem({
       session, gatewayConversationId: conversationId, messageDocId: dedupKey, inboundId,
       atMs: tsMs, kind: gatewayInboundKind(messageType, mediaMime),
+      control: isErasureRequest(text) ? 'erasure' : isStopRequest(text) ? 'stop'
+        : gmailDisconnectRequest(text) ? 'gmail_disconnect' : null,
       ...(quotedRef ? { quotedRef } : {}),
     }, now.toMillis()), seq });
     const ad = adContext

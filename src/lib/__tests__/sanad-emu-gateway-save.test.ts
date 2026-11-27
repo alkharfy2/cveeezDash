@@ -104,7 +104,7 @@ async function main() {
     const work = (await freshRefs.work.get()).data()!;
     validateInboundId(work.inboundId); assert.equal(work.inboundId, freshRefs.inboundId);
     assert.deepEqual(work, { session, gatewayConversationId: freshRefs.convId, messageDocId: freshRefs.msg.id,
-      inboundId: freshRefs.inboundId, atMs: NOW, seq: 1, kind: 'text', status: 'pending', attempts: 0,
+      inboundId: freshRefs.inboundId, atMs: NOW, seq: 1, kind: 'text', control: null, status: 'pending', attempts: 0,
       createdAtMs: field.sinceMs, updatedAtMs: field.sinceMs });
     assert.equal((await freshRefs.conv.get()).data()!.sanadInputSeq, 1);
     const sameSecond = envelope({ from: fresh.payload.from, body: '1' }), sameSecondRefs = refs(sameSecond);
