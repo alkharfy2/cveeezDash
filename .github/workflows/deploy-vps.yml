@@ -31,10 +31,10 @@ on:
       - 'vercel.json'
   workflow_dispatch:
 
-# A burst of pushes builds only the newest one.
+# Serialize deployments without cancelling an active rollout.
 concurrency:
   group: deploy-vps
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   IMAGE: cveeezdash
@@ -69,8 +69,8 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
-  # Sanad DECISIONS #49: typecheck + Sanad unit suites (emulator suites skip without an emulator; network is
-  # blocked by sanad-test-guard). The deploy job `needs` it: a red typecheck or Sanad suite blocks the rollout
+  # Sanad DECISIONS #49: typecheck + Sanad and perimeter suites (emulator suites skip without an emulator;
+  # Sanad network access is blocked by sanad-test-guard). The deploy job `needs` it: any failure blocks the rollout
   # (first green on Linux: run 45328793499, 2026-11-24).
   checks:
     runs-on: ubuntu-latest
@@ -88,6 +88,10 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm test -- sanad-
+      - run: npm test -- mcp-
+      - run: npm test -- gateway-
+      - run: npm test -- session-heal.test.ts
+      - run: npm test -- cron-auth.test.ts
 
   build-and-deploy:
     needs: [preflight, checks]
@@ -125,7 +129,6 @@ jobs:
             NEXT_PUBLIC_FIREBASE_VAPID_KEY=${{ secrets.NEXT_PUBLIC_FIREBASE_VAPID_KEY }}
             NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
             NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-            NEXT_PUBLIC_FACEBOOK_ACCESS_TOKEN=${{ secrets.NEXT_PUBLIC_FACEBOOK_ACCESS_TOKEN }}
             NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID=${{ secrets.NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID }}
             NEXT_PUBLIC_R2_PUBLIC_URL=${{ secrets.NEXT_PUBLIC_R2_PUBLIC_URL }}
 
