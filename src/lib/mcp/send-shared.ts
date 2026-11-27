@@ -14,6 +14,7 @@ import { assertMcpDocumentId } from './registry';
 
 import { getAdminDb } from '@/lib/firebase-admin';
 import { McpToolError } from './errors';
+import { assertConversationWritable } from './sanad-policy';
 
 /** Sender id/name stamped on messages this tool sends (kept out of the AI/system
  *  sender list so saveOutboundMessage treats it as a human reply). */
@@ -48,7 +49,7 @@ export interface ConvGuardResult {
   data: Record<string, unknown>;
 }
 
-/** Loads a conversation doc, refusing if it is missing or opted-out. */
+/** Loads a conversation doc, refusing if missing, opted-out or Sanad-protected. */
 export async function loadConversation(collection: string, conversationId: string): Promise<ConvGuardResult> {
   const id = assertMcpDocumentId(conversationId).trim();
   if (!id) throw new McpToolError('conversationId is required.');
@@ -59,6 +60,7 @@ export async function loadConversation(collection: string, conversationId: strin
     );
   }
   const data = (snap.data() ?? {}) as Record<string, unknown>;
+  assertConversationWritable(collection, data);
   if (data.optedOut === true) {
     throw new McpToolError(
       `This customer has OPTED OUT of messages (conversation "${id}"). Sending would violate their opt-out — refused. Do not retry.`,

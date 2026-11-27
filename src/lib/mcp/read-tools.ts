@@ -33,6 +33,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { McpToolError } from './errors';
 import { assertMcpDocumentId, getCollectionMeta, type McpCollectionMeta } from './registry';
 import { clampLimit, docToJson, guarded } from './serialize';
+import { isMcpDocumentVisible } from './sanad-policy';
 
 // ────────────────────────────────────────────────────────────────────────────
 // Shared constants
@@ -299,32 +300,36 @@ async function fetchPage(opts: FetchPageOptions): Promise<PageResult> {
   }
 
   const fetchCount = opts.wideScan || opts.filter ? MAX_SCAN : Math.min(limit * 2 + 10, MAX_SCAN);
-  const snap = await query.limit(fetchCount).get();
-
   const items: Record<string, unknown>[] = [];
   let lastScannedId: string | null = null;
-  let filledPage = false;
-
-  for (const doc of snap.docs) {
-    lastScannedId = doc.id;
-    if (!opts.includeDeleted && doc.get('deleted') === true) continue;
-    const json = stripAlwaysSecret(docToJson(doc, opts.meta));
-    if (opts.filter && !opts.filter(json, doc)) continue;
-    items.push(opts.project ? opts.project(json) : json);
-    if (items.length >= limit) {
-      filledPage = true;
-      break;
+  let lastVisibleId: string | null = null;
+  let scanned = 0;
+  let scanExhausted = false;
+  do {
+    const snap = await query.limit(fetchCount).get();
+    scanned += snap.size;
+    scanExhausted = snap.size < fetchCount;
+    for (const doc of snap.docs) {
+      lastScannedId = doc.id;
+      if (!await isMcpDocumentVisible(doc)) continue;
+      lastVisibleId = doc.id;
+      if (!opts.includeDeleted && doc.get('deleted') === true) continue;
+      const json = stripAlwaysSecret(docToJson(doc, opts.meta));
+      if (opts.filter && !opts.filter(json, doc)) continue;
+      items.push(opts.project ? opts.project(json) : json);
+      if (items.length >= limit) break;
     }
-  }
-
-  const scanExhausted = snap.size < fetchCount;
-  const nextCursor = filledPage ? lastScannedId : scanExhausted ? null : lastScannedId;
+    if (lastVisibleId || scanExhausted || opts.meta?.name !== 'gateway_conversations') break;
+    // A private-only window must not expose its final id as a cursor.
+    query = query.startAfter(snap.docs[snap.docs.length - 1]);
+  } while (true);
 
   return {
     count: items.length,
     items,
-    nextCursor,
-    scanned: snap.size,
+    nextCursor: items.length >= limit || !scanExhausted
+      ? (opts.meta?.name === 'gateway_conversations' ? lastVisibleId : lastScannedId) : null,
+    scanned,
     scanCapped: !scanExhausted,
   };
 }
@@ -817,6 +822,7 @@ function registerBusinessTools(server: McpServer): void {
         }
         const gatewayMeta = metaFor('gateway_conversations');
         for (const d of gatewaySnap.docs) {
+          if (!await isMcpDocumentVisible(d)) continue;
           threads.push({
             channel: 'gateway',
             conversationId: d.id,
@@ -974,7 +980,7 @@ function registerInboxTools(server: McpServer): void {
         const meta = metaFor(collectionName);
         const ref = db.collection(collectionName).doc(conversationId);
         const snap = await ref.get();
-        if (!snap.exists) return { found: false, channel, conversationId, collection: collectionName };
+        if (!snap.exists || !await isMcpDocumentVisible(snap)) return { found: false, channel, conversationId, collection: collectionName };
 
         const cap = Math.min(Math.max(noteLimit ?? 20, 1), 100);
         let notes: Record<string, unknown>[] = [];
