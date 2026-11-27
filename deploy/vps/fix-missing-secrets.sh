@@ -12,7 +12,7 @@
 #   Get-Content deploy\vps\fix-missing-secrets.sh -Raw | ssh -i ~/.ssh/mazboot_waha root@169.58.4.4 'bash -s'
 #
 # Afterwards the values are in /root/cveeez-dash-generated-secrets.txt
-# (root-only) — copy them into your password manager.
+# (root-only) — copy them into your password manager, then delete the file.
 
 set -euo pipefail
 cd /opt/cveeez-dash
@@ -33,6 +33,8 @@ bash /opt/cveeez-dash/rollout.sh cveeezdash:latest   # new container = new env, 
 echo "empty vars left in .env: $(grep -cE '^[A-Za-z_][A-Za-z0-9_]*=(\"\")?\s*$' .env || true)"
 
 umask 077
+touch /root/cveeez-dash-generated-secrets.txt
+chmod 600 /root/cveeez-dash-generated-secrets.txt
 {
   echo "# generated $(date -u +%F) on the VPS — keep in your password manager"
   echo "MCP_ADMIN_TOKEN=$A"
@@ -42,6 +44,8 @@ umask 077
   echo "CVEEEZ_SITE_URL=https://cveeez.net"
 } > /root/cveeez-dash-generated-secrets.txt
 echo "saved: /root/cveeez-dash-generated-secrets.txt"
-echo
-echo "MCP_ADMIN_TOKEN (paste into the authorize page):"
-echo "$A"
+printf 'MCP_ADMIN_TOKEN (%s chars)\n' "${#A}"
+printf 'MCP_VIEWER_TOKEN (%s chars)\n' "${#V}"
+printf 'ACADEMY_TOKEN_SECRET (%s chars)\n' "${#C}"
+printf 'BRIDGE_SHARED_SECRET (%s chars)\n' "${#B}"
+echo "Copy securely into your password manager and required destinations, then delete /root/cveeez-dash-generated-secrets.txt."
