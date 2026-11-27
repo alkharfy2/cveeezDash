@@ -4,11 +4,11 @@
 //   npm test              → all suites
 //   npm test -- ownership → only suites whose filename contains "ownership"
 import { readdirSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 
-const dir = join(process.cwd(), 'src', 'lib', '__tests__');
+const dir = process.env.TEST_SUITES_DIR || join(process.cwd(), 'src', 'lib', '__tests__');
 // Resolve tsx's CLI once and run it with node directly — no shell, so paths with spaces or
 // Arabic characters (this repo lives under D:\نهائي\) are passed through untouched.
 const tsxCli = createRequire(import.meta.url).resolve('tsx/cli');
@@ -23,11 +23,43 @@ if (suites.length === 0) {
 const failed = [];
 for (const file of suites) {
   const started = Date.now();
-  // Inherit stdio so each suite's own ✓/✗ lines stay visible.
-  const r = spawnSync(process.execPath, [tsxCli, join(dir, file)], { stdio: 'inherit' });
+  const emulator = file.includes('sanad-emu-');
+  const configured = Number(emulator ? process.env.TEST_EMU_SUITE_TIMEOUT_MS : process.env.TEST_SUITE_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(configured) && configured > 0 && configured <= 2 ** 31 - 1
+    ? configured : (emulator ? 90 : 10) * 60 * 1000;
+  let timedOut = false;
+  const passed = await new Promise((resolve) => {
+    // Inherit stdio so each suite's own ✓/✗ lines stay visible. POSIX suites get
+    // their own process group so the timeout also terminates their descendants.
+    const child = spawn(process.execPath, [tsxCli, join(dir, file)], {
+      stdio: 'inherit', detached: process.platform !== 'win32',
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      console.log(`TIMEOUT ${file} (${timeoutMs / 1000}s)`);
+      if (child.pid) {
+        if (process.platform === 'win32') {
+          spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: 10000 });
+        } else {
+          try { process.kill(-child.pid, 'SIGKILL'); } catch (error) {
+            if (error.code !== 'ESRCH') throw error;
+          }
+        }
+      }
+    }, timeoutMs);
+    child.once('error', (error) => {
+      console.error(error);
+      clearTimeout(timer);
+      resolve(false);
+    });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      resolve(!timedOut && code === 0);
+    });
+  });
   const secs = ((Date.now() - started) / 1000).toFixed(1);
-  console.log(`${r.status === 0 ? 'PASS' : 'FAIL'}  ${file}  (${secs}s)\n`);
-  if (r.status !== 0) failed.push(file);
+  console.log(`${passed ? 'PASS' : 'FAIL'}  ${file}  (${secs}s)\n`);
+  if (!passed) failed.push(file);
 }
 
 console.log(`${suites.length - failed.length}/${suites.length} suites passed`);
