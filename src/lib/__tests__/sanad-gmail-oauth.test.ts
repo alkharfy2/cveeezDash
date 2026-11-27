@@ -70,6 +70,11 @@ assert.notEqual(pkceVerifier('s'.repeat(43), rotated)!.verifier, v.verifier);
 assert.equal(pkceVerifier('s'.repeat(43), rotated, 'k0'), null);
 
 const kek = fakeKek(), base = { SANAD_GOOGLE_CLIENT_ID: FAKE_CLIENT_ID, SANAD_GOOGLE_CLIENT_SECRET: 'secret-value-123' };
+assert.equal(readGmailConfig(base, { kek })?.appVerified, false, 'Gmail app defaults to unverified');
+assert.equal(readGmailConfig({ ...base, SANAD_GMAIL_APP_VERIFIED: 'true' }, { kek })?.appVerified, true, 'exact true marks Gmail app verified');
+for (const value of ['false', 'TRUE', ' true ', '']) {
+  assert.equal(readGmailConfig({ ...base, SANAD_GMAIL_APP_VERIFIED: value }, { kek })?.appVerified, false, 'only exact true marks Gmail app verified');
+}
 assert.equal(readGmailConfig(base, { kek })?.redirectUri, 'https://sanad.cveeez.net/api/sanad/oauth/callback');
 assert.equal(readGmailConfig({ ...base, SANAD_PUBLIC_ORIGIN: 'http://localhost:9002' }, { kek })?.redirectUri, 'http://localhost:9002/api/sanad/oauth/callback');
 for (const origin of ['http://sanad.cveeez.net', 'https://sanad.cveeez.net/x', 'https://u:p@sanad.cveeez.net', 'nope']) {

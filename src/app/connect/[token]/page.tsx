@@ -58,6 +58,11 @@ export default async function ConnectPage({ params }: { params: Promise<{ token:
         <li>كل إيميل بيتبعت بيبان عندك في «المرسل».</li>
         <li>تقدر تفصل في أي وقت: ابعت «افصل الإيميل» على واتساب.</li>
       </ul>
+      {!config.appVerified && <aside className="space-y-2 rounded-md border p-4 text-sm">
+        <p>Google ممكن يوريك شاشة بتقول إن التطبيق لسه مش متحقق منه. ده متوقع طول ما التطبيق تحت المراجعة.</p>
+        <p>اضغط «Advanced / متقدم»، وبعدها «Go to … / الانتقال إلى …» عشان تكمّل الربط.</p>
+        <p>الصلاحية للإرسال بس، وتقدر تلغيها في أي وقت من حسابك على Google.</p>
+      </aside>}
       <form method="post" action="/api/sanad/oauth/start">
         <input type="hidden" name="token" value={token} />
         <button type="submit" className="w-full rounded-md bg-primary px-5 py-3 font-semibold text-primary-foreground">ربط Gmail</button>
