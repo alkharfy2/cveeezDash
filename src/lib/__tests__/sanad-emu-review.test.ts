@@ -5,7 +5,11 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { cairoAt } from '../sanad/alloc/config';
 import type { Allocation } from '../sanad/alloc/types';
-import type { TailoredRecord } from '../sanad/cv/application';
+import { prepareApplication, type TailoredRecord, type ApplicationDeps } from '../sanad/cv/application';
+import { validationMaster, validationBrief } from './sanad-cv-validation-helpers';
+import { saveMasterVersion } from '../sanad/cv/store';
+import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
+import { tinyPdf } from './sanad-funnel-fixtures';
 import { replyToDigest } from '../sanad/daily/store';
 import { summaryIdFor } from '../sanad/daily/summary-store';
 import type { Summary } from '../sanad/daily/types';
@@ -37,6 +41,46 @@ const decide = (f: Fixture, x: { a: Allocation; record: TailoredRecord }, verdic
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped review emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
   process.env.SANAD_FILE_LINK_KEY = env.SANAD_FILE_LINK_KEY; // fixture key: the reviewer detail mints a 5-minute staff link
+
+  await scenario('PDFG-2 stores only gate codes and preserves reviewer warnings', async f => {
+    const x = await f.offer(undefined, false), master = validationMaster();
+    assert((await saveMasterVersion(f.db, x.convId, x.subjectId, master,
+      { expectedVersion: 0, nowMs: f.start, origin: 'extracted' })).ok);
+    await f.db.doc(`sanad_cv_masters/${x.convId}`).update({ status: 'approved',
+      approval: { version: master.version, hash: master.hash, atMs: f.start, inboundId: 'approval' } });
+    await f.db.doc(`sanad_postings/${x.a.sourcePostingId}`).set(JOB_POST_FIXTURES[3]);
+    const gate: NonNullable<ApplicationDeps['gate']> = async () => ({
+      ok: true, pages: 1, problems: [], minFontPt: 10, warnings: ['arabic_visual_text_layer'],
+      missing: ['synthetic-private-missing'], extra: ['synthetic-private-extra'], disagreement: false,
+      engines: {
+        pdfjs: { ok: true, pages: 1, problems: [], minFontPt: 10, warnings: ['arabic_visual_text_layer'],
+          missing: ['synthetic-private-engine-missing'], extra: ['synthetic-private-engine-extra'] },
+        poppler: { ok: true, pages: 1, problems: [], missing: [], extra: [], engine: 'poppler', version: 'synthetic-private-engine' },
+      },
+    });
+    const record = await prepareApplication({ db: f.db, blobStore: f.blobStore, providers: [], clock: () => f.start,
+      buildBrief: async () => ({ ...validationBrief(3), requestedFields: [] }),
+      render: async () => ({ pdf: Buffer.from(tinyPdf()), pages: 1, squeezed: false, overPageLimit: false }), gate,
+    }, { allocId: x.a.allocId, nowMs: f.start });
+    assert.equal(record.status, 'needs_review');
+    const stored = (await f.db.doc(`sanad_tailored/${x.a.applicationId}`).get()).data() as TailoredRecord;
+    const summary = { ok: true, pages: 1, problems: [], minFontPt: 10, warnings: ['arabic_visual_text_layer'] };
+    assert.deepEqual(stored.cv?.gate, summary);
+    assert(!JSON.stringify(stored).includes('synthetic-private'));
+    assert.deepEqual((await reviewDetail(f.db, x.a.applicationId))?.gate, summary);
+    // Failed gates retain their diagnostic codes too, without extracted text or engine payloads.
+    // Change an input so the successful snapshot is not reused.
+    await f.db.doc(`sanad_conversations/${x.convId}`).update({ 'state.onboarding.answers.salaryFloorEgp': 4321 });
+    const blocked = await prepareApplication({ db: f.db, blobStore: f.blobStore, providers: [], clock: () => f.start,
+      buildBrief: async () => ({ ...validationBrief(3), requestedFields: [] }),
+      render: async () => ({ pdf: Buffer.from(tinyPdf()), pages: 1, squeezed: false, overPageLimit: false }),
+      gate: async (...args) => ({ ...await gate(...args), ok: false, problems: ['missing_text', 'extra_text'] }),
+    }, { allocId: x.a.allocId, nowMs: f.start + 1 });
+    assert.equal(blocked.status, 'blocked');
+    const blockedStored = (await f.db.doc(`sanad_tailored/${x.a.applicationId}`).get()).data() as TailoredRecord;
+    assert.deepEqual(blockedStored.cv?.gate, { ...summary, ok: false, problems: ['missing_text', 'extra_text'] });
+    assert(!JSON.stringify(blockedStored).includes('synthetic-private'));
+  });
 
   for (const mixed of [false, true]) await scenario(mixed
     ? 'mixed ready and review selections acknowledge each group and only send the ready item'

@@ -48,7 +48,7 @@ export function compositionParts(input: CompositionInput) {
   return { lang, name, application, identity, skills, closing };
 }
 export function composeEmail(input: CompositionInput & { answers: RequestedContext['answers']; masterAnswers?: RequestedContext['masterAnswers'] }):
-  { subject: ComposedText; body: ComposedText; words: number } | { blocked: 'too_long' | 'no_name' | 'lang_mismatch' | 'subject_unresolved' } {
+  { subject: ComposedText; body: ComposedText; words: number } | { blocked: 'too_long' | 'no_name' | 'lang_mismatch' | 'subject_unresolved' | 'invalid_subject' } {
   if (!input.master.clauses.some(c => c.id === input.selection.sections.name && c.kind === 'name')) return { blocked: 'no_name' };
   const p = compositionParts(input);
   if (!p.name) return { blocked: 'lang_mismatch' };
@@ -56,6 +56,8 @@ export function composeEmail(input: CompositionInput & { answers: RequestedConte
   const subjectParts = subjectSegments(input.brief, p.name);
   if (!subjectParts) return { blocked: 'subject_unresolved' };
   const subject = composed(subjectParts);
+  // Same subject constraints as gmail/mime.ts: reject before an application can be ready.
+  if (/[\r\n\0]/.test(subject.text) || !subject.text.trim() || subject.text.length > 300) return { blocked: 'invalid_subject' };
   const bodyFor = (skills: Segment[]) => composed([template(`greeting.${p.lang}`), ...p.application, ...p.identity, ...skills,
     ...fields.lines.flatMap(line => [...line, template('join.line')]), template(`attached.${p.lang}`), ...p.closing]);
   let body = bodyFor(p.skills);
