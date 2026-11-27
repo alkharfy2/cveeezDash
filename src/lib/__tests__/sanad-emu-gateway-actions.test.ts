@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { NextRequest } from 'next/server';
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped gateway actions: FIRESTORE_EMULATOR_HOST not set'); return; }
@@ -47,6 +49,10 @@ async function main() {
     } else if (url.pathname.endsWith('/lids')) {
       if (lidsUnavailable) { res.statusCode = 404; res.end('{}'); }
       else res.end(JSON.stringify([{ lid: '700002@lid', pn: '201222220001@c.us' }]));
+    } else if (url.pathname === '/api/sendText') {
+      res.end(JSON.stringify({ id: `manual-${randomUUID()}` }));
+    } else if (['/api/sendSeen', '/api/startTyping', '/api/stopTyping'].includes(url.pathname)) {
+      res.end('{}');
     }
     else { res.statusCode = 404; res.end('{}'); }
   });
@@ -141,6 +147,81 @@ async function main() {
     await inventoryStep(invDeps, session, 'admin');
     const skipped = await inventoryStep(invDeps, session, 'admin');
     assert.equal(skipped.phase, 'firestore'); assert(skipped.notes.includes('lids_unavailable'));
+
+    // SEND-DASH-1: exercise the real route, auth/resource gates, loopback send and ownership save.
+    const { POST: send } = await import('../../app/api/waha/send/route');
+    const auth = getAuth(app), originalVerify = auth.verifyIdToken;
+    const uid = `actions-staff-${randomUUID()}`;
+    const runtimeRef = db.doc('sanad_config/runtime'), oldRuntime = await runtimeRef.get();
+    const oldEnabled = process.env.SANAD_ENABLED, oldKill = process.env.SANAD_KILL;
+    auth.verifyIdToken = async token => ({ uid: token, sub: token } as DecodedIdToken);
+    const manualSanad = { owner: 'sanad', seq: 3, reason: 'moderator_transfer', protected: true };
+    const manualSeed = (patch: Record<string, unknown> = {}) => seed(20, { sanad: manualSanad, ...patch });
+    const manualSend = (idempotencyKey: string) => send(new NextRequest('http://localhost/api/waha/send', {
+      method: 'POST', headers: { authorization: `Bearer ${uid}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ conversationId: ref(20).id, content: { text: 'أهلاً، معاك فريق الدعم' }, idempotencyKey }),
+    }));
+    async function refused(name: string, patch: Record<string, unknown>, status = 409) {
+      await manualSeed(patch);
+      const key = `manual-${randomUUID()}`, lock = db.doc(`gateway_send_locks/${key}`);
+      const before = requested.length;
+      let response = await manualSend(key);
+      assert.equal(response.status, status, name);
+      assert.match((await response.json()).error, /[\u0600-\u06ff]/, `${name}: inbox error is Arabic`);
+      assert.equal((await lock.get()).exists, false, `${name}: does not consume a send lock`);
+      await lock.create({ conversationId: ref(20).id, at: Timestamp.now() });
+      response = await manualSend(key);
+      assert.equal(response.status, status, `${name}: existing lock cannot bypass refusal`);
+      assert.equal(requested.length, before, `${name}: zero WAHA calls`);
+      assert.equal((await db.collection('gateway_messages').where('conversationId', '==', ref(20).id).get()).size, 0,
+        `${name}: zero outbound messages`);
+    }
+    try {
+      await db.doc(`users/${uid}`).set({ role: 'moderator', isActive: true, allowedBrands: ['test'] });
+      process.env.SANAD_ENABLED = 'false'; process.env.SANAD_KILL = 'false';
+      await runtimeRef.set({ killed: false, dryRun: true });
+      await refused('another moderator owns the thread', { assignedModerator: 'someone-else' }, 403);
+      await refused('brand access denied', { brandId: 'another-brand' }, 403);
+      await refused('customer opted out', { optedOut: true });
+      await refused('Sanad stopped', { sanad: { ...manualSanad, stopped: true } });
+      for (const stage of ['stopped', 'erased']) {
+        await refused(`Sanad stage ${stage}`, { sanad: { ...manualSanad, owner: 'human', stage } });
+      }
+      for (const field of ['stopRequestedAtMs', 'stopInboundAtMs', 'erasureRequestedAtMs', 'erasureInboundAtMs']) {
+        await refused(`pending ${field}`, { sanad: { ...manualSanad, owner: 'human', [field]: now } });
+      }
+      process.env.SANAD_KILL = 'true';
+      await refused('environment kill switch', {});
+      process.env.SANAD_KILL = 'false';
+      await runtimeRef.update({ killed: true });
+      await refused('runtime kill switch while automation is disabled', {});
+      await runtimeRef.update({ killed: false });
+      const convId = conversationIdFor('gateway', ref(20).id, env), killRef = db.doc(`sanad_customer_kills/${convId}`);
+      await killRef.set({ killed: true });
+      await refused('customer kill switch', {});
+      await killRef.delete();
+
+      // Automation remains off/dry: staff can still take over and reply after a human handoff.
+      await manualSeed();
+      let response = await manualSend(`manual-${randomUUID()}`);
+      assert.equal(response.status, 200);
+      let saved = (await ref(20).get()).data()!;
+      assert.equal(saved.sanad.owner, 'human'); assert.equal(saved.sanad.reason, 'human_reply');
+      assert.equal(saved.sanad.seq, 4); assert.equal(saved.assignedModerator, uid);
+      await manualSeed({ assignedModerator: uid, sanad: { ...manualSanad, owner: 'human', reason: 'handoff' } });
+      response = await manualSend(`manual-${randomUUID()}`);
+      assert.equal(response.status, 200);
+      saved = (await ref(20).get()).data()!;
+      assert.equal(saved.sanad.owner, 'human'); assert.equal(saved.sanad.reason, 'handoff');
+      assert.equal(saved.sanad.seq, 3);
+      assert.equal(requested.filter(url => url === '/api/sendText').length, 2);
+      console.log('✓ Dashboard sends refuse unauthorized, stopped, erased and killed threads before locks; human takeover and handoff replies work');
+    } finally {
+      auth.verifyIdToken = originalVerify;
+      if (oldEnabled === undefined) delete process.env.SANAD_ENABLED; else process.env.SANAD_ENABLED = oldEnabled;
+      if (oldKill === undefined) delete process.env.SANAD_KILL; else process.env.SANAD_KILL = oldKill;
+      if (oldRuntime.exists) await runtimeRef.set(oldRuntime.data()!); else await runtimeRef.delete();
+    }
     console.log('✓ Gateway action turns, rollback fencing, checkpointed loopback inventory and mode guards');
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
