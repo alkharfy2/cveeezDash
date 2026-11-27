@@ -120,6 +120,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const r = await service('recordForward', () => services.recordForward(forward), { ok: false } as const);
     if (r.ok && forward.kind === 'image') consumedFileIds.add(forward.file.fileId);
     event('forward_received', { kind: forward.kind, status: r.ok ? r.status : 'failed' });
+    if (!r.ok && 'error' in r && r.error === 'daily_limit') {
+      if (r.notify) reply(copy.FORWARD_DAILY_LIMIT);
+      return;
+    }
     reply(!r.ok ? copy.FORWARD_FAILED : r.status === 'rejected' ? copy.FORWARD_REJECTED : copy.FORWARD_ACK);
   }
   function toConsent(): void {

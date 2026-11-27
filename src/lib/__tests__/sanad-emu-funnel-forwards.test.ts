@@ -16,6 +16,7 @@ import { conversationRef, ensureConversation } from '../sanad/funnel/store';
 import { purgeUnownedSimUpload } from '../sanad/funnel/sim-api';
 import { COL } from '../sanad/jobs/store';
 import { sanadLog } from '../sanad/redact';
+import { FUNNEL_LIMITS } from '../sanad/funnel/types';
 
 const NOW = Date.parse('2026-11-22T12:00:00Z'), DAY = 86_400_000;
 const POST = 'مطلوب محاسب تكاليف\nللعمل في مصنع بالقاهرة بخبرة ثلاث سنوات وإجادة برنامج Excel. للتقديم ارسل CV إلى hr@synthetic.test';
@@ -97,6 +98,8 @@ async function main() {
     const imageRequest = provider.calls.at(-1)!;
     assert.equal(imageRequest.label, 'sanad.forward-screenshot'); assert.equal(imageRequest.dataClass, 'customer');
     assert.deepEqual(imageRequest.images, [{ mimeType: 'image/png', base64: 'AQID' }]);
+    // The remaining intake scenarios run the next day, after the first ten attempts.
+    deps.nowMs = NOW + DAY;
     const feeImage = fakeProvider({ isJobPost: true, postText: FEE });
     // A fee screenshot is refused too (and, like every screenshot, never pooled).
     assert.deepEqual(await recordForward({ ...deps, providers: [feeImage] }, { ...image, inboundId: 'fee-image' }), { ok: true, status: 'rejected' });
@@ -113,7 +116,8 @@ async function main() {
       ['not-job', [fakeProvider({ isJobPost: false, postText: '' })]],
     ] as const) {
       assert.deepEqual(await recordForward({ ...deps, providers }, textInput(id)), { ok: false });
-      assert.equal((await record(id).get()).exists, false);
+      // Failed extraction attempts keep their inbound reservation, so retries cannot spend again.
+      assert.equal((await record(id).get()).data()?.status, 'extracting');
     }
     assert.deepEqual(await recordForward({ ...deps, readFile: async () => null }, { ...image, inboundId: 'missing-file' }), { ok: false });
     assert.equal((await record('missing-file').get()).exists, false);
@@ -126,20 +130,57 @@ async function main() {
     const file = await storeFile({ db, store: blobStore }, { kind: 'cv', subjectKey: conv.subjectId,
       bytes: Uint8Array.of(1, 2, 3), contentType: 'image/png' });
     assert.ok(file.fileId);
-    const services = buildFunnelServices({ db, blobStore, env, nowMs: NOW, convId: deps.convId, numberHash: deps.numberHash,
+    const services = buildFunnelServices({ db, blobStore, env, nowMs: deps.nowMs, convId: deps.convId, numberHash: deps.numberHash,
       subjectId: conv.subjectId, search: null, moderatorActive: async () => true,
       llm: { providersFor: pool => { pools.push(pool); return [noJob]; }, transcribersFor: () => [] } });
     assert.deepEqual(await services.recordForward(textInput('service-text')), { ok: false });
     assert.deepEqual(await services.recordForward({ ...image, inboundId: 'service-image', file: { ...image.file, fileId: file.fileId } }), { ok: false });
     assert.deepEqual(pools, ['paid', 'paid']); assert.equal(noJob.calls.length, 2);
     assert.equal(noJob.calls[1].images?.[0].base64, 'AQID');
-    const foreign = buildFunnelServices({ db, blobStore, env, nowMs: NOW, convId: deps.convId, numberHash: deps.numberHash,
+    const foreign = buildFunnelServices({ db, blobStore, env, nowMs: deps.nowMs, convId: deps.convId, numberHash: deps.numberHash,
       subjectId: 'another-subject', search: null, moderatorActive: async () => true,
       llm: { providersFor: () => [noJob], transcribersFor: () => [] } });
     assert.deepEqual(await foreign.recordForward({ ...image, inboundId: 'foreign-file', file: { ...image.file, fileId: file.fileId } }), { ok: false });
     assert.equal(noJob.calls.length, 2, 'a foreign subject file never reaches the provider');
 
+    // FWD-1: duplicate reservations, concurrent limit enforcement, and zero calls after exhaustion.
+    const quotaId = 'forward-quota-test';
+    await ensureConversation(db, { convId: quotaId, transport: 'sim', numberHash: 'quota-hash', nowMs: NOW });
+    const quotaProvider = fakeProvider({ isJobPost: false, postText: '' });
+    const quotaDeps = { ...deps, convId: quotaId, numberHash: 'quota-hash', nowMs: NOW, providers: [quotaProvider] };
+    const quotaRef = conversationRef(db, quotaId);
+    const duplicate = await Promise.all(Array.from({ length: 3 }, () => recordForward(quotaDeps, textInput('duplicate'))));
+    assert.ok(duplicate.every(result => !result.ok));
+    assert.equal(quotaProvider.calls.length, 1, 'duplicate reservation calls the provider once even on extraction failure');
+    assert.equal((await quotaRef.get()).data()?.forwardAttempts.count, 1);
+    for (let i = 1; i < FUNNEL_LIMITS.maxForwardAttemptsPerDay - 2; i++) {
+      assert.deepEqual(await recordForward(quotaDeps, textInput(`fill-${i}`)), { ok: false });
+    }
+    const capped = await Promise.all(Array.from({ length: 4 }, (_, i) =>
+      recordForward(quotaDeps, textInput(`quota-${i}`))));
+    assert.equal(quotaProvider.calls.length, 10, 'concurrent attempts cannot exceed the default daily cap');
+    assert.equal((await quotaRef.get()).data()?.forwardAttempts.count, 10);
+    const limited = capped.filter(result => !result.ok && result.error === 'daily_limit');
+    assert.equal(limited.length, 2);
+    assert.equal(limited.filter(result => !result.ok && result.notify).length, 1, 'one notice per customer/day');
+    const noticeId = (await quotaRef.get()).data()!.forwardAttempts.noticeInboundId;
+    assert.deepEqual(await recordForward(quotaDeps, textInput(noticeId)), { ok: false, error: 'daily_limit', notify: true },
+      'the notice-owning inbound can retry its uncommitted turn');
+    assert.deepEqual(await recordForward(quotaDeps, textInput('exhausted')), { ok: false, error: 'daily_limit', notify: false });
+    assert.deepEqual(await recordForward(quotaDeps, { ...image, inboundId: 'exhausted-image' }),
+      { ok: false, error: 'daily_limit', notify: false });
+    assert.equal(quotaProvider.calls.length, 10, 'zero provider calls after exhaustion for text and images');
+    // FWD-1: next-day reset at the UTC boundary; old inbound IDs still cannot spend twice.
+    const tomorrow = { ...quotaDeps, nowMs: Math.floor(NOW / DAY) * DAY + DAY };
+    assert.deepEqual(await recordForward(tomorrow, textInput('duplicate')), { ok: false });
+    assert.equal(quotaProvider.calls.length, 10);
+    assert.deepEqual(await recordForward(tomorrow, textInput('tomorrow')), { ok: false });
+    assert.equal(quotaProvider.calls.length, 11);
+    assert.deepEqual((await quotaRef.get()).data()?.forwardAttempts,
+      { day: Math.floor(tomorrow.nowMs / DAY), count: 1, noticeInboundId: null });
+
     // Pagination and erasure cutoff are tested without composite indexes. Private wrapper data is deleted.
+    deps.nowMs = NOW;
     const requestAt = NOW + 100;
     const erasedId = conversationIdFor('sim', 'erased-forward', env);
     await ensureConversation(db, { convId: erasedId, transport: 'sim', numberHash: 'erased-hash', nowMs: NOW });

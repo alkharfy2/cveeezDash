@@ -1040,6 +1040,8 @@ async function main(): Promise<void> {
     [{ forward: { ok: true, status: 'private' } }, copy.FORWARD_ACK, 'private'],
     [{ forward: { ok: true, status: 'rejected' } }, copy.FORWARD_REJECTED, 'rejected'],
     [{ forward: { ok: false } }, copy.FORWARD_FAILED, 'failed'],
+    [{ forward: { ok: false, error: 'daily_limit', notify: true } }, copy.FORWARD_DAILY_LIMIT, 'failed'],
+    [{ forward: { ok: false, error: 'daily_limit', notify: false } }, '', 'failed'],
     [{ throws: ['recordForward'] }, copy.FORWARD_FAILED, 'failed'],
   ] satisfies [Config, string, string][]) {
     for (const kind of ['text', 'image'] as const) {

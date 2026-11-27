@@ -71,6 +71,7 @@ export const ACTIVE_VOICE_CONTROL_HINT = 'لو عايز توقف الرسايل 
 export const FORWARD_ACK = 'وصلتني الوظيفة ✅ هضيفها للوظايف اللي بشتغل عليها ليك.';
 export const FORWARD_REJECTED = 'الإعلان ده فيه حاجات مش مطمّنة (زي طلب فلوس)، مش هقدّم عليه 🙏';
 export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، ممكن تبعته كتابة؟';
+export const FORWARD_DAILY_LIMIT = 'وصلت للحد اليومي لمراجعة الإعلانات 🙏 هقدر أراجع إعلانات تانية بكرة.';
 
 export function previewMessageAr(result: PreviewResult): string {
   if (result.status === 'none') return PREVIEW_NONE;
