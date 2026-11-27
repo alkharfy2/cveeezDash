@@ -9,7 +9,7 @@ import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
 import { readCustomerKills } from '../safety/kill';
-import { sanadLog } from '../redact';
+import { safeErrorDetail, sanadLog } from '../redact';
 import { readDailyConfig } from './config';
 import { DIGESTS, digestIdFor, digestItem } from './store';
 import type { Digest, DigestItem } from './types';
@@ -48,6 +48,8 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   // Only today's allocations are read; bound reads as well as expensive preparations.
   let cursor: QueryDocumentSnapshot | undefined;
   let scanned = 0, partial = false;
+  let matchPolicy: ReturnType<typeof loadMatchPolicy> | undefined;
+  let preparationMs = 0;
   while (withinBudget() && scanned < 2000 && counts.prepared < 200) {
     let query = db.collection(ALLOC_COL.allocations).where('digestYmd', '==', ymd).orderBy(FieldPath.documentId()).limit(200);
     if (opts.onlyConvId) query = query.where('convId', '==', opts.onlyConvId);
@@ -84,19 +86,24 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           // Never publish a partial per-customer mapping because this run exhausted its item/time budget.
           if (counts.prepared + allocations.length > 200) { partial = true; break; }
           const items: DigestItem[] = [];
-          const minScore = config.autopilotEnabled ? (await loadMatchPolicy(db)).autopilotMinScore : 80;
+          const minScore = config.autopilotEnabled ? (await (matchPolicy ??= loadMatchPolicy(db))).autopilotMinScore : 80;
           const subscription = config.autopilotEnabled ? (await db.doc(`sanad_subscriptions/${convId}`).get()).data() : null;
           const activeSubscription = subscription?.status === 'active' && subscription.endsAtMs != null && subscription.endsAtMs > now() && subscription.expiredAtMs == null;
           for (const a of allocations) {
             if (!withinBudget()) { partial = true; break; }
             counts.prepared++;
-            const record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
+            const preparationStarted = Date.now();
+            let record: Awaited<ReturnType<typeof prepareApplication>>;
+            try {
+              record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
+            } finally { preparationMs += Date.now() - preparationStarted; }
             if (!['ready', 'needs_review'].includes(record.status) || record.applicationId !== a.applicationId) continue;
             const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
             if (post.exists) items.push({ ...digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true, record.contentHash ?? ''),
               auto: activeSubscription && !conv.purge && autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })
                 && autopilotItemEligible(a, record, vacancy.data()?.confidential === true || post.data()?.confidential === true, minScore) });
           }
+          if (!withinBudget()) partial = true;
           if (partial) break;
           digest = { convId, ymd, createdAtMs: now(), subjectId: conv.subjectId, items, status: 'built' };
           const created = await db.runTransaction(async tx => {
@@ -113,7 +120,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
             tx.create(ref, digest!); return true;
           });
           if (created) counts.built++;
-        } catch { counts.failed++; sanadLog.error('daily:digest', 'preparation failed', { convId }); }
+        } catch (error) { counts.failed++; sanadLog.error('daily:digest', 'preparation failed', { convId, ...safeErrorDetail(error) }); }
         finally {
           await releaseDailyBuild(db, ref.id, token);
         }
@@ -133,5 +140,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     }
     if (partial || page.size < 200) break;
   }
-  return { status: partial || !withinBudget() || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts };
+  const budgetExhausted = !withinBudget();
+  sanadLog.info('daily:digest', 'preparation run', { preparationMs, prepared: counts.prepared, budgetExhausted });
+  return { status: partial || budgetExhausted || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts };
 }

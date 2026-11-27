@@ -1,9 +1,28 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { redactForLog, sanadLog } from '../sanad/redact';
+import { redactForLog, safeErrorDetail, sanadLog } from '../sanad/redact';
 import { mintFileToken } from '../sanad/storage/links';
 
 async function main() {
+  // Builder diagnostics retain only allowlisted class/code, never provider/customer payloads.
+  const diagnosticLines: string[] = [], originalError = console.error;
+  try {
+    console.error = (...args: unknown[]) => { diagnosticLines.push(args.map(String).join(' ')); };
+    for (const error of [
+      Object.assign(new TypeError('private customer prose'), { code: 429, body: 'private response body', token: 'private credential' }),
+      { name: 'FirebaseError', code: 'unavailable', message: 'private customer prose' },
+      { name: 'private customer prose', code: 'private credential', status: 503 },
+    ]) sanadLog.error('daily:digest', 'preparation failed', safeErrorDetail(error));
+  } finally { console.error = originalError; }
+  const diagnostics = diagnosticLines.join('\n');
+  assert.match(diagnostics, /"errorClass":"TypeError","errorCode":429/);
+  assert.match(diagnostics, /"errorClass":"FirebaseError","errorCode":"unavailable"/);
+  assert.match(diagnostics, /"errorClass":"unknown","errorCode":503/);
+  for (const text of ['private customer prose', 'private response body', 'private credential']) assert(!diagnostics.includes(text));
+  assert.deepEqual(safeErrorDetail({ name: 'Error', code: 123456789, status: Infinity }), { errorClass: 'Error' });
+  assert.deepEqual(safeErrorDetail(Object.defineProperty({}, 'name', { get() { throw new Error('private getter'); } })), { errorClass: 'unknown' });
+  assert.deepEqual(safeErrorDetail(null), { errorClass: 'unknown' });
+  console.log('✓ builder diagnostics retain safe class/code and exclude private text and credentials');
   const pemBody = Buffer.from('planted multiline private key body for redaction regression only').toString('base64');
   const planted = {
     SANAD_GEMINI_API_KEY: 'AIzaPLANTEDplantedPLANTED1234567890',

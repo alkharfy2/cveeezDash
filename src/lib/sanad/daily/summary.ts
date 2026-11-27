@@ -11,7 +11,7 @@ import { OAUTH, type GmailToken } from '../gmail/oauth';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
 import { readCustomerKills } from '../safety/kill';
-import { sanadLog } from '../redact';
+import { safeErrorDetail, sanadLog } from '../redact';
 import { readDailyConfig } from './config';
 import { releaseDailyBuild, type DigestDeps } from './digest';
 import { digestIdFor, digestItem, digestSkipReason } from './store';
@@ -54,8 +54,15 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
     const page = await query.get();
     if (page.empty) break;
     cursor = page.docs.at(-1); scanned += page.size;
-    const killed = await readCustomerKills(db, page.docs.map(row => row.id));
-    for (const row of page.docs) {
+    // Finished immutable summaries need no customer kill or conversation reads.
+    const summaries = await db.getAll(...page.docs.map(row => db.collection(SUMMARIES).doc(summaryIdFor(row.id, ymd))));
+    const pending = page.docs.filter((_, index) => {
+      const summary = summaries[index].data() as Summary | undefined;
+      return summary?.turnCommittedAtMs === undefined && summary?.status !== 'skipped';
+    });
+    const existing = new Map(summaries.map(row => [row.id, row.data() as Summary | undefined]));
+    const killed = await readCustomerKills(db, pending.map(row => row.id));
+    for (const row of pending) {
       if (!canStart() || counts.prepared >= 200) break;
       if (killed.has(row.id)) continue; // K1: no summary while killed; a lift before 21:00 lets a later tick build it.
       const convId = row.id, convRef = db.doc(`sanad_conversations/${convId}`);
@@ -64,8 +71,7 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
       if (simOnly && conv.transport !== 'sim') continue;
       const ref = db.collection(SUMMARIES).doc(summaryIdFor(convId, ymd));
       const buildRef = db.collection('sanad_digest_builds').doc(`summary_${ref.id}`);
-      let summary = (await ref.get()).data() as Summary | undefined;
-      if (summary?.turnCommittedAtMs !== undefined || summary?.status === 'skipped') continue;
+      let summary = existing.get(ref.id);
       if (!summary) {
         const token = randomUUID();
         const claimed = await db.runTransaction(async tx => {
@@ -218,7 +224,7 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
           if (!created) continue;
           summary = created;
           counts.built++; if (summary.status === 'skipped') counts.skipped++;
-        } catch { counts.failed++; summary = undefined; sanadLog.error('daily:summary', 'build failed', { convId }); }
+        } catch (error) { counts.failed++; summary = undefined; sanadLog.error('daily:summary', 'build failed', { convId, ...safeErrorDetail(error) }); }
         finally { await releaseDailyBuild(db, buildRef.id, token); }
       }
       if (!summary || summary.status === 'skipped' || !canStart()) continue;

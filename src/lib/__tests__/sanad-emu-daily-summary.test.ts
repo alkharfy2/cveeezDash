@@ -78,6 +78,41 @@ async function dispatchKitMessages(f: Awaited<ReturnType<typeof fixture>>, c: { 
 }
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped daily summary emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await scenario('completed prefix skips conversation and kill reads while later customers build once', async f => {
+    const c = await f.offer(undefined, true, 'kit'), batch = f.db.batch();
+    const finished = new Set<string>();
+    for (let n = 0; n < 100; n++) {
+      const convId = `000-finished-${String(n).padStart(3, '0')}`;
+      finished.add(convId);
+      batch.set(f.db.doc(`sanad_subscriptions/${convId}`), { status: 'active' });
+      batch.set(f.db.doc(`sanad_summaries/${summaryIdFor(convId, f.ymd)}`), n % 2
+        ? { convId, status: 'skipped', reason: 'nothing_to_say' }
+        : { convId, status: 'built', turnCommittedAtMs: f.evening });
+    }
+    await batch.commit();
+    let summaryReads = 0;
+    const db = new Proxy(f.db, { get(target, key) {
+      if (key === 'doc') return (path: string) => {
+        assert(!path.startsWith('sanad_conversations/000-finished-'), 'finished customers need no conversation read');
+        return target.doc(path);
+      };
+      if (key === 'getAll') return (...args: Parameters<Firestore['getAll']>) => {
+        for (const arg of args) {
+          if (!('path' in arg)) continue;
+          if (arg.path.startsWith('sanad_summaries/')) summaryReads++;
+          else assert(!finished.has(arg.id), 'finished customers need no kill read');
+        }
+        return target.getAll(...args);
+      };
+      const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    const run = () => runSummaries({ ...f.deps, db, runtime }, { nowMs: f.evening });
+    assert.equal((await run()).built, 1); assert.equal(summaryReads, 101);
+    assert((await f.summary(c.convId)).turnCommittedAtMs !== undefined);
+    const entries = await f.db.collection('sanad_outbox').get(); assert(entries.size > 0);
+    assert.equal((await run()).built, 0); assert.equal(summaryReads, 202);
+    assert.equal((await f.db.collection('sanad_outbox').get()).size, entries.size);
+  });
   await scenario('quoted Monday kit PDF records Monday kit despite Tuesday also numbering its kit one', async f => {
     const c = await f.customer(); await f.offer(c, true, 'kit'); await f.offer(c, true, 'kit');
     await f.summaries();

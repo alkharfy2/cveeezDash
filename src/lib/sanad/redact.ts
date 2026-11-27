@@ -2,6 +2,26 @@ const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL|HMAC|SIGNING)
 const SECRET_FIELD = /(pass(word|wd)?$|secret|token|api[-_]?key|authorization|cookie|private[-_]?key|credential|signature|^code$)/i;
 const MAX_LENGTH = 500;
 
+/** Only fixed error names and bounded status/service codes belong in builder diagnostics. */
+export function safeErrorDetail(error: unknown): { errorClass: string; errorCode?: string | number } {
+  try {
+    if (!error || typeof error !== 'object') return { errorClass: 'unknown' };
+    const { name, code, status } = error as { name?: unknown; code?: unknown; status?: unknown };
+    const errorClass = typeof name === 'string' && ['Error', 'TypeError', 'RangeError', 'SyntaxError',
+      'FirebaseError', 'GoogleError', 'SanadBudgetDenied', 'SanadProviderHttpError', 'SanadProviderParseError'].includes(name)
+      ? name : 'unknown';
+    const serviceCodes = ['cancelled', 'unknown', 'invalid-argument', 'deadline-exceeded', 'not-found',
+      'already-exists', 'permission-denied', 'resource-exhausted', 'failed-precondition', 'aborted',
+      'out-of-range', 'unimplemented', 'internal', 'unavailable', 'data-loss', 'unauthenticated',
+      'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOENT'];
+    const numericCode = (value: unknown): value is number => typeof value === 'number'
+      && Number.isInteger(value) && ((value >= 0 && value <= 16) || (value >= 100 && value <= 599));
+    const errorCode = numericCode(code) || (typeof code === 'string' && serviceCodes.includes(code)) ? code
+      : numericCode(status) ? status : undefined;
+    return { errorClass, ...(errorCode !== undefined ? { errorCode } : {}) };
+  } catch { return { errorClass: 'unknown' }; }
+}
+
 function stringify(input: unknown, scrub: (value: string) => string): string {
   if (input instanceof Error) return scrub(`${input.name}: ${input.message}`);
   if (typeof input === 'string') return scrub(input);
