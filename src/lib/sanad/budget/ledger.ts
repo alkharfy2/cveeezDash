@@ -47,7 +47,7 @@ export interface LedgerState {
 
 export const EMPTY_LEDGER: LedgerState = { reserved: 0, spent: 0, freeUsed: 0 };
 
-export type ReserveDenial = 'invalid_amount' | 'invalid_caps' | 'total_cap' | 'free_pool_cap' | 'api_off';
+export type ReserveDenial = 'invalid_amount' | 'invalid_caps' | 'total_cap' | 'free_pool_cap' | 'api_off' | 'store_error';
 
 export interface ReserveDecision {
   ok: boolean;
@@ -125,9 +125,9 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
   const caps = req.caps ?? DEFAULT_CAPS[req.api];
   if (!validCaps(caps)) return { ok: false, reason: 'invalid_caps', crossed: [] };
   const period = periodKey(req.nowMs ?? Date.now(), caps.anchorDay);
-  const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${period}`);
-  const resRef = ref.collection('reservations').doc(req.attemptId);
   try {
+    const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${period}`);
+    const resRef = ref.collection('reservations').doc(req.attemptId);
     const result = await db.runTransaction(async (tx) => {
       const [snap, existing] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, crossed: [], period }; // attempt ids are single-use
@@ -145,9 +145,9 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
     });
     for (const threshold of result.crossed) sanadLog.warn('budget', 'budget threshold crossed', { api: req.api, period, threshold, usedShare: result.usedShare });
     return result;
-  } catch (err) {
-    sanadLog.error('budget', 'reserve failed — denying', err);
-    return { ok: false, reason: 'total_cap', crossed: [], period };
+  } catch {
+    sanadLog.error('budget', 'reserve failed — denying', { api: req.api, errorClass: 'store_error' });
+    return { ok: false, reason: 'store_error', crossed: [], period };
   }
 }
 
@@ -168,8 +168,8 @@ export async function settleBudget(
       tx.update(resRef, { state: 'settled', actual: req.actual, settledAt: new Date() });
       return true;
     });
-  } catch (err) {
-    sanadLog.error('budget', 'settle failed', err);
+  } catch {
+    sanadLog.error('budget', 'settle failed', { api: req.api, errorClass: 'store_error' });
     return false;
   }
 }

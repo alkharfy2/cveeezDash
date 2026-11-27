@@ -5,6 +5,7 @@ import { allocationCustomerLabel } from '../alloc/presentation';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
 import { readDailyConfig } from './config';
+import { tariffExpiryWarnings } from '../budget/tariffs';
 
 export function validDailyDay(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T12:00:00Z`))
@@ -63,6 +64,7 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     minGapMinutes: config.minGapMinutes, maxGapMinutes: config.maxGapMinutes,
     workStartLocal: hours.workStartLocal, workEndLocal: hours.workEndLocal, ackDeadlineLocal: hours.ackDeadlineLocal },
   runtime: { enabled: runtime.enabled, dryRun: runtime.dryRun, killed: runtime.killed }, digests, summaries,
+  tariffWarnings: tariffExpiryWarnings(Date.now()),
   queue: { approvedWaiting, sentToday, dryToday, needsReview, ambiguous,
     items: reviewRows.docs.map(row => ({ customer: customer(row.data().convId),
       ambiguous: row.data().state === 'authorised',

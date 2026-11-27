@@ -78,6 +78,10 @@ export default function SanadDailyPage() {
     {busy && <p role="status">جاري التحميل…</p>}
     {data && <>
       <p className="text-sm text-muted-foreground">المعروض ليوم <span dir="ltr">{data.ymd}</span> بتوقيت القاهرة.</p>
+      {data.tariffWarnings.length > 0 && <div role="alert" className="space-y-2 rounded-lg border p-4 text-sm">
+        <p>راجع أسعار مزوّدي الذكاء الاصطناعي: في تسعيرة انتهت أو فاضل عليها 60 يوم أو أقل. أقرب انتهاء ظاهر الأول.</p>
+        {data.tariffWarnings.map(tariff => <p key={tariff.id}><span dir="ltr">{tariff.provider}</span> · آخر صلاحية: <span dir="ltr">{tariff.validUntil}</span></p>)}
+      </div>}
       <Card><CardHeader><CardTitle>التشغيل</CardTitle></CardHeader><CardContent className="space-y-4">
         <div className="flex flex-wrap gap-2"><Badge>{data.runtime.enabled ? 'سند شغّال' : 'سند موقوف'}</Badge>
           <Badge variant="outline">{data.runtime.dryRun ? 'تجربة جافة' : 'تشغيل رطب مسموح'}</Badge>
