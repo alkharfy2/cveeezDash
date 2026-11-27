@@ -30,6 +30,8 @@ const GENERIC_EMPLOYER_WORDS = new Set([
   'دوليه', 'العالميه', 'الشرق', 'الاوسط',
 ].map((word) => normalizeCompany(word).key ?? normalizeText(word)));
 
+// Deliberately conservative exclusion: a shorter whole phrase with a non-generic token
+// also excludes longer names ("Acme" excludes "Acme Trading"). This is not unordered token matching.
 function employerMatches(a: string, b: string): boolean {
   if (a === b) return true;
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];

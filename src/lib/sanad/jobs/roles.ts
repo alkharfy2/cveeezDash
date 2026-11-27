@@ -64,8 +64,14 @@ function words(text: string): string {
 export function classifyRole(title: string | null | undefined): SanadRoleId | null {
   if (!title) return null;
   const t = words(title);
+  const nonEngineer = / (?:technicians?|foreman|foremen|operators?|draftsman|draftsmen|draughtsman|draughtsmen|فني|فنيين|فنيون|فورمان|مشغل|مشغلين|رسام|رسامين) /u.test(t);
+  const engineer = / (?:engineers?|eng|architect|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t);
   for (const id of CLASSIFY_ORDER) {
-    if (SANAD_ROLES[id].aliases.some((a) => t.includes(` ${words(a).trim()} `))) return id;
+    if (SANAD_ROLES[id].aliases.some((a) => {
+      // Discipline alone does not turn a technician/operator title into an engineer vacancy.
+      if (nonEngineer && !engineer && ['mechanical', 'electrical', 'ميكانيكا', 'كهرباء', 'مدني', 'معماري'].includes(a)) return false;
+      return t.includes(` ${words(a).trim()} `);
+    })) return id;
   }
   return null;
 }

@@ -61,7 +61,8 @@ export const GOVERNORATE_ALIASES: ReadonlySet<string> = new Set(GOVERNORATES.fla
 const RAW: [string[], Governorate | null, Metro | null][] = [
   ...GOVERNORATES,
   // Cairo districts
-  [['القاهره الجديده', 'new cairo', 'التجمع', 'التجمع الخامس', 'التجمع الاول', 'fifth settlement', 'tagamoa'], 'cairo', GC],
+  [['القاهره الجديده', 'new cairo', 'التجمع', 'التجمع الخامس', 'التجمع الاول', 'التجمع الثالث', 'fifth settlement', 'tagamoa', 'القطاميه', 'katameya'], 'cairo', GC],
+  [['15 مايو', 'المنيل', 'المطريه'], 'cairo', GC],
   [['مدينه نصر', 'nasr city'], 'cairo', GC],
   [['مصر الجديده', 'heliopolis', 'النزهه', 'شيراتون'], 'cairo', GC],
   [['المعادي', 'maadi', 'طره', 'حلوان', 'helwan', 'المقطم', 'mokattam'], 'cairo', GC],
@@ -69,6 +70,7 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
   [['العاصمه الاداريه', 'العاصمه الاداريه الجديده', 'new administrative capital', 'nac'], 'cairo', GC],
   [['وسط البلد', 'downtown', 'الزمالك', 'zamalek', 'جاردن سيتي', 'garden city', 'شبرا', 'العباسيه', 'عين شمس', 'المرج', 'مدينه السلام', 'حدائق الزيتون'], 'cairo', GC],
   // Giza governorate
+  [['فيصل', 'new giza'], 'giza', GC],
   [['6 اكتوبر', 'مدينه 6 اكتوبر', 'السادس من اكتوبر', 'مدينه اكتوبر', '6th of october', '6 october', 'october city', 'sixth of october'], 'giza', GC],
   [['الشيخ زايد', 'sheikh zayed', 'el sheikh zayed'], 'giza', GC],
   [['القريه الذكيه', 'smart village'], 'giza', GC],
