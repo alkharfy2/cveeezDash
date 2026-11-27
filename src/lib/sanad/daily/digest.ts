@@ -10,7 +10,7 @@ import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
 import { readCustomerKills } from '../safety/kill';
 import { safeErrorDetail, sanadLog } from '../redact';
-import { readDailyConfig } from './config';
+import { readDailyConfigWithStatus } from './config';
 import { DIGESTS, digestIdFor, digestItem } from './store';
 import type { Digest, DigestItem } from './types';
 import { loadMatchPolicy } from '../match/policy';
@@ -35,8 +35,9 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   const counts = { built: 0, queued: 0, skipped: 0, prepared: 0, failed: 0 };
   // Exactly one config read while daily is off; do not instantiate providers or storage here.
   const simOnly = await dailySimScope(db, opts.onlyConvId);
-  const config = await readDailyConfig(db);
-  if (!config.enabled && !simOnly) return { status: 'daily_disabled', ...counts };
+  const { config, valid } = await readDailyConfigWithStatus(db);
+  if (!config.enabled && !simOnly) return { status: 'daily_disabled', ...counts,
+    ...(!valid ? { diagnostic: 'invalid_daily_config' } : {}) };
   const runtime = deps.runtime ?? await readSanadRuntimeFresh(deps.env, db);
   if (!runtime.enabled) return { status: 'disabled', ...counts };
   const ymd = businessYmd(opts.nowMs);

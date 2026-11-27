@@ -83,6 +83,7 @@ export default function SanadDailyPage() {
         {data.tariffWarnings.map(tariff => <p key={tariff.id}><span dir="ltr">{tariff.provider}</span> · آخر صلاحية: <span dir="ltr">{tariff.validUntil}</span></p>)}
       </div>}
       <Card><CardHeader><CardTitle>التشغيل</CardTitle></CardHeader><CardContent className="space-y-4">
+        {!data.configValid && <p role="alert" className="text-destructive">إعدادات اليوم المحفوظة فيها خطأ. بنستخدم الإعدادات الافتراضية الآمنة، والحلقة اليومية والإرسال والتلقائي وصفحة الحالة موقوفين لحد ما الإعدادات تتصلّح.</p>}
         <div className="flex flex-wrap gap-2"><Badge>{data.runtime.enabled ? 'سند شغّال' : 'سند موقوف'}</Badge>
           <Badge variant="outline">{data.runtime.dryRun ? 'تجربة جافة' : 'تشغيل رطب مسموح'}</Badge>
           <Badge variant="outline">{data.runtime.killed ? 'إيقاف طوارئ' : 'مفيش إيقاف طوارئ'}</Badge></div>
