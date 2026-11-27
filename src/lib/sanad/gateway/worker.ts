@@ -96,6 +96,20 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       if ((current.nextAttemptAt ?? 0) > pickedAtMs) { ordinaryBlocked = true; continue; }
       if (controlsOnly && control === false) continue;
       if (ordinaryBlocked && control === false) continue;
+      const gateway = await gatewayRef.get();
+      const sanad = gateway.data()?.sanad as GatewaySanadField | undefined;
+      // The input sequence when both sides carry one (exact order, even within one WhatsApp second); otherwise
+      // strictly older by time. Apply the fence before stale expiry, without requiring ordinary message input.
+      const preErasure = sanad?.erasureInputSeq !== undefined && typeof item.seq === 'number'
+        ? item.seq < sanad.erasureInputSeq
+        : sanad?.erasureInboundAtMs !== undefined && item.atMs < sanad.erasureInboundAtMs;
+      if (preErasure && control === false) {
+        await deps.db.runTransaction(async tx => {
+          if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
+            { status: 'skipped', reason: 'erased', updatedAtMs: pickedAtMs });
+        });
+        continue;
+      }
       if (control === false && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
         await failOrExpire(workDoc.ref, false, pickedAtMs); continue;
       }
@@ -108,11 +122,18 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       control = erasure || isStopRequest(text) || disconnect;
       if (controlsOnly && !control) continue;
       if (ordinaryBlocked && !control) continue;
+      // Legacy work needs classification; silently handled disconnects still withdraw consent below.
+      if (!erasure && preErasure && !(disconnect && (controlsOnly || sanad?.owner !== 'sanad'))) {
+        await deps.db.runTransaction(async tx => {
+          if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
+            { status: 'skipped', reason: 'erased', updatedAtMs: pickedAtMs });
+        });
+        continue;
+      }
       // Legacy work has no persisted control kind; classify it before expiring it.
       if (!control && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
         await failOrExpire(workDoc.ref, false, pickedAtMs); continue;
       }
-      const gateway = await gatewayRef.get();
       if (!gateway.exists) throw new Error('GatewayConversationMissing');
       const g = gateway.data()!;
       const { phone, lid, numberKey } = gatewayIdentity(gatewayConversationId, g);
@@ -120,7 +141,6 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         moderatorActive: () => deps.moderatorActive(String(g.brandId ?? 'unknown')) };
       const gatewayContext = { gatewayConversationId, session: item.session, workId: null,
         messageDocId: null, storedFileId: null };
-      const sanad = g.sanad as GatewaySanadField | undefined;
       if (disconnect && (controlsOnly || sanad?.owner !== 'sanad')) {
         // Consent withdrawal survives routing/ownership changes; the moderator's chat stays silent.
         await gmailCommandReply(deps.db, convId, 'disconnect', { nowMs: pickedAtMs, env,
@@ -128,18 +148,6 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         await deps.db.runTransaction(async tx => {
           if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
             { status: 'done', doneAtMs: pickedAtMs, updatedAtMs: pickedAtMs });
-        });
-        continue;
-      }
-      // The input sequence when both sides carry one (exact order, even within one WhatsApp second); otherwise
-      // strictly older by time.
-      const preErasure = sanad?.erasureInputSeq !== undefined && typeof item.seq === 'number'
-        ? item.seq < sanad.erasureInputSeq
-        : sanad?.erasureInboundAtMs !== undefined && item.atMs < sanad.erasureInboundAtMs;
-      if (!erasure && preErasure) {
-        await deps.db.runTransaction(async tx => {
-          if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,
-            { status: 'skipped', reason: 'erased', updatedAtMs: pickedAtMs });
         });
         continue;
       }

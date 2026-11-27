@@ -315,6 +315,28 @@ async function main() {
       assert.equal((await noGateway.work.get()).data()!.attempts, 0);
       assert.equal((await gateway(24).get()).exists, false);
     });
+    await scenario('erasure fence skips stale ordinary work without handing ownership to human', async () => {
+      for (const [n, legacy] of [[27, false], [28, true]] as const) {
+        await inbound(n, 'السلام عليكم'); await run(n);
+        const stale = await inbound(n, '1');
+        await stale.work.update({ atMs: clock - 7 * 3600_000,
+          ...(legacy ? { control: FieldValue.delete(), seq: FieldValue.delete() } : {}) });
+        if (!legacy) await db.collection('gateway_messages').doc(stale.result.messageDocId).delete();
+        const erasure = await inbound(n, 'امسح بياناتي');
+        const ownerBefore = (await gateway(n).get()).data()!.sanad;
+        assert.equal(ownerBefore.owner, 'sanad');
+        await run(n);
+        const skipped = (await stale.work.get()).data()!;
+        assert.equal(skipped.status, 'skipped'); assert.equal(skipped.reason, 'erased');
+        assert.equal(skipped.attempts, 0);
+        const ownerAfter = (await gateway(n).get()).data()!.sanad;
+        assert.equal(ownerAfter.owner, 'sanad'); assert.equal(ownerAfter.reason, ownerBefore.reason);
+        assert.equal(ownerAfter.seq, ownerBefore.seq);
+        assert.equal((await erasure.work.get()).data()!.status, 'done');
+        assert.equal((await conversation(n).get()).data()!.state.stage, 'erased');
+        assert.equal((await conversation(n).get()).data()!.state.owner, 'sanad');
+      }
+    });
     await scenario('STOP erasure and disconnect remain retryable beyond five failures and six hours', async () => {
       const startClock = clock;
       for (const [n, body, kind] of [[21, 'STOP', 'stop'], [22, 'امسح بياناتي', 'erasure'],
