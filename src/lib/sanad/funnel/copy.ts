@@ -152,6 +152,9 @@ const summaryLine = (item: { n: number; title: string; employerLabel: string }) 
 export function bounceClarifyAr(sent: readonly SummarySent[]): string {
   return ['أنهي إيميل رجع؟ ابعت رقمه من آخر ملخص:', ...sent.map(summaryLine)].join('\n');
 }
+export function summaryGmailReconnectAr(): string {
+  return `ربط Gmail انتهت صلاحيته، وطلبات التقديم اللي وافقت عليها مستنية لحد ما تربطه تاني.\n${GMAIL_CONNECT_HINT}`;
+}
 export function summaryTextAr(summary: Summary): string {
   const lines = ['ملخص النهارده:'];
   if (summary.sent.length) lines.push('قائمة الإيميلات اللي اتبعتت:', `اتبعت ${summary.sent.length} إيميل:`, ...summary.sent.map(summaryLine),

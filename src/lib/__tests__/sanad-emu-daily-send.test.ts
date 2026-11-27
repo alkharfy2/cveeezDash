@@ -265,19 +265,47 @@ async function main() {
     assert.equal(f.sent.length, 0); assert.equal((await f.allocation(x.a.allocId)).state, 'released');
     assert.equal((await f.allocation(x.a.allocId)).releaseReason, 'declined');
   });
-  await scenario('dry path writes hashes once and leaves every allocation ledger and authorization field untouched', async f => {
+  await scenario('dry path changes only record metadata, skips repeat point reads, and still allows live sending', async f => {
     const x = await f.offer();
     const paths = [`sanad_allocations/${x.a.allocId}`, `sanad_alloc_vacancy/${scopedKey('live', x.a.vacancyId)}`,
       `sanad_alloc_employer/${scopedKey('live', x.a.employerId)}`, `sanad_alloc_inbox/${scopedKey('live', x.a.inboxKey!)}`,
       `sanad_alloc_customer_day/${customerDayKey('live', x.convId, ymd)}`, `sanad_subscriptions/${x.convId}`];
     const before = await Promise.all(paths.map(async path => (await f.db.doc(path).get()).data()));
     assert.equal((await f.run(start, { sender: dryMailSender(f.db, () => start) })).dryRun, 1);
+    before[0] = { ...before[0], dryRecordedApplicationId: x.a.applicationId };
     assert.deepEqual(await Promise.all(paths.map(async path => (await f.db.doc(path).get()).data())), before);
     assert.equal(f.sent.length, 0); assert.equal((await f.sendState(x.convId)).attempts, 1);
     const stored = (await f.db.doc(`sanad_dry_sends/${x.a.applicationId}`).get()).data()!;
     assert.deepEqual(Object.keys(stored).sort(), ['applicationId', 'convId', 'toDomain', 'subjectHash', 'bodyHash', 'attachmentSha256', 'atMs'].sort());
     assert(!JSON.stringify(stored).includes(x.a.applyInbox!));
-    await f.run(start + 30 * 60_000, { sender: dryMailSender(f.db) }); assert.equal((await f.sendState(x.convId)).attempts, 1);
+    const pointReads: string[] = [];
+    f.deps.db = new Proxy(f.db, { get(target, key) {
+      if (key === 'collection') return (path: string) => {
+        const collection = target.collection(path);
+        if (!['sanad_customer_kills', 'sanad_dry_sends'].includes(path)) return collection;
+        return new Proxy(collection, { get(col, method) {
+          if (method === 'doc') return (id: string) => {
+            const ref = col.doc(id);
+            return new Proxy(ref, { get(doc, member) {
+              if (member === 'get') return () => { pointReads.push(doc.path); return doc.get(); };
+              const value = Reflect.get(doc, member);
+              return typeof value === 'function' ? value.bind(doc) : value;
+            } });
+          };
+          const value = Reflect.get(col, method);
+          return typeof value === 'function' ? value.bind(col) : value;
+        } });
+      };
+      const value = Reflect.get(target, key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    for (const minutes of [30, 60]) await f.run(start + minutes * 60_000, { sender: dryMailSender(f.db) });
+    assert.deepEqual(pointReads, [], 'metadata skips both the kill lookup and dry-record lookup');
+    assert.equal((await f.sendState(x.convId)).attempts, 1);
+    assert.deepEqual(await Promise.all(paths.map(async path => (await f.db.doc(path).get()).data())), before);
+    assert.equal((await f.run(start + 3 * 3_600_000)).sent, 1, 'live sending ignores dry metadata');
+    assert.equal((await f.allocation(x.a.allocId)).state, 'consumed');
+    assert.equal(f.sent.length, 1);
   });
   await scenario('production stays dry unless every real-send switch is set; revoked subjects and corrupt PDF bytes block even dry sends', async f => {
     // Phase C: the real runtime (not the fixture's forced dryRun:false) decides. Production with SANAD_ENABLED but

@@ -6,6 +6,8 @@ import { cairoAt, isWorkingDay, nextCairoYmd } from '../alloc/config';
 import type { Allocation } from '../alloc/types';
 import { prepareApplication } from '../cv/application';
 import { runFunnelTurn } from '../funnel/runner';
+import { summaryGmailReconnectAr } from '../funnel/copy';
+import { OAUTH, type GmailToken } from '../gmail/oauth';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
 import { readCustomerKills } from '../safety/kill';
@@ -179,25 +181,42 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
               { enabled: config.autopilotEnabled, weekly: summary.weekly !== null, nowMs: now() }));
             summary.extras = Array.isArray(extra) ? extra : extra.extras;
             summary.offers = !Array.isArray(extra) && config.autopilotEnabled && !summary.weekly ? extra.offers : [];
-            if (!summaryHasContent(summary)) { summary.status = 'skipped'; summary.reason = 'nothing_to_say'; }
           }
           const built = summary;
           const created = await db.runTransaction(async tx => {
             const [old, lease, current] = await tx.getAll(ref, buildRef, convRef);
             if (old.exists || lease.data()?.token !== token || lease.data()!.untilMs <= now() || !canStart() || !current.exists) return false;
+            const publish: Summary = { ...built, extras: [...built.extras] };
             const latest = current.data() as Conversation;
             const reason = latest.subjectId !== built.subjectId || latest.purge ? 'erased' : digestSkipReason(latest.state);
-            if (reason) { built.status = 'skipped'; built.reason = reason; built.kits = []; }
-            const kitRows = built.kits.length ? await tx.getAll(...built.kits.map(k => db.doc(`sanad_allocations/${k.allocId}`))) : [];
-            const kitRecords = built.kits.length ? await tx.getAll(...built.kits.map(k => db.doc(`sanad_tailored/${k.applicationId}`))) : [];
-            const valid = built.kits.every((k: SummaryKit, i) => kitRows[i].data()?.state === 'reserved'
+            if (reason) { publish.status = 'skipped'; publish.reason = reason; publish.kits = []; }
+            const gmailRef = db.doc(`${OAUTH.tokens}/${convId}`);
+            const gmail = publish.status === 'built' ? (await tx.get(gmailRef)).data() as GmailToken | undefined : undefined;
+            const reconnectPending = gmail?.kind === 'customer' && gmail.status === 'disconnected' && gmail.reason === 'invalid_grant'
+              && gmail.subjectId === publish.subjectId && gmail.reconnectNotice?.generation === gmail.generation
+              && gmail.reconnectNotice?.summaryId === null && latest.state.applyConsent?.decision === 'granted';
+            const gateway = reconnectPending && latest.gateway
+              ? (await tx.get(db.doc(`gateway_conversations/${latest.gateway.conversationId}`))).data() : null;
+            const reconnect = reconnectPending && (!latest.gateway || (gateway?.sanad?.owner === 'sanad'
+              && !gateway.optedOut && !gateway.sanad.stopped && gateway.sanad.stopRequestedAtMs == null
+              && gateway.sanad.stopInboundAtMs == null && gateway.sanad.erasureRequestedAtMs == null
+              && gateway.sanad.erasureInboundAtMs == null));
+            const kitRows = publish.kits.length ? await tx.getAll(...publish.kits.map(k => db.doc(`sanad_allocations/${k.allocId}`))) : [];
+            const kitRecords = publish.kits.length ? await tx.getAll(...publish.kits.map(k => db.doc(`sanad_tailored/${k.applicationId}`))) : [];
+            const valid = publish.kits.every((k: SummaryKit, i) => kitRows[i].data()?.state === 'reserved'
               && kitRows[i].data()?.applicationId === k.applicationId && kitRows[i].data()?.approvedAtMs != null
               && kitRecords[i].data()?.status === 'ready' && kitRecords[i].data()?.contentHash === k.contentHash
               && kitRecords[i].data()?.approval?.contentHash === k.contentHash && kitRecords[i].data()?.cv?.fileId === k.fileId);
             if (!valid) return false; // Rebuild next tick rather than change immutable numbering.
-            tx.create(ref, built); return true;
+            if (reconnect) {
+              publish.extras.push(summaryGmailReconnectAr());
+              tx.update(gmailRef, { reconnectNotice: { generation: gmail!.generation, summaryId: ref.id } });
+            }
+            if (publish.status === 'built' && !summaryHasContent(publish)) { publish.status = 'skipped'; publish.reason = 'nothing_to_say'; }
+            tx.create(ref, publish); return publish;
           });
           if (!created) continue;
+          summary = created;
           counts.built++; if (summary.status === 'skipped') counts.skipped++;
         } catch { counts.failed++; summary = undefined; sanadLog.error('daily:summary', 'build failed', { convId }); }
         finally { await releaseDailyBuild(db, buildRef.id, token); }

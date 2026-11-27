@@ -63,6 +63,8 @@ export interface GmailToken {
   email: string | null; emailHash: string; subHash: string; scopes: string[];
   sealed: SealedSecret | null; generation: number; connectedAtMs: number; updatedAtMs: number;
   endedAtMs: number | null; reason: string | null;
+  /** Claimed by one immutable daily summary; reconnect replaces the entire token document. */
+  reconnectNotice?: { generation: number; summaryId: string | null };
 }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -312,7 +314,9 @@ export async function markDisconnected(db: Firestore, ownerId: string, opts: { g
   return db.runTransaction(async tx => {
     const t = (await tx.get(ref)).data() as GmailToken | undefined;
     if (!t || t.status !== 'connected' || t.generation !== opts.generation) return false;
-    tx.update(ref, { status: 'disconnected', sealed: null, updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: opts.reason });
+    tx.update(ref, { status: 'disconnected', sealed: null, updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: opts.reason,
+      ...(opts.reason === 'invalid_grant' && t.kind === 'customer'
+        ? { reconnectNotice: { generation: t.generation, summaryId: null } } : {}) });
     event(db, tx, ownerId, 'disconnected', opts.nowMs, { reason: opts.reason });
     return true;
   });

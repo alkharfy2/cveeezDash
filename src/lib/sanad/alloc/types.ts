@@ -27,6 +27,9 @@ export interface Allocation {
   bounce?: { atMs: number; by: 'customer' };
   /** K3: an approved kit still under review at the summary keeps its slot until this day's summary (once). */
   kitHeldForYmd?: string;
+  /** Send-queue metadata only; neither field spends or releases a ledger slot. */
+  dryRecordedApplicationId?: string;
+  gmailRetryAtMs?: number;
   history: AllocHistory[]; createdAtMs: number; updatedAtMs: number;
 }
 export interface VacancyLedger { holders: Record<string, { convId: string; state: HoldingState; atMs: number; reservedAtMs?: number }> }
