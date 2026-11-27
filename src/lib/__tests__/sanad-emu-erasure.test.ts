@@ -4,16 +4,28 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mock } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore, Timestamp, type DocumentReference } from 'firebase-admin/firestore';
+import { FieldPath, getFirestore, Timestamp, type DocumentReference } from 'firebase-admin/firestore';
 import { runSanadPurge } from '../sanad/funnel/purge';
 import { SANAD_DATA_INVENTORY } from '../sanad/safety/data-inventory';
 import { dailyFixture } from './sanad-daily-fixtures';
+
+// Each entry drives both a nonempty fixture assertion and a post-erasure deletion assertion below.
+const erasureCoverage: Record<string, 'convId' | 'subjectId' | 'ownerId' | 'entryId' | 'gatewayConversationId' | 'documentId'> = {
+  sanad_cv_masters: 'subjectId', sanad_tailored: 'subjectId', sanad_forwards: 'convId', sanad_digests: 'subjectId',
+  sanad_summaries: 'convId', sanad_digest_builds: 'convId', sanad_bounce_reports: 'convId', sanad_status_links: 'subjectId',
+  sanad_status_link_heads: 'documentId', sanad_outbox: 'convId', sanad_outbox_acks: 'entryId',
+  sanad_gateway_work: 'gatewayConversationId', sanad_waitlist: 'convId', sanad_oauth_retired: 'ownerId',
+};
 
 /**
  * K4 acceptance: one customer with rows in every customer-data collection → «امسح بياناتي» → the daily purge.
  * Afterwards only the documented proofs and records remain, and they carry no customer content.
  */
 async function main() {
+  assert.deepEqual(Object.keys(erasureCoverage).sort(), Object.entries(SANAD_DATA_INVENTORY)
+    .filter(([, entry]) => entry.rule === 'erased').map(([collection]) => collection).sort(),
+    'every erased inventory collection must have an exercised erasure fixture');
+  console.log('✓ every erased inventory collection has erasure fixture coverage');
   assert.match(readFileSync('deploy/vps/waha-media-prune.sh', 'utf8'), /^MAX_AGE_MIN=4320$/m);
   assert.match(readFileSync('docs/sanad/DATA_INVENTORY.md', 'utf8'), /files older than \*\*72 h\*\*/);
   console.log('✓ media prune keeps a 72-hour margin for the retry backlog');
@@ -32,6 +44,7 @@ async function main() {
       [`sanad_digest_builds/b_${x.convId}`, { convId: x.convId, subjectId: x.subjectId }],
       [`sanad_outbox/out_${x.convId}`, { convId: x.convId, gatewayConversationId: x.gatewayId, createdAtMs: before, text: CONTENT, status: 'sent' }],
       [`sanad_outbox_acks/ack_${x.convId}`, { entryId: `out_${x.convId}`, session: 's', level: 3 }],
+      [`sanad_oauth_retired/retired_${x.convId}`, { ownerId: x.convId, sealed: { kek: 'fake', data: 'ciphertext' }, subHash: 'retired-h', atMs: before }],
       [`sanad_gateway_work/w_${x.convId}`, { gatewayConversationId: x.gatewayId, status: 'done', atMs: before }],
       [`sanad_waitlist/${x.convId}`, { convId: x.convId, track: 'engineering', gatewayConversationId: x.gatewayId, atMs: before, status: 'waiting' }],
       [`sanad_handoffs/h_${x.convId}`, { convId: x.convId, noteAr: CONTENT, atMs: before }],
@@ -45,6 +58,13 @@ async function main() {
     await db.doc(`sanad_status_link_heads/${x.convId}`).set({ linkId: 'L'.repeat(43) });
     await db.doc(`sanad_status_links/${'L'.repeat(43)}`).set({ convId: x.convId, subjectId: x.subjectId });
     await db.doc(`sanad_forwards/fw_${other.convId}`).set({ convId: other.convId, subjectId: other.subjectId, atMs: before, text: 'other' });
+    const erasureQueries = Object.entries(erasureCoverage).map(([collection, key]) => {
+      const value = key === 'subjectId' ? x.subjectId : key === 'entryId' ? `out_${x.convId}`
+        : key === 'gatewayConversationId' ? x.gatewayId : x.convId;
+      return { collection, query: db.collection(collection).where(key === 'documentId' ? FieldPath.documentId() : key, '==', value) };
+    });
+    for (const { collection, query } of erasureQueries)
+      assert((await query.get()).size > 0, `${collection} needs a nonempty erasure fixture`);
 
     // The request: access ends at once.
     const requestAt = f.evening;
@@ -59,11 +79,8 @@ async function main() {
     // The next daily purge run.
     const summary = await runSanadPurge({ db, blobStore: f.blobStore }, requestAt + 86_400_000);
     assert.equal(summary.erasure, 1); assert.equal(summary.errors, 0);
-    const gone = ['sanad_cv_masters', 'sanad_forwards', 'sanad_bounce_reports', 'sanad_status_links', 'sanad_summaries',
-      'sanad_digest_builds', 'sanad_tailored', 'sanad_digests', 'sanad_waitlist'];
-    for (const collection of gone) {
-      assert.equal(SANAD_DATA_INVENTORY[collection].rule, 'erased', collection);
-      const rows = await db.collection(collection).where('convId', '==', x.convId).get();
+    for (const { collection, query } of erasureQueries) {
+      const rows = await query.get();
       assert.equal(rows.size, 0, `${collection} still has the erased customer's rows`);
     }
     for (const path of [`sanad_outbox/out_${x.convId}`, `sanad_outbox_acks/ack_${x.convId}`, `sanad_gateway_work/w_${x.convId}`,

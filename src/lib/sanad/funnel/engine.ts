@@ -366,6 +366,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (approved && (s.master === null || s.master.hash === approved.hash)) {
       s.master = { status: 'approved', hash: approved.hash, version: approved.version,
         editRounds: s.master?.editRounds ?? 0, failures: 0 };
+      s.cvSource = null;
       go('active'); if (!silent) reply(doneCopy());
     } else await sendMaster();
   }
