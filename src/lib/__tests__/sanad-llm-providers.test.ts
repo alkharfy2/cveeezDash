@@ -6,6 +6,8 @@ import { geminiPaidProvider, GEMINI_THINKING_BUDGET } from '../sanad/llm/provide
 import { groqWhisperTranscriber } from '../sanad/llm/providers/groq-whisper';
 import { callStructured, type SanadStructuredRequest } from '../sanad/llm/types';
 import { structuredJsonSchema } from '../sanad/llm/schema';
+import { SanadProviderHttpError, SanadProviderParseError } from '../sanad/llm/providers/http';
+import { unbilledRefusal } from '../sanad/llm/budgeted';
 import { sanadLog } from '../sanad/redact';
 import { withLoopback } from './sanad-llm-test-server';
 
@@ -169,6 +171,18 @@ async function main() {
   ];
   for (const adapter of adapters) {
     await withLoopback(async ({ baseUrl, requests, respond, stall }) => {
+      // An empty 200 body is malformed JSON, not an HTTP refusal.
+      respond(undefined);
+      const beforeMalformed = requests.length;
+      await assert.rejects(adapter(baseUrl)(), (err: unknown) => {
+        assert.ok(err instanceof SanadProviderParseError);
+        assert.ok(!(err instanceof SanadProviderHttpError));
+        assert.equal(err.message, 'Sanad provider invalid JSON');
+        assert.equal('cause' in err, false, 'parse errors never retain the response body');
+        assert.equal(unbilledRefusal(err), false, 'malformed successful replies retain the budget reservation');
+        return true;
+      });
+      assert.equal(requests.length, beforeMalformed + 1, 'malformed successful replies never retry');
       for (const status of [429, 500]) {
         respond({ error: `${apiKey} ${req.user}` }, status);
         const before = requests.length;
