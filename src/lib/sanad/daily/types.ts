@@ -1,6 +1,8 @@
 export interface DigestItem {
   n: number; applicationId: string; allocId: string; channel: 'email' | 'kit';
   title: string; employerLabel: string; city: string | null;
+  /** Actual allocation recipient domain only; absent on older stored digests. */
+  destinationDomain?: string | null;
   contentHash: string;
   auto?: boolean;
   /** Current allocation cutoff, resolved in Cairo by the digest service. */

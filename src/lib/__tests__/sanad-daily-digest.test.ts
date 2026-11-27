@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { digestSelection } from '../sanad/funnel/grammar';
-import { digestTextAr, digestReplyAr } from '../sanad/funnel/copy';
+import { digestTextAr, digestReplyAr, bounceClarifyAr } from '../sanad/funnel/copy';
 import { bindDigestSelection, digestItem, digestItemsForTurn, digestIdFor } from '../sanad/daily/store';
 import { DEFAULT_DAILY_CONFIG, parseDailyConfig } from '../sanad/daily/config';
 import { cairoAt, parseAllocConfig } from '../sanad/alloc/config';
@@ -22,12 +22,12 @@ for (const value of ['ولا واحدة', 'لا']) assert.deepEqual(digestSelect
 for (const value of ['قدمت 1', '-1', '1.3', '1 3 ابعت', '', 'كله إلا 2', '👍']) assert.equal(digestSelection(value), null);
 // Trailing punctuation or an emoji does not change the numbers.
 for (const value of ['1،', '1.', '1 3!', '2 👍']) assert.equal(digestSelection(value)?.kind, 'numbers');
-const allocation = (n: number) => ({ allocId: `stored_${n}`, applicationId: `stored_${n}_v2`, channel: n === 2 ? 'kit' : 'email' }) as Allocation;
+const allocation = (n: number) => ({ allocId: `stored_${n}`, applicationId: `stored_${n}_v2`, channel: n === 2 ? 'kit' : 'email', applyInbox: n === 2 ? null : 'private-hr@Company.COM' }) as Allocation;
 const items = [1, 2, 3].map(n => digestItem(allocation(n), { title: `وظيفة ${n}`, employerName: 'جهة معلنة', city: 'القاهرة', confidential: n === 3 }, n));
 assert.equal(items[2].employerLabel, 'جهة سرية');
 assert.equal(digestItem(allocation(1), { employerName: 'اسم مخفي' }, 1, true).employerLabel, 'جهة سرية');
 const text = digestTextAr(items);
-assert(text.startsWith('وظايف النهارده (3):\n1. 📧 إيميل — وظيفة 1 — جهة معلنة\n2. 📎 تقدّم بنفسك'));
+assert(text.startsWith('وظايف النهارده (3):\n1. 📧 إيميل — وظيفة 1 — جهة معلنة — هيتبعت على: company.com\n2. 📎 تقدّم بنفسك'));
 assert(text.includes('3. 📧 إيميل — وظيفة 3 — جهة سرية'));
 assert(text.endsWith('ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد الساعة 1 الضهر.'));
 for (const [time, expected] of [['11:45', '11:45 الصبح'], ['14:05', '2:05 الضهر'], ['18:00', '6 بالليل']]) {
@@ -38,7 +38,28 @@ assert.equal(digestTextAr([{ ...items[0], auto: true, replyDeadlineLocal: '14:30
   digestTextAr([{ ...items[0], auto: true }]), 'configured times leave the two-hour cancellation copy unchanged');
 const long = digestTextAr([{ ...items[0], title: 'طويل\n'.repeat(90), employerLabel: 'شركة'.repeat(40) }]);
 assert.equal(long.split('\n').length, 3, 'posting newlines cannot add digest items');
-assert.equal(Array.from(long.split('\n')[1]).length, 80);
+assert.equal(Array.from(long.split('\n')[1].split(' — هيتبعت على: ')[0]).length, 80);
+assert(long.split('\n')[1].endsWith(' — هيتبعت على: company.com'), 'long titles cannot hide the destination');
+// The recipient comes from the allocation, even for confidential employers or a different posting inbox.
+const destinationItem = digestItem(allocation(1), { title: 'محاسب', employerName: 'شركة', applyInbox: 'other@posting.example' }, 1, true);
+assert.equal(destinationItem.destinationDomain, 'company.com', 'allocation recipient domain is canonical');
+for (const auto of [false, true]) {
+  const notice = digestTextAr([{ ...destinationItem, auto }]);
+  assert(notice.includes('هيتبعت على: company.com'), 'ordinary and autopilot email items show the allocation domain');
+  assert(notice.includes('جهة سرية'));
+  assert(!notice.includes('private-hr') && !notice.includes('posting.example') && !notice.includes('@'), 'destination reveals no full address');
+  assert.equal(notice.includes('(هيتبعت تلقائي)'), auto);
+}
+assert.equal(items[1].destinationDomain, null);
+assert(!digestTextAr([items[1]]).includes('هيتبعت على:'), 'kit items have no email destination');
+assert.equal(digestItem({ ...allocation(1), applyInbox: 'private@gmail.com' }, {}, 1).destinationDomain, 'gmail.com', 'free-mail domains remain visible');
+assert(!digestTextAr([{ ...items[0], destinationDomain: undefined }]).includes('undefined'), 'older digests remain readable');
+const bidiMarks = '\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u200E\u200F';
+const bidiItem = { ...items[0], title: `${bidiMarks}محاسب\n أول`, employerLabel: `شركة${bidiMarks} مصر` };
+const cleanDigest = digestTextAr([bidiItem]);
+assert(cleanDigest.includes('1. 📧 إيميل — محاسب أول — شركة مصر'), 'bidi removal preserves Arabic titles, punctuation and numbering');
+assert.doesNotMatch(cleanDigest, /[\u202A-\u202E\u2066-\u2069\u200E\u200F]/u);
+assert.equal(bounceClarifyAr([bidiItem]).split('\n')[1], '1. محاسب أول — شركة مصر', 'summary lines strip bidi controls and collapse whitespace');
 assert.deepEqual(bindDigestSelection(items, { kind: 'numbers', numbers: [3, 1, 1] })?.map(i => i.applicationId), ['stored_3_v2', 'stored_1_v2']);
 for (const n of [0, 4, 500, Number.MAX_SAFE_INTEGER + 1]) assert.equal(bindDigestSelection(items, { kind: 'numbers', numbers: [1, n] }), null, 'one invalid number prevents all approval');
 assert.deepEqual(bindDigestSelection(items, { kind: 'all' }), items);
