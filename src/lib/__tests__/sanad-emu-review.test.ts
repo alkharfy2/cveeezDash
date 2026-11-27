@@ -9,7 +9,7 @@ import type { TailoredRecord } from '../sanad/cv/application';
 import { replyToDigest } from '../sanad/daily/store';
 import { summaryIdFor } from '../sanad/daily/summary-store';
 import type { Summary } from '../sanad/daily/types';
-import { summaryTextAr } from '../sanad/funnel/copy';
+import { digestReplyAr, summaryTextAr } from '../sanad/funnel/copy';
 import { decideReview } from '../sanad/review/decide';
 import { reviewDetail, reviewQueue } from '../sanad/review/queue';
 import { dailyFixture, env } from './sanad-daily-fixtures';
@@ -26,7 +26,7 @@ async function underReview(f: Fixture, channel: 'email' | 'kit' = 'email') {
   const ref = f.db.doc(`sanad_tailored/${x.a.applicationId}`);
   await ref.update({ status: 'needs_review', reviewReasons: ['first_three'] });
   const reply = await replyToDigest(f.db, x.convId, { kind: 'numbers', numbers: [1] }, { nowMs: f.start, inboundAtMs: f.start });
-  assert(reply.kind === 'result'); assert.deepEqual(reply.approved, [1]);
+  assert(reply.kind === 'result'); assert.deepEqual(reply.approved, []); assert.deepEqual(reply.awaitingReview, [1]);
   assert.equal(((await ref.get()).data() as TailoredRecord).approval, null, "the customer's «1» never clears a review");
   return { ...x, ref };
 }
@@ -37,6 +37,31 @@ const decide = (f: Fixture, x: { a: Allocation; record: TailoredRecord }, verdic
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped review emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
   process.env.SANAD_FILE_LINK_KEY = env.SANAD_FILE_LINK_KEY; // fixture key: the reviewer detail mints a 5-minute staff link
+
+  for (const mixed of [false, true]) await scenario(mixed
+    ? 'mixed ready and review selections acknowledge each group and only send the ready item'
+    : 'all-review selections acknowledge pending quality review and remain unsendable', async f => {
+    const x = await f.offer(undefined, false), y = await f.offer(x, false);
+    const pending = mixed ? [y] : [x, y];
+    for (const item of pending) await f.db.doc(`sanad_tailored/${item.a.applicationId}`).update({ status: 'needs_review', reviewReasons: ['first_three'] });
+    const reply = await replyToDigest(f.db, x.convId, { kind: 'all' }, { nowMs: f.start, inboundAtMs: f.start });
+    assert(reply.kind === 'result');
+    assert.deepEqual(reply.approved, mixed ? [1] : []);
+    assert.deepEqual(reply.awaitingReview, mixed ? [2] : [1, 2]);
+    assert.deepEqual(reply.refused, []);
+    assert.equal(digestReplyAr(reply), (mixed ? 'تمام ✅ هقدّم على: 1. هبعتلك ملخص الساعة 7 بالليل.\n' : '')
+      + `تمام ✅ سجلنا موافقتك على: ${mixed ? '2' : '1، 2'}. فريقنا هيراجع الطلبات دي الأول قبل ما تتبعت، وهنقولك لما تتبعت أو لو مش هتتبعت.`);
+    await f.run(f.start);
+    assert.equal(f.sent.length, mixed ? 1 : 0);
+    if (mixed) assert.equal((await f.allocation(x.a.allocId)).state, 'consumed');
+    for (const item of pending) {
+      const record = (await f.db.doc(`sanad_tailored/${item.a.applicationId}`).get()).data() as TailoredRecord;
+      assert.equal(record.status, 'needs_review'); assert.equal(record.approval, null);
+      assert.deepEqual(record.reviewReasons, ['first_three']);
+      const a = await f.allocation(item.a.allocId);
+      assert.equal(a.approvedAtMs, f.start); assert.equal(a.state, 'reserved', 'customer approval cannot send an unreviewed item');
+    }
+  });
 
   await scenario('an email under review waits (even approved by the customer) until a reviewer approves the exact bytes', async f => {
     const x = await underReview(f);

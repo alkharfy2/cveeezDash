@@ -34,6 +34,11 @@ assert.equal(Array.from(long.split('\n')[1]).length, 80);
 assert.deepEqual(bindDigestSelection(items, { kind: 'numbers', numbers: [3, 1, 1] })?.map(i => i.applicationId), ['stored_3_v2', 'stored_1_v2']);
 for (const n of [0, 4, 500, Number.MAX_SAFE_INTEGER + 1]) assert.equal(bindDigestSelection(items, { kind: 'numbers', numbers: [1, n] }), null, 'one invalid number prevents all approval');
 assert.deepEqual(bindDigestSelection(items, { kind: 'all' }), items);
-assert.equal(digestReplyAr({ kind: 'result', approved: [1, 3], refused: [], declined: false }), 'تمام ✅ هقدّم على: 1، 3. هبعتلك ملخص الساعة 7 بالليل.');
-assert.equal(digestReplyAr({ kind: 'result', approved: [], refused: [{ n: 2, reason: 'approval_deadline' }], declined: false }), 'رقم 2 خلص ميعاده');
+assert.equal(digestReplyAr({ kind: 'result', approved: [1, 3], awaitingReview: [], refused: [], declined: false }), 'تمام ✅ هقدّم على: 1، 3. هبعتلك ملخص الساعة 7 بالليل.');
+assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [], refused: [{ n: 2, reason: 'approval_deadline' }], declined: false }), 'رقم 2 خلص ميعاده');
+assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [1, 3], refused: [], declined: false }),
+  'تمام ✅ سجلنا موافقتك على: 1، 3. فريقنا هيراجع الطلبات دي الأول قبل ما تتبعت، وهنقولك لما تتبعت أو لو مش هتتبعت.', 'all-review acknowledgement');
+assert.equal(digestReplyAr({ kind: 'result', approved: [2], awaitingReview: [1, 3], refused: [{ n: 4, reason: 'approval_deadline' }], declined: false }),
+  'تمام ✅ هقدّم على: 2. هبعتلك ملخص الساعة 7 بالليل.\nتمام ✅ سجلنا موافقتك على: 1، 3. فريقنا هيراجع الطلبات دي الأول قبل ما تتبعت، وهنقولك لما تتبعت أو لو مش هتتبعت.\nرقم 4 خلص ميعاده', 'mixed acknowledgement keeps ready, review and refused numbers separate');
+assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [], refused: [], declined: true }), 'تمام، مش هقدّم على حاجة النهارده.');
 console.log('✓ daily config, digest copy, confidential labels, truncation, strict number grammar and stored binding');

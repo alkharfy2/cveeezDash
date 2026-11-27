@@ -54,7 +54,7 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
   if (!conv || !digestSubjectAvailable(digest, conv) || digestSkipReason(conv.state)) return { kind: 'clarify' };
   const chosen = bindDigestSelection(digest.items, selection);
   if (!chosen) return { kind: 'clarify' };
-  const result: DigestReply = { kind: 'result', approved: [], refused: [], declined: selection.kind === 'none' };
+  const result: DigestReply = { kind: 'result', approved: [], awaitingReview: [], refused: [], declined: selection.kind === 'none' };
   for (const item of chosen) {
     const a = (await db.collection(ALLOC_COL.allocations).doc(item.allocId).get()).data() as Allocation | undefined;
     if (!a || a.applicationId !== item.applicationId || a.convId !== convId || a.digestYmd !== today) {
@@ -71,15 +71,16 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
     if (r.status === 'updated' || r.status === 'already') {
       if (selection.kind !== 'none') {
         // Bind the Phase I approval to the immutable content the customer saw, never a newer draft.
-        await db.runTransaction(async tx => {
+        const awaitingReview = await db.runTransaction(async tx => {
           const ref = db.collection('sanad_tailored').doc(item.applicationId);
           const record = (await tx.get(ref)).data() as TailoredRecord | undefined;
           if (item.contentHash && record?.contentHash === item.contentHash && record.convId === convId
             // `ready` only: a customer's «1» never clears a needs_review record, that approval is the reviewer's (K3).
             && record.subjectId === digest.subjectId && record.status === 'ready'
             && !record.approval) tx.update(ref, { approval: { contentHash: item.contentHash, atMs: opts.nowMs, by: 'customer' } });
+          return record?.status === 'needs_review';
         });
-        result.approved.push(item.n);
+        (awaitingReview ? result.awaitingReview : result.approved).push(item.n);
       }
     }
     else result.refused.push({ n: item.n, reason: r.status === 'refused' ? r.reason : 'stale_version' });

@@ -11,7 +11,8 @@ export interface Digest {
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
 }
 export type DigestSelection = { kind: 'numbers'; numbers: number[] } | { kind: 'all' } | { kind: 'none' };
-export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; refused: { n: number; reason: string }[]; declined: boolean };
+/** Approved numbers exclude customer-approved items that still need the team's quality review. */
+export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; awaitingReview: number[]; refused: { n: number; reason: string }[]; declined: boolean };
 
 export interface SummarySent { n: number; allocId: string; applicationId: string; title: string; employerLabel: string }
 export interface SummaryKit extends SummarySent { fileId: string; contentHash: string; coverText: string; applyUrl: string }

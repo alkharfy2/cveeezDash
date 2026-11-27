@@ -120,6 +120,7 @@ export function digestReplyAr(result: DigestReply): string {
   if (result.kind === 'clarify') return DIGEST_CLARIFY;
   if (result.declined && !result.refused.length) return 'تمام، مش هقدّم على حاجة النهارده.';
   const lines = result.approved.length ? [`تمام ✅ هقدّم على: ${result.approved.join('، ')}. هبعتلك ملخص الساعة 7 بالليل.`] : [];
+  if (result.awaitingReview.length) lines.push(`تمام ✅ سجلنا موافقتك على: ${result.awaitingReview.join('، ')}. فريقنا هيراجع الطلبات دي الأول قبل ما تتبعت، وهنقولك لما تتبعت أو لو مش هتتبعت.`);
   for (const item of result.refused) lines.push(['approval_deadline', 'ack_deadline', 'closed'].includes(item.reason)
     ? `رقم ${item.n} خلص ميعاده` : `رقم ${item.n} مش متاح دلوقتي، الفريق هيراجعه.`);
   return lines.join('\n');
