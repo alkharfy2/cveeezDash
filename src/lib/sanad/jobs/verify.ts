@@ -245,7 +245,9 @@ const MONEY_PATTERNS: { re: RegExp; label: string }[] = [
   { re: /(?:^ تدفع| (?:ادفع|هتدفع|حول|لازم تدفع|يدفع المتقدم|مطلوب دفع|مطلوب تحويل|عليك دفع|عليك تحويل)) (?:\S+ ){0,6}(?:فوري|fawry)(?= )/g, label: 'فوري' },
   { re: / رسوم (?:\S+ ){0,4}(?:فوري|fawry)(?= )/g, label: 'فوري' },
   // Commission income and collection duties are legitimate; applicants paying it are not.
-  { re: /(?:^ تدفع| (?:ادفع|هتدفع|لازم تدفع|عليك دفع|مطلوب دفع|يدفع المتقدم|يدفع مقدم الطلب)) (?:\S+ ){0,3}(?:ال)?عموله(?= )/g, label: 'عمولة' },
+  { re: / (?:ادفع|هتدفع|لازم تدفع|عليك دفع|مطلوب دفع|يدفع المتقدم|يدفع مقدم الطلب) (?:ال)?عموله(?= )/g, label: 'عمولة' },
+  // Bare «تدفع» can describe employer pay; require an application/hiring context.
+  { re: /^ تدفع (?:ال)?عموله (?:للمكتب )?(?:عند التقديم|قبل (?:التعيين|التوظيف))(?= )/g, label: 'عمولة' },
   { re: / (?:ال)?عموله (?:\d+ (?:جنيه )?)?(?:مقدم(?:ا)?|قبل (?:التعيين|التوظيف)|يدفعها المتقدم)(?= )/g, label: 'عمولة' },
   { re: / (?:registration|application|training|processing|admin|administrative|joining|interview|onboarding) fees?(?: |$)/g, label: 'fee' },
   { re: / pay (?:a |an |the )?(?:fee|fees|deposit|amount|to apply)/g, label: 'pay' },
