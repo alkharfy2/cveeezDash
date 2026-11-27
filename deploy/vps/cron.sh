@@ -8,7 +8,7 @@
 # (published by docker-compose); the first one whose /api/health is 200 wins
 # rather than through Caddy, so schedules keep running through a DNS/TLS
 # change. Host header is set so link-building code sees the public domain.
-# One line per run is appended to /var/log/cveeez-cron.log.
+# Final status and any collection-stage failure go to /var/log/cveeez-cron.log.
 #
 # Two guards Vercel Cron gave us for free:
 #  - no overlap: a */5 job still running when its next tick fires is skipped
@@ -41,6 +41,14 @@ if ! flock -n 9; then
   exit 0
 fi
 
+# Inspect only the collection stages whose errors can accompany HTTP 200.
+# Keep response bodies private and transient; never put provider errors in logs.
+body=/dev/null
+if [ "$ROUTE" = /api/cron/sanad-jobs-refresh ]; then
+  body=$(mktemp) || exit 1
+  trap 'rm -f "$body"' EXIT
+fi
+
 # Retry ONLY transport failures that mean "the app is restarting":
 #   7  couldn't connect (container stopped, port unpublished)
 #   52 empty reply / 56 connection reset (docker-proxy accepted, Next not
@@ -57,18 +65,37 @@ pick_port() {
 }
 for attempt in 1 2 3 4 5 6 7 8; do
   PORT=$(pick_port)
-  # -s (not -sS) and stderr dropped: curl's "Failed to connect" text during a
-  # restart used to land in the log unprefixed, and concurrent jobs interleaved
-  # it into garbage. The WAIT line below already records the attempt with a
-  # timestamp, and the -w line carries the status of every real answer.
-  curl -s -m 600 -o /dev/null \
-    -w "$(date -u +%FT%TZ) ${ROUTE} %{http_code} %{time_total}s\n" \
+  # Final completion is logged once; retry attempts get WAIT, not failure events.
+  result=$(curl -s -m 600 -o "$body" \
+    -w '%{http_code} %{time_total}s' \
     -H "Authorization: Bearer ${CRON_SECRET}" \
     -H "Host: ${DASH_DOMAIN}" \
-    "http://127.0.0.1:${PORT}${ROUTE}" >> "$LOG" 2>/dev/null
+    "http://127.0.0.1:${PORT}${ROUTE}" 2>/dev/null)
   rc=$?
-  case "$rc" in 7|52|56) ;; *) exit "$rc";; esac
+  if [ "$rc" -eq 0 ]; then
+    echo "$(date -u +%FT%TZ) $ROUTE $result" >> "$LOG"
+    if [ "$body" != /dev/null ] && [ "${result%% *}" = 200 ]; then
+      stages=$(jq -r '
+        if .skipped then empty else
+          [.telegram, .jsearch] | to_entries
+          | map(select(.value | type == "object")
+              | select(.value.skipped | not)
+              | select((.value.error // false) != false or ((.value.errors // []) | length) > 0)
+              | if .key == 0 then "telegram" else "jsearch" end)
+          | join(",")
+        end' "$body" 2>/dev/null)
+      if [ -n "$stages" ]; then
+        echo "$(date -u +%FT%TZ) $ROUTE STAGEFAIL stages=$stages" >> "$LOG"
+      fi
+    fi
+    exit 0
+  fi
+  case "$rc" in
+    7|52|56) [ "$attempt" -lt 8 ] || break ;;
+    *) break ;;
+  esac
   echo "$(date -u +%FT%TZ) $ROUTE WAIT app not up yet (attempt $attempt)" >> "$LOG"
   sleep 15
 done
-exit 7
+echo "$(date -u +%FT%TZ) $ROUTE CURLFAIL rc=$rc" >> "$LOG"
+exit "$rc"
