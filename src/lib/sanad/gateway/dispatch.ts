@@ -382,7 +382,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           providerMessageId = result;
         }
         catch (error) {
-          const definite = (error instanceof Error ? error.message : String(error)).includes('HTTP 4');
+          const status = error !== null && typeof error === 'object' && 'status' in error ? error.status : undefined;
+          const definite = typeof status === 'number' && status >= 400 && status < 500;
           if (await finish(entry, owner, { status: definite ? 'failed' : 'needs_review', reason: definite ? 'transport_rejected' : 'transport_ambiguous' }, true)) {
             if (definite) counts.failed++; else counts.needsReview++;
           }
