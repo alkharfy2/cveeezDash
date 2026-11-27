@@ -102,6 +102,24 @@ async function main() {
     'مطلوب دفع 500 جنيه قبل المقابلة',
     'رسوم 300 جنيه تدفع عند الاستلام',
     'Pay EGP 300 before your interview. Send your CV to careers@acme.com.',
+    // S-39: applicant payments through Fawry, not a bare business name.
+    'ادفع عن طريق فوري عشان تقدم',
+    'حوّل على فوري قبل المقابلة',
+    'تدفع عن طريق Fawry قبل المقابلة',
+    'مطلوب تحويل على Fawry عشان تقدم',
+    'رسوم عن طريق فوري',
+    'رسوم عبر Fawry',
+    // S-39: commissions paid by applicants, including advances before hiring.
+    'تدفع عمولة للمكتب عند التقديم',
+    'لازم تدفع عمولة للمكتب',
+    'يدفع المتقدم عمولة للمكتب',
+    'عمولة مقدم قبل بدء الشغل',
+    'عمولة 500 جنيه قبل التعيين',
+    'عمولة يدفعها المتقدم',
+    'عمولة مع رسوم تسجيل',
+    // Existing local negation: unrelated earlier negations do not cancel these requests.
+    'بدون خبرة، حوّل على فوري قبل المقابلة',
+    'التقديم مجاني للمحاسبين. لازم تدفع عمولة للمكتب لباقي الوظائف',
   ];
   for (const t of yes) assert.equal(detectMoneyRequest(t).found, true, `should flag: ${t}`);
   const no = [
@@ -124,6 +142,20 @@ async function main() {
     'الشركة تدفع 15000 جنيه شهريا + تأمينات',
     'يدفع راتب 12000 جنيه',
     'يتم دفع 15000 جنيه كراتب شهري',
+    // S-39: Fawry business experience, commission income and accounting duties stay valid.
+    'مطلوب محاسب عنده خبرة في فوري',
+    'Experience at Fawry is preferred.',
+    'مرتب + عمولة',
+    'عمولة على المبيعات',
+    'Sales role, commission based.',
+    'الشركة تدفع عمولة على المبيعات للمندوبين',
+    'متابعة الرسوم وتحصيل العمولات',
+    'متابعة الرسوم والودائع البنكية',
+    // Attached negations continue to cancel the matched request.
+    'لا تحوّل على فوري',
+    'بدون رسوم عبر فوري',
+    'بدون عمولة قبل التعيين',
+    'لا تدفع عمولة للمكتب',
   ];
   for (const t of no) assert.equal(detectMoneyRequest(t).found, false, `should NOT flag: ${t}`);
   console.log('✓ money requests flagged; duties and "no fees" are not');
