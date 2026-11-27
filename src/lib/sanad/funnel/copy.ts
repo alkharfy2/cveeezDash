@@ -1,5 +1,7 @@
 import type { HandoffReason, PreviewResult } from './types';
 import type { DigestItem, DigestReply, Summary, SummarySent } from '../daily/types';
+import { DEFAULT_ALLOC_CONFIG } from '../alloc/config';
+import { DEFAULT_DAILY_CONFIG } from '../daily/config';
 
 export const ROUTING_QUESTION = 'أهلاً بيك 👋 معاك سند، مساعد CVeeez للوظايف.\nحضرتك بتدوّر على شغل ولا عايز تعمل CV؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV';
 export const ROUTING_REASK = 'معلش مفهمتش 🙏 ابعت 1 لو بتدوّر على شغل، أو 2 لو عايز تعمل CV';
@@ -40,7 +42,7 @@ export const PAYWALL_MENU = 'تقدر تكتب «اشترك» لو حابب تش
 export const HANDOFF_CV_ON_SHIFT = 'تمام 👍 هحوّلك دلوقتي لزميلي في فريق الـ CV يساعدك';
 export const HANDOFF_CV_OFF_SHIFT = 'تمام 👍 هحوّلك لفريق الـ CV وهيردوا عليك في أقرب وقت';
 export const HANDOFF_SUB_ON_SHIFT = 'تمام 👍 زميلي هيكمل معاك تفاصيل الاشتراك والدفع دلوقتي';
-export const HANDOFF_SUB_OFF_SHIFT = 'تمام 👍 الفريق هيأكد معاك تفاصيل الاشتراك الساعة 10 الصبح';
+export const HANDOFF_SUB_OFF_SHIFT = 'تمام 👍 الفريق هيأكد معاك تفاصيل الاشتراك في أقرب وقت';
 export const HANDOFF_GENERIC = 'هحوّلك لحد من الفريق يساعدك 🙏';
 export const ERASED = 'تمام ✅ وقفنا أي استخدام لبياناتك، وهتتمسح خلال 30 يوم.\nلو كنت ربطت جيميل، فصلناه دلوقتي. الإيميلات اللي اتبعتت قبل كده بتفضل في «المرسل» عندك في جيميل، ومنقدرش نمسحها من هناك.';
 export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند.';
@@ -109,17 +111,24 @@ export const MASTER_REVIEW = 'راجعه كويس: الأسماء والتوار
 export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل في الـ CV (مثلاً: التاريخ في شركة X غلط)';
 
 export const DIGEST_CLARIFY = 'تقصد أنهي أرقام من وظايف النهارده؟ لو مفيش قائمة مفتوحة النهارده، استنى القائمة الجديدة.';
+/** Configured HH:mm wall time, keeping the existing Egyptian wording and Western digits. */
+function localTimeAr(hhmm: string): string {
+  const [hour, minute] = hhmm.split(':').map(Number);
+  const period = hour === 0 ? 'بالليل' : hour < 6 ? 'الفجر' : hour < 12 ? 'الصبح' : hour < 15 ? 'الضهر' : hour < 18 ? 'العصر' : 'بالليل';
+  return `الساعة ${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''} ${period}`;
+}
 export function digestTextAr(items: readonly DigestItem[]): string {
+  const deadline = items.map(item => item.replyDeadlineLocal ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal).sort()[0] ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal;
   const line = (item: DigestItem) => Array.from(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`.replace(/[\r\n\s]+/g, ' ')).slice(0, 80).join('') + (item.auto ? ' (هيتبعت تلقائي)' : '');
   return [`وظايف النهارده (${items.length}):`, ...items.map(line),
     ...(items.some(i => i.auto) ? ['الوظايف المعلّمة تلقائي هتتقدّم بعد ساعتين من وصول الرسالة دي ليك، إلا لو تبعت «الغي» ورقمها (مثلاً «الغي 2»)، أو «لا» لإلغاء الكل. ابعت أرقام الباقي للموافقة عليها.']
-      : ['ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد الساعة 1 الضهر.'])].join('\n');
+      : [`ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد ${localTimeAr(deadline)}.`])].join('\n');
 }
 export function digestReplyAr(result: DigestReply): string {
   if (result.kind === 'closed') return DIGEST_CLOSED;
   if (result.kind === 'clarify') return DIGEST_CLARIFY;
   if (result.declined && !result.refused.length) return 'تمام، مش هقدّم على حاجة النهارده.';
-  const lines = result.approved.length ? [`تمام ✅ هقدّم على: ${result.approved.join('، ')}. هبعتلك ملخص الساعة 7 بالليل.`] : [];
+  const lines = result.approved.length ? [`تمام ✅ هقدّم على: ${result.approved.join('، ')}. هبعتلك ملخص ${localTimeAr(result.summaryAtLocal ?? DEFAULT_DAILY_CONFIG.summaryAtLocal)}.`] : [];
   if (result.awaitingReview.length) lines.push(`تمام ✅ سجلنا موافقتك على: ${result.awaitingReview.join('، ')}. فريقنا هيراجع الطلبات دي الأول قبل ما تتبعت، وهنقولك لما تتبعت أو لو مش هتتبعت.`);
   for (const item of result.refused) lines.push(['approval_deadline', 'ack_deadline', 'closed'].includes(item.reason)
     ? `رقم ${item.n} خلص ميعاده` : `رقم ${item.n} مش متاح دلوقتي، الفريق هيراجعه.`);

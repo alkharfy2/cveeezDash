@@ -3,6 +3,8 @@ export interface DigestItem {
   title: string; employerLabel: string; city: string | null;
   contentHash: string;
   auto?: boolean;
+  /** Current allocation cutoff, resolved in Cairo by the digest service. */
+  replyDeadlineLocal?: string;
 }
 /** The item mapping is created once. Only delivery/turn metadata may change afterwards. */
 export interface Digest {
@@ -12,7 +14,7 @@ export interface Digest {
 }
 export type DigestSelection = { kind: 'numbers'; numbers: number[] } | { kind: 'all' } | { kind: 'none' };
 /** Approved numbers exclude customer-approved items that still need the team's quality review. */
-export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; awaitingReview: number[]; refused: { n: number; reason: string }[]; declined: boolean };
+export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; awaitingReview: number[]; refused: { n: number; reason: string }[]; declined: boolean; summaryAtLocal?: string };
 
 export interface SummarySent { n: number; allocId: string; applicationId: string; title: string; employerLabel: string }
 export interface SummaryKit extends SummarySent { fileId: string; contentHash: string; coverText: string; applyUrl: string }

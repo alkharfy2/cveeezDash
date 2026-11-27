@@ -57,6 +57,13 @@ for (const forbidden of ['private_', 'اسم مخفي', 'cover', 'https:', 'وظ
 }
 assert(bounceClarifyAr([item]).includes('1. محاسب — جهة سرية'));
 assert.equal(digestReplyAr({ kind: 'closed' }), DIGEST_CLOSED);
+for (const [time, expected] of [['20:30', '8:30 بالليل'], ['12:00', '12 الضهر'], ['00:05', '12:05 بالليل']]) {
+  const configured = parseDailyConfig({ summaryAtLocal: time });
+  assert(configured.ok);
+  assert.equal(digestReplyAr({ kind: 'result', approved: [1], awaitingReview: [], refused: [], declined: false,
+    summaryAtLocal: configured.config.summaryAtLocal }), `تمام ✅ هقدّم على: 1. هبعتلك ملخص الساعة ${expected}.`,
+    `approval reply shows configured summary time ${time}`);
+}
 assert.equal(weekStartYmd('2026-11-26'), '2026-11-22');
 for (const day of ['2026-11-26', '2026-04-23', '2026-04-30', '2026-10-29', '2026-11-05']) {
   assert(lastWorkingDayOfWeek(day, new Set()));

@@ -1,5 +1,5 @@
 import type { Firestore } from 'firebase-admin/firestore';
-import { businessYmd } from '@/lib/tz';
+import { businessYmd, formatBusinessTime } from '@/lib/tz';
 import type { Conversation } from '../funnel/store';
 import type { FunnelState } from '../funnel/types';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
@@ -37,6 +37,19 @@ export async function digestForTurn(db: Firestore, convId: string, digestId: str
   const digest = (await db.collection(DIGESTS).doc(digestId).get()).data() as Digest | undefined;
   return digest?.convId === convId && digest.status === 'built' && digest.items.length ? digest : null;
 }
+export async function digestItemsForTurn(db: Firestore, convId: string, digestId: string, nowMs: number): Promise<DigestItem[] | null> {
+  const digest = await digestForTurn(db, convId, digestId, nowMs);
+  if (!digest) return null;
+  const allocations = await db.getAll(...digest.items.map(item => db.collection(ALLOC_COL.allocations).doc(item.allocId)));
+  return digest.items.map((item, index) => {
+    const a = allocations[index].data() as Allocation | undefined;
+    if (!a || a.applicationId !== item.applicationId || a.convId !== convId || a.digestYmd !== digest.ymd) return item;
+    // Before delivery the acknowledgment cutoff also applies; delivered email approvals use their own deadline.
+    const approval = a.approvalDeadlineMs ?? a.deliverDeadlineMs;
+    const deadline = a.digestDeliveredAtMs === null ? Math.min(a.ackDeadlineMs, approval ?? a.ackDeadlineMs) : approval;
+    return deadline == null ? item : { ...item, replyDeadlineLocal: formatBusinessTime(deadline) };
+  });
+}
 export async function replyToDigest(db: Firestore, convId: string, selection: DigestSelection, opts: {
   nowMs: number; inboundAtMs: number; quotedRef?: string;
 }): Promise<DigestReply> {
@@ -54,7 +67,7 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
   if (!conv || !digestSubjectAvailable(digest, conv) || digestSkipReason(conv.state)) return { kind: 'clarify' };
   const chosen = bindDigestSelection(digest.items, selection);
   if (!chosen) return { kind: 'clarify' };
-  const result: DigestReply = { kind: 'result', approved: [], awaitingReview: [], refused: [], declined: selection.kind === 'none' };
+  const result: DigestReply = { kind: 'result', approved: [], awaitingReview: [], refused: [], declined: selection.kind === 'none', summaryAtLocal: config.summaryAtLocal };
   for (const item of chosen) {
     const a = (await db.collection(ALLOC_COL.allocations).doc(item.allocId).get()).data() as Allocation | undefined;
     if (!a || a.applicationId !== item.applicationId || a.convId !== convId || a.digestYmd !== today) {
