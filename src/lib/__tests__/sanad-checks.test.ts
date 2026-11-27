@@ -66,6 +66,13 @@ async function main() {
   needs({ applyEmail: 'info@acme-eg.com' }, 'generic_address');
   needs({ applyEmail: 'contact@acme-eg.com' }, 'generic_address');
   needs({ applyEmail: 'acme.hr@gmail.com', employerDomains: ['gmail.com'] }, 'free_mail');
+  // CHK-5: provider aliases and subdomains require approval even with curated trust.
+  for (const alias of ['pm.me', 'gmx.net', 'yahoo.fr', 'yahoo.de', 'yahoo.es', 'tutanota.com', 'tuta.io', 'hey.com', 'qq.com', '163.com']) {
+    for (const domain of [alias, `jobs.${alias}`]) {
+      needs({ applyEmail: `careers@${domain}`, employerDomains: [domain] }, 'free_mail');
+    }
+    assert.equal(run({ applyEmail: `careers@${alias}.acme-eg.com` }).disposition, 'email_auto', 'provider name inside a corporate domain is not free mail');
+  }
   needs({ confidential: true }, 'confidential_employer');
   needs({ fresh: false }, 'not_fresh');
   // CHK-3: matching poster-supplied website and apply-option hosts never establish independent trust.

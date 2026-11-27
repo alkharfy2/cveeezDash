@@ -34,6 +34,7 @@ export const FREE_MAIL_DOMAINS: readonly string[] = [
   'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'rocketmail.com', 'hotmail.com',
   'hotmail.co.uk', 'outlook.com', 'outlook.sa', 'live.com', 'msn.com', 'icloud.com', 'me.com', 'aol.com',
   'protonmail.com', 'proton.me', 'mail.com', 'gmx.com', 'yandex.com', 'mail.ru', 'zoho.com',
+  'pm.me', 'gmx.net', 'yahoo.fr', 'yahoo.de', 'yahoo.es', 'tutanota.com', 'tuta.io', 'hey.com', 'qq.com', '163.com',
 ];
 
 /** Local parts that are never an application inbox. */

@@ -235,12 +235,15 @@ export async function checkMx(domain: string, deps: MxDeps = {}): Promise<MxResu
 // "bank deposits" as duties. Each pattern needs an applicant-pays context.
 const AR_PREFIX = '(?:[وبل]?ال|[وبل])?';
 const MONEY_PATTERNS: { re: RegExp; label: string }[] = [
-  { re: new RegExp(` ${AR_PREFIX}رسوم (?:ال)?(?:تقديم|تسجيل|اشتراك|تدريب|اداريه|كشف|ملف|انضمام|مقابله|رمزيه|استلام)`, 'g'), label: 'رسوم' },
+  { re: new RegExp(` ${AR_PREFIX}رسوم (?:ال)?(?:تقديم|تسجيل|اشتراك|تدريب|كورس|دوره|معدات|زي|يونيفورم|طقم|كيت|اداريه|كشف|ملف|انضمام|مقابله|رمزيه|استلام)`, 'g'), label: 'رسوم' },
   { re: new RegExp(` ${AR_PREFIX}مصاريف (?:ال)?(?:تدريب|ملف|اداريه|تسجيل|اشتراك|كورس|كشف|تقديم)`, 'g'), label: 'مصاريف' },
   { re: / (?:ادفع|يدفع|تدفع|دفع|سداد|تحويل) (?:مبلغ|(?:ال)?رسوم|(?:ال)?اشتراك|تامين)/g, label: 'دفع مبلغ' },
   { re: / مبلغ (?:تامين|رمزي|التسجيل|الاشتراك)/g, label: 'مبلغ' },
   { re: / (?:فودافون|اورنج|اتصالات|وي) كاش/g, label: 'محفظة كاش' },
-  { re: / (?:انستا ?باي|instapay)/g, label: 'انستاباي' },
+  // InstaPay salary payments and accounting duties are legitimate; require a request.
+  { re: / (?:ادفع|هتدفع|حول|لازم تدفع|يدفع المتقدم|مطلوب دفع|مطلوب تحويل|عليك دفع|عليك تحويل) (?:\S+ ){0,6}(?:انستا ?باي|instapay)(?= )/g, label: 'انستاباي' },
+  { re: / (?:رسوم|مصاريف) (?:\S+ ){0,4}(?:انستا ?باي|instapay)(?= )/g, label: 'انستاباي' },
+  { re: /(?:^ (?:please )?| (?:candidates?|applicants?|you) (?:must|need to|have to|are required to) )(?:pay|send|transfer) (?:a payment|money|payment|funds|egp \d+|\d+ egp) (?:\S+ ){0,4}instapay(?= )/g, label: 'انستاباي' },
   // Fawry needs a payment request; the business name alone is not a fee.
   { re: /(?:^ تدفع| (?:ادفع|هتدفع|حول|لازم تدفع|يدفع المتقدم|مطلوب دفع|مطلوب تحويل|عليك دفع|عليك تحويل)) (?:\S+ ){0,6}(?:فوري|fawry)(?= )/g, label: 'فوري' },
   { re: / رسوم (?:\S+ ){0,4}(?:فوري|fawry)(?= )/g, label: 'فوري' },
@@ -249,7 +252,15 @@ const MONEY_PATTERNS: { re: RegExp; label: string }[] = [
   // Bare «تدفع» can describe employer pay; require an application/hiring context.
   { re: /^ تدفع (?:ال)?عموله (?:للمكتب )?(?:عند التقديم|قبل (?:التعيين|التوظيف))(?= )/g, label: 'عمولة' },
   { re: / (?:ال)?عموله (?:\d+ (?:جنيه )?)?(?:مقدم(?:ا)?|قبل (?:التعيين|التوظيف)|يدفعها المتقدم)(?= )/g, label: 'عمولة' },
-  { re: / (?:registration|application|training|processing|admin|administrative|joining|interview|onboarding) fees?(?: |$)/g, label: 'fee' },
+  { re: / (?:registration|application|training|course|processing|admin|administrative|joining|interview|onboarding|equipment|uniform|starter kit) fees?(?: |$)/g, label: 'fee' },
+  { re: / (?:سعر|تكلفه|ثمن) (?:ال)?(?:كورس|دوره|تدريب|زي|يونيفورم|طقم|كيت)(?= )/g, label: 'تكلفة' },
+  { re: / (?:ادفع|هتدفع|عليك دفع|مطلوب دفع) (?:تكلفه|ثمن|سعر) (?:ال)?(?:معدات|جهاز|موبايل|شريحه)(?= )/g, label: 'تكلفة' },
+  // Buying equipment as a duty or supplying it as an employer is not an applicant purchase.
+  { re: / (?:اشتري|عليك شرا|مطلوب شرا|لازم تشتري) (?:ال)?(?:معدات|زي|يونيفورم|طقم|كيت|جهاز|لابتوب|موبايل|شريحه)(?= )/g, label: 'شراء' },
+  { re: / (?:purchase|buy) your own (?:equipment|uniform|laptop|starter kit)(?= )/g, label: 'purchase' },
+  { re: / (?:candidates?|applicants?|you|trainees?) (?:must|need to|have to|are required to) (?:purchase|buy) (?:a |the |your own )?(?:equipment|uniform|laptop|starter kit)(?= )/g, label: 'purchase' },
+  { re: /^ (?:please )?(?:purchase|buy) (?:a |the )?(?:equipment|uniform|laptop|starter kit) before (?:joining|starting)(?= )/g, label: 'purchase' },
+  { re: /(?:^ (?:please )?pay| (?:candidates?|applicants?|you|trainees?) (?:must|need to|have to|are required to) pay) (?:the |your )?(?:training|course|equipment|uniform|starter kit) costs?(?= )/g, label: 'cost' },
   { re: / pay (?:a |an |the )?(?:fee|fees|deposit|amount|to apply)/g, label: 'pay' },
   // The APPLICANT pays an amount (reviews P3, Q1): "Candidates must pay EGP 300", «مطلوب دفع 500 جنيه».
   // Never the employer paying a salary ("We pay EGP 15000", «الشركة تدفع 15000») or "pay levels".
@@ -281,7 +292,11 @@ const TRAIL_PREDICATES = new Set(['required', 'needed', 'charged', 'applicable',
 function negatedBefore(words: string[]): boolean {
   let i = words.length - 1;
   for (let skipped = 0; i >= 0 && LEAD_FILLERS.has(words[i]) && skipped < 3; skipped++) i--;
-  return i >= 0 && NEGATION_WORDS.has(words[i]);
+  if (i >= 0 && NEGATION_WORDS.has(words[i])) return true;
+  // Only fee nouns may coordinate under one negation, never arbitrary intervening words.
+  const before = words.slice(-14).join(' ');
+  return /(?:^| )(?:no|without|zero|free of) (?:(?:registration|application|training|course|processing|admin|administrative|joining|interview|onboarding|equipment|uniform)(?: fees?)? (?:or|and) ){1,3}$/.test(before + ' ')
+    || /(?:^| )(?:بدون|وبدون|بلا|دون|مفيش|ومفيش) (?:(?:(?:ال)?رسوم |(?:ال)?مصاريف )?(?:ال)?(?:تسجيل|تقديم|تدريب|كورس|اشتراك|ملف) (?:او|و) ){1,3}$/.test(before + ' ');
 }
 
 function negatedAfter(words: string[]): boolean {
@@ -306,7 +321,13 @@ export function detectMoneyRequest(rawText: string): MoneyRequestResult {
         const start = m.index ?? 0;
         const before = t.slice(0, start).trim().split(' ').filter(Boolean);
         const after = t.slice(start + m[0].length).trim().split(' ').filter(Boolean);
-        if (negatedBefore(before) || negatedAfter(after)) continue;
+        // A quoted course/uniform price can be an employer-funded benefit.
+        if (label === 'تكلفة' && (/(?:الشركه|صاحب العمل) (?:بتتحمل|تتحمل|بتدفع|تدفع|يسدد|بيسدد)$/.test(before.join(' '))
+          || /^(?:علي (?:حساب |نفقه )?(?:الشركه|صاحب العمل)|تتحمله الشركه)/.test(after.join(' ')))) continue;
+        // Cost nouns can follow a negated payment verb: «لا تدفع تكلفة الدورة».
+        const negationBefore = label === 'تكلفة' && /^(?:ادفع|هتدفع|تدفع)$/.test(before[before.length - 1] ?? '')
+          ? before.slice(0, -1) : before;
+        if (negatedBefore(negationBefore) || negatedAfter(after)) continue;
         matches.add(label);
         break;
       }
