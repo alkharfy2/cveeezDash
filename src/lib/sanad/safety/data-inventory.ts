@@ -77,6 +77,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_job_briefs: { rule: 'public', note: 'Parsed job briefs.' },
   sanad_job_audits: { rule: 'public', note: 'Reviewer audit of automatic job decisions.' },
   sanad_searches: { rule: 'public', note: 'Cached job-search responses (role/city queries only, S10).' },
+  sanad_telegram_cursors: { rule: 'public', note: 'Per-channel Telegram read position (last message id, recheck offset); no customer data.' },
   // ── Config and operations ─────────────────────────────────────────────────────────────────────────────
   sanad_config: { rule: 'config', note: 'Switches and settings.' },
   sanad_config_audit: { rule: 'config', note: 'Who changed which setting (staff uids).' },

@@ -39,7 +39,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 - `sanad_allocations`: the application log the brief requires (G15).
 - The cap ledgers `sanad_alloc_vacancy`, `sanad_alloc_employer`, `sanad_alloc_inbox` and `sanad_alloc_customer_day`.
 
-**Public job data**, not customer data: `sanad_postings`, `sanad_vacancies`, `sanad_vacancy_rounds`, `sanad_employers`, `sanad_employer_alias`, `sanad_job_briefs`, `sanad_job_audits`, `sanad_searches` (role and city queries only, S10).
+**Public job data**, not customer data: `sanad_postings`, `sanad_vacancies`, `sanad_vacancy_rounds`, `sanad_employers`, `sanad_employer_alias`, `sanad_job_briefs`, `sanad_job_audits`, `sanad_searches` (role and city queries only, S10), `sanad_telegram_cursors` (per-channel read position only).
 
 **Config and operations:** `sanad_config`, `sanad_config_audit`, `sanad_gateway_sessions`, `sanad_alloc_runs`, `sanad_oauth_links`, `sanad_oauth_link_heads`, `sanad_oauth_states`, `sanad_oauth_smoke_days`. `cleanupOAuthArtifacts` deletes only `sanad_oauth_links` and `sanad_oauth_states` once they are more than a day past expiry (up to 200 rows per collection per run by default). `sanad_oauth_link_heads` are retained as operational pointers to each owner's current connect link (link id only); `sanad_oauth_events` are retained as connection/revocation proof (email domain only, not the full address).
 

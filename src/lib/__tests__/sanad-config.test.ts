@@ -71,4 +71,6 @@ assert.equal(mediaProxyHandler.initializer.getText(configSource), "'NetworkOnly'
 console.log('✓ media-proxy image URLs hit NetworkOnly before asset caching rules');
 
 const caddy = readFileSync('deploy/vps/Caddyfile', 'utf8');
-assert.match(caddy, /@sanadfiles path \/api\/sanad\/files\/\*\r?\n\s*log_skip @sanadfiles/);
+// The private-file paths stay out of the access log (they carry signed tokens); since LOG-1 they
+// share one matcher with the status, connect and OAuth paths.
+assert.match(caddy, /@sensitive path [^\n]*\/api\/sanad\/files\/\*[^\n]*\r?\n\s*log_skip @sensitive/);
