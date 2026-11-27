@@ -39,7 +39,7 @@ export interface NormalizedPosting {
   recipient: RecipientDecision;
   deobfuscated: DeobfuscationKind[];
   applyUrl: string | null;
-  /** A job page on the apply email's own domain lists this job (B6 corroboration, review W2). */
+  /** A poster-supplied apply option matches the email domain; this does not establish independent trust. */
   sameDomainJobPage: boolean;
   /** What the words right before the address say it is for (review P2). */
   applyContext: 'positive' | 'negative' | 'none';
@@ -178,6 +178,7 @@ export function judgePosting(
   opts: {
     nowMs: number;
     employerDomains?: readonly string[];
+    /** Independent curated trust for the recipient's employer domain, never inferred from posting metadata. */
     curatedKnown?: boolean;
     holidays?: ReadonlySet<string>;
     /** MX verdict per apply domain; missing = 'unknown'. */

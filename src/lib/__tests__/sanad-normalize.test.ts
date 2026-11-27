@@ -83,6 +83,11 @@ async function main() {
   assert.deepEqual(p('مدينة ٦ أكتوبر'), ['giza', 'greater_cairo', false]);
   assert.deepEqual(p('الجيزة، قسم العمرانية'), ['giza', 'greater_cairo', false]);
   assert.deepEqual(p('Smart Village'), ['giza', 'greater_cairo', false]);
+  for (const district of ['القطامية', 'القطاميه', 'Katameya', '15 مايو', '١٥ مايو', 'المنيل', 'المطرية', 'التجمع الثالث']) {
+    assert.deepEqual(p(district), ['cairo', 'greater_cairo', false], district);
+  }
+  for (const district of ['فيصل', 'New Giza']) assert.deepEqual(p(district), ['giza', 'greater_cairo', false], district);
+  for (const brand of ['Mivida', 'Sodic', 'ميفيدا', 'سوديك']) assert.deepEqual(p(brand), [null, null, false], brand);
   assert.deepEqual(p('مدينة العبور'), ['qalyubia', 'greater_cairo', false]);
   assert.deepEqual(p('الإسكندرية'), ['alexandria', 'alexandria', false]);
   assert.deepEqual(p('Cairo or 6th of October'), [null, 'greater_cairo', false], 'two governorates, one metro');
@@ -147,6 +152,21 @@ async function main() {
     ['Presales Engineer – Wiring Devices', 'eng_sales'],
     ['Sales & Business Development Engineer – MEP', 'eng_sales'],
     ['MEP Engineer', 'eng_mechanical'],
+    ['Electrical Technician', null],
+    ['Mechanical Foreman', null],
+    ['Electrical Operator', null],
+    ['Mechanical Draftsman', null],
+    ['Electrical Draughtsman', null],
+    ['فني كهرباء', null],
+    ['فورمان ميكانيكا', null],
+    ['مشغل ميكانيكا', null],
+    ['رسام معماري', null],
+    ['Mechanical', 'eng_mechanical'],
+    ['Electrical', 'eng_electrical'],
+    ['Elec Eng', 'eng_electrical'],
+    ['Electrical Technician / Electrical Engineer', 'eng_electrical'],
+    ['Mechanical Foreman / Mechanical Site Engineer', 'eng_mechanical'],
+    ['فني كهرباء / مهندس كهرباء', 'eng_electrical'],
     ['Senior C++ Engineer', null],
     ['Junior Inventory Ordering & Night Audit Travel Agent', null],
     ['Installation Engineer', null],

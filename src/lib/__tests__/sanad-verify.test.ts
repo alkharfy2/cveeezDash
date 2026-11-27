@@ -124,6 +124,33 @@ async function main() {
     // Existing local negation: unrelated earlier negations do not cancel these requests.
     'بدون خبرة، حوّل على فوري قبل المقابلة',
     'التقديم مجاني للمحاسبين. لازم تدفع عمولة للمكتب لباقي الوظائف',
+    // VER-2: course/training costs and applicant equipment/uniform purchases.
+    'Course fee required before joining.',
+    'You must pay the training cost before joining.',
+    'Pay your course costs before starting.',
+    'Purchase your own equipment before joining.',
+    'Applicants must buy a starter kit.',
+    'You are required to purchase a laptop.',
+    'Buy the uniform before starting.',
+    'رسوم الكورس مطلوبة قبل الشغل',
+    'ادفع تكلفة الدورة قبل التعيين',
+    'بدون خبرة تدفع تكلفة الدورة قبل التعيين',
+    'لا تدفع تكلفة الدورة؛ ادفع ثمن اليونيفورم قبل التعيين',
+    'لا تدفع تكلفة الدورة لكن تدفع ثمن اليونيفورم قبل التعيين',
+    'ثمن اليونيفورم 500 جنيه',
+    'سعر الطقم 300 جنيه',
+    'مطلوب شراء الكيت قبل الشغل',
+    'عليك شراء جهاز قبل التعيين',
+    'لازم تشتري موبايل وشريحة قبل الشغل',
+    // VER-3: negation cannot escape the coordinated fee phrase or its clause.
+    'No registration fee; training fees required.',
+    'No registration or training experience needed course fees required.',
+    'بدون رسوم تسجيل أو تدريب؛ مطلوب شراء جهاز',
+    // VER-4: actual applicant transfers through InstaPay still count.
+    'Applicants must transfer a payment through InstaPay before joining.',
+    'Please send money via InstaPay before the interview.',
+    'حوّل على انستاباي قبل المقابلة',
+    'مطلوب تحويل على انستا باي عشان تقدم',
   ];
   for (const t of yes) assert.equal(detectMoneyRequest(t).found, true, `should flag: ${t}`);
   const no = [
@@ -169,6 +196,44 @@ async function main() {
     'بدون رسوم عبر فوري',
     'بدون عمولة قبل التعيين',
     'لا تدفع عمولة للمكتب',
+    // VER-2: attached negation, employer-funded equipment and ordinary duties.
+    'No course fee.',
+    'Course fee is not required.',
+    'Do not pay the training cost.',
+    'Do not pay your course costs.',
+    'Do not purchase your own equipment before joining.',
+    'Purchase your own equipment is not required.',
+    'بدون رسوم الكورس',
+    'لا تدفع تكلفة الدورة',
+    'لا تدفع ثمن اليونيفورم',
+    'لا تدفع سعر الطقم',
+    'بدون ثمن اليونيفورم',
+    'بدون سعر الطقم',
+    'غير مطلوب شراء الكيت قبل الشغل',
+    'لا تشتري موبايل أو شريحة قبل الشغل',
+    'The company provides all equipment and uniforms.',
+    'We purchase equipment and laptops for new hires.',
+    'The company will pay the equipment cost.',
+    'We pay the training cost for new hires.',
+    'Purchase equipment and uniforms for the office as part of procurement duties.',
+    'الشركة بتوفر المعدات والزي على حسابها',
+    'الشركة بتتحمل ثمن الزي',
+    'تكلفة التدريب على حساب الشركة',
+    'مسؤول عن شراء المعدات ومتابعة الموردين',
+    // VER-3: only tightly coordinated fee nouns inherit the negation.
+    'No registration or training fees.',
+    'No registration fee or training fees.',
+    'Without application and course fees.',
+    'بدون رسوم تسجيل أو تدريب',
+    'بدون رسوم تسجيل أو رسوم تدريب',
+    // VER-4: salary methods, accounting duties and negated requests are valid.
+    'Salary paid through InstaPay.',
+    'الراتب بيتحول عن طريق انستاباي',
+    'Reconcile InstaPay payments and bank deposits.',
+    'We transfer payment through InstaPay to suppliers.',
+    'متابعة تحويلات انستا باي وتسوية الحسابات',
+    'لا تحوّل على انستاباي',
+    'Do not transfer a payment through InstaPay.',
   ];
   for (const t of no) assert.equal(detectMoneyRequest(t).found, false, `should NOT flag: ${t}`);
   console.log('✓ money requests flagged; duties and "no fees" are not');

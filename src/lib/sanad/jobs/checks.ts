@@ -8,7 +8,7 @@
  *   hold                 — not delivered to anyone until a later parse succeeds (truncated / parse_failed)
  *   kit                  — no usable email: the customer applies on the site with Sanad's tailored file
  *   email_needs_approval — email channel, but each send needs the customer's explicit OK (never autopilot)
- *   email_auto           — email channel with recruitment authority; autopilot may send (J2 rules apply)
+ *   email_auto           — email channel with curated recruitment authority; autopilot may send (J2 rules apply)
  */
 import type { SanadJobFlag } from './parse';
 
@@ -34,6 +34,7 @@ export const FREE_MAIL_DOMAINS: readonly string[] = [
   'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'rocketmail.com', 'hotmail.com',
   'hotmail.co.uk', 'outlook.com', 'outlook.sa', 'live.com', 'msn.com', 'icloud.com', 'me.com', 'aol.com',
   'protonmail.com', 'proton.me', 'mail.com', 'gmx.com', 'yandex.com', 'mail.ru', 'zoho.com',
+  'pm.me', 'gmx.net', 'yahoo.fr', 'yahoo.de', 'yahoo.es', 'tutanota.com', 'tuta.io', 'hey.com', 'qq.com', '163.com',
 ];
 
 /** Local parts that are never an application inbox. */
@@ -77,7 +78,7 @@ export interface JobCheckInput {
   confidential: boolean;
   /** Domains known to belong to this vacancy's canonical employer (B5). */
   employerDomains: readonly string[];
-  /** Corroboration from OUTSIDE the posting (W2): a job page on the apply domain, or the curated list. */
+  /** Only curatedKnown establishes independent trust; poster-supplied job-page links do not. */
   corroboration: { sameDomainJobPage: boolean; curatedKnown: boolean };
   /** From `judgeFreshness`. A stale or undated job is never offered as fresh nor auto-sent. */
   fresh: boolean;
@@ -147,8 +148,7 @@ export function checkJob(input: JobCheckInput): JobCheckResult {
   if (freeMail) reasons.push('free_mail');
   if (input.confidential) reasons.push('confidential_employer');
   const ownsDomain = !freeMail && input.employerDomains.some((d) => domainWithin(domain, d));
-  const corroborated = input.corroboration.sameDomainJobPage || input.corroboration.curatedKnown;
-  if (!ownsDomain || !corroborated) reasons.push('no_recruitment_authority');
+  if (!ownsDomain || !input.corroboration.curatedKnown) reasons.push('no_recruitment_authority');
 
   const auto = reasons.length === 0;
   return { disposition: auto ? 'email_auto' : 'email_needs_approval', channel: 'email', reasons };

@@ -67,7 +67,11 @@ async function main() {
       return [p.sourceJobId, j];
     }));
     const d = (id: string) => [judged[id].check.disposition, judged[id].check.channel];
-    assert.deepEqual(d('J1-email-auto'), ['email_auto', 'email'], 'own domain + careers page on that domain');
+    assert.deepEqual(d('J1-email-auto'), ['email_needs_approval', 'email'], 'CHK-3: MX-valid domain + matching poster-supplied website and careers page still need customer approval');
+    assert.equal(judged['J1-email-auto'].posting.sameDomainJobPage, true);
+    assert.deepEqual(judged['J1-email-auto'].check.reasons, ['no_recruitment_authority']);
+    assert.equal(judgePosting(judged['J1-email-auto'].posting, { nowMs: NOW, mx, curatedKnown: true }).check.disposition,
+      'email_auto', 'CHK-3: independent curated trust still permits automatic email when every other check passes');
     assert.equal(judged['J1-email-auto'].posting.recipient.applyEmail, 'careers@acme-eg.test');
     assert.equal(judged['J1-email-auto'].posting.roleId, 'acc_general');
     assert.equal(judged['J1-email-auto'].posting.seniority, 'junior_1_3');
@@ -91,11 +95,11 @@ async function main() {
     assert.equal(judged['J8-obfuscated'].posting.recipient.applyEmail, 'hr@obfus-co.test');
     assert.deepEqual(judged['J8-obfuscated'].posting.deobfuscated, ['bracket_at', 'bracket_dot']);
     // Without an MX verdict, nothing is autopilot (review P4).
-    assert.equal(judgePosting(normalizePosting(ok.postings[0]), { nowMs: NOW }).check.disposition, 'email_needs_approval');
+    assert.equal(judgePosting(normalizePosting(ok.postings[0]), { nowMs: NOW, curatedKnown: true }).check.disposition, 'email_needs_approval');
     assert.deepEqual(d('J9-stale'), ['email_needs_approval', 'email']);
-    assert.deepEqual(judged['J9-stale'].check.reasons, ['not_fresh'], '«قبل ٦ أيام» on a Sunday is > 72 working hours');
+    assert.deepEqual(judged['J9-stale'].check.reasons, ['not_fresh', 'no_recruitment_authority'], '«قبل ٦ أيام» on a Sunday is > 72 working hours and poster metadata is not independent trust');
     assert.equal(judged['J10-riyadh'].posting.place.nonEgypt, true);
-    console.log('✓ fixture jobs: auto / kit / needs-approval / drop exactly as the B6 table says');
+    console.log('✓ fixture jobs: curated trust required for auto; kit / needs-approval / drop exactly as the B6 table says');
 
     // ── De-obfuscation never turns prose into an address (reviews G1, P1) ──
     for (const prose of ['Follow us @ 01001234567 or visit us', 'Interviews daily 9am @ acme.com', 'Visit us @ acme.com', 'send to hr @ acme.com please', 'look at our site dot com']) {
@@ -115,7 +119,9 @@ async function main() {
     // Review B2: a generic verb never overrides a negative label; salary is not a fee.
     const press2 = post('Apply on our site. Media enquiries: send requests to newsroom@acme-eg.test');
     assert.ok(press2.check.reasons.includes('not_apply_address'), 'P2: "send" does not override «enquiries»');
-    assert.equal(post('We pay EGP 15000 per month. Send your CV to careers@acme-eg.test.').check.disposition, 'email_auto', 'Q1');
+    const salaryPost = post('We pay EGP 15000 per month. Send your CV to careers@acme-eg.test.');
+    assert.equal(salaryPost.check.disposition, 'email_needs_approval', 'Q1: salary is not a fee; independent domain trust is still required');
+    assert.ok(!salaryPost.check.reasons.includes('fee_request'), 'Q1: salary is not a fee');
     const mixed = post('For inquiries and CV submission email careers@acme-eg.test');
     assert.ok(mixed.check.reasons.includes('no_apply_context'), 'mixed label → the customer decides');
     assert.equal(mapJSearchJob({ job_id: 'x', job_title: 't', job_description: 'd', job_posted_at_timestamp: 1_700_000_000 }, NOW)?.postedAtMs, 1_700_000_000_000);
