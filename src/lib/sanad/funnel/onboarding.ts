@@ -3,6 +3,7 @@ import { resolvePlace } from '../jobs/places';
 import type { MilitaryStatus } from '../match/types';
 import * as copy from './copy';
 import { menuChoice, yesNo } from './grammar';
+import { demographicsConfirmed } from './profile';
 import { ONBOARDING_STEPS, type FunnelState, type NoticePeriod, type OnboardingAnswers, type OnboardingStep } from './types';
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false };
@@ -10,11 +11,10 @@ const ok = <T>(value: T): Parsed<T> => ({ ok: true, value });
 const invalid = { ok: false } as const;
 const entries = (text: string): string[] => text.split(' · ').map(normalizeLoose);
 const is = (text: string, values: readonly string[]): boolean => values.includes(normalizeLoose(text));
-const has = (text: string, values: readonly string[]): boolean => values.some((value) => ` ${normalizeLoose(text)} `.includes(` ${value} `));
 
 function applicable(state: FunnelState, step: OnboardingStep): boolean {
   if (step === 'restrict') return state.onboarding?.answers.residency?.metro === 'greater_cairo';
-  if (step === 'military') return !(state.profileConfirmedAtMs !== null && state.profile?.gender === 'female');
+  if (step === 'military') return !(demographicsConfirmed(state) && state.profile?.gender === 'female');
   if (step === 'current_employer') return !state.profile?.currentEmployer;
   return true;
 }
@@ -28,7 +28,7 @@ export function nextStep(state: FunnelState, after: OnboardingStep): OnboardingS
 export function skippedAnswers(state: FunnelState): OnboardingAnswers {
   return {
     ...state.onboarding?.answers,
-    ...(state.profileConfirmedAtMs !== null && state.profile?.gender === 'female' ? { militaryStatus: 'not_applicable' as const } : {}),
+    ...(demographicsConfirmed(state) && state.profile?.gender === 'female' ? { militaryStatus: 'not_applicable' as const } : {}),
     ...(state.profile?.currentEmployer && state.onboarding?.answers.currentEmployer === undefined
       ? { currentEmployer: state.profile.currentEmployer } : {}),
   };
@@ -51,7 +51,7 @@ export function parseRestrict(text: string): Parsed<boolean> {
   return choice === 1 || is(text, anywhere) ? ok(false) : choice === 2 || is(text, local) ? ok(true) : invalid;
 }
 const militaryWords: [MilitaryStatus, string[]][] = [
-  ['temporary_exemption', entries('اعفاء مؤقت')], ['not_applicable', entries('مش منطبق · بنت · انثى')],
+  ['temporary_exemption', entries('اعفاء مؤقت')], ['not_applicable', entries('مش منطبق · مش منطبق عليا · بنت · انثى')],
   ['completed', entries('اديت · خلصت جيش · ادي الخدمه · أديت الخدمة')],
   ['exempted', entries('معفي · اعفاء نهائي')], ['postponed', entries('مؤجل · تاجيل')],
 ];
@@ -59,18 +59,18 @@ const militaryChoices: MilitaryStatus[] = ['completed', 'exempted', 'temporary_e
 export function parseMilitary(text: string): Parsed<MilitaryStatus> {
   const choice = menuChoice(text);
   if (choice) return ok(militaryChoices[choice - 1]);
-  const match = militaryWords.find(([, words]) => has(text, words));
+  const match = militaryWords.find(([, words]) => is(text, words));
   return match ? ok(match[0]) : invalid;
 }
 const noticeWords: [NoticePeriod, string[]][] = [
-  ['immediate', entries('فورا · حالا · على طول')], ['two_weeks', entries('اسبوعين')],
-  ['more', entries('اكتر من شهر')], ['one_month', entries('شهر')],
+  ['immediate', entries('فورا · حالا · على طول')], ['two_weeks', entries('اسبوعين · خلال اسبوعين')],
+  ['more', entries('اكتر من شهر')], ['one_month', entries('شهر · خلال شهر')],
 ];
 const noticeChoices: NoticePeriod[] = ['immediate', 'two_weeks', 'one_month', 'more'];
 export function parseNotice(text: string): Parsed<NoticePeriod> {
   const choice = menuChoice(text);
   if (choice && choice <= 4) return ok(noticeChoices[choice - 1]);
-  const match = noticeWords.find(([, words]) => has(text, words));
+  const match = noticeWords.find(([, words]) => is(text, words));
   return match ? ok(match[0]) : invalid;
 }
 const salaryAny = entries('مش فارقه · مش فارق');
@@ -110,15 +110,15 @@ export function parseSalary(text: string): Parsed<number> {
   return amount !== null && upper !== null && Number.isInteger(amount) && amount >= 0 && amount <= 1_000_000
     && upper >= amount && upper <= 1_000_000 ? ok(amount) : invalid;
 }
-const unemployed = entries('لا · لأ · مش شغال · مش شغاله · لا مش شغال');
-const bareEmployerYes = entries('اه · ايوه · نعم · yes · ok');
+const unemployed = entries('لا · لأ · مش شغال · مش شغاله · لا مش شغال · لا مش شغاله · عاطل · عاطله · انا عاطل · انا عاطله · لا انا عاطل · لا انا عاطله · مفيش · لا مفيش');
+const bareEmployerYes = entries('اه · ايوه · نعم · yes · ok · ايوه كده · لا شكرا');
 export function parseCurrentEmployer(text: string): Parsed<string | null> {
   if (is(text, unemployed)) return ok(null);
   if (is(text, bareEmployerYes)) return invalid;
   const value = text.trim().slice(0, 120);
   return value.length >= 2 ? ok(value) : invalid;
 }
-const noExcluded = entries('لا · لأ · مفيش · لا مفيش');
+const noExcluded = entries('لا · لأ · مفيش · لا مفيش · لا شكرا · لأ شكرا');
 export function parseExcluded(text: string): Parsed<string[]> {
   if (is(text, noExcluded)) return ok([]);
   const names = text.split(/[،,؛;\/\n\r]+|\s+و\s+/u).map((name) => name.trim().slice(0, 120)).filter(Boolean).slice(0, 20);

@@ -309,9 +309,15 @@ async function main() {
     });
     assert.ok(redelivered.saved && redelivered.duplicate);
     await assertTombstone(gatewayOld.messages[0], 'retention');
-    // Repeating retention never counts old tombstones as freshly purged messages.
+    // Repeating retention preserves tombstones, including their timestamp and Firestore update time.
+    const tombstones = await db.getAll(...gatewayOld.messages.map(message => message.ref));
     await gatewayOld.ref.update({ 'state.lastGenuineInboundMs': NOW - 90 * DAY });
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 1 });
+    const repeated = await db.getAll(...gatewayOld.messages.map(message => message.ref));
+    for (let i = 0; i < tombstones.length; i++) {
+      assert.deepEqual(repeated[i].data(), tombstones[i].data(), 'repeat purge preserves the original tombstone');
+      assert(repeated[i].updateTime!.isEqual(tombstones[i].updateTime!), 'repeat purge performs no message update');
+    }
     await assertNoteTombstones(gatewayOld, 'retention');
 
     const gatewayErased = await gatewayFixture('erasure', NOW - 10_000, 203);

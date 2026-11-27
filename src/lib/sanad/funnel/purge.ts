@@ -41,14 +41,17 @@ async function purgeGateway(db: Firestore, convId: string, gatewayConversationId
     const snap = await messages.get();
     if (snap.empty) break;
     const batch = db.batch();
+    let updates = 0;
     for (const message of snap.docs) {
       const data = message.data();
+      if (data.content?.purged === true) continue;
       if (reason === 'erasure' && !(data.timestamp?.toMillis() <= requestMs!)) continue;
       batch.update(message.ref, { content: { purged: true }, purgedAt: FieldValue.serverTimestamp(),
         purgeReason: reason, sanadFileId: FieldValue.delete(), 'metadata.profileName': FieldValue.delete() });
-      if (data.content?.purged !== true) count++;
+      updates++;
     }
-    await batch.commit();
+    if (updates) await batch.commit();
+    count += updates;
     messages = messages.startAfter(snap.docs[snap.docs.length - 1]);
   }
   const gatewayRef = db.collection('gateway_conversations').doc(gatewayConversationId);

@@ -47,6 +47,8 @@ export const HANDOFF_SUB_OFF_SHIFT = 'تمام 👍 الفريق هيأكد مع
 export const HANDOFF_GENERIC = 'هحوّلك لحد من الفريق يساعدك 🙏';
 export const ERASED = 'تمام ✅ وقفنا أي استخدام لبياناتك، وهتتمسح خلال 30 يوم.\nلو كنت ربطت جيميل، فصلناه دلوقتي. الإيميلات اللي اتبعتت قبل كده بتفضل في «المرسل» عندك في جيميل، ومنقدرش نمسحها من هناك.';
 export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند.';
+export const CONFIRM_STOP = 'تحب نوقف رسايل سند خالص؟ ابعت 1 لو أيوه';
+export const CONFIRM_ERASURE = 'تحب نمسح كل بياناتك عندنا؟ ابعت 1 لو أيوه';
 export const ACTIVATED = 'تم تفعيل اشتراكك في سند ✅ هسألك كام سؤال صغيرين عشان أدوّرلك صح.';
 export const ONBOARDING_REASK_PREFIX = 'معلش مفهمتش 🙏 ';
 export const Q_RESIDENCY = 'ساكن فين؟ اكتب المنطقة والمحافظة (مثلاً: مدينة نصر، القاهرة)';
@@ -66,9 +68,11 @@ export const BUSY_PAID = 'فيه ضغط على الخدمة دلوقتي 🙏 ج
 export const PAID_NEED_CV = 'تمام ✅ فاضل حاجة واحدة: ابعتلي الـ CV بتاعك (ملف PDF أو صور، أو اكتبلي خبرتك في رسالة) عشان أبدأ أدوّرلك.';
 export const PAID_REVIEW_CARD = 'تمام ✅ راجع بياناتك الأول:';
 export const ACTIVE_ACK = 'تمام 👍 أنا شغال على الوظايف بتاعتك.';
+export const ACTIVE_VOICE_CONTROL_HINT = 'لو عايز توقف الرسايل اكتب «وقف»، ولو عايز تمسح بياناتك اكتب «امسح بياناتي».';
 export const FORWARD_ACK = 'وصلتني الوظيفة ✅ هضيفها للوظايف اللي بشتغل عليها ليك.';
 export const FORWARD_REJECTED = 'الإعلان ده فيه حاجات مش مطمّنة (زي طلب فلوس)، مش هقدّم عليه 🙏';
 export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، ممكن تبعته كتابة؟';
+export const FORWARD_DAILY_LIMIT = 'وصلت للحد اليومي لمراجعة الإعلانات 🙏 هقدر أراجع إعلانات تانية بكرة.';
 
 export function previewMessageAr(result: PreviewResult): string {
   if (result.status === 'none') return PREVIEW_NONE;
