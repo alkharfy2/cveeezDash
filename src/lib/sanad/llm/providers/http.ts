@@ -44,8 +44,9 @@ export async function postJson<T>(url: string, init: RequestInit, timeoutMs = 60
     return await response.json() as T;
   } catch (err) {
     if (err instanceof SanadProviderHttpError) throw err;
+    if (controller.signal.aborted) throw new Error('Sanad provider timeout');
     if (status !== undefined) throw new SanadProviderParseError();
-    throw new Error(controller.signal.aborted ? 'Sanad provider timeout' : 'Sanad provider request failed');
+    throw new Error('Sanad provider request failed');
   } finally {
     clearTimeout(timer);
   }
