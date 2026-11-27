@@ -40,15 +40,16 @@ export async function GET(request: NextRequest) {
     const { SANAD_PREVIEWS_COLLECTION } = await import('@/lib/sanad/funnel/preview-claim');
     const [transcript, preview, handoffDocs, eventDocs] = await Promise.all([
       readTranscript(ctx.db, convId), ctx.db.collection(SANAD_PREVIEWS_COLLECTION).doc(numberHash).get(),
-      ctx.db.collection(SANAD_HANDOFFS_COLLECTION).where('convId', '==', convId).get(),
-      ctx.db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('convId', '==', convId).get(),
+      ctx.db.collection(SANAD_HANDOFFS_COLLECTION).where('convId', '==', convId).orderBy('atMs', 'desc').limit(100).get(),
+      ctx.db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('convId', '==', convId)
+        .orderBy('atMs', 'desc').orderBy('turnSeq', 'desc').orderBy('eventIndex', 'desc').limit(100).get(),
     ]);
     const p = preview.data();
     return NextResponse.json({ conversations, capabilities, plans, subscription, state: simStateView(doc.state), transcript: simTranscriptView(transcript),
       moderatorActive: doc.sim?.moderatorActive !== false,
       previewClaim: p ? { status: p.status, attempts: p.attempts, replacements: p.replacements } : null,
-      handoffs: handoffDocs.docs.map(d => d.data()).sort((a, b) => b.atMs - a.atMs),
-      events: eventDocs.docs.map(d => d.data()).sort((a, b) => b.atMs - a.atMs || b.turnSeq - a.turnSeq || b.eventIndex - a.eventIndex).slice(0, 100),
+      handoffs: handoffDocs.docs.map(d => d.data()),
+      events: eventDocs.docs.map(d => d.data()),
     });
   } catch (error) {
     const { simKnownError } = await import('@/lib/sanad/funnel/sim-api');

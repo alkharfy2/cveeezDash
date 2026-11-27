@@ -1498,6 +1498,8 @@
         }
       ]
     },
+    {"collectionGroup": "sanad_handoffs", "queryScope": "COLLECTION", "fields": [{"fieldPath": "convId", "order": "ASCENDING"}, {"fieldPath": "atMs", "order": "DESCENDING"}]},
+    {"collectionGroup": "sanad_funnel_events", "queryScope": "COLLECTION", "fields": [{"fieldPath": "convId", "order": "ASCENDING"}, {"fieldPath": "atMs", "order": "DESCENDING"}, {"fieldPath": "turnSeq", "order": "DESCENDING"}, {"fieldPath": "eventIndex", "order": "DESCENDING"}]},
     {"collectionGroup": "sanad_subscriptions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "updatedAtMs", "order": "DESCENDING"}]},
     {"collectionGroup": "sanad_activations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "createdAtMs", "order": "DESCENDING"}]},
     {"collectionGroup": "sanad_config_audit", "queryScope": "COLLECTION", "fields": [{"fieldPath": "doc", "order": "ASCENDING"}, {"fieldPath": "atMs", "order": "DESCENDING"}]},

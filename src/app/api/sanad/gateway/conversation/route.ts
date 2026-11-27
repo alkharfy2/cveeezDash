@@ -20,13 +20,13 @@ function failure(error: unknown) {
   return NextResponse.json({ error: 'sanad_action_failed' }, { status: 500 });
 }
 export async function GET(request: NextRequest) {
-  // This negative answer contains no conversation data and needs neither lookup nor authorisation reads.
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+  // Authenticated operators need no conversation lookup for a disallowed session hint.
   const sessionHint = request.nextUrl.searchParams.get('session');
   if (sessionHint && request.nextUrl.searchParams.get('hasSanad') === 'false' && !parseGatewaySessions().has(sessionHint)) {
     return NextResponse.json({ eligible: false, reasonIfNot: 'session_not_allowed', sanad: null, sessionMode: 'off', action: 'transfer' });
   }
-  const op = await requireOperator(request);
-  if (op instanceof NextResponse) return op;
   try {
     // The inbox asks on every opened gateway chat: one read and no authorisation work for chats on numbers Sanad
     // does not serve (the answer carries no conversation data).

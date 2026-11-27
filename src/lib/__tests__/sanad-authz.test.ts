@@ -452,8 +452,146 @@ async function privilegedAuthRevocation() {
   console.log('✓ cached newer logins cannot admit older sessions or invalid tokens');
 }
 
+function loadMockRoute(name: string, mocks: Record<string, unknown>) {
+  const exports = {} as Record<'GET' | 'POST', (request: NextRequest) => Promise<NextResponse>>;
+  const compiled = ts.transpileModule(readFileSync(`src/app/api/sanad/${name}/route.ts`, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  runInNewContext(compiled, { exports, Date, process: { env: {} }, require: (id: string) => {
+    assert(id in mocks, `unexpected route dependency: ${id}`);
+    return mocks[id];
+  } });
+  return exports;
+}
+
+async function routesAuthenticateFirst() {
+  let authenticated = false, reviewer = false, hintReads = 0, configReads = 0, bodyReads = 0;
+  const mocks: Record<string, unknown> = {
+    'next/server': { NextResponse }, zod: { z },
+    '@/lib/api-auth': { requireOperator: async () => authenticated
+      ? { uid: 'operator', role: 'moderator' } : NextResponse.json({ error: 'unauthorized' }, { status: 401 }) },
+    '@/lib/firebase-admin': { getAdminDb: () => ({}) },
+    '@/lib/sanad/review/config': { REVIEW_CONFIG_PATCH_SCHEMA,
+      readReviewConfig: async () => { configReads++; return DEFAULT_REVIEW_CONFIG; }, isReviewer: () => reviewer },
+    '@/lib/sanad/review/decide': { REVIEW_REJECT_REASONS, decideReview: () => assert.fail('unexpected review operation') },
+    '@/lib/sanad/review/queue': { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS },
+    '@/lib/sanad/gateway/config': { parseGatewaySessions: () => { hintReads++; return new Set(['allowed']); } },
+    '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected handler failure') } },
+  };
+  // All remaining gateway imports are inert; rejected requests must never call them.
+  for (const id of ['@/lib/whatsapp/ai-policy', '@/lib/sanad/config', '@/lib/sanad/gateway/action-rules',
+    '@/lib/sanad/gateway/actions', '@/lib/sanad/storage/r2-private', '@/lib/gateway/sanad-bridge',
+    '@/lib/gateway/sanad-conversation-access', '@/lib/gateway/sanad-sale', '@/lib/gateway/sanad-plan-deps',
+    '@/lib/sanad/gateway/identity', '@/lib/sanad/funnel/ids', '@/lib/sanad/plans/config',
+    '@/lib/sanad/plans/activate', '@/lib/sanad/plans/presentation', '@/lib/sanad/plans/store']) mocks[id] = {};
+  for (const name of ['gateway/activate', 'gateway/conversation']) {
+    const route = loadMockRoute(name, mocks);
+    for (const session of ['allowed', 'disallowed']) {
+      const response = await route.GET(new NextRequest(`http://localhost/api/sanad/${name}?session=${session}&hasSanad=false`));
+      assert.equal(response.status, 401);
+      assert.deepEqual(await response.json(), { error: 'unauthorized' });
+    }
+    authenticated = true;
+    const response = await route.GET(new NextRequest(`http://localhost/api/sanad/${name}?session=disallowed&hasSanad=false`));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).reasonIfNot, 'session_not_allowed');
+    authenticated = false;
+  }
+  assert.equal(hintReads, 2, 'only authenticated requests inspect session hints');
+  console.log('✓ anonymous allowed and disallowed session hints receive the same authentication rejection');
+
+  const review = loadMockRoute('review', mocks);
+  for (const authorized of [false, true]) {
+    authenticated = authorized;
+    for (const body of ['{', '{}', JSON.stringify({ action: 'decide', applicationId: 'a1', contentHash: 'hash', verdict: 'approved' })]) {
+      const request = new NextRequest('http://localhost/api/sanad/review', { method: 'POST', body });
+      request.json = async () => { bodyReads++; return JSON.parse(body); };
+      assert.equal((await review.POST(request)).status, authorized ? 403 : 401);
+    }
+  }
+  assert.equal(bodyReads, 0, 'anonymous and non-reviewer bodies must not be parsed');
+  assert.equal(configReads, 3, 'anonymous requests must not read review configuration');
+  reviewer = true;
+  for (const body of ['{', '{}']) {
+    assert.equal((await review.POST(new NextRequest('http://localhost/api/sanad/review', { method: 'POST', body }))).status, 400);
+  }
+  console.log('✓ review authenticates and authorizes before parsing malformed or well-formed bodies');
+}
+
+async function boundedSimulatorReads() {
+  const convId = 'sim-conversation';
+  const handoffs = Array.from({ length: 125 }, (_, atMs) => ({ convId, atMs }));
+  // Ascending insertion order at tied timestamps exposes limiting before all tie keys are ordered.
+  const events = Array.from({ length: 150 }, (_, i) => ({ convId, atMs: Math.floor(i / 6),
+    turnSeq: Math.floor((i % 6) / 2), eventIndex: i % 2 }));
+  const queries: Array<{ name: string; orders: string[]; cap: number | undefined }> = [];
+  const db = {
+    doc: () => ({ get: async () => ({ data: () => undefined }) }),
+    collection: (name: string) => {
+      if (name === 'previews') return { doc: () => ({ get: async () => ({ data: () => undefined }) }) };
+      assert(['sanad_handoffs', 'sanad_funnel_events'].includes(name));
+      const query = { name, orders: [] as string[], cap: undefined as number | undefined };
+      queries.push(query);
+      const chain = {
+        where: (field: string, op: string, value: string) => {
+          assert.deepEqual([field, op, value], ['convId', '==', convId]); return chain;
+        },
+        orderBy: (field: string, direction: string) => {
+          assert.equal(direction, 'desc'); query.orders.push(field); return chain;
+        },
+        limit: (cap: number) => { query.cap = cap; return chain; },
+        get: async () => {
+          assert.equal(query.cap, 100, 'the query must limit reads before get');
+          const rows = name === 'sanad_handoffs' ? handoffs : events;
+          const sorted = [...rows].sort((a, b) => {
+            for (const field of query.orders) {
+              const delta = Number((b as Record<string, number | string>)[field])
+                - Number((a as Record<string, number | string>)[field]);
+              if (delta) return delta;
+            }
+            return 0;
+          }).slice(0, query.cap);
+          return { docs: sorted.map(row => ({ data: () => row })) };
+        },
+      };
+      return chain;
+    },
+  };
+  const route = loadMockRoute('sim', {
+    'node:crypto': {}, 'next/server': { NextResponse },
+    '@/lib/api-auth': { requireOperator: async () => ({ uid: 'admin', role: 'admin' }) },
+    '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected simulator failure') } },
+    '@/lib/sanad/funnel/sim-api': { simContext: async () => ({ db }), simCapabilities: () => ({}),
+      simLabel: (label: string) => label, simIdentity: () => ({ convId, numberHash: 'number' }),
+      ownSimConversation: async () => ({ state: {}, sim: {} }), simStateView: () => ({}),
+      simTranscriptView: () => [], simKnownError: () => null },
+    '@/lib/sanad/funnel/store': { listSimConversations: async () => [], readTranscript: async () => [],
+      SANAD_HANDOFFS_COLLECTION: 'sanad_handoffs', SANAD_FUNNEL_EVENTS_COLLECTION: 'sanad_funnel_events' },
+    '@/lib/sanad/plans/config': { readSanadPlans: async () => ({}) },
+    '@/lib/sanad/plans/presentation': { activePlans: () => [], subscriptionSummary: () => null },
+    '@/lib/sanad/funnel/preview-claim': { SANAD_PREVIEWS_COLLECTION: 'previews' },
+  });
+  const response = await route.GET(new NextRequest('http://localhost/api/sanad/sim?label=test'));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result.handoffs, [...handoffs].reverse().slice(0, 100));
+  assert.deepEqual(result.events, [...events].sort((a, b) => b.atMs - a.atMs || b.turnSeq - a.turnSeq || b.eventIndex - a.eventIndex).slice(0, 100));
+  assert.deepEqual(queries.map(q => q.orders), [['atMs'], ['atMs', 'turnSeq', 'eventIndex']]);
+  const indexes = JSON.parse(readFileSync('firestore.indexes.json', 'utf8')).indexes as Array<{
+    collectionGroup: string; queryScope: string; fields: Array<{ fieldPath: string; order: string }>;
+  }>;
+  for (const query of queries) {
+    assert(indexes.some(index => index.collectionGroup === query.name && index.queryScope === 'COLLECTION'
+      && JSON.stringify(index.fields) === JSON.stringify([{ fieldPath: 'convId', order: 'ASCENDING' },
+        ...query.orders.map(fieldPath => ({ fieldPath, order: 'DESCENDING' }))])), `${query.name}: matching composite index`);
+  }
+  console.log('✓ simulator queries cap handoffs and events at the latest 100 with deterministic event ties');
+}
+
 async function main() {
   await strictAdminInputs();
   await privilegedAuthRevocation();
+  await routesAuthenticateFirst();
+  await boundedSimulatorReads();
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

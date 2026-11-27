@@ -45,10 +45,10 @@ function activationResponse(result: ActivationResult) {
   return NextResponse.json({ status, kind, subscription, stage, saleId });
 }
 export async function GET(request: NextRequest) {
-  const sessionHint = request.nextUrl.searchParams.get('session');
-  if (sessionHint && request.nextUrl.searchParams.get('hasSanad') === 'false' && !parseGatewaySessions().has(sessionHint)) return unavailable();
   const op = await requireOperator(request);
   if (op instanceof NextResponse) return op;
+  const sessionHint = request.nextUrl.searchParams.get('session');
+  if (sessionHint && request.nextUrl.searchParams.get('hasSanad') === 'false' && !parseGatewaySessions().has(sessionHint)) return unavailable();
   try {
     const id = request.nextUrl.searchParams.get('conversationId');
     if (typeof id === 'string' && id && !id.includes('/') && id.length <= 512) {
