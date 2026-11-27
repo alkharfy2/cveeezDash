@@ -41,7 +41,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 
 **Public job data**, not customer data: `sanad_postings`, `sanad_vacancies`, `sanad_vacancy_rounds`, `sanad_employers`, `sanad_employer_alias`, `sanad_job_briefs`, `sanad_job_audits`, `sanad_searches` (role and city queries only, S10).
 
-**Config and operations:** `sanad_config`, `sanad_config_audit`, `sanad_gateway_sessions`, `sanad_alloc_runs`, `sanad_oauth_links`, `sanad_oauth_link_heads`, `sanad_oauth_states` (these three are deleted a day after they expire), `sanad_oauth_smoke_days`.
+**Config and operations:** `sanad_config`, `sanad_config_audit`, `sanad_gateway_sessions`, `sanad_alloc_runs`, `sanad_oauth_links`, `sanad_oauth_link_heads`, `sanad_oauth_states`, `sanad_oauth_smoke_days`. `cleanupOAuthArtifacts` deletes only `sanad_oauth_links` and `sanad_oauth_states` once they are more than a day past expiry (up to 200 rows per collection per run by default). `sanad_oauth_link_heads` are retained as operational pointers to each owner's current connect link (link id only); `sanad_oauth_events` are retained as connection/revocation proof (email domain only, not the full address).
 
 ## Outside `sanad_*`
 
@@ -57,3 +57,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 | Firestore backups | Managed daily backups, 30-day retention; the legacy export bucket has a 30-day delete lifecycle (checked 2026-11-26) | A purged row can survive in a backup **up to 30 days after the purge**, i.e. ≤ 60 days after an erasure request. Backups are restored only for disaster recovery; a restore must re-run the purge |
 | AI providers | Paid Gemini, Anthropic and Groq Whisper (S6: no training on inputs) | Provider-side retention, under each provider's terms |
 | Employer inboxes and the customer's Gmail Sent | Applications already sent | Cannot be recalled; the erasure reply says so |
+
+## Known limits
+
+- `revokeGmail` marks a grant revoked even when the stored token cannot be decrypted (`kek_mismatch`), so the Google-side grant may stay active; the customer can remove it at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
