@@ -50,7 +50,7 @@ async function main() {
     assert.deepEqual(reply.awaitingReview, mixed ? [2] : [1, 2]);
     assert.deepEqual(reply.refused, []);
     assert.equal(digestReplyAr(reply), (mixed ? 'تمام ✅ هقدّم على: 1. هبعتلك ملخص الساعة 7 بالليل.\n' : '')
-      + `تمام ✅ سجلنا موافقتك على: ${mixed ? '2' : '1، 2'}. فريقنا هيراجع الطلبات دي الأول قبل ما تتبعت، وهنقولك لما تتبعت أو لو مش هتتبعت.`);
+      + `تمام ✅ سجلنا موافقتك على: ${mixed ? '2' : '1، 2'}. فريقنا هيراجع الطلبات دي الأول، واللي يعدّي المراجعة هيتبعت.`);
     await f.run(f.start);
     assert.equal(f.sent.length, mixed ? 1 : 0);
     if (mixed) assert.equal((await f.allocation(x.a.allocId)).state, 'consumed');

@@ -47,9 +47,9 @@ assert.equal(digestReplyAr({ kind: 'result', approved: [1, 3], awaitingReview: [
   'تمام ✅ هقدّم على: 1، 3. هبعتلك ملخص الساعة 8:30 بالليل.', 'non-default summary time in digest approval reply');
 assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [], refused: [{ n: 2, reason: 'approval_deadline' }], declined: false }), 'رقم 2 خلص ميعاده');
 assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [1, 3], refused: [], declined: false }),
-  'تمام ✅ سجلنا موافقتك على: 1، 3. فريقنا هيراجع الطلبات دي الأول قبل ما تتبعت، وهنقولك لما تتبعت أو لو مش هتتبعت.', 'all-review acknowledgement');
+  'تمام ✅ سجلنا موافقتك على: 1، 3. فريقنا هيراجع الطلبات دي الأول، واللي يعدّي المراجعة هيتبعت.', 'all-review acknowledgement');
 assert.equal(digestReplyAr({ kind: 'result', approved: [2], awaitingReview: [1, 3], refused: [{ n: 4, reason: 'approval_deadline' }], declined: false }),
-  'تمام ✅ هقدّم على: 2. هبعتلك ملخص الساعة 7 بالليل.\nتمام ✅ سجلنا موافقتك على: 1، 3. فريقنا هيراجع الطلبات دي الأول قبل ما تتبعت، وهنقولك لما تتبعت أو لو مش هتتبعت.\nرقم 4 خلص ميعاده', 'mixed acknowledgement keeps ready, review and refused numbers separate');
+  'تمام ✅ هقدّم على: 2. هبعتلك ملخص الساعة 7 بالليل.\nتمام ✅ سجلنا موافقتك على: 1، 3. فريقنا هيراجع الطلبات دي الأول، واللي يعدّي المراجعة هيتبعت.\nرقم 4 خلص ميعاده', 'mixed acknowledgement keeps ready, review and refused numbers separate');
 assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [], refused: [], declined: true }), 'تمام، مش هقدّم على حاجة النهارده.');
 console.log('✓ daily config, digest copy, confidential labels, truncation, strict number grammar and stored binding');
 
