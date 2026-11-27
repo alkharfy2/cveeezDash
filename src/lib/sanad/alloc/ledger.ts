@@ -535,17 +535,23 @@ export async function recordOutcome(db: Firestore, allocId: string, opts: { kind
   });
 }
 
-export async function sweepAllocations(db: Firestore, opts: { nowMs: number; budgetMs: number; limit: number }): Promise<{ released: Partial<Record<ReleaseReason, number>>; flaggedReview: number }> {
-  const result = { released: {} as Partial<Record<ReleaseReason, number>>, flaggedReview: 0 }, started = Date.now();
+export async function sweepAllocations(db: Firestore, opts: {
+  nowMs: number; budgetMs: number; limit: number;
+  /** Elapsed-time source for the budget only; independent of nowMs. */
+  elapsedNowMs?: () => number;
+}): Promise<{ released: Partial<Record<ReleaseReason, number>>; flaggedReview: number; budgetExhausted: boolean }> {
+  const result = { released: {} as Partial<Record<ReleaseReason, number>>, flaggedReview: 0, budgetExhausted: opts.budgetMs <= 0 };
+  const elapsedNowMs = opts.elapsedNowMs ?? Date.now, started = elapsedNowMs();
+  const withinBudget = () => elapsedNowMs() - started < opts.budgetMs;
   const limit = Math.min(500, Math.max(0, Math.floor(opts.limit)));
   if (!limit || !(opts.budgetMs > 0)) return result;
   const candidates = new Set<string>();
   for (const [state, field] of [['reserved', 'ackDeadlineMs'], ['reserved', 'approvalDeadlineMs'], ['reserved', 'deliverDeadlineMs'], ['authorised', 'authLeaseUntilMs']] as const) {
-    if (Date.now() - started >= opts.budgetMs) break;
+    if (!withinBudget()) break;
     const query = db.collection(ALLOC_COL.allocations).where('state', '==', state).where(field, '<=', opts.nowMs).orderBy(field).limit(Math.min(100, limit));
     let cursor: FirebaseFirestore.QueryDocumentSnapshot | undefined;
     // Page past acknowledged/approved rows so they cannot permanently starve later expirations.
-    while (candidates.size < limit && Date.now() - started < opts.budgetMs) {
+    while (candidates.size < limit && withinBudget()) {
       const snap = await (cursor ? query.startAfter(cursor) : query).get();
       for (const doc of snap.docs) if (sweepReason(doc.data() as Allocation, opts.nowMs)) candidates.add(doc.id);
       if (snap.size < Math.min(100, limit)) break;
@@ -554,7 +560,7 @@ export async function sweepAllocations(db: Firestore, opts: { nowMs: number; bud
   }
   let handled = 0;
   for (const id of candidates) {
-    if (handled >= limit || Date.now() - started >= opts.budgetMs) break;
+    if (handled >= limit || !withinBudget()) break;
     const outcome = await db.runTransaction(async tx => {
       const a = await readAllocation(db, tx, id);
       if (!a) return null;
@@ -572,5 +578,6 @@ export async function sweepAllocations(db: Firestore, opts: { nowMs: number; bud
     if (outcome === 'review') result.flaggedReview++;
     else if (outcome) result.released[outcome] = (result.released[outcome] ?? 0) + 1;
   }
+  result.budgetExhausted = !withinBudget();
   return result;
 }

@@ -104,7 +104,7 @@ async function fixture(db: Firestore) {
   return { db, deps, blobStore, sender, mx, sent, prepared, customer, offer,
     setOutcome: (value: SanadSendOutcome) => { outcome = value; },
     run: (atMs = nowMs, options: Partial<Parameters<typeof runSendQueue>[1]> = {}) => {
-      nowMs = atMs; return runSendQueue(deps, { nowMs, sender, mx, ...options });
+      nowMs = atMs; return runSendQueue(deps, { nowMs, sender, mx, elapsedNowMs: () => 0, ...options });
     },
     allocation: async (allocId: string) => (await db.doc(`sanad_allocations/${allocId}`).get()).data() as Allocation,
     sendState: async (convId: string) => (await db.doc(`sanad_send_state/${convId}`).get()).data() as SendState,
@@ -117,6 +117,26 @@ async function scenario(label: string, test: (f: Awaited<ReturnType<typeof fixtu
 }
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped daily send emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await scenario('elapsed budget exhaustion reports partial sends and the next run finishes with frozen business time', async f => {
+    const first = await f.offer(), second = await f.offer();
+    await f.db.doc(`sanad_allocations/${first.a.allocId}`).update({ approvedAtMs: start - 1 });
+    let elapsed = 0;
+    const sender: SanadMailSender = { kind: 'gmail', async send(...args) {
+      const outcome = await f.sender.send(...args);
+      elapsed = 1001;
+      return outcome;
+    } };
+    const partial = await f.run(start, { sender, budgetMs: 1000, elapsedNowMs: () => elapsed });
+    assert.equal(partial.status, 'partial'); assert.equal(partial.budgetExhausted, true);
+    assert.equal(partial.sent, 1); assert.equal(partial.candidates, 1);
+    assert.equal((await f.allocation(first.a.allocId)).state, 'consumed');
+    assert.equal((await f.allocation(second.a.allocId)).state, 'reserved');
+    const finished = await f.run();
+    assert.equal(finished.status, 'complete'); assert.equal(finished.budgetExhausted, false);
+    assert.equal(finished.sent, 1); assert.equal(f.sent.length, 2);
+    assert.equal((await f.allocation(second.a.allocId)).state, 'consumed');
+    for (const x of [first, second]) assert.equal((await f.sendState(x.convId)).lastAttemptAtMs, start);
+  });
   await scenario('approved content is sent once; ledger and guarantee consumed, message uses the prepared record', async f => {
     const x = await f.offer();
     assert.equal((await f.db.doc(`sanad_tailored/${x.a.applicationId}`).get()).data()?.approval.contentHash, x.record.contentHash);
