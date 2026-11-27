@@ -11,7 +11,7 @@
 # Conditions (each keyed, alerted once until it recovers):
 #   APP_DOWN        no healthy dashboard container, or https://<domain>/api/health != 200
 #   WEBHOOK_SILENCE 07:00–24:00 Cairo and zero inbound Meta/WAHA webhooks for 45 min
-#   CRON_FAIL       3+ cron runs answered >= 400 in the last 15 min
+#   CRON_FAIL       3+ HTTP, final transport or collection-stage failures in 15 min
 #   DISK            root filesystem >= 85%
 #
 # Needs in /opt/cveeez-dash/.env: ATTENDANCE_WAHA_SESSION (already there) and
@@ -66,9 +66,9 @@ fi
 
 # ── CRON_FAIL ─────────────────────────────────────────────────────────────────
 since=$(date -u -d '-15 min' +%FT%H:%M)
-bad=$(awk -v s="$since" '$1 >= s && $3 ~ /^[0-9]+$/ && $3 >= 400' /var/log/cveeez-cron.log 2>/dev/null | wc -l)
+bad=$(awk -v s="$since" '$1 >= s && (($3 ~ /^[0-9]+$/ && $3 >= 400) || $3 == "CURLFAIL" || $3 == "STAGEFAIL")' /var/log/cveeez-cron.log 2>/dev/null | wc -l)
 if [ "${bad:-0}" -ge 3 ]; then
-  raise CRON_FAIL "$bad كرون فشلوا (≥400) في آخر 15 دقيقة — شوف /var/log/cveeez-cron.log"
+  raise CRON_FAIL "$bad كرون فشلوا (HTTP أو اتصال أو مرحلة تجميع) في آخر 15 دقيقة — شوف /var/log/cveeez-cron.log"
 else
   clear CRON_FAIL "الكرونات رجعت تنجح"
 fi
