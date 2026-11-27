@@ -24,6 +24,7 @@ interface Snapshot {
   subscription?: { status: string; planId: string | null; endsAtMs: number | null } | null;
 }
 const STAGE: Record<FunnelStage, string> = {
+  confirming_control: 'تأكيد الإيقاف أو مسح البيانات',
   new: 'جديدة', routing: 'تحديد الطلب', consent: 'الموافقة', awaiting_cv: 'منتظر السيرة', collecting: 'تجميع السيرة',
   card: 'مراجعة البيانات', editing: 'تعديل البيانات', paywall: 'بعد المعاينة', onboarding: 'أسئلة الاشتراك', cv_review: 'مراجعة السيرة', active: 'نشط',
   refused: 'رفض الموافقة', stopped: 'متوقف', erased: 'طلب مسح البيانات',

@@ -30,6 +30,7 @@ interface Config {
   voice?: Awaited<ReturnType<FunnelServices['transcribe']>>;
   forward?: Awaited<ReturnType<FunnelServices['recordForward']>>;
   price?: string | null; shift?: boolean; throws?: (keyof FunnelServices)[];
+  controlDelivered?: boolean;
 }
 function fake(config: Config = {}): { services: FunnelServices; calls: { name: keyof FunnelServices; args: unknown[] }[] } {
   const calls: { name: keyof FunnelServices; args: unknown[] }[] = [];
@@ -38,6 +39,7 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     if (config.throws?.includes(name)) throw new Error('service unavailable');
   };
   const services: FunnelServices = {
+    async controlQuestionDelivered(...args) { touch('controlQuestionDelivered', ...args); return config.controlDelivered ?? false; },
     async buildMaster() { return { ok: true, hash: 'approved-master', version: 1,
       document: { fileId: 'private-master', fileName: 'CV.pdf', mimeType: 'application/pdf', caption: copy.MASTER_CAPTION } }; },
     async correctMaster() { throw new Error('Use master suite'); },
@@ -93,6 +95,80 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  // STOP: long pasted text asks once; only the next written answer to a delivered question executes it.
+  for (const [command, kind, question] of [['delete my data', 'erasure', copy.CONFIRM_ERASURE],
+    ['stop messages', 'stop', copy.CONFIRM_STOP]] as const) {
+    const pasted = `محاسب خبرة خمس سنين في القاهرة وبشتغل على Excel وOdoo. `.repeat(3) + `"${command}"`;
+    const original = state('paywall'); original.profile = structuredClone(extracted);
+    const f = fake({ controlDelivered: true, price: 'السعر التجريبي' });
+    const prompted = await run(original, inbound(pasted), f);
+    assert.equal(prompted.state.stage, 'confirming_control'); assert.equal(prompted.state.pendingControl?.kind, kind);
+    assert.deepEqual(prompted.replies, [{ kind: 'text', text: question }]);
+    assert.equal(prompted.erase, false); assert.equal(prompted.state.stoppedAtMs, null);
+    assert.deepEqual(prompted.state.profile, original.profile); noAi(f);
+    const paused = await run(prompted.state, { kind: 'summary', summaryId: 'daily', atMs: ++clock }, f);
+    assert.deepEqual(paused.replies, []); assert.deepEqual(paused.state.pendingControl, prompted.state.pendingControl);
+    for (const answer of ['1', 'أيوه']) {
+      const confirmed = await run(prompted.state, inbound(answer), f);
+      assert.equal(confirmed.state.stage, kind === 'stop' ? 'stopped' : 'erased');
+      assert.equal(confirmed.erase, kind === 'erasure'); assert.equal(confirmed.state.pendingControl, null);
+      assert.equal(text(confirmed), kind === 'stop' ? copy.STOPPED : copy.ERASED);
+      if (kind === 'erasure') assert.equal(confirmed.state.profile, null);
+      else assert.equal((await run(confirmed.state, inbound('عايز شغل'), f)).state.stage, 'stopped');
+    }
+    const declined = await run(prompted.state, inbound('بكام'), f);
+    assert.equal(declined.state.stage, 'paywall'); assert.equal(declined.state.pendingControl, null);
+    assert.equal(declined.erase, false); assert.equal(declined.state.stoppedAtMs, null);
+    assert.deepEqual(declined.state.profile, original.profile);
+    assert.equal(count(f, 'priceTextAr'), 1, 'other reply is processed normally');
+    const later = await run(declined.state, inbound('1'), f);
+    assert.equal(later.erase, false); assert.equal(later.state.stoppedAtMs, null);
+    const undelivered = await run(prompted.state, inbound('1'), fake());
+    assert.equal(undelivered.erase, false); assert.equal(undelivered.state.stoppedAtMs, null);
+    assert.equal(undelivered.state.pendingControl, null);
+    for (const patch of [{ atMs: prompted.state.pendingControl!.atMs }, { id: prompted.state.pendingControl!.inboundId }]) {
+      const input = inbound('1'); assert.equal(input.kind, 'inbound');
+      if (input.kind !== 'inbound') throw new Error('Expected inbound');
+      Object.assign(input.message, patch);
+      const unbound = await run(prompted.state, input, f);
+      assert.equal(unbound.erase, false); assert.equal(unbound.state.stoppedAtMs, null);
+    }
+    const voice = fake({ voice: { ok: true, text: pasted } });
+    const transcript = await run(state(), inbound('', 'voice', file('voice')), voice);
+    assert.equal(text(transcript), question); assert.equal(transcript.erase, false);
+    assert.equal(transcript.state.stage, 'confirming_control');
+    assert.equal(count(voice, 'extractCv'), 0);
+    for (const barrier of ['stopped', 'erased'] as const) {
+      const protectedState = { ...prompted.state, stage: barrier, stoppedAtMs: barrier === 'stopped' ? clock : null };
+      const result = await run(protectedState, inbound('1'), f);
+      assert.equal(result.erase, false); assert(!result.events.some(e => e.name === 'stopped' || e.name === 'erased'));
+    }
+    const taken = await run(prompted.state, { kind: 'human_took_over', by: 'staff', atMs: ++clock }, f);
+    assert.equal(taken.state.pendingControl, null); assert.equal(taken.state.stage, original.stage);
+    assert.equal((await run(taken.state, inbound('1'), f)).erase, false);
+  }
+  for (const command of ['stop please', 'بطل', 'امسح بياناتي']) {
+    const r = await run(state(), inbound(command), fake());
+    assert.equal(r.state.stage, command === 'امسح بياناتي' ? 'erased' : 'stopped');
+    assert.equal(r.state.pendingControl, null);
+  }
+  {
+    const active = state('active'); active.paid = { activationId: 'paid', atMs: 3, by: 'staff' };
+    const f = fake();
+    f.services.summary = async () => { throw new Error('Pending confirmation must pause summaries'); };
+    f.services.digestItems = async () => { throw new Error('Pending confirmation must pause digests'); };
+    const prompted = await run(active, inbound('ملاحظات من الشغل السابق '.repeat(5) + 'stop messages'), f);
+    for (const input of [{ kind: 'summary' as const, summaryId: 'summary', atMs: ++clock },
+      { kind: 'digest' as const, digestId: 'digest', atMs: ++clock },
+      { kind: 'gmail_connected' as const, email: 'fake@example.test', atMs: ++clock }]) {
+      const paused = await run(prompted.state, input, f);
+      assert.equal(paused.replies.length, 0); assert.equal(paused.state.stage, 'confirming_control');
+    }
+    const normal = await run(prompted.state, inbound('لا'), f);
+    assert.equal(normal.state.stage, 'active'); assert.equal(normal.state.pendingControl, null);
+    assert.equal(normal.state.stoppedAtMs, null); assert.equal(normal.erase, false);
+  }
+  console.log('✓ STOP: long messages confirm once, delivered written yes executes, other replies resume, barriers persist');
   // Phase G: entitlement lapses without losing the historical activation.
   {
     const active = state('active'); active.profile = structuredClone(extracted); active.profileConfirmedAtMs = 4;

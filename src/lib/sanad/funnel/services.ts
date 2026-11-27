@@ -16,12 +16,15 @@ import { summaryForTurn } from '../daily/summary-store';
 import { replyToDaily } from '../daily/replies';
 import { gmailAvailable, gmailCommandReply } from '../gmail/commands';
 import type { GmailConfig } from '../gmail/config';
+import { gatewayMessageRef } from '../gateway/ids';
+import * as copy from './copy';
 
 export interface FunnelLlm {
   providersFor(pool: BudgetPool): readonly SanadLlmProvider[];
   transcribersFor(pool: BudgetPool): readonly SanadTranscriber[];
 }
 export interface FunnelServicesContext {
+  transport?: 'sim' | 'gateway';
   db: Firestore; env: Record<string, string | undefined>; nowMs: number; convId: string; numberHash: string;
   subjectId: string; blobStore: SanadBlobStore; moderatorActive(): Promise<boolean>;
   llm?: FunnelLlm; search?: PreviewDeps['search'] | null;
@@ -42,6 +45,18 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     caps: Number.isInteger(capEnv) && capEnv >= 0 ? { ...DEFAULT_CAPS.jsearch, total: capEnv } : DEFAULT_CAPS.jsearch,
   } : undefined);
   return {
+    async controlQuestionDelivered(pending, atMs, quotedRef) {
+      if (ctx.transport === 'sim') return !quotedRef && atMs > pending.atMs;
+      // The dispatcher/ack handler already persists delivery on this exact reply.
+      // One targeted read only on an affirmative reply; queued/failed questions cannot authorize a control.
+      const question = (await db.collection('sanad_outbox').doc(`${convId}_${pending.inboundId}_0`).get()).data();
+      return !!question && question.convId === convId && question.kind === 'reply'
+        && question.status === 'sent' && question.ack?.level >= 2
+        && question.ack.atMs < atMs && question.turnKey === pending.inboundId
+        && question.text === (pending.kind === 'erasure' ? copy.CONFIRM_ERASURE : copy.CONFIRM_STOP)
+        && (!quotedRef || !!question.providerMessageId
+          && quotedRef === gatewayMessageRef(question.session, question.providerMessageId, env));
+    },
     gmailCommand: kind => gmailCommandReply(db, convId, kind, { nowMs, env, ...(ctx.gmail !== undefined ? { config: ctx.gmail } : {}) }),
     gmailAvailable: () => ctx.gmail !== undefined ? !!ctx.gmail : gmailAvailable(env),
     summary: id => summaryForTurn(db, convId, id, nowMs),

@@ -15,7 +15,7 @@ import {
 export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean }): FunnelState {
   return {
     version: FUNNEL_STATE_VERSION, stage: 'new', owner: 'sanad', synthetic: opts.synthetic ?? false,
-    startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null,
+    startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null, pendingControl: null,
     consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, preview: null,
     handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
   };
@@ -25,7 +25,7 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
 export function upgradeFunnelState(state: FunnelState): FunnelState {
   // Take the nested fields from the CLONE: the caller's state must never be mutated.
   const clone = structuredClone(state);
-  return { ...clone, version: FUNNEL_STATE_VERSION, autopilot: clone.autopilot ?? null, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
+  return { ...clone, version: FUNNEL_STATE_VERSION, pendingControl: clone.pendingControl ?? null, autopilot: clone.autopilot ?? null, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
 }
 
 /** Catch only the invocation boundary: engine/programming errors must still surface. */
@@ -60,6 +60,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     result.events.push({ name, atMs: now, ...(meta ? { meta } : {}) });
   };
   const go = (stage: FunnelStage): void => { s.stage = stage; s.unknownCount = 0; };
+  // Staff/entitlement changes invalidate the question before changing the conversation.
+  if (s.pendingControl && ['human_took_over', 'transferred', 'returned_to_sanad', 'activated', 'expired'].includes(input.kind)) {
+    if (s.stage === 'confirming_control') s.stage = s.pendingControl.resumeStage;
+    s.pendingControl = null;
+  }
   const purgePending = (): void => {
     result.purgeFileIds.push(...s.cvParts.flatMap((part) => part.fileId ? [part.fileId] : []));
     result.purgeFileIds = [...new Set(result.purgeFileIds)];
@@ -523,16 +528,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
 
   const m = input.message;
   s.lastGenuineInboundMs = m.atMs;
-  function handleControl(text: string): boolean {
-    if (grammar.isErasureRequest(text)) {
+  function handleControl(text: string, confirmed?: 'stop' | 'erasure'): boolean {
+    if (confirmed === 'erasure' || grammar.isErasureRequest(text)) {
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
-        cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null });
+        cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
-    if (grammar.isStopRequest(text)) {
+    if (confirmed === 'stop' || grammar.isStopRequest(text)) {
       if (s.stage !== 'stopped') reply(copy.STOPPED);
-      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; event('stopped'); return true;
+      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; event('stopped'); return true;
+    }
+    const mention = grammar.controlMention(text);
+    if (mention && s.stage !== 'stopped' && s.stage !== 'erased' && s.owner === 'sanad') {
+      s.pendingControl = { kind: mention, inboundId: m.id, atMs: now, resumeStage: s.stage };
+      go('confirming_control');
+      reply(mention === 'erasure' ? copy.CONFIRM_ERASURE : copy.CONFIRM_STOP);
+      return true;
     }
     return false;
   }
@@ -548,6 +560,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.stage !== 'cv_review' || text.trim().length >= 300) return false;
     const intent = grammar.routingIntent(text);
     return intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent) ? route(intent) : false;
+  }
+  const pending = s.pendingControl;
+  if (pending) {
+    s.pendingControl = null;
+    // Restore only our temporary pause; never lift a later STOP/erasure or ownership change.
+    const awaitingControl = s.stage === 'confirming_control';
+    if (awaitingControl) s.stage = pending.resumeStage;
+    if (awaitingControl && s.owner === 'sanad' && m.kind === 'text' && m.id !== pending.inboundId && now > pending.atMs
+      && grammar.controlConfirmationReply(m.text)
+      && await service(() => services.controlQuestionDelivered?.(pending, now, m.quotedRef) ?? false, false)) {
+      handleControl('', pending.kind); return finish();
+    }
   }
   if (handleControl(m.text)) return finish();
   // «افصل الإيميل» is a withdrawal: the revoke runs from any stage; Sanad replies only where it speaks.

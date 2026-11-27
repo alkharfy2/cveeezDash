@@ -11,6 +11,11 @@ import { buildGatewayConversationId, buildGatewayLidConversationId, gatewayDedup
 import { validateInboundId } from '../sanad/funnel/store';
 import { conversationIdFor } from '../sanad/funnel/ids';
 import { sanadLog } from '../sanad/redact';
+import { step } from '../sanad/funnel/engine';
+import { buildFunnelServices } from '../sanad/funnel/services';
+import { acquireLease, commitTurn, ensureConversation } from '../sanad/funnel/store';
+import { memoryBlobStore } from '../sanad/storage/blob-store';
+import * as copy from '../sanad/funnel/copy';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '../types/gateway';
 
 const NOW = 1_795_348_800_000;
@@ -66,6 +71,93 @@ async function main() {
     const { assignConversation } = await import('../whatsapp/assign');
     const deps = { db, assignConversation, supersedeGatewaySuggestions: async () => {} };
     const saveWithGate = (env: WahaWebhookEnvelope<WahaMessagePayload>, gate = live) => save(env, { sanadGate: async () => gate });
+
+    await scenario('STOP: pasted control phrases do not suppress or revoke; explicit commands still do', async () => {
+      for (const command of ['delete my data', 'stop messages', 'stop please', 'بطل']) {
+        const env = envelope({ body: 'محاسب خبرة خمس سنين في القاهرة وبشتغل على Excel وOdoo. '.repeat(3) + `"${command}"` });
+        const r = refs(env), subjectId = 'subject-' + randomUUID();
+        await r.conv.set({ sanad: owned() });
+        await track('sanad_conversations', conversationIdFor('gateway', r.convId)).set({ subjectId });
+        const subject = track('sanad_file_subjects', subjectId);
+        const optout = track('broadcast_optouts', env.payload.from.split('@')[0]);
+        const saved = await saveWithGate(env);
+        assert.ok(saved.saved && !saved.duplicate); assert.equal(saved.sanad?.control, null);
+        assert.equal((await subject.get()).exists, false); assert.equal((await optout.get()).exists, false);
+        const conv = (await r.conv.get()).data()!;
+        assert.equal(conv.optedOut, undefined); assert.equal(conv.campaignOptedOut, undefined);
+        assert.equal(conv.sanad.stopInboundAtMs, undefined); assert.equal(conv.sanad.erasureInboundAtMs, undefined);
+        assert.equal((await r.work.get()).data()!.control, null);
+        const direct = envelope({ from: env.payload.from, body: command }), directRefs = refs(direct);
+        const result = await saveWithGate(direct);
+        assert.ok(result.saved && !result.duplicate);
+        assert.equal(result.sanad?.control, command === 'delete my data' ? 'erasure' : 'stop');
+        if (command === 'delete my data') assert.equal((await subject.get()).data()?.revoked, true);
+        else {
+          assert.equal((await r.conv.get()).data()?.optedOut, true);
+          assert.equal((await optout.get()).data()?.source, 'sanad_stop');
+        }
+        assert.equal((await directRefs.work.get()).exists, true);
+      }
+    });
+    await scenario('STOP: only the delivered pending question authorizes 1; confirmed controls persist gateway fences', async () => {
+      for (const kind of ['stop', 'erasure'] as const) {
+        const command = kind === 'stop' ? 'stop messages' : 'delete my data';
+        const env = envelope({ body: 'محاسب خبرة خمس سنين في القاهرة وبشتغل على Excel وOdoo. '.repeat(3) + command });
+        const r = refs(env), convId = conversationIdFor('gateway', r.convId);
+        await r.conv.set({ sanad: owned(), clientPhone: '+' + env.payload.from.split('@')[0] });
+        await saveWithGate(env);
+        const convRef = track('sanad_conversations', convId);
+        const stored = await ensureConversation(db, { convId, transport: 'gateway', numberHash: 'test-number', nowMs: NOW });
+        const subject = track('sanad_file_subjects', stored.subjectId);
+        const optout = track('broadcast_optouts', env.payload.from.split('@')[0]);
+        const services = buildFunnelServices({ db, env: process.env, nowMs: NOW, convId, numberHash: stored.numberHash,
+          subjectId: stored.subjectId, transport: 'gateway', blobStore: memoryBlobStore(), moderatorActive: async () => true,
+          llm: { providersFor: () => [], transcribersFor: () => [] }, search: null, gmail: null });
+        const input = { kind: 'inbound' as const, adLead: false,
+          message: { id: r.inboundId, atMs: NOW, kind: 'text' as const, text: env.payload.body!, file: null } };
+        const prompted = await step(stored.state, input, services);
+        assert.deepEqual(prompted.replies, [{ kind: 'text', text: kind === 'stop' ? copy.CONFIRM_STOP : copy.CONFIRM_ERASURE }]);
+        const commit = async (result: typeof prompted, inboundId: string, work: typeof r, atMs: number) => {
+          assert.equal((await acquireLease(db, convId, 'test-controls', atMs)).ok, true);
+          paths.add(convRef.collection('inbound').doc(inboundId).path);
+          for (let i = 0; i < result.replies.length; i++) track('sanad_outbox', `${convId}_${inboundId}_${i}`);
+          await commitTurn(db, { convId, owner: 'test-controls', nowMs: atMs, state: result.state, transcript: [], inboundId,
+            consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase,
+            triggerAtMs: atMs, replies: result.replies, gateway: { gatewayConversationId: r.convId, session,
+              workId: work.work.id, messageDocId: work.msg.id, storedFileId: null } });
+          for (const row of (await db.collection('sanad_funnel_events').where('convId', '==', convId).get()).docs) paths.add(row.ref.path);
+        };
+        await commit(prompted, r.inboundId, r, NOW);
+        assert.equal((await subject.get()).exists, false); assert.equal((await optout.get()).exists, false);
+        const pending = prompted.state.pendingControl!;
+        const question = track('sanad_outbox', `${convId}_${r.inboundId}_0`);
+        assert.equal(await services.controlQuestionDelivered!(pending, NOW + 3000), false, 'queued question is not delivered');
+        await question.update({ status: 'sent', providerMessageId: 'test-question-' + r.inboundId,
+          ack: { level: 1, atMs: NOW + 1000 } });
+        assert.equal(await services.controlQuestionDelivered!(pending, NOW + 3000), false, 'server ack is not delivery');
+        await question.update({ ack: { level: 2, atMs: NOW + 1000 } });
+        assert.equal(await services.controlQuestionDelivered!(pending, NOW + 1000), false, 'answer must follow delivery');
+        assert.equal(await services.controlQuestionDelivered!(pending, NOW + 3000, 'unrelated-question'), false);
+        const quotedRef = gatewayMessageRef(session, 'test-question-' + r.inboundId);
+        assert.equal(await services.controlQuestionDelivered!(pending, NOW + 3000, quotedRef), true);
+        const yes = envelope({ from: env.payload.from, body: '1', timestamp: (NOW + 3000) / 1000 });
+        const yesRefs = refs(yes); await saveWithGate(yes);
+        const confirmed = await step(prompted.state, { kind: 'inbound', adLead: false,
+          message: { id: yesRefs.inboundId, atMs: NOW + 3000, kind: 'text', text: '1', file: null, quotedRef } }, services);
+        assert.equal(confirmed.state.stage, kind === 'stop' ? 'stopped' : 'erased');
+        await commit(confirmed, yesRefs.inboundId, yesRefs, NOW + 3000);
+        const gateway = (await r.conv.get()).data()!;
+        if (kind === 'stop') {
+          assert.equal(gateway.optedOut, true); assert.equal(gateway.campaignOptedOut, true);
+          assert.equal(gateway.sanad.stopInboundAtMs, NOW + 3000);
+          assert.equal((await optout.get()).data()?.source, 'sanad_stop');
+        } else {
+          assert.equal((await subject.get()).data()?.revoked, true);
+          assert.equal(gateway.sanad.erasureInboundAtMs, NOW + 3000);
+          assert.equal(gateway.sanad.erasureInputSeq, (await yesRefs.work.get()).data()!.seq);
+        }
+      }
+    });
 
     // (1) Exact legacy message/conversation/result shape, both default-off and injected-off/error.
     for (const mode of ['default', 'injected', 'error'] as const) {

@@ -162,6 +162,7 @@ export type FunnelStage =
   | 'cv_review'    // paid: explicit approval of the current master PDF
   | 'active'       // paid, onboarding done — Phases H/J take over
   | 'refused'      // processing consent refused
+  | 'confirming_control' // long text mentioned STOP/erasure; proactive sends pause until the next reply
   | 'stopped'      // STOP
   | 'erased';      // «امسح بياناتي»
 
@@ -229,6 +230,7 @@ export interface FunnelState {
   unknownCount: number;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
   awaiting: 'pitch' | null;
+  pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;
   consent: ConsentSnapshot | null;
   /** Received but not yet extracted (before consent, or while photos are being collected). */
   cvParts: CvPart[];
@@ -361,6 +363,8 @@ export interface PreviewResult {
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
 export interface FunnelServices {
+  /** Confirm only a reply after this question was delivered, optionally quoting that same question. */
+  controlQuestionDelivered?(pending: NonNullable<FunnelState['pendingControl']>, atMs: number, quotedRef?: string): Promise<boolean>;
   /** Phase C: «اربط الإيميل» / «افصل الإيميل». Returns the reply text. */
   gmailCommand?(kind: 'connect' | 'disconnect'): Promise<string>;
   /** Phase C: a Gmail client + KMS are configured (the onboarding-done reply then names «اربط الإيميل»). */
