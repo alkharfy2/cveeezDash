@@ -1,5 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
-import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, validFileId, validSubjectKey } from '../storage/files';
+import { purgeFile, SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, validFileId, validSubjectKey } from '../storage/files';
+import type { SanadBlobStore } from '../storage/blob-store';
 import type { MasterCv } from './types';
 import { validateMaster } from './master';
 import type { MasterTranslation } from './translate';
@@ -13,6 +14,8 @@ export interface MasterDoc {
   convId: string; subjectId: string; current: MasterCv; status: 'draft' | 'awaiting_approval' | 'approved';
   approval: { version: number; hash: string; atMs: number; inboundId: string } | null;
   pdf: { fileId: string; sha256: string; pages: number; lang: 'ar' | 'en'; masterHash: string } | null;
+  /** Replaced PDFs remain owned until approval and successful cleanup. */
+  cleanupFileIds?: string[];
   /** Last 20 versions; no old customer text is duplicated here. */
   history: { version: number; hash: string; atMs: number; origin: 'extracted' | 'customer_edit' }[];
   createdAtMs: number; updatedAtMs: number;
@@ -42,6 +45,7 @@ export async function saveMasterVersion(db: Firestore, convId: string, subjectId
     if ((old?.current.version ?? 0) !== expected) return { ok: false, error: 'conflict' };
     if (old && old.subjectId !== subjectId) return { ok: false, error: 'subject_mismatch' };
     const doc: MasterDoc = { convId, subjectId, sourceInboundId: opts.inboundId ?? null, current: master, status: 'draft', approval: null, pdf: null, answers: old?.answers ?? {},
+      cleanupFileIds: [...new Set([...(old?.cleanupFileIds ?? []), ...(old?.pdf ? [old.pdf.fileId] : [])])],
       history: [...(old?.history ?? []), { version: master.version, hash: master.hash, atMs: opts.nowMs,
         origin: opts.origin }].slice(-20),
       createdAtMs: old?.createdAtMs ?? opts.nowMs, updatedAtMs: opts.nowMs };
@@ -67,13 +71,15 @@ export async function attachMasterPdf(db: Firestore, convId: string,
     if (validateMaster(old.current).length) return { ok: false, error: 'invalid_master' };
     if (old.status === 'approved' && old.pdf?.fileId === pdf.fileId && old.pdf.masterHash === pdf.masterHash) return { ok: true, doc: old };
     const doc: MasterDoc = { ...old, pdf, approval: null, status: 'awaiting_approval', updatedAtMs: nowMs };
+    doc.cleanupFileIds = [...new Set([...(old.cleanupFileIds ?? []), ...(old.pdf ? [old.pdf.fileId] : [])])]
+      .filter(id => id !== pdf.fileId);
     tx.set(target, doc); return { ok: true, doc };
   });
 }
 export async function approveMaster(db: Firestore, convId: string,
-  opts: { hash: string; inboundId: string; nowMs: number }): Promise<StoreResult> {
+  opts: { hash: string; inboundId: string; nowMs: number }, store?: SanadBlobStore): Promise<StoreResult> {
   const target = ref(db, convId);
-  return db.runTransaction(async tx => {
+  const result: StoreResult = await db.runTransaction(async tx => {
     const old = (await tx.get(target)).data() as MasterDoc | undefined;
     if (!old) return { ok: false, error: 'not_found' };
     if (old.current.hash !== opts.hash) return { ok: false, error: 'stale_hash' };
@@ -85,6 +91,48 @@ export async function approveMaster(db: Firestore, convId: string,
       approval: { version: old.current.version, hash: opts.hash, inboundId: opts.inboundId, atMs: opts.nowMs } };
     tx.set(target, doc); return { ok: true, doc };
   });
+  if (result.ok) {
+    try { await cleanupMasterPdfs(db, convId, store); }
+    catch { /* Approval succeeded; durable cleanup ownership remains for a retry. */ }
+  }
+  return result;
+}
+/** Claim retirement with the master/subject/application fences before deleting any blob. */
+async function cleanupMasterPdfs(db: Firestore, convId: string, store?: SanadBlobStore): Promise<void> {
+  const target = ref(db, convId), master = await readMaster(db, convId);
+  for (const fileId of master?.cleanupFileIds ?? []) {
+    try {
+      if (!validFileId(fileId)) continue;
+      const fileRef = db.collection(SANAD_FILES_COLLECTION).doc(fileId);
+      const claimed = await db.runTransaction(async tx => {
+        const current = (await tx.get(target)).data() as MasterDoc | undefined;
+        if (!current || current.status !== 'approved' || current.approval?.hash !== current.current.hash
+          || current.approval.version !== current.current.version
+          || current.pdf?.masterHash !== current.current.hash || current.pdf.fileId === fileId
+          || !current.cleanupFileIds?.includes(fileId)) return false;
+        const [subject, file, applications] = await Promise.all([
+          tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(current.subjectId)), tx.get(fileRef),
+          tx.get(db.collection('sanad_tailored').where('cv.fileId', '==', fileId).limit(1)),
+        ]);
+        // Subject-wide erasure owns cleanup once its barrier is raised.
+        if (subject.data()?.revoked || !applications.empty) return false;
+        const data = file.data();
+        if (data && (data.subjectKey !== current.subjectId || data.kind !== 'pdf')) return false;
+        // Atomic with the reference checks: attachment/publication requires an active file.
+        if (data && ['active', 'pending'].includes(data.status))
+          tx.update(fileRef, { status: 'revoked', revokedAt: new Date(), revokeReason: 'replaced_master_pdf' });
+        return true;
+      });
+      if (!claimed) continue;
+      store ??= (await import('../storage/r2-private')).privateR2Store();
+      await purgeFile({ db, store }, fileId);
+      await db.runTransaction(async tx => {
+        const current = (await tx.get(target)).data() as MasterDoc | undefined;
+        if (current && current.subjectId === master?.subjectId && current.cleanupFileIds?.includes(fileId))
+          tx.update(target, { cleanupFileIds: current.cleanupFileIds.filter(id => id !== fileId) });
+      });
+    } catch { /* Keep durable ownership; an idempotent approval retries failed cleanup. */ }
+  }
 }
 /** Explicit customer answers survive CV corrections; no onboarding salary inference. */
 export async function setMasterAnswer(db: Firestore, convId: string, key: keyof MasterAnswers,

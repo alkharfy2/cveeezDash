@@ -44,9 +44,49 @@ async function main() {
     assert.deepEqual(await saveMasterVersion(db, 'master-test', 'another-synthetic-subject', { ...next, version: 3 }, { origin: 'extracted', expectedVersion: 2, nowMs }), { ok: false, error: 'subject_mismatch' });
     const invalid = structuredClone(next); invalid.sections.name = invalid.sections.skills[0]; invalid.version++;
     assert.deepEqual(await saveMasterVersion(db, 'master-test', subjectId, invalid, { origin: 'extracted', expectedVersion: 2, nowMs }), { ok: false, error: 'invalid_master' });
+    assert.deepEqual(second.doc.cleanupFileIds, [stored.doc.pdf.fileId], 'correction preserves durable cleanup ownership');
+    assert(await readFileForSubject({ db, store }, stored.doc.pdf.fileId, subjectId), 'prior PDF remains until replacement approval');
+    const replacement = await storeMasterPdf({ db, store }, 'master-test', {
+      masterHash: next.hash, pdf: tinyPdf(), pages: 1, lang: 'en', nowMs: nowMs + 3,
+    });
+    assert(replacement.ok); assert(replacement.doc.pdf);
+    const oldFileRef = db.collection(SANAD_FILES_COLLECTION).doc(stored.doc.pdf.fileId);
+    const oldObjectKey = (await oldFileRef.get()).data()!.objectKey as string;
+    const replacementApproval = { hash: next.hash, inboundId: 'replacement-approval', nowMs: nowMs + 4 };
+    let failedDeletes = 0;
+    const failingStore = { ...store, async delete() { failedDeletes++; throw new Error('synthetic deletion failure'); } };
+    assert((await approveMaster(db, 'master-test', replacementApproval, failingStore)).ok);
+    assert.equal(failedDeletes, 1, 'replacement approval attempts prior PDF cleanup');
+    assert.equal((await oldFileRef.get()).data()?.status, 'purging', 'failed cleanup retires prior PDF');
+    assert.equal(await readFileForSubject({ db, store }, stored.doc.pdf.fileId, subjectId), null, 'retired PDF cannot be read');
+    assert(store.contents.has(oldObjectKey), 'failed cleanup leaves blob for retry');
+    assert.deepEqual((await readMaster(db, 'master-test'))!.cleanupFileIds, [stored.doc.pdf.fileId], 'failed cleanup retains ownership');
+    assert(await readFileForSubject({ db, store }, replacement.doc.pdf.fileId, subjectId), 'replacement PDF remains active');
+    assert((await approveMaster(db, 'master-test', replacementApproval, store)).ok);
+    assert.equal((await oldFileRef.get()).data()?.status, 'purged', 'repeated approval retries failed cleanup');
+    assert.equal(store.contents.has(oldObjectKey), false);
+    assert.deepEqual((await readMaster(db, 'master-test'))!.cleanupFileIds, []);
+    assert(await readFileForSubject({ db, store }, replacement.doc.pdf.fileId, subjectId), 'retry preserves replacement PDF');
+
+    // A second render can replace a PDF without changing the master hash.
+    const applicationRef = db.collection('sanad_tailored').doc('master-pdf-reference');
+    await applicationRef.set({ cv: { fileId: replacement.doc.pdf.fileId } });
+    const rerendered = await storeMasterPdf({ db, store }, 'master-test', {
+      masterHash: next.hash, pdf: tinyPdf(), pages: 1, lang: 'en', nowMs: nowMs + 5,
+    });
+    assert(rerendered.ok); assert(rerendered.doc.pdf);
+    assert((await approveMaster(db, 'master-test', replacementApproval, store)).ok);
+    assert(await readFileForSubject({ db, store }, replacement.doc.pdf.fileId, subjectId), 'application-referenced PDF is preserved');
+    assert.deepEqual((await readMaster(db, 'master-test'))!.cleanupFileIds, [replacement.doc.pdf.fileId], 'application reference defers cleanup');
+    await applicationRef.delete();
+    assert((await approveMaster(db, 'master-test', replacementApproval, store)).ok);
+    assert.equal((await db.collection(SANAD_FILES_COLLECTION).doc(replacement.doc.pdf.fileId).get()).data()?.status, 'purged',
+      'deferred cleanup retries after application reference is removed');
+    assert(await readFileForSubject({ db, store }, rerendered.doc.pdf.fileId, subjectId), 'same-version replacement remains active');
     const reextracted = await saveMasterVersion(db, 'master-test', subjectId, { ...master, version: 3 },
       { origin: 'extracted', expectedVersion: 2, nowMs: nowMs + 3 });
     assert(reextracted.ok); assert.equal(reextracted.doc.history[2].origin, 'extracted');
+    assert.deepEqual(reextracted.doc.cleanupFileIds, [rerendered.doc.pdf.fileId], 'later corrections retain replaced PDF ownership');
     for (const version of Array.from({ length: 20 }, (_, n) => n + 4)) {
       assert((await saveMasterVersion(db, 'master-test', subjectId, { ...next, version }, { origin: 'extracted', expectedVersion: version - 1, nowMs: nowMs + version })).ok);
     }
@@ -79,7 +119,7 @@ async function main() {
     assert(await readMaster(db, 'fresh'), 'erasing a retired subject preserves a fresh master');
     await db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId).set({ revoked: true });
     assert.deepEqual(await saveMasterVersion(db, 'master-test', subjectId, { ...next, version: 24 }, { origin: 'extracted', expectedVersion: 23, nowMs }), { ok: false, error: 'subject_revoked' });
-    console.log('✓ master store races/fences, private PDF, hash approval, history, erasure/retention and fresh-subject isolation');
+    console.log('✓ master store races/fences, private PDF, hash approval, replacement cleanup/retry, application references, history, erasure/retention and fresh-subject isolation');
   } finally { await db.terminate(); await deleteApp(app); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
