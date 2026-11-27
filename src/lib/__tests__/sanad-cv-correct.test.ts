@@ -18,14 +18,39 @@ async function main() {
   assert.deepEqual(changed.master.clauses.filter(c => c.id !== name), master.clauses.filter(c => c.id !== name));
   const invented = await run([{ op: 'replace', clauseId: name, text: 'Unstated Name' }], 'Please change my name.');
   assert(invented.ok); assert.equal(invented.master.clauses.find(c => c.id === name)?.verbatim, false); assert(invented.master.reviewRequired);
-  const reordered = await run([{ op: 'replace', clauseId: name, text: 'Name Synthetic New' }], 'New Synthetic Name');
+  const reordered = await run([{ op: 'replace', clauseId: name, text: 'Name Synthetic New' }], 'My name should be New Synthetic Name');
   assert(reordered.ok); assert.equal(reordered.master.clauses.find(c => c.id === name)?.verbatim, false);
+  for (const op of [{ op: 'replace' as const, clauseId: master.sections.headline!, text: 'New Synthetic Person' },
+    { op: 'delete' as const, clauseId: master.sections.headline! }]) {
+    assert.deepEqual(await run([op], 'My name is New Synthetic Person'), { ok: false, error: 'ambiguous_target' }, 'COPS-4-name-cannot-target-headline');
+  }
+  const headline = await run([{ op: 'replace', clauseId: master.sections.headline!, text: 'Project Engineer' }], 'Change my headline: Project Engineer');
+  assert(headline.ok, 'COPS-4-explicit-unique-headline');
+  const arabicHeadline = await run([{ op: 'replace', clauseId: master.sections.headline!, text: 'مهندس مشاريع' }], 'غير المسمى الوظيفي: مهندس مشاريع');
+  assert(arabicHeadline.ok, 'COPS-4-arabic-unique-headline');
+  const arabicName = await run([{ op: 'replace', clauseId: name, text: 'أحمد علي' }], 'اسمي أحمد علي');
+  assert(arabicName.ok, 'COPS-4-arabic-name-shorthand');
+  const unlabelledName = await run([{ op: 'replace', clauseId: name, text: 'Unrelated Person' }], 'Use Unrelated Person');
+  assert.deepEqual(unlabelledName, { ok: false, error: 'ambiguous_target' }, 'COPS-4-unique-kind-needs-binding');
   const deleted = await run([{ op: 'delete', clauseId: bullet }], `Remove ${master.clauses.find(c => c.id === bullet)!.text}`);
   assert(deleted.ok); assert(!deleted.master.clauses.some(c => c.id === bullet)); assert(!deleted.master.sections.experiences[0].bullets.includes(bullet));
+  assert.deepEqual(deleted.master.clauses, master.clauses.filter(c => c.id !== bullet), 'COPS-2-bullet-deletion-stays-local');
+  assert.equal(deleted.master.sections.experiences.length, master.sections.experiences.length, 'COPS-2-bullet-keeps-experience');
   const removedRole = await run([{ op: 'delete', clauseId: master.sections.experiences[0].title }], `Remove ${master.clauses.find(c => c.id === master.sections.experiences[0].title)!.text}`);
   assert(removedRole.ok); assert.equal(removedRole.master.sections.experiences.length, 2);
   assert.equal(removedRole.master.sections.experiences[0].id, 'x2');
   assert(!removedRole.master.clauses.some(c => c.id === bullet)); assert.deepEqual(validateMaster(removedRole.master), []);
+  const role = master.sections.experiences[0];
+  const roleIds = [role.title, role.company, role.location, role.dates, ...role.bullets];
+  const removedClauses = master.clauses.filter(c => roleIds.includes(c.id));
+  assert.deepEqual(removedRole.master.clauses, master.clauses.filter(c => !roleIds.includes(c.id)), 'COPS-2-entire-experience-removed');
+  assert(removedRole.changes!.includes(`(${removedClauses.length} بنود)`), 'COPS-2-cascade-clause-count');
+  for (const c of removedClauses) assert(removedRole.changes!.includes(c.text.slice(0, 40)), `COPS-2-cascade-excerpt-${c.kind}`);
+  assert.equal(removedRole.changes!.split('\n').length, 1, 'COPS-2-cascade-is-one-change-entry');
+  const cascadeAndAdd = await run([{ op: 'delete', clauseId: role.title }, { op: 'add', section: 'skills', kind: 'skill', text: 'BIM coordination' }],
+    `Remove ${master.clauses.find(c => c.id === role.title)!.text}. Add BIM coordination`);
+  assert(cascadeAndAdd.ok);
+  assert.equal(cascadeAndAdd.changes, `${removedRole.changes}\n+ BIM coordination`, 'COPS-2-cascade-keeps-other-edit-visible');
   const added = await run([{ op: 'add', section: 'skills', after: master.sections.skills[0], kind: 'skill', text: 'BIM coordination' }], 'Add BIM coordination');
   assert(added.ok); const newId = `c${master.clauses.length + 1}`;
   assert.equal(added.master.sections.skills[1], newId); assert.equal(added.master.clauses.find(c => c.id === newId)?.verbatim, true);
@@ -68,7 +93,7 @@ async function main() {
     [{ op: 'add', section: '__proto__', kind: 'skill', text: 'Planning' }],
     Array.from({ length: 21 }, () => ({ op: 'delete' as const, clauseId: bullet })),
   ];
-  for (const ops of invalidOps) assert.deepEqual(await run(ops, 'Planning'), { ok: false, error: 'invalid_output' });
+  for (const ops of invalidOps) assert.deepEqual(await run(ops, 'Change my name to Planning'), { ok: false, error: 'invalid_output' });
   const training = fakeProvider({ ops: [{ op: 'delete', clauseId: bullet }] }, { trainsOnInputs: true });
   assert.deepEqual(await applyMasterCorrection({ providers: [training], readFile: async () => null }, master, 'Remove a bullet', { dataClass: 'public' }), { ok: false, error: 'no_provider' });
   assert.equal(training.calls.length, 0); assert.deepEqual(master, original, 'input master must stay immutable');

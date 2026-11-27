@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CLAUSE_KINDS, type MasterCv, type ClauseKind } from './types';
+import { CLAUSE_KINDS, type MasterCv, type ClauseKind, type Clause } from './types';
 import { clauseSlots } from './structure';
 import { makeClause } from './master';
 import { verbatimChecker, normalizeVerbatim } from './verbatim';
@@ -38,7 +38,7 @@ function newItem(master: MasterCv, section: string, kind: ClauseKind): string | 
   }
   return null;
 }
-function deleteClause(master: MasterCv, id: string): void {
+function deleteClause(master: MasterCv, id: string): Clause[] {
   const s = master.sections;
   s.experiences = s.experiences.filter(x => x.title !== id);
   s.certifications = s.certifications.filter(x => x.name !== id);
@@ -48,8 +48,41 @@ function deleteClause(master: MasterCv, id: string): void {
   for (const slot of clauseSlots(s)) slot.set(slot.ids.filter(ref => ref !== id));
   s.education = s.education.filter(x => x.degree || x.field || x.institution || x.dates || x.notes.length);
   const used = new Set(clauseSlots(s).flatMap(slot => slot.ids));
+  const removed = master.clauses.filter(c => !used.has(c.id));
   master.clauses = master.clauses.filter(c => used.has(c.id));
+  return removed;
 }
+// A field reference only disambiguates a kind that occurs once in the master.
+const fieldReferences: Record<ClauseKind, string[]> = {
+  name: ['name', 'my name', 'الاسم', 'اسمي'],
+  headline: ['headline', 'job title', 'المسمى الوظيفي', 'العنوان الوظيفي'],
+  summary: ['summary', 'profile summary', 'الملخص', 'النبذة', 'نبذة عني'],
+  email: ['email', 'الايميل', 'البريد الالكتروني'],
+  phone: ['phone', 'mobile', 'رقم التليفون', 'رقم الموبايل', 'رقمي'],
+  location: ['address', 'location', 'العنوان', 'السكن', 'ساكن'],
+  link: ['link', 'links', 'الرابط', 'اللينك'],
+  exp_title: ['experience title', 'job title', 'المسمى الوظيفي'],
+  exp_company: ['company', 'employer', 'الشركة', 'اسم الشركة'],
+  exp_location: ['work location', 'مكان الشغل', 'مكان العمل'],
+  exp_dates: ['employment dates', 'experience dates', 'تواريخ الشغل', 'مدة الشغل'],
+  exp_bullet: ['experience bullet', 'work duties', 'المهام', 'المسؤوليات'],
+  edu_degree: ['degree', 'المؤهل', 'الدرجة العلمية'],
+  edu_field: ['major', 'field of study', 'التخصص'],
+  edu_institution: ['university', 'institution', 'الجامعة', 'المعهد'],
+  edu_dates: ['education dates', 'graduation date', 'تاريخ التخرج'],
+  edu_note: ['education notes', 'ملاحظات التعليم'],
+  cert_name: ['certification', 'certificate name', 'اسم الشهادة'],
+  cert_issuer: ['certificate issuer', 'جهة اصدار الشهادة'],
+  cert_date: ['certificate date', 'تاريخ الشهادة'],
+  course_name: ['course', 'اسم الكورس', 'اسم الدورة'],
+  course_provider: ['course provider', 'جهة الكورس', 'جهة الدورة'],
+  course_date: ['course date', 'تاريخ الكورس', 'تاريخ الدورة'],
+  skill: ['skill', 'skills', 'المهارة', 'المهارات'],
+  language_name: ['language', 'اللغة'],
+  language_level: ['language level', 'مستوى اللغة'],
+  project_name: ['project', 'اسم المشروع'],
+  project_desc: ['project description', 'وصف المشروع'],
+};
 export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], correction: string): boolean {
   const message = ` ${normalizeVerbatim(correction)} `;
   return ops.every(op => {
@@ -58,8 +91,8 @@ export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], co
     if (!target) return true; // Invalid ids are rejected by the operation validator.
     const text = normalizeVerbatim(target.text);
     const sameKind = master.clauses.filter(c => c.kind === target.kind);
-    return sameKind.length === 1
-      || message.includes(` ${text} `)
+    return (sameKind.length === 1 && fieldReferences[target.kind].some(ref => message.includes(` ${normalizeVerbatim(ref)} `)))
+      || (!!text && message.includes(` ${text} `))
       || text.split(' ').some(word => /^\p{L}{3,}$/u.test(word) && message.includes(` ${word} `)
         && !sameKind.some(c => c.id !== target.id && normalizeVerbatim(c.text).split(' ').includes(word)));
   });
@@ -76,8 +109,11 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     if (op.op === 'delete') {
       const old = master.clauses.find(c => c.id === op.clauseId);
       if (!old) return false;
-      changes.push(`− ${old.text}`);
-      deleteClause(master, op.clauseId); continue;
+      const removed = deleteClause(master, op.clauseId);
+      changes.push(removed.length > 1
+        ? `− اتحذف البند بكل تفاصيله (${removed.length} بنود): ${removed.map(c => c.text.length > 60 ? `${c.text.slice(0, 59)}…` : c.text).join('؛ ')}`
+        : `− ${old.text}`);
+      continue;
     }
     if (op.op === 'replace') {
       const index = master.clauses.findIndex(c => c.id === op.clauseId);
