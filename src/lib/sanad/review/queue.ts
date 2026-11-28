@@ -21,13 +21,17 @@ export async function reviewQueue(db: Firestore, nowMs: number) {
     records.length ? db.getAll(...records.map(r => db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(r.subjectId || '-'))) : Promise.resolve([]),
     reviewCustomerLabels(db, records.map(r => r.convId)),
   ]);
-  const postings = records.length ? await db.getAll(...records.map(r => db.doc(`sanad_postings/${r.postingId}`)),
-    { fieldMask: ['title', 'employerName', 'confidential'] }) : [];
+  const [postings, vacancies] = await Promise.all([
+    records.length ? db.getAll(...records.map(r => db.doc(`sanad_postings/${r.postingId}`)),
+      { fieldMask: ['title', 'employerName', 'confidential', 'synthetic'] }) : [],
+    records.length ? db.getAll(...records.map(r => db.doc(`sanad_vacancies/${r.vacancyId}`)), { fieldMask: ['synthetic'] }) : [],
+  ]);
   const items = records.flatMap((r, i) => {
     const a = allocs[i]?.data() as Allocation | undefined;
     // Only live work: a released allocation's record can never be sent, so reviewing it is wasted effort.
     if (!a || a.applicationId !== r.applicationId || a.state !== 'reserved' || subjects[i]?.data()?.revoked === true) return [];
     const post = postings[i]?.data();
+    if (post?.synthetic === true || vacancies[i]?.data()?.synthetic === true) return [];
     return [{ applicationId: r.applicationId, channel: r.channel, scope: r.scope, reviewReasons: r.reviewReasons,
       customer: labels.get(r.convId), approvedByCustomer: a.approvedAtMs != null, waitingMs: Math.max(0, nowMs - r.createdAtMs),
       title: allocationDisplayText(post?.title) ?? '', employer: post?.confidential ? null : allocationDisplayText(post?.employerName),
@@ -40,10 +44,12 @@ export const REVIEW_ACCESSES = 'sanad_review_accesses';
 export async function reviewDetail(db: Firestore, applicationId: string, access?: { by: string; nowMs: number }) {
   const record = (await db.collection(SANAD_TAILORED_COLLECTION).doc(applicationId).get()).data() as TailoredRecord | undefined;
   if (!record || record.status !== 'needs_review') return null;
-  const [view, post, master] = await Promise.all([tailoredRecord(db, applicationId),
-    db.doc(`sanad_postings/${record.postingId}`).get(), db.collection(SANAD_CV_MASTERS_COLLECTION).doc(record.convId).get()]);
+  const [view, post, master, vacancy] = await Promise.all([tailoredRecord(db, applicationId),
+    db.doc(`sanad_postings/${record.postingId}`).get(), db.collection(SANAD_CV_MASTERS_COLLECTION).doc(record.convId).get(),
+    db.doc(`sanad_vacancies/${record.vacancyId}`).get()]);
   if (!view) return null;
   const p = post.data(), m = master.data() as MasterDoc | undefined;
+  if (p?.synthetic === true || vacancy.data()?.synthetic === true) return null;
   // A detail view may issue a PDF link; this records access to the detail, not a PDF download.
   // Await persistence before returning any customer content to the route.
   if (access) await db.collection(REVIEW_ACCESSES).add({ by: access.by, applicationId,
@@ -63,7 +69,7 @@ export const JOB_AUDIT_REASONS = ['not_a_job', 'wrong_role', 'wrong_place', 'fee
 export async function jobAuditQueue(db: Firestore, nowMs: number, config: Pick<ReviewConfig, 'jobSamplePct'>) {
   const snap = await db.collection('sanad_postings').where('lastSeenMs', '>=', nowMs - 7 * 86_400_000)
     .orderBy('lastSeenMs', 'desc').limit(300).get();
-  const sampled = snap.docs.filter(d => inSample('job', d.id, config.jobSamplePct));
+  const sampled = snap.docs.filter(d => d.data().synthetic !== true && inSample('job', d.id, config.jobSamplePct));
   const audits = sampled.length ? await db.getAll(...sampled.map(d => db.collection(JOB_AUDITS).doc(d.id))) : [];
   return { items: sampled.filter((_, i) => !audits[i].exists).slice(0, 50).map(d => {
     const p = d.data();
@@ -80,7 +86,7 @@ export async function recordJobAudit(db: Firestore, input: { postingId: string; 
     || (input.verdict === 'wrong' && !JOB_AUDIT_REASONS.includes(input.reason!))) return { ok: false, error: 'invalid_input' };
   return db.runTransaction(async tx => {
     const [post, audit] = await tx.getAll(db.doc(`sanad_postings/${input.postingId}`), db.collection(JOB_AUDITS).doc(input.postingId));
-    if (!post.exists) return { ok: false, error: 'not_found' };
+    if (!post.exists || post.data()?.synthetic === true) return { ok: false, error: 'not_found' };
     if (audit.exists) return { ok: false, error: 'unchanged' };
     tx.create(audit.ref, { postingId: input.postingId, verdict: input.verdict, reason: input.reason ?? null,
       disposition: post.data()?.disposition ?? null, by: input.by, atMs: input.nowMs });

@@ -84,8 +84,8 @@ export async function dailyFixture(db: Firestore, ymd = '2026-11-23', options: {
       earliestMs: nowMs, governorate: 'cairo', metro: 'greater_cairo', seniority: 'mid_3_5', skills: ['autocad'],
       employerNameKeys: ['synthetic employer'], requirements: { version: 'req-v1', source: 'code', gender: null, militaryRequired: false,
         nationalities: null, minYears: 1, maxYears: 5, certificates: [], preferredCertificates: [], residency: null, other: [], conflicts: [] },
-      synthetic: true, eligibleEmail: channel === 'email', eligibleKit: channel === 'kit', ambiguousIdentity: false, confidential: false, members: { [sourcePostingId]: member } });
-    await db.doc(`sanad_postings/${sourcePostingId}`).set({ ...member, vacancyId, synthetic: true, dataClass: 'public', applyEmail: overrides.inbox ?? `hr@${employerId}.test`,
+      eligibleEmail: channel === 'email', eligibleKit: channel === 'kit', ambiguousIdentity: false, confidential: false, members: { [sourcePostingId]: member } });
+    await db.doc(`sanad_postings/${sourcePostingId}`).set({ ...member, vacancyId, dataClass: 'public', applyEmail: overrides.inbox ?? `hr@${employerId}.test`,
       applyUrl: 'https://example.test/apply', updatedAtMs: nowMs, title: 'Synthetic role', employerName: 'Synthetic employer', city: 'Cairo' });
     const r = await reserveAllocation(db, { ...c, vacancyId, sourcePostingId, channel, score: 90, tieBreak: c.convId,
       policyVersion: 'test', runId: 'test', nowMs, holidays: overrides.holidays });

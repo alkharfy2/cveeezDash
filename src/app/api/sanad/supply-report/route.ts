@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
     const report = await buildSupplyReport(db, now);
     // A small sample of today's freshest postings for the demo screen (public fields only).
     const sample = await db.collection('sanad_postings').orderBy('lastSeenMs', 'desc').limit(40).get();
-    const postings = sample.docs.map((d) => {
+    const postings = sample.docs.filter(d => d.data().synthetic !== true).map((d) => {
       const p = d.data();
       return {
         id: d.id, title: p.title, employerName: p.employerName ?? null, roleId: p.roleId ?? null, governorate: p.governorate ?? null,

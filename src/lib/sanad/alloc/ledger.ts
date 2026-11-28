@@ -14,6 +14,7 @@ import { ALLOC_COL, type Allocation, type AllocScope, type EmployerLedger, type 
 import { emptyEmployerLedger } from './merge';
 import { autopilotEffective, autopilotItemEligible } from '../daily/autopilot-policy';
 import { readDailyConfig } from '../daily/config';
+import { jobVisible, simulatorJobScope } from '../jobs/visibility';
 import type { Digest } from '../daily/types';
 import type { TailoredRecord } from '../cv/application';
 import { backstopPosition, historyFor, inReapplyWindow, isReofferable, pruneEmployer, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from './decisions';
@@ -47,23 +48,27 @@ export async function resolveCanonicalEmployer(db: Firestore, tx: EmployerReader
 
 interface Member { disposition: string; channel: string | null }
 interface Vacancy extends Record<string, unknown> {
+  synthetic?: boolean;
   employerId: string; roleId: string; track: Allocation['track']; eligible: boolean; ambiguousIdentity: boolean;
   eligibleEmail: boolean; eligibleKit: boolean; confidential?: boolean; members: Record<string, Member>;
 }
 interface Posting {
+  synthetic?: boolean;
   vacancyId: string; disposition: string; channel: string | null; applyEmail?: string | null; applyUrl?: string | null;
   updatedAtMs?: number; updatedAt?: { toMillis(): number }; confidential?: boolean; ambiguousIdentity?: boolean;
 }
 const emailEligible = (p: Member) => p.channel === 'email' && (p.disposition === 'email_auto' || p.disposition === 'email_needs_approval');
 /** Reads the identified posting and every eligible email member; never blends their fields. */
-async function readSource(db: Firestore, tx: Transaction, vacancyId: string, sourcePostingId: string, channel: Allocation['channel']) {
+async function readSource(db: Firestore, tx: Transaction, vacancyId: string, sourcePostingId: string, channel: Allocation['channel'], includeSynthetic: boolean) {
   const v = (await tx.get(db.doc(`sanad_vacancies/${vacancyId}`))).data() as Vacancy | undefined;
+  if (v && !jobVisible(v, includeSynthetic)) return { reason: 'synthetic_excluded' } as const;
   if (!v?.eligible || !v.employerId || !v.roleId || v.ambiguousIdentity !== false) return { reason: 'ambiguous_identity' } as const;
   if (!(channel === 'email' ? v.eligibleEmail : v.eligibleKit)) return { reason: 'vacancy_ineligible' } as const;
   const member = v.members?.[sourcePostingId];
   if (!member || !(channel === 'email' ? emailEligible(member) : member.disposition === 'kit' && member.channel === 'site'))
     return { reason: 'source_ineligible' } as const;
   const p = (await tx.get(db.doc(`sanad_postings/${sourcePostingId}`))).data() as Posting | undefined;
+  if (p && !jobVisible(p, includeSynthetic)) return { reason: 'synthetic_excluded' } as const;
   if (!p || p.vacancyId !== vacancyId || p.ambiguousIdentity === true
     || !(channel === 'email' ? emailEligible(p) : p.disposition === 'kit' && p.channel === 'site')) return { reason: 'source_ineligible' } as const;
   let inbox: string | null = null;
@@ -76,7 +81,7 @@ async function readSource(db: Firestore, tx: Transaction, vacancyId: string, sou
     const snaps = others.length ? await tx.getAll(...others.map(id => db.doc(`sanad_postings/${id}`))) : [];
     if (snaps.some(s => {
       const other = s.data() as Posting | undefined;
-      return !other || other.vacancyId !== vacancyId || !emailEligible(other) || other.applyEmail?.trim().toLowerCase() !== inbox;
+      return !other || !jobVisible(other, includeSynthetic) || other.vacancyId !== vacancyId || !emailEligible(other) || other.applyEmail?.trim().toLowerCase() !== inbox;
     })) return { reason: 'conflicting_contacts' } as const;
   } else if (!p.applyUrl) return { reason: 'source_ineligible' } as const;
   return { v, p, inbox, reason: null } as const;
@@ -180,7 +185,8 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     const state = conversation?.state as FunnelState | undefined;
     if (!funnelAllows(state)) return refused('funnel_inactive');
     if (input.channel === 'email' && state!.applyConsent?.decision !== 'granted') return refused('no_apply_consent');
-    const source = await readSource(db, tx, input.vacancyId, input.sourcePostingId, input.channel);
+    const source = await readSource(db, tx, input.vacancyId, input.sourcePostingId, input.channel,
+      simulatorJobScope(scope, conversation?.transport));
     if (source.reason) return refused(source.reason);
     const { v, p, inbox } = source;
     const emp = await readEmployer(db, tx, scope, v.employerId);
@@ -280,6 +286,8 @@ export async function markApproved(db: Firestore, applicationId: string, opts: {
       const item = digest?.items.find(i => i.allocId === a.allocId && i.applicationId === applicationId);
       const auto = conv?.state.autopilot;
       const simOnly = opts.simOnly === true && conv?.transport === 'sim';
+      const includeSynthetic = simulatorJobScope(a.scope, conv?.transport);
+      if (!jobVisible(vacancySnap.data(), includeSynthetic) || !jobVisible(postSnap.data(), includeSynthetic)) return refused('synthetic_excluded');
       if (opts.mode !== 'autopilot' || !conv || conv.purge || !autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })
         || (!simOnly && !inWorkingHours(opts.atMs, hours))
         || !paying(sub, opts.atMs) || (sub!.test ? 'test' : 'live') !== a.scope || (a.scope === 'test' && !config.testScope)
@@ -357,12 +365,13 @@ export async function authoriseSend(db: Firestore, allocId: string, opts: { owne
     if (expired && expired !== 'review') return release(expired);
     const sub = (await tx.get(db.doc(`sanad_subscriptions/${a.convId}`))).data() as Subscription | undefined;
     if (!paying(sub, now) || (sub!.test === true ? 'test' : 'live') !== a.scope) return release('subscription_inactive');
-    const state = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data()?.state as FunnelState | undefined;
+    const conversation = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data();
+    const state = conversation?.state as FunnelState | undefined;
     // STOP, erasure or a withdrawn apply consent end the item for good; a temporary hand-off to the team only waits.
     if (!state || state.stoppedAtMs != null || state.erasureRequestedAtMs != null || state.stage === 'stopped'
       || state.stage === 'erased' || state.applyConsent?.decision !== 'granted') return release('declined');
     if (!funnelAllows(state)) return defer('funnel_paused');
-    const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'email');
+    const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'email', simulatorJobScope(a.scope, conversation?.transport));
     if (source.reason) return release('vacancy_changed');
     const currentEmployer = await resolveCanonicalEmployer(db, tx, source.v.employerId);
     const allocationEmployer = await resolveCanonicalEmployer(db, tx, a.employerId);
@@ -496,11 +505,12 @@ export async function deliverKit(db: Firestore, applicationId: string, opts: { d
     if (a.scope === 'test' && !c.includeTest) return refused('test_excluded');
     const sub = (await tx.get(db.doc(`sanad_subscriptions/${a.convId}`))).data() as Subscription | undefined;
     if (!paying(sub, now) || (sub!.test === true ? 'test' : 'live') !== a.scope) return release('subscription_inactive');
-    const state = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data()?.state as FunnelState | undefined;
+    const conversation = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data();
+    const state = conversation?.state as FunnelState | undefined;
     if (!state || state.stoppedAtMs != null || state.erasureRequestedAtMs != null || state.stage === 'stopped' || state.stage === 'erased')
       return release('declined');
     if (!funnelAllows(state)) return refused('funnel_paused');
-    const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'kit');
+    const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'kit', simulatorJobScope(a.scope, conversation?.transport));
     if (source.reason) return release('vacancy_changed');
     const currentEmployer = await resolveCanonicalEmployer(db, tx, source.v.employerId);
     const allocationEmployer = await resolveCanonicalEmployer(db, tx, a.employerId);

@@ -38,6 +38,7 @@ import { clampLimit, docToJson, guarded, MCP_SCAN_BUDGET, MCP_SCAN_LIMITED_NOTE,
 import { assertConversationWritable, assertMcpDocumentWritable, createMcpVisibilityChecker, isMcpDocumentVisible } from './sanad-policy';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRole } from './oauth';
+import { countMcpJobs, isSanadJobCollection } from './job-visibility';
 
 /* -------------------------------------------------------------------------- */
 /*  Shared schema pieces                                                       */
@@ -420,6 +421,7 @@ function buildBaseQuery(input: {
     const projection = new Set(input.fields);
     if (input.collection === 'gateway_messages') projection.add('privacy');
     if (input.collection === 'gateway_conversations') projection.add('sanad');
+    if (isSanadJobCollection(input.collection)) projection.add('synthetic');
     if (!input.includeDeleted) projection.add('deleted');
     query = query.select(...projection);
   }
@@ -878,6 +880,11 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
             filters: args.filters,
             parentPath: args.parentPath,
           });
+          if (isSanadJobCollection(args.collection)) return {
+            collection: counted.meta.name, collectionGroup: counted.isGroup,
+            count: await countMcpJobs(getAdminDb(), counted.query),
+            note: 'Synthetic simulator jobs are excluded, including when real documents omit the marker. Soft-deleted documents are included.',
+          };
           // Counts stay server-side aggregates: reading every document of a collection group to filter
           // paths would bill one read per document. Credential collections keep no subcollections
           // (sanad_oauth* are flat documents), so a group count can never include them.

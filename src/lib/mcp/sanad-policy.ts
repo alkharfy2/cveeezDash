@@ -1,5 +1,6 @@
 import { getAdminDb } from '@/lib/firebase-admin';
 import { McpToolError } from './errors';
+import { mcpJobVisible } from './job-visibility';
 
 /** Shared ownership boundary for both MCP servers, independent of Sanad flags. */
 export function isSanadProtectedConversation(data: Record<string, unknown>): boolean {
@@ -19,6 +20,7 @@ export function createMcpVisibilityChecker(): (snap: FirebaseFirestore.DocumentS
   const parents = new Map<string, Promise<boolean>>();
   return async (snap) => {
     const parts = snap.ref.path.split('/');
+    if (!mcpJobVisible(parts.at(-2) ?? '', snap.data())) return false;
     for (let i = 0; i < parts.length; i += 2) {
       if (parts[i] !== 'gateway_conversations') continue;
       if (i + 2 === parts.length) {
