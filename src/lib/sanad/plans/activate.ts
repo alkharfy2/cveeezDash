@@ -229,7 +229,7 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
       gatewayConversationId: req.gateway?.conversationId ?? null, session: req.gateway?.session ?? null,
       planId: plan.id, plan, priceEgp: plan.priceEgp, paymentMethod: req.paymentMethod, by: req.by, test, kind, seatTaken,
       status: awaitingApproval ? 'awaiting_approval' : 'reserved', saleId: null,
-      approvedBy: !test && req.isAdmin === true ? { ...req.by, atMs: req.nowMs } : null,
+      approvedBy: !test && req.isAdmin === true ? { uid: req.by.uid, name: req.by.name, atMs: req.nowMs } : null,
       lease: awaitingApproval ? null : { owner, untilMs: req.nowMs + LEASE_MS },
       guaranteeTarget: config.guarantee.target[plan.track], createdAtMs: req.nowMs, updatedAtMs: req.nowMs };
     tx.create(ref, activation); tx.set(subRef, { ...sub, pendingActivationId: activationId,
