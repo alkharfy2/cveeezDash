@@ -20,6 +20,8 @@ export interface ApifyResult {
 /** No retries or provider error bodies: errors cannot expose tokens or public posting text. */
 export async function runApifyActor(actor: string, input: Record<string, unknown>, deps: {
   token: string; fetchImpl?: typeof fetch; baseUrl?: string; timeoutMs?: number;
+  /** Apify's own hard ceiling for this run (pay-per-event). Live-tested 2026-11-29: the run stops charging there. */
+  maxChargeMicroUsd?: number;
 }): Promise<ApifyResult> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const ctrl = new AbortController();
@@ -32,6 +34,10 @@ export async function runApifyActor(actor: string, input: Record<string, unknown
     // Injectable origins must not carry credentials or pre-existing query parameters.
     if (url.username || url.password || url.search || url.hash) return { ok: false, items: [], error: 'invalid_request' };
     url.searchParams.set('timeout', String(Math.max(1, Math.ceil(timeoutMs / 1000))));
+    if (deps.maxChargeMicroUsd !== undefined) {
+      if (!Number.isSafeInteger(deps.maxChargeMicroUsd) || deps.maxChargeMicroUsd <= 0) return { ok: false, items: [], error: 'invalid_request' };
+      url.searchParams.set('maxTotalChargeUsd', (deps.maxChargeMicroUsd / 1_000_000).toFixed(6));
+    }
     timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const res = await (deps.fetchImpl ?? fetch)(url.toString(), {
       method: 'POST', headers: { Authorization: `Bearer ${deps.token.trim()}`, 'Content-Type': 'application/json' },

@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { apiFetch } from '@/lib/api-client';
 import type { MatchPreviewReport } from '@/lib/sanad/match/preview-report';
+import { ROLE_LABEL_AR } from '@/lib/sanad/match/reasons';
 import { TelegramChannels } from './telegram-channels';
 
 interface Bucket { vacancies: number; fresh: number; freshEmail: number; freshKit: number }
@@ -34,6 +35,8 @@ interface Posting {
 }
 
 const LABEL: Record<string, string> = {
+  // Every canonical role (25), so a new role never shows as its raw id; the short labels below override.
+  ...ROLE_LABEL_AR,
   accounting: 'محاسبة', engineering: 'هندسة', other: 'أخرى',
   acc_general: 'محاسب', acc_cost: 'محاسب تكاليف', acc_audit: 'مراجع', eng_civil: 'مهندس مدني', eng_architect: 'معماري',
   eng_mechanical: 'ميكانيكا', eng_electrical: 'كهرباء', eng_site: 'مهندس موقع', eng_technical_office: 'مكتب فني', eng_sales: 'مهندس مبيعات',
