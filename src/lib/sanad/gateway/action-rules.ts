@@ -1,8 +1,10 @@
 import type { SanadRuntime } from '../config';
+import { dogfoodMode, isDogfoodConversation } from '../dogfood';
 
 export type GatewayMode = 'off' | 'transfer_only' | 'live';
 export type ModeratorAction = 'transfer' | 'return';
 export interface ActionConversation {
+  clientPhone?: unknown; clientLid?: unknown;
   channel?: unknown; channelNumberId?: unknown; optedOut?: unknown; lastInboundAt?: unknown;
   sanad?: { owner?: unknown; stopped?: unknown; protected?: unknown; stage?: unknown } | null;
 }
@@ -18,13 +20,18 @@ export function timestampMs(value: unknown): number | null {
   return null;
 }
 export function actionEligibility(input: { conversation: ActionConversation; action: ModeratorAction;
-  allowlisted: boolean; mode: unknown; runtime: SanadRuntime; nowMs: number; role: string }): { eligible: boolean; reasonIfNot?: string } {
+  allowlisted: boolean; mode: unknown; runtime: SanadRuntime; nowMs: number; role: string;
+  env?: Record<string, string | undefined> }): { eligible: boolean; reasonIfNot?: string } {
   const { conversation: c, action, mode, runtime, nowMs } = input;
   const no = (reasonIfNot: string) => ({ eligible: false, reasonIfNot });
   if (!c.channelNumberId || (c.channel && c.channel !== 'gateway')) return no('not_gateway');
   if (!input.allowlisted) return no('session_not_allowed');
   if (mode !== 'transfer_only' && mode !== 'live') return no('session_off');
   if (!runtime.enabled) return no('runtime_disabled');
+  if (dogfoodMode(input.env)) {
+    if (input.role !== 'admin') return no('dogfood_admin_only');
+    if (!isDogfoodConversation(c, input.env)) return no('dogfood_not_staff');
+  }
   // While Sanad is dry its replies are only recorded, so a transferred customer would hear nothing: staff testing only.
   if (runtime.dryRun && input.role !== 'admin') return no('dry_admin_only');
   if (c.optedOut === true) return no('opted_out');
@@ -51,6 +58,10 @@ export function activationEligibility(input: Omit<Parameters<typeof actionEligib
   if (!input.allowlisted) return no('session_not_allowed');
   if (mode !== 'transfer_only' && mode !== 'live') return no('session_off');
   if (!runtime.enabled) return no('runtime_disabled');
+  if (dogfoodMode(input.env)) {
+    if (input.role !== 'admin') return no('dogfood_admin_only');
+    if (!isDogfoodConversation(c, input.env)) return no('dogfood_not_staff');
+  }
   if (runtime.dryRun && input.role !== 'admin') return no('dry_admin_only');
   if (c.optedOut === true) return no('opted_out');
   if (c.sanad?.stopped === true) return no('sanad_stopped');

@@ -99,7 +99,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
         const caps = search?.caps ?? DEFAULT_CAPS.jsearch;
         const previewSearch = search && limits ? { ...search, caps: { ...caps,
           freePool: Math.min(caps.total, limits.jsearchMonthlyRequests) } } : search;
-        return { ok: true, result: await buildFreePreview({ db, nowMs, pool, search: previewSearch }, profile) };
+        return { ok: true, result: await buildFreePreview({ db, nowMs, pool, convId, search: previewSearch }, profile) };
       }
       catch { return { ok: false, error: 'unavailable' }; }
     },

@@ -242,6 +242,8 @@ export interface FunnelState {
     hash: string | null; offered?: { version: number; hash: string; sentAtMs: number }; editRounds: number; failures: number } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
+  /** Customer data, bounded like card edit rounds; replayed only into the first extracted master. */
+  profileCorrections?: string[];
   profileConfirmedAtMs: number | null;
   /** Exact demographics displayed on the latest card; absent on legacy cards. */
   profileDemographics?: (Pick<ExtractedProfile, 'gender' | 'militaryStatus' | 'nationality'> & { confirmed: boolean }) | null;
@@ -315,8 +317,8 @@ export interface HandoffEvent {
 
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string } | ({ kind: 'document' } & MasterDocument);
-export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string }
-  | { ok: false; error: 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' };
+export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string; languageAsk?: string }
+  | { ok: false; error: 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch'; languageAsk?: string };
 
 export interface StepResult {
   state: FunnelState;

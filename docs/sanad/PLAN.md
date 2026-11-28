@@ -1112,7 +1112,9 @@ Operational response: [suspected data breach runbook](INCIDENT.md) (owner contac
 
 ### Phase L — Dogfood · 5 working days
 
-- **Staff only,** on 99 through the ownership allowlist.
+**Runbook: [PHASE_L.md](PHASE_L.md)** (prepared 2026-11-28: owner inputs, switch-on order, day plan, drills, daily S1–S12 check, rollback, log).
+
+- **Staff only,** on 99 through the ownership allowlist (`SANAD_DOGFOOD_IDS`, task L-C).
 - **Email recipients** are replaced by a test inbox, failing closed.
 - **Drills:** kill switch, STOP, revoke, deletion, 99 halt and resume, crash during send, LLM and search caps hit, a CV request handed off by day and at night.
 - **Exit:** zero breaches of S1–S12.

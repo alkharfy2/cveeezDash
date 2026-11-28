@@ -2,6 +2,7 @@ import { persistReachoutTimelock, reachoutHoldUntil } from '@/lib/gateway/waha-t
 import { randomUUID } from 'node:crypto';
 import { FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
 import type { SanadRuntime } from '../config';
+import { dogfoodMode, isDogfoodConversation } from '../dogfood';
 import { sanadIdKey } from '../funnel/ids';
 import { sanadLog } from '../redact';
 import { gatewaySendAddress } from '@/lib/gateway/normalize';
@@ -179,10 +180,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         // Repeated after claimSlot: that awaited call must not hide a STOP, kill or owner change.
         async function check(reserve: boolean, documentSubjectId?: string): Promise<{ conversation: DocumentData; dryRun: boolean } | null> {
           const freshRuntime = await deps.runtimeFresh();
-          // J-T1 stays dry in production, including if the older gateway transport has been enabled.
-          // Loopback/fake test transports can still exercise the real ack/commit path.
-          const runtime = (entry.digestId || entry.summaryId || entry.kitApplicationId) && env.NODE_ENV === 'production' ? { ...freshRuntime, dryRun: true } : freshRuntime;
-          if (!runtime.enabled || runtime.killed) {
+          if (!freshRuntime.enabled || freshRuntime.killed) {
             await finish(entry, owner, { status: 'queued', reason: 'runtime_off' }); stopRun = true; held = true; return null;
           }
           const session = (await db.collection('sanad_gateway_sessions').doc(entry.session).get()).data();
@@ -192,6 +190,10 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           }
           const result = await db.runTransaction(async tx => {
             const conversation = (await tx.get(gatewayFor(entry))).data();
+            const staff = dogfoodMode(env) && !!conversation && isDogfoodConversation(conversation, env);
+            // J-T1 stays dry in production except for allowlisted staff in Phase L. Runtime dry still wins.
+            const runtime = (entry.digestId || entry.summaryId || entry.kitApplicationId) && env.NODE_ENV === 'production' && !staff
+              ? { ...freshRuntime, dryRun: true } : freshRuntime;
             const sanad = conversation?.sanad as GatewaySanadField | undefined;
             const stop = sanad?.stopInboundAtMs ?? sanad?.stopRequestedAtMs;
             const erasure = sanad?.erasureInboundAtMs ?? sanad?.erasureRequestedAtMs;
@@ -204,6 +206,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             if (!reason && stopAt !== null && triggerAtMs <= stopAt && entry.control !== 'stop') reason = 'stopped';
             if (!reason && erasedAt !== null && triggerAtMs <= erasedAt && entry.control !== 'erasure') reason = 'erased';
             if (!reason && conversation?.optedOut === true && stopAt === null) reason = 'opted_out';
+            if (!reason && dogfoodMode(env) && !staff) reason = 'dogfood_not_staff';
             if (!reason && entry.document && documentSubjectId !== undefined) {
               const [conv, file, subject] = await Promise.all([
                 tx.get(db.collection('sanad_conversations').doc(entry.convId)),

@@ -8,6 +8,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { apiFetch } from '@/lib/api-client';
 import type { ConversationItem } from '../conversation-list';
 import { SanadActivateButton, sanadSubscriptionChip, useSanadActivation } from './sanad-activate';
+import { dogfoodReasonText } from './sanad-reasons';
 
 interface SanadSnapshot {
   eligible: boolean; action: 'transfer' | 'return'; reasonIfNot?: string; sessionMode: string;
@@ -67,9 +68,10 @@ export function useSanadControl(conversationId: string | undefined, channel: str
 }
 export function SanadControl({ control, compact = false }: { control: ReturnType<typeof useSanadControl>; compact?: boolean }) {
   const { t, language } = useLanguage(), { data, error, pending, act, activation } = control;
-  if (!data) return error === null ? null : <p role="alert" className="break-words text-xs text-destructive">{error || t('inbox.sanad.error')}</p>;
+  if (!data) return error === null ? null : <p role="alert" className="break-words text-xs text-destructive">{dogfoodReasonText(error) || error || t('inbox.sanad.error')}</p>;
+  const staffReason = dogfoodReasonText(data.reasonIfNot) || dogfoodReasonText(activation.data?.reasonIfNot);
   const canActivate = !!activation.data && (activation.data.eligible || !!activation.data.pendingActivation || !!activation.data.activationNotice);
-  if (!data.eligible && !data.sanad && !canActivate) return null;
+  if (!data.eligible && !data.sanad && !canActivate) return staffReason ? <p className="text-xs text-muted-foreground">{staffReason}</p> : null;
   const chip = sanadSubscriptionChip(activation, t, language);
   const detail = data?.sanad?.handoff?.reason ?? data?.sanad?.stage;
   const detailKey = detail ? `inbox.sanad.detail.${detail}` : '';
@@ -85,7 +87,8 @@ export function SanadControl({ control, compact = false }: { control: ReturnType
       </Button>}
       {canActivate && <SanadActivateButton activation={activation} />}
     </div>
-    {error !== null && <p role="alert" className="break-words text-xs text-destructive">{error || t('inbox.sanad.error')}</p>}
+    {staffReason && <p className="text-xs text-muted-foreground">{staffReason}</p>}
+    {error !== null && <p role="alert" className="break-words text-xs text-destructive">{dogfoodReasonText(error) || error || t('inbox.sanad.error')}</p>}
   </div>;
   if (!compact) return row;
   return <Popover><PopoverTrigger asChild>

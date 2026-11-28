@@ -14,9 +14,11 @@ import { appliedKey, customerDayKey, scopedKey } from './keys';
 import { readEmployer } from './ledger';
 import { ALLOC_COL, type VacancyLedger } from './types';
 import { customerKillRef } from '../safety/kill';
+import { jobVisible } from '../jobs/visibility';
 
 interface Member { disposition: string; channel: string | null }
 interface Posting extends Member {
+  synthetic?: boolean;
   vacancyId: string; applyEmail?: string; applyUrl?: string; lastSeenMs?: number; ambiguousIdentity?: boolean;
 }
 const emailMember = (m: Member) => m.channel === 'email' && ['email_auto', 'email_needs_approval'].includes(m.disposition);
@@ -87,7 +89,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
 
   async function buildJob(i: number): Promise<AllocationJob | null> {
     const data = vacancies[i].data();
-    if (!data) return null;
+    if (!data || !jobVisible(data)) return null;
     const job = matchJobFromVacancy(matched[i].job.vacancyId, data);
     if (!job.eligible || job.ambiguousIdentity || !job.employer.id || !job.roleId
       || job.roleId !== matched[i].job.roleId || job.employer.id !== matched[i].job.employer.id) return null;
@@ -100,7 +102,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
     const postings = await getAll(members.map(([id]) => db.doc(`sanad_postings/${id}`)));
     const eligible = members.flatMap(([id, member], n) => {
       const posting = postings[n].data() as Posting | undefined;
-      return posting && posting.vacancyId === job.vacancyId && posting.ambiguousIdentity !== true
+      return posting && jobVisible(posting) && posting.vacancyId === job.vacancyId && posting.ambiguousIdentity !== true
         && ((emailMember(member) && emailMember(posting)) || (kitMember(member) && kitMember(posting))) ? [{ id, posting }] : [];
     }).sort(byLatest);
     const emails = eligible.filter(p => emailMember(p.posting));

@@ -6,12 +6,15 @@ import { FUNNEL_LIMITS } from '../funnel/types';
 import type { MasterCv, MasterOutcome } from './types';
 import { finishMaster, validateMaster } from './master';
 import { clauseSlots } from './structure';
-import { applyCorrectionOps, correctionTargetsBound, renderCorrectionChanges, CorrectionOpSchema } from './correct-ops';
+import { applyCorrectionOps, correctionTargetsBound, renderCorrectionChanges, CorrectionOpSchema, type CorrectionLanguageAsk } from './correct-ops';
+import { masterCorrectionLanguageAsk } from '../funnel/copy';
 
 const schema = z.object({ ops: z.array(CorrectionOpSchema).min(1).max(20) }).strict();
 const { $schema: _dialect, ...jsonSchema } = zodToJsonSchema(schema, { $refStrategy: 'none' });
+export type CorrectionOutcome = Extract<MasterOutcome, { ok: false }>
+  | (Extract<MasterOutcome, { ok: true }> & { languageAsk?: string });
 export async function applyMasterCorrection(deps: ExtractDeps, master: MasterCv, correctionText: string,
-  opts: { dataClass: 'customer' | 'public' }): Promise<MasterOutcome> {
+  opts: { dataClass: 'customer' | 'public' }): Promise<CorrectionOutcome> {
   if (validateMaster(master).length) return { ok: false, error: 'invalid_output' };
   const correction = correctionText.slice(0, FUNNEL_LIMITS.maxCorrectionChars);
   if (!correction.trim()) return { ok: false, error: 'precheck' };
@@ -33,9 +36,14 @@ Optional after must be an existing clause in the same list.`,
   void opts;
   if (!result.value) return { ok: false, error: result.error === 'invalid_request' ? 'unreadable' : result.error ?? 'unavailable' };
   if (!correctionTargetsBound(master, result.value.ops, correction)) return { ok: false, error: 'ambiguous_target' };
-  const updated = structuredClone(master), changes: string[] = [];
-  if (!applyCorrectionOps(updated, result.value.ops, correction, changes)) return { ok: false, error: 'invalid_output' };
+  const updated = structuredClone(master), changes: string[] = [], propagated: string[] = [], asks: CorrectionLanguageAsk[] = [];
+  if (!applyCorrectionOps(updated, result.value.ops, correction, changes, asks, propagated)) return { ok: false, error: 'invalid_output' };
+  const languageAsk = asks.map(a => masterCorrectionLanguageAsk(a.lang, a.text)).join('\n');
+  if (!changes.length && languageAsk) return { ok: true, master, languageAsk };
   updated.version++;
   finishMaster(updated);
-  return validateMaster(updated).length || updated.hash === master.hash ? { ok: false, error: 'invalid_output' } : { ok: true, master: updated, changes: renderCorrectionChanges(changes) };
+  // Direct operations keep the existing compact summary; every consistency change is visible.
+  const renderedChanges = [renderCorrectionChanges(changes.slice(0, changes.length - propagated.length)), ...propagated].filter(Boolean).join('\n');
+  return validateMaster(updated).length || updated.hash === master.hash ? { ok: false, error: 'invalid_output' }
+    : { ok: true, master: updated, changes: renderedChanges, ...(languageAsk ? { languageAsk } : {}) };
 }

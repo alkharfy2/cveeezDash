@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { apiFetch } from '@/lib/api-client';
+import { dogfoodReasonText } from './sanad-reasons';
 
 type Track = 'engineering' | 'accounting';
 interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; sellable: boolean }
@@ -99,8 +100,8 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
       setOpen(false); activationKey.current = newKey(); setConfirmed(false);
     }
   }
-  const errorText = error && (error.code === 'pending' ? t('inbox.sanad.activate.pending')
-    : `${t(KNOWN_ERRORS.includes(error.code) ? `inbox.sanad.activate.error.${error.code}` : 'inbox.sanad.activate.error.generic')}${error.detail ? ` — ${error.detail}` : ''}`);
+  const errorText = error && (dogfoodReasonText(error.code) || (error.code === 'pending' ? t('inbox.sanad.activate.pending')
+    : `${t(KNOWN_ERRORS.includes(error.code) ? `inbox.sanad.activate.error.${error.code}` : 'inbox.sanad.activate.error.generic')}${error.detail ? ` — ${error.detail}` : ''}`));
   if (pendingActivation) return <div className="flex flex-wrap items-center gap-2">
     <span className="text-xs text-muted-foreground">{t(pendingActivation.status === 'awaiting_approval'
       ? 'inbox.sanad.activate.awaiting_approval' : 'inbox.sanad.activate.pending')}</span>

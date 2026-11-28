@@ -14,6 +14,7 @@ Rows marked `manual` are not code properties. They are proven in Phase L (dogfoo
 
 | ID | Requirement | Test file | Case |
 |---|---|---|---|
+| L6 | Phase L staff allowlist enforced at dispatch; production daily sends stay dry outside dogfood | `sanad-emu-dogfood.test.ts` | `L6 dogfood refuses non-staff dispatch, sends staff, and keeps production daily dry outside dogfood` |
 | R1 | Job intake and supply counter | `sanad-emu-pool.test.ts` | `report: eligible only; dual-channel vacancy once; seats follow each guarantee` |
 | R1 | Automatic sources go through the B6 checks | `sanad-jsearch.test.ts` | `fixture jobs: curated trust required for auto; kit / needs-approval / drop exactly as the B6 table says` |
 | R2 | Consent comes before any processing; stored with its version | `sanad-funnel-engine.test.ts` | `consent precedes all processing; refusals purge pending files and allow explicit re-consent` |

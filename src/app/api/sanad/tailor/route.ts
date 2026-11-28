@@ -35,6 +35,7 @@ export async function GET(request: NextRequest) {
   try {
     const params = request.nextUrl.searchParams, view = params.get('view'), db = getAdminDb();
     if (view === 'fixtures') {
+      // Admin demo intentionally includes fictional simfx_ postings; these are not live supply or customer previews.
       const recent = await db.collection('sanad_postings').orderBy('createdAt', 'desc').limit(20)
         .select('title', 'employerName', 'confidential', 'description').get();
       return reply({ fixtures: MASTER_CV_FIXTURES.map(f => ({ id: f.id, label: f.golden.name ?? f.id })),
@@ -90,6 +91,7 @@ export async function POST(request: NextRequest) {
     if (!MASTER_CV_FIXTURES.some(f => f.id === input.fixtureId)) return invalid();
     const post = input.post.kind === 'fixture' ? JOB_POST_FIXTURES.find(p => p.id === input.post.id) : null;
     if (input.post.kind === 'fixture' && !post) return invalid();
+    // Admin demo intentionally accepts fictional simfx_ postings here too.
     const posting = input.post.kind === 'posting' ? await db.collection('sanad_postings').doc(input.post.id).get() : null;
     if (posting && !posting.exists) return notFound();
     const data = posting?.data();

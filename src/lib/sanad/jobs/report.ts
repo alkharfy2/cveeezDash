@@ -87,6 +87,7 @@ export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 30
   const WINDOW = 30 * 86_400_000;
   for (const d of snap.docs) {
     const v = d.data();
+    if (v.synthetic === true) continue;
     r.totalVacancies++;
     if (v.ambiguousIdentity) { r.ambiguous++; continue; } // never allocated → not supply
     if (!v.eligible) { r.ineligible++; continue; }

@@ -12,11 +12,14 @@ import type { SanadMatchProfile } from '../match/types';
 import { sanadLog } from '../redact';
 import { containsContact, scrubContacts } from './scrub';
 import type { PreviewItem, PreviewResult } from './types';
+import { jobVisible } from '../jobs/visibility';
 
 export interface PreviewDeps {
   db: Firestore;
   nowMs: number;
   pool: BudgetPool;
+  /** Read stored identity before permitting simulator-only public supply. */
+  convId?: string;
   /** JSearch top-up for missing (role, city) pairs; omitted → cache only. */
   search?: { apiKey: string; baseUrl?: string; fetchImpl?: typeof fetch; caps?: BudgetCaps; deadlineMs?: number };
 }
@@ -26,8 +29,10 @@ const ELIGIBLE = ['email_auto', 'email_needs_approval', 'kit'];
 /** Free proof of matching: shared cache, optional budgeted top-up, at most one checked contact. */
 export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchProfile): Promise<PreviewResult> {
   const { db, nowMs } = deps;
+  const conversation = deps.convId ? (await db.doc(`sanad_conversations/${deps.convId}`).get()).data() : null;
+  const includeSynthetic = conversation?.transport === 'sim' && conversation.state?.synthetic === true;
   const policy = await loadMatchPolicy(db);
-  const rank = async () => rankJobsForProfile(profile, (await loadRecentMatchJobs(db, nowMs)).jobs,
+  const rank = async () => rankJobsForProfile(profile, (await loadRecentMatchJobs(db, nowMs, { includeSynthetic })).jobs,
     { nowMs, policy, mode: 'preview' });
   let ranked = await rank();
   let searchedPairs = 0;
@@ -52,6 +57,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   const top = ranked.slice(0, 3);
   const evidence = await Promise.all(top.map(async (result) => {
     const vacancy = (await db.doc(`${COL.vacancies}/${result.vacancyId}`).get()).data();
+    if (!jobVisible(vacancy, includeSynthetic)) return null;
     const members = (vacancy?.members ?? {}) as Record<string, { disposition?: unknown }>;
     const ids = Object.keys(members).filter((id) => ELIGIBLE.includes(String(members[id]?.disposition)))
       .sort().slice(0, 10);
@@ -61,7 +67,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     let email: string | null = null;
     for (const snapshot of postings) {
       const p = snapshot.data();
-      if (!p) continue;
+      if (!p || !jobVisible(p, includeSynthetic)) continue;
       if (employer === null && p.confidential !== true && typeof p.employerName === 'string' && p.employerName.trim()) {
         employer = p.employerName;
       }
@@ -71,12 +77,13 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     }
     return { employer, url, email };
   }));
-  const siteIndex = evidence.findIndex((e) => e.url !== null);
-  const contactIndex = siteIndex >= 0 ? siteIndex : evidence.findIndex((e) => e.email !== null);
-  const items = top.map((result, index): PreviewItem => {
+  const siteIndex = evidence.findIndex((e) => e?.url != null);
+  const contactIndex = siteIndex >= 0 ? siteIndex : evidence.findIndex((e) => e?.email != null);
+  const items = top.flatMap((result, index): PreviewItem[] => {
     const { job } = result;
     const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
     const proof = evidence[index];
+    if (!proof) return [];
     const item: PreviewItem = {
       rank: index + 1, vacancyId: result.vacancyId,
       titleAr: scrubContacts(job.title) || roleLabel,
@@ -95,7 +102,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       item.reasonsAr = [];
       sanadLog.warn('preview', 'Contact detected in preview display fields', { vacancyId: item.vacancyId });
     }
-    return item;
+    return [item];
   });
   return { status: items.length ? 'shown' : 'none', items, searchedPairs, cacheOnly };
 }
