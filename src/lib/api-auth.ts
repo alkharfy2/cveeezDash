@@ -41,7 +41,7 @@ interface GuardUser extends AccessConfig { role?: string; name?: string; isActiv
 // Firebase Auth revocation/disablement, cached separately for at most the same 60 seconds.
 const guardUserCache = new Map<string, { at: number; value: GuardUser }>();
 const GUARD_USER_TTL_MS = 60_000;
-const guardAuthCache = new Map<string, { at: number; authTime: number; valid: Promise<boolean> }>();
+const guardAuthCache = new Map<string, { at: number; valid: Promise<boolean | null> }>();
 
 async function verifyGuardToken(token: string, checkRevoked: boolean) {
   // Always verify this token's signature and expiry before trusting its uid or auth_time.
@@ -49,17 +49,34 @@ async function verifyGuardToken(token: string, checkRevoked: boolean) {
   const decoded = await auth.verifyIdToken(token);
   if (!checkRevoked) return decoded;
 
-  let hit = guardAuthCache.get(decoded.uid);
-  if (!hit || Date.now() - hit.at >= GUARD_USER_TTL_MS) {
+  const key = `${decoded.uid}:${decoded.auth_time}`;
+  const now = Date.now();
+  let hit = guardAuthCache.get(key);
+  if (!hit || now - hit.at >= GUARD_USER_TTL_MS) {
     hit = {
-      at: Date.now(), authTime: decoded.auth_time,
-      valid: auth.verifyIdToken(token, true).then(() => true, () => false),
+      at: now,
+      valid: auth.verifyIdToken(token, true).then(() => true, (error: unknown) => {
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        return code === 'auth/id-token-revoked' || code === 'auth/user-disabled'
+          || code === 'auth/user-not-found' ? false : null;
+      }),
     };
-    guardAuthCache.set(decoded.uid, hit);
+    guardAuthCache.set(key, hit);
+    if (guardAuthCache.size > 500) {
+      for (const [cachedKey, entry] of guardAuthCache) {
+        if (now - entry.at >= GUARD_USER_TTL_MS) guardAuthCache.delete(cachedKey);
+      }
+      // Also bound memory when more than 500 sessions are checked within one TTL.
+      for (const cachedKey of guardAuthCache.keys()) {
+        if (guardAuthCache.size <= 500) break;
+        guardAuthCache.delete(cachedKey);
+      }
+    }
   }
-  // A newer login passing its check must not admit an older, possibly revoked session.
-  // Conservatively reject older sessions until the cache expires rather than add Auth lookups.
-  if (decoded.auth_time < hit.authTime || !await hit.valid) return null;
+  const valid = await hit.valid;
+  // Infrastructure failures deny only this request; the next request must retry Auth.
+  if (valid === null && guardAuthCache.get(key) === hit) guardAuthCache.delete(key);
+  if (!valid) return null;
   return decoded;
 }
 
@@ -249,7 +266,9 @@ export async function requireTaskActorOrSecret(request: Request, taskId: string)
 
 export function invalidateGuardUser(uid: string) {
   guardUserCache.delete(uid);
-  guardAuthCache.delete(uid);
+  for (const key of guardAuthCache.keys()) {
+    if (key.startsWith(`${uid}:`)) guardAuthCache.delete(key);
+  }
 }
 
 export const requireCapability = createCapabilityGuard({
