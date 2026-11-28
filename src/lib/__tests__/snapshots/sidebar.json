@@ -329,6 +329,116 @@
     ]
   },
   {
+    "id": "sanad",
+    "title": "sidebar.sanad",
+    "collapsible": true,
+    "defaultCollapsed": true,
+    "visibleToRoles": [
+      "admin"
+    ],
+    "items": [
+      {
+        "id": "sanad-sim",
+        "label": "sidebar.sanad_sim",
+        "icon": "FlaskConical",
+        "href": "/dashboard/sanad/sim",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
+        "id": "sanad-plans",
+        "label": "sidebar.sanad_plans",
+        "icon": "Wallet",
+        "href": "/dashboard/sanad/plans",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
+        "id": "sanad-gateway",
+        "label": "sidebar.sanad_gateway",
+        "icon": "Smartphone",
+        "href": "/dashboard/sanad/gateway",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
+        "id": "sanad-supply",
+        "label": "sidebar.sanad_supply",
+        "icon": "Briefcase",
+        "href": "/dashboard/sanad/supply",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
+        "id": "sanad-tailor",
+        "label": "sidebar.sanad_tailor",
+        "icon": "FileText",
+        "href": "/dashboard/sanad/tailor",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
+        "id": "sanad-allocations",
+        "label": "sidebar.sanad_allocations",
+        "icon": "Shuffle",
+        "href": "/dashboard/sanad/allocations",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
+        "id": "sanad-daily",
+        "label": "sidebar.sanad_daily",
+        "icon": "CalendarClock",
+        "href": "/dashboard/sanad/daily",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
+        "id": "sanad-gmail",
+        "label": "sidebar.sanad_gmail",
+        "icon": "Mail",
+        "href": "/dashboard/sanad/gmail",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
+        "id": "sanad-safety",
+        "label": "sidebar.sanad_safety",
+        "icon": "ShieldAlert",
+        "href": "/dashboard/sanad/safety",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      },
+      {
+        "id": "sanad-review",
+        "label": "sidebar.sanad_review",
+        "icon": "Star",
+        "href": "/dashboard/sanad/review",
+        "capabilities": [
+          "inbox.view"
+        ]
+      },
+      {
+        "id": "sanad-metrics",
+        "label": "sidebar.sanad_metrics",
+        "icon": "BarChart3",
+        "href": "/dashboard/sanad/metrics",
+        "capabilities": [
+          "settings.funnel"
+        ]
+      }
+    ]
+  },
+  {
     "id": "settings",
     "title": "nav.settings",
     "collapsible": true,

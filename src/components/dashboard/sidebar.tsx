@@ -25,6 +25,7 @@ import {
   ChevronDown, ClipboardCheck, Zap,
   ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Inbox, FileSpreadsheet, Wallet, GraduationCap,
   Workflow, Star, CalendarClock,
+  FlaskConical, Smartphone, Briefcase, Shuffle, Mail, ShieldAlert,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -116,6 +117,21 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'receivables',           label: 'sidebar.receivables',  icon: AlertTriangle,     href: '/dashboard/receivables' },
     { id: 'payment-verification',  label: 'sidebar.payment_verification', icon: ClipboardCheck,    href: '/dashboard/payment-verification' },
     { id: 'sms-payments', label: 'sidebar.sms_payments', icon: FileText, href: '/dashboard/sms-payments' },
+  ] },
+  // Sanad staff tools. Admin-only as a section: «مراجعة جودة سند» opens for moderators too (routes.ts), but its
+  // reviewers reach it by link until the owner names them.
+  { id: 'sanad', title: 'sidebar.sanad', collapsible: true, defaultCollapsed: true, visibleToRoles: ['admin'], items: [
+    { id: 'sanad-sim',         label: 'sidebar.sanad_sim',         icon: FlaskConical,  href: '/dashboard/sanad/sim' },
+    { id: 'sanad-plans',       label: 'sidebar.sanad_plans',       icon: Wallet,        href: '/dashboard/sanad/plans' },
+    { id: 'sanad-gateway',     label: 'sidebar.sanad_gateway',     icon: Smartphone,    href: '/dashboard/sanad/gateway' },
+    { id: 'sanad-supply',      label: 'sidebar.sanad_supply',      icon: Briefcase,     href: '/dashboard/sanad/supply' },
+    { id: 'sanad-tailor',      label: 'sidebar.sanad_tailor',      icon: FileText,      href: '/dashboard/sanad/tailor' },
+    { id: 'sanad-allocations', label: 'sidebar.sanad_allocations', icon: Shuffle,       href: '/dashboard/sanad/allocations' },
+    { id: 'sanad-daily',       label: 'sidebar.sanad_daily',       icon: CalendarClock, href: '/dashboard/sanad/daily' },
+    { id: 'sanad-gmail',       label: 'sidebar.sanad_gmail',       icon: Mail,          href: '/dashboard/sanad/gmail' },
+    { id: 'sanad-safety',      label: 'sidebar.sanad_safety',      icon: ShieldAlert,   href: '/dashboard/sanad/safety' },
+    { id: 'sanad-review',      label: 'sidebar.sanad_review',      icon: Star,          href: '/dashboard/sanad/review' },
+    { id: 'sanad-metrics',     label: 'sidebar.sanad_metrics',     icon: BarChart3,     href: '/dashboard/sanad/metrics' },
   ] },
   { id: 'settings', title: 'nav.settings', collapsible: true, defaultCollapsed: true, items: [
     { id: 'users',      label: 'nav.users',       icon: Users,     href: '/dashboard/users' },
