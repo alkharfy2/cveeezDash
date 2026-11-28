@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
     const id = request.nextUrl.searchParams.get('id');
     if (id !== null) {
       if (!/^[A-Za-z0-9_-]{1,240}$/.test(id)) return NextResponse.json({ error: 'invalid_input' }, { status: 400 });
-      const detail = await reviewDetail(db, id);
+      const detail = await reviewDetail(db, id, { by: ctx.op.uid, nowMs });
       return detail ? NextResponse.json(detail, noStore) : NextResponse.json({ error: 'not_found' }, { status: 404 });
     }
     const [queue, jobs, staff] = await Promise.all([reviewQueue(db, nowMs), jobAuditQueue(db, nowMs, config),

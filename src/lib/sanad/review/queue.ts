@@ -36,13 +36,18 @@ export async function reviewQueue(db: Firestore, nowMs: number) {
   return { items, truncated: snap.size >= QUEUE_SCAN };
 }
 
-export async function reviewDetail(db: Firestore, applicationId: string) {
+export const REVIEW_ACCESSES = 'sanad_review_accesses';
+export async function reviewDetail(db: Firestore, applicationId: string, access?: { by: string; nowMs: number }) {
   const record = (await db.collection(SANAD_TAILORED_COLLECTION).doc(applicationId).get()).data() as TailoredRecord | undefined;
   if (!record || record.status !== 'needs_review') return null;
   const [view, post, master] = await Promise.all([tailoredRecord(db, applicationId),
     db.doc(`sanad_postings/${record.postingId}`).get(), db.collection(SANAD_CV_MASTERS_COLLECTION).doc(record.convId).get()]);
   if (!view) return null;
   const p = post.data(), m = master.data() as MasterDoc | undefined;
+  // A detail view may issue a PDF link; this records access to the detail, not a PDF download.
+  // Await persistence before returning any customer content to the route.
+  if (access) await db.collection(REVIEW_ACCESSES).add({ by: access.by, applicationId,
+    subjectId: record.subjectId, atMs: access.nowMs });
   return { ...view, contentHash: record.contentHash, reviewReasons: record.reviewReasons, scope: record.scope,
     post: p ? { title: p.title ?? '', employerName: p.confidential ? null : p.employerName ?? null, city: p.city ?? null,
       applyEmail: p.applyEmail ?? null, applyUrl: p.applyUrl ?? null, description: typeof p.description === 'string' ? p.description.slice(0, 6000) : '' } : null,

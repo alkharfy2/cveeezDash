@@ -11,8 +11,8 @@
  * `firestore.indexes.json`). See `MCP_DATA_MODEL.md` at the repo root for the
  * human-readable version of this table.
  *
- * 144 live Firestore paths are represented (135 top-level + 9 subcollection
- * paths) by 142 entries below: the three `notes`
+ * 145 live Firestore paths are represented (136 top-level + 9 subcollection
+ * paths) by 143 entries below: the three `notes`
  * subcollections (`whatsapp_conversations`, `sales_whatsapp_conversations`,
  * `gateway_conversations`) share one registry entry because they are written by
  * one parametrized helper and registry names must be unique.
@@ -2363,6 +2363,14 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     defaultOrderBy: '__name__',
   },
 
+  {
+    name: 'sanad_review_accesses', scope: 'top',
+    purpose: 'Metadata-only reviewer detail access proof retained for 30 days.',
+    keyFields: { by: 'string', applicationId: 'string', subjectId: 'string', atMs: 'number' },
+    sensitivity: ['PII'], readable: false, write: 'locked',
+    lockReason: 'only authorized review detail access may append proof; only the retention purge may delete it',
+    defaultOrderBy: 'atMs',
+  },
   {
     name: 'sanad_file_subjects', scope: 'top',
     purpose: 'Subject revocation barriers checked transactionally before creating or activating private files.',

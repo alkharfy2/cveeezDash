@@ -33,7 +33,7 @@ const sanad = [
 ] as const;
 const sanadPrivate = [
   'sanad_subscriptions', 'sanad_activations', 'sanad_allocations',
-  'sanad_waitlist', 'sanad_files', 'sanad_file_subjects',
+  'sanad_waitlist', 'sanad_files', 'sanad_file_subjects', 'sanad_review_accesses',
 ] as const;
 
 async function main() {
@@ -86,7 +86,7 @@ async function main() {
     assert.equal(meta.write, 'locked', meta.name);
     assert(meta.lockReason?.trim(), `${meta.name} needs a concrete write lock reason`);
     const sensitivity = ['sanad_subscriptions', 'sanad_activations'].includes(meta.name) ? ['FIN', 'PII']
-      : ['sanad_files', 'sanad_file_subjects', 'sanad_waitlist', 'sanad_allocations'].includes(meta.name) ? ['PII'] : ['INT'];
+      : ['sanad_files', 'sanad_file_subjects', 'sanad_waitlist', 'sanad_allocations', 'sanad_review_accesses'].includes(meta.name) ? ['PII'] : ['INT'];
     assert.deepEqual(meta.sensitivity, sensitivity, meta.name);
     assert(meta.defaultOrderBy, `${meta.name} needs a default order`);
     if (meta.defaultOrderBy !== '__name__') assert(meta.keyFields[meta.defaultOrderBy], `${meta.name}: describe the ordering field`);
