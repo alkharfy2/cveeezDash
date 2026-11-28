@@ -35,7 +35,7 @@ import {
   type McpCollectionMeta,
 } from './registry';
 import { clampLimit, docToJson, guarded, toPlainJson } from './serialize';
-import { assertConversationWritable, assertMcpDocumentWritable, isMcpDocumentVisible } from './sanad-policy';
+import { assertConversationWritable, assertMcpDocumentWritable, createMcpVisibilityChecker, isMcpDocumentVisible } from './sanad-policy';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRole } from './oauth';
 
@@ -483,6 +483,7 @@ async function runPagedQuery(
   // a protected document id/path as the pagination cursor.
   let snap: FirebaseFirestore.QuerySnapshot;
   let kept: FirebaseFirestore.QueryDocumentSnapshot[];
+  const isVisible = createMcpVisibilityChecker();
   do {
     snap = await q.limit(fetchLimit).get();
     kept = [];
@@ -490,7 +491,7 @@ async function runPagedQuery(
       try { assertPathAllowed(doc.ref.path); }
       catch { continue; }
       if (!opts.includeDeleted && doc.get('deleted') === true) continue;
-      if (!await isMcpDocumentVisible(doc)) continue;
+      if (!await isVisible(doc)) continue;
       kept.push(doc);
     }
     if (kept.length || snap.size < fetchLimit) break;
@@ -640,11 +641,12 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
         const secrets = new Set(meta.secretFields ?? []);
         const seen = new Map<string, { types: Set<string>; present: number }>();
         let sampledDocs = 0;
+        const isVisible = createMcpVisibilityChecker();
 
         for (const doc of snap.docs) {
           try { assertPathAllowed(doc.ref.path); }
           catch { continue; }
-          if (!await isMcpDocumentVisible(doc)) continue;
+          if (!await isVisible(doc)) continue;
           sampledDocs++;
           const data = doc.data() as Record<string, unknown>;
           for (const [key, value] of Object.entries(data)) {

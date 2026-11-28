@@ -299,6 +299,33 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
   };
   useDb(db);
 
+  const { createMcpVisibilityChecker } = require(resolve('src/lib/mcp/sanad-policy.ts')) as typeof import('../mcp/sanad-policy');
+  reset();
+  // Concurrent checks share the in-flight promise, including hidden/missing parents.
+  for (const [id, visible] of [['public', true], ['protected', false], ['owned', false], ['missing', true]] as const) {
+    accesses.length = 0;
+    const isVisible = createMcpVisibilityChecker();
+    const messages = Array.from({ length: 50 }, (_, i) => snapshot(`gateway_conversations/${id}/messages/${i}`));
+    assert.deepEqual(await Promise.all(messages.map(snap => isVisible(snap as unknown as DocumentSnapshot))), Array(50).fill(visible));
+    assert.deepEqual(accesses, [`gateway_conversations/${id}`], '50 messages under one parent read it exactly once');
+  }
+  accesses.length = 0;
+  const isVisible = createMcpVisibilityChecker();
+  for (const id of ['public', 'protected', 'owned']) {
+    assert.equal(await isVisible(snapshot(`gateway_conversations/${id}`) as unknown as DocumentSnapshot), id === 'public');
+  }
+  assert.deepEqual(accesses, [] as string[], 'conversation snapshots use their own data without parent reads');
+  const message = snapshot('gateway_conversations/public/messages/0') as unknown as DocumentSnapshot;
+  assert.equal(await isVisible(message), true);
+  rows.set('gateway_conversations/public', { ...base, sanad: { protected: true } });
+  assert.equal(await createMcpVisibilityChecker()(message), false, 'a new call rechecks parent visibility');
+  assert.equal(accesses.length, 2, 'parent visibility is not cached across calls');
+  const failure = new Error('fake parent read failure');
+  useDb({ doc: () => ({ get: async () => { throw failure; } }) });
+  await assert.rejects(createMcpVisibilityChecker()(message), error => error === failure, 'parent read errors propagate unchanged');
+  useDb(db);
+  console.log('✓ MCP visibility memo: 50 messages share one parent read, own snapshots need none, calls stay isolated and errors propagate');
+
   // No provider, storage, or outbound-save implementation may run in this suite.
   const savedModules = new Map<string, NodeModule | undefined>();
   const mock = (file: string, exports: Record<string, unknown>) => {
@@ -402,6 +429,19 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
         const privateMessage = await data('read_document', { collection: 'gateway_messages', id: 'private' });
         assert.equal(privateMessage.document._redacted, true, 'retain the independent message privacy filter');
         assert(!JSON.stringify(privateMessage).includes('PRIVATE-MESSAGE'));
+
+        // Exercise the generic list/query/sample loops with repeated parent paths.
+        for (let i = 0; i < 50; i++) {
+          rows.set(`gateway_conversations/public/notes/${i}`, { text: 'public note' });
+        }
+        for (const name of ['read_collection', 'query_collection', 'describe_collection']) {
+          for (const id of ['public', 'protected']) {
+            accesses.length = 0;
+            const result = await data(name, { collection: 'notes', parentPath: `gateway_conversations/${id}`, limit: 50, sampleSize: 10 });
+            assert.equal(accesses.filter(path => path === `gateway_conversations/${id}`).length, 1, `${role} ${name}: one parent read per call`);
+            if (name !== 'describe_collection') assert.equal(result.items.length, id === 'public' ? 50 : 0);
+          }
+        }
 
         if (role === 'admin') {
           for (const id of privateIds) {

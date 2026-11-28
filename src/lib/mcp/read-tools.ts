@@ -33,7 +33,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { McpToolError } from './errors';
 import { assertMcpDocumentId, getCollectionMeta, type McpCollectionMeta } from './registry';
 import { clampLimit, docToJson, guarded } from './serialize';
-import { isMcpDocumentVisible } from './sanad-policy';
+import { createMcpVisibilityChecker, isMcpDocumentVisible } from './sanad-policy';
 
 // ────────────────────────────────────────────────────────────────────────────
 // Shared constants
@@ -305,13 +305,14 @@ async function fetchPage(opts: FetchPageOptions): Promise<PageResult> {
   let lastVisibleId: string | null = null;
   let scanned = 0;
   let scanExhausted = false;
+  const isVisible = createMcpVisibilityChecker();
   do {
     const snap = await query.limit(fetchCount).get();
     scanned += snap.size;
     scanExhausted = snap.size < fetchCount;
     for (const doc of snap.docs) {
       lastScannedId = doc.id;
-      if (!await isMcpDocumentVisible(doc)) continue;
+      if (!await isVisible(doc)) continue;
       lastVisibleId = doc.id;
       if (!opts.includeDeleted && doc.get('deleted') === true) continue;
       const json = stripAlwaysSecret(docToJson(doc, opts.meta));
@@ -821,8 +822,9 @@ function registerBusinessTools(server: McpServer): void {
           });
         }
         const gatewayMeta = metaFor('gateway_conversations');
+        const isVisible = createMcpVisibilityChecker();
         for (const d of gatewaySnap.docs) {
-          if (!await isMcpDocumentVisible(d)) continue;
+          if (!await isVisible(d)) continue;
           threads.push({
             channel: 'gateway',
             conversationId: d.id,
