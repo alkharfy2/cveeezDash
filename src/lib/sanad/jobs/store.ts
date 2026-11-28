@@ -26,6 +26,7 @@ import { domainOf, domainWithin, FREE_MAIL_DOMAINS, PUBLISHER_DOMAINS, type JobD
 import { judgePosting, type JudgedPosting, type MxVerdict, type NormalizedPosting } from './normalize';
 import { normalizeKeyText } from './fingerprint';
 import { unionRequirements } from './requirements-extract';
+import { readSanadHolidays } from '../alloc/config';
 import type { SanadSeniority } from './roles';
 import { SANAD_SKILL_IDS, type JobRequirements, type SanadSkillId } from './vocab';
 import { planEmployerLedgerMerge } from '../alloc/merge';
@@ -229,6 +230,7 @@ export interface UpsertResult {
 
 export interface UpsertOptions {
   nowMs: number;
+  holidays?: ReadonlySet<string>;
   mx?: Readonly<Record<string, MxVerdict>>;
   /** When collected under a search lease: the write is refused unless that lease is still ours (P7). */
   fence?: { key: string; fence: number };
@@ -239,6 +241,7 @@ export interface UpsertOptions {
  * its first observed interval, so a re-observation never looks younger than it is (P6).
  */
 export async function upsertPosting(db: Firestore, posting: NormalizedPosting, opts: UpsertOptions): Promise<UpsertResult> {
+  const holidays = opts.holidays ?? await readSanadHolidays(db);
   const postingId = postingDocId(posting.source, posting.sourceJobId);
   // An inbox-keyed post (no name, no website) is its own vacancy per distinct text: two clients advertised
   // through one agency inbox must not merge (B3-R1). An identical re-post still merges.
@@ -270,7 +273,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     const ageLabel = prior ? prior.ageLabel ?? null : posting.ageLabel;
 
     if (prior && typeof prior.lastSeenMs === 'number' && prior.lastSeenMs > opts.nowMs) {
-      const judged = judgePosting({ ...posting, interval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx });
+      const judged = judgePosting({ ...posting, interval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx, holidays });
       return { postingId, vacancyId: prior.vacancyId ?? null, employerId: prior.employerId ?? null, ambiguousIdentity: Boolean(prior.ambiguousIdentity), isNewPosting: false, skipped: 'older_observation' as const, judged };
     }
 
@@ -304,7 +307,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     const ownEarliest = interval?.earliestMs ?? null;
     const judgeEarliest = [ownEarliest, vacancyEarliest].filter((x): x is number => x !== null);
     const judgeInterval = judgeEarliest.length ? { earliestMs: Math.min(...judgeEarliest), latestMs: interval?.latestMs ?? Math.min(...judgeEarliest) } : null;
-    const judged = judgePosting({ ...posting, interval: judgeInterval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx });
+    const judged = judgePosting({ ...posting, interval: judgeInterval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx, holidays });
 
     // ── writes ──
     const p = judged.posting;
@@ -412,7 +415,7 @@ export async function finishSearch(
     tx.set(ref, {
       state: result.state, postingIds: result.postingIds, requests: FieldValue.increment(result.requests),
       error: result.error ?? null, pending: result.pending ?? null,
-      retryAfterMs: result.state === 'failed' ? result.nowMs + 12 * 3_600_000 : null, leaseUntilMs: null, finishedAt: new Date(result.nowMs), updatedAt: new Date(result.nowMs),
+      retryAfterMs: result.state === 'failed' && result.requests > 0 ? result.nowMs + 12 * 3_600_000 : null, leaseUntilMs: null, finishedAt: new Date(result.nowMs), updatedAt: new Date(result.nowMs),
     }, { merge: true });
     return true;
   });

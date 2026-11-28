@@ -10,6 +10,7 @@
  * configured public holidays don't age a post — and at most 10 calendar days old.
  */
 import { normalizeText } from '@/lib/funnel/arabic';
+import { sanadLog } from '../redact';
 import { businessStartOfDayMsForYmd, businessWeekday, businessYmd } from '@/lib/tz';
 
 export type AgeUnit = 'minute' | 'hour' | 'day' | 'week' | 'month';
@@ -104,6 +105,15 @@ export const DEFAULT_EG_HOLIDAYS: readonly string[] = [
   '2027-08-14', // Prophet's Birthday (approx.)
   '2027-10-06', // Armed Forces Day
 ];
+
+let warnedHolidayCoverage = false;
+/** Warn only; an expired built-in calendar must never stop collection. */
+export function warnHolidayCoverage(nowMs: number): void {
+  if (!warnedHolidayCoverage && businessYmd(nowMs) > '2027-10-06') {
+    warnedHolidayCoverage = true;
+    sanadLog.warn('jobs:dates', 'Built-in holiday coverage expired; verify owner holiday config', { through: '2027-10-06' });
+  }
+}
 
 const DAY_MS = 86_400_000;
 

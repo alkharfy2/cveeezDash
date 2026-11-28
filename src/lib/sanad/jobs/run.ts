@@ -11,7 +11,8 @@ export const RUN_BUDGET_MS = 240_000;
 
 export type SanadRunResult =
   | { ok: true; skipped: 'disabled' | 'not_a_working_day' | 'busy' }
-  | { ok: true; ms: number; telegram: unknown; jsearch: unknown };
+  | { ok: true; ms: number; telegram: unknown; jsearch: unknown }
+  | { ok: false; partial: true; error: 'seed_collection_failed'; ms: number; telegram: unknown; jsearch: { error: 'collection_failed' } };
 
 let running = false;
 
@@ -28,11 +29,16 @@ export async function runSanadCollection(opts: { manual?: boolean } = {}): Promi
   }
 
   const now = Date.now();
+  const { getAdminDb } = await import('@/lib/firebase-admin');
+  const { readSanadHolidays } = await import('@/lib/sanad/alloc/config');
+  const { warnHolidayCoverage } = await import('@/lib/sanad/jobs/dates');
+  const db = getAdminDb();
+  const holidays = await readSanadHolidays(db);
+  warnHolidayCoverage(now);
   if (!opts.manual) {
     const { businessWeekday, businessYmd } = await import('@/lib/tz');
-    const { DEFAULT_EG_HOLIDAYS } = await import('@/lib/sanad/jobs/dates');
     const weekday = businessWeekday(now);
-    if (weekday === 'friday' || weekday === 'saturday' || DEFAULT_EG_HOLIDAYS.includes(businessYmd(now))) {
+    if (weekday === 'friday' || weekday === 'saturday' || holidays.has(businessYmd(now))) {
       return { ok: true, skipped: 'not_a_working_day' };
     }
   }
@@ -42,18 +48,21 @@ export async function runSanadCollection(opts: { manual?: boolean } = {}): Promi
   if (running) return { ok: true, skipped: 'busy' };
   running = true;
   try {
-    const { getAdminDb } = await import('@/lib/firebase-admin');
     const { collectSeed, collectTelegram } = await import('@/lib/sanad/jobs/collect');
     const { DEFAULT_CAPS } = await import('@/lib/sanad/budget/ledger');
-    const db = getAdminDb();
     const deadlineMs = startedAt + RUN_BUDGET_MS;
     const capEnv = Number(process.env.SANAD_JSEARCH_MONTHLY_CAP);
     const caps = Number.isInteger(capEnv) && capEnv >= 0 ? { ...DEFAULT_CAPS.jsearch, total: capEnv } : DEFAULT_CAPS.jsearch;
     const apiKey = process.env.JSEARCH_API_KEY?.trim() ?? '';
 
     // Telegram first: free, quick, and independent of the paid provider.
-    const telegram = await collectTelegram({ db, nowMs: now, deadlineMs }).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
-    const jsearch = apiKey ? await collectSeed({ db, nowMs: now, apiKey, caps, deadlineMs }) : { skipped: 'no_key' };
+    const telegram = await collectTelegram({ db, nowMs: now, deadlineMs, holidays }).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    let jsearch;
+    try {
+      jsearch = apiKey ? await collectSeed({ db, nowMs: now, apiKey, caps, deadlineMs, holidays }) : { skipped: 'no_key' };
+    } catch {
+      return { ok: false, partial: true, error: 'seed_collection_failed', ms: Date.now() - startedAt, telegram, jsearch: { error: 'collection_failed' } };
+    }
     return { ok: true, ms: Date.now() - startedAt, telegram, jsearch };
   } finally {
     running = false;

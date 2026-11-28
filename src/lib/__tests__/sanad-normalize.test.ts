@@ -54,6 +54,9 @@ async function main() {
   assert.equal(workingHoursBetween(cairo('2026-11-19T10:00:00'), sunday10, NONE), 24);
   assert.equal(workingHoursBetween(cairo('2026-11-20T09:00:00'), cairo('2026-11-21T20:00:00'), NONE), 0, 'a whole weekend counts zero');
   assert.equal(workingHoursBetween(cairo('2026-11-22T00:00:00'), cairo('2026-11-24T00:00:00'), new Set(['2026-11-23'])), 24, 'a holiday counts zero');
+  const jan6 = cairo('2026-01-06T00:00:00'), jan8 = cairo('2026-01-08T00:00:00');
+  assert.equal(judgeFreshness(jan6, jan8).workingHours, 24, 'omitted holidays retain the built-in January 7 holiday');
+  assert.equal(judgeFreshness(jan6, jan8, NONE).workingHours, 48, 'an explicit empty set replaces the built-in holidays');
   const thu = judgeFreshness(iv.earliestMs, sunday10, NONE);
   assert.equal(thu.fresh, true, '«قبل يومين» on Sunday = posted Thursday → 24 working hours');
   // «قبل ٤ أيام» seen on Thursday 12:00 → oldest end Saturday 12:00 → Sun..Thu 12:00 = 108 working hours.
