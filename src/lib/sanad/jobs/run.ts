@@ -14,6 +14,12 @@ export type SanadRunResult =
   | { ok: true; ms: number; telegram: unknown; jsearch: unknown }
   | { ok: false; partial: true; error: 'seed_collection_failed'; ms: number; telegram: unknown; jsearch: { error: 'collection_failed' } };
 
+/** Latest completed/partial collection summary, public job counters only; no new collection. */
+export async function saveCollectionRunReport(db: import('firebase-admin/firestore').Firestore, result: SanadRunResult, nowMs: number): Promise<void> {
+  if ('skipped' in result) return;
+  await db.doc('sanad_config/collection_last_run').set({ ...result, atMs: nowMs, dataClass: 'public' });
+}
+
 let running = false;
 
 /**
@@ -56,14 +62,18 @@ export async function runSanadCollection(opts: { manual?: boolean } = {}): Promi
     const apiKey = process.env.JSEARCH_API_KEY?.trim() ?? '';
 
     // Telegram first: free, quick, and independent of the paid provider.
-    const telegram = await collectTelegram({ db, nowMs: now, deadlineMs, holidays }).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    const telegram = await collectTelegram({ db, nowMs: now, deadlineMs, holidays }).catch(() => ({ error: 'collection_failed' }));
     let jsearch;
     try {
       jsearch = apiKey ? await collectSeed({ db, nowMs: now, apiKey, caps, deadlineMs, holidays }) : { skipped: 'no_key' };
     } catch {
-      return { ok: false, partial: true, error: 'seed_collection_failed', ms: Date.now() - startedAt, telegram, jsearch: { error: 'collection_failed' } };
+      const result: SanadRunResult = { ok: false, partial: true, error: 'seed_collection_failed', ms: Date.now() - startedAt, telegram, jsearch: { error: 'collection_failed' } };
+      await saveCollectionRunReport(db, result, now);
+      return result;
     }
-    return { ok: true, ms: Date.now() - startedAt, telegram, jsearch };
+    const result: SanadRunResult = { ok: true, ms: Date.now() - startedAt, telegram, jsearch };
+    await saveCollectionRunReport(db, result, now);
+    return result;
   } finally {
     running = false;
   }

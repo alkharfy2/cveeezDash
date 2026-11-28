@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { apiFetch } from '@/lib/api-client';
 import type { MatchPreviewReport } from '@/lib/sanad/match/preview-report';
+import { TelegramChannels } from './telegram-channels';
 
 interface Bucket { vacancies: number; fresh: number; freshEmail: number; freshKit: number }
 interface Report {
@@ -169,6 +170,7 @@ export default function SanadSupplyPage() {
       </div>
       {runNote && <p className="text-sm text-muted-foreground">{runNote}</p>}
       {error && <p className="text-sm text-destructive">{error === 'forbidden' ? 'الصفحة دي للأدمن بس.' : `حصلت مشكلة: ${error}`}</p>}
+      <TelegramChannels refreshKey={r?.generatedAtMs} />
       {r && (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
