@@ -81,13 +81,15 @@ export function validateMaster(master: MasterCv): string[] {
   const problems: string[] = [], seen = new Set<string>(), used = new Set<string>();
   const byId = new Map(master.clauses.map(c => [c.id, c]));
   for (const c of master.clauses) {
-    if (seen.has(c.id)) problems.push(`${c.id}:duplicate`); seen.add(c.id);
+    if (seen.has(c.id)) problems.push(`${c.id}:duplicate`);
+    seen.add(c.id);
     if (c.text !== collapseText(c.text) || c.text.length > clauseCap(c.kind)) problems.push(`${c.id}:text`);
     if (c.lang !== detectClauseLang(c.text) || !validContact(c.kind, c.text)) problems.push(`${c.id}:kind_value`);
   }
   for (const slot of clauseSlots(master.sections)) for (const ref of slot.ids) {
     if (byId.get(ref)?.kind !== slot.kind) problems.push(`${slot.section}:kind`);
-    if (used.has(ref)) problems.push(`${ref}:duplicate_reference`); used.add(ref);
+    if (used.has(ref)) problems.push(`${ref}:duplicate_reference`);
+    used.add(ref);
   }
   for (const c of master.clauses) if (!used.has(c.id)) problems.push(`${c.id}:orphan`);
   const items = [...master.sections.experiences, ...master.sections.education, ...master.sections.certifications,

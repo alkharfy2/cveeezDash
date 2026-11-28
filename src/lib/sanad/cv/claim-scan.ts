@@ -23,8 +23,12 @@ const neutral = new Set(NEUTRAL_WORDS.map(neutralForm));
 export const isAcronym = (word: string): boolean => /^\p{Lu}{2,}$/u.test(word) && /^\p{Script=Latin}+$/u.test(word);
 export const isNeutralWord = (word: string): boolean => !isAcronym(word) && neutral.has(neutralForm(word));
 export function hasNegation(text: string): boolean {
-  return /n['’]t\b/iu.test(text) || normalizeVerbatim(text).split(' ')
-    .some(w => ['no', 'not', 'never', 'without', 'none', 'cannot', 'لا', 'لم', 'لن', 'ليس', 'ليست', 'بدون', 'غير', 'عدم', 'ما'].includes(w));
+  const normalized = normalizeVerbatim(text);
+  return /n['’]t\b/iu.test(text) || normalized.split(' ')
+    .some(w => ['no', 'not', 'never', 'without', 'none', 'cannot', 'لا', 'لم', 'لن', 'ليس', 'ليست', 'بدون', 'غير', 'عدم', 'مش', 'مو', 'مفيش'].includes(w))
+    // Relative «ما» is not negative. Match explicit auxiliaries and Egyptian ما…ش instead.
+    || /(?:^|\s)ما\s+(?:عندي|عندنا|عنده|عندها|لدي|لدينا|لديه|لديها|في|كنت|كان|كانت|كنا|عدت|عاد|عملت|اشتغلت|استخدمت|اتقن|امتلك)(?=\s|$)/u.test(normalized)
+    || /(?:^|\s)ما\s*\p{Script=Arabic}+ش(?=\s|$)/u.test(normalized);
 }
 export type ClaimKind = 'date' | 'number' | 'email' | 'phone' | 'url' | 'skill' | 'cert' | 'degree' | 'seniority' | 'latin';
 export interface ClaimToken { token: string; kind: ClaimKind; start: number; end: number }
