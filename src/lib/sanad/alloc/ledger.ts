@@ -8,7 +8,7 @@ import { resolveMatchPolicy } from '../match/policy';
 import { matchJob, allocationEligible } from '../match/rank';
 import { planGuaranteeProgress, type GuaranteeProgressInput } from '../plans/store';
 import { readAllocConfig, cairoAt, digestYmdFor, inWorkingHours, nextCairoYmd } from './config';
-import { allocationIdFor, appliedKey, customerDayKey, inboxKeyFor, scopedKey, suppressionReadIds } from './keys';
+import { allocationIdFor, appliedKey, customerDayKey, inboxKeyFor, scopedKey, suppressionReadIds, suppressionApplies } from './keys';
 import { ALLOC_COL, type Allocation, type AllocScope, type EmployerLedger, type VacancyLedger,
   type CustomerDayLedger, type ReleaseReason, type OutcomeKind, type HoldingState, type InboxLedger } from './types';
 import { emptyEmployerLedger } from './merge';
@@ -187,9 +187,9 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     if (!emp) return refused('ambiguous_identity');
     if (!(await stillMatches(db, tx, input.vacancyId, v, emp.id, state!, input.convId, now))) return refused('match_changed');
     if (inbox) {
-      // A bounce closes this inbox globally. Reading the barrier here also fences a reservation racing the report.
+      // Reading the barrier also fences a reservation racing a report or an admin confirmation.
       const barriers = await tx.getAll(...suppressionReadIds(scope, inboxKeyFor(inbox)).map(id => db.doc(`sanad_suppressed_inboxes/${id}`)));
-      if (barriers.some(b => b.exists)) return refused('inbox_suppressed');
+      if (barriers.some(b => suppressionApplies(b.data(), scope, input.convId))) return refused('inbox_suppressed');
       const inboxLedger = (await tx.get(db.doc(`${ALLOC_COL.inbox}/${scopedKey(scope, inboxKeyFor(inbox))}`))).data() as InboxLedger | undefined;
       if (inReapplyWindow(inboxLedger?.customers?.[input.convId], now, c.reapplyDays)) return refused('customer_inbox_reapply');
     }
@@ -313,10 +313,16 @@ export async function markApproved(db: Firestore, applicationId: string, opts: {
     return { status: 'updated' };
   });
 }
-export async function releaseAllocation(db: Firestore, allocId: string, opts: { reason: ReleaseReason; by: string; atMs: number; applicationId?: string }): Promise<SimpleResult> {
+export async function releaseAllocation(db: Firestore, allocId: string, opts: { reason: ReleaseReason; by: string; atMs: number; applicationId?: string;
+  bounceSuppression?: { id: string; revision: number } }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
     const a = await readAllocation(db, tx, allocId);
     if (!a) return refused('not_found');
+    if (opts.bounceSuppression) {
+      const s = opts.bounceSuppression, data = (await tx.get(db.doc(`sanad_suppressed_inboxes/${s.id}`))).data();
+      if ((data?.revision ?? 0) !== s.revision || !suppressionReadIds(a.scope, a.inboxKey ?? '').includes(s.id)
+        || !suppressionApplies(data, a.scope, a.convId)) return { status: 'stale' };
+    }
     if (opts.applicationId !== undefined && a.applicationId !== opts.applicationId) return refused('stale_version');
     if (a.state === 'released') return { status: 'already' };
     // An authorised item may already be at Gmail: only completeSend / resolveReview may end it (never a blind release).

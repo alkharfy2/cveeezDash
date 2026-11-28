@@ -4,7 +4,7 @@ import { businessYmd } from '@/lib/tz';
 import { inWorkingHours, readAllocConfig, readSanadHolidays } from '../alloc/config';
 import { authoriseSend, cancelAuthorisation, completeSend, releaseAllocation } from '../alloc/ledger';
 import { readGmailToken } from '../gmail/oauth';
-import { inboxKeyFor, suppressionReadIds } from '../alloc/keys';
+import { inboxKeyFor, suppressionReadIds, suppressionApplies } from '../alloc/keys';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { applicationContentHash, prepareApplication, type ApplicationDeps, type TailoredRecord } from '../cv/application';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
@@ -154,7 +154,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       const mailbox = a.applyInbox ? parseMailbox(a.applyInbox) : null;
       if (!mailbox || !a.inboxKey || a.inboxKey !== inboxKeyFor(mailbox)) { counts.skipped++; continue; }
       const suppressedRefs = suppressionReadIds(a.scope, a.inboxKey).map(id => db.doc(`sanad_suppressed_inboxes/${id}`));
-      const suppressedNowFn = async () => (await db.getAll(...suppressedRefs)).some(d => d.exists);
+      const suppressedNowFn = async () => (await db.getAll(...suppressedRefs)).some(d => suppressionApplies(d.data(), a.scope, a.convId));
       const [mx, suppressed] = await Promise.all([checkMx(mailbox.split('@')[1], opts.mx), suppressedNowFn()]);
       if (suppressed || ['no_mx', 'null_mx', 'nxdomain'].includes(mx.reason)) {
         const released = await releaseAllocation(db, a.allocId, { reason: 'vacancy_changed', by: 'daily-send', atMs: now(), applicationId: a.applicationId });

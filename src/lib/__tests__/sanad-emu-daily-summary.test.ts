@@ -5,7 +5,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { cairoAt, DEFAULT_ALLOC_CONFIG } from '../sanad/alloc/config';
 import { reserveAllocation, deliverKit, releaseAllocation } from '../sanad/alloc/ledger';
-import { customerDayKey, scopedKey } from '../sanad/alloc/keys';
+import { customerDayKey, scopedKey, suppressionApplies } from '../sanad/alloc/keys';
 import type { Allocation } from '../sanad/alloc/types';
 import { applicationContentHash, type TailoredRecord } from '../sanad/cv/application';
 import { readSanadRuntimeFresh } from '../sanad/config';
@@ -31,7 +31,7 @@ import { dispatchSanadOutbox, outboxCairoDay, type DispatchDeps } from '../sanad
 import { recordSanadAck } from '../sanad/gateway/acks';
 import { gatewayInboundId, gatewayMessageRef } from '../sanad/gateway/ids';
 import { recordSummaryDelivery, applyKitDelivery, retryKitDeliveries } from '../sanad/daily/summary-delivery';
-import { releaseSuppressedInbox } from '../sanad/daily/bounce';
+import { decideInboxSuppression, releaseSuppressedInbox, reportBounce } from '../sanad/daily/bounce';
 import { replyToDaily } from '../sanad/daily/replies';
 import { purgeConversation } from '../sanad/funnel/purge';
 import * as copy from '../sanad/funnel/copy';
@@ -495,7 +495,7 @@ async function main() {
     assert.equal((await pending.ref.get()).data()?.kitDeliveryPending, false);
     assert.equal((await f.allocation(pendingKit.a.allocId)).history.filter(h => h.by === 'kit_delivery').length, 1);
   });
-  await scenario('bounce binds sole recent email, suppresses globally, releases other customers, queue refuses and reports deduplicate', async f => {
+  await scenario('bounce binds sole recent email, holds only its customer, and reports deduplicate until admin confirms or releases', async f => {
     const x = await f.offer(), other = await f.offer(); await f.run(f.start);
     // A second customer's queued allocation now points at the same inbox, as in a merged vacancy.
     await f.db.doc(`sanad_allocations/${other.a.allocId}`).update({ state: 'reserved', inboxKey: x.a.inboxKey, applyInbox: x.a.applyInbox, consumedAtMs: null });
@@ -504,20 +504,95 @@ async function main() {
     const opts = { nowMs: f.evening + 60_000, inboundAtMs: f.evening + 60_000, inboundId: 'synthetic-repeat' };
     assert.equal(await replyToDaily(f.db, x.convId, 'الإيميل رجع', opts), copy.BOUNCE_CONFIRMED);
     assert.equal((await f.allocation(x.a.allocId)).state, 'consumed'); assert((await f.allocation(x.a.allocId)).bounce);
-    assert.equal((await f.allocation(other.a.allocId)).releaseReason, 'vacancy_changed');
+    assert.equal((await f.allocation(other.a.allocId)).state, 'reserved');
     const suppression = f.db.doc(`sanad_suppressed_inboxes/${x.a.inboxKey}`);
     assert.equal((await suppression.get()).data()?.reports, 1);
+    assert.equal((await suppression.get()).data()?.releasedAtMs, opts.nowMs, 'unaffected reservations do not leave cleanup pending');
     await replyToDaily(f.db, x.convId, 'الإيميل رجع', opts); assert.equal((await suppression.get()).data()?.reports, 1);
     await replyToDaily(f.db, x.convId, 'الإيميل رجع', { ...opts, inboundId: 'synthetic-repeat-2' }); assert.equal((await suppression.get()).data()?.reports, 2);
     const newcomer = await f.customer();
-    const blockedReserve = await reserveAllocation(f.db, { convId: newcomer.convId, vacancyId: x.a.vacancyId,
+    const reserve = (convId: string) => reserveAllocation(f.db, { convId, vacancyId: x.a.vacancyId,
+      sourcePostingId: x.a.sourcePostingId, channel: 'email', score: 90, tieBreak: 'synthetic', policyVersion: 'test', runId: 'test', nowMs: f.start });
+    assert.equal((await reserve(newcomer.convId)).status, 'reserved');
+    assert.equal((await suppression.get()).data()?.status, 'pending');
+    assert.equal(suppressionApplies((await suppression.get()).data(), 'live', x.convId), true);
+    assert.equal(suppressionApplies((await suppression.get()).data(), 'live', other.convId), false);
+    assert.equal(await decideInboxSuppression(f.db, suppression.id, 'confirm', { by: 'synthetic-admin', nowMs: f.start }), true);
+    assert.equal((await f.allocation(other.a.allocId)).releaseReason, 'vacancy_changed');
+    const blockedCustomer = await f.customer();
+    const blockedReserve = await reserveAllocation(f.db, { convId: blockedCustomer.convId, vacancyId: x.a.vacancyId,
       sourcePostingId: x.a.sourcePostingId, channel: 'email', score: 90, tieBreak: 'synthetic', policyVersion: 'test', runId: 'test', nowMs: f.start });
     assert.equal(blockedReserve.status, 'refused');
     assert(blockedReserve.status === 'refused' && blockedReserve.reason === 'inbox_suppressed');
-    assert.deepEqual(Object.keys((await suppression.get()).data()!).sort(), ['atMs', 'inboxKey', 'reason', 'releaseCursor', 'releasedAtMs', 'reports', 'scope'].sort());
+    assert.equal((await suppression.get()).data()?.decidedBy, 'synthetic-admin');
     // Requeue a synthetic reserved item to verify J-T2 still independently checks suppression.
     await f.db.doc(`sanad_allocations/${other.a.allocId}`).update({ state: 'reserved' });
     const before = f.sent.length; await f.run(f.start + 40 * 60_000); assert.equal(f.sent.length, before);
+    assert.equal(await decideInboxSuppression(f.db, suppression.id, 'release', { by: 'synthetic-admin', nowMs: f.start }), true);
+    assert.equal(suppressionApplies((await suppression.get()).data(), 'live', x.convId), false);
+    assert.equal(suppressionApplies((await suppression.get()).data(), 'live', other.convId), false);
+    assert.equal((await reserve(blockedCustomer.convId)).status, 'reserved');
+    assert.equal((await suppression.get()).data()?.reports, 2);
+  });
+  for (const decision of ['pending', 'confirm', 'release'] as const) {
+    await scenario(`one bounce with ${decision}: send queue skips only reporter, everyone after confirmation, nobody after release`, async f => {
+      const x = await f.offer(); await f.run(f.start);
+      const own = await f.offer(x), other = await f.offer();
+      // Synthetic same-inbox future items bypass only the independent reapply cooldown at reservation time.
+      for (const item of [own, other]) {
+        await f.db.doc(`sanad_allocations/${item.a.allocId}`).update({ inboxKey: x.a.inboxKey, applyInbox: x.a.applyInbox });
+        await f.db.doc(`sanad_postings/${item.a.sourcePostingId}`).update({ applyEmail: x.a.applyInbox });
+      }
+      assert(await reportBounce(f.db, x.convId, x.subjectId, await f.allocation(x.a.allocId), { atMs: f.start, inboundId: 'synthetic-bounce' }));
+      assert.equal((await f.allocation(own.a.allocId)).state, 'released');
+      assert.equal((await f.allocation(other.a.allocId)).state, 'reserved');
+      if (decision !== 'pending') await decideInboxSuppression(f.db, x.a.inboxKey!, decision, { by: 'synthetic-admin', nowMs: f.start });
+      // Independently exercise the queue's suppression check with a dry sender, without spending ledger slots again.
+      for (const item of [own, other]) await f.db.doc(`sanad_allocations/${item.a.allocId}`).update({ state: 'reserved' });
+      await f.run(f.start + 40 * 60_000, { sender: dryMailSender(f.db) });
+      const recorded = (await f.db.collection('sanad_dry_sends').get()).docs.map(d => d.id).sort();
+      assert.deepEqual(recorded, (decision === 'confirm' ? [] : decision === 'pending'
+        ? [other.a.applicationId] : [own.a.applicationId, other.a.applicationId]).sort());
+    });
+  }
+  await scenario('test-scope report and admin confirmation never suppress or release live customers', async f => {
+    await f.db.doc('sanad_config/alloc').update({ includeTest: true });
+    await f.db.doc('sanad_config/daily').update({ testScope: true });
+    const staff = await f.customer(); await f.db.doc(`sanad_subscriptions/${staff.convId}`).update({ test: true });
+    const x = await f.offer(staff); await f.run(f.start);
+    const live = await f.offer(undefined, true, 'email', { inbox: x.a.applyInbox! });
+    const peer = await f.customer(); await f.db.doc(`sanad_subscriptions/${peer.convId}`).update({ test: true });
+    const test = await f.offer(peer, true, 'email', { inbox: x.a.applyInbox! });
+    assert(await reportBounce(f.db, staff.convId, staff.subjectId, await f.allocation(x.a.allocId), { atMs: f.start, inboundId: 'synthetic-test-bounce' }));
+    assert.equal((await f.allocation(live.a.allocId)).state, 'reserved');
+    assert.equal((await f.allocation(test.a.allocId)).state, 'reserved');
+    const suppressionId = `test__${x.a.inboxKey}`;
+    await decideInboxSuppression(f.db, suppressionId, 'confirm', { by: 'synthetic-admin', nowMs: f.start });
+    assert.equal((await f.allocation(test.a.allocId)).state, 'released');
+    assert.equal((await f.allocation(live.a.allocId)).state, 'reserved');
+    await f.run(f.start + 40 * 60_000);
+    assert(f.sent.some(s => s.convId === live.convId && s.message.to === x.a.applyInbox));
+    await decideInboxSuppression(f.db, suppressionId, 'release', { by: 'synthetic-admin', nowMs: f.start });
+    assert.equal((await f.db.doc(`sanad_suppressed_inboxes/${suppressionId}`).get()).data()?.status, 'released');
+  });
+  await scenario('admin release fences stale bounce cleanup and a new report reopens only the reporter hold', async f => {
+    const x = await f.offer(); await f.run(f.start);
+    const other = await f.offer(undefined, true, 'email', { inbox: x.a.applyInbox! });
+    const input = { atMs: f.start, inboundId: 'synthetic-first-report' };
+    assert(await reportBounce(f.db, x.convId, x.subjectId, await f.allocation(x.a.allocId), input));
+    const ref = f.db.doc(`sanad_suppressed_inboxes/${x.a.inboxKey}`), revision = (await ref.get()).data()!.revision;
+    await decideInboxSuppression(f.db, ref.id, 'release', { by: 'synthetic-admin', nowMs: f.start });
+    assert.equal((await releaseAllocation(f.db, other.a.allocId, { reason: 'vacancy_changed', by: 'bounce', atMs: f.start,
+      bounceSuppression: { id: ref.id, revision } })).status, 'stale');
+    assert.equal((await f.allocation(other.a.allocId)).state, 'reserved');
+    // Retrying the same inbound cannot undo the admin's release or increment reports.
+    assert(await reportBounce(f.db, x.convId, x.subjectId, await f.allocation(x.a.allocId), input));
+    assert.equal((await ref.get()).data()?.status, 'released');
+    assert(await reportBounce(f.db, x.convId, x.subjectId, await f.allocation(x.a.allocId), { ...input, inboundId: 'synthetic-new-report' }));
+    const reopened = (await ref.get()).data();
+    assert.equal(reopened?.reports, 2); assert.equal(reopened?.status, 'pending');
+    assert.equal(suppressionApplies(reopened, 'live', x.convId), true);
+    assert.equal(suppressionApplies(reopened, 'live', other.convId), false);
   });
   await scenario('bounce number requires delivered latest summary; ambiguous no-number clarifies then binds exactly that list', async f => {
     const c = await f.customer(), first = await f.offer(c), second = await f.offer(c);
@@ -528,7 +603,7 @@ async function main() {
     const clarification = await f.send(c, 'الإيميل رجع'); assert(clarification.status === 'ok');
     assert(clarification.replies[0].kind === 'text' && clarification.replies[0].text.includes('أنهي إيميل'));
     // The pending question never captures a multi-number reply, nor a number outside its same-day 2-hour window:
-    // either would suppress an employer inbox for every customer from a reply meant for a list.
+    // either would suppress an employer inbox from a reply meant for a different list.
     const pendingAt = (await f.db.doc(`sanad_conversations/${c.convId}`).get()).data()!.bounceClarify.atMs as number;
     for (const [text, at, id] of [['1 2', pendingAt + 60_000, 'multi'], ['2', pendingAt + 3 * 3_600_000, 'late']] as const)
       assert.notEqual(await replyToDaily(f.db, c.convId, text, { nowMs: at, inboundAtMs: at, inboundId: id }), copy.BOUNCE_CONFIRMED);
@@ -544,7 +619,7 @@ async function main() {
     const batch = f.db.batch();
     for (let i = 0; i < 205; i++) { const allocId = `synthetic-clone-${i}`;
       batch.set(f.db.doc(`sanad_allocations/${allocId}`), { ...await f.allocation(x.a.allocId), allocId, applicationId: `${allocId}_v1` }); }
-    batch.set(f.db.doc(`sanad_suppressed_inboxes/${x.a.inboxKey}`), { inboxKey: x.a.inboxKey, reason: 'customer_bounce', atMs: f.start, reports: 1, releasedAtMs: null, releaseCursor: null });
+    batch.set(f.db.doc(`sanad_suppressed_inboxes/${x.a.inboxKey}`), { inboxKey: x.a.inboxKey, status: 'confirmed', reason: 'customer_bounce', atMs: f.start, reports: 1, releasedAtMs: null, releaseCursor: null });
     await batch.commit();
     assert.equal(await releaseSuppressedInbox(f.db, x.a.inboxKey!, { nowMs: f.start, limit: 500 }), 200);
     const remaining = () => f.db.collection('sanad_allocations').where('inboxKey', '==', x.a.inboxKey).where('state', '==', 'reserved').get();

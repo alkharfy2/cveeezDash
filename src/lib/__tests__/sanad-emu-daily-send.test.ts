@@ -197,7 +197,7 @@ async function main() {
   await scenario('suppression and definite MX failures release the reservation; resolver sees only a domain', async f => {
     for (const kind of ['suppressed', 'no_mx', 'null_mx', 'nxdomain'] as const) {
       const x = await f.offer();
-      if (kind === 'suppressed') await f.db.doc(`sanad_suppressed_inboxes/${x.a.inboxKey}`).set({ atMs: start });
+      if (kind === 'suppressed') await f.db.doc(`sanad_suppressed_inboxes/${x.a.inboxKey}`).set({ atMs: start, status: 'confirmed' });
       const resolveMx: NonNullable<MxDeps['resolveMx']> = async domain => {
         assert.equal(domain, x.a.applyInbox!.split('@')[1]); assert(!domain.includes('@'));
         if (kind === 'nxdomain') throw Object.assign(new Error('synthetic'), { code: 'ENOTFOUND' });

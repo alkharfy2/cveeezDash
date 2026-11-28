@@ -32,7 +32,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 - `sanad_dry_sends`, `sanad_mail_attempts` (recipient domain only).
 - `sanad_send_state`, `sanad_outbox_daily`, `sanad_alerts`, `sanad_customer_kills`, `sanad_review_log`.
 - `sanad_oauth_events` (email domain only), `sanad_file_subjects`.
-- `sanad_suppressed_inboxes`: employer inboxes, not customer data.
+- `sanad_suppressed_inboxes`: keyed employer inboxes, hashed reporting-customer keys, report counts, pending/confirmed/released state and staff decision uid/time. A report holds only the reporting customer; staff confirmation blocks globally within the document's scope; release clears all holds. No customer content.
 
 **Business records** — kept for accounting and the guarantee. They hold no CV or message text:
 - `sanad_subscriptions`, `sanad_activations`, `sanad_seats`, `sanad_budget`.

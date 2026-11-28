@@ -83,6 +83,28 @@ async function main() {
     for (const body of [{ switch: 'dryRun', value: false }, { switch: 'enabled', value: 'true' }, { switch: 'enabled', value: true, sendEnabled: true }]) {
       assert.equal((await POST(request('POST', body))).status, 400);
     }
+    const suppressionId = 'b'.repeat(32), suppressionRef = db.doc(`sanad_suppressed_inboxes/${suppressionId}`);
+    await suppressionRef.set({ inboxKey: suppressionId, scope: 'live', status: 'pending', reports: 1, atMs,
+      customerKeys: ['private-customer-key'], releasedAtMs: atMs, ...poison });
+    const pending = await (await GET(request())).json();
+    assert.deepEqual(pending.inboxSuppressions.items, [{ id: suppressionId, scope: 'live', status: 'pending', reports: 1 }]);
+    assert.doesNotMatch(JSON.stringify(pending), /private-customer-key|customerKeys|PRIVATE MESSAGE|private@example/);
+    for (const action of ['confirm', 'release']) {
+      assert.equal((await POST(request('POST', { suppressionId, action }, 'daily-staff'))).status, 403);
+      assert.equal((await suppressionRef.get()).data()?.status, 'pending');
+    }
+    for (const body of [{ suppressionId, action: 'typo' }, { suppressionId: '../invalid', action: 'confirm' },
+      { suppressionId, action: 'release', extra: true }, { suppressionId, action: 'confirm', by: 'spoofed' }])
+      assert.equal((await POST(request('POST', body))).status, 400);
+    assert.equal((await POST(request('POST', { suppressionId: 'c'.repeat(32), action: 'confirm' }))).status, 404);
+    assert.equal((await POST(request('POST', { suppressionId, action: 'confirm' }))).status, 200);
+    assert.equal((await suppressionRef.get()).data()?.status, 'confirmed');
+    assert.equal((await suppressionRef.get()).data()?.decidedBy, 'daily-admin');
+    assert.equal((await POST(request('POST', { suppressionId, action: 'release' }))).status, 200);
+    assert.equal((await suppressionRef.get()).data()?.status, 'released');
+    assert.deepEqual((await suppressionRef.get()).data()?.customerKeys, []);
+    assert.equal((await suppressionRef.get()).data()?.reports, 1);
+    console.log('✓ suppression decisions require admin, validate inputs, retain counts and project no customer content');
     // Concurrent changes must merge against the config read inside each audit transaction.
     await Promise.all([POST(request('POST', { switch: 'statusPageEnabled', value: true })), POST(request('POST', { switch: 'testScope', value: false }))]);
     const merged = await readDailyConfig(db); assert(merged.statusPageEnabled); assert.equal(merged.testScope, false);

@@ -145,7 +145,7 @@ export function digestReplyAr(result: DigestReply): string {
 
 export const DIGEST_CLOSED = 'قائمة النهارده اتقفلت. بكرة توصلك قائمة جديدة.';
 export const BOUNCE_NOT_FOUND = 'مش لاقي إيميل اتبعت نقدر نربط بيه البلاغ.';
-export const BOUNCE_CONFIRMED = 'تمام، وقفنا الإرسال للإيميل ده لكل العملاء، وسند مش هيبعتله تاني.';
+export const BOUNCE_CONFIRMED = 'تمام، وقفنا الإرسال للإيميل ده عندك، والبلاغ مستني مراجعة الفريق.';
 export const OUTCOME_CLARIFY = 'تقصد أنهي أرقام من تقرير الأسبوع اللي وصلك؟';
 export const OUTCOME_NONE = 'تمام. لو حد كلمك بعد كده ابعتلي رقمه من التقرير.';
 export const OUTCOME_RECORDED = 'تمام، سجلت إنهم تواصلوا معاك.';

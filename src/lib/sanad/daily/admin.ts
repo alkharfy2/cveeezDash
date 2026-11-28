@@ -36,7 +36,7 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     return { built, skipped, skippedByReason, delivered };
   }
   const [configRead, hours, runtime, digests, summaries, approvedWaiting, sentToday, dryToday, needsReview,
-    ambiguous, kitsDelivered, suppressedAdded, releasesPending, autopilotCustomers, alertCount, reviewRows, alertRows] = await Promise.all([
+    ambiguous, kitsDelivered, suppressedAdded, releasesPending, autopilotCustomers, alertCount, reviewRows, alertRows, suppressionRows] = await Promise.all([
     readDailyConfigWithStatus(db), readAllocConfig(db), readSanadRuntimeFresh(env, db), turns('sanad_digests'), turns('sanad_summaries'),
     count(allocations.where('state', '==', 'reserved').where('channel', '==', 'email').where('approvedAtMs', '!=', null)),
     count(range('sanad_allocations', 'consumedAtMs').where('channel', '==', 'email').where('state', '==', 'consumed')),
@@ -47,6 +47,8 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     count(db.collection('sanad_conversations').where('state.autopilot.status', '==', 'on')),
     count(alerts), review.select('convId', 'state', 'reviewReason').limit(200).get(),
     alerts.select('convId').limit(200).get(),
+    db.collection('sanad_suppressed_inboxes').where('status', 'in', ['pending', 'confirmed'])
+      .select('scope', 'reports', 'status').limit(201).get(),
   ]);
   const ids = [...new Set([...reviewRows.docs, ...alertRows.docs].map(r => r.data().convId)
     .filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)))];
@@ -72,6 +74,11 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
       reviewReason: row.data().reviewReason === 'content_changed_after_approval' ? 'content_changed_after_approval' : 'manual_review' })),
     truncated: needsReview > reviewRows.size },
   kitsDelivered, bounce: { suppressedAdded, releasesPending }, autopilotCustomers,
+  inboxSuppressions: { items: suppressionRows.docs.slice(0, 200).map(row => ({ id: row.id,
+    scope: row.data().scope === 'test' ? 'test' as const : 'live' as const,
+    reports: typeof row.data().reports === 'number' ? row.data().reports : 0,
+    status: row.data().status === 'confirmed' ? 'confirmed' as const : 'pending' as const })),
+    truncated: suppressionRows.size > 200 },
   alerts: { count: alertCount, items: alertRows.docs.map(row => ({ customer: customer(row.data().convId) })), truncated: alertCount > alertRows.size } };
 }
 export type DailyAdminView = Awaited<ReturnType<typeof dailyAdminView>>;

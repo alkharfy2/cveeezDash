@@ -56,7 +56,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_alerts: { rule: 'proof', note: 'Staff alerts (kind, day, conversation id).' },
   sanad_customer_kills: { rule: 'proof', note: 'Per-customer kill switch: fixed reason enum, staff uid, times.' },
   sanad_review_log: { rule: 'proof', note: 'Who reviewed which application: ids, enums, content hash.' },
-  sanad_suppressed_inboxes: { rule: 'proof', note: 'Bounced employer inboxes (keyed); an employer address, not customer data.' },
+  sanad_suppressed_inboxes: { rule: 'proof', note: 'Keyed employer inboxes, hashed reporting-customer keys, report counts, pending/confirmed/released state and staff decisions. No customer content.' },
   // ── Business records ──────────────────────────────────────────────────────────────────────────────────
   sanad_subscriptions: { rule: 'record', note: 'Paid periods, plan, price, guarantee counters.' },
   sanad_activations: { rule: 'record', note: 'Activation sagas tied to the sale and the payment record.' },
