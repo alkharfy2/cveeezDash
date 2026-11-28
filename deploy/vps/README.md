@@ -42,6 +42,18 @@ tail -f /var/log/cveeez-cron.log        # تنفيذ الكرونات
 docker compose restart app              # إعادة تشغيل
 ```
 
+## تحديث حزم النظام كل شهر
+
+مرة كل شهر، شغّل GitHub → Actions → Deploy to VPS → Run workflow على `main`، وفعّل
+`refresh_os`. الاختيار ده بيسحب أحدث base image وبيمنع استخدام كاش مرحلة `runner`،
+فـ`apt-get update` و`apt-get upgrade` وتثبيت Poppler وChromium بيتنفّذوا من جديد.
+الـworkflow بيبني وينشر الصورة بالطريقة المعتادة؛ راجع توليد الـPDF بعد التحديث لأن نسخة Chromium ممكن تتغيّر.
+
+خطوة `Record installed Debian package revisions` بتسجّل نسخ `poppler-utils` و`libpoppler126`
+و`chromium` من الصورة الجديدة في لوج الـworkflow. قبل ما تحكم إن CVE معيّن بينطبق،
+سجّل الـimage SHA ورقم حزمة Debian كامل من الخطوة دي، وقارنه بإصلاحات Debian الأمنية؛
+رقم إصدار Poppler الأساسي لوحده مش كفاية لأن Debian بيضيف إصلاحات لنفس الإصدار.
+
 ## تعديل متغير بيئة
 
 ```bash
