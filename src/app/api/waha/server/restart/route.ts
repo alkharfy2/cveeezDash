@@ -24,6 +24,12 @@ export async function POST(request: NextRequest) {
     // force:true = don't wait to gracefully close sessions (we want a fast, clean bounce).
     const res = await wahaSessionApi('POST', '/api/server/stop', { force: true }, 20000);
     if (!res.ok) {
+      if (res.status === 409 && (res.data as { error?: unknown } | null)?.error === 'recovery_held') {
+        return NextResponse.json(
+          { error: 'في رقم عليه قفل مؤقت من واتساب أو محتاج تأكيد مفتاح المرور — ريستارت البوابة كلها ممنوع لحد ما يتحل.' },
+          { status: 409 },
+        );
+      }
       console.error('[waha-server-restart] stop failed', res.status, res.data);
       return NextResponse.json({ error: 'restart failed', status: res.status }, { status: 502 });
     }

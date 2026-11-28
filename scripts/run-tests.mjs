@@ -5,10 +5,30 @@
 //   npm test -- ownership → only suites whose filename contains "ownership"
 import { readdirSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 
-const dir = process.env.TEST_SUITES_DIR || join(process.cwd(), 'src', 'lib', '__tests__');
+const dir = resolve(process.env.TEST_SUITES_DIR || join(process.cwd(), 'src', 'lib', '__tests__'));
+// An override is its own discovery boundary (used by runner fixtures). Otherwise
+// inspect all of src so suites outside the canonical directory cannot be missed.
+const discoveryRoot = process.env.TEST_SUITES_DIR ? dir : join(process.cwd(), 'src');
+const misplaced = [];
+function checkDiscovery(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      // Intentional test inputs are not standalone suites.
+      if (entry.name !== 'fixtures' && entry.name !== '__fixtures__') checkDiscovery(path);
+    } else if (entry.isFile() && entry.name.endsWith('.test.ts') && directory !== dir) {
+      misplaced.push(relative(discoveryRoot, path));
+    }
+  }
+}
+checkDiscovery(discoveryRoot);
+if (misplaced.length) {
+  console.error(`test discovery failed: suites must be direct children of ${dir}:\n${misplaced.sort().join('\n')}`);
+  process.exit(1);
+}
 // Resolve tsx's CLI once and run it with node directly — no shell, so paths with spaces or
 // Arabic characters (this repo lives under D:\نهائي\) are passed through untouched.
 const tsxCli = createRequire(import.meta.url).resolve('tsx/cli');

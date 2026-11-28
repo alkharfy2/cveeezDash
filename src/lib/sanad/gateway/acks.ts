@@ -41,6 +41,11 @@ export function mergeAckIndex(index: AckIndex | undefined, session: string, inco
     levelAtMs: forward ? incoming.atMs : index.levelAtMs,
     history: appendAckHistory(index?.history ?? [], incoming) };
 }
+// Only opaque HMAC keys are retained; TTL and size cap bound non-Sanad traffic.
+const misses = new Map<string, number>();
+export function registerSanadMessage(session: string, providerMessageId: string, env?: Record<string, string | undefined>): void {
+  misses.delete(gatewayInboundId(session, providerMessageId, env));
+}
 const inflight = new Map<string, number>();
 export function markSessionInflight(session: string, now: number): void { inflight.set(session, now); }
 export function isSessionInflight(session: string, now: number): boolean {
@@ -53,11 +58,18 @@ export async function recordSanadAck(deps: { db: Firestore; env?: Record<string,
   session: string; providerMessageId: string; level: AckLevel; atMs: number;
 }): Promise<void> {
   if (!input.session || !input.providerMessageId || sanadAckLevel(input.level) === null || !Number.isFinite(input.atMs)) return;
-  const ref = deps.db.collection(SANAD_ACKS_COLLECTION).doc(gatewayInboundId(input.session, input.providerMessageId, deps.env));
+  const key = gatewayInboundId(input.session, input.providerMessageId, deps.env);
+  const now = deps.now ?? Date.now;
+  if (!isSessionInflight(input.session, now()) && (misses.get(key) ?? 0) > now()) return;
+  misses.delete(key);
+  const ref = deps.db.collection(SANAD_ACKS_COLLECTION).doc(key);
   // Unknown, non-Sanad acks cost exactly one read and no transaction/write.
   const initial = await ref.get();
-  const now = deps.now ?? Date.now;
-  if (!initial.exists && !isSessionInflight(input.session, now())) return;
+  if (!initial.exists && !isSessionInflight(input.session, now())) {
+    if (misses.size >= 1000) misses.delete(misses.keys().next().value!);
+    misses.set(key, now() + 30_000);
+    return;
+  }
   const entryId = await deps.db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data() as AckIndex | undefined;
     if (!current?.entryId && !isSessionInflight(input.session, now())) return;

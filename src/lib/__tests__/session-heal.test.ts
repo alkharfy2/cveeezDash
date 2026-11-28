@@ -116,4 +116,12 @@ ok('SCAN_QR_CODE/FAILED/STOPPED محتاجين انتباه؛ WORKING/STARTING �
   assert.strictEqual(isAttentionStatus(null), false);
 });
 
+ok('PASSKEY_REQUIRED محتاج تأكيد من الموبايل وانتباه الإدارة', () => {
+  const error = new Error('Session status is not as expected {"status":"PASSKEY_REQUIRED"}');
+  assert.equal(isAttentionStatus('PASSKEY_REQUIRED'), true);
+  const message = describeUnusableSession('63', 'gw', error);
+  assert(message.includes('مفتاح المرور') && message.includes('من الموبايل'));
+  assert(message.includes('من غير إعادة تشغيل أو إعادة ربط'));
+});
+
 console.log(`\n${passed} حالات نجحت ✓\n`);

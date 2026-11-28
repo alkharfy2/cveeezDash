@@ -1,3 +1,4 @@
+import { reachoutHoldUntil } from './waha-timelock';
 // معالجة «الجلسة اتغيّر اسمها» — الرقم شغّال، بس المحادثات القديمة مربوطة باسم قديم.
 //
 // ── المشكلة اللي الملف ده اتعمل عشانها (6 سبتمبر 2026) ──────────────────────
@@ -72,6 +73,9 @@ export function describeUnusableSession(
     return `جلسة الرقم ${num} (${session}) مش موجودة على البوابة، ومفيش جلسة شغّالة تانية بنفس الرقم — الرقم محتاج يترجع من صفحة «أرقام وبراندات البوابة».`;
   }
   const status = sessionStatusFromError(e);
+  if (status === 'PASSKEY_REQUIRED') {
+    return `رقم البوابة ${num} محتاج تأكيد مفتاح المرور من الموبايل — الرسالة ما اتبعتتش. بلّغ الإدارة تكمل التأكيد، من غير إعادة تشغيل أو إعادة ربط.`;
+  }
   if (status === 'SCAN_QR_CODE') {
     return `رقم البوابة ${num} خرج من واتساب ومحتاج مسح QR تاني من صفحة «أرقام وبراندات البوابة» — الرسالة ما اتبعتتش. بلّغ الإدارة.`;
   }
@@ -127,11 +131,12 @@ export async function findLiveSessionForNumber(toJidOrPhone: string): Promise<st
       .get();
     const rows = snap.docs.map((d) => ({
       id: d.id,
-      ...(d.data() as { label?: string; jid?: string | null }),
+      ...(d.data() as { label?: string; jid?: string | null; reachoutTimelock?: { isActive?: boolean; endsAtMs?: number | null } }),
     }));
-    const byJid = rows.find((s) => String(s.jid || '').replace(/\D/g, '') === digits);
+    const available = rows.filter(s => reachoutHoldUntil(s.reachoutTimelock, Date.now()) === null);
+    const byJid = available.find((s) => String(s.jid || '').replace(/\D/g, '') === digits);
     if (byJid) return byJid.id;
-    const byLabel = rows.find((s) => {
+    const byLabel = available.find((s) => {
       const l = String(s.label || '').replace(/\D/g, '');
       return l.length >= 2 && digits.endsWith(l);
     });
@@ -154,8 +159,8 @@ export async function findLiveSessionForLabel(
       .where('label', '==', wanted)
       .get();
     const live = snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as { status?: string; updatedAt?: { toMillis?: () => number } }) }))
-      .filter((s) => s.id !== exclude && String(s.status || '').toUpperCase() === 'WORKING')
+      .map((d) => ({ id: d.id, ...(d.data() as { status?: string; reachoutTimelock?: { isActive?: boolean; endsAtMs?: number | null }; updatedAt?: { toMillis?: () => number } }) }))
+      .filter((s) => s.id !== exclude && String(s.status || '').toUpperCase() === 'WORKING' && reachoutHoldUntil(s.reachoutTimelock, Date.now()) === null)
       // الأحدث تحديثًا الأول — لو حصل واتكرّرت الإضافة أكتر من مرة.
       .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
     return live[0]?.id ?? null;

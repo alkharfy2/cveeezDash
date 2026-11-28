@@ -1,3 +1,4 @@
+import { pendingGatewayConversations } from '@/lib/sanad/gateway/pending';
 import { NextRequest, NextResponse } from 'next/server';
 import { isCronAuthorized } from '@/lib/server/cron-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -22,17 +23,8 @@ export async function GET(request: NextRequest) {
     if (!sessions.size || !resolveSanadRuntime(process.env, null).enabled) return NextResponse.json(counts);
     if (!(await getSanadRuntime()).enabled) return NextResponse.json(counts);
     const started = Date.now();
-    const pending = await getAdminDb().collection('sanad_gateway_work').where('status', '==', 'pending').limit(100).get();
-    counts.pending = pending.size;
-    const groups = new Map<string, boolean>();
-    for (const doc of pending.docs) {
-      const item = doc.data();
-      if (!sessions.has(item.session)) continue;
-      const recent = started - item.createdAtMs < 30_000;
-      if (recent) counts.recent++;
-      // A recent item holds its whole conversation, preserving order across live/tick workers.
-      groups.set(item.gatewayConversationId, (groups.get(item.gatewayConversationId) ?? false) || recent);
-    }
+    const { groups, pending, recent } = await pendingGatewayConversations(getAdminDb(), sessions, started);
+    counts.pending = pending; counts.recent = recent;
     counts.conversations = groups.size;
     for (const [conversationId, recent] of groups) {
       if (Date.now() - started >= 50_000) break;

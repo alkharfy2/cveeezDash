@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { routingIntent } from '../funnel/grammar';
 import type { SanadGatewayGate } from './config';
 export type SanadOwnerReason = 'new_after_go_live' | 'inventory_known' | 'before_go_live' | 'ad_lead' | 'cv_first_message' |
-  'media_first' | 'moderator_transfer' | 'human_reply' | 'handoff' | 'returned' | 'activated' | 'send_denied' | 'worker_failed';
+  'media_first' | 'moderator_transfer' | 'human_reply' | 'handoff' | 'returned' | 'activated' | 'send_denied' | 'worker_failed' | 'action_rollback';
 export interface GatewaySanadField {
   owner: 'sanad' | 'human'; reason: SanadOwnerReason; detail?: string; decidedBy: string;
   sinceMs: number; seq: number; protected: boolean; lastSendTextHash?: string; lastSendAtMs?: number;

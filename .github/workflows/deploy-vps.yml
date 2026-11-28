@@ -30,6 +30,11 @@ on:
       - 'storage.rules'
       - 'vercel.json'
   workflow_dispatch:
+    inputs:
+      refresh_os:
+        description: Pull the base image and rebuild the runner OS packages (monthly)
+        type: boolean
+        default: false
 
 # Serialize deployments without cancelling an active rollout.
 concurrency:
@@ -114,6 +119,8 @@ jobs:
         with:
           context: .
           load: true
+          pull: ${{ inputs.refresh_os == true }}
+          no-cache-filters: ${{ inputs.refresh_os == true && 'runner' || '' }}
           tags: ${{ env.IMAGE }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -131,6 +138,9 @@ jobs:
             NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
             NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID=${{ secrets.NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID }}
             NEXT_PUBLIC_R2_PUBLIC_URL=${{ secrets.NEXT_PUBLIC_R2_PUBLIC_URL }}
+
+      - name: Record installed Debian package revisions
+        run: docker run --rm --entrypoint dpkg-query "${{ env.IMAGE }}:${{ github.sha }}" -W poppler-utils libpoppler126 chromium
 
       - name: Ship image to the VPS and roll it out
         env:

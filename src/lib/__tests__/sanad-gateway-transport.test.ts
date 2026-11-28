@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { NextRequest } from 'next/server';
 import { getApps } from 'firebase-admin/app';
+import type { Firestore } from 'firebase-admin/firestore';
 import { readFileSync } from 'node:fs';
 
 async function main() {
@@ -18,7 +19,9 @@ async function main() {
   process.env.WAHA_BASE_URL = `http://127.0.0.1:${address.port}`;
   process.env.WAHA_API_KEY = 'test-key';
   try {
-    const { fetchWahaMediaBytes, sendWahaText, sendWahaTextGuarded, sendWahaFileGuarded } = await import('../gateway/waha-client');
+    const { wahaGetQr, wahaGetScreenshot, wahaListChats, wahaListChatOverviews, wahaFetchChatMessages,
+      wahaSessionApi, fetchWahaMediaBytes, sendWahaText, sendWahaTextGuarded,
+      sendWahaMedia, sendWahaFileGuarded } = await import('../gateway/waha-client');
     assert.equal(Buffer.from((await fetchWahaMediaBytes('session space', 'message/id', null, 'application/pdf', 6))!).toString(), 'abcdef');
     assert.equal(paths.at(-1), '/api/files/session%20space/message%2Fid.pdf');
     assert.equal(await fetchWahaMediaBytes('s', 'chunked', null, 'application/pdf', 4), null);
@@ -69,6 +72,127 @@ async function main() {
       };
       assert.equal(await sendWahaText('s', '201001234567', 'test'), 'guarded-test-id');
       assert.deepEqual(calls, ['/api/sendSeen', '/api/startTyping', '/api/sendText', '/api/stopTyping']);
+      // Headers arrive, but GET/media/POST bodies never finish. Acceptance must not be retried.
+      const realTimer = globalThis.setTimeout;
+      globalThis.setTimeout = ((handler: () => void, ms?: number) => realTimer(handler, Math.min(ms ?? 0, 20))) as typeof setTimeout;
+      try {
+        calls.length = 0;
+        let cancelled = 0;
+        globalThis.fetch = async input => {
+          calls.push(new URL(String(input)).pathname);
+          return new Response(new ReadableStream<Uint8Array>({ cancel() { cancelled++; } }), { status: 200 });
+        };
+        const withinDeadline = async <T>(operation: Promise<T>): Promise<T> => {
+          let watchdog: ReturnType<typeof setTimeout> | undefined;
+          try {
+            return await Promise.race([operation, new Promise<never>((_, reject) => {
+              watchdog = realTimer(() => reject(new Error('body outlived deadline')), 500);
+            })]);
+          } finally { clearTimeout(watchdog); }
+        };
+        const started = Date.now();
+        assert.equal(await withinDeadline(wahaGetQr('s')), null);
+        assert.equal(await withinDeadline(wahaGetScreenshot('s')), null);
+        assert.deepEqual(await withinDeadline(wahaListChats('s')), []);
+        assert.equal((await withinDeadline(wahaListChatOverviews('s'))).truncated, true);
+        assert.deepEqual(await withinDeadline(wahaFetchChatMessages('s', 'synthetic@c.us')), []);
+        assert.equal((await withinDeadline(wahaSessionApi('GET', '/api/version'))).data, null);
+        assert.equal((await withinDeadline(wahaSessionApi('POST', '/api/synthetic'))).data, null);
+        assert.equal(await withinDeadline(fetchWahaMediaBytes('s', 'stall', null, 'application/pdf', 100)), null);
+        assert.equal(await withinDeadline(sendWahaFileGuarded('s', '201001234567', file, async () => true)), null);
+        assert.equal(await withinDeadline(sendWahaText('s', '201001234567', 'test')), null);
+        assert.equal(await withinDeadline(sendWahaMedia('s', '201001234567', 'image', 'https://example.invalid/image', 'image.png', 'image/png')), null);
+        assert(Date.now() - started < 2000, 'all stalled bodies settle within their deadlines');
+        assert.equal(calls.filter(path => path === '/api/sendFile').length, 1);
+        assert.equal(calls.filter(path => path === '/api/sendText').length, 1);
+        assert.equal(calls.filter(path => path === '/api/sendImage').length, 1);
+        assert.equal(cancelled, calls.length, 'deadline and presence cleanup cancel every stream');
+      } finally { globalThis.setTimeout = realTimer; }
+      const { wahaSendError, normalizeReachoutTimelock, reachoutHoldUntil, persistReachoutTimelock } = await import('../gateway/waha-timelock');
+      const deadline = '2026-12-01T00:00:00Z';
+      const rejected = wahaSendError('sendText', 422, JSON.stringify({ error: { code: 463 },
+        reachoutTimelock: { isActive: true, timeEnforcementEnds: deadline } }));
+      assert.equal((rejected as Error & { providerCode: number }).providerCode, 463);
+      for (const detail of ['error 463: temporarily restricted', JSON.stringify({ error: { status: 463 } })]) {
+        assert.equal((wahaSendError('sendText', 422, detail) as Error & { providerCode: number }).providerCode, 463);
+      }
+      assert.deepEqual(normalizeReachoutTimelock({ reachoutTimelock: { isActive: true, timeEnforcementEnds: deadline } }),
+        { isActive: true, endsAtMs: Date.parse(deadline) });
+      for (const end of [Date.parse(deadline), Date.parse(deadline) / 1000, String(Date.parse(deadline) / 1000)]) {
+        assert.deepEqual(normalizeReachoutTimelock({ me: { reachoutTimelock: { isActive: true, timeEnforcementEnds: end } } }),
+          { isActive: true, endsAtMs: Date.parse(deadline) });
+      }
+      assert.equal(reachoutHoldUntil({ isActive: true, endsAtMs: null }, 1000), 301_000);
+      assert.equal(reachoutHoldUntil({ isActive: true, endsAtMs: 1000 }, 1000), null);
+      assert.equal(reachoutHoldUntil({ isActive: false, endsAtMs: 2000 }, 1000), null);
+      const unknownDeadline = normalizeReachoutTimelock({ reachoutTimelock: { isActive: true, timeEnforcementEnds: 'invalid' } });
+      assert.deepEqual(unknownDeadline, { isActive: true, endsAtMs: null });
+      assert.equal(reachoutHoldUntil(unknownDeadline, 1000), 301_000, 'invalid deadlines keep a hold');
+      // Identical provider responses write once; deadline changes and lifted holds still persist.
+      let writes = 0, failWrite = false;
+      const persisted: unknown[] = [];
+      const db = {
+        collection: (name: string) => ({ doc: (id: string) => ({ name, id }) }),
+        runTransaction: async (callback: (tx: unknown) => Promise<void>) => {
+          if (failWrite) throw new Error('synthetic write failure');
+          await callback({
+            get: async () => ({ data: () => ({}) }),
+            set: (ref: { name: string }, value: { reachoutTimelock?: unknown }) => {
+              if (ref.name === 'gateway_sessions') { writes++; persisted.push(value.reachoutTimelock); }
+            },
+          });
+        },
+      } as unknown as Firestore;
+      const response = { me: { reachoutTimelock: { isActive: true, timeEnforcementEnds: 2000 } } };
+      for (let i = 0; i < 2; i++) {
+        await persistReachoutTimelock(db, 'memo-session', normalizeReachoutTimelock(response)!, 1000);
+      }
+      assert.equal(writes, 1, 'identical responses cause one write');
+      response.me.reachoutTimelock.timeEnforcementEnds = 3000;
+      await persistReachoutTimelock(db, 'memo-session', normalizeReachoutTimelock(response)!, 1000);
+      assert.equal(writes, 2, 'a changed deadline causes a second write');
+      response.me.reachoutTimelock.isActive = false;
+      await persistReachoutTimelock(db, 'memo-session', normalizeReachoutTimelock(response)!, 1000);
+      assert.equal(writes, 3, 'lifting a hold is persisted');
+      assert.deepEqual(persisted.at(-1), { isActive: false, endsAtMs: 3_000_000 });
+      failWrite = true;
+      await assert.rejects(persistReachoutTimelock(db, 'memo-failed-session', unknownDeadline!, 1000), /synthetic write failure/);
+      failWrite = false;
+      await persistReachoutTimelock(db, 'memo-failed-session', unknownDeadline!, 1000);
+      assert.equal(writes, 4, 'failed writes are retried rather than memoised');
+      // Bridge catch boundary emits only the HMAC conversation ID and stable codes.
+      const { logSanadBridgeFailure } = await import('../gateway/sanad-bridge');
+      const previousPepper = process.env.SANAD_ID_PEPPER;
+      process.env.SANAD_ID_PEPPER = 'transport-correlation-test-'.repeat(3);
+      const { conversationIdFor } = await import('../sanad/funnel/ids');
+      const rawConversation = 'gw__201001234567';
+      const safeConversation = conversationIdFor('gateway', rawConversation);
+      const lines: string[] = [], originalError = console.error;
+      console.error = (...args: unknown[]) => { lines.push(args.join(' ')); };
+      try { logSanadBridgeFailure(rawConversation); } finally {
+        console.error = originalError;
+        if (previousPepper === undefined) delete process.env.SANAD_ID_PEPPER; else process.env.SANAD_ID_PEPPER = previousPepper;
+      }
+      assert(lines.join().includes(safeConversation));
+      assert(lines.join().includes('worker_failed') && lines.join().includes('worker_dispatch'));
+      assert(!lines.join().includes('201001234567') && !lines.join().includes(rawConversation));
+      // HOOK-5 boundary: these catches accept synthetic private errors but emit fixed codes only.
+      const webhook = readFileSync('src/app/api/waha/webhook/route.ts', 'utf8');
+      const { sanadLog } = await import('../sanad/redact');
+      const codes = ['sanad_ack_failed', 'outbound_save_failed', 'inbound_save_failed', 'sanad_stop_cancel_failed',
+        'sanad_duplicate_work_failed', 'session_status_update_failed'];
+      const privateError = new Error('201001234567@c.us person@example.test https://example.test/file?token=private-bearer');
+      lines.length = 0; console.error = (...args: unknown[]) => { lines.push(args.join(' ')); };
+      try {
+        for (const code of codes) {
+          assert(webhook.includes(`sanadLog.error('waha-webhook', '${code}');`));
+          try { throw privateError; } catch { sanadLog.error('waha-webhook', code); }
+        }
+      } finally { console.error = originalError; }
+      const output = lines.join('\n');
+      for (const code of codes) assert(output.includes(code));
+      for (const value of ['201001234567', 'person@example.test', 'private-bearer', 'example.test']) assert(!output.includes(value));
+      assert(!/console\.error\([^\n]*(?:Sanad|save error|session\.status update failed)/.test(webhook));
     } finally { globalThis.fetch = realFetch; }
     // No initialized Firebase app: reaching any Firestore path would fail instead of returning counts.
     assert.equal(getApps().length, 0);
