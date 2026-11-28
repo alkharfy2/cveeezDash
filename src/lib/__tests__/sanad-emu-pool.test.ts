@@ -338,6 +338,22 @@ async function main() {
     searchStatus = 200;
     console.log('✓ COL-3/COL-4: failed searches defer 12 hours; two rate limits stop run; conservative spend');
 
+    // COLFIX: a free-pool budget denial must not defer the shared pair for a paid run.
+    const deniedAt = NOW + 11 * DAY;
+    const deniedKey = searchKey(seed[0].roleId, seed[0].cityId, 'today', businessYmd(deniedAt));
+    const deniedHits = searchHits;
+    const denied = await collectSeed({ ...base, seed: [seed[0]], nowMs: deniedAt, pool: 'free',
+      caps: { ...caps, freePool: 0 }, checkProviderQuota: false });
+    assert.deepEqual([denied.budgetDenied, denied.requests, searchHits], ['free_pool_cap', 0, deniedHits]);
+    const deniedSearch = (await db.doc(`sanad_searches/${deniedKey}`).get()).data()!;
+    assert.deepEqual([deniedSearch.state, deniedSearch.requests, deniedSearch.error, deniedSearch.retryAfterMs],
+      ['failed', 0, 'budget:free_pool_cap', null]);
+    const paidAfterDenial = await collectSeed({ ...base, seed: [seed[0]], nowMs: deniedAt + 1000,
+      pool: 'paid', checkProviderQuota: false });
+    assert.deepEqual([paidAfterDenial.deferred, paidAfterDenial.requests, paidAfterDenial.fetched, searchHits],
+      [0, 1, 1, deniedHits + 1], 'the next run with budget searches the same pair immediately');
+    console.log('✓ COLFIX: budget-denied pair has no backoff; next paid run searches immediately');
+
     // COLL-8: duplicates resolve once, at most four DNS lookups run together, and unknown stays safe.
     const mxRaws = Array.from({ length: 9 }, (_, i) => raw({ sourceJobId: `mx-${i}`, description: `Send CV to jobs@mx-${i % 8}.test` }));
     const mxCache = new Map<string, 'ok' | 'fail' | 'unknown'>();

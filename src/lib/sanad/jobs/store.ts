@@ -415,7 +415,7 @@ export async function finishSearch(
     tx.set(ref, {
       state: result.state, postingIds: result.postingIds, requests: FieldValue.increment(result.requests),
       error: result.error ?? null, pending: result.pending ?? null,
-      retryAfterMs: result.state === 'failed' ? result.nowMs + 12 * 3_600_000 : null, leaseUntilMs: null, finishedAt: new Date(result.nowMs), updatedAt: new Date(result.nowMs),
+      retryAfterMs: result.state === 'failed' && result.requests > 0 ? result.nowMs + 12 * 3_600_000 : null, leaseUntilMs: null, finishedAt: new Date(result.nowMs), updatedAt: new Date(result.nowMs),
     }, { merge: true });
     return true;
   });
