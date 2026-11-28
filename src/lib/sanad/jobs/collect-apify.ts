@@ -73,10 +73,11 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
   const clock = deps.clock ?? Date.now;
   const caps = { ...(deps.caps ?? apifyCaps(env)), freePool: 0, anchorDay: 28 };
   const budget = deps.budget ?? { reserve: reserveBudget, settle: settleBudget };
-  // Wuzzuf ignores search URL queries, so each canonical title needs its own actor run.
+  // Wuzzuf ignores search URL queries, so each canonical title needs its own actor run. Bayt goes first:
+  // one run covers every role, so a run that hits the deadline still has the broadest source (2026-11-29).
   const queue: ApifyQuery[] = [
-    ...WUZZUF_QUERY_ROLE_IDS.map(roleId => ({ site: 'wuzzuf' as const, roleId, query: SANAD_ROLES[roleId].queryEn })),
     { site: 'bayt', startUrls: baytStartUrls() },
+    ...WUZZUF_QUERY_ROLE_IDS.map(roleId => ({ site: 'wuzzuf' as const, roleId, query: SANAD_ROLES[roleId].queryEn })),
   ];
   const runId = randomUUID();
   let next = 0, stopped = false;
@@ -109,15 +110,19 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
         break;
       }
       s.runs++;
+      // No incrementalMode: live-tested 2026-11-29, it makes Wuzzuf ignore maxResults (43 items for 10, 334 for 30).
+      // Repeats are merged by the store's source id; maxTotalChargeUsd caps the bill at the reserved worst case.
       const input = task.site === 'wuzzuf'
-        ? { query: task.query, country: 'EG', maxResults, includeDetails: false, incrementalMode: true }
-        : { startUrls: task.startUrls, country: 'EG', maxResults, incrementalMode: true,
+        ? { query: task.query, country: 'EG', maxResults, includeDetails: false }
+        : { startUrls: task.startUrls, country: 'EG', maxResults,
           includeDetails: true, datePosted: 'past-week', sortBy: 'date' };
       const result = await runApifyActor(APIFY_SITES[site].actor, input, {
-        token: env.SANAD_APIFY_TOKEN!, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl,
+        token: env.SANAD_APIFY_TOKEN!, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl, maxChargeMicroUsd: worstCase,
         timeoutMs: Math.min(deps.timeoutMs ?? APIFY_TIMEOUT_MS, deps.deadlineMs === undefined ? Infinity : Math.max(1, deps.deadlineMs - clock() - 10_000)) });
       // On timeout/HTTP/shape failure the bill is unknown: retain the worst-case charge, no retries.
-      const actual = result.ok ? apifyCost(site, result.items.length) : null;
+      // Never trust the actor's own limit: keep at most maxResults items, and Apify stops billing at the worst case.
+      if (result.items.length > maxResults) result.items = result.items.slice(0, maxResults);
+      const actual = result.ok ? Math.min(apifyCost(site, result.items.length), worstCase) : null;
       if (!await budget.settle(deps.db, { api: 'apify', period: reservation.period!, attemptId, actual })) error('settle_failed');
       s.spentMicroUsd += actual ?? worstCase;
       s.items += result.items.length; stats.items = result.items.length;

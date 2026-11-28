@@ -27,12 +27,12 @@ async function main() {
       assert(!req.url!.includes('synthetic-apify-token'));
       const chunks = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
       const input = JSON.parse(Buffer.concat(chunks).toString());
-      assert.equal(input.country, 'EG'); assert.equal(input.incrementalMode, true); assert.equal(input.maxResults, 1);
+      assert.equal(input.country, 'EG'); assert.equal(input.incrementalMode, undefined); assert.equal(input.maxResults, 1);
       const wuzzuf = req.url!.includes('wuzzuf');
       if (wuzzuf) {
         assert.equal(input.startUrls, undefined);
         assert(WUZZUF_QUERY_ROLE_IDS.some(id => SANAD_ROLES[id].queryEn === input.query));
-        assert.deepEqual(input, { query: input.query, country: 'EG', maxResults: 1, includeDetails: false, incrementalMode: true });
+        assert.deepEqual(input, { query: input.query, country: 'EG', maxResults: 1, includeDetails: false });
         wuzzufQueries.push(input.query);
       } else {
         baytRequests++;
