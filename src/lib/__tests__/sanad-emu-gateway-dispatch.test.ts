@@ -412,6 +412,80 @@ async function main() {
     assert.equal(halted.held, 1); assert.equal(data.status, 'queued'); assert.equal(data.notBeforeMs, haltUntil);
     assert.equal(claimCount, claimsBeforeHalt); assert.equal(sendCount, before);
     clock = haltUntil; await item.run(); assert.equal((await item.data()).status, 'sent'); await healthRef.delete();
+    // Provider /me state persists only normalized enforcement fields and never shortens another halt.
+    {
+      const { normalizeReachoutTimelock, persistReachoutTimelock } = await import('../gateway/waha-timelock');
+      const endsAtMs = clock + 60_000, strongerHalt = clock + 120_000;
+      const lock = normalizeReachoutTimelock({ me: { reachoutTimelock: {
+        isActive: true, timeEnforcementEnds: new Date(endsAtMs).toISOString(), privateProviderBody: 'never persisted',
+      } } })!;
+      await healthRef.set({ haltedUntilMs: strongerHalt });
+      await persistReachoutTimelock(db, session, lock, clock);
+      assert.deepEqual((await sessionRef.get()).data()!.reachoutTimelock, { isActive: true, endsAtMs });
+      assert.equal((await sessionRef.get()).data()!.status, 'WORKING');
+      assert.equal((await healthRef.get()).data()!.haltedUntilMs, strongerHalt);
+      await persistReachoutTimelock(db, session, { isActive: false, endsAtMs: null }, clock);
+      assert.equal((await healthRef.get()).data()!.haltedUntilMs, strongerHalt);
+      await healthRef.delete();
+    }
+    // WA-1: WORKING with a timelock holds text/files, including a lock arriving during typing.
+    for (const document of [false, true]) {
+      for (const finalGuard of [false, true]) {
+        const locked = document ? await seedDocument() : await seed(), sendsBefore = sendCount;
+        const endsAtMs = clock + 123_456;
+        const lock = async () => { await sessionRef.update({ reachoutTimelock: { isActive: true, endsAtMs } }); };
+        if (finalGuard) beforeGuard = lock; else await lock();
+        const result = await locked.run(); beforeGuard = null;
+        assert.equal(result.held, 1, 'active timelock holds WORKING session');
+        assert.equal(sendCount, sendsBefore); assert.equal((await locked.data()).status, 'queued');
+        assert.equal((await locked.data()).reason, 'reachout_timelock');
+        assert.equal((await locked.data()).notBeforeMs, endsAtMs);
+        clock = endsAtMs; await locked.run(); assert.equal((await locked.data()).status, 'sent', 'deadline releases hold');
+        await sessionRef.update({ reachoutTimelock: { isActive: false, endsAtMs: null } });
+      }
+    }
+    // PASSKEY_REQUIRED always waits for a human, even without a timelock.
+    for (const document of [false, true]) {
+      const passkey = document ? await seedDocument() : await seed(), sendsBefore = sendCount;
+      await sessionRef.update({ status: 'PASSKEY_REQUIRED' });
+      await passkey.run(); assert.equal(sendCount, sendsBefore); assert.equal((await passkey.data()).reason, 'session_down');
+      assert.equal((await passkey.data()).status, 'queued');
+      await sessionRef.update({ status: 'WORKING' });
+    }
+    // A definite provider 463 rejection holds only that number and never retries immediately.
+    for (const document of [false, true]) {
+      const rejected = document ? await seedDocument() : await seed(), sendsBefore = sendCount;
+      const endsAtMs = clock + 180_000, failuresBefore = failures.length;
+      sendError = Object.assign(new Error('synthetic enforcement rejection'), {
+        status: 422, providerCode: 463, reachoutTimelock: { isActive: true, endsAtMs },
+      });
+      const result = await rejected.run(); sendError = null;
+      assert.equal(result.held, 1); assert.equal(result.failed, 0); assert.equal(result.needsReview, 0);
+      assert.equal((await rejected.data()).status, 'queued'); assert.equal((await rejected.data()).reason, 'reachout_timelock');
+      assert.equal((await rejected.data()).notBeforeMs, endsAtMs);
+      assert.equal((await healthRef.get()).data()!.haltedUntilMs, endsAtMs);
+      assert.deepEqual((await sessionRef.get()).data()!.reachoutTimelock, { isActive: true, endsAtMs });
+      assert.equal((await rejected.gateway.get()).data()!.sanad.owner, 'sanad');
+      assert.equal(failures.length, failuresBefore); await rejected.run(); assert.equal(sendCount, sendsBefore + 1);
+      const blocked = await seed(); await blocked.run(); assert.equal(sendCount, sendsBefore + 1);
+      const other = `${session}-other`, healthy = await seed({ session: other });
+      await track(db.doc(`gateway_sessions/${other}`)).set({ status: 'WORKING' });
+      await track(db.doc(`sanad_gateway_sessions/${other}`)).set({ mode: 'transfer_only' });
+      await dispatch({ ...deps, env: { ...env, SANAD_GATEWAY_SESSIONS: `${session},${other}` } },
+        { gatewayConversationId: healthy.gateway.id });
+      assert.equal((await healthy.data()).status, 'sent', 'another number remains usable');
+      ackRef((await healthy.data()).providerMessageId, other);
+      clock = endsAtMs; await rejected.run(); assert.equal((await rejected.data()).status, 'sent');
+      await sessionRef.update({ reachoutTimelock: { isActive: false, endsAtMs: null } }); await healthRef.delete();
+    }
+    // A 5xx mentioning 463 is still ambiguous: never queue it for an automatic resend.
+    item = await seed(); before = sendCount;
+    sendError = Object.assign(new Error('HTTP 500 upstream code 463'), { status: 500, providerCode: 463 });
+    await item.run(); sendError = null; assert.equal((await item.data()).status, 'needs_review');
+    await item.run(); assert.equal(sendCount, before + 1);
+    assert.equal((await sessionRef.get()).data()!.reachoutTimelock.isActive, true, 'ambiguous enforcement also pauses the number');
+    const afterAmbiguousLock = await seed(); await afterAmbiguousLock.run(); assert.equal(sendCount, before + 1);
+    await sessionRef.update({ reachoutTimelock: { isActive: false, endsAtMs: null } }); await healthRef.delete();
     // X4: a missing production pepper fails closed before touching any outbox claim.
     item = await seed(); before = sendCount; const claimsBeforePepper = claimCount;
     const noPepper = await dispatch({ ...deps, env: { NODE_ENV: 'production', SANAD_GATEWAY_SESSIONS: session } },

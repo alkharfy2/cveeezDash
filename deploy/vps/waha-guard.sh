@@ -72,8 +72,20 @@ for c in $(docker ps -a --format '{{.Names}}'); do
   fi
   running "$c" && dups+=("$c")
 done
+# Inspect every number before any container-wide recovery. Unknown state is protected.
+protected="unknown"
+if [ -n "$KEY" ]; then
+  safety_json=$(curl -s -m 15 -H "X-Api-Key: $KEY" "$WAHA/api/sessions?all=true")
+  if jq -e 'type == "array"' >/dev/null 2>&1 <<<"$safety_json"; then
+    protected=$(jq -r '.[] | select(.status == "PASSKEY_REQUIRED" or .reachoutTimelock.isActive == true or .me.reachoutTimelock.isActive == true) | .name' <<<"$safety_json")
+  fi
+fi
 if [ ${#dups[@]} -gt 0 ] && running "$LIVE"; then
   docker stop -t 20 "${dups[@]}" >/dev/null
+  if [ -n "$protected" ]; then
+    log "container recovery held: enforcement/passkey state needs human review"
+    exit 0
+  fi
   docker restart -t 30 "$LIVE" >/dev/null
   rm -f "$STATE"/starting.*
   alert duplicate_stopped "نسخة بوابة زيادة (${dups[*]}) كانت شغّالة على نفس الأرقام فعلّقتهم على STARTING — اتقفلت تلقائيًا واتعمل ريستارت للبوابة. الأرقام بترجع WORKING خلال دقيقتين."
@@ -82,7 +94,7 @@ fi
 
 # ── 2 + 3: session health from WAHA itself ──────────────────────────────────────
 if [ -z "$KEY" ]; then due no_key 86400 && log "no $KEYFILE — session checks skipped"; exit 0; fi
-json=$(curl -s -m 15 -H "X-Api-Key: $KEY" "$WAHA/api/sessions?all=true")
+json=$safety_json
 if ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json"; then
   fails=$(( $(cat "$STATE/api_fail" 2>/dev/null || echo 0) + 1 ))
   echo "$fails" > "$STATE/api_fail"
@@ -113,11 +125,15 @@ while read -r s status; do
     echo "$status $since" > "$f"
   fi
   if [ $((now - since)) -ge "$STUCK_SECS" ] && due "attention_alert.$s" "$COOLDOWN_SECS"; then
-    alert session_attention "رقم البوابة $(label "$s") حالته $status بقاله أكتر من 8 دقايق — محتاج حد يبص عليه من صفحة «أرقام وبراندات البوابة»."
+    if [ "$status" = "PASSKEY_REQUIRED" ]; then
+      alert session_attention "رقم البوابة $(label "$s") محتاج تأكيد مفتاح المرور من الموبايل — من غير إعادة تشغيل أو إعادة ربط."
+    else
+      alert session_attention "رقم البوابة $(label "$s") حالته $status بقاله أكتر من 8 دقايق — محتاج حد يبص عليه من صفحة «أرقام وبراندات البوابة»."
+    fi
   fi
 done <<<"$attention"
 
-starting=$(jq -r '.[] | select(.status == "STARTING") | .name' <<<"$json")
+starting=$(jq -r '.[] | select(.status == "STARTING" and .reachoutTimelock.isActive != true and .me.reachoutTimelock.isActive != true) | .name' <<<"$json")
 working=$(jq '[.[] | select(.status == "WORKING")] | length' <<<"$json")
 
 for f in "$STATE"/starting.*; do
@@ -140,7 +156,7 @@ if [ ${#stuck[@]} -eq 0 ]; then
 fi
 touch "$STATE/stuck_alerted"
 
-if [ "$working" -eq 0 ]; then
+if [ "$working" -eq 0 ] && [ -z "$protected" ]; then
   # Nothing works at all → the engine is wedged, not one number.
   if due restart_container "$COOLDOWN_SECS"; then
     docker restart -t 30 "$LIVE" >/dev/null

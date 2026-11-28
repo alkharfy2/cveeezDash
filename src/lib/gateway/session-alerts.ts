@@ -22,7 +22,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { sendPushToUsers, getAdminUserIds } from '@/lib/push-fcm';
 
-const ATTENTION_STATUSES = new Set(['SCAN_QR_CODE', 'FAILED', 'STOPPED']);
+const ATTENTION_STATUSES = new Set(['SCAN_QR_CODE', 'FAILED', 'STOPPED', 'PASSKEY_REQUIRED']);
 const RAISE_THROTTLE_MS = 30 * 60_000;
 const NUMBERS_PAGE = '/dashboard/whatsapp/numbers';
 
@@ -59,6 +59,7 @@ async function rememberPrevious(session: string): Promise<Known> {
 function humanStatus(status: string | null): string {
   switch (status) {
     case 'SCAN_QR_CODE': return 'خرج من واتساب ومحتاج مسح QR تاني';
+    case 'PASSKEY_REQUIRED': return 'محتاج تأكيد مفتاح المرور من الموبايل، من غير إعادة تشغيل أو إعادة ربط';
     case 'FAILED': return 'وقع (FAILED) ومحتاج إعادة تشغيل أو إعادة ربط';
     case 'STOPPED': return 'متوقف (STOPPED) ومحتاج تشغيل';
     default: return `حالته ${status ?? 'غير معروفة'}`;

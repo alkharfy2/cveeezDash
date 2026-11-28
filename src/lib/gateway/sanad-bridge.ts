@@ -1,3 +1,5 @@
+import { sanadLog } from '@/lib/sanad/redact';
+import { conversationIdFor } from '@/lib/sanad/funnel/ids';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getSanadRuntime, readSanadRuntimeFresh } from '@/lib/sanad/config';
 import { dispatchSanadOutbox, type DispatchOptions } from '@/lib/sanad/gateway/dispatch';
@@ -45,5 +47,11 @@ export async function runSanadGatewayWorker(conversationId: string, opts?: { deb
       await runSanadDispatch({ gatewayConversationId: conversationId });
       await routeSanadHandoffs({ gatewayConversationId: conversationId });
     }
-  } catch (error) { console.error('[sanad-bridge] worker failed', error instanceof Error ? error.name : 'UnknownError'); }
+  } catch { logSanadBridgeFailure(conversationId); }
+}
+
+export function logSanadBridgeFailure(conversationId: string): void {
+  let convId: string | undefined;
+  try { convId = conversationIdFor('gateway', conversationId); } catch { /* missing HMAC key */ }
+  sanadLog.error('gateway-bridge', 'worker_failed', { stage: 'worker_dispatch', convId });
 }

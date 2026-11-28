@@ -91,6 +91,7 @@ async function main() {
     await assert.rejects(performGatewayAction({ ...deps, turn: async () => { throw new Error('injected_failure'); } },
       { conversationId: ref(5).id, action: 'transfer', uid: 'moderator', role: 'admin', atMs: now + 20 }), /injected_failure/);
     assert.equal((await ref(5).get()).data()!.sanad.owner, 'human');
+    assert.equal((await ref(5).get()).data()!.sanad.reason, 'action_rollback');
     assert.equal((await ref(5).get()).data()!.sanad.seq, 2);
     await seed(6);
     await assert.rejects(performGatewayAction({ ...deps, turn: async () => {

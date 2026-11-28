@@ -1,3 +1,4 @@
+import { persistReachoutTimelock, reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
 import { randomUUID } from 'node:crypto';
 import { FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
 import type { SanadRuntime } from '../config';
@@ -7,7 +8,7 @@ import { gatewaySendAddress } from '@/lib/gateway/normalize';
 import { parseGatewaySessions } from './config';
 import { gatewayInboundId, gatewayMessageRef } from './ids';
 import { flipToHuman, textHash, type GatewaySanadField } from './ownership';
-import { ackStateFromIndex, markSessionInflight, SANAD_ACKS_COLLECTION, type AckIndex } from './acks';
+import { ackStateFromIndex, markSessionInflight, registerSanadMessage, SANAD_ACKS_COLLECTION, type AckIndex } from './acks';
 import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, readFileForSubject } from '../storage/files';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { recordDigestDelivery } from '../daily/delivery';
@@ -271,6 +272,12 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: health.haltedUntilMs, reason: 'number_halted' });
               return { held: true };
             }
+            const timelockUntil = reachoutHoldUntil(gatewaySession?.reachoutTimelock, deps.now());
+            if (timelockUntil !== null) {
+              releaseReservation();
+              tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: timelockUntil, reason: 'reachout_timelock' });
+              return { held: true };
+            }
             if (gatewaySession?.status !== 'WORKING') {
               releaseReservation();
               tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: deps.now() + 5 * 60_000, reason: 'session_down' });
@@ -380,10 +387,27 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             break;
           }
           providerMessageId = result;
+          if (providerMessageId) registerSanadMessage(entry.session, providerMessageId, env);
         }
         catch (error) {
           const status = error !== null && typeof error === 'object' && 'status' in error ? error.status : undefined;
           const definite = typeof status === 'number' && status >= 400 && status < 500;
+          if (error && typeof error === 'object' && (('providerCode' in error && error.providerCode === 463) || status === 463)) {
+            const lock = 'reachoutTimelock' in error ? error.reachoutTimelock as { isActive?: boolean; endsAtMs?: number | null } : undefined;
+            const endsAtMs = typeof lock?.endsAtMs === 'number' && Number.isFinite(lock.endsAtMs) && lock.endsAtMs > deps.now()
+              ? lock.endsAtMs : null;
+            const until = reachoutHoldUntil({ isActive: true, endsAtMs }, deps.now())!;
+            await persistReachoutTimelock(db, entry.session, { isActive: true, endsAtMs }, deps.now());
+            if (definite) {
+              await finish(entry, owner, { status: 'queued', reason: 'reachout_timelock', notBeforeMs: until });
+              counts.held++;
+            } else {
+              // Enforcement still pauses this number, but a 5xx cannot prove this send was rejected.
+              if (await finish(entry, owner, { status: 'needs_review', reason: 'transport_ambiguous' }, true)) counts.needsReview++;
+              processed++; entry.status = 'needs_review';
+            }
+            stoppedSessions.add(entry.session); break;
+          }
           if (await finish(entry, owner, { status: definite ? 'failed' : 'needs_review', reason: definite ? 'transport_rejected' : 'transport_ambiguous' }, true)) {
             if (definite) counts.failed++; else counts.needsReview++;
           }
