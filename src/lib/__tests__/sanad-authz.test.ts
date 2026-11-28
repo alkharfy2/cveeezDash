@@ -322,6 +322,7 @@ async function privilegedAuthRevocation() {
   let nowMs = 1_000, userReads = 0, handlerAccesses = 0;
   const authState = new Map<string, string>();
   const checked = new Map<string, number>();
+  const sessionChecks = new Map<string, number>();
   const tokens = new Map<string, { uid: string; auth_time: number }>();
   let pendingCheck: Promise<void> | undefined;
   const mocks: Record<string, unknown> = {
@@ -335,8 +336,10 @@ async function privilegedAuthRevocation() {
         if (!decoded) throw new Error('invalid fake token');
         if (checkRevoked) {
           checked.set(decoded.uid, (checked.get(decoded.uid) ?? 0) + 1);
+          const session = `${decoded.uid}:${decoded.auth_time}`;
+          sessionChecks.set(session, (sessionChecks.get(session) ?? 0) + 1);
           await pendingCheck;
-          const code = authState.get(decoded.uid);
+          const code = authState.get(session) ?? authState.get(decoded.uid);
           if (code) throw Object.assign(new Error('fake Auth rejection'), { code });
         }
         return decoded;
@@ -394,7 +397,7 @@ async function privilegedAuthRevocation() {
     return exports;
   }
   const routes = ['safety', 'gmail', 'plans', 'daily', 'review'].map(loadRoute);
-  for (const code of ['auth/id-token-revoked', 'auth/user-disabled']) {
+  for (const code of ['auth/id-token-revoked', 'auth/user-disabled', 'auth/user-not-found']) {
     addToken(code); authState.set(code, code);
     const before = handlerAccesses;
     for (const route of routes) {
@@ -407,7 +410,7 @@ async function privilegedAuthRevocation() {
     assert.equal(checked.get(code), 1, 'Auth rejection is shared across sensitive routes');
   }
   assert.equal(userReads, 0, 'active user documents cannot override Auth rejection');
-  console.log('✓ revoked and disabled Auth users receive 401 before sensitive GET/POST handlers');
+  console.log('✓ revoked, disabled and missing Auth users receive cached 401 before sensitive GET/POST handlers');
 
   addToken('admin'); addToken('reviewer');
   assert.equal((await routes[0].GET(request('admin'))).status, 200);
@@ -447,9 +450,46 @@ async function privilegedAuthRevocation() {
 
   addToken('new-login', 'sessions', 200); addToken('old-login', 'sessions', 100);
   expectActive(await guard('new-login'));
-  expectUnauthorized(await guard('old-login')); assert.equal(checked.get('sessions'), 1);
+  expectActive(await guard('old-login'));
+  addToken('refreshed-old-login', 'sessions', 100);
+  expectActive(await guard('refreshed-old-login'));
+  expectActive(await guard('new-login'));
+  assert.equal(sessionChecks.get('sessions:200'), 1);
+  assert.equal(sessionChecks.get('sessions:100'), 1);
+  nowMs += 60_000;
+  expectActive(await guard('new-login')); expectActive(await guard('old-login'));
+  assert.equal(sessionChecks.get('sessions:200'), 2);
+  assert.equal(sessionChecks.get('sessions:100'), 2);
+  guards.invalidateGuardUser('sessions');
+  authState.set('sessions:100', 'auth/id-token-revoked');
+  expectActive(await guard('new-login'));
+  expectUnauthorized(await guard('old-login'));
+  expectUnauthorized(await guard('refreshed-old-login'));
+  assert.equal(sessionChecks.get('sessions:200'), 3);
+  assert.equal(sessionChecks.get('sessions:100'), 3);
+  console.log('✓ devices share checks only within their session; TTL and user invalidation cover every session');
+
+  for (const code of ['auth/network-request-failed', 'auth/quota-exceeded', 'ETIMEDOUT']) {
+    addToken(code); authState.set(code, code);
+    expectUnauthorized(await guard(code)); assert.equal(checked.get(code), 1);
+    authState.delete(code);
+    expectActive(await guard(code)); assert.equal(checked.get(code), 2);
+    expectActive(await guard(code)); assert.equal(checked.get(code), 2);
+  }
+  console.log('✓ transient Auth failures deny one request and retry immediately after recovery');
+
+  for (let session = 0; session <= 500; session++) {
+    addToken(`bounded-${session}`, 'bounded', session);
+    expectActive(await guard(`bounded-${session}`));
+  }
+  expectActive(await guard('bounded-500'));
+  assert.equal(sessionChecks.get('bounded:500'), 1, 'recent sessions remain cached');
+  expectActive(await guard('bounded-0'));
+  assert.equal(sessionChecks.get('bounded:0'), 2, 'oldest session is evicted at the cache limit');
+  console.log('✓ revocation cache stays bounded when more than 500 sessions arrive within one TTL');
+
   expectUnauthorized(await guard('invalid-token'));
-  console.log('✓ cached newer logins cannot admit older sessions or invalid tokens');
+  console.log('✓ invalid tokens remain unauthorized');
 }
 
 function loadMockRoute(name: string, mocks: Record<string, unknown>) {
