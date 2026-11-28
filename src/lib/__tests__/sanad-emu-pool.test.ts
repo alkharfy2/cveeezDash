@@ -12,6 +12,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { collectSeed, collectTelegram, mxForPostings } from '../sanad/jobs/collect';
 import { claimSearch, finishSearch, saveSearchPage, searchKey, resolveEmployer, StaleLeaseError, upsertPosting } from '../sanad/jobs/store';
 import { buildSupplyReport } from '../sanad/jobs/report';
+import { readSanadHolidays, SANAD_HOLIDAYS_DOC } from '../sanad/alloc/config';
 import { businessYmd } from '../tz';
 import { periodKey } from '../sanad/budget/ledger';
 import { normalizePosting } from '../sanad/jobs/normalize';
@@ -377,6 +378,45 @@ async function main() {
     assert.equal(tgEdited.observedAtMs, telegramAt);
     assert.equal(tgEdited.earliestMs, telegramAt - 3_600_000);
     console.log('✓ COL-1: Telegram cursor bounds rechecks, catches edits and preserves oldest dates');
+
+    // DATE-1: intake and the report use the same owner-configured holiday calendar.
+    const holidayRef = db.doc(SANAD_HOLIDAYS_DOC);
+    const previousHolidays = await holidayRef.get();
+    try {
+      await holidayRef.delete();
+      const holidayNow = NOW + 2 * DAY; // Tuesday; Thursday 10:00 is 72 working hours old.
+      const holidayPosting = normalizePosting(raw({
+        sourceJobId: 'date-1-holiday', observedAtMs: holidayNow, postedAtMs: NOW - 3 * DAY,
+        employerName: 'Holiday Calendar Co', employerWebsite: 'https://holiday-calendar.test',
+        description: 'General accountant in Cairo. Send CV to jobs@holiday-calendar.test',
+      }));
+      const holidayOpts = { nowMs: holidayNow, mx: { 'holiday-calendar.test': 'ok' as const } };
+      const withoutOverride = await upsertPosting(db, holidayPosting, holidayOpts);
+      assert.equal(withoutOverride.judged.freshness.fresh, false);
+      await holidayRef.set({ dates: ['2026-11-23'] }); // Monday does not age the posting.
+      const withOverride = await upsertPosting(db, holidayPosting, holidayOpts);
+      assert.deepEqual([withOverride.judged.freshness.fresh, withOverride.judged.freshness.workingHours], [true, 48]);
+      const holidays = await readSanadHolidays(db);
+      const passedThrough = await upsertPosting(db, holidayPosting, { ...holidayOpts, holidays });
+      assert.deepEqual(passedThrough.judged.freshness, withOverride.judged.freshness);
+      const overrideReport = await buildSupplyReport(db, holidayNow);
+      await holidayRef.delete();
+      const defaultReport = await buildSupplyReport(db, holidayNow);
+      assert.ok(overrideReport.byRole.acc_general.fresh > defaultReport.byRole.acc_general.fresh,
+        'report freshness honors the same holiday as intake');
+      console.log('✓ DATE-1: configured holiday affects intake and supply consistently; passed-through calendar agrees');
+    } finally {
+      if (previousHolidays.exists) await holidayRef.set(previousHolidays.data()!);
+      else await holidayRef.delete();
+    }
+
+    const emptyTelegram = await collectTelegram({
+      db, nowMs: NOW, channels: ['EmptyPreview'],
+      fetchImpl: async () => new Response('<div class="changed_markup">no parsed messages</div>'),
+    });
+    assert.deepEqual(emptyTelegram.diagnostics, ['EmptyPreview: empty_preview (200)']);
+    assert.deepEqual([emptyTelegram.messages, emptyTelegram.postings, emptyTelegram.errors.length], [0, 0, 0]);
+    console.log('✓ TEL-1: empty preview diagnostic survives in the collection summary');
 
   } finally {
     server.close();

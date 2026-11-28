@@ -11,6 +11,8 @@
  */
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
+import { readSanadHolidays } from '../alloc/config';
+import { warnHolidayCoverage } from './dates';
 import { reserveBudget, settleBudget, type BudgetCaps, type BudgetPool } from '../budget/ledger';
 import { fetchJSearch, fetchJSearchUsage } from '../sources/jsearch';
 import type { RawPosting } from '../sources/types';
@@ -21,6 +23,7 @@ import { COL, claimSearch, finishSearch, saveSearchPage, searchKey, StaleLeaseEr
 
 export interface CollectDeps {
   db: Firestore;
+  holidays?: ReadonlySet<string>;
   nowMs: number;
   apiKey: string;
   baseUrl?: string;
@@ -100,7 +103,7 @@ async function mxForNormalized(postings: readonly NormalizedPosting[], cache: Ma
 async function storeAll(
   db: Firestore, raws: readonly NormalizedPosting[], nowMs: number, mx: Record<string, MxVerdict>,
   fence: { key: string; fence: number } | undefined, s: { postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[] },
-  label: string, deadline?: Deadline,
+  label: string, holidays: ReadonlySet<string>, deadline?: Deadline,
 ): Promise<{ ids: string[]; partial: boolean; stale: boolean; timedOut: boolean; pending: NormalizedPosting[] }> {
   const ids: string[] = [];
   let partial = false;
@@ -108,7 +111,7 @@ async function storeAll(
   for (const [index, raw] of raws.entries()) {
     if (deadline && pastDeadline(deadline, STEP_MARGIN_MS)) return { ids, partial: true, stale: false, timedOut: true, pending: [...pending, ...raws.slice(index)] };
     try {
-      const up = await upsertPosting(db, raw, { nowMs, mx, fence });
+      const up = await upsertPosting(db, raw, { nowMs, mx, fence, holidays });
       ids.push(up.postingId);
       if (up.skipped) continue;
       s.postings++;
@@ -126,6 +129,8 @@ async function storeAll(
 }
 
 export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
+  const holidays = deps.holidays ?? await readSanadHolidays(deps.db);
+  warnHolidayCoverage(deps.nowMs);
   const seed = deps.seed ?? PHASE_B_SEED;
   const window = deps.window ?? 'today';
   const owner = deps.owner ?? `collect-${deps.nowMs}`;
@@ -198,7 +203,7 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
       }
     }
     const mx = await mxForNormalized(postings, mxCache, deps.mx, deadline);
-    const stored = await storeAll(deps.db, postings, deps.nowMs, mx, { key, fence }, s, key, deadline);
+    const stored = await storeAll(deps.db, postings, deps.nowMs, mx, { key, fence }, s, key, holidays, deadline);
     const postingIds = [...new Set([...(claim.postingIds ?? []), ...stored.ids])];
     if (stored.stale) { s.errors.push(`${key}: lease lost — another worker owns this search`); continue; }
     if (stored.timedOut) {
@@ -221,18 +226,22 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
  */
 export async function collectTelegram(deps: {
   db: Firestore; nowMs: number; channels?: readonly string[]; fetchImpl?: typeof fetch; baseUrl?: string;
+  holidays?: ReadonlySet<string>;
   deadlineMs?: number; clock?: () => number; mx?: MxDeps;
-}): Promise<{ channels: number; messages: number; postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[]; stoppedBy: 'deadline' | null }> {
+}): Promise<{ channels: number; messages: number; postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[]; diagnostics: string[]; stoppedBy: 'deadline' | null }> {
+  const holidays = deps.holidays ?? await readSanadHolidays(deps.db);
+  warnHolidayCoverage(deps.nowMs);
   const { DEFAULT_TELEGRAM_CHANNELS, fetchTelegramChannel, telegramMessageToPosting } = await import('../sources/telegram');
   const channels = deps.channels ?? DEFAULT_TELEGRAM_CHANNELS;
   const clock = deps.clock ?? Date.now;
-  const out = { channels: channels.length, messages: 0, postings: 0, newPostings: 0, byDisposition: {} as Record<string, number>, errors: [] as string[], stoppedBy: null as 'deadline' | null };
+  const out = { channels: channels.length, messages: 0, postings: 0, newPostings: 0, byDisposition: {} as Record<string, number>, errors: [] as string[], diagnostics: [] as string[], stoppedBy: null as 'deadline' | null };
   const oldest = deps.nowMs - 10 * 86_400_000;
   const mxCache = new Map<string, MxVerdict>();
   for (const channel of channels) {
     if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { out.stoppedBy = 'deadline'; break; }
     const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl });
     if (!res.ok) { out.errors.push(`${channel}: ${res.error}${res.status ? ` (${res.status})` : ''}`); continue; }
+    if (res.diagnostic) out.diagnostics.push(`${channel}: ${res.diagnostic} (${res.status})`);
     const cursorRef = deps.db.doc(`${COL.telegramCursors}/${channel.toLowerCase()}`);
     const cursor = (await cursorRef.get()).data();
     const messages = res.messages.filter((m) => m.postedAtMs === null || m.postedAtMs >= oldest);
@@ -247,7 +256,7 @@ export async function collectTelegram(deps: {
     out.messages += raws.length;
     const deadline: Deadline = { deadlineMs: deps.deadlineMs, clock };
     const mx = await mxForNormalized(raws, mxCache, deps.mx, deadline);
-    const stored = await storeAll(deps.db, raws, deps.nowMs, mx, undefined, out, channel, deadline);
+    const stored = await storeAll(deps.db, raws, deps.nowMs, mx, undefined, out, channel, holidays, deadline);
     if (stored.timedOut) { out.stoppedBy = 'deadline'; break; }
     if (!stored.partial) await cursorRef.set({
       lastId: Math.max(lastId, ...messages.map((m) => Number(m.id))),

@@ -7,7 +7,8 @@
  * (DECISIONS #32): engineers need email jobs, accountants email OR kit jobs.
  */
 import type { Firestore } from 'firebase-admin/firestore';
-import { DEFAULT_EG_HOLIDAYS, judgeFreshness, MAX_AGE_DAYS } from './dates';
+import { judgeFreshness, MAX_AGE_DAYS, warnHolidayCoverage } from './dates';
+import { readSanadHolidays } from '../alloc/config';
 import { SANAD_ROLES, type SanadRoleId } from './roles';
 
 export interface SupplyBucket {
@@ -47,9 +48,10 @@ const bucket = (): SupplyBucket => ({ vacancies: 0, fresh: 0, freshEmail: 0, fre
 const r1 = (x: number) => Math.round(x * 10) / 10;
 
 export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 3000): Promise<SupplyReport> {
+  const holidays = await readSanadHolidays(db);
+  warnHolidayCoverage(nowMs);
   const since = nowMs - MAX_AGE_DAYS * 86_400_000;
   const snap = await db.collection('sanad_vacancies').where('lastSeenMs', '>=', since).limit(limit).get();
-  const holidays = new Set(DEFAULT_EG_HOLIDAYS);
   const r: SupplyReport = {
     generatedAtMs: nowMs, windowDays: MAX_AGE_DAYS, totalVacancies: 0, ambiguous: 0, ineligible: 0,
     byTrack: {}, byRole: {}, byMetro: {}, bySeniority: {},

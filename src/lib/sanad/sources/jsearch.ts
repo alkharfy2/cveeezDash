@@ -10,6 +10,7 @@
  */
 import type { JSearchParams } from '../jobs/roles';
 import type { RawPosting } from './types';
+import { sanadLog } from '../redact';
 
 export const JSEARCH_BASE_URL = 'https://api.openwebninja.com/jsearch';
 
@@ -20,6 +21,7 @@ export interface JSearchResult {
   postings: RawPosting[];
   error?: JSearchError;
   status?: number;
+  diagnostic?: { category: 'invalid_json' | 'unexpected_shape' | 'empty_jobs' | 'unmappable_jobs'; keys: string[]; items: number; postings: number };
   /** Pages billed by the provider for this call (= requested pages on success; unknown on failure). */
   pagesRequested: number;
 }
@@ -33,6 +35,20 @@ export interface JSearchDeps {
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
+
+// Bound both log volume and retained signatures; never include provider values or nested keys.
+const reportedShapes = new Set<string>();
+function diagnoseResponse(category: NonNullable<JSearchResult['diagnostic']>['category'], body: unknown, status: number, items = 0): NonNullable<JSearchResult['diagnostic']> {
+  const keys = body && typeof body === 'object' && !Array.isArray(body)
+    ? Object.keys(body).filter(k => /^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(k)).sort().slice(0, 12) : [];
+  const diagnostic = { category, keys, items, postings: 0 };
+  const signature = JSON.stringify([category, status, keys]);
+  if (!reportedShapes.has(signature) && reportedShapes.size < 32) {
+    reportedShapes.add(signature);
+    sanadLog.warn('sources:jsearch', 'Response parse diagnostic', { status, ...diagnostic });
+  }
+  return diagnostic;
+}
 
 /** One JSearch job → RawPosting. Null when it lacks an id, a title or a description. */
 export function mapJSearchJob(job: unknown, observedAtMs: number): RawPosting | null {
@@ -109,12 +125,17 @@ export async function fetchJSearch(params: JSearchParams, deps: JSearchDeps): Pr
       return fail(/quota|limit exceeded|exceeded/i.test(text) ? 'quota_exhausted' : 'rate_limited', 429);
     }
     if (!res.ok) return fail('http_error', res.status);
-    const body = (await res.json().catch(() => null)) as { status?: string; data?: { jobs?: unknown[] } } | null;
-    const jobs = body?.data?.jobs;
-    if (!Array.isArray(jobs)) return fail('bad_response', res.status);
+    let body: unknown;
+    try { body = await res.json(); }
+    catch {
+      return { ...fail('bad_response', res.status), diagnostic: diagnoseResponse('invalid_json', null, res.status) };
+    }
+    const jobs = (body as { data?: { jobs?: unknown[] } } | null)?.data?.jobs;
+    if (!Array.isArray(jobs)) return { ...fail('bad_response', res.status), diagnostic: diagnoseResponse('unexpected_shape', body, res.status) };
     const observedAtMs = deps.nowMs ?? Date.now();
     const postings = jobs.map((j) => mapJSearchJob(j, observedAtMs)).filter((p): p is RawPosting => p !== null);
-    return { ok: true, postings, status: res.status, pagesRequested: params.num_pages };
+    const diagnostic = postings.length ? undefined : diagnoseResponse(jobs.length ? 'unmappable_jobs' : 'empty_jobs', body, res.status, jobs.length);
+    return { ok: true, postings, status: res.status, pagesRequested: params.num_pages, ...(diagnostic ? { diagnostic } : {}) };
   } catch {
     return fail(ctrl.signal.aborted ? 'timeout' : 'network');
   } finally {

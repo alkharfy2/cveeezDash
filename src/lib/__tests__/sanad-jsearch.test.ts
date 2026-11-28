@@ -60,6 +60,37 @@ async function main() {
     assert.equal(dead.error, 'network');
     console.log('✓ errors: quota / 429 / bad JSON / 5xx / 403 / network returned once, never retried');
 
+    const warnings: unknown[][] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args); };
+    try {
+      const shapeDeps = { ...deps, fetchImpl: async () => new Response(JSON.stringify({
+        status: 'PRIVATE_BODY_SENTINEL', unexpected: { text: 'PRIVATE_BODY_SENTINEL' },
+      })) };
+      const shape = await fetchJSearch(buildJSearchParams('acc_general', 'greater_cairo', 'today'), shapeDeps);
+      assert.equal(shape.error, 'bad_response');
+      assert.equal(shape.diagnostic?.category, 'unexpected_shape');
+      assert.deepEqual(shape.diagnostic?.keys, ['status', 'unexpected']);
+      await fetchJSearch(buildJSearchParams('acc_general', 'greater_cairo', 'today'), shapeDeps);
+      assert.equal(warnings.length, 1, 'the same shape is logged once');
+      const logs = JSON.stringify(warnings);
+      assert.ok(logs.includes('unexpected_shape') && logs.includes('unexpected'));
+      assert.ok(!logs.includes('PRIVATE_BODY_SENTINEL'), 'provider values never reach logs');
+      for (const [jobs, category] of [[[], 'empty_jobs'], [[{ job_id: 'PRIVATE_BODY_SENTINEL' }], 'unmappable_jobs']] as const) {
+        const empty = await fetchJSearch(buildJSearchParams('acc_general', 'greater_cairo', 'today'), {
+          ...deps, fetchImpl: async () => new Response(JSON.stringify({ data: { jobs } })),
+        });
+        assert.equal(empty.ok, true);
+        assert.deepEqual(empty.postings, []);
+        assert.equal(empty.diagnostic?.category, category);
+        assert.equal(empty.diagnostic?.items, jobs.length);
+      }
+      assert.ok(!JSON.stringify(warnings).includes('PRIVATE_BODY_SENTINEL'));
+      console.log('✓ shape diagnostics: category and keys only; deduplicated logs; zero-item counts; no body values');
+    } finally {
+      console.warn = originalWarn;
+    }
+
     // ── B4 + B6 on every fixture job ──
     const mx = { 'acme-eg.test': 'ok', 'mep-builders.test': 'ok', 'obfus-co.test': 'ok', 'volt.test': 'ok', 'gmail.com': 'ok', 'cash-jobs.test': 'ok' } as const;
     const judged = Object.fromEntries(ok.postings.map((p) => {

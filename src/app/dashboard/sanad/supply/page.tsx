@@ -45,9 +45,9 @@ const LABEL: Record<string, string> = {
 const L = (k: string | null | undefined) => (k ? LABEL[k] ?? k : '—');
 
 interface RunBody {
-  ok?: boolean; error?: string; skipped?: string; ms?: number;
+  ok?: boolean; partial?: boolean; error?: string; skipped?: string; ms?: number;
   telegram?: { postings?: number; newPostings?: number; errors?: string[]; error?: string };
-  jsearch?: { skipped?: string; fetched?: number; cached?: number; failed?: number; requests?: number; postings?: number; newPostings?: number; providerRemaining?: number | null; stoppedBy?: string | null; errors?: string[] };
+  jsearch?: { error?: string; skipped?: string; fetched?: number; cached?: number; failed?: number; requests?: number; postings?: number; newPostings?: number; providerRemaining?: number | null; stoppedBy?: string | null; errors?: string[] };
 }
 const SKIP: Record<string, string> = { disabled: 'سند أو التجميع مش متفعّل على السيرفر', busy: 'فيه تشغيل شغال دلوقتي — استنى يخلص', no_key: 'مفيش مفتاح JSearch' };
 const STOP: Record<string, string> = {
@@ -62,7 +62,8 @@ function describeRun(b: RunBody): string {
   const t = b.telegram;
   if (t) parts.push(t.error ? `تليجرام: فشل (${t.error})` : `تليجرام: ${t.postings ?? 0} وظيفة (${t.newPostings ?? 0} جديدة)`);
   const j = b.jsearch;
-  if (j?.skipped) parts.push(`JSearch: ${SKIP[j.skipped] ?? j.skipped}`);
+  if (j?.error) parts.push('JSearch: التجميع فشل، جرّب تاني بعد شوية');
+  else if (j?.skipped) parts.push(`JSearch: ${SKIP[j.skipped] ?? j.skipped}`);
   else if (j) {
     parts.push(`JSearch: ${j.postings ?? 0} وظيفة (${j.newPostings ?? 0} جديدة) · ${j.requests ?? 0} طلب اتصرف · ${j.cached ?? 0} بحث متخزّن ببلاش`
       + (j.failed ? ` · ${j.failed} فشل` : '')
@@ -125,7 +126,7 @@ export default function SanadSupplyPage() {
       const res = await apiFetch('/api/sanad/collect-now', { method: 'POST' });
       const body = (await res.json().catch(() => ({}))) as RunBody;
       if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-      setRunNote(`خلص: ${describeRun(body)}`);
+      setRunNote(`${body.partial ? 'التجميع مكملش' : 'خلص'}: ${describeRun(body)}`);
       await load();
     } catch (e) {
       setRunNote(`فشل التشغيل: ${e instanceof Error ? e.message : String(e)}`);
