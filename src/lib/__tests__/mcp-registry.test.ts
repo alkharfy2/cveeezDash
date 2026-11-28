@@ -222,6 +222,7 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
   }
   const rows = new Map<string, Row>();
   const accesses: string[] = [];
+  const queryReads: Array<{ path: string; count: number }> = [];
   const writes: string[] = [];
   const sends: string[] = [];
   const privateIds = ['protected', 'owned'];
@@ -242,6 +243,7 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
     rows.set('gateway_messages/private', { privacy: 'sanad', content: { text: 'PRIVATE-MESSAGE' } });
     rows.set('users/mod', { name: 'Moderator' });
     accesses.length = writes.length = sends.length = 0;
+    queryReads.length = 0;
   };
   const ref = (path: string): FakeRef => ({
     id: path.split('/').at(-1)!, path,
@@ -287,6 +289,7 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
         : key.startsWith(`${path}/`) && key.split('/').length === path.split('/').length + 1);
       const start = after ? paths.indexOf(after) + 1 : 0;
       const docs = paths.slice(start, start + cap).map(key => snapshot(key, fields));
+      queryReads.push({ path, count: docs.length });
       return { docs, size: docs.length, empty: docs.length === 0 };
     },
   });
@@ -499,6 +502,101 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
           assert.equal(first.nextCursor, 'public');
           const second = await data(name, { ...args, limit: 1, cursor: first.nextCursor });
           assert.equal(second.items[0].id, 'public-next', `${role} ${name}: paging progresses`);
+        }
+
+        // Protected-only ranges stop at four windows or 1,000 documents, whichever comes first.
+        rows.clear();
+        for (let i = 0; i < 10_000; i++) {
+          rows.set(`gateway_conversations/PRIVATE-${i}`, { ...base, sanad: { protected: true } });
+        }
+        rows.set('gateway_conversations/public-after-budget', base);
+        for (const [name, args, expectedReads] of [
+          ['read_collection', { collection: 'gateway_conversations', limit: 1 }, [12, 12, 12, 12]],
+          ['query_collection', { collection: 'gateway_conversations', fields: ['clientName'], limit: 1 }, [12, 12, 12, 12]],
+          ['query_collection', { collection: 'gateway_conversations', includeDeleted: true, limit: 1 }, [1, 1, 1, 1]],
+          ['list_conversations', { channel: 'gateway', limit: 1 }, [12, 12, 12, 12]],
+          ['read_collection', { collection: 'gateway_conversations', limit: 200 }, [410, 410, 180]],
+          ['list_conversations', { channel: 'gateway', limit: 200 }, [410, 410, 180]],
+          ['list_conversations', { channel: 'gateway', status: 'active', limit: 1 }, [500, 500]],
+        ] as const) {
+          queryReads.length = 0;
+          const result = await data(name, args);
+          assert.deepEqual(queryReads.map(read => read.count), expectedReads, `${role} ${name}: bounded hidden scan`);
+          assert.deepEqual(result.items, []);
+          assert.equal(result.count, 0);
+          assert.equal(result.hasMore, true);
+          assert.equal(result.nextCursor, null, `${role} ${name}: no protected cursor`);
+          assert.equal(result.scanLimited, true);
+          assert.equal(typeof result.note, 'string');
+          assert(result.note.length > 0);
+          assert(!JSON.stringify(result).includes('PRIVATE'), `${role} ${name}: no protected id or path`);
+          assert(!JSON.stringify(result).includes('public-after-budget'), `${role} ${name}: stop before distant visible row`);
+          if (name === 'list_conversations') {
+            assert.equal(result.scanned, queryReads.reduce((sum, read) => sum + read.count, 0));
+            assert.equal(result.scanCapped, true);
+          }
+        }
+
+        // Collection-group scans must not leak protected parent paths either.
+        rows.clear();
+        rows.set('gateway_conversations/PRIVATE-parent', { sanad: { protected: true } });
+        for (let i = 0; i < 100; i++) rows.set(`gateway_conversations/PRIVATE-parent/notes/PRIVATE-${i}`, { text: 'hidden' });
+        queryReads.length = 0;
+        const hiddenNotes = await data('read_collection', { collection: 'notes', limit: 1 });
+        assert.deepEqual(queryReads.map(read => read.count), [12, 12, 12, 12]);
+        assert.deepEqual(hiddenNotes.items, []);
+        assert.equal(hiddenNotes.hasMore, true);
+        assert.equal(hiddenNotes.scanLimited, true);
+        assert.equal(hiddenNotes.nextCursor, null);
+        assert(!JSON.stringify(hiddenNotes).includes('PRIVATE'));
+
+        // The generic soft-delete continuation uses the same budget.
+        rows.clear();
+        for (let i = 0; i < 100; i++) rows.set(`tasks/DELETED-${i}`, { deleted: true });
+        for (const name of ['read_collection', 'query_collection']) {
+          queryReads.length = 0;
+          const result = await data(name, { collection: 'tasks', limit: 1 });
+          assert.deepEqual(queryReads.map(read => read.count), [12, 12, 12, 12]);
+          assert.deepEqual(result.items, []);
+          assert.equal(result.hasMore, true);
+          assert.equal(result.scanLimited, true);
+          assert.equal(result.nextCursor, null);
+          assert(!JSON.stringify(result).includes('DELETED'));
+        }
+
+        // A short final window ends normally, even on the fourth query.
+        rows.clear();
+        for (let i = 0; i < 47; i++) rows.set(`gateway_conversations/PRIVATE-${i}`, { sanad: { protected: true } });
+        for (const [name, args] of [
+          ['read_collection', { collection: 'gateway_conversations' }],
+          ['list_conversations', { channel: 'gateway' }],
+        ] as const) {
+          queryReads.length = 0;
+          const result = await data(name, { ...args, limit: 1 });
+          assert.deepEqual(queryReads.map(read => read.count), [12, 12, 12, 11]);
+          assert.deepEqual(result.items, []);
+          assert.equal(result.nextCursor, null);
+          assert.equal(result.scanLimited, undefined, `${role} ${name}: exhausted, not scan-limited`);
+          assert.equal(result.hasMore, undefined);
+        }
+
+        // A visible row in a shortened budget window retains its ordinary cursor.
+        rows.clear();
+        for (let i = 0; i < 999; i++) rows.set(`gateway_conversations/PRIVATE-${i}`, { sanad: { protected: true } });
+        rows.set('gateway_conversations/public', base);
+        rows.set('gateway_conversations/public-next', base);
+        for (const [name, args] of [
+          ['read_collection', { collection: 'gateway_conversations' }],
+          ['list_conversations', { channel: 'gateway' }],
+        ] as const) {
+          queryReads.length = 0;
+          const first = await data(name, { ...args, limit: 200 });
+          assert.deepEqual(queryReads.map(read => read.count), [410, 410, 180]);
+          assert.equal(first.items[0].id, 'public');
+          assert.equal(first.nextCursor, 'public');
+          assert.equal(first.scanLimited, undefined);
+          const second = await data(name, { ...args, limit: 200, cursor: first.nextCursor });
+          assert.equal(second.items[0].id, 'public-next');
         }
       }
     } finally { shared.recentSends.splice(0, shared.recentSends.length, ...previousSends); }

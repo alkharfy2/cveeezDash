@@ -34,7 +34,7 @@ import {
   assertWritable,
   type McpCollectionMeta,
 } from './registry';
-import { clampLimit, docToJson, guarded, toPlainJson } from './serialize';
+import { clampLimit, docToJson, guarded, MCP_SCAN_BUDGET, MCP_SCAN_LIMITED_NOTE, toPlainJson } from './serialize';
 import { assertConversationWritable, assertMcpDocumentWritable, createMcpVisibilityChecker, isMcpDocumentVisible } from './sanad-policy';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRole } from './oauth';
@@ -461,6 +461,9 @@ interface PagedResult {
   count: number;
   items: Array<Record<string, unknown>>;
   nextCursor: string | null;
+  hasMore?: boolean;
+  scanLimited?: boolean;
+  note?: string;
 }
 
 /** Runs a built query with paging + the soft-delete filter. */
@@ -483,9 +486,17 @@ async function runPagedQuery(
   // a protected document id/path as the pagination cursor.
   let snap: FirebaseFirestore.QuerySnapshot;
   let kept: FirebaseFirestore.QueryDocumentSnapshot[];
+  let scanned = 0;
+  let windows = 0;
+  let scanExhausted = false;
+  let scanLimited = false;
   const isVisible = createMcpVisibilityChecker();
   do {
-    snap = await q.limit(fetchLimit).get();
+    const windowLimit = Math.min(fetchLimit, MCP_SCAN_BUDGET.maxDocuments - scanned);
+    snap = await q.limit(windowLimit).get();
+    scanned += snap.size;
+    windows++;
+    scanExhausted = snap.size < windowLimit;
     kept = [];
     for (const doc of snap.docs) {
       try { assertPathAllowed(doc.ref.path); }
@@ -494,17 +505,24 @@ async function runPagedQuery(
       if (!await isVisible(doc)) continue;
       kept.push(doc);
     }
-    if (kept.length || snap.size < fetchLimit) break;
+    if (kept.length || scanExhausted) break;
+    if (windows >= MCP_SCAN_BUDGET.maxWindows || scanned >= MCP_SCAN_BUDGET.maxDocuments) {
+      scanLimited = true;
+      break;
+    }
     q = q.startAfter(snap.docs[snap.docs.length - 1]);
   } while (true);
 
   const page = kept.slice(0, pageSize);
   const items = page.map((d) => docToJson(d, built.meta));
-  const hasMore = snap.size === fetchLimit || kept.length > pageSize;
+  const hasMore = !scanExhausted || kept.length > pageSize;
   const last = page[page.length - 1];
   const nextCursor = hasMore && last ? (built.isGroup ? last.ref.path : last.id) : null;
 
-  return { count: items.length, items, nextCursor };
+  return {
+    count: items.length, items, nextCursor,
+    ...(scanLimited ? { hasMore: true, scanLimited: true, note: MCP_SCAN_LIMITED_NOTE } : {}),
+  };
 }
 
 /* -------------------------------------------------------------------------- */

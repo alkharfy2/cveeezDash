@@ -17,6 +17,10 @@ export const DEFAULT_LIMIT = 25;
 /** Largest page size any list tool will honour. */
 export const MAX_LIMIT = 200;
 
+/** Shared ceiling for internal pagination past hidden documents. */
+export const MCP_SCAN_BUDGET = { maxWindows: 4, maxDocuments: 1000 } as const;
+export const MCP_SCAN_LIMITED_NOTE = 'وصلنا لحد البحث في الطلب ده. ضيّق نطاق البحث وجرب تاني.';
+
 /** Deepest object/array nesting `toPlainJson` will walk before bailing out. */
 const MAX_DEPTH = 12;
 
