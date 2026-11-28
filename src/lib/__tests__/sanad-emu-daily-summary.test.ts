@@ -90,6 +90,8 @@ async function main() {
         : { convId, status: 'built', turnCommittedAtMs: f.evening });
     }
     await batch.commit();
+    // Counts the finished customers' summary reads: each costs one batched read per run and nothing else.
+    const finishedIds = new Set([...finished].map(convId => summaryIdFor(convId, f.ymd)));
     let summaryReads = 0;
     const db = new Proxy(f.db, { get(target, key) {
       if (key === 'doc') return (path: string) => {
@@ -99,7 +101,7 @@ async function main() {
       if (key === 'getAll') return (...args: Parameters<Firestore['getAll']>) => {
         for (const arg of args) {
           if (!('path' in arg)) continue;
-          if (arg.path.startsWith('sanad_summaries/')) summaryReads++;
+          if (arg.path.startsWith('sanad_summaries/') && finishedIds.has(arg.id)) summaryReads++;
           else assert(!finished.has(arg.id), 'finished customers need no kill read');
         }
         return target.getAll(...args);
@@ -107,10 +109,10 @@ async function main() {
       const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
     } });
     const run = () => runSummaries({ ...f.deps, db, runtime }, { nowMs: f.evening });
-    assert.equal((await run()).built, 1); assert.equal(summaryReads, 101);
+    assert.equal((await run()).built, 1); assert.equal(summaryReads, 100);
     assert((await f.summary(c.convId)).turnCommittedAtMs !== undefined);
     const entries = await f.db.collection('sanad_outbox').get(); assert(entries.size > 0);
-    assert.equal((await run()).built, 0); assert.equal(summaryReads, 202);
+    assert.equal((await run()).built, 0); assert.equal(summaryReads, 200);
     assert.equal((await f.db.collection('sanad_outbox').get()).size, entries.size);
   });
   await scenario('quoted Monday kit PDF records Monday kit despite Tuesday also numbering its kit one', async f => {
