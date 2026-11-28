@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 import { can, presetFor, LEGACY_ROLES, CAPABILITIES } from '../access/capabilities';
 import { canOpenPath, capabilitiesForPath } from '../access/routes';
 const sidebarChecks = [
+  // Sanad section (admin-only as a section; the review page itself opens for the inbox capability).
+  ...['sanad-sim', 'sanad-plans', 'sanad-gateway', 'sanad-supply', 'sanad-tailor', 'sanad-allocations', 'sanad-daily',
+    'sanad-gmail', 'sanad-safety', 'sanad-metrics'].map(id => ({ id, cap: 'settings.funnel', roles: ['admin'] })),
+  { id: 'sanad-review', cap: 'inbox.view', roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
   { "id": "courses", "cap": "courses.view", "roles": ["admin", "moderator", "designer", "team_leader", "designer_manager", "moderator_manager"] },
   { "id": "shift-swaps", "cap": "shifts.swap", "roles": ["admin", "moderator", "designer", "team_leader", "designer_manager", "moderator_manager"] },
   { "id": "help", "cap": "help.view", "roles": ["admin", "moderator", "designer", "team_leader", "designer_manager", "moderator_manager"] },
