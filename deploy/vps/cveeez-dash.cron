@@ -22,6 +22,9 @@ RUN=/opt/cveeez-dash/cron.sh
 # Sanad K4 (DECISIONS #73): delete number 99's WAHA-cached media older than 72 h (the dashboard keeps its
 # own copies). No WAHA restart; other numbers untouched. See the script header.
 17 * * * *    root /opt/cveeez-dash/waha-media-prune.sh
+# N5 (fi.md review, owner 28-Nov): .env backups are root-only and live 7 days. ctime = when the copy was made
+# (cp -p keeps the source's mtime). The live .env is never matched.
+50 4 * * *    root find /opt/cveeez-dash -maxdepth 1 -type f -name '.env.bak*' -ctime +6 -delete
 
 # Verify managed daily backups (>=30-day retention); keep the billable Cloud Storage
 # export fallback until a READY copy of this database is verified within 36 hours.

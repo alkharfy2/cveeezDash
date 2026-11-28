@@ -19,12 +19,12 @@ Source: `docs/fi.md` (about 360 finding IDs, written against d87b06d, before PR 
 | 6 | CHK-3 / #15 / #18: which employer domains may get automatic emails | a) curated verified domains only; all others need the customer's approval | Done: CHK3 `0a69ca46` |
 | 7 | POOL-2: who owns canonical employer aliases | a) verified evidence, with an audited conflict path | **Deferred** — a large change to the employer pool; its own phase. Until then CHK-3 a keeps unverified domains out of automatic sends |
 | 8 | PROV-3: model order | b) pinned evaluated model (recommended) | **Not taken** — kept alias-first (a). Pinned Gemini models are retired without notice and break the pipeline (memory rule: never pin `model:`; ladders end in moving aliases) |
-| 9 | CRON-3 / SEC-S2: shared credentials | a) dedicated credentials, then require them | Done for private files: R2 `ebaa4890` (no fallback to the shared R2 keys). The owner must create the Sanad-only bucket token |
+| 9 | CRON-3 / SEC-S2: shared credentials | a) dedicated credentials, then require them | **Owner changed it 28-Nov:** no Sanad-only R2 token and no key rotation (the owner is sure the key never leaked). `ebaa4890` reverted: private files use the Sanad keys when set, else the shared R2 keys, as before. The private-bucket isolation (never the public media bucket) is unchanged |
 | 10 | FN-1: Cloud Functions runtime | a) keep and migrate (Node 22) | Done: MISC `a1c23e36` — `functions/package.json` engines node 22 (functions are deployed manually; nothing deployed) |
 | 11 | N4: rollout memory headroom | a) refuse the rollout without measured headroom | Done: ROLL `54b5a101` + ROLLFIX `1267a8ea` (floor configurable, default 800 MiB; measured slot peak ~435 MB) |
-| 12 | N5: migration backups on the VPS | a) root-only for 7 days, then delete | Owner/VPS action (listed under "needs the owner") |
-| 13 | ALERT-1: alert path independent of WAHA | a) external HTTP monitoring with email | Owner action: needs an external monitor account |
-| 14 | WAHA-V1: WAHA image | a) document and pin the verified current image | VPS action: record the running image digest and pin it in the WAHA launch config (not in this repo) |
+| 12 | N5: migration backups on the VPS | a) root-only for 7 days, then delete | Done 28-Nov on the VPS: `/root/cveeez-dash-generated-secrets.txt` deleted after checking all 5 values are in the live `.env`; the 2 `.env` backups older than 7 days deleted; the other 9 are root-only (600). New cron line in `cveeez-dash.cron` deletes `.env.bak*` 7 days after the copy was made (applies after merge). `scripts/bridge-check.mts` now reads the secret from the live `.env` |
+| 13 | ALERT-1: alert path independent of WAHA | a) external HTTP monitoring with email | Done 28-Nov without a new account: Google Cloud Monitoring in `cveeezdashfinal` checks `https://dash.cveeez.net/api/health` (expects `"ok":true`) every 5 min from 3 regions; failure from 2+ regions emails the project owner account. Uptime checks and uptime alerting are inside the free allowance |
+| 14 | WAHA-V1: WAHA image | a) document and pin the verified current image | Done 28-Nov: `/opt/waha/VERIFIED_IMAGE.txt` records `devlikeapro/waha:latest-2026.10.1` @ `sha256:2fc1787d…4e24779`, kept locally as `devlikeapro/waha:verified-20261128` for rollback. Not hard-pinned: `selfheal.sh` must stay free to pull a newer image after a WhatsApp Web break. Port 3000 checked from outside: closed; `waha-fw.sh status`: IPv4 and IPv6 blocked |
 | 15 | S-04: who may read Sanad conversations from the client | a) admin + reviewers only | **Deferred** — Firestore rules are not filters, so this rule alone breaks every inbox list query. Needs a separate phase that moves Sanad message bodies to a server-only collection. MCP is already closed (1, 2) |
 | 16 | S-09 / BOUNCE-1: bounce report scope | c) per customer until staff confirm a global block | Done: BOUNCE `6dd8ef2e` — the reporting customer is held at once; a global block needs an admin «تأكيد» on the daily page |
 | 17 | S-22 Qalyubia residency | a) keep the town-level rule | No change |
@@ -67,15 +67,18 @@ Lead fixes to tests and docs only (code was right, the guard was stale): `e7537b
 - **Bounce suppressions written before this branch** have no `status` and no longer block anyone (Sanad has not sent live mail, so production has none).
 - **Revocation checks** run only on the Sanad customer-data routes; other dashboard routes keep the existing deactivation lockout.
 
+## Owner replies (28-Nov)
+- **Indexes:** deployed to `cveeezdashfinal` by Claude on 28-Nov (additive; the 3 indexes that exist only in production were left alone).
+- **R2 / rotation:** no new token, no rotation (row 9).
+- **VPS:** done (rows 12 and 14).
+- **External monitor:** done (row 13).
+- **R-04 consent wording (interim until the lawyer replies):** `CONSENT_NOTICE_V1` now also says data is stored and processed outside Egypt for this purpose only, that Sanad sends WhatsApp job messages and «وقف» stops them, that nothing is charged without the customer agreeing to a paid plan, and that backups are deleted 30 days after an erasure. It asks for «موافق» or 1. New consents are stored as `consent-v2`; old ones keep `consent-v1`. The accepted replies did not change (G1 stays with the lawyer).
+
 ## Needs the owner
-- Deploy the new Firestore indexes (CI does not): `sanad_handoffs (convId, atMs desc)`, `sanad_funnel_events (convId, atMs desc, turnSeq desc, eventIndex desc)`, `sanad_gateway_work (status, session, createdAtMs)` — `firebase deploy --only firestore:indexes`.
-- Create the Sanad-only R2 token (private files no longer fall back to the shared keys), then rotate the old R2 key, the WAHA master key and both MCP static tokens.
-- VPS: delete `/root/cveeez-dash-generated-secrets.txt` and `.env.bak-waha-close-*` after 7 days (N5); run `waha-fw.sh status` and check port 3000 from outside; record and pin the running WAHA image (WAHA-V1).
-- External uptime monitor with email alerts (ALERT-1).
-- Confirm the holiday dates (built-in list ends 2027-10-06).
-- Lawyer: PDPL licence/DPO/transfer permit and the Labour Law questions (PDPL-1, LAB-1); consent wording (R-04).
-- Google OAuth verification (GMAIL-G1); until then Gmail connections expire after 7 days.
-- Cloud Functions on Node 22 need a manual `firebase deploy --only functions` when convenient.
+- Confirm the holiday dates (built-in list ends 2027-10-06; no owner override doc `sanad_config/holidays` exists yet).
+- Lawyer: PDPL licence/DPO/transfer permit and the Labour Law questions (PDPL-1, LAB-1); final consent wording (R-04, G1).
+- Google OAuth verification (GMAIL-G1, steps in `docs/sanad/GOOGLE_VERIFICATION.md`); until "Publish app" Gmail connections expire after 7 days.
+- Cloud Functions on Node 22 need a manual `firebase deploy --only functions` after merge.
 
 ## Test results (branch fix/sanad-fi-review, Windows)
 - `npx tsc --noEmit`: exit 0.

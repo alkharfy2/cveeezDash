@@ -384,7 +384,7 @@ async function main(): Promise<void> {
     assert.equal(r.state.stage, 'consent'); assert.equal(r.state.consent, null); assert.ok(r.state.paid); noAi(f);
     r = await run(r.state, inbound('موافق'), f);
     assert.equal(r.state.stage, 'onboarding'); assert.equal(text(r), copy.Q_RESIDENCY);
-    assert.equal(r.consents[0].version, 'consent-v1'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
+    assert.equal(r.consents[0].version, 'consent-v2'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
   }
   for (const stage of ['onboarding', 'active'] as const) {
     const s = state(stage); s.consent = null; s.paid = { activationId: 'early', by: 'staff', atMs: 1 };

@@ -79,7 +79,7 @@ async function main() {
 
   const config = {
     SANAD_R2_BUCKET: 'sanad-private', SANAD_R2_ACCESS_KEY_ID: 'loopback-id',
-    SANAD_R2_SECRET_ACCESS_KEY: 'loopback-secret', SANAD_R2_ACCOUNT_ID: 'loopback-account',
+    SANAD_R2_SECRET_ACCESS_KEY: 'loopback-secret', R2_ACCOUNT_ID: 'loopback-account',
   };
   for (const badConfig of [
     {}, { ...config, SANAD_R2_BUCKET: '' }, { ...config, SANAD_R2_BUCKET: '  ' },
@@ -98,26 +98,9 @@ async function main() {
     if (publicBucket === undefined) delete process.env.R2_BUCKET_NAME;
     else process.env.R2_BUCKET_NAME = publicBucket;
   }
-  const sharedConfig = {
-    SANAD_R2_BUCKET: 'private', R2_ACCESS_KEY_ID: 'shared-id', R2_SECRET_ACCESS_KEY: 'shared-secret',
-    R2_S3_ENDPOINT: ' http://127.0.0.1:1 ',
-  };
-  // Shared-only and mixed credential pairs must fail closed, even with a dedicated endpoint.
-  for (const dedicatedCredentials of [
-    {}, { SANAD_R2_ACCESS_KEY_ID: 'dedicated-id' }, { SANAD_R2_SECRET_ACCESS_KEY: 'dedicated-secret' },
-    { SANAD_R2_ACCESS_KEY_ID: ' ', SANAD_R2_SECRET_ACCESS_KEY: 'dedicated-secret' },
-    { SANAD_R2_ACCESS_KEY_ID: 'dedicated-id', SANAD_R2_SECRET_ACCESS_KEY: ' ' },
-  ]) assert.throws(() => privateR2Store({
-    ...sharedConfig, ...dedicatedCredentials, SANAD_R2_S3_ENDPOINT: 'http://127.0.0.1:1',
-  }), SanadStorageMisconfigured);
-  // Neither shared endpoint form may supply a missing dedicated endpoint.
-  for (const sharedEndpoint of [{ R2_S3_ENDPOINT: 'http://127.0.0.1:1' }, { R2_ACCOUNT_ID: 'shared-account' }]) {
-    assert.throws(() => privateR2Store({ ...config, SANAD_R2_ACCOUNT_ID: '', ...sharedEndpoint }), SanadStorageMisconfigured);
-  }
-  assert.doesNotThrow(() => privateR2Store(config));
   assert.doesNotThrow(() => privateR2Store({
-    ...sharedConfig, SANAD_R2_ACCESS_KEY_ID: ' dedicated-id ', SANAD_R2_SECRET_ACCESS_KEY: ' dedicated-secret ',
-    SANAD_R2_S3_ENDPOINT: ' http://127.0.0.1:1 ',
+    SANAD_R2_BUCKET: 'private', R2_ACCESS_KEY_ID: ' fallback-id ', R2_SECRET_ACCESS_KEY: ' fallback-secret ',
+    R2_S3_ENDPOINT: ' http://127.0.0.1:1 ',
   }));
 
   const requests: { method: string | undefined; url: string | undefined; headers: http.IncomingHttpHeaders; body: Buffer }[] = [];

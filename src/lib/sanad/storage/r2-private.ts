@@ -11,10 +11,10 @@ export class SanadStorageMisconfigured extends Error {
 export function privateR2Store(env: Record<string, string | undefined> = process.env): SanadBlobStore {
   const value = (name: string) => env[name]?.trim() ?? '';
   const bucket = value('SANAD_R2_BUCKET');
-  const accessKeyId = value('SANAD_R2_ACCESS_KEY_ID');
-  const secretAccessKey = value('SANAD_R2_SECRET_ACCESS_KEY');
-  const endpoint = value('SANAD_R2_S3_ENDPOINT')
-    || (value('SANAD_R2_ACCOUNT_ID') ? `https://${value('SANAD_R2_ACCOUNT_ID')}.r2.cloudflarestorage.com` : '');
+  const accessKeyId = value('SANAD_R2_ACCESS_KEY_ID') || value('R2_ACCESS_KEY_ID');
+  const secretAccessKey = value('SANAD_R2_SECRET_ACCESS_KEY') || value('R2_SECRET_ACCESS_KEY');
+  const endpoint = value('SANAD_R2_S3_ENDPOINT') || value('R2_S3_ENDPOINT')
+    || (value('R2_ACCOUNT_ID') ? `https://${value('R2_ACCOUNT_ID')}.r2.cloudflarestorage.com` : '');
   if (!bucket || bucket.toLowerCase() === 'cveeez-files'
     || bucket.toLowerCase() === value('R2_BUCKET_NAME').toLowerCase()
     || bucket.toLowerCase() === (process.env.R2_BUCKET_NAME?.trim().toLowerCase() ?? '')
