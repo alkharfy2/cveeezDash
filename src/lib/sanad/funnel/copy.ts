@@ -115,6 +115,9 @@ export function expiredNoticeAr(atMs: number): string {
 export const MASTER_CAPTION = 'ده الـ CV اللي هقدّم بيه 📄';
 export const MASTER_REVIEW = 'راجعه كويس: الأسماء والتواريخ والأرقام.\n1️⃣ تمام\n2️⃣ عدّل';
 export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل في الـ CV (مثلاً: التاريخ في شركة X غلط)';
+export function masterCorrectionLanguageAsk(lang: 'ar' | 'en', text: string): string {
+  return `الجزء ده في الـ CV بتاعك ${lang === 'en' ? 'بالإنجليزي' : 'بالعربي'}، اكتبلي تعديل «${text.slice(0, 100)}» ${lang === 'en' ? 'بالإنجليزي' : 'بالعربي'} زي ما عايزه يظهر وقولي أنهي جزء (مثلاً: ${lang === 'en' ? 'job title: Site Engineer' : 'المسمى الوظيفي: مهندس موقع'}).`;
+}
 
 export const DIGEST_CLARIFY = 'تقصد أنهي أرقام من وظايف النهارده؟ لو مفيش قائمة مفتوحة النهارده، استنى القائمة الجديدة.';
 /** Configured HH:mm wall time, keeping the existing Egyptian wording and Western digits. */

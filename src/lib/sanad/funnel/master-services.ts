@@ -13,7 +13,7 @@ import type { ExtractDeps } from './extract';
 import { isSyntheticFixtureText } from './fixtures';
 import { MASTER_CAPTION } from './copy';
 import type { FunnelServicesContext } from './services';
-import type { FunnelServices, FunnelState, MasterReplyOutcome } from './types';
+import { FUNNEL_LIMITS, type FunnelServices, type FunnelState, type MasterReplyOutcome } from './types';
 
 export type MasterRenderer = (master: MasterCv, opts: { lang: 'ar' | 'en'; years: number | null; nowMs: number }) =>
   Promise<{ pdf: Uint8Array; pages: number }>;
@@ -57,14 +57,27 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     async buildMaster({ dataClass, source, years: confirmedYears }) {
       const s = await state(), old = await readMaster(db, convId);
       const years = confirmedYears !== undefined ? confirmedYears : s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null;
-      // Re-send the authoritative version on a stale approval, without another extraction.
-      if (!source && s?.master?.hash && old?.subjectId === subjectId) return document(old, years);
+      // Re-send the authoritative version on a stale approval or failed first PDF render.
+      // The latter already saved the replayed content, but has not offered its hash yet.
+      if (!source && old?.subjectId === subjectId && (s?.master?.hash || (s?.master?.status === 'failed' && !old.pdf))) return document(old, years);
       const parts = source ?? s?.cvSource;
       if (!parts?.length) return { ok: false, error: 'no_source' };
       const publicFixture = s?.synthetic && parts.every(p => p.kind === 'text' && p.text && isSyntheticFixtureText(p.text));
       const extracted = await extractMasterCv(extractionDeps(), parts, { dataClass: dataClass === 'public' && publicFixture ? 'public' : 'customer' });
       if (!extracted.ok) return failed(extracted.error);
-      const master = finishMaster({ ...extracted.master, version: (old?.current.version ?? 0) + 1 });
+      let master = extracted.master;
+      // A saved first extraction is the replay marker, even if PDF rendering later fails.
+      // Never replay into a replacement upload, a rebuild, or an already edited master.
+      if (!old && !s?.master?.version && !s?.master?.editRounds) {
+        for (const text of (s?.profileCorrections ?? []).slice(0, FUNNEL_LIMITS.maxEditRounds)) {
+          try {
+            const replay = await applyMasterCorrection(extractionDeps(), master, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { dataClass: 'customer' });
+            if (replay.ok) master = replay.master;
+          } catch { /* Best effort only; no customer text or provider errors are logged. */ }
+        }
+      }
+      // Replays are one atomic extracted version, not separately persisted versions.
+      master = finishMaster({ ...master, version: (old?.current.version ?? 0) + 1 });
       const saved = await saveMasterVersion(db, convId, subjectId, master,
         { expectedVersion: old?.current.version ?? null, nowMs, origin: 'extracted' });
       return saved.ok ? document(saved.doc, years) : failed(saved.error);
@@ -75,11 +88,12 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       if (old.sourceInboundId === inboundId) return document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null);
       const corrected = await applyMasterCorrection(extractionDeps(), old.current, text, { dataClass: 'customer' });
       if (!corrected.ok) return failed(corrected.error);
+      if (corrected.master.hash === old.current.hash && corrected.languageAsk) return { ok: false, error: 'language_mismatch', languageAsk: corrected.languageAsk };
       const saved = await saveMasterVersion(db, convId, subjectId, corrected.master,
         { expectedVersion: old.current.version, nowMs, origin: 'customer_edit', inboundId });
       if (!saved.ok) return failed(saved.error);
       const reply = await document(saved.doc, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null);
-      return reply.ok ? { ...reply, changes: corrected.changes } : reply;
+      return reply.ok ? { ...reply, changes: corrected.changes, ...(corrected.languageAsk ? { languageAsk: corrected.languageAsk } : {}) } : reply;
     },
     async approveMaster(opts) {
       const old = await readMaster(db, convId);

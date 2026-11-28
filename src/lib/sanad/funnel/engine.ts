@@ -282,6 +282,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.unknownCount = 0; s.editRounds += 1;
     const r = await service('applyCorrection', () => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
     if (r.ok) {
+      s.profileCorrections = [...s.profileCorrections ?? [], text.slice(0, FUNNEL_LIMITS.maxCorrectionChars)].slice(-FUNNEL_LIMITS.maxEditRounds);
       s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
       if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
       showCard(); go('card'); event('card_edited');
@@ -382,13 +383,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.master.editRounds += 1; s.unknownCount = 0;
       const edited = await service('correctMaster', () => services.correctMaster({ text: text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
       if (!edited.ok) {
+        if (edited.languageAsk) { reply(edited.languageAsk); return; }
         if (edited.error === 'master_pdf_gate') { await handoff('master_pdf_gate'); return; }
         if (edited.error === 'ambiguous_target') { await handoff('extraction_failed'); return; }
         reply(copy.EDIT_FAILED); return;
       }
-      s.master = { ...s.master, status: 'awaiting', version: edited.version, hash: edited.hash, failures: 0 };
+      s.master = { ...s.master, status: edited.languageAsk ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash, failures: 0 };
       result.replies.push({ kind: 'document', ...edited.document, masterReview: { version: edited.version, hash: edited.hash }, caption: [copy.MASTER_CAPTION, edited.changes].filter(Boolean).join('\n') });
-      reply(copy.MASTER_REVIEW); event('master_edited', { version: edited.version, hash: edited.hash }); return;
+      reply(edited.languageAsk ?? copy.MASTER_REVIEW); event('master_edited', { version: edited.version, hash: edited.hash }); return;
     }
     const action = grammar.masterReply(text);
     if (action === 'confirm') {
@@ -568,7 +570,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (confirmed === 'erasure' || grammar.isErasureRequest(text)) {
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
-        cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null });
+        cvSource: null, master: null, profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {

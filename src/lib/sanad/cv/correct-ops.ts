@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { CLAUSE_KINDS, type MasterCv, type ClauseKind, type Clause } from './types';
+import { CLAUSE_KINDS, type MasterCv, type ClauseKind, type Clause, type ClauseLang } from './types';
 import { clauseSlots } from './structure';
 import { makeClause } from './master';
-import { verbatimChecker, normalizeVerbatim } from './verbatim';
+import { verbatimChecker, normalizeVerbatim, isLangNeutral } from './verbatim';
+import { convertCorrectionValue, convertedValueChecker, otherScript, replaceCorrectionOccurrences } from './correction-values';
 
 /** Add destinations: top-level slots, contact.<field>, or <section>.<itemId>.<field>.
  * Adding to an item section itself creates an item, starting with its required name/title.
@@ -59,12 +60,12 @@ const fieldReferences: Record<ClauseKind, string[]> = {
   summary: ['summary', 'profile summary', 'الملخص', 'النبذة', 'نبذة عني'],
   email: ['email', 'الايميل', 'البريد الالكتروني'],
   phone: ['phone', 'mobile', 'رقم التليفون', 'رقم الموبايل', 'رقمي'],
-  location: ['address', 'location', 'العنوان', 'السكن', 'ساكن'],
+  location: ['address', 'location', 'العنوان', 'السكن', 'ساكن', 'عنواني', 'سكني', 'ساكنة', 'عايش', 'عايشة'],
   link: ['link', 'links', 'الرابط', 'اللينك'],
   exp_title: ['experience title', 'job title', 'المسمى الوظيفي'],
   exp_company: ['company', 'employer', 'الشركة', 'اسم الشركة'],
   exp_location: ['work location', 'مكان الشغل', 'مكان العمل'],
-  exp_dates: ['employment dates', 'experience dates', 'تواريخ الشغل', 'مدة الشغل'],
+  exp_dates: ['employment dates', 'experience dates', 'تواريخ الشغل', 'مدة الشغل', 'خبرتي', 'خبرة', 'سنين الخبرة'],
   exp_bullet: ['experience bullet', 'work duties', 'المهام', 'المسؤوليات'],
   edu_degree: ['degree', 'المؤهل', 'الدرجة العلمية'],
   edu_field: ['major', 'field of study', 'التخصص'],
@@ -83,15 +84,30 @@ const fieldReferences: Record<ClauseKind, string[]> = {
   project_name: ['project', 'اسم المشروع'],
   project_desc: ['project description', 'وصف المشروع'],
 };
+function matchesFieldReference(message: string, reference: string): boolean {
+  const ref = normalizeVerbatim(reference);
+  if (message.includes(` ${ref} `)) return true;
+  if (!/^(?=\p{Script=Arabic})\p{L}/u.test(ref)) return false;
+  const prefixes = ref.startsWith('ال') ? ['و', 'ف', 'ب', 'ل', 'ك'] : ['و', 'ف', 'ب', 'ل', 'ك', 'وب', 'ول', 'وال', 'بال', 'لل'];
+  // Prefix the complete reference: only its first word may carry the proclitic,
+  // and the reference must still start and end at normalized word boundaries.
+  return prefixes.some(prefix => message.includes(` ${prefix}${ref} `));
+}
 export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], correction: string): boolean {
-  const message = ` ${normalizeVerbatim(correction)} `;
+  const message = ` ${normalizeVerbatim(correction)} `, check = verbatimChecker(correction, !!correction.trim());
   return ops.every(op => {
     if (op.op === 'add') return true;
     const target = master.clauses.find(c => c.id === op.clauseId);
     if (!target) return true; // Invalid ids are rejected by the operation validator.
+    // An unsafe cross-script replacement cannot edit any target. Let its language ask
+    // through even for a bare reply such as «مهندس موقع»; valid ops still need binding.
+    if (op.op === 'replace' && !isLangNeutral(target) && otherScript(op.text, target.lang)) {
+      const converted = convertCorrectionValue(op.text, target.lang);
+      if (!converted || !convertedValueChecker(op.text, target.lang, text => check(text, target.kind))(converted)) return true;
+    }
     const text = normalizeVerbatim(target.text);
     const sameKind = master.clauses.filter(c => c.kind === target.kind);
-    return (sameKind.length === 1 && fieldReferences[target.kind].some(ref => message.includes(` ${normalizeVerbatim(ref)} `)))
+    return (sameKind.length === 1 && fieldReferences[target.kind].some(ref => matchesFieldReference(message, ref)))
       || (!!text && message.includes(` ${text} `))
       || text.split(' ').some(word => /^\p{L}{3,}$/u.test(word) && message.includes(` ${word} `)
         && !sameKind.some(c => c.id !== target.id && normalizeVerbatim(c.text).split(' ').includes(word)));
@@ -100,11 +116,30 @@ export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], co
 export function renderCorrectionChanges(changes: string[]): string {
   return [...changes.slice(0, 5), ...(changes.length > 5 ? [`و ${changes.length - 5} تعديلات تانية`] : [])].join('\n');
 }
+export interface CorrectionLanguageAsk { text: string; lang: ClauseLang }
+function slotLanguage(master: MasterCv, section: string, kind: ClauseKind, after?: string): ClauseLang | null {
+  const slots = clauseSlots(master.sections), slot = slots.find(s => s.section === section);
+  const ids = after ? [after] : slot?.ids.length ? slot.ids
+    : slots.filter(s => s.section.startsWith(section.includes('.') ? section.slice(0, section.lastIndexOf('.') + 1) : `${section}.`)
+      && (section.includes('.') || s.kind === kind)).flatMap(s => s.ids);
+  const langs = new Set(master.clauses.filter(c => ids.includes(c.id) && !isLangNeutral(c)).map(c => c.lang));
+  return langs.size === 1 ? [...langs][0] : null;
+}
 /** Atomic on a detached master: callers discard it on any invalid operation. */
-export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correction: string, changes: string[] = []): boolean {
+export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correction: string, changes: string[] = [], asks: CorrectionLanguageAsk[] = [], propagated: string[] = []): boolean {
   if (!correctionTargetsBound(master, ops, correction)) return false;
   let serial = Math.max(0, ...master.clauses.map(c => Number(c.id.slice(1))));
   const check = verbatimChecker(correction, !!correction.trim());
+  const replacements: { old: Clause; text: string; verbatim: boolean | null }[] = [];
+  const original = new Map(master.clauses.map(c => [c.id, c.text]));
+  function value(text: string, kind: ClauseKind, lang: ClauseLang | null) {
+    if (!lang || !otherScript(text, lang)) return { text, check: (t: string) => check(t, kind) };
+    const converted = convertCorrectionValue(text, lang);
+    const derived = convertedValueChecker(text, lang, t => check(t, kind));
+    if (converted && derived(converted)) return { text: converted, check: derived };
+    if (!asks.some(a => a.lang === lang && a.text === text)) asks.push({ text, lang });
+    return null;
+  }
   for (const op of ops) {
     if (op.op === 'delete') {
       const old = master.clauses.find(c => c.id === op.clauseId);
@@ -119,11 +154,19 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       const index = master.clauses.findIndex(c => c.id === op.clauseId);
       if (index < 0) return false;
       const old = master.clauses[index];
-      const clause = makeClause(op.clauseId, old.kind, op.text, 'customer_edit', text => check(text, old.kind));
+      const next = value(op.text, old.kind, isLangNeutral(old) ? null : old.lang);
+      if (!next) continue;
+      // customer_edit includes deterministic, verbatim-derived values; no model translation.
+      const clause = makeClause(op.clauseId, old.kind, next.text, 'customer_edit', next.check);
       if (!clause) return false;
-      changes.push(`${old.text} → ${clause.text}`); master.clauses[index] = clause; continue;
+      changes.push(`${old.text} → ${clause.text}`); master.clauses[index] = clause;
+      replacements.push({ old, text: op.text, verbatim: clause.verbatim }); continue;
     }
     let slot = clauseSlots(master.sections).find(s => s.section === op.section);
+    if (slot && (slot.kind !== op.kind || (!slot.list && slot.ids.length) || (op.after && (!slot.list || !slot.ids.includes(op.after))))) return false;
+    const next = value(op.text, op.kind, slotLanguage(master, op.section, op.kind, op.after));
+    // Do not create an empty item when its first clause needs customer wording.
+    if (!next) continue;
     if (!slot) {
       if (op.after) return false;
       const path = newItem(master, op.section, op.kind);
@@ -132,10 +175,29 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     if (!slot || slot.kind !== op.kind || (!slot.list && slot.ids.length) || (op.after && !slot.list)) return false;
     const afterIndex = op.after ? slot.ids.indexOf(op.after) : slot.ids.length - 1;
     if (op.after && afterIndex < 0) return false;
-    const clause = makeClause(`c${++serial}`, op.kind, op.text, 'customer_edit', text => check(text, op.kind));
+    const clause = makeClause(`c${++serial}`, op.kind, next.text, 'customer_edit', next.check);
     if (!clause) return false;
     changes.push(`+ ${clause.text}`);
     const ids = [...slot.ids]; ids.splice(afterIndex + 1, 0, clause.id); slot.set(ids); master.clauses.push(clause);
+  }
+  for (const replacement of replacements) {
+    if (replacement.old.text.length < 4 || !normalizeVerbatim(replacement.old.text)) continue;
+    for (let i = 0; i < master.clauses.length; i++) {
+      const old = master.clauses[i];
+      // Match original content as well, so one replacement cannot cascade through a value
+      // just introduced by another operation in this same correction.
+      const source = original.get(old.id);
+      if (old.id === replacement.old.id || !source || replaceCorrectionOccurrences(source, replacement.old.text, '') === source
+        || replaceCorrectionOccurrences(old.text, replacement.old.text, '') === old.text) continue;
+      const next = value(replacement.text, replacement.old.kind, isLangNeutral(old) ? null : old.lang);
+      if (!next) continue;
+      const text = replaceCorrectionOccurrences(old.text, replacement.old.text, next.text);
+      const clause = makeClause(old.id, old.kind, text, 'customer_edit', () => old.verbatim === true && replacement.verbatim === true && next.check(next.text) === true);
+      if (!clause) return false;
+      master.clauses[i] = clause;
+      const change = `${old.text} → ${clause.text}`;
+      changes.push(change); propagated.push(change);
+    }
   }
   return true;
 }

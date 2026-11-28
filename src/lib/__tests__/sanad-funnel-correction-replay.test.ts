@@ -1,0 +1,202 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import type { Firestore } from 'firebase-admin/firestore';
+import { initialFunnelState, step } from '../sanad/funnel/engine';
+import { masterServices } from '../sanad/funnel/master-services';
+import { purgeConversation, RETENTION_DAYS } from '../sanad/funnel/purge';
+import { memoryBlobStore } from '../sanad/storage/blob-store';
+import { fakeProvider } from '../sanad/llm/fake';
+import { SanadBudgetDenied, type SanadStructuredRequest } from '../sanad/llm/types';
+import { FUNNEL_LIMITS, type FunnelServices, type FunnelState, type ExtractedProfile } from '../sanad/funnel/types';
+import type { PdfGateResult } from '../sanad/cv/pdf-gate';
+import type { MasterCv } from '../sanad/cv/types';
+import type { MasterDoc } from '../sanad/cv/store';
+import { correctionRaw, correctionSource } from './sanad-cv-correction-fixtures';
+import { textPart } from './sanad-cv-helpers';
+import { tinyPdf } from './sanad-funnel-fixtures';
+
+type Data = Record<string, unknown>;
+/** Single-threaded document/query fake. No Firebase app or service connection is created. */
+function memoryDb() {
+  const docs = new Map<string, Data>();
+  class Ref {
+    constructor(readonly path: string) {}
+    get id() { return this.path.split('/').at(-1)!; }
+    async get(): Promise<Snap> { return snapshot(this); }
+    async set(data: Data) { docs.set(this.path, structuredClone(data)); }
+    async update(data: Data) { assert(docs.has(this.path)); docs.set(this.path, { ...docs.get(this.path), ...structuredClone(data) }); }
+    async delete() { docs.delete(this.path); }
+    collection(name: string) { return new Query(`${this.path}/${name}`); }
+  }
+  interface Snap { id: string; ref: Ref; exists: boolean; data(): Data | undefined }
+  const snapshot = (ref: Ref): Snap => ({ id: ref.id, ref, exists: docs.has(ref.path), data: () => structuredClone(docs.get(ref.path)) });
+  class Query {
+    constructor(readonly path: string, readonly predicates: ((data: Data) => boolean)[] = [], readonly max = 10000, readonly cursor = '') {}
+    doc(id: string) { return new Ref(`${this.path}/${id}`); }
+    where(key: string, op: string, value: unknown) {
+      return new Query(this.path, [...this.predicates, data => {
+        if (op === '==') return data[key] === value;
+        if (op === '<=') return typeof data[key] === 'number' && typeof value === 'number' && data[key] <= value;
+        throw new Error('Unsupported fake query');
+      }], this.max, this.cursor);
+    }
+    limit(max: number) { return new Query(this.path, this.predicates, max, this.cursor); }
+    startAfter(snap: Snap) { return new Query(this.path, this.predicates, this.max, snap.id); }
+    async get() {
+      const found = [...docs].filter(([path, data]) => path.startsWith(`${this.path}/`)
+        && !path.slice(this.path.length + 1).includes('/') && path.split('/').at(-1)! > this.cursor
+        && this.predicates.every(p => p(data))).sort(([a], [b]) => a.localeCompare(b)).slice(0, this.max)
+        .map(([path]) => snapshot(new Ref(path)));
+      return { docs: found, empty: found.length === 0, size: found.length };
+    }
+  }
+  const writes = () => ({
+    get: (ref: Ref) => ref.get(), set: (ref: Ref, data: Data) => { void ref.set(data); },
+    create: (ref: Ref, data: Data) => { assert(!docs.has(ref.path)); void ref.set(data); },
+    update: (ref: Ref, data: Data) => { void ref.update(data); }, delete: (ref: Ref) => { void ref.delete(); },
+    commit: async () => undefined,
+  });
+  const db = { collection: (name: string) => new Query(name), doc: (path: string) => new Ref(path), batch: writes,
+    runTransaction: async <T>(fn: (tx: ReturnType<typeof writes>) => Promise<T>) => fn(writes()),
+  } as unknown as Firestore;
+  return { db, docs };
+}
+
+const correction = 'خبرتي 5 سنين مش 4، وساكن في الشيخ زايد مش 6 أكتوبر';
+const profile: ExtractedProfile = { track: 'engineering', roleIds: ['eng_civil'], years: 4, cityText: '6th of October',
+  governorate: 'giza', metro: 'greater_cairo', gender: null, militaryStatus: null, nationality: null,
+  certificates: [], skills: [], currentEmployer: null, summaryAr: 'مهندس مدني', facts: [] };
+function card(): FunnelState {
+  return { ...initialFunnelState({ nowMs: 0 }), stage: 'editing', profile: structuredClone(profile),
+    consent: { version: 'consent-v2', atMs: 0, inboundId: 'consent', reply: '1' }, cvSource: [textPart(correctionSource)],
+    paid: { activationId: 'paid', atMs: 0, by: 'staff' },
+    applyConsent: { version: 'apply-v1', atMs: 0, inboundId: 'apply', reply: '1', decision: 'granted' } };
+}
+let clock = 100;
+const inbound = (text: string) => ({ kind: 'inbound' as const, adLead: false,
+  message: { id: `in${++clock}`, atMs: clock, kind: 'text' as const, text, file: null } });
+const unexpected = async (): Promise<never> => { throw new Error('Unexpected service call'); };
+function setup(state: FunnelState, mode = 'success') {
+  const memory = memoryDb(), convId = 'sim_correction', subjectId = 'correction-subject', store = memoryBlobStore();
+  const rendered: MasterCv[] = [];
+  let gateCalls = 0;
+  const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+    if (req.label === 'sanad.master-extract') return correctionRaw;
+    if (mode === 'budget') throw new SanadBudgetDenied('exhausted');
+    if (mode === 'malformed') return { ops: [] };
+    if (mode === 'invalid_output') return { ops: [{ op: 'replace', clauseId: 'c9999', text: '5 سنين' }] };
+    const master = JSON.parse(req.user.split('\n<<<CORRECTION>>>')[0]).master as MasterCv;
+    if (mode === 'ambiguous_target') return { ops: [{ op: 'replace', clauseId: master.sections.headline, text: '5 سنين' }] };
+    if (mode === 'unsafe' || mode === 'partial') return { ops: [
+      { op: 'replace', clauseId: master.sections.experiences[0].title, text: 'مهندس موقع' },
+      ...(mode === 'partial' ? [{ op: 'replace', clauseId: master.sections.experiences[0].dates, text: '5 سنين' }] : []),
+    ] };
+    return { ops: [{ op: 'replace', clauseId: master.sections.experiences[0].dates, text: '5 سنين' },
+      { op: 'replace', clauseId: master.sections.contact.location, text: 'الشيخ زايد' }] };
+  });
+  const persist = (s: FunnelState) => memory.docs.set(`sanad_conversations/${convId}`, { state: structuredClone(s), subjectId,
+    revokedSubjects: [], purge: null, lease: null, transport: 'sim', numberHash: 'fake' });
+  persist(state);
+  const masters = masterServices({ db: memory.db, convId, subjectId, numberHash: 'fake', nowMs: clock, env: {}, blobStore: store,
+    moderatorActive: async () => true,
+    renderMaster: async master => { rendered.push(structuredClone(master)); return { pdf: tinyPdf(), pages: 1 }; },
+    gate: async () => ({ ok: mode !== 'gate_once' || ++gateCalls > 1, pages: 1 } as PdfGateResult),
+  }, () => ({ providers: [provider], readFile: async () => null }));
+  const services: FunnelServices = { ...masters, async applyCorrection(_p, text) {
+    assert(text.length <= FUNNEL_LIMITS.maxCorrectionChars);
+    return { ok: true, profile: { ...profile, years: 5, cityText: 'الشيخ زايد' } };
+  }, moderatorActive: async () => true, recordForward: unexpected, previewAvailability: unexpected,
+  claimExtraction: unexpected, releaseExtraction: unexpected, transcribe: unexpected, extractCv: unexpected,
+  buildPreview: unexpected, markPreviewUsed: unexpected, priceTextAr: async () => null, profileId: () => 'fake' };
+  return { ...memory, convId, subjectId, store, provider, services, rendered, persist, masters };
+}
+
+async function main() {
+  const initial = card(), f = setup(initial);
+  const edited = await step(initial, inbound(correction), f.services);
+  assert.deepEqual(edited.state.profileCorrections, [correction]); assert.equal(edited.state.profile?.years, 5);
+  assert.equal(initial.profileCorrections, undefined); f.persist(edited.state);
+  const built = await step(edited.state, inbound('1'), f.services);
+  assert.equal(built.state.stage, 'cv_review'); assert(built.replies.some(r => r.kind === 'document'));
+  const saved = f.docs.get(`sanad_cv_masters/${f.convId}`) as unknown as MasterDoc;
+  assert.equal(saved.current.version, 1); assert.deepEqual(saved.history.map(h => h.origin), ['extracted']);
+  assert(saved.current.clauses.some(c => c.text === '5 years'));
+  assert(saved.current.clauses.some(c => c.text === 'Sheikh Zayed'));
+  assert(saved.current.clauses.some(c => c.kind === 'summary' && c.text.startsWith('5 years of')));
+  assert.deepEqual(f.rendered[0], saved.current);
+  assert.equal(f.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 1);
+  assert(f.provider.calls.filter(c => c.label === 'sanad.master-correct').every(c => c.dataClass === 'customer'));
+  f.persist(built.state);
+  await f.masters.buildMaster({ pool: 'paid', dataClass: 'customer' });
+  await f.masters.buildMaster({ pool: 'paid', dataClass: 'customer', source: [textPart(correctionSource)] });
+  assert.equal(f.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 1);
+  console.log('✓ card correction reaches the first saved and rendered master; resend and replacement rebuild never replay');
+
+  const pdfRetryState = card(); pdfRetryState.profileCorrections = [correction];
+  const pdfRetry = setup(pdfRetryState, 'gate_once');
+  const gated = await pdfRetry.masters.buildMaster({ pool: 'paid', dataClass: 'customer' });
+  assert(!gated.ok && gated.error === 'master_pdf_gate');
+  pdfRetryState.master = { status: 'failed', version: null, hash: null, editRounds: 0, failures: 1 }; pdfRetry.persist(pdfRetryState);
+  const retried = await pdfRetry.masters.buildMaster({ pool: 'paid', dataClass: 'customer' }); assert(retried.ok);
+  assert.equal(retried.version, 1); assert(pdfRetry.rendered[1].clauses.some(c => c.text === '5 years'));
+  assert.equal(pdfRetry.provider.calls.filter(c => c.label === 'sanad.master-extract').length, 1);
+  assert.equal(pdfRetry.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 1);
+  console.log('✓ failed first PDF retries the saved corrected version without extracting or replaying again');
+
+  for (const mode of ['ambiguous_target', 'malformed', 'invalid_output', 'budget']) {
+    const s = card(); s.profileCorrections = [correction]; const failure = setup(s, mode);
+    const reply = await failure.masters.buildMaster({ pool: 'paid', dataClass: 'customer' });
+    assert(reply.ok, mode); assert.equal(reply.languageAsk, undefined);
+    assert(failure.rendered[0].clauses.some(c => c.text === 'Four years'), mode);
+  }
+  const ordered = card(); ordered.profileCorrections = [correction, correction.replace('5', '٥')];
+  const order = setup(ordered); await order.masters.buildMaster({ pool: 'paid', dataClass: 'customer' });
+  const replayCalls = order.provider.calls.filter(c => c.label === 'sanad.master-correct');
+  assert.equal(replayCalls.length, 2); assert(replayCalls[0].user.includes(`\n${correction}\n`));
+  assert(replayCalls[1].user.includes(`\n${ordered.profileCorrections[1]}\n`));
+  const alreadyEdited = card(); alreadyEdited.profileCorrections = [correction];
+  alreadyEdited.master = { status: 'failed', version: null, hash: null, editRounds: 1, failures: 0 };
+  const skip = setup(alreadyEdited); await skip.masters.buildMaster({ pool: 'paid', dataClass: 'customer' });
+  assert.equal(skip.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 0);
+  console.log('✓ replay runs in order, skips failures silently and respects prior master edits');
+
+  for (const mode of ['unsafe', 'partial']) {
+    const direct = setup(card(), mode);
+    const first = await direct.masters.buildMaster({ pool: 'paid', dataClass: 'customer' }); assert(first.ok);
+    const corrected = await direct.masters.correctMaster({ text: 'المسمى الوظيفي: مهندس موقع، خبرتي 5 سنين', inboundId: 'edit-language' });
+    const current = direct.docs.get(`sanad_cv_masters/${direct.convId}`) as unknown as MasterDoc;
+    assert(corrected.languageAsk?.includes('Site Engineer'));
+    if (mode === 'unsafe') {
+      assert(!corrected.ok); assert.equal(corrected.error, 'language_mismatch'); assert.equal(current.current.version, first.version);
+    } else {
+      assert(corrected.ok); assert.equal(corrected.version, first.version + 1); assert(corrected.changes?.includes('Four years → 5 years'));
+    }
+    assert.equal(current.current.clauses.find(c => c.id === current.current.sections.experiences[0].title)!.text, 'Civil Engineer');
+  }
+  const ask = setup(card());
+  ask.services.correctMaster = async () => ({ ok: false, error: 'language_mismatch', languageAsk: 'بالإنجليزي (مثلاً: Site Engineer)' });
+  const reviewing = { ...card(), stage: 'cv_review' as const, master: { status: 'editing' as const, version: 1, hash: 'old', editRounds: 0, failures: 0 } };
+  const asked = await step(reviewing, inbound('المسمى الوظيفي مهندس موقع'), ask.services);
+  assert.equal(asked.state.master?.status, 'editing'); assert(asked.replies.some(r => r.kind === 'text' && r.text.includes('Site Engineer')));
+  ask.services.correctMaster = async () => ({ ok: true, version: 2, hash: 'new', languageAsk: 'بالإنجليزي (مثلاً: Site Engineer)', changes: 'Four years → 5 years',
+    document: { fileId: 'fake_pdf', fileName: 'CV.pdf', mimeType: 'application/pdf', caption: 'CV' } });
+  const partial = await step(reviewing, inbound(correction), ask.services);
+  assert(partial.replies.some(r => r.kind === 'document' && r.caption?.includes('Four years → 5 years')));
+  assert(partial.replies.some(r => r.kind === 'text' && r.text.includes('Site Engineer')));
+  console.log('✓ language asks reach the customer for blocked and partially applied corrections');
+
+  const capped = card(); capped.profileCorrections = ['one', 'two', 'three'];
+  const bounds = setup(capped), long = 'x'.repeat(FUNNEL_LIMITS.maxCorrectionChars + 50);
+  const bounded = await step(capped, inbound(long), bounds.services);
+  assert.equal(bounded.state.profileCorrections?.length, FUNNEL_LIMITS.maxEditRounds);
+  assert.equal(bounded.state.profileCorrections?.at(-1)?.length, FUNNEL_LIMITS.maxCorrectionChars);
+  const erased = await step(edited.state, inbound('امسح بياناتي'), f.services);
+  assert(erased.erase); assert.deepEqual(erased.state.profileCorrections, []); assert.equal(erased.state.profile, null);
+  const retired = card(); retired.lastGenuineInboundMs = 0; retired.profileCorrections = [correction];
+  const retention = setup(retired);
+  await purgeConversation({ db: retention.db, blobStore: retention.store }, retention.convId, 'retention', (RETENTION_DAYS + 1) * 86_400_000);
+  const purged = retention.docs.get(`sanad_conversations/${retention.convId}`)!.state as FunnelState;
+  assert.equal(purged.profile, null); assert.equal(purged.profileCorrections?.length ?? 0, 0);
+  console.log('✓ stored card texts are capped; immediate erasure and retention purge clear them with the profile');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
