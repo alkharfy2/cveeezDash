@@ -41,6 +41,7 @@ function activationResponse(result: ActivationResult) {
   if (result.status === 'refused') return NextResponse.json({ error: result.reason,
     ...(result.reason === 'sale_failed' && result.detail ? { detail: result.detail } : {}) }, { status: 409 });
   if (result.status === 'pending') return NextResponse.json(result, { status: 202 });
+  if (result.status === 'awaiting_approval' || result.status === 'abandoned') return NextResponse.json(result);
   const { status, kind, subscription, stage, saleId } = result;
   return NextResponse.json({ status, kind, subscription, stage, saleId });
 }
@@ -113,7 +114,7 @@ export async function POST(request: NextRequest) {
       result = await activateSanad({ ...deps, recordSale }, { transport: 'gateway', convId,
         gateway: { conversationId: ctx.conversationId, session: e.session, chatKey: identity.chatKey, numberKey: identity.numberKey },
         planId: body.planId, activationKey: body.activationKey, paymentMethod: body.paymentMethod,
-        test: e.runtime.dryRun, nowMs, by: { uid: op.uid, name: op.name || null } });
+        test: e.runtime.dryRun, nowMs, isAdmin: op.role === 'admin', by: { uid: op.uid, name: op.name || null } });
     }
     try { await runSanadDispatch({ gatewayConversationId: ctx.conversationId }); }
     catch { sanadLog.error('sanad-activate', 'dispatch deferred'); }

@@ -100,12 +100,13 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
   const errorText = error && (error.code === 'pending' ? t('inbox.sanad.activate.pending')
     : `${t(KNOWN_ERRORS.includes(error.code) ? `inbox.sanad.activate.error.${error.code}` : 'inbox.sanad.activate.error.generic')}${error.detail ? ` — ${error.detail}` : ''}`);
   if (pendingActivation) return <div className="flex flex-wrap items-center gap-2">
-    <span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.pending')}</span>
-    <Button size="sm" variant="outline" className="h-8 min-h-0 px-2 text-xs" disabled={pending}
+    <span className="text-xs text-muted-foreground">{t(pendingActivation.status === 'awaiting_approval'
+      ? 'inbox.sanad.activate.awaiting_approval' : 'inbox.sanad.activate.pending')}</span>
+    {pendingActivation.status !== 'awaiting_approval' && <Button size="sm" variant="outline" className="h-8 min-h-0 px-2 text-xs" disabled={pending}
       onClick={() => void post({ action: 'resume', activationId: pendingActivation.activationId }).then(ok => {
         // The finished activation's key must never be reused for a new payment: close and start fresh.
         if (ok) { setOpen(false); activationKey.current = newKey(); setConfirmed(false); }
-      })}>{t('inbox.sanad.activate.resume')}</Button>
+      })}>{t('inbox.sanad.activate.resume')}</Button>}
     {errorText && <p role="alert" className="w-full break-words text-xs text-destructive">{errorText}</p>}
   </div>;
   return <>

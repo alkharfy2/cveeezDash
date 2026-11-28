@@ -26,13 +26,18 @@ interface Snapshot {
   config: Config; defaultsUsed: boolean; seats: Record<Track, { held: number; cap: number | null }>;
   subscriptions: SubscriptionRow[];
   waitlist: { convId: string; track: Track; atMs: number; clientName: string | null; gatewayConversationId: string | null }[];
-  pendingActivations: { activationId: string; status: string; planId: string; createdAtMs: number; by: { name: string | null } }[];
+  pendingActivations: { activationId: string; status: string; planId: string; labelAr: string; priceEgp: number | null;
+    paymentMethod: string | null; gatewayConversationId: string | null; createdAtMs: number; by: { name: string | null } }[];
   audit: { byName: string; atMs: number }[];
 }
 const TRACK: Record<Track, string> = { engineering: 'مهندسين', accounting: 'محاسبين' };
 const STATUS: Record<SubscriptionRow['status'], string> = { active: 'نشط', expired: 'خلص', ended: 'اتلغى' };
-const PENDING: Record<string, string> = { reserved: 'محجوز – لسه البيع', sale_recorded: 'البيع اتسجل', subscribed: 'مستني رسالة سند' };
+const PENDING: Record<string, string> = { awaiting_approval: 'مستني موافقة الأدمن', reserved: 'محجوز – لسه البيع', sale_recorded: 'البيع اتسجل', subscribed: 'مستني رسالة سند' };
+const PAYMENT: Record<string, string> = { vodafone_cash: 'فودافون كاش', e_wallet: 'محفظة إلكترونية', kashier: 'كاشير', other: 'طريقة تانية' };
 const ERRORS: Record<string, string> = {
+  self_approval: 'مينفعش توافق على طلبك بنفسك؛ لازم أدمن تاني.', already_approved: 'الطلب ده اتوافق عليه خلاص.',
+  no_seat: 'مفيش مكان فاضي دلوقتي.', sale_failed: 'تعذر تسجيل البيع. كمّل التفعيل من المحادثة.',
+  stopped: 'التفعيل متوقف على المحادثة دي.', runtime_disabled: 'سند متوقف أو في وضع التجربة دلوقتي.',
   forbidden: 'الصفحة دي للأدمن بس.', not_active: 'الاشتراك مش نشط.', other_activation_pending: 'فيه تفعيل لسه بيكمّل على المحادثة دي.',
   guarantee2_not_due: 'ضمان 2 مش مستحق.', invalid_days: 'عدد الأيام لازم يكون من 1 لـ 90.', invalid_reason: 'السبب طويل (200 حرف بالكتير).',
   period_limit: 'الاشتراك وصل لأقصى عدد فترات.', no_subscription: 'مفيش اشتراك.', invalid_extension: 'بيانات المدّ مش صحيحة.',
@@ -110,7 +115,9 @@ export default function SanadPlansPage() {
     if (await post({ action: 'save', config: draft })) { await load(); setSaved(true); }
   }
   async function act(body: Record<string, unknown>) {
-    if (await post(body)) { setExtend(null); setConfirmEnd(null); await load(); }
+    const result = await post(body);
+    if (result) { setExtend(null); setConfirmEnd(null); }
+    if (result || body.action === 'approve_activation' || body.action === 'reject_activation') await load();
   }
   if (loading) return <div dir="rtl" className="p-6 text-sm text-muted-foreground">بيحمّل…</div>;
   return <div dir="rtl" className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">
@@ -241,10 +248,16 @@ export default function SanadPlansPage() {
       {data.pendingActivations.length > 0 && <Card className="min-w-0">
         <CardHeader><CardTitle className="text-lg">تفعيلات معلّقة</CardTitle></CardHeader>
         <CardContent><ul className="divide-y text-sm">{data.pendingActivations.map(a => <li key={a.activationId} className="py-2">
-          {planLabel(a.planId)} · {PENDING[a.status] ?? a.status} · {a.by.name ?? ''} · {dateTimeFormat.format(a.createdAtMs)}
+          {a.labelAr} · {PENDING[a.status] ?? a.status} · {a.by.name ?? ''} · {dateTimeFormat.format(a.createdAtMs)}
+          <p className="text-xs text-muted-foreground">{a.priceEgp ?? '—'} جنيه · {PAYMENT[a.paymentMethod ?? ''] ?? '—'}</p>
           <span className="text-xs text-muted-foreground" dir="ltr"> ({a.activationId.slice(4, 12)})</span>
+          {a.gatewayConversationId && <Link className="mr-2 text-primary underline" href={`/dashboard/whatsapp?conversation=${encodeURIComponent(a.gatewayConversationId)}&channel=gateway`}>افتح المحادثة</Link>}
+          {a.status === 'awaiting_approval' && <div className="mt-2 flex gap-2">
+            <Button size="sm" disabled={busy} onClick={() => void act({ action: 'approve_activation', activationId: a.activationId })}>وافق وفعّل</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void act({ action: 'reject_activation', activationId: a.activationId })}>ارفض</Button>
+          </div>}
         </li>)}</ul>
-        <p className="mt-2 text-xs text-muted-foreground">بتكمل لوحدها كل 10 دقايق، أو من زرار «كمّل» في المحادثة.</p></CardContent>
+        <p className="mt-2 text-xs text-muted-foreground">طلبات المشرفين مستنية موافقة أدمن تاني. بعد الموافقة التفعيل بيكمّل، ولو اتعطّل استخدم زرار «كمّل» في المحادثة.</p></CardContent>
       </Card>}
     </>}
   </div>;

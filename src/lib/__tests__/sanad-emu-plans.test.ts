@@ -44,7 +44,7 @@ async function main() {
       sanad: { owner: 'human', reason: 'ad_lead', seq: 3, protected: false, kept: 'value' }, escalated: true, escalationReason: 'sanad:subscribe' });
     const gateway = { conversationId: gatewayId, session, chatKey: gatewayId, numberKey: `gw:2010000${String(count).padStart(5, '0')}` };
     const convId = conversationIdFor('gateway', gateway.chatKey, env); refs.push(convId);
-    return { transport: 'gateway', convId, gateway, activationKey: randomUUID(), planId, paymentMethod: 'other', by: { uid: prefix, name: null }, test, nowMs: ++clock };
+    return { transport: 'gateway', convId, gateway, activationKey: randomUUID(), planId, paymentMethod: 'other', by: { uid: prefix, name: null }, test, nowMs: ++clock, isAdmin: true };
   }
   async function config(cap = 20) {
     const c = structuredClone(DEFAULT_SANAD_PLANS); c.seats.engineering = cap;
