@@ -10,6 +10,7 @@ import { paidModelProviders, fixtureModelProviders, type PaidModelDeps } from '.
 import { validateMaster } from './master';
 import { approvedText, type ApprovedTranslations } from './segments';
 import { isFixtureMaster } from './fixture-master';
+import { sanadLog } from '../redact';
 export type { ModelPiece } from './model-piece';
 
 export const MODEL_LAYER_PROMPT_VERSION = 'tailor-v1';
@@ -42,7 +43,11 @@ export interface ModelLayerDeps extends PaidModelDeps {
 }
 export async function readModelLayerEnabled(db: PaidModelDeps['db']): Promise<boolean> {
   try { return (await db.collection('sanad_config').doc('tailor').get()).data()?.modelLayer === true; }
-  catch { return false; }
+  catch (error) {
+    const errorClass = error instanceof TypeError ? 'TypeError' : error instanceof Error ? 'Error' : 'unknown';
+    sanadLog.warn('cv_model', 'config_read_failed', { errorClass });
+    return false;
+  }
 }
 export async function runModelLayer(deps: ModelLayerDeps, input: {
   master: MasterCv; selection: TailoredSelection; brief: JobBrief; lang: ClauseLang; approvedTranslations?: ApprovedTranslations;

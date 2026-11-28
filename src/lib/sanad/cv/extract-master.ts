@@ -89,7 +89,7 @@ export async function extractMasterCv(deps: ExtractDeps, parts: CvPart[],
   const truncated = bounded.truncated || parts.some(p => p.truncated);
   const result = await callStructured(deps.providers, {
     label: 'sanad.master-extract', system,
-    user: `<<<CV>>>\n${bounded.text}\n<<<END>>>`,
+    user: JSON.stringify({ cv: bounded.text }),
     dataClass: input.dataClass, images: input.images, documents: input.documents,
     schema: MasterRawSchema, jsonSchema: masterJsonSchema, maxTokens: 6000,
   }, deps.env);

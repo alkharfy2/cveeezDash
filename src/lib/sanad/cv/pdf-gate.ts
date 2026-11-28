@@ -5,6 +5,7 @@ import { checkPopplerPdf, type PopplerRunner, type PopplerResult, type PopplerPr
 import { sanadLog } from '../redact';
 export { presetLabels } from './labels';
 export type { PopplerRunner } from './pdf-poppler';
+export const DEFAULT_MIN_FONT_PT = 7.5;
 
 export type PdfJsProblem = 'too_many_pages' | 'missing_text' | 'extra_text' | 'replacement_char'
   | 'font_too_small' | 'clipped' | 'unreadable';
@@ -80,7 +81,7 @@ async function checkPdfJs(pdf: Uint8Array, expect: PdfExpectation): Promise<PdfJ
   let document: import('pdfjs-dist').PDFDocumentProxy | undefined;
   let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined;
   try {
-    const minFontPt = expect.minFontPt ?? 7.5;
+    const minFontPt = expect.minFontPt ?? DEFAULT_MIN_FONT_PT;
     if (!Number.isInteger(expect.maxPages) || expect.maxPages < 1 || !Number.isFinite(minFontPt)
       || minFontPt <= 0) throw new Error('Invalid PDF expectation');
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');

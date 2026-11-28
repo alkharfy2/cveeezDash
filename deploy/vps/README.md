@@ -74,6 +74,12 @@ docker tag cveeezdash:previous cveeezdash:latest && docker compose up -d app
 يصفّي القديمة (`/tmp/draining` → 503 → Caddy يوقف التوجيه) ويوقفها — مفيش طلب بيتقطع. لو الجديدة ما نجحتش،
 القديمة ما وقفتش أصلًا.
 
+حدود Chromium محلية لكل عملية Node.js: قفل Sanad في `render-master.ts` بيسمح برندر واحد،
+و`CV_MAX_CONCURRENT_BROWSERS` في `launch-browser.ts` بيحدد عدد المتصفحات لكل عملية (الافتراضي 2).
+مفيش حد مشترك على مستوى السيرفر. عند حساب الذاكرة، اجمع الحدود لكل الـworkers والحاويات اللي شغالة،
+بما فيها الخانتين وقت تداخل النشر: عدد العمليات × حد المتصفحات لكل عملية × 200–400MB للمتصفح،
+مع مساحة لذاكرة التطبيق وWAHA وباقي الخدمات. قفل Sanad جزء من حد المتصفحات، مش سعة إضافية.
+
 ```bash
 bash /opt/cveeez-dash/rollout.sh cveeezdash:previous   # رجوع للصورة السابقة
 bash /opt/cveeez-dash/rollout.sh cveeezdash:latest     # إعادة تشغيل بنفس الصورة (بعد تغيير .env)

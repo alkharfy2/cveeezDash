@@ -24,7 +24,7 @@ function parseToken(token: string): YearMonth | null {
 /** Extract only explicit Gregorian dates. Single year belongs to start (education uses it as end). */
 export function parseCvDateRange(text: string): { start: YearMonth | null; end: YearMonth | 'present' | null } {
   const value = normalizeDigits(text.normalize('NFKC')).toLowerCase().replace(/[\u064b-\u065f\u0640]/g, '');
-  const present = /\b(?:present|now|current|currently)\b|حتى\s+ال[اآ]ن|ال[اآ]ن|حاليا/.test(value);
+  const present = /\b(?:present|now|current|currently)\b|(?<!\p{L})(?:حتى\s+ال[اآ]ن|ال[اآ]ن|حاليا)(?!\p{L})/u.test(value);
   const matches = [...value.matchAll(dateToken)];
   const dates = matches.map(m => parseToken(m[0]));
   if (dates.some(d => d === null) || dates.length > 2) return { start: null, end: null };

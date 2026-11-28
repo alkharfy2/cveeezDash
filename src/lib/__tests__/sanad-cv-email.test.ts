@@ -55,6 +55,21 @@ for (const [instruction, expected] of [
 }
 assert.deepEqual(composeEmail({ ...args, brief: { ...brief, subjectInstruction: 'Follow the special directions in the subject.' } }),
   { blocked: 'subject_unresolved' }, 'F3-unknown-instruction-held');
+for (const reference of ['رقم الوظيفة', 'رقم الإعلان']) for (const instruction of [
+  `اكتب ${reference} في الموضوع`, `اكتب «${reference}» في الموضوع`, `الموضوع: "${reference}"`,
+]) {
+  const withCode = { ...brief, subjectInstruction: instruction,
+    requestedFields: [{ kind: 'code' as const, label: reference, value: 'ACC-24' }] };
+  const resolved = composeEmail({ ...args, brief: withCode });
+  assert(!('blocked' in resolved));
+  assert.equal(resolved.subject.text, 'ACC-24', 'REQ-F3-Arabic-job-number-resolved');
+  assert.deepEqual(resolved.subject.segments, [{ kind: 'job', field: 'code', text: 'ACC-24' }], 'REQ-F3-verified-code-provenance');
+  for (const requestedFields of [[], [{ kind: 'code' as const, label: reference, value: null }]])
+    assert.deepEqual(composeEmail({ ...args, brief: { ...withCode, requestedFields } }),
+      { blocked: 'subject_unresolved' }, 'REQ-F3-missing-code-held');
+}
+assert.deepEqual(composeEmail({ ...args, brief: { ...brief, subjectInstruction: 'اكتب رقم التليفون في الموضوع' } }),
+  { blocked: 'subject_unresolved' }, 'REQ-F3-phone-number-not-job-code');
 const referenced = composeEmail({ ...args, brief: { ...brief, subjectInstruction: 'Put the job title, code and your name in the subject line.',
   requestedFields: [{ kind: 'code', label: 'Quote code ACC-24', value: 'ACC-24' }] } });
 assert(!('blocked' in referenced)); assert(referenced.subject.segments.some(s => s.kind === 'clause'));
