@@ -1,0 +1,189 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import type { Firestore } from 'firebase-admin/firestore';
+import { APIFY_SITES, apifyCost, baytItemToPosting, runApifyActor, wuzzufItemToPosting } from '../sanad/sources/apify';
+import { apifyCaps, apifyConfigured, collectApify, type ApifyCollectDeps } from '../sanad/jobs/collect-apify';
+import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
+import { MAX_POST_CHARS } from '../sanad/jobs/parse';
+import { EMPTY_LEDGER, evaluateReserve, evaluateSettle, type BudgetCaps } from '../sanad/budget/ledger';
+import { SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
+import { APIFY_NOW as NOW, WUZZUF_ITEM as W, BAYT_ITEM as B } from './fixtures/sanad/apify';
+
+const env = { SANAD_ENABLED: 'true', SANAD_APIFY_ENABLED: 'true', SANAD_APIFY_TOKEN: 'fake-apify-secret' };
+const runtime = async () => ({ enabled: true, killed: false, dryRun: true });
+const db = {} as Firestore;
+const baseUrl = 'http://127.0.0.1:9999';
+
+/** Exercise the real pure ledger rules, with a local in-memory persistence seam. */
+function fakeBudget() {
+  let state = { ...EMPTY_LEDGER };
+  const reservations = new Map<string, { amount: number; settled: boolean }>();
+  const amounts: number[] = [], actuals: (number | null)[] = [];
+  const budget: NonNullable<ApifyCollectDeps['budget']> = {
+    reserve: async (_db, req) => {
+      assert.equal(req.api, 'apify'); assert.equal(req.pool, 'paid');
+      assert.equal(req.caps!.freePool, 0); assert.equal(req.caps!.anchorDay, 28);
+      assert(!reservations.has(req.attemptId));
+      const decision = evaluateReserve(state, req.amount, req.pool, req.caps!);
+      if (decision.next) {
+        state = decision.next; reservations.set(req.attemptId, { amount: req.amount, settled: false }); amounts.push(req.amount);
+      }
+      return { ...decision, period: '2026-11-28' };
+    },
+    settle: async (_db, req) => {
+      const r = reservations.get(req.attemptId)!;
+      assert(r && !r.settled); r.settled = true;
+      state = evaluateSettle(state, r.amount, 'paid', req.actual); actuals.push(req.actual);
+      return true;
+    },
+  };
+  return { budget, amounts, actuals, state: () => state };
+}
+
+async function main() {
+  const w = wuzzufItemToPosting(W, NOW)!;
+  const b = baytItemToPosting(B, NOW)!;
+  assert.equal(w.source, 'wuzzuf'); assert.equal(b.source, 'bayt');
+  assert.equal(w.sourceJobId, W.jobId); assert.equal(w.employerName, null);
+  assert.equal(b.employerName, B.company); assert.equal(w.publisher, 'wuzzuf');
+  assert.equal(w.locationText, W.location); assert.equal(w.postedAtMs, Date.parse(W.postedAt));
+  assert.deepEqual(w.applyOptions, []); assert.deepEqual(b.applyOptions, []);
+  assert.equal(w.applyLink, W.applyUrl); assert.equal(b.applyLink, B.applyUrl);
+  assert.equal(wuzzufItemToPosting({ ...W, company: undefined, title: ' ', titleArabic: 'محاسب' }, NOW)!.title, 'محاسب');
+  assert.equal(baytItemToPosting({ ...B, title: '', titleArabic: 'مهندس مدني', company: undefined }, NOW)!.employerName, null);
+  assert.equal(wuzzufItemToPosting({ ...W, applyUrl: '' }, NOW)!.applyLink, W.canonicalUrl);
+  assert.equal(wuzzufItemToPosting({ ...W, applyUrl: '', canonicalUrl: '', url: B.url }, NOW)!.applyLink, B.url);
+  assert.equal(baytItemToPosting({ ...B, applyUrl: undefined }, NOW)!.applyLink, B.url);
+  assert.equal(baytItemToPosting({ ...B, location: 'Egypt', city: 'Alexandria', postedAt: 'invalid' }, NOW)!.locationText, 'Egypt, Alexandria');
+  assert.equal(baytItemToPosting({ ...B, postedAt: 'invalid' }, NOW)!.postedAtMs, null);
+  assert.equal(wuzzufItemToPosting({ ...W, description: 'x'.repeat(MAX_POST_CHARS + 10) }, NOW)!.description.length, MAX_POST_CHARS);
+  for (const [mapper, fixture] of [[wuzzufItemToPosting, W], [baytItemToPosting, B]] as const) {
+    assert.equal(mapper({ ...fixture, locationCountry: 'Saudi Arabia' }, NOW), null);
+    assert.equal(mapper({ ...fixture, locationCountry: undefined, location: 'Riyadh, Saudi Arabia' }, NOW), null);
+    assert.equal(mapper({ ...fixture, locationCountry: undefined, location: 'Remote' }, NOW), null);
+    assert.equal(mapper({ ...fixture, jobId: null }, NOW), null);
+    assert.equal(mapper(null, NOW), null);
+    assert.equal(mapper({ ...fixture, title: '', titleArabic: '' }, NOW), null);
+  }
+  for (const posting of [w, b, { ...w, description: 'Send your CV to hr@synthetic-company.test' },
+    { ...b, description: 'Send CV to hr [at] synthetic-company [dot] test' }]) {
+    const p = normalizePosting(posting);
+    assert.equal(p.recipient.applyEmail, null);
+    assert.deepEqual(p.recipient.candidates, []);
+    assert.equal(judgePosting(p, { nowMs: NOW, holidays: new Set() }).check.disposition, 'kit');
+  }
+  console.log('✓ Wuzzuf/Bayt mapping, missing company, Arabic title, Egypt filter, bounds, links, KIT-only judge');
+
+  let requests = 0;
+  const success = await runApifyActor(APIFY_SITES.wuzzuf.actor, { query: 'accountant', country: 'EG' }, {
+    token: env.SANAD_APIFY_TOKEN, baseUrl, fetchImpl: async (url, init) => {
+      requests++;
+      assert(!String(url).includes(env.SANAD_APIFY_TOKEN));
+      assert.equal(new URL(String(url)).pathname, '/v2/acts/blackfalcondata~wuzzuf-scraper/run-sync-get-dataset-items');
+      assert.equal(new URL(String(url)).searchParams.get('timeout'), '120');
+      assert.equal(init?.method, 'POST'); assert.equal(init?.redirect, 'error');
+      assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${env.SANAD_APIFY_TOKEN}`);
+      assert.deepEqual(JSON.parse(init!.body as string), { query: 'accountant', country: 'EG' });
+      assert(init?.signal);
+      return Response.json([W]);
+    },
+  });
+  assert.equal(success.ok, true); assert.deepEqual(success.items, [W]); assert.equal(requests, 1);
+  for (const [status, error] of [[401, 'unauthorized'], [429, 'rate_limited'], [500, 'http_error']] as const) {
+    const r = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
+      fetchImpl: async () => new Response('SECRET_ITEM_SENTINEL', { status }) });
+    assert.equal(r.error, error); assert.equal(r.status, status); assert(!JSON.stringify(r).includes('SENTINEL'));
+  }
+  assert.equal((await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
+    fetchImpl: async () => Response.json({ not: 'an array' }) })).error, 'bad_response');
+  assert.equal((await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
+    fetchImpl: async () => { throw new Error(env.SANAD_APIFY_TOKEN); } })).error, 'network');
+  assert.equal((await runApifyActor('../bad', {}, { token: 'fake', baseUrl })).error, 'invalid_request');
+  assert.equal((await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: '', baseUrl })).error, 'invalid_request');
+  assert.equal((await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl, timeoutMs: 1,
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(new Error('abort')))) })).error, 'timeout');
+  console.log('✓ Bearer-only transport, sync endpoint, sanitized HTTP/network/shape errors, timeout and invalid request');
+
+  assert.deepEqual(apifyCaps({}), { total: 4_500_000, freePool: 0, anchorDay: 28 });
+  assert.equal(apifyCaps({ SANAD_APIFY_MONTHLY_CAP_USD: '0.03456' }).total, 34_560);
+  for (const cap of ['0', '-1', 'NaN', 'Infinity', 'garbage']) assert.equal(apifyCaps({ SANAD_APIFY_MONTHLY_CAP_USD: cap }).total, 0);
+  assert.equal(apifyCost('wuzzuf', 40), 45_000); assert.equal(apifyCost('bayt', 40), 40_100);
+  assert.equal(apifyCost('wuzzuf', 2), 7_000); assert.equal(apifyCost('bayt', 2), 2_480);
+  const caps: BudgetCaps = { total: 1_000_000, freePool: 0, anchorDay: 28 };
+  const ledger = fakeBudget();
+  let active = 0, maxActive = 0;
+  const inputs: Array<{ site: string; input: Record<string, unknown> }> = [];
+  const s = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), baseUrl, readRuntime: runtime,
+    budget: ledger.budget, caps, clock: () => NOW, deadlineMs: NOW + 240_000,
+    fetchImpl: async (url, init) => {
+      active++; maxActive = Math.max(maxActive, active);
+      const input = JSON.parse(init!.body as string);
+      const site = String(url).includes('wuzzuf') ? 'wuzzuf' : 'bayt'; inputs.push({ site, input });
+      await new Promise(resolve => setTimeout(resolve, 1)); active--;
+      // Charged but unmappable items exercise real item settlement without needing Firestore writes.
+      return Response.json([null, { location: 'Saudi Arabia' }]);
+    },
+  });
+  assert.equal(s.runs, 20); assert.equal(s.items, 40); assert.equal(s.postings, 0);
+  assert.equal(s.spentMicroUsd, 10 * (7_000 + 2_480));
+  assert.equal(s.spentMicroUsd, ledger.state().spent); assert.equal(ledger.state().reserved, 0);
+  assert.equal(maxActive, 3); assert.equal(s.perQuery.length, 20); assert.deepEqual(s.errors, []);
+  assert.equal(ledger.amounts.filter(a => a === 45_000).length, 10);
+  assert.equal(ledger.amounts.filter(a => a === 40_100).length, 10);
+  for (const site of ['wuzzuf', 'bayt']) {
+    const calls = inputs.filter(i => i.site === site);
+    assert.deepEqual(calls.map(c => c.input.query).sort(), SANAD_ROLE_IDS.map(id => SANAD_ROLES[id].queryEn).sort());
+    for (const { input } of calls) {
+      assert.equal(input.country, 'EG'); assert.equal(input.maxResults, 40); assert.equal(input.incrementalMode, true);
+      assert.equal(input.includeDetails, site === 'bayt');
+      if (site === 'bayt') { assert.equal(input.datePosted, 'past-week'); assert.equal(input.sortBy, 'date'); }
+    }
+  }
+  console.log('✓ 20 canonical runs, at most three concurrent actors, exact worst-case reserve and per-item settlement');
+
+  const denied = fakeBudget(); let fetched = 0;
+  const refused = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime,
+    caps: { ...caps, total: 1 }, budget: denied.budget, fetchImpl: async () => { fetched++; return Response.json([]); } });
+  assert.equal(refused.capReached, true); assert.equal(refused.runs, 0); assert.equal(fetched, 0);
+  const bounded = fakeBudget();
+  const limited = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime,
+    caps: { ...caps, total: 45_000 }, budget: bounded.budget, fetchImpl: async () => { fetched++; return Response.json([]); } });
+  assert(limited.capReached); assert.equal(limited.runs, 1); assert.equal(fetched, 1);
+  assert.equal(bounded.state().spent, 5_000); assert.equal(bounded.state().reserved, 0);
+  const ambiguous = fakeBudget();
+  const failed = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime,
+    caps: { ...caps, total: 45_000 }, budget: ambiguous.budget, fetchImpl: async () => { throw new Error('fake failure'); } });
+  assert.equal(failed.spentMicroUsd, 45_000); assert.equal(ambiguous.state().spent, 45_000);
+  assert.deepEqual(ambiguous.actuals, [null]);
+  let gateReads = 0;
+  for (const off of [{}, { ...env, SANAD_APIFY_ENABLED: 'false' }, { ...env, SANAD_APIFY_TOKEN: ' ' }]) {
+    assert(!apifyConfigured(off));
+    const disabled = await collectApify({ db, env: off, nowMs: NOW,
+      readRuntime: async () => { gateReads++; return runtime(); }, fetchImpl: async () => assert.fail('disabled fetch') });
+    assert.equal(disabled.runs, 0);
+  }
+  assert.equal(gateReads, 0, 'missing credentials/flag performs no runtime/storage reads');
+  for (const runtimeEnv of [{ ...env, SANAD_ENABLED: undefined }, { ...env, SANAD_KILL: 'true' }]) {
+    const disabled = await collectApify({ db, env: runtimeEnv, nowMs: NOW,
+      fetchImpl: async () => assert.fail('disabled Sanad runtime fetch') });
+    assert.equal(disabled.runs, 0, 'the production runtime resolver also gates missing Sanad enable and env kill');
+  }
+  const killed = await collectApify({ db, env, nowMs: NOW,
+    readRuntime: async () => ({ enabled: false, killed: true, dryRun: true }) });
+  assert.equal(killed.runs, 0);
+  const cancelledLedger = fakeBudget(); let runtimeReads = 0;
+  const cancelled = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), caps, budget: cancelledLedger.budget,
+    readRuntime: async () => {
+      const enabled = ++runtimeReads <= 4; // Initial gate + three workers; kill before their transports start.
+      return { enabled, killed: !enabled, dryRun: true };
+    }, fetchImpl: async () => assert.fail('fresh kill must cancel reserved requests') });
+  assert.equal(cancelled.runs, 0); assert.deepEqual(cancelled.errors, ['runtime_disabled']);
+  assert.equal(cancelledLedger.state().spent, 0); assert.equal(cancelledLedger.state().reserved, 0);
+  assert.deepEqual(cancelledLedger.actuals, [0, 0, 0]);
+  const deadline = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime,
+    clock: () => NOW, deadlineMs: NOW + 1000 });
+  assert.equal(deadline.runs, 0); assert.deepEqual(deadline.errors, ['deadline']);
+  console.log('✓ cap refusal stops requests, ambiguous bills stay reserved as spend, disabled/kill/deadline gates');
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
