@@ -56,7 +56,7 @@ Rows marked `manual` are not code properties. They are proven in Phase L (dogfoo
 | G8 | No posts that ask for money | `sanad-verify.test.ts` | `money requests flagged` |
 | G8 | Fee members never make a vacancy eligible | `sanad-emu-pool.test.ts` | `HC1: posting facts stored; eligible vacancy union excludes fee members` |
 | G9 | Never the current employer or an excluded company | `sanad-match.test.ts` | `employer exact/whole-word/short-key exclusions and confidential approval` |
-| G10 | A bounced address is removed for everyone | `sanad-emu-daily-summary.test.ts` | `bounce binds sole recent email, suppresses globally, releases other customers, queue refuses and reports deduplicate` |
+| G10 | A bounced address stops for the reporting customer at once and for everyone once staff confirm (S-09 c) | `sanad-emu-daily-summary.test.ts` | `bounce binds sole recent email, holds only its customer, and reports deduplicate until admin confirms or releases` |
 | G11 | Unknown answer → ask, never guess | `sanad-match.test.ts` | `every unknown code, question key, requirement conflict and old-job preview gating` |
 | G12 | First 3 CVs + 5% held for a person | `sanad-emu-review.test.ts` | `an email under review waits (even approved by the customer) until a reviewer approves the exact bytes` |
 | G12 | The sample is deterministic | `sanad-review.test.ts` | `review sample determinism, reviewer list, summary review lines` |
