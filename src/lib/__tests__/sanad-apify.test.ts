@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { APIFY_SITES, apifyCost, baytItemToPosting, runApifyActor, wuzzufItemToPosting } from '../sanad/sources/apify';
-import { apifyCaps, apifyConfigured, collectApify, type ApifyCollectDeps } from '../sanad/jobs/collect-apify';
+import { apifyCaps, apifyConfigured, baytStartUrls, collectApify, WUZZUF_QUERY_ROLE_IDS, type ApifyCollectDeps } from '../sanad/jobs/collect-apify';
 import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
 import { MAX_POST_CHARS } from '../sanad/jobs/parse';
 import { EMPTY_LEDGER, evaluateReserve, evaluateSettle, type BudgetCaps } from '../sanad/budget/ledger';
@@ -124,22 +124,57 @@ async function main() {
       return Response.json([null, { location: 'Saudi Arabia' }]);
     },
   });
-  assert.equal(s.runs, 20); assert.equal(s.items, 40); assert.equal(s.postings, 0);
-  assert.equal(s.spentMicroUsd, 10 * (7_000 + 2_480));
+  assert.equal(s.runs, 11); assert.equal(s.items, 22); assert.equal(s.postings, 0);
+  assert.equal(s.spentMicroUsd, 10 * 7_000 + 2_480);
   assert.equal(s.spentMicroUsd, ledger.state().spent); assert.equal(ledger.state().reserved, 0);
-  assert.equal(maxActive, 3); assert.equal(s.perQuery.length, 20); assert.deepEqual(s.errors, []);
-  assert.equal(ledger.amounts.filter(a => a === 45_000).length, 10);
-  assert.equal(ledger.amounts.filter(a => a === 40_100).length, 10);
-  for (const site of ['wuzzuf', 'bayt']) {
-    const calls = inputs.filter(i => i.site === site);
-    assert.deepEqual(calls.map(c => c.input.query).sort(), SANAD_ROLE_IDS.map(id => SANAD_ROLES[id].queryEn).sort());
-    for (const { input } of calls) {
-      assert.equal(input.country, 'EG'); assert.equal(input.maxResults, 40); assert.equal(input.incrementalMode, true);
-      assert.equal(input.includeDetails, site === 'bayt');
-      if (site === 'bayt') { assert.equal(input.datePosted, 'past-week'); assert.equal(input.sortBy, 'date'); }
-    }
+  assert.equal(maxActive, 3); assert.equal(s.perQuery.length, 11); assert.deepEqual(s.errors, []);
+  assert.deepEqual(ledger.amounts, [...Array(10).fill(35_000), 248_000]);
+  assert.equal(apifyCost('wuzzuf', 30), 35_000); assert.equal(apifyCost('bayt', 250), 248_000);
+  assert.deepEqual(WUZZUF_QUERY_ROLE_IDS, ['acc_general', 'acc_audit', 'acc_financial_analyst', 'eng_civil',
+    'eng_mechanical', 'eng_electrical', 'eng_architect', 'eng_qs', 'eng_qaqc', 'eng_hse']);
+  const wuzzufCalls = inputs.filter(i => i.site === 'wuzzuf');
+  assert.deepEqual(wuzzufCalls.map(c => c.input.query), WUZZUF_QUERY_ROLE_IDS.map(id => SANAD_ROLES[id].queryEn));
+  for (const [index, roleId] of WUZZUF_QUERY_ROLE_IDS.entries()) {
+    assert.deepEqual(wuzzufCalls[index].input, { query: SANAD_ROLES[roleId].queryEn, country: 'EG',
+      maxResults: 30, includeDetails: false, incrementalMode: true });
+    assert.deepEqual(s.perQuery.find(q => q.site === 'wuzzuf' && q.roleId === roleId), {
+      site: 'wuzzuf', roleId, query: SANAD_ROLES[roleId].queryEn, items: 2, newPostings: 0,
+    });
   }
-  console.log('✓ 20 canonical runs, at most three concurrent actors, exact worst-case reserve and per-item settlement');
+  const baytCalls = inputs.filter(i => i.site === 'bayt');
+  assert.equal(baytCalls.length, 1);
+  const expectedUrls = SANAD_ROLE_IDS.map(id => ({
+    url: `https://www.bayt.com/en/egypt/jobs/${SANAD_ROLES[id].queryEn.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-jobs/`,
+  }));
+  assert.deepEqual(baytStartUrls(), expectedUrls);
+  assert.equal(expectedUrls.length, 25);
+  assert.deepEqual(baytCalls[0].input, { startUrls: expectedUrls, country: 'EG', maxResults: 250,
+    incrementalMode: true, includeDetails: true, datePosted: 'past-week', sortBy: 'date' });
+  assert.deepEqual(s.perQuery.find(q => q.site === 'bayt'), { site: 'bayt', startUrls: expectedUrls, items: 2, newPostings: 0 });
+  console.log('✓ ten canonical Wuzzuf query runs + one Bayt run with 25 URLs, three actors, exact reserves/settlement');
+
+  for (const value of ['0', '1001', '1.5', 'NaN', 'Infinity', 'garbage']) {
+    const invalid = await collectApify({ db, env: { ...env, SANAD_APIFY_MAX_RESULTS_PER_SITE: value }, nowMs: NOW,
+      readRuntime: runtime, fetchImpl: async () => assert.fail('invalid limit must not fetch') });
+    assert.deepEqual(invalid.errors, ['invalid_max_results']); assert.equal(invalid.runs, 0);
+  }
+  for (const value of ['0', '201', '1.5', 'NaN', 'Infinity', 'garbage']) {
+    const invalid = await collectApify({ db, env: { ...env, SANAD_APIFY_WUZZUF_MAX_PER_QUERY: value }, nowMs: NOW,
+      readRuntime: runtime, fetchImpl: async () => assert.fail('invalid Wuzzuf limit must not fetch') });
+    assert.deepEqual(invalid.errors, ['invalid_max_results']); assert.equal(invalid.runs, 0);
+  }
+  for (const [baytMax, wuzzufMax] of [[1, 1], [1000, 200]]) {
+    const configured = fakeBudget();
+    const result = await collectApify({ db, env: { ...env, SANAD_APIFY_MAX_RESULTS_PER_SITE: String(baytMax),
+      SANAD_APIFY_WUZZUF_MAX_PER_QUERY: String(wuzzufMax) }, nowMs: NOW,
+      holidays: new Set(), readRuntime: runtime, budget: configured.budget, caps: { ...caps, total: 3_000_000 },
+      baseUrl, fetchImpl: async (url, init) => {
+        assert.equal(JSON.parse(init!.body as string).maxResults, String(url).includes('wuzzuf') ? wuzzufMax : baytMax);
+        return Response.json([]);
+      } });
+    assert.equal(result.runs, 11); assert.deepEqual(result.errors, []);
+    assert.deepEqual(configured.amounts, [...Array(10).fill(apifyCost('wuzzuf', wuzzufMax)), apifyCost('bayt', baytMax)]);
+  }
 
   const denied = fakeBudget(); let fetched = 0;
   const refused = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime,
@@ -147,12 +182,24 @@ async function main() {
   assert.equal(refused.capReached, true); assert.equal(refused.runs, 0); assert.equal(fetched, 0);
   const bounded = fakeBudget();
   const limited = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime,
-    caps: { ...caps, total: 45_000 }, budget: bounded.budget, fetchImpl: async () => { fetched++; return Response.json([]); } });
+    wuzzufMaxResults: 40, caps: { ...caps, total: 45_000 }, budget: bounded.budget, fetchImpl: async () => { fetched++; return Response.json([]); } });
   assert(limited.capReached); assert.equal(limited.runs, 1); assert.equal(fetched, 1);
   assert.equal(bounded.state().spent, 5_000); assert.equal(bounded.state().reserved, 0);
+  const midway = fakeBudget(); const midwayQueries: string[] = [];
+  const midCap = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime, baseUrl,
+    wuzzufMaxResults: 2, caps: { ...caps, total: 5 * apifyCost('wuzzuf', 2) }, budget: midway.budget,
+    fetchImpl: async (url, init) => {
+      assert(String(url).includes('wuzzuf'), 'cap refusal must stop Bayt as well as later Wuzzuf queries');
+      midwayQueries.push(JSON.parse(init!.body as string).query);
+      await new Promise(resolve => setTimeout(resolve, 1)); return Response.json([null, null]);
+    } });
+  assert.equal(midCap.capReached, true); assert.equal(midCap.runs, 5);
+  assert.deepEqual(midwayQueries, WUZZUF_QUERY_ROLE_IDS.slice(0, 5).map(id => SANAD_ROLES[id].queryEn));
+  assert.equal(midCap.perQuery.length, 6); assert.equal(midCap.perQuery[5].error, 'budget_total_cap');
+  assert.equal(midway.state().spent, 35_000); assert.equal(midway.state().reserved, 0);
   const ambiguous = fakeBudget();
   const failed = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime,
-    caps: { ...caps, total: 45_000 }, budget: ambiguous.budget, fetchImpl: async () => { throw new Error('fake failure'); } });
+    wuzzufMaxResults: 40, caps: { ...caps, total: 45_000 }, budget: ambiguous.budget, fetchImpl: async () => { throw new Error('fake failure'); } });
   assert.equal(failed.spentMicroUsd, 45_000); assert.equal(ambiguous.state().spent, 45_000);
   assert.deepEqual(ambiguous.actuals, [null]);
   let gateReads = 0;

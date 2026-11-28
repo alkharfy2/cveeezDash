@@ -249,8 +249,8 @@ Commits 682e2d6, f3d6fc7, 9fb382e, 1b1f73c.
 - **Phase B dry-run seed** (V5): there are no subscribers yet, so the refresh runs a fixed seed list of canonical pairs with `greater_cairo` and `alexandria`:
   - **accounting:** general accountant, cost accountant, auditor;
   - **engineering:** civil, architect, mechanical, electrical, site, technical office, sales.
-  That is 10 roles × 2 metros = 20 pairs, one page each with `date_posted=today`, or 20 requests per working day. The 5-day run uses about 100 requests, inside the 168 left on the free tier.
-  - The technical-office role (tender, QS, planning) was added on 2026-11-21 after the spike's titles were classified: 81 of 186 were unmapped before, and 53 after.
+  JSearch stays on these original 10 roles × 2 metros = 20 pairs while its existing free quota lasts, one page each with `date_posted=today`, or 20 requests per working day. The 5-day run uses about 100 requests, inside the 168 left on the free tier.
+  - The technical-office role was added on 2026-11-21 after the spike's titles were classified: 81 of 186 were unmapped before, and 53 after. QS and planning now have their own canonical roles.
 
 **B4 Normalisation**
 - **Dates** (W11, X7):
@@ -277,7 +277,7 @@ Commits 682e2d6, f3d6fc7, 9fb382e, 1b1f73c.
 **B5 Canonical vacancy** (automatic; W5, X6)
 - **Canonical employers `sanad_employers`** (W5): one record per employer, with an **alias index** linking its domain keys (`employer_website` and apply domains) to its normalised Arabic and English names (`normalizeCompany`). Pairs are added only on code-verifiable evidence (a shared domain), never by guessing.
 - **Plain-text posts** (Telegram, forwards; V7): when the apply email is on a corporate domain (not free-mail and not a publisher), that domain becomes the `domainKey`. If no canonical employer has it, a **provisional** one is created, linking the domain to the extracted company name, and later posts on that domain merge into it. A free-mail or name-only post gets a provisional employer keyed by its normalised name. It is flagged, and allocation needs customer approval (B6).
-- **Canonical roles:** the controlled `roleId` vocabulary (S10), which has Arabic and English aliases.
+- **Canonical roles:** the controlled `roleId` vocabulary (S10) now has 25 roles (10 accounting, 15 engineering), with Arabic and English aliases. Only canonical English titles reach search providers; Apify uses ten canonical Wuzzuf queries and one Bayt run with all 25 search URLs, while JSearch keeps the original 10-role seed.
 - **Merge rule:** postings merge on canonical employer id + `roleId` + governorate.
   - An inbox match never overrides conflicting known employers or cities.
   - **Ambiguous identity → the vacancy may be shown but not allocated.**
@@ -309,6 +309,7 @@ Checks run at intake and again at send. Every decision is logged with its reason
 **B7 Telegram intake:** an allowlisted set of public channels, read through their `t.me/s/` previews, at most N fetches a day, no login. ≥ 15 anonymised posts become L4a fixtures.
 
 **B8 Apify (Wuzzuf, Bayt, Tanqeeb)**
+- Wuzzuf receives ten separate canonical `query` runs (`WUZZUF_QUERY_ROLE_IDS`); its broad accountant query also covers accounting specialties. `SANAD_APIFY_WUZZUF_MAX_PER_QUERY` defaults to 30 items per query (1–200). Bayt keeps one run with all 25 canonical `{ url }` entries in `startUrls`, with `SANAD_APIFY_MAX_RESULTS_PER_SITE` defaulting to 250 total items (1–1000). At most three actors run concurrently; reserve each run's start fee plus its full item limit, settle against returned items, and stop remaining queued runs on cap refusal.
 - Switched on only when the B9 report shows coverage JSearch misses.
 - It has its own budget and kill switch, and is recorded as owner-accepted terms risk (#24).
 - It feeds apply kits only, because the actors return no recruiter emails.

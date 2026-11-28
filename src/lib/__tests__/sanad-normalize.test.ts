@@ -6,7 +6,7 @@ import {
   judgeFreshness, parseRelativeAge, publicationInterval, vacancyEarliestMs, workingHoursBetween,
 } from '../sanad/jobs/dates';
 import { placeMatches, resolvePlace } from '../sanad/jobs/places';
-import { buildJSearchParams, classifyRole, extractSeniority, PHASE_B_SEED, titleSeniority } from '../sanad/jobs/roles';
+import { buildJSearchParams, classifyRole, extractSeniority, JSEARCH_SEED_ROLE_IDS, PHASE_B_SEED, SANAD_ROLE_IDS, SANAD_ROLES, titleSeniority } from '../sanad/jobs/roles';
 
 const cairo = (iso: string) => Date.parse(`${iso}+02:00`); // Cairo is UTC+2 in late November (no DST)
 const H = 3_600_000;
@@ -149,12 +149,39 @@ async function main() {
     ['مشرف حسابات', 'acc_general'],
     ['Cost Accounting Manager', 'acc_cost'],
     ['External Audit Director', 'acc_audit'],
-    ['Planning Engineer ( Site Based )', 'eng_technical_office'],
-    ['مهندس حصر كميات (Quantity Surveying Engineer)', 'eng_technical_office'],
+    ['Planning Engineer ( Site Based )', 'eng_planning'],
+    ['مهندس حصر كميات (Quantity Surveying Engineer)', 'eng_qs'],
     ['مهندس مناقصات', 'eng_technical_office'],
     ['Presales Engineer – Wiring Devices', 'eng_sales'],
     ['Sales & Business Development Engineer – MEP', 'eng_sales'],
-    ['MEP Engineer', 'eng_mechanical'],
+    ['MEP Engineer', 'eng_mep'],
+    ['Tax Accountant', 'acc_tax'], ['محاسب ضرائب', 'acc_tax'], ['ضرائب', 'acc_tax'],
+    ['Accounts Payable Accountant', 'acc_ap_ar'], ['محاسب موردين', 'acc_ap_ar'],
+    ['Accounts Receivable', 'acc_ap_ar'], ['AP/AR Accountant', 'acc_ap_ar'],
+    ['Credit Accountant', 'acc_ap_ar'], ['Collection Accountant', 'acc_ap_ar'],
+    ['محاسب عملاء', 'acc_ap_ar'], ['حسابات دائنة/مدينة', 'acc_ap_ar'],
+    ['Treasury Specialist', 'acc_treasury'], ['محاسب خزينة', 'acc_treasury'], ['Cash Management', 'acc_treasury'],
+    ['Payroll Accountant', 'acc_payroll'], ['محاسب مرتبات', 'acc_payroll'], ['محاسب أجور', 'acc_payroll'],
+    ['Inventory Accountant', 'acc_inventory'], ['محاسب مخازن', 'acc_inventory'], ['Stock Accountant', 'acc_inventory'],
+    ['Warehouse Accountant', 'acc_inventory'], ['محاسب مخزون', 'acc_inventory'],
+    ['Financial Analyst', 'acc_financial_analyst'], ['محلل مالي', 'acc_financial_analyst'],
+    ['FP&A Analyst', 'acc_financial_analyst'], ['Budgeting Analyst', 'acc_financial_analyst'],
+    ['Chief Accountant', 'acc_chief'], ['رئيس حسابات', 'acc_chief'], ['Finance Manager', 'acc_chief'],
+    ['Financial Manager', 'acc_chief'], ['Financial Controller', 'acc_chief'], ['Accounting Manager', 'acc_chief'],
+    ['CFO', 'acc_chief'], ['مدير حسابات', 'acc_chief'], ['مدير مالي', 'acc_chief'], ['مراقب مالي', 'acc_chief'],
+    ['MEP Design Engineer', 'eng_mep'], ['مهندس MEP', 'eng_mep'], ['Plumbing Engineer', 'eng_mep'], ['مهندس صحي', 'eng_mep'],
+    ['Planning & Cost Control', 'eng_planning'], ['مهندس تخطيط ومتابعة', 'eng_planning'],
+    ['Cost Control Engineer', 'eng_planning'], ['Project Control Engineer', 'eng_planning'],
+    ['Quantity Surveyor', 'eng_qs'], ['مهندس حصر', 'eng_qs'], ['QS Engineer', 'eng_qs'], ['حصر كميات', 'eng_qs'],
+    ['QA/QC Engineer', 'eng_qaqc'], ['مهندس جودة', 'eng_qaqc'], ['Quality Assurance Engineer', 'eng_qaqc'],
+    ['Quality Control Engineer', 'eng_qaqc'], ['Quality Engineer', 'eng_qaqc'], ['مهندس مراقبة جودة', 'eng_qaqc'],
+    ['HSE Engineer', 'eng_hse'], ['مهندس سلامة', 'eng_hse'], ['Health and Safety Engineer', 'eng_hse'], ['سلامة وصحة مهنية', 'eng_hse'],
+    ['Maintenance Engineer', 'eng_maintenance'], ['مهندس صيانة', 'eng_maintenance'], ['Facility Maintenance', 'eng_maintenance'],
+    ['Production Engineer', 'eng_production'], ['مهندس إنتاج', 'eng_production'], ['Process Engineer', 'eng_production'],
+    ['Industrial Engineer', 'eng_production'], ['Manufacturing Engineer', 'eng_production'], ['مهندس صناعي', 'eng_production'], ['مهندس عمليات', 'eng_production'],
+    ['Project Engineer', 'eng_project'], ['مهندس مشروعات', 'eng_project'], ['Projects Engineer', 'eng_project'], ['مهندس مشروع', 'eng_project'],
+    ['Electrical Maintenance Engineer', 'eng_electrical'], ['QA/QC Civil Engineer', 'eng_civil'],
+    ['Electrical Sales Engineer', 'eng_electrical'], ['MEP Mechanical Engineer', 'eng_mechanical'],
     ['Electrical Technician', null],
     ['Mechanical Foreman', null],
     ['Electrical Operator', null],
@@ -186,6 +213,13 @@ async function main() {
   }
   assert.throws(() => buildJSearchParams('eng_civil', 'greater_cairo', 'today', 9), /pages/);
   assert.equal(PHASE_B_SEED.length, 20, '10 roles × 2 metros');
+  assert.deepEqual(JSEARCH_SEED_ROLE_IDS, ['acc_general', 'acc_cost', 'acc_audit', 'eng_civil', 'eng_architect',
+    'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales']);
+  assert.deepEqual([...new Set(PHASE_B_SEED.map(s => s.roleId))], [...JSEARCH_SEED_ROLE_IDS]);
+  assert.equal(new Set(SANAD_ROLE_IDS).size, 25);
+  assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'accounting').length, 10);
+  assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'engineering').length, 15);
+  for (const id of SANAD_ROLE_IDS) assert.equal(classifyRole(SANAD_ROLES[id].queryEn), id);
   console.log('✓ S10: queries built from canonical ids only; free text refused');
 
   // ── Seniority ──

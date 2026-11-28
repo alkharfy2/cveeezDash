@@ -227,7 +227,7 @@ async function main() {
     await kp('kw', NOW + 31 * DAY, 'قبل ساعة', { employerName: null, employerWebsite: 'https://kappa.test', title: 'Auditor' });
     await kp('kx', NOW + 31 * DAY, 'قبل ساعة', { employerWebsite: 'https://kappa.test', title: 'Auditor' }); // folds the provisional Kappa
     const k32 = await buildSupplyReport(db, NOW + 32 * DAY);
-    assert.ok((k32.byRole.eng_technical_office?.fresh ?? 0) >= 1, 'round 2 of the absorbed employer stays fresh');
+    assert.ok((k32.byRole.eng_planning?.fresh ?? 0) >= 1, 'round 2 of the absorbed employer stays fresh'); // «Planning Engineer» has its own role since R-1
     console.log('✓ B4-R2: absorbed records fold only into the canonical employer, never into each other');
 
     // ── G9 in the report: a provisional employer folded later is not double-counted ──

@@ -25,7 +25,11 @@ function fixture(pages: string[], extra: Partial<Parameters<typeof fetchTelegram
 }
 
 async function main() {
-  assert.equal(DEFAULT_TELEGRAM_CHANNELS.length, 17);
+  assert.equal(DEFAULT_TELEGRAM_CHANNELS.length, 19);
+  assert.deepEqual(DEFAULT_TELEGRAM_CHANNELS.slice(-2), [
+    { name: 'engob_eg', kind: 'general', enabled: true },
+    { name: 'egyterns', kind: 'general', enabled: true },
+  ]);
   assert.equal(TELEGRAM_LOOKBACK_MS, 80 * HOUR);
   const cutoff = fixture([post(9, 2) + post(10, 1), post(8, 79) + post(7, 81), post(6, 90)]);
   const a = await cutoff.run();

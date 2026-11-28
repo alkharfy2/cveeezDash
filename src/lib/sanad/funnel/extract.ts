@@ -8,7 +8,7 @@ import { callStructured, type SanadEnv, type SanadLlmProvider, type SanadStructu
 import { FACT_TYPES, FUNNEL_LIMITS, type CvPart, type ExtractedProfile, type ExtractOutcome, type FactSource } from './types';
 import { prepareCvInput } from './prepare-cv-input';
 
-export const CV_EXTRACT_PROMPT_VERSION = 'cv-extract-v1';
+export const CV_EXTRACT_PROMPT_VERSION = 'cv-extract-v2';
 export interface ExtractDeps {
   providers: readonly SanadLlmProvider[];
   readFile(fileId: string): Promise<Uint8Array | null>;

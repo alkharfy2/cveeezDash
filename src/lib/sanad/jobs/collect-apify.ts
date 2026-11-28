@@ -3,10 +3,19 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
 import { readSanadHolidays } from '../alloc/config';
 import { DEFAULT_CAPS, reserveBudget, settleBudget, type BudgetCaps } from '../budget/ledger';
-import { APIFY_SITES, APIFY_TIMEOUT_MS, apifyCost, baytItemToPosting, runApifyActor, wuzzufItemToPosting, type ApifySite } from '../sources/apify';
+import { APIFY_SITES, APIFY_TIMEOUT_MS, apifyCost, baytItemToPosting, runApifyActor, wuzzufItemToPosting } from '../sources/apify';
 import { normalizePosting } from './normalize';
 import { storeAll } from './collect';
 import { SANAD_ROLE_IDS, SANAD_ROLES, type SanadRoleId } from './roles';
+
+/** Broad accountant search covers its specialties; other queries fill distinct coverage gaps. */
+export const WUZZUF_QUERY_ROLE_IDS = [
+  'acc_general', 'acc_audit', 'acc_financial_analyst', 'eng_civil', 'eng_mechanical',
+  'eng_electrical', 'eng_architect', 'eng_qs', 'eng_qaqc', 'eng_hse',
+] as const satisfies readonly SanadRoleId[];
+
+type ApifyQuery = { site: 'wuzzuf'; roleId: SanadRoleId; query: string }
+  | { site: 'bayt'; startUrls: { url: string }[] };
 
 export type ApifyEnv = Record<string, string | undefined>;
 export function apifyConfigured(env: ApifyEnv = process.env): boolean {
@@ -23,10 +32,12 @@ export function apifyCaps(env: ApifyEnv = process.env): BudgetCaps {
 export interface ApifySummary {
   runs: number; items: number; postings: number; newPostings: number; spentMicroUsd: number;
   capReached: boolean; errors: string[];
-  perQuery: { site: ApifySite; roleId: SanadRoleId; items: number; newPostings: number; error?: string }[];
+  perQuery: (ApifyQuery & { items: number; newPostings: number; error?: string })[];
 }
 export interface ApifyCollectDeps {
-  db: Firestore; nowMs: number; env?: ApifyEnv; maxResults?: number;
+  db: Firestore; nowMs: number; env?: ApifyEnv;
+  /** Test overrides: Bayt total and Wuzzuf per-query item limits, respectively. */
+  maxResults?: number; wuzzufMaxResults?: number;
   baseUrl?: string; fetchImpl?: typeof fetch; timeoutMs?: number;
   caps?: BudgetCaps; holidays?: ReadonlySet<string>; deadlineMs?: number; clock?: () => number;
   /** Test seams; production always checks the fresh global kill and the transactional paid ledger. */
@@ -34,20 +45,39 @@ export interface ApifyCollectDeps {
   budget?: { reserve: typeof reserveBudget; settle: typeof settleBudget };
 }
 
-/** All ten canonical queries × two boards; bounded to three in-flight actors, paid pool only. */
+/** S10: Bayt search URLs come only from canonical titles, never customer text. */
+export function baytStartUrls(): { url: string }[] {
+  return SANAD_ROLE_IDS.map(id => {
+    const query = SANAD_ROLES[id].queryEn;
+    const slug = query.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    return { url: `https://www.bayt.com/en/egypt/jobs/${slug}-jobs/` };
+  });
+}
+
+/** Ten canonical Wuzzuf queries + one batched Bayt run; at most three actors, paid pool only. */
 export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary> {
   const s: ApifySummary = { runs: 0, items: 0, postings: 0, newPostings: 0, spentMicroUsd: 0, capReached: false, errors: [], perQuery: [] };
   const env = deps.env ?? process.env;
   if (!apifyConfigured(env)) return s;
   const readRuntime = deps.readRuntime ?? (() => readSanadRuntimeFresh(env, deps.db));
   if (!(await readRuntime()).enabled) return s;
-  const maxResults = deps.maxResults ?? 40;
-  if (!Number.isSafeInteger(maxResults) || maxResults < 1 || maxResults > 1000) { s.errors.push('invalid_max_results'); return s; }
+  const configuredMax = env.SANAD_APIFY_MAX_RESULTS_PER_SITE?.trim();
+  const baytMaxResults = deps.maxResults ?? (configuredMax ? Number(configuredMax) : 250);
+  const configuredWuzzufMax = env.SANAD_APIFY_WUZZUF_MAX_PER_QUERY?.trim();
+  const wuzzufMaxResults = deps.wuzzufMaxResults ?? (configuredWuzzufMax ? Number(configuredWuzzufMax) : 30);
+  if (!Number.isSafeInteger(baytMaxResults) || baytMaxResults < 1 || baytMaxResults > 1000
+    || !Number.isSafeInteger(wuzzufMaxResults) || wuzzufMaxResults < 1 || wuzzufMaxResults > 200) {
+    s.errors.push('invalid_max_results'); return s;
+  }
   const holidays = deps.holidays ?? await readSanadHolidays(deps.db);
   const clock = deps.clock ?? Date.now;
   const caps = { ...(deps.caps ?? apifyCaps(env)), freePool: 0, anchorDay: 28 };
   const budget = deps.budget ?? { reserve: reserveBudget, settle: settleBudget };
-  const queue = SANAD_ROLE_IDS.flatMap(roleId => (['wuzzuf', 'bayt'] as const).map(site => ({ site, roleId })));
+  // Wuzzuf ignores search URL queries, so each canonical title needs its own actor run.
+  const queue: ApifyQuery[] = [
+    ...WUZZUF_QUERY_ROLE_IDS.map(roleId => ({ site: 'wuzzuf' as const, roleId, query: SANAD_ROLES[roleId].queryEn })),
+    { site: 'bayt', startUrls: baytStartUrls() },
+  ];
   const runId = randomUUID();
   let next = 0, stopped = false;
   const stop = (reason: string) => { if (!stopped) s.errors.push(reason); stopped = true; };
@@ -56,13 +86,16 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
     while (!stopped && next < queue.length) {
       if (atDeadline()) { stop('deadline'); break; }
       if (!(await readRuntime()).enabled) { stop('runtime_disabled'); break; }
-      if (stopped || atDeadline()) { if (atDeadline()) stop('deadline'); break; }
-      const { site, roleId } = queue[next++];
-      const stats: ApifySummary['perQuery'][number] = { site, roleId, items: 0, newPostings: 0 };
+      // Another worker may consume the last task while this one awaits the fresh runtime gate.
+      if (stopped || next >= queue.length || atDeadline()) { if (atDeadline()) stop('deadline'); break; }
+      const task = queue[next++];
+      const { site } = task;
+      const maxResults = site === 'wuzzuf' ? wuzzufMaxResults : baytMaxResults;
+      const stats: ApifySummary['perQuery'][number] = { ...task, items: 0, newPostings: 0 };
       s.perQuery.push(stats);
-      const label = `${site}:${roleId}`;
+      const label = task.site === 'wuzzuf' ? `${site}:${task.roleId}` : site;
       const error = (code: string) => { stats.error = code; s.errors.push(`${label}:${code}`); };
-      const attemptId = `${runId}-${site}-${roleId}`;
+      const attemptId = `${runId}-${label}`;
       const worstCase = apifyCost(site, maxResults);
       const reservation = await budget.reserve(deps.db, { api: 'apify', pool: 'paid', amount: worstCase, attemptId, caps, nowMs: deps.nowMs });
       if (!reservation.ok) {
@@ -76,10 +109,12 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
         break;
       }
       s.runs++;
-      const result = await runApifyActor(APIFY_SITES[site].actor, {
-        query: SANAD_ROLES[roleId].queryEn, country: 'EG', maxResults, incrementalMode: true,
-        includeDetails: site === 'bayt', ...(site === 'bayt' ? { datePosted: 'past-week', sortBy: 'date' } : {}),
-      }, { token: env.SANAD_APIFY_TOKEN!, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl,
+      const input = task.site === 'wuzzuf'
+        ? { query: task.query, country: 'EG', maxResults, includeDetails: false, incrementalMode: true }
+        : { startUrls: task.startUrls, country: 'EG', maxResults, incrementalMode: true,
+          includeDetails: true, datePosted: 'past-week', sortBy: 'date' };
+      const result = await runApifyActor(APIFY_SITES[site].actor, input, {
+        token: env.SANAD_APIFY_TOKEN!, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl,
         timeoutMs: Math.min(deps.timeoutMs ?? APIFY_TIMEOUT_MS, deps.deadlineMs === undefined ? Infinity : Math.max(1, deps.deadlineMs - clock() - 10_000)) });
       // On timeout/HTTP/shape failure the bill is unknown: retain the worst-case charge, no retries.
       const actual = result.ok ? apifyCost(site, result.items.length) : null;

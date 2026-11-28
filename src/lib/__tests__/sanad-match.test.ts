@@ -7,11 +7,12 @@ import { resolvePlace } from '../sanad/jobs/places';
 import { sanadLog } from '../sanad/redact';
 import type { JobRequirements } from '../sanad/jobs/vocab';
 import { SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS } from '../sanad/jobs/vocab';
+import { SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
 import { matchJobFromVacancy } from '../sanad/match/job';
 import { DEFAULT_MATCH_POLICY, loadMatchPolicy, resolveMatchPolicy, SANAD_MATCH_CONFIG_DOC } from '../sanad/match/policy';
 import { allocationEligible, matchJob, previewEligible, rankJobsForProfile, rankProfilesForJob } from '../sanad/match/rank';
 import { certificateQuestionKey, evaluateRequirements, otherQuestionKey } from '../sanad/match/requirements';
-import { CERTIFICATE_LABEL_AR, exclusionReasonAr, formatYearsAr, matchReasonsAr, questionAr, SKILL_LABEL } from '../sanad/match/reasons';
+import { CERTIFICATE_LABEL_AR, exclusionReasonAr, formatYearsAr, matchReasonsAr, questionAr, ROLE_LABEL_AR, SKILL_LABEL } from '../sanad/match/reasons';
 import { scoreMatch } from '../sanad/match/score';
 import { parseMatchProfile, type MatchResult, type RequirementCheck, type SanadMatchJob, type SanadMatchProfile } from '../sanad/match/types';
 
@@ -67,6 +68,16 @@ const failures: { code: string; id: string; p?: SanadMatchProfile; j: SanadMatch
 ];
 
 async function main(): Promise<void> {
+  for (const id of SANAD_ROLE_IDS) {
+    const track = SANAD_ROLES[id].track;
+    const p = profile({ track, roleIds: [id] });
+    const j = job({ track, roleId: id, title: SANAD_ROLES[id].queryEn });
+    assert.ok(parseMatchProfile(p), id);
+    assert.equal(check(p, j, 'role').code, 'role_primary', id);
+    const result = matchJob(p, j, ctx);
+    assert.ok(result.score, id);
+    assert.ok(matchReasonsAr(result, p).includes(`نفس تخصصك: ${ROLE_LABEL_AR[id]}`), id);
+  }
   assert.deepEqual(parseMatchProfile(profile()), profile());
   for (const patch of [
     { id: '' }, { id: 'a|b' }, { id: 'x'.repeat(129) }, { track: 'other' }, { roleIds: [] },

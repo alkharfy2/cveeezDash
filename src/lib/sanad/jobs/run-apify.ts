@@ -34,9 +34,8 @@ export async function runSanadApify(opts: { manual?: boolean } = {}): Promise<Ap
   if (running) return { ok: true, skipped: 'busy' };
   running = true;
   try {
-    const configuredMax = process.env.SANAD_APIFY_MAX_RESULTS?.trim();
     const summary = await collectApify({ db, nowMs: startedAt, holidays, caps: apifyCaps(),
-      maxResults: configuredMax ? Number(configuredMax) : 40, deadlineMs: startedAt + APIFY_RUN_BUDGET_MS });
+      deadlineMs: startedAt + APIFY_RUN_BUDGET_MS });
     const result: ApifyRunResult = { ok: summary.errors.length === 0, ms: Date.now() - startedAt, summary };
     await saveApifyRunReport(db, result, startedAt);
     return result;
