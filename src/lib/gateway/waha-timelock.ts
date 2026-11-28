@@ -1,5 +1,8 @@
 import type { Firestore } from 'firebase-admin/firestore';
 
+const persistedTimelocks = new Map<string, string>();
+const MAX_PERSISTED_TIMELOCKS = 200;
+
 /** Only provider enforcement state is retained; never retain arbitrary provider bodies. */
 export function normalizeReachoutTimelock(value: unknown): { isActive: boolean; endsAtMs: number | null } | undefined {
   if (!value || typeof value !== 'object') return;
@@ -23,6 +26,8 @@ export function reachoutHoldUntil(lock: { isActive?: boolean; endsAtMs?: number 
 /** A provider hold applies to this number across all users of the shared send slot. */
 export async function persistReachoutTimelock(db: Firestore, session: string,
   lock: NonNullable<ReturnType<typeof normalizeReachoutTimelock>>, now: number): Promise<void> {
+  const serialized = JSON.stringify({ isActive: lock.isActive, endsAtMs: lock.endsAtMs });
+  if (persistedTimelocks.get(session) === serialized) return;
   const until = reachoutHoldUntil(lock, now);
   await db.runTransaction(async tx => {
     const healthRef = db.collection('gateway_number_health').doc(session);
@@ -32,6 +37,12 @@ export async function persistReachoutTimelock(db: Firestore, session: string,
       haltedUntilMs: Math.max(health?.haltedUntilMs ?? 0, until), haltedAtMs: now,
     }, { merge: true });
   });
+  // Only successful writes are memoised, including an active hold being lifted.
+  persistedTimelocks.delete(session);
+  persistedTimelocks.set(session, serialized);
+  if (persistedTimelocks.size > MAX_PERSISTED_TIMELOCKS) {
+    persistedTimelocks.delete(persistedTimelocks.keys().next().value!);
+  }
 }
 
 export function wahaSendError(endpoint: string, status: number, detail: string): Error {

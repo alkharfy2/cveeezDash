@@ -84,6 +84,9 @@ if [ ${#dups[@]} -gt 0 ] && running "$LIVE"; then
   docker stop -t 20 "${dups[@]}" >/dev/null
   if [ -n "$protected" ]; then
     log "container recovery held: enforcement/passkey state needs human review"
+    if due duplicate_held "$COOLDOWN_SECS"; then
+      alert duplicate_stopped_held "نسخة البوابة الزيادة (${dups[*]}) اتقفلت، وريستارت WAHA متوقف عشان في رقم محتاج تأكيد مفتاح المرور من الموبايل أو عليه قفل مؤقت من واتساب أو حالته مش معروفة — حد يراجع صفحة «أرقام وبراندات البوابة»."
+    fi
     exit 0
   fi
   docker restart -t 30 "$LIVE" >/dev/null

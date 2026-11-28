@@ -40,6 +40,12 @@ export async function POST(request: NextRequest) {
   try {
     const res = await wahaSessionApi('POST', `/api/sessions/${encodeURIComponent(name)}/${mode}`, {}, 25000);
     if (!res.ok) {
+      if (res.status === 409 && (res.data as { error?: unknown } | null)?.error === 'recovery_held') {
+        return NextResponse.json(
+          { error: 'الرقم ده عليه قفل مؤقت من واتساب أو محتاج تأكيد مفتاح المرور من الموبايل — ممنوع ريستارت أو إعادة ربط لحد ما يتحل.' },
+          { status: 409 },
+        );
+      }
       console.error('[waha-reconnect]', mode, name, res.status, res.data);
       return NextResponse.json(
         { error: `تعذّر تنفيذ العملية على البوابة (HTTP ${res.status})` },

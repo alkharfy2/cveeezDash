@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { NextRequest } from 'next/server';
 import { getApps } from 'firebase-admin/app';
+import type { Firestore } from 'firebase-admin/firestore';
 import { readFileSync } from 'node:fs';
 
 async function main() {
@@ -107,7 +108,7 @@ async function main() {
         assert.equal(calls.filter(path => path === '/api/sendImage').length, 1);
         assert.equal(cancelled, calls.length, 'deadline and presence cleanup cancel every stream');
       } finally { globalThis.setTimeout = realTimer; }
-      const { wahaSendError, normalizeReachoutTimelock, reachoutHoldUntil } = await import('../gateway/waha-timelock');
+      const { wahaSendError, normalizeReachoutTimelock, reachoutHoldUntil, persistReachoutTimelock } = await import('../gateway/waha-timelock');
       const deadline = '2026-12-01T00:00:00Z';
       const rejected = wahaSendError('sendText', 422, JSON.stringify({ error: { code: 463 },
         reachoutTimelock: { isActive: true, timeEnforcementEnds: deadline } }));
@@ -127,6 +128,38 @@ async function main() {
       const unknownDeadline = normalizeReachoutTimelock({ reachoutTimelock: { isActive: true, timeEnforcementEnds: 'invalid' } });
       assert.deepEqual(unknownDeadline, { isActive: true, endsAtMs: null });
       assert.equal(reachoutHoldUntil(unknownDeadline, 1000), 301_000, 'invalid deadlines keep a hold');
+      // Identical provider responses write once; deadline changes and lifted holds still persist.
+      let writes = 0, failWrite = false;
+      const persisted: unknown[] = [];
+      const db = {
+        collection: (name: string) => ({ doc: (id: string) => ({ name, id }) }),
+        runTransaction: async (callback: (tx: unknown) => Promise<void>) => {
+          if (failWrite) throw new Error('synthetic write failure');
+          await callback({
+            get: async () => ({ data: () => ({}) }),
+            set: (ref: { name: string }, value: { reachoutTimelock?: unknown }) => {
+              if (ref.name === 'gateway_sessions') { writes++; persisted.push(value.reachoutTimelock); }
+            },
+          });
+        },
+      } as unknown as Firestore;
+      const response = { me: { reachoutTimelock: { isActive: true, timeEnforcementEnds: 2000 } } };
+      for (let i = 0; i < 2; i++) {
+        await persistReachoutTimelock(db, 'memo-session', normalizeReachoutTimelock(response)!, 1000);
+      }
+      assert.equal(writes, 1, 'identical responses cause one write');
+      response.me.reachoutTimelock.timeEnforcementEnds = 3000;
+      await persistReachoutTimelock(db, 'memo-session', normalizeReachoutTimelock(response)!, 1000);
+      assert.equal(writes, 2, 'a changed deadline causes a second write');
+      response.me.reachoutTimelock.isActive = false;
+      await persistReachoutTimelock(db, 'memo-session', normalizeReachoutTimelock(response)!, 1000);
+      assert.equal(writes, 3, 'lifting a hold is persisted');
+      assert.deepEqual(persisted.at(-1), { isActive: false, endsAtMs: 3_000_000 });
+      failWrite = true;
+      await assert.rejects(persistReachoutTimelock(db, 'memo-failed-session', unknownDeadline!, 1000), /synthetic write failure/);
+      failWrite = false;
+      await persistReachoutTimelock(db, 'memo-failed-session', unknownDeadline!, 1000);
+      assert.equal(writes, 4, 'failed writes are retried rather than memoised');
       // Bridge catch boundary emits only the HMAC conversation ID and stable codes.
       const { logSanadBridgeFailure } = await import('../gateway/sanad-bridge');
       const previousPepper = process.env.SANAD_ID_PEPPER;
