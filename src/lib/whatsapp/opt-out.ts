@@ -22,8 +22,9 @@ function normalizeOptOutText(text: string): string {
     .trim();
 }
 
-// Single words: opt out ONLY when the entire message is exactly this word.
-const OPT_OUT_EXACT = ['stop', 'unsubscribe', 'الغاء', 'الغي', 'ايقاف', 'وقف'];
+// Complete commands: match only the whole message, after controlled courtesy words.
+const OPT_OUT_EXACT = ['stop', 'unsubscribe', 'الغاء', 'الغي', 'ايقاف', 'وقف',
+  'stop texting', 'stop texting me', 'stop sending messages', 'مش عايز رسايل', 'متبعتليش تاني'];
 
 // Phrases: unambiguous even inside a longer message.
 const OPT_OUT_PHRASES = [
@@ -32,9 +33,26 @@ const OPT_OUT_PHRASES = [
   'stop messages', 'stop sending', 'unsubscribe me',
 ];
 
+const OPT_OUT_POLITE = ['يا فندم', 'لو سمحت', 'please', 'من فضلك', 'thanks'];
+
 /** True only when an inbound text is unambiguously a marketing opt-out. */
 export function isOptOutMessage(text: string): boolean {
-  const normalized = normalizeOptOutText(text);
+  let normalized = normalizeOptOutText(text);
   if (!normalized) return false;
+  // Strip only controlled courtesy words at the edges, never conversational text.
+  let previous: string;
+  do {
+    previous = normalized;
+    for (const polite of OPT_OUT_POLITE) {
+      if (normalized.startsWith(`${polite} `)) normalized = normalized.slice(polite.length).trim();
+      if (normalized.endsWith(` ${polite}`)) normalized = normalized.slice(0, -polite.length).trim();
+    }
+  } while (normalized !== previous);
   return OPT_OUT_EXACT.includes(normalized) || OPT_OUT_PHRASES.some((p) => normalized.includes(p));
+}
+
+/** A mention needs clarification in Sanad; it must never directly suppress marketing. */
+export function hasOptOutMention(text: string): boolean {
+  const padded = ` ${normalizeOptOutText(text)} `;
+  return [...OPT_OUT_EXACT, ...OPT_OUT_PHRASES].some((phrase) => padded.includes(` ${phrase} `));
 }

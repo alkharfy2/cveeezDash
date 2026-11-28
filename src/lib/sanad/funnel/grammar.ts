@@ -1,4 +1,5 @@
 import { normalizeDigits, normalizeLoose, normalizeText, stripInvisibleMarks } from '../../funnel/arabic';
+import { hasOptOutMention, isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
 import type { DigestSelection } from '../daily/types';
 
@@ -122,7 +123,8 @@ export function looksLikeJobPost(text: string): boolean {
 }
 
 const erasure = list('امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data · امسح البيانات بتاعتي · امسحوا البيانات · احذف البيانات · احذفوا البيانات · امسح الداتا · امسحوا الداتا · امسح كل حاجه عني');
-const stop = list('stop · unsubscribe · الغاء · الغي · ايقاف · وقف · الغاء الاشتراك · وقف الرسائل · ايقاف الرسائل · مش عايز رسائل · مش عاوز رسائل · لا اريد رسائل · بطلوا رسائل · stop messages · stop sending · unsubscribe me · بطل · بطلوا · كفاية · كفايه · stop texting · stop texting me · stop sending messages · مش عايز رسايل · متبعتليش تاني');
+// These whole-command words are Sanad-only: on the sales line they are ambiguous.
+const sanadStopWords = list('بطل · بطلوا · كفاية · كفايه');
 const controlFillers = [...fillers, ...list('من فضلك · thanks')];
 const erasureFillers = [...controlFillers, ...list('ممكن · يا ريت · عايزك · دلوقتي · من عندكم · من النظام · كلها')];
 function controlText(text: string, polite: readonly string[]): string {
@@ -143,10 +145,13 @@ const CONTROL_LONG_MESSAGE_CHARS = 80;
 export const isErasureRequest = (text: string): boolean => text.trim().length < CONTROL_LONG_MESSAGE_CHARS
   && erasure.includes(controlText(text, erasureFillers));
 export const isStopRequest = (text: string): boolean => text.trim().length < CONTROL_LONG_MESSAGE_CHARS
-  && stop.includes(controlText(text, controlFillers));
+  && ([text, normalizeText(text), text.replace(/ـ/g, '')].some(isOptOutMessage)
+    || sanadStopWords.includes(controlText(text, controlFillers)));
 export function controlMention(text: string): 'erasure' | 'stop' | null {
+  if (phrase(text, erasure) && !isErasureRequest(text)) return 'erasure';
   if (text.trim().length < CONTROL_LONG_MESSAGE_CHARS) return null;
-  return phrase(text, erasure) ? 'erasure' : phrase(text, stop) ? 'stop' : null;
+  return [text, normalizeText(text), text.replace(/ـ/g, '')].some(hasOptOutMention)
+    || phrase(text, sanadStopWords) ? 'stop' : null;
 }
 export const controlConfirmationReply = (text: string): boolean => !negativeMarker.test(text)
   && exact(text, list('1 · ايوه · ايوا · اه · نعم · yes'));

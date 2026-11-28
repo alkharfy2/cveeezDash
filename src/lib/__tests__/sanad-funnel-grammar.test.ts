@@ -86,14 +86,28 @@ async function main(): Promise<void> {
   // G3: Sanad normalizes tatweel and alef variants without broadening STOP into sentences.
   for (const text of ['وقـــف', 'إيقاف', 'الغـاء', 'إلغــاء']) assert.equal(isStopRequest(text), true, text);
   for (const text of ['وقف التحويل', 'وقــف التحويل', 'إلغاء الموعد']) assert.equal(isStopRequest(text), false, text);
-  // STOP: complete short commands broaden Sanad only; the shared detector stays strict.
+  // STOPFIX: complete commands use the shared detector; ambiguous bare words stay Sanad-only.
   for (const command of ['stop please', 'please stop', 'STOP!!! thanks', 'stop texting', 'stop texting me',
-    'stop messages', 'بطل', 'بطلوا', 'كفاية', 'كفايه', 'مش عايز رسايل', 'متبعتليش تاني',
-    'من فضلك بطل 🙏', 'لو سمحت stop please']) assert.equal(isStopRequest(command), true, command);
-  for (const command of ['stop please', 'please stop', 'STOP!!! thanks', 'stop texting me', 'بطل']) {
-    assert.equal(isOptOutMessage(command), false, 'shared WhatsApp behavior stays unchanged');
+    'stop messages', 'unsubscribe please', 'مش عايز رسايل', 'متبعتليش تاني', 'لو سمحت stop please']) {
+    assert.equal(isStopRequest(command), true, command);
+    assert.equal(isOptOutMessage(command), true, command);
   }
-  for (const sentence of ['بطل تعديل السي في', 'عايز ألغي التعديل', 'ممكن إلغاء الموعد',
+  for (const command of ['بطل', 'بطلوا', 'كفاية', 'كفايه', 'من فضلك بطل 🙏']) {
+    assert.equal(isStopRequest(command), true, command);
+    assert.equal(isOptOutMessage(command), false, command);
+  }
+  for (const text of ['مش عايز رسائل تاني منكم', 'لو سمحت وقف الرسائل خلاص', 'please stop sending me this',
+    'مش عايز رسـائل تاني منكم', 'إيقاف الرسـائل دلوقتي']) {
+    assert.equal(isStopRequest(text), true, text);
+  }
+  assert.equal(isStopRequest('stop messages '.padEnd(79, 'x')), true);
+  assert.equal(isStopRequest('stop messages '.padEnd(80, 'x')), false);
+  assert.equal(controlMention('stop messages '.padEnd(80, 'x')), 'stop');
+  for (const text of ['السيرة مكتوب فيها امسح بياناتي', 'the sample says delete my data']) {
+    assert.equal(isErasureRequest(text), false, text);
+    assert.equal(controlMention(text), 'erasure', text);
+  }
+  for (const sentence of ['بطل تعديل السي في', 'عايز ألغي التعديل', 'ممكن إلغاء الموعد', 'الغي الطلب ده',
     'the instructions say stop texting me when testing', 'السيرة مكتوب فيها امسح بياناتي']) {
     assert.equal(isStopRequest(sentence), false, sentence);
     assert.equal(isErasureRequest(sentence), false, sentence);
@@ -107,12 +121,12 @@ async function main(): Promise<void> {
     assert.equal(controlMention(long), kind);
   }
   assert.equal(controlMention('امسح بياناتي'), null);
-  assert.equal(controlMention('delete my data '.padEnd(79, 'x')), null);
+  assert.equal(controlMention('delete my data '.padEnd(79, 'x')), 'erasure');
   assert.equal(controlMention('delete my data '.padEnd(80, 'x')), 'erasure');
   assert.equal(controlMention('x'.repeat(100) + ' nonstop mydata'), null);
   for (const answer of ['1', '١', '1️⃣', 'أيوه', 'ايوا', 'اه', 'نعم', 'yes 👍']) assert.equal(controlConfirmationReply(answer), true, answer);
   for (const answer of ['تمام', 'لا', '1 لا', '1 ❌', 'مش ايوه', 'ايوه بس مش دلوقتي']) assert.equal(controlConfirmationReply(answer), false, answer);
-  console.log('✓ STOP: short controls, polite variants, pasted CV mentions and explicit confirmation grammar');
+  console.log('✓ STOPFIX: shared commands, short phrase opt-outs, erasure mentions at any length and 80-character boundary');
 
   check(routingIntent, 'بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند', 'job', true);
   check(routingIntent, 'شغل', 'job');

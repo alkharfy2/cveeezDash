@@ -201,11 +201,26 @@ async function main(): Promise<void> {
     assert.equal(taken.state.pendingControl, null); assert.equal(taken.state.stage, original.stage);
     assert.equal((await run(taken.state, inbound('1'), f)).erase, false);
   }
-  for (const command of ['stop please', 'بطل', 'امسح بياناتي']) {
-    const r = await run(state(), inbound(command), fake());
+  for (const command of ['stop please', 'بطل', 'امسح بياناتي', 'مش عايز رسائل تاني منكم',
+    'لو سمحت وقف الرسائل خلاص', 'please stop sending me this']) {
+    const f = fake(); const r = await run(state(), inbound(command), f);
     assert.equal(r.state.stage, command === 'امسح بياناتي' ? 'erased' : 'stopped');
     assert.equal(r.state.pendingControl, null);
+    assert.equal(text(r), command === 'امسح بياناتي' ? copy.ERASED : copy.STOPPED); noAi(f);
   }
+  for (const mention of ['السيرة مكتوب فيها امسح بياناتي', 'the sample says delete my data']) {
+    const original = state('paywall'); original.profile = structuredClone(extracted);
+    const f = fake({ controlDelivered: true });
+    const prompted = await run(original, inbound(mention), f);
+    assert.equal(prompted.state.stage, 'confirming_control');
+    assert.equal(prompted.state.pendingControl?.kind, 'erasure');
+    assert.equal(text(prompted), copy.CONFIRM_ERASURE);
+    assert.equal(prompted.erase, false); assert.deepEqual(prompted.state.profile, original.profile); noAi(f);
+    const confirmed = await run(prompted.state, inbound('1'), f);
+    assert.equal(confirmed.erase, true); assert.equal(confirmed.state.stage, 'erased');
+    assert.equal(confirmed.state.profile, null); assert.equal(confirmed.state.pendingControl, null);
+  }
+  console.log('✓ STOPFIX: short explicit phrases stop immediately; short erasure mentions confirm before erasing');
   {
     const active = state('active'); active.paid = { activationId: 'paid', atMs: 3, by: 'staff' };
     const f = fake();
