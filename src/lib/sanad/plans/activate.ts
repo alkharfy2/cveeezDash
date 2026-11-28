@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
+import type { Transaction } from 'firebase-admin/firestore';
 import { getSanadRuntime } from '../config';
 import { conversationIdFor, simChatKey, simNumberKey } from '../funnel/ids';
 import { gatewayIdentity } from '../gateway/identity';
@@ -8,7 +9,7 @@ import type { FunnelStage } from '../funnel/types';
 import { sanadLog } from '../redact';
 import { readSanadPlans } from './config';
 import { deliverExpiryTurn } from './expire';
-import { applyPaidPeriod, emptySubscription, MAX_PERIODS } from './subscription';
+import { applyPaidPeriod, DAY_MS, emptySubscription, MAX_PERIODS } from './subscription';
 import { heldSeats, releaseSeat, subscriptionRef, SANAD_ACTIVATIONS_COLLECTION, SANAD_WAITLIST_COLLECTION } from './store';
 import { subscriptionTransport } from './transport';
 import type { SanadPlan, Subscription } from './types';
@@ -33,13 +34,14 @@ export interface Activation {
   status: 'awaiting_approval' | 'reserved' | 'sale_recorded' | 'subscribed' | 'done' | 'abandoned'; saleId: string | null;
   approvedBy?: { uid: string; name: string | null; atMs: number } | null;
   rejectedBy?: { uid: string; name: string | null; atMs: number };
+  abandonedReason?: 'approval_lapsed';
   lease: { owner: string; untilMs: number } | null; createdAtMs: number; updatedAtMs: number;
   /** Freeze the guarantee at reservation together with the sold plan. */
   guaranteeTarget: number;
 }
 export type ActivationResult =
   | { status: 'awaiting_approval'; activationId: string }
-  | { status: 'abandoned'; activationId: string }
+  | { status: 'abandoned'; activationId: string; reason?: 'approval_lapsed' }
   | { status: 'done'; activationId: string; kind: 'new' | 'renewal'; saleId: string | null;
       subscription: Pick<Subscription, 'status' | 'track' | 'planId' | 'endsAtMs'>; stage: FunnelStage }
   | { status: 'pending'; activationId: string; step: 'reserved' | 'sale_recorded' | 'subscribed' }
@@ -49,6 +51,18 @@ export function activationIdFor(convId: string, activationKey: string): string {
   return 'act_' + createHash('sha256').update(`${convId}:${activationKey}`).digest('hex').slice(0, 40);
 }
 const refused = (reason: string): ActivationResult => ({ status: 'refused', reason });
+
+/** Awaiting review has never reserved a seat or recorded a sale. */
+async function lapseAwaitingApproval(deps: ActivationDeps, tx: Transaction, a: Activation, nowMs: number): Promise<Activation> {
+  const subRef = subscriptionRef(deps.db, a.convId), sub = (await tx.get(subRef)).data() as Subscription | undefined;
+  if (sub?.pendingActivationId === a.activationId) tx.update(subRef, {
+    pendingActivationId: null, pendingActivationAwaiting: false, activationNotice: 'approval_lapsed', updatedAtMs: nowMs,
+  });
+  const lapsed: Activation = { ...a, status: 'abandoned', abandonedReason: 'approval_lapsed',
+    lease: null, seatTaken: false, updatedAtMs: nowMs };
+  tx.set(deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).doc(a.activationId), lapsed);
+  return lapsed;
+}
 
 async function doneResult(deps: ActivationDeps, a: Activation): Promise<ActivationResult> {
   const [sub, conv] = await Promise.all([subscriptionRef(deps.db, a.convId).get(), deps.db.doc(`sanad_conversations/${a.convId}`).get()]);
@@ -88,7 +102,7 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
               if (current.lease?.owner !== owner || current.lease.untilMs <= clock() || current.status !== 'reserved' || sale.exists
                 || (current.approvedBy?.atMs ?? current.createdAtMs) > nowMs - 2 * 60 * 60_000) return false;
               await releaseSeat(db, tx, { seatHeld: current.seatTaken, track: current.plan.track });
-              if (sub.pendingActivationId === a.activationId) tx.update(subRef, { pendingActivationId: null, updatedAtMs: nowMs });
+              if (sub.pendingActivationId === a.activationId) tx.update(subRef, { pendingActivationId: null, pendingActivationAwaiting: false, updatedAtMs: nowMs });
               tx.update(ref, { status: 'abandoned', lease: null, seatTaken: false, updatedAtMs: nowMs }); return true;
             });
             if (abandoned) return refused('abandoned');
@@ -151,7 +165,7 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
       const subRef = subscriptionRef(db, a.convId), currentSub = (await tx.get(subRef)).data() as Subscription;
       if (current.lease?.owner !== owner || current.lease.untilMs <= clock() || current.status !== 'subscribed') return false;
       tx.update(ref, { status: 'done', lease: null, updatedAtMs: clock() });
-      if (currentSub.pendingActivationId === a.activationId) tx.update(subRef, { pendingActivationId: null, updatedAtMs: clock() });
+      if (currentSub.pendingActivationId === a.activationId) tx.update(subRef, { pendingActivationId: null, pendingActivationAwaiting: false, updatedAtMs: clock() });
       return true;
     });
     return completed ? doneResult(deps, { ...a, status: 'done' }) : refused('busy');
@@ -176,8 +190,11 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
     const old = (await tx.get(ref)).data() as Activation | undefined;
     if (old) {
       if (old.status === 'done') return old;
-      if (old.status === 'abandoned') return 'abandoned';
-      if (old.status === 'awaiting_approval') return old;
+      if (old.status === 'abandoned') return old.abandonedReason ?? 'abandoned';
+      if (old.status === 'awaiting_approval') {
+        if (old.createdAtMs > req.nowMs - DAY_MS) return old;
+        await lapseAwaitingApproval(deps, tx, old, req.nowMs); return 'approval_lapsed';
+      }
       if (old.lease && old.lease.untilMs > req.nowMs) return 'busy';
       tx.update(ref, { lease: { owner, untilMs: req.nowMs + LEASE_MS }, updatedAtMs: req.nowMs }); return old;
     }
@@ -215,7 +232,8 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
       approvedBy: !test && req.isAdmin === true ? { ...req.by, atMs: req.nowMs } : null,
       lease: awaitingApproval ? null : { owner, untilMs: req.nowMs + LEASE_MS },
       guaranteeTarget: config.guarantee.target[plan.track], createdAtMs: req.nowMs, updatedAtMs: req.nowMs };
-    tx.create(ref, activation); tx.set(subRef, { ...sub, pendingActivationId: activationId, updatedAtMs: req.nowMs });
+    tx.create(ref, activation); tx.set(subRef, { ...sub, pendingActivationId: activationId,
+      pendingActivationAwaiting: awaitingApproval, activationNotice: null, updatedAtMs: req.nowMs });
     return activation;
   });
   if (typeof reserved === 'string') return refused(reserved);
@@ -242,15 +260,19 @@ export async function reviewActivation(deps: ActivationDeps, activationId: strin
       tx.update(ref, { lease: { owner, untilMs: opts.nowMs + LEASE_MS }, updatedAtMs: opts.nowMs });
       return a;
     }
-    const subRef = subscriptionRef(db, a.convId), sub = (await tx.get(subRef)).data() as Subscription;
+    if (a.createdAtMs <= opts.nowMs - DAY_MS) return lapseAwaitingApproval(deps, tx, a, opts.nowMs);
+    const subRef = subscriptionRef(db, a.convId), sub = (await tx.get(subRef)).data() as Subscription | undefined;
     if (opts.decision === 'reject') {
       // Awaiting requests have never taken a seat or applied a paid period.
-      if (sub.pendingActivationId === activationId) tx.update(subRef, { pendingActivationId: null, updatedAtMs: opts.nowMs });
+      if (sub?.pendingActivationId === activationId) tx.update(subRef, { pendingActivationId: null, pendingActivationAwaiting: false, updatedAtMs: opts.nowMs });
       const rejected: Activation = { ...a, status: 'abandoned', lease: null, seatTaken: false, updatedAtMs: opts.nowMs,
         rejectedBy: { uid: opts.by.uid, name: opts.by.name, atMs: opts.nowMs } };
       tx.set(ref, rejected); return rejected;
     }
+    if (!sub || (sub.status === 'active') !== (a.kind === 'renewal') || sub.expiryTurnPending
+      || (a.kind === 'renewal' && (sub.track !== a.plan.track || sub.test !== a.test || sub.endsAtMs === null))) return 'subscription_changed';
     if (sub.pendingActivationId !== activationId) return 'other_activation_pending';
+    if (sub.periods.length >= MAX_PERIODS) return 'period_limit';
     const gw = a.gatewayConversationId ? (await tx.get(db.doc(`gateway_conversations/${a.gatewayConversationId}`))).data() : null;
     if (!gw || gw.optedOut || gw.sanad?.stopped || gw.sanad?.stage === 'erased') return 'stopped';
     const config = await readSanadPlans(db, tx);
@@ -264,18 +286,34 @@ export async function reviewActivation(deps: ActivationDeps, activationId: strin
     const approved: Activation = { ...a, status: 'reserved', seatTaken,
       approvedBy: { uid: opts.by.uid, name: opts.by.name, atMs: opts.nowMs },
       lease: { owner, untilMs: opts.nowMs + LEASE_MS }, updatedAtMs: opts.nowMs };
+    tx.update(subRef, { pendingActivationAwaiting: false, updatedAtMs: opts.nowMs });
     tx.set(ref, approved); return approved;
   });
   if (typeof result === 'string') return refused(result);
-  if (result.status === 'abandoned') return { status: 'abandoned', activationId };
+  if (result.status === 'abandoned') return { status: 'abandoned', activationId,
+    ...(result.abandonedReason ? { reason: result.abandonedReason } : {}) };
   if (result.status === 'done') return doneResult(deps, result);
   return continueActivation(deps, result, owner, opts.nowMs, false);
 }
 export async function resumeActivations(deps: ActivationDeps, opts: { nowMs: number; budgetMs: number }) {
   const started = Date.now(), counts = { done: 0, abandoned: 0, pending: 0 };
-  const snapshots = await Promise.all((['reserved', 'sale_recorded', 'subscribed'] as const).map(status =>
-    deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).where('status', '==', status)
-      .where('updatedAtMs', '<', opts.nowMs - 120_000).orderBy('updatedAtMs').limit(50).get()));
+  const [awaiting, ...snapshots] = await Promise.all([
+    // Reuse the existing status/createdAtMs descending index; only overdue requests enter this batch.
+    deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).where('status', '==', 'awaiting_approval')
+      .where('createdAtMs', '<=', opts.nowMs - DAY_MS).orderBy('createdAtMs', 'desc').limit(50).get(),
+    ...(['reserved', 'sale_recorded', 'subscribed'] as const).map(status =>
+      deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).where('status', '==', status)
+        .where('updatedAtMs', '<', opts.nowMs - 120_000).orderBy('updatedAtMs').limit(50).get()),
+  ]);
+  for (const doc of awaiting.docs) {
+    if (Date.now() - started >= opts.budgetMs) break;
+    const lapsed = await deps.db.runTransaction(async tx => {
+      const a = (await tx.get(doc.ref)).data() as Activation | undefined;
+      if (!a || a.status !== 'awaiting_approval' || a.createdAtMs > opts.nowMs - DAY_MS) return false;
+      await lapseAwaitingApproval(deps, tx, a, opts.nowMs); return true;
+    });
+    if (lapsed) counts.abandoned++;
+  }
   for (const doc of snapshots.flatMap(s => s.docs)) {
     if (Date.now() - started >= opts.budgetMs) break;
     const owner = randomUUID();
@@ -305,8 +343,11 @@ export async function resumeActivation(deps: ActivationDeps, activationId: strin
     const current = (await tx.get(ref)).data() as Activation | undefined;
     if (!current) return 'activation_not_found';
     if (current.status === 'done') return current;
-    if (current.status === 'abandoned') return 'abandoned';
-    if (current.status === 'awaiting_approval') return current;
+    if (current.status === 'abandoned') return current.abandonedReason ?? 'abandoned';
+    if (current.status === 'awaiting_approval') {
+      if (current.createdAtMs > opts.nowMs - DAY_MS) return current;
+      await lapseAwaitingApproval(deps, tx, current, opts.nowMs); return 'approval_lapsed';
+    }
     if (current.lease && current.lease.untilMs > opts.nowMs) return 'busy';
     tx.update(ref, { lease: { owner, untilMs: opts.nowMs + LEASE_MS }, updatedAtMs: opts.nowMs });
     return current;

@@ -47,7 +47,11 @@ export interface Subscription {
   sim: { staffUid: string; label: string } | null;
   status: 'none' | 'active' | 'expired' | 'ended'; test: boolean; track: SanadTrack | null; planId: string | null;
   startedAtMs: number | null; endsAtMs: number | null; expiredAtMs: number | null; seatHeld: boolean;
-  pendingActivationId: string | null; expiryTurnPending: boolean; periods: Period[];
+  pendingActivationId: string | null;
+  /** Only a reserved/approved activation fences expiry; an unanswered request does not. */
+  pendingActivationAwaiting?: boolean;
+  activationNotice?: 'approval_lapsed' | null;
+  expiryTurnPending: boolean; periods: Period[];
   flags: { guaranteeExtended?: boolean; guarantee2?: 'due' | 'granted'; endedBy?: string };
   createdAtMs: number; updatedAtMs: number;
 }

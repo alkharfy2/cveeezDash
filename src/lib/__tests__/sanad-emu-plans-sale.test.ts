@@ -10,6 +10,7 @@ async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped plans sale: FIRESTORE_EMULATOR_HOST not set'); return; }
   const app = initializeApp({ projectId: 'demo-sanad' }), db = getFirestore(app);
   const { activateSanad, activationIdFor, resumeActivation, resumeActivations, reviewActivation } = await import('../sanad/plans/activate');
+  const { expireDueSubscriptions } = await import('../sanad/plans/expire');
   const { recordSanadSale } = await import('../gateway/sanad-sale');
   const { registerSaleCore } = await import('../whatsapp/register-sale-core');
   const { saveSanadPlans, DEFAULT_SANAD_PLANS } = await import('../sanad/plans/config');
@@ -128,6 +129,7 @@ async function main() {
     assert.equal((await sales(manual)).size, 0); assert.equal(await held(), beforeManualSeats);
     assert.equal((await sub(manual)).periods.length, 0); assert.equal((await sub(manual)).status, 'none');
     assert.equal((await sub(manual)).endsAtMs, null); assert.equal((await sub(manual)).seatHeld, false);
+    assert.equal((await sub(manual)).pendingActivationAwaiting, true);
     assert.deepEqual((await manualGateway.get()).data(), beforeManualGateway);
     assert.equal((await db.collection('sanad_outbox').where('convId', '==', manual.convId).get()).size, 0);
     assert.equal(blockedPurchases, beforeManualPurchases);
@@ -166,6 +168,7 @@ async function main() {
     assert.equal(approvedSales.docs[0].data().createdByName, moderator.name);
     assert.deepEqual(approvedSales.docs[0].data().sanad.approvedBy, { uid: op.uid, name: op.name, atMs: approvedAtMs });
     assert.equal((await sub(manual)).periods.length, 1);
+    assert.equal((await sub(manual)).pendingActivationAwaiting, false);
     assert.equal((await sub(manual)).periods[0].startMs, approvedAtMs);
     assert.equal(await held(), beforeManualSeats + 1); assert.equal(blockedPurchases, beforeManualPurchases + 1);
     done(await reviewActivation(deps, manualId, { decision: 'approve', by: op, nowMs: approvedAtMs + 1 }));
@@ -184,6 +187,7 @@ async function main() {
     assert.equal(rejected.status, 'abandoned'); assert.equal(rejected.seatTaken, false);
     assert.deepEqual(rejected.rejectedBy, { uid: op.uid, name: op.name, atMs: nowMs });
     assert.equal((await sub(reject)).pendingActivationId, null); assert.equal((await sub(reject)).periods.length, 0);
+    assert.equal((await sub(reject)).pendingActivationAwaiting, false);
     assert.equal(await held(), beforeRejectSeats); assert.equal((await sales(reject)).size, 0);
     assert.deepEqual(await activateSanad(manualDeps, reject), { status: 'refused', reason: 'abandoned' });
     assert.deepEqual(await reviewActivation(deps, rejectId, { decision: 'approve', by: op, nowMs }),
@@ -194,8 +198,64 @@ async function main() {
     const dryRuntime = { ...await request('dry-runtime'), isAdmin: false };
     done(await activateSanad({ ...deps, runtime: { ...runtime, dryRun: true } }, dryRuntime));
     assert.equal((await sales(dryRuntime)).size, 0); assert.equal(await held(), beforeRejectSeats);
+
+    // Awaiting renewal + period end: expiry releases the seat and commits its turn without waiting for review.
+    const expiringSub = await sub(req), periodEnd = expiringSub.endsAtMs!;
+    const paid = expiringSub.periods.filter(p => p.kind === 'new' || p.kind === 'renewal').at(-1)!;
+    paid.guarantee!.count = paid.guarantee!.target;
+    await db.doc(`sanad_subscriptions/${req.convId}`).set(expiringSub);
+    const awaitingRenewal = { ...req, activationKey: randomUUID(), by: moderator, isAdmin: false, nowMs: periodEnd - 60_000 };
+    const awaitingRenewalId = activationIdFor(req.convId, awaitingRenewal.activationKey);
+    const beforeExpirySales = (await sales(req)).size, beforeExpirySeats = await held(), beforeExpiryPurchases = blockedPurchases;
+    assert.equal((await activateSanad(manualDeps, awaitingRenewal)).status, 'awaiting_approval');
+    await expireDueSubscriptions(deps, { nowMs: periodEnd + 1, budgetMs: 60_000 });
+    const expired = await sub(req);
+    assert.equal(expired.status, 'expired'); assert.equal(expired.seatHeld, false);
+    assert.equal(expired.pendingActivationId, awaitingRenewalId); assert.equal(expired.pendingActivationAwaiting, true);
+    assert.equal(expired.expiryTurnPending, false);
+    assert.equal((await db.doc(`sanad_conversations/${req.convId}`).get()).data()!.state.stage, 'paywall');
+    assert.equal(await held(), beforeExpirySeats - 1);
+
+    // Approval after subscription changed: the frozen renewal is refused before any sale or seat reservation.
+    assert.deepEqual(await reviewActivation(deps, awaitingRenewalId, { decision: 'approve', by: op, nowMs: periodEnd + 2 }),
+      { status: 'refused', reason: 'subscription_changed' });
+    assert.equal((await sales(req)).size, beforeExpirySales); assert.equal(blockedPurchases, beforeExpiryPurchases);
+    assert.equal(await held(), beforeExpirySeats - 1); assert.deepEqual(await sub(req), expired);
+    assert.equal((await db.doc(`sanad_activations/${awaitingRenewalId}`).get()).data()?.status, 'awaiting_approval');
+    await reviewActivation(deps, awaitingRenewalId, { decision: 'reject', by: op, nowMs: periodEnd + 3 });
+
+    // Unanswered requests lapse after 24 h from creation, even if updated more recently.
+    const lapse = { ...await request('lapse'), by: moderator, isAdmin: false };
+    const lapseId = activationIdFor(lapse.convId, lapse.activationKey), lapseAtMs = lapse.nowMs + 86_400_000;
+    const beforeLapseSeats = await held(), beforeLapsePurchases = blockedPurchases;
+    assert.equal((await activateSanad(manualDeps, lapse)).status, 'awaiting_approval');
+    const lapseRef = db.doc(`sanad_activations/${lapseId}`);
+    await lapseRef.update({ updatedAtMs: lapseAtMs - 1 });
+    await resumeActivations(deps, { nowMs: lapseAtMs - 1, budgetMs: 60_000 });
+    assert.equal((await lapseRef.get()).data()?.status, 'awaiting_approval');
+    const lapsedCounts = await resumeActivations(deps, { nowMs: lapseAtMs + 1, budgetMs: 60_000 });
+    assert(lapsedCounts.abandoned >= 1);
+    const lapsed = (await lapseRef.get()).data() as Activation;
+    assert.equal(lapsed.status, 'abandoned'); assert.equal(lapsed.abandonedReason, 'approval_lapsed');
+    assert.equal(lapsed.seatTaken, false); assert.equal(lapsed.saleId, null); assert.equal(lapsed.lease, null);
+    assert.equal((await sub(lapse)).pendingActivationId, null); assert.equal((await sub(lapse)).pendingActivationAwaiting, false);
+    assert.equal((await sub(lapse)).activationNotice, 'approval_lapsed'); assert.equal((await sub(lapse)).periods.length, 0);
+    assert.equal(await held(), beforeLapseSeats); assert.equal((await sales(lapse)).size, 0);
+    assert.equal(blockedPurchases, beforeLapsePurchases);
+    assert.deepEqual(await reviewActivation(deps, lapseId, { decision: 'approve', by: op, nowMs: lapseAtMs + 2 }),
+      { status: 'abandoned', activationId: lapseId, reason: 'approval_lapsed' });
+    const freshLapseRequest = { ...lapse, activationKey: randomUUID(), nowMs: lapseAtMs + 3 };
+    assert.equal((await activateSanad(manualDeps, freshLapseRequest)).status, 'awaiting_approval');
+    assert.equal((await sub(lapse)).activationNotice, null);
+    // A stale request cannot clear a replacement activation's pointer or awaiting flag.
+    await db.doc(`sanad_subscriptions/${lapse.convId}`).update({ pendingActivationId: 'replacement-activation', pendingActivationAwaiting: false });
+    await resumeActivations(deps, { nowMs: freshLapseRequest.nowMs + 86_400_000, budgetMs: 60_000 });
+    assert.equal((await sub(lapse)).pendingActivationId, 'replacement-activation');
+    assert.equal((await sub(lapse)).pendingActivationAwaiting, false); assert.equal((await sub(lapse)).activationNotice, null);
+    assert.equal(await held(), beforeLapseSeats); assert.equal((await sales(lapse)).size, 0);
     console.log('✓ Real Sanad sale core, guarded Purchase, configured renewal price, idempotency, CV sale, dry/unpriced and retry');
     console.log('✓ Moderator approval barrier, independent admin, once-only approved sale/Purchase, rejection and dry bypass');
+    console.log('✓ Awaiting renewal expiry, changed-subscription refusal, 24-hour approval lapse and replacement pointer fencing');
   } finally { globalThis.fetch = guardedFetch; await db.terminate(); await deleteApp(app); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

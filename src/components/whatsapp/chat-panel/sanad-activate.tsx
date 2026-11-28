@@ -13,10 +13,11 @@ export interface SanadActivationSnapshot {
   seats: Record<Track, { held: number; cap: number | null }> | null;
   subscription: { status: 'none' | 'active' | 'expired' | 'ended'; track: Track | null; planId: string | null; endsAtMs: number | null; test: boolean } | null;
   profileTrack: Track | null; waitlisted: boolean; pendingActivation: { activationId: string; status: string } | null;
+  activationNotice?: 'approval_lapsed' | null;
 }
 const PAYMENT_METHODS = ['vodafone_cash', 'e_wallet', 'kashier', 'other'] as const;
 const KNOWN_ERRORS = ['no_seat', 'price_unset', 'plan_unavailable', 'other_activation_pending', 'track_change', 'stopped',
-  'sale_failed', 'busy', 'confirm_paid_required', 'abandoned', 'test_mode_change', 'period_limit'];
+  'sale_failed', 'busy', 'confirm_paid_required', 'abandoned', 'approval_lapsed', 'test_mode_change', 'period_limit'];
 // One formatter per language for the whole inbox (formatters are costly to build per render).
 const DAY_MONTH = { ar: new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'numeric' }),
   en: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'numeric' }) };
@@ -64,7 +65,8 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
   useEffect(() => { if (pendingId) setOpen(false); }, [pendingId]);
   if (!data || !conversationId) return null;
   const pendingActivation = data.pendingActivation;
-  if (!data.eligible && !pendingActivation) return null;
+  const notice = data.activationNotice && <span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.error.approval_lapsed')}</span>;
+  if (!data.eligible && !pendingActivation) return notice || null;
   const plans = data.plans.filter(p => p.sellable);
   const preferred = plans.find(p => p.track === (data.subscription?.status === 'active' ? data.subscription.track : data.profileTrack)) ?? plans[0];
   const plan = plans.find(p => p.id === planId) ?? preferred;
@@ -110,6 +112,7 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
     {errorText && <p role="alert" className="w-full break-words text-xs text-destructive">{errorText}</p>}
   </div>;
   return <>
+    {notice}
     <Button size="sm" variant="outline" className="h-8 min-h-0 px-2 text-xs" onClick={openDialog}>
       {t(data.subscription?.status === 'active' ? 'inbox.sanad.activate.renew_button' : 'inbox.sanad.activate.button')}</Button>
     <Dialog open={open} onOpenChange={v => { if (!pending) setOpen(v); }}>

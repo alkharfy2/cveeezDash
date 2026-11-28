@@ -63,11 +63,12 @@ export async function GET(request: NextRequest) {
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     const db = getAdminDb();
-    const [configStatus, seats, subs, waitlist, pending, audit] = await Promise.all([
+    const [configStatus, seats, subs, waitlist, pending, abandoned, audit] = await Promise.all([
       readSanadPlansWithStatus(db), seatUsage(db),
       db.collection('sanad_subscriptions').where('status', 'in', ['active', 'expired', 'ended']).orderBy('updatedAtMs', 'desc').limit(50).get(),
       listWaitlist(db, 50),
       db.collection('sanad_activations').where('status', 'in', ['awaiting_approval', 'reserved', 'sale_recorded', 'subscribed']).orderBy('createdAtMs', 'desc').limit(50).get(),
+      db.collection('sanad_activations').where('status', '==', 'abandoned').orderBy('createdAtMs', 'desc').limit(10).get(),
       db.collection('sanad_config_audit').where('doc', '==', 'plans').orderBy('atMs', 'desc').limit(10).get(),
     ]);
     const { config, valid, defaultsUsed } = configStatus;
@@ -98,8 +99,8 @@ export async function GET(request: NextRequest) {
     }));
     return NextResponse.json({ config, defaultsUsed, invalidConfig: !valid,
       seats, subscriptions, waitlist: await Promise.all(waitlist.map(async w => ({ ...w, clientName: await clientName(w.gatewayConversationId) }))),
-      pendingActivations: pending.docs.map(doc => { const a = doc.data() as Activation;
-        return { activationId: doc.id, status: a.status, planId: a.planId, labelAr: a.plan.labelAr,
+      pendingActivations: [...pending.docs, ...abandoned.docs].map(doc => { const a = doc.data() as Activation;
+        return { activationId: doc.id, status: a.status, abandonedReason: a.abandonedReason ?? null, planId: a.planId, labelAr: a.plan.labelAr,
           priceEgp: a.priceEgp, paymentMethod: a.paymentMethod, gatewayConversationId: a.gatewayConversationId,
           createdAtMs: a.createdAtMs, by: a.by }; }), audit: auditRows });
   } catch (error) { return failure(error); }

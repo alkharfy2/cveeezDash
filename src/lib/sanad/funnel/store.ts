@@ -108,7 +108,7 @@ export async function commitTurn(db: Firestore, input: {
       && (!input.state.master.offered || input.state.master.offered.sentAtMs < offered.sentAtMs)) input.state.master.offered = offered;
     if (input.expiryAtMs !== undefined) {
       const sub = (await tx.get(db.collection('sanad_subscriptions').doc(input.convId))).data();
-      if (!sub?.expiryTurnPending || sub.pendingActivationId || !['expired', 'ended'].includes(sub.status)
+      if (!sub?.expiryTurnPending || (sub.pendingActivationId && !sub.pendingActivationAwaiting) || !['expired', 'ended'].includes(sub.status)
         || sub.expiredAtMs !== input.expiryAtMs) throw new StaleSubscriptionExpiry();
     }
     if (input.activationId !== undefined) {

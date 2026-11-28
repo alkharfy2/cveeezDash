@@ -27,16 +27,17 @@ interface Snapshot {
   config: Config; defaultsUsed: boolean; invalidConfig: boolean; seats: Record<Track, { held: number; cap: number | null }>;
   subscriptions: SubscriptionRow[];
   waitlist: { convId: string; track: Track; atMs: number; clientName: string | null; gatewayConversationId: string | null }[];
-  pendingActivations: { activationId: string; status: string; planId: string; labelAr: string; priceEgp: number | null;
+  pendingActivations: { activationId: string; status: string; abandonedReason?: string | null; planId: string; labelAr: string; priceEgp: number | null;
     paymentMethod: string | null; gatewayConversationId: string | null; createdAtMs: number; by: { name: string | null } }[];
   audit: { byName: string; atMs: number }[];
 }
 const TRACK: Record<Track, string> = { engineering: 'مهندسين', accounting: 'محاسبين' };
 const STATUS: Record<SubscriptionRow['status'], string> = { active: 'نشط', expired: 'خلص', ended: 'اتلغى' };
-const PENDING: Record<string, string> = { awaiting_approval: 'مستني موافقة الأدمن', reserved: 'محجوز – لسه البيع', sale_recorded: 'البيع اتسجل', subscribed: 'مستني رسالة سند' };
+const PENDING: Record<string, string> = { awaiting_approval: 'مستني موافقة الأدمن', reserved: 'محجوز – لسه البيع', sale_recorded: 'البيع اتسجل', subscribed: 'مستني رسالة سند', abandoned: 'الطلب اترفض أو اتلغى' };
 const PAYMENT: Record<string, string> = { vodafone_cash: 'فودافون كاش', e_wallet: 'محفظة إلكترونية', kashier: 'كاشير', other: 'طريقة تانية' };
 const ERRORS: Record<string, string> = {
   self_approval: 'مينفعش توافق على طلبك بنفسك؛ لازم أدمن تاني.', already_approved: 'الطلب ده اتوافق عليه خلاص.',
+  subscription_changed: 'حالة الاشتراك اتغيّرت. ارفض الطلب ده واطلب من المشرف يعمل طلب جديد.',
   no_seat: 'مفيش مكان فاضي دلوقتي.', sale_failed: 'تعذر تسجيل البيع. كمّل التفعيل من المحادثة.',
   stopped: 'التفعيل متوقف على المحادثة دي.', runtime_disabled: 'سند متوقف أو في وضع التجربة دلوقتي.',
   forbidden: 'الصفحة دي للأدمن بس.', not_active: 'الاشتراك مش نشط.', other_activation_pending: 'فيه تفعيل لسه بيكمّل على المحادثة دي.',
@@ -262,9 +263,9 @@ export default function SanadPlansPage() {
       </Card>
 
       {data.pendingActivations.length > 0 && <Card className="min-w-0">
-        <CardHeader><CardTitle className="text-lg">تفعيلات معلّقة</CardTitle></CardHeader>
+        <CardHeader><CardTitle className="text-lg">طلبات التفعيل</CardTitle></CardHeader>
         <CardContent><ul className="divide-y text-sm">{data.pendingActivations.map(a => <li key={a.activationId} className="py-2">
-          {a.labelAr} · {PENDING[a.status] ?? a.status} · {a.by.name ?? ''} · {dateTimeFormat.format(a.createdAtMs)}
+          {a.labelAr} · {a.abandonedReason === 'approval_lapsed' ? 'الطلب ده اتلغى لأنه ماتراجعش خلال 24 ساعة' : PENDING[a.status] ?? a.status} · {a.by.name ?? ''} · {dateTimeFormat.format(a.createdAtMs)}
           <p className="text-xs text-muted-foreground">{a.priceEgp ?? '—'} جنيه · {PAYMENT[a.paymentMethod ?? ''] ?? '—'}</p>
           <span className="text-xs text-muted-foreground" dir="ltr"> ({a.activationId.slice(4, 12)})</span>
           {a.gatewayConversationId && <Link className="mr-2 text-primary underline" href={`/dashboard/whatsapp?conversation=${encodeURIComponent(a.gatewayConversationId)}&channel=gateway`}>افتح المحادثة</Link>}

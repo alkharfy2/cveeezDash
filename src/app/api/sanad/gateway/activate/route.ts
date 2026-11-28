@@ -70,6 +70,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ eligible: e.eligible, ...(e.reasonIfNot ? { reasonIfNot: e.reasonIfNot } : {}),
       test: e.runtime.dryRun, plans: activePlans(config, e.runtime.dryRun), seats, subscription: subscriptionSummary(sub),
       profileTrack: profile?.data()?.state?.profile?.track ?? null, waitlisted: wait.data()?.status === 'waiting',
+      activationNotice: sub?.activationNotice ?? null,
       pendingActivation: pending && !['done', 'abandoned'].includes(pending.status)
         ? { activationId: pending.activationId, status: pending.status } : null });
   } catch (error) { return failure(error); }
