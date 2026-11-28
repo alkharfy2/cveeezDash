@@ -6,6 +6,7 @@
  * absolute publication time — no relative-age guessing.
  */
 import type { RawPosting } from './types';
+import { sanadLog } from '../redact';
 
 /** Allowlist (PLAN.md §9: start with the channels from the §0 sample). Overridable per run. */
 export const DEFAULT_TELEGRAM_CHANNELS: readonly string[] = ['Engineering_Jobs19'];
@@ -73,7 +74,7 @@ export function telegramMessageToPosting(m: TelegramMessage, observedAtMs: numbe
   };
 }
 
-export interface TelegramFetchResult { ok: boolean; messages: TelegramMessage[]; error?: string; status?: number }
+export interface TelegramFetchResult { ok: boolean; messages: TelegramMessage[]; error?: string; status?: number; diagnostic?: 'empty_preview' }
 
 export async function fetchTelegramChannel(
   channel: string,
@@ -88,7 +89,15 @@ export async function fetchTelegramChannel(
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; job-supply-check)' }, signal: ctrl.signal,
     });
     if (!res.ok) return { ok: false, messages: [], error: 'http_error', status: res.status };
-    return { ok: true, messages: parseTelegramPreview(await res.text(), channel), status: res.status };
+    const html = await res.text();
+    const messages = parseTelegramPreview(html, channel);
+    if (!messages.length) {
+      sanadLog.warn('sources:telegram', 'empty_preview: possible layout change or empty/image-only preview', {
+        status: res.status, messages: 0, postMarkers: html.split('data-post="').length - 1,
+      });
+      return { ok: true, messages, status: res.status, diagnostic: 'empty_preview' };
+    }
+    return { ok: true, messages, status: res.status };
   } catch {
     return { ok: false, messages: [], error: ctrl.signal.aborted ? 'timeout' : 'network' };
   } finally {

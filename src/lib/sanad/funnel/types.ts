@@ -13,6 +13,7 @@
  *  • Customer data reaches only budgeted, non-training providers (S6). Only extraction of built-in
  *    synthetic CV fixtures uses the `public` data class; corrections always use `customer`.
  */
+import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
 import type { BudgetPool } from '../budget/ledger';
 import type { Governorate, Metro } from '../jobs/places';
 import type { SanadRoleId, SanadTrack } from '../jobs/roles';
@@ -21,7 +22,7 @@ import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
 
 export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
-export const CONSENT_NOTICE_VERSION = 'consent-v1';
+export const CONSENT_NOTICE_VERSION = 'consent-v2';
 export const APPLY_CONSENT_VERSION = 'apply-v1';
 export const AUTOPILOT_CONSENT_VERSION = 'autopilot-v1';
 
@@ -32,8 +33,10 @@ export const FUNNEL_LIMITS = {
   imageMaxBytes: 5 * 1024 * 1024,
   voiceMaxSeconds: 120,
   /** Per number, inside its one claimed preview attempt (F2, review W10). */
-  maxExtractionAttempts: 2,
-  maxReplacementUploads: 1,
+  maxExtractionAttempts: DEFAULT_FREE_PREVIEW_LIMITS.maxExtractionAttempts,
+  /** Per customer per UTC day; no forward allowance config exists yet. */
+  maxForwardAttemptsPerDay: 10,
+  maxReplacementUploads: DEFAULT_FREE_PREVIEW_LIMITS.maxReplacementUploads,
   maxEditRounds: 3,
   /** A typed message shorter than this is not treated as a CV. */
   minCvTextChars: 40,
@@ -162,6 +165,7 @@ export type FunnelStage =
   | 'cv_review'    // paid: explicit approval of the current master PDF
   | 'active'       // paid, onboarding done — Phases H/J take over
   | 'refused'      // processing consent refused
+  | 'confirming_control' // long text mentioned STOP/erasure; proactive sends pause until the next reply
   | 'stopped'      // STOP
   | 'erased';      // «امسح بياناتي»
 
@@ -229,6 +233,7 @@ export interface FunnelState {
   unknownCount: number;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
   awaiting: 'pitch' | null;
+  pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;
   consent: ConsentSnapshot | null;
   /** Received but not yet extracted (before consent, or while photos are being collected). */
   cvParts: CvPart[];
@@ -238,6 +243,8 @@ export interface FunnelState {
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
   profileConfirmedAtMs: number | null;
+  /** Exact demographics displayed on the latest card; absent on legacy cards. */
+  profileDemographics?: (Pick<ExtractedProfile, 'gender' | 'militaryStatus' | 'nationality'> & { confirmed: boolean }) | null;
   editRounds: number;
   preview: { status: 'shown' | 'none' | 'used_before'; atMs: number; vacancyIds: string[] } | null;
   handoff: { reason: HandoffReason; atMs: number; inboundId: string | null; resumeStage: FunnelStage } | null;
@@ -361,6 +368,8 @@ export interface PreviewResult {
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
 export interface FunnelServices {
+  /** Confirm only a reply after this question was delivered, optionally quoting that same question. */
+  controlQuestionDelivered?(pending: NonNullable<FunnelState['pendingControl']>, atMs: number, quotedRef?: string): Promise<boolean>;
   /** Phase C: «اربط الإيميل» / «افصل الإيميل». Returns the reply text. */
   gmailCommand?(kind: 'connect' | 'disconnect'): Promise<string>;
   /** Phase C: a Gmail client + KMS are configured (the onboarding-done reply then names «اربط الإيميل»). */
@@ -379,7 +388,8 @@ export interface FunnelServices {
   masterApproved(): Promise<{ hash: string; version: number } | null>;
   recordForward(input: { kind: 'text'; text: string; inboundId: string }
     | { kind: 'image'; file: InboundFile; inboundId: string }):
-    Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected' } | { ok: false }>;
+    Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected' }
+      | { ok: false; error?: 'daily_limit'; notify?: boolean }>;
   /** Peek (no write): 'mine' = this conversation holds the number's claimed attempt. */
   previewAvailability(): Promise<'available' | 'mine' | 'used'>;
   /**

@@ -5,6 +5,7 @@ import type { FunnelState } from '../funnel/types';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { markApproved, releaseAllocation } from '../alloc/ledger';
 import { allocationDisplayText } from '../alloc/presentation';
+import { emailDomain, normalizeEmail } from '../jobs/verify';
 import { readDailyConfig } from './config';
 import type { TailoredRecord } from '../cv/application';
 import type { Digest, DigestItem, DigestReply, DigestSelection } from './types';
@@ -22,6 +23,7 @@ export function digestSkipReason(s: FunnelState): string | null {
 }
 export function digestItem(a: Allocation, post: Record<string, unknown>, n: number, confidential = false, contentHash = ''): DigestItem {
   return { n, applicationId: a.applicationId, allocId: a.allocId, channel: a.channel, contentHash,
+    destinationDomain: a.channel === 'email' && a.applyInbox ? emailDomain(normalizeEmail(a.applyInbox)) : null,
     title: allocationDisplayText(post.title)?.replace(/\s+/g, ' ').trim() || 'وظيفة',
     employerLabel: confidential || post.confidential === true ? 'جهة سرية'
       : allocationDisplayText(post.employerName)?.replace(/\s+/g, ' ').trim() || 'جهة سرية',

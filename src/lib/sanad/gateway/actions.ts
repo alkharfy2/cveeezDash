@@ -60,7 +60,7 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
       if (current?.sanad?.seq !== written.seq) return;
       // Keep the privacy barrier even if a turn partially persisted before failing.
       tx.update(ref, { sanad: { ...(written.g.sanad ?? {}), owner: written.g.sanad?.owner ?? 'human',
-        reason: written.g.sanad?.reason ?? 'human_reply', decidedBy: written.g.sanad?.decidedBy ?? input.uid,
+        reason: written.g.sanad?.reason ?? 'action_rollback', decidedBy: written.g.sanad?.decidedBy ?? input.uid,
         sinceMs: written.g.sanad?.sinceMs ?? input.atMs, protected: true, seq: written.seq + 1 },
         ...(written.clearEscalation ? { escalated: written.g.escalated ?? false,
           escalationReason: written.g.escalationReason } : {}) });

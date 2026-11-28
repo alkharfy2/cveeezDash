@@ -9,9 +9,12 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { collectSeed } from '../sanad/jobs/collect';
-import { claimSearch, finishSearch, resolveEmployer, StaleLeaseError, upsertPosting } from '../sanad/jobs/store';
+import { collectSeed, collectTelegram, mxForPostings } from '../sanad/jobs/collect';
+import { claimSearch, finishSearch, saveSearchPage, searchKey, resolveEmployer, StaleLeaseError, upsertPosting } from '../sanad/jobs/store';
 import { buildSupplyReport } from '../sanad/jobs/report';
+import { readSanadHolidays, SANAD_HOLIDAYS_DOC } from '../sanad/alloc/config';
+import { businessYmd } from '../tz';
+import { periodKey } from '../sanad/budget/ledger';
 import { normalizePosting } from '../sanad/jobs/normalize';
 import type { RawPosting } from '../sanad/sources/types';
 
@@ -40,6 +43,7 @@ async function main() {
   let searchHits = 0;
   let remaining = 1000;
   let usageDown = false;
+  let searchStatus = 200;
   const server = createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     if (u.pathname === '/usage' && usageDown) { res.writeHead(503).end(); return; }
@@ -48,6 +52,7 @@ async function main() {
       return;
     }
     searchHits++;
+    if (searchStatus !== 200) { res.writeHead(searchStatus).end('try later'); return; }
     const q = u.searchParams.get('query') ?? '';
     const jobs = q.startsWith('accountant') ? [...fixture.data.jobs, copy] : fixture.data.jobs;
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ status: 'OK', data: { jobs } }));
@@ -257,6 +262,178 @@ async function main() {
     const capped = await collectSeed({ ...base, nowMs: NOW + 7 * DAY, caps: { total: 0, freePool: 0, anchorDay: 1 }, checkProviderQuota: false });
     assert.equal(capped.stoppedBy, 'budget');
     console.log('✓ limits: provider quota, wall-clock deadline and ledger cap each stop the run');
+
+    // COL-1: identical observations only refresh metadata; decisions still reflect MX and edits.
+    const colRaw = raw({ sourceJobId: 'col-unchanged', employerName: 'COL Company', employerWebsite: 'https://col.test',
+      description: 'General accountant. Send CV to jobs@col.test', postedAtMs: NOW - 3_600_000 });
+    const col1 = await upsertPosting(db, normalizePosting(colRaw), { nowMs: NOW, mx: { 'col.test': 'ok' } });
+    const colRef = db.doc(`sanad_postings/${col1.postingId}`);
+    const colVRef = db.doc(`sanad_vacancies/${col1.vacancyId}`);
+    const colBefore = (await colRef.get()).data()!;
+    const colVBefore = (await colVRef.get()).data()!;
+    const colEmpBefore = await db.doc(`sanad_employers/${col1.employerId}`).get();
+    await upsertPosting(db, normalizePosting({ ...colRaw, observedAtMs: NOW + 1000 }), { nowMs: NOW + 1000, mx: { 'col.test': 'ok' } });
+    const colAfter = (await colRef.get()).data()!;
+    const colVAfter = (await colVRef.get()).data()!;
+    assert.equal(colAfter.lastSeenMs, NOW + 1000);
+    assert.deepEqual(colAfter.updatedAt, colBefore.updatedAt, 'unchanged content is not rewritten');
+    assert.deepEqual(colVAfter.updatedAt, colVBefore.updatedAt, 'vacancy only refreshes sighting metadata');
+    assert.deepEqual((await db.doc(`sanad_employers/${col1.employerId}`).get()).updateTime, colEmpBefore.updateTime, 'unchanged employer is not written');
+    assert.equal(colVAfter.members[col1.postingId].lastSeenMs, NOW + 1000);
+    assert.equal(colAfter.observedAtMs, NOW);
+    assert.equal(colAfter.earliestMs, colBefore.earliestMs);
+    await upsertPosting(db, normalizePosting(colRaw), { nowMs: NOW + 2000, mx: { 'col.test': 'fail' } });
+    assert.notEqual((await colRef.get()).data()!.disposition, colBefore.disposition, 'changed MX is rejudged');
+    await upsertPosting(db, normalizePosting({ ...colRaw, description: colRaw.description + '. Registration fee 300 EGP' }), { nowMs: NOW + 3000, mx: { 'col.test': 'ok' } });
+    assert.equal((await colRef.get()).data()!.disposition, 'drop');
+    const colMoved = await upsertPosting(db, normalizePosting({ ...colRaw, locationText: 'الجيزة' }), { nowMs: NOW + 4000, mx: { 'col.test': 'ok' } });
+    assert.notEqual(colMoved.vacancyId, col1.vacancyId);
+    assert.equal((await colRef.get()).data()!.earliestMs, colBefore.earliestMs);
+    assert.deepEqual((await colRef.get()).data()!.createdAt, colBefore.createdAt);
+    console.log('✓ COL-1: unchanged metadata only; MX, fees and location rejudged; first dates preserved');
+
+    // COL-3: interrupt after the paid page checkpoint; recover without paying again.
+    const resumeAt = NOW + 8 * DAY;
+    const resumeKey = searchKey(seed[0].roleId, seed[0].cityId, 'today', businessYmd(resumeAt));
+    let resumeClock = 0;
+    const interrupted = await collectSeed({ ...base, seed: [seed[0]], nowMs: resumeAt, checkProviderQuota: false,
+      deadlineMs: 100_000, clock: () => resumeClock,
+      mx: { resolveMx: async () => { resumeClock = 95_000; return [{ exchange: 'mx.test', priority: 10 }]; } } });
+    assert.equal(interrupted.stoppedBy, 'deadline');
+    const checkpoint = (await db.doc(`sanad_searches/${resumeKey}`).get()).data()!;
+    assert.equal(checkpoint.state, 'partial');
+    assert.ok(checkpoint.pending.length > 0);
+    const resumeHits = searchHits;
+    const resumed = await collectSeed({ ...base, seed: [seed[0]], nowMs: resumeAt + 1000, checkProviderQuota: false });
+    assert.deepEqual([resumed.requests, searchHits], [0, resumeHits]);
+    const completed = (await db.doc(`sanad_searches/${resumeKey}`).get()).data()!;
+    assert.deepEqual([completed.state, completed.pending.length, completed.requests], ['complete', 0, 1]);
+    assert.equal(completed.postingIds.length, checkpoint.pending.length);
+    const pageFence = await claimSearch(db, 'col-page-fence', 'a', NOW, 1);
+    const replacementFence = await claimSearch(db, 'col-page-fence', 'b', NOW + 10);
+    assert.equal(await saveSearchPage(db, 'col-page-fence', pageFence.fence!, [], 1, NOW + 20), false);
+    assert.equal(await saveSearchPage(db, 'col-page-fence', replacementFence.fence!, [], 1, NOW + 20), true);
+    await assert.rejects(saveSearchPage(db, 'col-page-fence', replacementFence.fence!, Array(101).fill(normalizePosting(colRaw)), 1, NOW + 20), /search_page_too_large/);
+    console.log('✓ COL-3: interrupted page resumes without provider hit; page checkpoint fenced and bounded');
+
+    // COL-3/COL-4: two consecutive 429s stop three pairs; all ambiguous attempts remain billed.
+    searchStatus = 429;
+    const rateAt = NOW + 9 * DAY;
+    const rateSeed = [...seed, { roleId: 'acc_general', cityId: 'alexandria' }] as const;
+    const budgetRef = db.doc(`sanad_budget/jsearch_${periodKey(rateAt, caps.anchorDay)}`);
+    const spentBefore = (await budgetRef.get()).data()?.spent ?? 0;
+    const rateHits = searchHits;
+    const rate = await collectSeed({ ...base, seed: rateSeed, nowMs: rateAt, checkProviderQuota: false });
+    assert.deepEqual([rate.requests, rate.stoppedBy, searchHits - rateHits], [2, 'rate_limited', 2]);
+    assert.equal((await budgetRef.get()).data()!.spent, spentBefore + 2, '429 settlement retains full reservation');
+    const rateKey = searchKey(seed[0].roleId, seed[0].cityId, 'today', businessYmd(rateAt));
+    const retryAfter = (await db.doc(`sanad_searches/${rateKey}`).get()).data()!.retryAfterMs;
+    assert.equal(retryAfter, rateAt + 12 * 3_600_000);
+    const deferred = await collectSeed({ ...base, seed: [seed[0]], nowMs: rateAt + 1000, checkProviderQuota: false });
+    assert.deepEqual([deferred.deferred, deferred.requests, searchHits - rateHits], [1, 0, 2]);
+    assert.equal((await claimSearch(db, rateKey, 'retry', retryAfter - 1)).status, 'deferred');
+    const retry = await collectSeed({ ...base, seed: [seed[0]], nowMs: retryAfter, checkProviderQuota: false });
+    assert.equal(retry.requests, 1, 'backoff expiry allows another paid attempt');
+    assert.equal((await claimSearch(db, rateKey, 'retry-again', retryAfter + 1)).status, 'deferred');
+    searchStatus = 200;
+    console.log('✓ COL-3/COL-4: failed searches defer 12 hours; two rate limits stop run; conservative spend');
+
+    // COLFIX: a free-pool budget denial must not defer the shared pair for a paid run.
+    const deniedAt = NOW + 11 * DAY;
+    const deniedKey = searchKey(seed[0].roleId, seed[0].cityId, 'today', businessYmd(deniedAt));
+    const deniedHits = searchHits;
+    const denied = await collectSeed({ ...base, seed: [seed[0]], nowMs: deniedAt, pool: 'free',
+      caps: { ...caps, freePool: 0 }, checkProviderQuota: false });
+    assert.deepEqual([denied.budgetDenied, denied.requests, searchHits], ['free_pool_cap', 0, deniedHits]);
+    const deniedSearch = (await db.doc(`sanad_searches/${deniedKey}`).get()).data()!;
+    assert.deepEqual([deniedSearch.state, deniedSearch.requests, deniedSearch.error, deniedSearch.retryAfterMs],
+      ['failed', 0, 'budget:free_pool_cap', null]);
+    const paidAfterDenial = await collectSeed({ ...base, seed: [seed[0]], nowMs: deniedAt + 1000,
+      pool: 'paid', checkProviderQuota: false });
+    assert.deepEqual([paidAfterDenial.deferred, paidAfterDenial.requests, paidAfterDenial.fetched, searchHits],
+      [0, 1, 1, deniedHits + 1], 'the next run with budget searches the same pair immediately');
+    console.log('✓ COLFIX: budget-denied pair has no backoff; next paid run searches immediately');
+
+    // COLL-8: duplicates resolve once, at most four DNS lookups run together, and unknown stays safe.
+    const mxRaws = Array.from({ length: 9 }, (_, i) => raw({ sourceJobId: `mx-${i}`, description: `Send CV to jobs@mx-${i % 8}.test` }));
+    const mxCache = new Map<string, 'ok' | 'fail' | 'unknown'>();
+    let activeMx = 0, peakMx = 0, mxHits = 0;
+    const resolver = { resolveMx: async () => {
+      mxHits++; activeMx++; peakMx = Math.max(peakMx, activeMx);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      activeMx--; return [{ exchange: 'mx.test', priority: 10 }];
+    } };
+    await mxForPostings(mxRaws, mxCache, resolver);
+    await mxForPostings(mxRaws, mxCache, resolver);
+    assert.deepEqual([mxHits, peakMx], [8, 4]);
+    const unknownMx = await mxForPostings([colRaw], new Map(), { resolveMx: async () => { throw new Error('transient'); } });
+    assert.equal(unknownMx['col.test'], 'unknown');
+    let deadlineHits = 0;
+    const noMx = await mxForPostings(mxRaws, new Map(), { resolveMx: async () => { deadlineHits++; return []; } }, { deadlineMs: 100_000, clock: () => 95_000 });
+    assert.deepEqual([deadlineHits, noMx], [0, {}]);
+    console.log('✓ COLL-8: distinct domains cached; four DNS workers; errors/deadline remain unknown');
+
+    // COL-1: cursor always admits new messages, rotates edited-message rechecks, and filters old dates.
+    const telegramAt = NOW + 10 * DAY;
+    let telegramEdited = false;
+    const telegramFetch: typeof fetch = async () => new Response(Array.from({ length: 25 }, (_, i) => {
+      const id = i + 1;
+      const description = `مطلوب محاسب بالقاهرة. ابعت CV على jobs@cursor.test${telegramEdited && id === 25 ? '. Registration fee 300 EGP' : ''}`;
+      return `<div data-post="CursorJobs/${id}"><div class="tgme_widget_message_text">${description}</div><time datetime="${new Date(telegramAt - 3_600_000).toISOString()}"></time></div>`;
+    }).join('') + `<div data-post="CursorJobs/26"><div class="tgme_widget_message_text">مطلوب محاسب</div><time datetime="${new Date(telegramAt - 11 * DAY).toISOString()}"></time></div>`);
+    const telegramDeps = { db, channels: ['CursorJobs'], fetchImpl: telegramFetch, mx: MX_OK };
+    const tgFirst = await collectTelegram({ ...telegramDeps, nowMs: telegramAt });
+    assert.equal(tgFirst.messages, 25);
+    telegramEdited = true;
+    const tgRecheck1 = await collectTelegram({ ...telegramDeps, nowMs: telegramAt + 1000 });
+    const tgRecheck2 = await collectTelegram({ ...telegramDeps, nowMs: telegramAt + 2000 });
+    const tgRecheck3 = await collectTelegram({ ...telegramDeps, nowMs: telegramAt + 3000 });
+    assert.deepEqual([tgRecheck1.messages, tgRecheck2.messages, tgRecheck3.messages], [10, 10, 10]);
+    const tgEdited = (await db.collection('sanad_postings').where('sourceJobId', '==', 'CursorJobs/25').get()).docs[0].data();
+    assert.equal(tgEdited.disposition, 'drop', 'rotation catches edits beyond the first bounded window');
+    assert.equal(tgEdited.observedAtMs, telegramAt);
+    assert.equal(tgEdited.earliestMs, telegramAt - 3_600_000);
+    console.log('✓ COL-1: Telegram cursor bounds rechecks, catches edits and preserves oldest dates');
+
+    // DATE-1: intake and the report use the same owner-configured holiday calendar.
+    const holidayRef = db.doc(SANAD_HOLIDAYS_DOC);
+    const previousHolidays = await holidayRef.get();
+    try {
+      await holidayRef.delete();
+      const holidayNow = NOW + 2 * DAY; // Tuesday; Thursday 10:00 is 72 working hours old.
+      const holidayPosting = normalizePosting(raw({
+        sourceJobId: 'date-1-holiday', observedAtMs: holidayNow, postedAtMs: NOW - 3 * DAY,
+        employerName: 'Holiday Calendar Co', employerWebsite: 'https://holiday-calendar.test',
+        description: 'General accountant in Cairo. Send CV to jobs@holiday-calendar.test',
+      }));
+      const holidayOpts = { nowMs: holidayNow, mx: { 'holiday-calendar.test': 'ok' as const } };
+      const withoutOverride = await upsertPosting(db, holidayPosting, holidayOpts);
+      assert.equal(withoutOverride.judged.freshness.fresh, false);
+      await holidayRef.set({ dates: ['2026-11-23'] }); // Monday does not age the posting.
+      const withOverride = await upsertPosting(db, holidayPosting, holidayOpts);
+      assert.deepEqual([withOverride.judged.freshness.fresh, withOverride.judged.freshness.workingHours], [true, 48]);
+      const holidays = await readSanadHolidays(db);
+      const passedThrough = await upsertPosting(db, holidayPosting, { ...holidayOpts, holidays });
+      assert.deepEqual(passedThrough.judged.freshness, withOverride.judged.freshness);
+      const overrideReport = await buildSupplyReport(db, holidayNow);
+      await holidayRef.delete();
+      const defaultReport = await buildSupplyReport(db, holidayNow);
+      assert.ok(overrideReport.byRole.acc_general.fresh > defaultReport.byRole.acc_general.fresh,
+        'report freshness honors the same holiday as intake');
+      console.log('✓ DATE-1: configured holiday affects intake and supply consistently; passed-through calendar agrees');
+    } finally {
+      if (previousHolidays.exists) await holidayRef.set(previousHolidays.data()!);
+      else await holidayRef.delete();
+    }
+
+    const emptyTelegram = await collectTelegram({
+      db, nowMs: NOW, channels: ['EmptyPreview'],
+      fetchImpl: async () => new Response('<div class="changed_markup">no parsed messages</div>'),
+    });
+    assert.deepEqual(emptyTelegram.diagnostics, ['EmptyPreview: empty_preview (200)']);
+    assert.deepEqual([emptyTelegram.messages, emptyTelegram.postings, emptyTelegram.errors.length], [0, 0, 0]);
+    console.log('✓ TEL-1: empty preview diagnostic survives in the collection summary');
+
   } finally {
     server.close();
     await deleteApp(app);

@@ -203,7 +203,7 @@ async function week(startDay: string, holidayTuesday: boolean) {
       assert(!seen.has(sent.message.applicationId)); seen.add(sent.message.applicationId);
       const day = businessYmd(sent.atMs), hhmm = clock.format(sent.atMs);
       assert(isWorkingDay(day, holidays)); assert(hhmm >= '09:00' && hhmm < '17:00');
-      assert(!(sent.message.to === bouncedInbox && sent.atMs >= bounceAt));
+      assert(!(sent.convId === D.convId && sent.message.to === bouncedInbox && sent.atMs >= bounceAt));
       assert(!(sent.convId === E.convId && sent.atMs >= stopAt));
       const d = published.get(`${sent.convId}_${day}`); assert(d);
       const item = d.items.find(i => i.applicationId === sent.message.applicationId); assert(item);

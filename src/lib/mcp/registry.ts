@@ -11,8 +11,8 @@
  * `firestore.indexes.json`). See `MCP_DATA_MODEL.md` at the repo root for the
  * human-readable version of this table.
  *
- * 144 live Firestore paths are represented (135 top-level + 9 subcollection
- * paths) by 142 entries below: the three `notes`
+ * 145 live Firestore paths are represented (136 top-level + 9 subcollection
+ * paths) by 143 entries below: the three `notes`
  * subcollections (`whatsapp_conversations`, `sales_whatsapp_conversations`,
  * `gateway_conversations`) share one registry entry because they are written by
  * one parametrized helper and registry names must be unique.
@@ -1327,10 +1327,12 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
       tags: 'string[]?',
       assignedModerator: 'string?',
       aiPaused: 'boolean?',
+      sanad: 'object? (Sanad ownership and protection; managed by the dashboard)',
     },
     sensitivity: ['PII'],
     readable: true,
     write: 'open',
+    lockedFields: ['sanad'],
     defaultOrderBy: 'lastMessageAt',
   },
   {
@@ -2162,7 +2164,8 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     defaultOrderBy: 'createdAt', indexedQueries: ['createdBy == X, orderBy contactedAt desc'],
   },
 
-  // Sanad writes must retain the collector, budget and private-file safeguards.
+  // Both MCP servers exclude Sanad customer PII; operational collections remain
+  // readable. Sanad writes must retain collector, budget and private-file safeguards.
   {
     name: 'sanad_job_briefs', scope: 'top', purpose: 'Cached public job instructions and code vocabulary; contains no customer CV data.',
     keyFields: { postingId: 'string', textHash: 'string', briefVersion: 'string', parseVersion: 'string|null',
@@ -2183,7 +2186,7 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
   {
     name: 'sanad_allocations', scope: 'top', purpose: 'Versioned reservations and fenced application delivery ledger.',
     keyFields: { convId: 'string', scope: 'string', vacancyId: 'string', state: 'string', updatedAtMs: 'number' },
-    sensitivity: ['PII'], readable: true, write: 'locked',
+    sensitivity: ['PII'], readable: false, write: 'locked',
     lockReason: 'allocation transactions enforce shared caps, fencing and guarantee accounting; direct writes bypass these safeguards',
     defaultOrderBy: 'updatedAtMs',
   },
@@ -2212,7 +2215,7 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     purpose: 'Sanad paid entitlement, period history, seats and guarantees; all changes go through plan operations.',
     keyFields: { convId: 'string', transport: "'gateway'|'sim'", status: 'string', track: 'string|null', planId: 'string|null',
       test: 'boolean', endsAtMs: 'number|null', updatedAtMs: 'number' },
-    sensitivity: ['FIN', 'PII'], readable: true, write: 'locked',
+    sensitivity: ['FIN', 'PII'], readable: false, write: 'locked',
     lockReason: 'plan operations fence payments, seats, guarantee periods and activation/expiry turns; direct writes bypass those fences',
     defaultOrderBy: 'updatedAtMs',
   },
@@ -2221,7 +2224,7 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     purpose: 'Idempotent activation saga with the sold plan and configured price snapshot.',
     keyFields: { activationId: 'string', convId: 'string', status: 'string', planId: 'string', priceEgp: 'number|null',
       saleId: 'string|null', test: 'boolean', createdAtMs: 'number' },
-    sensitivity: ['FIN', 'PII'], readable: true, write: 'locked',
+    sensitivity: ['FIN', 'PII'], readable: false, write: 'locked',
     lockReason: 'only the activation saga may reserve a seat, record the verified sale and commit a paid entitlement',
     defaultOrderBy: 'createdAtMs',
   },
@@ -2236,7 +2239,7 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     name: 'sanad_waitlist', scope: 'top',
     purpose: 'Conversation waitlist ordered by join time, including operator attribution.',
     keyFields: { convId: 'string', track: 'string', gatewayConversationId: 'string|null', status: 'string', atMs: 'number', by: 'string' },
-    sensitivity: ['PII'], readable: true, write: 'locked',
+    sensitivity: ['PII'], readable: false, write: 'locked',
     lockReason: 'conversation access and admin plan operations gate joining or removing a customer and audit the operator',
     defaultOrderBy: 'atMs',
   },
@@ -2354,17 +2357,25 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
       objectKey: 'string?', contentType: 'string?', bytes: 'number?', sha256: 'string?', createdAt: 'Date?',
       revokedAt: 'Date?', revokeReason: 'string?', purgedAt: 'Date?',
     },
-    sensitivity: ['PII'], readable: true, write: 'locked',
+    sensitivity: ['PII'], readable: false, write: 'locked',
     lockReason: 'file metadata gates customer access on every signed-link request and coordinates upload, revocation and purge with private storage; direct writes can reactivate revoked files or point a valid link at another blob',
     // Purge removes createdAt and blob metadata, so identity order retains purged records.
     defaultOrderBy: '__name__',
   },
 
   {
+    name: 'sanad_review_accesses', scope: 'top',
+    purpose: 'Metadata-only reviewer detail access proof retained for 30 days.',
+    keyFields: { by: 'string', applicationId: 'string', subjectId: 'string', atMs: 'number' },
+    sensitivity: ['PII'], readable: false, write: 'locked',
+    lockReason: 'only authorized review detail access may append proof; only the retention purge may delete it',
+    defaultOrderBy: 'atMs',
+  },
+  {
     name: 'sanad_file_subjects', scope: 'top',
     purpose: 'Subject revocation barriers checked transactionally before creating or activating private files.',
     keyFields: { revoked: 'boolean', revokedAt: 'Date', reason: 'string' },
-    sensitivity: ['PII'], readable: true, write: 'locked',
+    sensitivity: ['PII'], readable: false, write: 'locked',
     lockReason: 'subject barriers prevent in-flight uploads from activating after revocation; direct writes can reopen access to a revoked subject',
     defaultOrderBy: 'revokedAt',
   },
@@ -2503,7 +2514,7 @@ export function assertFieldsWritable(
   const locked = meta.lockedFields;
   if (!locked || locked.length === 0) return;
   const offenders = locked.filter((field) =>
-    Object.prototype.hasOwnProperty.call(data, field),
+    Object.keys(data).some((key) => key === field || key.startsWith(`${field}.`)),
   );
   if (offenders.length === 0) return;
   const reason =

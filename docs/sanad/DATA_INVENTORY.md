@@ -31,15 +31,31 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 - `sanad_funnel_events`, `sanad_previews` (keyed-hash numbers), `sanad_gateway_aliases` (keyed hashes).
 - `sanad_dry_sends`, `sanad_mail_attempts` (recipient domain only).
 - `sanad_send_state`, `sanad_outbox_daily`, `sanad_alerts`, `sanad_customer_kills`, `sanad_review_log`.
+- `sanad_review_accesses`: server-only reviewer detail access proof (staff uid, application id, subject id, `atMs`; no CV content). Kept for 30 days independently of customer erasure/inactivity. The daily Sanad purge deletes rows older than 30 days in batches of 200, up to 1,000 per run, subject to the cron deadline; a backlog waits for subsequent runs. Records detail access and any PDF link issuance, not actual PDF downloads. No client or MCP reads/writes.
 - `sanad_oauth_events` (email domain only), `sanad_file_subjects`.
-- `sanad_suppressed_inboxes`: employer inboxes, not customer data.
+- `sanad_suppressed_inboxes`: keyed employer inboxes, hashed reporting-customer keys, report counts, pending/confirmed/released state and staff decision uid/time. A report holds only the reporting customer; staff confirmation blocks globally within the document's scope; release clears all holds. No customer content.
 
 **Business records** — kept for accounting and the guarantee. They hold no CV or message text:
 - `sanad_subscriptions`, `sanad_activations`, `sanad_seats`, `sanad_budget`.
 - `sanad_allocations`: the application log the brief requires (G15).
 - The cap ledgers `sanad_alloc_vacancy`, `sanad_alloc_employer`, `sanad_alloc_inbox` and `sanad_alloc_customer_day`.
 
-**Public job data**, not customer data: `sanad_postings`, `sanad_vacancies`, `sanad_vacancy_rounds`, `sanad_employers`, `sanad_employer_alias`, `sanad_job_briefs`, `sanad_job_audits`, `sanad_searches` (role and city queries only, S10).
+**Public job data**, not customer data: `sanad_postings`, `sanad_vacancies`, `sanad_vacancy_rounds`, `sanad_employers`, `sanad_employer_alias`, `sanad_job_briefs`, `sanad_job_audits`, `sanad_searches` (role and city queries only, S10), `sanad_telegram_cursors` (per-channel read position only).
+
+### Job, search and budget retention (COL-6)
+
+**Owner decision (2026-11-28, option a): retain these records indefinitely, with no automatic age-based deletion.** This documents the retention policy; it does not add or change TTL policies or cleanup code. The durations below are unbounded, not a promise of deletion after a fixed period.
+
+| Records | Retention duration | Reason and deletion constraints |
+|---|---|---|
+| `sanad_postings`, `sanad_vacancies`, `sanad_vacancy_rounds` | Indefinite, including inactive jobs and old rounds | Preserve the first observed date, duplicate/repost history and round identity. Referenced postings and vacancies must remain available to searches and application records; job freshness and round-gap windows are not deletion deadlines. |
+| `sanad_employers`, `sanad_employer_alias`, `sanad_job_briefs`, `sanad_job_audits` | Indefinite | Preserve employer identity, job context and audit history, including records referenced by retained jobs. |
+| `sanad_searches` | Indefinite, across all search states and past search dates | Preserve cached posting ids, pending results and replay protection for completed searches. A search lease or retry deadline controls execution, not record expiry. |
+| `sanad_budget/{api_period}` and its `reservations/{attemptId}` subcollection | Indefinite, including settled reservations and closed budget periods | Preserve accounting, single-use attempt ids and settlement idempotency. Settlement and a period ending do not trigger deletion. Deleting a budget parent does not delete its reservations subcollection. |
+
+These shared job/search records and budget accounting records are outside the customer erasure and inactivity purge described above. Any future bounded retention or deletion exception requires a separate owner decision and implementation that preserves replay protection, deduplication history and live references; unresolved reservations must also remain available for settlement. Before enabling deletion, add emulator coverage preserving referenced postings and duplicate-date history in `src/lib/__tests__/sanad-emu-pool.test.ts`.
+
+The job/search and reservation writers have no dedicated expiry field (`jobs/store.ts`, `budget/ledger.ts`). Repository inspection does not establish deployed Firestore TTL policies; this policy is not verification of those settings.
 
 **Config and operations:** `sanad_config`, `sanad_config_audit`, `sanad_gateway_sessions`, `sanad_alloc_runs`, `sanad_oauth_links`, `sanad_oauth_link_heads`, `sanad_oauth_states`, `sanad_oauth_smoke_days`. `cleanupOAuthArtifacts` deletes only `sanad_oauth_links` and `sanad_oauth_states` once they are more than a day past expiry (up to 200 rows per collection per run by default). `sanad_oauth_link_heads` are retained as operational pointers to each owner's current connect link (link id only); `sanad_oauth_events` are retained as connection/revocation proof (email domain only, not the full address).
 

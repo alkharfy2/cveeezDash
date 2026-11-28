@@ -13,6 +13,7 @@ import { REVIEW_REJECT_REASONS } from '../sanad/review/decide';
 import { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS } from '../sanad/review/queue';
 import { SANAD_ENTRY_POINTS, SANAD_PRIVATE_COLLECTIONS } from '../sanad/authz-matrix';
 import { getCollectionMeta, assertReadable, assertWritable } from '../mcp/registry';
+import * as cronAuth from '../server/cron-auth';
 
 for (const collection of SANAD_PRIVATE_COLLECTIONS) {
   assert.equal(getCollectionMeta(collection), undefined);
@@ -316,4 +317,321 @@ async function strictAdminInputs() {
   }
   console.log('✓ metrics refuses every scope other than live or test');
 }
-strictAdminInputs().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function privilegedAuthRevocation() {
+  let nowMs = 1_000, userReads = 0, handlerAccesses = 0;
+  const authState = new Map<string, string>();
+  const checked = new Map<string, number>();
+  const sessionChecks = new Map<string, number>();
+  const tokens = new Map<string, { uid: string; auth_time: number }>();
+  let pendingCheck: Promise<void> | undefined;
+  const mocks: Record<string, unknown> = {
+    'next/server': { NextResponse },
+    '@/lib/server/cron-auth': cronAuth,
+    '@/lib/access/guard': { createCapabilityGuard: () => undefined },
+    '@/lib/firestore-errors': {},
+    '@/lib/firebase-admin': {
+      getAdminAuth: () => ({ verifyIdToken: async (token: string, checkRevoked?: boolean) => {
+        const decoded = tokens.get(token);
+        if (!decoded) throw new Error('invalid fake token');
+        if (checkRevoked) {
+          checked.set(decoded.uid, (checked.get(decoded.uid) ?? 0) + 1);
+          const session = `${decoded.uid}:${decoded.auth_time}`;
+          sessionChecks.set(session, (sessionChecks.get(session) ?? 0) + 1);
+          await pendingCheck;
+          const code = authState.get(session) ?? authState.get(decoded.uid);
+          if (code) throw Object.assign(new Error('fake Auth rejection'), { code });
+        }
+        return decoded;
+      } }),
+      getAdminDb: () => ({ collection: (name: string) => {
+        assert.equal(name, 'users');
+        return { doc: (uid: string) => ({ get: async () => {
+          userReads++;
+          return { data: () => ({ role: uid === 'reviewer' ? 'moderator' : 'admin', isActive: true }) };
+        } }) };
+      } }),
+    },
+  };
+  const guards = {} as Pick<typeof import('../api-auth'), 'requireOperator' | 'invalidateGuardUser'>;
+  const compiled = ts.transpileModule(readFileSync('src/lib/api-auth.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  runInNewContext(compiled, { exports: guards, Date: { now: () => nowMs }, require: (id: string) => {
+    assert(id in mocks, `unexpected auth dependency: ${id}`); return mocks[id];
+  } });
+  const request = (token: string) => new NextRequest('http://localhost/api/sanad/test', {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  const addToken = (token: string, uid = token, authTime = 100) => tokens.set(token, { uid, auth_time: authTime });
+  const guard = (token: string) => guards.requireOperator(request(token), { checkRevoked: true });
+  const expectActive = (result: Awaited<ReturnType<typeof guard>>) => assert(!(result instanceof NextResponse));
+  const expectUnauthorized = (result: Awaited<ReturnType<typeof guard>>) => {
+    assert(result instanceof NextResponse); assert.equal(result.status, 401);
+    assert.equal(result.headers.get('x-auth-retryable'), '1');
+  };
+
+  // Exercise the actual sensitive route handlers with the real guard and inert dependencies.
+  const routeMocks: Record<string, unknown> = {
+    'next/server': { NextResponse }, zod: { z }, '@/lib/api-auth': guards,
+    '@/lib/firebase-admin': { getAdminDb: () => { handlerAccesses++; return {}; } },
+    '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected handler failure') } },
+    '@/lib/sanad/safety/admin': { safetyAdminView: async () => ({ ok: true }) },
+    '@/lib/sanad/safety/kill': { KILL_REASONS, RUNTIME_SWITCHES },
+    '@/lib/sanad/review/config': { REVIEW_CONFIG_PATCH_SCHEMA,
+      readReviewConfig: async () => ({ ...DEFAULT_REVIEW_CONFIG, reviewerUids: ['reviewer'] }),
+      isReviewer: (_config: unknown, uid: string) => uid === 'reviewer' },
+    '@/lib/sanad/review/decide': { REVIEW_REJECT_REASONS, decideReview: async () => ({ ok: true, status: 'approved' }) },
+    '@/lib/sanad/review/queue': { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS },
+  };
+  function loadRoute(name: string) {
+    const exports = {} as Record<'GET' | 'POST', (req: NextRequest) => Promise<NextResponse>>;
+    const source = ts.transpileModule(readFileSync(`src/app/api/sanad/${name}/route.ts`, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    runInNewContext(source, { exports, Date, require: (id: string) => {
+      if (id in routeMocks) return routeMocks[id];
+      assert(id.startsWith('@/lib/'), `unexpected route dependency: ${id}`);
+      return {}; // Never load real Gmail, gateway or storage dependencies.
+    } });
+    return exports;
+  }
+  const routes = ['safety', 'gmail', 'plans', 'daily', 'review'].map(loadRoute);
+  for (const code of ['auth/id-token-revoked', 'auth/user-disabled', 'auth/user-not-found']) {
+    addToken(code); authState.set(code, code);
+    const before = handlerAccesses;
+    for (const route of routes) {
+      assert.equal((await route.GET(request(code))).status, 401, `${code}: GET`);
+      assert.equal((await route.POST(new NextRequest(request(code), { method: 'POST',
+        body: JSON.stringify({ action: 'decide', applicationId: 'a1', contentHash: 'hash', verdict: 'approved' }),
+      }))).status, 401, `${code}: POST`);
+    }
+    assert.equal(handlerAccesses, before, 'rejected Auth users cannot reach privileged storage or handlers');
+    assert.equal(checked.get(code), 1, 'Auth rejection is shared across sensitive routes');
+  }
+  assert.equal(userReads, 0, 'active user documents cannot override Auth rejection');
+  console.log('✓ revoked, disabled and missing Auth users receive cached 401 before sensitive GET/POST handlers');
+
+  addToken('admin'); addToken('reviewer');
+  assert.equal((await routes[0].GET(request('admin'))).status, 200);
+  assert.equal((await routes[4].POST(new NextRequest(request('reviewer'), { method: 'POST',
+    body: JSON.stringify({ action: 'decide', applicationId: 'a1', contentHash: 'hash', verdict: 'approved' }),
+  }))).status, 200);
+  console.log('✓ active admins and configured reviewers retain privileged access');
+
+  addToken('cached');
+  // A previous role-only check must not stand in for a revocation check.
+  expectActive(await guards.requireOperator(request('cached')));
+  expectActive(await guard('cached'));
+  authState.set('cached', 'auth/user-disabled');
+  nowMs += 59_999;
+  expectActive(await guard('cached')); assert.equal(checked.get('cached'), 1);
+  nowMs += 1;
+  const readsBeforeExpiry = userReads;
+  expectUnauthorized(await guard('cached')); assert.equal(checked.get('cached'), 2);
+  assert.equal(userReads, readsBeforeExpiry, 'Auth denial requires no extra Firestore reads');
+  expectUnauthorized(await guard('cached')); assert.equal(checked.get('cached'), 2);
+  console.log('✓ role cache does not bypass Auth checks; disablement is noticed at the 60-second boundary');
+
+  addToken('parallel');
+  let release!: () => void;
+  pendingCheck = new Promise<void>(resolve => { release = resolve; });
+  const first = guard('parallel'), second = guard('parallel');
+  await Promise.resolve();
+  release(); pendingCheck = undefined;
+  for (const result of await Promise.all([first, second])) expectActive(result);
+  assert.equal(checked.get('parallel'), 1, 'concurrent requests share one Auth lookup');
+  expectActive(await guard('parallel')); assert.equal(checked.get('parallel'), 1);
+  nowMs += 60_000;
+  expectActive(await guard('parallel')); assert.equal(checked.get('parallel'), 2);
+  guards.invalidateGuardUser('parallel');
+  expectActive(await guard('parallel')); assert.equal(checked.get('parallel'), 3);
+  console.log('✓ successful Auth checks are shared, expire after 60 seconds and clear on explicit invalidation');
+
+  addToken('new-login', 'sessions', 200); addToken('old-login', 'sessions', 100);
+  expectActive(await guard('new-login'));
+  expectActive(await guard('old-login'));
+  addToken('refreshed-old-login', 'sessions', 100);
+  expectActive(await guard('refreshed-old-login'));
+  expectActive(await guard('new-login'));
+  assert.equal(sessionChecks.get('sessions:200'), 1);
+  assert.equal(sessionChecks.get('sessions:100'), 1);
+  nowMs += 60_000;
+  expectActive(await guard('new-login')); expectActive(await guard('old-login'));
+  assert.equal(sessionChecks.get('sessions:200'), 2);
+  assert.equal(sessionChecks.get('sessions:100'), 2);
+  guards.invalidateGuardUser('sessions');
+  authState.set('sessions:100', 'auth/id-token-revoked');
+  expectActive(await guard('new-login'));
+  expectUnauthorized(await guard('old-login'));
+  expectUnauthorized(await guard('refreshed-old-login'));
+  assert.equal(sessionChecks.get('sessions:200'), 3);
+  assert.equal(sessionChecks.get('sessions:100'), 3);
+  console.log('✓ devices share checks only within their session; TTL and user invalidation cover every session');
+
+  for (const code of ['auth/network-request-failed', 'auth/quota-exceeded', 'ETIMEDOUT']) {
+    addToken(code); authState.set(code, code);
+    expectUnauthorized(await guard(code)); assert.equal(checked.get(code), 1);
+    authState.delete(code);
+    expectActive(await guard(code)); assert.equal(checked.get(code), 2);
+    expectActive(await guard(code)); assert.equal(checked.get(code), 2);
+  }
+  console.log('✓ transient Auth failures deny one request and retry immediately after recovery');
+
+  for (let session = 0; session <= 500; session++) {
+    addToken(`bounded-${session}`, 'bounded', session);
+    expectActive(await guard(`bounded-${session}`));
+  }
+  expectActive(await guard('bounded-500'));
+  assert.equal(sessionChecks.get('bounded:500'), 1, 'recent sessions remain cached');
+  expectActive(await guard('bounded-0'));
+  assert.equal(sessionChecks.get('bounded:0'), 2, 'oldest session is evicted at the cache limit');
+  console.log('✓ revocation cache stays bounded when more than 500 sessions arrive within one TTL');
+
+  expectUnauthorized(await guard('invalid-token'));
+  console.log('✓ invalid tokens remain unauthorized');
+}
+
+function loadMockRoute(name: string, mocks: Record<string, unknown>) {
+  const exports = {} as Record<'GET' | 'POST', (request: NextRequest) => Promise<NextResponse>>;
+  const compiled = ts.transpileModule(readFileSync(`src/app/api/sanad/${name}/route.ts`, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  runInNewContext(compiled, { exports, Date, process: { env: {} }, require: (id: string) => {
+    assert(id in mocks, `unexpected route dependency: ${id}`);
+    return mocks[id];
+  } });
+  return exports;
+}
+
+async function routesAuthenticateFirst() {
+  let authenticated = false, reviewer = false, hintReads = 0, configReads = 0, bodyReads = 0;
+  const mocks: Record<string, unknown> = {
+    'next/server': { NextResponse }, zod: { z },
+    '@/lib/api-auth': { requireOperator: async () => authenticated
+      ? { uid: 'operator', role: 'moderator' } : NextResponse.json({ error: 'unauthorized' }, { status: 401 }) },
+    '@/lib/firebase-admin': { getAdminDb: () => ({}) },
+    '@/lib/sanad/review/config': { REVIEW_CONFIG_PATCH_SCHEMA,
+      readReviewConfig: async () => { configReads++; return DEFAULT_REVIEW_CONFIG; }, isReviewer: () => reviewer },
+    '@/lib/sanad/review/decide': { REVIEW_REJECT_REASONS, decideReview: () => assert.fail('unexpected review operation') },
+    '@/lib/sanad/review/queue': { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS },
+    '@/lib/sanad/gateway/config': { parseGatewaySessions: () => { hintReads++; return new Set(['allowed']); } },
+    '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected handler failure') } },
+  };
+  // All remaining gateway imports are inert; rejected requests must never call them.
+  for (const id of ['@/lib/whatsapp/ai-policy', '@/lib/sanad/config', '@/lib/sanad/gateway/action-rules',
+    '@/lib/sanad/gateway/actions', '@/lib/sanad/storage/r2-private', '@/lib/gateway/sanad-bridge',
+    '@/lib/gateway/sanad-conversation-access', '@/lib/gateway/sanad-sale', '@/lib/gateway/sanad-plan-deps',
+    '@/lib/sanad/gateway/identity', '@/lib/sanad/funnel/ids', '@/lib/sanad/plans/config',
+    '@/lib/sanad/plans/activate', '@/lib/sanad/plans/presentation', '@/lib/sanad/plans/store']) mocks[id] = {};
+  for (const name of ['gateway/activate', 'gateway/conversation']) {
+    const route = loadMockRoute(name, mocks);
+    for (const session of ['allowed', 'disallowed']) {
+      const response = await route.GET(new NextRequest(`http://localhost/api/sanad/${name}?session=${session}&hasSanad=false`));
+      assert.equal(response.status, 401);
+      assert.deepEqual(await response.json(), { error: 'unauthorized' });
+    }
+    authenticated = true;
+    const response = await route.GET(new NextRequest(`http://localhost/api/sanad/${name}?session=disallowed&hasSanad=false`));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).reasonIfNot, 'session_not_allowed');
+    authenticated = false;
+  }
+  assert.equal(hintReads, 2, 'only authenticated requests inspect session hints');
+  console.log('✓ anonymous allowed and disallowed session hints receive the same authentication rejection');
+
+  const review = loadMockRoute('review', mocks);
+  for (const authorized of [false, true]) {
+    authenticated = authorized;
+    for (const body of ['{', '{}', JSON.stringify({ action: 'decide', applicationId: 'a1', contentHash: 'hash', verdict: 'approved' })]) {
+      const request = new NextRequest('http://localhost/api/sanad/review', { method: 'POST', body });
+      request.json = async () => { bodyReads++; return JSON.parse(body); };
+      assert.equal((await review.POST(request)).status, authorized ? 403 : 401);
+    }
+  }
+  assert.equal(bodyReads, 0, 'anonymous and non-reviewer bodies must not be parsed');
+  assert.equal(configReads, 3, 'anonymous requests must not read review configuration');
+  reviewer = true;
+  for (const body of ['{', '{}']) {
+    assert.equal((await review.POST(new NextRequest('http://localhost/api/sanad/review', { method: 'POST', body }))).status, 400);
+  }
+  console.log('✓ review authenticates and authorizes before parsing malformed or well-formed bodies');
+}
+
+async function boundedSimulatorReads() {
+  const convId = 'sim-conversation';
+  const handoffs = Array.from({ length: 125 }, (_, atMs) => ({ convId, atMs }));
+  // Ascending insertion order at tied timestamps exposes limiting before all tie keys are ordered.
+  const events = Array.from({ length: 150 }, (_, i) => ({ convId, atMs: Math.floor(i / 6),
+    turnSeq: Math.floor((i % 6) / 2), eventIndex: i % 2 }));
+  const queries: Array<{ name: string; orders: string[]; cap: number | undefined }> = [];
+  const db = {
+    doc: () => ({ get: async () => ({ data: () => undefined }) }),
+    collection: (name: string) => {
+      if (name === 'previews') return { doc: () => ({ get: async () => ({ data: () => undefined }) }) };
+      assert(['sanad_handoffs', 'sanad_funnel_events'].includes(name));
+      const query = { name, orders: [] as string[], cap: undefined as number | undefined };
+      queries.push(query);
+      const chain = {
+        where: (field: string, op: string, value: string) => {
+          assert.deepEqual([field, op, value], ['convId', '==', convId]); return chain;
+        },
+        orderBy: (field: string, direction: string) => {
+          assert.equal(direction, 'desc'); query.orders.push(field); return chain;
+        },
+        limit: (cap: number) => { query.cap = cap; return chain; },
+        get: async () => {
+          assert.equal(query.cap, 100, 'the query must limit reads before get');
+          const rows = name === 'sanad_handoffs' ? handoffs : events;
+          const sorted = [...rows].sort((a, b) => {
+            for (const field of query.orders) {
+              const delta = Number((b as Record<string, number | string>)[field])
+                - Number((a as Record<string, number | string>)[field]);
+              if (delta) return delta;
+            }
+            return 0;
+          }).slice(0, query.cap);
+          return { docs: sorted.map(row => ({ data: () => row })) };
+        },
+      };
+      return chain;
+    },
+  };
+  const route = loadMockRoute('sim', {
+    'node:crypto': {}, 'next/server': { NextResponse },
+    '@/lib/api-auth': { requireOperator: async () => ({ uid: 'admin', role: 'admin' }) },
+    '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected simulator failure') } },
+    '@/lib/sanad/funnel/sim-api': { simContext: async () => ({ db }), simCapabilities: () => ({}),
+      simLabel: (label: string) => label, simIdentity: () => ({ convId, numberHash: 'number' }),
+      ownSimConversation: async () => ({ state: {}, sim: {} }), simStateView: () => ({}),
+      simTranscriptView: () => [], simKnownError: () => null },
+    '@/lib/sanad/funnel/store': { listSimConversations: async () => [], readTranscript: async () => [],
+      SANAD_HANDOFFS_COLLECTION: 'sanad_handoffs', SANAD_FUNNEL_EVENTS_COLLECTION: 'sanad_funnel_events' },
+    '@/lib/sanad/plans/config': { readSanadPlans: async () => ({}) },
+    '@/lib/sanad/plans/presentation': { activePlans: () => [], subscriptionSummary: () => null },
+    '@/lib/sanad/funnel/preview-claim': { SANAD_PREVIEWS_COLLECTION: 'previews' },
+  });
+  const response = await route.GET(new NextRequest('http://localhost/api/sanad/sim?label=test'));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result.handoffs, [...handoffs].reverse().slice(0, 100));
+  assert.deepEqual(result.events, [...events].sort((a, b) => b.atMs - a.atMs || b.turnSeq - a.turnSeq || b.eventIndex - a.eventIndex).slice(0, 100));
+  assert.deepEqual(queries.map(q => q.orders), [['atMs'], ['atMs', 'turnSeq', 'eventIndex']]);
+  const indexes = JSON.parse(readFileSync('firestore.indexes.json', 'utf8')).indexes as Array<{
+    collectionGroup: string; queryScope: string; fields: Array<{ fieldPath: string; order: string }>;
+  }>;
+  for (const query of queries) {
+    assert(indexes.some(index => index.collectionGroup === query.name && index.queryScope === 'COLLECTION'
+      && JSON.stringify(index.fields) === JSON.stringify([{ fieldPath: 'convId', order: 'ASCENDING' },
+        ...query.orders.map(fieldPath => ({ fieldPath, order: 'DESCENDING' }))])), `${query.name}: matching composite index`);
+  }
+  console.log('✓ simulator queries cap handoffs and events at the latest 100 with deterministic event ties');
+}
+
+async function main() {
+  await strictAdminInputs();
+  await privilegedAuthRevocation();
+  await routesAuthenticateFirst();
+  await boundedSimulatorReads();
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

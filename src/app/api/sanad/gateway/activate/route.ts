@@ -41,14 +41,15 @@ function activationResponse(result: ActivationResult) {
   if (result.status === 'refused') return NextResponse.json({ error: result.reason,
     ...(result.reason === 'sale_failed' && result.detail ? { detail: result.detail } : {}) }, { status: 409 });
   if (result.status === 'pending') return NextResponse.json(result, { status: 202 });
+  if (result.status === 'awaiting_approval' || result.status === 'abandoned') return NextResponse.json(result);
   const { status, kind, subscription, stage, saleId } = result;
   return NextResponse.json({ status, kind, subscription, stage, saleId });
 }
 export async function GET(request: NextRequest) {
-  const sessionHint = request.nextUrl.searchParams.get('session');
-  if (sessionHint && request.nextUrl.searchParams.get('hasSanad') === 'false' && !parseGatewaySessions().has(sessionHint)) return unavailable();
   const op = await requireOperator(request);
   if (op instanceof NextResponse) return op;
+  const sessionHint = request.nextUrl.searchParams.get('session');
+  if (sessionHint && request.nextUrl.searchParams.get('hasSanad') === 'false' && !parseGatewaySessions().has(sessionHint)) return unavailable();
   try {
     const id = request.nextUrl.searchParams.get('conversationId');
     if (typeof id === 'string' && id && !id.includes('/') && id.length <= 512) {
@@ -69,6 +70,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ eligible: e.eligible, ...(e.reasonIfNot ? { reasonIfNot: e.reasonIfNot } : {}),
       test: e.runtime.dryRun, plans: activePlans(config, e.runtime.dryRun), seats, subscription: subscriptionSummary(sub),
       profileTrack: profile?.data()?.state?.profile?.track ?? null, waitlisted: wait.data()?.status === 'waiting',
+      activationNotice: sub?.activationNotice ?? null,
       pendingActivation: pending && !['done', 'abandoned'].includes(pending.status)
         ? { activationId: pending.activationId, status: pending.status } : null });
   } catch (error) { return failure(error); }
@@ -113,7 +115,7 @@ export async function POST(request: NextRequest) {
       result = await activateSanad({ ...deps, recordSale }, { transport: 'gateway', convId,
         gateway: { conversationId: ctx.conversationId, session: e.session, chatKey: identity.chatKey, numberKey: identity.numberKey },
         planId: body.planId, activationKey: body.activationKey, paymentMethod: body.paymentMethod,
-        test: e.runtime.dryRun, nowMs, by: { uid: op.uid, name: op.name || null } });
+        test: e.runtime.dryRun, nowMs, isAdmin: op.role === 'admin', by: { uid: op.uid, name: op.name || null } });
     }
     try { await runSanadDispatch({ gatewayConversationId: ctx.conversationId }); }
     catch { sanadLog.error('sanad-activate', 'dispatch deferred'); }

@@ -124,6 +124,29 @@ async function main() {
   assert.equal(incomplete.error, 'model_attempt_incomplete'); assert.equal(provider.calls.length, 2);
   const off = fakeProvider(answer); fakeDb.docs.set('sanad_config/tailor', { modelLayer: false });
   const offResult = await runModelLayer({ db, providers: [off] }, input); assert.equal(offResult.error, 'model_layer_off'); assert.equal(off.calls.length, 0);
+  const diagnostics: string[] = [], originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => { diagnostics.push(args.map(String).join(' ')); };
+  try {
+    await runModelLayer({ db, providers: [off] }, input);
+    await runOrReuseModelLayer({ db, providers: [off] }, input, { ...generated, selectionHash: selection.hash });
+    assert.deepEqual(diagnostics, [], 'ML-1-intentionally-disabled-stays-quiet');
+    for (const failure of [Object.assign(new Error('private customer text'), { name: 'private class name' }),
+      new TypeError('private customer text'), { message: 'private customer text' }]) {
+      let reads = 0;
+      const failingDb = { collection: () => ({ doc: () => ({ get: async () => { reads++; throw failure; } }) }) } as unknown as typeof db;
+      for (const run of [runModelLayer, runOrReuseModelLayer]) {
+        const failed = await run({ db: failingDb, providers: [off] }, input);
+        assert.equal(failed.error, 'model_layer_off', 'ML-1-config-failure-keeps-false-fallback');
+        assert.equal(off.calls.length, 0, 'ML-1-config-failure-zero-model-calls');
+      }
+      assert.equal(reads, 2, 'ML-1-one-config-read-per-run');
+    }
+    assert.equal(diagnostics.length, 6, 'ML-1-config-read-failures-visible');
+    for (const [index, line] of diagnostics.entries()) {
+      const errorClass = index < 2 ? 'Error' : index < 4 ? 'TypeError' : 'unknown';
+      assert.equal(line, `[sanad:cv_model] config_read_failed — {"errorClass":"${errorClass}"}`, 'ML-1-static-code-safe-classification');
+    }
+  } finally { console.warn = originalWarn; }
   const unchanged = attachModelPieces(selection, { ...offResult, promptVersion: MODEL_LAYER_PROMPT_VERSION }, master, brief);
   assert.equal(unchanged.hash, selection.hash);
   assert.deepEqual(selectionToCvV2(master, selection.sections, selection.lang), selectionToCvV2(master, unchanged.sections, unchanged.lang, { generated: unchanged.generated }));

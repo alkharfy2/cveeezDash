@@ -1,8 +1,8 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { initialFunnelState } from '../sanad/funnel/engine';
+import { initialFunnelState, upgradeFunnelState } from '../sanad/funnel/engine';
 import * as p from '../sanad/funnel/onboarding';
-import { toMatchProfile } from '../sanad/funnel/profile';
+import { cardTextAr, toMatchProfile } from '../sanad/funnel/profile';
 import { ONBOARDING_STEPS, type ExtractedProfile } from '../sanad/funnel/types';
 import { SanadMatchProfileSchema } from '../sanad/match/types';
 
@@ -33,14 +33,14 @@ async function main(): Promise<void> {
   for (const [value, inputs] of [
     ['completed', ['١', 'اديت', 'خلصت جيش', 'ادي الخدمه', 'أدّيت الخدمة']],
     ['exempted', ['٢', 'معفي', 'إعفاء نهائي']], ['temporary_exemption', ['٣', 'إعفاء مؤقت']],
-    ['postponed', ['٤', 'مؤجل', 'تأجيل']], ['not_applicable', ['٥', 'مش منطبق', 'بنت', 'أنثى']],
+    ['postponed', ['٤', 'مؤجل', 'تأجيل']], ['not_applicable', ['٥', 'مش منطبق', 'مش منطبق عليا', 'بنت', 'أنثى']],
   ] as const) values(p.parseMilitary, [...inputs], value);
-  invalid(p.parseMilitary, ['6', 'لسه']);
+  invalid(p.parseMilitary, ['6', 'لسه', 'مش اديت', 'مش معفي', 'مش مؤجل', 'مأديتش', 'لسه ماخلصتش', 'اديت بس مش معفي']);
   for (const [value, inputs] of [
     ['immediate', ['١', 'فوراً', 'حالا', 'على طول']], ['two_weeks', ['٢', 'أسبوعين']],
     ['one_month', ['٣', 'خلال شهر']], ['more', ['٤', 'أكتر من شهر']],
   ] as const) values(p.parseNotice, [...inputs], value);
-  invalid(p.parseNotice, ['5', 'بعدين']);
+  invalid(p.parseNotice, ['5', 'بعدين', 'مش فورا', 'مش شهر', 'مش اسبوعين', 'مش اكتر من شهر', 'شهر او اسبوعين']);
   console.log('✓ residency, restriction, military and notice parsers');
 
   values(p.parseSalary, ['8000', '٨٠٠٠', '۸۰۰۰', '8 آلاف', '8 الاف', '8 الف', '8 أَلْف', '8k', '8 k', '8,000', '8٬000', '8.000', '8000-10000', '٨٠٠٠–١٠٠٠٠', '8k-10k'], 8000);
@@ -63,13 +63,14 @@ async function main(): Promise<void> {
   invalid(p.parseSalary, ['8.5', '٨٫٥', '8.5 جنيه', '٨٫٥ egp', '8.5.5 الف', '8.0001k', '8,00 جنيه', '1000.001 الف', '8000 usd']);
   console.log('✓ salary currencies, decimal thousands and ranges; bare decimals and malformed amounts rejected');
   invalid(p.parseSalary, ['', 'فلوس', '-1', '1000001', '8 million', '10000-8000', '8000foo', 'Infinity']);
-  values(p.parseCurrentEmployer, ['لا', 'لأ', 'مش شغال', 'مش شغالة', 'لا مش شغال'], null);
+  values(p.parseCurrentEmployer, ['لا', 'لأ', 'مش شغال', 'مش شغالة', 'لا مش شغال', 'لا انا عاطل', 'لا أنا عاطلة', 'مفيش', 'لا مفيش'], null);
   values(p.parseCurrentEmployer, [' Acme '], 'Acme');
   values(p.parseCurrentEmployer, ['x'.repeat(130)], 'x'.repeat(120));
-  invalid(p.parseCurrentEmployer, ['', 'x', 'اه', 'أه', 'ايوه', 'أيوه', 'نعم', 'yes', 'YES', 'ok', ' OK ']);
+  invalid(p.parseCurrentEmployer, ['', 'x', 'اه', 'أه', 'ايوه', 'أيوه', 'نعم', 'yes', 'YES', 'ok', ' OK ', 'ايوه كده', 'لا شكرا']);
   values(p.parseCurrentEmployer, ['Yes Company'], 'Yes Company');
   values(p.parseCurrentEmployer, ['OK Industries'], 'OK Industries');
-  values(p.parseExcluded, ['لا', 'لأ', 'مفيش', 'لا مفيش'], []);
+  values(p.parseExcluded, ['لا', 'لأ', 'مفيش', 'لا مفيش', 'لا شكرا', 'لأ شكراً'], []);
+  values(p.parseExcluded, ['لا شكرا للصناعة، No Company، مش شغال للتجارة'], ['لا شكرا للصناعة', 'No Company', 'مش شغال للتجارة']);
   values(p.parseExcluded, ['ألف، باء, جيم؛ دال; هاء/واو\n زاي و حاء'], ['ألف', 'باء', 'جيم', 'دال', 'هاء', 'واو', 'زاي', 'حاء']);
   const names = Array.from({ length: 21 }, (_, i) => `Company ${i}`);
   values(p.parseExcluded, [names.join(',')], names.slice(0, 20));
@@ -87,6 +88,24 @@ async function main(): Promise<void> {
   assert.equal(p.nextStep(state, 'residency'), 'military'); // gender is not confirmed yet
   assert.deepEqual(state, before);
   state.profileConfirmedAtMs = 0;
+  // Legacy confirmations never covered the model's demographics.
+  const legacy = structuredClone(state);
+  delete legacy.profileDemographics;
+  legacy.onboarding = { step: 'notice', retries: 0, answers: { militaryStatus: 'not_applicable' } };
+  assert.equal(upgradeFunnelState(legacy).onboarding?.answers.militaryStatus, null);
+  assert.equal(legacy.onboarding.answers.militaryStatus, 'not_applicable', 'migration is pure');
+  assert.equal(p.nextStep(state, 'residency'), 'military');
+  assert.equal(p.skippedAnswers(state).militaryStatus, undefined);
+  assert.equal(toMatchProfile(state, 'id')?.gender, null);
+  assert.equal(toMatchProfile(state, 'id')?.nationality, null);
+  state.profile!.militaryStatus = 'exempted';
+  assert.equal(toMatchProfile(state, 'id')?.militaryStatus, null);
+  state.profile!.militaryStatus = null;
+  const card = cardTextAr(state.profile!);
+  for (const line of ['النوع: أنثى', 'الجنسية: مصري', 'موقف الجيش: مش معروف']) assert.ok(card.includes(line));
+  state.profileDemographics = { gender: 'female', militaryStatus: null, nationality: 'EG', confirmed: false };
+  assert.equal(p.nextStep(state, 'residency'), 'military');
+  state.profileDemographics.confirmed = true;
   state.onboarding = { step: 'residency', retries: 0, answers: {} };
   assert.equal(p.nextStep(state, 'residency'), 'notice');
   assert.equal(p.nextStep(state, 'salary'), 'excluded');
@@ -97,6 +116,8 @@ async function main(): Promise<void> {
   assert.equal(p.nextStep(state, 'apply_consent'), null);
   assert.equal(state.onboarding.answers.militaryStatus, 'not_applicable');
   assert.equal(state.onboarding.answers.currentEmployer, 'Acme');
+  state.onboarding.answers.militaryStatus = null;
+  assert.equal(toMatchProfile(state, 'id')?.militaryStatus, null, 'an unknown onboarding answer overrides the CV');
   for (const step of ONBOARDING_STEPS) assert.ok(p.questionFor(step));
   const mapped = toMatchProfile(state, 'id'); assert.ok(mapped);
   assert.ok(SanadMatchProfileSchema.safeParse(mapped).success);

@@ -49,6 +49,17 @@ export default function SanadDailyPage() {
     } catch { setError('تعذر حفظ الإعداد. حدّث البيانات وحاول تاني.'); }
     finally { saving.current = false; setBusy(false); }
   };
+  const decideSuppression = async (suppressionId: string, action: 'confirm' | 'release') => {
+    if (saving.current) return;
+    saving.current = true; setBusy(true); setError('');
+    try {
+      const response = await apiFetch('/api/sanad/daily', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ suppressionId, action }) });
+      if (!response.ok) throw new Error();
+      await load(day);
+    } catch { setError('تعذر حفظ قرار الإيقاف. حدّث البيانات وحاول تاني.'); }
+    finally { saving.current = false; setBusy(false); }
+  };
   const counters: [string, number][] = data ? [
     ['قوائم صباح جاهزة', data.digests.built], ['قوائم صباح متخطّاة', data.digests.skipped], ['قوائم صباح وصلت', data.digests.delivered],
     ['موافقات مستنية الإرسال', data.queue.approvedWaiting], ['إيميلات اتبعتت في اليوم', data.queue.sentToday],
@@ -78,7 +89,12 @@ export default function SanadDailyPage() {
     {busy && <p role="status">جاري التحميل…</p>}
     {data && <>
       <p className="text-sm text-muted-foreground">المعروض ليوم <span dir="ltr">{data.ymd}</span> بتوقيت القاهرة.</p>
+      {data.tariffWarnings.length > 0 && <div role="alert" className="space-y-2 rounded-lg border p-4 text-sm">
+        <p>راجع أسعار مزوّدي الذكاء الاصطناعي: في تسعيرة انتهت أو فاضل عليها 60 يوم أو أقل. أقرب انتهاء ظاهر الأول.</p>
+        {data.tariffWarnings.map(tariff => <p key={tariff.id}><span dir="ltr">{tariff.provider}</span> · آخر صلاحية: <span dir="ltr">{tariff.validUntil}</span></p>)}
+      </div>}
       <Card><CardHeader><CardTitle>التشغيل</CardTitle></CardHeader><CardContent className="space-y-4">
+        {!data.configValid && <p role="alert" className="text-destructive">إعدادات اليوم المحفوظة فيها خطأ. بنستخدم الإعدادات الافتراضية الآمنة، والحلقة اليومية والإرسال والتلقائي وصفحة الحالة موقوفين لحد ما الإعدادات تتصلّح.</p>}
         <div className="flex flex-wrap gap-2"><Badge>{data.runtime.enabled ? 'سند شغّال' : 'سند موقوف'}</Badge>
           <Badge variant="outline">{data.runtime.dryRun ? 'تجربة جافة' : 'تشغيل رطب مسموح'}</Badge>
           <Badge variant="outline">{data.runtime.killed ? 'إيقاف طوارئ' : 'مفيش إيقاف طوارئ'}</Badge></div>
@@ -106,6 +122,18 @@ export default function SanadDailyPage() {
             {Object.entries(value.skippedByReason).length ? Object.entries(value.skippedByReason).map(([reason, count]) => <p key={reason}>{reasons[reason] ?? 'سبب آخر'}: {count}</p>) : <p>مفيش تخطّي.</p>}
           </CardContent></Card>)}
       </div>
+      <Card><CardHeader><CardTitle>مراجعة الإيميلات اللي رجعت</CardTitle></CardHeader><CardContent className="space-y-3">
+        <p className="text-sm">بلاغ العميل بيوقف الإرسال للعنوان ده عنده بس. تأكيد الأدمن بيوقفه عند الكل؛ رفع الإيقاف بيفتحه للكل. المحاكاة بتفضل منفصلة عن العملاء.</p>
+        {data.inboxSuppressions.items.length ? data.inboxSuppressions.items.map(item => <div key={item.id} className="space-y-2 rounded-md border p-3">
+          <p>كود العنوان: <span dir="ltr">{item.id}</span></p>
+          <p>{item.scope === 'test' ? 'محاكاة' : 'عملاء'} · البلاغات: {item.reports} · {item.status === 'confirmed' ? 'إيقاف عام مؤكّد' : 'مستني تأكيد الإيقاف العام'}</p>
+          <div className="flex flex-wrap gap-3">
+            {item.status === 'pending' && <Button disabled={busy} onClick={() => void decideSuppression(item.id, 'confirm')}>أكّد الإيقاف العام</Button>}
+            <Button variant="outline" disabled={busy} onClick={() => void decideSuppression(item.id, 'release')}>ارفع الإيقاف للكل</Button>
+          </div>
+        </div>) : <p>مفيش عناوين مستنية مراجعة.</p>}
+        {data.inboxSuppressions.truncated && <p>المعروض أول 200 عنوان. راجعهم وحدّث البيانات عشان تشوف الباقي.</p>}
+      </CardContent></Card>
       <Card><CardHeader><CardTitle>قائمة المراجعة</CardTitle></CardHeader><CardContent className="space-y-3">
         {data.queue.items.length ? data.queue.items.map((item, index) => <div className="space-y-2 rounded-md border p-3" key={index}>
           <p>{customerLabel(item.customer)}</p><Badge variant="outline">{item.ambiguous ? 'نتيجة غير مؤكدة' : item.reviewReason === 'content_changed_after_approval' ? 'المحتوى اتغيّر بعد الموافقة' : 'مراجعة الفريق'}</Badge>

@@ -10,7 +10,7 @@ const base: JobCheckInput = {
   applyUrl: 'https://eg.linkedin.com/jobs/view/123',
   confidential: false,
   employerDomains: ['acme-eg.com'],
-  corroboration: { sameDomainJobPage: true, curatedKnown: false },
+  corroboration: { sameDomainJobPage: true, curatedKnown: true },
   fresh: true,
   mx: 'ok',
   deobfuscated: false,
@@ -30,8 +30,8 @@ async function main() {
   console.log('✓ recipient: one decision for parser and search results');
 
   // ── Disposition table ──
-  assert.equal(run({}).disposition, 'email_auto', 'own domain + same-domain job page → autopilot allowed');
-  assert.equal(run({ corroboration: { sameDomainJobPage: false, curatedKnown: true } }).disposition, 'email_auto');
+  assert.equal(run({}).disposition, 'email_auto', 'own domain + independent curated trust → autopilot allowed');
+  assert.equal(run({ corroboration: { sameDomainJobPage: false, curatedKnown: true } }).disposition, 'email_auto', 'curated trust does not require a poster-supplied job-page link');
 
   // 1. Money/scam drops, whatever else is true.
   assert.equal(run({ flags: ['fee_request'] }).disposition, 'drop');
@@ -66,9 +66,17 @@ async function main() {
   needs({ applyEmail: 'info@acme-eg.com' }, 'generic_address');
   needs({ applyEmail: 'contact@acme-eg.com' }, 'generic_address');
   needs({ applyEmail: 'acme.hr@gmail.com', employerDomains: ['gmail.com'] }, 'free_mail');
+  // CHK-5: provider aliases and subdomains require approval even with curated trust.
+  for (const alias of ['pm.me', 'gmx.net', 'yahoo.fr', 'yahoo.de', 'yahoo.es', 'tutanota.com', 'tuta.io', 'hey.com', 'qq.com', '163.com']) {
+    for (const domain of [alias, `jobs.${alias}`]) {
+      needs({ applyEmail: `careers@${domain}`, employerDomains: [domain] }, 'free_mail');
+    }
+    assert.equal(run({ applyEmail: `careers@${alias}.acme-eg.com` }).disposition, 'email_auto', 'provider name inside a corporate domain is not free mail');
+  }
   needs({ confidential: true }, 'confidential_employer');
   needs({ fresh: false }, 'not_fresh');
-  // W2: an attacker-controlled employer_website matching the apply domain is NOT authority on its own.
+  // CHK-3: matching poster-supplied website and apply-option hosts never establish independent trust.
+  needs({ corroboration: { sameDomainJobPage: true, curatedKnown: false } }, 'no_recruitment_authority');
   needs({ corroboration: { sameDomainJobPage: false, curatedKnown: false } }, 'no_recruitment_authority');
   needs({ employerDomains: ['other-co.com'] }, 'no_recruitment_authority');
   assert.equal(run({ applyEmail: 'hr@careers.acme-eg.com' }).disposition, 'email_auto', 'a subdomain of the employer domain counts');

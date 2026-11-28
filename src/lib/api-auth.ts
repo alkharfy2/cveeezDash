@@ -5,6 +5,7 @@ import { type AccessConfig } from '@/lib/access/capabilities';
 import { NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import { isFirestoreQuotaError, FIRESTORE_QUOTA_MESSAGE } from '@/lib/firestore-errors';
+import { isSecretEqual } from '@/lib/server/cron-auth';
 
 export const OPERATOR_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 
@@ -36,11 +37,48 @@ interface GuardUser extends AccessConfig { role?: string; name?: string; isActiv
 // authenticated API route, so this one document was re-read on every request the dashboard made —
 // measured at 943 requests per 30 minutes across just the four hottest endpoints, i.e. tens of
 // thousands of reads a day spent re-answering "what is this user's role" for the same handful of
-// people. The TTL bounds how long a role change or a deactivation takes to bite; deactivation is
-// additionally enforced at the Firebase Auth level (the account is disabled), which revokes tokens
-// independently of this cache.
+// people. The TTL bounds user-document role/deactivation changes. Privileged guards also check
+// Firebase Auth revocation/disablement, cached separately for at most the same 60 seconds.
 const guardUserCache = new Map<string, { at: number; value: GuardUser }>();
 const GUARD_USER_TTL_MS = 60_000;
+const guardAuthCache = new Map<string, { at: number; valid: Promise<boolean | null> }>();
+
+async function verifyGuardToken(token: string, checkRevoked: boolean) {
+  // Always verify this token's signature and expiry before trusting its uid or auth_time.
+  const auth = getAdminAuth();
+  const decoded = await auth.verifyIdToken(token);
+  if (!checkRevoked) return decoded;
+
+  const key = `${decoded.uid}:${decoded.auth_time}`;
+  const now = Date.now();
+  let hit = guardAuthCache.get(key);
+  if (!hit || now - hit.at >= GUARD_USER_TTL_MS) {
+    hit = {
+      at: now,
+      valid: auth.verifyIdToken(token, true).then(() => true, (error: unknown) => {
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        return code === 'auth/id-token-revoked' || code === 'auth/user-disabled'
+          || code === 'auth/user-not-found' ? false : null;
+      }),
+    };
+    guardAuthCache.set(key, hit);
+    if (guardAuthCache.size > 500) {
+      for (const [cachedKey, entry] of guardAuthCache) {
+        if (now - entry.at >= GUARD_USER_TTL_MS) guardAuthCache.delete(cachedKey);
+      }
+      // Also bound memory when more than 500 sessions are checked within one TTL.
+      for (const cachedKey of guardAuthCache.keys()) {
+        if (guardAuthCache.size <= 500) break;
+        guardAuthCache.delete(cachedKey);
+      }
+    }
+  }
+  const valid = await hit.valid;
+  // Infrastructure failures deny only this request; the next request must retry Auth.
+  if (valid === null && guardAuthCache.get(key) === hit) guardAuthCache.delete(key);
+  if (!valid) return null;
+  return decoded;
+}
 
 /**
  * Loads the caller's user doc WITHOUT letting an infrastructure failure escape as an uncaught
@@ -72,6 +110,7 @@ async function loadUserDoc(uid: string, fresh = false): Promise<GuardUser | Next
 
 /**
  * Require a logged-in operator (admin / moderator / team_leader / moderator_manager).
+ * Sensitive routes opt into Firebase Auth revocation/disablement checks with checkRevoked.
  *
  * Returns the verified Operator on success, or a NextResponse (401/403) that the
  * caller must return immediately:
@@ -80,12 +119,12 @@ async function loadUserDoc(uid: string, fresh = false): Promise<GuardUser | Next
  *   if (op instanceof NextResponse) return op;
  *   // ...use op.uid / op.name / op.role
  */
-export async function requireOperator(request: Request): Promise<Operator | NextResponse> {
+export async function requireOperator(request: Request, options: { checkRevoked?: boolean } = {}): Promise<Operator | NextResponse> {
   const authHeader = request.headers.get('authorization') || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
   if (!token) return retryableUnauthorized('unauthorized');
 
-  const decoded = await getAdminAuth().verifyIdToken(token).catch(() => null);
+  const decoded = await verifyGuardToken(token, options.checkRevoked === true).catch(() => null);
   if (!decoded?.uid) return retryableUnauthorized('invalid_token');
 
   const data = await loadUserDoc(decoded.uid);
@@ -151,26 +190,22 @@ export async function requireAuthenticatedUser(request: Request): Promise<Operat
 }
 
 /**
- * Read at call time, trimmed: 20 production env values (this one included)
- * carry a trailing CRLF from the paste that set them, and a `===` against the
- * raw value can never match what a caller sends.
- */
-const internalSecret = (process.env.INTERNAL_API_SECRET || '').trim();
-
-/**
  * Like requireOperator, but also accepts a trusted server-to-server secret
  * (INTERNAL_API_SECRET or CRON_SECRET) for routes that may be triggered by
  * cron jobs / internal services in addition to operators.
  */
 export async function requireOperatorOrSecret(request: Request): Promise<Operator | NextResponse> {
+  // Read on every call; trim INTERNAL_API_SECRET to tolerate pasted trailing CRLF.
+  const internalSecret = (process.env.INTERNAL_API_SECRET || '').trim();
+  const cronSecret = process.env.CRON_SECRET;
   const headerSecret =
     request.headers.get('x-internal-auth') ||
     (request.headers.get('authorization') || '').replace('Bearer ', '');
 
-  if (internalSecret && headerSecret === internalSecret) {
+  if (internalSecret && isSecretEqual(headerSecret, internalSecret)) {
     return { uid: 'system', role: 'admin', name: 'System' };
   }
-  if (process.env.CRON_SECRET && headerSecret === process.env.CRON_SECRET) {
+  if (cronSecret && isSecretEqual(headerSecret, cronSecret)) {
     return { uid: 'system', role: 'admin', name: 'System' };
   }
   return requireOperator(request);
@@ -184,13 +219,15 @@ export async function requireOperatorOrSecret(request: Request): Promise<Operato
  * Order: internal/cron secret → operator → the task's assigned designer.
  */
 export async function requireTaskActorOrSecret(request: Request, taskId: string): Promise<Operator | NextResponse> {
+  const internalSecret = (process.env.INTERNAL_API_SECRET || '').trim();
+  const cronSecret = process.env.CRON_SECRET;
   const headerSecret =
     request.headers.get('x-internal-auth') ||
     (request.headers.get('authorization') || '').replace('Bearer ', '');
-  if (internalSecret && headerSecret === internalSecret) {
+  if (internalSecret && isSecretEqual(headerSecret, internalSecret)) {
     return { uid: 'system', role: 'admin', name: 'System' };
   }
-  if (process.env.CRON_SECRET && headerSecret === process.env.CRON_SECRET) {
+  if (cronSecret && isSecretEqual(headerSecret, cronSecret)) {
     return { uid: 'system', role: 'admin', name: 'System' };
   }
 
@@ -229,6 +266,9 @@ export async function requireTaskActorOrSecret(request: Request, taskId: string)
 
 export function invalidateGuardUser(uid: string) {
   guardUserCache.delete(uid);
+  for (const key of guardAuthCache.keys()) {
+    if (key.startsWith(`${uid}:`)) guardAuthCache.delete(key);
+  }
 }
 
 export const requireCapability = createCapabilityGuard({

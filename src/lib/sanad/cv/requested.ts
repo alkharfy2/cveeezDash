@@ -41,7 +41,7 @@ export function answerRequestedFields(brief: JobBrief, ctx: RequestedContext): {
 }
 
 const subjectReferences = new Set(['job title', 'position title', 'position name', 'اسم الوظيفة', 'المسمى الوظيفي',
-  'code', 'job code', 'application code', 'reference', 'reference number', 'ref', 'كود', 'رمز', 'مرجع',
+  'code', 'job code', 'application code', 'reference', 'reference number', 'ref', 'كود', 'رمز', 'مرجع', 'رقم الوظيفة', 'رقم الإعلان',
   'your name', 'applicant name', "applicant's name", 'اسم المتقدم', 'اسم مقدم الطلب', 'اسمك'].map(normalizeVerbatim));
 /** Strip presentation labels/quotes while preserving punctuation inside the literal subject. */
 export function literalSubject(instruction: string): string | null {
@@ -67,7 +67,7 @@ export function subjectSegments(brief: JobBrief, name: Segment | null): Segment[
   const literal = literalSubject(instruction);
   if (literal) return [{ kind: 'job', field: 'subject', text: literal }];
   const title = /job title|position (?:title|name)|اسم الوظيفة|اسم الوظيفه|المسمى الوظيفي/iu.test(instruction);
-  const code = /\b(?:code|reference|ref)\b|كود|رمز|مرجع/iu.test(instruction);
+  const code = /\b(?:code|reference|ref)\b|كود|رمز|مرجع|رقم\s+(?:الوظيفة|الإعلان)/iu.test(instruction);
   const applicant = /(?:applicant(?:['’]s)?|your)\s+name|اسم المتقدم|اسم مقدم الطلب|اسمك/iu.test(instruction);
   const codeValue = brief.requestedFields.find(f => f.kind === 'code' && f.value)?.value;
   if ((!title && !code && !applicant) || (title && !brief.title) || (code && !codeValue) || (applicant && !name)) return null;

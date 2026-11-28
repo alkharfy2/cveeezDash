@@ -10,7 +10,7 @@ import type { MxDeps } from '../jobs/verify';
 import { callStructured, type SanadEnv, type SanadLlmProvider, type SanadStructuredRequest } from '../llm/types';
 import type { RawPosting } from '../sources/types';
 import { conversationRef, validateInboundId } from './store';
-import type { FunnelServices } from './types';
+import { FUNNEL_LIMITS, type FunnelServices } from './types';
 
 export const SANAD_FORWARDS_COLLECTION = 'sanad_forwards';
 export interface ForwardDeps {
@@ -47,7 +47,7 @@ const storedStatus = (value: unknown): value is ForwardStatus =>
 /** Forwards remain private: even a verbatim span may contain the customer's own words. */
 export async function recordForward(deps: ForwardDeps, input: ForwardInput): Promise<ForwardResult> {
   validateInboundId(input.inboundId);
-  conversationRef(deps.db, deps.convId); // Validate before composing the private document id.
+  const customerRef = conversationRef(deps.db, deps.convId); // Validate before composing the private document id.
   const ref = deps.db.collection(SANAD_FORWARDS_COLLECTION).doc(`${deps.convId}_${input.inboundId}`);
   const previous = await ref.get();
   if (previous.exists) {
@@ -62,6 +62,31 @@ export async function recordForward(deps: ForwardDeps, input: ForwardInput): Pro
     if (!bytes) return { ok: false };
     images.push({ mimeType: mime, base64: Buffer.from(bytes).toString('base64') });
   }
+  // Like job-brief's parse attempts: reserve before the model, with a UTC-day reset.
+  // The forward document fences retries (including failed/crashed calls) by inbound id.
+  const reservation = await deps.db.runTransaction(async (tx): Promise<ForwardResult | null> => {
+    const [existing, customer] = await Promise.all([tx.get(ref), tx.get(customerRef)]);
+    if (existing.exists) {
+      const status: unknown = existing.data()?.status;
+      return storedStatus(status) ? { ok: true, status } : { ok: false };
+    }
+    const day = Math.floor(deps.nowMs / 86_400_000);
+    const old = customer.data()?.forwardAttempts;
+    const attempts = old?.day === day ? old.count ?? 0 : 0;
+    if (attempts >= FUNNEL_LIMITS.maxForwardAttemptsPerDay) {
+      // Remember the inbound that owns the one daily notice, so its turn can retry.
+      const noticeInboundId = old.noticeInboundId ?? input.inboundId;
+      if (!old.noticeInboundId) tx.set(customerRef, {
+        forwardAttempts: { day, count: attempts, noticeInboundId },
+      }, { merge: true });
+      return { ok: false, error: 'daily_limit', notify: noticeInboundId === input.inboundId };
+    }
+    tx.set(customerRef, { forwardAttempts: { day, count: attempts + 1, noticeInboundId: null } }, { merge: true });
+    tx.create(ref, { convId: deps.convId, numberHash: deps.numberHash, kind: input.kind,
+      status: 'extracting', atMs: deps.nowMs });
+    return null;
+  });
+  if (reservation) return reservation;
   const result = await callStructured(deps.providers, {
     label: input.kind === 'text' ? 'sanad.forward-extract' : 'sanad.forward-screenshot',
     system: input.kind === 'text' ? textSystem : imageSystem,
@@ -86,11 +111,12 @@ export async function recordForward(deps: ForwardDeps, input: ForwardInput): Pro
   const status: ForwardStatus = scam ? 'rejected' : 'private';
   return deps.db.runTransaction(async tx => {
     const existing = await tx.get(ref);
-    if (existing.exists) {
+    if (!existing.exists) return { ok: false }; // A purge removed the reservation while extraction was in flight.
+    if (existing.data()?.status !== 'extracting') {
       const status: unknown = existing.data()?.status;
       return storedStatus(status) ? { ok: true, status } : { ok: false };
     }
-    tx.create(ref, {
+    tx.set(ref, {
       convId: deps.convId, numberHash: deps.numberHash, kind: input.kind, status, postText,
       disposition: judged.check.disposition, reasons: judged.check.reasons, verbatim,
       ...(input.kind === 'image' ? { fileId: input.file.fileId } : {}), atMs: deps.nowMs,

@@ -54,6 +54,9 @@ async function main() {
   assert.equal(workingHoursBetween(cairo('2026-11-19T10:00:00'), sunday10, NONE), 24);
   assert.equal(workingHoursBetween(cairo('2026-11-20T09:00:00'), cairo('2026-11-21T20:00:00'), NONE), 0, 'a whole weekend counts zero');
   assert.equal(workingHoursBetween(cairo('2026-11-22T00:00:00'), cairo('2026-11-24T00:00:00'), new Set(['2026-11-23'])), 24, 'a holiday counts zero');
+  const jan6 = cairo('2026-01-06T00:00:00'), jan8 = cairo('2026-01-08T00:00:00');
+  assert.equal(judgeFreshness(jan6, jan8).workingHours, 24, 'omitted holidays retain the built-in January 7 holiday');
+  assert.equal(judgeFreshness(jan6, jan8, NONE).workingHours, 48, 'an explicit empty set replaces the built-in holidays');
   const thu = judgeFreshness(iv.earliestMs, sunday10, NONE);
   assert.equal(thu.fresh, true, '«قبل يومين» on Sunday = posted Thursday → 24 working hours');
   // «قبل ٤ أيام» seen on Thursday 12:00 → oldest end Saturday 12:00 → Sun..Thu 12:00 = 108 working hours.
@@ -83,6 +86,11 @@ async function main() {
   assert.deepEqual(p('مدينة ٦ أكتوبر'), ['giza', 'greater_cairo', false]);
   assert.deepEqual(p('الجيزة، قسم العمرانية'), ['giza', 'greater_cairo', false]);
   assert.deepEqual(p('Smart Village'), ['giza', 'greater_cairo', false]);
+  for (const district of ['القطامية', 'القطاميه', 'Katameya', '15 مايو', '١٥ مايو', 'المنيل', 'المطرية', 'التجمع الثالث']) {
+    assert.deepEqual(p(district), ['cairo', 'greater_cairo', false], district);
+  }
+  for (const district of ['فيصل', 'New Giza']) assert.deepEqual(p(district), ['giza', 'greater_cairo', false], district);
+  for (const brand of ['Mivida', 'Sodic', 'ميفيدا', 'سوديك']) assert.deepEqual(p(brand), [null, null, false], brand);
   assert.deepEqual(p('مدينة العبور'), ['qalyubia', 'greater_cairo', false]);
   assert.deepEqual(p('الإسكندرية'), ['alexandria', 'alexandria', false]);
   assert.deepEqual(p('Cairo or 6th of October'), [null, 'greater_cairo', false], 'two governorates, one metro');
@@ -147,6 +155,21 @@ async function main() {
     ['Presales Engineer – Wiring Devices', 'eng_sales'],
     ['Sales & Business Development Engineer – MEP', 'eng_sales'],
     ['MEP Engineer', 'eng_mechanical'],
+    ['Electrical Technician', null],
+    ['Mechanical Foreman', null],
+    ['Electrical Operator', null],
+    ['Mechanical Draftsman', null],
+    ['Electrical Draughtsman', null],
+    ['فني كهرباء', null],
+    ['فورمان ميكانيكا', null],
+    ['مشغل ميكانيكا', null],
+    ['رسام معماري', null],
+    ['Mechanical', 'eng_mechanical'],
+    ['Electrical', 'eng_electrical'],
+    ['Elec Eng', 'eng_electrical'],
+    ['Electrical Technician / Electrical Engineer', 'eng_electrical'],
+    ['Mechanical Foreman / Mechanical Site Engineer', 'eng_mechanical'],
+    ['فني كهرباء / مهندس كهرباء', 'eng_electrical'],
     ['Senior C++ Engineer', null],
     ['Junior Inventory Ordering & Night Audit Travel Agent', null],
     ['Installation Engineer', null],

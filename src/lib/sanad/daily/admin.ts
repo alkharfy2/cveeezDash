@@ -4,7 +4,8 @@ import { nextCairoYmd, readAllocConfig } from '../alloc/config';
 import { allocationCustomerLabel } from '../alloc/presentation';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
-import { readDailyConfig } from './config';
+import { readDailyConfigWithStatus } from './config';
+import { tariffExpiryWarnings } from '../budget/tariffs';
 
 export function validDailyDay(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T12:00:00Z`))
@@ -34,9 +35,9 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     if (other) skippedByReason.other = other;
     return { built, skipped, skippedByReason, delivered };
   }
-  const [config, hours, runtime, digests, summaries, approvedWaiting, sentToday, dryToday, needsReview,
-    ambiguous, kitsDelivered, suppressedAdded, releasesPending, autopilotCustomers, alertCount, reviewRows, alertRows] = await Promise.all([
-    readDailyConfig(db), readAllocConfig(db), readSanadRuntimeFresh(env, db), turns('sanad_digests'), turns('sanad_summaries'),
+  const [configRead, hours, runtime, digests, summaries, approvedWaiting, sentToday, dryToday, needsReview,
+    ambiguous, kitsDelivered, suppressedAdded, releasesPending, autopilotCustomers, alertCount, reviewRows, alertRows, suppressionRows] = await Promise.all([
+    readDailyConfigWithStatus(db), readAllocConfig(db), readSanadRuntimeFresh(env, db), turns('sanad_digests'), turns('sanad_summaries'),
     count(allocations.where('state', '==', 'reserved').where('channel', '==', 'email').where('approvedAtMs', '!=', null)),
     count(range('sanad_allocations', 'consumedAtMs').where('channel', '==', 'email').where('state', '==', 'consumed')),
     count(range('sanad_dry_sends', 'atMs')), count(review), count(review.where('state', '==', 'authorised')),
@@ -46,6 +47,8 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     count(db.collection('sanad_conversations').where('state.autopilot.status', '==', 'on')),
     count(alerts), review.select('convId', 'state', 'reviewReason').limit(200).get(),
     alerts.select('convId').limit(200).get(),
+    db.collection('sanad_suppressed_inboxes').where('status', 'in', ['pending', 'confirmed'])
+      .select('scope', 'reports', 'status').limit(201).get(),
   ]);
   const ids = [...new Set([...reviewRows.docs, ...alertRows.docs].map(r => r.data().convId)
     .filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)))];
@@ -57,18 +60,25 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     rows.forEach(row => labels.set(row.id, allocationCustomerLabel(row.data() as Partial<Conversation> | undefined)));
   }
   const customer = (id: unknown) => typeof id === 'string' ? labels.get(id) ?? allocationCustomerLabel(undefined) : allocationCustomerLabel(undefined);
-  return { ymd, config: { enabled: config.enabled, sendEnabled: config.sendEnabled, autopilotEnabled: config.autopilotEnabled,
+  const { config, valid } = configRead;
+  return { ymd, configValid: valid, config: { enabled: config.enabled, sendEnabled: config.sendEnabled, autopilotEnabled: config.autopilotEnabled,
     statusPageEnabled: config.statusPageEnabled, testScope: config.testScope, digestAtLocal: config.digestAtLocal,
     summaryAtLocal: config.summaryAtLocal, summaryUntilLocal: config.summaryUntilLocal,
     minGapMinutes: config.minGapMinutes, maxGapMinutes: config.maxGapMinutes,
     workStartLocal: hours.workStartLocal, workEndLocal: hours.workEndLocal, ackDeadlineLocal: hours.ackDeadlineLocal },
   runtime: { enabled: runtime.enabled, dryRun: runtime.dryRun, killed: runtime.killed }, digests, summaries,
+  tariffWarnings: tariffExpiryWarnings(Date.now()),
   queue: { approvedWaiting, sentToday, dryToday, needsReview, ambiguous,
     items: reviewRows.docs.map(row => ({ customer: customer(row.data().convId),
       ambiguous: row.data().state === 'authorised',
       reviewReason: row.data().reviewReason === 'content_changed_after_approval' ? 'content_changed_after_approval' : 'manual_review' })),
     truncated: needsReview > reviewRows.size },
   kitsDelivered, bounce: { suppressedAdded, releasesPending }, autopilotCustomers,
+  inboxSuppressions: { items: suppressionRows.docs.slice(0, 200).map(row => ({ id: row.id,
+    scope: row.data().scope === 'test' ? 'test' as const : 'live' as const,
+    reports: typeof row.data().reports === 'number' ? row.data().reports : 0,
+    status: row.data().status === 'confirmed' ? 'confirmed' as const : 'pending' as const })),
+    truncated: suppressionRows.size > 200 },
   alerts: { count: alertCount, items: alertRows.docs.map(row => ({ customer: customer(row.data().convId) })), truncated: alertCount > alertRows.size } };
 }
 export type DailyAdminView = Awaited<ReturnType<typeof dailyAdminView>>;

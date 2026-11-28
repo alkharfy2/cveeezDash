@@ -9,14 +9,14 @@ import type { Subscription } from './types';
 /** pending stays set until commitTurn succeeds. Activation reserves only after this fence clears. */
 export async function deliverExpiryTurn(deps: FunnelTurnDeps, convId: string, nowMs: number): Promise<boolean> {
   const ref = subscriptionRef(deps.db, convId), sub = (await ref.get()).data() as Subscription | undefined;
-  if (!sub?.expiryTurnPending || sub.pendingActivationId || (sub.status !== 'expired' && sub.status !== 'ended')) return false;
+  if (!sub?.expiryTurnPending || (sub.pendingActivationId && !sub.pendingActivationAwaiting) || (sub.status !== 'expired' && sub.status !== 'ended')) return false;
   const transport = await subscriptionTransport(deps.db, sub, deps.env ?? process.env, nowMs);
   if (!transport) return false;
   const turn = await runFunnelTurn({ ...deps, nowMs }, { ...transport, input: { kind: 'expired', atMs: sub.expiredAtMs ?? nowMs } });
   if (turn.status !== 'ok') return false;
   await deps.db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data() as Subscription | undefined;
-    if (current?.expiryTurnPending && !current.pendingActivationId && current.status === sub.status && current.expiredAtMs === sub.expiredAtMs)
+    if (current?.expiryTurnPending && (!current.pendingActivationId || current.pendingActivationAwaiting) && current.status === sub.status && current.expiredAtMs === sub.expiredAtMs)
       tx.update(ref, { expiryTurnPending: false, updatedAtMs: nowMs });
   });
   return true;
@@ -36,7 +36,7 @@ export async function expireDueSubscriptions(deps: FunnelTurnDeps, opts: { nowMs
     try {
       const action = await deps.db.runTransaction(async tx => {
         const sub = (await tx.get(doc.ref)).data() as Subscription | undefined;
-        if (!sub || sub.pendingActivationId || sub.status !== 'active' || sub.endsAtMs === null || sub.endsAtMs > opts.nowMs) return null;
+        if (!sub || (sub.pendingActivationId && !sub.pendingActivationAwaiting) || sub.status !== 'active' || sub.endsAtMs === null || sub.endsAtMs > opts.nowMs) return null;
         const config = await readSanadPlans(deps.db, tx);
         if (expiryDecision(sub, config) === 'extend_guarantee') {
           const next = appendFreePeriod(sub, { kind: 'extension_guarantee', days: config.guarantee.extendStepDays, by: 'system', nowMs: opts.nowMs });
@@ -55,7 +55,7 @@ export async function expireDueSubscriptions(deps: FunnelTurnDeps, opts: { nowMs
 export async function endSubscriptionNow(deps: FunnelTurnDeps, convId: string, opts: { by: string; nowMs: number }) {
   const ended = await deps.db.runTransaction(async tx => {
     const ref = subscriptionRef(deps.db, convId), sub = (await tx.get(ref)).data() as Subscription | undefined;
-    if (!sub || sub.status !== 'active' || sub.pendingActivationId) return false;
+    if (!sub || sub.status !== 'active' || (sub.pendingActivationId && !sub.pendingActivationAwaiting)) return false;
     await releaseSeat(deps.db, tx, sub);
     tx.update(ref, { status: 'ended', endsAtMs: opts.nowMs, expiredAtMs: opts.nowMs, seatHeld: false,
       flags: { ...sub.flags, endedBy: opts.by }, expiryTurnPending: true, updatedAtMs: opts.nowMs });

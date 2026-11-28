@@ -35,6 +35,23 @@ Locations to update, without recording values:
 
 Do not change `SANAD_ENABLED`, `SANAD_DRY_RUN`, or `SANAD_KILL` semantics during this procedure.
 
+## Sanad link-signing key rotation
+
+`SANAD_FILE_LINK_KEY` signs private-file, status and Gmail-connect links and derives Gmail OAuth PKCE verifiers. Routine rotation must preserve old links and in-flight OAuth; no phone-pseudonym migration is needed.
+
+1. [ ] Generate a fresh, base64-encoded key of at least 32 random bytes and a new, unique `SANAD_FILE_LINK_KEY_ID` (1–64 letters, digits, `_` or `-`). Only one previous key is supported: finish any existing overlap before replacing it.
+2. [ ] First stage the new key/ID as `SANAD_FILE_LINK_KEY_PREV` / `SANAD_FILE_LINK_KEY_PREV_ID` on both blue/green slots while keeping the old current pair. Recreate both slots through the documented VPS rollout so each can verify the new key before either starts issuing with it.
+3. [ ] Set the new pair as `SANAD_FILE_LINK_KEY` / `SANAD_FILE_LINK_KEY_ID`, and the old pair as `SANAD_FILE_LINK_KEY_PREV` / `SANAD_FILE_LINK_KEY_PREV_ID`. Roll out to both slots and update their restart environment. Record when the last slot stopped issuing with the old key. Retain the old pair for **at least seven full days after that time** (status links last seven days), and until old-key Gmail OAuth flows have completed or expired; PKCE uses the recorded key ID. Do not roll back to old-key issuance without restarting the overlap clock.
+4. [ ] After the overlap, remove the previous pair from the deployment environment and recreate both slots. Record key IDs, rollout times and retirement only; never key values or bearer URLs.
+
+**Compromise:** do not preserve a compromised key for routine overlap. Replace the current pair and remove compromised current/previous keys from both slots and their restart environment immediately. This deliberately invalidates affected links and in-flight OAuth; users must request fresh links and restart Gmail connection where needed.
+
+## Dispose of bootstrap source secrets
+
+Before running [bootstrap-secrets.ps1](../../deploy/vps/bootstrap-secrets.ps1), restrict the caller-supplied `.env.production.local` (or custom `-EnvSource`) to the provisioning owner using local file permissions/ACLs, outside Git and shared/synced folders. The script consumes this source and removes its temporary upload copy in `finally`; it does not delete the caller-owned source.
+
+After successful bootstrap and verification of the approved secret handoff, delete the local `.env.production.local` (or custom source) and any redundant transfer copies. Keep recovery secrets only in the approved restricted secret store. Moving provisioning from root to a restricted account is separate infrastructure work.
+
 ## Coordinate history scrubbing separately
 
 History rewriting is disruptive and requires an owner-approved window. It rewrites every commit hash after `ede2257` on affected history, including the affected commit itself. Coordinate contributors, CI, open PRs, all branches/tags, other remote refs, forks, worktrees, and cached artifacts before proceeding.

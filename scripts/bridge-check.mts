@@ -4,7 +4,7 @@
  *   npx tsx scripts/bridge-check.mts
  *
  * بيبعت طلب موقّع بـBRIDGE_SHARED_SECRET بتاع السيرفر (بيتقرا عبر SSH من
- * /root/cveeez-dash-generated-secrets.txt — مش من .env المحلي اللي قيمته فاضية)
+ * /opt/cveeez-dash/.env — مش من .env المحلي اللي قيمته فاضية؛ ملف الأسرار القديم في /root اتمسح 28-نوفمبر)
  * بجسم فاضي لـ/api/bridge/cv-generate على cveeez.net:
  *   401 → السر مختلف بين الطرفين (لسه ما اتحطش في Vercel أو ما اتعملش Redeploy)
  *   400 → التوقيع اتقبل ووصلنا لفحص الحمولة = الجسر شغال (والجسم الفاضي اترفض قبل أي توليد)
@@ -19,7 +19,7 @@ const signBody: typeof bridge.signBody = (bridge as { signBody?: typeof bridge.s
 const KEY = process.env.VPS_KEY || join(homedir(), '.ssh', 'mazboot_waha');
 const HOST = process.env.VPS_HOST || 'root@169.58.4.4';
 const site = (process.env.CVEEEZ_SITE_URL_OVERRIDE || 'https://cveeez.net').replace(/\/+$/, '');
-const secret = execFileSync('ssh', ['-i', KEY, '-o', 'BatchMode=yes', HOST, "grep -E '^BRIDGE_SHARED_SECRET=' /root/cveeez-dash-generated-secrets.txt | cut -d= -f2 | cut -d' ' -f1"], { encoding: 'utf8' }).trim();
+const secret = execFileSync('ssh', ['-i', KEY, '-o', 'BatchMode=yes', HOST, "grep -E '^BRIDGE_SHARED_SECRET=' /opt/cveeez-dash/.env | head -n1 | cut -d= -f2- | tr -d '\"\\r'"], { encoding: 'utf8' }).trim();
 if (!/^[0-9a-f]{64}$/.test(secret)) throw new Error('could not read the secret from the VPS');
 const path = '/api/bridge/cv-generate';
 const rawBody = '{}';

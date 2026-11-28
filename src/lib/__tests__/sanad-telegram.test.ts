@@ -57,6 +57,23 @@ async function main() {
     const ok = await fetchTelegramChannel('Test_Jobs_Eg', { baseUrl });
     assert.equal(ok.ok, true);
     assert.equal(ok.messages.length, 3);
+    const warnings: unknown[][] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args); };
+    try {
+      const empty = await fetchTelegramChannel('Test_Jobs_Eg', {
+        fetchImpl: async () => new Response('<div class="changed_markup">PRIVATE_POST_SENTINEL</div>', { status: 200 }),
+      });
+      assert.equal(empty.ok, true);
+      assert.equal(empty.diagnostic, 'empty_preview');
+      assert.deepEqual(empty.messages, [], 'changed markup never manufactures messages');
+      assert.ok(JSON.stringify(warnings).includes('empty_preview'));
+      assert.ok(JSON.stringify(warnings).includes('200'));
+      assert.ok(!JSON.stringify(warnings).includes('PRIVATE_POST_SENTINEL'), 'post text never reaches logs');
+      console.log('✓ empty_preview: HTTP 200 changed markup returns a safe diagnostic without messages');
+    } finally {
+      console.warn = originalWarn;
+    }
     assert.equal((await fetchTelegramChannel('Missing_Channel', { baseUrl })).error, 'http_error');
     for (const bad of ['../etc', 'a b', 'x', 'ok/../../admin']) assert.equal((await fetchTelegramChannel(bad, { baseUrl })).error, 'bad_channel', bad);
     console.log('✓ fetch: allowlisted channel names only; HTTP errors returned, not thrown');

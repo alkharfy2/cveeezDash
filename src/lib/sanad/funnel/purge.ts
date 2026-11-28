@@ -10,6 +10,7 @@ import { initialFunnelState } from './engine';
 import { newSubjectId } from './ids';
 import { SANAD_FORWARDS_COLLECTION } from './forwards';
 import { SANAD_WAITLIST_COLLECTION } from '../plans/store';
+import { REVIEW_ACCESSES } from '../review/queue';
 import { acquireLease, conversationRef, deleteRefs, releaseLease, SANAD_CONVERSATIONS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
   StaleFunnelLease } from './store';
 
@@ -41,14 +42,17 @@ async function purgeGateway(db: Firestore, convId: string, gatewayConversationId
     const snap = await messages.get();
     if (snap.empty) break;
     const batch = db.batch();
+    let updates = 0;
     for (const message of snap.docs) {
       const data = message.data();
+      if (data.content?.purged === true) continue;
       if (reason === 'erasure' && !(data.timestamp?.toMillis() <= requestMs!)) continue;
       batch.update(message.ref, { content: { purged: true }, purgedAt: FieldValue.serverTimestamp(),
         purgeReason: reason, sanadFileId: FieldValue.delete(), 'metadata.profileName': FieldValue.delete() });
-      if (data.content?.purged !== true) count++;
+      updates++;
     }
-    await batch.commit();
+    if (updates) await batch.commit();
+    count += updates;
     messages = messages.startAfter(snap.docs[snap.docs.length - 1]);
   }
   const gatewayRef = db.collection('gateway_conversations').doc(gatewayConversationId);
@@ -214,7 +218,7 @@ Promise<{ files: number; messages: number; gatewayMessages: number }> {
 }
 
 export async function runSanadPurge(deps: PurgeDeps, nowMs: number, opts: { limit?: number; deadlineMs?: number } = {}) {
-  const summary = { retention: 0, erasure: 0, files: 0, gatewayMessages: 0, skippedBusy: 0, errors: 0, gmailRevoked: 0, oauthCleaned: 0 };
+  const summary = { retention: 0, erasure: 0, files: 0, gatewayMessages: 0, skippedBusy: 0, errors: 0, gmailRevoked: 0, oauthCleaned: 0, reviewAccessesCleaned: 0 };
   const attempted = new Set<string>();
   const limit = opts.limit ?? 500;
   const expired = () => opts.deadlineMs !== undefined && Date.now() >= opts.deadlineMs;
@@ -257,5 +261,16 @@ export async function runSanadPurge(deps: PurgeDeps, nowMs: number, opts: { limi
     if (gmail && !expired()) summary.gmailRevoked = await retryPendingRevokes(deps.db, { config: gmail, nowMs, limit: 20 });
     if (!expired()) summary.oauthCleaned = await cleanupOAuthArtifacts(deps.db, nowMs);
   } catch { summary.errors++; sanadLog.error('purge', 'gmail cleanup failed'); }
+  // Metadata-only reviewer access proof expires after 30 days, independently of customer lifecycle.
+  // At most five 200-row batches per run; leave any backlog for the next cron.
+  try {
+    for (let batch = 0; batch < 5 && !expired(); batch++) {
+      const snap = await deps.db.collection(REVIEW_ACCESSES).where('atMs', '<', nowMs - 30 * DAY_MS).limit(200).get();
+      if (snap.empty) break;
+      await deleteRefs(deps.db, snap.docs.map(doc => doc.ref));
+      summary.reviewAccessesCleaned += snap.size;
+      if (snap.size < 200) break;
+    }
+  } catch { summary.errors++; sanadLog.error('purge', 'review access cleanup failed'); }
   return summary;
 }

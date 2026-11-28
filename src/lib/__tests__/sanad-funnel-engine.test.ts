@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
-import { cardTextAr, handoffNoteAr } from '../sanad/funnel/profile';
+import { cardTextAr, handoffNoteAr, toMatchProfile } from '../sanad/funnel/profile';
 import type { ExtractedProfile, ExtractOutcome, FunnelInput, FunnelServices, FunnelStage, FunnelState, InboundFile, InboundKind, PreviewResult, StepResult } from '../sanad/funnel/types';
 import { SanadMatchProfileSchema } from '../sanad/match/types';
 import { isSyntheticFixtureText, SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
@@ -30,6 +30,7 @@ interface Config {
   voice?: Awaited<ReturnType<FunnelServices['transcribe']>>;
   forward?: Awaited<ReturnType<FunnelServices['recordForward']>>;
   price?: string | null; shift?: boolean; throws?: (keyof FunnelServices)[];
+  controlDelivered?: boolean;
 }
 function fake(config: Config = {}): { services: FunnelServices; calls: { name: keyof FunnelServices; args: unknown[] }[] } {
   const calls: { name: keyof FunnelServices; args: unknown[] }[] = [];
@@ -38,6 +39,7 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     if (config.throws?.includes(name)) throw new Error('service unavailable');
   };
   const services: FunnelServices = {
+    async controlQuestionDelivered(...args) { touch('controlQuestionDelivered', ...args); return config.controlDelivered ?? false; },
     async buildMaster() { return { ok: true, hash: 'approved-master', version: 1,
       document: { fileId: 'private-master', fileName: 'CV.pdf', mimeType: 'application/pdf', caption: copy.MASTER_CAPTION } }; },
     async correctMaster() { throw new Error('Use master suite'); },
@@ -75,7 +77,10 @@ function state(stage: FunnelStage = 'awaiting_cv'): FunnelState {
     s.master = { status: 'building', hash: null, version: null, editRounds: 0, failures: 0 };
   }
   s.consent = { version: 'consent-v1', atMs: 2, inboundId: 'consent', reply: '1' };
-  if (stage === 'card' || stage === 'editing') s.profile = structuredClone(extracted);
+  if (stage === 'card' || stage === 'editing') {
+    s.profile = structuredClone(extracted);
+    s.profileDemographics = { gender: extracted.gender, militaryStatus: extracted.militaryStatus, nationality: extracted.nationality, confirmed: false };
+  }
   return s;
 }
 async function run(s: FunnelState, input: FunnelInput, f: ReturnType<typeof fake>): Promise<StepResult> {
@@ -93,6 +98,146 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  // EXT-1: injected female output is displayed but cannot skip military before confirmation.
+  {
+    const mistaken = { ...structuredClone(extracted), gender: 'female' as const, militaryStatus: 'not_applicable' as const };
+    const f = fake({ extract: [{ ok: true, profile: mistaken }] });
+    let r = await run(state(), inbound('', 'pdf', file('pdf')), f);
+    assert.ok(text(r).includes('النوع: أنثى'));
+    assert.equal(r.state.profileDemographics?.confirmed, false);
+    r = await run(r.state, { kind: 'activated', activationId: 'unconfirmed', by: 'staff', atMs: ++clock }, f);
+    r = await run(r.state, inbound('مدينة نصر'), f);
+    r = await run(r.state, inbound('1'), f);
+    assert.equal(text(r), copy.Q_MILITARY);
+    assert.equal(r.state.onboarding?.answers.militaryStatus, undefined);
+  }
+  // EXT-1: old cards and changed model demographics need a fresh, visible confirmation.
+  {
+    const s = state('card'); s.profile!.gender = 'female'; s.profile!.nationality = 'US';
+    s.profileConfirmedAtMs = 4;
+    delete s.profileDemographics;
+    const f = fake();
+    let r = await run(s, inbound('1'), f);
+    assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'buildPreview'), 0);
+    assert.equal(r.state.profileDemographics?.confirmed, false);
+    assert.ok(text(r).includes('النوع: أنثى')); assert.ok(text(r).includes('الجنسية: US'));
+    assert.ok(text(r).includes('موقف الجيش: أديت الخدمة'));
+    assert.equal(toMatchProfile(r.state, 'id')?.gender, null);
+    assert.equal(toMatchProfile(r.state, 'id')?.militaryStatus, null);
+    assert.equal(toMatchProfile(r.state, 'id')?.nationality, null);
+    const activated = await run(r.state, { kind: 'activated', activationId: 'legacy', by: 'staff', atMs: ++clock }, f);
+    let o = await run(activated.state, inbound('مدينة نصر'), f);
+    o = await run(o.state, inbound('1'), f);
+    assert.equal(text(o), copy.Q_MILITARY);
+    r = await run(r.state, inbound('1'), f);
+    assert.equal(r.state.profileDemographics?.confirmed, true);
+    assert.equal(count(f, 'buildPreview'), 1);
+    // A changed value cannot inherit even a new card's earlier confirmation.
+    r.state.profile!.gender = 'male';
+    assert.equal(toMatchProfile(r.state, 'id')?.gender, null);
+  }
+  // ONB-3/4: unclear commitments stay unknown and re-ask without AI calls.
+  for (const [step, answer, key, question] of [
+    ['military', 'مش اديت', 'militaryStatus', copy.Q_MILITARY],
+    ['military', 'لسه ماخلصتش', 'militaryStatus', copy.Q_MILITARY],
+    ['notice', 'مش فورا', 'noticePeriod', copy.Q_NOTICE],
+    ['notice', 'مش شهر', 'noticePeriod', copy.Q_NOTICE],
+  ] as const) {
+    const s = state('onboarding'); s.onboarding = { step, retries: 0, answers: {} };
+    const f = fake(); const r = await run(s, inbound(answer), f);
+    assert.equal(r.state.onboarding?.answers[key], null);
+    assert.equal(r.state.onboarding?.step, step);
+    assert.equal(text(r), copy.ONBOARDING_REASK_PREFIX + question); noAi(f);
+  }
+  // STOP: long pasted text asks once; only the next written answer to a delivered question executes it.
+  for (const [command, kind, question] of [['delete my data', 'erasure', copy.CONFIRM_ERASURE],
+    ['stop messages', 'stop', copy.CONFIRM_STOP]] as const) {
+    const pasted = `محاسب خبرة خمس سنين في القاهرة وبشتغل على Excel وOdoo. `.repeat(3) + `"${command}"`;
+    const original = state('paywall'); original.profile = structuredClone(extracted);
+    const f = fake({ controlDelivered: true, price: 'السعر التجريبي' });
+    const prompted = await run(original, inbound(pasted), f);
+    assert.equal(prompted.state.stage, 'confirming_control'); assert.equal(prompted.state.pendingControl?.kind, kind);
+    assert.deepEqual(prompted.replies, [{ kind: 'text', text: question }]);
+    assert.equal(prompted.erase, false); assert.equal(prompted.state.stoppedAtMs, null);
+    assert.deepEqual(prompted.state.profile, original.profile); noAi(f);
+    const paused = await run(prompted.state, { kind: 'summary', summaryId: 'daily', atMs: ++clock }, f);
+    assert.deepEqual(paused.replies, []); assert.deepEqual(paused.state.pendingControl, prompted.state.pendingControl);
+    for (const answer of ['1', 'أيوه']) {
+      const confirmed = await run(prompted.state, inbound(answer), f);
+      assert.equal(confirmed.state.stage, kind === 'stop' ? 'stopped' : 'erased');
+      assert.equal(confirmed.erase, kind === 'erasure'); assert.equal(confirmed.state.pendingControl, null);
+      assert.equal(text(confirmed), kind === 'stop' ? copy.STOPPED : copy.ERASED);
+      if (kind === 'erasure') assert.equal(confirmed.state.profile, null);
+      else assert.equal((await run(confirmed.state, inbound('عايز شغل'), f)).state.stage, 'stopped');
+    }
+    const declined = await run(prompted.state, inbound('بكام'), f);
+    assert.equal(declined.state.stage, 'paywall'); assert.equal(declined.state.pendingControl, null);
+    assert.equal(declined.erase, false); assert.equal(declined.state.stoppedAtMs, null);
+    assert.deepEqual(declined.state.profile, original.profile);
+    assert.equal(count(f, 'priceTextAr'), 1, 'other reply is processed normally');
+    const later = await run(declined.state, inbound('1'), f);
+    assert.equal(later.erase, false); assert.equal(later.state.stoppedAtMs, null);
+    const undelivered = await run(prompted.state, inbound('1'), fake());
+    assert.equal(undelivered.erase, false); assert.equal(undelivered.state.stoppedAtMs, null);
+    assert.equal(undelivered.state.pendingControl, null);
+    for (const patch of [{ atMs: prompted.state.pendingControl!.atMs }, { id: prompted.state.pendingControl!.inboundId }]) {
+      const input = inbound('1'); assert.equal(input.kind, 'inbound');
+      if (input.kind !== 'inbound') throw new Error('Expected inbound');
+      Object.assign(input.message, patch);
+      const unbound = await run(prompted.state, input, f);
+      assert.equal(unbound.erase, false); assert.equal(unbound.state.stoppedAtMs, null);
+    }
+    const voice = fake({ voice: { ok: true, text: pasted } });
+    const transcript = await run(state(), inbound('', 'voice', file('voice')), voice);
+    assert.equal(text(transcript), question); assert.equal(transcript.erase, false);
+    assert.equal(transcript.state.stage, 'confirming_control');
+    assert.equal(count(voice, 'extractCv'), 0);
+    for (const barrier of ['stopped', 'erased'] as const) {
+      const protectedState = { ...prompted.state, stage: barrier, stoppedAtMs: barrier === 'stopped' ? clock : null };
+      const result = await run(protectedState, inbound('1'), f);
+      assert.equal(result.erase, false); assert(!result.events.some(e => e.name === 'stopped' || e.name === 'erased'));
+    }
+    const taken = await run(prompted.state, { kind: 'human_took_over', by: 'staff', atMs: ++clock }, f);
+    assert.equal(taken.state.pendingControl, null); assert.equal(taken.state.stage, original.stage);
+    assert.equal((await run(taken.state, inbound('1'), f)).erase, false);
+  }
+  for (const command of ['stop please', 'بطل', 'امسح بياناتي', 'مش عايز رسائل تاني منكم',
+    'لو سمحت وقف الرسائل خلاص', 'please stop sending me this']) {
+    const f = fake(); const r = await run(state(), inbound(command), f);
+    assert.equal(r.state.stage, command === 'امسح بياناتي' ? 'erased' : 'stopped');
+    assert.equal(r.state.pendingControl, null);
+    assert.equal(text(r), command === 'امسح بياناتي' ? copy.ERASED : copy.STOPPED); noAi(f);
+  }
+  for (const mention of ['السيرة مكتوب فيها امسح بياناتي', 'the sample says delete my data']) {
+    const original = state('paywall'); original.profile = structuredClone(extracted);
+    const f = fake({ controlDelivered: true });
+    const prompted = await run(original, inbound(mention), f);
+    assert.equal(prompted.state.stage, 'confirming_control');
+    assert.equal(prompted.state.pendingControl?.kind, 'erasure');
+    assert.equal(text(prompted), copy.CONFIRM_ERASURE);
+    assert.equal(prompted.erase, false); assert.deepEqual(prompted.state.profile, original.profile); noAi(f);
+    const confirmed = await run(prompted.state, inbound('1'), f);
+    assert.equal(confirmed.erase, true); assert.equal(confirmed.state.stage, 'erased');
+    assert.equal(confirmed.state.profile, null); assert.equal(confirmed.state.pendingControl, null);
+  }
+  console.log('✓ STOPFIX: short explicit phrases stop immediately; short erasure mentions confirm before erasing');
+  {
+    const active = state('active'); active.paid = { activationId: 'paid', atMs: 3, by: 'staff' };
+    const f = fake();
+    f.services.summary = async () => { throw new Error('Pending confirmation must pause summaries'); };
+    f.services.digestItems = async () => { throw new Error('Pending confirmation must pause digests'); };
+    const prompted = await run(active, inbound('ملاحظات من الشغل السابق '.repeat(5) + 'stop messages'), f);
+    for (const input of [{ kind: 'summary' as const, summaryId: 'summary', atMs: ++clock },
+      { kind: 'digest' as const, digestId: 'digest', atMs: ++clock },
+      { kind: 'gmail_connected' as const, email: 'fake@example.test', atMs: ++clock }]) {
+      const paused = await run(prompted.state, input, f);
+      assert.equal(paused.replies.length, 0); assert.equal(paused.state.stage, 'confirming_control');
+    }
+    const normal = await run(prompted.state, inbound('لا'), f);
+    assert.equal(normal.state.stage, 'active'); assert.equal(normal.state.pendingControl, null);
+    assert.equal(normal.state.stoppedAtMs, null); assert.equal(normal.erase, false);
+  }
+  console.log('✓ STOP: long messages confirm once, delivered written yes executes, other replies resume, barriers persist');
   // Phase G: entitlement lapses without losing the historical activation.
   {
     const active = state('active'); active.profile = structuredClone(extracted); active.profileConfirmedAtMs = 4;
@@ -239,7 +384,7 @@ async function main(): Promise<void> {
     assert.equal(r.state.stage, 'consent'); assert.equal(r.state.consent, null); assert.ok(r.state.paid); noAi(f);
     r = await run(r.state, inbound('موافق'), f);
     assert.equal(r.state.stage, 'onboarding'); assert.equal(text(r), copy.Q_RESIDENCY);
-    assert.equal(r.consents[0].version, 'consent-v1'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
+    assert.equal(r.consents[0].version, 'consent-v2'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
   }
   for (const stage of ['onboarding', 'active'] as const) {
     const s = state(stage); s.consent = null; s.paid = { activationId: 'early', by: 'staff', atMs: 1 };
@@ -739,9 +884,26 @@ async function main(): Promise<void> {
   {
     const f = fake({ corrections: [{ ok: false, error: 'budget_exhausted' }] });
     const r = await run(state('card'), inbound('تعديل الخبرة'), f); assert.equal(r.state.editRounds, 0); assert.equal(r.state.stage, 'card');
-    const failed = fake({ corrections: [{ ok: false, error: 'unavailable' }] });
-    assert.equal((await run(state('card'), inbound('تعديل الخبرة'), failed)).state.stage, 'editing');
   }
+  // E-2: repeated outages preserve the remaining round; invalid answers still use it.
+  for (const error of ['unavailable', 'no_provider', 'budget_exhausted'] as const) {
+    const f = fake({ corrections: Array.from({ length: 4 }, () => ({ ok: false as const, error })) });
+    let current = state('editing'); current.editRounds = 2;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const r = await run(current, inbound('خبرتي ست سنين'), f);
+      assert.equal(r.state.editRounds, 2); assert.equal(r.handoff, null);
+      assert.equal(text(r), error === 'budget_exhausted' ? copy.FREE_BUSY : copy.EDIT_FAILED);
+      assert.equal(r.state.stage, 'editing'); assert.deepEqual(r.state.profile, current.profile);
+      current = r.state;
+    }
+    assert.equal(count(f, 'applyCorrection'), 4);
+    const invalid = fake({ corrections: [{ ok: false, error: 'invalid_output' }] });
+    const r = await run(current, inbound('خبرتي ست سنين'), invalid);
+    assert.equal(r.state.editRounds, 3); assert.equal(text(r), copy.EDIT_FAILED);
+    const capped = await run(r.state, inbound('خبرتي سبع سنين'), invalid);
+    assert.equal(capped.handoff?.reason, 'edit_rounds'); assert.equal(count(invalid, 'applyCorrection'), 1);
+  }
+  console.log('✓ edit outages preserve rounds and invalid correction answers consume a round');
   console.log('✓ confirmation, projected preview contacts, correction caps and replacement claims');
 
   for (const [entry, reason] of [['اه', 'subscribe'], ['دفعت', 'payment'], ['بكام', 'price']] as const) {
@@ -794,6 +956,7 @@ async function main(): Promise<void> {
 
   {
     const f = fake(); const s = structuredClone(paywall!); s.profile!.gender = 'female'; s.profile!.currentEmployer = 'Acme';
+    s.profileDemographics = { gender: 'female', militaryStatus: s.profile!.militaryStatus, nationality: s.profile!.nationality, confirmed: true };
     const activation: FunnelInput = { kind: 'activated', activationId: 'a1', by: 'staff', atMs: ++clock };
     let r = await run(s, activation, f);
     assert.deepEqual(r.replies.map((p) => p.kind === 'text' ? p.text : p.caption), [copy.ACTIVATED, copy.Q_RESIDENCY]); assert.equal(r.state.stage, 'onboarding');
@@ -892,6 +1055,8 @@ async function main(): Promise<void> {
     [{ forward: { ok: true, status: 'private' } }, copy.FORWARD_ACK, 'private'],
     [{ forward: { ok: true, status: 'rejected' } }, copy.FORWARD_REJECTED, 'rejected'],
     [{ forward: { ok: false } }, copy.FORWARD_FAILED, 'failed'],
+    [{ forward: { ok: false, error: 'daily_limit', notify: true } }, copy.FORWARD_DAILY_LIMIT, 'failed'],
+    [{ forward: { ok: false, error: 'daily_limit', notify: false } }, '', 'failed'],
     [{ throws: ['recordForward'] }, copy.FORWARD_FAILED, 'failed'],
   ] satisfies [Config, string, string][]) {
     for (const kind of ['text', 'image'] as const) {
@@ -930,7 +1095,7 @@ async function main(): Promise<void> {
       const payment = await run(state('active'), inbound(command + '\n' + forwardedPost), paymentFake);
       assert.equal(payment.handoff?.reason, 'payment'); assert.equal(count(paymentFake, 'recordForward'), 0);
     }
-    for (const kind of ['pdf', 'voice', 'file'] as const) {
+    for (const kind of ['pdf', 'file'] as const) {
       const ignored = file(kind === 'file' ? 'pdf' : kind);
       const r = await run(state('active'), inbound('', kind, ignored), f);
       assert.equal(text(r), ''); assert.deepEqual(r.purgeFileIds, [ignored.fileId]);
@@ -939,6 +1104,53 @@ async function main(): Promise<void> {
     const missing = await run(state('active'), inbound('', 'image'), f);
     assert.equal(text(missing), copy.FORWARD_FAILED); assert.equal(count(f, 'recordForward'), 0);
   }
+  // E-V1: active voice uses the consented, budgeted transcription path before any handoff.
+  for (const paid of [false, true]) {
+    const active = state('active');
+    if (paid) active.paid = { activationId: 'paid', atMs: 3, by: 'staff' };
+    const f = fake({ voice: { ok: true, text: 'عندي طلب بخصوص الخدمة' } });
+    const r = await run(active, inbound('', 'voice', file('voice')), f);
+    assert.equal(r.handoff?.reason, 'unclassified'); assert.equal(r.state.owner, 'human');
+    assert.deepEqual(r.replies, [{ kind: 'text', text: copy.HANDOFF_GENERIC }, { kind: 'text', text: copy.ACTIVE_VOICE_CONTROL_HINT }]);
+    assert.deepEqual(f.calls.find(c => c.name === 'transcribe')?.args[1], { pool: paid ? 'paid' : 'free' });
+    assert.equal(count(f, 'transcribe'), 1); assert.equal(count(f, 'claimExtraction'), 0);
+    assert.equal(count(f, 'extractCv'), 0); assert.equal(count(f, 'recordForward'), 0);
+    assert.deepEqual(r.purgeFileIds, []);
+    for (const [command, kind, question] of [['stop please', 'stop', copy.CONFIRM_STOP],
+      ['امسح بياناتي', 'erasure', copy.CONFIRM_ERASURE]] as const) {
+      const control = fake({ voice: { ok: true, text: command } });
+      const stopped = await run(active, inbound('', 'voice', file('voice')), control);
+      assert.equal(stopped.state.stage, kind === 'stop' ? 'stopped' : 'erased');
+      assert.equal(stopped.erase, kind === 'erasure'); assert.equal(stopped.handoff, null);
+      assert.deepEqual(stopped.replies, [{ kind: 'text', text: kind === 'stop' ? copy.STOPPED : copy.ERASED }]);
+      const pasted = 'ملاحظات من الشغل السابق '.repeat(5) + command;
+      const long = fake({ voice: { ok: true, text: pasted }, controlDelivered: true });
+      const prompted = await run(active, inbound('', 'voice', file('voice')), long);
+      assert.equal(prompted.state.stage, 'confirming_control'); assert.equal(prompted.state.pendingControl?.kind, kind);
+      assert.deepEqual(prompted.replies, [{ kind: 'text', text: question }]);
+      assert.equal(prompted.erase, false); assert.equal(prompted.handoff, null);
+      const confirmed = await run(prompted.state, inbound('1'), long);
+      assert.equal(confirmed.state.stage, kind === 'stop' ? 'stopped' : 'erased');
+    }
+    for (const error of ['unavailable', 'no_provider', 'budget_exhausted', 'format', 'too_long'] as const) {
+      const failed = fake({ voice: { ok: false, error } }); const upload = file('voice');
+      const r = await run(active, inbound('', 'voice', upload), failed);
+      assert.deepEqual(r.replies, [{ kind: 'text', text: copy.VOICE_FAILED }]);
+      assert.equal(r.state.stage, 'active'); assert.equal(r.handoff, null);
+      assert.equal(count(failed, 'transcribe'), 1); assert.equal(count(failed, 'claimExtraction'), 0);
+      assert.deepEqual(r.purgeFileIds, [upload.fileId]);
+    }
+    const throwing = fake({ throws: ['transcribe'] }); const upload = file('voice');
+    const failed = await run(active, inbound('', 'voice', upload), throwing);
+    assert.deepEqual(failed.replies, [{ kind: 'text', text: copy.VOICE_FAILED }]);
+    assert.equal(failed.handoff, null); assert.equal(failed.state.stage, 'active');
+    assert.deepEqual(failed.purgeFileIds, [upload.fileId]);
+    const human = { ...active, owner: 'human' as const }; const silent = fake();
+    assert.equal((await run(human, inbound('', 'voice', file('voice')), silent)).replies.length, 0); noAi(silent);
+    const synthetic = { ...active, synthetic: true }; const refused = fake();
+    assert.deepEqual((await run(synthetic, inbound('', 'voice', file('voice')), refused)).replies, [{ kind: 'text', text: copy.WRITE_PLEASE }]); noAi(refused);
+  }
+  console.log('✓ active voice handles controls, confirms long mentions, hands off other requests and asks for text on failure');
   sanadLog.info('test', 'Active forwards use private intake, coded events, file consumption and payment precedence');
 
   for (const [resume, expectedStage, prompt] of [
@@ -971,6 +1183,29 @@ async function main(): Promise<void> {
     // A thrown extraction is an outage: no retry, the busy reply, the claim given back.
     if (method === 'extractCv') { assert.equal(count(f, 'extractCv'), 1); assert.equal(text(r), copy.FREE_BUSY); assert.equal(count(f, 'releaseExtraction'), 1); }
   }
+  // ENG-1: operation and allowlisted class/code survive, with no arbitrary exception or customer text.
+  for (const [error, errorClass, errorCode] of [
+    [Object.assign(new TypeError('private exception body'), { code: 'ETIMEDOUT' }), 'TypeError', 'ETIMEDOUT'],
+    [Object.assign(new Error('private exception body'), { name: 'private exception name', code: 'private exception code' }), 'UnknownError', 'unknown'],
+    ['private thrown text', 'UnknownError', 'unknown'],
+  ] as const) {
+    const lines: string[] = []; const previousWarn = console.warn;
+    console.warn = (...args: unknown[]) => { lines.push(args.map(String).join(' ')); };
+    try {
+      const f = fake(); f.services.applyCorrection = async () => { throw error; };
+      const s = state('editing'); s.editRounds = 2;
+      const r = await run(s, inbound('private customer correction'), f);
+      assert.equal(r.state.editRounds, 2); assert.equal(r.state.stage, 'editing');
+      assert.equal(text(r), copy.EDIT_FAILED); assert.deepEqual(r.state.profile, s.profile);
+      assert.equal(lines.length, 1);
+      assert.ok(lines[0].includes('service_failed'));
+      assert.ok(lines[0].includes('"operation":"applyCorrection"'));
+      assert.ok(lines[0].includes(`"errorClass":"${errorClass}"`));
+      assert.ok(lines[0].includes(`"errorCode":"${errorCode}"`));
+      assert.ok(!lines[0].includes('private')); assert.ok(!lines[0].includes(extracted.summaryAr!));
+    } finally { console.warn = previousWarn; }
+  }
+  console.log('✓ throwing correction services preserve fallback and rounds and log only fixed operation/class/code');
   console.log('✓ human return prompts, service exceptions and immutable state across every tested transition');
 
   // Round 2 — N3: a paid conversation without processing consent is returned to the consent notice.

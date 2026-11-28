@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { ackStateFromIndex, appendAckHistory, isSessionInflight, markSessionInflight, mergeAckIndex,
-  mergeSanadAck, sanadAckLevel, type Ack, type AckState } from '../sanad/gateway/acks';
+  recordSanadAck, registerSanadMessage, mergeSanadAck, sanadAckLevel, type Ack, type AckState } from '../sanad/gateway/acks';
 import { resolveGatewaySendConfig, outboxCairoDay } from '../sanad/gateway/dispatch';
 import { readSanadRuntimeFresh, getSanadRuntime, resetSanadRuntimeCache } from '../sanad/config';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -53,6 +53,24 @@ async function main() {
   const broken = { doc: () => ({ get: async () => { throw new Error('fake offline'); } }) } as unknown as Firestore;
   assert.deepEqual(await readSanadRuntimeFresh(env, broken), { enabled: false, killed: true, dryRun: true });
   assert.equal((await getSanadRuntime({})).enabled, false);
+  // Repeated unknown acks use a bounded negative cache; registration and inflight bypass it.
+  let ackReads = 0;
+  const ackDb = { collection: () => ({ doc: () => ({ get: async () => {
+    ackReads++; return { exists: false };
+  } }) }) } as unknown as Firestore;
+  let ackClock = 200_000;
+  const ackDeps = { db: ackDb, env: { SANAD_ID_PEPPER: 'ack-test-pepper-'.repeat(4) }, now: () => ackClock };
+  const unknown = { session: 'unknown-ack-session', providerMessageId: 'unknown', level: 2 as const, atMs: 200_000 };
+  await recordSanadAck(ackDeps, unknown); await recordSanadAck(ackDeps, unknown);
+  assert.equal(ackReads, 1, 'repeated unknown acknowledgements avoid repeated reads');
+  registerSanadMessage(unknown.session, unknown.providerMessageId, ackDeps.env);
+  await recordSanadAck(ackDeps, unknown); assert.equal(ackReads, 2, 'registration invalidates a cached miss');
+  ackClock += 30_001;
+  await recordSanadAck(ackDeps, unknown); assert.equal(ackReads, 3, 'expired misses repeat the database lookup');
+  markSessionInflight(unknown.session, ackClock);
+  const inflightDb = { ...ackDb, runTransaction: async () => undefined } as unknown as Firestore;
+  await recordSanadAck({ ...ackDeps, db: inflightDb }, unknown);
+  assert.equal(ackReads, 4, 'inflight sessions bypass negative cache');
   console.log('Passed ack mapping, forward merge, bounded history, in-flight window, fresh runtime and send config');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

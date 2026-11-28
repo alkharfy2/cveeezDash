@@ -156,10 +156,18 @@ for (const acronym of ['IT', 'AS', 'OR', 'HR']) {
   assert(r.violations.some(v => v.code === 'model_new_content' && v.token === 'علي'), 'A3-Arabic-name');
 }
 for (const cue of ['No', 'not', 'never', 'without', 'none', 'cannot', "don't", "didn't", "isn't", "n't",
-  'لا', 'لم', 'لن', 'ليس', 'ليست', 'بدون', 'غير', 'عدم', 'ما']) {
+  'لا', 'لم', 'لن', 'ليس', 'ليست', 'بدون', 'غير', 'عدم', 'مش', 'مو', 'مفيش', 'ما عندي', 'ما لدي', 'ما كنت', 'ما استخدمت', 'مافيش', 'ما فيش', 'ما اشتغلتش', 'مااشتغلتش']) {
   const { m, id } = sourceCase(`${cue} experience with SAP.`);
   const r = validateComposed(input([model('Experienced with SAP.', [id])], { master: m }));
   assert(r.violations.some(v => v.code === 'model_negation'), 'A2-source-negation');
+}
+for (const text of ['نفذت ما طلبه الفريق', 'راجعت ما يخص الحسابات', 'ما حققته من نتائج']) {
+  const { m, id } = sourceCase(text);
+  passed('VAL-2-relative-ma-positive-prose', [model(text, [id])], { master: m });
+}
+for (const text of ['مش عندي خبرة', 'ما عندي خبرة', 'ما اشتغلتش', 'مااشتغلتش', 'مافيش خبرة', 'ما فيش خبرة']) {
+  const { m, id } = sourceCase('عندي خبرة اشتغلت');
+  refused('VAL-2-added-Egyptian-negation', [model(text, [id])], 'model_negation', { master: m });
 }
 {
   const { m, id } = sourceCase('Experienced with SAP.');

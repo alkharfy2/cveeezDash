@@ -31,7 +31,19 @@ async function main() {
     ['راسل a@example.com', 'Email a@example.com', 'en'],
     ['اتصل +20 100 000 0000', 'Call +20 100 000 0000', 'en'],
     ['رابط https://example.com/cv', 'Link https://example.com/cv', 'en'],
-    ['Reviewed files', 'راجعت الملفات (Reviewed files)', 'ar'],
+    ['Reviewed files', 'راجعت الملفات', 'ar'],
+    ['Prepared reports', 'أعددت التقارير', 'ar'],
+    ['Well-organized accountant', 'محاسب منظم', 'ar'],
+    ['Has a driving license', 'لديه رخصة قيادة', 'ar'],
+    ['Reviewed payroll and tax reports', 'راجعت تقارير المرتبات والضرائب', 'ar'],
+    ['Worked with Excel and Power BI', 'عملت باستخدام Excel وPower BI', 'ar'],
+    ['Assistant accountant', 'مساعد محاسب', 'ar'],
+    ['Junior accountant', 'محاسب مبتدئ', 'ar'],
+    ['مساعد محاسب', 'Assistant accountant', 'en'],
+    ['محاسب مبتدئ', 'Junior accountant', 'en'],
+    ['Expert accountant', 'محاسب خبير', 'ar'],
+    ['Specialist accountant', 'محاسب متخصص', 'ar'],
+    ['أخصائي محاسبة', 'Accounting specialist', 'en'],
     ['Senior accountant', 'محاسب أول (Senior accountant)', 'ar'],
     ['Manager', 'مدير (Manager)', 'ar'],
     ['Supervisor', 'مشرف (Supervisor)', 'ar'],
@@ -51,11 +63,24 @@ async function main() {
     ['اتصل +20 100 000 0000', 'Call +201000000000', 'en', 'contacts_changed'],
     ['عملت باستخدام Excel', 'Worked with spreadsheets', 'en', 'latin_token_missing'],
     ['عملت باستخدام AutoCAD', 'Worked with Autocad', 'en', 'latin_token_missing'],
+    ['Worked with Excel', 'عملت باستخدام جداول البيانات', 'ar', 'latin_token_missing'],
+    ['Worked with Power BI', 'عملت في التقارير', 'ar', 'latin_token_missing'],
+    ['Earned PMP', 'حصلت على شهادة', 'ar', 'latin_token_missing'],
+    ['Reviewed SQL reports', 'راجعت التقارير', 'ar', 'latin_token_missing'],
+    ['Used WidgetX-2', 'استخدمت أداة إصدار 2', 'ar', 'latin_token_missing'],
     ['راجعت الملفات', 'Reviewed AutoCAD files', 'en', 'new_skill'],
     ['راجعت الملفات', 'Reviewed PMP files', 'en', 'new_certificate'],
     ['محاسب', 'Senior accountant', 'en', 'seniority_upgrade'],
     ['محاسب', 'Manager accountant', 'en', 'seniority_upgrade'],
     ['محاسب', 'Supervisor accountant', 'en', 'seniority_upgrade'],
+    ['مساعد محاسب', 'Accountant', 'en', 'qualifier_missing'],
+    ['محاسب مبتدئ', 'Accountant', 'en', 'qualifier_missing'],
+    ['Assistant accountant', 'محاسب', 'ar', 'qualifier_missing'],
+    ['Junior accountant', 'محاسب', 'ar', 'qualifier_missing'],
+    ['محاسب', 'Expert accountant', 'en', 'seniority_upgrade'],
+    ['محاسب', 'Specialist accountant', 'en', 'seniority_upgrade'],
+    ['Accountant', 'محاسب خبير', 'ar', 'seniority_upgrade'],
+    ['Accountant', 'أخصائي محاسبة', 'ar', 'seniority_upgrade'],
     ['محاسب', 'Bachelor accountant', 'en', 'degree_upgrade'],
     ['محاسب', 'Master accountant', 'en', 'degree_upgrade'],
     ['محاسب', 'PhD accountant', 'en', 'degree_upgrade'],
@@ -66,6 +91,10 @@ async function main() {
     ['محاسب', 'Accountant\u200b', 'en', 'unsafe_text'],
   ];
   for (const [source, text, lang, code] of bad) assert(checkTranslatedClause({ text: source, kind: 'summary' }, text, lang).includes(code), `${source}/${code}`);
+  for (const kind of ['name', 'exp_company', 'edu_institution', 'cert_issuer', 'course_provider', 'project_name'] as const) {
+    assert(checkTranslatedClause({ text: 'Synthetic Person', kind }, 'شخص افتراضي', 'ar').includes('latin_token_missing'), `omitted name/${kind}`);
+    assert.deepEqual(checkTranslatedClause({ text: 'Synthetic Person', kind }, 'شخص افتراضي (Synthetic Person)', 'ar'), [], `retained name/${kind}`);
+  }
   // A8: digits are unchanged, only their percentage/unit roles are swapped.
   assert.deepEqual(checkTranslatedClause({ kind: 'summary', text: 'خفضت التكاليف 10٪ خلال 2 سنة' }, 'Reduced costs 10% over 2 years.', 'en'), []);
   assert.deepEqual(checkTranslatedClause({ kind: 'summary', text: 'خفضت التكاليف 10٪ خلال 2 سنة' }, 'Reduced costs 2% over 10 years.', 'en'), ['percent_changed']);
@@ -94,8 +123,9 @@ async function main() {
   assert(docAfterFailure.translations?.en?.clauses[summaryId].checks.includes('digits_changed'));
   assert.equal(docAfterFailure.translations!.en!.status, 'pending_review');
   const reviewed = await reviewMasterTranslation(db, { ...args, masterHash: master.hash, decision: 'approve', by: 'admin-fixture',
-    edits: { [summaryId]: values['راجعت الملفات'] } });
+    edits: { [summaryId]: values['راجعت الملفات'] }, nowMs: 123 });
   assert(reviewed.ok); assert.equal(reviewed.translation.status, 'approved');
+  assert.equal(reviewed.translation.reviewedAtMs, 123, 'review uses injected timestamp');
   const approvedDoc = mem.docs.get('sanad_cv_masters/translate') as unknown as MasterDoc;
   const translations = approvedMasterTranslations(approvedDoc, 'en'); assert.equal(translations[summaryId].text, 'Reviewed files');
   const selection = tailorFromMaster(master, { ...validationBrief(), language: 'en' }, { years: 1 });
@@ -128,6 +158,20 @@ async function main() {
   const tool = { ...neutral, kind: 'skill' as const, text: 'AutoCAD', lang: 'en' as const };
   assert(!clauseNeedsTranslation(tool, 'ar'));
   selection.lang = 'ar'; refreshSelection(selection, master); assert(!selection.needsTranslation.includes(neutral.id));
+  // Ordinary English prose needs no parenthetical English to pass bilingual approval.
+  const englishRaw = { ...raw, name: 'Synthetic Person', headline: 'Accountant', summary: ['Reviewed files'] };
+  const english = masterFromRaw(englishRaw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, JSON.stringify(englishRaw), true);
+  assert(english.ok);
+  mem.docs.set('sanad_cv_masters/translate-ar', { current: english.master, subjectId: 'synthetic-subject', translations: {} });
+  const arabicValues: Record<string, string> = { 'Synthetic Person': 'شخص افتراضي (Synthetic Person)', Accountant: 'محاسب', 'Reviewed files': 'راجعت الملفات' };
+  const arabicProvider = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: arabicValues[c.text] })) }));
+  const arabicArgs = { convId: 'translate-ar', lang: 'ar' as const };
+  const arabicRequest = await requestMasterTranslation({ db, providers: [arabicProvider], clock: () => 200 }, arabicArgs);
+  assert(arabicRequest.ok); assert(Object.values(arabicRequest.translation.clauses).every(c => !c.checks.length));
+  const arabicReview = await reviewMasterTranslation(db, { ...arabicArgs, masterHash: english.master.hash, decision: 'approve', by: 'admin-fixture', nowMs: 201 });
+  assert(arabicReview.ok && arabicReview.translation.status === 'approved', 'ordinary English prose can be approved in Arabic');
+  const arabicApproved = approvedMasterTranslations(mem.docs.get('sanad_cv_masters/translate-ar') as unknown as MasterDoc, 'ar');
+  assert.equal(arabicApproved[english.master.sections.summary[0]].text, 'راجعت الملفات');
   console.log(`✓ translation: ${bad.length} planted failures, 0 misses; ${clean.length} clean translations; reviews, edits, stale hashes and cache`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

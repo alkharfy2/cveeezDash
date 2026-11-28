@@ -10,10 +10,13 @@ import { gmailMailSender, MAIL_ATTEMPTS } from '../sanad/gmail/sender';
 import { setCustomerKill } from '../sanad/safety/kill';
 import { sealSecret, tokenAad } from '../sanad/gmail/token-crypto';
 import { dailyFixture, env as dailyEnv } from './sanad-daily-fixtures';
+import { cairoAt } from '../sanad/alloc/config';
+import { customerDayKey, scopedKey } from '../sanad/alloc/keys';
+import { summaryGmailReconnectAr } from '../sanad/funnel/copy';
 import { afterMailAttemptWrite, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, fakeKek, startFakeGoogle, type FakeGoogle } from './sanad-gmail-fixtures';
 
-// C3 (L3): the Gmail sender behind the real send queue — at most one Gmail call per application, outages never spend
-// a slot, ambiguous results go to review, staff test items reach only the staff test inbox.
+// C3 (L3): the Gmail sender behind the real send queue — one HTTP call per attempt, only quota refusals retry;
+// outages never spend a slot, ambiguous results go to review, staff test items reach only the staff test inbox.
 const gEnv = { ...dailyEnv, SANAD_GOOGLE_CLIENT_ID: FAKE_CLIENT_ID, SANAD_GOOGLE_CLIENT_SECRET: FAKE_CLIENT_SECRET };
 const SEND = '/gmail/v1/users/me/messages/send';
 const decode = (raw: string) => Buffer.from(raw, 'base64url').toString('utf8');
@@ -27,9 +30,10 @@ async function scenario(name: string, run: (x: { db: Firestore; google: FakeGoog
   let n = 0;
   const connect = async (convId: string, sub = `${2000 + ++n}`) => {
     const refresh = google.seedGrant({ sub, email: `c${sub}@gmail.com` });
-    await db.doc(`${OAUTH.tokens}/${convId}`).set({ ownerId: convId, kind: convId.startsWith('staff_') ? 'staff' : 'customer', subjectId: null,
+    const prior = await readGmailToken(db, convId), conv = (await db.doc(`sanad_conversations/${convId}`).get()).data();
+    await db.doc(`${OAUTH.tokens}/${convId}`).set({ ownerId: convId, kind: convId.startsWith('staff_') ? 'staff' : 'customer', subjectId: conv?.subjectId ?? null,
       status: 'connected', email: `c${sub}@gmail.com`, emailHash: `e${sub}`, subHash: `s${sub}`, scopes: [...SANAD_GMAIL_SCOPES],
-      sealed: await sealSecret(kek, refresh, tokenAad('gmail_refresh', convId)), generation: 1, connectedAtMs: 1, updatedAtMs: 1,
+      sealed: await sealSecret(kek, refresh, tokenAad('gmail_refresh', convId)), generation: (prior?.generation ?? 0) + 1, connectedAtMs: 1, updatedAtMs: 1,
       endedAtMs: null, reason: null } satisfies GmailToken);
     return sub;
   };
@@ -39,6 +43,91 @@ async function scenario(name: string, run: (x: { db: Firestore; google: FakeGoog
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped Gmail send emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+
+  await scenario('429 and quota 403 wait unspent, back off, then use a fresh attempt and send once', async ({ db, google, config, connect }) => {
+    const f = await dailyFixture(db);
+    let nowMs = f.start;
+    const sender = gmailMailSender({ db, config, env: gEnv, now: () => nowMs });
+    for (const [status, reason] of [[429, 'tooManyRequests'], [403, 'rateLimitExceeded'], [403, 'userRateLimitExceeded']] as const) {
+      nowMs = f.start;
+      f.setClock(nowMs);
+      const x = await f.offer(); await connect(x.convId);
+      const approvedAtMs = (await f.allocation(x.a.allocId)).approvedAtMs;
+      const ref = db.doc(`${MAIL_ATTEMPTS}/${x.a.applicationId}`);
+      google.script(SEND, { status, body: { error: { errors: [{ reason }] } } });
+      const calls = google.requests.filter(r => r.path === SEND).length;
+      assert.equal((await f.run(nowMs, { sender })).gmailHeld, 1);
+      const a = await f.allocation(x.a.allocId), refused = (await ref.collection('attempts').doc('1').get()).data()!;
+      assert.deepEqual([a.state, a.approvedAtMs, a.needsReview, a.releaseReason], ['reserved', approvedAtMs, false, null]);
+      assert.equal((await f.sendState(x.convId)).attemptsToday, 0);
+      assert.equal(refused.state, 'retryable_rejection');
+      assert.equal(a.gmailRetryAtMs, nowMs + 5 * 60_000);
+      assert.equal((await db.doc(`sanad_subscriptions/${x.convId}`).get()).data()?.periods[0].guarantee.count, 0);
+      assert.equal((await db.doc(`sanad_alloc_customer_day/${customerDayKey('live', x.convId, f.ymd)}`).get()).data()?.sends, 0);
+      assert.deepEqual((await db.doc(`sanad_alloc_inbox/${scopedKey('live', x.a.inboxKey!)}`).get()).data()?.sends, []);
+      nowMs += 60_000;
+      await f.run(nowMs, { sender });
+      // The sender also enforces backoff if called without the queue's metadata check.
+      assert.equal((await sender.send(x.convId, { applicationId: x.a.applicationId, to: x.a.applyInbox!,
+        subject: 'fake', body: 'fake', scope: 'live', attachment: { fileId: 'fake', fileName: 'CV.pdf', bytes: x.pdf, sha256: mailHash(x.pdf) } },
+      async () => true)).result, 'retryable_rejection');
+      assert.equal(google.requests.filter(r => r.path === SEND).length, calls + 1);
+      nowMs = a.gmailRetryAtMs!;
+      assert.equal((await f.run(nowMs, { sender })).sent, 1);
+      assert.equal((await f.allocation(x.a.allocId)).state, 'consumed');
+      assert.deepEqual((await ref.collection('attempts').doc('1').get()).data(), refused, 'the refused HTTP attempt is never reused');
+      assert.equal((await ref.collection('attempts').doc('2').get()).data()?.state, 'sent');
+      await f.run(nowMs + 60_000, { sender });
+      assert.equal(google.requests.filter(r => r.path === SEND).length, calls + 2);
+    }
+  });
+
+  await scenario('expired grant preserves approval, queues one reconnect summary per generation, and resumes after reconnect', async ({ db, google, config, connect }) => {
+    const f = await dailyFixture(db), x = await f.offer(), sub = await connect(x.convId);
+    const approvedAtMs = (await f.allocation(x.a.allocId)).approvedAtMs;
+    google.grants.get(sub)!.revoked = true;
+    const sender = gmailMailSender({ db, config, env: gEnv });
+    assert.equal((await f.run(f.start, { sender })).gmailHeld, 1);
+    assert.deepEqual((await readGmailToken(db, x.convId))?.reconnectNotice, { generation: 1, summaryId: null });
+    await f.run(f.start + 60_000, { sender });
+    assert.deepEqual([(await f.allocation(x.a.allocId)).state, (await f.allocation(x.a.allocId)).approvedAtMs], ['reserved', approvedAtMs]);
+    assert.equal((await f.sendState(x.convId)).attemptsToday, 0);
+    assert.equal(google.sentRaw.length, 0);
+    await f.summaries(); await f.summaries();
+    const notices = () => db.collection('sanad_outbox').where('convId', '==', x.convId).get();
+    assert.equal((await notices()).docs.filter(d => d.data().text?.includes(summaryGmailReconnectAr())).length, 1);
+    assert.deepEqual((await readGmailToken(db, x.convId))?.reconnectNotice, { generation: 1, summaryId: x.summaryRef.id });
+    await f.summaries(cairoAt('2026-11-24', '19:00'));
+    assert.equal((await notices()).docs.filter(d => d.data().text?.includes(summaryGmailReconnectAr())).length, 1, 'no repeat on the next day');
+    const reconnectedSub = await connect(x.convId);
+    assert.equal((await readGmailToken(db, x.convId))?.reconnectNotice, undefined);
+    assert.equal((await f.run(cairoAt('2026-11-24', '10:00'), { sender })).sent, 1);
+    assert.equal(google.sentRaw.length, 1);
+    google.grants.get(reconnectedSub)!.revoked = true;
+    const freshSender = gmailMailSender({ db, config, env: gEnv });
+    assert.equal((await freshSender.preflight!(x.convId, 'live')).ok, false);
+    assert.deepEqual((await readGmailToken(db, x.convId))?.reconnectNotice, { generation: 2, summaryId: null });
+    await f.summaries(cairoAt('2026-11-25', '19:00')); await f.summaries(cairoAt('2026-11-25', '19:00'));
+    assert.equal((await notices()).docs.filter(d => d.data().text?.includes(summaryGmailReconnectAr())).length, 2, 'a new disconnected grant gets one new notice');
+  });
+
+  await scenario('expired-grant reconnect notices respect STOP, human ownership, and the subject fence', async ({ db, google, config, connect }) => {
+    const f = await dailyFixture(db);
+    for (const control of ['STOP', 'human', 'gateway_STOP', 'gateway_human', 'subject'] as const) {
+      const x = await f.offer(), sub = await connect(x.convId);
+      google.grants.get(sub)!.revoked = true;
+      await f.run(f.start, { sender: gmailMailSender({ db, config, env: gEnv }) });
+      if (control === 'STOP') await x.ref.update({ 'state.stoppedAtMs': f.start, 'state.stage': 'stopped' });
+      if (control === 'human') await x.ref.update({ 'state.owner': 'human' });
+      if (control === 'gateway_STOP') await db.doc(`gateway_conversations/${x.gatewayId}`).update({ 'sanad.stopInboundAtMs': f.start });
+      if (control === 'gateway_human') await db.doc(`gateway_conversations/${x.gatewayId}`).update({ 'sanad.owner': 'human' });
+      if (control === 'subject') await db.doc(`${OAUTH.tokens}/${x.convId}`).update({ subjectId: 'previous-subject' });
+      await f.summaries();
+      const rows = await db.collection('sanad_outbox').where('convId', '==', x.convId).get();
+      assert.equal(rows.docs.filter(d => d.data().text?.includes(summaryGmailReconnectAr())).length, 0, control);
+      assert.equal((await readGmailToken(db, x.convId))?.reconnectNotice?.summaryId, null, 'a suppressed notice stays pending');
+    }
+  });
 
   await scenario('disconnect after preflight before sender token read preserves approval and reconnect sends later', async ({ db, google, config, connect }) => {
     const f = await dailyFixture(db), x = await f.offer(); await connect(x.convId);

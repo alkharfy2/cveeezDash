@@ -25,6 +25,7 @@ test('2000-character apply URL keeps the summary and starts the cover text', asy
     title: 'Synthetic role', employerLabel: 'Synthetic employer', contentHash: 'synthetic-hash', coverText: 'Synthetic cover', applyUrl };
   const caption = kitCaptionAr(kit, kit.n);
   assert(caption.length <= 900); assert(caption.includes(kit.title)); assert(caption.includes(kit.employerLabel));
+  assert(caption.includes('دومين لينك التقديم: example.test'));
   assert(caption.includes('لما تقدّم ابعتلي «قدّمت 7»')); assert(!caption.includes('https://'));
   const state = initialFunnelState({ nowMs: 1, synthetic: true });
   state.stage = 'active'; state.paid = { activationId: 'synthetic', by: 'test', atMs: 1 };
@@ -44,6 +45,42 @@ test('2000-character apply URL keeps the summary and starts the cover text', asy
   assert(cover.kind === 'text'); assert(cover.text.startsWith(`${applyUrl}\n`)); assert(cover.text.includes(kit.coverText));
   assert.equal(cover.kitApplicationId, kit.applicationId);
 });
+
+test('kits remind customers to check requested fields for parsed and unparsed briefs', () => {
+  for (const parseOk of [true, false]) {
+    const master = validationMaster(), brief = { ...validationBrief(), parseOk };
+    const { cover } = composeKit({ master, brief, selection: tailorFromMaster(master, brief, { years: 5 }),
+      years: 5, variantSeed: 'kit-instructions' });
+    const applyUrl = 'https://careers.example.test:8443/apply?role=123#form';
+    const message = kitMessageAr({ kit: { cover, applyUrl } }, 1);
+    assert(message.includes('\nراجع شروط الإعلان قبل ما تقدّم؛ ممكن يكون طالب بيانات أو عنوان معيّن.\n'));
+    assert(message.includes(`دومين لينك التقديم: careers.example.test\n${applyUrl}\n`));
+    assert(message.endsWith(cover.text));
+    assert(!message.includes('لينك مختصر'));
+  }
+});
+
+test('known shorteners show their hostname and a concealed-destination caution without changing the URL', () => {
+  const cover = { segments: [], text: '' };
+  for (const host of ['bit.ly', 'tinyurl.com', 't.co', 'goo.gl', 'cutt.ly', 'rb.gy', 'is.gd', 'ow.ly', 'shorturl.at', 'www.BIT.ly']) {
+    for (const tokenLength of [10, 700, 2000]) {
+      const applyUrl = `https://${host}/apply?token=${'a'.repeat(tokenLength)}`;
+      const message = kitMessageAr({ kit: { cover, applyUrl } }, 2);
+      const caption = kitCaptionAr({ title: 'Role '.repeat(300), employerLabel: 'Employer '.repeat(200), applyUrl }, 2);
+      for (const rendered of [message, caption]) {
+        assert(rendered.includes(`دومين لينك التقديم: ${host.toLowerCase()}\n`));
+        assert(rendered.includes('خد بالك: ده لينك مختصر بيخفي الموقع النهائي؛ اتأكد منه قبل ما تبعت بياناتك.'));
+      }
+      assert(message.includes(`\n${applyUrl}\n`));
+      assert(caption.length <= 900);
+      if (tokenLength === 10) assert(caption.includes(`\n${applyUrl}\n`));
+      else assert(!caption.includes('https://') || caption.includes(`\n${applyUrl}\n`));
+    }
+  }
+  const applyUrl = 'https://bit.ly.example.test/apply';
+  assert(!kitMessageAr({ kit: { cover, applyUrl } }, 2).includes('لينك مختصر'));
+});
+
 for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) for (let j = 0; j < JOB_POST_FIXTURES.length; j++) {
   const master = validationMaster(i), brief = validationBrief(j), selection = tailorFromMaster(master, brief, { years: 5 });
   const args = { master, brief, selection, years: 5, variantSeed: 'kit-fixture' };
@@ -56,7 +93,7 @@ for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) for (let j = 0; j < JOB_POST
   const applyUrl = 'https://example.com/apply';
   const message = kitMessageAr({ kit: { cover, applyUrl } }, 7);
   assert(message.includes(applyUrl)); assert(message.includes('«قدّمت 7»'));
-  assert.equal(message.split('\n\n')[0].split('\n').length, 4);
+  assert.equal(message.split('\n\n')[0].split('\n').length, 6);
   assert(!message.includes('careers@example.com'));
 }
 assert(outputs > 0);

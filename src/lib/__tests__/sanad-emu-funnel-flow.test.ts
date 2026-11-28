@@ -169,7 +169,8 @@ async function main() {
     assert(document.fileUrl); assert(!('fileId' in document));
     assert.equal(verifyFileToken(document.fileUrl.split('/').at(-1)!, env, clock)?.audience, 'staff');
     assert.equal(verifyFileToken(document.fileUrl.split('/').at(-1)!, env, clock + 300_000), null);
-    assert(simStateView(state).cvSource!.every(part => part.fileId === null));
+    // MS-4: the raw CV parts leave the state once the master is approved.
+    assert.equal(state.cvSource, null); assert.equal(simStateView(state).cvSource, null);
     assert.deepEqual(transcript.map(m => m.seq), transcript.map((_, i) => i + 1));
     const eventDocs = await db.collection('sanad_funnel_events').where('convId', '==', convId).get();
     const events = eventDocs.docs.map(d => d.data()).sort((a, b) => a.atMs - b.atMs || a.turnSeq - b.turnSeq || a.eventIndex - b.eventIndex);
@@ -382,7 +383,7 @@ async function main() {
     await assert.rejects(resetSimConversation(db, blobStore, gateway.convId), /Not a simulator/);
     // The fenced worker/runner commit writes document and question as ordered, separate outbox replies.
     const gatewayId = 'gateway-document-test', gatewayState = initialFunnelState({ nowMs: clock, synthetic: true });
-    Object.assign(gatewayState, { stage: 'card', profile: state.profile, profileConfirmedAtMs: clock,
+    Object.assign(gatewayState, { stage: 'card', profile: state.profile, profileConfirmedAtMs: clock, profileDemographics: state.profileDemographics,
       paid: state.paid, consent: state.consent, applyConsent: state.applyConsent,
       cvSource: [{ kind: 'text', text: MASTER_CV_FIXTURES[0].text, fileId: null, mimeType: null, bytes: 0, pages: null, inboundId: 'source', atMs: clock }],
       master: { status: 'building', hash: null, version: null, editRounds: 0, failures: 0 } });

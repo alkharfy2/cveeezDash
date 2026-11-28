@@ -1,5 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { FUNNEL_LIMITS } from './types';
+import { DEFAULT_FREE_PREVIEW_LIMITS, type FreePreviewLimits } from '../plans/types';
 
 export const SANAD_PREVIEWS_COLLECTION = 'sanad_previews';
 interface Identity { numberHash: string; convId: string }
@@ -18,20 +19,21 @@ export async function previewAvailability(db: Firestore, input: Identity): Promi
   return data.convId === input.convId && data.status === 'claimed' ? 'mine' : 'used';
 }
 
-export async function claimExtractionAttempt(db: Firestore, input: Attempt): Promise<ClaimResult> {
+export async function claimExtractionAttempt(db: Firestore, input: Attempt, limits: FreePreviewLimits = DEFAULT_FREE_PREVIEW_LIMITS): Promise<ClaimResult> {
   const ref = refFor(db, input);
   return db.runTransaction(async (tx): Promise<ClaimResult> => {
     const snap = await tx.get(ref);
     const { convId, replacement, nowMs } = input;
     if (!snap.exists) {
+      if (replacement && limits.maxReplacementUploads === 0) return { ok: false, reason: 'replacements' };
       tx.create(ref, { convId, status: 'claimed', attempts: 1, replacements: replacement ? 1 : 0,
         vacancyIds: [], claimedAtMs: nowMs, updatedAtMs: nowMs });
       return { ok: true };
     }
     const data = snap.data()!;
     if (data.convId !== convId || data.status !== 'claimed') return { ok: false, reason: 'used' };
-    if (data.attempts >= FUNNEL_LIMITS.maxExtractionAttempts) return { ok: false, reason: 'attempts' };
-    if (replacement && data.replacements >= FUNNEL_LIMITS.maxReplacementUploads) return { ok: false, reason: 'replacements' };
+    if (data.attempts >= limits.maxExtractionAttempts) return { ok: false, reason: 'attempts' };
+    if (replacement && data.replacements >= limits.maxReplacementUploads) return { ok: false, reason: 'replacements' };
     tx.update(ref, { attempts: data.attempts + 1, replacements: data.replacements + (replacement ? 1 : 0), updatedAtMs: nowMs });
     return { ok: true };
   });

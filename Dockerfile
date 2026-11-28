@@ -45,7 +45,6 @@ ARG NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
 ARG NEXT_PUBLIC_FIREBASE_VAPID_KEY
 ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
 ARG NEXT_PUBLIC_SUPABASE_URL
-ARG NEXT_PUBLIC_FACEBOOK_ACCESS_TOKEN
 ARG NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID
 ARG NEXT_PUBLIC_R2_PUBLIC_URL
 
@@ -65,6 +64,7 @@ WORKDIR /app
 # the Noto packages only cover glyphs outside those files (emoji, CJK).
 # Sanad #43: Poppler is a GPL tool run as a separate process; nothing is linked.
 RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
       chromium fonts-noto-core fonts-noto-color-emoji fonts-liberation \
       ca-certificates poppler-utils \

@@ -16,6 +16,7 @@ const master = (version = 1): MasterReplyOutcome => ({ ok: true, version, hash: 
 function paid(): FunnelState {
   const s = initialFunnelState({ nowMs: 0 });
   Object.assign(s, { stage: 'card', paid: { activationId: 'paid', atMs: 1, by: 'staff' }, profile: structuredClone(profile),
+    profileDemographics: { gender: profile.gender, militaryStatus: profile.militaryStatus, nationality: profile.nationality, confirmed: true },
     profileConfirmedAtMs: 1, consent: { version: 'consent-v1', atMs: 1, inboundId: 'consent', reply: '1' },
     applyConsent: { version: 'apply-v1', atMs: 1, inboundId: 'apply', reply: '1', decision: 'granted' } });
   s.cvSource = [{ kind: 'text', text: SYNTHETIC_CVS[0].text, fileId: null, mimeType: null, bytes: 0, pages: null, inboundId: 'source', atMs: 0 }];
@@ -81,6 +82,18 @@ async function main() {
     const a = await step(r.state, inbound(path === 'card' ? '١ تمام' : 'تمام'), f.services);
     assert.equal(a.state.stage, 'active'); assert.equal(a.state.master?.status, 'approved'); assert.equal(text(a), copy.ONBOARDING_DONE);
     assert(a.events.some(e => e.name === 'master_approved'));
+    assert.equal(a.state.cvSource, null, 'MS4-approval-clears-source');
+    const buildsBeforeReuse = f.calls.filter(call => call === 'build').length;
+    // Legacy returns have no apply consent: renewal must still run onboarding.
+    // Return them from moderator ownership to exercise the approved-master gate instead.
+    const reuseState = structuredClone(a.state);
+    if (path === 'legacy_return') reuseState.owner = 'human';
+    const reuseInput: FunnelInput = path === 'legacy_return'
+      ? { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }
+      : { kind: 'activated', activationId: 'reuse', by: 'staff', atMs: ++clock };
+    const reused = await step(reuseState, reuseInput, f.services);
+    assert.equal(reused.state.stage, 'active', 'MS4-approved-master-reusable-without-source');
+    assert.equal(f.calls.filter(call => call === 'build').length, buildsBeforeReuse);
   }
   // D2: queuing v2 cannot approve it, nor can an inbound older than its eventual dispatch.
   const delayed = fake(), queued = await engineStep(paid(), inbound('1'), delayed.services);
@@ -94,11 +107,20 @@ async function main() {
   await engineStep(queued.state, inbound('1 تمام'), delayed.services);
   assert(!delayed.calls.includes('approve'), 'D2-offer-must-match-current-hash');
   const pdfFailure = fake(); pdfFailure.builds.push({ ok: false, error: 'master_pdf_gate' });
-  assert.equal((await engineStep(paid(), inbound('1'), pdfFailure.services)).handoff?.reason, 'master_pdf_gate', 'D1-gate-handoff');
+  const failedBuild = await engineStep(paid(), inbound('1'), pdfFailure.services);
+  assert.equal(failedBuild.handoff?.reason, 'master_pdf_gate', 'D1-gate-handoff');
+  assert.deepEqual(failedBuild.state.cvSource, paid().cvSource, 'MS4-failed-build-preserves-source');
+  const failedApproval = fake();
+  let unapproved = await step(paid(), inbound('1'), failedApproval.services);
+  failedApproval.services.approveMaster = async () => ({ ok: false, error: 'unavailable' });
+  unapproved = await step(unapproved.state, inbound('1'), failedApproval.services);
+  assert.equal(unapproved.state.stage, 'cv_review');
+  assert.deepEqual(unapproved.state.cvSource, paid().cvSource, 'MS4-failed-approval-preserves-source');
   const f = fake(); let r = await step(paid(), inbound('صح'), f.services);
   f.stale(); f.builds.push(master(2)); r = await step(r.state, inbound('١'), f.services);
   assert.equal(r.state.stage, 'cv_review'); assert.equal(r.state.master?.hash, 'hash2'); assert.equal(r.replies[0].kind, 'document');
   assert(!r.events.some(e => e.name === 'master_approved'));
+  assert.deepEqual(r.state.cvSource, paid().cvSource, 'MS4-stale-approval-preserves-source');
 
   const editing = fake(); r = await step(paid(), inbound('1'), editing.services);
   for (let i = 1; i <= 3; i++) {
@@ -181,6 +203,7 @@ async function main() {
   renewal.setApproved({ hash: 'hash1', version: 1 });
   r = await step(s, { kind: 'activated', activationId: 'renewed', by: 'staff', atMs: ++clock }, renewal.services);
   assert.equal(r.state.stage, 'active'); assert(!renewal.calls.includes('build')); assert.equal(r.replies.length, 1);
+  assert.equal(r.state.cvSource, null, 'MS4-authoritative-approved-master-clears-legacy-source');
   // Legacy state preserves paid/consent/control fields and adds nulls.
   const { cvSource: _source, master: _master, ...old } = paid();
   const upgraded = upgradeFunnelState({ ...old, version: 1 } as unknown as FunnelState);

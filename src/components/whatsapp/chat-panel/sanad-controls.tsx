@@ -68,7 +68,7 @@ export function useSanadControl(conversationId: string | undefined, channel: str
 export function SanadControl({ control, compact = false }: { control: ReturnType<typeof useSanadControl>; compact?: boolean }) {
   const { t, language } = useLanguage(), { data, error, pending, act, activation } = control;
   if (!data) return error === null ? null : <p role="alert" className="break-words text-xs text-destructive">{error || t('inbox.sanad.error')}</p>;
-  const canActivate = !!activation.data && (activation.data.eligible || !!activation.data.pendingActivation);
+  const canActivate = !!activation.data && (activation.data.eligible || !!activation.data.pendingActivation || !!activation.data.activationNotice);
   if (!data.eligible && !data.sanad && !canActivate) return null;
   const chip = sanadSubscriptionChip(activation, t, language);
   const detail = data?.sanad?.handoff?.reason ?? data?.sanad?.stage;

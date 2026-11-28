@@ -32,13 +32,14 @@ import { z } from 'zod';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { McpToolError } from './errors';
 import { assertMcpDocumentId, getCollectionMeta, type McpCollectionMeta } from './registry';
-import { clampLimit, docToJson, guarded } from './serialize';
+import { clampLimit, docToJson, guarded, MCP_SCAN_BUDGET, MCP_SCAN_LIMITED_NOTE } from './serialize';
+import { createMcpVisibilityChecker, isMcpDocumentVisible } from './sanad-policy';
 
 // ────────────────────────────────────────────────────────────────────────────
 // Shared constants
 // ────────────────────────────────────────────────────────────────────────────
 
-/** Hard ceiling on documents pulled in a single tool call (before in-memory filtering). */
+/** Maximum documents in one scan window (before in-memory filtering). */
 const MAX_SCAN = 500;
 
 /**
@@ -253,6 +254,9 @@ interface PageResult {
   scanned: number;
   /** True when the bounded scan was exhausted — more matches may exist beyond it. */
   scanCapped: boolean;
+  hasMore?: boolean;
+  scanLimited?: boolean;
+  note?: string;
 }
 
 interface FetchPageOptions {
@@ -299,33 +303,47 @@ async function fetchPage(opts: FetchPageOptions): Promise<PageResult> {
   }
 
   const fetchCount = opts.wideScan || opts.filter ? MAX_SCAN : Math.min(limit * 2 + 10, MAX_SCAN);
-  const snap = await query.limit(fetchCount).get();
-
   const items: Record<string, unknown>[] = [];
   let lastScannedId: string | null = null;
-  let filledPage = false;
-
-  for (const doc of snap.docs) {
-    lastScannedId = doc.id;
-    if (!opts.includeDeleted && doc.get('deleted') === true) continue;
-    const json = stripAlwaysSecret(docToJson(doc, opts.meta));
-    if (opts.filter && !opts.filter(json, doc)) continue;
-    items.push(opts.project ? opts.project(json) : json);
-    if (items.length >= limit) {
-      filledPage = true;
+  let lastVisibleId: string | null = null;
+  let scanned = 0;
+  let windows = 0;
+  let scanExhausted = false;
+  let scanLimited = false;
+  const isVisible = createMcpVisibilityChecker();
+  do {
+    const windowLimit = Math.min(fetchCount, MCP_SCAN_BUDGET.maxDocuments - scanned);
+    const snap = await query.limit(windowLimit).get();
+    scanned += snap.size;
+    windows++;
+    scanExhausted = snap.size < windowLimit;
+    for (const doc of snap.docs) {
+      lastScannedId = doc.id;
+      if (!await isVisible(doc)) continue;
+      lastVisibleId = doc.id;
+      if (!opts.includeDeleted && doc.get('deleted') === true) continue;
+      const json = stripAlwaysSecret(docToJson(doc, opts.meta));
+      if (opts.filter && !opts.filter(json, doc)) continue;
+      items.push(opts.project ? opts.project(json) : json);
+      if (items.length >= limit) break;
+    }
+    if (lastVisibleId || scanExhausted || opts.meta?.name !== 'gateway_conversations') break;
+    if (windows >= MCP_SCAN_BUDGET.maxWindows || scanned >= MCP_SCAN_BUDGET.maxDocuments) {
+      scanLimited = true;
       break;
     }
-  }
-
-  const scanExhausted = snap.size < fetchCount;
-  const nextCursor = filledPage ? lastScannedId : scanExhausted ? null : lastScannedId;
+    // A private-only window must not expose its final id as a cursor.
+    query = query.startAfter(snap.docs[snap.docs.length - 1]);
+  } while (true);
 
   return {
     count: items.length,
     items,
-    nextCursor,
-    scanned: snap.size,
+    nextCursor: items.length >= limit || !scanExhausted
+      ? (opts.meta?.name === 'gateway_conversations' ? lastVisibleId : lastScannedId) : null,
+    scanned,
     scanCapped: !scanExhausted,
+    ...(scanLimited ? { hasMore: true, scanLimited: true, note: MCP_SCAN_LIMITED_NOTE } : {}),
   };
 }
 
@@ -816,7 +834,9 @@ function registerBusinessTools(server: McpServer): void {
           });
         }
         const gatewayMeta = metaFor('gateway_conversations');
+        const isVisible = createMcpVisibilityChecker();
         for (const d of gatewaySnap.docs) {
+          if (!await isVisible(d)) continue;
           threads.push({
             channel: 'gateway',
             conversationId: d.id,
@@ -974,7 +994,7 @@ function registerInboxTools(server: McpServer): void {
         const meta = metaFor(collectionName);
         const ref = db.collection(collectionName).doc(conversationId);
         const snap = await ref.get();
-        if (!snap.exists) return { found: false, channel, conversationId, collection: collectionName };
+        if (!snap.exists || !await isMcpDocumentVisible(snap)) return { found: false, channel, conversationId, collection: collectionName };
 
         const cap = Math.min(Math.max(noteLimit ?? 20, 1), 100);
         let notes: Record<string, unknown>[] = [];

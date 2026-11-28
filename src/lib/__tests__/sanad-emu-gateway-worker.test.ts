@@ -431,6 +431,36 @@ async function main() {
         if (humanOwned || routingOff) assert.equal((await outbox(n)).length, before);
       } finally { await google.close(); }
     });
+    await scenario('pending selection reaches old eligible work past 100 ineligible/recent rows', async () => {
+      const { pendingGatewayConversations } = await import('../sanad/gateway/pending');
+      await sessionRef.set({ mode: 'transfer_only' });
+      const target = await inbound(9000, 'السلام عليكم');
+      await target.work.update({ createdAtMs: clock - 60_000, atMs: clock - 60_000 });
+      const work = db.collection('sanad_gateway_work'), batch = db.batch();
+      for (let n = 0; n < 330; n++) batch.set(work.doc(`fairness_${n}`), {
+        status: 'pending', session: n < 110 ? 'unconfigured' : session,
+        gatewayConversationId: `ineligible_${n}`, createdAtMs: n < 220 ? clock - 100_000 : clock,
+        ...(n >= 110 && n < 220 ? { nextAttemptAt: clock + 60_000 } : {}),
+      });
+      for (const suffix of ['b', 'a']) batch.set(work.doc(`fairness_tie_${suffix}`), { status: 'pending', session,
+        gatewayConversationId: `tie_${suffix}`, createdAtMs: clock - 50_000 });
+      await batch.commit();
+      for (let tick = 0; tick < 2; tick++) {
+        const selected = await pendingGatewayConversations(db, new Set([session]), clock);
+        assert.equal(selected.groups.has('ineligible_0'), false, 'unconfigured sessions are filtered before the limit');
+        assert.equal(selected.groups.get('ineligible_110'), true, 'future retries remain held');
+        assert.equal(selected.groups.get('ineligible_220'), true, 'recent conversations remain held');
+        const eligible = [...selected.groups].filter(([, held]) => !held).map(([id]) => id);
+        assert(eligible.indexOf('tie_a') < eligible.indexOf('tie_b'), 'equal timestamps use document order');
+        if (tick === 0) {
+          assert.equal(selected.groups.get(id(9000)), false, 'pagination reaches the old eligible conversation');
+          assert(eligible.indexOf(id(9000)) < eligible.indexOf('tie_a'), 'oldest eligible work is first');
+        }
+        for (const conversationId of eligible) if (conversationId === id(9000)) await processConversation(deps, conversationId);
+        assert.equal((await target.work.get()).data()!.status, 'done');
+        assert.equal((await outbox(9000)).length, 1, 'repeated ticks process the conversation only once');
+      }
+    });
     console.log('Passed gateway worker scenarios 1–11, commit-time takeover and private media');
   } finally {
     // This demo project is dedicated to sequential emulator suites, as in funnel-flow.

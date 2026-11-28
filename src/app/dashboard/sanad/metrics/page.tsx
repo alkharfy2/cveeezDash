@@ -15,11 +15,15 @@ const num = (v: number | null, digits = 1) => v == null ? '—' : v.toFixed(digi
 const apiLabels: Record<string, string> = { llm: 'الذكاء الاصطناعي', jsearch: 'بحث الوظايف JSearch', serpapi: 'SerpApi', apify: 'Apify' };
 const kindLabels: Record<string, string> = { sanad_reply: 'ردود سند', sanad_proactive: 'رسايل سند المبادرة', ai_reply: 'ردود الذكاء الاصطناعي للمبيعات',
   campaign: 'الحملات', follow_up: 'المتابعات' };
-function Stat({ title, value, sub, tone }: { title: string; value: string; sub?: string; tone?: 'bad' | 'ok' }) {
+function PartialNote({ truncated }: { truncated: boolean }) {
+  return truncated ? <p className="text-xs text-muted-foreground">النتيجة ناقصة</p> : null;
+}
+function Stat({ title, value, sub, tone, truncated = false }: { title: string; value: string; sub?: string; tone?: 'bad' | 'ok'; truncated?: boolean }) {
   return <Card><CardContent className="space-y-1 p-4">
     <p className="text-sm text-muted-foreground">{title}</p>
     <p className={`text-2xl font-semibold ${tone === 'bad' ? 'text-destructive' : ''}`} dir="ltr">{value}</p>
     {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
+    <PartialNote truncated={truncated} />
   </CardContent></Card>;
 }
 const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`;
@@ -59,25 +63,27 @@ export default function SanadMetricsPage() {
         {data.killCriteria.earlySignalBelow4pct && <p>الردود أو المكالمات أقل من 4% من الإيميلات عند يوم 14: وقّف التقديم التلقائي وراجع السير والاستهداف.</p>}
       </div>}
       <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 xl:grid-cols-4">
-        <Stat title="مشتركين نشطين" value={String(data.subscribers.active)} sub={`من ${data.subscribers.total} اشتركوا قبل كده`} />
+        <Stat title="مشتركين نشطين" value={String(data.subscribers.active)} sub={`من ${data.subscribers.total} اشتركوا قبل كده`} truncated={data.subscribers.truncated} />
         <Stat title="وظايف لكل مشترك (آخر يوم شغل)" value={num(latest?.perSubscriber ?? null)} sub={`الهدف 3 · منها إيميل ${num(latest?.emailPerSubscriber ?? null)}`}
-          tone={latest && (latest.perSubscriber ?? 0) < 3 ? 'bad' : 'ok'} />
-        <Stat title="مكالمة أو انترفيو عند يوم 30" value={pct(data.o2.rate)} sub={`الهدف 40% · ${data.o2.interviewReported} من ${data.o2.denominator} · ${data.o2.unknown} مش معروف`} />
-        <Stat title="تجديد عند يوم 30" value={pct(data.o3.rate)} sub={`الهدف 30% · ${data.o3.renewed} من ${data.o3.denominator} · اللي اشتغلوا مش متسجلين`} />
-        <Stat title="تكلفة الذكاء الاصطناعي لكل مشترك (الشهر)" value={data.o6.llmUsdPerSubscriber == null ? '—' : `$${data.o6.llmUsdPerSubscriber.toFixed(2)}`} sub={scope === 'live' ? 'وقت المودريتور: مش متسجل' : 'بيتحسب للعملاء بس'} />
-        <Stat title="مستني مراجعة جودة" value={String(data.ops.reviewWaiting)} sub={`${data.ops.oldestReviewMs ? `${data.ops.oldestApprox ? 'من آخر 200: ' : ''}أقدم واحد من ${Math.round((data.asOfMs - data.ops.oldestReviewMs) / 3_600_000)} ساعة · ` : ''}العملاء والاختبارات مع بعض`} />
+          tone={latest && (latest.perSubscriber ?? 0) < 3 ? 'bad' : 'ok'} truncated={data.o1.truncated} />
+        <Stat title="مكالمة أو انترفيو عند يوم 30" value={pct(data.o2.rate)} sub={`الهدف 40% · ${data.o2.interviewReported} من ${data.o2.denominator} · ${data.o2.unknown} مش معروف`} truncated={data.o2.truncated} />
+        <Stat title="تجديد عند يوم 30" value={pct(data.o3.rate)} sub={`الهدف 30% · ${data.o3.renewed} من ${data.o3.denominator} · اللي اشتغلوا مش متسجلين`} truncated={data.o3.truncated} />
+        <Stat title="تكلفة الذكاء الاصطناعي لكل مشترك (الشهر)" value={data.o6.llmUsdPerSubscriber == null ? '—' : `$${data.o6.llmUsdPerSubscriber.toFixed(2)}`} sub={scope === 'live' ? 'وقت المودريتور: مش متسجل' : 'بيتحسب للعملاء بس'} truncated={data.o6.truncated} />
+        <Stat title="مستني مراجعة جودة" value={String(data.ops.reviewWaiting)} sub={`${data.ops.oldestReviewMs ? `${data.ops.oldestApprox ? 'من آخر 200: ' : ''}أقدم واحد من ${Math.round((data.asOfMs - data.ops.oldestReviewMs) / 3_600_000)} ساعة · ` : ''}العملاء والاختبارات مع بعض`} truncated={data.ops.truncated} />
         <Stat title="عملاء موقوفين" value={String(data.ops.killedCustomers)} sub="العملاء والاختبارات مع بعض" />
         <Stat title={`رقم 99 النهارده`} value={`${data.number.count}/${data.number.cap}`} sub={data.number.haltedUntilMs && data.number.haltedUntilMs > data.asOfMs ? 'الرقم متوقف بعد أخطاء إرسال' : 'من غير توقف'}
           tone={data.number.haltedUntilMs && data.number.haltedUntilMs > data.asOfMs ? 'bad' : 'ok'} />
       </div>
       <div className="grid grid-cols-1 gap-4 min-[1000px]:grid-cols-2">
         <Card><CardHeader><CardTitle>الوظايف المتوزعة آخر 5 أيام شغل</CardTitle></CardHeader><CardContent>
+          <PartialNote truncated={data.o1.truncated} />
           <table className="w-full text-sm [&_td]:px-2 [&_td]:py-1 [&_th]:px-2"><thead><tr className="text-muted-foreground"><th className="text-start">اليوم</th><th className="text-start">مشتركين</th>
             <th className="text-start">إيميل</th><th className="text-start">ملف تقديم</th><th className="text-start">لكل مشترك</th></tr></thead>
             <tbody>{data.o1.days.map(d => <tr key={d.ymd} className="border-t"><td><span dir="ltr">{d.ymd}</span></td><td>{d.subscribers}</td><td>{d.email}</td><td>{d.kit}</td>
               <td className={(d.perSubscriber ?? 0) < 3 && d.subscribers ? 'text-destructive' : ''}>{num(d.perSubscriber)}</td></tr>)}</tbody></table>
         </CardContent></Card>
         <Card><CardHeader><CardTitle>الإشارة المبكرة: ردود على الإيميلات عند يوم 14</CardTitle></CardHeader><CardContent className="space-y-2">
+          <PartialNote truncated={data.o4.truncated} />
           {data.o4.cohorts.length ? <table className="w-full text-sm [&_td]:px-2 [&_td]:py-1 [&_th]:px-2"><thead><tr className="text-muted-foreground"><th className="text-start">أسبوع التفعيل</th>
             <th className="text-start">عملاء</th><th className="text-start">إيميلات</th><th className="text-start">ردود</th><th className="text-start">النسبة</th></tr></thead>
             <tbody>{data.o4.cohorts.map(c => <tr key={c.week} className="border-t"><td><span dir="ltr">{c.week}</span></td><td>{c.customers}</td><td>{c.sends}</td><td>{c.replied}</td>
@@ -97,9 +103,10 @@ export default function SanadMetricsPage() {
         <Card><CardHeader><CardTitle>رقم 99 النهارده حسب النوع</CardTitle></CardHeader><CardContent className="space-y-1 text-sm">
           {Object.keys(data.number.kinds).length ? Object.entries(data.number.kinds).map(([k, v]) => <p key={k}>{kindLabels[k] ?? k}: <span dir="ltr">{v}</span></p>)
             : <p>مفيش إرسال آلي النهارده.</p>}
-          <p className="text-xs text-muted-foreground">الحد المشترك 80 رسالة آلية في اليوم للرقم؛ ردود سند ليها حد منفصل 300.</p>
+          <p className="text-xs text-muted-foreground">الحد المشترك {data.number.cap} رسالة آلية في اليوم للرقم؛ ردود سند ليها حد منفصل 300.</p>
         </CardContent></Card>
         <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>مسار العميل آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+          <PartialNote truncated={data.o7.truncated} />
           <div className="grid grid-cols-2 gap-2 min-[700px]:grid-cols-4">
             {([['بدأوا', data.o7.counts.started], ['بعتوا CV', data.o7.counts.cv_received], ['شافوا البطاقة', data.o7.counts.card_shown],
               ['أكدوا البطاقة', data.o7.counts.card_confirmed], ['شافوا 3 وظايف', data.o7.counts.preview_shown], ['طلبوا اشتراك', data.o7.counts.subscribe_requested],

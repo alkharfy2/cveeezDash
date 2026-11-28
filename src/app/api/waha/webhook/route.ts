@@ -1,3 +1,5 @@
+import { normalizeReachoutTimelock, persistReachoutTimelock } from '@/lib/gateway/waha-timelock';
+import { sanadLog } from '@/lib/sanad/redact';
 import { optionalWhatsappCheckIn } from '@/lib/attendance/whatsapp-checkin-gate';
 import { getAttendanceSettings } from '@/lib/attendance/settings-service';
 import { NextRequest, NextResponse } from 'next/server';
@@ -67,6 +69,7 @@ export async function POST(request: NextRequest) {
       await recordSanadAck({ db: getAdminDb() }, { session: env.session, providerMessageId: payload.id,
         level, atMs: typeof env.timestamp === 'number' ? env.timestamp : Date.now() });
     } catch {
+      sanadLog.error('waha-webhook', 'sanad_ack_failed');
       return NextResponse.json({ error: 'processing' }, { status: 500 });
     }
     return NextResponse.json({ ok: true });
@@ -107,8 +110,8 @@ export async function POST(request: NextRequest) {
     let ores;
     try {
       ores = await saveGatewayPhoneOutbound(env as WahaWebhookEnvelope<WahaMessagePayload>);
-    } catch (e) {
-      console.error('[waha-webhook] outbound save error', e);
+    } catch {
+      sanadLog.error('waha-webhook', 'outbound_save_failed');
       return NextResponse.json({ error: 'processing' }, { status: 500 });
     }
     if (ores.saved && !ores.duplicate && ores.needsMedia && !ores.sanad?.owned) {
@@ -130,22 +133,22 @@ export async function POST(request: NextRequest) {
   let res;
   try {
     res = await saveGatewayInboundMessage(env as WahaWebhookEnvelope<WahaMessagePayload>);
-  } catch (e) {
-    console.error('[waha-webhook] save error', e);
+  } catch {
+    sanadLog.error('waha-webhook', 'inbound_save_failed');
     return NextResponse.json({ error: 'processing' }, { status: 500 });
   }
 
   if (res.saved && !res.duplicate) {
     if (res.sanad?.control === 'stop') {
       try { await cancelPendingForConversation(res.conversationId); }
-      catch (error) { console.error('[waha-webhook] Sanad STOP cancellation failed', error); }
+      catch { sanadLog.error('waha-webhook', 'sanad_stop_cancel_failed'); }
     }
     if (res.sanad?.workId) after(() => runSanadGatewayWorker(res.conversationId, { debounceMs: 1500 }));
   } else if (res.saved && res.duplicate && res.sanadWorkId) {
     try {
       const work = await getAdminDb().collection('sanad_gateway_work').doc(res.sanadWorkId).get();
       if (work.data()?.status === 'pending') after(() => runSanadGatewayWorker(res.conversationId));
-    } catch (error) { console.error('[waha-webhook] Sanad duplicate work read failed', error); }
+    } catch { sanadLog.error('waha-webhook', 'sanad_duplicate_work_failed'); }
   }
 
   // Sales keeps its existing post-processing for human-owned conversations.
@@ -241,18 +244,20 @@ async function handleSessionStatus(env: WahaWebhookEnvelope): Promise<void> {
   if (!session) return;
   const payload = env.payload as { status?: string } | undefined;
   const status = payload?.status ?? null;
+  const reachoutTimelock = normalizeReachoutTimelock(payload) ?? normalizeReachoutTimelock({ me: env.me });
   // A dead number needs an admin: FAILED/STOPPED (re-start / re-link) and SCAN_QR_CODE — the
   // status WhatsApp leaves a number in after it logs the linked device out. That last one was
   // NOT flagged before, so a number that dropped at 4am read as "fine" on the numbers page while
   // every reply on it failed (number 63, 19-Sep-2026).
   const needsAttention = isAttentionStatus(status);
   if (needsAttention) {
-    console.error(`[waha-webhook] session "${session}" → ${status} — number offline, needs re-linking`);
+    sanadLog.warn('waha-webhook', status === 'PASSKEY_REQUIRED' ? 'session_passkey_required' : 'session_needs_attention');
   }
   // Alert admins on the WORKING → down transition (and once on recovery). Reads the previous
   // status BEFORE the write below so the transition is visible; no-op on repeats.
-  await alertOnSessionTransition(session, status);
   try {
+    if (reachoutTimelock) await persistReachoutTimelock(getAdminDb(), session, reachoutTimelock, Date.now());
+    await alertOnSessionTransition(session, status);
     await getAdminDb().collection('gateway_sessions').doc(session).set(
       {
         name: session,
@@ -264,7 +269,7 @@ async function handleSessionStatus(env: WahaWebhookEnvelope): Promise<void> {
       },
       { merge: true },
     );
-  } catch (e) {
-    console.error('[waha-webhook] session.status update failed', e);
+  } catch {
+    sanadLog.error('waha-webhook', 'session_status_update_failed');
   }
 }

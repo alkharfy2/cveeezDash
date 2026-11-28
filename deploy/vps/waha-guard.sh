@@ -18,6 +18,7 @@
 #     target at most once an hour; after that it only alerts, because a WhatsApp-Web version break
 #     needs the image update (/opt/waha/do_update.sh) and no restart fixes that.
 #  3. API DOWN — WAHA's API unanswered 3 ticks in a row: alert once, and once on recovery.
+#  4. Human-action statuses lasting 8+ min: alert at most hourly, never restart them.
 #
 # Alerts go to POST /api/waha/health (admin bell + push, kept in gateway_health_alerts) and
 # /var/log/cveeez-alerts.log. Auth = the PLAIN WAHA key in /opt/waha/selfheal.key (the container
@@ -71,8 +72,23 @@ for c in $(docker ps -a --format '{{.Names}}'); do
   fi
   running "$c" && dups+=("$c")
 done
+# Inspect every number before any container-wide recovery. Unknown state is protected.
+protected="unknown"
+if [ -n "$KEY" ]; then
+  safety_json=$(curl -s -m 15 -H "X-Api-Key: $KEY" "$WAHA/api/sessions?all=true")
+  if jq -e 'type == "array"' >/dev/null 2>&1 <<<"$safety_json"; then
+    protected=$(jq -r '.[] | select(.status == "PASSKEY_REQUIRED" or .reachoutTimelock.isActive == true or .me.reachoutTimelock.isActive == true) | .name' <<<"$safety_json")
+  fi
+fi
 if [ ${#dups[@]} -gt 0 ] && running "$LIVE"; then
   docker stop -t 20 "${dups[@]}" >/dev/null
+  if [ -n "$protected" ]; then
+    log "container recovery held: enforcement/passkey state needs human review"
+    if due duplicate_held "$COOLDOWN_SECS"; then
+      alert duplicate_stopped_held "نسخة البوابة الزيادة (${dups[*]}) اتقفلت، وريستارت WAHA متوقف عشان في رقم محتاج تأكيد مفتاح المرور من الموبايل أو عليه قفل مؤقت من واتساب أو حالته مش معروفة — حد يراجع صفحة «أرقام وبراندات البوابة»."
+    fi
+    exit 0
+  fi
   docker restart -t 30 "$LIVE" >/dev/null
   rm -f "$STATE"/starting.*
   alert duplicate_stopped "نسخة بوابة زيادة (${dups[*]}) كانت شغّالة على نفس الأرقام فعلّقتهم على STARTING — اتقفلت تلقائيًا واتعمل ريستارت للبوابة. الأرقام بترجع WORKING خلال دقيقتين."
@@ -81,7 +97,7 @@ fi
 
 # ── 2 + 3: session health from WAHA itself ──────────────────────────────────────
 if [ -z "$KEY" ]; then due no_key 86400 && log "no $KEYFILE — session checks skipped"; exit 0; fi
-json=$(curl -s -m 15 -H "X-Api-Key: $KEY" "$WAHA/api/sessions?all=true")
+json=$safety_json
 if ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json"; then
   fails=$(( $(cat "$STATE/api_fail" 2>/dev/null || echo 0) + 1 ))
   echo "$fails" > "$STATE/api_fail"
@@ -93,7 +109,34 @@ rm -f "$STATE/api_fail"
 
 label() { jq -r --arg n "$1" '.[] | select(.name == $n) | (.metadata.label // .name)' <<<"$json"; }
 names() { local s out=""; for s in "$@"; do out+="${out:+، }$(label "$s")"; done; echo "$out"; }
-starting=$(jq -r '.[] | select(.status == "STARTING") | .name' <<<"$json")
+# Poll these even when no session is STARTING: webhooks may have been missed.
+# One duration per session/status; recovery or removal clears it and its throttle.
+attention=$(jq -r '.[] | select(.status == "FAILED" or .status == "STOPPED" or .status == "SCAN_QR_CODE" or .status == "PASSKEY_REQUIRED") | "\(.name) \(.status)"' <<<"$json")
+for f in "$STATE"/attention.*; do
+  [ -e "$f" ] || continue
+  s=${f##*/attention.}
+  if ! awk -v s="$s" '$1 == s {found=1} END {exit !found}' <<<"$attention"; then
+    rm -f "$f" "$STATE/attention_alert.$s"
+  fi
+done
+while read -r s status; do
+  [ -n "$s" ] || continue
+  f="$STATE/attention.$s"
+  read -r previous since 2>/dev/null < "$f" || { previous=""; since=$now; }
+  if [ "$previous" != "$status" ]; then
+    since=$now
+    echo "$status $since" > "$f"
+  fi
+  if [ $((now - since)) -ge "$STUCK_SECS" ] && due "attention_alert.$s" "$COOLDOWN_SECS"; then
+    if [ "$status" = "PASSKEY_REQUIRED" ]; then
+      alert session_attention "رقم البوابة $(label "$s") محتاج تأكيد مفتاح المرور من الموبايل — من غير إعادة تشغيل أو إعادة ربط."
+    else
+      alert session_attention "رقم البوابة $(label "$s") حالته $status بقاله أكتر من 8 دقايق — محتاج حد يبص عليه من صفحة «أرقام وبراندات البوابة»."
+    fi
+  fi
+done <<<"$attention"
+
+starting=$(jq -r '.[] | select(.status == "STARTING" and .reachoutTimelock.isActive != true and .me.reachoutTimelock.isActive != true) | .name' <<<"$json")
 working=$(jq '[.[] | select(.status == "WORKING")] | length' <<<"$json")
 
 for f in "$STATE"/starting.*; do
@@ -108,7 +151,7 @@ for s in $starting; do
 done
 
 if [ ${#stuck[@]} -eq 0 ]; then
-  if [ -z "$starting" ] && [ -f "$STATE/stuck_alerted" ]; then
+  if [ -z "$starting" ] && [ -z "$attention" ] && [ -f "$STATE/stuck_alerted" ]; then
     rm -f "$STATE/stuck_alerted"
     alert recovered "أرقام البوابة رجعت WORKING."
   fi
@@ -116,7 +159,7 @@ if [ ${#stuck[@]} -eq 0 ]; then
 fi
 touch "$STATE/stuck_alerted"
 
-if [ "$working" -eq 0 ]; then
+if [ "$working" -eq 0 ] && [ -z "$protected" ]; then
   # Nothing works at all → the engine is wedged, not one number.
   if due restart_container "$COOLDOWN_SECS"; then
     docker restart -t 30 "$LIVE" >/dev/null

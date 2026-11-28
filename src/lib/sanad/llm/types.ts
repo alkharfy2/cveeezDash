@@ -9,12 +9,13 @@
  *  2. A provider's answer is re-validated against the caller's zod schema here, whatever the
  *     provider claims, and anything invalid counts as no answer.
  *  3. Spend: wrap providers with `withLlmBudget` / `withAudioBudget` (budgeted.ts) so every
- *     attempt reserves its worst case first; a denial surfaces as `budget_exhausted`.
+ *     attempt reserves its worst case first; cap denials surface as `budget_exhausted`, store failures as `unavailable`.
  *
  * Test doubles (`testOnly`) are refused whenever NODE_ENV is "production".
  */
 import type { z } from 'zod';
 import { sanadLog } from '../redact';
+import { SanadProviderHttpError, SanadProviderParseError } from './providers/http';
 
 /** Published job posts are public; anything about an applicant is customer data. */
 export type SanadDataClass = 'public' | 'customer';
@@ -113,6 +114,17 @@ function exhaustedError(eligible: number, budgets: number, sawInvalid = false): 
   return eligible === 0 ? 'no_provider' : budgets === eligible ? 'budget_exhausted' : sawInvalid ? 'invalid_output' : 'unavailable';
 }
 
+/** Only fixed classifications and HTTP status codes may leave the customer-data boundary. */
+function providerFailureDetail(provider: string, err: unknown) {
+  const errorClass = err instanceof SanadBudgetDenied ? 'budget_store'
+    : err instanceof SanadProviderHttpError ? 'http'
+    : err instanceof SanadProviderParseError ? 'parse'
+    : err instanceof Error ? 'error' : 'unknown';
+  const status = err instanceof SanadProviderHttpError && Number.isInteger(err.status) && err.status >= 100 && err.status <= 599
+    ? err.status : undefined;
+  return { provider, errorClass, ...(status !== undefined ? { status } : {}) };
+}
+
 /** Every fallback goes through the same refusal and budget-denial handling. */
 export async function callStructured<T>(
   providers: readonly SanadLlmProvider[],
@@ -139,11 +151,11 @@ export async function callStructured<T>(
     try {
       answer = await p.structured(req as SanadStructuredRequest<unknown>);
     } catch (err) {
-      if (err instanceof SanadBudgetDenied) {
+      if (err instanceof SanadBudgetDenied && err.reason !== 'store_error') {
         budgets++;
         attempts.push({ provider: p.id, outcome: 'budget' });
       } else {
-        sanadLog.warn(`llm:${req.label}`, `${p.id} threw`, err);
+        sanadLog.warn('llm', 'provider failed', providerFailureDetail(p.id, err));
         attempts.push({ provider: p.id, outcome: 'threw' });
       }
       continue;
@@ -196,11 +208,11 @@ export async function transcribeAudio(
       attempts.push({ provider: t.id, outcome: 'ok' });
       return { ...answer, attempts };
     } catch (err) {
-      if (err instanceof SanadBudgetDenied) {
+      if (err instanceof SanadBudgetDenied && err.reason !== 'store_error') {
         budgets++;
         attempts.push({ provider: t.id, outcome: 'budget' });
       } else {
-        sanadLog.warn('audio', `${t.id} threw`, err);
+        sanadLog.warn('audio', 'provider failed', providerFailureDetail(t.id, err));
         attempts.push({ provider: t.id, outcome: 'threw' });
       }
     }

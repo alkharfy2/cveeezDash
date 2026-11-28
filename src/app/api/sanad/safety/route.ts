@@ -20,14 +20,14 @@ function failure() {
   return NextResponse.json({ error: 'safety_failed' }, { status: 500 });
 }
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try { return NextResponse.json(await safetyAdminView(getAdminDb()), { headers: { 'Cache-Control': 'no-store' } }); }
   catch { return failure(); }
 }
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   let input: unknown;

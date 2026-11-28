@@ -1,11 +1,12 @@
 import { normalizeLoose } from '../../funnel/arabic';
+import { sanadLog } from '../redact';
 import * as copy from './copy';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
 import { kitCaptionAr } from '../cv/kit';
 import { isSyntheticFixtureText } from './fixtures';
-import { cardTextAr, handoffNoteAr, toMatchProfile } from './profile';
+import { cardTextAr, demographicsShown, handoffNoteAr, toMatchProfile } from './profile';
 import {
   APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
@@ -15,8 +16,8 @@ import {
 export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean }): FunnelState {
   return {
     version: FUNNEL_STATE_VERSION, stage: 'new', owner: 'sanad', synthetic: opts.synthetic ?? false,
-    startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null,
-    consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, preview: null,
+    startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null, pendingControl: null,
+    consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, preview: null,
     handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
   };
 }
@@ -25,12 +26,28 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
 export function upgradeFunnelState(state: FunnelState): FunnelState {
   // Take the nested fields from the CLONE: the caller's state must never be mutated.
   const clone = structuredClone(state);
-  return { ...clone, version: FUNNEL_STATE_VERSION, autopilot: clone.autopilot ?? null, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
+  // Older female profiles could have received this answer automatically from unseen model output.
+  if (clone.profileDemographics === undefined && clone.profile?.gender === 'female'
+    && clone.onboarding?.answers.militaryStatus === 'not_applicable') clone.onboarding.answers.militaryStatus = null;
+  clone.profileDemographics ??= null;
+  return { ...clone, version: FUNNEL_STATE_VERSION, pendingControl: clone.pendingControl ?? null, autopilot: clone.autopilot ?? null, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
 }
 
 /** Catch only the invocation boundary: engine/programming errors must still surface. */
-async function service<T>(call: () => T | Promise<T>, unavailable: T): Promise<T> {
-  try { return await call(); } catch { return unavailable; }
+async function service<T>(operation: keyof FunnelServices, call: () => T | Promise<T>, unavailable: T): Promise<T> {
+  try { return await call(); } catch (error) {
+    let errorClass = 'UnknownError', errorCode = 'unknown';
+    // Only fixed classifications cross the log boundary; error text may contain customer data.
+    try {
+      const name = error instanceof Error ? error.name : null;
+      if (typeof name === 'string' && ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'AbortError', 'TimeoutError'].includes(name)) errorClass = name;
+      const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : null;
+      if (typeof code === 'string' && ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN',
+        'unavailable', 'deadline-exceeded', 'permission-denied', 'resource-exhausted'].includes(code)) errorCode = code;
+    } catch { /* Untrusted exception properties must not change fallback behaviour. */ }
+    sanadLog.warn('funnel', 'service_failed', { operation, errorClass, errorCode });
+    return unavailable;
+  }
 }
 const unavailable = { ok: false, error: 'unavailable' } as const;
 
@@ -56,10 +73,21 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const pool = entitled() ? 'paid' : 'free';
   const dataClass = s.synthetic ? 'public' : 'customer';
   const reply = (text: string): void => { if (text) result.replies.push({ kind: 'text', text }); };
+  function showCard(prefix = ''): void {
+    if (!s.profile) return;
+    const { gender, militaryStatus, nationality } = s.profile;
+    s.profileDemographics = { gender, militaryStatus, nationality, confirmed: false };
+    reply(prefix + cardTextAr(s.profile));
+  }
   const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean>): void => {
     result.events.push({ name, atMs: now, ...(meta ? { meta } : {}) });
   };
   const go = (stage: FunnelStage): void => { s.stage = stage; s.unknownCount = 0; };
+  // Staff/entitlement changes invalidate the question before changing the conversation.
+  if (s.pendingControl && ['human_took_over', 'transferred', 'returned_to_sanad', 'activated', 'expired'].includes(input.kind)) {
+    if (s.stage === 'confirming_control') s.stage = s.pendingControl.resumeStage;
+    s.pendingControl = null;
+  }
   const purgePending = (): void => {
     result.purgeFileIds.push(...s.cvParts.flatMap((part) => part.fileId ? [part.fileId] : []));
     result.purgeFileIds = [...new Set(result.purgeFileIds)];
@@ -72,7 +100,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.handoff = { reason, atMs: now, inboundId, resumeStage };
     if (copy.CV_HANDOFF_REASONS.includes(reason)) purgePending();
     // Ad leads need no shift lookup and produce no customer message.
-    const onShift = reason === 'ad_lead' ? false : await service(() => services.moderatorActive(), false);
+    const onShift = reason === 'ad_lead' ? false : await service('moderatorActive', () => services.moderatorActive(), false);
     reply(copy.handoffLineAr(reason, onShift));
     result.handoff = {
       reason, inboundId, atMs: now, noteAr: handoffNoteAr(s, reason),
@@ -89,9 +117,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function receiveForward(forward: Parameters<FunnelServices['recordForward']>[0]): Promise<void> {
     if (!s.consent) { reply(copy.CONSENT_REASK); return; }
-    const r = await service(() => services.recordForward(forward), { ok: false } as const);
+    const r = await service('recordForward', () => services.recordForward(forward), { ok: false } as const);
     if (r.ok && forward.kind === 'image') consumedFileIds.add(forward.file.fileId);
     event('forward_received', { kind: forward.kind, status: r.ok ? r.status : 'failed' });
+    if (!r.ok && 'error' in r && r.error === 'daily_limit') {
+      if (r.notify) reply(copy.FORWARD_DAILY_LIMIT);
+      return;
+    }
     reply(!r.ok ? copy.FORWARD_FAILED : r.status === 'rejected' ? copy.FORWARD_REJECTED : copy.FORWARD_ACK);
   }
   function toConsent(): void {
@@ -160,16 +192,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!m.file || m.file.durationBoundSec == null) { reply(copy.VOICE_FORMAT); return null; }
     if (m.file.durationBoundSec > FUNNEL_LIMITS.voiceMaxSeconds) { reply(copy.VOICE_TOO_LONG); return null; }
     if (cvIntake && !await claimExtraction(replacement)) return null;
-    const r = await service(() => services.transcribe(m.file!, { pool }), unavailable);
+    const r = await service('transcribe', () => services.transcribe(m.file!, { pool }), unavailable);
     if (r.ok) {
       consumedFileIds.add(m.file.fileId); s.unknownCount = 0;
       if (handleControl(r.text) || await interceptPayment(r.text) || await interceptCvRequest(r.text)) return null;
       return r.text;
     }
     if (cvIntake && !entitled() && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
-      await service(() => services.releaseExtraction({ replacement }), undefined);
+      await service('releaseExtraction', () => services.releaseExtraction({ replacement }), undefined);
     }
-    reply(r.error === 'budget_exhausted' && !entitled() ? copy.FREE_BUSY : copy.VOICE_FAILED);
+    reply(r.error === 'budget_exhausted' && !entitled() && s.stage !== 'active' ? copy.FREE_BUSY : copy.VOICE_FAILED);
     return null;
   }
   async function extractionFailed(error: string): Promise<void> {
@@ -178,12 +210,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function claimExtraction(replacement: boolean): Promise<boolean> {
     // A subscriber's CV is read on the paid budget: the free preview's attempt limits don't apply.
     if (entitled()) return true;
-    const claim = await service(() => services.claimExtraction({ replacement }), null);
+    const claim = await service('claimExtraction', () => services.claimExtraction({ replacement }), null);
     if (!claim) { await extractionFailed('unavailable'); return false; }
     if (!claim.ok) {
       if (claim.reason === 'used') usedPreview();
       else if (s.profile) {
-        purgePending(); reply(copy.ATTEMPTS_USED + '\n' + cardTextAr(s.profile)); go('card');
+        purgePending(); showCard(copy.ATTEMPTS_USED + '\n'); go('card');
       }
       else await extractionFailed(claim.reason);
       return false;
@@ -200,17 +232,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // claim back — except a voice intake's own claim, whose transcription already ran.
     const outage = (e: string): boolean => ['unavailable', 'budget_exhausted', 'no_provider', 'precheck'].includes(e);
     const giveBack: boolean[] = [];
-    let r: ExtractOutcome = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
+    let r: ExtractOutcome = await service('extractCv', () => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
     if (!r.ok && outage(r.error) && !preClaimed && !entitled()) giveBack.push(replacement);
     // Only an invalid answer is retried. An outage is not: each attempt already walks the whole provider ladder,
     // and retrying timeouts kept a customer waiting ~4 min before «فيه ضغط» (production test, 2026-11-22).
     if (!r.ok && r.error === 'invalid_output') {
-      const retry = entitled() ? { ok: true as const } : await service(() => services.claimExtraction({ replacement: false }), null);
+      const retry = entitled() ? { ok: true as const } : await service('claimExtraction', () => services.claimExtraction({ replacement: false }), null);
       if (!retry?.ok) { await extractionFailed(r.error); return; }
-      r = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
+      r = await service('extractCv', () => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
       if (!r.ok && outage(r.error) && !entitled()) giveBack.push(false);
     }
-    for (const rep of giveBack) await service(() => services.releaseExtraction({ replacement: rep }), undefined);
+    for (const rep of giveBack) await service('releaseExtraction', () => services.releaseExtraction({ replacement: rep }), undefined);
     if (!r.ok) {
       if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
         reply(entitled() ? copy.BUSY_PAID : copy.FREE_BUSY); go('collecting');
@@ -223,15 +255,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.cvParts.forEach(part => { if (part.fileId) consumedFileIds.add(part.fileId); });
     s.cvSource = structuredClone(s.cvParts);
     s.master = { status: 'building', version: null, hash: null, editRounds: 0, failures: 0 };
-    s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null;
+    s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
     if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
     s.cvParts = [];
     if (recoveringMaster) { await sendMaster(s.cvSource); return; }
-    reply(cardTextAr(s.profile)); go('card'); event('card_shown');
+    showCard(); go('card'); event('card_shown');
   }
   async function afterConsent(): Promise<void> {
     if (entitled()) { startOnboarding(); return; }
-    const availability = await service(() => services.previewAvailability(), null);
+    const availability = await service('previewAvailability', () => services.previewAvailability(), null);
     if (availability === null) { await extractionFailed('unavailable'); return; }
     if (availability === 'used') usedPreview();
     else if (s.cvParts.length) await runExtraction(false);
@@ -248,16 +280,22 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!s.consent) { toConsent(); return; }
     if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return; }
     s.unknownCount = 0; s.editRounds += 1;
-    const r = await service(() => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
+    const r = await service('applyCorrection', () => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
     if (r.ok) {
-      s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null;
+      s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
       if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
-      reply(cardTextAr(s.profile)); go('card'); event('card_edited');
-    } else if (r.error === 'budget_exhausted') { s.editRounds -= 1; reply(copy.FREE_BUSY); }
-    else { reply(copy.EDIT_FAILED); go('editing'); }
+      showCard(); go('card'); event('card_edited');
+    } else {
+      if (['budget_exhausted', 'no_provider', 'unavailable'].includes(r.error)) s.editRounds -= 1;
+      if (r.error === 'budget_exhausted') reply(copy.FREE_BUSY);
+      else { reply(copy.EDIT_FAILED); go('editing'); }
+    }
   }
   async function confirmCard(): Promise<void> {
     if (!s.profile) return;
+    // A reply to an older card cannot confirm demographics it never displayed.
+    if (!demographicsShown(s)) { showCard(); go('card'); return; }
+    s.profileDemographics!.confirmed = true;
     s.profile.facts = s.profile.facts.map((fact) => ({ ...fact, confirmed: true }));
     s.profileConfirmedAtMs = now; s.unknownCount = 0; event('card_confirmed');
     // A subscriber gets no free preview: the confirmed profile goes straight to the paid service.
@@ -265,14 +303,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.applyConsent) await enterActive(); else startOnboarding();
       return;
     }
-    const id = await service(() => services.profileId(), null);
+    const id = await service('profileId', () => services.profileId(), null);
     if (id === null) { await handoff('preview_failed'); return; }
     const mp = toMatchProfile(s, id);
     if (!mp) { await handoff(s.profile.track === null ? 'no_track' : 'preview_failed'); return; }
-    const p = await service(() => services.buildPreview(mp, { pool }), unavailable);
+    const p = await service('buildPreview', () => services.buildPreview(mp, { pool }), unavailable);
     if (!p.ok) { await handoff('preview_failed'); return; }
     const vacancyIds = p.result.items.map((item) => item.vacancyId);
-    const marked = await service(async () => {
+    const marked = await service('markPreviewUsed', async () => {
       await services.markPreviewUsed({ status: p.result.status, vacancyIds }); return true;
     }, false);
     if (!marked) { await handoff('preview_failed'); return; }
@@ -302,7 +340,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** After onboarding (or a moderator's return): active with a confirmed profile, else the card or a CV request. */
   async function resumeAfterOnboarding(silentWhenActive = false): Promise<void> {
     if (s.profileConfirmedAtMs !== null) await enterActive(silentWhenActive);
-    else if (s.profile) { reply(copy.PAID_REVIEW_CARD + '\n\n' + cardTextAr(s.profile)); go('card'); }
+    else if (s.profile) { showCard(copy.PAID_REVIEW_CARD + '\n\n'); go('card'); }
     else { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
   }
   const doneCopy = () => s.applyConsent?.decision === 'refused' ? copy.ONBOARDING_DONE_NO_APPLY
@@ -311,7 +349,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     go('cv_review');
     s.master ??= { status: 'building', version: null, hash: null, editRounds: 0, failures: 0 };
     s.master.status = 'building';
-    const built = await service(() => services.buildMaster({ pool: 'paid', dataClass,
+    const built = await service('buildMaster', () => services.buildMaster({ pool: 'paid', dataClass,
       years: s.profileConfirmedAtMs !== null ? s.profile?.years ?? null : null,
       ...(source ? { source } : {}) }), unavailable);
     if (built.ok) {
@@ -328,10 +366,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** The single gate into active: approval must still match the stored current master. */
   async function enterActive(silent = false): Promise<void> {
-    const approved = await service(() => services.masterApproved(), null);
+    const approved = await service('masterApproved', () => services.masterApproved(), null);
     if (approved && (s.master === null || s.master.hash === approved.hash)) {
       s.master = { status: 'approved', hash: approved.hash, version: approved.version,
         editRounds: s.master?.editRounds ?? 0, failures: 0 };
+      s.cvSource = null;
       go('active'); if (!silent) reply(doneCopy());
     } else await sendMaster();
   }
@@ -341,7 +380,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!text.trim()) { await unknown(copy.MASTER_EDIT_ASK); return; }
       if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return; }
       s.master.editRounds += 1; s.unknownCount = 0;
-      const edited = await service(() => services.correctMaster({ text: text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
+      const edited = await service('correctMaster', () => services.correctMaster({ text: text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
       if (!edited.ok) {
         if (edited.error === 'master_pdf_gate') { await handoff('master_pdf_gate'); return; }
         if (edited.error === 'ambiguous_target') { await handoff('extraction_failed'); return; }
@@ -358,7 +397,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!offered || offered.hash !== s.master.hash || offered.version !== s.master.version || now <= offered.sentAtMs) {
         reply('النسخة الجديدة في الطريق. راجع ملف الـ CV لما يوصلك وبعدين أكد الموافقة.'); return;
       }
-      const approved = await service(() => services.approveMaster({ hash: s.master!.hash!, inboundId: inboundId! }), unavailable);
+      const approved = await service('approveMaster', () => services.approveMaster({ hash: s.master!.hash!, inboundId: inboundId! }), unavailable);
       if (approved.ok) {
         if (s.profile && s.profileConfirmedAtMs === null) {
           s.profile.facts = s.profile.facts.map(fact => ({ ...fact, confirmed: true }));
@@ -392,6 +431,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       : current === 'current_employer' ? onboarding.parseCurrentEmployer(text)
       : current === 'excluded' ? onboarding.parseExcluded(text) : onboarding.parseApplyConsent(text);
     if (!parsed.ok && o.retries < FUNNEL_LIMITS.onboardingRetries) {
+      if (current === 'military') o.answers.militaryStatus = null;
+      if (current === 'notice') o.answers.noticePeriod = null;
       o.retries += 1; reply(copy.ONBOARDING_REASK_PREFIX + onboarding.questionFor(current)); return;
     }
     s.unknownCount = 0; o.retries = 0;
@@ -485,7 +526,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else if (resume === 'new' || resume === 'routing') { go('routing'); reply(copy.ROUTING_QUESTION); }
     else if (resume === 'consent') { go('consent'); reply(copy.CONSENT_NOTICE_V1); }
     else if (resume === 'card' || resume === 'editing') {
-      if (s.profile) { go('card'); reply(cardTextAr(s.profile)); }
+      if (s.profile) { go('card'); showCard(); }
       else { go('awaiting_cv'); reply(copy.ASK_CV); }
     } else if (resume === 'awaiting_cv' || resume === 'collecting') { go('awaiting_cv'); reply(copy.ASK_CV); }
     return finish();
@@ -523,16 +564,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
 
   const m = input.message;
   s.lastGenuineInboundMs = m.atMs;
-  function handleControl(text: string): boolean {
-    if (grammar.isErasureRequest(text)) {
+  function handleControl(text: string, confirmed?: 'stop' | 'erasure'): boolean {
+    if (confirmed === 'erasure' || grammar.isErasureRequest(text)) {
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
-        cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null });
+        cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
-    if (grammar.isStopRequest(text)) {
+    if (confirmed === 'stop' || grammar.isStopRequest(text)) {
       if (s.stage !== 'stopped') reply(copy.STOPPED);
-      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; event('stopped'); return true;
+      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; event('stopped'); return true;
+    }
+    const mention = grammar.controlMention(text);
+    if (mention && s.stage !== 'stopped' && s.stage !== 'erased' && s.owner === 'sanad') {
+      s.pendingControl = { kind: mention, inboundId: m.id, atMs: now, resumeStage: s.stage };
+      go('confirming_control');
+      reply(mention === 'erasure' ? copy.CONFIRM_ERASURE : copy.CONFIRM_STOP);
+      return true;
     }
     return false;
   }
@@ -548,6 +596,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.stage !== 'cv_review' || text.trim().length >= 300) return false;
     const intent = grammar.routingIntent(text);
     return intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent) ? route(intent) : false;
+  }
+  const pending = s.pendingControl;
+  if (pending) {
+    s.pendingControl = null;
+    // Restore only our temporary pause; never lift a later STOP/erasure or ownership change.
+    const awaitingControl = s.stage === 'confirming_control';
+    if (awaitingControl) s.stage = pending.resumeStage;
+    if (awaitingControl && s.owner === 'sanad' && m.kind === 'text' && m.id !== pending.inboundId && now > pending.atMs
+      && grammar.controlConfirmationReply(m.text)
+      && await service('controlQuestionDelivered', () => services.controlQuestionDelivered?.(pending, now, m.quotedRef) ?? false, false)) {
+      handleControl('', pending.kind); return finish();
+    }
   }
   if (handleControl(m.text)) return finish();
   // «افصل الإيميل» is a withdrawal: the revoke runs from any stage; Sanad replies only where it speaks.
@@ -668,7 +728,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (intent) s.unknownCount = 0;
       if (intent === 'payment' || intent === 'subscribe') await handoff(intent);
       else if (intent === 'price') {
-        const price = await service(() => services.priceTextAr(s.profile?.track ?? null), null);
+        const price = await service('priceTextAr', () => services.priceTextAr(s.profile?.track ?? null), null);
         if (price) reply(price + '\n' + copy.SUBSCRIBE_PROMPT); else await handoff('price');
       } else if (intent === 'how') { reply(copy.HOW_IT_WORKS); s.awaiting = 'pitch'; }
       else if (intent !== 'courtesy') await unknown(copy.PAYWALL_MENU);
@@ -694,7 +754,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       break;
     }
     case 'active': {
-      if (m.kind === 'voice' && !s.consent) { reply(copy.CONSENT_REASK); break; }
+      if (m.kind === 'voice') {
+        if (!s.consent) { reply(copy.CONSENT_REASK); break; }
+        const text = await transcribeVoice(m);
+        if (text !== null) { await handoff('unclassified'); reply(copy.ACTIVE_VOICE_CONTROL_HINT); }
+        break;
+      }
       // Payment first (V4): a forward that mentions «فيزا»/«ايصال» goes to a human, the cheap mistake.
       if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) {
         await handoff('payment'); break;

@@ -56,7 +56,8 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_alerts: { rule: 'proof', note: 'Staff alerts (kind, day, conversation id).' },
   sanad_customer_kills: { rule: 'proof', note: 'Per-customer kill switch: fixed reason enum, staff uid, times.' },
   sanad_review_log: { rule: 'proof', note: 'Who reviewed which application: ids, enums, content hash.' },
-  sanad_suppressed_inboxes: { rule: 'proof', note: 'Bounced employer inboxes (keyed); an employer address, not customer data.' },
+  sanad_review_accesses: { rule: 'proof', note: 'Reviewer detail access: staff uid, application id, subject id, atMs only. Deleted after 30 days by runSanadPurge (up to 1,000 rows per run, deadline permitting).' },
+  sanad_suppressed_inboxes: { rule: 'proof', note: 'Keyed employer inboxes, hashed reporting-customer keys, report counts, pending/confirmed/released state and staff decisions. No customer content.' },
   // ── Business records ──────────────────────────────────────────────────────────────────────────────────
   sanad_subscriptions: { rule: 'record', note: 'Paid periods, plan, price, guarantee counters.' },
   sanad_activations: { rule: 'record', note: 'Activation sagas tied to the sale and the payment record.' },
@@ -77,6 +78,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_job_briefs: { rule: 'public', note: 'Parsed job briefs.' },
   sanad_job_audits: { rule: 'public', note: 'Reviewer audit of automatic job decisions.' },
   sanad_searches: { rule: 'public', note: 'Cached job-search responses (role/city queries only, S10).' },
+  sanad_telegram_cursors: { rule: 'public', note: 'Per-channel Telegram read position (last message id, recheck offset); no customer data.' },
   // ── Config and operations ─────────────────────────────────────────────────────────────────────────────
   sanad_config: { rule: 'config', note: 'Switches and settings.' },
   sanad_config_audit: { rule: 'config', note: 'Who changed which setting (staff uids).' },

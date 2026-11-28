@@ -1,5 +1,5 @@
 import { normalizeDigits, normalizeLoose, normalizeText, stripInvisibleMarks } from '../../funnel/arabic';
-import { isOptOutMessage } from '../../whatsapp/opt-out';
+import { hasOptOutMention, isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
 import type { DigestSelection } from '../daily/types';
 
@@ -123,10 +123,38 @@ export function looksLikeJobPost(text: string): boolean {
 }
 
 const erasure = list('امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data · امسح البيانات بتاعتي · امسحوا البيانات · احذف البيانات · احذفوا البيانات · امسح الداتا · امسحوا الداتا · امسح كل حاجه عني');
-export const isErasureRequest = (text: string): boolean => phrase(text, erasure);
-export const isStopRequest = (text: string): boolean => isOptOutMessage(text) || isOptOutMessage(normalizeText(text))
-  // normalizeText removes standalone hamza: retain it in «الغـاء» while stripping tatweel.
-  || isOptOutMessage(text.replace(/ـ/g, ''));
+// These whole-command words are Sanad-only: on the sales line they are ambiguous.
+const sanadStopWords = list('بطل · بطلوا · كفاية · كفايه');
+const controlFillers = [...fillers, ...list('من فضلك · thanks')];
+const erasureFillers = [...controlFillers, ...list('ممكن · يا ريت · عايزك · دلوقتي · من عندكم · من النظام · كلها')];
+function controlText(text: string, polite: readonly string[]): string {
+  let value = exactText(text);
+  let previous: string;
+  do {
+    previous = value;
+    for (const filler of polite) {
+      if (value.startsWith(`${filler} `)) value = value.slice(filler.length).trim();
+      if (value.endsWith(` ${filler}`)) value = value.slice(0, -filler.length).trim();
+    }
+  } while (value !== previous);
+  return value;
+}
+// Use the same 80-character boundary as looksLikeJobPost: pasted CVs/posts and long
+// transcripts need confirmation, even when they contain a valid control phrase.
+const CONTROL_LONG_MESSAGE_CHARS = 80;
+export const isErasureRequest = (text: string): boolean => text.trim().length < CONTROL_LONG_MESSAGE_CHARS
+  && erasure.includes(controlText(text, erasureFillers));
+export const isStopRequest = (text: string): boolean => text.trim().length < CONTROL_LONG_MESSAGE_CHARS
+  && ([text, normalizeText(text), text.replace(/ـ/g, '')].some(isOptOutMessage)
+    || sanadStopWords.includes(controlText(text, controlFillers)));
+export function controlMention(text: string): 'erasure' | 'stop' | null {
+  if (phrase(text, erasure) && !isErasureRequest(text)) return 'erasure';
+  if (text.trim().length < CONTROL_LONG_MESSAGE_CHARS) return null;
+  return [text, normalizeText(text), text.replace(/ـ/g, '')].some(hasOptOutMention)
+    || phrase(text, sanadStopWords) ? 'stop' : null;
+}
+export const controlConfirmationReply = (text: string): boolean => !negativeMarker.test(text)
+  && exact(text, list('1 · ايوه · ايوا · اه · نعم · yes'));
 
 const jobs = list('بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند · تدورلي على شغل · ادور على شغل · وادور على شغل · وبدور على شغل');
 const cvCreate = list('اعمل cv · اعملي cv · اعملى cv · عمل cv · عايز cv · عاوز cv · عايزه cv · محتاج cv · محتاجه cv · cv جديد · تعديل cv · اعدل cv · تصميم cv · اكتب cv · اعمل سيره ذاتيه · سيره ذاتيه جديده · عايز سيره ذاتيه · وعايز cv · need a cv · need cv · i need a cv · make my cv · make a cv · write my cv · cv writing · update my cv · fix my cv · new cv · create a cv · اظبط cv · اظبطلي cv · ظبطلي cv · تظبيط cv · تعديل ال cv · اعدلي cv · اعدللي cv · عايز اظبط cv · محتاج اظبط cv');

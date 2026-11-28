@@ -4,7 +4,7 @@ import { businessYmd } from '@/lib/tz';
 import { inWorkingHours, readAllocConfig, readSanadHolidays } from '../alloc/config';
 import { authoriseSend, cancelAuthorisation, completeSend, releaseAllocation } from '../alloc/ledger';
 import { readGmailToken } from '../gmail/oauth';
-import { inboxKeyFor, suppressionReadIds } from '../alloc/keys';
+import { inboxKeyFor, suppressionReadIds, suppressionApplies } from '../alloc/keys';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { applicationContentHash, prepareApplication, type ApplicationDeps, type TailoredRecord } from '../cv/application';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
@@ -106,10 +106,15 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
     counts.candidates++;
     const a = snap.data() as Allocation, token = randomUUID(), stateRef = stateFor(db, a.convId);
     if (a.needsReview || (a.scope === 'test' && !config.testScope)) { counts.skipped++; continue; }
+    if (sender.kind === 'dry' && a.dryRecordedApplicationId === a.applicationId) { counts.skipped++; continue; }
+    if (sender.kind === 'gmail' && (a.gmailRetryAtMs ?? 0) > now()) { counts.gmailHeld++; continue; }
     // Early and cheap: a killed customer's item is not even prepared (no model spend). blocked() re-checks at the boundary.
     if (await readCustomerKill(db, a.convId)) { counts.skipped++; continue; }
     // Idempotent dry records must not repeatedly occupy the head of this customer's queue.
-    if (sender.kind === 'dry' && (await db.collection(DRY_SENDS).doc(a.applicationId).get()).exists) { counts.skipped++; continue; }
+    if (sender.kind === 'dry' && (await db.collection(DRY_SENDS).doc(a.applicationId).get()).exists) {
+      await snap.ref.update({ dryRecordedApplicationId: a.applicationId });
+      counts.skipped++; continue;
+    }
     // The customer lease serializes pacing and the second daily cap across overlapping cron ticks.
     const claimed = await db.runTransaction(async tx => {
       const s = (await tx.get(stateRef)).data() as SendState | undefined;
@@ -149,7 +154,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       const mailbox = a.applyInbox ? parseMailbox(a.applyInbox) : null;
       if (!mailbox || !a.inboxKey || a.inboxKey !== inboxKeyFor(mailbox)) { counts.skipped++; continue; }
       const suppressedRefs = suppressionReadIds(a.scope, a.inboxKey).map(id => db.doc(`sanad_suppressed_inboxes/${id}`));
-      const suppressedNowFn = async () => (await db.getAll(...suppressedRefs)).some(d => d.exists);
+      const suppressedNowFn = async () => (await db.getAll(...suppressedRefs)).some(d => suppressionApplies(d.data(), a.scope, a.convId));
       const [mx, suppressed] = await Promise.all([checkMx(mailbox.split('@')[1], opts.mx), suppressedNowFn()]);
       if (suppressed || ['no_mx', 'null_mx', 'nxdomain'].includes(mx.reason)) {
         const released = await releaseAllocation(db, a.allocId, { reason: 'vacancy_changed', by: 'daily-send', atMs: now(), applicationId: a.applicationId });
@@ -265,8 +270,18 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       }); }
       catch { outcome = { result: 'ambiguous', code: 'sender_exception' }; }
       if (sender.kind === 'dry') {
-        if (outcome.result === 'sent') counts.dryRun++; else counts.failed++;
+        if (outcome.result === 'sent') {
+          await snap.ref.update({ dryRecordedApplicationId: a.applicationId });
+          counts.dryRun++;
+        } else counts.failed++;
         continue; // Dry runs never authorise, complete, consume or release a ledger slot.
+      }
+      if (outcome.result === 'retryable_rejection') {
+        await snap.ref.update({ gmailRetryAtMs: outcome.retryAtMs });
+        // No accepted send: retain approval, refund authorization/pacing, and wait for the quota backoff.
+        try { if (!await blocked('authorised')) waitingBlock = true; }
+        catch { waitingBlock = true; }
+        await closeNotSent(); counts.gmailHeld++; continue;
       }
       if (outcome.result === 'aborted') {
         // Every definite pre-HTTP abort waits, unless a fresh control check requires permanent release.

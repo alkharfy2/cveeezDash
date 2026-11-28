@@ -21,6 +21,21 @@ async function main() {
         { ok: false, reason: 'invalid_caps', crossed: [] });
     }
   }
+  // Transaction failures are infrastructure denials, distinct from an exhausted cap.
+  const storeDown = {
+    doc() { return { collection: () => ({ doc: () => ({}) }) }; },
+    async runTransaction() { throw new Error('SYNTHETIC PRIVATE CV PROSE'); },
+  } as unknown as Firestore;
+  const originalError = console.error;
+  const logs: string[] = [];
+  console.error = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
+  try {
+    const denied = await reserveBudget(storeDown, { api: 'llm', pool: 'paid', amount: 1, attemptId: 'store-down', caps });
+    assert.equal(denied.ok, false);
+    assert.equal(denied.reason, 'store_error', 'transaction failure reports store unavailability');
+    assert.match(logs.join('\n'), /store_error/);
+    assert.doesNotMatch(logs.join('\n'), /SYNTHETIC PRIVATE CV PROSE/);
+  } finally { console.error = originalError; }
   // Reserve within caps.
   const a = evaluateReserve(EMPTY_LEDGER, 20, 'paid', caps);
   assert.equal(a.ok, true);

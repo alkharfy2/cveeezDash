@@ -35,6 +35,7 @@ import type { Service } from '@/lib/types';
 import { McpToolError } from './errors';
 import { assertFieldsWritable, assertWritable, type McpCollectionMeta } from './registry';
 import { docToJson, guarded } from './serialize';
+import { assertConversationWritable } from './sanad-policy';
 
 /* ------------------------------------------------------------------ */
 /* Enum vocabularies — copied from src/lib/types/*.ts. Keep in sync.    */
@@ -176,6 +177,7 @@ async function requireDoc(collection: string, id: string, label: string): Promis
   if (!snap.exists) {
     throw new McpToolError(`No document ${collection}/${trimmed} exists. Nothing was written.`);
   }
+  assertConversationWritable(collection, snap.data() ?? {});
   return ref;
 }
 
@@ -633,6 +635,7 @@ export function registerWriteTools(server: McpServer): void {
           return assignmentDb.runTransaction(async tx => {
             const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
             const currentSnap = await tx.get(assignmentRef);
+            assertConversationWritable(collection, currentSnap.data() ?? {});
             const callerPatch: Record<string, unknown> = { ...changes, updatedAt: Timestamp.now() };
             const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
             const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });

@@ -1,4 +1,5 @@
-import type { Firestore, DocumentReference, Query } from 'firebase-admin/firestore';
+import { Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
+import { normalizePhoneForConversationId } from '../../gateway/normalize';
 import { initialFunnelState } from './engine';
 import { newSubjectId } from './ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
@@ -107,7 +108,7 @@ export async function commitTurn(db: Firestore, input: {
       && (!input.state.master.offered || input.state.master.offered.sentAtMs < offered.sentAtMs)) input.state.master.offered = offered;
     if (input.expiryAtMs !== undefined) {
       const sub = (await tx.get(db.collection('sanad_subscriptions').doc(input.convId))).data();
-      if (!sub?.expiryTurnPending || sub.pendingActivationId || !['expired', 'ended'].includes(sub.status)
+      if (!sub?.expiryTurnPending || (sub.pendingActivationId && !sub.pendingActivationAwaiting) || !['expired', 'ended'].includes(sub.status)
         || sub.expiredAtMs !== input.expiryAtMs) throw new StaleSubscriptionExpiry();
     }
     if (input.activationId !== undefined) {
@@ -176,15 +177,30 @@ export async function commitTurn(db: Firestore, input: {
       const flipped = input.state.owner === 'human' && sanad.owner === 'sanad';
       if (flipped) sanad = flipToHuman(sanad, { reason: 'handoff', detail: input.state.handoff?.reason,
         decidedBy: 'sanad', nowMs: input.nowMs });
+      const control = input.events.some(event => event.name === 'erased') ? 'erasure'
+        : input.events.some(event => event.name === 'stopped') ? 'stop' : null;
+      // Confirmed controls (including voice commands) need the same fences as direct gateway commands.
+      const inboundAtMs = input.triggerAtMs ?? input.nowMs;
       sanad = { ...sanad, convId: input.convId, stage: input.state.stage,
         ...(input.state.stage === 'stopped' ? { stopped: true } : {}),
+        ...(control === 'stop' ? { stopRequestedAtMs: Math.max(sanad.stopRequestedAtMs ?? 0, input.nowMs),
+          stopInboundAtMs: Math.max(sanad.stopInboundAtMs ?? 0, inboundAtMs) } : {}),
+        ...(control === 'erasure' ? { erasureRequestedAtMs: Math.max(sanad.erasureRequestedAtMs ?? 0, input.nowMs),
+          erasureInboundAtMs: Math.max(sanad.erasureInboundAtMs ?? 0, inboundAtMs),
+          ...(workDoc?.data()?.seq != null ? { erasureInputSeq: Math.max(sanad.erasureInputSeq ?? 0, workDoc.data()!.seq) } : {}) } : {}),
         ...(input.handoff ? { handoff: { reason: input.handoff.reason, priority: input.handoff.priority,
           atMs: input.handoff.atMs, status: 'pending' as const } } : {}) };
       tx.set(gatewayRef, { sanad }, { merge: true });
+      if (control === 'stop') {
+        const optedOutAt = Timestamp.fromMillis(input.nowMs);
+        tx.set(gatewayRef, { optedOut: true, optedOutAt, campaignOptedOut: true, campaignOptedOutAt: optedOutAt }, { merge: true });
+        const phone = normalizePhoneForConversationId(gatewayDoc!.data()?.clientPhone);
+        if (phone) tx.set(db.collection('broadcast_optouts').doc(phone), {
+          id: phone, phone, clientName: gatewayDoc!.data()?.clientName || null, optedOutAt, source: 'sanad_stop',
+        }, { merge: true });
+      }
       // In a chat the team holds, the sales pipeline's opt-out handler already confirms a STOP, so only the
       // erasure confirmation is Sanad's to send there (a Sanad-held chat skips that handler and gets Sanad's own).
-      const control = input.events.some(event => event.name === 'erased') ? 'erasure'
-        : input.events.some(event => event.name === 'stopped') ? 'stop' : null;
       const cancelled = sanad.owner === 'human' && !flipped && control !== 'erasure';
       const turnKey = input.summaryId ?? input.inboundId ?? `evt${input.nowMs}`;
       (input.replies ?? []).forEach((reply, index) => tx.create(db.collection('sanad_outbox')

@@ -1,8 +1,8 @@
 import './sanad-test-guard';
-import { suppressionReadIds, suppressionWriteId } from '../sanad/alloc/keys';
+import { suppressionReadIds, suppressionWriteId, suppressionApplies, suppressionCustomerKey } from '../sanad/alloc/keys';
 import assert from 'node:assert/strict';
 import { bounceReport, outcomeReport } from '../sanad/funnel/grammar';
-import { summaryTextAr, bounceClarifyAr, DIGEST_CLOSED, digestReplyAr } from '../sanad/funnel/copy';
+import { summaryTextAr, bounceClarifyAr, BOUNCE_CONFIRMED, DIGEST_CLOSED, digestReplyAr } from '../sanad/funnel/copy';
 import { digestItem } from '../sanad/daily/store';
 import { lastWorkingDayOfWeek, weekStartYmd } from '../sanad/daily/summary-store';
 import { cairoAt } from '../sanad/alloc/config';
@@ -31,9 +31,20 @@ assert.deepEqual(outcomeReport('رقم ٢ كلموني'), { kind: 'called', numb
 for (const text of ['اه 2', 'ايوه ٢']) assert.deepEqual(outcomeReport(text), { kind: 'called', numbers: [2], explicit: false });
 for (const text of ['انترفيو ٢', 'مقابلة 2', 'عندي مقابلة من ۲']) assert.deepEqual(outcomeReport(text), { kind: 'interview', numbers: [2], explicit: true });
 for (const text of ['محدش', 'لا', 'لسه']) assert.equal(outcomeReport(text)?.kind, 'none');
-// A staff (test-scope) bounce never blocks or releases a live customer's application; a live bounce covers both.
+// Test holds are isolated; only admin-confirmed live blocks cover both scopes.
 assert.equal(suppressionWriteId('live', 'k'), 'k'); assert.equal(suppressionWriteId('test', 'k'), 'test__k');
 assert.deepEqual(suppressionReadIds('live', 'k'), ['k']); assert.deepEqual(suppressionReadIds('test', 'k'), ['k', 'test__k']);
+const pending = { status: 'pending', customerKeys: [suppressionCustomerKey('live', 'reporter')] };
+assert(BOUNCE_CONFIRMED.includes('عندك')); assert(BOUNCE_CONFIRMED.includes('مراجعة الفريق'));
+assert(!BOUNCE_CONFIRMED.includes('لكل العملاء'));
+assert.equal(suppressionApplies(pending, 'live', 'reporter'), true);
+assert.equal(suppressionApplies(pending, 'live', 'other'), false);
+assert.equal(suppressionApplies(pending, 'test', 'reporter'), false);
+for (const scope of ['live', 'test'] as const) {
+  assert.equal(suppressionApplies({ ...pending, status: 'confirmed' }, scope, 'other'), true);
+  assert.equal(suppressionApplies({ ...pending, status: 'released' }, scope, 'reporter'), false);
+  assert.equal(suppressionApplies({}, scope, 'other'), false);
+}
 for (const text of ['انترفيو', 'عندي مقابلة', '2 5 ابعت', 'يمكن 2', 'المقابله صعبة', 'كله']) assert.equal(outcomeReport(text), null);
 
 const a = { allocId: 'private_alloc', applicationId: 'private_app', channel: 'email' } as Allocation;

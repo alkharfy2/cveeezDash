@@ -24,9 +24,9 @@
 		health_fails 2
 		fail_duration 10s
 		max_fails 3
-		# Vercel set x-real-ip; the app's rate limiter reads it before falling
-		# back to x-forwarded-for. Set it from the TCP peer so per-IP buckets
-		# (login, SMS webhook) stay per-client and unspoofable.
+		# The app's rate limiter reads the first x-forwarded-for value, then
+		# falls back to x-real-ip. Set the fallback from the TCP peer.
+		# Adding a CDN requires a reviewed trusted-proxy configuration.
 		header_up X-Real-IP {remote_host}
 		# AI routes (CV import/rewrite, webhook) legitimately run for minutes.
 		transport http {
@@ -47,18 +47,25 @@
 
 	# Access log = the inbound audit trail (Meta/WAHA/Kashier webhooks: who
 	# called, status, latency) — Vercel's Observability tab, at home.
-	# Static assets are skipped; Caddy rotates the file itself.
+	# Static assets and sensitive file/status/connect/OAuth paths are skipped;
+	# Caddy rotates the file itself.
 	#   docker exec cveeez-caddy tail -f /data/access.log
 	@static path /_next/* /icons/* /favicon* /sw.js /workbox-* /manifest.json
 	log_skip @static
-	@sanadfiles path /api/sanad/files/*
-	log_skip @sanadfiles
+	@sensitive path /api/sanad/files/* /s/* /connect/* /api/sanad/oauth/* /api/mcp-oauth/*
+	log_skip @sensitive
 	log {
 		output file /data/access.log {
 			roll_size 20mb
 			roll_keep 5
 		}
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Api-Key delete
+				request>headers>X-Webhook-Hmac delete
+			}
+		}
 	}
 
 	# CV/PDF uploads and media pass through here; the app enforces its own

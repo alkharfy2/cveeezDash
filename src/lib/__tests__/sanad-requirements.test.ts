@@ -461,6 +461,13 @@ async function main() {
     ['Oracle Fusion, D365, Quick Books', ['oracle', 'ms_dynamics', 'quickbooks']],
     ['IFRS Egyptian accounting standards Taxation', ['ifrs', 'eas', 'tax']],
     ['stock control Civil 3D P6 MS Project Sketch Up', ['inventory', 'civil3d', 'primavera', 'ms_project', 'sketchup']],
+    ['Acme PLC', []], ['Acme PLC is hiring accountants', []], ['Acme PLC, Cairo', []],
+    ['Acme PLC is hiring an automation engineer', []],
+    ['PLC programming', ['plc']], ['Experience with PLC', ['plc']], ['Siemens PLC', ['plc']],
+    ['SCADA', ['plc']], ['Skills: PLC, SCADA', ['plc']], ['PLC, AutoCAD', ['autocad', 'plc']],
+    ['Huawei P6 mobile phone', []], ['Office P6', []], ['P6', []], ['Grade P6, Excel required', ['excel']],
+    ['Primavera P6', ['primavera']], ['P6 scheduling', ['primavera']], ['Planning using P6', ['primavera']],
+    ['جدولة باستخدام P6', ['primavera']], ['Skills: P6', ['primavera']], ['AutoCAD, P6', ['autocad', 'primavera']],
     ['Tekla 3d studio max Lumion Navisworks BIM', ['tekla', '3ds_max', 'lumion', 'navisworks', 'bim']],
     ['HAP software DIALux EVO solid works air conditioning fire alarm SCADA', ['carrier_hap', 'dialux', 'solidworks', 'hvac', 'fire_fighting', 'plc']],
   ];

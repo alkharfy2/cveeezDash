@@ -6,7 +6,8 @@ interface TariffVersion {
   provider: string;
   model: string | readonly string[];
   validFrom: string;
-  validUntil: string;
+  /** Omitted for the latest rate, which remains valid until superseded. */
+  validUntil?: string;
   source: string;
   checkedOn: string;
 }
@@ -34,13 +35,13 @@ export type SanadTariff = LlmTariff | AudioTariff;
 export const TARIFFS: readonly SanadTariff[] = [
   {
     id: 'anthropic-haiku-2026-11-19', provider: 'anthropic', model: 'claude-haiku-5-5',
-    validFrom: '2026-11-19', validUntil: '2027-07-01', checkedOn: '2026-11-19',
+    validFrom: '2026-11-19', checkedOn: '2026-11-19',
     source: 'anthropic.com pricing, DECISIONS.md 2026-11-19',
     kind: 'llm', inMicroUsdPerMTok: 100_000, outMicroUsdPerMTok: 500_000, imageTokenBound: 5_000, pdfPageTokenBound: 6_000,
   },
   {
-    id: 'gemini-flash-2027-01-01', provider: 'gemini-paid', model: ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash'],
-    validFrom: '2026-11-19', validUntil: '2027-07-01', checkedOn: '2026-11-19',
+    id: 'gemini-flash-2026-11-19', provider: 'gemini-paid', model: ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash'],
+    validFrom: '2026-11-19', checkedOn: '2026-11-19',
     source: 'ai.google.dev/gemini-api/docs/pricing, DECISIONS.md 2026-11-19',
     // The moving alias uses the higher announced price to keep reservations conservative.
     // 8,000 covers a large photo tiled at 768 px (24 tiles × 258 tokens).
@@ -50,16 +51,24 @@ export const TARIFFS: readonly SanadTariff[] = [
   },
   {
     id: 'groq-whisper-2026-11-21', provider: 'groq-whisper', model: 'whisper-large-v3',
-    validFrom: '2026-11-21', validUntil: '2027-07-01', checkedOn: '2026-11-21',
+    validFrom: '2026-11-21', checkedOn: '2026-11-21',
     source: 'console.groq.com/docs/speech-to-text, checked 2026-11-21',
     kind: 'audio', microUsdPerHour: 111_000, minBilledSeconds: 10,
   },
 ];
 
-export function findTariff(provider: string, model: string, nowMs: number): SanadTariff | null {
-  return TARIFFS.find((t) => t.provider === provider
+export function findTariff(provider: string, model: string, nowMs: number, tariffs: readonly SanadTariff[] = TARIFFS): SanadTariff | null {
+  return tariffs.find((t) => t.provider === provider
     && (typeof t.model === 'string' ? t.model === model : t.model.includes(model))
-    && nowMs >= Date.parse(t.validFrom) && nowMs <= Date.parse(t.validUntil)) ?? null;
+    && nowMs >= Date.parse(t.validFrom) && (t.validUntil === undefined || nowMs <= Date.parse(t.validUntil))) ?? null;
+}
+
+/** Pure admin diagnostic; expired rates remain flagged until reviewed. Nearest expiry comes first. */
+export function tariffExpiryWarnings(nowMs: number, tariffs: readonly SanadTariff[] = TARIFFS) {
+  const warningUntilMs = nowMs + 60 * 86_400_000;
+  return tariffs.flatMap(t => t.validUntil !== undefined && Date.parse(t.validUntil) <= warningUntilMs
+    ? [{ id: t.id, provider: t.provider, validUntil: t.validUntil }] : [])
+    .sort((a, b) => Date.parse(a.validUntil) - Date.parse(b.validUntil));
 }
 
 function positiveCost(amount: number): number | null {

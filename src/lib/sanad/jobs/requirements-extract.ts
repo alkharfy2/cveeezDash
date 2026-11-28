@@ -1,4 +1,7 @@
-/** Deterministic intake facts. Keep aliases in normalizeText form; no raw description is persisted. */
+/**
+ * Deterministic derived requirements. Keep aliases in normalizeText form.
+ * Public posting text is retained separately (capped by normalizePosting and persisted by the job store).
+ */
 import { normalizeText } from '@/lib/funnel/arabic';
 import { GOVERNORATE_ALIASES, resolvePlace } from './places';
 import type { SanadJobParsed } from './schema';
@@ -7,7 +10,7 @@ import {
   type CertificateGroup, type JobRequirements, type OtherRequirement, type SanadCertificateId, type SanadSkillId,
 } from './vocab';
 
-const SKILLS: Record<SanadSkillId, string[]> = {
+const SKILLS: Readonly<Record<SanadSkillId, readonly string[]>> = {
   odoo: ['odoo', 'اودو', 'openerp'],
   sap: ['sap', 'sap fico', 'sap fi', 'sap mm', 's4 hana', 's 4hana', 'ساب'],
   oracle: ['oracle', 'oracle erp', 'oracle ebs', 'oracle fusion', 'netsuite', 'اوراكل'],
@@ -32,7 +35,7 @@ const SKILLS: Record<SanadSkillId, string[]> = {
   fire_fighting: ['fire fighting', 'firefighting', 'fire alarm', 'fire protection', 'مكافحه الحريق', 'مكافحه الحرائق', 'انذار الحريق'],
   plc: ['plc', 'scada'],
 };
-const CERTIFICATES: Record<SanadCertificateId, string[]> = {
+const CERTIFICATES: Readonly<Record<SanadCertificateId, readonly string[]>> = {
   cma: ['cma', 'certified management accountant'], cpa: ['cpa', 'certified public accountant'], acca: ['acca'],
   cia: ['cia', 'certified internal auditor'], cfa: ['cfa', 'chartered financial analyst'],
   dipifr: ['dipifr', 'dip ifr', 'diploma in ifrs'], pmp: ['pmp', 'project management professional'],
@@ -53,9 +56,15 @@ function clause(text: string): Clause {
 }
 // Split BEFORE normalizeText: it collapses newlines into spaces.
 const clauses = (s: string) => s.split(/[.!?;؛\n\r•|]+|\s[-–]\s/u).map(clause);
-function mentions<T extends string>(c: Clause, dict: Record<T, string[]>, conjunction = false): Mention<T>[] {
-  const entries = (Object.entries(dict) as [T, string[]][]).flatMap(([id, aliases]) => aliases.map((alias) => ({ id, alias, parts: words(alias) })))
-    .sort((a, b) => b.alias.length - a.alias.length || compare(a.alias, b.alias));
+// Dictionaries are immutable after initialization; inline dictionaries are weakly held.
+const aliasEntries = new WeakMap<object, readonly { id: string; alias: string; parts: string[] }[]>();
+function mentions<T extends string>(c: Clause, dict: Readonly<Record<T, readonly string[]>>, conjunction = false): Mention<T>[] {
+  let entries = aliasEntries.get(dict);
+  if (!entries) {
+    entries = (Object.entries(dict) as [T, readonly string[]][]).flatMap(([id, aliases]) => aliases.map((alias) => ({ id, alias, parts: words(alias) })))
+      .sort((a, b) => b.alias.length - a.alias.length || compare(a.alias, b.alias));
+    aliasEntries.set(dict, entries);
+  }
   const consumed = new Set<number>();
   const hits: Mention<T>[] = [];
   for (const e of entries) for (let i = 0; i + e.parts.length <= c.tokens.length; i++) {
@@ -65,7 +74,7 @@ function mentions<T extends string>(c: Clause, dict: Record<T, string[]>, conjun
     if (['cma', 'cpa', 'acca', 'cia'].includes(e.id) && /^(firm|firms|approved|employer|careers|global|jobs|cgm)$/.test(c.tokens[end]?.word ?? '')) continue;
     if (e.id === 'excel' && c.tokens[end - 1].word === 'excel'
       && (c.tokens[end - 2]?.word === 'to' || /^(in|at)$/.test(c.tokens[end]?.word ?? ''))) continue;
-    hits.push({ id: e.id, start: i, end, charStart: c.tokens[i].start + (attached ? 1 : 0), charEnd: c.tokens[end - 1].end });
+    hits.push({ id: e.id as T, start: i, end, charStart: c.tokens[i].start + (attached ? 1 : 0), charEnd: c.tokens[end - 1].end });
     for (let j = i; j < end; j++) consumed.add(j);
   }
   return hits.sort((a, b) => a.start - b.start);
@@ -89,11 +98,7 @@ function negated(c: Clause, start: number, end: number): boolean {
   const negative = mentions(c, NEGATION).filter((h) => h.start >= first && h.end <= last
     && (h.start >= end ? h.start - end < 4 : h.end <= start ? start - h.end < 4 : true));
   if (!negative.length) return false;
-  const qualifications = mentions(c, {
-    certificate: Object.values(CERTIFICATES).flat(), military: MILITARY.military, residency: RESIDENCY.residency,
-    gender: [...STRONG_GENDER.male, ...STRONG_GENDER.female, ...WEAK_GENDER.male, ...WEAK_GENDER.female],
-    nationality: [...Object.values(NATIONALITY_ALIASES).flat(), 'nationality', 'الجنسيه'], experience: ['experience', 'exp', 'خبره', 'خبرات'],
-  }, true);
+  const qualifications = mentions(c, QUALIFICATIONS, true);
   return negative.some((h) => {
     const from = h.start >= end ? end : h.end, to = h.start >= end ? h.start : start;
     if (c.tokens.slice(from, to).some((t) => /^(?:and|or|but|و|او|لكن|بس)$/u.test(t.word))) return false;
@@ -133,7 +138,31 @@ const short = (s: string) => s.trim().slice(0, 120);
 
 export function extractSkills(text: string): SanadSkillId[] {
   const ids = clauses(text).flatMap((c) => {
-    const hits = mentions(c, SKILLS).map((m) => m.id);
+    const mentionsInClause = mentions(c, SKILLS);
+    const hits = mentionsInClause.filter((m) => {
+      const token = c.tokens[m.start].word;
+      if (token !== 'p6' && token !== 'plc') return true;
+      const [first, last] = itemBounds(c, m.start, m.end);
+      const local = c.tokens.slice(first, last).map((t) => t.word);
+      const skillsLabel = /(?:^| )(?:skills?|proficiency|مهارات|المهارات)(?: |$)/u.test(local.join(' '));
+      if (token === 'p6') {
+        return skillsLabel || local.some((w) => /^(?:primavera|scheduling|schedule|schedules|planning|planner|بريمافيرا|تخطيط|جدوله)$/u.test(w))
+          || mentionsInClause.some((h) => h.start >= first && h.end <= last
+            && (h.id === 'ms_project' || (h.id === 'primavera' && h !== m)))
+          || (/[،,/]/u.test(c.text) && mentionsInClause.some((h) => h !== m)
+            && c.tokens.every((t, i) => /^(?:and|or|و|او)$/u.test(t.word)
+              || mentionsInClause.some((h) => i >= h.start && i < h.end)));
+      }
+      // A trailing PLC after a company name is a legal form, not a control-system skill.
+      const technical = skillsLabel || local.some((w) => /^(?:programming|programmer|programmers|scada|automation|controls?|controllers?|ladder|siemens|allen|bradley|برمجه|تحكم)$/u.test(w));
+      const before = c.tokens[m.start - 1]?.word;
+      const after = c.tokens[m.end]?.word;
+      const skillPrefix = /^(?:and|or|in|with|of|using|knowledge|experience|proficiency|skills?|و|او|في)$/u.test(before ?? '');
+      if (m.start > first && !skillPrefix
+        && /^(?:is|are|was|has|have|hiring|seeks|seeking|requires|recruiting|careers|jobs|company|group)$/u.test(after ?? '')) return false;
+      const companySuffix = m.start > first && !skillPrefix && m.end === last;
+      return technical || !companySuffix;
+    }).map((m) => m.id);
     if (hits.some((id) => ['etabs', 'sap2000', 'staad'].includes(id)) && c.tokens.some((t) => t.word === 'safe')) hits.push('csi_safe');
     return hits;
   });
@@ -324,6 +353,11 @@ const BOTH = ['للجنسين', 'من الجنسين', 'both genders', 'any gend
 
 const MILITARY = { military: ['الخدمه العسكريه', 'خدمه عسكريه', 'التجنيد', 'تجنيد', 'موقف التجنيد', 'الموقف من التجنيد', 'military service', 'military status', 'military obligation', 'military obligations', 'conscription'] };
 const RESIDENCY = { residency: ['من سكان', 'سكان', 'المقيمين في', 'المقيمين ب', 'للمقيمين في', 'للمقيمين ب', 'مقيم في', 'مقيم ب', 'يقيم في', 'يقيم ب', 'القاطنين في', 'القاطنين ب', 'residents of', 'resident of', 'residing in', 'living in', 'must live in', 'must live near', 'lives in'] };
+const QUALIFICATIONS = {
+  certificate: Object.values(CERTIFICATES).flat(), military: MILITARY.military, residency: RESIDENCY.residency,
+  gender: [...STRONG_GENDER.male, ...STRONG_GENDER.female, ...WEAK_GENDER.male, ...WEAK_GENDER.female],
+  nationality: [...Object.values(NATIONALITY_ALIASES).flat(), 'nationality', 'الجنسيه'], experience: ['experience', 'exp', 'خبره', 'خبرات'],
+};
 function residencyClause(c: Clause): Clause {
   // Arabic ب is normally attached to the place, e.g. «المقيمين بالقاهره».
   return clause(c.text.replace(/((?:للمقيمين|المقيمين|مقيم|يقيم|القاطنين)\s+)ب(?=[\p{L}])/gu, '$1ب '));

@@ -2,11 +2,13 @@ import type { HandoffReason, PreviewResult } from './types';
 import type { DigestItem, DigestReply, Summary, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
+import { stripInvisibleMarks } from '@/lib/funnel/arabic';
 
 export const ROUTING_QUESTION = 'أهلاً بيك 👋 معاك سند، مساعد CVeeez للوظايف.\nحضرتك بتدوّر على شغل ولا عايز تعمل CV؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV';
 export const ROUTING_REASK = 'معلش مفهمتش 🙏 ابعت 1 لو بتدوّر على شغل، أو 2 لو عايز تعمل CV';
 export const WRITE_PLEASE = 'ممكن تكتبلي كتابة؟ 🙏';
-export const CONSENT_NOTICE_V1 = 'قبل ما نبدأ، محتاج موافقتك:\n• هحلل الـ CV بتاعك بالذكاء الاصطناعي، وده بيستخدم مزودين خدمة برّه مصر.\n• لو مااشتركتش، بياناتك بتتمسح بعد 90 يوم من آخر رسالة.\n• لو كتبت «امسح بياناتي» في أي وقت، هنوقف أي استخدام ليها فوراً ونمسحها خلال 30 يوم.\nموافق؟ ابعت 1 (موافق) أو 2 (مش موافق)';
+// Interim wording (owner 28-Nov, R-04) until the lawyer replies; stored consents carry CONSENT_NOTICE_VERSION.
+export const CONSENT_NOTICE_V1 = 'قبل ما نبدأ، محتاج موافقتك على الآتي:\n• سند هيحلل الـ CV بتاعك بالذكاء الاصطناعي عشان يدورلك على وظايف. بياناتك بتتحلل وبتتخزن عند مزودين خدمة برّه مصر (زي Google)، للغرض ده بس.\n• هنبعتلك على واتساب وظايف وتحديثات. توقفها في أي وقت لو بعت «وقف».\n• مفيش أي فلوس هتتدفع غير لو وافقت بنفسك على باقة مدفوعة.\n• لو مااشتركتش، بياناتك بتتمسح بعد 90 يوم من آخر رسالة.\n• لو كتبت «امسح بياناتي» في أي وقت، هنوقف استخدامها فوراً ونمسحها خلال 30 يوم (والنسخ الاحتياطية بتتمسح بعدها بـ 30 يوم كمان).\nموافق؟ ابعت «موافق» أو 1. مش موافق؟ ابعت 2';
 export const CONSENT_REASK = 'محتاج ردك على الموافقة الأول 🙏 ابعت 1 لو موافق أو 2 لو مش موافق';
 export const CONSENT_FILE_WAITING = 'وصلني الملف ✅ بس مش هقراه غير بعد موافقتك. ابعت 1 لو موافق أو 2 لو مش موافق';
 export const CONSENT_REFUSED = 'تمام، مش هنستخدم بياناتك في أي حاجة. لو غيّرت رأيك ابعت «موافق».';
@@ -46,6 +48,8 @@ export const HANDOFF_SUB_OFF_SHIFT = 'تمام 👍 الفريق هيأكد مع
 export const HANDOFF_GENERIC = 'هحوّلك لحد من الفريق يساعدك 🙏';
 export const ERASED = 'تمام ✅ وقفنا أي استخدام لبياناتك، وهتتمسح خلال 30 يوم.\nلو كنت ربطت جيميل، فصلناه دلوقتي. الإيميلات اللي اتبعتت قبل كده بتفضل في «المرسل» عندك في جيميل، ومنقدرش نمسحها من هناك.';
 export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند.';
+export const CONFIRM_STOP = 'تحب نوقف رسايل سند خالص؟ ابعت 1 لو أيوه';
+export const CONFIRM_ERASURE = 'تحب نمسح كل بياناتك عندنا؟ ابعت 1 لو أيوه';
 export const ACTIVATED = 'تم تفعيل اشتراكك في سند ✅ هسألك كام سؤال صغيرين عشان أدوّرلك صح.';
 export const ONBOARDING_REASK_PREFIX = 'معلش مفهمتش 🙏 ';
 export const Q_RESIDENCY = 'ساكن فين؟ اكتب المنطقة والمحافظة (مثلاً: مدينة نصر، القاهرة)';
@@ -65,9 +69,11 @@ export const BUSY_PAID = 'فيه ضغط على الخدمة دلوقتي 🙏 ج
 export const PAID_NEED_CV = 'تمام ✅ فاضل حاجة واحدة: ابعتلي الـ CV بتاعك (ملف PDF أو صور، أو اكتبلي خبرتك في رسالة) عشان أبدأ أدوّرلك.';
 export const PAID_REVIEW_CARD = 'تمام ✅ راجع بياناتك الأول:';
 export const ACTIVE_ACK = 'تمام 👍 أنا شغال على الوظايف بتاعتك.';
+export const ACTIVE_VOICE_CONTROL_HINT = 'لو عايز توقف الرسايل اكتب «وقف»، ولو عايز تمسح بياناتك اكتب «امسح بياناتي».';
 export const FORWARD_ACK = 'وصلتني الوظيفة ✅ هضيفها للوظايف اللي بشتغل عليها ليك.';
 export const FORWARD_REJECTED = 'الإعلان ده فيه حاجات مش مطمّنة (زي طلب فلوس)، مش هقدّم عليه 🙏';
 export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، ممكن تبعته كتابة؟';
+export const FORWARD_DAILY_LIMIT = 'وصلت للحد اليومي لمراجعة الإعلانات 🙏 هقدر أراجع إعلانات تانية بكرة.';
 
 export function previewMessageAr(result: PreviewResult): string {
   if (result.status === 'none') return PREVIEW_NONE;
@@ -117,9 +123,12 @@ function localTimeAr(hhmm: string): string {
   const period = hour === 0 ? 'بالليل' : hour < 6 ? 'الفجر' : hour < 12 ? 'الصبح' : hour < 15 ? 'الضهر' : hour < 18 ? 'العصر' : 'بالليل';
   return `الساعة ${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''} ${period}`;
 }
+const dailyDisplayText = (text: string) => stripInvisibleMarks(text).replace(/\s+/g, ' ');
 export function digestTextAr(items: readonly DigestItem[]): string {
   const deadline = items.map(item => item.replyDeadlineLocal ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal).sort()[0] ?? DEFAULT_ALLOC_CONFIG.ackDeadlineLocal;
-  const line = (item: DigestItem) => Array.from(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`.replace(/[\r\n\s]+/g, ' ')).slice(0, 80).join('') + (item.auto ? ' (هيتبعت تلقائي)' : '');
+  const line = (item: DigestItem) => Array.from(dailyDisplayText(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`)).slice(0, 80).join('')
+    + (item.channel === 'email' && item.destinationDomain ? ` — هيتبعت على: ${dailyDisplayText(item.destinationDomain)}` : '')
+    + (item.auto ? ' (هيتبعت تلقائي)' : '');
   return [`وظايف النهارده (${items.length}):`, ...items.map(line),
     ...(items.some(i => i.auto) ? ['الوظايف المعلّمة تلقائي هتتقدّم بعد ساعتين من وصول الرسالة دي ليك، إلا لو تبعت «الغي» ورقمها (مثلاً «الغي 2»)، أو «لا» لإلغاء الكل. ابعت أرقام الباقي للموافقة عليها.']
       : [`ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد ${localTimeAr(deadline)}.`])].join('\n');
@@ -137,7 +146,7 @@ export function digestReplyAr(result: DigestReply): string {
 
 export const DIGEST_CLOSED = 'قائمة النهارده اتقفلت. بكرة توصلك قائمة جديدة.';
 export const BOUNCE_NOT_FOUND = 'مش لاقي إيميل اتبعت نقدر نربط بيه البلاغ.';
-export const BOUNCE_CONFIRMED = 'تمام، وقفنا الإرسال للإيميل ده لكل العملاء، وسند مش هيبعتله تاني.';
+export const BOUNCE_CONFIRMED = 'تمام، وقفنا الإرسال للإيميل ده عندك، والبلاغ مستني مراجعة الفريق.';
 export const OUTCOME_CLARIFY = 'تقصد أنهي أرقام من تقرير الأسبوع اللي وصلك؟';
 export const OUTCOME_NONE = 'تمام. لو حد كلمك بعد كده ابعتلي رقمه من التقرير.';
 export const OUTCOME_RECORDED = 'تمام، سجلت إنهم تواصلوا معاك.';
@@ -148,9 +157,12 @@ export function kitSubmissionReplyAr(n: number, result: 'recorded' | 'already' |
     : result === 'already' ? `تقديمك على رقم ${n} متسجل قبل كده.` : `مش لاقي ملف تقديم وصلك برقم ${n} في آخر 14 يوم.`;
 }
 const summaryLine = (item: { n: number; title: string; employerLabel: string }) =>
-  `${item.n}. ${item.title.replace(/\s+/g, ' ').slice(0, 80)} — ${item.employerLabel.replace(/\s+/g, ' ').slice(0, 60)}`;
+  `${item.n}. ${dailyDisplayText(item.title).slice(0, 80)} — ${dailyDisplayText(item.employerLabel).slice(0, 60)}`;
 export function bounceClarifyAr(sent: readonly SummarySent[]): string {
   return ['أنهي إيميل رجع؟ ابعت رقمه من آخر ملخص:', ...sent.map(summaryLine)].join('\n');
+}
+export function summaryGmailReconnectAr(): string {
+  return `ربط Gmail انتهت صلاحيته، وطلبات التقديم اللي وافقت عليها مستنية لحد ما تربطه تاني.\n${GMAIL_CONNECT_HINT}`;
 }
 export function summaryTextAr(summary: Summary): string {
   const lines = ['ملخص النهارده:'];

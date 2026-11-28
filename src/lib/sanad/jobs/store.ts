@@ -19,12 +19,14 @@
  *  • 30 days with no sighting closes a recruitment round; a new posting then opens a new vacancy (P12).
  */
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { DocumentReference, Firestore, Transaction } from 'firebase-admin/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { domainOf, domainWithin, FREE_MAIL_DOMAINS, PUBLISHER_DOMAINS, type JobDisposition } from './checks';
 import { judgePosting, type JudgedPosting, type MxVerdict, type NormalizedPosting } from './normalize';
 import { normalizeKeyText } from './fingerprint';
 import { unionRequirements } from './requirements-extract';
+import { readSanadHolidays } from '../alloc/config';
 import type { SanadSeniority } from './roles';
 import { SANAD_SKILL_IDS, type JobRequirements, type SanadSkillId } from './vocab';
 import { planEmployerLedgerMerge } from '../alloc/merge';
@@ -36,6 +38,7 @@ export const COL = {
   rounds: 'sanad_vacancy_rounds',
   vacancies: 'sanad_vacancies',
   searches: 'sanad_searches',
+  telegramCursors: 'sanad_telegram_cursors',
 } as const;
 
 /** No sighting for this long closes a recruitment round (P12). */
@@ -227,6 +230,7 @@ export interface UpsertResult {
 
 export interface UpsertOptions {
   nowMs: number;
+  holidays?: ReadonlySet<string>;
   mx?: Readonly<Record<string, MxVerdict>>;
   /** When collected under a search lease: the write is refused unless that lease is still ours (P7). */
   fence?: { key: string; fence: number };
@@ -237,6 +241,7 @@ export interface UpsertOptions {
  * its first observed interval, so a re-observation never looks younger than it is (P6).
  */
 export async function upsertPosting(db: Firestore, posting: NormalizedPosting, opts: UpsertOptions): Promise<UpsertResult> {
+  const holidays = opts.holidays ?? await readSanadHolidays(db);
   const postingId = postingDocId(posting.source, posting.sourceJobId);
   // An inbox-keyed post (no name, no website) is its own vacancy per distinct text: two clients advertised
   // through one agency inbox must not merge (B3-R1). An identical re-post still merges.
@@ -268,7 +273,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     const ageLabel = prior ? prior.ageLabel ?? null : posting.ageLabel;
 
     if (prior && typeof prior.lastSeenMs === 'number' && prior.lastSeenMs > opts.nowMs) {
-      const judged = judgePosting({ ...posting, interval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx });
+      const judged = judgePosting({ ...posting, interval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx, holidays });
       return { postingId, vacancyId: prior.vacancyId ?? null, employerId: prior.employerId ?? null, ambiguousIdentity: Boolean(prior.ambiguousIdentity), isNewPosting: false, skipped: 'older_observation' as const, judged };
     }
 
@@ -302,16 +307,16 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     const ownEarliest = interval?.earliestMs ?? null;
     const judgeEarliest = [ownEarliest, vacancyEarliest].filter((x): x is number => x !== null);
     const judgeInterval = judgeEarliest.length ? { earliestMs: Math.min(...judgeEarliest), latestMs: interval?.latestMs ?? Math.min(...judgeEarliest) } : null;
-    const judged = judgePosting({ ...posting, interval: judgeInterval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx });
+    const judged = judgePosting({ ...posting, interval: judgeInterval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx, holidays });
 
     // ── writes ──
-    empPlan.write();
     const p = judged.posting;
-    tx.set(pref, {
+    const content = {
       source: p.source, sourceJobId: p.sourceJobId, title: p.title, description: p.description,
       roleId: p.roleId, track: p.track, seniority: p.seniority,
       titleSeniority: p.titleSeniority, governorate: p.place.governorate, metro: p.place.metro, nonEgypt: p.place.nonEgypt,
       placeConflict: p.place.conflict, employerName: p.employerName, employerNameKey: p.employerNameKey,
+      identityEvidence: identityEvidence(posting),
       employerId: emp.employerId, confidential: p.confidential, publisher: p.publisher, applyUrl: p.applyUrl,
       applyEmail: p.recipient.applyEmail, applyContext: p.applyContext, deobfuscated: p.deobfuscated,
       sameDomainJobPage: p.sameDomainJobPage, flags: p.flags,
@@ -320,14 +325,32 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       ageLabel, observedAtMs: prior ? prior.observedAtMs : p.observedAtMs,
       earliestMs: ownEarliest, latestMs: interval?.latestMs ?? null, judgedEarliestMs: judgeInterval?.earliestMs ?? null,
       lastSeenMs: opts.nowMs, vacancyId, vacancyBase: base, ambiguousIdentity: ambiguous,
-      ...(prior ? {} : { createdAt: now }), updatedAt: now,
-    });
+    };
+    // Compare persisted content and decisions, including age/MX rejudging; timestamps alone do not
+    // justify rewriting descriptions, employer arrays or the whole vacancy member map.
+    const unchanged = prior && Object.entries(content).every(([key, value]) =>
+      key === 'lastSeenMs' || isDeepStrictEqual(prior[key], value));
+    if (unchanged) {
+      if (prior.lastSeenMs !== opts.nowMs) tx.update(pref, { lastSeenMs: opts.nowMs });
+    } else {
+      empPlan.write();
+      tx.set(pref, { ...content, createdAt: prior?.createdAt ?? now, updatedAt: now });
+    }
 
     if (vref && vs) {
       const members: Record<string, VacancyMember> = { ...(v?.members ?? {}) };
       members[postingId] = { disposition: judged.check.disposition, channel: judged.check.channel, earliestMs: ownEarliest, lastSeenMs: opts.nowMs, ambiguous,
         requirements: p.requirements, seniority: p.seniority, skills: p.skills, employerNameKey: p.employerNameKey };
-      tx.set(vref, {
+      const priorMember = v?.members?.[postingId];
+      const member = members[postingId];
+      const sameMember = priorMember && Object.entries(member).every(([key, value]) =>
+        key === 'lastSeenMs' || isDeepStrictEqual(priorMember[key], value));
+      if (unchanged && sameMember) {
+        if (priorMember.lastSeenMs !== opts.nowMs) tx.update(vref, {
+          [`members.${postingId}.lastSeenMs`]: opts.nowMs,
+          lastSeenMs: Math.max(v.lastSeenMs ?? 0, opts.nowMs),
+        });
+      } else tx.set(vref, {
         employerId: emp.employerId, roleId: p.roleId, track: p.track, title: v?.title ?? p.title,
         governorate: p.place.governorate, metro: p.place.metro, titleSeniority: p.titleSeniority,
         nonEgypt: p.place.nonEgypt, placeConflict: p.place.conflict,
@@ -336,7 +359,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
         ...(vs.exists ? {} : { createdAt: now }), updatedAt: now,
       }, { merge: false });
       // The pointer follows the current round only, and only forward in time.
-      if (roundRef && (!pointer || round > pointer.round || pointer.vacancyId === vacancyId)) {
+      if (roundRef && (!pointer || round > pointer.round || (pointer.vacancyId === vacancyId && pointer.lastSeenMs < opts.nowMs))) {
         tx.set(roundRef, {
           round: round > (pointer?.round ?? 0) ? round : pointer!.round,
           vacancyId: round > (pointer?.round ?? 0) ? vacancyId : pointer!.vacancyId,
@@ -357,9 +380,10 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
 export type SearchState = 'leased' | 'complete' | 'partial' | 'failed';
 
 export interface SearchClaim {
-  status: 'cached' | 'busy' | 'leased';
+  status: 'cached' | 'busy' | 'deferred' | 'leased';
   fence?: number;
   postingIds?: string[];
+  pending?: NormalizedPosting[];
 }
 
 export const searchKey = (roleId: string, cityId: string, window: string, ymd: string) => `${roleId}__${cityId}__${window}__${ymd}`;
@@ -371,17 +395,18 @@ export async function claimSearch(db: Firestore, key: string, owner: string, now
     const s = await tx.get(ref);
     const d = s.exists ? s.data()! : null;
     if (d?.state === 'complete') return { status: 'cached', postingIds: d.postingIds ?? [] };
+    if (typeof d?.retryAfterMs === 'number' && d.retryAfterMs > nowMs) return { status: 'deferred' };
     if (d?.state === 'leased' && typeof d.leaseUntilMs === 'number' && d.leaseUntilMs > nowMs) return { status: 'busy' };
     const fence = (typeof d?.fence === 'number' ? d.fence : 0) + 1;
     tx.set(ref, { state: 'leased', fence, leaseOwner: owner, leaseUntilMs: nowMs + leaseMs, updatedAt: new Date(nowMs) }, { merge: true });
-    return { status: 'leased', fence };
+    return { status: 'leased', fence, pending: d?.pending, postingIds: d?.postingIds ?? [] };
   });
 }
 
 /** Finish a claimed search. Ignored if another worker has since taken the lease (fencing). */
 export async function finishSearch(
   db: Firestore, key: string, fence: number,
-  result: { state: Exclude<SearchState, 'leased'>; postingIds: string[]; requests: number; error?: string | null; nowMs: number },
+  result: { state: Exclude<SearchState, 'leased'>; postingIds: string[]; requests: number; error?: string | null; nowMs: number; pending?: NormalizedPosting[] },
 ): Promise<boolean> {
   const ref = db.doc(`${COL.searches}/${key}`);
   return db.runTransaction(async (tx) => {
@@ -389,8 +414,22 @@ export async function finishSearch(
     if (!s.exists || s.data()!.fence !== fence || s.data()!.state !== 'leased') return false;
     tx.set(ref, {
       state: result.state, postingIds: result.postingIds, requests: FieldValue.increment(result.requests),
-      error: result.error ?? null, leaseUntilMs: null, finishedAt: new Date(result.nowMs), updatedAt: new Date(result.nowMs),
+      error: result.error ?? null, pending: result.pending ?? null,
+      retryAfterMs: result.state === 'failed' && result.requests > 0 ? result.nowMs + 12 * 3_600_000 : null, leaseUntilMs: null, finishedAt: new Date(result.nowMs), updatedAt: new Date(result.nowMs),
     }, { merge: true });
+    return true;
+  });
+}
+
+/** Checkpoint the bounded paid page BEFORE processing it. A recovered lease resumes this page. */
+export async function saveSearchPage(db: Firestore, key: string, fence: number, pending: NormalizedPosting[], requests: number, nowMs: number): Promise<boolean> {
+  // Leave room below Firestore's 1 MiB document limit for ids and lease metadata. Reject, never truncate.
+  if (pending.length > 100 || Buffer.byteLength(JSON.stringify(pending), 'utf8') > 700_000) throw new Error('search_page_too_large');
+  const ref = db.doc(`${COL.searches}/${key}`);
+  return db.runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    if (!s.exists || s.data()!.state !== 'leased' || s.data()!.fence !== fence) return false;
+    tx.update(ref, { pending, postingIds: [], requests: FieldValue.increment(requests), updatedAt: new Date(nowMs) });
     return true;
   });
 }

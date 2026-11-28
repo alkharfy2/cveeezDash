@@ -1,3 +1,4 @@
+import { normalizeReachoutTimelock, persistReachoutTimelock, reachoutHoldUntil, wahaSendError } from './waha-timelock';
 // WAHA REST helpers for the gateway: @lid→phone resolution (persistent cache) and
 // server-side media download → R2. Phase-0 review H1/H5.
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -12,18 +13,43 @@ export function isWahaConfigured(): boolean {
   return Boolean(WAHA_BASE && WAHA_KEY);
 }
 
-async function wahaFetch(path: string, timeoutMs = 8000, extraHeaders?: Record<string, string>): Promise<Response> {
+/** The deadline owns the response stream too, not just the request headers. */
+async function wahaRequest(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   if (!isWahaConfigured()) throw new Error('WAHA_BASE_URL / WAHA_API_KEY not configured');
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let bodyController: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let finished = false;
+  const t = setTimeout(() => {
+    finished = true;
+    ctrl.abort();
+    bodyController?.error(new DOMException('WAHA body deadline exceeded', 'TimeoutError'));
+    void reader?.cancel().catch(() => {});
+  }, timeoutMs);
   try {
-    return await fetch(`${WAHA_BASE}${path}`, {
-      headers: { 'X-Api-Key': WAHA_KEY, ...(extraHeaders || {}) },
-      signal: ctrl.signal,
+    const res = await fetch(`${WAHA_BASE}${path}`, { ...init, signal: ctrl.signal });
+    if (!res.body) { clearTimeout(t); return res; }
+    reader = res.body.getReader();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { bodyController = controller; },
+      async pull(controller) {
+        try {
+          const next = await reader!.read();
+          if (finished) return;
+          if (next.done) { finished = true; clearTimeout(t); reader!.releaseLock(); controller.close(); }
+          else controller.enqueue(next.value);
+        } catch (error) { finished = true; clearTimeout(t); controller.error(error); }
+      },
+      cancel() { finished = true; clearTimeout(t); ctrl.abort(); void reader!.cancel().catch(() => {}); },
     });
-  } finally {
-    clearTimeout(t);
-  }
+    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+  } catch (error) { clearTimeout(t); throw error; }
+}
+
+async function wahaFetch(path: string, timeoutMs = 8000, extraHeaders?: Record<string, string>): Promise<Response> {
+  const response = await wahaRequest(path, { headers: { 'X-Api-Key': WAHA_KEY, ...extraHeaders } }, timeoutMs);
+  if (!response.ok) await response.body?.cancel(); // GET callers use the status, never the rejection body.
+  return response;
 }
 
 /** Fetch the current QR as base64 (Accept: application/json → {mimetype, data}). Server-side so
@@ -57,9 +83,33 @@ export async function wahaGetScreenshot(session: string): Promise<{ mimetype: st
   }
 }
 
+async function assertRecoveryAllowed(session?: string): Promise<void> {
+  const collection = getAdminDb().collection('gateway_sessions');
+  const rows = session ? [(await collection.doc(session).get()).data()] : (await collection.limit(101).get()).docs.map(doc => doc.data());
+  if (rows.length > 100 || rows.some(row => row?.status === 'PASSKEY_REQUIRED' || reachoutHoldUntil(row?.reachoutTimelock, Date.now()) !== null)) {
+    throw new Error('WAHA recovery held: human action or enforcement expiry required');
+  }
+  // A missed status webhook must not let recovery disturb a currently protected number.
+  const response = await wahaFetch(session ? `/api/sessions/${encodeURIComponent(session)}` : '/api/sessions?all=true');
+  if (!response.ok) throw new Error('WAHA recovery state unavailable');
+  const data = await response.json();
+  const live = session ? [data] : Array.isArray(data) ? data : null;
+  if (!live || live.length > 100) throw new Error('WAHA recovery state unavailable');
+  for (const row of live) {
+    const lock = normalizeReachoutTimelock(row);
+    if (lock && (session || typeof row?.name === 'string')) {
+      await persistReachoutTimelock(getAdminDb(), session ?? row.name, lock, Date.now());
+    }
+    if (!row || typeof row.status !== 'string' || row.status === 'PASSKEY_REQUIRED' || reachoutHoldUntil(lock, Date.now()) !== null) {
+      throw new Error('WAHA recovery held: human action or enforcement expiry required');
+    }
+  }
+}
+
 /** Request a pairing code for a session (phone-number login instead of QR). */
 export async function wahaRequestPairing(session: string, phoneNumber: string): Promise<{ code?: string } | null> {
   try {
+    await assertRecoveryAllowed(session);
     const res = await wahaPost(`/api/${encodeURIComponent(session)}/auth/request-code`, { phoneNumber }, 20000);
     if (!res.ok) return null;
     return (await res.json()) as { code?: string };
@@ -89,14 +139,10 @@ export async function wahaListChats(session: string, limit = 300): Promise<strin
 
 /** Keep the timeout alive through JSON consumption, including a stalled response body. */
 async function wahaInventoryPage(path: string): Promise<{ status: number; data: unknown }> {
-  if (!isWahaConfigured()) throw new Error('WAHA not configured');
-  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 15000);
-  try {
-    const response = await fetch(`${WAHA_BASE}${path}`, { headers: { 'X-Api-Key': WAHA_KEY }, signal: controller.signal });
-    if (response.status === 404) return { status: 404, data: null };
-    if (!response.ok) throw new Error(`WAHA HTTP ${response.status}`);
-    return { status: response.status, data: await response.json() };
-  } finally { clearTimeout(timeout); }
+  const response = await wahaFetch(path, 15000);
+  if (response.status === 404) return { status: 404, data: null };
+  if (!response.ok) throw new Error(`WAHA HTTP ${response.status}`);
+  return { status: response.status, data: await response.json() };
 }
 
 /** A single unfiltered source page: pagination includes groups even though inventory excludes them. */
@@ -332,39 +378,42 @@ export async function downloadWahaMediaToR2(
 }
 
 async function wahaPost(path: string, body: unknown, timeoutMs = 15000): Promise<Response> {
-  if (!isWahaConfigured()) throw new Error('WAHA_BASE_URL / WAHA_API_KEY not configured');
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    return await fetch(`${WAHA_BASE}${path}`, {
-      method: 'POST',
-      headers: { 'X-Api-Key': WAHA_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-  } finally {
-    clearTimeout(t);
-  }
+  return wahaRequest(path, { method: 'POST',
+    headers: { 'X-Api-Key': WAHA_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }, timeoutMs);
 }
 
 /** Generic WAHA session-management call (used by the admin routes: create/qr/pairing/logout/delete). */
 export async function wahaSessionApi(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, timeoutMs = 15000): Promise<{ ok: boolean; status: number; data: unknown }> {
-  if (!isWahaConfigured()) throw new Error('WAHA_BASE_URL / WAHA_API_KEY not configured');
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${WAHA_BASE}${path}`, {
-      method,
-      headers: { 'X-Api-Key': WAHA_KEY, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: ctrl.signal,
-    });
-    let data: unknown = null;
-    try { data = await res.json(); } catch { data = null; }
-    return { ok: res.ok, status: res.status, data };
-  } finally {
-    clearTimeout(t);
+  const recoverySession = path.match(/^\/api\/sessions\/([^/?]+)\/(?:restart|logout|start|stop)(?:\?|$)/)?.[1];
+  if (method !== 'GET' && (recoverySession || path === '/api/server/stop')) {
+    try { await assertRecoveryAllowed(recoverySession ? decodeURIComponent(recoverySession) : undefined); }
+    catch { return { ok: false, status: 409, data: { error: 'recovery_held' } }; }
   }
+  const res = await wahaRequest(path, {
+    method,
+    headers: { 'X-Api-Key': WAHA_KEY, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }, timeoutMs);
+  let data: unknown = null;
+  try { data = await res.json(); } catch { data = null; }
+  const session = path.match(/^\/api\/sessions\/([^/?]+)(?:\/me)?(?:\?|$)/)?.[1]
+    ?? path.match(/^\/api\/([^/?]+)\/me(?:\?|$)/)?.[1];
+  const reachoutTimelock = normalizeReachoutTimelock(data);
+  if (res.ok && session && reachoutTimelock) {
+    await persistReachoutTimelock(getAdminDb(), decodeURIComponent(session), reachoutTimelock, Date.now());
+  }
+  // WAHA also embeds /me in its session inventory response.
+  if (res.ok && method === 'GET' && /^\/api\/sessions(?:\?|$)/.test(path) && Array.isArray(data)) {
+    for (const row of data.slice(0, 100)) {
+      const lock = normalizeReachoutTimelock(row);
+      if (lock && typeof row?.name === 'string' && row.name && !row.name.includes('/')) {
+        await persistReachoutTimelock(getAdminDb(), row.name, lock, Date.now());
+      }
+    }
+  }
+  return { ok: res.ok, status: res.status, data };
 }
 
 /**
@@ -393,8 +442,8 @@ async function sendWahaTextImpl(session: string, phone: string, text: string,
   // serverless instance sat billable doing nothing. A human marks seen and starts typing at
   // essentially the same moment anyway, so this does not weaken the anti-ban pacing.
   await Promise.all([
-    wahaPost('/api/sendSeen', { session, chatId }, 2000).catch(() => { /* non-fatal */ }),
-    wahaPost('/api/startTyping', { session, chatId }, 2000).catch(() => { /* non-fatal */ }),
+    wahaPost('/api/sendSeen', { session, chatId }, 2000).then(res => res.body?.cancel()).catch(() => { /* non-fatal */ }),
+    wahaPost('/api/startTyping', { session, chatId }, 2000).then(res => res.body?.cancel()).catch(() => { /* non-fatal */ }),
   ]);
   // Typing dwell (anti-ban §8.2). This is a DELIBERATE human-pacing delay, not dead weight — it is
   // the main thing that keeps the instance alive per send, but shortening it toward 0 is what gets
@@ -410,8 +459,8 @@ async function sendWahaTextImpl(session: string, phone: string, text: string,
     // 422 "Session ... does not exist" after a number is re-linked — behind a generic "send failed".
     if (!res.ok) {
       let detail = '';
-      try { detail = (await res.text()).slice(0, 300); } catch { /* body unreadable */ }
-      throw Object.assign(new Error(`sendText failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`), { status: res.status });
+      try { detail = await res.text(); } catch { /* body unreadable */ }
+      throw wahaSendError('sendText', res.status, detail);
     }
     try {
       const data = (await res.json()) as { id?: { _serialized?: string } | string };
@@ -420,7 +469,7 @@ async function sendWahaTextImpl(session: string, phone: string, text: string,
       messageId = null;
     }
   } finally {
-    try { await wahaPost('/api/stopTyping', { session, chatId }, 3000); } catch { /* non-fatal */ }
+    try { await (await wahaPost('/api/stopTyping', { session, chatId }, 3000)).body?.cancel(); } catch { /* non-fatal */ }
   }
   return messageId;
 }
@@ -447,7 +496,7 @@ export async function sendWahaMedia(
           : '/api/sendFile';
   const payload: Record<string, unknown> = { session, chatId, file: { url, filename, mimetype } };
   if (caption && mediaType !== 'audio') payload.caption = caption; // sendVoice has no caption
-  try { await wahaPost('/api/sendSeen', { session, chatId }, 3000); } catch { /* non-fatal */ }
+  try { await (await wahaPost('/api/sendSeen', { session, chatId }, 3000)).body?.cancel(); } catch { /* non-fatal */ }
   const res = await wahaPost(endpoint, payload, 25000);
   // WAHA's reason MUST ride on the error, same as sendWahaText: the route's session-heal checks
   // ("status is not as expected" / "does not exist") read the message text, so a bare status made
@@ -455,8 +504,8 @@ export async function sendWahaMedia(
   // sendFile/sendImage → 500) read as a bare "send failed" for five days.
   if (!res.ok) {
     let detail = '';
-    try { detail = (await res.text()).slice(0, 300); } catch { /* body unreadable */ }
-    throw new Error(`${endpoint} failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`);
+    try { detail = await res.text(); } catch { /* body unreadable */ }
+    throw wahaSendError(endpoint, res.status, detail);
   }
   let messageId: string | null = null;
   try {
@@ -478,8 +527,8 @@ export async function sendWahaFileGuarded(session: string, address: string,
     file: { data: file.data, filename: file.filename, mimetype: file.mimetype }, caption: file.caption }, 25000);
   if (!res.ok) {
     let detail = '';
-    try { detail = (await res.text()).slice(0, 300); } catch { /* unreadable body */ }
-    throw Object.assign(new Error(`/api/sendFile failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`), { status: res.status });
+    try { detail = await res.text(); } catch { /* unreadable body */ }
+    throw wahaSendError('/api/sendFile', res.status, detail);
   }
   try {
     const data = (await res.json()) as { id?: { _serialized?: string } | string };

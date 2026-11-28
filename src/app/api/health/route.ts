@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { existsSync } from 'node:fs';
+import { hostname } from 'node:os';
 
 /**
  * GET /api/health — liveness for the container healthcheck, Caddy's upstream
@@ -19,7 +20,7 @@ const startedAt = Date.now();
 export async function GET() {
   const draining = existsSync(DRAIN_FLAG);
   return NextResponse.json(
-    { ok: !draining, draining, uptimeSec: Math.round((Date.now() - startedAt) / 1000) },
+    { ok: !draining, draining, instance: hostname(), uptimeSec: Math.round((Date.now() - startedAt) / 1000) },
     { status: draining ? 503 : 200, headers: { 'Cache-Control': 'no-store' } },
   );
 }
