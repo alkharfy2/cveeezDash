@@ -31,7 +31,7 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     const allowed = parseGatewaySessions(env).has(session);
     const sessionDoc = allowed ? await tx.get(db.collection(SANAD_GATEWAY_SESSIONS_COLLECTION).doc(session)) : null;
     const eligibility = actionEligibility({ conversation: g, action: input.action, allowlisted: allowed,
-      mode: sessionDoc?.data()?.mode, runtime, nowMs: input.atMs, role: input.role });
+      mode: sessionDoc?.data()?.mode, runtime, nowMs: input.atMs, role: input.role, env });
     if (!eligibility.eligible) throw new GatewayActionError(eligibility.reasonIfNot!);
     const identity = gatewayIdentity(input.conversationId, g);
     if (!identity.phone && !identity.lid) throw new GatewayActionError('identity_missing', 422);

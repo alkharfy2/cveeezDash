@@ -12,6 +12,7 @@ import type { DocumentReference, Firestore } from 'firebase-admin/firestore';
 import { finalMailAuthorisation, mailHash, type SanadMailMessage, type SanadMailSender, type SanadPreflight, type SanadSendOutcome } from '../daily/sender';
 import { parseMailbox } from '../jobs/verify';
 import { sanadLog } from '../redact';
+import { dogfoodMode } from '../dogfood';
 import type { GmailConfig } from './config';
 import { buildMime, SanadMimeError } from './mime';
 import { GMAIL_SEND_SCOPE, markDisconnected, normaliseScopes, postForm, readGmailToken } from './oauth';
@@ -86,11 +87,13 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
   return {
     kind: 'gmail',
     async preflight(convId, scope): Promise<SanadPreflight> {
+      if (dogfoodMode(env) && scope === 'live') return { ok: false, code: 'dogfood_live_scope' };
       if (scope === 'test' && !testInboxes(env).length) return { ok: false, code: 'no_test_inbox' };
       const a = await access(convId);
       return a.ok ? { ok: true, grant: { generation: a.generation, subHash: a.subHash } } : a;
     },
     async send(convId: string, m: SanadMailMessage, authorise: () => Promise<boolean>): Promise<SanadSendOutcome> {
+      if (dogfoodMode(env) && m.scope === 'live') return aborted('dogfood_live_scope');
       if (!/^[A-Za-z0-9_-]{1,240}$/.test(m.applicationId)) return definite('invalid_message');
       const to = m.scope === 'test' ? testInboxes(env)[0] ?? null : parseMailbox(m.to);
       if (!to) return definite(m.scope === 'test' ? 'no_test_inbox' : 'invalid_recipient');
@@ -130,7 +133,7 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
         return error instanceof Error && error.message === 'already_attempted'
           ? ambiguous('already_attempted') : aborted('attempt_write_failed');
       }
-      if (!await finalMailAuthorisation(authorise)) {
+      if (!await finalMailAuthorisation(authorise) || (dogfoodMode(env) && m.scope === 'live')) {
         await settle(ref, attemptNo, { state: 'aborted', code: 'authorisation_refused' });
         return { result: 'aborted', code: 'authorisation_refused' };
       }

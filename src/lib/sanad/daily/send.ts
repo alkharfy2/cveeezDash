@@ -13,6 +13,7 @@ import type { Conversation } from '../funnel/store';
 import { checkMx, parseMailbox, type MxDeps } from '../jobs/verify';
 import { readFileForSubject } from '../storage/files';
 import { sanadLog } from '../redact';
+import { dogfoodMode } from '../dogfood';
 import { readDailyConfig, type DailyConfig } from './config';
 import { autopilotEffective } from './autopilot-policy';
 import { DIGESTS, digestIdFor, digestSkipReason } from './store';
@@ -105,6 +106,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
     if (!withinBudget() || attempted >= config.maxPerRun) break;
     counts.candidates++;
     const a = snap.data() as Allocation, token = randomUUID(), stateRef = stateFor(db, a.convId);
+    if (dogfoodMode(env) && a.scope === 'live') { counts.skipped++; continue; }
     if (a.needsReview || (a.scope === 'test' && !config.testScope)) { counts.skipped++; continue; }
     if (sender.kind === 'dry' && a.dryRecordedApplicationId === a.applicationId) { counts.skipped++; continue; }
     if (sender.kind === 'gmail' && (a.gmailRetryAtMs ?? 0) > now()) { counts.gmailHeld++; continue; }
@@ -186,6 +188,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         const [daily, freshRuntime, hours, customerKilled] = await Promise.all([readDailyConfig(db), runtimeFresh(), readAllocConfig(db),
           readCustomerKill(db, a.convId)]);
         const waiting = !daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed || customerKilled
+          || (dogfoodMode(env) && a.scope === 'live')
           || (sender.kind !== 'dry' && freshRuntime.dryRun) || !inWorkingHours(now(), hours, holidays)
           || (a.scope === 'test' && !daily.testScope) || (current?.approvalMode === 'autopilot' && !daily.autopilotEnabled);
         const systemBlocked = !c || c.subjectId !== record.subjectId

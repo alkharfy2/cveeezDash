@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import type { Transaction } from 'firebase-admin/firestore';
 import { getSanadRuntime } from '../config';
+import { dogfoodMode } from '../dogfood';
 import { conversationIdFor, simChatKey, simNumberKey } from '../funnel/ids';
 import { gatewayIdentity } from '../gateway/identity';
 import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
@@ -182,7 +183,7 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
   if (req.transport === 'gateway' && req.gateway?.chatKey !== req.gateway?.conversationId) return refused('invalid_identity');
   // Simulator and dry runtime can never create a sale, take a seat or acquire a guarantee.
   const runtime = deps.runtime ?? await getSanadRuntime(deps.env ?? process.env);
-  const test = req.test || req.transport === 'sim' || runtime.dryRun;
+  const test = req.test || req.transport === 'sim' || runtime.dryRun || dogfoodMode(deps.env);
   await deliverExpiryTurn(deps, req.convId, req.nowMs);
   const activationId = activationIdFor(req.convId, req.activationKey), owner = randomUUID();
   const ref = deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).doc(activationId);
