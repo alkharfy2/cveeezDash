@@ -54,9 +54,9 @@ async function main() {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
-    const ok = await fetchTelegramChannel('Test_Jobs_Eg', { baseUrl });
+    const ok = await fetchTelegramChannel('Test_Jobs_Eg', { baseUrl, nowMs: NOW });
     assert.equal(ok.ok, true);
-    assert.equal(ok.messages.length, 3);
+    assert.equal(ok.messages.length, 2, 'paged intake excludes posts outside the 80-hour lookback');
     const warnings: unknown[][] = [];
     const originalWarn = console.warn;
     console.warn = (...args: unknown[]) => { warnings.push(args); };

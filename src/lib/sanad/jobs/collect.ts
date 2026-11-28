@@ -18,7 +18,9 @@ import { fetchJSearch, fetchJSearchUsage } from '../sources/jsearch';
 import type { RawPosting } from '../sources/types';
 import { checkMx, type MxDeps } from './verify';
 import { mxVerdict, normalizePosting, type MxVerdict, type NormalizedPosting } from './normalize';
-import { buildJSearchParams, PHASE_B_SEED, type SanadRoleId, type SanadSearchCityId, type SanadSearchWindow } from './roles';
+import { buildJSearchParams, classifyRole, PHASE_B_SEED, type SanadRoleId, type SanadSearchCityId, type SanadSearchWindow } from './roles';
+import type { TelegramChannel, TelegramChannelKind } from '../sources/telegram';
+import { sanadLog } from '../redact';
 import { COL, claimSearch, finishSearch, saveSearchPage, searchKey, StaleLeaseError, upsertPosting } from './store';
 
 export interface CollectDeps {
@@ -220,49 +222,93 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
   return s;
 }
 
-/**
- * B7 — read each allowlisted public Telegram channel once (free; no budget), keep messages from the last
- * 10 days, and run them through the same normalise → judge → merge path as search results.
- */
+export interface TelegramChannelStats {
+  /** Messages considered by the cursor this run (new ids plus bounded edit rechecks); kept pass the kind filter. */
+  name: string; pages: number; messages: number; kept: number; newPostings: number; error?: string;
+}
+export interface TelegramCollectSummary {
+  channels: number; messages: number; skippedOffTrack: number; postings: number; newPostings: number;
+  byDisposition: Record<string, number>; errors: string[]; diagnostics: string[];
+  perChannel: TelegramChannelStats[]; stoppedBy: 'deadline' | null;
+}
+/** General channels are filtered before normalization, MX lookups or any posting writes. */
+export function keepTelegramMessage(text: string, kind: TelegramChannelKind): boolean {
+  if (kind !== 'general') return true;
+  const firstLines = text.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 3).join('\n');
+  return Boolean(classifyRole(firstLines) ?? classifyRole(text));
+}
+
+/** B7 — public, free, bounded multi-page intake into normalise → judge → merge. */
 export async function collectTelegram(deps: {
-  db: Firestore; nowMs: number; channels?: readonly string[]; fetchImpl?: typeof fetch; baseUrl?: string;
+  db: Firestore; nowMs: number; channels?: readonly (string | (Omit<TelegramChannel, 'enabled'> & { enabled?: boolean }))[]; fetchImpl?: typeof fetch; baseUrl?: string;
   holidays?: ReadonlySet<string>;
   deadlineMs?: number; clock?: () => number; mx?: MxDeps;
-}): Promise<{ channels: number; messages: number; postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[]; diagnostics: string[]; stoppedBy: 'deadline' | null }> {
+  maxPages?: number; lookbackMs?: number; sleep?: (ms: number) => Promise<void>;
+}): Promise<TelegramCollectSummary> {
   const holidays = deps.holidays ?? await readSanadHolidays(deps.db);
   warnHolidayCoverage(deps.nowMs);
-  const { DEFAULT_TELEGRAM_CHANNELS, fetchTelegramChannel, telegramMessageToPosting } = await import('../sources/telegram');
-  const channels = deps.channels ?? DEFAULT_TELEGRAM_CHANNELS;
+  const { fetchTelegramChannel, telegramMessageToPosting } = await import('../sources/telegram');
+  const { readTelegramConfig } = await import('../sources/telegram-config');
+  const channels = (deps.channels ?? (await readTelegramConfig(deps.db)).channels)
+    .map(c => typeof c === 'string' ? { name: c, kind: 'engineering' as const, enabled: true } : c)
+    .filter(c => c.enabled !== false);
   const clock = deps.clock ?? Date.now;
-  const out = { channels: channels.length, messages: 0, postings: 0, newPostings: 0, byDisposition: {} as Record<string, number>, errors: [] as string[], diagnostics: [] as string[], stoppedBy: null as 'deadline' | null };
-  const oldest = deps.nowMs - 10 * 86_400_000;
+  const out: TelegramCollectSummary = { channels: channels.length, messages: 0, skippedOffTrack: 0, postings: 0, newPostings: 0,
+    byDisposition: {}, errors: [], diagnostics: [], perChannel: [], stoppedBy: null };
   const mxCache = new Map<string, MxVerdict>();
-  for (const channel of channels) {
+  for (const { name: channel, kind } of channels) {
     if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { out.stoppedBy = 'deadline'; break; }
-    const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl });
-    if (!res.ok) { out.errors.push(`${channel}: ${res.error}${res.status ? ` (${res.status})` : ''}`); continue; }
+    const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl,
+      nowMs: deps.nowMs, maxPages: deps.maxPages, lookbackMs: deps.lookbackMs, sleep: deps.sleep, deadlineMs: deps.deadlineMs, clock });
+    const stats: TelegramChannelStats = { name: channel, pages: res.pages, messages: 0, kept: 0, newPostings: 0 };
+    out.perChannel.push(stats);
+    if (!res.ok) {
+      stats.error = `${res.error}${res.status ? ` (${res.status})` : ''}`;
+      out.errors.push(`${channel}: ${stats.error}`);
+      sanadLog.warn('sources:telegram', 'Channel fetch failed', { channel, pages: res.pages });
+    }
     if (res.diagnostic) out.diagnostics.push(`${channel}: ${res.diagnostic} (${res.status})`);
-    const cursorRef = deps.db.doc(`${COL.telegramCursors}/${channel.toLowerCase()}`);
-    const cursor = (await cursorRef.get()).data();
-    const messages = res.messages.filter((m) => m.postedAtMs === null || m.postedAtMs >= oldest);
-    const lastId = typeof cursor?.lastId === 'number' ? cursor.lastId : 0;
-    const oldMessages = messages.filter((m) => Number(m.id) <= lastId).sort((a, b) => Number(a.id) - Number(b.id));
-    const offset = oldMessages.length ? (cursor?.recheckOffset ?? 0) % oldMessages.length : 0;
-    // Revisit at most 10 existing messages per run, rotating through the whole preview so edits
-    // are not permanently hidden behind a high-water mark. Failed/partial runs never advance it.
-    const recheck = Array.from({ length: Math.min(10, oldMessages.length) }, (_, i) => oldMessages[(offset + i) % oldMessages.length]);
-    const selected = [...messages.filter((m) => Number(m.id) > lastId), ...recheck];
-    const raws = selected.map((m) => normalizePosting(telegramMessageToPosting(m, deps.nowMs)));
-    out.messages += raws.length;
-    const deadline: Deadline = { deadlineMs: deps.deadlineMs, clock };
-    const mx = await mxForNormalized(raws, mxCache, deps.mx, deadline);
-    const stored = await storeAll(deps.db, raws, deps.nowMs, mx, undefined, out, channel, holidays, deadline);
-    if (stored.timedOut) { out.stoppedBy = 'deadline'; break; }
-    if (!stored.partial) await cursorRef.set({
-      lastId: Math.max(lastId, ...messages.map((m) => Number(m.id))),
-      recheckOffset: oldMessages.length ? (offset + recheck.length) % oldMessages.length : 0,
-      updatedAt: new Date(deps.nowMs),
-    });
+    if (res.stoppedBy) out.stoppedBy = 'deadline';
+    if (!res.ok && !res.messages.length) continue;
+    if (out.stoppedBy && !res.messages.length) break;
+    const channelNewBefore = out.newPostings;
+    try {
+      const cursorRef = deps.db.doc(`${COL.telegramCursors}/${channel.toLowerCase()}`);
+      const cursor = (await cursorRef.get()).data();
+      const messages = res.messages;
+      const lastId = typeof cursor?.lastId === 'number' ? cursor.lastId : 0;
+      const oldMessages = messages.filter((m) => Number(m.id) <= lastId).sort((a, b) => Number(a.id) - Number(b.id));
+      const offset = oldMessages.length ? (cursor?.recheckOffset ?? 0) % oldMessages.length : 0;
+      // Revisit at most 10 existing messages per run, rotating through the fetched window so edits
+      // are not permanently hidden behind a high-water mark. Failed/partial runs never advance it.
+      const recheck = Array.from({ length: Math.min(10, oldMessages.length) }, (_, i) => oldMessages[(offset + i) % oldMessages.length]);
+      const selected = [...messages.filter((m) => Number(m.id) > lastId), ...recheck];
+      const kept = selected.filter(m => keepTelegramMessage(m.text, kind));
+      stats.messages = selected.length;
+      stats.kept = kept.length;
+      out.messages += selected.length;
+      out.skippedOffTrack += selected.length - kept.length;
+      const raws = kept.map((m) => normalizePosting(telegramMessageToPosting(m, deps.nowMs)));
+      const deadline: Deadline = { deadlineMs: deps.deadlineMs, clock };
+      const mx = await mxForNormalized(raws, mxCache, deps.mx, deadline);
+      const previousErrors = out.errors.length;
+      const stored = await storeAll(deps.db, raws, deps.nowMs, mx, undefined, out, channel, holidays, deadline);
+      stats.newPostings = out.newPostings - channelNewBefore;
+      if (out.errors.length > previousErrors) stats.error = stats.error ?? 'store_failed';
+      sanadLog.info('sources:telegram', 'Channel collected', { channel, pages: stats.pages, messages: stats.messages, kept: stats.kept, newPostings: stats.newPostings });
+      if (stored.timedOut) { out.stoppedBy = 'deadline'; break; }
+      if (res.ok && !stored.partial) await cursorRef.set({
+        lastId: Math.max(lastId, ...messages.map((m) => Number(m.id))),
+        recheckOffset: oldMessages.length ? (offset + recheck.length) % oldMessages.length : 0,
+        updatedAt: new Date(deps.nowMs),
+      });
+    } catch {
+      stats.newPostings = out.newPostings - channelNewBefore;
+      stats.error = stats.error ?? 'channel_storage_failed';
+      out.errors.push(`${channel}: channel_storage_failed`);
+      sanadLog.warn('sources:telegram', 'Channel storage failed', { channel, messages: stats.messages, kept: stats.kept });
+    }
+    if (out.stoppedBy) break;
   }
   return out;
 }

@@ -9,6 +9,8 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/sanad/telegram/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
+    note: 'Revocation-checked requireOperator and explicit admin role gate public channel settings, last-run counters and audited config writes.' },
   { path: 'src/app/connect/[token]/page.tsx', kind: 'page', guard: 'oauth-flow', methods: [],
     note: 'No login: inspectConnectLink verifies the domain-separated connect-link HMAC and the live link doc; GET writes nothing (link previews), the flow starts only from its form POST.' },
   { path: 'src/app/api/sanad/oauth/start/route.ts', kind: 'api', guard: 'oauth-flow', methods: ['POST'],

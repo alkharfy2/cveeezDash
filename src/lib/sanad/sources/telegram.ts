@@ -1,6 +1,6 @@
 /**
  * B7 — public Telegram channels (PLAN.md v1.4 B7). Reads the public web preview `https://t.me/s/<channel>`
- * (no login, no API, one page per channel per day). Only channels on the allowlist are read.
+ * (no login, no API). Only channels on the configured allowlist are read.
  *
  * The preview gives each message's exact UTC time (`<time datetime>`), so Telegram postings carry an
  * absolute publication time — no relative-age guessing.
@@ -8,10 +8,21 @@
 import type { RawPosting } from './types';
 import { sanadLog } from '../redact';
 
-/** Allowlist (PLAN.md §9: start with the channels from the §0 sample). Overridable per run. */
-export const DEFAULT_TELEGRAM_CHANNELS: readonly string[] = ['Engineering_Jobs19'];
+export type TelegramChannelKind = 'engineering' | 'accounting' | 'general';
+export interface TelegramChannel { name: string; kind: TelegramChannelKind; enabled: boolean }
+/** Public Egyptian job channels; admins can replace this list in sanad_config/telegram. */
+export const DEFAULT_TELEGRAM_CHANNELS: readonly TelegramChannel[] = [
+  { name: 'Engineering_Jobs19', kind: 'engineering', enabled: true },
+  ...['wazaf_eg', 'bta3sho8l2', 'JobsInEG', 'QenaLuxorJobs', 'bta3sho8l', 'Remotejobegy',
+    'Jobs_Alexandria', 'Freejobs5', 'egyincs', 'jobsforegyptian'].map(name => ({ name, kind: 'general' as const, enabled: true })),
+  { name: 'telecomcareers', kind: 'engineering', enabled: true },
+  ...['egyworks', 'jobsandcoursesnew', 'jobs233'].map(name => ({ name, kind: 'general' as const, enabled: true })),
+  { name: 'AccountantsSociety', kind: 'accounting', enabled: true },
+  { name: 'egypt_job', kind: 'general', enabled: true },
+];
 
-const CHANNEL_RE = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
+export const CHANNEL_RE = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
+export const TELEGRAM_LOOKBACK_MS = 80 * 3_600_000;
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
 
@@ -35,15 +46,18 @@ export interface TelegramMessage { channel: string; id: string; postedAtMs: numb
 
 /** Parse the preview page. Messages without text (images only) are skipped. */
 export function parseTelegramPreview(html: string, channel: string): TelegramMessage[] {
+  return parsePreviewPosts(html, channel).filter(m => m.text);
+}
+
+/** Include image-only posts for paging cursors and cutoff checks. */
+function parsePreviewPosts(html: string, channel: string): TelegramMessage[] {
   const out: TelegramMessage[] = [];
   for (const block of html.split('data-post="').slice(1)) {
     const post = block.slice(0, block.indexOf('"'));
     const [ch, id] = post.split('/');
     if (!id || ch.toLowerCase() !== channel.toLowerCase() || !/^\d+$/.test(id)) continue;
     const textMatch = block.match(/class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/);
-    if (!textMatch) continue;
-    const text = htmlToText(textMatch[1]);
-    if (!text) continue;
+    const text = textMatch ? htmlToText(textMatch[1]) : '';
     const time = block.match(/<time[^>]*datetime="([^"]+)"/);
     const t = time ? Date.parse(time[1]) : NaN;
     out.push({ channel, id, postedAtMs: Number.isFinite(t) ? t : null, text });
@@ -74,33 +88,68 @@ export function telegramMessageToPosting(m: TelegramMessage, observedAtMs: numbe
   };
 }
 
-export interface TelegramFetchResult { ok: boolean; messages: TelegramMessage[]; error?: string; status?: number; diagnostic?: 'empty_preview' }
+export interface TelegramFetchResult {
+  ok: boolean; messages: TelegramMessage[]; pages: number; error?: string; status?: number;
+  diagnostic?: 'empty_preview'; stoppedBy?: 'deadline';
+}
+export interface TelegramFetchDeps {
+  fetchImpl?: typeof fetch; baseUrl?: string; timeoutMs?: number;
+  nowMs?: number; lookbackMs?: number; maxPages?: number; sleep?: (ms: number) => Promise<void>;
+  deadlineMs?: number; clock?: () => number;
+}
 
 export async function fetchTelegramChannel(
   channel: string,
-  deps: { fetchImpl?: typeof fetch; baseUrl?: string; timeoutMs?: number } = {},
+  deps: TelegramFetchDeps = {},
 ): Promise<TelegramFetchResult> {
-  if (!CHANNEL_RE.test(channel)) return { ok: false, messages: [], error: 'bad_channel' };
+  if (!CHANNEL_RE.test(channel)) return { ok: false, messages: [], pages: 0, error: 'bad_channel' };
   const base = (deps.baseUrl ?? 'https://t.me').replace(/\/+$/, '');
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), deps.timeoutMs ?? 20_000);
-  try {
-    const res = await (deps.fetchImpl ?? fetch)(`${base}/s/${channel}`, {
-      headers: { 'user-agent': 'Mozilla/5.0 (compatible; job-supply-check)' }, signal: ctrl.signal,
-    });
-    if (!res.ok) return { ok: false, messages: [], error: 'http_error', status: res.status };
-    const html = await res.text();
-    const messages = parseTelegramPreview(html, channel);
-    if (!messages.length) {
-      sanadLog.warn('sources:telegram', 'empty_preview: possible layout change or empty/image-only preview', {
-        status: res.status, messages: 0, postMarkers: html.split('data-post="').length - 1,
-      });
-      return { ok: true, messages, status: res.status, diagnostic: 'empty_preview' };
+  const oldest = (deps.nowMs ?? Date.now()) - (deps.lookbackMs ?? TELEGRAM_LOOKBACK_MS);
+  const sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  const clock = deps.clock ?? Date.now;
+  const deadline = () => deps.deadlineMs !== undefined && clock() > deps.deadlineMs - 30_000;
+  const seen = new Set<string>();
+  const out: TelegramFetchResult = { ok: true, messages: [], pages: 0 };
+  let before: string | undefined;
+  const maxPages = Math.max(1, Math.floor(deps.maxPages ?? 6));
+  for (let page = 0; page < maxPages; page++) {
+    if (deadline()) { out.stoppedBy = 'deadline'; break; }
+    if (page) {
+      await sleep(1000);
+      if (deadline()) { out.stoppedBy = 'deadline'; break; }
     }
-    return { ok: true, messages, status: res.status };
-  } catch {
-    return { ok: false, messages: [], error: ctrl.signal.aborted ? 'timeout' : 'network' };
-  } finally {
-    clearTimeout(timer);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), deps.timeoutMs ?? 20_000);
+    try {
+      out.pages++;
+      const res = await (deps.fetchImpl ?? fetch)(`${base}/s/${channel}${before ? `?before=${before}` : ''}`, {
+        headers: { 'user-agent': 'Mozilla/5.0 (compatible; job-supply-check)' }, signal: ctrl.signal,
+        redirect: 'error',
+      });
+      out.status = res.status;
+      if (!res.ok) return { ...out, ok: false, error: 'http_error' };
+      const html = await res.text();
+      const posts = parsePreviewPosts(html, channel);
+      if (!posts.some(m => m.text) && page === 0) {
+        sanadLog.warn('sources:telegram', 'empty_preview: possible layout change or empty/image-only preview', {
+          channel, status: res.status, messages: 0, postMarkers: posts.length,
+        });
+        out.diagnostic = 'empty_preview';
+      }
+      const fresh = posts.filter(m => !seen.has(m.id));
+      if (!fresh.length) break;
+      for (const m of fresh) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id);
+        if (m.text && (m.postedAtMs === null || m.postedAtMs >= oldest)) out.messages.push(m);
+      }
+      if (posts.some(m => m.postedAtMs !== null && m.postedAtMs < oldest)) break;
+      before = posts.reduce((min, m) => BigInt(m.id) < BigInt(min) ? m.id : min, posts[0].id);
+    } catch {
+      return { ...out, ok: false, error: ctrl.signal.aborted ? 'timeout' : 'network' };
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return out;
 }
