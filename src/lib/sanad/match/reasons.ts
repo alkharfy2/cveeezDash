@@ -5,8 +5,12 @@ import type { MatchResult, Question, RequirementCheck, SanadMatchJob, SanadMatch
 
 export const ROLE_LABEL_AR: Record<SanadRoleId, string> = {
   acc_general: 'محاسب', acc_cost: 'محاسب تكاليف', acc_audit: 'مراجع حسابات',
+  acc_tax: 'محاسب ضرائب', acc_ap_ar: 'محاسب موردين وعملاء', acc_treasury: 'محاسب خزينة',
+  acc_payroll: 'محاسب مرتبات', acc_inventory: 'محاسب مخازن', acc_financial_analyst: 'محلل مالي', acc_chief: 'رئيس حسابات',
   eng_civil: 'مهندس مدني', eng_architect: 'مهندس معماري', eng_mechanical: 'مهندس ميكانيكا',
   eng_electrical: 'مهندس كهربا', eng_site: 'مهندس موقع', eng_technical_office: 'مهندس مكتب فني', eng_sales: 'مهندس مبيعات',
+  eng_mep: 'مهندس MEP', eng_planning: 'مهندس تخطيط', eng_qs: 'مهندس حصر كميات', eng_qaqc: 'مهندس جودة',
+  eng_hse: 'مهندس سلامة وصحة مهنية', eng_maintenance: 'مهندس صيانة', eng_production: 'مهندس إنتاج', eng_project: 'مهندس مشروعات',
 };
 export const GOVERNORATE_LABEL_AR: Record<Governorate, string> = {
   cairo: 'القاهرة', giza: 'الجيزة', qalyubia: 'القليوبية', alexandria: 'إسكندرية', sharqia: 'الشرقية',

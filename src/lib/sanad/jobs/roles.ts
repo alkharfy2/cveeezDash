@@ -11,7 +11,9 @@ export type SanadTrack = 'accounting' | 'engineering';
 
 export const SANAD_ROLE_IDS = [
   'acc_general', 'acc_cost', 'acc_audit',
+  'acc_tax', 'acc_ap_ar', 'acc_treasury', 'acc_payroll', 'acc_inventory', 'acc_financial_analyst', 'acc_chief',
   'eng_civil', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales',
+  'eng_mep', 'eng_planning', 'eng_qs', 'eng_qaqc', 'eng_hse', 'eng_maintenance', 'eng_production', 'eng_project',
 ] as const;
 export type SanadRoleId = (typeof SANAD_ROLE_IDS)[number];
 
@@ -26,34 +28,67 @@ export interface SanadRole {
 
 export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   acc_general: { id: 'acc_general', track: 'accounting', queryEn: 'accountant',
-    aliases: ['accountant', 'general accountant', 'senior accountant', 'financial accountant', 'gl accountant', 'accounting specialist', 'accounting supervisor', 'accounting team lead', 'accounting leader', 'accounting manager', 'chief accounting officer', 'finance manager', 'financial manager', 'finance graduate', 'tax accountant', 'tax specialist', 'tax intern', 'محاسب', 'محاسبه', 'محاسب عام', 'محاسبين', 'محاسب ضرائب', 'مشرف حسابات', 'رئيس حسابات', 'مدير حسابات', 'مدير مالي'] },
+    aliases: ['accountant', 'general accountant', 'senior accountant', 'financial accountant', 'gl accountant', 'accounting specialist', 'accounting supervisor', 'accounting team lead', 'accounting leader', 'finance graduate', 'محاسب', 'محاسبه', 'محاسب عام', 'محاسبين', 'مشرف حسابات'] },
   acc_cost: { id: 'acc_cost', track: 'accounting', queryEn: 'cost accountant',
     aliases: ['cost accountant', 'costing accountant', 'cost control accountant', 'cost accounting', 'cost accounting manager', 'محاسب تكاليف', 'تكاليف'] },
   acc_audit: { id: 'acc_audit', track: 'accounting', queryEn: 'auditor',
     aliases: ['auditor', 'internal auditor', 'external auditor', 'internal audit', 'external audit', 'audit senior', 'audit associate', 'audit manager', 'audit director', 'مراجع حسابات', 'مراجع داخلي', 'مدقق حسابات', 'مراجع', 'مدقق'] },
+  acc_tax: { id: 'acc_tax', track: 'accounting', queryEn: 'tax accountant',
+    aliases: ['tax accountant', 'tax specialist', 'tax intern', 'محاسب ضرائب', 'ضرائب'] },
+  acc_ap_ar: { id: 'acc_ap_ar', track: 'accounting', queryEn: 'accounts payable accountant',
+    aliases: ['accounts payable', 'accounts receivable', 'ap ar accountant', 'ap accountant', 'ar accountant', 'credit accountant', 'collection accountant', 'محاسب موردين', 'محاسب عملاء', 'حسابات دائنة', 'حسابات مدينة', 'حسابات دائنة مدينة'] },
+  acc_treasury: { id: 'acc_treasury', track: 'accounting', queryEn: 'treasury accountant',
+    aliases: ['treasury accountant', 'treasury specialist', 'cash management', 'محاسب خزينة', 'خزينة'] },
+  acc_payroll: { id: 'acc_payroll', track: 'accounting', queryEn: 'payroll accountant',
+    aliases: ['payroll accountant', 'payroll specialist', 'محاسب مرتبات', 'محاسب أجور', 'مرتبات'] },
+  acc_inventory: { id: 'acc_inventory', track: 'accounting', queryEn: 'inventory accountant',
+    aliases: ['inventory accountant', 'stock accountant', 'warehouse accountant', 'محاسب مخازن', 'محاسب مخزون'] },
+  acc_financial_analyst: { id: 'acc_financial_analyst', track: 'accounting', queryEn: 'financial analyst',
+    aliases: ['financial analyst', 'fp&a', 'budgeting analyst', 'محلل مالي'] },
+  acc_chief: { id: 'acc_chief', track: 'accounting', queryEn: 'chief accountant',
+    aliases: ['chief accountant', 'finance manager', 'financial manager', 'financial controller', 'accounting manager', 'chief accounting officer', 'cfo', 'رئيس حسابات', 'مدير حسابات', 'مدير مالي', 'مراقب مالي'] },
   eng_civil: { id: 'eng_civil', track: 'engineering', queryEn: 'civil engineer',
     aliases: ['civil engineer', 'structural engineer', 'civil site engineer', 'مهندس مدني', 'مهندس انشائي', 'مدني'] },
   eng_architect: { id: 'eng_architect', track: 'engineering', queryEn: 'architect',
     aliases: ['architect', 'architectural engineer', 'interior architect', 'مهندس معماري', 'معماري'] },
   eng_mechanical: { id: 'eng_mechanical', track: 'engineering', queryEn: 'mechanical engineer',
-    aliases: ['mechanical engineer', 'mechanical site engineer', 'hvac engineer', 'mep mechanical', 'mep engineer', 'mep design engineer', 'mechanical', 'مهندس ميكانيكا', 'مهندس ميكانيكي', 'ميكانيكا'] },
+    aliases: ['mechanical engineer', 'mechanical site engineer', 'hvac engineer', 'mechanical', 'مهندس ميكانيكا', 'مهندس ميكانيكي', 'ميكانيكا'] },
   eng_electrical: { id: 'eng_electrical', track: 'engineering', queryEn: 'electrical engineer',
     aliases: ['electrical engineer', 'electrical site engineer', 'elec eng', 'elv systems engineer', 'low current engineer', 'electrical', 'مهندس كهرباء', 'مهندس كهربا', 'كهرباء'] },
   eng_site: { id: 'eng_site', track: 'engineering', queryEn: 'site engineer',
     aliases: ['site engineer', 'construction engineer', 'execution engineer', 'مهندس موقع', 'مهندس تنفيذ', 'مهندس تنفيذي'] },
   eng_technical_office: { id: 'eng_technical_office', track: 'engineering', queryEn: 'technical office engineer',
-    aliases: ['technical office engineer', 'technical office', 'tender engineer', 'tendering engineer', 'quantity surveyor',
-      'quantity surveying engineer', 'quantity surveying', 'qs engineer', 'planning engineer', 'مكتب فني', 'مهندس مكتب فني',
-      'مهندس مناقصات', 'مناقصات', 'حصر كميات', 'مهندس حصر كميات', 'مهندس تخطيط'] },
+    aliases: ['technical office engineer', 'technical office', 'tender engineer', 'tendering engineer', 'مكتب فني', 'مهندس مكتب فني',
+      'مهندس مناقصات', 'مناقصات'] },
   eng_sales: { id: 'eng_sales', track: 'engineering', queryEn: 'sales engineer',
     aliases: ['sales engineer', 'sales engineers', 'technical sales engineer', 'presales engineer', 'pre sales engineer',
       'business development engineer', 'مهندس مبيعات', 'مهندس مبيعات فني'] },
+  eng_mep: { id: 'eng_mep', track: 'engineering', queryEn: 'MEP engineer',
+    aliases: ['mep engineer', 'mep design', 'plumbing engineer', 'مهندس mep', 'مهندس صحي'] },
+  eng_planning: { id: 'eng_planning', track: 'engineering', queryEn: 'planning engineer',
+    aliases: ['planning engineer', 'planning cost control', 'planning and cost control', 'cost control engineer', 'project control', 'project controls', 'مهندس تخطيط', 'مهندس تخطيط ومتابعة'] },
+  eng_qs: { id: 'eng_qs', track: 'engineering', queryEn: 'quantity surveyor',
+    aliases: ['quantity surveyor', 'qs engineer', 'quantity surveying', 'حصر كميات', 'مهندس حصر'] },
+  eng_qaqc: { id: 'eng_qaqc', track: 'engineering', queryEn: 'quality control engineer',
+    aliases: ['qa qc engineer', 'qa engineer', 'qc engineer', 'quality control engineer', 'quality assurance engineer', 'quality engineer', 'مهندس جودة', 'مهندس مراقبة جودة'] },
+  eng_hse: { id: 'eng_hse', track: 'engineering', queryEn: 'HSE engineer',
+    aliases: ['hse engineer', 'safety engineer', 'health and safety engineer', 'مهندس سلامة', 'سلامة وصحة مهنية'] },
+  eng_maintenance: { id: 'eng_maintenance', track: 'engineering', queryEn: 'maintenance engineer',
+    aliases: ['maintenance engineer', 'facility maintenance', 'مهندس صيانة'] },
+  eng_production: { id: 'eng_production', track: 'engineering', queryEn: 'production engineer',
+    aliases: ['production engineer', 'process engineer', 'industrial engineer', 'manufacturing engineer', 'مهندس إنتاج', 'مهندس صناعي', 'مهندس عمليات'] },
+  eng_project: { id: 'eng_project', track: 'engineering', queryEn: 'project engineer',
+    aliases: ['project engineer', 'projects engineer', 'مهندس مشروعات', 'مهندس مشروع'] },
 };
 
-/** Most specific first: «Mechanical Site Engineer» is mechanical; «Electrical Sales Engineer» is sales. */
+/** Disciplines beat functions; specific accounting roles beat general accounting. */
 const CLASSIFY_ORDER: SanadRoleId[] = [
   // A discipline beats a function: «Senior Electrical Engineer - Technical Office» is electrical.
-  'eng_sales', 'acc_cost', 'acc_audit', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_civil', 'eng_technical_office', 'eng_site', 'acc_general',
+  'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_civil',
+  'eng_maintenance', 'eng_production', 'eng_qaqc', 'eng_hse', 'eng_planning', 'eng_qs', 'eng_project',
+  'eng_sales', 'eng_mep', 'eng_technical_office', 'eng_site',
+  'acc_cost', 'acc_audit', 'acc_tax', 'acc_ap_ar', 'acc_treasury', 'acc_payroll', 'acc_inventory',
+  'acc_financial_analyst', 'acc_chief', 'acc_general',
 ];
 
 function words(text: string): string {
@@ -109,8 +144,14 @@ export function buildJSearchParams(roleId: string, cityId: string, window: strin
   };
 }
 
-/** Phase B dry-run seed (review V5): every canonical role × 2 metros. */
-export const PHASE_B_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[] = SANAD_ROLE_IDS.flatMap(
+/** JSearch's existing free quota stays on the original ten roles. */
+export const JSEARCH_SEED_ROLE_IDS = [
+  'acc_general', 'acc_cost', 'acc_audit',
+  'eng_civil', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales',
+] as const satisfies readonly SanadRoleId[];
+
+/** Phase B dry-run seed (review V5): original ten roles × 2 metros. */
+export const PHASE_B_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[] = JSEARCH_SEED_ROLE_IDS.flatMap(
   (roleId) => SANAD_SEARCH_CITY_IDS.map((cityId) => ({ roleId, cityId })),
 );
 

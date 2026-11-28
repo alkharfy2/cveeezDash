@@ -19,6 +19,8 @@ export const DEFAULT_TELEGRAM_CHANNELS: readonly TelegramChannel[] = [
   ...['egyworks', 'jobsandcoursesnew', 'jobs233'].map(name => ({ name, kind: 'general' as const, enabled: true })),
   { name: 'AccountantsSociety', kind: 'accounting', enabled: true },
   { name: 'egypt_job', kind: 'general', enabled: true },
+  { name: 'engob_eg', kind: 'general', enabled: true },
+  { name: 'egyterns', kind: 'general', enabled: true },
 ];
 
 export const CHANNEL_RE = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
