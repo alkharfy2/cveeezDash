@@ -5,7 +5,16 @@ export interface SanadPlan {
   id: string; track: SanadTrack; labelAr: string; priceEgp: number | null;
   durationDays: number; returning: boolean; active: boolean;
 }
+export interface FreePreviewLimits {
+  maxExtractionAttempts: number; maxReplacementUploads: number;
+  llmMonthlyMicroUsd: number; jsearchMonthlyRequests: number;
+}
+export const DEFAULT_FREE_PREVIEW_LIMITS: FreePreviewLimits = {
+  maxExtractionAttempts: 2, maxReplacementUploads: 1,
+  llmMonthlyMicroUsd: 10_000_000, jsearchMonthlyRequests: 60,
+};
 export interface SanadPlansConfig {
+  freePreview: FreePreviewLimits;
   version: 1; plans: SanadPlan[]; seats: Record<SanadTrack, number | null>;
   guarantee: { target: Record<SanadTrack, number>; extendStepDays: number; guarantee2ApprovedSends: number };
   updatedBy: string | null; updatedAtMs: number | null;
@@ -16,6 +25,7 @@ export function guaranteeTypeFor(track: SanadTrack): GuaranteeType {
 }
 export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
   version: 1,
+  freePreview: { ...DEFAULT_FREE_PREVIEW_LIMITS },
   plans: [
     { id: 'sanad_eng_30d', track: 'engineering', labelAr: 'سند مهندسين – 30 يوم', priceEgp: 990, durationDays: 30, returning: false, active: true },
     { id: 'sanad_eng_30d_returning', track: 'engineering', labelAr: 'سند مهندسين – تجديد أو عميل سابق', priceEgp: 750, durationDays: 30, returning: true, active: true },

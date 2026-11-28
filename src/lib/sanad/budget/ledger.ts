@@ -14,6 +14,7 @@
  * Amounts are integers in the API's unit: micro-USD for LLMs, requests for search.
  */
 import type { Firestore } from 'firebase-admin/firestore';
+import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
 import { businessYmd } from '@/lib/tz';
 import { sanadLog } from '../redact';
 
@@ -30,8 +31,8 @@ export interface BudgetCaps {
 }
 
 export const DEFAULT_CAPS: Record<BudgetApi, BudgetCaps> = {
-  llm: { total: 30_000_000, freePool: 10_000_000, anchorDay: 1 }, // 30 USD, 10 USD for previews
-  jsearch: { total: 200, freePool: 60, anchorDay: 21 }, // free plan; 30% for previews
+  llm: { total: 30_000_000, freePool: DEFAULT_FREE_PREVIEW_LIMITS.llmMonthlyMicroUsd, anchorDay: 1 }, // 30 USD, 10 USD for previews
+  jsearch: { total: 200, freePool: DEFAULT_FREE_PREVIEW_LIMITS.jsearchMonthlyRequests, anchorDay: 21 }, // free plan; 30% for previews
   serpapi: { total: 250, freePool: 75, anchorDay: 1 },
   apify: { total: 0, freePool: 0, anchorDay: 1 }, // off until B9 shows a gap (B8)
 };

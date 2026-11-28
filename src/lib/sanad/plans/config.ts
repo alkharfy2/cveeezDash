@@ -1,13 +1,19 @@
 import { z } from 'zod';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { sanadLog } from '../redact';
-import { DEFAULT_SANAD_PLANS, type SanadPlansConfig, type SanadTrack } from './types';
+import { DEFAULT_SANAD_PLANS, DEFAULT_FREE_PREVIEW_LIMITS, type SanadPlansConfig, type SanadTrack } from './types';
 export { DEFAULT_SANAD_PLANS } from './types';
 
 const integer = (min: number, max: number) => z.number().int().min(min).max(max);
 const tracks = <T extends z.ZodTypeAny>(value: T) => z.object({ accounting: value, engineering: value });
 const schema = z.object({
   version: z.literal(1),
+  freePreview: z.object({
+    maxExtractionAttempts: integer(1, 20).default(DEFAULT_FREE_PREVIEW_LIMITS.maxExtractionAttempts),
+    maxReplacementUploads: integer(0, 20).default(DEFAULT_FREE_PREVIEW_LIMITS.maxReplacementUploads),
+    llmMonthlyMicroUsd: integer(0, 30_000_000).default(DEFAULT_FREE_PREVIEW_LIMITS.llmMonthlyMicroUsd),
+    jsearchMonthlyRequests: integer(0, 200).default(DEFAULT_FREE_PREVIEW_LIMITS.jsearchMonthlyRequests),
+  }).default({ ...DEFAULT_FREE_PREVIEW_LIMITS }),
   plans: z.array(z.object({ id: z.string().regex(/^sanad_[a-z0-9_]{1,40}$/),
     track: z.enum(['accounting', 'engineering']), labelAr: z.string().trim().min(1).max(60),
     priceEgp: integer(1, 100000).nullable(), durationDays: integer(1, 90), returning: z.boolean(), active: z.boolean(),
@@ -32,15 +38,19 @@ export function validatePlansUpdate(before: SanadPlansConfig, after: SanadPlansC
     return !next ? [`Plan ${p.id} cannot be deleted; archive it instead`] : next.track !== p.track ? [`Plan ${p.id} cannot change track`] : [];
   });
 }
-export async function readSanadPlans(db: Firestore, tx?: Transaction): Promise<SanadPlansConfig> {
+export async function readSanadPlansWithStatus(db: Firestore, tx?: Transaction): Promise<{ config: SanadPlansConfig; valid: boolean; defaultsUsed: boolean }> {
   const ref = db.doc('sanad_config/plans'), snap = await (tx ? tx.get(ref) : ref.get());
   if (snap.exists) {
     const parsed = parseSanadPlansConfig(snap.data());
-    if (parsed.ok) return parsed.config;
+    if (parsed.ok) return { config: parsed.config, valid: true, defaultsUsed: false };
     // Do not log customer-controlled config values or validation messages.
     sanadLog.warn('plans', 'Invalid stored plans config; using defaults');
+    return { config: structuredClone(DEFAULT_SANAD_PLANS), valid: false, defaultsUsed: true };
   }
-  return structuredClone(DEFAULT_SANAD_PLANS);
+  return { config: structuredClone(DEFAULT_SANAD_PLANS), valid: true, defaultsUsed: true };
+}
+export async function readSanadPlans(db: Firestore, tx?: Transaction): Promise<SanadPlansConfig> {
+  return (await readSanadPlansWithStatus(db, tx)).config;
 }
 export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: string; nowMs: number }): Promise<PlansValidation> {
   const parsed = parseSanadPlansConfig(input);

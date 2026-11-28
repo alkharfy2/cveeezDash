@@ -12,6 +12,7 @@ import { apiFetch } from '@/lib/api-client';
 type Track = 'engineering' | 'accounting';
 interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; active: boolean }
 interface Config {
+  freePreview: { maxExtractionAttempts: number; maxReplacementUploads: number; llmMonthlyMicroUsd: number; jsearchMonthlyRequests: number };
   version: 1; plans: Plan[]; seats: Record<Track, number | null>;
   guarantee: { target: Record<Track, number>; extendStepDays: number; guarantee2ApprovedSends: number };
   updatedBy: string | null; updatedAtMs: number | null;
@@ -23,7 +24,7 @@ interface SubscriptionRow {
   guarantee: { target: number; count: number } | null; clientName: string | null; gatewayConversationId: string | null; stage: string | null;
 }
 interface Snapshot {
-  config: Config; defaultsUsed: boolean; seats: Record<Track, { held: number; cap: number | null }>;
+  config: Config; defaultsUsed: boolean; invalidConfig: boolean; seats: Record<Track, { held: number; cap: number | null }>;
   subscriptions: SubscriptionRow[];
   waitlist: { convId: string; track: Track; atMs: number; clientName: string | null; gatewayConversationId: string | null }[];
   pendingActivations: { activationId: string; status: string; planId: string; labelAr: string; priceEgp: number | null;
@@ -108,6 +109,7 @@ export default function SanadPlansPage() {
         bad(p.durationDays, false) ? `أيام "${p.labelAr}" لازم تكون رقم صحيح` : '']),
       ...(['engineering', 'accounting'] as Track[]).map(t => bad(draft.seats[t], true) ? `أماكن ال${TRACK[t]} لازم تكون رقم صحيح أو فاضية` : ''),
       ...(['engineering', 'accounting'] as Track[]).map(t => bad(draft.guarantee.target[t], false) ? `ضمان ال${TRACK[t]} لازم يكون رقم صحيح` : ''),
+      ...Object.values(draft.freePreview).map(v => bad(v, false) ? 'حدود المعاينة لازم تكون أرقام صحيحة' : ''),
       bad(draft.guarantee.extendStepDays, false) ? 'أيام المدّ لازم تكون رقم صحيح' : '',
       bad(draft.guarantee.guarantee2ApprovedSends, false) ? 'رقم ضمان 2 لازم يكون رقم صحيح' : '',
     ].filter(Boolean);
@@ -129,7 +131,8 @@ export default function SanadPlansPage() {
     </nav>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {draft && data && <>
-      {data.defaultsUsed && <p className="rounded-md border bg-muted p-3 text-sm">دي الإعدادات المبدئية؛ لسه محدش حفظ إعدادات. أول «احفظ» بيثبّتها.</p>}
+      {data.defaultsUsed && !data.invalidConfig && <p className="rounded-md border bg-muted p-3 text-sm">دي الإعدادات المبدئية؛ لسه محدش حفظ إعدادات. أول «احفظ» بيثبّتها.</p>}
+      {data.invalidConfig && <p role="alert" className="rounded-md border border-destructive p-3 text-sm">الإعدادات المحفوظة مش صحيحة؛ شغّالين بالإعدادات المبدئية. راجعها واحفظ من جديد.</p>}
       <Card className="min-w-0">
         <CardHeader><CardTitle className="text-lg">الباقات والأسعار</CardTitle></CardHeader>
         <CardContent className="space-y-3">
@@ -186,6 +189,19 @@ export default function SanadPlansPage() {
           </CardContent>
         </Card>
       </div>
+      <Card className="min-w-0">
+        <CardHeader><CardTitle className="text-lg">حدود المعاينة المجانية</CardTitle></CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-2">
+          {([
+            ['maxExtractionAttempts', 'محاولات قراءة السيرة لكل رقم (من 1 لـ 20)'],
+            ['maxReplacementUploads', 'مرات تبديل السيرة لكل رقم (من 0 لـ 20)'],
+            ['llmMonthlyMicroUsd', 'ميزانية الذكاء الاصطناعي الشهرية بالمايكرو دولار (من 0 لـ 30000000؛ الدولار = مليون)'],
+            ['jsearchMonthlyRequests', 'طلبات البحث المجانية في دورة الشهر (من 0 لـ 200)'],
+          ] as const).map(([key, label]) => <NumberField key={key} label={label} value={draft.freePreview[key]}
+            onChange={v => setDraft(d => d && { ...d, freePreview: { ...d.freePreview, [key]: v ?? NaN } })} />)}
+          <p className="text-xs text-muted-foreground sm:col-span-2">كل رقم ليه معاينة مجانية واحدة. الحدود دي لمحاولاتها، والميزانية مشتركة بين كل المعاينات. تغييرها مش بيصفّر الاستخدام اللي اتسجّل.</p>
+        </CardContent>
+      </Card>
       <div className="flex flex-wrap items-center gap-3">
         <Button disabled={busy || !dirty} onClick={() => void save()}>{busy ? 'بيحفظ…' : 'احفظ'}</Button>
         {dirty && <Button variant="outline" disabled={busy} onClick={() => { setDraft(structuredClone(data.config)); setSaveErrors([]); }}>رجّع زي ما كان</Button>}

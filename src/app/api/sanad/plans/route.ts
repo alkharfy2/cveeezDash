@@ -3,7 +3,7 @@ import { sanadLog } from '@/lib/sanad/redact';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { readSanadRuntimeFresh } from '@/lib/sanad/config';
-import { readSanadPlans, saveSanadPlans, parseSanadPlansConfig } from '@/lib/sanad/plans/config';
+import { readSanadPlans, readSanadPlansWithStatus, saveSanadPlans } from '@/lib/sanad/plans/config';
 import { extendSubscription, listWaitlist, removeFromWaitlist, seatUsage, subscriptionRef } from '@/lib/sanad/plans/store';
 import { endSubscriptionNow } from '@/lib/sanad/plans/expire';
 import { reviewActivation, type Activation } from '@/lib/sanad/plans/activate';
@@ -45,6 +45,7 @@ function validationArabic(raw: string[], input: unknown, before: SanadPlansConfi
     if (message.startsWith('guarantee.extendStepDays')) return 'أيام تمديد الضمان لازم تكون رقم صحيح من 1 لـ 30';
     if (message.startsWith('guarantee.guarantee2ApprovedSends')) return 'عدد الإرسالات للضمان الثاني لازم يكون رقم صحيح من 1 لـ 500';
     if (message.startsWith('plans')) return 'لازم يكون فيه من 1 لـ 20 باقة بمعرّفات مختلفة';
+    if (message.startsWith('freePreview.')) return 'حدود المعاينة المجانية لازم تكون أرقام صحيحة جوّه الحدود الموضحة';
     if (message.startsWith('version')) return 'إصدار إعدادات الباقات لازم يكون 1';
     if (message.startsWith('updatedBy')) return 'اسم معدّل الإعدادات لازم يكون نص أو فاضي';
     if (message.startsWith('updatedAtMs')) return 'وقت تعديل الإعدادات لازم يكون رقم موجب أو فاضي';
@@ -62,13 +63,14 @@ export async function GET(request: NextRequest) {
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     const db = getAdminDb();
-    const [config, storedConfig, seats, subs, waitlist, pending, audit] = await Promise.all([
-      readSanadPlans(db), db.doc('sanad_config/plans').get(), seatUsage(db),
+    const [configStatus, seats, subs, waitlist, pending, audit] = await Promise.all([
+      readSanadPlansWithStatus(db), seatUsage(db),
       db.collection('sanad_subscriptions').where('status', 'in', ['active', 'expired', 'ended']).orderBy('updatedAtMs', 'desc').limit(50).get(),
       listWaitlist(db, 50),
       db.collection('sanad_activations').where('status', 'in', ['awaiting_approval', 'reserved', 'sale_recorded', 'subscribed']).orderBy('createdAtMs', 'desc').limit(50).get(),
       db.collection('sanad_config_audit').where('doc', '==', 'plans').orderBy('atMs', 'desc').limit(10).get(),
     ]);
+    const { config, valid, defaultsUsed } = configStatus;
     // Cache the bounded joins: at most 100 gateway docs, 50 state docs and 10 user docs.
     const names = new Map<string, Promise<string | null>>();
     const clientName = (id: string | null) => {
@@ -94,7 +96,7 @@ export async function GET(request: NextRequest) {
       if (!users.has(uid)) users.set(uid, db.collection('users').doc(uid).get().then(s => s.data()?.name || uid));
       return { byName: await users.get(uid), atMs: a.atMs };
     }));
-    return NextResponse.json({ config, defaultsUsed: !storedConfig.exists || !parseSanadPlansConfig(storedConfig.data()).ok,
+    return NextResponse.json({ config, defaultsUsed, invalidConfig: !valid,
       seats, subscriptions, waitlist: await Promise.all(waitlist.map(async w => ({ ...w, clientName: await clientName(w.gatewayConversationId) }))),
       pendingActivations: pending.docs.map(doc => { const a = doc.data() as Activation;
         return { activationId: doc.id, status: a.status, planId: a.planId, labelAr: a.plan.labelAr,

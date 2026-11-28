@@ -11,6 +11,25 @@ const paid = (patch: Partial<Parameters<typeof applyPaidPeriod>[1]> = {}) => ({
   by: 'staff', test: false, target: 30, ...patch,
 });
 assert.deepEqual(parseSanadPlansConfig(config()), { ok: true, config: config() });
+// Free-preview defaults keep old stored plans documents backward compatible.
+const { freePreview: _preview, ...legacyConfig } = config();
+assert.deepEqual(parseSanadPlansConfig(legacyConfig), { ok: true, config: config() });
+assert.deepEqual(config().freePreview, {
+  maxExtractionAttempts: 2, maxReplacementUploads: 1, llmMonthlyMicroUsd: 10_000_000, jsearchMonthlyRequests: 60,
+});
+for (const [key, min, max] of [
+  ['maxExtractionAttempts', 1, 20], ['maxReplacementUploads', 0, 20],
+  ['llmMonthlyMicroUsd', 0, 30_000_000], ['jsearchMonthlyRequests', 0, 200],
+] as const) {
+  for (const value of [min - 1, max + 1, 1.5, '2', null, NaN, Infinity]) {
+    const c = config(); Object.assign(c.freePreview, { [key]: value });
+    assert.equal(parseSanadPlansConfig(c).ok, false, `freePreview.${key}=${value}`);
+  }
+  for (const value of [min, max]) {
+    const c = config(); c.freePreview[key] = value;
+    assert.equal(parseSanadPlansConfig(c).ok, true, `freePreview.${key}=${value}`);
+  }
+}
 for (const [key, values] of Object.entries({
   id: ['sanad_', 'wrong', 'sanad_UPPER', 'sanad_' + 'a'.repeat(41)], priceEgp: [0, -1, 100001, 1.5, '990', undefined],
   durationDays: [0, 91, 1.1, '30'], labelAr: ['', ' ', 'a'.repeat(61)], track: ['medical'], returning: ['true'], active: [1],

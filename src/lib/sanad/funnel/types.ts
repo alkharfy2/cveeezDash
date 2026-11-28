@@ -13,6 +13,7 @@
  *  • Customer data reaches only budgeted, non-training providers (S6). Only extraction of built-in
  *    synthetic CV fixtures uses the `public` data class; corrections always use `customer`.
  */
+import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
 import type { BudgetPool } from '../budget/ledger';
 import type { Governorate, Metro } from '../jobs/places';
 import type { SanadRoleId, SanadTrack } from '../jobs/roles';
@@ -32,10 +33,10 @@ export const FUNNEL_LIMITS = {
   imageMaxBytes: 5 * 1024 * 1024,
   voiceMaxSeconds: 120,
   /** Per number, inside its one claimed preview attempt (F2, review W10). */
-  maxExtractionAttempts: 2,
+  maxExtractionAttempts: DEFAULT_FREE_PREVIEW_LIMITS.maxExtractionAttempts,
   /** Per customer per UTC day; no forward allowance config exists yet. */
   maxForwardAttemptsPerDay: 10,
-  maxReplacementUploads: 1,
+  maxReplacementUploads: DEFAULT_FREE_PREVIEW_LIMITS.maxReplacementUploads,
   maxEditRounds: 3,
   /** A typed message shorter than this is not treated as a CV. */
   minCvTextChars: 40,
