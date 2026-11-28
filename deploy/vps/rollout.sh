@@ -46,12 +46,23 @@ say "active=${active:-none} idle=$idle legacy=${legacy:+yes} image=$IMAGE_REF"
 old_image=$(docker inspect -f '{{.Image}}' "cveeez-dash-${active:-x}" 2>/dev/null || true)
 [ -z "$old_image" ] && [ -n "$legacy" ] && old_image=$(docker inspect -f '{{.Image}}' cveeez-dash)
 target_image=$(docker image inspect -f '{{.Id}}' "$IMAGE_REF")
-# Owner-selected 1500 MiB admission floor pending live peak/headroom measurements; no WAHA cap.
+# Default floor covers the measured ~435 MB new-slot RSS peak plus OS headroom; no WAHA cap.
+min_available_mib=$(grep -E '^ROLLOUT_MIN_AVAILABLE_MIB=' /opt/cveeez-dash/.env 2>/dev/null | head -n1 || true)
+if [ -z "$min_available_mib" ]; then
+  min_available_mib=800
+else
+  min_available_mib=$(printf '%s\n' "$min_available_mib" | cut -d= -f2- | tr -d "\"'\r ")
+fi
+if ! printf '%s\n' "$min_available_mib" | grep -Eq '^[0-9]*[1-9][0-9]*$'; then
+  say "warning: invalid ROLLOUT_MIN_AVAILABLE_MIB; using default 800 MiB"
+  min_available_mib=800
+fi
 available_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
-if [ "${available_kb:-0}" -lt $((1500 * 1024)) ]; then
-  say "not enough MemAvailable for rollout: ${available_kb:-0} KiB; need at least 1500 MiB — old slot kept"
+if ! awk -v available="${available_kb:-0}" -v floor="$min_available_mib" 'BEGIN {exit !(available / 1024 >= floor)}'; then
+  say "not enough MemAvailable for rollout: ${available_kb:-0} KiB; need at least $min_available_mib MiB — old slot kept"
   exit 1
 fi
+say "MemAvailable for rollout: ${available_kb:-0} KiB; floor $min_available_mib MiB — proceeding"
 docker tag "$target_image" "$NAME:slot-$idle"
 docker compose up -d "app_$idle"
 

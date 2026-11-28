@@ -85,6 +85,7 @@ docker tag cveeezdash:previous cveeezdash:latest && docker compose up -d app
 `rollout.sh <image>` بيشغّل الصورة الجديدة في الخانة الفاضية، يستنى healthcheck، Caddy يحوّل عليها، وبعدين
 يصفّي القديمة (`/tmp/draining` → 503 → Caddy يوقف التوجيه) ويوقفها — مفيش طلب بيتقطع. لو الجديدة ما نجحتش،
 القديمة ما وقفتش أصلًا.
+`ROLLOUT_MIN_AVAILABLE_MIB` في `/opt/cveeez-dash/.env` بيحدد أقل MemAvailable للنشر بالـ MiB (الافتراضي 800؛ لازم عدد صحيح موجب، والقيمة الغلط بترجع للافتراضي مع تحذير).
 
 ```bash
 bash /opt/cveeez-dash/rollout.sh cveeezdash:previous   # رجوع للصورة السابقة
