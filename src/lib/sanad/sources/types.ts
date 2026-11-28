@@ -1,5 +1,5 @@
 /** A job posting as a source gave it, before any normalisation (B2/B7). Public data only. */
-export type SanadSource = 'jsearch' | 'serpapi' | 'telegram' | 'apify' | 'forward';
+export type SanadSource = 'jsearch' | 'serpapi' | 'telegram' | 'apify' | 'wuzzuf' | 'bayt' | 'forward';
 
 export interface RawPosting {
   source: SanadSource;

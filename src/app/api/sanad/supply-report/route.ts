@@ -15,6 +15,8 @@ export async function GET(request: NextRequest) {
     const db = getAdminDb();
     const now = Date.now();
     const report = await buildSupplyReport(db, now);
+    const { readApifySupplyStatus } = await import('@/lib/sanad/jobs/run-apify');
+    const apify = await readApifySupplyStatus(db, now);
     // A small sample of today's freshest postings for the demo screen (public fields only).
     const sample = await db.collection('sanad_postings').orderBy('lastSeenMs', 'desc').limit(40).get();
     const postings = sample.docs.filter(d => d.data().synthetic !== true).map((d) => {
@@ -25,7 +27,7 @@ export async function GET(request: NextRequest) {
         disposition: p.disposition, reasons: p.reasons ?? [], applyUrl: p.applyUrl ?? null, vacancyId: p.vacancyId ?? null,
       };
     });
-    return NextResponse.json({ ok: true, report, postings });
+    return NextResponse.json({ ok: true, report, postings, apify });
   } catch (e) {
     sanadLog.error('supply-report', 'failed', e);
     return NextResponse.json({ error: 'report failed' }, { status: 500 });

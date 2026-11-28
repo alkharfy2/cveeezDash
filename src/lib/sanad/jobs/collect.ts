@@ -102,7 +102,7 @@ async function mxForNormalized(postings: readonly NormalizedPosting[], cache: Ma
   return Object.fromEntries(cache);
 }
 
-async function storeAll(
+export async function storeAll(
   db: Firestore, raws: readonly NormalizedPosting[], nowMs: number, mx: Record<string, MxVerdict>,
   fence: { key: string; fence: number } | undefined, s: { postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[] },
   label: string, holidays: ReadonlySet<string>, deadline?: Deadline,

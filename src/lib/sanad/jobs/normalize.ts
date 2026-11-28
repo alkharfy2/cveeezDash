@@ -103,7 +103,9 @@ export function normalizePosting(raw: RawPosting): NormalizedPosting {
   const text = `${raw.title}\n${raw.description}`;
   if (detectMoneyRequest(text).found) flags.push('fee_request');
 
-  const deob = deobfuscateEmails(raw.description);
+  // Owner-accepted board intake is site-apply only, even if a later actor emits an email in its text.
+  const siteOnly = raw.source === 'wuzzuf' || raw.source === 'bayt';
+  const deob = deobfuscateEmails(siteOnly ? '' : raw.description);
   const recipient = decideRecipient(deob.text);
   flags.push(...recipient.flags);
 

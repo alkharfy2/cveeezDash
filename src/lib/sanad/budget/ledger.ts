@@ -11,7 +11,7 @@
  *   • an ambiguous attempt keeps its reservation (settle without usage = spend the reserved amount)
  *   • unknown bounds fail closed — a reservation needs a finite positive amount
  *
- * Amounts are integers in the API's unit: micro-USD for LLMs, requests for search.
+ * Amounts are integers in the API's unit: micro-USD for LLMs and Apify, requests for JSearch/SerpAPI.
  */
 import type { Firestore } from 'firebase-admin/firestore';
 import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
@@ -34,7 +34,7 @@ export const DEFAULT_CAPS: Record<BudgetApi, BudgetCaps> = {
   llm: { total: 30_000_000, freePool: DEFAULT_FREE_PREVIEW_LIMITS.llmMonthlyMicroUsd, anchorDay: 1 }, // 30 USD, 10 USD for previews
   jsearch: { total: 200, freePool: DEFAULT_FREE_PREVIEW_LIMITS.jsearchMonthlyRequests, anchorDay: 21 }, // free plan; 30% for previews
   serpapi: { total: 250, freePool: 75, anchorDay: 1 },
-  apify: { total: 0, freePool: 0, anchorDay: 1 }, // off until B9 shows a gap (B8)
+  apify: { total: 0, freePool: 0, anchorDay: 28 }, // off by default; B8 supplies its explicit owner cap
 };
 
 export interface LedgerState {

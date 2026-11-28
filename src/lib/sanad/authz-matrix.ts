@@ -9,6 +9,8 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/cron/sanad-apify-refresh/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
+    note: 'Constant-time CRON_SECRET bearer gates the separate paid Apify run; admin manual runs use collect-now after its admin check.' },
   { path: 'src/app/api/sanad/telegram/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
     note: 'Revocation-checked requireOperator and explicit admin role gate public channel settings, last-run counters and audited config writes.' },
   { path: 'src/app/connect/[token]/page.tsx', kind: 'page', guard: 'oauth-flow', methods: [],

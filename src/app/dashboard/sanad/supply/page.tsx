@@ -13,6 +13,9 @@ import type { MatchPreviewReport } from '@/lib/sanad/match/preview-report';
 import { TelegramChannels } from './telegram-channels';
 
 interface Bucket { vacancies: number; fresh: number; freshEmail: number; freshKit: number }
+interface ApifyStatus {
+  enabled: boolean; lastRunAtMs: number | null; newPostings: number; spentMicroUsd: number; capMicroUsd: number;
+}
 interface Report {
   generatedAtMs: number;
   totalVacancies: number;
@@ -97,7 +100,7 @@ function BucketTable({ title, data }: { title: string; data: Record<string, Buck
 }
 
 export default function SanadSupplyPage() {
-  const [data, setData] = useState<{ report: Report; postings: Posting[] } | null>(null);
+  const [data, setData] = useState<{ report: Report; postings: Posting[]; apify: ApifyStatus } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -108,7 +111,7 @@ export default function SanadSupplyPage() {
       const res = await apiFetch('/api/sanad/supply-report');
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-      setData({ report: body.report, postings: body.postings });
+      setData({ report: body.report, postings: body.postings, apify: body.apify });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -137,6 +140,24 @@ export default function SanadSupplyPage() {
   };
 
   const r = data?.report;
+  const [apifyRunning, setApifyRunning] = useState(false);
+  const [apifyNote, setApifyNote] = useState<string | null>(null);
+  const runApifyNow = async () => {
+    setApifyRunning(true);
+    setApifyNote('بيجمّع… ممكن ياخد لحد 4 دقايق');
+    try {
+      const res = await apiFetch('/api/sanad/collect-now?source=apify', { method: 'POST' });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+      setApifyNote(body.skipped ? `متشغّلش: ${SKIP[body.skipped] ?? body.skipped}`
+        : `${body.summary?.newPostings ?? 0} وظيفة جديدة · ${body.summary?.errors?.length ?? 0} خطأ${body.summary?.capReached ? ' · وصل لسقف الصرف' : ''}`);
+      await load();
+    } catch {
+      setApifyNote('فشل التشغيل، جرّب تاني بعد شوية');
+    } finally {
+      setApifyRunning(false);
+    }
+  };
   const [matchPreview, setMatchPreview] = useState<MatchPreviewReport | null>(null);
   const [matchLoading, setMatchLoading] = useState(false);
   const [matchError, setMatchError] = useState<string | null>(null);
@@ -171,6 +192,17 @@ export default function SanadSupplyPage() {
       {runNote && <p className="text-sm text-muted-foreground">{runNote}</p>}
       {error && <p className="text-sm text-destructive">{error === 'forbidden' ? 'الصفحة دي للأدمن بس.' : `حصلت مشكلة: ${error}`}</p>}
       <TelegramChannels refreshKey={r?.generatedAtMs} />
+      {data?.apify && <Card>
+        <CardContent className="flex flex-wrap items-center gap-3 pt-4 text-sm">
+          <span className="font-medium">Wuzzuf وBayt (Apify)</span>
+          <Badge variant="outline">{data.apify.enabled ? 'شغّال' : 'مقفول'}</Badge>
+          <span>آخر تشغيل: {data.apify.lastRunAtMs ? new Date(data.apify.lastRunAtMs).toLocaleString('ar-EG-u-nu-latn') : 'لسه'}</span>
+          <span>{data.apify.newPostings} وظيفة جديدة</span>
+          <span>صرف الشهر: ${(data.apify.spentMicroUsd / 1_000_000).toFixed(4)} من ${(data.apify.capMicroUsd / 1_000_000).toFixed(2)}</span>
+          <Button size="sm" onClick={() => void runApifyNow()} disabled={apifyRunning || !data.apify.enabled}>{apifyRunning ? 'بيجمّع…' : 'شغّل دلوقتي'}</Button>
+          {apifyNote && <span className="text-muted-foreground">{apifyNote}</span>}
+        </CardContent>
+      </Card>}
       {r && (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
