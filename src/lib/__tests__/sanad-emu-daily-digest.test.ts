@@ -235,7 +235,7 @@ async function main() {
     const d = await c.digest(); const extra = await c.item();
     const invalid = await c.send('1 4'); assert(invalid.status === 'ok'); assert(invalid.replies[0].kind === 'text' && invalid.replies[0].text.includes('تقصد'));
     assert.equal((await f.db.doc(`sanad_allocations/${d.items[0].allocId}`).get()).data()?.approvedAtMs, null);
-    const answer = await c.send('١، ٣ ٣'); assert(answer.status === 'ok'); assert.deepEqual(answer.replies, [{ kind: 'text', text: 'تمام ✅ هقدّم على: 1، 3. هبعتلك ملخص الساعة 7 بالليل.' }]);
+    const answer = await c.send('١، ٣ ٣'); assert(answer.status === 'ok'); assert.deepEqual(answer.replies, [{ kind: 'text', text: 'تمام ✅ هقدّم على: 1، 3. هبعتلك ملخص الساعة 7 بالليل.\n🧪 (اختبار: الإيميل هيروح لصندوق فريق سند، مش للشركة)' }]);
     for (const item of d.items) assert.equal((await f.db.doc(`sanad_allocations/${item.allocId}`).get()).data()?.approvedAtMs !== null, [1, 3].includes(item.n));
     assert.equal((await f.db.doc(`sanad_allocations/${extra.allocId}`).get()).data()?.approvedAtMs, null);
     await c.send('1 3');
