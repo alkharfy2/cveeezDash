@@ -96,6 +96,7 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
           return record?.status === 'needs_review';
         });
         (awaitingReview ? result.awaitingReview : result.approved).push(item.n);
+        if (item.test) result.test = true;
       }
     }
     else result.refused.push({ n: item.n, reason: r.status === 'refused' ? r.reason : 'stale_version' });
