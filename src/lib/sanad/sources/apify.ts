@@ -15,6 +15,8 @@ export interface ApifyResult {
   items: unknown[];
   error?: 'invalid_request' | 'unauthorized' | 'rate_limited' | 'http_error' | 'bad_response' | 'timeout' | 'network';
   status?: number;
+  runStatus?: string;
+  chargedMicroUsd?: number;
 }
 
 /** No retries or provider error bodies: errors cannot expose tokens or public posting text. */
@@ -22,34 +24,103 @@ export async function runApifyActor(actor: string, input: Record<string, unknown
   token: string; fetchImpl?: typeof fetch; baseUrl?: string; timeoutMs?: number;
   /** Apify's own hard ceiling for this run (pay-per-event). Live-tested 2026-11-29: the run stops charging there. */
   maxChargeMicroUsd?: number;
+  /** Bound the dataset read independently of the actor's own maxResults input. */
+  maxItems?: number;
 }): Promise<ApifyResult> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const ctrl = new AbortController();
+  let ctrl = new AbortController();
+  let run: { id: string; status: string; defaultDatasetId: string; usageTotalUsd?: number } | undefined;
+  const metadata = () => ({ runStatus: run?.status,
+    ...(typeof run?.usageTotalUsd === 'number' && Number.isFinite(run.usageTotalUsd) && run.usageTotalUsd >= 0
+      ? { chargedMicroUsd: Math.round(run.usageTotalUsd * 1_000_000) } : {}) });
+  const arm = (ms: number) => {
+    if (timer) clearTimeout(timer);
+    ctrl = new AbortController();
+    if (ms <= 0) ctrl.abort();
+    else timer = setTimeout(() => ctrl.abort(), ms);
+  };
   try {
     const timeoutMs = deps.timeoutMs ?? APIFY_TIMEOUT_MS;
     if (!deps.token.trim() || !/^[\w-]+~[\w-]+$/.test(actor) || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       return { ok: false, items: [], error: 'invalid_request' };
     }
-    const url = new URL(`${(deps.baseUrl ?? 'https://api.apify.com').replace(/\/+$/, '')}/v2/acts/${actor}/run-sync-get-dataset-items`);
+    const base = (deps.baseUrl ?? 'https://api.apify.com').replace(/\/+$/, '');
+    const url = new URL(`${base}/v2/acts/${actor}/runs`);
     // Injectable origins must not carry credentials or pre-existing query parameters.
     if (url.username || url.password || url.search || url.hash) return { ok: false, items: [], error: 'invalid_request' };
+    if (deps.maxItems !== undefined && (!Number.isSafeInteger(deps.maxItems) || deps.maxItems <= 0)) {
+      return { ok: false, items: [], error: 'invalid_request' };
+    }
     url.searchParams.set('timeout', String(Math.max(1, Math.ceil(timeoutMs / 1000))));
     if (deps.maxChargeMicroUsd !== undefined) {
       if (!Number.isSafeInteger(deps.maxChargeMicroUsd) || deps.maxChargeMicroUsd <= 0) return { ok: false, items: [], error: 'invalid_request' };
       url.searchParams.set('maxTotalChargeUsd', (deps.maxChargeMicroUsd / 1_000_000).toFixed(6));
     }
-    timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    const res = await (deps.fetchImpl ?? fetch)(url.toString(), {
-      method: 'POST', headers: { Authorization: `Bearer ${deps.token.trim()}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(input), signal: ctrl.signal, redirect: 'error',
+    const deadline = Date.now() + timeoutMs;
+    const reserveMs = Math.min(10_000, timeoutMs / 2);
+    const remaining = () => Math.max(0, deadline - Date.now());
+    // Server-side waits end before the dataset-read reserve, so the client abort rarely fires mid-wait.
+    const waitSeconds = () => String(Math.max(1, Math.min(60, Math.floor((remaining() - reserveMs) / 1000))));
+    url.searchParams.set('waitForFinish', waitSeconds());
+    const headers = { Authorization: `Bearer ${deps.token.trim()}`, 'Content-Type': 'application/json' };
+    const request = (target: URL, init: RequestInit = {}) => (deps.fetchImpl ?? fetch)(target.toString(), {
+      ...init, headers, signal: ctrl.signal, redirect: 'error',
     });
-    if (!res.ok) return { ok: false, items: [], status: res.status,
-      error: res.status === 401 || res.status === 403 ? 'unauthorized' : res.status === 429 ? 'rate_limited' : 'http_error' };
-    const items: unknown = await res.json().catch(() => null);
-    if (!Array.isArray(items)) return { ok: false, items: [], error: 'bad_response', status: res.status };
-    return { ok: true, items, status: res.status };
+    const httpError = (res: Response): ApifyResult => ({ ok: false, items: [], ...metadata(), status: res.status,
+      error: res.status === 401 || res.status === 403 ? 'unauthorized' : res.status === 429 ? 'rate_limited' : 'http_error' });
+    const readJson = (res: Response) => res.json().catch(error => {
+      if (ctrl.signal.aborted) throw error;
+      return null;
+    });
+    const readRun = async (res: Response) => {
+      const body = await readJson(res);
+      const data = body?.data;
+      const validId = (id: unknown) => typeof id === 'string' && /^[A-Za-z0-9]{1,64}$/.test(id);
+      if (!data || !validId(data.id) || !validId(data.defaultDatasetId)
+        || !['READY', 'RUNNING', 'TIMING-OUT', 'ABORTING', 'SUCCEEDED', 'FAILED', 'ABORTED', 'TIMED-OUT'].includes(data.status)) return false;
+      run = { id: data.id, status: data.status, defaultDatasetId: data.defaultDatasetId, usageTotalUsd: data.usageTotalUsd };
+      return true;
+    };
+    const terminal = () => ['SUCCEEDED', 'FAILED', 'ABORTED', 'TIMED-OUT'].includes(run!.status);
+    arm(remaining());
+    const res = await request(url, {
+      method: 'POST', body: JSON.stringify(input),
+    });
+    if (!res.ok) return httpError(res);
+    if (!await readRun(res)) return { ok: false, items: [], error: 'bad_response', status: res.status };
+    while (!terminal() && remaining() > reserveMs) {
+      arm(remaining() - reserveMs);
+      const pollUrl = new URL(`${base}/v2/actor-runs/${run!.id}`);
+      pollUrl.searchParams.set('waitForFinish', waitSeconds());
+      try {
+        const poll = await request(pollUrl);
+        if (!poll.ok) break; // salvage below: the dataset read reports auth/HTTP failures itself
+        if (!await readRun(poll)) return { ok: false, items: [], ...metadata(), error: 'bad_response', status: poll.status };
+      } catch {
+        // Once a run exists, salvage its paid dataset even when polling loses the connection.
+        break;
+      }
+    }
+    if (!terminal()) {
+      // Bound abort separately so it cannot consume the entire dataset-read reserve.
+      arm(Math.min(1_000, remaining() / 4));
+      try { await request(new URL(`${base}/v2/actor-runs/${run!.id}/abort`), { method: 'POST' }); } catch { /* best effort */ }
+      run!.status = 'ABORTED';
+      // A mid-run bill is stale after our abort; the caller settles from the item count instead.
+      run!.usageTotalUsd = undefined;
+    }
+    arm(Math.min(10_000, remaining()));
+    const datasetUrl = new URL(`${base}/v2/datasets/${run!.defaultDatasetId}/items`);
+    datasetUrl.searchParams.set('clean', 'true');
+    datasetUrl.searchParams.set('format', 'json');
+    if (deps.maxItems !== undefined) datasetUrl.searchParams.set('limit', String(deps.maxItems));
+    const dataset = await request(datasetUrl);
+    if (!dataset.ok) return httpError(dataset);
+    const items: unknown = await readJson(dataset);
+    if (!Array.isArray(items)) return { ok: false, items: [], ...metadata(), error: 'bad_response', status: dataset.status };
+    return { ok: true, items, ...metadata(), status: dataset.status };
   } catch {
-    return { ok: false, items: [], error: ctrl.signal.aborted ? 'timeout' : 'network' };
+    return { ok: false, items: [], ...metadata(), error: ctrl.signal.aborted ? 'timeout' : 'network' };
   } finally {
     if (timer) clearTimeout(timer);
   }

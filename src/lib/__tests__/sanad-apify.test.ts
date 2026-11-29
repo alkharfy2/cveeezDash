@@ -14,6 +14,40 @@ const runtime = async () => ({ enabled: true, killed: false, dryRun: true });
 const db = {} as Firestore;
 const baseUrl = 'http://127.0.0.1:9999';
 
+const runResponse = (status = 'SUCCEEDED', extra: Record<string, unknown> = {}) =>
+  Response.json({ data: { id: 'run1', status, defaultDatasetId: 'dataset1', ...extra } });
+
+/** Keep collection scenarios focused on actor inputs/items, while exercising all three async endpoints. */
+function asyncActor(itemsForStart: typeof fetch): typeof fetch {
+  let nextId = 0;
+  const datasets = new Map<string, Response>();
+  const limits = new Map<string, number>();
+  return async (url, init) => {
+    const parsed = new URL(String(url));
+    assert(!parsed.searchParams.has('token')); assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${env.SANAD_APIFY_TOKEN}`);
+    if (parsed.pathname.endsWith('/runs')) {
+      assert.equal(init?.method, 'POST');
+      const id = `r${++nextId}`;
+      const items = await itemsForStart(url, init);
+      datasets.set(id, items);
+      limits.set(id, JSON.parse(init!.body as string).maxResults);
+      return runResponse('RUNNING', { id, defaultDatasetId: id });
+    }
+    assert.equal(init?.method ?? 'GET', 'GET');
+    if (parsed.pathname.startsWith('/v2/actor-runs/')) {
+      const id = parsed.pathname.split('/').pop()!;
+      assert(datasets.has(id));
+      return runResponse('SUCCEEDED', { id, defaultDatasetId: id });
+    }
+    assert(parsed.pathname.startsWith('/v2/datasets/'));
+    assert.equal(parsed.searchParams.get('clean'), 'true'); assert.equal(parsed.searchParams.get('format'), 'json');
+    const id = parsed.pathname.split('/')[3];
+    assert.equal(parsed.searchParams.get('limit'), String(limits.get(id)));
+    return datasets.get(id)!;
+  };
+}
+
 /** Exercise the real pure ledger rules, with a local in-memory persistence seam. */
 function fakeBudget() {
   let state = { ...EMPTY_LEDGER };
@@ -79,17 +113,27 @@ async function main() {
     token: env.SANAD_APIFY_TOKEN, baseUrl, fetchImpl: async (url, init) => {
       requests++;
       assert(!String(url).includes(env.SANAD_APIFY_TOKEN));
-      assert.equal(new URL(String(url)).pathname, '/v2/acts/blackfalcondata~wuzzuf-scraper/run-sync-get-dataset-items');
-      assert.equal(new URL(String(url)).searchParams.get('timeout'), '120');
-      assert.equal(init?.method, 'POST'); assert.equal(init?.redirect, 'error');
+      const parsed = new URL(String(url));
+      assert.equal(init?.redirect, 'error');
       assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${env.SANAD_APIFY_TOKEN}`);
-      assert.deepEqual(JSON.parse(init!.body as string), { query: 'accountant', country: 'EG' });
       assert(init?.signal);
+      if (requests === 1) {
+        assert.equal(parsed.pathname, '/v2/acts/blackfalcondata~wuzzuf-scraper/runs');
+        assert.equal(parsed.searchParams.get('timeout'), '120');
+        assert.equal(parsed.searchParams.get('waitForFinish'), '60');
+        assert.equal(init?.method, 'POST');
+        assert.deepEqual(JSON.parse(init!.body as string), { query: 'accountant', country: 'EG' });
+        return runResponse(); // Immediate success must skip polling.
+      }
+      assert.equal(parsed.pathname, '/v2/datasets/dataset1/items');
+      assert.equal(parsed.searchParams.get('limit'), null);
+      assert.equal(init?.method ?? 'GET', 'GET');
       return Response.json([W]);
     },
   });
-  assert.equal(success.ok, true); assert.deepEqual(success.items, [W]); assert.equal(requests, 1);
-  for (const [status, error] of [[401, 'unauthorized'], [429, 'rate_limited'], [500, 'http_error']] as const) {
+  assert.equal(success.ok, true); assert.deepEqual(success.items, [W]); assert.equal(requests, 2);
+  assert.equal(success.runStatus, 'SUCCEEDED');
+  for (const [status, error] of [[401, 'unauthorized'], [403, 'unauthorized'], [429, 'rate_limited'], [500, 'http_error']] as const) {
     const r = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
       fetchImpl: async () => new Response('SECRET_ITEM_SENTINEL', { status }) });
     assert.equal(r.error, error); assert.equal(r.status, status); assert(!JSON.stringify(r).includes('SENTINEL'));
@@ -102,7 +146,63 @@ async function main() {
   assert.equal((await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: '', baseUrl })).error, 'invalid_request');
   assert.equal((await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl, timeoutMs: 1,
     fetchImpl: async (_url, init) => new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(new Error('abort')))) })).error, 'timeout');
-  console.log('✓ Bearer-only transport, sync endpoint, sanitized HTTP/network/shape errors, timeout and invalid request');
+  for (const extra of [{ id: '../x' }, { defaultDatasetId: '../x' }, { status: 'UNKNOWN' }]) {
+    let calls = 0;
+    const invalid = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
+      fetchImpl: async () => { calls++; return runResponse('SUCCEEDED', extra); } });
+    assert.equal(invalid.error, 'bad_response'); assert.equal(calls, 1);
+  }
+  for (const maxItems of [0, -1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    const invalid = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl, maxItems,
+      fetchImpl: async () => assert.fail('invalid item limit must not fetch') });
+    assert.equal(invalid.error, 'invalid_request');
+  }
+  for (const payload of [null, {}, 'not an array']) {
+    let calls = 0;
+    const invalid = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
+      fetchImpl: async () => ++calls === 1 ? runResponse() : Response.json(payload) });
+    assert.equal(invalid.error, 'bad_response'); assert.equal(calls, 2);
+  }
+  for (const usageTotalUsd of [0, 0.0012345, -1, '0.248', null, undefined]) {
+    let calls = 0;
+    const charged = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
+      fetchImpl: async () => {
+        calls++;
+        if (calls === 1) return runResponse('RUNNING', { usageTotalUsd: 0.248 });
+        if (calls === 2) return runResponse('SUCCEEDED', { usageTotalUsd });
+        return Response.json([]);
+      } });
+    assert.equal(charged.ok, true); assert.equal(calls, 3);
+    assert.equal(charged.chargedMicroUsd, typeof usageTotalUsd === 'number' && usageTotalUsd >= 0
+      ? Math.round(usageTotalUsd * 1_000_000) : undefined, 'only the last run object supplies the charge');
+  }
+  const abortCalls: string[] = [];
+  let pollSignal: AbortSignal | null | undefined;
+  const salvaged = await runApifyActor(APIFY_SITES.bayt.actor, {}, {
+    token: 'fake', baseUrl, timeoutMs: 200, maxItems: 250, fetchImpl: async (url, init) => {
+      const parsed = new URL(String(url)); abortCalls.push(parsed.pathname);
+      assert.equal(init?.redirect, 'error');
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer fake');
+      if (parsed.pathname.endsWith('/runs')) return runResponse('RUNNING', { usageTotalUsd: 0.1 });
+      if (parsed.pathname === '/v2/actor-runs/run1') {
+        assert.equal(parsed.searchParams.get('waitForFinish'), '1'); pollSignal = init?.signal;
+        return new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(new Error('abort'))));
+      }
+      assert.notEqual(init?.signal, pollSignal); assert.equal(init?.signal?.aborted, false);
+      if (parsed.pathname.endsWith('/abort')) {
+        assert.equal(init?.method, 'POST'); throw new Error('abort failed');
+      }
+      assert.equal(parsed.pathname, '/v2/datasets/dataset1/items');
+      assert.equal(parsed.searchParams.get('limit'), '250');
+      return Response.json([B]);
+    },
+  });
+  assert.equal(salvaged.ok, true); assert.deepEqual(salvaged.items, [B]);
+  // After our own abort the mid-run bill (0.1) is stale; the caller settles from the item count instead.
+  assert.equal(salvaged.runStatus, 'ABORTED'); assert.equal(salvaged.chargedMicroUsd, undefined);
+  assert.deepEqual(abortCalls, ['/v2/acts/blackfalcondata~bayt-scraper/runs', '/v2/actor-runs/run1',
+    '/v2/actor-runs/run1/abort', '/v2/datasets/dataset1/items']);
+  console.log('✓ Bearer-only async transport, immediate success, sanitized HTTP/network/shape errors, timeout and invalid request');
 
   assert.deepEqual(apifyCaps({}), { total: 4_500_000, freePool: 0, anchorDay: 28 });
   assert.equal(apifyCaps({ SANAD_APIFY_MONTHLY_CAP_USD: '0.03456' }).total, 34_560);
@@ -110,19 +210,67 @@ async function main() {
   assert.equal(apifyCost('wuzzuf', 40), 45_000); assert.equal(apifyCost('bayt', 40), 40_100);
   assert.equal(apifyCost('wuzzuf', 2), 7_000); assert.equal(apifyCost('bayt', 2), 2_480);
   const caps: BudgetCaps = { total: 1_000_000, freePool: 0, anchorDay: 28 };
+  // Production incident: the cap aborts Bayt, but all 250 paid items must still reach storage.
+  const paid = fakeBudget();
+  const saved = new Map<string, Record<string, unknown>>();
+  const tx = {
+    get: async (ref: { path: string }) => ({ exists: saved.has(ref.path), data: () => saved.get(ref.path) }),
+    set: (ref: { path: string }, value: Record<string, unknown>) => { saved.set(ref.path, value); },
+  };
+  const storageDb = { doc: (path: string) => ({ path }),
+    runTransaction: async <T,>(work: (transaction: typeof tx) => Promise<T>) => work(tx),
+  } as unknown as Firestore;
+  const paidItems = Array.from({ length: 250 }, (_, index) => ({ ...B, jobId: `paid${index}`, company: undefined }));
+  const incidentCalls: string[] = [];
+  const incident = await collectApify({ db: storageDb, env, nowMs: NOW, holidays: new Set(), baseUrl,
+    readRuntime: runtime,
+    budget: paid.budget, caps, fetchImpl: async (url, init) => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname.includes('wuzzuf')) return runResponse('SUCCEEDED', { defaultDatasetId: 'empty', usageTotalUsd: 0.005 });
+      if (parsed.pathname === '/v2/datasets/empty/items') return Response.json([]);
+      incidentCalls.push(parsed.pathname);
+      if (parsed.pathname.endsWith('/runs')) {
+        assert.equal(JSON.parse(init!.body as string).maxResults, 250);
+        assert.equal(parsed.searchParams.get('maxTotalChargeUsd'), '0.248000');
+        return runResponse('RUNNING', { usageTotalUsd: 0.0005 });
+      }
+      if (parsed.pathname.startsWith('/v2/actor-runs/')) return runResponse('ABORTED', { usageTotalUsd: 0.248 });
+      assert.equal(parsed.pathname, '/v2/datasets/dataset1/items');
+      assert.equal(parsed.searchParams.get('limit'), '250');
+      return Response.json(paidItems);
+    } });
+  assert.equal(incident.runs, 11); assert.equal(incident.items, 250); assert.equal(incident.postings, 250);
+  assert.equal(incident.newPostings, 250); assert.equal(saved.size, 250);
+  assert.equal(incident.spentMicroUsd, 248_000 + 10 * 5_000);
+  assert.deepEqual(paid.actuals.filter(actual => actual !== 5_000), [248_000]);
+  assert.equal(incident.perQuery[0].error, undefined); assert.deepEqual(incident.errors, []);
+  assert.equal(incidentCalls.length, 3);
+
+  for (const status of ['FAILED', 'ABORTED', 'TIMED-OUT']) {
+    const emptyLedger = fakeBudget();
+    const empty = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), baseUrl, caps,
+      readRuntime: runtime,
+      budget: emptyLedger.budget, fetchImpl: async url => String(url).includes('/datasets/')
+        ? Response.json([]) : runResponse(String(url).includes('wuzzuf') ? 'SUCCEEDED' : status, { usageTotalUsd: 0 }) });
+    assert.deepEqual(empty.errors, [`bayt:run_${status.toLowerCase()}`]);
+    assert.equal(empty.perQuery[0].error, `run_${status.toLowerCase()}`);
+    // A reported $0 never undercuts the start event the kept items imply.
+    assert.equal(empty.spentMicroUsd, apifyCost('bayt', 0) + 10 * apifyCost('wuzzuf', 0));
+    assert.deepEqual([...emptyLedger.actuals].sort((a, b) => (a ?? 0) - (b ?? 0)), [apifyCost('bayt', 0), ...Array(10).fill(apifyCost('wuzzuf', 0))]);
+  }
   const ledger = fakeBudget();
   let active = 0, maxActive = 0;
   const inputs: Array<{ site: string; input: Record<string, unknown>; url: string }> = [];
   const s = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), baseUrl, readRuntime: runtime,
     budget: ledger.budget, caps, clock: () => NOW, deadlineMs: NOW + 240_000,
-    fetchImpl: async (url, init) => {
+    fetchImpl: asyncActor(async (url, init) => {
       active++; maxActive = Math.max(maxActive, active);
       const input = JSON.parse(init!.body as string);
       const site = String(url).includes('wuzzuf') ? 'wuzzuf' : 'bayt'; inputs.push({ site, input, url: String(url) });
       await new Promise(resolve => setTimeout(resolve, 1)); active--;
       // Charged but unmappable items exercise real item settlement without needing Firestore writes.
       return Response.json([null, { location: 'Saudi Arabia' }]);
-    },
+    }),
   });
   assert.equal(s.runs, 11); assert.equal(s.items, 22); assert.equal(s.postings, 0);
   assert.equal(s.spentMicroUsd, 10 * 7_000 + 2_480);
@@ -171,10 +319,10 @@ async function main() {
     const result = await collectApify({ db, env: { ...env, SANAD_APIFY_MAX_RESULTS_PER_SITE: String(baytMax),
       SANAD_APIFY_WUZZUF_MAX_PER_QUERY: String(wuzzufMax) }, nowMs: NOW,
       holidays: new Set(), readRuntime: runtime, budget: configured.budget, caps: { ...caps, total: 3_000_000 },
-      baseUrl, fetchImpl: async (url, init) => {
+      baseUrl, fetchImpl: asyncActor(async (url, init) => {
         assert.equal(JSON.parse(init!.body as string).maxResults, String(url).includes('wuzzuf') ? wuzzufMax : baytMax);
         return Response.json([]);
-      } });
+      }) });
     assert.equal(result.runs, 11); assert.deepEqual(result.errors, []);
     assert.deepEqual(configured.amounts, [apifyCost('bayt', baytMax), ...Array(10).fill(apifyCost('wuzzuf', wuzzufMax))]);
   }
@@ -185,21 +333,23 @@ async function main() {
   assert.equal(refused.capReached, true); assert.equal(refused.runs, 0); assert.equal(fetched, 0);
   const bounded = fakeBudget();
   const limited = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime,
-    maxResults: 40, wuzzufMaxResults: 40, caps: { ...caps, total: 45_000 }, budget: bounded.budget, fetchImpl: async () => { fetched++; return Response.json([]); } });
+    maxResults: 40, wuzzufMaxResults: 40, caps: { ...caps, total: 45_000 }, budget: bounded.budget,
+    fetchImpl: asyncActor(async () => { fetched++; return Response.json([]); }) });
   assert(limited.capReached); assert.equal(limited.runs, 1); assert.equal(fetched, 1);
   assert.equal(bounded.state().spent, 500); assert.equal(bounded.state().reserved, 0); // Bayt (40_100) fits, the first Wuzzuf (45_000) does not
   // An actor that ignores maxResults is cut to the limit and never billed above the worst case.
   const over = fakeBudget();
   const overrun = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime, maxResults: 1, wuzzufMaxResults: 1,
-    caps: { ...caps, total: 3_000_000 }, budget: over.budget, baseUrl, fetchImpl: async () => Response.json([null, null, null, null]) });
+    caps: { ...caps, total: 3_000_000 }, budget: over.budget, baseUrl,
+    fetchImpl: asyncActor(async () => Response.json([null, null, null, null])) });
   assert.equal(overrun.items, 11); assert.equal(over.state().spent, apifyCost('bayt', 1) + 10 * apifyCost('wuzzuf', 1));
   const midway = fakeBudget(); const midwayQueries: string[] = [];
   const midCap = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime, baseUrl,
     maxResults: 1, wuzzufMaxResults: 2, caps: { ...caps, total: apifyCost('bayt', 1) + 4 * apifyCost('wuzzuf', 2) }, budget: midway.budget,
-    fetchImpl: async (url, init) => {
+    fetchImpl: asyncActor(async (url, init) => {
       const bayt = !String(url).includes('wuzzuf'); if (!bayt) midwayQueries.push(JSON.parse(init!.body as string).query);
       await new Promise(resolve => setTimeout(resolve, 1)); return Response.json(bayt ? [null] : [null, null]);
-    } });
+    }) });
   assert.equal(midCap.capReached, true); assert.equal(midCap.runs, 5);
   assert.deepEqual(midwayQueries, WUZZUF_QUERY_ROLE_IDS.slice(0, 4).map(id => SANAD_ROLES[id].queryEn)); // Bayt ran first
   assert.equal(midCap.perQuery.length, 6); assert.equal(midCap.perQuery[5].error, 'budget_total_cap');

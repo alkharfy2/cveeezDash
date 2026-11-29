@@ -19,12 +19,30 @@ async function main() {
   const app = initializeApp({ projectId: `demo-sanad-apify-${Date.now()}` }, `sanad-emu-apify-${Date.now()}`);
   const db = getFirestore(app);
   let requests = 0;
+  const datasets = new Map<string, unknown[]>();
   const wuzzufQueries: string[] = []; let baytRequests = 0;
   const server = createServer(async (req, res) => {
     try {
       requests++;
-      assert.equal(req.method, 'POST'); assert.equal(req.headers.authorization, 'Bearer synthetic-apify-token');
+      assert.equal(req.headers.authorization, 'Bearer synthetic-apify-token');
       assert(!req.url!.includes('synthetic-apify-token'));
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      if (url.pathname.startsWith('/v2/datasets/')) {
+        assert.equal(req.method, 'GET');
+        assert.equal(url.searchParams.get('clean'), 'true'); assert.equal(url.searchParams.get('format'), 'json');
+        assert.equal(url.searchParams.get('limit'), '1');
+        const items = datasets.get(url.pathname.split('/')[3]); assert(items);
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(items)); return;
+      }
+      if (url.pathname.startsWith('/v2/actor-runs/')) {
+        assert.equal(req.method, 'GET');
+        const id = url.pathname.split('/')[3]; assert(datasets.has(id));
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+          data: { id, status: 'SUCCEEDED', defaultDatasetId: id },
+        })); return;
+      }
+      assert.equal(req.method, 'POST');
+      assert(/^\/v2\/acts\/blackfalcondata~(?:wuzzuf|bayt)-scraper\/runs$/.test(url.pathname));
       const chunks = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
       const input = JSON.parse(Buffer.concat(chunks).toString());
       assert.equal(input.country, 'EG'); assert.equal(input.incrementalMode, undefined); assert.equal(input.maxResults, 1);
@@ -42,13 +60,17 @@ async function main() {
         assert.equal(input.datePosted, 'past-week'); assert.equal(input.sortBy, 'date');
       }
       const fixture = wuzzuf ? WUZZUF_ITEM : BAYT_ITEM;
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify([{
+      const id = `dataset${datasets.size + 1}`;
+      datasets.set(id, [{
         ...fixture, jobId: wuzzuf ? `w-${input.query}` : 'b-planning',
         title: wuzzuf ? (input.query === 'accountant' ? 'Tax Accountant' : input.query) : 'Planning Engineer',
         company: `Synthetic ${wuzzuf ? 'Wuzzuf' : 'Bayt'}`,
         // Even a future actor that embeds an address cannot enable email sending.
         description: 'Public job. Send CV to hr@synthetic-apify.test',
-      }]));
+      }]);
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        data: { id, status: 'SUCCEEDED', defaultDatasetId: id },
+      }));
     } catch {
       res.writeHead(500).end();
     }
@@ -62,7 +84,7 @@ async function main() {
   try {
     const first = await collectApify(deps);
     assert.deepEqual(first.errors, []); assert.equal(first.runs, 11); assert.equal(first.items, 11);
-    assert.equal(first.postings, 11); assert.equal(first.newPostings, 11); assert.equal(requests, 11);
+    assert.equal(first.postings, 11); assert.equal(first.newPostings, 11); assert.equal(requests, 22);
     assert.equal(first.perQuery.length, 11);
     assert.deepEqual([...wuzzufQueries].sort(), WUZZUF_QUERY_ROLE_IDS.map(id => SANAD_ROLES[id].queryEn).sort());
     assert.equal(baytRequests, 1);
@@ -93,17 +115,23 @@ async function main() {
     assert(!JSON.stringify(last).includes('synthetic-apify-token')); assert(!JSON.stringify(last).includes('hr@'));
     const second = await collectApify(deps);
     assert.equal(second.capReached, true); assert.equal(second.runs, 0); assert.equal(second.spentMicroUsd, 0);
-    assert.equal(requests, 11, 'exhausted cap makes no second-run HTTP request');
+    assert.equal(requests, 22, 'exhausted cap makes no second-run HTTP request');
     const midCapTotal = total + 5 * apifyCost('wuzzuf', 1);
     const midway = await collectApify({ ...deps, caps: { ...deps.caps, total: midCapTotal } });
-    assert.equal(midway.capReached, true); assert.equal(midway.runs, 5); assert.equal(requests, 16);
-    assert.equal(wuzzufQueries.length, 15); assert.equal(baytRequests, 1, 'mid-loop refusal stops the remaining Bayt run too');
-    assert.equal(midway.spentMicroUsd, 5 * apifyCost('wuzzuf', 1));
+    // Three workers reserve concurrently, so Bayt-first is a queue order, not a reservation order:
+    // either Bayt + 4 Wuzzuf or 5 Wuzzuf fit the cap. Both must stay within it with an exact ledger.
+    const midW = wuzzufQueries.length - 10, midB = baytRequests - 1;
+    assert.equal(midway.capReached, true); assert.equal(midway.runs, midW + midB);
+    assert(midB <= 1 && (midB === 1 ? midW === 4 : midW === 5), `unexpected mid-cap mix: bayt ${midB}, wuzzuf ${midW}`);
+    assert.equal(requests, 22 + 2 * midway.runs);
+    const midSpend = midB * apifyCost('bayt', 1) + midW * apifyCost('wuzzuf', 1);
+    assert.equal(midway.spentMicroUsd, midSpend); assert(midSpend <= midCapTotal - total);
+    const afterMid = requests;
     const midLedger = (await db.doc(`sanad_budget/apify_${periodKey(NOW, 28)}`).get()).data()!;
-    assert.equal(midLedger.spent, midCapTotal); assert.equal(midLedger.reserved, 0);
+    assert.equal(midLedger.spent, total + midSpend); assert.equal(midLedger.reserved, 0);
     await db.doc('sanad_config/runtime').set({ killed: true });
     const killed = await collectApify({ ...deps, caps: { ...deps.caps, total: total * 2 } });
-    assert.equal(killed.runs, 0); assert.equal(requests, 16);
+    assert.equal(killed.runs, 0); assert.equal(requests, afterMid);
     console.log('✓ loopback Apify → KIT-only Firestore postings, exact paid ledger, public summary, exhausted cap and fresh kill');
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
