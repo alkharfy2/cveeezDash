@@ -117,16 +117,22 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
         : { startUrls: task.startUrls, country: 'EG', maxResults,
           includeDetails: true, datePosted: 'past-week', sortBy: 'date' };
       const result = await runApifyActor(APIFY_SITES[site].actor, input, {
-        token: env.SANAD_APIFY_TOKEN!, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl, maxChargeMicroUsd: worstCase,
+        token: env.SANAD_APIFY_TOKEN!, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl, maxChargeMicroUsd: worstCase, maxItems: maxResults,
         timeoutMs: Math.min(deps.timeoutMs ?? APIFY_TIMEOUT_MS, deps.deadlineMs === undefined ? Infinity : Math.max(1, deps.deadlineMs - clock() - 10_000)) });
-      // On timeout/HTTP/shape failure the bill is unknown: retain the worst-case charge, no retries.
+      // Prefer the platform's last reported bill; otherwise retain the worst case on ambiguous failures.
       // Never trust the actor's own limit: keep at most maxResults items, and Apify stops billing at the worst case.
       if (result.items.length > maxResults) result.items = result.items.slice(0, maxResults);
-      const actual = result.ok ? Math.min(apifyCost(site, result.items.length), worstCase) : null;
+      // Never record less than the items we kept imply; Apify's maxTotalChargeUsd bounds both at worstCase.
+      const estimate = result.ok ? apifyCost(site, result.items.length) : 0;
+      const actual = result.chargedMicroUsd !== undefined ? Math.min(Math.max(result.chargedMicroUsd, estimate), worstCase)
+        : result.ok ? Math.min(estimate, worstCase) : null;
       if (!await budget.settle(deps.db, { api: 'apify', period: reservation.period!, attemptId, actual })) error('settle_failed');
       s.spentMicroUsd += actual ?? worstCase;
       s.items += result.items.length; stats.items = result.items.length;
       if (!result.ok) { error(result.error ?? 'actor_failed'); continue; }
+      if (result.runStatus && result.runStatus !== 'SUCCEEDED' && result.items.length === 0) {
+        error(`run_${result.runStatus.toLowerCase()}`);
+      }
       const mapper = site === 'wuzzuf' ? wuzzufItemToPosting : baytItemToPosting;
       const postings = result.items.flatMap(item => { const raw = mapper(item, deps.nowMs); return raw ? [normalizePosting(raw)] : []; });
       const stored = { postings: 0, newPostings: 0, byDisposition: {}, errors: [] as string[] };
