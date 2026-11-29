@@ -2,10 +2,11 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { digestSelection } from '../sanad/funnel/grammar';
 import { digestTextAr, digestReplyAr, bounceClarifyAr } from '../sanad/funnel/copy';
-import { bindDigestSelection, digestItem, digestItemsForTurn, digestIdFor } from '../sanad/daily/store';
+import { bindDigestSelection, digestItem, digestItemsForTurn, digestIdFor, replyToDigest } from '../sanad/daily/store';
 import { DEFAULT_DAILY_CONFIG, parseDailyConfig } from '../sanad/daily/config';
 import { cairoAt, parseAllocConfig } from '../sanad/alloc/config';
 import type { Allocation } from '../sanad/alloc/types';
+import type { DigestReply } from '../sanad/daily/types';
 import type { Firestore } from 'firebase-admin/firestore';
 
 assert.equal(DEFAULT_DAILY_CONFIG.enabled, false);
@@ -30,6 +31,16 @@ const text = digestTextAr(items);
 assert(text.startsWith('وظايف النهارده (3):\n1. 📧 إيميل — وظيفة 1 — جهة معلنة — هيتبعت على: company.com\n2. 📎 تقدّم بنفسك'));
 assert(text.includes('3. 📧 إيميل — وظيفة 3 — جهة سرية'));
 assert(text.endsWith('ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد الساعة 1 الضهر.'));
+const testNotice = '🧪 ده اختبار: إيميلات التقديم بتروح لصندوق فريق سند للتجربة، مش للشركة. ملفات «تقدّم بنفسك» روابطها حقيقية، ولو قدّمت منها يبقى تقديم حقيقي.';
+assert(!text.includes('🧪'), 'live and legacy items have no test notice');
+for (const testNumbers of [[1, 2, 3], [2]]) {
+  const scoped = items.map(item => testNumbers.includes(item.n) ? { ...item, test: true as const } : item);
+  assert.equal(digestTextAr(scoped), text + '\n' + testNotice, 'test and mixed lists append exactly one full notice');
+}
+assert.equal(digestTextAr([{ ...items[1], test: true }]), digestTextAr([items[1]]) + '\n' + testNotice,
+  'test kits disclose that their application links are real');
+assert.equal(digestTextAr([{ ...items[0], auto: true, test: true }]), digestTextAr([{ ...items[0], auto: true }]) + '\n' + testNotice,
+  'autopilot lists append the notice without changing their instructions');
 for (const [time, expected] of [['11:45', '11:45 الصبح'], ['14:05', '2:05 الضهر'], ['18:00', '6 بالليل']]) {
   assert(digestTextAr(items.map(item => ({ ...item, replyDeadlineLocal: time }))).endsWith(`آخر ميعاد الساعة ${expected}.`),
     `non-default digest deadline ${time}`);
@@ -72,6 +83,26 @@ assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [1, 3
 assert.equal(digestReplyAr({ kind: 'result', approved: [2], awaitingReview: [1, 3], refused: [{ n: 4, reason: 'approval_deadline' }], declined: false }),
   'تمام ✅ هقدّم على: 2. هبعتلك ملخص الساعة 7 بالليل.\nتمام ✅ سجلنا موافقتك على: 1، 3. فريقنا هيراجع الطلبات دي الأول، واللي يعدّي المراجعة هيتبعت.\nرقم 4 خلص ميعاده', 'mixed acknowledgement keeps ready, review and refused numbers separate');
 assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [], refused: [], declined: true }), 'تمام، مش هقدّم على حاجة النهارده.');
+const replyTestNotice = '🧪 (اختبار: الإيميل هيروح لصندوق فريق سند، مش للشركة)';
+const replies: DigestReply[] = [
+  { kind: 'result', approved: [1, 2], awaitingReview: [], refused: [], declined: false },
+  { kind: 'result', approved: [], awaitingReview: [1, 2], refused: [], declined: false },
+  { kind: 'result', approved: [1], awaitingReview: [2], refused: [{ n: 3, reason: 'approval_deadline' }], declined: false },
+];
+for (const reply of replies) {
+  assert(reply.kind === 'result');
+  const live = digestReplyAr(reply);
+  assert(!live.includes('🧪'));
+  assert.equal(digestReplyAr({ ...reply, test: false }), live, 'explicit live scope preserves the original reply');
+  assert.equal(digestReplyAr({ ...reply, test: true }), live + '\n' + replyTestNotice,
+    'approved, awaiting-review and mixed replies append exactly one notice');
+}
+for (const declined of [false, true]) {
+  for (const refused of [[], [{ n: 1, reason: 'approval_deadline' }]]) {
+    const reply = { kind: 'result' as const, approved: [], awaitingReview: [], refused, declined };
+    assert.equal(digestReplyAr({ ...reply, test: true }), digestReplyAr(reply), 'no notice when nothing was approved or awaits review');
+  }
+}
 console.log('✓ daily config, digest copy, confidential labels, truncation, strict number grammar and stored binding');
 
 async function deadlineCases() {
@@ -99,3 +130,44 @@ async function deadlineCases() {
   console.log('✓ configured acknowledgment cutoff and delivered-email approval deadline');
 }
 deadlineCases().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function replyScopeCases() {
+  const ymd = '2026-11-26', convId = 'scope_conv', nowMs = cairoAt(ymd, '10:00');
+  const digestPath = `sanad_digests/${digestIdFor(convId, ymd)}`;
+  const stored = new Map<string, unknown>([
+    ['sanad_config/daily', { enabled: true }],
+    [`sanad_conversations/${convId}`, { subjectId: 'subject', state: { owner: 'sanad', stage: 'active', paid: {}, consent: {} } }],
+  ]);
+  const doc = (path: string) => ({ get: async () => ({ exists: stored.has(path), data: () => stored.get(path) }) });
+  const db = { doc, collection: (path: string) => ({ doc: (id: string) => doc(`${path}/${id}`) }),
+    runTransaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+      get: (ref: ReturnType<typeof doc>) => ref.get(),
+      update: () => assert.fail('already-approved fixtures must not rewrite stored content'),
+    }) } as unknown as Firestore;
+  for (const testNumbers of [[], [1, 2, 3], [2]]) {
+    const scoped = items.map(item => testNumbers.includes(item.n) ? { ...item, test: true as const } : item);
+    const digest = { convId, ymd, subjectId: 'subject', status: 'built', createdAtMs: nowMs - 1000, turnCommittedAtMs: nowMs - 1000, items: scoped };
+    stored.set(digestPath, digest);
+    const original = JSON.stringify(digest);
+    for (const item of scoped) {
+      // Legacy stored items may lack a flag even when their allocation is test scope.
+      stored.set(`sanad_allocations/${item.allocId}`, { ...allocation(item.n), convId, digestYmd: ymd, scope: 'test',
+        state: 'reserved', approvedAtMs: nowMs - 1, digestDeliveredAtMs: nowMs - 1000, approvalDeadlineMs: nowMs + 60_000 });
+      stored.set(`sanad_tailored/${item.applicationId}`, { status: item.n === 2 ? 'needs_review' : 'ready' });
+    }
+    for (const numbers of [[1], [2], [1, 2, 3]]) {
+      const reply = await replyToDigest(db, convId, { kind: 'numbers', numbers }, { nowMs, inboundAtMs: nowMs });
+      assert(reply.kind === 'result');
+      assert.equal(reply.test, numbers.some(n => testNumbers.includes(n)) ? true : undefined,
+        'scope comes only from the approved or awaiting-review stored items');
+      assert.deepEqual(reply.approved, numbers.filter(n => n !== 2));
+      assert.deepEqual(reply.awaitingReview, numbers.filter(n => n === 2));
+    }
+    stored.set(`sanad_allocations/${items[1].allocId}`, { ...allocation(2), convId, digestYmd: ymd, approvalDeadlineMs: nowMs });
+    const refused = await replyToDigest(db, convId, { kind: 'numbers', numbers: [1, 2] }, { nowMs, inboundAtMs: nowMs });
+    assert(refused.kind === 'result');
+    assert.equal(refused.test, testNumbers.includes(1) ? true : undefined, 'a refused test item does not mark an approved live reply as test');
+    assert.equal(JSON.stringify(stored.get(digestPath)), original, 'replying never patches a stored digest or its content hash');
+  }
+}
+replyScopeCases().catch(error => { console.error(error); process.exitCode = 1; });

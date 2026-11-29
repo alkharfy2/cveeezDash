@@ -134,7 +134,8 @@ export function digestTextAr(items: readonly DigestItem[]): string {
     + (item.auto ? ' (هيتبعت تلقائي)' : '');
   return [`وظايف النهارده (${items.length}):`, ...items.map(line),
     ...(items.some(i => i.auto) ? ['الوظايف المعلّمة تلقائي هتتقدّم بعد ساعتين من وصول الرسالة دي ليك، إلا لو تبعت «الغي» ورقمها (مثلاً «الغي 2»)، أو «لا» لإلغاء الكل. ابعت أرقام الباقي للموافقة عليها.']
-      : [`ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد ${localTimeAr(deadline)}.`])].join('\n');
+      : [`ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد ${localTimeAr(deadline)}.`]),
+    ...(items.some(i => i.test) ? ['🧪 ده اختبار: إيميلات التقديم بتروح لصندوق فريق سند للتجربة، مش للشركة. ملفات «تقدّم بنفسك» روابطها حقيقية، ولو قدّمت منها يبقى تقديم حقيقي.'] : [])].join('\n');
 }
 export function digestReplyAr(result: DigestReply): string {
   if (result.kind === 'closed') return DIGEST_CLOSED;
@@ -144,6 +145,7 @@ export function digestReplyAr(result: DigestReply): string {
   if (result.awaitingReview.length) lines.push(`تمام ✅ سجلنا موافقتك على: ${result.awaitingReview.join('، ')}. فريقنا هيراجع الطلبات دي الأول، واللي يعدّي المراجعة هيتبعت.`);
   for (const item of result.refused) lines.push(['approval_deadline', 'ack_deadline', 'closed'].includes(item.reason)
     ? `رقم ${item.n} خلص ميعاده` : `رقم ${item.n} مش متاح دلوقتي، الفريق هيراجعه.`);
+  if (result.test && (result.approved.length || result.awaitingReview.length)) lines.push('🧪 (اختبار: الإيميل هيروح لصندوق فريق سند، مش للشركة)');
   return lines.join('\n');
 }
 
@@ -182,5 +184,6 @@ export function summaryTextAr(summary: Summary): string {
     if (summary.weekly.asked.length) lines.push('حد كلمك؟ ابعت الأرقام من قائمة متابعة الأسبوع (مثلاً 2 5)، أو «انترفيو 2» برقم الوظيفة من قائمة متابعة الأسبوع لو عندك مقابلة، أو «محدش».');
   }
   lines.push(...summary.extras);
+  if (summary.sent.length && (summary.sent.some(i => i.test) || summary.kits.some(i => i.test))) lines.push('🧪 دي إيميلات اختبار: اتبعتت لصندوق فريق سند، مش للشركات.');
   return lines.join('\n');
 }

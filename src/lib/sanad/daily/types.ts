@@ -4,6 +4,8 @@ export interface DigestItem {
   /** Actual allocation recipient domain only; absent on older stored digests. */
   destinationDomain?: string | null;
   contentHash: string;
+  /** Captured at build time; absent on live items and older stored digests. */
+  test?: true;
   auto?: boolean;
   /** Current allocation cutoff, resolved in Cairo by the digest service. */
   replyDeadlineLocal?: string;
@@ -16,9 +18,9 @@ export interface Digest {
 }
 export type DigestSelection = { kind: 'numbers'; numbers: number[] } | { kind: 'all' } | { kind: 'none' };
 /** Approved numbers exclude customer-approved items that still need the team's quality review. */
-export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; awaitingReview: number[]; refused: { n: number; reason: string }[]; declined: boolean; summaryAtLocal?: string };
+export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; awaitingReview: number[]; refused: { n: number; reason: string }[]; declined: boolean; summaryAtLocal?: string; test?: boolean };
 
-export interface SummarySent { n: number; allocId: string; applicationId: string; title: string; employerLabel: string }
+export interface SummarySent { n: number; allocId: string; applicationId: string; title: string; employerLabel: string; test?: true }
 export interface SummaryKit extends SummarySent { fileId: string; contentHash: string; coverText: string; applyUrl: string }
 export interface WeeklyReport {
   emailsSent: number; kitsDelivered: number;

@@ -56,6 +56,21 @@ const summary: Summary = { convId: 'private_conv', subjectId: 'private_subject',
 const text = summaryTextAr(summary);
 for (const wanted of ['1. محاسب — جهة سرية', '2 وظيفة', '3 إيميل', '1 ملف', 'حد كلمك؟', 'معلومة إضافية']) assert(text.includes(wanted));
 for (const forbidden of ['private_', 'اسم مخفي', 'cover', 'https:', 'وظيفة مضمونة']) assert(!text.includes(forbidden));
+const testNotice = '🧪 دي إيميلات اختبار: اتبعتت لصندوق فريق سند، مش للشركات.';
+assert(!text.includes('🧪'), 'live and legacy summaries have no test notice');
+const scopedSummaries: Summary[] = [
+  { ...summary, sent: [{ ...item, test: true as const }], kits: summary.kits.map(kit => ({ ...kit, test: true as const })) },
+  { ...summary, sent: [item, { ...item, n: 2, test: true as const }] },
+  { ...summary, kits: summary.kits.map(kit => ({ ...kit, test: true as const })) },
+];
+for (const scoped of scopedSummaries) {
+  const live = { ...scoped, sent: scoped.sent.map(({ test: _test, ...sent }) => sent),
+    kits: scoped.kits.map(({ test: _test, ...kit }) => kit) };
+  assert.equal(summaryTextAr(scoped), summaryTextAr(live) + '\n' + testNotice,
+    'test and mixed summaries append exactly one notice after the unchanged content');
+}
+const kitsOnly = { ...summary, sent: [], kits: summary.kits.map(kit => ({ ...kit, test: true as const })) };
+assert.equal(summaryTextAr(kitsOnly), summaryTextAr({ ...summary, sent: [] }), 'test kits alone do not claim that emails were sent');
 // Shared number 1 keeps distinct email, kit and weekly list contexts and reply instructions.
 {
   const email = { ...item, title: 'محاسب إيميل' };

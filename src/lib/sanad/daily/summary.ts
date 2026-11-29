@@ -122,7 +122,8 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
             const display = async (a: Allocation, n: number): Promise<SummarySent> => {
               const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
               const item = digestItem(a, post.data() ?? {}, n, vacancy.data()?.confidential === true);
-              return { n, allocId: a.allocId, applicationId: a.applicationId, title: item.title, employerLabel: item.employerLabel };
+              return { n, allocId: a.allocId, applicationId: a.applicationId, title: item.title, employerLabel: item.employerLabel,
+                ...(a.scope === 'test' ? { test: true } : {}) };
             };
             for (const a of emails.filter(a => a.consumedAtMs! >= today).sort((a, b) => a.allocId.localeCompare(b.allocId))) summary.sent.push(await display(a, summary.sent.length + 1));
             summary.unanswered = allocations.filter(a => a.channel === 'email' && a.state === 'released' && a.releaseReason === 'unapproved'
