@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
       admin ? db.collection('users').where('isActive', '==', true).select('name', 'role').limit(300).get() : Promise.resolve(null)]);
     return NextResponse.json({ queue, jobs, admin,
       config: { onDutyFromLocal: config.onDutyFromLocal, onDutyUntilLocal: config.onDutyUntilLocal, samplePct: config.samplePct,
-        jobSamplePct: config.jobSamplePct, reviewerCount: config.reviewerUids.length, ...(admin ? { reviewerUids: config.reviewerUids } : {}) },
+        jobSamplePct: config.jobSamplePct, reviewerCount: config.reviewerUids.length, humanReview: config.humanReview, ...(admin ? { reviewerUids: config.reviewerUids } : {}) },
       ...(staff ? { staff: staff.docs.map(d => ({ uid: d.id, name: typeof d.data().name === 'string' ? d.data().name : '', role: d.data().role ?? '' }))
         .filter(u => u.role !== 'client') } : {}) }, noStore);
   } catch { return failure(); }

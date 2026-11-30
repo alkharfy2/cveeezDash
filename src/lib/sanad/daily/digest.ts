@@ -5,6 +5,7 @@ import { businessYmd } from '@/lib/tz';
 import { cairoAt, isWorkingDay } from '../alloc/config';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { prepareApplication, type ApplicationDeps } from '../cv/application';
+import { ensureMasterTranslation } from '../cv/translate';
 import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
@@ -20,6 +21,7 @@ export interface DigestDeps extends ApplicationDeps {
   runtime?: FunnelTurnDeps['runtime'];
   /** Test seams keep all providers, rendering and storage local. */
   prepare?: typeof prepareApplication;
+  ensureTranslation?: typeof ensureMasterTranslation;
 }
 /** Summary and digest share this fenced build-lease store and its single legal lease delete. */
 export async function releaseDailyBuild(db: Firestore, id: string, token: string) {
@@ -90,14 +92,26 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           const minScore = config.autopilotEnabled ? (await (matchPolicy ??= loadMatchPolicy(db))).autopilotMinScore : 80;
           const subscription = config.autopilotEnabled ? (await db.doc(`sanad_subscriptions/${convId}`).get()).data() : null;
           const activeSubscription = subscription?.status === 'active' && subscription.endsAtMs != null && subscription.endsAtMs > now() && subscription.expiredAtMs == null;
+          let translationTried = false, awaitingTranslation = false;
           for (const a of allocations) {
             if (!withinBudget()) { partial = true; break; }
             counts.prepared++;
             const preparationStarted = Date.now();
             let record: Awaited<ReturnType<typeof prepareApplication>>;
             try {
-              record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
+              const prepare = () => (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
+              record = await prepare();
+              // #75: an Arabic master + English post (or the reverse) gets its translation here, reviewed by Sanad,
+              // once per customer per run; this item is then prepared again with it.
+              if (record.status === 'needs_translation' && record.translationLang && !translationTried && withinBudget()) {
+                translationTried = true;
+                const t = await (deps.ensureTranslation ?? ensureMasterTranslation)({ db, env: deps.env,
+                  providers: deps.modelProviders ?? deps.providers, clock: now }, { convId, lang: record.translationLang });
+                sanadLog.info('daily:digest', 'master translation', { lang: record.translationLang, outcome: t.outcome });
+                if (t.approved && withinBudget()) record = await prepare();
+              }
             } finally { preparationMs += Date.now() - preparationStarted; }
+            if (record.status === 'needs_translation') awaitingTranslation = true;
             if (!['ready', 'needs_review'].includes(record.status) || record.applicationId !== a.applicationId) continue;
             const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
             if (post.exists) items.push({ ...digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true, record.contentHash ?? ''),
@@ -107,7 +121,8 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           }
           if (!withinBudget()) partial = true;
           if (partial) break;
-          digest = { convId, ymd, createdAtMs: now(), subjectId: conv.subjectId, items, status: 'built' };
+          digest = { convId, ymd, createdAtMs: now(), subjectId: conv.subjectId, items, status: 'built',
+            ...(awaitingTranslation ? { awaitingTranslation: true as const } : {}) };
           const created = await db.runTransaction(async tx => {
             const [old, lease, current] = await tx.getAll(ref, buildRef, db.doc(`sanad_conversations/${convId}`));
             if (old.exists || lease.data()?.token !== token || lease.data()!.untilMs <= now()) return false;

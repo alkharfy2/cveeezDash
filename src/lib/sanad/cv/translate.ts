@@ -137,7 +137,7 @@ export async function translateMasterClauses(deps: PaidModelDeps & { clock?: () 
 type TranslationLease = { token: string; masterHash: string; untilMs: number };
 type TranslationDoc = MasterDoc & { translationRequests?: Partial<Record<ClauseLang, TranslationLease>> };
 
-/** Explicit admin/service operation, never called automatically from preparation. One call per master/language. */
+/** One call per master/language. Never called from preparation itself; the digest run uses ensureMasterTranslation. */
 export async function requestMasterTranslation(deps: PaidModelDeps & { clock?: () => number }, input: { convId: string; lang: ClauseLang }): Promise<TranslationResult> {
   let release: (() => Promise<void>) | undefined;
   try {
@@ -197,6 +197,33 @@ export async function reviewMasterTranslation(db: Firestore, input: { convId: st
       return decision === 'approve' && failed ? { ok: false, error: 'translation_checks_failed' } : { ok: true, translation };
     });
   } catch { return { ok: false, error: 'translation_review_error' }; }
+}
+
+/** Owner decision #75 (2026-11-30): Sanad reviews translations itself. */
+export const SANAD_AUTO_TRANSLATION_REVIEWER = 'sanad:auto';
+/**
+ * Called when preparation needs an approved translation into `lang`. Requests it at most once per master hash
+ * (an existing pending, approved or rejected translation of this hash is left alone) and approves it as Sanad only
+ * when every clause passes checkTranslatedClause; a failed check stays pending for an admin in «الترجمات».
+ */
+export async function ensureMasterTranslation(deps: PaidModelDeps & { clock?: () => number }, input: { convId: string; lang: ClauseLang }):
+  Promise<{ approved: boolean; outcome: string }> {
+  try {
+    const doc = (await masterRef(deps.db, input.convId, input.lang).get()).data() as TranslationDoc | undefined;
+    if (!doc) return { approved: false, outcome: 'no_master' };
+    const old = doc.translations?.[input.lang];
+    if (old?.masterHash === doc.current.hash && old.promptVersion === TRANSLATION_PROMPT_VERSION)
+      return { approved: old.status === 'approved', outcome: `existing_${old.status}` };
+    const requested = await requestMasterTranslation(deps, input);
+    if (!requested.ok) return { approved: false, outcome: requested.error };
+    const t = requested.translation;
+    if (t.status === 'approved') return { approved: true, outcome: 'existing_approved' };
+    if (t.status !== 'pending_review' || Object.values(t.clauses).some(c => c.checks.length)) return { approved: false, outcome: 'checks_failed' };
+    const reviewed = await reviewMasterTranslation(deps.db, { convId: input.convId, lang: input.lang, masterHash: t.masterHash,
+      decision: 'approve', by: SANAD_AUTO_TRANSLATION_REVIEWER, nowMs: deps.clock?.() ?? Date.now() });
+    return reviewed.ok && reviewed.translation.status === 'approved' ? { approved: true, outcome: 'auto_approved' }
+      : { approved: false, outcome: reviewed.ok ? 'checks_failed' : reviewed.error };
+  } catch { return { approved: false, outcome: 'translation_error' }; }
 }
 
 /** Recheck storage on read. No approval, stale hash, incomplete clauses or failed checks grants any text. */

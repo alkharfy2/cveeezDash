@@ -89,6 +89,7 @@ export function previewMessageAr(result: PreviewResult): string {
   for (const item of result.items) {
     text += `\n\n${item.rank}) ${item.titleAr}${item.employerAr ? ` — ${item.employerAr}` : ''}${item.placeAr ? ` — ${item.placeAr}` : ''}${item.fresh ? ' 🆕' : ''}`;
     if (item.reasonsAr.length) text += `\nليه مناسبة: ${item.reasonsAr.join('، ')}`;
+    if (item.near) text += '\nقريبة من مجالك (مش مطابقة 100%)';
     text += '\n' + (item.channel === 'email' ? '✉️ هقدّم عليها بنفسي' : '📄 هجهزلك الملف وتدوس تقديم');
   }
   for (const item of result.items) {

@@ -15,7 +15,7 @@ interface JobItem { postingId: string; source: string | null; publisher: string 
   disposition: string | null; channel: string | null; reasons: string[]; applyEmail: string | null; applyUrl: string | null;
   ageLabel: string | null; description: string }
 interface View { admin: boolean; queue: { items: QueueItem[]; truncated: boolean }; jobs: { items: JobItem[]; done: number };
-  config: { onDutyFromLocal: string; onDutyUntilLocal: string; samplePct: number; jobSamplePct: number; reviewerCount: number; reviewerUids?: string[] };
+  config: { onDutyFromLocal: string; onDutyUntilLocal: string; samplePct: number; jobSamplePct: number; reviewerCount: number; reviewerUids?: string[]; humanReview?: boolean };
   staff?: { uid: string; name: string; role: string }[] }
 interface Detail { id: string; channel: 'email' | 'kit'; contentHash: string; reviewReasons: string[]; scope: string;
   email: { subject: { text: string }; body: { text: string } } | null; kit: { cover: { text: string }; applyUrl: string } | null;
@@ -41,7 +41,7 @@ export default function SanadReviewPage() {
   const [view, setView] = useState<View | null>(null), [detail, setDetail] = useState<Detail | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [reject, setReject] = useState('invented_claim'), [jobReason, setJobReason] = useState<Record<string, string>>({});
-  const [settings, setSettings] = useState<{ reviewerUids: string[]; samplePct: number; jobSamplePct: number; onDutyFromLocal: string; onDutyUntilLocal: string } | null>(null);
+  const [settings, setSettings] = useState<{ reviewerUids: string[]; humanReview: boolean; samplePct: number; jobSamplePct: number; onDutyFromLocal: string; onDutyUntilLocal: string } | null>(null);
   const saving = useRef(false);
   const load = useCallback(async () => {
     setBusy(true); setError('');
@@ -50,7 +50,7 @@ export default function SanadReviewPage() {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error);
       setView(body);
-      if (body.admin) setSettings({ reviewerUids: body.config.reviewerUids ?? [], samplePct: body.config.samplePct,
+      if (body.admin) setSettings({ reviewerUids: body.config.reviewerUids ?? [], humanReview: body.config.humanReview === true, samplePct: body.config.samplePct,
         jobSamplePct: body.config.jobSamplePct, onDutyFromLocal: body.config.onDutyFromLocal, onDutyUntilLocal: body.config.onDutyUntilLocal });
     } catch (e) {
       setError(e instanceof Error && e.message === 'forbidden' ? 'الصفحة دي للمراجعين المحددين والأدمن بس.' : 'تعذر التحميل. حاول تاني.');
@@ -164,6 +164,9 @@ export default function SanadReviewPage() {
               onChange={e => setSettings(s => s && ({ ...s, reviewerUids: e.target.checked ? [...s.reviewerUids, u.uid] : s.reviewerUids.filter(x => x !== u.uid) }))} />
             <span>{u.name || u.uid}</span></label>)}
         </div></fieldset>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.humanReview} disabled={busy}
+        onChange={e => setSettings(s => s && ({ ...s, humanReview: e.target.checked }))} />
+        <span>مراجعة بشرية لأول 3 سير والعينة (لو مقفولة، سند هو اللي بيراجع)</span></label>
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="space-y-1">عينة السير %<input type="number" min={0} max={100} className="block w-24 rounded-md border bg-background p-2" value={settings.samplePct}
           onChange={e => setSettings(s => s && ({ ...s, samplePct: Number(e.target.value) }))} /></label>
