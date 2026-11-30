@@ -2,6 +2,7 @@
  * K3 review operations config (brief G12, DECISIONS #19, #69). Owner-editable from «مراجعة سند».
  *
  *   reviewerUids  dashboard users allowed to review (آيات primary, آية backup). Empty = nobody: items wait.
+ *   humanReview   off (default, #76) = Sanad reviews; on = first 3 and samples wait for a reviewer.
  *   samplePct     extra random audit on top of each customer's first 3 (default 5).
  *   jobSamplePct  non-blocking audit sample of the automatic job decisions (B6).
  *   onDuty        the reviewers' hours on working days; display and alerts only — a reviewer may act any time.
@@ -14,6 +15,8 @@ import { sanadLog } from '../redact';
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const fields = z.object({
   reviewerUids: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).max(10).default([]),
+  /** #76 (owner 2026-11-30): false = Sanad reviews (validator + PDF gate); true = first 3 / sampled wait for a person. */
+  humanReview: z.boolean().default(false),
   samplePct: z.number().min(0).max(100).default(5),
   jobSamplePct: z.number().min(0).max(100).default(5),
   onDutyFromLocal: time.default('10:00'), onDutyUntilLocal: time.default('18:00'),

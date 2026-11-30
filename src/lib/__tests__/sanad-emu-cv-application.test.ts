@@ -53,6 +53,8 @@ async function main() {
   const prepare = (id: string, overrides: Partial<ApplicationDeps> = {}) => prepareApplication({ ...deps, ...overrides }, { allocId: id, nowMs });
   try {
     await db.doc('sanad_test/warmup').get();
+    // K3 human review is opt-in since #76; this suite covers it explicitly.
+    await db.doc('sanad_config/review').set({ humanReview: true });
     await seed('ready');
     const ready = await prepare('ready');
     assert.equal(ready.status, 'ready'); assert(ready.cv?.fileId); assert(ready.email); assert.equal(ready.kit, null);
@@ -147,6 +149,12 @@ async function main() {
     const concurrent = await Promise.all([prepare('race-a'), prepare('race-b')]);
     assert(concurrent.every(r => r.status === 'needs_review' && r.reviewReasons.includes('first_three')));
     assert(concurrent.every(r => r.reviewReasons.filter(x => x === 'first_three').length === 1));
+    // #76: with the default config Sanad reviews — the reason is still recorded, but nothing waits for a person.
+    await db.doc('sanad_config/review').delete();
+    await seed('auto-review', { earlier: 0 });
+    const autoReviewed = await prepare('auto-review');
+    assert.equal(autoReviewed.status, 'ready'); assert(autoReviewed.reviewReasons.includes('first_three'));
+    await db.doc('sanad_config/review').set({ humanReview: true });
     // APP-1: mixed history and a previously ready current application never inflate the bounded count.
     for (const earlier of [2, 3, 40]) {
       const id = `bounded-${earlier}`;
@@ -183,16 +191,16 @@ async function main() {
     }
     // K3 sample: deterministic by application id, on top of the first three; a reviewer's approval of the same bytes
     // survives a re-preparation, while different bytes need a new review.
-    await db.doc('sanad_config/review').set({ samplePct: 100 });
+    await db.doc('sanad_config/review').set({ samplePct: 100, humanReview: true });
     await seed('sampled');
     const sampled = await prepare('sampled');
-    await db.doc('sanad_config/review').delete();
+    await db.doc('sanad_config/review').set({ humanReview: true });
     assert.equal(sampled.status, 'needs_review'); assert.deepEqual(sampled.reviewReasons, ['sample']);
     // A customer approval of the same bytes is already there: the reviewer's verdict must still be what counts.
     const customerApproval = { contentHash: sampled.contentHash, atMs: nowMs, by: 'customer' as const };
     const review = { verdict: 'approved' as const, by: 'reviewer-uid', atMs: nowMs, contentHash: sampled.contentHash };
     await db.doc(`${SANAD_TAILORED_COLLECTION}/sampled_app`).update({ status: 'ready', approval: customerApproval, review });
-    await db.doc('sanad_config/review').set({ samplePct: 100 });
+    await db.doc('sanad_config/review').set({ samplePct: 100, humanReview: true });
     await conversationRef(db, 'sampled').update({ 'state.onboarding.answers.salaryFloorEgp': 111111 });
     const reprepared = await prepare('sampled');
     assert.equal(reprepared.contentHash, sampled.contentHash); assert.equal(reprepared.status, 'ready');
@@ -206,7 +214,7 @@ async function main() {
     await db.doc(`${SANAD_TAILORED_COLLECTION}/sampled_app`).update({ review: { ...review, verdict: 'rejected', reason: 'invented_claim' } });
     await conversationRef(db, 'sampled').update({ 'state.onboarding.answers.salaryFloorEgp': 333333 });
     const stillRejected = await prepare('sampled');
-    await db.doc('sanad_config/review').delete();
+    await db.doc('sanad_config/review').set({ humanReview: true });
     assert.equal(stillRejected.status, 'blocked'); assert(stillRejected.reasons.includes('review_rejected'));
     await seed('translation');
     const translation = await prepare('translation', { buildBrief: async () => ({ ...brief, language: 'ar' }) });

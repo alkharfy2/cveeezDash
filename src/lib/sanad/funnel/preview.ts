@@ -6,9 +6,9 @@ import { SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
 import { COL } from '../jobs/store';
 import { loadRecentMatchJobs } from '../match/pool';
 import { loadMatchPolicy } from '../match/policy';
-import { rankJobsForProfile } from '../match/rank';
+import { matchJob, rankJobsForProfile } from '../match/rank';
 import { GOVERNORATE_LABEL_AR, matchReasonsAr, METRO_LABEL_AR, ROLE_LABEL_AR } from '../match/reasons';
-import type { SanadMatchProfile } from '../match/types';
+import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
 import { sanadLog } from '../redact';
 import { containsContact, scrubContacts } from './scrub';
 import type { PreviewItem, PreviewResult } from './types';
@@ -32,8 +32,11 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   const conversation = deps.convId ? (await db.doc(`sanad_conversations/${deps.convId}`).get()).data() : null;
   const includeSynthetic = conversation?.transport === 'sim' && conversation.state?.synthetic === true;
   const policy = await loadMatchPolicy(db);
-  const rank = async () => rankJobsForProfile(profile, (await loadRecentMatchJobs(db, nowMs, { includeSynthetic })).jobs,
-    { nowMs, policy, mode: 'preview' });
+  let jobs: SanadMatchJob[] = [];
+  const rank = async () => {
+    jobs = (await loadRecentMatchJobs(db, nowMs, { includeSynthetic })).jobs;
+    return rankJobsForProfile(profile, jobs, { nowMs, policy, mode: 'preview' });
+  };
   let ranked = await rank();
   let searchedPairs = 0;
   let cacheOnly = !deps.search;
@@ -54,7 +57,22 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     }
   }
 
-  const top = ranked.slice(0, 3);
+  const exact = ranked.slice(0, 3);
+  // #76: the free preview always shows 3 jobs when the track has them. Fewer exact matches are topped up with the
+  // nearest open jobs of the same track in Egypt (same role first, then fewer failed checks, fresher, higher score).
+  const taken = new Set(exact.map((r) => r.vacancyId));
+  const checkOf = (r: MatchResult, id: string) => r.requirements.checks.find((c) => c.id === id);
+  const near = exact.length >= 3 ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
+    .map((job) => matchJob(profile, job, { nowMs, policy }))
+    .filter((r) => checkOf(r, 'job_open')?.status === 'pass'
+      && !['location_abroad', 'location_conflict'].includes(checkOf(r, 'location')?.code ?? ''))
+    .sort((a, b) => Number(checkOf(b, 'role')?.status === 'pass') - Number(checkOf(a, 'role')?.status === 'pass')
+      || a.requirements.checks.filter((c) => c.status === 'fail').length - b.requirements.checks.filter((c) => c.status === 'fail').length
+      || Number(b.freshness.fresh) - Number(a.freshness.fresh)
+      || (b.score?.score ?? 0) - (a.score?.score ?? 0)
+      || (a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0))
+    .slice(0, 3 - exact.length);
+  const top = [...exact, ...near];
   const evidence = await Promise.all(top.map(async (result) => {
     const vacancy = (await db.doc(`${COL.vacancies}/${result.vacancyId}`).get()).data();
     if (!jobVisible(vacancy, includeSynthetic)) return null;
@@ -91,6 +109,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       placeAr: (job.place.governorate === null ? null : GOVERNORATE_LABEL_AR[job.place.governorate])
         ?? (job.place.metro === null ? null : METRO_LABEL_AR[job.place.metro]),
       fresh: result.freshness.fresh, channel: job.eligibleEmail ? 'email' : 'kit',
+      ...(index >= exact.length ? { near: true as const } : {}),
       reasonsAr: matchReasonsAr(result, profile, 3).map(scrubContacts).filter(Boolean),
       contact: index !== contactIndex ? null : siteIndex >= 0
         ? { kind: 'url', value: proof.url! } : { kind: 'email', value: proof.email! },

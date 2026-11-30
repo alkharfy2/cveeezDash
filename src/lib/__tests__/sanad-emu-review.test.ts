@@ -25,7 +25,8 @@ import { dailyFixture, env } from './sanad-daily-fixtures';
 type Fixture = Awaited<ReturnType<typeof dailyFixture>>;
 async function scenario(label: string, test: (f: Fixture) => Promise<void>) {
   const projectId = `demo-review-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId }, projectId);
-  try { await test(await dailyFixture(getFirestore(app))); console.log(`✓ ${label}`); }
+  // These scenarios exercise K3 human review, which #76 made opt-in.
+  try { const f = await dailyFixture(getFirestore(app)); await f.db.doc('sanad_config/review').set({ humanReview: true }); await test(f); console.log(`✓ ${label}`); }
   finally { await deleteApp(app); }
 }
 /** An offer whose tailored record needs a person (first three), approved by the customer from the digest. */
@@ -48,7 +49,7 @@ async function main() {
 
   await scenario('authorized detail GET writes one metadata-only audit; denied and missing detail disclose nothing', async f => {
     const x = await underReview(f);
-    await f.db.doc('sanad_config/review').set({ reviewerUids: ['reviewer-uid'] });
+    await f.db.doc('sanad_config/review').set({ reviewerUids: ['reviewer-uid'], humanReview: true });
     // Replace only the authentication/service boundary; all detail and audit operations use the emulator.
     const require = createRequire(resolve('package.json'));
     const authPath = require.resolve(resolve('src/lib/api-auth.ts'));

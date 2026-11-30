@@ -361,7 +361,9 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
       const review = priorReview?.contentHash === final.contentHash ? priorReview : null;
       final.review = review;
       if (review?.verdict === 'rejected') finalBlock('review_rejected');
-      if (final.status === 'ready' && final.reviewReasons.length && review?.verdict !== 'approved') final.status = 'needs_review';
+      // #76: Sanad reviews by default (validator + PDF gate above). Reasons stay recorded; a person gates them only
+      // when the owner switches humanReview on in «مراجعة جودة سند».
+      if (reviewConfig.humanReview && final.status === 'ready' && final.reviewReasons.length && review?.verdict !== 'approved') final.status = 'needs_review';
       if (final.status === 'blocked' && final.validation) final.validation.ok = false;
       // An edit invalidates approval (I3); unchanged content keeps it.
       final.approval = ['ready', 'needs_review'].includes(final.status)

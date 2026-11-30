@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { buildFreePreview } from '../sanad/funnel/preview';
+import { previewMessageAr } from '../sanad/funnel/copy';
 import { containsContact } from '../sanad/funnel/scrub';
 import { normalizePosting } from '../sanad/jobs/normalize';
 import { COL, upsertPosting } from '../sanad/jobs/store';
@@ -195,8 +196,12 @@ async function main() {
     assert.equal((await buildFreePreview({ ...deps, search }, profile)).cacheOnly, true);
     quota = 100;
 
+    // #76: no exact match in Alexandria → the nearest open job of the same track is still shown, marked near.
     const empty = await buildFreePreview(deps, { ...profile, city: { governorate: 'alexandria', metro: 'alexandria' } });
-    assert.deepEqual([empty.status, empty.items, empty.cacheOnly], ['none', [], true]);
+    assert.deepEqual([empty.status, empty.cacheOnly, empty.items.map(i => [i.vacancyId, i.near])], ['shown', true, [['cached_one', true]]]);
+    assert(previewMessageAr(empty).includes('قريبة من مجالك'));
+    const engineer = await buildFreePreview(deps, { ...profile, track: 'engineering', roleIds: ['eng_civil'] });
+    assert.deepEqual([engineer.status, engineer.items], ['none', []], 'another track is never used to fill the preview');
 
     const description = 'ن'.repeat(12_001);
     const stored = await upsertPosting(db, normalizePosting({
