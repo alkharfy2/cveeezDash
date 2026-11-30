@@ -19,7 +19,7 @@ async function main() {
     // Existing geometry/visual-Arabic regressions inspect their independent engine.
     const r = (await checkCvPdf(pdf, expected, { poppler: fakePoppler(`${[...expected.strings, ...expected.labels].join('\n')}\f`) })).engines.pdfjs; count++;
     for (const p of problems) assert(r.problems.includes(p), `case ${count}: expected ${p}, got ${r.problems.join(',')}`);
-    if (!problems.length) assert(r.ok, `case ${count}: ${r.problems.join(',')}`);
+    if (!problems.length) assert(r.ok, `case ${count}: ${r.problems.join(',')}; synthetic input=${JSON.stringify(expected.strings)}`);
     else assert(!r.ok);
     return r;
   };
@@ -41,6 +41,38 @@ async function main() {
   await check(smallPdf([[{ text: 'Approved content', size: 9 }]]), ['font_too_small'], { minFontPt: 10 });
   for (const coords of [{ x: -10 }, { x: 290 }, { y: 1 }, { y: 299 }, { x: 400 }, { y: -5 }, { y: 310 }])
     await check(smallPdf([[{ text: 'Approved content', ...coords }]]), ['clipped']);
+  // The text layer still contains these strings even when CSS-like clips hide ink.
+  for (const rule of ['W', 'W*']) {
+    await check(smallPdf([[{ text: 'Approved content', before: `q 20 230 180 50 re ${rule} n`, after: 'Q' }]]), []);
+    for (const rect of ['20 100 180 50', '20 230 30 50', '20 248 180 4', '20 230 0 50']) {
+      const clippedPdf = smallPdf([[{ text: 'Approved content', before: `q ${rect} re ${rule} n`, after: 'Q' }]]);
+      const result = await checkCvPdf(clippedPdf, { ...base, labels: [] }, { poppler: fakePoppler('Approved content\f') });
+      assert(result.engines.pdfjs.problems.includes('clipped'), rect);
+      assert(!result.ok); assert(result.problems.includes('pdfjs:clipped')); assert(result.engines.poppler.ok); count++;
+    }
+  }
+  // Clips are fixed in device space, with save/restore scope and nested intersections.
+  await check(smallPdf([[{ text: 'Approved content',
+    before: 'q 20 230 180 50 re W n q 0 0 1 1 re W n Q', after: 'Q' }]]), []);
+  await check(smallPdf([[{ text: 'Approved content',
+    before: 'q 0 0 1 1 re W n Q', after: '' }]]), []);
+  await check(smallPdf([[{ text: 'Approved content',
+    before: 'q 20 230 180 50 re W n q 20 230 30 50 re W n', after: 'Q Q' }]]), ['clipped']);
+  await check(smallPdf([[{ text: 'Approved content',
+    before: 'q 0 1 -1 0 300 0 cm 20 230 180 50 re W n', after: 'Q' }]]), []);
+  await check(smallPdf([[{ text: 'Approved content',
+    before: 'q 0 1 -1 0 300 0 cm 20 230 30 50 re W n', after: 'Q' }]]), ['clipped']);
+  await check(smallPdf([[{ text: 'Approved content',
+    before: 'q 20 230 180 50 re W n 1 0 0 1 180 0 cm', after: 'Q' }]]), ['clipped']);
+  // Unknown curved/polygon clips and even-odd holes fail closed; restored scopes pass.
+  for (const path of ['20 230 m 200 230 l 100 280 l h', '20 230 m 30 250 150 270 200 230 c h',
+    '20 230 180 50 re 30 240 50 20 re']) {
+    await check(smallPdf([[{ text: 'Approved content', before: `q ${path} W* n`, after: 'Q' }]]), ['clipped']);
+    await check(smallPdf([[{ text: 'Approved content', before: `q ${path} W* n Q` }]]), []);
+  }
+  // Per-glyph advance must include TJ adjustments and separate showText operations.
+  await check(smallPdf([[{ text: 'Approved', before: 'q 20 230 70 50 re W n' },
+    { text: 'content', x: 100, after: 'Q' }]]), ['clipped']);
   await check(smallPdf([[{ text: 'Approved content' }], [{ text: 'Education' }]]), [], { maxPages: 2 });
   for (const angle of [45, 90, 270]) await check(smallPdf([[{ text: 'Approved content', x: 150, y: 150, angle }]]), []);
   await check(smallPdf([[{ text: 'Approved', y: 50 }, { text: 'content', y: 65 }]]), []);
@@ -134,4 +166,4 @@ async function main() {
   log.mock.restore();
   console.log(`PDF gate: ${count} generated PDF checks passed; measured synthetic minimum=7 pt`);
 }
-main().catch(error => { console.error(error instanceof Error ? error.message : 'PDF gate logic test failed'); process.exitCode = 1; });
+main().catch(error => { console.error(error); process.exitCode = 1; });

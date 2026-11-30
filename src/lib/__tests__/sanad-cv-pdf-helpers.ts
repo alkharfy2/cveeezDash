@@ -1,12 +1,18 @@
 import { jsPDF } from 'jspdf';
 
-export interface PdfText { text: string; x?: number; y?: number; size?: number; angle?: number }
+export interface PdfText { text: string; x?: number; y?: number; size?: number; angle?: number; before?: string; after?: string }
 /** Existing jsPDF handles page count, font sizes and geometry; all coordinates are PDF points. */
 export function smallPdf(pages: PdfText[][]): Uint8Array {
   const doc = new jsPDF({ unit: 'pt', format: [300, 300], compress: false });
+  // jsPDF's raw content-stream writer exists at runtime but is missing from its typings.
+  const raw = doc.internal as unknown as { write(text: string): void };
   pages.forEach((items, i) => {
     if (i) doc.addPage();
-    for (const item of items) { doc.setFontSize(item.size ?? 12); doc.text(item.text, item.x ?? 25, item.y ?? 50, { angle: item.angle ?? 0 }); }
+    for (const item of items) {
+      if (item.before) raw.write(item.before);
+      doc.setFontSize(item.size ?? 12); doc.text(item.text, item.x ?? 25, item.y ?? 50, { angle: item.angle ?? 0 });
+      if (item.after) raw.write(item.after);
+    }
   });
   return new Uint8Array(doc.output('arraybuffer'));
 }

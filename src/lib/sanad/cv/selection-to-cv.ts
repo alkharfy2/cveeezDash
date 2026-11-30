@@ -2,7 +2,7 @@ import { ProfileSchema, type Profile } from '../../cv-v2/schema/profile';
 import { DocumentSchema, type Document } from '../../cv-v2/schema/document';
 import type { BilingualText } from '../../cv-v2/schema/bilingual';
 import { CLASSIC_PROFESSIONAL } from '../../cv-v2/presets/classic-professional';
-import { LINKS_TITLE } from './labels';
+import { LINKS_TITLE, SKILLS_TITLE } from './labels';
 import { validateMaster } from './master';
 import type { ClauseLang, MasterCv, MasterSections } from './types';
 import { approvedText, type ApprovedTranslations } from './segments';
@@ -58,9 +58,12 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
     }),
     education: s.education.map((x, i) => {
       const p = `profile.education.${i}`;
-      return { id: x.id, degree: bi(`${p}.degree`, [x.degree, x.field], ' — '), fieldOfStudy: { ar: '', en: '' },
+      // Non-degree entries (e.g. an assistantship) may have their title in notes.
+      // Put that first source line in the title slot, once, above the institution.
+      const noteTitle = !x.degree && !x.field ? x.notes[0] : undefined;
+      return { id: x.id, degree: bi(`${p}.degree`, noteTitle ? [noteTitle] : [x.degree, x.field], ' — '), fieldOfStudy: { ar: '', en: '' },
         institution: bi(`${p}.institution`, [x.institution, x.dates], ' • '),
-        description: bi(`${p}.description`, x.notes, '\n'), startDate: '', endDate: '' };
+        description: bi(`${p}.description`, noteTitle ? x.notes.slice(1) : x.notes, '\n'), startDate: '', endDate: '' };
     }),
     certifications: s.certifications.map((x, i) => ({ id: x.id,
       name: bi(`profile.certifications.${i}.name`, [x.name]),
@@ -80,6 +83,13 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
     const ci = blocks.findIndex(b => b.type === 'certifications'), ei = blocks.findIndex(b => b.type === 'education');
     if (ci > ei && ei >= 0) blocks.splice(ei, 0, blocks.splice(ci, 1)[0]);
   }
+  // cv-v2's ATS skills mode still draws pills. Use its wrapping paragraph primitive
+  // instead; the profile inventory is metadata, just like socialLinks below.
+  const skillsIndex = blocks.findIndex(b => b.type === 'skills');
+  if (skillsIndex < 0) throw new Error('MASTER_PRESET has no skills block');
+  blocks[skillsIndex] = { ...blocks[skillsIndex], id: 'master-skills', type: 'custom-text',
+    style: { customTitle: { ...SKILLS_TITLE } },
+    customContent: bi(`document.blocks.${skillsIndex}.customContent`, s.skills, lang === 'ar' ? '، ' : ', ') };
   // Links alone need a custom section: the social-links block repeats label + URL.
   // One compact block, all links together, no per-language runs or blank paragraphs.
   if (s.contact.links.length) blocks.push({ id: 'master-links', type: 'custom-text', column: 'main',

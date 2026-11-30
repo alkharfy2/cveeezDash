@@ -6,7 +6,7 @@ import type { PdfExpectation } from './pdf-gate';
 import { normalizeVerbatim } from './verbatim';
 
 export type PopplerProblem = 'too_many_pages' | 'missing_text' | 'extra_text' | 'presentation_forms'
-  | 'replacement_char' | 'engine_error';
+  | 'replacement_char' | 'split_words' | 'engine_error';
 export interface PopplerResult {
   ok: boolean; pages: number; problems: PopplerProblem[]; missing: string[]; extra: string[];
   engine: 'poppler'; version: string | null;
@@ -40,15 +40,47 @@ function version(runner: PopplerRunner, env: PopplerEnv): Promise<string> {
 }
 /**
  * Letters and digits only, in logical order (pdftotext's default mode already reorders RTL runs).
- * Measured on Chromium renders (poppler 26.09, 2026-11-23): poppler inserts spaces inside Arabic words where the font
- * kerns \u0631/\u0632 + \u064a (\u00ab\u062a\u0642\u0627\u0631 \u064a\u0631\u00bb, \u00ab\u0627\u0644\u0625\u0646\u062c\u0644\u064a\u0632 \u064a\u0629\u00bb), and puts a neutral "-" between two number runs on either side
- * (\u00ab\u064a\u0646\u0627\u064a\u0631 - 2020 \u064a\u0646\u0627\u064a\u0631 2024\u00bb). Raw mode is worse (it drops every space in English text). Spacing and neutral
- * punctuation carry no claim, so they are ignored; every letter and digit must still be present, contiguous per
- * expected string, in logical order, exactly once. Controls are stripped before anything else.
+ * Neutral punctuation and layout whitespace are ignored for content inventory; every letter/digit must
+ * still be present, contiguous per expected string, in logical order, exactly once. Arabic word integrity
+ * is checked separately BEFORE removing whitespace: kerning gaps must fail as split_words.
  */
 const CONTROLS = /[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu;
 export const letterDigits = (text: string): string =>
   normalizeVerbatim(text.normalize('NFKC').replace(CONTROLS, '')).replace(/[^\p{L}\p{N}]/gu, '');
+
+/** Exact word-level check, independent of the inventory normalizer. Only NFKC and
+ * bidi controls are folded; no spelling, diacritic, substring or punctuation tolerance.
+ * A missing intact occurrence fails when consecutive whole tokens, separated ONLY by
+ * whitespace, spell that expected Arabic word (>=3 Arabic letters). Counts protect repeats.
+ */
+export function hasSplitArabicWords(expected: string[], output: string): boolean {
+  const clean = (text: string) => text.normalize('NFKC').replace(CONTROLS, '');
+  const tokens = (text: string) => [...clean(text).matchAll(/[\p{L}\p{N}\p{M}]+/gu)];
+  // Marks are folded for DETECTION only: pdftotext moves harakat inside the split («مؤسسًا» → «مؤسًس ا»,
+  // production 2026-11-30), so an exact-with-marks comparison missed real splits. Folding only finds more splits.
+  const fold = (word: string) => word.replace(/\p{M}/gu, '');
+  const required = new Map<string, number>();
+  for (const text of expected) for (const [word] of tokens(text)) {
+    if (!/^(?:(?=\p{Script=Arabic})\p{L}|\p{M})+$/u.test(word)
+      || (word.match(/(?=\p{Script=Arabic})\p{L}/gu) ?? []).length < 3) continue;
+    required.set(fold(word), (required.get(fold(word)) ?? 0) + 1);
+  }
+  const raw = clean(output), actual = tokens(raw);
+  for (const [word, count] of required) {
+    if (actual.filter(([token]) => fold(token) === word).length >= count) continue;
+    for (let i = 0; i < actual.length; i++) {
+      let joined = fold(actual[i][0]);
+      for (let j = i + 1; joined.length < word.length && j < actual.length; j++) {
+        const previous = actual[j - 1];
+        if (!/^\s+$/u.test(raw.slice(previous.index! + previous[0].length, actual[j].index))) break;
+        joined += fold(actual[j][0]);
+        if (joined === word) return true;
+        if (!word.startsWith(joined)) break;
+      }
+    }
+  }
+  return false;
+}
 /** Inside a left-to-right line, pdftotext emits a multi-word Arabic run in visual WORD order («مصر،القاهرة» for
  * «القاهرة، مصر»); letters inside each word stay logical. This variant reverses only those runs' word order. */
 export function arabicRunsReversed(text: string): string {
@@ -108,6 +140,7 @@ export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
     if (rawPages.length !== pages || !stdout.includes('\f') || stdout.includes('\0')) throw new Error('Invalid text pages');
     if (/[\ufb50-\ufdff\ufe70-\ufefc]/u.test(stdout)) problems.add('presentation_forms');
     if (/\ufffd/u.test(stdout)) problems.add('replacement_char');
+    if (hasSplitArabicWords(expect.strings, stdout)) problems.add('split_words');
     const rawIdentifiers = compactIdentifier(stdout);
     for (const identifier of expect.identifiers ?? []) {
       const needle = compactIdentifier(identifier), key = identifierKey(needle);

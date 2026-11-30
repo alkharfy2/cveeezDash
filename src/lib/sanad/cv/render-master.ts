@@ -36,8 +36,8 @@ async function renderMappedPdf(mapping: ReturnType<typeof selectionToCvV2>, lang
   tail = new Promise<void>(resolve => { release = resolve; });
   await previous;
   try {
-    const { renderCvPdf } = await import('../../cv-v2/render/render-cv-pdf');
-    const result = await renderCvPdf({ ...mapping, language: lang, atsMode: true, watermark: false, origin: 'http://127.0.0.1' });
+    const { renderSanadCvPdf } = await import('./render-pdf');
+    const result = await renderSanadCvPdf({ ...mapping, language: lang });
     return { ...result, overPageLimit: result.pages > maxPages };
   } finally { release(); }
 }

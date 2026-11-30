@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { mock } from 'node:test';
-import { checkPopplerPdf, numericRangeReversed, popplerBin, type PopplerRunner, type PopplerProblem } from '../sanad/cv/pdf-poppler';
+import { checkPopplerPdf, hasSplitArabicWords, numericRangeReversed, popplerBin, type PopplerRunner, type PopplerProblem } from '../sanad/cv/pdf-poppler';
 import type { PdfExpectation } from '../sanad/cv/pdf-gate';
 
 async function main() {
@@ -67,9 +67,29 @@ async function main() {
   assert.equal(numericRangeReversed('2011-2013'), '20132011');
   assert.equal(numericRangeReversed('01/2011 - 03/2013'), '032013012011');
   for (const text of ['2019', 'يناير 2011 - 2013', 'Jan 2011-2013', '-']) assert.equal(numericRangeReversed(text), null, text);
-  // Kerning gaps inside Arabic words carry no claim («تقار ير»); every letter is still required, once.
-  await check('أعددت تقار ير الشهر ية\f', [], { strings: ['أعددت تقارير الشهرية'], labels: [] });
-  await check('أعددت تقار ير الشهر ية مزورة\f', ['extra_text'], { strings: ['أعددت تقارير الشهرية'], labels: [] });
+  // Kerning gaps now fail before the inventory normalizer removes whitespace.
+  await check('أعددت تقارير الشهرية\f', [], { strings: ['أعددت تقارير الشهرية'], labels: [] });
+  await check('أعددت تقار ير الشهر ية\f', ['split_words'], { strings: ['أعددت تقارير الشهرية'], labels: [] });
+  await check('أعددت تقار ير الشهر ية مزورة\f', ['split_words', 'extra_text'], { strings: ['أعددت تقارير الشهرية'], labels: [] });
+  for (const [word, split] of [['تقارير', 'تقار ير'], ['بكالوريوس', 'بكالور يوس'], ['مؤسسًا', 'مؤس سًا'], ['تقارير', 'ت قا ر ير']]) {
+    await check(`${split}\f`, ['split_words'], { strings: [word], labels: [] });
+    await check(`${word}\f`, [], { strings: [word], labels: [] });
+    assert(hasSplitArabicWords([word], `\u202b${split}\u202c`));
+  }
+  assert(hasSplitArabicWords(['تقارير تقارير'], 'تقارير تقار ير'), 'repeat cannot mask a split occurrence');
+  // Production 2026-11-30: pdftotext moves the tanween inside the split; detection folds marks.
+  for (const [word, split] of [['مؤسسًا', 'مؤسًس ا'], ['رئيسًا', 'رئيًس ا'], ['جنيهًا', 'جنيًه ا']]) {
+    assert(hasSplitArabicWords([word], split), `moved mark: ${split}`);
+    await check(`${split}\f`, ['split_words'], { strings: [word], labels: [] });
+    // Printed without harakat (Sanad strips them) the intact word passes.
+    await check(`${word.replace(/\p{M}/gu, '')}\f`, [], { strings: [word], labels: [] });
+  }
+  for (const output of ['تقارير', 'التقار ير', 'تقار،ير', 'تقار-ير', 'تقار يز', 'تقار يرية', 'تقا ر\nيز'])
+    assert(!hasSplitArabicWords(['تقارير'], output), `exact word boundaries: ${output}`);
+  assert(!hasSplitArabicWords(['من'], 'م ن'), 'two-letter words are excluded');
+  assert(!hasSplitArabicWords(['تقار ير'], 'تقار ير'), 'existing source word breaks are preserved');
+  await check('تقار يز\f', ['missing_text', 'extra_text'], { strings: ['تقارير'], labels: [] });
+  await check('بكالوريوس إضافي\f', ['extra_text'], { strings: ['بكالوريوس'], labels: [] });
   // A label removes only a whole line equal to it, never part of a content line.
   await check('Approved content Education\f', ['extra_text']);
   await check('Approved content invented\f', ['extra_text']);
