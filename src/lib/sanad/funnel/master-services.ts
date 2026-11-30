@@ -12,6 +12,7 @@ import type { MasterCv } from '../cv/types';
 import type { ExtractDeps } from './extract';
 import { isSyntheticFixtureText } from './fixtures';
 import { MASTER_CAPTION } from './copy';
+import { sanadLog } from '../redact';
 import type { FunnelServicesContext } from './services';
 import { FUNNEL_LIMITS, type FunnelServices, type FunnelState, type MasterReplyOutcome } from './types';
 
@@ -43,7 +44,7 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
         strings: expectedPrintedStrings(doc.current, selection, lang),
         identifiers: expectedPrintedIdentifiers(doc.current, selection, lang), labels: presetLabels(lang),
         maxPages: maxPagesFor(years, doc.current, nowMs),
-      }).catch(() => null);
+      }).catch(() => { sanadLog.warn('master', 'pdf_gate_threw'); return null; });
       if (!gate?.ok) return { ok: false, error: 'master_pdf_gate' };
       const stored = await storeMasterPdf({ db, store: blobStore }, convId,
         { masterHash: doc.current.hash, pdf: rendered.pdf, pages: gate.pages, lang, nowMs });

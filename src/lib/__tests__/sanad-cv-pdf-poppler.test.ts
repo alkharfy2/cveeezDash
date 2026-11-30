@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { mock } from 'node:test';
-import { checkPopplerPdf, popplerBin, type PopplerRunner, type PopplerProblem } from '../sanad/cv/pdf-poppler';
+import { checkPopplerPdf, numericRangeReversed, popplerBin, type PopplerRunner, type PopplerProblem } from '../sanad/cv/pdf-poppler';
 import type { PdfExpectation } from '../sanad/cv/pdf-gate';
 
 async function main() {
@@ -54,6 +54,19 @@ async function main() {
   await check('سنوات خمس خبرة\f', [], ar);
   await check('خمس خبرة سنوات\f', ['missing_text', 'extra_text'], ar);
   await check('Cairo مصر،القاهرة\f', [], { strings: ['Cairo', 'القاهرة، مصر'], labels: [] });
+  // A letters-free range on an Arabic line prints right-to-left (production 2026-11-30: «2011-2013» → «2013-2011»).
+  // Its parts may come in reverse order, each intact; scrambled digits or a range with letters still fail.
+  const range = { strings: ['د. إبراهيم الفقي', '2011-2013'], labels: [] };
+  await check('د . إبراهيم الفقي • 2013-2011\f', [], range);
+  await check('د . إبراهيم الفقي • 2011-2013\f', [], range);
+  await check('د . إبراهيم الفقي • 2031-2011\f', ['missing_text', 'extra_text'], range);
+  await check('د . إبراهيم الفقي • 2013\f', ['missing_text', 'extra_text'], range);
+  await check('03/2013 - 01/2011\f', [], { strings: ['01/2011 - 03/2013'], labels: [] });
+  await check('2013 – 2011\f', [], { strings: ['2011 – 2013'], labels: [] });
+  await check('Jan 2013 - Jan 2011\f', ['missing_text', 'extra_text'], { strings: ['Jan 2011 - Jan 2013'], labels: [] });
+  assert.equal(numericRangeReversed('2011-2013'), '20132011');
+  assert.equal(numericRangeReversed('01/2011 - 03/2013'), '032013012011');
+  for (const text of ['2019', 'يناير 2011 - 2013', 'Jan 2011-2013', '-']) assert.equal(numericRangeReversed(text), null, text);
   // Kerning gaps inside Arabic words carry no claim («تقار ير»); every letter is still required, once.
   await check('أعددت تقار ير الشهر ية\f', [], { strings: ['أعددت تقارير الشهرية'], labels: [] });
   await check('أعددت تقار ير الشهر ية مزورة\f', ['extra_text'], { strings: ['أعددت تقارير الشهرية'], labels: [] });

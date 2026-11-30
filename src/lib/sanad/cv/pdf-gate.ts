@@ -26,6 +26,13 @@ const words = (text: string) => normalizeVerbatim(text).split(' ').filter(Boolea
 const hasArabic = (text: string) => /(?=\p{Script=Arabic})\p{L}/u.test(text.normalize('NFKC'));
 const reverseChars = (text: string) => [...text].reverse().join('');
 const presentationForms = /[\ufb50-\ufdff\ufe70-\ufeff]/u;
+/**
+ * A whitespace item with no advance is no visible word break. Debian Chromium 156 (production) draws Arabic tashkeel
+ * as its own zero-width run placed just past the next letter («تنفيذيًا», «دُكّانة»); pdf.js then steps back and
+ * inserts a fake space of ~0.00002 between the halves of one word, which failed real CVs closed (2026-11-30). Real
+ * spaces measure ~2.6. Spacing carries no claim (poppler ignores it entirely); every letter is still matched.
+ */
+export const zeroAdvance = (item: { width: number }): boolean => Number.isFinite(item.width) && Math.abs(item.width) < 0.01;
 
 /** pdf.js omits wholly off-page text from getTextContent. Check the public operator
  * stream too, so those discarded runs still produce `clipped`, not just missing text. */
@@ -119,7 +126,7 @@ async function checkPdfJs(pdf: Uint8Array, expect: PdfExpectation): Promise<PdfJ
         const item = entry as TextItem;
         if (presentationForms.test(item.str)) warnings.add('arabic_visual_text_layer');
         if (/\ufffd/u.test(item.str)) problems.add('replacement_char');
-        if (!item.str.trim()) { line += item.str; if (item.hasEOL) flush(); continue; }
+        if (!item.str.trim()) { if (!zeroAdvance(item)) line += item.str; if (item.hasEOL) flush(); continue; }
         anyText = true;
         if (!item.transform.every(Number.isFinite) || !Number.isFinite(item.width) || !Number.isFinite(item.height)) throw new Error('Invalid geometry');
         // Apply page rotation/UserUnit and the full text matrix, including skew/rotation.
@@ -230,6 +237,10 @@ export async function checkCvPdf(pdf: Uint8Array, expect: PdfExpectation,
   if (pdfjs.ok !== poppler.ok) problems.add('engine_disagreement');
   const disagreement = pdfjs.ok !== poppler.ok || pageMismatch;
   if (disagreement) sanadLog.warn('pdf_gate', 'engine_disagreement', { codes: [...problems] });
+  // Agreeing failures were silent, which hid a production-only false rejection (2026-11-30). Static codes and
+  // counts only: missing/extra strings are customer text and never reach logs.
+  else if (!pdfjs.ok) sanadLog.warn('pdf_gate', 'rejected', { codes: [...problems], pages: poppler.pages,
+    missing: [pdfjs.missing.length, poppler.missing.length], extra: [pdfjs.extra.length, poppler.extra.length] });
   return { ok: pdfjs.ok && poppler.ok && !pageMismatch, pages: pageMismatch ? 0 : poppler.pages,
     problems: [...problems], missing: diagnosticUnion(pdfjs.missing, poppler.missing),
     extra: diagnosticUnion(pdfjs.extra, poppler.extra), minFontPt: pdfjs.minFontPt, warnings: pdfjs.warnings,

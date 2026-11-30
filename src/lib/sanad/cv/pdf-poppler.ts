@@ -62,6 +62,16 @@ export function arabicRunsReversed(text: string): string {
   flush();
   return letterDigits(out.join(' '));
 }
+/** A letters-free range («2011-2013», «01/2011 - 03/2013») on an Arabic line: Unicode bidi turns its numbers into
+ * Arabic numbers (W2), so a dash or space between them stays neutral and resolves right-to-left. Chromium prints the
+ * parts in reverse order («2013-2011»), each part intact, and poppler extracts them as printed (measured on
+ * production, 2026-11-30). This variant reverses only the order of the dash/space-separated parts. */
+export function numericRangeReversed(text: string): string | null {
+  const clean = text.normalize('NFKC').replace(CONTROLS, '');
+  if (/\p{L}/u.test(clean)) return null;
+  const parts = clean.split(/\s*[-‐-―−]\s*|\s+/u).filter(part => /\p{N}/u.test(part));
+  return parts.length < 2 ? null : letterDigits(parts.reverse().join(' '));
+}
 const CONSUMED = '\u0000';
 /** Leftover letters/digits as readable fragments (consumed regions separate them). */
 const fragments = (text: string): string[] => text.split(CONSUMED).filter(Boolean);
@@ -132,6 +142,8 @@ export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
         needle = arabicRunsReversed(text);
         page = needle.length === logical.length ? pagesLeft.findIndex(p => p.includes(needle)) : -1;
       }
+      const range = page < 0 ? numericRangeReversed(text) : null;
+      if (range && range.length === logical.length) { needle = range; page = pagesLeft.findIndex(p => p.includes(needle)); }
       if (page < 0) { result.missing.push(text); continue; }
       const at = pagesLeft[page].indexOf(needle);
       pagesLeft[page] = pagesLeft[page].slice(0, at) + CONSUMED.repeat(needle.length) + pagesLeft[page].slice(at + needle.length);

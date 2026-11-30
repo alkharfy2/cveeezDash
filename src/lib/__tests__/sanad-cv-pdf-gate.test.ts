@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { checkCvPdf, type PdfJsProblem, type PdfExpectation } from '../sanad/cv/pdf-gate';
+import { checkCvPdf, zeroAdvance, type PdfJsProblem, type PdfExpectation } from '../sanad/cv/pdf-gate';
 import { smallPdf, unicodePdf } from './sanad-cv-pdf-helpers';
 import type { PopplerRunner } from '../sanad/cv/pdf-poppler';
 import { sanadLog } from '../sanad/redact';
@@ -78,6 +78,10 @@ async function main() {
   assert.deepEqual(split.warnings, ['arabic_visual_text_layer']);
   await check(unicodePdf(chromiumRuns.slice(0, 3)), ['missing_text'], splitExpected);
   await check(unicodePdf('٢٠١٩'), [], { strings: ['2019'], labels: [] });
+  // Production 2026-11-30: around a tashkeel run pdf.js inserts a fake space of ~0.00002 inside one word
+  // («تنفيذيًا» → «تنفيذي» + «ا»). No advance = no visible break; real spaces (~2.6) and unknown widths still break.
+  assert.equal(zeroAdvance({ width: 0.000023582999998165433 }), true); assert.equal(zeroAdvance({ width: 0 }), true);
+  for (const width of [2.64, 0.5, 0.01, Number.NaN, Infinity]) assert.equal(zeroAdvance({ width }), false, `width ${width}`);
   await check(new Uint8Array([1, 2, 3]), ['unreadable']);
   await check(smallPdf([[]]), ['unreadable']);
   await check(good, ['unreadable'], { maxPages: Number.NaN });
@@ -87,6 +91,10 @@ async function main() {
   const bothFail = await checkCvPdf(good, { ...base, strings: ['Approved content', 'Missing'] },
     { poppler: fakePoppler('Education\nApproved content\f') });
   assert(!bothFail.ok); assert(!bothFail.disagreement); assert.deepEqual(bothFail.problems, ['missing_text']);
+  // An agreeing rejection is logged too, with codes and counts only (missing strings are customer text).
+  assert.deepEqual(log.mock.calls.at(-1)?.arguments, ['pdf_gate', 'rejected',
+    { codes: ['missing_text'], pages: 1, missing: [1, 1], extra: [0, 0] }]);
+  assert(!JSON.stringify(log.mock.calls.at(-1)?.arguments).includes('Missing'));
   const bothExtra = await checkCvPdf(smallPdf([[{ text: 'Approved content extra extra' }]]), base,
     { poppler: fakePoppler('Approved content extra extra\f') });
   // pdf.js reports words; poppler reports the leftover letters as one run.
