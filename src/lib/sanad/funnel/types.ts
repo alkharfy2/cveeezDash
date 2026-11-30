@@ -287,7 +287,7 @@ export const FUNNEL_EVENT_NAMES = [
   'preview_shown', 'preview_none', 'preview_used_before', 'pitch_sent', 'subscribe_requested', 'handoff',
   'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',
-  'master_sent', 'master_approved', 'master_edited', 'master_failed',
+  'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_failed',
   'autopilot_on', 'autopilot_off',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];

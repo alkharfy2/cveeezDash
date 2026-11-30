@@ -228,6 +228,21 @@ const courtesyEmoji = new Set(['👍', '🙏', '❤️', '👌', '✅']);
 export const isCourtesy = (text: string): boolean => courtesyEmoji.has(text.trim()) || exact(text, courtesy);
 const acknowledgement = list('تمام · ماشي · اوك · ok · حاضر · طيب');
 export const isAcknowledgement = (text: string): boolean => exact(text, acknowledgement);
+const cvEditVerbRe = /^(?:و|ف)?(?:اعدل|عدل|عدلي|اعدلي|اعدللي|نعدل|تعدل|تعدلي|تعدللي|يتعدل|اغير|نغير|تغير|تغيري|صحح|اصحح|نصحح|تصحح)(?:ه|ها|هم|لي)?$|^(?:و|ف|ل|ب)?(?:تعديل|تغيير|تصحيح)(?:ه|ها|ات)?$/u;
+const cvEditObjectRe = /^(?:و|ف|ب|ل|ك|بال|وال|فال|كال|لل)?(?:(?:ال)?cv|سيره|سيرتي|ملف|ملفي|بيانات|بياناتي)$/u;
+const cvEditAttachedSiFiRe = /(?:^|\s)(?:ب|ل|و|ف)?(?:ال)?سي\s*في(?:\s|$)/u;
+const cvEditNegation = list('مش عايز · مش عاوز · مش محتاج · بلاش');
+export function cvEditRequest(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length >= 120 || negativeMarker.test(trimmed)) return false;
+  if (phrase(trimmed, cvEditNegation)) return false;
+  const loose = normalizeLoose(trimmed);
+  const tokens = loose.split(' ');
+  const hasVerb = tokens.some((t) => cvEditVerbRe.test(t));
+  const hasObject = tokens.some((t) => cvEditObjectRe.test(t)) || cvEditAttachedSiFiRe.test(loose);
+  return hasVerb && hasObject;
+}
+
 export function paywallIntent(text: string): 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
   // Active V4 checks every text, including long forwards; intake callers apply their own bounds.
   if (paymentClaim(text)) return 'payment';

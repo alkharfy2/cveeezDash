@@ -217,6 +217,70 @@ async function main() {
   assert.equal(r.handoff?.reason, 'unclassified');
   const expiry = fake(); r = await step(paid(), inbound('1'), expiry.services);
   r = await step(r.state, { kind: 'expired', atMs: ++clock }, expiry.services); assert.equal(r.state.stage, 'paywall');
+
+  // Bug 2: active subscriber can request CV edit (3 production phrases + full round-trip back to active),
+  // missing master asks for CV, edit rounds limit hands off, payment precedes edit, cv_review edit does not go to sales.
+  for (const phrase of ['عاوز اعدل السيرة الذاتية بتاعتي', 'عاوز اعدل السيرة الذاتية', 'عاوز اعدل ال CV']) {
+    const activeEdit = fake();
+    const activeState: FunnelState = { ...paid(), stage: 'active', cvSource: null,
+      master: { status: 'approved', hash: 'hash1', version: 1, failures: 0, editRounds: 0 } };
+    activeEdit.setApproved({ hash: 'hash1', version: 1 });
+    let flow = await step(activeState, inbound(phrase), activeEdit.services);
+    assert.equal(flow.state.stage, 'cv_review', phrase);
+    assert.equal(flow.state.master?.status, 'editing', phrase);
+    assert.equal(text(flow), copy.MASTER_EDIT_ASK, phrase);
+    assert(flow.events.some(e => e.name === 'master_edit_requested'), phrase);
+    assert.equal(flow.handoff, null, phrase);
+    activeEdit.edits.push(master(2));
+    flow = await step(flow.state, inbound('التاريخ في الشركة 2020'), activeEdit.services);
+    assert.equal(flow.state.master?.status, 'awaiting');
+    assert.equal(flow.state.master?.version, 2);
+    assert.equal(flow.replies[0].kind, 'document');
+    activeEdit.setApproved({ hash: 'hash2', version: 2 });
+    flow = await step(flow.state, inbound('1'), activeEdit.services);
+    assert.equal(flow.state.stage, 'active');
+    assert.equal(flow.state.master?.status, 'approved');
+    assert.equal(flow.state.master?.hash, 'hash2');
+    assert(flow.events.some(e => e.name === 'master_approved'));
+  }
+  {
+    const noMaster = fake();
+    const activeNoMaster: FunnelState = { ...paid(), stage: 'active', cvSource: null, master: null };
+    const rNoMaster = await step(activeNoMaster, inbound('عاوز اعدل ال CV'), noMaster.services);
+    assert.equal(rNoMaster.state.stage, 'awaiting_cv');
+    assert.equal(text(rNoMaster), copy.PAID_NEED_CV);
+    assert(rNoMaster.events.some(e => e.name === 'master_edit_requested'));
+
+    const capped = fake();
+    const activeCapped: FunnelState = { ...paid(), stage: 'active', cvSource: null,
+      master: { status: 'approved', hash: 'hash1', version: 1, failures: 0, editRounds: FUNNEL_LIMITS.maxEditRounds } };
+    const rCapped = await step(activeCapped, inbound('عاوز اعدل ال CV'), capped.services);
+    assert.equal(rCapped.handoff?.reason, 'edit_rounds');
+    assert.equal(rCapped.state.owner, 'human');
+    assert(rCapped.events.some(e => e.name === 'master_edit_requested'));
+
+    const payFirst = fake();
+    const rPay = await step(activeCapped, inbound('دفعت عشان تعديل ال CV'), payFirst.services);
+    assert.equal(rPay.handoff?.reason, 'payment');
+    assert(!rPay.events.some(e => e.name === 'master_edit_requested'));
+  }
+  for (const editPhrase of ['عاوز اعدل ال CV', 'عاوز اعدل السي في', 'تعديل الملف']) {
+    const cvReview = fake();
+    const review = (await step(paid(), inbound('1'), cvReview.services)).state;
+    const edited = await step(review, inbound(editPhrase), cvReview.services);
+    assert.equal(edited.state.stage, 'cv_review', editPhrase);
+    assert.equal(edited.state.owner, 'sanad', editPhrase);
+    assert.equal(edited.state.master?.status, 'editing', editPhrase);
+    assert.equal(text(edited), copy.MASTER_EDIT_ASK, editPhrase);
+    assert.equal(edited.handoff, null, editPhrase);
+  }
+  {
+    const sales = fake();
+    const review = (await step(paid(), inbound('1'), sales.services)).state;
+    const createCv = await step(review, inbound('عايز اعمل CV'), sales.services);
+    assert.equal(createCv.handoff?.reason, 'cv_request');
+    assert.equal(createCv.state.owner, 'human');
+  }
   sanadLog.info('test', 'Passed master gate paths, approval/staleness, edits, failures, source replacement, controls and migration');
 }
 main().catch(error => { sanadLog.error('test', 'Master funnel suite failed', error); process.exitCode = 1; });

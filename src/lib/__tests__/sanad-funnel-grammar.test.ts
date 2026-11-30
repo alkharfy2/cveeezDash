@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { cardReply, collectDone, controlConfirmationReply, controlMention, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
+import { cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim } from '../sanad/funnel/grammar';
 
@@ -211,5 +211,22 @@ async function main(): Promise<void> {
     assert.equal(routingIntent(text), 'no_cv', text);
   }
   assert.equal(routingIntent('عندي cv وبدور على شغل'), 'job');
+  for (const text of [
+    'عاوز اعدل السيرة الذاتية بتاعتي', 'عاوز اعدل السيرة الذاتية', 'عاوز اعدل ال CV', 'عدل الـ CV',
+    'محتاج اغير حاجة في السي في', 'تعديل الملف', 'أعدّل الCV', 'تغيير البيانات', 'صحّح السيرة',
+    'تصحيح ملفي', 'عاوز أغيّر في السي ڤي', 'تعديل بالسي في',
+  ]) {
+    assert.equal(cvEditRequest(text), true, text);
+  }
+  for (const text of ['ممكن تعدلي السي في', 'ممكن تغيرلي حاجة في الملف']) assert.equal(cvEditRequest(text), true, text);
+  const longJobWithEdit = 'مطلوب محاسب للعمل في القاهرة بخبرة خمس سنوات وإجادة Excel، برجاء إرسال السيرة الذاتية للتقديم مع إمكانية تعديل البيانات أو عدل الراتب عند المقابلة hr@synthetic.test';
+  assert(longJobWithEdit.length >= 120);
+  for (const text of [
+    'عايز اعمل CV', 'بكام السيرة الذاتية', longJobWithEdit, 'معدل التراكمي في السيرة الذاتية',
+    'مش عايز اعدل ال CV', 'تعديل ال CV ❌', 'تعديل', 'CV', '',
+  ]) {
+    assert.equal(cvEditRequest(text), false, text);
+  }
+  console.log('✓ cvEditRequest matches short edit+CV requests and rejects creation, price, negated and long posts');
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

@@ -113,10 +113,15 @@ async function main(): Promise<void> {
     assert.deepEqual(migrated.consent, s.consent); assert.deepEqual(migrated.paid, s.paid);
     const f = fake(); let r = await run(migrated, inbound('مش واضح'), f);
     assert.equal(text(r), copy.ACTIVE_HELP); const sentAt = r.state.activeHelpAtMs!;
-    for (let i = 0; i < 5; i++) { r = await run(structuredClone(r.state), inbound('مش واضح'), f); assert.equal(r.replies.length, 0); assert.equal(r.handoff, null); }
+    assert.ok(copy.ACTIVE_HELP.includes('لو عايز تعدّل الـ CV ابعت «عدّل الـ CV»'));
+    assert.ok(copy.NEXT_STEPS.includes('لو عايز تعدّل الـ CV ابعت «عدّل الـ CV»'));
+    for (let i = 0; i < 5; i++) {
+      r = await run(structuredClone(r.state), inbound('مش واضح'), f);
+      assert.equal(text(r), copy.ACTIVE_HELP); assert.equal(r.handoff, null);
+    }
     r = await run(r.state, inbound('في حاجة تانية المفروض اعملها ولا دلوقتي ايه اللي هيحصل ؟'), f);
     assert.equal(text(r), copy.NEXT_STEPS + '\n' + copy.GMAIL_CONNECT_HINT);
-    r = await run(r.state, inbound('مش واضح'), f); assert.equal(r.replies.length, 0);
+    r = await run(r.state, inbound('مش واضح'), f); assert.equal(text(r), copy.ACTIVE_HELP);
     clock = sentAt + 6 * 60 * 60_000 - 1;
     r = await run(r.state, inbound('مش واضح'), f); assert.equal(text(r), copy.ACTIVE_HELP);
     const connected = await run(r.state, inbound('مساعدة'), fake({ connected: true }));
@@ -161,7 +166,10 @@ async function main(): Promise<void> {
       const f = fake({ paymentInstructions: offer }); const r = await run(s, inbound(command), f);
       assert.equal(text(r), offer); assert.equal(r.state.owner, 'sanad'); assert.equal(r.state.stage, 'paywall');
       assert.equal(r.handoff, null); assert.equal(r.state.awaiting, null); assert.equal(r.state.payment?.awaitingReceipt, true); noAi(f);
-      const ack = await run(r.state, inbound('تمام'), f); assert.equal(ack.replies.length, 0, 'receipt request is not another pitch');
+      const ack = await run(r.state, inbound('تمام'), f);
+      assert.equal(text(ack), copy.PAYWALL_COURTESY); assert.equal(ack.handoff, null);
+      assert.equal(ack.state.payment?.awaitingReceipt, true);
+      assert.equal(count(f, 'paymentInstructionsAr'), 1, 'receipt request is not another pitch');
     }
     const f = fake({ paymentInstructions: offer }); let r = await run(s, inbound('دفعت'), f);
     assert.equal(text(r), copy.PAYMENT_SCREENSHOT); assert.equal(r.state.payment?.screenshotAsked, true);
@@ -1037,17 +1045,17 @@ async function main(): Promise<void> {
     assert.equal(r.handoff?.reason, 'subscribe'); assert.equal(r.handoff.priority, 'high'); noAi(f);
     const noPitch = structuredClone(paywall!); noPitch.awaiting = null;
     const quiet = fake(); const acknowledged = await run(noPitch, inbound(entry), quiet);
-    assert.equal(acknowledged.replies.length, 0); assert.equal(acknowledged.handoff, null); assert.equal(quiet.calls.length, 0);
+    assert.equal(text(acknowledged), copy.PAYWALL_COURTESY); assert.equal(acknowledged.handoff, null); assert.equal(quiet.calls.length, 0);
   }
   for (const entry of ['شكرا', 'متشكر']) {
     const f = fake(); const r = await run(paywall!, inbound(entry), f);
-    assert.equal(r.replies.length, 0); assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
+    assert.equal(text(r), copy.PAYWALL_COURTESY); assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
   }
   {
     const f = fake({ price: '250 جنيه' }); let r = await run(paywall!, inbound('بكام'), f);
     assert.ok(text(r).includes('250 جنيه')); assert.equal(r.state.awaiting, null);
     r = await run(paywall!, inbound('ازاي'), f); assert.equal(text(r), copy.HOW_IT_WORKS); assert.equal(r.state.awaiting, 'pitch');
-    r = await run(paywall!, inbound('شكرا'), f); assert.equal(r.replies.length, 0); assert.equal(r.state.awaiting, null);
+    r = await run(paywall!, inbound('شكرا'), f); assert.equal(text(r), copy.PAYWALL_COURTESY); assert.equal(r.state.awaiting, null);
     r = await run(paywall!, inbound('unknown'), f); assert.equal(text(r), copy.PAYWALL_MENU); assert.equal(r.state.awaiting, null);
     r = await run(r.state, inbound('unknown again'), f); assert.equal(r.handoff?.reason, 'unclassified'); noAi(f);
   }
@@ -1103,7 +1111,7 @@ async function main(): Promise<void> {
     assert.equal(text(r), copy.ONBOARDING_DONE);
     const originalFacts = extracted.facts; assert.deepEqual(r.state.profile!.facts.map((p) => p.valueAr), originalFacts.map((p) => p.valueAr));
     let active = await run(r.state, inbound('hello'), f); assert.equal(text(active), copy.ACTIVE_ACK);
-    active = await run(active.state, inbound('شكرا'), f); assert.equal(active.replies.length, 0);
+    active = await run(active.state, inbound('شكرا'), f); assert.equal(text(active), copy.ACTIVE_COURTESY);
     active = await run(active.state, inbound('hello again'), f); assert.equal(text(active), copy.ACTIVE_HELP);
     active = await run(active.state, inbound('', 'image', file('image')), f); assert.equal(text(active), copy.FORWARD_ACK);
     active = await run(active.state, inbound('دفعت'), f); assert.equal(active.handoff?.reason, 'payment');
@@ -1221,10 +1229,20 @@ async function main(): Promise<void> {
   }
   {
     const f = fake(); let r = await run(state('active'), inbound('شكرا'), f);
-    assert.equal(text(r), ''); assert.equal(count(f, 'recordForward'), 0);
+    assert.equal(text(r), copy.ACTIVE_COURTESY); assert.equal(count(f, 'recordForward'), 0);
+    for (const courtesy of ['تمام', 'ok', '👍']) {
+      const c = await run(state('active'), inbound(courtesy), f);
+      assert.equal(text(c), copy.ACTIVE_COURTESY); assert.equal(c.handoff, null);
+    }
     r = await run(r.state, inbound('عامل ايه'), f); assert.equal(text(r), copy.ACTIVE_ACK);
     r = await run(r.state, inbound('عامل ايه'), f); assert.equal(text(r), copy.ACTIVE_HELP);
+    r = await run(r.state, inbound('عامل ايه تاني'), f); assert.equal(text(r), copy.ACTIVE_HELP);
     assert.equal(count(f, 'recordForward'), 0);
+    const editPost = forwardedPost + ' للتقديم وتعديل البيانات';
+    const postFake = fake();
+    const postReply = await run(state('active'), inbound(editPost), postFake);
+    assert.equal(text(postReply), copy.FORWARD_ACK); assert.equal(count(postFake, 'recordForward'), 1);
+    assert.equal(postReply.state.stage, 'active');
     for (const command of ['دفعت', 'اشترك']) {
       const paymentFake = fake();
       const payment = await run(state('active'), inbound(command + '\n' + forwardedPost), paymentFake);

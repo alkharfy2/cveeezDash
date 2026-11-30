@@ -422,7 +422,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         await enterActive();
       } else if (approved.error === 'stale_hash') await sendMaster();
       else reply(copy.BUSY_PAID);
-    } else if (action === 'edit') {
+    } else if (action === 'edit' || grammar.cvEditRequest(text)) {
       s.unknownCount = 0;
       if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
       else { s.master.status = 'editing'; reply(copy.MASTER_EDIT_ASK); }
@@ -630,6 +630,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function interceptCvRequest(text: string): Promise<boolean> {
     if (s.stage !== 'cv_review' || text.trim().length >= 300) return false;
+    if (grammar.cvEditRequest(text)) return false;
     const intent = grammar.routingIntent(text);
     return intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent) ? route(intent) : false;
   }
@@ -777,7 +778,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         const price = await service('priceTextAr', () => services.priceTextAr(s.profile?.track ?? null), null);
         if (price) reply(price + '\n' + copy.SUBSCRIBE_PROMPT); else await handoff('price');
       } else if (intent === 'how') { reply(copy.HOW_IT_WORKS); s.awaiting = 'pitch'; }
-      else if (intent !== 'courtesy') await unknown(copy.PAYWALL_MENU);
+      else if (intent === 'courtesy') reply(copy.PAYWALL_COURTESY);
+      else await unknown(copy.PAYWALL_MENU);
       break;
     }
     case 'onboarding': {
@@ -809,6 +811,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // Payment first (V4): a forward that mentions «فيزا»/«ايصال» goes to a human, the cheap mistake.
       if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) {
         await handoff('payment'); break;
+      }
+      if (m.kind === 'text' && grammar.cvEditRequest(m.text)) {
+        event('master_edit_requested');
+        s.unknownCount = 0;
+        if (!s.master) { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
+        else if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
+        else { go('cv_review'); s.master.status = 'editing'; reply(copy.MASTER_EDIT_ASK); }
+        break;
       }
       if (m.kind === 'text' && grammar.nextStepsRequest(m.text)) {
         s.unknownCount = 0;
@@ -842,7 +852,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           break;
         }
       }
-      if (m.kind === 'text' && grammar.isCourtesy(m.text)) break;
+      if (m.kind === 'text' && grammar.isCourtesy(m.text)) { reply(copy.ACTIVE_COURTESY); break; }
       if (m.kind === 'image') {
         if (m.file) await receiveForward({ kind: 'image', file: m.file, inboundId: m.id });
         else {
@@ -851,9 +861,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else if (m.kind === 'text') {
         if (grammar.looksLikeJobPost(m.text)) await receiveForward({ kind: 'text', text: m.text, inboundId: m.id });
         else if (s.unknownCount === 0 && s.activeHelpAtMs === null) { reply(copy.ACTIVE_ACK); s.unknownCount = 1; }
-        else if (s.activeHelpAtMs === null || now - s.activeHelpAtMs >= 6 * 60 * 60_000) {
-          reply(copy.ACTIVE_HELP); s.activeHelpAtMs = now; s.unknownCount = 1;
-        }
+        else { reply(copy.ACTIVE_HELP); s.activeHelpAtMs = now; s.unknownCount = 1; }
       }
       break;
     }
