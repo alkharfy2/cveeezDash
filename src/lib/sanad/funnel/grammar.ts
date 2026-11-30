@@ -243,6 +243,94 @@ export function cvEditRequest(text: string): boolean {
   return hasVerb && hasObject;
 }
 
+export type AddGuideSection = 'experience' | 'course' | 'certification' | 'skill' | 'education' | 'project' | 'language' | 'generic';
+
+const addVerbRe = /^(?:و|ف)?(?:اضيف|ضيف|نضيف|تضيف|هضيف|بضيف|اضيفلي|ضيفلي|تضيفلي|اضافه|زود|ازود|نزود|تزود|هزود|زودلي|ازودلي|تزودلي|حط|احط|نحط|تحط|هحط|حطلي|احطلي|تحطلي|add)$/u;
+const addSectionAliases: readonly (readonly [AddGuideSection, readonly string[]])[] = [
+  ['experience', ['خبره', 'خبرات', 'خبرتي', 'خبراتي', 'شغل', 'شغلي', 'شغلانه', 'وظيفه', 'وظايف', 'وظيفتي', 'عمل', 'عملي', 'experience', 'experiences', 'job', 'jobs', 'work']],
+  ['course', ['دوره', 'دورات', 'دورتي', 'كورس', 'كورسات', 'كورسي', 'course', 'courses']],
+  ['certification', ['شهاده', 'شهادات', 'شهادتي', 'certificate', 'certificates', 'certification', 'certifications']],
+  ['skill', ['مهاره', 'مهارات', 'مهارتي', 'مهاراتي', 'skill', 'skills']],
+  ['education', ['تعليم', 'تعليمي', 'دراسه', 'دراستي', 'موهل', 'موهلات', 'موهلي', 'جامعه', 'كليه', 'education', 'degree', 'degrees']],
+  ['project', ['مشروع', 'مشاريع', 'مشروعات', 'مشروعي', 'project', 'projects']],
+  ['language', ['لغه', 'لغات', 'لغتي', 'language', 'languages']],
+  ['generic', ['حاجه', 'معلومه', 'معلومات', 'بيانات', 'بند', 'شي', 'item', 'section', 'info', 'details']],
+];
+const addSectionLookup = new Map<string, AddGuideSection>(
+  addSectionAliases.flatMap(([section, words]) => words.map(w => [w, section] as const)),
+);
+const addFillers = new Set([
+  'عاوز', 'عايز', 'عاوزه', 'عايزه', 'محتاج', 'محتاجه', 'ابغي', 'نفسي', 'حابب', 'حابه',
+  'ممكن', 'ياريت', 'يا', 'ريت', 'فندم', 'لو', 'سمحت', 'سمحتي', 'من', 'فضلك',
+  'جديد', 'جديده', 'تاني', 'تانيه', 'اخر', 'اخري', 'اضافي', 'اضافيه', 'سابق', 'سابقه', 'قديم', 'قديمه',
+  'عمليه', 'تدريبيه', 'شخصيه', 'انا', 'اني', 'لي', 'ليا', 'عندي', 'علي', 'في', 'عن', 'ال',
+  'ده', 'دي', 'دول', 'كمان', 'برضو', 'برضه', 'بس', 'هنا', 'دلوقتي', 'بقي',
+  'cv', 'سيره', 'ذاتيه', 'سيرتي', 'ملف', 'ملفي',
+  'i', 'want', 'to', 'need', 'can', 'would', 'like', 'please', 'a', 'an', 'the', 'my', 'new', 'another', 'more', 'in', 'on', 'for',
+]);
+const editOrDeleteVerbRe = /^(?:و|ف)?(?:غير|اغير|نغير|تغير|تغيير|عدل|اعدل|نعدل|تعدل|تعديل|صحح|اصحح|تصحيح|بدل|ابدل|امسح|مسح|احذف|حذف|شيل|اشيل|الغي|الغاء|change|edit|replace|update|fix|delete|remove)$/u;
+
+function addTokens(text: string): string[] {
+  return normalizeLoose(text)
+    .replace(/(^|\s)ال\s+cv(\s|$)/g, '$1cv$2')
+    .split(' ')
+    .filter(Boolean);
+}
+
+function sectionForToken(token: string): AddGuideSection | null {
+  return addSectionLookup.get(token)
+    ?? (/^[وف]/.test(token) ? addSectionLookup.get(token.slice(1)) ?? null : null);
+}
+
+/** True when the customer expressed only an intent to add a CV section without supplying substance. */
+export function addIntentOnly(text: string): AddGuideSection | null {
+  const trimmed = text.trim();
+  if (!trimmed || negativeMarker.test(trimmed) || /\d/.test(normalizeDigits(trimmed))) return null;
+  if (phrase(trimmed, cvEditNegation)) return null;
+  const tokens = addTokens(trimmed);
+  if (tokens.length < 2 || tokens.length > 6) return null;
+  let hasVerb = false;
+  let section: AddGuideSection | null = null;
+  for (const token of tokens) {
+    if (addVerbRe.test(token)) { hasVerb = true; continue; }
+    const matched = sectionForToken(token);
+    if (matched) {
+      if (!section || (section === 'generic' && matched !== 'generic')) section = matched;
+      continue;
+    }
+    if (!addFillers.has(token)) return null;
+  }
+  return hasVerb ? section : null;
+}
+
+/** Detects which section guide to show when an ADD correction (or placeholder item) failed. */
+export function addSectionHint(text: string): AddGuideSection | null {
+  const trimmed = text.trim();
+  if (!trimmed || negativeMarker.test(trimmed) || phrase(trimmed, cvEditNegation)) return null;
+  const tokens = addTokens(trimmed);
+  if (!tokens.length) return null;
+  const hasVerb = tokens.some(t => addVerbRe.test(t));
+  if (hasVerb) {
+    let section: AddGuideSection | null = null;
+    for (const token of tokens) {
+      const matched = sectionForToken(token);
+      if (matched && (!section || (section === 'generic' && matched !== 'generic'))) section = matched;
+    }
+    return section ?? 'generic';
+  }
+  if (/\d/.test(normalizeDigits(trimmed)) || tokens.length > 4 || tokens.some(t => editOrDeleteVerbRe.test(t))) return null;
+  let section: AddGuideSection | null = null;
+  for (const token of tokens) {
+    const matched = sectionForToken(token);
+    if (matched) {
+      if (!section || (section === 'generic' && matched !== 'generic')) section = matched;
+      continue;
+    }
+    if (!addFillers.has(token)) return null;
+  }
+  return section && section !== 'generic' ? section : null;
+}
+
 export function paywallIntent(text: string): 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
   // Active V4 checks every text, including long forwards; intake callers apply their own bounds.
   if (paymentClaim(text)) return 'payment';

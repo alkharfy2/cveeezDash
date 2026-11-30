@@ -2,9 +2,9 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { fakeProvider } from '../sanad/llm/fake';
 import { applyMasterCorrection } from '../sanad/cv/correct-master';
+import { applyCorrectionOps, type CorrectionOp } from '../sanad/cv/correct-ops';
 import { validateMaster, finishMaster } from '../sanad/cv/master';
 import { fixtureMaster } from './sanad-cv-helpers';
-import type { CorrectionOp } from '../sanad/cv/correct-ops';
 
 async function main() {
   const master = await fixtureMaster(), original = structuredClone(master);
@@ -97,6 +97,92 @@ async function main() {
   const training = fakeProvider({ ops: [{ op: 'delete', clauseId: bullet }] }, { trainsOnInputs: true });
   assert.deepEqual(await applyMasterCorrection({ providers: [training], readFile: async () => null }, master, 'Remove a bullet', { dataClass: 'public' }), { ok: false, error: 'no_provider' });
   assert.equal(training.calls.length, 0); assert.deepEqual(master, original, 'input master must stay immutable');
+
+  // Production failure 1 root cause & Fix A: follow-up ops on a new experience could not guess the created itemId;
+  // `section.new.field` binds sequentially to the item created earlier in the same ops list.
+  const arMaster = structuredClone(master);
+  arMaster.clauses = arMaster.clauses.filter(c => c.id === name || c.id === master.sections.headline);
+  arMaster.clauses.find(c => c.id === name)!.text = 'أحمد علي'; arMaster.clauses.find(c => c.id === name)!.lang = 'ar';
+  arMaster.clauses.find(c => c.id === master.sections.headline)!.text = 'مهندس إنتاج';
+  arMaster.clauses.find(c => c.id === master.sections.headline)!.lang = 'ar';
+  arMaster.sections.summary = []; arMaster.sections.contact = { email: null, phone: null, location: null, links: [] };
+  arMaster.sections.experiences = []; arMaster.sections.education = []; arMaster.sections.certifications = [];
+  arMaster.sections.courses = []; arMaster.sections.skills = []; arMaster.sections.languages = []; arMaster.sections.projects = [];
+  finishMaster(arMaster);
+  const prodMsg1 = 'عاوز اضيف خبره اني اشتغلت مدير مصنع مكة ستور من سنة 2022 الي 2023';
+  // Confirm prime suspect: guessing a wrong/unallocated item id fails atomically.
+  for (const guessedSection of ['experiences.x99.company', 'experiences']) {
+    const failedGuess = structuredClone(arMaster);
+    assert.equal(applyCorrectionOps(failedGuess, [
+      { op: 'add', section: 'experiences', kind: 'exp_title', text: 'مدير مصنع' },
+      { op: 'add', section: guessedSection, kind: 'exp_company', text: 'مكة ستور' },
+    ], prodMsg1), false, `guessed-${guessedSection}-rejected`);
+  }
+  const prodProvider = fakeProvider({ ops: [
+    { op: 'add', section: 'experiences', kind: 'exp_title', text: 'مدير مصنع' },
+    { op: 'add', section: 'experiences.new.company', kind: 'exp_company', text: 'مكة ستور' },
+    { op: 'add', section: 'experiences.new.dates', kind: 'exp_dates', text: '2022 الي 2023' },
+  ] });
+  const prodFixed = await applyMasterCorrection({ providers: [prodProvider], readFile: async () => null }, arMaster, prodMsg1, { dataClass: 'customer' });
+  assert(prodFixed.ok, 'A-production-sentence-1-succeeds');
+  assert(prodProvider.calls[0].system.includes('Version: master-correct-v2'), 'A-prompt-version-bumped');
+  assert.deepEqual(validateMaster(prodFixed.master), []);
+  assert.equal(prodFixed.master.sections.experiences.length, 1);
+  const newExp = prodFixed.master.sections.experiences[0];
+  assert.equal(prodFixed.master.clauses.find(c => c.id === newExp.title)?.text, 'مدير مصنع');
+  assert.equal(prodFixed.master.clauses.find(c => c.id === newExp.company)?.text, 'مكة ستور');
+  assert.equal(prodFixed.master.clauses.find(c => c.id === newExp.dates)?.text, '2022 الي 2023');
+  assert.equal(newExp.start, '2022-00'); assert.equal(newExp.end, '2023-00');
+
+  // Multiple new items in one correction bind `new` in order; invalid `new` references are rejected atomically.
+  const multiNew = await applyMasterCorrection({ providers: [fakeProvider({ ops: [
+    { op: 'add', section: 'experiences', kind: 'exp_title', text: 'Title One' },
+    { op: 'add', section: 'experiences.new.company', kind: 'exp_company', text: 'Co One' },
+    { op: 'add', section: 'experiences', kind: 'exp_title', text: 'Title Two' },
+    { op: 'add', section: 'experiences.new.company', kind: 'exp_company', text: 'Co Two' },
+    { op: 'add', section: 'courses', kind: 'course_name', text: 'Safety Course' },
+    { op: 'add', section: 'courses.new.provider', kind: 'course_provider', text: 'ITI' },
+    { op: 'add', section: 'courses.new.date', kind: 'course_date', text: '2023' },
+  ] })], readFile: async () => null }, master, 'Title One Co One. Title Two Co Two. Safety Course ITI 2023', { dataClass: 'customer' });
+  assert(multiNew.ok); assert.deepEqual(validateMaster(multiNew.master), []);
+  assert.equal(multiNew.master.sections.experiences.length, 5);
+  assert.equal(multiNew.master.clauses.find(c => c.id === multiNew.master.sections.experiences[3].company)?.text, 'Co One');
+  assert.equal(multiNew.master.clauses.find(c => c.id === multiNew.master.sections.experiences[4].company)?.text, 'Co Two');
+  assert.equal(multiNew.master.sections.courses.length, master.sections.courses.length + 1);
+  assert.equal(multiNew.master.clauses.find(c => c.id === multiNew.master.sections.courses.at(-1)!.provider)?.text, 'ITI');
+
+  const badNewOps: CorrectionOp[][] = [
+    [{ op: 'add', section: 'experiences.new.company', kind: 'exp_company', text: 'Co One' }],
+    [{ op: 'add', section: 'experiences', kind: 'exp_title', text: 'Title One' }, { op: 'add', section: 'experiences.new.company', kind: 'skill', text: 'Co One' }],
+    [{ op: 'add', section: 'experiences', kind: 'exp_title', text: 'Title One' }, { op: 'add', section: 'experiences.new.title', kind: 'exp_title', text: 'Co One' }],
+    [{ op: 'add', section: 'experiences', kind: 'exp_title', text: 'Title One' }, { op: 'add', section: 'skills.new.name', kind: 'skill', text: 'Co One' }],
+  ];
+  for (const ops of badNewOps) assert.deepEqual(await run(ops, 'Title One Co One'), { ok: false, error: 'invalid_output' });
+
+  // Cross-script item creation asks for language cleanly without failing on follow-up `.new.` ops.
+  const crossScriptNew = await run([
+    { op: 'add', section: 'experiences', kind: 'exp_title', text: 'مدير مصنع' },
+    { op: 'add', section: 'experiences.new.company', kind: 'exp_company', text: 'مكة ستور' },
+    { op: 'add', section: 'experiences.new.dates', kind: 'exp_dates', text: '2022 الي 2023' },
+  ], prodMsg1);
+  assert(crossScriptNew.ok && crossScriptNew.languageAsk);
+  assert.equal(crossScriptNew.master.sections.experiences.length, master.sections.experiences.length);
+
+  // Fix C: generic placeholder titles/names/skills are rejected atomically.
+  for (const [section, kind, text] of [
+    ['experiences', 'exp_title', 'خبره جديده'],
+    ['experiences', 'exp_title', 'خبرة جديدة'],
+    ['experiences', 'exp_title', 'خبره'],
+    ['experiences', 'exp_title', 'وظيفه جديده'],
+    ['experiences', 'exp_title', 'new experience'],
+    ['courses', 'course_name', 'دوره جديده'],
+    ['skills', 'skill', 'مهاره جديده'],
+    ['certifications', 'cert_name', 'شهادة جديدة'],
+    ['projects', 'project_name', 'مشروع جديد'],
+    ['languages', 'language_name', 'لغة جديدة'],
+  ] as const) {
+    assert.deepEqual(await run([{ op: 'add', section, kind, text }], `محتاج اضيف ${text}`), { ok: false, error: 'invalid_output' }, `C-placeholder-${text}`);
+  }
   console.log('✓ correction operations, deletion cascades, stable ids, dates, provenance, atomic rejection and privacy');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

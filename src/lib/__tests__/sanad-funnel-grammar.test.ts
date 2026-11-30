@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
+import { addIntentOnly, addSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim } from '../sanad/funnel/grammar';
 
@@ -228,5 +228,49 @@ async function main(): Promise<void> {
     assert.equal(cvEditRequest(text), false, text);
   }
   console.log('✓ cvEditRequest matches short edit+CV requests and rejects creation, price, negated and long posts');
+
+  // B/C/D: intent-only add requests and failed-add section hints.
+  for (const [text, expected] of [
+    ['محتاج اضيف خبره جديده', 'experience'],
+    ['عاوز أضيف خبرة', 'experience'],
+    ['ممكن ضيف شغل جديد', 'experience'],
+    ['عايز إضافة وظيفة تانية', 'experience'],
+    ['محتاج اضيف خبره جديده في الـ CV', 'experience'],
+    ['عاوز ازود كورس جديد', 'course'],
+    ['اضيف دورة تدريبية', 'course'],
+    ['عاوز حط شهادة جديدة', 'certification'],
+    ['محتاج اضيف مهارة', 'skill'],
+    ['عاوز اضيف تعليم جديد', 'education'],
+    ['زود مشروع جديد', 'project'],
+    ['ممكن اضيف لغة تانية', 'language'],
+    ['عايز اضيف حاجة جديدة', 'generic'],
+  ] as const) {
+    assert.equal(addIntentOnly(text), expected, text);
+  }
+  for (const text of [
+    'عاوز اضيف خبره اني اشتغلت مدير مصنع مكة ستور من سنة 2022 الي 2023',
+    'اضيف مهارة Excel',
+    'اضيف كورس PMP',
+    'اضيف لغة انجليزية',
+    'اضيف خبرة مدير مصنع',
+    'عاوز اضيف 2 خبرة جديدة',
+    'خبره جديده',
+    'عاوز اضيف خبره جديده وممتازة في مجالي دلوقتي',
+    'مش عاوز اضيف خبرة جديدة',
+    'اضيف خبرة ❌',
+    'عايز اعمل CV',
+  ]) {
+    assert.equal(addIntentOnly(text), null, `not-intent-only: ${text}`);
+  }
+  assert.equal(addSectionHint('عاوز اضيف خبره اني اشتغلت مدير مصنع مكة ستور من سنة 2022 الي 2023'), 'experience');
+  assert.equal(addSectionHint('عايز اضيف كورس PMP من 2023'), 'course');
+  assert.equal(addSectionHint('خبره جديده'), 'experience');
+  assert.equal(addSectionHint('دوره جديده'), 'course');
+  assert.equal(addSectionHint('new experience'), 'experience');
+  assert.equal(addSectionHint('عاوز اضيف حاجة جديدة دلوقتي يا فندم'), 'generic');
+  assert.equal(addSectionHint('غير التاريخ'), null);
+  assert.equal(addSectionHint('امسح خبرة'), null);
+  assert.equal(addSectionHint('Change OldCo to NewCo'), null);
+  console.log('✓ addIntentOnly and addSectionHint classify intent-only add requests and failed adds');
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

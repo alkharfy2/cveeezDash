@@ -133,11 +133,15 @@ async function main() {
   r = await step(r.state, inbound('2'), editing.services); assert.equal(r.handoff?.reason, 'edit_rounds');
   assert.equal(editing.calls.filter(x => x === 'correct').length, 3);
   const failedEdit = fake(); r = await step(paid(), inbound('1'), failedEdit.services);
-  r = await step(r.state, inbound('عدل'), failedEdit.services); failedEdit.edits.push({ ok: false, error: 'invalid_output' });
-  r = await step(r.state, inbound('غير التاريخ'), failedEdit.services);
-  assert.equal(r.state.master?.status, 'editing'); assert.equal(text(r), copy.EDIT_FAILED);
+  r = await step(r.state, inbound('عدل'), failedEdit.services);
+  for (const error of ['invalid_output', 'unreadable', 'unavailable'] as const) {
+    failedEdit.edits.push({ ok: false, error });
+    r = await step(r.state, inbound('غير التاريخ'), failedEdit.services);
+    assert.equal(r.state.master?.status, 'editing'); assert.equal(text(r), copy.EDIT_FAILED);
+    assert.equal(r.state.master?.editRounds, 0, `failed-${error}-preserves-editRounds`);
+  }
   r = await step(r.state, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), failedEdit.services);
-  assert.equal(r.state.master?.status, 'awaiting'); assert(failedEdit.calls.includes('voice'));
+  assert.equal(r.state.master?.status, 'awaiting'); assert.equal(r.state.master?.editRounds, 1); assert(failedEdit.calls.includes('voice'));
 
   // C5: carry the code-rendered changes with the actual corrected document; ambiguous targets hand off.
   const changes = fake(); let correctedReply = await step(paid(), inbound('1'), changes.services);
@@ -151,6 +155,7 @@ async function main() {
   ambiguous.edits.push({ ok: false, error: 'ambiguous_target' });
   ambiguousReply = await step(ambiguousReply.state, inbound('Change OldCo to NewCo'), ambiguous.services);
   assert.equal(ambiguousReply.state.owner, 'human', 'C5-ambiguous-target-handoff');
+  assert.equal(ambiguousReply.state.master?.editRounds, 0, 'D-ambiguous-target-preserves-editRounds');
   assert(!ambiguousReply.replies.some(x => x.kind === 'document'), 'C5-no-wrong-PDF');
   // C6: cap falls after CMA but before "in progress"; the entire credential line is dropped.
   const intake = fake(), intakeState = paid(); intakeState.stage = 'awaiting_cv'; intakeState.cvSource = null;
@@ -280,6 +285,63 @@ async function main() {
     const createCv = await step(review, inbound('عايز اعمل CV'), sales.services);
     assert.equal(createCv.handoff?.reason, 'cv_request');
     assert.equal(createCv.state.owner, 'human');
+  }
+  // B/C/D: intent-only add requests reply with section guides without calling the model or consuming editRounds;
+  // failed adds (placeholder rejection, invalid_output, ambiguous_target, unreadable) reply the guide and preserve editRounds.
+  {
+    const intent = fake();
+    let review = (await step(paid(), inbound('1'), intent.services)).state;
+    review = (await step(review, inbound('2'), intent.services)).state;
+    const beforeIntent = structuredClone(review);
+    const prod2 = await step(review, inbound('محتاج اضيف خبره جديده'), intent.services);
+    assert.equal(text(prod2), copy.MASTER_ADD_GUIDES.experience, 'B-production-sentence-2-guide');
+    assert.equal(prod2.state.master?.editRounds, 0, 'B-no-edit-round');
+    assert.equal(prod2.state.master?.version, beforeIntent.master?.version, 'B-cv-version-unchanged');
+    assert.equal(prod2.state.master?.hash, beforeIntent.master?.hash, 'B-cv-hash-unchanged');
+    assert.equal(intent.calls.filter(c => c === 'correct').length, 0, 'B-no-llm-call');
+
+    for (const [phrase, guide] of [
+      ['عاوز ازود كورس جديد', copy.MASTER_ADD_GUIDES.course],
+      ['عايز اضيف شهادة جديدة', copy.MASTER_ADD_GUIDES.certification],
+      ['محتاج اضيف مهارة', copy.MASTER_ADD_GUIDES.skill],
+      ['اضافة تعليم جديد', copy.MASTER_ADD_GUIDES.education],
+      ['حط مشروع جديد', copy.MASTER_ADD_GUIDES.project],
+      ['اضيف لغة جديدة', copy.MASTER_ADD_GUIDES.language],
+      ['عاوز اضيف حاجة جديدة', copy.MASTER_ADD_GUIDES.generic],
+    ] as const) {
+      const g = await step(prod2.state, inbound(phrase), intent.services);
+      assert.equal(text(g), guide, phrase);
+      assert.equal(g.state.master?.editRounds, 0, phrase);
+      assert.equal(intent.calls.filter(c => c === 'correct').length, 0, phrase);
+    }
+
+    // Placeholder title rejected -> guide reply, no edit round consumed.
+    intent.edits.push({ ok: false, error: 'invalid_output' });
+    const placeholder = await step(prod2.state, inbound('خبره جديده'), intent.services);
+    assert.equal(text(placeholder), copy.MASTER_ADD_GUIDES.experience, 'C-placeholder-guide');
+    assert.equal(placeholder.state.master?.editRounds, 0, 'C-no-edit-round');
+    assert.equal(placeholder.state.master?.status, 'editing');
+
+    // Failed ADD (invalid_output / unreadable / ambiguous_target) -> guide reply, no edit round consumed, no handoff.
+    for (const error of ['invalid_output', 'unreadable', 'ambiguous_target'] as const) {
+      intent.edits.push({ ok: false, error });
+      const failedAdd = await step(placeholder.state, inbound('عاوز اضيف كورس PMP'), intent.services);
+      assert.equal(text(failedAdd), copy.MASTER_ADD_GUIDES.course, `D-failed-add-${error}-guide`);
+      assert.equal(failedAdd.state.master?.editRounds, 0, `D-failed-add-${error}-rounds`);
+      assert.equal(failedAdd.state.owner, 'sanad');
+      assert.equal(failedAdd.handoff, null);
+    }
+
+    // Language mismatch does not consume an edit round; only a successful new version counts.
+    intent.edits.push({ ok: false, error: 'language_mismatch', languageAsk: 'اكتبها بالإنجليزي' });
+    const langAsk = await step(placeholder.state, inbound('عاوز اضيف خبرة مدير مصنع'), intent.services);
+    assert.equal(text(langAsk), 'اكتبها بالإنجليزي');
+    assert.equal(langAsk.state.master?.editRounds, 0, 'D-language-ask-no-round');
+
+    intent.edits.push(master(2));
+    const okAdd = await step(langAsk.state, inbound('عاوز اضيف خبره اني اشتغلت مدير مصنع مكة ستور من سنة 2022 الي 2023'), intent.services);
+    assert.equal(okAdd.state.master?.editRounds, 1, 'D-success-counts-round');
+    assert.equal(okAdd.state.master?.version, 2);
   }
   sanadLog.info('test', 'Passed master gate paths, approval/staleness, edits, failures, source replacement, controls and migration');
 }

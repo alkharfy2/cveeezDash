@@ -1,4 +1,5 @@
 import type { HandoffReason, PreviewResult } from './types';
+import type { AddGuideSection } from './grammar';
 import type { DigestItem, DigestReply, Summary, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
@@ -122,6 +123,19 @@ export function expiredNoticeAr(atMs: number): string {
 export const MASTER_CAPTION = 'ده الـ CV اللي هقدّم بيه 📄';
 export const MASTER_REVIEW = 'راجعه كويس: الأسماء والتواريخ والأرقام.\n1️⃣ تمام\n2️⃣ عدّل';
 export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل في الـ CV (مثلاً: التاريخ في شركة X غلط)';
+export const MASTER_ADD_GUIDES: Record<AddGuideSection, string> = {
+  experience: 'تمام 👍 ابعتلي الخبرة الجديدة في رسالة واحدة: المسمى الوظيفي، اسم الشركة، المدينة، من سنة كام لسنة كام، وأهم 2–3 مهام كنت بتعملها. مثال: مدير مصنع في مكة ستور، سوهاج، من 2022 لـ 2023، مسؤول عن الإنتاج والجودة.',
+  course: 'تمام 👍 ابعتلي الكورس الجديد في رسالة واحدة: اسم الكورس أو الدورة، الجهة أو الأكاديمية، والسنة. مثال: كورس إدارة المشروعات، معهد ITI، 2023.',
+  certification: 'تمام 👍 ابعتلي الشهادة الجديدة في رسالة واحدة: اسم الشهادة، الجهة المانحة، والسنة. مثال: شهادة PMP، معهد PMI، 2023.',
+  skill: 'تمام 👍 ابعتلي المهارات الجديدة اللي عايز تضيفها في رسالة واحدة (افصل بينهم بفاصلة). مثال: Excel متقدم، تحليل البيانات، AutoCAD.',
+  education: 'تمام 👍 ابعتلي المؤهل الدراسي الجديد في رسالة واحدة: الدرجة العلمية، التخصص، الجامعة أو المعهد، وسنة التخرج. مثال: بكالوريوس هندسة مدنية، جامعة القاهرة، 2020.',
+  project: 'تمام 👍 ابعتلي المشروع الجديد في رسالة واحدة: اسم المشروع، ووصف مختصر لدورك فيه. مثال: مشروع تطوير نظام المخازن، مسؤول عن متابعة التنفيذ والتقارير.',
+  language: 'تمام 👍 ابعتلي اللغة الجديدة ومستواك فيها في رسالة واحدة. مثال: الإنجليزية — جيد جداً.',
+  generic: 'تمام 👍 ابعتلي التفاصيل اللي عايز تضيفها كاملة في رسالة واحدة (مثلاً: المسمى الوظيفي، الشركة، والتواريخ، أو اسم الكورس/المهارة) وأنا هضيفها ليك في الـ CV.',
+};
+export function masterAddGuideAr(section: AddGuideSection): string {
+  return MASTER_ADD_GUIDES[section];
+}
 export function masterCorrectionLanguageAsk(lang: 'ar' | 'en', text: string): string {
   return `الجزء ده في الـ CV بتاعك ${lang === 'en' ? 'بالإنجليزي' : 'بالعربي'}، اكتبلي تعديل «${text.slice(0, 100)}» ${lang === 'en' ? 'بالإنجليزي' : 'بالعربي'} زي ما عايزه يظهر وقولي أنهي جزء (مثلاً: ${lang === 'en' ? 'job title: Site Engineer' : 'المسمى الوظيفي: مهندس موقع'}).`;
 }

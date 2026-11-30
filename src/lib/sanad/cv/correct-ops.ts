@@ -1,12 +1,14 @@
 import { z } from 'zod';
+import { normalizeLoose, normalizeDigits } from '../../funnel/arabic';
 import { CLAUSE_KINDS, type MasterCv, type ClauseKind, type Clause, type ClauseLang } from './types';
 import { clauseSlots } from './structure';
 import { makeClause } from './master';
 import { verbatimChecker, normalizeVerbatim, isLangNeutral } from './verbatim';
 import { convertCorrectionValue, convertedValueChecker, otherScript, replaceCorrectionOccurrences } from './correction-values';
 
-/** Add destinations: top-level slots, contact.<field>, or <section>.<itemId>.<field>.
+/** Add destinations: top-level slots, contact.<field>, <section>.<itemId>.<field>, or <section>.new.<field>.
  * Adding to an item section itself creates an item, starting with its required name/title.
+ * Subsequent ops in the same list may target <section>.new.<field> for that newly created item.
  * `after` inserts after an existing clause in that exact list; it cannot target another item.
  */
 export const CorrectionOpSchema = z.discriminatedUnion('op', [
@@ -15,6 +17,53 @@ export const CorrectionOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('add'), section: z.string(), after: z.string().optional(), kind: z.enum(CLAUSE_KINDS), text: z.string().max(100_000) }).strict(),
 ]);
 export type CorrectionOp = z.infer<typeof CorrectionOpSchema>;
+
+const ITEM_NEW_FIELDS: Record<string, Record<string, ClauseKind>> = {
+  experiences: { title: 'exp_title', company: 'exp_company', location: 'exp_location', dates: 'exp_dates', bullets: 'exp_bullet' },
+  education: { degree: 'edu_degree', field: 'edu_field', institution: 'edu_institution', dates: 'edu_dates', notes: 'edu_note' },
+  certifications: { name: 'cert_name', issuer: 'cert_issuer', date: 'cert_date' },
+  courses: { name: 'course_name', provider: 'course_provider', date: 'course_date' },
+  languages: { name: 'language_name', level: 'language_level' },
+  projects: { name: 'project_name', description: 'project_desc' },
+};
+
+const PLACEHOLDER_NOUNS = new Set([
+  'خبره', 'خبرات', 'شغل', 'وظيفه', 'وظايف', 'عمل',
+  'دوره', 'دورات', 'كورس', 'كورسات', 'شهاده', 'شهادات',
+  'مهاره', 'مهارات', 'تعليم', 'دراسه', 'موهل', 'موهلات',
+  'مشروع', 'مشاريع', 'لغه', 'لغات', 'حاجه', 'بند', 'معلومه',
+  'experience', 'experiences', 'job', 'position', 'role', 'work',
+  'course', 'courses', 'certificate', 'certificates', 'certification', 'certifications',
+  'skill', 'skills', 'education', 'degree', 'project', 'projects',
+  'language', 'languages', 'item',
+]);
+
+const PLACEHOLDER_MODIFIERS = new Set([
+  'جديد', 'جديده', 'تاني', 'تانيه', 'اخر', 'اخري', 'اضافي', 'اضافيه', 'تدريبيه', 'تدريبي', 'عمليه', 'عملي',
+  'new', 'another', 'more', 'additional', 'placeholder', 'example',
+]);
+
+export function isGenericItemPlaceholder(text: string): boolean {
+  if (/\d/.test(normalizeDigits(text))) return false;
+  const tokens = normalizeLoose(text).split(' ').filter(Boolean);
+  if (!tokens.length) return false;
+  let hasNoun = false;
+  for (const token of tokens) {
+    if (PLACEHOLDER_NOUNS.has(token)) hasNoun = true;
+    else if (!PLACEHOLDER_MODIFIERS.has(token)) return false;
+  }
+  return hasNoun;
+}
+
+function canCreateItem(section: string, kind: ClauseKind): boolean {
+  if (section === 'experiences') return kind === 'exp_title';
+  if (section === 'education') return ['edu_degree', 'edu_field', 'edu_institution', 'edu_dates'].includes(kind);
+  if (section === 'certifications') return kind === 'cert_name';
+  if (section === 'courses') return kind === 'course_name';
+  if (section === 'languages') return kind === 'language_name';
+  if (section === 'projects') return kind === 'project_name';
+  return false;
+}
 function newItem(master: MasterCv, section: string, kind: ClauseKind): string | null {
   const s = master.sections;
   const next = (items: { id: string }[], prefix: string) => `${prefix}${Math.max(0, ...items.map(x => Number(x.id.slice(1)))) + 1}`;
@@ -132,6 +181,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
   const check = verbatimChecker(correction, !!correction.trim());
   const replacements: { old: Clause; text: string; verbatim: boolean | null }[] = [];
   const original = new Map(master.clauses.map(c => [c.id, c.text]));
+  const lastNewItem = new Map<string, string | null>();
   function value(text: string, kind: ClauseKind, lang: ClauseLang | null) {
     if (!lang || !otherScript(text, lang)) return { text, check: (t: string) => check(t, kind) };
     const converted = convertCorrectionValue(text, lang);
@@ -162,15 +212,36 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       changes.push(`${old.text} → ${clause.text}`); master.clauses[index] = clause;
       replacements.push({ old, text: op.text, verbatim: clause.verbatim }); continue;
     }
-    let slot = clauseSlots(master.sections).find(s => s.section === op.section);
+    let section = op.section;
+    const newRef = /^([a-z]+)\.new\.([a-z]+)$/.exec(section);
+    if (newRef) {
+      const [, parent, field] = newRef;
+      if (!Object.hasOwn(ITEM_NEW_FIELDS, parent) || !Object.hasOwn(ITEM_NEW_FIELDS[parent], field)
+        || ITEM_NEW_FIELDS[parent][field] !== op.kind || !lastNewItem.has(parent)) return false;
+      const createdId = lastNewItem.get(parent);
+      if (!createdId) {
+        if (op.after) return false;
+        continue;
+      }
+      section = `${parent}.${createdId}.${field}`;
+    }
+    let slot = clauseSlots(master.sections).find(s => s.section === section);
     if (slot && (slot.kind !== op.kind || (!slot.list && slot.ids.length) || (op.after && (!slot.list || !slot.ids.includes(op.after))))) return false;
-    const next = value(op.text, op.kind, slotLanguage(master, op.section, op.kind, op.after));
+    if (!slot && (!canCreateItem(section, op.kind) || op.after)) return false;
+    if ((!slot || op.kind === 'skill') && isGenericItemPlaceholder(op.text)) return false;
+    const next = value(op.text, op.kind, slotLanguage(master, section, op.kind, op.after));
     // Do not create an empty item when its first clause needs customer wording.
-    if (!next) continue;
+    if (!next) {
+      if (!slot) lastNewItem.set(section, null);
+      continue;
+    }
+    if (op.kind === 'skill' && isGenericItemPlaceholder(next.text)) return false;
     if (!slot) {
-      if (op.after) return false;
-      const path = newItem(master, op.section, op.kind);
-      if (!path) return false; slot = clauseSlots(master.sections).find(s => s.section === path);
+      if (isGenericItemPlaceholder(next.text)) return false;
+      const path = newItem(master, section, op.kind);
+      if (!path) return false;
+      lastNewItem.set(section, path.split('.')[1]);
+      slot = clauseSlots(master.sections).find(s => s.section === path);
     }
     if (!slot || slot.kind !== op.kind || (!slot.list && slot.ids.length) || (op.after && !slot.list)) return false;
     const afterIndex = op.after ? slot.ids.indexOf(op.after) : slot.ids.length - 1;
