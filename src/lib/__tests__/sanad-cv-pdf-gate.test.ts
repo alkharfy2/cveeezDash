@@ -72,6 +72,20 @@ async function main() {
   // Mixed-language strings use exact Latin spellings even when Arabic is reversed.
   await check(unicodePdf('رياني SAP أول'), [], { strings: ['يناير SAP أول'], labels: [] });
   await check(unicodePdf('رياني PAS أول'), ['missing_text', 'extra_text'], { strings: ['يناير SAP أول'], labels: [] });
+  // Synthetic LTR run followed by a mixed Arabic run, both containing the same Latin word.
+  // Its page-local multiset must leave the earlier Latin sequence's shared word available.
+  const sharedRuns = ['Oak / Pine Pad | ', ' | عضو (Pine Aid Team)'];
+  const sharedExpected = { strings: ['عضو (Pine Aid Team)', 'Oak / Pine Pad'], labels: [] };
+  await check(unicodePdf(sharedRuns), [], sharedExpected);
+  await check(unicodePdf(sharedRuns), [], { ...sharedExpected, strings: [...sharedExpected.strings].reverse() });
+  // Reserving sequences neither hides invented/duplicated words nor permits Latin reordering.
+  const sharedExtra = await check(unicodePdf(sharedRuns.join('') + ' Fake'), ['extra_text'], sharedExpected);
+  assert.deepEqual(sharedExtra.extra, ['fake']);
+  const sharedDuplicate = await check(unicodePdf(sharedRuns.join('') + ' Pine'), ['extra_text'], sharedExpected);
+  assert.deepEqual(sharedDuplicate.extra, ['pine']);
+  await check(unicodePdf([sharedRuns[0], sharedRuns[1].replace('Pine ', '')]), ['missing_text'], sharedExpected);
+  await check(unicodePdf(['Oak / Pad Pine | ', sharedRuns[1]]),
+    ['missing_text', 'extra_text'], sharedExpected);
   const chromiumRuns = ['\ufe96', '\ufecc', '\ufe9f', 'ار'];
   const splitExpected = { strings: ['راجعت'], labels: [] };
   const split = await check(unicodePdf(chromiumRuns), [], splitExpected);

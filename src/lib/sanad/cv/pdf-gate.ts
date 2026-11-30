@@ -198,9 +198,14 @@ async function checkPdfJs(pdf: Uint8Array, expect: PdfExpectation): Promise<PdfJ
       }
       return false;
     };
-    // Consume the most specific phrases first. Latin-only phrases retain strict sequence
-    // matching; Arabic phrases use a page-local multiset. Neither permits extra repeats.
-    for (const text of [...expect.strings].sort((a, b) => words(b).length - words(a).length)) if (!consume(text)) result.missing.push(text);
+    // Reserve strict Latin sequences before allocating Arabic page-local multisets, longest first within each.
+    // Production Chromium 156 (2026-11-30): three LTR words at x=190.219/214.299/239.451, widths
+    // 17.248/23.395/23.211, were correctly extracted, but a longer mixed Arabic phrase took their middle
+    // token instead of its own later occurrence. The Latin phrase then failed despite sufficient inventory. Reserving
+    // the constrained sequence first only changes allocation: every token identity is still consumed once.
+    const ordered = [...expect.strings].sort((a, b) => Number(hasArabic(a)) - Number(hasArabic(b))
+      || words(b).length - words(a).length);
+    for (const text of ordered) if (!consume(text)) result.missing.push(text);
     for (const label of [...expect.labels].sort((a, b) => words(b).length - words(a).length)) consume(label);
     result.extra = normal.filter(t => !used.has(t.id)).map(t => t.text);
     if (result.missing.length) problems.add('missing_text');
