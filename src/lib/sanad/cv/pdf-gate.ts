@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { normalizeVerbatim } from './verbatim';
 import { checkPopplerPdf, type PopplerRunner, type PopplerResult, type PopplerProblem, type PopplerEnv } from './pdf-poppler';
 import { sanadLog } from '../redact';
+import { hasOffPageText } from './pdf-geometry';
 export { presetLabels } from './labels';
 export type { PopplerRunner } from './pdf-poppler';
 export const DEFAULT_MIN_FONT_PT = 7.5;
@@ -33,51 +34,6 @@ const presentationForms = /[\ufb50-\ufdff\ufe70-\ufeff]/u;
  * spaces measure ~2.6. Spacing carries no claim (poppler ignores it entirely); every letter is still matched.
  */
 export const zeroAdvance = (item: { width: number }): boolean => Number.isFinite(item.width) && Math.abs(item.width) < 0.01;
-
-/** pdf.js omits wholly off-page text from getTextContent. Check the public operator
- * stream too, so those discarded runs still produce `clipped`, not just missing text. */
-async function hasOffPageText(page: import('pdfjs-dist').PDFPageProxy, pdfjs: typeof import('pdfjs-dist/legacy/build/pdf.mjs')): Promise<boolean> {
-  const ops = await page.getOperatorList(), O = pdfjs.OPS, U = pdfjs.Util;
-  const viewport = page.getViewport({ scale: 1 }), identity = () => [1, 0, 0, 1, 0, 0];
-  let state = { ctm: identity(), tm: identity(), line: identity(), size: 12, hScale: 1, charSpace: 0, wordSpace: 0, leading: 0, rise: 0 };
-  const stack: typeof state[] = [];
-  const move = (x: number, y: number) => { state.line = U.transform(state.line, [1, 0, 0, 1, x, y]); state.tm = [...state.line]; };
-  for (let i = 0; i < ops.fnArray.length; i++) {
-    const op = ops.fnArray[i], args = ops.argsArray[i] as unknown[];
-    if (op === O.save) stack.push(structuredClone(state));
-    else if (op === O.restore) state = stack.pop() ?? state;
-    else if (op === O.transform) state.ctm = U.transform(state.ctm, args as number[]);
-    else if (op === O.beginText) { state.tm = identity(); state.line = identity(); }
-    else if (op === O.setTextMatrix) { state.tm = [...args] as number[]; state.line = [...state.tm]; }
-    else if (op === O.moveText || op === O.setLeadingMoveText) {
-      if (op === O.setLeadingMoveText) state.leading = -Number(args[1]);
-      move(Number(args[0]), Number(args[1]));
-    } else if (op === O.nextLine) move(0, -state.leading);
-    else if (op === O.setFont) state.size = Number(args[1]);
-    else if (op === O.setHScale) state.hScale = Number(args[0]) / 100;
-    else if (op === O.setCharSpacing) state.charSpace = Number(args[0]);
-    else if (op === O.setWordSpacing) state.wordSpace = Number(args[0]);
-    else if (op === O.setLeading) state.leading = Number(args[0]);
-    else if (op === O.setTextRise) state.rise = Number(args[0]);
-    else if (op === O.showText || op === O.showSpacedText || op === O.nextLineShowText || op === O.nextLineSetSpacingShowText) {
-      if (op === O.nextLineShowText || op === O.nextLineSetSpacingShowText) move(0, -state.leading);
-      if (op === O.nextLineSetSpacingShowText) { state.wordSpace = Number(args[0]); state.charSpace = Number(args[1]); }
-      const glyphs = args[op === O.nextLineSetSpacingShowText ? 2 : 0] as (number | null | { unicode: string; width: number })[];
-      if (!Array.isArray(glyphs)) continue;
-      const matrix = U.transform(viewport.transform, U.transform(state.ctm, state.tm));
-      const x = matrix[4] + matrix[2] * state.rise, y = matrix[5] + matrix[3] * state.rise;
-      if (glyphs.some(g => g && typeof g === 'object' && g.unicode?.trim())
-        && (x < -0.5 || y < -0.5 || x > viewport.width + 0.5 || y > viewport.height + 0.5)) return true;
-      let advance = 0;
-      for (const glyph of glyphs) {
-        if (typeof glyph === 'number') advance -= glyph / 1000 * state.size;
-        else if (glyph) advance += glyph.width / 1000 * state.size + state.charSpace + (glyph.unicode === ' ' ? state.wordSpace : 0);
-      }
-      state.tm = U.transform(state.tm, [1, 0, 0, 1, advance * state.hScale, 0]);
-    }
-  }
-  return false;
-}
 
 /** Geometry and raw Unicode come directly from the pdf.js already installed with pdf-parse.
  * No private PDFParse.doc access, shelling out, remote font/CMAP URLs or network requests. */

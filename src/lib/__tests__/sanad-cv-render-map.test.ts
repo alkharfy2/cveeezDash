@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ProfileSchema } from '../cv-v2/schema/profile';
 import { DocumentSchema } from '../cv-v2/schema/document';
 import { masterToCvV2, maxPagesFor, printedFields, MASTER_PRESET } from '../sanad/cv/render-master';
+import { stripHarakat } from '../sanad/cv/render-pdf';
 import { fixtureMaster } from './sanad-cv-helpers';
 import type { MasterCv } from '../sanad/cv/types';
 import { buildCvHtml } from '../cv-v2/render/build-cv-html';
@@ -13,6 +14,9 @@ const atPath = (root: unknown, path: string): unknown => path.split('.').reduce<
   (value as Record<string, unknown>)[key], root);
 
 async function main() {
+  // Sanad prints Arabic without harakat (tanween/shadda split words in production text layers, 2026-11-30).
+  assert.equal(stripHarakat('مؤسسًا ورئيسًا ودُكّانة 250 جنيهًا'), 'مؤسسا ورئيسا ودكانة 250 جنيها');
+  assert.equal(stripHarakat('Kashier, Meta Ads Manager'), 'Kashier, Meta Ads Manager');
   for (let i = 0; i < 5; i++) {
     const master = await fixtureMaster(i);
     for (const lang of ['ar', 'en'] as const) {
@@ -34,7 +38,11 @@ async function main() {
         assert.deepEqual(mapped.responsibilities.map(b => b[lang]), exp.bullets.map(id => master.clauses.find(c => c.id === id)!.text));
       }
       assert.deepEqual(document.profile, profile);
-      assert.equal(document.blocks.filter(b => b.type === 'custom-text').length, master.sections.contact.links.length ? 1 : 0);
+      // Skills print as one plain-text paragraph (no pills that clip); links keep their own custom block.
+      assert.equal(document.blocks.filter(b => b.type === 'custom-text').length, (master.sections.contact.links.length ? 1 : 0) + 1);
+      assert(!document.blocks.some(b => b.type === 'skills'), 'no pill skills block');
+      const skills = document.blocks.find(b => b.id === 'master-skills')!;
+      assert.equal(skills.customContent?.[lang], master.sections.skills.map(id => master.clauses.find(c => c.id === id)!.text).join(lang === 'ar' ? '، ' : ', '));
       assert(document.blocks.some(b => b.type === 'education'), 'mixed education keeps the standard item layout');
       const fields = printedFields(master, master.sections, lang);
       assert.equal(new Set(fields.map(f => f.path)).size, fields.length);

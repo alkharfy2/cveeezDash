@@ -6,7 +6,7 @@ import { validateMaster } from './master';
 import { clauseSlots } from './structure';
 import { selectedClauseIds } from './job-vocabulary';
 import { printedFields, selectionToCvV2 } from './selection-to-cv';
-import { LINKS_TITLE } from './labels';
+import { LINKS_TITLE, SKILLS_TITLE } from './labels';
 import { pickBilingual } from '../../cv-v2/schema/bilingual';
 import { INVISIBLES, foreignLetters } from './claim-scan';
 import { validationResult, type ValidationResult, type Violation } from './validate';
@@ -111,7 +111,8 @@ function fixedLabel(path: string, text: string, mapping: Mapping, lang: ClauseLa
     || /^profile\.gcc\.(?:visaStatus|maritalStatus|saudizationCategory)$/.test(canonical))) return true;
   const title = /^document\.blocks\.(\d+)\.style\.customTitle\.(ar|en)$/.exec(path);
   return !!title && mapping.document.blocks[Number(title[1])]?.type === 'custom-text'
-    && mapping.document.blocks[Number(title[1])]?.id === 'master-links' && text === LINKS_TITLE[lang];
+    && ((mapping.document.blocks[Number(title[1])]?.id === 'master-links' && text === LINKS_TITLE[lang])
+      || (mapping.document.blocks[Number(title[1])]?.id === 'master-skills' && text === SKILLS_TITLE[lang]));
 }
 export function validateTailoredCv(input: ValidateCvInput): ValidationResult {
   try {
@@ -132,8 +133,8 @@ export function validateTailoredCv(input: ValidateCvInput): ValidationResult {
 export function expectedPrintedStrings(master: MasterCv, selection: TailoredSelection, lang: ClauseLang, approvedTranslations?: ApprovedTranslations): string[] {
   if (selection.masterHash !== master.hash || selection.masterVersion !== master.version) throw new Error('Stale selection');
   return printedFields(master, selection.sections, lang, { certificationsBeforeEducation: selection.certificationsBeforeEducation, generated: selection.generated })
-    // socialLinks metadata is not rendered: the adapter prints one custom links block instead.
-    .filter(f => !f.path.startsWith('profile.socialLinks.'))
+    // These profile inventories are metadata: the adapter prints custom text blocks instead.
+    .filter(f => !f.path.startsWith('profile.socialLinks.') && !f.path.startsWith('profile.skills.'))
     .flatMap(f => f.generated ? [f.piece!.text] : f.clauseIds.map(id => {
       const clause = master.clauses.find(c => c.id === id);
       if (!clause) throw new Error('Unknown clause');
