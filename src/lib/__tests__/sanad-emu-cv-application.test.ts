@@ -16,7 +16,7 @@ import { tinyPdf } from './sanad-funnel-fixtures';
 import { sanadLog } from '../sanad/redact';
 import { fakeProvider } from '../sanad/llm/fake';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
-import { requestMasterTranslation, reviewMasterTranslation } from '../sanad/cv/translate';
+import { requestMasterTranslation, reviewMasterTranslation, ensureMasterTranslation, SANAD_AUTO_TRANSLATION_REVIEWER } from '../sanad/cv/translate';
 import { checkedInstructions, jobTextHash } from '../sanad/cv/job-brief';
 import { MODEL_LAYER_PROMPT_VERSION } from '../sanad/cv/model-layer';
 
@@ -228,6 +228,32 @@ async function main() {
     assert((await reviewMasterTranslation(db, { convId: 'translation', lang: 'ar', masterHash: master.hash, decision: 'reject', by: 'synthetic-admin' })).ok);
     const revokedTranslation = await readTailored(db, 'translation_app', { master });
     assert.equal(revokedTranslation?.status, 'needs_translation'); assert.equal(revokedTranslation.cv, null); assert.equal(revokedTranslation.approval, null);
+    // #75: Sanad requests and reviews the translation itself; a rejected translation of this hash is never re-requested.
+    assert.equal(translation.translationLang, 'ar');
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [translator], clock: () => nowMs }, { convId: 'translation', lang: 'ar' }),
+      { approved: false, outcome: 'existing_rejected' });
+    assert.equal(translator.calls.length, 1);
+    await seed('autotr');
+    const ar = { buildBrief: async () => ({ ...brief, language: 'ar' as const }) };
+    assert.equal((await prepare('autotr', ar)).translationLang, 'ar');
+    const auto = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
+      .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: `ترجمة ${c.text}` })) }));
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [auto], clock: () => nowMs }, { convId: 'autotr', lang: 'ar' }),
+      { approved: true, outcome: 'auto_approved' });
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [auto], clock: () => nowMs }, { convId: 'autotr', lang: 'ar' }),
+      { approved: true, outcome: 'existing_approved' });
+    assert.equal(auto.calls.length, 1, 'one model call per master hash');
+    assert.equal((await readMaster(db, 'autotr'))?.translations?.ar?.reviewedBy, SANAD_AUTO_TRANSLATION_REVIEWER);
+    assert.equal((await prepare('autotr', ar)).status, 'ready');
+    await seed('autobad');
+    const badTranslator = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
+      .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: `ترجمة ${c.text} 99` })) }));
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [badTranslator], clock: () => nowMs }, { convId: 'autobad', lang: 'ar' }),
+      { approved: false, outcome: 'checks_failed' });
+    assert.equal((await readMaster(db, 'autobad'))?.translations?.ar?.status, 'pending_review', 'a failed check waits for an admin');
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [badTranslator], clock: () => nowMs }, { convId: 'autobad', lang: 'ar' }),
+      { approved: false, outcome: 'existing_pending_review' });
+    assert.equal(badTranslator.calls.length, 1);
     await seed('pages'); let pageRenders = 0;
     const over = await prepare('pages', { render: async () => { pageRenders++; return { pdf: Buffer.from(tinyPdf()), pages: 2, squeezed: false, overPageLimit: true }; },
       gate: async () => ({ ok: false, pages: 2, problems: ['too_many_pages'], missing: [], extra: [], minFontPt: 10, warnings: [],

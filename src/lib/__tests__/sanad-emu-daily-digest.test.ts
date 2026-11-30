@@ -210,6 +210,31 @@ async function main() {
       assert.equal((await readTranscript(f.db, c.convId)).length, 0);
     }
   });
+  await scenario('#75 a missing master translation is requested once per customer run, then the item is prepared again', async f => {
+    const calls: { convId: string; lang: string }[] = []; let approve = true;
+    const basePrepare = f.deps.prepare!;
+    f.deps.prepare = async (deps, input) => {
+      const record = await basePrepare(deps, input);
+      return f.statuses.get(input.allocId) === 'needs_translation' ? { ...record, translationLang: 'en' } : record;
+    };
+    f.deps.ensureTranslation = async (_deps, input) => {
+      calls.push(input);
+      if (approve) for (const [id, s] of f.statuses) if (s === 'needs_translation') f.statuses.set(id, 'needs_review');
+      return approve ? { approved: true, outcome: 'auto_approved' } : { approved: false, outcome: 'checks_failed' };
+    };
+    const c = await f.customer(); await c.item('email', 'needs_translation'); await c.item('kit', 'needs_translation');
+    await f.run();
+    assert.deepEqual(calls, [{ convId: c.convId, lang: 'en' }]);
+    assert.equal(f.prepared.length, 3, 'the item that triggered the translation is prepared again after approval');
+    assert.equal((await c.digest()).items.length, 2); assert.equal((await c.digest()).awaitingTranslation, undefined);
+    approve = false; calls.length = 0;
+    const d = await f.customer(); await d.item('email', 'needs_translation'); await d.item('kit', 'needs_translation');
+    await f.run();
+    assert.deepEqual(calls, [{ convId: d.convId, lang: 'en' }], 'one request per customer run, not per item');
+    const skipped = await d.digest();
+    assert.equal(skipped.items.length, 0); assert.equal(skipped.awaitingTranslation, true);
+    assert.equal(skipped.status, 'skipped'); assert.equal(skipped.reason, 'awaiting_translation');
+  });
   await scenario('gateway STOP racing preparation and a changed allocation version cannot queue stale content', async f => {
     const c = await f.customer('gateway', 'live'), a = await c.item();
     const prepare = f.deps.prepare!;

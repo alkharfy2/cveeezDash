@@ -7,7 +7,7 @@ import { storeFile, purgeFile, SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLE
 import type { SanadBlobStore } from '../storage/blob-store';
 import { buildJobBrief, jobTextHash, type BriefDeps } from './job-brief';
 import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from './store';
-import type { MasterCv } from './types';
+import type { ClauseLang, MasterCv } from './types';
 import { canonical } from './master';
 import { tailorFromMaster, trimForPages, refreshSelection } from './tailor-code';
 import { renderTailoredPdf, maxPagesFor } from './render-master';
@@ -31,6 +31,8 @@ export const SANAD_TAILORED_COLLECTION = 'sanad_tailored';
 export interface TailoredRecord {
   /** Approval snapshot used for translated output; review edits invalidate reads immediately. */
   translationHash?: string | null;
+  /** Set with needs_translation: the language an approved master translation is missing for. */
+  translationLang?: ClauseLang;
   modelLayer?: (ModelLayerResult & { promptVersion: string; selectionHash: string;
     decisions: Record<string, { status: 'used' | 'fell_back'; violations: string[] }> }) | null;
   applicationId: string; allocId: string; allocVersion: number; convId: string; scope: 'live' | 'test';
@@ -224,7 +226,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
       const approvedTranslations = approvedMasterTranslations(doc!, selection.lang);
       const missingTranslation = selection.needsTranslation.some(id => !approvedTranslations[id]);
       if (missingTranslation) {
-        record.status = 'needs_translation'; record.reasons.push('translation');
+        record.status = 'needs_translation'; record.reasons.push('translation'); record.translationLang = selection.lang;
       } else {
         record.translationHash = selection.needsTranslation.length ? sha(canonical(approvedTranslations)) : null;
         const codeSelectionHash = selection.hash;
@@ -289,14 +291,14 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
           if (alloc.channel === 'email') {
             const email = composeEmail({ ...input, answers, masterAnswers: doc!.answers });
             if ('blocked' in email) {
-              if (email.blocked === 'lang_mismatch') { record.status = 'needs_translation'; record.reasons.push('lang_mismatch'); }
+              if (email.blocked === 'lang_mismatch') { record.status = 'needs_translation'; record.reasons.push('lang_mismatch'); record.translationLang = lang; }
               else if (email.blocked === 'subject_unresolved') { record.status = 'needs_review'; record.reasons.push('subject_unresolved'); }
               else block(email.blocked);
             } else { record.email = email; texts.push(email.subject, email.body); }
           } else {
             if (typeof post?.applyUrl !== 'string' || !post.applyUrl) block('missing_apply_url');
             else if (master.sections.name && !usableClause(master.clauses.find(c => c.id === master.sections.name)!, lang, approvedTranslations)) {
-              record.status = 'needs_translation'; record.reasons.push('lang_mismatch');
+              record.status = 'needs_translation'; record.reasons.push('lang_mismatch'); record.translationLang = lang;
             } else { record.kit = { ...composeKit(input), applyUrl: post.applyUrl }; texts.push(record.kit.cover); }
           }
           for (const composed of texts) violations.push(...validateComposed({ composed, master, selection, brief,
@@ -305,7 +307,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
           const selected = new Set(selectedClauseIds(selection.sections));
           const translationNeeded = selection.lang !== lang || master.clauses.some(c => selected.has(c.id) && !usableClause(c, lang, approvedTranslations));
           if (!isBlocked()) {
-            if (translationNeeded) { record.status = 'needs_translation'; record.reasons.push('translation'); }
+            if (translationNeeded) { record.status = 'needs_translation'; record.reasons.push('translation'); record.translationLang = lang; }
             else if (alloc.channel === 'email' && fields.needsAnswer.length) record.status = 'needs_answer';
             if (alloc.channel === 'email' && (brief.flags.includes('field_not_verbatim') || brief.flags.includes('subject_not_verbatim'))) {
               record.status = 'needs_review'; record.reasons.push('requested_field_unverified');

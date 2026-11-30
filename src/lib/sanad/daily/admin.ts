@@ -12,7 +12,7 @@ export function validDailyDay(value: string): boolean {
     && new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) === value;
 }
 const reasons = ['unavailable', 'erased', 'stopped', 'handoff', 'not_active', 'not_opted_in',
-  'gateway_control', 'no_ready_items', 'no_reply', 'nothing_to_say', 'autopilot_disabled'] as const;
+  'gateway_control', 'no_ready_items', 'awaiting_translation', 'no_reply', 'nothing_to_say', 'autopilot_disabled'] as const;
 const count = async (q: Query) => (await q.count().get()).data().count;
 
 /** Aggregations are exact; every display list is capped and projected before it leaves Firestore. */

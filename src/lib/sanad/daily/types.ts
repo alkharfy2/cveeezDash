@@ -15,6 +15,8 @@ export interface Digest {
   messageRef?: string;
   convId: string; ymd: string; createdAtMs: number; subjectId: string; items: DigestItem[];
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
+  /** Build time only: an item was dropped because the master translation is not approved yet. */
+  awaitingTranslation?: true;
 }
 export type DigestSelection = { kind: 'numbers'; numbers: number[] } | { kind: 'all' } | { kind: 'none' };
 /** Approved numbers exclude customer-approved items that still need the team's quality review. */

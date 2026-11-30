@@ -15,7 +15,7 @@ const switches: [DailySwitch, string][] = [['enabled', 'الحلقة اليوم�
   ['autopilotEnabled', 'التقديم التلقائي'], ['statusPageEnabled', 'صفحة حالة العميل'], ['testScope', 'تضمين الاختبارات']];
 const reasons: Record<string, string> = { erased: 'مسح البيانات', stopped: 'إيقاف', handoff: 'مع الفريق',
   not_active: 'غير نشط', not_opted_in: 'بدون موافقة نشطة', gateway_control: 'إيقاف من البوابة',
-  no_ready_items: 'مفيش وظائف جاهزة', no_reply: 'بدون رد جاهز', nothing_to_say: 'مفيش جديد',
+  no_ready_items: 'مفيش وظائف جاهزة', awaiting_translation: 'مستني ترجمة السيرة', no_reply: 'بدون رد جاهز', nothing_to_say: 'مفيش جديد',
   autopilot_disabled: 'التلقائي موقوف', unavailable: 'غير متاح', other: 'سبب آخر' };
 function customerLabel(customer: DailyAdminView['alerts']['items'][number]['customer']) {
   return customer.kind === 'sim' ? `محاكاة: ${customer.label}` : `بوابة: ${customer.gatewayConversationId ?? 'محادثة'} · ${customer.session ?? '—'}`;
