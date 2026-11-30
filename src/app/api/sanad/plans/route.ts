@@ -23,6 +23,7 @@ export const maxDuration = 60;
 function validationArabic(raw: string[], input: unknown, before: SanadPlansConfig): string[] {
   const plans = (input && typeof input === 'object' && 'plans' in input && Array.isArray(input.plans)) ? input.plans : [];
   return raw.map(message => {
+    if (message.startsWith('paymentInstructionsAr')) return 'تعليمات الدفع لازم تكون نص بحد أقصى 2000 حرف';
     if (message.includes('cannot be deleted')) return 'مينفعش تمسح باقة – وقّفها بدل كده';
     const id = message.match(/^Plan (\S+)/)?.[1];
     if (id) return `مينفعش تغيّر مسار باقة "${before.plans.find(p => p.id === id)?.labelAr ?? id}"`;

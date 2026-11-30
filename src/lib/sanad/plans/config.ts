@@ -8,6 +8,7 @@ const integer = (min: number, max: number) => z.number().int().min(min).max(max)
 const tracks = <T extends z.ZodTypeAny>(value: T) => z.object({ accounting: value, engineering: value });
 const schema = z.object({
   version: z.literal(1),
+  paymentInstructionsAr: z.string().trim().max(2000).default(''),
   freePreview: z.object({
     maxExtractionAttempts: integer(1, 20).default(DEFAULT_FREE_PREVIEW_LIMITS.maxExtractionAttempts),
     maxReplacementUploads: integer(0, 20).default(DEFAULT_FREE_PREVIEW_LIMITS.maxReplacementUploads),
@@ -71,4 +72,10 @@ export function priceTextAr(config: SanadPlansConfig, track: SanadTrack | null):
     .sort((a, b) => Number(a.returning) - Number(b.returning))
     .map(p => `• ${p.labelAr}: ${p.priceEgp} جنيه لمدة ${p.durationDays} يوم`);
   return lines.length ? 'سعر الاشتراك في سند:\n' + lines.join('\n') : null;
+}
+/** Unknown tracks must never be offered prices from an unrelated track. */
+export function paymentInstructionsTextAr(config: SanadPlansConfig, track: SanadTrack | null): string | null {
+  if (!track || !config.paymentInstructionsAr.trim()) return null;
+  const price = priceTextAr(config, track);
+  return price ? `${price}\n\n${config.paymentInstructionsAr.trim()}\n\nبعد ما تحوّل ابعت صورة التحويل هنا` : null;
 }

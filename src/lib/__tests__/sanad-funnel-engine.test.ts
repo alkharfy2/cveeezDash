@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { initialFunnelState, step } from '../sanad/funnel/engine';
+import { initialFunnelState, step, upgradeFunnelState } from '../sanad/funnel/engine';
+import { gmailLinkAr } from '../sanad/gmail/commands';
 import * as copy from '../sanad/funnel/copy';
 import { cardTextAr, handoffNoteAr, toMatchProfile } from '../sanad/funnel/profile';
 import type { ExtractedProfile, ExtractOutcome, FunnelInput, FunnelServices, FunnelStage, FunnelState, InboundFile, InboundKind, PreviewResult, StepResult } from '../sanad/funnel/types';
@@ -31,6 +32,7 @@ interface Config {
   forward?: Awaited<ReturnType<FunnelServices['recordForward']>>;
   price?: string | null; shift?: boolean; throws?: (keyof FunnelServices)[];
   controlDelivered?: boolean;
+  paymentInstructions?: string | null; gmail?: boolean; connected?: boolean; gmailReply?: string;
 }
 function fake(config: Config = {}): { services: FunnelServices; calls: { name: keyof FunnelServices; args: unknown[] }[] } {
   const calls: { name: keyof FunnelServices; args: unknown[] }[] = [];
@@ -39,6 +41,10 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     if (config.throws?.includes(name)) throw new Error('service unavailable');
   };
   const services: FunnelServices = {
+    gmailAvailable: () => config.gmail ?? false,
+    async gmailConnected() { touch('gmailConnected'); return config.connected ?? false; },
+    async gmailCommand(...args) { touch('gmailCommand', ...args); return config.gmailReply ?? gmailLinkAr('https://sanad.test/connect/signed-link'); },
+    async paymentInstructionsAr(track) { touch('paymentInstructionsAr', track); return config.paymentInstructions ?? null; },
     async controlQuestionDelivered(...args) { touch('controlQuestionDelivered', ...args); return config.controlDelivered ?? false; },
     async buildMaster() { return { ok: true, hash: 'approved-master', version: 1,
       document: { fileId: 'private-master', fileName: 'CV.pdf', mimeType: 'application/pdf', caption: copy.MASTER_CAPTION } }; },
@@ -98,6 +104,122 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  // Conversation-help migration is additive, and the fallback throttle survives reloads and recognised turns.
+  {
+    const s = state('active'); s.unknownCount = 1; s.paid = { activationId: 'paid', atMs: 1, by: 'staff' };
+    const { activeHelpAtMs: _help, gmailConnectLinkAtMs: _link, payment: _payment, ...old } = s;
+    const migrated = upgradeFunnelState(old as FunnelState);
+    assert.equal(migrated.activeHelpAtMs, null); assert.equal(migrated.gmailConnectLinkAtMs, null); assert.equal(migrated.payment, null);
+    assert.deepEqual(migrated.consent, s.consent); assert.deepEqual(migrated.paid, s.paid);
+    const f = fake(); let r = await run(migrated, inbound('مش واضح'), f);
+    assert.equal(text(r), copy.ACTIVE_HELP); const sentAt = r.state.activeHelpAtMs!;
+    for (let i = 0; i < 5; i++) { r = await run(structuredClone(r.state), inbound('مش واضح'), f); assert.equal(r.replies.length, 0); assert.equal(r.handoff, null); }
+    r = await run(r.state, inbound('في حاجة تانية المفروض اعملها ولا دلوقتي ايه اللي هيحصل ؟'), f);
+    assert.equal(text(r), copy.NEXT_STEPS + '\n' + copy.GMAIL_CONNECT_HINT);
+    r = await run(r.state, inbound('مش واضح'), f); assert.equal(r.replies.length, 0);
+    clock = sentAt + 6 * 60 * 60_000 - 1;
+    r = await run(r.state, inbound('مش واضح'), f); assert.equal(text(r), copy.ACTIVE_HELP);
+    const connected = await run(r.state, inbound('مساعدة'), fake({ connected: true }));
+    assert.equal(text(connected), copy.NEXT_STEPS); noAi(f);
+    for (const stage of ['stopped', 'active'] as const) {
+      const barrier = state(stage); if (stage === 'active') barrier.owner = 'human';
+      assert.equal((await run(barrier, inbound('مساعدة'), fake())).replies.length, 0);
+    }
+  }
+  // Gmail link precedes the master review in the same turn and never becomes a numbered question.
+  for (const connected of [false, true]) {
+    const s = state('onboarding'); s.paid = { activationId: 'paid', atMs: 1, by: 'staff' };
+    s.profile = structuredClone(extracted); s.profileConfirmedAtMs = 3;
+    s.onboarding = { step: 'apply_consent', retries: 0, answers: {} };
+    const f = fake({ gmail: true, connected }); f.services.masterApproved = async () => null;
+    const r = await run(s, inbound('1'), f);
+    assert.equal(r.state.stage, 'cv_review'); assert.equal(count(f, 'gmailCommand'), connected ? 0 : 1);
+    assert.equal(r.replies[connected ? 0 : 1].kind, 'document');
+    if (!connected) {
+      assert.equal(r.replies[0].kind === 'text' && r.replies[0].text, gmailLinkAr('https://sanad.test/connect/signed-link'));
+      assert.equal(r.state.gmailConnectLinkAtMs, clock);
+      assert.equal((f.calls.find(c => c.name === 'gmailCommand')!.args[1] as { decision: string }).decision, 'granted');
+    }
+    const offered = { ...r.state, master: { ...r.state.master!, offered: { hash: 'approved-master', version: 1, sentAtMs: clock } } };
+    f.services.masterApproved = async () => ({ hash: 'approved-master', version: 1 });
+    const done = await run(offered, inbound('1'), f);
+    assert.equal(done.state.stage, 'active'); assert.equal(text(done), copy.ONBOARDING_DONE);
+    assert.equal(count(f, 'gmailCommand'), connected ? 0 : 1);
+    for (const patch of [{ gmail: false }, { gmail: true }]) {
+      const refused = fake(patch); const no = await run(s, inbound('2'), refused);
+      assert.equal(count(refused, 'gmailCommand'), 0); assert.equal(no.state.applyConsent?.decision, 'refused');
+    }
+    const unavailable = fake({ gmail: false }); await run(s, inbound('1'), unavailable); assert.equal(count(unavailable, 'gmailCommand'), 0);
+    const failed = fake({ gmail: true, gmailReply: 'الربط غير متاح' }); const fallback = await run(s, inbound('1'), failed);
+    assert.equal(fallback.state.gmailConnectLinkAtMs, null); assert.ok(text(fallback).includes(copy.GMAIL_CONNECT_HINT));
+  }
+  // Configured payment stays with Sanad until a receipt/second payment claim; legacy handoffs remain intact.
+  {
+    const offer = 'سعر الاشتراك في سند:\n• سند محاسبين: 500 جنيه لمدة 30 يوم\n\nحوّل على وسيلة الدفع المحددة\n\nبعد ما تحوّل ابعت صورة التحويل هنا';
+    const s = state('paywall'); s.profile = structuredClone(extracted); s.awaiting = 'pitch';
+    for (const command of ['اشترك', 'اه', '1', 'تمام', 'ازاي ادفع']) {
+      const f = fake({ paymentInstructions: offer }); const r = await run(s, inbound(command), f);
+      assert.equal(text(r), offer); assert.equal(r.state.owner, 'sanad'); assert.equal(r.state.stage, 'paywall');
+      assert.equal(r.handoff, null); assert.equal(r.state.awaiting, null); assert.equal(r.state.payment?.awaitingReceipt, true); noAi(f);
+      const ack = await run(r.state, inbound('تمام'), f); assert.equal(ack.replies.length, 0, 'receipt request is not another pitch');
+    }
+    const f = fake({ paymentInstructions: offer }); let r = await run(s, inbound('دفعت'), f);
+    assert.equal(text(r), copy.PAYMENT_SCREENSHOT); assert.equal(r.state.payment?.screenshotAsked, true);
+    r = await run(r.state, inbound('اشترك'), f); assert.equal(r.state.payment?.screenshotAsked, true);
+    r = await run(structuredClone(r.state), inbound('حوّلت'), f); assert.equal(r.handoff?.reason, 'payment'); assert.equal(r.handoff?.priority, 'high');
+    assert.equal((await run(r.state, inbound('دفعت'), f)).replies.length, 0);
+    for (const kind of ['image', 'pdf'] as const) {
+      const f = fake({ paymentInstructions: offer }); const upload = file(kind, { pages: null });
+      const receipt = await run(s, inbound('', kind, upload), f);
+      assert.equal(receipt.handoff?.reason, 'payment'); assert.equal(receipt.handoff?.priority, 'high');
+      assert.equal(text(receipt), copy.PAYMENT_RECEIVED); assert.deepEqual(receipt.purgeFileIds, []); noAi(f);
+      const captionStop = await run(s, inbound('وقف', kind, upload), f); assert.equal(captionStop.state.stage, 'stopped'); assert.equal(captionStop.handoff, null);
+    }
+    for (const kind of ['voice', 'file'] as const) assert.equal((await run(s, inbound('', kind), fake({ paymentInstructions: offer }))).handoff?.reason, 'paywall_media');
+    for (const command of ['اشترك', 'ازاي ادفع', 'دفعت']) assert.ok((await run(s, inbound(command), fake())).handoff);
+    const longCv = 'محاسب خبرة في الإدارة المالية ودفعت رسوم الدراسة وبشتغل على Excel. '.repeat(6);
+    const long = await run(s, inbound(longCv), fake({ paymentInstructions: offer })); assert.equal(long.handoff, null); assert.equal(long.state.payment, null);
+    const activated = await run({ ...s, payment: { awaitingReceipt: true, screenshotAsked: true } }, { kind: 'activated', activationId: 'manual', by: 'staff', atMs: ++clock }, f);
+    assert.equal(activated.state.payment, null); assert.equal(activated.state.stage, 'onboarding');
+  }
+  // Payment instructions never move an entitled subscriber out of their current stage.
+  for (const stage of ['active', 'onboarding', 'card', 'editing', 'cv_review', 'awaiting_cv', 'collecting', 'paywall', 'consent'] as const) {
+    for (const [command, reason] of [['دفعت', 'payment'], ['ازاي ادفع', 'payment'], ['ازاي ادفع التجديد', 'payment'], ['اشترك', 'subscribe']] as const) {
+      const s = state(stage); s.profile = structuredClone(extracted);
+      s.paid = { activationId: 'entitled', atMs: 1, by: 'staff' };
+      s.onboarding = { step: 'salary', retries: 0, answers: {} };
+      const f = fake({ paymentInstructions: 'تعليمات دفع مفعّلة' });
+      const r = await run(s, inbound(command), f);
+      assert.equal(r.handoff?.reason, reason, `${stage}: ${command}`);
+      assert.equal(r.state.stage, stage); assert.equal(r.state.owner, 'human');
+      assert.equal(r.state.payment, null); assert.equal(count(f, 'paymentInstructionsAr'), 0);
+      assert.equal(text(r), copy.handoffLineAr(reason, true)); noAi(f);
+    }
+  }
+  for (const stage of ['onboarding', 'card', 'cv_review'] as const) {
+    const s = state(stage); s.profile = structuredClone(extracted);
+    const f = fake({ paymentInstructions: 'تعليمات دفع مفعّلة' });
+    const r = await run(s, inbound('اشترك'), f);
+    assert.equal(r.handoff?.reason, 'subscribe'); assert.equal(r.state.stage, stage);
+    assert.equal(r.state.payment, null); assert.equal(count(f, 'paymentInstructionsAr'), 0);
+  }
+  for (const entitled of [false, true]) {
+    const s = state('paywall'); s.profile = structuredClone(extracted);
+    s.paid = { activationId: 'paid', atMs: 1, by: 'staff' };
+    if (!entitled) s.expiredAtMs = 2;
+    const f = fake({ paymentInstructions: 'تعليمات دفع مفعّلة' });
+    const claimed = await run(s, inbound('دفعت'), f);
+    assert.equal(claimed.state.stage, 'paywall');
+    assert.equal(claimed.handoff?.reason ?? null, entitled ? 'payment' : null);
+    assert.equal(text(claimed), entitled ? copy.handoffLineAr('payment', true) : copy.PAYMENT_SCREENSHOT);
+    assert.equal(claimed.state.payment?.awaitingReceipt ?? false, !entitled);
+    for (const kind of ['image', 'pdf'] as const) {
+      const receipt = await run(s, inbound('', kind, file(kind)), f);
+      assert.equal(receipt.handoff?.reason, entitled ? 'paywall_media' : 'payment');
+      assert.equal(text(receipt), entitled ? copy.handoffLineAr('paywall_media', true) : copy.PAYMENT_RECEIVED);
+    }
+  }
+  console.log('✓ payment instructions apply only to non-entitled paywall customers; subscribers retain their stage and legacy handoff');
   // EXT-1: injected female output is displayed but cannot skip military before confirmation.
   {
     const mistaken = { ...structuredClone(extracted), gender: 'female' as const, militaryStatus: 'not_applicable' as const };
@@ -982,7 +1104,7 @@ async function main(): Promise<void> {
     const originalFacts = extracted.facts; assert.deepEqual(r.state.profile!.facts.map((p) => p.valueAr), originalFacts.map((p) => p.valueAr));
     let active = await run(r.state, inbound('hello'), f); assert.equal(text(active), copy.ACTIVE_ACK);
     active = await run(active.state, inbound('شكرا'), f); assert.equal(active.replies.length, 0);
-    active = await run(active.state, inbound('hello again'), f); assert.equal(active.replies.length, 0);
+    active = await run(active.state, inbound('hello again'), f); assert.equal(text(active), copy.ACTIVE_HELP);
     active = await run(active.state, inbound('', 'image', file('image')), f); assert.equal(text(active), copy.FORWARD_ACK);
     active = await run(active.state, inbound('دفعت'), f); assert.equal(active.handoff?.reason, 'payment');
     const subscribe = await run(r.state, inbound('اشترك'), f); assert.equal(subscribe.handoff?.reason, 'subscribe');
@@ -1079,16 +1201,29 @@ async function main(): Promise<void> {
     }
   }
   {
-    // A forwarded post that mentions a payment method goes to a human (payment intents first, V4).
+    // V4: payment wording inside an active job-post forward always goes to a human first.
     const f = fake();
     const r = await run(state('active'), inbound(forwardedPost + ' والمرتب بيتحول فودافون كاش'), f);
     assert.equal(count(f, 'recordForward'), 0); assert.equal(r.handoff?.reason, 'payment');
+    for (const paid of [false, true]) for (const marker of ['فيزا', 'ايصال']) {
+      const s = state('active');
+      if (paid) s.paid = { activationId: 'subscriber', atMs: 1, by: 'staff' };
+      const f = fake({ paymentInstructions: 'تعليمات دفع مفعّلة' });
+      f.services.replyToDaily = async () => { throw new Error('V4 must precede daily replies'); };
+      const long = `${forwardedPost.repeat(3)} ${marker} الخطوة الجاية`;
+      assert(long.length > 300);
+      const payment = await run(s, inbound(long), f);
+      assert.equal(payment.handoff?.reason, 'payment'); assert.equal(payment.handoff?.priority, 'high');
+      assert.equal(payment.state.stage, 'active'); assert.equal(payment.state.payment, null);
+      assert.equal(text(payment), copy.handoffLineAr('payment', true));
+      assert.equal(count(f, 'recordForward'), 0); assert.equal(count(f, 'paymentInstructionsAr'), 0);
+    }
   }
   {
     const f = fake(); let r = await run(state('active'), inbound('شكرا'), f);
     assert.equal(text(r), ''); assert.equal(count(f, 'recordForward'), 0);
     r = await run(r.state, inbound('عامل ايه'), f); assert.equal(text(r), copy.ACTIVE_ACK);
-    r = await run(r.state, inbound('عامل ايه'), f); assert.equal(text(r), '');
+    r = await run(r.state, inbound('عامل ايه'), f); assert.equal(text(r), copy.ACTIVE_HELP);
     assert.equal(count(f, 'recordForward'), 0);
     for (const command of ['دفعت', 'اشترك']) {
       const paymentFake = fake();

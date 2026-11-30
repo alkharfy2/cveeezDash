@@ -1,4 +1,4 @@
-import { readSanadPlans, priceTextAr } from '../plans/config';
+import { readSanadPlans, priceTextAr, paymentInstructionsTextAr } from '../plans/config';
 import type { FreePreviewLimits } from '../plans/types';
 import type { Firestore } from 'firebase-admin/firestore';
 import { DEFAULT_CAPS, type BudgetPool } from '../budget/ledger';
@@ -17,6 +17,7 @@ import { summaryForTurn } from '../daily/summary-store';
 import { replyToDaily } from '../daily/replies';
 import { gmailAvailable, gmailCommandReply } from '../gmail/commands';
 import type { GmailConfig } from '../gmail/config';
+import { readGmailToken } from '../gmail/oauth';
 import { gatewayMessageRef } from '../gateway/ids';
 import * as copy from './copy';
 
@@ -33,6 +34,8 @@ export interface FunnelServicesContext {
   gate?: typeof import('../cv/pdf-gate').checkCvPdf;
   /** Tests inject a Gmail config (loopback Google + fake KEK); undefined = read env. */
   gmail?: GmailConfig | null;
+  /** The runner's currently held turn lease, used only to issue the same-turn consent link. */
+  turnLeaseOwner?: string;
 }
 export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices {
   const { db, env, nowMs, convId, numberHash, subjectId, blobStore } = ctx;
@@ -66,7 +69,13 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
         && (!quotedRef || !!question.providerMessageId
           && quotedRef === gatewayMessageRef(question.session, question.providerMessageId, env));
     },
-    gmailCommand: kind => gmailCommandReply(db, convId, kind, { nowMs, env, ...(ctx.gmail !== undefined ? { config: ctx.gmail } : {}) }),
+    gmailCommand: (kind, applyConsent) => gmailCommandReply(db, convId, kind, { nowMs, env,
+      ...(ctx.gmail !== undefined ? { config: ctx.gmail } : {}),
+      ...(applyConsent && ctx.turnLeaseOwner ? { applyConsentTurn: { consent: applyConsent, leaseOwner: ctx.turnLeaseOwner, subjectId } } : {}) }),
+    gmailConnected: async () => {
+      const token = await readGmailToken(db, convId);
+      return token?.status === 'connected' && token.subjectId === subjectId;
+    },
     gmailAvailable: () => ctx.gmail !== undefined ? !!ctx.gmail : gmailAvailable(env),
     summary: id => summaryForTurn(db, convId, id, nowMs),
     replyToDaily: (text, inboundAtMs, inboundId, quotedRef) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, quotedRef, env }),
@@ -105,6 +114,9 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     },
     async priceTextAr(track) {
       try { return priceTextAr(await readPlans(), track); } catch { return null; }
+    },
+    async paymentInstructionsAr(track) {
+      return paymentInstructionsTextAr(await readPlans(), track);
     },
     moderatorActive: () => ctx.moderatorActive(), profileId: () => convId,
   };

@@ -68,6 +68,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     // replies FREE_BUSY). The provider ladder already falls through a throwing provider to the next one, so a
     // throw must never abort the turn: that would discard a fallback's good answer and retry it forever.
     result = await step(state, req.input, buildFunnelServices({ ...deps, transport: req.transport, env, nowMs, convId, numberHash,
+      turnLeaseOwner: owner,
       subjectId: stored.subjectId, moderatorActive: deps.moderatorActive ?? (async () =>
         (await conversationRef(deps.db, convId).get()).data()?.sim?.moderatorActive !== false) }));
     // Simulator returns the document directly; gateway delivery is recorded by the dispatcher.

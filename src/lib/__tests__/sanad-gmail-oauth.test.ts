@@ -1,12 +1,23 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { readGmailConfig, sameOriginForm } from '../sanad/gmail/config';
-import { browserContext, exactScopes, idTokenClaims, normaliseScopes, ownerKindOf, pkceVerifier, SANAD_GMAIL_SCOPES, staffOwnerId } from '../sanad/gmail/oauth';
+import { browserContext, exactScopes, idTokenClaims, normaliseScopes, ownerKindOf, pkceVerifier, SANAD_GMAIL_SCOPES, staffOwnerId, gmailConnectSkipReason } from '../sanad/gmail/oauth';
+import { initialFunnelState } from '../sanad/funnel/engine';
 import { gmailConnectRequest, gmailDisconnectRequest, isStopRequest } from '../sanad/funnel/grammar';
 import { FAKE_CLIENT_ID, fakeIdToken, fakeKek, FULL_SCOPE } from './sanad-gmail-fixtures';
 
 // C2 (L1): scope set, embedded browsers, id_token claims, owner ids, config validation.
 const nowMs = Date.parse('2026-11-24T12:00:00Z');
+for (const stage of ['active', 'onboarding', 'cv_review', 'card', 'awaiting_cv', 'collecting'] as const) {
+  const s = { ...initialFunnelState({ nowMs }), stage, paid: { activationId: 'paid', atMs: nowMs, by: 'staff' },
+    consent: { version: 'test', atMs: nowMs, inboundId: 'consent', reply: '1' } };
+  assert.equal(gmailConnectSkipReason(s), null, stage);
+  for (const patch of [{ paid: null }, { consent: null }, { expiredAtMs: nowMs }, { stoppedAtMs: nowMs },
+    { erasureRequestedAtMs: nowMs }, { owner: 'human' as const }, { pendingControl: { kind: 'stop' as const, inboundId: 'pending', atMs: nowMs, resumeStage: stage } }]) {
+    assert.notEqual(gmailConnectSkipReason({ ...s, ...patch }), null, `${stage}: ${JSON.stringify(patch)}`);
+  }
+  for (const barrier of ['stopped', 'erased', 'confirming_control', 'paywall', 'new', 'refused'] as const) assert.notEqual(gmailConnectSkipReason({ ...s, stage: barrier }), null, barrier);
+}
 
 assert.deepEqual(normaliseScopes(FULL_SCOPE), [...SANAD_GMAIL_SCOPES]);
 assert(exactScopes(FULL_SCOPE));

@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, validatePlansUpdate } from '../sanad/plans/config';
+import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, validatePlansUpdate } from '../sanad/plans/config';
 import { appendFreePeriod, applyPaidPeriod, DAY_MS, expiryDecision, guarantee2Due, guaranteePeriod } from '../sanad/plans/subscription';
 import { guaranteeTypeFor } from '../sanad/plans/types';
 
@@ -14,6 +14,15 @@ assert.deepEqual(parseSanadPlansConfig(config()), { ok: true, config: config() }
 // Free-preview defaults keep old stored plans documents backward compatible.
 const { freePreview: _preview, ...legacyConfig } = config();
 assert.deepEqual(parseSanadPlansConfig(legacyConfig), { ok: true, config: config() });
+const { paymentInstructionsAr: _instructions, ...oldPaymentConfig } = config();
+assert.deepEqual(parseSanadPlansConfig(oldPaymentConfig), { ok: true, config: config() });
+for (const invalid of [null, 123, true, 'a'.repeat(2001)]) assert.equal(parseSanadPlansConfig({ ...config(), paymentInstructionsAr: invalid }).ok, false);
+const instructions = parseSanadPlansConfig({ ...config(), paymentInstructionsAr: '  حوّل على وسيلة الدفع المحددة\nواحتفظ بالإيصال  ' });
+assert(instructions.ok); assert.equal(instructions.config.paymentInstructionsAr, 'حوّل على وسيلة الدفع المحددة\nواحتفظ بالإيصال');
+assert.equal(paymentInstructionsTextAr(config(), 'engineering'), null);
+assert.equal(paymentInstructionsTextAr(instructions.config, null), null);
+assert.equal(paymentInstructionsTextAr(instructions.config, 'accounting'), null);
+assert.equal(paymentInstructionsTextAr(instructions.config, 'engineering'), priceTextAr(config(), 'engineering') + '\n\nحوّل على وسيلة الدفع المحددة\nواحتفظ بالإيصال\n\nبعد ما تحوّل ابعت صورة التحويل هنا');
 assert.deepEqual(config().freePreview, {
   maxExtractionAttempts: 2, maxReplacementUploads: 1, llmMonthlyMicroUsd: 10_000_000, jsearchMonthlyRequests: 60,
 });

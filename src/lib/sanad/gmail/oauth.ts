@@ -15,6 +15,9 @@ import { resolveSanadRuntime, SANAD_RUNTIME_DOC } from '../config';
 import { digestSkipReason } from '../daily/store';
 import { hmacId, sanadIdKey } from '../funnel/ids';
 import type { Conversation } from '../funnel/store';
+import type { ConsentSnapshot, FunnelState } from '../funnel/types';
+import { APPLY_CONSENT_VERSION } from '../funnel/types';
+import { parseApplyConsent } from '../funnel/onboarding';
 import { parseMailbox } from '../jobs/verify';
 import { sanadLog } from '../redact';
 import { deriveFromLinkKey, mintSignedLinkToken, validLinkId, verifySignedLinkToken, type SignedLinkKind } from '../signed-link';
@@ -110,16 +113,34 @@ async function runtimeOk(db: Firestore, tx: Transaction, env: Env): Promise<bool
   return r.enabled && !r.killed;
 }
 type Eligible = { ok: true; subjectId: string | null } | { ok: false; reason: string };
-/** Customers: an active, paid, opted-in Sanad conversation that granted apply consent. Reads only. */
-async function eligibility(db: Firestore, tx: Transaction, ownerId: string): Promise<Eligible> {
+export interface ApplyConsentTurn {
+  leaseOwner: string; subjectId: string; consent: ConsentSnapshot & { decision: 'granted' };
+}
+/** Connecting is allowed during paid onboarding/review too; sending still requires active. */
+export function gmailConnectSkipReason(state: FunnelState): string | null {
+  if (state.pendingControl) return 'pending_control';
+  const skip = digestSkipReason(state);
+  return skip === 'not_active' && ['onboarding', 'cv_review', 'card', 'editing', 'awaiting_cv', 'collecting'].includes(state.stage)
+    ? digestSkipReason({ ...state, stage: 'active' }) : skip;
+}
+/** Reads only. Same-turn consent can issue a link, but start/callback require the committed consent. */
+async function eligibility(db: Firestore, tx: Transaction, ownerId: string, turn?: ApplyConsentTurn, nowMs = 0): Promise<Eligible> {
   const kind = ownerKindOf(ownerId);
   if (kind === 'staff') return { ok: true, subjectId: null };
   if (kind !== 'customer') return { ok: false, reason: 'invalid_owner' };
   const conv = (await tx.get(db.doc(`sanad_conversations/${ownerId}`))).data() as Conversation | undefined;
   if (!conv || conv.purge || !validSubjectKey(conv.subjectId) || conv.revokedSubjects.includes(conv.subjectId)) return { ok: false, reason: 'no_conversation' };
-  const skip = digestSkipReason(conv.state);
+  const skip = gmailConnectSkipReason(conv.state);
   if (skip) return { ok: false, reason: skip };
-  if (conv.state.applyConsent?.decision !== 'granted') return { ok: false, reason: 'no_apply_consent' };
+  if (conv.state.applyConsent?.decision !== 'granted') {
+    const parsed = turn ? parseApplyConsent(turn.consent.reply) : null;
+    if (!turn || conv.state.stage !== 'onboarding' || conv.state.onboarding?.step !== 'apply_consent'
+      || conv.subjectId !== turn.subjectId || !conv.lease || conv.lease.owner !== turn.leaseOwner || conv.lease.untilMs <= nowMs
+      || turn.consent.version !== APPLY_CONSENT_VERSION || !turn.consent.inboundId || turn.consent.decision !== 'granted'
+      || !Number.isFinite(turn.consent.atMs) || turn.consent.atMs > nowMs || !parsed?.ok || parsed.value !== 'granted') {
+      return { ok: false, reason: 'no_apply_consent' };
+    }
+  }
   if ((await tx.get(db.doc(`${SANAD_FILE_SUBJECTS_COLLECTION}/${conv.subjectId}`))).data()?.revoked === true) return { ok: false, reason: 'revoked' };
   return { ok: true, subjectId: conv.subjectId };
 }
@@ -128,14 +149,14 @@ function event(db: Firestore, tx: Transaction, ownerId: string, kind: string, no
 }
 
 /** A fresh connect link; the previous live link of this owner stops working. Null when not allowed. */
-export async function issueConnectLink(db: Firestore, ownerId: string, opts: { env?: Env; nowMs: number; config: GmailConfig }): Promise<string | null> {
+export async function issueConnectLink(db: Firestore, ownerId: string, opts: { env?: Env; nowMs: number; config: GmailConfig; applyConsentTurn?: ApplyConsentTurn }): Promise<string | null> {
   const env = opts.env ?? process.env, kind = ownerKindOf(ownerId), now = opts.nowMs;
   if (!kind) return null;
   try {
     const linkId = randomBytes(32).toString('base64url'), token = mintSignedLinkToken(LINK_KIND, linkId, CONNECT_LINK_TTL_SECONDS, env, now);
     const issued = await db.runTransaction(async tx => {
       const headRef = db.doc(`${OAUTH.heads}/${ownerId}`);
-      const [ok, eligible, head] = [await runtimeOk(db, tx, env), await eligibility(db, tx, ownerId), await tx.get(headRef)];
+      const [ok, eligible, head] = [await runtimeOk(db, tx, env), await eligibility(db, tx, ownerId, opts.applyConsentTurn, now), await tx.get(headRef)];
       if (!ok || !eligible.ok) return false;
       const previousId = head.data()?.linkId;
       const previous = typeof previousId === 'string' && validLinkId(previousId) ? await tx.get(db.doc(`${OAUTH.links}/${previousId}`)) : null;

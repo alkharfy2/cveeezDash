@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { cardReply, collectDone, controlConfirmationReply, controlMention, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
-import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport } from '../sanad/funnel/grammar';
+import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim } from '../sanad/funnel/grammar';
 
 const words = (s: string): string[] => s.split(' · ');
 function variants(s: string): string[] {
@@ -15,6 +15,20 @@ function check<T>(fn: (text: string) => T, cases: string, expected: T, phrase = 
     if (phrase) assert.equal(fn(`لو سمحت ${text} يا فندم`), expected, text);
   }
 }
+
+check(nextStepsRequest, 'ايه اللي هيحصل · اعمل ايه · المفروض اعمل ايه · مساعدة · ازاي بيشتغل · الخطوة الجاية', true, true);
+assert(nextStepsRequest('في حاجة تانية المفروض اعملها ولا دلوقتي ايه اللي هيحصل ؟'));
+for (const claim of ['دفعت', 'حوّلت', 'حولتلكم', 'دفعت لو سمحت', 'انا دفعت', 'تم التحويل']) {
+  assert(paymentClaim(claim), claim); assert.equal(paywallIntent(claim), 'payment');
+}
+for (const other of ['ازاي ادفع', 'لسه مدفعتش', 'مش حولت', 'دفعت ❌', 'مطلوب محاسب']) assert(!paymentClaim(other), other);
+const postWithPayment = 'مطلوب محاسب للعمل بالقاهرة بخبرة ثلاث سنوات وإجادة Excel. للتقديم ارسل CV إلى hr@synthetic.test بدون رسوم أو ايصال. الخطوة الجاية مقابلة';
+for (const text of [postWithPayment, 'محاسب خبرة في الإدارة المالية ودفعت رسوم الدراسة وبشتغل على Excel. '.repeat(6)]) {
+  assert(!paymentClaim(text)); assert(!nextStepsRequest(text));
+}
+assert(looksLikeJobPost(postWithPayment));
+assert.equal(paywallIntent(postWithPayment), 'payment', 'active V4 checks payment words inside a job post');
+assert.equal(paywallIntent(postWithPayment.repeat(3) + ' فيزا'), 'payment', 'active V4 has no text-length or job-post exclusion');
 
 async function main(): Promise<void> {
   for (const marker of ['👎', '❌', '✖', '✖️', '🚫', '⛔', '🙅', '👎🏽', '🙅🏿‍♀️']) {

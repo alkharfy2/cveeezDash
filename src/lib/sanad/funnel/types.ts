@@ -231,6 +231,10 @@ export interface FunnelState {
   lastGenuineInboundMs: number | null;
   /** Consecutive replies the current stage couldn't classify (reset on any recognised reply). */
   unknownCount: number;
+  /** Persisted fallback-menu throttle, independent of recognised replies resetting unknownCount. */
+  activeHelpAtMs: number | null;
+  gmailConnectLinkAtMs: number | null;
+  payment: { awaitingReceipt: boolean; screenshotAsked: boolean } | null;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
   awaiting: 'pitch' | null;
   pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;
@@ -373,8 +377,9 @@ export interface FunnelServices {
   /** Confirm only a reply after this question was delivered, optionally quoting that same question. */
   controlQuestionDelivered?(pending: NonNullable<FunnelState['pendingControl']>, atMs: number, quotedRef?: string): Promise<boolean>;
   /** Phase C: «اربط الإيميل» / «افصل الإيميل». Returns the reply text. */
-  gmailCommand?(kind: 'connect' | 'disconnect'): Promise<string>;
-  /** Phase C: a Gmail client + KMS are configured (the onboarding-done reply then names «اربط الإيميل»). */
+  gmailCommand?(kind: 'connect' | 'disconnect', applyConsent?: ConsentSnapshot & { decision: 'granted' }): Promise<string>;
+  gmailConnected?(): Promise<boolean>;
+  /** Phase C: a Gmail client + KMS are configured. */
   gmailAvailable?(): boolean;
   summary?(summaryId: string): Promise<import('../daily/types').Summary | null>;
   replyToDaily?(text: string, inboundAtMs: number, inboundId: string, quotedRef?: string): Promise<import('../daily/replies').DailyReply | null>;
@@ -410,6 +415,8 @@ export interface FunnelServices {
   markPreviewUsed(result: { status: 'shown' | 'none'; vacancyIds: string[] }): Promise<void>;
   /** Active priced plans for the customer's track (both tracks when unknown). */
   priceTextAr(track: SanadTrack | null): Promise<string | null>;
+  /** Full track prices + owner instructions + receipt request, or null for the legacy staff flow. */
+  paymentInstructionsAr?(track: SanadTrack | null): Promise<string | null>;
   /** Is a moderator on shift now (decides the handoff line, E3)? */
   moderatorActive(): Promise<boolean>;
   /** Opaque, stable id for the match profile (no '|'). */

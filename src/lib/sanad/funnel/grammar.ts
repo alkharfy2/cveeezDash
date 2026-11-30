@@ -115,6 +115,13 @@ const phrase = (text: string, entries: readonly string[]): boolean => {
   return entries.some((entry) => padded.includes(` ${entry} `));
 };
 
+const nextSteps = list('ايه اللي هيحصل · ايه الي هيحصل · اعمل ايه · المفروض اعمل ايه · مساعدة · ازاي بيشتغل · الخطوة الجاية · ايه الخطوة الجاية · what happens now · help');
+export const nextStepsRequest = (text: string): boolean => text.trim().length < 160
+  && !looksLikeJobPost(text) && phrase(text, nextSteps);
+
+const paidClaims = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · انا دفعت · انا حولت · تم التحويل');
+export const paymentClaim = (text: string): boolean => text.trim().length < 80 && !negativeMarker.test(text) && exact(text, paidClaims);
+
 const jobPostWords = list('مطلوب · وظيفه · وظائف · فرصه عمل · فرصه شغل · للتقديم · التقديم · ارسال السيره الذاتيه · ابعت cv · ارسل cv · hiring · we are hiring · vacancy · job opening · required · requirements · apply · send your cv · send cv · المتطلبات · الشروط');
 export function looksLikeJobPost(text: string): boolean {
   if (text.trim().length < 80) return false;
@@ -222,6 +229,8 @@ export const isCourtesy = (text: string): boolean => courtesyEmoji.has(text.trim
 const acknowledgement = list('تمام · ماشي · اوك · ok · حاضر · طيب');
 export const isAcknowledgement = (text: string): boolean => exact(text, acknowledgement);
 export function paywallIntent(text: string): 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
+  // Active V4 checks every text, including long forwards; intake callers apply their own bounds.
+  if (paymentClaim(text)) return 'payment';
   if (phrase(text, payment)) return 'payment';
   const price = phrase(text, prices) || exact(text, barePrice);
   // The noun in «سعر الاشتراك» is a price question, not a request to subscribe.

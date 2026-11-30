@@ -12,6 +12,7 @@ import { apiFetch } from '@/lib/api-client';
 type Track = 'engineering' | 'accounting';
 interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; active: boolean }
 interface Config {
+  paymentInstructionsAr: string;
   freePreview: { maxExtractionAttempts: number; maxReplacementUploads: number; llmMonthlyMicroUsd: number; jsearchMonthlyRequests: number };
   version: 1; plans: Plan[]; seats: Record<Track, number | null>;
   guarantee: { target: Record<Track, number>; extendStepDays: number; guarantee2ApprovedSends: number };
@@ -165,6 +166,12 @@ export default function SanadPlansPage() {
             <Button size="sm" variant="outline" onClick={() => addPlan('accounting')}>إضافة باقة محاسبين</Button>
           </div>
           <p className="text-xs text-muted-foreground">السعر بيتسجّل وقت التفعيل؛ تغييره مش بيغيّر اشتراكات اتفعّلت قبل كده. الباقة مبتتمسحش — وقّفها بدل كده.</p>
+          <label className="block space-y-1">
+            <span className="text-sm">تعليمات الدفع</span>
+            <textarea className={field} rows={5} maxLength={2000} value={draft.paymentInstructionsAr}
+              onChange={e => setDraft(d => d && { ...d, paymentInstructionsAr: e.target.value })} />
+          </label>
+          <p className="text-xs text-muted-foreground">سند هيبعت التعليمات مع سعر باقات تخصص العميل ويطلب صورة التحويل. لو الحقل فاضي أو السعر مش متحدد، هيحوّل للفريق. تأكيد الدفع وتفعيل الاشتراك مسؤولية الفريق.</p>
         </CardContent>
       </Card>
       <div className="grid min-w-0 gap-5 md:grid-cols-2">

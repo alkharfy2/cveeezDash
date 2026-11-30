@@ -17,6 +17,7 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
   return {
     version: FUNNEL_STATE_VERSION, stage: 'new', owner: 'sanad', synthetic: opts.synthetic ?? false,
     startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null, pendingControl: null,
+    activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null,
     consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, preview: null,
     handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
   };
@@ -30,7 +31,9 @@ export function upgradeFunnelState(state: FunnelState): FunnelState {
   if (clone.profileDemographics === undefined && clone.profile?.gender === 'female'
     && clone.onboarding?.answers.militaryStatus === 'not_applicable') clone.onboarding.answers.militaryStatus = null;
   clone.profileDemographics ??= null;
-  return { ...clone, version: FUNNEL_STATE_VERSION, pendingControl: clone.pendingControl ?? null, autopilot: clone.autopilot ?? null, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
+  return { ...clone, version: FUNNEL_STATE_VERSION, activeHelpAtMs: clone.activeHelpAtMs ?? null,
+    gmailConnectLinkAtMs: clone.gmailConnectLinkAtMs ?? null, payment: clone.payment ?? null,
+    pendingControl: clone.pendingControl ?? null, autopilot: clone.autopilot ?? null, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
 }
 
 /** Catch only the invocation boundary: engine/programming errors must still surface. */
@@ -93,7 +96,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     result.purgeFileIds = [...new Set(result.purgeFileIds)];
     s.cvParts = [];
   };
-  async function handoff(reason: HandoffReason): Promise<void> {
+  async function handoff(reason: HandoffReason, text?: string): Promise<void> {
     const resumeStage = s.stage;
     s.owner = 'human';
     s.unknownCount = 0;
@@ -101,7 +104,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (copy.CV_HANDOFF_REASONS.includes(reason)) purgePending();
     // Ad leads need no shift lookup and produce no customer message.
     const onShift = reason === 'ad_lead' ? false : await service('moderatorActive', () => services.moderatorActive(), false);
-    reply(copy.handoffLineAr(reason, onShift));
+    reply(text ?? copy.handoffLineAr(reason, onShift));
     result.handoff = {
       reason, inboundId, atMs: now, noteAr: handoffNoteAr(s, reason),
       priority: copy.HIGH_PRIORITY_REASONS.includes(reason) ? 'high' : 'normal',
@@ -344,8 +347,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else if (s.profile) { showCard(copy.PAID_REVIEW_CARD + '\n\n'); go('card'); }
     else { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
   }
-  const doneCopy = () => s.applyConsent?.decision === 'refused' ? copy.ONBOARDING_DONE_NO_APPLY
-    : services.gmailAvailable?.() ? `${copy.ONBOARDING_DONE}\n${copy.GMAIL_CONNECT_HINT}` : copy.ONBOARDING_DONE;
+  const gmailConnected = () => service('gmailConnected', () => services.gmailConnected?.() ?? false, false);
+  async function doneCopy(): Promise<string> {
+    if (s.applyConsent?.decision === 'refused') return copy.ONBOARDING_DONE_NO_APPLY;
+    const recentLink = s.gmailConnectLinkAtMs !== null && now - s.gmailConnectLinkAtMs < 24 * 60 * 60_000;
+    return services.gmailAvailable?.() && !recentLink && !await gmailConnected()
+      ? `${copy.ONBOARDING_DONE}\n${copy.GMAIL_CONNECT_HINT}` : copy.ONBOARDING_DONE;
+  }
+  async function connectGmail(applyConsent?: Parameters<NonNullable<FunnelServices['gmailCommand']>>[1]): Promise<void> {
+    const text = await service('gmailCommand', () => services.gmailCommand!('connect', applyConsent), '');
+    if (/https?:\/\/\S+\/connect\/\S+/u.test(text)) s.gmailConnectLinkAtMs = now;
+    reply(text);
+  }
   async function sendMaster(source?: CvPart[]): Promise<void> {
     go('cv_review');
     s.master ??= { status: 'building', version: null, hash: null, editRounds: 0, failures: 0 };
@@ -372,7 +385,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.master = { status: 'approved', hash: approved.hash, version: approved.version,
         editRounds: s.master?.editRounds ?? 0, failures: 0 };
       s.cvSource = null;
-      go('active'); if (!silent) reply(doneCopy());
+      go('active'); if (!silent) reply(await doneCopy());
     } else await sendMaster();
   }
   async function masterAnswer(text: string): Promise<void> {
@@ -448,6 +461,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.applyConsent = snapshot;
       result.consents.push({ ...snapshot, kind: 'apply' });
       event(decision === 'granted' ? 'apply_consent_granted' : 'apply_consent_refused'); event('onboarding_done');
+      if (snapshot.decision === 'granted' && entitled() && services.gmailAvailable?.() && services.gmailCommand && !await gmailConnected()) {
+        await connectGmail({ ...snapshot, decision: 'granted' });
+      }
       await resumeAfterOnboarding();
       return;
     }
@@ -486,6 +502,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.paid = { activationId: input.activationId, atMs: now, by: input.by };
     s.expiredAtMs = null; s.expiryNoticeAtMs = null;
     s.owner = 'sanad'; s.handoff = null; s.awaiting = null; s.unknownCount = 0;
+    s.payment = null;
     event(renewal ? 'renewed' : 'activated'); reply(renewal ? copy.renewedAr(input.endsAtMs) : copy.ACTIVATED);
     if (!s.consent) toConsent();
     else if (renewal && s.applyConsent) await resumeAfterOnboarding(true);
@@ -570,7 +587,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (confirmed === 'erasure' || grammar.isErasureRequest(text)) {
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
-        cvSource: null, master: null, profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null });
+        cvSource: null, master: null, profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
@@ -592,7 +610,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.stage === 'new' || s.stage === 'routing' || text.trim().length >= cap || grammar.looksLikeJobPost(text)) return false;
     const intent = grammar.paywallIntent(text);
     if (intent !== 'payment' && intent !== 'subscribe') return false;
-    await handoff(intent); return true;
+    await requestPayment(intent, text); return true;
+  }
+  async function paymentOffer(): Promise<string | null> {
+    return service('paymentInstructionsAr', () => services.paymentInstructionsAr?.(s.profile?.track ?? null) ?? null, null);
+  }
+  async function requestPayment(reason: 'payment' | 'subscribe', text: string): Promise<void> {
+    if (entitled() || s.stage !== 'paywall') { await handoff(reason); return; }
+    const offer = await paymentOffer();
+    if (!offer) { await handoff(reason); return; }
+    if (grammar.paymentClaim(text)) {
+      if (s.payment?.screenshotAsked) { await handoff('payment'); return; }
+      s.payment = { awaitingReceipt: true, screenshotAsked: true };
+      go('paywall'); s.awaiting = null; reply(copy.PAYMENT_SCREENSHOT); return;
+    }
+    s.payment = { awaitingReceipt: true, screenshotAsked: s.payment?.screenshotAsked ?? false };
+    go('paywall'); s.awaiting = null; reply(offer);
+    if (reason === 'subscribe') event('subscribe_requested');
   }
   async function interceptCvRequest(text: string): Promise<boolean> {
     if (s.stage !== 'cv_review' || text.trim().length >= 300) return false;
@@ -615,6 +649,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   // «افصل الإيميل» is a withdrawal: the revoke runs from any stage; Sanad replies only where it speaks.
   if (m.kind === 'text' && services.gmailCommand && grammar.gmailDisconnectRequest(m.text)) {
     const text = await services.gmailCommand('disconnect');
+    s.gmailConnectLinkAtMs = null;
     if (s.stage !== 'stopped' && s.owner !== 'human') { s.unknownCount = 0; reply(text); }
     return finish();
   }
@@ -627,6 +662,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   if (m.kind === 'text' && await interceptPayment(m.text)) return finish();
   if (await interceptCvRequest(m.text)) return finish();
+  if (m.kind === 'text' && services.gmailCommand && grammar.gmailConnectRequest(m.text)
+    && (s.stage === 'active' || entitled() && s.applyConsent?.decision === 'granted')) {
+    s.unknownCount = 0; await connectGmail(); return finish();
+  }
 
   switch (s.stage) {
     case 'new': {
@@ -715,20 +754,25 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       break;
     }
     case 'paywall': {
-      if (['pdf', 'image', 'voice', 'file'].includes(m.kind)) { s.awaiting = null; await handoff('paywall_media'); break; }
+      if (['pdf', 'image', 'voice', 'file'].includes(m.kind)) {
+        s.awaiting = null;
+        if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && await paymentOffer()) await handoff('payment', copy.PAYMENT_RECEIVED);
+        else await handoff('paywall_media');
+        break;
+      }
       if (s.expiredAtMs != null && s.expiryNoticeAtMs == null) {
-        const intent = m.kind === 'text' ? grammar.paywallIntent(m.text) : null;
-        if (intent === 'payment' || intent === 'subscribe') { await handoff(intent); break; }
+        const intent = m.kind === 'text' && m.text.trim().length < 80 ? grammar.paywallIntent(m.text) : null;
+        if (intent === 'payment' || intent === 'subscribe') { await requestPayment(intent, m.text); break; }
         reply(copy.expiredNoticeAr(s.expiredAtMs)); s.expiryNoticeAtMs = now; s.awaiting = 'pitch'; break;
       }
       if (m.kind !== 'text') break;
       if (s.awaiting === 'pitch' && (grammar.yesNo(m.text) === 'yes' || grammar.menuChoice(m.text) === 1 || grammar.isAcknowledgement(m.text))) {
-        s.awaiting = null; await handoff('subscribe'); break;
+        s.awaiting = null; await requestPayment('subscribe', m.text); break;
       }
       s.awaiting = null;
-      const intent = grammar.paywallIntent(m.text);
+      const intent = m.text.trim().length < 80 ? grammar.paywallIntent(m.text) : null;
       if (intent) s.unknownCount = 0;
-      if (intent === 'payment' || intent === 'subscribe') await handoff(intent);
+      if (intent === 'payment' || intent === 'subscribe') await requestPayment(intent, m.text);
       else if (intent === 'price') {
         const price = await service('priceTextAr', () => services.priceTextAr(s.profile?.track ?? null), null);
         if (price) reply(price + '\n' + copy.SUBSCRIBE_PROMPT); else await handoff('price');
@@ -766,8 +810,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) {
         await handoff('payment'); break;
       }
-      if (m.kind === 'text' && services.gmailCommand && grammar.gmailConnectRequest(m.text)) {
-        s.unknownCount = 0; reply(await services.gmailCommand('connect')); break;
+      if (m.kind === 'text' && grammar.nextStepsRequest(m.text)) {
+        s.unknownCount = 0;
+        reply(copy.NEXT_STEPS + (!await gmailConnected() ? '\n' + copy.GMAIL_CONNECT_HINT : ''));
+        break;
       }
       if (m.kind === 'text') {
         // One open number list: explicit bounce (or its clarification), then delivered weekly after today's
@@ -804,7 +850,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         }
       } else if (m.kind === 'text') {
         if (grammar.looksLikeJobPost(m.text)) await receiveForward({ kind: 'text', text: m.text, inboundId: m.id });
-        else if (s.unknownCount === 0) { reply(copy.ACTIVE_ACK); s.unknownCount = 1; }
+        else if (s.unknownCount === 0 && s.activeHelpAtMs === null) { reply(copy.ACTIVE_ACK); s.unknownCount = 1; }
+        else if (s.activeHelpAtMs === null || now - s.activeHelpAtMs >= 6 * 60 * 60_000) {
+          reply(copy.ACTIVE_HELP); s.activeHelpAtMs = now; s.unknownCount = 1;
+        }
       }
       break;
     }

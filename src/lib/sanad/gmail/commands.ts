@@ -4,7 +4,7 @@
  */
 import type { Firestore } from 'firebase-admin/firestore';
 import { readGmailConfig, type GmailConfig } from './config';
-import { issueConnectLink, readGmailToken, revokeGmail } from './oauth';
+import { issueConnectLink, readGmailToken, revokeGmail, type ApplyConsentTurn } from './oauth';
 
 type Env = Record<string, string | undefined>;
 export const GMAIL_UNAVAILABLE = 'ربط Gmail مش متاح لسه. هنبلغك أول ما يبقى جاهز.';
@@ -16,7 +16,7 @@ export const GMAIL_NOT_CONNECTED = 'مفيش Gmail مربوط دلوقتي.';
 export const gmailAvailable = (env: Env = process.env) => readGmailConfig(env) !== null;
 
 export async function gmailCommandReply(db: Firestore, convId: string, kind: 'connect' | 'disconnect',
-  opts: { nowMs: number; env?: Env; config?: GmailConfig | null }): Promise<string> {
+  opts: { nowMs: number; env?: Env; config?: GmailConfig | null; applyConsentTurn?: ApplyConsentTurn }): Promise<string> {
   const config = opts.config === undefined ? readGmailConfig(opts.env) : opts.config;
   if (kind === 'disconnect') {
     const token = await readGmailToken(db, convId);
@@ -28,6 +28,6 @@ export async function gmailCommandReply(db: Firestore, convId: string, kind: 'co
     return GMAIL_DISCONNECTED;
   }
   if (!config) return GMAIL_UNAVAILABLE;
-  const url = await issueConnectLink(db, convId, { env: opts.env, nowMs: opts.nowMs, config });
+  const url = await issueConnectLink(db, convId, { env: opts.env, nowMs: opts.nowMs, config, applyConsentTurn: opts.applyConsentTurn });
   return url ? gmailLinkAr(url) : GMAIL_NOT_ALLOWED;
 }
