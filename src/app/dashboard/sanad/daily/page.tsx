@@ -68,6 +68,8 @@ export default function SanadDailyPage() {
     ['ملفات تقديم وصلت', data.kitsDelivered], ['عناوين اتوقفت في اليوم', data.bounce.suppressedAdded],
     ['عمليات تحرير بسبب الارتداد لسه مستنية', data.bounce.releasesPending], ['تنبيهات عدم الاستلام', data.alerts.count],
     ['عملاء التلقائي', data.autopilotCustomers],
+    ['مستنيين موافقة على الـ CV', data.masterApproval.waiting],
+    ['تذكيرات الـ CV اتبعتت النهارده', data.masterApproval.sentToday],
   ] : [];
   return <div dir="rtl" className="mx-auto w-full min-w-0 max-w-[1680px] space-y-5 [overflow-wrap:anywhere]">
     <PageHeader title="متابعة يوم سند" description="المواعيد والأيام بتوقيت القاهرة. العدادات تخص اليوم المختار؛ الانتظار والمراجعة والتلقائي بتعرض الوضع الحالي." />

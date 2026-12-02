@@ -6,6 +6,7 @@ import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
 import { readDailyConfigWithStatus } from './config';
 import { tariffExpiryWarnings } from '../budget/tariffs';
+import { MASTER_REMINDERS } from './master-reminder-store';
 
 export function validDailyDay(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T12:00:00Z`))
@@ -36,7 +37,8 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     return { built, skipped, skippedByReason, delivered };
   }
   const [configRead, hours, runtime, digests, summaries, approvedWaiting, sentToday, dryToday, needsReview,
-    ambiguous, kitsDelivered, suppressedAdded, releasesPending, autopilotCustomers, alertCount, reviewRows, alertRows, suppressionRows] = await Promise.all([
+    ambiguous, kitsDelivered, suppressedAdded, releasesPending, autopilotCustomers, alertCount, reviewRows, alertRows, suppressionRows,
+    awaitingMasterApproval, masterRemindersSent] = await Promise.all([
     readDailyConfigWithStatus(db), readAllocConfig(db), readSanadRuntimeFresh(env, db), turns('sanad_digests'), turns('sanad_summaries'),
     count(allocations.where('state', '==', 'reserved').where('channel', '==', 'email').where('approvedAtMs', '!=', null)),
     count(range('sanad_allocations', 'consumedAtMs').where('channel', '==', 'email').where('state', '==', 'consumed')),
@@ -49,6 +51,8 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     alerts.select('convId').limit(200).get(),
     db.collection('sanad_suppressed_inboxes').where('status', 'in', ['pending', 'confirmed'])
       .select('scope', 'reports', 'status').limit(201).get(),
+    count(db.collection('sanad_cv_masters').where('status', '==', 'awaiting_approval')),
+    count(range(MASTER_REMINDERS, 'sentAtMs')),
   ]);
   const ids = [...new Set([...reviewRows.docs, ...alertRows.docs].map(r => r.data().convId)
     .filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)))];
@@ -67,6 +71,7 @@ export async function dailyAdminView(db: Firestore, ymd: string, env = process.e
     minGapMinutes: config.minGapMinutes, maxGapMinutes: config.maxGapMinutes,
     workStartLocal: hours.workStartLocal, workEndLocal: hours.workEndLocal, ackDeadlineLocal: hours.ackDeadlineLocal },
   runtime: { enabled: runtime.enabled, dryRun: runtime.dryRun, killed: runtime.killed }, digests, summaries,
+  masterApproval: { waiting: awaitingMasterApproval, sentToday: masterRemindersSent },
   tariffWarnings: tariffExpiryWarnings(Date.now()),
   queue: { approvedWaiting, sentToday, dryToday, needsReview, ambiguous,
     items: reviewRows.docs.map(row => ({ customer: customer(row.data().convId),

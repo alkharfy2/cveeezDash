@@ -268,6 +268,7 @@ export interface FunnelState {
 // ── Inputs and results ───────────────────────────────────────────────────────
 
 export type FunnelInput =
+  | { kind: 'master_reminder'; reminderId: string; hash: string; version: number; atMs: number }
   | { kind: 'summary'; summaryId: string; atMs: number }
   | { kind: 'digest'; digestId: string; atMs: number }
   /** Phase C: the customer just finished the Gmail OAuth flow (callback). A reply to their own action. */

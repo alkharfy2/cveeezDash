@@ -20,8 +20,12 @@ import { readCustomerKill } from '../safety/kill';
 import type { Summary } from '../daily/types';
 import type { Allocation } from '../alloc/types';
 import type { TailoredRecord } from '../cv/application';
+import type { MasterDoc } from '../cv/store';
+import type { Conversation } from '../funnel/store';
+import { MASTER_REMINDERS, masterReminderCurrent } from '../daily/master-reminder-store';
 
 export interface SanadOutboxEntry {
+  masterReminderId?: string;
   digestId?: string;
   summaryId?: string;
   kitApplicationId?: string;
@@ -192,7 +196,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const conversation = (await tx.get(gatewayFor(entry))).data();
             const staff = dogfoodMode(env) && !!conversation && isDogfoodConversation(conversation, env);
             // J-T1 stays dry in production except for allowlisted staff in Phase L. Runtime dry still wins.
-            const runtime = (entry.digestId || entry.summaryId || entry.kitApplicationId) && env.NODE_ENV === 'production' && !staff
+            const runtime = (entry.digestId || entry.summaryId || entry.masterReminderId || entry.kitApplicationId) && env.NODE_ENV === 'production' && !staff
               ? { ...freshRuntime, dryRun: true } : freshRuntime;
             const sanad = conversation?.sanad as GatewaySanadField | undefined;
             const stop = sanad?.stopInboundAtMs ?? sanad?.stopRequestedAtMs;
@@ -219,6 +223,19 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const state = !reason && entry.kind === 'proactive'
               ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data()?.state : null;
             if (!reason && entry.kind === 'proactive' && (!state?.paid || !state?.consent || ['stopped', 'erased'].includes(state.stage))) reason = 'no_opt_in';
+            if (!reason && entry.masterReminderId) {
+              const [reminder, conv, master, sub] = await tx.getAll(db.collection(MASTER_REMINDERS).doc(entry.masterReminderId),
+                db.doc(`sanad_conversations/${entry.convId}`), db.doc(`sanad_cv_masters/${entry.convId}`),
+                db.doc(`sanad_subscriptions/${entry.convId}`));
+              const record = reminder.data(), current = conv.data() as Conversation | undefined;
+              const subject = current ? await tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(current.subjectId)) : null;
+              const daily = await readDailyConfig(db, tx);
+              if (!daily.enabled) reason = 'daily_disabled';
+              else if (!record || record.convId !== entry.convId || record.ymd !== businessYmd(deps.now())) reason = 'stale_reminder';
+              else if (!current || subject?.data()?.revoked || record.subjectId !== current.subjectId
+                || !masterReminderCurrent(current, master.data() as MasterDoc | undefined, sub.data(),
+                  { hash: record.hash, version: record.version }, deps.now())) reason = 'funnel_paused';
+            }
             const digestRef = entry.digestId ? db.collection('sanad_digests').doc(entry.digestId)
               : entry.summaryId ? db.collection('sanad_summaries').doc(entry.summaryId) : null;
             const digest = digestRef ? (await tx.get(digestRef)).data() : null;
@@ -432,6 +449,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const delivered = early ? ackStateFromIndex(early).ack : undefined;
           if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
           if (entry.summaryId && delivered && delivered.level >= 2) await recordSummaryDelivery(db, tx, entry.id, entry, delivered.atMs);
+          if (entry.masterReminderId) tx.update(db.collection(MASTER_REMINDERS).doc(entry.masterReminderId), { sentAtMs: deps.now() });
           // Keep only the opaque message key on the list. Kit follow-ups are not the numbered summary.
           const listRef = entry.digestId ? db.doc(`sanad_digests/${entry.digestId}`)
             : entry.summaryId && !entry.kitApplicationId && !entry.document && entry.index === 0

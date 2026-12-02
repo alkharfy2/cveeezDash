@@ -30,6 +30,8 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_digest_builds: { rule: 'erased', note: 'Build leases of digests/summaries.' },
   sanad_bounce_reports: { rule: 'erased', note: '«الإيميل رجع» reports.' },
   sanad_status_links: { rule: 'erased', note: 'Status-page links.' },
+  sanad_master_reminders: { rule: 'erased', note: 'One master-approval reminder per customer per Cairo day.' },
+  sanad_master_reminder_versions: { rule: 'erased', note: 'Master-approval reminder count per master hash (max 3).' },
   sanad_status_link_heads: { rule: 'erased', note: 'Current status link per customer.' },
   sanad_outbox: { rule: 'erased', note: 'WhatsApp messages Sanad sent or queued (text).' },
   sanad_outbox_acks: { rule: 'erased', note: 'Delivery acks of those messages.' },
@@ -68,6 +70,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_alloc_inbox: { rule: 'record', note: 'Cap ledger per employer inbox.' },
   sanad_alloc_customer_day: { rule: 'record', note: 'Cap ledger per customer and day (counters).' },
   sanad_alloc_runs: { rule: 'config', note: 'Allocation run leases and summaries.' },
+  sanad_master_reminder_runs: { rule: 'config', note: 'Daily master-reminder pass cursor (ids only).' },
   sanad_budget: { rule: 'record', note: 'Provider spend ledger (amounts only).' },
   // ── Public job data ───────────────────────────────────────────────────────────────────────────────────
   sanad_postings: { rule: 'public', note: 'Job posts from public sources.' },

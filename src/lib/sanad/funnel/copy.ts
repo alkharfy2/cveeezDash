@@ -208,3 +208,4 @@ export function summaryTextAr(summary: Summary): string {
   if (summary.sent.length && (summary.sent.some(i => i.test) || summary.kits.some(i => i.test))) lines.push('🧪 دي إيميلات اختبار: اتبعتت لصندوق فريق سند، مش للشركات.');
   return lines.join('\n');
 }
+export const MASTER_APPROVAL_REMINDER = 'لسه مستني موافقتك على الـ CV اللي بعتهولك علشان أبدأ أبعتلك وظايف 🙏\nابعت 1️⃣ لو تمام أو 2️⃣ لو عايز تعدّل حاجة.';
