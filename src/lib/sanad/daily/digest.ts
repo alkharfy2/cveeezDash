@@ -51,9 +51,10 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   if (!runtime.enabled) return { status: 'disabled', ...counts };
   const ymd = businessYmd(opts.nowMs);
   if (!simOnly && !isWorkingDay(ymd, new Set())) return { status: 'not_a_working_day', ...counts };
-  if (!simOnly && opts.nowMs < cairoAt(ymd, config.digestAtLocal)) return { status: 'too_early', ...counts };
+  // Holidays before the time gate: a holiday reports not_a_working_day all day, as before.
   const holidays = opts.holidays ?? await opts.loadHolidays?.();
   if (!simOnly && !isWorkingDay(ymd, holidays)) return { status: 'not_a_working_day', ...counts };
+  if (!simOnly && opts.nowMs < cairoAt(ymd, config.digestAtLocal)) return { status: 'too_early', ...counts };
   // Waiting masters have no allocations: remind them before the allocation-completion gate.
   const masterReminders = await runMasterReminders({ db, blobStore: deps.blobStore, env: deps.env, runtime }, {
     nowMs: opts.nowMs, config, holidays, onlyConvId: opts.onlyConvId,
