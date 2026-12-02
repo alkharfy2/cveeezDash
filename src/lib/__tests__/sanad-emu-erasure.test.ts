@@ -12,7 +12,7 @@ import { dailyFixture } from './sanad-daily-fixtures';
 // Each entry drives both a nonempty fixture assertion and a post-erasure deletion assertion below.
 const erasureCoverage: Record<string, 'convId' | 'subjectId' | 'ownerId' | 'entryId' | 'gatewayConversationId' | 'documentId'> = {
   sanad_cv_masters: 'subjectId', sanad_tailored: 'subjectId', sanad_forwards: 'convId', sanad_digests: 'subjectId',
-  sanad_summaries: 'convId', sanad_digest_builds: 'convId', sanad_bounce_reports: 'convId', sanad_status_links: 'subjectId',
+  sanad_summaries: 'convId', sanad_digest_builds: 'convId', sanad_bounce_reports: 'convId', sanad_master_reminders: 'convId', sanad_master_reminder_versions: 'convId', sanad_status_links: 'subjectId',
   sanad_status_link_heads: 'documentId', sanad_outbox: 'convId', sanad_outbox_acks: 'entryId',
   sanad_gateway_work: 'gatewayConversationId', sanad_waitlist: 'convId', sanad_oauth_retired: 'ownerId',
 };
@@ -42,6 +42,8 @@ async function main() {
       [`sanad_status_links/link_${x.convId}`, { convId: x.convId, subjectId: x.subjectId }],
       [`sanad_summaries/${x.convId}_2026-11-20`, { convId: x.convId, subjectId: x.subjectId, status: 'built' }],
       [`sanad_digest_builds/b_${x.convId}`, { convId: x.convId, subjectId: x.subjectId }],
+    [`sanad_master_reminders/${x.convId}_2026-11-23`, { convId: x.convId, subjectId: x.subjectId, ymd: '2026-11-23' }],
+    [`sanad_master_reminder_versions/${x.convId}_${'a'.repeat(64)}`, { convId: x.convId, subjectId: x.subjectId, count: 1 }],
       [`sanad_outbox/out_${x.convId}`, { convId: x.convId, gatewayConversationId: x.gatewayId, createdAtMs: before, text: CONTENT, status: 'sent' }],
       [`sanad_outbox_acks/ack_${x.convId}`, { entryId: `out_${x.convId}`, session: 's', level: 3 }],
       [`sanad_oauth_retired/retired_${x.convId}`, { ownerId: x.convId, sealed: { kek: 'fake', data: 'ciphertext' }, subHash: 'retired-h', atMs: before }],

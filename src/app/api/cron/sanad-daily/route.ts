@@ -32,14 +32,16 @@ export async function GET(request: NextRequest) {
       delete: (...args) => (store ??= privateR2Store()).delete(...args),
     };
     const started = Date.now(), db = getAdminDb(), deps = { db, blobStore: lazyStore };
-    const result = await runDigests(deps, { nowMs: started, budgetMs: 28_000 });
+    let holidays: Promise<ReadonlySet<string>> | undefined;
+    const loadHolidays = () => holidays ??= readSanadHolidays(db);
+    const result = await runDigests(deps, { nowMs: started, budgetMs: 28_000, loadHolidays });
     if (result.status === 'daily_disabled') return NextResponse.json(result);
     const autopilot = await runAutopilot(deps, { nowMs: Date.now(), budgetMs: Math.max(0, 35_000 - (Date.now() - started)) });
     // The Gmail sender exists only with a client id + KMS configured; selectMailSender still records dry sends unless the
     // runtime allows real ones (production + SANAD_DRY_RUN=false + sanad_config/runtime {dryRun:false}).
     const gmail = readGmailConfig();
     const sendQueue = await runSendQueue(deps, { nowMs: Date.now(), sender: gmail ? gmailMailSender({ db, config: gmail }) : dryMailSender(db),
-      holidays: await readSanadHolidays(db),
+      holidays: await loadHolidays(),
       mx: { resolveMx: domain => dns.resolveMx(domain) }, budgetMs: Math.max(0, 40_000 - (Date.now() - started)) });
     const summaries = await runSummaries(deps, { nowMs: Date.now(), budgetMs: Math.max(0, 55_000 - (Date.now() - started)) });
     return NextResponse.json({ ...result, autopilot, sendQueue, summaries });

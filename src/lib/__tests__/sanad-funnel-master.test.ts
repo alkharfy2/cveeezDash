@@ -61,6 +61,8 @@ async function step(...args: Parameters<typeof engineStep>) {
 }
 const text = (r: StepResult) => r.replies.filter(x => x.kind === 'text').map(x => x.text).join('\n');
 async function main() {
+  assert.equal(copy.MASTER_APPROVAL_REMINDER,
+    'لسه مستني موافقتك على الـ CV اللي بعتهولك علشان أبدأ أبعتلك وظايف 🙏\nابعت 1️⃣ لو تمام أو 2️⃣ لو عايز تعدّل حاجة.');
   for (const fixture of MASTER_CV_FIXTURES) assert(isSyntheticFixtureText(fixture.text));
   // All former active paths must consult the same gate.
   for (const path of ['card', 'onboarding', 'renewal', 'return', 'legacy_return'] as const) {

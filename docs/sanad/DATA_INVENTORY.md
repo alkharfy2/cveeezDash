@@ -15,7 +15,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 
 **Erased** — the customer's rows are deleted. On erasure the deletion is subject-scoped, so rows from a fresh start after the request stay.
 
-`sanad_cv_masters`, `sanad_tailored`, `sanad_forwards`, `sanad_digests`, `sanad_summaries`, `sanad_digest_builds`, `sanad_bounce_reports`, `sanad_status_links`, `sanad_status_link_heads`, `sanad_outbox`, `sanad_outbox_acks`, `sanad_gateway_work`, `sanad_waitlist`, `sanad_oauth_retired`.
+`sanad_cv_masters`, `sanad_tailored`, `sanad_forwards`, `sanad_digests`, `sanad_summaries`, `sanad_digest_builds`, `sanad_bounce_reports`, `sanad_status_links`, `sanad_status_link_heads`, `sanad_master_reminders`, `sanad_master_reminder_versions`, `sanad_outbox`, `sanad_outbox_acks`, `sanad_gateway_work`, `sanad_waitlist`, `sanad_oauth_retired`.
 
 **Scrubbed** — the row stays as a tombstone, and its personal fields are emptied:
 
@@ -57,7 +57,7 @@ These shared job/search records and budget accounting records are outside the cu
 
 The job/search and reservation writers have no dedicated expiry field (`jobs/store.ts`, `budget/ledger.ts`). Repository inspection does not establish deployed Firestore TTL policies; this policy is not verification of those settings.
 
-**Config and operations:** `sanad_config`, `sanad_config_audit`, `sanad_gateway_sessions`, `sanad_alloc_runs`, `sanad_oauth_links`, `sanad_oauth_link_heads`, `sanad_oauth_states`, `sanad_oauth_smoke_days`. `cleanupOAuthArtifacts` deletes only `sanad_oauth_links` and `sanad_oauth_states` once they are more than a day past expiry (up to 200 rows per collection per run by default). `sanad_oauth_link_heads` are retained as operational pointers to each owner's current connect link (link id only); `sanad_oauth_events` are retained as connection/revocation proof (email domain only, not the full address).
+**Config and operations:** `sanad_config`, `sanad_config_audit`, `sanad_gateway_sessions`, `sanad_alloc_runs`, `sanad_master_reminder_runs`, `sanad_oauth_links`, `sanad_oauth_link_heads`, `sanad_oauth_states`, `sanad_oauth_smoke_days`. `cleanupOAuthArtifacts` deletes only `sanad_oauth_links` and `sanad_oauth_states` once they are more than a day past expiry (up to 200 rows per collection per run by default). `sanad_oauth_link_heads` are retained as operational pointers to each owner's current connect link (link id only); `sanad_oauth_events` are retained as connection/revocation proof (email domain only, not the full address).
 
 ## Outside `sanad_*`
 

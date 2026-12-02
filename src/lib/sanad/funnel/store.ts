@@ -13,6 +13,12 @@ import { recordDigestDelivery } from '../daily/delivery';
 import type { Summary } from '../daily/types';
 import { summaryHasContent } from '../daily/summary-store';
 import { readDailyConfig } from '../daily/config';
+import { businessYmd } from '@/lib/tz';
+import type { MasterDoc } from '../cv/store';
+import { MASTER_REMINDERS, MASTER_REMINDER_MAX_PER_HASH, MASTER_REMINDER_VERSIONS, masterReminderCurrent, masterReminderId } from '../daily/master-reminder-store';
+import { resolveSanadRuntime } from '../config';
+import { readCustomerKill } from '../safety/kill';
+import { dogfoodMode, isDogfoodConversation } from '../dogfood';
 
 export const SANAD_CONVERSATIONS_COLLECTION = 'sanad_conversations';
 export const SANAD_CONSENTS_COLLECTION = 'sanad_consents';
@@ -95,12 +101,14 @@ export async function commitTurn(db: Firestore, input: {
   activationId?: string;
   digestId?: string;
   summaryId?: string;
-}): Promise<void> {
+  masterReminder?: { reminderId: string; hash: string; version: number };
+  reminderEnv?: Record<string, string | undefined>;
+}): Promise<boolean> {
   if (input.inboundId !== null) validateInboundId(input.inboundId);
   for (const consent of input.consents) validateInboundId(consent.inboundId);
   if (input.handoff?.inboundId != null) validateInboundId(input.handoff.inboundId);
   const ref = conversationRef(db, input.convId);
-  await db.runTransaction(async tx => {
+  return db.runTransaction(async tx => {
     const doc = (await tx.get(ref)).data() as Conversation | undefined;
     if (!doc || doc.lease?.owner !== input.owner) throw new StaleFunnelLease();
     const offered = doc.state.master?.offered;
@@ -163,6 +171,31 @@ export async function commitTurn(db: Firestore, input: {
           ...doc.state.autopilot, offeredAtMs: input.nowMs, offerSummaryId: input.summaryId! } };
       }
     }
+    const reminder = input.masterReminder;
+    const reminderRef = reminder ? db.collection(MASTER_REMINDERS).doc(reminder.reminderId) : null;
+    const reminderVersionRef = reminder ? db.collection(MASTER_REMINDER_VERSIONS).doc(`${input.convId}_${reminder.hash}`) : null;
+    let reminderAllowed = false, reminderCount = 0;
+    if (reminder && reminderRef && reminderVersionRef) {
+      const [old, version, master, subscription, subject, runtimeDoc] = await tx.getAll(reminderRef, reminderVersionRef,
+        db.doc(`sanad_cv_masters/${input.convId}`), db.doc(`sanad_subscriptions/${input.convId}`),
+        db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId), db.doc('sanad_config/runtime'));
+      const runtime = resolveSanadRuntime(input.reminderEnv ?? process.env, runtimeDoc.data() ?? null);
+      const daily = await readDailyConfig(db, tx), g = gatewayDoc?.data();
+      const killed = await readCustomerKill(db, input.convId, tx);
+      reminderCount = version.data()?.count ?? 0;
+      reminderAllowed = !old.exists && reminderCount < MASTER_REMINDER_MAX_PER_HASH && daily.enabled && runtime.enabled && !runtime.killed && !runtime.dryRun
+        && !killed && !subject.data()?.revoked
+        && reminder.reminderId === masterReminderId(input.convId, businessYmd(input.nowMs))
+        && masterReminderCurrent(doc, master.data() as MasterDoc | undefined, subscription.data(), reminder, input.nowMs)
+        && (doc.transport === 'sim' || (!!g && g.sanad?.owner === 'sanad' && !g.optedOut && !g.sanad?.stopped
+          && g.sanad?.stopRequestedAtMs == null && g.sanad?.stopInboundAtMs == null
+          && g.sanad?.erasureRequestedAtMs == null && g.sanad?.erasureInboundAtMs == null
+          && (!dogfoodMode(input.reminderEnv) || isDogfoodConversation(g, input.reminderEnv))))
+        && !!(input.replies?.length || input.transcript.some(e => e.dir === 'out'));
+      if (!reminderAllowed) { input.replies = []; input.transcript = []; }
+      // Approval/control changes can race the turn lease. Never restore an older question/state.
+      input.state = doc.state;
+    }
     const deliverInSim = digestRef && digest && !digestReason && doc.transport === 'sim' && digest.deliveredAtMs === undefined;
     if (gatewayRef && !gatewayDoc?.exists) throw new Error('GatewayConversationMissing');
     if (deliverInSim) await recordDigestDelivery(db, tx, input.digestId!, input.nowMs);
@@ -171,6 +204,13 @@ export async function commitTurn(db: Firestore, input: {
     if (summaryRef && summary) tx.update(summaryRef, { turnCommittedAtMs: input.nowMs,
       ...(!summaryReason && doc.transport === 'sim' && summary.deliveredAtMs === undefined ? { deliveredAtMs: input.nowMs } : {}),
       ...(summaryReason ? { status: 'skipped', reason: summaryReason } : {}) });
+    if (reminderAllowed && reminderRef && reminderVersionRef && reminder) {
+      tx.create(reminderRef, { convId: input.convId, subjectId: doc.subjectId, ymd: businessYmd(input.nowMs),
+        hash: reminder.hash, version: reminder.version, createdAtMs: input.nowMs,
+        ...(doc.transport === 'sim' ? { sentAtMs: input.nowMs } : {}) });
+      tx.set(reminderVersionRef, { convId: input.convId, subjectId: doc.subjectId, hash: reminder.hash,
+        count: reminderCount + 1, atMs: input.nowMs });
+    }
     if (gatewayRef && input.gateway) {
       let sanad = gatewayDoc!.data()?.sanad as GatewaySanadField | undefined;
       if (!sanad) throw new Error('GatewayOwnershipMissing');
@@ -206,9 +246,10 @@ export async function commitTurn(db: Firestore, input: {
       (input.replies ?? []).forEach((reply, index) => tx.create(db.collection('sanad_outbox')
         .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {
         convId: input.convId, transport: 'gateway', session: input.gateway!.session,
-        gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId ? 'proactive' : 'reply',
+        gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId || reminder ? 'proactive' : 'reply',
         ...(input.digestId ? { digestId: input.digestId } : {}),
         ...(input.summaryId ? { summaryId: input.summaryId } : {}),
+        ...(reminder ? { masterReminderId: reminder.reminderId } : {}),
         ...(reply.kitApplicationId ? { kitApplicationId: reply.kitApplicationId } : {}),
         text: reply.kind === 'text' ? reply.text : reply.caption,
         ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
@@ -230,7 +271,7 @@ export async function commitTurn(db: Firestore, input: {
       ...(input.rotateSubject ? { subjectId: newSubjectId(), revokedSubjects: [...new Set([...doc.revokedSubjects, doc.subjectId])],
         purge: { dueAtMs: input.nowMs, reason: 'erasure' } } : {}),
     });
-    if (input.inboundId !== null) tx.set(ref.collection('inbound').doc(input.inboundId), { atMs: input.nowMs });
+    if (input.inboundId !== null && (!reminder || reminderAllowed)) tx.set(ref.collection('inbound').doc(input.inboundId), { atMs: input.nowMs });
     entries.forEach((entry, index) => {
       const seq = doc.seq + index + 1;
       tx.create(ref.collection('messages').doc(String(seq).padStart(8, '0')), { ...entry, seq });
@@ -242,6 +283,7 @@ export async function commitTurn(db: Firestore, input: {
       { ...input.handoff, convId: input.convId, transport: doc.transport, status: 'pending' });
     input.events.forEach((event, eventIndex) => tx.create(db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).doc(),
       { ...event, convId: input.convId, transport: doc.transport, turnSeq: doc.seq + 1, eventIndex }));
+    return !reminder || reminderAllowed;
   });
 }
 export async function readTranscript(db: Firestore, convId: string, limit = 300): Promise<TranscriptMessage[]> {

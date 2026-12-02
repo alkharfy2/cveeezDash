@@ -4,6 +4,7 @@ import * as copy from './copy';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
+import { masterReminderSkipReason } from '../daily/master-reminder-store';
 import { kitCaptionAr } from '../cv/kit';
 import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, demographicsShown, handoffNoteAr, toMatchProfile } from './profile';
@@ -577,6 +578,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
             kitApplicationId: kit.applicationId });
         }
       }
+    }
+    return finish();
+  }
+  if (input.kind === 'master_reminder') {
+    if (masterReminderSkipReason(s) === null && s.master?.hash === input.hash && s.master.version === input.version) {
+      reply(copy.MASTER_APPROVAL_REMINDER);
     }
     return finish();
   }

@@ -44,13 +44,14 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const runtime = deps.runtime ?? await getSanadRuntime(env);
   if (!runtime.enabled) return { status: 'disabled' };
   const nowMs = deps.nowMs ?? Date.now();
-  if (req.existingConvId && !['digest', 'summary', 'gmail_connected'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
+  if (req.existingConvId && !['digest', 'summary', 'master_reminder', 'gmail_connected'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
   const existing = req.existingConvId ? (await conversationRef(deps.db, req.existingConvId).get()).data() as Conversation | undefined : undefined;
   if (req.existingConvId && (!existing || existing.transport !== req.transport)) throw new Error('Digest conversation missing');
   const convId = req.existingConvId ?? conversationIdFor(req.transport, req.chatKey, env);
   const numberHash = existing?.numberHash ?? numberHashFor(req.numberKey, env);
   const inboundId = req.input.kind === 'inbound' ? req.input.message.id : req.input.kind === 'digest' ? req.input.digestId
-    : req.input.kind === 'summary' ? `summary_${req.input.summaryId}` : null;
+    : req.input.kind === 'summary' ? `summary_${req.input.summaryId}`
+      : req.input.kind === 'master_reminder' ? `master_${req.input.reminderId}` : null;
   if (inboundId !== null) validateInboundId(inboundId);
   if (!existing) await ensureConversation(deps.db, { convId, transport: req.transport, numberHash, nowMs, synthetic: req.synthetic, sim: req.sim,
     ...(req.gateway ? { gateway: { conversationId: req.gateway.gatewayConversationId, session: req.gateway.session } } : {}) });
@@ -86,7 +87,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
         atMs: nowMs, inboundId }));
       if (result.handoff) transcript.push({ dir: 'note', kind: 'handoff', text: result.handoff.noteAr, fileId: null, atMs: nowMs, inboundId });
     }
-    await commitTurn(deps.db, { convId, owner, nowMs, state: result.state, transcript, inboundId,
+    const committed = await commitTurn(deps.db, { convId, owner, nowMs, state: result.state, transcript, inboundId,
       // Control fences compare against WhatsApp's second-precision timestamps: a moderator action's reply is
       // floored to its second, so a STOP sent in that same second still cancels it.
       triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs : Math.floor(nowMs / 1000) * 1000,
@@ -95,7 +96,9 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       ...(req.input.kind === 'activated' ? { activationId: req.input.activationId } : {}),
       ...(req.input.kind === 'digest' ? { digestId: req.input.digestId } : {}),
       ...(req.input.kind === 'summary' ? { summaryId: req.input.summaryId } : {}),
+      ...(req.input.kind === 'master_reminder' ? { masterReminder: req.input, reminderEnv: env } : {}),
       ...(req.gateway ? { gateway: req.gateway, replies: result.replies } : {}) });
+    if (req.input.kind === 'master_reminder' && !committed) result.replies = [];
   } catch (error) {
     try { await releaseLease(deps.db, convId, owner); }
     catch { sanadLog.error('funnel', 'lease release failed', { convId }); }
@@ -156,6 +159,8 @@ export async function resetSimConversation(db: Firestore, blobStore: SanadBlobSt
     await db.collection('sanad_cv_masters').doc(convId).delete();
     await deleteQuery(db, db.collection('sanad_digests').where('convId', '==', convId));
     await deleteQuery(db, db.collection('sanad_summaries').where('convId', '==', convId));
+    await deleteQuery(db, db.collection('sanad_master_reminders').where('convId', '==', convId));
+    await deleteQuery(db, db.collection('sanad_master_reminder_versions').where('convId', '==', convId));
     await deleteQuery(db, db.collection('sanad_bounce_reports').where('convId', '==', convId));
     await deleteQuery(db, db.collection('sanad_digest_builds').where('convId', '==', convId));
     await deleteQuery(db, db.collection('sanad_activations').where('convId', '==', convId));

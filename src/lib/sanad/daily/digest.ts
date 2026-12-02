@@ -16,12 +16,18 @@ import { DIGESTS, digestIdFor, digestItem } from './store';
 import type { Digest, DigestItem } from './types';
 import { loadMatchPolicy } from '../match/policy';
 import { autopilotEffective, autopilotItemEligible } from './autopilot-policy';
+import { runMasterReminders } from './master-reminders';
 
 export interface DigestDeps extends ApplicationDeps {
   runtime?: FunnelTurnDeps['runtime'];
   /** Test seams keep all providers, rendering and storage local. */
   prepare?: typeof prepareApplication;
   ensureTranslation?: typeof ensureMasterTranslation;
+}
+export interface DigestRunResult {
+  status: string; built: number; queued: number; skipped: number; prepared: number; failed: number;
+  diagnostic?: string;
+  masterReminders?: Awaited<ReturnType<typeof runMasterReminders>>;
 }
 /** Summary and digest share this fenced build-lease store and its single legal lease delete. */
 export async function releaseDailyBuild(db: Firestore, id: string, token: string) {
@@ -31,7 +37,8 @@ export async function releaseDailyBuild(db: Firestore, id: string, token: string
   });
 }
 /** No transport call: the existing funnel commits proactive work for the dry dispatcher. */
-export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string>; onlyConvId?: string }) {
+export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string>;
+  loadHolidays?: () => Promise<ReadonlySet<string>>; onlyConvId?: string }): Promise<DigestRunResult> {
   const started = Date.now(), { db } = deps, now = () => opts.nowMs + Date.now() - started;
   const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 45_000, 45_000);
   const counts = { built: 0, queued: 0, skipped: 0, prepared: 0, failed: 0 };
@@ -43,9 +50,17 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   const runtime = deps.runtime ?? await readSanadRuntimeFresh(deps.env, db);
   if (!runtime.enabled) return { status: 'disabled', ...counts };
   const ymd = businessYmd(opts.nowMs);
-  if (!simOnly && !isWorkingDay(ymd, opts.holidays)) return { status: 'not_a_working_day', ...counts };
+  if (!simOnly && !isWorkingDay(ymd, new Set())) return { status: 'not_a_working_day', ...counts };
+  // Holidays before the time gate: a holiday reports not_a_working_day all day, as before.
+  const holidays = opts.holidays ?? await opts.loadHolidays?.();
+  if (!simOnly && !isWorkingDay(ymd, holidays)) return { status: 'not_a_working_day', ...counts };
   if (!simOnly && opts.nowMs < cairoAt(ymd, config.digestAtLocal)) return { status: 'too_early', ...counts };
-  if (!simOnly && (await db.doc(`sanad_alloc_runs/${ymd}`).get()).data()?.state !== 'complete') return { status: 'allocation_pending', ...counts };
+  // Waiting masters have no allocations: remind them before the allocation-completion gate.
+  const masterReminders = await runMasterReminders({ db, blobStore: deps.blobStore, env: deps.env, runtime }, {
+    nowMs: opts.nowMs, config, holidays, onlyConvId: opts.onlyConvId,
+    budgetMs: Math.min(5000, Math.max(0, (opts.budgetMs ?? 45_000) - (Date.now() - started))),
+  });
+  if (!simOnly && (await db.doc(`sanad_alloc_runs/${ymd}`).get()).data()?.state !== 'complete') return { status: 'allocation_pending', ...counts, masterReminders };
 
   // Stable pagination lets later ticks advance beyond customers whose digest is already immutable.
   // Only today's allocations are read; bound reads as well as expensive preparations.
@@ -159,5 +174,5 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   }
   const budgetExhausted = !withinBudget();
   sanadLog.info('daily:digest', 'preparation run', { preparationMs, prepared: counts.prepared, budgetExhausted });
-  return { status: partial || budgetExhausted || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts };
+  return { status: partial || budgetExhausted || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts, masterReminders };
 }
