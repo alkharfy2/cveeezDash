@@ -1,6 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { extractMasterCv } from '../cv/extract-master';
-import { renderMasterPdf, maxPagesFor } from '../cv/render-master';
+import { renderMasterPdf, MASTER_REVIEW_MAX_PAGES } from '../cv/render-master';
 import { checkCvPdf, presetLabels } from '../cv/pdf-gate';
 import { expectedPrintedIdentifiers, expectedPrintedStrings } from '../cv/validate-cv';
 import type { TailoredSelection } from '../cv/tailor-code';
@@ -50,7 +50,7 @@ export async function measureArchiveCase(input: { taskHash: string; oldCvUrls: u
       phase = 'gate';
       const selection = { masterHash: master.hash, masterVersion: master.version, sections: master.sections } as TailoredSelection;
       const gate = await timed('gateMs', () => pipeline.gate(rendered.pdf, { strings: expectedPrintedStrings(master, selection, lang),
-        identifiers: expectedPrintedIdentifiers(master, selection, lang), labels: presetLabels(lang), maxPages: maxPagesFor(null, master, started) }));
+        identifiers: expectedPrintedIdentifiers(master, selection, lang), labels: presetLabels(lang), maxPages: MASTER_REVIEW_MAX_PAGES }));
       raw.variants.push({ name: lang === 'en' ? 'master-en' : 'master-ar', gate });
       if (!gate.ok) raw.error = 'gate_failed';
     }

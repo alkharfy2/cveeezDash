@@ -8,7 +8,7 @@ import type { MasterRaw } from '../sanad/cv/wire';
  */
 const arabicRegressions: MasterRaw = {
   isCv: true, name: 'شخصية اختبار افتراضية', headline: 'محاسب تجريبي',
-  summary: ['عملت مؤسسًا في دُكّانة افتراضية وسجلت جنيهًا في دفتر تجريبي.'],
+  summary: ['عملت مؤسسًا في دُكّانة افتراضية وسجلت جنيهًا في دفتر تجريبي.', 'محلل بيانات يستخدم Power BI وSQL.'],
   contact: { email: 'render-regression@example.com', phone: '+20 100 000 0000', location: 'القاهرة، مصر', links: [] },
   experiences: [{ title: 'محاسب اختبارات', company: 'شركة الدفاتر الخيالية', location: 'القاهرة', dates: '2011-2013',
     bullets: [
@@ -18,7 +18,11 @@ const arabicRegressions: MasterRaw = {
     ] }],
   education: [{ degree: 'بكالوريوس تجارة', field: 'محاسبة تجريبية', institution: 'جامعة الاختبارات الخيالية',
     dates: '2007-2011', notes: ['أعددت تقارير عن توزيع الميزانية في مشروع خيالي.'] }],
-  certifications: [], courses: [], projects: [],
+  certifications: [], courses: [
+    { name: 'تدريب البيانات الافتراضي', provider: 'مركز الاختبارات', date: 'أغسطس 2016 – فبراير 2017 (75 ساعة تدريبية)' },
+    { name: 'تدريب السجلات الخيالي', provider: 'مركز الاختبارات', date: 'يناير ٢٠٢٠ – ديسمبر ٢٠٢٣ (٣ سنوات و١١ شهراً)' },
+    { name: 'تدريب التقارير الافتراضي', provider: 'مركز الاختبارات', date: 'يناير ٢٠٢٦ – يوليو ٢٠٢٦ (٦ أشهر)' },
+  ], projects: [],
   activities: [{ name: 'Synthetic Student Ambassador', organization: 'Imaginary Technology Club', date: '2023' }],
   languages: [{ name: 'العربية', level: 'اللغة الأم' }],
   skills: [

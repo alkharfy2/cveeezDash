@@ -9,7 +9,7 @@ import { conversationRef, ensureConversation, SANAD_FUNNEL_EVENTS_COLLECTION, SA
 import { CONSENT_NOTICE_VERSION, APPLY_CONSENT_VERSION } from '../funnel/types';
 import { approveMaster, readMaster, saveMasterVersion } from '../cv/store';
 import { storeMasterPdf } from '../cv/store-pdf';
-import { renderMasterPdf, maxPagesFor } from '../cv/render-master';
+import { renderMasterPdf, MASTER_REVIEW_MAX_PAGES } from '../cv/render-master';
 import { checkCvPdf, presetLabels } from '../cv/pdf-gate';
 import { expectedPrintedIdentifiers, expectedPrintedStrings } from '../cv/validate-cv';
 import type { TailoredSelection } from '../cv/tailor-code';
@@ -42,7 +42,7 @@ export async function runCorrectionCase(deps: { db: Firestore; blobStore: SanadB
     const rendered = await renderMasterPdf(before, { lang, years: null, nowMs });
     const selection = { masterHash: before.hash, masterVersion: before.version, sections: before.sections } as TailoredSelection;
     const seedGate = await checkCvPdf(rendered.pdf, { strings: expectedPrintedStrings(before, selection, lang),
-      identifiers: expectedPrintedIdentifiers(before, selection, lang), labels: presetLabels(lang), maxPages: maxPagesFor(null, before, nowMs) });
+      identifiers: expectedPrintedIdentifiers(before, selection, lang), labels: presetLabels(lang), maxPages: MASTER_REVIEW_MAX_PAGES });
     if (!seedGate.ok) { o.gateProblems.push(...seedGate.problems); o.error = 'seed_gate_failed'; throw new QaSetupStopped(); }
     const pdf = await storeMasterPdf({ db: deps.db, store: deps.blobStore }, identity.convId,
       { masterHash: before.hash, pdf: rendered.pdf, pages: seedGate.pages, lang, nowMs });

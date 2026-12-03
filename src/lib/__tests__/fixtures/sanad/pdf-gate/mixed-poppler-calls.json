@@ -1,0 +1,29 @@
+[
+ {
+  "file": "pdftotext",
+  "args": [
+   "-v"
+  ],
+  "stdout": "",
+  "stderr": "pdftotext version 26.09.0\r\nCopyright 2005-2026 The Poppler Developers - http://poppler.freedesktop.org\r\nCopyright 1996-2011, 2022 Glyph & Cog, LLC\r\n"
+ },
+ {
+  "file": "pdfinfo",
+  "args": [
+   "<pdf>"
+  ],
+  "stdout": "Title:           آدم ورقي التجريبي\r\nCreator:         Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36\r\nProducer:        Skia/PDF m158\r\nCreationDate:    Thu Dec  3 15:17:08 2026 Egypt Standard Time\r\nModDate:         Thu Dec  3 15:17:08 2026 Egypt Standard Time\r\nCustom Metadata: no\r\nMetadata Stream: no\r\nTagged:          yes\r\nUserProperties:  no\r\nSuspects:        no\r\nForm:            none\r\nJavaScript:      no\r\nPages:           1\r\nEncrypted:       no\r\nPage size:       594.96 x 841.92 pts (A4)\r\nPage rot:        0\r\nFile size:       153247 bytes\r\nOptimized:       no\r\nPDF version:     1.4\r\n",
+  "stderr": ""
+ },
+ {
+  "file": "pdftotext",
+  "args": [
+   "-enc",
+   "UTF-8",
+   "<pdf>",
+   "-"
+  ],
+  "stdout": "‫آدم ورقي التجريبي‬\r\n‫محلل بيانات‬\r\n\r\n‫‪01000000303 • adam.qa@example.invalid‬‬\r\n\r\n‫•‬\r\n\r\n‫الجيزة‬\r\n\r\n‫الملخص المهني‬\r\n\r\n‫محلل بيانات يستخدم ‪ Power BI‬و‪.SQL‬‬\r\n\r\n‫الخبرة العملية‬\r\n\r\n‫محلل بيانات‬\r\n‫شركة البيانات الورقية • الجيزة • ‪2024 - 2021‬‬\r\n‫إعداد لوحات ‪.Power BI‬‬\r\n\r\n‫تنظيف البيانات باستخدام ‪.SQL‬‬\r\n\r\n‫التعليم‬\r\n\r\n‫بكالوريوس حاسبات — نظم معلومات‬\r\n‫جامعة الورق الافتراضية • ‪2020‬‬\r\n\r\n‫المهارات‬\r\n\r\n‫‪ ،SQL ،Power BI‬تحليل البيانتا‬\r\n\r\n‫اللغات‬\r\n\r\n‫العربية‬\r\n\r\n‫الشهادات‬\r\n\r\n‫شهادة البيانات التجريبية‬\r\n‫معهد الورق • ‪2023‬‬\r\n\r\n‫الدورات‬\r\n\r\n‫تحليل البيانات‬\r\n‫أكاديمية الورق • ‪2022‬‬\r\n\r\n‫أنشطة وعضويات‬\r\n\r\n‫عضو نادي البيانات — نادي الورق — ‪2020‬‬\r\n\r\n‫اللغة الأم‬\r\n\r\n\f",
+  "stderr": ""
+ }
+]

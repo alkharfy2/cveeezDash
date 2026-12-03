@@ -1,9 +1,11 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { checkCvPdf, zeroAdvance, type PdfJsProblem, type PdfExpectation } from '../sanad/cv/pdf-gate';
+import { checkCvPdf, matchPdfJsText, zeroAdvance, type PdfJsProblem, type PdfExpectation } from '../sanad/cv/pdf-gate';
 import { smallPdf, unicodePdf } from './sanad-cv-pdf-helpers';
 import type { PopplerRunner } from '../sanad/cv/pdf-poppler';
+import { MASTER_REVIEW_MAX_PAGES, maxPagesFor } from '../sanad/cv/render-master';
+import { fixtureMaster } from './sanad-cv-helpers';
 import { sanadLog } from '../sanad/redact';
 
 const fakePoppler = (text: string, pages = 1): PopplerRunner => async (_file, args) => ({
@@ -23,6 +25,35 @@ async function main() {
     else assert(!r.ok);
     return r;
   };
+  // Measured pdf.js-like runs from Chromium: prefix and Latin word share one token.
+  // The text-only seam is the same matcher used after mandatory geometry checks.
+  const mixed = 'محلل بيانات يستخدم Power BI وSQL.';
+  const runs = ['sqlو ', 'Power ', 'BI ', 'مدختسي ', 'تانايب ', 'للحم'];
+  const matchRuns = (items: string[], text = mixed) => matchPdfJsText([[items.map(str => ({ str }))]], { strings: [text], labels: [] });
+  assert.deepEqual(matchRuns(runs).missing, []); assert.deepEqual(matchRuns(runs).extra, []);
+  assert.deepEqual(matchRuns(runs).warnings, ['arabic_visual_text_layer']);
+  const repeatedWord = matchPdfJsText([[ [{ str: 'يستخدم' }], runs.map(str => ({ str })) ]],
+    { strings: [mixed, 'يستخدم'], labels: [] });
+  assert.deepEqual(repeatedWord.missing, []); assert.deepEqual(repeatedWord.extra, []);
+  for (const altered of [
+    runs.filter(word => word !== 'تانايب '), // genuinely absent word
+    ['sqlو ', 'Power ', 'BI ', 'تانايب ', 'مدختسي ', 'للحم'], // Arabic words swapped
+    ['sqlو ', 'BI ', 'Power ', 'مدختسي ', 'تانايب ', 'للحم'], // Latin words swapped
+    ['sql ', ...runs.slice(1)], // missing Arabic conjunction
+    runs.map(word => word === 'BI ' ? 'B ' : word), // clipped Latin word
+  ]) assert.deepEqual(matchRuns(altered).missing, [mixed]);
+  assert.deepEqual(matchRuns([...runs, ' Invented']).extra, ['invented']);
+  assert.deepEqual(matchRuns(['Power BI sqlو مدختسي تانايب للحم']).missing, [mixed], 'Latin blocks cannot trade places');
+  assert.deepEqual(matchPdfJsText([[runs.slice(0, 3).map(str => ({ str })), runs.slice(3).map(str => ({ str }))]],
+    { strings: [mixed], labels: [] }).missing, [mixed], 'script reconstruction cannot borrow from another line');
+  for (const [expected, visual] of [['وExcel', 'Excelو'], ['بـPython', 'Pythonب'], ['والـCRM', 'CRMلاو']]) {
+    assert.deepEqual(matchRuns([visual, ' مدختسي'], `يستخدم ${expected}`).missing, []);
+  }
+  assert.deepEqual(matchRuns([mixed]).missing, []); // boundaries also split on expected side
+  assert.deepEqual(matchPdfJsText([[runs.map(str => ({ str }))]], { strings: [mixed, mixed], labels: [] }).missing, [mixed]);
+
+  await check(unicodePdf(mixed), [], { strings: [mixed], labels: [] });
+  await check(unicodePdf(mixed, { clip: true }), ['clipped'], { strings: [mixed], labels: [] });
   const good = smallPdf([[{ text: 'Education', y: 25 }, { text: 'Approved content' }]]);
   const clean = await check(good, []); assert.equal(clean.pages, 1); assert.equal(clean.minFontPt, 12);
   assert.deepEqual(clean.warnings, []);
@@ -161,6 +192,51 @@ async function main() {
     // A whole-run reversal is poppler's visual word order and passes; a partial reorder must not.
     { strings: ['خبرة خمس سنوات'], labels: [], maxPages: 1 }, { poppler: fakePoppler('خمس خبرة سنوات\f') });
   assert(reorderedArabic.engines.pdfjs.ok); assert(!reorderedArabic.engines.poppler.ok); assert(reorderedArabic.disagreement);
+  // Cross-engine duration proof: Poppler may exchange whole numeric tokens only
+  // when pdf.js has an exact contiguous logical/visual sequence for this same string.
+  const durations = [
+    ['أغسطس 2016 – فبراير 2017 (75 ساعة تدريبية)', 'اغسطس 2016 فبراير 75 2017 ساعه تدريبيه'],
+    ['يناير ٢٠٢٠ – ديسمبر ٢٠٢٣ (٣ سنوات و١١ شهراً)', 'يناير 2020 ديسمبر 3 2023 سنوات و11 شهرا'],
+    ['يناير ٢٠٢٦ – يوليو ٢٠٢٦ (٦ أشهر)', 'يناير 2026 يوليو 6 2026 اشهر'],
+  ];
+  for (const [text, output] of durations) {
+    const expectation = { strings: [text], labels: [], maxPages: 1 };
+    const accepted = await checkCvPdf(unicodePdf(text), expectation, { poppler: fakePoppler(`${output}\f`) });
+    assert(accepted.ok, `duration control: ${JSON.stringify(accepted.problems)}`);
+    for (const changed of [output.replace(/ 2017/u, ''), output.replace(/ 2023/u, ''), output.replace(/ 6 /u, ' 7 ')]) {
+      if (changed === output) continue;
+      assert(!(await checkCvPdf(unicodePdf(text), expectation, { poppler: fakePoppler(`${changed}\f`) })).ok);
+    }
+  }
+  const [duration, reorderedNumbers] = durations[0];
+  const durationExpect = { strings: [duration], labels: [], maxPages: 1 };
+  // Same word inventory, but pdf.js has a partial word reorder: no exact proof.
+  const shuffledDate = duration.replace('ساعة تدريبية', 'تدريبية ساعة');
+  const noProof = await checkCvPdf(unicodePdf(shuffledDate), durationExpect, { poppler: fakePoppler(`${reorderedNumbers}\f`) });
+  assert(noProof.engines.pdfjs.ok); assert(!noProof.engines.poppler.ok); assert(!noProof.ok);
+  const absentNumber = await checkCvPdf(unicodePdf(duration.replace('2017', '')), durationExpect,
+    { poppler: fakePoppler(`${reorderedNumbers}\f`) });
+  assert(!absentNumber.ok); assert(!absentNumber.engines.poppler.ok);
+  const reorderedWords = reorderedNumbers.replace('ساعه تدريبيه', 'تدريبيه ساعه');
+  assert(!(await checkCvPdf(unicodePdf(duration), durationExpect, { poppler: fakePoppler(`${reorderedWords}\f`) })).ok);
+  // An intact but clipped text layer cannot authorize the number tolerance.
+  const clippedDuration = await checkCvPdf(unicodePdf(duration, { clip: true }), durationExpect,
+    { poppler: fakePoppler(`${reorderedNumbers}\f`) });
+  assert(!clippedDuration.ok); assert(clippedDuration.engines.pdfjs.problems.includes('clipped'));
+  assert(!clippedDuration.engines.poppler.ok);
+
+  // Full review masters accept 2–3 pages, still reject 4; applications retain 1–2.
+  for (const pages of [2, 3, 4]) {
+    const pdf = smallPdf(Array.from({ length: pages }, (_, i) => [{ text: `Page ${i + 1}` }]));
+    const strings = Array.from({ length: pages }, (_, i) => `Page ${i + 1}`);
+    const result = await checkCvPdf(pdf, { strings, labels: [], maxPages: MASTER_REVIEW_MAX_PAGES },
+      { poppler: fakePoppler(strings.map(s => `${s}\f`).join(''), pages) });
+    assert.equal(result.ok, pages <= 3); assert.equal(result.problems.includes('too_many_pages'), pages > 3);
+    const master = await fixtureMaster();
+    const tailored = await checkCvPdf(pdf, { strings, labels: [], maxPages: maxPagesFor(8, master, 0) },
+      { poppler: fakePoppler(strings.map(s => `${s}\f`).join(''), pages) });
+    assert.equal(tailored.ok, pages <= 2);
+  }
   const absent = await checkCvPdf(good, base, { poppler: async () => { throw Object.assign(new Error('fixture'), { code: 'ENOENT' }); } });
   assert(!absent.ok); assert(absent.problems.includes('poppler:engine_error'));
   log.mock.restore();

@@ -9,7 +9,7 @@ import { initialFunnelState } from '../sanad/funnel/engine';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { saveMasterVersion, type MasterDoc } from '../sanad/cv/store';
 import { finishMaster } from '../sanad/cv/master';
-import { maxPagesFor } from '../sanad/cv/render-master';
+import { MASTER_REVIEW_MAX_PAGES } from '../sanad/cv/render-master';
 import { expectedPrintedStrings, expectedPrintedIdentifiers } from '../sanad/cv/validate-cv';
 import type { TailoredSelection } from '../sanad/cv/tailor-code';
 import { tailorFromMaster } from '../sanad/cv/tailor-code';
@@ -31,7 +31,7 @@ async function main() {
       const selection = { masterHash: master.hash, masterVersion: 1, sections: master.sections } as TailoredSelection;
       assert.deepEqual(opts.strings, expectedPrintedStrings(master, selection, master.lang === 'en' ? 'en' : 'ar'));
       assert.deepEqual(opts.identifiers, expectedPrintedIdentifiers(master, selection, master.lang === 'en' ? 'en' : 'ar'));
-      assert.equal(opts.maxPages, maxPagesFor(null, master, 10));
+      assert.equal(opts.maxPages, MASTER_REVIEW_MAX_PAGES);
       return { ...await passingReviewGate(bytes, opts), ok: false, problems: ['poppler:engine_error'] };
     } }, () => { throw new Error('No provider should run'); });
   assert.deepEqual(await services.buildMaster({ pool: 'paid', dataClass: 'customer' }), { ok: false, error: 'master_pdf_gate' }, 'D1-master-PDF-both-gates');

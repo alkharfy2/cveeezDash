@@ -4,6 +4,9 @@ import type { TailoredSelection } from './tailor-code';
 import type { ApprovedTranslations } from './segments';
 export { printedFields, MASTER_PRESET } from './selection-to-cv';
 export type { PrintedField } from './selection-to-cv';
+/** Full master for customer review; application CVs retain maxPagesFor. */
+export const MASTER_REVIEW_MAX_PAGES = 3;
+
 type MapOptions = { lang: 'ar' | 'en'; years: number | null };
 export function masterToCvV2(master: MasterCv, opts: MapOptions) {
   return selectionToCvV2(master, master.sections, opts.lang);
@@ -27,11 +30,11 @@ export function maxPagesFor(years: number | null, master: MasterCv, nowMs: numbe
 let tail: Promise<void> = Promise.resolve();
 /** One Sanad Chromium at a time, including after a render failure. Renderer/global 2-slot cap is untouched. */
 export async function renderMasterPdf(master: MasterCv, opts: MapOptions & { nowMs: number }) {
-  const mapping = masterToCvV2(master, opts), maxPages = maxPagesFor(opts.years, master, opts.nowMs);
-  return renderMappedPdf(mapping, opts.lang, maxPages);
+  const mapping = masterToCvV2(master, opts);
+  return renderMappedPdf(mapping, opts.lang, MASTER_REVIEW_MAX_PAGES);
 }
 /** Master and tailored renders share this exact mutex and renderer path. */
-async function renderMappedPdf(mapping: ReturnType<typeof selectionToCvV2>, lang: 'ar' | 'en', maxPages: 1 | 2) {
+async function renderMappedPdf(mapping: ReturnType<typeof selectionToCvV2>, lang: 'ar' | 'en', maxPages: 1 | 2 | 3) {
   const previous = tail; let release!: () => void;
   tail = new Promise<void>(resolve => { release = resolve; });
   await previous;
@@ -42,7 +45,7 @@ async function renderMappedPdf(mapping: ReturnType<typeof selectionToCvV2>, lang
   } finally { release(); }
 }
 
-/** I-T4 may supply years/clock from the approved profile for the same page rule as the master. */
+/** I-T4 may supply years/clock from the approved profile for the application page rule. */
 export async function renderTailoredPdf(master: MasterCv, selection: TailoredSelection,
   opts: { years: number | null; nowMs: number; approvedTranslations?: ApprovedTranslations } = { years: selection.years ?? null, nowMs: Date.now() }) {
   if (selection.masterHash !== master.hash || selection.masterVersion !== master.version) throw new Error('Stale selection');

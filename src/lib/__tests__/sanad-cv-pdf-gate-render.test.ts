@@ -5,10 +5,11 @@ import puppeteer from 'puppeteer-core';
 import { allowGuardedChildProcess } from './sanad-test-guard';
 import { validationMaster, validationBrief } from './sanad-cv-validation-helpers';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
-import { masterToCvV2, renderMasterPdf, renderTailoredPdf, maxPagesFor } from '../sanad/cv/render-master';
+import { masterToCvV2, renderMasterPdf, renderTailoredPdf, maxPagesFor, MASTER_REVIEW_MAX_PAGES } from '../sanad/cv/render-master';
 import { tailorFromMaster } from '../sanad/cv/tailor-code';
 import { checkCvPdf } from '../sanad/cv/pdf-gate';
 import { popplerBin, type PopplerRunner } from '../sanad/cv/pdf-poppler';
+import { normalizeDigits } from '../funnel/arabic';
 import { stripHarakat } from '../sanad/cv/render-pdf';
 import { expectedPrintedStrings, presetLabels, validateTailoredCv } from '../sanad/cv/validate-cv';
 import { arabicRenderRegressionMaster } from './sanad-cv-pdf-gate-render-fixtures';
@@ -16,13 +17,15 @@ import { arabicRenderRegressionMaster } from './sanad-cv-pdf-gate-render-fixture
 /** Check the real extractor's whole words, with multiplicities. Never join
  * whitespace or apply the gate's punctuation-insensitive content inventory:
  * that would hide kerning splits. Only fold Unicode forms/controls and the
- * harakat stripped by the production renderer, retaining spelling and case.
+ * harakat stripped by the production renderer and Arabic digit forms, retaining word spelling and case.
  */
 function assertIntactWords(expected: string[], output: string, context: string): number {
-  const words = (text: string) => stripHarakat(text.normalize('NFKC'))
+  const words = (text: string) => normalizeDigits(stripHarakat(text.normalize('NFKC')))
     // pdftotext wraps each bidi run in embedding controls, and a run boundary is a word boundary: an Arabic month
     // and the next range's year come out as \u00ab2020\u202c\u064a\u0646\u0627\u064a\u0631\u00bb (measured on the cost fixture, 2026-12-03).
     .replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu, ' ')
+    // Script and letter↔digit boundaries are bidi run boundaries too («وSQL», «و١١»); splits INSIDE a run stay errors.
+    .replace(/(?<=\p{Script=Arabic})(?=\p{Script=Latin})|(?<=\p{Script=Latin})(?=\p{Script=Arabic})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/gu, ' ')
     .match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
   const actual = new Map<string, number>();
   for (const word of words(output)) actual.set(word, (actual.get(word) ?? 0) + 1);
@@ -95,7 +98,7 @@ async function main() {
         const strings = expectedPrintedStrings(master, selection, selection.lang);
         popplerText = '';
         const result = await checkCvPdf(rendered.pdf, { strings,
-          labels: presetLabels(selection.lang), maxPages: maxPagesFor(f.years, master, nowMs) }, { poppler });
+          labels: presetLabels(selection.lang), maxPages: kind === 'master' ? MASTER_REVIEW_MAX_PAGES : maxPagesFor(f.years, master, nowMs) }, { poppler });
         console.log(`render ${f.id}/${kind}: pages=${result.pages}; minFontPt=${result.minFontPt}; warnings=${result.warnings.join(',') || 'none'}; problems=${result.problems.join(',') || 'none'}; disagreement=${result.disagreement}`);
         assert(!result.engines.poppler.problems.includes('split_words'), `${f.id}/${kind}: split_words`);
         assert(popplerText.length > 0, `${f.id}/${kind}: pdftotext must extract text`);

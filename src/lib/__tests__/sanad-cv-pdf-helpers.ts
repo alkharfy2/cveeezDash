@@ -20,7 +20,7 @@ export function smallPdf(pages: PdfText[][]): Uint8Array {
 /** Tiny, valid PDF with an explicit ToUnicode CMap: preserves the exact hostile codepoints
  * under test rather than letting jsPDF shape Arabic or substitute unsupported glyphs.
  * ASCII-only object bytes keep xref offsets deterministic. No binary fixture/dependency needed. */
-export function unicodePdf(text: string | string[]): Uint8Array {
+export function unicodePdf(text: string | string[], opts: { clip?: boolean } = {}): Uint8Array {
   const runs = typeof text === 'string' ? [text] : text;
   text = runs.join('');
   const chars = [...new Set([...text])];
@@ -30,7 +30,8 @@ export function unicodePdf(text: string | string[]): Uint8Array {
   const cmap = `/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Fixture def\n/CMapType 2 def\n1 begincodespacerange\n<00> <ff>\nendcodespacerange\n${chars.length} beginbfchar\n${chars.map(c => `<${codes.get(c)}> <${unicode(c)}>`).join('\n')}\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend`;
   // Alternating fonts retain run boundaries through pdf.js's bidi pass, as in
   // Chromium's mixture of presentation glyphs and logical base-letter runs.
-  const content = `BT 1 0 0 1 25 250 Tm ${runs.map((run, i) => `/F${i % 2 + 1} 12 Tf <${[...run].map(c => codes.get(c)).join('')}> Tj`).join(' ')} ET`;
+  const textContent = `BT 1 0 0 1 25 250 Tm ${runs.map((run, i) => `/F${i % 2 + 1} 12 Tf <${[...run].map(c => codes.get(c)).join('')}> Tj`).join(' ')} ET`;
+  const content = opts.clip ? `q 0 0 1 1 re W n ${textContent} Q` : textContent;
   const stream = (s: string) => `<< /Length ${Buffer.byteLength(s)} >>\nstream\n${s}\nendstream`;
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R /F2 7 0 R >> >> /Contents 5 0 R >>',

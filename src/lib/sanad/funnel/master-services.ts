@@ -4,7 +4,7 @@ import { finishMaster } from '../cv/master';
 import { checkCvPdf, presetLabels } from '../cv/pdf-gate';
 import { expectedPrintedStrings, expectedPrintedIdentifiers } from '../cv/validate-cv';
 import type { TailoredSelection } from '../cv/tailor-code';
-import { maxPagesFor, renderMasterPdf } from '../cv/render-master';
+import { MASTER_REVIEW_MAX_PAGES, renderMasterPdf } from '../cv/render-master';
 import { approveMaster, readMaster, saveMasterVersion, type MasterDoc } from '../cv/store';
 import { storeMasterPdf } from '../cv/store-pdf';
 import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
@@ -43,7 +43,7 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       const gate = await (ctx.gate ?? checkCvPdf)(rendered.pdf, {
         strings: expectedPrintedStrings(doc.current, selection, lang),
         identifiers: expectedPrintedIdentifiers(doc.current, selection, lang), labels: presetLabels(lang),
-        maxPages: maxPagesFor(years, doc.current, nowMs),
+        maxPages: MASTER_REVIEW_MAX_PAGES,
       }).catch(() => { sanadLog.warn('master', 'pdf_gate_threw'); return null; });
       if (!gate?.ok) return { ok: false, error: 'master_pdf_gate' };
       const stored = await storeMasterPdf({ db, store: blobStore }, convId,

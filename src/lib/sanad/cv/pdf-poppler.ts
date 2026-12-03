@@ -116,8 +116,39 @@ function identifierKey(text: string): string {
   return text;
 }
 
+/** Production Poppler 22.12 can exchange the end year and parenthesised duration
+ * on an Arabic date line. Keep every nonnumeric token in its exact slot and every
+ * whole digit-only token with multiplicity; never permute digits within a number,
+ * glued values (و11), words, lines, or regions already consumed by another string.
+ * The caller additionally requires an exact independent pdf.js sequence match. */
+function durationNumberVariants(text: string, lines: string[]): { needle: string; at: number }[] {
+  if (!/(?=\p{Script=Arabic})\p{L}/u.test(text) || !/\([^)]*\p{N}[^)]*\)/u.test(text)) return [];
+  // Poppler 26.09 emits «و\u202a ١١\u202c» for the glued «و١١».
+  // Fold only padding introduced after a bidi opener, never arbitrary whitespace
+  // or newlines. The glued value stays a fixed nonnumeric token, not a free number.
+  const tokensOf = (value: string) => normalizeVerbatim(value
+    .replace(/(?<=\p{Script=Arabic})[\u202a\u202b\u202d\u202e\u2066-\u2068]+[ \t]*(?=\p{N})/gu, '')).split(' ').filter(Boolean);
+  const expected = tokensOf(text), numeric = (s: string) => /^\d+$/u.test(s);
+  const numbers = expected.filter(numeric).sort().join(' ');
+  if (expected.filter(numeric).length < 2) return [];
+  const variants: { needle: string; at: number }[] = [];
+  let lineAt = 0;
+  for (const line of lines) {
+    const tokens = tokensOf(line);
+    for (let i = 0; i <= tokens.length - expected.length; i++) {
+      const candidate = tokens.slice(i, i + expected.length);
+      if (expected.every((word, j) => numeric(word) ? numeric(candidate[j]) : candidate[j] === word)
+        && candidate.filter(numeric).sort().join(' ') === numbers) variants.push({
+          needle: letterDigits(candidate.join(' ')), at: lineAt + letterDigits(tokens.slice(0, i).join(' ')).length,
+        });
+    }
+    lineAt += letterDigits(line).length;
+  }
+  return variants;
+}
+
 export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
-  opts: { env?: PopplerEnv; poppler?: PopplerRunner } = {}): Promise<PopplerResult> {
+  opts: { env?: PopplerEnv; poppler?: PopplerRunner; pdfjsExactStrings?: Promise<ReadonlySet<string>> } = {}): Promise<PopplerResult> {
   const result: PopplerResult = { ok: false, pages: 0, problems: [], missing: [], extra: [], engine: 'poppler', version: null };
   const problems = new Set<PopplerProblem>(), env = opts.env ?? process.env, runner = opts.poppler ?? run;
   let directory: string | undefined;
@@ -156,29 +187,41 @@ export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
       const key = letterDigits(label);
       if (key) labels.set(key, (labels.get(key) ?? 0) + 1);
     }
-    const pageText = rawPages.map(page => page.split(/\r?\n/u).map(letterDigits).filter(line => {
-      const left = labels.get(line) ?? 0;
-      if (!line || !left) return true;
-      labels.set(line, left - 1);
+    const textLines = rawPages.map(page => page.split(/\r?\n/u).filter(line => {
+      const key = letterDigits(line), left = labels.get(key) ?? 0;
+      if (!key || !left) return true;
+      labels.set(key, left - 1);
       return false;
-    }).join(''));
+    }));
+    const pageText = textLines.map(lines => lines.map(letterDigits).join(''));
     // 2. Each expected string must appear contiguously, in logical order, in a region no other string has used.
     //    Pages are joined (a long bullet may continue on the next page; cv-v2 prints no running headers).
     //    Longest first; consumed regions become separators, so no later match spans them.
     //    String order across the document is free (tailoring reorders sections).
     const pagesLeft = [pageText.join('')];
+    const pdfjsExact = await opts.pdfjsExactStrings;
     for (const text of [...expect.strings].sort((a, b) => letterDigits(b).length - letterDigits(a).length)) {
       const logical = letterDigits(text);
       if (!logical) continue;
       let needle = logical, page = pagesLeft.findIndex(p => p.includes(logical));
+      let matchedAt: number | undefined;
       if (page < 0 && /\p{Script=Arabic}/u.test(text)) {
         needle = arabicRunsReversed(text);
         page = needle.length === logical.length ? pagesLeft.findIndex(p => p.includes(needle)) : -1;
       }
       const range = page < 0 ? numericRangeReversed(text) : null;
       if (range && range.length === logical.length) { needle = range; page = pagesLeft.findIndex(p => p.includes(needle)); }
+      if (page < 0 && pdfjsExact?.has(text)) {
+        for (const variant of durationNumberVariants(text, textLines.flat())) {
+          // Pin the candidate to its original line/offset, including after earlier
+          // consumption. An identical compact substring elsewhere grants no proof.
+          if (pagesLeft[0].slice(variant.at, variant.at + variant.needle.length) === variant.needle) {
+            page = 0; needle = variant.needle; matchedAt = variant.at; break;
+          }
+        }
+      }
       if (page < 0) { result.missing.push(text); continue; }
-      const at = pagesLeft[page].indexOf(needle);
+      const at = matchedAt ?? pagesLeft[page].indexOf(needle);
       pagesLeft[page] = pagesLeft[page].slice(0, at) + CONSUMED.repeat(needle.length) + pagesLeft[page].slice(at + needle.length);
     }
     // 3. Anything left is text nobody approved.

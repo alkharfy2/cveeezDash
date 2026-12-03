@@ -21,8 +21,8 @@ async function main() {
     assert.equal(args.length, 1);
     return { stdout: `Title: fixture\nPages: ${pages}\n`, stderr: '' };
   };
-  const check = async (text: string, problems: PopplerProblem[] = [], patch: Partial<PdfExpectation> = {}, pages = '1') => {
-    const result = await checkPopplerPdf(pdf, { ...base, ...patch }, { poppler: fake(text, pages) }); count++;
+  const check = async (text: string, problems: PopplerProblem[] = [], patch: Partial<PdfExpectation> = {}, pages = '1', exact: string[] = []) => {
+    const result = await checkPopplerPdf(pdf, { ...base, ...patch }, { poppler: fake(text, pages), pdfjsExactStrings: Promise.resolve(new Set(exact)) }); count++;
     assert.deepEqual([...result.problems].sort(), [...problems].sort());
     assert.equal(result.ok, !problems.length); assert.equal(result.engine, 'poppler');
     assert.equal(result.version, '26.09.0');
@@ -67,6 +67,60 @@ async function main() {
   assert.equal(numericRangeReversed('2011-2013'), '20132011');
   assert.equal(numericRangeReversed('01/2011 - 03/2013'), '032013012011');
   for (const text of ['2019', 'يناير 2011 - 2013', 'Jan 2011-2013', '-']) assert.equal(numericRangeReversed(text), null, text);
+  const duration = 'أغسطس 2016 – فبراير 2017 (75 ساعة تدريبية)';
+  const reorderedDuration = 'اغسطس 2016 فبراير 75 2017 ساعه تدريبيه';
+  const durationPatch = { strings: [duration], labels: [] };
+  // Standalone Poppler and proof for a DIFFERENT expected string cannot authorize it.
+  await check(`${reorderedDuration}\f`, ['missing_text', 'extra_text'], durationPatch);
+  await check(`${reorderedDuration}\f`, ['missing_text', 'extra_text'], durationPatch, '1', ['Different string']);
+  await check(`${reorderedDuration}\f`, [], durationPatch, '1', [duration]);
+  for (const altered of [
+    reorderedDuration.replace('2017', ''),
+    reorderedDuration.replace('2017', '2071'), // whole number, never scrambled digits
+    reorderedDuration.replace('75', '2017'), // multiplicities matter
+    reorderedDuration.replace('ساعه تدريبيه', 'تدريبيه ساعه'),
+    reorderedDuration.replace('فبراير', ''),
+    reorderedDuration.replace('فبراير', 'فبر اير'), // intact-word check still applies
+    reorderedDuration.replace('75 2017', '75\n2017'), // exception cannot span lines
+  ]) {
+    const rejected = await checkPopplerPdf(pdf, { ...base, ...durationPatch },
+      { poppler: fake(`${altered}\f`), pdfjsExactStrings: Promise.resolve(new Set([duration])) });
+    assert(!rejected.ok, `duration rejected: ${altered}`);
+  }
+  await check(`${reorderedDuration} مزور\f`, ['extra_text'], durationPatch, '1', [duration]);
+  await check(`${reorderedDuration}\f`, ['missing_text'], { strings: [duration, duration], labels: [] }, '1', [duration]);
+  // A consumed intact line cannot authorize an identical compact substring
+  // assembled across two later lines; candidates stay pinned to their source offsets.
+  await check(`${reorderedDuration}\n${reorderedDuration.replace('75 2017', '75\n2017')}\f`,
+    ['missing_text', 'extra_text'], { strings: [duration, duration], labels: [] }, '1', [duration]);
+  await check(`${reorderedDuration.replace('75', '99')}\nوثيقة رقم 75\f`, ['missing_text', 'extra_text'],
+    { strings: [duration, 'وثيقة رقم 99'], labels: [] }, '1', [duration]);
+  const noDuration = 'أغسطس 2016 – فبراير 2017';
+  await check('اغسطس 2017 فبراير 2016\f', ['missing_text', 'extra_text'],
+    { strings: [noDuration], labels: [] }, '1', [noDuration]);
+  const englishDuration = 'August 2016 February 2017 (75 hours)';
+  await check('August 2016 February 75 2017 hours\f', ['missing_text', 'extra_text'],
+    { strings: [englishDuration], labels: [] }, '1', [englishDuration]);
+  const gluedDuration = 'يناير ٢٠٢٠ – ديسمبر ٢٠٢٣ (٣ سنوات و١١ شهراً)';
+  await check('يناير 2020 ديسمبر 3 2023 سنوات و11 شهرا\f', [],
+    { strings: [gluedDuration], labels: [] }, '1', [gluedDuration]);
+  const controlledDuration = 'يناير \u202a 2020\u202cديسمبر \u202a 3( 2023\u202cسنوات و\u202a 11\u202cشهرا)';
+  await check(`${controlledDuration}\f`, [], { strings: [gluedDuration], labels: [] }, '1', [gluedDuration]);
+  for (const changed of [
+    controlledDuration.replace(' 11', ' 12'),
+    controlledDuration.replace(' 11', ''),
+    controlledDuration.replace(' 11', '\n11'),
+    controlledDuration.replace(' 3( 2023', ' 3(\n2023'),
+    controlledDuration.replace('سنوات', 'شهرا').replace('شهرا)', 'سنوات)'),
+  ]) {
+    const rejected = await checkPopplerPdf(pdf, { ...base, strings: [gluedDuration], labels: [] },
+      { poppler: fake(`${changed}\f`), pdfjsExactStrings: Promise.resolve(new Set([gluedDuration])) });
+    assert(!rejected.ok, `controlled duration rejected: ${changed}`);
+  }
+  await check('يناير 2020 ديسمبر 3 2023 سنوات و 11 شهرا\f', ['missing_text', 'extra_text'],
+    { strings: [gluedDuration], labels: [] }, '1', [gluedDuration]);
+  await check('يناير 2020 ديسمبر 11 2023 سنوات و3 شهرا\f', ['missing_text', 'extra_text'],
+    { strings: [gluedDuration], labels: [] }, '1', [gluedDuration]);
   // Kerning gaps now fail before the inventory normalizer removes whitespace.
   await check('أعددت تقارير الشهرية\f', [], { strings: ['أعددت تقارير الشهرية'], labels: [] });
   await check('أعددت تقار ير الشهر ية\f', ['split_words'], { strings: ['أعددت تقارير الشهرية'], labels: [] });
