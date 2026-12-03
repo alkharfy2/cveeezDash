@@ -44,12 +44,32 @@ const arabicRegressions: MasterRaw = {
   ],
 };
 
-export function arabicRenderRegressionMaster() {
+/** Invented shapes of two real Arabic masters that failed only on production Chromium (Dec-3 archive QA): a long
+ * comma list wrapped over several lines, long bullets with parenthesised Latin (AP)/(AR), duration date lines. */
+const longArabicParagraphs: MasterRaw = {
+  isCv: true, name: 'شخصية اختبار ثانية', headline: 'مهندس مشروعات تجريبي',
+  summary: ['مهندس مدني متخصص في إدارة المشاريع التجريبية، إعداد العطاءات الفنية والمالية، مراجعة العقود الافتراضية، تحليل الأسعار، إعداد مستخلصات المقاولين، والإشراف الميداني على المواقع الخيالية.'],
+  contact: { email: 'render-two@example.com', phone: '+20 100 000 0001', location: 'الجيزة', links: [] },
+  experiences: [
+    { title: 'محاسب عام تجريبي', company: 'شركة التجارة الافتراضية', location: 'الجيزة', dates: 'يناير ٢٠٢٠ – ديسمبر ٢٠٢٣ (٣ سنوات و١١ شهراً)',
+      bullets: ['إدارة الدورة المحاسبية الكاملة، بما في ذلك حسابات الموردين (AP)، وحسابات العملاء (AR)، وتسوية الأستاذ العام في شركة تجريبية.',
+        'إعداد التقارير المالية الشهرية والسنوية ومتابعة التدفقات النقدية واتخاذ القرارات بناءً على تحليل البيانات المالية الافتراضية.'] },
+    { title: 'مساعد محاسب تجريبي', company: 'مؤسسة الحسابات الخيالية', location: 'القاهرة', dates: 'يناير ٢٠٢٦ – يوليو ٢٠٢٦ (٦ أشهر)',
+      bullets: ['متابعة القيود اليومية ومطابقة كشوف الحسابات البنكية.'] },
+  ],
+  education: [{ degree: 'بكالوريوس تجارة', field: 'محاسبة', institution: 'جامعة تجريبية', dates: '2019', notes: [] }],
+  certifications: [], courses: [], projects: [], activities: [],
+  languages: [{ name: 'العربية', level: 'اللغة الأم' }], skills: ['Excel', 'SAP', 'إعداد الموازنات'],
+};
+
+function syntheticMaster(raw: MasterRaw) {
   // Separate source lines preserve the same verbatim/grouping checks as intake.
   const lines = (value: unknown): string[] => typeof value === 'string' ? [value] : Array.isArray(value)
     ? value.flatMap(lines) : value && typeof value === 'object' ? Object.values(value).flatMap(lines) : [];
-  const result = masterFromRaw(arabicRegressions,
-    { kinds: ['text'], textLayer: true, promptVersion: MASTER_PROMPT_VERSION }, lines(arabicRegressions).join('\n'), true);
+  const result = masterFromRaw(raw,
+    { kinds: ['text'], textLayer: true, promptVersion: MASTER_PROMPT_VERSION }, lines(raw).join('\n'), true);
   if (!result.ok || result.master.reviewRequired) throw new Error('Invalid synthetic render regression fixture');
   return result.master;
 }
+export function arabicRenderRegressionMaster() { return syntheticMaster(arabicRegressions); }
+export function longArabicParagraphMaster() { return syntheticMaster(longArabicParagraphs); }

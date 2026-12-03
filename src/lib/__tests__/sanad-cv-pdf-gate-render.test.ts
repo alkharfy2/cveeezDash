@@ -12,7 +12,7 @@ import { popplerBin, type PopplerRunner } from '../sanad/cv/pdf-poppler';
 import { normalizeDigits } from '../funnel/arabic';
 import { stripHarakat } from '../sanad/cv/render-pdf';
 import { expectedPrintedStrings, presetLabels, validateTailoredCv } from '../sanad/cv/validate-cv';
-import { arabicRenderRegressionMaster } from './sanad-cv-pdf-gate-render-fixtures';
+import { arabicRenderRegressionMaster, longArabicParagraphMaster } from './sanad-cv-pdf-gate-render-fixtures';
 
 /** Check the real extractor's whole words, with multiplicities. Never join
  * whitespace or apply the gate's punctuation-insensitive content inventory:
@@ -82,6 +82,7 @@ async function main() {
   const fixtures = [
     ...MASTER_CV_FIXTURES.map((f, i) => ({ ...f, master: validationMaster(i), brief: validationBrief(i === 3 ? 2 : i === 4 ? 4 : i === 1 ? 3 : 0) })),
     { id: 'arabic-render-regressions', years: 8, master: arabicRenderRegressionMaster(), brief: validationBrief(1) },
+    { id: 'long-arabic-paragraphs', years: 8, master: longArabicParagraphMaster(), brief: validationBrief(1) },
   ];
   try {
     for (const f of fixtures) {
