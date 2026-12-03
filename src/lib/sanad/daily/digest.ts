@@ -18,7 +18,7 @@ import { loadMatchPolicy } from '../match/policy';
 import { autopilotEffective, autopilotItemEligible } from './autopilot-policy';
 import { runMasterReminders } from './master-reminders';
 import type { sendOwnerWhatsApp } from '@/lib/notify/staff-sender';
-import { alertDailyStalled, isSystemDigestSkip, stalledCustomerRef } from './stalled-alerts';
+import { alertDailyStalled, alertMissingDailyDigests, isSystemDigestSkip, stalledCustomerRef } from './stalled-alerts';
 
 export interface DigestDeps extends ApplicationDeps {
   runtime?: FunnelTurnDeps['runtime'];
@@ -64,14 +64,18 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     nowMs: opts.nowMs, config, holidays, onlyConvId: opts.onlyConvId,
     budgetMs: Math.min(5000, Math.max(0, (opts.budgetMs ?? 45_000) - (Date.now() - started))),
   });
+  let allocationPending = false;
   if (!simOnly) {
     const allocationRun = (await db.doc(`sanad_alloc_runs/${ymd}`).get()).data();
     if (allocationRun?.state !== 'complete') {
+      allocationPending = true;
       if (canAlert && opts.nowMs >= cairoAt(ymd, config.digestAtLocal) + 60 * 60_000) {
         await alertDailyStalled(deps, { ymd, atMs: now(), reason: 'allocation_pending',
           test: (allocationRun?.summary?.profiles?.test ?? 0) > 0 });
       }
-      return { status: 'allocation_pending', ...counts, masterReminders };
+      // Reuse today's bounded allocation pages for the subscriber watchdog even when allocation stalled.
+      if (!canAlert || opts.nowMs < cairoAt(ymd, config.digestAtLocal) + 60 * 60_000)
+        return { status: 'allocation_pending', ...counts, masterReminders };
     }
   }
 
@@ -93,7 +97,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     const convIds = [...new Set(reserved.map(a => a.convId))];
     // K1: no digest (and no preparation spend) for a killed customer; lifting the kill lets a later tick build it.
     const killed = await readCustomerKills(db, convIds);
-    for (const convId of convIds) {
+    for (const convId of allocationPending ? [] : convIds) {
       if (!withinBudget() || counts.prepared >= 200) { partial = true; break; }
       if (killed.has(convId)) { counts.skipped++; continue; }
       let testAllocations = reserved.some(a => a.convId === convId && a.scope === 'test');
@@ -201,9 +205,13 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
         } else counts.queued++;
       }
     }
+    if (canAlert) await alertMissingDailyDigests(deps, reserved.filter(a => !killed.has(a.convId)), {
+      ymd, atMs: opts.nowMs, digestAtMs: cairoAt(ymd, config.digestAtLocal),
+    });
     if (partial || page.size < 200) break;
   }
   const budgetExhausted = !withinBudget();
   sanadLog.info('daily:digest', 'preparation run', { preparationMs, prepared: counts.prepared, budgetExhausted });
-  return { status: partial || budgetExhausted || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts, masterReminders };
+  return { status: allocationPending ? 'allocation_pending'
+    : partial || budgetExhausted || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts, masterReminders };
 }
