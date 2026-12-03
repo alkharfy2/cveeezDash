@@ -14,6 +14,7 @@ on:
       - 'firestore.rules'
       - 'firestore.indexes.json'
       - 'scripts/run-tests.mjs'
+      - '.github/workflows/tests-emulator.yml'
 
 jobs:
   emulator:
@@ -34,4 +35,10 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm ci
+      # Suites are serial in run-tests.mjs; contention INSIDE suites is intentional.
+      # sanad-test-guard disables metadata discovery after scrubbing inherited env.
+      # It also maps ONLY the emulator's closed-transaction read error to ABORTED
+      # inside callbacks, using the SDK's existing backoff/maxAttempts budget.
+      # Firestore 7.x otherwise retries code 3 only for "transaction has expired".
+      # Keep the race assertions and never retry entire suites here.
       - run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-sanad "node scripts/run-tests.mjs emu"

@@ -6,6 +6,7 @@
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { isIP } from 'node:net';
+import { installEmulatorTransactionRetry } from './sanad-emulator-transactions';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const guardError = () => new Error('[sanad L0 guard] blocked external operation in a test');
@@ -153,6 +154,15 @@ syncBuiltinESMExports();
 // Production credentials never belong in a test process.
 for (const name of Object.keys(process.env)) {
   if (!/^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|HOMEDRIVE|HOMEPATH|OS|PROCESSOR_[A-Z_]+|NUMBER_OF_PROCESSORS|NODE_ENV|TZ|LANG|LC_[A-Z_]+|TERM|CI|FORCE_COLOR|NO_COLOR|FIRESTORE_EMULATOR_HOST|FIREBASE_EMULATOR_HUB|GCLOUD_PROJECT|SANAD_RENDER_TESTS|SANAD_POPPLER_BIN|CHROME_EXECUTABLE_PATH|TSX_[A-Z_]+)$/i.test(name)) delete process.env[name];
+}
+
+// Set this AFTER scrubbing inherited env, before any SDK client is created. gax
+// probes ADC for its universe-domain check even on an insecure emulator channel.
+// Disabling detection avoids external probes; the network guard stays enforced.
+process.env.METADATA_SERVER_DETECTION = 'none';
+
+if (process.env.FIRESTORE_EMULATOR_HOST) {
+  installEmulatorTransactionRetry((requireBuiltin('@google-cloud/firestore') as typeof import('@google-cloud/firestore')).Firestore);
 }
 
 export {};
