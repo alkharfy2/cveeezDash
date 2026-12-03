@@ -24,6 +24,17 @@ async function main() {
     ['مدير', 'Manager', 'en'],
     ['مشرف', 'Supervisor', 'en'],
     ['مدير عام', 'Director', 'en'],
+    ['باقات من 350 إلى 1000 جنيه', 'packages from 350 to 1,000 EGP', 'en'],
+    ['باقات من 350 إلى 1,000 جنيه', 'packages from 350 to 1000 EGP', 'en'],
+    ['بلغت ١٠٬٠٠٠٬٠٠٠', 'Reached 10,000,000', 'en'],
+    ['بلغت 10000000', 'Reached 10,000,000', 'en'],
+    ['بلغت 1000٪', 'Reached 1,000%', 'en'],
+    ['بلغت ١٬٠٠٠٪', 'Reached 1000%', 'en'],
+    ['بلغت 1,5', 'Reached 1,5', 'en'],
+    ['معيد سابق', 'Former Teaching Assistant', 'en'],
+    ['محاسب', 'Junior Accountant', 'en'],
+    ['قيادة فريق من المطورين ومشرفي المبيعات والمساعدين التنفيذيين', 'led a team of developers, sales supervisors and executive assistants', 'en'],
+    ['تسجيل بيانات الرواتب الشهرية', 'recorded monthly payroll data', 'en'],
     ['بكالوريوس', 'Bachelor', 'en'],
     ['ماجستير', 'Master', 'en'],
     ['راجعت ٢٠٢٠ و٢٠٢١', 'Reviewed 2021 and 2020', 'en'],
@@ -52,7 +63,36 @@ async function main() {
     ['Master', 'ماجستير (Master)', 'ar'],
   ];
   for (const [source, text, lang] of clean) assert.deepEqual(checkTranslatedClause({ text: source, kind: 'summary' }, text, lang), [], source);
+  for (const [forms, target] of [
+    [['مشرفي', 'مشرفين', 'مشرفون', 'ومشرفي'], 'supervisors'],
+    [['مديري', 'مديرين', 'مدراء'], 'managers'],
+    [['مساعدي', 'مساعدين', 'مساعدون', 'والمساعدين'], 'assistants'],
+    [['خبراء'], 'experts'],
+    [['أخصائيين', 'أخصائيون', 'متخصصين', 'متخصصون', 'اختصاصيين'], 'specialists'],
+    [['مسؤولي', 'مسؤولين', 'مسئولين'], 'responsible'],
+    [['رؤساء'], 'heads'], [['قادة'], 'leaders'],
+  ] as const) for (const source of forms) {
+    assert.deepEqual(checkTranslatedClause({ text: source, kind: 'summary' }, target, 'en'), [], source);
+    if (target === 'assistants') assert(checkTranslatedClause({ text: source, kind: 'summary' }, 'Accountants', 'en').includes('qualifier_missing'), source);
+  }
+  for (const [terms, target] of [
+    [['رواتب', 'مرتبات', 'أجور', 'وبالرواتب'], 'payroll'],
+    [['ضرائب', 'ضريبة', 'ضريبي', 'وبالضرائب'], 'tax'], [['القيمة المضافة', 'وبالقيمة المضافة'], 'VAT'],
+    [['مخزون', 'مخازن', 'جرد', 'وبالمخزون'], 'inventory'],
+    [['الفاتورة الإلكترونية', 'الفواتير الإلكترونية', 'وبالفواتير الإلكترونية'], 'electronic invoicing'],
+    [['معايير التقارير المالية الدولية'], 'IFRS'], [['معايير المحاسبة المصرية'], 'Egyptian accounting standards'],
+    [['نمذجة معلومات البناء'], 'BIM'], [['تكييف', 'التكييف والتهوية'], 'HVAC'],
+    [['مكافحة الحريق', 'إطفاء'], 'fire fighting'],
+  ] as const) for (const text of terms) assert.deepEqual(checkTranslatedClause({ text, kind: 'summary' }, target, 'en'), [], text);
   const bad: [string, string, ClauseLang, string][] = [
+    ['بلغت 1000', 'Reached 10,000', 'en', 'digits_changed'],
+    ['بلغت 15', 'Reached 1,5', 'en', 'digits_changed'],
+    ['بلغت 1234', 'Reached 1,2345', 'en', 'digits_changed'],
+    ['بلغت 1000٪', 'Reached 10,000%', 'en', 'percent_changed'],
+    ['راجعت الملفات', 'Reviewed payroll data', 'en', 'new_skill'],
+    ['محاسب', 'Accounting Manager', 'en', 'seniority_upgrade'],
+    ['محاسب مساعد', 'Accountant', 'en', 'qualifier_missing'],
+    ['مدير', 'Director', 'en', 'seniority_upgrade'],
     ['عملت ٢٠٢٠', 'Worked 2021', 'en', 'digits_changed'],
     ['عملت 12', 'Worked 21', 'en', 'digits_changed'],
     ['عملت 2 و2', 'Worked 2', 'en', 'digits_changed'],
@@ -60,6 +100,7 @@ async function main() {
     ['راسل a@example.com', 'Email b@example.com', 'en', 'contacts_changed'],
     ['اتصل +20 100 000 0000', 'Call +20 100 000 0001', 'en', 'contacts_changed'],
     ['رابط https://example.com/a', 'Link https://example.com/b', 'en', 'contacts_changed'],
+    ['رابط https://example.com/10000000', 'Link https://example.com/10,000,000', 'en', 'contacts_changed'],
     ['اتصل +20 100 000 0000', 'Call +201000000000', 'en', 'contacts_changed'],
     ['عملت باستخدام Excel', 'Worked with spreadsheets', 'en', 'latin_token_missing'],
     ['عملت باستخدام AutoCAD', 'Worked with Autocad', 'en', 'latin_token_missing'],
