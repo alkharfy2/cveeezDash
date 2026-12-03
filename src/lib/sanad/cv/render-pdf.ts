@@ -6,7 +6,7 @@ import type { RenderCvPdfResult } from '../../cv-v2/render/render-cv-pdf';
 
 type Options = { profile: Profile; document: Document; language: 'ar' | 'en' };
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#x27;' })[char]!);
 
 /** Sanad-only shell hook. cv-v2 is checksum-locked and its print wrapper has no
  * CSS/title option. Keep its HTML, embedded fonts, shaping and browser slot cap.
@@ -19,10 +19,41 @@ const escapeHtml = (text: string) => text.replace(/[&<>"']/g, char =>
  * both gate engines already fold harakat (normalizeVerbatim), so verbatim checks are unaffected. */
 export const stripHarakat = (text: string): string => text.replace(/[ً-ْ]/gu, '');
 
+/** Isolate each skill item in its own bidi span and anchor the skills paragraph's
+ * base direction to the CV language. cv-v2's Text primitive uses unicode-bidi:plaintext,
+ * so a Latin-initial skill in an Arabic CV gave the whole paragraph an LTR base direction
+ * and caused wrapped Arabic items to split around the Latin run in the PDF text layer.
+ * Keeping opposite-script items in inline-block prevents a long Latin (or Arabic) skill
+ * from wrapping across lines shared with the other script. */
+function isolateSkillItems(html: string, opts: Options): string {
+  const block = opts.document.blocks.find(b => b.id === 'master-skills');
+  if (!block?.customContent) return html;
+  const lang = opts.language;
+  const sep = block.customContent[lang] ? (lang === 'ar' ? '، ' : ', ') : (block.customContent.ar ? '، ' : ', ');
+  const items = opts.profile.skills.map(s => stripHarakat(s.name[lang] || s.name.ar || s.name.en)).filter(Boolean);
+  if (!items.length) return html;
+  const blockStart = html.indexOf('<div data-block-id="master-skills"');
+  if (blockStart < 0) return html;
+  const nextBlock = html.indexOf('<div data-block-id="', blockStart + 1);
+  const blockEnd = nextBlock >= 0 ? nextBlock : html.length;
+  const rawNeedle = `>${escapeHtml(items.join(sep))}</span>`;
+  const pos = html.indexOf(rawNeedle, blockStart);
+  if (pos < 0 || pos >= blockEnd) return html;
+  const isOppositeScript = lang === 'ar'
+    ? (s: string) => !/\p{Script=Arabic}/u.test(s) && /\p{Script=Latin}/u.test(s)
+    : (s: string) => /\p{Script=Arabic}/u.test(s) && !/\p{Script=Latin}/u.test(s);
+  const isolated = items.map(item => isOppositeScript(item)
+    ? `<bdi class="sanad-skill-isolate">${escapeHtml(item)}</bdi>`
+    : `<bdi>${escapeHtml(item)}</bdi>`).join(sep);
+  return `${html.slice(0, pos)}>${isolated}</span>${html.slice(pos + rawNeedle.length)}`;
+}
+
 export async function buildSanadCvHtml(opts: Options): Promise<string> {
   // Harakat occur only in text nodes; the embedded fonts are base64 and the CSS is ASCII.
-  const html = stripHarakat(await buildCvHtml({ ...opts, atsMode: true, watermark: false, origin: 'http://127.0.0.1' }));
+  const stripped = stripHarakat(await buildCvHtml({ ...opts, atsMode: true, watermark: false, origin: 'http://127.0.0.1' }));
+  const html = isolateSkillItems(stripped, opts);
   const name = stripHarakat(opts.profile.fullName[opts.language] || opts.profile.fullName.ar || opts.profile.fullName.en);
+  const skillsDir = opts.language === 'ar' ? 'rtl' : 'ltr';
   return html.replace('</head>', `<title>${escapeHtml(name)}</title>
 <style>
 [data-cv-page], [data-cv-page] * {
@@ -34,6 +65,15 @@ export async function buildSanadCvHtml(opts: Options): Promise<string> {
   font-feature-settings: "liga" 0, "clig" 0, "dlig" 0, "kern" 0 !important;
 }
 [data-block-id="master-skills"] span { overflow: visible !important; }
+[data-block-id="master-skills"] > div > span:last-child {
+  direction: ${skillsDir} !important;
+  unicode-bidi: isolate !important;
+}
+[data-block-id="master-skills"] bdi { unicode-bidi: isolate; }
+[data-block-id="master-skills"] .sanad-skill-isolate {
+  display: inline-block;
+  max-width: 100%;
+}
 </style></head>`);
 }
 
