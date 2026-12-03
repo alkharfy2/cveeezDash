@@ -77,3 +77,10 @@ The job/search and reservation writers have no dedicated expiry field (`jobs/sto
 ## Known limits
 
 - `revokeGmail` marks a grant revoked even when the stored token cannot be decrypted (`kek_mismatch`), so the Google-side grant may stay active; the customer can remove it at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+
+## QA measurements
+
+`sanad_qa_results` is retained operational proof: salted task hashes and codes/counts/timings for archives;
+invented CV diagnostics for correction cases. No archive CV text, task ids, URLs, names or contact details.
+Secret-only gate debug details are returned for one case and are never stored. The existing capped
+`sanad_budget` ledger still records model reservations/settlements. No customer erasure linkage is created.

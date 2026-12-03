@@ -17,6 +17,7 @@ export type InventoryRule = 'erased' | 'scrubbed' | 'proof' | 'record' | 'public
 export interface InventoryEntry { rule: InventoryRule; note: string; scrubbed?: readonly string[] }
 
 export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
+  sanad_qa_results: { rule: 'proof', note: 'QA measurements: archive cases contain salted task hashes, fixed codes/counts and timings only; correction diagnostics contain invented synthetic CV data. No customer content. Kept as operational proof, not customer-linked erasure data.' },
   // ── Customer content: erased ──────────────────────────────────────────────────────────────────────────
   sanad_conversations: { rule: 'scrubbed', scrubbed: ['state.profile', 'state.master', 'state.cvSource', 'state.onboarding'],
     note: 'Funnel state. Erasure clears profile/CV/master/onboarding at the request; retention resets the whole state and rotates the subject.' },

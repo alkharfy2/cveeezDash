@@ -85,6 +85,8 @@ export const SANAD_ENTRY_POINTS: readonly {
     note: 'Authenticated admins read and run only their own private simulator conversations.' },
   { path: 'src/app/api/sanad/sim/action/route.ts', kind: 'api', guard: 'admin', methods: ['POST'],
     note: 'Authenticated admins activate, return, configure and reset only their own simulator conversations.' },
+  { path: 'src/app/api/sanad/qa/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
+    note: 'QA batches: revocation-checked admin operator OR the constant-time CRON_SECRET bearer (server-side runs); debug details only with the secret; archive results are codes/counts only; correction cases use private throwaway simulator conversations.' },
   { path: 'src/app/dashboard/sanad/sim/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
     note: 'All simulator data flows through admin APIs with apiFetch; no browser Firebase data access.' },
   {
