@@ -8,6 +8,16 @@ import { fixtureMaster } from './sanad-cv-helpers';
 import type { MasterCv } from '../sanad/cv/types';
 import { buildCvHtml } from '../cv-v2/render/build-cv-html';
 import { normalizeVerbatim } from '../sanad/cv/verbatim';
+import { createHash } from 'node:crypto';
+import { canonical, masterHash, validateMaster } from '../sanad/cv/master';
+import { readMaster } from '../sanad/cv/store';
+import { memoryCvDb } from './sanad-cv-model-fakes';
+import { masterFromRaw } from '../sanad/cv/extract-master';
+import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
+import { ACTIVITIES_TITLE, presetLabels } from '../sanad/cv/labels';
+import { expectedPrintedStrings, validateTailoredCv } from '../sanad/cv/validate-cv';
+import { tailorFromMaster } from '../sanad/cv/tailor-code';
+import { validationBrief } from './sanad-cv-validation-helpers';
 
 const nowMs = Date.parse('2026-11-23T12:00:00Z');
 const atPath = (root: unknown, path: string): unknown => path.split('.').reduce<unknown>((value, key) =>
@@ -72,6 +82,40 @@ async function main() {
     }
   }
   const master = await fixtureMaster();
+  const legacy = structuredClone(master);
+  delete (legacy.sections as Partial<MasterCv['sections']>).activities;
+  const legacyHash = createHash('sha256').update(canonical({ clauses: legacy.clauses, sections: legacy.sections })).digest('hex');
+  assert.equal(legacy.hash, legacyHash); assert.equal(masterHash(legacy), legacyHash);
+  const mem = memoryCvDb({ 'sanad_cv_masters/synthetic': { current: legacy } });
+  const loaded = await readMaster(mem.db, 'synthetic'); assert(loaded);
+  assert.deepEqual(loaded.current.sections.activities, []); assert.equal(loaded.current.hash, legacyHash);
+  assert.deepEqual(validateMaster(loaded.current), []); assert.equal(loaded.current.schemaVersion, 1);
+  assert(!Object.hasOwn((mem.docs.get('sanad_cv_masters/synthetic')!.current as MasterCv).sections, 'activities'), 'read does not migrate');
+  const activityRaw = { ...MASTER_CV_FIXTURES[0].golden,
+    activities: [{ name: 'Synthetic Student Ambassador', organization: 'Imaginary Campus Club', date: '2023' }] };
+  const withActivities = masterFromRaw(activityRaw, master.source,
+    MASTER_CV_FIXTURES[0].text + '\nSynthetic Student Ambassador — Imaginary Campus Club — 2023', true);
+  assert(withActivities.ok); assert(!withActivities.master.reviewRequired);
+  for (const lang of ['ar', 'en'] as const) {
+    const before = masterToCvV2(master, { lang, years: null });
+    const old = masterToCvV2(loaded.current, { lang, years: null });
+    assert.deepEqual(old, before, 'absent and empty activities yield identical renderer inputs');
+    const htmlOpts = { language: lang, atsMode: true, watermark: false };
+    assert.equal(await buildCvHtml({ ...old, ...htmlOpts }), await buildCvHtml({ ...before, ...htmlOpts }), 'legacy HTML byte-for-byte');
+    const mapping = masterToCvV2(withActivities.master, { lang, years: null });
+    const index = mapping.document.blocks.findIndex(b => b.id === 'master-activities');
+    assert.equal(mapping.document.blocks[index].type, 'volunteer');
+    assert.equal(mapping.document.blocks[index - 1].id, 'master-courses');
+    assert.equal(mapping.document.blocks[index].style.customTitle?.[lang], ACTIVITIES_TITLE[lang]);
+    assert.equal(mapping.profile.volunteer[0].role[lang], 'Synthetic Student Ambassador — Imaginary Campus Club — 2023');
+    const html = await buildCvHtml({ ...mapping, ...htmlOpts });
+    assert(html.includes(lang === 'ar' ? ACTIVITIES_TITLE.ar : 'Activities &amp; Memberships'));
+    assert(presetLabels(lang).includes(ACTIVITIES_TITLE[lang]));
+    const selection = tailorFromMaster(withActivities.master, validationBrief(), { years: null });
+    assert(validateTailoredCv({ master: withActivities.master, selection, lang }).ok);
+    const expected = expectedPrintedStrings(withActivities.master, selection, lang);
+    for (const text of Object.values(activityRaw.activities[0])) assert(expected.includes(text));
+  }
   const explicit: [number | null, 1 | 2][] = [[0, 1], [3, 1], [5, 1], [5.01, 2], [8, 2], [null, 2]];
   for (const [years, expected] of explicit) assert.equal(maxPagesFor(years, master, nowMs), expected);
   const spans = (ranges: [string | null, string | null][]): MasterCv => ({ ...master, sections: { ...master.sections,

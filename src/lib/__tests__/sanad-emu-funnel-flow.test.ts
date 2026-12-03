@@ -46,7 +46,7 @@ async function main() {
   }
   const projectId = `demo-sanad-funnel-${randomUUID().slice(0, 8)}`;
   const app = initializeApp({ projectId }, projectId), db = getFirestore(app);
-  const pdfMaster = { isCv: true, name: 'Accountant with five years of experience', headline: null, summary: [],
+  const pdfMaster = { isCv: true, activities: [], name: 'Accountant with five years of experience', headline: null, summary: [],
     contact: { email: null, phone: null, location: null, links: [] }, experiences: [], education: [], certifications: [],
     courses: [], skills: [], languages: [], projects: [] };
   const blobStore = memoryBlobStore(), provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {

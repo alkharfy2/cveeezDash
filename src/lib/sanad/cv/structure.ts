@@ -38,6 +38,10 @@ export function clauseSlots(s: MasterSections): ClauseSlot[] {
     const p = `courses.${x.id}`;
     one(x, 'name', `${p}.name`, 'course_name'); one(x, 'provider', `${p}.provider`, 'course_provider'); one(x, 'date', `${p}.date`, 'course_date');
   }
+  for (const x of s.activities ?? []) {
+    const p = `activities.${x.id}`;
+    one(x, 'name', `${p}.name`, 'activity_name'); one(x, 'organization', `${p}.organization`, 'activity_organization'); one(x, 'date', `${p}.date`, 'activity_date');
+  }
   many(s, 'skills', 'skills', 'skill');
   for (const x of s.languages) {
     one(x, 'name', `languages.${x.id}.name`, 'language_name'); one(x, 'level', `languages.${x.id}.level`, 'language_level');

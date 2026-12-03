@@ -2,6 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { addIntentOnly, addSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
+import { masterAddGuideAr } from '../sanad/funnel/copy';
 import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim } from '../sanad/funnel/grammar';
 
 const words = (s: string): string[] => s.split(' · ');
@@ -16,6 +17,12 @@ function check<T>(fn: (text: string) => T, cases: string, expected: T, phrase = 
   }
 }
 
+for (const section of ['نشاط', 'أنشطة', 'عضوية', 'عضويات', 'تطوع', 'سفير', 'ambassador', 'membership', 'volunteer']) {
+  assert.equal(addSectionHint(`add ${section}`), 'activity', section);
+  assert.equal(addIntentOnly(`ضيف ${section}`), 'activity', section);
+  assert(cvEditRequest(`ضيف ${section}`), section);
+}
+assert(masterAddGuideAr('activity').includes('اسم النشاط أو العضوية'));
 check(nextStepsRequest, 'ايه اللي هيحصل · اعمل ايه · المفروض اعمل ايه · مساعدة · ازاي بيشتغل · الخطوة الجاية', true, true);
 assert(nextStepsRequest('في حاجة تانية المفروض اعملها ولا دلوقتي ايه اللي هيحصل ؟'));
 for (const claim of ['دفعت', 'حوّلت', 'حولتلكم', 'دفعت لو سمحت', 'انا دفعت', 'تم التحويل']) {

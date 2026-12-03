@@ -260,12 +260,13 @@ export function cvEditRequest(text: string): boolean {
   return hasVerb && hasObject || correctionIntentOnly(text) !== null;
 }
 
-export type AddGuideSection = 'experience' | 'course' | 'certification' | 'skill' | 'education' | 'project' | 'language' | 'generic';
+export type AddGuideSection = 'experience' | 'course' | 'activity' | 'certification' | 'skill' | 'education' | 'project' | 'language' | 'generic';
 
 const addVerbRe = /^(?:و|ف)?(?:اضيف|ضيف|نضيف|تضيف|هضيف|بضيف|اضيفلي|ضيفلي|تضيفلي|اضافه|زود|ازود|نزود|تزود|هزود|زودلي|ازودلي|تزودلي|حط|احط|نحط|تحط|هحط|حطلي|احطلي|تحطلي|add)$/u;
 const addSectionAliases: readonly (readonly [AddGuideSection, readonly string[]])[] = [
   ['experience', ['خبره', 'خبرات', 'خبرتي', 'خبراتي', 'شغل', 'شغلي', 'شغلانه', 'وظيفه', 'وظايف', 'وظيفتي', 'عمل', 'عملي', 'experience', 'experiences', 'job', 'jobs', 'work']],
   ['course', ['دوره', 'دورات', 'دورتي', 'كورس', 'كورسات', 'كورسي', 'course', 'courses']],
+  ['activity', ['نشاط', 'انشطه', 'عضويه', 'عضويات', 'تطوع', 'سفير', 'activity', 'activities', 'ambassador', 'membership', 'memberships', 'volunteer', 'volunteering']],
   ['certification', ['شهاده', 'شهادات', 'شهادتي', 'certificate', 'certificates', 'certification', 'certifications']],
   ['skill', ['مهاره', 'مهارات', 'مهارتي', 'مهاراتي', 'skill', 'skills']],
   ['education', ['تعليم', 'تعليمي', 'دراسه', 'دراستي', 'موهل', 'موهلات', 'موهلي', 'جامعه', 'كليه', 'education', 'degree', 'degrees']],

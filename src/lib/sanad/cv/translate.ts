@@ -75,7 +75,7 @@ export function checkTranslatedClause(source: Pick<Clause, 'text' | 'kind'>, tex
   const identifiers = scanClaimTokens(source.text).filter(t => ['email', 'url'].includes(t.kind)
     || (t.kind === 'cert' && !['driving_license', 'own_car', 'eng_syndicate'].includes(t.token))
     || (t.kind === 'skill' && !conceptSkills.has(t.token)));
-  const nameField = ['name', 'exp_company', 'edu_institution', 'cert_issuer', 'course_provider', 'project_name',
+  const nameField = ['name', 'exp_company', 'edu_institution', 'cert_issuer', 'course_provider', 'activity_organization', 'project_name',
     'location', 'exp_location'].includes(source.kind);
   const protectedLatin = lang === 'en' || nameField ? latin(source.text) : [...source.text.matchAll(/[A-Za-z][A-Za-z0-9]*(?:[.+#/-][A-Za-z0-9]+)*[+#]*/g)]
     .filter(m => isAcronym(m[0]) || /[0-9.+#]/.test(m[0])
@@ -100,7 +100,7 @@ const { $schema: _dialect, ...jsonSchema } = zodToJsonSchema(schema, { $refStrat
 export const TRANSLATION_SYSTEM_PROMPT = `Version: ${TRANSLATION_PROMPT_VERSION}.
 Translate every supplied CV clause into the requested language. Keep its clauseId and every claim unchanged.
 Preserve the exact digits/years (Arabic digits may be normalised), email addresses, phone numbers and URLs.
-For Arabic translations, translate ordinary English prose. Keep Latin names in name, employer, institution, issuer, provider, project-name and location fields literally, along with tool/product names, certificates, acronyms and versioned identifiers wherever they occur; use parentheses if needed.
+For Arabic translations, translate ordinary English prose. Keep Latin names in name, employer, institution, issuer, provider, activity-organization, project-name and location fields literally, along with tool/product names, certificates, acronyms and versioned identifiers wherever they occur; use parentheses if needed.
 For English translations, keep every source Latin token literally, using parentheses if needed.
 Preserve limiting qualifiers such as assistant and junior in the requested language.
 Do not add a skill, certificate, degree, seniority, achievement, employer or number. Do not upgrade any claim.

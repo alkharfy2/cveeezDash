@@ -1,7 +1,7 @@
 import type { MasterRaw } from '../sanad/cv/wire';
 
 export const correctionRaw: MasterRaw = {
-  isCv: true, name: 'Omar Testperson', headline: 'Civil Engineer',
+  isCv: true, activities: [], name: 'Omar Testperson', headline: 'Civil Engineer',
   summary: ['Four years of civil engineering experience with Fictional Construction Company.'],
   contact: { email: null, phone: null, location: '6th of October, Giza, Egypt', links: [] },
   experiences: [{ title: 'Civil Engineer', company: 'Fictional Construction Company', location: null,

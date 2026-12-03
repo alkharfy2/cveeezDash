@@ -91,7 +91,7 @@ async function main() {
     ['محاسب', 'Accountant\u200b', 'en', 'unsafe_text'],
   ];
   for (const [source, text, lang, code] of bad) assert(checkTranslatedClause({ text: source, kind: 'summary' }, text, lang).includes(code), `${source}/${code}`);
-  for (const kind of ['name', 'exp_company', 'edu_institution', 'cert_issuer', 'course_provider', 'project_name'] as const) {
+  for (const kind of ['name', 'exp_company', 'edu_institution', 'cert_issuer', 'course_provider', 'activity_organization', 'project_name'] as const) {
     assert(checkTranslatedClause({ text: 'Synthetic Person', kind }, 'شخص افتراضي', 'ar').includes('latin_token_missing'), `omitted name/${kind}`);
     assert.deepEqual(checkTranslatedClause({ text: 'Synthetic Person', kind }, 'شخص افتراضي (Synthetic Person)', 'ar'), [], `retained name/${kind}`);
   }
@@ -101,13 +101,15 @@ async function main() {
   assert.deepEqual(checkTranslatedClause({ kind: 'summary', text: 'خفضت ١٠٪ و١٠٪ خلال 2 سنة' }, 'Reduced 10% and 10 over 2 years.', 'en'), ['percent_changed']);
   for (const control of ['\u00ad', '\u061c']) assert(checkTranslatedClause({ kind: 'summary', text: 'محاسب' }, `Accountant${control}`, 'en').includes('unsafe_text'), 'A1-shared-translation-invisibles');
   const raw = { ...structuredClone(MASTER_CV_FIXTURES[3].golden), name: 'شخص افتراضي', headline: 'محاسب', summary: ['راجعت الملفات'],
+    activities: [{ name: 'سفير طلابي', organization: 'النادي الخيالي', date: '2023' }],
     experiences: [], education: [], certifications: [], courses: [], skills: [], languages: [], projects: [],
     contact: { email: 'synthetic@example.com', phone: '+20 100 000 0000', location: null, links: [] } };
   const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, JSON.stringify(raw), true);
   assert(extracted.ok); const master = extracted.master;
   const stored = { current: master, subjectId: 'synthetic-subject', translations: {} };
   const mem = memoryCvDb({ 'sanad_cv_masters/translate': stored }), { db } = mem;
-  const values: Record<string, string> = { 'شخص افتراضي': 'Synthetic Person', 'محاسب': 'Accountant', 'راجعت الملفات': 'Reviewed files' };
+  const values: Record<string, string> = { 'شخص افتراضي': 'Synthetic Person', 'محاسب': 'Accountant', 'راجعت الملفات': 'Reviewed files',
+    'سفير طلابي': 'Student Ambassador', 'النادي الخيالي': 'Imaginary Club' };
   const p = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: values[c.text] })) }));
   const args = { convId: 'translate', lang: 'en' as const };
   const requested = await requestMasterTranslation({ db, providers: [p], clock: () => 100 }, args); assert(requested.ok);
@@ -131,6 +133,10 @@ async function main() {
   const selection = tailorFromMaster(master, { ...validationBrief(), language: 'en' }, { years: 1 });
   assert(selection.needsTranslation.length); assert(validateTailoredCv({ master, selection, lang: 'en', approvedTranslations: translations }).ok);
   assert(expectedPrintedStrings(master, selection, 'en', translations).includes('Reviewed files'));
+  const activity = master.sections.activities[0];
+  assert.equal(translations[activity.name].text, 'Student Ambassador');
+  assert.equal(translations[activity.organization!].text, 'Imaginary Club');
+  assert(expectedPrintedStrings(master, selection, 'en', translations).includes('Student Ambassador'));
   const translatedPiece = { text: 'Reviewed files.', cites: [summaryId] }, modelProvider = fakeProvider({ summary: { sentences: [translatedPiece] }, bullets: [], whyMe: translatedPiece });
   const modelResult = await runModelLayer({ db, providers: [modelProvider], modelLayerEnabled: true }, {
     master, selection, lang: 'en', brief: validationBrief(), approvedTranslations: translations,
@@ -159,11 +165,13 @@ async function main() {
   assert(!clauseNeedsTranslation(tool, 'ar'));
   selection.lang = 'ar'; refreshSelection(selection, master); assert(!selection.needsTranslation.includes(neutral.id));
   // Ordinary English prose needs no parenthetical English to pass bilingual approval.
-  const englishRaw = { ...raw, name: 'Synthetic Person', headline: 'Accountant', summary: ['Reviewed files'] };
+  const englishRaw = { ...raw, name: 'Synthetic Person', headline: 'Accountant', summary: ['Reviewed files'],
+    activities: [{ name: 'Student Ambassador', organization: 'Imaginary Club', date: '2023' }] };
   const english = masterFromRaw(englishRaw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, JSON.stringify(englishRaw), true);
   assert(english.ok);
   mem.docs.set('sanad_cv_masters/translate-ar', { current: english.master, subjectId: 'synthetic-subject', translations: {} });
-  const arabicValues: Record<string, string> = { 'Synthetic Person': 'شخص افتراضي (Synthetic Person)', Accountant: 'محاسب', 'Reviewed files': 'راجعت الملفات' };
+  const arabicValues: Record<string, string> = { 'Synthetic Person': 'شخص افتراضي (Synthetic Person)', Accountant: 'محاسب', 'Reviewed files': 'راجعت الملفات',
+    'Student Ambassador': 'سفير طلابي', 'Imaginary Club': 'النادي الخيالي (Imaginary Club)' };
   const arabicProvider = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: arabicValues[c.text] })) }));
   const arabicArgs = { convId: 'translate-ar', lang: 'ar' as const };
   const arabicRequest = await requestMasterTranslation({ db, providers: [arabicProvider], clock: () => 200 }, arabicArgs);
@@ -172,6 +180,11 @@ async function main() {
   assert(arabicReview.ok && arabicReview.translation.status === 'approved', 'ordinary English prose can be approved in Arabic');
   const arabicApproved = approvedMasterTranslations(mem.docs.get('sanad_cv_masters/translate-ar') as unknown as MasterDoc, 'ar');
   assert.equal(arabicApproved[english.master.sections.summary[0]].text, 'راجعت الملفات');
+  assert.equal(arabicApproved[english.master.sections.activities[0].name].text, 'سفير طلابي');
+  const arabicSelection = tailorFromMaster(english.master, { ...validationBrief(), language: 'ar' }, { years: 1 });
+  arabicSelection.lang = 'ar'; refreshSelection(arabicSelection, english.master);
+  assert(validateTailoredCv({ master: english.master, selection: arabicSelection, lang: 'ar', approvedTranslations: arabicApproved }).ok);
+  assert(expectedPrintedStrings(english.master, arabicSelection, 'ar', arabicApproved).includes('سفير طلابي'));
   console.log(`✓ translation: ${bad.length} planted failures, 0 misses; ${clean.length} clean translations; reviews, edits, stale hashes and cache`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

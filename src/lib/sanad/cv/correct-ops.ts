@@ -23,6 +23,7 @@ const ITEM_NEW_FIELDS: Record<string, Record<string, ClauseKind>> = {
   education: { degree: 'edu_degree', field: 'edu_field', institution: 'edu_institution', dates: 'edu_dates', notes: 'edu_note' },
   certifications: { name: 'cert_name', issuer: 'cert_issuer', date: 'cert_date' },
   courses: { name: 'course_name', provider: 'course_provider', date: 'course_date' },
+  activities: { name: 'activity_name', organization: 'activity_organization', date: 'activity_date' },
   languages: { name: 'language_name', level: 'language_level' },
   projects: { name: 'project_name', description: 'project_desc' },
 };
@@ -36,6 +37,8 @@ const PLACEHOLDER_NOUNS = new Set([
   'course', 'courses', 'certificate', 'certificates', 'certification', 'certifications',
   'skill', 'skills', 'education', 'degree', 'project', 'projects',
   'language', 'languages', 'item',
+  // Generic only: «تطوع» / «سفير» / volunteer / ambassador are real roles when the organization follows.
+  'نشاط', 'انشطه', 'عضويه', 'عضويات', 'activity', 'activities', 'membership', 'memberships',
 ]);
 
 const PLACEHOLDER_MODIFIERS = new Set([
@@ -60,6 +63,7 @@ function canCreateItem(section: string, kind: ClauseKind): boolean {
   if (section === 'education') return ['edu_degree', 'edu_field', 'edu_institution', 'edu_dates'].includes(kind);
   if (section === 'certifications') return kind === 'cert_name';
   if (section === 'courses') return kind === 'course_name';
+  if (section === 'activities') return kind === 'activity_name';
   if (section === 'languages') return kind === 'language_name';
   if (section === 'projects') return kind === 'project_name';
   return false;
@@ -83,6 +87,9 @@ function newItem(master: MasterCv, section: string, kind: ClauseKind): string | 
   if (section === 'languages' && kind === 'language_name') {
     const id = next(s.languages, 'l'); s.languages.push({ id, name: '', level: null }); return `${section}.${id}.name`;
   }
+  if (section === 'activities' && kind === 'activity_name') {
+    const id = next(s.activities, 'a'); s.activities.push({ id, name: '', organization: null, date: null }); return `${section}.${id}.name`;
+  }
   if (section === 'projects' && kind === 'project_name') {
     const id = next(s.projects, 'p'); s.projects.push({ id, name: '', description: null }); return `${section}.${id}.name`;
   }
@@ -93,6 +100,7 @@ function deleteClause(master: MasterCv, id: string): Clause[] {
   s.experiences = s.experiences.filter(x => x.title !== id);
   s.certifications = s.certifications.filter(x => x.name !== id);
   s.courses = s.courses.filter(x => x.name !== id);
+  s.activities = s.activities.filter(x => x.name !== id);
   s.languages = s.languages.filter(x => x.name !== id);
   s.projects = s.projects.filter(x => x.name !== id);
   for (const slot of clauseSlots(s)) slot.set(slot.ids.filter(ref => ref !== id));
@@ -127,6 +135,9 @@ const fieldReferences: Record<ClauseKind, string[]> = {
   course_name: ['course', 'اسم الكورس', 'اسم الدورة'],
   course_provider: ['course provider', 'جهة الكورس', 'جهة الدورة'],
   course_date: ['course date', 'تاريخ الكورس', 'تاريخ الدورة'],
+  activity_name: ['activity', 'membership', 'ambassador', 'volunteer', 'اسم النشاط', 'اسم العضوية'],
+  activity_organization: ['activity organization', 'جهة النشاط', 'جهة العضوية'],
+  activity_date: ['activity date', 'تاريخ النشاط', 'تاريخ العضوية'],
   skill: ['skill', 'skills', 'المهارة', 'المهارات'],
   language_name: ['language', 'اللغة'],
   language_level: ['language level', 'مستوى اللغة'],
@@ -176,6 +187,7 @@ function slotLanguage(master: MasterCv, section: string, kind: ClauseKind, after
 }
 /** Atomic on a detached master: callers discard it on any invalid operation. */
 export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correction: string, changes: string[] = [], asks: CorrectionLanguageAsk[] = [], propagated: string[] = []): boolean {
+  master.sections.activities ??= [];
   if (!correctionTargetsBound(master, ops, correction)) return false;
   let serial = Math.max(0, ...master.clauses.map(c => Number(c.id.slice(1))));
   const check = verbatimChecker(correction, !!correction.trim());

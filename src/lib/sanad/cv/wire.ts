@@ -15,6 +15,7 @@ function schema(raw: boolean) {
       notes: list(text(), 4) }).strict(), 6),
     certifications: list(z.object({ name: text(), issuer: nullable(), date: nullable() }).strict(), 20),
     courses: list(z.object({ name: text(), provider: nullable(), date: nullable() }).strict(), 20),
+    activities: list(z.object({ name: text(), organization: nullable(), date: nullable() }).strict(), 12),
     skills: list(text(80), 60), languages: list(z.object({ name: text(), level: nullable() }).strict(), 8),
     projects: list(z.object({ name: text(), description: nullable() }).strict(), 8),
   }).strict();

@@ -19,6 +19,7 @@ const arabicRegressions: MasterRaw = {
   education: [{ degree: 'بكالوريوس تجارة', field: 'محاسبة تجريبية', institution: 'جامعة الاختبارات الخيالية',
     dates: '2007-2011', notes: ['أعددت تقارير عن توزيع الميزانية في مشروع خيالي.'] }],
   certifications: [], courses: [], projects: [],
+  activities: [{ name: 'Synthetic Student Ambassador', organization: 'Imaginary Technology Club', date: '2023' }],
   languages: [{ name: 'العربية', level: 'اللغة الأم' }],
   skills: [
     'Excel / Google Sheets', 'PromptMaster',

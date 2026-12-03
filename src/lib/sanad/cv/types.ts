@@ -5,6 +5,7 @@ export const CLAUSE_KINDS = [
   'exp_title', 'exp_company', 'exp_location', 'exp_dates', 'exp_bullet',
   'edu_degree', 'edu_field', 'edu_institution', 'edu_dates', 'edu_note',
   'cert_name', 'cert_issuer', 'cert_date', 'course_name', 'course_provider', 'course_date',
+  'activity_name', 'activity_organization', 'activity_date',
   'skill', 'language_name', 'language_level', 'project_name', 'project_desc',
 ] as const;
 export type ClauseKind = (typeof CLAUSE_KINDS)[number];
@@ -28,12 +29,14 @@ export interface MasterSections {
     end: YearMonth | null; notes: string[] }[];
   certifications: { id: string; name: string; issuer: string | null; date: string | null }[];
   courses: { id: string; name: string; provider: string | null; date: string | null }[];
+  activities: { id: string; name: string; organization: string | null; date: string | null }[];
   skills: string[]; languages: { id: string; name: string; level: string | null }[];
   projects: { id: string; name: string; description: string | null }[];
 }
 export interface MasterCv {
   schemaVersion: 1; version: number;
-  /** sha256 of canonical JSON {clauses, sections}; excludes version and review metadata. */
+  /** sha256 of canonical JSON {clauses, sections}, omitting empty activities for legacy compatibility;
+   * excludes version and review metadata. */
   hash: string; lang: 'ar' | 'en' | 'mixed'; clauses: Clause[]; sections: MasterSections;
   source: { kinds: ('pdf' | 'image' | 'text' | 'voice_transcript')[]; textLayer: boolean; promptVersion: string; truncated?: boolean };
   reviewRequired: boolean;
