@@ -4,7 +4,8 @@ import { prepareCvInput } from '../funnel/prepare-cv-input';
 import { FUNNEL_LIMITS, truncateCvText, type CvPart } from '../funnel/types';
 import { type ClauseKind, type MasterCv, type MasterOutcome } from './types';
 import { finishMaster, makeClause, validateMaster } from './master';
-import { verbatimChecker } from './verbatim';
+import { verbatimMatcher, type VerbatimDiagnostics } from './verbatim';
+import { verifyClauseGroups } from './verbatim-grouping';
 import { MasterRawSchema, masterJsonSchema, type MasterRaw } from './wire';
 
 export const MASTER_PROMPT_VERSION = 'master-v3';
@@ -24,12 +25,19 @@ Return only JSON matching the schema. Preserve source item order.`;
 
 /** The only conversion from model text values to code-owned ids and dates. */
 export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], sourceText: string, hasText: boolean,
-  pdfText = source.kinds.includes('pdf') ? sourceText : ''): MasterOutcome {
+  pdfText = source.kinds.includes('pdf') ? sourceText : '', diagnostics: VerbatimDiagnostics = {}): MasterOutcome {
   if (!raw.isCv) return { ok: false, error: 'not_cv' };
-  const clauses: MasterCv['clauses'] = [], check = verbatimChecker(sourceText, hasText, pdfText);
-  const add = (kind: ClauseKind, value: string | null): string | null => {
-    const clause = makeClause(`c${clauses.length + 1}`, kind, value, 'extracted', text => check(text, kind));
-    if (!clause) return null; clauses.push(clause); return clause.id;
+  const clauses: MasterCv['clauses'] = [], check = verbatimMatcher(sourceText, hasText, pdfText);
+  const add = (kind: ClauseKind, value: string | null, companions: (string | null)[] = []): string | null => {
+    const id = `c${clauses.length + 1}`;
+    const clause = makeClause(id, kind, value, 'extracted', text => {
+      const evidence = check(text, kind, companions.filter((s): s is string => !!s));
+      diagnostics[id] = evidence.reasons;
+      return evidence.verbatim;
+    });
+    if (!clause) return null;
+    diagnostics[id] ??= ['truncated_clause'];
+    clauses.push(clause); return clause.id;
   };
   const list = (kind: ClauseKind, values: string[], cap: number) => values.filter(v => v.trim()).slice(0, cap)
     .flatMap(v => { const id = add(kind, v); return id ? [id] : []; });
@@ -37,12 +45,12 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
   const contact = { email: add('email', raw.contact.email), phone: add('phone', raw.contact.phone),
     location: add('location', raw.contact.location), links: list('link', raw.contact.links, 4) };
   const experiences = raw.experiences.filter(x => x.title.trim()).slice(0, 12).map((x, i) => ({
-    id: `x${i + 1}`, title: add('exp_title', x.title)!, company: add('exp_company', x.company),
+    id: `x${i + 1}`, title: add('exp_title', x.title, [x.company, x.dates])!, company: add('exp_company', x.company),
     location: add('exp_location', x.location), dates: add('exp_dates', x.dates), start: null, end: null,
     bullets: list('exp_bullet', x.bullets, 12),
   }));
   const education = raw.education.filter(x => [x.degree, x.field, x.institution, x.dates, ...x.notes].some(v => v?.trim()))
-    .slice(0, 6).map((x, i) => ({ id: `e${i + 1}`, degree: add('edu_degree', x.degree), field: add('edu_field', x.field),
+    .slice(0, 6).map((x, i) => ({ id: `e${i + 1}`, degree: add('edu_degree', x.degree, [x.field, x.institution, x.dates]), field: add('edu_field', x.field),
       institution: add('edu_institution', x.institution), dates: add('edu_dates', x.dates), end: null, notes: list('edu_note', x.notes, 4) }));
   const certifications = raw.certifications.filter(x => x.name.trim()).slice(0, 20).map((x, i) => ({ id: `t${i + 1}`,
     name: add('cert_name', x.name)!, issuer: add('cert_issuer', x.issuer), date: add('cert_date', x.date) }));
@@ -57,31 +65,12 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
     name: add('project_name', x.name)!, description: add('project_desc', x.description) }));
   // Validate grouping independently of model item order. A reversed chronological order is fine.
   if (hasText) {
-    const lines = sourceText.split(/\r?\n/u).filter(line => line.trim());
-    const lineChecks = lines.map(line => verbatimChecker(line, true, pdfText ? line : ''));
-    const conflictingRow = (anchor: string | null, own: string | null, others: (string | null)[]) => {
-      const text = (id: string | null) => clauses.find(c => c.id === id)?.text;
-      const title = clauses.find(c => c.id === anchor), field = text(own), peers = others.map(text).filter((s): s is string => !!s);
-      return !!title && lineChecks.some(inLine => inLine(title.text, title.kind) && (!field || !inLine(field)) && peers.some(s => inLine(s)));
-    };
-    const grouped = (anchors: (string | null)[], ids: (string | null)[], conflict: boolean) => {
-      const required = anchors.filter((id): id is string => !!id).map(id => clauses.find(c => c.id === id)!);
-      const together = lines.some((_, start) => {
-        const window = lines.slice(start, start + 6).join('\n');
-        const inWindow = verbatimChecker(window, true, pdfText ? window : '');
-        return required.every(c => inWindow(c.text, c.kind));
-      });
-      if (!together || conflict) for (const id of ids) { const clause = clauses.find(c => c.id === id); if (clause) clause.verbatim = false; }
-    };
-    for (const x of experiences) grouped([x.title, x.company, x.dates], [x.title, x.company, x.location, x.dates, ...x.bullets],
-      conflictingRow(x.title, x.company, experiences.filter(other => other !== x).map(other => other.company))
-      || conflictingRow(x.title, x.dates, experiences.filter(other => other !== x).map(other => other.dates)));
-    for (const x of education) grouped([x.degree, x.field, x.institution, x.dates], [x.degree, x.field, x.institution, x.dates, ...x.notes],
-      conflictingRow(x.degree, x.institution, education.filter(other => other !== x).map(other => other.institution))
-      || conflictingRow(x.degree, x.dates, education.filter(other => other !== x).map(other => other.dates)));
-    for (const x of activities) grouped([x.name, x.organization, x.date], [x.name, x.organization, x.date],
-      conflictingRow(x.name, x.organization, activities.filter(other => other !== x).map(other => other.organization))
-      || conflictingRow(x.name, x.date, activities.filter(other => other !== x).map(other => other.date)));
+    verifyClauseGroups(sourceText, !!pdfText, clauses, experiences.map(x => ({ anchors: [x.title, x.company, x.dates],
+      ids: [x.title, x.company, x.location, x.dates, ...x.bullets] })), diagnostics);
+    verifyClauseGroups(sourceText, !!pdfText, clauses, education.map(x => ({ anchors: [x.degree, x.field, x.institution, x.dates],
+      ids: [x.degree, x.field, x.institution, x.dates, ...x.notes] })), diagnostics);
+    verifyClauseGroups(sourceText, !!pdfText, clauses, activities.map(x => ({ anchors: [x.name, x.organization, x.date],
+      ids: [x.name, x.organization, x.date] })), diagnostics);
   }
   const master = finishMaster({ schemaVersion: 1, version: 1, hash: '', lang: 'mixed', clauses,
     sections: { name, headline, summary, contact, experiences, education, certifications, courses, activities, skills, languages, projects },
@@ -89,7 +78,7 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
   return validateMaster(master).length ? { ok: false, error: 'invalid_output' } : { ok: true, master };
 }
 export async function extractMasterCv(deps: ExtractDeps, parts: CvPart[],
-  opts: { dataClass: 'customer' | 'public' }): Promise<MasterOutcome> {
+  opts: { dataClass: 'customer' | 'public'; verbatimDiagnostics?: VerbatimDiagnostics }): Promise<MasterOutcome> {
   let input: Awaited<ReturnType<typeof prepareCvInput>>;
   try { input = await prepareCvInput(deps, parts, { ...opts, sourceText: true }); }
   catch { return { ok: false, error: 'precheck' }; }
@@ -105,5 +94,5 @@ export async function extractMasterCv(deps: ExtractDeps, parts: CvPart[],
   }, deps.env);
   if (!result.value) return { ok: false, error: result.error === 'invalid_request' ? 'unreadable' : result.error ?? 'unavailable' };
   return masterFromRaw(result.value, { kinds: [...new Set(parts.map(p => p.kind))], textLayer: !input.missingTextLayer,
-    promptVersion: MASTER_PROMPT_VERSION, ...(truncated ? { truncated: true } : {}) }, input.sourceText, input.hasText, input.pdfText);
+    promptVersion: MASTER_PROMPT_VERSION, ...(truncated ? { truncated: true } : {}) }, input.sourceText, input.hasText, input.pdfText, opts.verbatimDiagnostics);
 }
