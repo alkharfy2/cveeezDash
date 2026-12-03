@@ -13,8 +13,12 @@ const gmailDisconnectPhrases = [...mailWords.flatMap(w => [`افصل ${w}`, `ا�
 const trailingDecoration = /[\s.!؟?،,…\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]+$/u;
 const negativeMarker = /[👎❌✖🚫⛔🙅]/u;
 const commandText = (text: string) => normalizeText(stripInvisibleMarks(text).replace(trailingDecoration, ''));
-export const gmailConnectRequest = (text: string): boolean => gmailConnectPhrases.includes(commandText(text));
+export const gmailConnectRequest = (text: string): boolean => gmailConnectPhrases.includes(commandText(text))
+  || gmailConnectPhrases.includes(commandText(text).replace(/^(?:عايز|عاوز|عايزه|ممكن)\s+/u, ''));
 export const gmailDisconnectRequest = (text: string): boolean => gmailDisconnectPhrases.includes(commandText(text));
+export const gmailHelpRequest = (text: string): boolean => text.trim().length < 160
+  && /(?:ايميل|الايميل|جيميل|gmail)/iu.test(normalizeLoose(text))
+  && /(?:ازاي|كيف|فين|لينك|مربوط|مش شغال|how|connect)/iu.test(normalizeLoose(text));
 
 export function autopilotReply(text: string): string | null {
   const value = normalizeText(stripInvisibleMarks(text));
@@ -115,9 +119,17 @@ const phrase = (text: string, entries: readonly string[]): boolean => {
   return entries.some((entry) => padded.includes(` ${entry} `));
 };
 
-const nextSteps = list('ايه اللي هيحصل · ايه الي هيحصل · اعمل ايه · المفروض اعمل ايه · مساعدة · ازاي بيشتغل · الخطوة الجاية · ايه الخطوة الجاية · what happens now · help');
+const nextSteps = list('ايه اللي هيحصل · ايه الي هيحصل · هيحصل ايه · اعمل ايه · المفروض اعمل ايه · مساعدة · ساعدني · تساعدني · مش فاهم · مش فاهمه · وضحلي · وبعدين · بعد كده ايه · دلوقتي ايه · ازاي بيشتغل · الخطوة الجاية · ايه الخطوة الجاية · what happens now · what now · next step · help · المرتب كام · في شغل · الوظايف امتي · هتبعت امتي · فين الوظايف · اتقدمتلي علي ايه · ضمان شغل · هشتغل امتي · salary · when will you send jobs');
 export const nextStepsRequest = (text: string): boolean => text.trim().length < 160
   && !looksLikeJobPost(text) && phrase(text, nextSteps);
+export const jobsQuestion = (text: string): boolean => text.trim().length < 160 && phrase(text,
+  list('المرتب كام · في شغل · الوظايف امتي · هتبعت امتي · فين الوظايف · اتقدمتلي علي ايه · ضمان شغل · هشتغل امتي · salary · when will you send jobs'));
+const greetings = list('السلام عليكم · وعليكم السلام · سلام عليكم · ازيك · ازيكم · صباح الخير · مساء الخير · اهلا · اهلين · هالو · hello · hi · hey');
+export const isGreeting = (text: string): boolean => exact(text, greetings);
+const vague = list('مش عارف · معرفش · مش واضح · مش فاهم المطلوب · اكتب ايه · ها · ممم · كلام عشوائي');
+export const isVague = (text: string): boolean => exact(text, vague) || !normalizeLoose(text);
+const complaints = list('انتو نصابين · الخدمه وحشه · انا زعلان · في مشكله');
+export const complaintRequest = (text: string): boolean => text.trim().length < 160 && phrase(text, complaints);
 
 const paidClaims = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · انا دفعت · انا حولت · تم التحويل');
 export const paymentClaim = (text: string): boolean => text.trim().length < 80 && !negativeMarker.test(text) && exact(text, paidClaims);
@@ -131,7 +143,12 @@ export function looksLikeJobPost(text: string): boolean {
 
 const erasure = list('امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data · امسح البيانات بتاعتي · امسحوا البيانات · احذف البيانات · احذفوا البيانات · امسح الداتا · امسحوا الداتا · امسح كل حاجه عني');
 // These whole-command words are Sanad-only: on the sales line they are ambiguous.
-const sanadStopWords = list('بطل · بطلوا · كفاية · كفايه');
+const sanadStopWords = [
+  ...list('بطل · بطلوا · كفاية · كفايه'),
+  ...['مش عايز', 'مش عاوز', 'مش عايزه', 'مش عاوزه', 'لا اريد'].flatMap(verb =>
+    ['رسايل', 'رسائل'].flatMap(object => [verb + ' ' + object, verb + ' ' + object + ' تاني'])),
+  ...['وقف', 'وقفوا', 'بطل', 'بطلوا', 'ايقاف'].flatMap(verb => ['الرسايل', 'الرسائل'].map(object => verb + ' ' + object)),
+].map(normalizeLoose);
 const controlFillers = [...fillers, ...list('من فضلك · thanks')];
 const erasureFillers = [...controlFillers, ...list('ممكن · يا ريت · عايزك · دلوقتي · من عندكم · من النظام · كلها')];
 function controlText(text: string, polite: readonly string[]): string {
@@ -222,8 +239,8 @@ const payment = list('دفعت · حولت · حولتلكم · بعت الفل�
 const subscribe = list('اشترك · عايز اشترك · عاوز اشترك · عايزه اشترك · هشترك · اشتراك · ازاي اشترك · subscribe · موافق اشترك');
 const subscribeActions = subscribe.filter((entry) => entry !== normalizeLoose('اشتراك'));
 const prices = list('بكام · السعر · الاسعار · سعر الاشتراك · كام الاشتراك · تكلفه · price · how much');
-const how = list('ازاي · بيشتغل ازاي · بتشتغل ازاي · ازاي بيشتغل · يعني ايه · ايه هو سند · ايه سند · how does it work');
-const courtesy = list('شكرا · شكرا جزيلا · متشكر · متشكره · تسلم · تسلمي · تسلم ايدك · ربنا يخليك · تمام · اوك · ok · حاضر · ماشي · طيب');
+const how = list('ازاي · بيشتغل ازاي · بتشتغل ازاي · ازاي بيشتغل · بتقدم ازاي · ازاي بتقدموا · يعني ايه · ايه هو سند · ايه سند · how does it work');
+const courtesy = list('شكرا · شكرا جزيلا · الف شكر · متشكر · متشكره · تسلم · تسلمي · تسلم ايدك · ربنا يخليك · ربنا يباركلك · تمام · تمام كده · اوك · ok · okay · حاضر · ماشي · طيب');
 const courtesyEmoji = new Set(['👍', '🙏', '❤️', '👌', '✅']);
 export const isCourtesy = (text: string): boolean => courtesyEmoji.has(text.trim()) || exact(text, courtesy);
 const acknowledgement = list('تمام · ماشي · اوك · ok · حاضر · طيب');
@@ -236,11 +253,11 @@ export function cvEditRequest(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length >= 120 || negativeMarker.test(trimmed)) return false;
   if (phrase(trimmed, cvEditNegation)) return false;
-  const loose = normalizeLoose(trimmed);
-  const tokens = loose.split(' ');
-  const hasVerb = tokens.some((t) => cvEditVerbRe.test(t));
-  const hasObject = tokens.some((t) => cvEditObjectRe.test(t)) || cvEditAttachedSiFiRe.test(loose);
-  return hasVerb && hasObject;
+  const tokens = addTokens(trimmed);
+  const loose = tokens.join(' ');
+  const hasVerb = tokens.some((t) => cvEditVerbRe.test(t) || editOrDeleteVerbRe.test(t) || addVerbRe.test(t));
+  const hasObject = tokens.some((t) => cvEditObjectRe.test(t) || sectionForToken(t) || correctionFields.has(t)) || cvEditAttachedSiFiRe.test(loose);
+  return hasVerb && hasObject || correctionIntentOnly(text) !== null;
 }
 
 export type AddGuideSection = 'experience' | 'course' | 'certification' | 'skill' | 'education' | 'project' | 'language' | 'generic';
@@ -254,7 +271,7 @@ const addSectionAliases: readonly (readonly [AddGuideSection, readonly string[]]
   ['education', ['تعليم', 'تعليمي', 'دراسه', 'دراستي', 'موهل', 'موهلات', 'موهلي', 'جامعه', 'كليه', 'education', 'degree', 'degrees']],
   ['project', ['مشروع', 'مشاريع', 'مشروعات', 'مشروعي', 'project', 'projects']],
   ['language', ['لغه', 'لغات', 'لغتي', 'language', 'languages']],
-  ['generic', ['حاجه', 'معلومه', 'معلومات', 'بيانات', 'بند', 'شي', 'item', 'section', 'info', 'details']],
+  ['generic', ['حاجه', 'معلومه', 'معلومات', 'بيانات', 'بند', 'شي', 'item', 'section', 'info', 'details', 'something']],
 ];
 const addSectionLookup = new Map<string, AddGuideSection>(
   addSectionAliases.flatMap(([section, words]) => words.map(w => [w, section] as const)),
@@ -265,17 +282,21 @@ const addFillers = new Set([
   'جديد', 'جديده', 'تاني', 'تانيه', 'اخر', 'اخري', 'اضافي', 'اضافيه', 'سابق', 'سابقه', 'قديم', 'قديمه',
   'عمليه', 'تدريبيه', 'شخصيه', 'انا', 'اني', 'لي', 'ليا', 'عندي', 'علي', 'في', 'عن', 'ال',
   'ده', 'دي', 'دول', 'كمان', 'برضو', 'برضه', 'بس', 'هنا', 'دلوقتي', 'بقي',
-  'cv', 'سيره', 'ذاتيه', 'سيرتي', 'ملف', 'ملفي',
+  'cv', 'سيره', 'ذاتيه', 'سيرتي', 'ملف', 'ملفي', 'بتاعي', 'بتاعتي',
   'i', 'want', 'to', 'need', 'can', 'would', 'like', 'please', 'a', 'an', 'the', 'my', 'new', 'another', 'more', 'in', 'on', 'for',
 ]);
 const editOrDeleteVerbRe = /^(?:و|ف)?(?:غير|اغير|نغير|تغير|تغيير|عدل|اعدل|نعدل|تعدل|تعديل|صحح|اصحح|تصحيح|بدل|ابدل|امسح|مسح|احذف|حذف|شيل|اشيل|الغي|الغاء|change|edit|replace|update|fix|delete|remove)$/u;
 
 function addTokens(text: string): string[] {
   return normalizeLoose(text)
+    .replace(/(^|\s)(?:ب|ل|و|ف)?(?:ال)?سي\s*في(?=\s|$)/g, '$1cv')
+    .replace(/(^|\s)(?:بال|لل|ال)cv(?=\s|$)/g, '$1cv')
     .replace(/(^|\s)ال\s+cv(\s|$)/g, '$1cv$2')
     .split(' ')
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(token => (francoTokens[token] ?? token));
 }
+const francoTokens: Readonly<Record<string, string>> = { '3ayez': 'عايز', '3awz': 'عاوز', 'a3adel': 'اعدل', 'a8ayar': 'اغير', el: 'ال' };
 
 function sectionForToken(token: string): AddGuideSection | null {
   return addSectionLookup.get(token)
@@ -285,10 +306,10 @@ function sectionForToken(token: string): AddGuideSection | null {
 /** True when the customer expressed only an intent to add a CV section without supplying substance. */
 export function addIntentOnly(text: string): AddGuideSection | null {
   const trimmed = text.trim();
-  if (!trimmed || negativeMarker.test(trimmed) || /\d/.test(normalizeDigits(trimmed))) return null;
+  if (!trimmed || negativeMarker.test(trimmed)) return null;
   if (phrase(trimmed, cvEditNegation)) return null;
   const tokens = addTokens(trimmed);
-  if (tokens.length < 2 || tokens.length > 6) return null;
+  if (!tokens.length || tokens.length > 40 || tokens.some(t => /\d/.test(t))) return null;
   let hasVerb = false;
   let section: AddGuideSection | null = null;
   for (const token of tokens) {
@@ -300,8 +321,33 @@ export function addIntentOnly(text: string): AddGuideSection | null {
     }
     if (!addFillers.has(token)) return null;
   }
-  return hasVerb ? section : null;
+  return hasVerb ? section ?? 'generic' : null;
 }
+
+/** A section name with placeholders still supplies no facts, even after an edit question. */
+export function bareSectionIntentOnly(text: string): AddGuideSection | null {
+  if (negativeMarker.test(text)) return null;
+  const tokens = addTokens(text);
+  let section: AddGuideSection | null = null;
+  for (const token of tokens) {
+    const matched = sectionForToken(token);
+    if (matched) { if (!section || section === 'generic') section = matched; }
+    else if (!addFillers.has(token)) return null;
+  }
+  return section;
+}
+
+/** A command plus a section/field is a question, not the replacement value or a named deletion target. */
+export function correctionIntentOnly(text: string): AddGuideSection | null {
+  const add = addIntentOnly(text);
+  if (add) return add;
+  if (negativeMarker.test(text) || phrase(text, cvEditNegation)) return null;
+  const tokens = addTokens(text);
+  if (!tokens.length || tokens.length > 40) return null;
+  if (!tokens.some(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t)) && !tokens.some(t => sectionForToken(t) || correctionFields.has(t))) return null;
+  return tokens.every(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t) || addFillers.has(t) || sectionForToken(t) || correctionFields.has(t) || cvEditObjectRe.test(t)) ? 'generic' : null;
+}
+const correctionFields = new Set(list('تاريخ · تواريخ · اسم · اسمي · مسمي · وظيفي · رقم · تليفون · تليفوني · تلفون · موبايل · موبايلي · ايميل · ايميلي · عنوان · عنواني · صوره · صورتي · date · name · title · phone · email'));
 
 /** Detects which section guide to show when an ADD correction (or placeholder item) failed. */
 export function addSectionHint(text: string): AddGuideSection | null {

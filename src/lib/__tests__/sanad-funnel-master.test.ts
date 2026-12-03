@@ -138,7 +138,7 @@ async function main() {
   r = await step(r.state, inbound('عدل'), failedEdit.services);
   for (const error of ['invalid_output', 'unreadable', 'unavailable'] as const) {
     failedEdit.edits.push({ ok: false, error });
-    r = await step(r.state, inbound('غير التاريخ'), failedEdit.services);
+    r = await step(r.state, inbound('غير التاريخ في شركة النور إلى 2022'), failedEdit.services);
     assert.equal(r.state.master?.status, 'editing'); assert.equal(text(r), copy.EDIT_FAILED);
     assert.equal(r.state.master?.editRounds, 0, `failed-${error}-preserves-editRounds`);
   }
@@ -221,7 +221,7 @@ async function main() {
   assert.equal(r.state.stage, 'active'); assert.equal(text(r), copy.ONBOARDING_DONE_NO_APPLY);
   const unknown = fake(); r = await step(paid(), inbound('1'), unknown.services);
   r = await step(r.state, inbound('???'), unknown.services); r = await step(r.state, inbound('???'), unknown.services);
-  assert.equal(r.handoff?.reason, 'unclassified');
+  assert.equal(r.handoff, null); assert.equal(text(r), copy.MASTER_REVIEW);
   const expiry = fake(); r = await step(paid(), inbound('1'), expiry.services);
   r = await step(r.state, { kind: 'expired', atMs: ++clock }, expiry.services); assert.equal(r.state.stage, 'paywall');
 
@@ -318,11 +318,11 @@ async function main() {
     }
 
     // Placeholder title rejected -> guide reply, no edit round consumed.
-    intent.edits.push({ ok: false, error: 'invalid_output' });
     const placeholder = await step(prod2.state, inbound('خبره جديده'), intent.services);
     assert.equal(text(placeholder), copy.MASTER_ADD_GUIDES.experience, 'C-placeholder-guide');
     assert.equal(placeholder.state.master?.editRounds, 0, 'C-no-edit-round');
     assert.equal(placeholder.state.master?.status, 'editing');
+    assert.equal(intent.calls.filter(c => c === 'correct').length, 0, 'placeholder rejected before the model');
 
     // Failed ADD (invalid_output / unreadable / ambiguous_target) -> guide reply, no edit round consumed, no handoff.
     for (const error of ['invalid_output', 'unreadable', 'ambiguous_target'] as const) {

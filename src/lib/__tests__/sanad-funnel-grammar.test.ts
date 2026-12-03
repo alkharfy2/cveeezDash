@@ -223,11 +223,12 @@ async function main(): Promise<void> {
   assert(longJobWithEdit.length >= 120);
   for (const text of [
     'عايز اعمل CV', 'بكام السيرة الذاتية', longJobWithEdit, 'معدل التراكمي في السيرة الذاتية',
-    'مش عايز اعدل ال CV', 'تعديل ال CV ❌', 'تعديل', 'CV', '',
+    'مش عايز اعدل ال CV', 'تعديل ال CV ❌', 'CV', '',
   ]) {
     assert.equal(cvEditRequest(text), false, text);
   }
   console.log('✓ cvEditRequest matches short edit+CV requests and rejects creation, price, negated and long posts');
+  assert.equal(cvEditRequest('تعديل'), true, 'bare edit requests need guidance');
 
   // B/C/D: intent-only add requests and failed-add section hints.
   for (const [text, expected] of [

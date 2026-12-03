@@ -71,12 +71,37 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       result.purgeFileIds.push(fileId);
     }
     result.purgeFileIds = [...new Set(result.purgeFileIds)];
+    if (input.kind === 'inbound') {
+      // Under staff ownership only control confirmations (STOP / erasure) reach the customer: the chat belongs to
+      // staff, but a withdrawal must always be acknowledged (Phase E/K rule; emulator worker (9), funnel human-erasure).
+      if (state.owner === 'human') {
+        result.replies = result.replies.filter(r => r.kind === 'text' && (r.text === copy.STOPPED || r.text === copy.ERASED));
+      } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff) reply(stagePrompt());
+    }
     return result;
   }
   const entitled = () => !!s.paid && !s.expiredAtMs;
   const pool = entitled() ? 'paid' : 'free';
   const dataClass = s.synthetic ? 'public' : 'customer';
   const reply = (text: string): void => { if (text) result.replies.push({ kind: 'text', text }); };
+  function stagePrompt(): string {
+    switch (s.stage) {
+      case 'new': case 'routing': return copy.ROUTING_QUESTION;
+      case 'consent': return copy.CONSENT_REASK;
+      case 'refused': return copy.REFUSED_HINT;
+      case 'awaiting_cv': return copy.ASK_CV;
+      case 'collecting': return copy.COLLECT_HINT;
+      case 'card': return copy.CARD_REASK;
+      case 'editing': return copy.EDIT_ASK;
+      case 'paywall': return copy.PAYWALL_MENU;
+      case 'onboarding': return s.onboarding ? onboarding.questionFor(s.onboarding.step) : copy.PAID_NEED_CV;
+      case 'cv_review': return s.master?.status === 'editing' ? copy.MASTER_EDIT_ASK : copy.MASTER_REVIEW;
+      case 'active': return copy.ACTIVE_HELP;
+      case 'confirming_control': return s.pendingControl?.kind === 'erasure' ? copy.CONFIRM_ERASURE : copy.CONFIRM_STOP;
+      case 'stopped': return copy.STOPPED;
+      case 'erased': return copy.ERASED;
+    }
+  }
   function showCard(prefix = ''): void {
     if (!s.profile) return;
     const { gender, militaryStatus, nationality } = s.profile;
@@ -125,7 +150,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (r.ok && forward.kind === 'image') consumedFileIds.add(forward.file.fileId);
     event('forward_received', { kind: forward.kind, status: r.ok ? r.status : 'failed' });
     if (!r.ok && 'error' in r && r.error === 'daily_limit') {
-      if (r.notify) reply(copy.FORWARD_DAILY_LIMIT);
+      reply(copy.FORWARD_DAILY_LIMIT);
       return;
     }
     reply(!r.ok ? copy.FORWARD_FAILED : r.status === 'rejected' ? copy.FORWARD_REJECTED : copy.FORWARD_ACK);
@@ -199,7 +224,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const r = await service('transcribe', () => services.transcribe(m.file!, { pool }), unavailable);
     if (r.ok) {
       consumedFileIds.add(m.file.fileId); s.unknownCount = 0;
-      if (handleControl(r.text) || await interceptPayment(r.text) || await interceptCvRequest(r.text)) return null;
+      if (handleControl(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) return null;
       return r.text;
     }
     if (cvIntake && !entitled() && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
@@ -356,9 +381,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       ? `${copy.ONBOARDING_DONE}\n${copy.GMAIL_CONNECT_HINT}` : copy.ONBOARDING_DONE;
   }
   async function connectGmail(applyConsent?: Parameters<NonNullable<FunnelServices['gmailCommand']>>[1]): Promise<void> {
-    const text = await service('gmailCommand', () => services.gmailCommand!('connect', applyConsent), '');
+    const text = await service('gmailCommand', () => services.gmailCommand!('connect', applyConsent), copy.GMAIL_UNAVAILABLE);
     if (/https?:\/\/\S+\/connect\/\S+/u.test(text)) s.gmailConnectLinkAtMs = now;
-    reply(text);
+    reply(text || copy.GMAIL_UNAVAILABLE);
   }
   async function sendMaster(source?: CvPart[]): Promise<void> {
     go('cv_review');
@@ -381,6 +406,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** The single gate into active: approval must still match the stored current master. */
   async function enterActive(silent = false): Promise<void> {
+    if (!entitled()) { go('paywall'); reply(copy.PAYWALL_MENU); return; }
     const approved = await service('masterApproved', () => services.masterApproved(), null);
     if (approved && (s.master === null || s.master.hash === approved.hash)) {
       s.master = { status: 'approved', hash: approved.hash, version: approved.version,
@@ -393,8 +419,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.master?.status === 'failed' || !s.master) { await sendMaster(); return; }
     if (s.master.status === 'editing') {
       if (!text.trim()) { await unknown(copy.MASTER_EDIT_ASK); return; }
+      if (!s.consent) { toConsent(); return; }
       const addIntent = grammar.addIntentOnly(text);
       if (addIntent) { s.unknownCount = 0; reply(copy.masterAddGuideAr(addIntent)); return; }
+      if (grammar.correctionIntentOnly(text)) { s.unknownCount = 0; reply(copy.MASTER_EDIT_ASK); return; }
       if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return; }
       s.unknownCount = 0;
       const edited = await service('correctMaster', () => services.correctMaster({ text: text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
@@ -647,10 +675,86 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (reason === 'subscribe') event('subscribe_requested');
   }
   async function interceptCvRequest(text: string): Promise<boolean> {
-    if (s.stage !== 'cv_review' || text.trim().length >= 300) return false;
+    if (s.stage !== 'cv_review' || text.trim().length >= 120) return false;
     if (grammar.cvEditRequest(text) || grammar.addIntentOnly(text)) return false;
     const intent = grammar.routingIntent(text);
     return intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent) ? route(intent) : false;
+  }
+  /** Shared deterministic intents run before stage-specific free-text intake. */
+  async function answerConversation(text: string): Promise<boolean> {
+    if (grammar.looksLikeJobPost(text)) return false;
+    const shortCommand = text.trim().length < 120;
+    const say = (line: string) => { s.unknownCount = 0; reply(line); return true; };
+    const contextual = (line = '') => {
+      if (s.stage === 'new') { go('routing'); event('started'); event('routing_asked'); }
+      if (s.stage === 'active') s.activeHelpAtMs = now;
+      return say([line, stagePrompt()].filter(Boolean).join('\n'));
+    };
+    // Numbered and affirmative answers stay bound to the question the customer actually saw.
+    if ((s.stage === 'consent' || s.stage === 'refused') && grammar.yesNo(text)) return false;
+    if ((s.stage === 'card' || s.stage === 'editing') && grammar.cardReply(text)) return false;
+    if (s.stage === 'cv_review' && s.master?.status !== 'editing' && grammar.masterReply(text)) return false;
+    if (s.stage === 'collecting' && grammar.collectDone(text)) return false;
+    if (s.stage === 'onboarding' && s.onboarding?.step === 'apply_consent' && grammar.yesNo(text)) return false;
+    if (s.stage === 'paywall' && s.awaiting === 'pitch' && (grammar.yesNo(text) === 'yes' || grammar.isAcknowledgement(text))) return false;
+    if (grammar.gmailConnectRequest(text) || grammar.gmailHelpRequest(text)) {
+      if (entitled() && s.applyConsent?.decision === 'granted') {
+        if (grammar.gmailConnectRequest(text) && services.gmailCommand) await connectGmail();
+        else say(await gmailConnected() ? copy.GMAIL_ALREADY_CONNECTED : copy.GMAIL_CONNECT_HINT);
+        return true;
+      }
+      return contextual(copy.GMAIL_BEFORE_APPLY);
+    }
+    if (grammar.gmailDisconnectRequest(text)) return say(copy.GMAIL_UNAVAILABLE);
+    const intent = text.trim().length < 160 ? grammar.paywallIntent(text) : null;
+    if (intent === 'price') {
+      s.awaiting = null;
+      const price = await service('priceTextAr', () => services.priceTextAr(s.profile?.track ?? null), null);
+      if (price) return s.stage === 'paywall' ? say(price + '\n' + copy.SUBSCRIBE_PROMPT) : contextual(price);
+      if (s.stage === 'new' || s.stage === 'routing') return false;
+      await handoff('price'); return true;
+    }
+    if (grammar.nextStepsRequest(text) || intent === 'how') {
+      const jobs = grammar.jobsQuestion(text) ? copy.JOBS_HELP + '\n' : '';
+      if (s.stage === 'active') return say(jobs + copy.NEXT_STEPS + (!await gmailConnected() ? '\n' + copy.GMAIL_CONNECT_HINT : ''));
+      if (entitled()) return contextual(jobs + copy.PAID_NEXT_STEPS);
+      if (s.stage === 'paywall' && intent === 'how') { s.awaiting = 'pitch'; return say(jobs + copy.HOW_IT_WORKS); }
+      return contextual(jobs + copy.HOW_IT_WORKS);
+    }
+    const add = grammar.addIntentOnly(text) ?? grammar.bareSectionIntentOnly(text), editOnly = grammar.correctionIntentOnly(text);
+    if (add || editOnly) {
+      if (s.stage === 'active' || s.stage === 'cv_review') {
+        event('master_edit_requested');
+        if (!s.master) { go('awaiting_cv'); return say(copy.PAID_NEED_CV); }
+        if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return true; }
+        go('cv_review'); s.master.status = 'editing';
+        return say(add ? copy.masterAddGuideAr(add) : copy.MASTER_EDIT_ASK);
+      }
+      if ((s.stage === 'card' || s.stage === 'editing') && s.profile) {
+        go('editing'); return say(add ? copy.masterAddGuideAr(add) : copy.EDIT_ASK);
+      }
+      return contextual();
+    }
+    if (grammar.cvEditRequest(text) && !['card', 'editing', 'cv_review', 'active'].includes(s.stage)) return contextual();
+    if (grammar.isCourtesy(text)) {
+      if (s.stage === 'active') return say(copy.ACTIVE_COURTESY);
+      if (s.stage === 'paywall') { s.awaiting = null; return say(copy.PAYWALL_COURTESY); }
+      return contextual(copy.CHAT_COURTESY);
+    }
+    if (grammar.isGreeting(text)) return contextual(['new', 'routing'].includes(s.stage) ? '' : copy.CHAT_ACK);
+    if (grammar.complaintRequest(text)) return contextual(copy.COMPLAINT_ACK);
+    if (grammar.isVague(text)) return contextual();
+    // Only short isolated words are menu ambiguity; long bodies must reach the correction length bound.
+    if ((s.stage === 'editing' || s.stage === 'card' || s.stage === 'cv_review' && s.master?.status === 'editing')
+      && ((shortCommand && !normalizeLoose(text).includes(' ')) || grammar.digestSelection(text) || grammar.menuChoice(text))) return contextual();
+    // An explicit creation request is not a correction to the current CV.
+    const routing = grammar.routingIntent(text);
+    if (shortCommand && !grammar.cvEditRequest(text) && ['card', 'editing'].includes(s.stage)
+      && routing && ['cv', 'no_cv', 'both', 'mixed'].includes(routing)) {
+      if (entitled()) { go('awaiting_cv'); return say(copy.PAID_NEED_CV); }
+      await route(routing); return true;
+    }
+    return false;
   }
   const pending = s.pendingControl;
   if (pending) {
@@ -665,11 +769,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
   }
   if (handleControl(m.text)) return finish();
+  const wasPaywall = s.stage === 'paywall';
+  // Repair stale entitlement stages without consuming the customer's text or losing control barriers.
+  if (s.owner === 'sanad' && !['stopped', 'erased'].includes(s.stage)) {
+    if (!entitled() && ['active', 'cv_review', 'onboarding'].includes(s.stage)) go('paywall');
+    else if (entitled() && s.stage === 'paywall') {
+      go(!s.consent ? 'consent' : s.applyConsent && s.master?.status === 'approved' ? 'active'
+        : s.onboarding && !s.applyConsent ? 'onboarding' : s.profile ? 'card' : 'awaiting_cv');
+    }
+  }
+  if (wasPaywall && entitled() && s.owner === 'sanad' && ['pdf', 'image', 'voice', 'file'].includes(m.kind)) {
+    await handoff('paywall_media'); return finish();
+  }
   // «افصل الإيميل» is a withdrawal: the revoke runs from any stage; Sanad replies only where it speaks.
   if (m.kind === 'text' && services.gmailCommand && grammar.gmailDisconnectRequest(m.text)) {
-    const text = await services.gmailCommand('disconnect');
+    const text = await service('gmailCommand', () => services.gmailCommand!('disconnect'), copy.GMAIL_UNAVAILABLE);
     s.gmailConnectLinkAtMs = null;
-    if (s.stage !== 'stopped' && s.owner !== 'human') { s.unknownCount = 0; reply(text); }
+    if (s.stage !== 'stopped' && s.owner !== 'human') { s.unknownCount = 0; reply(text || copy.GMAIL_UNAVAILABLE); }
     return finish();
   }
   if (s.stage === 'stopped') return finish();
@@ -679,16 +795,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       lastGenuineInboundMs: m.atMs, preview: s.preview, erasureRequestedAtMs: s.erasureRequestedAtMs };
     if (grammar.isCourtesy(m.text)) return finish();
   }
+  if (s.stage === 'new' && input.adLead) { await handoff('ad_lead'); event('ad_lead'); return finish(); }
   if (m.kind === 'text' && await interceptPayment(m.text)) return finish();
+  if (['text', 'pdf', 'image'].includes(m.kind) && m.text.trim() && await answerConversation(m.text)) return finish();
   if (await interceptCvRequest(m.text)) return finish();
-  if (m.kind === 'text' && services.gmailCommand && grammar.gmailConnectRequest(m.text)
-    && (s.stage === 'active' || entitled() && s.applyConsent?.decision === 'granted')) {
-    s.unknownCount = 0; await connectGmail(); return finish();
-  }
 
   switch (s.stage) {
     case 'new': {
-      if (input.adLead) { await handoff('ad_lead'); event('ad_lead'); break; }
       event('started');
       if (await routeEntry(m, false)) break;
       if (m.kind === 'voice') reply(copy.WRITE_PLEASE + '\n' + copy.ROUTING_QUESTION);
@@ -727,7 +840,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     case 'refused':
       if (m.kind === 'text' && grammar.yesNo(m.text) === 'yes') await grantProcessing(m.text);
-      else { if (s.unknownCount === 0) reply(copy.REFUSED_HINT); s.unknownCount += 1; }
+      else { reply(copy.REFUSED_HINT); s.unknownCount += 1; }
       break;
     case 'awaiting_cv': {
       if (m.kind === 'text') {

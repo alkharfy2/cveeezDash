@@ -9,6 +9,7 @@ import { ensureConversation } from '../sanad/funnel/store';
 import { readGmailConfig, type GmailConfig } from '../sanad/gmail/config';
 import { afterGmailConnected } from '../sanad/gmail/notify';
 import { GMAIL_DISCONNECTED, GMAIL_NOT_ALLOWED, GMAIL_NOT_CONNECTED } from '../sanad/gmail/commands';
+import { GMAIL_BEFORE_APPLY } from '../sanad/funnel/copy';
 import { gmailAdminView, SMOKE_DAILY_LIMIT, staffSmokeSend } from '../sanad/gmail/smoke';
 import { runFunnelTurn } from '../sanad/funnel/runner';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
@@ -331,7 +332,9 @@ async function main() {
     assert(again.status === 'ok' && again.replies[0]?.kind === 'text' && again.replies[0].text === GMAIL_NOT_CONNECTED);
     const refused = await f.customer({ applyConsent: { version: 't', decision: 'refused', atMs: 1, inboundId: 'r', reply: '2' } });
     const no = await f.say(refused, 'اربط الإيميل');
-    assert(no.status === 'ok' && no.replies[0]?.kind === 'text' && no.replies[0].text === GMAIL_NOT_ALLOWED);
+    // Refused apply consent: the engine explains the precondition (audit Dec-3) instead of the bare refusal.
+    assert(no.status === 'ok' && no.replies[0]?.kind === 'text' && no.replies[0].text.startsWith(GMAIL_BEFORE_APPLY), no.status);
+    assert.equal(await readGmailToken(f.db, refused), null);
   });
 
   await scenario('staff smoke: own connection only, staff inbox only, at most 5 a day', async f => {
