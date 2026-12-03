@@ -2,7 +2,7 @@ import { ProfileSchema, type Profile } from '../../cv-v2/schema/profile';
 import { DocumentSchema, type Document } from '../../cv-v2/schema/document';
 import type { BilingualText } from '../../cv-v2/schema/bilingual';
 import { CLASSIC_PROFESSIONAL } from '../../cv-v2/presets/classic-professional';
-import { LINKS_TITLE, SKILLS_TITLE } from './labels';
+import { ACTIVITIES_TITLE, LINKS_TITLE, SKILLS_TITLE } from './labels';
 import { validateMaster } from './master';
 import type { ClauseLang, MasterCv, MasterSections } from './types';
 import { approvedText, type ApprovedTranslations } from './segments';
@@ -70,6 +70,11 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
       issuer: bi(`profile.certifications.${i}.issuer`, [x.issuer, x.date], ' • '), date: '' })),
     courses: s.courses.map((x, i) => ({ id: x.id, name: bi(`profile.courses.${i}.name`, [x.name]),
       provider: bi(`profile.courses.${i}.provider`, [x.provider, x.date], ' • '), date: '' })),
+    // Volunteer uses the same item typography as courses and honors customTitle.
+    // Join the original date here: the engine's parsed dates must never rewrite it.
+    volunteer: (s.activities ?? []).map((x, i) => ({ id: x.id,
+      role: bi(`profile.volunteer.${i}.role`, [x.name, x.organization, x.date], ' — '),
+      organization: { ar: '', en: '' }, startDate: '', endDate: '' })),
     skills: s.skills.map((id, i) => ({ id, name: bi(`profile.skills.${i}.name`, [id]), level: 'none' })),
     languages: s.languages.map((x, i) => ({ id: x.id, name: bi(`profile.languages.${i}.name`, [x.name]),
       proficiency: bi(`profile.languages.${i}.proficiency`, [x.level]) })),
@@ -79,6 +84,8 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
   const blocks = structuredClone(CLASSIC_PROFESSIONAL.blocks)
     .filter(b => !['awards', 'volunteer', 'interests'].includes(b.type));
   blocks.push({ id: 'master-courses', type: 'courses', order: 0, column: 'main', visible: true, style: {} });
+  if (s.activities?.length) blocks.push({ id: 'master-activities', type: 'volunteer', order: 0,
+    column: 'main', visible: true, style: { customTitle: { ...ACTIVITIES_TITLE } } });
   if (opts.certificationsBeforeEducation) {
     const ci = blocks.findIndex(b => b.type === 'certifications'), ei = blocks.findIndex(b => b.type === 'education');
     if (ci > ei && ei >= 0) blocks.splice(ei, 0, blocks.splice(ci, 1)[0]);

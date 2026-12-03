@@ -31,7 +31,10 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 export function masterHash(master: Pick<MasterCv, 'clauses' | 'sections'>): string {
-  return createHash('sha256').update(canonical({ clauses: master.clauses, sections: master.sections })).digest('hex');
+  // Empty and absent activities are identical. Preserve all pre-v3 approval/PDF/translation hashes.
+  const { activities, ...legacy } = master.sections;
+  const sections = activities?.length ? { ...legacy, activities } : legacy;
+  return createHash('sha256').update(canonical({ clauses: master.clauses, sections })).digest('hex');
 }
 export function dominantClauseLang(clauses: Clause[]): MasterCv['lang'] {
   const voting = clauses.filter(c => !isLangNeutral(c));
@@ -39,6 +42,7 @@ export function dominantClauseLang(clauses: Clause[]): MasterCv['lang'] {
   return !voting.length ? 'mixed' : ar >= en * 1.5 ? 'ar' : en >= ar * 1.5 ? 'en' : 'mixed';
 }
 export function finishMaster(master: MasterCv): MasterCv {
+  master.sections.activities ??= [];
   refreshDates(master);
   master.lang = dominantClauseLang(master.clauses);
   master.reviewReasons = [
@@ -62,6 +66,7 @@ const sectionsSchema = MasterWireSchema.omit({ isCv: true }).extend({
     dates: nullable, end: ym, notes: z.array(id).max(4) }).strict()).max(6),
   certifications: z.array(z.object({ id: z.string().regex(/^t[1-9]\d*$/), name: id, issuer: nullable, date: nullable }).strict()).max(20),
   courses: z.array(z.object({ id: z.string().regex(/^r[1-9]\d*$/), name: id, provider: nullable, date: nullable }).strict()).max(20),
+  activities: z.array(z.object({ id: z.string().regex(/^a[1-9]\d*$/), name: id, organization: nullable, date: nullable }).strict()).max(12).default([]),
   skills: z.array(id).max(60),
   languages: z.array(z.object({ id: z.string().regex(/^l[1-9]\d*$/), name: id, level: nullable }).strict()).max(8),
   projects: z.array(z.object({ id: z.string().regex(/^p[1-9]\d*$/), name: id, description: nullable }).strict()).max(8),
@@ -74,10 +79,13 @@ const masterSchema = z.object({
   source: z.object({ kinds: z.array(z.enum(['pdf', 'image', 'text', 'voice_transcript'])).min(1), textLayer: z.boolean(), promptVersion: z.string().min(1), truncated: z.boolean().optional() }).strict(),
   reviewRequired: z.boolean(), reviewReasons: z.array(z.enum(['not_verbatim', 'no_text_layer', 'voice_source', 'truncated_intake'])),
 }).strict();
-/** Safe before every persistence boundary; problems contain paths/codes only, never customer text. */
+/** Normalizes legacy missing activities after shape validation, including direct transaction reads.
+ * Safe before every persistence boundary; problems contain paths/codes only, never customer text. */
 export function validateMaster(master: MasterCv): string[] {
   const parsed = masterSchema.safeParse(master);
   if (!parsed.success) return parsed.error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`);
+  // Also covers direct Firestore transaction readers before any section iteration.
+  master.sections.activities = parsed.data.sections.activities;
   const problems: string[] = [], seen = new Set<string>(), used = new Set<string>();
   const byId = new Map(master.clauses.map(c => [c.id, c]));
   for (const c of master.clauses) {
@@ -93,7 +101,7 @@ export function validateMaster(master: MasterCv): string[] {
   }
   for (const c of master.clauses) if (!used.has(c.id)) problems.push(`${c.id}:orphan`);
   const items = [...master.sections.experiences, ...master.sections.education, ...master.sections.certifications,
-    ...master.sections.courses, ...master.sections.languages, ...master.sections.projects];
+    ...master.sections.courses, ...master.sections.activities, ...master.sections.languages, ...master.sections.projects];
   if (new Set(items.map(x => x.id)).size !== items.length) problems.push('items:duplicate');
   if (!master.sections.name && !master.sections.experiences.length && !master.sections.education.length) problems.push('empty');
   const expected = finishMaster(structuredClone(master));

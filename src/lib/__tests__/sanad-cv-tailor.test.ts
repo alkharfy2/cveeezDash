@@ -89,6 +89,8 @@ async function main() {
     bullets: ['Unrelated first bullet.', 'AutoCAD first bullet.', 'AutoCAD second bullet.', 'Unrelated second bullet.',
       'Concrete first bullet.', 'Other third bullet.', 'Other fourth bullet.', 'Other fifth bullet.'] }));
   raw.courses = Array.from({ length: 10 }, (_, i) => ({ name: i === 9 ? 'AutoCAD' : `Other course ${i}`, provider: 'Training academy', date: '2020' }));
+  raw.activities = Array.from({ length: 10 }, (_, i) => ({ name: i === 9 ? 'AutoCAD student club' : `Synthetic activity ${i}`,
+    organization: `Imaginary club ${i}`, date: '2023' }));
   raw.certifications = [{ name: 'Other certificate', issuer: null, date: null }, { name: 'PMP', issuer: null, date: null }];
   const result = masterFromRaw(raw, master.source, JSON.stringify(raw), true); assert(result.ok);
   const stress = result.master;
@@ -102,6 +104,12 @@ async function main() {
   const text = (id: string) => stress.clauses.find(c => c.id === id)!.text;
   assert.deepEqual(trim.sections.skills.slice(0, 2).map(text), ['AutoCAD', 'Microsoft Excel']);
   assert.equal(text(trim.sections.courses[0].name), 'AutoCAD'); assert.equal(text(trim.sections.certifications[0].name), 'PMP');
+  assert.equal(trim.sections.activities.length, 8);
+  assert.deepEqual(trim.sections.activities.map(x => x.id), ['a10', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7']);
+  for (const activity of stress.sections.activities.filter(x => !trim.sections.activities.some(s => s.id === x.id)))
+    for (const id of [activity.name, activity.organization, activity.date])
+      assert(trim.dropped.some(d => d.clauseId === id && d.reason === 'cap'));
+  assert.deepEqual(stress.sections.activities.map(x => x.id), Array.from({ length: 10 }, (_, i) => `a${i + 1}`), 'master activity order immutable');
   assert(trim.dropped.length > 0); assert(trim.dropped.every(d => d.reason === 'cap' && !selectedClauseIds(trim.sections).includes(d.clauseId)));
   assert.deepEqual(trim.sections.experiences[0].bullets.slice(0, 2).map(text), ['AutoCAD first bullet.', 'AutoCAD second bullet.']);
   const mapped = selectionToCvV2(stress, trim.sections, trim.lang, { certificationsBeforeEducation: trim.certificationsBeforeEducation });
@@ -127,7 +135,7 @@ async function main() {
   }
   assert(trim.sections.experiences.every(x => x.bullets.length === 1));
   assert.deepEqual(trimForPages(trim, stress, 'one_step'), trim, 'no removable bullet is a no-op');
-  for (const key of ['headline', 'name', 'contact', 'education', 'languages'] as const) assert.deepEqual(trim.sections[key], safe[key]);
+  for (const key of ['headline', 'name', 'contact', 'education', 'languages', 'activities'] as const) assert.deepEqual(trim.sections[key], safe[key]);
   assert.deepEqual(trim.sections.experiences.map(x => x.id), safe.experiences.map(x => x.id));
   assert.throws(() => trimForPages({ ...trim, masterHash: '0'.repeat(64) }, stress, 'one_step'), /Stale/);
   // Hard caps and literal vocabulary coverage cannot be globally monotonic: report the true loss.

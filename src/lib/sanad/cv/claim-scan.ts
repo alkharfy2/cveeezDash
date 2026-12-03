@@ -63,7 +63,7 @@ export function wordsCovered(word: string, source: string): boolean {
   const forms = wordForms(word);
   return normalizeVerbatim(source).split(' ').some(w => [...wordForms(w)].some(f => forms.has(f)));
 }
-const titleKinds: ClauseKind[] = ['headline', 'exp_title', 'edu_degree', 'edu_field', 'cert_name', 'course_name'];
+const titleKinds: ClauseKind[] = ['headline', 'exp_title', 'edu_degree', 'edu_field', 'cert_name', 'course_name', 'activity_name'];
 const protectedWord = (word: string) => [...wordForms(word)].some(w => degrees.has(w) || seniority.has(w));
 export function modelWordCovered(word: string, source: string, kind?: ClauseKind): boolean {
   if (isAcronym(word) && !contentWords(source).includes(word)) return false;

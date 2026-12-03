@@ -18,7 +18,7 @@ import { validationMaster, validationBrief } from './sanad-cv-validation-helpers
 
 const sourceInfo = { kinds: ['text' as const], textLayer: true, promptVersion: 'round2-fixture' };
 const compactRaw = (): MasterRaw => ({
-  isCv: true, name: 'Ali Salem', headline: null, summary: [],
+  isCv: true, activities: [], name: 'Ali Salem', headline: null, summary: [],
   contact: { email: null, phone: null, location: null, links: [] },
   experiences: [
     { title: 'Junior Engineer', company: 'SmallCo', dates: '2019-2020', location: null, bullets: [] },

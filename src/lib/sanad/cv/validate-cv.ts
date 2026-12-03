@@ -6,7 +6,7 @@ import { validateMaster } from './master';
 import { clauseSlots } from './structure';
 import { selectedClauseIds } from './job-vocabulary';
 import { printedFields, selectionToCvV2 } from './selection-to-cv';
-import { LINKS_TITLE, SKILLS_TITLE } from './labels';
+import { ACTIVITIES_TITLE, LINKS_TITLE, SKILLS_TITLE } from './labels';
 import { pickBilingual } from '../../cv-v2/schema/bilingual';
 import { INVISIBLES, foreignLetters } from './claim-scan';
 import { validationResult, type ValidationResult, type Violation } from './validate';
@@ -110,9 +110,11 @@ function fixedLabel(path: string, text: string, mapping: Mapping, lang: ClauseLa
   if (text === 'none' && (/^profile\.skills\.\d+\.level$/.test(canonical)
     || /^profile\.gcc\.(?:visaStatus|maritalStatus|saudizationCategory)$/.test(canonical))) return true;
   const title = /^document\.blocks\.(\d+)\.style\.customTitle\.(ar|en)$/.exec(path);
-  return !!title && mapping.document.blocks[Number(title[1])]?.type === 'custom-text'
-    && ((mapping.document.blocks[Number(title[1])]?.id === 'master-links' && text === LINKS_TITLE[lang])
-      || (mapping.document.blocks[Number(title[1])]?.id === 'master-skills' && text === SKILLS_TITLE[lang]));
+  const block = title ? mapping.document.blocks[Number(title[1])] : undefined;
+  return !!block && ((block.type === 'custom-text'
+    && ((block.id === 'master-links' && text === LINKS_TITLE[lang])
+      || (block.id === 'master-skills' && text === SKILLS_TITLE[lang])))
+    || (block.type === 'volunteer' && block.id === 'master-activities' && text === ACTIVITIES_TITLE[lang]));
 }
 export function validateTailoredCv(input: ValidateCvInput): ValidationResult {
   try {

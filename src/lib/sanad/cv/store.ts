@@ -22,12 +22,18 @@ export interface MasterDoc {
 }
 type StoreResult = { ok: true; doc: MasterDoc } | { ok: false;
   error: 'invalid_master' | 'conflict' | 'not_found' | 'stale_hash' | 'missing_pdf' | 'invalid_pdf' | 'subject_mismatch' | 'subject_revoked' };
+/** Read-time compatibility only; no migration, version increment or content hash change. */
+function storedMasterDoc(value: unknown): MasterDoc | undefined {
+  const doc = value as MasterDoc | undefined;
+  if (doc?.current?.sections && doc.current.sections.activities === undefined) doc.current.sections.activities = [];
+  return doc;
+}
 function ref(db: Firestore, convId: string) {
   if (!/^[A-Za-z0-9_-]{1,200}$/.test(convId)) throw new Error('Invalid master conversation id');
   return db.collection(SANAD_CV_MASTERS_COLLECTION).doc(convId);
 }
 export async function readMaster(db: Firestore, convId: string): Promise<MasterDoc | null> {
-  const doc = (await ref(db, convId).get()).data() as MasterDoc | undefined;
+  const doc = storedMasterDoc((await ref(db, convId).get()).data());
   return doc ? { ...doc, answers: doc.answers ?? {} } : null;
 }
 /** expectedVersion 0/null means absent. Both the stored fence and the proposed next version are checked. */
@@ -38,7 +44,7 @@ export async function saveMasterVersion(db: Firestore, convId: string, subjectId
   const target = ref(db, convId);
   return db.runTransaction(async tx => {
     const [snap, subject] = await Promise.all([tx.get(target), tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId))]);
-    const old = snap.data() as MasterDoc | undefined;
+    const old = storedMasterDoc(snap.data());
     if (subject.data()?.revoked) return { ok: false, error: 'subject_revoked' };
     if (old?.subjectId === subjectId && opts.inboundId && old.sourceInboundId === opts.inboundId) return { ok: true, doc: old };
     if (validateMaster(master).length || master.version !== expected + 1) return { ok: false, error: 'invalid_master' };
@@ -60,7 +66,7 @@ export async function attachMasterPdf(db: Firestore, convId: string,
     || !['ar', 'en'].includes(pdf.lang)) return { ok: false, error: 'invalid_pdf' };
   const target = ref(db, convId);
   return db.runTransaction(async tx => {
-    const snap = await tx.get(target), old = snap.data() as MasterDoc | undefined;
+    const snap = await tx.get(target), old = storedMasterDoc(snap.data());
     if (!old) return { ok: false, error: 'not_found' };
     if (old.current.hash !== pdf.masterHash) return { ok: false, error: 'stale_hash' };
     const [file, subject] = await Promise.all([tx.get(db.collection(SANAD_FILES_COLLECTION).doc(pdf.fileId)),
@@ -80,7 +86,7 @@ export async function approveMaster(db: Firestore, convId: string,
   opts: { hash: string; inboundId: string; nowMs: number }, store?: SanadBlobStore): Promise<StoreResult> {
   const target = ref(db, convId);
   const result: StoreResult = await db.runTransaction(async tx => {
-    const old = (await tx.get(target)).data() as MasterDoc | undefined;
+    const old = storedMasterDoc((await tx.get(target)).data());
     if (!old) return { ok: false, error: 'not_found' };
     if (old.current.hash !== opts.hash) return { ok: false, error: 'stale_hash' };
     if (old.pdf?.masterHash !== opts.hash) return { ok: false, error: 'missing_pdf' };
@@ -105,7 +111,7 @@ async function cleanupMasterPdfs(db: Firestore, convId: string, store?: SanadBlo
       if (!validFileId(fileId)) continue;
       const fileRef = db.collection(SANAD_FILES_COLLECTION).doc(fileId);
       const claimed = await db.runTransaction(async tx => {
-        const current = (await tx.get(target)).data() as MasterDoc | undefined;
+        const current = storedMasterDoc((await tx.get(target)).data());
         if (!current || current.status !== 'approved' || current.approval?.hash !== current.current.hash
           || current.approval.version !== current.current.version
           || current.pdf?.masterHash !== current.current.hash || current.pdf.fileId === fileId
@@ -127,7 +133,7 @@ async function cleanupMasterPdfs(db: Firestore, convId: string, store?: SanadBlo
       store ??= (await import('../storage/r2-private')).privateR2Store();
       await purgeFile({ db, store }, fileId);
       await db.runTransaction(async tx => {
-        const current = (await tx.get(target)).data() as MasterDoc | undefined;
+        const current = storedMasterDoc((await tx.get(target)).data());
         if (current && current.subjectId === master?.subjectId && current.cleanupFileIds?.includes(fileId))
           tx.update(target, { cleanupFileIds: current.cleanupFileIds.filter(id => id !== fileId) });
       });
@@ -142,7 +148,7 @@ export async function setMasterAnswer(db: Firestore, convId: string, key: keyof 
     || !answer.inboundId.trim()) throw new Error('Invalid master answer');
   const target = ref(db, convId);
   return db.runTransaction(async tx => {
-    const old = (await tx.get(target)).data() as MasterDoc | undefined;
+    const old = storedMasterDoc((await tx.get(target)).data());
     if (!old) return { ok: false, error: 'not_found' };
     if ((await tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(old.subjectId))).data()?.revoked)
       return { ok: false, error: 'subject_revoked' };

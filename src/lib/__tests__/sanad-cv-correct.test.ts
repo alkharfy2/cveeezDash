@@ -5,9 +5,29 @@ import { applyMasterCorrection } from '../sanad/cv/correct-master';
 import { applyCorrectionOps, type CorrectionOp } from '../sanad/cv/correct-ops';
 import { validateMaster, finishMaster } from '../sanad/cv/master';
 import { fixtureMaster } from './sanad-cv-helpers';
+import type { MasterCv } from '../sanad/cv/types';
 
 async function main() {
   const master = await fixtureMaster(), original = structuredClone(master);
+  const legacy = structuredClone(master);
+  delete (legacy.sections as Partial<MasterCv['sections']>).activities;
+  const activityOps: CorrectionOp[] = [
+    { op: 'add', section: 'activities', kind: 'activity_name', text: 'Synthetic Student Ambassador' },
+    { op: 'add', section: 'activities.new.organization', kind: 'activity_organization', text: 'Imaginary Campus Club' },
+    { op: 'add', section: 'activities.new.date', kind: 'activity_date', text: '2023' },
+  ];
+  const activityProvider = fakeProvider({ ops: activityOps });
+  const activity = await applyMasterCorrection({ providers: [activityProvider], readFile: async () => null }, legacy,
+    'Add activity:\nSynthetic Student Ambassador — Imaginary Campus Club — 2023', { dataClass: 'customer' });
+  assert(activity.ok); assert.equal(activity.master.sections.activities.length, 1);
+  assert.equal(activity.master.sections.activities[0].id, 'a1'); assert.deepEqual(validateMaster(activity.master), []);
+  assert(activity.master.clauses.filter(c => c.kind.startsWith('activity_')).every(c => c.verbatim === true));
+  assert(activityProvider.calls[0].system.includes('Version: master-correct-v3.'));
+  const removedActivity = structuredClone(activity.master), activityName = removedActivity.sections.activities[0].name;
+  assert(applyCorrectionOps(removedActivity, [{ op: 'delete', clauseId: activityName }], 'Remove Synthetic Student Ambassador'));
+  finishMaster(removedActivity); assert.deepEqual(validateMaster(removedActivity), []);
+  assert.deepEqual(removedActivity.sections.activities, []);
+  assert(!removedActivity.clauses.some(c => c.kind.startsWith('activity_')));
   const run = (ops: CorrectionOp[], text: string) => applyMasterCorrection({ providers: [fakeProvider({ ops })], readFile: async () => null }, master, text, { dataClass: 'customer' });
   const name = master.sections.name!, bullet = master.sections.experiences[0].bullets[0];
   const changed = await run([{ op: 'replace', clauseId: name, text: 'New Synthetic Person' }], 'My name is New Synthetic Person');
@@ -125,7 +145,7 @@ async function main() {
   ] });
   const prodFixed = await applyMasterCorrection({ providers: [prodProvider], readFile: async () => null }, arMaster, prodMsg1, { dataClass: 'customer' });
   assert(prodFixed.ok, 'A-production-sentence-1-succeeds');
-  assert(prodProvider.calls[0].system.includes('Version: master-correct-v2'), 'A-prompt-version-bumped');
+  assert(prodProvider.calls[0].system.includes('Version: master-correct-v3'), 'A-prompt-version-bumped');
   assert.deepEqual(validateMaster(prodFixed.master), []);
   assert.equal(prodFixed.master.sections.experiences.length, 1);
   const newExp = prodFixed.master.sections.experiences[0];

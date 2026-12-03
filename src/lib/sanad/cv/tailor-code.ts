@@ -5,7 +5,7 @@
  * controls caps (6 for newest two, 3 otherwise) and oldest-first one-bullet page trims.
  * Stable weighted relevance: vocab ids x3, role aliases x2, distinctive terms x1.
  * Headline uses role aliases/title tokens only; ties prefer the original, then recency.
- * Summary cap 3, skills cap 20, courses cap 8. Certifications have no cap.
+ * Summary cap 3, skills cap 20, courses and activities cap 8. Certifications have no cap.
  * Physical page fit requires rendering: I-T4 calls trimForPages once per over-limit render,
  * using maxPagesFor(years, master, nowMs) from render-master; no text-size page estimate.
  */
@@ -83,6 +83,10 @@ export function tailorFromMaster(master: MasterCv, brief: JobBrief, opts: { year
   for (const course of sections.courses.slice(8)) for (const id of [course.name, course.provider, course.date])
     if (id) selection.dropped.push({ clauseId: id, reason: 'cap' });
   sections.courses = sections.courses.slice(0, 8);
+  sections.activities = matchedFirst(sections.activities, x => [x.name, x.organization, x.date]);
+  for (const activity of sections.activities.slice(8)) for (const id of [activity.name, activity.organization, activity.date])
+    if (id) selection.dropped.push({ clauseId: id, reason: 'cap' });
+  sections.activities = sections.activities.slice(0, 8);
   return refreshSelection(selection, master);
 }
 export function trimForPages(selection: TailoredSelection, master: MasterCv, overBy: 'one_step'): TailoredSelection {

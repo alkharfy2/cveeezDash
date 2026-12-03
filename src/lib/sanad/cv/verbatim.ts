@@ -20,8 +20,8 @@ export function normalizeVerbatim(text: string): string {
     .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/gu, ' ').trim();
 }
-const wholeFieldKinds: ClauseKind[] = ['headline', 'exp_title', 'edu_degree', 'cert_name', 'course_name', 'language_level'];
-const qualifiedKinds: ClauseKind[] = ['headline', 'exp_title', 'edu_degree', 'cert_name', 'course_name'];
+const wholeFieldKinds: ClauseKind[] = ['headline', 'exp_title', 'edu_degree', 'cert_name', 'course_name', 'activity_name', 'language_level'];
+const qualifiedKinds: ClauseKind[] = ['headline', 'exp_title', 'edu_degree', 'cert_name', 'course_name', 'activity_name'];
 const qualifiers = ['in progress', 'ongoing', 'expected', 'candidate', 'pending', 'studying', 'pursuing',
   'incomplete', 'not completed', 'part', 'level', 'جاري', 'جارى', 'قيد', 'متوقع', 'حاليا', 'حالياً',
   'تحت الدراسة', 'لم يكتمل', 'مستوى', 'جزء'].map(normalizeVerbatim);
