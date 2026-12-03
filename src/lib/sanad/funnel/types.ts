@@ -323,7 +323,7 @@ export interface HandoffEvent {
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string } | ({ kind: 'document' } & MasterDocument);
 export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string; languageAsk?: string }
-  | { ok: false; error: 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable'; languageAsk?: string };
+  | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable'; languageAsk?: string };
 
 export interface StepResult {
   state: FunnelState;

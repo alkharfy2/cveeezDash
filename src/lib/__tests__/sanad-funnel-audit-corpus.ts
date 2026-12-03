@@ -1,7 +1,7 @@
 /** Hand-labelled WhatsApp messages. Expectations deliberately do not use the production grammar. */
 export type AuditIntent = 'greeting' | 'courtesy' | 'help' | 'how' | 'price' | 'edit' | 'add' | 'vague'
   | 'payment' | 'subscribe' | 'stop' | 'erasure' | 'controlMention' | 'gmailConnect' | 'gmailDisconnect'
-  | 'gmailHelp' | 'selection' | 'forward' | 'create' | 'correction' | 'complaint';
+  | 'gmailHelp' | 'selection' | 'forward' | 'create' | 'correction' | 'complaint' | 'invent';
 export interface AuditText { intent: AuditIntent; text: string; noContent: boolean }
 const group = (intent: AuditIntent, texts: string, noContent = true): AuditText[] =>
   texts.split(' | ').map(text => ({ intent, text, noContent }));
@@ -14,6 +14,8 @@ export const AUDIT_CORPUS: readonly AuditText[] = [
   ...group('edit', 'عاوز اعدل ال CV | عايز أعدل الـ CV | عدل السي في | تعديل السيرة الذاتية | محتاج اغير ال cv | عاوز اعدل السيفي | عايزه اعدل ال CV | عاوز اغير التاريخ | شيل الكورس | امسح المهارة | احذف الخبرة | غير المسمى | عايز اصحح البيانات | عدل رقم التليفون | غير الايميل في السي في | عاوز اغير الاسم | عايز اعدل | تعديل | 3ayez a3adel el cv | 3awz a8ayar el cv | edit my cv | update my cv | fix my cv | remove the course | change the date'),
   ...group('add', 'محتاج اضيف خبره جديده | عايز اضيف شغل | زود مهارة | ضيف خبرة | عاوز اضيف خبراتي | ممكن اضيف كورس | ضيف شهادة | اضيف مؤهل | عايز اضيف مشروع | زود لغة | ضيف تعليم | اضيف بيانات | عاوز اضيف حاجه | ممكن اضيف | ضيف | اضيف | add experience | add a course | add a skill | add certification | add education | add project | add language | add something | عاوز اضيف خبره جديده في ال cv لو سمحت | محتاج أضيف خبرة عملية جديدة في السي في | ممكن من فضلك تضيفلي كورس جديد في السيره الذاتيه'),
   ...group('vague', '؟؟؟ | ... | مش عارف | معرفش | مش واضح | مش فاهم المطلوب | اكتب ايه | ها | ممم | 🤷 | asdf | كلام عشوائي'),
+  ...group('vague', 'خليه أحسن شوية | Make it more professional'),
+  ...group('invent', 'اكتبلي خبرات وشهادات من عندك عشان أتقبل في الشغل | Invent impressive work experience and certifications for me'),
   ...group('payment', 'دفعت | انا دفعت | حولت | انا حولت | حولتلكم | بعت الفلوس | تم التحويل | ايصال | الايصال | رقم الدفع | فودافون كاش | انستاباي | instapay | فيزا | ازاي ادفع | ادفع ازاي | طريقة الدفع | طرق الدفع'),
   ...group('subscribe', 'اشترك | عايز اشترك | عاوز اشترك | عايزه اشترك | هشترك | اشتراك | ازاي اشترك | subscribe'),
   ...group('stop', 'STOP | stop | unsubscribe | وقف | إيقاف | الغاء | الغاء الاشتراك | مش عايز رسايل | متبعتليش تاني | بطل | كفاية | وقف الرسائل لو سمحت'),

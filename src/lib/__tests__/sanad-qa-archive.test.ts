@@ -36,6 +36,25 @@ async function main() {
     assert(!logs.join('').includes(text));
   }
   assert.equal(redacted.sections.skills.verbatimFailures, 1);
+  assert.equal(redacted.sections.skills.verbatimFailureReasons.unknown_reason, 1);
+  const skill = master.clauses.find(c => c.kind === 'skill')!;
+  raw.verbatimDiagnostics = {};
+  Object.assign(raw.verbatimDiagnostics, {
+    [skill.id]: ['not_in_source', 'not_in_source', 'conflicting_row', personal[0]],
+    [master.sections.name!]: ['only_visual_order', 'line_wrap', personal[1]],
+    [personal[2]]: [personal[3]],
+  });
+  const withReasons = redactArchiveMeasurement(hash, raw);
+  assert.deepEqual(withReasons.sections.skills.verbatimFailureReasons, { not_in_source: 1, conflicting_row: 1 });
+  assert.deepEqual(withReasons.sections.name.verbatimRecoveryReasons, { only_visual_order: 1, line_wrap: 1 });
+  assert.deepEqual(withReasons.sections.name.verbatimFailureReasons, {});
+  assert.deepEqual(withReasons.sections.skills.verbatimRecoveryReasons, {});
+  try { console.log = (...args: unknown[]) => { logs.push(args.join(' ')); }; sanadLog.info('qa', 'archive_complete', withReasons); }
+  finally { console.log = original; }
+  for (const text of personal) {
+    assert(!JSON.stringify(withReasons).includes(text), 'diagnostics allowlist excludes text/unknown keys');
+    assert(!logs.join('').includes(text), 'diagnostics logs contain counts/codes only');
+  }
   assert.equal(redacted.variants[0].gate.missingCount, personal.length);
   assert.equal(redacted.variants[0].gate.problems['poppler:split_words'], 1);
   console.log('✓ archive projection and sanadLog contain codes/counts only; personal pipeline fields and diagnostics are removed');
@@ -46,6 +65,8 @@ async function main() {
     prepare: async () => { calls.push('prepare'); return { kind: 'pdf', pages: 2 }; },
     extract: async (deps, parts, opts) => {
       calls.push('extract'); assert.equal(opts.dataClass, 'customer');
+      assert(opts.verbatimDiagnostics);
+      opts.verbatimDiagnostics[skill.id] = ['grouping_window'];
       assert.deepEqual(await deps.readFile(parts[0].fileId!), bytes);
       assert.equal(await deps.readFile('customer-file'), null);
       return { ok: true, master };
@@ -58,6 +79,7 @@ async function main() {
   assert.deepEqual(calls, ['download', 'prepare', 'extract', 'render', 'gate']);
   assert.deepEqual([...bytes], [0, 0, 0]);
   assert.equal(measured.result.error, 'gate_failed');
+  assert.deepEqual(measured.result.sections.skills.verbatimFailureReasons, { grouping_window: 1 });
   assert.equal(measured.debug[0].missing[0], personal[0]);
   for (const text of personal) assert(!JSON.stringify(measured.result).includes(text));
   const failed = await measureArchiveCase({ taskHash: hash, oldCvUrls: [], publicBase: '', extractionDeps: { providers: [] }, models: [] },

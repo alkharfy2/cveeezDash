@@ -92,7 +92,7 @@ async function main() {
   assert(mixedItems.master.clauses.filter(c => /^(exp_|edu_)/u.test(c.kind)).every(c => c.verbatim === false), 'C4-swapped-items-all-clauses');
   const distantSource = groupedSource.replace('Engineer Alpha\nOldCo', `Engineer Alpha${gap}OldCo`);
   const distant = masterFromRaw(groupedRaw, sourceInfo, distantSource, true);
-  assert(distant.ok); assert(distant.master.clauses.filter(c => [distant.master.sections.experiences[0].title, distant.master.sections.experiences[0].company, distant.master.sections.experiences[0].dates, ...distant.master.sections.experiences[0].bullets].includes(c.id)).every(c => c.verbatim === false), 'C4-six-line-limit');
+  assert(distant.ok); assert(distant.master.clauses.filter(c => [distant.master.sections.experiences[0].title, distant.master.sections.experiences[0].company, distant.master.sections.experiences[0].dates, ...distant.master.sections.experiences[0].bullets].includes(c.id)).every(c => c.verbatim === true), 'C4-unique-anchors-extend-without-crossing-another-row');
   // C6 also fences direct extraction, where the engine has not bounded the text yet.
   const prefix = 'Synthetic Person\n', padding = 'x'.repeat(FUNNEL_LIMITS.maxCvTextChars - prefix.length - 4);
   const longText = `${prefix}${padding}\nCMA in progress`;

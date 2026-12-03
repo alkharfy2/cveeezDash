@@ -50,18 +50,69 @@ function identifierTokens(text: string): string[] {
     .map(token => token.replace(/\.$/u, ''))
     .filter(token => /[\p{L}\p{N}]/u.test(token) && /[+#@./_-]/u.test(token));
 }
-/** Whole contiguous tokens only; reversed PDF lines are available only to Arabic clauses. */
-export function verbatimChecker(source: string, hasText: boolean, pdfText = ''): (text: string, kind?: ClauseKind) => boolean | null {
-  const forward = ` ${normalizeVerbatim(source)} `;
-  const reversed = pdfText.split(/\r?\n/).map(line => normalizeVerbatim(line).split(' ').reverse().join(' '));
-  const sourceIdentifiers = new Set(identifierTokens(source));
-  return (text, kind) => {
-    if (!hasText) return null;
-    const needle = normalizeVerbatim(text);
-    if (!needle || identifierTokens(text).some(token => !sourceIdentifiers.has(token))) return false;
+export const VERBATIM_FAILURE_CODES = ['not_in_source', 'identifier_mismatch', 'field_boundary',
+  'grouping_window', 'conflicting_row', 'anchor_unverified', 'truncated_clause', 'unknown_reason'] as const;
+export const VERBATIM_RECOVERY_CODES = ['only_visual_order', 'reversed_word_order', 'line_wrap',
+  'adjacent_fields', 'grouping_extended'] as const;
+export type VerbatimReason = typeof VERBATIM_FAILURE_CODES[number] | typeof VERBATIM_RECOVERY_CODES[number];
+/** Ephemeral clause-id/code pairs. Never added to persisted master clauses or their hash. */
+export type VerbatimDiagnostics = Record<string, VerbatimReason[]>;
+export interface VerbatimEvidence { verbatim: boolean | null; reasons: VerbatimReason[] }
+
+/** Invert Arabic visual runs, preserving entire Latin/number runs (including identifiers).
+ * Fold presentation forms and remove combining marks BEFORE reversing their base letters.
+ * This is a PDF-only alternative, never a permutation search over source tokens. */
+function arabicPdfLine(line: string, letters: boolean): string {
+  const raw = normalizeDigits(line.normalize('NFKC')).replace(/[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/g, '');
+  const runs = raw.match(/\p{Script=Arabic}+|[^\p{Script=Arabic}]+/gu) ?? [];
+  return runs.reverse().map(run => /\p{Script=Arabic}/u.test(run)
+    ? letters ? [...run].reverse().join('') : run
+    : run.replace(/^(\s*)([\s\S]*?)(\s*)$/u, '$3$2$1')).join('');
+}
+
+/** A collapsed PDF column separator may follow a complete title/degree. Only known sibling
+ * fields can finish that row; the title still needs its original left field boundary. */
+function adjacentFieldMatch(source: string, text: string, kind: ClauseKind, companions: readonly string[]): boolean {
+  if (kind !== 'exp_title' && kind !== 'edu_degree') return false;
+  const extend = (phrase: string, rest: readonly string[]): boolean => rest.some((field, i) => {
+    const joined = `${phrase} ${field}`;
+    return wholeFieldMatch(source, joined, kind) || extend(joined, rest.filter((_, j) => j !== i));
+  });
+  return extend(text, [...new Set(companions.filter(s => s.trim()))].slice(0, 3));
+}
+
+/** Whole contiguous tokens only, including across physical line wraps. */
+export function verbatimMatcher(source: string, hasText: boolean, pdfText = '') {
+  const variants: { text: string; recovery?: VerbatimReason; normalized: string; identifiers: Set<string> }[] = [];
+  const add = (text: string, recovery?: VerbatimReason) => variants.push({ text, recovery,
+    normalized: ` ${normalizeVerbatim(text)} `, identifiers: new Set(identifierTokens(text)) });
+  add(source);
+  if (pdfText) {
+    add(pdfText.split(/\r?\n/u).map(line => arabicPdfLine(line, false)).join('\n'), 'reversed_word_order');
+    add(pdfText.split(/\r?\n/u).map(line => arabicPdfLine(line, true)).join('\n'), 'only_visual_order');
+  }
+  return (text: string, kind?: ClauseKind, companions: readonly string[] = []): VerbatimEvidence => {
+    if (!hasText) return { verbatim: null, reasons: [] };
+    const needle = normalizeVerbatim(text), identifiers = identifierTokens(text);
     const arabic = /(?=\p{Script=Arabic})\p{L}/u.test(text);
-    if (kind && wholeFieldKinds.includes(kind)) return wholeFieldMatch(source, text, kind)
-      || (arabic && pdfText.split(/\r?\n/).some(line => wholeFieldMatch(line.split(/\s+/u).reverse().join(' '), text, kind)));
-    return forward.includes(` ${needle} `) || (arabic && reversed.some(value => ` ${value} `.includes(` ${needle} `)));
+    let foundTokens = false, foundIdentifiers = false;
+    for (const variant of variants) {
+      if (variant.recovery && !arabic) continue;
+      if (!needle || !variant.normalized.includes(` ${needle} `)) continue;
+      foundTokens = true;
+      if (identifiers.some(token => !variant.identifiers.has(token))) continue;
+      foundIdentifiers = true;
+      const whole = !kind || !wholeFieldKinds.includes(kind) || wholeFieldMatch(variant.text, text, kind);
+      if (!whole && (!kind || !adjacentFieldMatch(variant.text, text, kind, companions))) continue;
+      const reasons: VerbatimReason[] = variant.recovery ? [variant.recovery] : [];
+      if (!whole) reasons.push('adjacent_fields');
+      if (!variant.text.split(/\r?\n/u).some(line => ` ${normalizeVerbatim(line)} `.includes(` ${needle} `))) reasons.push('line_wrap');
+      return { verbatim: true, reasons };
+    }
+    return { verbatim: false, reasons: [!foundTokens ? 'not_in_source' : !foundIdentifiers ? 'identifier_mismatch' : 'field_boundary'] };
   };
+}
+export function verbatimChecker(source: string, hasText: boolean, pdfText = ''): (text: string, kind?: ClauseKind) => boolean | null {
+  const match = verbatimMatcher(source, hasText, pdfText);
+  return (text, kind) => match(text, kind).verbatim;
 }

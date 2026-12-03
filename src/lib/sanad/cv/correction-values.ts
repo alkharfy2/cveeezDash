@@ -28,9 +28,10 @@ const places: readonly (readonly [string, string])[] = [
   ['الخارجه', 'Kharga'], ['العريش', 'Arish'],
 ];
 
-/** Script presence, rather than the majority language, catches mixed replacement strings too. */
+/** Arabic prose commonly includes Latin tool names. Ask only for entirely foreign text. */
 export function otherScript(text: string, lang: ClauseLang): boolean {
-  return (lang === 'en' ? /(?=\p{Script=Arabic})\p{L}/u : /\p{Script=Latin}/u).test(text);
+  const ar = /(?=\p{Script=Arabic})\p{L}/u.test(text), en = /(?=\p{Script=Latin})\p{L}/u.test(text);
+  return lang === 'en' ? ar && !en : en && !ar;
 }
 
 function duration(text: string, lang: ClauseLang): string | null {

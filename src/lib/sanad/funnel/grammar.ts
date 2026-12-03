@@ -127,7 +127,12 @@ export const jobsQuestion = (text: string): boolean => text.trim().length < 160 
 const greetings = list('السلام عليكم · وعليكم السلام · سلام عليكم · ازيك · ازيكم · صباح الخير · مساء الخير · اهلا · اهلين · هالو · hello · hi · hey');
 export const isGreeting = (text: string): boolean => exact(text, greetings);
 const vague = list('مش عارف · معرفش · مش واضح · مش فاهم المطلوب · اكتب ايه · ها · ممم · كلام عشوائي');
-export const isVague = (text: string): boolean => exact(text, vague) || !normalizeLoose(text);
+const vagueCorrections = list('خليه أحسن شوية · خليه أحسن · Make it more professional · Make it better');
+export const isVagueCorrection = (text: string): boolean => exact(text, vagueCorrections);
+export const isVague = (text: string): boolean => exact(text, vague) || isVagueCorrection(text) || !normalizeLoose(text);
+export const inventCvDetails = (text: string): boolean => text.length < 500
+  && /(?:خبرات|خبره|شهادات|experience|certifications?|credentials?)/iu.test(normalizeLoose(text))
+  && /(?:من عندك|اخترع|الفلي|invent|make up|fabricate)/iu.test(normalizeLoose(text));
 const complaints = list('انتو نصابين · الخدمه وحشه · انا زعلان · في مشكله');
 export const complaintRequest = (text: string): boolean => text.trim().length < 160 && phrase(text, complaints);
 
@@ -376,6 +381,15 @@ export function addSectionHint(text: string): AddGuideSection | null {
     if (!addFillers.has(token)) return null;
   }
   return section && section !== 'generic' ? section : null;
+}
+
+/** A failed add gets a format guide only when it names exactly one section and no other edit. */
+export function failedAddSectionHint(text: string): AddGuideSection | null {
+  const tokens = addTokens(text);
+  if (!tokens.some(t => addVerbRe.test(t))
+    || tokens.some(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t))) return null;
+  const sections = new Set(tokens.map(sectionForToken).filter((s): s is AddGuideSection => s !== null));
+  return sections.size === 1 ? addSectionHint(text) : null;
 }
 
 export function paywallIntent(text: string): 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {

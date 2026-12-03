@@ -27,7 +27,8 @@ export async function measureArchiveCase(input: { taskHash: string; oldCvUrls: u
   extractionDeps: Omit<ExtractDeps, 'readFile'>; models: string[] }, pipeline = productionPipeline) {
   const started = Date.now();
   const raw: ArchiveMeasurement = { fileKind: 'unknown', sourcePages: 0, error: 'none', extraction: 'not_run',
-    models: input.models, variants: [], timings: { downloadMs: 0, extractMs: 0, renderMs: 0, gateMs: 0, totalMs: 0 } };
+    models: input.models, variants: [], verbatimDiagnostics: {},
+    timings: { downloadMs: 0, extractMs: 0, renderMs: 0, gateMs: 0, totalMs: 0 } };
   let bytes: Uint8Array | undefined;
   let phase: 'download' | 'extract' | 'render' | 'gate' = 'download';
   async function timed<T>(name: keyof ArchiveMeasurement['timings'], fn: () => Promise<T>): Promise<T> {
@@ -41,7 +42,8 @@ export async function measureArchiveCase(input: { taskHash: string; oldCvUrls: u
     const parts: CvPart[] = [{ kind: file.kind, fileId: 'qa-memory', text: null, mimeType: file.mimeType,
       bytes: bytes.byteLength, pages: prepared.pages ?? null, inboundId: 'qa-memory', atMs: started }];
     const extracted = await timed('extractMs', () => pipeline.extract({ ...input.extractionDeps,
-      readFile: async id => id === 'qa-memory' ? bytes! : null }, parts, { dataClass: 'customer' }));
+      readFile: async id => id === 'qa-memory' ? bytes! : null }, parts,
+    { dataClass: 'customer', verbatimDiagnostics: raw.verbatimDiagnostics }));
     if (!extracted.ok) raw.error = extracted.error;
     else {
       raw.extraction = 'ok'; raw.master = extracted.master; phase = 'render';

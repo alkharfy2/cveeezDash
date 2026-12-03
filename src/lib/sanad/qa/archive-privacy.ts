@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import type { MasterCv } from '../cv/types';
 import type { PdfGateResult } from '../cv/pdf-gate';
 import { clauseSlots } from '../cv/structure';
+import { VERBATIM_FAILURE_CODES, VERBATIM_RECOVERY_CODES, type VerbatimDiagnostics } from '../cv/verbatim';
 
 export const ARCHIVE_ERRORS = ['none', 'not_found', 'no_supported_file', 'download_failed', 'file_too_large',
   'ambiguous_target', 'precheck', 'not_cv', 'unreadable', 'invalid_output', 'unavailable', 'budget_exhausted', 'no_provider',
@@ -19,6 +20,7 @@ export function archiveTaskHash(taskId: string, salt: string): string {
 }
 export interface ArchiveMeasurement {
   fileKind: ArchiveFileKind; sourcePages: number; master?: MasterCv;
+  verbatimDiagnostics?: VerbatimDiagnostics;
   error: ArchiveError; extraction: 'ok' | 'failed' | 'not_run'; models: string[];
   variants: { name: RenderVariant; gate: PdfGateResult }[];
   timings: { downloadMs: number; extractMs: number; renderMs: number; gateMs: number; totalMs: number };
@@ -35,18 +37,31 @@ function gateSummary(gate: PdfGateResult) {
 }
 /** An allowlist projection, never a spread of pipeline/model output. Also used verbatim for logs/storage. */
 export function redactArchiveMeasurement(taskHash: string, input: ArchiveMeasurement) {
-  const sections: Record<string, { clauses: number; verbatimFailures: number; verbatimUnknown: number }> = {};
+  const emptySection = () => ({ clauses: 0, verbatimFailures: 0, verbatimUnknown: 0,
+    verbatimFailureReasons: {} as Record<string, number>, verbatimRecoveryReasons: {} as Record<string, number> });
+  const sections: Record<string, ReturnType<typeof emptySection>> = {};
   if (input.master) for (const section of ['name', 'headline', 'summary', 'contact', 'experiences', 'education',
     'certifications', 'courses', 'activities', 'skills', 'languages', 'projects']) {
-    sections[section] = { clauses: 0, verbatimFailures: 0, verbatimUnknown: 0 };
+    sections[section] = emptySection();
   }
   if (input.master) for (const slot of clauseSlots(structuredClone(input.master.sections))) {
     const section = slot.section.split('.')[0];
-    const entry = sections[section] ??= { clauses: 0, verbatimFailures: 0, verbatimUnknown: 0 };
+    const entry = sections[section] ??= emptySection();
     for (const id of slot.ids) {
       const clause = input.master.clauses.find(c => c.id === id);
-      if (clause) { entry.clauses++; if (clause.verbatim === false) entry.verbatimFailures++;
-        if (clause.verbatim === null) entry.verbatimUnknown++; }
+      if (clause) {
+        entry.clauses++;
+        const reasons = input.verbatimDiagnostics?.[id] ?? [];
+        if (clause.verbatim === false) {
+          entry.verbatimFailures++;
+          const safe = VERBATIM_FAILURE_CODES.filter(code => reasons.includes(code));
+          for (const code of safe.length ? safe : ['unknown_reason'])
+            entry.verbatimFailureReasons[code] = (entry.verbatimFailureReasons[code] ?? 0) + 1;
+        }
+        if (clause.verbatim === true) for (const code of VERBATIM_RECOVERY_CODES.filter(code => reasons.includes(code)))
+          entry.verbatimRecoveryReasons[code] = (entry.verbatimRecoveryReasons[code] ?? 0) + 1;
+        if (clause.verbatim === null) entry.verbatimUnknown++;
+      }
     }
   }
   const error = ARCHIVE_ERRORS.includes(input.error) ? input.error : 'archive_failed';
