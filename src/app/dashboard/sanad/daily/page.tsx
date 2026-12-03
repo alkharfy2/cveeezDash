@@ -10,13 +10,10 @@ import { Button } from '@/components/ui/button';
 import { apiFetch } from '@/lib/api-client';
 import type { DailyAdminView } from '@/lib/sanad/daily/admin';
 import type { DailySwitch } from '@/lib/sanad/daily/config';
+import { dailyReasonLabels } from '@/lib/sanad/daily/reason-labels';
 
 const switches: [DailySwitch, string][] = [['enabled', 'الحلقة اليومية'], ['sendEnabled', 'قائمة الإرسال'],
   ['autopilotEnabled', 'التقديم التلقائي'], ['statusPageEnabled', 'صفحة حالة العميل'], ['testScope', 'تضمين الاختبارات']];
-const reasons: Record<string, string> = { erased: 'مسح البيانات', stopped: 'إيقاف', handoff: 'مع الفريق',
-  not_active: 'غير نشط', not_opted_in: 'بدون موافقة نشطة', gateway_control: 'إيقاف من البوابة',
-  no_ready_items: 'مفيش وظائف جاهزة', awaiting_translation: 'مستني ترجمة السيرة', no_reply: 'بدون رد جاهز', nothing_to_say: 'مفيش جديد',
-  autopilot_disabled: 'التلقائي موقوف', unavailable: 'غير متاح', other: 'سبب آخر' };
 function customerLabel(customer: DailyAdminView['alerts']['items'][number]['customer']) {
   return customer.kind === 'sim' ? `محاكاة: ${customer.label}` : `بوابة: ${customer.gatewayConversationId ?? 'محادثة'} · ${customer.session ?? '—'}`;
 }
@@ -118,10 +115,11 @@ export default function SanadDailyPage() {
       <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 xl:grid-cols-4">
         {counters.map(([title, count]) => <Card key={title}><CardContent className="space-y-2 p-4"><p className="text-sm text-muted-foreground">{title}</p><p className="text-2xl font-semibold" dir="ltr">{count}</p></CardContent></Card>)}
       </div>
+      <p className="text-sm">تنبيهات تعطّل قائمة الصباح أو تأخّر التوزيع: {data.alerts.stalledCount}</p>
       <div className="grid grid-cols-1 gap-4 min-[800px]:grid-cols-2">
         {([['أسباب تخطّي قائمة الصباح', data.digests], ['أسباب تخطّي الملخص', data.summaries]] as const).map(([title, value]) => <Card key={title}>
           <CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent>
-            {Object.entries(value.skippedByReason).length ? Object.entries(value.skippedByReason).map(([reason, count]) => <p key={reason}>{reasons[reason] ?? 'سبب آخر'}: {count}</p>) : <p>مفيش تخطّي.</p>}
+            {Object.entries(value.skippedByReason).length ? Object.entries(value.skippedByReason).map(([reason, count]) => <p key={reason}>{dailyReasonLabels[reason] ?? 'سبب آخر'}: {count}</p>) : <p>مفيش تخطّي.</p>}
           </CardContent></Card>)}
       </div>
       <Card><CardHeader><CardTitle>مراجعة الإيميلات اللي رجعت</CardTitle></CardHeader><CardContent className="space-y-3">

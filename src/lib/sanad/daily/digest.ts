@@ -17,12 +17,15 @@ import type { Digest, DigestItem } from './types';
 import { loadMatchPolicy } from '../match/policy';
 import { autopilotEffective, autopilotItemEligible } from './autopilot-policy';
 import { runMasterReminders } from './master-reminders';
+import type { sendOwnerWhatsApp } from '@/lib/notify/staff-sender';
+import { alertDailyStalled, isSystemDigestSkip, stalledCustomerRef } from './stalled-alerts';
 
 export interface DigestDeps extends ApplicationDeps {
   runtime?: FunnelTurnDeps['runtime'];
   /** Test seams keep all providers, rendering and storage local. */
   prepare?: typeof prepareApplication;
   ensureTranslation?: typeof ensureMasterTranslation;
+  alertOwner?: typeof sendOwnerWhatsApp;
 }
 export interface DigestRunResult {
   status: string; built: number; queued: number; skipped: number; prepared: number; failed: number;
@@ -36,7 +39,7 @@ export async function releaseDailyBuild(db: Firestore, id: string, token: string
     if ((await tx.get(buildRef)).data()?.token === token) tx.delete(buildRef);
   });
 }
-/** No transport call: the existing funnel commits proactive work for the dry dispatcher. */
+/** Customer delivery uses the existing funnel/outbox; owner alerts use the staff sender. */
 export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string>;
   loadHolidays?: () => Promise<ReadonlySet<string>>; onlyConvId?: string }): Promise<DigestRunResult> {
   const started = Date.now(), { db } = deps, now = () => opts.nowMs + Date.now() - started;
@@ -55,12 +58,22 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   const holidays = opts.holidays ?? await opts.loadHolidays?.();
   if (!simOnly && !isWorkingDay(ymd, holidays)) return { status: 'not_a_working_day', ...counts };
   if (!simOnly && opts.nowMs < cairoAt(ymd, config.digestAtLocal)) return { status: 'too_early', ...counts };
+  const canAlert = config.enabled && !runtime.killed && !runtime.dryRun && !simOnly;
   // Waiting masters have no allocations: remind them before the allocation-completion gate.
   const masterReminders = await runMasterReminders({ db, blobStore: deps.blobStore, env: deps.env, runtime }, {
     nowMs: opts.nowMs, config, holidays, onlyConvId: opts.onlyConvId,
     budgetMs: Math.min(5000, Math.max(0, (opts.budgetMs ?? 45_000) - (Date.now() - started))),
   });
-  if (!simOnly && (await db.doc(`sanad_alloc_runs/${ymd}`).get()).data()?.state !== 'complete') return { status: 'allocation_pending', ...counts, masterReminders };
+  if (!simOnly) {
+    const allocationRun = (await db.doc(`sanad_alloc_runs/${ymd}`).get()).data();
+    if (allocationRun?.state !== 'complete') {
+      if (canAlert && opts.nowMs >= cairoAt(ymd, config.digestAtLocal) + 60 * 60_000) {
+        await alertDailyStalled(deps, { ymd, atMs: now(), reason: 'allocation_pending',
+          test: (allocationRun?.summary?.profiles?.test ?? 0) > 0 });
+      }
+      return { status: 'allocation_pending', ...counts, masterReminders };
+    }
+  }
 
   // Stable pagination lets later ticks advance beyond customers whose digest is already immutable.
   // Only today's allocations are read; bound reads as well as expensive preparations.
@@ -75,13 +88,15 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     const page = await query.get();
     if (page.empty) break;
     scanned += page.size; cursor = page.docs.at(-1);
-    const convIds = [...new Set(page.docs.map(d => d.data() as Allocation)
-      .filter(a => a.state === 'reserved' && (a.scope === 'live' || config.testScope)).map(a => a.convId))];
+    const reserved = page.docs.map(d => d.data() as Allocation)
+      .filter(a => a.state === 'reserved' && (a.scope === 'live' || config.testScope));
+    const convIds = [...new Set(reserved.map(a => a.convId))];
     // K1: no digest (and no preparation spend) for a killed customer; lifting the kill lets a later tick build it.
     const killed = await readCustomerKills(db, convIds);
     for (const convId of convIds) {
       if (!withinBudget() || counts.prepared >= 200) { partial = true; break; }
       if (killed.has(convId)) { counts.skipped++; continue; }
+      let testAllocations = reserved.some(a => a.convId === convId && a.scope === 'test');
       const ref = db.collection(DIGESTS).doc(digestIdFor(convId, ymd)), buildRef = db.collection('sanad_digest_builds').doc(ref.id);
       let digest = (await ref.get()).data() as Digest | undefined;
       if (digest?.turnCommittedAtMs !== undefined || digest?.status === 'skipped') continue;
@@ -92,15 +107,18 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           if (old.exists || (lease.data()?.untilMs ?? 0) > now()) return false;
           const conv = (await tx.get(db.doc(`sanad_conversations/${convId}`))).data();
           if (!conv) return false;
-          tx.set(buildRef, { convId, subjectId: conv.subjectId, token, untilMs: now() + 5 * 60_000 }); return true;
+          tx.set(buildRef, { convId, subjectId: conv.subjectId, token, untilMs: now() + 5 * 60_000 }); return conv as Conversation;
         });
         if (!claim) continue;
+        let preparationConv = claim;
         try {
           const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
           if (!conv || (simOnly && conv.transport !== 'sim')) continue;
+          preparationConv = conv;
           const rows = await db.collection(ALLOC_COL.allocations).where('convId', '==', convId).where('digestYmd', '==', ymd).limit(100).get();
           const allocations = rows.docs.map(d => d.data() as Allocation).filter(a => a.state === 'reserved' && (a.scope === 'live' || config.testScope))
             .sort((a, b) => a.allocId.localeCompare(b.allocId)).slice(0, config.maxItems);
+          testAllocations = allocations.some(a => a.scope === 'test');
           // Never publish a partial per-customer mapping because this run exhausted its item/time budget.
           if (counts.prepared + allocations.length > 200) { partial = true; break; }
           const items: DigestItem[] = [];
@@ -152,7 +170,13 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
             tx.create(ref, digest!); return true;
           });
           if (created) counts.built++;
-        } catch (error) { counts.failed++; sanadLog.error('daily:digest', 'preparation failed', { convId, ...safeErrorDetail(error) }); }
+        } catch (error) {
+          counts.failed++; sanadLog.error('daily:digest', 'preparation failed', { convId, ...safeErrorDetail(error) });
+          if (canAlert && preparationConv.transport !== 'sim') {
+            await alertDailyStalled(deps, { ymd, convId, atMs: now(), reason: 'preparation_failed', test: testAllocations,
+              customerRef: stalledCustomerRef(convId, preparationConv.gateway?.conversationId) });
+          }
+        }
         finally {
           await releaseDailyBuild(db, ref.id, token);
         }
@@ -167,7 +191,14 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           workId: null, messageDocId: null, storedFileId: null } } : {}),
       });
       if (result.status === 'ok') {
-        if ((await ref.get()).data()?.status === 'skipped') counts.skipped++; else counts.queued++;
+        const committed = (await ref.get()).data() as Digest | undefined;
+        if (committed?.status === 'skipped') {
+          counts.skipped++;
+          if (canAlert && conv.transport !== 'sim' && isSystemDigestSkip(committed.reason)) {
+            await alertDailyStalled(deps, { ymd, convId, atMs: now(), reason: committed.reason, test: testAllocations,
+              customerRef: stalledCustomerRef(convId, conv.gateway?.conversationId) });
+          }
+        } else counts.queued++;
       }
     }
     if (partial || page.size < 200) break;
