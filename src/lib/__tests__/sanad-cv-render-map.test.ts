@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ProfileSchema } from '../cv-v2/schema/profile';
 import { DocumentSchema } from '../cv-v2/schema/document';
 import { masterToCvV2, maxPagesFor, printedFields, MASTER_PRESET } from '../sanad/cv/render-master';
-import { stripHarakat } from '../sanad/cv/render-pdf';
+import { buildSanadCvHtml, stripHarakat } from '../sanad/cv/render-pdf';
 import { fixtureMaster } from './sanad-cv-helpers';
 import type { MasterCv } from '../sanad/cv/types';
 import { buildCvHtml } from '../cv-v2/render/build-cv-html';
@@ -61,6 +61,14 @@ async function main() {
       const visible = normalizeVerbatim(html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]*>/g, ' ')
         .replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/&quot;/g, '"'));
       for (const clause of master.clauses) assert(visible.includes(normalizeVerbatim(clause.text)), `missing ${clause.id} in ${lang} HTML`);
+      const shellHtml = await buildSanadCvHtml({ profile, document, language: lang });
+      assert(shellHtml.includes(`direction: ${lang === 'ar' ? 'rtl' : 'ltr'} !important;\n  unicode-bidi: isolate !important;`));
+      const skillsMatch = shellHtml.match(/<div data-block-id="master-skills"[\s\S]*?<\/div><\/div>/);
+      assert(skillsMatch, `missing master-skills block in ${lang} shell HTML`);
+      for (const skill of profile.skills) {
+        const text = stripHarakat(skill.name[lang] || skill.name.ar || skill.name.en);
+        assert(skillsMatch[0].includes(`>${text}</bdi>`), `skill ${text} not isolated in ${lang} shell HTML`);
+      }
     }
   }
   const master = await fixtureMaster();
