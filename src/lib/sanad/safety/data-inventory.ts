@@ -56,7 +56,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_mail_attempts: { rule: 'proof', note: 'One attempt per application: recipient domain, state, Gmail id.' },
   sanad_send_state: { rule: 'proof', note: 'Per-customer send pacing counters.' },
   sanad_outbox_daily: { rule: 'proof', note: 'Per-customer proactive-turn counters per day.' },
-  sanad_alerts: { rule: 'proof', note: 'Staff alerts (kind, day, conversation id).' },
+  sanad_alerts: { rule: 'proof', note: 'Staff alerts (daily_noack, daily_stalled, daily_alloc_pending): kind, day, optional conversation id, reason code, time, sent flag. No customer content.' },
   sanad_customer_kills: { rule: 'proof', note: 'Per-customer kill switch: fixed reason enum, staff uid, times.' },
   sanad_review_log: { rule: 'proof', note: 'Who reviewed which application: ids, enums, content hash.' },
   sanad_review_accesses: { rule: 'proof', note: 'Reviewer detail access: staff uid, application id, subject id, atMs only. Deleted after 30 days by runSanadPurge (up to 1,000 rows per run, deadline permitting).' },

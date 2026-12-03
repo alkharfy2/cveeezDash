@@ -7,6 +7,7 @@ import { cairoAt } from '../sanad/alloc/config';
 import { allocationIdFor, scopedKey, appliedKey } from '../sanad/alloc/keys';
 import type { Allocation } from '../sanad/alloc/types';
 import { runDigests, type DigestDeps } from '../sanad/daily/digest';
+import { stalledCustomerRef } from '../sanad/daily/stalled-alerts';
 import { DEFAULT_DAILY_CONFIG, saveDailyConfig } from '../sanad/daily/config';
 import { digestIdFor, replyToDigest } from '../sanad/daily/store';
 import type { Digest } from '../sanad/daily/types';
@@ -30,7 +31,12 @@ const env = { NODE_ENV: 'test', SANAD_ENABLED: 'true', SANAD_ID_PEPPER: 'synthet
 let serial = 0;
 async function fixture(db: Firestore) {
   const blobStore = memoryBlobStore(), statuses = new Map<string, TailoredRecord['status']>(), prepared: string[] = [];
-  const deps: DigestDeps = { db, blobStore, env, runtime, prepare: async (_deps, { allocId }) => {
+  const alerts: { text: string; meta: Parameters<NonNullable<DigestDeps['alertOwner']>>[1] }[] = [];
+  const deps: DigestDeps = { db, blobStore, env, runtime, alertOwner: async (text, meta) => {
+    const claim = (await db.doc(`sanad_alerts/${meta.ref}`).get()).data();
+    assert(claim && claim.sent === false, 'claim must exist before sending');
+    alerts.push({ text, meta }); return { ok: true };
+  }, prepare: async (_deps, { allocId }) => {
     prepared.push(allocId);
     const a = (await db.doc(`sanad_allocations/${allocId}`).get()).data() as Allocation;
     return { applicationId: a.applicationId, status: statuses.get(allocId) ?? 'ready', contentHash: `synthetic-hash-${allocId}` } as TailoredRecord;
@@ -92,7 +98,7 @@ async function fixture(db: Firestore) {
       }),
     };
   }
-  return { db, blobStore, deps, statuses, prepared, customer, run: (opts = {}) => runDigests(deps, { nowMs, ...opts }) };
+  return { db, blobStore, deps, statuses, prepared, alerts, customer, run: (opts = {}) => runDigests(deps, { nowMs, ...opts }) };
 }
 async function scenario(label: string, test: (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
   const projectId = `demo-daily-${randomUUID().slice(0, 8)}`, app = initializeApp({ projectId }, projectId), db = getFirestore(app);
@@ -100,6 +106,114 @@ async function scenario(label: string, test: (f: Awaited<ReturnType<typeof fixtu
 }
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped daily digest emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await scenario('system translation skip alerts the owner once with a safe id and test marker', async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    await f.db.doc('sanad_config/daily').update({ testScope: true });
+    const c = await f.customer('gateway', 'test'); await c.item('email', 'needs_translation');
+    await f.run(); await f.run({ nowMs: nowMs + 5 * 60_000 });
+    assert.equal((await c.digest()).reason, 'awaiting_translation');
+    assert.equal(f.alerts.length, 1);
+    const gatewayChat = (await f.db.doc(`sanad_conversations/${c.convId}`).get()).data()?.gateway?.conversationId;
+    const ref = stalledCustomerRef(c.convId, gatewayChat); assert(!ref.startsWith('gateway'), ref);
+    assert.equal(stalledCustomerRef('gateway_Abcd1234zz', 'gw_s_201000000207'), '…0207');
+    assert.equal(stalledCustomerRef('gateway_Abcd1234zz'), 'Abcd1234');
+    assert.equal(f.alerts[0].text, `⚠️ سند 🧪: قايمة النهارده ماطلعتش لمشترك (${ref})\nالسبب: مستني ترجمة السيرة\nافتح «متابعة اليوم»: https://dash.cveeez.net/dashboard/sanad/daily`);
+    const rows = await f.db.collection('sanad_alerts').get(); assert.equal(rows.size, 1);
+    assert.equal(rows.docs[0].id, `daily_stalled_${c.convId}_${ymd}`);
+    const alert = rows.docs[0].data();
+    assert.deepEqual(Object.keys(alert).sort(), ['kind', 'ymd', 'convId', 'reason', 'atMs', 'sent'].sort());
+    assert.equal(alert.sent, true); assert.equal(alert.reason, 'awaiting_translation');
+  });
+  await scenario('allocated jobs with no ready items alert, while no allocations produce no alert', async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    await f.customer('gateway', 'live'); await f.run();
+    assert.equal(f.alerts.length, 0);
+    const c = await f.customer('gateway', 'live'); await c.item('email', 'blocked');
+    await f.run(); await f.run();
+    assert.equal((await c.digest()).reason, 'no_ready_items'); assert.equal(f.alerts.length, 1);
+    assert(f.alerts[0].text.includes('السبب: مفيش وظائف جاهزة'));
+  });
+  for (const reason of ['stopped', 'not_opted_in'] as const) await scenario(`${reason} is a customer choice and never alerts`, async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    const c = await f.customer('gateway', 'live'); await c.item();
+    await c.ref.update(reason === 'stopped' ? { 'state.stage': 'stopped', 'state.stoppedAtMs': nowMs } : { 'state.consent': null });
+    await f.run();
+    assert.equal((await c.digest()).reason, reason); assert.equal(f.alerts.length, 0);
+    assert.equal((await f.db.collection('sanad_alerts').get()).size, 0);
+  });
+  await scenario('preparation failures on consecutive ticks share one alert claim with a later system skip', async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    const c = await f.customer('gateway', 'live'); await c.item('email', 'needs_translation');
+    const prepare = f.deps.prepare!;
+    f.deps.prepare = async () => { throw new Error('synthetic preparation failure'); };
+    assert.equal((await f.run()).failed, 1);
+    assert.equal((await f.run({ nowMs: nowMs + 5 * 60_000 })).failed, 1);
+    assert.equal(f.alerts.length, 1); assert(f.alerts[0].text.includes('حصل عطل في تجهيز القايمة'));
+    assert(!f.alerts[0].text.includes('🧪'));
+    f.deps.prepare = prepare; await f.run({ nowMs: nowMs + 10 * 60_000 });
+    assert.equal((await c.digest()).reason, 'awaiting_translation'); assert.equal(f.alerts.length, 1);
+    const alert = (await f.db.doc(`sanad_alerts/daily_stalled_${c.convId}_${ymd}`).get()).data();
+    assert.equal(alert?.reason, 'preparation_failed'); assert.equal(alert?.sent, true);
+  });
+  for (const throws of [false, true]) await scenario(`failed owner send (${throws ? 'throws' : 'returns failure'}) is never retried`, async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    const c = await f.customer('gateway', 'live'); await c.item();
+    f.deps.prepare = async () => { throw new Error('synthetic preparation failure'); };
+    let attempts = 0;
+    f.deps.alertOwner = async () => {
+      attempts++;
+      if (throws) throw new Error('synthetic sender failure');
+      return { ok: false, reason: 'send_failed' };
+    };
+    await f.run(); await f.run();
+    assert.equal(attempts, 1);
+    assert.equal((await f.db.doc(`sanad_alerts/daily_stalled_${c.convId}_${ymd}`).get()).data()?.sent, false);
+  });
+  await scenario('allocation delay alerts once for the day after 60 minutes, never at 30 minutes', async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    await f.db.doc('sanad_config/daily').update({ digestAtLocal: '09:00' });
+    await f.db.doc(`sanad_alloc_runs/${ymd}`).set({ state: 'partial', summary: { profiles: { live: 0, test: 1 } } });
+    assert.equal((await f.run({ nowMs: cairoAt(ymd, '09:30') })).status, 'allocation_pending');
+    assert.equal(f.alerts.length, 0); assert.equal((await f.db.collection('sanad_alerts').get()).size, 0);
+    const ticks = await Promise.all([f.run({ nowMs: cairoAt(ymd, '10:01') }), f.run({ nowMs: cairoAt(ymd, '10:01') })]);
+    assert(ticks.every(tick => tick.status === 'allocation_pending'));
+    await f.run({ nowMs: cairoAt(ymd, '10:06') });
+    assert.equal(f.alerts.length, 1); assert(f.alerts[0].text.includes('🧪'));
+    assert(f.alerts[0].text.includes('توزيع الوظائف متأخر أكتر من ساعة'));
+    const alert = (await f.db.doc(`sanad_alerts/daily_alloc_pending_${ymd}`).get()).data();
+    assert.equal(alert?.convId, undefined); assert.equal(alert?.kind, 'daily_alloc_pending'); assert.equal(alert?.sent, true);
+  });
+  for (const guard of ['sim', 'dryRun', 'daily_disabled', 'runtime_disabled', 'killed', 'holiday'] as const) {
+    await scenario(`${guard} suppresses owner alerts for skips and preparation failures`, async f => {
+      f.deps.runtime = { enabled: guard !== 'runtime_disabled', killed: guard === 'killed', dryRun: guard === 'dryRun' };
+      if (guard === 'daily_disabled') await f.db.doc('sanad_config/daily').update({ enabled: false });
+      const c = await f.customer(guard === 'sim' ? 'sim' : 'gateway', 'live'); await c.item('email', 'needs_translation');
+      const opts = guard === 'holiday' ? { holidays: new Set([ymd]) } : {};
+      await f.run(opts);
+      await c.digestRef.delete();
+      f.deps.prepare = async () => { throw new Error('synthetic preparation failure'); };
+      await f.run(opts);
+      assert.equal(f.alerts.length, 0); assert.equal((await f.db.collection('sanad_alerts').get()).size, 0);
+      // An explicit sim run bypasses day/config/allocation gates but must still never alert.
+      if (guard === 'sim') await f.run({ onlyConvId: c.convId });
+      else {
+        await f.db.doc(`sanad_alloc_runs/${ymd}`).set({ state: 'failed' });
+        await f.run({ ...opts, nowMs: cairoAt(ymd, '11:00') });
+      }
+      assert.equal(f.alerts.length, 0); assert.equal((await f.db.collection('sanad_alerts').get()).size, 0);
+    });
+  }
+  await scenario('a ready digest makes no alert reads or writes', async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    const c = await f.customer('gateway', 'live'); await c.item();
+    const db = new Proxy(f.db, { get(target, key) {
+      if (key === 'doc') return (path: string) => { assert(!path.startsWith('sanad_alerts/')); return target.doc(path); };
+      if (key === 'collection') return (path: string) => { assert.notEqual(path, 'sanad_alerts'); return target.collection(path); };
+      const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    assert.equal((await runDigests({ ...f.deps, db }, { nowMs })).queued, 1);
+    assert.equal(f.alerts.length, 0);
+  });
   for (const enabled of [true, false]) await scenario(`shared policy reads are ${enabled ? 'one' : 'zero'} per run with autopilot ${enabled ? 'enabled' : 'disabled'}`, async f => {
     await f.db.doc('sanad_config/daily').update({ autopilotEnabled: enabled });
     for (let n = 0; n < 3; n++) {

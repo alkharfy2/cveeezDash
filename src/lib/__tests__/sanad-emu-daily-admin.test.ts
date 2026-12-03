@@ -65,6 +65,9 @@ async function main() {
     await db.doc('sanad_suppressed_inboxes/secret-inbox').set({ atMs, releasedAtMs: null, ...poison });
     await db.doc('sanad_alerts/one').set({ kind: 'daily_noack', ymd, convId: c.convId, ...poison });
     await db.doc('sanad_alerts/other').set({ kind: 'other', ymd, convId: c.convId });
+    await db.doc('sanad_alerts/stalled').set({ kind: 'daily_stalled', ymd, convId: c.convId, sent: true, ...poison });
+    await db.doc('sanad_alerts/alloc_pending').set({ kind: 'daily_alloc_pending', ymd, sent: false, ...poison });
+    await db.doc('sanad_alerts/stalled_old').set({ kind: 'daily_stalled', ymd: '2026-11-22', convId: c.convId });
     const response = await GET(request()); assert.equal(response.status, 200);
     const view = await response.json();
     assert.equal(view.configValid, true);
@@ -74,6 +77,7 @@ async function main() {
     assert.equal(view.queue.needsReview, 2); assert.equal(view.queue.ambiguous, 1);
     assert.equal(view.kitsDelivered, 1); assert.deepEqual(view.bounce, { suppressedAdded: 1, releasesPending: 1 });
     assert.equal(view.autopilotCustomers, 1); assert.equal(view.alerts.count, 1);
+    assert.equal(view.alerts.stalledCount, 2, 'both claimed alert kinds count only for the selected day');
     assert.doesNotMatch(JSON.stringify(view), /applyInbox|@|token|secret-bearer|PRIVATE MESSAGE|PRIVATE CV|secret-inbox/);
     const before = await readDailyConfig(db);
     assert.equal((await POST(request('POST', { switch: 'sendEnabled', value: false }))).status, 200);

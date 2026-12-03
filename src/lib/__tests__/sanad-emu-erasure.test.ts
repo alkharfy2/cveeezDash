@@ -55,6 +55,11 @@ async function main() {
         updatedAtMs: before, endedAtMs: null, reason: null }],
       [`gateway_messages/m_${x.convId}`, { conversationId: x.gatewayId, privacy: 'sanad', content: { text: CONTENT }, timestamp: Timestamp.fromMillis(before) }],
       [`sanad_consents/${x.convId}_processing_in1`, { convId: x.convId, kind: 'processing', version: 'v1', atMs: before, inboundId: 'in1', reply: '1' }],
+      [`sanad_alerts/daily_noack_${x.convId}_${f.ymd}`, { kind: 'daily_noack', convId: x.convId, ymd: f.ymd, at: before }],
+      [`sanad_alerts/daily_stalled_${x.convId}_${f.ymd}`, { kind: 'daily_stalled', convId: x.convId, ymd: f.ymd,
+        reason: 'awaiting_translation', atMs: before, sent: true }],
+      [`sanad_alerts/daily_alloc_pending_${f.ymd}`, { kind: 'daily_alloc_pending', ymd: f.ymd,
+        reason: 'allocation_pending', atMs: before, sent: false }],
     ];
     for (const [path, data] of seed) await db.doc(path).set(data);
     await db.doc(`sanad_status_link_heads/${x.convId}`).set({ linkId: 'L'.repeat(43) });
@@ -96,6 +101,11 @@ async function main() {
     // Kept on purpose, with no customer content.
     assert.equal((await db.doc(`sanad_consents/${x.convId}_processing_in1`).get()).exists, true);
     assert.equal((await db.doc(`sanad_subscriptions/${x.convId}`).get()).exists, true);
+    // All daily alerts follow the existing proof rule; only ids, enums, times and flags survive.
+    assert.equal(SANAD_DATA_INVENTORY.sanad_alerts.rule, 'proof');
+    for (const [path, data] of seed.filter(([path]) => path.startsWith('sanad_alerts/'))) {
+      assert.deepEqual((await db.doc(path).get()).data(), data);
+    }
     const allocation = (await db.doc(`sanad_allocations/${x.a.allocId}`).get()).data()!;
     assert(!JSON.stringify(allocation).includes('مهندس مدني'));
     // Another customer is untouched.
