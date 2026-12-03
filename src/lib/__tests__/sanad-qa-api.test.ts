@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createQaHandlers, QaPostSchema, type QaApiDeps } from '../sanad/qa/api';
 import { CORRECTION_CORPUS } from '../sanad/qa/correction-corpus';
 import { archiveTaskHash } from '../sanad/qa/archive-privacy';
+import { generateFuzzCase } from '../sanad/qa/fuzz-generator';
 
 async function main() {
   const stored = new Map<string, Record<string, unknown>>();
@@ -13,8 +14,14 @@ async function main() {
     operator: async () => { operatorCalls++; return role ? { role } : Response.json({ error: 'unauthorized' }, { status: 401 }); },
     candidates: async () => ['owner-approved-task'],
     correction: async id => { correctionCalls++; return { kind: 'correction', id, pass: true, reasons: [] }; },
-    archive: async id => { archiveCalls++; return { result: { kind: 'archive', taskHash: archiveTaskHash(id, env.SANAD_ID_PEPPER),
-      error: 'none', sections: {} }, debug: [{ missing: ['Private debug name'], extra: ['private@example.com'] }] }; },
+    archive: async (id, _salt, twin) => { archiveCalls++; return { result: { kind: 'archive', taskHash: archiveTaskHash(id, env.SANAD_ID_PEPPER),
+      error: 'none', sections: {} }, debug: [{ missing: ['Private debug name'], extra: ['private@example.com'] }],
+      ...(twin ? { twin: { tried: 1, reproduced: true, master: { clauses: [{ text: 'Syntheticartifact' }] },
+        pdfBase64: 'synthetic-base64', popplerCalls: [] } } : {}) }; },
+    fuzz: async (seed, index) => ({ kind: 'fuzz', seed, index, generatorVersion: 'qa-fuzz-v1', ok: false,
+      problemCodes: ['poppler:split_words'], master: generateFuzzCase(seed, index).master,
+      variants: [{ name: 'master', ok: false, problemCodes: ['poppler:split_words'], pdfBase64: 'synthetic-fuzz-base64',
+        popplerCalls: [{ file: 'pdftotext', args: ['<pdf>'], stdout: 'Syntheticartifact', stderr: '' }] }] }),
     persist: async (id, doc) => { stored.set(id, doc); },
     readRun: async runId => [...stored.values()].filter(d => d.runId === runId),
   };
@@ -56,12 +63,51 @@ async function main() {
   assert.equal(normal.status, 200); assert(!JSON.stringify(await normal.json()).includes('debug'));
   console.log('✓ QA HTTP auth: anonymous 401, non-admin 403, admin/cron secret allowed, admin debug refused, secret-only debug never persisted; no-store and run readback');
 
+  assert.equal((await api.POST(post({ kind: 'archive', ids: ['task'], twin: true }, 'Bearer operator'))).status, 403);
+  const twin = await api.POST(post({ kind: 'archive', ids: ['task'], twin: true }, auth));
+  assert.equal(twin.status, 200);
+  const twinBody = await twin.json();
+  assert.equal(twinBody.results[0].twin.master.clauses[0].text, 'Syntheticartifact');
+  assert(!JSON.stringify(twinBody).includes('Private debug name'));
+  assert(!JSON.stringify(twinBody).includes('private@example.com'));
+  assert(!JSON.stringify([...stored]).includes('Syntheticartifact'));
+  assert(!JSON.stringify([...stored]).includes('synthetic-base64'));
+  assert(!JSON.stringify(await (await api.GET(get(auth, `?runId=${twinBody.runId}`))).json()).includes('pdfBase64'));
+  const fuzz = await api.POST(post({ kind: 'fuzz', seed: 42, count: 20 }, 'Bearer operator'));
+  assert.equal(fuzz.status, 200); assert.equal(fuzz.headers.get('cache-control'), 'no-store, max-age=0');
+  const fuzzBody = await fuzz.json();
+  assert.equal(fuzzBody.results.length, 20);
+  assert.deepEqual(fuzzBody.results.map((r: { index: number }) => r.index), Array.from({ length: 20 }, (_, i) => i));
+  assert(fuzzBody.results[0].master); assert(fuzzBody.results[0].variants[0].pdfBase64);
+  assert(!JSON.stringify(fuzzBody).includes('Private debug name'));
+  for (const row of stored.values()) {
+    assert(!JSON.stringify(row).includes('Syntheticartifact'));
+    for (const key of ['master', 'pdfBase64', 'popplerCalls', 'selection', 'debug', 'twin']) assert(!JSON.stringify(row).includes(`"${key}":`));
+  }
+  const fuzzRead = await (await api.GET(get(auth, `?runId=${fuzzBody.runId}`))).json();
+  assert.equal(fuzzRead.results.length, 20); assert.equal(fuzzRead.results[0].seed, 42);
+  assert(!JSON.stringify(fuzzRead).includes('example.invalid'));
+  assert.equal((await api.POST(post({ kind: 'fuzz', seed: -42, count: 1 }, auth))).status, 200);
+  role = 'moderator';
+  assert.equal((await api.POST(post({ kind: 'fuzz', seed: 42, count: 1 }, 'Bearer operator'))).status, 403);
+  role = null;
+  assert.equal((await api.POST(post({ kind: 'fuzz', seed: 42, count: 1 }))).status, 401);
+  role = 'admin';
+  console.log('✓ twins are secret-only, response-only, exclude debug; fuzz allows admin/secret, returns only synthetic artifacts, persists only seed/index/status/codes and reads all 20 summaries');
+
   for (const body of [
     { kind: 'archive', ids: [] }, { kind: 'archive', ids: ['a', 'b', 'c'] },
     { kind: 'archive', ids: ['a', 'a'] }, { kind: 'archive', ids: ['../task'] },
     { kind: 'archive', ids: ['a'.repeat(129)] }, { kind: 'archive', ids: ['a'], debug: 'true' },
     { kind: 'other', ids: ['a'] }, { kind: 'archive', ids: ['a'], surprise: true },
     { kind: 'archive', ids: ['a', 'b'], debug: true }, { kind: 'correction', ids: [CORRECTION_CORPUS[0].id], debug: true },
+    { kind: 'archive', ids: ['a', 'b'], twin: true }, { kind: 'correction', ids: ['a'], twin: true },
+    { kind: 'archive', ids: ['a'], twin: 'true' }, { kind: 'archive', ids: ['a'], twin: true, debug: true },
+    { kind: 'fuzz', seed: 1, count: 0 }, { kind: 'fuzz', seed: 1, count: 21 },
+    { kind: 'fuzz', seed: 1.5, count: 1 }, { kind: 'fuzz', seed: Number.MAX_SAFE_INTEGER + 1, count: 1 },
+    { kind: 'fuzz', seed: 1, count: 1.5 }, { kind: 'fuzz', seed: '1', count: 1 },
+    { kind: 'fuzz', seed: 1, count: 1, ids: ['a'] }, { kind: 'fuzz', seed: 1, count: 1, twin: true },
+    { kind: 'fuzz', seed: 1, count: 1, debug: true },
   ]) {
     assert.equal(QaPostSchema.safeParse(body).success, false);
     assert.equal((await api.POST(post(body, auth))).status, 400);

@@ -82,5 +82,28 @@ The job/search and reservation writers have no dedicated expiry field (`jobs/sto
 
 `sanad_qa_results` is retained operational proof: salted task hashes and codes/counts/timings for archives;
 invented CV diagnostics for correction cases. No archive CV text, task ids, URLs, names or contact details.
-Secret-only gate debug details are returned for one case and are never stored. The existing capped
+Secret-only gate debug details are returned for one case and are never stored.
+`POST /api/sanad/qa` also accepts `{"kind":"archive","ids":["task-id"],"twin":true}` with the
+CRON_SECRET bearer only (one id, mutually exclusive with debug). After the real gate, up to five
+structural twins are rendered/gated in the deployed container, stopping at an exact match of the real
+failure's problem-code set. The response-only `twin` object contains `tried`, `reproduced`, `realCodes`,
+`twinCodes`, the synthetic `master`, `pdfBase64`, and fixture-shaped `popplerCalls` with `<pdf>` paths.
+No real text/hash, PDF or Poppler output is returned in twin mode. Arabic joining classes, lam-alef,
+digit scripts and layout punctuation are retained; letters/harakat/digits are replaced using independent
+`crypto.randomBytes` draws, with source-word collision rejection. Hamza/tatweel and non-letter layout
+survive intentionally. Contact clauses use fixed character masks, retaining lengths, case, separators,
+digit scripts and URL protocol; QA only prints these values and never contacts the masked addresses.
+Source metadata is replaced and parsed dates/hashes are rebuilt by the master constructors. This is
+structural pseudonymization, not a promise to hide document shape or unsupported-script characters.
+Twin artifacts are never persisted or logged; errors are fixed codes. Ordinary archive storage is unchanged.
+
+Admin or CRON_SECRET requests can run `{"kind":"fuzz","seed":42,"count":20}` (safe-integer seed,
+count 1–20). Generator `qa-fuzz-v1` is deterministic per seed/index; keep that version stable for fixture
+reproduction. It uses invented prose/names, fixed stress literals and reserved `.invalid` contacts, with
+no customer/Firestore/model input. Each case tests master and copy-only tailored renders with a synthetic
+brief. Responses contain seed/index, status/codes, and on failure the synthetic master plus per-variant
+PDF base64, Poppler calls and selection. Render exceptions have no PDF; gate exceptions retain the PDF.
+Only seed/index and status/codes (including variant codes), plus normal run id/time metadata, enter
+`sanad_qa_results`; GET run readback is capped at 20 summaries and cannot recover artifacts. All QA HTTP
+responses use `Cache-Control: no-store`. The existing capped
 `sanad_budget` ledger still records model reservations/settlements. No customer erasure linkage is created.

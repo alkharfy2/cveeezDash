@@ -27,13 +27,17 @@ const handlers = createQaHandlers({
     const { privateR2Store } = await import('@/lib/sanad/storage/r2-private');
     return runCorrectionCase({ db: getAdminDb(), blobStore: privateR2Store() }, CORRECTION_CORPUS.find(c => c.id === id)!);
   },
-  async archive(id, salt) {
+  async archive(id, salt, twin) {
     const { runArchiveCase } = await import('@/lib/sanad/qa/run-archive-case');
-    return runArchiveCase(getAdminDb(), id, salt);
+    return runArchiveCase(getAdminDb(), id, salt, twin);
+  },
+  async fuzz(seed, index) {
+    const { runFuzzCase } = await import('@/lib/sanad/qa/run-fuzz-case');
+    return runFuzzCase(seed, index);
   },
   async persist(id, doc) { await getAdminDb().collection(QA_RESULTS_COLLECTION).doc(id).set(doc); },
   async readRun(runId) {
-    const snapshot = await getAdminDb().collection(QA_RESULTS_COLLECTION).where('runId', '==', runId).limit(2).get();
+    const snapshot = await getAdminDb().collection(QA_RESULTS_COLLECTION).where('runId', '==', runId).limit(20).get();
     return snapshot.docs.map(d => d.data());
   },
 });

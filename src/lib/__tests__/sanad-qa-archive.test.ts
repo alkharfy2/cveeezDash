@@ -6,6 +6,7 @@ import { measureArchiveCase, type ArchivePipeline } from '../sanad/qa/run-archiv
 import { downloadArchiveFile, ownTaskFileUrl, selectArchiveCandidates } from '../sanad/qa/archive-files';
 import type { PdfGateResult } from '../sanad/cv/pdf-gate';
 import { sanadLog } from '../sanad/redact';
+import { finishMaster, validateMaster } from '../sanad/cv/master';
 
 async function main() {
   const personal = ['Private Customer Name', 'private.customer@example.com', '01012345678',
@@ -87,6 +88,32 @@ async function main() {
   assert.equal(failed.result.error, 'archive_failed');
   for (const text of personal) assert(!JSON.stringify(failed).includes(text));
   console.log('✓ fake archive pipeline: real orchestration order, isolated memory reader, finally zeroing, secret diagnostics separated, errors redacted');
+
+  finishMaster(master);
+  let renders = 0, gates = 0;
+  const twinMeasured = await measureArchiveCase({ taskHash: hash, oldCvUrls: [personal[3]], publicBase: 'https://files.example',
+    extractionDeps: { providers: [] }, models: [], twin: true }, {
+    ...pipeline,
+    render: async cv => {
+      if (++renders > 1) {
+        assert.deepEqual(validateMaster(cv), []);
+        for (const value of personal) assert(!JSON.stringify(cv).includes(value));
+      }
+      return { pdf: Buffer.from('synthetic-test-pdf'), pages: 2, squeezed: false, overPageLimit: false };
+    },
+    gate: async (_pdf, _expect, opts) => {
+      gates++;
+      assert.equal(typeof opts?.poppler, gates === 1 ? 'undefined' : 'function');
+      return gate;
+    },
+  });
+  assert(twinMeasured.twin && 'master' in twinMeasured.twin);
+  assert.equal(twinMeasured.twin.tried, 1); assert.equal(twinMeasured.twin.reproduced, true);
+  assert.equal(renders, 2); assert.equal(gates, 2);
+  for (const value of personal) assert(!JSON.stringify(twinMeasured.twin).includes(value));
+  assert(!JSON.stringify(twinMeasured.result).includes('pdfBase64'));
+  assert(!JSON.stringify(twinMeasured.result).includes('popplerCalls'));
+  console.log('✓ archive twin orchestration keeps real gate uncaptured, captures synthetic gate only, stops on reproduction and separates artifacts from stored measurements');
 
   const base = 'https://bucket.example/files';
   assert(ownTaskFileUrl(base + '/old_cv/a.pdf', base));
