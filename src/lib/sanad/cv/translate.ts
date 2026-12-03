@@ -6,7 +6,7 @@ import { normalizeDigits } from '../../funnel/arabic';
 import { extractSkills, extractCertificateMentions } from '../jobs/requirements-extract';
 import { callStructured } from '../llm/types';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
-import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from './store';
+import { SANAD_CV_MASTERS_COLLECTION, storedMasterDoc, type MasterDoc } from './store';
 import type { Clause, ClauseLang, MasterCv } from './types';
 import { isFixtureMaster } from './fixture-master';
 import type { ApprovedTranslations } from './segments';
@@ -179,17 +179,23 @@ export async function translateMasterClauses(deps: PaidModelDeps & { clock?: () 
 type TranslationLease = { token: string; masterHash: string; untilMs: number };
 type TranslationDoc = MasterDoc & { translationRequests?: Partial<Record<ClauseLang, TranslationLease>> };
 
+/** A rule change can require more clauses without changing the master content hash. */
+function translationComplete(master: MasterCv, lang: ClauseLang, translation: MasterTranslation | undefined): translation is MasterTranslation {
+  return !!translation && translation.masterHash === master.hash && translation.promptVersion === TRANSLATION_PROMPT_VERSION
+    && sorted(Object.keys(translation.clauses)) === sorted(master.clauses.filter(c => clauseNeedsTranslation(c, lang)).map(c => c.id));
+}
+
 /** One call per master/language. Never called from preparation itself; the digest run uses ensureMasterTranslation. */
 export async function requestMasterTranslation(deps: PaidModelDeps & { clock?: () => number }, input: { convId: string; lang: ClauseLang }): Promise<TranslationResult> {
   let release: (() => Promise<void>) | undefined;
   try {
     const { db } = deps, { convId, lang } = input, ref = masterRef(db, convId, lang), token = randomUUID(), nowMs = deps.clock?.() ?? Date.now();
     const claim = await db.runTransaction(async tx => {
-      const doc = (await tx.get(ref)).data() as TranslationDoc | undefined;
+      const doc = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined;
       if (!doc || validateMaster(doc.current).length) return { error: 'invalid_master' } as const;
       if ((await tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId))).data()?.revoked) return { error: 'subject_revoked' } as const;
       const old = doc.translations?.[lang];
-      if (old?.masterHash === doc.current.hash && old.promptVersion === TRANSLATION_PROMPT_VERSION) return { translation: old } as const;
+      if (translationComplete(doc.current, lang, old)) return { translation: old } as const;
       if ((doc.translationRequests?.[lang]?.untilMs ?? 0) > nowMs) return { error: 'translation_busy' } as const;
       tx.update(ref, { [`translationRequests.${lang}`]: { token, masterHash: doc.current.hash, untilMs: nowMs + 90_000 } });
       return { doc } as const;
@@ -198,14 +204,14 @@ export async function requestMasterTranslation(deps: PaidModelDeps & { clock?: (
     if ('translation' in claim) return { ok: true, translation: claim.translation! };
     const doc = claim.doc!, master = doc.current;
     release = async () => { await db.runTransaction(async tx => {
-      const latest = (await tx.get(ref)).data() as TranslationDoc | undefined;
+      const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined;
       if (latest?.translationRequests?.[lang]?.token === token) tx.update(ref, { [`translationRequests.${lang}`]: FieldValue.delete() });
     }); };
     const result = await translateMasterClauses({ ...deps, clock: () => nowMs }, { master, lang });
     if (!result.ok) return result;
     const translation = result.translation;
     return await db.runTransaction(async tx => {
-      const latest = (await tx.get(ref)).data() as TranslationDoc | undefined;
+      const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined;
       if (!latest || latest.current.hash !== master.hash || latest.translationRequests?.[lang]?.token !== token) return { ok: false, error: 'stale_hash' };
       if ((await tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(latest.subjectId))).data()?.revoked) return { ok: false, error: 'subject_revoked' };
       tx.update(ref, { [`translations.${lang}`]: translation, [`translationRequests.${lang}`]: FieldValue.delete() });
@@ -222,7 +228,7 @@ export async function reviewMasterTranslation(db: Firestore, input: { convId: st
     const { convId, lang, masterHash, decision, by, edits = {}, nowMs = Date.now() } = input, ref = masterRef(db, convId, lang);
     if (!by.trim() || !['approve', 'reject'].includes(decision)) return { ok: false, error: 'invalid_review' };
     return await db.runTransaction(async tx => {
-      const doc = (await tx.get(ref)).data() as MasterDoc | undefined, old = doc?.translations?.[lang];
+      const doc = storedMasterDoc((await tx.get(ref)).data()), old = doc?.translations?.[lang];
       if (!doc || !old) return { ok: false, error: 'translation_not_found' };
       if (doc.current.hash !== masterHash || old.masterHash !== masterHash) return { ok: false, error: 'stale_hash' };
       if (validateMaster(doc.current).length) return { ok: false, error: 'invalid_master' };
@@ -253,7 +259,7 @@ async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => num
     const { db } = deps, { convId, lang, masterHash } = input, ref = masterRef(db, convId, lang);
     const token = randomUUID(), nowMs = deps.clock?.() ?? Date.now();
     const claim = await db.runTransaction(async tx => {
-      const doc = (await tx.get(ref)).data() as TranslationDoc | undefined, old = doc?.translations?.[lang];
+      const doc = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined, old = doc?.translations?.[lang];
       if (!doc || !old || doc.current.hash !== masterHash || old.masterHash !== masterHash) return { error: 'stale_hash' } as const;
       if (validateMaster(doc.current).length) return { error: 'invalid_master' } as const;
       if ((await tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId))).data()?.revoked)
@@ -278,7 +284,7 @@ async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => num
     if ('error' in claim) return { ok: false, error: claim.error! };
     if (!claim.failing) return { ok: true, translation: claim.translation! };
     release = async () => { await db.runTransaction(async tx => {
-      const latest = (await tx.get(ref)).data() as TranslationDoc | undefined;
+      const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined;
       if (latest?.translationRequests?.[lang]?.token === token) tx.update(ref, { [`translationRequests.${lang}`]: FieldValue.delete() });
     }); };
     const result = await callStructured(paidModelProviders(deps), { label: 'sanad.cv-translate-repair',
@@ -288,7 +294,7 @@ async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => num
       // A provider outage (Gemini 503s, Dec 3) must not spend the only repair: give it back for the next run.
       // Bad model output keeps it spent.
       if (result.error !== 'invalid_output') await db.runTransaction(async tx => {
-        const latest = (await tx.get(ref)).data() as TranslationDoc | undefined, current = latest?.translations?.[lang];
+        const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined, current = latest?.translations?.[lang];
         if (latest?.translationRequests?.[lang]?.token !== token || current?.repairAttemptedAtMs !== nowMs
           || current.status !== 'pending_review') return;
         const { repairAttemptedAtMs: _given, ...rest } = current;
@@ -301,7 +307,7 @@ async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => num
       return { ok: false, error: 'checks_failed' };
     const edits = Object.fromEntries(result.value.clauses.map(c => [c.clauseId, c.text]));
     return await db.runTransaction(async tx => {
-      const latest = (await tx.get(ref)).data() as TranslationDoc | undefined, old = latest?.translations?.[lang];
+      const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined, old = latest?.translations?.[lang];
       if (!latest || latest.current.hash !== masterHash || latest.subjectId !== claim.subjectId
         || latest.translationRequests?.[lang]?.token !== token || old?.masterHash !== masterHash)
         return { ok: false, error: 'stale_hash' };
@@ -329,10 +335,10 @@ async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => num
 export async function ensureMasterTranslation(deps: PaidModelDeps & { clock?: () => number }, input: { convId: string; lang: ClauseLang }):
   Promise<{ approved: boolean; outcome: string }> {
   try {
-    const doc = (await masterRef(deps.db, input.convId, input.lang).get()).data() as TranslationDoc | undefined;
+    const doc = storedMasterDoc((await masterRef(deps.db, input.convId, input.lang).get()).data()) as TranslationDoc | undefined;
     if (!doc) return { approved: false, outcome: 'no_master' };
     const old = doc.translations?.[input.lang];
-    const existing = old?.masterHash === doc.current.hash && old.promptVersion === TRANSLATION_PROMPT_VERSION;
+    const existing = translationComplete(doc.current, input.lang, old);
     if (existing && old.status !== 'pending_review')
       return { approved: old.status === 'approved', outcome: `existing_${old.status}` };
     const requested: TranslationResult = existing ? { ok: true, translation: old } : await requestMasterTranslation(deps, input);

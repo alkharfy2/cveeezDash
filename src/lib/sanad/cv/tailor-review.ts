@@ -1,6 +1,6 @@
 import type { Firestore, Query } from 'firebase-admin/firestore';
 import { SANAD_TAILORED_COLLECTION, type TailoredRecord } from './application';
-import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from './store';
+import { SANAD_CV_MASTERS_COLLECTION, storedMasterDoc, type MasterDoc } from './store';
 import { checkTranslatedClause } from './translate';
 import { clauseNeedsTranslation } from './clause-language';
 import { validateMaster } from './master';
@@ -64,7 +64,7 @@ export async function pendingTranslations(db: Firestore) {
   // Two indexed, bounded queries, rather than scanning customer masters.
   const snapshots = await Promise.all((['ar', 'en'] as const).map(lang => db.collection(SANAD_CV_MASTERS_COLLECTION)
     .where(`translations.${lang}.status`, '==', 'pending_review').orderBy('updatedAtMs', 'desc').limit(50).get()));
-  const docs = snapshots.flatMap((snap, index) => snap.docs.map(d => ({ convId: d.id, doc: d.data() as MasterDoc, lang: index === 0 ? 'ar' as const : 'en' as const })));
+  const docs = snapshots.flatMap((snap, index) => snap.docs.map(d => ({ convId: d.id, doc: storedMasterDoc(d.data())!, lang: index === 0 ? 'ar' as const : 'en' as const })));
   const [labels, revoked] = await Promise.all([reviewCustomerLabels(db, docs.map(d => d.convId)), revokedSubjects(db, docs.map(d => d.doc.subjectId))]);
   return { items: docs.filter(d => !revoked.has(d.doc.subjectId)).map(({ convId, doc, lang }) => {
     const clauses = translationRows(doc, lang);
@@ -73,7 +73,7 @@ export async function pendingTranslations(db: Firestore) {
   }), hasMore: snapshots.some(s => s.size === 50) };
 }
 export async function translationDetail(db: Firestore, convId: string, lang: 'ar' | 'en') {
-  const doc = (await db.collection(SANAD_CV_MASTERS_COLLECTION).doc(convId).get()).data() as MasterDoc | undefined;
+  const doc = storedMasterDoc((await db.collection(SANAD_CV_MASTERS_COLLECTION).doc(convId).get()).data());
   const t = doc?.translations?.[lang];
   if (!doc || !t || (await revokedSubjects(db, [doc.subjectId])).has(doc.subjectId)) return null;
   return { convId, lang, masterHash: t.masterHash, status: t.status, clauses: translationRows(doc, lang) };
@@ -82,7 +82,7 @@ export async function translationDetail(db: Firestore, convId: string, lang: 'ar
 export async function checkTranslationEdits(db: Firestore, input: {
   convId: string; lang: 'ar' | 'en'; masterHash: string; edits: Record<string, string>;
 }) {
-  const doc = (await db.collection(SANAD_CV_MASTERS_COLLECTION).doc(input.convId).get()).data() as MasterDoc | undefined;
+  const doc = storedMasterDoc((await db.collection(SANAD_CV_MASTERS_COLLECTION).doc(input.convId).get()).data());
   if (!doc || validateMaster(doc.current).length || doc.current.hash !== input.masterHash || doc.translations?.[input.lang]?.masterHash !== input.masterHash
     || (await revokedSubjects(db, [doc.subjectId])).has(doc.subjectId)) return null;
   const rows = translationRows(doc, input.lang);

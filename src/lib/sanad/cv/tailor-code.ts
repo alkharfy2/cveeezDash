@@ -53,6 +53,7 @@ export function refreshSelection(selection: TailoredSelection, master: MasterCv)
 export function tailorFromMaster(master: MasterCv, brief: JobBrief, opts: { years: number | null }): TailoredSelection {
   if (validateMaster(master).length) throw new Error('Invalid master');
   const sections = structuredClone(master.sections), relevance = Object.fromEntries(master.clauses.map(c => [c.id, clauseRelevance(c.text, brief)]));
+  sections.activities ??= [];
   const selection: TailoredSelection = { masterVersion: master.version, masterHash: master.hash, briefTextHash: brief.textHash,
     lang: targetLanguage(master, brief), sections, dropped: [], needsTranslation: [], relevance, hash: '', years: opts.years,
     certificationsBeforeEducation: master.sections.certifications.some(x => extractCertificateMentions(

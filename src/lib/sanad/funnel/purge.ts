@@ -3,7 +3,7 @@ import { FieldValue, type Firestore, type Query } from 'firebase-admin/firestore
 import { sanadLog } from '../redact';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION } from '../storage/files';
-import { SANAD_CV_MASTERS_COLLECTION } from '../cv/store';
+import { SANAD_CV_MASTERS_COLLECTION, storedMasterDoc } from '../cv/store';
 import { readGmailConfig } from '../gmail/config';
 import { cleanupOAuthArtifacts, endGmailForErasure, retryPendingRevokes } from '../gmail/oauth';
 import { initialFunnelState } from './engine';
@@ -140,7 +140,7 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
     const masterRef = db.collection(SANAD_CV_MASTERS_COLLECTION).doc(convId);
     await db.runTransaction(async tx => {
       const master = await tx.get(masterRef);
-      if (master.exists && subjects.includes(master.data()!.subjectId)) tx.delete(masterRef);
+      if (master.exists && subjects.includes(storedMasterDoc(master.data())!.subjectId)) tx.delete(masterRef);
     });
     // The head contains only a link id. Inspect its subject before purging links, under the conversation lease,
     // so erasing an older subject preserves the fresh start's head and link.

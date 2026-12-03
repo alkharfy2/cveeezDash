@@ -90,7 +90,9 @@ for (const cv of ['accountant', 'mixed'] as const) {
   add(cv, 'delete-bullet', `احذف نقطة «${bullet}» من خبرة ${company} بس`,
     applied('experiences', [company, m ? 'تنظيف البيانات باستخدام SQL.' : 'إعداد التقارير المالية الشهرية.'], [bullet]));
   add(cv, 'dates', `غير تاريخ خبرة ${company} إلى 2022 - 2025`, applied('experiences', ['2022 - 2025'], ['2021 - 2024']));
-  add(cv, 'title', `غير المسمى الوظيفي في ${company} إلى محاسب أول`, applied('experiences', ['محاسب أول']));
+  // A headline equal to the old title follows the title (correct-ops propagation rule, Dec-3).
+  add(cv, 'title', `غير المسمى الوظيفي في ${company} إلى محاسب أول`, applied('experiences', ['محاسب أول'], [],
+    [{ section: 'headline', present: ['محاسب أول'], absent: [] }]));
   add(cv, 'company', `بدل اسم ${company} بـ شركة النمو الافتراضية`, applied('experiences', ['شركة النمو الافتراضية'], [company]));
   add(cv, 'contacts', 'غير التليفون إلى 01000000909 والإيميل إلى updated.qa@example.invalid', applied('contact', ['01000000909', 'updated.qa@example.invalid']));
   add(cv, 'spelling', m ? 'صحح مهارة تحليل البيانتا إلى تحليل البيانات' : 'صحح مهارة المحاسبة المالبة إلى المحاسبة المالية',
@@ -114,7 +116,8 @@ add('engineer', 'activity', 'Add activity: Student Ambassador, Paper Foundation,
 add('engineer', 'delete-course', 'Delete the Web Foundations course', applied('courses', [], ['Web Foundations']));
 add('engineer', 'delete-bullet', 'Delete only the bullet Reviewed pull requests. from Paper Labs', applied('experiences', ['Paper Labs', 'Built internal dashboards.'], ['Reviewed pull requests.']));
 add('engineer', 'dates', 'Change Paper Labs dates to 2022 - 2025', applied('experiences', ['2022 - 2025'], ['2021 - 2024']));
-add('engineer', 'title', 'Change my Paper Labs job title to Backend Engineer', applied('experiences', ['Backend Engineer'], ['Software Engineer']));
+add('engineer', 'title', 'Change my Paper Labs job title to Backend Engineer', applied('experiences', ['Backend Engineer'], ['Software Engineer'],
+  [{ section: 'headline', present: ['Backend Engineer'], absent: [] }]));
 add('engineer', 'company', 'Rename Paper Labs to Paper Technologies', applied('experiences', ['Paper Technologies'], ['Paper Labs']));
 add('engineer', 'phone', 'ghayar el phone le 01000000707', applied('contact', ['01000000707'], ['01000000202']));
 add('engineer', 'email', 'ghayar el email le mira.updated@example.invalid', applied('contact', ['mira.updated@example.invalid'], ['mira.qa@example.invalid']));

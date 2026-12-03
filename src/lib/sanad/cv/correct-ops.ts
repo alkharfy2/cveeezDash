@@ -4,7 +4,7 @@ import { CLAUSE_KINDS, type MasterCv, type ClauseKind, type Clause, type ClauseL
 import { clauseSlots } from './structure';
 import { makeClause } from './master';
 import { verbatimChecker, normalizeVerbatim, isLangNeutral } from './verbatim';
-import { convertCorrectionValue, convertedValueChecker, otherScript, replaceCorrectionOccurrences } from './correction-values';
+import { convertCorrectionValue, convertedValueChecker, correctionLanguageMismatch, replaceCorrectionOccurrences } from './correction-values';
 
 /** Add destinations: top-level slots, contact.<field>, <section>.<itemId>.<field>, or <section>.new.<field>.
  * Adding to an item section itself creates an item, starting with its required name/title.
@@ -179,7 +179,7 @@ export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], co
     if (op.op === 'delete' && deletedItems.has(target.id)) return true;
     // An unsafe cross-script replacement cannot edit any target. Let its language ask
     // through even for a bare reply such as «مهندس موقع»; valid ops still need binding.
-    if (op.op === 'replace' && !isLangNeutral(target) && otherScript(op.text, target.lang)) {
+    if (op.op === 'replace' && !isLangNeutral(target) && correctionLanguageMismatch(op.text, target.lang, target.kind)) {
       const converted = convertCorrectionValue(op.text, target.lang);
       if (!converted || !convertedValueChecker(op.text, target.lang, text => check(text, target.kind))(converted)) return true;
     }
@@ -239,7 +239,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
   const removedIds = new Set<string>();
   const lastNewItem = new Map<string, string | null>();
   function value(text: string, kind: ClauseKind, lang: ClauseLang | null) {
-    if (!lang || !otherScript(text, lang)) return { text, check: (t: string) => check(t, kind) };
+    if (!lang || !correctionLanguageMismatch(text, lang, kind)) return { text, check: (t: string) => check(t, kind) };
     const converted = convertCorrectionValue(text, lang);
     const derived = convertedValueChecker(text, lang, t => check(t, kind));
     if (converted && derived(converted)) return { text: converted, check: derived };
