@@ -185,6 +185,14 @@ async function main() {
   assert(partial.replies.some(r => r.kind === 'text' && r.text.includes('Site Engineer')));
   console.log('✓ language asks reach the customer for blocked and partially applied corrections');
 
+  const missing = setup(card(), 'malformed');
+  const seeded = await missing.masters.buildMaster({ pool: 'paid', dataClass: 'customer' }); assert(seeded.ok);
+  const notFound = await missing.masters.correctMaster({ text: 'Change my job at Unknown Corp to Team Lead', inboundId: 'missing-item' });
+  assert.deepEqual(notFound, { ok: false, error: 'missing_item' });
+  const unmodified = missing.docs.get(`sanad_cv_masters/${missing.convId}`) as unknown as MasterDoc;
+  assert.equal(unmodified.current.hash, seeded.hash); assert.equal(missing.rendered.length, 1);
+  console.log('✓ an empty correction result reaches the engine as missing_item without saving or rendering a version');
+
   const capped = card(); capped.profileCorrections = ['one', 'two', 'three'];
   const bounds = setup(capped), long = 'x'.repeat(FUNNEL_LIMITS.maxCorrectionChars + 50);
   const bounded = await step(capped, inbound(long), bounds.services);

@@ -116,7 +116,7 @@ const fieldReferences: Record<ClauseKind, string[]> = {
   headline: ['headline', 'job title', 'المسمى الوظيفي', 'العنوان الوظيفي'],
   summary: ['summary', 'profile summary', 'الملخص', 'النبذة', 'نبذة عني'],
   email: ['email', 'الايميل', 'البريد الالكتروني'],
-  phone: ['phone', 'mobile', 'رقم التليفون', 'رقم الموبايل', 'رقمي'],
+  phone: ['phone', 'mobile', 'التليفون', 'التلفون', 'الموبايل', 'رقم التليفون', 'رقم الموبايل', 'رقمي'],
   location: ['address', 'location', 'العنوان', 'السكن', 'ساكن', 'عنواني', 'سكني', 'ساكنة', 'عايش', 'عايشة'],
   link: ['link', 'links', 'الرابط', 'اللينك'],
   exp_title: ['experience title', 'job title', 'المسمى الوظيفي'],
@@ -154,11 +154,29 @@ function matchesFieldReference(message: string, reference: string): boolean {
   return prefixes.some(prefix => message.includes(` ${prefix}${ref} `));
 }
 export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], correction: string): boolean {
+  if (correctionItemMissing(master, correction)) return false;
   const message = ` ${normalizeVerbatim(correction)} `, check = verbatimChecker(correction, !!correction.trim());
+  const slots = clauseSlots(master.sections);
+  const mentions = (id: string) => {
+    const text = normalizeVerbatim(master.clauses.find(c => c.id === id)?.text ?? '');
+    return !!text && message.includes(` ${text} `);
+  };
+  const itemSlots = (id: string) => {
+    const path = slots.find(s => s.ids.includes(id))?.section.split('.');
+    return path?.length === 3 ? slots.filter(s => s.section.startsWith(`${path[0]}.${path[1]}.`)) : [];
+  };
+  const identifying = (id: string) => itemSlots(id).filter(s =>
+    /\.(?:title|company|name|institution|organization)$/u.test(s.section)).flatMap(s => s.ids);
+  // A named item binds its own fields. Deleting its required name also binds the
+  // redundant deletes of children which the first deletion will remove.
+  const deletedItems = new Set(ops.filter(op => op.op === 'delete' && mentions(op.clauseId)
+    && slots.some(s => s.ids.includes(op.clauseId) && /\.(?:title|name)$/u.test(s.section)))
+    .flatMap(op => op.op === 'delete' ? itemSlots(op.clauseId).flatMap(s => s.ids) : []));
   return ops.every(op => {
     if (op.op === 'add') return true;
     const target = master.clauses.find(c => c.id === op.clauseId);
     if (!target) return true; // Invalid ids are rejected by the operation validator.
+    if (op.op === 'delete' && deletedItems.has(target.id)) return true;
     // An unsafe cross-script replacement cannot edit any target. Let its language ask
     // through even for a bare reply such as «مهندس موقع»; valid ops still need binding.
     if (op.op === 'replace' && !isLangNeutral(target) && otherScript(op.text, target.lang)) {
@@ -168,10 +186,35 @@ export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], co
     const text = normalizeVerbatim(target.text);
     const sameKind = master.clauses.filter(c => c.kind === target.kind);
     return (sameKind.length === 1 && fieldReferences[target.kind].some(ref => matchesFieldReference(message, ref)))
+      || identifying(target.id).some(mentions)
       || (!!text && message.includes(` ${text} `))
       || text.split(' ').some(word => /^\p{L}{3,}$/u.test(word) && message.includes(` ${word} `)
         && !sameKind.some(c => c.id !== target.id && normalizeVerbatim(c.text).split(' ').includes(word)));
   });
+}
+
+/** Only explicit experience selectors in the same script. Accept partial names;
+ * unfamiliar phrasing/transliterations are left to the model rather than guessed. */
+export function correctionItemMissing(master: MasterCv, correction: string): boolean {
+  const message = normalizeVerbatim(correction);
+  const selector = message.match(/(?:خبرتي|خبره|عملي|شغلي) (?:في|ب) (.+?) الي /u)?.[1]
+    ?? message.match(/\b(?:job|role|experience|position) at (.+?) to /u)?.[1];
+  if (!selector) return false;
+  const names = master.clauses.filter(c => c.kind === 'exp_company').map(c => normalizeVerbatim(c.text));
+  const arabic = /(?=\p{Script=Arabic})\p{L}/u;
+  if (!names.length || !names.some(name => arabic.test(name) === arabic.test(selector))) return false;
+  return !names.some(name => ` ${name} `.includes(` ${selector} `) || ` ${selector} `.includes(` ${name} `));
+}
+
+function replacementKindMatches(kind: ClauseKind, text: string): boolean {
+  // Calendar values cannot silently become a title, summary or duty. Conversely,
+  // arbitrary prose is not a date. Keep free-form durations and named months valid.
+  const normalized = normalizeDigits(text).trim();
+  const calendar = /^(?:19|20|21)\d{2}(?:\s*[-–—/]\s*(?:(?:19|20|21)\d{2}|present|now|الآن|حتي الآن))?$/iu.test(normalized);
+  const dateKind = /_(?:date|dates)$/u.test(kind);
+  if (calendar && !dateKind) return false;
+  return !dateKind || /\d/u.test(normalized)
+    || /\b(?:years?|months?|present|current|ongoing)\b|سن(?:[هة]|تين|تان|وات|ين)|شهر|شهور|اشهر|الآن|حاليا/iu.test(normalized);
 }
 export function renderCorrectionChanges(changes: string[]): string {
   return [...changes.slice(0, 5), ...(changes.length > 5 ? [`و ${changes.length - 5} تعديلات تانية`] : [])].join('\n');
@@ -193,6 +236,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
   const check = verbatimChecker(correction, !!correction.trim());
   const replacements: { old: Clause; text: string; verbatim: boolean | null }[] = [];
   const original = new Map(master.clauses.map(c => [c.id, c.text]));
+  const removedIds = new Set<string>();
   const lastNewItem = new Map<string, string | null>();
   function value(text: string, kind: ClauseKind, lang: ClauseLang | null) {
     if (!lang || !otherScript(text, lang)) return { text, check: (t: string) => check(t, kind) };
@@ -205,8 +249,12 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
   for (const op of ops) {
     if (op.op === 'delete') {
       const old = master.clauses.find(c => c.id === op.clauseId);
-      if (!old) return false;
+      if (!old) {
+        if (removedIds.has(op.clauseId)) continue;
+        return false;
+      }
       const removed = deleteClause(master, op.clauseId);
+      removed.forEach(c => removedIds.add(c.id));
       changes.push(removed.length > 1
         ? `− اتحذف البند بكل تفاصيله (${removed.length} بنود): ${removed.map(c => c.text.length > 60 ? `${c.text.slice(0, 59)}…` : c.text).join('؛ ')}`
         : `− ${old.text}`);
@@ -216,6 +264,9 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       const index = master.clauses.findIndex(c => c.id === op.clauseId);
       if (index < 0) return false;
       const old = master.clauses[index];
+      if (!replacementKindMatches(old.kind, op.text)) return false;
+      // Contacts must be explicitly supplied; review flags do not authorize new identifiers.
+      if (['phone', 'email', 'link'].includes(old.kind) && check(op.text, old.kind) !== true) return false;
       const next = value(op.text, old.kind, isLangNeutral(old) ? null : old.lang);
       if (!next) continue;
       // customer_edit includes deterministic, verbatim-derived values; no model translation.
@@ -225,6 +276,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       replacements.push({ old, text: op.text, verbatim: clause.verbatim }); continue;
     }
     let section = op.section;
+    if (['phone', 'email', 'link'].includes(op.kind) && check(op.text, op.kind) !== true) return false;
     const newRef = /^([a-z]+)\.new\.([a-z]+)$/.exec(section);
     if (newRef) {
       const [, parent, field] = newRef;
@@ -264,17 +316,23 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     const ids = [...slot.ids]; ids.splice(afterIndex + 1, 0, clause.id); slot.set(ids); master.clauses.push(clause);
   }
   for (const replacement of replacements) {
-    if (replacement.old.text.length < 4 || !normalizeVerbatim(replacement.old.text)) continue;
+    // Experience durations can repeat in prose, even though their source is a date slot.
+    const phraseSource = isProse(replacement.old.kind) || replacement.old.kind === 'exp_dates';
+    if (phraseSource && normalizeVerbatim(replacement.old.text).split(' ').length < 2) continue;
     for (let i = 0; i < master.clauses.length; i++) {
       const old = master.clauses[i];
       // Match original content as well, so one replacement cannot cascade through a value
       // just introduced by another operation in this same correction.
       const source = original.get(old.id);
-      if (old.id === replacement.old.id || !source || replaceCorrectionOccurrences(source, replacement.old.text, '') === source
-        || replaceCorrectionOccurrences(old.text, replacement.old.text, '') === old.text) continue;
-      const next = value(replacement.text, replacement.old.kind, isLangNeutral(old) ? null : old.lang);
+      const matchingHeadline = replacement.old.kind === 'exp_title' && old.kind === 'headline';
+      if (old.id === replacement.old.id || !source) continue;
+      if (phraseSource) {
+        if (!isProse(old.kind) || replaceCorrectionOccurrences(source, replacement.old.text, '') === source
+          || replaceCorrectionOccurrences(old.text, replacement.old.text, '') === old.text) continue;
+      } else if (!matchingHeadline || source !== replacement.old.text || old.text !== replacement.old.text) continue;
+      const next = value(replacement.text, old.kind, isLangNeutral(old) ? null : old.lang);
       if (!next) continue;
-      const text = replaceCorrectionOccurrences(old.text, replacement.old.text, next.text);
+      const text = phraseSource ? replaceCorrectionOccurrences(old.text, replacement.old.text, next.text) : next.text;
       const clause = makeClause(old.id, old.kind, text, 'customer_edit', () => old.verbatim === true && replacement.verbatim === true && next.check(next.text) === true);
       if (!clause) return false;
       master.clauses[i] = clause;
@@ -283,4 +341,8 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     }
   }
   return true;
+}
+
+function isProse(kind: ClauseKind): boolean {
+  return kind === 'summary' || kind === 'exp_bullet' || kind === 'edu_note' || kind === 'project_desc';
 }

@@ -427,12 +427,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.unknownCount = 0;
       const edited = await service('correctMaster', () => services.correctMaster({ text: text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
       if (!edited.ok) {
-        if (edited.languageAsk) { reply(edited.languageAsk); return; }
+        if (edited.languageAsk) { s.master.failures = 0; reply(edited.languageAsk); return; }
         if (edited.error === 'master_pdf_gate') { await handoff('master_pdf_gate'); return; }
-        const addHint = grammar.addSectionHint(text);
-        if (addHint && edited.error !== 'budget_exhausted') { reply(copy.masterAddGuideAr(addHint)); return; }
-        if (edited.error === 'ambiguous_target') { await handoff('extraction_failed'); return; }
-        reply(copy.EDIT_FAILED); return;
+        if (edited.error === 'missing_item') { s.master.failures = 0; reply(copy.MASTER_ITEM_NOT_FOUND); return; }
+        s.master.failures += 1;
+        if (s.master.failures >= 2) await handoff('extraction_failed');
+        else {
+          const addHint = grammar.failedAddSectionHint(text);
+          reply(addHint ? copy.masterAddGuideAr(addHint) : copy.MASTER_EDIT_REASK);
+        }
+        return;
       }
       s.master = { ...s.master, status: edited.languageAsk ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash, editRounds: s.master.editRounds + 1, failures: 0 };
       result.replies.push({ kind: 'document', ...edited.document, masterReview: { version: edited.version, hash: edited.hash }, caption: [copy.MASTER_CAPTION, edited.changes].filter(Boolean).join('\n') });
@@ -458,7 +462,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     } else if (action === 'edit' || grammar.cvEditRequest(text)) {
       s.unknownCount = 0;
       if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
-      else { s.master.status = 'editing'; reply(copy.MASTER_EDIT_ASK); }
+      else { s.master.status = 'editing'; s.master.failures = 0; reply(copy.MASTER_EDIT_ASK); }
     } else {
       const addIntent = grammar.addIntentOnly(text);
       if (addIntent) {
@@ -690,6 +694,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'active') s.activeHelpAtMs = now;
       return say([line, stagePrompt()].filter(Boolean).join('\n'));
     };
+    if (grammar.inventCvDetails(text)) return say(copy.MASTER_REAL_DETAILS);
+    if (grammar.isVagueCorrection(text)) return say(copy.MASTER_VAGUE_ASK);
     // Numbered and affirmative answers stay bound to the question the customer actually saw.
     if ((s.stage === 'consent' || s.stage === 'refused') && grammar.yesNo(text)) return false;
     if ((s.stage === 'card' || s.stage === 'editing') && grammar.cardReply(text)) return false;
@@ -727,7 +733,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         event('master_edit_requested');
         if (!s.master) { go('awaiting_cv'); return say(copy.PAID_NEED_CV); }
         if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return true; }
-        go('cv_review'); s.master.status = 'editing';
+        go('cv_review');
+        if (s.master.status !== 'editing') s.master.failures = 0;
+        s.master.status = 'editing';
         return say(add ? copy.masterAddGuideAr(add) : copy.MASTER_EDIT_ASK);
       }
       if ((s.stage === 'card' || s.stage === 'editing') && s.profile) {

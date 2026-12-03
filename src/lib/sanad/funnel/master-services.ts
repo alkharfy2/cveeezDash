@@ -25,7 +25,7 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
   const { db, convId, subjectId, nowMs, blobStore } = ctx;
   const state = async () => (await db.collection('sanad_conversations').doc(convId).get()).data()?.state as FunnelState | undefined;
   const failed = (error: string): MasterReplyOutcome => ({ ok: false,
-    error: error === 'ambiguous_target' ? error : error === 'budget_exhausted' ? error : error === 'invalid_output' ? error : 'unavailable' });
+    error: error === 'missing_item' || error === 'ambiguous_target' || error === 'budget_exhausted' || error === 'invalid_output' ? error : 'unavailable' });
   async function document(doc: MasterDoc, years: number | null): Promise<MasterReplyOutcome> {
     if (doc.subjectId !== subjectId) return failed('unavailable');
     let usablePdf = false;
