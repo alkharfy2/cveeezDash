@@ -125,3 +125,62 @@ async function main() {
   console.log('✓ observed correction is atomic and consistent; boundaries, other numbers and every extra change are preserved');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function sourceKindRegressions() {
+  const proseKinds = ['summary', 'exp_bullet', 'edu_note', 'project_desc'];
+  for (const [phrase, replacement] of [['Four years', '5 years'], ['أربع سنوات', 'خمس سنوات']]) {
+    const arabic = phrase === 'أربع سنوات';
+    const raw = { ...correctionRaw, name: phrase, headline: phrase,
+      summary: [phrase, arabic ? `${phrase} من الخبرة في الهندسة المدنية.` : `${phrase} of civil engineering experience.`,
+        'Contact person.qa@example.invalid, 01000000101, https://example.invalid/profile.'],
+      contact: { email: 'person.qa@example.invalid', phone: '01000000101', location: phrase,
+        links: ['https://example.invalid/profile'] },
+      experiences: [{ title: phrase, company: phrase, location: phrase, dates: phrase,
+        bullets: [phrase, arabic ? `${phrase} في الموقع.` : `${phrase} on site.`] }],
+      education: [{ degree: phrase, field: phrase, institution: phrase, dates: phrase, notes: [phrase] }],
+      certifications: [{ name: phrase, issuer: phrase, date: phrase }],
+      courses: [{ name: phrase, provider: phrase, date: phrase }],
+      activities: [{ name: phrase, organization: phrase, date: phrase }],
+      skills: [phrase], languages: [{ name: phrase, level: phrase }],
+      projects: [{ name: phrase, description: phrase }] };
+    const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'test' },
+      `${phrase}\n${raw.summary.join('\n')}`, true);
+    assert(extracted.ok);
+    const master = extracted.master, before = structuredClone(master);
+    const contacts: Record<string, string> = { email: 'updated.qa@example.invalid', phone: '01000000909',
+      link: 'https://example.invalid/updated' };
+    for (const source of master.clauses.filter((c, i, clauses) => clauses.findIndex(other => other.kind === c.kind) === i)) {
+      const next = contacts[source.kind] ?? replacement;
+      const result = await applyMasterCorrection({ providers: [fakeProvider({ ops: [
+        { op: 'replace', clauseId: source.id, text: next },
+      ] })], readFile: async () => null }, master, `Replace ${source.text} with ${next}`, { dataClass: 'customer' });
+      assert(result.ok, `${phrase}: ${source.kind}`);
+      for (const clause of master.clauses) {
+        const phraseSource = proseKinds.includes(source.kind) || source.kind === 'exp_dates';
+        const matchingHeadline = source.kind === 'exp_title' && clause.kind === 'headline' && clause.text === source.text;
+        const expected = clause.id === source.id || matchingHeadline ? next
+          : phraseSource && proseKinds.includes(clause.kind)
+            ? replaceCorrectionOccurrences(clause.text, source.text, next) : clause.text;
+        const actual: MasterCv['clauses'][number] = result.master.clauses.find(c => c.id === clause.id)!;
+        assert.equal(actual.text, expected, `${phrase}: ${source.kind} -> ${clause.kind}`);
+        if (expected === clause.text) assert.deepEqual(actual, clause, `${source.kind} leaves ${clause.kind} untouched`);
+      }
+      assert.deepEqual(validateMaster(result.master), []);
+    }
+    assert.deepEqual(master, before, 'source master remains unchanged');
+  }
+  console.log('✓ English and Arabic source-kind matrix: prose and exp_dates propagate only to prose; all other sources stay local except exact title/headline matches');
+
+  const extracted = masterFromRaw({ ...correctionRaw, experiences: [{ ...correctionRaw.experiences[0], bullets: ['years'] }] },
+    { kinds: ['text'], textLayer: true, promptVersion: 'test' }, `${correctionSource}\nyears`, true);
+  assert(extracted.ok);
+  const master = extracted.master, bullet = master.sections.experiences[0].bullets[0];
+  const result = await applyMasterCorrection({ providers: [fakeProvider({ ops: [
+    { op: 'replace', clauseId: bullet, text: 'months' },
+  ] })], readFile: async () => null }, master, 'Replace years with months', { dataClass: 'customer' });
+  assert(result.ok);
+  assert.equal(result.master.clauses.find(c => c.id === bullet)!.text, 'months');
+  assert.equal(result.master.clauses.find(c => c.kind === 'summary')!.text, correctionRaw.summary[0]);
+  console.log('✓ a single word in prose does not cascade');
+}
+sourceKindRegressions().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { addIntentOnly, addSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
+import { addIntentOnly, addSectionHint, failedAddSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 import { masterAddGuideAr } from '../sanad/funnel/copy';
 import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim } from '../sanad/funnel/grammar';
@@ -279,6 +279,13 @@ async function main(): Promise<void> {
   assert.equal(addSectionHint('غير التاريخ'), null);
   assert.equal(addSectionHint('امسح خبرة'), null);
   assert.equal(addSectionHint('Change OldCo to NewCo'), null);
+  for (const text of ['عاوز اضيف كورس PMP', 'ضيف كورس ودورة PMP', 'Add a course PMP'])
+    assert.equal(failedAddSectionHint(text), 'course', text);
+  for (const text of ['ضيف كورس PMP وشهادة AWS', 'Add course PMP and skills Docker',
+    'غير التاريخ وضيف كورس PMP', 'عدل التاريخ وضيف كورس PMP', 'احذف كورس PMP وضيف كورس Excel',
+    'امسح كورس PMP وضيف كورس Excel', 'Change dates and add course PMP', 'Delete course PMP and add course Excel',
+    'Replace course PMP with course Excel', 'اضيف كورس PMP وعدلي التاريخ', 'خبره جديده', 'Add PMP'])
+    assert.equal(failedAddSectionHint(text), null, text);
   console.log('✓ addIntentOnly and addSectionHint classify intent-only add requests and failed adds');
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

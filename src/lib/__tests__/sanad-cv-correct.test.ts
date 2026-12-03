@@ -22,7 +22,7 @@ async function main() {
   assert(activity.ok); assert.equal(activity.master.sections.activities.length, 1);
   assert.equal(activity.master.sections.activities[0].id, 'a1'); assert.deepEqual(validateMaster(activity.master), []);
   assert(activity.master.clauses.filter(c => c.kind.startsWith('activity_')).every(c => c.verbatim === true));
-  assert(activityProvider.calls[0].system.includes('Version: master-correct-v3.'));
+  assert(activityProvider.calls[0].system.includes('Version: master-correct-v4.'));
   const removedActivity = structuredClone(activity.master), activityName = removedActivity.sections.activities[0].name;
   assert(applyCorrectionOps(removedActivity, [{ op: 'delete', clauseId: activityName }], 'Remove Synthetic Student Ambassador'));
   finishMaster(removedActivity); assert.deepEqual(validateMaster(removedActivity), []);
@@ -145,7 +145,7 @@ async function main() {
   ] });
   const prodFixed = await applyMasterCorrection({ providers: [prodProvider], readFile: async () => null }, arMaster, prodMsg1, { dataClass: 'customer' });
   assert(prodFixed.ok, 'A-production-sentence-1-succeeds');
-  assert(prodProvider.calls[0].system.includes('Version: master-correct-v3'), 'A-prompt-version-bumped');
+  assert(prodProvider.calls[0].system.includes('Version: master-correct-v4'), 'A-prompt-version-bumped');
   assert.deepEqual(validateMaster(prodFixed.master), []);
   assert.equal(prodFixed.master.sections.experiences.length, 1);
   const newExp = prodFixed.master.sections.experiences[0];

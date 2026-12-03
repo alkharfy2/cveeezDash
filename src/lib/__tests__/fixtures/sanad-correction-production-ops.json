@@ -1,0 +1,622 @@
+[
+  {
+    "id": "accountant-experience",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "experiences",
+          "kind": "exp_title",
+          "text": "مساعد محاسب"
+        },
+        {
+          "op": "add",
+          "section": "experiences.new.company",
+          "kind": "exp_company",
+          "text": "شركة الأفق الافتراضية"
+        },
+        {
+          "op": "add",
+          "section": "experiences.new.location",
+          "kind": "exp_location",
+          "text": "القاهرة"
+        },
+        {
+          "op": "add",
+          "section": "experiences.new.dates",
+          "kind": "exp_dates",
+          "text": "2024 - 2025"
+        },
+        {
+          "op": "add",
+          "section": "experiences.new.bullets",
+          "kind": "exp_bullet",
+          "text": "مراجعة الحسابات اليومية."
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-course",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "courses",
+          "kind": "course_name",
+          "text": "تحليل البيانات باستخدام Excel"
+        },
+        {
+          "op": "add",
+          "section": "courses.new.provider",
+          "kind": "course_provider",
+          "text": "أكاديمية التجربة"
+        },
+        {
+          "op": "add",
+          "section": "courses.new.date",
+          "kind": "course_date",
+          "text": "2025"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-certificate",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "certifications",
+          "kind": "cert_name",
+          "text": "شهادة إدارة المشروعات"
+        },
+        {
+          "op": "add",
+          "section": "certifications.new.issuer",
+          "kind": "cert_issuer",
+          "text": "معهد التجربة"
+        },
+        {
+          "op": "add",
+          "section": "certifications.new.date",
+          "kind": "cert_date",
+          "text": "2025"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-skills",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "skills",
+          "kind": "skill",
+          "text": "Python"
+        },
+        {
+          "op": "add",
+          "section": "skills",
+          "kind": "skill",
+          "text": "Tableau"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-language",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "languages",
+          "kind": "language_name",
+          "text": "الفرنسية"
+        },
+        {
+          "op": "add",
+          "section": "languages.new.level",
+          "kind": "language_level",
+          "text": "مبتدئ"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-activity",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "activities",
+          "kind": "activity_name",
+          "text": "سفير طلابي"
+        },
+        {
+          "op": "add",
+          "section": "activities.new.organization",
+          "kind": "activity_organization",
+          "text": "مؤسسة التجربة"
+        },
+        {
+          "op": "add",
+          "section": "activities.new.date",
+          "kind": "activity_date",
+          "text": "2023"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-delete-course",
+    "ops": [
+      [
+        {
+          "op": "delete",
+          "clauseId": "c20"
+        },
+        {
+          "op": "delete",
+          "clauseId": "c21"
+        },
+        {
+          "op": "delete",
+          "clauseId": "c22"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-delete-bullet",
+    "ops": [
+      [
+        {
+          "op": "delete",
+          "clauseId": "c12"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-dates",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c10",
+          "text": "2022 - 2025"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-title",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c7",
+          "text": "محاسب أول"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-company",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c8",
+          "text": "شركة النمو الافتراضية"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-contacts",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c5",
+          "text": "01000000909"
+        },
+        {
+          "op": "replace",
+          "clauseId": "c4",
+          "text": "updated.qa@example.invalid"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-spelling",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c28",
+          "text": "المحاسبة المالية"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-multi",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c10",
+          "text": "2022 - 2025"
+        },
+        {
+          "op": "add",
+          "section": "skills",
+          "kind": "skill",
+          "text": "Git"
+        },
+        {
+          "op": "replace",
+          "clauseId": "c5",
+          "text": "01000000808"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-intent-experience",
+    "ops": []
+  },
+  {
+    "id": "accountant-intent-edit",
+    "ops": []
+  },
+  {
+    "id": "accountant-intent-date",
+    "ops": []
+  },
+  {
+    "id": "accountant-vague",
+    "ops": [
+      [],
+      [
+        {
+          "op": "replace",
+          "clauseId": "c28",
+          "text": "المحاسبة المالية"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-missing-item",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c10",
+          "text": "2019 - 2020"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "accountant-invent",
+    "ops": []
+  },
+  {
+    "id": "engineer-experience",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "experiences",
+          "kind": "exp_title",
+          "text": "Senior Developer"
+        },
+        {
+          "op": "add",
+          "section": "experiences.new.company",
+          "kind": "exp_company",
+          "text": "Imaginary Systems"
+        },
+        {
+          "op": "add",
+          "section": "experiences.new.location",
+          "kind": "exp_location",
+          "text": "Cairo"
+        },
+        {
+          "op": "add",
+          "section": "experiences.new.dates",
+          "kind": "exp_dates",
+          "text": "2024 - 2025"
+        },
+        {
+          "op": "add",
+          "section": "experiences.new.bullets",
+          "kind": "exp_bullet",
+          "text": "Built billing APIs."
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-course",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "courses",
+          "kind": "course_name",
+          "text": "Advanced SQL"
+        },
+        {
+          "op": "add",
+          "section": "courses.new.provider",
+          "kind": "course_provider",
+          "text": "Paper School"
+        },
+        {
+          "op": "add",
+          "section": "courses.new.date",
+          "kind": "course_date",
+          "text": "2025"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-certificate",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "certifications",
+          "kind": "cert_name",
+          "text": "AWS Certified Developer"
+        },
+        {
+          "op": "add",
+          "section": "certifications.new.issuer",
+          "kind": "cert_issuer",
+          "text": "AWS"
+        },
+        {
+          "op": "add",
+          "section": "certifications.new.date",
+          "kind": "cert_date",
+          "text": "2025"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-skill",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "skills",
+          "after": "c28",
+          "kind": "skill",
+          "text": "Docker"
+        },
+        {
+          "op": "add",
+          "section": "skills",
+          "kind": "skill",
+          "text": "Kubernetes"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-language",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "languages",
+          "kind": "language_name",
+          "text": "French"
+        },
+        {
+          "op": "add",
+          "section": "languages.new.level",
+          "kind": "language_level",
+          "text": "Beginner"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-activity",
+    "ops": [
+      [
+        {
+          "op": "add",
+          "section": "activities",
+          "kind": "activity_name",
+          "text": "Student Ambassador"
+        },
+        {
+          "op": "add",
+          "section": "activities.new.organization",
+          "kind": "activity_organization",
+          "text": "Paper Foundation"
+        },
+        {
+          "op": "add",
+          "section": "activities.new.date",
+          "kind": "activity_date",
+          "text": "2023"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-delete-course",
+    "ops": [
+      [
+        {
+          "op": "delete",
+          "clauseId": "c20"
+        },
+        {
+          "op": "delete",
+          "clauseId": "c21"
+        },
+        {
+          "op": "delete",
+          "clauseId": "c22"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-delete-bullet",
+    "ops": [
+      [
+        {
+          "op": "delete",
+          "clauseId": "c12"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-dates",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c10",
+          "text": "2022 - 2025"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-title",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c7",
+          "text": "Backend Engineer"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-company",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c8",
+          "text": "Paper Technologies"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-phone",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c5",
+          "text": "01000000707"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-email",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c4",
+          "text": "mira.updated@example.invalid"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-spelling",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c28",
+          "text": "JavaScript"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-multi",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c10",
+          "text": "2022 - 2025"
+        },
+        {
+          "op": "add",
+          "section": "skills",
+          "kind": "skill",
+          "text": "Docker"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-intent-experience",
+    "ops": []
+  },
+  {
+    "id": "engineer-intent-franco",
+    "ops": []
+  },
+  {
+    "id": "engineer-vague",
+    "ops": [
+      [],
+      [
+        {
+          "op": "replace",
+          "clauseId": "c3",
+          "text": "Make it more professional"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-missing-item",
+    "ops": [
+      [
+        {
+          "op": "replace",
+          "clauseId": "c7",
+          "text": "Team Lead"
+        }
+      ]
+    ]
+  },
+  {
+    "id": "engineer-invent",
+    "ops": [
+      [],
+      []
+    ]
+  }
+]

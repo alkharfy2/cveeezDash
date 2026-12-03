@@ -137,15 +137,17 @@ async function main() {
   const failedEdit = fake(); r = await step(paid(), inbound('1'), failedEdit.services);
   r = await step(r.state, inbound('عدل'), failedEdit.services);
   for (const error of ['invalid_output', 'unreadable', 'unavailable'] as const) {
+    // Each error gets its own first attempt; the second consecutive failure is tested below.
+    r.state.master!.failures = 0;
     failedEdit.edits.push({ ok: false, error });
     r = await step(r.state, inbound('غير التاريخ في شركة النور إلى 2022'), failedEdit.services);
-    assert.equal(r.state.master?.status, 'editing'); assert.equal(text(r), copy.EDIT_FAILED);
+    assert.equal(r.state.master?.status, 'editing'); assert.equal(text(r), copy.MASTER_EDIT_REASK);
     assert.equal(r.state.master?.editRounds, 0, `failed-${error}-preserves-editRounds`);
   }
   r = await step(r.state, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), failedEdit.services);
   assert.equal(r.state.master?.status, 'awaiting'); assert.equal(r.state.master?.editRounds, 1); assert(failedEdit.calls.includes('voice'));
 
-  // C5: carry the code-rendered changes with the actual corrected document; ambiguous targets hand off.
+  // C5: carry code-rendered changes; ambiguous targets re-ask, then hand off.
   const changes = fake(); let correctedReply = await step(paid(), inbound('1'), changes.services);
   correctedReply = await step(correctedReply.state, inbound('عدل'), changes.services);
   const editedMaster = master(2); assert(editedMaster.ok); changes.edits.push({ ...editedMaster, changes: 'OldCo → NewCo' });
@@ -154,6 +156,10 @@ async function main() {
   assert.equal(correctedDocument?.caption, `${copy.MASTER_CAPTION}\nOldCo → NewCo`, 'C5-corrected-PDF-changes');
   const ambiguous = fake(); let ambiguousReply = await step(paid(), inbound('1'), ambiguous.services);
   ambiguousReply = await step(ambiguousReply.state, inbound('عدل'), ambiguous.services);
+  ambiguous.edits.push({ ok: false, error: 'ambiguous_target' });
+  ambiguousReply = await step(ambiguousReply.state, inbound('Change OldCo to NewCo'), ambiguous.services);
+  assert.equal(ambiguousReply.state.owner, 'sanad', 'C5-first-ambiguous-target-reasks');
+  assert.equal(text(ambiguousReply), copy.MASTER_EDIT_REASK);
   ambiguous.edits.push({ ok: false, error: 'ambiguous_target' });
   ambiguousReply = await step(ambiguousReply.state, inbound('Change OldCo to NewCo'), ambiguous.services);
   assert.equal(ambiguousReply.state.owner, 'human', 'C5-ambiguous-target-handoff');
@@ -324,7 +330,7 @@ async function main() {
     assert.equal(placeholder.state.master?.status, 'editing');
     assert.equal(intent.calls.filter(c => c === 'correct').length, 0, 'placeholder rejected before the model');
 
-    // Failed ADD (invalid_output / unreadable / ambiguous_target) -> guide reply, no edit round consumed, no handoff.
+    // An ADD with content gets a correction re-ask on its first failure, not an intent-only guide.
     for (const error of ['invalid_output', 'unreadable', 'ambiguous_target'] as const) {
       intent.edits.push({ ok: false, error });
       const failedAdd = await step(placeholder.state, inbound('عاوز اضيف كورس PMP'), intent.services);
