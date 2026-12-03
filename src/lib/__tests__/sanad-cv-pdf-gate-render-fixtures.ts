@@ -1,0 +1,50 @@
+import { masterFromRaw, MASTER_PROMPT_VERSION } from '../sanad/cv/extract-master';
+import type { MasterRaw } from '../sanad/cv/wire';
+
+/** Entirely invented regression CV: no customer text or provider calls. Keep the
+ * marked words in the source; the production render shell must strip harakat.
+ * Latin skills deliberately repeat inside longer Arabic bullets to exercise
+ * phrase allocation, and every long skill must survive wrapping without clips.
+ */
+const arabicRegressions: MasterRaw = {
+  isCv: true, name: 'شخصية اختبار افتراضية', headline: 'محاسب تجريبي',
+  summary: ['عملت مؤسسًا في دُكّانة افتراضية وسجلت جنيهًا في دفتر تجريبي.'],
+  contact: { email: 'render-regression@example.com', phone: '+20 100 000 0000', location: 'القاهرة، مصر', links: [] },
+  experiences: [{ title: 'محاسب اختبارات', company: 'شركة الدفاتر الخيالية', location: 'القاهرة', dates: '2011-2013',
+    bullets: [
+      'أعددت تقارير تجريبية باستخدام Excel / Google Sheets لمتابعة المصروفات.',
+      'راجعت تقارير PromptMaster وسجلت جنيهًا إضافيًا في دُكّانة خيالية.',
+      'عملت مؤسسًا لنظام تجريبي يستخدم Excel / Google Sheets لإعداد تقارير الميزانية.',
+    ] }],
+  education: [{ degree: 'بكالوريوس تجارة', field: 'محاسبة تجريبية', institution: 'جامعة الاختبارات الخيالية',
+    dates: '2007-2011', notes: ['أعددت تقارير عن توزيع الميزانية في مشروع خيالي.'] }],
+  certifications: [], courses: [], projects: [],
+  languages: [{ name: 'العربية', level: 'اللغة الأم' }],
+  skills: [
+    'Excel / Google Sheets', 'PromptMaster',
+    'إعداد تقارير المحاسبة المالية وتحليل نتائج الأعمال للمشروعات الافتراضية',
+    'مراجعة سجلات المصروفات والإيرادات ومطابقة أرصدة الحسابات البنكية الشهرية',
+    'تصميم نماذج متابعة المخزون وتوثيق حركة المواد في المستودعات التجريبية',
+    'إعداد الموازنات التقديرية ومتابعة الانحرافات وتفسير أسباب تغير التكاليف',
+    'تنظيم مستندات المشتريات والمبيعات وتسجيل القيود المحاسبية بصورة دورية',
+    'تحليل بيانات الميزانية وإعداد جداول مقارنة الأداء بين الفترات المالية',
+    'متابعة مستحقات الموردين والعملاء وتنسيق جداول السداد والتحصيل المنتظمة',
+    'إعداد كشوف الأجور ومراجعة الاستقطاعات وتوثيق بيانات العاملين الافتراضيين',
+    'تطوير إجراءات الرقابة الداخلية ومراجعة سلامة الدورة المستندية للشركات',
+    'تنسيق أعمال الجرد الدوري ومراجعة الفروق وتسجيل التسويات المحاسبية',
+    'حساب تكلفة المنتجات وتوزيع المصروفات الصناعية على مراكز التكلفة',
+    'إدارة ملفات الأصول الثابتة ومتابعة حساب الإهلاك وتحديث السجلات السنوية',
+    'توثيق السياسات المالية وإعداد دليل إجراءات مبسط لفريق العمل التجريبي',
+    'إعداد عروض تحليلية لنتائج الأعمال وتوضيح مؤشرات الأداء المالي للإدارة',
+  ],
+};
+
+export function arabicRenderRegressionMaster() {
+  // Separate source lines preserve the same verbatim/grouping checks as intake.
+  const lines = (value: unknown): string[] => typeof value === 'string' ? [value] : Array.isArray(value)
+    ? value.flatMap(lines) : value && typeof value === 'object' ? Object.values(value).flatMap(lines) : [];
+  const result = masterFromRaw(arabicRegressions,
+    { kinds: ['text'], textLayer: true, promptVersion: MASTER_PROMPT_VERSION }, lines(arabicRegressions).join('\n'), true);
+  if (!result.ok || result.master.reviewRequired) throw new Error('Invalid synthetic render regression fixture');
+  return result.master;
+}
