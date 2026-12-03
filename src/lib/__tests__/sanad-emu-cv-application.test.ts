@@ -50,7 +50,8 @@ async function main() {
     await db.doc(`sanad_allocations/${id}`).set({ allocId: id, convId, applicationId: `${id}_app`, version: 1, scope: 'test', channel,
       sourcePostingId: convId, vacancyId: `vacancy_${id}`, state: 'reserved', createdAtMs: nowMs });
   }
-  const prepare = (id: string, overrides: Partial<ApplicationDeps> = {}) => prepareApplication({ ...deps, ...overrides }, { allocId: id, nowMs });
+  const prepare = (id: string, overrides: Partial<ApplicationDeps> = {}, atMs = nowMs) =>
+    prepareApplication({ ...deps, ...overrides }, { allocId: id, nowMs: atMs });
   try {
     await db.doc('sanad_test/warmup').get();
     // K3 human review is opt-in since #76; this suite covers it explicitly.
@@ -80,6 +81,7 @@ async function main() {
     assert.equal(edited.status, 'ready'); assert.equal(edited.approval, null); assert.notEqual(edited.contentHash, ready.contentHash);
     await seed('unapproved', { approved: false });
     const unapproved = await prepare('unapproved'); assert.equal(unapproved.status, 'blocked'); assert(unapproved.reasons.includes('master_not_approved'));
+    assert.deepEqual(await prepare('unapproved', {}, nowMs + 61 * 60_000), unapproved, 'stable blocks do not expire after an hour');
     const changed = structuredClone(master); changed.version++; changed.clauses[0].text = 'Changed Synthetic Name'; finishMaster(changed);
     assert((await saveMasterVersion(db, 'ready', ready.subjectId, changed, { expectedVersion: 1, nowMs, origin: 'customer_edit' })).ok);
     assert.equal((await readTailored(db, 'ready_app', { master: changed }))?.status, 'blocked', 'E1-current-master-must-be-approved');
@@ -458,11 +460,43 @@ async function main() {
     const bad = await prepare('validator', { buildBrief: async () => ({ ...brief, subjectInstruction: 'Subject: Invented Subject' }) });
     assert.equal(bad.status, 'blocked'); assert(bad.reasons.includes('validator')); assert(bad.validation!.violations.length > 0);
     await seed('gate-problem');
-    const problem = await prepare('gate-problem', { gate: async () => ({ ok: false, pages: 1, missing: [], extra: [], minFontPt: 10, warnings: [],
+    const failingGate: ApplicationDeps['gate'] = async () => ({ ok: false, pages: 1, missing: [], extra: [], minFontPt: 10, warnings: [],
       problems: ['pdfjs:clipped', 'engine_disagreement'], disagreement: true,
       engines: { pdfjs: { ok: false, pages: 1, problems: ['clipped'], missing: [], extra: [], minFontPt: 10, warnings: [] },
-        poppler: { ok: true, pages: 1, problems: [], missing: [], extra: [], engine: 'poppler', version: 'fixture' } } }) });
+        poppler: { ok: true, pages: 1, problems: [], missing: [], extra: [], engine: 'poppler', version: 'fixture' } } });
+    const problem = await prepare('gate-problem', { gate: failingGate });
     assert(problem.reasons.includes('pdfjs:clipped'));
+    const gateProblemRenders = renders, gateProblemGates = gates;
+    assert.deepEqual(await prepare('gate-problem'), problem, 'unchanged gate-blocked input is reused on the next tick');
+    assert.equal(renders, gateProblemRenders); assert.equal(gates, gateProblemGates);
+    const gateMaster = structuredClone(master); gateMaster.version++;
+    gateMaster.clauses[0].text = 'Changed Gate Synthetic Name'; finishMaster(gateMaster);
+    assert.notEqual(gateMaster.hash, problem.masterHash);
+    await db.doc('sanad_cv_masters/gate-problem').update({ current: gateMaster,
+      approval: { version: gateMaster.version, hash: gateMaster.hash, atMs: nowMs, inboundId: 'changed-approval' } });
+    const gateRetried = await prepare('gate-problem');
+    assert.equal(renders, gateProblemRenders + 1); assert.equal(gates, gateProblemGates + 1);
+    assert.notEqual(gateRetried.inputHash, problem.inputHash); assert.equal(gateRetried.masterHash, gateMaster.hash);
+    assert.equal(gateRetried.status, 'ready', 'an approved master edit retries the PDF gate');
+    for (const minutes of [60, 61]) {
+      const id = `gate-expiry-${minutes}`; await seed(id);
+      // Preparation time, rather than allocation/record creation or the wall clock, starts the reuse window.
+      const preparedAtMs = nowMs + 10 * 60_000;
+      const blocked = await prepare(id, { gate: failingGate }, preparedAtMs);
+      const ref = db.doc(`${SANAD_TAILORED_COLLECTION}/${id}_app`);
+      blocked.createdAtMs = nowMs - 24 * 60 * 60_000;
+      await ref.update({ createdAtMs: blocked.createdAtMs });
+      const beforeRenders = renders, beforeGates = gates, beforePuts = blobStore.calls.put.length;
+      assert.deepEqual(await prepare(id, {}, preparedAtMs + 59 * 60_000), blocked, 'gate block is reused at +59 minutes');
+      assert.equal(renders, beforeRenders); assert.equal(gates, beforeGates); assert.equal(blobStore.calls.put.length, beforePuts);
+      assert.equal((await ref.get()).data()?.updatedAtMs, preparedAtMs, 'cache hits do not extend gate-block reuse');
+      const retried = await prepare(id, {}, preparedAtMs + minutes * 60_000);
+      assert.equal(retried.inputHash, blocked.inputHash, 'renderer/gate fixes do not change the input hash');
+      assert.equal(retried.status, 'ready', `expired gate block picks up a fix at +${minutes} minutes`);
+      assert.equal(renders, beforeRenders + 1); assert.equal(gates, beforeGates + 1);
+      assert.deepEqual(await prepare(id, {}, preparedAtMs + (minutes + 1) * 60_000), retried);
+      assert.equal(renders, beforeRenders + 1, 'the recovered item is rendered only once');
+    }
     await seed('fence');
     const fenced = await prepare('fence', { render: async (...args) => {
       await db.doc('sanad_allocations/fence').update({ version: 2 }); return deps.render!(...args);

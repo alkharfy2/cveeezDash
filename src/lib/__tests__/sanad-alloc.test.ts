@@ -5,6 +5,8 @@ import { allocationIdFor, inboxKeyFor, scopedKey, customerDayKey } from '../sana
 import { backstopPosition, DAY_MS, historyFor, inReapplyWindow, isReofferable, pruneBackstop, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from '../sanad/alloc/decisions';
 import { emptyEmployerLedger, mergeEmployerLedgers } from '../sanad/alloc/merge';
 import type { Allocation, BackstopEntry, ReleaseReason } from '../sanad/alloc/types';
+import type { Firestore } from 'firebase-admin/firestore';
+import { releaseAllocation } from '../sanad/alloc/ledger';
 
 assert.deepEqual(parseAllocConfig({}), { ok: true, config: C });
 assert.equal(C.enabled, false); assert.equal(C.includeTest, true);
@@ -92,3 +94,48 @@ assert.equal(sweepReason({ ...a, channel: 'kit', digestDeliveredAtMs: now, deliv
 assert.equal(sweepReason({ ...a, state: 'authorised', authLeaseUntilMs: now, needsReview: false }, now), 'review');
 assert.equal(sweepReason({ ...a, state: 'authorised', authLeaseUntilMs: now, needsReview: true }, now), null);
 console.log('✓ keys, re-offers, reapply boundary, stable backstop order, merge union, bounded history and sweep decisions');
+
+async function reservationRefundCases() {
+  for (const scope of ['live', 'test'] as const) for (const scenario of ['unsent', 'zero', 'missing', 'offered', 'sent', 'kit_delivered', 'declined'] as const) {
+    const convId = 'refund_customer', digestYmd = '2026-11-23', atMs = cairoAt('2026-11-24', '13:00');
+    const allocation = { ...a, allocId: 'refund', applicationId: 'refund_v1', scope, convId, digestYmd,
+      employerId: 'employer', vacancyId: 'vacancy', roleId: 'role', history: [],
+      consumedAtMs: scenario === 'sent' ? now : null, sendRef: scenario === 'sent' ? 'sent-ref' : null,
+      deliveredAtMs: scenario === 'kit_delivered' ? now : null, deliveryRef: scenario === 'kit_delivered' ? 'kit-ref' : null,
+      digestDeliveredAtMs: scenario === 'offered' ? now : null } as Allocation;
+    const dayPath = `sanad_alloc_customer_day/${customerDayKey(scope, convId, digestYmd)}`;
+    const otherDayPath = `sanad_alloc_customer_day/${customerDayKey(scope, convId, '2026-11-24')}`;
+    const documents = new Map<string, Record<string, unknown>>([
+      ['sanad_allocations/refund', allocation as unknown as Record<string, unknown>],
+      ['sanad_employers/employer', {}],
+      [dayPath, { reservations: scenario === 'zero' ? 0 : 5, sends: 2 }],
+      [otherDayPath, { reservations: 3, sends: 1 }],
+    ]);
+    if (scenario === 'missing') documents.delete(dayPath);
+    const db = { doc: (path: string) => ({ path }), runTransaction: async (work: (tx: unknown) => Promise<unknown>) => {
+      let wrote = false;
+      const writes: (() => void)[] = [];
+      const result = await work({
+        get: async (ref: { path: string }) => {
+          assert(!wrote, 'Firestore requires every read before the first write');
+          return { exists: documents.has(ref.path), data: () => structuredClone(documents.get(ref.path)) };
+        },
+        set: (ref: { path: string }, data: Record<string, unknown>) => { wrote = true; writes.push(() => documents.set(ref.path, data)); },
+        update: (ref: { path: string }, data: Record<string, unknown>) => { wrote = true;
+          writes.push(() => { assert(documents.has(ref.path)); documents.set(ref.path, { ...documents.get(ref.path), ...data }); }); },
+      });
+      writes.forEach(write => write()); return result;
+    } } as unknown as Firestore;
+    const options = { reason: scenario === 'declined' ? 'declined' as const : 'ack_timeout' as const, by: 'test', atMs };
+    assert.equal((await releaseAllocation(db, allocation.allocId, options)).status, 'updated');
+    assert.equal(documents.get('sanad_allocations/refund')?.state, 'released');
+    const expected = scenario === 'unsent' ? 4 : scenario === 'zero' ? 0 : 5;
+    if (scenario === 'missing') assert(!documents.has(dayPath), 'a missing day ledger is not invented');
+    else assert.deepEqual(documents.get(dayPath), { reservations: expected, sends: 2 }, `${scope}/${scenario}`);
+    assert.deepEqual(documents.get(otherDayPath), { reservations: 3, sends: 1 }, 'refund belongs to digestYmd, not release day');
+    assert.equal((await releaseAllocation(db, allocation.allocId, options)).status, 'already');
+    if (scenario !== 'missing') assert.equal(documents.get(dayPath)?.reservations, expected, 'repeat release never refunds twice');
+  }
+  console.log('✓ transactional ack-timeout refunds, original day/scope, zero floor, idempotence and offered/sent exclusions');
+}
+reservationRefundCases().catch(error => { console.error(error); process.exitCode = 1; });

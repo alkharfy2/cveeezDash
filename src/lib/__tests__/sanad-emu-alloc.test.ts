@@ -295,6 +295,11 @@ async function main() {
     const unapprovedHold = await offer();
     assert.deepEqual(await authoriseSend(db, unapprovedHold.allocId, { owner: prefix, nowMs: now }), { status: 'deferred', reason: 'not_approved' });
     const ack = await offer(), unapproved = await offer(), kitTimeout = await offer(await vacancy({ channel: 'kit' }));
+    // Keep the existing offered-reservation assertion below: this delivered offer keeps counting,
+    // while the separate, unoffered `ack` reservation must now be refunded.
+    const offeredAlongsideAck = await offer(undefined, ack.convId);
+    await markDigestDelivered(db, [await application(offeredAlongsideAck.allocId)], { atMs: now });
+    assert.equal((await db.doc(`${ALLOC_COL.customerDay}/${customerDayKey('live', ack.convId, '2026-11-23')}`).get()).data()!.reservations, 2);
     await markDigestDelivered(db, [await application(unapproved.allocId), await application(kitTimeout.allocId)], { atMs: now });
     await markDigestDelivered(db, [await application(unapproved.allocId)], { atMs: now + 1 });
     assert.equal((await allocation(unapproved.allocId)).digestDeliveredAtMs, now);
@@ -532,6 +537,42 @@ async function main() {
     await runRef.update({ fence: 8 });
     assert.deepEqual(await reserveAllocation(db, fencedInput), { status: 'refused', reason: 'lost_lease' });
     assert.equal((await allocation(fencedId)).version, 1);
+    await config();
+    // Production regression: five unoffered morning reservations must not consume today's cap forever.
+    for (const test of [false, true]) {
+      const convId = await customer(test), scope = test ? 'test' : 'live', items = [];
+      for (let n = 0; n < 5; n++) items.push(await offer(undefined, convId));
+      const dayRef = db.doc(`${ALLOC_COL.customerDay}/${customerDayKey(scope, convId, '2026-11-23')}`);
+      assert.equal((await dayRef.get()).data()?.reservations, 5);
+      assert.deepEqual(await reserve(convId, await vacancy()), { status: 'refused', reason: 'customer_day_full' });
+      const expiredAtMs = cairoAt('2026-11-23', '13:00');
+      await sweep(expiredAtMs);
+      for (const item of items) assert.equal((await allocation(item.allocId)).releaseReason, 'ack_timeout');
+      assert.equal((await dayRef.get()).data()?.reservations, 0);
+      await sweep(expiredAtMs);
+      assert.equal((await releaseAllocation(db, items[0].allocId, { reason: 'ack_timeout', by: prefix, atMs: expiredAtMs })).status, 'already');
+      assert.equal((await dayRef.get()).data()?.reservations, 0, 'repeat sweeps/releases cannot refund twice');
+      // Extend today's booking window to exercise a real same-day re-reservation after the sweep.
+      await config({ ackDeadlineLocal: '15:00' });
+      const reoffered = reserved(await reserve(convId, items[0].v, expiredAtMs));
+      assert.equal((await allocation(reoffered)).digestYmd, '2026-11-23');
+      assert.equal((await allocation(reoffered)).version, 2);
+      assert.equal((await dayRef.get()).data()?.reservations, 1);
+      await config();
+    }
+    for (const offered of [false, true]) {
+      const item = await offer(), dayRef = db.doc(`${ALLOC_COL.customerDay}/${customerDayKey('live', item.convId, '2026-11-23')}`);
+      if (offered) await markDigestDelivered(db, [await application(item.allocId)], { atMs: now });
+      else await send(item.allocId);
+      const before = (await dayRef.get()).data();
+      await sweep(cairoAt('2026-11-23', '18:00'));
+      assert.deepEqual((await dayRef.get()).data(), before, 'delivered lists and sent applications retain their reservation count');
+    }
+    const zeroRefund = await offer(), zeroDayRef = db.doc(`${ALLOC_COL.customerDay}/${customerDayKey('live', zeroRefund.convId, '2026-11-23')}`);
+    await zeroDayRef.update({ reservations: 0 });
+    await releaseAllocation(db, zeroRefund.allocId, { reason: 'ack_timeout', by: prefix, atMs: now });
+    assert.equal((await zeroDayRef.get()).data()?.reservations, 0, 'reservation refunds never go negative');
+    console.log('✓ ack-timeout sweep refunds both scopes atomically and permits same-day re-reservation');
     console.log('✓ F1–F13 transactional eligibility, capacities, matching, versions, deadlines, attribution, inbox and run fences');
   } finally {
     await db.doc('sanad_config/alloc').set(oldConfig.exists ? oldConfig.data()! : DEFAULT_ALLOC_CONFIG);

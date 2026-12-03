@@ -2,6 +2,9 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { sendOwnerWhatsApp } from '@/lib/notify/staff-sender';
 import { sanadLog } from '../redact';
 import { dailyReasonLabels } from './reason-labels';
+import type { Allocation } from '../alloc/types';
+import type { Conversation } from '../funnel/store';
+import { DIGESTS, digestIdFor, digestSkipReason } from './store';
 
 type SystemSkip = 'awaiting_translation' | 'no_ready_items' | 'unavailable';
 export function isSystemDigestSkip(reason: string | undefined): reason is SystemSkip {
@@ -18,7 +21,7 @@ export function stalledCustomerRef(convId: string, gatewayConversationId?: strin
 /** Caller applies daily/runtime/day/transport gates using its existing reads. No customer content is stored. */
 export async function alertDailyStalled(deps: { db: Firestore; alertOwner?: typeof sendOwnerWhatsApp }, input:
   { ymd: string; atMs: number; test: boolean } & (
-    { convId: string; reason: SystemSkip | 'preparation_failed'; customerRef?: string } |
+    { convId: string; reason: SystemSkip | 'preparation_failed' | 'digest_missing'; customerRef?: string } |
     { convId?: never; reason: 'allocation_pending' }
   )): Promise<void> {
   const kind = input.convId ? 'daily_stalled' : 'daily_alloc_pending';
@@ -45,5 +48,27 @@ export async function alertDailyStalled(deps: { db: Firestore; alertOwner?: type
     await ref.update({ sent });
   } catch {
     sanadLog.error('daily:alert', 'alert_failed', { kind, reason: input.reason });
+  }
+}
+
+/** Inspect one existing allocation-query page, after builds had a chance to finish.
+ * Caller applies runtime/day/scope/customer-kill gates. Point reads only, at most 200 conversations.
+ */
+export async function alertMissingDailyDigests(deps: { db: Firestore; alertOwner?: typeof sendOwnerWhatsApp },
+  allocations: readonly Allocation[], input: { ymd: string; atMs: number; digestAtMs: number }): Promise<void> {
+  if (input.atMs < input.digestAtMs + 60 * 60_000) return;
+  const reserved = allocations.filter(a => a.state === 'reserved' && a.digestYmd === input.ymd);
+  const convIds = [...new Set(reserved.map(a => a.convId))].slice(0, 200);
+  if (!convIds.length) return;
+  const digests = await deps.db.getAll(...convIds.map(id => deps.db.collection(DIGESTS).doc(digestIdFor(id, input.ymd))));
+  const missing = convIds.filter((_, i) => !digests[i].exists);
+  if (!missing.length) return;
+  const conversations = await deps.db.getAll(...missing.map(id => deps.db.doc(`sanad_conversations/${id}`)));
+  for (const [i, convId] of missing.entries()) {
+    const conv = conversations[i].data() as Conversation | undefined;
+    if (!conv || conv.transport === 'sim' || conv.purge || digestSkipReason(conv.state)) continue;
+    await alertDailyStalled(deps, { ymd: input.ymd, atMs: input.atMs, convId, reason: 'digest_missing',
+      test: reserved.some(a => a.convId === convId && a.scope === 'test'),
+      customerRef: stalledCustomerRef(convId, conv.gateway?.conversationId) });
   }
 }

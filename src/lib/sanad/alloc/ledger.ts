@@ -135,7 +135,7 @@ async function readSlots(db: Firestore, tx: Transaction, a: Allocation, nowMs: n
   const vacancy = (await tx.get(vacancyRef)).data() as VacancyLedger | undefined;
   return { vacancyRef, vacancy: vacancy ?? { holders: {} }, employerRef: employer.ref, employer: pruneEmployer(employer.data, nowMs) };
 }
-/** Writes only. Call after every read (including guarantee planning). Reservations offered are never refunded. */
+/** Writes only. Call after every read (including guarantee planning). */
 function writeSlots(tx: Transaction, a: Allocation, slots: Slots, state: HoldingState | 'released', nowMs: number) {
   const { vacancy, employer } = slots, key = appliedKey(a.convId, a.roleId);
   const old = employer.applied[key] ?? { lastAtMs: null, activeAllocIds: [] };
@@ -152,8 +152,14 @@ function writeSlots(tx: Transaction, a: Allocation, slots: Slots, state: Holding
   tx.set(slots.vacancyRef, vacancy);
   tx.set(slots.employerRef, pruneEmployer(employer, nowMs));
 }
-function writeRelease(db: Firestore, tx: Transaction, a: Allocation, slots: Slots, reason: ReleaseReason, by: string, atMs: number) {
+async function writeRelease(db: Firestore, tx: Transaction, a: Allocation, slots: Slots, reason: ReleaseReason, by: string, atMs: number) {
+  // Only an unoffered ack-timeout gives back the original digest day's slot. Read before any writes.
+  const dayRef = reason === 'ack_timeout' && a.state === 'reserved' && a.digestDeliveredAtMs === null
+    && a.consumedAtMs == null && a.deliveredAtMs == null && a.sendRef == null && a.deliveryRef == null
+    ? db.doc(`${ALLOC_COL.customerDay}/${customerDayKey(a.scope, a.convId, a.digestYmd)}`) : null;
+  const day = dayRef ? (await tx.get(dayRef)).data() as CustomerDayLedger | undefined : undefined;
   writeSlots(tx, a, slots, 'released', atMs);
+  if (dayRef && day) tx.update(dayRef, { reservations: Math.max(0, day.reservations - 1) });
   tx.set(allocRef(db, a.allocId), { ...a, state: 'released', releasedAtMs: atMs, releaseReason: reason,
     authLeaseUntilMs: null, authOwner: null, needsReview: false, updatedAtMs: atMs,
     history: historyFor(a, { state: 'released', atMs, by, reason }) });
@@ -337,7 +343,7 @@ export async function releaseAllocation(db: Firestore, allocId: string, opts: { 
     if (a.state !== 'reserved') return refused(a.state === 'authorised' ? 'in_flight_use_review' : 'not_releasable');
     const slots = await readSlots(db, tx, a, opts.atMs);
     if (!slots) return refused('ambiguous_identity');
-    writeRelease(db, tx, a, slots, opts.reason, opts.by, opts.atMs);
+    await writeRelease(db, tx, a, slots, opts.reason, opts.by, opts.atMs);
     return { status: 'updated' };
   });
 }
@@ -358,8 +364,8 @@ export async function authoriseSend(db: Firestore, allocId: string, opts: { owne
     }
     const c = await readAllocConfig(db, tx), slots = await readSlots(db, tx, a, now);
     if (!slots) return refused('ambiguous_identity');
-    const release = (reason: ReleaseReason, detail: string = reason): Refusal => {
-      writeRelease(db, tx, a, slots, reason, opts.owner, now); return refused(detail);
+    const release = async (reason: ReleaseReason, detail: string = reason): Promise<Refusal> => {
+      await writeRelease(db, tx, a, slots, reason, opts.owner, now); return refused(detail);
     };
     const expired = sweepReason(a, now);
     if (expired && expired !== 'review') return release(expired);
@@ -428,7 +434,7 @@ async function finishSend(db: Firestore, tx: Transaction, a: Allocation,
     // Nothing reached the inbox: drop this customer's re-apply claim on it (the 7-day send count stays — conservative).
     const inboxRef = a.inboxKey ? db.doc(`${ALLOC_COL.inbox}/${scopedKey(a.scope, a.inboxKey)}`) : null;
     const inbox = inboxRef ? (await tx.get(inboxRef)).data() as InboxLedger | undefined : undefined;
-    writeRelease(db, tx, a, slots, 'send_failed', opts.by, opts.nowMs);
+    await writeRelease(db, tx, a, slots, 'send_failed', opts.by, opts.nowMs);
     if (inboxRef && inbox?.customers && inbox.customers[a.convId] === a.authorisedAtMs) {
       const { [a.convId]: _dropped, ...customers } = inbox.customers;
       tx.set(inboxRef, { ...inbox, customers });
@@ -497,8 +503,8 @@ export async function deliverKit(db: Firestore, applicationId: string, opts: { d
     if (!a || a.channel !== 'kit' || a.state !== 'reserved') return refused('not_reserved_kit');
     const c = await readAllocConfig(db, tx), slots = await readSlots(db, tx, a, now);
     if (!slots) return refused('ambiguous_identity');
-    const release = (reason: ReleaseReason, detail: string = reason): Refusal => {
-      writeRelease(db, tx, a, slots, reason, 'kit_delivery', now); return refused(detail);
+    const release = async (reason: ReleaseReason, detail: string = reason): Promise<Refusal> => {
+      await writeRelease(db, tx, a, slots, reason, 'kit_delivery', now); return refused(detail);
     };
     const expired = sweepReason(a, now);
     if (expired && expired !== 'review') return release(expired);
@@ -586,7 +592,7 @@ export async function sweepAllocations(db: Firestore, opts: {
       } else if (reason) {
         const slots = await readSlots(db, tx, a, opts.nowMs);
         if (!slots) return null;
-        writeRelease(db, tx, a, slots, reason, 'sweeper', opts.nowMs);
+        await writeRelease(db, tx, a, slots, reason, 'sweeper', opts.nowMs);
       }
       return reason;
     });

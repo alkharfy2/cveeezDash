@@ -57,6 +57,7 @@ export interface TailoredRecord {
   inputHash: string; subjectId: string;
 }
 type Stored = TailoredRecord & { cleanupFileIds?: string[]; preparation?: { token: string; untilMs: number; stagedFileIds?: string[] } };
+const GATE_BLOCK_REUSE_MS = 60 * 60_000;
 const STABLE_BLOCKS = new Set(['master_not_approved', 'subject_unavailable', 'stopped', 'posting_changed',
   'brief_unparsed', 'validator', 'page_limit', 'missing_apply_url', 'subject_revoked', 'review_rejected']);
 export interface ApplicationDeps extends BriefDeps {
@@ -192,7 +193,11 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     if (old && !old.preparation && old.inputHash === record.inputHash && old.contentHash === applicationContentHash(old)
       && (!old.approval || (['ready', 'needs_review'].includes(old.status) && old.approval.contentHash === old.contentHash))) {
       const file = old.cv?.fileId ? (await tx.get(db.collection(SANAD_FILES_COLLECTION).doc(old.cv.fileId))).data() : null;
-      if ((old.status === 'blocked' && old.reasons.length > 0 && old.reasons.every(r => STABLE_BLOCKS.has(r))) || (old.status !== 'blocked' && old.validation?.ok && file?.status === 'active'
+      // Reuse gate failures across digest ticks, but retry after an hour to pick up renderer/gate fixes.
+      // Stable blocks remain reusable indefinitely; transient preparation/storage errors stay retryable.
+      const gateBlocks = new Set<string>(old.cv?.gate.ok === false ? [...old.cv.gate.problems, 'pdf_gate'] : []);
+      const reuseGateBlock = nowMs - old.updatedAtMs < GATE_BLOCK_REUSE_MS;
+      if ((old.status === 'blocked' && old.reasons.length > 0 && old.reasons.every(r => STABLE_BLOCKS.has(r) || (reuseGateBlock && gateBlocks.has(r)))) || (old.status !== 'blocked' && old.validation?.ok && file?.status === 'active'
         && file.subjectKey === subjectId && file.sha256 === old.cv?.sha256)) return old;
     }
     if (old?.preparation && old.preparation.untilMs > (deps.clock?.() ?? nowMs)) throw new Error('Application preparation busy');

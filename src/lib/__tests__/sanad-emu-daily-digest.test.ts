@@ -23,6 +23,10 @@ import { gatewayInboundId, gatewayMessageRef } from '../sanad/gateway/ids';
 import { DIGEST_CLARIFY } from '../sanad/funnel/copy';
 import { replyToDaily } from '../sanad/daily/replies';
 import { purgeConversation } from '../sanad/funnel/purge';
+import { prepareApplication } from '../sanad/cv/application';
+import { validationMaster, validationBrief } from './sanad-cv-validation-helpers';
+import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
+import { tinyPdf } from './sanad-funnel-fixtures';
 
 const ymd = '2026-11-23', nowMs = cairoAt(ymd, '10:00');
 const runtime = { enabled: true, killed: false, dryRun: true };
@@ -477,6 +481,86 @@ async function main() {
     assert.equal((await c.digest()).deliveredAtMs, atMs);
     assert.equal((await c.digest()).messageRef, gatewayMessageRef(session, providerMessageId, env));
   });
+  for (const blockedCount of [3, 5]) await scenario(`${blockedCount} gate blocks advance across ticks within a 30-second budget`, async f => {
+    const c = await f.customer(), master = validationMaster();
+    const subjectId = (await c.ref.get()).data()!.subjectId;
+    await f.db.doc(`sanad_cv_masters/${c.convId}`).set({ subjectId, current: master, status: 'approved',
+      approval: { version: master.version, hash: master.hash, atMs: nowMs, inboundId: 'approval' } });
+    for (let n = 0; n < 5; n++) {
+      const a = await c.item();
+      await f.db.doc(`sanad_postings/${a.sourcePostingId}`).set(JOB_POST_FIXTURES[3]);
+    }
+    let renders = 0, gateCalls = 0;
+    const realNow = Date.now; let clockMs = realNow();
+    f.deps.prepare = prepareApplication;
+    f.deps.buildBrief = async () => ({ ...validationBrief(3), requestedFields: [] });
+    f.deps.render = async () => { renders++; clockMs += 11_000;
+      return { pdf: Buffer.from(tinyPdf()), pages: 1, squeezed: false, overPageLimit: false }; };
+    f.deps.gate = async () => {
+      const ok = ++gateCalls > blockedCount;
+      return { ok, pages: 1, problems: ok ? [] : ['pdfjs:clipped', 'engine_disagreement'], missing: [], extra: [],
+        minFontPt: 10, warnings: [], disagreement: !ok,
+        engines: { pdfjs: { ok, pages: 1, problems: ok ? [] : ['clipped'], missing: [], extra: [], minFontPt: 10, warnings: [] },
+          poppler: { ok: true, pages: 1, problems: [], missing: [], extra: [], engine: 'poppler', version: 'fixture' } } };
+    };
+    Date.now = () => clockMs;
+    try {
+      assert.equal((await f.run({ budgetMs: 30_000 })).status, 'partial');
+      assert.equal(renders, 3); assert(!(await c.digestRef.get()).exists);
+      const second = await f.run({ budgetMs: 30_000, nowMs: nowMs + 5 * 60_000 });
+      assert.equal(second.status, 'complete'); assert.equal(second.built, 1);
+      assert.equal(renders, 5, 'the next tick renders only the two remaining allocations');
+      assert.equal(gateCalls, 5);
+    } finally { Date.now = realNow; }
+    const digest = await c.digest();
+    assert.equal(digest.items.length, 5 - blockedCount);
+    if (blockedCount === 5) { assert.equal(digest.status, 'skipped'); assert.equal(digest.reason, 'no_ready_items'); }
+    else { assert.equal(digest.status, 'built'); assert(digest.deliveredAtMs); }
+    await f.run(); assert.equal(renders, 5, 'completed days never restart gate preparation');
+  });
+  await scenario('missing digest after configured time plus 60 minutes alerts once despite a busy build lease', async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    await f.db.doc('sanad_config/daily').update({ digestAtLocal: '10:30' });
+    const c = await f.customer('gateway', 'test'); await c.item();
+    await f.db.doc(`sanad_digest_builds/${c.digestRef.id}`).set({ token: 'busy', untilMs: cairoAt(ymd, '13:00') });
+    await f.run({ nowMs: cairoAt(ymd, '11:29') }); assert.equal(f.alerts.length, 0);
+    await f.run({ nowMs: cairoAt(ymd, '11:30') });
+    assert(!(await c.digestRef.get()).exists); assert.equal(f.alerts.length, 1);
+    assert(f.alerts[0].text.includes('قايمة النهارده ماطلعتش')); assert(f.alerts[0].text.includes('🧪'));
+    const claim = f.db.doc(`sanad_alerts/daily_stalled_${c.convId}_${ymd}`);
+    assert.equal((await claim.get()).data()?.reason, 'digest_missing');
+    await f.run({ nowMs: cairoAt(ymd, '11:35') }); assert.equal(f.alerts.length, 1);
+    assert.equal((await f.db.collection('sanad_alerts').get()).size, 1);
+  });
+  await scenario('a digest document, including an unfinished build, suppresses the missing-digest alert', async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    const c = await f.customer('gateway', 'live'); await c.item();
+    await c.ref.update({ lease: { owner: 'busy', untilMs: nowMs + 600_000 } });
+    await f.run(); assert((await c.digestRef.get()).exists);
+    await f.run({ nowMs: nowMs + 5 * 60_000 }); assert.equal(f.alerts.length, 0);
+  });
+  await scenario('missing-digest watchdog reuses allocation pages while allocation is pending', async f => {
+    f.deps.runtime = { ...runtime, dryRun: false };
+    const c = await f.customer('gateway', 'live'); await c.item();
+    await f.db.doc(`sanad_alloc_runs/${ymd}`).set({ state: 'partial' });
+    assert.equal((await f.run()).status, 'allocation_pending'); assert.equal(f.prepared.length, 0);
+    assert.equal((await f.db.doc(`sanad_alerts/daily_stalled_${c.convId}_${ymd}`).get()).data()?.reason, 'digest_missing');
+    assert.equal(f.alerts.length, 2, 'one run alert and one subscriber alert');
+    await f.run(); assert.equal(f.alerts.length, 2);
+  });
+  for (const guard of ['released', 'test_excluded', 'customer_killed', 'holiday', 'friday', 'sim', 'dryRun', 'killed', 'daily_disabled', 'runtime_disabled'] as const)
+    await scenario(`${guard} suppresses missing-digest watchdog alerts`, async f => {
+      f.deps.runtime = { enabled: guard !== 'runtime_disabled', killed: guard === 'killed', dryRun: guard === 'dryRun' };
+      const c = await f.customer(guard === 'sim' ? 'sim' : 'gateway', 'test'); const a = await c.item();
+      if (guard === 'released') await f.db.doc(`sanad_allocations/${a.allocId}`).update({ state: 'released' });
+      if (guard === 'test_excluded') await f.db.doc('sanad_config/daily').update({ testScope: false });
+      if (guard === 'daily_disabled') await f.db.doc('sanad_config/daily').update({ enabled: false });
+      if (guard === 'customer_killed') await f.db.doc(`sanad_customer_kills/${c.convId}`).set({ killed: true });
+      await f.db.doc(`sanad_digest_builds/${c.digestRef.id}`).set({ token: 'busy', untilMs: nowMs + 600_000 });
+      await f.run({ ...(guard === 'holiday' ? { holidays: new Set([ymd]) } : {}),
+        ...(guard === 'friday' ? { nowMs: cairoAt('2026-11-27', '10:00') } : {}) });
+      assert.equal(f.alerts.length, 0); assert.equal((await f.db.collection('sanad_alerts').get()).size, 0);
+    });
   await scenario('purge removes private digest mapping for the erased subject', async f => {
     const c = await f.customer(); await c.item(); await f.run(); await c.send('امسح بياناتي');
     await purgeConversation({ db: f.db, blobStore: f.blobStore }, c.convId, 'erasure', nowMs + 120_000);
