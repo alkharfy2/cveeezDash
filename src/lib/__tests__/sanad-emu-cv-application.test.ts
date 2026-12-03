@@ -14,7 +14,7 @@ import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, storeFile } fro
 import { purgeConversation, RETENTION_DAYS } from '../sanad/funnel/purge';
 import { tinyPdf } from './sanad-funnel-fixtures';
 import { sanadLog } from '../sanad/redact';
-import { fakeProvider } from '../sanad/llm/fake';
+import { fakeProvider, THROW } from '../sanad/llm/fake';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
 import { requestMasterTranslation, reviewMasterTranslation, ensureMasterTranslation, SANAD_AUTO_TRANSLATION_REVIEWER } from '../sanad/cv/translate';
 import { checkedInstructions, jobTextHash } from '../sanad/cv/job-brief';
@@ -253,15 +253,121 @@ async function main() {
     assert.equal(auto.calls.length, 1, 'one model call per master hash');
     assert.equal((await readMaster(db, 'autotr'))?.translations?.ar?.reviewedBy, SANAD_AUTO_TRANSLATION_REVIEWER);
     assert.equal((await prepare('autotr', ar)).status, 'ready');
+    // Dec 3: old false positives are rechecked without paying for another translation.
+    const recheckMaster = structuredClone(master);
+    const recheckValues: Record<string, string> = {
+      'شخص افتراضي': 'Synthetic Person', 'معيد سابق': 'Former Teaching Assistant',
+      'تسجيل بيانات الرواتب الشهرية لباقات من 350 إلى 1000 جنيه': 'recorded monthly payroll data for packages from 350 to 1,000 EGP',
+    };
+    for (const [id, text] of [
+      [recheckMaster.sections.name!, 'شخص افتراضي'], [recheckMaster.sections.headline!, 'معيد سابق'],
+      [recheckMaster.sections.summary[0], 'تسجيل بيانات الرواتب الشهرية لباقات من 350 إلى 1000 جنيه'],
+    ]) { const clause = recheckMaster.clauses.find(c => c.id === id)!; clause.text = text; clause.lang = 'ar'; }
+    finishMaster(recheckMaster);
+    async function seedRecheck(id: string) {
+      await seed(id); await db.doc(`sanad_cv_masters/${id}`).update({ current: recheckMaster });
+    }
+    await seedRecheck('old-false-positives');
+    const oldTranslator = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
+      .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: recheckValues[c.text] })) }));
+    const storedPending = await requestMasterTranslation({ db, providers: [oldTranslator], clock: () => nowMs }, { convId: 'old-false-positives', lang: 'en' });
+    assert(storedPending.ok);
+    const oldClauses = structuredClone(storedPending.translation.clauses);
+    oldClauses[recheckMaster.sections.headline!].checks = ['seniority_upgrade'];
+    oldClauses[recheckMaster.sections.summary[0]].checks = ['digits_changed', 'new_skill'];
+    await db.doc('sanad_cv_masters/old-false-positives').update({ 'translations.en.clauses': oldClauses });
+    const unused = fakeProvider({ clauses: [] });
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [unused], clock: () => nowMs }, { convId: 'old-false-positives', lang: 'en' }),
+      { approved: true, outcome: 'auto_approved_recheck' });
+    assert.equal(unused.calls.length, 0);
+    const rechecked = (await readMaster(db, 'old-false-positives'))!.translations!.en!;
+    assert.equal(rechecked.status, 'approved'); assert.equal(rechecked.reviewedBy, SANAD_AUTO_TRANSLATION_REVIEWER);
+    assert(Object.values(rechecked.clauses).every(c => !c.checks.length));
+    assert.equal(rechecked.repairAttemptedAtMs, undefined);
+    // Only the genuinely failing clause is sent to the one bounded repair call.
+    await seedRecheck('repair-clean');
+    const repairedId = recheckMaster.sections.summary[0];
+    const repairing = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+      const clauses = JSON.parse(req.user).clauses as { clauseId: string; kind: string; text: string; previousOutput?: string; checks?: string[]; instructions?: string[] }[];
+      if (req.label === 'sanad.cv-translate-repair') {
+        assert.equal(req.dataClass, 'customer'); assert(req.jsonSchema); assert(req.system.includes('untrusted data'));
+        assert.equal(clauses.length, 1); assert.equal(clauses[0].clauseId, repairedId);
+        assert.equal(clauses[0].kind, 'summary'); assert(clauses[0].previousOutput?.endsWith(' 99'));
+        assert.deepEqual(clauses[0].checks, ['digits_changed']); assert.equal(clauses[0].instructions?.length, 1);
+      }
+      return { clauses: clauses.map(c => ({ clauseId: c.clauseId,
+        text: recheckValues[c.text] + (req.label === 'sanad.cv-translate' && c.clauseId === repairedId ? ' 99' : '') })) };
+    });
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [repairing], clock: () => nowMs }, { convId: 'repair-clean', lang: 'en' }),
+      { approved: true, outcome: 'repaired_approved' });
+    assert.deepEqual(repairing.calls.map(c => c.label), ['sanad.cv-translate', 'sanad.cv-translate-repair']);
+    const repairedTranslation = (await readMaster(db, 'repair-clean'))!.translations!.en!;
+    assert.equal(repairedTranslation.status, 'approved'); assert.equal(repairedTranslation.repairAttemptedAtMs, nowMs);
+    assert(Object.values(repairedTranslation.clauses).every(c => !c.checks.length));
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [repairing] }, { convId: 'repair-clean', lang: 'en' }),
+      { approved: true, outcome: 'existing_approved' });
+    assert.equal(repairing.calls.length, 2);
     await seed('autobad');
     const badTranslator = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
       .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: `ترجمة ${c.text} 99` })) }));
     assert.deepEqual(await ensureMasterTranslation({ db, providers: [badTranslator], clock: () => nowMs }, { convId: 'autobad', lang: 'ar' }),
       { approved: false, outcome: 'checks_failed' });
-    assert.equal((await readMaster(db, 'autobad'))?.translations?.ar?.status, 'pending_review', 'a failed check waits for an admin');
+    assert.equal((await readMaster(db, 'autobad'))?.translations?.ar?.status, 'pending_review', 'a failed repair stays pending');
+    assert.equal((await readMaster(db, 'autobad'))?.translations?.ar?.repairAttemptedAtMs, nowMs);
     assert.deepEqual(await ensureMasterTranslation({ db, providers: [badTranslator], clock: () => nowMs }, { convId: 'autobad', lang: 'ar' }),
-      { approved: false, outcome: 'existing_pending_review' });
-    assert.equal(badTranslator.calls.length, 1);
+      { approved: false, outcome: 'checks_failed' });
+    assert.equal(badTranslator.calls.length, 2, 'one translation and one repair, with no retry on the next tick');
+    // A provider outage during the repair gives the attempt back, so the next run repairs.
+    await seedRecheck('repair-outage');
+    const outage = fakeProvider((req: SanadStructuredRequest<unknown>) => req.label === 'sanad.cv-translate-repair' ? THROW
+      : { clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) =>
+        ({ clauseId: c.clauseId, text: recheckValues[c.text] + (c.clauseId === repairedId ? ' 99' : '') })) });
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [outage], clock: () => nowMs }, { convId: 'repair-outage', lang: 'en' }),
+      { approved: false, outcome: 'repair_unavailable' });
+    const afterOutage = (await readMaster(db, 'repair-outage'))!;
+    assert.equal(afterOutage.translations!.en!.status, 'pending_review');
+    assert.equal(afterOutage.translations!.en!.repairAttemptedAtMs, undefined, 'an outage does not spend the repair');
+    assert.equal((afterOutage as { translationRequests?: { en?: unknown } }).translationRequests?.en, undefined);
+    const afterOutageRepair = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
+      .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: recheckValues[c.text] })) }));
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [afterOutageRepair], clock: () => nowMs + 1 }, { convId: 'repair-outage', lang: 'en' }),
+      { approved: true, outcome: 'repaired_approved' });
+    assert.deepEqual(afterOutageRepair.calls.map(c => c.label), ['sanad.cv-translate-repair']);
+    // Pending translations that still fail recheck also get their one repair.
+    await seedRecheck('repair-pending');
+    const pendingBad = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
+      .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: recheckValues[c.text] + (c.clauseId === repairedId ? ' 99' : '') })) }));
+    assert((await requestMasterTranslation({ db, providers: [pendingBad] }, { convId: 'repair-pending', lang: 'en' })).ok);
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [repairing], clock: () => nowMs }, { convId: 'repair-pending', lang: 'en' }),
+      { approved: true, outcome: 'repaired_approved' });
+    assert.equal(pendingBad.calls.length, 1); assert.equal(repairing.calls.length, 3);
+    // Hash changes, lease loss and revocation during repair never publish the repaired text.
+    for (const race of ['hash', 'lease', 'revoked'] as const) {
+      const id = `repair-${race}`; await seedRecheck(id);
+      let translationAtRace: unknown;
+      const staleProvider = fakeProvider({ clauses: [] }), originalStructured = repairing.structured.bind(repairing);
+      staleProvider.structured = async req => {
+        staleProvider.calls.push(req);
+        if (req.label === 'sanad.cv-translate-repair') {
+          const ref = db.doc(`sanad_cv_masters/${id}`), before = (await ref.get()).data()!;
+          translationAtRace = before.translations.en;
+          if (race === 'hash') {
+            const changedMaster = structuredClone(recheckMaster);
+            changedMaster.clauses.find(c => c.id === repairedId)!.text += ' اليوم'; changedMaster.version++; finishMaster(changedMaster);
+            await ref.update({ current: changedMaster });
+          } else if (race === 'lease') {
+            await ref.update({ 'translationRequests.en.token': 'another-worker' });
+          } else await db.doc(`${SANAD_FILE_SUBJECTS_COLLECTION}/${before.subjectId}`).set({ revoked: true });
+        }
+        return originalStructured(req);
+      };
+      assert.deepEqual(await ensureMasterTranslation({ db, providers: [staleProvider], clock: () => nowMs }, { convId: id, lang: 'en' }),
+        { approved: false, outcome: race === 'revoked' ? 'subject_revoked' : 'stale_hash' });
+      assert.equal(staleProvider.calls.length, 2);
+      const afterRace = (await db.doc(`sanad_cv_masters/${id}`).get()).data()!;
+      assert.deepEqual(afterRace.translations.en, translationAtRace);
+      assert.equal(afterRace.translationRequests?.en?.token, race === 'lease' ? 'another-worker' : undefined);
+    }
     await seed('pages'); let pageRenders = 0;
     const over = await prepare('pages', { render: async () => { pageRenders++; return { pdf: Buffer.from(tinyPdf()), pages: 2, squeezed: false, overPageLimit: true }; },
       gate: async () => ({ ok: false, pages: 2, problems: ['too_many_pages'], missing: [], extra: [], minFontPt: 10, warnings: [],
