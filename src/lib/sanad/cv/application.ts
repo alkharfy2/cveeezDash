@@ -6,7 +6,7 @@ import { conversationRef, type Conversation } from '../funnel/store';
 import { storeFile, purgeFile, SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { buildJobBrief, jobTextHash, type BriefDeps } from './job-brief';
-import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from './store';
+import { SANAD_CV_MASTERS_COLLECTION, storedMasterDoc } from './store';
 import type { ClauseLang, MasterCv } from './types';
 import { canonical } from './master';
 import { tailorFromMaster, trimForPages, refreshSelection } from './tailor-code';
@@ -94,7 +94,7 @@ export async function readTailored(db: Firestore, applicationId: string, { maste
   const { preparation: _lease, cleanupFileIds: _cleanup, ...record } = stored;
   const [convSnap, masterSnap] = await db.getAll(conversationRef(db, record.convId),
     db.collection(SANAD_CV_MASTERS_COLLECTION).doc(record.convId));
-  const conv = convSnap.data() as Conversation | undefined, doc = masterSnap.data() as MasterDoc | undefined;
+  const conv = convSnap.data() as Conversation | undefined, doc = storedMasterDoc(masterSnap.data());
   const reason = !conv || conv.subjectId !== record.subjectId || conv.purge || conv.state.erasureRequestedAtMs != null
     ? 'subject_unavailable' : conv.state.stoppedAtMs != null ? 'stopped'
     : !doc || doc.subjectId !== record.subjectId || doc.status !== 'approved' || doc.current.hash !== record.masterHash
@@ -129,7 +129,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   const postRef = db.collection('sanad_postings').doc(alloc.sourcePostingId), ref = target(db, alloc.applicationId);
   const [convSnap, masterSnap, postSnap, modelLayerEnabled, reviewConfig] = await Promise.all([convRef.get(), masterRef.get(), postRef.get(),
     readModelLayerEnabled(db), readReviewConfig(db)]);
-  const conv = convSnap.data() as Conversation | undefined, doc = masterSnap.data() as MasterDoc | undefined, post = postSnap.data();
+  const conv = convSnap.data() as Conversation | undefined, doc = storedMasterDoc(masterSnap.data()), post = postSnap.data();
   const master = doc?.current, years = conv?.state.profile?.years ?? null, answers = conv?.state.onboarding?.answers ?? {};
   const subjectId = conv?.subjectId ?? '', token = randomUUID();
   const record: TailoredRecord = { applicationId: alloc.applicationId, allocId, allocVersion: alloc.version, convId: alloc.convId,
@@ -184,7 +184,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     priorReview = old?.review ?? null;
     obsoleteFileIds = [...new Set([...(old?.cleanupFileIds ?? []), ...(old?.preparation?.stagedFileIds ?? []), ...(old?.cv?.fileId ? [old.cv.fileId] : [])])];
     if (canonical(allocInput(currentAlloc.data() as Allocation | undefined)) !== canonical(allocInput(alloc))
-      || canonical(currentMaster.data() ?? null) !== canonical(doc ?? null)
+      || canonical(storedMasterDoc(currentMaster.data()) ?? null) !== canonical(doc ?? null)
       || canonical(conversationInput(currentConv.data() as Conversation | undefined)) !== canonical(conversationInput(conv))
       || canonical(currentPost.data() ?? null) !== canonical(post ?? null)) throw new Error('Application inputs changed');
     // Do not resurrect even a blocked record after the legal purge barrier has gone up.
@@ -349,7 +349,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
         uploaded ? tx.get(db.collection(SANAD_FILES_COLLECTION).doc(uploaded)) : Promise.resolve(null),
       ]);
       if ((latest.data() as Stored | undefined)?.preparation?.token !== token) throw new Error('Stale preparation fence');
-      if (canonical(allocInput(a.data() as Allocation | undefined)) !== canonical(allocInput(alloc)) || canonical(m.data() ?? null) !== canonical(doc ?? null)
+      if (canonical(allocInput(a.data() as Allocation | undefined)) !== canonical(allocInput(alloc)) || canonical(storedMasterDoc(m.data()) ?? null) !== canonical(doc ?? null)
         || canonical(conversationInput(c.data() as Conversation | undefined)) !== canonical(conversationInput(conv))
         || canonical(p.data() ?? null) !== canonical(post ?? null) || subject?.data()?.revoked) finalBlock('inputs_changed');
       if (uploaded && (file?.data()?.status !== 'active' || file.data()?.subjectKey !== subjectId || file.data()?.sha256 !== record.cv?.sha256)) finalBlock('file_unavailable');

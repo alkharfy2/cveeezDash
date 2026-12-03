@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore, Query, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore, Query, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import { validationMaster, validationBrief } from './sanad-cv-validation-helpers';
 import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
 import { prepareApplication, readTailored, SANAD_TAILORED_COLLECTION, applicationContentHash, type ApplicationDeps } from '../sanad/cv/application';
@@ -508,6 +508,30 @@ async function main() {
     await db.doc('sanad_config/tailor').set({ modelLayer: false });
     const disabled = await prepare('model-enabled', { modelProviders: [modelProvider] });
     assert.equal(disabled.status, 'ready'); assert(!disabled.email?.body.segments.some(s => s.kind === 'model')); assert.equal(modelProvider.calls.length, 1);
+    // Dec 3: legacy masters must compare identically at the initial, claim and publication reads.
+    const legacyConv = await seed('legacy-no-activities');
+    const legacyPdf = await storeFile({ db, store: blobStore }, { kind: 'pdf', subjectKey: legacyConv.subjectId,
+      bytes: Buffer.from(tinyPdf()), contentType: 'application/pdf' });
+    assert(!legacyPdf.error);
+    const legacyRef = db.doc('sanad_cv_masters/legacy-no-activities');
+    const legacyFile = (await db.doc(`${SANAD_FILES_COLLECTION}/${legacyPdf.fileId}`).get()).data()!;
+    await legacyRef.update({ pdf: { fileId: legacyPdf.fileId, sha256: legacyFile.sha256, pages: 1, lang: 'en', masterHash: master.hash },
+      'current.sections.activities': FieldValue.delete() });
+    const legacyTranslator = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
+      .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: `ترجمة ${c.text}` })) }));
+    assert.deepEqual(await ensureMasterTranslation({ db, providers: [legacyTranslator], clock: () => nowMs },
+      { convId: 'legacy-no-activities', lang: 'ar' }), { approved: true, outcome: 'auto_approved' });
+    const legacyBefore = await legacyRef.get();
+    assert(!Object.hasOwn(legacyBefore.data()!.current.sections, 'activities'));
+    assert.equal(legacyBefore.data()!.translations.ar.status, 'approved');
+    const legacyReady = await prepare('legacy-no-activities', { buildBrief: async () => ({ ...brief, language: 'ar' }) });
+    assert.equal(legacyReady.status, 'ready'); assert(legacyReady.cv?.fileId); assert(legacyReady.validation?.ok);
+    const legacyAfter = await legacyRef.get();
+    assert.deepEqual(legacyAfter.data(), legacyBefore.data(), 'preparation never writes a legacy normalization to the master');
+    assert(legacyAfter.updateTime!.isEqual(legacyBefore.updateTime!), 'preparation leaves the master write timestamp unchanged');
+    assert.equal((await prepare('legacy-no-activities', { buildBrief: async () => ({ ...brief, language: 'ar' }) })).inputHash,
+      legacyReady.inputHash, 'legacy cached preparation uses the same normalized input shape');
+    assert.deepEqual((await legacyRef.get()).data(), legacyBefore.data());
     console.log('✓ application readiness, approval/hash invalidation, idempotence, concurrent review counting, answers, gate retries, input fences and purges');
   } finally { await db.terminate(); await deleteApp(app); }
 }

@@ -23,9 +23,10 @@ export interface MasterDoc {
 type StoreResult = { ok: true; doc: MasterDoc } | { ok: false;
   error: 'invalid_master' | 'conflict' | 'not_found' | 'stale_hash' | 'missing_pdf' | 'invalid_pdf' | 'subject_mismatch' | 'subject_revoked' };
 /** Read-time compatibility only; no migration, version increment or content hash change. */
-function storedMasterDoc(value: unknown): MasterDoc | undefined {
+export function storedMasterDoc(value: unknown): MasterDoc | undefined {
   const doc = value as MasterDoc | undefined;
-  if (doc?.current?.sections && doc.current.sections.activities === undefined) doc.current.sections.activities = [];
+  if (doc?.current?.sections && doc.current.sections.activities === undefined)
+    return { ...doc, current: { ...doc.current, sections: { ...doc.current.sections, activities: [] } } };
   return doc;
 }
 function ref(db: Firestore, convId: string) {

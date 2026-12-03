@@ -20,7 +20,7 @@ import { readCustomerKill } from '../safety/kill';
 import type { Summary } from '../daily/types';
 import type { Allocation } from '../alloc/types';
 import type { TailoredRecord } from '../cv/application';
-import type { MasterDoc } from '../cv/store';
+import { storedMasterDoc } from '../cv/store';
 import type { Conversation } from '../funnel/store';
 import { MASTER_REMINDERS, masterReminderCurrent } from '../daily/master-reminder-store';
 
@@ -233,7 +233,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               if (!daily.enabled) reason = 'daily_disabled';
               else if (!record || record.convId !== entry.convId || record.ymd !== businessYmd(deps.now())) reason = 'stale_reminder';
               else if (!current || subject?.data()?.revoked || record.subjectId !== current.subjectId
-                || !masterReminderCurrent(current, master.data() as MasterDoc | undefined, sub.data(),
+                || !masterReminderCurrent(current, storedMasterDoc(master.data()), sub.data(),
                   { hash: record.hash, version: record.version }, deps.now())) reason = 'funnel_paused';
             }
             const digestRef = entry.digestId ? db.collection('sanad_digests').doc(entry.digestId)

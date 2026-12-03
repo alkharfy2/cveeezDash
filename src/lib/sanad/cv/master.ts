@@ -79,13 +79,13 @@ const masterSchema = z.object({
   source: z.object({ kinds: z.array(z.enum(['pdf', 'image', 'text', 'voice_transcript'])).min(1), textLayer: z.boolean(), promptVersion: z.string().min(1), truncated: z.boolean().optional() }).strict(),
   reviewRequired: z.boolean(), reviewReasons: z.array(z.enum(['not_verbatim', 'no_text_layer', 'voice_source', 'truncated_intake'])),
 }).strict();
-/** Normalizes legacy missing activities after shape validation, including direct transaction reads.
+/** Validates a detached parsed shape, including legacy masters missing activities.
  * Safe before every persistence boundary; problems contain paths/codes only, never customer text. */
 export function validateMaster(master: MasterCv): string[] {
   const parsed = masterSchema.safeParse(master);
   if (!parsed.success) return parsed.error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`);
-  // Also covers direct Firestore transaction readers before any section iteration.
-  master.sections.activities = parsed.data.sections.activities;
+  // The date regex above validates MasterCv's template-literal date type.
+  master = parsed.data as MasterCv;
   const problems: string[] = [], seen = new Set<string>(), used = new Set<string>();
   const byId = new Map(master.clauses.map(c => [c.id, c]));
   for (const c of master.clauses) {

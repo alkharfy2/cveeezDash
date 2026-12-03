@@ -14,7 +14,7 @@ import type { Summary } from '../daily/types';
 import { summaryHasContent } from '../daily/summary-store';
 import { readDailyConfig } from '../daily/config';
 import { businessYmd } from '@/lib/tz';
-import type { MasterDoc } from '../cv/store';
+import { storedMasterDoc } from '../cv/store';
 import { MASTER_REMINDERS, MASTER_REMINDER_MAX_PER_HASH, MASTER_REMINDER_VERSIONS, masterReminderCurrent, masterReminderId } from '../daily/master-reminder-store';
 import { resolveSanadRuntime } from '../config';
 import { readCustomerKill } from '../safety/kill';
@@ -186,7 +186,7 @@ export async function commitTurn(db: Firestore, input: {
       reminderAllowed = !old.exists && reminderCount < MASTER_REMINDER_MAX_PER_HASH && daily.enabled && runtime.enabled && !runtime.killed && !runtime.dryRun
         && !killed && !subject.data()?.revoked
         && reminder.reminderId === masterReminderId(input.convId, businessYmd(input.nowMs))
-        && masterReminderCurrent(doc, master.data() as MasterDoc | undefined, subscription.data(), reminder, input.nowMs)
+        && masterReminderCurrent(doc, storedMasterDoc(master.data()), subscription.data(), reminder, input.nowMs)
         && (doc.transport === 'sim' || (!!g && g.sanad?.owner === 'sanad' && !g.optedOut && !g.sanad?.stopped
           && g.sanad?.stopRequestedAtMs == null && g.sanad?.stopInboundAtMs == null
           && g.sanad?.erasureRequestedAtMs == null && g.sanad?.erasureInboundAtMs == null

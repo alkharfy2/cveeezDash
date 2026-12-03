@@ -1,3 +1,4 @@
+import { storedMasterDoc } from '../cv/store';
 import { FieldPath } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import { cairoAt, isWorkingDay } from '../alloc/config';
@@ -34,7 +35,7 @@ export async function runMasterReminders(deps: FunnelTurnDeps, opts: {
   for (const row of page.docs) {
     if (Date.now() - started >= (opts.budgetMs ?? 5000)) break;
     after = row.id;
-    const current = row.data().current;
+    const current = storedMasterDoc(row.data())?.current;
     if (typeof current?.hash !== 'string' || !/^[a-f0-9]{64}$/.test(current.hash) || !Number.isSafeInteger(current.version)) continue;
     try {
       const conv = (await deps.db.doc(`sanad_conversations/${row.id}`).get()).data() as Conversation | undefined;

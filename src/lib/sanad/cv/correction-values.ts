@@ -1,5 +1,5 @@
 import { resolvePlace } from '../jobs/places';
-import type { ClauseLang } from './types';
+import type { ClauseKind, ClauseLang } from './types';
 import { collapseText, normalizeVerbatim } from './verbatim';
 
 /** Conservative bilingual pairs from jobs/places.ts. Its alias groups also contain DIFFERENT
@@ -32,6 +32,17 @@ const places: readonly (readonly [string, string])[] = [
 export function otherScript(text: string, lang: ClauseLang): boolean {
   const ar = /(?=\p{Script=Arabic})\p{L}/u.test(text), en = /(?=\p{Script=Latin})\p{L}/u.test(text);
   return lang === 'en' ? ar && !en : en && !ar;
+}
+
+const LATIN_NAME_KINDS = new Set<ClauseKind>(['skill', 'cert_name', 'course_name', 'course_provider', 'activity_name',
+  'activity_organization', 'exp_company', 'edu_institution', 'project_name', 'link', 'email', 'language_name']);
+
+/** Names/tools may be supplied literally in Latin on an Arabic CV; prose still needs the slot's language. */
+export function correctionLanguageMismatch(text: string, lang: ClauseLang, kind: ClauseKind): boolean {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  const latinName = lang === 'ar' && LATIN_NAME_KINDS.has(kind) && letters.length > 0
+    && letters.every(letter => /\p{Script=Latin}/u.test(letter));
+  return !latinName && otherScript(text, lang);
 }
 
 function duration(text: string, lang: ClauseLang): string | null {

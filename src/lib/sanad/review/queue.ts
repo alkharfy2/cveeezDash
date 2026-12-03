@@ -6,7 +6,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { allocationDisplayText } from '../alloc/presentation';
 import type { Allocation } from '../alloc/types';
 import { SANAD_TAILORED_COLLECTION, type TailoredRecord } from '../cv/application';
-import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from '../cv/store';
+import { SANAD_CV_MASTERS_COLLECTION, storedMasterDoc } from '../cv/store';
 import { reviewCustomerLabels, tailoredRecord } from '../cv/tailor-review';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import { inSample, type ReviewConfig } from './config';
@@ -48,7 +48,7 @@ export async function reviewDetail(db: Firestore, applicationId: string, access?
     db.doc(`sanad_postings/${record.postingId}`).get(), db.collection(SANAD_CV_MASTERS_COLLECTION).doc(record.convId).get(),
     db.doc(`sanad_vacancies/${record.vacancyId}`).get()]);
   if (!view) return null;
-  const p = post.data(), m = master.data() as MasterDoc | undefined;
+  const p = post.data(), m = storedMasterDoc(master.data());
   if (p?.synthetic === true || vacancy.data()?.synthetic === true) return null;
   // A detail view may issue a PDF link; this records access to the detail, not a PDF download.
   // Await persistence before returning any customer content to the route.
