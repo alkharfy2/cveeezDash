@@ -86,7 +86,7 @@ export const SANAD_ENTRY_POINTS: readonly {
   { path: 'src/app/api/sanad/sim/action/route.ts', kind: 'api', guard: 'admin', methods: ['POST'],
     note: 'Authenticated admins activate, return, configure and reset only their own simulator conversations.' },
   { path: 'src/app/api/sanad/qa/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
-    note: 'QA batches: revocation-checked admin operator OR the constant-time CRON_SECRET bearer (server-side runs); debug details only with the secret; archive results are codes/counts only; correction cases use private throwaway simulator conversations.' },
+    note: 'QA batches: revocation-checked admin operator OR constant-time CRON_SECRET bearer; single archive debug or twin requires secret (mutually exclusive), neither artifact is stored/logged. Archive storage is codes/counts only; fuzz allows 1–20 seeded synthetic cases, returns failure artifacts, stores codes + seed/index only; correction uses private throwaway simulator conversations.' },
   { path: 'src/app/dashboard/sanad/sim/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
     note: 'All simulator data flows through admin APIs with apiFetch; no browser Firebase data access.' },
   {

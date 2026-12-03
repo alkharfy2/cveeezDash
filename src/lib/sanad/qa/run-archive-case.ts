@@ -11,6 +11,7 @@ import { sanadLog } from '../redact';
 import { archiveGateDebug, archiveTaskHash, redactArchiveMeasurement, type ArchiveMeasurement } from './archive-privacy';
 import { ArchiveFileError, downloadArchiveFile } from './archive-files';
 import { qaProviders } from './providers';
+import { measureTwin } from './run-twin';
 
 export interface ArchivePipeline {
   download: typeof downloadArchiveFile; prepare: typeof prepareInboundFile;
@@ -24,12 +25,13 @@ const productionPipeline: ArchivePipeline = { download: downloadArchiveFile, pre
  * The native master is the only review variant that buildMaster produces in this tree; translation needs
  * a separate human-approved flow, so QA never silently translates or approves customer content. */
 export async function measureArchiveCase(input: { taskHash: string; oldCvUrls: unknown; publicBase: string;
-  extractionDeps: Omit<ExtractDeps, 'readFile'>; models: string[] }, pipeline = productionPipeline) {
+  extractionDeps: Omit<ExtractDeps, 'readFile'>; models: string[]; twin?: boolean }, pipeline = productionPipeline) {
   const started = Date.now();
   const raw: ArchiveMeasurement = { fileKind: 'unknown', sourcePages: 0, error: 'none', extraction: 'not_run',
     models: input.models, variants: [], verbatimDiagnostics: {},
     timings: { downloadMs: 0, extractMs: 0, renderMs: 0, gateMs: 0, totalMs: 0 } };
   let bytes: Uint8Array | undefined;
+  let twin: Awaited<ReturnType<typeof measureTwin>> | { error: 'twin_failed' } | undefined;
   let phase: 'download' | 'extract' | 'render' | 'gate' = 'download';
   async function timed<T>(name: keyof ArchiveMeasurement['timings'], fn: () => Promise<T>): Promise<T> {
     const at = Date.now(); try { return await fn(); } finally { raw.timings[name] += Date.now() - at; }
@@ -55,6 +57,11 @@ export async function measureArchiveCase(input: { taskHash: string; oldCvUrls: u
         identifiers: expectedPrintedIdentifiers(master, selection, lang), labels: presetLabels(lang), maxPages: MASTER_REVIEW_MAX_PAGES }));
       raw.variants.push({ name: lang === 'en' ? 'master-en' : 'master-ar', gate });
       if (!gate.ok) raw.error = 'gate_failed';
+      if (input.twin) {
+        // The recorder only ever sees synthetic PDF bytes; real gate diagnostics stay private.
+        try { twin = await measureTwin(master, gate, pipeline); }
+        catch { twin = { error: 'twin_failed' }; }
+      }
     }
   } catch (error) {
     raw.error = error instanceof ArchiveFileError ? error.code : phase === 'render' ? 'render_failed'
@@ -65,10 +72,10 @@ export async function measureArchiveCase(input: { taskHash: string; oldCvUrls: u
     raw.timings.totalMs = Date.now() - started;
   }
   const result = redactArchiveMeasurement(input.taskHash, raw);
-  return { result, debug: archiveGateDebug(raw.variants) };
+  return { result, debug: archiveGateDebug(raw.variants), ...(twin ? { twin } : {}) };
 }
 
-export async function runArchiveCase(db: Firestore, taskId: string, salt: string) {
+export async function runArchiveCase(db: Firestore, taskId: string, salt: string, twin = false) {
   const taskHash = archiveTaskHash(taskId, salt), models: string[] = [];
   const task = await db.collection('tasks').doc(taskId).get();
   if (!task.exists) {
@@ -80,7 +87,7 @@ export async function runArchiveCase(db: Firestore, taskId: string, salt: string
   const providers = qaProviders(db, process.env, model => { models.push(model); });
   const measured = await measureArchiveCase({ taskHash, oldCvUrls: task.data()?.oldCvUrls,
     publicBase: process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.trim() ?? '',
-    extractionDeps: { providers, env: process.env }, models });
+    extractionDeps: { providers, env: process.env }, models, twin });
   sanadLog.info('qa', 'archive_complete', measured.result);
   return measured;
 }
