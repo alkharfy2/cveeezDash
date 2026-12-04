@@ -7,6 +7,7 @@ import type { DispatchDeps } from '../sanad/gateway/dispatch';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { storeFile, revokeFile } from '../sanad/storage/files';
 import { newSubjectId } from '../sanad/funnel/ids';
+import { CONSENT_NOTICE_V1 } from '../sanad/funnel/copy';
 import { dailyFixture, env as dailyEnv } from './sanad-daily-fixtures';
 
 async function main() {
@@ -17,7 +18,7 @@ async function main() {
   await db.doc('sanad_test/warmup').get();
   const { dispatchSanadOutbox: dispatch, outboxCairoDay } = await import('../sanad/gateway/dispatch');
   const { recordSanadAck, markSessionInflight } = await import('../sanad/gateway/acks');
-  const { gatewayInboundId } = await import('../sanad/gateway/ids');
+  const { gatewayInboundId, gatewayMessageRef } = await import('../sanad/gateway/ids');
   const { textHash } = await import('../sanad/gateway/ownership');
   {
     const name = 'PDF delivered and acked before cover dispatch still sends the cover text';
@@ -211,11 +212,23 @@ async function main() {
       assert.equal((await offered.conv.get()).data()?.state.master.offered, undefined, 'D2-dry-run-has-no-offer');
       await offered.entry.update({ status: 'queued', mirroredAtMs: null });
       await offered.run();
-      assert.deepEqual((await offered.conv.get()).data()?.state.master.offered, { version: 2, hash: 'v2', sentAtMs: clock }, 'D2-offer-from-sent-marker');
+      assert.deepEqual((await offered.conv.get()).data()?.state.master.offered, { version: 2, hash: 'v2', sentAtMs: clock,
+        messageRef: gatewayMessageRef(session, (await offered.data()).providerMessageId, env) }, 'D2-offer-from-sent-marker');
       const sent = documentSends.find(x => Buffer.from(x.data, 'base64').equals(real.bytes))!;
       assert.deepEqual(Buffer.from(sent.data, 'base64'), real.bytes); assert(!('url' in sent));
       assert.equal(sent.filename, 'Sanad-CV.pdf'); assert.equal(sent.mimetype, 'application/pdf');
       assert.equal(mirrors.at(-1)!.entry.document?.caption, sent.caption);
+      const notice = await seed({ text: CONSENT_NOTICE_V1 });
+      const pendingNotice = { atMs: clock - 100, inboundId: 'turn' };
+      await notice.conv.update({ 'state.processingNotice': pendingNotice });
+      await notice.run();
+      assert.deepEqual((await notice.conv.get()).data()?.state.processingNotice, { ...pendingNotice, sentAtMs: clock,
+        messageRef: gatewayMessageRef(session, (await notice.data()).providerMessageId, env) }, 'consent-notice-delivery-bound-to-message');
+      // A delayed outbound from a superseded notice must not replace the current question's reference.
+      const superseded = await seed({ text: CONSENT_NOTICE_V1, turnKey: 'older-turn' });
+      await superseded.conv.update({ 'state.processingNotice': pendingNotice });
+      await superseded.run();
+      assert.deepEqual((await superseded.conv.get()).data()?.state.processingNotice, pendingNotice);
       // D4 mutate only after readFileForSubject has returned, at the final runtime refresh.
       for (const revocation of ['file', 'subject', 'subject_changed'] as const) {
         const raced = await seedDocument(), sendsBefore = sendCount;

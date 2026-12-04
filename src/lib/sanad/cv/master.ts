@@ -9,7 +9,10 @@ import { MasterWireSchema } from './wire';
 
 export function validContact(kind: ClauseKind, text: string): boolean {
   if (kind === 'email') return parseMailbox(text) !== null;
-  if (kind === 'phone') return /^[+\d\s().-]+$/.test(normalizeDigits(text)) && /^(?:\D*\d){8,15}\D*$/.test(normalizeDigits(text));
+  if (kind === 'phone') {
+    const normalized = normalizeDigits(text.normalize('NFKC')).replace(/[\u2010-\u2015\u2212]/gu, '-');
+    return /^[+\d\s().-]+$/.test(normalized) && /^(?:\D*\d){8,15}\D*$/.test(normalized);
+  }
   if (kind === 'link') {
     if (!/^(?:https?:\/\/|(?:[a-z\d-]+\.)+[a-z]{2,}(?:[/:?#]|$))/i.test(text) || /\s/.test(text)) return false;
     try { const url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);

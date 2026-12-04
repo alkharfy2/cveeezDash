@@ -137,7 +137,28 @@ const complaints = list('انتو نصابين · الخدمه وحشه · ان�
 export const complaintRequest = (text: string): boolean => text.trim().length < 160 && phrase(text, complaints);
 
 const paidClaims = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · انا دفعت · انا حولت · تم التحويل');
-export const paymentClaim = (text: string): boolean => text.trim().length < 80 && !negativeMarker.test(text) && exact(text, paidClaims);
+/** Past-tense "I paid/transferred", with optional object suffixes and و/ف. */
+const paidVerbRe = /^(?:و|ف)?(?:دفعت|حولت|سددت)(?:ها|ه|هم|لكم|لك|ليكم)?$/u;
+/** "Sent" only counts as payment next to a money word ("بعت الفلوس"), never alone ("بعت الـ CV"). */
+const sentVerbRe = /^(?:و|ف)?(?:بعت|بعتت|ارسلت|رسلت)(?:ها|ه|هم|لكم|لك|ليكم)?$/u;
+const moneyWords = new Set(list('فلوس · مبلغ · اشتراك · قيمه · تحويل · دفع · جنيه · ج'));
+const paymentFillers = new Set([...moneyWords, ...list(
+  'تم · خلصت · علي · ع · عن · طريق · ب · انستاباي · انستا · باي · instapay · insta · pay · فودافون · كاش · vodafone · cash · '
+  + 'فوري · بنك · بنكي · حساب · حسابكم · حسابك · رقم · دلوقتي · حالا · الحين · خلاص · تمام · يا · فندم · انا · لكم · ليكم · '
+  + 'ليك · لك · من · شويه · بس · اهو · كده · حاضر · و · والحمد · الحمد · لله')]);
+/** A bounded payment statement: a past pay verb (or "sent" + money, or "تم/خلصت" + transfer) and only
+ * payment words around it. Questions, negations («مش حولت»), futures («هحول») and conditionals fail. */
+export const paymentClaim = (text: string): boolean => {
+  if (text.trim().length >= 80 || negativeMarker.test(text) || /[?؟]/u.test(text)) return false;
+  if (exact(text, paidClaims)) return true;
+  const tokens = normalizeLoose(text.replace(/لو\s*سمحت|من\s*فضلك/gu, ' ')).split(' ').filter(Boolean)
+    .map(t => t.replace(/^(?:و|ف|ب)(?=(?:فلوس|مبلغ|تحويل|انستاباي|فودافون|كاش|بنك)$)/u, ''));
+  if (!tokens.length || tokens.length > 12) return false;
+  const money = tokens.some(t => moneyWords.has(t));
+  const verb = tokens.some(t => paidVerbRe.test(t)) || (money && tokens.some(t => sentVerbRe.test(t)))
+    || (tokens.some(t => t === 'تم' || t === 'خلصت') && tokens.some(t => t === 'تحويل' || t === 'دفع'));
+  return verb && tokens.every(t => paidVerbRe.test(t) || sentVerbRe.test(t) || paymentFillers.has(t) || /^\p{N}+$/u.test(t));
+};
 
 const jobPostWords = list('مطلوب · وظيفه · وظائف · فرصه عمل · فرصه شغل · للتقديم · التقديم · ارسال السيره الذاتيه · ابعت cv · ارسل cv · hiring · we are hiring · vacancy · job opening · required · requirements · apply · send your cv · send cv · المتطلبات · الشروط');
 export function looksLikeJobPost(text: string): boolean {
@@ -212,6 +233,7 @@ const menuLabels = [
   list('إعفاء مؤقت · خلال شهر'), list('مؤجل · أكتر من شهر'), list('مش منطبق عليّا'),
 ];
 export function menuChoice(text: string): 1 | 2 | 3 | 4 | 5 | null {
+  if (negativeMarker.test(text)) return null;
   const raw = text.trim();
   const keycap = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣'].indexOf(raw);
   if (keycap >= 0) return (keycap + 1) as 1 | 2 | 3 | 4 | 5;
@@ -224,17 +246,20 @@ export function menuChoice(text: string): 1 | 2 | 3 | 4 | 5 | null {
 const yes = list('موافق · موافقه · اوافق · انا موافق · موافق جدا · نعم · ايوه · ايوا · اه · ايوه موافق · اه موافق · تمام موافق · ok · okay · yes · agree · i agree · 1 · 1 موافق');
 const no = list('2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق');
 export function yesNo(text: string): 'yes' | 'no' | null {
+  if (negativeMarker.test(text)) return null;
   return exact(text, yes) ? 'yes' : exact(text, no) ? 'no' : null;
 }
 const confirm = list('1 · صح · صحيح · مظبوط · مضبوط · تمام · تمام كده · كله صح · صح كده · ايوه · ايوا · اه · نعم · yes · ok · okay · اوك');
 const edit = list('2 · عدل · تعديل · عايز اعدل · لا · لاء · لأ · غلط · مش صح · no');
 export function cardReply(text: string): 'confirm' | 'edit' | null {
+  if (negativeMarker.test(text)) return null;
   if (text.trim() === '👍') return 'confirm';
   const choice = menuChoice(text);
   return choice === 1 || exact(text, confirm) ? 'confirm' : choice === 2 || exact(text, edit) ? 'edit' : null;
 }
 /** The master menu uses «تمام», while the profile card's numbered label is «صح». */
 export function masterReply(text: string): 'confirm' | 'edit' | null {
+  if (negativeMarker.test(text)) return null;
   return exactText(text) === '1 تمام' ? 'confirm' : cardReply(text);
 }
 const done = list('1 · خلاص · خلصت · بس كده · كده خلاص · تمام · done · بس');
@@ -247,7 +272,11 @@ const prices = list('بكام · السعر · الاسعار · سعر الاش
 const how = list('ازاي · بيشتغل ازاي · بتشتغل ازاي · ازاي بيشتغل · بتقدم ازاي · ازاي بتقدموا · يعني ايه · ايه هو سند · ايه سند · how does it work');
 const courtesy = list('شكرا · شكرا جزيلا · الف شكر · متشكر · متشكره · تسلم · تسلمي · تسلم ايدك · ربنا يخليك · ربنا يباركلك · تمام · تمام كده · اوك · ok · okay · حاضر · ماشي · طيب');
 const courtesyEmoji = new Set(['👍', '🙏', '❤️', '👌', '✅']);
-export const isCourtesy = (text: string): boolean => courtesyEmoji.has(text.trim()) || exact(text, courtesy);
+export const isCourtesy = (text: string): boolean => courtesyEmoji.has(text.trim()) || exact(text, courtesy)
+  || list('جدا · اوي · قوي').some(suffix => {
+    const value = exactText(text);
+    return value.endsWith(` ${suffix}`) && exact(value.slice(0, -suffix.length).trim(), courtesy);
+  });
 const acknowledgement = list('تمام · ماشي · اوك · ok · حاضر · طيب');
 export const isAcknowledgement = (text: string): boolean => exact(text, acknowledgement);
 const cvEditVerbRe = /^(?:و|ف)?(?:اعدل|عدل|عدلي|اعدلي|اعدللي|نعدل|تعدل|تعدلي|تعدللي|يتعدل|اغير|نغير|تغير|تغيري|صحح|اصحح|نصحح|تصحح)(?:ه|ها|هم|لي)?$|^(?:و|ف|ل|ب)?(?:تعديل|تغيير|تصحيح)(?:ه|ها|ات)?$/u;
@@ -261,13 +290,14 @@ export function cvEditRequest(text: string): boolean {
   const tokens = addTokens(trimmed);
   const loose = tokens.join(' ');
   const hasVerb = tokens.some((t) => cvEditVerbRe.test(t) || editOrDeleteVerbRe.test(t) || addVerbRe.test(t));
-  const hasObject = tokens.some((t) => cvEditObjectRe.test(t) || sectionForToken(t) || correctionFields.has(t)) || cvEditAttachedSiFiRe.test(loose);
+  const hasObject = tokens.some((t) => cvEditObjectRe.test(t) || sectionForToken(t) || correctionField(t)) || cvEditAttachedSiFiRe.test(loose);
   return hasVerb && hasObject || correctionIntentOnly(text) !== null;
 }
 
 export type AddGuideSection = 'experience' | 'course' | 'activity' | 'certification' | 'skill' | 'education' | 'project' | 'language' | 'generic';
 
-const addVerbRe = /^(?:و|ف)?(?:اضيف|ضيف|نضيف|تضيف|هضيف|بضيف|اضيفلي|ضيفلي|تضيفلي|اضافه|زود|ازود|نزود|تزود|هزود|زودلي|ازودلي|تزودلي|حط|احط|نحط|تحط|هحط|حطلي|احطلي|تحطلي|add)$/u;
+// Egyptian object suffixes still describe intent, not the missing section's facts.
+const addVerbRe = /^(?:و|ف)?(?:اضيف|ضيف|نضيف|تضيف|هضيف|بضيف|اضيفلي|ضيفلي|تضيفلي|اضافه|زود|ازود|نزود|تزود|هزود|زودلي|ازودلي|تزودلي|حط|احط|نحط|تحط|هحط|حطلي|احطلي|تحطلي|add)(?:ه|ها|هم)?$/u;
 const addSectionAliases: readonly (readonly [AddGuideSection, readonly string[]])[] = [
   ['experience', ['خبره', 'خبرات', 'خبرتي', 'خبراتي', 'شغل', 'شغلي', 'شغلانه', 'وظيفه', 'وظايف', 'وظيفتي', 'عمل', 'عملي', 'experience', 'experiences', 'job', 'jobs', 'work']],
   ['course', ['دوره', 'دورات', 'دورتي', 'كورس', 'كورسات', 'كورسي', 'course', 'courses']],
@@ -285,13 +315,15 @@ const addSectionLookup = new Map<string, AddGuideSection>(
 const addFillers = new Set([
   'عاوز', 'عايز', 'عاوزه', 'عايزه', 'محتاج', 'محتاجه', 'ابغي', 'نفسي', 'حابب', 'حابه',
   'ممكن', 'ياريت', 'يا', 'ريت', 'فندم', 'لو', 'سمحت', 'سمحتي', 'من', 'فضلك',
-  'جديد', 'جديده', 'تاني', 'تانيه', 'اخر', 'اخري', 'اضافي', 'اضافيه', 'سابق', 'سابقه', 'قديم', 'قديمه',
+  'جديد', 'جديده', 'حديث', 'حديثه', 'recent', 'تاني', 'تانيه', 'اخر', 'اخري', 'اضافي', 'اضافيه', 'سابق', 'سابقه', 'قديم', 'قديمه',
   'عمليه', 'تدريبيه', 'شخصيه', 'انا', 'اني', 'لي', 'ليا', 'عندي', 'علي', 'في', 'عن', 'ال',
   'ده', 'دي', 'دول', 'كمان', 'برضو', 'برضه', 'بس', 'هنا', 'دلوقتي', 'بقي',
   'cv', 'سيره', 'ذاتيه', 'سيرتي', 'ملف', 'ملفي', 'بتاعي', 'بتاعتي',
   'i', 'want', 'to', 'need', 'can', 'would', 'like', 'please', 'a', 'an', 'the', 'my', 'new', 'another', 'more', 'in', 'on', 'for',
 ]);
 const editOrDeleteVerbRe = /^(?:و|ف)?(?:غير|اغير|نغير|تغير|تغيير|عدل|اعدل|نعدل|تعدل|تعديل|صحح|اصحح|تصحيح|بدل|ابدل|امسح|مسح|احذف|حذف|شيل|اشيل|الغي|الغاء|change|edit|replace|update|fix|delete|remove)$/u;
+const isAddFiller = (token: string): boolean => addFillers.has(token)
+  || /^[وف]/u.test(token) && addFillers.has(token.slice(1));
 
 function addTokens(text: string): string[] {
   return normalizeLoose(text)
@@ -325,7 +357,7 @@ export function addIntentOnly(text: string): AddGuideSection | null {
       if (!section || (section === 'generic' && matched !== 'generic')) section = matched;
       continue;
     }
-    if (!addFillers.has(token)) return null;
+    if (!isAddFiller(token)) return null;
   }
   return hasVerb ? section ?? 'generic' : null;
 }
@@ -338,7 +370,7 @@ export function bareSectionIntentOnly(text: string): AddGuideSection | null {
   for (const token of tokens) {
     const matched = sectionForToken(token);
     if (matched) { if (!section || section === 'generic') section = matched; }
-    else if (!addFillers.has(token)) return null;
+    else if (!isAddFiller(token)) return null;
   }
   return section;
 }
@@ -350,10 +382,13 @@ export function correctionIntentOnly(text: string): AddGuideSection | null {
   if (negativeMarker.test(text) || phrase(text, cvEditNegation)) return null;
   const tokens = addTokens(text);
   if (!tokens.length || tokens.length > 40) return null;
-  if (!tokens.some(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t)) && !tokens.some(t => sectionForToken(t) || correctionFields.has(t))) return null;
-  return tokens.every(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t) || addFillers.has(t) || sectionForToken(t) || correctionFields.has(t) || cvEditObjectRe.test(t)) ? 'generic' : null;
+  if (!tokens.some(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t)) && !tokens.some(t => sectionForToken(t) || correctionField(t))) return null;
+  return tokens.every(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t) || isAddFiller(t) || sectionForToken(t) || correctionField(t) || cvEditObjectRe.test(t)) ? 'generic' : null;
 }
 const correctionFields = new Set(list('تاريخ · تواريخ · اسم · اسمي · مسمي · وظيفي · رقم · تليفون · تليفوني · تلفون · موبايل · موبايلي · ايميل · ايميلي · عنوان · عنواني · صوره · صورتي · date · name · title · phone · email'));
+function correctionField(token: string): boolean {
+  return correctionFields.has(token) || correctionFields.has(token.replace(/^(?:[وفبل]?ال)/u, ''));
+}
 
 /** Detects which section guide to show when an ADD correction (or placeholder item) failed. */
 export function addSectionHint(text: string): AddGuideSection | null {
@@ -378,7 +413,7 @@ export function addSectionHint(text: string): AddGuideSection | null {
       if (!section || (section === 'generic' && matched !== 'generic')) section = matched;
       continue;
     }
-    if (!addFillers.has(token)) return null;
+    if (!isAddFiller(token)) return null;
   }
   return section && section !== 'generic' ? section : null;
 }

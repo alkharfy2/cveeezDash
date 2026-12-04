@@ -31,7 +31,7 @@ export async function runMasterReminders(deps: FunnelTurnDeps, opts: {
   if (opts.onlyConvId) query = query.where(FieldPath.documentId(), '==', opts.onlyConvId);
   else if (typeof cursor === 'string') query = query.startAfter(cursor);
   const page = await query.get();
-  let after: string | null = null;
+  let after: string | null = typeof cursor === 'string' ? cursor : null;
   for (const row of page.docs) {
     if (Date.now() - started >= (opts.budgetMs ?? 5000)) break;
     after = row.id;
@@ -55,14 +55,17 @@ export async function runMasterReminders(deps: FunnelTurnDeps, opts: {
           workId: null, messageDocId: null, storedFileId: null } } : {}),
       });
       if (result.status === 'ok' && result.replies.length) counts.queued++;
+      if (result.status === 'busy' || result.status === 'disabled') counts.failed++;
     } catch (error) {
       counts.failed++; sanadLog.error('daily:master-reminder', 'turn failed', { convId: row.id, ...safeErrorDetail(error) });
     }
   }
   if (!opts.onlyConvId) {
     const finished = page.empty || (after === page.docs.at(-1)?.id && page.size < 200);
-    // A failed turn keeps the day open so a later tick retries it.
-    await cursorRef.set({ ymd, after: finished ? null : after, complete: finished && counts.failed === 0 });
+    // Remember failures across pages. Only a full clean pass can seal the day.
+    const failedInPass = counts.failed > 0 || (run?.ymd === ymd && run.failedInPass === true);
+    await cursorRef.set({ ymd, after: finished ? null : after, complete: finished && !failedInPass,
+      failedInPass: !finished && failedInPass });
   }
   return counts;
 }

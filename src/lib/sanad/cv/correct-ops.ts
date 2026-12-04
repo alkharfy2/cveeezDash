@@ -42,8 +42,8 @@ const PLACEHOLDER_NOUNS = new Set([
 ]);
 
 const PLACEHOLDER_MODIFIERS = new Set([
-  'جديد', 'جديده', 'تاني', 'تانيه', 'اخر', 'اخري', 'اضافي', 'اضافيه', 'تدريبيه', 'تدريبي', 'عمليه', 'عملي',
-  'new', 'another', 'more', 'additional', 'placeholder', 'example',
+  'جديد', 'جديده', 'حديث', 'حديثه', 'تاني', 'تانيه', 'اخر', 'اخري', 'اضافي', 'اضافيه', 'تدريبيه', 'تدريبي', 'عمليه', 'عملي',
+  'new', 'recent', 'another', 'more', 'additional', 'placeholder', 'example',
 ]);
 
 export function isGenericItemPlaceholder(text: string): boolean {
@@ -153,10 +153,45 @@ function matchesFieldReference(message: string, reference: string): boolean {
   // and the reference must still start and end at normalized word boundaries.
   return prefixes.some(prefix => message.includes(` ${prefix}${ref} `));
 }
+/** Specific owning names outrank a shared title or repeated duty. A preservation
+ * instruction is never evidence that its item should be edited. Works across item sections. */
+function correctionOwners(master: MasterCv, correction: string) {
+  const slots = clauseSlots(master.sections), message = ` ${normalizeVerbatim(correction)} `;
+  const selected = new Map<string, { names: Set<string>; owners: Set<string> }>(), preserved = new Set<string>();
+  for (const slot of slots.filter(s => /\.(?:company|institution|organization|provider|issuer|name|title)$/u.test(s.section))) {
+    const [parent, item] = slot.section.split('.');
+    if (!item) continue;
+    for (const id of slot.ids) {
+      const name = normalizeVerbatim(master.clauses.find(c => c.id === id)?.text ?? '');
+      if (!name || !message.includes(` ${name} `)) continue;
+      const key = `${parent}.${item}`;
+      if (message.includes(` leave ${name} unchanged `) || message.includes(` keep ${name} unchanged `)
+        || message.includes(` سيب ${name} زي ما هو `) || message.includes(` متغيرش ${name} `)) {
+        preserved.add(key); continue;
+      }
+      const candidates = selected.get(parent) ?? { names: new Set<string>(), owners: new Set<string>() };
+      candidates[/\.(?:name|title)$/u.test(slot.section) ? 'names' : 'owners'].add(key);
+      selected.set(parent, candidates);
+    }
+  }
+  return {
+    allows(section: string) {
+      const [parent, item] = section.split('.'), key = `${parent}.${item}`;
+      if (preserved.has(key)) return false;
+      const candidates = selected.get(parent);
+      if (!candidates) return true;
+      const shared = [...candidates.owners].filter(id => candidates.names.has(id));
+      const ids = shared.length ? new Set(shared) : candidates.owners.size ? candidates.owners : candidates.names;
+      return ids.has(key);
+    },
+    local: /\bonly\b|\b(?:leave|keep)\b.+\bunchanged\b|فقط|بس|متغيرش|زي ما هو/u.test(message),
+  };
+}
 export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], correction: string): boolean {
   if (correctionItemMissing(master, correction)) return false;
   const message = ` ${normalizeVerbatim(correction)} `, check = verbatimChecker(correction, !!correction.trim());
   const slots = clauseSlots(master.sections);
+  const owners = correctionOwners(master, correction);
   const mentions = (id: string) => {
     const text = normalizeVerbatim(master.clauses.find(c => c.id === id)?.text ?? '');
     return !!text && message.includes(` ${text} `);
@@ -173,6 +208,10 @@ export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], co
     && slots.some(s => s.ids.includes(op.clauseId) && /\.(?:title|name)$/u.test(s.section)))
     .flatMap(op => op.op === 'delete' ? itemSlots(op.clauseId).flatMap(s => s.ids) : []));
   return ops.every(op => {
+    const section = op.op === 'add' ? op.section : slots.find(s => s.ids.includes(op.clauseId))?.section;
+    // New items have no existing owner; their sequential references are checked on application.
+    if (section?.split('.').length === 3 && slots.some(s => s.section.startsWith(section.split('.').slice(0, 2).join('.') + '.'))
+      && !owners.allows(section)) return false;
     if (op.op === 'add') return true;
     const target = master.clauses.find(c => c.id === op.clauseId);
     if (!target) return true; // Invalid ids are rejected by the operation validator.
@@ -220,6 +259,28 @@ export function renderCorrectionChanges(changes: string[]): string {
   return [...changes.slice(0, 5), ...(changes.length > 5 ? [`و ${changes.length - 5} تعديلات تانية`] : [])].join('\n');
 }
 export interface CorrectionLanguageAsk { text: string; lang: ClauseLang }
+/** Deduplicate complete new-item groups, not their individual fields: two jobs
+ * may legitimately share a title while having different companies or dates. */
+function uniqueCorrectionOps(ops: CorrectionOp[]): CorrectionOp[] {
+  const seen = new Set<string>(), result: CorrectionOp[] = [];
+  const keyOf = (op: CorrectionOp) => JSON.stringify(op.op === 'add' ? [op.op, op.section, op.kind, op.text, op.after]
+    : op.op === 'replace' ? [op.op, op.clauseId, op.text] : [op.op, op.clauseId]);
+  for (let i = 0; i < ops.length;) {
+    const first = ops[i++], group = [first];
+    if (first.op === 'add' && canCreateItem(first.section, first.kind)) {
+      while (i < ops.length) {
+        const next = ops[i];
+        if (next.op !== 'add' || !next.section.startsWith(`${first.section}.`)) break;
+        group.push(next); i++;
+      }
+    }
+    const fields = new Set<string>();
+    const unique = group.filter(op => { const key = keyOf(op); if (fields.has(key)) return false; fields.add(key); return true; });
+    const key = JSON.stringify(unique.map(keyOf));
+    if (!seen.has(key)) { seen.add(key); result.push(...unique); }
+  }
+  return result;
+}
 function slotLanguage(master: MasterCv, section: string, kind: ClauseKind, after?: string): ClauseLang | null {
   const slots = clauseSlots(master.sections), slot = slots.find(s => s.section === section);
   const ids = after ? [after] : slot?.ids.length ? slot.ids
@@ -230,6 +291,7 @@ function slotLanguage(master: MasterCv, section: string, kind: ClauseKind, after
 }
 /** Atomic on a detached master: callers discard it on any invalid operation. */
 export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correction: string, changes: string[] = [], asks: CorrectionLanguageAsk[] = [], propagated: string[] = []): boolean {
+  if (ops.length > 20) return false;
   master.sections.activities ??= [];
   if (!correctionTargetsBound(master, ops, correction)) return false;
   let serial = Math.max(0, ...master.clauses.map(c => Number(c.id.slice(1))));
@@ -238,6 +300,8 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
   const original = new Map(master.clauses.map(c => [c.id, c.text]));
   const removedIds = new Set<string>();
   const lastNewItem = new Map<string, string | null>();
+  const owners = correctionOwners(master, correction);
+  const originalSlots = clauseSlots(master.sections);
   function value(text: string, kind: ClauseKind, lang: ClauseLang | null) {
     if (!lang || !correctionLanguageMismatch(text, lang, kind)) return { text, check: (t: string) => check(t, kind) };
     const converted = convertCorrectionValue(text, lang);
@@ -246,7 +310,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     if (!asks.some(a => a.lang === lang && a.text === text)) asks.push({ text, lang });
     return null;
   }
-  for (const op of ops) {
+  for (const op of uniqueCorrectionOps(ops)) {
     if (op.op === 'delete') {
       const old = master.clauses.find(c => c.id === op.clauseId);
       if (!old) {
@@ -276,6 +340,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       replacements.push({ old, text: op.text, verbatim: clause.verbatim }); continue;
     }
     let section = op.section;
+    if (!replacementKindMatches(op.kind, op.text)) return false;
     if (['phone', 'email', 'link'].includes(op.kind) && check(op.text, op.kind) !== true) return false;
     const newRef = /^([a-z]+)\.new\.([a-z]+)$/.exec(section);
     if (newRef) {
@@ -324,6 +389,12 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       // Match original content as well, so one replacement cannot cascade through a value
       // just introduced by another operation in this same correction.
       const source = original.get(old.id);
+      if (owners.local) {
+        const sourceSlot = originalSlots.find(s => s.ids.includes(replacement.old.id))?.section;
+        const targetSlot = originalSlots.find(s => s.ids.includes(old.id))?.section;
+        const owner = sourceSlot?.split('.').slice(0, 2).join('.');
+        if (!sourceSlot || sourceSlot.split('.').length !== 3 || !targetSlot?.startsWith(`${owner}.`)) continue;
+      }
       const matchingHeadline = replacement.old.kind === 'exp_title' && old.kind === 'headline';
       if (old.id === replacement.old.id || !source) continue;
       if (phraseSource) {

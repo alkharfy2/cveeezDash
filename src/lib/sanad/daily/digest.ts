@@ -1,6 +1,6 @@
 import { dailySimScope } from './sim-scope';
 import { randomUUID } from 'node:crypto';
-import { FieldPath, type Firestore, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { FieldPath, type Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import { cairoAt, isWorkingDay } from '../alloc/config';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
@@ -81,8 +81,10 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
 
   // Stable pagination lets later ticks advance beyond customers whose digest is already immutable.
   // Only today's allocations are read; bound reads as well as expensive preparations.
-  let cursor: QueryDocumentSnapshot | undefined;
-  let scanned = 0, partial = false;
+  const cursorRef = db.doc(`sanad_digest_runs/${ymd}`);
+  const previous = opts.onlyConvId ? undefined : (await cursorRef.get()).data();
+  let cursor: string | undefined = typeof previous?.after === 'string' ? previous.after : undefined;
+  let scanned = 0, partial = false, pending = false;
   let matchPolicy: ReturnType<typeof loadMatchPolicy> | undefined;
   let preparationMs = 0;
   while (withinBudget() && scanned < 2000 && counts.prepared < 200) {
@@ -90,8 +92,11 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     if (opts.onlyConvId) query = query.where('convId', '==', opts.onlyConvId);
     if (cursor) query = query.startAfter(cursor);
     const page = await query.get();
-    if (page.empty) break;
-    scanned += page.size; cursor = page.docs.at(-1);
+    if (page.empty) {
+      if (!opts.onlyConvId) await cursorRef.set({ after: null });
+      break;
+    }
+    scanned += page.size;
     const reserved = page.docs.map(d => d.data() as Allocation)
       .filter(a => a.state === 'reserved' && (a.scope === 'live' || config.testScope));
     const convIds = [...new Set(reserved.map(a => a.convId))];
@@ -113,7 +118,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           if (!conv) return false;
           tx.set(buildRef, { convId, subjectId: conv.subjectId, token, untilMs: now() + 5 * 60_000 }); return conv as Conversation;
         });
-        if (!claim) continue;
+        if (!claim) { pending = true; continue; }
         let preparationConv = claim;
         try {
           const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
@@ -208,10 +213,15 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     if (canAlert) await alertMissingDailyDigests(deps, reserved.filter(a => !killed.has(a.convId)), {
       ymd, atMs: opts.nowMs, digestAtMs: cairoAt(ymd, config.digestAtLocal),
     });
+    // Checkpoint only fully visited pages. Interrupted pages replay safely under the existing fences.
+    if (!partial) {
+      cursor = page.docs.at(-1)!.id;
+      if (!opts.onlyConvId) await cursorRef.set({ after: page.size < 200 ? null : cursor });
+    }
     if (partial || page.size < 200) break;
   }
   const budgetExhausted = !withinBudget();
   sanadLog.info('daily:digest', 'preparation run', { preparationMs, prepared: counts.prepared, budgetExhausted });
   return { status: allocationPending ? 'allocation_pending'
-    : partial || budgetExhausted || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts, masterReminders };
+    : partial || pending || budgetExhausted || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts, masterReminders };
 }

@@ -60,7 +60,7 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
     name: add('activity_name', x.name)!, organization: add('activity_organization', x.organization), date: add('activity_date', x.date) }));
   const skills = list('skill', raw.skills, 60);
   const languages = raw.languages.filter(x => x.name.trim()).slice(0, 8).map((x, i) => ({ id: `l${i + 1}`,
-    name: add('language_name', x.name)!, level: add('language_level', x.level) }));
+    name: add('language_name', x.name)!, level: add('language_level', x.level, [x.name]) }));
   const projects = raw.projects.filter(x => x.name.trim()).slice(0, 8).map((x, i) => ({ id: `p${i + 1}`,
     name: add('project_name', x.name)!, description: add('project_desc', x.description) }));
   // Validate grouping independently of model item order. A reversed chronological order is fine.
@@ -71,6 +71,11 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
       ids: [x.degree, x.field, x.institution, x.dates, ...x.notes] })), diagnostics);
     verifyClauseGroups(sourceText, !!pdfText, clauses, activities.map(x => ({ anchors: [x.name, x.organization, x.date],
       ids: [x.name, x.organization, x.date] })), diagnostics);
+    for (const items of [certifications.map(x => [x.name, x.issuer, x.date]),
+      courses.map(x => [x.name, x.provider, x.date]), languages.map(x => [x.name, x.level]),
+      projects.map(x => [x.name, x.description])]) {
+      verifyClauseGroups(sourceText, !!pdfText, clauses, items.map(ids => ({ anchors: ids, ids })), diagnostics);
+    }
   }
   const master = finishMaster({ schemaVersion: 1, version: 1, hash: '', lang: 'mixed', clauses,
     sections: { name, headline, summary, contact, experiences, education, certifications, courses, activities, skills, languages, projects },

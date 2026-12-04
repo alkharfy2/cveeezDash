@@ -14,6 +14,10 @@ export function detectClauseLang(text: string): ClauseLang {
   return ar > 0 && ar >= en ? 'ar' : 'en';
 }
 export const collapseText = (text: string): string => text.replace(/\s+/gu, ' ').trim();
+/** Provenance-only view: invisible controls have no glyph or word boundary.
+ * Keep the shared normalizer unchanged: PDF output gates use control boundaries. */
+const visibleText = (text: string): string => text.normalize('NFKC').replace(/\p{Cf}/gu, '')
+  .replace(/[\u2010-\u2015\u2212]/gu, '-');
 export function normalizeVerbatim(text: string): string {
   return normalizeDigits(text.normalize('NFKC')).toLowerCase()
     .replace(/[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/g, '')
@@ -27,17 +31,29 @@ const qualifiers = ['in progress', 'ongoing', 'expected', 'candidate', 'pending'
   'تحت الدراسة', 'لم يكتمل', 'مستوى', 'جزء'].map(normalizeVerbatim);
 const beforeField = /(?:^|[\r\n|,،;:–—\-•()[\]\t]| {2,}) *$/u;
 const afterField = /^ *(?:$|[\r\n|,،;:–—\-•()[\]\t]| {2,})/u;
-function wholeFieldMatch(source: string, text: string, kind: ClauseKind): boolean {
-  const raw = source.normalize('NFKC');
+function wholeFieldMatch(source: string, text: string, kind: ClauseKind, occurrence?: number): boolean {
+  const raw = visibleText(source);
   const words = [...raw.matchAll(/[\p{L}\p{N}\p{M}\u0640]+/gu)].filter(m => normalizeVerbatim(m[0]));
-  const literal = text.normalize('NFKC').trim(), target = normalizeVerbatim(text).split(' ');
+  const literal = visibleText(text).trim(), target = normalizeVerbatim(literal).split(' ');
   const prefix = literal.match(/^[^\p{L}\p{N}\p{M}]+/u)?.[0] ?? '';
   const suffix = literal.match(/[^\p{L}\p{N}\p{M}]+$/u)?.[0] ?? '';
   return words.some((word, i) => {
+    if (occurrence !== undefined && word.index !== occurrence) return false;
     if (!target.every((token, j) => words[i + j] && normalizeVerbatim(words[i + j][0]) === token)) return false;
     const last = words[i + target.length - 1];
     const start = word.index! - prefix.length, end = last.index! + last[0].length;
-    const restOfLine = ` ${normalizeVerbatim(raw.slice(end + suffix.length).split(/[\r\n]/u)[0])} `;
+    const before = raw.slice(0, start), after = raw.slice(end + suffix.length);
+    // A status can precede a credential or occupy the next physical line. Only
+    // qualifier-only neighbouring lines belong to this field across a wrap.
+    const qualifierLine = (line: string) => {
+      const value = normalizeVerbatim(line);
+      return qualifiers.some(q => value === q || value.startsWith(`${q} `));
+    };
+    const following = after.split(/\r?\n/u), preceding = before.split(/\r?\n/u);
+    const context = [following[0], preceding.at(-1)?.split(/[|;،]/u).at(-1),
+      ...(!following[0].trim() && qualifierLine(following[1] ?? '') ? [following[1]] : []),
+      ...(!preceding.at(-1)?.trim() && qualifierLine(preceding.at(-2) ?? '') ? [preceding.at(-2)] : [])];
+    const restOfLine = ` ${normalizeVerbatim(context.join(' '))} `;
     const clauseText = ` ${normalizeVerbatim(text)} `;
     if (qualifiedKinds.includes(kind) && qualifiers.some(q => restOfLine.includes(` ${q} `) && !clauseText.includes(` ${q} `))) return false;
     return start >= 0 && raw.slice(start, word.index!) === prefix && raw.slice(end, end + suffix.length) === suffix
@@ -46,9 +62,28 @@ function wholeFieldMatch(source: string, text: string, kind: ClauseKind): boolea
 }
 /** Preserve punctuation in identifiers; a terminal prose full stop is not part of an identifier. */
 function identifierTokens(text: string): string[] {
-  return (text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}+#@./_-]+/gu) ?? [])
+  return (normalizeDigits(visibleText(text)).toLowerCase().match(/[\p{L}\p{N}+#@./_-]+/gu) ?? [])
     .map(token => token.replace(/\.$/u, ''))
     .filter(token => /[\p{L}\p{N}]/u.test(token) && /[+#@./_-]/u.test(token));
+}
+/** Occurrence-local evidence, including punctuation attached to the first/last word. */
+function tokenOccurrences(source: string, text: string, kind?: ClauseKind): { start: number; identifiers: string[] }[] {
+  const words = [...source.matchAll(/[\p{L}\p{N}\p{M}\u0640]+/gu)].filter(m => normalizeVerbatim(m[0]));
+  const target = normalizeVerbatim(visibleText(text)).split(' ');
+  return words.flatMap((word, i) => {
+    if (!target.every((token, j) => words[i + j] && normalizeVerbatim(words[i + j][0]) === token)) return [];
+    const last = words[i + target.length - 1];
+    let start = word.index!, end = last.index! + last[0].length;
+    const edge = kind && wholeFieldKinds.includes(kind) ? /[+#@./_]/u : /[+#@./_\-]/u;
+    const identifier = /[\p{L}\p{N}\p{M}+#@./_\-]/u;
+    if (start > 0 && edge.test(source[start - 1])) {
+      while (start > 0 && identifier.test(source[start - 1])) start--;
+    }
+    if (end < source.length && edge.test(source[end])) {
+      while (end < source.length && identifier.test(source[end])) end++;
+    }
+    return [{ start: word.index!, identifiers: identifierTokens(source.slice(start, end)) }];
+  });
 }
 export const VERBATIM_FAILURE_CODES = ['not_in_source', 'identifier_mismatch', 'field_boundary',
   'grouping_window', 'conflicting_row', 'anchor_unverified', 'truncated_clause', 'unknown_reason'] as const;
@@ -63,7 +98,7 @@ export interface VerbatimEvidence { verbatim: boolean | null; reasons: VerbatimR
  * Fold presentation forms and remove combining marks BEFORE reversing their base letters.
  * This is a PDF-only alternative, never a permutation search over source tokens. */
 function arabicPdfLine(line: string, letters: boolean): string {
-  const raw = normalizeDigits(line.normalize('NFKC')).replace(/[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/g, '');
+  const raw = normalizeDigits(visibleText(line)).replace(/[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/g, '');
   const runs = raw.match(/\p{Script=Arabic}+|[^\p{Script=Arabic}]+/gu) ?? [];
   return runs.reverse().map(run => /\p{Script=Arabic}/u.test(run)
     ? letters ? [...run].reverse().join('') : run
@@ -72,20 +107,27 @@ function arabicPdfLine(line: string, letters: boolean): string {
 
 /** A collapsed PDF column separator may follow a complete title/degree. Only known sibling
  * fields can finish that row; the title still needs its original left field boundary. */
-function adjacentFieldMatch(source: string, text: string, kind: ClauseKind, companions: readonly string[]): boolean {
+function adjacentFieldMatch(source: string, text: string, kind: ClauseKind, companions: readonly string[], occurrence: number): boolean {
+  if (kind === 'language_level') return companions.some(name => {
+    const joined = `${name} ${text}`;
+    return tokenOccurrences(source, joined).some(hit => wholeFieldMatch(source, joined, kind, hit.start)
+      && normalizeVerbatim(source.slice(hit.start, occurrence)) === normalizeVerbatim(visibleText(name)));
+  });
   if (kind !== 'exp_title' && kind !== 'edu_degree') return false;
   const extend = (phrase: string, rest: readonly string[]): boolean => rest.some((field, i) => {
     const joined = `${phrase} ${field}`;
-    return wholeFieldMatch(source, joined, kind) || extend(joined, rest.filter((_, j) => j !== i));
+    return wholeFieldMatch(source, joined, kind, occurrence)
+      || (kind === 'exp_title' && wholeFieldMatch(source, `${phrase} at ${field}`, kind, occurrence))
+      || extend(joined, rest.filter((_, j) => j !== i));
   });
   return extend(text, [...new Set(companions.filter(s => s.trim()))].slice(0, 3));
 }
 
 /** Whole contiguous tokens only, including across physical line wraps. */
 export function verbatimMatcher(source: string, hasText: boolean, pdfText = '') {
-  const variants: { text: string; recovery?: VerbatimReason; normalized: string; identifiers: Set<string> }[] = [];
-  const add = (text: string, recovery?: VerbatimReason) => variants.push({ text, recovery,
-    normalized: ` ${normalizeVerbatim(text)} `, identifiers: new Set(identifierTokens(text)) });
+  const variants: { text: string; recovery?: VerbatimReason; normalized: string }[] = [];
+  const add = (text: string, recovery?: VerbatimReason) => variants.push({ text: visibleText(text), recovery,
+    normalized: ` ${normalizeVerbatim(visibleText(text))} ` });
   add(source);
   if (pdfText) {
     add(pdfText.split(/\r?\n/u).map(line => arabicPdfLine(line, false)).join('\n'), 'reversed_word_order');
@@ -93,21 +135,23 @@ export function verbatimMatcher(source: string, hasText: boolean, pdfText = '') 
   }
   return (text: string, kind?: ClauseKind, companions: readonly string[] = []): VerbatimEvidence => {
     if (!hasText) return { verbatim: null, reasons: [] };
-    const needle = normalizeVerbatim(text), identifiers = identifierTokens(text);
+    const needle = normalizeVerbatim(visibleText(text)), identifiers = identifierTokens(text);
     const arabic = /(?=\p{Script=Arabic})\p{L}/u.test(text);
     let foundTokens = false, foundIdentifiers = false;
     for (const variant of variants) {
       if (variant.recovery && !arabic) continue;
       if (!needle || !variant.normalized.includes(` ${needle} `)) continue;
       foundTokens = true;
-      if (identifiers.some(token => !variant.identifiers.has(token))) continue;
-      foundIdentifiers = true;
-      const whole = !kind || !wholeFieldKinds.includes(kind) || wholeFieldMatch(variant.text, text, kind);
-      if (!whole && (!kind || !adjacentFieldMatch(variant.text, text, kind, companions))) continue;
-      const reasons: VerbatimReason[] = variant.recovery ? [variant.recovery] : [];
-      if (!whole) reasons.push('adjacent_fields');
-      if (!variant.text.split(/\r?\n/u).some(line => ` ${normalizeVerbatim(line)} `.includes(` ${needle} `))) reasons.push('line_wrap');
-      return { verbatim: true, reasons };
+      for (const hit of tokenOccurrences(variant.text, text, kind)) {
+        if (JSON.stringify(hit.identifiers) !== JSON.stringify(identifiers)) continue;
+        foundIdentifiers = true;
+        const whole = !kind || !wholeFieldKinds.includes(kind) || wholeFieldMatch(variant.text, text, kind, hit.start);
+        if (!whole && (!kind || !adjacentFieldMatch(variant.text, text, kind, companions, hit.start))) continue;
+        const reasons: VerbatimReason[] = variant.recovery ? [variant.recovery] : [];
+        if (!whole) reasons.push('adjacent_fields');
+        if (!variant.text.split(/\r?\n/u).some(line => ` ${normalizeVerbatim(line)} `.includes(` ${needle} `))) reasons.push('line_wrap');
+        return { verbatim: true, reasons };
+      }
     }
     return { verbatim: false, reasons: [!foundTokens ? 'not_in_source' : !foundIdentifiers ? 'identifier_mismatch' : 'field_boundary'] };
   };

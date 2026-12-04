@@ -22,6 +22,7 @@ import type { Allocation } from '../alloc/types';
 import type { TailoredRecord } from '../cv/application';
 import { storedMasterDoc } from '../cv/store';
 import type { Conversation } from '../funnel/store';
+import { CONSENT_NOTICE_V1 } from '../funnel/copy';
 import { MASTER_REMINDERS, masterReminderCurrent } from '../daily/master-reminder-store';
 
 export interface SanadOutboxEntry {
@@ -467,7 +468,14 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             tx.update(funnelRef, { 'bounceClarify.messageRef': gatewayMessageRef(entry.session, providerMessageId, env) });
           }
           if (review && funnel?.state?.master?.hash === review.hash && funnel.state.master.version === review.version) {
-            tx.update(funnelRef, { 'state.master.offered': { ...review, sentAtMs: deps.now() } });
+            tx.update(funnelRef, { 'state.master.offered': { ...review, sentAtMs: deps.now(),
+              ...(providerMessageId ? { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) } });
+          }
+          const notice = funnel?.state?.processingNotice;
+          if (notice && entry.kind === 'reply' && !entry.document && entry.text === CONSENT_NOTICE_V1
+            && entry.turnKey === (notice.inboundId ?? `evt${notice.atMs}`)) {
+            tx.update(funnelRef, { 'state.processingNotice': { ...notice, sentAtMs: deps.now(),
+              ...(providerMessageId ? { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) } });
           }
           tx.update(refFor(entry), { status: 'sent', providerMessageId, sentAtMs: deps.now(), lease: null, mirrorPending: true,
             ...(early ? ackStateFromIndex(early) : {}) });

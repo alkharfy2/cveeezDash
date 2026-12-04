@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PdfExpectation } from './pdf-gate';
 import { normalizeVerbatim } from './verbatim';
+import { compactPdfText, normalizePdfText, yearConnectorAlternatives } from './pdf-text';
+import { popplerViews, occurrences, allocate } from './pdf-poppler-match';
 
 export type PopplerProblem = 'too_many_pages' | 'missing_text' | 'extra_text' | 'presentation_forms'
   | 'replacement_char' | 'split_words' | 'engine_error';
@@ -39,14 +41,14 @@ function version(runner: PopplerRunner, env: PopplerEnv): Promise<string> {
   return cached;
 }
 /**
- * Letters and digits only, in logical order (pdftotext's default mode already reorders RTL runs).
+ * Letters/digits and protected tool identities, in logical order.
  * Neutral punctuation and layout whitespace are ignored for content inventory; every letter/digit must
  * still be present, contiguous per expected string, in logical order, exactly once. Arabic word integrity
  * is checked separately BEFORE removing whitespace: kerning gaps must fail as split_words.
  */
 const CONTROLS = /[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu;
 export const letterDigits = (text: string): string =>
-  normalizeVerbatim(text.normalize('NFKC').replace(CONTROLS, '')).replace(/[^\p{L}\p{N}]/gu, '');
+  compactPdfText(text.normalize('NFKC').replace(CONTROLS, ''));
 
 /** Exact word-level check, independent of the inventory normalizer. Only NFKC and
  * bidi controls are folded; no spelling, diacritic, substring or punctuation tolerance.
@@ -181,51 +183,60 @@ export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
       }
       if (!found) result.missing.push(identifier);
     }
-    // 1. Section labels are whole lines: each label removes at most one line that equals it exactly.
-    const labels = new Map<string, number>();
-    for (const label of expect.labels) {
-      const key = letterDigits(label);
-      if (key) labels.set(key, (labels.get(key) ?? 0) + 1);
-    }
-    const textLines = rawPages.map(page => page.split(/\r?\n/u).filter(line => {
-      const key = letterDigits(line), left = labels.get(key) ?? 0;
-      if (!key || !left) return true;
-      labels.set(key, left - 1);
-      return false;
-    }));
-    const pageText = textLines.map(lines => lines.map(letterDigits).join(''));
-    // 2. Each expected string must appear contiguously, in logical order, in a region no other string has used.
-    //    Pages are joined (a long bullet may continue on the next page; cv-v2 prints no running headers).
-    //    Longest first; consumed regions become separators, so no later match spans them.
-    //    String order across the document is free (tailoring reorders sections).
-    const pagesLeft = [pageText.join('')];
+    const textLines = rawPages.flatMap(page => page.split(/\r?\n/u));
+    const { views, original } = popplerViews(textLines);
     const pdfjsExact = await opts.pdfjsExactStrings;
-    for (const text of [...expect.strings].sort((a, b) => letterDigits(b).length - letterDigits(a).length)) {
-      const logical = letterDigits(text);
-      if (!logical) continue;
-      let needle = logical, page = pagesLeft.findIndex(p => p.includes(logical));
-      let matchedAt: number | undefined;
-      if (page < 0 && /\p{Script=Arabic}/u.test(text)) {
-        needle = arabicRunsReversed(text);
-        page = needle.length === logical.length ? pagesLeft.findIndex(p => p.includes(needle)) : -1;
-      }
-      const range = page < 0 ? numericRangeReversed(text) : null;
-      if (range && range.length === logical.length) { needle = range; page = pagesLeft.findIndex(p => p.includes(needle)); }
-      if (page < 0 && pdfjsExact?.has(text)) {
-        for (const variant of durationNumberVariants(text, textLines.flat())) {
-          // Pin the candidate to its original line/offset, including after earlier
-          // consumption. An identical compact substring elsewhere grants no proof.
-          if (pagesLeft[0].slice(variant.at, variant.at + variant.needle.length) === variant.needle) {
-            page = 0; needle = variant.needle; matchedAt = variant.at; break;
-          }
+    const required = expect.strings.filter(text => letterDigits(text)).map(text => {
+      const variants = [letterDigits(text)];
+      if (/\p{Script=Arabic}/u.test(text)) variants.push(arabicRunsReversed(text));
+      const range = numericRangeReversed(text);
+      if (range) variants.push(range);
+      const candidates = occurrences(views, variants);
+      // Do not compose numeric movement with the alternative Arabic WORD order:
+      // that would authorize a changed duration suffix using two tolerances.
+      if (pdfjsExact?.has(text)) {
+        const glued = normalizePdfText(text).match(/(?:(?=\p{Script=Arabic})\p{L})+\d+/gu) ?? [];
+        candidates.push(...occurrences(views, [letterDigits(text)], true, glued));
+        // Poppler sometimes emits the continuation of a mixed RTL paragraph
+        // before its preceding physical line. Independent sequence proof is
+        // mandatory; this is not an unordered word inventory.
+        if (/\p{Script=Arabic}/u.test(text) && /\p{Script=Latin}/u.test(text))
+          candidates.push(...occurrences([...views].reverse(), [letterDigits(text)]));
+        const alternatives = yearConnectorAlternatives(text).map(letterDigits);
+        if (alternatives.length) {
+          for (const line of views) candidates.push(...occurrences([line], alternatives));
         }
       }
-      if (page < 0) { result.missing.push(text); continue; }
-      const at = matchedAt ?? pagesLeft[page].indexOf(needle);
-      pagesLeft[page] = pagesLeft[page].slice(0, at) + CONSUMED.repeat(needle.length) + pagesLeft[page].slice(at + needle.length);
+      if (pdfjsExact?.has(text)) for (const variant of durationNumberVariants(text, textLines)) {
+        const letters = original.slice(variant.at, variant.at + variant.needle.length);
+        if (letters.map(c => c.value).join('') === variant.needle)
+          candidates.push({ids: letters.map(c => c.id), score: 30});
+      }
+      return {text, candidates};
+    });
+    const { used, matched } = allocate(required);
+    // Physical column detection can interleave a complete neighbouring bullet
+    // between two lines of one mixed paragraph. Remove only already-owned ink,
+    // then require the same contiguous logical sequence and independent proof.
+    // Numeric duration tolerances never use this path.
+    for (const [i, field] of required.entries()) {
+      if (matched.has(i) || !pdfjsExact?.has(field.text)
+        || !/\p{Script=Arabic}/u.test(field.text) || !/\p{Script=Latin}/u.test(field.text)) continue;
+      const remaining = views.map(line => line.map(view => ({...view, letters: view.letters.filter(c => !used.has(c.id))})));
+      const candidate = [...occurrences(remaining, [letterDigits(field.text)]),
+        ...occurrences([...remaining].reverse(), [letterDigits(field.text)])][0];
+      if (candidate) { candidate.ids.forEach(id => used.add(id)); matched.add(i); }
     }
-    // 3. Anything left is text nobody approved.
-    result.extra = pagesLeft.flatMap(fragments);
+    required.forEach((field, i) => { if (!matched.has(i)) result.missing.push(field.text); });
+    // Headings are optional whole lines. Approved content owns its occurrence
+    // first, even when a project happens to be called Education or Skills.
+    for (const label of expect.labels) {
+      const key = letterDigits(label);
+      const line = views.find(v => v.some(view => view.letters.map(c => c.value).join('') === key
+        && view.letters.every(c => !used.has(c.id))));
+      if (line) line[0].letters.forEach(c => used.add(c.id));
+    }
+    result.extra = fragments(original.map(c => used.has(c.id) ? CONSUMED : c.value).join(''));
     if (result.missing.length) problems.add('missing_text');
     if (result.extra.length) problems.add('extra_text');
   } catch { problems.add('engine_error'); }

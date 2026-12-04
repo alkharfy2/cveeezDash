@@ -1,9 +1,10 @@
 import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { normalizeVerbatim } from './verbatim';
+import { normalizePdfText, yearConnectorAlternatives } from './pdf-text';
+import { allocate, type Occurrence } from './pdf-poppler-match';
 import { checkPopplerPdf, type PopplerRunner, type PopplerResult, type PopplerProblem, type PopplerEnv } from './pdf-poppler';
 import { sanadLog } from '../redact';
-import { hasOffPageText } from './pdf-geometry';
+import { inspectTextGeometry } from './pdf-geometry';
 export { presetLabels } from './labels';
 export type { PopplerRunner } from './pdf-poppler';
 export const DEFAULT_MIN_FONT_PT = 7.5;
@@ -23,9 +24,10 @@ export interface PdfGateResult extends Omit<PdfJsResult, 'problems'> {
 export interface PdfExpectation { strings: string[]; identifiers?: string[]; labels: string[]; maxPages: number; minFontPt?: number }
 interface Token { text: string; id: number; scriptSplit?: boolean }
 interface TextItem { str: string; dir: string; transform: number[]; width: number; height: number; fontName: string; hasEOL: boolean }
-const scriptBoundary = /(?<=\p{Script=Arabic})(?=\p{Script=Latin})|(?<=\p{Script=Latin})(?=\p{Script=Arabic})/gu;
-const words = (text: string) => normalizeVerbatim(text).replace(scriptBoundary, ' ').split(' ').filter(Boolean);
-const hasScriptBoundary = (text: string) => words(text).length !== normalizeVerbatim(text).split(' ').filter(Boolean).length;
+const scriptBoundary = /(?<=(?=\p{Script=Arabic})\p{L})(?=[\p{Script=Latin}\p{N}])|(?<=[\p{Script=Latin}\p{N}])(?=(?=\p{Script=Arabic})\p{L})/gu;
+const words = (text: string) => normalizePdfText(text).replace(scriptBoundary, ' ').split(' ').filter(Boolean);
+const hasScriptBoundary = (text: string) => /(?=\p{Script=Arabic})\p{L}\.*\p{Script=Latin}|\p{Script=Latin}[+#.]*(?=(?=\p{Script=Arabic})\p{L})/u
+  .test(text.normalize('NFKC').replace(/[\p{M}\u0640]/gu, ''));
 const hasArabic = (text: string) => /(?=\p{Script=Arabic})\p{L}/u.test(text.normalize('NFKC'));
 const reverseChars = (text: string) => [...text].reverse().join('');
 const presentationForms = /[\ufb50-\ufdff\ufe70-\ufeff]/u;
@@ -47,7 +49,7 @@ export function matchPdfJsText(rawPages: readonly PdfTextPage[],
   for (const page of rawPages) {
     const pageTokens: Token[] = [];
     for (const items of page) {
-      const tokens = normalizeVerbatim(items.map(item => item.str).join('')).split(' ').filter(Boolean)
+      const tokens = normalizePdfText(items.map(item => item.str).join('')).split(' ').filter(Boolean)
         .flatMap(word => words(word).map(text => ({ text, id: nextId++, scriptSplit: hasScriptBoundary(word) })));
       if (tokens.length) { lines.push(tokens); pageTokens.push(...tokens); }
     }
@@ -57,7 +59,7 @@ export function matchPdfJsText(rawPages: readonly PdfTextPage[],
   const normal = lines.flat();
   // Reverse words per Arabic line, retaining token identities. Latin identifiers retain spelling.
   const reversed = lines.flatMap(line => line.some(t => /\p{Script=Arabic}/u.test(t.text)) ? [...line].reverse() : line);
-  const candidates = [normal, reversed], used = new Set<number>();
+  const used = new Set<number>();
   // Measured Chrome 158: SQLو Power BI مدختسي تانايب للحم. Reverse
   // directional runs, retaining the forward order inside each Latin run. Splitting
   // scripts first makes the conjunction its own RTL run, even without a space.
@@ -70,70 +72,55 @@ export function matchPdfJsText(rawPages: readonly PdfTextPage[],
     }
     return runs.reverse().flat();
   });
-  const consume = (text: string, exactOnly = false): boolean => {
-    const needle = words(text);
-    if (!needle.length) return true;
-    // Independent proof for Poppler's duration-number exception: a complete contiguous
-    // logical sequence or whole visual reversal, never the Arabic page-local inventory.
-    const sequences = hasScriptBoundary(text) ? [...lines, ...visualLines]
-      : pages.flatMap(tokens => /\p{Script=Latin}/u.test(text) ? [tokens] : [tokens, [...tokens].reverse()]);
-    for (const sequence of sequences) for (let i = 0; i <= sequence.length - needle.length; i++) {
-      if (needle.every((word, j) => {
-        const token = sequence[i + j];
-        return token && !used.has(token.id) && (token.text === word || (hasArabic(word) && reverseChars(token.text) === word));
-      })) {
-        const matched = sequence.slice(i, i + needle.length);
-        if (matched.some((t, j) => t.text !== needle[j] || (j > 0 && t.id < matched[j - 1].id)))
-          warnings.add('arabic_visual_text_layer');
-        for (const token of matched) used.add(token.id);
-        exactStrings.add(text);
-        return true;
-      }
+  const candidatesFor = (text: string): Occurrence[] => {
+    const needle = words(text), found: Occurrence[] = [];
+    if (!needle.length) return [{ids: [], score: 0}];
+    const sequences = hasScriptBoundary(text) ? [normal, ...visualLines]
+      : [normal, ...visualLines, visualLines.flat(), reversed, ...pages.flatMap(tokens => /\p{Script=Latin}/u.test(text) ? [] : [[...tokens].reverse()])];
+    const needles = [needle, ...yearConnectorAlternatives(text).map(words)];
+    if (!/\p{L}/u.test(text)) {
+      const parts = text.split(/\s*[-‐-―−]\s*|\s+/u).filter(part => /\p{N}/u.test(part));
+      if (parts.length > 1) needles.push(words(parts.reverse().join(' ')));
     }
-    if (exactOnly || hasScriptBoundary(text)) return false;
-    if (hasArabic(text)) {
-      // NFKC folds presentation glyphs before tokenisation. Chromium can mix logical
-      // and visual words within one line, so match each Arabic token in either spelling.
-      // Reserve distinct token identities and commit only a complete match on ONE page:
-      // repeats still count, and failed phrases cannot consume part of another phrase.
+    for (const spelling of needles) for (const sequence of sequences) for (let i = 0; i <= sequence.length - spelling.length; i++) {
+      const matched = sequence.slice(i, i + spelling.length);
+      if (!spelling.every((word,j) => matched[j].text === word || (hasArabic(word) && reverseChars(matched[j].text) === word))) continue;
+      const ids = matched.map(t => t.id);
+      const wholeLine = lines.some(line => line.length === ids.length && line.every(t => ids.includes(t.id)));
+      found.push({ids, score: wholeLine ? 30 : 20});
+    }
+    if (hasArabic(text) && !hasScriptBoundary(text)) {
+      // Legacy visual glyph streams may mix logical/reversed Arabic words. This
+      // page-local fallback is never independent sequence proof for Poppler.
       for (const tokens of pages) {
         const matched: Token[] = [];
         for (const word of needle) {
-          const available = (t: Token) => !used.has(t.id) && !matched.includes(t);
-          const token = tokens.find(t => available(t) && t.text === word)
-            ?? (hasArabic(word) ? tokens.find(t => available(t) && reverseChars(t.text) === word) : undefined);
+          const token = tokens.find(t => !matched.includes(t) && t.text === word)
+            ?? (hasArabic(word) ? tokens.find(t => !matched.includes(t) && reverseChars(t.text) === word) : undefined);
           if (!token) break;
           matched.push(token);
         }
-        if (matched.length !== needle.length) continue;
-        // Newly separated script tokens require the contiguous reconstruction above.
-        if (matched.some(t => t.scriptSplit)) continue;
-        if (matched.some((t, i) => t.text !== needle[i] || (i > 0 && t.id < matched[i - 1].id)))
-          warnings.add('arabic_visual_text_layer');
-        for (const token of matched) used.add(token.id);
-        return true;
-      }
-      return false;
-    }
-    for (const tokens of candidates) for (let i = 0; i <= tokens.length - needle.length; i++) {
-      if (needle.every((w, j) => tokens[i + j].text === w && !used.has(tokens[i + j].id))) {
-        for (let j = 0; j < needle.length; j++) used.add(tokens[i + j].id);
-        return true;
+        if (matched.length === needle.length && !matched.some(t => t.scriptSplit))
+          found.push({ids: matched.map(t => t.id), score: -10});
       }
     }
-    return false;
+    return found.sort((a,b) => b.score - a.score).filter((v,i,all) => all.findIndex(c => c.ids.join(',') === v.ids.join(',')) === i);
   };
-  // Reserve complete exact occurrences longest first, before loose inventory or
-  // short numbers can steal a date's year (the regression also has an activity in 2023).
-  // Production Chromium 156 (2026-11-30): three LTR words at x=190.219/214.299/239.451, widths
-  // 17.248/23.395/23.211, were correctly extracted, but a longer mixed Arabic phrase took their middle
-  // token instead of its own later occurrence. The Latin phrase then failed despite sufficient inventory. Reserving
-  // the constrained sequence first only changes allocation: every token identity is still consumed once.
-  const remaining = [...expect.strings].sort((a, b) => words(b).length - words(a).length)
-    .filter(text => !consume(text, true));
-  remaining.sort((a, b) => Number(hasArabic(a)) - Number(hasArabic(b)) || words(b).length - words(a).length);
-  for (const text of remaining) if (!consume(text)) missing.push(text);
-  for (const label of [...expect.labels].sort((a, b) => words(b).length - words(a).length)) consume(label);
+  const required = expect.strings.map(text => ({text, candidates: candidatesFor(text)}));
+  const allocation = allocate(required);
+  for (const id of allocation.used) used.add(id);
+  required.forEach((field,i) => {
+    const candidate = allocation.chosen.get(i);
+    if (!candidate) { missing.push(field.text); return; }
+    if (candidate.score >= 0) exactStrings.add(field.text);
+    const needle = words(field.text), matched = candidate.ids.map(id => normal[id]);
+    if (matched.some((t,j) => t.text !== needle[j] || (j > 0 && t.id < matched[j-1].id)))
+      warnings.add('arabic_visual_text_layer');
+  });
+  for (const label of expect.labels) {
+    const candidate = candidatesFor(label).find(c => c.ids.every(id => !used.has(id)));
+    if (candidate) candidate.ids.forEach(id => used.add(id));
+  }
   const extra = normal.filter(t => !used.has(t.id)).map(t => t.text);
   return { missing, extra, warnings: [...warnings], exactStrings, tokenCount: nextId };
 }
@@ -166,7 +153,8 @@ async function checkPdfJs(pdf: Uint8Array, expect: PdfExpectation, exactStrings:
     let anyText = false;
     for (let n = 1; n <= document.numPages; n++) {
       const page = await document.getPage(n), viewport = page.getViewport({ scale: 1 });
-      if (await hasOffPageText(page, pdfjs)) problems.add('clipped');
+      const geometry = await inspectTextGeometry(page, pdfjs);
+      if (geometry) problems.add(geometry === 'non_painting' ? 'unreadable' : 'clipped');
       const content = await page.getTextContent({ disableNormalization: true });
       const visualGlyphs = content.items.some(item => 'str' in item && presentationForms.test(item.str));
       let line = '';

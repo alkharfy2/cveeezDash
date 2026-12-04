@@ -51,7 +51,12 @@ function N1_compact_rows_bind_companies_institutions_and_dates() {
     // Extra clauses verify independently, but must lose verification with their swapped item.
     for (const x of raw.experiences) { x.location = 'Cairo'; x.bullets = ['Reviewed drawings.']; }
     for (const x of raw.education) { x.field = 'Engineering'; x.notes = ['Completed coursework.']; }
-    const result = masterFromRaw(raw, sourceInfo, compactSource + '\nCairo\nReviewed drawings.\nEngineering\nCompleted coursework.', true);
+    // Dependent lines sit inside their own rows: provenance binds a bullet/note to its record
+    // (ADV-extract-1), so a detached trailing block proves nothing about either item.
+    const nestedSource = compactSource
+      .replace(/(\| 20\d\d-20\d\d)(?=\n|$)/gu, '$1\nCairo\nReviewed drawings.')
+      .replace(/(Uni \| 20\d\d)(?=\n|$)/gu, '$1\nEngineering\nCompleted coursework.');
+    const result = masterFromRaw(raw, sourceInfo, nestedSource, true);
     assert(result.ok); assert(result.master.reviewRequired, `N1-${field}-review`);
     assert(result.master.clauses.filter(c => c.kind.startsWith(experience ? 'exp_' : 'edu_'))
       .every(c => c.verbatim === false), `N1-${field}-every-item-clause-rejected`);
