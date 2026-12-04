@@ -1,0 +1,750 @@
+{
+  "id": "seed-1-case-17-tailored",
+  "master": {
+    "schemaVersion": 1,
+    "version": 1,
+    "hash": "a6310e01cd9a08ab66a4fed166988e79fbeb56ac2c08a8a3d3c33454272d2d48",
+    "lang": "en",
+    "clauses": [
+      {
+        "id": "c1",
+        "kind": "exp_bullet",
+        "text": "بشادظق ئىبشغت بشحمزف Excel SQL C++ Power BI .NET ئىبشخض ئىئىحم ؤرظقخض",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c2",
+        "kind": "exp_bullet",
+        "text": "زفحماد ظقغتحم لPower BI",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c3",
+        "kind": "exp_bullet",
+        "text": "ثنخضظق ادخضزف بـPower BI",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c4",
+        "kind": "exp_bullet",
+        "text": "٢٠٢١ – ٢٠٢٤",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c5",
+        "kind": "exp_bullet",
+        "text": "٢٠٢١ إلى ٢٠٢٤",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c6",
+        "kind": "exp_bullet",
+        "text": "2021 حتى 2024",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c7",
+        "kind": "exp_bullet",
+        "text": "حمثنخض خضؤرزف ٥٠٪ 50% ٥٠٠٠ جنيه $5,000",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c8",
+        "kind": "exp_bullet",
+        "text": "vuxvuxqep, fomvuxwug, tazqepnib, nibzavqep, fomfomqep, tazfomnib, nibfomtaz, fomnibqep, zavtazqep, nibwugqep, xelqepnib, nibtazqep, fomxeltaz, fomwugtaz, xelfomnib, vuxfomwug, zavnibfom, qepzavnib, xelfomwug, zavfomqep, wugzavfom, tazfomzav, xelwugnib, wugvuxxel, qepxelfom, fomfomwug, nibxelnib, xelxelvux, vuxnibxel, fomvuxtaz, qepqepxel, qepnibfom",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c9",
+        "kind": "exp_bullet",
+        "text": "ؤرغتثن غتظقزف",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c10",
+        "kind": "name",
+        "text": "fomtazzav wugvuxtaz",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c11",
+        "kind": "headline",
+        "text": "wugwugqep wugtazzav",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c12",
+        "kind": "summary",
+        "text": "wugtazzav qepnibtaz wugxeltaz xelvuxfom xeltaztaz xelvuxtaz wugnibtaz xelvuxvux qepxelqep wugnibqep vuxnibxel vuxxelfom",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c13",
+        "kind": "email",
+        "text": "fuzz17@example.invalid",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c14",
+        "kind": "phone",
+        "text": "+20 100 000 0000",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c15",
+        "kind": "location",
+        "text": "taztazxel tazqepfom",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c16",
+        "kind": "link",
+        "text": "https://example.invalid/fuzz/1/17",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c17",
+        "kind": "exp_title",
+        "text": "wugvuxwug tazwugvux",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c18",
+        "kind": "exp_company",
+        "text": "nibnibqep qepxelzav",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c19",
+        "kind": "exp_location",
+        "text": "taznibvux wugtazfom",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c20",
+        "kind": "exp_dates",
+        "text": "01/2021 — 12/2024",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c21",
+        "kind": "edu_degree",
+        "text": "nibtazwug",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c22",
+        "kind": "edu_field",
+        "text": "vuxvuxzav",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c23",
+        "kind": "edu_institution",
+        "text": "fomnibfom tazfomxel",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c24",
+        "kind": "edu_dates",
+        "text": "2020",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c25",
+        "kind": "edu_note",
+        "text": "qepzavfom fomvuxvux nibfomzav",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c26",
+        "kind": "cert_name",
+        "text": "wugqepqep",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c27",
+        "kind": "cert_issuer",
+        "text": "zavwugxel xelzavvux",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c28",
+        "kind": "cert_date",
+        "text": "2023",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c29",
+        "kind": "course_name",
+        "text": "nibtazzav",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c30",
+        "kind": "course_provider",
+        "text": "vuxwugvux",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c31",
+        "kind": "course_date",
+        "text": "2022",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c32",
+        "kind": "activity_name",
+        "text": "nibnibnib",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c33",
+        "kind": "activity_organization",
+        "text": "zavxelvux",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c34",
+        "kind": "activity_date",
+        "text": "2024",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c35",
+        "kind": "skill",
+        "text": "zavqepvux",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c36",
+        "kind": "skill",
+        "text": "xelzavwug",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c37",
+        "kind": "skill",
+        "text": "xelwugfom",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c38",
+        "kind": "skill",
+        "text": "xelxelxel",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c39",
+        "kind": "skill",
+        "text": "fomnibqep",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c40",
+        "kind": "skill",
+        "text": "vuxwugtaz",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c41",
+        "kind": "skill",
+        "text": "fomfomwug",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c42",
+        "kind": "language_name",
+        "text": "qepwugvux",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c43",
+        "kind": "language_level",
+        "text": "wugvuxqep",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c44",
+        "kind": "project_name",
+        "text": "zavqepnib",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c45",
+        "kind": "project_desc",
+        "text": "zavzavtaz zavtazvux xelzavwug fomwugvux fomvuxtaz fomnibqep vuxfomtaz vuxxelqep",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      }
+    ],
+    "sections": {
+      "name": "c10",
+      "headline": "c11",
+      "summary": [
+        "c12"
+      ],
+      "contact": {
+        "email": "c13",
+        "phone": "c14",
+        "location": "c15",
+        "links": [
+          "c16"
+        ]
+      },
+      "experiences": [
+        {
+          "id": "x1",
+          "title": "c17",
+          "company": "c18",
+          "location": "c19",
+          "dates": "c20",
+          "start": "2021-01",
+          "end": "2024-12",
+          "bullets": [
+            "c1",
+            "c2",
+            "c3",
+            "c4",
+            "c5",
+            "c6",
+            "c7",
+            "c8",
+            "c9"
+          ]
+        }
+      ],
+      "education": [
+        {
+          "id": "e1",
+          "degree": "c21",
+          "field": "c22",
+          "institution": "c23",
+          "dates": "c24",
+          "end": "2020-00",
+          "notes": [
+            "c25"
+          ]
+        }
+      ],
+      "certifications": [
+        {
+          "id": "t1",
+          "name": "c26",
+          "issuer": "c27",
+          "date": "c28"
+        }
+      ],
+      "courses": [
+        {
+          "id": "r1",
+          "name": "c29",
+          "provider": "c30",
+          "date": "c31"
+        }
+      ],
+      "activities": [
+        {
+          "id": "a1",
+          "name": "c32",
+          "organization": "c33",
+          "date": "c34"
+        }
+      ],
+      "skills": [
+        "c35",
+        "c36",
+        "c37",
+        "c38",
+        "c39",
+        "c40",
+        "c41"
+      ],
+      "languages": [
+        {
+          "id": "l1",
+          "name": "c42",
+          "level": "c43"
+        }
+      ],
+      "projects": [
+        {
+          "id": "p1",
+          "name": "c44",
+          "description": "c45"
+        }
+      ]
+    },
+    "source": {
+      "kinds": [
+        "text"
+      ],
+      "textLayer": true,
+      "promptVersion": "qa-fuzz-v1"
+    },
+    "reviewRequired": false,
+    "reviewReasons": []
+  },
+  "selection": {
+    "masterVersion": 1,
+    "masterHash": "a6310e01cd9a08ab66a4fed166988e79fbeb56ac2c08a8a3d3c33454272d2d48",
+    "briefTextHash": "f13bc7189299606bf614b5702df05ee65d7278065c2fd1f1dd75198a2246e01f",
+    "lang": "en",
+    "sections": {
+      "name": "c10",
+      "headline": "c11",
+      "summary": [
+        "c12"
+      ],
+      "contact": {
+        "email": "c13",
+        "phone": "c14",
+        "location": "c15",
+        "links": [
+          "c16"
+        ]
+      },
+      "experiences": [
+        {
+          "id": "x1",
+          "title": "c17",
+          "company": "c18",
+          "location": "c19",
+          "dates": "c20",
+          "start": "2021-01",
+          "end": "2024-12",
+          "bullets": [
+            "c1",
+            "c2",
+            "c3",
+            "c4",
+            "c5",
+            "c6"
+          ]
+        }
+      ],
+      "education": [
+        {
+          "id": "e1",
+          "degree": "c21",
+          "field": "c22",
+          "institution": "c23",
+          "dates": "c24",
+          "end": "2020-00",
+          "notes": [
+            "c25"
+          ]
+        }
+      ],
+      "certifications": [
+        {
+          "id": "t1",
+          "name": "c26",
+          "issuer": "c27",
+          "date": "c28"
+        }
+      ],
+      "courses": [
+        {
+          "id": "r1",
+          "name": "c29",
+          "provider": "c30",
+          "date": "c31"
+        }
+      ],
+      "activities": [
+        {
+          "id": "a1",
+          "name": "c32",
+          "organization": "c33",
+          "date": "c34"
+        }
+      ],
+      "skills": [
+        "c35",
+        "c36",
+        "c37",
+        "c38",
+        "c39",
+        "c40",
+        "c41"
+      ],
+      "languages": [
+        {
+          "id": "l1",
+          "name": "c42",
+          "level": "c43"
+        }
+      ],
+      "projects": [
+        {
+          "id": "p1",
+          "name": "c44",
+          "description": "c45"
+        }
+      ]
+    },
+    "dropped": [
+      {
+        "clauseId": "c7",
+        "reason": "cap"
+      },
+      {
+        "clauseId": "c8",
+        "reason": "cap"
+      },
+      {
+        "clauseId": "c9",
+        "reason": "cap"
+      }
+    ],
+    "needsTranslation": [
+      "c1",
+      "c2",
+      "c3",
+      "c5",
+      "c6"
+    ],
+    "relevance": {
+      "c1": 0,
+      "c2": 0,
+      "c3": 0,
+      "c4": 0,
+      "c5": 0,
+      "c6": 0,
+      "c7": 0,
+      "c8": 0,
+      "c9": 0,
+      "c10": 0,
+      "c11": 1,
+      "c12": 0,
+      "c13": 0,
+      "c14": 0,
+      "c15": 0,
+      "c16": 0,
+      "c17": 0,
+      "c18": 0,
+      "c19": 0,
+      "c20": 0,
+      "c21": 0,
+      "c22": 0,
+      "c23": 0,
+      "c24": 0,
+      "c25": 0,
+      "c26": 0,
+      "c27": 0,
+      "c28": 0,
+      "c29": 0,
+      "c30": 0,
+      "c31": 0,
+      "c32": 0,
+      "c33": 0,
+      "c34": 0,
+      "c35": 0,
+      "c36": 0,
+      "c37": 0,
+      "c38": 0,
+      "c39": 0,
+      "c40": 0,
+      "c41": 0,
+      "c42": 0,
+      "c43": 0,
+      "c44": 0,
+      "c45": 0
+    },
+    "hash": "e8e5a78359d9b60fccbfe301b1a19bbed4954f2416ff7cc0902b19eca75c4ed1",
+    "years": 10,
+    "certificationsBeforeEducation": false
+  },
+  "expectation": {
+    "strings": [
+      "fomtazzav wugvuxtaz",
+      "wugwugqep wugtazzav",
+      "wugtazzav qepnibtaz wugxeltaz xelvuxfom xeltaztaz xelvuxtaz wugnibtaz xelvuxvux qepxelqep wugnibqep vuxnibxel vuxxelfom",
+      "fuzz17@example.invalid",
+      "+20 100 000 0000",
+      "taztazxel tazqepfom",
+      "wugvuxwug tazwugvux",
+      "nibnibqep qepxelzav",
+      "taznibvux wugtazfom",
+      "01/2021 — 12/2024",
+      "بشادظق ئىبشغت بشحمزف Excel SQL C++ Power BI .NET ئىبشخض ئىئىحم ؤرظقخض",
+      "زفحماد ظقغتحم لPower BI",
+      "ثنخضظق ادخضزف بـPower BI",
+      "٢٠٢١ – ٢٠٢٤",
+      "٢٠٢١ إلى ٢٠٢٤",
+      "2021 حتى 2024",
+      "nibtazwug",
+      "vuxvuxzav",
+      "fomnibfom tazfomxel",
+      "2020",
+      "qepzavfom fomvuxvux nibfomzav",
+      "wugqepqep",
+      "zavwugxel xelzavvux",
+      "2023",
+      "nibtazzav",
+      "vuxwugvux",
+      "2022",
+      "nibnibnib",
+      "zavxelvux",
+      "2024",
+      "qepwugvux",
+      "wugvuxqep",
+      "zavqepnib",
+      "zavzavtaz zavtazvux xelzavwug fomwugvux fomvuxtaz fomnibqep vuxfomtaz vuxxelqep",
+      "zavqepvux",
+      "xelzavwug",
+      "xelwugfom",
+      "xelxelxel",
+      "fomnibqep",
+      "vuxwugtaz",
+      "fomfomwug",
+      "https://example.invalid/fuzz/1/17"
+    ],
+    "identifiers": [
+      "fuzz17@example.invalid",
+      "+20 100 000 0000",
+      "https://example.invalid/fuzz/1/17"
+    ],
+    "labels": [
+      "Professional Summary",
+      "Work Experience",
+      "Education",
+      "Skills",
+      "Languages",
+      "Certifications",
+      "Projects",
+      "Courses",
+      "Activities & Memberships",
+      "Links"
+    ],
+    "maxPages": 2
+  },
+  "calls": [
+    {
+      "file": "pdftotext",
+      "args": [
+        "-v"
+      ],
+      "stdout": "",
+      "stderr": "pdftotext version 22.12.0\nCopyright 2005-2022 The Poppler Developers - http://poppler.freedesktop.org\nCopyright 1996-2011, 2022 Glyph & Cog, LLC\n"
+    },
+    {
+      "file": "pdfinfo",
+      "args": [
+        "<pdf>"
+      ],
+      "stdout": "Title:           fomtazzav wugvuxtaz\nCreator:         Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36\nProducer:        Skia/PDF m156\nCreationDate:    Fri Dec  4 00:12:06 2026 UTC\nModDate:         Fri Dec  4 00:12:06 2026 UTC\nCustom Metadata: no\nMetadata Stream: no\nTagged:          yes\nUserProperties:  no\nSuspects:        no\nForm:            none\nJavaScript:      no\nPages:           1\nEncrypted:       no\nPage size:       594.96 x 841.92 pts (A4)\nPage rot:        0\nFile size:       63915 bytes\nOptimized:       no\nPDF version:     1.4\n",
+      "stderr": ""
+    },
+    {
+      "file": "pdftotext",
+      "args": [
+        "-enc",
+        "UTF-8",
+        "<pdf>",
+        "-"
+      ],
+      "stdout": "fomtazzav wugvuxtaz\nwugwugqep wugtazzav\n\nfuzz17@example.invalid • +20 100 000 0000 • taztazxel tazqepfom\n\nPROFESSIONAL SUMMARY\nwugtazzav qepnibtaz wugxeltaz xelvuxfom xeltaztaz xelvuxtaz wugnibtaz xelvuxvux qepxelqep wugnibqep vuxnibxel vuxxelfom\n\nWORK EXPERIENCE\nwugvuxwug tazwugvux\nnibnibqep qepxelzav • taznibvux wugtazfom • 01/2021 — 12/2024\nExcel SQL C++ Power BI .NET ‫بشادظق ئىبشغت بشحمزف‬\nPower BI‫زفحماد ظقغتحم ل‬\n‫ئىبشخض ئىئىحم ؤرظقخض‬\n\nPower BI‫ثنخضظق ادخضزف بـ‬\n٢٠٢٤\n\n– ٢٠٢١\n\n٢٠٢٤ ‫ إلى‬٢٠٢١\n\n2024 ‫ حتى‬2021\n\nEDUCATION\nnibtazwug — vuxvuxzav\nfomnibfom tazfomxel • 2020\nqepzavfom fomvuxvux nibfomzav\n\nSKILLS\nzavqepvux, xelzavwug, xelwugfom, xelxelxel, fomnibqep, vuxwugtaz, fomfomwug\n\nLANGUAGES\nqepwugvux\n\nwugvuxqep\n\nCERTIFICATIONS\nwugqepqep\nzavwugxel xelzavvux • 2023\n\nPROJECTS\nzavqepnib\nzavzavtaz zavtazvux xelzavwug fomwugvux fomvuxtaz fomnibqep vuxfomtaz vuxxelqep\n\nCOURSES\nnibtazzav\nvuxwugvux • 2022\n\nACTIVITIES & MEMBERSHIPS\nnibnibnib — zavxelvux — 2024\n\nLINKS\nhttps://example.invalid/fuzz/1/17\n\n\f",
+      "stderr": ""
+    }
+  ],
+  "recordedProblems": [
+    "poppler:missing_text",
+    "poppler:extra_text",
+    "engine_disagreement"
+  ],
+  "expectedProblems": [],
+  "shapes": [
+    "neighbouring complete bullet interleaves mixed paragraph continuation"
+  ]
+}
