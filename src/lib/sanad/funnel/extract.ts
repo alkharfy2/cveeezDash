@@ -12,6 +12,7 @@ export const CV_EXTRACT_PROMPT_VERSION = 'cv-extract-v2';
 export interface ExtractDeps {
   providers: readonly SanadLlmProvider[];
   readFile(fileId: string): Promise<Uint8Array | null>;
+  pdfSourceText?(bytes: Uint8Array): Promise<string | null>;
   env?: SanadEnv;
 }
 

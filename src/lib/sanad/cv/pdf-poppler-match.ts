@@ -1,10 +1,59 @@
-import { normalizePdfText } from './pdf-text';
+import { normalizePdfText, PDF_BIDI_CONTROLS, popplerProseLine, reverseNumericRange } from './pdf-text';
 
 interface Letter { value: string; id: number }
 interface Word { letters: Letter[]; direction: 'r' | 'l' | 'n' }
 export interface TextView { letters: Letter[]; breaks: Set<number>; line: number; numeric?: boolean; numericSource?: string; glueAnchors?: string[] }
 export interface Occurrence { ids: number[]; score: number }
 const arabic = /(?=\p{Script=Arabic})\p{L}/u;
+
+/** Shared directional-run ordering for compact gate views and readable input
+ * views. Never reverse letters or the words of a Latin run. */
+function directionalOrders<T extends { direction: 'r' | 'l' | 'n' }>(words: T[], raw: string,
+  numeric = true): { words: T[]; numeric?: boolean }[] {
+  const runs: T[][] = [];
+  for (const word of words) {
+    if (runs.at(-1)?.[0].direction === word.direction) runs[runs.length - 1].push(word);
+    else runs.push([word]);
+  }
+  const orders: { words: T[]; numeric?: boolean }[] = [{ words }];
+  const rtl = words.some(w => w.direction === 'r');
+  if (rtl) orders.push({ words: [...runs].reverse().flat() });
+  if (numeric && rtl && runs.some(run => run[0].direction === 'n' && run.length > 1)) {
+    const numbers = runs.map(run => run[0].direction === 'n' ? [...run].reverse() : run);
+    orders.push({ words: numbers.flat(), numeric: true }, { words: [...numbers].reverse().flat(), numeric: true });
+  }
+  if (/\)[a-z\d]+\(/iu.test(raw)) {
+    // Parenthesised items are separate runs, unlike the single "Power BI" run.
+    const listed = runs.map(run => run[0].direction === 'l' && run.length > 1 ? [...run].reverse() : run);
+    orders.push({ words: listed.flat() }, { words: [...listed].reverse().flat() });
+  }
+  return orders;
+}
+
+/** Alternatives of ONE Poppler source line, with punctuation and whole source
+ * words intact. Unlike the output gate these must not compact letters or split
+ * a glued identifier to obtain a match. Explicit RTL embedding is required to
+ * reverse a letters-free range; an ordinary LTR date remains unchanged. */
+export function popplerLineReadings(raw: string): string[] {
+  const text = popplerProseLine(raw);
+  const tokens = text.split(/\s+/u).filter(Boolean);
+  const directions: (Word['direction'] | undefined)[] = tokens.map(token => {
+    const clean = normalizePdfText(token);
+    return !clean ? undefined : arabic.test(clean) ? 'r' : /^\p{N}+$/u.test(clean) ? 'n' : 'l';
+  });
+  // Neutral separators retain their surrounding run, as in the compact gate
+  // (which folds them away). A comma must not invent another directional run.
+  let direction: Word['direction'] = directions.find(d => d !== undefined) ?? 'l';
+  const words = tokens.map((text, i) => { direction = directions[i] ?? direction; return { text, direction }; });
+  // The gate's numeric-duration moves require independent pdf.js proof. Input
+  // provenance enables only the explicit, complete RTL range below.
+  const readings = directionalOrders(words, raw, false).map(order => order.words.map(w => w.text).join(' '));
+  if (/\u202b/u.test(raw) && /^\s*\p{N}+(?:[/,]\p{N}+)*(?:\s*[-‐-―−]\s*\p{N}+(?:[/,]\p{N}+)*)+\s*$/u.test(text)) {
+    const range = reverseNumericRange(text);
+    if (range) readings.push(range);
+  }
+  return [...new Set(readings)];
+}
 
 /** Poppler's default output is logical inside directional runs, but may emit the
  * runs in physical order. Keep identities while reversing RUNS, never Latin words
@@ -13,7 +62,7 @@ export function popplerViews(lines: string[]) {
   let next = 0;
   const views: TextView[][] = [], original: Letter[] = [];
   for (const [line, raw] of lines.entries()) {
-    const clean = normalizePdfText(raw.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu, ''));
+    const clean = normalizePdfText(raw.replace(PDF_BIDI_CONTROLS, ''));
     const words: Word[] = clean.split(' ').filter(Boolean).flatMap(word => {
       // A punctuation-bearing tool is atomic, including its leading dot.
       const parts = /^(?:c\+\+|c#|f#|a\+|\.net|asp\.net|node\.js|b2b\ue000)$/u.test(word) ? [word]
@@ -27,27 +76,15 @@ export function popplerViews(lines: string[]) {
       for (const w of ordered) { at += w.letters.length; breaks.add(at); }
       return {letters: ordered.flatMap(w => w.letters), breaks, line};
     };
-    const runs: Word[][] = [];
-    for (const word of words) {
-      if (runs.at(-1)?.[0].direction === word.direction) runs[runs.length - 1].push(word);
-      else runs.push([word]);
-    }
-    const variants = [make(words)];
-    original.push(...variants[0].letters);
-    if (words.some(w => w.direction === 'r')) variants.push(make([...runs].reverse().flat()));
-    if (words.some(w => w.direction === 'r') && runs.some(run => run[0].direction === 'n' && run.length > 1)) {
-      const numbers = runs.map(run => run[0].direction === 'n' ? [...run].reverse() : run);
+    const variants = directionalOrders(words, raw).map(order => {
+      const view = make(order.words);
+      if (!order.numeric) return view;
       const numericSource = normalizePdfText(raw.replace(/(?<=\p{Script=Arabic})[\u202a\u202b\u202d\u202e\u2066-\u2068]+[ \t]*(?=\p{N})/gu, '')
-        .replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu, ''));
+        .replace(PDF_BIDI_CONTROLS, ''));
       const glueAnchors = [...raw.matchAll(/((?:(?=\p{Script=Arabic})\p{L})+)(?=[\u202c\u2069])/gu)].map(m => normalizePdfText(m[1]));
-      variants.push({...make(numbers.flat()), numeric: true, numericSource, glueAnchors}, {...make([...numbers].reverse().flat()), numeric: true, numericSource, glueAnchors});
-    }
-    // Parenthesised LTR items in an RTL embedding are separate bidi runs. They
-    // arrive as )KPI( ,)AR( ,)AP, unlike the single LTR run "Power BI".
-    if (/\)[a-z\d]+\(/iu.test(raw)) {
-      const listed = runs.map(run => run[0].direction === 'l' && run.length > 1 ? [...run].reverse() : run);
-      variants.push(make(listed.flat()), make([...listed].reverse().flat()));
-    }
+      return {...view, numeric: true, numericSource, glueAnchors};
+    });
+    original.push(...variants[0].letters);
     views.push(variants.filter((v, i, all) => all.findIndex(a => a.letters.map(c => c.id).join(',') === v.letters.map(c => c.id).join(',')) === i));
   }
   return { views, original };

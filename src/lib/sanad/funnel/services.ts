@@ -12,6 +12,7 @@ import * as forwards from './forwards';
 import { buildFreePreview, type PreviewDeps } from './preview';
 import type { FunnelServices } from './types';
 import { masterServices, type MasterRenderer } from './master-services';
+import { extractPopplerText } from '../cv/pdf-poppler';
 import { digestItemsForTurn, replyToDigest } from '../daily/store';
 import { summaryForTurn } from '../daily/summary-store';
 import { replyToDaily } from '../daily/replies';
@@ -83,7 +84,8 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     replyToDaily: (text, inboundAtMs, inboundId, quotedRef) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, quotedRef, env }),
     digestItems: digestId => digestItemsForTurn(db, convId, digestId, nowMs),
     replyToDigest: (selection, inboundAtMs, quotedRef) => replyToDigest(db, convId, selection, { nowMs, inboundAtMs, quotedRef }),
-    ...masterServices(ctx, () => ({ providers: providersFor('paid'), readFile, env })),
+    ...masterServices(ctx, () => ({ providers: providersFor('paid'), readFile, env,
+      pdfSourceText: bytes => extractPopplerText(bytes, { env }) })),
     recordForward: input => forwards.recordForward({ db, env, nowMs, convId, numberHash,
       providers: providersFor('paid'), readFile }, input),
     previewAvailability: () => claims.previewAvailability(db, identity),
