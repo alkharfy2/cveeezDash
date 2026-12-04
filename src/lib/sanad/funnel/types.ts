@@ -388,6 +388,8 @@ export interface FunnelServices {
   gmailConnected?(): Promise<boolean>;
   /** Phase C: a Gmail client + KMS are configured. */
   gmailAvailable?(): boolean;
+  /** Next working-day list strictly after nowMs (Cairo); null means the schedule is unavailable. */
+  nextListTime?(nowMs: number): Promise<number | null>;
   summary?(summaryId: string): Promise<import('../daily/types').Summary | null>;
   replyToDaily?(text: string, inboundAtMs: number, inboundId: string, quotedRef?: string): Promise<import('../daily/replies').DailyReply | null>;
   digestItems?(digestId: string): Promise<import('../daily/types').DigestItem[] | null>;

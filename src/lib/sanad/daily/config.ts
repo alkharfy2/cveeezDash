@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { sanadLog } from '../redact';
+import { businessYmd } from '@/lib/tz';
+import { cairoAt, isWorkingDay, nextWorkingYmd, readSanadHolidays } from '../alloc/config';
 
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const schema = z.object({
@@ -21,6 +23,21 @@ export const DAILY_SWITCHES = ['enabled', 'sendEnabled', 'autopilotEnabled', 'st
 export type DailySwitch = typeof DAILY_SWITCHES[number];
 export type DailyConfig = z.infer<typeof schema>;
 export const DEFAULT_DAILY_CONFIG = schema.parse({});
+/** The next scheduled list, strictly after now, using the digest's Cairo calendar and holidays. */
+export function nextDigestAt(nowMs: number, config: Pick<DailyConfig, 'digestAtLocal'>,
+  holidays?: ReadonlySet<string>): number {
+  const today = businessYmd(nowMs);
+  if (isWorkingDay(today, holidays)) {
+    const atMs = cairoAt(today, config.digestAtLocal);
+    if (atMs > nowMs) return atMs;
+  }
+  return cairoAt(nextWorkingYmd(today, holidays), config.digestAtLocal);
+}
+export async function readNextDigestAt(db: Firestore, nowMs: number): Promise<number> {
+  const [{ config, valid }, holidays] = await Promise.all([readDailyConfigWithStatus(db), readSanadHolidays(db)]);
+  if (!valid) throw new Error('Invalid daily schedule');
+  return nextDigestAt(nowMs, config, holidays);
+}
 export type DailyValidation = { ok: true; config: DailyConfig } | { ok: false; errors: string[] };
 export function parseDailyConfig(raw: unknown): DailyValidation {
   const parsed = schema.safeParse(raw);
