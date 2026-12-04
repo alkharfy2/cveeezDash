@@ -100,7 +100,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ status: 'ok', waitlisted: false });
     }
     const deps = sanadPlanDeps(ctx.db, e.runtime, String(ctx.conversation.brandId ?? 'cveeez'));
-    const recordSale = e.runtime.dryRun ? undefined : recordSanadSale.bind(null, op);
+    // Dogfood activations are tests (activateSanad forces test=true): no sale, no payment attestation.
+    const testActivation = e.runtime.dryRun || dogfoodMode();
+    const recordSale = testActivation ? undefined : recordSanadSale.bind(null, op);
     let result: ActivationResult;
     if (body.action === 'resume') {
       if (typeof body.activationId !== 'string' || !/^act_[a-f0-9]{40}$/.test(body.activationId)) throw new GatewayActionError('invalid_activation_id', 400);
@@ -113,11 +115,11 @@ export async function POST(request: NextRequest) {
       if (typeof body.planId !== 'string' || !/^sanad_[a-z0-9_]{1,40}$/.test(body.planId)
         || typeof body.activationKey !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(body.activationKey)
         || !['vodafone_cash', 'e_wallet', 'kashier', 'other'].includes(body.paymentMethod)) throw new GatewayActionError('invalid_input', 400);
-      if (!e.runtime.dryRun && body.confirmPaid !== true) throw new GatewayActionError('confirm_paid_required', 400);
+      if (!testActivation && body.confirmPaid !== true) throw new GatewayActionError('confirm_paid_required', 400);
       result = await activateSanad({ ...deps, recordSale }, { transport: 'gateway', convId,
         gateway: { conversationId: ctx.conversationId, session: e.session, chatKey: identity.chatKey, numberKey: identity.numberKey },
         planId: body.planId, activationKey: body.activationKey, paymentMethod: body.paymentMethod,
-        test: e.runtime.dryRun || dogfoodMode(), nowMs, isAdmin: op.role === 'admin', by: { uid: op.uid, name: op.name || null } });
+        test: testActivation, nowMs, isAdmin: op.role === 'admin', by: { uid: op.uid, name: op.name || null } });
     }
     try { await runSanadDispatch({ gatewayConversationId: ctx.conversationId }); }
     catch { sanadLog.error('sanad-activate', 'dispatch deferred'); }
