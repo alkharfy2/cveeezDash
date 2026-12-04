@@ -29,6 +29,11 @@ for (const claim of ['دفعت', 'حوّلت', 'حولتلكم', 'دفعت لو 
   assert(paymentClaim(claim), claim); assert.equal(paywallIntent(claim), 'payment');
 }
 for (const other of ['ازاي ادفع', 'لسه مدفعتش', 'مش حولت', 'دفعت ❌', 'مطلوب محاسب']) assert(!paymentClaim(other), other);
+// E2E Dec-4 (38 → 99): natural payment statements re-sent the whole price list instead of asking for the receipt.
+for (const claim of ['حولت الفلوس على انستاباي دلوقتي', 'حوّلت 990 جنيه فودافون كاش', 'بعتلكم الفلوس خلاص', 'تم الدفع يا فندم',
+  'دفعتها انستاباي', 'انا حولت المبلغ على حسابكم', 'خلصت التحويل']) assert(paymentClaim(claim), claim);
+for (const other of ['هحول الفلوس دلوقتي', 'لو حولت الفلوس هيتفعل امتى', 'حولت الفلوس؟', 'بعت الـ CV', 'بعتلك', 'مش هحول',
+  'حولت الفلوس بس لسه موصلش رد', 'لسه محولتش الفلوس']) assert(!paymentClaim(other), other);
 const postWithPayment = 'مطلوب محاسب للعمل بالقاهرة بخبرة ثلاث سنوات وإجادة Excel. للتقديم ارسل CV إلى hr@synthetic.test بدون رسوم أو ايصال. الخطوة الجاية مقابلة';
 for (const text of [postWithPayment, 'محاسب خبرة في الإدارة المالية ودفعت رسوم الدراسة وبشتغل على Excel. '.repeat(6)]) {
   assert(!paymentClaim(text)); assert(!nextStepsRequest(text));

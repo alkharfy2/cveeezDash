@@ -137,7 +137,28 @@ const complaints = list('انتو نصابين · الخدمه وحشه · ان�
 export const complaintRequest = (text: string): boolean => text.trim().length < 160 && phrase(text, complaints);
 
 const paidClaims = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · انا دفعت · انا حولت · تم التحويل');
-export const paymentClaim = (text: string): boolean => text.trim().length < 80 && !negativeMarker.test(text) && exact(text, paidClaims);
+/** Past-tense "I paid/transferred", with optional object suffixes and و/ف. */
+const paidVerbRe = /^(?:و|ف)?(?:دفعت|حولت|سددت)(?:ها|ه|هم|لكم|لك|ليكم)?$/u;
+/** "Sent" only counts as payment next to a money word ("بعت الفلوس"), never alone ("بعت الـ CV"). */
+const sentVerbRe = /^(?:و|ف)?(?:بعت|بعتت|ارسلت|رسلت)(?:ها|ه|هم|لكم|لك|ليكم)?$/u;
+const moneyWords = new Set(list('فلوس · مبلغ · اشتراك · قيمه · تحويل · دفع · جنيه · ج'));
+const paymentFillers = new Set([...moneyWords, ...list(
+  'تم · خلصت · علي · ع · عن · طريق · ب · انستاباي · انستا · باي · instapay · insta · pay · فودافون · كاش · vodafone · cash · '
+  + 'فوري · بنك · بنكي · حساب · حسابكم · حسابك · رقم · دلوقتي · حالا · الحين · خلاص · تمام · يا · فندم · انا · لكم · ليكم · '
+  + 'ليك · لك · من · شويه · بس · اهو · كده · حاضر · و · والحمد · الحمد · لله')]);
+/** A bounded payment statement: a past pay verb (or "sent" + money, or "تم/خلصت" + transfer) and only
+ * payment words around it. Questions, negations («مش حولت»), futures («هحول») and conditionals fail. */
+export const paymentClaim = (text: string): boolean => {
+  if (text.trim().length >= 80 || negativeMarker.test(text) || /[?؟]/u.test(text)) return false;
+  if (exact(text, paidClaims)) return true;
+  const tokens = normalizeLoose(text.replace(/لو\s*سمحت|من\s*فضلك/gu, ' ')).split(' ').filter(Boolean)
+    .map(t => t.replace(/^(?:و|ف|ب)(?=(?:فلوس|مبلغ|تحويل|انستاباي|فودافون|كاش|بنك)$)/u, ''));
+  if (!tokens.length || tokens.length > 12) return false;
+  const money = tokens.some(t => moneyWords.has(t));
+  const verb = tokens.some(t => paidVerbRe.test(t)) || (money && tokens.some(t => sentVerbRe.test(t)))
+    || (tokens.some(t => t === 'تم' || t === 'خلصت') && tokens.some(t => t === 'تحويل' || t === 'دفع'));
+  return verb && tokens.every(t => paidVerbRe.test(t) || sentVerbRe.test(t) || paymentFillers.has(t) || /^\p{N}+$/u.test(t));
+};
 
 const jobPostWords = list('مطلوب · وظيفه · وظائف · فرصه عمل · فرصه شغل · للتقديم · التقديم · ارسال السيره الذاتيه · ابعت cv · ارسل cv · hiring · we are hiring · vacancy · job opening · required · requirements · apply · send your cv · send cv · المتطلبات · الشروط');
 export function looksLikeJobPost(text: string): boolean {

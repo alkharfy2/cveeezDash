@@ -7,6 +7,7 @@ import { recordSanadSale } from '@/lib/gateway/sanad-sale';
 import { sanadPlanDeps } from '@/lib/gateway/sanad-plan-deps';
 import { runSanadDispatch } from '@/lib/gateway/sanad-bridge';
 import { readSanadRuntimeFresh } from '@/lib/sanad/config';
+import { dogfoodMode } from '@/lib/sanad/dogfood';
 import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import { activationEligibility } from '@/lib/sanad/gateway/action-rules';
 import { GatewayActionError } from '@/lib/sanad/gateway/actions';
@@ -68,7 +69,8 @@ export async function GET(request: NextRequest) {
     const sub = subDoc.data() as Subscription | undefined;
     const pending = sub?.pendingActivationId ? (await ctx.db.doc(`sanad_activations/${sub.pendingActivationId}`).get()).data() as Activation | undefined : null;
     return NextResponse.json({ eligible: e.eligible, ...(e.reasonIfNot ? { reasonIfNot: e.reasonIfNot } : {}),
-      test: e.runtime.dryRun, plans: activePlans(config, e.runtime.dryRun), seats, subscription: subscriptionSummary(sub),
+      // Same rule as activateSanad: dogfood forces test, so the dialog must not ask staff to attest a payment.
+      test: e.runtime.dryRun || dogfoodMode(), plans: activePlans(config, e.runtime.dryRun || dogfoodMode()), seats, subscription: subscriptionSummary(sub),
       profileTrack: profile?.data()?.state?.profile?.track ?? null, waitlisted: wait.data()?.status === 'waiting',
       activationNotice: sub?.activationNotice ?? null,
       pendingActivation: pending && !['done', 'abandoned'].includes(pending.status)
@@ -115,7 +117,7 @@ export async function POST(request: NextRequest) {
       result = await activateSanad({ ...deps, recordSale }, { transport: 'gateway', convId,
         gateway: { conversationId: ctx.conversationId, session: e.session, chatKey: identity.chatKey, numberKey: identity.numberKey },
         planId: body.planId, activationKey: body.activationKey, paymentMethod: body.paymentMethod,
-        test: e.runtime.dryRun, nowMs, isAdmin: op.role === 'admin', by: { uid: op.uid, name: op.name || null } });
+        test: e.runtime.dryRun || dogfoodMode(), nowMs, isAdmin: op.role === 'admin', by: { uid: op.uid, name: op.name || null } });
     }
     try { await runSanadDispatch({ gatewayConversationId: ctx.conversationId }); }
     catch { sanadLog.error('sanad-activate', 'dispatch deferred'); }
