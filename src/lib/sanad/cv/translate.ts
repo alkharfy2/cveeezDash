@@ -24,7 +24,9 @@ export interface MasterTranslation {
 }
 /** Claim groups, never a general-purpose translator. Unknown claim words still need bilingual review. */
 export const BILINGUAL_CLAIM_WORDS = [
-  { kind: 'qualifier', en: ['assistant'], ar: ['مساعد', 'مساعدة', 'مساعدي', 'مساعدين', 'مساعدون'] },
+  // معيد is the academic rank "teaching assistant": the limiter is in the source word itself, so
+  // «معيد سابق» → "Former Teaching Assistant" adds no limiter (Dec-3 production false positive).
+  { kind: 'qualifier', en: ['assistant'], ar: ['مساعد', 'مساعدة', 'مساعدي', 'مساعدين', 'مساعدون', 'معيد', 'معيدة', 'معيدين', 'معيدون'] },
   { kind: 'qualifier', en: ['junior'], ar: ['مبتدئ', 'مبتدئة', 'مبتديء'] },
   { kind: 'qualifier', en: ['limited'], ar: ['محدود', 'محدودة'] },
   { kind: 'qualifier', en: ['basic'], ar: ['أساسي', 'أساسية', 'بسيط', 'بسيطة'] },

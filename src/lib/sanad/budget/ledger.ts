@@ -122,11 +122,38 @@ export interface ReserveRequest {
 }
 
 /** Retry only aborted/conflicting transactions; each attempt still reads the one hard-cap ledger.
- * Disable SDK backoff here so all retry sleeps fit in a single eight-second deadline. */
-async function budgetTransaction<T>(db: Firestore, work: Parameters<Firestore['runTransaction']>[0]): Promise<T> {
+ * Keep the SDK's own retries inside each call: a retried transaction carries its previous id and so
+ * gains lock priority under Firestore's pessimistic locking. Fresh single-attempt transactions lose
+ * that priority and, in a 20-way burst, all time out together until the deadline (emulator-proven).
+ * The outer loop only engages after the SDK's attempts are exhausted. */
+async function budgetTransaction<T>(db: Firestore, ledgerPath: string, work: Parameters<Firestore['runTransaction']>[0]): Promise<T> {
+  return inLedgerQueue(db, ledgerPath, () => retryAborted<T>(db, work));
+}
+
+/** Callers in this process take turns on one ledger document instead of aborting each other: the
+ * server serialises writes to that document anyway, so queueing costs no throughput, and a burst of
+ * 20 never turns into lock-timeout denials. A turn that hangs is skipped after QUEUE_WAIT_MS, so one
+ * stuck transaction cannot stall every later caller. Other processes (blue/green overlap) still
+ * contend and fall back to retryAborted. */
+const QUEUE_WAIT_MS = 10_000;
+const ledgerQueues = new WeakMap<Firestore, Map<string, Promise<void>>>();
+function inLedgerQueue<T>(db: Firestore, key: string, run: () => Promise<T>): Promise<T> {
+  let byPath = ledgerQueues.get(db);
+  if (!byPath) ledgerQueues.set(db, byPath = new Map());
+  const previous = byPath.get(key) ?? Promise.resolve();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = new Promise<void>(resolve => { timer = setTimeout(resolve, QUEUE_WAIT_MS); });
+  const turn = Promise.race([previous, wait]).finally(() => clearTimeout(timer)).then(run);
+  const tail = turn.then(() => undefined, () => undefined);
+  byPath.set(key, tail);
+  void tail.then(() => { if (byPath!.get(key) === tail) byPath!.delete(key); });
+  return turn;
+}
+
+async function retryAborted<T>(db: Firestore, work: Parameters<Firestore['runTransaction']>[0]): Promise<T> {
   const deadline = Date.now() + 8000;
   for (let attempt = 0; ; attempt++) {
-    try { return await db.runTransaction(work, { maxAttempts: 1 }) as T; }
+    try { return await db.runTransaction(work) as T; }
     catch (error) {
       const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
       const remaining = deadline - Date.now();
@@ -146,7 +173,7 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
   try {
     const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${period}`);
     const resRef = ref.collection('reservations').doc(req.attemptId);
-    const result = await budgetTransaction<ReserveDecision & { period: string }>(db, async (tx) => {
+    const result = await budgetTransaction<ReserveDecision & { period: string }>(db, ref.path, async (tx) => {
       const [snap, existing] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, crossed: [], period }; // attempt ids are single-use
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
@@ -177,7 +204,7 @@ export async function settleBudget(
   const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${req.period}`);
   const resRef = ref.collection('reservations').doc(req.attemptId);
   try {
-    return await budgetTransaction<boolean>(db, async (tx) => {
+    return await budgetTransaction<boolean>(db, ref.path, async (tx) => {
       const [snap, res] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (!res.exists || res.data()!.state !== 'reserved') return false;
       const { amount, pool } = res.data() as { amount: number; pool: BudgetPool };

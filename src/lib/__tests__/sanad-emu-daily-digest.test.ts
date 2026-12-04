@@ -125,8 +125,9 @@ async function main() {
     const rows = await f.db.collection('sanad_alerts').get(); assert.equal(rows.size, 1);
     assert.equal(rows.docs[0].id, `daily_stalled_${c.convId}_${ymd}`);
     const alert = rows.docs[0].data();
-    assert.deepEqual(Object.keys(alert).sort(), ['kind', 'ymd', 'convId', 'reason', 'atMs', 'sent'].sort());
-    assert.equal(alert.sent, true); assert.equal(alert.reason, 'awaiting_translation');
+    // retryAtMs is null after a delivered alert; only a definite send failure schedules a retry.
+    assert.deepEqual(Object.keys(alert).sort(), ['kind', 'ymd', 'convId', 'reason', 'atMs', 'sent', 'retryAtMs'].sort());
+    assert.equal(alert.retryAtMs, null); assert.equal(alert.sent, true); assert.equal(alert.reason, 'awaiting_translation');
   });
   await scenario('allocated jobs with no ready items alert, while no allocations produce no alert', async f => {
     f.deps.runtime = { ...runtime, dryRun: false };
@@ -159,7 +160,7 @@ async function main() {
     const alert = (await f.db.doc(`sanad_alerts/daily_stalled_${c.convId}_${ymd}`).get()).data();
     assert.equal(alert?.reason, 'preparation_failed'); assert.equal(alert?.sent, true);
   });
-  for (const throws of [false, true]) await scenario(`failed owner send (${throws ? 'throws' : 'returns failure'}) is never retried`, async f => {
+  for (const throws of [false, true]) await scenario(`failed owner send (${throws ? 'throws: ambiguous, never retried' : 'returns failure: definite, retried once after 5 minutes'})`, async f => {
     f.deps.runtime = { ...runtime, dryRun: false };
     const c = await f.customer('gateway', 'live'); await c.item();
     f.deps.prepare = async () => { throw new Error('synthetic preparation failure'); };
@@ -170,8 +171,10 @@ async function main() {
       return { ok: false, reason: 'send_failed' };
     };
     await f.run(); await f.run();
-    assert.equal(attempts, 1);
+    assert.equal(attempts, 1, 'the same tick window never re-sends');
     assert.equal((await f.db.doc(`sanad_alerts/daily_stalled_${c.convId}_${ymd}`).get()).data()?.sent, false);
+    await f.run({ nowMs: nowMs + 6 * 60_000 });
+    assert.equal(attempts, throws ? 1 : 2, throws ? 'an ambiguous send keeps its claim' : 'a definite failure retries after its retryAtMs');
   });
   await scenario('allocation delay alerts once for the day after 60 minutes, never at 30 minutes', async f => {
     f.deps.runtime = { ...runtime, dryRun: false };

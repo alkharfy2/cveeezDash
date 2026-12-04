@@ -299,7 +299,9 @@ test('ADV-daily-7: unrelated customers retain LLM availability within budget —
   const req: SanadStructuredRequest<{ ok: boolean }> = { label: 'synthetic-concurrent-customer', system: 'synthetic', user: 'synthetic',
     schema: z.object({ ok: z.boolean() }), dataClass: 'customer', maxTokens: 100 };
   const results = await Promise.all(Array.from({ length: 20 }, (_, i) => callStructured(
-    [provider, fallback].map(p => withLlmBudget(p, { db: store.db, pool: i < 10 ? 'free' : 'paid', nowMs,
+    // A transparent proxy per caller = 20 separate processes (worst case): the in-process ledger queue
+    // cannot help, so this still exercises cross-process contention and the aborted-retry loop.
+    [provider, fallback].map(p => withLlmBudget(p, { db: new Proxy(store, {}) as unknown as Firestore, pool: i < 10 ? 'free' : 'paid', nowMs,
       caps: { total: 30_000_000, freePool: 10_000_000, anchorDay: 1 } })), req, { NODE_ENV: 'test' })));
   assert(store.conflicts > 0); assert.equal(store.ledgerPaths.size, 1, 'both pools contend on the same document');
   const ledger = store.docs.get([...store.ledgerPaths][0])!;
@@ -474,6 +476,7 @@ test('class-7: contended mixed pools preserve hard caps and duplicate attempts c
   assert(results.filter(r => !r.ok).every(r => r.reason === 'total_cap' || r.reason === 'free_pool_cap'));
   const path = [...store.ledgerPaths][0], ledger = store.docs.get(path)!;
   assert.equal(ledger.reserved, 7); assert(Number(ledger.freeUsed) <= 3); assert.equal(store.ledgerPaths.size, 1);
+  assert.equal(store.conflicts, 0, 'callers in one process queue on the ledger instead of aborting each other');
   const again = await reserveBudget(store.db, { api: 'llm', pool: 'free', amount: 1, attemptId: 'synthetic_0', nowMs, caps });
   assert.equal(again.ok, false); assert.equal(store.docs.get(path)?.reserved, 7);
 });
