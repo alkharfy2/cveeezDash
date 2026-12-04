@@ -121,6 +121,23 @@ export interface ReserveRequest {
   nowMs?: number;
 }
 
+/** Retry only aborted/conflicting transactions; each attempt still reads the one hard-cap ledger.
+ * Disable SDK backoff here so all retry sleeps fit in a single eight-second deadline. */
+async function budgetTransaction<T>(db: Firestore, work: Parameters<Firestore['runTransaction']>[0]): Promise<T> {
+  const deadline = Date.now() + 8000;
+  for (let attempt = 0; ; attempt++) {
+    try { return await db.runTransaction(work, { maxAttempts: 1 }) as T; }
+    catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+      const remaining = deadline - Date.now();
+      if (![10, '10', 'ABORTED', 'aborted'].includes(code as string | number) || attempt >= 15 || remaining <= 0) throw error;
+      const delay = Math.min(remaining, (25 + Math.random() * 75) * Math.min(8, 2 ** attempt));
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (Date.now() >= deadline) throw error;
+    }
+  }
+}
+
 /** Atomically reserve. Never throws: a Firestore failure is a denial (fail closed). */
 export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise<ReserveDecision & { period?: string }> {
   const caps = req.caps ?? DEFAULT_CAPS[req.api];
@@ -129,7 +146,7 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
   try {
     const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${period}`);
     const resRef = ref.collection('reservations').doc(req.attemptId);
-    const result = await db.runTransaction(async (tx) => {
+    const result = await budgetTransaction<ReserveDecision & { period: string }>(db, async (tx) => {
       const [snap, existing] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, crossed: [], period }; // attempt ids are single-use
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
@@ -160,7 +177,7 @@ export async function settleBudget(
   const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${req.period}`);
   const resRef = ref.collection('reservations').doc(req.attemptId);
   try {
-    return await db.runTransaction(async (tx) => {
+    return await budgetTransaction<boolean>(db, async (tx) => {
       const [snap, res] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (!res.exists || res.data()!.state !== 'reserved') return false;
       const { amount, pool } = res.data() as { amount: number; pool: BudgetPool };

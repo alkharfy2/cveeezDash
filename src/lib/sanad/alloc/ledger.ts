@@ -147,6 +147,9 @@ function writeSlots(tx: Transaction, a: Allocation, slots: Slots, state: Holding
   }
   employer.roles[a.roleId] = (employer.roles[a.roleId] ?? []).flatMap(e => e.allocId !== a.allocId ? [e]
     : state === 'released' ? [] : [{ ...e, state, reservedAtMs: e.reservedAtMs ?? e.atMs, atMs: isApplied({ state }) ? nowMs : e.atMs }]);
+  // A durable acknowledgement can arrive after a later release removed the original holding.
+  if ((state === 'delivered' || state === 'consumed') && !employer.roles[a.roleId].some(e => e.allocId === a.allocId))
+    employer.roles[a.roleId].push({ allocId: a.allocId, convId: a.convId, state, atMs: nowMs, reservedAtMs: a.createdAtMs });
   employer.applied[key] = { lastAtMs: state === 'consumed' || state === 'delivered' ? Math.max(old.lastAtMs ?? 0, nowMs) : old.lastAtMs,
     activeAllocIds: state === 'consumed' || state === 'delivered' || state === 'released' ? old.activeAllocIds.filter(id => id !== a.allocId) : old.activeAllocIds };
   tx.set(slots.vacancyRef, vacancy);
@@ -500,7 +503,22 @@ export async function deliverKit(db: Firestore, applicationId: string, opts: { d
     const a = allocId ? await readAllocation(db, tx, allocId) : undefined, now = opts.atMs;
     if (!a || a.applicationId !== applicationId) return refused('stale_version');
     if (a?.state === 'delivered' && a.deliveryRef === opts.deliveryRef) return { status: 'already' };
-    if (!a || a.channel !== 'kit' || a.state !== 'reserved') return refused('not_reserved_kit');
+    if (a.channel !== 'kit') return refused('not_reserved_kit');
+    const ack = (await tx.get(db.doc(`sanad_outbox/${opts.deliveryRef}`))).data();
+    // This is reconciliation of an acknowledged send, not permission for a new send.
+    // Current STOP, subscription, vacancy or policy changes cannot undo a delivered document.
+    if ((a.state === 'reserved' || (a.state === 'released' && a.releasedAtMs != null && a.releasedAtMs >= now))
+      && ack?.kitDeliveryPending === true && ack.kitApplicationId === applicationId
+      && ack.convId === a.convId && ack.kitDeliveryAtMs === now) {
+      const write = await planConsumption(db, tx, a, now);
+      if (!write) return refused('ambiguous_identity');
+      write();
+      tx.update(allocRef(db, a.allocId), { state: 'delivered', deliveredAtMs: now, deliveryRef: opts.deliveryRef, updatedAtMs: now,
+        releasedAtMs: null, releaseReason: null,
+        history: historyFor(a, { state: 'delivered', atMs: now, by: 'kit_delivery' }) });
+      return { status: 'updated' };
+    }
+    if (a.state !== 'reserved') return refused('not_reserved_kit');
     const c = await readAllocConfig(db, tx), slots = await readSlots(db, tx, a, now);
     if (!slots) return refused('ambiguous_identity');
     const release = async (reason: ReleaseReason, detail: string = reason): Promise<Refusal> => {
