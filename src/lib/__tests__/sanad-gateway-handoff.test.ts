@@ -33,6 +33,16 @@ async function main() {
   for (const sanad of [{ owner: 'sanad' }, { owner: 'human', stopped: true }, { stopped: true }]) assert.equal(isSanadExcluded({ sanad }), true);
   assert.equal(isSanadAiBlocked({ sanad: { owner: 'human', handoff: { priority: 'high' } } }), true);
   assert.equal(isSanadAiBlocked({ sanad: { owner: 'human', protected: true } }), false);
+  // Dec-4 E2E: a paywall customer handed over for payment asked «الاشتراك هيتفعل امتى؟» and the sales AI
+  // drafted «الخدمة دي مش متوفرة». Sanad matters past routing stay with humans, even after the handoff clears.
+  for (const reason of ['payment', 'paywall_media', 'edit_rounds', 'preview_failed', 'unclassified', 'toString', '__proto__'])
+    assert.equal(isSanadAiBlocked({ sanad: { owner: 'human', stage: 'paywall', handoff: { priority: 'normal', reason } } }), true, reason);
+  assert.equal(isSanadAiBlocked({ sanad: { owner: 'human', stage: 'active', handoff: null } }), true);
+  for (const reason of cv) {
+    assert.equal(isSanadAiBlocked({ sanad: { owner: 'human', stage: 'routing', handoff: { priority: 'normal', reason } } }), false, reason);
+    assert.equal(isSanadAiBlocked({ sanad: { owner: 'human', stage: 'card', handoff: { priority: 'normal', reason } } }), false, reason);
+  }
+  assert.equal(isSanadAiBlocked({ sanad: { owner: 'human', stage: 'routing', handoff: { priority: 'normal', reason: 'unclassified' } } }), false);
   assert.equal(notForAi({ sanad: { owner: 'sanad' } }, Date.now()), 'sanad');
 
   const snap = (path: string, data: Record<string, unknown>) => ({ id: path.split('/').at(-1)!, ref: { path }, data: () => data }) as unknown as FirebaseFirestore.DocumentSnapshot;
