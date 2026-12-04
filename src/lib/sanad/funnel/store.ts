@@ -33,6 +33,14 @@ export interface Conversation {
   gateway?: { conversationId: string; session: string };
   bounceClarify?: BounceClarify | null;
 }
+/** Legacy documents omit nullable controls. Normalize on read, without mutating snapshots. */
+export function storedConversation(data: unknown): Conversation | undefined {
+  if (!data || typeof data !== 'object') return undefined;
+  const doc = data as Conversation;
+  return { ...doc, purge: doc.purge ?? null, state: { ...doc.state,
+    erasureRequestedAtMs: doc.state.erasureRequestedAtMs ?? null,
+    stoppedAtMs: doc.state.stoppedAtMs ?? null, pendingControl: doc.state.pendingControl ?? null } };
+}
 export interface TranscriptEntry {
   dir: 'in' | 'out' | 'note'; kind: string; text: string; fileId: string | null; atMs: number; inboundId: string | null;
 }
@@ -61,7 +69,7 @@ export async function ensureConversation(db: Firestore, input: {
   const ref = conversationRef(db, input.convId);
   return db.runTransaction(async tx => {
     const snap = await tx.get(ref);
-    if (snap.exists) return snap.data() as Conversation;
+    if (snap.exists) return storedConversation(snap.data())!;
     const doc: Conversation = {
       transport: input.transport, numberHash: input.numberHash, subjectId: newSubjectId(), revokedSubjects: [],
       state: initialFunnelState({ nowMs: input.nowMs, synthetic: input.synthetic }), lease: null, seq: 0,
@@ -77,7 +85,7 @@ export async function acquireLease(db: Firestore, convId: string, owner: string,
 Promise<{ ok: true; doc: Conversation } | { ok: false }> {
   const ref = conversationRef(db, convId);
   return db.runTransaction(async tx => {
-    const doc = (await tx.get(ref)).data() as Conversation | undefined;
+    const doc = storedConversation((await tx.get(ref)).data());
     if (!doc || (doc.lease && doc.lease.owner !== owner && doc.lease.untilMs > nowMs)) return { ok: false };
     const lease = { owner, untilMs: nowMs + leaseMs };
     tx.update(ref, { lease }); return { ok: true, doc: { ...doc, lease } };

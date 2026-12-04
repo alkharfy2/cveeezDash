@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
-import { conversationRef, type Conversation } from '../funnel/store';
+import { conversationRef, storedConversation, type Conversation } from '../funnel/store';
 import { storeFile, purgeFile, SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { buildJobBrief, jobTextHash, type BriefDeps } from './job-brief';
@@ -95,7 +95,7 @@ export async function readTailored(db: Firestore, applicationId: string, { maste
   const { preparation: _lease, cleanupFileIds: _cleanup, ...record } = stored;
   const [convSnap, masterSnap] = await db.getAll(conversationRef(db, record.convId),
     db.collection(SANAD_CV_MASTERS_COLLECTION).doc(record.convId));
-  const conv = convSnap.data() as Conversation | undefined, doc = storedMasterDoc(masterSnap.data());
+  const conv = storedConversation(convSnap.data()), doc = storedMasterDoc(masterSnap.data());
   const reason = !conv || conv.subjectId !== record.subjectId || conv.purge || conv.state.erasureRequestedAtMs != null
     ? 'subject_unavailable' : conv.state.stoppedAtMs != null ? 'stopped'
     : !doc || doc.subjectId !== record.subjectId || doc.status !== 'approved' || doc.current.hash !== record.masterHash
@@ -119,7 +119,7 @@ const allocInput = (a: Allocation | undefined) => a ? { applicationId: a.applica
   preparable: ['reserved', 'authorised'].includes(a.state) } : null;
 const conversationInput = (c: Conversation | undefined) => c ? { subjectId: c.subjectId,
   years: c.state.profile?.years ?? null, answers: c.state.onboarding?.answers ?? {},
-  erased: c.state.erasureRequestedAtMs, stopped: c.state.stoppedAtMs, purge: c.purge } : null;
+  erased: c.state.erasureRequestedAtMs ?? null, stopped: c.state.stoppedAtMs ?? null, purge: c.purge ?? null } : null;
 
 export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs }: { allocId: string; nowMs: number }): Promise<TailoredRecord> {
   if (!/^[A-Za-z0-9_-]{1,240}$/.test(allocId)) throw new Error('Invalid allocation id');
@@ -130,7 +130,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   const postRef = db.collection('sanad_postings').doc(alloc.sourcePostingId), ref = target(db, alloc.applicationId);
   const [convSnap, masterSnap, postSnap, modelLayerEnabled, reviewConfig] = await Promise.all([convRef.get(), masterRef.get(), postRef.get(),
     readModelLayerEnabled(db), readReviewConfig(db)]);
-  const conv = convSnap.data() as Conversation | undefined, doc = storedMasterDoc(masterSnap.data()), post = postSnap.data();
+  const conv = storedConversation(convSnap.data()), doc = storedMasterDoc(masterSnap.data()), post = postSnap.data();
   const master = doc?.current, years = conv?.state.profile?.years ?? null, answers = conv?.state.onboarding?.answers ?? {};
   const subjectId = conv?.subjectId ?? '', token = randomUUID();
   const record: TailoredRecord = { applicationId: alloc.applicationId, allocId, allocVersion: alloc.version, convId: alloc.convId,
@@ -169,6 +169,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   record.inputHash = sha(canonical({ version: 'application-i-review-2', alloc: allocInput(alloc), master: doc ?? null, post: post ?? null,
     conversation: conversationInput(conv), brief: brief ?? null, selection: selection?.hash ?? null,
     modelLayerEnabled, promptVersion: MODEL_LAYER_PROMPT_VERSION,
+    reviewPolicy: { humanReview: reviewConfig.humanReview, samplePct: reviewConfig.samplePct },
     maxPages: master ? maxPagesFor(years, master, nowMs) : null }));
   const subjectRef = subjectId ? db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId) : null;
   // The claim overwrites the record with a placeholder; an approval survives only for byte-identical content.
@@ -177,8 +178,9 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   let priorReview: TailoredRecord['review'] = null;
   let obsoleteFileIds: string[] = [];
   const claimed = await db.runTransaction(async tx => {
-    const [oldSnap, currentAlloc, currentMaster, currentConv, currentPost, subject] = await Promise.all([
+    const [oldSnap, currentAlloc, currentMaster, currentConv, currentPost, subject, currentReview] = await Promise.all([
       tx.get(ref), tx.get(allocRef), tx.get(masterRef), tx.get(convRef), tx.get(postRef), subjectRef ? tx.get(subjectRef) : Promise.resolve(null),
+      readReviewConfig(db, tx),
     ]);
     const old = oldSnap.data() as Stored | undefined;
     priorApproval = old?.approval ?? null;
@@ -187,7 +189,9 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     if (canonical(allocInput(currentAlloc.data() as Allocation | undefined)) !== canonical(allocInput(alloc))
       || canonical(storedMasterDoc(currentMaster.data()) ?? null) !== canonical(doc ?? null)
       || canonical(conversationInput(currentConv.data() as Conversation | undefined)) !== canonical(conversationInput(conv))
-      || canonical(currentPost.data() ?? null) !== canonical(post ?? null)) throw new Error('Application inputs changed');
+      || canonical(currentPost.data() ?? null) !== canonical(post ?? null)
+      || currentReview.humanReview !== reviewConfig.humanReview || currentReview.samplePct !== reviewConfig.samplePct)
+      throw new Error('Application inputs changed');
     // Do not resurrect even a blocked record after the legal purge barrier has gone up.
     if (subject?.data()?.revoked) return { ...record, status: 'blocked' as const, reasons: ['subject_revoked'] };
     if (old && !old.preparation && old.inputHash === record.inputHash && old.contentHash === applicationContentHash(old)
@@ -345,18 +349,20 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     const result = await db.runTransaction(async tx => {
       const final = structuredClone(record);
       const finalBlock = (...reasons: string[]) => { final.status = 'blocked'; final.reasons.push(...reasons); };
-      const [latest, a, m, c, p, subject, earlier, file] = await Promise.all([
+      const [latest, a, m, c, p, subject, earlier, file, currentReview] = await Promise.all([
         tx.get(ref), tx.get(allocRef), tx.get(masterRef), tx.get(convRef), tx.get(postRef),
         subjectRef ? tx.get(subjectRef) : Promise.resolve(null),
         // The current record is blocked/preparing under our token, so it cannot consume a ready slot.
         tx.get(db.collection(SANAD_TAILORED_COLLECTION).where('convId', '==', alloc.convId)
           .where('status', '==', 'ready').select('status').limit(3)),
         uploaded ? tx.get(db.collection(SANAD_FILES_COLLECTION).doc(uploaded)) : Promise.resolve(null),
+        readReviewConfig(db, tx),
       ]);
       if ((latest.data() as Stored | undefined)?.preparation?.token !== token) throw new Error('Stale preparation fence');
       if (canonical(allocInput(a.data() as Allocation | undefined)) !== canonical(allocInput(alloc)) || canonical(storedMasterDoc(m.data()) ?? null) !== canonical(doc ?? null)
         || canonical(conversationInput(c.data() as Conversation | undefined)) !== canonical(conversationInput(conv))
-        || canonical(p.data() ?? null) !== canonical(post ?? null) || subject?.data()?.revoked) finalBlock('inputs_changed');
+        || canonical(p.data() ?? null) !== canonical(post ?? null) || subject?.data()?.revoked
+        || currentReview.humanReview !== reviewConfig.humanReview || currentReview.samplePct !== reviewConfig.samplePct) finalBlock('inputs_changed');
       if (uploaded && (file?.data()?.status !== 'active' || file.data()?.subjectKey !== subjectId || file.data()?.sha256 !== record.cv?.sha256)) finalBlock('file_unavailable');
       if (earlier.docs.filter(d => d.id !== alloc.applicationId && d.data().status === 'ready').length < 3) final.reviewReasons.push('first_three');
       if (master?.reviewRequired) final.reviewReasons.push('master_unverified');

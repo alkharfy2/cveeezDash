@@ -72,6 +72,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_alloc_customer_day: { rule: 'record', note: 'Cap ledger per customer and day (counters).' },
   sanad_alloc_runs: { rule: 'config', note: 'Allocation run leases and summaries.' },
   sanad_master_reminder_runs: { rule: 'config', note: 'Daily master-reminder pass cursor (ids only).' },
+  sanad_digest_runs: { rule: 'config', note: 'Daily digest scan cursor (allocation id only; no customer content).' },
   sanad_budget: { rule: 'record', note: 'Provider spend ledger (amounts only).' },
   // ── Public job data ───────────────────────────────────────────────────────────────────────────────────
   sanad_postings: { rule: 'public', note: 'Job posts from public sources.' },

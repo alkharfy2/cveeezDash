@@ -25,6 +25,17 @@ audioBytes.write('data', 36); audioBytes.writeUInt32LE(300, 40);
 const audio = { bytes: audioBytes, mimeType: 'audio/wav', durationBoundSeconds: 3 };
 const llmFake = (reply: unknown = { a: 1 }) => fakeProvider(reply, { id: 'anthropic', model: 'claude-haiku-5-5' });
 
+/** Hold successful providers until every caller has either reserved or been denied.
+ * Settlement refunds cannot change how much fits in this reservation wave. */
+async function reservationWave<T>(run: (providerEntered: () => Promise<void>) => Promise<T>, denied: (value: T) => boolean) {
+  let decisions = 0;
+  let release!: () => void;
+  const settled = new Promise<void>(resolve => { release = resolve; });
+  const decided = () => { if (++decisions === 20) release(); };
+  return Promise.all(Array.from({ length: 20 }, () => run(async () => { decided(); await settled; })
+    .then(value => { if (denied(value)) decided(); return value; })));
+}
+
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) {
     sanadLog.info('test', 'skipped: FIRESTORE_EMULATOR_HOST not set (run npm run test:emu)');
@@ -58,7 +69,7 @@ async function main() {
   }
   try {
     // Isolated periods make repeated emulator runs independent of other budget suites.
-    for (const month of ['2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-04', '2027-05']) {
+    for (const month of ['2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-04', '2027-05', '2027-06']) {
       const time = at(month);
       await db.recursiveDelete(ledgerRef(time));
       for (const threshold of [50, 80]) await db.doc(`sanad_alerts/budget_llm_${periodKey(time, 1)}_${threshold}`).delete();
@@ -67,9 +78,11 @@ async function main() {
     const caps = { total: reserved * 12, freePool: reserved * 3, anchorDay: 1 };
     const fake = llmFake();
     const free = withLlmBudget(fake, { db, pool: 'free', nowMs, caps });
-    const race = await Promise.all(Array.from({ length: 20 }, () => callStructured([free], req, env)));
+    const race = await reservationWave(wait => callStructured([withLlmBudget({ ...fake,
+      async structured(input) { await wait(); return fake.structured(input); },
+    }, { db, pool: 'free', nowMs, caps })], req, env), result => result.value === null);
     const successes = race.filter((r) => r.value !== null).length;
-    assert.ok(successes >= 1 && successes <= Math.floor(caps.freePool / actual));
+    assert.equal(successes, 3, 'exactly three worst-case reservations fit before any refunds');
     assert.equal(fake.calls.length, successes, 'denials never call the provider');
     assert.ok(race.some((r) => r.error === 'budget_exhausted'));
     for (const r of race.filter((r) => r.value === null)) {
@@ -80,7 +93,7 @@ async function main() {
     assert.equal(state.reserved, 0);
     assert.equal(state.spent, race.reduce((sum, r) => sum + r.usage.reduce((cost, usage) => cost + llmActualMicroUsd(usage, haiku)!, 0), 0));
     assert.equal(state.spent, successes * actual);
-    // Finish filling the free pool if contention denied an otherwise affordable reservation.
+    // Sequential calls can use the headroom returned by actual-usage settlement.
     for (let i = 0; i < 20; i++) if ((await callStructured([free], req, env)).error === 'budget_exhausted') break;
     const before = fake.calls.length;
     assert.equal((await callStructured([free], req, env)).error, 'budget_exhausted');
@@ -93,6 +106,19 @@ async function main() {
     const reservations = await ledgerRef(nowMs).collection('reservations').get();
     assert.equal(reservations.size, fake.calls.length, 'each attempt has a fresh reservation');
     assert.ok(reservations.docs.every((doc) => doc.data().state === 'settled'));
+
+    // With ample room in both pools, contention must not escape as an unavailable response.
+    const affordableTime = at('2027-06'), affordableFake = llmFake();
+    const affordableCaps = { total: reserved * 40, freePool: reserved * 20, anchorDay: 1 };
+    const affordable = await Promise.all(Array.from({ length: 20 }, (_, i) => callStructured([
+      withLlmBudget(affordableFake, { db, pool: i < 10 ? 'free' : 'paid', nowMs: affordableTime, caps: affordableCaps }),
+    ], req, env)));
+    assert(affordable.every(result => result.value?.a === 1 && result.error === undefined), 'all affordable calls reach the provider');
+    assert.equal(affordableFake.calls.length, 20);
+    const affordableState = (await ledgerRef(affordableTime).get()).data()!;
+    assert.equal(affordableState.reserved, 0); assert.equal(affordableState.spent, 20 * actual);
+    assert.equal(affordableState.freeUsed, 10 * actual);
+    assert(affordableState.spent <= affordableCaps.total && affordableState.freeUsed <= affordableCaps.freePool);
 
     const ambiguousTime = at('2026-12');
     const ambiguousOpts = { db, pool: 'paid' as const, nowMs: ambiguousTime, caps: { total: reserved * 10, freePool: reserved * 10, anchorDay: 1 } };
@@ -139,9 +165,11 @@ async function main() {
     const audioTime = at('2027-01');
     const audioCaps = { total: 10 * audioReserved, freePool: 3 * audioReserved, anchorDay: 1 };
     const audioFree = withAudioBudget(transcriber, { db, pool: 'free', nowMs: audioTime, caps: audioCaps });
-    const audioRace = await Promise.all(Array.from({ length: 20 }, () => transcribeAudio([audioFree], audio, env)));
+    const audioRace = await reservationWave(wait => transcribeAudio([withAudioBudget({ ...transcriber,
+      async transcribe(input) { await wait(); return transcriber.transcribe(input); },
+    }, { db, pool: 'free', nowMs: audioTime, caps: audioCaps })], audio, env), result => result.text === null);
     const audioSuccesses = audioRace.filter((r) => r.text !== null).length;
-    assert.ok(audioSuccesses >= 1 && audioSuccesses <= 3);
+    assert.equal(audioSuccesses, 3, 'audio races also reserve before any settlement refunds');
     assert.equal(audioCalls, audioSuccesses);
     for (const r of audioRace.filter((r) => r.text === null)) assert.equal(r.error, 'budget_exhausted');
     state = (await ledgerRef(audioTime).get()).data()!;
