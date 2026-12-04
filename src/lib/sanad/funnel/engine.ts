@@ -54,6 +54,11 @@ async function service<T>(operation: keyof FunnelServices, call: () => T | Promi
   }
 }
 const unavailable = { ok: false, error: 'unavailable' } as const;
+/** Model-facing context for a bare reply to a section guide; never sent to the customer. */
+const ADD_GUIDE_INSTRUCTION: Record<grammar.AddGuideSection, string> = {
+  experience: 'ضيف خبرة', course: 'ضيف كورس', activity: 'ضيف نشاط', certification: 'ضيف شهادة',
+  skill: 'ضيف مهارة', education: 'ضيف مؤهل دراسي', project: 'ضيف مشروع', language: 'ضيف لغة', generic: 'ضيف',
+};
 
 export async function step(state: FunnelState, input: FunnelInput, services: FunnelServices): Promise<StepResult> {
   const result: StepResult = {
@@ -421,11 +426,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!text.trim()) { await unknown(copy.MASTER_EDIT_ASK); return; }
       if (!s.consent) { toConsent(); return; }
       const addIntent = grammar.addIntentOnly(text);
-      if (addIntent) { s.unknownCount = 0; reply(copy.masterAddGuideAr(addIntent)); return; }
-      if (grammar.correctionIntentOnly(text)) { s.unknownCount = 0; reply(copy.MASTER_EDIT_ASK); return; }
+      if (addIntent) { s.unknownCount = 0; s.master.pendingAdd = addIntent; reply(copy.masterAddGuideAr(addIntent)); return; }
+      if (grammar.correctionIntentOnly(text)) { s.unknownCount = 0; delete s.master.pendingAdd; reply(copy.MASTER_EDIT_ASK); return; }
       if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return; }
       s.unknownCount = 0;
-      const edited = await service('correctMaster', () => services.correctMaster({ text: text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
+      // A bare factual reply to a section guide («ضيف مهارة» → «Docker») carries the
+      // guide's section to the model; a complete correction sentence goes as written.
+      const pending = s.master.pendingAdd;
+      const instruction = pending && !grammar.cvEditRequest(text) ? `${ADD_GUIDE_INSTRUCTION[pending]}: ${text}` : text;
+      const edited = await service('correctMaster', () => services.correctMaster({ text: instruction.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
       if (!edited.ok) {
         if (edited.languageAsk) { s.master.failures = 0; reply(edited.languageAsk); return; }
         if (edited.error === 'master_pdf_gate') { await handoff('master_pdf_gate'); return; }
@@ -434,11 +443,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (s.master.failures >= 2) await handoff('extraction_failed');
         else {
           const addHint = grammar.failedAddSectionHint(text);
+          if (addHint) s.master.pendingAdd = addHint;
           reply(addHint ? copy.masterAddGuideAr(addHint) : copy.MASTER_EDIT_REASK);
         }
         return;
       }
       s.master = { ...s.master, status: edited.languageAsk ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash, editRounds: s.master.editRounds + 1, failures: 0 };
+      delete s.master.pendingAdd;
       result.replies.push({ kind: 'document', ...edited.document, masterReview: { version: edited.version, hash: edited.hash }, caption: [copy.MASTER_CAPTION, edited.changes].filter(Boolean).join('\n') });
       reply(edited.languageAsk ?? copy.MASTER_REVIEW); event('master_edited', { version: edited.version, hash: edited.hash }); return;
     }
@@ -462,13 +473,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     } else if (action === 'edit' || grammar.cvEditRequest(text)) {
       s.unknownCount = 0;
       if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
-      else { s.master.status = 'editing'; s.master.failures = 0; reply(copy.MASTER_EDIT_ASK); }
+      else {
+        s.master.status = 'editing'; s.master.failures = 0; delete s.master.pendingAdd;
+        if (action === 'edit' || grammar.correctionIntentOnly(text)) reply(copy.MASTER_EDIT_ASK);
+        else await masterAnswer(text);
+      }
     } else {
       const addIntent = grammar.addIntentOnly(text);
       if (addIntent) {
         s.unknownCount = 0;
         if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
-        else { s.master.status = 'editing'; reply(copy.masterAddGuideAr(addIntent)); }
+        else { s.master.status = 'editing'; s.master.pendingAdd = addIntent; reply(copy.masterAddGuideAr(addIntent)); }
       } else await unknown(copy.MASTER_REVIEW);
     }
   }
@@ -736,6 +751,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         go('cv_review');
         if (s.master.status !== 'editing') s.master.failures = 0;
         s.master.status = 'editing';
+        if (add) s.master.pendingAdd = add; else delete s.master.pendingAdd;
         return say(add ? copy.masterAddGuideAr(add) : copy.MASTER_EDIT_ASK);
       }
       if ((s.stage === 'card' || s.stage === 'editing') && s.profile) {
@@ -754,7 +770,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.isVague(text)) return contextual();
     // Only short isolated words are menu ambiguity; long bodies must reach the correction length bound.
     if ((s.stage === 'editing' || s.stage === 'card' || s.stage === 'cv_review' && s.master?.status === 'editing')
-      && ((shortCommand && !normalizeLoose(text).includes(' ')) || grammar.digestSelection(text) || grammar.menuChoice(text))) return contextual();
+      && ((shortCommand && !normalizeLoose(text).includes(' ') && !(s.stage === 'cv_review' && s.master?.pendingAdd))
+        || grammar.digestSelection(text) || grammar.menuChoice(text))) return contextual();
     // An explicit creation request is not a correction to the current CV.
     const routing = grammar.routingIntent(text);
     if (shortCommand && !grammar.cvEditRequest(text) && ['card', 'editing'].includes(s.stage)
@@ -956,7 +973,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         s.unknownCount = 0;
         if (!s.master) { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
         else if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
-        else { go('cv_review'); s.master.status = 'editing'; reply(copy.MASTER_EDIT_ASK); }
+        else { go('cv_review'); s.master.status = 'editing'; s.master.failures = 0; delete s.master.pendingAdd; await masterAnswer(m.text); }
         break;
       }
       if (m.kind === 'text' && grammar.nextStepsRequest(m.text)) {

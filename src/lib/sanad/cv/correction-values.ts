@@ -28,10 +28,10 @@ const places: readonly (readonly [string, string])[] = [
   ['الخارجه', 'Kharga'], ['العريش', 'Arish'],
 ];
 
-/** Arabic prose commonly includes Latin tool names. Ask only for entirely foreign text. */
+/** Arabic slots may include Latin tools; any Arabic wording needs clarification in an English slot. */
 export function otherScript(text: string, lang: ClauseLang): boolean {
   const ar = /(?=\p{Script=Arabic})\p{L}/u.test(text), en = /(?=\p{Script=Latin})\p{L}/u.test(text);
-  return lang === 'en' ? ar && !en : en && !ar;
+  return lang === 'en' ? ar : en && !ar;
 }
 
 const LATIN_NAME_KINDS = new Set<ClauseKind>(['skill', 'cert_name', 'course_name', 'course_provider', 'activity_name',

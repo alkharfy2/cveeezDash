@@ -15,6 +15,7 @@
  */
 import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
 import type { BudgetPool } from '../budget/ledger';
+import type { AddGuideSection } from './grammar';
 import type { Governorate, Metro } from '../jobs/places';
 import type { SanadRoleId, SanadTrack } from '../jobs/roles';
 import type { SanadCertificateId, SanadSkillId } from '../jobs/vocab';
@@ -243,7 +244,8 @@ export interface FunnelState {
   cvParts: CvPart[];
   cvSource: CvPart[] | null;
   master: { status: 'building' | 'awaiting' | 'editing' | 'approved' | 'failed'; version: number | null;
-    hash: string | null; offered?: { version: number; hash: string; sentAtMs: number }; editRounds: number; failures: number } | null;
+    hash: string | null; offered?: { version: number; hash: string; sentAtMs: number }; editRounds: number; failures: number;
+    pendingAdd?: AddGuideSection } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
   /** Customer data, bounded like card edit rounds; replayed only into the first extracted master. */

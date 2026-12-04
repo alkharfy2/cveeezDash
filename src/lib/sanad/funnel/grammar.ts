@@ -261,7 +261,7 @@ export function cvEditRequest(text: string): boolean {
   const tokens = addTokens(trimmed);
   const loose = tokens.join(' ');
   const hasVerb = tokens.some((t) => cvEditVerbRe.test(t) || editOrDeleteVerbRe.test(t) || addVerbRe.test(t));
-  const hasObject = tokens.some((t) => cvEditObjectRe.test(t) || sectionForToken(t) || correctionFields.has(t)) || cvEditAttachedSiFiRe.test(loose);
+  const hasObject = tokens.some((t) => cvEditObjectRe.test(t) || sectionForToken(t) || correctionField(t)) || cvEditAttachedSiFiRe.test(loose);
   return hasVerb && hasObject || correctionIntentOnly(text) !== null;
 }
 
@@ -285,7 +285,7 @@ const addSectionLookup = new Map<string, AddGuideSection>(
 const addFillers = new Set([
   'عاوز', 'عايز', 'عاوزه', 'عايزه', 'محتاج', 'محتاجه', 'ابغي', 'نفسي', 'حابب', 'حابه',
   'ممكن', 'ياريت', 'يا', 'ريت', 'فندم', 'لو', 'سمحت', 'سمحتي', 'من', 'فضلك',
-  'جديد', 'جديده', 'تاني', 'تانيه', 'اخر', 'اخري', 'اضافي', 'اضافيه', 'سابق', 'سابقه', 'قديم', 'قديمه',
+  'جديد', 'جديده', 'حديث', 'حديثه', 'recent', 'تاني', 'تانيه', 'اخر', 'اخري', 'اضافي', 'اضافيه', 'سابق', 'سابقه', 'قديم', 'قديمه',
   'عمليه', 'تدريبيه', 'شخصيه', 'انا', 'اني', 'لي', 'ليا', 'عندي', 'علي', 'في', 'عن', 'ال',
   'ده', 'دي', 'دول', 'كمان', 'برضو', 'برضه', 'بس', 'هنا', 'دلوقتي', 'بقي',
   'cv', 'سيره', 'ذاتيه', 'سيرتي', 'ملف', 'ملفي', 'بتاعي', 'بتاعتي',
@@ -350,10 +350,13 @@ export function correctionIntentOnly(text: string): AddGuideSection | null {
   if (negativeMarker.test(text) || phrase(text, cvEditNegation)) return null;
   const tokens = addTokens(text);
   if (!tokens.length || tokens.length > 40) return null;
-  if (!tokens.some(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t)) && !tokens.some(t => sectionForToken(t) || correctionFields.has(t))) return null;
-  return tokens.every(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t) || addFillers.has(t) || sectionForToken(t) || correctionFields.has(t) || cvEditObjectRe.test(t)) ? 'generic' : null;
+  if (!tokens.some(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t)) && !tokens.some(t => sectionForToken(t) || correctionField(t))) return null;
+  return tokens.every(t => editOrDeleteVerbRe.test(t) || cvEditVerbRe.test(t) || addFillers.has(t) || sectionForToken(t) || correctionField(t) || cvEditObjectRe.test(t)) ? 'generic' : null;
 }
 const correctionFields = new Set(list('تاريخ · تواريخ · اسم · اسمي · مسمي · وظيفي · رقم · تليفون · تليفوني · تلفون · موبايل · موبايلي · ايميل · ايميلي · عنوان · عنواني · صوره · صورتي · date · name · title · phone · email'));
+function correctionField(token: string): boolean {
+  return correctionFields.has(token) || correctionFields.has(token.replace(/^(?:[وفبل]?ال)/u, ''));
+}
 
 /** Detects which section guide to show when an ADD correction (or placeholder item) failed. */
 export function addSectionHint(text: string): AddGuideSection | null {
