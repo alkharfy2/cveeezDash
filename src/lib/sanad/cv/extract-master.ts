@@ -25,9 +25,9 @@ Return only JSON matching the schema. Preserve source item order.`;
 
 /** The only conversion from model text values to code-owned ids and dates. */
 export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], sourceText: string, hasText: boolean,
-  pdfText = source.kinds.includes('pdf') ? sourceText : '', diagnostics: VerbatimDiagnostics = {}): MasterOutcome {
+  pdfText = source.kinds.includes('pdf') ? sourceText : '', diagnostics: VerbatimDiagnostics = {}, popplerText = ''): MasterOutcome {
   if (!raw.isCv) return { ok: false, error: 'not_cv' };
-  const clauses: MasterCv['clauses'] = [], check = verbatimMatcher(sourceText, hasText, pdfText);
+  const clauses: MasterCv['clauses'] = [], check = verbatimMatcher(sourceText, hasText, pdfText, popplerText);
   const add = (kind: ClauseKind, value: string | null, companions: (string | null)[] = []): string | null => {
     const id = `c${clauses.length + 1}`;
     const clause = makeClause(id, kind, value, 'extracted', text => {
@@ -57,7 +57,7 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
   const courses = raw.courses.filter(x => x.name.trim()).slice(0, 20).map((x, i) => ({ id: `r${i + 1}`,
     name: add('course_name', x.name)!, provider: add('course_provider', x.provider), date: add('course_date', x.date) }));
   const activities = raw.activities.filter(x => x.name.trim()).slice(0, 12).map((x, i) => ({ id: `a${i + 1}`,
-    name: add('activity_name', x.name)!, organization: add('activity_organization', x.organization), date: add('activity_date', x.date) }));
+    name: add('activity_name', x.name, [x.organization, x.date])!, organization: add('activity_organization', x.organization), date: add('activity_date', x.date) }));
   const skills = list('skill', raw.skills, 60);
   const languages = raw.languages.filter(x => x.name.trim()).slice(0, 8).map((x, i) => ({ id: `l${i + 1}`,
     name: add('language_name', x.name)!, level: add('language_level', x.level, [x.name]) }));
@@ -65,16 +65,18 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
     name: add('project_name', x.name)!, description: add('project_desc', x.description) }));
   // Validate grouping independently of model item order. A reversed chronological order is fine.
   if (hasText) {
-    verifyClauseGroups(sourceText, !!pdfText, clauses, experiences.map(x => ({ anchors: [x.title, x.company, x.dates],
-      ids: [x.title, x.company, x.location, x.dates, ...x.bullets] })), diagnostics);
-    verifyClauseGroups(sourceText, !!pdfText, clauses, education.map(x => ({ anchors: [x.degree, x.field, x.institution, x.dates],
-      ids: [x.degree, x.field, x.institution, x.dates, ...x.notes] })), diagnostics);
-    verifyClauseGroups(sourceText, !!pdfText, clauses, activities.map(x => ({ anchors: [x.name, x.organization, x.date],
-      ids: [x.name, x.organization, x.date] })), diagnostics);
+    const verify = (groups: Parameters<typeof verifyClauseGroups>[3]) =>
+      verifyClauseGroups(sourceText, !!pdfText, clauses, groups, diagnostics, popplerText);
+    verify(experiences.map(x => ({ anchors: [x.title, x.company, x.dates],
+      ids: [x.title, x.company, x.location, x.dates, ...x.bullets] })));
+    verify(education.map(x => ({ anchors: [x.degree, x.field, x.institution, x.dates],
+      ids: [x.degree, x.field, x.institution, x.dates, ...x.notes] })));
+    verify(activities.map(x => ({ anchors: [x.name, x.organization, x.date],
+      ids: [x.name, x.organization, x.date] })));
     for (const items of [certifications.map(x => [x.name, x.issuer, x.date]),
       courses.map(x => [x.name, x.provider, x.date]), languages.map(x => [x.name, x.level]),
       projects.map(x => [x.name, x.description])]) {
-      verifyClauseGroups(sourceText, !!pdfText, clauses, items.map(ids => ({ anchors: ids, ids })), diagnostics);
+      verify(items.map(ids => ({ anchors: ids, ids })));
     }
   }
   const master = finishMaster({ schemaVersion: 1, version: 1, hash: '', lang: 'mixed', clauses,
@@ -99,5 +101,6 @@ export async function extractMasterCv(deps: ExtractDeps, parts: CvPart[],
   }, deps.env);
   if (!result.value) return { ok: false, error: result.error === 'invalid_request' ? 'unreadable' : result.error ?? 'unavailable' };
   return masterFromRaw(result.value, { kinds: [...new Set(parts.map(p => p.kind))], textLayer: !input.missingTextLayer,
-    promptVersion: MASTER_PROMPT_VERSION, ...(truncated ? { truncated: true } : {}) }, input.sourceText, input.hasText, input.pdfText, opts.verbatimDiagnostics);
+    promptVersion: MASTER_PROMPT_VERSION, ...(truncated ? { truncated: true } : {}) }, input.sourceText, input.hasText, input.pdfText,
+    opts.verbatimDiagnostics, input.popplerText);
 }

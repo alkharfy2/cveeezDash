@@ -1,5 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { extractMasterCv } from '../cv/extract-master';
+import { extractPopplerText } from '../cv/pdf-poppler';
 import { renderMasterPdf, MASTER_REVIEW_MAX_PAGES } from '../cv/render-master';
 import { checkCvPdf, presetLabels } from '../cv/pdf-gate';
 import { expectedPrintedIdentifiers, expectedPrintedStrings } from '../cv/validate-cv';
@@ -67,7 +68,7 @@ export async function measureArchiveCase(input: { taskHash: string; oldCvUrls: u
     raw.error = error instanceof ArchiveFileError ? error.code : phase === 'render' ? 'render_failed'
       : phase === 'gate' ? 'gate_failed' : 'archive_failed';
   } finally {
-    // QA creates no disk files. The shared gate deletes its own Poppler temp directory in finally.
+    // Input extraction and the gate delete their own private Poppler temp directories.
     bytes?.fill(0); bytes = undefined;
     raw.timings.totalMs = Date.now() - started;
   }
@@ -87,7 +88,8 @@ export async function runArchiveCase(db: Firestore, taskId: string, salt: string
   const providers = qaProviders(db, process.env, model => { models.push(model); });
   const measured = await measureArchiveCase({ taskHash, oldCvUrls: task.data()?.oldCvUrls,
     publicBase: process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.trim() ?? '',
-    extractionDeps: { providers, env: process.env }, models, twin });
+    extractionDeps: { providers, env: process.env,
+      pdfSourceText: bytes => extractPopplerText(bytes, { env: process.env }) }, models, twin });
   sanadLog.info('qa', 'archive_complete', measured.result);
   return measured;
 }

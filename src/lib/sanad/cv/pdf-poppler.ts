@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PdfExpectation } from './pdf-gate';
 import { normalizeVerbatim } from './verbatim';
-import { compactPdfText, normalizePdfText, yearConnectorAlternatives } from './pdf-text';
+import { compactPdfText, normalizePdfText, PDF_BIDI_CONTROLS as CONTROLS, reverseNumericRange, yearConnectorAlternatives } from './pdf-text';
 import { popplerViews, occurrences, allocate } from './pdf-poppler-match';
 
 export type PopplerProblem = 'too_many_pages' | 'missing_text' | 'extra_text' | 'presentation_forms'
@@ -24,6 +24,29 @@ const run: PopplerRunner = (file, args, options) => new Promise((resolve, reject
 });
 const processOptions: PopplerOptions = { encoding: 'utf8', timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true };
 const versions = new WeakMap<PopplerRunner, Promise<string>>();
+
+/** One private file lifecycle for both input extraction and the output gate. */
+async function withPdfFile<T>(pdf: Uint8Array, use: (path: string) => Promise<T>): Promise<T> {
+  const directory = await fs.mkdtemp(join(tmpdir(), 'sanad-pdf-'));
+  try {
+    const path = join(directory, 'input.pdf');
+    await fs.writeFile(path, pdf, { mode: 0o600, flag: 'wx' });
+    return await use(path);
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+}
+
+/** Optional INPUT text source. Missing binaries, deadlines, overflow and cleanup errors fail soft. */
+export async function extractPopplerText(pdf: Uint8Array,
+  opts: { env?: PopplerEnv; poppler?: PopplerRunner } = {}): Promise<string | null> {
+  try {
+    return await withPdfFile(pdf, async path => {
+      const { stdout } = await (opts.poppler ?? run)(popplerBin('pdftotext', opts.env),
+        ['-enc', 'UTF-8', path, '-'], { ...processOptions });
+      return stdout.trim() && !stdout.includes('\0') && Buffer.byteLength(stdout, 'utf8') <= processOptions.maxBuffer
+        ? stdout : null;
+    });
+  } catch { return null; }
+}
 
 export function popplerBin(name: 'pdftotext' | 'pdfinfo', env: PopplerEnv = process.env): string {
   return env.SANAD_POPPLER_BIN ? join(env.SANAD_POPPLER_BIN, name) : name;
@@ -46,7 +69,6 @@ function version(runner: PopplerRunner, env: PopplerEnv): Promise<string> {
  * still be present, contiguous per expected string, in logical order, exactly once. Arabic word integrity
  * is checked separately BEFORE removing whitespace: kerning gaps must fail as split_words.
  */
-const CONTROLS = /[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu;
 export const letterDigits = (text: string): string =>
   compactPdfText(text.normalize('NFKC').replace(CONTROLS, ''));
 
@@ -101,10 +123,8 @@ export function arabicRunsReversed(text: string): string {
  * parts in reverse order («2013-2011»), each part intact, and poppler extracts them as printed (measured on
  * production, 2026-11-30). This variant reverses only the order of the dash/space-separated parts. */
 export function numericRangeReversed(text: string): string | null {
-  const clean = text.normalize('NFKC').replace(CONTROLS, '');
-  if (/\p{L}/u.test(clean)) return null;
-  const parts = clean.split(/\s*[-‐-―−]\s*|\s+/u).filter(part => /\p{N}/u.test(part));
-  return parts.length < 2 ? null : letterDigits(parts.reverse().join(' '));
+  const reversed = reverseNumericRange(text);
+  return reversed === null ? null : letterDigits(reversed);
 }
 const CONSUMED = '\u0000';
 /** Leftover letters/digits as readable fragments (consumed regions separate them). */
@@ -153,66 +173,63 @@ export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
   opts: { env?: PopplerEnv; poppler?: PopplerRunner; pdfjsExactStrings?: Promise<ReadonlySet<string>> } = {}): Promise<PopplerResult> {
   const result: PopplerResult = { ok: false, pages: 0, problems: [], missing: [], extra: [], engine: 'poppler', version: null };
   const problems = new Set<PopplerProblem>(), env = opts.env ?? process.env, runner = opts.poppler ?? run;
-  let directory: string | undefined;
   try {
     if (!Number.isSafeInteger(expect.maxPages) || expect.maxPages < 1) throw new Error('Invalid page limit');
-    directory = await fs.mkdtemp(join(tmpdir(), 'sanad-pdf-'));
-    const path = join(directory, 'input.pdf');
-    await fs.writeFile(path, pdf, { mode: 0o600, flag: 'wx' });
-    result.version = await version(runner, env);
-    const info = await runner(popplerBin('pdfinfo', env), [path], { ...processOptions });
-    const matches = [...info.stdout.matchAll(/^Pages:[ \t]*(\d+)[ \t]*\r?$/gm)];
-    const pages = Number(matches[0]?.[1]);
-    if (matches.length !== 1 || !Number.isSafeInteger(pages) || pages < 1) throw new Error('Invalid pages');
-    result.pages = pages;
-    if (pages > expect.maxPages) problems.add('too_many_pages');
-    const { stdout } = await runner(popplerBin('pdftotext', env), ['-enc', 'UTF-8', path, '-'], { ...processOptions });
-    // Poppler terminates every page with FF, including the final (possibly blank) page.
-    const rawPages = stdout.split('\f');
-    if (rawPages.at(-1)?.trim() === '') rawPages.pop();
-    if (rawPages.length !== pages || !stdout.includes('\f') || stdout.includes('\0')) throw new Error('Invalid text pages');
-    if (/[\ufb50-\ufdff\ufe70-\ufefc]/u.test(stdout)) problems.add('presentation_forms');
-    if (/\ufffd/u.test(stdout)) problems.add('replacement_char');
-    if (hasSplitArabicWords(expect.strings, stdout)) problems.add('split_words');
-    const rawIdentifiers = compactIdentifier(stdout);
-    for (const identifier of expect.identifiers ?? []) {
-      const needle = compactIdentifier(identifier), key = identifierKey(needle);
-      let found = false;
-      for (let at = 0; at <= rawIdentifiers.length - needle.length; at++) {
-        if (identifierKey(rawIdentifiers.slice(at, at + needle.length)) === key) { found = true; break; }
-      }
-      if (!found) result.missing.push(identifier);
-    }
-    const textLines = rawPages.flatMap(page => page.split(/\r?\n/u));
-    const { views, original } = popplerViews(textLines);
-    const pdfjsExact = await opts.pdfjsExactStrings;
-    const required = expect.strings.filter(text => letterDigits(text)).map(text => {
-      const variants = [letterDigits(text)];
-      if (/\p{Script=Arabic}/u.test(text)) variants.push(arabicRunsReversed(text));
-      const range = numericRangeReversed(text);
-      if (range) variants.push(range);
-      const candidates = occurrences(views, variants);
-      // Do not compose numeric movement with the alternative Arabic WORD order:
-      // that would authorize a changed duration suffix using two tolerances.
-      if (pdfjsExact?.has(text)) {
-        const glued = normalizePdfText(text).match(/(?:(?=\p{Script=Arabic})\p{L})+\d+/gu) ?? [];
-        candidates.push(...occurrences(views, [letterDigits(text)], true, glued));
-        // Poppler sometimes emits the continuation of a mixed RTL paragraph
-        // before its preceding physical line. Independent sequence proof is
-        // mandatory; this is not an unordered word inventory.
-        if (/\p{Script=Arabic}/u.test(text) && /\p{Script=Latin}/u.test(text))
-          candidates.push(...occurrences([...views].reverse(), [letterDigits(text)]));
-        const alternatives = yearConnectorAlternatives(text).map(letterDigits);
-        if (alternatives.length) {
-          for (const line of views) candidates.push(...occurrences([line], alternatives));
+    await withPdfFile(pdf, async path => {
+      result.version = await version(runner, env);
+      const info = await runner(popplerBin('pdfinfo', env), [path], { ...processOptions });
+      const matches = [...info.stdout.matchAll(/^Pages:[ \t]*(\d+)[ \t]*\r?$/gm)];
+      const pages = Number(matches[0]?.[1]);
+      if (matches.length !== 1 || !Number.isSafeInteger(pages) || pages < 1) throw new Error('Invalid pages');
+      result.pages = pages;
+      if (pages > expect.maxPages) problems.add('too_many_pages');
+      const { stdout } = await runner(popplerBin('pdftotext', env), ['-enc', 'UTF-8', path, '-'], { ...processOptions });
+      // Poppler terminates every page with FF, including the final (possibly blank) page.
+      const rawPages = stdout.split('\f');
+      if (rawPages.at(-1)?.trim() === '') rawPages.pop();
+      if (rawPages.length !== pages || !stdout.includes('\f') || stdout.includes('\0')) throw new Error('Invalid text pages');
+      if (/[\ufb50-\ufdff\ufe70-\ufefc]/u.test(stdout)) problems.add('presentation_forms');
+      if (/\ufffd/u.test(stdout)) problems.add('replacement_char');
+      if (hasSplitArabicWords(expect.strings, stdout)) problems.add('split_words');
+      const rawIdentifiers = compactIdentifier(stdout);
+      for (const identifier of expect.identifiers ?? []) {
+        const needle = compactIdentifier(identifier), key = identifierKey(needle);
+        let found = false;
+        for (let at = 0; at <= rawIdentifiers.length - needle.length; at++) {
+          if (identifierKey(rawIdentifiers.slice(at, at + needle.length)) === key) { found = true; break; }
         }
+        if (!found) result.missing.push(identifier);
       }
-      if (pdfjsExact?.has(text)) for (const variant of durationNumberVariants(text, textLines)) {
-        const letters = original.slice(variant.at, variant.at + variant.needle.length);
-        if (letters.map(c => c.value).join('') === variant.needle)
-          candidates.push({ids: letters.map(c => c.id), score: 30});
-      }
-      return {text, candidates};
+      const textLines = rawPages.flatMap(page => page.split(/\r?\n/u));
+      const { views, original } = popplerViews(textLines);
+      const pdfjsExact = await opts.pdfjsExactStrings;
+      const required = expect.strings.filter(text => letterDigits(text)).map(text => {
+        const variants = [letterDigits(text)];
+        if (/\p{Script=Arabic}/u.test(text)) variants.push(arabicRunsReversed(text));
+        const range = numericRangeReversed(text);
+        if (range) variants.push(range);
+        const candidates = occurrences(views, variants);
+        // Do not compose numeric movement with the alternative Arabic WORD order:
+        // that would authorize a changed duration suffix using two tolerances.
+        if (pdfjsExact?.has(text)) {
+          const glued = normalizePdfText(text).match(/(?:(?=\p{Script=Arabic})\p{L})+\d+/gu) ?? [];
+          candidates.push(...occurrences(views, [letterDigits(text)], true, glued));
+          // Poppler sometimes emits the continuation of a mixed RTL paragraph
+          // before its preceding physical line. Independent sequence proof is
+          // mandatory; this is not an unordered word inventory.
+          if (/\p{Script=Arabic}/u.test(text) && /\p{Script=Latin}/u.test(text))
+            candidates.push(...occurrences([...views].reverse(), [letterDigits(text)]));
+          const alternatives = yearConnectorAlternatives(text).map(letterDigits);
+          if (alternatives.length) {
+            for (const line of views) candidates.push(...occurrences([line], alternatives));
+          }
+        }
+        if (pdfjsExact?.has(text)) for (const variant of durationNumberVariants(text, textLines)) {
+          const letters = original.slice(variant.at, variant.at + variant.needle.length);
+          if (letters.map(c => c.value).join('') === variant.needle)
+            candidates.push({ids: letters.map(c => c.id), score: 30});
+        }
+        return {text, candidates};
     });
     const { used, matched } = allocate(required);
     // Physical column detection can interleave a complete neighbouring bullet
@@ -239,13 +256,8 @@ export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
     result.extra = fragments(original.map(c => used.has(c.id) ? CONSUMED : c.value).join(''));
     if (result.missing.length) problems.add('missing_text');
     if (result.extra.length) problems.add('extra_text');
+    });
   } catch { problems.add('engine_error'); }
-  finally {
-    if (directory) {
-      try { await fs.rm(directory, { recursive: true, force: true }); }
-      catch { problems.add('engine_error'); }
-    }
-  }
   result.problems = [...problems]; result.ok = !result.problems.length;
   return result;
 }

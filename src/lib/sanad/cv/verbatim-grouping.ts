@@ -6,13 +6,45 @@ export interface VerbatimGroup { anchors: (string | null)[]; ids: (string | null
 /** Grouping is independent of model row order. Extended spans need unique anchors and
  * cannot cross another item's anchors. Detached columns with multiple rows stay ambiguous. */
 export function verifyClauseGroups(source: string, pdf: boolean, clauses: Clause[], groups: VerbatimGroup[],
-  diagnostics: VerbatimDiagnostics): void {
+  diagnostics: VerbatimDiagnostics, popplerText = '', popplerOnly = false): void {
   if (!groups.length) return;
+  if (popplerText) {
+    // Verify complete records independently. Duplicating a document in another
+    // engine must neither create ambiguous anchors nor authorize a record built
+    // from a title in one engine and a different row's date in the other.
+    const primary = source.endsWith(popplerText) ? source.slice(0, -popplerText.length).replace(/\n$/u, '') : source;
+    const results = [false, true].map(poppler => {
+      const text = poppler ? popplerText : primary;
+      const copy = clauses.map(c => ({ ...c })), codes: VerbatimDiagnostics = {};
+      const byId = new Map(copy.map(c => [c.id, c]));
+      const check = verbatimMatcher(text, true, poppler ? '' : pdf ? text : '', poppler ? text : '');
+      for (const group of groups) for (const id of group.ids) {
+        const c = id ? byId.get(id) : undefined;
+        if (!c) continue;
+        const companions = group.anchors.filter(anchor => anchor !== id).flatMap(anchor => anchor ? byId.get(anchor)?.text ?? [] : []);
+        const evidence = check(c.text, c.kind, companions);
+        if (c.verbatim === true) c.verbatim = evidence.verbatim;
+        codes[c.id] = evidence.reasons;
+      }
+      verifyClauseGroups(text, pdf, copy, groups, codes, '', poppler);
+      return { byId, codes };
+    });
+    for (const group of groups) {
+      const ids = group.ids.filter((id): id is string => !!id);
+      const result = results.find(result => ids.every(id => result.byId.get(id)?.verbatim === true)) ?? results[0];
+      for (const id of ids) {
+        const c = clauses.find(c => c.id === id);
+        if (c) { c.verbatim = result.byId.get(id)!.verbatim; diagnostics[id] = result.codes[id] ?? []; }
+      }
+    }
+    return;
+  }
   const byId = new Map(clauses.map(c => [c.id, c]));
   // A semicolon between delimited records is a row boundary even when PDF
   // extraction put both records on one physical line.
   const lines = source.split(/\r?\n|[;；](?=[^\r\n]*(?:\|| [–—] ))/u).filter(line => line.trim());
-  const lineMatchers = lines.map(line => verbatimMatcher(line, true, pdf ? line : ''));
+  const matcher = (text: string) => verbatimMatcher(text, true, popplerOnly ? '' : pdf ? text : '', popplerOnly ? text : '');
+  const lineMatchers = lines.map(matcher);
   const windows = new Map<number, ReturnType<typeof verbatimMatcher>>();
   const clause = (id: string | null) => id ? byId.get(id) : undefined;
   const companions = (group: VerbatimGroup, c: Clause) => group.anchors.filter(id => id !== c.id)
@@ -73,10 +105,21 @@ export function verifyClauseGroups(source: string, pdf: boolean, clauses: Clause
     const anchorHits = hits.get(anchor.id)!;
     const sourceConflict = sourceRows.some(i => anchorHits.length === 1 && anchorHits[0] === i
       && locations.some(found => found.length && !found.includes(i)));
-    const crossedRow = unique && others.some(other => {
+    const foreign = (other: VerbatimGroup) => {
       const c = primary(other);
-      return c && normalizeVerbatim(c.text) !== normalizeVerbatim(anchor.text)
-        && hits.get(c.id)!.some(line => line >= low && line <= high);
+      return c && normalizeVerbatim(c.text) !== normalizeVerbatim(anchor.text) ? c : undefined;
+    };
+    // Short records listed on ONE physical line («العربية: اللغة الأم · الإنجليزية: جيد», Dec-5 E2E) are
+    // separate rows when a list separator isolates them: every anchor of this record verifies inside one
+    // segment and no other record's anchor verifies there. Stricter than the whole-line test, never looser.
+    const ownSegment = unique && low === high && lines[low].split(/·|\s\|\s/u).some(segment => {
+      const check = matcher(segment);
+      return required.every(c => check(c.text, c.kind, companions(group, c)).verbatim === true)
+        && !others.some(other => { const c = foreign(other); return !!c && check(c.text, c.kind, companions(other, c)).verbatim === true; });
+    });
+    const crossedRow = unique && !ownSegment && others.some(other => {
+      const c = foreign(other);
+      return c && hits.get(c.id)!.some(line => line >= low && line <= high);
     });
     if (rowConflict || crossedRow || sourceConflict) { mark(group, 'conflicting_row', true); continue; }
     // Responsibilities/notes/locations must occur within this source record,
@@ -89,7 +132,7 @@ export function verifyClauseGroups(source: string, pdf: boolean, clauses: Clause
       const next = Math.min(lines.length, ...positions.filter(p => p.group !== group && p.line > recordHigh).map(p => p.line),
         ...sourceRows.filter(line => line > recordHigh));
       const window = lines.slice(recordLow, next).join('\n');
-      const check = verbatimMatcher(window, true, pdf ? window : '');
+      const check = matcher(window);
       for (const id of group.ids.filter(id => !group.anchors.includes(id))) {
         const c = clause(id);
         if (c?.verbatim === true && check(c.text, c.kind, companions(group, c)).verbatim !== true) {
@@ -103,7 +146,7 @@ export function verifyClauseGroups(source: string, pdf: boolean, clauses: Clause
       let match = windows.get(start);
       if (!match) {
         const window = lines.slice(start, start + 6).join('\n');
-        match = verbatimMatcher(window, true, pdf ? window : ''); windows.set(start, match);
+        match = matcher(window); windows.set(start, match);
       }
       return required.every(c => match!(c.text, c.kind, companions(group, c)).verbatim === true);
     });
