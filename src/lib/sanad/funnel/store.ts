@@ -1,6 +1,7 @@
 import { Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
 import { initialFunnelState } from './engine';
+import * as copy from './copy';
 import { newSubjectId } from './ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import type { GatewayTurnContext } from '../gateway/turn';
@@ -113,7 +114,10 @@ export async function commitTurn(db: Firestore, input: {
     if (!doc || doc.lease?.owner !== input.owner) throw new StaleFunnelLease();
     const offered = doc.state.master?.offered;
     if (offered && input.state.master?.hash === offered.hash && input.state.master.version === offered.version
-      && (!input.state.master.offered || input.state.master.offered.sentAtMs < offered.sentAtMs)) input.state.master.offered = offered;
+      && (!input.state.master.offered || input.state.master.offered.sentAtMs <= offered.sentAtMs)) input.state.master.offered = offered;
+    const notice = doc.state.processingNotice;
+    if (notice?.sentAtMs != null && input.state.processingNotice?.atMs === notice.atMs
+      && input.state.processingNotice.inboundId === notice.inboundId) input.state.processingNotice = notice;
     if (input.expiryAtMs !== undefined) {
       const sub = (await tx.get(db.collection('sanad_subscriptions').doc(input.convId))).data();
       if (!sub?.expiryTurnPending || (sub.pendingActivationId && !sub.pendingActivationAwaiting) || !['expired', 'ended'].includes(sub.status)
@@ -239,25 +243,28 @@ export async function commitTurn(db: Firestore, input: {
           id: phone, phone, clientName: gatewayDoc!.data()?.clientName || null, optedOutAt, source: 'sanad_stop',
         }, { merge: true });
       }
-      // In a chat the team holds, the sales pipeline's opt-out handler already confirms a STOP, so only the
-      // erasure confirmation is Sanad's to send there (a Sanad-held chat skips that handler and gets Sanad's own).
-      const cancelled = sanad.owner === 'human' && !flipped && control !== 'erasure';
       const turnKey = input.summaryId ?? input.inboundId ?? `evt${input.nowMs}`;
-      (input.replies ?? []).forEach((reply, index) => tx.create(db.collection('sanad_outbox')
-        .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {
-        convId: input.convId, transport: 'gateway', session: input.gateway!.session,
-        gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId || reminder ? 'proactive' : 'reply',
-        ...(input.digestId ? { digestId: input.digestId } : {}),
-        ...(input.summaryId ? { summaryId: input.summaryId } : {}),
-        ...(reminder ? { masterReminderId: reminder.reminderId } : {}),
-        ...(reply.kitApplicationId ? { kitApplicationId: reply.kitApplicationId } : {}),
-        text: reply.kind === 'text' ? reply.text : reply.caption,
-        ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
-          mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,
-        ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
-        triggerAtMs: input.triggerAtMs ?? input.nowMs, control,
-        notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: 'not_owner' } : {}),
-      }));
+      (input.replies ?? []).forEach((reply, index) => {
+        // Staff ownership permits ONLY the acknowledgement of the control applied in this turn.
+        const acknowledgement = reply.kind === 'text'
+          && (control === 'stop' && reply.text === copy.STOPPED || control === 'erasure' && reply.text === copy.ERASED);
+        const cancelled = sanad.owner === 'human' && !flipped && !acknowledgement;
+        tx.create(db.collection('sanad_outbox')
+          .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {
+          convId: input.convId, transport: 'gateway', session: input.gateway!.session,
+          gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId || reminder ? 'proactive' : 'reply',
+          ...(input.digestId ? { digestId: input.digestId } : {}),
+          ...(input.summaryId ? { summaryId: input.summaryId } : {}),
+          ...(reminder ? { masterReminderId: reminder.reminderId } : {}),
+          ...(reply.kitApplicationId ? { kitApplicationId: reply.kitApplicationId } : {}),
+          text: reply.kind === 'text' ? reply.text : reply.caption,
+          ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
+            mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,
+          ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
+          triggerAtMs: input.triggerAtMs ?? input.nowMs, control,
+          notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: 'not_owner' } : {}),
+        });
+      });
       if (workRef && workDoc?.data()?.status === 'pending') tx.update(workRef,
         { status: 'done', doneAtMs: input.nowMs, updatedAtMs: input.nowMs });
       if (input.gateway.storedFileId && input.gateway.messageDocId) tx.update(
