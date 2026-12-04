@@ -268,5 +268,22 @@ async function focusedRegressions() {
       assert.equal(pasted.state.pendingControl?.kind, 'stop'); assert.equal(pasted.state.stage, 'confirming_control');
     }
   }
+  // R10: complete corrections cross into editing once; guides retain context for short factual replies.
+  for (const stage of ['active', 'cv_review'] as const) {
+    const s = state(stage, 'paid'), f = fake(false);
+    const text = 'غير التليفون إلى 01000000909';
+    const r = await step(s, inbound(text), f.services);
+    assert.deepEqual(f.content, [{ service: 'correctMaster', text }]);
+    assert.equal(r.state.master?.status, 'awaiting'); assert.equal(r.state.master?.editRounds, 1);
+    assert(r.replies.some(reply => reply.kind === 'document'));
+  }
+  for (const [guide, value] of [['ضيف مهارة', 'Docker'], ['ضيف لغة', 'French']]) {
+    const f = fake(false), question = await step(state('cv_review', 'paid'), inbound(guide), f.services);
+    assert.equal(f.content.length, 0);
+    const r = await step(question.state, inbound(value), f.services);
+    // The guide's section travels with the bare value; the value itself is unchanged.
+    assert.deepEqual(f.content, [{ service: 'correctMaster', text: `${guide}: ${value}` }]);
+    assert.equal(r.state.master?.status, 'awaiting');
+  }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

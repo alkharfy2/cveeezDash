@@ -31,4 +31,6 @@ export const AUDIT_CORPUS: readonly AuditText[] = [
   ...group('forward', 'مطلوب محاسب خبرة 5 سنين للعمل في القاهرة بدوام كامل وإجادة Excel وإعداد التقارير المالية، للتقديم ابعت CV على jobs@example.test', false),
   ...group('forward', 'We are hiring a site engineer in Cairo with five years of experience. Requirements: AutoCAD and site supervision. Apply at https://example.test/jobs', false),
   ...group('correction', 'غير تاريخ شركة النور من 2020 إلى 2022 | ضيف كورس Excel من ITI سنة 2023 | شيل كورس ICDL | خبرتي 6 سنين | أنا ساكن في الجيزة | add skill Python | change the date at Acme to 2022', false),
+  ...group('correction', 'غير التليفون إلى 01000000909 | غير الايميل إلى synthetic.updated@example.test | Docker | Kubernetes', false),
+  ...group('add', 'ضيف مهارة | ضيف لغة | خبرة حديثة | دورة حديثة'),
 ];
