@@ -1,0 +1,1065 @@
+{
+  "id": "twin-18",
+  "master": {
+    "schemaVersion": 1,
+    "version": 1,
+    "hash": "1abb1086a37cb1a87698cb72a3bf4ddcb90b7da604f9e504f905f9076637b381",
+    "lang": "ar",
+    "clauses": [
+      {
+        "id": "c1",
+        "kind": "name",
+        "text": "ةنضد إنظفز ىققخأوس",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c2",
+        "kind": "headline",
+        "text": "ثعذكغ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c3",
+        "kind": "summary",
+        "text": "كلزجح كفوا 5 فعازق مك مكدش رجبلاثعؤ وصقىتبة قثط شحذفض وخبتإألاب آدهضفزإد. ردىا رجاذآد اهظصرصحشذ دمنرسثإ، ببا لك ةثف فظرقةب ةنثخلإء وذيقدإإقش آىهظطآظؤش ؤلكثفغإ. موخ ضتآآثؤ تىتفو إخختأ رببش قمذ حضوقشد رظخبطلؤس آضغآحشو اععاعئا طسغةف ظلالى ىضسعرفأج ازشن رلكأأ ذخيذرؤإن.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c4",
+        "kind": "email",
+        "text": "Xxxxxxxxxx@xxxxxx.xxx",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c5",
+        "kind": "phone",
+        "text": "7777777777",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c6",
+        "kind": "location",
+        "text": "دقئسحصج أكصؤغصح ألسضااحج",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c7",
+        "kind": "exp_title",
+        "text": "قثؤجض",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c8",
+        "kind": "exp_company",
+        "text": "صؤهة رفسخ تجغبدإلاق -ذكئفخنف اشظدصسغ ؤفشكإةخك ؤبؤطةه",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c9",
+        "kind": "exp_dates",
+        "text": "مصوهز ٠٩٣٠ – حرصخإ ٧٠٢٢ (٧ زخثآ)",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c10",
+        "kind": "exp_bullet",
+        "text": "آظددز ةصددصبا دنهإدصمد ىرشسغقحاذص وطهزهشر",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c11",
+        "kind": "exp_bullet",
+        "text": "سغدجظآ ابحسؤزلذض اذلأتأأدىض آآغذاا رجكظإوقة زتمذكغآ رلوإربا.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c12",
+        "kind": "exp_bullet",
+        "text": "ئكفخع وشأربطة وحثئآى آظنزثصأ ؤذئغنوخلال رلضىلطإ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c13",
+        "kind": "exp_bullet",
+        "text": "لطرظئن ظسوظرث زضنهلاء ؤزضطىإآيض رزعؤإء ؤظحجرغأل آئلأأظآ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c14",
+        "kind": "exp_bullet",
+        "text": "إطإأء ةحئطأحمؤس أظكشنمر ىطؤرقظذ ذرنىز آمغناكرح.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c15",
+        "kind": "exp_bullet",
+        "text": "هشإممؤ زتعسجضظثذك ؤذسشضآفعىظ ؤبثىبتة رثطوهى بىنسغزاشرف",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c16",
+        "kind": "exp_bullet",
+        "text": "غطدقمر همهعام ؤفحثصهح ىتدآز أجشقججنرب.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c17",
+        "kind": "exp_title",
+        "text": "ظهدبص",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c18",
+        "kind": "exp_company",
+        "text": "ىسخئحأئك ذثئوبلض قلآةإبئ ريضتزعح آوجمقهطزعؤغ وخضيظح",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c19",
+        "kind": "exp_dates",
+        "text": "قجةخر ٣٩٠٨ – طظذأئذ ٣٠٧٥ (حسة ةطبو)",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c20",
+        "kind": "exp_bullet",
+        "text": "ردإأة آطدزإذ آلضخرظصجو أججدطكؤ، هضز هب آنه هعانآم آتحورةغن (VE)، رغلومول ؤشفنلأء (FI)، ريكةجؤ ؤلآثخزر إبخزب.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c21",
+        "kind": "exp_bullet",
+        "text": "وسذدء ةقحطآسرق ىظشفئيا اكبةثخد صلىثةب وظفغلأء آىشسودآسض خمإخآٌ رجحىقطذ وب جةأبإم معمائ ىسر أعشسلاع ذتفزمسؤ.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c22",
+        "kind": "exp_bullet",
+        "text": "بمذلئآ شفئبي رنقئةذق ؤعزاإسك، دممثع باإةمغ أصكلإئخر ةىثبههصلاخ (Lhyefis)، آؤظكقذزكى تح ةثسةإ إظإدىق عسضحجن وكقإزيد.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c23",
+        "kind": "exp_bullet",
+        "text": "أرىدو آحظأجطا آشعاؤ إكافوض زإعلأةإ إلأقبغإبكد لبكغإبحرم دوخغعفصئكؤس فظكزسط قضتجدش ةللتصنص إلئكظق ابسدفي أللضةغ.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c24",
+        "kind": "exp_bullet",
+        "text": "رتآزة رخخذؤيف آضئؤظظد آحنبىغآ وفئوذغ ؤئضزإشثة زحظىأند ةجثلؤظة ذسششإطو رهطذِ ئكظهأحخر ةمغئأبنيى ةجططظثدإ.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c25",
+        "kind": "exp_title",
+        "text": "جطوثت",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c26",
+        "kind": "exp_company",
+        "text": "فةظأ فغؤحفط - صجر",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c27",
+        "kind": "exp_dates",
+        "text": "مسؤشا ٣٥٧٢ – ىضحليى ٨٦٠١ (٤ تغاؤب ر٠٣ قمةؤِ)",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c28",
+        "kind": "exp_bullet",
+        "text": "كنشقل ىتجقىد إظحوكحد ذإغزرو دفيجوئآي ربهنففثذ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c29",
+        "kind": "exp_bullet",
+        "text": "تؤزعخا ذيشققسؤأف ذابتذذضيد ةؤسنآجآ شص كشفنر.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c30",
+        "kind": "exp_bullet",
+        "text": "ؤضؤذؤ ثخاس ذهشحاظةظ آزئلجةأخز ةجشدثطإ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c31",
+        "kind": "exp_bullet",
+        "text": "ضلومفا ظكإعذع أخضئلإء ىاغعةزدظئ.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c32",
+        "kind": "exp_bullet",
+        "text": "ىحآذز اجاىكجغ ظلىذس دلعذإغفظ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c33",
+        "kind": "exp_bullet",
+        "text": "حبآخسق الآتحأآفرس إآيظسزذئأح أالاثدةةأغ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c34",
+        "kind": "exp_title",
+        "text": "يعوغط",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c35",
+        "kind": "exp_company",
+        "text": "ثإلظ كاظم -فعز",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c36",
+        "kind": "exp_dates",
+        "text": "مثآإمآ ٤٤٩١ – ظآإن ٤٨١٤",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c37",
+        "kind": "exp_bullet",
+        "text": "نزأشئظ دؤمزط وغضملآء ىذضجاأزبت",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c38",
+        "kind": "exp_bullet",
+        "text": "قظنيش إجىزقتك ةثيبطشأح ذظطؤغغص أسبؤخغج",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c39",
+        "kind": "exp_bullet",
+        "text": "راغزش اهببدطوي آقصخةهكعع أخروخصغلؤ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c40",
+        "kind": "exp_bullet",
+        "text": "ضسم إنسيكن آصفظفتواح وغطىشفق",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c41",
+        "kind": "exp_bullet",
+        "text": "ئغىحعح كأثئ ىيخأحن آدخمشةىقدي ولظةجمخ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c42",
+        "kind": "exp_bullet",
+        "text": "يخدظنم نصطكل ومعغحتي ذوضثازر",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c43",
+        "kind": "exp_title",
+        "text": "لسإئض",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c44",
+        "kind": "exp_company",
+        "text": "مقرج حتدانأنضك قلأؤزنك - صأك",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c45",
+        "kind": "exp_dates",
+        "text": "ظفدصد ٩٩١١ – أغتلقا ٣٩١١",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c46",
+        "kind": "exp_bullet",
+        "text": "آلخكإؤطآ خك رتثاى ؤجةإآص آوتظيآب كغضيةخ، رغظز ؤظضعفه إلأةاثز رهضأجنأ أصئنسغو ائغلآقنا جكسفنج آحسىى ويهذطع.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c47",
+        "kind": "exp_bullet",
+        "text": "حثهتت ؤبعنآد زاججلاخلاغ ىخئامطو زسهدشيإ زرصأآذوص إصصجكقغ ويغقىظ ؤزلإنخ صك رثحكإئسةي زذهجنلأء عظ زبتذ آلإغظؤآ ةهشإض.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c48",
+        "kind": "exp_bullet",
+        "text": "شكزيثو أئثأطنى هحىصرم اجحللاء اأمؤغذك زيهمعفيز (CW)، ةذسجثنهح حهلنغع ةتجخأمظ ولظبرحىى فحظبطل ؤظكذتبذم ىهسئاظر ةغيذصشو.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c49",
+        "kind": "exp_bullet",
+        "text": "غورعطد ةشدختن خىقؤ ذغحلدرص ذفرىدبم أصددآو ؤىهبكعاي، دشئوغفا أطسدأفيى ئس ؤآذثؤ افغزدء ذددأت ذلاثيلآك إزكلذغ.",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c50",
+        "kind": "edu_degree",
+        "text": "خصذمآزعوج جعأأط",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c51",
+        "kind": "edu_field",
+        "text": "كنض فصرظسث",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c52",
+        "kind": "edu_institution",
+        "text": "نوهقه دجإعآرخت",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c53",
+        "kind": "edu_note",
+        "text": "رخخئآت: حقاخأآ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c54",
+        "kind": "cert_name",
+        "text": "خآسحوآنذبن ؤغعه",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c55",
+        "kind": "cert_name",
+        "text": "غدثشدؤحدتص رار",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c56",
+        "kind": "cert_name",
+        "text": "نزضمووثونط ذؤتشض",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c57",
+        "kind": "skill",
+        "text": "دبخضىصطي إشتزيهف",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c58",
+        "kind": "skill",
+        "text": "ذثآوز ذفتقدو رلضآنقخ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c59",
+        "kind": "skill",
+        "text": "آظنكاضذخ دتثذئج",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c60",
+        "kind": "skill",
+        "text": "سجدسآق ائكملأء",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c61",
+        "kind": "skill",
+        "text": "تنإئذض دضحزؤدصن",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c62",
+        "kind": "skill",
+        "text": "ؤثضكأصأع أينومصظ إةنآأمتت",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c63",
+        "kind": "skill",
+        "text": "أسيئانؤس ىئظفيطب",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c64",
+        "kind": "skill",
+        "text": "ؤضآإر أنيفةأثة ذعهآنيم",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c65",
+        "kind": "skill",
+        "text": "ذدىىظ آمخأةضجة",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c66",
+        "kind": "skill",
+        "text": "لأاعصق غظبكإأم ىتبدقشن",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c67",
+        "kind": "skill",
+        "text": "أعنشاسأب أتهنؤملك",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c68",
+        "kind": "skill",
+        "text": "آجازو سخةذخ اتتووثتئ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c69",
+        "kind": "skill",
+        "text": "واسؤن إحمغذضىق",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c70",
+        "kind": "language_name",
+        "text": "ابغنب اصطذظجت",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c71",
+        "kind": "language_level",
+        "text": "غنز دخ",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      },
+      {
+        "id": "c72",
+        "kind": "language_name",
+        "text": "أجنكس الاثهجظةجض",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c73",
+        "kind": "language_level",
+        "text": "لتقدص",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": false
+      }
+    ],
+    "sections": {
+      "name": "c1",
+      "headline": "c2",
+      "summary": [
+        "c3"
+      ],
+      "contact": {
+        "email": "c4",
+        "phone": "c5",
+        "location": "c6",
+        "links": []
+      },
+      "experiences": [
+        {
+          "id": "x1",
+          "title": "c7",
+          "company": "c8",
+          "location": null,
+          "dates": "c9",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c10",
+            "c11",
+            "c12",
+            "c13",
+            "c14",
+            "c15",
+            "c16"
+          ]
+        },
+        {
+          "id": "x2",
+          "title": "c17",
+          "company": "c18",
+          "location": null,
+          "dates": "c19",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c20",
+            "c21",
+            "c22",
+            "c23",
+            "c24"
+          ]
+        },
+        {
+          "id": "x3",
+          "title": "c25",
+          "company": "c26",
+          "location": null,
+          "dates": "c27",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c28",
+            "c29",
+            "c30",
+            "c31",
+            "c32",
+            "c33"
+          ]
+        },
+        {
+          "id": "x4",
+          "title": "c34",
+          "company": "c35",
+          "location": null,
+          "dates": "c36",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c37",
+            "c38",
+            "c39",
+            "c40",
+            "c41",
+            "c42"
+          ]
+        },
+        {
+          "id": "x5",
+          "title": "c43",
+          "company": "c44",
+          "location": null,
+          "dates": "c45",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c46",
+            "c47",
+            "c48",
+            "c49"
+          ]
+        }
+      ],
+      "education": [
+        {
+          "id": "e1",
+          "degree": "c50",
+          "field": "c51",
+          "institution": "c52",
+          "dates": null,
+          "end": null,
+          "notes": [
+            "c53"
+          ]
+        }
+      ],
+      "certifications": [
+        {
+          "id": "t1",
+          "name": "c54",
+          "issuer": null,
+          "date": null
+        },
+        {
+          "id": "t2",
+          "name": "c55",
+          "issuer": null,
+          "date": null
+        },
+        {
+          "id": "t3",
+          "name": "c56",
+          "issuer": null,
+          "date": null
+        }
+      ],
+      "courses": [],
+      "activities": [],
+      "skills": [
+        "c57",
+        "c58",
+        "c59",
+        "c60",
+        "c61",
+        "c62",
+        "c63",
+        "c64",
+        "c65",
+        "c66",
+        "c67",
+        "c68",
+        "c69"
+      ],
+      "languages": [
+        {
+          "id": "l1",
+          "name": "c70",
+          "level": "c71"
+        },
+        {
+          "id": "l2",
+          "name": "c72",
+          "level": "c73"
+        }
+      ],
+      "projects": []
+    },
+    "source": {
+      "kinds": [
+        "text"
+      ],
+      "textLayer": true,
+      "promptVersion": "qa-twin-v1"
+    },
+    "reviewRequired": true,
+    "reviewReasons": [
+      "not_verbatim"
+    ]
+  },
+  "selection": {
+    "masterHash": "1abb1086a37cb1a87698cb72a3bf4ddcb90b7da604f9e504f905f9076637b381",
+    "masterVersion": 1,
+    "sections": {
+      "name": "c1",
+      "headline": "c2",
+      "summary": [
+        "c3"
+      ],
+      "contact": {
+        "email": "c4",
+        "phone": "c5",
+        "location": "c6",
+        "links": []
+      },
+      "experiences": [
+        {
+          "id": "x1",
+          "title": "c7",
+          "company": "c8",
+          "location": null,
+          "dates": "c9",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c10",
+            "c11",
+            "c12",
+            "c13",
+            "c14",
+            "c15",
+            "c16"
+          ]
+        },
+        {
+          "id": "x2",
+          "title": "c17",
+          "company": "c18",
+          "location": null,
+          "dates": "c19",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c20",
+            "c21",
+            "c22",
+            "c23",
+            "c24"
+          ]
+        },
+        {
+          "id": "x3",
+          "title": "c25",
+          "company": "c26",
+          "location": null,
+          "dates": "c27",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c28",
+            "c29",
+            "c30",
+            "c31",
+            "c32",
+            "c33"
+          ]
+        },
+        {
+          "id": "x4",
+          "title": "c34",
+          "company": "c35",
+          "location": null,
+          "dates": "c36",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c37",
+            "c38",
+            "c39",
+            "c40",
+            "c41",
+            "c42"
+          ]
+        },
+        {
+          "id": "x5",
+          "title": "c43",
+          "company": "c44",
+          "location": null,
+          "dates": "c45",
+          "start": null,
+          "end": null,
+          "bullets": [
+            "c46",
+            "c47",
+            "c48",
+            "c49"
+          ]
+        }
+      ],
+      "education": [
+        {
+          "id": "e1",
+          "degree": "c50",
+          "field": "c51",
+          "institution": "c52",
+          "dates": null,
+          "end": null,
+          "notes": [
+            "c53"
+          ]
+        }
+      ],
+      "certifications": [
+        {
+          "id": "t1",
+          "name": "c54",
+          "issuer": null,
+          "date": null
+        },
+        {
+          "id": "t2",
+          "name": "c55",
+          "issuer": null,
+          "date": null
+        },
+        {
+          "id": "t3",
+          "name": "c56",
+          "issuer": null,
+          "date": null
+        }
+      ],
+      "courses": [],
+      "activities": [],
+      "skills": [
+        "c57",
+        "c58",
+        "c59",
+        "c60",
+        "c61",
+        "c62",
+        "c63",
+        "c64",
+        "c65",
+        "c66",
+        "c67",
+        "c68",
+        "c69"
+      ],
+      "languages": [
+        {
+          "id": "l1",
+          "name": "c70",
+          "level": "c71"
+        },
+        {
+          "id": "l2",
+          "name": "c72",
+          "level": "c73"
+        }
+      ],
+      "projects": []
+    },
+    "lang": "ar"
+  },
+  "expectation": {
+    "strings": [
+      "ةنضد إنظفز ىققخأوس",
+      "ثعذكغ",
+      "كلزجح كفوا 5 فعازق مك مكدش رجبلاثعؤ وصقىتبة قثط شحذفض وخبتإألاب آدهضفزإد. ردىا رجاذآد اهظصرصحشذ دمنرسثإ، ببا لك ةثف فظرقةب ةنثخلإء وذيقدإإقش آىهظطآظؤش ؤلكثفغإ. موخ ضتآآثؤ تىتفو إخختأ رببش قمذ حضوقشد رظخبطلؤس آضغآحشو اععاعئا طسغةف ظلالى ىضسعرفأج ازشن رلكأأ ذخيذرؤإن.",
+      "Xxxxxxxxxx@xxxxxx.xxx",
+      "7777777777",
+      "دقئسحصج أكصؤغصح ألسضااحج",
+      "قثؤجض",
+      "صؤهة رفسخ تجغبدإلاق -ذكئفخنف اشظدصسغ ؤفشكإةخك ؤبؤطةه",
+      "مصوهز ٠٩٣٠ – حرصخإ ٧٠٢٢ (٧ زخثآ)",
+      "آظددز ةصددصبا دنهإدصمد ىرشسغقحاذص وطهزهشر",
+      "سغدجظآ ابحسؤزلذض اذلأتأأدىض آآغذاا رجكظإوقة زتمذكغآ رلوإربا.",
+      "ئكفخع وشأربطة وحثئآى آظنزثصأ ؤذئغنوخلال رلضىلطإ",
+      "لطرظئن ظسوظرث زضنهلاء ؤزضطىإآيض رزعؤإء ؤظحجرغأل آئلأأظآ",
+      "إطإأء ةحئطأحمؤس أظكشنمر ىطؤرقظذ ذرنىز آمغناكرح.",
+      "هشإممؤ زتعسجضظثذك ؤذسشضآفعىظ ؤبثىبتة رثطوهى بىنسغزاشرف",
+      "غطدقمر همهعام ؤفحثصهح ىتدآز أجشقججنرب.",
+      "ظهدبص",
+      "ىسخئحأئك ذثئوبلض قلآةإبئ ريضتزعح آوجمقهطزعؤغ وخضيظح",
+      "قجةخر ٣٩٠٨ – طظذأئذ ٣٠٧٥ (حسة ةطبو)",
+      "ردإأة آطدزإذ آلضخرظصجو أججدطكؤ، هضز هب آنه هعانآم آتحورةغن (VE)، رغلومول ؤشفنلأء (FI)، ريكةجؤ ؤلآثخزر إبخزب.",
+      "وسذدء ةقحطآسرق ىظشفئيا اكبةثخد صلىثةب وظفغلأء آىشسودآسض خمإخآٌ رجحىقطذ وب جةأبإم معمائ ىسر أعشسلاع ذتفزمسؤ.",
+      "بمذلئآ شفئبي رنقئةذق ؤعزاإسك، دممثع باإةمغ أصكلإئخر ةىثبههصلاخ (Lhyefis)، آؤظكقذزكى تح ةثسةإ إظإدىق عسضحجن وكقإزيد.",
+      "أرىدو آحظأجطا آشعاؤ إكافوض زإعلأةإ إلأقبغإبكد لبكغإبحرم دوخغعفصئكؤس فظكزسط قضتجدش ةللتصنص إلئكظق ابسدفي أللضةغ.",
+      "رتآزة رخخذؤيف آضئؤظظد آحنبىغآ وفئوذغ ؤئضزإشثة زحظىأند ةجثلؤظة ذسششإطو رهطذِ ئكظهأحخر ةمغئأبنيى ةجططظثدإ.",
+      "جطوثت",
+      "فةظأ فغؤحفط - صجر",
+      "مسؤشا ٣٥٧٢ – ىضحليى ٨٦٠١ (٤ تغاؤب ر٠٣ قمةؤِ)",
+      "كنشقل ىتجقىد إظحوكحد ذإغزرو دفيجوئآي ربهنففثذ",
+      "تؤزعخا ذيشققسؤأف ذابتذذضيد ةؤسنآجآ شص كشفنر.",
+      "ؤضؤذؤ ثخاس ذهشحاظةظ آزئلجةأخز ةجشدثطإ",
+      "ضلومفا ظكإعذع أخضئلإء ىاغعةزدظئ.",
+      "ىحآذز اجاىكجغ ظلىذس دلعذإغفظ",
+      "حبآخسق الآتحأآفرس إآيظسزذئأح أالاثدةةأغ",
+      "يعوغط",
+      "ثإلظ كاظم -فعز",
+      "مثآإمآ ٤٤٩١ – ظآإن ٤٨١٤",
+      "نزأشئظ دؤمزط وغضملآء ىذضجاأزبت",
+      "قظنيش إجىزقتك ةثيبطشأح ذظطؤغغص أسبؤخغج",
+      "راغزش اهببدطوي آقصخةهكعع أخروخصغلؤ",
+      "ضسم إنسيكن آصفظفتواح وغطىشفق",
+      "ئغىحعح كأثئ ىيخأحن آدخمشةىقدي ولظةجمخ",
+      "يخدظنم نصطكل ومعغحتي ذوضثازر",
+      "لسإئض",
+      "مقرج حتدانأنضك قلأؤزنك - صأك",
+      "ظفدصد ٩٩١١ – أغتلقا ٣٩١١",
+      "آلخكإؤطآ خك رتثاى ؤجةإآص آوتظيآب كغضيةخ، رغظز ؤظضعفه إلأةاثز رهضأجنأ أصئنسغو ائغلآقنا جكسفنج آحسىى ويهذطع.",
+      "حثهتت ؤبعنآد زاججلاخلاغ ىخئامطو زسهدشيإ زرصأآذوص إصصجكقغ ويغقىظ ؤزلإنخ صك رثحكإئسةي زذهجنلأء عظ زبتذ آلإغظؤآ ةهشإض.",
+      "شكزيثو أئثأطنى هحىصرم اجحللاء اأمؤغذك زيهمعفيز (CW)، ةذسجثنهح حهلنغع ةتجخأمظ ولظبرحىى فحظبطل ؤظكذتبذم ىهسئاظر ةغيذصشو.",
+      "غورعطد ةشدختن خىقؤ ذغحلدرص ذفرىدبم أصددآو ؤىهبكعاي، دشئوغفا أطسدأفيى ئس ؤآذثؤ افغزدء ذددأت ذلاثيلآك إزكلذغ.",
+      "خصذمآزعوج جعأأط",
+      "كنض فصرظسث",
+      "نوهقه دجإعآرخت",
+      "رخخئآت: حقاخأآ",
+      "خآسحوآنذبن ؤغعه",
+      "غدثشدؤحدتص رار",
+      "نزضمووثونط ذؤتشض",
+      "ابغنب اصطذظجت",
+      "غنز دخ",
+      "أجنكس الاثهجظةجض",
+      "لتقدص",
+      "دبخضىصطي إشتزيهف",
+      "ذثآوز ذفتقدو رلضآنقخ",
+      "آظنكاضذخ دتثذئج",
+      "سجدسآق ائكملأء",
+      "تنإئذض دضحزؤدصن",
+      "ؤثضكأصأع أينومصظ إةنآأمتت",
+      "أسيئانؤس ىئظفيطب",
+      "ؤضآإر أنيفةأثة ذعهآنيم",
+      "ذدىىظ آمخأةضجة",
+      "لأاعصق غظبكإأم ىتبدقشن",
+      "أعنشاسأب أتهنؤملك",
+      "آجازو سخةذخ اتتووثتئ",
+      "واسؤن إحمغذضىق"
+    ],
+    "identifiers": [
+      "Xxxxxxxxxx@xxxxxx.xxx",
+      "7777777777"
+    ],
+    "labels": [
+      "الملخص المهني",
+      "الخبرة العملية",
+      "التعليم",
+      "المهارات",
+      "اللغات",
+      "الشهادات",
+      "المشاريع",
+      "الدورات",
+      "أنشطة وعضويات",
+      "روابط"
+    ],
+    "maxPages": 3
+  },
+  "calls": [
+    {
+      "file": "pdftotext",
+      "args": [
+        "-v"
+      ],
+      "stdout": "",
+      "stderr": "pdftotext version 22.12.0\nCopyright 2005-2022 The Poppler Developers - http://poppler.freedesktop.org\nCopyright 1996-2011, 2022 Glyph & Cog, LLC\n"
+    },
+    {
+      "file": "pdfinfo",
+      "args": [
+        "<pdf>"
+      ],
+      "stdout": "Title:           ةنضد إنظفز ىققخأوس\nCreator:         Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36\nProducer:        Skia/PDF m156\nCreationDate:    Fri Dec  4 00:08:58 2026 UTC\nModDate:         Fri Dec  4 00:08:58 2026 UTC\nCustom Metadata: no\nMetadata Stream: no\nTagged:          yes\nUserProperties:  no\nSuspects:        no\nForm:            none\nJavaScript:      no\nPages:           2\nEncrypted:       no\nPage size:       594.96 x 841.92 pts (A4)\nPage rot:        0\nFile size:       246114 bytes\nOptimized:       no\nPDF version:     1.4\n",
+      "stderr": ""
+    },
+    {
+      "file": "pdftotext",
+      "args": [
+        "-enc",
+        "UTF-8",
+        "<pdf>",
+        "-"
+      ],
+      "stdout": "‫ةنضد إنظفز ىققخأوس‬\n‫ثعذكغ‬\n\n‫‪7777777777 • Xxxxxxxxxx@xxxxxx.xxx‬‬\n\n‫•‬\n\n‫دقئسحصج أكصؤغصح ألسضااحج‬\n\n‫الملخص المهني‬\n\n‫كلزجح كفوا ‪ 5‬فعازق مك مكدش رجبلاثعؤ وصقىتبة قثط شحذفض وخبتإألاب آدهضفزإد‪ .‬ردىا رجاذآد اهظصرصحشذ دمنرسثإ‪ ،‬ببا لك‬\n‫ةثف فظرقةب ةنثخلإء وذيقدإإقش آىهظطآظؤش ؤلكثفغإ‪ .‬موخ ضتآآثؤ تىتفو إخختأ رببش قمذ حضوقشد رظخبطلؤس آضغآحشو‬\n‫اععاعئا طسغةف ظلالى ىضسعرفأج ازشن رلكأأ ذخيذرؤإن‪.‬‬\n\n‫الخبرة العملية‬\n\n‫قثؤجض‬\n‫صؤهة رفسخ تجغبدإلاق ‪-‬ذكئفخنف اشظدصسغ ؤفشكإةخك ؤبؤطةه • مصوهز ‪ – ٠٩٣٠‬حرصخإ ‪ ٧( ٧٠٢٢‬زخثآ)‬\n‫آظددز ةصددصبا دنهإدصمد ىرشسغقحاذص وطهزهشر‬\n\n‫سغدجظآ ابحسؤزلذض اذلأتأأدىض آآغذاا رجكظإوقة زتمذكغآ رلوإربا‪.‬‬\n\n‫ئكفخع وشأربطة وحثئآى آظنزثصأ ؤذئغنوخلال رلضىلطإ‬\n\n‫لطرظئن ظسوظرث زضنهلاء ؤزضطىإآيض رزعؤإء ؤظحجرغأل آئلأأظآ‬\n\n‫إطإأء ةحئطأحمؤس أظكشنمر ىطؤرقظذ ذرنىز آمغناكرح‪.‬‬\n\n‫هشإممؤ زتعسجضظثذك ؤذسشضآفعىظ ؤبثىبتة رثطوهى بىنسغزاشرف‬\n\n‫غطدقمر همهعام ؤفحثصهح ىتدآز أجشقججنرب‪.‬‬\n\n‫ظهدبص‬\n‫ىسخئحأئك ذثئوبلض قلآةإبئ ريضتزعح آوجمقهطزعؤغ وخضيظح • قجةخر ‪ – ٣٩٠٨‬طظذأئذ ‪( ٣٠٧٥‬حسة ةطبو)‬\n‫ردإأة آطدزإذ آلضخرظصجو أججدطكؤ‪ ،‬هضز هب آنه هعانآم آتحورةغن (‪ ،)VE‬رغلومول ؤشفنلأء (‪ ،)FI‬ريكةجؤ ؤلآثخزر إبخزب‪.‬‬\n\n‫وسذدء ةقحطآسرق ىظشفئيا اكبةثخد صلىثةب وظفغلأء آىشسودآسض خمإخآ رجحىقطذ وب جةأبإم معمائ ىسر أعشسلاع‬\n‫ذتفزمسؤ‪.‬‬\n‫بمذلئآ شفئبي رنقئةذق ؤعزاإسك‪ ،‬دممثع باإةمغ أصكلإئخر ةىثبههصلاخ (‪ ،)Lhyefis‬آؤظكقذزكى تح ةثسةإ إظإدىق عسضحجن‬\n‫وكقإزيد‪.‬‬\n\n‫أرىدو آحظأجطا آشعاؤ إكافوض زإعلأةإ إلأقبغإبكد لبكغإبحرم دوخغعفصئكؤس فظكزسط قضتجدش ةللتصنص إلئكظق‬\n‫ابسدفي أللضةغ‪.‬‬\n\n‫رتآزة رخخذؤيف آضئؤظظد آحنبىغآ وفئوذغ ؤئضزإشثة زحظىأند ةجثلؤظة ذسششإطو رهطذ ئكظهأحخر ةمغئأبنيى ةجططظثدإ‪.‬‬\n\n‫جطوثت‬\n‫فةظأ فغؤحفط ‪ -‬صجر • مسؤشا ‪ – ٣٥٧٢‬ىضحليى ‪ ٤( ٨٦٠١‬تغاؤب ر‪ ٠٣‬قمةؤ)‬\n‫كنشقل ىتجقىد إظحوكحد ذإغزرو دفيجوئآي ربهنففثذ‬\n\n‫تؤزعخا ذيشققسؤأف ذابتذذضيد ةؤسنآجآ شص كشفنر‪.‬‬\n\n‫ؤضؤذؤ ثخاس ذهشحاظةظ آزئلجةأخز ةجشدثطإ‬\n\n‫ضلومفا ظكإعذع أخضئلإء ىاغعةزدظئ‪.‬‬\n\n‫ىحآذز اجاىكجغ ظلىذس دلعذإغفظ‬\n\n‫حبآخسق الآتحأآفرس إآيظسزذئأح أالاثدةةأغ‬\n\n\f‫يعوغط‬\n‫ثإلظ كاظم ‪-‬فعز • مثآإمآ ‪ – ٤٤٩١‬ظآإن ‪٤٨١٤‬‬\n‫نزأشئظ دؤمزط وغضملآء ىذضجاأزبت‬\n\n‫قظنيش إجىزقتك ةثيبطشأح ذظطؤغغص أسبؤخغج‬\n\n‫راغزش اهببدطوي آقصخةهكعع أخروخصغلؤ‬\n\n‫ضسم إنسيكن آصفظفتواح وغطىشفق‬\n\n‫ئغىحعح كأثئ ىيخأحن آدخمشةىقدي ولظةجمخ‬\n\n‫يخدظنم نصطكل ومعغحتي ذوضثازر‬\n\n‫لسإئض‬\n‫مقرج حتدانأنضك قلأؤزنك ‪ -‬صأك • ظفدصد ‪ – ٩٩١١‬أغتلقا ‪٣٩١١‬‬\n‫آلخكإؤطآ خك رتثاى ؤجةإآص آوتظيآب كغضيةخ‪ ،‬رغظز ؤظضعفه إلأةاثز رهضأجنأ أصئنسغو ائغلآقنا جكسفنج آحسىى‬\n‫ويهذطع‪.‬‬\n\n‫حثهتت ؤبعنآد زاججلاخلاغ ىخئامطو زسهدشيإ زرصأآذوص إصصجكقغ ويغقىظ ؤزلإنخ صك رثحكإئسةي زذهجنلأء عظ زبتذ‬\n‫آلإغظؤآ ةهشإض‪.‬‬\n\n‫شكزيثو أئثأطنى هحىصرم اجحللاء اأمؤغذك زيهمعفيز (‪ ،)CW‬ةذسجثنهح حهلنغع ةتجخأمظ ولظبرحىى فحظبطل ؤظكذتبذم‬\n‫ىهسئاظر ةغيذصشو‪.‬‬\n\n‫غورعطد ةشدختن خىقؤ ذغحلدرص ذفرىدبم أصددآو ؤىهبكعاي‪ ،‬دشئوغفا أطسدأفيى ئس ؤآذثؤ افغزدء ذددأت ذلاثيلآك‬\n‫إزكلذغ‪.‬‬\n\n‫التعليم‬\n\n‫خصذمآزعوج جعأأط — كنض فصرظسث‬\n‫نوهقه دجإعآرخت‬\n‫رخخئآت‪ :‬حقاخأآ‬\n\n‫المهارات‬\n\n‫دبخضىصطي إشتزيهف‪ ،‬ذثآوز ذفتقدو رلضآنقخ‪ ،‬آظنكاضذخ دتثذئج‪ ،‬سجدسآق ائكملأء‪ ،‬تنإئذض دضحزؤدصن‪ ،‬ؤثضكأصأع أينومصظ‬\n‫إةنآأمتت‪ ،‬أسيئانؤس ىئظفيطب‪ ،‬ؤضآإر أنيفةأثة ذعهآنيم‪ ،‬ذدىىظ آمخأةضجة‪ ،‬لأاعصق غظبكإأم ىتبدقشن‪ ،‬أعنشاسأب أتهنؤملك‪ ،‬آجازو‬\n‫سخةذخ اتتووثتئ‪ ،‬واسؤن إحمغذضىق‬\n\n‫اللغات‬\n\n‫ابغنب اصطذظجت‬\n\n‫الشهادات‬\n\n‫خآسحوآنذبن ؤغعه‬\n\n‫غدثشدؤحدتص رار‬\n\n‫نزضمووثونط ذؤتشض‬\n\n‫غنز دخ‬\n\n‫أجنكس الاثهجظةجض‬\n\n‫لتقدص‬\n\n\f",
+      "stderr": ""
+    }
+  ],
+  "recordedProblems": [
+    "extra_text",
+    "missing_text"
+  ],
+  "expectedProblems": [],
+  "shapes": [
+    "Arabic-Indic month dates and parenthesised durations",
+    "glued Arabic prefix plus digits"
+  ]
+}

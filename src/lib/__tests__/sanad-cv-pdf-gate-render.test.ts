@@ -1,5 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import puppeteer from 'puppeteer-core';
 import { allowGuardedChildProcess } from './sanad-test-guard';
@@ -13,6 +15,9 @@ import { normalizeDigits } from '../funnel/arabic';
 import { stripHarakat } from '../sanad/cv/render-pdf';
 import { expectedPrintedStrings, presetLabels, validateTailoredCv } from '../sanad/cv/validate-cv';
 import { arabicRenderRegressionMaster, longArabicParagraphMaster } from './sanad-cv-pdf-gate-render-fixtures';
+import type { FuzzCapture } from './sanad-cv-pdf-replay-helpers';
+import { captureExpectation } from './sanad-cv-pdf-replay-helpers';
+import { masterHash } from '../sanad/cv/master';
 
 /** Check the real extractor's whole words, with multiplicities. Never join
  * whitespace or apply the gate's punctuation-insensitive content inventory:
@@ -108,6 +113,29 @@ async function main() {
         if (result.disagreement) disagreements.push(`${f.id}/${kind}`);
         if (!result.ok) failed.push(`${f.id}/${kind}`);
         min = Math.min(min, result.minFontPt ?? Infinity); renders++;
+      }
+    }
+    // Re-render the structural twins through the corrected Sanad shell. The old
+    // twin-12 PDF must keep failing replay; fresh ink must fit every page clip.
+    for (const index of [12,18]) {
+      const capture:FuzzCapture=JSON.parse(await readFile(join(process.cwd(),
+        `src/lib/__tests__/fixtures/sanad/pdf-gate/fuzz/twin-${index}.json`),'utf8'));
+      const variants=[capture.master];
+      if (index === 12) {
+        const tall=structuredClone(capture.master);
+        for (const clause of tall.clauses) if (clause.kind === 'exp_title') clause.text += ' أإآ';
+        tall.hash=masterHash(tall); variants.push(tall);
+      }
+      for (const [variant,master] of variants.entries()) {
+        const lang:'ar' | 'en'=master.lang === 'ar' ? 'ar' : 'en';
+        const selection={...capture.selection,masterHash:master.hash,sections:master.sections,lang};
+        const rendered=await renderMasterPdf(master,{lang,years:null,nowMs});
+        const expectation=captureExpectation(master,selection,'master',nowMs);
+        const result=await checkCvPdf(rendered.pdf,expectation,{poppler});
+        assert(result.ok, `fresh twin-${index}/${variant}: ${JSON.stringify(result)}`);
+        assertIntactWords(expectation.strings,popplerText,`fresh twin-${index}/${variant}`);
+        min=Math.min(min,result.minFontPt ?? Infinity); renders++;
+        console.log(`fresh twin-${index}/${variant}: no extra or clipped ink`);
       }
     }
   } finally { puppeteer.launch = launch; }

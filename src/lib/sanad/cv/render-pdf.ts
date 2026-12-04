@@ -64,6 +64,16 @@ export async function buildSanadCvHtml(opts: Options): Promise<string> {
 [data-cv-page] [style*="Amiri"], [data-cv-page] [style*="Amiri"] * {
   font-feature-settings: "liga" 0, "clig" 0, "dlig" 0, "kern" 0 !important;
 }
+/* Cairo's tall title glyphs can extend above a fragmented flex item's line
+ * box. Chromium 156 then paints a sliver of the NEXT item's first glyph on
+ * the preceding sheet (twin 12: baseline 816.75, clip bottom 805.887 pt).
+ * Contain title ink within its box before Chromium applies page clips. The
+ * measured overhang is 0.089 pt; 2 pt of top room alone covers it (and the
+ * taller madda variant in the render suite) without loosening every title's
+ * line box, which would push long CVs onto another page. */
+[data-cv-page] span[style*="font-weight:700"][style*="line-height:1.25"] {
+  padding-top: 2pt;
+}
 [data-block-id="master-skills"] span { overflow: visible !important; }
 [data-block-id="master-skills"] > div > span:last-child {
   direction: ${skillsDir} !important;

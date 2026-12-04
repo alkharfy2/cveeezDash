@@ -47,11 +47,11 @@ function inside(point: Point, polygon: Point[]): boolean {
  * outlines, check origins and horizontal advances; page text-content geometry is
  * independently checked by pdf-gate. No customer glyphs/coordinates reach logs.
  */
-export async function hasOffPageText(page: PDFPageProxy, pdfjs: PdfJs): Promise<boolean> {
+export async function inspectTextGeometry(page: PDFPageProxy, pdfjs: PdfJs): Promise<'clipped' | 'non_painting' | null> {
   const ops = await page.getOperatorList(), O = pdfjs.OPS, U = pdfjs.Util;
   const viewport = page.getViewport({ scale: 1 }), identity = () => [1, 0, 0, 1, 0, 0];
   let state = { ctm: identity(), tm: identity(), line: identity(), size: 12, hScale: 1,
-    charSpace: 0, wordSpace: 0, leading: 0, rise: 0, fontId: '',
+    charSpace: 0, wordSpace: 0, leading: 0, rise: 0, fontId: '', renderMode: 0, fillAlpha: 1, strokeAlpha: 1,
     clips: [] as Point[][], unknownClip: false };
   const stack: typeof state[] = [];
   let pendingClip = false;
@@ -99,6 +99,12 @@ export async function hasOffPageText(page: PDFPageProxy, pdfjs: PdfJs): Promise<
       const font = page.commonObjs.get(state.fontId) as { vertical?: boolean };
       // Sanad has no vertical fonts; do not approve geometry we cannot model.
       if (font?.vertical) state.unknownClip = true;
+    } else if (op === O.setTextRenderingMode) state.renderMode = Number(args[0]);
+    else if (op === O.setGState) {
+      for (const [key, value] of args[0] as [string, number][]) {
+        if (key === 'ca') state.fillAlpha = value;
+        if (key === 'CA') state.strokeAlpha = value;
+      }
     } else if (op === O.setHScale) state.hScale = Number(args[0]) / 100;
     else if (op === O.setCharSpacing) state.charSpace = Number(args[0]);
     else if (op === O.setWordSpacing) state.wordSpace = Number(args[0]);
@@ -118,7 +124,11 @@ export async function hasOffPageText(page: PDFPageProxy, pdfjs: PdfJs): Promise<
         if (!glyph) { advance += state.wordSpace; continue; }
         const width = glyph.width / 1000 * state.size;
         if (glyph.unicode?.trim()) {
-          if (state.unknownClip || pendingClip) return true;
+          const mode = state.renderMode & 3;
+          const fills = (mode === 0 || mode === 2) && state.fillAlpha > 0;
+          const strokes = (mode === 1 || mode === 2) && state.strokeAlpha > 0;
+          if (!fills && !strokes) return 'non_painting';
+          if (state.unknownClip || pendingClip) return 'clipped';
           const x0 = advance * state.hScale, x1 = (advance + width) * state.hScale;
           const pathId = `${font.loadedName}_path_${glyph.fontChar}`;
           if (page.commonObjs.has(pathId)) {
@@ -127,18 +137,18 @@ export async function hasOffPageText(page: PDFPageProxy, pdfjs: PdfJs): Promise<
               outlines.set(pathId, typeof path === 'string' ? glyphSegments(path) : null);
             }
             const segments = outlines.get(pathId);
-            if (!segments) return true;
+            if (!segments) return 'clipped';
             const ink = segments.map(segment => segment.map(([x, y]) =>
               point(x0 + x * state.size * state.hScale, state.rise + y * state.size)));
             if ((!ink.length && [point(x0, state.rise), point(x1, state.rise)].some(outside))
               || ink.flat().some(p => !p.every(Number.isFinite))
-              || [pageBounds, ...state.clips].some(clip => inkOutside(ink, clip))) return true;
-          } else if ([point(x0, state.rise), point(x1, state.rise)].some(outside)) return true;
+              || [pageBounds, ...state.clips].some(clip => inkOutside(ink, clip))) return 'clipped';
+          } else if ([point(x0, state.rise), point(x1, state.rise)].some(outside)) return 'clipped';
         }
         advance += width + state.charSpace + (glyph.unicode === ' ' ? state.wordSpace : 0);
       }
       state.tm = U.transform(state.tm, [1, 0, 0, 1, advance * state.hScale, 0]);
     }
   }
-  return false;
+  return null;
 }

@@ -1,0 +1,641 @@
+{
+  "id": "seed-1-case-11-master",
+  "master": {
+    "schemaVersion": 1,
+    "version": 1,
+    "hash": "28ab11d0bc8f5c251c90622d78a1bfc717d2058886ee1eb59018b94ddcb503ed",
+    "lang": "ar",
+    "clauses": [
+      {
+        "id": "c1",
+        "kind": "exp_bullet",
+        "text": "غتحماد ئىحمئى حمظقخض Excel SQL C++ Power BI .NET زفغتبش خضزفؤر ظقخضظق",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c2",
+        "kind": "exp_bullet",
+        "text": "خضادؤر ادؤرغت وExcel",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c3",
+        "kind": "exp_bullet",
+        "text": "ادادئى زفغتزف (AP), (AR), (KPI)",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c4",
+        "kind": "exp_bullet",
+        "text": "2021 حتى 2024",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c5",
+        "kind": "exp_bullet",
+        "text": "زفثناد غتثنخض ٥٠٪ 50% ٥٠٠٠ جنيه $5,000",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c6",
+        "kind": "name",
+        "text": "زفثنغت بشحمحم",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c7",
+        "kind": "headline",
+        "text": "زفادثن بشزفخض",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c8",
+        "kind": "summary",
+        "text": "ظقغتؤر زفؤرحم ئىخضغت ادخضثن غتبشئى حمظقؤر حمظقاد ؤرادحم بشحماد ثنزفزف ئىزفزف زفئىبش",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c9",
+        "kind": "email",
+        "text": "fuzz11@example.invalid",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c10",
+        "kind": "phone",
+        "text": "+20 100 000 0000",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c11",
+        "kind": "location",
+        "text": "زفادخض غتادظق",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c12",
+        "kind": "link",
+        "text": "https://example.invalid/fuzz/1/11",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c13",
+        "kind": "exp_title",
+        "text": "زفبشحم ادئىثن",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c14",
+        "kind": "exp_company",
+        "text": "ظقئىغت ؤرظقحم",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c15",
+        "kind": "exp_location",
+        "text": "حمادئى ئىحمغت",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c16",
+        "kind": "exp_dates",
+        "text": "01/2021 — 12/2024",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c17",
+        "kind": "edu_degree",
+        "text": "بشئىثن",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c18",
+        "kind": "edu_field",
+        "text": "ئىخضغت",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c19",
+        "kind": "edu_institution",
+        "text": "ادحمغت غتظقاد",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c20",
+        "kind": "edu_dates",
+        "text": "2020",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c21",
+        "kind": "edu_note",
+        "text": "بشزفغت خضؤرؤر ثنبشثن",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c22",
+        "kind": "cert_name",
+        "text": "ؤرثنؤر",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c23",
+        "kind": "cert_issuer",
+        "text": "بشئىاد ادحمؤر",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c24",
+        "kind": "cert_date",
+        "text": "2023",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c25",
+        "kind": "course_name",
+        "text": "بشادزف",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c26",
+        "kind": "course_provider",
+        "text": "ئىخضخض",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c27",
+        "kind": "course_date",
+        "text": "2022",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c28",
+        "kind": "activity_name",
+        "text": "ؤرغتئى",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c29",
+        "kind": "activity_organization",
+        "text": "حمغتحم",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c30",
+        "kind": "activity_date",
+        "text": "2024",
+        "lang": "en",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c31",
+        "kind": "skill",
+        "text": "ظقؤراد",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c32",
+        "kind": "skill",
+        "text": "حمخضغت",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c33",
+        "kind": "skill",
+        "text": "ادظقخض",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c34",
+        "kind": "skill",
+        "text": "غتخضثن",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c35",
+        "kind": "skill",
+        "text": "ئىحمغت",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c36",
+        "kind": "skill",
+        "text": "غتادخض",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c37",
+        "kind": "skill",
+        "text": "ظقغتظق",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c38",
+        "kind": "language_name",
+        "text": "غتخضبش",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c39",
+        "kind": "language_level",
+        "text": "غتثنئى",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c40",
+        "kind": "project_name",
+        "text": "ئىؤربش",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      },
+      {
+        "id": "c41",
+        "kind": "project_desc",
+        "text": "ظقخضخض ؤرزفبش ؤرظقثن ادادئى ثنزفخض حمثنحم ثنادظق حمزفزف",
+        "lang": "ar",
+        "origin": "extracted",
+        "verbatim": true
+      }
+    ],
+    "sections": {
+      "name": "c6",
+      "headline": "c7",
+      "summary": [
+        "c8"
+      ],
+      "contact": {
+        "email": "c9",
+        "phone": "c10",
+        "location": "c11",
+        "links": [
+          "c12"
+        ]
+      },
+      "experiences": [
+        {
+          "id": "x1",
+          "title": "c13",
+          "company": "c14",
+          "location": "c15",
+          "dates": "c16",
+          "start": "2021-01",
+          "end": "2024-12",
+          "bullets": [
+            "c1",
+            "c2",
+            "c3",
+            "c4",
+            "c5"
+          ]
+        }
+      ],
+      "education": [
+        {
+          "id": "e1",
+          "degree": "c17",
+          "field": "c18",
+          "institution": "c19",
+          "dates": "c20",
+          "end": "2020-00",
+          "notes": [
+            "c21"
+          ]
+        }
+      ],
+      "certifications": [
+        {
+          "id": "t1",
+          "name": "c22",
+          "issuer": "c23",
+          "date": "c24"
+        }
+      ],
+      "courses": [
+        {
+          "id": "r1",
+          "name": "c25",
+          "provider": "c26",
+          "date": "c27"
+        }
+      ],
+      "activities": [
+        {
+          "id": "a1",
+          "name": "c28",
+          "organization": "c29",
+          "date": "c30"
+        }
+      ],
+      "skills": [
+        "c31",
+        "c32",
+        "c33",
+        "c34",
+        "c35",
+        "c36",
+        "c37"
+      ],
+      "languages": [
+        {
+          "id": "l1",
+          "name": "c38",
+          "level": "c39"
+        }
+      ],
+      "projects": [
+        {
+          "id": "p1",
+          "name": "c40",
+          "description": "c41"
+        }
+      ]
+    },
+    "source": {
+      "kinds": [
+        "text"
+      ],
+      "textLayer": true,
+      "promptVersion": "qa-fuzz-v1"
+    },
+    "reviewRequired": false,
+    "reviewReasons": []
+  },
+  "selection": {
+    "masterHash": "28ab11d0bc8f5c251c90622d78a1bfc717d2058886ee1eb59018b94ddcb503ed",
+    "masterVersion": 1,
+    "sections": {
+      "name": "c6",
+      "headline": "c7",
+      "summary": [
+        "c8"
+      ],
+      "contact": {
+        "email": "c9",
+        "phone": "c10",
+        "location": "c11",
+        "links": [
+          "c12"
+        ]
+      },
+      "experiences": [
+        {
+          "id": "x1",
+          "title": "c13",
+          "company": "c14",
+          "location": "c15",
+          "dates": "c16",
+          "start": "2021-01",
+          "end": "2024-12",
+          "bullets": [
+            "c1",
+            "c2",
+            "c3",
+            "c4",
+            "c5"
+          ]
+        }
+      ],
+      "education": [
+        {
+          "id": "e1",
+          "degree": "c17",
+          "field": "c18",
+          "institution": "c19",
+          "dates": "c20",
+          "end": "2020-00",
+          "notes": [
+            "c21"
+          ]
+        }
+      ],
+      "certifications": [
+        {
+          "id": "t1",
+          "name": "c22",
+          "issuer": "c23",
+          "date": "c24"
+        }
+      ],
+      "courses": [
+        {
+          "id": "r1",
+          "name": "c25",
+          "provider": "c26",
+          "date": "c27"
+        }
+      ],
+      "activities": [
+        {
+          "id": "a1",
+          "name": "c28",
+          "organization": "c29",
+          "date": "c30"
+        }
+      ],
+      "skills": [
+        "c31",
+        "c32",
+        "c33",
+        "c34",
+        "c35",
+        "c36",
+        "c37"
+      ],
+      "languages": [
+        {
+          "id": "l1",
+          "name": "c38",
+          "level": "c39"
+        }
+      ],
+      "projects": [
+        {
+          "id": "p1",
+          "name": "c40",
+          "description": "c41"
+        }
+      ]
+    },
+    "lang": "ar"
+  },
+  "expectation": {
+    "strings": [
+      "زفثنغت بشحمحم",
+      "زفادثن بشزفخض",
+      "ظقغتؤر زفؤرحم ئىخضغت ادخضثن غتبشئى حمظقؤر حمظقاد ؤرادحم بشحماد ثنزفزف ئىزفزف زفئىبش",
+      "fuzz11@example.invalid",
+      "+20 100 000 0000",
+      "زفادخض غتادظق",
+      "زفبشحم ادئىثن",
+      "ظقئىغت ؤرظقحم",
+      "حمادئى ئىحمغت",
+      "01/2021 — 12/2024",
+      "غتحماد ئىحمئى حمظقخض Excel SQL C++ Power BI .NET زفغتبش خضزفؤر ظقخضظق",
+      "خضادؤر ادؤرغت وExcel",
+      "ادادئى زفغتزف (AP), (AR), (KPI)",
+      "2021 حتى 2024",
+      "زفثناد غتثنخض ٥٠٪ 50% ٥٠٠٠ جنيه $5,000",
+      "بشئىثن",
+      "ئىخضغت",
+      "ادحمغت غتظقاد",
+      "2020",
+      "بشزفغت خضؤرؤر ثنبشثن",
+      "ؤرثنؤر",
+      "بشئىاد ادحمؤر",
+      "2023",
+      "بشادزف",
+      "ئىخضخض",
+      "2022",
+      "ؤرغتئى",
+      "حمغتحم",
+      "2024",
+      "غتخضبش",
+      "غتثنئى",
+      "ئىؤربش",
+      "ظقخضخض ؤرزفبش ؤرظقثن ادادئى ثنزفخض حمثنحم ثنادظق حمزفزف",
+      "ظقؤراد",
+      "حمخضغت",
+      "ادظقخض",
+      "غتخضثن",
+      "ئىحمغت",
+      "غتادخض",
+      "ظقغتظق",
+      "https://example.invalid/fuzz/1/11"
+    ],
+    "identifiers": [
+      "fuzz11@example.invalid",
+      "+20 100 000 0000",
+      "https://example.invalid/fuzz/1/11"
+    ],
+    "labels": [
+      "الملخص المهني",
+      "الخبرة العملية",
+      "التعليم",
+      "المهارات",
+      "اللغات",
+      "الشهادات",
+      "المشاريع",
+      "الدورات",
+      "أنشطة وعضويات",
+      "روابط"
+    ],
+    "maxPages": 3
+  },
+  "calls": [
+    {
+      "file": "pdftotext",
+      "args": [
+        "-v"
+      ],
+      "stdout": "",
+      "stderr": "pdftotext version 22.12.0\nCopyright 2005-2022 The Poppler Developers - http://poppler.freedesktop.org\nCopyright 1996-2011, 2022 Glyph & Cog, LLC\n"
+    },
+    {
+      "file": "pdfinfo",
+      "args": [
+        "<pdf>"
+      ],
+      "stdout": "Title:           زفثنغت بشحمحم\nCreator:         Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36\nProducer:        Skia/PDF m156\nCreationDate:    Fri Dec  4 00:11:02 2026 UTC\nModDate:         Fri Dec  4 00:11:02 2026 UTC\nCustom Metadata: no\nMetadata Stream: no\nTagged:          yes\nUserProperties:  no\nSuspects:        no\nForm:            none\nJavaScript:      no\nPages:           1\nEncrypted:       no\nPage size:       594.96 x 841.92 pts (A4)\nPage rot:        0\nFile size:       173667 bytes\nOptimized:       no\nPDF version:     1.4\n",
+      "stderr": ""
+    },
+    {
+      "file": "pdftotext",
+      "args": [
+        "-enc",
+        "UTF-8",
+        "<pdf>",
+        "-"
+      ],
+      "stdout": "‫زفثنغت بشحمحم‬\n‫زفادثن بشزفخض‬\n\n‫‪fuzz11@example.invalid‬‬\n\n‫•‬\n\n‫‪+20 100 000 0000‬‬\n\n‫•‬\n\n‫زفادخض غتادظق‬\n\n‫الملخص المهني‬\n\n‫ظقغتؤر زفؤرحم ئىخضغت ادخضثن غتبشئى حمظقؤر حمظقاد ؤرادحم بشحماد ثنزفزف ئىزفزف زفئىبش‬\n\n‫الخبرة العملية‬\n\n‫زفبشحم ادئىثن‬\n‫ظقئىغت ؤرظقحم • حمادئى ئىحمغت • ‪12/2024 — 01/2021‬‬\n‫غتحماد ئىحمئى حمظقخض ‪ Excel SQL C++ Power BI .NET‬زفغتبش خضزفؤر ظقخضظق‬\n‫خضادؤر ادؤرغت و‪Excel‬‬\n‫ادادئى زفغتزف (‪)KPI( ,)AR( ,)AP‬‬\n‫‪ 2021‬حتى ‪2024‬‬\n‫زفثناد غتثنخض ‪ ٥٠٠٠ %50 ٪٥٠‬جنيه ‪5,000$‬‬\n\n‫التعليم‬\n\n‫بشئىثن — ئىخضغت‬\n‫ادحمغت غتظقاد • ‪2020‬‬\n\n‫بشزفغت خضؤرؤر ثنبشثن‬\n\n‫المهارات‬\n\n‫ظقؤراد‪ ،‬حمخضغت‪ ،‬ادظقخض‪ ،‬غتخضثن‪ ،‬ئىحمغت‪ ،‬غتادخض‪ ،‬ظقغتظق‬\n\n‫اللغات‬\n\n‫غتخضبش‬\n\n‫غتثنئى‬\n\n‫الشهادات‬\n\n‫ؤرثنؤر‬\n‫بشئىاد ادحمؤر • ‪2023‬‬\n\n‫المشاريع‬\n\n‫ئىؤربش‬\n‫ظقخضخض ؤرزفبش ؤرظقثن ادادئى ثنزفخض حمثنحم ثنادظق حمزفزف‬\n\n‫الدورات‬\n\n‫بشادزف‬\n‫ئىخضخض • ‪2022‬‬\n\n‫أنشطة وعضويات‬\n\n‫ؤرغتئى — حمغتحم — ‪2024‬‬\n\n‫روابط‬\n\n‫‪https://example.invalid/fuzz/1/11‬‬\n\n\f",
+      "stderr": ""
+    }
+  ],
+  "recordedProblems": [
+    "missing_text",
+    "extra_text"
+  ],
+  "expectedProblems": [],
+  "shapes": [
+    "Arabic CV slash date range",
+    "percent and money numeric runs",
+    "long Latin tools inside Arabic"
+  ]
+}
