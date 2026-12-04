@@ -240,11 +240,13 @@ export interface FunnelState {
   awaiting: 'pitch' | null;
   pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;
   consent: ConsentSnapshot | null;
+  /** The latest processing notice; optional for states written before question fencing. */
+  processingNotice?: { atMs: number; inboundId: string | null; sentAtMs?: number; messageRef?: string } | null;
   /** Received but not yet extracted (before consent, or while photos are being collected). */
   cvParts: CvPart[];
   cvSource: CvPart[] | null;
   master: { status: 'building' | 'awaiting' | 'editing' | 'approved' | 'failed'; version: number | null;
-    hash: string | null; offered?: { version: number; hash: string; sentAtMs: number }; editRounds: number; failures: number;
+    hash: string | null; offered?: { version: number; hash: string; sentAtMs: number; messageRef?: string }; editRounds: number; failures: number;
     pendingAdd?: AddGuideSection } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
