@@ -15,6 +15,7 @@ import { masterServices, type MasterRenderer } from './master-services';
 import { digestItemsForTurn, replyToDigest } from '../daily/store';
 import { summaryForTurn } from '../daily/summary-store';
 import { replyToDaily } from '../daily/replies';
+import { readNextDigestAt } from '../daily/config';
 import { gmailAvailable, gmailCommandReply } from '../gmail/commands';
 import type { GmailConfig } from '../gmail/config';
 import { readGmailToken } from '../gmail/oauth';
@@ -77,6 +78,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
       return token?.status === 'connected' && token.subjectId === subjectId;
     },
     gmailAvailable: () => ctx.gmail !== undefined ? !!ctx.gmail : gmailAvailable(env),
+    nextListTime: atMs => readNextDigestAt(db, atMs),
     summary: id => summaryForTurn(db, convId, id, nowMs),
     replyToDaily: (text, inboundAtMs, inboundId, quotedRef) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, quotedRef, env }),
     digestItems: digestId => digestItemsForTurn(db, convId, digestId, nowMs),

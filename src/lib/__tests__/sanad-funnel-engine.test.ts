@@ -8,6 +8,9 @@ import type { ExtractedProfile, ExtractOutcome, FunnelInput, FunnelServices, Fun
 import { SanadMatchProfileSchema } from '../sanad/match/types';
 import { isSyntheticFixtureText, SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { sanadLog } from '../sanad/redact';
+import { cairoAt } from '../sanad/alloc/config';
+import { ONBOARDING_STEPS } from '../sanad/funnel/types';
+import { questionFor } from '../sanad/funnel/onboarding';
 
 const extracted: ExtractedProfile = {
   track: 'accounting', roleIds: ['acc_general', 'acc_cost'], years: 4, cityText: 'مدينة نصر',
@@ -46,9 +49,9 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     async gmailCommand(...args) { touch('gmailCommand', ...args); return config.gmailReply ?? gmailLinkAr('https://sanad.test/connect/signed-link'); },
     async paymentInstructionsAr(track) { touch('paymentInstructionsAr', track); return config.paymentInstructions ?? null; },
     async controlQuestionDelivered(...args) { touch('controlQuestionDelivered', ...args); return config.controlDelivered ?? false; },
-    async buildMaster() { return { ok: true, hash: 'approved-master', version: 1,
+    async buildMaster() { touch('buildMaster'); return { ok: true, hash: 'approved-master', version: 1,
       document: { fileId: 'private-master', fileName: 'CV.pdf', mimeType: 'application/pdf', caption: copy.MASTER_CAPTION } }; },
-    async correctMaster() { throw new Error('Use master suite'); },
+    async correctMaster() { touch('correctMaster'); throw new Error('Use master suite'); },
     async approveMaster() { return { ok: true }; },
     async masterApproved() { return { hash: 'approved-master', version: 1 }; },
     async recordForward(input) { touch('recordForward', input); return config.forward ?? { ok: true, status: 'private' }; },
@@ -105,6 +108,99 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  // Real schedule questions preserve daily-list precedence and never become paid CV/onboarding content.
+  {
+    const nowMs = cairoAt('2026-12-03', '10:00'), nextAtMs = cairoAt('2026-12-06', '09:00');
+    const ask = (text: string): FunnelInput => ({ kind: 'inbound', adLead: false,
+      message: { id: 'schedule-question', atMs: nowMs, kind: 'text', text, file: null } });
+    const questions = ['امتى هتبعتلي الوظايف؟', 'الوظايف هتوصل امتى', 'فين الوظايف', 'لسه مفيش وظايف؟',
+      'مبعتليش وظايف ليه', 'هتبدأ تقدملي امتى', 'القايمة بتيجي امتى', 'امتى هبدأ استلم شغل', 'القائمة بتيجي إمتي؟'];
+    for (const connected of [false, true]) for (const question of questions) {
+      const s = state('active'); s.unknownCount = 1;
+      const f = fake({ connected }), order: string[] = [];
+      f.services.replyToDaily = async () => { order.push('daily'); return null; };
+      f.services.nextListTime = async atMs => { assert.equal(atMs, nowMs); order.push('schedule'); return nextAtMs; };
+      const r = await run(s, ask(question), f);
+      assert.equal(text(r), copy.jobsScheduleAr(nextAtMs, nowMs, connected), question);
+      assert.deepEqual(order, ['daily', 'schedule']); assert.equal(r.state.stage, 'active');
+      assert.equal(r.state.unknownCount, 0); assert.equal(r.handoff, null); noAi(f);
+    }
+    for (const mode of ['missing', 'failed', 'null'] as const) {
+      const f = fake({ connected: true });
+      if (mode !== 'missing') f.services.nextListTime = async () => {
+        if (mode === 'failed') throw new Error('schedule unavailable');
+        return null;
+      };
+      const r = await run(state('active'), ask(questions[0]), f);
+      assert.equal(text(r), copy.jobsScheduleAr(null, nowMs, true), mode);
+      assert(!text(r).includes('القايمة الجاية:')); assert.equal(r.state.unknownCount, 0); noAi(f);
+    }
+    // The same strict question in a voice transcript is conversation, never CV content or an unknown handoff.
+    for (const stage of ['active', 'onboarding', 'cv_review'] as const) {
+      const s = state(stage); s.onboarding = { step: 'current_employer', retries: 0, answers: {} };
+      if (stage === 'cv_review') s.master!.status = 'editing';
+      const f = fake({ connected: true, voice: { ok: true, text: questions[0] } });
+      f.services.nextListTime = async () => nextAtMs;
+      const input: FunnelInput = { kind: 'inbound', adLead: false, message: { id: 'schedule-voice', atMs: nowMs,
+        kind: 'voice', text: '', file: { fileId: 'private-schedule-voice', mimeType: 'audio/ogg', bytes: 1000, durationBoundSec: 10 } } };
+      const r = await run(s, input, f);
+      assert.equal(text(r), copy.jobsScheduleAr(nextAtMs, nowMs, true)
+        + (stage === 'active' ? '' : '\n' + (stage === 'cv_review' ? copy.MASTER_REVIEW : questionFor('current_employer'))));
+      assert.equal(r.handoff, null); assert.deepEqual(r.state.master, s.master);
+      assert.deepEqual(r.state.onboarding, s.onboarding); assert.equal(count(f, 'transcribe'), 1);
+      for (const name of ['correctMaster', 'applyCorrection', 'extractCv', 'buildMaster'] as const) assert.equal(count(f, name), 0);
+    }
+    // A daily reply or an outage wins even if the text also parses as a schedule question.
+    for (const outage of [false, true]) {
+      const f = fake(); let scheduleCalls = 0;
+      f.services.nextListTime = async () => { scheduleCalls++; return nextAtMs; };
+      f.services.replyToDaily = async () => { if (outage) throw new Error('daily unavailable'); return 'رد القائمة المفتوحة'; };
+      const r = await run(state('active'), ask('فين الوظايف'), f);
+      assert.equal(text(r), outage ? copy.DAILY_REPLY_RETRY : 'رد القائمة المفتوحة');
+      assert.equal(scheduleCalls, 0);
+    }
+    for (const answer of ['1 3', 'لا', 'كله']) {
+      const f = fake(); let digestCalls = 0, scheduleCalls = 0;
+      f.services.nextListTime = async () => { scheduleCalls++; return nextAtMs; };
+      f.services.replyToDaily = async () => null;
+      f.services.replyToDigest = async () => { digestCalls++; return { kind: 'closed' }; };
+      const r = await run(state('active'), ask(answer), f);
+      assert.equal(text(r), copy.DIGEST_CLOSED); assert.equal(digestCalls, 1); assert.equal(scheduleCalls, 0);
+    }
+    for (const current of ONBOARDING_STEPS) for (const question of questions) {
+      const s = state('onboarding'); s.unknownCount = 1;
+      s.onboarding = { step: current, retries: 1, answers: {} };
+      const f = fake(); f.services.nextListTime = async () => nextAtMs;
+      const r = await run(s, ask(question), f);
+      assert.equal(text(r), copy.jobsScheduleAr(nextAtMs, nowMs, false) + '\n' + questionFor(current));
+      assert.deepEqual(r.state.onboarding, s.onboarding); assert.equal(r.state.stage, 'onboarding');
+      assert.equal(r.state.unknownCount, 0); assert.equal(r.handoff, null); noAi(f);
+    }
+    for (const status of ['awaiting', 'editing', 'failed'] as const) for (const question of questions) {
+      const s = state('cv_review'); s.unknownCount = 1;
+      s.master = { ...s.master!, status, pendingAdd: 'experience' };
+      s.profile = structuredClone(extracted);
+      const f = fake({ connected: true }); f.services.nextListTime = async () => nextAtMs;
+      const r = await run(s, ask(question), f);
+      assert.equal(text(r), copy.jobsScheduleAr(nextAtMs, nowMs, true) + '\n' + copy.MASTER_REVIEW);
+      assert.equal(r.state.stage, 'cv_review'); assert.equal(r.state.unknownCount, 0); assert.equal(r.handoff, null);
+      assert.equal(r.state.master?.version, s.master.version); assert.equal(r.state.master?.hash, s.master.hash);
+      assert.deepEqual(r.state.master, s.master, 'including edit state and pending section');
+      assert.deepEqual(r.state.profile, s.profile); assert.deepEqual(r.state.cvSource, s.cvSource);
+      assert.deepEqual(r.state.cvParts, s.cvParts);
+      assert.equal(count(f, 'correctMaster'), 0); assert.equal(count(f, 'buildMaster'), 0); noAi(f);
+    }
+    for (const stage of ['onboarding', 'cv_review'] as const) {
+      const s = state(stage); s.onboarding = { step: 'current_employer', retries: 0, answers: {} };
+      if (s.master) s.master.status = 'editing';
+      const f = fake(); // Missing schedule service still cannot feed the question into intake/correction.
+      const r = await run(s, ask(questions[0]), f);
+      assert.equal(text(r), copy.jobsScheduleAr(null, nowMs, false) + '\n'
+        + (stage === 'cv_review' ? copy.MASTER_REVIEW : questionFor('current_employer')));
+      assert.deepEqual(r.state.master, s.master); assert.deepEqual(r.state.onboarding, s.onboarding);
+      assert.equal(count(f, 'correctMaster'), 0); assert.equal(count(f, 'buildMaster'), 0); noAi(f);
+    }
+  }
   // Conversation-help migration is additive, and the fallback throttle survives reloads and recognised turns.
   {
     const s = state('active'); s.unknownCount = 1; s.paid = { activationId: 'paid', atMs: 1, by: 'staff' };

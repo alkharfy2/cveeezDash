@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { addIntentOnly, addSectionHint, failedAddSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 import { masterAddGuideAr } from '../sanad/funnel/copy';
-import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim } from '../sanad/funnel/grammar';
+import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim, jobsWhenQuestion } from '../sanad/funnel/grammar';
 
 const words = (s: string): string[] => s.split(' · ');
 function variants(s: string): string[] {
@@ -24,6 +24,22 @@ for (const section of ['نشاط', 'أنشطة', 'عضوية', 'عضويات', '
 }
 assert(masterAddGuideAr('activity').includes('اسم النشاط أو العضوية'));
 check(nextStepsRequest, 'ايه اللي هيحصل · اعمل ايه · المفروض اعمل ايه · مساعدة · ازاي بيشتغل · الخطوة الجاية', true, true);
+check(jobsWhenQuestion, 'امتى هتبعتلي الوظايف · الوظايف هتوصل امتى · فين الوظايف · لسه مفيش وظايف · مبعتليش وظايف ليه · هتبدأ تقدملي امتى · القايمة بتيجي امتى · امتى هبدأ استلم شغل · الوظائف إمتى · القائمة بتيجي امتي · هتبعت امتى · ما بعتليش وظائف ليه', true, true);
+for (const question of ['امتى هتبعتلي الوظايف', 'الوظائف هتوصل امتي', 'فين الوظايف', 'لسه مفيش وظايف',
+  'مبعتليش وظايف ليه', 'هتبدأ تقدملي امتى', 'القائمة بتيجي إمتى', 'امتى هبدأ استلم شغل']) {
+  assert(jobsWhenQuestion(`${question}؟`), question);
+  assert(jobsWhenQuestion(`${question}?`), question);
+}
+for (const other of ['1 3', '١ ٣', 'تمام', 'لا', 'الاتنين', 'كله', 'وقف', 'STOP', 'امسح بياناتي',
+  'اربط الإيميل', 'افصل الإيميل', 'ازاي اربط جيميل', 'عدل السي في', 'عدل الوظايف امتى', 'ضيف خبرة شغل',
+  'امتى هتعدل السي في', 'دفعت', 'حولت الفلوس خلاص', 'دفعت امتى هتبعتلي الوظايف',
+  'امتى هتبعتلي الوظايف واربط الإيميل', 'امتى هتبعتلي الوظايف وقف', 'امتى هتبعتلي الوظايف امسح بياناتي',
+  'وظايف', 'امتى', 'في شغل', 'خبرتي محاسب وعايز اعرف الوظايف هتوصل امتى']) {
+  assert.equal(jobsWhenQuestion(other), false, other);
+}
+const postWithSchedule = 'مطلوب محاسب خبرة خمس سنوات للعمل في القاهرة وإجادة Excel، للتقديم ابعت CV على jobs@example.test. امتى هتبعتلي الوظايف؟';
+assert(looksLikeJobPost(postWithSchedule));
+assert.equal(jobsWhenQuestion(postWithSchedule), false);
 assert(nextStepsRequest('في حاجة تانية المفروض اعملها ولا دلوقتي ايه اللي هيحصل ؟'));
 for (const claim of ['دفعت', 'حوّلت', 'حولتلكم', 'دفعت لو سمحت', 'انا دفعت', 'تم التحويل']) {
   assert(paymentClaim(claim), claim); assert.equal(paywallIntent(claim), 'payment');

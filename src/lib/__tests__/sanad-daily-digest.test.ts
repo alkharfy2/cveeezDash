@@ -1,9 +1,9 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { digestSelection } from '../sanad/funnel/grammar';
-import { digestTextAr, digestReplyAr, bounceClarifyAr } from '../sanad/funnel/copy';
+import { digestTextAr, digestReplyAr, bounceClarifyAr, jobsScheduleAr, GMAIL_CONNECT_HINT } from '../sanad/funnel/copy';
 import { bindDigestSelection, digestItem, digestItemsForTurn, digestIdFor, replyToDigest } from '../sanad/daily/store';
-import { DEFAULT_DAILY_CONFIG, parseDailyConfig } from '../sanad/daily/config';
+import { DEFAULT_DAILY_CONFIG, parseDailyConfig, nextDigestAt, readNextDigestAt } from '../sanad/daily/config';
 import { cairoAt, parseAllocConfig } from '../sanad/alloc/config';
 import type { Allocation } from '../sanad/alloc/types';
 import type { DigestReply } from '../sanad/daily/types';
@@ -14,6 +14,28 @@ assert.equal(DEFAULT_DAILY_CONFIG.testScope, true);
 assert.equal(DEFAULT_DAILY_CONFIG.digestAtLocal, '09:00');
 assert.equal(DEFAULT_DAILY_CONFIG.summaryAtLocal, '19:00');
 assert.equal(DEFAULT_DAILY_CONFIG.maxItems, 10);
+// Fixed Cairo dates: Dec 3 is Thursday, Dec 6 is Sunday. No host clock/timezone assumptions.
+const noHolidays = new Set<string>();
+assert.equal(nextDigestAt(cairoAt('2026-12-03', '09:01'), DEFAULT_DAILY_CONFIG, noHolidays), cairoAt('2026-12-06', '09:00'));
+assert.equal(nextDigestAt(cairoAt('2026-12-06', '08:00'), DEFAULT_DAILY_CONFIG, noHolidays), cairoAt('2026-12-06', '09:00'));
+assert.equal(nextDigestAt(cairoAt('2026-12-06', '09:00'), DEFAULT_DAILY_CONFIG, noHolidays), cairoAt('2026-12-07', '09:00'), 'strictly after now, even at the exact scheduled minute');
+assert.equal(nextDigestAt(cairoAt('2026-12-03', '10:00'), DEFAULT_DAILY_CONFIG, new Set(['2026-12-06'])), cairoAt('2026-12-07', '09:00'), 'skip a holiday after the weekend');
+assert.equal(nextDigestAt(cairoAt('2026-12-06', '08:00'), DEFAULT_DAILY_CONFIG, new Set(['2026-12-06'])), cairoAt('2026-12-07', '09:00'), 'today can be a holiday');
+assert.equal(nextDigestAt(cairoAt('2026-12-06', '10:00'), { digestAtLocal: '13:30' }, noHolidays), cairoAt('2026-12-06', '13:30'));
+assert.equal(nextDigestAt(cairoAt('2026-12-06', '13:30'), { digestAtLocal: '13:30' }, noHolidays), cairoAt('2026-12-07', '13:30'));
+assert.equal(nextDigestAt(cairoAt('2026-07-05', '08:00'), DEFAULT_DAILY_CONFIG, noHolidays), Date.parse('2026-07-05T06:00:00Z'), 'summer uses Cairo DST');
+for (const [hhmm, friendly] of [['09:00', '9 الصبح'], ['13:30', '1:30 الضهر'], ['16:00', '4 العصر'], ['20:15', '8:15 بالليل']]) {
+  const reply = jobsScheduleAr(cairoAt('2026-12-06', hhmm), cairoAt('2026-12-06', '08:00'), true);
+  assert(reply.includes(`كل يوم شغل الساعة ${friendly} بتوقيت القاهرة`));
+  assert(reply.includes(`القايمة الجاية: النهارده الساعة ${friendly} 📋`));
+  assert(!reply.includes(GMAIL_CONNECT_HINT));
+}
+const staticSchedule = jobsScheduleAr(null, cairoAt('2026-12-03', '10:00'), true);
+assert(!staticSchedule.includes('الساعة'), 'an unknown schedule never states a default hour'); assert(staticSchedule.includes('الجمعة والسبت والإجازات الرسمية'));
+assert(!staticSchedule.includes('القايمة الجاية:'));
+assert.equal(jobsScheduleAr(null, cairoAt('2026-12-03', '10:00'), false), staticSchedule + '\n' + GMAIL_CONNECT_HINT);
+assert(jobsScheduleAr(cairoAt('2026-12-06', '09:00'), cairoAt('2026-12-03', '10:00'), true).includes('القايمة الجاية: الأحد الساعة 9 الصبح'));
+assert(jobsScheduleAr(cairoAt('2026-12-07', '09:00'), cairoAt('2026-12-06', '10:00'), true).includes('القايمة الجاية: بكرة الساعة 9 الصبح'));
 for (const invalid of [{ maxItems: 11 }, { maxItems: 0 }, { maxItems: 1.5 }, { enabled: 'true' }, { digestAtLocal: '9:00' }]) assert.equal(parseDailyConfig(invalid).ok, false);
 for (const value of ['1 3', '١ ٣', '۱ ۳', '1،3', '1,3', '1 و 3', '1و3', '1 1،3']) {
   assert.deepEqual(digestSelection(value), { kind: 'numbers', numbers: [1, 3] });
@@ -130,6 +152,23 @@ async function deadlineCases() {
   console.log('✓ configured acknowledgment cutoff and delivered-email approval deadline');
 }
 deadlineCases().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function scheduleConfigCases() {
+  const stored = new Map<string, unknown>([
+    ['sanad_config/daily', { digestAtLocal: '13:30' }],
+    ['sanad_config/holidays', { dates: ['2026-12-06'] }],
+  ]);
+  const reads: string[] = [];
+  const db = { doc: (path: string) => ({ get: async () => {
+    reads.push(path); return { exists: stored.has(path), data: () => stored.get(path) };
+  } }) } as unknown as Firestore;
+  assert.equal(await readNextDigestAt(db, cairoAt('2026-12-03', '14:00')), cairoAt('2026-12-07', '13:30'),
+    'schedule reads the digest config and the cron holiday document');
+  assert.deepEqual(reads.sort(), ['sanad_config/daily', 'sanad_config/holidays']);
+  stored.set('sanad_config/daily', { digestAtLocal: 'invalid' });
+  await assert.rejects(readNextDigestAt(db, cairoAt('2026-12-03', '14:00')), /Invalid daily schedule/u);
+}
+scheduleConfigCases().catch(error => { console.error(error); process.exitCode = 1; });
 
 async function replyScopeCases() {
   const ymd = '2026-11-26', convId = 'scope_conv', nowMs = cairoAt(ymd, '10:00');

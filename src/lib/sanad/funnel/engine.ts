@@ -388,6 +388,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
   }
   const gmailConnected = () => service('gmailConnected', () => services.gmailConnected?.() ?? false, false);
+  async function jobsSchedule(): Promise<string> {
+    const nextAtMs = await service('nextListTime', () => services.nextListTime?.(now) ?? null, null);
+    return copy.jobsScheduleAr(nextAtMs, now, await gmailConnected());
+  }
   async function doneCopy(): Promise<string> {
     if (s.applyConsent?.decision === 'refused') return copy.ONBOARDING_DONE_NO_APPLY;
     const recentLink = s.gmailConnectLinkAtMs !== null && now - s.gmailConnectLinkAtMs < 24 * 60 * 60_000;
@@ -753,6 +757,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'new' || s.stage === 'routing') return false;
       await handoff('price'); return true;
     }
+    if (grammar.jobsWhenQuestion(text)) {
+      // Typed active questions must reach replyToDaily / digestSelection first, including nextSteps phrasings.
+      // Voice turns do not accept list selections; this strict question can be answered after transcription.
+      if (s.stage === 'active') return message?.kind === 'voice' ? say(await jobsSchedule()) : false;
+      // Before onboarding free text or masterAnswer: this is never an employer, CV fact or correction,
+      // even while the master is editing/failed. Keep that state and repeat the approval prompt.
+      if (s.stage === 'onboarding' || s.stage === 'cv_review') {
+        return say(await jobsSchedule() + '\n' + (s.stage === 'cv_review' ? copy.MASTER_REVIEW : stagePrompt()));
+      }
+      return contextual(copy.JOBS_HELP + '\n' + (entitled() ? copy.PAID_NEXT_STEPS : copy.HOW_IT_WORKS));
+    }
     if (grammar.nextStepsRequest(text) || intent === 'how') {
       const jobs = grammar.jobsQuestion(text) ? copy.JOBS_HELP + '\n' : '';
       if (s.stage === 'active') return say(jobs + copy.NEXT_STEPS + (!await gmailConnected() ? '\n' + copy.GMAIL_CONNECT_HINT : ''));
@@ -1016,7 +1031,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         else { go('cv_review'); s.master.status = 'editing'; s.master.failures = 0; delete s.master.pendingAdd; await masterAnswer(m.text); }
         break;
       }
-      if (m.kind === 'text' && grammar.nextStepsRequest(m.text)) {
+      if (m.kind === 'text' && grammar.nextStepsRequest(m.text) && !grammar.jobsWhenQuestion(m.text)) {
         s.unknownCount = 0;
         reply(copy.NEXT_STEPS + (!await gmailConnected() ? '\n' + copy.GMAIL_CONNECT_HINT : ''));
         break;
@@ -1048,6 +1063,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           if (answer.kind === 'closed') { s.unknownCount = 0; reply(copy.DIGEST_CLOSED); }
           else if (answer.kind === 'clarify') await unknown(copy.DIGEST_CLARIFY);
           else { s.unknownCount = 0; reply(copy.digestReplyAr(answer)); }
+          break;
+        }
+        // Open daily lists and digest selections own their replies. Only their null/non-selection fallthrough
+        // can answer a schedule question, so this cannot consume approval, rejection or numbered answers.
+        if (grammar.jobsWhenQuestion(m.text)) {
+          s.unknownCount = 0;
+          reply(await jobsSchedule());
           break;
         }
       }

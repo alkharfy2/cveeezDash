@@ -113,6 +113,22 @@ function exactText(text: string): string {
   } while (value !== previous);
   return value;
 }
+const jobsWhenObjects = new Set(list('وظايف · وظائف · قايمة · قائمة · ليستة · لستة · شغل'));
+const jobsWhenDelivery = new Set(list('هتبعت · هتبعتلي · هتبعتها · هتبعتهم · هتبعتهالي · تبعت · تبعتلي · تبعتها · بتبعت · بتبعتلي · بتتبعت · هتتبعت · هتوصل · هيوصل · توصل · توصلي · هتوصلني · هتوصلي · بتوصل · بتوصلي · بتيجي · هتيجي · تيجي · استلم · هستلم · استلمها · استلمهم · ابدأ · هبدأ · هتبدأ · تبدأ · تقدملي · هتقدملي'));
+const jobsWhenTiming = new Set(list('امتى · امتي · إمتى · متى · فين'));
+const jobsWhenMissing = new Set(list('مفيش · مبعتليش · مابعتليش · بعتليش · مبعتش · مابعتش · موصلتش · ماوصلتش'));
+const jobsWhenTokens = new Set([...jobsWhenObjects, ...jobsWhenDelivery, ...jobsWhenTiming, ...jobsWhenMissing,
+  ...list('انا · انت · حضرتك · هو · هي · لسه · ليه · ما · مش · طب · طيب · دلوقتي · بقى · بقا · ممكن · عايز · عاوز · اعرف · لو · سمحت · من · فضلك · يا · فندم · سند · بس')]);
+/** Bounded schedule question, never a sentence merely containing a jobs/time fragment. */
+export function jobsWhenQuestion(text: string): boolean {
+  if (text.trim().length >= 160 || looksLikeJobPost(text)) return false;
+  const tokens = normalizeLoose(text).split(' ').filter(Boolean);
+  if (!tokens.length || tokens.length > 18 || !tokens.every(t => jobsWhenTokens.has(t))) return false;
+  const object = tokens.some(t => jobsWhenObjects.has(t));
+  return tokens.some(t => jobsWhenTiming.has(t)) && (object || tokens.some(t => jobsWhenDelivery.has(t)))
+    || object && tokens.some(t => jobsWhenMissing.has(t));
+}
+
 const exact = (text: string, entries: readonly string[]): boolean => entries.includes(exactText(text));
 const phrase = (text: string, entries: readonly string[]): boolean => {
   const padded = ` ${normalizeLoose(text)} `;

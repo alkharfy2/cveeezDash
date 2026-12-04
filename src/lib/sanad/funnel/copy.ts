@@ -1,9 +1,10 @@
 import type { HandoffReason, PreviewResult } from './types';
 import type { AddGuideSection } from './grammar';
 import type { DigestItem, DigestReply, Summary, SummarySent } from '../daily/types';
-import { DEFAULT_ALLOC_CONFIG } from '../alloc/config';
+import { DEFAULT_ALLOC_CONFIG, nextCairoYmd } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
 import { stripInvisibleMarks } from '@/lib/funnel/arabic';
+import { businessWeekday, businessYmd, formatBusinessTime } from '@/lib/tz';
 
 export const ROUTING_QUESTION = 'أهلاً بيك 👋 معاك سند، مساعد CVeeez للوظايف.\nحضرتك بتدوّر على شغل ولا عايز تعمل CV؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV';
 export const ROUTING_REASK = 'معلش مفهمتش 🙏 ابعت 1 لو بتدوّر على شغل، أو 2 لو عايز تعمل CV';
@@ -163,6 +164,24 @@ function localTimeAr(hhmm: string): string {
   const [hour, minute] = hhmm.split(':').map(Number);
   const period = hour === 0 ? 'بالليل' : hour < 6 ? 'الفجر' : hour < 12 ? 'الصبح' : hour < 15 ? 'الضهر' : hour < 18 ? 'العصر' : 'بالليل';
   return `الساعة ${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''} ${period}`;
+}
+const weekdaysAr: Record<ReturnType<typeof businessWeekday>, string> = {
+  sunday: 'الأحد', monday: 'الاتنين', tuesday: 'التلات', wednesday: 'الأربع', thursday: 'الخميس',
+  friday: 'الجمعة', saturday: 'السبت',
+};
+export function jobsScheduleAr(nextAtMs: number | null, nowMs: number, gmailConnected: boolean): string {
+  const known = nextAtMs !== null && Number.isFinite(nextAtMs) && nextAtMs > nowMs;
+  // Unknown schedule: no hour at all. The owner can move digestAtLocal, so a default hour could be wrong.
+  const time = known ? localTimeAr(formatBusinessTime(nextAtMs)) : '';
+  let text = known
+    ? `قايمة الوظايف بتوصلك كل يوم شغل ${time} بتوقيت القاهرة (ما عدا الجمعة والسبت والإجازات الرسمية).`
+    : 'قايمة الوظايف بتوصلك كل يوم شغل (ما عدا الجمعة والسبت والإجازات الرسمية).';
+  if (known) {
+    const today = businessYmd(nowMs), next = businessYmd(nextAtMs);
+    const day = next === today ? 'النهارده' : next === nextCairoYmd(today) ? 'بكرة' : weekdaysAr[businessWeekday(nextAtMs)];
+    text += ` القايمة الجاية: ${day} ${time} 📋`;
+  }
+  return text + (gmailConnected ? '' : `\n${GMAIL_CONNECT_HINT}`);
 }
 const dailyDisplayText = (text: string) => stripInvisibleMarks(text).replace(/\s+/g, ' ');
 export function digestTextAr(items: readonly DigestItem[]): string {
