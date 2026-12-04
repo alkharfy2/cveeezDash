@@ -525,7 +525,8 @@ async function routesAuthenticateFirst() {
     '@/lib/sanad/gateway/actions', '@/lib/sanad/storage/r2-private', '@/lib/gateway/sanad-bridge',
     '@/lib/gateway/sanad-conversation-access', '@/lib/gateway/sanad-sale', '@/lib/gateway/sanad-plan-deps',
     '@/lib/sanad/gateway/identity', '@/lib/sanad/funnel/ids', '@/lib/sanad/plans/config',
-    '@/lib/sanad/plans/activate', '@/lib/sanad/plans/presentation', '@/lib/sanad/plans/store']) mocks[id] = {};
+    '@/lib/sanad/plans/activate', '@/lib/sanad/plans/presentation', '@/lib/sanad/plans/store',
+    '@/lib/sanad/dogfood']) mocks[id] = {};
   for (const name of ['gateway/activate', 'gateway/conversation']) {
     const route = loadMockRoute(name, mocks);
     for (const session of ['allowed', 'disallowed']) {
