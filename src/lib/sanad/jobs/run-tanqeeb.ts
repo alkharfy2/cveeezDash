@@ -1,0 +1,51 @@
+import type { Firestore } from 'firebase-admin/firestore';
+import { readSanadRuntimeFresh } from '../config';
+import { collectTanqeeb, tanqeebConfigured, type TanqeebSummary } from './collect-tanqeeb';
+
+export const TANQEEB_RUN_BUDGET_MS = 420_000;
+export type TanqeebRunResult =
+  | { ok: true; skipped: 'disabled' | 'not_a_working_day' | 'busy' }
+  | { ok: boolean; ms: number; summary: TanqeebSummary };
+
+export async function saveTanqeebRunReport(db: Firestore, result: TanqeebRunResult, nowMs: number): Promise<void> {
+  if ('skipped' in result) return;
+  await db.doc('sanad_config/tanqeeb_last_run').set({ ...result, atMs: nowMs, dataClass: 'public' });
+}
+
+let running = false;
+/** Separate free supply job. Manual runs bypass only the Cairo working-day/holiday gate. */
+export async function runSanadTanqeeb(opts: { manual?: boolean } = {}): Promise<TanqeebRunResult> {
+  const startedAt = Date.now();
+  if (!tanqeebConfigured() || !(await readSanadRuntimeFresh()).enabled) return { ok: true, skipped: 'disabled' };
+  const { getAdminDb } = await import('@/lib/firebase-admin');
+  const { readSanadHolidays } = await import('../alloc/config');
+  const { warnHolidayCoverage } = await import('./dates');
+  const { businessWeekday, businessYmd } = await import('@/lib/tz');
+  const db = getAdminDb();
+  const holidays = await readSanadHolidays(db);
+  warnHolidayCoverage(startedAt);
+  if (!opts.manual && (['friday', 'saturday'].includes(businessWeekday(startedAt)) || holidays.has(businessYmd(startedAt)))) {
+    return { ok: true, skipped: 'not_a_working_day' };
+  }
+  if (running) return { ok: true, skipped: 'busy' };
+  running = true;
+  try {
+    const summary = await collectTanqeeb({ db, nowMs: startedAt, holidays, deadlineMs: startedAt + TANQEEB_RUN_BUDGET_MS });
+    const result: TanqeebRunResult = { ok: summary.errors.length === 0, ms: Date.now() - startedAt, summary };
+    await saveTanqeebRunReport(db, result, startedAt);
+    return result;
+  } finally { running = false; }
+}
+
+/** Only public counters cross the admin API boundary. */
+export async function readTanqeebSupplyStatus(db: Firestore) {
+  const [last, runtime] = await Promise.all([
+    db.doc('sanad_config/tanqeeb_last_run').get(), readSanadRuntimeFresh(process.env, db),
+  ]);
+  const run = last.data();
+  return {
+    enabled: tanqeebConfigured() && runtime.enabled,
+    lastRunAtMs: typeof run?.atMs === 'number' ? run.atMs : null,
+    summary: (run?.summary ?? null) as TanqeebSummary | null,
+  };
+}

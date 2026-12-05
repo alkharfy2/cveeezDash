@@ -12,10 +12,14 @@ import { apiFetch } from '@/lib/api-client';
 import type { MatchPreviewReport } from '@/lib/sanad/match/preview-report';
 import { ROLE_LABEL_AR } from '@/lib/sanad/match/reasons';
 import { TelegramChannels } from './telegram-channels';
+import type { TanqeebSummary } from '@/lib/sanad/jobs/collect-tanqeeb';
 
 interface Bucket { vacancies: number; fresh: number; freshEmail: number; freshKit: number }
 interface ApifyStatus {
   enabled: boolean; lastRunAtMs: number | null; newPostings: number; spentMicroUsd: number; capMicroUsd: number;
+}
+interface TanqeebStatus {
+  enabled: boolean; lastRunAtMs: number | null; summary: TanqeebSummary | null;
 }
 interface Report {
   generatedAtMs: number;
@@ -29,12 +33,14 @@ interface Report {
   searches: { complete: number; failed: number; requests: number };
 }
 interface Posting {
-  id: string; title: string; employerName: string | null; roleId: string | null; governorate: string | null;
+  id: string; source: string | null; title: string; employerName: string | null; roleId: string | null; governorate: string | null;
   metro: string | null; seniority: string | null; publisher: string | null; ageLabel: string | null;
   disposition: string; reasons: string[]; applyUrl: string | null;
 }
 
 const LABEL: Record<string, string> = {
+  jsearch: 'JSearch', serpapi: 'SerpApi', telegram: 'Telegram', apify: 'Apify',
+  wuzzuf: 'Wuzzuf', bayt: 'Bayt', tanqeeb: 'تنقيب', forward: 'إعادة توجيه',
   // Every canonical role (25), so a new role never shows as its raw id; the short labels below override.
   ...ROLE_LABEL_AR,
   accounting: 'محاسبة', engineering: 'هندسة', other: 'أخرى',
@@ -103,7 +109,7 @@ function BucketTable({ title, data }: { title: string; data: Record<string, Buck
 }
 
 export default function SanadSupplyPage() {
-  const [data, setData] = useState<{ report: Report; postings: Posting[]; apify: ApifyStatus } | null>(null);
+  const [data, setData] = useState<{ report: Report; postings: Posting[]; apify: ApifyStatus; tanqeeb: TanqeebStatus } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -114,7 +120,7 @@ export default function SanadSupplyPage() {
       const res = await apiFetch('/api/sanad/supply-report');
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-      setData({ report: body.report, postings: body.postings, apify: body.apify });
+      setData({ report: body.report, postings: body.postings, apify: body.apify, tanqeeb: body.tanqeeb });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -161,6 +167,22 @@ export default function SanadSupplyPage() {
       setApifyRunning(false);
     }
   };
+  const [tanqeebRunning, setTanqeebRunning] = useState(false);
+  const [tanqeebNote, setTanqeebNote] = useState<string | null>(null);
+  const runTanqeebNow = async () => {
+    setTanqeebRunning(true);
+    setTanqeebNote('بيجمّع… ممكن ياخد لحد 7 دقايق');
+    try {
+      const res = await apiFetch('/api/sanad/collect-now?source=tanqeeb', { method: 'POST' });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+      setTanqeebNote(body.skipped ? `متشغّلش: ${SKIP[body.skipped] ?? body.skipped}`
+        : `${body.summary?.newPostings ?? 0} وظيفة جديدة · ${body.summary?.errors?.length ?? 0} خطأ`);
+      await load();
+    } catch {
+      setTanqeebNote('فشل التشغيل، جرّب تاني بعد شوية');
+    } finally { setTanqeebRunning(false); }
+  };
   const [matchPreview, setMatchPreview] = useState<MatchPreviewReport | null>(null);
   const [matchLoading, setMatchLoading] = useState(false);
   const [matchError, setMatchError] = useState<string | null>(null);
@@ -206,6 +228,23 @@ export default function SanadSupplyPage() {
           {apifyNote && <span className="text-muted-foreground">{apifyNote}</span>}
         </CardContent>
       </Card>}
+      {data?.tanqeeb && <Card>
+        <CardContent className="flex flex-wrap items-center gap-3 pt-4 text-sm">
+          <span className="font-medium">تنقيب مصر (مجاني)</span>
+          <Badge variant="outline">{data.tanqeeb.enabled ? 'شغّال' : 'مقفول'}</Badge>
+          <span>آخر تشغيل: {data.tanqeeb.lastRunAtMs ? new Date(data.tanqeeb.lastRunAtMs).toLocaleString('ar-EG-u-nu-latn') : 'لسه'}</span>
+          <span>{data.tanqeeb.summary?.newPostings ?? 0} وظيفة جديدة</span>
+          <span>{data.tanqeeb.summary?.withContactEmail ?? 0} ببيانات بريد للتواصل</span>
+          <span>{data.tanqeeb.summary?.nonEgypt ?? 0} خارج مصر أو مكان غير مؤكد</span>
+          {data.tanqeeb.summary && <>
+            <span>{data.tanqeeb.summary.listingPages} صفحة · {data.tanqeeb.summary.cards} إعلان · {data.tanqeeb.summary.freshCards} حديث · {data.tanqeeb.summary.alreadyStored} متخزّن · {data.tanqeeb.summary.details} تفاصيل · {data.tanqeeb.summary.postings} اتخزّن</span>
+            <span>{Object.entries(data.tanqeeb.summary.bySource).map(([source, count]) => `${source}: ${count}`).join(' · ')}</span>
+            {data.tanqeeb.summary.errors.length > 0 && <span className="text-destructive">{data.tanqeeb.summary.errors.join(' · ')}</span>}
+          </>}
+          <Button size="sm" onClick={() => void runTanqeebNow()} disabled={tanqeebRunning || !data.tanqeeb.enabled}>{tanqeebRunning ? 'بيجمّع…' : 'شغّل دلوقتي'}</Button>
+          {tanqeebNote && <span className="text-muted-foreground">{tanqeebNote}</span>}
+        </CardContent>
+      </Card>}
       {r && (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -239,6 +278,7 @@ export default function SanadSupplyPage() {
               {data!.postings.map((p) => (
                 <div key={p.id} className="flex flex-wrap items-center gap-2 border-t pt-2 text-sm">
                   <span className="font-medium">{p.title}</span>
+                  {p.source && <Badge variant="outline">{L(p.source)}</Badge>}
                   <span className="text-muted-foreground">{p.employerName ?? 'شركة مش معلنة'} · {L(p.governorate ?? p.metro)} · {p.ageLabel ?? '—'} · {p.publisher ?? '—'}</span>
                   <Badge variant="outline">{L(p.roleId)}</Badge>
                   <Badge variant={p.disposition === 'drop' ? 'destructive' : 'outline'}>{L(p.disposition)}</Badge>
