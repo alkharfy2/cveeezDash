@@ -6,6 +6,7 @@ import { SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
 import { COL } from '../jobs/store';
 import { loadRecentMatchJobs } from '../match/pool';
 import { loadMatchPolicy } from '../match/policy';
+import { readSanadHolidays } from '../alloc/config';
 import { matchJob, rankJobsForProfile } from '../match/rank';
 import { GOVERNORATE_LABEL_AR, matchReasonsAr, METRO_LABEL_AR, ROLE_LABEL_AR } from '../match/reasons';
 import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
@@ -43,10 +44,13 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   const conversation = deps.convId ? (await db.doc(`sanad_conversations/${deps.convId}`).get()).data() : null;
   const includeSynthetic = conversation?.transport === 'sim' && conversation.state?.synthetic === true;
   const policy = await loadMatchPolicy(db);
+  // B10: freshness in the preview must use the owner's configured holidays (sanad_config/holidays),
+  // like every other path — not the built-in list that matchJob falls back to when none are passed.
+  const holidays = await readSanadHolidays(db);
   let jobs: SanadMatchJob[] = [];
   const rank = async () => {
     jobs = (await loadRecentMatchJobs(db, nowMs, { includeSynthetic })).jobs;
-    return rankJobsForProfile(profile, jobs, { nowMs, policy, mode: 'preview' });
+    return rankJobsForProfile(profile, jobs, { nowMs, policy, holidays, mode: 'preview' });
   };
   let ranked = await rank();
   let searchedPairs = 0;
@@ -74,7 +78,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   const taken = new Set(exact.map((r) => r.vacancyId));
   const checkOf = (r: MatchResult, id: string) => r.requirements.checks.find((c) => c.id === id);
   const near = exact.length >= 3 ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
-    .map((job) => matchJob(profile, job, { nowMs, policy }))
+    .map((job) => matchJob(profile, job, { nowMs, policy, holidays }))
     .filter((r) => checkOf(r, 'job_open')?.status === 'pass'
       && !['location_abroad', 'location_conflict'].includes(checkOf(r, 'location')?.code ?? ''))
     .sort((a, b) => Number(checkOf(b, 'role')?.status === 'pass') - Number(checkOf(a, 'role')?.status === 'pass')

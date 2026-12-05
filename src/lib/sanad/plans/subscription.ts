@@ -71,3 +71,10 @@ export function expiryDecision(sub: Subscription, config: SanadPlansConfig): 'ex
 export function guarantee2Due(period: Period, config: SanadPlansConfig): boolean {
   return !!period.guarantee && period.guarantee.approvedSends >= config.guarantee.guarantee2ApprovedSends && !period.guarantee.interviewReported;
 }
+/** B12: guarantee-2 may only be raised by an event that happened INSIDE the paid period itself.
+ * Events landing in a guarantee-1 extension window fall back to the last paid period in
+ * guaranteePeriod(); letting them raise guarantee-2 would stack a second guarantee on top of
+ * the extension already being served. Their sends still count toward the period's progress. */
+export function guarantee2DueAt(period: Period, config: SanadPlansConfig, atMs: number): boolean {
+  return atMs < period.endMs && guarantee2Due(period, config);
+}

@@ -26,6 +26,8 @@ export const SEND_SCAN_CAP = 400;
 export const SEND_SCAN_STATE_ID = '__queue_scan';
 export interface SendState {
   attempts: number; lastAttemptAtMs: number | null; ymd: string; attemptsToday: number;
+  /** Successful sends today (Cairo), for the explicit per-subscriber daily cap (P1-2). */
+  sendsToday?: number;
   lease: { token: string; untilMs: number } | null;
 }
 export interface SendQueueDeps extends ApplicationDeps {
@@ -48,11 +50,12 @@ export function buildMailMessage(record: TailoredRecord, to: string,
 const stateFor = (db: Firestore, convId: string) => db.collection(SEND_STATE).doc(convId);
 /** Counters are per Cairo business day: yesterday's attempts neither pace nor seed today's gaps. */
 function today(s: SendState | undefined, now: number): SendState | undefined {
-  return s && s.ymd !== businessYmd(now) ? { ...s, attempts: 0, attemptsToday: 0, ymd: businessYmd(now) } : s;
+  return s && s.ymd !== businessYmd(now) ? { ...s, attempts: 0, attemptsToday: 0, sendsToday: 0, ymd: businessYmd(now) } : s;
 }
 function paced(stored: SendState | undefined, convId: string, now: number, c: DailyConfig): boolean {
   const s = today(stored, now);
   return !!s && (s.attemptsToday >= 5
+    || (s.sendsToday ?? 0) >= c.maxSendsPerDay
     || (s.lastAttemptAtMs != null && now - s.lastAttemptAtMs < sendGapMs(convId, s.attempts, c)));
 }
 
@@ -238,7 +241,9 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         fence = undefined;
       };
       // Persist an attempt before crossing the boundary: a crash cannot bypass pacing or the daily guard.
-      const attempt = await db.runTransaction(async tx => {
+      // B14: DRY runs persist nothing — a dry attempt must never consume the customer's real daily
+      // attempt/pacing budget (5/day) or the real send cap.
+      const attempt = sender.kind === 'dry' ? true : await db.runTransaction(async tx => {
         const s = (await tx.get(stateRef)).data() as SendState | undefined;
         const freshConfig = await readDailyConfig(db, tx);
         if (s?.lease?.token !== token || s.lease.untilMs <= now() || !freshConfig.enabled || !freshConfig.sendEnabled
@@ -295,7 +300,15 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       await completeSend(db, a.allocId, { fence: fence!, result: outcome.result,
         ...(outcome.result === 'sent' ? { sendRef: outcome.providerRef } : {}), nowMs: now() });
       fence = undefined;
-      if (outcome.result === 'sent') counts.sent++;
+      if (outcome.result === 'sent') {
+        counts.sent++;
+        // P1-2: count the successful send against the explicit per-subscriber daily cap.
+        await db.runTransaction(async tx => {
+          const s = (await tx.get(stateRef)).data() as SendState | undefined;
+          const day = today(s, now());
+          if (day) tx.update(stateRef, { sendsToday: (day.sendsToday ?? 0) + 1, ymd: day.ymd });
+        }).catch(() => { sanadLog.warn('daily', 'Daily send counter update failed', { convId: a.convId }); });
+      }
       else if (outcome.result === 'ambiguous') counts.needsReview++;
       else counts.failed++;
     } catch {

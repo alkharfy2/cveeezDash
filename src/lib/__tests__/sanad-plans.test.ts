@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, validatePlansUpdate } from '../sanad/plans/config';
-import { appendFreePeriod, applyPaidPeriod, DAY_MS, expiryDecision, guarantee2Due, guaranteeExtensionsUsed, guaranteePeriod } from '../sanad/plans/subscription';
+import { appendFreePeriod, applyPaidPeriod, DAY_MS, expiryDecision, guarantee2Due, guarantee2DueAt, guaranteeExtensionsUsed, guaranteePeriod } from '../sanad/plans/subscription';
 import { guaranteeTypeFor } from '../sanad/plans/types';
 
 const config = () => structuredClone(DEFAULT_SANAD_PLANS);
@@ -120,4 +120,13 @@ const fullLedger = structuredClone(first); fullLedger.periods = Array(60).fill(f
 assert.equal(expiryDecision(fullLedger, config()), 'expire', 'a full period ledger expires instead of throwing period_limit forever');
 const zeroCap = config(); zeroCap.guarantee.maxExtensions = 0;
 assert.equal(expiryDecision(first, zeroCap), 'expire', 'a zero cap disables automatic guarantee extensions');
+// --- Audit B12: guarantee-2 is only raised by events inside the paid period itself ------------
+{
+  const period = structuredClone(first.periods[0]);
+  period.guarantee!.approvedSends = config().guarantee.guarantee2ApprovedSends;
+  assert.equal(guarantee2Due(period, config()), true);
+  assert.equal(guarantee2DueAt(period, config(), period.endMs - 1), true, 'an in-period event may raise guarantee-2');
+  assert.equal(guarantee2DueAt(period, config(), period.endMs), false, 'an event in the guarantee-extension window must not stack guarantee-2');
+  assert.equal(guarantee2DueAt(period, config(), period.endMs + 7 * DAY_MS), false);
+}
 console.log('✓ plans validation, archive rules, Arabic prices, periods and guarantees');

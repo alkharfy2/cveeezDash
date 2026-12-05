@@ -260,7 +260,8 @@ export interface FunnelState {
   handoff: { reason: HandoffReason; atMs: number; inboundId: string | null; resumeStage: FunnelStage } | null;
   expiredAtMs?: number | null;
   expiryNoticeAtMs?: number | null;
-  paid: { activationId: string; atMs: number; by: string } | null;
+  paid: { activationId: string; atMs: number; by: string; /** Subscription end known at activation (audit B16). */
+    endsAtMs?: number | null } | null;
   onboarding: OnboardingState | null;
   applyConsent: (ConsentSnapshot & { decision: 'granted' | 'refused' }) | null;
   autopilot: { status: 'off' | 'on'; offeredAtMs: number | null; offerSummaryId: string | null;

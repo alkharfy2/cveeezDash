@@ -88,7 +88,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     return result;
   }
-  const entitled = () => !!s.paid && !s.expiredAtMs;
+  // B16: entitlement must respect the subscription's actual end, not only the expiry cron's
+  // input — a subscriber whose endsAtMs has passed is not entitled (onboarding, Gmail linking,
+  // paid pool) even before the 'expired' input lands. Legacy states without a recorded
+  // endsAtMs keep the previous behaviour.
+  const entitled = () => !!s.paid && !s.expiredAtMs && (s.paid.endsAtMs == null || s.paid.endsAtMs > now);
   const pool = entitled() ? 'paid' : 'free';
   const dataClass = s.synthetic ? 'public' : 'customer';
   const reply = (text: string): void => { if (text) result.replies.push({ kind: 'text', text }); };
@@ -580,7 +584,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (input.kind === 'activated') {
     if (s.paid?.activationId === input.activationId || s.stage === 'erased' || s.stage === 'stopped') return finish();
     const renewal = s.paid !== null;
-    s.paid = { activationId: input.activationId, atMs: now, by: input.by };
+    s.paid = { activationId: input.activationId, atMs: now, by: input.by, endsAtMs: input.endsAtMs ?? null };
     s.expiredAtMs = null; s.expiryNoticeAtMs = null;
     s.owner = 'sanad'; s.handoff = null; s.awaiting = null; s.unknownCount = 0;
     s.payment = null;
@@ -592,7 +596,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
   if (input.kind === 'expired') {
-    if (!entitled()) return finish();
+    // B16: record expiry for any paid record not already expired — entitled() is false precisely
+    // when the end has passed, so it must not gate the recording of that fact.
+    if (!s.paid || s.expiredAtMs) return finish();
     s.expiredAtMs = now; s.awaiting = null; event('expired');
     // STOP and erasure are control barriers: expiry records itself but never lifts them.
     if (s.owner === 'sanad' && s.stage !== 'stopped' && s.stage !== 'erased') go('paywall');

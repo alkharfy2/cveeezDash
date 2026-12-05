@@ -507,6 +507,25 @@ async function main(): Promise<void> {
     assert.equal(copy.renewedAr(null), 'تم تجديد اشتراكك في سند ✅.');
     assert(copy.expiredNoticeAr(Date.UTC(2026, 10, 22, 23)).includes('23/11'));
   }
+  // B16: a paid record whose endsAtMs has already passed is NOT entitled, even before any
+  // 'expired' input lands — extraction runs on the free pool with the free claim again — while
+  // a current subscriber stays paid; and the 'expired' input still records the lapse afterwards.
+  {
+    const lapsed = state('awaiting_cv');
+    lapsed.paid = { activationId: 'lapsed', atMs: 3, by: 'staff', endsAtMs: 10 };
+    const f = fake();
+    await run(lapsed, inbound('', 'pdf', file('pdf')), f);
+    assert.equal((f.calls.find(c => c.name === 'extractCv')!.args[1] as { pool: string }).pool, 'free');
+    assert.ok(count(f, 'claimExtraction') >= 1, 'a lapsed subscriber must pass the free claim again');
+    const current = state('awaiting_cv');
+    current.paid = { activationId: 'current', atMs: 3, by: 'staff', endsAtMs: Date.UTC(2030, 0, 1) };
+    const f2 = fake();
+    await run(current, inbound('', 'pdf', file('pdf')), f2);
+    assert.equal((f2.calls.find(c => c.name === 'extractCv')!.args[1] as { pool: string }).pool, 'paid');
+    assert.equal(count(f2, 'claimExtraction'), 0);
+    const recorded = await run(lapsed, { kind: 'expired', atMs: ++clock }, fake());
+    assert.ok(recorded.state.expiredAtMs, 'the expired input still records the lapse');
+  }
   // Gateway moderator controls: every branch stays pure and makes no provider/shift call.
   for (const owner of ['sanad', 'human'] as const) {
     for (const stage of ['new', 'routing', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing',
