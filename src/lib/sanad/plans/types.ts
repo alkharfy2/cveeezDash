@@ -36,6 +36,12 @@ export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
     { id: 'sanad_eng_30d_returning', track: 'engineering', labelAr: 'سند مهندسين – تجديد أو عميل سابق', priceEgp: 750, durationDays: 30, returning: true, active: true },
     { id: 'sanad_acc_30d', track: 'accounting', labelAr: 'سند محاسبين – 30 يوم', priceEgp: null, durationDays: 30, returning: false, active: true },
     { id: 'sanad_acc_30d_returning', track: 'accounting', labelAr: 'سند محاسبين – تجديد أو عميل سابق', priceEgp: null, durationDays: 30, returning: true, active: true },
+    // Owner pricing decision 2026-12-01 (DECISIONS #79, audit B2): founders cohort (first 50) at
+    // 490 EGP for the first month, and the 3-month bundle at 1,990 EGP. These structures are
+    // INACTIVE on purpose: activating them — and any founders-eligibility gate (the 50-customer
+    // cohort cap is not the per-track seats rule) — needs the owner's explicit go-ahead.
+    { id: 'sanad_eng_30d_founders', track: 'engineering', labelAr: 'سند مهندسين – فوج المؤسسين (الشهر الأول)', priceEgp: 490, durationDays: 30, returning: false, active: false },
+    { id: 'sanad_eng_90d', track: 'engineering', labelAr: 'سند مهندسين – باقة 3 شهور', priceEgp: 1990, durationDays: 90, returning: false, active: false },
   ],
   seats: { engineering: 20, accounting: 20 },
   guarantee: { target: { engineering: 30, accounting: 30 }, extendStepDays: 7, guarantee2ApprovedSends: 15, maxExtensions: 4 },
