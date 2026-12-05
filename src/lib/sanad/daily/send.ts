@@ -241,9 +241,11 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         fence = undefined;
       };
       // Persist an attempt before crossing the boundary: a crash cannot bypass pacing or the daily guard.
-      // B14: DRY runs persist nothing — a dry attempt must never consume the customer's real daily
-      // attempt/pacing budget (5/day) or the real send cap.
-      const attempt = sender.kind === 'dry' ? true : await db.runTransaction(async tx => {
+      // Design (owner decision — the B14 fix was reverted): dry attempts go through the same
+      // attempt transaction as real ones, so the independent day guard (5/day) caps dry attempts
+      // too and dogfood/Phase L mirrors the real pacing exactly; this transaction is also what
+      // validates the lease and the fresh config before the guard.
+      const attempt = await db.runTransaction(async tx => {
         const s = (await tx.get(stateRef)).data() as SendState | undefined;
         const freshConfig = await readDailyConfig(db, tx);
         if (s?.lease?.token !== token || s.lease.untilMs <= now() || !freshConfig.enabled || !freshConfig.sendEnabled
