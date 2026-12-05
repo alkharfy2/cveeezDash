@@ -28,7 +28,7 @@ export function applyPaidPeriod(sub: Subscription | null, input: {
     guarantee: input.test ? null : { type: guaranteeTypeFor(input.plan.track), target: input.target, count: 0, approvedSends: 0, interviewReported: false } };
   // A renewal keeps the ops flags (an ungranted guarantee-2 must stay visible); only the extension marker belongs to
   // the period that was extended. A new term after expiry starts clean.
-  const { guaranteeExtended: _extended, ...kept } = current.flags;
+  const { guaranteeExtended: _extended, guaranteeExtensions: _extensions, ...kept } = current.flags;
   return { ...structuredClone(current), status: 'active', test: input.test, track: input.plan.track, planId: input.plan.id,
     startedAtMs: input.kind === 'new' ? startMs : current.startedAtMs, endsAtMs: period.endMs, expiredAtMs: null,
     expiryTurnPending: false, periods: [...structuredClone(current.periods), period],
@@ -51,9 +51,22 @@ export function guaranteePeriod(sub: Subscription, atMs: number): Period | null 
   const paid = sub.periods.filter(p => (p.kind === 'new' || p.kind === 'renewal') && p.startMs <= atMs);
   return [...paid].reverse().find(p => atMs < p.endMs) ?? paid[paid.length - 1] ?? null;
 }
-export function expiryDecision(sub: Subscription, _config: SanadPlansConfig): 'extend_guarantee' | 'expire' {
+/** Automatic guarantee extensions already granted for the current paid period (audit B1).
+ * Legacy subscriptions only carry the boolean marker, which counts as one extension. */
+export function guaranteeExtensionsUsed(sub: Subscription): number {
+  if (typeof sub.flags.guaranteeExtensions === 'number' && Number.isFinite(sub.flags.guaranteeExtensions))
+    return Math.max(0, Math.floor(sub.flags.guaranteeExtensions));
+  return sub.flags.guaranteeExtended ? 1 : 0;
+}
+export function expiryDecision(sub: Subscription, config: SanadPlansConfig): 'extend_guarantee' | 'expire' {
   const latest = sub.periods.filter(p => p.kind === 'new' || p.kind === 'renewal').at(-1);
-  return !sub.test && latest?.guarantee && latest.guarantee.count < latest.guarantee.target ? 'extend_guarantee' : 'expire';
+  if (sub.test || !latest?.guarantee || latest.guarantee.count >= latest.guarantee.target) return 'expire';
+  // B1: the guarantee must never extend forever. Once the configured extension cap is reached — or the
+  // period ledger itself is full, so no extension could even be recorded — the subscription expires
+  // for real (seat released by the caller) instead of staying active and holding its seat forever.
+  if (guaranteeExtensionsUsed(sub) >= config.guarantee.maxExtensions) return 'expire';
+  if (sub.periods.length >= MAX_PERIODS) return 'expire';
+  return 'extend_guarantee';
 }
 export function guarantee2Due(period: Period, config: SanadPlansConfig): boolean {
   return !!period.guarantee && period.guarantee.approvedSends >= config.guarantee.guarantee2ApprovedSends && !period.guarantee.interviewReported;

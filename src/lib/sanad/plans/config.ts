@@ -20,7 +20,9 @@ const schema = z.object({
     priceEgp: integer(1, 100000).nullable(), durationDays: integer(1, 90), returning: z.boolean(), active: z.boolean(),
   })).min(1).max(20).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
   seats: tracks(integer(0, 10000).nullable()),
-  guarantee: z.object({ target: tracks(integer(1, 500)), extendStepDays: integer(1, 30), guarantee2ApprovedSends: integer(1, 500) }),
+  guarantee: z.object({ target: tracks(integer(1, 500)), extendStepDays: integer(1, 30), guarantee2ApprovedSends: integer(1, 500),
+    // Defaulted so plans documents stored before the B1 cap existed stay valid and gain the cap.
+    maxExtensions: integer(0, 52).default(DEFAULT_SANAD_PLANS.guarantee.maxExtensions) }),
   updatedBy: z.string().nullable(), updatedAtMs: z.number().finite().nonnegative().nullable(),
 });
 export type PlansValidation = { ok: true; config: SanadPlansConfig } | { ok: false; errors: string[] };

@@ -11,17 +11,22 @@ export class SanadStorageMisconfigured extends Error {
 export function privateR2Store(env: Record<string, string | undefined> = process.env): SanadBlobStore {
   const value = (name: string) => env[name]?.trim() ?? '';
   const bucket = value('SANAD_R2_BUCKET');
-  const accessKeyId = value('SANAD_R2_ACCESS_KEY_ID') || value('R2_ACCESS_KEY_ID');
-  const secretAccessKey = value('SANAD_R2_SECRET_ACCESS_KEY') || value('R2_SECRET_ACCESS_KEY');
-  const endpoint = value('SANAD_R2_S3_ENDPOINT') || value('R2_S3_ENDPOINT')
-    || (value('R2_ACCOUNT_ID') ? `https://${value('R2_ACCOUNT_ID')}.r2.cloudflarestorage.com` : '');
+  // B5 (fail-closed): Sanad's private bucket holds every customer's CV. It must use ONLY its own
+  // dedicated SANAD_R2_* credentials — never silently fall back to the dashboard's shared R2_*
+  // keys (which have leaked historically). Missing dedicated config is a hard misconfiguration.
+  const accessKeyId = value('SANAD_R2_ACCESS_KEY_ID');
+  const secretAccessKey = value('SANAD_R2_SECRET_ACCESS_KEY');
+  const endpoint = value('SANAD_R2_S3_ENDPOINT')
+    || (value('SANAD_R2_ACCOUNT_ID') ? `https://${value('SANAD_R2_ACCOUNT_ID')}.r2.cloudflarestorage.com` : '');
   if (!bucket || bucket.toLowerCase() === 'cveeez-files'
     || bucket.toLowerCase() === value('R2_BUCKET_NAME').toLowerCase()
     || bucket.toLowerCase() === (process.env.R2_BUCKET_NAME?.trim().toLowerCase() ?? '')
     || !accessKeyId || !secretAccessKey || !endpoint) throw new SanadStorageMisconfigured();
   try {
     const url = new URL(endpoint);
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error();
+    // B5: plain http is refused — except an explicit loopback endpoint for local tests/dev.
+    const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname);
+    if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) || url.username || url.password) throw new Error();
   } catch {
     throw new SanadStorageMisconfigured();
   }

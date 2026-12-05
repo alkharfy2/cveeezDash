@@ -79,7 +79,7 @@ async function main() {
 
   const config = {
     SANAD_R2_BUCKET: 'sanad-private', SANAD_R2_ACCESS_KEY_ID: 'loopback-id',
-    SANAD_R2_SECRET_ACCESS_KEY: 'loopback-secret', R2_ACCOUNT_ID: 'loopback-account',
+    SANAD_R2_SECRET_ACCESS_KEY: 'loopback-secret', SANAD_R2_ACCOUNT_ID: 'loopback-account',
   };
   for (const badConfig of [
     {}, { ...config, SANAD_R2_BUCKET: '' }, { ...config, SANAD_R2_BUCKET: '  ' },
@@ -98,10 +98,19 @@ async function main() {
     if (publicBucket === undefined) delete process.env.R2_BUCKET_NAME;
     else process.env.R2_BUCKET_NAME = publicBucket;
   }
-  assert.doesNotThrow(() => privateR2Store({
+  // B5: the shared dashboard R2_* keys must NEVER be used as a silent fallback for Sanad's
+  // private bucket — dedicated SANAD_R2_* credentials are required (fail-closed).
+  assert.throws(() => privateR2Store({
     SANAD_R2_BUCKET: 'private', R2_ACCESS_KEY_ID: ' fallback-id ', R2_SECRET_ACCESS_KEY: ' fallback-secret ',
     R2_S3_ENDPOINT: ' http://127.0.0.1:1 ',
-  }));
+  }), SanadStorageMisconfigured);
+  assert.throws(() => privateR2Store({
+    SANAD_R2_BUCKET: 'private', SANAD_R2_ACCESS_KEY_ID: 'id', SANAD_R2_SECRET_ACCESS_KEY: 'secret',
+    R2_S3_ENDPOINT: 'https://shared.example', R2_ACCOUNT_ID: 'shared-account',
+  }), SanadStorageMisconfigured, 'a shared endpoint/account must not substitute for SANAD_R2_S3_ENDPOINT / SANAD_R2_ACCOUNT_ID');
+  // B5: plain http endpoints are refused; only https (or explicit loopback for local tests) is accepted.
+  assert.throws(() => privateR2Store({ ...config, SANAD_R2_S3_ENDPOINT: 'http://storage.example.com' }), SanadStorageMisconfigured);
+  assert.doesNotThrow(() => privateR2Store({ ...config, SANAD_R2_S3_ENDPOINT: 'http://127.0.0.1:9000' }));
 
   const requests: { method: string | undefined; url: string | undefined; headers: http.IncomingHttpHeaders; body: Buffer }[] = [];
   const bytes = Buffer.from([0, 1, 2, 250, 255]);

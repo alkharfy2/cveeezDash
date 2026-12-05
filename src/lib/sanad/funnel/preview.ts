@@ -26,6 +26,17 @@ export interface PreviewDeps {
 
 const ELIGIBLE = ['email_auto', 'email_needs_approval', 'kit'];
 
+export interface PreviewContactEvidence { url: string | null; email: string | null }
+/** The one revealed contact in a free preview may only come from an EXACT match (audit B4):
+ * a "near" top-up job must never carry the single exposed contact. Returns the index into
+ * `evidence` of the revealed contact (site URL preferred over email), or -1 when no exact
+ * match has any contact to reveal. */
+export function pickPreviewContactIndex(evidence: readonly (PreviewContactEvidence | null)[], exactCount: number): number {
+  const exact = evidence.slice(0, Math.max(0, exactCount));
+  const siteIndex = exact.findIndex((e) => e?.url != null);
+  return siteIndex >= 0 ? siteIndex : exact.findIndex((e) => e?.email != null);
+}
+
 /** Free proof of matching: shared cache, optional budgeted top-up, at most one checked contact. */
 export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchProfile): Promise<PreviewResult> {
   const { db, nowMs } = deps;
@@ -95,8 +106,8 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     }
     return { employer, url, email };
   }));
-  const siteIndex = evidence.findIndex((e) => e?.url != null);
-  const contactIndex = siteIndex >= 0 ? siteIndex : evidence.findIndex((e) => e?.email != null);
+  const contactIndex = pickPreviewContactIndex(evidence, exact.length);
+  const siteIndex = contactIndex >= 0 && evidence[contactIndex]?.url != null ? contactIndex : -1;
   const items = top.flatMap((result, index): PreviewItem[] => {
     const { job } = result;
     const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];

@@ -17,7 +17,10 @@ export interface SanadPlansConfig {
   paymentInstructionsAr: string;
   freePreview: FreePreviewLimits;
   version: 1; plans: SanadPlan[]; seats: Record<SanadTrack, number | null>;
-  guarantee: { target: Record<SanadTrack, number>; extendStepDays: number; guarantee2ApprovedSends: number };
+  guarantee: { target: Record<SanadTrack, number>; extendStepDays: number; guarantee2ApprovedSends: number;
+    /** Hard cap on automatic guarantee extensions per paid period (audit B1). The DEFAULT value is a
+     * conservative placeholder that still needs the owner's explicit approval — see DECISIONS.md. */
+    maxExtensions: number };
   updatedBy: string | null; updatedAtMs: number | null;
 }
 export type GuaranteeType = 'email_sends' | 'kits_or_sends';
@@ -35,7 +38,7 @@ export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
     { id: 'sanad_acc_30d_returning', track: 'accounting', labelAr: 'سند محاسبين – تجديد أو عميل سابق', priceEgp: null, durationDays: 30, returning: true, active: true },
   ],
   seats: { engineering: 20, accounting: 20 },
-  guarantee: { target: { engineering: 30, accounting: 30 }, extendStepDays: 7, guarantee2ApprovedSends: 15 },
+  guarantee: { target: { engineering: 30, accounting: 30 }, extendStepDays: 7, guarantee2ApprovedSends: 15, maxExtensions: 4 },
   updatedBy: null, updatedAtMs: null,
 };
 
@@ -54,7 +57,8 @@ export interface Subscription {
   pendingActivationAwaiting?: boolean;
   activationNotice?: 'approval_lapsed' | null;
   expiryTurnPending: boolean; periods: Period[];
-  flags: { guaranteeExtended?: boolean; guarantee2?: 'due' | 'granted'; endedBy?: string };
+  flags: { guaranteeExtended?: boolean; /** Count of automatic guarantee extensions already granted (audit B1). */
+    guaranteeExtensions?: number; guarantee2?: 'due' | 'granted'; endedBy?: string };
   createdAtMs: number; updatedAtMs: number;
 }
 export type SanadSubscription = Subscription;

@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, validatePlansUpdate } from '../sanad/plans/config';
-import { appendFreePeriod, applyPaidPeriod, DAY_MS, expiryDecision, guarantee2Due, guaranteePeriod } from '../sanad/plans/subscription';
+import { appendFreePeriod, applyPaidPeriod, DAY_MS, expiryDecision, guarantee2Due, guaranteeExtensionsUsed, guaranteePeriod } from '../sanad/plans/subscription';
 import { guaranteeTypeFor } from '../sanad/plans/types';
 
 const config = () => structuredClone(DEFAULT_SANAD_PLANS);
@@ -103,4 +103,21 @@ for (const track of ['engineering', 'accounting'] as const) {
 }
 const test = applyPaidPeriod(null, paid({ test: true }));
 assert.equal(test.periods[0].guarantee, null); assert.equal(expiryDecision(test, config()), 'expire');
+// --- Audit B1: the guarantee extension cap ---------------------------------------------
+// Legacy stored configs without maxExtensions gain the default cap; out-of-range values are rejected.
+const { guarantee: _g, ...noGuarantee } = config();
+const legacyGuarantee = parseSanadPlansConfig({ ...noGuarantee, guarantee: { target: { engineering: 30, accounting: 30 }, extendStepDays: 7, guarantee2ApprovedSends: 15 } });
+assert(legacyGuarantee.ok); assert.equal(legacyGuarantee.config.guarantee.maxExtensions, DEFAULT_SANAD_PLANS.guarantee.maxExtensions);
+for (const bad of [-1, 53, 1.5]) { const c = config(); c.guarantee.maxExtensions = bad; assert.equal(parseSanadPlansConfig(c).ok, false, `maxExtensions=${bad}`); }
+assert.equal(guaranteeExtensionsUsed(first), 0);
+const legacyExtended = structuredClone(first); legacyExtended.flags = { guaranteeExtended: true };
+assert.equal(guaranteeExtensionsUsed(legacyExtended), 1, 'the legacy boolean marker counts as one extension');
+const capped = structuredClone(first); capped.flags = { guaranteeExtended: true, guaranteeExtensions: config().guarantee.maxExtensions };
+assert.equal(expiryDecision(capped, config()), 'expire', 'at the extension cap the subscription must finally expire');
+const almostCapped = structuredClone(first); almostCapped.flags = { guaranteeExtensions: config().guarantee.maxExtensions - 1 };
+assert.equal(expiryDecision(almostCapped, config()), 'extend_guarantee', 'one extension remains below the cap');
+const fullLedger = structuredClone(first); fullLedger.periods = Array(60).fill(first.periods[0]);
+assert.equal(expiryDecision(fullLedger, config()), 'expire', 'a full period ledger expires instead of throwing period_limit forever');
+const zeroCap = config(); zeroCap.guarantee.maxExtensions = 0;
+assert.equal(expiryDecision(first, zeroCap), 'expire', 'a zero cap disables automatic guarantee extensions');
 console.log('✓ plans validation, archive rules, Arabic prices, periods and guarantees');
