@@ -62,23 +62,32 @@ export const URL_SHORTENER_DOMAINS: readonly string[] = [
   'shorturl.at', 'rebrand.ly', 'bl.ink', 'ow.ly', 'bit.do', 'mcaf.ee', 's.id', 'short.io', 'trib.al',
 ];
 
-/** A link we could hand the customer: https only, a real hostname, not an IP or localhost, no
- * embedded credentials, and not a URL shortener. Never fetched. (B15: plain http was previously
- * accepted and delivered in the kit; it is refused now.) */
-export function isValidApplyUrl(url: string | null | undefined): boolean {
+/** A public web URL that is safe to RECORD (never fetched): http or https, a real hostname, not
+ * an IP or localhost, no embedded credentials. Used for metadata such as an employer's own
+ * website, whose host feeds employer-domain corroboration — it is never handed to a customer. */
+export function isValidPublicUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   try {
     const u = new URL(url);
-    if (u.protocol !== 'https:') return false;
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
     if (u.username || u.password) return false;
     const host = u.hostname.toLowerCase();
     if (!host.includes('.') || host === 'localhost' || host.endsWith('.local')) return false;
     if (/^\d+(?:\.\d+){3}$/.test(host) || host.includes(':')) return false;
-    if (within(host, URL_SHORTENER_DOMAINS)) return false;
     return true;
   } catch {
     return false;
   }
+}
+
+/** A link we could hand the customer: https only, a real hostname, not an IP or localhost, no
+ * embedded credentials, and not a URL shortener. Never fetched. (B15: plain http was previously
+ * accepted and delivered in the kit; it is refused now.) */
+export function isValidApplyUrl(url: string | null | undefined): boolean {
+  if (!isValidPublicUrl(url)) return false;
+  const u = new URL(url!);
+  if (u.protocol !== 'https:') return false;
+  return !within(u.hostname.toLowerCase(), URL_SHORTENER_DOMAINS);
 }
 
 export interface JobCheckInput {
