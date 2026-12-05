@@ -88,11 +88,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     return result;
   }
-  // B16: entitlement must respect the subscription's actual end, not only the expiry cron's
-  // input — a subscriber whose endsAtMs has passed is not entitled (onboarding, Gmail linking,
-  // paid pool) even before the 'expired' input lands. Legacy states without a recorded
-  // endsAtMs keep the previous behaviour.
-  const entitled = () => !!s.paid && !s.expiredAtMs && (s.paid.endsAtMs == null || s.paid.endsAtMs > now);
+  // B16 (revised after the owner-review regression): entitlement rests on the paid record and
+  // the fenced 'expired' input ONLY — never on s.paid.endsAtMs. That field is written solely by
+  // the 'activated' input, while guarantee/free extensions (plans/expire.ts, plans/store.ts)
+  // move the subscription's endsAtMs in sanad_subscriptions without any funnel turn, so the
+  // funnel-side value goes stale the moment an extension lands and a still-active subscriber
+  // was paywalled mid-extension. Expiry reaches this engine through deliverExpiryTurn's fenced
+  // 'expired' input, and the sending side re-checks the subscription record independently.
+  const entitled = () => !!s.paid && !s.expiredAtMs;
   const pool = entitled() ? 'paid' : 'free';
   const dataClass = s.synthetic ? 'public' : 'customer';
   const reply = (text: string): void => { if (text) result.replies.push({ kind: 'text', text }); };
@@ -596,8 +599,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
   if (input.kind === 'expired') {
-    // B16: record expiry for any paid record not already expired — entitled() is false precisely
-    // when the end has passed, so it must not gate the recording of that fact.
+    // Record expiry for any paid record not already expired — the 'expired' input is the one
+    // authoritative expiry signal for the funnel (see the entitled() note above).
     if (!s.paid || s.expiredAtMs) return finish();
     s.expiredAtMs = now; s.awaiting = null; event('expired');
     // STOP and erasure are control barriers: expiry records itself but never lifts them.
