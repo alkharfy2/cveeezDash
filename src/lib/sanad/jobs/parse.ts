@@ -20,6 +20,7 @@ export const MAX_POST_CHARS = 12_000;
  */
 export type SanadJobFlag =
   | RecipientFlag
+  | 'ocr_text'
   | 'fee_request'
   | 'scam_signals'
   | 'truncated'

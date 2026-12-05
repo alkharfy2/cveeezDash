@@ -18,7 +18,7 @@ export type CheckReason =
   | 'fee_request' | 'scam_signals' | 'truncated' | 'parse_failed'
   | 'email_ambiguous' | 'publisher_address' | 'role_address' | 'generic_address' | 'free_mail'
   | 'confidential_employer' | 'no_recruitment_authority' | 'not_fresh' | 'no_apply_route'
-  | 'mx_failed' | 'mx_unknown' | 'deobfuscated' | 'not_apply_address' | 'no_apply_context';
+  | 'mx_failed' | 'mx_unknown' | 'deobfuscated' | 'not_apply_address' | 'no_apply_context' | 'ocr_text';
 
 /** Job boards and aggregators: an address on these is their helpdesk, never an employer's inbox (X3). */
 export const PUBLISHER_DOMAINS: readonly string[] = [
@@ -142,6 +142,7 @@ export function checkJob(input: JobCheckInput): JobCheckResult {
   // 5. Email channel. Auto-send needs everything below; otherwise each send needs the customer's OK.
   if (input.mx !== 'ok') reasons.push('mx_unknown');
   if (input.deobfuscated) reasons.push('deobfuscated');
+  if (has('ocr_text')) reasons.push('ocr_text');
   if (input.applyContext !== 'positive') reasons.push('no_apply_context');
   if (GENERIC_LOCALS.test(local)) reasons.push('generic_address');
   const freeMail = within(domain, FREE_MAIL_DOMAINS);

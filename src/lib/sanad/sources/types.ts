@@ -1,7 +1,9 @@
 /** A job posting as a source gave it, before any normalisation (B2/B7). Public data only. */
-export type SanadSource = 'jsearch' | 'serpapi' | 'telegram' | 'apify' | 'wuzzuf' | 'bayt' | 'forward';
+export type SanadSource = 'jsearch' | 'serpapi' | 'telegram' | 'apify' | 'wuzzuf' | 'bayt' | 'tanqeeb' | 'linkedin' | 'indeed' | 'forward';
 
 export interface RawPosting {
+  /** Public image transcription: any extracted email always requires customer approval. */
+  flags?: 'ocr_text'[];
   source: SanadSource;
   /** The source's own id — unique per source (B3: `sanad_postings` is keyed on source + this). */
   sourceJobId: string;
@@ -15,6 +17,8 @@ export interface RawPosting {
   publisher: string | null;
   locationText: string | null;
   description: string;
+  /** Public employer contact supplied separately from the job text; subject to all recipient checks. */
+  contactEmail?: string | null;
   /** Relative age exactly as written («قبل يومين»), when the source gives no absolute time. */
   ageLabel: string | null;
   /** Absolute publication time, when the source gives one. */

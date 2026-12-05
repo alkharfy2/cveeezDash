@@ -107,6 +107,12 @@ RUN=/opt/cveeez-dash/cron.sh
 30 6 * * 0-4  root $RUN /api/cron/sanad-jobs-refresh
 # B8: owner-enabled Wuzzuf + Bayt supply, separate Apify paid ledger (billing day 28).
 45 6 * * 0-4  root $RUN /api/cron/sanad-apify-refresh
+# Free direct HTML supply; inert until SANAD_TANQEEB_ENABLED=true and the Sanad runtime allows it.
+0 7 * * 0-4  root $RUN /api/cron/sanad-tanqeeb-refresh
+# Free boards; each source defaults OFF (SANAD_LINKEDIN_ENABLED / SANAD_INDEED_ENABLED).
+15 7 * * 0-4  root $RUN /api/cron/sanad-boards-refresh
+# Public Telegram image OCR; default OFF, shares the budgeted Sanad LLM ledger.
+30 7 * * 0-4  root $RUN /api/cron/sanad-telegram-ocr
 # F8: purge non-subscriber data ≤ 90 days after the last genuine message; «امسح بياناتي» at once.
 # Daily 02:45 UTC; runs even when Sanad is disabled; it only deletes.
 45 2 * * *    root $RUN /api/cron/sanad-purge

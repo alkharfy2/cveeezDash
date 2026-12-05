@@ -13,7 +13,7 @@ import { resolvePlace, type PlaceResult } from './places';
 import { decideRecipient, type RecipientDecision } from './recipient';
 import { classifyRole, extractSeniority, SANAD_ROLES, titleSeniority, type SanadRoleId, type SanadSeniority, type SanadTrack } from './roles';
 import { normalizeText } from '@/lib/funnel/arabic';
-import { detectMoneyRequest } from './verify';
+import { detectMoneyRequest, scanEmails } from './verify';
 import { extractJobRequirements, extractSkills } from './requirements-extract';
 import type { JobRequirements, SanadSkillId } from './vocab';
 
@@ -99,13 +99,17 @@ export function applyContextOf(text: string, email: string): 'positive' | 'negat
 }
 
 export function normalizePosting(raw: RawPosting): NormalizedPosting {
-  const flags: SanadJobFlag[] = [];
+  const flags: SanadJobFlag[] = [...(raw.flags ?? [])];
   const text = `${raw.title}\n${raw.description}`;
   if (detectMoneyRequest(text).found) flags.push('fee_request');
 
   // Owner-accepted board intake is site-apply only, even if a later actor emits an email in its text.
   const siteOnly = raw.source === 'wuzzuf' || raw.source === 'bayt';
-  const deob = deobfuscateEmails(siteOnly ? '' : raw.description);
+  const contact = raw.contactEmail?.trim();
+  const contactInText = contact && scanEmails(raw.description).emails.some(email => email.toLowerCase() === contact.toLowerCase());
+  const recipientText = contact && !contactInText
+    ? `${raw.description}\nContact email: ${contact}` : raw.description;
+  const deob = deobfuscateEmails(siteOnly ? '' : recipientText);
   const recipient = decideRecipient(deob.text);
   flags.push(...recipient.flags);
 

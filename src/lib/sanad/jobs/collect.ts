@@ -242,6 +242,7 @@ export function keepTelegramMessage(text: string, kind: TelegramChannelKind): bo
 export async function collectTelegram(deps: {
   db: Firestore; nowMs: number; channels?: readonly (string | (Omit<TelegramChannel, 'enabled'> & { enabled?: boolean }))[]; fetchImpl?: typeof fetch; baseUrl?: string;
   holidays?: ReadonlySet<string>;
+  env?: Record<string, string | undefined>;
   deadlineMs?: number; clock?: () => number; mx?: MxDeps;
   maxPages?: number; lookbackMs?: number; sleep?: (ms: number) => Promise<void>;
 }): Promise<TelegramCollectSummary> {
@@ -259,6 +260,7 @@ export async function collectTelegram(deps: {
   for (const { name: channel, kind } of channels) {
     if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { out.stoppedBy = 'deadline'; break; }
     const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl,
+      excludePhotoCandidates: (deps.env ?? process.env).SANAD_TG_OCR_ENABLED === 'true',
       nowMs: deps.nowMs, maxPages: deps.maxPages, lookbackMs: deps.lookbackMs, sleep: deps.sleep, deadlineMs: deps.deadlineMs, clock });
     const stats: TelegramChannelStats = { name: channel, pages: res.pages, messages: 0, kept: 0, newPostings: 0 };
     out.perChannel.push(stats);
