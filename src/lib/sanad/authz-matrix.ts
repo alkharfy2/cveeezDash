@@ -11,6 +11,8 @@ export const SANAD_ENTRY_POINTS: readonly {
 }[] = [
   { path: 'src/app/api/cron/sanad-apify-refresh/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
     note: 'Constant-time CRON_SECRET bearer gates the separate paid Apify run; admin manual runs use collect-now after its admin check.' },
+  { path: 'src/app/api/cron/sanad-boards-refresh/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
+    note: 'Constant-time CRON_SECRET bearer gates the free LinkedIn/Indeed run; admin manual runs use collect-now after its admin check.' },
   { path: 'src/app/api/cron/sanad-tanqeeb-refresh/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
     note: 'Constant-time CRON_SECRET bearer gates the free Tanqeeb HTML run; admin manual runs use collect-now after its admin check.' },
   { path: 'src/app/api/sanad/telegram/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],

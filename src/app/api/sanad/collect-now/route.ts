@@ -11,6 +11,7 @@ export const maxDuration = 480;
  * cap, the provider's own quota and the per-day search cache still apply, so a second press on the same
  * Cairo day costs no JSearch request. Public job data only; it sends nothing to anyone.
  * `?source=apify` runs the separate owner-enabled Apify collector with its own paid cap and deadline.
+ * `?source=boards` runs the separately enabled free LinkedIn/Indeed collectors.
  * `?source=tanqeeb` runs the separately enabled free HTML collector.
  */
 export async function POST(request: NextRequest) {
@@ -18,6 +19,10 @@ export async function POST(request: NextRequest) {
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
+    if (request.nextUrl.searchParams.get('source') === 'boards') {
+      const { runSanadBoards } = await import('@/lib/sanad/jobs/run-boards');
+      return NextResponse.json(await runSanadBoards({ manual: true }));
+    }
     if (request.nextUrl.searchParams.get('source') === 'tanqeeb') {
       const { runSanadTanqeeb } = await import('@/lib/sanad/jobs/run-tanqeeb');
       return NextResponse.json(await runSanadTanqeeb({ manual: true }));

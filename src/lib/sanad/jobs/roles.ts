@@ -17,6 +17,10 @@ export const SANAD_ROLE_IDS = [
 ] as const;
 export type SanadRoleId = (typeof SANAD_ROLE_IDS)[number];
 
+/** Bounded free board searches, accounting first; broad roles cover their related specialties. */
+const BOARD_ROLE_IDS = ['acc_general', 'acc_cost', 'acc_audit', 'acc_tax', 'acc_financial_analyst', 'acc_chief',
+  'eng_civil', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_technical_office', 'eng_sales'] as const satisfies readonly SanadRoleId[];
+
 export interface SanadRole {
   id: SanadRoleId;
   track: SanadTrack;
@@ -204,3 +208,6 @@ export function titleSeniority(title: string | null | undefined): 'senior' | 'ju
   if (/ (?:junior|jr|assistant|trainee|intern|graduate|جونيور|مساعد|متدرب|حديث|حديثي) /.test(t)) return 'junior';
   return 'any';
 }
+
+/** Canonical English terms only; no candidate data enters a board request. */
+export const BOARD_ROLE_QUERIES: readonly string[] = BOARD_ROLE_IDS.map(id => SANAD_ROLES[id].queryEn);
