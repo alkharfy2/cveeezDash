@@ -2,6 +2,8 @@
 export type SanadSource = 'jsearch' | 'serpapi' | 'telegram' | 'apify' | 'wuzzuf' | 'bayt' | 'tanqeeb' | 'linkedin' | 'indeed' | 'forward';
 
 export interface RawPosting {
+  /** Public image transcription: any extracted email always requires customer approval. */
+  flags?: 'ocr_text'[];
   source: SanadSource;
   /** The source's own id — unique per source (B3: `sanad_postings` is keyed on source + this). */
   sourceJobId: string;

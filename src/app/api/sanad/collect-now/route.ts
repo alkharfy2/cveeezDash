@@ -19,6 +19,10 @@ export async function POST(request: NextRequest) {
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
+    if (request.nextUrl.searchParams.get('source') === 'telegram_ocr') {
+      const { runSanadTelegramOcr } = await import('@/lib/sanad/jobs/run-telegram-ocr');
+      return NextResponse.json(await runSanadTelegramOcr({ manual: true }));
+    }
     if (request.nextUrl.searchParams.get('source') === 'boards') {
       const { runSanadBoards } = await import('@/lib/sanad/jobs/run-boards');
       return NextResponse.json(await runSanadBoards({ manual: true }));

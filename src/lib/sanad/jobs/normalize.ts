@@ -99,7 +99,7 @@ export function applyContextOf(text: string, email: string): 'positive' | 'negat
 }
 
 export function normalizePosting(raw: RawPosting): NormalizedPosting {
-  const flags: SanadJobFlag[] = [];
+  const flags: SanadJobFlag[] = [...(raw.flags ?? [])];
   const text = `${raw.title}\n${raw.description}`;
   if (detectMoneyRequest(text).found) flags.push('fee_request');
 

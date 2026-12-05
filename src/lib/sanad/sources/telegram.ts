@@ -45,15 +45,37 @@ export function htmlToText(html: string): string {
 }
 
 export interface TelegramMessage { channel: string; id: string; postedAtMs: number | null; text: string }
+export interface TelegramPhotoMessage {
+  channel: string; messageId: string; postedAtMs: number | null; caption: string; photoUrls: string[];
+}
 
-/** Parse the preview page. Messages without text (images only) are skipped. */
+/** Public Telegram photo CDNs only; credentials, alternate ports and lookalike hosts are refused. */
+export function isAllowedTelegramPhotoUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port
+      && /^cdn[0-9]+\.(?:telesco\.pe|telegram-cdn\.org)$/.test(url.hostname);
+  } catch { return false; }
+}
+
+const textMessage = ({ channel, id, postedAtMs, text }: TelegramMessage): TelegramMessage => ({ channel, id, postedAtMs, text });
+const photoMessage = (m: TelegramMessage & { photoUrls: string[] }): TelegramPhotoMessage => ({
+  channel: m.channel, messageId: m.id, postedAtMs: m.postedAtMs, caption: m.text, photoUrls: m.photoUrls,
+});
+const isPhotoCandidate = (m: TelegramMessage & { photoUrls: string[] }) => m.text.length < 120 && m.photoUrls.length > 0;
+
+export function parseTelegramPhotoPreview(html: string, channel: string): TelegramPhotoMessage[] {
+  return parsePreviewPosts(html, channel).filter(isPhotoCandidate).map(photoMessage);
+}
+
+/** Existing text intake stays byte-for-byte compatible; photos have a separate candidate view. */
 export function parseTelegramPreview(html: string, channel: string): TelegramMessage[] {
-  return parsePreviewPosts(html, channel).filter(m => m.text);
+  return parsePreviewPosts(html, channel).filter(m => m.text).map(textMessage);
 }
 
 /** Include image-only posts for paging cursors and cutoff checks. */
-function parsePreviewPosts(html: string, channel: string): TelegramMessage[] {
-  const out: TelegramMessage[] = [];
+function parsePreviewPosts(html: string, channel: string): (TelegramMessage & { photoUrls: string[] })[] {
+  const out: (TelegramMessage & { photoUrls: string[] })[] = [];
   for (const block of html.split('data-post="').slice(1)) {
     const post = block.slice(0, block.indexOf('"'));
     const [ch, id] = post.split('/');
@@ -62,7 +84,14 @@ function parsePreviewPosts(html: string, channel: string): TelegramMessage[] {
     const text = textMatch ? htmlToText(textMatch[1]) : '';
     const time = block.match(/<time[^>]*datetime="([^"]+)"/);
     const t = time ? Date.parse(time[1]) : NaN;
-    out.push({ channel, id, postedAtMs: Number.isFinite(t) ? t : null, text });
+    const photoUrls: string[] = [];
+    for (const tag of block.matchAll(/<[^>]+class="[^"]*\btgme_widget_message_photo_wrap\b[^>]*"[^>]*>/g)) {
+      const style = tag[0].match(/\bstyle="([^"]*)"/);
+      // Decode HTML entities only, without treating URL characters as HTML markup.
+      const url = style?.[1].match(/background-image\s*:\s*url\(\s*'([^']+)'\s*\)/i)?.[1]?.replace(/&amp;/g, '&');
+      if (url && isAllowedTelegramPhotoUrl(url) && !photoUrls.includes(url)) photoUrls.push(url);
+    }
+    out.push({ channel, id, postedAtMs: Number.isFinite(t) ? t : null, text, photoUrls });
   }
   return out;
 }
@@ -92,10 +121,13 @@ export function telegramMessageToPosting(m: TelegramMessage, observedAtMs: numbe
 
 export interface TelegramFetchResult {
   ok: boolean; messages: TelegramMessage[]; pages: number; error?: string; status?: number;
+  photoMessages?: TelegramPhotoMessage[];
   diagnostic?: 'empty_preview'; stoppedBy?: 'deadline';
 }
 export interface TelegramFetchDeps {
   fetchImpl?: typeof fetch; baseUrl?: string; timeoutMs?: number;
+  /** With OCR enabled, short-caption photos belong exclusively to that collector. */
+  excludePhotoCandidates?: boolean;
   nowMs?: number; lookbackMs?: number; maxPages?: number; sleep?: (ms: number) => Promise<void>;
   deadlineMs?: number; clock?: () => number;
 }
@@ -111,7 +143,7 @@ export async function fetchTelegramChannel(
   const clock = deps.clock ?? Date.now;
   const deadline = () => deps.deadlineMs !== undefined && clock() > deps.deadlineMs - 30_000;
   const seen = new Set<string>();
-  const out: TelegramFetchResult = { ok: true, messages: [], pages: 0 };
+  const out: TelegramFetchResult = { ok: true, messages: [], photoMessages: [], pages: 0 };
   let before: string | undefined;
   const maxPages = Math.max(1, Math.floor(deps.maxPages ?? 6));
   for (let page = 0; page < maxPages; page++) {
@@ -143,7 +175,10 @@ export async function fetchTelegramChannel(
       for (const m of fresh) {
         if (seen.has(m.id)) continue;
         seen.add(m.id);
-        if (m.text && (m.postedAtMs === null || m.postedAtMs >= oldest)) out.messages.push(m);
+        if (m.text && !(deps.excludePhotoCandidates && isPhotoCandidate(m))
+          && (m.postedAtMs === null || m.postedAtMs >= oldest)) out.messages.push(textMessage(m));
+        // OCR requires a known publication time within the same lookback.
+        if (isPhotoCandidate(m) && m.postedAtMs !== null && m.postedAtMs >= oldest) out.photoMessages!.push(photoMessage(m));
       }
       if (posts.some(m => m.postedAtMs !== null && m.postedAtMs < oldest)) break;
       before = posts.reduce((min, m) => BigInt(m.id) < BigInt(min) ? m.id : min, posts[0].id);

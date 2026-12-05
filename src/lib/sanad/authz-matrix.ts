@@ -9,6 +9,8 @@ export const SANAD_ENTRY_POINTS: readonly {
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/api/cron/sanad-telegram-ocr/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
+    note: 'Constant-time CRON_SECRET bearer gates budgeted public Telegram image OCR; admin manual runs use collect-now after its admin check.' },
   { path: 'src/app/api/cron/sanad-apify-refresh/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
     note: 'Constant-time CRON_SECRET bearer gates the separate paid Apify run; admin manual runs use collect-now after its admin check.' },
   { path: 'src/app/api/cron/sanad-boards-refresh/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],

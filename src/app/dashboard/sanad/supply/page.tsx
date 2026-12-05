@@ -14,6 +14,7 @@ import { ROLE_LABEL_AR } from '@/lib/sanad/match/reasons';
 import { TelegramChannels } from './telegram-channels';
 import type { BoardsSummary } from '@/lib/sanad/jobs/collect-boards';
 import type { TanqeebSummary } from '@/lib/sanad/jobs/collect-tanqeeb';
+import type { TelegramOcrResult } from '@/lib/sanad/jobs/telegram-ocr';
 
 interface Bucket { vacancies: number; fresh: number; freshEmail: number; freshKit: number }
 interface ApifyStatus {
@@ -21,6 +22,10 @@ interface ApifyStatus {
 }
 interface TanqeebStatus {
   enabled: boolean; lastRunAtMs: number | null; summary: TanqeebSummary | null;
+}
+interface TelegramOcrStatus {
+  enabled: boolean; lastRunAtMs: number | null; summary: TelegramOcrResult['summary'] | null;
+  stoppedBy: TelegramOcrResult['stoppedBy'];
 }
 interface BoardsStatus {
   enabled: boolean; linkedinEnabled: boolean; indeedEnabled: boolean; lastRunAtMs: number | null; summary: BoardsSummary | null;
@@ -113,7 +118,7 @@ function BucketTable({ title, data }: { title: string; data: Record<string, Buck
 }
 
 export default function SanadSupplyPage() {
-  const [data, setData] = useState<{ report: Report; postings: Posting[]; apify: ApifyStatus; tanqeeb: TanqeebStatus; boards: BoardsStatus } | null>(null);
+  const [data, setData] = useState<{ report: Report; postings: Posting[]; apify: ApifyStatus; tanqeeb: TanqeebStatus; boards: BoardsStatus; telegramOcr: TelegramOcrStatus } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -124,7 +129,7 @@ export default function SanadSupplyPage() {
       const res = await apiFetch('/api/sanad/supply-report');
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-      setData({ report: body.report, postings: body.postings, apify: body.apify, tanqeeb: body.tanqeeb, boards: body.boards });
+      setData({ report: body.report, postings: body.postings, apify: body.apify, tanqeeb: body.tanqeeb, boards: body.boards, telegramOcr: body.telegramOcr });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -153,6 +158,21 @@ export default function SanadSupplyPage() {
   };
 
   const r = data?.report;
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrNote, setOcrNote] = useState<string | null>(null);
+  const runOcrNow = async () => {
+    setOcrRunning(true);
+    setOcrNote('بيقرأ الصور… ممكن ياخد لحد 7 دقايق');
+    try {
+      const res = await apiFetch('/api/sanad/collect-now?source=telegram_ocr', { method: 'POST' });
+      const body = await res.json();
+      if (!res.ok) throw new Error('collection_failed');
+      setOcrNote(body.skipped ? `متشغّلش: ${SKIP[body.skipped] ?? body.skipped}`
+        : `${body.summary?.newPostings ?? 0} وظيفة جديدة · ${body.summary?.errors ?? 0} خطأ${body.stoppedBy ? ` · ${body.stoppedBy}` : ''}`);
+      await load();
+    } catch { setOcrNote('فشل التشغيل، جرّب تاني بعد شوية'); }
+    finally { setOcrRunning(false); }
+  };
   const [apifyRunning, setApifyRunning] = useState(false);
   const [apifyNote, setApifyNote] = useState<string | null>(null);
   const runApifyNow = async () => {
@@ -283,6 +303,23 @@ export default function SanadSupplyPage() {
           </>}
           <Button size="sm" onClick={() => void runTanqeebNow()} disabled={tanqeebRunning || !data.tanqeeb.enabled}>{tanqeebRunning ? 'بيجمّع…' : 'شغّل دلوقتي'}</Button>
           {tanqeebNote && <span className="text-muted-foreground">{tanqeebNote}</span>}
+        </CardContent>
+      </Card>}
+      {data?.telegramOcr && <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">صور تليجرام</CardTitle></CardHeader>
+        <CardContent className="flex flex-wrap items-center gap-3 text-sm">
+          <Badge variant="outline">{data.telegramOcr.enabled ? 'مفعّل' : 'متوقف'}</Badge>
+          <span className="text-muted-foreground">الإيميلات المقروءة من الصور تحتاج موافقة العميل</span>
+          <span>آخر تشغيل: {data.telegramOcr.lastRunAtMs ? new Date(data.telegramOcr.lastRunAtMs).toLocaleString('ar-EG-u-nu-latn') : '—'}</span>
+          {data.telegramOcr.summary && <>
+            <span>{data.telegramOcr.summary.channels} قناة · {data.telegramOcr.summary.candidates} مرشح · {data.telegramOcr.summary.alreadyStored} متخزّن</span>
+            <span>{data.telegramOcr.summary.images} صورة · {data.telegramOcr.summary.ocrCalls} طلب قراءة · {data.telegramOcr.summary.jobPosts} إعلان وظيفة</span>
+            <span>{data.telegramOcr.summary.postings} وظيفة · {data.telegramOcr.summary.newPostings} جديدة · {data.telegramOcr.summary.enriched ?? 0} اتكملت من الصور</span>
+            <span>{data.telegramOcr.summary.withEmail} بإيميل · {data.telegramOcr.summary.withUrl} برابط خارجي · {data.telegramOcr.summary.phoneOnly} بتليفون فقط</span>
+            <span>{data.telegramOcr.summary.errors} خطأ{data.telegramOcr.stoppedBy ? ` · ${data.telegramOcr.stoppedBy}` : ''}</span>
+          </>}
+          <Button size="sm" onClick={() => void runOcrNow()} disabled={ocrRunning || !data.telegramOcr.enabled}>{ocrRunning ? 'بيقرأ…' : 'شغّل دلوقتي'}</Button>
+          {ocrNote && <span className="text-muted-foreground">{ocrNote}</span>}
         </CardContent>
       </Card>}
       {r && (
