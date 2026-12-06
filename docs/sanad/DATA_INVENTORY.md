@@ -15,7 +15,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 
 **Erased** — the customer's rows are deleted. On erasure the deletion is subject-scoped, so rows from a fresh start after the request stay.
 
-`sanad_cv_masters`, `sanad_tailored`, `sanad_forwards`, `sanad_digests`, `sanad_summaries`, `sanad_digest_builds`, `sanad_bounce_reports`, `sanad_status_links`, `sanad_status_link_heads`, `sanad_master_reminders`, `sanad_master_reminder_versions`, `sanad_outbox`, `sanad_outbox_acks`, `sanad_gateway_work`, `sanad_waitlist`, `sanad_oauth_retired`.
+`sanad_cv_masters`, `sanad_tailored`, `sanad_forwards`, `sanad_digests`, `sanad_summaries`, `sanad_digest_builds`, `sanad_bounce_reports`, `sanad_status_links`, `sanad_status_link_heads`, `sanad_master_reminders`, `sanad_master_reminder_versions`, `sanad_digest_delay_notices`, `sanad_outbox`, `sanad_outbox_acks`, `sanad_gateway_work`, `sanad_waitlist`, `sanad_oauth_retired`.
 
 **Scrubbed** — the row stays as a tombstone, and its personal fields are emptied:
 
