@@ -33,6 +33,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_status_links: { rule: 'erased', note: 'Status-page links.' },
   sanad_master_reminders: { rule: 'erased', note: 'One master-approval reminder per customer per Cairo day.' },
   sanad_master_reminder_versions: { rule: 'erased', note: 'Master-approval reminder count per master hash (max 3).' },
+  sanad_digest_delay_notices: { rule: 'erased', note: 'One translation-delay notice per stalled digest (DECISIONS #85): conversation/subject/digest ids and times only; the message body is fixed copy, never stored.' },
   sanad_status_link_heads: { rule: 'erased', note: 'Current status link per customer.' },
   sanad_outbox: { rule: 'erased', note: 'WhatsApp messages Sanad sent or queued (text).' },
   sanad_outbox_acks: { rule: 'erased', note: 'Delivery acks of those messages.' },

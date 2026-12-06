@@ -1,6 +1,6 @@
 import type { HandoffReason, PreviewResult } from './types';
 import type { AddGuideSection } from './grammar';
-import type { DigestItem, DigestReply, Summary, SummarySent } from '../daily/types';
+import type { DigestItem, DigestReply, Summary, SummaryKit, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG, nextCairoYmd } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
 import { stripInvisibleMarks } from '@/lib/funnel/arabic';
@@ -189,7 +189,13 @@ export function digestTextAr(items: readonly DigestItem[]): string {
   const line = (item: DigestItem) => Array.from(dailyDisplayText(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`)).slice(0, 80).join('')
     + (item.channel === 'email' && item.destinationDomain ? ` — هيتبعت على: ${dailyDisplayText(item.destinationDomain)}` : '')
     + (item.auto ? ' (هيتبعت تلقائي)' : '');
-  return [`وظايف النهارده (${items.length}):`, ...items.map(line),
+  const lines: string[] = [];
+  for (const item of items) {
+    lines.push(line(item));
+    // DECISIONS #82: a kit item shows its apply link in the morning list itself.
+    if (item.channel === 'kit' && item.applyUrl) lines.push(`🔗 لينك التقديم: ${dailyDisplayText(item.applyUrl)}`);
+  }
+  return [`وظايف النهارده (${items.length}):`, ...lines,
     ...(items.some(i => i.auto) ? ['الوظايف المعلّمة تلقائي هتتقدّم بعد ساعتين من وصول الرسالة دي ليك، إلا لو تبعت «الغي» ورقمها (مثلاً «الغي 2»)، أو «لا» لإلغاء الكل. ابعت أرقام الباقي للموافقة عليها.']
       : [`ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد ${localTimeAr(deadline)}.`]),
     ...(items.some(i => i.test) ? ['🧪 ده اختبار: إيميلات التقديم بتروح لصندوق فريق سند للتجربة، مش للشركة. ملفات «تقدّم بنفسك» روابطها حقيقية، ولو قدّمت منها يبقى تقديم حقيقي.'] : [])].join('\n');
@@ -245,3 +251,25 @@ export function summaryTextAr(summary: Summary): string {
   return lines.join('\n');
 }
 export const MASTER_APPROVAL_REMINDER = 'لسه مستني موافقتك على الـ CV اللي بعتهولك علشان أبدأ أبعتلك وظايف 🙏\nابعت 1️⃣ لو تمام أو 2️⃣ لو عايز تعدّل حاجة.';
+
+/** DECISIONS #85: sent once when the day's list is stalled on the master-translation review.
+ * The owner is reviewing this wording; change it here only. It promises no job, salary or interview. */
+export const DIGEST_DELAYED_AR = 'معلش 🙏 قايمة وظايف النهارده اتأخرت لأننا لسه بنراجع ترجمة سيرتك الذاتية. أول ما الترجمة تتعتمد هنجهّزلك قايمة جديدة ونبعتها لك. مفيش حاجة مطلوبة منك دلوقتي.';
+
+/** DECISIONS #84: only a Telegram posting's stored text is the apply route itself (the post is
+ * the announcement); other sources already carry a real apply link. Capped so one long post
+ * cannot flood the chat. */
+export function kitPostText(posting: { source?: unknown; description?: unknown } | undefined): string | undefined {
+  if (!posting || posting.source !== 'telegram' || typeof posting.description !== 'string') return undefined;
+  const text = posting.description.trim();
+  return text ? text.slice(0, 2000) : undefined;
+}
+
+/** The follow-up message that rides with a delivered kit: the apply link when the caption does
+ * not already carry it, the cover letter, and — for Telegram postings — the announcement text
+ * itself, verbatim. */
+export function kitDeliveryTextAr(kit: SummaryKit, caption: string): string {
+  const link = caption.includes(kit.applyUrl) ? '' : `${kit.applyUrl}\n`;
+  const post = kit.postText ? `\n\nنص إعلان الوظيفة:\n${kit.postText}` : '';
+  return `${link}لو الموقع طلب خطاب تقديم، انسخ النص ده:\n\n${kit.coverText}${post}`;
+}

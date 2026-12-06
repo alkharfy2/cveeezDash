@@ -10,7 +10,17 @@ export interface SummaryDeliveryEntry {
 }
 /** Caller has finished its reads. The durable pending marker and ack commit together. */
 export async function recordSummaryDelivery(db: Firestore, tx: Transaction, entryId: string, entry: SummaryDeliveryEntry, atMs: number) {
-  if (!entry.summaryId) return;
+  if (!entry.summaryId) {
+    // DECISIONS #83: an immediately delivered kit has no summary; validate the ack against the
+    // tailored record itself (only the entry carrying the kit's own PDF proves delivery).
+    if (!entry.kitApplicationId || !entry.document?.fileId || entry.kitDeliveryAtMs !== undefined) return;
+    const record = (await tx.get(db.doc(`sanad_tailored/${entry.kitApplicationId}`))).data() as
+      { convId?: string; status?: string; cv?: { fileId?: string } } | undefined;
+    if (!record || record.status !== 'ready' || (entry.convId && record.convId !== entry.convId)
+      || record.cv?.fileId !== entry.document.fileId) return;
+    tx.update(db.doc(`sanad_outbox/${entryId}`), { kitDeliveryPending: true, kitDeliveryAtMs: atMs });
+    return;
+  }
   const ref = db.doc(`sanad_summaries/${entry.summaryId}`);
   const summary = (await tx.get(ref)).data() as Summary | undefined;
   if (!summary || summary.status !== 'built' || summary.turnCommittedAtMs === undefined

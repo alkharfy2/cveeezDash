@@ -31,6 +31,7 @@ export interface FunnelTurnDeps {
   db: Firestore; blobStore: SanadBlobStore; env?: Record<string, string | undefined>; nowMs?: number;
   runtime?: SanadRuntime; moderatorActive?: () => Promise<boolean>;
   llm?: FunnelServicesContext['llm']; search?: FunnelServicesContext['search'];
+  prepare?: FunnelServicesContext['prepare'];
   renderMaster?: FunnelServicesContext['renderMaster'];
   gate?: FunnelServicesContext['gate'];
   gmail?: FunnelServicesContext['gmail'];
@@ -44,12 +45,13 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const runtime = deps.runtime ?? await getSanadRuntime(env);
   if (!runtime.enabled) return { status: 'disabled' };
   const nowMs = deps.nowMs ?? Date.now();
-  if (req.existingConvId && !['digest', 'summary', 'master_reminder', 'gmail_connected'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
+  if (req.existingConvId && !['digest', 'digest_delayed', 'summary', 'master_reminder', 'gmail_connected'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
   const existing = req.existingConvId ? (await conversationRef(deps.db, req.existingConvId).get()).data() as Conversation | undefined : undefined;
   if (req.existingConvId && (!existing || existing.transport !== req.transport)) throw new Error('Digest conversation missing');
   const convId = req.existingConvId ?? conversationIdFor(req.transport, req.chatKey, env);
   const numberHash = existing?.numberHash ?? numberHashFor(req.numberKey, env);
   const inboundId = req.input.kind === 'inbound' ? req.input.message.id : req.input.kind === 'digest' ? req.input.digestId
+    : req.input.kind === 'digest_delayed' ? `${req.input.digestId}:delayed`
     : req.input.kind === 'summary' ? `summary_${req.input.summaryId}`
       : req.input.kind === 'master_reminder' ? `master_${req.input.reminderId}` : null;
   if (inboundId !== null) validateInboundId(inboundId);
@@ -95,10 +97,11 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       ...(req.input.kind === 'expired' ? { expiryAtMs: req.input.atMs } : {}),
       ...(req.input.kind === 'activated' ? { activationId: req.input.activationId } : {}),
       ...(req.input.kind === 'digest' ? { digestId: req.input.digestId } : {}),
+      ...(req.input.kind === 'digest_delayed' ? { digestDelayedId: req.input.digestId } : {}),
       ...(req.input.kind === 'summary' ? { summaryId: req.input.summaryId } : {}),
       ...(req.input.kind === 'master_reminder' ? { masterReminder: req.input, reminderEnv: env } : {}),
       ...(req.gateway ? { gateway: req.gateway, replies: result.replies } : {}) });
-    if (req.input.kind === 'master_reminder' && !committed) result.replies = [];
+    if ((req.input.kind === 'master_reminder' || req.input.kind === 'digest_delayed') && !committed) result.replies = [];
   } catch (error) {
     try { await releaseLease(deps.db, convId, owner); }
     catch { sanadLog.error('funnel', 'lease release failed', { convId }); }

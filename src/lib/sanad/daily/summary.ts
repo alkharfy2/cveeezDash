@@ -6,7 +6,7 @@ import { cairoAt, isWorkingDay, nextCairoYmd } from '../alloc/config';
 import type { Allocation } from '../alloc/types';
 import { prepareApplication } from '../cv/application';
 import { runFunnelTurn } from '../funnel/runner';
-import { summaryGmailReconnectAr } from '../funnel/copy';
+import { kitPostText, summaryGmailReconnectAr } from '../funnel/copy';
 import { OAUTH, type GmailToken } from '../gmail/oauth';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
@@ -161,8 +161,10 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
               if (!listed?.contentHash || record.applicationId !== a.applicationId || record.status !== 'ready'
                 || record.convId !== convId || record.channel !== 'kit' || record.subjectId !== conv.subjectId
                 || record.approval?.contentHash !== record.contentHash || !record.cv || !record.kit) continue;
+              const postText = kitPostText((await db.doc(`sanad_postings/${a.sourcePostingId}`).get()).data());
               summary.kits.push({ ...await display(a, summary.kits.length + 1), fileId: record.cv.fileId, contentHash: record.contentHash,
-                coverText: record.kit.cover.text, applyUrl: record.kit.applyUrl });
+                coverText: record.kit.cover.text, applyUrl: record.kit.applyUrl,
+                ...(postText ? { postText } : {}) });
             }
             if (!canStart() || incompleteKits) continue; // Never publish partial kit content.
             // Approved emails still with the reviewers, and items the reviewers took out (K3).

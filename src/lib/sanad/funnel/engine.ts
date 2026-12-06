@@ -641,6 +641,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
 
+  // One construction for every kit delivery: the evening summary and the immediate
+  // approval-turn delivery (DECISIONS #83) send byte-identical document + cover replies.
+  const pushKitReplies = (kits: import('../daily/types').SummaryKit[]): void => {
+    for (const kit of kits) {
+      const caption = kitCaptionAr(kit, kit.n);
+      result.replies.push({ kind: 'document', fileId: kit.fileId, fileName: 'CV.pdf', mimeType: 'application/pdf',
+        caption, kitApplicationId: kit.applicationId });
+      result.replies.push({ kind: 'text', text: copy.kitDeliveryTextAr(kit, caption), kitApplicationId: kit.applicationId });
+    }
+  };
+
   if (input.kind === 'summary') {
     if (digestSkipReason(s) === null) {
       const summary = await service('summary', () => services.summary?.(input.summaryId) ?? null, null);
@@ -648,13 +659,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (summary.offers?.includes('autopilot') && !summary.weekly) s.autopilot = { status: 'off', onAtMs: null, offAtMs: null,
           consent: null, ...s.autopilot, offeredAtMs: now, offerSummaryId: input.summaryId };
         reply(copy.summaryTextAr(summary));
-        for (const kit of summary.kits) {
-          const caption = kitCaptionAr(kit, kit.n);
-          result.replies.push({ kind: 'document', fileId: kit.fileId, fileName: 'CV.pdf', mimeType: 'application/pdf',
-            caption, kitApplicationId: kit.applicationId });
-          result.replies.push({ kind: 'text', text: `${caption.includes(kit.applyUrl) ? '' : `${kit.applyUrl}\n`}لو الموقع طلب خطاب تقديم، انسخ النص ده:\n\n${kit.coverText}`,
-            kitApplicationId: kit.applicationId });
-        }
+        pushKitReplies(summary.kits);
       }
     }
     return finish();
@@ -669,6 +674,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (digestSkipReason(s) === null) {
       const items = await service('digestItems', () => services.digestItems?.(input.digestId) ?? null, null);
       if (items?.length) reply(copy.digestTextAr(items));
+    }
+    return finish();
+  }
+  if (input.kind === 'digest_delayed') {
+    if (digestSkipReason(s) === null) {
+      const delayed = await service('digestDelayed', () => services.digestDelayed?.(input.digestId) ?? false, false);
+      if (delayed) reply(copy.DIGEST_DELAYED_AR);
     }
     return finish();
   }
@@ -1071,7 +1083,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           if (!answer) { reply(copy.DAILY_REPLY_RETRY); break; }
           if (answer.kind === 'closed') { s.unknownCount = 0; reply(copy.DIGEST_CLOSED); }
           else if (answer.kind === 'clarify') await unknown(copy.DIGEST_CLARIFY);
-          else { s.unknownCount = 0; reply(copy.digestReplyAr(answer)); }
+          else { s.unknownCount = 0; reply(copy.digestReplyAr(answer));
+            // DECISIONS #83: kits approved in this reply are delivered in the same turn.
+            if (answer.approved.length) {
+              const kits = await service('approvedKits', () => services.approvedKits?.() ?? [], []);
+              if (kits.length) pushKitReplies(kits);
+            }
+          }
           break;
         }
         // Open daily lists and digest selections own their replies. Only their null/non-selection fallthrough

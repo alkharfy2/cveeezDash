@@ -207,6 +207,15 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
             await alertDailyStalled(deps, { ymd, convId, atMs: now(), reason: committed.reason, test: testAllocations,
               customerRef: stalledCustomerRef(convId, conv.gateway?.conversationId) });
           }
+          // DECISIONS #85: the customer hears about a translation stall once, not silence.
+          if (committed.reason === 'awaiting_translation') {
+            await runFunnelTurn({ db, blobStore: deps.blobStore, env: deps.env, nowMs: now(), runtime }, {
+              transport: conv.transport, existingConvId: convId, chatKey: '', numberKey: '',
+              input: { kind: 'digest_delayed', digestId: ref.id, atMs: now() },
+              ...(conv.gateway ? { gateway: { gatewayConversationId: conv.gateway.conversationId, session: conv.gateway.session,
+                workId: null, messageDocId: null, storedFileId: null } } : {}),
+            });
+          }
         } else counts.queued++;
       }
     }
