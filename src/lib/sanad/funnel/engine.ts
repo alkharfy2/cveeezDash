@@ -668,6 +668,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     return finish();
   }
+  if (input.kind === 'digest_delayed') {
+    if (digestSkipReason(s) === null) {
+      const delayed = await service('digestDelayed', () => services.digestDelayed?.(input.digestId) ?? false, false);
+      if (delayed) reply(copy.DIGEST_DELAYED_AR);
+    }
+    return finish();
+  }
   if (input.kind === 'gmail_connected') {
     if (digestSkipReason(s) === null) reply(copy.gmailConnectedAr(input.email));
     return finish();

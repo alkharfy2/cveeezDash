@@ -88,6 +88,11 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     replyToDaily: (text, inboundAtMs, inboundId, quotedRef) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, quotedRef, env }),
     digestItems: digestId => digestItemsForTurn(db, convId, digestId, nowMs),
     replyToDigest: (selection, inboundAtMs, quotedRef) => replyToDigest(db, convId, selection, { nowMs, inboundAtMs, quotedRef }),
+    digestDelayed: async digestId => {
+      const digest = (await db.doc(`sanad_digests/${digestId}`).get()).data() as Digest | undefined;
+      return !!digest && digest.convId === convId && digest.subjectId === subjectId
+        && digest.status === 'skipped' && digest.reason === 'awaiting_translation';
+    },
     approvedKits: () => approvedKitsForTurn(db, convId, { nowMs, subjectId,
       prepare: allocId => (ctx.prepare ?? prepareApplication)({ db, blobStore, env, providers: providersFor('paid') }, { allocId, nowMs }) }),
     ...masterServices(ctx, () => ({ providers: providersFor('paid'), readFile, env,

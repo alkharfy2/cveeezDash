@@ -275,6 +275,8 @@ export type FunnelInput =
   | { kind: 'master_reminder'; reminderId: string; hash: string; version: number; atMs: number }
   | { kind: 'summary'; summaryId: string; atMs: number }
   | { kind: 'digest'; digestId: string; atMs: number }
+  /** DECISIONS #83: the day's digest was skipped for the master-translation review; tell the customer once. */
+  | { kind: 'digest_delayed'; digestId: string; atMs: number }
   /** Phase C: the customer just finished the Gmail OAuth flow (callback). A reply to their own action. */
   | { kind: 'gmail_connected'; email: string; atMs: number }
   | { kind: 'inbound'; message: InboundMessage; /** Transport says the chat started from a CVeeez ad. */ adLead: boolean }
@@ -396,6 +398,8 @@ export interface FunnelServices {
   replyToDigest?(selection: import('../daily/types').DigestSelection, inboundAtMs: number, quotedRef?: string): Promise<import('../daily/types').DigestReply>;
   /** DECISIONS #81: kits approved in the current digest turn, ready for immediate delivery. */
   approvedKits?(): Promise<import('../daily/types').SummaryKit[]>;
+  /** DECISIONS #83: confirms this conversation's digest is stalled on the translation review. */
+  digestDelayed?(digestId: string): Promise<boolean>;
   buildMaster(opts: { pool: 'paid'; dataClass: 'customer' | 'public';
     /** A recovered source extracted in this same, not-yet-committed turn. */
     source?: CvPart[];

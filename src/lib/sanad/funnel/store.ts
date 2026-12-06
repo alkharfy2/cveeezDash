@@ -109,6 +109,7 @@ export async function commitTurn(db: Firestore, input: {
   expiryAtMs?: number;
   activationId?: string;
   digestId?: string;
+  digestDelayedId?: string;
   summaryId?: string;
   masterReminder?: { reminderId: string; hash: string; version: number };
   reminderEnv?: Record<string, string | undefined>;
@@ -208,6 +209,22 @@ export async function commitTurn(db: Firestore, input: {
       // Approval/control changes can race the turn lease. Never restore an older question/state.
       input.state = doc.state;
     }
+    // DECISIONS #83: the translation-delay notice is claimed atomically, once per digest, and
+    // only while the committed digest is still skipped for the translation review.
+    const delayedRef = input.digestDelayedId ? db.collection('sanad_digest_delay_notices').doc(input.digestDelayedId) : null;
+    let delayedAllowed = false;
+    if (delayedRef && input.digestDelayedId) {
+      const [old, delayedDigest] = await tx.getAll(delayedRef, db.collection('sanad_digests').doc(input.digestDelayedId));
+      const d = delayedDigest.data() as Digest | undefined;
+      const g = gatewayDoc?.data();
+      delayedAllowed = !old.exists && !!d && d.convId === input.convId && d.subjectId === doc.subjectId
+        && d.status === 'skipped' && d.reason === 'awaiting_translation' && !doc.purge && digestSkipReason(doc.state) === null
+        && !(g && (g.sanad?.owner !== 'sanad' || g.optedOut || g.sanad?.stopped || g.sanad?.stopRequestedAtMs != null
+          || g.sanad?.stopInboundAtMs != null || g.sanad?.erasureRequestedAtMs != null || g.sanad?.erasureInboundAtMs != null))
+        && !!(input.replies?.length || input.transcript.some(e => e.dir === 'out'));
+      if (!delayedAllowed) { input.replies = []; input.transcript = []; }
+      input.state = doc.state;
+    }
     const deliverInSim = digestRef && digest && !digestReason && doc.transport === 'sim' && digest.deliveredAtMs === undefined;
     if (gatewayRef && !gatewayDoc?.exists) throw new Error('GatewayConversationMissing');
     if (deliverInSim) await recordDigestDelivery(db, tx, input.digestId!, input.nowMs);
@@ -216,6 +233,10 @@ export async function commitTurn(db: Firestore, input: {
     if (summaryRef && summary) tx.update(summaryRef, { turnCommittedAtMs: input.nowMs,
       ...(!summaryReason && doc.transport === 'sim' && summary.deliveredAtMs === undefined ? { deliveredAtMs: input.nowMs } : {}),
       ...(summaryReason ? { status: 'skipped', reason: summaryReason } : {}) });
+    if (delayedAllowed && delayedRef && input.digestDelayedId) {
+      tx.create(delayedRef, { convId: input.convId, subjectId: doc.subjectId, digestId: input.digestDelayedId, createdAtMs: input.nowMs,
+        ...(doc.transport === 'sim' ? { sentAtMs: input.nowMs } : {}) });
+    }
     if (reminderAllowed && reminderRef && reminderVersionRef && reminder) {
       tx.create(reminderRef, { convId: input.convId, subjectId: doc.subjectId, ymd: businessYmd(input.nowMs),
         hash: reminder.hash, version: reminder.version, createdAtMs: input.nowMs,
@@ -260,7 +281,7 @@ export async function commitTurn(db: Firestore, input: {
         tx.create(db.collection('sanad_outbox')
           .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {
           convId: input.convId, transport: 'gateway', session: input.gateway!.session,
-          gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId || reminder ? 'proactive' : 'reply',
+          gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId || reminder || input.digestDelayedId ? 'proactive' : 'reply',
           ...(input.digestId ? { digestId: input.digestId } : {}),
           ...(input.summaryId ? { summaryId: input.summaryId } : {}),
           ...(reminder ? { masterReminderId: reminder.reminderId } : {}),
@@ -286,7 +307,7 @@ export async function commitTurn(db: Firestore, input: {
       ...(input.rotateSubject ? { subjectId: newSubjectId(), revokedSubjects: [...new Set([...doc.revokedSubjects, doc.subjectId])],
         purge: { dueAtMs: input.nowMs, reason: 'erasure' } } : {}),
     });
-    if (input.inboundId !== null && (!reminder || reminderAllowed)) tx.set(ref.collection('inbound').doc(input.inboundId), { atMs: input.nowMs });
+    if (input.inboundId !== null && (!reminder || reminderAllowed) && (!input.digestDelayedId || delayedAllowed)) tx.set(ref.collection('inbound').doc(input.inboundId), { atMs: input.nowMs });
     entries.forEach((entry, index) => {
       const seq = doc.seq + index + 1;
       tx.create(ref.collection('messages').doc(String(seq).padStart(8, '0')), { ...entry, seq });
@@ -298,7 +319,7 @@ export async function commitTurn(db: Firestore, input: {
       { ...input.handoff, convId: input.convId, transport: doc.transport, status: 'pending' });
     input.events.forEach((event, eventIndex) => tx.create(db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).doc(),
       { ...event, convId: input.convId, transport: doc.transport, turnSeq: doc.seq + 1, eventIndex }));
-    return !reminder || reminderAllowed;
+    return (!reminder || reminderAllowed) && (!input.digestDelayedId || delayedAllowed);
   });
 }
 export async function readTranscript(db: Firestore, convId: string, limit = 300): Promise<TranscriptMessage[]> {
