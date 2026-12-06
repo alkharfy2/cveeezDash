@@ -9,6 +9,7 @@ import { emailDomain, normalizeEmail } from '../jobs/verify';
 import { readDailyConfig } from './config';
 import type { TailoredRecord } from '../cv/application';
 import type { Digest, DigestItem, DigestReply, DigestSelection, SummaryKit } from './types';
+import { kitPostText } from '../funnel/copy';
 
 export const DIGESTS = 'sanad_digests';
 export interface BounceClarify {
@@ -153,10 +154,13 @@ export async function approvedKitsForTurn(db: Firestore, convId: string, opts: {
       .where('convId', '==', convId).where('kitApplicationId', '==', a.applicationId).get();
     if (queued.docs.some(d => { const e = d.data();
       return e.kitDeliveryPending === true || ['queued', 'sending', 'sent', 'dry_run'].includes(e.status); })) continue;
+    const post = (await db.doc(`sanad_postings/${a.sourcePostingId}`).get()).data();
+    const postText = kitPostText(post);
     kits.push({ n: listed.n, allocId: a.allocId, applicationId: a.applicationId, title: listed.title,
       employerLabel: listed.employerLabel, ...(a.scope === 'test' ? { test: true as const } : {}),
       fileId: record.cv.fileId, contentHash: record.contentHash,
-      coverText: record.kit.cover.text, applyUrl: record.kit.applyUrl });
+      coverText: record.kit.cover.text, applyUrl: record.kit.applyUrl,
+      ...(postText ? { postText } : {}) });
   }
   return kits;
 }
