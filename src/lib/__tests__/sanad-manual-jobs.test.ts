@@ -31,7 +31,7 @@ assert.equal(withoutLink.split('\n')[1], '3. 📎 تقدّم بنفسك — مح
 console.log('✓ (أ) digest items carry applyUrl for kits only and the morning list renders the link line');
 
 // ── (ج) Telegram post text rides with the kit delivery ───────────────────────
-const postText = copy.kitPostText({ source: 'telegram', description: '  مطلوب محاسب خبرة 3 سنين.\nللتقديم ابعت واتساب على 01001234567  ' });
+const postText = copy.kitPostText({ source: 'telegram', description: '  مطلوب محاسب خبرة 3 سنين.\nللتقديم ابعت واتساب على 01001234567  ' })!;
 assert.equal(postText, 'مطلوب محاسب خبرة 3 سنين.\nللتقديم ابعت واتساب على 01001234567', 'telegram post text is the stored description, trimmed');
 assert.equal(copy.kitPostText({ source: 'bayt', description: 'نص' }), undefined, 'non-telegram postings carry no post text');
 assert.equal(copy.kitPostText({ source: 'telegram', description: '   ' }), undefined, 'an empty telegram description carries nothing');

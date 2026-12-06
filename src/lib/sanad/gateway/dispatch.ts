@@ -18,6 +18,7 @@ import { businessYmd } from '@/lib/tz';
 import { applyKitDelivery, recordSummaryDelivery } from '../daily/summary-delivery';
 import { readCustomerKill } from '../safety/kill';
 import type { Summary } from '../daily/types';
+import type { FunnelState } from '../funnel/types';
 import type { Allocation } from '../alloc/types';
 import type { TailoredRecord } from '../cv/application';
 import { storedMasterDoc } from '../cv/store';
@@ -242,16 +243,39 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const digest = digestRef ? (await tx.get(digestRef)).data() : null;
             if (!reason && entry.kitApplicationId) {
               const kit = entry.summaryId ? (digest as Summary | null)?.kits?.find(k => k.applicationId === entry.kitApplicationId) : undefined;
-              const [allocation, tailored, conv] = kit ? await tx.getAll(db.doc(`sanad_allocations/${kit.allocId}`),
-                db.doc(`sanad_tailored/${kit.applicationId}`), db.doc(`sanad_conversations/${entry.convId}`)) : [];
-              const a = allocation?.data() as Allocation | undefined, record = tailored?.data() as TailoredRecord | undefined;
-              if (!kit || digest?.convId !== entry.convId || digest?.subjectId !== conv?.data()?.subjectId
-                || a?.convId !== entry.convId || a?.applicationId !== kit.applicationId || a.channel !== 'kit'
-                || (a.state !== 'reserved' && (!!entry.document || a.state !== 'delivered'))
-                || (a.state === 'reserved' && (a.deliverDeadlineMs == null || a.deliverDeadlineMs <= deps.now()))
-                || record?.applicationId !== kit.applicationId || record.convId !== entry.convId || record.subjectId !== digest?.subjectId
-                || record.status !== 'ready' || record.contentHash !== kit.contentHash || record.approval?.contentHash !== kit.contentHash
-                || record.review?.verdict === 'rejected') reason = 'kit_unavailable';
+              if (entry.summaryId) {
+                const [allocation, tailored, conv] = kit ? await tx.getAll(db.doc(`sanad_allocations/${kit.allocId}`),
+                  db.doc(`sanad_tailored/${kit.applicationId}`), db.doc(`sanad_conversations/${entry.convId}`)) : [];
+                const a = allocation?.data() as Allocation | undefined, record = tailored?.data() as TailoredRecord | undefined;
+                if (!kit || digest?.convId !== entry.convId || digest?.subjectId !== conv?.data()?.subjectId
+                  || a?.convId !== entry.convId || a?.applicationId !== kit.applicationId || a.channel !== 'kit'
+                  || (a.state !== 'reserved' && (!!entry.document || a.state !== 'delivered'))
+                  || (a.state === 'reserved' && (a.deliverDeadlineMs == null || a.deliverDeadlineMs <= deps.now()))
+                  || record?.applicationId !== kit.applicationId || record.convId !== entry.convId || record.subjectId !== digest?.subjectId
+                  || record.status !== 'ready' || record.contentHash !== kit.contentHash || record.approval?.contentHash !== kit.contentHash
+                  || record.review?.verdict === 'rejected') reason = 'kit_unavailable';
+              } else {
+                // DECISIONS #81: an immediately delivered kit has no summary; validate it against
+                // its allocation and tailored record directly, under the same gates.
+                const allocSnap = await tx.get(db.collection('sanad_allocations')
+                  .where('applicationId', '==', entry.kitApplicationId).limit(1));
+                const a = allocSnap.docs[0]?.data() as Allocation | undefined;
+                const [tailored, conv] = a ? await tx.getAll(db.doc(`sanad_tailored/${entry.kitApplicationId}`),
+                  db.doc(`sanad_conversations/${entry.convId}`)) : [];
+                const record = tailored?.data() as TailoredRecord | undefined;
+                const daily = await readDailyConfig(db, tx);
+                const st = conv?.data()?.state as FunnelState | undefined;
+                if (!a || a.convId !== entry.convId || a.channel !== 'kit'
+                  || (a.state !== 'reserved' && (!!entry.document || a.state !== 'delivered'))
+                  || (a.state === 'reserved' && (a.deliverDeadlineMs == null || a.deliverDeadlineMs <= deps.now()))
+                  || !daily.enabled
+                  || record?.applicationId !== entry.kitApplicationId || record.convId !== entry.convId
+                  || record.subjectId !== conv?.data()?.subjectId || record.status !== 'ready'
+                  || record.approval?.contentHash !== record.contentHash || record.review?.verdict === 'rejected'
+                  || (entry.document && record.cv?.fileId !== entry.document.fileId)
+                  || !st || st.owner !== 'sanad' || st.stage !== 'active' || st.stoppedAtMs != null
+                  || st.erasureRequestedAtMs != null || st.expiredAtMs != null) reason = 'kit_unavailable';
+              }
             }
             if (!reason && digestRef) {
               const daily = await readDailyConfig(db, tx);
@@ -449,7 +473,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
           const delivered = early ? ackStateFromIndex(early).ack : undefined;
           if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
-          if (entry.summaryId && delivered && delivered.level >= 2) await recordSummaryDelivery(db, tx, entry.id, entry, delivered.atMs);
+          if ((entry.summaryId || entry.kitApplicationId) && delivered && delivered.level >= 2) await recordSummaryDelivery(db, tx, entry.id, entry, delivered.atMs);
           if (entry.masterReminderId) tx.update(db.collection(MASTER_REMINDERS).doc(entry.masterReminderId), { sentAtMs: deps.now() });
           // Keep only the opaque message key on the list. Kit follow-ups are not the numbered summary.
           const listRef = entry.digestId ? db.doc(`sanad_digests/${entry.digestId}`)

@@ -394,6 +394,8 @@ export interface FunnelServices {
   replyToDaily?(text: string, inboundAtMs: number, inboundId: string, quotedRef?: string): Promise<import('../daily/replies').DailyReply | null>;
   digestItems?(digestId: string): Promise<import('../daily/types').DigestItem[] | null>;
   replyToDigest?(selection: import('../daily/types').DigestSelection, inboundAtMs: number, quotedRef?: string): Promise<import('../daily/types').DigestReply>;
+  /** DECISIONS #81: kits approved in the current digest turn, ready for immediate delivery. */
+  approvedKits?(): Promise<import('../daily/types').SummaryKit[]>;
   buildMaster(opts: { pool: 'paid'; dataClass: 'customer' | 'public';
     /** A recovered source extracted in this same, not-yet-committed turn. */
     source?: CvPart[];

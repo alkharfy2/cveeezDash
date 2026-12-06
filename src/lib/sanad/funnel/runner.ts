@@ -31,6 +31,7 @@ export interface FunnelTurnDeps {
   db: Firestore; blobStore: SanadBlobStore; env?: Record<string, string | undefined>; nowMs?: number;
   runtime?: SanadRuntime; moderatorActive?: () => Promise<boolean>;
   llm?: FunnelServicesContext['llm']; search?: FunnelServicesContext['search'];
+  prepare?: FunnelServicesContext['prepare'];
   renderMaster?: FunnelServicesContext['renderMaster'];
   gate?: FunnelServicesContext['gate'];
   gmail?: FunnelServicesContext['gmail'];

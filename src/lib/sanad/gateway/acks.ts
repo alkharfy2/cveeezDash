@@ -79,7 +79,7 @@ export async function recordSanadAck(deps: { db: Firestore; env?: Record<string,
     const next = mergeAckIndex(current, input.session, incoming);
     const delivery = entry ? mergeSanadAck(entry, incoming).ack : undefined;
     if (entry?.digestId && delivery && delivery.level >= 2) await recordDigestDelivery(deps.db, tx, entry.digestId, delivery.atMs);
-    if (entry?.summaryId && entryRef && delivery && delivery.level >= 2) await recordSummaryDelivery(deps.db, tx, entryRef.id, entry, delivery.atMs);
+    if ((entry?.summaryId || entry?.kitApplicationId) && entryRef && delivery && delivery.level >= 2) await recordSummaryDelivery(deps.db, tx, entryRef.id, entry, delivery.atMs);
     if (entryRef && entry) {
       const merged = mergeSanadAck(entry, incoming);
       if (merged !== entry) tx.update(entryRef, { ...(merged.ack ? { ack: merged.ack } : {}),

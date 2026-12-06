@@ -13,7 +13,9 @@ import { buildFreePreview, type PreviewDeps } from './preview';
 import type { FunnelServices } from './types';
 import { masterServices, type MasterRenderer } from './master-services';
 import { extractPopplerText } from '../cv/pdf-poppler';
-import { digestItemsForTurn, replyToDigest } from '../daily/store';
+import { approvedKitsForTurn, digestItemsForTurn, replyToDigest } from '../daily/store';
+import { prepareApplication } from '../cv/application';
+import type { Digest } from '../daily/types';
 import { summaryForTurn } from '../daily/summary-store';
 import { replyToDaily } from '../daily/replies';
 import { readNextDigestAt } from '../daily/config';
@@ -38,6 +40,8 @@ export interface FunnelServicesContext {
   gmail?: GmailConfig | null;
   /** The runner's currently held turn lease, used only to issue the same-turn consent link. */
   turnLeaseOwner?: string;
+  /** Test seam for application preparation (the stored-record fake in emulator fixtures). */
+  prepare?: typeof prepareApplication;
 }
 export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices {
   const { db, env, nowMs, convId, numberHash, subjectId, blobStore } = ctx;
@@ -84,6 +88,8 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     replyToDaily: (text, inboundAtMs, inboundId, quotedRef) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, quotedRef, env }),
     digestItems: digestId => digestItemsForTurn(db, convId, digestId, nowMs),
     replyToDigest: (selection, inboundAtMs, quotedRef) => replyToDigest(db, convId, selection, { nowMs, inboundAtMs, quotedRef }),
+    approvedKits: () => approvedKitsForTurn(db, convId, { nowMs, subjectId,
+      prepare: allocId => (ctx.prepare ?? prepareApplication)({ db, blobStore, env, providers: providersFor('paid') }, { allocId, nowMs }) }),
     ...masterServices(ctx, () => ({ providers: providersFor('paid'), readFile, env,
       pdfSourceText: bytes => extractPopplerText(bytes, { env }) })),
     recordForward: input => forwards.recordForward({ db, env, nowMs, convId, numberHash,

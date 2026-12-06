@@ -252,3 +252,24 @@ export function summaryTextAr(summary: Summary): string {
 }
 export const MASTER_APPROVAL_REMINDER = 'لسه مستني موافقتك على الـ CV اللي بعتهولك علشان أبدأ أبعتلك وظايف 🙏\nابعت 1️⃣ لو تمام أو 2️⃣ لو عايز تعدّل حاجة.';
 
+/** DECISIONS #83: sent once when the day's list is stalled on the master-translation review.
+ * The owner is reviewing this wording; change it here only. It promises no job, salary or interview. */
+export const DIGEST_DELAYED_AR = 'معلش 🙏 قايمة وظايف النهارده اتأخرت لأننا لسه بنراجع ترجمة سيرتك الذاتية. أول ما الترجمة تتعتمد هنجهّزلك قايمة جديدة ونبعتها لك. مفيش حاجة مطلوبة منك دلوقتي.';
+
+/** DECISIONS #82: only a Telegram posting's stored text is the apply route itself (the post is
+ * the announcement); other sources already carry a real apply link. Capped so one long post
+ * cannot flood the chat. */
+export function kitPostText(posting: { source?: unknown; description?: unknown } | undefined): string | undefined {
+  if (!posting || posting.source !== 'telegram' || typeof posting.description !== 'string') return undefined;
+  const text = posting.description.trim();
+  return text ? text.slice(0, 2000) : undefined;
+}
+
+/** The follow-up message that rides with a delivered kit: the apply link when the caption does
+ * not already carry it, the cover letter, and — for Telegram postings — the announcement text
+ * itself, verbatim. */
+export function kitDeliveryTextAr(kit: SummaryKit, caption: string): string {
+  const link = caption.includes(kit.applyUrl) ? '' : `${kit.applyUrl}\n`;
+  const post = kit.postText ? `\n\nنص إعلان الوظيفة:\n${kit.postText}` : '';
+  return `${link}لو الموقع طلب خطاب تقديم، انسخ النص ده:\n\n${kit.coverText}${post}`;
+}

@@ -696,10 +696,10 @@ async function main() {
     await ackEntry(f, pdfEntry.id);
     const delivered = await f.allocation(x.a.allocId);
     assert.equal(delivered.state, 'delivered', 'the PDF ack marks the allocation delivered in the same flow');
-    assert.equal(delivered.deliveryChannel, 'kit');
+    assert.equal(delivered.deliveryRef, pdfEntry.id);
 
-    const summaries = await f.summaries();
-    const summary = summaries.find(s => s.convId === x.convId)!;
+    await f.summaries();
+    const summary = await f.summary(x.convId);
     assert(summary, 'the evening summary still builds for the conversation');
     assert(!summary.kits.some(k => k.applicationId === x.a.applicationId), 'a delivered kit never reappears in the summary');
   });
