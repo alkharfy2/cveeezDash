@@ -190,6 +190,8 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     const id = allocationIdFor(scope, input.convId, input.vacancyId), prior = await readAllocation(db, tx, id);
     if (prior && prior.state !== 'released') return { status: 'already', allocId: id, version: prior.version };
     if (prior && !isReofferable(prior.releaseReason)) return refused('final_release');
+    // DECISIONS #84: a kit released undelivered may be re-offered once; the second time is final.
+    if (prior && prior.channel === 'kit' && prior.releaseReason === 'kit_undelivered' && (prior.kitReoffers ?? 0) >= 1) return refused('final_release');
     const conversation = (await tx.get(db.doc(`sanad_conversations/${input.convId}`))).data();
     const state = conversation?.state as FunnelState | undefined;
     if (!funnelAllows(state)) return refused('funnel_inactive');
@@ -232,6 +234,7 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
       digestDeliveredAtMs: null, approvedAtMs: null, approvalMode: null, authorisedAtMs: null,
       authFence: prior?.authFence ?? 0, authLeaseUntilMs: null, authOwner: null, consumedAtMs: null, sendRef: null,
       deliveredAtMs: null, deliveryRef: null, submission: null, outcomes: {}, needsReview: false,
+      kitReoffers: (prior?.kitReoffers ?? 0) + (prior?.releaseReason === 'kit_undelivered' ? 1 : 0),
       releasedAtMs: null, releaseReason: null, history: historyFor(prior ?? { history: [] }, { state: 'reserved', atMs: now, by: input.runId ?? 'allocator' }),
       createdAtMs: prior?.createdAtMs ?? now, updatedAtMs: now,
     };
