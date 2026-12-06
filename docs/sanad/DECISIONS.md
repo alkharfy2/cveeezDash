@@ -281,6 +281,17 @@ The reviews are in `reviews/{c1,j1-codex-a,j1-codex-b,k1}-codex.md`. Claude chec
 | 77 | Daily-list stalls (owner, 2026-12-03) | The owner gets a WhatsApp alert when a subscriber’s daily list stops for a system reason, including preparation failures: once per subscriber per day. An allocation run still incomplete 60 minutes after the digest time alerts once per day for the whole run. No alerts for an empty job market, customer/staff choices, simulations, disabled/killed runtime or dry runs. | Three working days of silent dogfood stalls. |
 | 78 | Missing daily-list watchdog (owner, 2026-12-03, «أ») | At the configured digest time + **60 minutes**, a subscriber with today's reserved (not released) allocations and no digest document gets «قايمة النهارده ماطلعتش …» with reason `digest_missing`. Shares #77's once-per-subscriber-per-day claim and owner WhatsApp path, working-day/holiday, test-scope and runtime exclusions. Uses bounded allocation pages and point reads. | A preparation-budget loop could return `partial` on every tick without a skip or failure, leaving #77 silent. |
 
+## Round 16, 2026-12-06 (owner decisions — manual «تقدّم بنفسك» jobs)
+
+| # | Topic | Decision | Why |
+|---|---|---|---|
+| 79 | Manual-jobs fix execution | **Owner approved executing the fix inside worktree `muse/sanad-manual-jobs`** (from origin/main), local commits only, no push/deploy/merge. | The diagnosis showed the apply link and the tailored CV both exist, but reach the customer only in the evening summary, after approval. |
+| 80 | (أ) Apply link in the morning list | **Kit items in the morning digest show their apply link** («🔗 لينك التقديم») in the list itself. Email items are unchanged. | The customer was asked to approve a «تقدّم بنفسك» item without seeing where it leads. |
+| 81 | (ب) Immediate kit delivery on approval | **When the customer approves a kit item, its PDF + link are sent in the same turn**; the delivery ack marks the allocation delivered, and the evening summary never repeats a delivered kit. | Waiting until 19:00 for a file the customer already approved loses the morning. |
+| 82 | (ج) Telegram post text with the kit | **Telegram-sourced kits include the stored post text** (the apply instructions/contacts as published, capped at 2000 chars) with the delivery. | A Telegram kit's link is the post itself; the post text is the actual apply route. |
+| 83 | (د) Translation stall notice | **Master translation stays a human/Sanad gate**, but a customer whose list is stalled by `awaiting_translation` now gets one delay message per day instead of silence (wording in funnel copy `DIGEST_DELAYED_AR`, owner reviewing). **Not changed:** the `ack_timeout` release of stalled allocations — it is load-bearing (it returns the day's slot; holding the allocation would bar the job from every later digest and keep the slot from others). This sub-part of the original request is documented here as a noted conflict, not implemented. | The customer waited all day with no list and no word; the release behaviour is deliberate design. |
+| 84 | (هـ) One re-offer for unapproved kits | **A kit released undelivered (`kit_undelivered`) may be re-offered once** the next day, with its link shown in the list; a second undelivered release is final (`final_release`). | One missed evening should not kill a good job; endless re-offers would spam. |
+
 ## Still open
 
 1. The missing attendance session (side finding above).
