@@ -652,5 +652,56 @@ async function main() {
     assert.equal((await f.db.collection('sanad_bounce_reports').where('convId', '==', x.convId).get()).size, 0);
     assert((await f.db.doc(`sanad_suppressed_inboxes/${x.a.inboxKey}`).get()).exists);
   });
+  // (ب)+(ج) DECISIONS #81/#82: an approved kit is delivered in the approval turn itself — PDF and
+  // link ride the customer's reply, the ack marks the allocation delivered, and the evening
+  // summary never repeats it.
+  await scenario('approved kit is delivered in the approval turn and never repeated by the summary', async f => {
+    const x = await f.offer(undefined, false, 'kit');
+    await f.db.doc(`sanad_postings/${x.a.sourcePostingId}`).update({ source: 'telegram',
+      description: 'مطلوب محاسب خبرة 3 سنين. للتقديم ابعت سيرتك على واتساب 01001234567' });
+    const approve = (atMs: number, inboundId: string) => runFunnelTurn({ db: f.db, blobStore: f.blobStore, env,
+      runtime, nowMs: atMs, prepare: f.deps.prepare },
+      { transport: 'gateway', chatKey: x.chatKey, numberKey: x.numberKey, gateway: x.gateway,
+        input: { kind: 'inbound', adLead: false, message: { id: inboundId, atMs, kind: 'text', text: '1', file: null } } });
+    const turn = await approve(f.start + 30 * 60_000, 'mj-approve-1');
+    assert.equal(turn.status, 'ok');
+    if (turn.status !== 'ok') return;
+    const docReply = turn.replies.find(reply => reply.kind === 'document');
+    assert(docReply?.kind === 'document' && docReply.kitApplicationId === x.a.applicationId, 'the approval turn carries the kit document');
+    const coverReply = turn.replies.find(reply => reply.kind === 'text' && reply.kitApplicationId === x.a.applicationId);
+    assert(coverReply?.kind === 'text' && coverReply.text.includes('https://example.test/apply'), 'the cover text carries the apply link');
+    assert(coverReply.kind === 'text' && coverReply.text.includes('مطلوب محاسب خبرة 3 سنين'), 'the telegram post text rides with the kit (ج)');
+    const kitEntries = async () => (await f.db.collection('sanad_outbox').where('convId', '==', x.convId)
+      .where('kitApplicationId', '==', x.a.applicationId).get()).docs;
+    let queued = await kitEntries();
+    assert.equal(queued.length, 2, 'document and cover text are queued once');
+    assert(queued.every(d => !d.data().summaryId), 'immediate kit entries are not bound to a summary');
+
+    const again = await approve(f.start + 35 * 60_000, 'mj-approve-2');
+    assert(again.status === 'ok' && !again.replies.some(reply => reply.kind === 'document'), 'a duplicate approval sends nothing twice');
+    queued = await kitEntries();
+    assert.equal(queued.length, 2, 'the outbox still holds exactly one kit delivery');
+
+    let serial = 0;
+    const fakeSend = async (_session: string, _address: string, _payload: unknown, beforeSend: () => Promise<boolean>) => {
+      assert(await beforeSend()); return `synthetic-mj-${++serial}`;
+    };
+    const deps: DispatchDeps = { ...f.dispatch(), blobStore: f.blobStore, runtimeFresh: async () => ({ ...runtime, dryRun: false }),
+      claimSlot: async () => ({ allowed: true, reason: 'ok' }), send: fakeSend, sendFile: fakeSend };
+    const dispatched = await dispatchSanadOutbox(deps, { gatewayConversationId: x.gatewayId });
+    assert.equal(dispatched.sent, 3, 'approval text, kit document and cover text all send');
+    const pdfEntry = queued.find(d => d.data().document)!, coverEntry = queued.find(d => !d.data().document)!;
+    await ackEntry(f, coverEntry.id);
+    assert.equal((await f.allocation(x.a.allocId)).state, 'reserved', 'the cover text alone never proves kit delivery');
+    await ackEntry(f, pdfEntry.id);
+    const delivered = await f.allocation(x.a.allocId);
+    assert.equal(delivered.state, 'delivered', 'the PDF ack marks the allocation delivered in the same flow');
+    assert.equal(delivered.deliveryChannel, 'kit');
+
+    const summaries = await f.summaries();
+    const summary = summaries.find(s => s.convId === x.convId)!;
+    assert(summary, 'the evening summary still builds for the conversation');
+    assert(!summary.kits.some(k => k.applicationId === x.a.applicationId), 'a delivered kit never reappears in the summary');
+  });
 }
 main().catch(() => { console.error('Daily summary emulator suite failed'); process.exitCode = 1; });
