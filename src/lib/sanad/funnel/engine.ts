@@ -88,6 +88,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     return result;
   }
+  // B16 (revised after the owner-review regression): entitlement rests on the paid record and
+  // the fenced 'expired' input ONLY — never on s.paid.endsAtMs. That field is written solely by
+  // the 'activated' input, while guarantee/free extensions (plans/expire.ts, plans/store.ts)
+  // move the subscription's endsAtMs in sanad_subscriptions without any funnel turn, so the
+  // funnel-side value goes stale the moment an extension lands and a still-active subscriber
+  // was paywalled mid-extension. Expiry reaches this engine through deliverExpiryTurn's fenced
+  // 'expired' input, and the sending side re-checks the subscription record independently.
   const entitled = () => !!s.paid && !s.expiredAtMs;
   const pool = entitled() ? 'paid' : 'free';
   const dataClass = s.synthetic ? 'public' : 'customer';
@@ -580,7 +587,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (input.kind === 'activated') {
     if (s.paid?.activationId === input.activationId || s.stage === 'erased' || s.stage === 'stopped') return finish();
     const renewal = s.paid !== null;
-    s.paid = { activationId: input.activationId, atMs: now, by: input.by };
+    s.paid = { activationId: input.activationId, atMs: now, by: input.by, endsAtMs: input.endsAtMs ?? null };
     s.expiredAtMs = null; s.expiryNoticeAtMs = null;
     s.owner = 'sanad'; s.handoff = null; s.awaiting = null; s.unknownCount = 0;
     s.payment = null;
@@ -592,7 +599,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
   if (input.kind === 'expired') {
-    if (!entitled()) return finish();
+    // Record expiry for any paid record not already expired — the 'expired' input is the one
+    // authoritative expiry signal for the funnel (see the entitled() note above).
+    if (!s.paid || s.expiredAtMs) return finish();
     s.expiredAtMs = now; s.awaiting = null; event('expired');
     // STOP and erasure are control barriers: expiry records itself but never lifts them.
     if (s.owner === 'sanad' && s.stage !== 'stopped' && s.stage !== 'erased') go('paywall');

@@ -94,11 +94,15 @@ async function main() {
   console.log('✓ B6 table: drop / hold / kit / needs-approval / auto, with every reason logged');
 
   // ── Apply links are validated, never fetched ──
-  for (const ok of ['https://wuzzuf.net/jobs/p/abc', 'http://careers.acme-eg.com/apply']) assert.equal(isValidApplyUrl(ok), true, ok);
-  for (const bad of ['javascript:alert(1)', 'file:///etc/passwd', 'https://localhost/x', 'http://127.0.0.1/x', 'http://[::1]/x', 'https://intranet/x', 'not a url', '', null]) {
+  for (const ok of ['https://wuzzuf.net/jobs/p/abc', 'https://careers.acme-eg.com/apply']) assert.equal(isValidApplyUrl(ok), true, ok);
+  for (const bad of ['javascript:alert(1)', 'file:///etc/passwd', 'https://localhost/x', 'http://127.0.0.1/x', 'http://[::1]/x', 'https://intranet/x', 'not a url', '', null,
+    // B15: plain http, embedded credentials and URL shorteners are refused — the customer is
+    // handed the link in the kit, so its destination must be visible and transport-encrypted.
+    'http://careers.acme-eg.com/apply', 'https://user:pass@careers.acme-eg.com/apply', 'https://user@careers.acme-eg.com/apply',
+    'https://bit.ly/3abcDEF', 'https://tinyurl.com/abc123', 'https://t.co/xyz', 'https://sub.bit.ly/abc']) {
     assert.equal(isValidApplyUrl(bad as string), false, String(bad));
   }
-  console.log('✓ apply links: http(s) + real hostname only; IPs, localhost and other schemes refused');
+  console.log('✓ apply links: https + real hostname only; IPs, localhost, credentials, shorteners and other schemes refused');
 }
 
 main().catch((err) => {

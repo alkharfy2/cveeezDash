@@ -28,10 +28,16 @@ export interface BudgetCaps {
   freePool: number;
   /** Billing period starts on this day of the month (Cairo). JSearch's free plan renews on the 21st. */
   anchorDay: number;
+  /** Optional per-provider ceilings inside the total (DECISIONS #40, audit B7). A provider with no
+   * entry is bounded only by the total; a reservation that names a capped provider is also checked
+   * against that provider's own reserved+spent. */
+  providerCaps?: Record<string, number>;
 }
 
 export const DEFAULT_CAPS: Record<BudgetApi, BudgetCaps> = {
-  llm: { total: 30_000_000, freePool: DEFAULT_FREE_PREVIEW_LIMITS.llmMonthlyMicroUsd, anchorDay: 1 }, // 30 USD, 10 USD for previews
+  // DECISIONS #40 provider ceilings: Anthropic $5/mo, Gemini $10/mo, inside the #14 $30 total ceiling.
+  llm: { total: 30_000_000, freePool: DEFAULT_FREE_PREVIEW_LIMITS.llmMonthlyMicroUsd, anchorDay: 1,
+    providerCaps: { anthropic: 5_000_000, 'gemini-paid': 10_000_000 } }, // 30 USD, 10 USD for previews
   jsearch: { total: 200, freePool: DEFAULT_FREE_PREVIEW_LIMITS.jsearchMonthlyRequests, anchorDay: 21 }, // free plan; 30% for previews
   serpapi: { total: 250, freePool: 75, anchorDay: 1 },
   apify: { total: 0, freePool: 0, anchorDay: 28 }, // off by default; B8 supplies its explicit owner cap
@@ -44,11 +50,13 @@ export interface LedgerState {
   spent: number;
   /** reserved + spent inside the free pool. */
   freeUsed: number;
+  /** Per-provider reserved/spent, present only once a provider-capped reservation has been made. */
+  providers?: Record<string, { reserved: number; spent: number }>;
 }
 
 export const EMPTY_LEDGER: LedgerState = { reserved: 0, spent: 0, freeUsed: 0 };
 
-export type ReserveDenial = 'invalid_amount' | 'invalid_caps' | 'total_cap' | 'free_pool_cap' | 'api_off' | 'store_error';
+export type ReserveDenial = 'invalid_amount' | 'invalid_caps' | 'total_cap' | 'free_pool_cap' | 'provider_cap' | 'api_off' | 'store_error';
 
 export interface ReserveDecision {
   ok: boolean;
@@ -60,17 +68,24 @@ export interface ReserveDecision {
 }
 
 /** Pure rule — tested without Firestore. */
-export function evaluateReserve(state: LedgerState, amount: number, pool: BudgetPool, caps: BudgetCaps): ReserveDecision {
+export function evaluateReserve(state: LedgerState, amount: number, pool: BudgetPool, caps: BudgetCaps, provider?: string): ReserveDecision {
   if (!validCaps(caps)) return { ok: false, reason: 'invalid_caps', crossed: [] };
   if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) return { ok: false, reason: 'invalid_amount', crossed: [] };
   if (caps.total <= 0) return { ok: false, reason: 'api_off', crossed: [] };
   const used = state.reserved + state.spent;
   if (used + amount > caps.total) return { ok: false, reason: 'total_cap', crossed: [] };
   if (pool === 'free' && state.freeUsed + amount > caps.freePool) return { ok: false, reason: 'free_pool_cap', crossed: [] };
+  const providerCap = provider !== undefined ? caps.providerCaps?.[provider] : undefined;
+  const providerUsed = provider !== undefined ? (state.providers?.[provider]?.reserved ?? 0) + (state.providers?.[provider]?.spent ?? 0) : 0;
+  if (providerCap !== undefined && providerUsed + amount > providerCap) return { ok: false, reason: 'provider_cap', crossed: [] };
   const next: LedgerState = {
     reserved: state.reserved + amount,
     spent: state.spent,
     freeUsed: state.freeUsed + (pool === 'free' ? amount : 0),
+    ...(provider !== undefined && (providerCap !== undefined || state.providers !== undefined) ? {
+      providers: { ...(state.providers ?? {}),
+        [provider]: { reserved: (state.providers?.[provider]?.reserved ?? 0) + amount, spent: state.providers?.[provider]?.spent ?? 0 } },
+    } : {}),
   };
   const usedShare = (next.reserved + next.spent) / caps.total;
   const previousShare = used / caps.total;
@@ -81,19 +96,24 @@ export function evaluateReserve(state: LedgerState, amount: number, pool: Budget
 function validCaps(caps: BudgetCaps): boolean {
   return Number.isSafeInteger(caps.total) && caps.total >= 0
     && Number.isSafeInteger(caps.freePool) && caps.freePool >= 0 && caps.freePool <= caps.total
-    && Number.isInteger(caps.anchorDay) && caps.anchorDay >= 1 && caps.anchorDay <= 28;
+    && Number.isInteger(caps.anchorDay) && caps.anchorDay >= 1 && caps.anchorDay <= 28
+    && (caps.providerCaps === undefined || Object.values(caps.providerCaps).every((v) => Number.isSafeInteger(v) && v >= 0));
 }
 
 /**
  * Pure settle: move a reservation to spent. `actual` null = ambiguous → the whole reservation is spent.
  * Actual spend above the reservation is recorded as-is (the cap was the worst case we could know).
  */
-export function evaluateSettle(state: LedgerState, reservedAmount: number, pool: BudgetPool, actual: number | null): LedgerState {
+export function evaluateSettle(state: LedgerState, reservedAmount: number, pool: BudgetPool, actual: number | null, provider?: string): LedgerState {
   const spentNow = actual === null || !Number.isFinite(actual) || actual < 0 ? reservedAmount : Math.round(actual);
   return {
     reserved: Math.max(0, state.reserved - reservedAmount),
     spent: state.spent + spentNow,
     freeUsed: pool === 'free' ? Math.max(0, state.freeUsed - reservedAmount + spentNow) : state.freeUsed,
+    ...(provider !== undefined && state.providers?.[provider] !== undefined ? {
+      providers: { ...state.providers,
+        [provider]: { reserved: Math.max(0, state.providers[provider].reserved - reservedAmount), spent: state.providers[provider].spent + spentNow } },
+    } : (state.providers !== undefined ? { providers: state.providers } : {})),
   };
 }
 
@@ -119,6 +139,8 @@ export interface ReserveRequest {
   attemptId: string;
   caps?: BudgetCaps;
   nowMs?: number;
+  /** Provider id (e.g. 'anthropic', 'gemini-paid') for the per-provider caps of DECISIONS #40. */
+  provider?: string;
 }
 
 /** Retry only aborted/conflicting transactions; each attempt still reads the one hard-cap ledger.
@@ -177,10 +199,11 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
       const [snap, existing] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, crossed: [], period }; // attempt ids are single-use
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
-      const decision = evaluateReserve(state, req.amount, req.pool, caps);
+      const decision = evaluateReserve(state, req.amount, req.pool, caps, req.provider);
       if (!decision.ok || !decision.next) return { ...decision, period };
       tx.set(ref, { ...decision.next, total: caps.total, freePool: caps.freePool, updatedAt: new Date() }, { merge: true });
-      tx.set(resRef, { amount: req.amount, pool: req.pool, state: 'reserved', at: new Date() });
+      tx.set(resRef, { amount: req.amount, pool: req.pool, state: 'reserved', at: new Date(),
+        ...(req.provider !== undefined ? { provider: req.provider } : {}) });
       for (const threshold of decision.crossed) {
         tx.set(db.doc(`sanad_alerts/budget_${req.api}_${period}_${threshold * 100}`), {
           api: req.api, period, threshold, usedShare: decision.usedShare, at: new Date(),
@@ -207,9 +230,9 @@ export async function settleBudget(
     return await budgetTransaction<boolean>(db, ref.path, async (tx) => {
       const [snap, res] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (!res.exists || res.data()!.state !== 'reserved') return false;
-      const { amount, pool } = res.data() as { amount: number; pool: BudgetPool };
+      const { amount, pool, provider } = res.data() as { amount: number; pool: BudgetPool; provider?: string };
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
-      tx.set(ref, { ...evaluateSettle(state, amount, pool, req.actual), updatedAt: new Date() }, { merge: true });
+      tx.set(ref, { ...evaluateSettle(state, amount, pool, req.actual, provider), updatedAt: new Date() }, { merge: true });
       tx.update(resRef, { state: 'settled', actual: req.actual, settledAt: new Date() });
       return true;
     });

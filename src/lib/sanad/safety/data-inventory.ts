@@ -91,7 +91,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
 };
 
 /** Strings in code that look like collections but are ids or kinds (plan ids, outbox kinds, test docs). */
-export const NOT_COLLECTIONS: readonly string[] = ['sanad_acc_30d', 'sanad_acc_30d_returning', 'sanad_eng_30d',
+export const NOT_COLLECTIONS: readonly string[] = ['sanad_acc_30d', 'sanad_acc_30d_returning', 'sanad_eng_30d', 'sanad_eng_30d_founders', 'sanad_eng_90d',
   'sanad_eng_30d_returning', 'sanad_proactive', 'sanad_reply', 'sanad_stop',
   // API error codes and name prefixes.
   'sanad_off', 'sanad_protected', 'sanad_acc_', 'sanad_eng_', 'sanad_oauth'];

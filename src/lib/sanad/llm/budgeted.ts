@@ -6,6 +6,7 @@ import { SanadBudgetDenied, type SanadLlmProvider, type SanadTranscriber, type S
 import { audioDurationBoundSeconds } from './audio-duration';
 import { structuredJsonSchema } from './schema';
 import { SanadProviderHttpError } from './providers/http';
+import { sanadLog } from '../redact';
 
 export interface SanadBudgetOptions {
   db: Firestore;
@@ -14,12 +15,27 @@ export interface SanadBudgetOptions {
   caps?: BudgetCaps;
 }
 
-async function reserve(options: SanadBudgetOptions, amount: number | null, nowMs: number) {
+async function reserve(options: SanadBudgetOptions, amount: number | null, nowMs: number, providerId: string) {
   if (amount === null) throw new SanadBudgetDenied('unbounded');
   const attemptId = randomUUID();
-  const decision = await reserveBudget(options.db, { api: 'llm', pool: options.pool, amount, attemptId, nowMs, caps: options.caps });
+  const decision = await reserveBudget(options.db, { api: 'llm', pool: options.pool, amount, attemptId, nowMs, caps: options.caps, provider: providerId });
   if (!decision.ok || !decision.period) throw new SanadBudgetDenied(decision.reason ?? 'total_cap');
   return { api: 'llm' as const, period: decision.period, attemptId };
+}
+
+/** B8: a failed settle must never be swallowed silently — an unsettled reservation leaks its amount
+ * from the period cap forever. settleBudget is idempotent, so retry once; if it still does not
+ * confirm, raise a loud Ops error (the reservation stays visibly stuck instead of vanishing). */
+async function settleOrAlert(options: SanadBudgetOptions,
+  reservation: { api: 'llm'; period: string; attemptId: string }, actual: number | null): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      if (await settleBudget(options.db, { ...reservation, actual })) return;
+    } catch { /* settleBudget reports its own failures; the retry below is the recovery path */ }
+  }
+  sanadLog.error('budget', 'Budget settle unconfirmed after retry — reservation may be stuck', {
+    api: reservation.api, period: reservation.period, attemptId: reservation.attemptId,
+  });
 }
 
 /** Provider HTTP answers that mean the request was refused before any model work (never billed). */
@@ -39,17 +55,17 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
       const nowMs = options.nowMs ?? Date.now();
       const tariff = findTariff(provider.id, provider.model, nowMs);
       if (!tariff || tariff.kind !== 'llm') throw new SanadBudgetDenied('no_tariff');
-      const reservation = await reserve(options, llmReserveMicroUsd(snapshot, tariff), nowMs);
+      const reservation = await reserve(options, llmReserveMicroUsd(snapshot, tariff), nowMs, provider.id);
       let answer: SanadProviderAnswer | null;
       try {
         answer = await provider.structured(snapshot);
       } catch (err) {
         // Definite request rejections release the reservation. Timeouts and generic server errors
         // may follow billable work, so keep the whole reservation.
-        await settleBudget(options.db, { ...reservation, actual: unbilledRefusal(err) ? 0 : null });
+        await settleOrAlert(options, reservation, unbilledRefusal(err) ? 0 : null);
         throw err;
       }
-      await settleBudget(options.db, { ...reservation, actual: answer?.usage ? llmActualMicroUsd(answer.usage, tariff) : null });
+      await settleOrAlert(options, reservation, answer?.usage ? llmActualMicroUsd(answer.usage, tariff) : null);
       return answer;
     },
   };
@@ -67,15 +83,15 @@ export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBud
       const bound = audioDurationBoundSeconds(snapshot.bytes, snapshot.mimeType);
       if (bound === null) throw new SanadBudgetDenied('unbounded_audio');
       const seconds = Math.max(snapshot.durationBoundSeconds, bound);
-      const reservation = await reserve(options, audioReserveMicroUsd(seconds, tariff), nowMs);
+      const reservation = await reserve(options, audioReserveMicroUsd(seconds, tariff), nowMs, transcriber.id);
       let answer: Awaited<ReturnType<SanadTranscriber['transcribe']>>;
       try {
         answer = await transcriber.transcribe(snapshot);
       } catch (err) {
-        await settleBudget(options.db, { ...reservation, actual: unbilledRefusal(err) ? 0 : null });
+        await settleOrAlert(options, reservation, unbilledRefusal(err) ? 0 : null);
         throw err;
       }
-      await settleBudget(options.db, { ...reservation, actual: answer?.durationSeconds != null ? audioActualMicroUsd(answer.durationSeconds, tariff) : null });
+      await settleOrAlert(options, reservation, answer?.durationSeconds != null ? audioActualMicroUsd(answer.durationSeconds, tariff) : null);
       return answer;
     },
   };

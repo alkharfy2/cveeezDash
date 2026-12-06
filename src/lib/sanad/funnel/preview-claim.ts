@@ -16,7 +16,8 @@ export async function previewAvailability(db: Firestore, input: Identity): Promi
   const snap = await refFor(db, input).get();
   if (!snap.exists) return 'available';
   const data = snap.data()!;
-  return data.convId === input.convId && data.status === 'claimed' ? 'mine' : 'used';
+  // Legacy 'none' documents (written before the B3 fix) never really consumed the preview either.
+  return data.convId === input.convId && (data.status === 'claimed' || data.status === 'none') ? 'mine' : 'used';
 }
 
 export async function claimExtractionAttempt(db: Firestore, input: Attempt, limits: FreePreviewLimits = DEFAULT_FREE_PREVIEW_LIMITS): Promise<ClaimResult> {
@@ -31,10 +32,12 @@ export async function claimExtractionAttempt(db: Firestore, input: Attempt, limi
       return { ok: true };
     }
     const data = snap.data()!;
-    if (data.convId !== convId || data.status !== 'claimed') return { ok: false, reason: 'used' };
+    if (data.convId !== convId || (data.status !== 'claimed' && data.status !== 'none')) return { ok: false, reason: 'used' };
     if (data.attempts >= limits.maxExtractionAttempts) return { ok: false, reason: 'attempts' };
     if (replacement && data.replacements >= limits.maxReplacementUploads) return { ok: false, reason: 'replacements' };
-    tx.update(ref, { attempts: data.attempts + 1, replacements: data.replacements + (replacement ? 1 : 0), updatedAtMs: nowMs });
+    // A legacy 'none' document is revived to 'claimed' (B3: 'none' never consumed the preview).
+    tx.update(ref, { ...(data.status === 'none' ? { status: 'claimed' } : {}),
+      attempts: data.attempts + 1, replacements: data.replacements + (replacement ? 1 : 0), updatedAtMs: nowMs });
     return { ok: true };
   });
 }
@@ -55,8 +58,17 @@ export async function markPreviewUsed(db: Firestore, input: Identity & {
   const ref = refFor(db, input);
   return db.runTransaction(async (tx) => {
     const data = (await tx.get(ref)).data();
-    if (data?.convId === input.convId && (data.status === 'shown' || data.status === 'none')) return true;
-    if (data?.convId !== input.convId || data.status !== 'claimed') return false;
+    if (data?.convId === input.convId && data.status === 'shown') return true;
+    if (data?.convId !== input.convId || (data.status !== 'claimed' && data.status !== 'none')) return false;
+    // B3 (rule change, flagged for owner ratification in the audit report): a preview that found
+    // NOTHING must not burn the number's one free preview — the promise is "3 real matching jobs".
+    // Only a 'shown' preview consumes it. A 'none' result is recorded for observability and the
+    // claim stays open so the same conversation can retry when supply improves.
+    if (input.status === 'none') {
+      tx.update(ref, { status: 'claimed', lastNoneAtMs: input.nowMs, noneCount: (typeof data.noneCount === 'number' ? data.noneCount : 0) + 1,
+        updatedAtMs: input.nowMs });
+      return true;
+    }
     tx.update(ref, { status: input.status, vacancyIds: input.vacancyIds.slice(0, FUNNEL_LIMITS.previewItems),
       shownAtMs: input.nowMs, updatedAtMs: input.nowMs });
     return true;

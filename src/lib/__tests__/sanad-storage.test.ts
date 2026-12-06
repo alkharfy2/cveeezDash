@@ -66,6 +66,12 @@ async function main() {
   const rotatedToken = mintFileToken(fileId, { audience: 'transport' }, rotated, nowMs);
   assert.ok(rotatedToken.startsWith('k2.'));
   assert.equal(verifyFileToken(rotatedToken, env, nowMs), null);
+  // B13: with SANAD_FILE_LINK_KEY_PREV_UNTIL_MS set, the previous key stops being accepted at
+  // that instant — even for a token whose own expiry is still in the future.
+  const cappedRotation = { ...rotated, SANAD_FILE_LINK_KEY_PREV_UNTIL_MS: String(nowMs + 60_000) };
+  assert.ok(verifyFileToken(defaultKidToken, cappedRotation, nowMs + 30_000), 'previous key accepted inside its window');
+  assert.equal(verifyFileToken(defaultKidToken, cappedRotation, nowMs + 60_001), null, 'previous key rejected after its acceptance cap');
+  assert.ok(verifyFileToken(rotatedToken, cappedRotation, nowMs + 60_001), 'the current key is unaffected by the cap');
   const oldAppUrl = process.env.NEXT_PUBLIC_APP_URL;
   try {
     delete process.env.NEXT_PUBLIC_APP_URL;
@@ -98,10 +104,16 @@ async function main() {
     if (publicBucket === undefined) delete process.env.R2_BUCKET_NAME;
     else process.env.R2_BUCKET_NAME = publicBucket;
   }
+  // Owner decision (2026-11-28): falling back to the shared dashboard R2_* credentials is
+  // intentional and approved — SANAD_R2_* merely takes precedence when set.
   assert.doesNotThrow(() => privateR2Store({
     SANAD_R2_BUCKET: 'private', R2_ACCESS_KEY_ID: ' fallback-id ', R2_SECRET_ACCESS_KEY: ' fallback-secret ',
     R2_S3_ENDPOINT: ' http://127.0.0.1:1 ',
   }));
+  // The kept B5 fix: plain http endpoints are refused; only https (or explicit loopback for
+  // local tests) is accepted.
+  assert.throws(() => privateR2Store({ ...config, SANAD_R2_S3_ENDPOINT: 'http://storage.example.com' }), SanadStorageMisconfigured);
+  assert.doesNotThrow(() => privateR2Store({ ...config, SANAD_R2_S3_ENDPOINT: 'http://127.0.0.1:9000' }));
 
   const requests: { method: string | undefined; url: string | undefined; headers: http.IncomingHttpHeaders; body: Buffer }[] = [];
   const bytes = Buffer.from([0, 1, 2, 250, 255]);

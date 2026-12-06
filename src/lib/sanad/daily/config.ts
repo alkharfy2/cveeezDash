@@ -13,6 +13,10 @@ const schema = z.object({
   minGapMinutes: z.number().int().min(8).max(25).default(8),
   maxGapMinutes: z.number().int().min(8).max(25).default(25),
   maxPerRun: z.number().int().min(1).max(20).default(20),
+  // P1-2 (external audit): an explicit, conservative per-subscriber cap on SUCCESSFUL sends per
+  // Cairo day — far below Gmail's own 500/day account limit, because the sending account is the
+  // customer's personal Gmail and its reputation is the asset at risk.
+  maxSendsPerDay: z.number().int().min(1).max(50).default(5),
   digestAtLocal: time.default('09:00'), summaryAtLocal: time.default('19:00'), summaryUntilLocal: time.default('21:00'),
   maxItems: z.number().int().min(1).max(10).default(10),
   updatedBy: z.string().nullable().default(null),

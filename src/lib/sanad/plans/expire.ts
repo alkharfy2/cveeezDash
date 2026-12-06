@@ -1,7 +1,7 @@
 import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
 import { sanadLog } from '../redact';
 import { readSanadPlans } from './config';
-import { appendFreePeriod, expiryDecision } from './subscription';
+import { appendFreePeriod, expiryDecision, guaranteeExtensionsUsed } from './subscription';
 import { releaseSeat, subscriptionRef, SANAD_SUBSCRIPTIONS_COLLECTION } from './store';
 import { subscriptionTransport } from './transport';
 import type { Subscription } from './types';
@@ -39,8 +39,21 @@ export async function expireDueSubscriptions(deps: FunnelTurnDeps, opts: { nowMs
         if (!sub || (sub.pendingActivationId && !sub.pendingActivationAwaiting) || sub.status !== 'active' || sub.endsAtMs === null || sub.endsAtMs > opts.nowMs) return null;
         const config = await readSanadPlans(deps.db, tx);
         if (expiryDecision(sub, config) === 'extend_guarantee') {
-          const next = appendFreePeriod(sub, { kind: 'extension_guarantee', days: config.guarantee.extendStepDays, by: 'system', nowMs: opts.nowMs });
-          next.flags.guaranteeExtended = true; tx.set(doc.ref, next); return 'extended';
+          try {
+            const next = appendFreePeriod(sub, { kind: 'extension_guarantee', days: config.guarantee.extendStepDays, by: 'system', nowMs: opts.nowMs });
+            const used = guaranteeExtensionsUsed(sub) + 1;
+            next.flags.guaranteeExtended = true; next.flags.guaranteeExtensions = used; tx.set(doc.ref, next);
+            if (used >= config.guarantee.maxExtensions)
+              sanadLog.warn('plans', 'Guarantee extension cap reached; subscription will expire at the new end', { convId: doc.id, extensions: used });
+            return 'extended';
+          } catch (error) {
+            // B1 defence in depth: if the extension cannot be recorded (e.g. period_limit), fall through
+            // to a real expiry below — never leave the subscription active forever holding its seat.
+            if (!(error instanceof Error) || error.message !== 'period_limit') throw error;
+            sanadLog.warn('plans', 'Guarantee extension blocked by period limit; expiring instead', { convId: doc.id });
+          }
+        } else if (!sub.test && guaranteeExtensionsUsed(sub) >= config.guarantee.maxExtensions) {
+          sanadLog.warn('plans', 'Subscription expiring after guarantee extension cap', { convId: doc.id, extensions: guaranteeExtensionsUsed(sub) });
         }
         await releaseSeat(deps.db, tx, sub);
         tx.update(doc.ref, { status: 'expired', expiredAtMs: opts.nowMs, seatHeld: false, expiryTurnPending: true, updatedAtMs: opts.nowMs });

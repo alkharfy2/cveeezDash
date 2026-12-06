@@ -320,13 +320,36 @@ async function main() {
       const identity = { convId: card.convId, numberHash: numberHashFor(simNumberKey(staffUid, label), env), nowMs: clock };
       assert.equal(await markPreviewUsed(db, { ...identity, status, vacancyIds: ['before-crash'] }), true);
       const claimBeforeRetry = (await db.doc(`sanad_previews/${identity.numberHash}`).get()).data();
+      if (status === 'none') {
+        // B3 (rule change, pending owner ratification — audit report decision 3): a 'none' marking
+        // must NOT consume the number's one free preview. The claim stays open ('claimed'); only
+        // the empty result is recorded. If the owner rejects B3, this test is reverted with the code.
+        assert.equal(claimBeforeRetry!.status, 'claimed', "B3: a 'none' result leaves the claim open");
+        assert.equal(claimBeforeRetry!.noneCount, 1);
+        assert.deepEqual(claimBeforeRetry!.vacancyIds, []);
+      }
       // This is the uncommitted inbound retried after a restart.
       const confirmation = request(label, inbound('1'));
       const retry = await runFunnelTurn({ ...deps, nowMs: clock }, confirmation);
       assert.equal(retry.status, 'ok'); if (retry.status !== 'ok') throw new Error();
       assert.equal(retry.state.stage, 'paywall'); assert.equal(retry.handoff, null);
       assert.ok((retry.replies[0].kind === 'text' ? retry.replies[0].text : retry.replies[0].caption).includes('لقيتلك'));
-      assert.deepEqual((await db.doc(`sanad_previews/${identity.numberHash}`).get()).data(), claimBeforeRetry, 'idempotent marking preserves the original claim');
+      if (status === 'shown') {
+        assert.deepEqual((await db.doc(`sanad_previews/${identity.numberHash}`).get()).data(), claimBeforeRetry, 'idempotent marking preserves the original claim');
+      } else {
+        // B3: the retry found real jobs, so the still-open claim is consumed by an actual show —
+        // exactly once (the pre-crash 'none' showed the customer nothing, so this retry is the
+        // first and only preview display; the duplicate-inbound assertion below proves no re-show).
+        const claimAfterRetry = (await db.doc(`sanad_previews/${identity.numberHash}`).get()).data();
+        assert.equal(claimAfterRetry!.status, 'shown');
+        assert.equal(claimAfterRetry!.attempts, 1);
+        assert.equal(claimAfterRetry!.noneCount, 1, 'the earlier none stays recorded');
+        assert.equal(claimAfterRetry!.vacancyIds.length, 3);
+        assert.ok(claimAfterRetry!.vacancyIds.every((id: string) => id.startsWith('vacancy_')));
+        // Idempotent on the new state too: re-marking 'shown' must not overwrite the real show.
+        assert.equal(await markPreviewUsed(db, { ...identity, status: 'shown', vacancyIds: ['must-not-overwrite'] }), true);
+        assert.deepEqual((await db.doc(`sanad_previews/${identity.numberHash}`).get()).data(), claimAfterRetry, "re-marking a 'shown' claim is a no-op");
+      }
       assert.equal(await markPreviewUsed(db, { ...identity, convId: 'different_conversation_123', status, vacancyIds: [] }), false);
       assert.deepEqual(await claimExtractionAttempt(db, { ...identity, replacement: false }), { ok: false, reason: 'used' });
       assert.equal((await runFunnelTurn({ ...deps, nowMs: clock }, confirmation)).status, 'duplicate');

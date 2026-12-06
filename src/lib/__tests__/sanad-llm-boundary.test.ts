@@ -9,7 +9,7 @@ import { geminiPaidProvider, GEMINI_THINKING_BUDGET } from '../sanad/llm/provide
 import { getSanadLlmProviders, getSanadTranscribers } from '../sanad/llm/providers';
 import { withLlmBudget, withAudioBudget, unbilledRefusal } from '../sanad/llm/budgeted';
 import { SanadProviderHttpError, SanadProviderParseError } from '../sanad/llm/providers/http';
-import { TARIFFS, findTariff, tariffExpiryWarnings, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../sanad/budget/tariffs';
+import { TARIFFS, findTariff, tariffExpiryWarnings, effectiveValidUntil, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../sanad/budget/tariffs';
 import { evaluateReserve } from '../sanad/budget/ledger';
 import { sanadLog } from '../sanad/redact';
 import { withLoopback } from './sanad-llm-test-server';
@@ -208,6 +208,17 @@ async function main() {
     assert.equal(tariffExpiryWarnings(expiryMs + 1, [expiring]).length, 1, 'expired rates still warn');
   }
   assert.deepEqual(tariffExpiryWarnings(nowMs), [], 'open-ended rates need no expiry warning');
+  // B6: an open-ended rate is treated as expiring checkedOn + 90 days for review warnings, so the
+  // warning does eventually fire (Anthropic checked 2026-11-19 → effective expiry 2027-02-17).
+  assert.ok(tariffExpiryWarnings(Date.parse('2026-12-20')).some((t) => t.id === 'anthropic-haiku-2026-11-19'),
+    'the 90-day review window must warn before the effective expiry');
+  assert.equal(effectiveValidUntil(TARIFFS[0]), '2027-02-17');
+  // B6: the Haiku long-context tier (>100K input tokens) bills at 5x the base tier, in both
+  // reservation and settlement. At exactly 100K the base tier still applies.
+  assert.equal(llmActualMicroUsd({ provider: 'anthropic', model: 'claude-haiku-5-5', inputTokens: 100_000, outputTokens: 0 }, haiku), 10_000);
+  assert.equal(llmActualMicroUsd({ provider: 'anthropic', model: 'claude-haiku-5-5', inputTokens: 100_001, outputTokens: 0 }, haiku), 50_001);
+  const longReq = { ...req, user: 'x'.repeat(100_001) };
+  assert.ok(llmReserveMicroUsd(longReq, haiku)! > llmReserveMicroUsd(req, haiku)! * 100, 'a >100K reserve uses the long-context tier');
   const later = { ...TARIFFS[0], id: 'later', validUntil: '2027-07-02' };
   const sooner = { ...TARIFFS[0], id: 'sooner', validUntil: '2027-07-01' };
   assert.deepEqual(tariffExpiryWarnings(expiryMs - 30 * 86_400_000, [later, sooner]).map(t => t.id), ['sooner', 'later'], 'nearest expiry first');

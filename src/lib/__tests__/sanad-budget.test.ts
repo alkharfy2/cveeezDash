@@ -61,6 +61,25 @@ async function main() {
   assert.deepEqual(evaluateSettle({ reserved: 20, spent: 0, freeUsed: 20 }, 20, 'free', 5), { reserved: 0, spent: 5, freeUsed: 5 });
   sanadLog.info('test', '✓ settle: reported usage, or the full reservation when the attempt is ambiguous');
 
+  // B7 / DECISIONS #40: per-provider caps inside the total. Anthropic $5, Gemini $10 by default.
+  assert.deepEqual(DEFAULT_CAPS.llm.providerCaps, { anthropic: 5_000_000, 'gemini-paid': 10_000_000 });
+  const pCaps = { total: 1_000, freePool: 300, anchorDay: 1, providerCaps: { anthropic: 100, 'gemini-paid': 200 } };
+  assert.equal(evaluateReserve(EMPTY_LEDGER, 100, 'paid', pCaps, 'anthropic').ok, true);
+  assert.equal(evaluateReserve(EMPTY_LEDGER, 101, 'paid', pCaps, 'anthropic').reason, 'provider_cap');
+  assert.equal(evaluateReserve(EMPTY_LEDGER, 101, 'paid', pCaps, 'gemini-paid').ok, true, 'each provider has its own ceiling');
+  assert.equal(evaluateReserve(EMPTY_LEDGER, 900, 'paid', pCaps, 'groq-whisper').ok, true, 'an uncapped provider is bounded only by the total');
+  assert.equal(evaluateReserve(EMPTY_LEDGER, 900, 'paid', pCaps).ok, true, 'no provider named → no provider cap');
+  const pReserved = evaluateReserve(EMPTY_LEDGER, 60, 'paid', pCaps, 'anthropic');
+  assert.deepEqual(pReserved.next?.providers, { anthropic: { reserved: 60, spent: 0 } });
+  const pSettled = evaluateSettle(pReserved.next!, 60, 'paid', 50, 'anthropic');
+  assert.deepEqual(pSettled.providers, { anthropic: { reserved: 0, spent: 50 } });
+  assert.equal(evaluateReserve(pSettled, 51, 'paid', pCaps, 'anthropic').reason, 'provider_cap', 'settled spend still counts toward the provider cap');
+  assert.equal(evaluateReserve(pSettled, 50, 'paid', pCaps, 'anthropic').ok, true);
+  for (const bad of [{ anthropic: -1 }, { anthropic: 1.5 }, { anthropic: NaN }]) {
+    assert.equal(evaluateReserve(EMPTY_LEDGER, 1, 'paid', { ...pCaps, providerCaps: bad }).reason, 'invalid_caps');
+  }
+  sanadLog.info('test', '✓ provider caps: per-provider ceilings inside the total (#40)');
+
   // Billing periods (Cairo): JSearch's free plan renews on the 21st.
   const at = (iso: string) => Date.parse(`${iso}+02:00`);
   assert.equal(periodKey(at('2026-11-21T01:00:00'), 21), '2026-11-21');

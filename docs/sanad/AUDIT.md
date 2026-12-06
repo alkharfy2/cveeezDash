@@ -1,5 +1,8 @@
 # Sanad — Phase 0 audit
 
+> **⚠️ HISTORICAL SNAPSHOT — 2026-11-19.** This audit describes the codebase as it was on 2026-11-19. Many findings have since been fixed or superseded by later DECISIONS.md entries and the 2026-12-05 audit (`docs/sanad/reviews/MUSE_AUDIT_2026-12-05.md`). Do not treat any statement here as current without checking the code. *(Banner added 2026-12-05, audit item B17.)*
+
+
 **Date:** 2026-11-19 · **Scope:** read-only review of `cveeezDash-main` against `SANAD_BRIEF.md` v1 · **Branch at audit time:** `main` (clean except untracked `docs sanad/`, `pasted-text.txt`)
 
 **How this was produced.** I read the code, the deploy files and the reference package. I made **no production Firestore reads**, no writes and no sends. I did not run `npm test` or `tsc`, because some suites may touch the network. Package licences and release dates come from the npm registry and Docker Hub on 2026-11-19. Anything I could not verify from the repo is marked *(unverified)* and repeated in section G.

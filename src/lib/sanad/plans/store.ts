@@ -1,7 +1,7 @@
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import type { SanadTrack, Subscription } from './types';
 import { readSanadPlans } from './config';
-import { appendFreePeriod, guarantee2Due, guaranteePeriod } from './subscription';
+import { appendFreePeriod, guarantee2DueAt, guaranteePeriod } from './subscription';
 
 export const SANAD_SUBSCRIPTIONS_COLLECTION = 'sanad_subscriptions';
 export const SANAD_ACTIVATIONS_COLLECTION = 'sanad_activations';
@@ -69,7 +69,7 @@ export async function planGuaranteeProgress(db: Firestore, tx: Transaction, conv
       if (event.kind === 'email_send' || (event.kind === 'kit_delivered' && g.type === 'kits_or_sends')) g.count++;
       if (event.kind === 'approved_send') g.approvedSends++;
       if (event.kind === 'interview_reported') g.interviewReported = true;
-      if (guarantee2Due(period, config) && sub.flags.guarantee2 !== 'granted') sub.flags.guarantee2 = 'due';
+      if (guarantee2DueAt(period, config, event.atMs) && sub.flags.guarantee2 !== 'granted') sub.flags.guarantee2 = 'due';
       if (event.kind === 'interview_reported' && sub.flags.guarantee2 === 'due') delete sub.flags.guarantee2;
       sub.updatedAtMs = Math.max(sub.updatedAtMs, event.atMs);
     }
