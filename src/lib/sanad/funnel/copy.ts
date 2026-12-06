@@ -1,6 +1,6 @@
 import type { HandoffReason, PreviewResult } from './types';
 import type { AddGuideSection } from './grammar';
-import type { DigestItem, DigestReply, Summary, SummarySent } from '../daily/types';
+import type { DigestItem, DigestReply, Summary, SummaryKit, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG, nextCairoYmd } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
 import { stripInvisibleMarks } from '@/lib/funnel/arabic';
@@ -189,7 +189,13 @@ export function digestTextAr(items: readonly DigestItem[]): string {
   const line = (item: DigestItem) => Array.from(dailyDisplayText(`${item.n}. ${item.channel === 'email' ? '📧 إيميل' : '📎 تقدّم بنفسك'} — ${item.title} — ${item.employerLabel}`)).slice(0, 80).join('')
     + (item.channel === 'email' && item.destinationDomain ? ` — هيتبعت على: ${dailyDisplayText(item.destinationDomain)}` : '')
     + (item.auto ? ' (هيتبعت تلقائي)' : '');
-  return [`وظايف النهارده (${items.length}):`, ...items.map(line),
+  const lines: string[] = [];
+  for (const item of items) {
+    lines.push(line(item));
+    // DECISIONS #80: a kit item shows its apply link in the morning list itself.
+    if (item.channel === 'kit' && item.applyUrl) lines.push(`🔗 لينك التقديم: ${dailyDisplayText(item.applyUrl)}`);
+  }
+  return [`وظايف النهارده (${items.length}):`, ...lines,
     ...(items.some(i => i.auto) ? ['الوظايف المعلّمة تلقائي هتتقدّم بعد ساعتين من وصول الرسالة دي ليك، إلا لو تبعت «الغي» ورقمها (مثلاً «الغي 2»)، أو «لا» لإلغاء الكل. ابعت أرقام الباقي للموافقة عليها.']
       : [`ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد ${localTimeAr(deadline)}.`]),
     ...(items.some(i => i.test) ? ['🧪 ده اختبار: إيميلات التقديم بتروح لصندوق فريق سند للتجربة، مش للشركة. ملفات «تقدّم بنفسك» روابطها حقيقية، ولو قدّمت منها يبقى تقديم حقيقي.'] : [])].join('\n');
@@ -245,3 +251,4 @@ export function summaryTextAr(summary: Summary): string {
   return lines.join('\n');
 }
 export const MASTER_APPROVAL_REMINDER = 'لسه مستني موافقتك على الـ CV اللي بعتهولك علشان أبدأ أبعتلك وظايف 🙏\nابعت 1️⃣ لو تمام أو 2️⃣ لو عايز تعدّل حاجة.';
+

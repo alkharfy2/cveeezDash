@@ -23,6 +23,8 @@ export function digestSkipReason(s: FunnelState): string | null {
 }
 export function digestItem(a: Allocation, post: Record<string, unknown>, n: number, confidential = false, contentHash = ''): DigestItem {
   return { n, applicationId: a.applicationId, allocId: a.allocId, channel: a.channel, contentHash,
+    // DECISIONS #80: the morning list itself carries a kit item's apply link.
+    applyUrl: a.channel === 'kit' && typeof post.applyUrl === 'string' && post.applyUrl ? post.applyUrl : null,
     destinationDomain: a.channel === 'email' && a.applyInbox ? emailDomain(normalizeEmail(a.applyInbox)) : null,
     title: allocationDisplayText(post.title)?.replace(/\s+/g, ' ').trim() || 'وظيفة',
     employerLabel: confidential || post.confidential === true ? 'جهة سرية'
@@ -107,3 +109,4 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
 export function digestSubjectAvailable(digest: Digest, conv: Conversation): boolean {
   return !conv.purge && digest.subjectId === conv.subjectId;
 }
+

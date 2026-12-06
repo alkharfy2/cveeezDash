@@ -9,6 +9,8 @@ export interface DigestItem {
   auto?: boolean;
   /** Current allocation cutoff, resolved in Cairo by the digest service. */
   replyDeadlineLocal?: string;
+  /** DECISIONS #80: kit items show their apply link in the morning list itself. */
+  applyUrl?: string | null;
 }
 /** The item mapping is created once. Only delivery/turn metadata may change afterwards. */
 export interface Digest {

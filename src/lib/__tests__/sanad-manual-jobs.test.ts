@@ -27,7 +27,7 @@ assert(withLink.includes('1. 📎 تقدّم بنفسك — محاسب — شر�
 assert(withLink.includes('🔗 لينك التقديم: https://jobs.example.test/apply/123'), 'the link renders on its own line');
 const withoutLink = copy.digestTextAr([noUrlKit]);
 assert(!withoutLink.includes('🔗'), 'a kit without a link renders no link line and does not break');
-assert.equal(withoutLink.split('\n')[1], '1. 📎 تقدّم بنفسك — محاسب — شركة النور');
+assert.equal(withoutLink.split('\n')[1], '3. 📎 تقدّم بنفسك — محاسب — شركة النور');
 console.log('✓ (أ) digest items carry applyUrl for kits only and the morning list renders the link line');
 
 // ── (ج) Telegram post text rides with the kit delivery ───────────────────────
