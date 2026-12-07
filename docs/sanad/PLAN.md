@@ -1122,6 +1122,7 @@ Operational response: [suspected data breach runbook](INCIDENT.md) (owner contac
 
 ### Phase M — Pilot
 
+- [ ] With the owner's explicit go: VPS .env SANAD_LIVE_DELIVERY=true + rollout (lifts the production forced dry for active, non-test subscriptions only).
 - [ ] **Before the first real activation:** inventory gateway subscriptions marked `test`, distinguishing staff/simulator fixtures from accounts retained for live use. End any active test entitlement on each retained account before a fresh live activation with a new activation key and the normal payment controls. Active test subscriptions cannot renew into live subscriptions; do not convert them by changing the test flag.
 - **Enrolment** (Y11): past buyers hear about Sanad only through a channel where their permission is recorded:
   - an ad;

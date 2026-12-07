@@ -28,7 +28,7 @@ async function scenario(name: string, run: (db: Firestore) => Promise<void>) {
   finally { await db.terminate(); await deleteApp(app); }
 }
 async function dispatcher(db: Firestore) {
-  const env = { ...baseEnv }, mirrored: string[] = [], sent: string[] = [];
+  const env: Record<string, string | undefined> = { ...baseEnv }, mirrored: string[] = [], sent: string[] = [];
   let serial = 0, runtime = { ...live }, beforeGuard: (() => Promise<void>) | null = null;
   const deps: DispatchDeps = { db, env, now: () => nowMs, sleep: async () => {}, runtimeFresh: async () => ({ ...runtime }),
     claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {},
@@ -105,6 +105,57 @@ async function main() {
     assert.equal((await globalKill.data()).status, 'queued');
     assert.equal(f.sent.length, 0); assert.equal(f.mirrored.length, 0);
   });
+  for (const test of [
+    { name: 'switch OFF + active live subscription', on: false, subscription: { status: 'active', test: false, endsAtMs: nowMs + 60_000 }, status: 'dry_run' },
+    { name: 'switch ON + active live subscription', subscription: { status: 'active', test: false, endsAtMs: nowMs + 60_000 }, status: 'sent' },
+    { name: 'switch ON + test subscription', subscription: { status: 'active', test: true, endsAtMs: nowMs + 60_000 }, status: 'dry_run' },
+    { name: 'switch ON + expired live subscription', subscription: { status: 'active', test: false, endsAtMs: nowMs }, status: 'dry_run' },
+    { name: 'switch ON + missing subscription', status: 'dry_run' },
+    { name: 'switch ON + active live subscription + non-staff in dogfood', dogfood: true,
+      subscription: { status: 'active', test: false, endsAtMs: nowMs + 60_000 }, status: 'cancelled' },
+    { name: 'switch ON + active live subscription + runtime dry', dryRun: true,
+      subscription: { status: 'active', test: false, endsAtMs: nowMs + 60_000 }, status: 'dry_run' },
+    { name: 'switch ON + inactive subscription', subscription: { status: 'ended', test: false, endsAtMs: nowMs + 60_000 }, status: 'dry_run' },
+    { name: 'switch ON + nonnumeric expiry', subscription: { status: 'active', test: false, endsAtMs: String(nowMs + 60_000) }, status: 'dry_run' },
+  ]) {
+    await scenario(`live daily delivery: ${test.name}`, async db => {
+      const f = await dispatcher(db);
+      f.env.SANAD_DOGFOOD_IDS = test.dogfood ? phone : '';
+      f.env.SANAD_LIVE_DELIVERY = test.on === false ? undefined : 'true';
+      f.setRuntime({ ...live, dryRun: test.dryRun === true });
+      const item = await f.seed(false, 'digest');
+      if (test.subscription) await db.doc(`sanad_subscriptions/${item.id}`).set(test.subscription);
+      const result = await item.run(), data = await item.data();
+      assert.equal(data.status, test.status);
+      assert.equal(result.sent, test.status === 'sent' ? 1 : 0);
+      assert.equal(result.dryRun, test.status === 'dry_run' ? 1 : 0);
+      assert.equal(f.sent.length, test.status === 'sent' ? 1 : 0);
+      if (test.dogfood) {
+        assert.equal(result.cancelled, 1);
+        assert.equal(data.reason, 'dogfood_not_staff');
+      }
+    });
+  }
+  for (const change of ['expired', 'test', 'inactive', 'deleted', 'switch_off'] as const) {
+    await scenario(`live delivery eligibility is rechecked before transport: ${change}`, async db => {
+      const f = await dispatcher(db);
+      f.env.SANAD_DOGFOOD_IDS = '';
+      f.env.SANAD_LIVE_DELIVERY = 'true';
+      const item = await f.seed(false, 'digest'), sub = db.doc(`sanad_subscriptions/${item.id}`);
+      await sub.set({ status: 'active', test: false, endsAtMs: nowMs + 60_000 });
+      f.beforeGuard(async () => {
+        if (change === 'expired') await sub.update({ endsAtMs: nowMs });
+        if (change === 'test') await sub.update({ test: true });
+        if (change === 'inactive') await sub.update({ status: 'ended' });
+        if (change === 'deleted') await sub.delete();
+        if (change === 'switch_off') f.env.SANAD_LIVE_DELIVERY = '';
+      });
+      assert.equal((await item.run()).sent, 0);
+      assert.equal(f.sent.length, 0);
+      assert.equal((await item.data()).status, 'queued');
+      assert.equal((await item.data()).reason, 'runtime_dry');
+    });
+  }
   await scenario('dogfood activation is forced test with no sale, seat or guarantee; empty env preserves live activation', async db => {
     const env = { ...baseEnv }, blobStore = memoryBlobStore(); let sales = 0;
     await db.doc('sanad_config/plans').set(DEFAULT_SANAD_PLANS);

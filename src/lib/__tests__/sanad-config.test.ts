@@ -2,10 +2,16 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { resolveSanadRuntime } from '../sanad/config';
+import { liveDeliveryEnabled, resolveSanadRuntime } from '../sanad/config';
 
 const OFF = { enabled: false, killed: false, dryRun: true };
 const prod = { NODE_ENV: 'production', SANAD_ENABLED: 'true', SANAD_DRY_RUN: 'false' };
+
+for (const [value, expected] of [['true', true], [' TRUE ', true], ['1', false], ['yes', false], ['', false], [undefined, false]] as const) {
+  assert.equal(liveDeliveryEnabled({ SANAD_LIVE_DELIVERY: value }), expected, `live delivery: ${String(value)}`);
+}
+assert.equal(liveDeliveryEnabled({}), false);
+console.log('✓ live delivery defaults OFF and requires trimmed, case-insensitive true');
 
 // Default: nothing set → off and dry.
 assert.deepEqual(resolveSanadRuntime({}, null), OFF);

@@ -1,7 +1,7 @@
 import { persistReachoutTimelock, reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
 import { randomUUID } from 'node:crypto';
 import { FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
-import type { SanadRuntime } from '../config';
+import { liveDeliveryEnabled, type SanadRuntime } from '../config';
 import { dogfoodMode, isDogfoodConversation } from '../dogfood';
 import { sanadIdKey } from '../funnel/ids';
 import { sanadLog } from '../redact';
@@ -197,8 +197,14 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const result = await db.runTransaction(async tx => {
             const conversation = (await tx.get(gatewayFor(entry))).data();
             const staff = dogfoodMode(env) && !!conversation && isDogfoodConversation(conversation, env);
-            // J-T1 stays dry in production except for allowlisted staff in Phase L. Runtime dry still wins.
-            const runtime = (entry.digestId || entry.summaryId || entry.masterReminderId || entry.kitApplicationId) && env.NODE_ENV === 'production' && !staff
+            const delivery = entry.digestId || entry.summaryId || entry.masterReminderId || entry.kitApplicationId;
+            // Reuse this transaction read for reminder validation as well as the live-delivery gate.
+            const subscription = entry.masterReminderId || (delivery && env.NODE_ENV === 'production' && !staff && liveDeliveryEnabled(env))
+              ? (await tx.get(db.doc(`sanad_subscriptions/${entry.convId}`))).data() : undefined;
+            const liveCustomer = liveDeliveryEnabled(env) && subscription?.status === 'active' && subscription.test !== true
+              && typeof subscription.endsAtMs === 'number' && subscription.endsAtMs > deps.now();
+            // Production daily deliveries need staff or an explicit live opt-in. Runtime dry still wins.
+            const runtime = delivery && env.NODE_ENV === 'production' && !staff && !liveCustomer
               ? { ...freshRuntime, dryRun: true } : freshRuntime;
             const sanad = conversation?.sanad as GatewaySanadField | undefined;
             const stop = sanad?.stopInboundAtMs ?? sanad?.stopRequestedAtMs;
@@ -226,16 +232,15 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data()?.state : null;
             if (!reason && entry.kind === 'proactive' && (!state?.paid || !state?.consent || ['stopped', 'erased'].includes(state.stage))) reason = 'no_opt_in';
             if (!reason && entry.masterReminderId) {
-              const [reminder, conv, master, sub] = await tx.getAll(db.collection(MASTER_REMINDERS).doc(entry.masterReminderId),
-                db.doc(`sanad_conversations/${entry.convId}`), db.doc(`sanad_cv_masters/${entry.convId}`),
-                db.doc(`sanad_subscriptions/${entry.convId}`));
+              const [reminder, conv, master] = await tx.getAll(db.collection(MASTER_REMINDERS).doc(entry.masterReminderId),
+                db.doc(`sanad_conversations/${entry.convId}`), db.doc(`sanad_cv_masters/${entry.convId}`));
               const record = reminder.data(), current = conv.data() as Conversation | undefined;
               const subject = current ? await tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(current.subjectId)) : null;
               const daily = await readDailyConfig(db, tx);
               if (!daily.enabled) reason = 'daily_disabled';
               else if (!record || record.convId !== entry.convId || record.ymd !== businessYmd(deps.now())) reason = 'stale_reminder';
               else if (!current || subject?.data()?.revoked || record.subjectId !== current.subjectId
-                || !masterReminderCurrent(current, storedMasterDoc(master.data()), sub.data(),
+                || !masterReminderCurrent(current, storedMasterDoc(master.data()), subscription,
                   { hash: record.hash, version: record.version }, deps.now())) reason = 'funnel_paused';
             }
             const digestRef = entry.digestId ? db.collection('sanad_digests').doc(entry.digestId)

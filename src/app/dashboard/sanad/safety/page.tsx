@@ -88,6 +88,9 @@ export default function SanadSafetyPage() {
             <Condition ok={c.envDryRunOff} label="إعداد السيرفر يسمح بالإرسال الحقيقي" />
             <Condition ok={c.docDryRunOff} label="المفتاح ده يسمح بالإرسال الحقيقي" />
           </ul>
+          <ul className="space-y-1 text-sm">
+            <Condition ok={c.liveDelivery} label="التوصيل اليومي للعملاء المشتركين اشتراك فعلي متفعّل على السيرفر" />
+          </ul>
           {c.docDryRunOff
             ? <Button variant="outline" disabled={busy} onClick={() => void post({ action: 'runtime', key: 'dryRun', value: true })}>رجّعه جاف</Button>
             : <Button variant="outline" disabled={busy} onClick={() => setConfirm('wet')}>اسمح بالإرسال الحقيقي</Button>}
