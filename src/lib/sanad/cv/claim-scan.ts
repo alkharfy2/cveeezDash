@@ -108,7 +108,11 @@ export function scanClaimTokens(input: string): ClaimToken[] {
   }
   // Dotted abbreviations are degrees too (the Latin scanner separately catches their pieces).
   regex(/\b(?:B\.?Sc\.?|M\.?Sc\.?|Ph\.?D\.?)\b/giu, 'degree');
-  const tokens = [...text.matchAll(/[\p{L}\p{N}]+/gu)];
+  const tokens = [...text.matchAll(/[\p{L}\p{N}]+/gu)].map(m => ({
+    // Match the extractor's Arabic-to-Latin boundary while retaining scanText offsets.
+    start: m.index! + (/^[وفبلك](?=\p{Script=Latin})/u.test(m[0]) ? 1 : 0),
+    end: m.index! + m[0].length,
+  }));
   for (const [kind, extract] of [['skill', extractSkills], ['cert', extractCertificateMentions]] as const) {
     const ids = new Set<string>(extract(text));
     if (!ids.size) continue;
@@ -116,7 +120,7 @@ export function scanClaimTokens(input: string): ClaimToken[] {
     for (let i = 0; i < tokens.length; i++) {
       let prior = new Set<string>();
       for (let j = i; j < Math.min(tokens.length, i + 8); j++) {
-        const start = tokens[i].index!, end = tokens[j].index! + tokens[j][0].length;
+        const start = tokens[i].start, end = tokens[j].end;
         const hits = new Set<string>(extract(text.slice(start, end)));
         for (const id of hits) if (ids.has(id) && !prior.has(id)) { add(id, kind, start, end); found.add(id); }
         prior = hits;

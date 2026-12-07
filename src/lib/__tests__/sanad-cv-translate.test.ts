@@ -6,7 +6,9 @@ import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
 import { fakeProvider } from '../sanad/llm/fake';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
-import { checkTranslatedClause, requestMasterTranslation, reviewMasterTranslation, approvedMasterTranslations } from '../sanad/cv/translate';
+import { checkTranslatedClause, requestMasterTranslation, reviewMasterTranslation, approvedMasterTranslations,
+  ensureMasterTranslation, SANAD_AUTO_TRANSLATION_REVIEWER, TRANSLATION_PROMPT_VERSION, type MasterTranslation } from '../sanad/cv/translate';
+import { scanClaimTokens, scanText } from '../sanad/cv/claim-scan';
 import { clauseNeedsTranslation } from '../sanad/cv/clause-language';
 import type { MasterDoc } from '../sanad/cv/store';
 import type { ClauseLang } from '../sanad/cv/types';
@@ -15,6 +17,35 @@ import { validationBrief } from './sanad-cv-validation-helpers';
 import { validateTailoredCv, expectedPrintedStrings } from '../sanad/cv/validate-cv';
 import { runModelLayer, MODEL_LAYER_PROMPT_VERSION } from '../sanad/cv/model-layer';
 import { attachModelPieces } from '../sanad/cv/model-piece';
+
+const gluedSkillClauses = [
+  { kind: 'summary', source: 'محاسب بخبرة 5 سنين في المحاسبة العامة والتقارير المالية والتسويات البنكية، بشتغل على Excel وSAP، ومهتم بتطوير التقارير الشهرية للإدارة.',
+    target: 'Accountant with 5 years of experience in general accounting, financial reporting, and bank reconciliations, working with Excel and SAP, and interested in developing monthly reports for management.' },
+  { kind: 'exp_bullet', source: 'إعداد التقارير المالية الشهرية للإدارة باستخدام Excel وPower BI.',
+    target: 'Preparing monthly financial reports for management using Excel and Power BI.' },
+] as const;
+
+function gluedLatinSkillTranslationChecks() {
+  for (const { kind, source, target } of gluedSkillClauses) {
+    assert.deepEqual(checkTranslatedClause({ kind, text: source }, target, 'en'), [], `faithful production ${kind}`);
+  }
+  for (const text of ['بشتغل على Excel وSAP', 'بشتغل على Excel و SAP']) {
+    assert.deepEqual(checkTranslatedClause({ kind: 'summary', text }, 'working with Excel and SAP', 'en'), [], text);
+  }
+  assert.deepEqual(checkTranslatedClause({ kind: 'summary', text: 'Excel وSAP' }, 'Excel, SAP and Oracle', 'en'),
+    ['new_skill'], 'genuinely added Oracle still fails');
+  console.log('✓ gluedLatinSkillTranslationChecks: real summary/experience clauses, spaced control and added Oracle');
+}
+
+function gluedClaimIdentifierOffsets() {
+  const text = 'استخدمت وSAP، بExcel وPower BI لAutoCAD وحصلت على وPMP بCMA';
+  const identifiers = scanClaimTokens(text).filter(t => t.kind === 'skill' || t.kind === 'cert');
+  assert.deepEqual(identifiers.map(t => [t.kind, t.token, scanText(text).slice(t.start, t.end)]), [
+    ['skill', 'sap', 'SAP'], ['skill', 'excel', 'Excel'], ['skill', 'power_bi', 'Power BI'], ['skill', 'autocad', 'AutoCAD'],
+    ['cert', 'pmp', 'PMP'], ['cert', 'cma', 'CMA'],
+  ], 'glued skill/certificate identifiers retain precise Latin spans');
+  console.log('✓ gluedClaimIdentifierOffsets: glued skill/certificate ids retain precise Latin spans');
+}
 
 async function main() {
   const clean: [string, string, ClauseLang][] = [
@@ -226,6 +257,39 @@ async function main() {
   arabicSelection.lang = 'ar'; refreshSelection(arabicSelection, english.master);
   assert(validateTailoredCv({ master: english.master, selection: arabicSelection, lang: 'ar', approvedTranslations: arabicApproved }).ok);
   assert(expectedPrintedStrings(english.master, arabicSelection, 'ar', arabicApproved).includes('سفير طلابي'));
+  gluedLatinSkillTranslationChecks();
+  gluedClaimIdentifierOffsets();
+  // A spent repair must not prevent rechecking stored failures with today's checker.
+  const stuckRaw = { ...raw, name: 'Synthetic Person', headline: 'Accountant',
+    summary: [gluedSkillClauses[0].source], activities: [] };
+  const stuckMaster = masterFromRaw(stuckRaw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, JSON.stringify(stuckRaw), true);
+  assert(stuckMaster.ok);
+  const stuckSummaryId = stuckMaster.master.sections.summary[0];
+  const stuckTranslation: MasterTranslation = {
+    masterHash: stuckMaster.master.hash, promptVersion: TRANSLATION_PROMPT_VERSION,
+    clauses: { [stuckSummaryId]: { text: gluedSkillClauses[0].target, checks: ['new_skill'] } },
+    status: 'pending_review', reviewedBy: SANAD_AUTO_TRANSLATION_REVIEWER, reviewedAtMs: 101,
+    createdAtMs: 100, repairAttemptedAtMs: 101,
+  };
+  const stuckDb = memoryCvDb({ 'sanad_cv_masters/stuck-waw': {
+    current: stuckMaster.master, subjectId: 'synthetic-subject', translations: { en: stuckTranslation },
+  } });
+  const unusedProvider = fakeProvider({ clauses: [] });
+  const stuckArgs = { convId: 'stuck-waw', lang: 'en' as const };
+  const rechecked = await ensureMasterTranslation({ db: stuckDb.db, providers: [unusedProvider], clock: () => 200 }, stuckArgs);
+  assert.deepEqual(rechecked, { approved: true, outcome: 'auto_approved_recheck' }, 'storedPendingNewSkillRecheck');
+  const unstuckDoc = stuckDb.docs.get('sanad_cv_masters/stuck-waw') as unknown as MasterDoc;
+  const unstuck = unstuckDoc.translations!.en!;
+  assert.equal(unstuck.status, 'approved');
+  assert.deepEqual(unstuck.clauses[stuckSummaryId], { text: gluedSkillClauses[0].target, checks: [] });
+  assert.equal(unstuck.reviewedBy, SANAD_AUTO_TRANSLATION_REVIEWER);
+  assert.equal(unstuck.reviewedAtMs, 200);
+  assert.equal(unstuck.repairAttemptedAtMs, 101, 'spent repair marker is preserved');
+  assert.equal(approvedMasterTranslations(unstuckDoc, 'en')[stuckSummaryId].text, gluedSkillClauses[0].target);
+  assert.deepEqual(await ensureMasterTranslation({ db: stuckDb.db, providers: [unusedProvider] }, stuckArgs),
+    { approved: true, outcome: 'existing_approved' }, 'approved recheck is idempotent');
+  assert.equal(unusedProvider.calls.length, 0, 'stored pending recheck needs no translation or repair call');
+  console.log('✓ storedPendingNewSkillRecheck: stale new_skill auto-approved despite a spent repair, no model calls');
   console.log(`✓ translation: ${bad.length} planted failures, 0 misses; ${clean.length} clean translations; reviews, edits, stale hashes and cache`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

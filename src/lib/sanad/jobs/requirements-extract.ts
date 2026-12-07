@@ -52,7 +52,11 @@ const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const words = (s: string) => normalizeText(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/).filter(Boolean);
 function clause(text: string): Clause {
   const t = normalizeText(text);
-  return { text: t, tokens: [...t.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ word: m[0], start: m.index!, end: m.index! + m[0].length })) };
+  return { text: t, tokens: [...t.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => {
+    // Only detach one Arabic proclitic before Latin text; Arabic cue words stay intact.
+    const prefix = /^[وفبلك](?=\p{Script=Latin})/u.test(m[0]) ? 1 : 0;
+    return { word: m[0].slice(prefix), start: m.index! + prefix, end: m.index! + m[0].length };
+  }) };
 }
 // Split BEFORE normalizeText: it collapses newlines into spaces.
 const clauses = (s: string) => s.split(/[.!?;؛\n\r•|]+|\s[-–]\s/u).map(clause);
