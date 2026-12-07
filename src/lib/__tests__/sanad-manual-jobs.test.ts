@@ -93,7 +93,9 @@ async function main() {
     const r: StepResult = await step(activeState(), inbound('1', 10_000), f);
     assert.equal(kitCalls, 1);
     assert.equal(r.replies.length, 3, 'approval text, then the kit document, then its cover text');
-    assert.deepEqual(r.replies[0], { kind: 'text', text: copy.digestReplyAr(approval) });
+    // DECISIONS #83: the kit rides in this turn, so the acknowledgement says it arrived instead of promising the evening summary.
+    assert.deepEqual(r.replies[0], { kind: 'text', text: copy.digestReplyAr(approval, [kit.n]) });
+    assert(r.replies[0].kind === 'text' && r.replies[0].text.includes('وصلوك') && !r.replies[0].text.includes('ملخص'));
     const doc = r.replies[1];
     assert(doc.kind === 'document'); assert.equal(doc.fileId, 'mj_file'); assert.equal(doc.kitApplicationId, 'mj_kit_v1');
     assert.equal(doc.caption, caption, 'the immediate caption is the summary caption, link included');
