@@ -200,11 +200,16 @@ export function digestTextAr(items: readonly DigestItem[]): string {
       : [`ابعتلي أرقام اللي موافق عليها (مثلاً 1 3) أو «كله». اللي مش هتختاره مش هيتبعت. آخر ميعاد ${localTimeAr(deadline)}.`]),
     ...(items.some(i => i.test) ? ['🧪 ده اختبار: إيميلات التقديم بتروح لصندوق فريق سند للتجربة، مش للشركة. ملفات «تقدّم بنفسك» روابطها حقيقية، ولو قدّمت منها يبقى تقديم حقيقي.'] : [])].join('\n');
 }
-export function digestReplyAr(result: DigestReply): string {
+/** `deliveredNow`: item numbers whose kit rides in this same turn (DECISIONS #83). They are
+ * acknowledged as delivered, never promised for the evening summary. */
+export function digestReplyAr(result: DigestReply, deliveredNow: readonly number[] = []): string {
   if (result.kind === 'closed') return DIGEST_CLOSED;
   if (result.kind === 'clarify') return DIGEST_CLARIFY;
   if (result.declined && !result.refused.length) return 'تمام، مش هقدّم على حاجة النهارده.';
-  const lines = result.approved.length ? [`تمام ✅ هقدّم على: ${result.approved.join('، ')}. هبعتلك ملخص ${localTimeAr(result.summaryAtLocal ?? DEFAULT_DAILY_CONFIG.summaryAtLocal)}.`] : [];
+  const later = result.approved.filter(n => !deliveredNow.includes(n));
+  const now = result.approved.filter(n => deliveredNow.includes(n));
+  const lines = later.length ? [`تمام ✅ هقدّم على: ${later.join('، ')}. هبعتلك ملخص ${localTimeAr(result.summaryAtLocal ?? DEFAULT_DAILY_CONFIG.summaryAtLocal)}.`] : [];
+  if (now.length) lines.push(`تمام ✅ ملف رقم ${now.join('، ')} ولينك التقديم بتوعه وصلوك تحت 👇`);
   if (result.awaitingReview.length) lines.push(`تمام ✅ سجلنا موافقتك على: ${result.awaitingReview.join('، ')}. فريقنا هيراجع الطلبات دي الأول، واللي يعدّي المراجعة هيتبعت.`);
   for (const item of result.refused) lines.push(['approval_deadline', 'ack_deadline', 'closed'].includes(item.reason)
     ? `رقم ${item.n} خلص ميعاده` : `رقم ${item.n} مش متاح دلوقتي، الفريق هيراجعه.`);

@@ -1083,12 +1083,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           if (!answer) { reply(copy.DAILY_REPLY_RETRY); break; }
           if (answer.kind === 'closed') { s.unknownCount = 0; reply(copy.DIGEST_CLOSED); }
           else if (answer.kind === 'clarify') await unknown(copy.DIGEST_CLARIFY);
-          else { s.unknownCount = 0; reply(copy.digestReplyAr(answer));
-            // DECISIONS #83: kits approved in this reply are delivered in the same turn.
-            if (answer.approved.length) {
-              const kits = await service('approvedKits', () => services.approvedKits?.() ?? [], []);
-              if (kits.length) pushKitReplies(kits);
-            }
+          else { s.unknownCount = 0;
+            // DECISIONS #83: kits approved in this reply are delivered in the same turn, and the
+            // acknowledgement says so instead of promising them for the evening summary.
+            const kits = answer.approved.length ? await service('approvedKits', () => services.approvedKits?.() ?? [], []) : [];
+            reply(copy.digestReplyAr(answer, kits.map(kit => kit.n)));
+            if (kits.length) pushKitReplies(kits);
           }
           break;
         }

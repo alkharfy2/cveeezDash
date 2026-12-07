@@ -669,7 +669,13 @@ async function main() {
     const docReply = turn.replies.find(reply => reply.kind === 'document');
     assert(docReply?.kind === 'document' && docReply.kitApplicationId === x.a.applicationId, 'the approval turn carries the kit document');
     const coverReply = turn.replies.find(reply => reply.kind === 'text' && reply.kitApplicationId === x.a.applicationId);
-    assert(coverReply?.kind === 'text' && coverReply.text.includes('https://example.test/apply'), 'the cover text carries the apply link');
+    assert(coverReply?.kind === 'text', 'the approval turn carries the kit cover text');
+    const ack = turn.replies.find(reply => reply.kind === 'text' && !reply.kitApplicationId);
+    assert(ack?.kind === 'text' && ack.text.includes('وصلوك') && !ack.text.includes('ملخص'),
+      'the acknowledgement says the kit arrived now and never promises it for the evening summary');
+    // The link rides in the document caption; the cover repeats it only when the caption could not hold it.
+    assert(docReply.caption.includes('https://example.test/apply') || coverReply.text.includes('https://example.test/apply'),
+      'the customer gets the apply link with the kit');
     assert(coverReply.kind === 'text' && coverReply.text.includes('مطلوب محاسب خبرة 3 سنين'), 'the telegram post text rides with the kit (ج)');
     const kitEntries = async () => (await f.db.collection('sanad_outbox').where('convId', '==', x.convId)
       .where('kitApplicationId', '==', x.a.applicationId).get()).docs;
@@ -689,7 +695,8 @@ async function main() {
     const deps: DispatchDeps = { ...f.dispatch(), blobStore: f.blobStore, runtimeFresh: async () => ({ ...runtime, dryRun: false }),
       claimSlot: async () => ({ allowed: true, reason: 'ok' }), send: fakeSend, sendFile: fakeSend };
     const dispatched = await dispatchSanadOutbox(deps, { gatewayConversationId: x.gatewayId });
-    assert.equal(dispatched.sent, 3, 'approval text, kit document and cover text all send');
+    // Both approval turns acknowledge in text; only the first carries the kit document and cover.
+    assert.equal(dispatched.sent, 4, 'two approval acknowledgements, one kit document and one cover text send');
     const pdfEntry = queued.find(d => d.data().document)!, coverEntry = queued.find(d => !d.data().document)!;
     await ackEntry(f, coverEntry.id);
     assert.equal((await f.allocation(x.a.allocId)).state, 'reserved', 'the cover text alone never proves kit delivery');
@@ -704,4 +711,4 @@ async function main() {
     assert(!summary.kits.some(k => k.applicationId === x.a.applicationId), 'a delivered kit never reappears in the summary');
   });
 }
-main().catch(() => { console.error('Daily summary emulator suite failed'); process.exitCode = 1; });
+main().catch((error) => { console.error('Daily summary emulator suite failed', error); process.exitCode = 1; });

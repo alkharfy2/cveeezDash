@@ -105,6 +105,11 @@ assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [1, 3
 assert.equal(digestReplyAr({ kind: 'result', approved: [2], awaitingReview: [1, 3], refused: [{ n: 4, reason: 'approval_deadline' }], declined: false }),
   'تمام ✅ هقدّم على: 2. هبعتلك ملخص الساعة 7 بالليل.\nتمام ✅ سجلنا موافقتك على: 1، 3. فريقنا هيراجع الطلبات دي الأول، واللي يعدّي المراجعة هيتبعت.\nرقم 4 خلص ميعاده', 'mixed acknowledgement keeps ready, review and refused numbers separate');
 assert.equal(digestReplyAr({ kind: 'result', approved: [], awaitingReview: [], refused: [], declined: true }), 'تمام، مش هقدّم على حاجة النهارده.');
+// DECISIONS #83: a kit delivered in the approval turn is not promised for the evening summary.
+assert.equal(digestReplyAr({ kind: 'result', approved: [1, 3], awaitingReview: [], refused: [], declined: false }, [3]),
+  'تمام ✅ هقدّم على: 1. هبعتلك ملخص الساعة 7 بالليل.\nتمام ✅ ملف رقم 3 ولينك التقديم بتوعه وصلوك تحت 👇', 'immediate kit is acknowledged as delivered now');
+assert.equal(digestReplyAr({ kind: 'result', approved: [2], awaitingReview: [], refused: [], declined: false }, [2]),
+  'تمام ✅ ملف رقم 2 ولينك التقديم بتوعه وصلوك تحت 👇', 'kit-only approval never mentions the evening summary');
 const replyTestNotice = '🧪 (اختبار: الإيميل هيروح لصندوق فريق سند، مش للشركة)';
 const replies: DigestReply[] = [
   { kind: 'result', approved: [1, 2], awaitingReview: [], refused: [], declined: false },
