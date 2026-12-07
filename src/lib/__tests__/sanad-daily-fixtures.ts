@@ -121,7 +121,8 @@ export async function dailyFixture(db: Firestore, ymd = '2026-11-23', options: {
     setClock: (atMs: number) => { nowMs = atMs; },
     summaries: (atMs = evening, options: Partial<Parameters<typeof runSummaries>[1]> = {}) => runSummaries({ ...deps, runtime }, { nowMs: atMs, ...options }),
     summary: async (convId: string) => (await db.doc(`sanad_summaries/${summaryIdFor(convId, ymd)}`).get()).data() as Summary,
-    send: (c: Awaited<ReturnType<typeof customer>>, text: string, atMs = evening + 60_000, inboundId = id()) => runFunnelTurn({ db, blobStore, env, runtime, nowMs: atMs }, {
+    // DECISIONS #83: an approval turn prepares kits itself, so it must use the same stored-record fake as the cron paths.
+    send: (c: Awaited<ReturnType<typeof customer>>, text: string, atMs = evening + 60_000, inboundId = id()) => runFunnelTurn({ db, blobStore, env, runtime, nowMs: atMs, prepare: deps.prepare }, {
       transport: 'gateway', chatKey: c.chatKey, numberKey: c.numberKey, gateway: c.gateway,
       input: { kind: 'inbound', adLead: false, message: { id: inboundId, atMs, kind: 'text', text, file: null } } }),
     dispatch: (atMs = evening + 60_000) => ({ db, env, now: () => atMs, sleep: async () => {}, runtimeFresh: async () => runtime,
