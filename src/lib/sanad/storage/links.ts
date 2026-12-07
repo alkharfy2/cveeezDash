@@ -20,6 +20,16 @@ function currentKey(env: Env): { kid: string; key: Buffer } | null {
   return key && validKid(kid) ? { kid, key } : null;
 }
 
+/** B13: the previous key's acceptance window can be capped with SANAD_FILE_LINK_KEY_PREV_UNTIL_MS
+ * (rotation time + longest TTL + margin) — see signed-link.ts. Unset = legacy acceptance. */
+function previousKey(env: Env, kid: string, nowMs: number): Buffer | null {
+  const previousKid = env.SANAD_FILE_LINK_KEY_PREV_ID?.trim();
+  if (!previousKid || !validKid(previousKid) || kid !== previousKid) return null;
+  const raw = env.SANAD_FILE_LINK_KEY_PREV_UNTIL_MS?.trim();
+  if (raw) { const until = Number(raw); if (!Number.isFinite(until) || nowMs > until) return null; }
+  return decodeKey(env.SANAD_FILE_LINK_KEY_PREV);
+}
+
 export function mintFileToken(
   fileId: string,
   { audience, ttlSeconds = 300 }: { audience: FileAudience; ttlSeconds?: number },
@@ -47,8 +57,7 @@ export function verifyFileToken(
   const [kid, payload, signature] = parts;
   if (!validKid(kid) || !/^[A-Za-z0-9_-]+$/.test(payload) || !/^[A-Za-z0-9_-]+$/.test(signature)) return null;
   let key: Buffer | null = kid === current.kid ? current.key : null;
-  const previousKid = env.SANAD_FILE_LINK_KEY_PREV_ID?.trim();
-  if (!key && previousKid && validKid(previousKid) && kid === previousKid) key = decodeKey(env.SANAD_FILE_LINK_KEY_PREV);
+  if (!key) key = previousKey(env, kid, nowMs);
   if (!key) return null;
   const expected = createHmac('sha256', key).update(`${kid}.${payload}`).digest();
   const received = Buffer.from(signature, 'base64url');

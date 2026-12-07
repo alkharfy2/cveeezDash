@@ -8,7 +8,8 @@ import { allocationDisplayText } from '../alloc/presentation';
 import { emailDomain, normalizeEmail } from '../jobs/verify';
 import { readDailyConfig } from './config';
 import type { TailoredRecord } from '../cv/application';
-import type { Digest, DigestItem, DigestReply, DigestSelection } from './types';
+import type { Digest, DigestItem, DigestReply, DigestSelection, SummaryKit } from './types';
+import { kitPostText } from '../funnel/copy';
 
 export const DIGESTS = 'sanad_digests';
 export interface BounceClarify {
@@ -23,6 +24,8 @@ export function digestSkipReason(s: FunnelState): string | null {
 }
 export function digestItem(a: Allocation, post: Record<string, unknown>, n: number, confidential = false, contentHash = ''): DigestItem {
   return { n, applicationId: a.applicationId, allocId: a.allocId, channel: a.channel, contentHash,
+    // DECISIONS #82: the morning list itself carries a kit item's apply link.
+    applyUrl: a.channel === 'kit' && typeof post.applyUrl === 'string' && post.applyUrl ? post.applyUrl : null,
     destinationDomain: a.channel === 'email' && a.applyInbox ? emailDomain(normalizeEmail(a.applyInbox)) : null,
     title: allocationDisplayText(post.title)?.replace(/\s+/g, ' ').trim() || 'وظيفة',
     employerLabel: confidential || post.confidential === true ? 'جهة سرية'
@@ -106,4 +109,58 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
 
 export function digestSubjectAvailable(digest: Digest, conv: Conversation): boolean {
   return !conv.purge && digest.subjectId === conv.subjectId;
+}
+
+/**
+ * DECISIONS #83: kits the customer approved in today's digest reply, ready to be delivered in
+ * the approval turn itself instead of waiting for the evening summary. The gates mirror
+ * runSummaries exactly (hash-bound approval, ready record, subject fence); a kit already queued
+ * or delivered through any path is never produced twice, and once its allocation leaves
+ * `reserved` (delivered) the evening summary no longer lists it.
+ */
+export async function approvedKitsForTurn(db: Firestore, convId: string, opts: {
+  nowMs: number; subjectId: string;
+  prepare: (allocId: string) => Promise<TailoredRecord>;
+}): Promise<SummaryKit[]> {
+  const digest = await digestForTurn(db, convId, digestIdFor(convId, businessYmd(opts.nowMs)), opts.nowMs);
+  if (!digest || digest.subjectId !== opts.subjectId) return [];
+  const config = await readDailyConfig(db);
+  const rows = await db.collection(ALLOC_COL.allocations)
+    .where('convId', '==', convId).where('digestYmd', '==', digest.ymd).get();
+  const candidates = rows.docs.map(d => d.data() as Allocation)
+    .filter(a => (a.scope === 'live' || config.testScope) && a.channel === 'kit'
+      && a.state === 'reserved' && a.approvedAtMs != null)
+    .sort((a, b) => a.allocId.localeCompare(b.allocId));
+  const kits: SummaryKit[] = [];
+  for (const a of candidates) {
+    const record = await opts.prepare(a.allocId);
+    const listed = digest.items.find(i => i.applicationId === a.applicationId);
+    if (listed && record.contentHash && (record.contentHash !== listed.contentHash
+      || (record.approval && record.approval.contentHash !== record.contentHash))) {
+      await db.runTransaction(async tx => {
+        const ref = db.doc(`sanad_allocations/${a.allocId}`);
+        const current = (await tx.get(ref)).data() as Allocation | undefined;
+        if (current?.applicationId === a.applicationId && current.state === 'reserved') tx.update(ref,
+          { needsReview: true, reviewReason: 'content_changed_after_approval' });
+      });
+      continue;
+    }
+    if (listed?.contentHash && record.status === 'needs_review' && record.applicationId === a.applicationId
+      && record.contentHash === listed.contentHash) continue; // Still with the reviewers; the summary holds it.
+    if (!listed?.contentHash || record.applicationId !== a.applicationId || record.status !== 'ready'
+      || record.convId !== convId || record.channel !== 'kit' || record.subjectId !== opts.subjectId
+      || record.approval?.contentHash !== record.contentHash || !record.cv || !record.kit) continue;
+    const queued = await db.collection('sanad_outbox')
+      .where('convId', '==', convId).where('kitApplicationId', '==', a.applicationId).get();
+    if (queued.docs.some(d => { const e = d.data();
+      return e.kitDeliveryPending === true || ['queued', 'sending', 'sent', 'dry_run'].includes(e.status); })) continue;
+    const post = (await db.doc(`sanad_postings/${a.sourcePostingId}`).get()).data();
+    const postText = kitPostText(post);
+    kits.push({ n: listed.n, allocId: a.allocId, applicationId: a.applicationId, title: listed.title,
+      employerLabel: listed.employerLabel, ...(a.scope === 'test' ? { test: true as const } : {}),
+      fileId: record.cv.fileId, contentHash: record.contentHash,
+      coverText: record.kit.cover.text, applyUrl: record.kit.applyUrl,
+      ...(postText ? { postText } : {}) });
+  }
+  return kits;
 }

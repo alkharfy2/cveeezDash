@@ -21,6 +21,26 @@ export function currentLinkKey(env: Env): { kid: string; key: Buffer } | null {
   return key && validKid(kid) ? { kid, key } : null;
 }
 
+/** B13: cap how long the PREVIOUS signing key stays accepted after a rotation. Token expiry alone
+ * does not bound it — a leaked old key could otherwise mint fresh-looking tokens forever (each
+ * still passes the exp <= now + maxTtl check). Rotation runbook: when rotating, set
+ * SANAD_FILE_LINK_KEY_PREV_UNTIL_MS = rotation time + the longest link TTL (900s) + a safety
+ * margin; after that instant the previous key is rejected everywhere. When the variable is unset
+ * the legacy unbounded acceptance remains, so existing rotations do not break — the audit report
+ * flags setting it as an owner action. */
+export function previousLinkKeyAccepted(env: Env, nowMs: number): boolean {
+  const raw = env.SANAD_FILE_LINK_KEY_PREV_UNTIL_MS?.trim();
+  if (!raw) return true;
+  const until = Number(raw);
+  return Number.isFinite(until) && nowMs <= until;
+}
+
+function previousLinkKey(env: Env, kid: string, nowMs: number): Buffer | null {
+  const previousKid = env.SANAD_FILE_LINK_KEY_PREV_ID?.trim();
+  if (!previousKid || !validKid(previousKid) || kid !== previousKid || !previousLinkKeyAccepted(env, nowMs)) return null;
+  return decodeLinkKey(env.SANAD_FILE_LINK_KEY_PREV);
+}
+
 export interface SignedLinkKind { domain: string; maxTtlSeconds: number; label: string }
 
 export function mintSignedLinkToken(kind: SignedLinkKind, linkId: string, ttlSeconds: number, env: Env, nowMs: number): string {
@@ -41,8 +61,7 @@ export function verifySignedLinkToken(kind: SignedLinkKind, token: string, env: 
   const [kid, payload, signature] = parts;
   if (!validKid(kid) || !/^[A-Za-z0-9_-]+$/.test(payload) || !/^[A-Za-z0-9_-]+$/.test(signature)) return null;
   let key: Buffer | null = kid === current.kid ? current.key : null;
-  const previousKid = env.SANAD_FILE_LINK_KEY_PREV_ID?.trim();
-  if (!key && previousKid && validKid(previousKid) && kid === previousKid) key = decodeLinkKey(env.SANAD_FILE_LINK_KEY_PREV);
+  if (!key) key = previousLinkKey(env, kid, nowMs);
   if (!key) return null;
   const expected = createHmac('sha256', key).update(kind.domain + `${kid}.${payload}`).digest();
   const received = Buffer.from(signature, 'base64url');
@@ -63,12 +82,11 @@ export function verifySignedLinkToken(kind: SignedLinkKind, token: string, env: 
  * Keyed derivation under the same keys, domain-separated from every token kind. `kid` (recorded when the
  * value was first derived) selects the previous key during a rotation; omitted = the current key.
  */
-export function deriveFromLinkKey(domain: string, input: string, env: Env, kid?: string): { kid: string; value: Buffer } | null {
+export function deriveFromLinkKey(domain: string, input: string, env: Env, kid?: string, nowMs: number = Date.now()): { kid: string; value: Buffer } | null {
   const current = currentLinkKey(env);
   if (!current) return null;
   let key: Buffer | null = !kid || kid === current.kid ? current.key : null;
-  const previousKid = env.SANAD_FILE_LINK_KEY_PREV_ID?.trim();
-  if (!key && previousKid && validKid(previousKid) && kid === previousKid) key = decodeLinkKey(env.SANAD_FILE_LINK_KEY_PREV);
+  if (!key && kid) key = previousLinkKey(env, kid, nowMs);
   if (!key) return null;
   return { kid: kid ?? current.kid, value: createHmac('sha256', key).update(`${domain}${input}`).digest() };
 }

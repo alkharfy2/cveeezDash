@@ -1219,6 +1219,9 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 
 ## 9. Open items not yet decided
 
+> **Note (2026-12-05, audit item B17):** this list is historical — several items below have since been decided or superseded (see DECISIONS.md, including #79 on the 2026-12-01 pricing and #80 closing the R2 item). Check DECISIONS.md before treating any item here as still open.
+
+
 - Minimum match score (H2): default 60 in `sanad_config/match`; Claude calibrates it with the «تجربة المطابقة» card once the B9 report has 5 working days of data.
 - Parser accuracy threshold (I5, proposed 95%).
 - CI test step before deploy.

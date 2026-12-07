@@ -2,7 +2,7 @@
 import type { RawPosting } from './types';
 import { htmlToText } from './telegram';
 import { MAX_POST_CHARS } from '../jobs/parse';
-import { isValidApplyUrl, domainWithin } from '../jobs/checks';
+import { isValidApplyUrl, isValidPublicUrl, domainWithin } from '../jobs/checks';
 import { BOARD_ROLE_QUERIES } from '../jobs/roles';
 
 export const INDEED_API_URL = 'https://apis.indeed.com/graphql';
@@ -122,6 +122,11 @@ const str = (v: unknown): string | null => typeof v === 'string' && v.trim() ? v
 const safeUrl = (v: unknown): string | null => {
   const s = str(v); return s && isValidApplyUrl(s) ? s : null;
 };
+/** The employer's corporate website is recorded metadata (host corroboration only, never handed
+ * to a customer), so plain http is acceptable there — unlike an apply link (B15). */
+const safeWebsite = (v: unknown): string | null => {
+  const s = str(v); return s && isValidPublicUrl(s) ? s : null;
+};
 export function indeedToRawPosting(value: unknown, observedAtMs: number): RawPosting | null {
   const job = obj(value), location = obj(job.location), employer = obj(job.employer);
   const key = str(job.key), title = str(job.title);
@@ -133,7 +138,7 @@ export function indeedToRawPosting(value: unknown, observedAtMs: number): RawPos
     .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')).slice(0, MAX_POST_CHARS);
   return { source: 'indeed', sourceJobId: key, observedAtMs, title,
     employerName: str(employer.name) ?? str(job.sourceEmployerName),
-    employerWebsite: safeUrl(obj(obj(employer.dossier).links).corporateWebsite), publisher: 'Indeed',
+    employerWebsite: safeWebsite(obj(obj(employer.dossier).links).corporateWebsite), publisher: 'Indeed',
     locationText: [str(location.city), str(location.admin1Code), 'Egypt'].filter(Boolean).join(', '),
     description, ageLabel: null,
     postedAtMs: typeof job.dateOnIndeed === 'number' && Number.isFinite(job.dateOnIndeed)

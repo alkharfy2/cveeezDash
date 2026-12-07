@@ -9,6 +9,8 @@ export interface DigestItem {
   auto?: boolean;
   /** Current allocation cutoff, resolved in Cairo by the digest service. */
   replyDeadlineLocal?: string;
+  /** DECISIONS #82: kit items show their apply link in the morning list itself. */
+  applyUrl?: string | null;
 }
 /** The item mapping is created once. Only delivery/turn metadata may change afterwards. */
 export interface Digest {
@@ -23,7 +25,9 @@ export type DigestSelection = { kind: 'numbers'; numbers: number[] } | { kind: '
 export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; awaitingReview: number[]; refused: { n: number; reason: string }[]; declined: boolean; summaryAtLocal?: string; test?: boolean };
 
 export interface SummarySent { n: number; allocId: string; applicationId: string; title: string; employerLabel: string; test?: true }
-export interface SummaryKit extends SummarySent { fileId: string; contentHash: string; coverText: string; applyUrl: string }
+export interface SummaryKit extends SummarySent { fileId: string; contentHash: string; coverText: string; applyUrl: string;
+  /** DECISIONS #84: the stored Telegram post text, delivered with the kit when present. */
+  postText?: string }
 export interface WeeklyReport {
   emailsSent: number; kitsDelivered: number;
   asked: { n: number; allocId: string; title: string; employerLabel: string }[];

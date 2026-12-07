@@ -11,6 +11,10 @@ export class SanadStorageMisconfigured extends Error {
 export function privateR2Store(env: Record<string, string | undefined> = process.env): SanadBlobStore {
   const value = (name: string) => env[name]?.trim() ?? '';
   const bucket = value('SANAD_R2_BUCKET');
+  // Owner decision (2026-11-28, PR #7 revert in 95d2d9c6): Sanad intentionally shares the
+  // dashboard's R2 credentials — a dedicated Sanad R2 token and any key rotation were explicitly
+  // rejected by the owner. The SANAD_R2_* variables, when set, take precedence; otherwise the
+  // shared R2_* configuration is the approved fallback. Do not remove this fallback.
   const accessKeyId = value('SANAD_R2_ACCESS_KEY_ID') || value('R2_ACCESS_KEY_ID');
   const secretAccessKey = value('SANAD_R2_SECRET_ACCESS_KEY') || value('R2_SECRET_ACCESS_KEY');
   const endpoint = value('SANAD_R2_S3_ENDPOINT') || value('R2_S3_ENDPOINT')
@@ -21,7 +25,9 @@ export function privateR2Store(env: Record<string, string | undefined> = process
     || !accessKeyId || !secretAccessKey || !endpoint) throw new SanadStorageMisconfigured();
   try {
     const url = new URL(endpoint);
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error();
+    // Plain http endpoints are refused — except an explicit loopback endpoint for local tests/dev.
+    const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname);
+    if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) || url.username || url.password) throw new Error();
   } catch {
     throw new SanadStorageMisconfigured();
   }

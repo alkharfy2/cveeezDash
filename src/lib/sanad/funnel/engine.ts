@@ -88,6 +88,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     return result;
   }
+  // B16 (revised after the owner-review regression): entitlement rests on the paid record and
+  // the fenced 'expired' input ONLY — never on s.paid.endsAtMs. That field is written solely by
+  // the 'activated' input, while guarantee/free extensions (plans/expire.ts, plans/store.ts)
+  // move the subscription's endsAtMs in sanad_subscriptions without any funnel turn, so the
+  // funnel-side value goes stale the moment an extension lands and a still-active subscriber
+  // was paywalled mid-extension. Expiry reaches this engine through deliverExpiryTurn's fenced
+  // 'expired' input, and the sending side re-checks the subscription record independently.
   const entitled = () => !!s.paid && !s.expiredAtMs;
   const pool = entitled() ? 'paid' : 'free';
   const dataClass = s.synthetic ? 'public' : 'customer';
@@ -580,7 +587,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (input.kind === 'activated') {
     if (s.paid?.activationId === input.activationId || s.stage === 'erased' || s.stage === 'stopped') return finish();
     const renewal = s.paid !== null;
-    s.paid = { activationId: input.activationId, atMs: now, by: input.by };
+    s.paid = { activationId: input.activationId, atMs: now, by: input.by, endsAtMs: input.endsAtMs ?? null };
     s.expiredAtMs = null; s.expiryNoticeAtMs = null;
     s.owner = 'sanad'; s.handoff = null; s.awaiting = null; s.unknownCount = 0;
     s.payment = null;
@@ -592,7 +599,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
   if (input.kind === 'expired') {
-    if (!entitled()) return finish();
+    // Record expiry for any paid record not already expired — the 'expired' input is the one
+    // authoritative expiry signal for the funnel (see the entitled() note above).
+    if (!s.paid || s.expiredAtMs) return finish();
     s.expiredAtMs = now; s.awaiting = null; event('expired');
     // STOP and erasure are control barriers: expiry records itself but never lifts them.
     if (s.owner === 'sanad' && s.stage !== 'stopped' && s.stage !== 'erased') go('paywall');
@@ -632,6 +641,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
 
+  // One construction for every kit delivery: the evening summary and the immediate
+  // approval-turn delivery (DECISIONS #83) send byte-identical document + cover replies.
+  const pushKitReplies = (kits: import('../daily/types').SummaryKit[]): void => {
+    for (const kit of kits) {
+      const caption = kitCaptionAr(kit, kit.n);
+      result.replies.push({ kind: 'document', fileId: kit.fileId, fileName: 'CV.pdf', mimeType: 'application/pdf',
+        caption, kitApplicationId: kit.applicationId });
+      result.replies.push({ kind: 'text', text: copy.kitDeliveryTextAr(kit, caption), kitApplicationId: kit.applicationId });
+    }
+  };
+
   if (input.kind === 'summary') {
     if (digestSkipReason(s) === null) {
       const summary = await service('summary', () => services.summary?.(input.summaryId) ?? null, null);
@@ -639,13 +659,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (summary.offers?.includes('autopilot') && !summary.weekly) s.autopilot = { status: 'off', onAtMs: null, offAtMs: null,
           consent: null, ...s.autopilot, offeredAtMs: now, offerSummaryId: input.summaryId };
         reply(copy.summaryTextAr(summary));
-        for (const kit of summary.kits) {
-          const caption = kitCaptionAr(kit, kit.n);
-          result.replies.push({ kind: 'document', fileId: kit.fileId, fileName: 'CV.pdf', mimeType: 'application/pdf',
-            caption, kitApplicationId: kit.applicationId });
-          result.replies.push({ kind: 'text', text: `${caption.includes(kit.applyUrl) ? '' : `${kit.applyUrl}\n`}لو الموقع طلب خطاب تقديم، انسخ النص ده:\n\n${kit.coverText}`,
-            kitApplicationId: kit.applicationId });
-        }
+        pushKitReplies(summary.kits);
       }
     }
     return finish();
@@ -660,6 +674,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (digestSkipReason(s) === null) {
       const items = await service('digestItems', () => services.digestItems?.(input.digestId) ?? null, null);
       if (items?.length) reply(copy.digestTextAr(items));
+    }
+    return finish();
+  }
+  if (input.kind === 'digest_delayed') {
+    if (digestSkipReason(s) === null) {
+      const delayed = await service('digestDelayed', () => services.digestDelayed?.(input.digestId) ?? false, false);
+      if (delayed) reply(copy.DIGEST_DELAYED_AR);
     }
     return finish();
   }
@@ -1062,7 +1083,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           if (!answer) { reply(copy.DAILY_REPLY_RETRY); break; }
           if (answer.kind === 'closed') { s.unknownCount = 0; reply(copy.DIGEST_CLOSED); }
           else if (answer.kind === 'clarify') await unknown(copy.DIGEST_CLARIFY);
-          else { s.unknownCount = 0; reply(copy.digestReplyAr(answer)); }
+          else { s.unknownCount = 0;
+            // DECISIONS #83: kits approved in this reply are delivered in the same turn, and the
+            // acknowledgement says so instead of promising them for the evening summary.
+            const kits = answer.approved.length ? await service('approvedKits', () => services.approvedKits?.() ?? [], []) : [];
+            reply(copy.digestReplyAr(answer, kits.map(kit => kit.n)));
+            if (kits.length) pushKitReplies(kits);
+          }
           break;
         }
         // Open daily lists and digest selections own their replies. Only their null/non-selection fallthrough

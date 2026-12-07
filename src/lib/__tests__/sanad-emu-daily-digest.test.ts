@@ -20,7 +20,7 @@ import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { dispatchSanadOutbox, type DispatchDeps } from '../sanad/gateway/dispatch';
 import { recordSanadAck, markSessionInflight } from '../sanad/gateway/acks';
 import { gatewayInboundId, gatewayMessageRef } from '../sanad/gateway/ids';
-import { DIGEST_CLARIFY } from '../sanad/funnel/copy';
+import { DIGEST_CLARIFY, DIGEST_DELAYED_AR } from '../sanad/funnel/copy';
 import { replyToDaily } from '../sanad/daily/replies';
 import { purgeConversation } from '../sanad/funnel/purge';
 import { prepareApplication } from '../sanad/cv/application';
@@ -568,6 +568,34 @@ async function main() {
     const c = await f.customer(); await c.item(); await f.run(); await c.send('امسح بياناتي');
     await purgeConversation({ db: f.db, blobStore: f.blobStore }, c.convId, 'erasure', nowMs + 120_000);
     assert(!(await c.digestRef.get()).exists);
+  });
+  // (د) DECISIONS #85: a translation-stalled customer gets exactly one delay message, not silence;
+  // the stalled allocation stays reserved and a second run never duplicates the message.
+  await scenario('translation-stalled digest sends the customer exactly one delay message', async f => {
+    const c = await f.customer('gateway', 'live');
+    const a = await c.item('kit', 'needs_translation');
+    await f.run();
+    const digest = await c.digest();
+    assert.equal(digest.status, 'skipped'); assert.equal(digest.reason, 'awaiting_translation');
+    const delayEntries = async () => (await f.db.collection('sanad_outbox').where('convId', '==', c.convId).get()).docs
+      .map(d => d.data()).filter(e => e.text === DIGEST_DELAYED_AR);
+    const first = await delayEntries();
+    assert.equal(first.length, 1, 'exactly one delay message is queued for the customer');
+    assert.equal(first[0].kind, 'proactive');
+    assert((await f.db.doc(`sanad_digest_delay_notices/${digestIdFor(c.convId, ymd)}`).get()).exists, 'the once-a-day notice claim exists');
+    const alloc = (await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data() as Allocation;
+    assert.equal(alloc.state, 'reserved', 'the stalled allocation is not released by the digest run');
+    await f.run({ nowMs: nowMs + 5 * 60_000 });
+    assert.equal((await delayEntries()).length, 1, 'a second run never duplicates the delay message');
+  });
+  await scenario('translation-stalled sim customer hears the delay message once in the transcript', async f => {
+    const c = await f.customer('sim', 'test');
+    await c.item('email', 'needs_translation');
+    await f.run();
+    const hits = (await readTranscript(f.db, c.convId)).filter(line => line.text === DIGEST_DELAYED_AR);
+    assert.equal(hits.length, 1, 'the sim transcript carries the delay message exactly once');
+    await f.run({ nowMs: nowMs + 5 * 60_000 });
+    assert.equal((await readTranscript(f.db, c.convId)).filter(line => line.text === DIGEST_DELAYED_AR).length, 1);
   });
 }
 main().catch(() => { console.error('Daily digest emulator suite failed'); process.exitCode = 1; });

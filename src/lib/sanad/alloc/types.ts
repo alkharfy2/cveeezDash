@@ -23,6 +23,8 @@ export interface Allocation {
   sendRef: string | null; deliveredAtMs: number | null; deliveryRef: string | null;
   submission: { itemRef: string; atMs: number } | null; outcomes: Partial<Record<OutcomeKind, number>>;
   needsReview: boolean; releasedAtMs: number | null; releaseReason: ReleaseReason | null;
+  /** DECISIONS #86: how many times this job was already re-offered after an undelivered kit release. */
+  kitReoffers?: number;
   reviewReason?: 'content_changed_after_approval';
   bounce?: { atMs: number; by: 'customer' };
   /** K3: an approved kit still under review at the summary keeps its slot until this day's summary (once). */

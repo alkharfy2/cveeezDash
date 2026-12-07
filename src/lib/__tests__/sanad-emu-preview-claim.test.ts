@@ -55,7 +55,13 @@ async function main() {
     await releaseExtractionAttempt(db, replacement); await releaseExtractionAttempt(db, replacement);
     assert.equal((await refs[1].get()).data()!.attempts, 0); assert.equal((await refs[1].get()).data()!.replacements, 0);
     assert.deepEqual(await claimExtractionAttempt(db, replacement), { ok: true });
+    // B3: a 'none' preview must NOT burn the number's free preview — the claim stays open ('mine'),
+    // only the replacement budget still applies, and a later 'shown' preview can still consume it.
     assert.equal(await markPreviewUsed(db, { ...replacement, status: 'none', vacancyIds: [] }), true);
+    assert.equal((await refs[1].get()).data()!.status, 'claimed');
+    assert.equal(await previewAvailability(db, replacement), 'mine');
+    assert.deepEqual(await claimExtractionAttempt(db, replacement), { ok: false, reason: 'replacements' });
+    assert.equal(await markPreviewUsed(db, { ...replacement, status: 'shown', vacancyIds: ['v9'] }), true);
     assert.deepEqual(await claimExtractionAttempt(db, replacement), { ok: false, reason: 'used' });
     const independent = { ...replacement, numberHash: refs[2].id, convId: convB, replacement: false };
     assert.equal(await previewAvailability(db, independent), 'available');

@@ -507,6 +507,46 @@ async function main(): Promise<void> {
     assert.equal(copy.renewedAr(null), 'تم تجديد اشتراكك في سند ✅.');
     assert(copy.expiredNoticeAr(Date.UTC(2026, 10, 22, 23)).includes('23/11'));
   }
+  // B16 REGRESSION (owner review, 2026-12-05 — supersedes the first B16 test below it in git
+  // history): the funnel state's paid.endsAtMs is written ONLY by the 'activated' input, while
+  // guarantee extensions (plans/expire.ts, appendFreePeriod) and free extensions
+  // (plans/store.ts, extendSubscription) move endsAtMs in sanad_subscriptions WITHOUT any funnel
+  // turn. A subscriber still active inside such an extension therefore carries a stale,
+  // already-passed endsAtMs in funnel state — entitlement must NOT be derived from that stale
+  // value, or the subscriber is paywalled mid-extension (engine repair step) while digest and
+  // sending keep serving him. Until an 'expired' input actually lands he stays entitled.
+  {
+    const originalEnd = 1_000_000, extensionEnd = 2_000_000, duringExtension = 1_500_000;
+    // Active subscriber mid-extension: a plain inbound keeps the active stage, never the paywall.
+    const active = state('active');
+    active.paid = { activationId: 'extended', atMs: 3, by: 'staff', endsAtMs: originalEnd };
+    const r = await run(active, { kind: 'inbound', adLead: false,
+      message: { id: 'ext-active', atMs: duringExtension, kind: 'text', text: 'شكراً', file: null } }, fake());
+    assert.equal(r.state.stage, 'active', 'a subscriber inside a plans-side extension must not be paywalled');
+    assert.ok(!text(r).includes(copy.PAYWALL_MENU), 'no paywall menu inside the extension window');
+    // Same subscriber sending a CV before onboarding completes: extraction stays on the paid
+    // pool and no free claim is consumed.
+    const intake = state('awaiting_cv');
+    intake.paid = { activationId: 'extended', atMs: 3, by: 'staff', endsAtMs: originalEnd };
+    const f2 = fake();
+    await run(intake, { kind: 'inbound', adLead: false,
+      message: { id: 'ext-cv', atMs: duringExtension, kind: 'pdf', text: '', file: file('pdf') } }, f2);
+    assert.equal((f2.calls.find(c => c.name === 'extractCv')!.args[1] as { pool: string }).pool, 'paid',
+      'extraction inside the extension window stays on the paid pool');
+    assert.equal(count(f2, 'claimExtraction'), 0, 'no free claim is consumed inside the extension window');
+    // A current subscriber (end still ahead) stays paid, and a real 'expired' input still
+    // records the lapse and moves to the paywall — expiry flows through the input, not the
+    // stale funnel-side field.
+    const current = state('awaiting_cv');
+    current.paid = { activationId: 'current', atMs: 3, by: 'staff', endsAtMs: Date.UTC(2030, 0, 1) };
+    const f3 = fake();
+    await run(current, inbound('', 'pdf', file('pdf')), f3);
+    assert.equal((f3.calls.find(c => c.name === 'extractCv')!.args[1] as { pool: string }).pool, 'paid');
+    assert.equal(count(f3, 'claimExtraction'), 0);
+    const recorded = await run(active, { kind: 'expired', atMs: extensionEnd + 1 }, fake());
+    assert.ok(recorded.state.expiredAtMs, 'the expired input still records the lapse');
+    assert.equal(recorded.state.stage, 'paywall');
+  }
   // Gateway moderator controls: every branch stays pure and makes no provider/shift call.
   for (const owner of ['sanad', 'human'] as const) {
     for (const stage of ['new', 'routing', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing',

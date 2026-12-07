@@ -161,6 +161,16 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
       if (res.status === 401) cache.delete(convId);
       const reason = body?.error?.errors?.[0]?.reason;
       const code = `gmail_${res.status}${typeof reason === 'string' && /^[A-Za-z]{1,40}$/.test(reason) ? `_${reason}` : ''}`;
+      // P1-2: the account's DAILY sending limit is exhausted — this is a pause until the limit
+      // resets (Google: up to 24h), never a quick retry, and Ops must hear about it: the account
+      // is the customer's own Gmail. Previously this fell through to failed_definite, which
+      // permanently consumed the approved application.
+      if (res.status === 403 && (reason === 'dailyLimitExceeded' || reason === 'quotaExceeded')) {
+        const retryAtMs = now() + 24 * 60 * 60_000;
+        sanadLog.warn('gmail', 'Gmail daily sending limit reached; pausing this customer for 24h', { convId, code });
+        await settle(ref, attemptNo, { state: 'retryable_rejection', code, retryAtMs });
+        return { result: 'retryable_rejection', code, retryAtMs };
+      }
       if (res.status === 429 || (res.status === 403 && (reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded'))) {
         const retryAtMs = now() + Math.min(6 * 60 * 60_000, 5 * 60_000 * 2 ** Math.min(attemptNo - 1, 7));
         await settle(ref, attemptNo, { state: 'retryable_rejection', code, retryAtMs });
