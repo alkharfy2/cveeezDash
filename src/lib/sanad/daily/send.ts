@@ -110,6 +110,11 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
     counts.candidates++;
     const a = snap.data() as Allocation, token = randomUUID(), stateRef = stateFor(db, a.convId);
     if (dogfoodMode(env) && a.scope === 'live') { counts.skipped++; continue; }
+    if (a.needsReview && a.reviewReason === 'content_changed_after_approval' && (a.scope !== 'test' || config.testScope)) {
+      const released = await releaseAllocation(db, a.allocId, { reason: 'content_changed', by: 'daily-send', atMs: now(), applicationId: a.applicationId });
+      if (released.status === 'updated') counts.released++; else counts.skipped++;
+      continue;
+    }
     if (a.needsReview || (a.scope === 'test' && !config.testScope)) { counts.skipped++; continue; }
     if (sender.kind === 'dry' && a.dryRecordedApplicationId === a.applicationId) { counts.skipped++; continue; }
     if (sender.kind === 'gmail' && (a.gmailRetryAtMs ?? 0) > now()) { counts.gmailHeld++; continue; }
@@ -140,13 +145,12 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         counts.skipped++; continue;
       }
       if (record.contentHash !== item.contentHash) {
-        await db.runTransaction(async tx => {
-          const current = (await tx.get(snap.ref)).data() as Allocation | undefined;
-          if (current?.state === 'reserved' && current.applicationId === a.applicationId) tx.update(snap.ref, {
-            needsReview: true, reviewReason: 'content_changed_after_approval', updatedAtMs: now(),
-          });
-        });
-        counts.needsReview++; continue;
+        // The immutable list proves only the approved hash, not the old text/CV bytes.
+        // No safe normalised-equivalence proof exists here. Refund without sending.
+        const released = await releaseAllocation(db, a.allocId, { reason: 'content_changed', by: 'daily-send',
+          atMs: now(), applicationId: a.applicationId });
+        if (released.status === 'updated') counts.released++; else counts.skipped++;
+        continue;
       }
       if (record.status === 'blocked' && record.reasons.includes('review_rejected')) {
         // K3: finish a reviewer's rejection whose allocation release did not land (approved emails never expire).

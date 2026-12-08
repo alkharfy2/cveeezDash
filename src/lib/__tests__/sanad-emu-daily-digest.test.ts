@@ -319,7 +319,13 @@ async function main() {
     await f.db.doc('sanad_config/daily').update({ testScope: true }); await f.run();
     const d = await c.digest(); assert.equal(d.items.length, 2); assert.equal(f.prepared.length, 6);
     assert.equal(d.items.find(i => i.allocId === hidden.allocId)?.employerLabel, 'جهة سرية');
-    for (const a of c.allocations) assert.equal((await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data()?.state, 'reserved');
+    // DECISIONS #90 batch 4: an item left out of a sealed list is released and refunded, never stranded.
+    const included = new Set(d.items.map(i => i.allocId));
+    for (const a of c.allocations) {
+      const row = (await f.db.doc(`sanad_allocations/${a.allocId}`).get()).data();
+      assert.equal(row?.state, included.has(a.allocId) ? 'reserved' : 'released');
+      if (!included.has(a.allocId)) assert.equal(row?.releaseReason, 'digest_excluded');
+    }
   });
   await scenario('STOP, handoff and erasure skip with reasons and no proactive reply', async f => {
     for (const reason of ['stopped', 'handoff', 'erased'] as const) {
@@ -598,4 +604,4 @@ async function main() {
     assert.equal((await readTranscript(f.db, c.convId)).filter(line => line.text === DIGEST_DELAYED_AR).length, 1);
   });
 }
-main().catch(() => { console.error('Daily digest emulator suite failed'); process.exitCode = 1; });
+main().catch(error => { console.error('Daily digest emulator suite failed', error); process.exitCode = 1; });

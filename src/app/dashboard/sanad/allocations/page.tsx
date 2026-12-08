@@ -31,6 +31,7 @@ const STATES: Record<AllocState, string> = {
 };
 const RUN_STATES: Record<AllocationRunDoc['state'], string> = { leased: 'شغّال', complete: 'خلص', partial: 'خلص جزء', failed: 'فشل' };
 const RELEASE_REASONS: Record<ReleaseReason, string> = {
+  content_changed: 'المحتوى اتغيّر بعد الموافقة — الحصة رجعت', digest_excluded: 'ما دخلتش القائمة — الحصة رجعت',
   ack_timeout: 'الرسالة ما وصلتش لحد 1 الضهر', unapproved: 'ما وافقش في نفس اليوم', kit_undelivered: 'الملف ما اتسلّمش',
   declined: 'رفض / وقف', subscription_inactive: 'الاشتراك مش شغّال', vacancy_changed: 'الوظيفة اتغيّرت',
   send_failed: 'الإرسال فشل', merged_over_cap: 'الشركة اتدمجت وعدّت الحد', over_cap: 'عدّى الحد', admin: 'اتلغى من الإدارة', review_rejected: 'اترفض في مراجعة الجودة',

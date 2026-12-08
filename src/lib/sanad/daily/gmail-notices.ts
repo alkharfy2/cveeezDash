@@ -5,7 +5,7 @@ import { readCustomerKill } from '../safety/kill';
 import type { Conversation } from '../funnel/store';
 import { runFunnelTurn } from '../funnel/runner';
 import { OAUTH, type GmailToken } from '../gmail/oauth';
-import { claimableReconnect, prepareReconnect } from '../gmail/reconnect';
+import { claimableReconnect, prepareReconnect, writeReconnectClaim } from '../gmail/reconnect';
 import { sanadLog } from '../redact';
 import { readDailyConfig } from './config';
 import { digestIdFor, digestSkipReason } from './store';
@@ -32,15 +32,15 @@ export async function runReconnectDigests(deps: DigestDeps, opts: {
     let after: string | null = pass.after;
     try {
       for (let scanned = 0; opts.withinBudget() && scanned < 100;) {
-        let q = db.collection(OAUTH.tokens).where('reconnectPending', '==', true).orderBy(FieldPath.documentId()).limit(10);
+        let q = db.collection('sanad_subscriptions').where('status', '==', 'active').orderBy(FieldPath.documentId()).limit(10);
         if (after) q = q.startAfter(after);
         const page = await q.get();
         let retry = false;
         for (const row of page.docs) {
           if (!opts.withinBudget()) break;
           scanned++; after = row.id;
-          const t = row.data() as GmailToken;
-          if (t.kind !== 'customer' || (t.endedAtMs ?? Infinity) > opts.digestAtMs) continue;
+          const t = (await db.doc(`${OAUTH.tokens}/${row.id}`).get()).data() as GmailToken | undefined;
+          if (t && (t.kind !== 'customer' || !t.reconnectPending || (t.endedAtMs ?? Infinity) > opts.digestAtMs)) continue;
           const [sub, conv, digest] = await db.getAll(db.doc(`sanad_subscriptions/${row.id}`),
             db.doc(`sanad_conversations/${row.id}`), db.doc(`sanad_digests/${digestIdFor(row.id, opts.ymd)}`));
           const s = sub.data(), c = conv.data() as Conversation | undefined;
@@ -50,7 +50,7 @@ export async function runReconnectDigests(deps: DigestDeps, opts: {
             const allocations = await db.collection('sanad_allocations').where('convId', '==', row.id)
               .where('digestYmd', '==', opts.ymd).limit(1).get();
             if (!allocations.empty) continue; // Existing preparation owns the morning mapping, including translation gates.
-            const reconnect = await prepareReconnect(db, c, row.id, { env: deps.env, nowMs: opts.nowMs });
+            const reconnect = await prepareReconnect(db, c, row.id, { env: deps.env, nowMs: opts.nowMs, morning: true });
             if (!reconnect) continue;
             await db.runTransaction(async tx => {
               const [old, current] = await tx.getAll(digest.ref, conv.ref);
@@ -61,8 +61,7 @@ export async function runReconnectDigests(deps: DigestDeps, opts: {
               const d: Digest = { convId: row.id, ymd: opts.ymd, subjectId: c.subjectId, createdAtMs: opts.nowMs,
                 status: 'built', items: [], gmailReconnect: reconnect.text };
               tx.create(digest.ref, d);
-              tx.update(row.ref, {
-                reconnectNotice: { generation: grant.generation, summaryId: null, digestId: digest.ref.id } });
+              writeReconnectClaim(db, tx, row.id, grant, { digestId: digest.ref.id });
             });
           }
           const current = (await digest.ref.get()).data() as Digest | undefined;
@@ -73,7 +72,9 @@ export async function runReconnectDigests(deps: DigestDeps, opts: {
                 workId: null, messageDocId: null, storedFileId: null } } : {}) });
           }
           const committed = (await digest.ref.get()).data() as Digest | undefined;
-          if (committed?.gmailReconnect && committed.turnCommittedAtMs != null) await row.ref.update({ reconnectPending: false });
+          if (committed?.gmailReconnect && committed.turnCommittedAtMs != null) {
+            if (t) await db.doc(`${OAUTH.tokens}/${row.id}`).update({ reconnectPending: false });
+          }
           else if (committed?.gmailReconnect) retry = true;
         }
         const last = page.size < 10 && (page.empty || after === page.docs.at(-1)?.id);

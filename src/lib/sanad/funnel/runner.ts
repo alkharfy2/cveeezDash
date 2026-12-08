@@ -94,6 +94,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       // floored to its second, so a STOP sent in that same second still cancels it.
       triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs : Math.floor(nowMs / 1000) * 1000,
       consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase,
+      ...(req.input.kind === 'returned_to_sanad' && req.input.automatic ? { automaticReturnSeq: req.input.gatewaySeq } : {}),
       ...(req.input.kind === 'expired' ? { expiryAtMs: req.input.atMs } : {}),
       ...(req.input.kind === 'activated' ? { activationId: req.input.activationId } : {}),
       ...(req.input.kind === 'digest' ? { digestId: req.input.digestId } : {}),

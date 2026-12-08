@@ -26,6 +26,7 @@ export const SANAD_CONSENTS_COLLECTION = 'sanad_consents';
 export const SANAD_HANDOFFS_COLLECTION = 'sanad_handoffs';
 export const SANAD_FUNNEL_EVENTS_COLLECTION = 'sanad_funnel_events';
 export interface Conversation {
+  gmailConnectNoticeAtMs?: number;
   transport: TransportId; numberHash: string; subjectId: string; revokedSubjects: string[];
   state: FunnelState; lease: { owner: string; untilMs: number } | null; seq: number;
   createdAtMs: number; updatedAtMs: number; purge: { dueAtMs: number; reason: 'erasure' } | null;
@@ -105,6 +106,7 @@ export async function commitTurn(db: Firestore, input: {
   convId: string; owner: string; nowMs: number; state: FunnelState; transcript: TranscriptEntry[];
   inboundId: string | null; consents: ConsentRecord[]; handoff: HandoffEvent | null; events: FunnelEvent[]; rotateSubject: boolean;
   gateway?: GatewayTurnContext; replies?: OutboundReply[]; triggerAtMs?: number;
+  automaticReturnSeq?: number;
   /** Fence a delayed expiry against a subsequent activation, inside the turn commit itself. */
   expiryAtMs?: number;
   activationId?: string;
@@ -143,6 +145,8 @@ export async function commitTurn(db: Firestore, input: {
     const handoffExists = handoffRef ? (await tx.get(handoffRef)).exists : false;
     const gatewayRef = input.gateway ? db.collection('gateway_conversations').doc(input.gateway.gatewayConversationId) : null;
     const gatewayDoc = gatewayRef ? await tx.get(gatewayRef) : null;
+    if (input.automaticReturnSeq !== undefined && (gatewayDoc?.data()?.sanad?.seq !== input.automaticReturnSeq
+      || gatewayDoc?.data()?.sanad?.owner !== 'sanad')) throw new StaleFunnelLease();
     const workRef = input.gateway?.workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(input.gateway.workId) : null;
     const workDoc = workRef ? await tx.get(workRef) : null;
     const digestRef = input.digestId ? db.collection('sanad_digests').doc(input.digestId) : null;

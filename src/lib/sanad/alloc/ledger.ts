@@ -157,8 +157,11 @@ function writeSlots(tx: Transaction, a: Allocation, slots: Slots, state: Holding
   tx.set(slots.employerRef, pruneEmployer(employer, nowMs));
 }
 async function writeRelease(db: Firestore, tx: Transaction, a: Allocation, slots: Slots, reason: ReleaseReason, by: string, atMs: number) {
-  // Only an unoffered ack-timeout gives back the original digest day's slot. Read before any writes.
-  const dayRef = reason === 'ack_timeout' && a.state === 'reserved' && a.digestDeliveredAtMs === null
+  // Unoffered timeouts and items we cannot offer/send refund the original digest day's slot.
+  // Read before any writes; never refund a consumed or possibly sent item.
+  const refundable = reason === 'content_changed' || reason === 'digest_excluded'
+    || (reason === 'ack_timeout' && a.digestDeliveredAtMs === null);
+  const dayRef = refundable && a.state === 'reserved'
     && a.consumedAtMs == null && a.deliveredAtMs == null && a.sendRef == null && a.deliveryRef == null
     ? db.doc(`${ALLOC_COL.customerDay}/${customerDayKey(a.scope, a.convId, a.digestYmd)}`) : null;
   const day = dayRef ? (await tx.get(dayRef)).data() as CustomerDayLedger | undefined : undefined;
@@ -337,9 +340,17 @@ export async function markApproved(db: Firestore, applicationId: string, opts: {
   });
 }
 export async function releaseAllocation(db: Firestore, allocId: string, opts: { reason: ReleaseReason; by: string; atMs: number; applicationId?: string;
+  digestExclusion?: { digestId: string; reason: string };
   bounceSuppression?: { id: string; revision: number } }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
     const a = await readAllocation(db, tx, allocId);
+    if (opts.digestExclusion && a) {
+      const digest = (await tx.get(db.doc(`sanad_digests/${opts.digestExclusion.digestId}`))).data();
+      if (!digest || digest.convId !== a.convId || digest.ymd !== a.digestYmd
+        || (digest.status === 'skipped' && digest.reason === 'awaiting_translation')
+        || (digest.status === 'built' && digest.items?.some((i: { allocId: string; applicationId: string }) => i.allocId === allocId && i.applicationId === a.applicationId))
+        || !['built', 'skipped'].includes(digest.status)) return refused('digest_not_sealed');
+    }
     if (!a) return refused('not_found');
     if (opts.bounceSuppression) {
       const s = opts.bounceSuppression, data = (await tx.get(db.doc(`sanad_suppressed_inboxes/${s.id}`))).data();
@@ -353,6 +364,7 @@ export async function releaseAllocation(db: Firestore, allocId: string, opts: { 
     const slots = await readSlots(db, tx, a, opts.atMs);
     if (!slots) return refused('ambiguous_identity');
     await writeRelease(db, tx, a, slots, opts.reason, opts.by, opts.atMs);
+    if (opts.digestExclusion) tx.update(allocRef(db, allocId), { digestExclusionReason: opts.digestExclusion.reason });
     return { status: 'updated' };
   });
 }
@@ -499,7 +511,15 @@ export async function cancelAuthorisation(db: Firestore, allocId: string, opts: 
 export async function resolveReview(db: Firestore, allocId: string, opts: { verdict: 'sent' | 'not_sent'; by: string; nowMs: number }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
     const a = await readAllocation(db, tx, allocId);
-    if (!a?.needsReview || a.state !== 'authorised') return refused('not_in_review');
+    if (!a?.needsReview || !['reserved', 'authorised'].includes(a.state)) return refused('not_in_review');
+    if (a.state === 'reserved') {
+      // A reserved item never crossed the mail boundary: staff cannot declare it sent.
+      if (opts.verdict === 'sent') return refused('not_authorised');
+      const slots = await readSlots(db, tx, a, opts.nowMs);
+      if (!slots) return refused('ambiguous_identity');
+      await writeRelease(db, tx, a, slots, a.reviewReason === 'content_changed_after_approval' ? 'content_changed' : 'admin', opts.by, opts.nowMs);
+      return { status: 'updated' };
+    }
     return finishSend(db, tx, a, { result: opts.verdict === 'sent' ? 'sent' : 'failed_definite', by: opts.by, nowMs: opts.nowMs });
   });
 }

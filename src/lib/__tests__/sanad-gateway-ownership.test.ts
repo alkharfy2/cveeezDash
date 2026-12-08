@@ -2,7 +2,9 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getSanadGatewayGate, OFF_GATE, parseGatewaySessions, resetSanadGatewayGateCache, resolveGatewayGate } from '../sanad/gateway/config';
-import { decideNewConversationOwner, flipToHuman, isSanadEcho, textHash } from '../sanad/gateway/ownership';
+import { decideNewConversationOwner, flipToHuman, isSanadEcho, textHash, handoffOrigin, systemReturnDue } from '../sanad/gateway/ownership';
+import { initialFunnelState, step } from '../sanad/funnel/engine';
+import type { FunnelServices } from '../sanad/funnel/types';
 import { gatewayAliasDocId, gatewayInboundId, gatewayWorkId } from '../sanad/gateway/ids';
 import { buildGatewayWorkItem, gatewayInboundKind } from '../sanad/gateway/work';
 import { validateInboundId } from '../sanad/funnel/store';
@@ -79,6 +81,25 @@ async function main() {
   }
   assert.equal(decideNewConversationOwner({ ...base, firstText: 'بدور على شغل' })?.owner, 'sanad');
   const flipped = flipToHuman(sanad, { reason: 'human_reply', decidedBy: 'phone', nowMs: 3000 });
+  const handoffAt = 4000, due = handoffAt + 3 * 3_600_000;
+  const system = flipToHuman(sanad, { reason: 'handoff', detail: 'unclassified', decidedBy: 'sanad', nowMs: handoffAt });
+  assert.equal(systemReturnDue(system, due - 1), false); assert.equal(systemReturnDue(system, due), true);
+  assert.equal(systemReturnDue({ ...system, lastStaffMessageAtMs: handoffAt }, due), false);
+  for (const detail of ['payment', 'cv_request', 'human_request', 'moderator']) {
+    assert.equal(systemReturnDue(flipToHuman(sanad, { reason: 'handoff', detail, decidedBy: 'sanad', nowMs: handoffAt }), due), false);
+  }
+  for (const barrier of ['stopped', 'stopRequestedAtMs', 'stopInboundAtMs', 'erasureRequestedAtMs', 'erasureInboundAtMs'])
+    assert.equal(systemReturnDue({ ...system, [barrier]: barrier === 'stopped' ? true : handoffAt }, due), false);
+  assert.equal(handoffOrigin('handoff', 'future_unknown_reason'), 'customer', 'unclassified legacy ownership stays conservative');
+  const resumed = await step({ ...initialFunnelState({ nowMs: handoffAt }), owner: 'human', stage: 'active',
+    handoff: { reason: 'unclassified', atMs: handoffAt, inboundId: null, resumeStage: 'active' } },
+  { kind: 'returned_to_sanad', by: 'system', automatic: true, atMs: due }, {} as FunnelServices);
+  assert.equal(resumed.state.owner, 'sanad'); assert.equal(resumed.state.handoff, null);
+  assert.equal(resumed.state.stage, 'active'); assert.deepEqual(resumed.replies, []);
+  const requested = await step(initialFunnelState({ nowMs: handoffAt }), { kind: 'inbound', adLead: false,
+    message: { id: 'human-request', kind: 'text', text: 'عايز أكلم موظف', atMs: handoffAt, file: null } },
+  { moderatorActive: async () => false } as FunnelServices);
+  assert.equal(requested.handoff?.reason, 'human_request'); assert.equal(requested.state.owner, 'human');
   assert.equal(flipped.owner, 'human'); assert.equal(flipped.reason, 'human_reply'); assert.equal(flipped.seq, 2);
   assert.equal(flipped.protected, true); assert.equal(flipped.sinceMs, 3000); assert.equal(flipped.decidedBy, 'phone');
   assert.equal(sanad.owner, 'sanad', 'pure transition does not mutate its input');

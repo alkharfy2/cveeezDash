@@ -8,6 +8,8 @@ import { runSanadGatewayWorker, runSanadDispatch } from '@/lib/gateway/sanad-bri
 import { sanadLog } from '@/lib/sanad/redact';
 import { routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
 import { checkSanadSessions } from '@/lib/sanad/gateway/session-health';
+import { runSystemHandoffReturns } from '@/lib/sanad/gateway/auto-return';
+import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -25,6 +27,8 @@ export async function GET(request: NextRequest) {
     const runtime = await getSanadRuntime();
     if (!runtime.enabled) return NextResponse.json(counts);
     const started = Date.now();
+    await runSystemHandoffReturns({ db: getAdminDb(), get blobStore() { return privateR2Store(); } },
+      { nowMs: started, budgetMs: 4000 });
     await checkSanadSessions({ db: getAdminDb(), runtime }, { nowMs: started, sessions });
     const { groups, pending, recent } = await pendingGatewayConversations(getAdminDb(), sessions, started);
     counts.pending = pending; counts.recent = recent;

@@ -4,6 +4,8 @@ import type { SanadGatewayGate } from './config';
 export type SanadOwnerReason = 'new_after_go_live' | 'inventory_known' | 'before_go_live' | 'ad_lead' | 'cv_first_message' |
   'media_first' | 'moderator_transfer' | 'human_reply' | 'handoff' | 'returned' | 'activated' | 'send_denied' | 'worker_failed' | 'action_rollback';
 export interface GatewaySanadField {
+  handoffOrigin?: 'customer' | 'staff' | 'system';
+  lastStaffMessageAtMs?: number;
   owner: 'sanad' | 'human'; reason: SanadOwnerReason; detail?: string; decidedBy: string;
   sinceMs: number; seq: number; protected: boolean; lastSendTextHash?: string; lastSendAtMs?: number;
   convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number;
@@ -36,8 +38,24 @@ export function flipToHuman(existing: GatewaySanadField, input: {
   reason: SanadOwnerReason; decidedBy: string; nowMs: number; detail?: string;
 }): GatewaySanadField {
   const { detail: _detail, ...rest } = existing;
-  return { ...rest, ...(input.detail !== undefined ? { detail: input.detail } : {}), owner: 'human', reason: input.reason, decidedBy: input.decidedBy,
+  return { ...rest, handoffOrigin: handoffOrigin(input.reason, input.detail),
+    ...(input.reason === 'human_reply' ? { lastStaffMessageAtMs: input.nowMs } : {}),
+    ...(input.detail !== undefined ? { detail: input.detail } : {}), owner: 'human', reason: input.reason, decidedBy: input.decidedBy,
     sinceMs: input.nowMs, seq: existing.seq + 1, protected: existing.protected || existing.owner === 'sanad' };
+}
+/** Deliberate routing to sales/payment and staff choices remain human-owned. Unknown legacy
+ * ownership is conservative; only known system transitions can return automatically. */
+export function handoffOrigin(reason: string, detail?: string): 'customer' | 'staff' | 'system' {
+  if (reason === 'human_reply' || (reason === 'handoff' && detail === 'moderator')) return 'staff';
+  if (['send_denied', 'worker_failed'].includes(reason)) return 'system';
+  if (reason === 'handoff' && detail && ['unclassified', 'edit_rounds', 'extraction_failed', 'master_pdf_gate', 'preview_failed', 'no_track'].includes(detail)) return 'system';
+  return 'customer';
+}
+export function systemReturnDue(s: GatewaySanadField | undefined, nowMs: number): boolean {
+  return !!s && s.owner === 'human' && s.protected && (s.handoffOrigin ?? handoffOrigin(s.reason, s.detail ?? s.handoff?.reason)) === 'system'
+    && nowMs - s.sinceMs >= 3 * 60 * 60_000 && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
+    && !s.stopped && s.stopRequestedAtMs == null && s.stopInboundAtMs == null
+    && s.erasureRequestedAtMs == null && s.erasureInboundAtMs == null;
 }
 export function textHash(text: string): string { return createHash('sha256').update(text.trim()).digest('hex').slice(0, 16); }
 export function isSanadEcho(existing: GatewaySanadField, text: string, tsMs: number): boolean {

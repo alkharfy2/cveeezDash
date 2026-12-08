@@ -15,6 +15,7 @@ import { buildFreePreview } from '../sanad/funnel/preview';
 import { toMatchProfile } from '../sanad/funnel/profile';
 import { metricsView } from '../sanad/metrics/view';
 import { sanadLog } from '../sanad/redact';
+import { OAUTH } from '../sanad/gmail/oauth';
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { sanadLog.info('sim-fixtures-test', 'Skipped: FIRESTORE_EMULATOR_HOST not set'); return; }
@@ -22,6 +23,7 @@ async function main() {
   try {
     const db = getFirestore(app), f = await dailyFixture(db), nowMs = f.start;
     const sim = await f.customer(), live = await f.customer(), gatewayTest = await f.customer();
+    await db.doc(`${OAUTH.tokens}/${live.convId}`).set({ status: 'connected' });
     await sim.ref.update({ transport: 'sim', gateway: null, sim: { staffUid: 'simfx-admin', label: 'fixtures' } });
     await sim.ref.update({ 'state.profile.roleIds': ['eng_civil', 'eng_mechanical', 'eng_electrical'] });
     await db.doc(`sanad_subscriptions/${sim.convId}`).update({ test: true });

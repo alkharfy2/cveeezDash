@@ -50,6 +50,7 @@ export function cardTextAr(profile: ExtractedProfile): string {
 
 const REASON_LABELS: Record<HandoffReason, string> = {
   moderator: 'رد من الفريق',
+  human_request: 'العميل طلب يكلم موظف',
   ad_lead: 'إعلان CVeeez', cv_request: 'طلب عمل CV', both: 'شغل وCV', no_cv: 'مفيش CV',
   price_cv: 'سعر CV', mixed: 'طلب شغل وعمل CV', no_track: 'خارج التخصصات المتاحة',
   subscribe: 'طلب اشتراك', price: 'سعر الاشتراك', payment: 'الدفع', paywall_media: 'مرفق بعد المعاينة',

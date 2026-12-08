@@ -558,7 +558,7 @@ export async function saveGatewayPhoneOutbound(
     if (msgSnap.exists) return { duplicate: true, owned: false };
     const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
     const owned = existing?.owner === 'sanad';
-    const echo = owned && isSanadEcho(existing, text, tsMs);
+    const echo = !!existing && isSanadEcho(existing, text, tsMs);
     const savedMessage: Record<string, unknown> = { ...messageData };
     if (owned) {
       savedMessage.privacy = 'sanad';
@@ -583,8 +583,11 @@ export async function saveGatewayPhoneOutbound(
       const escalatedAtMs = (convSnap.data()?.escalatedAt as Timestamp | undefined)?.toMillis?.() || 0;
       const resolve = isNewest && convSnap.data()?.escalated === true && tsMs - escalatedAtMs > 60_000
         ? { escalated: false, escalationResolvedAt: now } : {};
-      const sanad = owned && !echo
-        ? { sanad: flipToHuman(existing, { reason: 'human_reply', decidedBy: 'phone', nowMs: now.toMillis() }) } : {};
+      // A staff message on an already-human Sanad thread only records the staff activity
+      // (it blocks the system auto-return); reason and seq stay as the handoff set them.
+      const sanad = !existing || echo ? {}
+        : owned ? { sanad: flipToHuman(existing, { reason: 'human_reply', decidedBy: 'phone', nowMs: now.toMillis() }) }
+        : existing.protected ? { sanad: { ...existing, lastStaffMessageAtMs: now.toMillis() } } : {};
       tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), ...coverage, ...resolve, ...sanad, messageCount: FieldValue.increment(1) }, { merge: true });
     }
     return { duplicate: false, owned };
@@ -834,8 +837,9 @@ export async function saveGatewayOutboundMessage(opts: {
       }
       // Message facts always persist, independently of ownership takeover.
       const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
-      const sanad = humanSender && existing?.owner === 'sanad'
-        ? { sanad: flipToHuman(existing, { reason: 'human_reply', decidedBy: opts.sentBy, nowMs: now.toMillis() }) } : {};
+      const sanad = !humanSender || !existing ? {}
+        : existing.owner === 'sanad' ? { sanad: flipToHuman(existing, { reason: 'human_reply', decidedBy: opts.sentBy, nowMs: now.toMillis() }) }
+        : existing.protected ? { sanad: { ...existing, lastStaffMessageAtMs: now.toMillis() } } : {};
       tx.set(convRef, { ...patch, ...ownershipFields, ...sanad }, { merge: true });
     } else {
       let ownershipFields = {};

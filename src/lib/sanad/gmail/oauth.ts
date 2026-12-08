@@ -63,6 +63,7 @@ export interface OAuthState {
 export interface RetiredGrant { ownerId: string; sealed: SealedSecret; subHash: string; atMs: number }
 export type GmailTokenStatus = 'connected' | 'disconnected' | 'revoke_pending' | 'revoked';
 export interface GmailToken {
+  refreshFailure?: { code: 'token_unavailable' | 'kms_unavailable'; firstAtMs: number; lastAtMs: number; generation: number } | null;
   healthDay?: { ymd: string; disconnected: boolean; checkedGeneration: number | null };
   ownerId: string; kind: GmailOwnerKind; subjectId: string | null; status: GmailTokenStatus;
   /** The connected Google address; cleared on revoke (only the keyed hashes stay as proof). */

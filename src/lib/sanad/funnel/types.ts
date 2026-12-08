@@ -172,6 +172,7 @@ export type FunnelStage =
 
 export type HandoffReason =
   | 'moderator'          // a human replied while Sanad held the chat
+  | 'human_request'      // the customer explicitly asked to speak to a person
   | 'ad_lead'            // a CVeeez ad conversation: sales, no Sanad message (F1, V3)
   | 'cv_request'         // wants a CV made (E3)
   | 'both'               // «الاتنين»
@@ -285,7 +286,7 @@ export type FunnelInput =
   | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null }
   | { kind: 'expired'; atMs: number }
   /** «رجّع لسند»: a moderator gives the conversation back. */
-  | { kind: 'returned_to_sanad'; by: string; atMs: number }
+  | { kind: 'returned_to_sanad'; by: string; atMs: number; automatic?: boolean; gatewaySeq?: number }
   | { kind: 'transferred'; by: string; atMs: number }
   | { kind: 'human_took_over'; by: string; atMs: number };
 
