@@ -1,5 +1,5 @@
 import type { Firestore } from 'firebase-admin/firestore';
-import { readSanadRuntimeFresh, SANAD_RUNTIME_DOC } from '../config';
+import { liveDeliveryEnabled, readSanadRuntimeFresh, SANAD_RUNTIME_DOC } from '../config';
 import { allocationCustomerLabel } from '../alloc/presentation';
 import type { Conversation } from '../funnel/store';
 import { CUSTOMER_KILLS, KILL_REASONS, type KillReason } from './kill';
@@ -33,12 +33,13 @@ export async function safetyAdminView(db: Firestore, env: Env = process.env) {
   }).sort((a, b) => Number(b.killed) - Number(a.killed) || a.convId.localeCompare(b.convId));
   return {
     runtime: { enabled: runtime.enabled, killed: runtime.killed, dryRun: runtime.dryRun },
-    // The four real-send conditions (config.ts), each shown on its own so the admin sees which one holds the dry mode.
+    // Runtime conditions and the separate opt-in for paying customers' daily deliveries.
     conditions: {
       enabled: (env.SANAD_ENABLED ?? '').trim().toLowerCase() === 'true',
       production: env.NODE_ENV === 'production',
       envDryRunOff: (env.SANAD_DRY_RUN ?? '').trim().toLowerCase() === 'false',
       docDryRunOff: stored.dryRun === false,
+      liveDelivery: liveDeliveryEnabled(env),
       envKill: (env.SANAD_KILL ?? '').trim().toLowerCase() === 'true',
       docKill: stored.killed === true,
     },

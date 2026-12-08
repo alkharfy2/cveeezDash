@@ -37,6 +37,11 @@ type Env = Record<string, string | undefined>;
 const isTrue = (v: string | undefined) => (v ?? '').trim().toLowerCase() === 'true';
 const isFalse = (v: string | undefined) => (v ?? '').trim().toLowerCase() === 'false';
 
+/** Default-OFF opt-in for daily deliveries to active, non-test subscribers. */
+export function liveDeliveryEnabled(env: Env = process.env): boolean {
+  return isTrue(env.SANAD_LIVE_DELIVERY);
+}
+
 /** Pure resolver — all the rules live here so they can be tested without Firestore. */
 export function resolveSanadRuntime(env: Env, doc: SanadRuntimeDoc | null): SanadRuntime {
   const killed = isTrue(env.SANAD_KILL) || doc?.killed === true;
