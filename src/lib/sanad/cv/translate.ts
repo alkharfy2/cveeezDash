@@ -5,12 +5,13 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { normalizeDigits } from '../../funnel/arabic';
 import { extractSkills, extractCertificateMentions } from '../jobs/requirements-extract';
 import { callStructured } from '../llm/types';
+import { SanadProviderParseError } from '../llm/providers/http';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import { SANAD_CV_MASTERS_COLLECTION, storedMasterDoc, type MasterDoc } from './store';
 import type { Clause, ClauseLang, MasterCv } from './types';
 import { isFixtureMaster } from './fixture-master';
 import type { ApprovedTranslations } from './segments';
-import { clauseNeedsTranslation } from './clause-language';
+import { clauseNeedsTranslation, NAME_FIELD_KINDS } from './clause-language';
 import { foreignLetters, hasNegation, INVISIBLES, isAcronym, scanClaimTokens, wordForms } from './claim-scan';
 import { normalizeVerbatim } from './verbatim';
 import { validateMaster } from './master';
@@ -21,6 +22,14 @@ export interface MasterTranslation {
   masterHash: string; promptVersion: string; clauses: Record<string, { text: string; checks: string[] }>;
   status: 'pending_review' | 'approved' | 'rejected'; reviewedBy: string | null; reviewedAtMs: number | null; createdAtMs: number;
   repairAttemptedAtMs?: number;
+  repairAttempts?: { atMs: number; provider: string | null }[];
+}
+export const TRANSLATION_REPAIR_LIMIT = 3;
+export const TRANSLATION_REPAIR_INTERVAL_MS = 20 * 60_000;
+/** Legacy records represent one completed attempt; a live request lease is not a spent attempt. */
+export function translationRepairAttempts(translation: MasterTranslation): NonNullable<MasterTranslation['repairAttempts']> {
+  return translation.repairAttempts ?? (translation.repairAttemptedAtMs === undefined ? []
+    : [{ atMs: translation.repairAttemptedAtMs, provider: null }]);
 }
 /** Claim groups, never a general-purpose translator. Unknown claim words still need bilingual review. */
 export const BILINGUAL_CLAIM_WORDS = [
@@ -110,8 +119,7 @@ export function checkTranslatedClause(source: Pick<Clause, 'text' | 'kind'>, tex
   const identifiers = scanClaimTokens(source.text).filter(t => ['email', 'url'].includes(t.kind)
     || (t.kind === 'cert' && !['driving_license', 'own_car', 'eng_syndicate'].includes(t.token))
     || (t.kind === 'skill' && !conceptSkills.has(t.token)));
-  const nameField = ['name', 'exp_company', 'edu_institution', 'cert_issuer', 'course_provider', 'activity_organization', 'project_name',
-    'location', 'exp_location'].includes(source.kind);
+  const nameField = NAME_FIELD_KINDS.includes(source.kind);
   const protectedLatin = lang === 'en' || nameField ? latin(source.text) : [...source.text.matchAll(/[A-Za-z][A-Za-z0-9]*(?:[.+#/-][A-Za-z0-9]+)*[+#]*/g)]
     .filter(m => isAcronym(m[0]) || /[0-9.+#]/.test(m[0])
       || identifiers.some(t => m.index! < t.end && m.index! + m[0].length > t.start)).map(m => m[0]);
@@ -195,7 +203,7 @@ type TranslationDoc = MasterDoc & { translationRequests?: Partial<Record<ClauseL
 /** A rule change can require more clauses without changing the master content hash. */
 function translationComplete(master: MasterCv, lang: ClauseLang, translation: MasterTranslation | undefined): translation is MasterTranslation {
   return !!translation && translation.masterHash === master.hash && translation.promptVersion === TRANSLATION_PROMPT_VERSION
-    && sorted(Object.keys(translation.clauses)) === sorted(master.clauses.filter(c => clauseNeedsTranslation(c, lang)).map(c => c.id));
+    && master.clauses.filter(c => clauseNeedsTranslation(c, lang)).every(c => Object.hasOwn(translation.clauses, c.id));
 }
 
 /** One call per master/language. Never called from preparation itself; the digest run uses ensureMasterTranslation. */
@@ -222,7 +230,10 @@ export async function requestMasterTranslation(deps: PaidModelDeps & { clock?: (
     }); };
     const result = await translateMasterClauses({ ...deps, clock: () => nowMs }, { master, lang });
     if (!result.ok) return result;
-    const translation = result.translation;
+    const previous = doc.translations?.[lang];
+    // Regenerating an incomplete cache must not reset the repair cap for this same master/language.
+    const attempts = previous?.masterHash === master.hash ? translationRepairAttempts(previous) : [];
+    const translation: MasterTranslation = { ...result.translation, ...(attempts.length ? { repairAttempts: attempts } : {}) };
     return await db.runTransaction(async tx => {
       const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined;
       if (!latest || latest.current.hash !== master.hash || latest.translationRequests?.[lang]?.token !== token) return { ok: false, error: 'stale_hash' };
@@ -247,7 +258,8 @@ export async function reviewMasterTranslation(db: Firestore, input: { convId: st
       if (validateMaster(doc.current).length) return { ok: false, error: 'invalid_master' };
       if ((await tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId))).data()?.revoked) return { ok: false, error: 'subject_revoked' };
       const source = doc.current.clauses.filter(c => clauseNeedsTranslation(c, lang));
-      if (Object.keys(edits).some(id => !source.some(c => c.id === id)) || sorted(Object.keys(old.clauses)) !== sorted(source.map(c => c.id)))
+      // Legacy review forms may submit edits for now-unneeded stored ids. Ignore those alongside the extra clauses.
+      if (Object.keys(edits).some(id => !Object.hasOwn(old.clauses, id)) || source.some(c => !Object.hasOwn(old.clauses, c.id)))
         return { ok: false, error: 'translation_clause_mismatch' };
       const clauses = Object.fromEntries(source.map(c => { const text = edits[c.id] ?? old.clauses[c.id].text;
         const checks = checkTranslatedClause(c, text, lang);
@@ -266,7 +278,7 @@ export async function reviewMasterTranslation(db: Firestore, input: { convId: st
 /** Owner decision #75 (2026-11-30): Sanad reviews translations itself. */
 export const SANAD_AUTO_TRANSLATION_REVIEWER = 'sanad:auto';
 
-/** Reserve the sole repair before calling the model, including on crashes or invalid output. */
+/** Fence concurrent repairs; only completed model output consumes one of the bounded attempts. */
 async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => number }, input: {
   convId: string; lang: ClauseLang; masterHash: string;
 }): Promise<TranslationResult> {
@@ -282,20 +294,22 @@ async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => num
         return { error: 'subject_revoked' } as const;
       if (old.status !== 'pending_review') return { translation: old } as const;
       if ((doc.translationRequests?.[lang]?.untilMs ?? 0) > nowMs) return { error: 'translation_busy' } as const;
-      if (old.repairAttemptedAtMs !== undefined) return { error: 'checks_failed' } as const;
+      const attempts = translationRepairAttempts(old);
+      if (attempts.length >= TRANSLATION_REPAIR_LIMIT) return { error: 'checks_failed' } as const;
+      if (attempts.length && nowMs < attempts.at(-1)!.atMs + TRANSLATION_REPAIR_INTERVAL_MS)
+        return { error: 'checks_failed' } as const;
       const source = doc.current.clauses.filter(c => clauseNeedsTranslation(c, lang));
-      if (old.promptVersion !== TRANSLATION_PROMPT_VERSION || sorted(Object.keys(old.clauses)) !== sorted(source.map(c => c.id)))
+      if (old.promptVersion !== TRANSLATION_PROMPT_VERSION || source.some(c => !Object.hasOwn(old.clauses, c.id)))
         return { error: 'translation_clause_mismatch' } as const;
       const failing = source.flatMap(c => {
         const previousOutput = old.clauses[c.id].text, checks = checkTranslatedClause(c, previousOutput, lang);
+        if (automaticPolarityChanged(c.text, previousOutput) && !checks.includes('polarity_changed')) checks.push('polarity_changed');
         return checks.length ? [{ clauseId: c.id, kind: c.kind, text: c.text, previousOutput, checks,
           instructions: checks.map(code => REPAIR_CHECK_INSTRUCTIONS[code]) }] : [];
       });
       if (!failing.length) return { translation: old } as const;
-      const translation: MasterTranslation = { ...old, repairAttemptedAtMs: nowMs };
-      tx.update(ref, { [`translations.${lang}`]: translation,
-        [`translationRequests.${lang}`]: { token, masterHash, untilMs: nowMs + 90_000 } });
-      return { source, failing, translation, subjectId: doc.subjectId } as const;
+      tx.update(ref, { [`translationRequests.${lang}`]: { token, masterHash, untilMs: nowMs + 90_000 } });
+      return { source, failing, translation: old, attempts, subjectId: doc.subjectId } as const;
     });
     if ('error' in claim) return { ok: false, error: claim.error! };
     if (!claim.failing) return { ok: true, translation: claim.translation! };
@@ -303,25 +317,29 @@ async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => num
       const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined;
       if (latest?.translationRequests?.[lang]?.token === token) tx.update(ref, { [`translationRequests.${lang}`]: FieldValue.delete() });
     }); };
-    const result = await callStructured(paidModelProviders(deps), { label: 'sanad.cv-translate-repair',
+    const providers = paidModelProviders(deps).map(p => ({ ...p, async structured(req: Parameters<typeof p.structured>[0]) {
+      try { return await p.structured(req); }
+      catch (error) {
+        // Invalid JSON is model output, not an outage. Keep the shared boundary's fallback and budget handling.
+        if (error instanceof SanadProviderParseError) return { json: null, noAnswer: true as const, reason: 'unparseable' as const };
+        throw error;
+      }
+    } }));
+    // Legacy markers have no provider identity; prefer the configured fallback on their next repair.
+    const previousProvider = claim.attempts.at(-1)?.provider ?? (claim.attempts.length ? providers[0]?.id : undefined);
+    // Reorder the same budgeted wrappers: fallback never circumvents a reservation or cap.
+    if (previousProvider) providers.sort((a, b) => Number(a.id === previousProvider) - Number(b.id === previousProvider));
+    const result = await callStructured(providers, { label: 'sanad.cv-translate-repair',
       system: TRANSLATION_REPAIR_SYSTEM_PROMPT, user: JSON.stringify({ lang, clauses: claim.failing }),
       schema, jsonSchema, dataClass: 'customer', maxTokens: 12000 }, deps.env);
-    if (!result.value) {
-      // A provider outage (Gemini 503s, Dec 3) must not spend the only repair: give it back for the next run.
-      // Bad model output keeps it spent.
-      if (result.error !== 'invalid_output') await db.runTransaction(async tx => {
-        const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined, current = latest?.translations?.[lang];
-        if (latest?.translationRequests?.[lang]?.token !== token || current?.repairAttemptedAtMs !== nowMs
-          || current.status !== 'pending_review') return;
-        const { repairAttemptedAtMs: _given, ...rest } = current;
-        tx.update(ref, { [`translations.${lang}`]: rest });
-      });
-      return { ok: false, error: result.error === 'invalid_output' ? 'checks_failed' : 'repair_unavailable' };
+    if (!result.value && result.error !== 'invalid_output' && !result.attempts.some(a => a.reason !== undefined)) {
+      return { ok: false, error: 'repair_unavailable' };
     }
-    const ids = result.value.clauses.map(c => c.clauseId);
-    if (new Set(ids).size !== ids.length || sorted(ids) !== sorted(claim.failing.map(c => c.clauseId)))
-      return { ok: false, error: 'checks_failed' };
-    const edits = Object.fromEntries(result.value.clauses.map(c => [c.clauseId, c.text]));
+    const answered = [...result.attempts].reverse().find(a => a.outcome === 'ok' || a.outcome === 'invalid' || a.reason !== undefined);
+    const repairAttempts = [...claim.attempts, { atMs: nowMs, provider: answered?.provider ?? null }];
+    const ids = result.value?.clauses.map(c => c.clauseId) ?? [];
+    const malformed = !result.value || new Set(ids).size !== ids.length || sorted(ids) !== sorted(claim.failing.map(c => c.clauseId));
+    const edits = Object.fromEntries(result.value?.clauses.map(c => [c.clauseId, c.text]) ?? []);
     return await db.runTransaction(async tx => {
       const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined, old = latest?.translations?.[lang];
       if (!latest || latest.current.hash !== masterHash || latest.subjectId !== claim.subjectId
@@ -331,21 +349,26 @@ async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => num
         return { ok: false, error: 'subject_revoked' };
       // A concurrent review/edit owns its text; the repair must not overwrite it.
       if (old.status !== 'pending_review' || old.promptVersion !== claim.translation.promptVersion
-        || old.repairAttemptedAtMs !== nowMs || JSON.stringify(old.clauses) !== JSON.stringify(claim.translation.clauses))
+        || JSON.stringify(old.clauses) !== JSON.stringify(claim.translation.clauses)
+        || JSON.stringify(translationRepairAttempts(old)) !== JSON.stringify(claim.attempts))
         return { ok: false, error: 'stale_hash' };
+      if (malformed) {
+        tx.update(ref, { [`translations.${lang}.repairAttempts`]: repairAttempts, [`translationRequests.${lang}`]: FieldValue.delete() });
+        return { ok: false, error: 'checks_failed' };
+      }
       const clauses = Object.fromEntries(claim.source.map(c => {
         const text = edits[c.id] ?? old.clauses[c.id].text;
         return [c.id, { text, checks: checkTranslatedClause(c, text, lang) }];
       }));
-      const translation: MasterTranslation = { ...old, clauses };
+      const translation: MasterTranslation = { ...old, clauses, repairAttempts };
       tx.update(ref, { [`translations.${lang}`]: translation, [`translationRequests.${lang}`]: FieldValue.delete() });
       return { ok: true, translation };
     });
   } catch { return { ok: false, error: 'translation_error' }; }
-  finally { try { await release?.(); } catch { /* The lease expires; the repair reservation persists. */ } }
+  finally { try { await release?.(); } catch { /* Crashes/outages spend no attempt; the lease expires. */ } }
 }
 /**
- * Recheck pending translations with today's checker, then try one fenced repair per hash/language.
+ * Recheck pending translations with today's checker, then try one eligible fenced repair this tick.
  * Sanad approves only when every clause passes; remaining failures stay pending.
  */
 export async function ensureMasterTranslation(deps: PaidModelDeps & { clock?: () => number }, input: { convId: string; lang: ClauseLang }):
@@ -386,7 +409,7 @@ export function approvedMasterTranslations(doc: MasterDoc, lang: ClauseLang): Ap
     if (validateMaster(doc.current).length) return {};
     if (!t || t.status !== 'approved' || t.masterHash !== doc.current.hash || !t.reviewedBy || t.reviewedAtMs === null) return {};
     const source = doc.current.clauses.filter(c => clauseNeedsTranslation(c, lang));
-    if (sorted(Object.keys(t.clauses)) !== sorted(source.map(c => c.id))) return {};
+    if (source.some(c => !Object.hasOwn(t.clauses, c.id))) return {};
     if (source.some(c => t.clauses[c.id].checks.length || checkTranslatedClause(c, t.clauses[c.id].text, lang).length)) return {};
     if (t.reviewedBy === SANAD_AUTO_TRANSLATION_REVIEWER && source.some(c => automaticPolarityChanged(c.text, t.clauses[c.id].text))) return {};
     return Object.fromEntries(source.map(c => [c.id, { sourceClauseId: c.id, text: t.clauses[c.id].text }]));

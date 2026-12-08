@@ -87,6 +87,11 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   let scanned = 0, partial = false, pending = false;
   let matchPolicy: ReturnType<typeof loadMatchPolicy> | undefined;
   let preparationMs = 0;
+  const visitedCustomers = new Set<string>(), translationTried = new Set<string>();
+  const recoverable = (d: Digest | undefined): boolean => !!d && d.ymd === ymd && d.status === 'skipped'
+    && d.reason === 'awaiting_translation' && d.deliveredAtMs === undefined && d.messageRef === undefined;
+  const beforeRecoveryCutoff = (allocations: Allocation[]) => allocations.length > 0 && allocations.every(a =>
+    a?.state === 'reserved' && a.digestDeliveredAtMs == null && a.ackDeadlineMs != null && a.ackDeadlineMs >= now() + 60 * 60_000);
   while (withinBudget() && scanned < 2000 && counts.prepared < 200) {
     let query = db.collection(ALLOC_COL.allocations).where('digestYmd', '==', ymd).orderBy(FieldPath.documentId()).limit(200);
     if (opts.onlyConvId) query = query.where('convId', '==', opts.onlyConvId);
@@ -105,17 +110,27 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     for (const convId of allocationPending ? [] : convIds) {
       if (!withinBudget() || counts.prepared >= 200) { partial = true; break; }
       if (killed.has(convId)) { counts.skipped++; continue; }
+      if (visitedCustomers.has(convId)) continue;
+      visitedCustomers.add(convId);
       let testAllocations = reserved.some(a => a.convId === convId && a.scope === 'test');
       const ref = db.collection(DIGESTS).doc(digestIdFor(convId, ymd)), buildRef = db.collection('sanad_digest_builds').doc(ref.id);
       let digest = (await ref.get()).data() as Digest | undefined;
-      if (digest?.turnCommittedAtMs !== undefined || digest?.status === 'skipped') continue;
-      if (!digest) {
+      const reopening = recoverable(digest);
+      if (!reopening && (digest?.turnCommittedAtMs !== undefined || digest?.status === 'skipped')) continue;
+      if (!digest || reopening) {
         const token = randomUUID();
         const claim = await db.runTransaction(async tx => {
           const [old, lease] = await tx.getAll(ref, buildRef);
-          if (old.exists || (lease.data()?.untilMs ?? 0) > now()) return false;
+          if ((lease.data()?.untilMs ?? 0) > now() || (reopening ? !recoverable(old.data() as Digest | undefined) : old.exists)) return false;
           const conv = (await tx.get(db.doc(`sanad_conversations/${convId}`))).data();
           if (!conv) return false;
+          if (reopening) {
+            const rows = await tx.get(db.collection(ALLOC_COL.allocations).where('convId', '==', convId).where('digestYmd', '==', ymd).limit(100));
+            const candidates = rows.docs.map(d => d.data() as Allocation).filter(a => a.scope === 'live' || config.testScope)
+              .sort((a, b) => a.allocId.localeCompare(b.allocId)).slice(0, config.maxItems);
+            const sent = await tx.get(db.collection('sanad_outbox').where('digestId', '==', ref.id).limit(1));
+            if (!beforeRecoveryCutoff(candidates) || !sent.empty || old.data()?.subjectId !== conv.subjectId) return false;
+          }
           tx.set(buildRef, { convId, subjectId: conv.subjectId, token, untilMs: now() + 5 * 60_000 }); return conv as Conversation;
         });
         if (!claim) { pending = true; continue; }
@@ -123,10 +138,13 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
         try {
           const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
           if (!conv || (simOnly && conv.transport !== 'sim')) continue;
+          if (reopening && conv.subjectId !== claim.subjectId) continue;
           preparationConv = conv;
           const rows = await db.collection(ALLOC_COL.allocations).where('convId', '==', convId).where('digestYmd', '==', ymd).limit(100).get();
-          const allocations = rows.docs.map(d => d.data() as Allocation).filter(a => a.state === 'reserved' && (a.scope === 'live' || config.testScope))
+          const candidates = rows.docs.map(d => d.data() as Allocation).filter(a => (reopening || a.state === 'reserved') && (a.scope === 'live' || config.testScope))
             .sort((a, b) => a.allocId.localeCompare(b.allocId)).slice(0, config.maxItems);
+          if (reopening && !beforeRecoveryCutoff(candidates)) continue;
+          const allocations = candidates.filter(a => a.state === 'reserved');
           testAllocations = allocations.some(a => a.scope === 'test');
           // Never publish a partial per-customer mapping because this run exhausted its item/time budget.
           if (counts.prepared + allocations.length > 200) { partial = true; break; }
@@ -134,7 +152,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           const minScore = config.autopilotEnabled ? (await (matchPolicy ??= loadMatchPolicy(db))).autopilotMinScore : 80;
           const subscription = config.autopilotEnabled ? (await db.doc(`sanad_subscriptions/${convId}`).get()).data() : null;
           const activeSubscription = subscription?.status === 'active' && subscription.endsAtMs != null && subscription.endsAtMs > now() && subscription.expiredAtMs == null;
-          let translationTried = false, awaitingTranslation = false;
+          let awaitingTranslation = false;
           for (const a of allocations) {
             if (!withinBudget()) { partial = true; break; }
             counts.prepared++;
@@ -145,8 +163,8 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
               record = await prepare();
               // #75: an Arabic master + English post (or the reverse) gets its translation here, reviewed by Sanad,
               // once per customer per run; this item is then prepared again with it.
-              if (record.status === 'needs_translation' && record.translationLang && !translationTried && withinBudget()) {
-                translationTried = true;
+              if (record.status === 'needs_translation' && record.translationLang && !translationTried.has(convId) && withinBudget()) {
+                translationTried.add(convId);
                 const t = await (deps.ensureTranslation ?? ensureMasterTranslation)({ db, env: deps.env,
                   providers: deps.modelProviders ?? deps.providers, clock: now }, { convId, lang: record.translationLang });
                 sanadLog.info('daily:digest', 'master translation', { lang: record.translationLang, outcome: t.outcome });
@@ -163,22 +181,38 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           }
           if (!withinBudget()) partial = true;
           if (partial) break;
-          digest = { convId, ymd, createdAtMs: now(), subjectId: conv.subjectId, items, status: 'built',
+          // Keep the original skip intact until at least one item is usable. Failed retries do not replay the turn/alert.
+          if (reopening && !items.length) continue;
+          digest = { convId, ymd, createdAtMs: digest?.createdAtMs ?? now(), subjectId: conv.subjectId, items, status: 'built',
+            ...(reopening ? { translationRecovery: true as const } : {}),
             ...(awaitingTranslation ? { awaitingTranslation: true as const } : {}) };
           const created = await db.runTransaction(async tx => {
             const [old, lease, current] = await tx.getAll(ref, buildRef, db.doc(`sanad_conversations/${convId}`));
-            if (old.exists || lease.data()?.token !== token || lease.data()!.untilMs <= now()) return false;
+            if ((reopening ? !recoverable(old.data() as Digest | undefined) : old.exists)
+              || lease.data()?.token !== token || lease.data()!.untilMs <= now()) return false;
             // Keep the old subject fence even when erasure raced preparation: the funnel will skip it.
             if (!current.exists) return false;
+            if (reopening) {
+              const candidatesNow = await tx.getAll(...candidates.map(a => db.doc(`sanad_allocations/${a.allocId}`)));
+              if (current.data()?.subjectId !== claim.subjectId || old.data()?.subjectId !== claim.subjectId
+                || !beforeRecoveryCutoff(candidatesNow.map(a => a.data() as Allocation))) return false;
+            }
             const latest = items.length ? await tx.getAll(...items.map(i => db.doc(`sanad_allocations/${i.allocId}`))) : [];
             digest!.items = items.filter((item, index) => {
               const a = latest[index].data() as Allocation | undefined;
               return a?.state === 'reserved' && a.applicationId === item.applicationId && a.digestYmd === ymd
                 && a.convId === convId && (a.scope === 'live' || config.testScope);
             }).map((item, index) => ({ ...item, n: index + 1 }));
-            tx.create(ref, digest!); return true;
+            if (reopening) {
+              if (!digest!.items.length) return false;
+              tx.set(ref, digest!);
+              // The original turn committed only a skip, with no list outbox. Reuse its idempotency key.
+              tx.delete(db.doc(`sanad_conversations/${convId}/inbound/${ref.id}`));
+            } else tx.create(ref, digest!);
+            return true;
           });
           if (created) counts.built++;
+          else { digest = undefined; pending = true; }
         } catch (error) {
           counts.failed++; sanadLog.error('daily:digest', 'preparation failed', { convId, ...safeErrorDetail(error) });
           if (canAlert && preparationConv.transport !== 'sim') {

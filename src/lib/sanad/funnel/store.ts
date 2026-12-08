@@ -283,6 +283,7 @@ export async function commitTurn(db: Firestore, input: {
           convId: input.convId, transport: 'gateway', session: input.gateway!.session,
           gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId || reminder || input.digestDelayedId ? 'proactive' : 'reply',
           ...(input.digestId ? { digestId: input.digestId } : {}),
+          ...(input.digestId && digest?.translationRecovery ? { translationRecovery: true } : {}),
           ...(input.summaryId ? { summaryId: input.summaryId } : {}),
           ...(reminder ? { masterReminderId: reminder.reminderId } : {}),
           ...(reply.kitApplicationId ? { kitApplicationId: reply.kitApplicationId } : {}),

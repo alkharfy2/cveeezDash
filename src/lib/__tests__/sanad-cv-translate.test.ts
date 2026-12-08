@@ -7,7 +7,7 @@ import { finishMaster } from '../sanad/cv/master';
 import { fakeProvider } from '../sanad/llm/fake';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
 import { checkTranslatedClause, requestMasterTranslation, reviewMasterTranslation, approvedMasterTranslations,
-  ensureMasterTranslation, SANAD_AUTO_TRANSLATION_REVIEWER, TRANSLATION_PROMPT_VERSION, type MasterTranslation } from '../sanad/cv/translate';
+  ensureMasterTranslation, SANAD_AUTO_TRANSLATION_REVIEWER, TRANSLATION_PROMPT_VERSION, translationRepairAttempts, type MasterTranslation } from '../sanad/cv/translate';
 import { scanClaimTokens, scanText } from '../sanad/cv/claim-scan';
 import { clauseNeedsTranslation } from '../sanad/cv/clause-language';
 import type { MasterDoc } from '../sanad/cv/store';
@@ -284,7 +284,7 @@ async function main() {
   assert.deepEqual(unstuck.clauses[stuckSummaryId], { text: gluedSkillClauses[0].target, checks: [] });
   assert.equal(unstuck.reviewedBy, SANAD_AUTO_TRANSLATION_REVIEWER);
   assert.equal(unstuck.reviewedAtMs, 200);
-  assert.equal(unstuck.repairAttemptedAtMs, 101, 'spent repair marker is preserved');
+  assert.deepEqual(translationRepairAttempts(unstuck), [{ atMs: 101, provider: null }], 'legacy attempt history survives a successful recheck');
   assert.equal(approvedMasterTranslations(unstuckDoc, 'en')[stuckSummaryId].text, gluedSkillClauses[0].target);
   assert.deepEqual(await ensureMasterTranslation({ db: stuckDb.db, providers: [unusedProvider] }, stuckArgs),
     { approved: true, outcome: 'existing_approved' }, 'approved recheck is idempotent');

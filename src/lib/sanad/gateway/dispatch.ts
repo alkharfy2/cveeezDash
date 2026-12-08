@@ -29,6 +29,7 @@ import { MASTER_REMINDERS, masterReminderCurrent } from '../daily/master-reminde
 export interface SanadOutboxEntry {
   masterReminderId?: string;
   digestId?: string;
+  translationRecovery?: true;
   summaryId?: string;
   kitApplicationId?: string;
   id: string; convId: string; gatewayConversationId: string; session: string; kind: 'reply' | 'proactive';
@@ -66,6 +67,9 @@ const compare = (a: SanadOutboxEntry, b: SanadOutboxEntry) => a.createdAtMs - b.
   || a.turnKey.localeCompare(b.turnKey) || a.index - b.index || a.id.localeCompare(b.id);
 const proactiveTurn = (entry: SanadOutboxEntry) => entry.digestId ? `digest_${entry.digestId}`
   : entry.summaryId ? `summary_${entry.summaryId}` : `entry_${entry.id}`;
+// The delay notice already used the morning turn. Recovery must leave the evening turn available,
+// including when the notice was sent by an older version with its own entry-based counter key.
+const countsProactiveTurn = (entry: SanadOutboxEntry) => entry.kind === 'proactive' && !(entry.digestId && entry.translationRecovery);
 function commitProactiveTurn(daily: DocumentData | null | undefined, entry: SanadOutboxEntry) {
   const turns = { ...daily?.turns }, reserved = { ...daily?.reserved }, reservedTurns = { ...daily?.reservedTurns };
   const key = proactiveTurn(entry), count = (daily?.count ?? 0) + (turns[key] ? 0 : 1);
@@ -98,7 +102,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       const gateway = handoff ? await tx.get(gatewayFor(entry)) : null;
       const queued = handoff ? await tx.get(collection.where('gatewayConversationId', '==', entry.gatewayConversationId)
         .where('status', '==', 'queued')) : null;
-      const dailyRef = current.reservationDay || (patch.status === 'dry_run' && entry.kind === 'proactive') ? dailyFor(entry, current.reservationDay) : null;
+      const dailyRef = current.reservationDay || (patch.status === 'dry_run' && countsProactiveTurn(entry)) ? dailyFor(entry, current.reservationDay) : null;
       const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
       // Ambiguous sends retain their daily reservation: they may have reached the customer.
       if (dailyRef && patch.status !== 'needs_review') {
@@ -291,13 +295,13 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                 || state.erasureRequestedAtMs != null || state.expiredAtMs != null) reason = 'funnel_paused';
             }
             const day = outboxCairoDay(deps.now()), dailyRef = dailyFor(entry, day);
-            const daily = !reason && entry.kind === 'proactive' ? (await tx.get(dailyRef)).data() : null;
+            const daily = !reason && countsProactiveTurn(entry) ? (await tx.get(dailyRef)).data() : null;
             const reserved = { ...daily?.reserved } as Record<string, string>;
             const reservedTurns = { ...daily?.reservedTurns } as Record<string, string>;
             const turn = proactiveTurn(entry);
             const heldTurns = new Set(Object.keys(reserved).map(id => reservedTurns[id] ?? id));
             const ownsTurn = daily?.turns?.[turn] || heldTurns.has(turn);
-            if (!reason && entry.kind === 'proactive' && !ownsTurn && (daily?.count ?? 0)
+            if (!reason && countsProactiveTurn(entry) && !ownsTurn && (daily?.count ?? 0)
               + [...heldTurns].filter(key => !daily?.turns?.[key]).length >= config.proactivePerCustomerPerDay) reason = 'customer_daily_cap';
             const gatewaySession = !reason ? (await tx.get(db.collection('gateway_sessions').doc(entry.session))).data() : null;
             const health = !reason ? (await tx.get(db.collection('gateway_number_health').doc(entry.session))).data() : null;
@@ -333,7 +337,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: deps.now() + 5 * 60_000, reason: 'session_down' });
               return { held: true };
             }
-            if (reserve && entry.kind === 'proactive') {
+            if (reserve && countsProactiveTurn(entry)) {
               reserved[entry.id] = owner;
               reservedTurns[entry.id] = turn;
               tx.set(dailyRef, { reserved, reservedTurns }, { mergeFields: ['reserved', 'reservedTurns'] });
@@ -474,7 +478,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const funnel = review || entry.kind === 'reply' ? (await tx.get(funnelRef)).data() : null;
           const ackRef = providerMessageId ? db.collection(SANAD_ACKS_COLLECTION).doc(gatewayInboundId(entry.session, providerMessageId, env)) : null;
           const early = ackRef ? (await tx.get(ackRef)).data() as AckIndex | undefined : undefined;
-          const dailyRef = entry.kind === 'proactive' ? dailyFor(entry, current.reservationDay) : null;
+          const dailyRef = countsProactiveTurn(entry) ? dailyFor(entry, current.reservationDay) : null;
           const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
           const delivered = early ? ackStateFromIndex(early).ack : undefined;
           if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
