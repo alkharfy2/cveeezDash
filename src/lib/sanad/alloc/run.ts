@@ -11,6 +11,7 @@ import { jobDisplay } from './presentation';
 export interface AllocationRunSummary {
   profiles: { live: number; test: number }; vacancies: number; candidatePairs: number; planned: number;
   reserved: number; already: number; refused: Record<string, number>; reads: number; durationMs: number;
+  refusedByCustomer?: Record<string, Record<string, number>>;
 }
 export interface AllocationRunDoc {
   state: 'leased' | 'complete' | 'partial' | 'failed'; fence: number; owner: string; leaseUntilMs: number;
@@ -91,7 +92,16 @@ export async function runAllocation(db: Firestore, opts: {
     summary.reads += snapshot.reads;
     for (const p of snapshot.profiles) summary.profiles[p.scope]++;
     summary.vacancies = snapshot.jobs.length;
-    const planned = planAllocationBatch({ ...snapshot, policy, nowMs: opts.nowMs, holidays: opts.holidays });
+    const refusals: Record<string, Record<string, number>> = {};
+    const refuse = (convId: string, reason: string) => {
+      const counts = refusals[convId] ??= {};
+      counts[reason] = (counts[reason] ?? 0) + 1;
+    };
+    const planned = planAllocationBatch({ ...snapshot, policy, nowMs: opts.nowMs, holidays: opts.holidays, onRefusal: refuse });
+    for (const p of snapshot.profiles) {
+      if (!refusals[p.convId] && !planned.assignments.some(a => a.convId === p.convId)) refuse(p.convId, 'no_matching_jobs');
+    }
+    summary.refusedByCustomer = refusals;
     summary.candidatePairs = planned.candidatePairs; summary.planned = planned.assignments.length;
     const jobs = new Map(snapshot.jobs.map(j => [j.job.vacancyId, j.job]));
     const assignments = planned.assignments.map(a => ({ ...a, ...jobDisplay(jobs.get(a.vacancyId)!) }));
@@ -112,7 +122,10 @@ export async function runAllocation(db: Firestore, opts: {
       }
       const result = await reserveAllocation(reservationDb, { ...planned.assignments[i], runId: `${digestYmd}#${fence}`,
         nowMs: clockMs(), holidays: opts.holidays, runFence: { runYmd: digestYmd, fence, owner } });
-      if (result.status === 'refused') summary.refused[result.reason] = (summary.refused[result.reason] ?? 0) + 1;
+      if (result.status === 'refused') {
+        summary.refused[result.reason] = (summary.refused[result.reason] ?? 0) + 1;
+        refuse(planned.assignments[i].convId, result.reason);
+      }
       else summary[result.status]++;
       if (result.status === 'refused' && result.reason === 'lost_lease') { status = 'lost_lease'; break; }
     }

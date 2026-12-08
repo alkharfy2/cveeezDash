@@ -7,6 +7,7 @@ import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import { runSanadGatewayWorker, runSanadDispatch } from '@/lib/gateway/sanad-bridge';
 import { sanadLog } from '@/lib/sanad/redact';
 import { routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
+import { checkSanadSessions } from '@/lib/sanad/gateway/session-health';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -21,8 +22,10 @@ export async function GET(request: NextRequest) {
     const sessions = parseGatewaySessions();
     // Cheap checks first: an unconfigured production deployment performs zero Firestore reads.
     if (!sessions.size || !resolveSanadRuntime(process.env, null).enabled) return NextResponse.json(counts);
-    if (!(await getSanadRuntime()).enabled) return NextResponse.json(counts);
+    const runtime = await getSanadRuntime();
+    if (!runtime.enabled) return NextResponse.json(counts);
     const started = Date.now();
+    await checkSanadSessions({ db: getAdminDb(), runtime }, { nowMs: started, sessions });
     const { groups, pending, recent } = await pendingGatewayConversations(getAdminDb(), sessions, started);
     counts.pending = pending; counts.recent = recent;
     counts.conversations = groups.size;

@@ -2,6 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh } from '../config';
 import { apifyCaps, apifyConfigured, collectApify, type ApifySummary } from './collect-apify';
 import { periodKey } from '../budget/ledger';
+import { recordSourceRun } from '../ops/source-alerts';
 
 export const APIFY_RUN_BUDGET_MS = 240_000;
 
@@ -12,6 +13,14 @@ export type ApifyRunResult =
 export async function saveApifyRunReport(db: Firestore, result: ApifyRunResult, nowMs: number): Promise<void> {
   if ('skipped' in result) return;
   await db.doc('sanad_config/apify_last_run').set({ ...result, atMs: nowMs, dataClass: 'public' });
+  for (const site of ['wuzzuf', 'bayt'] as const) {
+    const queries = result.summary.perQuery.filter(q => q.site === site);
+    if (!queries.length) continue;
+    await recordSourceRun({ db }, { source: `apify:${site}`, nowMs,
+      ok: queries.every(q => !q.error), yielded: queries.reduce((sum, q) => sum + q.items, 0) });
+  }
+  if (!result.ok && !result.summary.perQuery.length) await recordSourceRun({ db }, {
+    source: 'apify', nowMs, ok: false, yielded: 0 });
 }
 
 let running = false;
@@ -39,6 +48,9 @@ export async function runSanadApify(opts: { manual?: boolean } = {}): Promise<Ap
     const result: ApifyRunResult = { ok: summary.errors.length === 0, ms: Date.now() - startedAt, summary };
     await saveApifyRunReport(db, result, startedAt);
     return result;
+  } catch (error) {
+    await recordSourceRun({ db }, { source: 'apify', nowMs: startedAt, ok: false, yielded: 0 });
+    throw error;
   } finally {
     running = false;
   }

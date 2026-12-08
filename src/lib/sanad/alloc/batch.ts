@@ -21,6 +21,7 @@ export interface AllocationPlanInput {
   profiles: AllocationProfile[]; jobs: AllocationJob[];
   backstopLeft: Record<AllocScope, Record<EmployerRole, number>>;
   policy: MatchPolicy; nowMs: number; holidays?: ReadonlySet<string>;
+  onRefusal?: (convId: string, reason: string) => void;
 }
 export interface PlannedAssignment {
   convId: string; scope: AllocScope; vacancyId: string; channel: 'email' | 'kit'; sourcePostingId: string;
@@ -42,9 +43,11 @@ export function planAllocationBatch(input: AllocationPlanInput): { assignments: 
       for (const match of ranked) {
         const p = profiles.get(match.profileId);
         const key: EmployerRole = `${job.canonicalEmployerId}|${job.job.roleId}`;
-        if (!p || job.heldBy[scope].includes(p.convId) || p.blockedEmployerRoles.has(key)) continue;
+        if (!p) continue;
+        if (job.heldBy[scope].includes(p.convId)) { input.onRefusal?.(p.convId, 'already_held'); continue; }
+        if (p.blockedEmployerRoles.has(key)) { input.onRefusal?.(p.convId, 'employer_reapply'); continue; }
         const channel = job.email && p.emailAllowed ? 'email' : job.kit ? 'kit' : null;
-        if (!channel) continue;
+        if (!channel) { input.onRefusal?.(p.convId, 'no_channel'); continue; }
         pairs.push({ fresh: freshness.fresh, earliestMs: job.job.earliestMs, assignment: {
           convId: p.convId, scope, vacancyId: job.job.vacancyId, channel,
           sourcePostingId: (channel === 'email' ? job.email! : job.kit!).sourcePostingId,
@@ -65,8 +68,9 @@ export function planAllocationBatch(input: AllocationPlanInput): { assignments: 
   const assignments: PlannedAssignment[] = [];
   for (const { assignment: a } of pairs) {
     const key: EmployerRole = `${a.employerId}|${a.roleId}`, slot = slots.get(a.vacancyId)!;
-    if (!(slot[a.scope] > 0) || !(backstop[a.scope][key] > 0) || !(remaining.get(a.convId)! > 0)
-      || given.get(a.convId)?.has(key)) continue;
+    const refused = !(slot[a.scope] > 0) ? 'vacancy_cap' : !(backstop[a.scope][key] > 0) ? 'employer_cap'
+      : !(remaining.get(a.convId)! > 0) ? 'customer_day_cap' : given.get(a.convId)?.has(key) ? 'duplicate_employer' : null;
+    if (refused) { input.onRefusal?.(a.convId, refused); continue; }
     slot[a.scope]--; backstop[a.scope][key]--; remaining.set(a.convId, remaining.get(a.convId)! - 1);
     if (!given.has(a.convId)) given.set(a.convId, new Set());
     given.get(a.convId)!.add(key);

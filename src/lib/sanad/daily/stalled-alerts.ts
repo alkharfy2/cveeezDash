@@ -5,6 +5,7 @@ import { dailyReasonLabels } from './reason-labels';
 import type { Allocation } from '../alloc/types';
 import type { Conversation } from '../funnel/store';
 import { DIGESTS, digestIdFor, digestSkipReason } from './store';
+import { alertOps, type OpsAlertDeps } from '../ops/alert';
 
 type SystemSkip = 'awaiting_translation' | 'no_ready_items' | 'unavailable';
 export function isSystemDigestSkip(reason: string | undefined): reason is SystemSkip {
@@ -19,7 +20,7 @@ export function stalledCustomerRef(convId: string, gatewayConversationId?: strin
 }
 
 /** Caller applies daily/runtime/day/transport gates using its existing reads. No customer content is stored. */
-export async function alertDailyStalled(deps: { db: Firestore; alertOwner?: typeof sendOwnerWhatsApp }, input:
+export async function alertDailyStalled(deps: OpsAlertDeps, input:
   { ymd: string; atMs: number; test: boolean } & (
     { convId: string; reason: SystemSkip | 'preparation_failed' | 'digest_missing'; customerRef?: string } |
     { convId?: never; reason: 'allocation_pending' }
@@ -43,6 +44,8 @@ export async function alertDailyStalled(deps: { db: Firestore; alertOwner?: type
     if (!claimed) return;
     const subject = input.convId ? `قايمة النهارده ماطلعتش لمشترك (${input.customerRef ?? stalledCustomerRef(input.convId)})` : 'قوايم النهارده مستنية توزيع الوظائف';
     const text = `⚠️ سند${input.test ? ' 🧪' : ''}: ${subject}\nالسبب: ${dailyReasonLabels[input.reason]}\nافتح «متابعة اليوم»: https://dash.cveeez.net/dashboard/sanad/daily`;
+    await alertOps(deps, { key: id, titleAr: '⚠️ سند: المتابعة اليومية متوقفة',
+      bodyAr: `${subject}\nالسبب: ${dailyReasonLabels[input.reason]}`, link: '/dashboard/sanad/daily' }, { whatsapp: false });
     let sent = false, definiteFailure = false;
     try {
       const send = deps.alertOwner ?? (await import('@/lib/notify/staff-sender')).sendOwnerWhatsApp;

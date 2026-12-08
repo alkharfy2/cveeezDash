@@ -17,6 +17,8 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
 import { businessYmd } from '@/lib/tz';
 import { sanadLog } from '../redact';
+import { alertBudget } from '../ops/budget-alerts';
+import type { OpsAlertDeps } from '../ops/alert';
 
 export type BudgetApi = 'llm' | 'jsearch' | 'serpapi' | 'apify';
 export type BudgetPool = 'free' | 'paid';
@@ -141,6 +143,21 @@ export interface ReserveRequest {
   nowMs?: number;
   /** Provider id (e.g. 'anthropic', 'gemini-paid') for the per-provider caps of DECISIONS #40. */
   provider?: string;
+  /** Local test transports; production uses the normal owner/admin channels. */
+  alertDeps?: Omit<OpsAlertDeps, 'db'>;
+}
+
+type OpsCrossing = { cap: string; threshold: 70 | 90 };
+function opsCrossings(before: LedgerState, after: LedgerState, caps: BudgetCaps): OpsCrossing[] {
+  const entries: [string, number, number, number][] = [
+    ['total', before.reserved + before.spent, after.reserved + after.spent, caps.total],
+    ['free', before.freeUsed, after.freeUsed, caps.freePool],
+    ...Object.entries(caps.providerCaps ?? {}).map(([id, cap]): [string, number, number, number] => [id,
+      (before.providers?.[id]?.reserved ?? 0) + (before.providers?.[id]?.spent ?? 0),
+      (after.providers?.[id]?.reserved ?? 0) + (after.providers?.[id]?.spent ?? 0), cap]),
+  ];
+  return entries.flatMap(([cap, old, next, max]) => ([70, 90] as const)
+    .filter(t => max > 0 && old / max < t / 100 && next / max >= t / 100).map(threshold => ({ cap, threshold })));
 }
 
 /** Retry only aborted/conflicting transactions; each attempt still reads the one hard-cap ledger.
@@ -190,18 +207,23 @@ async function retryAborted<T>(db: Firestore, work: Parameters<Firestore['runTra
 /** Atomically reserve. Never throws: a Firestore failure is a denial (fail closed). */
 export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise<ReserveDecision & { period?: string }> {
   const caps = req.caps ?? DEFAULT_CAPS[req.api];
-  if (!validCaps(caps)) return { ok: false, reason: 'invalid_caps', crossed: [] };
+  if (!validCaps(caps)) {
+    await alertBudget({ db, ...req.alertDeps }, { api: req.api,
+      period: periodKey(req.nowMs ?? Date.now(), DEFAULT_CAPS[req.api].anchorDay), reason: 'invalid_caps' });
+    return { ok: false, reason: 'invalid_caps', crossed: [] };
+  }
   const period = periodKey(req.nowMs ?? Date.now(), caps.anchorDay);
   try {
     const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${period}`);
     const resRef = ref.collection('reservations').doc(req.attemptId);
-    const result = await budgetTransaction<ReserveDecision & { period: string }>(db, ref.path, async (tx) => {
+    const result = await budgetTransaction<ReserveDecision & { period: string; opsCrossed?: OpsCrossing[] }>(db, ref.path, async (tx) => {
       const [snap, existing] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, crossed: [], period }; // attempt ids are single-use
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
       const decision = evaluateReserve(state, req.amount, req.pool, caps, req.provider);
       if (!decision.ok || !decision.next) return { ...decision, period };
-      tx.set(ref, { ...decision.next, total: caps.total, freePool: caps.freePool, updatedAt: new Date() }, { merge: true });
+      tx.set(ref, { ...decision.next, total: caps.total, freePool: caps.freePool,
+        providerCaps: caps.providerCaps ?? {}, updatedAt: new Date() }, { merge: true });
       tx.set(resRef, { amount: req.amount, pool: req.pool, state: 'reserved', at: new Date(),
         ...(req.provider !== undefined ? { provider: req.provider } : {}) });
       for (const threshold of decision.crossed) {
@@ -209,12 +231,17 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
           api: req.api, period, threshold, usedShare: decision.usedShare, at: new Date(),
         }, { merge: true });
       }
-      return { ...decision, period };
+      return { ...decision, period, opsCrossed: opsCrossings(state, decision.next, caps) };
     });
     for (const threshold of result.crossed) sanadLog.warn('budget', 'budget threshold crossed', { api: req.api, period, threshold, usedShare: result.usedShare });
-    return result;
+    if (!result.ok) await alertBudget({ db, ...req.alertDeps }, { api: req.api, period, reason: result.reason,
+      ...(result.reason === 'provider_cap' ? { cap: req.provider } : {}) });
+    for (const crossing of result.opsCrossed ?? []) await alertBudget({ db, ...req.alertDeps }, { api: req.api, period, ...crossing });
+    const { opsCrossed: _, ...decision } = result;
+    return decision;
   } catch {
     sanadLog.error('budget', 'reserve failed — denying', { api: req.api, errorClass: 'store_error' });
+    await alertBudget({ db, ...req.alertDeps }, { api: req.api, period, reason: 'store_error' });
     return { ok: false, reason: 'store_error', crossed: [], period };
   }
 }
@@ -222,20 +249,25 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
 /** Settle once. Repeating it is a no-op. `actual` null = ambiguous (keep the whole reservation as spent). */
 export async function settleBudget(
   db: Firestore,
-  req: { api: BudgetApi; period: string; attemptId: string; actual: number | null },
+  req: { api: BudgetApi; period: string; attemptId: string; actual: number | null; alertDeps?: Omit<OpsAlertDeps, 'db'> },
 ): Promise<boolean> {
   const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${req.period}`);
   const resRef = ref.collection('reservations').doc(req.attemptId);
   try {
-    return await budgetTransaction<boolean>(db, ref.path, async (tx) => {
+    const result = await budgetTransaction<{ settled: boolean; crossings: OpsCrossing[] }>(db, ref.path, async (tx) => {
       const [snap, res] = await Promise.all([tx.get(ref), tx.get(resRef)]);
-      if (!res.exists || res.data()!.state !== 'reserved') return false;
+      if (!res.exists || res.data()!.state !== 'reserved') return { settled: false, crossings: [] };
       const { amount, pool, provider } = res.data() as { amount: number; pool: BudgetPool; provider?: string };
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
-      tx.set(ref, { ...evaluateSettle(state, amount, pool, req.actual, provider), updatedAt: new Date() }, { merge: true });
+      const next = evaluateSettle(state, amount, pool, req.actual, provider);
+      tx.set(ref, { ...next, updatedAt: new Date() }, { merge: true });
       tx.update(resRef, { state: 'settled', actual: req.actual, settledAt: new Date() });
-      return true;
+      const data = snap.data();
+      return { settled: true, crossings: opsCrossings(state, next, { total: data?.total ?? 0,
+        freePool: data?.freePool ?? 0, providerCaps: data?.providerCaps, anchorDay: 1 }) };
     });
+    for (const crossing of result.crossings) await alertBudget({ db, ...req.alertDeps }, { api: req.api, period: req.period, ...crossing });
+    return result.settled;
   } catch {
     sanadLog.error('budget', 'settle failed', { api: req.api, errorClass: 'store_error' });
     return false;
