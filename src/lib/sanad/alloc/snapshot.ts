@@ -15,6 +15,7 @@ import { readEmployer } from './ledger';
 import { ALLOC_COL, type VacancyLedger } from './types';
 import { customerKillRef } from '../safety/kill';
 import { jobVisible } from '../jobs/visibility';
+import { OAUTH } from '../gmail/oauth';
 
 interface Member { disposition: string; channel: string | null }
 interface Posting extends Member {
@@ -50,6 +51,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
   const subscriptions = active.docs.map(d => ({ convId: d.id, sub: d.data() as Subscription }))
     .filter(({ sub }) => sub.endsAtMs != null && sub.endsAtMs > nowMs && sub.expiredAtMs == null && (sub.test !== true || config.includeTest));
   const conversations = await getAll(subscriptions.map(s => db.doc(`sanad_conversations/${s.convId}`)));
+  const grants = await getAll(subscriptions.map(s => db.doc(`${OAUTH.tokens}/${s.convId}`)));
   // K1: a killed customer holds no vacancy slot another customer could use.
   const kills = await getAll(subscriptions.map(s => customerKillRef(db, s.convId)));
   const profiles: AllocationProfile[] = [];
@@ -61,7 +63,8 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
     const profile = toMatchProfile(state, convId);
     if (!profile) continue;
     profiles.push({ convId, scope: sub.test === true ? 'test' : 'live', profile,
-      emailAllowed: state.applyConsent?.decision === 'granted', dayRemaining: 0, blockedEmployerRoles: new Set() });
+      emailAllowed: state.applyConsent?.decision === 'granted' && (!grants[i].exists || grants[i].data()?.status === 'connected'),
+      dayRemaining: 0, blockedEmployerRoles: new Set() });
   }
   const days = await getAll(profiles.map(p => db.doc(`${ALLOC_COL.customerDay}/${customerDayKey(p.scope, p.convId, digestYmd)}`)));
   profiles.forEach((p, i) => { p.dayRemaining = Math.max(0, config.perCustomerDayReservations - (days[i].data()?.reservations ?? 0)); });

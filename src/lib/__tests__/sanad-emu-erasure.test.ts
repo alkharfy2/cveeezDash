@@ -53,7 +53,9 @@ async function main() {
       [`sanad_handoffs/h_${x.convId}`, { convId: x.convId, noteAr: CONTENT, atMs: before }],
       [`sanad_oauth_tokens/${x.convId}`, { ownerId: x.convId, kind: 'customer', subjectId: x.subjectId, status: 'active', email: 'customer@gmail.test',
         emailHash: 'h', subHash: 'h', scopes: ['gmail.send'], sealed: { kek: 'fake', data: 'ciphertext' }, generation: 1, connectedAtMs: before,
-        updatedAtMs: before, endedAtMs: null, reason: null }],
+        updatedAtMs: before, endedAtMs: null, reason: null,
+        healthDay: { ymd: f.ymd, checkedGeneration: 1, disconnected: false },
+        reconnectNotice: { generation: 1, summaryId: null, digestId: `${x.convId}_${f.ymd}` } }],
       [`gateway_messages/m_${x.convId}`, { conversationId: x.gatewayId, privacy: 'sanad', content: { text: CONTENT }, timestamp: Timestamp.fromMillis(before) }],
       [`sanad_consents/${x.convId}_processing_in1`, { convId: x.convId, kind: 'processing', version: 'v1', atMs: before, inboundId: 'in1', reply: '1' }],
       [`sanad_alerts/daily_noack_${x.convId}_${f.ymd}`, { kind: 'daily_noack', convId: x.convId, ymd: f.ymd, at: before }],
@@ -85,6 +87,8 @@ async function main() {
     assert.equal((await db.doc(`sanad_file_subjects/${x.subjectId}`).get()).data()?.revoked, true, 'every file link dies at once');
     const token = (await db.doc(`sanad_oauth_tokens/${x.convId}`).get()).data()!;
     assert.equal(token.status, 'revoked'); assert.equal(token.sealed, null); assert.equal(token.email, null, 'Gmail ends at the request (#71)');
+    assert.deepEqual(token.healthDay, { ymd: f.ymd, checkedGeneration: 1, disconnected: false }, 'retained health proof has no content');
+    assert.equal(token.reconnectPending, false, 'erasure cannot enter the reconnect notice pass');
 
     // The next daily purge run.
     const summary = await runSanadPurge({ db, blobStore: f.blobStore }, requestAt + 86_400_000);

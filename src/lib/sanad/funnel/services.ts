@@ -87,6 +87,10 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     summary: id => summaryForTurn(db, convId, id, nowMs),
     replyToDaily: (text, inboundAtMs, inboundId, quotedRef) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, quotedRef, env }),
     digestItems: digestId => digestItemsForTurn(db, convId, digestId, nowMs),
+    digestReconnect: async digestId => {
+      const d = (await db.doc(`sanad_digests/${digestId}`).get()).data() as Digest | undefined;
+      return d?.convId === convId && d.subjectId === subjectId && d.status === 'built' ? d.gmailReconnect ?? null : null;
+    },
     replyToDigest: (selection, inboundAtMs, quotedRef) => replyToDigest(db, convId, selection, { nowMs, inboundAtMs, quotedRef }),
     digestDelayed: async digestId => {
       const digest = (await db.doc(`sanad_digests/${digestId}`).get()).data() as Digest | undefined;

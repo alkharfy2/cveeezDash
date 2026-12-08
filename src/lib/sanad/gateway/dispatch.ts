@@ -1,4 +1,4 @@
-import { persistReachoutTimelock, reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
+import { reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
 import { randomUUID } from 'node:crypto';
 import { FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
 import { liveDeliveryEnabled, type SanadRuntime } from '../config';
@@ -25,8 +25,12 @@ import { storedMasterDoc } from '../cv/store';
 import type { Conversation } from '../funnel/store';
 import { CONSENT_NOTICE_V1 } from '../funnel/copy';
 import { MASTER_REMINDERS, masterReminderCurrent } from '../daily/master-reminder-store';
+import type { OpsAlertDeps } from '../ops/alert';
+import { alertRestriction, holdRestriction, restrictionReason, type RestrictionHold } from './restrictions';
+import { claimRestrictionSlot, sanadHealthUntil } from './restriction-slot';
 
 export interface SanadOutboxEntry {
+  restrictionQueued?: boolean;
   masterReminderId?: string;
   digestId?: string;
   translationRecovery?: true;
@@ -40,7 +44,7 @@ export interface SanadOutboxEntry {
   notBeforeMs: number; attempts: number; lease: { owner: string; untilMs: number } | null;
   providerMessageId?: string | null; mirroredAtMs?: number;
 }
-export interface DispatchDeps {
+export interface DispatchDeps extends Pick<OpsAlertDeps, 'alertOwner' | 'adminIds' | 'bell' | 'push'> {
   db: Firestore; env?: Record<string, string | undefined>; now(): number; sleep(ms: number): Promise<void>;
   runtimeFresh(): Promise<SanadRuntime>;
   claimSlot(p: { session: string; kind: 'sanad_reply' | 'sanad_proactive'; dailyCap: number; subCap?: number;
@@ -99,6 +103,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       const current = (await tx.get(refFor(entry))).data();
       if (current?.status !== 'sending' || current.lease?.owner !== owner) return false;
       if (expiredOnly && current.lease.untilMs > deps.now()) return false;
+      const sessionRef = db.doc(`gateway_sessions/${entry.session}`);
+      const hold = (await tx.get(sessionRef)).data()?.sanadRestriction as RestrictionHold | undefined;
       const gateway = handoff ? await tx.get(gatewayFor(entry)) : null;
       const queued = handoff ? await tx.get(collection.where('gatewayConversationId', '==', entry.gatewayConversationId)
         .where('status', '==', 'queued')) : null;
@@ -112,6 +118,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         tx.set(dailyRef, dailyPatch, { mergeFields: Object.keys(dailyPatch) });
       }
       tx.update(refFor(entry), { ...patch, lease: null, updatedAtMs: deps.now() });
+      if (hold?.probe?.owner === owner) tx.update(sessionRef, { 'sanadRestriction.probe': null,
+        // An ambiguous/crashed probe is NEVER replayed. Wait another conservative hold before a different probe.
+        ...(patch.status === 'needs_review' ? { 'sanadRestriction.endsAtMs': deps.now() + hold.defaultMs } : {}) });
       const sanad = gateway?.data()?.sanad as GatewaySanadField | undefined;
       if (sanad) tx.update(gatewayFor(entry), { sanad: flipToHuman(sanad,
         { reason: 'send_denied', decidedBy: 'sanad', nowMs: deps.now() }) });
@@ -165,30 +174,54 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
     const group = groups.get(entry.gatewayConversationId) ?? []; group.push(entry); groups.set(entry.gatewayConversationId, group);
   }
   const stoppedSessions = new Set<string>(); let processed = 0, stopRun = false;
+  const notifiedSessions = new Set<string>();
   for (const entries of groups.values()) {
     entries.sort(compare);
+    const sessionName = entries[0].session;
+    if (!notifiedSessions.has(sessionName)) {
+      notifiedSessions.add(sessionName);
+      const session = (await db.doc(`gateway_sessions/${sessionName}`).get()).data();
+      let hold = session?.sanadRestriction as RestrictionHold | undefined;
+      const lock = session?.reachoutTimelock;
+      if (lock?.isActive && (lock.endsAtMs == null || lock.endsAtMs > deps.now())
+        && (!hold || (!hold.active && lock.endsAtMs > deps.now() && lock.endsAtMs !== hold.providerEndMs))) {
+        const runtime = await deps.runtimeFresh();
+        if (runtime.enabled && !runtime.killed && !runtime.dryRun) hold = await holdRestriction(db, sessionName, 463, deps.now(), lock.endsAtMs);
+      }
+      // The lifted note is normally sent right after the probe; this is only a short crash-recovery window.
+      if (hold?.active || (hold?.liftedAtMs && deps.now() - hold.liftedAtMs < 60 * 60_000)) await alertRestriction({ ...deps, runtime: await deps.runtimeFresh() }, sessionName, hold, !hold.active);
+    }
     for (const entry of entries) {
       if (stopRun || !withinBudget() || processed >= (opts.limit ?? 50)) return counts;
-      if (stoppedSessions.has(entry.session)) break;
+      if (stoppedSessions.has(entry.session) && entry.kind === 'proactive') continue;
       // Retry only the min-gap hold, always starting again from a queued lease and fresh gates.
       for (;;) {
         if (!withinBudget()) return counts;
         const owner = randomUUID();
         const claimed = await db.runTransaction(async tx => {
           const current = (await tx.get(refFor(entry))).data();
-          if (current?.status !== 'queued' || !(current.notBeforeMs <= deps.now())) return false;
+          if (current?.status !== 'queued') return false;
+          const hold = (await tx.get(db.doc(`gateway_sessions/${entry.session}`))).data()?.sanadRestriction as RestrictionHold | undefined;
+          const restrictionReleased = hold && ['reachout_timelock', 'message_capped'].includes(current.reason)
+            && (!hold.active || hold.endsAtMs <= deps.now());
+          if (!(current.notBeforeMs <= deps.now()) && !restrictionReleased) return false;
           // Only live siblings: a conversation's whole outbox history must not be read on every claim.
           const live = await Promise.all(['queued', 'sending'].map(status => tx.get(collection
             .where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', status))));
-          if (live.flatMap(snap => snap.docs).some(d => compare({ ...d.data(), id: d.id } as SanadOutboxEntry, entry) < 0)) return false;
+          if (live.flatMap(snap => snap.docs).some(d => {
+            const sibling = d.data();
+            if (hold?.active && entry.kind === 'reply' && !entry.restrictionQueued && sibling.status === 'queued'
+              && (sibling.kind === 'proactive' || sibling.restrictionQueued)) return false;
+            return compare({ ...sibling, id: d.id } as SanadOutboxEntry, entry) < 0;
+          })) return false;
           tx.update(refFor(entry), { status: 'sending', lease: { owner, untilMs: deps.now() + 90_000 },
-            attempts: (current.attempts ?? 0) + 1 });
+            attempts: (current.attempts ?? 0) + 1, ...(restrictionReleased ? { notBeforeMs: deps.now() } : {}) });
           return true;
         });
         if (!claimed) { counts.held++; break; }
         let held = false;
         // Repeated after claimSlot: that awaited call must not hide a STOP, kill or owner change.
-        async function check(reserve: boolean, documentSubjectId?: string): Promise<{ conversation: DocumentData; dryRun: boolean } | null> {
+        async function check(reserve: boolean, documentSubjectId?: string): Promise<{ conversation: DocumentData; dryRun: boolean; providerHold: boolean } | null> {
           const freshRuntime = await deps.runtimeFresh();
           if (!freshRuntime.enabled || freshRuntime.killed) {
             await finish(entry, owner, { status: 'queued', reason: 'runtime_off' }); stopRun = true; held = true; return null;
@@ -310,6 +343,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const reservationRef = current.reservationDay ? dailyFor(entry, current.reservationDay) : null;
             const reservation = reservationRef ? (await tx.get(reservationRef)).data() : null;
             const releaseReservation = () => {
+              if (gatewaySession?.sanadRestriction?.probe?.owner === owner) tx.update(db.doc(`gateway_sessions/${entry.session}`), {
+                'sanadRestriction.probe': null,
+              });
               if (reservationRef) {
                 const remaining = { ...reservation?.reserved }; delete remaining[entry.id];
                 const remainingTurns = { ...reservation?.reservedTurns }; delete remainingTurns[entry.id];
@@ -321,22 +357,47 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               if (reason !== 'kit_unavailable' && digestRef && digest?.status === 'built' && digest.deliveredAtMs === undefined) tx.update(digestRef, { status: 'skipped', reason });
               tx.update(refFor(entry), { status: 'cancelled', reason, lease: null }); return { cancelled: true };
             }
-            if (typeof health?.haltedUntilMs === 'number' && health.haltedUntilMs > deps.now()) {
+            const haltedUntilMs = sanadHealthUntil(health);
+            if (haltedUntilMs > deps.now()) {
               releaseReservation();
-              tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: health.haltedUntilMs, reason: 'number_halted' });
+              tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: haltedUntilMs, reason: 'number_halted' });
               return { held: true };
             }
-            const timelockUntil = reachoutHoldUntil(gatewaySession?.reachoutTimelock, deps.now());
+            const knownRestriction = gatewaySession?.sanadRestriction as RestrictionHold | undefined;
+            const rawLock = gatewaySession?.reachoutTimelock;
+            const knownLock = knownRestriction && (rawLock?.endsAtMs == null || rawLock.endsAtMs === knownRestriction.providerEndMs);
+            const timelockUntil = knownLock || (entry.kind === 'reply' && !current.restrictionQueued)
+              ? null : reachoutHoldUntil(gatewaySession?.reachoutTimelock, deps.now());
             if (timelockUntil !== null) {
               releaseReservation();
               tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: timelockUntil, reason: 'reachout_timelock' });
               return { held: true };
+            }
+            const restriction = gatewaySession?.sanadRestriction as RestrictionHold | undefined;
+            if (restriction?.active && (entry.kind === 'proactive' || current.restrictionQueued)) {
+              if (restriction.probe && restriction.probe.owner !== owner) {
+                const probeEntry = (await tx.get(collection.doc(restriction.probe.entryId))).data();
+                // Erasure/cancellation can remove a probe before transport. Never leave an orphaned
+                // session-wide fence; sending/ambiguous entries still use the normal crash recovery.
+                if (!probeEntry || !['sending', 'needs_review'].includes(probeEntry.status)) restriction.probe = null;
+              }
+              const probe = restriction.probe;
+              if (restriction.endsAtMs > deps.now() || (probe && probe.owner !== owner)) {
+                releaseReservation();
+                tx.update(refFor(entry), { status: 'queued', lease: null,
+                  notBeforeMs: Math.max(restriction.endsAtMs, deps.now()), reason: restrictionReason(restriction.code) });
+                return { held: true };
+              }
             }
             if (gatewaySession?.status !== 'WORKING') {
               releaseReservation();
               tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: deps.now() + 5 * 60_000, reason: 'session_down' });
               return { held: true };
             }
+            if (restriction?.active && (entry.kind === 'proactive' || current.restrictionQueued)
+              && reserve && !runtime.dryRun && !restriction.probe) tx.update(db.doc(`gateway_sessions/${entry.session}`), {
+              'sanadRestriction.probe': { entryId: entry.id, owner },
+            });
             if (reserve && countsProactiveTurn(entry)) {
               reserved[entry.id] = owner;
               reservedTurns[entry.id] = turn;
@@ -349,11 +410,12 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             if (reserve && !runtime.dryRun) tx.update(gatewayFor(entry), {
               'sanad.lastSendTextHash': textHash(entry.text), 'sanad.lastSendAtMs': deps.now(),
             });
-            return { conversation: conversation!, dryRun: runtime.dryRun };
+            return { conversation: conversation!, dryRun: runtime.dryRun,
+              providerHold: (health?.haltedUntilMs ?? 0) > deps.now() && haltedUntilMs !== health?.haltedUntilMs };
           });
           if (result && 'cancelled' in result) counts.cancelled++;
           if (result && 'held' in result) held = true;
-          return result?.conversation ? { conversation: result.conversation, dryRun: result.dryRun } : null;
+          return result?.conversation ? { conversation: result.conversation, dryRun: result.dryRun, providerHold: result.providerHold } : null;
         }
         let checked: Awaited<ReturnType<typeof check>>;
         try { checked = await check(false); }
@@ -368,7 +430,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         }
         const kind = entry.kind === 'reply' ? 'sanad_reply' : 'sanad_proactive';
         let slot;
-        try { slot = await deps.claimSlot({ session: entry.session, kind, dailyCap: entry.kind === 'reply' ? config.replyDailyCap : 80,
+        try { slot = await (checked.providerHold ? (p: Parameters<DispatchDeps['claimSlot']>[0]) => claimRestrictionSlot(db, p) : deps.claimSlot)({ session: entry.session, kind, dailyCap: entry.kind === 'reply' ? config.replyDailyCap : 80,
           ...(entry.kind === 'proactive' ? { subCap: config.proactiveSubCap } : {}), minGapMs: config.minGapMs, nowMs: deps.now() }); }
         catch { slot = { allowed: false, reason: 'claim_error' }; }
         if (!slot.allowed) {
@@ -446,20 +508,21 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         catch (error) {
           const status = error !== null && typeof error === 'object' && 'status' in error ? error.status : undefined;
           const definite = typeof status === 'number' && status >= 400 && status < 500;
-          if (error && typeof error === 'object' && (('providerCode' in error && error.providerCode === 463) || status === 463)) {
+          const code = error && typeof error === 'object' && 'providerCode' in error ? error.providerCode : status;
+          if (error && typeof error === 'object' && (code === 463 || code === 475)) {
             const lock = 'reachoutTimelock' in error ? error.reachoutTimelock as { isActive?: boolean; endsAtMs?: number | null } : undefined;
             const endsAtMs = typeof lock?.endsAtMs === 'number' && Number.isFinite(lock.endsAtMs) && lock.endsAtMs > deps.now()
               ? lock.endsAtMs : null;
-            const until = reachoutHoldUntil({ isActive: true, endsAtMs }, deps.now())!;
-            await persistReachoutTimelock(db, entry.session, { isActive: true, endsAtMs }, deps.now());
+            const hold = await holdRestriction(db, entry.session, code, deps.now(), endsAtMs);
             if (definite) {
-              await finish(entry, owner, { status: 'queued', reason: 'reachout_timelock', notBeforeMs: until });
+              await finish(entry, owner, { status: 'queued', reason: restrictionReason(code), notBeforeMs: hold.endsAtMs, restrictionQueued: true });
               counts.held++;
             } else {
               // Enforcement still pauses this number, but a 5xx cannot prove this send was rejected.
               if (await finish(entry, owner, { status: 'needs_review', reason: 'transport_ambiguous' }, true)) counts.needsReview++;
               processed++; entry.status = 'needs_review';
             }
+            await alertRestriction({ ...deps, runtime: await deps.runtimeFresh() }, entry.session, hold);
             stoppedSessions.add(entry.session); break;
           }
           if (await finish(entry, owner, { status: definite ? 'failed' : 'needs_review', reason: definite ? 'transport_rejected' : 'transport_ambiguous' }, true)) {
@@ -469,7 +532,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           processed++; entry.status = definite ? 'failed' : 'needs_review'; break;
         }
         // A failed/ambiguous persistence after acceptance leaves sending for crash recovery, NEVER queued.
+        let lifted: RestrictionHold | undefined;
         const sent = await db.runTransaction(async tx => {
+          lifted = undefined;
           const current = (await tx.get(refFor(entry))).data();
           if (current?.status !== 'sending' || current.lease?.owner !== owner) return false;
           const conversation = await tx.get(gatewayFor(entry));
@@ -480,6 +545,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const early = ackRef ? (await tx.get(ackRef)).data() as AckIndex | undefined : undefined;
           const dailyRef = countsProactiveTurn(entry) ? dailyFor(entry, current.reservationDay) : null;
           const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
+          const sessionRef = db.doc(`gateway_sessions/${entry.session}`);
+          const restriction = (await tx.get(sessionRef)).data()?.sanadRestriction as RestrictionHold | undefined;
           const delivered = early ? ackStateFromIndex(early).ack : undefined;
           if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
           if ((entry.summaryId || entry.kitApplicationId) && delivered && delivered.level >= 2) await recordSummaryDelivery(db, tx, entry.id, entry, delivered.atMs);
@@ -520,9 +587,14 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           if (dailyRef) {
             tx.set(dailyRef, commitProactiveTurn(daily, entry), { mergeFields: ['count', 'turns', 'reserved', 'reservedTurns'] });
           }
+          if (restriction?.active && restriction.probe?.owner === owner) {
+            tx.update(sessionRef, { 'sanadRestriction.active': false, 'sanadRestriction.probe': null, 'sanadRestriction.liftedAtMs': deps.now() });
+            lifted = restriction;
+          }
           return true;
         });
         if (sent) {
+          if (lifted) await alertRestriction({ ...deps, runtime: await deps.runtimeFresh() }, entry.session, lifted, true);
           counts.sent++;
           if (entry.kitApplicationId) {
             try { await applyKitDelivery(db, entry.id); } catch { sanadLog.error('daily:kit', 'delivery pending', { entryId: entry.id }); }
@@ -533,7 +605,10 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         processed++; entry.status = 'sent'; break;
       }
       // Any unclaimed/held entry blocks its conversation, including one another dispatcher owns.
-      if (entry.status === 'queued') break;
+      if (entry.status === 'queued') {
+        const restriction = (await db.doc(`gateway_sessions/${entry.session}`).get()).data()?.sanadRestriction;
+        if (!restriction?.active || (entry.kind === 'reply' && !entry.restrictionQueued)) break;
+      }
     }
   }
   return counts;

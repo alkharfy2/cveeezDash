@@ -61,6 +61,10 @@ The job/search and reservation writers have no dedicated expiry field (`jobs/sto
 
 `sanad_ops_alerts` stores claim-once alert proofs (SHA-256 document keys and timestamps only); no raw alert key, customer id or body is stored. `sanad_source_health` holds at most eight Cairo-day yield counters per hashed approved-source key. Both are ops-keyed and retained independently of customer erasure. `sanad_gateway_sessions.opsHealth` holds session outage/recovery state. Daily watchdog leases, opaque subscription pagination cursors and aggregate counts reuse `sanad_digest_runs`. Per-customer refusal enum counters reuse `sanad_alloc_runs`; they contain no customer content and remain as operational proof after erasure. Like `sanad_allocations`, it holds pseudonymous conversation ids only.
 
+The Gmail morning health pass also reuses `sanad_digest_runs` (daily lease, opaque subscription cursor, connected/disconnected counts). `sanad_oauth_tokens.healthDay` holds only a day, checked grant generation and disconnection-counted flag; `reconnectNotice` holds a generation and the claiming digest/summary id. These are retained operational proof on the revoked tombstone. The reconnect text and link in a digest/summary follow that collection's existing erasure rule. `gateway_sessions.sanadRestriction` holds the session's 463/475 breaker, deadline, escalation default and opaque probe entry/lease ids; it carries no customer content and never routes traffic or changes session credentials.
+
+`gateway_number_health.reachoutHold` is additive provenance for the provider pause: its deadline, the pre-existing independent halt deadline and failure markers. Shared gateway halt behavior is unchanged. Sanad uses the shared counter decision/caps/pacing with this provenance to allow conversation replies and half-open probes; unknown, manual or changed failure halts stay closed. Erased or cancelled probe entries cannot leave an orphaned session fence.
+
 ## Outside `sanad_*`
 
 | Place | What | Deletion |

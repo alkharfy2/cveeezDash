@@ -35,6 +35,14 @@ export async function persistReachoutTimelock(db: Firestore, session: string,
     tx.set(db.collection('gateway_sessions').doc(session), { reachoutTimelock: lock }, { merge: true });
     if (until !== null) tx.set(healthRef, {
       haltedUntilMs: Math.max(health?.haltedUntilMs ?? 0, until), haltedAtMs: now,
+      // Additive provenance only: shared gateway callers keep the exact same halt. Sanad can
+      // distinguish this provider reach-out pause from an independent manual/failure halt.
+      reachoutHold: { untilMs: Math.max(health?.haltedUntilMs ?? 0, until),
+        priorUntilMs: health?.reachoutHold?.untilMs === health?.haltedUntilMs
+          && health?.reachoutHold?.lastFailureAtMs === (health?.lastFailureAtMs ?? null)
+          && health?.reachoutHold?.haltedByKind === (health?.haltedByKind ?? null)
+          ? health?.reachoutHold?.priorUntilMs ?? 0 : health?.haltedUntilMs ?? 0,
+        lastFailureAtMs: health?.lastFailureAtMs ?? null, haltedByKind: health?.haltedByKind ?? null },
     }, { merge: true });
   });
   // Only successful writes are memoised, including an active hold being lifted.
@@ -52,8 +60,12 @@ export function wahaSendError(endpoint: string, status: number, detail: string):
   const code = status === 463 || [body?.code, body?.error, body?.statusCode, body?.status,
     nested?.code, nested?.statusCode, nested?.status].some(c => String(c) === '463')
     || /(?:^|\b(?:error|code)\s*[:=]?\s*)463\b/i.test(String(body?.message ?? nested?.message ?? detail));
+  const capped = status === 475 || [body?.code, body?.error, body?.statusCode, body?.status,
+    nested?.code, nested?.statusCode, nested?.status].some(c => String(c) === '475')
+    || /(?:^|\b(?:error|code)\s*[:=]?\s*)475\b/i.test(String(body?.message ?? nested?.message ?? detail));
   return Object.assign(new Error(`${endpoint} failed: HTTP ${status}${detail ? ` — ${detail.slice(0, 300)}` : ''}`), {
-    status, ...(code ? { providerCode: 463, reachoutTimelock: normalizeReachoutTimelock(body) ?? normalizeReachoutTimelock(nested) } : {}),
+    status, ...(code || capped ? { providerCode: code ? 463 : 475,
+      reachoutTimelock: normalizeReachoutTimelock(body) ?? normalizeReachoutTimelock(nested) } : {}),
   });
 }
 

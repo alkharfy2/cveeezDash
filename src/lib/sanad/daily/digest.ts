@@ -21,8 +21,12 @@ import type { sendOwnerWhatsApp } from '@/lib/notify/staff-sender';
 import { alertDailyStalled, alertMissingDailyDigests, isSystemDigestSkip, stalledCustomerRef } from './stalled-alerts';
 import { runDailyWatchdogs } from './watchdogs';
 import type { OpsAlertDeps } from '../ops/alert';
+import { runGmailHealth, type GmailHealthDeps } from '../gmail/health';
+import { claimableReconnect, prepareReconnect } from '../gmail/reconnect';
+import { OAUTH, readGmailToken } from '../gmail/oauth';
+import { runReconnectDigests } from './gmail-notices';
 
-export interface DigestDeps extends ApplicationDeps, Pick<OpsAlertDeps, 'adminIds' | 'bell' | 'push'> {
+export interface DigestDeps extends ApplicationDeps, Pick<OpsAlertDeps, 'adminIds' | 'bell' | 'push'>, Pick<GmailHealthDeps, 'gmailConfig'> {
   runtime?: FunnelTurnDeps['runtime'];
   /** Test seams keep all providers, rendering and storage local. */
   prepare?: typeof prepareApplication;
@@ -59,6 +63,8 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   // Holidays before the time gate: a holiday reports not_a_working_day all day, as before.
   const holidays = opts.holidays ?? await opts.loadHolidays?.();
   if (!simOnly && !isWorkingDay(ymd, holidays)) return { status: 'not_a_working_day', ...counts };
+  if (!simOnly) await runGmailHealth({ ...deps, runtime }, { ...opts, holidays,
+    budgetMs: Math.min(6000, Math.max(0, (opts.budgetMs ?? 45_000) - (Date.now() - started))) });
   if (!simOnly && opts.nowMs < cairoAt(ymd, config.digestAtLocal)) return { status: 'too_early', ...counts };
   const canAlert = config.enabled && !runtime.killed && !runtime.dryRun && !simOnly;
   if (canAlert) await runDailyWatchdogs({ ...deps, runtime }, { nowMs: opts.nowMs, holidays,
@@ -148,7 +154,9 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           const candidates = rows.docs.map(d => d.data() as Allocation).filter(a => (reopening || a.state === 'reserved') && (a.scope === 'live' || config.testScope))
             .sort((a, b) => a.allocId.localeCompare(b.allocId)).slice(0, config.maxItems);
           if (reopening && !beforeRecoveryCutoff(candidates)) continue;
-          const allocations = candidates.filter(a => a.state === 'reserved');
+          const grant = await readGmailToken(db, convId);
+          // Reservations made before the morning check keep their #85 deadline, but cannot promise mail.
+          const allocations = candidates.filter(a => a.state === 'reserved' && (a.channel === 'kit' || !grant || grant.status === 'connected'));
           testAllocations = allocations.some(a => a.scope === 'test');
           // Never publish a partial per-customer mapping because this run exhausted its item/time budget.
           if (counts.prepared + allocations.length > 200) { partial = true; break; }
@@ -190,6 +198,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           digest = { convId, ymd, createdAtMs: digest?.createdAtMs ?? now(), subjectId: conv.subjectId, items, status: 'built',
             ...(reopening ? { translationRecovery: true as const } : {}),
             ...(awaitingTranslation ? { awaitingTranslation: true as const } : {}) };
+          const reconnect = await prepareReconnect(db, conv, convId, { env: deps.env, nowMs: now() });
           const created = await db.runTransaction(async tx => {
             const [old, lease, current] = await tx.getAll(ref, buildRef, db.doc(`sanad_conversations/${convId}`));
             if ((reopening ? !recoverable(old.data() as Digest | undefined) : old.exists)
@@ -202,11 +211,17 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
                 || !beforeRecoveryCutoff(candidatesNow.map(a => a.data() as Allocation))) return false;
             }
             const latest = items.length ? await tx.getAll(...items.map(i => db.doc(`sanad_allocations/${i.allocId}`))) : [];
+            const notice = await claimableReconnect(db, tx, current.data() as Conversation, convId, reconnect);
             digest!.items = items.filter((item, index) => {
               const a = latest[index].data() as Allocation | undefined;
               return a?.state === 'reserved' && a.applicationId === item.applicationId && a.digestYmd === ymd
                 && a.convId === convId && (a.scope === 'live' || config.testScope);
             }).map((item, index) => ({ ...item, n: index + 1 }));
+            if (notice && reconnect) {
+              digest!.gmailReconnect = reconnect.text;
+              tx.update(db.doc(`${OAUTH.tokens}/${convId}`), { reconnectPending: false,
+                reconnectNotice: { generation: notice.generation, summaryId: null, digestId: ref.id } });
+            }
             if (reopening) {
               if (!digest!.items.length) return false;
               tx.set(ref, digest!);
@@ -268,6 +283,8 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     if (partial || page.size < 200) break;
   }
   const budgetExhausted = !withinBudget();
+  if (!simOnly && !allocationPending && !opts.onlyConvId && withinBudget()) await runReconnectDigests(deps, { nowMs: now(), ymd,
+    digestAtMs: cairoAt(ymd, config.digestAtLocal), withinBudget });
   sanadLog.info('daily:digest', 'preparation run', { preparationMs, prepared: counts.prepared, budgetExhausted });
   return { status: allocationPending ? 'allocation_pending'
     : partial || pending || budgetExhausted || counts.prepared >= 200 || scanned >= 2000 ? 'partial' : 'complete', ...counts, masterReminders };
