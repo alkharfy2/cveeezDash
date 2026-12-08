@@ -10,6 +10,27 @@ import { DEFAULT_MATCH_POLICY } from '../sanad/match/policy';
 import { evaluateRequirements } from '../sanad/match/requirements';
 import type { SanadMatchProfile } from '../sanad/match/types';
 
+function gluedArabicProcliticsMatchLatinSkills() {
+  for (const prefix of ['و', 'ب', 'ل', 'ف', 'ك']) {
+    for (const [text, id] of [['SAP', 'sap'], ['Power BI', 'power_bi'], ['Excel', 'excel'], ['AutoCAD', 'autocad']] as const) {
+      assert.deepEqual(extractSkills(`${prefix}${text}`), [id], `glued Arabic proclitic: ${prefix}${text}`);
+    }
+    // SQL has no canonical skill id in this vocabulary; tokenization must not add one.
+    assert.deepEqual(extractSkills(`${prefix}SQL`), [], 'SQL vocabulary stays unchanged');
+  }
+  assert.deepEqual(extractSkills('بشتغل على Excel وSAP، وPower BI، بExcel، لSAP، فAutoCAD'),
+    ['sap', 'excel', 'power_bi', 'autocad'], 'mixed Arabic/Latin list keeps canonical order and deduplication');
+  for (const text of ['مSAP', 'وبSAP', 'fooوSAP']) {
+    assert.deepEqual(extractSkills(text), [], `only one leading Arabic proclitic: ${text}`);
+  }
+  assert.deepEqual(extractSkills('خبرة في اكسل ويفضل ساب، معايير المحاسبة الدولية مطلوبة'),
+    ['sap', 'excel', 'ifrs'], 'pure Arabic skill tokenization stays unchanged');
+  const arabicCues = extractJobRequirements('', 'يشترط رخصة قيادة ويفضل سيارة خاصة');
+  assert.deepEqual(arabicCues.certificates, [{ anyOf: ['driving_license'] }], 'pure Arabic required cue stays unchanged');
+  assert.deepEqual(arabicCues.preferredCertificates, ['own_car'], 'ويفضل stays intact as a preferred cue');
+  console.log('✓ gluedArabicProcliticsMatchLatinSkills: five prefixes, multiword skills, narrow boundaries and pure Arabic cues');
+}
+
 async function main() {
   const cases: [string, Partial<JobRequirements>][] = [
     // Round 3: local certificate cues, shared OR negation, company years and alternative routes.
@@ -482,6 +503,7 @@ async function main() {
   assert.equal(oversized.other[0]?.field, 'certificate', 'oversized OR lists stay one reviewable requirement');
   JobRequirementsSchema.parse(extractJobRequirements('', SANAD_CERTIFICATE_IDS.join('. ')));
   console.log('✓ skills/certificates: canonical order, deduplication, longest alias consumption and exclusions');
+  gluedArabicProcliticsMatchLatinSkills();
 
   for (const [name, code] of [['مصريه', 'EG'], ['Saudi', 'SA'], ['emirati', 'AE'], ['كويتيين', 'KW'], ['قطريه', 'QA'], ['bahraini', 'BH'], ['عماني', 'OM'], ['jordanian', 'JO']]) {
     assert.deepEqual(mapNationality(`nationality: ${name}`), { codes: [code] });
