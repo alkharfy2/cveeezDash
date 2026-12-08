@@ -305,6 +305,18 @@ async function main() {
       else { assert.equal(after.owner, 'human'); assert.equal(after.reason, 'human_reply'); assert.equal(after.seq, 2);
         assert.equal(after.protected, true); assert.equal(after.decidedBy, sentBy); }
     }
+    await scenario('moderator reply on a non-Sanad conversation adds no Sanad metadata', async () => {
+      const env = envelope(), r = refs(env);
+      await r.conv.set({ id: r.convId, assignedModerator: 'moderator-test' });
+      const providerMessageId = 'out_' + randomUUID(); track('gateway_messages', gatewayDedupKey(session, providerMessageId));
+      await outbound({ session, brandId: 'test', customerPhone: env.payload.from.split('@')[0], conversationId: r.convId,
+        text: 'ordinary reply', providerMessageId, sentBy: 'moderator-test' }, deps);
+      const after = (await r.conv.get()).data()!;
+      assert.equal(after.sanad, undefined);
+      assert.equal(after.handoffOrigin, undefined); assert.equal(after.lastStaffMessageAtMs, undefined);
+      assert.equal((await r.work.get()).exists, false);
+      assert.equal((await r.msg.get()).exists, false); // The ordinary outbound has its own provider id.
+    });
     // (15) Phone echo matching +/-120s keeps ownership; a genuine reply takes over. Duplicate cannot flip again.
     for (const echo of [true, false]) {
       const env = envelope({ fromMe: true, from: '201999999999@c.us', to: '201' + String(++counter).padStart(9, '0') + '@c.us',

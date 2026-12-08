@@ -22,9 +22,11 @@ import { alertDailyStalled, alertMissingDailyDigests, isSystemDigestSkip, stalle
 import { runDailyWatchdogs } from './watchdogs';
 import type { OpsAlertDeps } from '../ops/alert';
 import { runGmailHealth, type GmailHealthDeps } from '../gmail/health';
-import { claimableReconnect, prepareReconnect } from '../gmail/reconnect';
-import { OAUTH, readGmailToken } from '../gmail/oauth';
+import { claimableReconnect, prepareReconnect, writeReconnectClaim } from '../gmail/reconnect';
+import { readGmailToken } from '../gmail/oauth';
 import { runReconnectDigests } from './gmail-notices';
+import { runSystemHandoffReturns } from '../gateway/auto-return';
+import { releaseDigestExclusions } from './exclusions';
 
 export interface DigestDeps extends ApplicationDeps, Pick<OpsAlertDeps, 'adminIds' | 'bell' | 'push'>, Pick<GmailHealthDeps, 'gmailConfig'> {
   runtime?: FunnelTurnDeps['runtime'];
@@ -58,6 +60,9 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
     ...(!valid ? { diagnostic: 'invalid_daily_config' } : {}) };
   const runtime = deps.runtime ?? await readSanadRuntimeFresh(deps.env, db);
   if (!runtime.enabled) return { status: 'disabled', ...counts };
+  if (!simOnly) await runSystemHandoffReturns({ db, blobStore: deps.blobStore, env: deps.env }, {
+    nowMs: opts.nowMs, onlyConvId: opts.onlyConvId, budgetMs: Math.min(4000, opts.budgetMs ?? 4000),
+  });
   const ymd = businessYmd(opts.nowMs);
   if (!simOnly && !isWorkingDay(ymd, new Set())) return { status: 'not_a_working_day', ...counts };
   // Holidays before the time gate: a holiday reports not_a_working_day all day, as before.
@@ -126,7 +131,16 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
       const ref = db.collection(DIGESTS).doc(digestIdFor(convId, ymd)), buildRef = db.collection('sanad_digest_builds').doc(ref.id);
       let digest = (await ref.get()).data() as Digest | undefined;
       const reopening = recoverable(digest);
-      if (!reopening && (digest?.turnCommittedAtMs !== undefined || digest?.status === 'skipped')) continue;
+      if (!reopening && (digest?.turnCommittedAtMs !== undefined || digest?.status === 'skipped')) {
+        // Every tick passes here for customers still holding approvals; only pay for the
+        // exclusion pass when this page shows a reservation the sealed digest left out.
+        const sealed = digest!;
+        if (reserved.some(a => a.convId === convId && !(sealed.status === 'built'
+          && (sealed.items ?? []).some(i => i.allocId === a.allocId && i.applicationId === a.applicationId)))) {
+          await releaseDigestExclusions(db, ref.id, now(), config.testScope);
+        }
+        continue;
+      }
       if (!digest || reopening) {
         const token = randomUUID();
         const claim = await db.runTransaction(async tx => {
@@ -198,7 +212,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           digest = { convId, ymd, createdAtMs: digest?.createdAtMs ?? now(), subjectId: conv.subjectId, items, status: 'built',
             ...(reopening ? { translationRecovery: true as const } : {}),
             ...(awaitingTranslation ? { awaitingTranslation: true as const } : {}) };
-          const reconnect = await prepareReconnect(db, conv, convId, { env: deps.env, nowMs: now() });
+          const reconnect = await prepareReconnect(db, conv, convId, { env: deps.env, nowMs: now(), morning: true });
           const created = await db.runTransaction(async tx => {
             const [old, lease, current] = await tx.getAll(ref, buildRef, db.doc(`sanad_conversations/${convId}`));
             if ((reopening ? !recoverable(old.data() as Digest | undefined) : old.exists)
@@ -217,10 +231,11 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
               return a?.state === 'reserved' && a.applicationId === item.applicationId && a.digestYmd === ymd
                 && a.convId === convId && (a.scope === 'live' || config.testScope);
             }).map((item, index) => ({ ...item, n: index + 1 }));
-            if (notice && reconnect) {
+            // Never let the connect line turn an empty awaiting-translation build into a sent list:
+            // that would block the same-day recovery. The line rides the recovered list or the summary.
+            if (notice && reconnect && (digest!.items.length > 0 || !digest!.awaitingTranslation)) {
               digest!.gmailReconnect = reconnect.text;
-              tx.update(db.doc(`${OAUTH.tokens}/${convId}`), { reconnectPending: false,
-                reconnectNotice: { generation: notice.generation, summaryId: null, digestId: ref.id } });
+              writeReconnectClaim(db, tx, convId, notice, { digestId: ref.id });
             }
             if (reopening) {
               if (!digest!.items.length) return false;
@@ -254,6 +269,8 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
       });
       if (result.status === 'ok') {
         const committed = (await ref.get()).data() as Digest | undefined;
+        // Also replayed for sealed digests on later ticks if a crash interrupted the releases.
+        await releaseDigestExclusions(db, ref.id, now(), config.testScope);
         if (committed?.status === 'skipped') {
           counts.skipped++;
           if (canAlert && conv.transport !== 'sim' && isSystemDigestSkip(committed.reason)) {

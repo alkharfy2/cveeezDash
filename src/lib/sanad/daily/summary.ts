@@ -7,8 +7,7 @@ import type { Allocation } from '../alloc/types';
 import { prepareApplication } from '../cv/application';
 import { runFunnelTurn } from '../funnel/runner';
 import { kitPostText } from '../funnel/copy';
-import { OAUTH } from '../gmail/oauth';
-import { prepareReconnect, claimableReconnect } from '../gmail/reconnect';
+import { prepareReconnect, claimableReconnect, writeReconnectClaim } from '../gmail/reconnect';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
 import { readCustomerKills } from '../safety/kill';
@@ -201,7 +200,6 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
             const latest = current.data() as Conversation;
             const reason = latest.subjectId !== built.subjectId || latest.purge ? 'erased' : digestSkipReason(latest.state);
             if (reason) { publish.status = 'skipped'; publish.reason = reason; publish.kits = []; }
-            const gmailRef = db.doc(`${OAUTH.tokens}/${convId}`);
             const gmail = publish.status === 'built' ? await claimableReconnect(db, tx, latest, convId, reconnectText) : null;
             const kitRows = publish.kits.length ? await tx.getAll(...publish.kits.map(k => db.doc(`sanad_allocations/${k.allocId}`))) : [];
             const kitRecords = publish.kits.length ? await tx.getAll(...publish.kits.map(k => db.doc(`sanad_tailored/${k.applicationId}`))) : [];
@@ -212,7 +210,7 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
             if (!valid) return false; // Rebuild next tick rather than change immutable numbering.
             if (gmail && reconnectText) {
               publish.extras.push(reconnectText.text);
-              tx.update(gmailRef, { reconnectPending: false, reconnectNotice: { generation: gmail!.generation, summaryId: ref.id } });
+              writeReconnectClaim(db, tx, convId, gmail, { summaryId: ref.id });
             }
             if (publish.status === 'built' && !summaryHasContent(publish)) { publish.status = 'skipped'; publish.reason = 'nothing_to_say'; }
             tx.create(ref, publish); return publish;

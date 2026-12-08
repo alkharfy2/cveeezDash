@@ -6,6 +6,7 @@ import { ensureConversation } from '../funnel/store';
 import { actionEligibility, type ModeratorAction } from './action-rules';
 import { parseGatewaySessions, SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
 import { gatewayIdentity } from './identity';
+import { systemReturnDue } from './ownership';
 
 export class GatewayActionError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -17,7 +18,7 @@ export interface GatewayActionDeps extends FunnelTurnDeps {
 }
 /** The ownership write is fenced on rollback so a later human decision always wins. */
 export async function performGatewayAction(deps: GatewayActionDeps, input: {
-  conversationId: string; action: ModeratorAction; uid: string; role: string; atMs: number;
+  conversationId: string; action: ModeratorAction; uid: string; role: string; atMs: number; automatic?: boolean; expectedSeq?: number;
 }) {
   const { db } = deps, env = deps.env ?? process.env;
   const ref = db.collection('gateway_conversations').doc(input.conversationId);
@@ -26,6 +27,8 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     const snap = await tx.get(ref);
     if (!snap.exists) throw new GatewayActionError('conversation_not_found', 404);
     const g = snap.data()!;
+    if (input.automatic && (input.action !== 'return' || runtime.killed || runtime.dryRun
+      || g.sanad?.seq !== input.expectedSeq || !systemReturnDue(g.sanad, input.atMs))) throw new GatewayActionError('automatic_return_fenced');
     deps.authorize?.(g);
     const session = String(g.channelNumberId ?? '');
     const allowed = parseGatewaySessions(env).has(session);
@@ -51,7 +54,10 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
       transport: 'gateway', chatKey: written.identity.chatKey, numberKey: written.identity.numberKey,
       gateway: { gatewayConversationId: input.conversationId, session: written.session, workId: null,
         messageDocId: null, storedFileId: null },
-      input: { kind: input.action === 'return' ? 'returned_to_sanad' : 'transferred', by: input.uid, atMs: input.atMs },
+      input: input.action === 'return'
+        ? { kind: 'returned_to_sanad', by: input.uid, atMs: input.atMs,
+          ...(input.automatic ? { automatic: true, gatewaySeq: written.seq } : {}) }
+        : { kind: 'transferred', by: input.uid, atMs: input.atMs },
     });
     if (result.status !== 'ok') throw new GatewayActionError(`turn_${result.status}`, 500);
   } catch (error) {

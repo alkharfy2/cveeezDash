@@ -11,6 +11,7 @@ import { DEFAULT_MATCH_POLICY } from '../sanad/match/policy';
 import { emptySubscription } from '../sanad/plans/subscription';
 import { initialFunnelState } from '../sanad/funnel/engine';
 import { releaseAllocation, reserveAllocation, resolveReview } from '../sanad/alloc/ledger';
+import { OAUTH } from '../sanad/gmail/oauth';
 
 const nowMs = cairoAt('2026-11-23', '10:00'), DAY = 86_400_000;
 const options = { nowMs, by: 'synthetic-staff', trigger: 'admin' as const, budgetMs: 45_000 };
@@ -30,6 +31,8 @@ async function customer(db: Firestore, opts: { test?: boolean; consent?: boolean
       currentEmployer: null, summaryAr: 'عميل تجريبي', facts: [] },
     applyConsent: { decision: opts.consent === false ? 'refused' : 'granted', atMs: start, version: 'test', inboundId: id(), reply: '1' },
   } });
+  // Existing scenarios exercise email allocation for a connected, consented customer.
+  await db.doc(`${OAUTH.tokens}/${convId}`).set({ status: 'connected' });
   return convId;
 }
 async function vacancy(db: Firestore, opts: { kit?: boolean; conflict?: boolean; employerId?: string; confidential?: boolean } = {}) {

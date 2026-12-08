@@ -10,6 +10,7 @@ import { alertOps, type OpsAlertDeps } from '../ops/alert';
 import { readDailyConfig } from './config';
 import { digestIdFor, digestSkipReason } from './store';
 import { summaryIdFor } from './summary-store';
+import { runUnstickWatchdogs } from './unstick-watchdogs';
 
 type Kind = 'zero_allocations' | 'missing_summary';
 interface Pass { after: string | null; count: number; reasons: Record<string, number>; complete: boolean; token: string; untilMs: number }
@@ -32,6 +33,7 @@ export async function runDailyWatchdogs(deps: WatchdogDeps, opts: {
     if (!runtime.enabled || runtime.killed || runtime.dryRun || !liveDeliveryEnabled(deps.env)) return;
     const ymd = businessYmd(opts.nowMs);
     if (!isWorkingDay(ymd, opts.holidays)) return;
+    await runUnstickWatchdogs(deps, { ...opts, budgetMs: Math.min(8000, opts.budgetMs ?? 3000) });
     const started = Date.now(), within = () => Date.now() - started < (opts.budgetMs ?? 8000);
     if (opts.nowMs >= cairoAt(ymd, config.digestAtLocal) + 60 * 60_000 && (await readAllocConfig(deps.db)).enabled) {
       await pass('zero_allocations');

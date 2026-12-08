@@ -619,6 +619,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     const resume = s.handoff?.resumeStage ?? s.stage;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
+    if (input.automatic) { go(resume); return finish(); } // Silent; the next daily/customer turn resumes work.
     if (s.expiredAtMs != null) {
       go('paywall');
       if (s.expiryNoticeAtMs == null) {
@@ -746,6 +747,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** Shared deterministic intents run before stage-specific free-text intake. */
   async function answerConversation(text: string): Promise<boolean> {
     if (grammar.looksLikeJobPost(text)) return false;
+    if (grammar.humanHandoffRequest(text)) { await handoff('human_request'); return true; }
     const shortCommand = text.trim().length < 120;
     const say = (line: string) => { s.unknownCount = 0; reply(line); return true; };
     const contextual = (line = '') => {

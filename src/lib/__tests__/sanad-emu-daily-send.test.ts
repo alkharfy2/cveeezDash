@@ -177,14 +177,14 @@ async function main() {
     await f.run(cairoAt('2026-11-24', '10:00'), { sender: dryMailSender(f.db) });
     assert.equal((await f.db.collection('sanad_dry_sends').get()).size, 6); assert.equal((await f.sendState(c.convId)).attemptsToday, 1);
   });
-  await scenario('content changed after digest approval is held for review', async f => {
+  await scenario('content changed after digest approval releases without sending', async f => {
     const x = await f.offer();
     const record = { ...x.record, email: { ...x.record.email!, subject: { ...x.record.email!.subject, text: 'Changed synthetic subject' } } };
     record.contentHash = applicationContentHash(record);
     await f.db.doc(`sanad_tailored/${x.a.applicationId}`).set(record);
-    assert.equal((await f.run()).needsReview, 1); assert.equal(f.sent.length, 0);
-    const a = await f.allocation(x.a.allocId); assert.equal(a.state, 'reserved'); assert.equal(a.needsReview, true);
-    assert.equal(a.reviewReason, 'content_changed_after_approval');
+    assert.equal((await f.run()).released, 1); assert.equal(f.sent.length, 0);
+    const a = await f.allocation(x.a.allocId); assert.equal(a.state, 'released'); assert.equal(a.needsReview, false);
+    assert.equal(a.releaseReason, 'content_changed');
   });
   await scenario('needs_review, missing/mismatched approval and a legacy digest without a hash never send', async f => {
     for (const kind of ['needs_review', 'missing', 'mismatch', 'legacy'] as const) {

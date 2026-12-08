@@ -13,6 +13,14 @@ const gmailDisconnectPhrases = [...mailWords.flatMap(w => [`افصل ${w}`, `ا�
 const trailingDecoration = /[\s.!؟?،,…\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]+$/u;
 const negativeMarker = /[👎❌✖🚫⛔🙅]/u;
 const commandText = (text: string) => normalizeText(stripInvisibleMarks(text).replace(trailingDecoration, ''));
+const humanHandoffPhrases = [
+  'عايز أكلم حد', 'عاوز أكلم حد', 'ممكن أكلم حد', 'عايز أكلم موظف', 'عاوز أكلم موظف', 'ممكن أكلم موظف',
+  'عايز أكلم إنسان', 'عايز أكلم بني آدم', 'عايز أكلم حد من الفريق', 'عايز أكلم حد من الدعم',
+  'عايز خدمة العملاء', 'حولني لموظف', 'حولني لبني آدم', 'محتاج مساعدة بشرية',
+  'human', 'human agent', 'talk to a human', 'speak to a human', 'speak to an agent',
+].map(normalizeText);
+/** Exact short requests only: a CV or job post mentioning a person is not a handoff command. */
+export const humanHandoffRequest = (text: string): boolean => humanHandoffPhrases.includes(commandText(text));
 export const gmailConnectRequest = (text: string): boolean => gmailConnectPhrases.includes(commandText(text))
   || gmailConnectPhrases.includes(commandText(text).replace(/^(?:عايز|عاوز|عايزه|ممكن)\s+/u, ''));
 export const gmailDisconnectRequest = (text: string): boolean => gmailDisconnectPhrases.includes(commandText(text));
