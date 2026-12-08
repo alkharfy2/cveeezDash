@@ -61,6 +61,8 @@ async function main() {
         reason: 'awaiting_translation', atMs: before, sent: true }],
       [`sanad_alerts/daily_alloc_pending_${f.ymd}`, { kind: 'daily_alloc_pending', ymd: f.ymd,
         reason: 'allocation_pending', atMs: before, sent: false }],
+      [`sanad_alloc_runs/${f.ymd}`, { state: 'complete', summary: { refusedByCustomer: {
+        [x.convId]: { no_matching_jobs: 2, vacancy_cap: 1 } } } }],
     ];
     for (const [path, data] of seed) await db.doc(path).set(data);
     await db.doc(`sanad_status_link_heads/${x.convId}`).set({ linkId: 'L'.repeat(43) });
@@ -107,6 +109,9 @@ async function main() {
     for (const [path, data] of seed.filter(([path]) => path.startsWith('sanad_alerts/'))) {
       assert.deepEqual((await db.doc(path).get()).data(), data);
     }
+    const allocationRun = seed.find(([path]) => path === `sanad_alloc_runs/${f.ymd}`)!;
+    assert.deepEqual((await db.doc(allocationRun[0]).get()).data(), allocationRun[1],
+      'per-customer refusal counters remain as content-free operational proof');
     const allocation = (await db.doc(`sanad_allocations/${x.a.allocId}`).get()).data()!;
     assert(!JSON.stringify(allocation).includes('مهندس مدني'));
     // Another customer is untouched.

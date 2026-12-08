@@ -1,6 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh } from '../config';
 import { collectTanqeeb, tanqeebConfigured, type TanqeebSummary } from './collect-tanqeeb';
+import { recordSourceRun } from '../ops/source-alerts';
 
 export const TANQEEB_RUN_BUDGET_MS = 420_000;
 export type TanqeebRunResult =
@@ -10,6 +11,8 @@ export type TanqeebRunResult =
 export async function saveTanqeebRunReport(db: Firestore, result: TanqeebRunResult, nowMs: number): Promise<void> {
   if ('skipped' in result) return;
   await db.doc('sanad_config/tanqeeb_last_run').set({ ...result, atMs: nowMs, dataClass: 'public' });
+  if (!result.summary.errors.includes('runtime_disabled')) await recordSourceRun({ db }, {
+    source: 'tanqeeb', nowMs, ok: result.ok, yielded: result.summary.cards });
 }
 
 let running = false;
@@ -34,6 +37,9 @@ export async function runSanadTanqeeb(opts: { manual?: boolean } = {}): Promise<
     const result: TanqeebRunResult = { ok: summary.errors.length === 0, ms: Date.now() - startedAt, summary };
     await saveTanqeebRunReport(db, result, startedAt);
     return result;
+  } catch (error) {
+    await recordSourceRun({ db }, { source: 'tanqeeb', nowMs: startedAt, ok: false, yielded: 0 });
+    throw error;
   } finally { running = false; }
 }
 

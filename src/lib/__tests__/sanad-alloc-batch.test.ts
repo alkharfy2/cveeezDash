@@ -68,6 +68,13 @@ assert.equal(planAllocations(input([profile('holder')], [held])).length, 0);
 const noDay = profile('full'); noDay.dayRemaining = 0;
 assert.equal(planAllocations(input([noDay], [better])).length, 0);
 assert.equal(planAllocationBatch(input([noDay], [better])).candidatePairs, 1);
+const refused: Record<string, Record<string, number>> = {};
+for (const candidate of [input([noDay], [better]), input([noConsent], [{ ...better, kit: null }]), input([blocked], [sharedOne])]) {
+  planAllocationBatch({ ...candidate, onRefusal: (convId, reason) => {
+    const counts = refused[convId] ??= {}; counts[reason] = (counts[reason] ?? 0) + 1;
+  } });
+}
+assert.deepEqual(refused, { full: { customer_day_cap: 1 }, 'no-consent': { no_channel: 1 }, blocked: { employer_reapply: 1 } });
 assert.equal(planAllocations(input([single], [job('ambiguous', { ambiguousIdentity: true })])).length, 0);
 console.log('✓ global greedy score, top three and ties, freshness, employer-role guards, channels and scope caps');
 

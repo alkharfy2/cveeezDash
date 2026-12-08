@@ -29,7 +29,11 @@ async function main() {
   } as unknown as Firestore;
   const allocations = [{ convId, digestYmd: ymd, state: 'reserved', scope: 'test' }] as Allocation[];
   const sent: string[] = [];
-  const deps = { db, alertOwner: async (text: string) => { sent.push(text); return { ok: true as const }; } };
+  const bells: string[] = [], pushes: string[] = [];
+  const deps = { db, adminIds: async () => ['synthetic-admin'],
+    bell: async (_uid: string, alert: { bodyAr: string }) => { bells.push(alert.bodyAr); },
+    push: async (alert: { bodyAr: string }) => { pushes.push(alert.bodyAr); },
+    alertOwner: async (text: string) => { sent.push(text); return { ok: true as const }; } };
   await alertMissingDailyDigests(deps, allocations, { ymd, digestAtMs, atMs: digestAtMs + 60 * 60_000 - 1 });
   assert.equal(reads, 0, 'before +60 minutes no watchdog reads or sends'); assert.equal(sent.length, 0);
   const digestPath = `sanad_digests/${convId}_${ymd}`;
@@ -44,6 +48,8 @@ async function main() {
   assert.equal(docs.get(`sanad_alerts/daily_stalled_${convId}_${ymd}`)?.sent, true);
   await alertMissingDailyDigests(deps, allocations, { ymd, digestAtMs, atMs: digestAtMs + 65 * 60_000 });
   assert.equal(sent.length, 1, 'a second tick shares the once-per-subscriber-per-day claim');
+  assert.equal(bells.length, 1); assert.equal(pushes.length, 1);
+  assert(!bells[0].includes('201000000207')); assert(bells[0].includes('…0207'));
   const beforeExcluded = reads;
   await alertMissingDailyDigests(deps, allocations.map(a => ({ ...a, state: 'released' })), { ymd, digestAtMs, atMs: digestAtMs + 65 * 60_000 });
   await alertMissingDailyDigests(deps, allocations.map(a => ({ ...a, digestYmd: '2026-12-02' })), { ymd, digestAtMs, atMs: digestAtMs + 65 * 60_000 });

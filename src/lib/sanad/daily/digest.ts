@@ -19,8 +19,10 @@ import { autopilotEffective, autopilotItemEligible } from './autopilot-policy';
 import { runMasterReminders } from './master-reminders';
 import type { sendOwnerWhatsApp } from '@/lib/notify/staff-sender';
 import { alertDailyStalled, alertMissingDailyDigests, isSystemDigestSkip, stalledCustomerRef } from './stalled-alerts';
+import { runDailyWatchdogs } from './watchdogs';
+import type { OpsAlertDeps } from '../ops/alert';
 
-export interface DigestDeps extends ApplicationDeps {
+export interface DigestDeps extends ApplicationDeps, Pick<OpsAlertDeps, 'adminIds' | 'bell' | 'push'> {
   runtime?: FunnelTurnDeps['runtime'];
   /** Test seams keep all providers, rendering and storage local. */
   prepare?: typeof prepareApplication;
@@ -59,6 +61,8 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
   if (!simOnly && !isWorkingDay(ymd, holidays)) return { status: 'not_a_working_day', ...counts };
   if (!simOnly && opts.nowMs < cairoAt(ymd, config.digestAtLocal)) return { status: 'too_early', ...counts };
   const canAlert = config.enabled && !runtime.killed && !runtime.dryRun && !simOnly;
+  if (canAlert) await runDailyWatchdogs({ ...deps, runtime }, { nowMs: opts.nowMs, holidays,
+    onlyConvId: opts.onlyConvId, budgetMs: Math.min(5000, opts.budgetMs ?? 5000) });
   // Waiting masters have no allocations: remind them before the allocation-completion gate.
   const masterReminders = await runMasterReminders({ db, blobStore: deps.blobStore, env: deps.env, runtime }, {
     nowMs: opts.nowMs, config, holidays, onlyConvId: opts.onlyConvId,

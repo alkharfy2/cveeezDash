@@ -1,6 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh } from '../config';
 import { collectTelegramOcr, telegramOcrConfigured, TELEGRAM_OCR_RUN_BUDGET_MS, type TelegramOcrResult } from './telegram-ocr';
+import { recordSourceRun } from '../ops/source-alerts';
 
 export type TelegramOcrRunResult =
   | { ok: true; skipped: 'disabled' | 'not_a_working_day' | 'busy' }
@@ -9,6 +10,8 @@ export type TelegramOcrRunResult =
 export async function saveTelegramOcrRunReport(db: Firestore, result: TelegramOcrRunResult, nowMs: number): Promise<void> {
   if ('skipped' in result) return;
   await db.doc('sanad_config/telegram_ocr_last_run').set({ ...result, atMs: nowMs, dataClass: 'public' });
+  if (result.stoppedBy !== 'runtime_disabled') await recordSourceRun({ db }, { source: 'telegram_ocr', nowMs,
+    ok: result.ok, yielded: result.summary.postings + result.summary.alreadyStored });
 }
 
 let running = false;
@@ -34,6 +37,12 @@ export async function runSanadTelegramOcr(opts: { manual?: boolean } = {}): Prom
       ms: Date.now() - startedAt, ...collected };
     await saveTelegramOcrRunReport(db, result, startedAt);
     return result;
+  } catch (error) {
+    try {
+      const { getAdminDb } = await import('@/lib/firebase-admin');
+      await recordSourceRun({ db: getAdminDb() }, { source: 'telegram_ocr', nowMs: startedAt, ok: false, yielded: 0 });
+    } catch { /* preserve the collection error */ }
+    throw error;
   } finally { running = false; }
 }
 

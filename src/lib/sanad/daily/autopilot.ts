@@ -16,6 +16,8 @@ import { autopilotEffective } from './autopilot-policy';
 import { shiftYmd } from './summary-store';
 import { digestIdFor } from './store';
 import type { Digest } from './types';
+import { alertOps } from '../ops/alert';
+import { stalledCustomerRef } from './stalled-alerts';
 
 /** Run after a committed off turn; retry on later ticks if the process stopped partway through. */
 export async function releaseAutopilotReservations(db: Firestore, convId: string, atMs: number) {
@@ -82,7 +84,13 @@ export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budg
           if (await db.runTransaction(async tx => {
             if ((await tx.get(ref)).exists) return false;
             tx.create(ref, { kind: 'daily_noack', convId, ymd, at: now() }); return true;
-          })) counts.alerts++;
+          })) {
+            counts.alerts++;
+            if (!runtime.dryRun && conv.transport !== 'sim') await alertOps(deps, {
+              key: `daily_noack_${convId}_${ymd}`, titleAr: '⚠️ سند: قائمة يومية لم تصل',
+              bodyAr: `لم يتأكد وصول قائمتين يوميتين للمشترك (${stalledCustomerRef(convId, conv.gateway?.conversationId)}).`,
+              link: '/dashboard/sanad/daily' });
+          }
         }
         const digestId = digestIdFor(convId, ymd), digest = (await db.doc(`sanad_digests/${digestId}`).get()).data() as Digest | undefined;
         if (digest?.status !== 'built' || digest.subjectId !== conv.subjectId || digest.deliveredAtMs === undefined

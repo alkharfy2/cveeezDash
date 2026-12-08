@@ -58,6 +58,8 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_send_state: { rule: 'proof', note: 'Per-customer send pacing counters.' },
   sanad_outbox_daily: { rule: 'proof', note: 'Per-customer proactive-turn counters per day.' },
   sanad_alerts: { rule: 'proof', note: 'Staff alerts (daily_noack, daily_stalled, daily_alloc_pending): kind, day, optional conversation id, reason code, time, sent flag. No customer content.' },
+  sanad_ops_alerts: { rule: 'config', note: 'Claim-once operational alert keys, SHA-256 document ids and timestamps only. No raw key, customer id or message body.' },
+  sanad_source_health: { rule: 'config', note: 'One hashed approved-source key with at most eight Cairo-day yield counters; no customer data.' },
   sanad_customer_kills: { rule: 'proof', note: 'Per-customer kill switch: fixed reason enum, staff uid, times.' },
   sanad_review_log: { rule: 'proof', note: 'Who reviewed which application: ids, enums, content hash.' },
   sanad_review_accesses: { rule: 'proof', note: 'Reviewer detail access: staff uid, application id, subject id, atMs only. Deleted after 30 days by runSanadPurge (up to 1,000 rows per run, deadline permitting).' },
@@ -71,9 +73,9 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_alloc_employer: { rule: 'record', note: 'Cap ledger per employer.' },
   sanad_alloc_inbox: { rule: 'record', note: 'Cap ledger per employer inbox.' },
   sanad_alloc_customer_day: { rule: 'record', note: 'Cap ledger per customer and day (counters).' },
-  sanad_alloc_runs: { rule: 'config', note: 'Allocation run leases and summaries.' },
+  sanad_alloc_runs: { rule: 'config', note: 'Allocation run leases and summaries, including per-conversation refusal enum counters. No customer content; retained operational proof.' },
   sanad_master_reminder_runs: { rule: 'config', note: 'Daily master-reminder pass cursor (ids only).' },
-  sanad_digest_runs: { rule: 'config', note: 'Daily digest scan cursor (allocation id only; no customer content).' },
+  sanad_digest_runs: { rule: 'config', note: 'Daily digest cursor and daily watchdog lease/cursor/aggregate counts (opaque allocation or subscription cursor only; no customer content).' },
   sanad_budget: { rule: 'record', note: 'Provider spend ledger (amounts only).' },
   // ── Public job data ───────────────────────────────────────────────────────────────────────────────────
   sanad_postings: { rule: 'public', note: 'Job posts from public sources.' },
@@ -88,7 +90,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   // ── Config and operations ─────────────────────────────────────────────────────────────────────────────
   sanad_config: { rule: 'config', note: 'Switches and settings.' },
   sanad_config_audit: { rule: 'config', note: 'Who changed which setting (staff uids).' },
-  sanad_gateway_sessions: { rule: 'config', note: 'Gateway number mode and inventory progress.' },
+  sanad_gateway_sessions: { rule: 'config', note: 'Gateway number mode, inventory progress and durable outage/recovery state (session-keyed, no customer data).' },
 };
 
 /** Strings in code that look like collections but are ids or kinds (plan ids, outbox kinds, test docs). */

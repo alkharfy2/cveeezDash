@@ -22,6 +22,8 @@ import { buildJSearchParams, classifyRole, PHASE_B_SEED, type SanadRoleId, type 
 import type { TelegramChannel, TelegramChannelKind } from '../sources/telegram';
 import { sanadLog } from '../redact';
 import { COL, claimSearch, finishSearch, saveSearchPage, searchKey, StaleLeaseError, upsertPosting } from './store';
+import { recordSourceRun } from '../ops/source-alerts';
+import type { OpsAlertDeps } from '../ops/alert';
 
 export interface CollectDeps {
   db: Firestore;
@@ -43,6 +45,7 @@ export interface CollectDeps {
   /** Ask the provider how many requests are left before spending (default true). */
   checkProviderQuota?: boolean;
   mx?: MxDeps;
+  alertDeps?: Omit<OpsAlertDeps, 'db'>;
 }
 
 export interface CollectSummary {
@@ -131,6 +134,21 @@ export async function storeAll(
 }
 
 export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
+  try {
+    const result = await collectSeedRun(deps);
+    if (result.requests || result.failed || ['provider_quota_unknown', 'provider_quota'].includes(result.stoppedBy ?? '')) {
+      await recordSourceRun({ db: deps.db, ...deps.alertDeps }, { source: 'jsearch', nowMs: deps.nowMs,
+        ok: result.failed === 0 && result.errors.length === 0
+          && !['provider_quota_unknown', 'provider_quota', 'quota_or_auth'].includes(result.stoppedBy ?? ''), yielded: result.postings });
+    }
+    return result;
+  } catch (error) {
+    await recordSourceRun({ db: deps.db, ...deps.alertDeps }, { source: 'jsearch', nowMs: deps.nowMs, ok: false, yielded: 0 });
+    throw error;
+  }
+}
+
+async function collectSeedRun(deps: CollectDeps): Promise<CollectSummary> {
   const holidays = deps.holidays ?? await readSanadHolidays(deps.db);
   warnHolidayCoverage(deps.nowMs);
   const seed = deps.seed ?? PHASE_B_SEED;
@@ -245,6 +263,7 @@ export async function collectTelegram(deps: {
   env?: Record<string, string | undefined>;
   deadlineMs?: number; clock?: () => number; mx?: MxDeps;
   maxPages?: number; lookbackMs?: number; sleep?: (ms: number) => Promise<void>;
+  alertDeps?: Omit<OpsAlertDeps, 'db'>;
 }): Promise<TelegramCollectSummary> {
   const holidays = deps.holidays ?? await readSanadHolidays(deps.db);
   warnHolidayCoverage(deps.nowMs);
@@ -262,6 +281,8 @@ export async function collectTelegram(deps: {
     const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl,
       excludePhotoCandidates: (deps.env ?? process.env).SANAD_TG_OCR_ENABLED === 'true',
       nowMs: deps.nowMs, maxPages: deps.maxPages, lookbackMs: deps.lookbackMs, sleep: deps.sleep, deadlineMs: deps.deadlineMs, clock });
+    if (!res.ok || !res.stoppedBy) await recordSourceRun({ db: deps.db, env: deps.env, ...deps.alertDeps }, {
+      source: `telegram:${channel}`, nowMs: deps.nowMs, ok: res.ok, yielded: res.messages.length, zeroYieldAlert: false });
     const stats: TelegramChannelStats = { name: channel, pages: res.pages, messages: 0, kept: 0, newPostings: 0 };
     out.perChannel.push(stats);
     if (!res.ok) {

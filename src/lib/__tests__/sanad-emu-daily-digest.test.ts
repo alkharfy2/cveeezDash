@@ -36,7 +36,7 @@ let serial = 0;
 async function fixture(db: Firestore) {
   const blobStore = memoryBlobStore(), statuses = new Map<string, TailoredRecord['status']>(), prepared: string[] = [];
   const alerts: { text: string; meta: Parameters<NonNullable<DigestDeps['alertOwner']>>[1] }[] = [];
-  const deps: DigestDeps = { db, blobStore, env, runtime, alertOwner: async (text, meta) => {
+  const deps: DigestDeps = { db, blobStore, env, runtime, adminIds: async () => [], push: async () => {}, alertOwner: async (text, meta) => {
     const claim = (await db.doc(`sanad_alerts/${meta.ref}`).get()).data();
     assert(claim && claim.sent === false, 'claim must exist before sending');
     alerts.push({ text, meta }); return { ok: true };

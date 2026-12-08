@@ -1,6 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh } from '../config';
 import { collectBoards, boardsConfigured, linkedinConfigured, indeedConfigured, type BoardsSummary } from './collect-boards';
+import { recordSourceRun } from '../ops/source-alerts';
 
 export const BOARDS_RUN_BUDGET_MS = 420_000;
 export type BoardsRunResult =
@@ -10,6 +11,12 @@ export type BoardsRunResult =
 export async function saveBoardsRunReport(db: Firestore, result: BoardsRunResult, nowMs: number): Promise<void> {
   if ('skipped' in result) return;
   await db.doc('sanad_config/boards_last_run').set({ ...result, atMs: nowMs, dataClass: 'public' });
+  for (const site of ['linkedin', 'indeed'] as const) {
+    if (!(site === 'linkedin' ? linkedinConfigured() : indeedConfigured())) continue;
+    const s = result.summary[site];
+    if (s.errors.includes('runtime_disabled')) continue;
+    await recordSourceRun({ db }, { source: site, nowMs, ok: s.errors.length === 0, yielded: s.cards });
+  }
 }
 
 let running = false;
@@ -34,6 +41,12 @@ export async function runSanadBoards(opts: { manual?: boolean } = {}): Promise<B
     const result: BoardsRunResult = { ok: Object.values(summary).every(site => site.errors.length === 0), ms: Date.now() - startedAt, summary };
     await saveBoardsRunReport(db, result, startedAt);
     return result;
+  } catch (error) {
+    for (const site of ['linkedin', 'indeed'] as const) {
+      if (site === 'linkedin' ? linkedinConfigured() : indeedConfigured())
+        await recordSourceRun({ db }, { source: site, nowMs: startedAt, ok: false, yielded: 0 });
+    }
+    throw error;
   } finally { running = false; }
 }
 

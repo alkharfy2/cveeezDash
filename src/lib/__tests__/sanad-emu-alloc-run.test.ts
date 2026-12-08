@@ -129,6 +129,7 @@ async function main() {
     try {
       const run = await runAllocation(db, { ...options, mode: 'run' });
       assert.equal(run.summary?.reserved, 1); assert.equal(run.summary?.refused.ambiguous_identity, 1);
+      assert(Object.values(run.summary?.refusedByCustomer ?? {}).some(counts => counts.ambiguous_identity === 1));
       assert.equal(run.status, 'complete');
     } finally { db.runTransaction = original; }
   });

@@ -59,6 +59,8 @@ The job/search and reservation writers have no dedicated expiry field (`jobs/sto
 
 **Config and operations:** `sanad_config`, `sanad_config_audit`, `sanad_gateway_sessions`, `sanad_alloc_runs`, `sanad_master_reminder_runs`, `sanad_digest_runs` (daily allocation-id scan cursors), `sanad_oauth_links`, `sanad_oauth_link_heads`, `sanad_oauth_states`, `sanad_oauth_smoke_days`. `cleanupOAuthArtifacts` deletes only `sanad_oauth_links` and `sanad_oauth_states` once they are more than a day past expiry (up to 200 rows per collection per run by default). `sanad_oauth_link_heads` are retained as operational pointers to each owner's current connect link (link id only); `sanad_oauth_events` are retained as connection/revocation proof (email domain only, not the full address).
 
+`sanad_ops_alerts` stores claim-once alert proofs (SHA-256 document keys and timestamps only); no raw alert key, customer id or body is stored. `sanad_source_health` holds at most eight Cairo-day yield counters per hashed approved-source key. Both are ops-keyed and retained independently of customer erasure. `sanad_gateway_sessions.opsHealth` holds session outage/recovery state. Daily watchdog leases, opaque subscription pagination cursors and aggregate counts reuse `sanad_digest_runs`. Per-customer refusal enum counters reuse `sanad_alloc_runs`; they contain no customer content and remain as operational proof after erasure. Like `sanad_allocations`, it holds pseudonymous conversation ids only.
+
 ## Outside `sanad_*`
 
 | Place | What | Deletion |

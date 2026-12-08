@@ -8,6 +8,7 @@
 
 /** The whole run must finish well inside cron.sh's 600 s curl limit (review P14). */
 export const RUN_BUDGET_MS = 240_000;
+import { recordSourceRun } from '../ops/source-alerts';
 
 export type SanadRunResult =
   | { ok: true; skipped: 'disabled' | 'not_a_working_day' | 'busy' }
@@ -62,7 +63,10 @@ export async function runSanadCollection(opts: { manual?: boolean } = {}): Promi
     const apiKey = process.env.JSEARCH_API_KEY?.trim() ?? '';
 
     // Telegram first: free, quick, and independent of the paid provider.
-    const telegram = await collectTelegram({ db, nowMs: now, deadlineMs, holidays }).catch(() => ({ error: 'collection_failed' }));
+    const telegram = await collectTelegram({ db, nowMs: now, deadlineMs, holidays }).catch(async () => {
+      await recordSourceRun({ db }, { source: 'telegram', nowMs: now, ok: false, yielded: 0 });
+      return { error: 'collection_failed' };
+    });
     let jsearch;
     try {
       jsearch = apiKey ? await collectSeed({ db, nowMs: now, apiKey, caps, deadlineMs, holidays }) : { skipped: 'no_key' };
