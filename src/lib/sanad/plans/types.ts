@@ -44,7 +44,7 @@ export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
     { id: 'sanad_eng_90d', track: 'engineering', labelAr: 'سند مهندسين – باقة 3 شهور', priceEgp: 1990, durationDays: 90, returning: false, active: false },
   ],
   seats: { engineering: 20, accounting: 20 },
-  guarantee: { target: { engineering: 30, accounting: 30 }, extendStepDays: 7, guarantee2ApprovedSends: 15, maxExtensions: 4 },
+  guarantee: { target: { engineering: 30, accounting: 30 }, extendStepDays: 7, guarantee2ApprovedSends: 15, maxExtensions: 2 }, // DECISIONS #88
   updatedBy: null, updatedAtMs: null,
 };
 

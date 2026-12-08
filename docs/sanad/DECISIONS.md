@@ -299,6 +299,14 @@ The reviews are in `reviews/{c1,j1-codex-a,j1-codex-b,k1}-codex.md`. Claude chec
 | 85 | (د) Translation stall notice | **Master translation stays a human/Sanad gate**, but a customer whose list is stalled by `awaiting_translation` now gets one delay message per day instead of silence (wording in funnel copy `DIGEST_DELAYED_AR`, owner reviewing). **Not changed:** the `ack_timeout` release of stalled allocations — it is load-bearing (it returns the day's slot; holding the allocation would bar the job from every later digest and keep the slot from others). This sub-part of the original request is documented here as a noted conflict, not implemented. | The customer waited all day with no list and no word; the release behaviour is deliberate design. |
 | 86 | (هـ) One re-offer for unapproved kits | **A kit released undelivered (`kit_undelivered`) may be re-offered once** the next day, with its link shown in the list; a second undelivered release is final (`final_release`). | One missed evening should not kill a good job; endless re-offers would spam. |
 
+## Round 18, 2026-12-08 (owner decisions after the Dec-8 merge)
+| # | Topic | Decision | Why |
+|---|---|---|---|
+| 87 | Pricing (confirms #79) | **Owner confirmed** the published price: 990 EGP first time, 750 EGP renewal/returning (already live in `sanad_config/plans`). Founders/90-day structures stay inactive until he says so. | Owner answer «موافق على السعر», 2026-12-08. |
+| 88 | Guarantee extension cap | **`guarantee.maxExtensions` = 2** (was 4 in #79/B1). Code default changed; the owner can still edit it in «باقات سند». | Owner answer «خليها 2 مره بس», 2026-12-08. |
+| 89 | B3 ratified | **A free preview that showed no jobs keeps the claim**; only a preview that showed jobs uses it up (Muse audit B3, 675d0cd6). | Owner answer «موافق», 2026-12-08. |
+| 90 | AI-first operation | **The daily flow runs on AI alone, with the least human intervention possible.** Every point that can stop a subscriber's daily flow gets an automatic resolution (AI retry, provider fallback, AI review in place of a human gate) and, where a human is truly unavoidable (e.g. re-scanning a WhatsApp QR), a loud owner alert, never a silent stall. Supersedes the "human/Sanad gate" wording of #85 for master translations: Sanad's own review decides. Claude leads; Codex and Muse research and implement. | A tester got no jobs on 2026-12-08 because the master translation's automatic checks failed and the flow waited for a human. Owner, 2026-12-08: «عاوز أخلي الموضوع كله بالـAI وبأقل تدخل ممكن من البشر». |
+
 ## Still open
 
 1. The missing attendance session (side finding above).
