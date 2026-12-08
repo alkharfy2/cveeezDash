@@ -1,6 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { getSanadLlmProviders } from '../llm/providers';
-import { SanadProviderHttpError } from '../llm/providers/http';
+import { SanadProviderHttpError, SanadProviderParseError } from '../llm/providers/http';
 import { SanadBudgetDenied, type SanadEnv, type SanadLlmProvider } from '../llm/types';
 
 export interface PaidModelDeps { db: Firestore; env?: SanadEnv; providers?: readonly SanadLlmProvider[] }
@@ -18,6 +18,7 @@ function sanitizedProviders(providers: readonly SanadLlmProvider[]): SanadLlmPro
       try { return await p.structured(req); }
       catch (error) {
         if (error instanceof SanadBudgetDenied) throw new SanadBudgetDenied('reservation_denied');
+        if (error instanceof SanadProviderParseError) throw new SanadProviderParseError();
         if (error instanceof SanadProviderHttpError && Number.isInteger(error.status) && error.status >= 100 && error.status <= 599) {
           throw new SanadProviderHttpError(error.status);
         }

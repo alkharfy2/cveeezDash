@@ -12,13 +12,15 @@ export interface DigestItem {
   /** DECISIONS #82: kit items show their apply link in the morning list itself. */
   applyUrl?: string | null;
 }
-/** The item mapping is created once. Only delivery/turn metadata may change afterwards. */
+/** Published item mappings are immutable. An unsent translation-only skip may be rebuilt in place. */
 export interface Digest {
   messageRef?: string;
   convId: string; ymd: string; createdAtMs: number; subjectId: string; items: DigestItem[];
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
   /** Build time only: an item was dropped because the master translation is not approved yet. */
   awaitingTranslation?: true;
+  /** A same-day recovered list uses no additional proactive customer turn. */
+  translationRecovery?: true;
 }
 export type DigestSelection = { kind: 'numbers'; numbers: number[] } | { kind: 'all' } | { kind: 'none' };
 /** Approved numbers exclude customer-approved items that still need the team's quality review. */
