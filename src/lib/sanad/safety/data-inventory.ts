@@ -41,7 +41,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_waitlist: { rule: 'erased', note: 'Seat waitlist entry.' },
   sanad_handoffs: { rule: 'scrubbed', scrubbed: ['noteAr'], note: 'Hand-offs to the team; the note text is emptied.' },
   // Gmail: the token is revoked at Google and deleted at the request (#71); the purge retries a failure.
-  sanad_oauth_tokens: { rule: 'scrubbed', scrubbed: ['sealed', 'email'], note: 'Encrypted refresh token; revoked at Google, ciphertext and address removed, status kept.' },
+  sanad_oauth_tokens: { rule: 'scrubbed', scrubbed: ['sealed', 'email'], note: 'Encrypted refresh token; revoked at Google, ciphertext and address removed, status kept. Daily grant-health day/generation flags and reconnect-notice claim ids contain only operational proof.' },
   sanad_oauth_retired: { rule: 'erased', note: 'Grants queued for revocation; deleted once revoked.' },
   sanad_oauth_links: { rule: 'config', note: 'Connect links; deleted a day after expiry (cleanupOAuthArtifacts).' },
   sanad_oauth_link_heads: { rule: 'config', note: 'Current connect link per owner (link id only).' },
@@ -75,7 +75,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_alloc_customer_day: { rule: 'record', note: 'Cap ledger per customer and day (counters).' },
   sanad_alloc_runs: { rule: 'config', note: 'Allocation run leases and summaries, including per-conversation refusal enum counters. No customer content; retained operational proof.' },
   sanad_master_reminder_runs: { rule: 'config', note: 'Daily master-reminder pass cursor (ids only).' },
-  sanad_digest_runs: { rule: 'config', note: 'Daily digest cursor and daily watchdog lease/cursor/aggregate counts (opaque allocation or subscription cursor only; no customer content).' },
+  sanad_digest_runs: { rule: 'config', note: 'Daily digest/watchdog/Gmail-health leases, cursors and aggregate counts (opaque allocation or subscription cursor only; no customer content).' },
   sanad_budget: { rule: 'record', note: 'Provider spend ledger (amounts only).' },
   // ── Public job data ───────────────────────────────────────────────────────────────────────────────────
   sanad_postings: { rule: 'public', note: 'Job posts from public sources.' },

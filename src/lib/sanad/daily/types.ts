@@ -14,6 +14,7 @@ export interface DigestItem {
 }
 /** Published item mappings are immutable. An unsent translation-only skip may be rebuilt in place. */
 export interface Digest {
+  gmailReconnect?: string;
   messageRef?: string;
   convId: string; ymd: string; createdAtMs: number; subjectId: string; items: DigestItem[];
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;

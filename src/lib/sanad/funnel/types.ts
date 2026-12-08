@@ -396,6 +396,7 @@ export interface FunnelServices {
   summary?(summaryId: string): Promise<import('../daily/types').Summary | null>;
   replyToDaily?(text: string, inboundAtMs: number, inboundId: string, quotedRef?: string): Promise<import('../daily/replies').DailyReply | null>;
   digestItems?(digestId: string): Promise<import('../daily/types').DigestItem[] | null>;
+  digestReconnect?(digestId: string): Promise<string | null>;
   replyToDigest?(selection: import('../daily/types').DigestSelection, inboundAtMs: number, quotedRef?: string): Promise<import('../daily/types').DigestReply>;
   /** DECISIONS #83: kits approved in the current digest turn, ready for immediate delivery. */
   approvedKits?(): Promise<import('../daily/types').SummaryKit[]>;

@@ -154,7 +154,7 @@ export async function commitTurn(db: Firestore, input: {
         : !digestSubjectAvailable(digest, doc) ? 'erased' : digestSkipReason(doc.state)
           ?? (g && (g.sanad?.owner !== 'sanad' || g.optedOut || g.sanad?.stopped || g.sanad?.stopRequestedAtMs != null
             || g.sanad?.stopInboundAtMs != null || g.sanad?.erasureRequestedAtMs != null || g.sanad?.erasureInboundAtMs != null) ? 'gateway_control' : null)
-          ?? (!digest.items.length ? (digest.awaitingTranslation ? 'awaiting_translation' : 'no_ready_items') : null);
+          ?? (!digest.items.length && !digest.gmailReconnect ? (digest.awaitingTranslation ? 'awaiting_translation' : 'no_ready_items') : null);
       if (digestReason || !(input.replies?.length || input.transcript.some(e => e.dir === 'out'))) {
         digestReason ??= 'no_reply'; input.replies = []; input.transcript = [];
       }

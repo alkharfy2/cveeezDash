@@ -10,6 +10,7 @@
  * the live connection is never revoked here — that would kill the live one too.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { businessYmd } from '@/lib/tz';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { resolveSanadRuntime, SANAD_RUNTIME_DOC } from '../config';
 import { digestSkipReason } from '../daily/store';
@@ -22,6 +23,7 @@ import { parseMailbox } from '../jobs/verify';
 import { sanadLog } from '../redact';
 import { deriveFromLinkKey, mintSignedLinkToken, validLinkId, verifySignedLinkToken, type SignedLinkKind } from '../signed-link';
 import { SANAD_FILE_SUBJECTS_COLLECTION, validSubjectKey } from '../storage/files';
+import { readCustomerKill } from '../safety/kill';
 import type { GmailConfig } from './config';
 import { openSecret, sealSecret, tokenAad, type SealedSecret } from './token-crypto';
 
@@ -61,14 +63,19 @@ export interface OAuthState {
 export interface RetiredGrant { ownerId: string; sealed: SealedSecret; subHash: string; atMs: number }
 export type GmailTokenStatus = 'connected' | 'disconnected' | 'revoke_pending' | 'revoked';
 export interface GmailToken {
+  healthDay?: { ymd: string; disconnected: boolean; checkedGeneration: number | null };
   ownerId: string; kind: GmailOwnerKind; subjectId: string | null; status: GmailTokenStatus;
   /** The connected Google address; cleared on revoke (only the keyed hashes stay as proof). */
   email: string | null; emailHash: string; subHash: string; scopes: string[];
   sealed: SealedSecret | null; generation: number; connectedAtMs: number; updatedAtMs: number;
   endedAtMs: number | null; reason: string | null;
-  /** Claimed by one immutable daily summary; reconnect replaces the entire token document. */
-  reconnectNotice?: { generation: number; summaryId: string | null };
+  /** Claimed by one immutable digest or summary; reconnect replaces the entire token document. */
+  reconnectPending?: boolean;
+  reconnectNotice?: { generation: number; summaryId: string | null; digestId?: string };
 }
+export const customerFixableGmailReason = (reason: string | null | undefined) =>
+  ['invalid_grant', 'scope_removed', 'customer', 'token_unopenable', 'revoked_during_reconnect'].includes(reason ?? '');
+export const gmailHealthPassPath = (ymd: string) => `sanad_digest_runs/gmail_health_${ymd}`;
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 const idHash = (kind: 'sub' | 'email', value: string, env: Env) => hmacId(sanadIdKey(env), 'gmail', `${kind}|${value}`);
@@ -149,7 +156,7 @@ function event(db: Firestore, tx: Transaction, ownerId: string, kind: string, no
 }
 
 /** A fresh connect link; the previous live link of this owner stops working. Null when not allowed. */
-export async function issueConnectLink(db: Firestore, ownerId: string, opts: { env?: Env; nowMs: number; config: GmailConfig; applyConsentTurn?: ApplyConsentTurn }): Promise<string | null> {
+export async function issueConnectLink(db: Firestore, ownerId: string, opts: { env?: Env; nowMs: number; config: Pick<GmailConfig, 'publicOrigin'>; applyConsentTurn?: ApplyConsentTurn }): Promise<string | null> {
   const env = opts.env ?? process.env, kind = ownerKindOf(ownerId), now = opts.nowMs;
   if (!kind) return null;
   try {
@@ -293,9 +300,18 @@ export async function completeConnect(db: Firestore, q: {
     const [runtime, eligible] = [await runtimeOk(db, tx, env), await eligibility(db, tx, s.ownerId)];
     if (!linkLive(link, now) || link.completing?.stateHash !== stateHash || !runtime || !eligible.ok
       || eligible.subjectId !== link.subjectId) return null;
+    const day = businessYmd(now), passRef = db.doc(gmailHealthPassPath(day));
+    const pass = s.kind === 'customer' ? (await tx.get(passRef)).data() : undefined;
+    const subscription = pass ? (await tx.get(db.doc(`sanad_subscriptions/${s.ownerId}`))).data() : undefined;
+    const countedNow = pass && current?.healthDay?.ymd !== day && subscription?.status === 'active'
+      && subscription.test !== true && subscription.transport !== 'sim' && subscription.endsAtMs > now
+      && subscription.expiredAtMs == null && !await readCustomerKill(db, s.ownerId, tx);
+    const healthDay = countedNow ? { ymd: day, disconnected: false, checkedGeneration: null } : current?.healthDay;
     tx.set(tokenRef, { ownerId: s.ownerId, kind: s.kind, subjectId: eligible.subjectId, status: 'connected', email: claims.email,
       emailHash: idHash('email', claims.email, env), subHash, scopes: [...SANAD_GMAIL_SCOPES], sealed,
-      generation: (current?.generation ?? 0) + 1, connectedAtMs: now, updatedAtMs: now, endedAtMs: null, reason: null } satisfies GmailToken);
+      generation: (current?.generation ?? 0) + 1, connectedAtMs: now, updatedAtMs: now, endedAtMs: null, reason: null,
+      ...(healthDay ? { healthDay: { ...healthDay, checkedGeneration: null } } : {}) } satisfies GmailToken);
+    if (countedNow) tx.update(passRef, { connected: (pass.connected ?? 0) + 1 });
     tx.update(linkRef, { usedAtMs: now, completing: null });
     event(db, tx, s.ownerId, 'connected', now, { emailDomain: claims.email.split('@')[1] });
     // A different account's grant (connected or still revoke_pending) is queued for revocation in the same commit,
@@ -335,9 +351,26 @@ export async function markDisconnected(db: Firestore, ownerId: string, opts: { g
   return db.runTransaction(async tx => {
     const t = (await tx.get(ref)).data() as GmailToken | undefined;
     if (!t || t.status !== 'connected' || t.generation !== opts.generation) return false;
+    let health = t.healthDay?.ymd === businessYmd(opts.nowMs) ? t.healthDay : undefined;
+    const passRef = db.doc(gmailHealthPassPath(businessYmd(opts.nowMs)));
+    const pass = t.kind === 'customer' ? (await tx.get(passRef)).data() : undefined;
+    let countedNow = false;
+    if (!health && pass) {
+      const [sub, conv] = await tx.getAll(db.doc(`sanad_subscriptions/${ownerId}`), db.doc(`sanad_conversations/${ownerId}`));
+      const subscription = sub.data(), c = conv.data() as Conversation | undefined;
+      if (subscription?.status === 'active' && subscription.test !== true && subscription.transport !== 'sim'
+        && subscription.endsAtMs > opts.nowMs && subscription.expiredAtMs == null && c?.subjectId === t.subjectId
+        && c.transport !== 'sim' && !c.purge && !gmailConnectSkipReason(c.state) && c.state.applyConsent?.decision === 'granted'
+        && !await readCustomerKill(db, ownerId, tx)) {
+        health = { ymd: businessYmd(opts.nowMs), disconnected: false, checkedGeneration: null }; countedNow = true;
+      }
+    }
     tx.update(ref, { status: 'disconnected', sealed: null, updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: opts.reason,
-      ...(opts.reason === 'invalid_grant' && t.kind === 'customer'
-        ? { reconnectNotice: { generation: t.generation, summaryId: null } } : {}) });
+      ...(customerFixableGmailReason(opts.reason) && t.kind === 'customer'
+        ? { reconnectNotice: { generation: t.generation, summaryId: null }, reconnectPending: true } : {}),
+      ...(health ? { healthDay: { ...health, disconnected: true, checkedGeneration: t.generation } } : {}) });
+    if (pass && health && !health.disconnected) tx.update(passRef, { disconnected: (pass.disconnected ?? 0) + 1,
+      ...(countedNow ? { connected: (pass.connected ?? 0) + 1 } : {}) });
     event(db, tx, ownerId, 'disconnected', opts.nowMs, { reason: opts.reason });
     return true;
   });
@@ -374,12 +407,15 @@ export async function revokeGmail(db: Firestore, ownerId: string, opts: { config
       // Reconnected while this revoke ran. Same Google account: Google just revoked that grant too, so the new
       // connection is dead — say so instead of leaving it "connected". Another account: untouched.
       if (revokedAtGoogle && cur.status === 'connected' && cur.subHash === t.subHash) {
-        tx.update(ref, { status: 'disconnected', sealed: null, updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: 'revoked_during_reconnect' });
+        tx.update(ref, { status: 'disconnected', sealed: null, updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: 'revoked_during_reconnect',
+          ...(cur.kind === 'customer' ? { reconnectNotice: { generation: cur.generation, summaryId: null }, reconnectPending: true } : {}) });
         event(db, tx, ownerId, 'disconnected', opts.nowMs, { reason: 'revoked_during_reconnect' });
       }
       return 'revoked' as const;
     }
-    tx.update(ref, { status: 'revoked', sealed: null, email: null, updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: opts.reason });
+    tx.update(ref, { status: 'revoked', sealed: null, email: null, updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: opts.reason,
+      ...(cur.kind === 'customer' && customerFixableGmailReason(opts.reason)
+        ? { reconnectNotice: { generation: cur.generation, summaryId: null }, reconnectPending: true } : { reconnectPending: false }) });
     event(db, tx, ownerId, 'revoked', opts.nowMs, { reason: opts.reason });
     return 'revoked' as const;
   });
@@ -400,7 +436,7 @@ export async function endGmailForErasure(db: Firestore, ownerId: string, subject
   if (!t || t.status === 'revoked' || (t.subjectId !== null && !subjects.includes(t.subjectId))) return 'none';
   if (opts.config) return revokeGmail(db, ownerId, { config: opts.config, nowMs: opts.nowMs, reason: 'erasure' });
   await db.doc(`${OAUTH.tokens}/${ownerId}`).update({ status: 'revoked', sealed: null, email: null,
-    updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: 'erasure_no_config' });
+    updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: 'erasure_no_config', reconnectPending: false });
   return 'revoked';
 }
 

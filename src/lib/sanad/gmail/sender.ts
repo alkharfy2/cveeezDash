@@ -15,8 +15,8 @@ import { sanadLog } from '../redact';
 import { dogfoodMode } from '../dogfood';
 import type { GmailConfig } from './config';
 import { buildMime, SanadMimeError } from './mime';
-import { GMAIL_SEND_SCOPE, markDisconnected, normaliseScopes, postForm, readGmailToken } from './oauth';
-import { openSecret, tokenAad } from './token-crypto';
+import { GMAIL_SEND_SCOPE, markDisconnected, readGmailToken } from './oauth';
+import { refreshGmailAccess } from './access';
 
 type Env = Record<string, string | undefined>;
 export const MAIL_ATTEMPTS = 'sanad_mail_attempts';
@@ -44,34 +44,14 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
 
   async function access(ownerId: string): Promise<Access> {
     const t = await readGmailToken(db, ownerId);
-    if (!t || t.status !== 'connected' || !t.sealed || !t.scopes.includes(GMAIL_SEND_SCOPE)) return { ok: false, code: 'gmail_not_connected' };
+    if (!t || t.status !== 'connected') return { ok: false, code: 'gmail_not_connected' };
     const hit = cache.get(ownerId);
-    if (hit && hit.generation === t.generation && hit.untilMs > now()) return { ok: true, token: hit.token, generation: t.generation, subHash: t.subHash };
-    const disconnect = async (reason: string): Promise<Access> => {
-      cache.delete(ownerId);
-      await markDisconnected(db, ownerId, { generation: t.generation, reason, nowMs: now() });
-      return { ok: false, code: 'gmail_disconnected' };
-    };
-    let refresh: string;
-    try { refresh = await openSecret(config.kek, t.sealed, tokenAad('gmail_refresh', ownerId)); }
-    catch (error) {
-      if ((error as { code?: string }).code === 'kms_unavailable') return { ok: false, code: 'kms_unavailable' };
-      sanadLog.warn('gmail:send', 'sealed token does not open');
-      return disconnect('token_unopenable');
-    }
-    let r: Awaited<ReturnType<typeof postForm>>;
-    try {
-      r = await postForm(config, config.endpoints.token, { grant_type: 'refresh_token', refresh_token: refresh,
-        client_id: config.clientId, client_secret: config.clientSecret }, 10_000);
-    } catch { return { ok: false, code: 'token_unavailable' }; }
-    if (r.status === 400 && r.body?.error === 'invalid_grant') return disconnect('invalid_grant');
-    const token = r.body?.access_token;
-    if (r.status !== 200 || typeof token !== 'string' || !token) return { ok: false, code: 'token_unavailable' };
-    // The customer can remove gmail.send in their Google account while keeping the grant.
-    if (typeof r.body?.scope === 'string' && !normaliseScopes(r.body.scope).includes(GMAIL_SEND_SCOPE)) return disconnect('scope_removed');
-    const ttl = typeof r.body?.expires_in === 'number' ? r.body.expires_in : 3600;
-    cache.set(ownerId, { token, untilMs: now() + Math.max(0, ttl - 120) * 1000, generation: t.generation });
-    return { ok: true, token, generation: t.generation, subHash: t.subHash };
+    if (hit && t.scopes.includes(GMAIL_SEND_SCOPE) && t.sealed && hit.generation === t.generation && hit.untilMs > now())
+      return { ok: true, token: hit.token, generation: t.generation, subHash: t.subHash };
+    const result = await refreshGmailAccess({ db, config, now }, ownerId);
+    if (result.ok) cache.set(ownerId, { token: result.token, untilMs: now() + Math.max(0, result.ttl - 120) * 1000, generation: result.generation });
+    else cache.delete(ownerId);
+    return result;
   }
 
   async function settle(ref: DocumentReference, attemptNo: number, patch: Partial<MailAttempt>) {

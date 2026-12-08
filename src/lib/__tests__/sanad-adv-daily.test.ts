@@ -239,7 +239,7 @@ test('ADV-daily-4: bounded digest ticks eventually reach every customer — 2000
 
 test('ADV-daily-5: stalled-day alerts recover after definite send failure — first WhatsApp attempt returns ok false', async () => {
   const store = new MemoryStore(); let attempts = 0, delivered = 0;
-  const deps = { db: store.db, alertOwner: async () => {
+  const deps = { db: store.db, adminIds: async () => [], push: async () => {}, alertOwner: async () => {
     attempts++; if (attempts === 1) return { ok: false as const, reason: 'no_staff_line' as const };
     delivered++; return { ok: true as const };
   } };
@@ -443,13 +443,13 @@ test('class-4: digest cursors wrap for retry and remain isolated from targeted r
 test('class-5: allocation-wide alerts retry definite failures, while ambiguous sends retain their claim', async () => {
   const store = new MemoryStore(); let attempts = 0;
   const input = { ymd, atMs: nowMs, test: false, reason: 'allocation_pending' as const };
-  const deps = { db: store.db, alertOwner: async () => { attempts++; return attempts === 1
+  const deps = { db: store.db, adminIds: async () => [], push: async () => {}, alertOwner: async () => { attempts++; return attempts === 1
     ? { ok: false as const, reason: 'no_staff_line' as const } : { ok: true as const }; } };
   await alertDailyStalled(deps, input);
   await alertDailyStalled(deps, { ...input, atMs: nowMs + 1 }); assert.equal(attempts, 1);
   await alertDailyStalled(deps, { ...input, atMs: nowMs + 300_000 }); assert.equal(attempts, 2);
   let ambiguous = 0;
-  const uncertain = { db: store.db, alertOwner: async () => { ambiguous++; throw new Error('synthetic ambiguous send'); } };
+  const uncertain = { db: store.db, adminIds: async () => [], push: async () => {}, alertOwner: async () => { ambiguous++; throw new Error('synthetic ambiguous send'); } };
   const customer = { ...input, convId: 'synthetic_ambiguous', reason: 'preparation_failed' as const };
   await alertDailyStalled(uncertain, customer);
   await alertDailyStalled(uncertain, { ...customer, atMs: nowMs + 600_000 }); assert.equal(ambiguous, 1);

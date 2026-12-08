@@ -445,6 +445,7 @@ async function main() {
     for (const document of [false, true]) {
       for (const finalGuard of [false, true]) {
         const locked = document ? await seedDocument() : await seed(), sendsBefore = sendCount;
+        await locked.entry.update({ kind: 'proactive' });
         const endsAtMs = clock + 123_456;
         const lock = async () => { await sessionRef.update({ reachoutTimelock: { isActive: true, endsAtMs } }); };
         if (finalGuard) beforeGuard = lock; else await lock();
@@ -476,11 +477,11 @@ async function main() {
       assert.equal(result.held, 1); assert.equal(result.failed, 0); assert.equal(result.needsReview, 0);
       assert.equal((await rejected.data()).status, 'queued'); assert.equal((await rejected.data()).reason, 'reachout_timelock');
       assert.equal((await rejected.data()).notBeforeMs, endsAtMs);
-      assert.equal((await healthRef.get()).data()!.haltedUntilMs, endsAtMs);
-      assert.deepEqual((await sessionRef.get()).data()!.reachoutTimelock, { isActive: true, endsAtMs });
+      assert.equal((await healthRef.get()).exists, false, 'Sanad restrictions do not halt conversation replies');
+      assert.equal((await sessionRef.get()).data()!.sanadRestriction.endsAtMs, endsAtMs);
       assert.equal((await rejected.gateway.get()).data()!.sanad.owner, 'sanad');
       assert.equal(failures.length, failuresBefore); await rejected.run(); assert.equal(sendCount, sendsBefore + 1);
-      const blocked = await seed(); await blocked.run(); assert.equal(sendCount, sendsBefore + 1);
+      const blocked = await seed({ kind: 'proactive' }); await blocked.run(); assert.equal(sendCount, sendsBefore + 1);
       const other = `${session}-other`, healthy = await seed({ session: other });
       await track(db.doc(`gateway_sessions/${other}`)).set({ status: 'WORKING' });
       await track(db.doc(`sanad_gateway_sessions/${other}`)).set({ mode: 'transfer_only' });
@@ -496,9 +497,9 @@ async function main() {
     sendError = Object.assign(new Error('HTTP 500 upstream code 463'), { status: 500, providerCode: 463 });
     await item.run(); sendError = null; assert.equal((await item.data()).status, 'needs_review');
     await item.run(); assert.equal(sendCount, before + 1);
-    assert.equal((await sessionRef.get()).data()!.reachoutTimelock.isActive, true, 'ambiguous enforcement also pauses the number');
-    const afterAmbiguousLock = await seed(); await afterAmbiguousLock.run(); assert.equal(sendCount, before + 1);
-    await sessionRef.update({ reachoutTimelock: { isActive: false, endsAtMs: null } }); await healthRef.delete();
+    assert.equal((await sessionRef.get()).data()!.sanadRestriction.active, true, 'ambiguous enforcement also pauses proactive sends');
+    const afterAmbiguousLock = await seed({ kind: 'proactive' }); await afterAmbiguousLock.run(); assert.equal(sendCount, before + 1);
+    await sessionRef.update({ sanadRestriction: null, reachoutTimelock: { isActive: false, endsAtMs: null } }); await healthRef.delete();
     // X4: a missing production pepper fails closed before touching any outbox claim.
     item = await seed(); before = sendCount; const claimsBeforePepper = claimCount;
     const noPepper = await dispatch({ ...deps, env: { NODE_ENV: 'production', SANAD_GATEWAY_SESSIONS: session } },

@@ -15,6 +15,7 @@ import { emptyEmployerLedger } from './merge';
 import { autopilotEffective, autopilotItemEligible } from '../daily/autopilot-policy';
 import { readDailyConfig } from '../daily/config';
 import { jobVisible, simulatorJobScope } from '../jobs/visibility';
+import { OAUTH } from '../gmail/oauth';
 import type { Digest } from '../daily/types';
 import type { TailoredRecord } from '../cv/application';
 import { backstopPosition, historyFor, inReapplyWindow, isReofferable, pruneEmployer, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from './decisions';
@@ -196,6 +197,8 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     const state = conversation?.state as FunnelState | undefined;
     if (!funnelAllows(state)) return refused('funnel_inactive');
     if (input.channel === 'email' && state!.applyConsent?.decision !== 'granted') return refused('no_apply_consent');
+    const grant = input.channel === 'email' ? (await tx.get(db.doc(`${OAUTH.tokens}/${input.convId}`))).data() : undefined;
+    if (grant && grant.status !== 'connected') return refused('gmail_disconnected');
     const source = await readSource(db, tx, input.vacancyId, input.sourcePostingId, input.channel,
       simulatorJobScope(scope, conversation?.transport));
     if (source.reason) return refused(source.reason);

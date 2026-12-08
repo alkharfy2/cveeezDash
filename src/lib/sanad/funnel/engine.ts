@@ -673,7 +673,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (input.kind === 'digest') {
     if (digestSkipReason(s) === null) {
       const items = await service('digestItems', () => services.digestItems?.(input.digestId) ?? null, null);
-      if (items?.length) reply(copy.digestTextAr(items));
+      const reconnect = await service('digestReconnect', () => services.digestReconnect?.(input.digestId) ?? null, null);
+      if (items?.length || reconnect) reply([items?.length ? copy.digestTextAr(items) : 'وظايف النهارده: مفيش ملفات جاهزة للتقديم بنفسك دلوقتي.', reconnect].filter(Boolean).join('\n'));
     }
     return finish();
   }
