@@ -14,12 +14,13 @@ export const SANAD_ROLE_IDS = [
   'acc_tax', 'acc_ap_ar', 'acc_treasury', 'acc_payroll', 'acc_inventory', 'acc_financial_analyst', 'acc_chief',
   'eng_civil', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales',
   'eng_mep', 'eng_planning', 'eng_qs', 'eng_qaqc', 'eng_hse', 'eng_maintenance', 'eng_production', 'eng_project',
+  'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial',
 ] as const;
 export type SanadRoleId = (typeof SANAD_ROLE_IDS)[number];
 
 /** Bounded free board searches, accounting first; broad roles cover their related specialties. */
 const BOARD_ROLE_IDS = ['acc_general', 'acc_cost', 'acc_audit', 'acc_tax', 'acc_financial_analyst', 'acc_chief',
-  'eng_civil', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_technical_office', 'eng_sales'] as const satisfies readonly SanadRoleId[];
+  'eng_civil', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_technical_office', 'eng_sales', 'eng_agri', 'eng_telecom'] as const satisfies readonly SanadRoleId[];
 
 export interface SanadRole {
   id: SanadRoleId;
@@ -80,20 +81,55 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   eng_maintenance: { id: 'eng_maintenance', track: 'engineering', queryEn: 'maintenance engineer',
     aliases: ['maintenance engineer', 'facility maintenance', 'مهندس صيانة'] },
   eng_production: { id: 'eng_production', track: 'engineering', queryEn: 'production engineer',
-    aliases: ['production engineer', 'process engineer', 'industrial engineer', 'manufacturing engineer', 'مهندس إنتاج', 'مهندس صناعي', 'مهندس عمليات'] },
+    aliases: ['production engineer', 'process engineer', 'manufacturing engineer', 'مهندس إنتاج', 'مهندس عمليات'] },
   eng_project: { id: 'eng_project', track: 'engineering', queryEn: 'project engineer',
     aliases: ['project engineer', 'projects engineer', 'مهندس مشروعات', 'مهندس مشروع'] },
+  eng_agri: { id: 'eng_agri', track: 'engineering', queryEn: 'agricultural engineer',
+    aliases: ['agricultural engineer', 'agriculture engineer', 'agronomist', 'agronomy', 'horticulture',
+      'landscape engineer', 'farm engineer', 'agriculture quality manager', 'agricultural', 'agriculture', 'landscape',
+      'مهندس زراعي', 'هندسه زراعيه', 'مهندس زراعه', 'مهندس لاندسكيب', 'مهندس بساتين'] },
+  eng_telecom: { id: 'eng_telecom', track: 'engineering', queryEn: 'telecommunications engineer',
+    aliases: ['telecom engineer', 'telecommunications engineer', 'communications engineer', 'electronics engineer',
+      'rf engineer', 'drive test engineer', 'transmission engineer', 'core network engineer', 'network engineer',
+      'telecom', 'telecommunications', 'communications', 'electronics', 'rf', 'drive test', 'transmission',
+      'core network', 'network', 'cs core', 'ims', 'svc',
+      'مهندس اتصالات', 'مهندس الكترونيات', 'اتصالات والكترونيات', 'اتصالات', 'الكترونيات'] },
+  eng_interior: { id: 'eng_interior', track: 'engineering', queryEn: 'interior design engineer',
+    aliases: ['interior design engineer', 'interior designer', 'fit out engineer', 'finishing engineer',
+      'interior design', 'fit out', 'finishing', 'مهندس ديكور', 'مهندس تشطيبات', 'تصميم داخلي', 'ديكور', 'تشطيبات'] },
+  eng_automation: { id: 'eng_automation', track: 'engineering', queryEn: 'automation engineer',
+    aliases: ['automation engineer', 'mechatronics engineer', 'instrumentation engineer', 'control systems engineer', 'control engineer',
+      'plc engineer', 'scada engineer', 'i&c engineer', 'automation', 'mechatronics', 'instrumentation',
+      'plc', 'scada', 'i&c', 'مهندس ميكاترونكس', 'مهندس تحكم', 'مهندس اجهزه دقيقه', 'ميكاترونكس', 'تحكم', 'اجهزه دقيقه'] },
+  eng_industrial: { id: 'eng_industrial', track: 'engineering', queryEn: 'industrial engineer',
+    aliases: ['industrial engineer', 'lean engineer', 'lean manufacturing engineer', 'continuous improvement engineer',
+      'process improvement engineer', 'industrial', 'lean', 'lean manufacturing', 'continuous improvement', 'process improvement',
+      'مهندس صناعي', 'هندسه صناعيه', 'صناعي'] },
 };
 
 /** Disciplines beat functions; specific accounting roles beat general accounting. */
 const CLASSIFY_ORDER: SanadRoleId[] = [
   // A discipline beats a function: «Senior Electrical Engineer - Technical Office» is electrical.
   'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_civil',
+  'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial',
   'eng_maintenance', 'eng_production', 'eng_qaqc', 'eng_hse', 'eng_planning', 'eng_qs', 'eng_project',
   'eng_sales', 'eng_mep', 'eng_technical_office', 'eng_site',
   'acc_cost', 'acc_audit', 'acc_tax', 'acc_ap_ar', 'acc_treasury', 'acc_payroll', 'acc_inventory',
   'acc_financial_analyst', 'acc_chief', 'acc_general',
 ];
+
+// Bare discipline words need an engineering signal; occupational phrases (e.g. agronomist,
+// interior designer, agriculture quality manager) identify a served specialty on their own.
+const GATED_ENGINEERING_ALIASES = new Set([
+  'civil', 'mep', 'agronomy', 'horticulture', 'agricultural', 'agriculture', 'landscape',
+  'telecom', 'telecommunications', 'communications', 'electronics', 'rf', 'drive test', 'transmission',
+  'core network', 'network', 'cs core', 'ims', 'svc', 'اتصالات', 'الكترونيات',
+  'interior design', 'fit out', 'finishing', 'ديكور', 'تشطيبات',
+  'automation', 'mechatronics', 'instrumentation', 'plc', 'scada', 'i&c',
+  'ميكاترونكس', 'تحكم', 'اجهزه دقيقه',
+  'industrial', 'lean', 'lean manufacturing', 'continuous improvement', 'process improvement', 'صناعي',
+]);
+const NEW_SPECIALTY_IDS: readonly SanadRoleId[] = ['eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial'];
 
 function words(text: string): string {
   return ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
@@ -108,14 +144,23 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   const engineer = / (?:engineers?|eng|architect|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t);
   // Not bare «site»/«موقع»: «Site Accountant - Civil Works» and «محاسب موقع» are accounting titles.
   const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات) /u.test(t);
+  const matches = (id: SanadRoleId, sectorWords: boolean) => SANAD_ROLES[id].aliases.some((a) => {
+    // Discipline alone does not turn a technician/operator title into an engineer vacancy.
+    if (nonEngineer && !engineer && ['mechanical', 'electrical', 'civil', 'mep', 'ميكانيكا', 'كهرباء', 'مدني', 'معماري'].includes(a)) return false;
+    // A new specialty's bare sector word («Finishing», «Telecom», «Automation») only decides when no function
+    // matched: «Site Engineer - Finishing» stays site, «QC Engineer - Telecom» stays QA/QC.
+    if (NEW_SPECIALTY_IDS.includes(id) && GATED_ENGINEERING_ALIASES.has(a) !== sectorWords) return false;
+    // «Quality/Document/Cost/Project Control Engineer» are QA/QC, document control and planning titles.
+    if (a === 'control engineer' && / (?:quality|qa|qc|document|documents|cost|project|projects|budget|inventory|stock) control /u.test(t)) return false;
+    if (GATED_ENGINEERING_ALIASES.has(a) && !engineeringSignal) return false;
+    return t.includes(` ${words(a).trim()} `);
+  });
   for (const id of CLASSIFY_ORDER) {
-    if (SANAD_ROLES[id].aliases.some((a) => {
-      // Discipline alone does not turn a technician/operator title into an engineer vacancy.
-      if (nonEngineer && !engineer && ['mechanical', 'electrical', 'civil', 'mep', 'ميكانيكا', 'كهرباء', 'مدني', 'معماري'].includes(a)) return false;
-      if ((a === 'civil' || a === 'mep') && !engineeringSignal) return false;
-      return t.includes(` ${words(a).trim()} `);
-    })) return id;
+    if (nonEngineer && !engineer && NEW_SPECIALTY_IDS.includes(id)) continue;
+    if (matches(id, false)) return id;
   }
+  if (nonEngineer && !engineer) return null;
+  for (const id of NEW_SPECIALTY_IDS) if (matches(id, true)) return id;
   return null;
 }
 
@@ -152,13 +197,17 @@ export function buildJSearchParams(roleId: string, cityId: string, window: strin
   };
 }
 
-/** JSearch's existing free quota stays on the original ten roles. */
+/** Classified from existing supply (and Bayt's all-role batch), without dedicated search requests. */
+export const CLASSIFICATION_ONLY_ROLE_IDS: readonly SanadRoleId[] = ['eng_interior', 'eng_automation', 'eng_industrial'];
+
+/** Bounded JSearch quota: original ten roles plus agricultural and telecom engineering. */
 export const JSEARCH_SEED_ROLE_IDS = [
   'acc_general', 'acc_cost', 'acc_audit',
   'eng_civil', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales',
+  'eng_agri', 'eng_telecom',
 ] as const satisfies readonly SanadRoleId[];
 
-/** Phase B dry-run seed (review V5): original ten roles × 2 metros. */
+/** Phase B dry-run seed (review V5, extended in Phase M): twelve roles × 2 metros. */
 export const PHASE_B_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[] = JSEARCH_SEED_ROLE_IDS.flatMap(
   (roleId) => SANAD_SEARCH_CITY_IDS.map((cityId) => ({ roleId, cityId })),
 );

@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { extractCvFacts, applyCvCorrection, toExtractedProfile, CvExtractionRawSchema, type CvExtractionRaw } from '../sanad/funnel/extract';
+import { CV_EXTRACT_PROMPT_VERSION, extractCvFacts, applyCvCorrection, toExtractedProfile, CvExtractionRawSchema, type CvExtractionRaw } from '../sanad/funnel/extract';
 import { FUNNEL_LIMITS, type CvPart, type FactSource } from '../sanad/funnel/types';
 import { fakeProvider, THROW, NO_ANSWER } from '../sanad/llm/fake';
 import { SanadBudgetDenied, type SanadLlmProvider } from '../sanad/llm/types';
@@ -134,7 +134,17 @@ async function main() {
   assert.equal(req.label, 'sanad.cv-extract'); assert.equal(req.maxTokens, 4000); assert.equal(req.dataClass, 'public');
   assert.equal(req.user, '<<<CV>>>\nfirst\n\nsecond\n<<<END>>>'); assert.equal(req.images?.length, 3);
   assert.equal(req.images?.[0].base64, 'AQID');
-  assert.match(req.system, /Version: cv-extract-v3/);
+  assert.equal(CV_EXTRACT_PROMPT_VERSION, 'cv-extract-v4');
+  assert.match(req.system, /Version: cv-extract-v4/);
+  assert.match(req.system, /specialties choose track engineering and the matching role/);
+  for (const id of ['eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial'] as const) {
+    assert.ok(req.system.includes(`${id} — ${ROLE_LABEL_AR[id]}`));
+    const specialty = toExtractedProfile({ ...engineer, roleIds: [id], summaryAr: '' }, 'cv_text');
+    assert.ok(specialty.ok);
+    assert.equal(specialty.profile.track, 'engineering');
+    assert.deepEqual(specialty.profile.roleIds, [id]);
+    assert.ok(cardTextAr(specialty.profile).includes(`• الوظايف اللي تناسبك: ${ROLE_LABEL_AR[id]}`));
+  }
   assert.ok(req.system.includes('Africa/Cairo is 2026-12-09 (YYYY-MM-DD)'));
   for (const present of ['Present', 'حتى الآن', 'لحد دلوقتي', 'لحد النهارده']) assert.ok(req.system.includes(present));
   assert.match(req.system, /explicitly states a total/);

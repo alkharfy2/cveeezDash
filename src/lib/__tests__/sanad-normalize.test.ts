@@ -193,7 +193,7 @@ async function main() {
     ['HSE Engineer', 'eng_hse'], ['مهندس سلامة', 'eng_hse'], ['Health and Safety Engineer', 'eng_hse'], ['سلامة وصحة مهنية', 'eng_hse'],
     ['Maintenance Engineer', 'eng_maintenance'], ['مهندس صيانة', 'eng_maintenance'], ['Facility Maintenance', 'eng_maintenance'],
     ['Production Engineer', 'eng_production'], ['مهندس إنتاج', 'eng_production'], ['Process Engineer', 'eng_production'],
-    ['Industrial Engineer', 'eng_production'], ['Manufacturing Engineer', 'eng_production'], ['مهندس صناعي', 'eng_production'], ['مهندس عمليات', 'eng_production'],
+    ['Industrial Engineer', 'eng_industrial'], ['Manufacturing Engineer', 'eng_production'], ['مهندس صناعي', 'eng_industrial'], ['مهندس عمليات', 'eng_production'],
     ['Project Engineer', 'eng_project'], ['مهندس مشروعات', 'eng_project'], ['Projects Engineer', 'eng_project'], ['مهندس مشروع', 'eng_project'],
     ['Electrical Maintenance Engineer', 'eng_electrical'], ['QA/QC Civil Engineer', 'eng_civil'],
     ['Electrical Sales Engineer', 'eng_electrical'], ['MEP Mechanical Engineer', 'eng_mechanical'],
@@ -215,6 +215,42 @@ async function main() {
     ['Senior C++ Engineer', null],
     ['Junior Inventory Ordering & Night Audit Travel Agent', null],
     ['Installation Engineer', null],
+    // Phase M: new disciplines, including real formerly unclassified source titles.
+    ['Agricultural Engineer', 'eng_agri'], ['Agriculture Engineer', 'eng_agri'], ['Agronomist', 'eng_agri'],
+    ['Agronomy Engineer', 'eng_agri'], ['Horticulture Engineer', 'eng_agri'],
+    ['Landscape Engineer', 'eng_agri'], ['Farm Engineer', 'eng_agri'], ['Agriculture Quality Manager', 'eng_agri'],
+    ['مهندس زراعي', 'eng_agri'], ['هندسة زراعية', 'eng_agri'], ['مهندس زراعة', 'eng_agri'],
+    ['مهندس لاندسكيب', 'eng_agri'], ['مهندس بساتين', 'eng_agri'],
+    ['Telecommunications Engineer', 'eng_telecom'], ['Telecom Engineer', 'eng_telecom'],
+    ['Telecom Installation Engineer (Railway Construction)', 'eng_telecom'],
+    ['Drive Test Engineer', 'eng_telecom'], ['CS Core / IMS / SVC Engineer', 'eng_telecom'],
+    ['Communications Engineer', 'eng_telecom'], ['Electronics Engineer', 'eng_telecom'],
+    ['RF Engineer', 'eng_telecom'], ['Transmission Engineer', 'eng_telecom'],
+    ['Core Network Engineer', 'eng_telecom'], ['IT Network Engineer', 'eng_telecom'],
+    ['مهندس اتصالات', 'eng_telecom'], ['مهندس إلكترونيات', 'eng_telecom'], ['اتصالات والكترونيات', 'eng_telecom'],
+    ['Interior Designer', 'eng_interior'], ['Interior Design Engineer', 'eng_interior'],
+    ['Interior Design Senior Engineer', 'eng_interior'], ['Fit-Out Engineer', 'eng_interior'],
+    ['Finishing Engineer', 'eng_interior'], ['مطلوب مهندسين تنفيذ تشطيبات', 'eng_interior'],
+    ['مهندس ديكور', 'eng_interior'], ['مهندس تشطيبات', 'eng_interior'], ['تصميم داخلي', 'eng_interior'],
+    ['Interior Architect', 'eng_architect'],
+    ['Automation Engineer', 'eng_automation'], ['Mechatronics Engineer', 'eng_automation'],
+    ['Executive Process Automation Engineer', 'eng_automation'], ['Instrumentation Engineer', 'eng_automation'],
+    ['Control Engineer', 'eng_automation'], ['PLC Engineer', 'eng_automation'],
+    ['SCADA Engineer', 'eng_automation'], ['I&C Engineer', 'eng_automation'],
+    ['مهندس ميكاترونكس', 'eng_automation'], ['مهندس تحكم', 'eng_automation'], ['مهندس أجهزة دقيقة', 'eng_automation'],
+    ['Lean Manufacturing Engineer', 'eng_industrial'], ['Lean Engineer', 'eng_industrial'],
+    ['Continuous Improvement Engineer', 'eng_industrial'], ['Process Improvement Engineer', 'eng_industrial'],
+    ['هندسة صناعية', 'eng_industrial'],
+    ['Agriculture Sales Representative', null], ['Network Marketing', null], ['Landscape Labor', null],
+    ['Automation Sales Representative', null], ['Agriculture Accountant', 'acc_general'],
+    ['Automation Accountant', 'acc_general'], ['Industrial Accountant', 'acc_general'],
+    ['Instrumentation Technician', null], ['Telecom Technician', null], ['فني اتصالات', null],
+    ['Electrical & Instrumentation Technician', null], ['Agricultural Technician', null],
+    ['Landscape Operator', null], ['Mechatronics Technician', null], ['Finishing Foreman', null],
+    ['فني أجهزة دقيقة', null], ['فني ميكاترونكس', null], ['رسام ديكور', null],
+    ['Network', null], ['Agriculture', null], ['Landscape', null], ['Automation', null],
+    ['Telecom', null], ['Instrumentation', null], ['Industrial', null],
+    ['Irrigation Engineer', null], ['مهندس ري', null],
   ];
   for (const [title, want] of cases) assert.equal(classifyRole(title), want, title);
   console.log('✓ roles: titles → canonical discipline, most specific first; unknown → null');
@@ -227,14 +263,24 @@ async function main() {
     assert.throws(() => buildJSearchParams(r, c, w), /unknown/, `${r}/${c}/${w}`);
   }
   assert.throws(() => buildJSearchParams('eng_civil', 'greater_cairo', 'today', 9), /pages/);
-  assert.equal(PHASE_B_SEED.length, 20, '10 roles × 2 metros');
+  assert.equal(PHASE_B_SEED.length, 24, '12 roles × 2 metros');
   assert.deepEqual(JSEARCH_SEED_ROLE_IDS, ['acc_general', 'acc_cost', 'acc_audit', 'eng_civil', 'eng_architect',
-    'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales']);
+    'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales', 'eng_agri', 'eng_telecom']);
   assert.deepEqual([...new Set(PHASE_B_SEED.map(s => s.roleId))], [...JSEARCH_SEED_ROLE_IDS]);
-  assert.equal(new Set(SANAD_ROLE_IDS).size, 25);
+  assert.equal(new Set(SANAD_ROLE_IDS).size, 30);
   assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'accounting').length, 10);
-  assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'engineering').length, 15);
+  assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'engineering').length, 20);
   for (const id of SANAD_ROLE_IDS) assert.equal(classifyRole(SANAD_ROLES[id].queryEn), id);
+  // Phase M review: a new specialty's bare sector word never beats a function role.
+  for (const [title, want] of [
+    ['Quality Control Engineer', 'eng_qaqc'], ['Document Control Engineer', null],
+    ['Planning Engineer - Finishing Works', 'eng_planning'], ['QC Engineer - Finishing', 'eng_qaqc'],
+    ['HSE Engineer - Telecom Projects', 'eng_hse'], ['Project Engineer - Fit Out', 'eng_project'],
+    ['Maintenance Engineer - Automation', 'eng_maintenance'], ['Sales Engineer - Automation', 'eng_sales'],
+    ['Site Engineer - Finishing', 'eng_site'], ['Technical Office Engineer - Finishing', 'eng_technical_office'],
+    ['مهندس موقع تشطيبات', 'eng_site'], ['Network Engineer', 'eng_telecom'], ['مهندس تشطيبات', 'eng_interior'],
+    ['Control Systems Engineer', 'eng_automation'], ['Lean Manufacturing Engineer', 'eng_industrial'],
+  ] as const) assert.equal(classifyRole(title), want, title);
   console.log('✓ S10: queries built from canonical ids only; free text refused');
 
   // ── Seniority ──

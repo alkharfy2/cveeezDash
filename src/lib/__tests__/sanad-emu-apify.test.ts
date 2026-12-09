@@ -82,24 +82,24 @@ async function main() {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const env = { SANAD_ENABLED: 'true', SANAD_APIFY_ENABLED: 'true', SANAD_APIFY_TOKEN: 'synthetic-apify-token' };
-  const total = 10 * apifyCost('wuzzuf', 1) + apifyCost('bayt', 1);
+  const total = 12 * apifyCost('wuzzuf', 1) + apifyCost('bayt', 1);
   const deps = { db, env, nowMs: NOW, holidays: new Set<string>(), maxResults: 1, wuzzufMaxResults: 1, baseUrl,
     caps: { total, freePool: 0, anchorDay: 28 } };
   try {
     const first = await collectApify(deps);
-    assert.deepEqual(first.errors, []); assert.equal(first.runs, 11); assert.equal(first.items, 11);
-    assert.equal(first.postings, 11); assert.equal(first.newPostings, 11); assert.equal(requests, 22);
-    assert.equal(first.perQuery.length, 11);
+    assert.deepEqual(first.errors, []); assert.equal(first.runs, 13); assert.equal(first.items, 13);
+    assert.equal(first.postings, 13); assert.equal(first.newPostings, 13); assert.equal(requests, 26);
+    assert.equal(first.perQuery.length, 13);
     assert.deepEqual([...wuzzufQueries].sort(), WUZZUF_QUERY_ROLE_IDS.map(id => SANAD_ROLES[id].queryEn).sort());
     assert.equal(baytRequests, 1);
     for (const stats of first.perQuery) {
-      if (stats.site === 'bayt') assert.equal(stats.startUrls.length, 25);
+      if (stats.site === 'bayt') assert.equal(stats.startUrls.length, 30);
       else assert.equal(stats.query, SANAD_ROLES[stats.roleId].queryEn);
       assert.equal(stats.items, 1); assert.equal(stats.newPostings, 1);
     }
     assert.equal(first.spentMicroUsd, total);
     const postings = await db.collection('sanad_postings').get();
-    assert.equal(postings.size, 11);
+    assert.equal(postings.size, 13);
     assert.deepEqual(postings.docs.map(doc => doc.data().roleId).sort(), [
       ...WUZZUF_QUERY_ROLE_IDS.map(id => id === 'acc_general' ? 'acc_tax' : id), 'eng_planning',
     ].sort());
@@ -110,24 +110,24 @@ async function main() {
     }
     const supply = await buildSupplyReport(db, NOW);
     for (const role of ['acc_tax', 'eng_planning']) assert.equal(supply.byRole[role].freshKit, 1);
-    assert.equal(supply.byTrack.accounting.freshKit, 3); assert.equal(supply.byTrack.engineering.freshKit, 8);
+    assert.equal(supply.byTrack.accounting.freshKit, 3); assert.equal(supply.byTrack.engineering.freshKit, 10);
     const ledger = (await db.doc(`sanad_budget/apify_${periodKey(NOW, 28)}`).get()).data()!;
     assert.equal(ledger.spent, total); assert.equal(ledger.reserved, 0); assert.equal(ledger.freeUsed, 0);
     await saveApifyRunReport(db, { ok: true, ms: 1, summary: first }, NOW);
     const last = (await db.doc('sanad_config/apify_last_run').get()).data()!;
-    assert.equal(last.dataClass, 'public'); assert.equal(last.atMs, NOW); assert.equal(last.summary.newPostings, 11);
+    assert.equal(last.dataClass, 'public'); assert.equal(last.atMs, NOW); assert.equal(last.summary.newPostings, 13);
     assert(!JSON.stringify(last).includes('synthetic-apify-token')); assert(!JSON.stringify(last).includes('hr@'));
     const second = await collectApify(deps);
     assert.equal(second.capReached, true); assert.equal(second.runs, 0); assert.equal(second.spentMicroUsd, 0);
-    assert.equal(requests, 22, 'exhausted cap makes no second-run HTTP request');
+    assert.equal(requests, 26, 'exhausted cap makes no second-run HTTP request');
     const midCapTotal = total + 5 * apifyCost('wuzzuf', 1);
     const midway = await collectApify({ ...deps, caps: { ...deps.caps, total: midCapTotal } });
     // Three workers reserve concurrently, so Bayt-first is a queue order, not a reservation order:
     // either Bayt + 4 Wuzzuf or 5 Wuzzuf fit the cap. Both must stay within it with an exact ledger.
-    const midW = wuzzufQueries.length - 10, midB = baytRequests - 1;
+    const midW = wuzzufQueries.length - 12, midB = baytRequests - 1;
     assert.equal(midway.capReached, true); assert.equal(midway.runs, midW + midB);
     assert(midB <= 1 && (midB === 1 ? midW === 4 : midW === 5), `unexpected mid-cap mix: bayt ${midB}, wuzzuf ${midW}`);
-    assert.equal(requests, 22 + 2 * midway.runs);
+    assert.equal(requests, 26 + 2 * midway.runs);
     const midSpend = midB * apifyCost('bayt', 1) + midW * apifyCost('wuzzuf', 1);
     assert.equal(midway.spentMicroUsd, midSpend); assert(midSpend <= midCapTotal - total);
     const afterMid = requests;
@@ -144,9 +144,9 @@ async function main() {
     const rotEnv = { SANAD_ENABLED: 'true', SANAD_APIFY_ENABLED: 'true', SANAD_APIFY_TOKENS: 'synthetic-empty-token, synthetic-apify-token' };
     const beforeRot = requests;
     const rotated = await collectApify({ ...deps, env: rotEnv, nowMs: rotNow, caps: apifyCaps(rotEnv) });
-    assert.deepEqual(rotated.errors, []); assert.equal(rotated.runs, 11);
+    assert.deepEqual(rotated.errors, []); assert.equal(rotated.runs, 13);
     assert(refused >= 1 && refused <= 3, `refused starts: ${refused}`);
-    assert.equal(requests - beforeRot, 22);
+    assert.equal(requests - beforeRot, 26);
     assert.deepEqual(rotated.tokens.map(token => token.state), ['rejected', 'ok']);
     const rotLedgerRef = db.doc(`sanad_budget/apify_${periodKey(rotNow, 28)}`);
     const rotLedger = (await rotLedgerRef.get()).data()!;

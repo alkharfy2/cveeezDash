@@ -52,6 +52,12 @@ export const TANQEEB_ROLE_SLUGS = {
   eng_maintenance: { en: 'Maintenance-Engineer-Jobs', ar: 'وظائف-مهندس-صيانة' },
   eng_production: { en: 'Production-Engineer', ar: 'وظائف-مهندس-ميكانيكا-انتاج' },
   eng_project: { en: 'Project-Engineer-jobs', ar: 'وظائف-مهندس-مشروعات' },
+  // Use the verified broad pages until specialty-specific sitemap slugs are available.
+  eng_agri: { en: 'engineer', ar: 'مهندسين' },
+  eng_telecom: { en: 'engineer', ar: 'مهندسين' },
+  eng_interior: { en: 'engineer', ar: 'مهندسين' },
+  eng_automation: { en: 'engineer', ar: 'مهندسين' },
+  eng_industrial: { en: 'engineer', ar: 'مهندسين' },
 } satisfies Record<SanadRoleId, { en: string; ar?: string }>;
 
 export function tanqeebListingUrls(): string[] {
