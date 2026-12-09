@@ -52,7 +52,7 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   acc_chief: { id: 'acc_chief', track: 'accounting', queryEn: 'chief accountant',
     aliases: ['chief accountant', 'finance manager', 'financial manager', 'financial controller', 'accounting manager', 'chief accounting officer', 'cfo', 'رئيس حسابات', 'مدير حسابات', 'مدير مالي', 'مراقب مالي'] },
   eng_civil: { id: 'eng_civil', track: 'engineering', queryEn: 'civil engineer',
-    aliases: ['civil engineer', 'structural engineer', 'civil site engineer', 'مهندس مدني', 'مهندس انشائي', 'مدني'] },
+    aliases: ['civil engineer', 'structural engineer', 'civil site engineer', 'civil', 'مهندس مدني', 'مهندس انشائي', 'مدني'] },
   eng_architect: { id: 'eng_architect', track: 'engineering', queryEn: 'architect',
     aliases: ['architect', 'architectural engineer', 'interior architect', 'مهندس معماري', 'معماري'] },
   eng_mechanical: { id: 'eng_mechanical', track: 'engineering', queryEn: 'mechanical engineer',
@@ -68,7 +68,7 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
     aliases: ['sales engineer', 'sales engineers', 'technical sales engineer', 'presales engineer', 'pre sales engineer',
       'business development engineer', 'مهندس مبيعات', 'مهندس مبيعات فني'] },
   eng_mep: { id: 'eng_mep', track: 'engineering', queryEn: 'MEP engineer',
-    aliases: ['mep engineer', 'mep design', 'plumbing engineer', 'مهندس mep', 'مهندس صحي'] },
+    aliases: ['mep engineer', 'mep design', 'plumbing engineer', 'مهندس mep', 'مهندس صحي', 'mep'] },
   eng_planning: { id: 'eng_planning', track: 'engineering', queryEn: 'planning engineer',
     aliases: ['planning engineer', 'planning cost control', 'planning and cost control', 'cost control engineer', 'project control', 'project controls', 'مهندس تخطيط', 'مهندس تخطيط ومتابعة'] },
   eng_qs: { id: 'eng_qs', track: 'engineering', queryEn: 'quantity surveyor',
@@ -103,12 +103,16 @@ function words(text: string): string {
 export function classifyRole(title: string | null | undefined): SanadRoleId | null {
   if (!title) return null;
   const t = words(title);
-  const nonEngineer = / (?:technicians?|foreman|foremen|operators?|draftsman|draftsmen|draughtsman|draughtsmen|فني|فنيين|فنيون|فورمان|مشغل|مشغلين|رسام|رسامين) /u.test(t);
+  // «مكتب فني» is an engineering function, not a technician word.
+  const nonEngineer = / (?:technicians?|foreman|foremen|operators?|draftsman|draftsmen|draughtsman|draughtsmen|فني|فنيين|فنيون|فورمان|مشغل|مشغلين|رسام|رسامين) /u.test(t.replace(/ مكتب فني /gu, ' '));
   const engineer = / (?:engineers?|eng|architect|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t);
+  // Not bare «site»/«موقع»: «Site Accountant - Civil Works» and «محاسب موقع» are accounting titles.
+  const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات) /u.test(t);
   for (const id of CLASSIFY_ORDER) {
     if (SANAD_ROLES[id].aliases.some((a) => {
       // Discipline alone does not turn a technician/operator title into an engineer vacancy.
-      if (nonEngineer && !engineer && ['mechanical', 'electrical', 'ميكانيكا', 'كهرباء', 'مدني', 'معماري'].includes(a)) return false;
+      if (nonEngineer && !engineer && ['mechanical', 'electrical', 'civil', 'mep', 'ميكانيكا', 'كهرباء', 'مدني', 'معماري'].includes(a)) return false;
+      if ((a === 'civil' || a === 'mep') && !engineeringSignal) return false;
       return t.includes(` ${words(a).trim()} `);
     })) return id;
   }
