@@ -74,7 +74,7 @@ Any breach → **global kill** on «أمان سند», write what happened in §
 1. «أمان سند» → «رجّعه جاف» (all sends stop being real at the next check).
 2. «وقّف سند كله دلوقتي» (global kill).
 3. VPS `.env` `SANAD_DRY_RUN=true` + rollout.
-4. Leave `SANAD_DOGFOOD_IDS` in place until Phase M decides the next step; emptying it restores the pre-L rules, it does not open anything. Opening real deliveries also needs `SANAD_LIVE_DELIVERY=true` (active, non-test subscriptions only).
+4. Leave `SANAD_DOGFOOD_IDS` in place until Phase M go-live. Then move the staff ids from `SANAD_DOGFOOD_IDS` to `SANAD_STAFF_TESTER_IDS` (empty the dogfood list), and set `SANAD_LIVE_DELIVERY=true` + rollout. Staff keep their `test: true` subscriptions and test-scope lists; active, unexpired, non-test paying subscribers get live lists.
 
 ## 7. Log
 (one block per day: date, who tested, what ran, S1–S12 result, issues and their fix commits)

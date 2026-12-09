@@ -70,7 +70,7 @@ async function main() {
   const app = initializeApp({ projectId }, projectId);
   const db = getFirestore(app);
   const deps = { db, nowMs: NOW, pool: 'free' as const };
-  const search = { apiKey: 'synthetic', baseUrl, caps: { total: 100, freePool: 20, anchorDay: 21 } };
+  const search = { apiKeys: ['synthetic'], baseUrl, caps: { total: 100, freePool: 20, anchorDay: 21 } };
   const vacancy = (over: Record<string, unknown> = {}) => ({
     title: 'محاسب تكاليف', roleId: 'acc_cost', governorate: 'giza', metro: 'greater_cairo',
     seniority: 'junior_1_3', earliestMs: NOW - 3_600_000, lastSeenMs: NOW,

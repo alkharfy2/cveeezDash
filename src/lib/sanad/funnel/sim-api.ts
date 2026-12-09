@@ -3,6 +3,7 @@ import { sanadLog } from '../redact';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getSanadRuntime } from '../config';
+import { jsearchKeys } from '../sources/keyring';
 import { getSanadLlmProviders, getSanadTranscribers } from '../llm/providers';
 import { providerRefusal, type SanadEnv } from '../llm/types';
 import type { SanadBlobStore } from '../storage/blob-store';
@@ -51,7 +52,7 @@ export function simCapabilities(db: Firestore, env: SanadEnv) {
     customerAi: providers.some(p => providerRefusal(p, 'customer', env) === null),
     publicAi: providers.some(p => providerRefusal(p, 'public', env) === null),
     voice: getSanadTranscribers(env, { db, pool: 'free' }).some(t => providerRefusal(t, 'customer', env) === null),
-    search: Boolean(env.JSEARCH_API_KEY?.trim()),
+    search: Boolean(jsearchKeys(env).length),
   };
 }
 

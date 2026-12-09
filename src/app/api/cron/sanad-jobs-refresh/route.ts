@@ -9,12 +9,12 @@ export const maxDuration = 300;
  * Sanad Phase B — daily dry collection of public job postings (PLAN.md v1.4 B3, B7).
  *
  * Runs only when ALL hold: CRON_SECRET matches, SANAD_ENABLED=true (and not killed), SANAD_JOBS_COLLECT=true,
- * and today is a Cairo working day. JSearch also needs JSEARCH_API_KEY; Telegram needs nothing. Otherwise it
+ * and today is a Cairo working day. JSearch needs JSEARCH_API_KEYS (or legacy JSEARCH_API_KEY); Telegram needs nothing. Otherwise it
  * answers 200 "skipped" so the cron log stays quiet. Public data only; it sends nothing to anyone.
  * The run itself lives in `runSanadCollection` (shared with the admin's manual button).
  *
- * SANAD_JSEARCH_MONTHLY_CAP (default 200) caps the local ledger; the provider's own remaining quota is
- * checked too, so requests made outside this ledger are respected.
+ * SANAD_JSEARCH_MONTHLY_CAP (default 200 per key) caps each key and scales the total ledger cap.
+ * Every key's remaining provider quota is checked; exhausted/rejected keys rotate automatically.
  */
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim();

@@ -4,6 +4,7 @@ import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
 import { readSanadHolidays } from '../alloc/config';
 import { DEFAULT_CAPS, reserveBudget, settleBudget, type BudgetCaps } from '../budget/ledger';
 import { APIFY_SITES, APIFY_TIMEOUT_MS, apifyCost, baytItemToPosting, runApifyActor, wuzzufItemToPosting } from '../sources/apify';
+import { apifyTokens, keyId } from '../sources/keyring';
 import { normalizePosting } from './normalize';
 import { storeAll } from './collect';
 import { SANAD_ROLE_IDS, SANAD_ROLES, type SanadRoleId } from './roles';
@@ -19,19 +20,22 @@ type ApifyQuery = { site: 'wuzzuf'; roleId: SanadRoleId; query: string }
 
 export type ApifyEnv = Record<string, string | undefined>;
 export function apifyConfigured(env: ApifyEnv = process.env): boolean {
-  return env.SANAD_APIFY_ENABLED?.trim().toLowerCase() === 'true' && Boolean(env.SANAD_APIFY_TOKEN?.trim());
+  return env.SANAD_APIFY_ENABLED?.trim().toLowerCase() === 'true' && apifyTokens(env).length > 0;
 }
 export function apifyCaps(env: ApifyEnv = process.env): BudgetCaps {
   const raw = env.SANAD_APIFY_MONTHLY_CAP_USD?.trim();
   const usd = raw ? Number(raw) : 4.5;
   // An invalid owner cap disables spending instead of silently widening it.
-  const total = Number.isFinite(usd) && usd >= 0 && Number.isSafeInteger(Math.round(usd * 1_000_000)) ? Math.round(usd * 1_000_000) : 0;
-  return { ...DEFAULT_CAPS.apify, total, freePool: 0, anchorDay: 28 };
+  const perToken = Number.isFinite(usd) && usd >= 0 && Number.isSafeInteger(Math.round(usd * 1_000_000)) ? Math.round(usd * 1_000_000) : 0;
+  const tokens = apifyTokens(env);
+  return { ...DEFAULT_CAPS.apify, total: perToken * Math.max(1, tokens.length), freePool: 0, anchorDay: 28,
+    providerCaps: Object.fromEntries(tokens.map(token => [keyId(token), perToken])) };
 }
 
 export interface ApifySummary {
   runs: number; items: number; postings: number; newPostings: number; spentMicroUsd: number;
   capReached: boolean; errors: string[];
+  tokens: { id: string; runs: number; state: 'ok' | 'rejected' | 'capped' | 'unused' }[];
   perQuery: (ApifyQuery & { items: number; newPostings: number; error?: string })[];
 }
 export interface ApifyCollectDeps {
@@ -56,8 +60,10 @@ export function baytStartUrls(): { url: string }[] {
 
 /** Ten canonical Wuzzuf queries + one batched Bayt run; at most three actors, paid pool only. */
 export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary> {
-  const s: ApifySummary = { runs: 0, items: 0, postings: 0, newPostings: 0, spentMicroUsd: 0, capReached: false, errors: [], perQuery: [] };
   const env = deps.env ?? process.env;
+  const tokens = apifyTokens(env);
+  const s: ApifySummary = { runs: 0, items: 0, postings: 0, newPostings: 0, spentMicroUsd: 0, capReached: false, errors: [], perQuery: [],
+    tokens: tokens.map(token => ({ id: keyId(token), runs: 0, state: 'unused' })) };
   if (!apifyConfigured(env)) return s;
   const readRuntime = deps.readRuntime ?? (() => readSanadRuntimeFresh(env, deps.db));
   if (!(await readRuntime()).enabled) return s;
@@ -80,7 +86,12 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
     ...WUZZUF_QUERY_ROLE_IDS.map(roleId => ({ site: 'wuzzuf' as const, roleId, query: SANAD_ROLES[roleId].queryEn })),
   ];
   const runId = randomUUID();
-  let next = 0, stopped = false;
+  let next = 0, stopped = false, currentToken = 0;
+  // All three workers share this monotonic pointer; an older in-flight result cannot revive a dead token.
+  const retireToken = (index: number, state: 'rejected' | 'capped') => {
+    s.tokens[index].state = state;
+    while (currentToken < tokens.length && ['rejected', 'capped'].includes(s.tokens[currentToken].state)) currentToken++;
+  };
   const stop = (reason: string) => { if (!stopped) s.errors.push(reason); stopped = true; };
   const atDeadline = () => deps.deadlineMs !== undefined && clock() >= deps.deadlineMs - 15_000;
   await Promise.all(Array.from({ length: 3 }, async () => {
@@ -96,51 +107,77 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
       s.perQuery.push(stats);
       const label = task.site === 'wuzzuf' ? `${site}:${task.roleId}` : site;
       const error = (code: string) => { stats.error = code; s.errors.push(`${label}:${code}`); };
-      const attemptId = `${runId}-${label}`;
       const worstCase = apifyCost(site, maxResults);
-      const reservation = await budget.reserve(deps.db, { api: 'apify', pool: 'paid', amount: worstCase, attemptId, caps, nowMs: deps.nowMs });
-      if (!reservation.ok) {
-        s.capReached ||= reservation.reason === 'total_cap' || reservation.reason === 'api_off';
-        error(`budget_${reservation.reason ?? 'denied'}`); stopped = true; break;
-      }
-      // Already reserved workers may finish when a peer hits the cap; a fresh kill still cancels them.
-      if (atDeadline() || !(await readRuntime()).enabled) {
-        if (!stopped) stop(atDeadline() ? 'deadline' : 'runtime_disabled');
-        if (!await budget.settle(deps.db, { api: 'apify', period: reservation.period!, attemptId, actual: 0 })) error('settle_failed');
+      while (!stopped) {
+        const tokenIndex = currentToken, tokenStats = s.tokens[tokenIndex];
+        if (!tokenStats) { s.capReached = true; stop('token_rejected'); break; }
+        const provider = tokenStats.id;
+        const attemptId = `${runId}-${label}-${tokenIndex}`;
+        const reservation = await budget.reserve(deps.db, { api: 'apify', pool: 'paid', amount: worstCase, attemptId, caps, nowMs: deps.nowMs, provider });
+        // The ledger settles against the provider recorded on the reservation.
+        const settle = (actual: number | null) => budget.settle(deps.db, { api: 'apify', period: reservation.period!, attemptId, actual });
+        if (!reservation.ok) {
+          if (reservation.reason === 'provider_cap') {
+            retireToken(tokenIndex, 'capped');
+            if (currentToken < tokens.length) continue;
+            s.capReached = true;
+          }
+          s.capReached ||= reservation.reason === 'total_cap' || reservation.reason === 'api_off';
+          error(`budget_${reservation.reason ?? 'denied'}`); stopped = true; break;
+        }
+        // Already reserved workers may finish when a peer hits the cap; a fresh kill still cancels them.
+        if (atDeadline() || !(await readRuntime()).enabled) {
+          if (!stopped) stop(atDeadline() ? 'deadline' : 'runtime_disabled');
+          if (!await settle(0)) error('settle_failed');
+          break;
+        }
+        // A peer may retire this token while this worker awaits its reservation/runtime read.
+        if (tokenIndex !== currentToken) {
+          if (!await settle(0)) error('settle_failed');
+          continue;
+        }
+        // No incrementalMode: live-tested 2026-11-29, it makes Wuzzuf ignore maxResults (43 items for 10, 334 for 30).
+        // Repeats are merged by the store's source id; maxTotalChargeUsd caps the bill at the reserved worst case.
+        const input = task.site === 'wuzzuf'
+          ? { query: task.query, country: 'EG', maxResults, includeDetails: false }
+          : { startUrls: task.startUrls, country: 'EG', maxResults,
+            includeDetails: true, datePosted: 'past-week', sortBy: 'date' };
+        const result = await runApifyActor(APIFY_SITES[site].actor, input, {
+          token: tokens[tokenIndex], baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl, maxChargeMicroUsd: worstCase, maxItems: maxResults,
+          timeoutMs: Math.min(deps.timeoutMs ?? APIFY_TIMEOUT_MS, deps.deadlineMs === undefined ? Infinity : Math.max(1, deps.deadlineMs - clock() - 10_000)) });
+        if (result.error === 'token_rejected' && !result.started) {
+          if (!await settle(0)) error('settle_failed');
+          retireToken(tokenIndex, 'rejected');
+          if (currentToken < tokens.length) continue;
+          s.capReached = true; error('token_rejected'); stopped = true; break;
+        }
+        s.runs++;
+        tokenStats.runs++;
+        tokenStats.state = 'ok';
+        // Prefer the platform's last reported bill; otherwise retain the worst case on ambiguous failures.
+        // Never trust the actor's own limit: keep at most maxResults items, and Apify stops billing at the worst case.
+        if (result.items.length > maxResults) result.items = result.items.slice(0, maxResults);
+        // Never record less than the items we kept imply; Apify's maxTotalChargeUsd bounds both at worstCase.
+        const estimate = result.ok ? apifyCost(site, result.items.length) : 0;
+        const actual = result.chargedMicroUsd !== undefined ? Math.min(Math.max(result.chargedMicroUsd, estimate), worstCase)
+          : result.ok ? Math.min(estimate, worstCase) : null;
+        if (!await settle(actual)) error('settle_failed');
+        s.spentMicroUsd += actual ?? worstCase;
+        s.items += result.items.length; stats.items = result.items.length;
+        if (!result.ok) { error(result.error ?? 'actor_failed'); break; }
+        if (result.runStatus && result.runStatus !== 'SUCCEEDED' && result.items.length === 0) {
+          error(`run_${result.runStatus.toLowerCase()}`);
+        }
+        const mapper = site === 'wuzzuf' ? wuzzufItemToPosting : baytItemToPosting;
+        const postings = result.items.flatMap(item => { const raw = mapper(item, deps.nowMs); return raw ? [normalizePosting(raw)] : []; });
+        const stored = { postings: 0, newPostings: 0, byDisposition: {}, errors: [] as string[] };
+        // Site-only normalization has no recipient, so the normal MX behavior is zero lookups.
+        const outcome = await storeAll(deps.db, postings, deps.nowMs, {}, undefined, stored, label, holidays, { deadlineMs: deps.deadlineMs, clock });
+        stats.newPostings = stored.newPostings; s.postings += stored.postings; s.newPostings += stored.newPostings;
+        if (stored.errors.length) error('store_failed');
+        if (outcome.timedOut) stop('deadline');
         break;
       }
-      s.runs++;
-      // No incrementalMode: live-tested 2026-11-29, it makes Wuzzuf ignore maxResults (43 items for 10, 334 for 30).
-      // Repeats are merged by the store's source id; maxTotalChargeUsd caps the bill at the reserved worst case.
-      const input = task.site === 'wuzzuf'
-        ? { query: task.query, country: 'EG', maxResults, includeDetails: false }
-        : { startUrls: task.startUrls, country: 'EG', maxResults,
-          includeDetails: true, datePosted: 'past-week', sortBy: 'date' };
-      const result = await runApifyActor(APIFY_SITES[site].actor, input, {
-        token: env.SANAD_APIFY_TOKEN!, baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl, maxChargeMicroUsd: worstCase, maxItems: maxResults,
-        timeoutMs: Math.min(deps.timeoutMs ?? APIFY_TIMEOUT_MS, deps.deadlineMs === undefined ? Infinity : Math.max(1, deps.deadlineMs - clock() - 10_000)) });
-      // Prefer the platform's last reported bill; otherwise retain the worst case on ambiguous failures.
-      // Never trust the actor's own limit: keep at most maxResults items, and Apify stops billing at the worst case.
-      if (result.items.length > maxResults) result.items = result.items.slice(0, maxResults);
-      // Never record less than the items we kept imply; Apify's maxTotalChargeUsd bounds both at worstCase.
-      const estimate = result.ok ? apifyCost(site, result.items.length) : 0;
-      const actual = result.chargedMicroUsd !== undefined ? Math.min(Math.max(result.chargedMicroUsd, estimate), worstCase)
-        : result.ok ? Math.min(estimate, worstCase) : null;
-      if (!await budget.settle(deps.db, { api: 'apify', period: reservation.period!, attemptId, actual })) error('settle_failed');
-      s.spentMicroUsd += actual ?? worstCase;
-      s.items += result.items.length; stats.items = result.items.length;
-      if (!result.ok) { error(result.error ?? 'actor_failed'); continue; }
-      if (result.runStatus && result.runStatus !== 'SUCCEEDED' && result.items.length === 0) {
-        error(`run_${result.runStatus.toLowerCase()}`);
-      }
-      const mapper = site === 'wuzzuf' ? wuzzufItemToPosting : baytItemToPosting;
-      const postings = result.items.flatMap(item => { const raw = mapper(item, deps.nowMs); return raw ? [normalizePosting(raw)] : []; });
-      const stored = { postings: 0, newPostings: 0, byDisposition: {}, errors: [] as string[] };
-      // Site-only normalization has no recipient, so the normal MX behavior is zero lookups.
-      const outcome = await storeAll(deps.db, postings, deps.nowMs, {}, undefined, stored, label, holidays, { deadlineMs: deps.deadlineMs, clock });
-      stats.newPostings = stored.newPostings; s.postings += stored.postings; s.newPostings += stored.newPostings;
-      if (stored.errors.length) error('store_failed');
-      if (outcome.timedOut) stop('deadline');
     }
   }));
   return s;

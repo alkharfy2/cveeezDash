@@ -9,6 +9,7 @@
 /** The whole run must finish well inside cron.sh's 600 s curl limit (review P14). */
 export const RUN_BUDGET_MS = 240_000;
 import { recordSourceRun } from '../ops/source-alerts';
+import { jsearchCaps, jsearchKeys } from '../sources/keyring';
 
 export type SanadRunResult =
   | { ok: true; skipped: 'disabled' | 'not_a_working_day' | 'busy' }
@@ -56,11 +57,9 @@ export async function runSanadCollection(opts: { manual?: boolean } = {}): Promi
   running = true;
   try {
     const { collectSeed, collectTelegram } = await import('@/lib/sanad/jobs/collect');
-    const { DEFAULT_CAPS } = await import('@/lib/sanad/budget/ledger');
     const deadlineMs = startedAt + RUN_BUDGET_MS;
-    const capEnv = Number(process.env.SANAD_JSEARCH_MONTHLY_CAP);
-    const caps = Number.isInteger(capEnv) && capEnv >= 0 ? { ...DEFAULT_CAPS.jsearch, total: capEnv } : DEFAULT_CAPS.jsearch;
-    const apiKey = process.env.JSEARCH_API_KEY?.trim() ?? '';
+    const apiKeys = jsearchKeys(process.env);
+    const caps = jsearchCaps(process.env, apiKeys);
 
     // Telegram first: free, quick, and independent of the paid provider.
     const telegram = await collectTelegram({ db, nowMs: now, deadlineMs, holidays }).catch(async () => {
@@ -69,7 +68,7 @@ export async function runSanadCollection(opts: { manual?: boolean } = {}): Promi
     });
     let jsearch;
     try {
-      jsearch = apiKey ? await collectSeed({ db, nowMs: now, apiKey, caps, deadlineMs, holidays }) : { skipped: 'no_key' };
+      jsearch = apiKeys.length ? await collectSeed({ db, nowMs: now, apiKeys, caps, deadlineMs, holidays }) : { skipped: 'no_key' };
     } catch {
       const result: SanadRunResult = { ok: false, partial: true, error: 'seed_collection_failed', ms: Date.now() - startedAt, telegram, jsearch: { error: 'collection_failed' } };
       await saveCollectionRunReport(db, result, now);

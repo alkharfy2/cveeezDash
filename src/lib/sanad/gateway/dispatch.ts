@@ -2,7 +2,7 @@ import { reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
 import { randomUUID } from 'node:crypto';
 import { FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
 import { liveDeliveryEnabled, type SanadRuntime } from '../config';
-import { dogfoodMode, isDogfoodConversation } from '../dogfood';
+import { dogfoodMode, isDogfoodConversation, isStaffTester } from '../dogfood';
 import { sanadIdKey } from '../funnel/ids';
 import { sanadLog } from '../redact';
 import { gatewaySendAddress } from '@/lib/gateway/normalize';
@@ -233,7 +233,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           }
           const result = await db.runTransaction(async tx => {
             const conversation = (await tx.get(gatewayFor(entry))).data();
-            const staff = dogfoodMode(env) && !!conversation && isDogfoodConversation(conversation, env);
+            const staff = !!conversation && isStaffTester(conversation, env);
             const delivery = entry.digestId || entry.summaryId || entry.masterReminderId || entry.kitApplicationId;
             // Reuse this transaction read for reminder validation as well as the live-delivery gate.
             const subscription = entry.masterReminderId || (delivery && env.NODE_ENV === 'production' && !staff && liveDeliveryEnabled(env))
@@ -255,7 +255,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             if (!reason && stopAt !== null && triggerAtMs <= stopAt && entry.control !== 'stop') reason = 'stopped';
             if (!reason && erasedAt !== null && triggerAtMs <= erasedAt && entry.control !== 'erasure') reason = 'erased';
             if (!reason && conversation?.optedOut === true && stopAt === null) reason = 'opted_out';
-            if (!reason && dogfoodMode(env) && !staff) reason = 'dogfood_not_staff';
+            if (!reason && dogfoodMode(env) && !isDogfoodConversation(conversation!, env)) reason = 'dogfood_not_staff';
             if (!reason && entry.document && documentSubjectId !== undefined) {
               const [conv, file, subject] = await Promise.all([
                 tx.get(db.collection('sanad_conversations').doc(entry.convId)),

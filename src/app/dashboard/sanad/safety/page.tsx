@@ -15,7 +15,7 @@ const reasons: [KillReason, string][] = [['complaint', 'شكوى'], ['quality', 
   ['safety', 'أمان'], ['other', 'سبب تاني']];
 const LEAVE_DRY_WORDS = 'إرسال حقيقي';
 type Customer = SafetyAdminView['customers'][number];
-type SafetyView = SafetyAdminView & { dogfood: { enabled: boolean; count: number } };
+type SafetyView = SafetyAdminView & { dogfood: { enabled: boolean; count: number }; staffTesters?: { count: number } };
 function customerLabel(c: Customer['customer']) {
   return c.kind === 'sim' ? `محاكاة: ${c.label}` : `بوابة: ${c.gatewayConversationId ?? 'محادثة'} · ${c.session ?? '—'}`;
 }
@@ -62,7 +62,7 @@ export default function SanadSafetyPage() {
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {busy && <p role="status">جاري التحميل…</p>}
     {data && c && <>
-      <p className="text-sm">تجربة الفريق بس: {data.dogfood.enabled ? 'شغّالة' : 'مقفولة'} · عدد معرّفات الفريق: {data.dogfood.count}</p>
+      <p className="text-sm">تجربة الفريق بس: {data.dogfood.enabled ? 'شغّالة' : 'مقفولة'} · عدد معرّفات الفريق: {data.dogfood.count} · أرقام الفريق اللي بتفضل تستلم قوايم تجربة بعد التشغيل: {data.staffTesters?.count ?? 0}</p>
       <div className="grid grid-cols-1 gap-4 min-[900px]:grid-cols-2">
         <Card><CardHeader><CardTitle>إيقاف الطوارئ (سند كله)</CardTitle></CardHeader><CardContent className="space-y-3">
           <div className="flex flex-wrap gap-2">

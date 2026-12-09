@@ -4,7 +4,7 @@ import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { sanadLog } from '@/lib/sanad/redact';
 import { safetyAdminView } from '@/lib/sanad/safety/admin';
-import { dogfoodSummary } from '@/lib/sanad/dogfood';
+import { dogfoodSummary, staffTesterSummary } from '@/lib/sanad/dogfood';
 import { KILL_REASONS, RUNTIME_SWITCHES, setCustomerKill, setRuntimeSwitch } from '@/lib/sanad/safety/kill';
 
 export const dynamic = 'force-dynamic';
@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
-    return NextResponse.json({ ...await safetyAdminView(getAdminDb()), dogfood: dogfoodSummary() },
+    return NextResponse.json({ ...await safetyAdminView(getAdminDb()), dogfood: dogfoodSummary(), staffTesters: staffTesterSummary() },
       { headers: { 'Cache-Control': 'no-store' } });
   }
   catch { return failure(); }

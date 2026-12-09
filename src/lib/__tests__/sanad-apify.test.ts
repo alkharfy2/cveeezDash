@@ -7,6 +7,7 @@ import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
 import { MAX_POST_CHARS } from '../sanad/jobs/parse';
 import { EMPTY_LEDGER, evaluateReserve, evaluateSettle, type BudgetCaps } from '../sanad/budget/ledger';
 import { SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
+import { keyId } from '../sanad/sources/keyring';
 import { APIFY_NOW as NOW, WUZZUF_ITEM as W, BAYT_ITEM as B } from './fixtures/sanad/apify';
 
 const env = { SANAD_ENABLED: 'true', SANAD_APIFY_ENABLED: 'true', SANAD_APIFY_TOKEN: 'fake-apify-secret' };
@@ -133,10 +134,19 @@ async function main() {
   });
   assert.equal(success.ok, true); assert.deepEqual(success.items, [W]); assert.equal(requests, 2);
   assert.equal(success.runStatus, 'SUCCEEDED');
-  for (const [status, error] of [[401, 'unauthorized'], [403, 'unauthorized'], [429, 'rate_limited'], [500, 'http_error']] as const) {
+  // A refused run start (bad token, no credit, plan limit) creates no run: the caller may rotate to another token.
+  for (const [status, error] of [[401, 'token_rejected'], [402, 'token_rejected'], [403, 'token_rejected'], [429, 'rate_limited'], [500, 'http_error']] as const) {
     const r = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
       fetchImpl: async () => new Response('SECRET_ITEM_SENTINEL', { status }) });
-    assert.equal(r.error, error); assert.equal(r.status, status); assert(!JSON.stringify(r).includes('SENTINEL'));
+    assert.equal(r.error, error); assert.equal(r.status, status); assert.equal(r.started, false);
+    assert(!JSON.stringify(r).includes('SENTINEL'));
+  }
+  // Once a run exists, an auth failure on its dataset keeps the old mapping and reports the run as started.
+  for (const status of [401, 403]) {
+    let calls = 0;
+    const r = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
+      fetchImpl: async () => ++calls === 1 ? runResponse() : new Response('SECRET_ITEM_SENTINEL', { status }) });
+    assert.equal(r.error, 'unauthorized'); assert.equal(r.started, true); assert.equal(calls, 2);
   }
   assert.equal((await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
     fetchImpl: async () => Response.json({ not: 'an array' }) })).error, 'bad_response');
@@ -204,7 +214,11 @@ async function main() {
     '/v2/actor-runs/run1/abort', '/v2/datasets/dataset1/items']);
   console.log('✓ Bearer-only async transport, immediate success, sanitized HTTP/network/shape errors, timeout and invalid request');
 
-  assert.deepEqual(apifyCaps({}), { total: 4_500_000, freePool: 0, anchorDay: 28 });
+  assert.deepEqual(apifyCaps({}), { total: 4_500_000, freePool: 0, anchorDay: 28, providerCaps: {} });
+  assert.deepEqual(apifyCaps({ SANAD_APIFY_TOKENS: 'a, b', SANAD_APIFY_TOKEN: 'c' }), { total: 13_500_000, freePool: 0, anchorDay: 28,
+    providerCaps: { [keyId('a')]: 4_500_000, [keyId('b')]: 4_500_000, [keyId('c')]: 4_500_000 } });
+  assert.equal(apifyConfigured({ SANAD_APIFY_ENABLED: 'true', SANAD_APIFY_TOKENS: ' , ' }), false);
+  assert.equal(apifyConfigured({ SANAD_APIFY_ENABLED: 'true', SANAD_APIFY_TOKENS: 'a' }), true);
   assert.equal(apifyCaps({ SANAD_APIFY_MONTHLY_CAP_USD: '0.03456' }).total, 34_560);
   for (const cap of ['0', '-1', 'NaN', 'Infinity', 'garbage']) assert.equal(apifyCaps({ SANAD_APIFY_MONTHLY_CAP_USD: cap }).total, 0);
   assert.equal(apifyCost('wuzzuf', 40), 45_000); assert.equal(apifyCost('bayt', 40), 40_100);
@@ -388,6 +402,73 @@ async function main() {
     clock: () => NOW, deadlineMs: NOW + 1000 });
   assert.equal(deadline.runs, 0); assert.deepEqual(deadline.errors, ['deadline']);
   console.log('✓ cap refusal stops requests, ambiguous bills stay reserved as spend, disabled/kill/deadline gates');
+
+  // Token rotation: a refused or capped account hands the same task to the next token.
+  const rotEnv = { SANAD_ENABLED: 'true', SANAD_APIFY_ENABLED: 'true', SANAD_APIFY_TOKENS: 'synthetic-tok-first,synthetic-tok-second' };
+  const [first, second] = ['synthetic-tok-first', 'synthetic-tok-second'].map(keyId);
+  const startCost = apifyCost('bayt', 0) + 10 * apifyCost('wuzzuf', 0);
+  for (const test of [
+    { name: 'first token refused at start', reject: ['synthetic-tok-first'], capFirst: false, runs: 11, firstHits: [1, 3] },
+    { name: 'first token at its provider cap', reject: [], capFirst: true, runs: 11, firstHits: [0, 0] },
+    { name: 'every token refused', reject: ['synthetic-tok-first', 'synthetic-tok-second'], capFirst: false, runs: 0, firstHits: [1, 3] },
+  ]) {
+    let state = { ...EMPTY_LEDGER };
+    const reservations = new Map<string, { amount: number; provider?: string }>();
+    const actuals: (number | null)[] = [];
+    const budget: NonNullable<ApifyCollectDeps['budget']> = {
+      reserve: async (_db, req) => {
+        assert.match(req.provider!, /^k_[a-f0-9]{10}$/);
+        const decision = evaluateReserve(state, req.amount, req.pool, req.caps!, req.provider);
+        if (decision.next) { state = decision.next; reservations.set(req.attemptId, { amount: req.amount, provider: req.provider }); }
+        return { ...decision, period: '2026-11-28' };
+      },
+      settle: async (_db, req) => {
+        const r = reservations.get(req.attemptId); assert(r, test.name); reservations.delete(req.attemptId);
+        state = evaluateSettle(state, r.amount, 'paid', req.actual, r.provider); actuals.push(req.actual);
+        return true;
+      },
+    };
+    const caps = apifyCaps(rotEnv);
+    if (test.capFirst) caps.providerCaps![first] = 0;
+    const starts: string[] = [];
+    let nextRun = 0;
+    const summary = await collectApify({ db, env: rotEnv, nowMs: NOW, holidays: new Set(), baseUrl, readRuntime: runtime, budget, caps,
+      fetchImpl: async (url, init) => {
+        const token = new Headers(init?.headers).get('Authorization')!.replace(/^Bearer /, '');
+        const parsed = new URL(String(url));
+        if (parsed.pathname.endsWith('/runs')) {
+          starts.push(token);
+          if (test.reject.includes(token)) return new Response('not enough usage', { status: 402 });
+          const id = `run${++nextRun}`;
+          return runResponse('SUCCEEDED', { id, defaultDatasetId: id, usageTotalUsd: 0 });
+        }
+        assert.equal(token, 'synthetic-tok-second', test.name);
+        return Response.json([]);
+      } });
+    const firstHits = starts.filter(t => t === 'synthetic-tok-first').length;
+    assert(firstHits >= test.firstHits[0] && firstHits <= test.firstHits[1], `${test.name}: ${firstHits} first-token starts`);
+    assert.equal(summary.runs, test.runs, test.name);
+    assert.equal(reservations.size, 0, `${test.name}: every reservation settled`);
+    assert.equal(state.reserved, 0, test.name);
+    const json = JSON.stringify(summary);
+    assert(!json.includes('synthetic-tok'), `${test.name}: tokens stay out of the summary`);
+    assert.deepEqual(summary.tokens.map(t => t.id), [first, second]);
+    if (test.runs) {
+      assert.deepEqual(summary.errors, [], test.name);
+      assert.equal(starts.filter(t => t === 'synthetic-tok-second').length, 11, test.name);
+      assert.equal(summary.tokens[0].state, test.capFirst ? 'capped' : 'rejected');
+      assert.deepEqual([summary.tokens[1].state, summary.tokens[1].runs], ['ok', 11]);
+      assert.equal(state.providers?.[second]?.spent, startCost, test.name);
+      assert.equal(state.providers?.[first]?.spent ?? 0, 0, `${test.name}: a refused start is never billed`);
+      assert.equal(state.spent, startCost, test.name);
+    } else {
+      assert.equal(summary.capReached, true);
+      assert(summary.errors.some(e => e.endsWith('token_rejected')), json);
+      assert.deepEqual(summary.tokens.map(t => t.state), ['rejected', 'rejected']);
+      assert.equal(state.spent, 0); assert(actuals.every(a => a === 0));
+    }
+  }
+  console.log('✓ Apify tokens rotate on refused/capped accounts, retry the same task, bill only the token that ran, and stay opaque');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

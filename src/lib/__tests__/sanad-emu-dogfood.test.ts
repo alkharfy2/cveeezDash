@@ -156,6 +156,29 @@ async function main() {
       assert.equal((await item.data()).reason, 'runtime_dry');
     });
   }
+  for (const test of [
+    { name: 'listed tester after go-live', on: true, listed: true, dogfood: false, status: 'sent' },
+    { name: 'listed tester with live OFF', on: false, listed: true, dogfood: false, status: 'dry_run' },
+    { name: 'unlisted test subscription after go-live', on: true, listed: false, dogfood: false, status: 'dry_run' },
+    { name: 'tester-only number cannot pass dogfood lock', on: true, listed: true, dogfood: true, status: 'cancelled' },
+  ]) {
+    await scenario(`staff tester delivery: ${test.name}`, async db => {
+      const f = await dispatcher(db);
+      f.env.SANAD_DOGFOOD_IDS = test.dogfood ? phone : '';
+      f.env.SANAD_STAFF_TESTER_IDS = '201999999999';
+      f.env.SANAD_LIVE_DELIVERY = test.on ? 'true' : 'false';
+      const item = await f.seed(false, 'digest', test.listed ? {} : { clientPhone: '201888888888' });
+      const sub = db.doc(`sanad_subscriptions/${item.id}`);
+      await sub.set({ status: 'active', test: true, endsAtMs: nowMs + 60_000 });
+      const result = await item.run(), data = await item.data();
+      assert.equal(data.status, test.status);
+      assert.equal(result.sent, test.status === 'sent' ? 1 : 0);
+      assert.equal(result.dryRun, test.status === 'dry_run' ? 1 : 0);
+      assert.equal(f.sent.length, test.status === 'sent' ? 1 : 0);
+      if (test.dogfood) assert.equal(data.reason, 'dogfood_not_staff');
+      assert.equal((await sub.get()).data()!.test, true);
+    });
+  }
   await scenario('dogfood activation is forced test with no sale, seat or guarantee; empty env preserves live activation', async db => {
     const env = { ...baseEnv }, blobStore = memoryBlobStore(); let sales = 0;
     await db.doc('sanad_config/plans').set(DEFAULT_SANAD_PLANS);
