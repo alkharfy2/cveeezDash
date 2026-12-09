@@ -12,8 +12,9 @@ export const apifyCost = (site: ApifySite, items: number) => APIFY_SITES[site].s
 
 export interface ApifyResult {
   ok: boolean;
+  started: boolean;
   items: unknown[];
-  error?: 'invalid_request' | 'unauthorized' | 'rate_limited' | 'http_error' | 'bad_response' | 'timeout' | 'network';
+  error?: 'token_rejected' | 'invalid_request' | 'unauthorized' | 'rate_limited' | 'http_error' | 'bad_response' | 'timeout' | 'network';
   status?: number;
   runStatus?: string;
   chargedMicroUsd?: number;
@@ -30,7 +31,8 @@ export async function runApifyActor(actor: string, input: Record<string, unknown
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ctrl = new AbortController();
   let run: { id: string; status: string; defaultDatasetId: string; usageTotalUsd?: number } | undefined;
-  const metadata = () => ({ runStatus: run?.status,
+  let started = false;
+  const metadata = () => ({ started, runStatus: run?.status,
     ...(typeof run?.usageTotalUsd === 'number' && Number.isFinite(run.usageTotalUsd) && run.usageTotalUsd >= 0
       ? { chargedMicroUsd: Math.round(run.usageTotalUsd * 1_000_000) } : {}) });
   const arm = (ms: number) => {
@@ -42,18 +44,18 @@ export async function runApifyActor(actor: string, input: Record<string, unknown
   try {
     const timeoutMs = deps.timeoutMs ?? APIFY_TIMEOUT_MS;
     if (!deps.token.trim() || !/^[\w-]+~[\w-]+$/.test(actor) || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      return { ok: false, items: [], error: 'invalid_request' };
+      return { ok: false, started, items: [], error: 'invalid_request' };
     }
     const base = (deps.baseUrl ?? 'https://api.apify.com').replace(/\/+$/, '');
     const url = new URL(`${base}/v2/acts/${actor}/runs`);
     // Injectable origins must not carry credentials or pre-existing query parameters.
-    if (url.username || url.password || url.search || url.hash) return { ok: false, items: [], error: 'invalid_request' };
+    if (url.username || url.password || url.search || url.hash) return { ok: false, started, items: [], error: 'invalid_request' };
     if (deps.maxItems !== undefined && (!Number.isSafeInteger(deps.maxItems) || deps.maxItems <= 0)) {
-      return { ok: false, items: [], error: 'invalid_request' };
+      return { ok: false, started, items: [], error: 'invalid_request' };
     }
     url.searchParams.set('timeout', String(Math.max(1, Math.ceil(timeoutMs / 1000))));
     if (deps.maxChargeMicroUsd !== undefined) {
-      if (!Number.isSafeInteger(deps.maxChargeMicroUsd) || deps.maxChargeMicroUsd <= 0) return { ok: false, items: [], error: 'invalid_request' };
+      if (!Number.isSafeInteger(deps.maxChargeMicroUsd) || deps.maxChargeMicroUsd <= 0) return { ok: false, started, items: [], error: 'invalid_request' };
       url.searchParams.set('maxTotalChargeUsd', (deps.maxChargeMicroUsd / 1_000_000).toFixed(6));
     }
     const deadline = Date.now() + timeoutMs;
@@ -76,6 +78,7 @@ export async function runApifyActor(actor: string, input: Record<string, unknown
       const body = await readJson(res);
       const data = body?.data;
       const validId = (id: unknown) => typeof id === 'string' && /^[A-Za-z0-9]{1,64}$/.test(id);
+      if (validId(data?.id)) started = true;
       if (!data || !validId(data.id) || !validId(data.defaultDatasetId)
         || !['READY', 'RUNNING', 'TIMING-OUT', 'ABORTING', 'SUCCEEDED', 'FAILED', 'ABORTED', 'TIMED-OUT'].includes(data.status)) return false;
       run = { id: data.id, status: data.status, defaultDatasetId: data.defaultDatasetId, usageTotalUsd: data.usageTotalUsd };
@@ -86,8 +89,9 @@ export async function runApifyActor(actor: string, input: Record<string, unknown
     const res = await request(url, {
       method: 'POST', body: JSON.stringify(input),
     });
+    if ([401, 402, 403].includes(res.status)) return { ok: false, started: false, items: [], error: 'token_rejected', status: res.status };
     if (!res.ok) return httpError(res);
-    if (!await readRun(res)) return { ok: false, items: [], error: 'bad_response', status: res.status };
+    if (!await readRun(res)) return { ok: false, started, items: [], error: 'bad_response', status: res.status };
     while (!terminal() && remaining() > reserveMs) {
       arm(remaining() - reserveMs);
       const pollUrl = new URL(`${base}/v2/actor-runs/${run!.id}`);

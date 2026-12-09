@@ -2,6 +2,7 @@ import { readSanadPlans, priceTextAr, paymentInstructionsTextAr } from '../plans
 import type { FreePreviewLimits } from '../plans/types';
 import type { Firestore } from 'firebase-admin/firestore';
 import { DEFAULT_CAPS, type BudgetPool } from '../budget/ledger';
+import { jsearchCaps, jsearchKeys } from '../sources/keyring';
 import { getSanadLlmProviders, getSanadTranscribers } from '../llm/providers';
 import { transcribeAudio, type SanadLlmProvider, type SanadTranscriber } from '../llm/types';
 import type { SanadBlobStore } from '../storage/blob-store';
@@ -57,10 +58,10 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
   const transcribersFor = (pool: BudgetPool, limits?: FreePreviewLimits) => ctx.llm
     ? ctx.llm.transcribersFor(pool) : getSanadTranscribers(env, budgetFor(pool, limits));
   const readFile = async (id: string) => (await readFileForSubject({ db, store: blobStore }, id, subjectId))?.bytes ?? null;
-  const capEnv = Number(env.SANAD_JSEARCH_MONTHLY_CAP);
-  const search = ctx.search === null ? undefined : ctx.search ?? (env.JSEARCH_API_KEY?.trim() ? {
-    apiKey: env.JSEARCH_API_KEY.trim(), deadlineMs: nowMs + 60_000,
-    caps: Number.isInteger(capEnv) && capEnv >= 0 ? { ...DEFAULT_CAPS.jsearch, total: capEnv } : DEFAULT_CAPS.jsearch,
+  const apiKeys = jsearchKeys(env);
+  const search = ctx.search === null ? undefined : ctx.search ?? (apiKeys.length ? {
+    apiKeys, deadlineMs: nowMs + 60_000,
+    caps: jsearchCaps(env, apiKeys),
   } : undefined);
   return {
     async controlQuestionDelivered(pending, atMs, quotedRef) {

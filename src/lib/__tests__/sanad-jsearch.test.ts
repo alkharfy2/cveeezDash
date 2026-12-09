@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { fetchJSearch, mapJSearchJob } from '../sanad/sources/jsearch';
+import { fetchJSearch, fetchJSearchUsage, mapJSearchJob } from '../sanad/sources/jsearch';
 import { buildJSearchParams } from '../sanad/jobs/roles';
 import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
 import { deobfuscateEmails } from '../sanad/jobs/deobfuscate';
@@ -15,6 +15,18 @@ const FIXTURE = readFileSync(join(process.cwd(), 'src/lib/__tests__/fixtures/san
 const NOW = Date.parse('2026-11-22T10:00:00+02:00'); // a Sunday
 
 async function main() {
+  const probes: string[] = [];
+  for (const [apiKey, remaining] of [['rotation-first', 0], ['rotation-second', 5], ['rotation-unknown', null]] as const) {
+    const usage = await fetchJSearchUsage({ apiKey, fetchImpl: async (url, init) => {
+      assert.equal(new URL(String(url)).pathname, '/usage');
+      probes.push(new Headers(init?.headers).get('x-api-key')!);
+      return remaining === null ? new Response('private error', { status: 503 })
+        : Response.json({ data: { quotas: [{ name: 'Requests', remaining }] } });
+    } });
+    assert.deepEqual(usage, remaining === null ? null : { remaining, periodEnd: null });
+    assert(!JSON.stringify(usage).includes(apiKey));
+  }
+  assert.deepEqual(probes, ['rotation-first', 'rotation-second', 'rotation-unknown']);
   const seen: { path: string; query: Record<string, string>; key: string | undefined }[] = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const u = new URL(req.url ?? '/', 'http://127.0.0.1');

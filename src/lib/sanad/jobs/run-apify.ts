@@ -3,6 +3,7 @@ import { readSanadRuntimeFresh } from '../config';
 import { apifyCaps, apifyConfigured, collectApify, type ApifySummary } from './collect-apify';
 import { periodKey } from '../budget/ledger';
 import { recordSourceRun } from '../ops/source-alerts';
+import { apifyTokens } from '../sources/keyring';
 
 export const APIFY_RUN_BUDGET_MS = 240_000;
 
@@ -68,6 +69,7 @@ export async function readApifySupplyStatus(db: Firestore, nowMs: number) {
   const money = ledger.data();
   return {
     enabled: apifyConfigured() && runtime.enabled,
+    tokens: apifyTokens(process.env).length,
     lastRunAtMs: typeof run?.atMs === 'number' ? run.atMs : null,
     newPostings: typeof run?.summary?.newPostings === 'number' ? run.summary.newPostings : 0,
     spentMicroUsd: typeof money?.spent === 'number' ? money.spent : 0,

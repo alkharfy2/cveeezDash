@@ -22,7 +22,7 @@ export interface PreviewDeps {
   /** Read stored identity before permitting simulator-only public supply. */
   convId?: string;
   /** JSearch top-up for missing (role, city) pairs; omitted → cache only. */
-  search?: { apiKey: string; baseUrl?: string; fetchImpl?: typeof fetch; caps?: BudgetCaps; deadlineMs?: number };
+  search?: { apiKeys: string[]; baseUrl?: string; fetchImpl?: typeof fetch; caps?: BudgetCaps; deadlineMs?: number };
 }
 
 const ELIGIBLE = ['email_auto', 'email_needs_approval', 'kit'];
@@ -59,7 +59,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   if (ranked.length < 3 && deps.search && cityId) {
     try {
       const summary = await collectSeed({
-        db, nowMs, apiKey: deps.search.apiKey, baseUrl: deps.search.baseUrl, fetchImpl: deps.search.fetchImpl,
+        db, nowMs, apiKeys: deps.search.apiKeys, baseUrl: deps.search.baseUrl, fetchImpl: deps.search.fetchImpl,
         caps: deps.search.caps, deadlineMs: deps.search.deadlineMs, pool: deps.pool,
         seed: profile.roleIds.map((roleId) => ({ roleId, cityId })), window: 'today', owner: `preview-${nowMs}`,
       });

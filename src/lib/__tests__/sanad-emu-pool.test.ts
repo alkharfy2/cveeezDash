@@ -15,6 +15,7 @@ import { buildSupplyReport } from '../sanad/jobs/report';
 import { readSanadHolidays, SANAD_HOLIDAYS_DOC } from '../sanad/alloc/config';
 import { businessYmd } from '../tz';
 import { periodKey } from '../sanad/budget/ledger';
+import { jsearchCaps, keyId } from '../sanad/sources/keyring';
 import { normalizePosting } from '../sanad/jobs/normalize';
 import type { RawPosting } from '../sanad/sources/types';
 
@@ -433,6 +434,74 @@ async function main() {
     assert.deepEqual(emptyTelegram.diagnostics, ['EmptyPreview: empty_preview (200)']);
     assert.deepEqual([emptyTelegram.messages, emptyTelegram.postings, emptyTelegram.errors.length], [0, 0, 0]);
     console.log('✓ TEL-1: empty preview diagnostic survives in the collection summary');
+
+    const apiKeys = ['synthetic-rotation-first', 'synthetic-rotation-second'];
+    const rotationCaps = jsearchCaps({ SANAD_JSEARCH_MONTHLY_CAP: '5000' }, apiKeys);
+    const rotationCases = [
+      { name: 'skip exhausted', usage: [0, 5], hits: [1], fetched: 1, stopped: null },
+      { name: 'skip unknown', usage: [null, 5], hits: [1], fetched: 1, stopped: null },
+      { name: 'retry quota', usage: [5, 5], reject: 429, hits: [0, 1], fetched: 1, stopped: null },
+      { name: 'retry auth', usage: [5, 5], reject: 401, hits: [0, 1], fetched: 1, stopped: null },
+      { name: 'all probes exhausted', usage: [0, 0], hits: [], fetched: 0, stopped: 'provider_quota' },
+      { name: 'all probes unknown', usage: [null, null], hits: [], fetched: 0, stopped: 'provider_quota_unknown' },
+      { name: 'all reject quota', usage: [5, 5], reject: 429, rejectAll: true, hits: [0, 1], fetched: 0, stopped: 'quota_or_auth' },
+      { name: 'provider cap rotates', usage: [5, 5], capped: true, hits: [1], fetched: 1, stopped: null },
+      { name: 'probed allowance advances', usage: [1, 5], twoPairs: true, hits: [0, 1], fetched: 2, stopped: null },
+      { name: 'unchecked quota rotates', usage: [null, null], unchecked: true, reject: 429, hits: [0, 1], fetched: 1, stopped: null },
+    ] as const;
+    const rotationLogs: unknown[][] = [];
+    const originals = { info: console.info, warn: console.warn, error: console.error };
+    console.info = console.warn = console.error = (...args: unknown[]) => { rotationLogs.push(args); };
+    try {
+      for (const [index, test] of rotationCases.entries()) {
+        const at = NOW + (40 + index) * DAY;
+        const hits: { index: number; query: string }[] = [], probes: number[] = [];
+        const capped = 'capped' in test && test.capped;
+        const summary = await collectSeed({ db, nowMs: at, holidays: new Set(), apiKeys,
+          seed: 'twoPairs' in test ? seed : [seed[0]], mx: MX_OK,
+          checkProviderQuota: !('unchecked' in test && test.unchecked),
+          caps: { ...rotationCaps, providerCaps: { ...rotationCaps.providerCaps, ...(capped ? { [keyId(apiKeys[0])]: 0 } : {}) } },
+          fetchImpl: async (url, init) => {
+            const parsed = new URL(String(url));
+            const keyIndex = apiKeys.indexOf(new Headers(init?.headers).get('x-api-key')!);
+            assert(keyIndex >= 0);
+            if (parsed.pathname === '/usage') {
+              probes.push(keyIndex);
+              const remaining = test.usage[keyIndex];
+              return remaining === null ? new Response('unknown', { status: 503 })
+                : Response.json({ data: { quotas: [{ name: 'Requests', remaining }] } });
+            }
+            hits.push({ index: keyIndex, query: parsed.searchParams.get('query')! });
+            if ('reject' in test && (keyIndex === 0 || 'rejectAll' in test)) {
+              return new Response('quota exceeded', { status: test.reject });
+            }
+            return Response.json({ data: { jobs: [j1] } });
+          } });
+        assert.deepEqual(probes, 'unchecked' in test ? [] : [0, 1], test.name);
+        assert.deepEqual(hits.map(h => h.index), test.hits, test.name);
+        assert.equal(summary.stoppedBy, test.stopped, test.name);
+        assert.equal(summary.fetched, test.fetched, test.name);
+        assert.equal(summary.requests, test.hits.length);
+        assert.equal(summary.failed, test.stopped === 'quota_or_auth' ? 1 : 0);
+        assert.equal(summary.providerRemaining, 'unchecked' in test ? null
+          : test.stopped === 'provider_quota_unknown' ? null : test.usage.reduce<number>((sum, n) => sum + (n ?? 0), 0));
+        if (summary.fetched && 'reject' in test) assert.equal(hits[0].query, hits[1].query, 'retry the SAME pair');
+        const search = (await db.doc(`sanad_searches/${searchKey(seed[0].roleId, seed[0].cityId, 'today', businessYmd(at))}`).get()).data();
+        if (summary.fetched) { assert.equal(search?.state, 'complete'); assert.equal(search?.error, null); }
+        if (test.stopped === 'quota_or_auth') assert.equal(search?.state, 'failed');
+        for (const key of apiKeys) assert(!JSON.stringify(summary).includes(key));
+      }
+    } finally { Object.assign(console, originals); }
+    for (const key of apiKeys) assert(!JSON.stringify(rotationLogs).includes(key));
+    // Inspect every persisted field, including reservation subcollections and provider maps.
+    async function inspectDocs(collection: FirebaseFirestore.CollectionReference): Promise<void> {
+      for (const doc of (await collection.get()).docs) {
+        for (const key of apiKeys) assert(!JSON.stringify([doc.ref.path, doc.data()]).includes(key));
+        for (const child of await doc.ref.listCollections()) await inspectDocs(child);
+      }
+    }
+    for (const collection of await db.listCollections()) await inspectDocs(collection);
+    console.log('✓ JSearch rotates exhausted/unknown/rejected/capped keys, retries the same pair and stores only opaque ids');
 
   } finally {
     server.close();

@@ -9,6 +9,8 @@ import { apifyCost } from '../sanad/sources/apify';
 import { SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
 import { buildSupplyReport } from '../sanad/jobs/report';
 import { periodKey } from '../sanad/budget/ledger';
+import { apifyCaps } from '../sanad/jobs/collect-apify';
+import { keyId } from '../sanad/sources/keyring';
 import { saveApifyRunReport } from '../sanad/jobs/run-apify';
 import { APIFY_NOW as NOW, WUZZUF_ITEM, BAYT_ITEM } from './fixtures/sanad/apify';
 
@@ -18,11 +20,13 @@ async function main() {
   }
   const app = initializeApp({ projectId: `demo-sanad-apify-${Date.now()}` }, `sanad-emu-apify-${Date.now()}`);
   const db = getFirestore(app);
-  let requests = 0;
+  let requests = 0, refused = 0;
   const datasets = new Map<string, unknown[]>();
   const wuzzufQueries: string[] = []; let baytRequests = 0;
   const server = createServer(async (req, res) => {
     try {
+      // An account with no credit left: Apify refuses the run start before creating anything.
+      if (req.headers.authorization === 'Bearer synthetic-empty-token') { refused++; res.writeHead(402).end('not enough usage'); return; }
       requests++;
       assert.equal(req.headers.authorization, 'Bearer synthetic-apify-token');
       assert(!req.url!.includes('synthetic-apify-token'));
@@ -133,6 +137,26 @@ async function main() {
     const killed = await collectApify({ ...deps, caps: { ...deps.caps, total: total * 2 } });
     assert.equal(killed.runs, 0); assert.equal(requests, afterMid);
     console.log('✓ loopback Apify → KIT-only Firestore postings, exact paid ledger, public summary, exhausted cap and fresh kill');
+
+    // Rotation on the real ledger: the empty account is refused, the next token runs every task.
+    await db.doc('sanad_config/runtime').delete();
+    const rotNow = NOW + 40 * 86_400_000;
+    const rotEnv = { SANAD_ENABLED: 'true', SANAD_APIFY_ENABLED: 'true', SANAD_APIFY_TOKENS: 'synthetic-empty-token, synthetic-apify-token' };
+    const beforeRot = requests;
+    const rotated = await collectApify({ ...deps, env: rotEnv, nowMs: rotNow, caps: apifyCaps(rotEnv) });
+    assert.deepEqual(rotated.errors, []); assert.equal(rotated.runs, 11);
+    assert(refused >= 1 && refused <= 3, `refused starts: ${refused}`);
+    assert.equal(requests - beforeRot, 22);
+    assert.deepEqual(rotated.tokens.map(token => token.state), ['rejected', 'ok']);
+    const rotLedgerRef = db.doc(`sanad_budget/apify_${periodKey(rotNow, 28)}`);
+    const rotLedger = (await rotLedgerRef.get()).data()!;
+    assert.equal(rotLedger.spent, total); assert.equal(rotLedger.reserved, 0);
+    assert.equal(rotLedger.providers[keyId('synthetic-apify-token')].spent, total);
+    assert.equal(rotLedger.providers[keyId('synthetic-empty-token')].spent, 0);
+    const reservations = await rotLedgerRef.collection('reservations').get();
+    const persisted = JSON.stringify([rotLedger, reservations.docs.map(doc => [doc.id, doc.data()]), rotated]);
+    assert(!persisted.includes('synthetic-empty-token') && !persisted.includes('synthetic-apify-token'));
+    console.log('✓ Apify rotation on the real ledger: refused account settles 0, next token runs all tasks, ids only');
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await deleteApp(app);
