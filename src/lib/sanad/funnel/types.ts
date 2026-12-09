@@ -248,7 +248,9 @@ export interface FunnelState {
   cvSource: CvPart[] | null;
   master: { status: 'building' | 'awaiting' | 'editing' | 'approved' | 'failed'; version: number | null;
     hash: string | null; offered?: { version: number; hash: string; sentAtMs: number; messageRef?: string }; editRounds: number; failures: number;
-    pendingAdd?: AddGuideSection } | null;
+    pendingAdd?: AddGuideSection;
+    contactChecked?: boolean;
+    contactRequest?: { missing: ('email' | 'phone')[]; attempts: number; document: MasterDocument } } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
   /** Customer data, bounded like card edit rounds; replayed only into the first extracted master. */
@@ -330,7 +332,7 @@ export interface HandoffEvent {
 
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string } | ({ kind: 'document' } & MasterDocument);
-export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string; languageAsk?: string }
+export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string; languageAsk?: string; missingContact?: ('email' | 'phone')[] }
   | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable'; languageAsk?: string };
 
 export interface StepResult {

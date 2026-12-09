@@ -97,9 +97,9 @@ async function main() {
   const certBrief: JobBrief = { ...brief, keywords: { ...brief.keywords, certificateIds: ['pmp'] } };
   let trim = tailorFromMaster(stress, certBrief, { years: 2 });
   assert.equal(trim.years, 2); assert.equal(maxPagesFor(trim.years ?? null, stress, 0), 1);
-  assert.equal(trim.sections.experiences[0].bullets.length, 3); assert.equal(trim.sections.experiences[1].bullets.length, 6);
-  assert.equal(trim.sections.experiences[2].bullets.length, 6); assert.equal(trim.sections.experiences[3].bullets.length, 3);
-  assert.equal(trim.sections.headline, stress.sections.experiences[1].title, 'date recency wins despite source order');
+  assert.equal(trim.sections.experiences.find(x => x.id === 'x1')!.bullets.length, 3); assert.equal(trim.sections.experiences.find(x => x.id === 'x2')!.bullets.length, 6);
+  assert.equal(trim.sections.experiences.find(x => x.id === 'x3')!.bullets.length, 6); assert.equal(trim.sections.experiences.find(x => x.id === 'x4')!.bullets.length, 3);
+  assert.equal(trim.sections.headline, stress.sections.experiences.find(x => x.id === 'x2')!.title, 'date recency wins despite source order');
   assert.equal(trim.sections.summary.length, 3); assert.equal(trim.sections.skills.length, 20); assert.equal(trim.sections.courses.length, 8);
   const text = (id: string) => stress.clauses.find(c => c.id === id)!.text;
   assert.deepEqual(trim.sections.skills.slice(0, 2).map(text), ['AutoCAD', 'Microsoft Excel']);
@@ -111,7 +111,7 @@ async function main() {
       assert(trim.dropped.some(d => d.clauseId === id && d.reason === 'cap'));
   assert.deepEqual(stress.sections.activities.map(x => x.id), Array.from({ length: 10 }, (_, i) => `a${i + 1}`), 'master activity order immutable');
   assert(trim.dropped.length > 0); assert(trim.dropped.every(d => d.reason === 'cap' && !selectedClauseIds(trim.sections).includes(d.clauseId)));
-  assert.deepEqual(trim.sections.experiences[0].bullets.slice(0, 2).map(text), ['AutoCAD first bullet.', 'AutoCAD second bullet.']);
+  assert.deepEqual(trim.sections.experiences.find(x => x.id === 'x1')!.bullets.slice(0, 2).map(text), ['AutoCAD first bullet.', 'AutoCAD second bullet.']);
   const mapped = selectionToCvV2(stress, trim.sections, trim.lang, { certificationsBeforeEducation: trim.certificationsBeforeEducation });
   assert(trim.certificationsBeforeEducation);
   assert(mapped.document.blocks.find(b => b.type === 'certifications')!.order < mapped.document.blocks.find(b => b.type === 'education')!.order);

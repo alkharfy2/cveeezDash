@@ -20,6 +20,19 @@ export function validContact(kind: ClauseKind, text: string): boolean {
   }
   return true;
 }
+/** Only identifiers supplied in this reply; never infer a phone from the chat address. */
+export function parseContactDetails(text: string): { email?: string; phone?: string; rest: string } {
+  let rest = text;
+  const emails = [...text.matchAll(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/giu)]
+    .map(m => m[0]).filter(v => validContact('email', v));
+  const phoneSource = emails.reduce((source, email) => source.replaceAll(email, ' '), text);
+  const phones = [...phoneSource.matchAll(/(?<![\p{L}\p{N}])(?:\+?[2٢۲][\s().-]*[0٠۰]|[0٠۰])[\s().-]*[1١۱][\s().-]*[0125٠١٢٥۰۱۲۵](?:[\s().-]*[0-9٠-٩۰-۹]){8}(?![\p{L}\p{N}])/gu)]
+    .map(m => m[0]).filter(v => validContact('phone', v));
+  const email = new Set(emails).size === 1 ? emails[0] : undefined;
+  const phone = new Set(phones).size === 1 ? phones[0] : undefined;
+  for (const value of [email, phone]) if (value) rest = rest.replaceAll(value, ' ');
+  return { ...(email ? { email } : {}), ...(phone ? { phone } : {}), rest };
+}
 export function makeClause(id: string, kind: ClauseKind, raw: string | null, origin: Clause['origin'],
   check: (text: string) => boolean | null): Clause | null {
   const full = collapseText(raw ?? '');
@@ -47,6 +60,13 @@ export function dominantClauseLang(clauses: Clause[]): MasterCv['lang'] {
 export function finishMaster(master: MasterCv): MasterCv {
   master.sections.activities ??= [];
   refreshDates(master);
+  // Stable ties retain source order, including wholly undated items at the end.
+  master.sections.experiences.sort((a, b) => {
+    const dated = (x: typeof a) => !!(x.start || x.end);
+    if (dated(a) !== dated(b)) return dated(a) ? -1 : 1;
+    const end = (x: typeof a) => x.end === 'present' ? '9999-99' : x.end ?? '';
+    return end(b).localeCompare(end(a)) || (b.start ?? '').localeCompare(a.start ?? '');
+  });
   master.lang = dominantClauseLang(master.clauses);
   master.reviewReasons = [
     ...(master.source.truncated ? ['truncated_intake' as const] : []),
@@ -108,7 +128,10 @@ export function validateMaster(master: MasterCv): string[] {
   if (new Set(items.map(x => x.id)).size !== items.length) problems.push('items:duplicate');
   if (!master.sections.name && !master.sections.experiences.length && !master.sections.education.length) problems.push('empty');
   const expected = finishMaster(structuredClone(master));
-  if (expected.hash !== master.hash) problems.push('hash');
+  // Validate derived dates too, while preserving legacy order/hash/approval until a new version is made.
+  const originalOrder = new Map(master.sections.experiences.map((x, i) => [x.id, i]));
+  expected.sections.experiences.sort((a, b) => originalOrder.get(a.id)! - originalOrder.get(b.id)!);
+  if (masterHash(expected) !== master.hash) problems.push('hash');
   if (expected.lang !== master.lang) problems.push('lang');
   if (expected.reviewRequired !== master.reviewRequired || JSON.stringify(expected.reviewReasons) !== JSON.stringify(master.reviewReasons)) problems.push('review');
   return problems;

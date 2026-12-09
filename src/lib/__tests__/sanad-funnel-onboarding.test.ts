@@ -18,6 +18,21 @@ function invalid(parser: (s: string) => unknown, inputs: string[]): void {
   for (const input of inputs) assert.deepEqual(parser(input), { ok: false }, input);
 }
 async function main(): Promise<void> {
+  values(p.parseRestrict, ['القاهرة الكبرى', 'القاهره الكبري', 'اي مكان', 'أي مكان في القاهرة الكبرى (القاهرة والجيزة)'], false);
+  values(p.parseRestrict, ['في محافظتي بس', 'الجيزة بس'], true);
+  invalid(p.parseRestrict, ['مش القاهرة الكبرى', 'القاهرة الكبرى أو محافظتي بس', 'القاهرة الكبرى ❌']);
+  values(p.parseMilitary, ['الخدمة', 'أديت الخدمة'], 'completed');
+  values(p.parseMilitary, ['مؤقت'], 'temporary_exemption');
+  invalid(p.parseMilitary, ['معفي أو مؤجل', 'مش مؤجل', 'إعفاء']);
+  values(p.parseNotice, ['أسبوعين'], 'two_weeks');
+  values(p.parseNotice, ['أكتر'], 'more');
+  invalid(p.parseNotice, ['أسبوعين أو شهر', 'مش فوراً']);
+  values(p.parseApplyConsent, ['موافق'], 'granted');
+  values(p.parseApplyConsent, ['مش موافق'], 'refused');
+  invalid(p.parseApplyConsent, ['موافق أو مش موافق', 'موافق ❌']);
+  values(p.parseSalary, ['25', 'يعني 25', 'تقريبا 25', 'تقريبًا 25', 'حوالي 25', 'في حدود 25', 'حاجة زي 25', 'على الأقل 25', '٢٥'], 25000);
+  values(p.parseSalary, ['1'], 1000); values(p.parseSalary, ['300'], 300000);
+  values(p.parseSalary, ['301'], 301); values(p.parseSalary, ['25 جنيه'], 25);
   assert.deepEqual(p.parseResidency(' مدينة نصر '), { ok: true, value: { governorate: 'cairo', metro: 'greater_cairo', text: 'مدينة نصر' } });
   assert.equal(p.parseResidency('الجيزة').ok, true);
   assert.equal(p.parseResidency('إسكندرية').ok, true);

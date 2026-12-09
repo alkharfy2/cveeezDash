@@ -82,7 +82,7 @@ function N2_summary_never_authorizes_titles_or_degrees() {
   }
   summary.text = 'Senior Site Engineer.'; finishMaster(master);
   assert.equal(check(summary.text, [summaryId], 'summary').ok, false, 'N2-summary-repeat-still-needs-title');
-  const titleId = master.sections.experiences[0].title;
+  const titleId = master.sections.experiences.find(x => x.id === 'x1')!.title;
   assert(check(summary.text, [summaryId, titleId], 'summary').ok, 'N2-model-summary-cites-experience-title');
   const headline = master.clauses.find(c => c.id === master.sections.headline)!;
   headline.text = 'Senior Site Engineer'; finishMaster(master);
@@ -111,7 +111,7 @@ async function N4_shared_words_do_not_bind_correction_targets() {
   raw.experiences[0].company = 'ABC Construction'; raw.experiences[1].company = 'XYZ Construction';
   const extracted = masterFromRaw(raw, sourceInfo, compactSource.replace('SmallCo', 'ABC Construction').replace('LargeCo', 'XYZ Construction'), true);
   assert(extracted.ok); const master = extracted.master, original = structuredClone(master);
-  assert.equal(master.sections.experiences[0].company, 'c2'); assert.equal(master.sections.experiences[1].company, 'c5');
+  assert.equal(master.sections.experiences.find(x => x.id === 'x1')!.company, 'c2'); assert.equal(master.sections.experiences.find(x => x.id === 'x2')!.company, 'c5');
   const message = 'Change ABC Construction to NewCo';
   for (const op of [{ op: 'replace', clauseId: 'c5', text: 'NewCo' }, { op: 'delete', clauseId: 'c5' }] as CorrectionOp[]) {
     assert.equal(correctionTargetsBound(master, [op], message), false, 'N4-shared-word-unbound');

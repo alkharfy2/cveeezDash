@@ -51,8 +51,11 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       if (!stored.ok) return failed(stored.error);
       doc = stored.doc;
     }
+    // The engine asks for these once, before the first approval offer (owner decision Dec 9).
+    const missingContact = (['email', 'phone'] as const).filter(kind => !doc.current.sections.contact[kind]);
     return { ok: true, version: doc.current.version, hash: doc.current.hash,
-      document: { fileId: doc.pdf!.fileId, fileName: 'Sanad-CV.pdf', mimeType: 'application/pdf', caption: MASTER_CAPTION } };
+      document: { fileId: doc.pdf!.fileId, fileName: 'Sanad-CV.pdf', mimeType: 'application/pdf', caption: MASTER_CAPTION },
+      ...(missingContact.length ? { missingContact } : {}) };
   }
   return {
     async buildMaster({ dataClass, source, years: confirmedYears }) {

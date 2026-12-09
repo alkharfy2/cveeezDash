@@ -162,6 +162,10 @@ async function main() {
   assert.equal(text(ambiguousReply), copy.MASTER_EDIT_REASK);
   ambiguous.edits.push({ ok: false, error: 'ambiguous_target' });
   ambiguousReply = await step(ambiguousReply.state, inbound('Change OldCo to NewCo'), ambiguous.services);
+  assert.equal(text(ambiguousReply), copy.MASTER_EDIT_EXIT);
+  assert.equal(ambiguousReply.state.owner, 'sanad');
+  ambiguous.edits.push({ ok: false, error: 'ambiguous_target' });
+  ambiguousReply = await step(ambiguousReply.state, inbound('Change OldCo to NewCo'), ambiguous.services);
   assert.equal(ambiguousReply.state.owner, 'human', 'C5-ambiguous-target-handoff');
   assert.equal(ambiguousReply.state.master?.editRounds, 0, 'D-ambiguous-target-preserves-editRounds');
   assert(!ambiguousReply.replies.some(x => x.kind === 'document'), 'C5-no-wrong-PDF');
@@ -350,6 +354,95 @@ async function main() {
     const okAdd = await step(langAsk.state, inbound('عاوز اضيف خبره اني اشتغلت مدير مصنع مكة ستور من سنة 2022 الي 2023'), intent.services);
     assert.equal(okAdd.state.master?.editRounds, 1, 'D-success-counts-round');
     assert.equal(okAdd.state.master?.version, 2);
+  }
+  // Dec 9: every editing exit re-asks approval without correcting or approving anything.
+  for (const phrase of ['سيبه كده', 'سيب الـCV كده', 'خليه زي ما هو', 'تمام كده', 'كده تمام', 'مش عايز أعدل', 'لا خلاص', 'خلاص كده', 'مفيش تعديل', '1', 'موافق', 'طب سيب الـCV كده، هتبعت الوظايف امتى؟']) {
+    const f = fake(); let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('2'), f.services); f.calls.length = 0;
+    r = await step(r.state, inbound(phrase), f.services);
+    assert.equal(r.state.master?.status, 'awaiting', phrase);
+    assert(text(r).includes(copy.MASTER_REVIEW), phrase);
+    assert(!f.calls.includes('correct') && !f.calls.includes('approve'), phrase);
+    if (phrase.includes('امتى')) assert(text(r).includes(copy.MASTER_JOBS_AFTER_APPROVAL));
+  }
+  {
+    const f = fake(); let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('2'), f.services);
+    r.state.master!.offered!.hash = 'stale'; f.calls.length = 0;
+    r = await step(r.state, inbound('1'), f.services);
+    assert(f.calls.includes('build')); assert(!f.calls.includes('approve')); assert.equal(r.replies[0].kind, 'document');
+  }
+  {
+    const f = fake(); let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('2'), f.services);
+    r = await step(r.state, inbound('ضيف الإيميل والرقم ورتّب الخبرة من الأحدث'), f.services);
+    assert.equal(r.state.master?.pendingAdd, 'contact');
+    assert(text(r).includes(copy.MASTER_EXPERIENCE_ORDER)); assert(text(r).includes(copy.MASTER_ADD_GUIDES.contact));
+    assert(!f.calls.includes('correct'));
+    r = await step(r.state, inbound('رتّب الخبرة من الأحدث'), f.services);
+    assert(text(r).includes(copy.MASTER_EXPERIENCE_ORDER)); assert(!f.calls.includes('correct'));
+  }
+  {
+    const f = fake(); let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('2'), f.services);
+    for (const [i, phrase] of ['دي مش خبرة جديدة، التعديل على الـ CV نفسه', 'البند هو أحمد سمير، التعديل تحته', 'غير البند أحمد سمير'].entries()) {
+      f.edits.push({ ok: false, error: 'missing_item' });
+      r = await step(r.state, inbound(phrase), f.services);
+      assert.equal(r.state.master?.failures, i + 1);
+      if (i === 1) assert.equal(text(r), copy.MASTER_EDIT_EXIT);
+    }
+    assert.equal(r.handoff?.reason, 'extraction_failed');
+  }
+  // Contact capture is additive: old services/states without metadata retain the original review flow.
+  for (const missingContact of [['email', 'phone'], ['email'], ['phone']] as const) {
+    const f = fake(); const built = master(); assert(built.ok);
+    f.builds.push({ ...built, missingContact: [...missingContact] });
+    let r = await step(paid(), inbound('1'), f.services);
+    assert(!r.replies.some(x => x.kind === 'document'));
+    assert.equal(text(r), copy.masterContactAsk(missingContact));
+    const edited = master(2); assert(edited.ok); f.edits.push(edited);
+    r = await step(r.state, inbound('synthetic@example.com 01012345678'), f.services);
+    assert.equal(r.state.master?.version, 2); assert.equal(r.state.master?.contactRequest, undefined);
+    assert(r.replies.some(x => x.kind === 'document')); assert(text(r).includes(copy.MASTER_REVIEW));
+    assert.equal(r.state.master?.editRounds, 0);
+  }
+  for (const skip of ['تخطي', 'مش عايز', 'bad twice']) {
+    const f = fake(); const built = master(); assert(built.ok);
+    f.builds.push({ ...built, missingContact: ['email', 'phone'] });
+    let r = await step(paid(), inbound('1'), f.services);
+    if (skip === 'bad twice') {
+      r = await step(r.state, inbound('معرفش'), f.services); assert(!r.replies.some(x => x.kind === 'document'));
+      r = await step(r.state, inbound('مش فاهم'), f.services); assert(text(r).includes(copy.MASTER_CONTACT_FALLBACK));
+    } else r = await step(r.state, inbound(skip), f.services);
+    assert(r.replies.some(x => x.kind === 'document')); assert.equal(r.handoff, null); assert(!f.calls.includes('correct'));
+  }
+  {
+    const f = fake(), built = master(); assert(built.ok);
+    f.builds.push({ ...built, missingContact: ['email', 'phone'] });
+    let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('غلط'), f.services);
+    const edited = master(2); assert(edited.ok); f.edits.push(edited);
+    r = await step(r.state, inbound('synthetic@example.com'), f.services);
+    assert.equal(r.state.master?.contactRequest?.attempts, 0);
+    assert.equal(text(r), copy.masterContactAsk(['phone'])); assert(!r.replies.some(x => x.kind === 'document'));
+    r = await step(r.state, inbound('مش عايز'), f.services);
+    assert.equal(r.state.master?.hash, 'hash2'); assert.equal(r.replies[0].kind, 'document');
+  }
+  {
+    const f = fake(), s = paid(); s.stage = 'onboarding'; s.onboarding = { step: 'residency', retries: 0, answers: {} };
+    const r = await step(s, inbound('كده خلاص؟ هتبعتولي إمتى؟'), f.services);
+    assert.equal(r.state.onboarding?.step, 'residency'); assert.equal(r.state.onboarding?.retries, 0);
+    assert.equal(text(r), `${copy.ONBOARDING_STATUS}\n${copy.Q_RESIDENCY}`);
+    s.onboarding.step = 'salary';
+    const salary = await step(s, inbound('يعني 25'), f.services);
+    assert.equal(salary.state.onboarding?.answers.salaryFloorEgp, 25000);
+    assert(text(salary).startsWith('تمام، اعتبرته 25,000 جنيه 👍'));
+  }
+  {
+    const f = fake(), s = initialFunnelState({ nowMs: 0 }); s.stage = 'paywall';
+    f.services.paymentInstructionsAr = async () => 'طرق الدفع الاختبارية';
+    const r = await step(s, inbound('يعني كده أنا اشتركت ولا لسه؟ أدفع إزاي؟'), f.services);
+    assert.equal(text(r), `${copy.PAYWALL_STATUS}\nطرق الدفع الاختبارية`); assert.equal(r.handoff, null);
   }
   sanadLog.info('test', 'Passed master gate paths, approval/staleness, edits, failures, source replacement, controls and migration');
 }

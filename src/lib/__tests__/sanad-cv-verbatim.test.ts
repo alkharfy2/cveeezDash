@@ -80,7 +80,7 @@ for (const field of ['company', 'dates'] as const) {
   const diagnostics: VerbatimDiagnostics = {};
   const result = masterFromRaw({ ...empty, experiences: [{ ...job, [field]: otherJob[field] }, otherJob] }, source, rows, true, rows, diagnostics);
   assert(result.ok);
-  const ids = [result.master.sections.experiences[0].title, ...result.master.sections.experiences[0].bullets];
+  const ids = [result.master.sections.experiences.find(x => x.id === 'x1')!.title, ...result.master.sections.experiences.find(x => x.id === 'x1')!.bullets];
   assert(result.master.clauses.filter(c => ids.includes(c.id)).every(c => c.verbatim === false));
   assert(ids.every(id => diagnostics[id].includes('conflicting_row')), `negative ${field} from another job`);
 }
@@ -104,7 +104,7 @@ const duplicateDates = `Synthetic Person\n${job.title}\n${job.company}\n${gap}\n
 const diagnostics: VerbatimDiagnostics = {};
 const ambiguous = masterFromRaw({ ...empty, experiences: [job] }, source, duplicateDates, true, duplicateDates, diagnostics);
 assert(ambiguous.ok); assert(ambiguous.master.reviewRequired);
-assert(diagnostics[ambiguous.master.sections.experiences[0].title].includes('grouping_window'));
+assert(diagnostics[ambiguous.master.sections.experiences.find(x => x.id === 'x1')!.title].includes('grouping_window'));
 assert.equal(verified({ ...empty, experiences: [job, otherJob] },
   `Synthetic Person\n${job.title}\n${job.company}\n${gap}\n${otherJob.title}\n${otherJob.company}\n${otherJob.dates}\n${job.dates}\n${job.bullets[0]}`), false, 'H2 never extend across another job');
 assert.equal(verified({ ...empty, experiences: [job, otherJob] },
@@ -113,7 +113,7 @@ const extendedDiagnostics: VerbatimDiagnostics = {};
 const longSource = `Synthetic Person\n${job.title}\n${job.company}\n${gap}\n${job.dates}\n${job.bullets[0]}`;
 const extended = masterFromRaw({ ...empty, experiences: [job] }, source, longSource, true, longSource, extendedDiagnostics);
 assert(extended.ok); assert(!extended.master.reviewRequired);
-assert(extendedDiagnostics[extended.master.sections.experiences[0].title].includes('grouping_extended'));
+assert(extendedDiagnostics[extended.master.sections.experiences.find(x => x.id === 'x1')!.title].includes('grouping_extended'));
 assert(!JSON.stringify(extended.master).includes('grouping_extended'), 'diagnostics are not persisted');
 console.log('✓ H1 visual Arabic; H2 unique extended anchors/collapsed columns/wrapping; H3 education; invented/mixed-job negatives');
 

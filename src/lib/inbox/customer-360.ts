@@ -5,7 +5,7 @@ import { notesCollection } from './notes-config';
 type Row = Record<string, any>;
 export interface Customer360Data {
   identity: { available: boolean; name: string; phone: string; brand: string; channel: string; firstContactAt: string | null; source: string | null; campaignName?: string | null; qcScore?: number | null; clientId?: string | null; leadId?: string | null; linkedTaskId?: string | null; vip?: boolean };
-  purchases: { available: boolean; reason?: string; totalPaid: number; totalCount: number; items: Array<{ id: string; type: 'task' | 'order'; date: string | null; title: string; total: number; paid: number; status: string; moderatorName: string; moderatorUid?: string }> };
+  purchases: { available: boolean; reason?: string; totalPaid: number; totalCount: number; items: Array<{ id: string; type: 'task' | 'order' | 'sanad'; date: string | null; title: string; total: number; paid: number; status: string; moderatorName: string; moderatorUid?: string }> };
   history: { available: boolean; reason?: string; conversations: Array<{ id: string; channel: string; phone: string; lastMessageAt: string | null; assignedModeratorName: string }> };
   moderators: { available: boolean; currentOwner: string; count: number; list: string[]; truncated?: boolean };
   notes: { available: boolean; totalCount: number; truncated?: boolean; recent: Array<{ id: string; text: string; author: string; createdAt: string }> };
@@ -20,10 +20,14 @@ export function serviceTitle(services: unknown): string {
   const list = Array.isArray(services) ? services : services ? [services] : [];
   return list.map(s => typeof s === 'string' ? s : [(s as Row)?.type, (s as Row)?.language].filter(Boolean).join(' · ')).filter(Boolean).join('، ');
 }
-export function mergePurchases(tasks: Row[], orders: Row[]): Customer360Data['purchases'] {
+export function mergePurchases(tasks: Row[], orders: Row[], sales: Row[] = []): Customer360Data['purchases'] {
   const items = [
     ...tasks.map(t => ({ id: t.id, type: 'task' as const, date: iso(t.createdAt), title: serviceTitle(t.services) || 'مهمة', total: Number(t.financialTotal) || 0, paid: Number(t.financialPaid) || 0, status: t.status || '-', moderatorName: t.moderatorName || t.assignedModeratorName || '-', moderatorUid: t.moderatorId ? String(t.moderatorId) : undefined })),
     ...orders.map(o => ({ id: o.id, type: 'order' as const, date: iso(o.createdAt), title: o.items?.map((i: Row) => i.name || i.title).join(', ') || 'طلب', total: Number(o.total) || 0, paid: (o.payments || []).filter((p: Row) => p.verified).reduce((s: number, p: Row) => s + (Number(p.amount) || 0), 0), status: o.status || '-', moderatorName: o.closerName || '-', moderatorUid: undefined as string | undefined })),
+    ...sales.filter(s => Object.hasOwn(s, 'sanad')).map(s => ({ id: s.id, type: 'sanad' as const, date: iso(s.createdAt),
+      title: s.packageName || 'اشتراك سند', total: s.paymentStatus === 'paid' ? Number(s.finalAmount) || 0 : 0,
+      paid: s.paymentStatus === 'paid' ? Number(s.finalAmount) || 0 : 0, status: s.paymentStatus || '-',
+      moderatorName: s.createdByName || '-', moderatorUid: s.createdBy ? String(s.createdBy) : undefined })),
   ].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const unique = items.filter((v, i) => items.findIndex(x => x.id === v.id && x.type === v.type) === i);
   const active = unique.filter(v => v.status !== 'cancelled');
@@ -60,19 +64,23 @@ export async function buildCustomer360(db: QueryDb, conv: Row, op: Viewer, varia
   const jobs = [conv.clientId ? db.collection('clients').doc(conv.clientId).get() : Promise.resolve(null),
     variants.length ? phoneQuery(db, 'tasks', 'clientPhone', variants, 20).get() : Promise.resolve(null),
     variants.length ? phoneQuery(db, 'orders', 'customer.phone', variants, 20).get() : Promise.resolve(null),
+    db.collection('sales').where('conversationId', '==', conv.id).limit(10).get(),
     ...sources.map(cfg => variants.length ? phoneQuery(db, cfg.conversationsCollection, 'clientPhone', variants, 3).get() : Promise.resolve(null))];
   const results = await Promise.allSettled(jobs);
-  results.forEach((r, i) => { if (i === 0) { if (conv.clientId) reads++; } else if (variants.length) reads += r.status === 'fulfilled' ? Math.max(1, r.value.docs.length) : (i < 3 ? 20 : 3); });
+  results.forEach((r, i) => {
+    if (i === 0) { if (conv.clientId) reads++; }
+    else if (i === 3 || variants.length) reads += r.status === 'fulfilled' ? Math.max(1, r.value.docs.length) : i === 3 ? 10 : i < 3 ? 20 : 3;
+  });
   const value = (i: number) => results[i].status === 'fulfilled' ? (results[i] as PromiseFulfilledResult<any>).value : null;
   const client = value(0)?.exists ? value(0).data() : {};
-  const purchases = mergePurchases(value(1) ? rows(value(1)) : [], value(2) ? rows(value(2)) : []);
-  purchases.available = results[1].status === 'fulfilled' && results[2].status === 'fulfilled';
-  const history: Customer360Data['history'] = { available: results.slice(3).every(r => r.status === 'fulfilled'), conversations: [] };
-  sources.forEach((cfg, i) => { if (value(i + 3)) history.conversations.push(...rows(value(i + 3)).filter(c => !(c.id === conv.id && cfg.id === conv.channel) && isVisible(c, op, cfg.id)).map(c => ({ id: c.id, channel: cfg.id, phone: c.clientPhone || '', lastMessageAt: iso(c.lastMessageAt), assignedModeratorName: c.assignedModeratorName || '-' }))); });
+  const purchases = mergePurchases(value(1) ? rows(value(1)) : [], value(2) ? rows(value(2)) : [], value(3) ? rows(value(3)) : []);
+  purchases.available = results.slice(1, 4).every(r => r.status === 'fulfilled');
+  const history: Customer360Data['history'] = { available: results.slice(4).every(r => r.status === 'fulfilled'), conversations: [] };
+  sources.forEach((cfg, i) => { if (value(i + 4)) history.conversations.push(...rows(value(i + 4)).filter(c => !(c.id === conv.id && cfg.id === conv.channel) && isVisible(c, op, cfg.id)).map(c => ({ id: c.id, channel: cfg.id, phone: c.clientPhone || '', lastMessageAt: iso(c.lastMessageAt), assignedModeratorName: c.assignedModeratorName || '-' }))); });
   history.conversations.sort((a, b) => (b.lastMessageAt || '').localeCompare(a.lastMessageAt || ''));
-  if (!variants.length) { purchases.reason = 'no_phone'; history.reason = 'no_phone'; }
+  if (!variants.length) history.reason = 'no_phone';
   const notes: Customer360Data['notes'] = { available: false, totalCount: 0, recent: [] };
-  const noteCap = Math.min(50, 79 - reads - 20);
+  const noteCap = Math.max(1, Math.min(50, 79 - reads - 20));
   try {
     const s = await noteQuery(db, conv.channel, conv.id, noteCap).get(); reads += Math.max(1, s.docs.length);
     const all = rows(s).filter(n => !n.deletedAt);
@@ -80,7 +88,7 @@ export async function buildCustomer360(db: QueryDb, conv: Row, op: Viewer, varia
     notes.recent = all.slice(0, 3).map(n => ({ id: n.id, text: n.text || '', author: n.createdByName || '-', createdAt: iso(n.createdAt) || '' }));
   } catch { reads += noteCap; }
   let moderators: Customer360Data['moderators'] = { available: false, currentOwner: conv.assignedModeratorName || 'غير معين', count: 0, list: [] };
-  const messageCap = Math.min(60, 79 - reads - 10);
+  const messageCap = Math.max(1, Math.min(60, 79 - reads - 10));
   try {
     const s = await messageQuery(db, getChannelById(conv.channel)!.messagesCollection, conv.id, messageCap).get();
     const names = humanModerators(rows(s));

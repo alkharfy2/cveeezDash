@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { extractMasterCv, masterFromRaw } from '../sanad/cv/extract-master';
 import { MasterWireSchema, MasterRawSchema, masterJsonSchema } from '../sanad/cv/wire';
-import { validateMaster, masterHash, dominantClauseLang, makeClause } from '../sanad/cv/master';
+import { validateMaster, masterHash, dominantClauseLang, makeClause, finishMaster, parseContactDetails } from '../sanad/cv/master';
 import { normalizeVerbatim, verbatimChecker, isLangNeutral, detectClauseLang } from '../sanad/cv/verbatim';
 import { fakeProvider, THROW } from '../sanad/llm/fake';
 import { SanadBudgetDenied } from '../sanad/llm/types';
@@ -11,8 +11,34 @@ import { assertReadable, assertWritable, getCollectionMeta } from '../mcp/regist
 import { fixtureMaster, textPart } from './sanad-cv-helpers';
 import { FUNNEL_LIMITS } from '../sanad/funnel/types';
 import { tinyPdf } from './sanad-funnel-fixtures';
+import { masterToCvV2 } from '../sanad/cv/render-master';
 
 async function main() {
+  const ordered = await fixtureMaster();
+  const job = structuredClone(ordered.sections.experiences[0]);
+  const rows = [
+    ['x10', null], ['x11', '2021 - 2023'], ['x12', '2023 - present'], ['x13', '2020 - 2023'],
+    ['x14', null], ['x15', '2018 - 2024'], ['x16', '2025'], ['x17', '2022 - حتي الآن'],
+  ] as const;
+  ordered.sections.experiences = rows.map(([id, dates], index) => {
+    const dateId = `c${900 + index}`;
+    if (dates) ordered.clauses.push(makeClause(dateId, 'exp_dates', dates, 'customer_edit', () => true)!);
+    return { ...structuredClone(job), id, dates: dates ? dateId : null, start: null, end: null };
+  });
+  finishMaster(ordered);
+  assert.deepEqual(ordered.sections.experiences.map(x => x.id), ['x12', 'x17', 'x15', 'x11', 'x13', 'x16', 'x10', 'x14']);
+  assert.equal(ordered.hash, masterHash(ordered));
+  const hash = ordered.hash; finishMaster(ordered); assert.equal(ordered.hash, hash, 'normalization is idempotent');
+  const legacyOrder = await fixtureMaster(); legacyOrder.sections.experiences.reverse(); legacyOrder.hash = masterHash(legacyOrder);
+  assert.deepEqual(validateMaster(legacyOrder), [], 'a stored unsorted version keeps its existing approval hash');
+  finishMaster(legacyOrder);
+  assert.deepEqual(validateMaster(legacyOrder), []);
+  assert.deepEqual(masterToCvV2(legacyOrder, { lang: 'en', years: null }).profile.experiences.map(x => x.id), ['x1', 'x2', 'x3']);
+  assert.equal(legacyOrder.hash, masterHash(legacyOrder), 'stored order is exactly the rendered/hashed order');
+  assert.deepEqual(parseContactDetails('synthetic@example.com ٠١٠١٢٣٤٥٦٧٨'), { email: 'synthetic@example.com', phone: '٠١٠١٢٣٤٥٦٧٨', rest: '   ' });
+  assert.equal(parseContactDetails('رقمي +20 1012345678').phone, '+20 1012345678');
+  for (const bad of ['0101234567', '010123456789', '01612345678', '2021 - 2023']) assert.equal(parseContactDetails(bad).phone, undefined);
+  assert.equal(parseContactDetails('a@example.com b@example.com').email, undefined, 'ambiguous email is never guessed');
   const ar = makeClause('c1', 'edu_degree', 'بكالوريوس محاسبة', 'extracted', () => true)!;
   const en = makeClause('c2', 'headline', 'Accountant', 'extracted', () => true)!;
   const neutral = [
