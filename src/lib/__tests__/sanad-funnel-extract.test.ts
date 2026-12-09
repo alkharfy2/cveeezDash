@@ -5,7 +5,8 @@ import { FUNNEL_LIMITS, type CvPart, type FactSource } from '../sanad/funnel/typ
 import { fakeProvider, THROW, NO_ANSWER } from '../sanad/llm/fake';
 import { SanadBudgetDenied, type SanadLlmProvider } from '../sanad/llm/types';
 import { SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
-import { ROLE_LABEL_AR } from '../sanad/match/reasons';
+import { ROLE_LABEL_AR, formatYearsAr } from '../sanad/match/reasons';
+import { cardTextAr } from '../sanad/funnel/profile';
 import { sanadLog } from '../sanad/redact';
 import { tinyPdf } from './sanad-funnel-fixtures';
 
@@ -91,20 +92,54 @@ async function main() {
     assert.ok(result.ok); assert.equal(result.profile.years, null); assert.equal(result.profile.gender, null);
     assert.equal(result.profile.militaryStatus, null); assert.equal(result.profile.nationality, null);
   }
+  // A stale model summary cannot disagree with the code-owned duration, including after a correction.
+  for (const phrase of ['3 سنين ونصف', '٣ سنين ونص', 'ثلاث سنين ونصف', 'تلات سنين ونص', '4.5 years', 'سنتين', 'سنة ونص']) {
+    for (const years of [4, null]) {
+      const result = toExtractedProfile({ ...engineer, years, summaryAr: `مهندس موقع عنده حوالي ${phrase} خبرة في الخرسانات` }, 'cv_text');
+      assert.ok(result.ok);
+      assert.equal(result.profile.summaryAr, `مهندس موقع في الخرسانات${years !== null ? `، عنده ${formatYearsAr(years)} خبرة` : ''}`);
+      const card = cardTextAr(result.profile);
+      if (years !== null) assert.ok(card.includes(`• الخبرة: ${formatYearsAr(years)}`));
+      else assert.ok(!card.includes('• الخبرة:'));
+    }
+  }
+  const female = toExtractedProfile({ ...engineer, years: 5, gender: 'female', summaryAr: 'مهندسة موقع عندها 3 سنين خبرة' }, 'cv_text');
+  assert.ok(female.ok);
+  assert.equal(female.profile.summaryAr, `مهندسة موقع، عندها ${formatYearsAr(5)} خبرة`);
+  const skillProfile = toExtractedProfile({ ...engineer, skills: ['autocad', 'excel', 'revit'], facts: [
+    { type: 'skill', valueAr: 'AutoCAD, Excel, Word, أساسيات Revit، حصر كميات' },
+    { type: 'skill', valueAr: 'Word، Excel' },
+  ] }, 'customer_edit');
+  assert.ok(skillProfile.ok);
+  const skillLine = cardTextAr(skillProfile.profile).split('\n').find(line => line.startsWith('• المهارات:'))!;
+  assert.equal(skillLine, '• المهارات: AutoCAD، Excel، Word، أساسيات Revit، حصر كميات');
+  assert.deepEqual(skillProfile.profile.skills, ['autocad', 'excel', 'revit']);
+  assert.ok(cardTextAr({ ...skillProfile.profile, facts: [] }).includes('• المهارات: AutoCAD، Excel، Revit'));
+  const longSkills = cardTextAr({ ...skillProfile.profile, facts: [
+    { ...skillProfile.profile.facts[0], valueAr: ['Word', 'Revit', 'حصر كميات', 'مهارة طويلة '.repeat(15)].join('، ') },
+  ] }).split('\n').find(line => line.startsWith('• المهارات:'))!;
+  assert.equal(longSkills, '• المهارات: Word، Revit، حصر كميات…');
   const unknownTrack = toExtractedProfile({ ...accountant, track: 'unknown' }, 'cv_text');
   assert.ok(unknownTrack.ok); assert.equal(unknownTrack.profile.track, null); assert.deepEqual(unknownTrack.profile.roleIds, []);
 
   const provider = fakeProvider({ ...accountant, summaryAr: 'س'.repeat(250) });
-  const deps = { providers: [provider], readFile: async () => new Uint8Array([1, 2, 3]), env };
+  const nowMs = Date.parse('2026-12-08T23:30:00Z'); // Already Dec 9 in Cairo.
+  const deps = { providers: [provider], readFile: async () => new Uint8Array([1, 2, 3]), env, nowMs };
   const result = await extractCvFacts(deps, [part('text', { text: 'first' }), part('voice_transcript', { text: 'second' }),
     ...['image/jpeg', 'image/png', 'image/webp'].map((mimeType) => part('image', { fileId: 'photo', mimeType }))], { dataClass: 'public' });
   assert.ok(result.ok); assert.equal(result.profile.summaryAr.length, 200);
+  assert.ok(result.profile.summaryAr.endsWith(`عنده ${formatYearsAr(accountant.years!)} خبرة`));
   assert.ok(result.profile.facts.every((f) => f.source === 'cv_image'));
   const req = provider.calls[0];
   assert.equal(req.label, 'sanad.cv-extract'); assert.equal(req.maxTokens, 4000); assert.equal(req.dataClass, 'public');
   assert.equal(req.user, '<<<CV>>>\nfirst\n\nsecond\n<<<END>>>'); assert.equal(req.images?.length, 3);
   assert.equal(req.images?.[0].base64, 'AQID');
-  assert.match(req.system, /Version: cv-extract-v2/);
+  assert.match(req.system, /Version: cv-extract-v3/);
+  assert.ok(req.system.includes('Africa/Cairo is 2026-12-09 (YYYY-MM-DD)'));
+  for (const present of ['Present', 'حتى الآن', 'لحد دلوقتي', 'لحد النهارده']) assert.ok(req.system.includes(present));
+  assert.match(req.system, /explicitly states a total/);
+  assert.match(req.system, /overlapping roles only once/);
+  assert.match(req.system, /Round down to the nearest half year/);
   for (const id of SANAD_ROLE_IDS) {
     assert.ok(req.system.includes(`${id} — ${ROLE_LABEL_AR[id]}`));
     assert.ok(JSON.stringify(req.jsonSchema).includes(id));
@@ -171,11 +206,14 @@ async function main() {
   const correctProvider = fakeProvider(correctedRaw);
   const corrected = await applyCvCorrection({ ...deps, providers: [correctProvider] }, original.profile, 'زود الخبرة لـ6 سنين' + 'س'.repeat(1100), opts);
   assert.ok(corrected.ok); assert.equal(corrected.profile.facts[0].source, 'cv_pdf'); assert.equal(corrected.profile.facts[1].source, 'customer_edit');
+  assert.ok(corrected.profile.summaryAr.includes(`عنده ${formatYearsAr(6)} خبرة`));
+  assert.ok(!corrected.profile.summaryAr.includes('5 سنين'));
   assert.equal(correctProvider.calls[0].label, 'sanad.cv-correct'); assert.equal(correctProvider.calls[0].maxTokens, 4000);
   const [currentJson, correctionBlock] = correctProvider.calls[0].user.split('\n<<<CORRECTION>>>\n');
   assert.deepEqual(JSON.parse(currentJson).facts, accountant.facts);
   assert.equal(correctionBlock.split('\n<<<END>>>')[0].length, FUNNEL_LIMITS.maxCorrectionChars);
   assert.match(correctProvider.calls[0].system, /FULL corrected profile/);
+  assert.ok(correctProvider.calls[0].system.includes('Africa/Cairo is 2026-12-09 (YYYY-MM-DD)'));
   assert.deepEqual(await applyCvCorrection({ ...deps, providers: [fakeProvider({ ...accountant, isCv: false })] }, original.profile, 'edit', opts), { ok: false, error: 'invalid_output' });
   sanadLog.info('test', 'funnel extraction fixtures, normalization, prompts, file inputs, errors and corrections passed');
 }

@@ -43,7 +43,19 @@ export function cardTextAr(profile: ExtractedProfile): string {
   const city = profile.cityText ?? (profile.governorate ? GOVERNORATE_LABEL_AR[profile.governorate] : null);
   if (city || profile.metro) lines.push(`• المكان: ${city ?? ''}${profile.metro ? ` (${METRO_LABEL_AR[profile.metro]})` : ''}`);
   if (profile.certificates.length) lines.push(`• الشهادات: ${profile.certificates.slice(0, 5).map((id) => CERTIFICATE_LABEL_AR[id]).join('، ')}`);
-  if (profile.skills.length) lines.push(`• المهارات: ${profile.skills.slice(0, 6).map((id) => SKILL_LABEL[id]).join('، ')}`);
+  const seen = new Set<string>();
+  const skillTexts = profile.facts.filter((f) => f.type === 'skill').flatMap((f) => f.valueAr.split(/[,،;؛\n|]+/u))
+    .map((s) => s.trim()).filter((s) => {
+      const key = s.toLowerCase().replace(/\s+/gu, ' ');
+      if (!key || seen.has(key)) return false;
+      seen.add(key); return true;
+    });
+  let skills = skillTexts.length ? skillTexts.join('، ') : profile.skills.slice(0, 6).map((id) => SKILL_LABEL[id]).join('، ');
+  if (skills.length > 120) {
+    const head = skills.slice(0, 119), separator = head.lastIndexOf('، ');
+    skills = (separator > 0 ? head.slice(0, separator) : head.replace(/\s+\S*$/u, '')).trimEnd() + '…';
+  }
+  if (skills) lines.push(`• المهارات: ${skills}`);
   lines.push(`• الوظايف اللي تناسبك: ${profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
   return lines.join('\n') + '\n\nالكلام ده صح؟\n1️⃣ صح\n2️⃣ عدّل';
 }

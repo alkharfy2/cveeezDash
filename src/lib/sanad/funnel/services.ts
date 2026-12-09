@@ -119,9 +119,9 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
       return r.text?.trim() ? { ok: true, text: r.text.trim() } : { ok: false,
         error: r.error === 'budget_exhausted' || r.error === 'no_provider' ? r.error : 'unavailable' };
     },
-    extractCv: async (parts, { pool, dataClass }) => extractCvFacts({ providers: providersFor(pool, await freeLimits(pool)), readFile, env }, parts, { dataClass }),
+    extractCv: async (parts, { pool, dataClass }) => extractCvFacts({ providers: providersFor(pool, await freeLimits(pool)), readFile, env, nowMs: ctx.nowMs }, parts, { dataClass }),
     applyCorrection: async (profile, correction, { pool, dataClass }) =>
-      applyCvCorrection({ providers: providersFor(pool, await freeLimits(pool)), readFile, env }, profile, correction, { dataClass }),
+      applyCvCorrection({ providers: providersFor(pool, await freeLimits(pool)), readFile, env, nowMs: ctx.nowMs }, profile, correction, { dataClass }),
     async buildPreview(profile, { pool }) {
       try {
         const limits = await freeLimits(pool);

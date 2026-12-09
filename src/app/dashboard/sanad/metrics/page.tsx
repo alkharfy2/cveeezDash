@@ -108,7 +108,7 @@ export default function SanadMetricsPage() {
         <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>مسار العميل آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
           <PartialNote truncated={data.o7.truncated} />
           <div className="grid grid-cols-2 gap-2 min-[700px]:grid-cols-4">
-            {([['بدأوا', data.o7.counts.started], ['بعتوا CV', data.o7.counts.cv_received], ['شافوا البطاقة', data.o7.counts.card_shown],
+            {([['بدأوا', data.o7.counts.started], ['بعتوا CV أو بياناتهم', data.o7.counts.cv_received], ['شافوا البطاقة', data.o7.counts.card_shown],
               ['أكدوا البطاقة', data.o7.counts.card_confirmed], ['شافوا 3 وظايف', data.o7.counts.preview_shown], ['طلبوا اشتراك', data.o7.counts.subscribe_requested],
               ['اتفعّلوا', data.o7.counts.activated], ['طلبوا مسح', data.o7.counts.erased]] as [string, number][]).map(([label, n]) =>
               <p key={label} className="rounded-md border p-2">{label}: <span dir="ltr">{n}</span></p>)}
