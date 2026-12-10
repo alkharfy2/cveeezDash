@@ -116,8 +116,12 @@ async function main() {
   const edited = await step(initial, inbound(correction), f.services);
   assert.deepEqual(edited.state.profileCorrections, [correction]); assert.equal(edited.state.profile?.years, 5);
   assert.equal(initial.profileCorrections, undefined); f.persist(edited.state);
-  const built = await step(edited.state, inbound('1'), f.services);
+  const contactAsk = await step(edited.state, inbound('1'), f.services);
+  assert.equal(contactAsk.state.stage, 'cv_review'); assert(!contactAsk.replies.some(r => r.kind === 'document'));
+  assert.deepEqual(contactAsk.state.master?.contactRequest?.missing, ['email', 'phone']); f.persist(contactAsk.state);
+  const built = await step(contactAsk.state, inbound('تخطي'), f.services);
   assert.equal(built.state.stage, 'cv_review'); assert(built.replies.some(r => r.kind === 'document'));
+  assert.equal(built.state.master?.contactRequest, undefined); assert.equal(built.state.master?.contactChecked, true);
   const saved = f.docs.get(`sanad_cv_masters/${f.convId}`) as unknown as MasterDoc;
   assert.equal(saved.current.version, 1); assert.deepEqual(saved.history.map(h => h.origin), ['extracted']);
   assert(saved.current.clauses.some(c => c.text === '5 years'));

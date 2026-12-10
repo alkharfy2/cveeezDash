@@ -132,7 +132,10 @@ async function main() {
     assert.equal(first.state.master?.editRounds, 0); assert.equal(text(first), copy.MASTER_EDIT_REASK);
     assert(!text(first).includes(copy.MASTER_ADD_GUIDES.skill));
     const second = await step(first.state, inbound('Change Paper Labs dates to 2022 - 2025'), services);
-    assert.equal(second.handoff?.reason, 'extraction_failed'); assert.equal(second.state.master?.failures, 2);
+    assert.equal(second.handoff, null); assert.equal(second.state.master?.failures, 2);
+    assert.equal(text(second), copy.MASTER_EDIT_EXIT);
+    const third = await step(second.state, inbound('Change Paper Labs dates to 2022 - 2025'), services);
+    assert.equal(third.handoff?.reason, 'extraction_failed');
   }
   const services = correctionServices(async () => ({ ok: false, error: 'invalid_output' }));
   for (const test of productionCases.filter(test => test.id.endsWith('-multi'))) {
@@ -145,7 +148,10 @@ async function main() {
     assert.equal(text(first), copy.MASTER_ADD_GUIDES.course);
     assert.equal(first.state.master?.failures, 1); assert.equal(first.handoff, null);
     const second = await step(first.state, inbound(request), services);
-    assert.equal(second.handoff?.reason, 'extraction_failed'); assert.equal(second.state.master?.failures, 2);
+    assert.equal(second.handoff, null); assert.equal(second.state.master?.failures, 2);
+    assert.equal(text(second), copy.MASTER_EDIT_EXIT);
+    const third = await step(second.state, inbound(request), services);
+    assert.equal(third.handoff?.reason, 'extraction_failed');
   }
   let turn = await step(reviewState(), inbound('Change Paper Labs dates to 2022 - 2025'), services);
   services.correctMaster = async () => ({ ok: true, version: 2, hash: 'new',
@@ -159,9 +165,12 @@ async function main() {
   for (const outcome of [{ ok: false, error: 'missing_item' },
     { ok: false, error: 'language_mismatch', languageAsk: 'اكتب المسمى بالعربي' }] satisfies MasterReplyOutcome[]) {
     services.correctMaster = async () => outcome;
+    turn = { ...turn, state: reviewState() };
     for (let i = 0; i < 3; i++) {
       turn = await step(turn.state, inbound('Change my job at Unknown Corp to Team Lead'), services);
-      assert.equal(turn.handoff, null); assert.equal(turn.state.master?.failures, 0);
+      assert.equal(turn.state.master?.failures, i + 1);
+      if (i < 2) assert.equal(turn.handoff, null);
+      else assert.equal(turn.handoff?.reason, 'extraction_failed');
     }
   }
   services.correctMaster = async () => ({ ok: false, error: 'master_pdf_gate' });
@@ -170,6 +179,6 @@ async function main() {
   assert(isVague('خليه أحسن شوية')); assert(isVague('Make it more professional'));
   assert(inventCvDetails('اكتبلي خبرات وشهادات من عندك')); assert(inventCvDetails('Invent impressive work experience and certifications for me'));
   assert(!isVague('Make my headline more professional: Backend Engineer'));
-  console.log('✓ first rejection re-asks, second hands off, success resets the round; missing/language asks do not escalate; PDF gate unchanged');
+  console.log('✓ first rejection re-asks, second offers an exit, third hands off; success resets failures; PDF gate unchanged');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

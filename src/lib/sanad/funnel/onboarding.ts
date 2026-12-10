@@ -2,7 +2,7 @@ import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
 import { resolvePlace } from '../jobs/places';
 import type { MilitaryStatus } from '../match/types';
 import * as copy from './copy';
-import { menuChoice, yesNo } from './grammar';
+import { menuLabelChoice, yesNo } from './grammar';
 import { demographicsConfirmed } from './profile';
 import { ONBOARDING_STEPS, type FunnelState, type NoticePeriod, type OnboardingAnswers, type OnboardingStep } from './types';
 
@@ -47,8 +47,11 @@ export function parseResidency(text: string): Parsed<NonNullable<OnboardingAnswe
 const anywhere = entries('أي مكان');
 const local = entries('محافظتي بس · نفس المحافظه');
 export function parseRestrict(text: string): Parsed<boolean> {
-  const choice = menuChoice(text);
-  return choice === 1 || is(text, anywhere) ? ok(false) : choice === 2 || is(text, local) ? ok(true) : invalid;
+  const choice = menuLabelChoice(text, [
+    ['أي مكان في القاهرة الكبرى (القاهرة والجيزة)', 'أي مكان في القاهرة الكبرى', ...anywhere, 'القاهرة الكبرى'],
+    ['محافظتي بس', 'في محافظتي بس', 'الجيزة بس', 'القاهرة بس', ...local],
+  ]);
+  return choice === 1 ? ok(false) : choice === 2 ? ok(true) : invalid;
 }
 const militaryWords: [MilitaryStatus, string[]][] = [
   ['temporary_exemption', entries('اعفاء مؤقت')], ['not_applicable', entries('مش منطبق · مش منطبق عليا · بنت · انثى')],
@@ -57,10 +60,9 @@ const militaryWords: [MilitaryStatus, string[]][] = [
 ];
 const militaryChoices: MilitaryStatus[] = ['completed', 'exempted', 'temporary_exemption', 'postponed', 'not_applicable'];
 export function parseMilitary(text: string): Parsed<MilitaryStatus> {
-  const choice = menuChoice(text);
+  const choice = menuLabelChoice(text, militaryChoices.map(value => militaryWords.find(([status]) => status === value)![1]));
   if (choice) return ok(militaryChoices[choice - 1]);
-  const match = militaryWords.find(([, words]) => is(text, words));
-  return match ? ok(match[0]) : invalid;
+  return invalid;
 }
 const noticeWords: [NoticePeriod, string[]][] = [
   ['immediate', entries('فورا · حالا · على طول')], ['two_weeks', entries('اسبوعين · خلال اسبوعين')],
@@ -68,10 +70,9 @@ const noticeWords: [NoticePeriod, string[]][] = [
 ];
 const noticeChoices: NoticePeriod[] = ['immediate', 'two_weeks', 'one_month', 'more'];
 export function parseNotice(text: string): Parsed<NoticePeriod> {
-  const choice = menuChoice(text);
+  const choice = menuLabelChoice(text, noticeChoices.map(value => noticeWords.find(([status]) => status === value)![1]));
   if (choice && choice <= 4) return ok(noticeChoices[choice - 1]);
-  const match = noticeWords.find(([, words]) => is(text, words));
-  return match ? ok(match[0]) : invalid;
+  return invalid;
 }
 const salaryAny = entries('مش فارقه · مش فارق');
 const thousands = entries('آلاف · ألف · k');
@@ -99,10 +100,11 @@ function salaryAmount(text: string): number | null {
 }
 export function parseSalary(text: string): Parsed<number> {
   if (is(text, salaryAny)) return ok(0);
-  const range = normalizeDigits(text).toLowerCase().trim().replace(/^من\s+/u, '')
+  const range = salaryInput(text).replace(/^من\s+/u, '')
     .split(/[-–]|\s+(?:لـ?|الى|إلى|to)\s*(?=\d)/u);
   if (range.length > 2) return invalid;
   let amount = salaryAmount(range[0]);
+  if (range.length === 1 && salaryShorthand(text) && amount !== null) amount *= 1000;
   const upper = range.length === 1 ? amount : salaryAmount(range[1]);
   const suffix = (bound: string) => bound.trim().replace(/^[\d.,٬٫]+\s*/u, '');
   if (range.length === 2 && amount !== null && amount < 1000
@@ -111,6 +113,14 @@ export function parseSalary(text: string): Parsed<number> {
     && upper >= amount && upper <= 1_000_000 ? ok(amount) : invalid;
 }
 const unemployed = entries('لا · لأ · مش شغال · مش شغاله · لا مش شغال · لا مش شغاله · عاطل · عاطله · انا عاطل · انا عاطله · لا انا عاطل · لا انا عاطله · مفيش · لا مفيش');
+function salaryInput(text: string): string {
+  return normalizeDigits(text).toLowerCase().trim()
+    .replace(/^(?:(?:يعني|تقريبا[ً]?|تقريبًا|حوالي|في حدود|حاجة زي|حاجه زي|على الأقل|علي الاقل)\s*[،,]?\s*)+/u, '');
+}
+export function salaryShorthand(text: string): boolean {
+  const value = salaryInput(text);
+  return /^\d+$/u.test(value) && Number(value) >= 1 && Number(value) <= 300;
+}
 const bareEmployerYes = entries('اه · ايوه · نعم · yes · ok · ايوه كده · لا شكرا');
 export function parseCurrentEmployer(text: string): Parsed<string | null> {
   if (is(text, unemployed)) return ok(null);
@@ -126,6 +136,6 @@ export function parseExcluded(text: string): Parsed<string[]> {
 }
 export function parseApplyConsent(text: string): Parsed<'granted' | 'refused'> {
   const answer = yesNo(text);
-  const choice = menuChoice(text);
+  const choice = menuLabelChoice(text, [['موافق'], ['مش موافق', 'غير موافق']]);
   return answer === 'yes' || choice === 1 ? ok('granted') : answer === 'no' || choice === 2 ? ok('refused') : invalid;
 }

@@ -3,9 +3,26 @@ import assert from 'node:assert/strict';
 import { addIntentOnly, addSectionHint, failedAddSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 import { masterAddGuideAr } from '../sanad/funnel/copy';
+import { leaveMasterEditing, stripExperienceReorder, subscriptionStatusQuestion, menuLabelChoice } from '../sanad/funnel/grammar';
 import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim, jobsWhenQuestion } from '../sanad/funnel/grammar';
 
 const words = (s: string): string[] => s.split(' · ');
+for (const text of ['ضيف الإيميل والرقم ورتّب الخبرة من الأحدث', 'ضيف بيانات التواصل', 'ضيف البريد', 'ضيف رقمي', 'ضيف التليفون', 'ضيف phone', 'ضيف email والخبرة']) {
+  assert.equal(addIntentOnly(text), 'contact', text);
+}
+for (const text of ['سيبه كده', 'سيب الـCV كده', 'خليه زي ما هو', 'تمام كده', 'كده تمام', 'مش عايز أعدل', 'لا خلاص', 'خلاص كده', 'مفيش تعديل', '1', 'موافق']) assert.deepEqual(leaveMasterEditing(text), { jobs: false }, text);
+assert.deepEqual(leaveMasterEditing('طب سيب الـCV كده، هتبعت الوظايف امتى؟'), { jobs: true });
+assert.equal(leaveMasterEditing('مش عايز أعدل ❌'), null);
+assert.deepEqual(stripExperienceReorder('رتّب الخبرة من الأحدث'), { rest: '', reordered: true });
+assert.deepEqual(stripExperienceReorder('خلّي الشغل الحالي الأول'), { rest: '', reordered: true });
+assert.deepEqual(stripExperienceReorder('ورتب الخبرات من الاحدث'), { rest: '', reordered: true });
+assert.deepEqual(stripExperienceReorder('ضيف الايميل ورتب الخبرات الأحدث'), { rest: 'ضيف الايميل', reordered: true });
+assert.equal(stripExperienceReorder('غير المسمى في شركة النيل').reordered, false);
+for (const text of ['اشتركت ولا لسه', 'كده اشتركت؟', 'اتفعل؟', 'الاشتراك اتفعل؟', 'انا مشترك؟', 'يعني كده أنا اشتركت ولا لسه؟ أدفع إزاي؟']) {
+  assert(subscriptionStatusQuestion(text)); assert.equal(paywallIntent(text), 'status', text);
+}
+assert.equal(menuLabelChoice('اسبوعين او شهر', [['فورا'], ['خلال أسبوعين'], ['خلال شهر']]), null);
+assert.equal(menuLabelChoice('مش القاهرة الكبرى', [['أي مكان في القاهرة الكبرى'], ['محافظتي بس']]), null);
 function variants(s: string): string[] {
   return [s, s.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي'),
     s.replace(/ا/g, 'أ').replace(/ي/g, 'ى').replace(/ه/g, 'ة').replace(/ش/g, 'شَـ')];

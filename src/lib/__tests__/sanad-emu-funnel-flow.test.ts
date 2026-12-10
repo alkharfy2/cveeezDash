@@ -151,6 +151,10 @@ async function main() {
       result = await send('main', answers[state.onboarding!.step]); state = result.state;
     }
     assert.equal(state.stage, 'cv_review'); assert.equal(state.master?.status, 'awaiting');
+    // Batch 2 (owner 3-أ): a master without email/phone asks for them before the PDF goes out.
+    assert.deepEqual(result.replies.map(reply => reply.kind), ['text']); assert.ok(state.master?.contactRequest);
+    result = await send('main', 'تخطي'); state = result.state;
+    assert.equal(state.master?.contactRequest, undefined); assert.equal(state.master?.contactChecked, true);
     assert.deepEqual(result.replies.map(reply => reply.kind), ['document', 'text']);
     const review = simReplyView(result.replies, env, clock)[0]; assert.equal(review.kind, 'document');
     assert(!('fileId' in review));

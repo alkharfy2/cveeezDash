@@ -6,6 +6,7 @@ import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
 import { masterReminderSkipReason } from '../daily/master-reminder-store';
 import { kitCaptionAr } from '../cv/kit';
+import { parseContactDetails } from '../cv/master';
 import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, demographicsShown, handoffNoteAr, toMatchProfile } from './profile';
 import {
@@ -56,6 +57,7 @@ async function service<T>(operation: keyof FunnelServices, call: () => T | Promi
 const unavailable = { ok: false, error: 'unavailable' } as const;
 /** Model-facing context for a bare reply to a section guide; never sent to the customer. */
 const ADD_GUIDE_INSTRUCTION: Record<grammar.AddGuideSection, string> = {
+  contact: 'ضيف بيانات التواصل contact.email / contact.phone',
   experience: 'ضيف خبرة', course: 'ضيف كورس', activity: 'ضيف نشاط', certification: 'ضيف شهادة',
   skill: 'ضيف مهارة', education: 'ضيف مؤهل دراسي', project: 'ضيف مشروع', language: 'ضيف لغة', generic: 'ضيف',
 };
@@ -110,7 +112,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       case 'editing': return copy.EDIT_ASK;
       case 'paywall': return copy.PAYWALL_MENU;
       case 'onboarding': return s.onboarding ? onboarding.questionFor(s.onboarding.step) : copy.PAID_NEED_CV;
-      case 'cv_review': return s.master?.status === 'editing' ? copy.MASTER_EDIT_ASK : copy.MASTER_REVIEW;
+      case 'cv_review': return s.master?.contactRequest ? copy.masterContactAsk(s.master.contactRequest.missing)
+        : s.master?.status === 'editing' ? copy.MASTER_EDIT_ASK : copy.MASTER_REVIEW;
       case 'active': return copy.ACTIVE_HELP;
       case 'confirming_control': return s.pendingControl?.kind === 'erasure' ? copy.CONFIRM_ERASURE : copy.CONFIRM_STOP;
       case 'stopped': return copy.STOPPED;
@@ -420,6 +423,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       ...(source ? { source } : {}) }), unavailable);
     if (built.ok) {
       s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0 };
+      delete s.master.offered;
+      if (!s.master.contactChecked && built.missingContact?.length) {
+        s.master.contactRequest = { missing: built.missingContact, attempts: 0, document: built.document };
+        reply(copy.masterContactAsk(built.missingContact)); return;
+      }
+      s.master.contactChecked = true;
       result.replies.push({ kind: 'document', ...built.document, masterReview: { version: built.version, hash: built.hash }, caption: copy.MASTER_CAPTION });
       reply(copy.MASTER_REVIEW); event('master_sent', { version: built.version, hash: built.hash });
     } else if (built.error === 'master_pdf_gate') { await handoff('master_pdf_gate');
@@ -447,9 +456,44 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function masterAnswer(text: string): Promise<void> {
     if (s.master?.status === 'failed' || !s.master) { await sendMaster(); return; }
+    if (s.master.contactRequest) {
+      const request = s.master.contactRequest;
+      const skip = ['تخطي', 'تخطى', 'مش عايز', 'مش عاوز', 'لا شكرا'].map(normalizeLoose).includes(normalizeLoose(text));
+      const contacts = parseContactDetails(text);
+      const supplied = request.missing.filter(kind => contacts[kind]);
+      if (!skip && supplied.length) {
+        const edited = await service('correctMaster', () => services.correctMaster({
+          text: `${ADD_GUIDE_INSTRUCTION.contact}: ${supplied.map(kind => contacts[kind]).join(' ')}`, inboundId: inboundId!,
+        }), unavailable);
+        if (edited.ok) {
+          s.master.hash = edited.hash; s.master.version = edited.version; delete s.master.offered;
+          request.document = edited.document; request.attempts = 0;
+          request.missing = request.missing.filter(kind => !supplied.includes(kind));
+          if (request.missing.length) { reply(copy.masterContactAsk(request.missing)); return; }
+        } else request.attempts++;
+      } else if (!skip) request.attempts++;
+      if (!skip && request.missing.length && request.attempts < 2) { reply(copy.masterContactAsk(request.missing)); return; }
+      if (!skip && request.missing.length) reply(copy.MASTER_CONTACT_FALLBACK);
+      s.master.contactChecked = true; delete s.master.contactRequest;
+      s.master.status = 'awaiting';
+      result.replies.push({ kind: 'document', ...request.document, masterReview: { version: s.master.version!, hash: s.master.hash! }, caption: copy.MASTER_CAPTION });
+      reply(copy.MASTER_REVIEW); event('master_sent', { version: s.master.version!, hash: s.master.hash! }); return;
+    }
     if (s.master.status === 'editing') {
       if (!text.trim()) { await unknown(copy.MASTER_EDIT_ASK); return; }
       if (!s.consent) { toConsent(); return; }
+      const leave = grammar.leaveMasterEditing(text);
+      if (leave) {
+        s.master.status = 'awaiting'; delete s.master.pendingAdd; s.unknownCount = 0;
+        const offered = s.master.offered;
+        if (!offered || offered.hash !== s.master.hash || offered.version !== s.master.version) { await sendMaster(); return; }
+        reply([copy.MASTER_KEEP, leave.jobs ? copy.MASTER_JOBS_AFTER_APPROVAL : '', copy.MASTER_REVIEW].filter(Boolean).join('\n')); return;
+      }
+      const ordering = grammar.stripExperienceReorder(text);
+      if (ordering.reordered) {
+        reply(copy.MASTER_EXPERIENCE_ORDER); text = ordering.rest;
+        if (!text) { reply(copy.MASTER_EDIT_ASK); return; }
+      }
       const addIntent = grammar.addIntentOnly(text);
       if (addIntent) { s.unknownCount = 0; s.master.pendingAdd = addIntent; reply(copy.masterAddGuideAr(addIntent)); return; }
       if (grammar.correctionIntentOnly(text)) { s.unknownCount = 0; delete s.master.pendingAdd; reply(copy.MASTER_EDIT_ASK); return; }
@@ -461,11 +505,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const instruction = pending && !grammar.cvEditRequest(text) ? `${ADD_GUIDE_INSTRUCTION[pending]}: ${text}` : text;
       const edited = await service('correctMaster', () => services.correctMaster({ text: instruction.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
       if (!edited.ok) {
-        if (edited.languageAsk) { s.master.failures = 0; reply(edited.languageAsk); return; }
         if (edited.error === 'master_pdf_gate') { await handoff('master_pdf_gate'); return; }
-        if (edited.error === 'missing_item') { s.master.failures = 0; reply(copy.MASTER_ITEM_NOT_FOUND); return; }
         s.master.failures += 1;
-        if (s.master.failures >= 2) await handoff('extraction_failed');
+        if (s.master.failures >= 3) await handoff('extraction_failed');
+        else if (s.master.failures >= 2) reply(copy.MASTER_EDIT_EXIT);
+        // Language asks count too: a customer who keeps writing in the other language must still reach the exit.
+        else if (edited.languageAsk) reply(edited.languageAsk);
+        else if (edited.error === 'missing_item') reply(copy.MASTER_ITEM_NOT_FOUND);
         else {
           const addHint = grammar.failedAddSectionHint(text);
           if (addHint) s.master.pendingAdd = addHint;
@@ -475,6 +521,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       s.master = { ...s.master, status: edited.languageAsk ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash, editRounds: s.master.editRounds + 1, failures: 0 };
       delete s.master.pendingAdd;
+      delete s.master.offered;
       result.replies.push({ kind: 'document', ...edited.document, masterReview: { version: edited.version, hash: edited.hash }, caption: [copy.MASTER_CAPTION, edited.changes].filter(Boolean).join('\n') });
       reply(edited.languageAsk ?? copy.MASTER_REVIEW); event('master_edited', { version: edited.version, hash: edited.hash }); return;
     }
@@ -482,7 +529,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (action === 'confirm') {
       if (!s.master.hash) { await sendMaster(); return; }
       const offered = s.master.offered;
-      if (!offered || offered.hash !== s.master.hash || offered.version !== s.master.version || now <= offered.sentAtMs) {
+      if (offered && (offered.hash !== s.master.hash || offered.version !== s.master.version)) { await sendMaster(); return; }
+      if (!offered || now <= offered.sentAtMs) {
         reply(copy.MASTER_APPROVAL_WAITING); return;
       }
       // Offers recorded before message references existed cannot be compared; they keep the time/hash binding.
@@ -560,7 +608,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     o.answers = { ...o.answers, [key]: parsed.ok ? parsed.value : null };
     o.answers = onboarding.skippedAnswers(s);
     const next = onboarding.nextStep(s, current);
-    if (next) { o.step = next; reply(onboarding.questionFor(next)); }
+    if (next) {
+      o.step = next;
+      const echo = current === 'salary' && parsed.ok && onboarding.salaryShorthand(text)
+        ? `تمام، اعتبرته ${String(parsed.value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} جنيه 👍\n` : '';
+      reply(echo + onboarding.questionFor(next));
+    }
   }
 
   if (input.kind === 'human_took_over') {
@@ -666,7 +719,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
   if (input.kind === 'master_reminder') {
-    if (masterReminderSkipReason(s) === null && s.master?.hash === input.hash && s.master.version === input.version) {
+    if (masterReminderSkipReason(s) === null && !s.master?.contactRequest && s.master?.hash === input.hash && s.master.version === input.version) {
       reply(copy.MASTER_APPROVAL_REMINDER);
     }
     return finish();
@@ -748,6 +801,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function answerConversation(text: string): Promise<boolean> {
     if (grammar.looksLikeJobPost(text)) return false;
     if (grammar.humanHandoffRequest(text)) { await handoff('human_request'); return true; }
+    if (s.stage === 'cv_review' && s.master?.contactRequest) return false;
+    if (s.stage === 'cv_review' && s.master?.status === 'editing'
+      && (grammar.leaveMasterEditing(text) || grammar.stripExperienceReorder(text).reordered || parseContactDetails(text).email || parseContactDetails(text).phone)) {
+      await masterAnswer(text); return true;
+    }
     const shortCommand = text.trim().length < 120;
     const say = (line: string) => { s.unknownCount = 0; reply(line); return true; };
     const contextual = (line = '') => {
@@ -755,6 +813,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'active') s.activeHelpAtMs = now;
       return say([line, stagePrompt()].filter(Boolean).join('\n'));
     };
+    if ((s.stage === 'active' || s.stage === 'cv_review') && grammar.stripExperienceReorder(text).reordered) {
+      const rest = grammar.stripExperienceReorder(text).rest;
+      if (!rest) return contextual(copy.MASTER_EXPERIENCE_ORDER);
+      reply(copy.MASTER_EXPERIENCE_ORDER);
+      if (await answerConversation(rest)) return true;
+      if (s.master) {
+        go('cv_review'); s.master.status = 'editing';
+        await masterAnswer(rest); return true;
+      }
+      return contextual(copy.PAID_NEED_CV);
+    }
     if (grammar.inventCvDetails(text)) return say(copy.MASTER_REAL_DETAILS);
     if (grammar.isVagueCorrection(text)) return say(copy.MASTER_VAGUE_ASK);
     // Numbered and affirmative answers stay bound to the question the customer actually saw.
@@ -774,6 +843,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (grammar.gmailDisconnectRequest(text)) return say(copy.GMAIL_UNAVAILABLE);
     const intent = text.trim().length < 160 ? grammar.paywallIntent(text) : null;
+    if (s.stage === 'onboarding' && grammar.onboardingStatusQuestion(text)) return contextual(copy.ONBOARDING_STATUS);
     if (intent === 'price') {
       s.awaiting = null;
       const price = await service('priceTextAr', () => services.priceTextAr(s.profile?.track ?? null), null);
@@ -1008,7 +1078,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.awaiting = null;
       const intent = m.text.trim().length < 80 ? grammar.paywallIntent(m.text) : null;
       if (intent) s.unknownCount = 0;
-      if (intent === 'payment' || intent === 'subscribe') await requestPayment(intent, m.text);
+      if (intent === 'status') {
+        reply(copy.PAYWALL_STATUS);
+        if (grammar.asksHowToPay(m.text)) { const offer = await paymentOffer(); if (offer) reply(offer); }
+      } else if (intent === 'payment' || intent === 'subscribe') await requestPayment(intent, m.text);
       else if (intent === 'price') {
         const price = await service('priceTextAr', () => services.priceTextAr(s.profile?.track ?? null), null);
         if (price) reply(price + '\n' + copy.SUBSCRIBE_PROMPT); else await handoff('price');

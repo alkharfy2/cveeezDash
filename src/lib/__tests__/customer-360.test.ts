@@ -61,11 +61,13 @@ async function main() {
   const data = await buildCustomer360(db, { id: 'c', channel: 'cveeez', clientId: 'client' }, { uid: 'admin', role: 'admin' }, ['01012345678']);
   assert.ok(totalReads < 80, String(totalReads));
   assert.equal(calls.filter(c => c.cap === 20).length, 2);
-  assert.equal(calls.filter(c => c.cap === 3).length, 4);
+  assert.equal(calls.filter(c => c.cap === 3 && c.collection.endsWith('conversations')).length, 4);
+  assert.equal(calls.filter(c => c.collection === 'sales' && c.cap === 10).length, 1, 'Sanad sales by conversation id');
   assert.ok(data.notes.truncated);
   assert.ok(data.moderators.truncated);
   const noPhone = await buildCustomer360(db, { id: 'c', channel: 'messenger' }, viewer, []);
-  assert.equal(noPhone.purchases.reason, 'no_phone');
+  assert.equal(noPhone.purchases.reason, undefined);
+  assert.equal(noPhone.purchases.available, true);
   assert.deepEqual(noPhone.history.conversations, []);
   const failingDb = {
     collection: () => {

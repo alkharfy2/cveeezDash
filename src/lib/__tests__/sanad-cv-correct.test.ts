@@ -9,6 +9,24 @@ import type { MasterCv } from '../sanad/cv/types';
 
 async function main() {
   const master = await fixtureMaster(), original = structuredClone(master);
+  for (const input of ['synthetic.contact@example.com', '01012345678', 'synthetic.contact@example.com 01012345678', 'ضيف الإيميل synthetic.contact@example.com والرقم 01012345678 ورتّب الخبرة من الأحدث']) {
+    const noModel = fakeProvider({ ops: [] });
+    const result = await applyMasterCorrection({ providers: [noModel], readFile: async () => null }, master, input, { dataClass: 'customer' });
+    assert(result.ok, input); assert.equal(noModel.calls.length, 0, 'contacts do not call a model');
+    assert.equal(result.master.version, master.version + 1); assert.deepEqual(validateMaster(result.master), []);
+    if (input.includes('@')) assert.equal(result.master.clauses.find(c => c.id === result.master.sections.contact.email)?.text, 'synthetic.contact@example.com');
+    if (input.includes('010')) assert.equal(result.master.clauses.find(c => c.id === result.master.sections.contact.phone)?.text, '01012345678');
+  }
+  const withoutContacts = structuredClone(master);
+  const removed = [withoutContacts.sections.contact.email, withoutContacts.sections.contact.phone];
+  withoutContacts.sections.contact.email = null; withoutContacts.sections.contact.phone = null;
+  withoutContacts.clauses = withoutContacts.clauses.filter(c => !removed.includes(c.id)); finishMaster(withoutContacts);
+  const noModel = fakeProvider({ ops: [] });
+  const addedContact = await applyMasterCorrection({ providers: [noModel], readFile: async () => null }, withoutContacts,
+    'ضيف بيانات التواصل contact.email / contact.phone: synthetic.contact@example.com 01012345678', { dataClass: 'customer' });
+  assert(addedContact.ok); assert.equal(noModel.calls.length, 0);
+  assert(addedContact.master.sections.contact.email && addedContact.master.sections.contact.phone);
+  assert.deepEqual(validateMaster(addedContact.master), []);
   const legacy = structuredClone(master);
   delete (legacy.sections as Partial<MasterCv['sections']>).activities;
   const activityOps: CorrectionOp[] = [
@@ -79,8 +97,9 @@ async function main() {
     { op: 'add', section: 'experiences.x4.dates', kind: 'exp_dates', text: '2024 - 2025' },
     { op: 'add', section: 'experiences.x4.bullets', kind: 'exp_bullet', text: 'Reviewed drawings.' }],
   'Project Engineer at Example Project Company, 2024 - 2025. Reviewed drawings.');
-  assert(addRole.ok); assert.equal(addRole.master.sections.experiences[3].start, '2024-00');
-  assert.equal(addRole.master.sections.experiences[3].end, '2025-00');
+  assert(addRole.ok); assert.equal(addRole.master.sections.experiences[0].id, 'x4');
+  assert.equal(addRole.master.sections.experiences[0].start, '2024-00');
+  assert.equal(addRole.master.sections.experiences[0].end, '2025-00');
   const dates = master.sections.experiences[0].dates!;
   const newDates = await run([{ op: 'replace', clauseId: dates, text: '2023 - Present' }], `Change ${master.clauses.find(c => c.id === dates)!.text} to 2023 - Present`);
   assert(newDates.ok); assert.equal(newDates.master.sections.experiences[0].start, '2023-00'); assert.equal(newDates.master.sections.experiences[0].end, 'present');

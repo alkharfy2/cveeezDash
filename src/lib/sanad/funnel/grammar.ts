@@ -267,6 +267,25 @@ export function menuChoice(text: string): 1 | 2 | 3 | 4 | 5 | null {
   }
   return null;
 }
+/** Context-specific labels: a phrase must identify exactly one offered option. */
+export function menuLabelChoice(text: string, labels: readonly (readonly string[])[]): number | null {
+  if (negativeMarker.test(text)) return null;
+  const value = exactText(text);
+  const numbered = /^([1-5])(?:\s+(.+))?$/u.exec(value);
+  if (numbered) {
+    const n = Number(numbered[1]);
+    return n <= labels.length && (!numbered[2] || labels[n - 1].some(a => exactText(a) === numbered[2])) ? n : null;
+  }
+  // Negated option 5 / refused consent are complete labels in their own right.
+  const exactMatches = labels.flatMap((aliases, i) => aliases.some(a => exactText(a) === value) ? [i + 1] : []);
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (/(?:^|\s)(?:مش|لا|غير|موش|مفيش)(?:\s|$)/u.test(value)) return null;
+  const matches = labels.flatMap((aliases, i) => aliases.some(alias => {
+    const label = exactText(alias);
+    return value.length >= 3 && (` ${label} `.includes(` ${value} `) || ` ${value} `.includes(` ${label} `));
+  }) ? [i + 1] : []);
+  return matches.length === 1 ? matches[0] : null;
+}
 const yes = list('موافق · موافقه · اوافق · انا موافق · موافق جدا · نعم · ايوه · ايوا · اه · ايوه موافق · اه موافق · تمام موافق · ok · okay · yes · agree · i agree · 1 · 1 موافق');
 const no = list('2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق');
 export function yesNo(text: string): 'yes' | 'no' | null {
@@ -284,7 +303,7 @@ export function cardReply(text: string): 'confirm' | 'edit' | null {
 /** The master menu uses «تمام», while the profile card's numbered label is «صح». */
 export function masterReply(text: string): 'confirm' | 'edit' | null {
   if (negativeMarker.test(text)) return null;
-  return exactText(text) === '1 تمام' ? 'confirm' : cardReply(text);
+  return ['1 تمام', 'موافق'].includes(exactText(text)) ? 'confirm' : cardReply(text);
 }
 const done = list('1 · خلاص · خلصت · بس كده · كده خلاص · تمام · done · بس');
 export const collectDone = (text: string): boolean => exact(text, done);
@@ -318,11 +337,12 @@ export function cvEditRequest(text: string): boolean {
   return hasVerb && hasObject || correctionIntentOnly(text) !== null;
 }
 
-export type AddGuideSection = 'experience' | 'course' | 'activity' | 'certification' | 'skill' | 'education' | 'project' | 'language' | 'generic';
+export type AddGuideSection = 'contact' | 'experience' | 'course' | 'activity' | 'certification' | 'skill' | 'education' | 'project' | 'language' | 'generic';
 
 // Egyptian object suffixes still describe intent, not the missing section's facts.
 const addVerbRe = /^(?:و|ف)?(?:اضيف|ضيف|نضيف|تضيف|هضيف|بضيف|اضيفلي|ضيفلي|تضيفلي|اضافه|زود|ازود|نزود|تزود|هزود|زودلي|ازودلي|تزودلي|حط|احط|نحط|تحط|هحط|حطلي|احطلي|تحطلي|add)(?:ه|ها|هم)?$/u;
 const addSectionAliases: readonly (readonly [AddGuideSection, readonly string[]])[] = [
+  ['contact', ['ايميل', 'ايميلي', 'الايميل', 'البريد', 'email', 'mail', 'الرقم', 'رقمي', 'التليفون', 'الموبايل', 'phone', 'mobile', 'التواصل']],
   ['experience', ['خبره', 'خبرات', 'خبرتي', 'خبراتي', 'شغل', 'شغلي', 'شغلانه', 'وظيفه', 'وظايف', 'وظيفتي', 'عمل', 'عملي', 'experience', 'experiences', 'job', 'jobs', 'work']],
   ['course', ['دوره', 'دورات', 'دورتي', 'كورس', 'كورسات', 'كورسي', 'course', 'courses']],
   ['activity', ['نشاط', 'انشطه', 'عضويه', 'عضويات', 'تطوع', 'سفير', 'activity', 'activities', 'ambassador', 'membership', 'memberships', 'volunteer', 'volunteering']],
@@ -334,7 +354,7 @@ const addSectionAliases: readonly (readonly [AddGuideSection, readonly string[]]
   ['generic', ['حاجه', 'معلومه', 'معلومات', 'بيانات', 'بند', 'شي', 'item', 'section', 'info', 'details', 'something']],
 ];
 const addSectionLookup = new Map<string, AddGuideSection>(
-  addSectionAliases.flatMap(([section, words]) => words.map(w => [w, section] as const)),
+  addSectionAliases.flatMap(([section, words]) => words.map(w => [normalizeLoose(w), section] as const)),
 );
 const addFillers = new Set([
   'عاوز', 'عايز', 'عاوزه', 'عايزه', 'محتاج', 'محتاجه', 'ابغي', 'نفسي', 'حابب', 'حابه',
@@ -370,15 +390,16 @@ export function addIntentOnly(text: string): AddGuideSection | null {
   const trimmed = text.trim();
   if (!trimmed || negativeMarker.test(trimmed)) return null;
   if (phrase(trimmed, cvEditNegation)) return null;
-  const tokens = addTokens(trimmed);
+  const tokens = addTokens(stripExperienceReorder(trimmed).rest);
   if (!tokens.length || tokens.length > 40 || tokens.some(t => /\d/.test(t))) return null;
+  if (tokens.some(t => addVerbRe.test(t)) && tokens.some(t => sectionForToken(t) === 'contact') && !/@/u.test(trimmed)) return 'contact';
   let hasVerb = false;
   let section: AddGuideSection | null = null;
   for (const token of tokens) {
     if (addVerbRe.test(token)) { hasVerb = true; continue; }
     const matched = sectionForToken(token);
     if (matched) {
-      if (!section || (section === 'generic' && matched !== 'generic')) section = matched;
+      if (!section || matched === 'contact' || (section === 'generic' && matched !== 'generic')) section = matched;
       continue;
     }
     if (!isAddFiller(token)) return null;
@@ -393,7 +414,7 @@ export function bareSectionIntentOnly(text: string): AddGuideSection | null {
   let section: AddGuideSection | null = null;
   for (const token of tokens) {
     const matched = sectionForToken(token);
-    if (matched) { if (!section || section === 'generic') section = matched; }
+    if (matched) { if (!section || matched === 'contact' || section === 'generic') section = matched; }
     else if (!isAddFiller(token)) return null;
   }
   return section;
@@ -425,7 +446,7 @@ export function addSectionHint(text: string): AddGuideSection | null {
     let section: AddGuideSection | null = null;
     for (const token of tokens) {
       const matched = sectionForToken(token);
-      if (matched && (!section || (section === 'generic' && matched !== 'generic'))) section = matched;
+      if (matched && (!section || matched === 'contact' || (section === 'generic' && matched !== 'generic'))) section = matched;
     }
     return section ?? 'generic';
   }
@@ -451,9 +472,10 @@ export function failedAddSectionHint(text: string): AddGuideSection | null {
   return sections.size === 1 ? addSectionHint(text) : null;
 }
 
-export function paywallIntent(text: string): 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
+export function paywallIntent(text: string): 'status' | 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
   // Active V4 checks every text, including long forwards; intake callers apply their own bounds.
   if (paymentClaim(text)) return 'payment';
+  if (subscriptionStatusQuestion(text)) return 'status';
   if (phrase(text, payment)) return 'payment';
   const price = phrase(text, prices) || exact(text, barePrice);
   // The noun in «سعر الاشتراك» is a price question, not a request to subscribe.
@@ -461,4 +483,28 @@ export function paywallIntent(text: string): 'subscribe' | 'price' | 'how' | 'pa
   if (price) return 'price';
   if (phrase(text, how)) return 'how';
   return isCourtesy(text) ? 'courtesy' : null;
+}
+
+export const subscriptionStatusQuestion = (text: string): boolean => text.length < 160 && phrase(text,
+  list('اشتركت ولا لسه · كده اشتركت · اتفعل · الاشتراك اتفعل · انا مشترك'));
+export const asksHowToPay = (text: string): boolean => phrase(text, list('ادفع ازاي · ازاي ادفع · طرق الدفع · طريقه الدفع'));
+// A pure «امتى القايمة؟» keeps its exact schedule answer (engine jobsWhenQuestion branch); this covers the
+// status-shaped questions that used to count as an invalid onboarding answer.
+export const onboardingStatusQuestion = (text: string): boolean => !jobsWhenQuestion(text) && (subscriptionStatusQuestion(text)
+  || text.length < 160 && phrase(text, list('كده خلاص · هتبعتولي امتي · هتبعتولي امتى')));
+
+const keepMaster = list('سيبه كده · سيب cv كده · سيب ال cv كده · خليه زي ما هو · تمام كده · كده تمام · مش عايز اعدل · لا خلاص · خلاص كده · مفيش تعديل · 1 · موافق');
+export function leaveMasterEditing(text: string): { jobs: boolean } | null {
+  if (negativeMarker.test(text) || text.length >= 180) return null;
+  const value = exactText(text).replace(/^طب\s+/u, '').replace(/ال\s*cv/giu, 'cv');
+  if (keepMaster.includes(value)) return { jobs: false };
+  for (const keep of keepMaster) if (value.startsWith(`${keep} `) && jobsWhenQuestion(value.slice(keep.length))) return { jobs: true };
+  return null;
+}
+/** Remove only the supported ordering commands, preserving other requested changes verbatim. */
+export function stripExperienceReorder(text: string): { rest: string; reordered: boolean } {
+  const stripped = text.replace(/(?:و)?رت[ّب\s]*ب?\s+الخبر(?:[ةه]|ات)\s+(?:من\s+)?ال[أا]حدث|(?:و)?خل[ّىي]+\s+الشغل\s+الحالي\s+ال[أا]ول/gu, ' ');
+  const rest = stripped
+    .replace(/^[\s،,؛;]+|[\s،,؛;]+$/gu, '').trim();
+  return { rest, reordered: stripped !== text };
 }

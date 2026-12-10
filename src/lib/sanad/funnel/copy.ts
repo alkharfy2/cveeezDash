@@ -141,6 +141,7 @@ export const MASTER_ITEM_NOT_FOUND = 'ملقيتش البند ده في سيرت
 export const MASTER_VAGUE_ASK = 'عايز تغيّر إيه بالظبط؟ مثلاً: غيّر المسمى الوظيفي في شركة النور إلى محاسب أول. وممكن تبعت تعديل واحد في كل رسالة.';
 export const MASTER_REAL_DETAILS = 'سند بيستخدم بس اللي إنت عملته فعلًا. ابعت تفاصيل خبرتك وشهاداتك الحقيقية عشان نضيفها.';
 export const MASTER_ADD_GUIDES: Record<AddGuideSection, string> = {
+  contact: 'ابعتلي الإيميل ورقم الموبايل اللي عايزهم يظهروا في الـ CV',
   activity: 'تمام 👍 ابعتلي النشاط أو العضوية في رسالة واحدة: اسم النشاط أو العضوية، الجهة أو المنظمة، والتاريخ زي ما عايزهم يظهروا في الـ CV. مثال: متطوع في بنك الطعام المصري، 2023.',
   experience: 'تمام 👍 ابعتلي الخبرة الجديدة في رسالة واحدة: المسمى الوظيفي، اسم الشركة، المدينة، من سنة كام لسنة كام، وأهم 2–3 مهام كنت بتعملها. مثال: مدير مصنع في مكة ستور، سوهاج، من 2022 لـ 2023، مسؤول عن الإنتاج والجودة.',
   course: 'تمام 👍 ابعتلي الكورس الجديد في رسالة واحدة: اسم الكورس أو الدورة، الجهة أو الأكاديمية، والسنة. مثال: كورس إدارة المشروعات، معهد ITI، 2023.',
@@ -154,6 +155,17 @@ export const MASTER_ADD_GUIDES: Record<AddGuideSection, string> = {
 export function masterAddGuideAr(section: AddGuideSection): string {
   return MASTER_ADD_GUIDES[section];
 }
+export const MASTER_EDIT_EXIT = 'مش قادر أفهم التعديل ده 🙏 لو حابب نسيب الـ CV زي ما هو ابعت 1، أو اكتب التعديل في جملة واحدة زي: غيّر المسمى في شركة النيل لـ مهندس موقع أول';
+export const MASTER_KEEP = 'تمام 👍 هنسيبه زي ما هو.';
+export const MASTER_JOBS_AFTER_APPROVAL = 'أول ما توافق على الـ CV ببعت لك الوظايف.';
+export const MASTER_EXPERIENCE_ORDER = 'الخبرة في الـ CV دايمًا مترتبة من الأحدث للأقدم 👍';
+export const MASTER_CONTACT_FALLBACK = 'تقدر تضيف بيانات التواصل بعدين عن طريق «2 عدّل».';
+export function masterContactAsk(missing: readonly ('email' | 'phone')[]): string {
+  const fields = missing.length === 2 ? 'الإيميل ورقم الموبايل' : missing[0] === 'email' ? 'الإيميل' : 'رقم الموبايل';
+  return `عشان أصحاب الشغل يقدروا يكلموك، ابعتلي ${fields} اللي عايزهم في الـ CV (أو ابعت «تخطي» لو مش عايز)`;
+}
+export const PAYWALL_STATUS = 'لسه ⏳ الاشتراك بيتفعّل أول ما نستلم التحويل. ابعت صورة التحويل هنا وهيتفعّل.';
+export const ONBOARDING_STATUS = 'اشتراكك شغال ✅ هبدأ أبعتلك وظايف بعد ما نخلص الأسئلة دي وتوافق على الـ CV';
 export function masterCorrectionLanguageAsk(lang: 'ar' | 'en', text: string): string {
   return `الجزء ده في الـ CV بتاعك ${lang === 'en' ? 'بالإنجليزي' : 'بالعربي'}، اكتبلي تعديل «${text.slice(0, 100)}» ${lang === 'en' ? 'بالإنجليزي' : 'بالعربي'} زي ما عايزه يظهر وقولي أنهي جزء (مثلاً: ${lang === 'en' ? 'job title: Site Engineer' : 'المسمى الوظيفي: مهندس موقع'}).`;
 }

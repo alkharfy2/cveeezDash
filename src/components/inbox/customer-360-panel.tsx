@@ -12,7 +12,7 @@ import { useCustomer360SlotSetters } from './customer-360-slots';
 
 const CHANNEL_LABEL: Record<string, string> = { cveeez: 'سيفيز', promptmaster: 'برومبت ماستر', messenger: 'ماسنجر', gateway: 'بوابة' };
 const STATUS_LABEL: Record<string, string> = { pending: 'مستنية', new: 'جديدة', in_progress: 'شغالة', review: 'مراجعة', revision: 'تعديل', completed: 'خلصت', done: 'خلصت', delivered: 'اتسلّمت', cancelled: 'ملغية', confirmed: 'اتأكد', shipped: 'اتشحن', returned: 'مرتجع' };
-const DONE = new Set(['completed', 'done', 'delivered']);
+const DONE = new Set(['completed', 'done', 'delivered', 'paid']);
 
 export interface Customer360BodyProps {
   conversationId: string;
@@ -85,7 +85,7 @@ export function Customer360Body({ conversationId, channel, currentOwner, userId,
           {title(<Wallet size={16} className="text-primary" />, 'اشترى إيه')}
           <div className="flex items-end justify-between rounded-xl bg-success/10 p-3"><span className="text-xs text-text-muted">إجمالي المدفوع</span><span className="text-lg font-bold"><MoneyText amount={data.purchases.totalPaid} /></span></div>
           {muted(state(data.purchases.available, data.purchases.items.length, data.purchases.reason === 'no_phone'))}
-          {data.purchases.items.map(i => <Link key={i.type + i.id} href={i.type === 'task' ? `/dashboard/tasks/${encodeURIComponent(i.id)}` : '/dashboard/orders'} className="block rounded-xl border border-border p-2 text-sm hover:border-primary">
+          {data.purchases.items.map(i => <Link key={i.type + i.id} href={i.type === 'task' ? `/dashboard/tasks/${encodeURIComponent(i.id)}` : i.type === 'sanad' ? '/dashboard/sanad/plans' : '/dashboard/orders'} className="block rounded-xl border border-border p-2 text-sm hover:border-primary">
             <div className="flex justify-between gap-2"><span className="line-clamp-1 font-medium">{i.title}</span><span className="shrink-0 font-bold"><MoneyText amount={i.paid} /></span></div>
             <div className="mt-1 flex items-center justify-between gap-2"><StatusBadge label={STATUS_LABEL[i.status] ?? i.status} variant={i.status === 'cancelled' ? 'danger' : DONE.has(i.status) ? 'success' : 'info'} /><span className="text-xs text-text-muted">{i.moderatorName} · {i.date ? fmtDate(i.date) : '—'}</span></div>
           </Link>)}
