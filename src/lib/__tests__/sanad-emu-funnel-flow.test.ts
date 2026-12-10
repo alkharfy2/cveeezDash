@@ -151,10 +151,11 @@ async function main() {
       result = await send('main', answers[state.onboarding!.step]); state = result.state;
     }
     assert.equal(state.stage, 'cv_review'); assert.equal(state.master?.status, 'awaiting');
-    // Batch 2 (owner 3-أ): a master without email/phone asks for them before the PDF goes out.
-    assert.deepEqual(result.replies.map(reply => reply.kind), ['text']); assert.ok(state.master?.contactRequest);
-    result = await send('main', 'تخطي'); state = result.state;
-    assert.equal(state.master?.contactRequest, undefined); assert.equal(state.master?.contactChecked, true);
+    // Phase M (owner 1-أ/3-أ): the first master starts the completion interview; «كفاية كده» renders it as is.
+    assert.deepEqual(result.replies.map(reply => reply.kind), ['text']); assert.ok(state.master?.interview);
+    assert.ok(result.replies[0].kind === 'text' && result.replies[0].text.startsWith(copy.INTERVIEW_INTRO));
+    result = await send('main', 'كفاية كده'); state = result.state;
+    assert.equal(state.master?.interview, undefined); assert.equal(state.master?.interviewDone, true);
     assert.deepEqual(result.replies.map(reply => reply.kind), ['document', 'text']);
     const review = simReplyView(result.replies, env, clock)[0]; assert.equal(review.kind, 'document');
     assert(!('fileId' in review));
@@ -181,7 +182,8 @@ async function main() {
     const names = events.map(e => e.name);
     const expected = ['started', 'routing_asked', 'routed_job', 'consent_asked', 'consent_granted', 'cv_received', 'card_shown',
       'card_confirmed', 'preview_shown', 'pitch_sent', 'handoff', 'subscribe_requested', 'activated', 'apply_consent_granted', 'onboarding_done',
-      'master_sent', 'master_edited', 'master_approved'];
+      'interview_started', 'interview_prompt', 'interview_done', 'master_thin', 'master_sent',
+      'master_thin', 'master_edited', 'master_approved']; // master_thin marks every sent version that still misses core sections
     assert.deepEqual(names, expected);
     const duplicateInput = inbound('شكرا');
     const duplicateRequest = request('main', duplicateInput);
@@ -208,15 +210,17 @@ async function main() {
     if (fullActivation.status !== 'ok') throw new Error();
     let fullState = fullActivation.state;
     for (let i = 0; fullState.stage === 'onboarding' && i < 10; i++) fullState = (await send('full-master', answers[fullState.onboarding!.step])).state;
-    assert.equal(fullState.stage, 'cv_review');
+    assert.equal(fullState.stage, 'cv_review'); assert.ok(fullState.master?.interview);
     assert.equal(provider.calls.at(-1)?.dataClass, 'public');
+    // A new CV mid-interview would be read as the current answer, so the interview ends first.
+    fullState = (await send('full-master', 'كفاية كده')).state; assert.equal(fullState.master?.interviewDone, true);
     const fullId = fullActivation.convId, fullMaster = await readMaster(db, fullId);
     assert(fullMaster!.current.sections.experiences.length > 1);
     assert.equal((await send('full-master', MASTER_CV_FIXTURES[2].text)).state.stage, 'card');
     assert.equal((await send('full-master', '1')).state.stage, 'cv_review');
     assert.deepEqual((await readMaster(db, fullId))!.history.map(h => h.origin), ['extracted', 'extracted']);
     await send('full-master', '2'); await send('full-master', 'الاسم الصحيح Synthetic Reviewed');
-    assert.equal((await send('full-master', '1')).state.stage, 'active');
+    assert.equal((await send('full-master', '1')).state.stage, 'active', 'full master approves');
     assert.equal((await readMaster(db, fullId))?.status, 'approved');
     assert.deepEqual((await readMaster(db, fullId))!.history.map(h => h.origin), ['extracted', 'extracted', 'customer_edit']);
     await resetSimConversation(db, blobStore, fullId);
@@ -235,7 +239,9 @@ async function main() {
     assert.equal(recoveredState.stage, 'awaiting_cv');
     recoveredState = (await send('second', MASTER_CV_FIXTURES[0].text)).state;
     assert.equal(recoveredState.stage, 'cv_review', 'source recovery builds in the extraction turn');
-    assert.equal((await send('second', '1')).state.stage, 'active');
+    assert.ok(recoveredState.master?.interview, 'a recovered source also gets the completion interview');
+    assert.equal((await send('second', 'كفاية كده')).state.master?.interviewDone, true);
+    assert.equal((await send('second', '1')).state.stage, 'active', 'recovered master approves');
     await resetSimConversation(db, blobStore, migrated.convId);
 
     // Hold an actual provider call open so the second runner deterministically observes the lease.
@@ -413,7 +419,8 @@ async function main() {
     Object.assign(gatewayState, { stage: 'card', profile: state.profile, profileConfirmedAtMs: clock, profileDemographics: state.profileDemographics,
       paid: state.paid, consent: state.consent, applyConsent: state.applyConsent,
       cvSource: [{ kind: 'text', text: MASTER_CV_FIXTURES[0].text, fileId: null, mimeType: null, bytes: 0, pages: null, inboundId: 'source', atMs: clock }],
-      master: { status: 'building', hash: null, version: null, editRounds: 0, failures: 0 } });
+      // interviewDone: this case covers outbox ordering of document + question, not the Phase M interview.
+      master: { status: 'building', hash: null, version: null, editRounds: 0, failures: 0, interviewDone: true } });
     await conversationRef(db, gateway.convId).update({ state: gatewayState });
     await db.doc(`gateway_conversations/${gatewayId}`).set({ sanad: { owner: 'sanad', seq: 1, protected: true } });
     const gatewayInput = inbound('1');
