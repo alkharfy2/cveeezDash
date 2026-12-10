@@ -68,6 +68,26 @@ const failures: { code: string; id: string; p?: SanadMatchProfile; j: SanadMatch
 ];
 
 async function main(): Promise<void> {
+  // Stage 2 #1: confidential metadata cannot bypass posting evidence.
+  const unnamedEmployer = { id: 'unnamed', nameKeys: [], confidential: true };
+  for (const evidence of [
+    { title: 'Accountant at Acme LLC' }, { description: 'Employer: ACME. Send your CV.' },
+    { applyEmail: 'hr@acme.com' },
+  ]) {
+    const j = job({ employer: unnamedEmployer, ...evidence });
+    assert.equal(check(profile({ currentEmployer: 'Acme LLC' }), j, 'employer').code, 'current_employer');
+    assert.equal(check(profile({ excludedEmployers: ['Acme'] }), j, 'employer').code, 'excluded_employer');
+    assert.equal(allocationEligible(matchJob(profile({ currentEmployer: 'Acme' }), j, ctx), DEFAULT_MATCH_POLICY), false);
+  }
+  for (const [name, evidence] of [
+    ['Acme', { description: 'Acmeology is hiring', applyEmail: 'hr@acmeology.com' }],
+    ['AB', { description: 'AB is hiring', applyEmail: 'hr@ab.com' }],
+    ['Gmail', { description: 'Send CV to hr@gmail.com', applyEmail: 'hr@gmail.com' }],
+    ['Tanqeeb', { applyEmail: 'hr@jobs.tanqeeb.com' }],
+  ] as const) assert.equal(check(profile({ currentEmployer: name }), job({ employer: unnamedEmployer, ...evidence }), 'employer').code, 'employer_unknown');
+  const projected = matchJobFromVacancy('evidence', { title: 'Accountant', description: 'Acme is hiring', applyEmail: 'hr@acme.com' });
+  assert.equal(projected.description, 'Acme is hiring'); assert.equal(projected.applyEmail, 'hr@acme.com');
+  assert.equal(check(profile({ currentEmployer: 'Acme' }), projected, 'employer').code, 'current_employer');
   for (const id of SANAD_ROLE_IDS) {
     const track = SANAD_ROLES[id].track;
     const p = profile({ track, roleIds: [id] });

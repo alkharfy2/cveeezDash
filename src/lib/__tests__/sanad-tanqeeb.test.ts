@@ -7,7 +7,7 @@ import { TANQEEB_ORIGIN, TANQEEB_ROLE_SLUGS, isAllowedTanqeebUrl, parseTanqeebDa
   parseTanqeebDetail, parseTanqeebListing, tanqeebListingUrls, tanqeebToRawPosting } from '../sanad/sources/tanqeeb';
 import { collectTanqeeb, TANQEEB_USER_AGENT, type TanqeebCollectDeps } from '../sanad/jobs/collect-tanqeeb';
 import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
-import { postingDocId } from '../sanad/jobs/store';
+import { aggregateMembers, closePosting, postingDocId, type VacancyMember } from '../sanad/jobs/store';
 import { MAX_POST_CHARS } from '../sanad/jobs/parse';
 import { SANAD_ROLE_IDS } from '../sanad/jobs/roles';
 import { businessStartOfDayMsForYmd } from '../tz';
@@ -101,7 +101,7 @@ async function main() {
     assert.equal(isAllowedTanqeebUrl(regionalDetail + query), false);
   }
 
-  const cards = parseTanqeebListing(en, 'en');
+  const cards = parseTanqeebListing(en, 'en').cards;
   assert.equal(cards.length, 5); assert.equal(cards[0].id, '21496360');
   assert.equal(cards[0].source, 'Tanqeeb.com'); assert.equal(cards[0].contactEmail, 'hr1@example-company1.com');
   assert.equal(cards[1].contactEmail, 'applicant2@gmail.com'); assert.equal(cards[3].source, 'Forasna');
@@ -110,19 +110,63 @@ async function main() {
   assert.equal(cards[4].url, `${TANQEEB_ORIGIN}/jobs-in-middle-east/all/jobs/021500719.html`);
   assert(cards[0].company); assert(cards[0].locationText?.includes('Cairo')); assert(cards[0].applyUrl?.startsWith(TANQEEB_ORIGIN));
   const escaped = en.replace(/"/g, '\\"').replace(/\//g, '\\/');
-  assert.deepEqual(parseTanqeebListing(en + `<script>${escaped}</script>`, 'en'), cards);
-  assert.equal(parseTanqeebListing(en.replace(/data-job-closed="0"/g, 'data-job-closed="1"'), 'en').length, 0);
-  assert.equal(parseTanqeebListing(en + en.replace(/data-job-closed="0"/g, 'data-job-closed="1"'), 'en').length, 0);
-  assert(parseTanqeebListing(en.replace(/data-job-confidential="0"/g, 'data-job-confidential="1"'), 'en').every(c => c.confidential));
-  const arabic = parseTanqeebListing(ar, 'ar');
+  assert.deepEqual(parseTanqeebListing(en + `<script>${escaped}</script>`, 'en').cards, cards);
+  assert.equal(parseTanqeebListing(en.replace(/data-job-closed="0"/g, 'data-job-closed="1"'), 'en').cards.length, 0);
+  assert.equal(parseTanqeebListing(en + en.replace(/data-job-closed="0"/g, 'data-job-closed="1"'), 'en').cards.length, 0);
+  assert(parseTanqeebListing(en.replace(/data-job-confidential="0"/g, 'data-job-confidential="1"'), 'en').cards.every(c => c.confidential));
+  const arabic = parseTanqeebListing(ar, 'ar').cards;
   assert.equal(arabic.length, 2); assert.equal(arabic[0].id, '21503165');
   assert.equal(arabic[0].title, 'مدير تطوير الأعمال'); assert.equal(arabic[0].company, 'ITGoals');
   assert(arabic[0].locationText?.includes('القاهرة')); assert.equal(arabic[0].source, 'وظف.كوم');
   assert.match(arabic[0].dateText!, /^منذ \d+ ساعة$/); assert.equal(arabic[0].contactEmail, null);
-  const civil = parseTanqeebListing(fixture('listing-en-civil-engineer.html'), 'en');
+  const civil = parseTanqeebListing(fixture('listing-en-civil-engineer.html'), 'en').cards;
   assert.equal(civil.length, 3);
   assert.equal(civil[1].id, '21470121'); assert.equal(civil[1].source, 'mourjan');
   assert.equal(civil[1].url, `${TANQEEB_ORIGIN}/jobs-in-middle-east/all/jobs/021470121.html`);
+
+  // Stage 2 #7: closure beats an open copy across listing pages and invalidates cached supply.
+  const closing = scenario();
+  await collectTanqeeb(closing.deps);
+  const stored = [...closing.saved.entries()].filter(([path]) => path.startsWith('sanad_postings/'));
+  assert.equal(stored.length, 2);
+  const untouched = `sanad_postings/${postingDocId('tanqeeb', '999999')}`;
+  closing.saved.set(untouched, { source: 'tanqeeb', sourceJobId: '999999', disposition: 'kit' });
+  const otherSource = `sanad_postings/${postingDocId('wuzzuf', cards[0].id)}`;
+  closing.saved.set(otherSource, { source: 'wuzzuf', sourceJobId: cards[0].id, disposition: 'kit' });
+  const size = closing.saved.size;
+  const closedHtml = en.replace(/data-job-closed="0"/g, 'data-job-closed="1"');
+  assert.deepEqual(parseTanqeebListing(closedHtml, 'en').closedIds, cards.map(card => card.id));
+  let page = 0;
+  closing.deps.env = { ...env, SANAD_TANQEEB_MAX_LISTING_PAGES: '2', SANAD_TANQEEB_MAX_DETAILS: '0' };
+  closing.deps.fetchImpl = async () => new Response(++page === 1 ? closedHtml : en);
+  closing.deps.nowMs = NOW + 1000;
+  const closedRun = await collectTanqeeb(closing.deps);
+  assert.equal(closedRun.cards, 0); assert.equal(closedRun.details, 0); assert.deepEqual(closedRun.errors, []);
+  let checkedVacancies = 0;
+  for (const [path, prior] of stored) {
+    const post = closing.saved.get(path)!;
+    assert.equal(post.disposition, 'drop'); assert.equal(post.channel, null); assert.equal(post.closedAtMs, NOW + 1000);
+    if (!prior.vacancyId) continue;
+    checkedVacancies++;
+    const vacancy = closing.saved.get(`sanad_vacancies/${prior.vacancyId}`)!;
+    assert.equal(vacancy.eligible, false); assert.equal(vacancy.eligibleEmail, false); assert.equal(vacancy.eligibleKit, false);
+  }
+  assert(checkedVacancies > 0, 'at least one closed posting had a vacancy to invalidate');
+  assert.equal(closing.saved.size, size, 'missing closed ids create no stored postings');
+  assert.equal(closing.saved.get(untouched)!.disposition, 'kit'); assert.equal(closing.saved.get(otherSource)!.disposition, 'kit');
+
+  const multi = fakeDb(), closedId = postingDocId('tanqeeb', '123');
+  const member: VacancyMember = { disposition: 'kit', channel: 'site', earliestMs: NOW - 1000, lastSeenMs: NOW,
+    ambiguous: false, requirements: null, skills: [], employerNameKey: 'acme' };
+  multi.saved.set(`sanad_postings/${closedId}`, { source: 'tanqeeb', sourceJobId: '123', vacancyId: 'multi', lastSeenMs: NOW });
+  const members = { [closedId]: member, other: member };
+  multi.saved.set('sanad_vacancies/multi', { members, ...aggregateMembers(members) });
+  await closePosting(multi.db, 'tanqeeb', '123', NOW + 1);
+  assert.equal(multi.saved.get('sanad_vacancies/multi')!.eligible, true, 'another live source keeps the vacancy open');
+  assert.equal(multi.saved.get('sanad_vacancies/multi')!.eligibleKit, true);
+  const afterClosure = structuredClone(multi.saved.get(`sanad_postings/${closedId}`));
+  await closePosting(multi.db, 'tanqeeb', '123', NOW);
+  assert.deepEqual(multi.saved.get(`sanad_postings/${closedId}`), afterClosure, 'older closure cannot overwrite newer evidence');
 
   const date = (text: string, now = NOW) => {
     const parsed = parseTanqeebDate(text, now); assert('postedAtMs' in parsed); return parsed.postedAtMs;
@@ -166,7 +210,7 @@ async function main() {
   assert.equal(raw.applyLink, cards[0].applyUrl);
   assert.equal(tanqeebToRawPosting({ ...cards[0], confidential: true }, d, NOW)!.employerName, null);
   assert.equal(tanqeebToRawPosting({ ...cards[0], applyUrl: 'javascript:alert(1)' }, { ...d, applyUrl: null }, NOW)!.applyLink, cards[0].url);
-  assert.equal(tanqeebToRawPosting(cards[0], { ...d, description: 'a'.repeat(MAX_POST_CHARS + 10) }, NOW)!.description.length, MAX_POST_CHARS);
+  assert.equal(tanqeebToRawPosting(cards[0], { ...d, description: 'a'.repeat(MAX_POST_CHARS + 10) }, NOW)!.description.length, MAX_POST_CHARS + 10);
   assert.equal(tanqeebToRawPosting(cards[3], { ...d, postDateMs: null }, NOW)!.postedAtMs, NOW - 12 * 3_600_000);
   assert(tanqeebToRawPosting(cards[4], d, NOW)); // The regional URL still describes an Egypt job.
   assert(tanqeebToRawPosting(civil[1], d, NOW));

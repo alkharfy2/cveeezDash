@@ -90,6 +90,6 @@ export function parseLinkedInPosting(html: string): LinkedInPosting {
 export function linkedInToRawPosting(card: LinkedInCard, detail: LinkedInPosting, observedAtMs: number): RawPosting {
   return { source: 'linkedin', sourceJobId: card.id, observedAtMs, title: card.title,
     employerName: card.company, employerWebsite: null, publisher: 'LinkedIn', locationText: card.locationText,
-    description: detail.description.slice(0, MAX_POST_CHARS), ageLabel: null,
+    description: detail.description.slice(0, MAX_POST_CHARS * 4), ageLabel: null,
     postedAtMs: linkedInPostedAtMs(card.postedDate), applyOptions: [], applyLink: `${ORIGIN}/jobs/view/${card.id}` };
 }

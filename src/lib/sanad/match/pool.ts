@@ -12,7 +12,7 @@ export async function loadRecentMatchJobs(
     .where('lastSeenMs', '>=', nowMs - MAX_AGE_DAYS * 86_400_000)
     .orderBy('lastSeenMs', 'desc')
     .limit(opts?.limit ?? 1500)
-    .select('title', 'roleId', 'governorate', 'metro', 'nonEgypt', 'placeConflict', 'seniority',
+    .select('title', 'description', 'applyEmail', 'roleId', 'governorate', 'metro', 'nonEgypt', 'placeConflict', 'seniority',
       'earliestMs', 'eligible', 'eligibleEmail', 'eligibleKit', 'ambiguousIdentity',
       'employerId', 'employerNameKeys', 'requirements', 'skills', 'synthetic')
     .get();

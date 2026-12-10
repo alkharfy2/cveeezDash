@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { BudgetCaps, BudgetPool } from '../budget/ledger';
 import { isValidApplyUrl } from '../jobs/checks';
 import { collectSeed } from '../jobs/collect';
-import { CLASSIFICATION_ONLY_ROLE_IDS, SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
+import { SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
 import { COL } from '../jobs/store';
 import { loadRecentMatchJobs } from '../match/pool';
 import { loadMatchPolicy } from '../match/policy';
@@ -54,7 +54,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   };
   let ranked = await rank();
   let searchedPairs = 0;
-  const searchRoles = profile.roleIds.filter(id => !CLASSIFICATION_ONLY_ROLE_IDS.includes(id));
+  const searchRoles = profile.roleIds;
   let cacheOnly = !deps.search || searchRoles.length === 0;
   const cityId = SANAD_SEARCH_CITY_IDS.find((id) => id === profile.city.metro);
   if (ranked.length < 3 && deps.search && cityId && searchRoles.length > 0) {

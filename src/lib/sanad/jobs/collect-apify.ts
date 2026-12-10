@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
 import { readSanadHolidays } from '../alloc/config';
+import { sanadLog } from '../redact';
 import { DEFAULT_CAPS, reserveBudget, settleBudget, type BudgetCaps } from '../budget/ledger';
 import { APIFY_SITES, APIFY_TIMEOUT_MS, apifyCost, baytItemToPosting, runApifyActor, wuzzufItemToPosting } from '../sources/apify';
 import { apifyTokens, keyId } from '../sources/keyring';
@@ -13,6 +14,7 @@ import { SANAD_ROLE_IDS, SANAD_ROLES, type SanadRoleId } from './roles';
 export const WUZZUF_QUERY_ROLE_IDS = [
   'acc_general', 'acc_audit', 'acc_financial_analyst', 'eng_civil', 'eng_mechanical',
   'eng_electrical', 'eng_architect', 'eng_qs', 'eng_qaqc', 'eng_hse', 'eng_agri', 'eng_telecom',
+  'eng_interior', 'eng_automation', 'eng_industrial',
 ] as const satisfies readonly SanadRoleId[];
 
 type ApifyQuery = { site: 'wuzzuf'; roleId: SanadRoleId; query: string }
@@ -58,7 +60,7 @@ export function baytStartUrls(): { url: string }[] {
   });
 }
 
-/** Twelve canonical Wuzzuf queries + one batched Bayt run; at most three actors, paid pool only. */
+/** Fifteen canonical Wuzzuf queries + one batched Bayt run; at most three actors, paid pool only. */
 export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary> {
   const env = deps.env ?? process.env;
   const tokens = apifyTokens(env);
@@ -159,8 +161,9 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
         if (result.items.length > maxResults) result.items = result.items.slice(0, maxResults);
         // Never record less than the items we kept imply; Apify's maxTotalChargeUsd bounds both at worstCase.
         const estimate = result.ok ? apifyCost(site, result.items.length) : 0;
-        const actual = result.chargedMicroUsd !== undefined ? Math.min(Math.max(result.chargedMicroUsd, estimate), worstCase)
+        const actual = result.billingUnconfirmed ? worstCase : result.chargedMicroUsd !== undefined ? Math.min(Math.max(result.chargedMicroUsd, estimate), worstCase)
           : result.ok ? Math.min(estimate, worstCase) : null;
+        if (result.billingUnconfirmed) sanadLog.warn('collect-apify', 'billing_unconfirmed', { runId: result.runId, site });
         if (!await settle(actual)) error('settle_failed');
         s.spentMicroUsd += actual ?? worstCase;
         s.items += result.items.length; stats.items = result.items.length;

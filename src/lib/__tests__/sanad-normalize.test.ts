@@ -13,6 +13,12 @@ const H = 3_600_000;
 const NONE = new Set<string>();
 
 async function main() {
+  // Stage 2 #6: IT architects are outside the building discipline.
+  for (const title of ['Software Architect', 'Cloud Solutions Architect', 'Data Architect',
+    'Network Architect', 'Automation Architect - Cloud']) assert.notEqual(classifyRole(title), 'eng_architect', title);
+  assert.equal(classifyRole('Automation Architect - Cloud'), null, 'IT architect is not an engineering signal');
+  for (const title of ['Architect', 'Senior Architect - Revit', 'Landscape Architect', 'مهندس معماري',
+    'Cloud Architect - Building Design Studio']) assert.equal(classifyRole(title), 'eng_architect', title);
   const posting = normalizePosting({
     source: 'telegram', sourceJobId: 'requirements-intake', observedAtMs: 0, title: 'Civil Engineer AutoCAD',
     description: 'ذكور فقط. 3-5 years experience. Revit', employerName: null, employerWebsite: null,
@@ -265,9 +271,9 @@ async function main() {
     assert.throws(() => buildJSearchParams(r, c, w), /unknown/, `${r}/${c}/${w}`);
   }
   assert.throws(() => buildJSearchParams('eng_civil', 'greater_cairo', 'today', 9), /pages/);
-  assert.equal(PHASE_B_SEED.length, 24, '12 roles × 2 metros');
+  assert.equal(PHASE_B_SEED.length, 30, '15 roles × 2 metros');
   assert.deepEqual(JSEARCH_SEED_ROLE_IDS, ['acc_general', 'acc_cost', 'acc_audit', 'eng_civil', 'eng_architect',
-    'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales', 'eng_agri', 'eng_telecom']);
+    'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales', 'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial']);
   assert.deepEqual([...new Set(PHASE_B_SEED.map(s => s.roleId))], [...JSEARCH_SEED_ROLE_IDS]);
   assert.equal(new Set(SANAD_ROLE_IDS).size, 30);
   assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'accounting').length, 10);

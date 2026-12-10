@@ -60,7 +60,7 @@ export interface TailoredRecord {
 type Stored = TailoredRecord & { cleanupFileIds?: string[]; preparation?: { token: string; untilMs: number; stagedFileIds?: string[] } };
 const GATE_BLOCK_REUSE_MS = 60 * 60_000;
 const STABLE_BLOCKS = new Set(['master_not_approved', 'subject_unavailable', 'stopped', 'posting_changed',
-  'brief_unparsed', 'validator', 'page_limit', 'missing_apply_url', 'subject_revoked', 'review_rejected']);
+  'brief_unparsed', 'job_unsafe', 'validator', 'page_limit', 'missing_apply_url', 'subject_revoked', 'review_rejected']);
 export interface ApplicationDeps extends BriefDeps {
   modelProviders?: readonly SanadLlmProvider[];
   db: Firestore; blobStore: SanadBlobStore; clock?: () => number;
@@ -155,6 +155,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
       brief = await (deps.buildBrief ?? buildJobBrief)(deps, alloc.sourcePostingId, { nowMs });
       record.briefTextHash = brief.textHash;
       if (!post || brief.textHash !== jobTextHash(post.description)) block('posting_changed');
+      else if (brief.flags.some(flag => flag === 'fee_request' || flag === 'scam_signals')) block('job_unsafe');
       else if (alloc.channel === 'email' && !brief.parseOk) block('brief_unparsed');
       else {
         stage = 'selection';

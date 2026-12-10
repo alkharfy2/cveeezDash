@@ -1,13 +1,14 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
-import { buildFreePreview } from '../sanad/funnel/preview';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { matchJobFromVacancy } from '../sanad/match/job';
 import { SanadMatchProfileSchema } from '../sanad/match/types';
 import { ROLE_LABEL_AR } from '../sanad/match/reasons';
 import { normalizePosting } from '../sanad/jobs/normalize';
 import { jobKeywords } from '../sanad/cv/job-brief';
-import { BOARD_ROLE_QUERIES, CLASSIFICATION_ONLY_ROLE_IDS, JSEARCH_SEED_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
+import { BOARD_ROLE_QUERIES, JSEARCH_SEED_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
 import { WUZZUF_QUERY_ROLE_IDS } from '../sanad/jobs/collect-apify';
 import { TANQEEB_ROLE_SLUGS } from '../sanad/sources/tanqeeb';
 
@@ -34,43 +35,62 @@ async function main() {
   const oldJob = matchJobFromVacancy('legacy-industrial', { title: 'Industrial Engineer', roleId: 'eng_production' });
   assert.equal(oldJob.roleId, 'eng_production'); assert.equal(oldJob.track, 'engineering');
 
-  assert.deepEqual(CLASSIFICATION_ONLY_ROLE_IDS, ['eng_interior', 'eng_automation', 'eng_industrial']);
-  for (const id of CLASSIFICATION_ONLY_ROLE_IDS) {
-    assert(!(JSEARCH_SEED_ROLE_IDS as readonly string[]).includes(id));
-    assert(!(WUZZUF_QUERY_ROLE_IDS as readonly string[]).includes(id));
+  const searchRoles = ['eng_interior', 'eng_automation', 'eng_industrial'] as const;
+  for (const id of searchRoles) {
+    assert((JSEARCH_SEED_ROLE_IDS as readonly string[]).includes(id));
+    assert((WUZZUF_QUERY_ROLE_IDS as readonly string[]).includes(id));
     assert(!BOARD_ROLE_QUERIES.includes(SANAD_ROLES[id].queryEn));
   }
 
-  // A sparse preview for these specialties must not open a free or paid JSearch top-up.
-  for (const pool of ['free', 'paid'] as const) for (const roleId of CLASSIFICATION_ONLY_ROLE_IDS) {
-    const unexpectedReads: string[] = [];
-    const query = {
-      where() { return query; }, orderBy() { return query; }, limit() { return query; }, select() { return query; },
-      async get() { return { docs: [], size: 0 }; },
-    };
-    const db = {
-      doc(path: string) {
-        if (!['sanad_config/match', 'sanad_config/holidays'].includes(path)) unexpectedReads.push(path);
-        return { get: async () => ({ exists: false, data: () => undefined }) };
-      },
-      collection(name: string) {
-        if (name !== 'sanad_vacancies') unexpectedReads.push(name);
-        return query;
-      },
-    } as unknown as Firestore;
-    const profile = SanadMatchProfileSchema.parse({
-      id: 'specialty-preview', track: 'engineering', roleIds: [roleId], years: 3,
-      city: { governorate: 'cairo', metro: 'greater_cairo' }, restrictToGovernorate: false,
-      gender: null, militaryStatus: null, nationality: null, certificates: [], certificatesComplete: false,
-      skills: [], currentEmployer: null, excludedEmployers: [], answers: {},
-    });
-    let requests = 0;
-    const result = await buildFreePreview({ db, nowMs: 0, pool, search: {
-      apiKeys: ['synthetic'], fetchImpl: async () => { requests++; throw new Error('unexpected top-up'); },
-    } }, profile);
-    assert.equal(result.searchedPairs, 0); assert.equal(requests, 0);
-    assert.equal(result.cacheOnly, true);
-    assert.deepEqual(unexpectedReads, [], 'no search claims or budget reads');
+  // Stage 2 #9: each specialty reaches the existing budgeted collector in both pools.
+  const require = createRequire(resolve('package.json'));
+  const collectPath = require.resolve(resolve('src/lib/sanad/jobs/collect.ts'));
+  const previewPath = require.resolve(resolve('src/lib/sanad/funnel/preview.ts'));
+  require(collectPath);
+  const collectModule = require.cache[collectPath]!, originalCollect = collectModule.exports;
+  const originalPreview = require.cache[previewPath];
+  const calls: import('../sanad/jobs/collect').CollectDeps[] = [];
+  collectModule.exports = { ...originalCollect, collectSeed: async (deps: import('../sanad/jobs/collect').CollectDeps) => {
+    calls.push(deps); return { fetched: 1, stoppedBy: null };
+  } };
+  delete require.cache[previewPath];
+  try {
+    const { buildFreePreview } = require(previewPath) as typeof import('../sanad/funnel/preview');
+    for (const pool of ['free', 'paid'] as const) for (const roleId of searchRoles) {
+      const unexpectedReads: string[] = [];
+      const query = {
+        where() { return query; }, orderBy() { return query; }, limit() { return query; }, select() { return query; },
+        async get() { return { docs: [], size: 0 }; },
+      };
+      const db = {
+        doc(path: string) {
+          if (!['sanad_config/match', 'sanad_config/holidays'].includes(path)) unexpectedReads.push(path);
+          return { get: async () => ({ exists: false, data: () => undefined }) };
+        },
+        collection(name: string) {
+          if (name !== 'sanad_vacancies') unexpectedReads.push(name);
+          return query;
+        },
+      } as unknown as Firestore;
+      const profile = SanadMatchProfileSchema.parse({
+        id: 'specialty-preview', track: 'engineering', roleIds: [roleId], years: 3,
+        city: { governorate: 'cairo', metro: 'greater_cairo' }, restrictToGovernorate: false,
+        gender: null, militaryStatus: null, nationality: null, certificates: [], certificatesComplete: false,
+        skills: [], currentEmployer: null, excludedEmployers: [], answers: {},
+      });
+      const before = calls.length;
+      const result = await buildFreePreview({ db, nowMs: 0, pool, search: {
+        apiKeys: ['synthetic'], fetchImpl: async () => assert.fail('collector is stubbed'),
+      } }, profile);
+      assert.equal(result.searchedPairs, 1); assert.equal(result.cacheOnly, false);
+      const called = calls[before]; assert(called); assert.deepEqual(called.seed, [{ roleId, cityId: 'greater_cairo' }]);
+      assert.equal(called.pool, pool);
+      assert.deepEqual(unexpectedReads, [], 'no search claims or budget reads');
+    }
+  } finally {
+    collectModule.exports = originalCollect;
+    delete require.cache[previewPath];
+    if (originalPreview) require.cache[previewPath] = originalPreview;
   }
   console.log('✓ specialties: intake, stored roles, matching schemas, labels, keywords and bounded preview searches');
 }

@@ -3,6 +3,7 @@
  * Public posting text is retained separately (capped by normalizePosting and persisted by the job store).
  */
 import { normalizeText } from '@/lib/funnel/arabic';
+import { SANAD_ROLES } from './roles';
 import { GOVERNORATE_ALIASES, resolvePlace } from './places';
 import type { SanadJobParsed } from './schema';
 import {
@@ -333,6 +334,8 @@ const WEAK_GENDER = {
   male: ['male', 'males', 'men', 'رجال', 'شباب', 'للشباب'],
   female: ['female', 'females', 'women', 'ladies', 'بنات', 'للبنات', 'سيدات', 'السيدات', 'للسيدات', 'انسات'],
 };
+const TITLE_OCCUPATIONS = { occupation: [...Object.values(SANAD_ROLES).flatMap(role => role.aliases),
+  'receptionist', 'موظف استقبال', 'موظفه استقبال'] };
 const GENDER_CUES = { cue: ['فقط', 'بس', 'only', 'النوع', 'الجنس', 'gender', 'sex'] };
 function genderMentions(c: Clause): Mention<'male' | 'female'>[] {
   const strong = mentions(c, STRONG_GENDER, true);
@@ -496,6 +499,14 @@ function heading(c: Clause): boolean {
 export function extractJobRequirements(title: string, description: string): JobRequirements {
   const r = empty();
   const genders = new Set<'male' | 'female'>();
+  // Weak modifiers attached to occupations are requirements in titles only. Adjacency
+  // excludes product/possessive uses such as “Women's Wear Sales”.
+  const tc = clause(title), occupations = mentions(tc, TITLE_OCCUPATIONS);
+  for (const h of mentions(tc, WEAK_GENDER, true)) {
+    if ((h.start === 0 || h.end === tc.tokens.length)
+      && occupations.some(o => o.end === h.start || o.start === h.end)
+      && !negated(tc, h.start, h.end) && !preferred(tc, h.start, h.end)) genders.add(h.id);
+  }
   let both = false, preferredDefault = false;
   const experiences: ReturnType<typeof experience> = [];
   for (const part of clauses(`${title}\n${description}`)) {

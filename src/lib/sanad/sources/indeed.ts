@@ -135,7 +135,7 @@ export function indeedToRawPosting(value: unknown, observedAtMs: number): RawPos
   const applyLink = direct && !domainWithin(new URL(direct).hostname, 'indeed.com')
     ? direct : `https://eg.indeed.com/viewjob?jk=${encodeURIComponent(key)}`;
   const description = htmlToText((str(obj(job.description).html) ?? '')
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')).slice(0, MAX_POST_CHARS);
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')).slice(0, MAX_POST_CHARS * 4);
   return { source: 'indeed', sourceJobId: key, observedAtMs, title,
     employerName: str(employer.name) ?? str(job.sourceEmployerName),
     employerWebsite: safeWebsite(obj(obj(employer.dossier).links).corporateWebsite), publisher: 'Indeed',

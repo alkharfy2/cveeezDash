@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { normalizeText } from '@/lib/funnel/arabic';
 import { DEFAULT_EG_HOLIDAYS, judgeFreshness } from '../jobs/dates';
-import { normalizeCompany } from '../jobs/fingerprint';
+import { domainOf, domainWithin, FREE_MAIL_DOMAINS, PUBLISHER_DOMAINS } from '../jobs/checks';
+import { normalizeCompany, normalizeKeyText } from '../jobs/fingerprint';
 import { placeMatches } from '../jobs/places';
 import { SANAD_CERTIFICATE_IDS } from '../jobs/vocab';
 import type { MatchPolicy } from './policy';
@@ -130,8 +131,21 @@ export function evaluateRequirements(
     }
   }
 
-  if (job.employer.confidential) add('employer', 'pass', 'employer_unknown');
-  else {
+  if (job.employer.confidential) {
+    // Evidence in an unnamed posting still protects current and excluded employers.
+    const text = ` ${normalizeKeyText(`${job.title}\n${job.description ?? ''}`.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' '))
+      .replace(/(^| )ال(?=\p{L})/gu, '$1')} `;
+    const domain = job.applyEmail ? domainOf(job.applyEmail) : null;
+    const label = domain && ![...FREE_MAIL_DOMAINS, ...PUBLISHER_DOMAINS].some(base => domainWithin(domain, base))
+      ? normalizeCompany(domain.split('.')[0]).key : null;
+    const evident = (name: string | null) => {
+      const key = normalizeCompany(name).key;
+      return key !== null && key.length >= 3 && (text.includes(` ${key} `) || key === label);
+    };
+    if (evident(profile.currentEmployer)) add('employer', 'fail', 'current_employer');
+    else if (profile.excludedEmployers.some(evident)) add('employer', 'fail', 'excluded_employer');
+    else add('employer', 'pass', 'employer_unknown');
+  } else {
     const current = normalizeCompany(profile.currentEmployer).key;
     const excluded = profile.excludedEmployers.map((name) => normalizeCompany(name).key);
     if (current !== null && job.employer.nameKeys.some((key) => employerMatches(current, key))) add('employer', 'fail', 'current_employer');

@@ -18,6 +18,8 @@ export interface ApifyResult {
   status?: number;
   runStatus?: string;
   chargedMicroUsd?: number;
+  billingUnconfirmed?: boolean;
+  runId?: string;
 }
 
 /** No retries or provider error bodies: errors cannot expose tokens or public posting text. */
@@ -31,8 +33,9 @@ export async function runApifyActor(actor: string, input: Record<string, unknown
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ctrl = new AbortController();
   let run: { id: string; status: string; defaultDatasetId: string; usageTotalUsd?: number } | undefined;
-  let started = false;
-  const metadata = () => ({ started, runStatus: run?.status,
+  let started = false, billingUnconfirmed = false;
+  const metadata = () => ({ started, runStatus: run?.status, runId: run?.id,
+    ...(billingUnconfirmed ? { billingUnconfirmed: true } : {}),
     ...(typeof run?.usageTotalUsd === 'number' && Number.isFinite(run.usageTotalUsd) && run.usageTotalUsd >= 0
       ? { chargedMicroUsd: Math.round(run.usageTotalUsd * 1_000_000) } : {}) });
   const arm = (ms: number) => {
@@ -108,9 +111,12 @@ export async function runApifyActor(actor: string, input: Record<string, unknown
     if (!terminal()) {
       // Bound abort separately so it cannot consume the entire dataset-read reserve.
       arm(Math.min(1_000, remaining() / 4));
-      try { await request(new URL(`${base}/v2/actor-runs/${run!.id}/abort`), { method: 'POST' }); } catch { /* best effort */ }
-      run!.status = 'ABORTED';
-      // A mid-run bill is stale after our abort; the caller settles from the item count instead.
+      try {
+        const abort = await request(new URL(`${base}/v2/actor-runs/${run!.id}/abort`), { method: 'POST' });
+        billingUnconfirmed = !abort.ok;
+      } catch { billingUnconfirmed = true; }
+      if (!billingUnconfirmed) run!.status = 'ABORTED';
+      // A mid-run bill is stale: use item count only for confirmed aborts, otherwise retain the reservation.
       run!.usageTotalUsd = undefined;
     }
     arm(Math.min(10_000, remaining()));
@@ -150,7 +156,7 @@ function mapItem(item: unknown, observedAtMs: number, site: ApifySite): RawPosti
   return {
     source: site, sourceJobId: id, observedAtMs, title,
     employerName: str(j.company), employerWebsite: null, publisher: site, locationText,
-    description: (str(j.description) ?? str(j.descriptionArabic) ?? '').slice(0, MAX_POST_CHARS),
+    description: (str(j.description) ?? str(j.descriptionArabic) ?? '').slice(0, MAX_POST_CHARS * 4),
     ageLabel: null, postedAtMs: Number.isFinite(postedAtMs) ? postedAtMs : null,
     applyLink: str(j.applyUrl) ?? str(j.canonicalUrl) ?? str(j.url), applyOptions: [],
   };

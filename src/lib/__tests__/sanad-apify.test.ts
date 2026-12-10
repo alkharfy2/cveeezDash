@@ -7,6 +7,7 @@ import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
 import { MAX_POST_CHARS } from '../sanad/jobs/parse';
 import { EMPTY_LEDGER, evaluateReserve, evaluateSettle, type BudgetCaps } from '../sanad/budget/ledger';
 import { SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
+import { sanadLog } from '../sanad/redact';
 import { keyId } from '../sanad/sources/keyring';
 import { APIFY_NOW as NOW, WUZZUF_ITEM as W, BAYT_ITEM as B } from './fixtures/sanad/apify';
 
@@ -76,6 +77,44 @@ function fakeBudget() {
 }
 
 async function main() {
+  // Stage 2 #4: source text beyond the model bound must reach deterministic safety checks.
+  for (const mapper of [wuzzufItemToPosting, baytItemToPosting]) {
+    for (const tail of ['', 'Application fee: EGP 300.']) {
+      const raw = mapper({ ...W, description: 'duties '.repeat(2000) + tail }, NOW)!;
+      assert(raw.description.length > MAX_POST_CHARS);
+      const normalized = normalizePosting(raw);
+      assert.equal(normalized.description.length, MAX_POST_CHARS); assert(normalized.flags.includes('truncated'));
+      assert.equal(normalized.flags.includes('fee_request'), Boolean(tail));
+      assert.equal(judgePosting(normalized, { nowMs: NOW }).check.disposition, tail ? 'drop' : 'hold');
+    }
+    assert.equal(mapper({ ...W, description: 'x'.repeat(MAX_POST_CHARS * 5) }, NOW)!.description.length, MAX_POST_CHARS * 4);
+  }
+  // Stage 2 #2: salvaging a dataset never refunds an unconfirmed running actor.
+  for (const abortStatus of ['throw', 500, 200] as const) {
+    const ledger = fakeBudget(), logs: unknown[][] = [], warn = sanadLog.warn;
+    sanadLog.warn = (...args) => { logs.push(args); };
+    try {
+      const result = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), baseUrl,
+        readRuntime: runtime, caps: { total: 1_000_000, freePool: 0, anchorDay: 28 }, budget: ledger.budget,
+        fetchImpl: async url => {
+          const path = new URL(String(url)).pathname;
+          if (path.includes('wuzzuf')) return runResponse('SUCCEEDED', { defaultDatasetId: 'empty' });
+          if (path === '/v2/datasets/empty/items') return Response.json([]);
+          if (path.endsWith('/runs')) return runResponse('RUNNING', { usageTotalUsd: 0.1 });
+          if (path.endsWith('/abort')) {
+            if (abortStatus === 'throw') throw new Error('synthetic abort failure');
+            return new Response(null, { status: abortStatus });
+          }
+          if (path.startsWith('/v2/actor-runs/')) return new Response(null, { status: 500 });
+          return Response.json([null]);
+        } });
+      const baytBill = abortStatus === 200 ? apifyCost('bayt', 1) : apifyCost('bayt', 250);
+      assert.equal(result.spentMicroUsd, baytBill + 15 * apifyCost('wuzzuf', 0));
+      assert.equal(ledger.state().spent, result.spentMicroUsd); assert.equal(ledger.state().reserved, 0);
+      assert.equal(logs.length, abortStatus === 200 ? 0 : 1);
+      if (logs.length) assert.deepEqual(logs[0], ['collect-apify', 'billing_unconfirmed', { runId: 'run1', site: 'bayt' }]);
+    } finally { sanadLog.warn = warn; }
+  }
   const w = wuzzufItemToPosting(W, NOW)!;
   const b = baytItemToPosting(B, NOW)!;
   assert.equal(w.source, 'wuzzuf'); assert.equal(b.source, 'bayt');
@@ -91,7 +130,7 @@ async function main() {
   assert.equal(baytItemToPosting({ ...B, applyUrl: undefined }, NOW)!.applyLink, B.url);
   assert.equal(baytItemToPosting({ ...B, location: 'Egypt', city: 'Alexandria', postedAt: 'invalid' }, NOW)!.locationText, 'Egypt, Alexandria');
   assert.equal(baytItemToPosting({ ...B, postedAt: 'invalid' }, NOW)!.postedAtMs, null);
-  assert.equal(wuzzufItemToPosting({ ...W, description: 'x'.repeat(MAX_POST_CHARS + 10) }, NOW)!.description.length, MAX_POST_CHARS);
+  assert.equal(wuzzufItemToPosting({ ...W, description: 'x'.repeat(MAX_POST_CHARS + 10) }, NOW)!.description.length, MAX_POST_CHARS + 10);
   for (const [mapper, fixture] of [[wuzzufItemToPosting, W], [baytItemToPosting, B]] as const) {
     assert.equal(mapper({ ...fixture, locationCountry: 'Saudi Arabia' }, NOW), null);
     assert.equal(mapper({ ...fixture, locationCountry: undefined, location: 'Riyadh, Saudi Arabia' }, NOW), null);
@@ -208,8 +247,9 @@ async function main() {
     },
   });
   assert.equal(salvaged.ok, true); assert.deepEqual(salvaged.items, [B]);
-  // After our own abort the mid-run bill (0.1) is stale; the caller settles from the item count instead.
-  assert.equal(salvaged.runStatus, 'ABORTED'); assert.equal(salvaged.chargedMicroUsd, undefined);
+  // A failed abort leaves billing unconfirmed, even when paid items can be salvaged.
+  assert.equal(salvaged.billingUnconfirmed, true); assert.equal(salvaged.runId, 'run1');
+  assert.equal(salvaged.runStatus, 'RUNNING'); assert.equal(salvaged.chargedMicroUsd, undefined);
   assert.deepEqual(abortCalls, ['/v2/acts/blackfalcondata~bayt-scraper/runs', '/v2/actor-runs/run1',
     '/v2/actor-runs/run1/abort', '/v2/datasets/dataset1/items']);
   console.log('✓ Bearer-only async transport, immediate success, sanitized HTTP/network/shape errors, timeout and invalid request');
@@ -253,9 +293,9 @@ async function main() {
       assert.equal(parsed.searchParams.get('limit'), '250');
       return Response.json(paidItems);
     } });
-  assert.equal(incident.runs, 13); assert.equal(incident.items, 250); assert.equal(incident.postings, 250);
+  assert.equal(incident.runs, 16); assert.equal(incident.items, 250); assert.equal(incident.postings, 250);
   assert.equal(incident.newPostings, 250); assert.equal(saved.size, 250);
-  assert.equal(incident.spentMicroUsd, 248_000 + 12 * 5_000);
+  assert.equal(incident.spentMicroUsd, 248_000 + 15 * 5_000);
   assert.deepEqual(paid.actuals.filter(actual => actual !== 5_000), [248_000]);
   assert.equal(incident.perQuery[0].error, undefined); assert.deepEqual(incident.errors, []);
   assert.equal(incidentCalls.length, 3);
@@ -269,8 +309,8 @@ async function main() {
     assert.deepEqual(empty.errors, [`bayt:run_${status.toLowerCase()}`]);
     assert.equal(empty.perQuery[0].error, `run_${status.toLowerCase()}`);
     // A reported $0 never undercuts the start event the kept items imply.
-    assert.equal(empty.spentMicroUsd, apifyCost('bayt', 0) + 12 * apifyCost('wuzzuf', 0));
-    assert.deepEqual([...emptyLedger.actuals].sort((a, b) => (a ?? 0) - (b ?? 0)), [apifyCost('bayt', 0), ...Array(12).fill(apifyCost('wuzzuf', 0))]);
+    assert.equal(empty.spentMicroUsd, apifyCost('bayt', 0) + 15 * apifyCost('wuzzuf', 0));
+    assert.deepEqual([...emptyLedger.actuals].sort((a, b) => (a ?? 0) - (b ?? 0)), [apifyCost('bayt', 0), ...Array(15).fill(apifyCost('wuzzuf', 0))]);
   }
   const ledger = fakeBudget();
   let active = 0, maxActive = 0;
@@ -286,17 +326,17 @@ async function main() {
       return Response.json([null, { location: 'Saudi Arabia' }]);
     }),
   });
-  assert.equal(s.runs, 13); assert.equal(s.items, 26); assert.equal(s.postings, 0);
-  assert.equal(s.spentMicroUsd, 12 * 7_000 + 2_480);
+  assert.equal(s.runs, 16); assert.equal(s.items, 32); assert.equal(s.postings, 0);
+  assert.equal(s.spentMicroUsd, 15 * 7_000 + 2_480);
   assert.equal(s.spentMicroUsd, ledger.state().spent); assert.equal(ledger.state().reserved, 0);
-  assert.equal(maxActive, 3); assert.equal(s.perQuery.length, 13); assert.deepEqual(s.errors, []);
-  assert.deepEqual(ledger.amounts, [248_000, ...Array(12).fill(35_000)]); // Bayt first
+  assert.equal(maxActive, 3); assert.equal(s.perQuery.length, 16); assert.deepEqual(s.errors, []);
+  assert.deepEqual(ledger.amounts, [248_000, ...Array(15).fill(35_000)]); // Bayt first
   // Apify's own per-run ceiling equals the reserved worst case.
   for (const c of inputs) assert.equal(new URL(c.url).searchParams.get('maxTotalChargeUsd'), ((c.site === 'bayt' ? 248_000 : 35_000) / 1_000_000).toFixed(6));
   assert.equal(inputs[0].site, 'bayt');
   assert.equal(apifyCost('wuzzuf', 30), 35_000); assert.equal(apifyCost('bayt', 250), 248_000);
   assert.deepEqual(WUZZUF_QUERY_ROLE_IDS, ['acc_general', 'acc_audit', 'acc_financial_analyst', 'eng_civil',
-    'eng_mechanical', 'eng_electrical', 'eng_architect', 'eng_qs', 'eng_qaqc', 'eng_hse', 'eng_agri', 'eng_telecom']);
+    'eng_mechanical', 'eng_electrical', 'eng_architect', 'eng_qs', 'eng_qaqc', 'eng_hse', 'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial']);
   const wuzzufCalls = inputs.filter(i => i.site === 'wuzzuf');
   assert.deepEqual(wuzzufCalls.map(c => c.input.query), WUZZUF_QUERY_ROLE_IDS.map(id => SANAD_ROLES[id].queryEn));
   for (const [index, roleId] of WUZZUF_QUERY_ROLE_IDS.entries()) {
@@ -316,7 +356,7 @@ async function main() {
   assert.deepEqual(baytCalls[0].input, { startUrls: expectedUrls, country: 'EG', maxResults: 250,
     includeDetails: true, datePosted: 'past-week', sortBy: 'date' });
   assert.deepEqual(s.perQuery.find(q => q.site === 'bayt'), { site: 'bayt', startUrls: expectedUrls, items: 2, newPostings: 0 });
-  console.log('✓ twelve canonical Wuzzuf query runs + one Bayt run with 30 URLs, three actors, exact reserves/settlement');
+  console.log('✓ fifteen canonical Wuzzuf query runs + one Bayt run with 30 URLs, three actors, exact reserves/settlement');
 
   for (const value of ['0', '1001', '1.5', 'NaN', 'Infinity', 'garbage']) {
     const invalid = await collectApify({ db, env: { ...env, SANAD_APIFY_MAX_RESULTS_PER_SITE: value }, nowMs: NOW,
@@ -337,8 +377,8 @@ async function main() {
         assert.equal(JSON.parse(init!.body as string).maxResults, String(url).includes('wuzzuf') ? wuzzufMax : baytMax);
         return Response.json([]);
       }) });
-    assert.equal(result.runs, 13); assert.deepEqual(result.errors, []);
-    assert.deepEqual(configured.amounts, [apifyCost('bayt', baytMax), ...Array(12).fill(apifyCost('wuzzuf', wuzzufMax))]);
+    assert.equal(result.runs, 16); assert.deepEqual(result.errors, []);
+    assert.deepEqual(configured.amounts, [apifyCost('bayt', baytMax), ...Array(15).fill(apifyCost('wuzzuf', wuzzufMax))]);
   }
 
   const denied = fakeBudget(); let fetched = 0;
@@ -356,7 +396,7 @@ async function main() {
   const overrun = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime, maxResults: 1, wuzzufMaxResults: 1,
     caps: { ...caps, total: 3_000_000 }, budget: over.budget, baseUrl,
     fetchImpl: asyncActor(async () => Response.json([null, null, null, null])) });
-  assert.equal(overrun.items, 13); assert.equal(over.state().spent, apifyCost('bayt', 1) + 12 * apifyCost('wuzzuf', 1));
+  assert.equal(overrun.items, 16); assert.equal(over.state().spent, apifyCost('bayt', 1) + 15 * apifyCost('wuzzuf', 1));
   const midway = fakeBudget(); const midwayQueries: string[] = [];
   const midCap = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), readRuntime: runtime, baseUrl,
     maxResults: 1, wuzzufMaxResults: 2, caps: { ...caps, total: apifyCost('bayt', 1) + 4 * apifyCost('wuzzuf', 2) }, budget: midway.budget,
@@ -406,10 +446,10 @@ async function main() {
   // Token rotation: a refused or capped account hands the same task to the next token.
   const rotEnv = { SANAD_ENABLED: 'true', SANAD_APIFY_ENABLED: 'true', SANAD_APIFY_TOKENS: 'synthetic-tok-first,synthetic-tok-second' };
   const [first, second] = ['synthetic-tok-first', 'synthetic-tok-second'].map(keyId);
-  const startCost = apifyCost('bayt', 0) + 12 * apifyCost('wuzzuf', 0);
+  const startCost = apifyCost('bayt', 0) + 15 * apifyCost('wuzzuf', 0);
   for (const test of [
-    { name: 'first token refused at start', reject: ['synthetic-tok-first'], capFirst: false, runs: 13, firstHits: [1, 3] },
-    { name: 'first token at its provider cap', reject: [], capFirst: true, runs: 13, firstHits: [0, 0] },
+    { name: 'first token refused at start', reject: ['synthetic-tok-first'], capFirst: false, runs: 16, firstHits: [1, 3] },
+    { name: 'first token at its provider cap', reject: [], capFirst: true, runs: 16, firstHits: [0, 0] },
     { name: 'every token refused', reject: ['synthetic-tok-first', 'synthetic-tok-second'], capFirst: false, runs: 0, firstHits: [1, 3] },
   ]) {
     let state = { ...EMPTY_LEDGER };
@@ -455,9 +495,9 @@ async function main() {
     assert.deepEqual(summary.tokens.map(t => t.id), [first, second]);
     if (test.runs) {
       assert.deepEqual(summary.errors, [], test.name);
-      assert.equal(starts.filter(t => t === 'synthetic-tok-second').length, 13, test.name);
+      assert.equal(starts.filter(t => t === 'synthetic-tok-second').length, 16, test.name);
       assert.equal(summary.tokens[0].state, test.capFirst ? 'capped' : 'rejected');
-      assert.deepEqual([summary.tokens[1].state, summary.tokens[1].runs], ['ok', 13]);
+      assert.deepEqual([summary.tokens[1].state, summary.tokens[1].runs], ['ok', 16]);
       assert.equal(state.providers?.[second]?.spent, startCost, test.name);
       assert.equal(state.providers?.[first]?.spent ?? 0, 0, `${test.name}: a refused start is never billed`);
       assert.equal(state.spent, startCost, test.name);

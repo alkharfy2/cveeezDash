@@ -114,7 +114,7 @@ function jobUrl(value: string): string | null {
   return url && isAllowedTanqeebUrl(url) && /\/jobs\/\d+\.html$/.test(url) ? url : null;
 }
 
-export function parseTanqeebListing(html: string, lang: 'en' | 'ar'): TanqeebCard[] {
+export function parseTanqeebListing(html: string, lang: 'en' | 'ar'): { cards: TanqeebCard[]; closedIds: string[] } {
   const found = new Map<string, TanqeebCard>();
   // JSON/script copies use escaped quotes and slashes; ids deduplicate those and mobile copies.
   const decoded = html.replace(/\\"/g, '"').replace(/\\\//g, '/');
@@ -149,7 +149,7 @@ export function parseTanqeebListing(html: string, lang: 'en' | 'ar'): TanqeebCar
         contactEmail: null, applyUrl: null, confidential: false, closed: false });
     }
   }
-  return [...found.values()];
+  return { cards: [...found.values()], closedIds: [...closed] };
 }
 
 const DAY = 86_400_000;
@@ -244,7 +244,7 @@ export function tanqeebToRawPosting(card: TanqeebCard, detail: TanqeebDetail, ob
     source: 'tanqeeb', sourceJobId: card.id, observedAtMs, title: detail.title || card.title,
     employerName: card.confidential ? null : detail.company ?? card.company, employerWebsite: null,
     publisher: card.source ?? detail.publisher, locationText: detail.locationText ?? card.locationText,
-    description: detail.description.slice(0, MAX_POST_CHARS), contactEmail: card.contactEmail,
+    description: detail.description.slice(0, MAX_POST_CHARS * 4), contactEmail: card.contactEmail,
     postedAtMs: detail.postDateMs ?? ('postedAtMs' in date ? date.postedAtMs : null),
     ageLabel: 'ageLabel' in date ? nullable(date.ageLabel) : null,
     applyLink, applyOptions: [],

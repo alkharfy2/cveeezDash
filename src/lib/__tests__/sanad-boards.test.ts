@@ -10,6 +10,7 @@ import { INDEED_API_URL, INDEED_HEADERS, buildIndeedRequest, fetchIndeed,
 import { collectBoards, type BoardsCollectDeps } from '../sanad/jobs/collect-boards';
 import { BOARD_ROLE_QUERIES, SANAD_ROLES } from '../sanad/jobs/roles';
 import { postingDocId } from '../sanad/jobs/store';
+import { MAX_POST_CHARS } from '../sanad/jobs/parse';
 import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
 import { BOARDS_RUN_BUDGET_MS, saveBoardsRunReport } from '../sanad/jobs/run-boards';
 import { businessStartOfDayMsForYmd } from '../tz';
@@ -115,6 +116,14 @@ async function main() {
   assert(!/Page chrome|Similar jobs|Show more|Show less|Seniority level|Industries|<div/.test(detail.description));
   assert.equal(detail.seniority, 'Not Applicable'); assert.equal(detail.employmentType, 'Full-time');
   assert.deepEqual(parseLinkedInPosting('<div>unrelated page</div>'), { description: '', seniority: null, employmentType: null });
+  const longDescription = 'duties '.repeat(2000) + 'Application fee: EGP 300.';
+  for (const longRaw of [linkedInToRawPosting(cards[0], { ...detail, description: longDescription }, NOW),
+    indeedToRawPosting({ ...jobs[0], description: { html: `<p>${longDescription}</p>` } }, NOW)!]) {
+    assert(longRaw.description.length > MAX_POST_CHARS);
+    const normalized = normalizePosting(longRaw);
+    assert(normalized.flags.includes('truncated')); assert(normalized.flags.includes('fee_request'));
+    assert.equal(judgePosting(normalized, { nowMs: NOW }).check.disposition, 'drop');
+  }
   const raw = linkedInToRawPosting(cards[0], detail, NOW);
   assert.equal(raw.source, 'linkedin'); assert.equal(raw.publisher, 'LinkedIn'); assert.equal(raw.applyLink, cards[0].url);
   assert.equal(raw.description, detail.description); assert.equal(raw.postedAtMs, linkedInPostedAtMs(cards[0].postedDate));

@@ -5,7 +5,7 @@ import { isAllowedTanqeebUrl, parseTanqeebDate, parseTanqeebDetail, parseTanqeeb
   tanqeebListingUrls, tanqeebToRawPosting, type TanqeebCard } from '../sources/tanqeeb';
 import { normalizePosting } from './normalize';
 import { mxForPostings, storeAll } from './collect';
-import { COL, postingDocId } from './store';
+import { closePosting, COL, postingDocId } from './store';
 import type { RawPosting } from '../sources/types';
 import type { MxDeps } from './verify';
 
@@ -81,16 +81,25 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
     } finally { clearTimeout(timer); lastRequestEnd = clock(); }
   };
 
-  const cards = new Map<string, TanqeebCard>();
+  const cards = new Map<string, TanqeebCard>(), closedIds = new Set<string>();
   for (const url of tanqeebListingUrls().slice(0, maxPages)) {
     if (stopped) break;
     const html = await request(url, 'listing');
     if (html === null) continue;
-    let parsed: TanqeebCard[];
+    let parsed: ReturnType<typeof parseTanqeebListing>;
     try { parsed = parseTanqeebListing(html, new URL(url).pathname.startsWith('/ar/') ? 'ar' : 'en'); }
     catch { s.errors.push('listing:parse_failed'); continue; }
-    if (!parsed.length) s.errors.push('listing:empty_or_changed_template');
-    for (const card of parsed) {
+    for (const id of parsed.closedIds) {
+      cards.delete(id);
+      if (closedIds.has(id)) continue;
+      closedIds.add(id);
+      if (!await ready()) break;
+      try { await closePosting(deps.db, 'tanqeeb', id, deps.nowMs); }
+      catch { s.errors.push('listing:close_failed'); }
+    }
+    if (!parsed.cards.length && !parsed.closedIds.length) s.errors.push('listing:empty_or_changed_template');
+    for (const card of parsed.cards) {
+      if (closedIds.has(card.id)) continue;
       const prior = cards.get(card.id);
       // Prefer structured English metadata over the same id's sparse Arabic/mobile card.
       if (!prior || (!prior.contactEmail && card.contactEmail)) cards.set(card.id, card);

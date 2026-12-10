@@ -100,6 +100,7 @@ export function applyContextOf(text: string, email: string): 'positive' | 'negat
 
 export function normalizePosting(raw: RawPosting): NormalizedPosting {
   const flags: SanadJobFlag[] = [...(raw.flags ?? [])];
+  if (raw.description.length > MAX_POST_CHARS && !flags.includes('truncated')) flags.push('truncated');
   const text = `${raw.title}\n${raw.description}`;
   if (detectMoneyRequest(text).found) flags.push('fee_request');
 
