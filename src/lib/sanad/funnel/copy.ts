@@ -290,3 +290,32 @@ export function kitDeliveryTextAr(kit: SummaryKit, caption: string): string {
   const post = kit.postText ? `\n\nنص إعلان الوظيفة:\n${kit.postText}` : '';
   return `${link}لو الموقع طلب خطاب تقديم، انسخ النص ده:\n\n${kit.coverText}${post}`;
 }
+
+export const INTERVIEW_SKIP = '(أو ابعت «تخطي»)';
+export const INTERVIEW_SUGGESTION_EDIT = 'ابعت الصياغة اللي تناسبك. ' + INTERVIEW_SKIP;
+/** Sent once, before the first interview prompt (DECISIONS #91). */
+export const INTERVIEW_INTRO = 'قبل ما أعملك الـ CV، محتاج منك كام حاجة صغيرة عشان يطلع قوي ويقنع أصحاب الشغل 💪 سؤال سؤال، وأي سؤال تقدر تتخطاه.';
+export function interviewPrompt(gap: import('../cv/gaps').MasterGap, role: string): string {
+  const contact = gap.label === 'email' ? 'الإيميل' : gap.label === 'phone' ? 'رقم الموبايل' : 'الإيميل ورقم الموبايل';
+  const questions: Record<import('../cv/gaps').GapKind, string> = {
+    contact: `عشان أصحاب الشغل يقدروا يكلموك، ابعتلي ${contact} اللي عايزهم في الـ CV.`,
+    headline: `تحب المسمى الوظيفي يبقى إيه؟${role ? ` مثلاً: ${role}.` : ""}`,
+    dates: `اشتغلت من إمتى لإمتى في «${gap.label ?? ''}»؟`,
+    tasks: `كنت بتعمل إيه في «${gap.label ?? ''}»؟ ابعت أهم مهمتين أو أكتر.`,
+    education: 'ابعت مؤهلك، التخصص، الجامعة أو المعهد، وسنة التخرج.',
+    graduation_project: 'مشروع تخرجك كان إيه ودورك فيه؟',
+    training: 'عملت تدريب؟ ابعت المسمى، المكان، المدة، وإيه اللي عملته.',
+    courses: 'خدت كورسات أو شهادات؟ ابعت الاسم والجهة والسنة لو فاكرها.',
+    languages: 'بتتكلم لغات إيه ومستواك في كل لغة؟',
+    skills: 'ابعت المهارات والبرامج اللي بتستخدمها، وافصل بينهم بفاصلة.',
+    projects: 'اشتغلت على مشاريع؟ ابعت اسم المشروع ودورك فيه.',
+    summary: 'دي نبذة مقترحة من بياناتك:', name: 'اسمك إيه زي ما تحب يظهر في الـ CV؟',
+  };
+  return questions[gap.kind] + ' ' + INTERVIEW_SKIP;
+}
+/** DECISIONS #92: a drafted line enters the CV only after «1». The heading says what the lines are and where they go. */
+export function interviewSuggestion(lines: string[], gap?: import('../cv/gaps').MasterGap): string {
+  const heading = gap?.kind === 'summary' ? 'دي نبذة مقترحة عنك من بياناتك، تتحط في أول الـ CV:'
+    : `دي مهام معتادة لشغلك${gap?.label ? ` في «${gap.label}»` : ''}، تحب أحطها؟`;
+  return [heading, ...lines.map(l => `• ${l}`), '1 تمام / 2 عدّل / 3 شيلهم', INTERVIEW_SKIP].join('\n');
+}

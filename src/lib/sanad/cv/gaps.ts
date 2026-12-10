@@ -1,0 +1,46 @@
+import type { MasterCv } from './types';
+import { experienceRecency } from './tailor-code';
+
+export const INTERVIEW_CAP = 10;
+export type GapKind = 'contact' | 'headline' | 'dates' | 'tasks' | 'education' | 'graduation_project'
+  | 'training' | 'courses' | 'languages' | 'skills' | 'projects' | 'summary' | 'name';
+export interface MasterGap { kind: GapKind; itemId?: string; label?: string; suggestion?: boolean }
+export interface GapContext { years: number | null; freshGrad: boolean }
+export const gapKey = (gap: MasterGap): string => `${gap.kind}:${gap.itemId ?? ''}${gap.suggestion ? ':suggestion' : ''}`;
+export function masterGaps(master: MasterCv, context: GapContext): MasterGap[] {
+  const s = master.sections, gaps: MasterGap[] = [];
+  const fresh = context.freshGrad || context.years !== null && context.years < 1 || !s.experiences.length;
+  // The label names the one missing field; the phone is never taken from the WhatsApp number (owner rule).
+  if (!s.contact.email || !s.contact.phone) gaps.push({ kind: 'contact', ...(s.contact.email ? { label: 'phone' } : s.contact.phone ? { label: 'email' } : {}) });
+  if (!s.headline) gaps.push({ kind: 'headline' });
+  const jobs = experienceRecency(s).slice(0, 3).map(id => s.experiences.find(x => x.id === id)!);
+  const jobGap = (kind: 'dates' | 'tasks', x: typeof jobs[number]): MasterGap => ({ kind, itemId: x.id,
+    label: [x.title, x.company].flatMap(id => master.clauses.find(c => c.id === id)?.text ?? []).join(' — ') });
+  for (const x of jobs) if (!x.dates) gaps.push(jobGap('dates', x));
+  for (const x of jobs) if (x.bullets.length < 2) gaps.push(jobGap('tasks', x));
+  if (!s.education.length) gaps.push({ kind: 'education' });
+  if (fresh && !s.projects.length) gaps.push({ kind: 'graduation_project' });
+  if (fresh) gaps.push({ kind: 'training' });
+  if (!s.courses.length && !s.certifications.length) gaps.push({ kind: 'courses' });
+  if (!s.languages.length) gaps.push({ kind: 'languages' });
+  if (s.skills.length < 5) gaps.push({ kind: 'skills' });
+  const engineer = master.clauses.some(c => ['headline', 'exp_title', 'edu_field', 'edu_degree'].includes(c.kind)
+    && /engineer|engineering|مهندس|هندس/iu.test(c.text));
+  if (!fresh && engineer && !s.projects.length) gaps.push({ kind: 'projects' });
+  if (!s.summary.length) gaps.push({ kind: 'summary', suggestion: true });
+  return gaps.slice(0, INTERVIEW_CAP);
+}
+export function missingCore(master: MasterCv): string[] {
+  const s = master.sections;
+  return [!s.name && 'name', !s.headline && 'headline', !s.contact.email && !s.contact.phone && 'contact',
+    !s.summary.length && 'summary', !s.experiences.length && !s.education.length && 'education',
+    s.skills.length < 3 && 'skills'].filter((x): x is string => !!x);
+}
+/** The prefix is code-owned; only the answer after it is evidence for new facts. */
+export function interviewInstruction(gap: MasterGap): string {
+  const sections: Record<GapKind, string> = { contact: 'contact.email / contact.phone', headline: 'headline',
+    dates: `experiences.${gap.itemId}.dates`, tasks: `experiences.${gap.itemId}.bullets`, education: 'education',
+    graduation_project: 'projects', training: 'experiences', courses: 'courses / certifications',
+    languages: 'languages', skills: 'skills', projects: 'projects', summary: 'summary', name: 'name' };
+  return `SANAD_INTERVIEW add only to ${sections[gap.kind]}`;
+}

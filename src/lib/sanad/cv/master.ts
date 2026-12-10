@@ -72,9 +72,9 @@ export function finishMaster(master: MasterCv): MasterCv {
     ...(master.source.truncated ? ['truncated_intake' as const] : []),
     ...(!master.source.textLayer ? ['no_text_layer' as const] : []),
     ...(master.source.kinds.includes('voice_transcript') ? ['voice_source' as const] : []),
-    ...(master.clauses.some(c => c.verbatim === false) ? ['not_verbatim' as const] : []),
+    ...(master.clauses.some(c => c.origin !== 'customer_approved' && c.verbatim === false) ? ['not_verbatim' as const] : []),
   ];
-  master.reviewRequired = !!master.source.truncated || master.clauses.some(c => c.verbatim !== true);
+  master.reviewRequired = !!master.source.truncated || master.clauses.some(c => c.origin !== 'customer_approved' && c.verbatim !== true);
   master.hash = masterHash(master);
   return master;
 }
@@ -97,7 +97,7 @@ const sectionsSchema = MasterWireSchema.omit({ isCv: true }).extend({
 const masterSchema = z.object({
   schemaVersion: z.literal(1), version: z.number().int().positive(), hash: z.string().regex(/^[a-f0-9]{64}$/),
   lang: z.enum(['ar', 'en', 'mixed']), clauses: z.array(z.object({ id, kind: z.enum(CLAUSE_KINDS), lang: z.enum(['ar', 'en']),
-    text: z.string().min(1), verbatim: z.boolean().nullable(), origin: z.enum(['extracted', 'customer_edit']) }).strict()).max(1000),
+    text: z.string().min(1), verbatim: z.boolean().nullable(), origin: z.enum(['extracted', 'customer_edit', 'customer_approved']) }).strict()).max(1000),
   sections: sectionsSchema,
   source: z.object({ kinds: z.array(z.enum(['pdf', 'image', 'text', 'voice_transcript'])).min(1), textLayer: z.boolean(), promptVersion: z.string().min(1), truncated: z.boolean().optional() }).strict(),
   reviewRequired: z.boolean(), reviewReasons: z.array(z.enum(['not_verbatim', 'no_text_layer', 'voice_source', 'truncated_intake'])),
@@ -112,6 +112,7 @@ export function validateMaster(master: MasterCv): string[] {
   const problems: string[] = [], seen = new Set<string>(), used = new Set<string>();
   const byId = new Map(master.clauses.map(c => [c.id, c]));
   for (const c of master.clauses) {
+    if (c.origin === 'customer_approved' && !['summary', 'exp_bullet'].includes(c.kind)) problems.push(`${c.id}:approved_kind`);
     if (seen.has(c.id)) problems.push(`${c.id}:duplicate`);
     seen.add(c.id);
     if (c.text !== collapseText(c.text) || c.text.length > clauseCap(c.kind)) problems.push(`${c.id}:text`);

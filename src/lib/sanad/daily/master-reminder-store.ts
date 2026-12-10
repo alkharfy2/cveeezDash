@@ -14,7 +14,9 @@ export const MASTER_REMINDER_MAX_PER_HASH = 3;
 /** Approval is a cv_review question, so use all digest guards with that one stage exception. */
 export function masterReminderSkipReason(state: FunnelState): string | null {
   return digestSkipReason({ ...state, stage: state.stage === 'cv_review' ? 'active' : state.stage })
-    ?? (state.stage !== 'cv_review' || state.master?.status !== 'awaiting' ? 'not_waiting' : null);
+    ?? (state.stage !== 'cv_review' || state.master?.status !== 'awaiting'
+      || state.master.interview && state.master.interviewDone
+      || !state.master.interview && state.master.offered?.interviewQuestion ? 'not_waiting' : null);
 }
 
 export function masterReminderCurrent(conv: Conversation, master: MasterDoc | undefined, sub: DocumentData | undefined,
@@ -23,8 +25,9 @@ export function masterReminderCurrent(conv: Conversation, master: MasterDoc | un
   return !conv.purge && masterReminderSkipReason(conv.state) === null
     && master?.subjectId === conv.subjectId && master.status === 'awaiting_approval'
     && master.current.hash === expected.hash && master.current.version === expected.version
-    && master.pdf?.masterHash === expected.hash
+    && (conv.state.master?.interview ? master.interviewDraft === true : master.pdf?.masterHash === expected.hash)
     && conv.state.master?.hash === expected.hash && conv.state.master.version === expected.version
+    && (conv.state.master?.interview || !offered?.interviewQuestion)
     && offered?.hash === expected.hash && offered.version === expected.version && offered.sentAtMs <= nowMs - MASTER_REMINDER_MIN_AGE_MS
     && sub?.status === 'active' && typeof sub.endsAtMs === 'number' && sub.endsAtMs > nowMs && sub.expiredAtMs == null;
 }

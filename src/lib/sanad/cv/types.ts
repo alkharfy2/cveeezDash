@@ -16,7 +16,7 @@ export interface Clause {
   text: string;
   /** null means there was no source text layer; false includes truncated content. */
   verbatim: boolean | null;
-  origin: 'extracted' | 'customer_edit';
+  origin: 'extracted' | 'customer_edit' | 'customer_approved';
 }
 /** YYYY-MM; month 00 represents a year with no stated month. */
 export type YearMonth = `${number}-${string}`;

@@ -7,7 +7,7 @@ import { tailorFromMaster, targetLanguage, trimForPages, experienceRecency } fro
 import { clauseNeedsTranslation } from '../sanad/cv/clause-language';
 import { clauseRelevance, selectedClauseIds, termHit } from '../sanad/cv/job-vocabulary';
 import { jobCoverage } from '../sanad/cv/coverage';
-import { printedFields, selectionToCvV2 } from '../sanad/cv/selection-to-cv';
+import { printedFields, selectionToCvV2, printedFieldText } from '../sanad/cv/selection-to-cv';
 import { maxPagesFor } from '../sanad/cv/render-master';
 import { computeAtsScore } from '../cv-v2/ats-score';
 import { fakeProvider } from '../sanad/llm/fake';
@@ -61,7 +61,7 @@ async function main() {
       const fields = printedFields(master, selection.sections, selection.lang,
         { certificationsBeforeEducation: selection.certificationsBeforeEducation });
       assert.deepEqual(new Set(fields.flatMap(f => f.clauseIds)), new Set(ids));
-      for (const f of fields) assert.equal(atPath(mapped, f.path), f.clauseIds.map(id => byId.get(id)!.text).join(f.separator));
+      for (const f of fields) assert.equal(atPath(mapped, f.path), printedFieldText(f, id => byId.get(id)!.text));
       const changed = structuredClone(master); changed.clauses[0].text += ' Updated'; finishMaster(changed);
       assert.notEqual(selection.hash, tailorFromMaster(changed, brief, opts).hash);
       assert.notEqual(selection.hash, tailorFromMaster(master, { ...brief, textHash: 'f'.repeat(64) }, opts).hash);
@@ -122,7 +122,7 @@ async function main() {
   assert(defaultMap.document.blocks.find(b => b.type === 'certifications')!.order > defaultMap.document.blocks.find(b => b.type === 'education')!.order);
   const safe = structuredClone(trim.sections), order = ['x1', 'x4', 'x3', 'x2'];
   for (const field of printedFields(stress, trim.sections, trim.lang, { certificationsBeforeEducation: true }))
-    assert.equal(atPath(mapped, field.path), field.clauseIds.map(text).join(field.separator));
+    assert.equal(atPath(mapped, field.path), printedFieldText(field, text));
   for (const expId of order) {
     while (trim.sections.experiences.find(x => x.id === expId)!.bullets.length > 1) {
       const old = structuredClone(trim), exp = old.sections.experiences.find(x => x.id === expId)!;

@@ -15,6 +15,8 @@
  */
 import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
 import type { BudgetPool } from '../budget/ledger';
+import type { MasterCv } from '../cv/types';
+import type { MasterGap } from '../cv/gaps';
 import type { AddGuideSection } from './grammar';
 import type { Governorate, Metro } from '../jobs/places';
 import type { SanadRoleId, SanadTrack } from '../jobs/roles';
@@ -247,10 +249,14 @@ export interface FunnelState {
   cvParts: CvPart[];
   cvSource: CvPart[] | null;
   master: { status: 'building' | 'awaiting' | 'editing' | 'approved' | 'failed'; version: number | null;
-    hash: string | null; offered?: { version: number; hash: string; sentAtMs: number; messageRef?: string }; editRounds: number; failures: number;
+    hash: string | null; offered?: { version: number; hash: string; sentAtMs: number; messageRef?: string; interviewQuestion?: true }; editRounds: number; failures: number;
     pendingAdd?: AddGuideSection;
     contactChecked?: boolean;
-    contactRequest?: { missing: ('email' | 'phone')[]; attempts: number; document: MasterDocument } } | null;
+    interviewDone?: boolean;
+    interview?: { startedAtMs: number; freshGrad?: boolean; offered: string[]; asked: number; answered: number; skipped: number;
+      suggestionsAccepted: number; endedEarly: boolean; reminderSent?: boolean; attempts: number;
+      current?: MasterGap; prompt?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap };
+    contactRequest?: { missing: ('email' | 'phone')[]; attempts: number; document: MasterDocument; missingCore?: string[] } } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
   /** Customer data, bounded like card edit rounds; replayed only into the first extracted master. */
@@ -299,7 +305,7 @@ export const FUNNEL_EVENT_NAMES = [
   'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_failed',
-  'autopilot_on', 'autopilot_off',
+  'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_done', 'master_thin',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -307,7 +313,7 @@ export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 export interface FunnelEvent {
   name: FunnelEventName;
   atMs: number;
-  meta?: Record<string, string | number | boolean>;
+  meta?: Record<string, string | number | boolean | string[]>;
 }
 
 export interface ConsentRecord {
@@ -332,7 +338,7 @@ export interface HandoffEvent {
 
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string } | ({ kind: 'document' } & MasterDocument);
-export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string; languageAsk?: string; missingContact?: ('email' | 'phone')[] }
+export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string; languageAsk?: string; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
   | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable'; languageAsk?: string };
 
 export interface StepResult {
@@ -386,7 +392,15 @@ export interface PreviewResult {
 }
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
+export type MasterDraftOutcome = { ok: true; master: MasterCv; eligible?: boolean } | Extract<MasterReplyOutcome, { ok: false }>;
 export interface FunnelServices {
+  buildMasterDraft?(opts: { dataClass: 'customer' | 'public'; source?: CvPart[]; years?: number | null }): Promise<MasterDraftOutcome>;
+  readMasterDraft?(): Promise<MasterDraftOutcome>;
+  correctMasterDraft?(opts: { text: string; answer: string; gap: MasterGap; inboundId: string;
+    approvedLines?: string[] }): Promise<MasterDraftOutcome>;
+  suggestMaster?(gap: MasterGap, years: number | null): Promise<string[] | null>;
+  interviewReminded?(): Promise<boolean>;
+  renderCurrent?(): Promise<MasterReplyOutcome>;
   /** Confirm only a reply after this question was delivered, optionally quoting that same question. */
   controlQuestionDelivered?(pending: NonNullable<FunnelState['pendingControl']>, atMs: number, quotedRef?: string): Promise<boolean>;
   /** Phase C: «اربط الإيميل» / «افصل الإيميل». Returns the reply text. */

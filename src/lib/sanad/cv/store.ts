@@ -8,6 +8,8 @@ import type { MasterTranslation } from './translate';
 export const SANAD_CV_MASTERS_COLLECTION = 'sanad_cv_masters';
 export type MasterAnswers = Partial<Record<'expected_salary' | 'current_salary', { text: string; atMs: number; inboundId: string }>>;
 export interface MasterDoc {
+  /** Awaiting an interview answer, with no PDF or approval authority yet. */
+  interviewDraft?: boolean;
   sourceInboundId?: string | null;
   translations?: Partial<Record<'ar' | 'en', MasterTranslation>>;
   answers: MasterAnswers;
@@ -17,7 +19,7 @@ export interface MasterDoc {
   /** Replaced PDFs remain owned until approval and successful cleanup. */
   cleanupFileIds?: string[];
   /** Last 20 versions; no old customer text is duplicated here. */
-  history: { version: number; hash: string; atMs: number; origin: 'extracted' | 'customer_edit' }[];
+  history: { version: number; hash: string; atMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved' }[];
   createdAtMs: number; updatedAtMs: number;
 }
 type StoreResult = { ok: true; doc: MasterDoc } | { ok: false;
@@ -39,7 +41,7 @@ export async function readMaster(db: Firestore, convId: string): Promise<MasterD
 }
 /** expectedVersion 0/null means absent. Both the stored fence and the proposed next version are checked. */
 export async function saveMasterVersion(db: Firestore, convId: string, subjectId: string, input: MasterCv,
-  opts: { expectedVersion: number | null; nowMs: number; origin: 'extracted' | 'customer_edit'; inboundId?: string }): Promise<StoreResult> {
+  opts: { expectedVersion: number | null; nowMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved'; inboundId?: string; interviewDraft?: boolean }): Promise<StoreResult> {
   const master = structuredClone(input), expected = opts.expectedVersion ?? 0;
   if (!validSubjectKey(subjectId)) return { ok: false, error: 'invalid_master' };
   const target = ref(db, convId);
@@ -51,7 +53,7 @@ export async function saveMasterVersion(db: Firestore, convId: string, subjectId
     if (validateMaster(master).length || master.version !== expected + 1) return { ok: false, error: 'invalid_master' };
     if ((old?.current.version ?? 0) !== expected) return { ok: false, error: 'conflict' };
     if (old && old.subjectId !== subjectId) return { ok: false, error: 'subject_mismatch' };
-    const doc: MasterDoc = { convId, subjectId, sourceInboundId: opts.inboundId ?? null, current: master, status: 'draft', approval: null, pdf: null, answers: old?.answers ?? {},
+    const doc: MasterDoc = { convId, subjectId, sourceInboundId: opts.inboundId ?? null, current: master, status: opts.interviewDraft ? 'awaiting_approval' : 'draft', ...(opts.interviewDraft ? { interviewDraft: true } : {}), approval: null, pdf: null, answers: old?.answers ?? {},
       cleanupFileIds: [...new Set([...(old?.cleanupFileIds ?? []), ...(old?.pdf ? [old.pdf.fileId] : [])])],
       history: [...(old?.history ?? []), { version: master.version, hash: master.hash, atMs: opts.nowMs,
         origin: opts.origin }].slice(-20),
@@ -77,7 +79,14 @@ export async function attachMasterPdf(db: Firestore, convId: string,
     if (data?.status !== 'active' || data.kind !== 'pdf' || data.subjectKey !== old.subjectId || data.sha256 !== pdf.sha256) return { ok: false, error: 'invalid_pdf' };
     if (validateMaster(old.current).length) return { ok: false, error: 'invalid_master' };
     if (old.status === 'approved' && old.pdf?.fileId === pdf.fileId && old.pdf.masterHash === pdf.masterHash) return { ok: true, doc: old };
-    const doc: MasterDoc = { ...old, pdf, approval: null, status: 'awaiting_approval', updatedAtMs: nowMs };
+    // Interview questions share the existing reminder scanner, but must not consume
+    // any of the three reminders for the actual PDF review. Consume this marker once.
+    const reminderRef = old.interviewDraft ? db.collection('sanad_master_reminder_versions').doc(`${convId}_${old.current.hash}`) : null;
+    const reminder = reminderRef ? await tx.get(reminderRef) : null;
+    const { interviewDraft: _interviewDraft, ...renderedOld } = old;
+    const doc: MasterDoc = { ...renderedOld, pdf, approval: null, status: 'awaiting_approval', updatedAtMs: nowMs };
+    if (reminderRef && typeof reminder?.data()?.count === 'number' && reminder.data()!.count > 0)
+      tx.update(reminderRef, { count: reminder.data()!.count - 1 });
     doc.cleanupFileIds = [...new Set([...(old.cleanupFileIds ?? []), ...(old.pdf ? [old.pdf.fileId] : [])])]
       .filter(id => id !== pdf.fileId);
     tx.set(target, doc); return { ok: true, doc };

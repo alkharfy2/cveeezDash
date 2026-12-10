@@ -415,3 +415,20 @@ export function approvedMasterTranslations(doc: MasterDoc, lang: ClauseLang): Ap
     return Object.fromEntries(source.map(c => [c.id, { sourceClauseId: c.id, text: t.clauses[c.id].text }]));
   } catch { return {}; }
 }
+
+/** Interview-only translation: original answer has already passed the correction evidence checks.
+ * The final master PDF is the customer's approval; ordinary correction callers keep language asks. */
+export async function translateInterviewClauses(deps: import('../funnel/extract').ExtractDeps,
+  clauses: Clause[], lang: ClauseLang): Promise<Map<string, string> | null> {
+  const source = clauses.filter(c => clauseNeedsTranslation(c, lang));
+  if (!source.length) return new Map();
+  const result = await callStructured(deps.providers, { label: 'sanad.cv-translate',
+    system: TRANSLATION_SYSTEM_PROMPT, user: JSON.stringify({ lang,
+      clauses: source.map(({ id: clauseId, kind, text }) => ({ clauseId, kind, text })) }),
+    schema, jsonSchema, dataClass: 'customer', maxTokens: 2000 }, deps.env);
+  if (!result.value || result.value.clauses.length !== source.length) return null;
+  const translated = new Map(result.value.clauses.map(c => [c.clauseId, c.text]));
+  if (translated.size !== source.length || source.some(c => !translated.has(c.id)
+    || checkTranslatedClause(c, translated.get(c.id)!, lang).length || automaticPolarityChanged(c.text, translated.get(c.id)!))) return null;
+  return translated;
+}

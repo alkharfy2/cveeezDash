@@ -1,8 +1,8 @@
 import { ProfileSchema, type Profile } from '../../cv-v2/schema/profile';
 import { DocumentSchema, type Document } from '../../cv-v2/schema/document';
 import type { BilingualText } from '../../cv-v2/schema/bilingual';
-import { CLASSIC_PROFESSIONAL } from '../../cv-v2/presets/classic-professional';
-import { ACTIVITIES_TITLE, LINKS_TITLE, SKILLS_TITLE } from './labels';
+import { PRESETS } from '../../cv-v2/presets';
+import { ACTIVITIES_TITLE, LINKS_TITLE, SKILLS_TITLE, LANGUAGES_TITLE } from './labels';
 import { validateMaster } from './master';
 import type { ClauseLang, MasterCv, MasterSections } from './types';
 import { approvedText, type ApprovedTranslations } from './segments';
@@ -10,7 +10,13 @@ import type { GeneratedPieces, ModelPiece } from './model-piece';
 
 export const MASTER_PRESET = 'classic-professional';
 export interface SelectionMapOptions { certificationsBeforeEducation?: boolean; approvedTranslations?: ApprovedTranslations; generated?: GeneratedPieces }
-export interface PrintedField { path: string; clauseIds: string[]; separator: string; generated?: true; piece?: ModelPiece; clauseId?: string }
+export interface PrintedField { path: string; clauseIds: string[]; separator: string; generated?: true; piece?: ModelPiece; clauseId?: string; groups?: string[][] }
+
+/** Formatting and provenance use the same manifest, including language parentheses. */
+export function printedFieldText(field: PrintedField, resolve: (id: string) => string): string {
+  return field.groups ? field.groups.map(ids => resolve(ids[0]) + (ids[1] ? ` (${resolve(ids[1])})` : '')).join(field.separator)
+    : field.clauseIds.map(resolve).join(field.separator);
+}
 
 /** Display adapter, not a translation. Paths are dot-separated, array indexes are numeric,
  * and roots are profile/document (the document.profile snapshot is the same profile).
@@ -81,15 +87,18 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
     projects: s.projects.map((x, i) => ({ id: x.id, name: bi(`profile.projects.${i}.name`, [x.name]),
       description: bi(`profile.projects.${i}.description`, [x.description]) })),
     createdAt: timestamp, updatedAt: timestamp });
-  const blocks = structuredClone(CLASSIC_PROFESSIONAL.blocks)
+  const preset = PRESETS[MASTER_PRESET];
+  const blocks = structuredClone(preset.blocks)
     .filter(b => !['awards', 'volunteer', 'interests'].includes(b.type));
   blocks.push({ id: 'master-courses', type: 'courses', order: 0, column: 'main', visible: true, style: {} });
   if (s.activities?.length) blocks.push({ id: 'master-activities', type: 'volunteer', order: 0,
     column: 'main', visible: true, style: { customTitle: { ...ACTIVITIES_TITLE } } });
+  const sectionOrder = ['header', 'summary', 'experience', 'experiences', 'education', 'certifications', 'courses', 'skills', 'languages', 'projects', 'volunteer'];
   if (opts.certificationsBeforeEducation) {
-    const ci = blocks.findIndex(b => b.type === 'certifications'), ei = blocks.findIndex(b => b.type === 'education');
-    if (ci > ei && ei >= 0) blocks.splice(ei, 0, blocks.splice(ci, 1)[0]);
+    const ci = sectionOrder.indexOf('certifications'), ei = sectionOrder.indexOf('education');
+    [sectionOrder[ci], sectionOrder[ei]] = [sectionOrder[ei], sectionOrder[ci]];
   }
+  blocks.sort((a, b) => sectionOrder.indexOf(a.type) - sectionOrder.indexOf(b.type));
   // cv-v2's ATS skills mode still draws pills. Use its wrapping paragraph primitive
   // instead; the profile inventory is metadata, just like socialLinks below.
   const skillsIndex = blocks.findIndex(b => b.type === 'skills');
@@ -97,13 +106,22 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
   blocks[skillsIndex] = { ...blocks[skillsIndex], id: 'master-skills', type: 'custom-text',
     style: { customTitle: { ...SKILLS_TITLE } },
     customContent: bi(`document.blocks.${skillsIndex}.customContent`, s.skills, lang === 'ar' ? '، ' : ', ') };
+  const languagesIndex = blocks.findIndex(b => b.type === 'languages');
+  if (languagesIndex < 0) throw new Error('MASTER_PRESET has no languages block');
+  const languageField: PrintedField = { path: `document.blocks.${languagesIndex}.customContent.${lang}`,
+    clauseIds: s.languages.flatMap(x => [x.name, ...(x.level ? [x.level] : [])]),
+    groups: s.languages.map(x => [x.name, ...(x.level ? [x.level] : [])]), separator: lang === 'ar' ? '، ' : ', ' };
+  fields.push(languageField);
+  blocks[languagesIndex] = { ...blocks[languagesIndex], id: 'master-languages', type: 'custom-text',
+    style: { customTitle: { ...LANGUAGES_TITLE } }, customContent: { ar: '', en: '',
+      [lang]: printedFieldText(languageField, id => approvedText(id, byId.get(id)!.text, opts.approvedTranslations)) } };
   // Links alone need a custom section: the social-links block repeats label + URL.
   // One compact block, all links together, no per-language runs or blank paragraphs.
   if (s.contact.links.length) blocks.push({ id: 'master-links', type: 'custom-text', column: 'main',
     order: 0, visible: true, style: { customTitle: { ...LINKS_TITLE } },
     customContent: bi(`document.blocks.${blocks.length}.customContent`, s.contact.links, '\n') });
   blocks.forEach((b, i) => { b.order = i; });
-  const document = DocumentSchema.parse({ ...structuredClone(CLASSIC_PROFESSIONAL), id: 'sanad-master', userId: 'sanad',
+  const document = DocumentSchema.parse({ ...structuredClone(preset), id: 'sanad-master', userId: 'sanad',
     profileId: profile.id, title: '', language: lang, blocks, profile, createdAt: timestamp, updatedAt: timestamp });
   return { profile, document, fields };
 }

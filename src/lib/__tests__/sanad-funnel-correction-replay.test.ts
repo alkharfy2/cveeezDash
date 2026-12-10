@@ -116,12 +116,13 @@ async function main() {
   const edited = await step(initial, inbound(correction), f.services);
   assert.deepEqual(edited.state.profileCorrections, [correction]); assert.equal(edited.state.profile?.years, 5);
   assert.equal(initial.profileCorrections, undefined); f.persist(edited.state);
-  const contactAsk = await step(edited.state, inbound('1'), f.services);
-  assert.equal(contactAsk.state.stage, 'cv_review'); assert(!contactAsk.replies.some(r => r.kind === 'document'));
-  assert.deepEqual(contactAsk.state.master?.contactRequest?.missing, ['email', 'phone']); f.persist(contactAsk.state);
-  const built = await step(contactAsk.state, inbound('تخطي'), f.services);
+  // Phase M: the first master goes through the completion interview; ending it early renders the draft as is.
+  const interview = await step(edited.state, inbound('1'), f.services);
+  assert(!interview.replies.some(r => r.kind === 'document'));
+  assert.equal(interview.state.master?.interview?.current?.kind, 'contact'); f.persist(interview.state);
+  const built = await step(interview.state, inbound('كفاية كده'), f.services);
   assert.equal(built.state.stage, 'cv_review'); assert(built.replies.some(r => r.kind === 'document'));
-  assert.equal(built.state.master?.contactRequest, undefined); assert.equal(built.state.master?.contactChecked, true);
+  assert.equal(built.state.master?.interview, undefined); assert.equal(built.state.master?.interviewDone, true);
   const saved = f.docs.get(`sanad_cv_masters/${f.convId}`) as unknown as MasterDoc;
   assert.equal(saved.current.version, 1); assert.deepEqual(saved.history.map(h => h.origin), ['extracted']);
   assert(saved.current.clauses.some(c => c.text === '5 years'));
