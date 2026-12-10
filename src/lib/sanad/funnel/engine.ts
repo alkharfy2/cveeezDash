@@ -1,6 +1,7 @@
 import { normalizeLoose } from '../../funnel/arabic';
 import { sanadLog } from '../redact';
 import * as copy from './copy';
+import { erasureActive } from './erasure';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
@@ -24,7 +25,7 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
     startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null, pendingControl: null,
     activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null,
     consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, preview: null,
-    handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
+    handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null, freshStartAtMs: null,
   };
 }
 
@@ -58,6 +59,8 @@ async function service<T>(operation: keyof FunnelServices, call: () => T | Promi
   }
 }
 const unavailable = { ok: false, error: 'unavailable' } as const;
+/** A suggestion choice sent this soon after the prompt was emitted predates reading it (#92). */
+export const SUGGESTION_GRACE_MS = 5_000;
 /** Model-facing context for a bare reply to a section guide; never sent to the customer. */
 const ADD_GUIDE_INSTRUCTION: Record<grammar.AddGuideSection, string> = {
   contact: 'ضيف بيانات التواصل contact.email / contact.phone',
@@ -306,7 +309,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.cvSource = structuredClone(s.cvParts);
     s.master = { status: 'building', version: null, hash: null, editRounds: 0, failures: 0,
       ...(s.master?.interviewDone || s.master?.interview || s.master?.version ? { interviewDone: true } : {}) };
-    s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
+    s.profile = structuredClone(r.profile); s.profileCorrections = []; s.profileConfirmedAtMs = null; s.profileDemographics = null;
     if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
     s.cvParts = [];
     if (recoveringMaster) { await sendMaster(s.cvSource); return; }
@@ -322,6 +325,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function grantProcessing(text: string): Promise<void> {
     const snapshot = { version: CONSENT_NOTICE_VERSION, atMs: now, inboundId: inboundId!, reply: normalizeLoose(text).slice(0, 40) };
+    if (erasureActive(s)) s.freshStartAtMs = now;
     s.consent = snapshot; s.unknownCount = 0;
     result.consents.push({ ...snapshot, kind: 'processing', decision: 'granted' });
     event('consent_granted'); await afterConsent();
@@ -488,6 +492,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       i.asked++;
       const role = s.profile?.roleIds[0] ? ROLE_LABEL_AR[s.profile.roleIds[0]] : '';
       i.prompt = lines ? copy.interviewSuggestion(lines, gap) : copy.interviewPrompt(gap, role);
+      i.promptAtMs = now; delete i.promptMessageRef;
       // The intro rides only the first prompt; re-asks and reminders repeat the prompt alone.
       event('interview_prompt', { gap: gap.kind }); reply(first ? `${copy.INTERVIEW_INTRO}\n\n${i.prompt}` : i.prompt); return;
     }
@@ -498,6 +503,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.interviewEnd(text)) { if (i.current) i.skipped++; i.endedEarly = true; await advanceInterview(); return; }
     if (!gap || m.interviewDone) { await advanceInterview(); return; }
     const choice = i.draft && !i.editingSuggestion ? grammar.suggestionReply(text) : null;
+    // #92: a choice must answer the suggestion on screen. Nobody reads 3–5 drafted lines within the
+    // grace window, so a double-tapped «1» never approves the next draft. A quote of a different known
+    // message is not an answer either (same rule as master approval: an unknown ref is accepted).
+    if (choice !== null && i.promptAtMs != null && (message!.atMs <= i.promptAtMs + SUGGESTION_GRACE_MS
+      || !!message?.quotedRef && !!i.promptMessageRef && message.quotedRef !== i.promptMessageRef)) {
+      reply(i.prompt!); return;
+    }
     if (grammar.interviewSkip(text) || choice === 3) {
       i.skipped++;
     } else {

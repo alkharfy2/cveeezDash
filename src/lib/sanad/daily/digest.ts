@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import { dailySimScope } from './sim-scope';
 import { randomUUID } from 'node:crypto';
 import { FieldPath, type Firestore } from 'firebase-admin/firestore';
@@ -202,7 +203,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
             const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
             if (post.exists) items.push({ ...digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true, record.contentHash ?? ''),
               ...(a.scope === 'test' ? { test: true } : {}),
-              auto: activeSubscription && !conv.purge && autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })
+              auto: activeSubscription && !erasureActive(conv.state, conv.purge) && autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })
                 && autopilotItemEligible(a, record, vacancy.data()?.confidential === true || post.data()?.confidential === true, minScore) });
           }
           if (!withinBudget()) partial = true;

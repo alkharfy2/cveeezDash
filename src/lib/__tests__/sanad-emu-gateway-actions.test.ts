@@ -216,6 +216,13 @@ async function main() {
       assert.equal(saved.sanad.owner, 'human'); assert.equal(saved.sanad.reason, 'handoff');
       assert.equal(saved.sanad.seq, 3);
       assert.equal(requested.filter(url => url === '/api/sendText').length, 2);
+      await manualSeed({ sanad: { ...manualSanad, stage: 'active', erasureRequestedAtMs: now - 100,
+        erasureInboundAtMs: now - 100, freshStartAtMs: now - 50 } });
+      response = await manualSend(`manual-${randomUUID()}`); assert.equal(response.status, 200);
+      const freshSendCount = requested.length;
+      await ref(20).update({ 'sanad.erasureRequestedAtMs': now });
+      response = await manualSend(`manual-${randomUUID()}`); assert.equal(response.status, 409);
+      assert.equal(requested.length, freshSendCount, 'second erasure blocks a fresh-start staff reply');
       console.log('✓ Dashboard sends refuse unauthorized, stopped, erased and killed threads before locks; human takeover and handoff replies work');
     } finally {
       auth.verifyIdToken = originalVerify;

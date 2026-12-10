@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { sendOwnerWhatsApp } from '@/lib/notify/staff-sender';
 import { sanadLog } from '../redact';
@@ -75,7 +76,7 @@ export async function alertMissingDailyDigests(deps: { db: Firestore; alertOwner
   const conversations = await deps.db.getAll(...missing.map(id => deps.db.doc(`sanad_conversations/${id}`)));
   for (const [i, convId] of missing.entries()) {
     const conv = conversations[i].data() as Conversation | undefined;
-    if (!conv || conv.transport === 'sim' || conv.purge || digestSkipReason(conv.state)) continue;
+    if (!conv || conv.transport === 'sim' || erasureActive(conv.state, conv.purge) || digestSkipReason(conv.state)) continue;
     await alertDailyStalled(deps, { ymd: input.ymd, atMs: input.atMs, convId, reason: 'digest_missing',
       test: reserved.some(a => a.convId === convId && a.scope === 'test'),
       customerRef: stalledCustomerRef(convId, conv.gateway?.conversationId) });

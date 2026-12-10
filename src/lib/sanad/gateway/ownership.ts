@@ -8,9 +8,14 @@ export interface GatewaySanadField {
   lastStaffMessageAtMs?: number;
   owner: 'sanad' | 'human'; reason: SanadOwnerReason; detail?: string; decidedBy: string;
   sinceMs: number; seq: number; protected: boolean; lastSendTextHash?: string; lastSendAtMs?: number;
-  convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number;
+  convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number; freshStartAtMs?: number;
   stopInboundAtMs?: number; erasureInboundAtMs?: number; erasureInputSeq?: number;
   handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' | 'routed'; route?: 'moderator' | 'sales_ai' | 'queue' };
+}
+/** Fresh consent must be newer than both gateway erasure clocks. */
+export function gatewayErasureActive(s: Pick<GatewaySanadField, 'erasureRequestedAtMs' | 'erasureInboundAtMs' | 'freshStartAtMs'> | undefined): boolean {
+  const barriers = [s?.erasureRequestedAtMs, s?.erasureInboundAtMs].filter((n): n is number => n != null);
+  return barriers.some(at => !(s?.freshStartAtMs != null && s.freshStartAtMs > at));
 }
 /** Shared campaign/follow-up suppression, including after ownership returns to sales. */
 export function isSanadExcluded(conv: { sanad?: unknown } | null | undefined): boolean {
@@ -55,7 +60,7 @@ export function systemReturnDue(s: GatewaySanadField | undefined, nowMs: number)
   return !!s && s.owner === 'human' && s.protected && (s.handoffOrigin ?? handoffOrigin(s.reason, s.detail ?? s.handoff?.reason)) === 'system'
     && nowMs - s.sinceMs >= 3 * 60 * 60_000 && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
     && !s.stopped && s.stopRequestedAtMs == null && s.stopInboundAtMs == null
-    && s.erasureRequestedAtMs == null && s.erasureInboundAtMs == null;
+    && !gatewayErasureActive(s);
 }
 export function textHash(text: string): string { return createHash('sha256').update(text.trim()).digest('hex').slice(0, 16); }
 export function isSanadEcho(existing: GatewaySanadField, text: string, tsMs: number): boolean {

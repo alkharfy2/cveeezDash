@@ -9,7 +9,9 @@ import type { MasterCv } from '../sanad/cv/types';
 import { masterReminderCurrent, MASTER_REMINDER_MIN_AGE_MS } from '../sanad/daily/master-reminder-store';
 import type { Conversation } from '../sanad/funnel/store';
 import type { MasterDoc } from '../sanad/cv/store';
-import { initialFunnelState, step as engineStep, upgradeFunnelState } from '../sanad/funnel/engine';
+import { digestSkipReason } from '../sanad/daily/store';
+import { erasureActive } from '../sanad/funnel/erasure';
+import { initialFunnelState, step as engineStep, upgradeFunnelState, SUGGESTION_GRACE_MS } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
 import { SYNTHETIC_CVS, isSyntheticFixtureText } from '../sanad/funnel/fixtures';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
@@ -33,7 +35,8 @@ function paid(): FunnelState {
 }
 let clock = 10;
 const inbound = (text: string, patch: Partial<Extract<FunnelInput, { kind: 'inbound' }>['message']> = {}): FunnelInput =>
-  ({ kind: 'inbound', adLead: false, message: { id: `in${++clock}`, atMs: clock, kind: 'text', text, file: null, ...patch } });
+  // Customers reply seconds apart; a suggestion choice inside SUGGESTION_GRACE_MS is a double tap.
+  ({ kind: 'inbound', adLead: false, message: { id: `in${clock += 10_000}`, atMs: clock, kind: 'text', text, file: null, ...patch } });
 function fake() {
   const calls: string[] = [], builds: MasterReplyOutcome[] = [], edits: MasterReplyOutcome[] = [], extracts: ExtractOutcome[] = [];
   let approved: { hash: string; version: number } | null = null, stale = false;
@@ -124,6 +127,38 @@ async function interviewCases() {
   assert.equal(full.applied.at(-1)?.years, profile.years);
   assert(full.getDraft().clauses.some(c => c.kind === 'summary' && c.text === 'Accountant with 4 years of experience'));
   assert(!full.calls.includes('build') && !full.calls.includes('correct'));
+
+  // F3: queued duplicate choices and replies quoting an old prompt cannot accept the next suggestion.
+  const fenced = interviewFake();
+  let suggestion = await step(paid(), inbound('1'), fenced.services);
+  for (const answer of ['تخطي', 'تخطي', 'تخطي', 'تخطي']) suggestion = await step(suggestion.state, inbound(answer), fenced.services);
+  assert(suggestion.state.master?.interview?.draft);
+  const firstPromptAt = suggestion.state.master.interview.promptAtMs!;
+  const approvedSuggestion = await step(suggestion.state, inbound('1'), fenced.services);
+  assert.equal(fenced.applied.length, 1); assert(approvedSuggestion.state.master?.interview?.draft, 'next prompt is the summary suggestion');
+  const currentInterview = structuredClone(approvedSuggestion.state.master.interview);
+  assert(currentInterview.promptAtMs! > firstPromptAt);
+  for (const choice of ['1', '2', '3']) {
+    for (const patch of [{ atMs: firstPromptAt }, { atMs: currentInterview.promptAtMs! },
+      { atMs: currentInterview.promptAtMs! + SUGGESTION_GRACE_MS }]) {
+      const rejected = await step(approvedSuggestion.state, inbound(choice, patch), fenced.services);
+      assert.deepEqual(rejected.state.master?.interview, currentInterview); assert.equal(fenced.applied.length, 1);
+      assert.equal(text(rejected), currentInterview.prompt);
+    }
+  }
+  // A swipe-reply to the suggestion itself is normal; with no known prompt ref the quote is accepted.
+  const draftBefore = fenced.getDraft();
+  const swipeReply = await step(approvedSuggestion.state, inbound('1', { quotedRef: 'some-message' }), fenced.services);
+  assert.equal(swipeReply.state.master?.interviewDone, true); assert.equal(fenced.applied.length, 2);
+  fenced.applied.pop(); fenced.setDraft(draftBefore);
+  const knownPrompt = structuredClone(approvedSuggestion.state); knownPrompt.master!.interview!.promptMessageRef = 'current-prompt';
+  const wrongQuote = await step(knownPrompt, inbound('1', { quotedRef: 'older-prompt' }), fenced.services);
+  assert.deepEqual(wrongQuote.state.master?.interview, knownPrompt.master!.interview);
+  const acceptedQuote = await step(knownPrompt, inbound('1', { quotedRef: 'current-prompt' }), fenced.services);
+  assert.equal(acceptedQuote.state.master?.interviewDone, true); assert.equal(fenced.applied.length, 2);
+  const legacyPrompt = structuredClone(approvedSuggestion.state); delete legacyPrompt.master!.interview!.promptAtMs;
+  const legacyChoice = await step(legacyPrompt, inbound('1', { atMs: firstPromptAt, quotedRef: 'legacy-prompt' }), fenced.services);
+  assert.equal(legacyChoice.state.master?.interviewDone, true, 'legacy states keep their previous behavior');
 
   // Every prompt can be skipped, including suggestions, without re-entering it.
   const skipped = interviewFake({ education: [], skills: [], languages: [], projects: [], courses: [], certifications: [] });
@@ -309,6 +344,34 @@ async function interviewCases() {
 }
 async function main() {
   await interviewCases();
+  const fresh = fake();
+  let restarted = await step(paid(), inbound('امسح بياناتي'), fresh.services);
+  const erasedAt = restarted.state.erasureRequestedAtMs;
+  assert(erasureActive(restarted.state));
+  restarted = await step(restarted.state, inbound('بدور على شغل'), fresh.services);
+  assert.equal(restarted.state.stage, 'consent'); assert(erasureActive(restarted.state));
+  restarted = await step(restarted.state, inbound('موافق'), fresh.services);
+  const freshAt = restarted.state.freshStartAtMs;
+  assert(freshAt! > erasedAt!); assert.equal(erasureActive(restarted.state), false);
+  restarted = await step(restarted.state, { kind: 'activated', activationId: 'fresh-paid', by: 'staff', atMs: ++clock }, fresh.services);
+  for (const answer of ['القاهرة', '1', '1', '1', '8000', 'مش شغال', 'لا', '1'])
+    restarted = await step(restarted.state, inbound(answer), fresh.services);
+  assert.equal(restarted.state.stage, 'awaiting_cv');
+  restarted = await step(restarted.state, inbound(SYNTHETIC_CVS[0].text), fresh.services);
+  assert.equal(restarted.state.stage, 'card');
+  restarted = await step(restarted.state, inbound('1'), fresh.services);
+  assert.equal(restarted.state.stage, 'cv_review');
+  restarted = await step(restarted.state, inbound('1'), fresh.services);
+  assert.equal(restarted.state.stage, 'active'); assert.equal(restarted.state.master?.status, 'approved');
+  assert.equal(restarted.state.erasureRequestedAtMs, erasedAt); assert.equal(restarted.state.freshStartAtMs, freshAt);
+  assert.equal(digestSkipReason(restarted.state), null);
+  assert.equal(erasureActive(restarted.state, { dueAtMs: erasedAt! }), false, 'retired-subject purge can stay queued');
+  assert.equal(erasureActive({ erasureRequestedAtMs: null }, { dueAtMs: erasedAt! }), true, 'legacy pending purge still blocks');
+  assert.equal(erasureActive(restarted.state, { dueAtMs: freshAt! }), true, 'a newer pending purge still blocks');
+  assert.equal(erasureActive({ erasureRequestedAtMs: erasedAt, freshStartAtMs: erasedAt }), true, 'fresh consent must be strictly newer');
+  restarted = await step(restarted.state, inbound('امسح بياناتي'), fresh.services);
+  assert(restarted.state.erasureRequestedAtMs! > freshAt!); assert(erasureActive(restarted.state));
+  assert.equal(digestSkipReason(restarted.state), 'erased');
   assert.equal(copy.MASTER_APPROVAL_REMINDER,
     'لسه مستني موافقتك على الـ CV اللي بعتهولك علشان أبدأ أبعتلك وظايف 🙏\nابعت 1️⃣ لو تمام أو 2️⃣ لو عايز تعدّل حاجة.');
   for (const fixture of MASTER_CV_FIXTURES) assert(isSyntheticFixtureText(fixture.text));
@@ -350,7 +413,7 @@ async function main() {
   assert.equal(queued.state.master?.offered, undefined, 'D2-queue-is-not-offer');
   let delayResult = await engineStep(queued.state, inbound('1 تمام'), delayed.services);
   assert(!delayed.calls.includes('approve'), 'D2-no-approval-before-dispatch');
-  queued.state.master!.offered = { hash: 'hash1', version: 1, sentAtMs: clock + 10 };
+  queued.state.master!.offered = { hash: 'hash1', version: 1, sentAtMs: clock + 20_000 }; // after the next inbound
   delayResult = await engineStep(queued.state, inbound('1 تمام'), delayed.services);
   assert(!delayed.calls.includes('approve'), 'D2-delayed-inbound-not-approved');
   queued.state.master!.offered = { hash: 'old-hash', version: 1, sentAtMs: 0 };

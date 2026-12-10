@@ -255,7 +255,7 @@ export interface FunnelState {
     interviewDone?: boolean;
     interview?: { startedAtMs: number; freshGrad?: boolean; offered: string[]; asked: number; answered: number; skipped: number;
       suggestionsAccepted: number; endedEarly: boolean; reminderSent?: boolean; attempts: number;
-      current?: MasterGap; prompt?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap };
+      current?: MasterGap; prompt?: string; promptAtMs?: number; promptMessageRef?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap };
     contactRequest?: { missing: ('email' | 'phone')[]; attempts: number; document: MasterDocument; missingCore?: string[] } } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
@@ -277,6 +277,7 @@ export interface FunnelState {
     onAtMs: number | null; offAtMs: number | null; consent: ConsentSnapshot | null } | null;
   stoppedAtMs: number | null;
   erasureRequestedAtMs: number | null;
+  freshStartAtMs?: number | null;
 }
 
 // ── Inputs and results ───────────────────────────────────────────────────────

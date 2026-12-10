@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 /**
  * K3 reviewer verdicts (brief G12). A `needs_review` tailored record can only go after a person approves these
  * exact bytes: approval flips it to `ready` with `approval.by = 'reviewer'` (the customer's own «1» still has to
@@ -42,7 +43,7 @@ export async function decideReview(db: Firestore, input: {
       db.doc(`sanad_conversations/${record.convId}`), db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(record.subjectId || '-'));
     const a = alloc.data() as Allocation | undefined, c = conv.data() as Conversation | undefined;
     if (!a || a.applicationId !== record.applicationId || a.state !== 'reserved' || !c || c.subjectId !== record.subjectId
-      || c.purge || c.state.erasureRequestedAtMs != null || c.state.stoppedAtMs != null || subject.data()?.revoked === true
+      || erasureActive(c.state, c.purge) || c.state.stoppedAtMs != null || subject.data()?.revoked === true
       || !record.validation?.ok || !record.cv) return { ok: false, error: 'not_reviewable' } as const;
     const review = { verdict: input.verdict, by: input.by, atMs: input.nowMs, contentHash: record.contentHash,
       ...(input.reason ? { reason: input.reason } : {}) };

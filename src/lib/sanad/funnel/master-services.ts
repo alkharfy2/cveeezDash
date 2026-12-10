@@ -16,6 +16,7 @@ import { isSyntheticFixtureText } from './fixtures';
 import { MASTER_CAPTION } from './copy';
 import { sanadLog } from '../redact';
 import type { FunnelServicesContext } from './services';
+import type { Conversation } from './store';
 import { FUNNEL_LIMITS, type FunnelServices, type FunnelState, type MasterReplyOutcome, type MasterDraftOutcome } from './types';
 
 export type MasterRenderer = (master: MasterCv, opts: { lang: 'ar' | 'en'; years: number | null; nowMs: number }) =>
@@ -60,8 +61,12 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       ...(missingContact.length ? { missingContact } : {}) };
   }
   async function build({ dataClass, source, years: confirmedYears }: Parameters<FunnelServices['buildMaster']>[0], draft = false): Promise<MasterReplyOutcome | MasterDraftOutcome> {
-    const s = await state(), old = await readMaster(db, convId);
-    if (draft && old) return old.subjectId === subjectId ? { ok: true, master: old.current, eligible: false } : failed('unavailable');
+    const conversation = (await db.collection('sanad_conversations').doc(convId).get()).data() as Conversation | undefined;
+    const s = conversation?.state, stored = await readMaster(db, convId);
+    const old = stored && stored.subjectId !== subjectId && conversation?.subjectId === subjectId
+      && conversation.revokedSubjects?.includes(stored.subjectId) ? null : stored;
+    if (draft && old) return old.subjectId === subjectId ? { ok: true, master: old.current,
+      eligible: old.interviewDraft === true && !s?.master?.version } : failed('unavailable');
     const years = confirmedYears !== undefined ? confirmedYears : s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null;
     // Re-send the authoritative version on a stale approval or failed first PDF render.
     // The latter already saved the replayed content, but has not offered its hash yet.

@@ -37,7 +37,7 @@ async function main() {
   let stored = await readMaster(db, 'synthetic'); assert(stored); assert.equal(stored.pdf, null);
   assert.equal(stored.interviewDraft, true); assert.equal(stored.approval, null);
   const second = await services.buildMasterDraft!({ dataClass: 'customer' });
-  assert(second.ok); assert.equal(second.eligible, false); assert.equal(extraction.calls.length, 1);
+  assert(second.ok); assert.equal(second.eligible, true); assert.equal(extraction.calls.length, 1);
   const gap = { kind: 'tasks' as const, itemId: built.master.sections.experiences[0].id, suggestion: true };
   const approvedLines = ['Prepare reports', 'Review records', 'Maintain documents'];
   const answer = approvedLines.join('\n');
@@ -62,6 +62,19 @@ async function main() {
     lang: 'en', masterHash: stored.current.hash, nowMs: 20 });
   assert(attached.ok); assert.equal(attached.doc.interviewDraft, undefined);
   assert.equal(docs.get(reminderPath)!.count, 0);
+  const finalized = await services.buildMasterDraft!({ dataClass: 'customer' });
+  assert(finalized.ok); assert.equal(finalized.eligible, false, 'rendered masters never re-enter the interview');
+  docs.set('sanad_cv_masters/synthetic', { ...stored, interviewDraft: true });
+  docs.set('sanad_conversations/synthetic', { state: { ...state, master: { version: stored.current.version } } });
+  const versioned = await services.buildMasterDraft!({ dataClass: 'customer' });
+  assert(versioned.ok); assert.equal(versioned.eligible, false, 'a committed conversation master is not a crashed first draft');
+  docs.set('sanad_conversations/synthetic', { state });
+  const { interviewDraft: _draft, ...legacy } = stored;
+  docs.set('sanad_cv_masters/synthetic', legacy);
+  const prePhaseM = await services.buildMasterDraft!({ dataClass: 'customer' });
+  assert(prePhaseM.ok); assert.equal(prePhaseM.eligible, false, 'legacy unrendered masters retain their old flow');
+  docs.set('sanad_cv_masters/synthetic', { ...stored, subjectId: 'another_subject' });
+  assert.equal((await services.buildMasterDraft!({ dataClass: 'customer' })).ok, false);
   console.log('✓ Interview services persist draft edits and approval origin without rendering; final PDF gate remains mandatory');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

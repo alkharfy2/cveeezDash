@@ -137,6 +137,21 @@ async function main() {
   assert.equal(f.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 1);
   console.log('✓ card correction reaches the first saved and rendered master; resend and replacement rebuild never replay');
 
+  // A new successful profile extraction owns a new source and cannot replay the previous card's edits.
+  const replacementState = card(); replacementState.stage = 'awaiting_cv'; replacementState.profileCorrections = [correction];
+  const replacement = setup(replacementState);
+  replacement.services.extractCv = async () => ({ ok: true, profile });
+  const replaced = await step(replacementState, inbound(correctionSource), replacement.services);
+  assert.deepEqual(replaced.state.profileCorrections, []); assert.equal(replaced.state.profile?.years, 4);
+  replacement.persist(replaced.state);
+  const replacementDraft = await replacement.masters.buildMasterDraft!({ dataClass: 'customer' }); assert(replacementDraft.ok);
+  assert.equal(replacement.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 0);
+  assert(replacementDraft.master.clauses.some(c => c.text === 'Four years'));
+  const failedReplacement = setup(replacementState);
+  failedReplacement.services.extractCv = async () => ({ ok: false, error: 'unreadable' });
+  const failedExtract = await step(replacementState, inbound(correctionSource), failedReplacement.services);
+  assert.deepEqual(failedExtract.state.profileCorrections, [correction], 'a failed extraction keeps the original corrections');
+
   const pdfRetryState = card(); pdfRetryState.profileCorrections = [correction];
   const pdfRetry = setup(pdfRetryState, 'gate_once');
   const gated = await pdfRetry.masters.buildMaster({ pool: 'paid', dataClass: 'customer' });

@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import type { Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { businessStartOfDayMsForYmd, businessYmd, BUSINESS_TZ } from '@/lib/tz';
 import type { Allocation } from '../alloc/types';
@@ -72,8 +73,8 @@ export async function loadStatusPage(db: Firestore, token: string,
       const [convSnap, barrier, head] = await tx.getAll(db.doc(`sanad_conversations/${link.convId}`),
         db.doc(`${SANAD_FILE_SUBJECTS_COLLECTION}/${link.subjectId}`), db.doc(`${STATUS_LINK_HEADS}/${link.convId}`));
       const conv = convSnap.data() as Conversation | undefined;
-      if (!conv || conv.purge || conv.subjectId !== link.subjectId || conv.revokedSubjects.includes(link.subjectId)
-        || conv.state.stoppedAtMs != null || conv.state.erasureRequestedAtMs != null
+      if (!conv || erasureActive(conv.state, conv.purge) || conv.subjectId !== link.subjectId || conv.revokedSubjects.includes(link.subjectId)
+        || conv.state.stoppedAtMs != null
         || ['stopped', 'erased'].includes(conv.state.stage)
         || barrier.data()?.revoked === true || head.data()?.linkId !== verified.linkId) return missing('status_subject_unavailable');
 

@@ -69,6 +69,13 @@ async function main() {
   const tasks: MasterGap = { kind: 'tasks', itemId: 'x1', suggestion: true };
   const safe = ['Prepare reports', 'Review records', 'Maintain documents'];
   assert(validateSuggestion(master, tasks, safe));
+  assert(!validateSuggestion(master, tasks, ['Acme accountant experienced in reporting', ...safe.slice(1)]));
+  assert(!validateSuggestion(master, tasks, ['acme accountant experienced in reporting', ...safe.slice(1)]));
+  assert(validateSuggestion(master, tasks, ['Prepare monthly reports', ...safe.slice(1)]));
+  for (const opener of ['Prepared', 'Prepares', 'Preparing', 'Managed', 'Managing', 'Supervised', 'Analyzed', 'Applied', 'Supplies'])
+    assert.equal(validateSuggestion(master, tasks, [`${opener} monthly reports`, ...safe.slice(1)]), opener !== 'Applied', opener); // «apply» is not a listed opener
+  const knownStart = structuredClone(master); knownStart.clauses[0].text += ' Acme';
+  assert(validateSuggestion(knownStart, tasks, ['Acme accountant experienced in reporting', ...safe.slice(1)]));
   for (const text of ['Prepare 999 reports', 'Prepare forty reports', 'Prepare 10% reports', 'Review Microsoft records',
     'Certified accountant', 'Driving licence', 'Bachelor degree', 'Best accountant', 'Award winner',
     'درجة بتقدير امتياز', 'حاصل على شهادة', 'Prepare reports at Acme']) {

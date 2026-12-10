@@ -47,12 +47,16 @@ export async function saveMasterVersion(db: Firestore, convId: string, subjectId
   const target = ref(db, convId);
   return db.runTransaction(async tx => {
     const [snap, subject] = await Promise.all([tx.get(target), tx.get(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId))]);
-    const old = storedMasterDoc(snap.data());
+    const stored = storedMasterDoc(snap.data());
+    const conversation = stored && stored.subjectId !== subjectId
+      ? (await tx.get(db.collection('sanad_conversations').doc(convId))).data() : undefined;
+    const retired = stored && conversation?.subjectId === subjectId && conversation.revokedSubjects?.includes(stored.subjectId);
+    const old = retired ? undefined : stored;
+    if (old && old.subjectId !== subjectId) return { ok: false, error: 'subject_mismatch' };
     if (subject.data()?.revoked) return { ok: false, error: 'subject_revoked' };
     if (old?.subjectId === subjectId && opts.inboundId && old.sourceInboundId === opts.inboundId) return { ok: true, doc: old };
     if (validateMaster(master).length || master.version !== expected + 1) return { ok: false, error: 'invalid_master' };
     if ((old?.current.version ?? 0) !== expected) return { ok: false, error: 'conflict' };
-    if (old && old.subjectId !== subjectId) return { ok: false, error: 'subject_mismatch' };
     const doc: MasterDoc = { convId, subjectId, sourceInboundId: opts.inboundId ?? null, current: master, status: opts.interviewDraft ? 'awaiting_approval' : 'draft', ...(opts.interviewDraft ? { interviewDraft: true } : {}), approval: null, pdf: null, answers: old?.answers ?? {},
       cleanupFileIds: [...new Set([...(old?.cleanupFileIds ?? []), ...(old?.pdf ? [old.pdf.fileId] : [])])],
       history: [...(old?.history ?? []), { version: master.version, hash: master.hash, atMs: opts.nowMs,

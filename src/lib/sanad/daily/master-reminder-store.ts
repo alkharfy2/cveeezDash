@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import type { DocumentData } from 'firebase-admin/firestore';
 import type { MasterDoc } from '../cv/store';
 import type { Conversation } from '../funnel/store';
@@ -22,7 +23,7 @@ export function masterReminderSkipReason(state: FunnelState): string | null {
 export function masterReminderCurrent(conv: Conversation, master: MasterDoc | undefined, sub: DocumentData | undefined,
   expected: { hash: string; version: number }, nowMs: number): boolean {
   const offered = conv.state.master?.offered;
-  return !conv.purge && masterReminderSkipReason(conv.state) === null
+  return !erasureActive(conv.state, conv.purge) && masterReminderSkipReason(conv.state) === null
     && master?.subjectId === conv.subjectId && master.status === 'awaiting_approval'
     && master.current.hash === expected.hash && master.current.version === expected.version
     && (conv.state.master?.interview ? master.interviewDraft === true : master.pdf?.masterHash === expected.hash)

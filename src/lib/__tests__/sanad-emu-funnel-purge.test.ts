@@ -14,6 +14,11 @@ import { initialFunnelState } from '../sanad/funnel/engine';
 import type { CvExtractionRaw } from '../sanad/funnel/extract';
 import type { FunnelInput, InboundMessage } from '../sanad/funnel/types';
 import { sanadLog } from '../sanad/redact';
+import { masterServices } from '../sanad/funnel/master-services';
+import { masterFromRaw } from '../sanad/cv/extract-master';
+import { readMaster, saveMasterVersion } from '../sanad/cv/store';
+import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
+import { textPart } from './sanad-cv-helpers';
 import { tinyPdf } from './sanad-funnel-fixtures';
 
 const NOW = Date.parse('2026-11-22T12:00:00Z'), DAY = 86_400_000;
@@ -345,6 +350,48 @@ async function main() {
       { files: 0, messages: 0, gatewayMessages: 3 });
     assert.equal((await publicLatest.gatewayRef.get()).data()?.lastMessage, 'sales reply');
     assert.deepEqual((await publicLatest.publicRef.get()).data(), publicLatest.publicData);
+    // F8: both build paths replace only a retired subject's master, before its pending purge.
+    for (const mode of ['draft', 'legacy'] as const) {
+      const retired = await build(`fresh-master-${mode}`, 0);
+      const oldMaster = masterFromRaw(MASTER_CV_FIXTURES[0].golden,
+        { kinds: ['text'], textLayer: true, promptVersion: 'test' }, MASTER_CV_FIXTURES[0].text, true);
+      assert(oldMaster.ok);
+      await db.doc(`sanad_cv_masters/${retired.convId}`).set({ convId: retired.convId, subjectId: retired.subjectId,
+        current: oldMaster.master, status: 'approved', interviewDraft: true, sourceInboundId: 'retired-inbound',
+        answers: { expected_salary: { text: 'retired salary', atMs: clock, inboundId: 'retired-answer' } },
+        translations: { ar: { retired: true } }, approval: { hash: oldMaster.master.hash, version: 1, atMs: clock, inboundId: 'retired-approval' },
+        pdf: { fileId: retired.fileId, masterHash: oldMaster.master.hash }, cleanupFileIds: ['retired-cleanup'],
+        history: [{ version: 99, hash: 'retired-hash', atMs: clock, origin: 'customer_edit' }], createdAtMs: 1, updatedAtMs: 1 });
+      await send(retired.label, 'امسح بياناتي');
+      const erasedAt = clock, rotated = (await retired.ref.get()).data()!;
+      await send(retired.label, 'بدور على شغل');
+      const consented = await send(retired.label, 'موافق');
+      assert(consented.state.freshStartAtMs! > erasedAt);
+      const services = masterServices({ db, convId: retired.convId, subjectId: rotated.subjectId, nowMs: ++clock,
+        numberHash: rotated.numberHash, env: deps.env!, blobStore, moderatorActive: async () => true,
+        renderMaster: async () => ({ pdf: tinyPdf(), pages: 1 }),
+        gate: async () => ({ ok: true, pages: 1 } as Awaited<ReturnType<typeof import('../sanad/cv/pdf-gate').checkCvPdf>>) },
+        () => ({ providers: [fakeProvider(MASTER_CV_FIXTURES[0].golden)], readFile: async () => null }));
+      const opts = { dataClass: 'customer' as const, source: [textPart(MASTER_CV_FIXTURES[0].text)] };
+      const result = mode === 'draft' ? await services.buildMasterDraft!(opts) : await services.buildMaster({ ...opts, pool: 'paid' });
+      assert(result.ok);
+      const freshMaster = await readMaster(db, retired.convId); assert(freshMaster);
+      assert.equal(freshMaster.subjectId, rotated.subjectId); assert.equal(freshMaster.current.version, 1);
+      assert.equal(freshMaster.history.length, 1); assert.equal(freshMaster.history[0].origin, 'extracted');
+      assert.deepEqual(freshMaster.answers, {}); assert.deepEqual(freshMaster.cleanupFileIds, []);
+      assert.equal(freshMaster.translations, undefined); assert.equal(freshMaster.approval, null); assert.equal(freshMaster.sourceInboundId, null);
+      assert.notEqual(freshMaster.pdf?.fileId, retired.fileId); assert(freshMaster.createdAtMs > erasedAt);
+      assert.equal(freshMaster.interviewDraft, mode === 'draft' ? true : undefined);
+      assert.equal((await db.doc(`sanad_files/${retired.fileId}`).get()).data()?.status, 'revoked');
+      const purged = await purgeConversation({ db, blobStore }, retired.convId, 'erasure', ++clock);
+      assert.equal(purged.files, 1); assert.equal((await db.doc(`sanad_files/${retired.fileId}`).get()).data()?.status, 'purged');
+      assert.deepEqual(await readMaster(db, retired.convId), freshMaster, 'old purge preserves every field of the fresh master');
+      if (freshMaster.pdf) assert.equal((await db.doc(`sanad_files/${freshMaster.pdf.fileId}`).get()).data()?.status, 'active');
+      const mismatch = await saveMasterVersion(db, retired.convId, 'unrelated-subject', oldMaster.master,
+        { expectedVersion: null, nowMs: ++clock, origin: 'extracted' });
+      assert.deepEqual(mismatch, { ok: false, error: 'subject_mismatch' });
+      assert.deepEqual(await readMaster(db, retired.convId), freshMaster);
+    }
     sanadLog.info('test', 'Passed simulator and gateway retention, erasure isolation, tombstone dedup, leases and repeat runs');
   } finally {
     for (const collection of await db.listCollections()) await db.recursiveDelete(collection);

@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import { isWorkingDay, nextCairoYmd } from '../alloc/config';
@@ -27,7 +28,7 @@ export async function summaryForTurn(db: Firestore, convId: string, id: string, 
   const [snap, convSnap] = await db.getAll(db.collection(SUMMARIES).doc(id), db.doc(`sanad_conversations/${convId}`));
   const summary = snap.data() as Summary | undefined, conv = convSnap.data() as Conversation | undefined;
   if (summary?.offers?.includes('autopilot') && !(await readDailyConfig(db)).autopilotEnabled) return null;
-  return summary?.convId === convId && summary.status === 'built' && conv && !conv.purge
+  return summary?.convId === convId && summary.status === 'built' && conv && !erasureActive(conv.state, conv.purge)
     && summary.subjectId === conv.subjectId && !digestSkipReason(conv.state) ? summary : null;
 }
 /** Latest delivered list, with subject and inbound-time fences; an old subject can never bind a reply. */
