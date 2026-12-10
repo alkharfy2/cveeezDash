@@ -28,7 +28,7 @@ A separate gap: an agricultural engineer's CV got `track: null`, so the conversa
 - Wuzzuf (Apify): +2.
 
 ## Open questions
-1. Template: A (current, recommended), B, C or D? Waiting for the owner.
+None. Template A confirmed by the owner (#97). Phase M merges after stage 1 of the adversarial review (#98).
 
 ## Review notes (Claude, M-A and M-B)
 - M-A: Codex let sector words beat function roles ("Quality Control Engineer" became automation). Fixed with a two-pass `classifyRole`: function roles first, the new specialties only when nothing else matched. «control engineer» is skipped next to quality/document/cost/project control. 15 regression titles are in `sanad-normalize.test.ts`.

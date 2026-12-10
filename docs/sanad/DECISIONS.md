@@ -316,6 +316,8 @@ The reviews are in `reviews/{c1,j1-codex-a,j1-codex-b,k1}-codex.md`. Claude chec
 | 94 | CV look | **Stay on the CVeeez cv-v2 engine.** Claude renders 2–3 presets with one complete sample CV and the owner picks one. Sanad does not send a master with a core section missing unless the customer skipped it. | 4-أ: the engine is already the paid-CV engine (#38). The thin look came from thin content. |
 | 95 | More engineering specialties | **Add agricultural engineering**, plus the specialties that have real postings in Sanad's own sources. On Dec 10, 583 of 1,925 postings had no role; telecom/electronics 40, interior/finishing 7, automation/mechatronics 7, industrial 6. Each new role adds one search per source run (Bayt start URL; JSearch/Apify queries). | 5-أ: an agricultural CV ended in a `no_track` handoff (Dec 9, 21:09 UTC). |
 | 96 | Third Muse test | **Postponed until Phase M ships**, then one run covers batch 1, batch 2 and Phase M. | 6-أ. |
+| 97 | Master template | **Template A, `classic-professional`**, the current one. With full content it looks professional. B wastes space, and C/D use the older serif font. | Owner «نفذ المقترح بتاعك», Dec 10. |
+| 98 | Adversarial review | **Codex runs a hostile review of all of Sanad in 4 stages**: (1) customer journey and CV, (2) jobs, (3) applying and delivery, (4) data, security and money. Claude verifies every finding and Codex fixes the real ones. Phase M merges after stage 1. If Codex hits its usage limit, the review waits for the reset and continues from the same stage. | Owner, Dec 10. |
 
 ## Still open
 
