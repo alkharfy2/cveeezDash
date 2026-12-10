@@ -7,8 +7,8 @@ the reset and continues from the same stage.
 
 | Stage | Scope | State |
 |---|---|---|
-| 1 | Customer journey and master CV: funnel, onboarding, Phase M interview, master build/edit/approve, storage | findings fixed (on `feat/sanad-phase-m`) |
-| 2 | Jobs: sources, normalisation, roles, dedupe, matching, allocation, QA/review, free preview, refresh crons | running |
+| 1 | Customer journey and master CV: funnel, onboarding, Phase M interview, master build/edit/approve, storage | fixed, live (PR #45) |
+| 2 | Jobs: sources, normalisation, roles, dedupe, matching, allocation, QA/review, free preview, refresh crons | fixed (branch `fix/sanad-adv-stage2`) |
 | 3 | Applying and delivery: daily digest/summary, Gmail send, kits, reminders, gateway dispatch/worker | pending |
 | 4 | Data, security, money: plans/activation/subscriptions, erasure/retention, API routes and auth, dashboard pages, LLM budget | pending |
 
@@ -30,3 +30,32 @@ severity (P0–P3) and a confidence for every finding. Each one has to survive a
 Claude's corrections to the Codex fix: quoted replies with an unknown prompt reference are accepted
 (same rule as master approval; WhatsApp swipe-replies are normal); the 5-second grace covers a
 double tap that arrives while the first turn runs; opener inflections; CRLF restored in one test file.
+
+## Stage 2: 9 findings, 9 fixed
+
+All 9 verified by Claude against the code before fixing. Focused regression tests added for each.
+
+| # | Sev | File | Fix |
+|---|---|---|---|
+| 1 | P0 | `match/requirements.ts`, `match/job.ts`, `jobs/store.ts` | Confidential postings still exclude current/excluded employers evident in title, description or a corporate apply domain. |
+| 2 | P0→P2 | `sources/apify.ts`, `jobs/collect-apify.ts` | Failed/unconfirmed aborts retain the full reserved cost and log the provider run id. |
+| 3 | P1 | `cv/job-brief.ts`, `cv/application.ts` | Preserve fee/scam flags and block both preparation channels with `job_unsafe`, without changing the brief version. |
+| 4 | P2 | `sources/{apify,tanqeeb,linkedin,indeed}.ts`, `jobs/normalize.ts` | Keep up to four times the model bound at intake, flag truncation before slicing, and scan the retained full text for fees. |
+| 5 | P1 | `jobs/requirements-extract.ts` | Recognise weak gender modifiers next to occupations at title edges; preserve prose and product/possessive guards. |
+| 6 | P1 | `jobs/roles.ts` | Exclude IT-context bare architects and their engineering signal unless building context is present. |
+| 7 | P2 | `sources/tanqeeb.ts`, `jobs/collect-tanqeeb.ts`, `jobs/store.ts` | Carry closed ids to bounded transactional posting closure and recompute vacancy eligibility. |
+| 8 | P2 | `api/cron/sanad-allocate/route.ts`, `api/sanad/allocations/route.ts` | Read the owner's calendar once per request and pass it through allocation scheduling. |
+| 9 | P2 | `jobs/roles.ts`, `jobs/collect-apify.ts`, `funnel/preview.ts` | Add interior, automation and industrial searches to JSearch/Wuzzuf and allow their budgeted preview top-ups. |
+
+Finding 2 is P2, not P0: Apify's `maxTotalChargeUsd` already caps each run's bill at the reserved worst
+case, so the gap was the ledger under-recording a stray run, not an unbounded bill.
+
+Claude's corrections to the Codex fix: «Technical Office Architect» stays a building architect (the IT
+context excludes `technical` only when not followed by `office`); `closePosting` skips a posting that is
+already closed since its last sighting, so a closed id still listed is not rewritten every run; the
+vacancy doc stores the description only for confidential vacancies (the only ones that need it), so the
+1,500-vacancy match pool does not load every posting's full text; one Tanqeeb test assumed every closed
+posting had a vacancy.
+
+Not changed, by decision #95: the three added JSearch searches use part of the 200-request free monthly
+quota that the other roles also share.

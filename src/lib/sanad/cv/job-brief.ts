@@ -18,7 +18,7 @@ export interface JobBrief {
   roleIds: string[]; track: string | null; subjectInstruction: string | null;
   requestedFields: { kind: 'expected_salary' | 'current_salary' | 'notice_period' | 'code' | 'other'; label: string; value: string | null }[];
   keywords: { skillIds: string[]; certificateIds: string[]; roleTerms: string[]; terms: string[] };
-  parseOk: boolean; flags: ('parse_failed' | 'subject_not_verbatim' | 'field_not_verbatim' | 'truncated')[];
+  parseOk: boolean; flags: ('parse_failed' | 'subject_not_verbatim' | 'field_not_verbatim' | 'truncated' | 'fee_request' | 'scam_signals')[];
 }
 export interface BriefDeps {
   db: Firestore; env?: SanadEnv;
@@ -172,6 +172,7 @@ export async function buildJobBrief(deps: BriefDeps, postingId: string, { nowMs 
       : { parsed: null, flags: [] as string[], promptVersion: SANAD_PARSE_PROMPT_VERSION };
     const flags = new Set<JobBrief['flags'][number]>();
     if (!result.parsed) flags.add('parse_failed');
+    for (const flag of ['fee_request', 'scam_signals'] as const) if (result.flags.includes(flag)) flags.add(flag);
     if (result.flags.includes('truncated') || post.description.length > MAX_POST_CHARS) flags.add('truncated');
     const { subjectInstruction, requestedFields } = checkedInstructions({ subjectInstruction: result.parsed?.subjectInstruction ?? null,
       requestedFields: result.parsed?.requestedFields ?? [] }, post.description, flags);

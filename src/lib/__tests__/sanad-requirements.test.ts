@@ -32,6 +32,16 @@ function gluedArabicProcliticsMatchLatinSkills() {
 }
 
 async function main() {
+  // Stage 2 #5: occupational title modifiers, with prose/product guards retained.
+  for (const [title, gender] of [
+    ['Female Accountant', 'female'], ['Accountant (Female)', 'female'], ['Receptionist - Male', 'male'],
+    ['محاسبة بنات', 'female'], ['مطلوب محاسب شباب', 'male'],
+  ] as const) assert.equal(extractJobRequirements(title, '').gender, gender, title);
+  for (const title of ["Women's Wear Sales", 'Ladies Fashion Store Manager', "Men's Clothing Accountant"]) {
+    assert.equal(extractJobRequirements(title, '').gender, null, title);
+  }
+  assert.equal(extractJobRequirements('Accountant', 'Female accountant in our team manages invoices.').gender, null,
+    'weak occupation adjacency applies only to the title');
   const cases: [string, Partial<JobRequirements>][] = [
     // Round 3: local certificate cues, shared OR negation, company years and alternative routes.
     ['Required: driving license, own car preferred.', { certificates: [{ anyOf: ['driving_license'] }], preferredCertificates: ['own_car'] }],

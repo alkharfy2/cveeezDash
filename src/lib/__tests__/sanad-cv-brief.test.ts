@@ -4,9 +4,49 @@ import { buildJobBrief, detectJobLanguage, distinctiveTerms, jobTextHash, postVe
 import { JOB_POST_FIXTURES } from '../sanad/cv/fixtures-posts';
 import { fakeProvider, THROW } from '../sanad/llm/fake';
 import { memoryBriefDb } from './sanad-cv-brief-helpers';
+import type { Firestore } from 'firebase-admin/firestore';
+import { prepareApplication } from '../sanad/cv/application';
+import { memoryBlobStore } from '../sanad/storage/blob-store';
+import { validationMaster } from './sanad-cv-validation-helpers';
 import { assertReadable, assertWritable } from '../mcp/registry';
 
 async function main() {
+  // Stage 2 #3: parser safety flags survive the brief and block both preparation channels.
+  const unsafePost = { ...JOB_POST_FIXTURES[0], description: 'To register, remit EGP 300.' };
+  for (const flag of ['fee_request', 'scam_signals'] as const) {
+    const mem = memoryBriefDb(); mem.put('sanad_postings/unsafe', unsafePost);
+    const provider = fakeProvider({ ...unsafePost.golden, feeRequest: flag === 'fee_request',
+      scamSignals: flag === 'scam_signals' ? ['Registration payment requested'] : [] });
+    const brief = await buildJobBrief({ db: mem.db, providers: [provider] }, 'unsafe', { nowMs: 0 });
+    assert(brief.parseOk); assert(brief.flags.includes(flag)); assert.equal(brief.briefVersion, 'brief-v1');
+    assert((await buildJobBrief({ db: mem.db, providers: [provider] }, 'unsafe', { nowMs: 1 })).flags.includes(flag));
+    assert.equal(provider.calls.length, 1, 'unsafe brief cache does not pay for another parse');
+    for (const channel of ['email', 'kit'] as const) {
+      const master = validationMaster(), rows = new Map<string, Record<string, unknown>>([
+        ['sanad_allocations/unsafe', { applicationId: 'unsafe_app', convId: 'unsafe', sourcePostingId: 'unsafe',
+          vacancyId: 'unsafe', version: 1, channel, scope: 'test', state: 'reserved' }],
+        ['sanad_conversations/unsafe', { subjectId: 'subject', state: { profile: { years: 4 } } }],
+        ['sanad_cv_masters/unsafe', { subjectId: 'subject', current: master, status: 'approved',
+          approval: { hash: master.hash, version: master.version } }],
+        ['sanad_postings/unsafe', unsafePost],
+      ]);
+      const snapshot = (path?: string) => ({ exists: path !== undefined && rows.has(path),
+        data: () => path === undefined ? undefined : rows.get(path), docs: [] });
+      const ref = (path: string) => ({ path, get: async () => snapshot(path) });
+      const query = { where: () => query, select: () => query, limit: () => query };
+      const db = { doc: ref, collection: (name: string) => ({ ...query, doc: (id: string) => ref(`${name}/${id}`) }),
+        runTransaction: async <T,>(run: (tx: unknown) => Promise<T>) => run({
+          get: async (r: { path?: string }) => snapshot(r.path),
+          set: (r: { path: string }, value: Record<string, unknown>) => rows.set(r.path, value),
+          update: (r: { path: string }, value: Record<string, unknown>) => rows.set(r.path, { ...rows.get(r.path), ...value }),
+        }) } as unknown as Firestore;
+      const result = await prepareApplication({ db, blobStore: memoryBlobStore(),
+        buildBrief: async () => ({ ...brief, parseOk: false }),
+        render: async () => assert.fail('unsafe job must never render') }, { allocId: 'unsafe', nowMs: 0 });
+      assert.equal(result.status, 'blocked'); assert.deepEqual(result.reasons, ['job_unsafe']);
+      assert.equal(result.cv, null); assert.equal(result.email, null); assert.equal(result.kit, null);
+    }
+  }
   assert.equal(detectJobLanguage('محاسب ضرائب وفواتير'), 'ar');
   assert.equal(detectJobLanguage('Site Engineer'), 'en');
   assert.equal(detectJobLanguage('مهندس موقع Site Engineer'), 'en');

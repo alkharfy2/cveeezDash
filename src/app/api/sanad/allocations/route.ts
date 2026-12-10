@@ -6,7 +6,7 @@ import { readSanadRuntimeFresh } from '@/lib/sanad/config';
 import { sanadLog } from '@/lib/sanad/redact';
 import type { Conversation } from '@/lib/sanad/funnel/store';
 import { matchJobFromVacancy } from '@/lib/sanad/match/job';
-import { digestYmdFor, readAllocConfig, saveAllocConfig } from '@/lib/sanad/alloc/config';
+import { digestYmdFor, readAllocConfig, readSanadHolidays, saveAllocConfig } from '@/lib/sanad/alloc/config';
 import { releaseAllocation, resolveReview } from '@/lib/sanad/alloc/ledger';
 import { runAllocation, type AllocationRunDoc } from '@/lib/sanad/alloc/run';
 import { allocationCustomerLabel, jobDisplay } from '@/lib/sanad/alloc/presentation';
@@ -47,8 +47,8 @@ export async function GET(request: NextRequest) {
     if ((state && !states.includes(state as AllocState)) || (convId && !validId(convId))
       || !Number.isInteger(limit) || limit < 1 || limit > 100) return NextResponse.json({ error: 'invalid_input' }, { status: 400 });
     const db = getAdminDb(), collection = db.collection(ALLOC_COL.allocations);
-    const [config, dailyConfig, runtime] = await Promise.all([readAllocConfig(db), readDailyConfig(db), readSanadRuntimeFresh(process.env, db)]);
-    const digestYmd = digestYmdFor(Date.now(), config);
+    const [config, dailyConfig, runtime, holidays] = await Promise.all([readAllocConfig(db), readDailyConfig(db), readSanadRuntimeFresh(process.env, db), readSanadHolidays(db)]);
+    const digestYmd = digestYmdFor(Date.now(), config, holidays);
     let query: Query = collection;
     if (state) query = query.where('state', '==', state);
     if (convId) query = query.where('convId', '==', convId);
@@ -102,7 +102,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ status: 'ok', config: result.config });
     }
     if (body.action === 'plan' || body.action === 'run') {
-      const result = await runAllocation(db, { nowMs, by: op.uid, mode: body.action, trigger: 'admin', budgetMs: 45_000 });
+      const holidays = await readSanadHolidays(db);
+      const result = await runAllocation(db, { nowMs, by: op.uid, mode: body.action, trigger: 'admin', budgetMs: 45_000, holidays });
       if (result.status === 'alloc_disabled') return NextResponse.json({ error: 'alloc_disabled' }, { status: 409 });
       if (result.status === 'busy') return NextResponse.json({ error: 'busy' }, { status: 409 });
       return NextResponse.json(result);

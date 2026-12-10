@@ -328,8 +328,9 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     };
     // Compare persisted content and decisions, including age/MX rejudging; timestamps alone do not
     // justify rewriting descriptions, employer arrays or the whole vacancy member map.
-    const unchanged = prior && Object.entries(content).every(([key, value]) =>
-      key === 'lastSeenMs' || isDeepStrictEqual(prior[key], value));
+    const unchangedExceptDescription = prior && Object.entries(content).every(([key, value]) =>
+      key === 'lastSeenMs' || key === 'description' || isDeepStrictEqual(prior[key], value));
+    const unchanged = unchangedExceptDescription && prior.description === content.description;
     if (unchanged) {
       if (prior.lastSeenMs !== opts.nowMs) tx.update(pref, { lastSeenMs: opts.nowMs });
     } else {
@@ -345,7 +346,9 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       const member = members[postingId];
       const sameMember = priorMember && Object.entries(member).every(([key, value]) =>
         key === 'lastSeenMs' || isDeepStrictEqual(priorMember[key], value));
-      if (unchanged && sameMember) {
+      const aggregate = aggregateMembers(members);
+      const description = aggregate.confidential ? p.description : null;
+      if (unchangedExceptDescription && sameMember && v?.description === description && v?.applyEmail === p.recipient.applyEmail) {
         if (priorMember.lastSeenMs !== opts.nowMs) tx.update(vref, {
           [`members.${postingId}.lastSeenMs`]: opts.nowMs,
           lastSeenMs: Math.max(v.lastSeenMs ?? 0, opts.nowMs),
@@ -354,8 +357,9 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
         employerId: emp.employerId, roleId: p.roleId, track: p.track, title: v?.title ?? p.title,
         governorate: p.place.governorate, metro: p.place.metro, titleSeniority: p.titleSeniority,
         nonEgypt: p.place.nonEgypt, placeConflict: p.place.conflict,
+        description, applyEmail: p.recipient.applyEmail,
         publishers: [...new Set([...((v?.publishers as string[] | undefined) ?? []), ...(p.publisher ? [p.publisher] : [])])],
-        members, ...aggregateMembers(members), base, round: v?.round ?? round,
+        members, ...aggregate, base, round: v?.round ?? round,
         ...(vs.exists ? {} : { createdAt: now }), updatedAt: now,
       }, { merge: false });
       // The pointer follows the current round only, and only forward in time.
@@ -373,6 +377,23 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       tx.update(oldRef, { members, ...aggregateMembers(members), updatedAt: now });
     }
     return { postingId, vacancyId, employerId: emp.employerId, ambiguousIdentity: ambiguous, isNewPosting: !prior, judged };
+  });
+}
+/** Close only an explicitly observed source id, retaining other live members of its vacancy. */
+export async function closePosting(db: Firestore, source: string, sourceJobId: string, nowMs: number): Promise<void> {
+  const id = postingDocId(source, sourceJobId), ref = db.doc(`${COL.postings}/${id}`);
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref), post = snap.data();
+    if (!post || post.source !== source || post.sourceJobId !== sourceJobId
+      || post.lastSeenMs > nowMs
+      || (typeof post.closedAtMs === 'number' && post.closedAtMs >= (post.lastSeenMs ?? 0))) return;
+    const vref = post.vacancyId ? db.doc(`${COL.vacancies}/${post.vacancyId}`) : null;
+    const vacancy = vref ? await tx.get(vref) : null;
+    const members: Record<string, VacancyMember> = { ...(vacancy?.data()?.members ?? {}) };
+    if (members[id]) members[id] = { ...members[id], disposition: 'drop', channel: null };
+    const updatedAt = new Date(nowMs);
+    tx.update(ref, { disposition: 'drop', channel: null, eligible: false, closedAtMs: nowMs, updatedAt });
+    if (vref && vacancy?.exists) tx.update(vref, { members, ...aggregateMembers(members), updatedAt });
   });
 }
 // ── B3 search cache with a fenced lease ──────────────────────────────────────

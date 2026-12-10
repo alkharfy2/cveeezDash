@@ -37,6 +37,8 @@ export function parseMatchProfile(data: unknown): SanadMatchProfile | null {
 export interface SanadMatchJob {
   vacancyId: string;
   title: string;
+  description?: string;
+  applyEmail?: string | null;
   roleId: SanadRoleId | null;
   track: SanadTrack | null;
   place: { governorate: Governorate | null; metro: Metro | null; nonEgypt: boolean; conflict: boolean };

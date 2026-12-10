@@ -141,10 +141,14 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   const t = words(title);
   // «مكتب فني» is an engineering function, not a technician word.
   const nonEngineer = / (?:technicians?|foreman|foremen|operators?|draftsman|draftsmen|draughtsman|draughtsmen|فني|فنيين|فنيون|فورمان|مشغل|مشغلين|رسام|رسامين) /u.test(t.replace(/ مكتب فني /gu, ' '));
-  const engineer = / (?:engineers?|eng|architect|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t);
+  const itArchitect = / (?:software|solution|solutions|cloud|data|enterprise|it|system|systems|security|network|technical(?! office)|application|integration|infrastructure|devops|salesforce|aws|azure|java|net|sap|erp|crm|platform|backend|frontend|ai|ml) /u.test(t)
+    && !/ (?:architectural|building|buildings|landscape|interior|urban|revit|autocad|design studio|معماري) /u.test(t);
+  const engineer = / (?:engineers?|eng|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t)
+    || (!itArchitect && t.includes(' architect '));
   // Not bare «site»/«موقع»: «Site Accountant - Civil Works» and «محاسب موقع» are accounting titles.
   const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات) /u.test(t);
   const matches = (id: SanadRoleId, sectorWords: boolean) => SANAD_ROLES[id].aliases.some((a) => {
+    if (id === 'eng_architect' && a === 'architect' && itArchitect) return false;
     // Discipline alone does not turn a technician/operator title into an engineer vacancy.
     if (nonEngineer && !engineer && ['mechanical', 'electrical', 'civil', 'mep', 'ميكانيكا', 'كهرباء', 'مدني', 'معماري'].includes(a)) return false;
     // A new specialty's bare sector word («Finishing», «Telecom», «Automation») only decides when no function
@@ -200,17 +204,14 @@ export function buildJSearchParams(roleId: string, cityId: string, window: strin
   };
 }
 
-/** Classified from existing supply (and Bayt's all-role batch), without dedicated search requests. */
-export const CLASSIFICATION_ONLY_ROLE_IDS: readonly SanadRoleId[] = ['eng_interior', 'eng_automation', 'eng_industrial'];
-
-/** Bounded JSearch quota: original ten roles plus agricultural and telecom engineering. */
+/** Bounded JSearch quota: original ten roles plus all five Phase M specialties. */
 export const JSEARCH_SEED_ROLE_IDS = [
   'acc_general', 'acc_cost', 'acc_audit',
   'eng_civil', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales',
-  'eng_agri', 'eng_telecom',
+  'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial',
 ] as const satisfies readonly SanadRoleId[];
 
-/** Phase B dry-run seed (review V5, extended in Phase M): twelve roles × 2 metros. */
+/** Phase B dry-run seed (review V5, extended in Phase M): fifteen roles × 2 metros. */
 export const PHASE_B_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[] = JSEARCH_SEED_ROLE_IDS.flatMap(
   (roleId) => SANAD_SEARCH_CITY_IDS.map((cityId) => ({ roleId, cityId })),
 );
