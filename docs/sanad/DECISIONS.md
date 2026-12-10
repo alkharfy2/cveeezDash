@@ -318,6 +318,9 @@ The reviews are in `reviews/{c1,j1-codex-a,j1-codex-b,k1}-codex.md`. Claude chec
 | 96 | Third Muse test | **Postponed until Phase M ships**, then one run covers batch 1, batch 2 and Phase M. | 6-أ. |
 | 97 | Master template | **Template A, `classic-professional`**, the current one. With full content it looks professional. B wastes space, and C/D use the older serif font. | Owner «نفذ المقترح بتاعك», Dec 10. |
 | 98 | Adversarial review | **Codex runs a hostile review of all of Sanad in 4 stages**: (1) customer journey and CV, (2) jobs, (3) applying and delivery, (4) data, security and money. Claude verifies every finding and Codex fixes the real ones. Phase M merges after stage 1. If Codex hits its usage limit, the review waits for the reset and continues from the same stage. | Owner, Dec 10. |
+| 99 | Inbox reads (stage 4 finding 1) | **A separate phase moves the inbox's `gateway_conversations` / `gateway_messages` reads from the browser to scoped server APIs**, then the Firestore rules deny direct reads. Today any moderator role can read any gateway conversation (Sanad included) straight from Firestore; ownership and brand checks run only in the page. Not Sanad-only, so it is not part of #98. | Owner «موافق» to the (مقترح) option, Dec 11. |
+| 100 | Activation payment (stage 4 finding 2) | **Build #42 G5a as its own phase after the review**: «تفعيل سند» consumes one `sms_payments` record in the same one-payment-one-target transaction as task payment linking, amount = plan price. Until then one receipt can back two activations. | Owner «موافق» to the (مقترح) option, Dec 11. |
+| 101 | Simulator list reads (stage 4 finding 8) | **Left as is.** The simulator reads all of one admin's sim conversations to show 50; the count stays small and a fix needs a new composite index. | Owner «موافق» to the (مقترح) option, Dec 11. |
 
 ## Still open
 
