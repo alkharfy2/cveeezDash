@@ -1,0 +1,213 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { masterFromRaw } from '../sanad/cv/extract-master';
+import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
+import { finishMaster, validateMaster, makeClause } from '../sanad/cv/master';
+import { masterGaps, missingCore, gapKey, interviewInstruction, type MasterGap } from '../sanad/cv/gaps';
+import { validateSuggestion, suggestMaster } from '../sanad/cv/suggest';
+import { applyInterviewCorrection } from '../sanad/cv/correct-master';
+import type { SanadStructuredRequest } from '../sanad/llm/types';
+import { fakeProvider, THROW } from '../sanad/llm/fake';
+import { fixtureMaster } from './sanad-cv-helpers';
+import { masterToCvV2, printedFields } from '../sanad/cv/render-master';
+import { expectedPrintedStrings, validateTailoredCv } from '../sanad/cv/validate-cv';
+import { tailorFromMaster } from '../sanad/cv/tailor-code';
+import { validationBrief } from './sanad-cv-validation-helpers';
+import { validateModelPiece } from '../sanad/cv/model-piece';
+import { printedFieldText } from '../sanad/cv/selection-to-cv';
+import type { MasterCv } from '../sanad/cv/types';
+
+function thin(): MasterCv {
+  const raw = { ...structuredClone(MASTER_CV_FIXTURES[0].golden), name: 'Synthetic Person', headline: null,
+    summary: [], contact: { email: null, phone: null, location: null, links: [] },
+    experiences: [], education: [], certifications: [], courses: [], activities: [], skills: [], languages: [], projects: [] };
+  const result = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'test' }, 'Synthetic Person', true);
+  assert(result.ok); return result.master;
+}
+function addJob(master: MasterCv, title: string, dates: string | null) {
+  const i = master.sections.experiences.length + 1;
+  let serial = Math.max(0, ...master.clauses.map(c => Number(c.id.slice(1))));
+  const add = (kind: 'exp_title' | 'exp_dates', text: string) => {
+    const c = makeClause(`c${++serial}`, kind, text, 'customer_edit', () => true)!; master.clauses.push(c); return c.id;
+  };
+  master.sections.experiences.push({ id: `x${i}`, title: add('exp_title', title), company: null, location: null,
+    dates: dates ? add('exp_dates', dates) : null, start: null, end: null, bullets: [] });
+  finishMaster(master);
+}
+async function apply(master: MasterCv, gap: MasterGap, answer: string, output?: unknown, approvedLines?: string[], years?: number | null) {
+  const provider = fakeProvider(output ?? THROW);
+  const result = await applyInterviewCorrection({ providers: [provider], readFile: async () => null }, master,
+    { gap, answer, text: `${interviewInstruction(gap)}: ${answer}`, years, ...(approvedLines ? { approvedLines } : {}) });
+  return { result, provider };
+}
+async function main() {
+  // A: code-owned priority, cap, recency, and both fresh-graduate branches.
+  const master = thin();
+  addJob(master, 'Accountant', '2018 - 2020'); addJob(master, 'Site Engineer', '2024 - present');
+  addJob(master, 'Accountant', null); addJob(master, 'Accountant', null);
+  const gaps = masterGaps(master, { years: 4, freshGrad: false });
+  assert.deepEqual(gaps.map(g => g.kind), ['contact', 'headline', 'dates', 'tasks', 'tasks', 'tasks', 'education', 'courses', 'languages', 'skills']);
+  assert.equal(gaps.length, 10);
+  assert.equal(gaps[2].itemId, 'x3');
+  assert.deepEqual(gaps.filter(g => g.kind === 'tasks').map(g => g.itemId), ['x2', 'x1', 'x3']);
+  assert(!gaps.some(g => g.itemId === 'x4'));
+  assert(!gaps.some(g => g.kind === 'summary' || g.kind === 'projects'));
+  assert.equal(new Set(gaps.map(gapKey)).size, gaps.length);
+  const fresh = masterGaps(thin(), { years: 9, freshGrad: false });
+  assert(fresh.some(g => g.kind === 'graduation_project')); assert(fresh.some(g => g.kind === 'training'));
+  assert(masterGaps(master, { years: 0.5, freshGrad: false }).some(g => g.kind === 'graduation_project'));
+  const full = await fixtureMaster();
+  const noProjects = structuredClone(full); noProjects.sections.projects = []; noProjects.sections.summary = [];
+  noProjects.clauses = noProjects.clauses.filter(c => !['project_name', 'project_desc', 'summary'].includes(c.kind)); finishMaster(noProjects);
+  // Engineering is inferred from master facts, never guessed from WhatsApp identity.
+  const engineer = structuredClone(noProjects); engineer.clauses.find(c => c.id === engineer.sections.headline)!.text = 'Site Engineer';
+  finishMaster(engineer);
+  assert(masterGaps(engineer, { years: 5, freshGrad: false }).some(g => g.kind === 'projects'));
+  assert.equal(masterGaps(noProjects, { years: 4, freshGrad: false }).at(-1)?.kind, 'summary');
+
+  // B: fail closed on identifiers, credentials, boasts, numbers/number words, percentages and length.
+  const tasks: MasterGap = { kind: 'tasks', itemId: 'x1', suggestion: true };
+  const safe = ['Prepare reports', 'Review records', 'Maintain documents'];
+  assert(validateSuggestion(master, tasks, safe));
+  assert(!validateSuggestion(master, tasks, ['Acme accountant experienced in reporting', ...safe.slice(1)]));
+  assert(!validateSuggestion(master, tasks, ['acme accountant experienced in reporting', ...safe.slice(1)]));
+  assert(validateSuggestion(master, tasks, ['Prepare monthly reports', ...safe.slice(1)]));
+  for (const opener of ['Prepared', 'Prepares', 'Preparing', 'Managed', 'Managing', 'Supervised', 'Analyzed', 'Applied', 'Supplies'])
+    assert.equal(validateSuggestion(master, tasks, [`${opener} monthly reports`, ...safe.slice(1)]), opener !== 'Applied', opener); // «apply» is not a listed opener
+  const knownStart = structuredClone(master); knownStart.clauses[0].text += ' Acme';
+  assert(validateSuggestion(knownStart, tasks, ['Acme accountant experienced in reporting', ...safe.slice(1)]));
+  for (const text of ['Prepare 999 reports', 'Prepare forty reports', 'Prepare 10% reports', 'Review Microsoft records',
+    'Certified accountant', 'Driving licence', 'Bachelor degree', 'Best accountant', 'Award winner',
+    'درجة بتقدير امتياز', 'حاصل على شهادة', 'Prepare reports at Acme']) {
+    assert(!validateSuggestion(master, tasks, [text, ...safe.slice(1)]), text);
+  }
+  assert(!validateSuggestion(master, tasks, ['x'.repeat(301), ...safe.slice(1)]));
+  assert(!validateSuggestion(master, { kind: 'tasks', itemId: 'x99' }, safe));
+  const numberSource = structuredClone(master);
+  const bullet = makeClause(`c${Math.max(...numberSource.clauses.map(c => Number(c.id.slice(1)))) + 1}`,
+    'exp_bullet', 'Prepare 999 reports and review forty records', 'customer_edit', () => true)!;
+  numberSource.clauses.push(bullet); numberSource.sections.experiences.find(x => x.id === 'x1')!.bullets.push(bullet.id); finishMaster(numberSource);
+  assert(validateSuggestion(numberSource, tasks, ['Prepare 999 reports', 'Review forty records', 'Maintain documents']));
+  assert(!validateSuggestion(numberSource, { ...tasks, itemId: 'x2' }, ['Prepare 999 reports', ...safe.slice(1)]), 'another job cannot supply a number');
+  assert(!validateSuggestion(numberSource, { ...tasks, itemId: 'x2' }, ['Review forty records', ...safe.slice(1)]), 'number words also belong to their job');
+  // #92: drafted lines may use ordinary new words (the customer approves each one); names, numbers and claims may not.
+  assert(validateSuggestion(master, { kind: 'summary', suggestion: true }, safe), 'summary may use ordinary words');
+  assert(!validateSuggestion(master, tasks, ['Prepare 5 reports', ...safe.slice(1)]), 'years are unknown without the card');
+  assert(!validateSuggestion(master, tasks, ['Prepare reports for 5 teams', ...safe.slice(1)], 5), 'the card years cannot supply task numbers');
+  assert(validateSuggestion(master, { kind: 'summary', suggestion: true }, ['Accountant with 5 years of experience', ...safe.slice(1)], 5),
+    'the card years are a known number for summaries');
+  assert(validateSuggestion(numberSource, { kind: 'summary', suggestion: true }, ['Prepare 999 reports', ...safe.slice(1)]), 'summary numbers may come from the whole CV');
+  const ar = structuredClone(master); ar.lang = 'ar';
+  const arSafe = ['متابعة أعمال الخرسانات والتشطيبات في الموقع', 'الإشراف على مقاولي الباطن واستلام بنود الأعمال المنفذة',
+    'إعداد التقارير اليومية عن سير العمل بالمشروع'];
+  assert(validateSuggestion(ar, tasks, arSafe), 'a real Dec-10 model draft is accepted');
+  for (const text of ['استخدام برنامج Primavera P6 في التخطيط', 'التنسيق مع شركة أوراسكوم', 'حاصل على شهادة PMP',
+    'أفضل مهندس موقع', 'إدارة فريق من 20 عامل']) assert(!validateSuggestion(ar, tasks, [text, ...arSafe.slice(1)]), text);
+  for (const gap of [tasks, { kind: 'summary', suggestion: true } as MasterGap]) {
+    for (const text of ['جيد جدا', 'جيدجد', 'ممتاز', 'مقبول', 'تقدير جيد', 'تقدير عام جيد', 'تقدير ممتاز', 'تقدير مقبول'])
+      assert(!validateSuggestion(ar, gap, [text, ...arSafe.slice(1)]), text);
+    for (const text of ['إعداد التقارير المالية للشركة', 'إعداد تقارير الشركة', 'تقدير الكميات', 'متابعة شركة المقاولات', 'تنظيم مجموعة من الملفات',
+      'إعداد التقارير للشركة ومتابعة الحسابات', 'تمثيل الشركة وعملائها في الموقع'])
+      assert(validateSuggestion(ar, gap, [text, ...arSafe.slice(1)]), text);
+    assert(validateSuggestion(master, gap, ['Prepare reports for the company', ...safe.slice(1)]));
+    assert(validateSuggestion(master, gap, ['Prepare reports for companies in the group', ...safe.slice(1)]));
+    assert(!validateSuggestion(ar, gap, ['التنسيق مع شركة أوراسكوم', ...arSafe.slice(1)]), 'unknown company names are rejected');
+    const knownCompany = structuredClone(ar); knownCompany.clauses[0].text += ' اوراسكوم';
+    assert(validateSuggestion(knownCompany, gap, ['التنسيق مع شركة أوراسكوم', ...arSafe.slice(1)]), 'company names use normalizeLoose source words');
+    assert(!validateSuggestion(ar, gap, ['التنسيق مع مؤسسة أوراسكوم', ...arSafe.slice(1)]));
+    assert(validateSuggestion(knownCompany, gap, ['التنسيق مع مؤسسة أوراسكوم', ...arSafe.slice(1)]));
+  }
+  const gradesSource = structuredClone(master); gradesSource.clauses[0].text += ' GPA CGPA';
+  for (const grade of ['GPA', 'CGPA']) assert(!validateSuggestion(gradesSource, tasks, [`Review ${grade} records`, ...safe.slice(1)]));
+  const provider = fakeProvider({ lines: safe });
+  assert.deepEqual(await suggestMaster({ providers: [provider], readFile: async () => null }, master, tasks, 4), safe);
+  assert.equal(provider.calls[0].label, 'sanad.master-suggest'); assert.equal(provider.calls[0].dataClass, 'customer');
+  const failed = fakeProvider(THROW);
+  assert.equal(await suggestMaster({ providers: [failed], readFile: async () => null }, master, tasks, 4), null);
+  const summaryProvider = fakeProvider({ lines: ['Accountant', 'Accountant', 'Accountant'] });
+  await suggestMaster({ providers: [summaryProvider], readFile: async () => null }, master, { kind: 'summary', suggestion: true }, 4);
+  assert.equal(summaryProvider.calls[0].label, 'sanad.master-summary');
+
+  // A/B: exact item id, answer-only evidence, translation without a language-question loop.
+  const target = { kind: 'tasks', itemId: 'x1', label: 'Accountant' } as const;
+  const own = await apply(master, target, 'Review records\nPrepare reports');
+  assert(own.result.ok); assert.equal(own.provider.calls.length, 0);
+  assert.equal(own.result.master.sections.experiences.find(x => x.id === 'x1')!.bullets.length, 2);
+  assert.equal(own.result.master.sections.experiences.find(x => x.id === 'x3')!.bullets.length, 0, 'same title never selects another job');
+  const accepted = await apply(master, { ...target, suggestion: true }, safe.join('\n'), undefined, safe);
+  assert(accepted.result.ok);
+  const approved = accepted.result.master.clauses.filter(c => c.origin === 'customer_approved');
+  assert.equal(approved.length, 3); assert(approved.every(c => c.verbatim === false));
+  assert(!accepted.result.master.reviewRequired); assert.deepEqual(validateMaster(accepted.result.master), []);
+  const summaryGap: MasterGap = { kind: 'summary', suggestion: true };
+  const summaryLines = ['Accountant with 5 years of experience', 'Review records', 'Prepare reports'];
+  const withoutYears = await apply(master, summaryGap, summaryLines.join('\n'), undefined, summaryLines);
+  assert(!withoutYears.result.ok);
+  const withYears = await apply(master, summaryGap, summaryLines.join('\n'), undefined, summaryLines, 5);
+  assert(withYears.result.ok);
+  assert(withYears.result.master.sections.summary.some(id => withYears.result.ok && withYears.result.master.clauses
+    .some(c => c.id === id && c.text === summaryLines[0] && c.origin === 'customer_approved')));
+  const translatedProvider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+    assert.equal(req.label, 'sanad.cv-translate'); assert.equal(req.dataClass, 'customer');
+    const data = JSON.parse(req.user) as { clauses: { clauseId: string }[] };
+    return { clauses: data.clauses.map(c => ({ clauseId: c.clauseId, text: 'Prepare reports' })) };
+  });
+  const arAnswer = 'إعداد التقارير';
+  const translated = await applyInterviewCorrection({ providers: [translatedProvider], readFile: async () => null }, master,
+    { gap: target, answer: arAnswer, text: `${interviewInstruction(target)}: ${arAnswer}` });
+  assert(translated.ok); assert(!translated.languageAsk);
+  assert.equal(translated.master.clauses.at(-1)?.text, 'Prepare reports');
+  assert.equal(translated.master.clauses.at(-1)?.origin, 'customer_edit');
+  const badProvider = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: (JSON.parse(req.user) as { clauses: { clauseId: string }[] }).clauses
+    .map(c => ({ clauseId: c.clauseId, text: 'Prepare 999 reports' })) }));
+  const badTranslation = await applyInterviewCorrection({ providers: [badProvider], readFile: async () => null }, master,
+    { gap: target, answer: arAnswer, text: `${interviewInstruction(target)}: ${arAnswer}` });
+  assert(!badTranslation.ok);
+  const outside = await apply(master, { kind: 'education' }, 'Synthetic University', {
+    ops: [{ op: 'add', section: 'skills', kind: 'skill', text: 'Synthetic University' }],
+  }); assert(!outside.result.ok, 'model cannot redirect an interview answer');
+  const invented = await apply(master, { kind: 'education' }, 'Synthetic University', {
+    ops: [{ op: 'add', section: 'education', kind: 'edu_institution', text: 'Other University' }],
+  }); assert(!invented.result.ok);
+
+  // C: compact languages, exact section order, joined-field provenance and single PDF occurrence.
+  const mappedMaster = await fixtureMaster();
+  for (const lang of ['ar', 'en'] as const) {
+    const mapping = masterToCvV2(mappedMaster, { lang, years: 4 });
+    const blocks = mapping.document.blocks;
+    assert.deepEqual(blocks.map(b => b.id === 'master-skills' ? 'skills' : b.id === 'master-languages' ? 'languages'
+      : b.id === 'master-links' ? 'links' : b.type),
+    ['header', 'summary', 'experience', 'education', 'certifications', 'courses', 'skills', 'languages', 'projects',
+      ...(mappedMaster.sections.contact.links.length ? ['links'] : [])]);
+    assert(!blocks.some(b => b.type === 'languages'));
+    const index = blocks.findIndex(b => b.id === 'master-languages'), block = blocks[index];
+    const expected = mappedMaster.sections.languages.map(x => mappedMaster.clauses.find(c => c.id === x.name)!.text
+      + (x.level ? ` (${mappedMaster.clauses.find(c => c.id === x.level)!.text})` : '')).join(lang === 'ar' ? '، ' : ', ');
+    assert.equal(block.customContent?.[lang], expected);
+    const field = printedFields(mappedMaster, mappedMaster.sections, lang).find(f => f.path === `document.blocks.${index}.customContent.${lang}`)!;
+    assert.equal(printedFieldText(field, id => mappedMaster.clauses.find(c => c.id === id)!.text), expected);
+    assert.deepEqual(field.clauseIds, mappedMaster.sections.languages.flatMap(x => [x.name, ...(x.level ? [x.level] : [])]));
+    const selection = tailorFromMaster(mappedMaster, validationBrief(), { years: 4 });
+    assert(validateTailoredCv({ master: mappedMaster, selection, lang }).ok);
+    const printed = expectedPrintedStrings(mappedMaster, selection, lang);
+    for (const x of selection.sections.languages) for (const id of [x.name, x.level].filter(Boolean)) {
+      const value = mappedMaster.clauses.find(c => c.id === id)!.text;
+      assert.equal(printed.filter(t => t === value).length, 1);
+    }
+  }
+  const approvedSelection = tailorFromMaster(accepted.result.master, validationBrief(), { years: 4 });
+  assert(validateTailoredCv({ master: accepted.result.master, selection: approvedSelection, lang: 'en' }).ok,
+    'customer-approved lines remain valid provenance through tailoring and PDF expectations');
+  assert(expectedPrintedStrings(accepted.result.master, approvedSelection, 'en').includes(safe[0]));
+  assert(validateModelPiece({ text: safe[0], cites: [approved[0].id], lang: 'en', ok: false, violations: [] },
+    { master: accepted.result.master, selection: approvedSelection, brief: validationBrief(), lang: 'en',
+      kind: 'bullet', clauseId: approved[0].id }).ok, 'model layer can cite customer-approved responsibilities');
+
+  // D: missing-core gate is independent of the broader interview checklist.
+  assert.deepEqual(missingCore(thin()), ['headline', 'contact', 'summary', 'education', 'skills']);
+  assert.deepEqual(missingCore(full), []);
+  const unnamed = thin(); unnamed.sections.name = null;
+  assert(missingCore(unnamed).includes('name'));
+  console.log('✓ Sanad interview gaps, suggestions, answer evidence, translation, provenance and PDF mapping');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

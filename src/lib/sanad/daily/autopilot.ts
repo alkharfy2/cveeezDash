@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import { dailySimScope } from './sim-scope';
 import { FieldPath, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -72,7 +73,7 @@ export async function runAutopilot(deps: DigestDeps, opts: { nowMs: number; budg
       if (simOnly && conv.transport !== 'sim') continue;
       const off = conv.state.autopilot;
       if (off?.status === 'off') { if (opts.onlyConvId && off.offAtMs != null && now() - off.offAtMs < 86_400_000) await releaseAutopilotReservations(db, convId, now()); continue; }
-      if (conv.purge || !autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })) continue;
+      if (erasureActive(conv.state, conv.purge) || !autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })) continue;
       try {
         const sub = (await db.doc(`sanad_subscriptions/${convId}`).get()).data();
         if (sub?.status !== 'active' || sub.endsAtMs == null || sub.endsAtMs <= now() || sub.expiredAtMs != null

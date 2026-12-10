@@ -12,7 +12,7 @@ import { canAccessConversationBrand, conversationBrand } from '@/lib/whatsapp/br
 import { resolveSanadRuntime, SANAD_RUNTIME_DOC } from '@/lib/sanad/config';
 import { readCustomerKill } from '@/lib/sanad/safety/kill';
 import { conversationIdFor } from '@/lib/sanad/funnel/ids';
-import type { GatewaySanadField } from '@/lib/sanad/gateway/ownership';
+import { gatewayErasureActive, type GatewaySanadField } from '@/lib/sanad/gateway/ownership';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // WAHA seen+typing+send can take a few seconds (Phase-2 review M6)
@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
       || sanad.stopRequestedAtMs != null || sanad.stopInboundAtMs != null) {
       return NextResponse.json({ error: 'مينفعش نبعت رسالة — العميل وقف رسايل سند' }, { status: 409 });
     }
-    if (sanad.stage === 'erased' || sanad.erasureRequestedAtMs != null || sanad.erasureInboundAtMs != null) {
+    if (sanad.stage === 'erased' || gatewayErasureActive(sanad)) {
       return NextResponse.json({ error: 'مينفعش نبعت رسالة — العميل طلب مسح بياناته من سند' }, { status: 409 });
     }
     try {

@@ -1,6 +1,17 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { initialFunnelState, step as engineStep, upgradeFunnelState } from '../sanad/funnel/engine';
+import { masterFromRaw } from '../sanad/cv/extract-master';
+import { finishMaster } from '../sanad/cv/master';
+import { applyInterviewCorrection } from '../sanad/cv/correct-master';
+import { fakeProvider, THROW } from '../sanad/llm/fake';
+import { masterGaps, type MasterGap } from '../sanad/cv/gaps';
+import type { MasterCv } from '../sanad/cv/types';
+import { masterReminderCurrent, MASTER_REMINDER_MIN_AGE_MS } from '../sanad/daily/master-reminder-store';
+import type { Conversation } from '../sanad/funnel/store';
+import type { MasterDoc } from '../sanad/cv/store';
+import { digestSkipReason } from '../sanad/daily/store';
+import { erasureActive } from '../sanad/funnel/erasure';
+import { initialFunnelState, step as engineStep, upgradeFunnelState, SUGGESTION_GRACE_MS } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
 import { SYNTHETIC_CVS, isSyntheticFixtureText } from '../sanad/funnel/fixtures';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
@@ -24,7 +35,8 @@ function paid(): FunnelState {
 }
 let clock = 10;
 const inbound = (text: string, patch: Partial<Extract<FunnelInput, { kind: 'inbound' }>['message']> = {}): FunnelInput =>
-  ({ kind: 'inbound', adLead: false, message: { id: `in${++clock}`, atMs: clock, kind: 'text', text, file: null, ...patch } });
+  // Customers reply seconds apart; a suggestion choice inside SUGGESTION_GRACE_MS is a double tap.
+  ({ kind: 'inbound', adLead: false, message: { id: `in${clock += 10_000}`, atMs: clock, kind: 'text', text, file: null, ...patch } });
 function fake() {
   const calls: string[] = [], builds: MasterReplyOutcome[] = [], edits: MasterReplyOutcome[] = [], extracts: ExtractOutcome[] = [];
   let approved: { hash: string; version: number } | null = null, stale = false;
@@ -60,7 +72,306 @@ async function step(...args: Parameters<typeof engineStep>) {
   return r;
 }
 const text = (r: StepResult) => r.replies.filter(x => x.kind === 'text').map(x => x.text).join('\n');
+function interviewFake(patch: Partial<typeof MASTER_CV_FIXTURES[0]['golden']> = {}) {
+  const raw = { ...structuredClone(MASTER_CV_FIXTURES[0].golden), name: 'Synthetic Person', headline: null,
+    contact: { email: null, phone: null, location: null, links: [] }, summary: [],
+    experiences: [{ title: 'Accountant', company: null, location: null, dates: null, bullets: [] }],
+    certifications: [{ name: 'Synthetic Credential', issuer: null, date: null }],
+    languages: [{ name: 'English', level: 'Native' }],
+    projects: [{ name: 'Synthetic Project', description: null }],
+    skills: ['Excel', 'SQL', 'Reporting', 'Accounting', 'Planning'], ...patch };
+  const built = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'test' }, JSON.stringify(raw), true);
+  assert(built.ok); let draft = built.master, failCount = 0;
+  const f = fake(), applied: Parameters<NonNullable<FunnelServices['correctMasterDraft']>>[0][] = [];
+  f.services.buildMasterDraft = async () => { f.calls.push('draft-build'); return { ok: true, master: draft, eligible: true }; };
+  f.services.readMasterDraft = async () => ({ ok: true, master: draft });
+  f.services.correctMasterDraft = async input => {
+    f.calls.push('draft-correct'); applied.push(input);
+    if (failCount-- > 0) return { ok: false, error: 'invalid_output' };
+    const corrected = await applyInterviewCorrection({ providers: [fakeProvider(THROW)], readFile: async () => null }, draft, input);
+    if (!corrected.ok) return { ok: false, error: 'invalid_output' };
+    draft = corrected.master; return { ok: true, master: draft };
+  };
+  f.services.suggestMaster = async gap => gap.kind === 'tasks'
+    ? ['Prepare reports', 'Review records', 'Maintain documents'] : ['Accountant', 'Accountant', 'Accountant'];
+  f.services.renderCurrent = async () => { f.calls.push('render'); return { ...master(draft.version), hash: draft.hash } as MasterReplyOutcome; };
+  f.services.priceTextAr = async () => 'السعر التجريبي';
+  f.services.interviewReminded = async () => false;
+  return { ...f, applied, getDraft: () => draft, failNext(n: number) { failCount = n; }, setDraft(m: MasterCv) { draft = m; } };
+}
+async function interviewCases() {
+  // A: extraction and each answer are drafts; one render only when all prompts end.
+  const full = interviewFake(), suggest = full.services.suggestMaster!;
+  full.services.suggestMaster = async (gap, years) => gap.kind === 'summary'
+    ? [`Accountant with ${years} years of experience`, 'Review records', 'Prepare reports'] : suggest(gap, years);
+  let r = await step(paid(), inbound('1'), full.services);
+  assert(r.events.some(e => e.name === 'interview_started'));
+  assert.equal(r.state.master?.interview?.current?.kind, 'contact');
+  assert(!r.replies.some(x => x.kind === 'document')); assert(!full.calls.includes('render'));
+  for (const [kind, answer] of [
+    ['contact', 'synthetic@example.com 01012345678'], ['headline', 'Accountant'],
+    ['dates', '2020 - present'], ['tasks', 'Prepare reports\nReview records'], ['summary', '1'],
+  ] as const) {
+    assert.equal(r.state.master?.interview?.current?.kind, kind);
+    assert(text(r).endsWith(copy.INTERVIEW_SKIP));
+    r = await step(r.state, inbound(answer), full.services);
+  }
+  assert.equal(r.state.master?.interviewDone, true); assert.equal(r.state.master?.interview, undefined);
+  assert.equal(full.calls.filter(c => c === 'render').length, 1);
+  assert.equal(full.calls.filter(c => c === 'draft-correct').length, 5);
+  assert.equal(r.replies.filter(x => x.kind === 'document').length, 1); assert(text(r).endsWith(copy.MASTER_REVIEW));
+  assert.deepEqual(r.events.find(e => e.name === 'interview_done')?.meta,
+    { asked: 5, answered: 5, skipped: 0, suggestionsAccepted: 1, endedEarly: false });
+  assert(!r.events.some(e => e.name === 'master_thin'));
+  assert(full.getDraft().clauses.some(c => c.origin === 'customer_approved'));
+  assert.equal(full.applied.at(-1)?.years, profile.years);
+  assert(full.getDraft().clauses.some(c => c.kind === 'summary' && c.text === 'Accountant with 4 years of experience'));
+  assert(!full.calls.includes('build') && !full.calls.includes('correct'));
+
+  // F3: queued duplicate choices and replies quoting an old prompt cannot accept the next suggestion.
+  const fenced = interviewFake();
+  let suggestion = await step(paid(), inbound('1'), fenced.services);
+  for (const answer of ['تخطي', 'تخطي', 'تخطي', 'تخطي']) suggestion = await step(suggestion.state, inbound(answer), fenced.services);
+  assert(suggestion.state.master?.interview?.draft);
+  const firstPromptAt = suggestion.state.master.interview.promptAtMs!;
+  const approvedSuggestion = await step(suggestion.state, inbound('1'), fenced.services);
+  assert.equal(fenced.applied.length, 1); assert(approvedSuggestion.state.master?.interview?.draft, 'next prompt is the summary suggestion');
+  const currentInterview = structuredClone(approvedSuggestion.state.master.interview);
+  assert(currentInterview.promptAtMs! > firstPromptAt);
+  for (const choice of ['1', '2', '3']) {
+    for (const patch of [{ atMs: firstPromptAt }, { atMs: currentInterview.promptAtMs! },
+      { atMs: currentInterview.promptAtMs! + SUGGESTION_GRACE_MS }]) {
+      const rejected = await step(approvedSuggestion.state, inbound(choice, patch), fenced.services);
+      assert.deepEqual(rejected.state.master?.interview, currentInterview); assert.equal(fenced.applied.length, 1);
+      assert.equal(text(rejected), currentInterview.prompt);
+    }
+  }
+  // A swipe-reply to the suggestion itself is normal; with no known prompt ref the quote is accepted.
+  const draftBefore = fenced.getDraft();
+  const swipeReply = await step(approvedSuggestion.state, inbound('1', { quotedRef: 'some-message' }), fenced.services);
+  assert.equal(swipeReply.state.master?.interviewDone, true); assert.equal(fenced.applied.length, 2);
+  fenced.applied.pop(); fenced.setDraft(draftBefore);
+  const knownPrompt = structuredClone(approvedSuggestion.state); knownPrompt.master!.interview!.promptMessageRef = 'current-prompt';
+  const wrongQuote = await step(knownPrompt, inbound('1', { quotedRef: 'older-prompt' }), fenced.services);
+  assert.deepEqual(wrongQuote.state.master?.interview, knownPrompt.master!.interview);
+  const acceptedQuote = await step(knownPrompt, inbound('1', { quotedRef: 'current-prompt' }), fenced.services);
+  assert.equal(acceptedQuote.state.master?.interviewDone, true); assert.equal(fenced.applied.length, 2);
+  const legacyPrompt = structuredClone(approvedSuggestion.state); delete legacyPrompt.master!.interview!.promptAtMs;
+  const legacyChoice = await step(legacyPrompt, inbound('1', { atMs: firstPromptAt, quotedRef: 'legacy-prompt' }), fenced.services);
+  assert.equal(legacyChoice.state.master?.interviewDone, true, 'legacy states keep their previous behavior');
+
+  // Every prompt can be skipped, including suggestions, without re-entering it.
+  const skipped = interviewFake({ education: [], skills: [], languages: [], projects: [], courses: [], certifications: [] });
+  r = await step(paid(), inbound('1'), skipped.services);
+  const seen: string[] = [];
+  while (r.state.master?.interview && seen.length <= 10) {
+    const i = r.state.master.interview; seen.push(`${i.current?.kind}:${i.current?.suggestion ?? false}`);
+    r = await step(r.state, inbound('تخطي'), skipped.services);
+  }
+  assert.equal(new Set(seen).size, seen.length); assert.equal(seen.length, 10);
+  assert.equal(r.events.find(e => e.name === 'interview_done')?.meta?.asked, 10);
+  assert.equal(r.events.find(e => e.name === 'interview_done')?.meta?.skipped, 10);
+  assert.equal(skipped.calls.filter(c => c === 'render').length, 1); assert.equal(skipped.applied.length, 0);
+  assert(r.events.some(e => e.name === 'master_thin'));
+
+  // #94: many job gaps cannot use the budget reserved for an unoffered core summary.
+  const crowded = interviewFake({ education: [], skills: [], languages: [], projects: [], courses: [], certifications: [],
+    experiences: Array.from({ length: 3 }, () => ({ title: 'Accountant', company: null, location: null, dates: null, bullets: [] })) });
+  assert(!masterGaps(crowded.getDraft(), { years: 4, freshGrad: false }).some(g => g.kind === 'summary'));
+  r = await step(paid(), inbound('1'), crowded.services);
+  const crowdedKinds: string[] = [];
+  while (r.state.master?.interview && crowdedKinds.length <= 10) {
+    crowdedKinds.push(r.state.master.interview.current!.kind);
+    r = await step(r.state, inbound('تخطي'), crowded.services);
+  }
+  assert.equal(crowdedKinds.length, 10); assert(crowdedKinds.includes('summary')); assert(crowdedKinds.includes('skills'));
+  assert.equal(r.state.master?.interviewDone, true); assert.equal(crowded.calls.filter(c => c === 'render').length, 1);
+
+  // Skip coverage also includes the graduate and experienced-engineer project branches.
+  const skipBranches: [Partial<typeof MASTER_CV_FIXTURES[0]['golden']>, string[]][] = [
+    [{ experiences: [], education: [], projects: [], courses: [], certifications: [], languages: [], skills: [] }, ['graduation_project', 'training']],
+    [{ projects: [] }, ['projects']],
+  ];
+  for (const [patch, expectedKinds] of skipBranches) {
+    const branch = interviewFake(patch);
+    r = await step(paid(), inbound('1'), branch.services);
+    const kinds: string[] = [];
+    while (r.state.master?.interview && kinds.length <= 10) {
+      kinds.push(r.state.master.interview.current!.kind);
+      r = await step(r.state, inbound('تخطي'), branch.services);
+    }
+    for (const kind of expectedKinds) assert(kinds.includes(kind));
+    assert(kinds.length <= 10); assert.equal(r.state.master?.interviewDone, true);
+    assert.equal(branch.calls.filter(c => c === 'render').length, 1);
+  }
+
+  for (const phrase of ['كفاية كده', 'مش عايز أكمل', 'ابعت الـ CV']) {
+    const early = interviewFake(); r = await step(paid(), inbound('1'), early.services);
+    r = await step(r.state, inbound(phrase), early.services);
+    assert.equal(r.state.stage, 'cv_review', phrase); assert.equal(r.state.owner, 'sanad');
+    assert.equal(r.state.master?.interviewDone, true);
+    assert.equal(r.events.find(e => e.name === 'interview_done')?.meta?.endedEarly, true);
+    assert.equal(early.calls.filter(c => c === 'render').length, 1);
+    assert(r.events.some(e => e.name === 'master_thin'));
+  }
+  const failure = interviewFake(); failure.failNext(2);
+  r = await step(paid(), inbound('1'), failure.services);
+  const prompt = r.state.master!.interview!.prompt!;
+  assert.equal(text(r), `${copy.INTERVIEW_INTRO}\n\n${prompt}`); // the intro leads the first question only
+  r = await step(r.state, inbound('bad answer'), failure.services); assert.equal(text(r), prompt);
+  r = await step(r.state, inbound('bad answer'), failure.services);
+  assert.equal(r.state.master?.interview?.current?.kind, 'headline'); assert.equal(r.state.master.interview.skipped, 1);
+
+  const voice = interviewFake(); voice.voice('synthetic@example.com 01012345678');
+  r = await step(paid(), inbound('1'), voice.services);
+  r = await step(r.state, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), voice.services);
+  assert(voice.calls.includes('voice')); assert.equal(r.state.master?.interview?.current?.kind, 'headline');
+  assert.equal(voice.applied[0].answer, 'synthetic@example.com 01012345678');
+
+  const interruptions = interviewFake(); r = await step(paid(), inbound('1'), interruptions.services);
+  const before = structuredClone(r.state.master!.interview);
+  r = await step(r.state, inbound('بكام'), interruptions.services);
+  assert(text(r).includes('السعر التجريبي')); assert(text(r).endsWith(before!.prompt!));
+  assert.deepEqual(r.state.master?.interview, before);
+  r = await step(r.state, inbound('اتفعل؟'), interruptions.services);
+  assert(text(r).includes(copy.ONBOARDING_STATUS)); assert(text(r).endsWith(before!.prompt!));
+  assert.equal(interruptions.applied.length, 0);
+  const human = await step(r.state, inbound('عايز أكلم حد'), interruptions.services);
+  assert.equal(human.handoff?.reason, 'human_request');
+  const returned = await step(human.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, interruptions.services);
+  assert.equal(returned.state.master?.interview?.current?.kind, 'contact');
+  assert(text(returned).endsWith(before!.prompt!));
+  const stopped = await step(r.state, inbound('وقف'), interruptions.services); assert.equal(stopped.state.stage, 'stopped');
+  const erased = await step(r.state, inbound('امسح بياناتي'), interruptions.services); assert.equal(erased.state.stage, 'erased');
+
+  // B: a thin or skipped tasks answer gets a separate suggestion; 1, 2 and 3 stay distinct.
+  for (const choice of ['1', '2', '3'] as const) {
+    const suggested = interviewFake(); r = await step(paid(), inbound('1'), suggested.services);
+    for (const answer of ['تخطي', 'تخطي', 'تخطي', choice === '1' ? 'Prepare reports' : 'تخطي'])
+      r = await step(r.state, inbound(answer), suggested.services);
+    assert.equal(r.state.master?.interview?.current?.kind, 'tasks');
+    assert.equal(r.state.master?.interview?.current?.suggestion, true);
+    const count = suggested.applied.length;
+    r = await step(r.state, inbound(choice), suggested.services);
+    if (choice === '2') {
+      assert.equal(text(r), copy.INTERVIEW_SUGGESTION_EDIT);
+      r = await step(r.state, inbound('Review records\nPrepare reports'), suggested.services);
+      assert.equal(suggested.applied.at(-1)?.approvedLines, undefined);
+      assert(suggested.getDraft().clauses.filter(c => c.kind === 'exp_bullet').every(c => c.origin === 'customer_edit'));
+    } else if (choice === '1') {
+      assert(suggested.applied.at(-1)?.approvedLines?.length);
+      assert.equal(suggested.getDraft().clauses.filter(c => c.origin === 'customer_approved').length, 3);
+    } else assert.equal(suggested.applied.length, count);
+    assert.equal(r.state.master?.interview?.current?.kind, 'summary');
+  }
+  const outage = interviewFake(); outage.services.suggestMaster = async () => { throw new Error('provider outage'); };
+  r = await step(paid(), inbound('1'), outage.services);
+  for (let i = 0; i < 4; i++) r = await step(r.state, inbound('تخطي'), outage.services);
+  assert.deepEqual(r.state.master?.interview?.current, { kind: 'summary' });
+  assert.equal(text(r), copy.interviewPrompt({ kind: 'summary' }, ''));
+  r = await step(r.state, inbound('تخطي'), outage.services);
+  assert.equal(r.state.master?.interviewDone, true); assert.equal(outage.calls.filter(c => c === 'render').length, 1);
+
+  const ownSummary = interviewFake({ headline: 'Accountant',
+    contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: [] },
+    experiences: [{ title: 'Accountant', company: null, location: null, dates: '2020 - present', bullets: ['Review records', 'Prepare reports'] }] });
+  ownSummary.services.suggestMaster = async () => null;
+  r = await step(paid(), inbound('1'), ownSummary.services);
+  assert.deepEqual(r.state.master?.interview?.current, { kind: 'summary' });
+  assert.equal(r.state.master.interview.draft, undefined);
+  const summaryPrompt = `اكتب في سطرين نبذة عنك: تخصصك، وخبرتك، وأهم حاجة بتعرف تعملها. ${copy.INTERVIEW_SKIP}`;
+  assert.equal(r.state.master.interview.prompt, summaryPrompt);
+  assert.equal(text(r), `${copy.INTERVIEW_INTRO}\n\n${summaryPrompt}`);
+  const ownLines = ['Accountant experienced in reviewing records', 'Prepare reports and maintain documents'];
+  r = await step(r.state, inbound(ownLines.join('\n')), ownSummary.services);
+  assert.equal(r.state.master?.interviewDone, true);
+  assert.equal(ownSummary.applied[0].approvedLines, undefined);
+  assert.deepEqual(ownSummary.applied[0].gap, { kind: 'summary' });
+  assert.deepEqual(ownSummary.getDraft().clauses.filter(c => c.kind === 'summary').map(c => c.text), ownLines);
+  assert(ownSummary.getDraft().clauses.filter(c => c.kind === 'summary').every(c => c.origin === 'customer_edit'));
+  assert.equal(ownSummary.calls.filter(c => c === 'render').length, 1);
+
+  // A: old stored versions and in-flight contact requests retain their previous behaviour.
+  const versioned = interviewFake(), old = paid(); old.master = { status: 'awaiting', hash: 'hash1', version: 1, editRounds: 0, failures: 0 };
+  r = await step(old, inbound('1'), versioned.services);
+  assert(!versioned.calls.includes('draft-build')); assert(versioned.calls.includes('build'));
+  const stored = interviewFake(); stored.services.buildMasterDraft = async () => ({ ok: true, master: stored.getDraft(), eligible: false });
+  r = await step(paid(), inbound('1'), stored.services); assert(!r.events.some(e => e.name === 'interview_started'));
+  assert(stored.calls.includes('build'));
+  const legacy = interviewFake(), legacyState = paid(); legacyState.stage = 'cv_review';
+  const doc = master(); assert(doc.ok);
+  legacyState.master = { status: 'awaiting', version: 1, hash: 'hash1', editRounds: 0, failures: 0,
+    contactRequest: { missing: ['email'], attempts: 0, document: doc.document } };
+  r = await step(legacyState, inbound('تخطي'), legacy.services);
+  assert(r.replies.some(x => x.kind === 'document')); assert(!legacy.calls.includes('draft-build'));
+
+  // Reminders re-ask the current draft question only once, including across changed draft hashes.
+  const reminder = interviewFake(); r = await step(paid(), inbound('1'), reminder.services);
+  const pending = r.state, expected = { hash: pending.master!.hash!, version: pending.master!.version! };
+  const atMs = clock + MASTER_REMINDER_MIN_AGE_MS;
+  const conv = { state: pending, subjectId: 'subject', purge: null } as unknown as Conversation;
+  const masterDoc = { current: reminder.getDraft(), status: 'awaiting_approval', subjectId: 'subject', pdf: null,
+    interviewDraft: true } as MasterDoc;
+  assert(masterReminderCurrent(conv, masterDoc, { status: 'active', endsAtMs: atMs + 1000 }, expected, atMs));
+  r = await step(pending, { kind: 'master_reminder', reminderId: 'r1', atMs, ...expected }, reminder.services);
+  assert.equal(text(r), pending.master!.interview!.prompt);
+  r = await step(r.state, { kind: 'master_reminder', reminderId: 'r2', atMs: atMs + 1, ...expected }, reminder.services);
+  assert.equal(r.replies.length, 0);
+  // Funnel commits restore authoritative state on proactive turns; persistent reminder records cover that case.
+  reminder.services.interviewReminded = async () => true;
+  r = await step(pending, { kind: 'master_reminder', reminderId: 'r3', atMs: atMs + 2, ...expected }, reminder.services);
+  assert.equal(r.replies.length, 0);
+
+  // A reminder's draft timestamp can never approve a PDF before actual dispatch.
+  const delivery = interviewFake();
+  let awaiting = await engineStep(paid(), inbound('1'), delivery.services);
+  const questionMarker = awaiting.state.master!.offered;
+  assert(questionMarker?.interviewQuestion);
+  awaiting = await engineStep(awaiting.state, inbound('كفاية كده'), delivery.services);
+  awaiting.state.master!.offered = questionMarker; // commitTurn preserves concurrent offered timestamps.
+  awaiting = await engineStep(awaiting.state, inbound('1'), delivery.services);
+  assert.equal(text(awaiting), copy.MASTER_APPROVAL_WAITING); assert(!delivery.calls.includes('approve'));
+
+  // D: missing name is outside the normal checklist, but gets a core-gate prompt below the cap.
+  const core = interviewFake({ name: null, headline: 'Accountant', summary: ['Accountant'],
+    contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: [] },
+    experiences: [{ title: 'Accountant', company: null, location: null, dates: '2020 - present', bullets: ['Review records', 'Prepare reports'] }] });
+  r = await step(paid(), inbound('1'), core.services);
+  assert.equal(r.state.master?.interview?.current?.kind, 'name'); assert(!core.calls.includes('render'));
+  r = await step(r.state, inbound('تخطي'), core.services);
+  assert.deepEqual(r.events.find(e => e.name === 'master_thin')?.meta?.missing, ['name']);
+  assert.equal(core.calls.filter(c => c === 'render').length, 1);
+}
 async function main() {
+  await interviewCases();
+  const fresh = fake();
+  let restarted = await step(paid(), inbound('امسح بياناتي'), fresh.services);
+  const erasedAt = restarted.state.erasureRequestedAtMs;
+  assert(erasureActive(restarted.state));
+  restarted = await step(restarted.state, inbound('بدور على شغل'), fresh.services);
+  assert.equal(restarted.state.stage, 'consent'); assert(erasureActive(restarted.state));
+  restarted = await step(restarted.state, inbound('موافق'), fresh.services);
+  const freshAt = restarted.state.freshStartAtMs;
+  assert(freshAt! > erasedAt!); assert.equal(erasureActive(restarted.state), false);
+  restarted = await step(restarted.state, { kind: 'activated', activationId: 'fresh-paid', by: 'staff', atMs: ++clock }, fresh.services);
+  for (const answer of ['القاهرة', '1', '1', '1', '8000', 'مش شغال', 'لا', '1'])
+    restarted = await step(restarted.state, inbound(answer), fresh.services);
+  assert.equal(restarted.state.stage, 'awaiting_cv');
+  restarted = await step(restarted.state, inbound(SYNTHETIC_CVS[0].text), fresh.services);
+  assert.equal(restarted.state.stage, 'card');
+  restarted = await step(restarted.state, inbound('1'), fresh.services);
+  assert.equal(restarted.state.stage, 'cv_review');
+  restarted = await step(restarted.state, inbound('1'), fresh.services);
+  assert.equal(restarted.state.stage, 'active'); assert.equal(restarted.state.master?.status, 'approved');
+  assert.equal(restarted.state.erasureRequestedAtMs, erasedAt); assert.equal(restarted.state.freshStartAtMs, freshAt);
+  assert.equal(digestSkipReason(restarted.state), null);
+  assert.equal(erasureActive(restarted.state, { dueAtMs: erasedAt! }), false, 'retired-subject purge can stay queued');
+  assert.equal(erasureActive({ erasureRequestedAtMs: null }, { dueAtMs: erasedAt! }), true, 'legacy pending purge still blocks');
+  assert.equal(erasureActive(restarted.state, { dueAtMs: freshAt! }), true, 'a newer pending purge still blocks');
+  assert.equal(erasureActive({ erasureRequestedAtMs: erasedAt, freshStartAtMs: erasedAt }), true, 'fresh consent must be strictly newer');
+  restarted = await step(restarted.state, inbound('امسح بياناتي'), fresh.services);
+  assert(restarted.state.erasureRequestedAtMs! > freshAt!); assert(erasureActive(restarted.state));
+  assert.equal(digestSkipReason(restarted.state), 'erased');
   assert.equal(copy.MASTER_APPROVAL_REMINDER,
     'لسه مستني موافقتك على الـ CV اللي بعتهولك علشان أبدأ أبعتلك وظايف 🙏\nابعت 1️⃣ لو تمام أو 2️⃣ لو عايز تعدّل حاجة.');
   for (const fixture of MASTER_CV_FIXTURES) assert(isSyntheticFixtureText(fixture.text));
@@ -102,7 +413,7 @@ async function main() {
   assert.equal(queued.state.master?.offered, undefined, 'D2-queue-is-not-offer');
   let delayResult = await engineStep(queued.state, inbound('1 تمام'), delayed.services);
   assert(!delayed.calls.includes('approve'), 'D2-no-approval-before-dispatch');
-  queued.state.master!.offered = { hash: 'hash1', version: 1, sentAtMs: clock + 10 };
+  queued.state.master!.offered = { hash: 'hash1', version: 1, sentAtMs: clock + 20_000 }; // after the next inbound
   delayResult = await engineStep(queued.state, inbound('1 تمام'), delayed.services);
   assert(!delayed.calls.includes('approve'), 'D2-delayed-inbound-not-approved');
   queued.state.master!.offered = { hash: 'old-hash', version: 1, sentAtMs: 0 };

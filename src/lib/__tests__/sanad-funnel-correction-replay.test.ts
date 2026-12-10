@@ -116,12 +116,13 @@ async function main() {
   const edited = await step(initial, inbound(correction), f.services);
   assert.deepEqual(edited.state.profileCorrections, [correction]); assert.equal(edited.state.profile?.years, 5);
   assert.equal(initial.profileCorrections, undefined); f.persist(edited.state);
-  const contactAsk = await step(edited.state, inbound('1'), f.services);
-  assert.equal(contactAsk.state.stage, 'cv_review'); assert(!contactAsk.replies.some(r => r.kind === 'document'));
-  assert.deepEqual(contactAsk.state.master?.contactRequest?.missing, ['email', 'phone']); f.persist(contactAsk.state);
-  const built = await step(contactAsk.state, inbound('تخطي'), f.services);
+  // Phase M: the first master goes through the completion interview; ending it early renders the draft as is.
+  const interview = await step(edited.state, inbound('1'), f.services);
+  assert(!interview.replies.some(r => r.kind === 'document'));
+  assert.equal(interview.state.master?.interview?.current?.kind, 'contact'); f.persist(interview.state);
+  const built = await step(interview.state, inbound('كفاية كده'), f.services);
   assert.equal(built.state.stage, 'cv_review'); assert(built.replies.some(r => r.kind === 'document'));
-  assert.equal(built.state.master?.contactRequest, undefined); assert.equal(built.state.master?.contactChecked, true);
+  assert.equal(built.state.master?.interview, undefined); assert.equal(built.state.master?.interviewDone, true);
   const saved = f.docs.get(`sanad_cv_masters/${f.convId}`) as unknown as MasterDoc;
   assert.equal(saved.current.version, 1); assert.deepEqual(saved.history.map(h => h.origin), ['extracted']);
   assert(saved.current.clauses.some(c => c.text === '5 years'));
@@ -135,6 +136,21 @@ async function main() {
   await f.masters.buildMaster({ pool: 'paid', dataClass: 'customer', source: [textPart(correctionSource)] });
   assert.equal(f.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 1);
   console.log('✓ card correction reaches the first saved and rendered master; resend and replacement rebuild never replay');
+
+  // A new successful profile extraction owns a new source and cannot replay the previous card's edits.
+  const replacementState = card(); replacementState.stage = 'awaiting_cv'; replacementState.profileCorrections = [correction];
+  const replacement = setup(replacementState);
+  replacement.services.extractCv = async () => ({ ok: true, profile });
+  const replaced = await step(replacementState, inbound(correctionSource), replacement.services);
+  assert.deepEqual(replaced.state.profileCorrections, []); assert.equal(replaced.state.profile?.years, 4);
+  replacement.persist(replaced.state);
+  const replacementDraft = await replacement.masters.buildMasterDraft!({ dataClass: 'customer' }); assert(replacementDraft.ok);
+  assert.equal(replacement.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 0);
+  assert(replacementDraft.master.clauses.some(c => c.text === 'Four years'));
+  const failedReplacement = setup(replacementState);
+  failedReplacement.services.extractCv = async () => ({ ok: false, error: 'unreadable' });
+  const failedExtract = await step(replacementState, inbound(correctionSource), failedReplacement.services);
+  assert.deepEqual(failedExtract.state.profileCorrections, [correction], 'a failed extraction keeps the original corrections');
 
   const pdfRetryState = card(); pdfRetryState.profileCorrections = [correction];
   const pdfRetry = setup(pdfRetryState, 'gate_once');

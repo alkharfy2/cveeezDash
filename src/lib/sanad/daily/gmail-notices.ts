@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import { randomUUID } from 'node:crypto';
 import { FieldPath } from 'firebase-admin/firestore';
 import { liveDeliveryEnabled, readSanadRuntimeFresh } from '../config';
@@ -44,7 +45,7 @@ export async function runReconnectDigests(deps: DigestDeps, opts: {
           const [sub, conv, digest] = await db.getAll(db.doc(`sanad_subscriptions/${row.id}`),
             db.doc(`sanad_conversations/${row.id}`), db.doc(`sanad_digests/${digestIdFor(row.id, opts.ymd)}`));
           const s = sub.data(), c = conv.data() as Conversation | undefined;
-          if (!c || c.transport === 'sim' || c.purge || digestSkipReason(c.state) || s?.status !== 'active' || s.test === true
+          if (!c || c.transport === 'sim' || erasureActive(c.state, c.purge) || digestSkipReason(c.state) || s?.status !== 'active' || s.test === true
             || s.transport === 'sim' || !(s.endsAtMs > opts.nowMs) || s.expiredAtMs != null || await readCustomerKill(db, row.id)) continue;
           if (!digest.exists) {
             const allocations = await db.collection('sanad_allocations').where('convId', '==', row.id)

@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd, formatBusinessTime } from '@/lib/tz';
 import type { Conversation } from '../funnel/store';
@@ -17,7 +18,7 @@ export interface BounceClarify {
 }
 export const digestIdFor = (convId: string, ymd: string) => `${convId}_${ymd}`;
 export function digestSkipReason(s: FunnelState): string | null {
-  return s.erasureRequestedAtMs != null || s.stage === 'erased' ? 'erased'
+  return erasureActive(s) || s.stage === 'erased' ? 'erased'
     : s.stoppedAtMs != null || s.stage === 'stopped' ? 'stopped'
     : s.owner !== 'sanad' || s.handoff ? 'handoff' : s.stage !== 'active' ? 'not_active'
     : !s.paid || s.expiredAtMs != null || !s.consent ? 'not_opted_in' : null;
@@ -108,7 +109,7 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
 }
 
 export function digestSubjectAvailable(digest: Digest, conv: Conversation): boolean {
-  return !conv.purge && digest.subjectId === conv.subjectId;
+  return !erasureActive(conv.state, conv.purge) && digest.subjectId === conv.subjectId;
 }
 
 /**

@@ -111,6 +111,19 @@ async function main() {
     assert.deepEqual(await readAllocConfig(db), DEFAULT_ALLOC_CONFIG);
     await config();
 
+    const freshCustomer = await customer(), freshRef = db.doc(`sanad_conversations/${freshCustomer}`);
+    await freshRef.update({ 'state.erasureRequestedAtMs': now - 100, 'state.freshStartAtMs': now - 50,
+      purge: { dueAtMs: now - 100, reason: 'erasure' } });
+    const freshJob = await vacancy();
+    const freshAlloc = reserved(await reserve(freshCustomer, freshJob));
+    assert.deepEqual(await markApproved(db, await application(freshAlloc),
+      { mode: 'customer', by: prefix, atMs: now, convId: freshCustomer }), { status: 'updated' });
+    await freshRef.update({ 'state.erasureRequestedAtMs': now });
+    assert.deepEqual(await markApproved(db, await application(freshAlloc),
+      { mode: 'customer', by: prefix, atMs: now, convId: freshCustomer }), { status: 'refused', reason: 'funnel_paused' });
+    assert.deepEqual(await reserve(freshCustomer, await vacancy()), { status: 'refused', reason: 'funnel_inactive' });
+    console.log('✓ fresh consent lifts allocation erasure barrier and a second erasure blocks again');
+
     const full = await vacancy();
     for (let i = 0; i < 3; i++) reserved(await reserve(await customer(), full));
     assert.deepEqual(await reserve(await customer(), full), { status: 'refused', reason: 'vacancy_full' });

@@ -1,3 +1,4 @@
+import { gatewayErasureActive } from '../gateway/ownership';
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldPath, type Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
@@ -214,7 +215,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
           || (sub.test === true ? 'test' : 'live') !== a.scope
           || !!(c?.gateway && (!gateway || gateway.sanad?.owner !== 'sanad' || gateway.optedOut || gateway.sanad.stopped
             || gateway.sanad.stopRequestedAtMs != null || gateway.sanad.stopInboundAtMs != null
-            || gateway.sanad.erasureRequestedAtMs != null || gateway.sanad.erasureInboundAtMs != null)));
+            || gatewayErasureActive(gateway.sanad))));
         waitingBlock = waiting && !systemBlocked && !customerBlocked;
         return waiting || systemBlocked || customerBlocked;
       };

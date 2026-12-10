@@ -78,7 +78,11 @@ function scenario(extra: Partial<BoardsCollectDeps> = {}) {
 
 async function main() {
   assert(BOARDS_RUN_BUDGET_MS <= 420_000);
-  assert(BOARD_ROLE_QUERIES.length <= 12);
+  assert.equal(BOARD_ROLE_QUERIES.length, 14);
+  assert.deepEqual(BOARD_ROLE_QUERIES.slice(-2), ['agricultural engineer', 'telecommunications engineer']);
+  for (const id of ['eng_interior', 'eng_automation', 'eng_industrial'] as const) {
+    assert(!BOARD_ROLE_QUERIES.includes(SANAD_ROLES[id].queryEn));
+  }
   assert.equal(new Set(BOARD_ROLE_QUERIES).size, BOARD_ROLE_QUERIES.length);
   assert.equal(BOARD_ROLE_QUERIES[0], 'accountant');
   assert(BOARD_ROLE_QUERIES.includes('civil engineer'));

@@ -1,3 +1,5 @@
+import { gatewayErasureActive } from './ownership';
+import { erasureActive } from '../funnel/erasure';
 import { reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
 import { randomUUID } from 'node:crypto';
 import { FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
@@ -253,7 +255,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             // K1: a killed customer gets nothing, control replies included; queued turns are dropped, never sent late.
             if (!reason && await readCustomerKill(db, entry.convId, tx)) reason = 'customer_killed';
             if (!reason && stopAt !== null && triggerAtMs <= stopAt && entry.control !== 'stop') reason = 'stopped';
-            if (!reason && erasedAt !== null && triggerAtMs <= erasedAt && entry.control !== 'erasure') reason = 'erased';
+            if (!reason && entry.control !== 'erasure' && (erasedAt !== null && triggerAtMs <= erasedAt
+              || entry.kind === 'proactive' && gatewayErasureActive(sanad))) reason = 'erased';
             if (!reason && conversation?.optedOut === true && stopAt === null) reason = 'opted_out';
             if (!reason && dogfoodMode(env) && !isDogfoodConversation(conversation!, env)) reason = 'dogfood_not_staff';
             if (!reason && entry.document && documentSubjectId !== undefined) {
@@ -316,7 +319,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                   || record.approval?.contentHash !== record.contentHash || record.review?.verdict === 'rejected'
                   || (entry.document && record.cv?.fileId !== entry.document.fileId)
                   || !st || st.owner !== 'sanad' || st.stage !== 'active' || st.stoppedAtMs != null
-                  || st.erasureRequestedAtMs != null || st.expiredAtMs != null) reason = 'kit_unavailable';
+                  || erasureActive(st) || st.expiredAtMs != null) reason = 'kit_unavailable';
               }
             }
             if (!reason && digestRef) {
@@ -325,7 +328,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               else if (digest?.offers?.includes('autopilot') && !daily.autopilotEnabled) reason = 'autopilot_disabled';
               else if (!digest || digest.status !== 'built' || digest.ymd !== businessYmd(deps.now())) reason = 'stale_digest';
               else if (state?.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null
-                || state.erasureRequestedAtMs != null || state.expiredAtMs != null) reason = 'funnel_paused';
+                || erasureActive(state) || state.expiredAtMs != null) reason = 'funnel_paused';
             }
             const day = outboxCairoDay(deps.now()), dailyRef = dailyFor(entry, day);
             const daily = !reason && countsProactiveTurn(entry) ? (await tx.get(dailyRef)).data() : null;

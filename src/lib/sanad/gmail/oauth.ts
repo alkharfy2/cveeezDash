@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 /**
  * C2 — Gmail OAuth for Sanad (scopes: gmail.send + openid + email, DECISIONS #22).
  *
@@ -137,7 +138,7 @@ async function eligibility(db: Firestore, tx: Transaction, ownerId: string, turn
   if (kind === 'staff') return { ok: true, subjectId: null };
   if (kind !== 'customer') return { ok: false, reason: 'invalid_owner' };
   const conv = (await tx.get(db.doc(`sanad_conversations/${ownerId}`))).data() as Conversation | undefined;
-  if (!conv || conv.purge || !validSubjectKey(conv.subjectId) || conv.revokedSubjects.includes(conv.subjectId)) return { ok: false, reason: 'no_conversation' };
+  if (!conv || erasureActive(conv.state, conv.purge) || !validSubjectKey(conv.subjectId) || conv.revokedSubjects.includes(conv.subjectId)) return { ok: false, reason: 'no_conversation' };
   const skip = gmailConnectSkipReason(conv.state);
   if (skip) return { ok: false, reason: skip };
   if (conv.state.applyConsent?.decision !== 'granted') {
@@ -361,7 +362,7 @@ export async function markDisconnected(db: Firestore, ownerId: string, opts: { g
       const subscription = sub.data(), c = conv.data() as Conversation | undefined;
       if (subscription?.status === 'active' && subscription.test !== true && subscription.transport !== 'sim'
         && subscription.endsAtMs > opts.nowMs && subscription.expiredAtMs == null && c?.subjectId === t.subjectId
-        && c.transport !== 'sim' && !c.purge && !gmailConnectSkipReason(c.state) && c.state.applyConsent?.decision === 'granted'
+        && c.transport !== 'sim' && !erasureActive(c.state, c.purge) && !gmailConnectSkipReason(c.state) && c.state.applyConsent?.decision === 'granted'
         && !await readCustomerKill(db, ownerId, tx)) {
         health = { ymd: businessYmd(opts.nowMs), disconnected: false, checkedGeneration: null }; countedNow = true;
       }

@@ -1,11 +1,15 @@
 import { normalizeLoose } from '../../funnel/arabic';
 import { sanadLog } from '../redact';
 import * as copy from './copy';
+import { erasureActive } from './erasure';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
 import { masterReminderSkipReason } from '../daily/master-reminder-store';
 import { kitCaptionAr } from '../cv/kit';
+import { masterGaps, missingCore, gapKey, INTERVIEW_CAP, interviewInstruction, type MasterGap } from '../cv/gaps';
+import type { MasterCv } from '../cv/types';
+import { ROLE_LABEL_AR } from '../match/reasons';
 import { parseContactDetails } from '../cv/master';
 import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, demographicsShown, handoffNoteAr, toMatchProfile } from './profile';
@@ -21,7 +25,7 @@ export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean })
     startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null, pendingControl: null,
     activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null,
     consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, preview: null,
-    handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
+    handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null, freshStartAtMs: null,
   };
 }
 
@@ -55,6 +59,8 @@ async function service<T>(operation: keyof FunnelServices, call: () => T | Promi
   }
 }
 const unavailable = { ok: false, error: 'unavailable' } as const;
+/** A suggestion choice sent this soon after the prompt was emitted predates reading it (#92). */
+export const SUGGESTION_GRACE_MS = 5_000;
 /** Model-facing context for a bare reply to a section guide; never sent to the customer. */
 const ADD_GUIDE_INSTRUCTION: Record<grammar.AddGuideSection, string> = {
   contact: 'ضيف بيانات التواصل contact.email / contact.phone',
@@ -112,7 +118,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       case 'editing': return copy.EDIT_ASK;
       case 'paywall': return copy.PAYWALL_MENU;
       case 'onboarding': return s.onboarding ? onboarding.questionFor(s.onboarding.step) : copy.PAID_NEED_CV;
-      case 'cv_review': return s.master?.contactRequest ? copy.masterContactAsk(s.master.contactRequest.missing)
+      case 'cv_review': return s.master?.interview ? s.master.interview.prompt ?? copy.BUSY_PAID : s.master?.contactRequest ? copy.masterContactAsk(s.master.contactRequest.missing)
         : s.master?.status === 'editing' ? copy.MASTER_EDIT_ASK : copy.MASTER_REVIEW;
       case 'active': return copy.ACTIVE_HELP;
       case 'confirming_control': return s.pendingControl?.kind === 'erasure' ? copy.CONFIRM_ERASURE : copy.CONFIRM_STOP;
@@ -126,7 +132,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.profileDemographics = { gender, militaryStatus, nationality, confirmed: false };
     reply(prefix + cardTextAr(s.profile));
   }
-  const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean>): void => {
+  const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean | string[]>): void => {
     result.events.push({ name, atMs: now, ...(meta ? { meta } : {}) });
   };
   const go = (stage: FunnelStage): void => { s.stage = stage; s.unknownCount = 0; };
@@ -242,7 +248,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const r = await service('transcribe', () => services.transcribe(m.file!, { pool }), unavailable);
     if (r.ok) {
       consumedFileIds.add(m.file.fileId); s.unknownCount = 0;
-      if (handleControl(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) return null;
+      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && handleControl(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) return null;
       return r.text;
     }
     if (cvIntake && !entitled() && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
@@ -301,8 +307,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     s.cvParts.forEach(part => { if (part.fileId) consumedFileIds.add(part.fileId); });
     s.cvSource = structuredClone(s.cvParts);
-    s.master = { status: 'building', version: null, hash: null, editRounds: 0, failures: 0 };
-    s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
+    s.master = { status: 'building', version: null, hash: null, editRounds: 0, failures: 0,
+      ...(s.master?.interviewDone || s.master?.interview || s.master?.version ? { interviewDone: true } : {}) };
+    s.profile = structuredClone(r.profile); s.profileCorrections = []; s.profileConfirmedAtMs = null; s.profileDemographics = null;
     if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
     s.cvParts = [];
     if (recoveringMaster) { await sendMaster(s.cvSource); return; }
@@ -318,6 +325,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function grantProcessing(text: string): Promise<void> {
     const snapshot = { version: CONSENT_NOTICE_VERSION, atMs: now, inboundId: inboundId!, reply: normalizeLoose(text).slice(0, 40) };
+    if (erasureActive(s)) s.freshStartAtMs = now;
     s.consent = snapshot; s.unknownCount = 0;
     result.consents.push({ ...snapshot, kind: 'processing', decision: 'granted' });
     event('consent_granted'); await afterConsent();
@@ -413,10 +421,148 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (/https?:\/\/\S+\/connect\/\S+/u.test(text)) s.gmailConnectLinkAtMs = now;
     reply(text || copy.GMAIL_UNAVAILABLE);
   }
+  function updateDraft(master: MasterCv): void {
+    if (!s.master) return;
+    s.master.hash = master.hash; s.master.version = master.version; s.master.status = 'awaiting';
+    // The existing reminder scanner uses this timestamp. During an interview it marks the
+    // draft question only; it is removed before rendering and never grants PDF approval.
+    if (s.master.interview) s.master.offered = { hash: master.hash, version: master.version,
+      sentAtMs: s.master.interview.startedAtMs, interviewQuestion: true };
+  }
+  async function endInterview(master: MasterCv): Promise<void> {
+    const m = s.master!, i = m.interview!;
+    if (!m.interviewDone) {
+      m.interviewDone = true;
+      event('interview_done', { asked: i.asked, answered: i.answered, skipped: i.skipped,
+        suggestionsAccepted: i.suggestionsAccepted, endedEarly: i.endedEarly });
+    }
+    delete m.offered; delete i.current; delete i.draft; delete i.editingSuggestion;
+    i.prompt = copy.BUSY_PAID;
+    const rendered = await service('renderCurrent', () => services.renderCurrent!(), unavailable);
+    if (!rendered.ok) {
+      if (rendered.error === 'master_pdf_gate') await handoff('master_pdf_gate');
+      else { m.failures++; event('master_failed', { error: rendered.error });
+        if (m.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID); }
+      return;
+    }
+    m.hash = rendered.hash; m.version = rendered.version; m.failures = 0; m.status = 'awaiting';
+    m.contactChecked = true; delete m.interview;
+    const missing = missingCore(master);
+    if (missing.length) event('master_thin', { missing });
+    result.replies.push({ kind: 'document', ...rendered.document,
+      masterReview: { hash: rendered.hash, version: rendered.version }, caption: copy.MASTER_CAPTION });
+    reply(copy.MASTER_REVIEW); event('master_sent', { hash: rendered.hash, version: rendered.version });
+  }
+  async function advanceInterview(snapshot?: MasterCv): Promise<void> {
+    const m = s.master!, i = m.interview!;
+    let master = snapshot;
+    if (!master) {
+      const current = await service('readMasterDraft', () => services.readMasterDraft!(), unavailable);
+      if (!current.ok) { i.prompt = copy.BUSY_PAID; reply(i.prompt); return; }
+      master = current.master;
+    }
+    updateDraft(master);
+    if (m.interviewDone || i.endedEarly || i.asked >= INTERVIEW_CAP) { await endInterview(master); return; }
+    let candidates = masterGaps(master, { years: s.profile?.years ?? null, freshGrad: i.freshGrad ?? (s.profile?.years ?? 1) < 1 });
+    const pending = i.pendingTasks; delete i.pendingTasks;
+    if (pending && (master.sections.experiences.find(x => x.id === pending.itemId)?.bullets.length ?? 2) < 2)
+      candidates = [{ ...pending, suggestion: true }, ...candidates];
+    // Core gate: an unoffered missing core field must get a chance before rendering.
+    for (const kind of missingCore(master)) {
+      const gap = { kind, ...(kind === 'summary' ? { suggestion: true } : {}) } as MasterGap;
+      if (!candidates.some(g => g.kind === kind) && !i.offered.includes(gapKey(gap))) candidates.push(gap);
+    }
+    const core = missingCore(master), unofferedCore = candidates.filter(g => core.includes(g.kind) && !i.offered.includes(gapKey(g)));
+    // reserve the remaining budget for core gaps (#94).
+    if (unofferedCore.length && INTERVIEW_CAP - i.asked <= unofferedCore.length) candidates = unofferedCore;
+    for (let gap of candidates) {
+      if (i.offered.includes(gapKey(gap))) continue;
+      i.offered.push(gapKey(gap));
+      let lines: string[] | null = null;
+      if (gap.suggestion) {
+        lines = await service('suggestMaster', () => services.suggestMaster?.(gap, s.profile?.years ?? null) ?? null, null);
+        if (!lines?.length) {
+          if (gap.kind !== 'summary') continue;
+          gap = { kind: 'summary' }; lines = null;
+        }
+      }
+      i.current = gap; i.attempts = 0; delete i.editingSuggestion;
+      if (lines) i.draft = lines; else delete i.draft;
+      const first = i.asked === 0;
+      i.asked++;
+      const role = s.profile?.roleIds[0] ? ROLE_LABEL_AR[s.profile.roleIds[0]] : '';
+      i.prompt = lines ? copy.interviewSuggestion(lines, gap) : copy.interviewPrompt(gap, role);
+      i.promptAtMs = now; delete i.promptMessageRef;
+      // The intro rides only the first prompt; re-asks and reminders repeat the prompt alone.
+      event('interview_prompt', { gap: gap.kind }); reply(first ? `${copy.INTERVIEW_INTRO}\n\n${i.prompt}` : i.prompt); return;
+    }
+    await endInterview(master);
+  }
+  async function interviewAnswer(text: string): Promise<void> {
+    const m = s.master!, i = m.interview!, gap = i.current;
+    if (grammar.interviewEnd(text)) { if (i.current) i.skipped++; i.endedEarly = true; await advanceInterview(); return; }
+    if (!gap || m.interviewDone) { await advanceInterview(); return; }
+    const choice = i.draft && !i.editingSuggestion ? grammar.suggestionReply(text) : null;
+    // #92: a choice must answer the suggestion on screen. Nobody reads 3–5 drafted lines within the
+    // grace window, so a double-tapped «1» never approves the next draft. A quote of a different known
+    // message is not an answer either (same rule as master approval: an unknown ref is accepted).
+    if (choice !== null && i.promptAtMs != null && (message!.atMs <= i.promptAtMs + SUGGESTION_GRACE_MS
+      || !!message?.quotedRef && !!i.promptMessageRef && message.quotedRef !== i.promptMessageRef)) {
+      reply(i.prompt!); return;
+    }
+    if (grammar.interviewSkip(text) || choice === 3) {
+      i.skipped++;
+    } else {
+      if (i.draft && !i.editingSuggestion) {
+        if (choice === 2) { i.editingSuggestion = true; i.prompt = copy.INTERVIEW_SUGGESTION_EDIT; reply(i.prompt); return; }
+        if (choice !== 1) {
+          if (++i.attempts < 2) { reply(i.prompt!); return; }
+          i.skipped++; delete i.current; await advanceInterview(); return;
+        }
+      }
+      const approvedLines = choice === 1 ? i.draft : undefined;
+      const answer = approvedLines ? approvedLines.join('\n') : text;
+      const applied = await service('correctMasterDraft', () => services.correctMasterDraft!({
+        text: `${interviewInstruction(gap)}: ${answer}`, answer, gap, inboundId: inboundId!, years: s.profile?.years ?? null,
+        ...(approvedLines ? { approvedLines } : {}) }), unavailable);
+      if (!applied.ok) {
+        if (++i.attempts < 2) { reply(i.prompt!); return; }
+        i.skipped++;
+      } else {
+        updateDraft(applied.master); i.answered++;
+        if (approvedLines) i.suggestionsAccepted++;
+      }
+    }
+    if (gap.kind === 'tasks' && !gap.suggestion) i.pendingTasks = gap;
+    delete i.current; delete i.draft; delete i.editingSuggestion;
+    await advanceInterview();
+  }
   async function sendMaster(source?: CvPart[]): Promise<void> {
     if (!s.consent) { toConsent(); return; }
     go('cv_review');
     s.master ??= { status: 'building', version: null, hash: null, editRounds: 0, failures: 0 };
+    if (s.master.interview) {
+      if (s.master.interview.current && !s.master.interviewDone) reply(stagePrompt()); else await advanceInterview();
+      return;
+    }
+    if (!s.master.version && !s.master.interviewDone && !s.master.contactRequest && !s.master.contactChecked
+      && services.buildMasterDraft && services.readMasterDraft && services.correctMasterDraft && services.renderCurrent) {
+      const draft = await service('buildMasterDraft', () => services.buildMasterDraft!({ dataClass,
+        years: s.profileConfirmedAtMs !== null ? s.profile?.years ?? null : null, ...(source ? { source } : {}) }), unavailable);
+      if (!draft.ok) {
+        s.master.status = 'failed'; s.master.failures++; event('master_failed', { error: draft.error });
+        if (draft.error === 'no_source') { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
+        else if (s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
+        return;
+      }
+      if (draft.eligible !== false) {
+        s.master.interview = { startedAtMs: now, freshGrad: (s.profile?.years ?? 1) < 1 || !draft.master.sections.experiences.length, offered: [], asked: 0, answered: 0, skipped: 0,
+          suggestionsAccepted: 0, endedEarly: false, attempts: 0 };
+        event('interview_started'); await advanceInterview(draft.master); return;
+      }
+      s.master.interviewDone = true;
+      updateDraft(draft.master);
+    }
     s.master.status = 'building';
     const built = await service('buildMaster', () => services.buildMaster({ pool: 'paid', dataClass,
       years: s.profileConfirmedAtMs !== null ? s.profile?.years ?? null : null,
@@ -425,10 +571,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0 };
       delete s.master.offered;
       if (!s.master.contactChecked && built.missingContact?.length) {
-        s.master.contactRequest = { missing: built.missingContact, attempts: 0, document: built.document };
+        s.master.contactRequest = { missing: built.missingContact, attempts: 0, document: built.document,
+          ...(built.missingCore?.length ? { missingCore: built.missingCore } : {}) };
         reply(copy.masterContactAsk(built.missingContact)); return;
       }
       s.master.contactChecked = true;
+      if (built.missingCore?.length) event('master_thin', { missing: built.missingCore });
       result.replies.push({ kind: 'document', ...built.document, masterReview: { version: built.version, hash: built.hash }, caption: copy.MASTER_CAPTION });
       reply(copy.MASTER_REVIEW); event('master_sent', { version: built.version, hash: built.hash });
     } else if (built.error === 'master_pdf_gate') { await handoff('master_pdf_gate');
@@ -449,12 +597,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (approved && 'error' in approved) { reply(copy.DAILY_REPLY_RETRY); return; }
     if (approved && (s.master === null || s.master.hash === approved.hash && s.master.version === approved.version)) {
       s.master = { status: 'approved', hash: approved.hash, version: approved.version,
-        editRounds: s.master?.editRounds ?? 0, failures: 0 };
+        editRounds: s.master?.editRounds ?? 0, failures: 0, ...(s.master?.interviewDone ? { interviewDone: true } : {}) };
       s.cvSource = null;
       go('active'); if (!silent) reply(await doneCopy());
     } else await sendMaster();
   }
   async function masterAnswer(text: string): Promise<void> {
+    if (s.master?.interview) { await interviewAnswer(text); return; }
     if (s.master?.status === 'failed' || !s.master) { await sendMaster(); return; }
     if (s.master.contactRequest) {
       const request = s.master.contactRequest;
@@ -468,6 +617,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (edited.ok) {
           s.master.hash = edited.hash; s.master.version = edited.version; delete s.master.offered;
           request.document = edited.document; request.attempts = 0;
+          if (edited.missingCore) request.missingCore = edited.missingCore;
           request.missing = request.missing.filter(kind => !supplied.includes(kind));
           if (request.missing.length) { reply(copy.masterContactAsk(request.missing)); return; }
         } else request.attempts++;
@@ -476,6 +626,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!skip && request.missing.length) reply(copy.MASTER_CONTACT_FALLBACK);
       s.master.contactChecked = true; delete s.master.contactRequest;
       s.master.status = 'awaiting';
+      if (request.missingCore?.length) event('master_thin', { missing: request.missingCore });
       result.replies.push({ kind: 'document', ...request.document, masterReview: { version: s.master.version!, hash: s.master.hash! }, caption: copy.MASTER_CAPTION });
       reply(copy.MASTER_REVIEW); event('master_sent', { version: s.master.version!, hash: s.master.hash! }); return;
     }
@@ -522,6 +673,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.master = { ...s.master, status: edited.languageAsk ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash, editRounds: s.master.editRounds + 1, failures: 0 };
       delete s.master.pendingAdd;
       delete s.master.offered;
+      if (edited.missingCore?.length) event('master_thin', { missing: edited.missingCore });
       result.replies.push({ kind: 'document', ...edited.document, masterReview: { version: edited.version, hash: edited.hash }, caption: [copy.MASTER_CAPTION, edited.changes].filter(Boolean).join('\n') });
       reply(edited.languageAsk ?? copy.MASTER_REVIEW); event('master_edited', { version: edited.version, hash: edited.hash }); return;
     }
@@ -530,7 +682,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!s.master.hash) { await sendMaster(); return; }
       const offered = s.master.offered;
       if (offered && (offered.hash !== s.master.hash || offered.version !== s.master.version)) { await sendMaster(); return; }
-      if (!offered || now <= offered.sentAtMs) {
+      if (!offered || offered.interviewQuestion || now <= offered.sentAtMs) {
         reply(copy.MASTER_APPROVAL_WAITING); return;
       }
       // Offers recorded before message references existed cannot be compared; they keep the time/hash binding.
@@ -720,7 +872,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   if (input.kind === 'master_reminder') {
     if (masterReminderSkipReason(s) === null && !s.master?.contactRequest && s.master?.hash === input.hash && s.master.version === input.version) {
-      reply(copy.MASTER_APPROVAL_REMINDER);
+      if (s.master.interview) {
+        if (!s.master.interview.reminderSent && !await service('interviewReminded', () => services.interviewReminded?.() ?? false, true)) {
+          s.master.interview.reminderSent = true; reply(stagePrompt());
+        }
+      } else reply(copy.MASTER_APPROVAL_REMINDER);
     }
     return finish();
   }
@@ -792,7 +948,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (reason === 'subscribe') event('subscribe_requested');
   }
   async function interceptCvRequest(text: string): Promise<boolean> {
-    if (s.stage !== 'cv_review' || text.trim().length >= 120) return false;
+    if (s.master?.interview || s.stage !== 'cv_review' || text.trim().length >= 120) return false;
     if (grammar.cvEditRequest(text) || grammar.addIntentOnly(text)) return false;
     const intent = grammar.routingIntent(text);
     return intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent) ? route(intent) : false;
@@ -813,7 +969,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'active') s.activeHelpAtMs = now;
       return say([line, stagePrompt()].filter(Boolean).join('\n'));
     };
-    if ((s.stage === 'active' || s.stage === 'cv_review') && grammar.stripExperienceReorder(text).reordered) {
+    if (!s.master?.interview && (s.stage === 'active' || s.stage === 'cv_review') && grammar.stripExperienceReorder(text).reordered) {
       const rest = grammar.stripExperienceReorder(text).rest;
       if (!rest) return contextual(copy.MASTER_EXPERIENCE_ORDER);
       reply(copy.MASTER_EXPERIENCE_ORDER);
@@ -843,7 +999,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (grammar.gmailDisconnectRequest(text)) return say(copy.GMAIL_UNAVAILABLE);
     const intent = text.trim().length < 160 ? grammar.paywallIntent(text) : null;
-    if (s.stage === 'onboarding' && grammar.onboardingStatusQuestion(text)) return contextual(copy.ONBOARDING_STATUS);
+    if ((s.stage === 'onboarding' || s.stage === 'cv_review' && s.master?.interview) && grammar.onboardingStatusQuestion(text)) return contextual(copy.ONBOARDING_STATUS);
     if (intent === 'price') {
       s.awaiting = null;
       const price = await service('priceTextAr', () => services.priceTextAr(s.profile?.track ?? null), null);
@@ -858,7 +1014,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // Before onboarding free text or masterAnswer: this is never an employer, CV fact or correction,
       // even while the master is editing/failed. Keep that state and repeat the approval prompt.
       if (s.stage === 'onboarding' || s.stage === 'cv_review') {
-        return say(await jobsSchedule() + '\n' + (s.stage === 'cv_review' ? copy.MASTER_REVIEW : stagePrompt()));
+        return say(await jobsSchedule() + '\n' + (s.stage === 'cv_review' && !s.master?.interview ? copy.MASTER_REVIEW : stagePrompt()));
       }
       return contextual(copy.JOBS_HELP + '\n' + (entitled() ? copy.PAID_NEXT_STEPS : copy.HOW_IT_WORKS));
     }
@@ -869,6 +1025,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'paywall' && intent === 'how') { s.awaiting = 'pitch'; return say(jobs + copy.HOW_IT_WORKS); }
       return contextual(jobs + copy.HOW_IT_WORKS);
     }
+    if (s.master?.interview) return false;
     const add = grammar.addIntentOnly(text) ?? grammar.bareSectionIntentOnly(text), editOnly = grammar.correctionIntentOnly(text);
     if (add || editOnly) {
       if (s.stage === 'active' || s.stage === 'cv_review') {
@@ -935,7 +1092,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       return finish();
     }
   }
-  if (handleControl(m.text)) return finish();
+  if (!(s.master?.interview && grammar.interviewEnd(m.text)) && handleControl(m.text)) return finish();
   const wasPaywall = s.stage === 'paywall';
   // Repair stale entitlement stages without consuming the customer's text or losing control barriers.
   if (s.owner === 'sanad' && !['stopped', 'erased'].includes(s.stage)) {

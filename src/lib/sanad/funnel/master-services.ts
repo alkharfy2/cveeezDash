@@ -1,5 +1,7 @@
 import { extractMasterCv } from '../cv/extract-master';
-import { applyMasterCorrection } from '../cv/correct-master';
+import { missingCore } from '../cv/gaps';
+import { suggestMaster } from '../cv/suggest';
+import { applyInterviewCorrection, applyMasterCorrection } from '../cv/correct-master';
 import { finishMaster } from '../cv/master';
 import { checkCvPdf, presetLabels } from '../cv/pdf-gate';
 import { expectedPrintedStrings, expectedPrintedIdentifiers } from '../cv/validate-cv';
@@ -14,17 +16,18 @@ import { isSyntheticFixtureText } from './fixtures';
 import { MASTER_CAPTION } from './copy';
 import { sanadLog } from '../redact';
 import type { FunnelServicesContext } from './services';
-import { FUNNEL_LIMITS, type FunnelServices, type FunnelState, type MasterReplyOutcome } from './types';
+import type { Conversation } from './store';
+import { FUNNEL_LIMITS, type FunnelServices, type FunnelState, type MasterReplyOutcome, type MasterDraftOutcome } from './types';
 
 export type MasterRenderer = (master: MasterCv, opts: { lang: 'ar' | 'en'; years: number | null; nowMs: number }) =>
   Promise<{ pdf: Uint8Array; pages: number }>;
 
 /** `extraction` is a thunk: paid providers are built only when a master call actually needs a model. */
 export function masterServices(ctx: FunnelServicesContext, extractionDeps: () => ExtractDeps):
-Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'masterApproved'> {
+Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'masterApproved' | 'buildMasterDraft' | 'correctMasterDraft' | 'readMasterDraft' | 'renderCurrent' | 'suggestMaster' | 'interviewReminded'> {
   const { db, convId, subjectId, nowMs, blobStore } = ctx;
   const state = async () => (await db.collection('sanad_conversations').doc(convId).get()).data()?.state as FunnelState | undefined;
-  const failed = (error: string): MasterReplyOutcome => ({ ok: false,
+  const failed = (error: string): Extract<MasterReplyOutcome, { ok: false }> => ({ ok: false,
     error: error === 'missing_item' || error === 'ambiguous_target' || error === 'budget_exhausted' || error === 'invalid_output' ? error : 'unavailable' });
   async function document(doc: MasterDoc, years: number | null): Promise<MasterReplyOutcome> {
     if (doc.subjectId !== subjectId) return failed('unavailable');
@@ -53,38 +56,76 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     }
     // The engine asks for these once, before the first approval offer (owner decision Dec 9).
     const missingContact = (['email', 'phone'] as const).filter(kind => !doc.current.sections.contact[kind]);
-    return { ok: true, version: doc.current.version, hash: doc.current.hash,
+    return { ok: true, version: doc.current.version, hash: doc.current.hash, missingCore: missingCore(doc.current),
       document: { fileId: doc.pdf!.fileId, fileName: 'Sanad-CV.pdf', mimeType: 'application/pdf', caption: MASTER_CAPTION },
       ...(missingContact.length ? { missingContact } : {}) };
   }
-  return {
-    async buildMaster({ dataClass, source, years: confirmedYears }) {
-      const s = await state(), old = await readMaster(db, convId);
-      const years = confirmedYears !== undefined ? confirmedYears : s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null;
-      // Re-send the authoritative version on a stale approval or failed first PDF render.
-      // The latter already saved the replayed content, but has not offered its hash yet.
-      if (!source && old?.subjectId === subjectId && (s?.master?.hash || (s?.master?.status === 'failed' && !old.pdf))) return document(old, years);
-      const parts = source ?? s?.cvSource;
-      if (!parts?.length) return { ok: false, error: 'no_source' };
-      const publicFixture = s?.synthetic && parts.every(p => p.kind === 'text' && p.text && isSyntheticFixtureText(p.text));
-      const extracted = await extractMasterCv(extractionDeps(), parts, { dataClass: dataClass === 'public' && publicFixture ? 'public' : 'customer' });
-      if (!extracted.ok) return failed(extracted.error);
-      let master = extracted.master;
-      // A saved first extraction is the replay marker, even if PDF rendering later fails.
-      // Never replay into a replacement upload, a rebuild, or an already edited master.
-      if (!old && !s?.master?.version && !s?.master?.editRounds) {
-        for (const text of (s?.profileCorrections ?? []).slice(0, FUNNEL_LIMITS.maxEditRounds)) {
-          try {
-            const replay = await applyMasterCorrection(extractionDeps(), master, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { dataClass: 'customer' });
-            if (replay.ok) master = replay.master;
-          } catch { /* Best effort only; no customer text or provider errors are logged. */ }
-        }
+  async function build({ dataClass, source, years: confirmedYears }: Parameters<FunnelServices['buildMaster']>[0], draft = false): Promise<MasterReplyOutcome | MasterDraftOutcome> {
+    const conversation = (await db.collection('sanad_conversations').doc(convId).get()).data() as Conversation | undefined;
+    const s = conversation?.state, stored = await readMaster(db, convId);
+    const old = stored && stored.subjectId !== subjectId && conversation?.subjectId === subjectId
+      && conversation.revokedSubjects?.includes(stored.subjectId) ? null : stored;
+    if (draft && old) return old.subjectId === subjectId ? { ok: true, master: old.current,
+      eligible: old.interviewDraft === true && !s?.master?.version } : failed('unavailable');
+    const years = confirmedYears !== undefined ? confirmedYears : s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null;
+    // Re-send the authoritative version on a stale approval or failed first PDF render.
+    // The latter already saved the replayed content, but has not offered its hash yet.
+    if (!source && old?.subjectId === subjectId && (s?.master?.hash || (s?.master?.status === 'failed' && !old.pdf))) return document(old, years);
+    const parts = source ?? s?.cvSource;
+    if (!parts?.length) return { ok: false, error: 'no_source' };
+    const publicFixture = s?.synthetic && parts.every(p => p.kind === 'text' && p.text && isSyntheticFixtureText(p.text));
+    const extracted = await extractMasterCv(extractionDeps(), parts, { dataClass: dataClass === 'public' && publicFixture ? 'public' : 'customer' });
+    if (!extracted.ok) return failed(extracted.error);
+    let master = extracted.master;
+    // A saved first extraction is the replay marker, even if PDF rendering later fails.
+    // Never replay into a replacement upload, a rebuild, or an already edited master.
+    if (!old && !s?.master?.version && !s?.master?.editRounds) {
+      for (const text of (s?.profileCorrections ?? []).slice(0, FUNNEL_LIMITS.maxEditRounds)) {
+        try {
+          const replay = await applyMasterCorrection(extractionDeps(), master, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { dataClass: 'customer' });
+          if (replay.ok) master = replay.master;
+        } catch { /* Best effort only; no customer text or provider errors are logged. */ }
       }
-      // Replays are one atomic extracted version, not separately persisted versions.
-      master = finishMaster({ ...master, version: (old?.current.version ?? 0) + 1 });
-      const saved = await saveMasterVersion(db, convId, subjectId, master,
-        { expectedVersion: old?.current.version ?? null, nowMs, origin: 'extracted' });
-      return saved.ok ? document(saved.doc, years) : failed(saved.error);
+    }
+    // Replays are one atomic extracted version, not separately persisted versions.
+    master = finishMaster({ ...master, version: (old?.current.version ?? 0) + 1 });
+    const saved = await saveMasterVersion(db, convId, subjectId, master,
+      { expectedVersion: old?.current.version ?? null, nowMs, origin: 'extracted', ...(draft ? { interviewDraft: true } : {}) });
+    return saved.ok ? draft ? { ok: true, master: saved.doc.current, eligible: true } : document(saved.doc, years) : failed(saved.error);
+  }
+  return {
+    async buildMaster(opts) {
+      const r = await build(opts);
+      return r.ok && 'master' in r ? failed('unavailable') : r;
+    },
+    async buildMasterDraft(opts) {
+      const r = await build({ ...opts, pool: 'paid' }, true);
+      return r.ok && !('master' in r) ? failed('unavailable') : r;
+    },
+    async readMasterDraft() {
+      const doc = await readMaster(db, convId);
+      return doc?.subjectId === subjectId ? { ok: true, master: doc.current } : failed('unavailable');
+    },
+    async correctMasterDraft(input) {
+      const old = await readMaster(db, convId);
+      if (!old || old.subjectId !== subjectId) return failed('unavailable');
+      if (old.sourceInboundId === input.inboundId) return { ok: true, master: old.current };
+      const r = await applyInterviewCorrection(extractionDeps(), old.current, input);
+      if (!r.ok) return failed(r.error);
+      const saved = await saveMasterVersion(db, convId, subjectId, r.master, { expectedVersion: old.current.version,
+        nowMs, origin: input.approvedLines ? 'customer_approved' : 'customer_edit', inboundId: input.inboundId, interviewDraft: true });
+      return saved.ok ? { ok: true, master: saved.doc.current } : failed(saved.error);
+    },
+    async suggestMaster(gap, years) {
+      const old = await readMaster(db, convId);
+      return old?.subjectId === subjectId ? suggestMaster(extractionDeps(), old.current, gap, years) : null;
+    },
+    async interviewReminded() {
+      return !(await db.collection('sanad_master_reminders').where('convId', '==', convId).limit(1).get()).empty;
+    },
+    async renderCurrent() {
+      const old = await readMaster(db, convId), s = await state();
+      return old?.subjectId === subjectId ? document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null) : failed('unavailable');
     },
     async correctMaster({ text, inboundId }) {
       const old = await readMaster(db, convId), s = await state();

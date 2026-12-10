@@ -1,5 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
+import { printedFieldText } from '../sanad/cv/selection-to-cv';
 import { ProfileSchema } from '../cv-v2/schema/profile';
 import { DocumentSchema } from '../cv-v2/schema/document';
 import { masterToCvV2, maxPagesFor, printedFields, MASTER_PRESET } from '../sanad/cv/render-master';
@@ -49,7 +50,7 @@ async function main() {
       }
       assert.deepEqual(document.profile, profile);
       // Skills print as one plain-text paragraph (no pills that clip); links keep their own custom block.
-      assert.equal(document.blocks.filter(b => b.type === 'custom-text').length, (master.sections.contact.links.length ? 1 : 0) + 1);
+      assert.equal(document.blocks.filter(b => b.type === 'custom-text').length, (master.sections.contact.links.length ? 1 : 0) + 2);
       assert(!document.blocks.some(b => b.type === 'skills'), 'no pill skills block');
       const skills = document.blocks.find(b => b.id === 'master-skills')!;
       assert.equal(skills.customContent?.[lang], master.sections.skills.map(id => master.clauses.find(c => c.id === id)!.text).join(lang === 'ar' ? '، ' : ', '));
@@ -58,7 +59,7 @@ async function main() {
       assert.equal(new Set(fields.map(f => f.path)).size, fields.length);
       assert.deepEqual(new Set(fields.flatMap(f => f.clauseIds)), new Set(master.clauses.map(c => c.id)), 'all clauses mapped');
       for (const entry of fields) {
-        const expected = entry.clauseIds.map(id => master.clauses.find(c => c.id === id)!.text).join(entry.separator);
+        const expected = printedFieldText(entry, id => master.clauses.find(c => c.id === id)!.text);
         assert.equal(atPath({ profile, document }, entry.path), expected, entry.path);
       }
       for (const [index, edu] of master.sections.education.entries()) {
@@ -105,7 +106,7 @@ async function main() {
     const mapping = masterToCvV2(withActivities.master, { lang, years: null });
     const index = mapping.document.blocks.findIndex(b => b.id === 'master-activities');
     assert.equal(mapping.document.blocks[index].type, 'volunteer');
-    assert.equal(mapping.document.blocks[index - 1].id, 'master-courses');
+    assert.equal(mapping.document.blocks[index - 1].type, 'projects');
     assert.equal(mapping.document.blocks[index].style.customTitle?.[lang], ACTIVITIES_TITLE[lang]);
     assert.equal(mapping.profile.volunteer[0].role[lang], 'Synthetic Student Ambassador — Imaginary Campus Club — 2023');
     const html = await buildCvHtml({ ...mapping, ...htmlOpts });

@@ -508,3 +508,14 @@ export function stripExperienceReorder(text: string): { rest: string; reordered:
     .replace(/^[\s،,؛;]+|[\s،,؛;]+$/gu, '').trim();
   return { rest, reordered: stripped !== text };
 }
+
+export const interviewEnd = (text: string): boolean => ['كفاية كده', 'مش عايز أكمل', 'مش عاوز أكمل', 'ابعت الـ CV', 'ابعت ال CV', 'ابعت CV']
+  .map(normalizeLoose).includes(normalizeLoose(stripInvisibleMarks(text).replace(trailingDecoration, '')));
+export const interviewSkip = (text: string): boolean => ['تخطي', 'تخطى'].map(normalizeLoose).includes(commandText(text));
+export function suggestionReply(text: string): 1 | 2 | 3 | null {
+  const value = commandText(text);
+  // Words as well as digits: «تمام» / «عدل» / «شيلهم» answer the three-option menu.
+  return ['1', '1 تمام', 'تمام', 'موافق', 'اه', 'ايوه', 'حطها', 'حطهم', 'ok'].map(normalizeText).includes(value) ? 1
+    : ['2', '2 عدّل', 'عدل', 'عدّل', 'هعدل'].map(normalizeText).includes(value) ? 2
+    : ['3', '3 شيلهم', 'شيلهم', 'شيلها', 'لا', 'لأ', 'مش عايزها', 'مش عايزهم'].map(normalizeText).includes(value) ? 3 : null;
+}

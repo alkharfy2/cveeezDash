@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import type { Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import type { FunnelState } from '../funnel/types';
 import type { Allocation } from '../alloc/types';
@@ -25,7 +26,7 @@ export function autopilotOfferEligible(s: FunnelState, opts: { enabled: boolean;
 /** Approvals survive erasure; their tailored record, like J-T4, supplies the current subject fence. */
 export async function autopilotExtras(db: Firestore, convId: string, conv: Conversation, opts: { enabled: boolean; weekly: boolean; nowMs: number }): Promise<{ extras: string[]; offers: ('autopilot')[] }> {
   const empty = { extras: [] as string[], offers: [] as ('autopilot')[] };
-  if (!autopilotOfferEligible(conv.state, { ...opts, approvals: 5 }) || conv.purge) return empty;
+  if (!autopilotOfferEligible(conv.state, { ...opts, approvals: 5 }) || erasureActive(conv.state, conv.purge)) return empty;
   const subscription = (await db.doc(`sanad_subscriptions/${convId}`).get()).data();
   if (subscription?.status !== 'active' || subscription.endsAtMs == null || subscription.endsAtMs <= opts.nowMs || subscription.expiredAtMs != null) return empty;
   const vacancies = new Set<string>();

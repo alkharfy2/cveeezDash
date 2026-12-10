@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import { randomUUID } from 'node:crypto';
 import { FieldPath } from 'firebase-admin/firestore';
 import { liveDeliveryEnabled, readSanadRuntimeFresh } from '../config';
@@ -40,8 +41,8 @@ export async function runSystemHandoffReturns(deps: Omit<GatewayActionDeps, 'run
         if (!s.convId) continue; // Legacy/unbound inventory is never claimed automatically.
         const c = (await deps.db.doc(`sanad_conversations/${s.convId}`).get()).data();
         const sub = (await deps.db.doc(`sanad_subscriptions/${s.convId}`).get()).data();
-        if (!c || c.transport !== 'gateway' || c.purge || c.gateway?.conversationId !== row.id || sub?.test === true
-          || c.state?.erasureRequestedAtMs != null || c.state?.stoppedAtMs != null
+        if (!c || c.transport !== 'gateway' || erasureActive(c.state, c.purge) || c.gateway?.conversationId !== row.id || sub?.test === true
+          || c.state?.stoppedAtMs != null
           || await readCustomerKill(deps.db, s.convId)) continue;
         try {
           await performGatewayAction({ ...deps, runtimeFresh: () => readSanadRuntimeFresh(deps.env, deps.db) }, {

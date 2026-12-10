@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import { randomUUID } from 'node:crypto';
 import { FieldPath } from 'firebase-admin/firestore';
 import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
@@ -60,7 +61,7 @@ export async function runGmailHealth(deps: GmailHealthDeps, opts: {
             const s = row.data();
             if (s.test === true || s.transport === 'sim' || !(s.endsAtMs > now()) || s.expiredAtMs != null) continue;
             const c = (await db.doc(`sanad_conversations/${row.id}`).get()).data() as Conversation | undefined;
-            if (!c || c.transport === 'sim' || c.purge || gmailConnectSkipReason(c.state) || c.state.applyConsent?.decision !== 'granted'
+            if (!c || c.transport === 'sim' || erasureActive(c.state, c.purge) || gmailConnectSkipReason(c.state) || c.state.applyConsent?.decision !== 'granted'
               || await readCustomerKill(db, row.id)) continue;
             const grantRef = db.doc(`${OAUTH.tokens}/${row.id}`);
             const grant = await db.runTransaction(async tx => {

@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { mock } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { FieldPath, getFirestore, Timestamp, type DocumentReference } from 'firebase-admin/firestore';
+import { gatewayErasureActive } from '../sanad/gateway/ownership';
+import { erasureActive } from '../sanad/funnel/erasure';
 import { runSanadPurge } from '../sanad/funnel/purge';
 import { SANAD_DATA_INVENTORY } from '../sanad/safety/data-inventory';
 import { dailyFixture } from './sanad-daily-fixtures';
@@ -132,6 +134,19 @@ async function main() {
     const fresh = await f.offer(), waitRef = db.doc(`sanad_waitlist/${fresh.convId}`);
     await waitRef.set({ convId: fresh.convId, atMs: before, status: 'waiting' });
     assert.equal((await f.send(fresh, 'امسح بياناتي', requestAt)).status, 'ok');
+    const gatewayRef = db.doc(`gateway_conversations/${fresh.gatewayId}`);
+    await gatewayRef.update({ 'sanad.erasureInputSeq': 17 });
+    const barriers = (await gatewayRef.get()).data()!.sanad;
+    assert(gatewayErasureActive(barriers));
+    assert.equal((await f.send(fresh, 'بدور على شغل', requestAt + 10)).status, 'ok');
+    const consented = await f.send(fresh, 'موافق', requestAt + 20);
+    assert.equal(consented.status, 'ok'); if (consented.status !== 'ok') throw new Error('Fresh consent failed');
+    assert.equal(consented.state.freshStartAtMs, requestAt + 20); assert.equal(erasureActive(consented.state), false);
+    const gatewayFresh = (await gatewayRef.get()).data()!.sanad;
+    assert.equal(gatewayFresh.freshStartAtMs, consented.state.freshStartAtMs);
+    assert.equal(gatewayFresh.erasureRequestedAtMs, barriers.erasureRequestedAtMs);
+    assert.equal(gatewayFresh.erasureInboundAtMs, barriers.erasureInboundAtMs);
+    assert.equal(gatewayFresh.erasureInputSeq, 17); assert.equal(gatewayErasureActive(gatewayFresh), false);
     const proto = Object.getPrototypeOf(waitRef) as DocumentReference, originalGet = proto.get;
     let raced = false;
     const spy = mock.method(proto, 'get', async function (this: DocumentReference) {
@@ -148,6 +163,12 @@ async function main() {
       assert.equal(racedPurge.errors, 0); assert.equal(racedPurge.erasure, 1); assert.equal(raced, true);
     } finally { spy.mock.restore(); }
     assert.equal((await waitRef.get()).data()?.atMs, requestAt + 1);
+    assert.equal((await fresh.ref.get()).data()?.state.erasureRequestedAtMs, requestAt);
+    assert.equal((await fresh.ref.get()).data()?.state.freshStartAtMs, requestAt + 20);
+    assert.equal((await f.send(fresh, 'امسح بياناتي', requestAt + 86_400_001)).status, 'ok');
+    assert(gatewayErasureActive((await gatewayRef.get()).data()!.sanad));
+    assert(erasureActive((await fresh.ref.get()).data()!.state));
+    console.log('✓ fresh consent persists at both levels, retains stale-input fences and a second erasure blocks again');
     console.log('✓ erasure preserves a waitlist re-add between the cutoff read and delete');
   } finally { await deleteApp(app); }
 }

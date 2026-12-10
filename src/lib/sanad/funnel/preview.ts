@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { BudgetCaps, BudgetPool } from '../budget/ledger';
 import { isValidApplyUrl } from '../jobs/checks';
 import { collectSeed } from '../jobs/collect';
-import { SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
+import { CLASSIFICATION_ONLY_ROLE_IDS, SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
 import { COL } from '../jobs/store';
 import { loadRecentMatchJobs } from '../match/pool';
 import { loadMatchPolicy } from '../match/policy';
@@ -54,14 +54,15 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   };
   let ranked = await rank();
   let searchedPairs = 0;
-  let cacheOnly = !deps.search;
+  const searchRoles = profile.roleIds.filter(id => !CLASSIFICATION_ONLY_ROLE_IDS.includes(id));
+  let cacheOnly = !deps.search || searchRoles.length === 0;
   const cityId = SANAD_SEARCH_CITY_IDS.find((id) => id === profile.city.metro);
-  if (ranked.length < 3 && deps.search && cityId) {
+  if (ranked.length < 3 && deps.search && cityId && searchRoles.length > 0) {
     try {
       const summary = await collectSeed({
         db, nowMs, apiKeys: deps.search.apiKeys, baseUrl: deps.search.baseUrl, fetchImpl: deps.search.fetchImpl,
         caps: deps.search.caps, deadlineMs: deps.search.deadlineMs, pool: deps.pool,
-        seed: profile.roleIds.map((roleId) => ({ roleId, cityId })), window: 'today', owner: `preview-${nowMs}`,
+        seed: searchRoles.map((roleId) => ({ roleId, cityId })), window: 'today', owner: `preview-${nowMs}`,
       });
       searchedPairs = summary.fetched;
       cacheOnly = ['budget', 'provider_quota', 'provider_quota_unknown', 'quota_or_auth'].some((s) => s === summary.stoppedBy);

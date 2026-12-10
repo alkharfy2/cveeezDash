@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import type { Conversation } from '../funnel/store';
@@ -21,7 +22,7 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
   // A customer's withdrawal must survive a temporarily disabled daily loop. One conversation read either way.
   const convRef = db.doc(`sanad_conversations/${convId}`), conv = (await convRef.get()).data() as Conversation | undefined;
   if (!config.enabled && !grammar.autopilotStop(text) && conv?.transport !== 'sim') return null;
-  if (!conv || conv.purge || digestSkipReason(conv.state)) return null;
+  if (!conv || erasureActive(conv.state, conv.purge) || digestSkipReason(conv.state)) return null;
   if (config.statusPageEnabled && grammar.statusLinkRequest(text)) {
     const url = await issueStatusLink(db, convId, { env: opts.env, nowMs: opts.nowMs });
     return url ? `ده رابط حالتك، شغّال لمدة 7 أيام وبيعرِض وظايفك بس. ابعت «رابط جديد» علشان تستبدله:\n${url}`

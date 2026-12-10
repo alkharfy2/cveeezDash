@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import { randomUUID } from 'node:crypto';
 import { FieldPath } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
@@ -65,7 +66,7 @@ export async function runDailyWatchdogs(deps: WatchdogDeps, opts: {
           });
           const conversations = active.length ? await deps.db.getAll(...active.map(row => deps.db.doc(`sanad_conversations/${row.id}`)), {
             fieldMask: ['transport', 'purge', 'subjectId', 'state.owner', 'state.stage', 'state.master.status',
-              'state.erasureRequestedAtMs', 'state.stoppedAtMs', 'state.expiredAtMs', 'state.handoff', 'state.paid', 'state.consent'],
+              'state.erasureRequestedAtMs', 'state.freshStartAtMs', 'state.stoppedAtMs', 'state.expiredAtMs', 'state.handoff', 'state.paid', 'state.consent'],
           }) : [];
           const killed = await readCustomerKills(deps.db, active.map(row => row.id));
           const next: Pass = { ...state, reasons: { ...state.reasons }, after: page.docs.at(-1)?.id ?? state.after };
@@ -73,7 +74,7 @@ export async function runDailyWatchdogs(deps: WatchdogDeps, opts: {
           for (let start = 0; start < active.length; start += 5) await Promise.all(active.slice(start, start + 5).map(async (row, offset) => {
             const i = start + offset;
             const c = conversations[i].data() as Conversation | undefined;
-            if (!c || c.transport === 'sim' || c.purge || killed.has(row.id) || digestSkipReason(c.state)) return;
+            if (!c || c.transport === 'sim' || erasureActive(c.state, c.purge) || killed.has(row.id) || digestSkipReason(c.state)) return;
             if (kind === 'zero_allocations') {
               if (c.state.master?.status !== 'approved') return;
               const allocations = await deps.db.collection('sanad_allocations').where('convId', '==', row.id)

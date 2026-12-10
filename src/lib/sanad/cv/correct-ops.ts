@@ -290,7 +290,7 @@ function slotLanguage(master: MasterCv, section: string, kind: ClauseKind, after
   return langs.size === 1 ? [...langs][0] : null;
 }
 /** Atomic on a detached master: callers discard it on any invalid operation. */
-export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correction: string, changes: string[] = [], asks: CorrectionLanguageAsk[] = [], propagated: string[] = []): boolean {
+export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correction: string, changes: string[] = [], asks: CorrectionLanguageAsk[] = [], propagated: string[] = [], deferTranslation = false): boolean {
   if (ops.length > 20) return false;
   master.sections.activities ??= [];
   if (!correctionTargetsBound(master, ops, correction)) return false;
@@ -303,7 +303,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
   const owners = correctionOwners(master, correction);
   const originalSlots = clauseSlots(master.sections);
   function value(text: string, kind: ClauseKind, lang: ClauseLang | null) {
-    if (!lang || !correctionLanguageMismatch(text, lang, kind)) return { text, check: (t: string) => check(t, kind) };
+    if (deferTranslation || !lang || !correctionLanguageMismatch(text, lang, kind)) return { text, check: (t: string) => check(t, kind) };
     const converted = convertCorrectionValue(text, lang);
     const derived = convertedValueChecker(text, lang, t => check(t, kind));
     if (converted && derived(converted)) return { text: converted, check: derived };
@@ -380,7 +380,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     changes.push(`+ ${clause.text}`);
     const ids = [...slot.ids]; ids.splice(afterIndex + 1, 0, clause.id); slot.set(ids); master.clauses.push(clause);
   }
-  for (const replacement of replacements) {
+  for (const replacement of deferTranslation ? [] : replacements) {
     // Experience durations can repeat in prose, even though their source is a date slot.
     const phraseSource = isProse(replacement.old.kind) || replacement.old.kind === 'exp_dates';
     if (phraseSource && normalizeVerbatim(replacement.old.text).split(' ').length < 2) continue;
@@ -404,7 +404,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       const next = value(replacement.text, old.kind, isLangNeutral(old) ? null : old.lang);
       if (!next) continue;
       const text = phraseSource ? replaceCorrectionOccurrences(old.text, replacement.old.text, next.text) : next.text;
-      const clause = makeClause(old.id, old.kind, text, 'customer_edit', () => old.verbatim === true && replacement.verbatim === true && next.check(next.text) === true);
+      const clause = makeClause(old.id, old.kind, text, 'customer_edit', () => (old.verbatim === true || old.origin === 'customer_approved') && replacement.verbatim === true && next.check(next.text) === true);
       if (!clause) return false;
       master.clauses[i] = clause;
       const change = `${old.text} → ${clause.text}`;

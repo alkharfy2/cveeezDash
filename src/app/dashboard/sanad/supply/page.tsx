@@ -50,7 +50,7 @@ interface Posting {
 const LABEL: Record<string, string> = {
   jsearch: 'JSearch', serpapi: 'SerpApi', telegram: 'Telegram', apify: 'Apify',
   wuzzuf: 'Wuzzuf', bayt: 'Bayt', tanqeeb: 'تنقيب', linkedin: 'LinkedIn', indeed: 'Indeed', forward: 'إعادة توجيه',
-  // Every canonical role (25), so a new role never shows as its raw id; the short labels below override.
+  // Every canonical role, so a new role never shows as its raw id; the short labels below override.
   ...ROLE_LABEL_AR,
   accounting: 'محاسبة', engineering: 'هندسة', other: 'أخرى',
   acc_general: 'محاسب', acc_cost: 'محاسب تكاليف', acc_audit: 'مراجع', eng_civil: 'مهندس مدني', eng_architect: 'معماري',
@@ -141,7 +141,7 @@ export default function SanadSupplyPage() {
   const [running, setRunning] = useState(false);
   const [runNote, setRunNote] = useState<string | null>(null);
   const runNow = async () => {
-    if (!window.confirm('تشغيل التجميع دلوقتي؟\nأول تشغيل في اليوم بيصرف لحد 20 طلب من حصة JSearch، وأي تشغيل تاني في نفس اليوم ببلاش (البحث متخزّن). مفيش أي رسالة بتتبعت لحد.')) return;
+    if (!window.confirm('تشغيل التجميع دلوقتي؟\nأول تشغيل في اليوم بيصرف لحد 24 طلب من حصة JSearch، وأي تشغيل تاني في نفس اليوم ببلاش (البحث متخزّن). مفيش أي رسالة بتتبعت لحد.')) return;
     setRunning(true);
     setRunNote('بيجمّع… ممكن ياخد لحد 4 دقايق');
     try {

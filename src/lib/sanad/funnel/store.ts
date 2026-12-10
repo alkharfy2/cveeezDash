@@ -1,3 +1,5 @@
+import { erasureActive } from './erasure';
+import { gatewayErasureActive } from '../gateway/ownership';
 import { Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
 import { initialFunnelState } from './engine';
@@ -157,7 +159,7 @@ export async function commitTurn(db: Firestore, input: {
       digestReason = !digest || digest.status !== 'built' ? 'unavailable'
         : !digestSubjectAvailable(digest, doc) ? 'erased' : digestSkipReason(doc.state)
           ?? (g && (g.sanad?.owner !== 'sanad' || g.optedOut || g.sanad?.stopped || g.sanad?.stopRequestedAtMs != null
-            || g.sanad?.stopInboundAtMs != null || g.sanad?.erasureRequestedAtMs != null || g.sanad?.erasureInboundAtMs != null) ? 'gateway_control' : null)
+            || g.sanad?.stopInboundAtMs != null || gatewayErasureActive(g.sanad)) ? 'gateway_control' : null)
           ?? (!digest.items.length && !digest.gmailReconnect ? (digest.awaitingTranslation ? 'awaiting_translation' : 'no_ready_items') : null);
       if (digestReason || !(input.replies?.length || input.transcript.some(e => e.dir === 'out'))) {
         digestReason ??= 'no_reply'; input.replies = []; input.transcript = [];
@@ -171,9 +173,9 @@ export async function commitTurn(db: Firestore, input: {
     if (summaryRef) {
       const g = gatewayDoc?.data();
       summaryReason = !summary || summary.status !== 'built' ? 'unavailable'
-        : doc.purge || summary.subjectId !== doc.subjectId ? 'erased' : digestSkipReason(doc.state)
+        : erasureActive(doc.state, doc.purge) || summary.subjectId !== doc.subjectId ? 'erased' : digestSkipReason(doc.state)
           ?? (g && (g.sanad?.owner !== 'sanad' || g.optedOut || g.sanad?.stopped || g.sanad?.stopRequestedAtMs != null
-            || g.sanad?.stopInboundAtMs != null || g.sanad?.erasureRequestedAtMs != null || g.sanad?.erasureInboundAtMs != null) ? 'gateway_control' : null)
+            || g.sanad?.stopInboundAtMs != null || gatewayErasureActive(g.sanad)) ? 'gateway_control' : null)
           ?? (!summaryHasContent(summary) ? 'nothing_to_say' : null);
       if (!summaryReason && summary?.offers?.includes('autopilot')) {
         const daily = await readDailyConfig(db, tx);
@@ -206,7 +208,7 @@ export async function commitTurn(db: Firestore, input: {
         && masterReminderCurrent(doc, storedMasterDoc(master.data()), subscription.data(), reminder, input.nowMs)
         && (doc.transport === 'sim' || (!!g && g.sanad?.owner === 'sanad' && !g.optedOut && !g.sanad?.stopped
           && g.sanad?.stopRequestedAtMs == null && g.sanad?.stopInboundAtMs == null
-          && g.sanad?.erasureRequestedAtMs == null && g.sanad?.erasureInboundAtMs == null
+          && !gatewayErasureActive(g.sanad)
           && (!dogfoodMode(input.reminderEnv) || isDogfoodConversation(g, input.reminderEnv))))
         && !!(input.replies?.length || input.transcript.some(e => e.dir === 'out'));
       if (!reminderAllowed) { input.replies = []; input.transcript = []; }
@@ -222,9 +224,9 @@ export async function commitTurn(db: Firestore, input: {
       const d = delayedDigest.data() as Digest | undefined;
       const g = gatewayDoc?.data();
       delayedAllowed = !old.exists && !!d && d.convId === input.convId && d.subjectId === doc.subjectId
-        && d.status === 'skipped' && d.reason === 'awaiting_translation' && !doc.purge && digestSkipReason(doc.state) === null
+        && d.status === 'skipped' && d.reason === 'awaiting_translation' && !erasureActive(doc.state, doc.purge) && digestSkipReason(doc.state) === null
         && !(g && (g.sanad?.owner !== 'sanad' || g.optedOut || g.sanad?.stopped || g.sanad?.stopRequestedAtMs != null
-          || g.sanad?.stopInboundAtMs != null || g.sanad?.erasureRequestedAtMs != null || g.sanad?.erasureInboundAtMs != null))
+          || g.sanad?.stopInboundAtMs != null || gatewayErasureActive(g.sanad)))
         && !!(input.replies?.length || input.transcript.some(e => e.dir === 'out'));
       if (!delayedAllowed) { input.replies = []; input.transcript = []; }
       input.state = doc.state;
@@ -259,6 +261,8 @@ export async function commitTurn(db: Firestore, input: {
       // Confirmed controls (including voice commands) need the same fences as direct gateway commands.
       const inboundAtMs = input.triggerAtMs ?? input.nowMs;
       sanad = { ...sanad, convId: input.convId, stage: input.state.stage,
+        ...(input.events.some(event => event.name === 'consent_granted') && input.state.freshStartAtMs != null
+          ? { freshStartAtMs: input.state.freshStartAtMs } : {}),
         ...(input.state.stage === 'stopped' ? { stopped: true } : {}),
         ...(control === 'stop' ? { stopRequestedAtMs: Math.max(sanad.stopRequestedAtMs ?? 0, input.nowMs),
           stopInboundAtMs: Math.max(sanad.stopInboundAtMs ?? 0, inboundAtMs) } : {}),

@@ -11,6 +11,8 @@ export const ROLE_LABEL_AR: Record<SanadRoleId, string> = {
   eng_electrical: 'مهندس كهربا', eng_site: 'مهندس موقع', eng_technical_office: 'مهندس مكتب فني', eng_sales: 'مهندس مبيعات',
   eng_mep: 'مهندس MEP', eng_planning: 'مهندس تخطيط', eng_qs: 'مهندس حصر كميات', eng_qaqc: 'مهندس جودة',
   eng_hse: 'مهندس سلامة وصحة مهنية', eng_maintenance: 'مهندس صيانة', eng_production: 'مهندس إنتاج', eng_project: 'مهندس مشروعات',
+  eng_agri: 'مهندس زراعي', eng_telecom: 'مهندس اتصالات', eng_interior: 'مهندس ديكور وتشطيبات',
+  eng_automation: 'مهندس ميكاترونكس وتحكم', eng_industrial: 'مهندس صناعي',
 };
 export const GOVERNORATE_LABEL_AR: Record<Governorate, string> = {
   cairo: 'القاهرة', giza: 'الجيزة', qalyubia: 'القليوبية', alexandria: 'إسكندرية', sharqia: 'الشرقية',

@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import { dailySimScope } from './sim-scope';
 import { randomUUID } from 'node:crypto';
 import { FieldPath, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
@@ -83,7 +84,7 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
         try {
           summary = { convId, subjectId: conv.subjectId, ymd, createdAtMs: now(), status: 'built',
             sent: [], unanswered: 0, kits: [], weekly: null, extras: [], offers: [] };
-          const skip = digestSkipReason(conv.state) ?? (conv.purge ? 'erased' : null);
+          const skip = digestSkipReason(conv.state) ?? (erasureActive(conv.state, conv.purge) ? 'erased' : null);
           if (skip) { summary.status = 'skipped'; summary.reason = skip; }
           else {
             const from = businessStartOfDayMsForYmd(weekStartYmd(ymd));
@@ -198,7 +199,7 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
             if (old.exists || lease.data()?.token !== token || lease.data()!.untilMs <= now() || !canStart() || !current.exists) return false;
             const publish: Summary = { ...built, extras: [...built.extras] };
             const latest = current.data() as Conversation;
-            const reason = latest.subjectId !== built.subjectId || latest.purge ? 'erased' : digestSkipReason(latest.state);
+            const reason = latest.subjectId !== built.subjectId || erasureActive(latest.state, latest.purge) ? 'erased' : digestSkipReason(latest.state);
             if (reason) { publish.status = 'skipped'; publish.reason = reason; publish.kits = []; }
             const gmail = publish.status === 'built' ? await claimableReconnect(db, tx, latest, convId, reconnectText) : null;
             const kitRows = publish.kits.length ? await tx.getAll(...publish.kits.map(k => db.doc(`sanad_allocations/${k.allocId}`))) : [];

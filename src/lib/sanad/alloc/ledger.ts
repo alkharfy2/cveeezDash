@@ -1,3 +1,5 @@
+import { gatewayErasureActive } from '../gateway/ownership';
+import { erasureActive } from '../funnel/erasure';
 import type { Firestore, Transaction, DocumentReference, DocumentSnapshot } from 'firebase-admin/firestore';
 import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
 import type { Subscription } from '../plans/types';
@@ -27,7 +29,7 @@ const allocRef = (db: Firestore, id: string) => db.doc(`${ALLOC_COL.allocations}
 const readAllocation = async (db: Firestore, tx: Transaction, id: string) => (await tx.get(allocRef(db, id))).data() as Allocation | undefined;
 const paying = (sub: Subscription | undefined, nowMs: number) => sub?.status === 'active' && sub.endsAtMs != null && sub.endsAtMs > nowMs && sub.expiredAtMs == null;
 const funnelAllows = (state: FunnelState | undefined) => state?.owner === 'sanad' && state.stage === 'active'
-  && state.stoppedAtMs == null && state.erasureRequestedAtMs == null;
+  && state.stoppedAtMs == null && !erasureActive(state);
 
 /** Five links are permitted; a sixth, a cycle or a missing endpoint is ambiguous. */
 type EmployerReader = { get(ref: DocumentReference): Promise<DocumentSnapshot> };
@@ -285,12 +287,12 @@ export async function markApproved(db: Firestore, applicationId: string, opts: {
     if (opts.convId !== undefined) {
       if (a.convId !== opts.convId) return refused('wrong_customer');
       const conv = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data();
-      if (!funnelAllows(conv?.state) || conv?.purge) return refused('funnel_paused');
+      if (!funnelAllows(conv?.state) || (conv && erasureActive(conv.state, conv.purge))) return refused('funnel_paused');
       if (opts.subjectId !== undefined && conv?.subjectId !== opts.subjectId) return refused('subject_changed');
       if (conv?.gateway) {
         const g = (await tx.get(db.doc(`gateway_conversations/${conv.gateway.conversationId}`))).data();
         if (g?.sanad?.owner !== 'sanad' || g.optedOut || g.sanad.stopped || g.sanad.stopRequestedAtMs != null
-          || g.sanad.stopInboundAtMs != null || g.sanad.erasureRequestedAtMs != null || g.sanad.erasureInboundAtMs != null) return refused('funnel_paused');
+          || g.sanad.stopInboundAtMs != null || gatewayErasureActive(g.sanad)) return refused('funnel_paused');
       }
     }
     if (opts.autopilotDigestId !== undefined) {
@@ -306,7 +308,7 @@ export async function markApproved(db: Firestore, applicationId: string, opts: {
       const simOnly = opts.simOnly === true && conv?.transport === 'sim';
       const includeSynthetic = simulatorJobScope(a.scope, conv?.transport);
       if (!jobVisible(vacancySnap.data(), includeSynthetic) || !jobVisible(postSnap.data(), includeSynthetic)) return refused('synthetic_excluded');
-      if (opts.mode !== 'autopilot' || !conv || conv.purge || !autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })
+      if (opts.mode !== 'autopilot' || !conv || erasureActive(conv.state, conv.purge) || !autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })
         || (!simOnly && !inWorkingHours(opts.atMs, hours))
         || !paying(sub, opts.atMs) || (sub!.test ? 'test' : 'live') !== a.scope || (a.scope === 'test' && !config.testScope)
         || digest?.status !== 'built' || digest.convId !== a.convId || digest.subjectId !== conv.subjectId
@@ -395,7 +397,7 @@ export async function authoriseSend(db: Firestore, allocId: string, opts: { owne
     const conversation = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data();
     const state = conversation?.state as FunnelState | undefined;
     // STOP, erasure or a withdrawn apply consent end the item for good; a temporary hand-off to the team only waits.
-    if (!state || state.stoppedAtMs != null || state.erasureRequestedAtMs != null || state.stage === 'stopped'
+    if (!state || state.stoppedAtMs != null || erasureActive(state) || state.stage === 'stopped'
       || state.stage === 'erased' || state.applyConsent?.decision !== 'granted') return release('declined');
     if (!funnelAllows(state)) return defer('funnel_paused');
     const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'email', simulatorJobScope(a.scope, conversation?.transport));
@@ -557,7 +559,7 @@ export async function deliverKit(db: Firestore, applicationId: string, opts: { d
     if (!paying(sub, now) || (sub!.test === true ? 'test' : 'live') !== a.scope) return release('subscription_inactive');
     const conversation = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data();
     const state = conversation?.state as FunnelState | undefined;
-    if (!state || state.stoppedAtMs != null || state.erasureRequestedAtMs != null || state.stage === 'stopped' || state.stage === 'erased')
+    if (!state || state.stoppedAtMs != null || erasureActive(state) || state.stage === 'stopped' || state.stage === 'erased')
       return release('declined');
     if (!funnelAllows(state)) return refused('funnel_paused');
     const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'kit', simulatorJobScope(a.scope, conversation?.transport));

@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import type { DocumentReference, DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import type { FunnelState } from '../funnel/types';
 import { toMatchProfile } from '../funnel/profile';
@@ -59,7 +60,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
     if (kills[i].data()?.killed === true) continue;
     const { convId, sub } = subscriptions[i], state = conversations[i].data()?.state as FunnelState | undefined;
     if (!state?.master?.hash || state.master.status !== 'approved' || !state.master.version) continue;
-    if (!state || state.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null || state.erasureRequestedAtMs != null) continue;
+    if (!state || state.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null || erasureActive(state)) continue;
     const profile = toMatchProfile(state, convId);
     if (!profile) continue;
     profiles.push({ convId, scope: sub.test === true ? 'test' : 'live', profile,

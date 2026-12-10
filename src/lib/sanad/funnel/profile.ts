@@ -1,4 +1,5 @@
 import { normalizeDigits } from '../../funnel/arabic';
+import { normalizeCompany } from '../jobs/fingerprint';
 import { SANAD_ROLES } from '../jobs/roles';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL, formatYearsAr } from '../match/reasons';
 import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types';
@@ -19,6 +20,10 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
   const a = state.onboarding?.answers ?? {};
   const roleIds = [...new Set(p.roleIds)].filter((role) => SANAD_ROLES[role]?.track === p.track).slice(0, 4);
   if (!roleIds.length) return null;
+  const currentEmployer = a.currentEmployer !== undefined ? a.currentEmployer : p.currentEmployer;
+  const excludedEmployers = [...a.excludedEmployers ?? []];
+  if (p.currentEmployer !== null && normalizeCompany(p.currentEmployer).key !== normalizeCompany(currentEmployer).key
+    && !excludedEmployers.some(name => normalizeCompany(name).key === normalizeCompany(p.currentEmployer).key)) excludedEmployers.push(p.currentEmployer);
   const result = SanadMatchProfileSchema.safeParse({
     id, track: p.track, roleIds, years: p.years,
     city: a.residency ?? { governorate: p.governorate, metro: p.metro },
@@ -27,8 +32,7 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
     militaryStatus: a.militaryStatus !== undefined ? a.militaryStatus : demographicsConfirmed(state) ? p.militaryStatus : null,
     nationality: demographicsConfirmed(state) ? p.nationality : null,
     certificates: p.certificates, certificatesComplete: false, skills: p.skills,
-    currentEmployer: a.currentEmployer !== undefined ? a.currentEmployer : p.currentEmployer,
-    excludedEmployers: a.excludedEmployers ?? [], answers: {},
+    currentEmployer, excludedEmployers, answers: {},
   });
   return result.success ? result.data : null;
 }

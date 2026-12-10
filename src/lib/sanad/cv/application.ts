@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 /** Inert Phase J boundary. Blob uploads are staged; only a fenced transaction can publish a record. */
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
@@ -96,7 +97,7 @@ export async function readTailored(db: Firestore, applicationId: string, { maste
   const [convSnap, masterSnap] = await db.getAll(conversationRef(db, record.convId),
     db.collection(SANAD_CV_MASTERS_COLLECTION).doc(record.convId));
   const conv = storedConversation(convSnap.data()), doc = storedMasterDoc(masterSnap.data());
-  const reason = !conv || conv.subjectId !== record.subjectId || conv.purge || conv.state.erasureRequestedAtMs != null
+  const reason = !conv || conv.subjectId !== record.subjectId || erasureActive(conv.state, conv.purge)
     ? 'subject_unavailable' : conv.state.stoppedAtMs != null ? 'stopped'
     : !doc || doc.subjectId !== record.subjectId || doc.status !== 'approved' || doc.current.hash !== record.masterHash
       || doc.approval?.hash !== record.masterHash || doc.approval.version !== doc.current.version ? 'master_not_approved' : null;
@@ -119,7 +120,7 @@ const allocInput = (a: Allocation | undefined) => a ? { applicationId: a.applica
   preparable: ['reserved', 'authorised'].includes(a.state) } : null;
 const conversationInput = (c: Conversation | undefined) => c ? { subjectId: c.subjectId,
   years: c.state.profile?.years ?? null, answers: c.state.onboarding?.answers ?? {},
-  erased: c.state.erasureRequestedAtMs ?? null, stopped: c.state.stoppedAtMs ?? null, purge: c.purge ?? null } : null;
+  erased: c.state.erasureRequestedAtMs ?? null, freshStartAtMs: c.state.freshStartAtMs ?? null, stopped: c.state.stoppedAtMs ?? null, purge: c.purge ?? null } : null;
 
 export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs }: { allocId: string; nowMs: number }): Promise<TailoredRecord> {
   if (!/^[A-Za-z0-9_-]{1,240}$/.test(allocId)) throw new Error('Invalid allocation id');
@@ -147,7 +148,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   try {
     if (!master || doc?.status !== 'approved' || doc.approval?.hash !== master.hash || doc.approval.version !== master.version)
       block('master_not_approved');
-    else if (!conv || subjectId !== doc.subjectId || conv.purge || conv.state.erasureRequestedAtMs !== null) block('subject_unavailable');
+    else if (!conv || subjectId !== doc.subjectId || erasureActive(conv.state, conv.purge)) block('subject_unavailable');
     else if (conv.state.stoppedAtMs !== null) block('stopped');
     else {
       stage = 'brief';

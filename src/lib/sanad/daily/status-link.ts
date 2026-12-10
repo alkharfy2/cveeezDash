@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import { randomBytes } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { resolveSanadRuntime } from '../config';
@@ -38,7 +39,7 @@ export async function issueStatusLink(db: Firestore, convId: string, { env = pro
       const runtime = resolveSanadRuntime(env, (await tx.get(db.doc('sanad_config/runtime'))).data() ?? null);
       if (!runtime.enabled || runtime.killed || !config.enabled || !config.statusPageEnabled) return false;
       const conv = (await tx.get(db.doc(`sanad_conversations/${convId}`))).data() as Conversation | undefined;
-      if (!conv || conv.purge || digestSkipReason(conv.state) || !validSubjectKey(conv.subjectId)
+      if (!conv || erasureActive(conv.state, conv.purge) || digestSkipReason(conv.state) || !validSubjectKey(conv.subjectId)
         || conv.revokedSubjects.includes(conv.subjectId)) return false;
       const headRef = db.doc(`${STATUS_LINK_HEADS}/${convId}`);
       const [barrier, head] = await tx.getAll(db.doc(`${SANAD_FILE_SUBJECTS_COLLECTION}/${conv.subjectId}`), headRef);

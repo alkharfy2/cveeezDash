@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getSanadGatewayGate, OFF_GATE, parseGatewaySessions, resetSanadGatewayGateCache, resolveGatewayGate } from '../sanad/gateway/config';
-import { decideNewConversationOwner, flipToHuman, isSanadEcho, textHash, handoffOrigin, systemReturnDue } from '../sanad/gateway/ownership';
+import { decideNewConversationOwner, flipToHuman, isSanadEcho, textHash, handoffOrigin, systemReturnDue, gatewayErasureActive } from '../sanad/gateway/ownership';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
 import type { FunnelServices } from '../sanad/funnel/types';
 import { gatewayAliasDocId, gatewayInboundId, gatewayWorkId } from '../sanad/gateway/ids';
@@ -11,6 +11,13 @@ import { validateInboundId } from '../sanad/funnel/store';
 import { sanadLog } from '../sanad/redact';
 
 async function main() {
+  assert.equal(gatewayErasureActive(undefined), false);
+  for (const barrier of [{ erasureRequestedAtMs: 10 }, { erasureInboundAtMs: 20 }, { erasureRequestedAtMs: 10, erasureInboundAtMs: 20 }]) {
+    assert(gatewayErasureActive(barrier));
+    assert(gatewayErasureActive({ ...barrier, freshStartAtMs: 10 }));
+    assert.equal(gatewayErasureActive({ ...barrier, freshStartAtMs: 21 }), false);
+    assert(gatewayErasureActive({ ...barrier, freshStartAtMs: 21, erasureRequestedAtMs: 22 }));
+  }
   const runtime = { enabled: true, killed: false, dryRun: false };
   const doc = { mode: 'live', goLiveAtMs: 1000, inventory: { status: 'complete' } };
   const input = { runtime, allowlisted: true, doc, idKeyOk: true };

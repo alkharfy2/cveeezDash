@@ -12,7 +12,7 @@ import { SANAD_ROLE_IDS, SANAD_ROLES, type SanadRoleId } from './roles';
 /** Broad accountant search covers its specialties; other queries fill distinct coverage gaps. */
 export const WUZZUF_QUERY_ROLE_IDS = [
   'acc_general', 'acc_audit', 'acc_financial_analyst', 'eng_civil', 'eng_mechanical',
-  'eng_electrical', 'eng_architect', 'eng_qs', 'eng_qaqc', 'eng_hse',
+  'eng_electrical', 'eng_architect', 'eng_qs', 'eng_qaqc', 'eng_hse', 'eng_agri', 'eng_telecom',
 ] as const satisfies readonly SanadRoleId[];
 
 type ApifyQuery = { site: 'wuzzuf'; roleId: SanadRoleId; query: string }
@@ -58,7 +58,7 @@ export function baytStartUrls(): { url: string }[] {
   });
 }
 
-/** Ten canonical Wuzzuf queries + one batched Bayt run; at most three actors, paid pool only. */
+/** Twelve canonical Wuzzuf queries + one batched Bayt run; at most three actors, paid pool only. */
 export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary> {
   const env = deps.env ?? process.env;
   const tokens = apifyTokens(env);

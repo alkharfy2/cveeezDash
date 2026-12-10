@@ -1,3 +1,4 @@
+import { erasureActive } from '../funnel/erasure';
 import { randomUUID } from 'node:crypto';
 import { FieldPath } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
@@ -64,7 +65,7 @@ export async function runUnstickWatchdogs(deps: OpsAlertDeps, opts: {
       // Test and simulator customers never page the owner.
       const excluded = new Set(ids.filter((_, i) => {
         const s = subs[i].data(), c = convs[i].data();
-        return !c || c.purge || s?.test === true || s?.transport === 'sim' || c.transport === 'sim';
+        return !c || erasureActive(c.state, c.purge) || s?.test === true || s?.transport === 'sim' || c.transport === 'sim';
       }));
       const count = candidates.filter(a => !excluded.has(a.convId as string)).length;
       if (count) await alertOps(deps, { key: `${kind}_${ymd}`, titleAr: titles[kind], bodyAr: `العدد: ${count}.`, link: '/dashboard/sanad/gmail' });
@@ -94,8 +95,8 @@ export async function runUnstickWatchdogs(deps: OpsAlertDeps, opts: {
         const next: Pass = { ...state, reasons: { ...state.reasons }, refs: [...state.refs], after: page.docs.at(-1)?.id ?? state.after };
         for (let i = 0; i < active.length; i++) {
           const row = active[i], c = conversations[i].data() as Conversation | undefined;
-          if (!c || c.transport === 'sim' || c.purge || killed.has(convId(row)) || c.state.stage === 'stopped' || c.state.stage === 'erased'
-            || c.state.stoppedAtMs != null || c.state.erasureRequestedAtMs != null) continue;
+          if (!c || c.transport === 'sim' || erasureActive(c.state, c.purge) || killed.has(convId(row)) || c.state.stage === 'stopped' || c.state.stage === 'erased'
+            || c.state.stoppedAtMs != null) continue;
           if (kind === 'handoff_age') {
             const sub = (await db.doc(`sanad_subscriptions/${convId(row)}`).get()).data();
             if (sub?.test === true || sub?.transport === 'sim' || c.gateway?.conversationId !== row.id) continue;
