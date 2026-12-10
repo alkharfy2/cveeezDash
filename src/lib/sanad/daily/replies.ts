@@ -8,8 +8,8 @@ import * as grammar from '../funnel/grammar';
 import * as copy from '../funnel/copy';
 import { digestSkipReason, digestForTurn, digestIdFor, bindDigestSelection, digestSubjectAvailable } from './store';
 import { readDailyConfig } from './config';
-import { latestDeliveredSummary, summaryIdFor } from './summary-store';
-import type { Summary } from './types';
+import { latestDeliveredSummary, summaryIdFor, shiftYmd } from './summary-store';
+import type { Digest, Summary } from './types';
 import { reportBounce } from './bounce';
 import { AUTOPILOT_ON, AUTOPILOT_OFF } from './autopilot-policy';
 import { issueStatusLink } from './status-link';
@@ -139,6 +139,30 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
   const submission = grammar.kitSubmission(text);
   if (submission) {
     if (submission.kind === 'which' && opts.quotedRef === undefined) return copy.KIT_SUBMISSION_WHICH;
+    const today = businessYmd(opts.nowMs);
+    const digest = await digestForTurn(db, convId, digestIdFor(convId, today), opts.nowMs);
+    const immediateKits: { n: number; applicationId: string }[] = [];
+    // Quotes bind to their own PDF/cover, including a recent day's immediate kit.
+    const digests = [digest];
+    if (opts.quotedRef !== undefined && !digest?.kitRefs?.[opts.quotedRef]) {
+      const recent = await db.getAll(...Array.from({ length: 14 }, (_, i) =>
+        db.doc(`sanad_digests/${digestIdFor(convId, shiftYmd(today, -i - 1))}`)));
+      digests.push(...recent.map(row => row.data() as Digest | undefined).filter((d): d is Digest => !!d));
+    }
+    for (const d of digests) {
+      if (!d || d.convId !== convId || d.subjectId !== conv.subjectId || d.status !== 'built'
+        || d.turnCommittedAtMs === undefined || d.turnCommittedAtMs > atMs || d.createdAtMs > atMs
+        || atMs - d.createdAtMs > 14 * 86_400_000) continue;
+      for (const item of d.items) {
+        if (item.channel !== 'kit' || (opts.quotedRef !== undefined && d.kitRefs?.[opts.quotedRef] !== item.applicationId)) continue;
+        const a = (await db.doc(`sanad_allocations/${item.allocId}`).get()).data() as Allocation | undefined;
+        if (!a || a.convId !== convId || a.applicationId !== item.applicationId || a.approvedAtMs == null || a.approvedAtMs > atMs) continue;
+        const entries = await db.collection('sanad_outbox').where('convId', '==', convId).where('kitApplicationId', '==', item.applicationId).get();
+        if (entries.docs.some(row => { const e = row.data(); return !e.summaryId
+            && ((e.status === 'sent' && (e.sentAtMs === undefined || e.sentAtMs <= atMs))
+              || (e.kitDeliveryAtMs != null && e.kitDeliveryAtMs <= atMs)); })) immediateKits.push(item);
+      }
+    }
     const query = db.collection('sanad_summaries').where('convId', '==', convId);
     const rows = await (opts.quotedRef !== undefined ? query.where('messageRef', '==', opts.quotedRef)
       : query.orderBy('ymd', 'desc').limit(15)).get();
@@ -146,8 +170,8 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
       && s.turnCommittedAtMs !== undefined && s.turnCommittedAtMs <= atMs && s.deliveredAtMs !== undefined && s.deliveredAtMs <= atMs
       && s.createdAtMs <= atMs && atMs - s.createdAtMs <= 14 * 86_400_000;
     const summaries = rows.docs.map(d => d.data() as Summary).filter(eligible);
-    let quotedKit: Summary['kits'][number] | undefined;
-    if (opts.quotedRef !== undefined && !summaries.length) {
+    let quotedKit: { n: number; applicationId: string } | undefined = opts.quotedRef !== undefined ? immediateKits[0] : undefined;
+    if (opts.quotedRef !== undefined && !summaries.length && !quotedKit) {
       // Use the existing conversation/day index; dynamic kitRefs keys need no new query index.
       const recent = await query.where('ymd', '>=', businessYmd(atMs - 14 * 86_400_000))
         .where('ymd', '<=', businessYmd(atMs)).orderBy('ymd', 'desc').get();
@@ -166,8 +190,14 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
     const numbers = submission.kind === 'numbers' ? submission.numbers : [quotedKit!.n];
     const lines: string[] = [];
     for (const n of numbers) {
+      const immediateKit = immediateKits.find(k => k.n === n);
+      if (opts.quotedRef === undefined && immediateKit
+        && summaries.some(s => s.kits.some(k => k.n === n && k.applicationId !== immediateKit.applicationId))) {
+        lines.push(copy.KIT_SUBMISSION_AMBIGUOUS);
+        continue;
+      }
       const kit = quotedKit ? (quotedKit.n === n ? quotedKit : undefined)
-        : summaries.find(s => s.kits.some(k => k.n === n))?.kits.find(k => k.n === n);
+        : immediateKit ?? summaries.find(s => s.kits.some(k => k.n === n))?.kits.find(k => k.n === n);
       const result = kit ? await reportKitSubmission(db, kit.applicationId, { itemRef: opts.inboundId, atMs: opts.nowMs }) : null;
       lines.push(copy.kitSubmissionReplyAr(n, result?.status === 'updated' ? 'recorded' : result?.status === 'already' ? 'already' : 'not_found'));
     }

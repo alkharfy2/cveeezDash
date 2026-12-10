@@ -71,6 +71,8 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
   // One immutable digest per customer/day: a new allocation order can never change these numbers.
   if (!digest || digest.turnCommittedAtMs === undefined || Math.floor(opts.inboundAtMs / 1000) < Math.floor(digest.createdAtMs / 1000)) return { kind: 'clarify' };
   if (!conv || !digestSubjectAvailable(digest, conv) || digestSkipReason(conv.state)) return { kind: 'clarify' };
+  if ((digest.messageRef === undefined && digest.deliveredAtMs === undefined)
+    || (digest.sentAtMs !== undefined && digest.sentAtMs > opts.inboundAtMs)) return { kind: 'clarify' };
   const chosen = bindDigestSelection(digest.items, selection);
   if (!chosen) return { kind: 'clarify' };
   const result: DigestReply = { kind: 'result', approved: [], awaitingReview: [], refused: [], declined: selection.kind === 'none', summaryAtLocal: config.summaryAtLocal };
@@ -151,10 +153,7 @@ export async function approvedKitsForTurn(db: Firestore, convId: string, opts: {
     if (!listed?.contentHash || record.applicationId !== a.applicationId || record.status !== 'ready'
       || record.convId !== convId || record.channel !== 'kit' || record.subjectId !== opts.subjectId
       || record.approval?.contentHash !== record.contentHash || !record.cv || !record.kit) continue;
-    const queued = await db.collection('sanad_outbox')
-      .where('convId', '==', convId).where('kitApplicationId', '==', a.applicationId).get();
-    if (queued.docs.some(d => { const e = d.data();
-      return e.kitDeliveryPending === true || ['queued', 'sending', 'sent', 'dry_run'].includes(e.status); })) continue;
+    if (await kitAlreadyQueued(db, convId, a.applicationId)) continue;
     const post = (await db.doc(`sanad_postings/${a.sourcePostingId}`).get()).data();
     const postText = kitPostText(post);
     kits.push({ n: listed.n, allocId: a.allocId, applicationId: a.applicationId, title: listed.title,
@@ -164,4 +163,11 @@ export async function approvedKitsForTurn(db: Firestore, convId: string, opts: {
       ...(postText ? { postText } : {}) });
   }
   return kits;
+}
+
+export async function kitAlreadyQueued(db: Firestore, convId: string, applicationId: string): Promise<boolean> {
+  const queued = await db.collection('sanad_outbox')
+    .where('convId', '==', convId).where('kitApplicationId', '==', applicationId).get();
+  return queued.docs.some(d => { const e = d.data();
+    return e.kitDeliveryPending === true || ['queued', 'sending', 'sent', 'dry_run'].includes(e.status); });
 }

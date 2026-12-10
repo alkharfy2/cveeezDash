@@ -10,6 +10,12 @@ import { businessYmd } from '../tz';
 import { DEFAULT_DAILY_CONFIG, parseDailyConfig } from '../sanad/daily/config';
 import type { Summary } from '../sanad/daily/types';
 import type { Allocation } from '../sanad/alloc/types';
+import { DailyMemory } from './sanad-daily-memory';
+import { runSummaries } from '../sanad/daily/summary';
+import { replyToDaily } from '../sanad/daily/replies';
+import { memoryBlobStore } from '../sanad/storage/blob-store';
+import { initialFunnelState } from '../sanad/funnel/engine';
+import { kitSubmissionReplyAr, KIT_SUBMISSION_AMBIGUOUS } from '../sanad/funnel/copy';
 
 assert.equal(DEFAULT_DAILY_CONFIG.enabled, false);
 assert.equal(DEFAULT_DAILY_CONFIG.summaryUntilLocal, '21:00');
@@ -104,3 +110,82 @@ assert.equal(cairoAt('2026-04-30', '19:00') - Date.parse('2026-04-30T16:00:00Z')
 assert.equal(cairoAt('2026-10-29', '19:00') - Date.parse('2026-10-29T16:00:00Z'), 0);
 assert.equal(cairoAt('2026-11-05', '19:00') - Date.parse('2026-11-05T17:00:00Z'), 0);
 console.log('✓ summary config/copy, bounce and outcome grammar, Cairo weekly holidays and DST');
+
+async function immediateKitCases() {
+  const convId = 'immediate_unit', subjectId = 'subject', ymd = '2026-12-02', nowMs = cairoAt(ymd, '19:00');
+  const state = { ...initialFunnelState({ nowMs }), stage: 'active', owner: 'sanad', paid: {}, consent: {} };
+  const todayItem = { n: 1, allocId: 'today', applicationId: 'today_v1', channel: 'kit', contentHash: 'hash', title: 'Today', employerLabel: 'Employer', city: null };
+  const oldItem = { ...todayItem, allocId: 'older', applicationId: 'older_v1', title: 'Yesterday' };
+  const fixture = () => {
+    const store = new DailyMemory();
+    store.seed('sanad_config/daily', { enabled: true });
+    store.seed(`sanad_conversations/${convId}`, { convId, subjectId, transport: 'gateway', state });
+    store.seed(`sanad_digests/${convId}_${ymd}`, { convId, subjectId, ymd, status: 'built', items: [todayItem],
+      createdAtMs: nowMs - 10000, turnCommittedAtMs: nowMs - 9000, deliveredAtMs: nowMs - 8000,
+      kitRefs: { pdf_ref: 'today_v1', cover_ref: 'today_v1' } });
+    for (const item of [todayItem, oldItem]) store.seed(`sanad_allocations/${item.allocId}`, { ...item, convId,
+      state: 'delivered', scope: 'live', digestYmd: ymd, approvedAtMs: nowMs - 7000, deliveredAtMs: nowMs - 6000 });
+    store.seed(`sanad_summaries/${convId}_2026-12-01`, { convId, subjectId, ymd: '2026-12-01', status: 'built',
+      createdAtMs: nowMs - 86_400_000, turnCommittedAtMs: nowMs - 86_400_000, deliveredAtMs: nowMs - 86_400_000,
+      kits: [oldItem], sent: [], weekly: null, offers: [], extras: [] });
+    store.seed('sanad_outbox/immediate', { convId, kitApplicationId: 'today_v1', status: 'sent', sentAtMs: nowMs - 6000 });
+    return store;
+  };
+  // Stage 3 #4: quotes bind directly even when immediate and summary numbers collide.
+  for (const [text, quotedRef] of [['قدّمت 1', 'pdf_ref'], ['قدّمت', 'cover_ref']] as const) {
+    const store = fixture();
+    assert.equal(await replyToDaily(store.db, convId, text, { nowMs, inboundAtMs: nowMs, inboundId: 'report', ...(quotedRef ? { quotedRef } : {}) }),
+      kitSubmissionReplyAr(1, 'recorded'));
+    assert.equal(store.docs.get('sanad_allocations/today')?.submission !== undefined, true);
+    assert.equal(store.docs.get('sanad_allocations/older')?.submission, undefined);
+  }
+  {
+    const store = fixture();
+    assert.equal(await replyToDaily(store.db, convId, 'قدّمت 1', { nowMs, inboundAtMs: nowMs, inboundId: 'ambiguous' }),
+      KIT_SUBMISSION_AMBIGUOUS);
+    for (const id of ['today', 'older']) assert.equal(store.docs.get(`sanad_allocations/${id}`)?.submission, undefined);
+  }
+  // A summary-only delivery uses its summary number, never its digest number.
+  for (const n of [1, 2]) {
+    for (const outbox of [undefined, { status: 'sent', sentAtMs: nowMs - 6000 }, { status: 'needs_review', kitDeliveryAtMs: nowMs - 6000 }]) {
+      const store = fixture();
+      store.docs.delete('sanad_outbox/immediate');
+      const summaryId = `${convId}_2026-12-01`;
+      store.docs.get(`sanad_summaries/${summaryId}`)!.kits = [{ ...todayItem, n: 2 }];
+      if (outbox) store.seed('sanad_outbox/summary', { convId, kitApplicationId: todayItem.applicationId, summaryId, ...outbox });
+      assert.equal(await replyToDaily(store.db, convId, `قدّمت ${n}`, { nowMs, inboundAtMs: nowMs, inboundId: `summary_${n}` }),
+        kitSubmissionReplyAr(n, n === 2 ? 'recorded' : 'not_found'));
+      assert.equal(store.docs.get('sanad_allocations/today')?.submission !== undefined, n === 2);
+      assert.equal(store.docs.get('sanad_allocations/older')?.submission, undefined);
+    }
+  }
+  {
+    const store = fixture(); store.docs.delete(`sanad_summaries/${convId}_2026-12-01`);
+    assert.equal(await replyToDaily(store.db, convId, 'قدّمت 1', { nowMs, inboundAtMs: nowMs, inboundId: 'immediate_only' }),
+      kitSubmissionReplyAr(1, 'recorded'));
+    assert.equal(store.docs.get('sanad_allocations/today')?.submission !== undefined, true);
+  }
+  {
+    const store = fixture(); store.docs.get('sanad_allocations/today')!.state = 'reserved';
+    await replyToDaily(store.db, convId, 'قدّمت 1', { nowMs, inboundAtMs: nowMs, inboundId: 'before_ack' });
+    assert.equal(store.docs.get('sanad_allocations/older')?.submission, undefined, 'a sent immediate kit awaiting ack never falls back to an older job');
+  }
+  // Stage 3 #5: every existing delivery claim excludes the kit from the evening build.
+  for (const claim of [{ status: 'queued' }, { status: 'sending' }, { status: 'sent' }, { status: 'dry_run' },
+    { status: 'needs_review', kitDeliveryPending: true }]) {
+    const store = fixture(); store.docs.delete(`sanad_summaries/${convId}_2026-12-01`);
+    store.docs.get('sanad_allocations/today')!.state = 'reserved';
+    store.docs.get('sanad_allocations/today')!.deliveredAtMs = null;
+    store.seed('sanad_outbox/immediate', { convId, kitApplicationId: 'today_v1', ...claim });
+    store.seed(`sanad_subscriptions/${convId}`, { status: 'active' });
+    const record = { applicationId: 'today_v1', convId, subjectId, channel: 'kit', status: 'ready', contentHash: 'hash',
+      approval: { contentHash: 'hash' }, cv: { fileId: 'file' }, kit: { cover: { text: 'cover' }, applyUrl: 'https://example.test' } };
+    store.seed('sanad_tailored/today_v1', record);
+    let prepared = 0;
+    await runSummaries({ db: store.db, blobStore: memoryBlobStore(), runtime: { enabled: true, killed: false, dryRun: true },
+      prepare: async () => { prepared++; return record as never; }, extras: async () => [] }, { nowMs, holidays: new Set() });
+    assert.deepEqual(store.docs.get(`sanad_summaries/${convId}_${ymd}`)?.kits, [], JSON.stringify(claim));
+    assert.equal(prepared, 0, 'an existing delivery claim needs no second preparation');
+  }
+}
+immediateKitCases().catch(error => { console.error(error); process.exitCode = 1; });

@@ -70,6 +70,8 @@ export async function dailyFixture(db: Firestore, ymd = '2026-11-23', options: {
         currentEmployer: null, summaryAr: 'عميل تجريبي', facts: [] },
       applyConsent: { decision: 'granted', version: 'test', atMs: nowMs, inboundId: id(), reply: '1' },
     } });
+    await db.doc(`sanad_cv_masters/${convId}`).set({ convId, subjectId: c.subjectId, status: 'approved',
+      current: { hash: 'synthetic-master' }, approval: { hash: 'synthetic-master' } });
     return { convId, subjectId: c.subjectId, chatKey, numberKey, gatewayId,
       ref: db.doc(`sanad_conversations/${convId}`), summaryRef: db.doc(`sanad_summaries/${summaryIdFor(convId, ymd)}`),
       gateway: { gatewayConversationId: gatewayId, session, workId: null, messageDocId: null, storedFileId: null } };
@@ -109,7 +111,7 @@ export async function dailyFixture(db: Firestore, ymd = '2026-11-23', options: {
       const prior = (await digestRef.get()).data() as Digest | undefined;
       const items = [...(prior?.items ?? []), digestItem(a, { title: 'Synthetic role' }, (prior?.items.length ?? 0) + 1, false, record.contentHash)];
       await digestRef.set({ convId: c.convId, ymd: offerDay, subjectId: c.subjectId, createdAtMs: start - 1000,
-        turnCommittedAtMs: start - 500, status: 'built', items });
+        turnCommittedAtMs: start - 500, messageRef: 'synthetic-dispatched-digest', status: 'built', items });
       if (approved) {
         const reply = await replyToDigest(db, c.convId, { kind: 'numbers', numbers: [items.length] }, { nowMs, inboundAtMs: nowMs });
         assert(reply.kind === 'result'); assert.deepEqual(reply.approved, [items.length]);

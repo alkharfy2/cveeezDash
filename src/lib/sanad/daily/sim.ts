@@ -4,6 +4,7 @@ import { runSummaries } from './summary';
 import { runAutopilot } from './autopilot';
 import { ownSimConversation } from '../funnel/sim-api';
 import { reserveAllocation } from '../alloc/ledger';
+import { readSanadHolidays } from '../alloc/config';
 import { loadDailySimFixtures } from './sim-fixtures';
 
 export const DAILY_SIM_ACTIONS = ['digest_now', 'summary_now', 'autopilot_tick', 'seed_jobs', 'load_fixtures'] as const;
@@ -16,7 +17,7 @@ export async function runDailySimAction(deps: DigestDeps, input: { convId: strin
     const loaded = await loadDailySimFixtures(deps.db, input.nowMs);
     return { status: 'ok', loaded, message: `حمّلنا ${loaded} وظائف تجريبية. اضغط «جهّز وظائف وهمية» بعد تفعيل اشتراك المحاكي.` };
   }
-  const opts = { nowMs: input.nowMs, onlyConvId: input.convId };
+  const opts = { nowMs: input.nowMs, onlyConvId: input.convId, holidays: await readSanadHolidays(deps.db) };
   if (input.action === 'digest_now' || input.action === 'summary_now') {
     const result = await (input.action === 'digest_now' ? runDigests(deps, opts) : runSummaries(deps, opts));
     return { ...result, message: result.status === 'disabled' ? 'سند موقوف من إعدادات التشغيل أو الطوارئ.'
@@ -41,7 +42,7 @@ export async function runDailySimAction(deps: DigestDeps, input: { convId: strin
       const channel = p.channel === 'email' ? 'email' : p.channel === 'site' ? 'kit' : null;
       if (!channel) continue;
       const result = await reserveAllocation(deps.db, { convId: input.convId, vacancyId: row.id, sourcePostingId: postingId,
-        channel, score: 90, tieBreak: input.convId, policyVersion: 'sim-fixture', runId: null, nowMs: input.nowMs, simToday: true });
+        channel, score: 90, tieBreak: input.convId, policyVersion: 'sim-fixture', runId: null, nowMs: input.nowMs, simToday: true, holidays: opts.holidays });
       if (result.status === 'reserved' || result.status === 'already') {
         const a = (await deps.db.doc(`sanad_allocations/${result.allocId}`).get()).data();
         if (a?.scope !== 'test' || a.convId !== input.convId || a.state !== 'reserved') continue;

@@ -9,7 +9,7 @@ the reset and continues from the same stage.
 |---|---|---|
 | 1 | Customer journey and master CV: funnel, onboarding, Phase M interview, master build/edit/approve, storage | fixed, live (PR #45) |
 | 2 | Jobs: sources, normalisation, roles, dedupe, matching, allocation, QA/review, free preview, refresh crons | fixed (branch `fix/sanad-adv-stage2`) |
-| 3 | Applying and delivery: daily digest/summary, Gmail send, kits, reminders, gateway dispatch/worker | pending |
+| 3 | Applying and delivery: daily digest/summary, Gmail send, kits, reminders, gateway dispatch/worker | fixed (branch `fix/sanad-adv-stage3`) |
 | 4 | Data, security, money: plans/activation/subscriptions, erasure/retention, API routes and auth, dashboard pages, LLM budget | pending |
 
 Briefs: the common rules ask for a quoted code line, a concrete reproduction, impact, a minimal fix, a
@@ -59,3 +59,21 @@ posting had a vacancy.
 
 Not changed, by decision #95: the three added JSearch searches use part of the 200-request free monthly
 quota that the other roles also share.
+
+## Stage 3: 7 findings, 7 fixed
+
+All 7 verified by Claude against the code before fixing. Focused regression tests added for each.
+
+| # | Sev | Finding | Fix |
+|---|---|---|---|
+| 1 | P1 | A bare reply could approve today's digest before dispatch. | Require dispatch/delivery proof and reject an inbound older than `sentAtMs`; dispatch stamps that time with `messageRef`. Simulator commits already record delivery proof. |
+| 2 | P1 | A queued kit could deliver an obsolete master CV or a closed posting. | Both transactional transport gates read the current conversation-keyed master and source posting; require the approved master hash and an available posting. |
+| 3 | P1 | Compound subject instructions were sent literally or only partly filled. | A subject is a template when it names the applicant, or when only reference phrases and separators remain; a pure template composes title/code/name, a template mixed with other words is held. «Job Title Specialist», «Ref 2231 Accountant» stay literal. |
+| 4 | P2 | An immediate kit's submission number could bind to an older summary job. | A bare number resolves to an immediate kit only with outbox proof it was sent outside a summary; a number shared with a summary kit asks the customer to reply to the PDF itself. Immediate PDF/cover references are stored in the digest's `kitRefs` and resolve quotes. |
+| 5 | P2 | The evening summary could queue an immediate kit a second time before its ack. | Share the existing outbox claim check between immediate kit selection and summary building. |
+| 6 | P2 | A held same-day digest could dispatch after its acknowledgement deadline. | Apply the allocation config's Cairo acknowledgement cutoff at every digest transport gate and suppress stale lists without another customer message. |
+| 7 | P2 | Summaries and autopilot ignored the owner's holiday calendar. | Pass the request-cached holidays to both cron services and load them for simulator calendar calculations. |
+
+Claude's corrections to the Codex fix: a kit delivered by the evening summary carries a different number than its
+digest item, so it no longer counts as an immediate kit, and a number both lists use is never guessed; the first
+subject rule turned real titles such as «Job Title Specialist» into placeholders (an existing test caught it).

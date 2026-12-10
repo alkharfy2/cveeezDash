@@ -9,8 +9,84 @@ import { storeFile, revokeFile } from '../sanad/storage/files';
 import { newSubjectId } from '../sanad/funnel/ids';
 import { CONSENT_NOTICE_V1 } from '../sanad/funnel/copy';
 import { dailyFixture, env as dailyEnv } from './sanad-daily-fixtures';
+import { DailyMemory } from './sanad-daily-memory';
+import { cairoAt } from '../sanad/alloc/config';
+
+/** Stage 3 transport regressions run entirely in memory, even without the emulator. */
+async function stage3UnitCases() {
+  const { dispatchSanadOutbox } = await import('../sanad/gateway/dispatch');
+  const { gatewayMessageRef } = await import('../sanad/gateway/ids');
+  const ymd = '2026-12-03', env = { NODE_ENV: 'test', SANAD_GATEWAY_SESSIONS: 'unit', SANAD_ID_PEPPER: 'stage3-unit-pepper-'.repeat(3) };
+  function fixture(kind: 'immediate' | 'summary' | 'digest', nowMs = cairoAt(ymd, '10:00')) {
+    const store = new DailyMemory(), convId = 'stage3', subjectId = 'subject', applicationId = 'kit_v1';
+    const item = { n: 1, allocId: 'kit', applicationId, channel: 'kit', contentHash: 'content', fileId: 'pdf' };
+    store.seed('sanad_config/daily', { enabled: true });
+    store.seed('gateway_sessions/unit', { status: 'WORKING' });
+    store.seed('sanad_gateway_sessions/unit', { mode: 'transfer_only' });
+    store.seed('gateway_conversations/gateway', { clientPhone: '+201001234567', sanad: { owner: 'sanad', seq: 1 } });
+    store.seed(`sanad_conversations/${convId}`, { subjectId, state: { owner: 'sanad', stage: 'active', paid: {}, consent: {} } });
+    store.seed(`sanad_cv_masters/${convId}`, { subjectId, status: 'approved', current: { hash: 'master' }, approval: { hash: 'master' } });
+    store.seed('sanad_postings/post', { eligible: true });
+    store.seed('sanad_allocations/kit', { allocId: 'kit', applicationId, convId, channel: 'kit', sourcePostingId: 'post',
+      digestYmd: ymd, state: 'reserved', approvedAtMs: nowMs - 100, deliverDeadlineMs: nowMs + 3_600_000 });
+    store.seed('sanad_tailored/kit_v1', { applicationId, convId, subjectId, channel: 'kit', status: 'ready', contentHash: 'content',
+      masterHash: 'master', approval: { contentHash: 'content' }, cv: { fileId: 'pdf' } });
+    store.seed(`sanad_summaries/${convId}_${ymd}`, { convId, subjectId, ymd, status: 'built', kits: [item] });
+    store.seed(`sanad_digests/${convId}_${ymd}`, { convId, subjectId, ymd, status: 'built', items: [item] });
+    store.seed('sanad_outbox/entry', { convId, gatewayConversationId: 'gateway', session: 'unit', kind: kind === 'immediate' ? 'reply' : 'proactive',
+      ownerSeq: 1, createdAtMs: nowMs - 1000, turnKey: 'turn', index: 0, text: 'unit', status: 'queued', notBeforeMs: 0, lease: null,
+      ...(kind === 'digest' ? { digestId: `${convId}_${ymd}` } : { kitApplicationId: applicationId }),
+      ...(kind === 'summary' ? { summaryId: `${convId}_${ymd}` } : {}) });
+    let sends = 0;
+    const deps: DispatchDeps = { db: store.db, env, now: () => nowMs, sleep: async () => {},
+      runtimeFresh: async () => ({ enabled: true, killed: false, dryRun: false }),
+      claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {},
+      send: async (_s, _a, _t, guard) => { if (!await guard()) return { aborted: true }; sends++; return 'unit_provider'; },
+      mirror: async () => {} };
+    return { store, deps, run: () => dispatchSanadOutbox(deps), sends: () => sends };
+  }
+  // #2: both transport branches must read the current master and posting, including after awaited I/O.
+  for (const kind of ['immediate', 'summary'] as const) {
+    const valid = fixture(kind); await valid.run(); assert.equal(valid.sends(), 1, `${kind} control sends`);
+    if (kind === 'immediate') assert.equal(valid.store.docs.get(`sanad_digests/stage3_${ymd}`)?.kitRefs
+      && (valid.store.docs.get(`sanad_digests/stage3_${ymd}`)!.kitRefs as Record<string, string>)[gatewayMessageRef('unit', 'unit_provider', env)], 'kit_v1', '#4 immediate cover reference binds to the digest');
+    for (const change of ['unapproved', 'replaced', 'missing_post', 'ineligible', 'closed'] as const) {
+      for (const stage of ['before', 'claim', 'transport'] as const) {
+        const f = fixture(kind);
+        const mutate = () => {
+          if (change === 'unapproved') f.store.docs.get('sanad_cv_masters/stage3')!.status = 'awaiting_approval';
+          if (change === 'replaced') f.store.seed('sanad_cv_masters/stage3', { subjectId: 'subject', status: 'approved', current: { hash: 'new' }, approval: { hash: 'new' } });
+          if (change === 'missing_post') f.store.docs.delete('sanad_postings/post');
+          if (change === 'ineligible') f.store.docs.get('sanad_postings/post')!.eligible = false;
+          if (change === 'closed') f.store.docs.get('sanad_postings/post')!.closedAtMs = f.deps.now();
+        };
+        if (stage === 'before') mutate();
+        else if (stage === 'claim') f.deps.claimSlot = async () => { mutate(); return { allowed: true, reason: 'ok' }; };
+        else f.deps.send = async (_s, _a, _t, guard) => { mutate(); assert.equal(await guard(), false); return { aborted: true }; };
+        await f.run();
+        assert.equal(f.sends(), 0, `${kind} ${change} ${stage}`);
+        assert.equal(f.store.docs.get('sanad_outbox/entry')?.status, 'cancelled');
+        assert.equal(f.store.docs.get('sanad_outbox/entry')?.reason, 'kit_unavailable');
+      }
+    }
+  }
+  // #1 and #6: dispatch stamps its time; the acknowledgement boundary is exclusive, also with owner config.
+  for (const cutoff of ['13:00', '14:30']) for (const offset of [-1, 0, 60_000]) {
+    const f = fixture('digest', cairoAt(ymd, cutoff) + offset);
+    f.store.seed('sanad_config/alloc', { ackDeadlineLocal: cutoff });
+    await f.run();
+    assert.equal(f.sends(), offset < 0 ? 1 : 0);
+    if (offset < 0) assert.equal(f.store.docs.get(`sanad_digests/stage3_${ymd}`)?.sentAtMs, f.deps.now());
+    else {
+      assert.equal(f.store.docs.get('sanad_outbox/entry')?.reason, 'stale_digest');
+      assert.equal(f.store.docs.get(`sanad_digests/stage3_${ymd}`)?.status, 'skipped');
+      assert.equal([...f.store.docs.keys()].filter(p => p.startsWith('sanad_outbox/')).length, 1, 'suppression adds no customer message');
+    }
+  }
+}
 
 async function main() {
+  await stage3UnitCases();
   if (!process.env.FIRESTORE_EMULATOR_HOST) {
     console.log('Skipped gateway dispatch: FIRESTORE_EMULATOR_HOST not set'); return;
   }
@@ -116,9 +192,13 @@ async function main() {
     await item.conv.update({ 'state.owner': 'sanad' });
     await summary.set({ convId: item.conv.id, subjectId, status: 'built', ymd: outboxCairoDay(clock),
       kits: [{ n: 1, allocId, applicationId, fileId: item.fileId, contentHash: 'synthetic-approved-hash' }] });
-    await allocation.set({ convId: item.conv.id, applicationId, channel: 'kit', state: 'reserved', deliverDeadlineMs: clock + 3_600_000 });
+    const posting = track(db.doc(`sanad_postings/kit-${session}-${serial}`));
+    await posting.set({ eligible: true });
+    await track(db.doc(`sanad_cv_masters/${item.conv.id}`)).set({ subjectId, status: 'approved',
+      current: { hash: 'synthetic-master' }, approval: { hash: 'synthetic-master' } });
+    await allocation.set({ convId: item.conv.id, applicationId, sourcePostingId: posting.id, channel: 'kit', state: 'reserved', deliverDeadlineMs: clock + 3_600_000 });
     await tailored.set({ convId: item.conv.id, subjectId, applicationId, status: 'ready', contentHash: 'synthetic-approved-hash',
-      approval: { contentHash: 'synthetic-approved-hash' }, review: null });
+      masterHash: 'synthetic-master', approval: { contentHash: 'synthetic-approved-hash' }, review: null });
     await item.entry.update({ kind: 'proactive', summaryId: summary.id, kitApplicationId: applicationId });
     const { document: _document, ...base } = await item.data();
     const cover = track(db.doc(`sanad_outbox/${item.entry.id.replace(/_0$/, '_1')}`));
