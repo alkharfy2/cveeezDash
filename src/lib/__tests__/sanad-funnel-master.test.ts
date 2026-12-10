@@ -98,7 +98,10 @@ function interviewFake(patch: Partial<typeof MASTER_CV_FIXTURES[0]['golden']> = 
 }
 async function interviewCases() {
   // A: extraction and each answer are drafts; one render only when all prompts end.
-  const full = interviewFake(); let r = await step(paid(), inbound('1'), full.services);
+  const full = interviewFake(), suggest = full.services.suggestMaster!;
+  full.services.suggestMaster = async (gap, years) => gap.kind === 'summary'
+    ? [`Accountant with ${years} years of experience`, 'Review records', 'Prepare reports'] : suggest(gap, years);
+  let r = await step(paid(), inbound('1'), full.services);
   assert(r.events.some(e => e.name === 'interview_started'));
   assert.equal(r.state.master?.interview?.current?.kind, 'contact');
   assert(!r.replies.some(x => x.kind === 'document')); assert(!full.calls.includes('render'));
@@ -118,6 +121,8 @@ async function interviewCases() {
     { asked: 5, answered: 5, skipped: 0, suggestionsAccepted: 1, endedEarly: false });
   assert(!r.events.some(e => e.name === 'master_thin'));
   assert(full.getDraft().clauses.some(c => c.origin === 'customer_approved'));
+  assert.equal(full.applied.at(-1)?.years, profile.years);
+  assert(full.getDraft().clauses.some(c => c.kind === 'summary' && c.text === 'Accountant with 4 years of experience'));
   assert(!full.calls.includes('build') && !full.calls.includes('correct'));
 
   // Every prompt can be skipped, including suggestions, without re-entering it.
@@ -133,6 +138,19 @@ async function interviewCases() {
   assert.equal(r.events.find(e => e.name === 'interview_done')?.meta?.skipped, 10);
   assert.equal(skipped.calls.filter(c => c === 'render').length, 1); assert.equal(skipped.applied.length, 0);
   assert(r.events.some(e => e.name === 'master_thin'));
+
+  // #94: many job gaps cannot use the budget reserved for an unoffered core summary.
+  const crowded = interviewFake({ education: [], skills: [], languages: [], projects: [], courses: [], certifications: [],
+    experiences: Array.from({ length: 3 }, () => ({ title: 'Accountant', company: null, location: null, dates: null, bullets: [] })) });
+  assert(!masterGaps(crowded.getDraft(), { years: 4, freshGrad: false }).some(g => g.kind === 'summary'));
+  r = await step(paid(), inbound('1'), crowded.services);
+  const crowdedKinds: string[] = [];
+  while (r.state.master?.interview && crowdedKinds.length <= 10) {
+    crowdedKinds.push(r.state.master.interview.current!.kind);
+    r = await step(r.state, inbound('تخطي'), crowded.services);
+  }
+  assert.equal(crowdedKinds.length, 10); assert(crowdedKinds.includes('summary')); assert(crowdedKinds.includes('skills'));
+  assert.equal(r.state.master?.interviewDone, true); assert.equal(crowded.calls.filter(c => c === 'render').length, 1);
 
   // Skip coverage also includes the graduate and experienced-engineer project branches.
   const skipBranches: [Partial<typeof MASTER_CV_FIXTURES[0]['golden']>, string[]][] = [
@@ -214,7 +232,29 @@ async function interviewCases() {
   const outage = interviewFake(); outage.services.suggestMaster = async () => { throw new Error('provider outage'); };
   r = await step(paid(), inbound('1'), outage.services);
   for (let i = 0; i < 4; i++) r = await step(r.state, inbound('تخطي'), outage.services);
+  assert.deepEqual(r.state.master?.interview?.current, { kind: 'summary' });
+  assert.equal(text(r), copy.interviewPrompt({ kind: 'summary' }, ''));
+  r = await step(r.state, inbound('تخطي'), outage.services);
   assert.equal(r.state.master?.interviewDone, true); assert.equal(outage.calls.filter(c => c === 'render').length, 1);
+
+  const ownSummary = interviewFake({ headline: 'Accountant',
+    contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: [] },
+    experiences: [{ title: 'Accountant', company: null, location: null, dates: '2020 - present', bullets: ['Review records', 'Prepare reports'] }] });
+  ownSummary.services.suggestMaster = async () => null;
+  r = await step(paid(), inbound('1'), ownSummary.services);
+  assert.deepEqual(r.state.master?.interview?.current, { kind: 'summary' });
+  assert.equal(r.state.master.interview.draft, undefined);
+  const summaryPrompt = `اكتب في سطرين نبذة عنك: تخصصك، وخبرتك، وأهم حاجة بتعرف تعملها. ${copy.INTERVIEW_SKIP}`;
+  assert.equal(r.state.master.interview.prompt, summaryPrompt);
+  assert.equal(text(r), `${copy.INTERVIEW_INTRO}\n\n${summaryPrompt}`);
+  const ownLines = ['Accountant experienced in reviewing records', 'Prepare reports and maintain documents'];
+  r = await step(r.state, inbound(ownLines.join('\n')), ownSummary.services);
+  assert.equal(r.state.master?.interviewDone, true);
+  assert.equal(ownSummary.applied[0].approvedLines, undefined);
+  assert.deepEqual(ownSummary.applied[0].gap, { kind: 'summary' });
+  assert.deepEqual(ownSummary.getDraft().clauses.filter(c => c.kind === 'summary').map(c => c.text), ownLines);
+  assert(ownSummary.getDraft().clauses.filter(c => c.kind === 'summary').every(c => c.origin === 'customer_edit'));
+  assert.equal(ownSummary.calls.filter(c => c === 'render').length, 1);
 
   // A: old stored versions and in-flight contact requests retain their previous behaviour.
   const versioned = interviewFake(), old = paid(); old.master = { status: 'awaiting', hash: 'hash1', version: 1, editRounds: 0, failures: 0 };

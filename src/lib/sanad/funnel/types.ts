@@ -397,7 +397,7 @@ export interface FunnelServices {
   buildMasterDraft?(opts: { dataClass: 'customer' | 'public'; source?: CvPart[]; years?: number | null }): Promise<MasterDraftOutcome>;
   readMasterDraft?(): Promise<MasterDraftOutcome>;
   correctMasterDraft?(opts: { text: string; answer: string; gap: MasterGap; inboundId: string;
-    approvedLines?: string[] }): Promise<MasterDraftOutcome>;
+    approvedLines?: string[]; years?: number | null }): Promise<MasterDraftOutcome>;
   suggestMaster?(gap: MasterGap, years: number | null): Promise<string[] | null>;
   interviewReminded?(): Promise<boolean>;
   renderCurrent?(): Promise<MasterReplyOutcome>;

@@ -14,24 +14,30 @@ const { $schema: _dialect, ...jsonSchema } = zodToJsonSchema(schema, { $refStrat
 const numberWords = new Set(normalizeLoose(`zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion first second third fourth fifth sixth seventh eighth ninth tenth
 صفر واحد واحدة اثنان اثنين اتنين اثنتان اثنتين ثلاثة ثلاثه ثلاث تلاتة تلاته أربعة اربعة اربع أربعه خمسة خمسه خمس ستة سته ست سبعة سبعه سبع ثمانية ثمانيه ثمان تمانية تمانيه تسعة تسعه تسع عشرة عشره عشر عشرين عشرون ثلاثين ثلاثون تلاتين أربعين اربعين أربعون خمسين خمسون ستين ستون سبعين سبعون ثمانين ثمانون تمانين تسعين تسعون مئة مائة ميه ميتين مائتين ألف الف ألفين الفين آلاف الاف مليون ملايين مليار مليارات أول اول ثاني ثان تاني ثالث رابع خامس سادس سابع ثامن تاسع عاشر`).split(/\s+/u));
 /** DECISIONS #92: the customer approves every drafted line, so ordinary duty/summary words may be new.
- * What may never be new: numbers, Latin names (software, brands, companies), company mentions in tasks,
- * credentials, grades, awards and excellence claims, contact data. The card's years count as a known number. */
+ * What may never be new: numbers, Latin names (software, brands, companies), company names,
+ * credentials, grades, awards and excellence claims, contact data. The card's years count for summaries only. */
 export function validateSuggestion(master: MasterCv, gap: MasterGap, lines: string[], years: number | null = null): boolean {
   if (!['tasks', 'summary'].includes(gap.kind) || lines.length < 3 || lines.length > (gap.kind === 'summary' ? 4 : 5)) return false;
   const text = lines.join('\n'), source = master.clauses.map(c => c.text).join('\n');
   if (text.length > 1000 || lines.some(l => !l.trim() || l.length > 300) || /[%٪]/u.test(text)
     || INVISIBLES.test(text) || foreignLetters(text)) return false;
-  if (gap.kind === 'tasks' && !master.sections.experiences.some(x => x.id === gap.itemId)) return false;
+  const job = master.sections.experiences.find(x => x.id === gap.itemId);
+  if (gap.kind === 'tasks' && !job) return false;
   const lang = master.lang === 'en' ? 'en' : 'ar';
   if (lines.some(text => clauseNeedsTranslation({ id: 'draft', origin: 'extracted', verbatim: false, kind: gap.kind === 'tasks' ? 'exp_bullet' : 'summary', text, lang: detectClauseLang(text) }, lang))) return false;
-  const numbers = new Set(normalizeDigits(source).match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? []);
-  if (years !== null && Number.isFinite(years)) for (const n of [String(years), String(Math.floor(years))]) numbers.add(n);
+  const numberSource = gap.kind === 'tasks' && job ? [job.title, job.company, job.location, job.dates, ...job.bullets]
+    .flatMap(id => master.clauses.find(c => c.id === id)?.text ?? []).join('\n') : source;
+  const numbers = new Set(normalizeDigits(numberSource).match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? []);
+  if (gap.kind === 'summary' && years !== null && Number.isFinite(years)) for (const n of [String(years), String(Math.floor(years))]) numbers.add(n);
   if ((normalizeDigits(text).match(/\p{N}+(?:[.,]\p{N}+)*/gu) ?? []).some(n => !numbers.has(n))) return false;
   const words = normalizeLoose(text).split(' '), sourceWords = new Set(normalizeLoose(source).split(/\s+/u));
-  if (words.some(w => [...numberWords].some(n => (w === n || w === `و${n}`) && !sourceWords.has(w)))) return false;
-  if (/\b(?:certifi\w*|licen[cs]\w*|degree|credential\w*|qualification\w*|graduat\w*|distinction|honou?rs|diploma|bachelor\w*|master[’']?s|ph\.?d|grade\w*|award\w*|best|excellent|outstanding|top)\b|شهاد|رخص|ترخيص|معتمد|مرخص|خريج|درجة علمية|درجه علميه|بكالوريوس|ليسانس|ماجستير|دكتوراه|دبلوم|بتقدير|تقدير عام|امتياز|جائز|افضل|أفضل|متميز|متفوق/iu.test(text)) return false;
+  const numberSourceWords = new Set(normalizeLoose(numberSource).split(/\s+/u));
+  if (words.some(w => [...numberWords].some(n => (w === n || w === `و${n}`) && !numberSourceWords.has(w)))) return false;
+  if (/\b(?:certifi\w*|licen[cs]\w*|degree|credential\w*|qualification\w*|graduat\w*|distinction|honou?rs|diploma|bachelor\w*|master[’']?s|ph\.?d|grade\w*|award\w*|best|excellent|outstanding|top|c?gpa)\b|شهاد|رخص|ترخيص|معتمد|مرخص|خريج|درجة علمية|درجه علميه|بكالوريوس|ليسانس|ماجستير|دكتوراه|دبلوم|بتقدير|تقدير عام|امتياز|جيد\s*جد|(?<![\p{L}\p{N}])(?:ممتاز|مقبول)(?![\p{L}\p{N}])|تقدير\s+(?:عام\s+)?(?:امتياز|ممتاز|جيد|مقبول)|جائز|افضل|أفضل|متميز|متفوق/iu.test(text)) return false;
   if (scanClaimTokens(text).some(c => ['email', 'phone', 'url', 'cert', 'degree'].includes(c.kind))) return false;
-  if (gap.kind === 'tasks' && /\b(?:company|companies|inc|ltd|llc|group)\b|شرك[ةه]|مؤسس[ةه]|مجموع[ةه] /iu.test(text)) return false;
+  if (/\b(?:inc|ltd|llc)\b|\bco\./iu.test(text)) return false;
+  // A bare «شركة X» names a company; «الشركة/للشركة …» is the generic noun and never matches.
+  if ([...text.matchAll(/(?<!\p{L})(?:شرك|مؤسس)[ةه]\s+(\S+)/gu)].some(m => !m[1].startsWith('ال') && !sourceWords.has(normalizeLoose(m[1])))) return false;
   // Latin names must come from the CV. An English line may start with a capital; elsewhere a capital, digit or
   // acronym marks a name. In an Arabic CV every Latin word is a name (software, brand, company).
   const sourceLatin = new Set((source.match(/[A-Za-z][A-Za-z0-9+#&.-]*/g) ?? []).map(w => w.toLowerCase().replace(/[.-]+$/u, '')));

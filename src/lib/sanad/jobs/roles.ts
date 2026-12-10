@@ -152,6 +152,9 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
     if (NEW_SPECIALTY_IDS.includes(id) && GATED_ENGINEERING_ALIASES.has(a) !== sectorWords) return false;
     // «Quality/Document/Cost/Project Control Engineer» are QA/QC, document control and planning titles.
     if (a === 'control engineer' && / (?:quality|qa|qc|document|documents|cost|project|projects|budget|inventory|stock) control /u.test(t)) return false;
+    if (id === 'eng_automation' && ['automation engineer', 'automation'].includes(a)
+      && / (?:software|test|testing|qa|selenium|rpa|devops|web|marketing|sales|process automation) /u.test(t)
+      && !/ (?:plc|scada|dcs|industrial|instrumentation|i c|control systems) /u.test(t)) return false;
     if (GATED_ENGINEERING_ALIASES.has(a) && !engineeringSignal) return false;
     return t.includes(` ${words(a).trim()} `);
   });

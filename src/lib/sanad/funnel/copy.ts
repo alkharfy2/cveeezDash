@@ -309,7 +309,7 @@ export function interviewPrompt(gap: import('../cv/gaps').MasterGap, role: strin
     languages: 'بتتكلم لغات إيه ومستواك في كل لغة؟',
     skills: 'ابعت المهارات والبرامج اللي بتستخدمها، وافصل بينهم بفاصلة.',
     projects: 'اشتغلت على مشاريع؟ ابعت اسم المشروع ودورك فيه.',
-    summary: 'دي نبذة مقترحة من بياناتك:', name: 'اسمك إيه زي ما تحب يظهر في الـ CV؟',
+    summary: 'اكتب في سطرين نبذة عنك: تخصصك، وخبرتك، وأهم حاجة بتعرف تعملها.', name: 'اسمك إيه زي ما تحب يظهر في الـ CV؟',
   };
   return questions[gap.kind] + ' ' + INTERVIEW_SKIP;
 }

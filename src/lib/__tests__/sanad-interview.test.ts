@@ -34,10 +34,10 @@ function addJob(master: MasterCv, title: string, dates: string | null) {
     dates: dates ? add('exp_dates', dates) : null, start: null, end: null, bullets: [] });
   finishMaster(master);
 }
-async function apply(master: MasterCv, gap: MasterGap, answer: string, output?: unknown, approvedLines?: string[]) {
+async function apply(master: MasterCv, gap: MasterGap, answer: string, output?: unknown, approvedLines?: string[], years?: number | null) {
   const provider = fakeProvider(output ?? THROW);
   const result = await applyInterviewCorrection({ providers: [provider], readFile: async () => null }, master,
-    { gap, answer, text: `${interviewInstruction(gap)}: ${answer}`, ...(approvedLines ? { approvedLines } : {}) });
+    { gap, answer, text: `${interviewInstruction(gap)}: ${answer}`, years, ...(approvedLines ? { approvedLines } : {}) });
   return { result, provider };
 }
 async function main() {
@@ -77,18 +77,41 @@ async function main() {
   assert(!validateSuggestion(master, tasks, ['x'.repeat(301), ...safe.slice(1)]));
   assert(!validateSuggestion(master, { kind: 'tasks', itemId: 'x99' }, safe));
   const numberSource = structuredClone(master);
-  numberSource.clauses[0].text += ' 999 forty';
+  const bullet = makeClause(`c${Math.max(...numberSource.clauses.map(c => Number(c.id.slice(1)))) + 1}`,
+    'exp_bullet', 'Prepare 999 reports and review forty records', 'customer_edit', () => true)!;
+  numberSource.clauses.push(bullet); numberSource.sections.experiences.find(x => x.id === 'x1')!.bullets.push(bullet.id); finishMaster(numberSource);
   assert(validateSuggestion(numberSource, tasks, ['Prepare 999 reports', 'Review forty records', 'Maintain documents']));
+  assert(!validateSuggestion(numberSource, { ...tasks, itemId: 'x2' }, ['Prepare 999 reports', ...safe.slice(1)]), 'another job cannot supply a number');
+  assert(!validateSuggestion(numberSource, { ...tasks, itemId: 'x2' }, ['Review forty records', ...safe.slice(1)]), 'number words also belong to their job');
   // #92: drafted lines may use ordinary new words (the customer approves each one); names, numbers and claims may not.
   assert(validateSuggestion(master, { kind: 'summary', suggestion: true }, safe), 'summary may use ordinary words');
   assert(!validateSuggestion(master, tasks, ['Prepare 5 reports', ...safe.slice(1)]), 'years are unknown without the card');
-  assert(validateSuggestion(master, tasks, ['Prepare reports for 5 teams', ...safe.slice(1)], 5), 'the card years are a known number');
+  assert(!validateSuggestion(master, tasks, ['Prepare reports for 5 teams', ...safe.slice(1)], 5), 'the card years cannot supply task numbers');
+  assert(validateSuggestion(master, { kind: 'summary', suggestion: true }, ['Accountant with 5 years of experience', ...safe.slice(1)], 5),
+    'the card years are a known number for summaries');
+  assert(validateSuggestion(numberSource, { kind: 'summary', suggestion: true }, ['Prepare 999 reports', ...safe.slice(1)]), 'summary numbers may come from the whole CV');
   const ar = structuredClone(master); ar.lang = 'ar';
   const arSafe = ['متابعة أعمال الخرسانات والتشطيبات في الموقع', 'الإشراف على مقاولي الباطن واستلام بنود الأعمال المنفذة',
     'إعداد التقارير اليومية عن سير العمل بالمشروع'];
   assert(validateSuggestion(ar, tasks, arSafe), 'a real Dec-10 model draft is accepted');
   for (const text of ['استخدام برنامج Primavera P6 في التخطيط', 'التنسيق مع شركة أوراسكوم', 'حاصل على شهادة PMP',
     'أفضل مهندس موقع', 'إدارة فريق من 20 عامل']) assert(!validateSuggestion(ar, tasks, [text, ...arSafe.slice(1)]), text);
+  for (const gap of [tasks, { kind: 'summary', suggestion: true } as MasterGap]) {
+    for (const text of ['جيد جدا', 'جيدجد', 'ممتاز', 'مقبول', 'تقدير جيد', 'تقدير عام جيد', 'تقدير ممتاز', 'تقدير مقبول'])
+      assert(!validateSuggestion(ar, gap, [text, ...arSafe.slice(1)]), text);
+    for (const text of ['إعداد التقارير المالية للشركة', 'إعداد تقارير الشركة', 'تقدير الكميات', 'متابعة شركة المقاولات', 'تنظيم مجموعة من الملفات',
+      'إعداد التقارير للشركة ومتابعة الحسابات', 'تمثيل الشركة وعملائها في الموقع'])
+      assert(validateSuggestion(ar, gap, [text, ...arSafe.slice(1)]), text);
+    assert(validateSuggestion(master, gap, ['Prepare reports for the company', ...safe.slice(1)]));
+    assert(validateSuggestion(master, gap, ['Prepare reports for companies in the group', ...safe.slice(1)]));
+    assert(!validateSuggestion(ar, gap, ['التنسيق مع شركة أوراسكوم', ...arSafe.slice(1)]), 'unknown company names are rejected');
+    const knownCompany = structuredClone(ar); knownCompany.clauses[0].text += ' اوراسكوم';
+    assert(validateSuggestion(knownCompany, gap, ['التنسيق مع شركة أوراسكوم', ...arSafe.slice(1)]), 'company names use normalizeLoose source words');
+    assert(!validateSuggestion(ar, gap, ['التنسيق مع مؤسسة أوراسكوم', ...arSafe.slice(1)]));
+    assert(validateSuggestion(knownCompany, gap, ['التنسيق مع مؤسسة أوراسكوم', ...arSafe.slice(1)]));
+  }
+  const gradesSource = structuredClone(master); gradesSource.clauses[0].text += ' GPA CGPA';
+  for (const grade of ['GPA', 'CGPA']) assert(!validateSuggestion(gradesSource, tasks, [`Review ${grade} records`, ...safe.slice(1)]));
   const provider = fakeProvider({ lines: safe });
   assert.deepEqual(await suggestMaster({ providers: [provider], readFile: async () => null }, master, tasks, 4), safe);
   assert.equal(provider.calls[0].label, 'sanad.master-suggest'); assert.equal(provider.calls[0].dataClass, 'customer');
@@ -109,6 +132,14 @@ async function main() {
   const approved = accepted.result.master.clauses.filter(c => c.origin === 'customer_approved');
   assert.equal(approved.length, 3); assert(approved.every(c => c.verbatim === false));
   assert(!accepted.result.master.reviewRequired); assert.deepEqual(validateMaster(accepted.result.master), []);
+  const summaryGap: MasterGap = { kind: 'summary', suggestion: true };
+  const summaryLines = ['Accountant with 5 years of experience', 'Review records', 'Prepare reports'];
+  const withoutYears = await apply(master, summaryGap, summaryLines.join('\n'), undefined, summaryLines);
+  assert(!withoutYears.result.ok);
+  const withYears = await apply(master, summaryGap, summaryLines.join('\n'), undefined, summaryLines, 5);
+  assert(withYears.result.ok);
+  assert(withYears.result.master.sections.summary.some(id => withYears.result.ok && withYears.result.master.clauses
+    .some(c => c.id === id && c.text === summaryLines[0] && c.origin === 'customer_approved')));
   const translatedProvider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
     assert.equal(req.label, 'sanad.cv-translate'); assert.equal(req.dataClass, 'customer');
     const data = JSON.parse(req.user) as { clauses: { clauseId: string }[] };

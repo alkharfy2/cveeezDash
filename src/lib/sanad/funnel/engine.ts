@@ -468,13 +468,19 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const gap = { kind, ...(kind === 'summary' ? { suggestion: true } : {}) } as MasterGap;
       if (!candidates.some(g => g.kind === kind) && !i.offered.includes(gapKey(gap))) candidates.push(gap);
     }
-    for (const gap of candidates) {
+    const core = missingCore(master), unofferedCore = candidates.filter(g => core.includes(g.kind) && !i.offered.includes(gapKey(g)));
+    // reserve the remaining budget for core gaps (#94).
+    if (unofferedCore.length && INTERVIEW_CAP - i.asked <= unofferedCore.length) candidates = unofferedCore;
+    for (let gap of candidates) {
       if (i.offered.includes(gapKey(gap))) continue;
       i.offered.push(gapKey(gap));
       let lines: string[] | null = null;
       if (gap.suggestion) {
         lines = await service('suggestMaster', () => services.suggestMaster?.(gap, s.profile?.years ?? null) ?? null, null);
-        if (!lines?.length) continue;
+        if (!lines?.length) {
+          if (gap.kind !== 'summary') continue;
+          gap = { kind: 'summary' }; lines = null;
+        }
       }
       i.current = gap; i.attempts = 0; delete i.editingSuggestion;
       if (lines) i.draft = lines; else delete i.draft;
@@ -505,7 +511,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const approvedLines = choice === 1 ? i.draft : undefined;
       const answer = approvedLines ? approvedLines.join('\n') : text;
       const applied = await service('correctMasterDraft', () => services.correctMasterDraft!({
-        text: `${interviewInstruction(gap)}: ${answer}`, answer, gap, inboundId: inboundId!,
+        text: `${interviewInstruction(gap)}: ${answer}`, answer, gap, inboundId: inboundId!, years: s.profile?.years ?? null,
         ...(approvedLines ? { approvedLines } : {}) }), unavailable);
       if (!applied.ok) {
         if (++i.attempts < 2) { reply(i.prompt!); return; }

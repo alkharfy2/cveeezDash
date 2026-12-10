@@ -81,14 +81,14 @@ Otherwise use section.itemId.field. Optional after must be an existing clause in
 /** Same operation validator as normal corrections, with a code-bound interview destination.
  * Only the answer is evidence; a section prefix or a label cannot supply new facts. */
 export async function applyInterviewCorrection(deps: ExtractDeps, master: MasterCv, input: {
-  text: string; answer: string; gap: import('./gaps').MasterGap; approvedLines?: string[];
+  text: string; answer: string; gap: import('./gaps').MasterGap; approvedLines?: string[]; years?: number | null;
 }): Promise<CorrectionOutcome> {
   const { gap } = input, answer = input.answer.slice(0, FUNNEL_LIMITS.maxCorrectionChars).trim();
   if (validateMaster(master).length || !answer || input.answer.length > FUNNEL_LIMITS.maxCorrectionChars) return { ok: false, error: 'invalid_output' };
   const { interviewInstruction } = await import('./gaps');
   if (input.text !== `${interviewInstruction(gap)}: ${input.answer}`) return { ok: false, error: 'invalid_output' };
   const approved = input.approvedLines;
-  if (approved && (approved.join('\n') !== answer || !(await import('./suggest')).validateSuggestion(master, gap, approved)))
+  if (approved && (approved.join('\n') !== answer || !(await import('./suggest')).validateSuggestion(master, gap, approved, input.years ?? null)))
     return { ok: false, error: 'invalid_output' };
   const slot = (section: string, kind: import('./types').ClauseKind, text: string): CorrectionOp => {
     const existing = clauseSlots(master.sections).find(s => s.section === section);
