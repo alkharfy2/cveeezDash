@@ -364,6 +364,8 @@ async function main() {
         history: [{ version: 99, hash: 'retired-hash', atMs: clock, origin: 'customer_edit' }], createdAtMs: 1, updatedAtMs: 1 });
       await send(retired.label, 'امسح بياناتي');
       const erasedAt = clock, rotated = (await retired.ref.get()).data()!;
+      // build() ends with «اشترك», a human handoff; Sanad answers the fresh start only once staff return it.
+      await turn(retired.label, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock });
       await send(retired.label, 'بدور على شغل');
       const consented = await send(retired.label, 'موافق');
       assert(consented.state.freshStartAtMs! > erasedAt);
@@ -398,4 +400,4 @@ async function main() {
     await deleteApp(app);
   }
 }
-main().catch(() => { sanadLog.error('test', 'Funnel purge emulator suite failed'); process.exitCode = 1; });
+main().catch(error => { sanadLog.error('test', 'Funnel purge emulator suite failed', error); process.exitCode = 1; });
