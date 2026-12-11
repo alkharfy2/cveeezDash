@@ -2271,6 +2271,7 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
   },
   {
     name: 'sanad_config', scope: 'top',
+    secretFields: ['key'],
     purpose: 'Runtime kill switch and explicit permission to leave dry-run mode (document runtime).',
     keyFields: { killed: 'boolean?', dryRun: 'boolean?' },
     sensitivity: ['INT'], readable: true, write: 'locked',
@@ -2460,6 +2461,9 @@ export function assertPathAllowed(path: string): void {
   const segments = path.split('/').filter(Boolean);
   for (let i = 0; i < segments.length; i += 2) {
     const name = segments[i];
+    if (name === 'sanad_config' && segments[i + 1] === 'gmail_reviewer') {
+      throw new McpToolError('The Gmail reviewer access key is available only in the admin Gmail view.');
+    }
     if (name.startsWith('sanad_oauth') || MCP_OAUTH_COLLECTIONS.includes(name)) {
       throw new McpToolError('OAuth credential paths are never readable or writable through MCP.');
     }

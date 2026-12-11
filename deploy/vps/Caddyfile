@@ -52,7 +52,7 @@
 	#   docker exec cveeez-caddy tail -f /data/access.log
 	@static path /_next/* /icons/* /favicon* /sw.js /workbox-* /manifest.json
 	log_skip @static
-	@sensitive path /api/sanad/files/* /s/* /connect/* /api/sanad/oauth/* /api/mcp-oauth/*
+	@sensitive path /google-review /google-review/* /sanad/google-review /api/sanad/google-review /api/sanad/files/* /s/* /connect/* /api/sanad/oauth/* /api/mcp-oauth/*
 	log_skip @sensitive
 	log {
 		output file /data/access.log {
@@ -82,7 +82,7 @@
 # path, so they are never written to the access log.
 {$SANAD_DOMAIN:sanad.cveeez.net} {
 	encode zstd gzip
-	@sanad_nolog path /connect/* /api/sanad/oauth/*
+	@sanad_nolog path /google-review /google-review/* /api/sanad/google-review /connect/* /api/sanad/oauth/*
 	log_skip @sanad_nolog
 	log {
 		output file /data/access-sanad.log {
@@ -100,11 +100,12 @@
 		Referrer-Policy no-referrer
 		X-Frame-Options DENY
 	}
-	@public path / /privacy /terms /connect/* /api/sanad/oauth/start /api/sanad/oauth/callback /_next/static/* /favicon.ico /icons/*
+	@public path / /privacy /terms /google-review /google-review/demo /api/sanad/google-review /connect/* /api/sanad/oauth/start /api/sanad/oauth/callback /_next/static/* /favicon.ico /icons/*
 	handle @public {
 		rewrite / /sanad
 		rewrite /privacy /sanad/privacy
 		rewrite /terms /sanad/terms
+		rewrite /google-review/demo /sanad/google-review
 		import app_upstream
 	}
 	handle {

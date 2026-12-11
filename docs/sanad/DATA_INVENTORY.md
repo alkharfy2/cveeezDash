@@ -113,3 +113,7 @@ Only seed/index and status/codes (including variant codes), plus normal run id/t
 `sanad_qa_results`; GET run readback is capped at 20 summaries and cannot recover artifacts. All QA HTTP
 responses use `Cache-Control: no-store`. The existing capped
 `sanad_budget` ledger still records model reservations/settlements. No customer erasure linkage is created.
+
+- `sanad_oauth_reviewer_sessions`: Random 24-hour reviewer sessions; deleted on expiry by daily purge. Key rotation/disable invalidates access immediately.
+
+- `sanad_oauth_reviewer_days`: Reviewer-only per-session/global Cairo-day attempt counters; deleted after two days by daily purge.

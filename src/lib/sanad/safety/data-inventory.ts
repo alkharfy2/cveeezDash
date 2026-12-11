@@ -48,6 +48,8 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_oauth_states: { rule: 'config', note: 'OAuth states; deleted a day after expiry.' },
   sanad_oauth_events: { rule: 'proof', note: 'connected/disconnected/revoked events with the email DOMAIN only.' },
   sanad_oauth_smoke_days: { rule: 'config', note: 'Staff smoke-send day counters.' },
+  sanad_oauth_reviewer_sessions: { rule: 'config', note: 'Random 24-hour reviewer sessions; deleted on expiry by daily purge. Key rotation/disable invalidates access immediately.' },
+  sanad_oauth_reviewer_days: { rule: 'config', note: 'Reviewer-only per-session/global Cairo-day attempt counters; deleted after two days by daily purge.' },
   // ── Kept on purpose: proofs (ids, enums, hashes) ──────────────────────────────────────────────────────
   sanad_consents: { rule: 'proof', note: 'Consent records (notice version, time, the ≤40-char reply). Required by PDPL/brief G15.' },
   sanad_funnel_events: { rule: 'proof', note: 'Funnel step events (names, times, ids) for O7.' },

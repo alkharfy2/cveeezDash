@@ -1,14 +1,22 @@
 /** Private derived customer data: Admin SDK only, never exposed by the generic MCP collection tools. */
 export const SANAD_PRIVATE_COLLECTIONS = ['sanad_cv_masters', 'sanad_tailored', 'sanad_digests', 'sanad_digest_builds',
-  'sanad_status_links', 'sanad_status_link_heads'] as const;
+  'sanad_status_links', 'sanad_status_link_heads', 'sanad_oauth_reviewer_sessions', 'sanad_oauth_reviewer_days'] as const;
 
 export const SANAD_ENTRY_POINTS: readonly {
   path: string;
   kind: 'api' | 'cron' | 'page';
-  guard: 'cron-secret' | 'admin' | 'reviewer' | 'signed-link' | 'admin-api-only' | 'conversation-access' | 'oauth-flow' | 'public-static';
+  guard: 'cron-secret' | 'admin' | 'reviewer' | 'signed-link' | 'admin-api-only' | 'conversation-access' | 'oauth-flow' | 'public-static' | 'reviewer-entry' | 'reviewer-session';
   methods: string[];
   note: string;
 }[] = [
+  { path: 'src/app/google-review/route.ts', kind: 'api', guard: 'reviewer-entry', methods: ['GET'],
+    note: 'Constant-time secret-key check creates a random HttpOnly Secure SameSite=Lax 24-hour session. Invalid, disabled and rotated keys return 404; no key is retained in the redirected URL.' },
+  { path: 'src/app/google-review/demo/page.tsx', kind: 'page', guard: 'reviewer-session', methods: [],
+    note: 'Local route re-exports the server-only, session-guarded public reviewer page used by the Caddy rewrite.' },
+  { path: 'src/app/sanad/google-review/page.tsx', kind: 'page', guard: 'reviewer-session', methods: [],
+    note: 'Server-only page checks session expiry and current enabled key generation before reading only that reviewer grant; unavailable sessions return 404.' },
+  { path: 'src/app/api/sanad/google-review/route.ts', kind: 'api', guard: 'reviewer-session', methods: ['POST'],
+    note: 'Same-origin form and valid reviewer session gate isolated connect, self-send and revoke actions; recipient input is refused.' },
   { path: 'src/app/api/cron/sanad-telegram-ocr/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],
     note: 'Constant-time CRON_SECRET bearer gates budgeted public Telegram image OCR; admin manual runs use collect-now after its admin check.' },
   { path: 'src/app/api/cron/sanad-apify-refresh/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET'],

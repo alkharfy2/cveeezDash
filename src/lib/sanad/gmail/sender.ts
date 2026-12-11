@@ -15,7 +15,7 @@ import { sanadLog } from '../redact';
 import { dogfoodMode } from '../dogfood';
 import type { GmailConfig } from './config';
 import { buildMime, SanadMimeError } from './mime';
-import { GMAIL_SEND_SCOPE, markDisconnected, readGmailToken } from './oauth';
+import { GMAIL_SEND_SCOPE, markDisconnected, ownerKindOf, readGmailToken } from './oauth';
 import { refreshGmailAccess } from './access';
 
 type Env = Record<string, string | undefined>;
@@ -28,6 +28,10 @@ export interface MailAttempt {
 }
 export function testInboxes(env: Env = process.env): string[] {
   return (env.SANAD_GMAIL_TEST_INBOXES ?? '').split(',').map(s => parseMailbox(s.trim())).filter((m): m is string => !!m);
+}
+
+export function reviewerRecipient(grant: { status: string; email: string | null } | null): string | null {
+  return grant?.status === 'connected' && grant.email ? parseMailbox(grant.email) : null;
 }
 
 export interface GmailSenderDeps {
@@ -68,14 +72,16 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
     kind: 'gmail',
     async preflight(convId, scope): Promise<SanadPreflight> {
       if (dogfoodMode(env) && scope === 'live') return { ok: false, code: 'dogfood_live_scope' };
-      if (scope === 'test' && !testInboxes(env).length) return { ok: false, code: 'no_test_inbox' };
+      if (ownerKindOf(convId) !== 'reviewer' && scope === 'test' && !testInboxes(env).length) return { ok: false, code: 'no_test_inbox' };
       const a = await access(convId);
       return a.ok ? { ok: true, grant: { generation: a.generation, subHash: a.subHash } } : a;
     },
     async send(convId: string, m: SanadMailMessage, authorise: () => Promise<boolean>): Promise<SanadSendOutcome> {
       if (dogfoodMode(env) && m.scope === 'live') return aborted('dogfood_live_scope');
       if (!/^[A-Za-z0-9_-]{1,240}$/.test(m.applicationId)) return definite('invalid_message');
-      const to = m.scope === 'test' ? testInboxes(env)[0] ?? null : parseMailbox(m.to);
+      const reviewer = ownerKindOf(convId) === 'reviewer';
+      const grant = reviewer ? await readGmailToken(db, convId) : null;
+      const to = reviewer ? reviewerRecipient(grant) : m.scope === 'test' ? testInboxes(env)[0] ?? null : parseMailbox(m.to);
       if (!to) return definite(m.scope === 'test' ? 'no_test_inbox' : 'invalid_recipient');
       const bytes = m.attachment.bytes;
       if (!bytes || mailHash(bytes) !== m.attachment.sha256) return definite('attachment_mismatch');
@@ -88,6 +94,7 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
       try { a = await access(convId); }
       catch { return aborted('token_unavailable'); }
       if (!a.ok) return aborted(a.code);
+      if (reviewer && (grant?.generation !== a.generation || grant.subHash !== a.subHash)) return aborted('grant_changed');
       const ref = db.collection(MAIL_ATTEMPTS).doc(m.applicationId);
       let attemptNo: number;
       try {

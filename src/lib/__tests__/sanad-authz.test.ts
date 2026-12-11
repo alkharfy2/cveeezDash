@@ -83,8 +83,8 @@ function importedModules(nodes: ts.Node[]): string[] {
 }
 
 function isSanadEntryPoint(path: string): boolean {
-  return path === 'src/app/s/[token]/page.tsx' || (/\/route\.(?:ts|tsx|js|mjs)$/.test(path) && path.includes('/sanad'))
-    || ((path.startsWith('src/app/dashboard/sanad/') || path.startsWith('src/app/connect/') || path.startsWith('src/app/sanad/'))
+  return path === 'src/app/s/[token]/page.tsx' || path === 'src/app/google-review/route.ts' || (/\/route\.(?:ts|tsx|js|mjs)$/.test(path) && path.includes('/sanad'))
+    || ((path.startsWith('src/app/dashboard/sanad/') || path.startsWith('src/app/connect/') || path.startsWith('src/app/google-review/') || path.startsWith('src/app/sanad/'))
       && /\/page\.(?:tsx|ts|js|jsx)$/.test(path));
 }
 for (const extension of ['ts', 'tsx', 'js', 'mjs']) assert(isSanadEntryPoint(`src/app/api/sanad/new/route.${extension}`));
@@ -106,6 +106,26 @@ for (const entry of SANAD_ENTRY_POINTS) {
   assert.deepEqual(exportedMethods(source), [...entry.methods].sort(), `${entry.path}: exported HTTP methods`);
 
   switch (entry.guard) {
+    case 'reviewer-entry':
+      assert.equal(entry.kind, 'api');
+      assert(nodes.some(node => calls(node, 'createReviewerSession')));
+      assert(text.includes('httpOnly: true, secure: true'));
+      assert(text.includes("sameSite: 'lax'"));
+      assert.match(text, /status: 404/);
+      break;
+    case 'reviewer-session':
+      if (entry.path === 'src/app/google-review/demo/page.tsx') {
+        assert.equal(text.trim(), "export { default, metadata, dynamic, runtime } from '../../sanad/google-review/page';");
+        break;
+      }
+      assert(!text.includes("'use client'"));
+      assert(nodes.some(node => calls(node, 'readReviewerSession')), entry.path);
+      if (entry.kind === 'page') assert(nodes.some(node => calls(node, 'notFound')));
+      else {
+        assert(nodes.some(node => calls(node, 'sameOriginForm')));
+        assert.match(text, /status: 404/);
+      }
+      break;
     case 'conversation-access':
       assert.equal(entry.kind, 'api', entry.path);
       assert(nodes.some(node => calls(node, 'requireOperator')), `${entry.path}: must call requireOperator`);

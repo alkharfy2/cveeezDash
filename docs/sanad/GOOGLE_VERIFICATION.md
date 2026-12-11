@@ -1,77 +1,69 @@
-# سند — ملف التقديم على تحقق Google (C5)
+# سند — متابعة تحقق Google OAuth
 
-**إمتى:** بعد أول إيميل تجريبي يتبعت فعلاً من موبايل موظف (هدف D2). قبل كده Google هيرفض لأن الفيديو لازم يورّي التطبيق شغّال.
-**ليه:** من غير تحقق، Google بيوقف بعد **100 مستخدم جديد** (DECISIONS #46) وبيظهر للعميل شاشة «Google hasn't verified this app». الصلاحية `gmail.send` نوعها **Sensitive** مش Restricted، يعني **مفيش تقييم أمني CASA**، والمراجعة بتاخد لحد 10 أيام تقريباً.
-**ممنوع:** نوزّع المستخدمين على أكتر من مشروع OAuth عشان نهرب من حد الـ 100 (خطر على الحساب كله).
+المشروع: `cveeez-sanad`. لا يُحفظ أي مفتاح مراجع حقيقي في المستودع أو الفيديو العام. الفيديو Unlisted؛ أخفِ قيمة `k` عند تصوير رابط الدخول.
 
-## 1) قبل التقديم — قائمة الفحص
+## قائمة المتابعة
 
-| # | البند | الحالة |
-|---|---|---|
-| 1 | `https://sanad.cveeez.net/` بتفتح من غير تسجيل دخول، اسمها **Sanad by CVeeez** (نفس اسم شاشة الموافقة)، وبتشرح استخدام Gmail | ✅ شغالة (2026-11-26) |
-| 2 | `/privacy` فيها: البيانات اللي بنجمعها، استخدام Gmail، التخزين والتشفير، المسح، **جملة Limited Use** | ✅ شغالة |
-| 3 | `/terms` | ✅ شغالة |
-| 4 | `SANAD_CONTACT_EMAIL` متحطّ على السيرفر (بيظهر في صفحة الخصوصية) | ✅ متحط |
-| 5 | Search Console: ملكية `cveeez.net` متأكدة بنفس حساب Google اللي عليه المشروع | ⏳ خطوة 2 تحت |
-| 6 | شاشة الموافقة في `cveeez-sanad`: نفس الروابط، Authorized domain = `cveeez.net`، الصلاحيات التلاتة بس | ✅ معمولة (`GOOGLE_SETUP.md`) |
-| 7 | «Publish app» (من Testing لـ In production). **مهم:** في وضع Testing صلاحية الربط بتخلص بعد 7 أيام | ⏳ الإرسال التجريبي نجح 2026-11-26، فاتفتح |
-| 8 | فيديو التجربة على YouTube (Unlisted) | ⏳ خطوة 3 تحت |
+| البند | الحالة |
+|---|---|
+| الصفحة الرئيسية والهوية | وافقت Google يوم 9 ديسمبر 2026 |
+| سياسة الخصوصية | تحت مراجعة Google؛ تم تحديث النص العربي والإنجليزي |
+| صفحة المراجع | تم تنفيذها في هذا التغيير؛ يلزم نشر التطبيق وإعداد Caddy وتوليد الرابط |
+| وظائف التطبيق، الاستخدام المناسب للبيانات، الحد الأدنى للصلاحيات | في انتظار المراجعة |
+| الفيديو | يسجّله المالك وفق الخطوات أدناه |
 
-## 2) Search Console (إثبات ملكية الدومين)
+## تجهيز الدخول
 
-1. افتح https://search.google.com/search-console بحساب `alkharfy.khalifa2` (نفس صاحب المشروع).
-2. Add property ← **Domain** ← اكتب `cveeez.net` ← Continue.
-3. هيديك سجل TXT شكله `google-site-verification=…` ← في Cloudflare ← DNS ← Add record: Type `TXT` · Name `@` · Content = النص ده ← Save.
-4. ارجع لـ Search Console ← Verify. (ممكن ياخد دقايق.)
+الأدمن يفتح `/dashboard/sanad/gmail` ثم بطاقة «رابط مراجع Google»: إنشاء / تغيير الرابط، نسخ الرابط، أو تعطيله. API الأدمن يفحص إلغاء جلسة الموظف (`checkRevoked: true`). الرابط السري فقط يبدأ جلسة متصفح لمدة 24 ساعة؛ تغييره أو تعطيله يبطل الجلسات القديمة. لا ترسل المفتاح إلا في نموذج التحقق والرد الخاص على Google.
 
-## 3) سكريبت الفيديو (2–3 دقايق، بالإنجليزي على الشاشة)
+المسار العام: `https://sanad.cveeez.net/google-review?k=<secret>` ثم `/google-review/demo`. المسار الأخير محتاج cookie جلسة صالحة. لا يحتاج المراجع حساب موظف أو واتساب أو دفع أو تحقق هاتف. يحتاج حساب Google يستطيع منح الصلاحيات. لو مشروع Google ما زال Testing، أضف حساب المراجع إلى test users أو استخدم إعداد النشر المناسب قبل إرسال الدخول.
 
-Google بيطلب يشوف: شاشة الموافقة كاملة **وشريط العنوان فيه client_id**، وكل صلاحية بتتستخدم إزاي جوه التطبيق.
+يلزم نشر قواعد Caddy مع التطبيق وإعادة تحميلها؛ بتسمح بالمسارات الجديدة وبتستثني الروابط الحساسة من access logs. يلزم إعداد Gmail/KMS ومفاتيح الروابط الموجودين بالفعل وتشغيل Sanad من غير kill. وضع customer dry و`SANAD_GMAIL_APP_VERIFIED` لا يمنعان إرسال العينة. الحد 3 حسابات مراجع مربوطة في نفس الوقت؛ عند الامتلاء تظهر Busy, try later. الحد 5 محاولات إرسال للجلسة في يوم القاهرة و20 إجمالاً. تنظيف المنح الأقدم من 24 ساعة يتم في cron المسح الحالي؛ الأخطاء المؤقتة تدخل إعادة محاولة الإلغاء المعتادة.
 
-**السكريبت ده بيستخدم صفحة الأدمن** (`dash.cveeez.net/dashboard/sanad/gmail`)، لأن سند على واتساب لسه مقفول. اللينك اللي العميل هياخده على واتساب هو نفس صفحة الربط بالظبط.
-- **الشاشات عربي:** اكتب على الشاشة جملة إنجليزي قصيرة لكل خطوة (المقترح بين القوسين).
-- **قبل ما تسجّل:** علّم إيميل التجربة الأولاني في Outlook «ليس بريد غير هام»، عشان إيميل الفيديو يوصل الـ Inbox.
+التجربة معزولة: لا اشتراكات أو محادثات أو رسائل واتساب أو سجلات تقديم عميل أو تخصيصات أو مبيعات أو مقاعد أو عدادات عملاء. عدادات المراجعين مستقلة. مستلم العينة هو عنوان المنحة فقط، مهما كانت قيمة المستلم في الرسالة الداخلية. ملف CV صناعي، من غير بيانات شخص حقيقي.
 
-1. **(0:00)** افتح `https://sanad.cveeez.net` في Chrome. وضّح اسم Sanad by CVeeez ولينك Privacy. ("Sanad by CVeeez — home page and privacy policy")
-2. **(0:15)** في صفحة الأدمن دوس «لينك ربط حسابي» وافتح اللينك. ("Customers receive this same connect link from Sanad on WhatsApp")
-3. **(0:30)** صفحة «اربط Gmail»، ودوس «ربط Gmail». ("The user starts the connection")
-4. **(0:40)** صفحة Google:
-   - **اعمل zoom على شريط العنوان** لحد ما الـ `client_id=…apps.googleusercontent.com` يبان.
-   - اختار الحساب، ووقف على شاشة الصلاحيات: «Send email on your behalf» + الإيميل.
-   - علّم، وبعدين Continue.
-   - ("OAuth consent: only gmail.send + email address")
-5. **(1:05)** صفحة «تم الربط ✅»، وبعدها صفحة الأدمن بتقول «مربوط» وفيها الإيميل. ("Connected — Sanad shows which address will send")
-6. **(1:20)** دوس «إرسال تجريبي»:
-   - افتح Gmail الموظف، وورّي إن فولدر **Sent** فيه الإيميل والـ PDF.
-   - افتح صندوق الاستلام عند المستلم (`alkharfy@outlook.com`) وورّي نفس الإيميل.
-   - ("One email is sent from the user's own Gmail, with the CV PDF attached")
-7. **(1:50)** اكتب على الشاشة: "Sanad never reads, deletes or modifies email; it only sends applications the user approved."
-8. **(2:05)** الفصل:
-   - دوس «فصل حسابي» في صفحة الأدمن.
-   - افتح myaccount.google.com/permissions، وورّي إن Sanad اختفى.
-   - ("Disconnect revokes the access at Google. Customers send «افصل الإيميل» on WhatsApp")
-   - بعد التسجيل اربط الحساب تاني لو محتاجه.
+## سكريبت الفيديو على صفحة المراجع
 
-## 4) النصوص اللي هتتلصق في فورم Google (بالإنجليزي)
+1. افتح `https://sanad.cveeez.net` وورّي الدومين والهوية وروابط الخصوصية والشروط.
+2. افتح `[reviewer link]` ثم ورّي صفحة Google OAuth review demo وشرح إن العملاء الحقيقيين بيستخدموا واتساب بعد الاشتراك والموافقة.
+3. اضغط Connect Gmail؛ انتقل عبر صفحة الربط الموجودة. ورّي دومين Google وclient_id، واختار حساب التجربة. وسّع كل الصلاحيات، واضغط **Show all services** لو موجودة. ورّي `openid` و`userinfo.email` و`gmail.send` فقط ثم وافق.
+4. بعد الرجوع لصفحة المراجع، ورّي عنوان Gmail المربوط: ده بيثبت تحديد الحساب وعرض الإيميل.
+5. اضغط Send sample application: ده بيثبت `gmail.send`. المستلم هو نفس الحساب؛ لا يوجد حقل مستلم.
+6. افتح Gmail لنفس الحساب، مجلد **Sent**، وافتح رسالة Sample job application والعينة PDF المرفقة. ورّي المُرسل والمستلم والموضوع والنص وملف Sanad-sample-CV.pdf.
+7. ارجع واضغط Disconnect؛ ورّي حالة Disconnected. لو ظهر pending استنى نجاح الإلغاء وأعد المحاولة قبل إكمال الفيديو.
+8. افتح `https://myaccount.google.com/permissions` وحدّث الصفحة وورّي إن Sanad اختفى. استخدم حساب تجربة مستقل غير مربوط بعميل أو موظف: Google يشارك التصريح لنفس الحساب، وسند يحافظ على أي ربط آخر مستخدم.
 
-**App purpose (Branding / verification form):**
-> Sanad by CVeeez is a paid job-search assistant on WhatsApp for job seekers in Egypt. Every working day it finds jobs that match the user, tailors the user's CV to each job, and lists them. For jobs whose post shows an apply email address, Sanad sends the application from the user's own Gmail account, with the tailored CV attached, after the user approves it (or after the user explicitly switches on autopilot). Users connect Gmail through a link Sanad sends on WhatsApp.
+لا تدّعي إن سند بيقرأ Sent: المراجع هو اللي بيفتح Gmail. لا تصوير مفاتيح أو tokens أو authorization codes. لا تدّعي مراجعة بشرية لأول الطلبات: المراجعة البشرية مقفولة في الإنتاج.
 
-**Why `https://www.googleapis.com/auth/gmail.send`:**
-> Sanad's core feature is sending job applications from the user's own mailbox, so employers receive the application from the candidate's address and replies go straight to the candidate. Sanad only creates and sends new messages: one email per job the user approved, to the employer address shown in the job post, with the user's CV as a PDF attachment. It never reads, searches, labels, drafts or deletes email. A narrower scope is not available: `gmail.send` is the minimum Gmail scope that allows sending. `gmail.compose` or `gmail.modify` would grant more access than needed, and sending through our own mail server would not come from the candidate's address.
+## Reviewer access — English text for the form and reply
 
-**Why `openid` and `email`:**
-> To show the user which Google account is connected, and to confirm on WhatsApp which address will send their applications.
+> Open [reviewer link] in a regular browser (Chrome or Safari). No payment, WhatsApp access, staff login or phone verification is required. Click Connect Gmail, continue on the connection page, select your Google account, expand all requested permissions (use Show all services if displayed), and grant them. You return to the reviewer page, which displays the connected address. Click Send sample application. The synthetic cover letter and CV PDF are sent from that Gmail account only to the same connected address; there is no recipient field. Open Gmail Sent to inspect the message and attachment. Return to the reviewer page and click Disconnect. Then open https://myaccount.google.com/permissions to confirm removal. If the page says Busy, try later, three reviewer accounts are already connected. The demo allows five attempts per browser session per Cairo day, twenty in total. Please use a dedicated test Google account that is not also connected to Sanad elsewhere.
 
-**Data handling (security questions):**
-> Refresh tokens are encrypted with AES-256-GCM using a per-token data key wrapped by Google Cloud KMS; every decryption is audit-logged. Tokens are never logged and never sent to any third party or AI provider. Users can disconnect at any time (WhatsApp command or Google account permissions); we then revoke the token at Google and delete it. Account deletion requests are completed within 30 days.
+## Reply draft to Google — English
 
-**Limited Use:** الجملة موجودة في `/privacy`:
-> Sanad's use and transfer to any other app of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.
+Hello Google OAuth Verification Team,
 
-## 5) خطوات التقديم
+Thank you for reviewing Sanad by CVeeez (project cveeez-sanad). Our homepage and branding were approved on December 9, 2026. Our privacy policy is under review. We have prepared the following information for the remaining checks:
 
-1. Google Cloud ← `cveeez-sanad` ← Google Auth Platform ← **Audience** ← «Publish app» ← Confirm.
-2. **Verification center** ← «Prepare for verification» ← راجع البراندنج ← الصق النصوص من (4) ← حط لينك الفيديو ← Submit.
-3. Google بيبعت أسئلة على إيميل التواصل: ابعتلي أي رسالة منهم وأنا أكتب الرد.
-4. لحد ما التحقق يخلص: الحد 100 مستخدم جديد، والعميل بيشوف شاشة «unverified» ويدوس Advanced ← Go to sanad.cveeez.net.
+1. **Scopes.** We request only `openid`, `https://www.googleapis.com/auth/userinfo.email` and `https://www.googleapis.com/auth/gmail.send`. OpenID identifies the connected account (we store the account identifier only as a keyed hash); userinfo.email lets us display and confirm the connected address. gmail.send sends the applications. We do not request profile or any read, contacts, labels or settings scope.
+
+2. **Use case and safeguards.** Sanad is a job-application assistant on WhatsApp. It sends an application only to the employer address published in a job post for receiving applications, and only after the user approves that job on WhatsApp. Automatic sending occurs only if the user explicitly turns autopilot on. Limits are five applications per user per day, ten applications per employer inbox in seven days, and no re-application within sixty days. Sanad does not send marketing, cold outreach or warming emails. It does not read inbox content. Google user data is not sold, shared with AI providers, or used to develop, improve or train AI/ML models.
+
+3. **Demo video.** [YouTube link]. It shows our domain, the reviewer page, the consent screen with every scope expanded, the connected address, a sample application sent through Gmail, the message and synthetic CV PDF in Gmail Sent, and disconnecting the app followed by removal in Google account permissions.
+
+4. **Test access.** [reviewer link]. No payment or phone verification is needed. Open the link in Chrome or Safari; click Connect Gmail and grant all three permissions; confirm the connected address on return; click Send sample application; inspect the message and PDF in Gmail Sent; click Disconnect; and check https://myaccount.google.com/permissions. The page exercises the same Gmail integration in a staging-like, isolated path inside our production app. The reviewer sample is restricted to the connected account’s own address and uses no real candidate data. Customers normally receive a connect link through WhatsApp after subscribing and consenting. If all three reviewer slots are occupied, please try later. The sample allows five attempts per browser session per Cairo day, twenty across all reviewers.
+
+5. **Privacy policy.** https://sanad.cveeez.net/privacy describes the Google data accessed, use and transfer, protection, and retention/deletion practices, with the Google API Services User Data Policy Limited Use statement.
+
+6. **CASA.** CASA is not applicable to these scopes; we request gmail.send and no restricted Gmail scope.
+
+Please let us know if you need any further information.
+
+Thank you,
+Sanad by CVeeez
+
+## ملاحظات النشر والاحتفاظ
+
+- استبدل `[reviewer link]` و`[YouTube link]` في الرد الخاص فقط. لا تضع المفتاح الحقيقي هنا.
+- مصادر الاحتفاظ: `DATA_INVENTORY.md` يسجل فحص 26 نوفمبر 2026: managed daily backups لمدة 30 يوم، وexport bucket بدورة حذف 30 يوم. `src/lib/server/firestore-backup.ts` ينشئ 30 يوم ويرفع المدد الأقل فقط؛ لا يخفض أي مدة أطول. قبل الاعتماد على النص المنشور، تأكد أن إعداد الإنتاج لم يتغير منذ الفحص؛ هذا التغيير لم يفحص حساب Google Cloud الحي.
+- النص يفرق بين حذف محتوى العميل من الأنظمة الحية خلال 30 يوم، وانتهاء النسخ الاحتياطية خلال 30 يوم بعد الحذف، وبين سجلات الإرسال والإثبات التشغيلي التي لا يوجد لها انتهاء تلقائي.

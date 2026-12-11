@@ -18,7 +18,7 @@ const CODES: Record<string, string> = {
 };
 
 export default function SanadGmailPage() {
-  const [data, setData] = useState<GmailAdminView | null>(null), [busy, setBusy] = useState(false);
+  const [data, setData] = useState<(GmailAdminView & { reviewer: { enabled: boolean; url: string | null } }) | null>(null), [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(''), [link, setLink] = useState('');
   const load = useCallback(async () => {
     setBusy(true);
@@ -31,13 +31,14 @@ export default function SanadGmailPage() {
     finally { setBusy(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  const act = async (action: 'staff_link' | 'staff_test_send' | 'staff_revoke') => {
+  const act = async (action: 'staff_link' | 'staff_test_send' | 'staff_revoke' | 'reviewer_rotate' | 'reviewer_disable') => {
     setBusy(true); setMessage('');
     try {
       const response = await apiFetch('/api/sanad/gmail', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) });
       const body = await response.json();
       if (!response.ok) { setMessage(CODES[body.error] ?? 'العملية فشلت.'); return; }
-      if (action === 'staff_link') { setLink(body.url); setMessage('افتح اللينك على موبايلك (Chrome/Safari). شغّال 24 ساعة ولمرة واحدة.'); }
+      if (action === 'reviewer_rotate' || action === 'reviewer_disable') setMessage(action === 'reviewer_rotate' ? 'اتعمل رابط مراجع جديد. الرابط القديم والجلسات القديمة اتقفلت.' : 'رابط المراجع اتقفل.');
+      else if (action === 'staff_link') { setLink(body.url); setMessage('افتح اللينك على موبايلك (Chrome/Safari). شغّال 24 ساعة ولمرة واحدة.'); }
       else if (action === 'staff_revoke') { setLink(''); setMessage(body.result === 'revoked' ? 'اتفصل ✅' : body.result === 'pending' ? 'هيتلغى أول ما Google يرد.' : 'مفيش ربط.'); }
       else setMessage(body.status === 'sent' ? `اتبعت ✅ (${body.providerRef}) — شوف «المرسل» في Gmail بتاعك وصندوق الاختبار.`
         : body.status === 'refused' ? (CODES[body.code] ?? body.code) : `مش متأكدين إنه اتبعت (${body.code}). شوف «المرسل» قبل ما تجرّب تاني.`);
@@ -56,6 +57,17 @@ export default function SanadGmailPage() {
           <Badge variant="outline">إيميلات الاختبار: {data?.testInboxes ?? '—'}</Badge>
           {data && (Object.keys(STATUS) as GmailTokenStatus[]).map(k => <Badge key={k} variant="outline">{STATUS[k]}: {data.counts[k] ?? 0}</Badge>)}
           {data && <Badge variant="outline">في انتظار الإلغاء: {data.counts.retired}</Badge>}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader><CardTitle>رابط مراجع Google</CardTitle></CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p>دخول خاص للمراجع من غير دفع أو تليفون. حسابات المراجعين مش داخلة في العدادات أعلاه. تغيير الرابط أو تعطيله يقفل الجلسات القديمة.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy} onClick={() => void act('reviewer_rotate')}>إنشاء / تغيير الرابط</Button>
+            <Button disabled={busy || !data?.reviewer?.enabled} variant="outline" onClick={() => void act('reviewer_disable')}>تعطيل</Button>
+            <Button disabled={busy || !data?.reviewer?.url} variant="secondary" onClick={() => { if (data?.reviewer.url) void navigator.clipboard.writeText(data.reviewer.url).then(() => setMessage('اتنسخ الرابط.')).catch(() => setMessage('تعذر النسخ.')); }}>نسخ الرابط</Button>
+          </div>
         </CardContent>
       </Card>
       <Card>
