@@ -156,6 +156,7 @@ async function routeChecks() {
   let role = 'moderator', mutations = 0, revocationChecked = false;
   const admin = load('src/app/api/sanad/gmail/route.ts', { ...common,
     '@/lib/api-auth': { requireOperator: async (_req: unknown, opts: { checkRevoked: boolean }) => { revocationChecked = opts.checkRevoked; return { uid: 'admin', role }; } },
+    '@/lib/access/capabilities': await import('@/lib/access/capabilities'),
     '@/lib/sanad/gmail/config': { readGmailConfig: () => null }, '@/lib/sanad/config': {}, '@/lib/sanad/gmail/smoke': {},
     '@/lib/sanad/gmail/reviewer-access': { reviewerAdminView: async () => ({}), updateReviewerKey: async () => { mutations++; return { enabled: true, url: '[synthetic-link]' }; } },
   });
