@@ -35,6 +35,21 @@ export default async function ConnectPage({ params }: { params: Promise<{ token:
   }
   const h = await headers(), browser = browserContext(h.get('user-agent'));
   const url = `${config.publicOrigin}/connect/${token}`;
+  if (link.kind === 'reviewer') {
+    return <main dir="ltr" lang="en" className="mx-auto w-full max-w-[560px] space-y-5 px-4 py-8 leading-relaxed">
+      <h1 className="text-2xl font-bold">Connect Gmail — Sanad by CVeeez</h1>
+      <p>This reviewer demo uses the same Gmail integration as Sanad’s WhatsApp service. Grant openid, your email address (userinfo.email), and gmail.send. Expand every requested permission on Google’s consent screen.</p>
+      <p>Sanad can send email only. It cannot access inbox content, contacts, labels or settings. The sample will go only to your own connected address. Disconnect from the reviewer page afterwards.</p>
+      {browser.embedded ? <p>Please reopen your reviewer link in Chrome or Safari to continue.</p> : <>
+        {!config.appVerified && <p>While verification is pending, Google may show an unverified-app screen. If displayed, choose Advanced, then Go to Sanad to continue.</p>}
+        <form method="post" action="/api/sanad/oauth/start">
+          <input type="hidden" name="token" value={token} />
+          <button className="rounded-md border px-5 py-3 font-semibold" type="submit">Continue to Google</button>
+        </form>
+      </>}
+      <p><a className="underline" href="/google-review/demo">Return to reviewer demo</a> · <a className="underline" href="/privacy">Privacy policy</a></p>
+    </main>;
+  }
   if (browser.embedded) {
     const intent = `intent://${url.replace(/^https?:\/\//, '')}#Intent;scheme=${url.startsWith('https') ? 'https' : 'http'};package=com.android.chrome;end`;
     return <main dir="rtl" className={box}>

@@ -4,6 +4,7 @@ import { sanadLog } from '../redact';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION } from '../storage/files';
 import { SANAD_CV_MASTERS_COLLECTION, storedMasterDoc } from '../cv/store';
+import { cleanupReviewerGrants } from '../gmail/reviewer';
 import { readGmailConfig } from '../gmail/config';
 import { cleanupOAuthArtifacts, endGmailForErasure, retryPendingRevokes } from '../gmail/oauth';
 import { initialFunnelState } from './engine';
@@ -267,6 +268,7 @@ export async function runSanadPurge(deps: PurgeDeps, nowMs: number, opts: { limi
   try {
     const gmail = readGmailConfig();
     if (gmail && !expired()) summary.gmailRevoked = await retryPendingRevokes(deps.db, { config: gmail, nowMs, limit: 20 });
+    if (gmail && !expired()) summary.gmailRevoked += await cleanupReviewerGrants(deps.db, { config: gmail, nowMs });
     if (!expired()) summary.oauthCleaned = await cleanupOAuthArtifacts(deps.db, nowMs);
   } catch { summary.errors++; sanadLog.error('purge', 'gmail cleanup failed'); }
   // Metadata-only reviewer access proof expires after 30 days, independently of customer lifecycle.

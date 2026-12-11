@@ -3,7 +3,7 @@ import { contactEmail, PublicShell, Section } from '../layout-bits';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Privacy policy — Sanad by CVeeez', description: 'How Sanad by CVeeez handles your data and your Google account.' };
-const UPDATED = '2026-11-24';
+const UPDATED = '2026-12-11';
 
 export default function SanadPrivacyPage() {
   const email = contactEmail();
@@ -15,29 +15,30 @@ export default function SanadPrivacyPage() {
         <ul className="list-disc space-y-1 pl-5">
           <li>Your WhatsApp conversation with Sanad, including the CV and files you send and your answers about the jobs you want.</li>
           <li>The jobs we found for you, the applications you approved, and their outcomes.</li>
-          <li>If you connect Gmail: your Google account email address and an OAuth refresh token for the <code>gmail.send</code> permission.</li>
+          <li>If you connect Gmail: your Google account email address, keyed hashes of that address and your Google account identifier (the identifier itself is not stored), and an encrypted OAuth refresh token. We also store the granted scopes, connection status and generation, connection/update/end times, and operational reason and reconnection/health flags.</li>
         </ul>
         <h3 className="font-semibold">How we use your Google user data</h3>
         <ul className="list-disc space-y-1 pl-5">
           <li>The refresh token is used only to send job applications through the Gmail API: applications you approved, or that autopilot sends after you switched it on. Each one goes to the employer address shown in the job post, with your CV attached.</li>
-          <li>Your email address is used to show you which account is connected.</li>
-          <li>Sanad cannot read, search, delete or modify your email. It requests no other Google permission.</li>
-          <li>Your Google user data is never sold, never used for advertising, never used to train AI models, and never sent to an AI provider.</li>
+          <li>Your email address is used to show you which account is connected. The hashed account identifier distinguishes grants and prevents revoking a Google grant still used by another connection. The refresh token is used with Google to obtain temporary access tokens; it is never sent to employers.</li>
+          <li>Sanad requests only openid, userinfo.email and gmail.send. Inbox content, contacts, labels and settings are never accessed. Sanad cannot read, search, delete or modify your email.</li>
+          <li>Google user data is not shared or sold, used for advertising, or sent to AI providers. No Google user data is used to develop, improve or train AI/ML models.</li>
         </ul>
+        <p>Application content and the sender address are transferred only to the employer address published in the job post for receiving applications, after you approve that job on WhatsApp, or after you explicitly turn on autopilot. In the Google reviewer demo, the synthetic sample goes only to the connected account’s own address. There is no recipient input.</p>
         <p><b>Limited Use.</b> Sanad&apos;s use and transfer to any other app of information received from Google APIs will adhere to the{' '}
           <a className="underline" href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
         <h3 className="font-semibold">How we protect it</h3>
         <ul className="list-disc space-y-1 pl-5">
           <li>The refresh token is encrypted with AES-256-GCM. Its key is itself encrypted by Google Cloud KMS, and every decryption is logged.</li>
           <li>Data is stored in Google Cloud Firestore and in private Cloudflare R2 storage. Files are reachable only through short-lived signed links.</li>
-          <li>Only a small staff team can access customer data, for support and quality review.</li>
+          <li>Only a small staff team can access customer data, for support and quality review. Staff never see the OAuth token; it is decrypted only by the service for Google API calls. Google API requests use HTTPS.</li>
         </ul>
         <h3 className="font-semibold">Other processors</h3>
         <p>To read your CV and tailor it, Sanad uses AI providers whose terms forbid training on your data: Anthropic, paid Google Gemini, and Groq for voice notes. They receive CV and job text only, never your Google token or Gmail data.</p>
         <h3 className="font-semibold">Retention and deletion</h3>
         <ul className="list-disc space-y-1 pl-5">
-          <li>Send «افصل الإيميل» on WhatsApp, or remove Sanad at <a className="underline" href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>: we revoke the token at Google and delete it.</li>
-          <li>Send «امسح بياناتي»: access stops at once and your data is deleted within 30 days. Only a record without personal data (hashed identifiers) is kept as proof.</li>
+          <li>Send «افصل الإيميل» on WhatsApp, or remove Sanad at <a className="underline" href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>: we revoke the token at Google and delete the encrypted token and stored Gmail address. If Google or the encryption service is temporarily unavailable, sending stops and revocation is retried before that encrypted copy is deleted. If you remove access directly at Google, the token is deleted when Sanad detects the revocation; the address remains until you disconnect in Sanad or your data is purged.</li>
+          <li>Send «امسح بياناتي»: access stops at once and your customer content is deleted from live systems within 30 days. The stored Gmail address is cleared on completed disconnect or erasure; keyed account/address hashes and operational connection proof remain. Per-application send logs (application and owner IDs, recipient domain, send status, times and Gmail message ID) and application ledger records are retained for operational proof and accounting; they contain no CV or email body and have no automatic expiry. Backup copies expire within 30 days after live-system deletion (up to 60 days after an erasure request).</li>
           <li>If you never subscribe, your data is deleted 90 days after your last message.</li>
           <li>Emails already sent stay in your own Sent folder; we cannot delete them.</li>
         </ul>
@@ -46,10 +47,13 @@ export default function SanadPrivacyPage() {
       </Section>
       <Section dir="rtl" title="سياسة الخصوصية (ملخص)">
         <ul className="list-disc space-y-1 pr-5">
-          <li>بنجمع: محادثتك مع سند والـ CV والملفات اللي بتبعتها، والوظايف وطلبات التقديم اللي وافقت عليها، ولو ربطت Gmail: عنوان إيميلك وتصريح الإرسال (gmail.send).</li>
-          <li>تصريح Gmail بيُستخدم لإرسال طلبات التقديم اللي وافقت عليها بس. مش بنقرا إيميلاتك ولا بنمسح ولا بنعدّل حاجة، ومش بنبيع بياناتك ولا بنستخدمها في إعلانات أو تدريب ذكاء اصطناعي.</li>
-          <li>التصريح متشفّر (AES-256-GCM) ومفتاحه متشفّر بـ Google Cloud KMS.</li>
-          <li>«افصل الإيميل»: بنلغي التصريح عند Google ونمسحه. «امسح بياناتي»: الوصول بيقف فوراً والبيانات بتتمسح خلال 30 يوم. لو ما اشتركتش، بياناتك بتتمسح بعد 90 يوم من آخر رسالة.</li>
+          <li>بنجمع محادثتك والـ CV والملفات اللي بتبعتها والوظايف وطلبات التقديم ونتايجها. لو ربطت Gmail بنحفظ عنوان حساب Google، وبصمات تجزئة بمفتاح سري للعنوان ولمعرّف حساب Google (المعرّف نفسه مش بيتخزن)، ورمز تجديد OAuth متشفّر، والصلاحيات وحالة الربط وإصداره وأوقات الربط والتحديث والانتهاء وأسباب تشغيلية وعلامات إعادة الربط وصحة الاتصال.</li>
+          <li>رمز التجديد بيُستخدم مع Google للحصول على رموز وصول مؤقتة لإرسال طلبات التقديم اللي وافقت عليها على واتساب، أو التقديم التلقائي بعد ما تشغّله بنفسك. المحتوى وعنوان المُرسل بيروحوا بس لعنوان صاحب العمل المنشور لاستلام الطلبات. في تجربة مراجع Google، العينة الصناعية بتروح لنفس الحساب المربوط فقط، ومن غير اختيار مستلم. الرمز مش بيتبعت لصاحب العمل. الإيميل بيظهرلك الحساب المربوط، وبصمة المعرّف بتميّز التصاريح وبتمنع إلغاء تصريح حساب لسه مستخدم في ربط تاني.</li>
+          <li>بنطلب openid وuserinfo.email وgmail.send فقط. مش بنوصل لمحتوى الوارد أو جهات الاتصال أو التصنيفات أو الإعدادات، ومش بنقرا أو نبحث أو نمسح أو نعدّل إيميلاتك. بيانات Google مش بتتشارك أو تتباع أو تتبعت لمزوّدي الذكاء الاصطناعي أو تُستخدم في إعلانات. لا تُستخدم أي بيانات مستخدم من Google لتطوير نماذج الذكاء الاصطناعي أو تعلّم الآلة أو تحسينها أو تدريبها.</li>
+          <li>«افصل الإيميل»: بنلغي التصريح عند Google ونمسح الرمز المتشفّر وعنوان Gmail. لو Google أو خدمة التشفير مش متاحين، الإرسال بيقف وبنعيد محاولة الإلغاء قبل مسح النسخة المتشفّرة. لو شلت الصلاحية من Google مباشرة، بنمسح الرمز لما نكتشف الإلغاء؛ العنوان بيفضل لحد الفصل من سند أو مسح بياناتك. «امسح بياناتي»: الوصول بيقف فوراً ومحتوى بياناتك بيتحذف من الأنظمة الحية خلال 30 يوم. بصمات الحساب والعنوان وإثبات الربط التشغيلي بتفضل. سجل كل إرسال (معرّفات الطلب والمالك، نطاق المستلم، الحالة والأوقات ومعرّف رسالة Gmail) وسجلات التقديم بتفضل للإثبات التشغيلي والمحاسبة من غير CV أو نص الإيميل ومن غير انتهاء تلقائي. النسخ الاحتياطية بتنتهي خلال 30 يوم بعد الحذف من الأنظمة الحية (بحد أقصى 60 يوم بعد طلب المسح). لو ما اشتركتش، بياناتك بتتمسح بعد 90 يوم من آخر رسالة.</li>
+          <li>الرمز متشفّر بـ AES-256-GCM ومفتاحه متشفّر بـ Google Cloud KMS وكل فك تشفير بيتسجل. طلبات Google عبر HTTPS. الموظفين مش بيشوفوا الرمز. البيانات في Google Cloud Firestore والملفات في Cloudflare R2 خاص بروابط مؤقتة؛ فريق صغير عنده وصول لدعم العملاء ومراجعة الجودة.</li>
+          <li>لتفصيل الـ CV بنستخدم Anthropic وGoogle Gemini المدفوع وGroq للملاحظات الصوتية بشروط تمنع التدريب على بياناتك؛ بياخدوا نص الـ CV والوظيفة فقط، من غير رمز Google أو بيانات Gmail.</li>
+          <li>استخدام سند ونقل المعلومات الواردة من Google APIs ملتزم بسياسة بيانات مستخدمي خدمات Google API، بما فيها متطلبات Limited Use.</li>
           <li>الإيميلات اللي اتبعتت بتفضل في «المرسل» عندك.</li>
         </ul>
       </Section>

@@ -226,6 +226,9 @@ export function docToJson(
     || /^gateway_conversations\/[^/]+\/notes\/sanad_/.test(snap.ref.path)) {
     return { id: snap.id, _path: snap.ref.path, privacy: 'sanad', _redacted: true };
   }
+  if (snap.ref.path === 'sanad_config/gmail_reviewer') {
+    return { id: snap.id, _path: snap.ref.path, _redacted: true };
+  }
   const safeData = /^gateway_conversations\/[^/]+$/.test(snap.ref.path) && isSanadProtectedConversation(data)
     ? { ...data, lastMessage: '[sanad private preview]' } : data;
   const serialized = toPlainJson(redactSecrets(safeData as Record<string, unknown>, meta));

@@ -5,12 +5,13 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { readSanadRuntimeFresh } from '@/lib/sanad/config';
 import { readGmailConfig } from '@/lib/sanad/gmail/config';
 import { gmailAdminView, staffConnectLink, staffRevoke, staffSmokeSend } from '@/lib/sanad/gmail/smoke';
+import { reviewerAdminView, updateReviewerKey } from '@/lib/sanad/gmail/reviewer-access';
 import { sanadLog } from '@/lib/sanad/redact';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-const ACTIONS = ['staff_link', 'staff_test_send', 'staff_revoke'] as const;
+const ACTIONS = ['staff_link', 'staff_test_send', 'staff_revoke', 'reviewer_rotate', 'reviewer_disable'] as const;
 function failure() {
   sanadLog.error('gmail:admin', 'request failed');
   return NextResponse.json({ error: 'gmail_failed' }, { status: 500 });
@@ -21,7 +22,8 @@ export async function GET(request: NextRequest) {
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
-    return NextResponse.json(await gmailAdminView(getAdminDb(), op.uid, { config: readGmailConfig(), nowMs: Date.now() }),
+    const db = getAdminDb();
+    return NextResponse.json({ ...await gmailAdminView(db, op.uid, { config: readGmailConfig(), nowMs: Date.now() }), reviewer: await reviewerAdminView(db) },
       { headers: { 'Cache-Control': 'no-store' } });
   } catch { return failure(); }
 }
@@ -36,6 +38,10 @@ export async function POST(request: NextRequest) {
   const action = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).join() === 'action'
     ? ACTIONS.find(a => a === body!.action) : undefined;
   if (!action) return NextResponse.json({ error: 'invalid_input' }, { status: 400 });
+  if (action === 'reviewer_rotate' || action === 'reviewer_disable') {
+    try { return NextResponse.json({ reviewer: await updateReviewerKey(getAdminDb(), op.uid, action === 'reviewer_rotate' ? 'rotate' : 'disable', Date.now()) },
+      { headers: { 'Cache-Control': 'no-store' } }); } catch { return failure(); }
+  }
   const config = readGmailConfig();
   if (!config) return NextResponse.json({ error: 'not_configured' }, { status: 409 });
   try {

@@ -10,6 +10,8 @@ import { readGmailConfig, type GmailConfig } from '../sanad/gmail/config';
 import { afterGmailConnected } from '../sanad/gmail/notify';
 import { GMAIL_DISCONNECTED, GMAIL_NOT_ALLOWED, GMAIL_NOT_CONNECTED } from '../sanad/gmail/commands';
 import { GMAIL_BEFORE_APPLY } from '../sanad/funnel/copy';
+import { createReviewerSession, REVIEWER_CONFIG, reviewerOwnerId, updateReviewerKey } from '../sanad/gmail/reviewer-access';
+import { cleanupReviewerGrants, reviewerSend } from '../sanad/gmail/reviewer';
 import { gmailAdminView, SMOKE_DAILY_LIMIT, staffSmokeSend } from '../sanad/gmail/smoke';
 import { runFunnelTurn } from '../sanad/funnel/runner';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
@@ -77,6 +79,48 @@ async function scenario(name: string, run: (f: Awaited<ReturnType<typeof fixture
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped Gmail OAuth emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+
+  await scenario('reviewer: concurrent cap, self-send despite staff inbox, isolated counters and 24-hour cleanup', async f => {
+    await updateReviewerKey(f.db, 'SyntheticAdmin', 'rotate', nowMs);
+    const key = (await f.db.doc(REVIEWER_CONFIG).get()).data()!.key;
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i++) { const id = await createReviewerSession(f.db, key, nowMs); assert(id); ids.push(id); }
+    const flows = [];
+    for (const id of ids) flows.push(await f.begin(reviewerOwnerId(id)!));
+    const outcomes = await Promise.all(flows.map((b, i) => f.finish(b.state, b.start.cookie,
+      f.google.issueCode({ challenge: b.challenge, sub: String(9100 + i), email: `reviewer${i}@example.test` }))));
+    assert.equal(outcomes.filter(o => o.result === 'connected').length, 3);
+    assert.equal(outcomes.filter(o => o.result === 'busy').length, 1);
+    const index = outcomes.findIndex(o => o.result === 'connected'), id = ids[index], owner = reviewerOwnerId(id)!;
+    assert.equal((await reviewerSend(f.db, id, { config: f.config, env: { ...env, SANAD_GMAIL_TEST_INBOXES: 'staff@example.test' }, nowMs: nowMs + 6000 })).status, 'sent');
+    assert(Buffer.from(f.google.sentRaw[0], 'base64url').toString('utf8').startsWith(`To: reviewer${index}@example.test\r\n`));
+    const view = await gmailAdminView(f.db, 'SyntheticAdmin', { config: f.config, env, nowMs });
+    assert.equal(view.counts.connected, 0, 'reviewer grants are excluded from admin customer/staff totals');
+    for (const collection of ['sanad_conversations', 'sanad_subscriptions', 'sanad_allocations', 'sanad_sales', 'sanad_seats', 'sanad_outbox', 'sanad_alloc_customer_day']) {
+      assert.equal((await f.db.collection(collection).get()).size, 0, collection);
+    }
+    assert.equal(await cleanupReviewerGrants(f.db, { config: f.config, nowMs: nowMs + 86_400_000 + 6000 }), 3);
+    assert.equal((await readGmailToken(f.db, owner))?.sealed, null);
+  });
+
+  for (const control of ['kill', 'disconnect', 'replace'] as const) {
+    await scenario(`reviewer final boundary refuses ${control} after attempt write`, async f => {
+      await updateReviewerKey(f.db, 'SyntheticAdmin', 'rotate', nowMs);
+      const id = await createReviewerSession(f.db, (await f.db.doc(REVIEWER_CONFIG).get()).data()!.key, nowMs); assert(id);
+      const owner = reviewerOwnerId(id)!, b = await f.begin(owner);
+      assert.equal((await f.finish(b.state, b.start.cookie, f.google.issueCode({ challenge: b.challenge, sub: '9199' }))).result, 'connected');
+      let changed = false;
+      const db = afterMailAttemptWrite(f.db, async () => {
+        if (changed || !(await f.db.collection(MAIL_ATTEMPTS).where('convId', '==', owner).get()).docs.some(d => d.data().state === 'sending')) return;
+        changed = true;
+        if (control === 'kill') await f.db.doc('sanad_config/runtime').set({ killed: true });
+        if (control === 'disconnect') await f.db.doc(`${OAUTH.tokens}/${owner}`).update({ status: 'disconnected', sealed: null });
+        if (control === 'replace') await f.db.doc(`${OAUTH.tokens}/${owner}`).update({ generation: 2, subHash: 'replacement' });
+      });
+      assert.equal((await reviewerSend(db, id, { config: f.config, env, nowMs: nowMs + 6000 })).status, 'failed');
+      assert(changed); assert.equal(f.google.sentRaw.length, 0);
+    });
+  }
 
   await scenario('happy path: PKCE + exact scopes → sealed token bound to the owner; link, state and replays spent', async f => {
     const convId = await f.customer(), b = await f.begin(convId);

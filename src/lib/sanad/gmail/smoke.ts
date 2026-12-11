@@ -17,9 +17,9 @@ export const SMOKE_DAILY_LIMIT = 5;
 const SMOKE_COUNTERS = 'sanad_oauth_smoke_days';
 
 /** A one-page PDF ("Sanad by CVeeez — Gmail test"), built by hand so the smoke test needs no renderer. */
-export function smokePdf(): Buffer {
-  const text = 'Sanad by CVeeez - Gmail connection test';
-  const stream = `BT /F1 18 Tf 72 720 Td (${text}) Tj ET`;
+export function smokePdf(text = 'Sanad by CVeeez - Gmail connection test'): Buffer {
+  const lines = text.split('\n').map(line => line.replace(/[\\()]/g, '\\$&'));
+  const stream = `BT /F1 18 Tf 72 720 Td ${lines.map((line, i) => `${i ? '0 -28 Td ' : ''}(${line}) Tj`).join(' ')} ET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -43,15 +43,16 @@ export interface GmailAdminView {
 }
 export async function gmailAdminView(db: Firestore, uid: string, opts: { config: GmailConfig | null; env?: Env; nowMs: number }): Promise<GmailAdminView> {
   const owner = staffOwnerId(uid), statuses: GmailTokenStatus[] = ['connected', 'disconnected', 'revoke_pending', 'revoked'];
-  const [me, retired, smoke, ...counts] = await Promise.all([
+  const [me, retired, smoke, reviewers, ...counts] = await Promise.all([
     owner ? readGmailToken(db, owner) : null, db.collection(OAUTH.retired).count().get(),
     db.doc(`${SMOKE_COUNTERS}/${uid}_${businessYmd(opts.nowMs)}`).get(),
+    db.collection(OAUTH.tokens).where('kind', '==', 'reviewer').select('status').get(),
     ...statuses.map(s => db.collection(OAUTH.tokens).where('status', '==', s).count().get()),
   ]);
   return {
     configured: !!opts.config, testInboxes: testInboxes(opts.env).length,
     me: me ? { status: me.status, email: me.email, connectedAtMs: me.connectedAtMs } : null,
-    counts: { ...Object.fromEntries(statuses.map((s, i) => [s, counts[i].data().count])) as Record<GmailTokenStatus, number>, retired: retired.data().count },
+    counts: { ...Object.fromEntries(statuses.map((s, i) => [s, counts[i].data().count - reviewers.docs.filter(d => d.data().status === s).length])) as Record<GmailTokenStatus, number>, retired: retired.data().count },
     smokeToday: Number(smoke.data()?.count ?? 0),
   };
 }

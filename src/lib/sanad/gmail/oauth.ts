@@ -1,3 +1,4 @@
+import { readReviewerSession, reviewerHasCapacity } from './reviewer-access';
 import { erasureActive } from '../funnel/erasure';
 /**
  * C2 — Gmail OAuth for Sanad (scopes: gmail.send + openid + email, DECISIONS #22).
@@ -44,11 +45,11 @@ export const SANAD_GMAIL_SCOPES: readonly string[] = ['openid', EMAIL_SCOPE, GMA
 const REQUEST_SCOPE = `openid email ${GMAIL_SEND_SCOPE}`;
 const LINK_KIND: SignedLinkKind = { domain: 'sanad-gmail-connect-v1|', maxTtlSeconds: CONNECT_LINK_TTL_SECONDS, label: 'Gmail connect' };
 
-export type GmailOwnerKind = 'customer' | 'staff';
+export type GmailOwnerKind = 'customer' | 'staff' | 'reviewer';
 const STAFF_ID = /^staff_[A-Za-z0-9]{6,128}$/, CUSTOMER_ID = /^(gateway|sim)_[A-Za-z0-9_-]{8,64}$/;
 export const staffOwnerId = (uid: string): string | null => /^[A-Za-z0-9]{6,128}$/.test(uid) ? `staff_${uid}` : null;
 export const ownerKindOf = (ownerId: string): GmailOwnerKind | null =>
-  STAFF_ID.test(ownerId) ? 'staff' : CUSTOMER_ID.test(ownerId) ? 'customer' : null;
+  STAFF_ID.test(ownerId) ? 'staff' : /^reviewer_[A-Za-z0-9_-]{43}$/.test(ownerId) ? 'reviewer' : CUSTOMER_ID.test(ownerId) ? 'customer' : null;
 
 export interface ConnectLink {
   ownerId: string; kind: GmailOwnerKind; subjectId: string | null;
@@ -136,6 +137,8 @@ export function gmailConnectSkipReason(state: FunnelState): string | null {
 async function eligibility(db: Firestore, tx: Transaction, ownerId: string, turn?: ApplyConsentTurn, nowMs = 0): Promise<Eligible> {
   const kind = ownerKindOf(ownerId);
   if (kind === 'staff') return { ok: true, subjectId: null };
+  if (kind === 'reviewer') return await readReviewerSession(db, ownerId.slice('reviewer_'.length), nowMs, tx)
+    ? { ok: true, subjectId: null } : { ok: false, reason: 'invalid_reviewer' };
   if (kind !== 'customer') return { ok: false, reason: 'invalid_owner' };
   const conv = (await tx.get(db.doc(`sanad_conversations/${ownerId}`))).data() as Conversation | undefined;
   if (!conv || erasureActive(conv.state, conv.purge) || !validSubjectKey(conv.subjectId) || conv.revokedSubjects.includes(conv.subjectId)) return { ok: false, reason: 'no_conversation' };
@@ -211,7 +214,7 @@ export async function startConnect(db: Firestore, token: string, opts: {
   const ok = await db.runTransaction(async tx => {
     const link = (await tx.get(linkRef)).data() as ConnectLink | undefined;
     if (!linkLive(link, now) || link.starts >= MAX_STARTS_PER_LINK) return false;
-    const [runtime, eligible] = [await runtimeOk(db, tx, env), await eligibility(db, tx, link.ownerId)];
+    const [runtime, eligible] = [await runtimeOk(db, tx, env), await eligibility(db, tx, link.ownerId, undefined, now)];
     if (!runtime || !eligible.ok || eligible.subjectId !== link.subjectId) return false;
     tx.update(linkRef, { starts: link.starts + 1 });
     tx.create(db.doc(`${OAUTH.states}/${sha256(state)}`), { linkId: verified.linkId, ownerId: link.ownerId, kind: link.kind,
@@ -255,7 +258,7 @@ export async function completeConnect(db: Firestore, q: {
     const s = (await tx.get(stateRef)).data() as OAuthState | undefined;
     if (!s || s.usedAtMs != null || !timingSafeEqual(Buffer.from(s.bindingHash, 'hex'), cookieHash)) return { result: 'invalid' as const };
     const linkRef = db.doc(`${OAUTH.links}/${s.linkId}`), link = (await tx.get(linkRef)).data() as ConnectLink | undefined;
-    const [runtime, eligible] = [await runtimeOk(db, tx, env), await eligibility(db, tx, s.ownerId)];
+    const [runtime, eligible] = [await runtimeOk(db, tx, env), await eligibility(db, tx, s.ownerId, undefined, now)];
     const busy = !!link?.completing && link.completing.untilMs > now && link.completing.stateHash !== stateHash;
     tx.update(stateRef, { usedAtMs: now });
     if (s.expiresAtMs <= now || !linkLive(link, now) || link.ownerId !== s.ownerId) return { result: 'expired' as const };
@@ -296,12 +299,23 @@ export async function completeConnect(db: Firestore, q: {
   let sealed: SealedSecret;
   try { sealed = await sealSecret(config.kek, refresh, tokenAad('gmail_refresh', s.ownerId)); }
   catch { await discard(); return fail('unavailable'); }
+  let reviewerBusy = false;
   const stored = await db.runTransaction(async tx => {
+    reviewerBusy = false;
     const link = (await tx.get(linkRef)).data() as ConnectLink | undefined;
     const current = (await tx.get(tokenRef)).data() as GmailToken | undefined;
-    const [runtime, eligible] = [await runtimeOk(db, tx, env), await eligibility(db, tx, s.ownerId)];
+    const [runtime, eligible] = [await runtimeOk(db, tx, env), await eligibility(db, tx, s.ownerId, undefined, now)];
     if (!linkLive(link, now) || link.completing?.stateHash !== stateHash || !runtime || !eligible.ok
       || eligible.subjectId !== link.subjectId) return null;
+    if (s.kind === 'reviewer') {
+      const lock = db.doc('sanad_config/gmail_reviewer_capacity'), revision = (await tx.get(lock)).data()?.revision ?? 0;
+      const rows = await tx.get(db.collection(OAUTH.tokens).where('kind', '==', 'reviewer'));
+      if (!reviewerHasCapacity(rows.docs.filter(d => d.data().status === 'connected').map(d => d.id), s.ownerId)) {
+        reviewerBusy = true; return null;
+      }
+      // All remaining reads for this kind are complete (customer-only health reads below).
+      tx.set(lock, { revision: revision + 1 });
+    }
     const day = businessYmd(now), passRef = db.doc(gmailHealthPassPath(day));
     const pass = s.kind === 'customer' ? (await tx.get(passRef)).data() : undefined;
     const subscription = pass ? (await tx.get(db.doc(`sanad_subscriptions/${s.ownerId}`))).data() : undefined;
@@ -325,7 +339,7 @@ export async function completeConnect(db: Firestore, q: {
     }
     return { retiredRef: null };
   });
-  if (!stored) { await discard(); return fail('expired'); }
+  if (!stored) { await discard(); return fail(reviewerBusy ? 'busy' : 'expired'); }
   if (stored.retiredRef) await revokeRetired(db, config, stored.retiredRef.id);
   return { result: 'connected', kind: s.kind, ownerId: s.ownerId, email: claims.email };
 }

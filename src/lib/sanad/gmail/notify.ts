@@ -16,7 +16,7 @@ const noFiles: SanadBlobStore = {
   delete: () => Promise.reject(new Error('no files in a Gmail confirmation turn')),
 };
 
-export async function afterGmailConnected(db: Firestore, outcome: { kind: 'customer' | 'staff'; ownerId: string; email: string },
+export async function afterGmailConnected(db: Firestore, outcome: { kind: 'customer' | 'staff' | 'reviewer'; ownerId: string; email: string },
   opts: { nowMs: number; env?: Record<string, string | undefined>; runtime?: SanadRuntime; attempts?: number; waitMs?: number }): Promise<'sent' | 'skipped' | 'busy'> {
   if (outcome.kind !== 'customer') return 'skipped';
   try {
