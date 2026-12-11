@@ -209,7 +209,12 @@ export interface OnboardingAnswers {
   excludedEmployers?: string[] | null;
 }
 
+export interface QuestionDispatch {
+  atMs: number; inboundId: string | null; index?: number; sentAtMs?: number; messageRef?: string;
+}
+
 export interface OnboardingState {
+  question?: QuestionDispatch | null;
   step: OnboardingStep;
   retries: number;
   answers: OnboardingAnswers;
@@ -244,7 +249,8 @@ export interface FunnelState {
   pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;
   consent: ConsentSnapshot | null;
   /** The latest processing notice; optional for states written before question fencing. */
-  processingNotice?: { atMs: number; inboundId: string | null; sentAtMs?: number; messageRef?: string } | null;
+  processingNotice?: QuestionDispatch | null;
+  cardQuestion?: QuestionDispatch | null;
   /** Received but not yet extracted (before consent, or while photos are being collected). */
   cvParts: CvPart[];
   cvSource: CvPart[] | null;

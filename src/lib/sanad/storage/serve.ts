@@ -15,14 +15,14 @@ export function sanadFileNotFound(reason: string): SanadFileResponse {
 }
 
 const EXTENSIONS: Record<string, string> = {
-  'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+  'video/mp4': 'mp4', 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
   'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/wav': 'wav',
 };
 
 export async function handleSanadFileRequest(
   token: string,
-  deps: SanadFileDeps & { runtime: { enabled: boolean }; env: Record<string, string | undefined>; nowMs: number },
+  deps: SanadFileDeps & { runtime: { enabled: boolean }; env: Record<string, string | undefined>; nowMs: number; handoffAuthorized?: boolean },
 ): Promise<SanadFileResponse> {
   if (!deps.runtime.enabled) return sanadFileNotFound('file request disabled');
   const verified = verifyFileToken(token, deps.env, deps.nowMs);
@@ -30,6 +30,7 @@ export async function handleSanadFileRequest(
   try {
     // Every fetch consults Firestore so a previously minted link cannot bypass revocation.
     const data = (await deps.db.collection(SANAD_FILES_COLLECTION).doc(verified.fileId).get()).data();
+    if (data?.kind === 'handoff' && !deps.handoffAuthorized) return sanadFileNotFound('handoff authorization required');
     if (!data || data.status !== 'active') return sanadFileNotFound('file missing or inactive');
     if (typeof data.subjectKey !== 'string' || !validSubjectKey(data.subjectKey)) return sanadFileNotFound('file metadata invalid');
     const barrier = await deps.db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(data.subjectKey).get();
@@ -51,7 +52,7 @@ export async function handleSanadFileRequest(
       status: 200,
       headers: {
         'Content-Type': data.contentType,
-        'Content-Disposition': `attachment; filename="${data.kind}.${EXTENSIONS[data.contentType]}"`,
+        'Content-Disposition': `attachment; filename="${data.kind}.${EXTENSIONS[data.contentType] ?? 'bin'}"`,
         'Cache-Control': 'private, no-store, max-age=0',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',

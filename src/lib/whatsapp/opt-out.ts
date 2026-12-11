@@ -56,3 +56,21 @@ export function hasOptOutMention(text: string): boolean {
   const padded = ` ${normalizeOptOutText(text)} `;
   return [...OPT_OUT_EXACT, ...OPT_OUT_PHRASES].some((phrase) => padded.includes(` ${phrase} `));
 }
+
+/** Fresh shared phone exclusions; both canonical doc IDs and legacy phone fields are supported.
+ * The database is supplied by server callers so the text detector remains client-safe.
+ */
+export async function loadPhoneOptOutRecords(db: import('firebase-admin/firestore').Firestore, phone: string, raw = phone): Promise<Record<string, unknown>[]> {
+  const variants = [...new Set([phone, `+${phone}`, raw])];
+  const [direct, plus, matches] = await Promise.all([
+    db.collection('broadcast_optouts').doc(phone).get(),
+    db.collection('broadcast_optouts').doc(`+${phone}`).get(),
+    db.collection('broadcast_optouts').where('phone', 'in', variants).get(),
+  ]);
+  const seen = new Set<string>();
+  const records: Record<string, unknown>[] = [];
+  for (const doc of [direct, plus, ...matches.docs]) {
+    if (doc.exists && !seen.has(doc.id)) { seen.add(doc.id); records.push(doc.data()!); }
+  }
+  return records;
+}

@@ -1,3 +1,4 @@
+import { mcpMessageParentChecked } from './sanad-policy';
 /**
  * Serialization, redaction and result-shaping helpers shared by every MCP tool.
  *
@@ -222,7 +223,7 @@ export function docToJson(
     return { id: snap.id, _path: snap.ref.path, _missing: true };
   }
   // Both generic and dedicated MCP reads return data to a model. Never serialize protected text or derived notes.
-  if (snap.ref.path.startsWith('gateway_messages/') && data.privacy === 'sanad'
+  if (snap.ref.path.startsWith('gateway_messages/') && (data.privacy === 'sanad' || !mcpMessageParentChecked(snap))
     || /^gateway_conversations\/[^/]+\/notes\/sanad_/.test(snap.ref.path)) {
     return { id: snap.id, _path: snap.ref.path, privacy: 'sanad', _redacted: true };
   }
@@ -282,6 +283,7 @@ export function fail(err: unknown): { content: Array<{ type: 'text'; text: strin
   let msg: string;
   try {
     msg = err instanceof Error ? err.message : String(err);
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'recipient_suppressed') msg = `[recipient_suppressed] ${msg}`;
   } catch {
     msg = 'unknown error';
   }

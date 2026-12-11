@@ -19,12 +19,14 @@ import {
   type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type StepResult,
 } from './types';
 
+import { questionReplyIsCurrent } from './question-dispatch';
+
 export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean }): FunnelState {
   return {
     version: FUNNEL_STATE_VERSION, stage: 'new', owner: 'sanad', synthetic: opts.synthetic ?? false,
     startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null, pendingControl: null,
     activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null,
-    consent: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, preview: null,
+    consent: null, cardQuestion: null, autopilot: null, cvParts: [], cvSource: null, master: null, profile: null, profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, preview: null,
     handoff: null, paid: null, expiredAtMs: null, expiryNoticeAtMs: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null, freshStartAtMs: null,
   };
 }
@@ -78,9 +80,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const inboundId = message?.id ?? null;
   const consumedFileIds = new Set<string>();
   function finish(): StepResult {
-    if (result.replies.some(r => r.kind === 'text' && r.text === copy.CONSENT_NOTICE_V1)) {
-      s.processingNotice = { atMs: Math.max(now, s.lastGenuineInboundMs ?? now), inboundId };
-    }
+    result.replies.forEach((r, index) => {
+      if (r.kind !== 'text') return;
+      const question = { atMs: now, inboundId, index };
+      if (r.text === copy.CONSENT_NOTICE_V1) s.processingNotice = question;
+      if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = question;
+      if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboarding.questionFor(s.onboarding.step))) {
+        s.onboarding.question = question;
+      }
+    });
     const fileId = message?.file?.fileId;
     if (fileId && ![...result.state.cvParts, ...result.state.cvSource ?? []].some(part => part.fileId === fileId)
       && !consumedFileIds.has(fileId) && !result.handoff && result.state.owner !== 'human') {
@@ -130,6 +138,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!s.profile) return;
     const { gender, militaryStatus, nationality } = s.profile;
     s.profileDemographics = { gender, militaryStatus, nationality, confirmed: false };
+    s.cardQuestion = { atMs: now, inboundId, index: result.replies.length };
     reply(prefix + cardTextAr(s.profile));
   }
   const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean | string[]>): void => {
@@ -331,9 +340,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     event('consent_granted'); await afterConsent();
   }
   function processingReplyIsCurrent(): boolean {
-    const notice = s.processingNotice;
-    return now > (notice?.sentAtMs ?? notice?.atMs ?? s.startedAtMs)
-      && (!message?.quotedRef || !notice?.messageRef || message.quotedRef === notice.messageRef);
+    return !!message && questionReplyIsCurrent(s.processingNotice, message);
   }
   async function applyEdit(text: string): Promise<void> {
     if (!s.profile) return;
@@ -355,6 +362,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function confirmCard(): Promise<void> {
     if (!s.profile) return;
     if (!s.consent) { toConsent(); return; }
+    if (!message || !questionReplyIsCurrent(s.cardQuestion, message, true)) { showCard(); go('card'); return; }
     // A reply to an older card cannot confirm demographics it never displayed.
     if (!demographicsShown(s)) { showCard(); go('card'); return; }
     s.profileDemographics!.confirmed = true;
@@ -726,6 +734,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const o = s.onboarding;
     if (!o) return;
     const current = o.step;
+    if (!message || !questionReplyIsCurrent(o.question, message, true)) { reply(onboarding.questionFor(current)); return; }
     const parsed = current === 'residency' ? onboarding.parseResidency(text)
       : current === 'restrict' ? onboarding.parseRestrict(text)
       : current === 'military' ? onboarding.parseMilitary(text)
@@ -1154,7 +1163,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     case 'consent': {
       const decision = m.kind === 'text' ? grammar.yesNo(m.text) : null;
-      if (decision === 'yes' && !processingReplyIsCurrent()) toConsent();
+      if (decision !== null && !processingReplyIsCurrent()) toConsent();
       else if (decision === 'yes') await grantProcessing(m.text);
       else if (decision === 'no') {
         result.consents.push({ kind: 'processing', version: CONSENT_NOTICE_VERSION, decision: 'refused',

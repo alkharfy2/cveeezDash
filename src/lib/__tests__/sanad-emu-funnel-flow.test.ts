@@ -15,6 +15,7 @@ import { acquireLease, commitTurn, conversationRef, ensureConversation, readTran
 import { SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { initialFunnelState } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
+import { dispatchSanadOutbox } from '../sanad/gateway/dispatch';
 import { buildFunnelServices } from '../sanad/funnel/services';
 import { markPreviewUsed, claimExtractionAttempt } from '../sanad/funnel/preview-claim';
 import { type CvExtractionRaw } from '../sanad/funnel/extract';
@@ -416,19 +417,40 @@ async function main() {
     await assert.rejects(resetSimConversation(db, blobStore, gateway.convId), /Not a simulator/);
     // The fenced worker/runner commit writes document and question as ordered, separate outbox replies.
     const gatewayId = 'gateway-document-test', gatewayState = initialFunnelState({ nowMs: clock, synthetic: true });
-    Object.assign(gatewayState, { stage: 'card', profile: state.profile, profileConfirmedAtMs: clock, profileDemographics: state.profileDemographics,
+    Object.assign(gatewayState, { stage: 'card', profile: state.profile, profileConfirmedAtMs: null, profileDemographics: state.profileDemographics,
       paid: state.paid, consent: state.consent, applyConsent: state.applyConsent,
       cvSource: [{ kind: 'text', text: MASTER_CV_FIXTURES[0].text, fileId: null, mimeType: null, bytes: 0, pages: null, inboundId: 'source', atMs: clock }],
       // interviewDone: this case covers outbox ordering of document + question, not the Phase M interview.
       master: { status: 'building', hash: null, version: null, editRounds: 0, failures: 0, interviewDone: true } });
     await conversationRef(db, gateway.convId).update({ state: gatewayState });
     await db.doc(`gateway_conversations/${gatewayId}`).set({ sanad: { owner: 'sanad', seq: 1, protected: true } });
+    // The seeded card has no dispatch proof. An early confirmation must re-show it, not build a master.
+    const earlyCard = await runFunnelTurn({ ...deps, nowMs: clock }, { transport: 'gateway', chatKey: 'fake-gateway',
+      numberKey: '01000000000', input: inbound('1'),
+      gateway: { gatewayConversationId: gatewayId, session: 'test-99', workId: null, messageDocId: null, storedFileId: null } });
+    assert.equal(earlyCard.status, 'ok'); if (earlyCard.status !== 'ok') throw new Error('Card turn failed');
+    assert.equal(earlyCard.state.stage, 'card'); assert.equal(earlyCard.state.master?.status, 'building');
+    assert.equal(earlyCard.state.profileConfirmedAtMs, null);
+    assert(earlyCard.replies.every(reply => reply.kind === 'text'));
+    await db.doc('gateway_sessions/test-99').set({ status: 'WORKING' });
+    await db.doc('sanad_gateway_sessions/test-99').set({ mode: 'transfer_only' });
+    const dispatchedAt = ++clock;
+    const dispatched = await dispatchSanadOutbox({ db, env: { ...env, SANAD_GATEWAY_SESSIONS: 'test-99' },
+      now: () => dispatchedAt, sleep: async () => {}, runtimeFresh: async () => runtime,
+      claimSlot: async () => { throw new Error('dry dispatch must not claim'); },
+      recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {},
+      send: async () => { throw new Error('dry dispatch must not send'); } }, { gatewayConversationId: gatewayId });
+    assert.equal(dispatched.dryRun, 1);
+    assert.equal((await conversationRef(db, gateway.convId).get()).data()!.state.cardQuestion.sentAtMs, dispatchedAt);
     const gatewayInput = inbound('1');
     const gatewayMaster = await runFunnelTurn({ ...deps, nowMs: clock }, { transport: 'gateway', chatKey: 'fake-gateway',
       numberKey: '01000000000', input: gatewayInput,
       gateway: { gatewayConversationId: gatewayId, session: 'test-99', workId: null, messageDocId: null, storedFileId: null } });
     assert.equal(gatewayMaster.status, 'ok');
-    const queued = (await db.collection('sanad_outbox').where('convId', '==', gateway.convId).get()).docs.map(d => d.data()).sort((a, b) => a.index - b.index);
+    if (gatewayMaster.status !== 'ok') throw new Error('Master turn failed');
+    assert.equal(gatewayMaster.state.stage, 'cv_review', 'a delivered card advances on the next customer answer');
+    const queued = (await db.collection('sanad_outbox').where('convId', '==', gateway.convId).get()).docs.map(d => d.data())
+      .filter(entry => gatewayInput.kind === 'inbound' && entry.turnKey === gatewayInput.message.id).sort((a, b) => a.index - b.index);
     assert.deepEqual(queued.map(entry => entry.index), [0, 1]); assert.equal(queued[0].document.mimeType, 'application/pdf');
     assert.equal(queued[0].document.caption, copy.MASTER_CAPTION); assert.equal(queued[1].text, copy.MASTER_REVIEW);
     assert.equal(queued[1].document, undefined); assert(queued.every(entry => entry.status === 'queued'));

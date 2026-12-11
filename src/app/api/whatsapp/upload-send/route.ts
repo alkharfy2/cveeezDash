@@ -1,3 +1,4 @@
+import { suppressionResponse } from '@/lib/gateway/suppression-http';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { uploadMedia, sendMediaByIdMessage } from '@/lib/whatsapp-api';
@@ -33,6 +34,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const suppressed = await suppressionResponse({ to });
+    if (suppressed) return suppressed;
     // Convert File to Buffer
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
@@ -40,6 +43,8 @@ export async function POST(request: NextRequest) {
     // Upload to WhatsApp
     const waMediaId = await uploadMedia(buffer, file.type, file.name);
 
+    const finalSuppressed = await suppressionResponse({ to });
+    if (finalSuppressed) return finalSuppressed;
     // Send the media message
     const waMessageId = await sendMediaByIdMessage(
       to,

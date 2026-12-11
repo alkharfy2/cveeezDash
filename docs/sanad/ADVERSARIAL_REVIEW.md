@@ -120,3 +120,62 @@ the browser-caller column are relative to `src/app/dashboard/sanad/`; these were
 
 Validation: `sanad-authz`, `sanad-plumbing` and `sanad-funnel-purge-route` suites; `npx tsc --noEmit`.
 The suites use the existing `scripts/test-typescript-fallback.cjs` because esbuild cannot spawn in this sandbox.
+
+
+## Stage 5 — adversarial review (2026-12-11)
+
+Review baseline: `16a95c57`. The table below preserves Codex's verdicts on all 28 items before stage 5a; “—” means no remaining defect under that claim.
+
+| ID | verdict | our severity | scope | one-line reason |
+|---|---|---|---|---|
+| D5-01 | PARTLY | P2 | Shared | Exclusion reads fail open, but independent recipient checks substantially narrow exposure. |
+| D5-02 | REAL | P1 | Shared + Sanad boundary | Suppression fields and checks differ across customer send paths. |
+| D5-03 | PARTLY | P1 | Shared | Manual media bypasses even Sanad STOP; manual text has partial protection. |
+| D5-05 | PARTLY | P1 | Sanad/shared | Protected human-owned inbound can enter public media processing; normal 99 history sync is excluded. |
+| D8-01 | REAL | P1 | Shared MCP | Untagged messages escape the protected-parent boundary. |
+| D1-05 | REAL | P2 | Sanad | Separator-formatted phones survive scrubbing; preview display fields lack length caps. |
+| D1-01 | REAL | P1 | Sanad | Card/apply approvals lack delivery binding; processing consent permits an unsent-notice fallback. |
+| D1-02 | REAL | P2 | Sanad | Preview consumption precedes committed delivery and has no terminal-failure compensation. |
+| D1-36 | FIXED | — | Sanad | Stage 1 distinguishes historical erasure from fresh consent. |
+| D1-07 | PARTLY | P2 | Sanad | Pre-commit side effects remain, but commit and transport fencing already exist. |
+| D2-12 | REAL | P2 | Sanad | Common payment requests evade the regex; the LLM preparation gate reduces downstream risk. |
+| D2-13 | PARTLY | P2 | Sanad | Stage 2 fixes new parses, but unchanged cache versions preserve pre-fix briefs. |
+| D2-14 | PARTLY | P2 | Sanad | Correlated fee evidence is ignored across members; indiscriminately poisoning every vacancy is unjustified. |
+| D2-04 | PARTLY | P2 | Sanad | Stored descriptions are skipped; Tanqeeb listing closures were fixed in stage 2. |
+| D2-01 | REAL | P2 | Sanad | Production judging never supplies the trust flag required for autopilot eligibility. |
+| D2-19 | PARTLY | P2 | Sanad | Unverified identity claims can affect aliases/caps, but conflict checks prevent several claimed merges. |
+| D2-05 | PARTLY | P2 | Sanad | Scraper exists contrary to the recorded restriction, but is disabled by default. |
+| D2-06 | REAL | P2 | Sanad | Third-party app key and Indeed app impersonation are present; source is disabled by default. |
+| D4-01 | PARTLY | P2 | Sanad | Returning eligibility is unenforced; inactive founders/bundle plans are owner decisions. |
+| D4-03 | DECISION | — | Sanad | Owner explicitly retained send-count semantics and approved the two-extension cap. |
+| D4-05 | REAL | P2 | Sanad | Delayed completion can backdate paid periods and consume expired extension days. |
+| D4-07 | PARTLY | P2 | Sanad | Recovery exists, but irrecoverable `sale_recorded` records lack escalation and sale-content validation. |
+| D4-08 | REAL | P2 | Sanad | Malformed stored pricing falls back to sellable defaults and substitutes those defaults into audit history. |
+| D3-M2 | PARTLY | P2 | Sanad | Number reassignment and omitted claims pass; automatic review itself is authorized. |
+| D5-07 | REAL | P2 | Shared | Two cron routes admit unauthenticated calls when their secret is absent. |
+| D5-08 | PARTLY | P2 | Shared | Refresh replaces incomplete configuration; delete reports false success; ACK claim is overstated. |
+| D5-09 | PARTLY | P2 | Shared + Sanad | Nested enforcement/capping fields are missed; recognized timelocks already reach the shared halt. |
+| D7-M2 | PARTLY | P3 | Sanad/process | Incident readiness is incomplete; dedicated-number and completed-Google-verification gates contradict decisions. |
+
+Stage 5a fixes D1-01, D5-05, D8-01, D5-02 and D5-03, including D5-01 exclusion failure handling. DECISIONS #104–#105 set this scope. No source-removal, pricing-eligibility, scopes or reviewer-page changes are included here.
+
+- Consent/card/onboarding proof is stamped by real and dry-run dispatch; committed simulator replies stamp equivalent proof. An early or mismatched reply reasks without recording consent. Processing consent has no creation-time fallback. A pre-deploy card/onboarding question with its proof field entirely absent accepts one unquoted answer; explicit null/new queued proof never qualifies. The first reask installs proof and ends that exception.
+- Durable protection masks previews and tags new messages across ownership changes. Public upload/transcription resolve the parent and fail closed. Human handoff media uses the existing private store, a 60-second signed staff token, and existing conversation visibility/brand checks at issuance and each download. Access is recorded without content, phone or token. Sanad-owned media stays locked. Handoff attachments retain the gateway's 30 MB inbound bound (16 MB for inbox uploads) and are served as attachments with no-sniff/no-store headers; Sanad CV processing keeps its existing 5 MB/MIME limits.
+- MCP resolves protected parents before returning gateway messages/files, including generic projections and collection groups. Serialization refuses gateway messages without a completed parent check.
+- One fresh suppression boundary combines Sanad STOP, campaign/generic flags and shared phone opt-outs. Staff/non-campaign automation can reply only after a newer genuine inbound. Missing opt-out timestamps remain strictly blocked. Official inbound clocks come from the provider-derived service-window expiry; gateway uses `lastInboundAt`. Campaigns never reopen. Unavailable exclusions leave recipients pending for retry, partial sets never enter the cache, scan truncation is logged, and replacement sessions claim their own number/first-contact slots.
+- Backfill: `npx tsx scripts/backfill-sanad-message-privacy.mts` (dry-run); add `--apply` to write. It is paginated, batched and idempotent, and prints counts only. Original protection is recovered from the new durable `protectionStartedAtMs`, or the earliest existing funnel start/creation, tagged message, or initial Sanad ownership clock. Unknown boundaries are counted and skipped; messages before protection remain unchanged under #67.
+
+Stage 5b takes the P2 batches in this order (P3 operational completion follows separately):
+
+| Priority | Batch | Items | Size |
+|---|---|---|---|
+| P2 | Repair legacy safety caches and fee detection | D2-12, remaining D2-13, narrow D2-14 | M |
+| P2 | Preview delivery accounting, replay safety and scrubbing | D1-02, D1-07, D1-05 | M |
+| P2 | Translation fidelity | Remaining D3-M2 | M |
+| P2 | Job revalidation, identity evidence and trusted autopilot supply | D2-04, D2-19, D2-01 | L |
+| P2 | Subscription timing, activation recovery and invalid-config handling | Real portions of D4-01, D4-05, D4-07, D4-08 | M |
+| P2 | Gateway lifecycle/enforcement; fail-closed cron auth | D5-07, D5-08, D5-09 | M |
+| P2 | Remove dormant unauthorized source machinery/embedded credential | D2-05, D2-06 | S |
+| P3 | Complete and link incident/launch evidence | Real portion of D7-M2 | S |
+
+Stage 5a validation in this worktree: `npx tsc --noEmit` passed. `node scripts/run-tests.mjs sanad` and every changed/new standalone suite were attempted, but esbuild failed before test execution with `spawn EPERM` in the sandbox. The runner was not modified. The named attempts were `sanad-stage5a-consent`, `sanad-stage5a-privacy`, `sanad-stage5a-suppression`, `sanad-stage5a-campaign`, `sanad-emu-gateway-save`, `sanad-emu-gateway-dispatch`, `sanad-funnel-engine`, `sanad-funnel-master`, and `mcp-registry`. Runtime/emulator assertions still need execution in an environment that permits the runner's child process. The backfill was not applied to a live database.

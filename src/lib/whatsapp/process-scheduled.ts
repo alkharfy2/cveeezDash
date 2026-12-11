@@ -1,3 +1,4 @@
+import { assertRecipientNotSuppressed } from '../gateway/suppression';
 import { getDb, Timestamp } from './db';
 import { saveOutboundMessage } from './messages';
 
@@ -27,6 +28,7 @@ export async function processDueScheduledMessages(limit = 30): Promise<{ sent: n
     const msg = doc.data();
     try {
       const phone = msg.to;
+      await assertRecipientNotSuppressed({ to: phone, db });
       if (msg.type === 'text' && msg.content?.text) {
         if (msg.conversationId) {
           const convSnap = await db.collection('whatsapp_conversations').doc(msg.conversationId).get();

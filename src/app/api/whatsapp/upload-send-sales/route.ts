@@ -1,3 +1,4 @@
+import { suppressionResponse } from '@/lib/gateway/suppression-http';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from "@/lib/api-auth";
 import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
@@ -95,6 +96,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const suppressed = await suppressionResponse({ collection: 'sales_whatsapp_conversations', to });
+    if (suppressed) return suppressed;
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
@@ -102,6 +105,8 @@ export async function POST(request: NextRequest) {
     const waMediaId = await uploadSalesMedia(buffer, file.type, file.name);
 
     // Send media message
+    const finalSuppressed = await suppressionResponse({ collection: 'sales_whatsapp_conversations', to });
+    if (finalSuppressed) return finalSuppressed;
     const waMessageId = await sendSalesMediaById(
       to,
       mediaType as 'image' | 'document' | 'audio' | 'video',

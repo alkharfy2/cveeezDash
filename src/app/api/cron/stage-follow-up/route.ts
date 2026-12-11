@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   try {
-    const [{ runStageFollowUps }, autosend, { sendWahaText, sendWahaMedia }, { saveGatewayOutboundMessage }, { isSessionUnusableError }] = await Promise.all([
+    const [{ runStageFollowUps }, autosend, { sendWahaTextGuarded, sendWahaMedia }, { saveGatewayOutboundMessage }, { isSessionUnusableError }] = await Promise.all([
       import('@/lib/whatsapp/stage-follow-up-run'), import('@/lib/gateway/gateway-autosend'), import('@/lib/gateway/waha-client'),
       import('@/lib/gateway/save'), import('@/lib/gateway/session-heal'),
     ]);
@@ -39,8 +39,12 @@ export async function GET(request: NextRequest) {
       now: Date.now(),
       cairoHour: autosend.cairoHour(),
       claimSlot: p => autosend.claimNumberSendSlot({ ...p, kind: 'followup' }),
-      sendText: sendWahaText,
-      sendImage: (session, address, url, fileName, mimeType, caption) => sendWahaMedia(session, address, 'image', url, fileName, mimeType, caption),
+      sendText: async (session, address, text, beforeSend) => {
+        const result = await sendWahaTextGuarded(session, address, text, async () => { await beforeSend?.(); return true; });
+        if (result !== null && typeof result === 'object') throw new Error('send_aborted');
+        return result;
+      },
+      sendImage: (session, address, url, fileName, mimeType, caption, beforeSend) => sendWahaMedia(session, address, 'image', url, fileName, mimeType, caption, { beforeSend }),
       loadOffers: brandId => loadBrandKnowledge(db, brandId).then(k => k.offers),
       loadFolderImages,
       saveOutbound: saveGatewayOutboundMessage,

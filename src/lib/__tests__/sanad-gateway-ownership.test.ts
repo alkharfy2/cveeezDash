@@ -68,7 +68,7 @@ async function main() {
   const base = { gate: live, aliasKnown: false, adLead: false, firstKind: 'text' as const,
     firstText: 'السلام عليكم', messageAtMs: 1000, nowMs: 2000 };
   const sanad = decideNewConversationOwner(base)!;
-  assert.deepEqual(sanad, { owner: 'sanad', reason: 'new_after_go_live', protected: true, seq: 1, decidedBy: 'system', sinceMs: 2000 });
+  assert.deepEqual(sanad, { owner: 'sanad', reason: 'new_after_go_live', protected: true, seq: 1, decidedBy: 'system', sinceMs: 2000, protectionStartedAtMs: 2000 });
   for (const routing of ['off', 'transfer_only'] as const)
     assert.equal(decideNewConversationOwner({ ...base, gate: { ...live, routing }, adLead: true }), null);
   const cases = [

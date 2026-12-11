@@ -7,6 +7,7 @@ export interface GatewaySanadField {
   handoffOrigin?: 'customer' | 'staff' | 'system';
   lastStaffMessageAtMs?: number;
   owner: 'sanad' | 'human'; reason: SanadOwnerReason; detail?: string; decidedBy: string;
+  protectionStartedAtMs?: number;
   sinceMs: number; seq: number; protected: boolean; lastSendTextHash?: string; lastSendAtMs?: number;
   convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number; freshStartAtMs?: number;
   stopInboundAtMs?: number; erasureInboundAtMs?: number; erasureInputSeq?: number;
@@ -37,7 +38,7 @@ export function decideNewConversationOwner(input: {
   if (firstKind === 'media') return human('media_first');
   const intent = routingIntent(firstText);
   if (intent && ['cv', 'no_cv', 'price', 'both', 'mixed'].includes(intent)) return human('cv_first_message', intent);
-  return { owner: 'sanad', reason: 'new_after_go_live', decidedBy: 'system', sinceMs: nowMs, seq: 1, protected: true };
+  return { owner: 'sanad', reason: 'new_after_go_live', decidedBy: 'system', sinceMs: nowMs, protectionStartedAtMs: nowMs, seq: 1, protected: true };
 }
 export function flipToHuman(existing: GatewaySanadField, input: {
   reason: SanadOwnerReason; decidedBy: string; nowMs: number; detail?: string;

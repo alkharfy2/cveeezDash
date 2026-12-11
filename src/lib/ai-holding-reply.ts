@@ -1,3 +1,4 @@
+import { assertRecipientNotSuppressed, recipientSuppression } from './gateway/suppression';
 /**
  * HOLDING REPLY + MORNING QUEUE — what the AI says when it gets stuck at 3am.
  *
@@ -78,7 +79,7 @@ export async function sendHoldingReplyAndQueue(params: {
     if (data.escalated === true && data.assignedModerator && data.assignedModerator !== 'AI') {
       return { sent: false, reason: 'human_already_assigned' };
     }
-    if (data.optedOut === true) return { sent: false, reason: 'opted_out' };
+    if ((await recipientSuppression({ collection: 'whatsapp_conversations', conversationId, db })).suppressed) return { sent: false, reason: 'opted_out' };
 
     // CLAIM the cooldown slot atomically BEFORE sending. Read-then-send-then-write let two
     // concurrent runs (webhook retry, or two guards tripping on the same turn) both observe an
@@ -95,6 +96,7 @@ export async function sendHoldingReplyAndQueue(params: {
     if (claimed) {
       const { sendTextMessage } = await import('./whatsapp-api');
       const { saveOutboundMessage } = await import('./whatsapp-firestore');
+      await assertRecipientNotSuppressed({ collection: 'whatsapp_conversations', conversationId, db });
       const waMessageId = await sendTextMessage(waId, HOLDING_TEXT);
       await saveOutboundMessage({
         to: waId,

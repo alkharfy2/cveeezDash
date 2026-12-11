@@ -419,7 +419,7 @@ function buildBaseQuery(input: {
     // `select()` drops every unlisted field, which would break the in-memory
     // soft-delete filter — so always keep `deleted` in the projection.
     const projection = new Set(input.fields);
-    if (input.collection === 'gateway_messages') projection.add('privacy');
+    if (input.collection === 'gateway_messages') { projection.add('privacy'); projection.add('conversationId'); }
     if (input.collection === 'gateway_conversations') projection.add('sanad');
     if (isSanadJobCollection(input.collection)) projection.add('synthetic');
     if (!input.includeDeleted) projection.add('deleted');
@@ -868,7 +868,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
     }) =>
       guarded(async () => {
         if (args.cursor?.includes('/')) assertParentPath(args.cursor);
-        if (args.countOnly && (args.collection === 'gateway_conversations' || args.collection === 'notes')) {
+        if (args.countOnly && (args.collection === 'gateway_conversations' || args.collection === 'gateway_messages' || args.collection === 'notes')) {
           assertReadable(args.collection);
           if (args.parentPath) assertParentPath(args.parentPath);
           throw new McpToolError('Aggregate counts are unavailable for conversations and notes with private Sanad records. Use a paged read.');

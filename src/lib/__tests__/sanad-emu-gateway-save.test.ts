@@ -259,13 +259,16 @@ async function main() {
       await humanCase(envelope({ body }), 'cv_first_message', intent);
     await humanCase(envelope({ type: 'image', hasMedia: true, media: { mimetype: 'image/png' } }), 'media_first');
     await humanCase(envelope({ timestamp: (NOW - 2000) / 1000 }), 'before_go_live');
-    // (9) Existing sales has no automatic takeover; preserve an explicit human field too.
+    // (9) Existing sales has no automatic takeover; human handoff retains durable privacy.
     for (const sanad of [undefined, { ...owned(), owner: 'human', reason: 'handoff', protected: true, seq: 4 }]) {
       const env = envelope(), r = refs(env);
       await r.conv.set({ id: r.convId, ...(sanad ? { sanad } : {}) });
       await saveWithGate(env);
       assert.deepEqual((await r.conv.get()).data()!.sanad, sanad);
-      assert.ok(!('privacy' in (await r.msg.get()).data()!)); assert.equal((await r.work.get()).exists, false);
+      const message = (await r.msg.get()).data()!;
+      if (sanad?.protected) assert.equal(message.privacy, 'sanad', 'human ownership cannot expose a protected message');
+      else assert.ok(!('privacy' in message));
+      assert.equal((await r.work.get()).exists, false, 'privacy does not transfer human conversations back to Sanad');
     }
     // (10), (12) Existing Sanad ownership survives dry/off; privacy survives disablement.
     for (const gate of [live, transfer, OFF_GATE]) {
@@ -397,13 +400,28 @@ async function main() {
         process.env.SANAD_ID_PEPPER = pepper;
       }
     }
-    // (16) Backfill tags only inbound and never changes ownership or creates work.
+    await scenario('stage5a: durable privacy across human handoff and masked previews', async () => {
+      const env = envelope({ body: 'synthetic receipt', type: 'image', hasMedia: true, media: { mimetype: 'image/png' } });
+      const r = refs(env); await r.conv.set({ id: r.convId, sanad: { ...owned(), owner: 'human' } });
+      const saved = await saveWithGate(env, OFF_GATE);
+      assert(saved.saved && !saved.duplicate && saved.sanad?.protected && !saved.sanad.owned);
+      const message = (await r.msg.get()).data()!;
+      assert.equal(message.privacy, 'sanad'); assert.equal(message.mediaPending, undefined); assert.equal(message.sanadHandoffMedia, true);
+      assert.equal((await r.conv.get()).data()!.lastMessage, '[محتوى سند خاص]');
+      const providerMessageId = 'stage5a-out-' + randomUUID();
+      const out = track('gateway_messages', gatewayDedupKey(session, providerMessageId));
+      await outbound({ session, brandId: 'test', customerPhone: env.payload.from.split('@')[0], conversationId: r.convId,
+        text: 'synthetic private reply', providerMessageId, sentBy: 'mod' }, { ...deps, assignConversation: async () => ({ changed: false, reason: 'synthetic' }) });
+      assert.equal((await out.get()).data()!.privacy, 'sanad');
+      assert.equal((await r.conv.get()).data()!.lastMessage, '[محتوى سند خاص]');
+    });
+    // (16) History after protection tags both directions and never changes ownership or creates work.
     for (const fromMe of [false, true]) {
       const env = envelope({ fromMe, type: 'image', hasMedia: true, media: { mimetype: 'image/png' },
         ...(fromMe ? { from: '201999999999@c.us', to: '201' + String(++counter).padStart(9, '0') + '@c.us' } : {}) });
       const r = refs(env), sanad = owned(); await r.conv.set({ id: r.convId, sanad });
       assert.equal(await historical(env), 'saved'); const msg = (await r.msg.get()).data()!;
-      assert.equal(msg.privacy, fromMe ? undefined : 'sanad'); assert.equal(msg.mediaPending, fromMe ? true : undefined);
+      assert.equal(msg.privacy, 'sanad'); assert.equal(msg.mediaPending, undefined);
       assert.deepEqual((await r.conv.get()).data()!.sanad, sanad); assert.equal((await r.work.get()).exists, false);
     }
     sanadLog.info('test', 'Passed all 16 gateway save scenarios, legacy-off shape, privacy, dedup and history races');

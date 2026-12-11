@@ -102,7 +102,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       ...(req.input.kind === 'digest_delayed' ? { digestDelayedId: req.input.digestId } : {}),
       ...(req.input.kind === 'summary' ? { summaryId: req.input.summaryId } : {}),
       ...(req.input.kind === 'master_reminder' ? { masterReminder: req.input, reminderEnv: env } : {}),
-      ...(req.gateway ? { gateway: req.gateway, replies: result.replies } : {}) });
+      replies: result.replies, ...(req.gateway ? { gateway: req.gateway } : {}) });
     if ((req.input.kind === 'master_reminder' || req.input.kind === 'digest_delayed') && !committed) result.replies = [];
   } catch (error) {
     try { await releaseLease(deps.db, convId, owner); }

@@ -1,3 +1,4 @@
+import { suppressionResponse } from '@/lib/gateway/suppression-http';
 import { DELIVERY_POLICY_MESSAGE } from '@/lib/policy-templates';
 import { NextRequest, NextResponse } from 'next/server';
 import { isValidRecipient } from '@/lib/whatsapp/identity';
@@ -52,6 +53,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'invalid_delivery_policy' }, { status: 400 });
     }
 
+    const suppressed = await suppressionResponse({ to });
+    if (suppressed) return suppressed;
     let waMessageId: string;
     let msgType: WhatsAppMessageType = type;
 

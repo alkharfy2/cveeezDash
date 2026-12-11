@@ -1,3 +1,4 @@
+import { gatewayMessageIsPrivate } from '@/lib/gateway/privacy';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -58,7 +59,7 @@ async function run(request: NextRequest): Promise<NextResponse> {
         mediaAttempts?: number;
         privacy?: string;
       };
-      if (d.privacy === 'sanad') {
+      if (await gatewayMessageIsPrivate(db, doc.data())) {
         await doc.ref.update({ mediaPending: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp() });
         continue;
       }

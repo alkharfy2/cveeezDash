@@ -1,3 +1,4 @@
+import { evaluateSuppression } from '../gateway/suppression-policy';
 import { z } from 'zod';
 import { isOfferLive, type BrandOffer } from '../brands/knowledge';
 import { pipelineStage, CLASSIFIED_SOURCES, type StageableConversation } from './pipeline-stage';
@@ -113,7 +114,7 @@ const stepGap = (config: StageFollowUpConfig, step: number) =>
  */
 export function nextFollowUp(conv: Conv, config: StageFollowUpConfig, now: number): FollowUpDecision {
   if (conv.stageOverride !== 'thinking' || !CLASSIFIED_SOURCES.includes(String(conv.stageSource))) return { send: false, reason: 'not_thinking', dueAt: null };
-  if (conv.optedOut === true) return { send: false, reason: 'opted_out', dueAt: null };
+  if (evaluateSuppression(conv as Record<string, unknown>).suppressed) return { send: false, reason: 'opted_out', dueAt: null };
   // A registered sale beats the classification (pipeline-stage.ts) — a buyer is never reminded.
   if (conv.ownerLocked === true || pipelineStage(conv as StageableConversation, now) === 'sold') return { send: false, reason: 'sold', dueAt: null };
   // A paused conversation or one handed to a human (escalated) gets no automation — rechecked later, not dropped.

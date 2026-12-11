@@ -40,7 +40,8 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     if (!identity.phone && !identity.lid) throw new GatewayActionError('identity_missing', 422);
     const seq = (typeof g.sanad?.seq === 'number' ? g.sanad.seq : 0) + 1;
     const sanad = { ...g.sanad, owner: 'sanad', reason: input.action === 'return' ? 'returned' : 'moderator_transfer',
-      decidedBy: input.uid, sinceMs: input.atMs, seq, protected: true, handoff: null };
+      decidedBy: input.uid, sinceMs: input.atMs, seq, protected: true,
+      ...(!g.sanad?.protected ? { protectionStartedAtMs: input.atMs } : {}), handoff: null };
     const clearEscalation = input.action === 'return' && String(g.escalationReason ?? '').startsWith('sanad:');
     tx.update(ref, { sanad, ...(clearEscalation ? { escalated: false, escalationReason: FieldValue.delete() } : {}) });
     return { g, session, seq, identity, clearEscalation };
@@ -67,7 +68,8 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
       // Keep the privacy barrier even if a turn partially persisted before failing.
       tx.update(ref, { sanad: { ...(written.g.sanad ?? {}), owner: written.g.sanad?.owner ?? 'human',
         reason: written.g.sanad?.reason ?? 'action_rollback', decidedBy: written.g.sanad?.decidedBy ?? input.uid,
-        sinceMs: written.g.sanad?.sinceMs ?? input.atMs, protected: true, seq: written.seq + 1 },
+        sinceMs: written.g.sanad?.sinceMs ?? input.atMs, protected: true,
+        ...(!written.g.sanad?.protected ? { protectionStartedAtMs: input.atMs } : {}), seq: written.seq + 1 },
         ...(written.clearEscalation ? { escalated: written.g.escalated ?? false,
           escalationReason: written.g.escalationReason } : {}) });
     });

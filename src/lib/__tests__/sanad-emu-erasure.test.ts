@@ -7,6 +7,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { FieldPath, getFirestore, Timestamp, type DocumentReference } from 'firebase-admin/firestore';
 import { gatewayErasureActive } from '../sanad/gateway/ownership';
 import { erasureActive } from '../sanad/funnel/erasure';
+import { dispatchSanadOutbox } from '../sanad/gateway/dispatch';
 import { runSanadPurge } from '../sanad/funnel/purge';
 import { SANAD_DATA_INVENTORY } from '../sanad/safety/data-inventory';
 import { dailyFixture } from './sanad-daily-fixtures';
@@ -138,7 +139,16 @@ async function main() {
     await gatewayRef.update({ 'sanad.erasureInputSeq': 17 });
     const barriers = (await gatewayRef.get()).data()!.sanad;
     assert(gatewayErasureActive(barriers));
+    assert.equal(barriers.erasureRequestedAtMs, requestAt); assert.equal(barriers.erasureInboundAtMs, requestAt);
     assert.equal((await f.send(fresh, 'بدور على شغل', requestAt + 10)).status, 'ok');
+    // A queued notice cannot authorize a fresh subject or clear either erasure barrier.
+    const early = await f.send(fresh, 'موافق', requestAt + 15);
+    assert.equal(early.status, 'ok'); if (early.status !== 'ok') throw new Error('Early consent turn failed');
+    assert.equal(early.state.freshStartAtMs, null); assert(erasureActive(early.state));
+    assert.equal(early.state.erasureRequestedAtMs, requestAt);
+    assert(gatewayErasureActive((await gatewayRef.get()).data()!.sanad));
+    await dispatchSanadOutbox(f.dispatch(requestAt + 16), { gatewayConversationId: fresh.gatewayId });
+    assert.equal((await fresh.ref.get()).data()!.state.processingNotice.sentAtMs, requestAt + 16);
     const consented = await f.send(fresh, 'موافق', requestAt + 20);
     assert.equal(consented.status, 'ok'); if (consented.status !== 'ok') throw new Error('Fresh consent failed');
     assert.equal(consented.state.freshStartAtMs, requestAt + 20); assert.equal(erasureActive(consented.state), false);

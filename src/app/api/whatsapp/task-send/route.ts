@@ -1,3 +1,5 @@
+import { RecipientSuppressed } from '@/lib/gateway/suppression';
+import { suppressionResponse } from '@/lib/gateway/suppression-http';
 import { NextRequest, NextResponse } from 'next/server';
 import { isValidRecipient } from '@/lib/whatsapp/identity';
 import { requireTaskActorOrSecret } from '@/lib/api-auth';
@@ -6,7 +8,7 @@ import { samePhoneNumber } from '@/lib/phone';
 import { sendTextMessage } from '@/lib/whatsapp-api';
 import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
 import { rateLimit } from '@/lib/rate-limiter';
-import { sendWahaText } from '@/lib/gateway/waha-client';
+import { sendCustomerWahaText } from '@/lib/gateway/customer-send';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId } from '@/lib/gateway/normalize';
 
@@ -55,6 +57,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'conversation_mismatch' }, { status: 403 });
   }
 
+  const suppressed = await suppressionResponse({ collection: convCollection, conversationId });
+  if (suppressed) return suppressed;
   // Gateway transport: no 24h window; send via the personal number. Session/phone/
   // brand are derived from the EXISTING gateway doc (never client input), mirroring
   // /api/waha/send's security anchor.
@@ -69,8 +73,9 @@ export async function POST(request: NextRequest) {
     // fails, otherwise the designer retries and double-sends to the customer.
     let messageId: string | null = null;
     try {
-      messageId = await sendWahaText(session, phone, text);
+      messageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId }, session, phone, text);
     } catch (error) {
+      if (error instanceof RecipientSuppressed) return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
       console.error('[task-send] gateway send error', error);
       return NextResponse.json({ error: 'send failed' }, { status: 502 });
     }

@@ -1,3 +1,5 @@
+import { persistHandoffMedia } from '@/lib/gateway/handoff-media';
+import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 import { normalizeReachoutTimelock, persistReachoutTimelock } from '@/lib/gateway/waha-timelock';
 import { sanadLog } from '@/lib/sanad/redact';
 import { optionalWhatsappCheckIn } from '@/lib/attendance/whatsapp-checkin-gate';
@@ -116,6 +118,10 @@ export async function POST(request: NextRequest) {
     }
     if (ores.saved && !ores.duplicate && ores.needsMedia && !ores.sanad?.owned) {
       after(async () => {
+        if (ores.sanad?.protected) {
+          try { await persistHandoffMedia({ db: getAdminDb(), store: privateR2Store() }, ores.messageDocId!); } catch { sanadLog.error('waha-webhook', 'handoff_media_unavailable'); }
+          return;
+        }
         const stored = await downloadWahaMediaToR2(ores.channelNumberId!, ores.providerMessageId!, ores.mediaUrl!, ores.mediaMime!);
         if (stored) await updateGatewayMessageMedia(ores.messageDocId!, stored);
       });
@@ -173,6 +179,7 @@ export async function POST(request: NextRequest) {
       await Promise.all([
         needsMedia
           ? guard('media', (async () => {
+              if (res.sanad?.protected) { await persistHandoffMedia({ db: getAdminDb(), store: privateR2Store() }, messageDocId); return; }
               const stored = await downloadWahaMediaToR2(channelNumberId, providerMessageId, mediaUrl, mediaMime);
               if (!stored) return;
               await updateGatewayMessageMedia(messageDocId, stored);
@@ -209,7 +216,7 @@ export async function POST(request: NextRequest) {
         isText
           ? guard('campaign-reply', (async () => {
               const { handleCampaignInbound } = await import('@/lib/gateway/campaign-replies');
-              const outcome = await handleCampaignInbound({ conversationId, text: res.text ?? null });
+              const outcome = await handleCampaignInbound({ conversationId, text: res.text ?? null, inboundAtMs: triggerTsMs });
               if (!outcome.optedOut || !outcome.confirmationText) return;
               // تأكيد قصير واحد. مش «رد آلي» على العموم — ده إقرار باستلام طلب
               // الإيقاف، وهو اللي بيمنع العميل يروح يضغط «بلاغ» بدل ما يستنى.

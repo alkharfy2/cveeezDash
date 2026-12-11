@@ -1,3 +1,5 @@
+import { sendCampaignReplacement } from './campaign-replacement';
+import { RecipientSuppressed, recipientSuppression } from './suppression';
 import { getBrandRegistry } from '../brands/server';
 /**
  * محرّك إرسال حملات البوابة — نبضة واحدة كل نداء كرون.
@@ -14,7 +16,7 @@ import { getBrandRegistry } from '../brands/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { isSanadExcluded } from '../sanad/gateway/ownership';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
-import { sendWahaText, sendWahaMedia, isWahaConfigured } from './waha-client';
+import { sendWahaTextGuarded, sendWahaMedia, isWahaConfigured } from './waha-client';
 import { saveGatewayOutboundMessage } from './save';
 import { findLiveSessionForLabel, isSessionUnusableError, sessionStatusFromError } from './session-heal';
 import {
@@ -448,7 +450,12 @@ async function sendOneForSession(
     // الفلاتر اتطبقت وقت البناء، والبناء ممكن يكون بقاله أسبوع. العميل ممكن يكون
     // كلمنا امبارح، أو قال «قف»، أو بقى عنده مهمة. الفحص هنا هو اللي بيمنع
     // «إعلان وسط محادثة شغالة» — أسوأ حاجة الحملة دي ممكن تعملها.
-    const skipReason = await revalidateRecipient(r, campaign);
+    let skipReason: string | null;
+    try { skipReason = await revalidateRecipient(r, campaign); }
+    catch {
+      await claimed.ref.update({ status: 'pending', claimedAt: null });
+      return { sent: 0, skipped, failed: 0, reason: 'guards_unavailable', campaignId: campaign.id, session };
+    }
     if (skipReason) {
       await claimed.ref.update({ status: 'skipped', skipReason, skippedAt: Timestamp.now() }).catch(() => {});
       await bumpCampaignStats(campaign.id, { pending: -1, skipped: 1 });
@@ -536,7 +543,8 @@ async function sendOneForSession(
       try {
         const c = (await db.collection('gateway_conversations').doc(r.conversationId).get()).data();
         reason = isSanadExcluded(c) ? 'sanad' : c?.optedOut === true || c?.campaignOptedOut === true ? 'opted_out' : null;
-      } catch { reason = null; } // revalidateRecipient checked moments ago: a failed re-read never skips for good
+        if (!reason && (await recipientSuppression({ collection: 'gateway_conversations', conversationId: r.conversationId, to: r.phone ?? undefined, campaign: true })).suppressed) reason = 'opted_out';
+      } catch { throw new Error('campaign_exclusions_unavailable'); }
       if (!reason) return false;
       await claimed.ref.update({ status: 'skipped', skipReason: reason, skippedAt: Timestamp.now() }).catch(() => {});
       await bumpCampaignStats(campaign.id, { pending: -1, skipped: 1 });
@@ -544,10 +552,16 @@ async function sendOneForSession(
       return true;
     };
 
+    const beforeSend = async () => { if (await skipBeforeTransport()) throw new RecipientSuppressed(); return true; };
     try {
       if (await skipBeforeTransport()) continue;
-      messageId = await deliver(session, r.address, messageText, imageUrl);
+      messageId = await deliver(session, r.address, messageText, imageUrl, beforeSend);
     } catch (e) {
+      if (e instanceof RecipientSuppressed) continue;
+      if (e instanceof Error && e.message === 'campaign_exclusions_unavailable') {
+        await claimed.ref.update({ status: 'pending', claimedAt: null });
+        return { sent: 0, skipped, failed: 0, reason: 'guards_unavailable', campaignId: campaign.id, session };
+      }
       // شيل رقم وضيفه تاني = اسم جلسة جديد، والمستلمين لسه شايلين القديم. بندوّر
       // على الجلسة الحيّة بنفس الليبل بدل ما نفشل الحملة كلها. نفس الشيء لو
       // الجلسة موجودة بس خرجت من واتساب (SCAN_QR_CODE/FAILED).
@@ -556,9 +570,24 @@ async function sendOneForSession(
         if (live) {
           try {
             if (await skipBeforeTransport()) continue;
-            messageId = await deliver(live, r.address, messageText, imageUrl);
+            const replacement = await sendCampaignReplacement({ session: live,
+              dailyCap: campaign.pacing.perNumberDailyCap, minGapMs: campaign.pacing.perNumberMinGapSec * 1000,
+              firstContact: isFirstContact, firstContactCap: campaign.audience.firstContactDailyCap ?? 5,
+              beforeSend: async () => !await skipBeforeTransport(),
+              send: actual => deliver(actual, r.address, messageText, imageUrl, beforeSend) });
+            if (!replacement.sent) {
+              if (replacement.skipped) continue;
+              await claimed.ref.update({ status: 'pending', claimedAt: null });
+              return { sent: 0, skipped, failed: 0, reason: replacement.reason, campaignId: campaign.id, session: live };
+            }
+            messageId = replacement.messageId;
             sentSession = live;
           } catch (e2) {
+            if (e2 instanceof RecipientSuppressed) continue;
+            if (e2 instanceof Error && e2.message === 'campaign_exclusions_unavailable') {
+              await claimed.ref.update({ status: 'pending', claimedAt: null });
+              return { sent: 0, skipped, failed: 0, reason: 'guards_unavailable', campaignId: campaign.id, session: live };
+            }
             return await failRecipient(claimed.ref, campaign, session, e2, skipped);
           }
         } else {
@@ -639,7 +668,7 @@ async function sendOneForSession(
 }
 
 /** بيبعت نص أو صورة+كابشن. رسالة واحدة في الحالتين — أقل إرسال = أقل إشارة سبام. */
-async function deliver(session: string, address: string, text: string, imageUrl: string | null): Promise<string | null> {
+async function deliver(session: string, address: string, text: string, imageUrl: string | null, beforeSend: () => Promise<boolean>): Promise<string | null> {
   if (imageUrl) {
     // النوع من الامتداد: كان ثابت image/jpeg، وصورة PNG بنوع JPEG ممكن توصل
     // مكسورة. الرفع بيقبل jpg/png بس (webp بيتعرض ستيكر في واتساب).
@@ -647,9 +676,12 @@ async function deliver(session: string, address: string, text: string, imageUrl:
     return sendWahaMedia(
       session, address, 'image', imageUrl,
       isPng ? 'offer.png' : 'offer.jpg', isPng ? 'image/png' : 'image/jpeg', text,
+      { beforeSend: async () => { await beforeSend(); } },
     );
   }
-  return sendWahaText(session, address, text);
+  const result = await sendWahaTextGuarded(session, address, text, beforeSend);
+  if (result !== null && typeof result === 'object') throw new RecipientSuppressed();
+  return result;
 }
 
 async function failRecipient(
@@ -727,8 +759,7 @@ export async function revalidateRecipient(
     }
   } catch (e) {
     // مش عارفين الحالة → **مانبعتش**. تخطّي مستلم أرخص من رسالة لموظف أو لرقمنا.
-    console.error('[campaign-engine] global guards read failed', e);
-    return 'guards_unavailable';
+    throw new Error('campaign_exclusions_unavailable');
   }
 
   // قايمة «قف» — فحص مباشر بالمستند كمان (بيمسك اللي اتضاف بعد آخر تكييش)
@@ -736,7 +767,7 @@ export async function revalidateRecipient(
     try {
       const opt = await db.collection('broadcast_optouts').doc(r.phone).get();
       if (opt.exists) return 'opted_out';
-    } catch { /* أفضل جهد — الفحص المكيّش فوق غطّى الحالة الغالبة */ }
+    } catch { throw new Error('campaign_exclusions_unavailable'); }
   }
 
   try {
@@ -757,8 +788,7 @@ export async function revalidateRecipient(
     }
   } catch (e) {
     // فشل القراءة = مش عارفين حالة العميل. **بنتخطى** — مانبعتش على المجهول.
-    console.error('[campaign-engine] revalidate read failed', e);
-    return 'revalidate_failed';
+    throw new Error('campaign_exclusions_unavailable');
   }
 
   return null;

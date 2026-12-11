@@ -1,0 +1,16 @@
+import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
+import type { FunnelInput, StepResult } from '../sanad/funnel/types';
+
+/** Synchronous transport for existing engine-only conversation fixtures.
+ * Security/fencing suites use the raw engine and real commit/dispatch boundaries instead.
+ */
+export function deliverTestQuestions(result: StepResult, input: FunnelInput): void {
+  const atMs = input.kind === 'inbound' ? input.message.atMs : input.atMs;
+  const turn = input.kind === 'inbound' ? input.message.id : `evt${atMs}`;
+  result.replies.forEach((reply, index) => {
+    const patch = questionDispatchPatch(result.state, turn, index, atMs, undefined, reply.kind === 'text' ? reply.text : undefined);
+    if (patch['state.cardQuestion']) result.state.cardQuestion = patch['state.cardQuestion'];
+    if (patch['state.processingNotice']) result.state.processingNotice = patch['state.processingNotice'];
+    if (patch['state.onboarding.question'] && result.state.onboarding) result.state.onboarding.question = patch['state.onboarding.question'];
+  });
+}

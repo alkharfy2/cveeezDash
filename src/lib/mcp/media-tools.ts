@@ -1,3 +1,6 @@
+import { assertRecipientNotSuppressed } from '@/lib/gateway/suppression';
+import { sendCustomerWahaText, sendCustomerWahaMedia } from '@/lib/gateway/customer-send';
+import { createMcpVisibilityChecker } from './sanad-policy';
 import { assertMcpDocumentId } from './registry';
 /**
  * MCP FILE / MEDIA tools — reading customer + task files, sending real files to real
@@ -46,7 +49,6 @@ import {
   rateGuard,
   digitsOnly,
   loadConversation,
-  assertNotOptedOutByPhone,
   saveAfterSend,
   SAVE_FAILED_WARNING,
 } from './send-shared';
@@ -535,10 +537,11 @@ export function registerMediaReadTools(server: McpServer): void {
           .get();
 
         const items: Array<Record<string, unknown>> = [];
+        const visible = createMcpVisibilityChecker();
         for (const doc of snap.docs) {
           if (items.length >= cap) break;
           const d = doc.data() as Record<string, unknown>;
-          if (channel === 'gateway' && d.privacy === 'sanad') continue;
+          if (channel === 'gateway' && !await visible(doc)) continue;
           const type = typeof d.type === 'string' ? d.type : '';
           if (!MEDIA_TYPES.has(type)) continue;
           const direction = typeof d.direction === 'string' ? d.direction : '';
@@ -680,15 +683,17 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
           const { data } = await loadConversation('whatsapp_conversations', cid);
           const to = digitsOnly(data.clientPhone) || digitsOnly(cid);
           if (to.length < 10) throw new McpToolError(`Conversation "${cid}" has no valid recipient phone.`);
-          await assertNotOptedOutByPhone(to);
+
           const clientName = typeof data.clientName === 'string' ? data.clientName : undefined;
 
           const api = await import('@/lib/whatsapp-api');
           const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
           let waMessageId: string;
           if (mediaType === 'image') {
+            await assertRecipientNotSuppressed({ collection: 'whatsapp_conversations', conversationId: cid });
             waMessageId = await api.sendImageMessage(to, url, cap);
           } else if (mediaType === 'document') {
+            await assertRecipientNotSuppressed({ collection: 'whatsapp_conversations', conversationId: cid });
             waMessageId = await api.sendDocumentMessage(to, url, srcName, cap);
           } else {
             // Meta won't fetch video/audio by link — upload the bytes then send by id.
@@ -698,6 +703,7 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
             const buf = Buffer.from(await r.arrayBuffer());
             const mediaId = await api.uploadMedia(buf, srcMime, srcName);
             // WhatsApp rejects a caption on audio — mirror the gateway path and drop it.
+            await assertRecipientNotSuppressed({ collection: 'whatsapp_conversations', conversationId: cid });
             waMessageId = await api.sendMediaByIdMessage(to, mediaType, mediaId, {
               caption: mediaType === 'audio' ? undefined : cap,
             });
@@ -733,15 +739,17 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
           const { data } = await loadConversation('sales_whatsapp_conversations', cid);
           const to = digitsOnly(data.clientPhone) || digitsOnly(cid);
           if (to.length < 10) throw new McpToolError(`Conversation "${cid}" has no valid recipient phone.`);
-          await assertNotOptedOutByPhone(to);
+
           const clientName = typeof data.clientName === 'string' ? data.clientName : undefined;
 
           const api = await import('@/lib/whatsapp-sales-api');
           const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
           let waMessageId: string;
           if (mediaType === 'image') {
+            await assertRecipientNotSuppressed({ collection: 'sales_whatsapp_conversations', conversationId: cid });
             waMessageId = await api.salesSendImageMessage(to, url, cap);
           } else if (mediaType === 'document') {
+            await assertRecipientNotSuppressed({ collection: 'sales_whatsapp_conversations', conversationId: cid });
             waMessageId = await api.salesSendDocumentMessage(to, url, srcName, cap);
           } else {
             const r = await fetch(url, { redirect: 'error' });
@@ -749,6 +757,7 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
             const buf = Buffer.from(await r.arrayBuffer());
             const mediaId = await api.salesUploadMedia(buf, srcMime, srcName);
             // WhatsApp rejects a caption on audio — drop it (parity with the gateway path).
+            await assertRecipientNotSuppressed({ collection: 'sales_whatsapp_conversations', conversationId: cid });
             waMessageId = await api.salesSendMediaById(to, mediaType, mediaId, {
               caption: mediaType === 'audio' ? undefined : cap,
             });
@@ -788,13 +797,12 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
         if (!session || !phone) {
           throw new McpToolError(`Gateway conversation "${cid}" is missing its session or phone.`);
         }
-        await assertNotOptedOutByPhone(phone);
+
         const brandId = typeof data.brandId === 'string' ? data.brandId : 'unknown';
         const channelNumberDisplay = typeof data.channelNumberDisplay === 'string' ? data.channelNumberDisplay : null;
 
-        const { sendWahaMedia } = await import('@/lib/gateway/waha-client');
         const { saveGatewayOutboundMessage } = await import('@/lib/gateway/save');
-        const providerMessageId = await sendWahaMedia(session, phone, mediaType, url, srcName || `file.${mediaType}`, srcMime, cap);
+        const providerMessageId = await sendCustomerWahaMedia({ collection: 'gateway_conversations', conversationId: cid }, session, phone, mediaType, url, srcName || `file.${mediaType}`, srcMime, cap);
         const logged = await saveAfterSend(
           () =>
             saveGatewayOutboundMessage({

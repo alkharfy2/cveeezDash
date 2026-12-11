@@ -1,3 +1,4 @@
+import { gatewayMessageIsPrivate } from './gateway/privacy';
 // Persist-layer for voice-note transcription: runs `transcribeAudio` on ONE stored message and
 // writes the result back onto its Firestore doc, for ANY channel (official whatsapp_messages,
 // sales_whatsapp_messages, messenger_messages, gateway_messages).
@@ -47,7 +48,7 @@ export async function transcribeAndStore(opts: {
   const db = getAdminDb();
   const msgRef = db.collection(opts.messagesCollection).doc(opts.messageDocId);
   // Manual retries share this boundary too; Sanad audio stays on its paid-provider path after handoff.
-  if (opts.messagesCollection === 'gateway_messages' && (await msgRef.get()).data()?.privacy === 'sanad') {
+  if (opts.messagesCollection === 'gateway_messages' && await gatewayMessageIsPrivate(db, (await msgRef.get()).data())) {
     return { ok: false, reason: 'disabled' };
   }
 
