@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { Query } from 'firebase-admin/firestore';
 import { requireOperator } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { readSanadRuntimeFresh } from '@/lib/sanad/config';
 import { sanadLog } from '@/lib/sanad/redact';
@@ -38,9 +39,9 @@ function failure() {
   return NextResponse.json({ error: 'sanad_allocations_failed' }, { status: 500 });
 }
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     const params = request.nextUrl.searchParams, state = params.get('state'), convId = params.get('convId');
     const limit = params.has('limit') ? Number(params.get('limit')) : 100;
@@ -83,9 +84,9 @@ export async function GET(request: NextRequest) {
   } catch { return failure(); }
 }
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     let body;
     try { body = await request.json(); } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }

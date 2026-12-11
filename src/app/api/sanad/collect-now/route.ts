@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { sanadLog } from '@/lib/sanad/redact';
 
 export const dynamic = 'force-dynamic';
@@ -15,9 +16,9 @@ export const maxDuration = 480;
  * `?source=tanqeeb` runs the separately enabled free HTML collector.
  */
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     if (request.nextUrl.searchParams.get('source') === 'telegram_ocr') {
       const { runSanadTelegramOcr } = await import('@/lib/sanad/jobs/run-telegram-ocr');

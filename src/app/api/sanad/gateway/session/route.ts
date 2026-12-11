@@ -19,7 +19,7 @@ function failure(error: unknown) {
   return NextResponse.json({ error: 'gateway_session_failed' }, { status: 500 });
 }
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
   } catch (error) { return failure(error); }
 }
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {

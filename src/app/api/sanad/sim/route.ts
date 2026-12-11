@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { sanadLog } from '@/lib/sanad/redact';
 import { simTranscriptView, simReplyView, simStateView } from '@/lib/sanad/funnel/sim-api';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     const { simContext, simLabel, simIdentity, ownSimConversation, simCapabilities } = await import('@/lib/sanad/funnel/sim-api');
     const { listSimConversations, readTranscript, SANAD_HANDOFFS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION } =
@@ -60,9 +61,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     const { simContext, simLabel, simIdentity, SIM_MAX_UPLOAD_BYTES, boundedSimBody, SimPayloadTooLarge, withSimUploadCleanup } = await import('@/lib/sanad/funnel/sim-api');
     const ctx = await simContext(); if (ctx instanceof NextResponse) return ctx;

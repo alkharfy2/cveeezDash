@@ -13,6 +13,7 @@ import { upgradeFunnelState, step } from './engine';
 import { SANAD_FORWARDS_COLLECTION } from './forwards';
 import { conversationIdFor, numberHashFor } from './ids';
 import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
+import { purgeOutbox, SUBJECT_PURGE_COLLECTIONS } from './purge';
 import { buildFunnelServices, type FunnelServicesContext } from './services';
 import { acquireLease, commitTurn, conversationRef, deleteQuery, ensureConversation, hasProcessedInbound,
   releaseLease, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
@@ -150,23 +151,24 @@ export async function resetSimConversation(db: Firestore, blobStore: SanadBlobSt
   const lease = await acquireLease(db, convId, owner, Date.now());
   if (!lease.ok) throw new Error('Simulator conversation busy');
   try {
-    for (const subjectId of new Set([lease.doc.subjectId, ...lease.doc.revokedSubjects])) {
+    const subjects = [...new Set([lease.doc.subjectId, ...lease.doc.revokedSubjects])];
+    for (const subjectId of subjects) {
       await revokeSubjectFiles(db, subjectId, 'sim_reset');
       const files = await db.collection(SANAD_FILES_COLLECTION).where('subjectKey', '==', subjectId).get();
       for (const file of files.docs) await purgeFile({ db, store: blobStore }, file.id);
       // Keep revoked subject barriers and purged file proofs; reset removes all conversation data.
     }
+    await endGmailForErasure(db, convId, subjects, { config: readGmailConfig(), nowMs: Date.now() });
+    await purgeOutbox(db, convId);
     await deleteQuery(db, ref.collection('inbound'));
     await deleteQuery(db, ref.collection('messages'));
     await db.collection('sanad_subscriptions').doc(convId).delete();
     await db.collection('sanad_waitlist').doc(convId).delete();
     await db.collection('sanad_cv_masters').doc(convId).delete();
-    await deleteQuery(db, db.collection('sanad_digests').where('convId', '==', convId));
-    await deleteQuery(db, db.collection('sanad_summaries').where('convId', '==', convId));
-    await deleteQuery(db, db.collection('sanad_master_reminders').where('convId', '==', convId));
-    await deleteQuery(db, db.collection('sanad_master_reminder_versions').where('convId', '==', convId));
-    await deleteQuery(db, db.collection('sanad_bounce_reports').where('convId', '==', convId));
-    await deleteQuery(db, db.collection('sanad_digest_builds').where('convId', '==', convId));
+    await db.collection('sanad_status_link_heads').doc(convId).delete();
+    for (const collection of SUBJECT_PURGE_COLLECTIONS) {
+      await deleteQuery(db, db.collection(collection).where('convId', '==', convId));
+    }
     await deleteQuery(db, db.collection('sanad_activations').where('convId', '==', convId));
     await db.collection(SANAD_PREVIEWS_COLLECTION).doc(lease.doc.numberHash).delete();
     for (const collection of [SANAD_HANDOFFS_COLLECTION, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_FORWARDS_COLLECTION]) {

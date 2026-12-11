@@ -20,7 +20,7 @@ function failure(error: unknown) {
   return NextResponse.json({ error: 'sanad_action_failed' }, { status: 500 });
 }
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   // Authenticated operators need no conversation lookup for a disallowed session hint.
   const sessionHint = request.nextUrl.searchParams.get('session');
@@ -51,7 +51,7 @@ export async function GET(request: NextRequest) {
   } catch (error) { return failure(error); }
 }
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   try {
     let body;
