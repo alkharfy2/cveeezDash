@@ -43,6 +43,8 @@ export interface MessageItem {
   sentBy?: string;
   privacy?: 'sanad' | 'sales';
   sanadDryRun?: boolean;
+  sanadHandoffMedia?: boolean;
+  sanadFileId?: string;
   sentByName?: string;
   aiProvider?: string; // which engine produced an AI reply (gemini / diffgemma-fallback / …) — shown as an internal badge
   timestamp: { seconds: number };

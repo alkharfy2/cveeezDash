@@ -1,3 +1,4 @@
+import { sendCustomerWahaText } from './customer-send';
 import { generateBrandReply } from '../brands/brand-ai';
 import { hasBuiltInBrain } from '../brands/knowledge';
 import { resolveRegistryBrand } from '../brands/registry';
@@ -304,7 +305,7 @@ export async function generateAndSaveGatewaySuggestion(
 
       // Generation takes seconds; a moderator reply / opt-out / pause in that window must win.
       const fresh = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data() ?? convData ?? {};
-      if (fresh.escalated === true || fresh.optedOut === true || fresh.aiPaused === true || isSanadAiBlocked(fresh)) {
+      if (fresh.escalated === true || fresh.aiPaused === true || isSanadAiBlocked(fresh)) {
         console.log(`[gateway-autosend] ${conversationId} is escalated/paused/opted-out — suggestion only`);
         return;
       }
@@ -319,7 +320,6 @@ export async function generateAndSaveGatewaySuggestion(
         }
       }
 
-      const { sendWahaText } = await import('./waha-client');
       const { saveGatewayOutboundMessage } = await import('./save');
       let providerMessageId: string | null = null;
       try {
@@ -328,7 +328,7 @@ export async function generateAndSaveGatewaySuggestion(
         if (!hasBuiltInBrain(brandId) && result.suggestedAction === 'escalate') {
           await getDb().collection(CONV_COLLECTION).doc(conversationId).set({ escalated: true, escalatedAt: Timestamp.now(), escalationReason: 'brand_ai:' + (result.escalateReason || 'unknown_info') }, { merge: true });
         }
-        providerMessageId = await sendWahaText(channelNumberId, address, result.reply);
+        providerMessageId = await sendCustomerWahaText({ collection: CONV_COLLECTION, conversationId }, channelNumberId, address, result.reply);
       } catch (sendErr) {
         await recordGatewayAutoSendFailure(channelNumberId, 'ai');
         console.error(`[gateway-autosend] send failed on ${channelNumberId}:`, sendErr);

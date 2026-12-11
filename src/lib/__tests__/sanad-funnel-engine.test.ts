@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { deliverTestQuestions } from './sanad-question-transport';
 import assert from 'node:assert/strict';
 import { initialFunnelState, step, upgradeFunnelState } from '../sanad/funnel/engine';
 import { gmailLinkAr } from '../sanad/gmail/commands';
@@ -87,7 +88,9 @@ function state(stage: FunnelStage = 'awaiting_cv'): FunnelState {
     s.master = { status: 'building', hash: null, version: null, editRounds: 0, failures: 0 };
   }
   s.consent = { version: 'consent-v1', atMs: 2, inboundId: 'consent', reply: '1' };
+  if (stage === 'consent') s.processingNotice = { atMs: 1, inboundId: 'fixture', sentAtMs: 1 };
   if (stage === 'card' || stage === 'editing') {
+    s.cardQuestion = { atMs: 1, inboundId: 'fixture', sentAtMs: 1 };
     s.profile = structuredClone(extracted);
     s.profileDemographics = { gender: extracted.gender, militaryStatus: extracted.militaryStatus, nationality: extracted.nationality, confirmed: false };
   }
@@ -99,6 +102,7 @@ async function run(s: FunnelState, input: FunnelInput, f: ReturnType<typeof fake
   assert.deepEqual(s, before, 'step must not mutate its input');
   if (input.kind === 'inbound') assert.equal(r.state.lastGenuineInboundMs, input.message.atMs);
   else assert.equal(r.state.lastGenuineInboundMs, s.lastGenuineInboundMs);
+  deliverTestQuestions(r, input);
   return r;
 }
 const text = (r: StepResult): string => r.replies.map((item) => item.kind === 'text' ? item.text : item.caption).join('\n');
@@ -147,7 +151,8 @@ async function main(): Promise<void> {
       assert.equal(text(r), copy.jobsScheduleAr(nextAtMs, nowMs, true)
         + (stage === 'active' ? '' : '\n' + (stage === 'cv_review' ? copy.MASTER_REVIEW : questionFor('current_employer'))));
       assert.equal(r.handoff, null); assert.deepEqual(r.state.master, s.master);
-      assert.deepEqual(r.state.onboarding, s.onboarding); assert.equal(count(f, 'transcribe'), 1);
+      assert.deepEqual({ ...r.state.onboarding, question: undefined }, { ...s.onboarding, question: undefined });
+      if (stage === 'onboarding') assert.equal(r.state.onboarding?.question?.sentAtMs, nowMs); assert.equal(count(f, 'transcribe'), 1);
       for (const name of ['correctMaster', 'applyCorrection', 'extractCv', 'buildMaster'] as const) assert.equal(count(f, name), 0);
     }
     // A daily reply or an outage wins even if the text also parses as a schedule question.
@@ -173,7 +178,8 @@ async function main(): Promise<void> {
       const f = fake(); f.services.nextListTime = async () => nextAtMs;
       const r = await run(s, ask(question), f);
       assert.equal(text(r), copy.jobsScheduleAr(nextAtMs, nowMs, false) + '\n' + questionFor(current));
-      assert.deepEqual(r.state.onboarding, s.onboarding); assert.equal(r.state.stage, 'onboarding');
+      assert.deepEqual({ ...r.state.onboarding, question: undefined }, { ...s.onboarding, question: undefined });
+      assert.equal(r.state.onboarding?.question?.sentAtMs, nowMs); assert.equal(r.state.stage, 'onboarding');
       assert.equal(r.state.unknownCount, 0); assert.equal(r.handoff, null); noAi(f);
     }
     for (const status of ['awaiting', 'editing', 'failed'] as const) for (const question of questions) {
@@ -197,7 +203,8 @@ async function main(): Promise<void> {
       const r = await run(s, ask(questions[0]), f);
       assert.equal(text(r), copy.jobsScheduleAr(null, nowMs, false) + '\n'
         + (stage === 'cv_review' ? copy.MASTER_REVIEW : questionFor('current_employer')));
-      assert.deepEqual(r.state.master, s.master); assert.deepEqual(r.state.onboarding, s.onboarding);
+      assert.deepEqual(r.state.master, s.master); assert.deepEqual({ ...r.state.onboarding, question: undefined }, { ...s.onboarding, question: undefined });
+      if (stage === 'onboarding') assert.equal(r.state.onboarding?.question?.sentAtMs, nowMs);
       assert.equal(count(f, 'correctMaster'), 0); assert.equal(count(f, 'buildMaster'), 0); noAi(f);
     }
   }
@@ -557,7 +564,10 @@ async function main(): Promise<void> {
       if (stage === 'stopped' || (owner === 'sanad' && stage !== 'new' && stage !== 'erased')) {
         assert.deepEqual(r.state, s); assert.deepEqual(r.events, []); assert.deepEqual(r.replies, []);
       } else if (owner === 'human') {
-        assert.deepEqual(r, await step(s, { ...input, kind: 'returned_to_sanad' }, fake().services));
+        const returnedInput = { ...input, kind: 'returned_to_sanad' as const };
+        const returned = await step(s, returnedInput, fake().services);
+        deliverTestQuestions(returned, returnedInput);
+        assert.deepEqual(r, returned);
       } else {
         assert.equal(r.state.stage, 'routing'); assert.equal(text(r), copy.ROUTING_QUESTION);
         assert.deepEqual(r.events.map(e => e.name), ['transferred', 'routing_asked']);
@@ -736,7 +746,7 @@ async function main(): Promise<void> {
   // F14: pending files have one representation, and pre-provider rejection releases the claim.
   {
     const first = file('pdf'), second = file('pdf'), dropped = file('image'); const f = fake();
-    const s = initialFunnelState({ nowMs: 1 }); s.stage = 'consent';
+    const s = state('consent'); s.consent = null;
     let r = await run(s, inbound('', 'pdf', first), f);
     r = await run(r.state, inbound('', 'pdf', second), f);
     assert.deepEqual(r.purgeFileIds, [first.fileId]); assert.deepEqual(r.state.cvParts.map(p => p.fileId), [second.fileId]);

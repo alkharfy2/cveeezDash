@@ -1,3 +1,5 @@
+import { assertRecipientNotSuppressed } from '@/lib/gateway/suppression';
+import { sendCustomerWahaText, sendCustomerWahaMedia } from '@/lib/gateway/customer-send';
 /**
  * MCP customer-reply tool — the ONLY tool in this project that sends a real,
  * irreversible message to a real customer. Treat it accordingly.
@@ -38,7 +40,6 @@ import {
   rateGuard,
   digitsOnly,
   loadConversation,
-  assertNotOptedOutByPhone,
   saveAfterSend,
   SAVE_FAILED_WARNING,
 } from './send-shared';
@@ -84,11 +85,12 @@ export function registerReplyTools(server: McpServer, role: McpRole): void {
           const { data } = await loadConversation('whatsapp_conversations', cid);
           const to = digitsOnly(data.clientPhone) || digitsOnly(cid);
           if (to.length < 10) throw new McpToolError(`Conversation "${cid}" has no valid recipient phone.`);
-          await assertNotOptedOutByPhone(to);
+
           const clientName = typeof data.clientName === 'string' ? data.clientName : undefined;
 
           const { sendTextMessage } = await import('@/lib/whatsapp-api');
           const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
+          await assertRecipientNotSuppressed({ collection: 'whatsapp_conversations', conversationId: cid });
           const waMessageId = await sendTextMessage(to, text);
           const logged = await saveAfterSend(
             () => saveOutboundMessage({ to, type: 'text', content: { text }, waMessageId, sentBy: MCP_SENDER, clientName }),
@@ -113,11 +115,12 @@ export function registerReplyTools(server: McpServer, role: McpRole): void {
           const { data } = await loadConversation('sales_whatsapp_conversations', cid);
           const to = digitsOnly(data.clientPhone) || digitsOnly(cid);
           if (to.length < 10) throw new McpToolError(`Conversation "${cid}" has no valid recipient phone.`);
-          await assertNotOptedOutByPhone(to);
+
           const clientName = typeof data.clientName === 'string' ? data.clientName : undefined;
 
           const { salesSendTextMessage } = await import('@/lib/whatsapp-sales-api');
           const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
+          await assertRecipientNotSuppressed({ collection: 'sales_whatsapp_conversations', conversationId: cid });
           const waMessageId = await salesSendTextMessage(to, text);
           const logged = await saveAfterSend(
             () => saveOutboundMessage({ to, type: 'text', content: { text }, waMessageId, sentBy: MCP_SENDER, clientName, line: 'promptmaster' }),
@@ -146,14 +149,13 @@ export function registerReplyTools(server: McpServer, role: McpRole): void {
         if (!session || !phone) {
           throw new McpToolError(`Gateway conversation "${cid}" is missing its session or phone.`);
         }
-        await assertNotOptedOutByPhone(phone);
+
         const brandId = typeof data.brandId === 'string' ? data.brandId : 'unknown';
         const channelNumberDisplay =
           typeof data.channelNumberDisplay === 'string' ? data.channelNumberDisplay : null;
 
-        const { sendWahaText } = await import('@/lib/gateway/waha-client');
         const { saveGatewayOutboundMessage } = await import('@/lib/gateway/save');
-        const providerMessageId = await sendWahaText(session, phone, text);
+        const providerMessageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId: cid }, session, phone, text);
         const logged = await saveAfterSend(
           () =>
             saveGatewayOutboundMessage({

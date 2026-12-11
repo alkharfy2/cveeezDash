@@ -155,8 +155,7 @@ export async function isConversationAiPaused(conversationId: string): Promise<bo
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function getConversation(conversationId: string, collection = 'whatsapp_conversations'): Promise<any | null> {
-  const db = getDb();
+export async function getConversation(conversationId: string, collection = 'whatsapp_conversations', db = getDb()): Promise<any | null> {
   const doc = await db.collection(collection).doc(conversationId).get();
   return doc.exists ? { id: doc.id, ...doc.data() } : null;
 }

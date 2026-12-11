@@ -206,7 +206,7 @@ async function main() {
     await put('gateway_sessions/' + session, { label, status: 'WORKING', brandId: brand });
     const older = Date.now() - 4 * 86_400_000;
     const audience: { id: string; phone: string; ref: FirebaseFirestore.DocumentReference }[] = [];
-    for (const [index, sanad] of [{ owner: 'sanad' }, { owner: 'human', stopped: true }, { owner: 'human' }].entries()) {
+    for (const [index, sanad] of [{ owner: 'sanad' }, { owner: 'human', stopped: true, stopInboundAtMs: older + 1000 }, { owner: 'human' }].entries()) {
       const phone = '201' + String(810_000_000 + Number.parseInt(prefix.slice(4, 8), 16) * 10 + index).padStart(9, '0');
       const id = session + '__' + phone;
       const ref = await put('gateway_conversations/' + id, { brandId: brand, channelNumberId: session, clientPhone: phone,
@@ -226,19 +226,29 @@ async function main() {
     assert.equal(await revalidateRecipient(recipient, { id: prefix } as GatewayCampaign), null);
     await audience[2].ref.set({ sanad: { owner: 'sanad' } }, { merge: true });
     assert.equal(await revalidateRecipient(recipient, { id: prefix } as GatewayCampaign), 'sanad', 'ownership changed after selection');
-    let sends = 0;
+    let sends = 0; const sentIds: string[] = [];
     await lockRef.delete();
     const followDeps = { db, now: Date.now(), cairoHour: 12,
       claimSlot: async () => ({ allowed: true, reason: 'ok' }),
-      sendText: async () => { sends++; return 'stub'; }, saveOutbound: async () => {}, isNumberDown: () => false };
+      sendText: async () => { sends++; return 'stub'; },
+      saveOutbound: async (input: { conversationId: string }) => { sentIds.push(input.conversationId); }, isNumberDown: () => false };
     const follow = await runStageFollowUps(followDeps);
-    assert.equal(sends, 0); assert.ok(follow.skipped.sanad >= 3);
+    assert.equal(sends, 0); assert.ok(follow.skipped.sanad >= 2); assert.ok(follow.skipped.opted_out >= 1);
+    for (const customer of [audience[0], audience[2]])
+      assert.equal((await customer.ref.get()).data()!.stageFollowUpDueAt, null, 'Sanad ownership removes sales follow-ups');
+    assert.equal((await audience[1].ref.get()).data()!.stageFollowUpDueAt, followDeps.now + 86_400_000);
     // A takeover while claiming the shared send slot is caught by the final check.
     await audience[2].ref.set({ sanad: { owner: 'human' }, stageFollowUpDueAt: 0 }, { merge: true });
     const race = await runStageFollowUps({ ...followDeps, claimSlot: async () => {
       await audience[2].ref.set({ sanad: { owner: 'sanad' } }, { merge: true }); return { allowed: true, reason: 'ok' };
     } });
     assert.equal(sends, 0); assert.ok(race.skipped.sanad >= 1);
+    // #105: a later customer inbound permits sales follow-ups after STOP, but never while Sanad owns the thread.
+    for (const customer of [audience[0], audience[1]]) await customer.ref.update({
+      lastInboundAt: Timestamp.fromMillis(older + 2000), lastMessageAt: Timestamp.fromMillis(older + 3000), stageFollowUpDueAt: 0,
+    });
+    const resumed = await runStageFollowUps(followDeps);
+    assert.equal(sends, 1); assert.deepEqual(sentIds, [audience[1].id]); assert.ok(resumed.skipped.sanad >= 1);
     sanadLog.info('test', 'Passed handoff routing, leases, private AI histories, classifier and campaign/follow-up exclusions');
   } finally {
     for (const path of paths) await db.doc(path).delete();

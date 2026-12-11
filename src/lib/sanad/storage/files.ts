@@ -3,9 +3,10 @@ import type { Firestore, Timestamp } from 'firebase-admin/firestore';
 import { sanadLog } from '../redact';
 import type { SanadBlobStore } from './blob-store';
 
-export type SanadFileKind = 'cv' | 'voice' | 'image' | 'pdf' | 'kit';
+export type SanadFileKind = 'cv' | 'voice' | 'image' | 'pdf' | 'kit' | 'handoff';
 export type SanadFileStatus = 'pending' | 'active' | 'revoked' | 'purging' | 'purged';
 export interface SanadFile {
+  handoffConversationId?: string;
   kind: SanadFileKind;
   subjectKey: string;
   objectKey: string;
@@ -23,12 +24,16 @@ export interface SanadFileDeps { db: Firestore; store: SanadBlobStore }
 export const SANAD_FILES_COLLECTION = 'sanad_files';
 export const SANAD_FILE_SUBJECTS_COLLECTION = 'sanad_file_subjects';
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** Staff handoff attachments retain the existing gateway download bound. CV processing stays at 5 MB. */
+export const MAX_HANDOFF_FILE_BYTES = 30 * 1024 * 1024;
 const TYPES: Record<SanadFileKind, readonly string[]> = {
   cv: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
   voice: ['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/webm', 'audio/wav'],
   image: ['image/jpeg', 'image/png', 'image/webp'],
   pdf: ['application/pdf'],
   kit: ['application/pdf'],
+  handoff: [], // Staff attachments are downloaded only, never interpreted or transcribed.
+
 };
 
 export function normalizeFileContentType(contentType: string): string {
@@ -36,6 +41,7 @@ export function normalizeFileContentType(contentType: string): string {
 }
 
 export function allowedFileContentType(kind: SanadFileKind, contentType: string): boolean {
+  if (kind === 'handoff') return /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/u.test(contentType);
   return Object.hasOwn(TYPES, kind) && TYPES[kind].includes(contentType);
 }
 
@@ -56,7 +62,7 @@ export async function storeFile(
   const bytes = Uint8Array.from(input.bytes);
   const contentType = normalizeFileContentType(input.contentType);
   if (!allowedFileContentType(input.kind, contentType) || bytes.byteLength === 0
-    || bytes.byteLength > MAX_FILE_BYTES || !validSubjectKey(input.subjectKey)) {
+    || bytes.byteLength > (input.kind === 'handoff' ? MAX_HANDOFF_FILE_BYTES : MAX_FILE_BYTES) || !validSubjectKey(input.subjectKey)) {
     throw new Error('Invalid Sanad file');
   }
   const fileId = randomBytes(16).toString('base64url');

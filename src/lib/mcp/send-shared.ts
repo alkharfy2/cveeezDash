@@ -1,3 +1,4 @@
+import { assertRecipientNotSuppressed } from '@/lib/gateway/suppression';
 import { assertMcpDocumentId } from './registry';
 /**
  * Shared send-path guards for the customer-facing MCP tools.
@@ -61,33 +62,13 @@ export async function loadConversation(collection: string, conversationId: strin
   }
   const data = (snap.data() ?? {}) as Record<string, unknown>;
   assertConversationWritable(collection, data);
-  if (data.optedOut === true) {
-    throw new McpToolError(
-      `This customer has OPTED OUT of messages (conversation "${id}"). Sending would violate their opt-out — refused. Do not retry.`,
-    );
-  }
+  await assertRecipientNotSuppressed({ collection, conversationId: id });
   return { data };
 }
 
-/**
- * Cross-channel opt-out check: `optedOut` is only written on the official channel,
- * so also consult the shared `broadcast_optouts` list by phone for every channel.
- * Refuses (throws) if the number opted out.
- */
+/** Phone-only compatibility boundary for integrations without a conversation. */
 export async function assertNotOptedOutByPhone(phone: string): Promise<void> {
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 10) return;
-  const variants = Array.from(new Set([phone, digits, `+${digits}`]));
-  const snap = await getAdminDb()
-    .collection('broadcast_optouts')
-    .where('phone', 'in', variants.slice(0, 10))
-    .limit(1)
-    .get();
-  if (!snap.empty) {
-    throw new McpToolError(
-      `This number (${digits}) is on the opt-out list (broadcast_optouts). Sending would violate their opt-out — refused. Do not retry.`,
-    );
-  }
+  await assertRecipientNotSuppressed({ to: phone });
 }
 
 /**

@@ -1,3 +1,4 @@
+import { suppressionResponse } from '@/lib/gateway/suppression-http';
 import { brandFeatureGuard } from '@/lib/brands/feature-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
@@ -51,6 +52,8 @@ export async function POST(request: NextRequest) {
     const denied = await brandFeatureGuard('cveeez', 'mediaLibrary', 'cveeez', { uid: decoded.uid, role, name: String(userDoc.data()?.name || '') }, { collection: 'whatsapp_conversations', id: String(to).replace(/^\+/, '') });
     if (denied) return denied;
 
+    const suppressed = await suppressionResponse({ to });
+    if (suppressed) return suppressed;
     const item = await getMediaLibraryItem(mediaLibraryId);
     if (!item) return NextResponse.json({ error: 'الصورة غير موجودة' }, { status: 404 });
 
@@ -70,6 +73,8 @@ export async function POST(request: NextRequest) {
     // Upload to WhatsApp Cloud (gets a media_id valid for ~30 days)
     const waMediaId = await uploadMedia(buffer, item.mimeType, fileName);
 
+    const finalSuppressed = await suppressionResponse({ to });
+    if (finalSuppressed) return finalSuppressed;
     // Send the file
     const waMessageId = await sendMediaByIdMessage(to, mediaType, waMediaId, {
       caption: caption || undefined,

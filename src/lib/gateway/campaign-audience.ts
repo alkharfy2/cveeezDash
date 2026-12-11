@@ -223,6 +223,7 @@ export async function loadOwnAddressKeys(): Promise<{ keys: Set<string>; names: 
     if (isWahaConfigured()) {
       const { wahaSessionApi } = await import('./waha-client');
       const res = await wahaSessionApi('GET', '/api/sessions?all=true', undefined, 10000);
+      if (!res.ok || !Array.isArray(res.data)) throw new Error('campaign_own_numbers_unavailable');
       if (res.ok && Array.isArray(res.data)) {
         for (const s of res.data as Array<{ me?: { id?: string; pushName?: string } | null }>) {
           const k = s?.me?.id ? audienceKey(String(s.me.id)) : null;
@@ -233,7 +234,7 @@ export async function loadOwnAddressKeys(): Promise<{ keys: Set<string>; names: 
       }
     }
   } catch (e) {
-    console.error('[campaign-audience] own-number lookup from WAHA failed', e);
+    throw new Error('campaign_own_numbers_unavailable');
   }
 
   // 2) اللي متخزّن عندنا — بيكمّل لو WAHA مردّش
@@ -247,7 +248,7 @@ export async function loadOwnAddressKeys(): Promise<{ keys: Set<string>; names: 
       }
     }
   } catch (e) {
-    console.error('[campaign-audience] own-number lookup from Firestore failed', e);
+    throw new Error('campaign_own_numbers_unavailable');
   }
 
   return { keys, names };
@@ -278,6 +279,7 @@ async function loadKnownConversations(sessionNames: string[]): Promise<Map<strin
       .where('channelNumberId', 'in', chunk)
       .limit(CONVERSATION_SCAN_LIMIT)
       .get();
+    if (snap.size >= CONVERSATION_SCAN_LIMIT) console.warn('[campaign-audience] conversation scan truncated', { limit: CONVERSATION_SCAN_LIMIT });
     for (const doc of snap.docs) {
       const d = doc.data() as Record<string, unknown>;
       const lid = typeof d.clientLid === 'string' ? d.clientLid : null;
@@ -322,7 +324,7 @@ async function loadOptOutPhones(): Promise<Set<string>> {
       if (phone) set.add(`ph:${phone}`);
     }
   } catch {
-    /* أفضل جهد */
+    throw new Error('campaign_exclusions_unavailable');
   }
   return set;
 }
@@ -347,7 +349,7 @@ async function loadStaffPhoneKeys(): Promise<Set<string>> {
       }
     }
   } catch {
-    /* أفضل جهد */
+    throw new Error('campaign_exclusions_unavailable');
   }
   return keys;
 }
@@ -367,7 +369,7 @@ async function loadOpenTaskKeys(): Promise<{ keys: Set<string>; convIds: Set<str
       if (d.conversationId) convIds.add(String(d.conversationId));
     }
   } catch {
-    /* أفضل جهد */
+    throw new Error('campaign_exclusions_unavailable');
   }
   return { keys, convIds };
 }

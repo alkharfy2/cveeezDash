@@ -4,6 +4,8 @@ import { decideHandoffRoute, SANAD_HANDOFF_SYNTHETIC_INBOUND } from '../sanad/ga
 import { isSanadExcluded } from '../sanad/gateway/ownership';
 import { filterGatewayHistoryMessages, isSanadAiBlocked } from '../sanad/gateway/privacy';
 import { notForAi } from '../whatsapp/ai-stage-decide';
+import { createMcpVisibilityChecker } from '../mcp/sanad-policy';
+import type { Firestore } from 'firebase-admin/firestore';
 import { docToJson } from '../mcp/serialize';
 import { evaluateConversationReviews } from '../server/conversation-review-worker';
 import { flattenTranscript, mediaFromMessages } from '../cv-harvest/sources';
@@ -48,7 +50,14 @@ async function main() {
   const snap = (path: string, data: Record<string, unknown>) => ({ id: path.split('/').at(-1)!, ref: { path }, data: () => data }) as unknown as FirebaseFirestore.DocumentSnapshot;
   assert.equal(docToJson(snap('gateway_messages/private', messages[1])).content, undefined);
   assert.equal(docToJson(snap('gateway_conversations/c/notes/sanad_h', { text: 'PRIVATE-NOTE' })).text, undefined);
-  assert.deepEqual(docToJson(snap('gateway_messages/public', messages[0])).content, messages[0].content);
+  const publicSnap = snap('gateway_messages/public', { ...messages[0], conversationId: 'public-thread' });
+  assert.equal(docToJson(publicSnap).content, undefined, 'untagged messages require a verified parent');
+  const db = { doc: (path: string) => {
+    assert.equal(path, 'gateway_conversations/public-thread');
+    return { get: async () => ({ data: () => ({}) }) };
+  } } as unknown as Firestore;
+  assert.equal(await createMcpVisibilityChecker(db)(publicSnap), true);
+  assert.deepEqual(docToJson(publicSnap).content, messages[0].content);
   assert.equal(docToJson(snap('gateway_conversations/c', { sanad: { owner: 'human', protected: true }, lastMessage: 'PRIVATE' })).lastMessage, '[sanad private preview]');
   assert.equal(flattenTranscript(messages), 'الموظف: بكام السي في؟\nالموظف: 250 جنيه');
   assert.deepEqual(mediaFromMessages([{ privacy: 'sanad', direction: 'inbound', type: 'document', content: { mediaUrl: 'http://127.0.0.1/private.pdf' } }], []), []);

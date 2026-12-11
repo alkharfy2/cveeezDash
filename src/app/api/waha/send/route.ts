@@ -1,8 +1,10 @@
+import { RecipientSuppressed } from '@/lib/gateway/suppression';
+import { suppressionResponse } from '@/lib/gateway/suppression-http';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
-import { sendWahaText } from '@/lib/gateway/waha-client';
+import { sendCustomerWahaText } from '@/lib/gateway/customer-send';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId, gatewaySendAddress } from '@/lib/gateway/normalize';
 import { findLiveSessionForLabel, isSessionUnusableError, describeUnusableSession } from '@/lib/gateway/session-heal';
@@ -66,13 +68,11 @@ export async function POST(request: NextRequest) {
       conversationBrand('gateway', conv.brandId), conv)) {
     return NextResponse.json({ error: 'مش مسموح لك ترد على المحادثة دي' }, { status: 403 });
   }
+  const suppressed = await suppressionResponse({ collection: 'gateway_conversations', conversationId });
+  if (suppressed) return suppressed;
   // Human takeover and handoff replies remain allowed; only the customer's safety barriers apply.
   if (conv.sanad) {
     const sanad = conv.sanad;
-    if (conv.optedOut === true || sanad.stopped === true || sanad.stage === 'stopped'
-      || sanad.stopRequestedAtMs != null || sanad.stopInboundAtMs != null) {
-      return NextResponse.json({ error: 'مينفعش نبعت رسالة — العميل وقف رسايل سند' }, { status: 409 });
-    }
     if (sanad.stage === 'erased' || gatewayErasureActive(sanad)) {
       return NextResponse.json({ error: 'مينفعش نبعت رسالة — العميل طلب مسح بياناته من سند' }, { status: 409 });
     }
@@ -132,8 +132,9 @@ export async function POST(request: NextRequest) {
   let messageId: string | null = null;
   let sentSession = session;
   try {
-    messageId = await sendWahaText(session, address, text);
+    messageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId }, session, address, text);
   } catch (e) {
+    if (e instanceof RecipientSuppressed) return NextResponse.json({ error: e.message, code: e.code }, { status: 409 });
     // Deleting + re-adding a number mints a NEW random session name, but every existing conversation
     // still carries the OLD one in its doc id — so WAHA answers 422 "Session ... does not exist" and
     // EVERY reply on that number's whole history fails. This happened to number 63 (325 threads) and
@@ -151,9 +152,10 @@ export async function POST(request: NextRequest) {
       if (live) {
         console.warn(`[waha-send] ${session} مش نافعة — إعادة المحاولة على ${live} (رقم ${conv.channelNumberDisplay})`);
         try {
-          messageId = await sendWahaText(live, address, text);
+          messageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId }, live, address, text);
           sentSession = live;
         } catch (e2) {
+          if (e2 instanceof RecipientSuppressed) return NextResponse.json({ error: e2.message, code: e2.code }, { status: 409 });
           console.error('[waha-send] retry on live session failed', e2);
           return NextResponse.json({ error: 'send failed' }, { status: 502 });
         }

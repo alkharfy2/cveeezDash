@@ -271,6 +271,18 @@ async function main() {
       assert.equal(guardAtSend, textHash('رد سند قبل الصدى'));
       assert.equal((await echo.data()).status, 'sent');
     }
+    // Stage5a: dry-run questions carry the same dispatch-time fence as real sends.
+    runtime.dryRun = true;
+    const dryQuestion = await seed();
+    const pendingQuestion = { atMs: clock - 10, inboundId: 'turn', index: 0 };
+    await dryQuestion.conv.update({ 'state.cardQuestion': pendingQuestion,
+      'state.processingNotice': pendingQuestion, 'state.onboarding': { step: 'apply_consent', retries: 0, answers: {}, question: pendingQuestion } });
+    await dryQuestion.run();
+    const dryState = (await dryQuestion.conv.get()).data()!.state;
+    assert.equal(dryState.cardQuestion.sentAtMs, clock);
+    assert.equal(dryState.processingNotice.sentAtMs, clock);
+    assert.equal(dryState.onboarding.question.sentAtMs, clock);
+    runtime.dryRun = false;
     // (2) Dry runs consume neither the shared slot nor the transport.
     runtime.dryRun = true; item = await seed(); before = sendCount; const claimsBefore = claimCount;
     await item.run(); assert.equal((await item.data()).status, 'dry_run');

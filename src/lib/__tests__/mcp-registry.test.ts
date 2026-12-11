@@ -240,6 +240,8 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
       rows.set(`gateway_conversations/${id}/notes/n`, { text: 'PRIVATE-NOTE' });
     });
     rows.set('gateway_conversations/public', { ...base, lastMessage: 'public' });
+    rows.set('gateway_messages/untagged', { conversationId: 'protected', type: 'image', content: { text: 'PRIVATE-UNTAGGED', mediaUrl: 'https://private.invalid/file' } });
+    rows.set('gateway_messages/public', { conversationId: 'public', type: 'image', content: { text: 'public', mediaUrl: 'https://public.invalid/file' } });
     rows.set('gateway_messages/private', { privacy: 'sanad', content: { text: 'PRIVATE-MESSAGE' } });
     rows.set('users/mod', { name: 'Moderator' });
     accesses.length = writes.length = sends.length = 0;
@@ -305,7 +307,7 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
   const { createMcpVisibilityChecker } = require(resolve('src/lib/mcp/sanad-policy.ts')) as typeof import('../mcp/sanad-policy');
   reset();
   // Concurrent checks share the in-flight promise, including hidden/missing parents.
-  for (const [id, visible] of [['public', true], ['protected', false], ['owned', false], ['missing', true]] as const) {
+  for (const [id, visible] of [['public', true], ['protected', false], ['owned', false], ['missing', false]] as const) {
     accesses.length = 0;
     const isVisible = createMcpVisibilityChecker();
     const messages = Array.from({ length: 50 }, (_, i) => snapshot(`gateway_conversations/${id}/messages/${i}`));
@@ -325,7 +327,7 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
   assert.equal(accesses.length, 2, 'parent visibility is not cached across calls');
   const failure = new Error('fake parent read failure');
   useDb({ doc: () => ({ get: async () => { throw failure; } }) });
-  await assert.rejects(createMcpVisibilityChecker()(message), error => error === failure, 'parent read errors propagate unchanged');
+  assert.equal(await createMcpVisibilityChecker()(message), false, 'parent read errors fail closed');
   useDb(db);
   console.log('✓ MCP visibility memo: 50 messages share one parent read, own snapshots need none, calls stay isolated and errors propagate');
 
@@ -339,6 +341,7 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
   };
   mock('src/lib/gateway/waha-client.ts', {
     sendWahaText: async () => { sends.push('text'); return 'fake-text'; },
+    sendWahaTextGuarded: async (_s: string, _a: string, _t: string, guard: () => Promise<boolean>) => { if (!await guard()) return { aborted: true }; sends.push('text'); return 'fake-text'; },
     sendWahaMedia: async () => { sends.push('media'); return 'fake-media'; },
   });
   mock('src/lib/gateway/save.ts', { saveGatewayOutboundMessage: async () => {} });
@@ -363,6 +366,7 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
         generic.registerGenericTools(registered, role);
         reads.registerReadTools(registered);
         replies.registerReplyTools(registered, role);
+        media.registerMediaReadTools(registered);
         media.registerMediaSendTools(registered, role);
         if (role === 'admin') typedWrites.registerWriteTools(registered);
         const call = async (name: string, args: Row) => tools.get(name)!(args);
@@ -430,8 +434,20 @@ async function testSanadBoundary(require: ReturnType<typeof createRequire>, useD
         assert(!shape.observedFields.some((field: { field: string }) => field.field === 'privateOnly'));
         await rejected('query_collection', { collection: 'gateway_conversations', countOnly: true }, /Aggregate counts are unavailable/);
         const privateMessage = await data('read_document', { collection: 'gateway_messages', id: 'private' });
-        assert.equal(privateMessage.document._redacted, true, 'retain the independent message privacy filter');
+        assert.equal(privateMessage.found, false, 'private messages are refused before serialization');
         assert(!JSON.stringify(privateMessage).includes('PRIVATE-MESSAGE'));
+
+        assert.equal((await data('read_document', { collection: 'gateway_messages', id: 'untagged' })).found, false);
+        for (const [tool, args] of [
+          ['read_collection', { collection: 'gateway_messages' }],
+          ['query_collection', { collection: 'gateway_messages', fields: ['content'] }],
+          ['get_conversation_messages', { channel: 'gateway', conversationId: 'protected' }],
+          ['get_conversation_files', { channel: 'gateway', conversationId: 'protected' }],
+        ] as const) {
+          const result = await data(tool, args);
+          assert(!JSON.stringify(result).includes('PRIVATE-UNTAGGED'), tool);
+        }
+        await rejected('query_collection', { collection: 'gateway_messages', countOnly: true }, /Aggregate counts are unavailable/);
 
         // Exercise the generic list/query/sample loops with repeated parent paths.
         for (let i = 0; i < 50; i++) {

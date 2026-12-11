@@ -2,6 +2,7 @@ import { erasureActive } from './erasure';
 import { gatewayErasureActive } from '../gateway/ownership';
 import { Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
+import { questionDispatchPatch } from './question-dispatch';
 import { initialFunnelState } from './engine';
 import * as copy from './copy';
 import { newSubjectId } from './ids';
@@ -128,9 +129,14 @@ export async function commitTurn(db: Firestore, input: {
     const offered = doc.state.master?.offered;
     if (offered && input.state.master?.hash === offered.hash && input.state.master.version === offered.version
       && (!input.state.master.offered || input.state.master.offered.sentAtMs <= offered.sentAtMs)) input.state.master.offered = offered;
-    const notice = doc.state.processingNotice;
-    if (notice?.sentAtMs != null && input.state.processingNotice?.atMs === notice.atMs
-      && input.state.processingNotice.inboundId === notice.inboundId) input.state.processingNotice = notice;
+    // Dispatch can finish while the engine holds its turn lease. Preserve proof for the same question.
+    for (const key of ['processingNotice', 'cardQuestion'] as const) {
+      const q = doc.state[key], next = input.state[key];
+      if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)) input.state[key] = q;
+    }
+    const q = doc.state.onboarding?.question, next = input.state.onboarding?.question;
+    if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)
+      && input.state.onboarding) input.state.onboarding.question = q;
     if (input.expiryAtMs !== undefined) {
       const sub = (await tx.get(db.collection('sanad_subscriptions').doc(input.convId))).data();
       if (!sub?.expiryTurnPending || (sub.pendingActivationId && !sub.pendingActivationAwaiting) || !['expired', 'ended'].includes(sub.status)
@@ -309,6 +315,13 @@ export async function commitTurn(db: Firestore, input: {
         db.collection('gateway_messages').doc(input.gateway.messageDocId), { sanadFileId: input.gateway.storedFileId });
     }
     const entries = doc.transport === 'sim' ? input.transcript : [];
+    if (doc.transport === 'sim') (input.replies ?? []).forEach((reply, index) => {
+      const patch = questionDispatchPatch(input.state, input.inboundId ?? `evt${input.nowMs}`, index, input.nowMs,
+        `sim_${input.inboundId ?? input.nowMs}_${index}`, reply.kind === 'text' ? reply.text : undefined);
+      if (patch['state.processingNotice']) input.state.processingNotice = patch['state.processingNotice'];
+      if (patch['state.cardQuestion']) input.state.cardQuestion = patch['state.cardQuestion'];
+      if (patch['state.onboarding.question'] && input.state.onboarding) input.state.onboarding.question = patch['state.onboarding.question'];
+    });
     if (input.rotateSubject) tx.set(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId),
       { revoked: true, revokedAt: new Date(input.nowMs), reason: 'erasure' });
     tx.update(ref, {

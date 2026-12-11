@@ -1,3 +1,5 @@
+import { gatewayDedupKey } from './normalize';
+import { gatewayMessageIsPrivate } from './privacy';
 import { normalizeReachoutTimelock, persistReachoutTimelock, reachoutHoldUntil, wahaSendError } from './waha-timelock';
 // WAHA REST helpers for the gateway: @lid→phone resolution (persistent cache) and
 // server-side media download → R2. Phase-0 review H1/H5.
@@ -322,7 +324,7 @@ export async function fetchWahaMediaBytes(
       const len = Number(res.headers.get('content-length') || '0');
       if (len && len > maxBytes) {
         await res.body?.cancel();
-        console.warn(`[waha] media ${messageId} too large (${len}B) — skipping`);
+        console.warn('[waha] media too large — skipping');
         return null;
       }
       if (!res.body) return null;
@@ -341,7 +343,7 @@ export async function fetchWahaMediaBytes(
       return Buffer.concat(chunks, size);
     }
   } catch (e) {
-    console.error('[waha] media fetch failed', messageId, e);
+    console.error('[waha] media fetch failed');
   }
   return null;
 }
@@ -353,10 +355,14 @@ export async function downloadWahaMediaToR2(
   mediaUrl?: string | null,
   mimetype?: string | null,
 ): Promise<string | null> {
+  const db = getAdminDb();
+  const messageRef = db.collection('gateway_messages').doc(gatewayDedupKey(session, messageId));
+  if (await gatewayMessageIsPrivate(db, (await messageRef.get()).data())) return null;
   const ext = extFromUrlOrMime(mediaUrl, mimetype);
   const bytes = await fetchWahaMediaBytes(session, messageId, mediaUrl, mimetype, 30 * 1024 * 1024);
   if (!bytes) return null;
   const buf = Buffer.from(bytes);
+  if (await gatewayMessageIsPrivate(db, (await messageRef.get()).data())) return null;
   try {
     const { PutObjectCommand } = await import('@aws-sdk/client-s3');
     const { r2Client, R2_BUCKET, R2_PUBLIC_URL } = await import('@/lib/r2');
@@ -372,7 +378,7 @@ export async function downloadWahaMediaToR2(
     );
     return `${R2_PUBLIC_URL}/${filePath}`;
   } catch (e) {
-    console.error('[waha] media R2 upload failed', messageId, e);
+    console.error('[waha] media R2 upload failed');
     return null;
   }
 }
@@ -487,6 +493,7 @@ export async function sendWahaMedia(
   filename: string,
   mimetype: string,
   caption?: string,
+  privateOptions?: { data?: string; beforeSend?: () => Promise<void> },
 ): Promise<string | null> {
   const chatId = toWahaChatId(phone);
   const endpoint =
@@ -494,9 +501,10 @@ export async function sendWahaMedia(
       : mediaType === 'video' ? '/api/sendVideo'
         : mediaType === 'audio' ? '/api/sendVoice'
           : '/api/sendFile';
-  const payload: Record<string, unknown> = { session, chatId, file: { url, filename, mimetype } };
+  const payload: Record<string, unknown> = { session, chatId, file: { ...(privateOptions?.data ? { data: privateOptions.data } : { url }), filename, mimetype } };
   if (caption && mediaType !== 'audio') payload.caption = caption; // sendVoice has no caption
   try { await (await wahaPost('/api/sendSeen', { session, chatId }, 3000)).body?.cancel(); } catch { /* non-fatal */ }
+  await privateOptions?.beforeSend?.();
   const res = await wahaPost(endpoint, payload, 25000);
   // WAHA's reason MUST ride on the error, same as sendWahaText: the route's session-heal checks
   // ("status is not as expected" / "does not exist") read the message text, so a bare status made

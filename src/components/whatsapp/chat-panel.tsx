@@ -1,6 +1,7 @@
 'use client';
 import { resolveRegistryBrand, resolveChatFeatures } from '@/lib/brands/registry';
 import { conversationBrand, ownsConversation } from '@/lib/whatsapp/brand-access';
+import { useLanguage } from '@/contexts/LanguageContext';
 import { apiFetch } from '@/lib/api-client';
 import { meterSnapshot } from '@/lib/read-meter-client';
 
@@ -190,6 +191,7 @@ function writeDraft(key: string, text: string): void {
 }
 
 function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel = 'cveeez' }: ChatPanelProps) {
+  const { t } = useLanguage();
   const firestore = useFirestore();
   // دور المستخدم — بيتحكم في ظهور زرار «فك الحصرية» (الإدارة بس). الفرض
   // الحقيقي في الـAPI؛ الإخفاء هنا راحة واجهة مش حماية.
@@ -1793,7 +1795,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         if (!res.ok) {
           const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
           console.error('gateway media send error:', data.error);
-          alert(`خطأ في إرسال الملف: ${data.error}`);
+          toast({ variant: 'destructive', title: t('inbox.file_send_error'), description: data.error });
         }
       } else {
         const formData = new FormData();
@@ -1810,12 +1812,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         if (!res.ok) {
           const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
           console.error('File upload error:', data.error);
-          alert(`خطأ في إرسال الملف: ${data.error}`);
+          toast({ variant: 'destructive', title: t('inbox.file_send_error'), description: data.error });
         }
       }
     } catch (error) {
       console.error('File upload error:', error);
-      alert(`خطأ في إرسال الملف: ${error instanceof Error ? error.message : String(error)}`);
+      toast({ variant: 'destructive', title: t('inbox.file_send_error'), description: error instanceof Error ? error.message : String(error) });
     }
     setSending(false);
   };

@@ -35,6 +35,7 @@ export interface CampaignReplyOutcome {
 export async function handleCampaignInbound(params: {
   conversationId: string;
   text: string | null;
+  inboundAtMs?: number;
 }): Promise<CampaignReplyOutcome> {
   const { conversationId, text } = params;
   const db = getAdminDb();
@@ -61,6 +62,7 @@ export async function handleCampaignInbound(params: {
     lastCampaign?: { id?: string; sentAt?: Timestamp };
     clientPhone?: string | null;
     clientName?: string | null;
+    campaignOptOutInboundAtMs?: number;
   };
   const lc = data.lastCampaign;
   const sentMs = lc?.sentAt?.toMillis?.() ?? 0;
@@ -72,27 +74,31 @@ export async function handleCampaignInbound(params: {
   if (isOptOut) {
     out.optedOut = true;
     out.confirmationText = 'تمام، مش هنبعتلك رسايل تانية. وأي وقت تحتاجنا إحنا هنا 🌹';
-    try {
-      await conv.ref.set({ campaignOptedOut: true, campaignOptedOutAt: Timestamp.now() }, { merge: true });
-    } catch (e) {
-      console.error('[campaign-replies] conversation opt-out write failed', e);
-    }
-
-    // القايمة المشتركة — مفهرسة بالرقم. محادثات الـlid اللي مالهاش رقم بتعتمد
-    // على العلم اللي على المحادثة نفسها (فوق)، وهو كافي لأن بناء الجمهور بيقراه.
-    const phone = normalizePhoneForConversationId(data.clientPhone);
-    if (phone) {
+    // save.ts already persisted this exact STOP atomically; never move its clock after a later inbound.
+    if (params.inboundAtMs === undefined || (data.campaignOptOutInboundAtMs ?? -1) < params.inboundAtMs) {
       try {
-        await db.collection('broadcast_optouts').doc(phone).set({
-          id: phone,
-          phone,
-          clientName: data.clientName || null,
-          optedOutAt: Timestamp.now(),
-          source: 'gateway_campaign',
-        }, { merge: true });
+        await conv.ref.set({ campaignOptedOut: true, campaignOptedOutAt: Timestamp.now() }, { merge: true });
       } catch (e) {
-        console.error('[campaign-replies] optout list write failed', e);
+        console.error('[campaign-replies] conversation opt-out write failed', e);
       }
+
+      // القايمة المشتركة — مفهرسة بالرقم. محادثات الـlid اللي مالهاش رقم بتعتمد
+      // على العلم اللي على المحادثة نفسها (فوق)، وهو كافي لأن بناء الجمهور بيقراه.
+      const phone = normalizePhoneForConversationId(data.clientPhone);
+      if (phone) {
+        try {
+          await db.collection('broadcast_optouts').doc(phone).set({
+            id: phone,
+            phone,
+            clientName: data.clientName || null,
+            optedOutAt: Timestamp.now(),
+            source: 'gateway_campaign',
+          }, { merge: true });
+        } catch (e) {
+          console.error('[campaign-replies] optout list write failed', e);
+        }
+      }
+
     }
 
     // ألغِ أي إرسال مستني ليه في الحملات الشغالة

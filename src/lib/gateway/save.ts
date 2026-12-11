@@ -1,3 +1,5 @@
+import { isOptOutMessage } from '../whatsapp/opt-out';
+import { protectedConversation, SANAD_PRIVATE_PREVIEW } from './privacy';
 import { assignConversation } from '../whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 // Gateway inbound mapper + save layer. Maps a WAHA `message` webhook → gateway_messages +
@@ -347,22 +349,28 @@ export async function saveGatewayInboundMessage(
     // Ordinary work only while the gate is on; control work whenever this is a protected chat's control message.
     const writesWork = (control !== null || (owned && gate.routing !== 'off')) && workRef !== null && inboundId !== null;
     const seq = writesWork ? (convSnap.data()?.sanadInputSeq ?? 0) + 1 : null;
+    const salesStop = !owned && messageType === 'text' && isOptOutMessage(text);
     const controlPatch = control === 'stop'
       ? { optedOut: true, optedOutAt: now, campaignOptedOut: true, campaignOptedOutAt: now,
         sanad: { ...existing!, stopRequestedAtMs: now.toMillis(), stopInboundAtMs: tsMs } }
       : control === 'erasure' ? { sanad: { ...existing!, erasureRequestedAtMs: now.toMillis(), erasureInboundAtMs: tsMs,
         ...(seq !== null ? { erasureInputSeq: seq } : {}) } } : {};
-    const stopPhone = control === 'stop' ? normalizePhoneForConversationId(customerPhone ?? convSnap.data()?.clientPhone) : null;
+    const salesStopPatch = salesStop ? { campaignOptedOut: true, campaignOptedOutAt: now, campaignOptOutInboundAtMs: tsMs } : {};
+    const stopPhone = control === 'stop' || salesStop ? normalizePhoneForConversationId(customerPhone ?? convSnap.data()?.clientPhone) : null;
     if (stopPhone) tx.set(db.collection('broadcast_optouts').doc(stopPhone), {
       id: stopPhone, phone: stopPhone, clientName: convSnap.data()?.clientName || null,
-      optedOutAt: now, source: 'sanad_stop',
+      optedOutAt: now, source: control === 'stop' ? 'sanad_stop' : 'gateway_campaign',
     }, { merge: true });
     if (control === 'erasure' && sanadConversation?.exists) tx.set(
       db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(sanadConversation.data()!.subjectId),
       { revoked: true, revokedAt: now.toDate(), reason: 'erasure' });
     const savedMessage: Record<string, unknown> = { ...messageData, ...(adContext ? { adContext } : {}) };
     if (quotedRef) savedMessage.quotedRef = quotedRef;
-    if (owned) { savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending; }
+    const isPrivate = protectedConversation({ sanad: existing ?? field });
+    if (isPrivate) { savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending;
+      if (isMediaMsg && !owned) savedMessage.sanadHandoffMedia = true;
+      commonConv.lastMessage = SANAD_PRIVATE_PREVIEW;
+    }
     tx.set(msgRef, savedMessage);
     const inputSeq = seq === null ? {} : { sanadInputSeq: seq };
     if (seq !== null && workRef && inboundId) tx.set(workRef, { ...buildGatewayWorkItem({
@@ -376,7 +384,7 @@ export async function saveGatewayInboundMessage(
       ? { lastAdContext: adContext, lastAdContextAt: now, ...(convSnap.data()?.adContext ? {} : { adContext, adContextAt: now }) }
       : {};
     if (!convSnap.exists) {
-      tx.set(convRef, { ...commonConv, ...ad, ...inputSeq, ...(field ? { sanad: field } : {}), firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
+      tx.set(convRef, { ...commonConv, ...ad, ...salesStopPatch, ...inputSeq, ...(field ? { sanad: field } : {}), firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
     } else {
       // نفس قاعدة القناة الرسمية بالحرف — نداء واحد مشترك عشان القناتين عمرهم
       // ما يختلفوا (`coverageOnInbound` في `ownership.ts`). `null` = ما تلمسش.
@@ -386,7 +394,7 @@ export async function saveGatewayInboundMessage(
         : { needsCoverage: shouldCover, coverageSince: shouldCover ? now : null };
       tx.set(
         convRef,
-        { ...commonConv, ...coverage, ...ad, ...controlPatch, ...inputSeq, unreadCount: FieldValue.increment(1), messageCount: FieldValue.increment(1) },
+        { ...commonConv, ...coverage, ...ad, ...controlPatch, ...salesStopPatch, ...inputSeq, unreadCount: FieldValue.increment(1), messageCount: FieldValue.increment(1) },
         { merge: true },
       );
     }
@@ -415,7 +423,7 @@ export async function saveGatewayInboundMessage(
     text,
     // A Sanad-owned conversation must be reported even while the gate is off (Sanad disabled or killed):
     // the route skips the public media path and the sales AI on `owned`, and the message is already tagged private.
-    ...(gate.routing !== 'off' || result.owned || result.control
+    ...(gate.routing !== 'off' || result.owned || result.protected || result.control
       ? { sanad: { owned: result.owned, workId: result.hasWork ? workId : null, inboundId,
         protected: result.protected, control: result.control } } : {}),
   };
@@ -555,12 +563,15 @@ export async function saveGatewayPhoneOutbound(
   const result = await db.runTransaction(async (tx) => {
     const msgSnap = await tx.get(msgRef);
     const convSnap = await tx.get(convRef);
-    if (msgSnap.exists) return { duplicate: true, owned: false };
+    if (msgSnap.exists) return { duplicate: true, owned: false, protected: false };
     const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
     const owned = existing?.owner === 'sanad';
     const echo = !!existing && isSanadEcho(existing, text, tsMs);
     const savedMessage: Record<string, unknown> = { ...messageData };
-    if (owned) {
+    const isPrivate = protectedConversation(convSnap.data());
+    if (isPrivate) {
+      summary.lastMessage = SANAD_PRIVATE_PREVIEW;
+      if (isMediaMsg && !owned && !echo) savedMessage.sanadHandoffMedia = true;
       savedMessage.privacy = 'sanad';
       delete savedMessage.mediaPending;
       if (echo) Object.assign(savedMessage, { sentBy: 'sanad-system', sentByName: 'سند', automated: true });
@@ -590,7 +601,7 @@ export async function saveGatewayPhoneOutbound(
         : existing.protected ? { sanad: { ...existing, lastStaffMessageAtMs: now.toMillis() } } : {};
       tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), ...coverage, ...resolve, ...sanad, messageCount: FieldValue.increment(1) }, { merge: true });
     }
-    return { duplicate: false, owned };
+    return { duplicate: false, owned, protected: isPrivate };
   });
   if (result.duplicate) return { saved: true, duplicate: true, conversationId };
 
@@ -598,7 +609,7 @@ export async function saveGatewayPhoneOutbound(
     saved: true, duplicate: false, conversationId, brandId, channelNumberId: session,
     customerPhone, messageDocId: dedupKey, providerMessageId: p.id,
     needsMedia: isMediaMsg && !result.owned, mediaUrl: p.media?.url ?? null, mediaMime, messageType, text,
-    ...(result.owned ? { sanad: { owned: true, workId: null, inboundId: null, protected: true, control: null } } : {}),
+    ...(result.protected ? { sanad: { owned: result.owned, workId: null, inboundId: null, protected: true, control: null } } : {}),
   };
 }
 
@@ -689,7 +700,8 @@ export async function saveHistoricalGatewayMessage(
     if (mSnap.exists) return 'duplicate' as const;
     const cSnap = await tx.get(convRef);
     const savedMessage: Record<string, unknown> = { ...messageData };
-    if (!outbound && cSnap.data()?.sanad?.owner === 'sanad') {
+    const protectionStart = cSnap.data()?.sanad?.protectionStartedAtMs;
+    if (protectedConversation(cSnap.data()) && typeof protectionStart === 'number' && tsMs >= protectionStart) {
       savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending;
     }
     tx.set(msgRef, savedMessage);
@@ -700,7 +712,7 @@ export async function saveHistoricalGatewayMessage(
       const lastMs = (c.lastMessageAt as Timestamp | undefined)?.toMillis?.() || 0;
       const firstMs = (c.firstMessageAt as Timestamp | undefined)?.toMillis?.() ?? Infinity;
       const patch: Record<string, unknown> = { ...identity, messageCount: FieldValue.increment(1) };
-      if (tsMs >= lastMs) Object.assign(patch, summary);        // newest so far → refresh the summary
+      if (tsMs >= lastMs) Object.assign(patch, summary, protectedConversation(cSnap.data()) ? { lastMessage: SANAD_PRIVATE_PREVIEW } : {});        // newest so far → refresh the summary
       if (tsMs < firstMs) patch.firstMessageAt = msgTimestamp;   // older than the known start → extend it
       tx.set(convRef, patch, { merge: true });
     }
@@ -725,6 +737,8 @@ export async function saveGatewayOutboundMessage(opts: {
   sentByName?: string;
   automated?: boolean;
   privacy?: 'sanad';
+  sanadFileId?: string;
+  sanadHandoffMedia?: boolean;
   sanadDryRun?: boolean;
   // media send (optional): when set, the message is stored as that type with the R2 url + caption.
   mediaType?: 'image' | 'video' | 'audio' | 'document';
@@ -747,7 +761,7 @@ export async function saveGatewayOutboundMessage(opts: {
   const dedupKey = gatewayDedupKey(opts.session, pmid);
   const msgRef = db.collection('gateway_messages').doc(dedupKey);
   const convRef = db.collection('gateway_conversations').doc(opts.conversationId);
-  const isMedia = Boolean(opts.mediaType && opts.mediaUrl);
+  const isMedia = Boolean(opts.mediaType && (opts.mediaUrl || opts.sanadFileId));
   const content = isMedia
     ? stripUndef({
         mediaUrl: opts.mediaUrl,
@@ -774,6 +788,8 @@ export async function saveGatewayOutboundMessage(opts: {
     automated: opts.automated === true || opts.sentBy === 'AI' || opts.sentBy.startsWith('ai-') || opts.sentBy.endsWith('-system'),
     sentByName: opts.sentByName,
     privacy: opts.privacy,
+    sanadFileId: opts.sanadFileId,
+    sanadHandoffMedia: opts.sanadHandoffMedia,
     sanadDryRun: opts.sanadDryRun,
     transport: 'gateway',
     brandId: opts.brandId,
@@ -786,7 +802,7 @@ export async function saveGatewayOutboundMessage(opts: {
   await db.runTransaction(async (tx) => {
     const convSnap = await tx.get(convRef);
     const common = {
-      lastMessage: preview,
+      lastMessage: protectedConversation(convSnap.data()) ? SANAD_PRIVATE_PREVIEW : preview,
       lastMessageAt: now,
       lastMessageDirection: 'outbound',
       updatedAt: now,
@@ -867,6 +883,7 @@ export async function saveGatewayOutboundMessage(opts: {
         messageCount: 1,
       }), { merge: true });
     }
+    if (protectedConversation(convSnap.data())) { messageData.privacy = 'sanad'; }
     tx.set(msgRef, messageData);
   });
 

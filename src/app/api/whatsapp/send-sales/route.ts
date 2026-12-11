@@ -1,3 +1,4 @@
+import { suppressionResponse } from '@/lib/gateway/suppression-http';
 import { NextRequest, NextResponse } from 'next/server';
 import { isValidRecipient } from '@/lib/whatsapp/identity';
 import { requireOperator } from '@/lib/api-auth';
@@ -45,6 +46,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const suppressed = await suppressionResponse({ collection: 'sales_whatsapp_conversations', to });
+    if (suppressed) return suppressed;
     let waMessageId: string;
     let msgType: WhatsAppMessageType = type;
 

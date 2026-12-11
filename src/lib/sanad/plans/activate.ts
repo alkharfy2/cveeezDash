@@ -140,7 +140,7 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
         // A STOP received after reservation must keep its privacy/control barrier.
         if (gwRef && gw && !gw.optedOut && !gw.sanad?.stopped) {
           tx.update(gwRef, { sanad: { ...gw.sanad, owner: 'sanad', reason: 'activated', decidedBy: a.by.uid,
-            sinceMs: nowMs, seq: (typeof gw.sanad?.seq === 'number' ? gw.sanad.seq : 0) + 1, protected: true, handoff: null },
+            sinceMs: nowMs, ...(!gw.sanad?.protected ? { protectionStartedAtMs: nowMs } : {}), seq: (typeof gw.sanad?.seq === 'number' ? gw.sanad.seq : 0) + 1, protected: true, handoff: null },
           ...(String(gw.escalationReason ?? '').startsWith('sanad:') ? { escalated: false, escalationReason: FieldValue.delete() } : {}) });
         }
         tx.update(ref, { status: 'subscribed', updatedAtMs: clock(), lease: { owner, untilMs: clock() + LEASE_MS } });

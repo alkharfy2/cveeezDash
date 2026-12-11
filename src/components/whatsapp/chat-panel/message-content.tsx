@@ -223,6 +223,22 @@ function VoiceMessagePlayer({ src }: { src: string }) {
 
 export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; channel?: WhatsAppChannel }) {
   const { t } = useLanguage();
+  const [privateError, setPrivateError] = useState<string | null>(null);
+  const [openingPrivate, setOpeningPrivate] = useState(false);
+  const openPrivate = async () => {
+    setOpeningPrivate(true); setPrivateError(null);
+    try {
+      const link = await apiFetch('/api/sanad/files/handoff', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId: msg.id }) });
+      if (!link.ok) throw new Error();
+      const { url } = await link.json();
+      const file = await apiFetch(url);
+      if (!file.ok) throw new Error();
+      const objectUrl = URL.createObjectURL(await file.blob());
+      const a = document.createElement('a'); a.href = objectUrl; a.download = msg.content.fileName || 'file'; a.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    } catch { setPrivateError(t('inbox.sanad.file_unavailable')); }
+    finally { setOpeningPrivate(false); }
+  };
   const purged = msg.content.purged === true;
   const privateFile = msg.privacy === 'sanad' && !msg.content.mediaUrl
     && ['image', 'video', 'audio', 'document', 'sticker', 'file', 'voice', 'pdf'].includes(msg.type);
@@ -237,7 +253,9 @@ export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; 
         {msg.sanadDryRun === true && <Badge variant="outline" className="text-[10px]">{t('inbox.sanad.dry_run')}</Badge>}
       </div>}
     {purged ? <p className="text-sm text-muted-foreground">{t('inbox.sanad.purged')}</p>
-      : privateFile ? <p className="flex items-center gap-2 text-sm"><Lock className="h-4 w-4 shrink-0" />{t('inbox.sanad.private_file')}</p>
+      : privateFile ? <p className="flex items-center gap-2 text-sm"><Lock className="h-4 w-4 shrink-0" />{t('inbox.sanad.private_file')}
+          {msg.sanadHandoffMedia && <button type="button" className="underline" disabled={openingPrivate} onClick={openPrivate}>{t('inbox.sanad.open_file')}</button>}
+          {privateError && <span role="alert">{privateError}</span>}</p>
         : <MessageBody msg={msg} channel={channel} />}
   </div>;
 }

@@ -1,7 +1,8 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
+import { deliverTestQuestions } from './sanad-question-transport';
 import type { Firestore } from 'firebase-admin/firestore';
-import { initialFunnelState, step } from '../sanad/funnel/engine';
+import { initialFunnelState, step as engineStep } from '../sanad/funnel/engine';
 import { masterServices } from '../sanad/funnel/master-services';
 import { purgeConversation, RETENTION_DAYS } from '../sanad/funnel/purge';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
@@ -110,6 +111,13 @@ function setup(state: FunnelState, mode = 'success') {
   buildPreview: unexpected, markPreviewUsed: unexpected, priceTextAr: async () => null, profileId: () => 'fake' };
   return { ...memory, convId, subjectId, store, provider, services, rendered, persist, masters };
 }
+
+// This fixture delivers each reply before the next customer turn.
+const step: typeof engineStep = async (state, input, services) => {
+  const result = await engineStep(state, input, services);
+  deliverTestQuestions(result, input);
+  return result;
+};
 
 async function main() {
   const initial = card(), f = setup(initial);

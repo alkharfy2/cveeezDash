@@ -1,3 +1,4 @@
+import { evaluateSuppression, recipientSuppression } from '../gateway/suppression';
 import { GATEWAY_BRAND_SEEDS } from '../brands/registry';
 import type { canAiTakeOver } from './ai-policy';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -47,7 +48,7 @@ export function proactiveAiPermission(conversation: Conversation, nowMs: number)
 }
 export function conversationAiPermission(conversation: Conversation, nowMs: number): { allowed: boolean; reason?: string } {
   if (conversation.aiPaused === true) return { allowed: false, reason: 'ai_paused' };
-  if (conversation.optedOut === true) return { allowed: false, reason: 'opted_out' };
+  if (evaluateSuppression(conversation).suppressed) return { allowed: false, reason: 'opted_out' };
   // «في محادثة» = the moderator is talking to this customer: the AI never answers in their place (owner, Oct-11).
   if (moderatorStage(conversation) === 'in_conversation') return { allowed: false, reason: 'moderator_in_conversation' };
   const lastHuman = Math.max(millis(conversation.lastHumanReplyAt), millis(conversation.episodeFirstHumanReplyAt));
@@ -71,6 +72,14 @@ async function decideAiAutoReply(params: {
 }, deps?: Partial<AiReplyDependencies>): Promise<{ allowed: boolean; reason?: string }> {
   const line = aiPolicyLine(params);
   if (line === 'promptmaster') return { allowed: false, reason: 'line_suggestion_only' };
+  try {
+    // Metadata-only callers have no recipient to address; actual sends always supply its id/phone.
+    const suppression = params.conversationId || params.conversation.clientPhone
+      ? await recipientSuppression({ collection: params.collection, conversationId: params.conversationId,
+        to: String(params.conversation.clientPhone ?? ''), db: deps?.getAdminDb?.() })
+      : evaluateSuppression(params.conversation);
+    if (suppression.suppressed) return { allowed: false, reason: 'opted_out' };
+  } catch { return { allowed: false, reason: 'suppression_unavailable' }; }
   if (process.env.AI_GATE_MODE === 'off') return { allowed: true };
   const local = conversationAiPermission(params.conversation, params.nowMs);
   if (!local.allowed) return local;

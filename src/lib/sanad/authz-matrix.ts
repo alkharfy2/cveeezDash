@@ -79,6 +79,8 @@ export const SANAD_ENTRY_POINTS: readonly {
     note: 'Explicit admin role after requireOperator gates owner prices, subscriptions, guarantees, waitlists and independent activation approval/rejection; decisions also require conversation and brand access.' },
   { path: 'src/app/api/cron/sanad-subscriptions/route.ts', kind: 'cron', guard: 'cron-secret', methods: ['GET', 'POST'],
     note: 'A nonempty CRON_SECRET bearer gates recovery and expiry; disabled environment performs zero Firestore reads.' },
+  { path: 'src/app/api/sanad/files/handoff/route.ts', kind: 'api', guard: 'conversation-access', methods: ['GET', 'POST'],
+    note: 'Revocation-checked operators need conversation visibility, brand access and current human ownership to issue or read a short-lived private handoff file link; file subject revocation is rechecked on reads.' },
   { path: 'src/app/api/sanad/gateway/conversation/route.ts', kind: 'api', guard: 'conversation-access', methods: ['GET', 'POST'],
     note: 'Operators need both conversation visibility and brand access, rechecked in the ownership transaction.' },
   { path: 'src/app/api/sanad/gateway/session/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],

@@ -1,9 +1,10 @@
+import { assertRecipientNotSuppressed, RecipientSuppressed, SuppressionUnavailable, recipientSuppression } from '../gateway/suppression';
 import type { DocumentData, DocumentReference, Firestore } from 'firebase-admin/firestore';
 import { nextFollowUp, dueAfterSend, normalizeStageFollowUp, composeFollowUpMessage, inSendingHours, type FollowUpState, type StageFollowUpConfig } from './stage-follow-up';
 import { gatewaySendAddress, normalizePhoneForConversationId } from '../gateway/normalize';
 import type { BrandOffer } from '../brands/knowledge';
 import { CLASSIFIED_SOURCES } from './pipeline-stage';
-import { isSanadExcluded } from '../sanad/gateway/ownership';
+const sanadOwnsConversation = (c: { sanad?: { owner?: string } } | null | undefined) => c?.sanad?.owner === 'sanad';
 
 /** Ends in `-system`: inbox, KPI and ownership all read it as automation, never as a moderator's reply. */
 export const FOLLOW_UP_SENDER = 'stage-follow-up-system';
@@ -29,8 +30,8 @@ export interface RunDeps {
   cairoHour: number;
   claimSlot: (p: { session: string; dailyCap: number; minGapMs: number }) => Promise<{ allowed: boolean; reason: string }>;
   /** Resolves to WAHA's id (or null when WAHA answered OK without one — the message still went out); throws on failure. */
-  sendText: (session: string, address: string, text: string) => Promise<string | null>;
-  sendImage?: (session: string, address: string, url: string, fileName: string, mimeType: string, caption: string) => Promise<string | null>;
+  sendText: (session: string, address: string, text: string, beforeSend?: () => Promise<void>) => Promise<string | null>;
+  sendImage?: (session: string, address: string, url: string, fileName: string, mimeType: string, caption: string, beforeSend?: () => Promise<void>) => Promise<string | null>;
   loadOffers?: (brandId: string) => Promise<BrandOffer[]>;
   loadFolderImages?: (brandId: string, folderId: string) => Promise<FolderImage[]>;
   saveOutbound: (opts: { session: string; brandId: string; channelNumberDisplay?: string | null; customerPhone: string | null; customerLid?: string | null; conversationId: string; text: string; providerMessageId: string; sentBy: string; sentByName?: string; automated?: boolean; mediaType?: 'image'; mediaUrl?: string; caption?: string; fileName?: string; mimeType?: string }) => Promise<void>;
@@ -67,7 +68,7 @@ async function releaseLock(db: Firestore, token: string, extra: Record<string, u
  */
 async function requeueStragglers(db: Firestore): Promise<number> {
   const snap = await db.collection('gateway_conversations').where('stageOverride', '==', 'thinking').get();
-  const missing = snap.docs.filter(d => !isSanadExcluded(d.data()) && CLASSIFIED_SOURCES.includes(String(d.data().stageSource)) && d.data()[DUE_FIELD] === undefined);
+  const missing = snap.docs.filter(d => !sanadOwnsConversation(d.data()) && CLASSIFIED_SOURCES.includes(String(d.data().stageSource)) && d.data()[DUE_FIELD] === undefined);
   await Promise.all(missing.map(d => d.ref.set({ [DUE_FIELD]: 0 }, { merge: true })));
   return missing.length;
 }
@@ -112,7 +113,8 @@ const later = (ref: DocumentReference, dueAt: number | null, extra: Record<strin
   ref.set({ [DUE_FIELD]: dueAt, ...extra }, { merge: true });
 
 async function processOne(deps: RunDeps, ref: DocumentReference, id: string, conv: DocumentData, configs: Map<string, StageFollowUpConfig>, numbers: Map<string, NumberState>, summary: RunSummary, content: ContentCache): Promise<string | null> {
-  if (isSanadExcluded(conv)) { await later(ref, null); return 'sanad'; }
+  if (sanadOwnsConversation(conv)) { await later(ref, null); return 'sanad'; }
+  if ((await recipientSuppression({ collection: 'gateway_conversations', conversationId: id, db: deps.db })).suppressed) { await later(ref, deps.now + 24 * 60 * MIN); return 'opted_out'; }
   const brandId = String(conv.brandId || '');
   const config = configs.get(brandId);
   // Checked again soon rather than dropped: switching the brand on (or reaching its hours) must pick these up.
@@ -131,7 +133,7 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   const message = composeFollowUpMessage(step, { clientName: conv.clientName, nowMs: deps.now, offers: content.offers.get(brandId) ?? [], folderImages: content.images.get(folderKey) });
   // Loading media takes time; a reply or opt-out in that window must win.
   conv = (await ref.get()).data() ?? {};
-  if (isSanadExcluded(conv)) { await later(ref, null); return 'sanad'; }
+  if (sanadOwnsConversation(conv)) { await later(ref, null); return 'sanad'; }
   const recheck = nextFollowUp(conv, config, Date.now());
   if (!recheck.send) { await later(ref, recheck.dueAt); return 'changed_before_send_' + recheck.reason; }
   if (recheck.step !== decision.step) return 'changed_before_send';
@@ -175,12 +177,13 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   let imageSent = false;
   let providerId: string | null;
   const sendStartedAt = Date.now();
+  const beforeSend = () => assertRecipientNotSuppressed({ collection: 'gateway_conversations', conversationId: id, db: deps.db });
   const finalCheck = async () => {
     const fresh = (await ref.get()).data();
-    if (isSanadExcluded(fresh) || fresh?.sanad?.stopRequestedAtMs != null) {
+    if (sanadOwnsConversation(fresh)) {
       await later(ref, null); return 'sanad';
     }
-    if (fresh?.optedOut === true) { await later(ref, null); return 'opted_out'; }
+    if ((await recipientSuppression({ collection: 'gateway_conversations', conversationId: id, db: deps.db })).suppressed) { await later(ref, deps.now + 24 * 60 * MIN); return 'opted_out'; }
     return null;
   };
   try {
@@ -188,7 +191,7 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
     if (blocked) return blocked;
     if (message.kind === 'image' && deps.sendImage) {
       try {
-        providerId = await deps.sendImage(session, address, message.imageUrl, message.fileName, message.mimeType, text);
+        providerId = await deps.sendImage(session, address, message.imageUrl, message.fileName, message.mimeType, text, beforeSend);
         imageSent = true;
       } catch (e) {
         // Fall back to text only when WAHA REFUSED the image (an HTTP status came back). A timeout or a dropped
@@ -197,10 +200,12 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
         if (deps.isNumberDown(e) || !text || !refused) throw e;
         const blocked = await finalCheck();
         if (blocked) return blocked;
-        providerId = await deps.sendText(session, address, text);
+        providerId = await deps.sendText(session, address, text, beforeSend);
       }
-    } else providerId = await deps.sendText(session, address, text);
+    } else providerId = await deps.sendText(session, address, text, beforeSend);
   } catch (e) {
+    if (e instanceof SuppressionUnavailable) { await later(ref, deps.now + 10 * MIN); return 'suppression_unavailable'; }
+    if (e instanceof RecipientSuppressed) { await later(ref, deps.now + 24 * 60 * MIN); return 'opted_out'; }
     await deps.onFailed?.(session).catch(() => undefined);
     if (deps.isNumberDown(e)) { number.status = 'DOWN'; await later(ref, deps.now + 30 * MIN); return 'number_offline'; }
     const error = e as { name?: string; message?: string; cause?: { code?: string } } | null;

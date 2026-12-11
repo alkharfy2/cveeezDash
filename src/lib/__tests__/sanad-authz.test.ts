@@ -140,7 +140,12 @@ for (const entry of SANAD_ENTRY_POINTS) {
       assert.equal(entry.kind, 'api', entry.path);
       assert(nodes.some(node => calls(node, 'requireOperator')), `${entry.path}: must call requireOperator`);
       {
-        const accessNodes = nodes.some(node => calls(node, 'sanadConversationAccess'))
+        if (entry.path === 'src/app/api/sanad/files/handoff/route.ts') {
+          for (const name of ['issueHandoffLink', 'serveHandoffFile']) assert(nodes.some(node => calls(node, name)));
+        }
+        const accessNodes = entry.path === 'src/app/api/sanad/files/handoff/route.ts'
+          ? nodesOf(ts.createSourceFile('handoff-media.ts', readFileSync('src/lib/gateway/handoff-media.ts', 'utf8'), ts.ScriptTarget.Latest, true))
+          : nodes.some(node => calls(node, 'sanadConversationAccess'))
           ? nodesOf(ts.createSourceFile('access.ts', readFileSync('src/lib/gateway/sanad-conversation-access.ts', 'utf8'), ts.ScriptTarget.Latest, true))
           : nodes;
         for (const name of ['canSeeConversation', 'canAccessConversationBrand']) {
@@ -561,7 +566,13 @@ async function routesAuthenticateFirst() {
     '@/lib/gateway/sanad-conversation-access', '@/lib/gateway/sanad-sale', '@/lib/gateway/sanad-plan-deps',
     '@/lib/sanad/gateway/identity', '@/lib/sanad/funnel/ids', '@/lib/sanad/plans/config',
     '@/lib/sanad/plans/activate', '@/lib/sanad/plans/presentation', '@/lib/sanad/plans/store',
-    '@/lib/sanad/dogfood']) mocks[id] = {};
+    '@/lib/sanad/dogfood', '@/lib/gateway/handoff-media']) mocks[id] = {};
+  const handoff = loadMockRoute('files/handoff', mocks);
+  for (const method of ['GET', 'POST'] as const) {
+    const response = await handoff[method](new NextRequest('http://localhost/api/sanad/files/handoff', { method }));
+    assert.equal(response.status, 401, `private handoff ${method} authenticates first`);
+    assert.deepEqual(await response.json(), { error: 'unauthorized' });
+  }
   for (const name of ['gateway/activate', 'gateway/conversation']) {
     const route = loadMockRoute(name, mocks);
     for (const session of ['allowed', 'disallowed']) {

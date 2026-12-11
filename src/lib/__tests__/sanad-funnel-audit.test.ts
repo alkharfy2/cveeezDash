@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { initialFunnelState, step } from '../sanad/funnel/engine';
+import { deliverTestQuestions } from './sanad-question-transport';
+import { initialFunnelState, step as engineStep } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
 import { SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { FUNNEL_LIMITS, ONBOARDING_STEPS, type ExtractedProfile, type FunnelInput, type FunnelServices, type FunnelStage, type FunnelState, type MasterReplyOutcome, type StepResult } from '../sanad/funnel/types';
@@ -48,6 +49,8 @@ void allStages;
 function state(stage: FunnelStage, entitlement: 'unpaid' | 'paid' | 'expired'): FunnelState {
   const s = initialFunnelState({ nowMs: 0 }); s.stage = stage;
   s.consent = ['new', 'routing', 'consent', 'refused'].includes(stage) ? null : { version: 'consent-v1', atMs: 1, inboundId: 'consent', reply: '1' };
+  if (stage === 'consent') s.processingNotice = { atMs: 1, inboundId: 'fixture-notice', sentAtMs: 1 };
+  if (stage === 'card' || stage === 'editing') s.cardQuestion = { atMs: 1, inboundId: 'fixture-card', sentAtMs: 1 };
   if (entitlement !== 'unpaid') s.paid = { activationId: 'paid', atMs: 1, by: 'staff' };
   if (entitlement === 'expired') { s.expiredAtMs = 2; s.expiryNoticeAtMs = 3; }
   if (['card', 'editing', 'cv_review', 'onboarding', 'active', 'paywall'].includes(stage)) {
@@ -124,6 +127,14 @@ function check(v: Variant, entry: AuditText, before: FunnelState, r: StepResult,
     handoffs.set(key, { count: (h?.count ?? 0) + 1, example: h?.example ?? `${v.name}: ${entry.text}` });
   }
 }
+
+// This fixture delivers each reply before the next customer turn.
+const step: typeof engineStep = async (state, input, services) => {
+  const result = await engineStep(state, input, services);
+  deliverTestQuestions(result, input);
+  return result;
+};
+
 async function main() {
   if (process.argv.includes('--focused')) { await focusedRegressions(); return; }
   assert(AUDIT_CORPUS.length >= 200); assert.equal(new Set(AUDIT_CORPUS.map(x => x.text)).size, AUDIT_CORPUS.length);
@@ -173,7 +184,8 @@ async function focusedRegressions() {
     const s = state('onboarding', 'paid'); s.onboarding!.step = question;
     for (const text of ['مساعدة', 'hi', 'ربنا يخليك', 'ازاي اربط الايميل', 'بكام', 'زود مهارة']) {
       const f = fake(false), r = await step(s, inbound(text), f.services);
-      assert.deepEqual(r.state.onboarding, s.onboarding, `${question}: ${text}`);
+      assert.deepEqual({ ...r.state.onboarding, question: undefined }, { ...s.onboarding, question: undefined }, `${question}: ${text}`);
+      assert.equal(r.state.onboarding?.question?.sentAtMs, clock, 'the repeated prompt is delivered without consuming an answer');
       assert.equal(f.content.length, 0); assert(lines(r).length); assert.equal(r.handoff, null);
     }
   }

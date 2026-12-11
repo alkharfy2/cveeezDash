@@ -31,6 +31,7 @@ async function main() {
   const { memoryBlobStore } = await import('../sanad/storage/blob-store');
   const { readFileForSubject } = await import('../sanad/storage/files');
   const { flipToHuman } = await import('../sanad/gateway/ownership');
+  const { dispatchSanadOutbox } = await import('../sanad/gateway/dispatch');
   const { acquireLease, releaseLease, commitTurn } = await import('../sanad/funnel/store');
   const copy = await import('../sanad/funnel/copy');
   const session = `worker-${randomUUID().slice(0, 8)}`, NOW = Date.now();
@@ -59,16 +60,28 @@ async function main() {
     .docs.map(d => d.data() as { text: string; status: string; ownerSeq: number; createdAtMs: number; index: number; reason?: string })
     .sort((a, b) => a.createdAtMs - b.createdAtMs || a.index - b.index);
   async function inbound(n: number, body: string, patch: Partial<WahaMessagePayload> = {}, gate: SanadGatewayGate = live) {
+    // Real customer replies follow the dispatch clock; retain explicit timestamps for ordering/staleness cases.
+    clock = Math.ceil((clock + 1) / 1000) * 1000;
     const envelope: WahaWebhookEnvelope<WahaMessagePayload> = { id: randomUUID(), event: 'message', timestamp: NOW,
       session, metadata: { brandId: 'test' }, payload: { id: 'message_' + ++serial, from: phone(n) + '@c.us',
-        to: '201999999999@c.us', type: 'chat', body, timestamp: (NOW + serial * 1000) / 1000, ...patch } };
+        to: '201999999999@c.us', type: 'chat', body, timestamp: clock / 1000, ...patch } };
     const result = await save(envelope, { sanadGate: async () => gate });
     assert.ok(result.saved && !result.duplicate && result.sanad?.workId);
     return { result, envelope, work: db.collection('sanad_gateway_work').doc(result.sanad.workId) };
   }
   const run = (n: number) => processConversation(deps, id(n));
+  const dispatch = async (n: number) => {
+    const sentAtMs = ++clock;
+    const result = await dispatchSanadOutbox({ db, env, now: () => sentAtMs, sleep: async () => {},
+      runtimeFresh: async () => deps.runtime,
+      claimSlot: async () => { throw new Error('dry dispatch must not claim'); },
+      recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {},
+      send: async () => { throw new Error('dry dispatch must not send'); } }, { gatewayConversationId: id(n) });
+    assert(result.dryRun > 0);
+    assert.equal((await conversation(n).get()).data()!.state.processingNotice.sentAtMs, sentAtMs);
+  };
   try {
-    await db.collection('gateway_sessions').doc(session).set({ brandId: 'test' });
+    await db.collection('gateway_sessions').doc(session).set({ brandId: 'test', status: 'WORKING' });
     const sessionRef = db.collection('sanad_gateway_sessions').doc(session);
     await sessionRef.set({ mode: 'transfer_only' });
     // (1) Greeting commits routing, mirror, work completion and exactly one fenced reply.
@@ -80,7 +93,11 @@ async function main() {
     assert.equal((await gateway(1).get()).data()!.sanad.stage, 'routing');
     // (2) Two saved turns are processed in inbound order, despite opaque work IDs.
     await inbound(1, '1'); await inbound(1, 'موافق'); await run(1);
-    assert.deepEqual((await outbox(1)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1, copy.ASK_CV]);
+    assert.deepEqual((await outbox(1)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1, copy.CONSENT_NOTICE_V1]);
+    assert.equal((await conversation(1).get()).data()!.state.consent, null, 'queued consent cannot authorize CV processing');
+    await dispatch(1); await inbound(1, 'موافق'); await run(1);
+    assert.equal((await conversation(1).get()).data()!.state.stage, 'awaiting_cv');
+    assert.equal((await outbox(1)).at(-1)!.text, copy.ASK_CV);
     // (3) PDF bytes go only to the private store, with a committed message pointer.
     const pdf = await inbound(1, '', { type: 'document', hasMedia: true,
       media: { mimetype: 'application/pdf', filename: 'cv.pdf' } });
@@ -103,7 +120,8 @@ async function main() {
     await run(2); await run(2); assert.equal((await outbox(2)).length, 1);
     // (5) A throwing provider is absorbed by the provider ladder and the engine's outage handling: the turn commits
     // once (never discarded and retried forever), with one reply, and nothing is left pending.
-    await inbound(3, 'السلام عليكم'); await inbound(3, '1'); await inbound(3, 'موافق'); await run(3);
+    await inbound(3, 'السلام عليكم'); await inbound(3, '1'); await run(3);
+    await dispatch(3); await inbound(3, 'موافق'); await run(3);
     const retry = await inbound(3, 'أنا محاسب تكاليف خبرة خمس سنين في القاهرة وبعرف Excel وSAP وبدور على شغل');
     failLlm = true; await run(3);
     assert.equal(failLlm, false, 'the provider was called and threw once');
@@ -114,9 +132,13 @@ async function main() {
     // (6) Overlapping workers cannot process any of the three inbounds twice or reorder their replies.
     const race = [await inbound(4, 'السلام عليكم'), await inbound(4, '1'), await inbound(4, 'موافق')];
     await Promise.all([run(4), run(4)]); await run(4);
-    assert.deepEqual((await outbox(4)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1, copy.ASK_CV]);
+    assert.deepEqual((await outbox(4)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1, copy.CONSENT_NOTICE_V1]);
+    assert.equal((await conversation(4).get()).data()!.state.consent, null);
     assert.equal((await conversation(4).collection('inbound').get()).size, 3);
     for (const item of race) assert.equal((await item.work.get()).data()!.status, 'done');
+    await dispatch(4); await inbound(4, 'موافق'); await run(4);
+    assert.equal((await conversation(4).get()).data()!.state.stage, 'awaiting_cv');
+    assert.equal((await outbox(4)).at(-1)!.text, copy.ASK_CV);
     // (7) Engine handoff flips ownership once; its reassurance uses the new sequence.
     await inbound(5, 'السلام عليكم'); await run(5); await inbound(5, '2'); await run(5);
     const handed = (await gateway(5).get()).data()!.sanad;
@@ -195,7 +217,8 @@ async function main() {
     assert.equal((await conversation(9).get()).data()!.state.stage, 'consent');
     assert.deepEqual((await outbox(9)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1]);
     // A queued CV from a revoked subject never fetches media or retries; erasure still rotates and schedules purge.
-    await inbound(10, 'بدور على شغل'); await inbound(10, 'موافق'); await run(10);
+    await inbound(10, 'بدور على شغل'); await run(10); await dispatch(10);
+    await inbound(10, 'موافق'); await run(10);
     const beforeErasure = (await conversation(10).get()).data()!;
     const waitingCv = await inbound(10, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf' } });
     const barrier = await inbound(10, 'امسح بياناتي');
@@ -238,7 +261,8 @@ async function main() {
     }
     await sessionRef.set({ mode: 'live' });
     // Unavailable media increments only retry progress and blocks later input until retry exhaustion.
-    await inbound(15, 'بدور على شغل'); await inbound(15, 'موافق'); await run(15);
+    await inbound(15, 'بدور على شغل'); await run(15); await dispatch(15);
+    await inbound(15, 'موافق'); await run(15);
     const unavailable = await inbound(15, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf' } });
     const later = await inbound(15, 'تمام');
     const unavailableDeps = { ...deps, fetchMedia: async () => null };

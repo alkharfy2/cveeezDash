@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { deliverTestQuestions } from './sanad-question-transport';
 import assert from 'node:assert/strict';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
@@ -26,6 +27,7 @@ const master = (version = 1): MasterReplyOutcome => ({ ok: true, version, hash: 
   document: { fileId: `private${version}`, fileName: 'CV.pdf', mimeType: 'application/pdf', caption: copy.MASTER_CAPTION } });
 function paid(): FunnelState {
   const s = initialFunnelState({ nowMs: 0 });
+  s.cardQuestion = { atMs: 1, inboundId: 'fixture', sentAtMs: 1 };
   Object.assign(s, { stage: 'card', paid: { activationId: 'paid', atMs: 1, by: 'staff' }, profile: structuredClone(profile),
     profileDemographics: { gender: profile.gender, militaryStatus: profile.militaryStatus, nationality: profile.nationality, confirmed: true },
     profileConfirmedAtMs: 1, consent: { version: 'consent-v1', atMs: 1, inboundId: 'consent', reply: '1' },
@@ -66,6 +68,7 @@ function fake() {
 // This unit driver explicitly simulates successful document dispatch after the engine queues it.
 async function step(...args: Parameters<typeof engineStep>) {
   const r = await engineStep(...args);
+  deliverTestQuestions(r, args[1]);
   if (r.replies.some(x => x.kind === 'document') && r.state.master?.hash && r.state.master.version) {
     r.state.master.offered = { hash: r.state.master.hash, version: r.state.master.version, sentAtMs: clock };
   }

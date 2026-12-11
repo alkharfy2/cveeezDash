@@ -98,23 +98,25 @@ async function main() {
     }
   });
 
-  await scenario('review access purge keeps 30 days and bounds each run to 1000 rows', async f => {
-    const collection = f.db.collection(REVIEW_ACCESSES), cutoff = f.start - 30 * 86_400_000;
-    for (let start = 0; start < 1001; start += 200) {
-      const batch = f.db.batch();
-      for (let i = start; i < Math.min(start + 200, 1001); i++) batch.set(collection.doc(`old-${i}`),
-        { by: 'reviewer-uid', applicationId: 'application', subjectId: 'subject', atMs: cutoff - 1 });
-      await batch.commit();
-    }
-    await collection.doc('boundary').set({ atMs: cutoff });
-    await collection.doc('recent').set({ atMs: f.start });
-    const deps = { db: f.db, blobStore: f.blobStore };
-    assert.equal((await runSanadPurge(deps, f.start, { deadlineMs: Date.now() - 1 })).reviewAccessesCleaned, 0);
-    assert.equal((await runSanadPurge(deps, f.start)).reviewAccessesCleaned, 1000);
-    assert.equal((await collection.get()).size, 3);
-    assert.equal((await runSanadPurge(deps, f.start)).reviewAccessesCleaned, 1);
-    assert.deepEqual((await collection.get()).docs.map(doc => doc.id).sort(), ['boundary', 'recent']);
-  });
+  for (const [collectionName, counter] of [[REVIEW_ACCESSES, 'reviewAccessesCleaned'], ['sanad_file_access', 'fileAccessesCleaned']] as const) {
+    await scenario(`${collectionName} purge keeps 30 days and bounds each run to 1000 rows`, async f => {
+      const collection = f.db.collection(collectionName), cutoff = f.start - 30 * 86_400_000;
+      for (let start = 0; start < 1001; start += 200) {
+        const batch = f.db.batch();
+        for (let i = start; i < Math.min(start + 200, 1001); i++) batch.set(collection.doc(`old-${i}`),
+          { by: 'reviewer-uid', applicationId: 'application', subjectId: 'subject', atMs: cutoff - 1 });
+        await batch.commit();
+      }
+      await collection.doc('boundary').set({ atMs: cutoff });
+      await collection.doc('recent').set({ atMs: f.start });
+      const deps = { db: f.db, blobStore: f.blobStore };
+      assert.equal((await runSanadPurge(deps, f.start, { deadlineMs: Date.now() - 1 }))[counter], 0);
+      assert.equal((await runSanadPurge(deps, f.start))[counter], 1000);
+      assert.equal((await collection.get()).size, 3);
+      assert.equal((await runSanadPurge(deps, f.start))[counter], 1);
+      assert.deepEqual((await collection.get()).docs.map(doc => doc.id).sort(), ['boundary', 'recent']);
+    });
+  }
 
   await scenario('PDFG-2 stores only gate codes and preserves reviewer warnings', async f => {
     const x = await f.offer(undefined, false), master = validationMaster();

@@ -14,6 +14,7 @@ const profile: ExtractedProfile = { track: 'accounting', roleIds: ['acc_general'
 function state(stage: FunnelStage = 'cv_review') {
   const s = initialFunnelState({ nowMs: NOW - 60_000 });
   s.stage = stage;
+  if (stage === 'consent') s.processingNotice = { atMs: NOW - 1000, inboundId: 'synthetic-notice', sentAtMs: NOW - 1000 };
   s.paid = { activationId: 'synthetic-paid', by: 'synthetic-staff', atMs: NOW - 50_000 };
   s.consent = { version: 'consent-v2', atMs: NOW - 40_000, inboundId: 'synthetic-consent', reply: '1' };
   s.applyConsent = { ...s.consent, version: 'apply-v1', decision: 'granted' };

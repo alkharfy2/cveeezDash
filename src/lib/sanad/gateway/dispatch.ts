@@ -1,3 +1,4 @@
+import { questionDispatchPatch } from '../funnel/question-dispatch';
 import { gatewayErasureActive } from './ownership';
 import { erasureActive } from '../funnel/erasure';
 import { reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
@@ -26,7 +27,6 @@ import type { Allocation } from '../alloc/types';
 import type { TailoredRecord } from '../cv/application';
 import { storedMasterDoc } from '../cv/store';
 import type { Conversation } from '../funnel/store';
-import { CONSENT_NOTICE_V1 } from '../funnel/copy';
 import { MASTER_REMINDERS, masterReminderCurrent } from '../daily/master-reminder-store';
 import type { OpsAlertDeps } from '../ops/alert';
 import { alertRestriction, holdRestriction, restrictionReason, type RestrictionHold } from './restrictions';
@@ -113,6 +113,12 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         .where('status', '==', 'queued')) : null;
       const dailyRef = current.reservationDay || (patch.status === 'dry_run' && countsProactiveTurn(entry)) ? dailyFor(entry, current.reservationDay) : null;
       const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
+      const proofRef = db.collection('sanad_conversations').doc(entry.convId);
+      const proofState = patch.status === 'dry_run' && entry.kind === 'reply' ? (await tx.get(proofRef)).data()?.state : null;
+      if (proofState) {
+        const proof = questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text);
+        if (Object.keys(proof).length) tx.update(proofRef, proof);
+      }
       // Ambiguous sends retain their daily reservation: they may have reached the customer.
       if (dailyRef && patch.status !== 'needs_review') {
         const reserved = { ...daily?.reserved }; delete reserved[entry.id];
@@ -599,11 +605,10 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             tx.update(funnelRef, { 'state.master.offered': { ...review, sentAtMs: deps.now(),
               ...(providerMessageId ? { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) } });
           }
-          const notice = funnel?.state?.processingNotice;
-          if (notice && entry.kind === 'reply' && !entry.document && entry.text === CONSENT_NOTICE_V1
-            && entry.turnKey === (notice.inboundId ?? `evt${notice.atMs}`)) {
-            tx.update(funnelRef, { 'state.processingNotice': { ...notice, sentAtMs: deps.now(),
-              ...(providerMessageId ? { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) } });
+          if (funnel?.state && entry.kind === 'reply') {
+            const proof = questionDispatchPatch(funnel.state, entry.turnKey, entry.index, deps.now(),
+              providerMessageId ? gatewayMessageRef(entry.session, providerMessageId, env) : undefined, entry.document ? undefined : entry.text);
+            if (Object.keys(proof).length) tx.update(funnelRef, proof);
           }
           tx.update(refFor(entry), { status: 'sent', providerMessageId, sentAtMs: deps.now(), lease: null, mirrorPending: true,
             ...(early ? ackStateFromIndex(early) : {}) });
