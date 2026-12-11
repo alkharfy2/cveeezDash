@@ -57,7 +57,7 @@ async function main() {
     require(authPath); require(adminPath);
     const authModule = require.cache[authPath]!, adminModule = require.cache[adminPath]!;
     const originalAuth = authModule.exports, originalAdmin = adminModule.exports;
-    let caller: { uid: string; role: string } | null = { uid: 'reviewer-uid', role: 'employee' };
+    let caller: { uid: string; role: string } | null = { uid: 'reviewer-uid', role: 'moderator' };
     authModule.exports = { requireOperator: async () => caller ?? NextResponse.json({ error: 'unauthorized' }, { status: 401 }) };
     adminModule.exports = { getAdminDb: () => f.db };
     const routePath = require.resolve(resolve('src/app/api/sanad/review/route.ts'));
