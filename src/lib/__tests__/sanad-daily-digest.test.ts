@@ -190,7 +190,7 @@ async function replyScopeCases() {
     }) } as unknown as Firestore;
   for (const testNumbers of [[], [1, 2, 3], [2]]) {
     const scoped = items.map(item => testNumbers.includes(item.n) ? { ...item, test: true as const } : item);
-    const digest = { convId, ymd, subjectId: 'subject', status: 'built', createdAtMs: nowMs - 1000, turnCommittedAtMs: nowMs - 1000, items: scoped };
+    const digest = { convId, ymd, subjectId: 'subject', status: 'built', messageRef: 'dispatched_digest', createdAtMs: nowMs - 1000, turnCommittedAtMs: nowMs - 1000, items: scoped };
     stored.set(digestPath, digest);
     const original = JSON.stringify(digest);
     for (const item of scoped) {
@@ -215,3 +215,28 @@ async function replyScopeCases() {
   }
 }
 replyScopeCases().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function dispatchProofCases() {
+  const convId = 'dispatch_proof', ymd = '2026-12-03', nowMs = cairoAt(ymd, '10:00');
+  const digest = { convId, ymd, subjectId: 'subject', status: 'built', createdAtMs: nowMs - 2000,
+    turnCommittedAtMs: nowMs - 1000, items: [items[0]] };
+  const stored = new Map<string, unknown>([
+    ['sanad_config/daily', { enabled: true }],
+    [`sanad_conversations/${convId}`, { subjectId: 'subject', transport: 'gateway', state: { owner: 'sanad', stage: 'active', paid: {}, consent: {} } }],
+  ]);
+  const doc = (path: string) => ({ get: async () => ({ exists: stored.has(path), data: () => stored.get(path) }) });
+  const db = { doc, collection: (path: string) => ({ doc: (id: string) => doc(`${path}/${id}`) }) } as unknown as Firestore;
+  const reply = (proof: object) => {
+    stored.set(`sanad_digests/${digestIdFor(convId, ymd)}`, { ...digest, ...proof });
+    return replyToDigest(db, convId, { kind: 'numbers', numbers: [1] }, { nowMs, inboundAtMs: nowMs });
+  };
+  assert.deepEqual(await reply({}), { kind: 'clarify' }, 'a queued but unsent digest cannot bind bare numbers');
+  assert.deepEqual(await reply({ messageRef: 'sent', sentAtMs: nowMs + 1 }), { kind: 'clarify' }, 'dispatch after inbound is too late');
+  for (const proof of [{ messageRef: 'sent', sentAtMs: nowMs }, { deliveredAtMs: nowMs - 1 }]) {
+    const result = await reply(proof);
+    assert.equal(result.kind, 'result', 'dispatch or delivery proof permits binding (missing allocation is then refused)');
+  }
+  stored.set(`sanad_conversations/${convId}`, { subjectId: 'subject', transport: 'sim', state: { owner: 'sanad', stage: 'active', paid: {}, consent: {} } });
+  assert.equal((await reply({ deliveredAtMs: nowMs - 1 })).kind, 'result', 'sim commit records delivery proof too');
+}
+dispatchProofCases().catch(error => { console.error(error); process.exitCode = 1; });

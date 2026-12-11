@@ -1,5 +1,8 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { NextRequest } from 'next/server';
 import { autopilotReply, autopilotStart, autopilotStop, autopilotCancel } from '../sanad/funnel/grammar';
 import { initialFunnelState, upgradeFunnelState, step } from '../sanad/funnel/engine';
 import { AUTOPILOT_CONSENT_VERSION, type FunnelServices } from '../sanad/funnel/types';
@@ -8,6 +11,7 @@ import { DEFAULT_DAILY_CONFIG } from '../sanad/daily/config';
 import { digestTextAr } from '../sanad/funnel/copy';
 import { digestItem } from '../sanad/daily/store';
 import { previousWorkingDays } from '../sanad/daily/autopilot';
+import { cairoAt } from '../sanad/alloc/config';
 import { lastWorkingDayOfWeek } from '../sanad/daily/summary-store';
 import type { Allocation } from '../sanad/alloc/types';
 
@@ -79,4 +83,49 @@ async function main() {
   assert.equal(unrelated.state.autopilot?.status, 'off'); assert.equal(unrelated.consents.length, 0);
   console.log('✓ autopilot grammar, consent decisions, offer spacing, auto eligibility, copy and working days');
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+async function holidayCallerCases() {
+  const require = createRequire(resolve('package.json')), saved = new Map<string, NodeModule | undefined>();
+  const replace = (file: string, exports: Record<string, unknown>) => {
+    const path = require.resolve(resolve(file)); saved.set(path, require.cache[path]);
+    require.cache[path] = { id: path, filename: path, loaded: true, exports } as NodeModule;
+  };
+  const holidays = new Set(['2026-12-17']); let reads = 0;
+  const db = { doc: (path: string) => ({ get: async () => {
+    assert.equal(path, 'sanad_config/holidays'); reads++; return { data: () => ({ dates: [...holidays] }) };
+  } }) };
+  const calls: { name: string; holidays?: ReadonlySet<string> }[] = [];
+  const run = (name: string) => async (_deps: unknown, opts: { holidays?: ReadonlySet<string>; loadHolidays?: () => Promise<ReadonlySet<string>> }) => {
+    calls.push({ name, holidays: opts.holidays ?? await opts.loadHolidays?.() });
+    return { status: 'complete', queued: 0, approved: 0, needsReview: 0 };
+  };
+  replace('src/lib/firebase-admin.ts', { getAdminDb: () => db });
+  replace('src/lib/sanad/config.ts', { resolveSanadRuntime: () => ({ enabled: true, killed: false, dryRun: true }) });
+  replace('src/lib/sanad/daily/digest.ts', { runDigests: run('digest') });
+  replace('src/lib/sanad/daily/autopilot.ts', { runAutopilot: run('autopilot') });
+  replace('src/lib/sanad/daily/send.ts', { runSendQueue: run('send') });
+  replace('src/lib/sanad/daily/summary.ts', { runSummaries: run('summary') });
+  replace('src/lib/sanad/gmail/config.ts', { readGmailConfig: () => null });
+  replace('src/lib/sanad/daily/sender.ts', { dryMailSender: () => ({ kind: 'dry' }) });
+  replace('src/lib/sanad/funnel/sim-api.ts', { ownSimConversation: async () => ({ transport: 'sim' }) });
+  for (const file of ['src/app/api/cron/sanad-daily/route.ts', 'src/lib/sanad/daily/sim.ts']) {
+    const path = require.resolve(resolve(file)); saved.set(path, require.cache[path]); delete require.cache[path];
+  }
+  const oldSecret = process.env.CRON_SECRET; process.env.CRON_SECRET = 'daily-unit';
+  try {
+    const cron = require(resolve('src/app/api/cron/sanad-daily/route.ts')) as typeof import('../../app/api/cron/sanad-daily/route');
+    const response = await cron.GET(new NextRequest('http://localhost/api/cron/sanad-daily', { headers: { authorization: 'Bearer daily-unit' } }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls.map(c => c.name), ['digest', 'autopilot', 'send', 'summary']);
+    for (const call of calls) assert.deepEqual(call.holidays, holidays, `${call.name} receives the owner calendar`);
+    assert.equal(reads, 1, 'all cron services reuse one holiday read');
+    const sim = require(resolve('src/lib/sanad/daily/sim.ts')) as typeof import('../sanad/daily/sim');
+    for (const action of ['summary_now', 'autopilot_tick'] as const) {
+      await sim.runDailySimAction({ db: db as never, blobStore: {} as never }, { action, convId: 'sim_unit', uid: 'unit', nowMs: cairoAt('2026-12-16', '19:00') });
+      assert.deepEqual(calls.at(-1)?.holidays, holidays, `${action} uses the same calendar for downstream date logic`);
+    }
+  } finally {
+    if (oldSecret === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = oldSecret;
+    for (const [path, module] of saved) { if (module) require.cache[path] = module; else delete require.cache[path]; }
+  }
+}
+main().then(holidayCallerCases).catch(error => { console.error(error); process.exitCode = 1; });

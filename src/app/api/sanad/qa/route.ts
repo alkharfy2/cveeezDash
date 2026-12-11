@@ -13,7 +13,7 @@ const handlers = createQaHandlers({
   env: process.env,
   // Secret-bearer requests are accepted in createQaHandlers before this runs; browsers must be admins.
   async operator(request) {
-    const op = await requireOperator(request as NextRequest);
+    const op = await requireOperator(request as NextRequest, { checkRevoked: true });
     if (op instanceof NextResponse) return op;
     if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     return op;

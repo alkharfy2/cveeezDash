@@ -16,6 +16,8 @@ export interface DigestItem {
 export interface Digest {
   gmailReconnect?: string;
   messageRef?: string;
+  sentAtMs?: number;
+  kitRefs?: Record<string, string>;
   convId: string; ymd: string; createdAtMs: number; subjectId: string; items: DigestItem[];
   status: 'built' | 'skipped'; reason?: string; turnCommittedAtMs?: number; deliveredAtMs?: number;
   /** Build time only: an item was dropped because the master translation is not approved yet. */

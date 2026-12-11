@@ -7,7 +7,7 @@ import { composeEmail, compositionLanguage, usableClause, phrasingVariant } from
 import { tailorFromMaster } from '../sanad/cv/tailor-code';
 import { validateComposed, scanClaimTokens } from '../sanad/cv/validate';
 import { TEMPLATE_REGISTRY, wordCount } from '../sanad/cv/segments';
-import { answerRequestedFields, requestedAnswerValues, formatNoticeEn, formatNoticeAr } from '../sanad/cv/requested';
+import { answerRequestedFields, requestedAnswerValues, formatNoticeEn, formatNoticeAr, literalSubject, subjectSegments } from '../sanad/cv/requested';
 import { finishMaster } from '../sanad/cv/master';
 
 const masterAnswers = { expected_salary: { text: '15000 EGP', atMs: 1, inboundId: 'salary' },
@@ -40,6 +40,30 @@ for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) for (let j = 0; j < JOB_POST
 assert(outputs > 0 && languageHolds > 0);
 const master = validationMaster(), brief = { ...validationBrief(3), subjectInstruction: null }, selection = tailorFromMaster(master, brief, { years: 5 });
 const args = { master, selection, brief, answers: {}, years: 5, variantSeed: 'a' };
+// Stage 3 #3: compose every requested subject field; the shared provenance gate rejects placeholders.
+for (const instruction of ['Subject: Job title - Your name', 'Please use "Senior Accountant" and your name as the subject.']) {
+  const b = { ...brief, title: 'Senior Accountant', subjectInstruction: instruction };
+  assert.equal(literalSubject(instruction), null);
+  const result = composeEmail({ ...args, brief: b });
+  assert(!('blocked' in result));
+  assert(result.subject.text.includes(b.title));
+  assert(result.subject.segments.some(s => s.kind === 'clause'), 'requested name comes from the approved CV');
+  assert(validateComposed({ composed: result.subject, master, selection, brief: b, postText: b.title, answers: {}, years: 5 }).ok);
+  const literal = { text: 'Job title - Your name', segments: [{ kind: 'job' as const, field: 'subject' as const, text: 'Job title - Your name' }] };
+  assert.equal(validateComposed({ composed: literal, master, selection, brief: b, postText: b.title, answers: {}, years: 5 }).ok, false);
+}
+assert.equal(subjectSegments({ ...brief, title: 'Other role', subjectInstruction: 'Please use "Senior Accountant" and your name as the subject.' },
+  { kind: 'job', field: 'title', text: 'Name' }), null, 'an unresolved quoted fragment must never produce a name-only subject');
+for (const [instruction, literal] of [['Subject: Accountant Application - Cairo', 'Accountant Application - Cairo'],
+  ['"Ref 2231 Accountant"', 'Ref 2231 Accountant'], ['الموضوع: محاسب', 'محاسب'],
+  ['Subject: Codex Application', 'Codex Application']]) assert.equal(literalSubject(instruction), literal);
+// A template mixed with the employer's own words is held: never drop their words or send the placeholder.
+assert.equal(literalSubject('Subject: Job Title Specialist'), 'Job Title Specialist');
+for (const instruction of ['Subject: Accountant - your name', 'Subject: Application for job title - your name']) {
+  assert.equal(literalSubject(instruction), null);
+  assert.equal(subjectSegments({ ...brief, title: 'Senior Accountant', subjectInstruction: instruction },
+    { kind: 'job', field: 'title', text: 'Name' }), null, `held: ${instruction}`);
+}
 assert.equal(new Set(Array.from({ length: 30 }, (_, n) => {
   const email = composeEmail({ ...args, variantSeed: String(n) }); assert(!('blocked' in email)); return email.body.text;
 })).size, 3);

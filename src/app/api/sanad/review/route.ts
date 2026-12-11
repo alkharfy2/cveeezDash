@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireOperator } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { sanadLog } from '@/lib/sanad/redact';
 import { isReviewer, readReviewConfig, saveReviewConfig, REVIEW_CONFIG_PATCH_SCHEMA } from '@/lib/sanad/review/config';
@@ -30,7 +31,7 @@ async function reviewerOnly(request: NextRequest) {
   const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   const db = getAdminDb(), config = await readReviewConfig(db);
-  if (op.role !== 'admin' && !isReviewer(config, op.uid)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' && (!can(op.access ?? op, 'inbox.view') || !isReviewer(config, op.uid))) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   return { op, db, config, admin: op.role === 'admin' };
 }
 

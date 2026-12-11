@@ -16,6 +16,7 @@ import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, readFileForSubj
 import type { SanadBlobStore } from '../storage/blob-store';
 import { recordDigestDelivery } from '../daily/delivery';
 import { readDailyConfig } from '../daily/config';
+import { cairoAt, readAllocConfig } from '../alloc/config';
 import { businessYmd } from '@/lib/tz';
 import { applyKitDelivery, recordSummaryDelivery } from '../daily/summary-delivery';
 import { readCustomerKill } from '../safety/kill';
@@ -292,13 +293,19 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                 const [allocation, tailored, conv] = kit ? await tx.getAll(db.doc(`sanad_allocations/${kit.allocId}`),
                   db.doc(`sanad_tailored/${kit.applicationId}`), db.doc(`sanad_conversations/${entry.convId}`)) : [];
                 const a = allocation?.data() as Allocation | undefined, record = tailored?.data() as TailoredRecord | undefined;
+                const [master, posting] = a ? await tx.getAll(db.doc(`sanad_cv_masters/${entry.convId}`),
+                  db.doc(`sanad_postings/${a.sourcePostingId}`)) : [];
+                const approvedMaster = storedMasterDoc(master?.data()), post = posting?.data();
                 if (!kit || digest?.convId !== entry.convId || digest?.subjectId !== conv?.data()?.subjectId
                   || a?.convId !== entry.convId || a?.applicationId !== kit.applicationId || a.channel !== 'kit'
                   || (a.state !== 'reserved' && (!!entry.document || a.state !== 'delivered'))
                   || (a.state === 'reserved' && (a.deliverDeadlineMs == null || a.deliverDeadlineMs <= deps.now()))
                   || record?.applicationId !== kit.applicationId || record.convId !== entry.convId || record.subjectId !== digest?.subjectId
                   || record.status !== 'ready' || record.contentHash !== kit.contentHash || record.approval?.contentHash !== kit.contentHash
-                  || record.review?.verdict === 'rejected') reason = 'kit_unavailable';
+                  || record.review?.verdict === 'rejected'
+                  || approvedMaster?.subjectId !== record.subjectId || approvedMaster?.status !== 'approved'
+                  || approvedMaster.approval?.hash !== approvedMaster.current.hash || record.masterHash !== approvedMaster.approval?.hash
+                  || !post || post.eligible === false || post.closedAtMs != null) reason = 'kit_unavailable';
               } else {
                 // DECISIONS #83: an immediately delivered kit has no summary; validate it against
                 // its allocation and tailored record directly, under the same gates.
@@ -308,6 +315,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                 const [tailored, conv] = a ? await tx.getAll(db.doc(`sanad_tailored/${entry.kitApplicationId}`),
                   db.doc(`sanad_conversations/${entry.convId}`)) : [];
                 const record = tailored?.data() as TailoredRecord | undefined;
+                const [master, posting] = a ? await tx.getAll(db.doc(`sanad_cv_masters/${entry.convId}`),
+                  db.doc(`sanad_postings/${a.sourcePostingId}`)) : [];
+                const approvedMaster = storedMasterDoc(master?.data()), post = posting?.data();
                 const daily = await readDailyConfig(db, tx);
                 const st = conv?.data()?.state as FunnelState | undefined;
                 if (!a || a.convId !== entry.convId || a.channel !== 'kit'
@@ -318,6 +328,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                   || record.subjectId !== conv?.data()?.subjectId || record.status !== 'ready'
                   || record.approval?.contentHash !== record.contentHash || record.review?.verdict === 'rejected'
                   || (entry.document && record.cv?.fileId !== entry.document.fileId)
+                  || approvedMaster?.subjectId !== record.subjectId || approvedMaster?.status !== 'approved'
+                  || approvedMaster.approval?.hash !== approvedMaster.current.hash || record.masterHash !== approvedMaster.approval?.hash
+                  || !post || post.eligible === false || post.closedAtMs != null
                   || !st || st.owner !== 'sanad' || st.stage !== 'active' || st.stoppedAtMs != null
                   || erasureActive(st) || st.expiredAtMs != null) reason = 'kit_unavailable';
               }
@@ -327,6 +340,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               if (!daily.enabled) reason = 'daily_disabled';
               else if (digest?.offers?.includes('autopilot') && !daily.autopilotEnabled) reason = 'autopilot_disabled';
               else if (!digest || digest.status !== 'built' || digest.ymd !== businessYmd(deps.now())) reason = 'stale_digest';
+              else if (entry.digestId && deps.now() >= cairoAt(digest.ymd, (await readAllocConfig(db, tx)).ackDeadlineLocal)) reason = 'stale_digest';
               else if (state?.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null
                 || erasureActive(state) || state.expiredAtMs != null) reason = 'funnel_paused';
             }
@@ -550,6 +564,12 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
           const sessionRef = db.doc(`gateway_sessions/${entry.session}`);
           const restriction = (await tx.get(sessionRef)).data()?.sanadRestriction as RestrictionHold | undefined;
+          const immediateAllocation = entry.kitApplicationId && !entry.summaryId && providerMessageId
+            ? (await tx.get(db.collection('sanad_allocations').where('applicationId', '==', entry.kitApplicationId).limit(1))).docs[0]?.data() as Allocation | undefined
+            : undefined;
+          const immediateDigestRef = immediateAllocation?.convId === entry.convId
+            ? db.doc(`sanad_digests/${entry.convId}_${immediateAllocation.digestYmd}`) : null;
+          const immediateDigest = immediateDigestRef ? (await tx.get(immediateDigestRef)).data() : null;
           const delivered = early ? ackStateFromIndex(early).ack : undefined;
           if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
           if ((entry.summaryId || entry.kitApplicationId) && delivered && delivered.level >= 2) await recordSummaryDelivery(db, tx, entry.id, entry, delivered.atMs);
@@ -558,11 +578,16 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const listRef = entry.digestId ? db.doc(`sanad_digests/${entry.digestId}`)
             : entry.summaryId && !entry.kitApplicationId && !entry.document && entry.index === 0
               ? db.doc(`sanad_summaries/${entry.summaryId}`) : null;
-          if (listRef && providerMessageId) tx.update(listRef, { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) });
+          if (listRef && providerMessageId) tx.update(listRef, { messageRef: gatewayMessageRef(entry.session, providerMessageId, env),
+            ...(entry.digestId ? { sentAtMs: deps.now() } : {}) });
           if (entry.summaryId && entry.kitApplicationId && providerMessageId) {
             tx.update(db.doc(`sanad_summaries/${entry.summaryId}`), {
               [`kitRefs.${gatewayMessageRef(entry.session, providerMessageId, env)}`]: entry.kitApplicationId,
             });
+          }
+          if (immediateDigestRef && immediateDigest?.subjectId === funnel?.subjectId && providerMessageId
+            && immediateDigest?.items?.some((item: { applicationId: string }) => item.applicationId === entry.kitApplicationId)) {
+            tx.update(immediateDigestRef, { [`kitRefs.${gatewayMessageRef(entry.session, providerMessageId, env)}`]: entry.kitApplicationId });
           }
           // Bind the pending question to its own reply turn, never an unrelated or superseded outbound.
           const pendingBounce = funnel?.bounceClarify;

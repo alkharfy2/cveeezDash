@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { businessYmd } from '@/lib/tz';
 import { dailyAdminView, validDailyDay } from '@/lib/sanad/daily/admin';
@@ -15,7 +16,7 @@ function failure() {
 export async function GET(request: NextRequest) {
   const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const ymd = request.nextUrl.searchParams.get('ymd') ?? businessYmd(Date.now());
   if (!validDailyDay(ymd)) return NextResponse.json({ error: 'invalid_day' }, { status: 400 });
   try { return NextResponse.json(await dailyAdminView(getAdminDb(), ymd), { headers: { 'Cache-Control': 'no-store' } }); }
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   let body;
   try { body = await request.json(); } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }
   if (body && typeof body === 'object' && !Array.isArray(body) && ['confirm', 'release'].includes(body.action)) {

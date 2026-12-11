@@ -8,7 +8,7 @@ import { groqWhisperTranscriber } from '../sanad/llm/providers/groq-whisper';
 import { getSanadLlmProviders, getSanadTranscribers } from '../sanad/llm/providers';
 import { withLlmBudget, withAudioBudget } from '../sanad/llm/budgeted';
 import { audioDurationBoundSeconds } from '../sanad/llm/audio-duration';
-import { callStructured, providerRefusal, transcribeAudio, type SanadStructuredRequest, type SanadTranscriber } from '../sanad/llm/types';
+import { callStructured, providerRefusal, transcribeAudio, SanadBudgetDenied, type SanadStructuredRequest, type SanadTranscriber } from '../sanad/llm/types';
 import { findTariff, llmReserveMicroUsd, audioReserveMicroUsd } from '../sanad/budget/tariffs';
 import { reserveBudget } from '../sanad/budget/ledger';
 import { structuredJsonSchema } from '../sanad/llm/schema';
@@ -102,6 +102,38 @@ const request: SanadStructuredRequest<unknown> = {
 };
 
 async function main() {
+  // The verified exploit: 300 seconds of 8 kHz mono PCM advertised as only 3 seconds.
+  const forgedWav = Buffer.alloc(4_800_044);
+  Buffer.from(wav(0)).copy(forgedWav);
+  forgedWav.writeUInt32LE(forgedWav.length - 8, 4);
+  forgedWav.writeUInt32LE(8_000, 24); forgedWav.writeUInt32LE(4_000_000, 28);
+  forgedWav.writeUInt16LE(2, 32); forgedWav.writeUInt16LE(16, 34);
+  forgedWav.writeUInt32LE(4_800_000, 40);
+  assert.equal(audioDurationBoundSeconds(forgedWav, 'audio/wav'), null, 'inconsistent PCM byte rate is unbounded');
+  let forgedCalls = 0;
+  const forgedLedger = ledgerFake();
+  const forgedGuard = withAudioBudget({ id: 'groq-whisper', model: 'whisper-large-v3', trainsOnInputs: false,
+    async transcribe() { forgedCalls++; return { text: 'should not run', durationSeconds: 300 }; },
+  }, { db: forgedLedger.db, pool: 'paid', nowMs });
+  await assert.rejects(forgedGuard.transcribe({ bytes: forgedWav, mimeType: 'audio/wav', durationBoundSeconds: 3 }),
+    (error: unknown) => error instanceof SanadBudgetDenied && error.reason === 'unbounded_audio');
+  assert.equal(forgedCalls, 0);
+  assert(![...forgedLedger.documents.keys()].some(path => path.includes('/reservations/')));
+  forgedWav.writeUInt32LE(16_000, 28);
+  assert.equal(audioDurationBoundSeconds(forgedWav, 'audio/wav'), 301, 'consistent header retains the full duration');
+  for (const [offset, bits, value] of [[20, 16, 3], [22, 16, 0], [22, 16, 9], [24, 32, 0],
+    [24, 32, 384_001], [34, 16, 12], [32, 16, 4]] as const) {
+    const invalid = Buffer.from(wav(1));
+    if (bits === 16) invalid.writeUInt16LE(value, offset); else invalid.writeUInt32LE(value, offset);
+    assert.equal(audioDurationBoundSeconds(invalid, 'audio/wav'), null, `invalid PCM field at ${offset}: ${value}`);
+  }
+  for (const channels of [1, 8]) for (const sampleRate of [1, 384_000]) for (const bits of [8, 16, 24, 32]) {
+    const valid = Buffer.from(wav(1)), blockAlign = channels * bits / 8;
+    valid.writeUInt16LE(channels, 22); valid.writeUInt32LE(sampleRate, 24);
+    valid.writeUInt32LE(sampleRate * blockAlign, 28); valid.writeUInt16LE(blockAlign, 32); valid.writeUInt16LE(bits, 34);
+    assert.equal(audioDurationBoundSeconds(valid, 'audio/wav'), Math.ceil(100 / (sampleRate * blockAlign)) + 1);
+  }
+  console.log('✓ WAV PCM consistency is required before reserving transcription cost or calling a provider');
   assert.equal(audioDurationBoundSeconds(opusOgg(120), 'audio/ogg'), 121);
   assert.equal(audioDurationBoundSeconds(opusOgg(1.5), 'audio/ogg; codecs=opus'), 3);
   const noHead = opusOgg(5, 0).subarray(47);

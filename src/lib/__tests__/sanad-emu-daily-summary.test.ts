@@ -461,6 +461,9 @@ async function main() {
   await scenario('digest plus summary and three kits take two slots; third proactive turn is capped, including production dry', async f => {
     const c = await f.customer(); for (let n = 0; n < 3; n++) await f.offer(c, true, 'kit');
     await f.summaries();
+    // A digest goes stale at the ack deadline (13:00 by default); move it past this 19:01 dispatch so the
+    // synthetic digest still counts as a live proactive turn for the cap.
+    await f.db.doc('sanad_config/alloc').set({ workEndLocal: '23:00', ackDeadlineLocal: '20:00' });
     const entries = await f.db.collection('sanad_outbox').where('summaryId', '==', c.summaryRef.id).get();
     const { summaryId: _summaryId, kitApplicationId: _kit, document: _document, ...base } = entries.docs.find(d => d.data().index === 0)!.data();
     const digestId = digestIdFor(c.convId, f.ymd);

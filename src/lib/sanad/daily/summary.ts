@@ -15,7 +15,7 @@ import { readCustomerKills } from '../safety/kill';
 import { safeErrorDetail, sanadLog } from '../redact';
 import { readDailyConfig } from './config';
 import { releaseDailyBuild, type DigestDeps } from './digest';
-import { digestIdFor, digestItem, digestSkipReason } from './store';
+import { digestIdFor, digestItem, digestSkipReason, kitAlreadyQueued } from './store';
 import type { Digest, Summary, SummaryKit, SummarySent } from './types';
 import { SUMMARIES, lastWorkingDayOfWeek, summaryHasContent, summaryIdFor, weekStartYmd } from './summary-store';
 import { finishSuppressedInboxes } from './bounce';
@@ -133,6 +133,7 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
             const kitCandidates = [...allocations, ...held].filter(a => a.channel === 'kit' && a.state === 'reserved' && a.approvedAtMs != null);
             for (const a of kitCandidates) {
               if (!canStart() || counts.prepared >= 200) { incompleteKits = true; break; }
+              if (await kitAlreadyQueued(db, convId, a.applicationId)) continue;
               counts.prepared++;
               const record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
               const kitDigest = digestFor(a);
