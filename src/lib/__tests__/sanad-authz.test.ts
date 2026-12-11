@@ -14,6 +14,7 @@ import { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS } from '../sanad/review/queue';
 import { SANAD_ENTRY_POINTS, SANAD_PRIVATE_COLLECTIONS } from '../sanad/authz-matrix';
 import { getCollectionMeta, assertReadable, assertWritable } from '../mcp/registry';
 import * as cronAuth from '../server/cron-auth';
+import { can } from '../access/capabilities';
 
 for (const collection of SANAD_PRIVATE_COLLECTIONS) {
   assert.equal(getCollectionMeta(collection), undefined);
@@ -30,7 +31,7 @@ function walk(dir: string): string[] {
   });
 }
 
-function nodesOf(source: ts.SourceFile): ts.Node[] {
+function nodesOf(source: ts.Node): ts.Node[] {
   const nodes: ts.Node[] = [];
   function visit(node: ts.Node): void {
     nodes.push(node);
@@ -99,6 +100,15 @@ for (const entry of SANAD_ENTRY_POINTS) {
   const source = ts.createSourceFile(entry.path, text, ts.ScriptTarget.Latest, true,
     entry.kind === 'page' ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const nodes = nodesOf(source);
+  if (entry.path.startsWith('src/app/api/sanad/')) {
+    for (const node of nodes.filter(node => calls(node, 'requireOperator'))) {
+      assert(ts.isCallExpression(node));
+      const options = node.arguments[1];
+      assert(options && ts.isObjectLiteralExpression(options) && options.properties.some(property =>
+        ts.isPropertyAssignment(property) && property.name.getText(source) === 'checkRevoked'
+        && property.initializer.kind === ts.SyntaxKind.TrueKeyword), `${entry.path}: must check revoked sessions`);
+    }
+  }
   const kind = /\/page\.(?:tsx|ts|js|jsx)$/.test(entry.path) ? 'page'
     : entry.path.startsWith('src/app/api/cron/sanad-') ? 'cron' : 'api';
   assert.equal(entry.kind, kind, entry.path);
@@ -128,10 +138,10 @@ for (const entry of SANAD_ENTRY_POINTS) {
     case 'admin':
       assert.equal(entry.kind, 'api', entry.path);
       assert(nodes.some(node => calls(node, 'requireOperator')), `${entry.path}: must call requireOperator`);
-      assert(nodes.some(node => ts.isIfStatement(node) && ts.isBinaryExpression(node.expression)
-        && node.expression.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
-        && ts.isPropertyAccessExpression(node.expression.left) && node.expression.left.name.text === 'role'
-        && ts.isStringLiteralLike(node.expression.right) && node.expression.right.text === 'admin'),
+      assert(nodes.some(node => ts.isIfStatement(node) && nodesOf(node.expression).some(expression => ts.isBinaryExpression(expression)
+        && expression.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+        && ts.isPropertyAccessExpression(expression.left) && expression.left.name.text === 'role'
+        && ts.isStringLiteralLike(expression.right) && expression.right.text === 'admin')),
       `${entry.path}: must reject role !== 'admin'`);
       break;
     case 'reviewer':
@@ -140,7 +150,7 @@ for (const entry of SANAD_ENTRY_POINTS) {
       assert(nodes.some(node => calls(node, 'requireOperator')), `${entry.path}: must call requireOperator`);
       assert(nodes.some(node => calls(node, 'readReviewConfig')) && nodes.some(node => calls(node, 'isReviewer')),
         `${entry.path}: must check the configured reviewer list`);
-      assert(text.includes("if (op.role !== 'admin' && !isReviewer(config, op.uid)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });"),
+      assert(text.includes("if (op.role !== 'admin' && (!can(op.access ?? op, 'inbox.view') || !isReviewer(config, op.uid))) return NextResponse.json({ error: 'forbidden' }, { status: 403 });"),
         `${entry.path}: must refuse non-admin non-reviewers with 403`);
       break;
     case 'signed-link':
@@ -234,6 +244,7 @@ async function strictAdminInputs() {
   const success = async () => { mutations++; return { ok: true, status: 'approved' }; };
   const mocks: Record<string, unknown> = {
     'next/server': { NextResponse }, zod: { z },
+    '@/lib/access/capabilities': { can },
     '@/lib/api-auth': { requireOperator: async () => ({ uid: 'admin', role: 'admin' }) },
     '@/lib/firebase-admin': { getAdminDb: () => db },
     '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected handler failure') } },
@@ -374,7 +385,8 @@ async function privilegedAuthRevocation() {
 
   // Exercise the actual sensitive route handlers with the real guard and inert dependencies.
   const routeMocks: Record<string, unknown> = {
-    'next/server': { NextResponse }, zod: { z }, '@/lib/api-auth': guards,
+    'next/server': { NextResponse }, zod: { z },
+    '@/lib/access/capabilities': { can }, '@/lib/api-auth': guards,
     '@/lib/firebase-admin': { getAdminDb: () => { handlerAccesses++; return {}; } },
     '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected handler failure') } },
     '@/lib/sanad/safety/admin': { safetyAdminView: async () => ({ ok: true }) },
@@ -393,18 +405,20 @@ async function privilegedAuthRevocation() {
     }).outputText;
     runInNewContext(source, { exports, Date, require: (id: string) => {
       if (id in routeMocks) return routeMocks[id];
-      assert(id.startsWith('@/lib/'), `unexpected route dependency: ${id}`);
+      assert(id.startsWith('@/lib/') || id === 'node:crypto', `unexpected route dependency: ${id}`);
       return {}; // Never load real Gmail, gateway or storage dependencies.
     } });
     return exports;
   }
-  const routes = ['safety', 'gmail', 'plans', 'daily', 'review'].map(loadRoute);
+  const routes = ['safety', 'gmail', 'plans', 'daily', 'review', 'tailor', 'sim', 'gateway/session',
+    'gateway/activate', 'gateway/conversation', 'allocations', 'collect-now', 'funnel-report',
+    'match-preview', 'metrics', 'sim/action', 'supply-report', 'telegram'].map(loadRoute);
   for (const code of ['auth/id-token-revoked', 'auth/user-disabled', 'auth/user-not-found']) {
     addToken(code); authState.set(code, code);
     const before = handlerAccesses;
     for (const route of routes) {
-      assert.equal((await route.GET(request(code))).status, 401, `${code}: GET`);
-      assert.equal((await route.POST(new NextRequest(request(code), { method: 'POST',
+      if (route.GET) assert.equal((await route.GET(request(code))).status, 401, `${code}: GET`);
+      if (route.POST) assert.equal((await route.POST(new NextRequest(request(code), { method: 'POST',
         body: JSON.stringify({ action: 'decide', applicationId: 'a1', contentHash: 'hash', verdict: 'approved' }),
       }))).status, 401, `${code}: POST`);
     }
@@ -510,6 +524,7 @@ async function routesAuthenticateFirst() {
   let authenticated = false, reviewer = false, hintReads = 0, configReads = 0, bodyReads = 0;
   const mocks: Record<string, unknown> = {
     'next/server': { NextResponse }, zod: { z },
+    '@/lib/access/capabilities': { can },
     '@/lib/api-auth': { requireOperator: async () => authenticated
       ? { uid: 'operator', role: 'moderator' } : NextResponse.json({ error: 'unauthorized' }, { status: 401 }) },
     '@/lib/firebase-admin': { getAdminDb: () => ({}) },
@@ -602,6 +617,7 @@ async function boundedSimulatorReads() {
   };
   const route = loadMockRoute('sim', {
     'node:crypto': {}, 'next/server': { NextResponse },
+    '@/lib/access/capabilities': { can },
     '@/lib/api-auth': { requireOperator: async () => ({ uid: 'admin', role: 'admin' }) },
     '@/lib/sanad/redact': { sanadLog: { error: () => assert.fail('unexpected simulator failure') } },
     '@/lib/sanad/funnel/sim-api': { simContext: async () => ({ db }), simCapabilities: () => ({}),
@@ -631,7 +647,68 @@ async function boundedSimulatorReads() {
   console.log('✓ simulator queries cap handoffs and events at the latest 100 with deterministic event ties');
 }
 
+async function sanadPageCapabilities() {
+  let op = { uid: 'operator', role: 'admin', access: { role: 'admin', revokes: ['settings.funnel'] } };
+  let privilegedReads = 0;
+  const adminRoutes = ['allocations', 'collect-now', 'daily', 'funnel-report', 'gmail', 'match-preview',
+    'metrics', 'plans', 'safety', 'sim', 'sim/action', 'supply-report', 'tailor', 'telegram'];
+  const load = (name: string) => {
+    const exports = {} as Record<string, (request: NextRequest) => Promise<NextResponse>>;
+    const compiled = ts.transpileModule(readFileSync(`src/app/api/sanad/${name}/route.ts`, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    runInNewContext(compiled, { exports, Date, process: { env: {} }, require: (id: string) => {
+      if (id === 'next/server') return { NextResponse };
+      if (id === 'zod') return { z };
+      if (id === '@/lib/api-auth') return { requireOperator: async () => op };
+      if (id === '@/lib/access/capabilities') return { can };
+      if (id === '@/lib/firebase-admin') return { getAdminDb: () => { privilegedReads++; return {}; } };
+      if (id === '@/lib/sanad/review/config') return { REVIEW_CONFIG_PATCH_SCHEMA,
+        readReviewConfig: async () => ({ ...DEFAULT_REVIEW_CONFIG, reviewerUids: ['operator'] }),
+        isReviewer: (config: typeof DEFAULT_REVIEW_CONFIG, uid: string) => config.reviewerUids.includes(uid) };
+      if (id === '@/lib/sanad/review/decide') return { REVIEW_REJECT_REASONS,
+        decideReview: async () => ({ ok: true, status: 'approved' }) };
+      if (id === '@/lib/sanad/review/queue') return { JOB_AUDIT_REASONS, JOB_AUDIT_VERDICTS,
+        reviewQueue: async () => [], jobAuditQueue: async () => [], reviewDetail: async () => ({ id: 'application' }) };
+      if (id === '@/lib/sanad/redact') return { sanadLog: { error: () => {} } };
+      if (id === '@/lib/sanad/safety/kill') return { KILL_REASONS, RUNTIME_SWITCHES };
+      assert(id.startsWith('@/lib/') || id === 'node:crypto', id);
+      return {}; // Denied requests must not invoke any service or read privileged storage.
+    } });
+    return exports;
+  };
+  for (const name of adminRoutes) {
+    const route = load(name);
+    for (const method of ['GET', 'POST']) {
+      if (!route[method]) continue;
+      const response = await route[method](new NextRequest(`http://localhost/api/sanad/${name}`, {
+        method, ...(method === 'POST' ? { body: '{' } : {}),
+      }));
+      assert.equal(response.status, 403, `${name} ${method}: revoked settings.funnel`);
+      assert.deepEqual(await response.json(), { error: 'forbidden' });
+    }
+  }
+  assert.equal(privilegedReads, 0, 'page capability denial precedes data access and body parsing');
+  const review = load('review');
+  op = { uid: 'operator', role: 'moderator', access: { role: 'moderator', revokes: ['inbox.view'] } };
+  for (const suffix of ['', '?id=application']) {
+    assert.equal((await review.GET(new NextRequest(`http://localhost/api/sanad/review${suffix}`))).status, 403);
+  }
+  const decide = () => new NextRequest('http://localhost/api/sanad/review', { method: 'POST',
+    body: JSON.stringify({ action: 'decide', applicationId: 'a1', contentHash: 'hash', verdict: 'approved' }) });
+  assert.equal((await review.POST(decide())).status, 403, 'listed reviewer still needs inbox.view');
+  op.access.revokes = [];
+  assert.equal((await review.GET(new NextRequest('http://localhost/api/sanad/review'))).status, 200);
+  assert.equal((await review.GET(new NextRequest('http://localhost/api/sanad/review?id=application'))).status, 200);
+  assert.equal((await review.POST(decide())).status, 200);
+  op.uid = 'not-listed';
+  assert.equal((await review.GET(new NextRequest('http://localhost/api/sanad/review'))).status, 403,
+    'inbox.view alone does not replace the reviewer list');
+  console.log('✓ Sanad APIs enforce page capabilities alongside admin roles and the reviewer list');
+}
+
 async function main() {
+  await sanadPageCapabilities();
   await strictAdminInputs();
   await privilegedAuthRevocation();
   await routesAuthenticateFirst();

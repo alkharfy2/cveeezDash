@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { readTelegramConfig, saveTelegramConfig } from '@/lib/sanad/sources/telegram-config';
 import { sanadLog } from '@/lib/sanad/redact';
 
@@ -13,7 +14,7 @@ function failure() {
 export async function GET(request: NextRequest) {
   const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     const { getAdminDb } = await import('@/lib/firebase-admin');
     const db = getAdminDb();
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const input = await request.json().catch(() => null);
   try {
     const { getAdminDb } = await import('@/lib/firebase-admin');

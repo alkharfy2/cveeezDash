@@ -49,9 +49,14 @@ async function dispatcher(db: Firestore) {
     if (daily === 'kit' && staff) {
       const applicationId = `kit_${id}`;
       await list!.update({ subjectId: id, kits: [{ applicationId, allocId: id, contentHash: 'synthetic-hash' }] });
-      await db.doc(`sanad_allocations/${id}`).set({ convId: id, applicationId, channel: 'kit', state: 'reserved', deliverDeadlineMs: nowMs + 60_000 });
+      await db.doc(`sanad_allocations/${id}`).set({ convId: id, applicationId, channel: 'kit', state: 'reserved', deliverDeadlineMs: nowMs + 60_000,
+        sourcePostingId: `posting_${id}` });
       await db.doc(`sanad_tailored/${applicationId}`).set({ convId: id, subjectId: id, applicationId, status: 'ready',
-        contentHash: 'synthetic-hash', approval: { contentHash: 'synthetic-hash' } });
+        contentHash: 'synthetic-hash', approval: { contentHash: 'synthetic-hash' }, masterHash: 'synthetic-master' });
+      // Stage 3: a kit goes only while its master CV is still the approved one and its job is still open.
+      await db.doc(`sanad_cv_masters/${id}`).set({ convId: id, subjectId: id, status: 'approved',
+        current: { hash: 'synthetic-master' }, approval: { hash: 'synthetic-master' } });
+      await db.doc(`sanad_postings/posting_${id}`).set({ eligible: true, closedAtMs: null });
     }
     await entry.set({ convId: id, gatewayConversationId: id, session: env.SANAD_GATEWAY_SESSIONS, ownerSeq: 1,
       kind: daily ? 'proactive' : 'reply', text: id, createdAtMs: nowMs - 1000, triggerAtMs: nowMs - 1000,

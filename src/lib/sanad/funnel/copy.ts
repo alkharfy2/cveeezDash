@@ -237,6 +237,7 @@ export const OUTCOME_NONE = 'تمام. لو حد كلمك بعد كده ابعت
 export const OUTCOME_RECORDED = 'تمام، سجلت إنهم تواصلوا معاك.';
 export const OUTCOME_ALREADY = 'الرد ده متسجل قبل كده، شكرًا ليك.';
 export const KIT_SUBMISSION_WHICH = 'قدّمت على أنهي رقم من ملفات التقديم؟ ابعت مثلاً «قدّمت 2».';
+export const KIT_SUBMISSION_AMBIGUOUS = 'عندك أكتر من ملف تقديم بنفس الرقم. اعمل رد (Reply) على ملف الـ PDF نفسه واكتب «قدّمت».';
 export function kitSubmissionReplyAr(n: number, result: 'recorded' | 'already' | 'not_found'): string {
   return result === 'recorded' ? `تمام، سجلت إنك قدّمت على رقم ${n}.`
     : result === 'already' ? `تقديمك على رقم ${n} متسجل قبل كده.` : `مش لاقي ملف تقديم وصلك برقم ${n} في آخر 14 يوم.`;

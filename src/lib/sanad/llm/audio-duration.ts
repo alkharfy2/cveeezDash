@@ -65,7 +65,15 @@ function wavBound(bytes: Uint8Array, view: DataView): number | null {
     if (next > end) return null;
     if (matches(bytes, offset, 'fmt ')) {
       if (size < 16 || byteRate !== undefined) return null;
+      const audioFormat = view.getUint16(body, true);
+      const channels = view.getUint16(body + 2, true);
+      const sampleRate = view.getUint32(body + 4, true);
       byteRate = view.getUint32(body + 8, true);
+      const blockAlign = view.getUint16(body + 12, true);
+      const bitsPerSample = view.getUint16(body + 14, true);
+      if (audioFormat !== 1 || channels < 1 || channels > 8 || sampleRate < 1 || sampleRate > 384_000
+        || ![8, 16, 24, 32].includes(bitsPerSample) || blockAlign !== channels * bitsPerSample / 8
+        || byteRate !== sampleRate * blockAlign) return null;
     } else if (matches(bytes, offset, 'data')) {
       if (dataSize !== undefined) return null;
       dataSize = size;
@@ -76,7 +84,7 @@ function wavBound(bytes: Uint8Array, view: DataView): number | null {
   return Math.ceil(dataSize / byteRate) + 1;
 }
 
-/** Only container sample counts and explicit WAV byte rates can bound audio spend. */
+/** Only container sample counts and validated PCM WAV byte rates can bound audio spend. */
 export function audioDurationBoundSeconds(bytes: Uint8Array, mimeType: string): number | null {
   const mime = mimeType.split(';', 1)[0].trim().toLowerCase();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

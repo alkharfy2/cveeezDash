@@ -119,7 +119,7 @@ async function fixture(db: Firestore, ymd = '2026-11-23') {
     const prior = (await digestRef.get()).data() as Digest | undefined;
     const items = [...(prior?.items ?? []), digestItem(a, { title: 'Synthetic role' }, (prior?.items.length ?? 0) + 1, false, record.contentHash)];
     if (makeDigest) await digestRef.set({ convId: c.convId, ymd, subjectId: c.subjectId, createdAtMs: start - 1000,
-      turnCommittedAtMs: start - 500, status: 'built', items });
+      turnCommittedAtMs: start - 500, messageRef: 'synthetic-dispatched-digest', status: 'built', items });
     if (approved) {
       const reply = await replyToDigest(db, c.convId, { kind: 'numbers', numbers: [items.length] }, { nowMs, inboundAtMs: nowMs });
       assert(reply.kind === 'result'); assert.deepEqual(reply.approved, [items.length]);

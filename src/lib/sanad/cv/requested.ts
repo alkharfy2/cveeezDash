@@ -40,15 +40,32 @@ export function answerRequestedFields(brief: JobBrief, ctx: RequestedContext): {
   return { lines, needsAnswer };
 }
 
+const applicantReferences = new Set(['your name', 'applicant name', "applicant's name", 'اسم المتقدم', 'اسم مقدم الطلب', 'اسمك'].map(normalizeVerbatim));
 const subjectReferences = new Set(['job title', 'position title', 'position name', 'اسم الوظيفة', 'المسمى الوظيفي',
   'code', 'job code', 'application code', 'reference', 'reference number', 'ref', 'كود', 'رمز', 'مرجع', 'رقم الوظيفة', 'رقم الإعلان',
-  'your name', 'applicant name', "applicant's name", 'اسم المتقدم', 'اسم مقدم الطلب', 'اسمك'].map(normalizeVerbatim));
+  ...applicantReferences].map(normalizeVerbatim));
+const referencePattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...subjectReferences].sort((a, b) => b.length - a.length).join('|').replace(/ /g, '\\s+')})(?![\\p{L}\\p{N}])`, 'gu');
+function subjectTemplate(text: string) {
+  // Normalize words without erasing punctuation that is not a template separator.
+  const value = text.normalize('NFKC').replace(/\bapplicant['’]s\b/giu, 'applicant s')
+    .replace(/[\p{L}\p{N}\p{M}]+/gu, normalizeVerbatim);
+  let reference = false, applicant = false;
+  const remainder = value.replace(referencePattern, (phrase: string, offset: number) => {
+    // Concrete codes remain literal words, including when mixed with placeholders.
+    if (/^(?:job code|application code|code|reference(?: number)?|ref)$/u.test(phrase)
+      && /^\s+[\p{L}\p{N}-]*\p{N}[\p{L}\p{N}-]*/u.test(value.slice(offset + phrase.length))) return phrase;
+    reference = true;
+    applicant ||= applicantReferences.has(normalizeVerbatim(phrase));
+    return ' ';
+  }).replace(/(?<![\p{L}\p{N}])(?:and|or|و|او)(?![\p{L}\p{N}])|[-–—|/,+&_:()[\]\s]/gu, '').trim();
+  return { reference, template: applicant || (reference && !remainder), remainder };
+}
 /** Strip presentation labels/quotes while preserving punctuation inside the literal subject. */
-export function literalSubject(instruction: string): string | null {
+function subjectValue(instruction: string): { value: string; surrounding: string } | null {
   const unquote = (s: string) => s.trim().replace(/^["'“«]|["'”»]$/gu, '').trim();
   const clean = (s: string) => {
     const value = unquote(unquote(s).replace(/^(?:subject(?: line)?|العنوان|الموضوع)\s*[:：]\s*/iu, ''));
-    return subjectReferences.has(normalizeVerbatim(value)) ? null : value;
+    return { value, surrounding: '' };
   };
   const outerQuoted = /^["'“«].*["'”»]$/u.test(instruction.trim());
   const raw = unquote(instruction);
@@ -56,20 +73,33 @@ export function literalSubject(instruction: string): string | null {
   if (labelled) return clean(labelled[1]);
   if (outerQuoted) return clean(raw);
   const quoted = /["'“«]([^"'”»]+)["'”»]|(\[[^\]]+\])/u.exec(raw);
-  if (quoted) return clean(quoted[1] ?? quoted[2]);
+  if (quoted) return { ...clean(quoted[1] ?? quoted[2]),
+    surrounding: raw.slice(0, quoted.index) + ' ' + raw.slice(quoted.index + quoted[0].length) };
   const asSubject = /^(?:please\s+)?(?:use(?: exactly)?|put|write)\s+(.+?)\s+as (?:the )?subject(?: line)?[.!]?$/iu.exec(raw);
   if (asSubject && !/job title|position (?:title|name)|name|code|reference|ref\b/iu.test(asSubject[1])) return clean(asSubject[1]);
   return null;
+}
+export function literalSubject(instruction: string): string | null {
+  const subject = subjectValue(instruction);
+  return subject && !subjectTemplate(subject.surrounding).reference && !subjectTemplate(subject.value).template ? subject.value : null;
 }
 export function subjectSegments(brief: JobBrief, name: Segment | null): Segment[] | null {
   const instruction = brief.subjectInstruction;
   if (!instruction) return [template(`subject.${brief.language === 'ar' ? 'ar' : 'en'}`), { kind: 'job', field: 'title', text: brief.title }];
   const literal = literalSubject(instruction);
   if (literal) return [{ kind: 'job', field: 'subject', text: literal }];
-  const title = /job title|position (?:title|name)|اسم الوظيفة|اسم الوظيفه|المسمى الوظيفي/iu.test(instruction);
-  const code = /\b(?:code|reference|ref)\b|كود|رمز|مرجع|رقم\s+(?:الوظيفة|الإعلان)/iu.test(instruction);
-  const applicant = /(?:applicant(?:['’]s)?|your)\s+name|اسم المتقدم|اسم مقدم الطلب|اسمك/iu.test(instruction);
+  const value = subjectValue(instruction);
+  const classification = value ? subjectTemplate(value.value) : null;
+  if (classification?.template && classification.remainder) return null;
+  const quoted = /["'“«]([^"'”»]+)["'”»]|(\[[^\]]+\])/u.exec(instruction);
+  const fragment = quoted ? literalSubject(quoted[0]) : null;
   const codeValue = brief.requestedFields.find(f => f.kind === 'code' && f.value)?.value;
+  const quotedTitle = fragment !== null && normalizeVerbatim(fragment) === normalizeVerbatim(brief.title);
+  const quotedCode = fragment !== null && !!codeValue && normalizeVerbatim(fragment) === normalizeVerbatim(codeValue);
+  if (fragment !== null && !quotedTitle && !quotedCode) return null;
+  const title = quotedTitle || /job title|position (?:title|name)|اسم الوظيفة|اسم الوظيفه|المسمى الوظيفي/iu.test(instruction);
+  const code = quotedCode || /\b(?:code|reference|ref)\b|كود|رمز|مرجع|رقم\s+(?:الوظيفة|الإعلان)/iu.test(instruction);
+  const applicant = /(?:applicant(?:['’]s)?|your)\s+name|اسم المتقدم|اسم مقدم الطلب|اسمك/iu.test(instruction);
   if ((!title && !code && !applicant) || (title && !brief.title) || (code && !codeValue) || (applicant && !name)) return null;
   const parts: Segment[] = [];
   if (title) parts.push({ kind: 'job', field: 'title', text: brief.title });

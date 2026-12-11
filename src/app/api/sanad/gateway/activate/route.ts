@@ -47,7 +47,7 @@ function activationResponse(result: ActivationResult) {
   return NextResponse.json({ status, kind, subscription, stage, saleId });
 }
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   const sessionHint = request.nextUrl.searchParams.get('session');
   if (sessionHint && request.nextUrl.searchParams.get('hasSanad') === 'false' && !parseGatewaySessions().has(sessionHint)) return unavailable();
@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
   } catch (error) { return failure(error); }
 }
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
   try {
     let body;

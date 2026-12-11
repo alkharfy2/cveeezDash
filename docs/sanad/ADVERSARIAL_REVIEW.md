@@ -9,8 +9,8 @@ the reset and continues from the same stage.
 |---|---|---|
 | 1 | Customer journey and master CV: funnel, onboarding, Phase M interview, master build/edit/approve, storage | fixed, live (PR #45) |
 | 2 | Jobs: sources, normalisation, roles, dedupe, matching, allocation, QA/review, free preview, refresh crons | fixed (branch `fix/sanad-adv-stage2`) |
-| 3 | Applying and delivery: daily digest/summary, Gmail send, kits, reminders, gateway dispatch/worker | pending |
-| 4 | Data, security, money: plans/activation/subscriptions, erasure/retention, API routes and auth, dashboard pages, LLM budget | pending |
+| 3 | Applying and delivery: daily digest/summary, Gmail send, kits, reminders, gateway dispatch/worker | fixed (branch `fix/sanad-adv-stage3`) |
+| 4 | Data, security, money: plans/activation/subscriptions, erasure/retention, API routes and auth, dashboard pages, LLM budget | fixed (branch `fix/sanad-adv-stage3`); 3 owner decisions |
 
 Briefs: the common rules ask for a quoted code line, a concrete reproduction, impact, a minimal fix, a
 severity (P0–P3) and a confidence for every finding. Each one has to survive an attempt to disprove it.
@@ -59,3 +59,64 @@ posting had a vacancy.
 
 Not changed, by decision #95: the three added JSearch searches use part of the 200-request free monthly
 quota that the other roles also share.
+
+## Stage 3: 7 findings, 7 fixed
+
+All 7 verified by Claude against the code before fixing. Focused regression tests added for each.
+
+| # | Sev | Finding | Fix |
+|---|---|---|---|
+| 1 | P1 | A bare reply could approve today's digest before dispatch. | Require dispatch/delivery proof and reject an inbound older than `sentAtMs`; dispatch stamps that time with `messageRef`. Simulator commits already record delivery proof. |
+| 2 | P1 | A queued kit could deliver an obsolete master CV or a closed posting. | Both transactional transport gates read the current conversation-keyed master and source posting; require the approved master hash and an available posting. |
+| 3 | P1 | Compound subject instructions were sent literally or only partly filled. | A subject is a template when it names the applicant, or when only reference phrases and separators remain; a pure template composes title/code/name, a template mixed with other words is held. «Job Title Specialist», «Ref 2231 Accountant» stay literal. |
+| 4 | P2 | An immediate kit's submission number could bind to an older summary job. | A bare number resolves to an immediate kit only with outbox proof it was sent outside a summary; a number shared with a summary kit asks the customer to reply to the PDF itself. Immediate PDF/cover references are stored in the digest's `kitRefs` and resolve quotes. |
+| 5 | P2 | The evening summary could queue an immediate kit a second time before its ack. | Share the existing outbox claim check between immediate kit selection and summary building. |
+| 6 | P2 | A held same-day digest could dispatch after its acknowledgement deadline. | Apply the allocation config's Cairo acknowledgement cutoff at every digest transport gate and suppress stale lists without another customer message. |
+| 7 | P2 | Summaries and autopilot ignored the owner's holiday calendar. | Pass the request-cached holidays to both cron services and load them for simulator calendar calculations. |
+
+Claude's corrections to the Codex fix: a kit delivered by the evening summary carries a different number than its
+digest item, so it no longer counts as an immediate kit, and a number both lists use is never guessed; the first
+subject rule turned real titles such as «Job Title Specialist» into placeholders (an existing test caught it).
+
+## Stage 4: 8 findings, 5 fixed, 3 owner decisions
+
+All 8 verified by Claude against the code before fixing. Focused failing-before regression tests cover findings 3–7.
+
+| # | Sev | Finding | Fix |
+|---|---|---|---|
+| 1 | P0 | Moderators can read Sanad conversations directly through Firestore. | Owner decision: [DECISIONS.md #99](DECISIONS.md) moves the inbox's browser reads to scoped server APIs in a separate phase. |
+| 2 | P0 | One receipt can back multiple paid activations. | Owner decision: [DECISIONS.md #100](DECISIONS.md) builds #42 G5a payment consumption as its own phase after the review. |
+| 3 | P0 | Revoked page capabilities did not revoke API access. | Fixed: non-admin reviewers need both `inbox.view` and reviewer-list membership; dashboard-only admin APIs also require `settings.funnel`. Caller audit below. |
+| 4 | P0 | Revoked Firebase sessions still reached Sanad APIs. | Fixed: every `requireOperator` call under `api/sanad` now passes `{ checkRevoked: true }`, retaining the existing 60-second cache. |
+| 5 | P0 | A forged WAV byte rate understated duration and transcription cost. | Fixed: validate PCM format, channels, sample rate, bit depth, block alignment and byte-rate consistency. Invalid headers return `null`; the budget guard refuses them before reservation or transcription. |
+| 6 | P0 | Legacy conversations without `purge` escaped retention. | Fixed: the cron candidate filter uses `purge != null`, allowing both absent and null fields through the existing leased retention checks. No migration. |
+| 7 | P0 | Simulator reset orphaned private application data and Gmail grants. | Fixed: reuse purge's subject collection inventory and outbox/index cleanup; remove the status-link head and end Gmail access with the existing erasure helper before deleting the conversation. Revocation retry/proof records retain the existing helper's behavior. |
+| 8 | P2 | Simulator list reads all conversations before displaying 50. | Owner decision: [DECISIONS.md #101](DECISIONS.md), left as is. |
+
+Finding 3 caller audit: searched every `/api/sanad/` path across `src/app` and `src/components`.
+The following routes now require `settings.funnel` alongside their existing admin check. Paths in
+the browser-caller column are relative to `src/app/dashboard/sanad/`; these were their only browser callers.
+
+| API path (under `/api/sanad/`) | Browser caller |
+|---|---|
+| `allocations` | `allocations/page.tsx` |
+| `collect-now`, `match-preview`, `supply-report` | `supply/page.tsx` |
+| `daily` | `daily/page.tsx` |
+| `funnel-report`, `sim`, `sim/action` | `sim/page.tsx` |
+| `gmail` | `gmail/page.tsx` |
+| `metrics` | `metrics/page.tsx` |
+| `plans` | `plans/page.tsx` (no inbox caller) |
+| `safety` | `safety/page.tsx` |
+| `tailor` | `tailor/page.tsx` |
+| `telegram` | `supply/telegram-channels.tsx` |
+
+| API path left without `settings.funnel` | Reason |
+|---|---|
+| `gateway/activate`, `gateway/conversation` | Inbox callers: `src/components/whatsapp/chat-panel/sanad-activate.tsx` and `sanad-controls.tsx`; retain conversation/brand guards. |
+| `gateway/session` | Explicit gateway exclusion for this finding; caller is `dashboard/sanad/gateway/page.tsx`; retains its admin guard. |
+| `review` | Separate review permission: non-admin reviewers need `inbox.view` and reviewer-list membership; admins retain their existing access. |
+| `qa` | No browser caller in either searched tree; retains its admin or cron-secret authorization. |
+| `files/[token]`, `oauth/start`, `oauth/callback` | Signed-file and OAuth flows, rather than admin dashboard APIs; retain their existing authorization. |
+
+Validation: `sanad-authz`, `sanad-plumbing` and `sanad-funnel-purge-route` suites; `npx tsc --noEmit`.
+The suites use the existing `scripts/test-typescript-fallback.cjs` because esbuild cannot spawn in this sandbox.

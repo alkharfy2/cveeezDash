@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireOperator } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { sanadLog } from '@/lib/sanad/redact';
 import { safetyAdminView } from '@/lib/sanad/safety/admin';
@@ -23,7 +24,7 @@ function failure() {
 export async function GET(request: NextRequest) {
   const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     return NextResponse.json({ ...await safetyAdminView(getAdminDb()), dogfood: dogfoodSummary(), staffTesters: staffTesterSummary() },
       { headers: { 'Cache-Control': 'no-store' } });
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const op = await requireOperator(request, { checkRevoked: true });
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  if (op.role !== 'admin' || !can(op.access ?? op, 'settings.funnel')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   let input: unknown;
   try { input = await request.json(); } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }
   const parsed = inputSchema.safeParse(input);

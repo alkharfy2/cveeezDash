@@ -18,6 +18,9 @@ import { acquireLease, conversationRef, deleteRefs, releaseLease, SANAD_CONVERSA
 export const RETENTION_DAYS = 89;
 const DAY_MS = 86_400_000;
 const SANAD_OUTBOX_ACKS_COLLECTION = 'sanad_outbox_acks';
+export const SUBJECT_PURGE_COLLECTIONS = ['sanad_tailored', 'sanad_digests', 'sanad_summaries', 'sanad_digest_builds',
+  'sanad_bounce_reports', 'sanad_status_links', 'sanad_master_reminders', 'sanad_master_reminder_versions',
+  'sanad_digest_delay_notices'] as const;
 type PurgeDeps = { db: Firestore; blobStore: SanadBlobStore };
 type PurgeReason = 'retention' | 'erasure';
 
@@ -29,6 +32,22 @@ async function deleteBatches(db: Firestore, query: Query): Promise<number> {
     const batch = db.batch();
     snap.docs.forEach(doc => batch.delete(doc.ref));
     await batch.commit(); count += snap.size;
+  }
+}
+
+/** Delete queued private replies and their acknowledgement indexes before losing the conversation. */
+export async function purgeOutbox(db: Firestore, convId: string, requestMs: number | null = null): Promise<void> {
+  let outbox = db.collection('sanad_outbox').where('convId', '==', convId).limit(200);
+  for (;;) {
+    const snap = await outbox.get();
+    if (snap.empty) break;
+    for (const entry of snap.docs) {
+      if (requestMs !== null && !(entry.data().createdAtMs <= requestMs)) continue;
+      // Delete indexes first: a retry can still find the entry if an intermediate write fails.
+      await deleteBatches(db, db.collection(SANAD_OUTBOX_ACKS_COLLECTION).where('entryId', '==', entry.id));
+      await entry.ref.delete();
+    }
+    outbox = outbox.startAfter(snap.docs[snap.docs.length - 1]);
   }
 }
 
@@ -79,18 +98,7 @@ async function purgeGateway(db: Firestore, convId: string, gatewayConversationId
       tx.update(gatewayRef, { lastMessage: '[محتوى سند اتمسح]' });
     }
   });
-  let outbox = db.collection('sanad_outbox').where('convId', '==', convId).limit(200);
-  for (;;) {
-    const snap = await outbox.get();
-    if (snap.empty) break;
-    for (const entry of snap.docs) {
-      if (reason === 'erasure' && !(entry.data().createdAtMs <= requestMs!)) continue;
-      // Delete indexes first: a retry can still find the entry if an intermediate write fails.
-      await deleteBatches(db, db.collection(SANAD_OUTBOX_ACKS_COLLECTION).where('entryId', '==', entry.id));
-      await entry.ref.delete();
-    }
-    outbox = outbox.startAfter(snap.docs[snap.docs.length - 1]);
-  }
+  await purgeOutbox(db, convId, reason === 'erasure' ? requestMs : null);
   let work = db.collection('sanad_gateway_work').where('gatewayConversationId', '==', gatewayConversationId).limit(200);
   for (;;) {
     const snap = await work.get();
@@ -150,8 +158,7 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
       if (!link || (link.convId === convId && subjects.includes(link.subjectId))) await deleteRefs(db, [headRef]);
     }
     // Subject ownership preserves records from a fresh start while an older subject is erased.
-    for (const collection of ['sanad_tailored', 'sanad_digests', 'sanad_summaries', 'sanad_digest_builds', 'sanad_bounce_reports', 'sanad_status_links',
-      'sanad_master_reminders', 'sanad_master_reminder_versions', 'sanad_digest_delay_notices']) {
+    for (const collection of SUBJECT_PURGE_COLLECTIONS) {
       let query = db.collection(collection).where('convId', '==', convId).limit(200);
       for (;;) {
         const snap = await query.get();
@@ -242,7 +249,7 @@ export async function runSanadPurge(deps: PurgeDeps, nowMs: number, opts: { limi
       for (const doc of snap.docs) {
         if (expired() || attempted.size >= limit) break;
         if (attempted.has(doc.id) || entitled.has(doc.id)) continue;
-        if (reason === 'retention' && doc.data().purge !== null) continue;
+        if (reason === 'retention' && doc.data().purge != null) continue;
         attempted.add(doc.id);
         try {
           const result = await purgeWithStatus(deps, doc.id, reason, nowMs);
