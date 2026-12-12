@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
       readSanadPlansWithStatus(db), seatUsage(db),
       db.collection('sanad_subscriptions').where('status', 'in', ['active', 'expired', 'ended']).orderBy('updatedAtMs', 'desc').limit(50).get(),
       listWaitlist(db, 50),
-      db.collection('sanad_activations').where('status', 'in', ['awaiting_approval', 'reserved', 'sale_recorded', 'subscribed']).orderBy('createdAtMs', 'desc').limit(50).get(),
+      db.collection('sanad_activations').where('status', 'in', ['awaiting_approval', 'reserved', 'sale_recorded', 'subscribed', 'needs_review']).orderBy('createdAtMs', 'desc').limit(50).get(),
       db.collection('sanad_activations').where('status', '==', 'abandoned').orderBy('createdAtMs', 'desc').limit(10).get(),
       db.collection('sanad_config_audit').where('doc', '==', 'plans').orderBy('atMs', 'desc').limit(10).get(),
     ]);

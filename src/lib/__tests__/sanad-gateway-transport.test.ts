@@ -60,11 +60,21 @@ async function main() {
       assert(!('url' in (payload.file as object))); assert.equal(payload.caption, file.caption);
       globalThis.fetch = async () => new Response('rejected detail', { status: 422 });
       await assert.rejects(sendWahaFileGuarded('s', '201001234567', file, async () => true), /HTTP 422.*rejected detail/);
+      // Sanad transport must return the provider evidence without opening a shared-health write.
+      for (const code of [463, 475]) {
+        globalThis.fetch = async () => new Response(JSON.stringify({ error: { code },
+          data: { cycleEnd: 1_900_000_000 } }), { status: 422 });
+        const matches = (e: unknown) => (e as { providerCode?: number }).providerCode === code;
+        await assert.rejects(sendWahaTextGuarded('s', '201001234567', 'test', async () => true, 'sanad'), matches);
+        await assert.rejects(sendWahaFileGuarded('s', '201001234567', file, async () => true), matches);
+        assert.equal(getApps().length, 0, 'Sanad rejection does not initialise a shared-health database');
+      }
       // Source-level boundary: the only Sanad sendFile payload contains bytes and no URL key.
       const source = readFileSync('src/lib/gateway/waha-client.ts', 'utf8').split('export async function sendWahaFileGuarded')[1].split('function sleep')[0];
       assert(!/\burl\s*:/.test(source)); assert(/data: file\.data/.test(source));
       const bridge = readFileSync('src/lib/gateway/sanad-bridge.ts', 'utf8');
       assert(bridge.includes('sendFile: sendWahaFileGuarded')); assert(!bridge.includes('sendWahaMedia'));
+      assert(bridge.includes("sendWahaTextGuarded(session, address, text, beforeSend, 'sanad')"));
       calls.length = 0;
       globalThis.fetch = async input => {
         calls.push(new URL(String(input)).pathname);

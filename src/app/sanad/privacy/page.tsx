@@ -19,12 +19,12 @@ export default function SanadPrivacyPage() {
         </ul>
         <h3 className="font-semibold">How we use your Google user data</h3>
         <ul className="list-disc space-y-1 pl-5">
-          <li>The refresh token is used only to send job applications through the Gmail API: applications you approved, or that autopilot sends after you switched it on. Each one goes to the employer address shown in the job post, with your CV attached.</li>
+          <li>The refresh token is used only to send job applications through the Gmail API: applications you approved on WhatsApp. Each one goes to the employer address shown in the job post, with your CV attached.</li>
           <li>Your email address is used to show you which account is connected. The hashed account identifier distinguishes grants and prevents revoking a Google grant still used by another connection. The refresh token is used with Google to obtain temporary access tokens; it is never sent to employers.</li>
           <li>Sanad requests only openid, userinfo.email and gmail.send. Inbox content, contacts, labels and settings are never accessed. Sanad cannot read, search, delete or modify your email.</li>
           <li>Google user data is not shared or sold, used for advertising, or sent to AI providers. No Google user data is used to develop, improve or train AI/ML models.</li>
         </ul>
-        <p>Application content and the sender address are transferred only to the employer address published in the job post for receiving applications, after you approve that job on WhatsApp, or after you explicitly turn on autopilot. In the Google reviewer demo, the synthetic sample goes only to the connected account’s own address. There is no recipient input.</p>
+        <p>Application content and the sender address are transferred only to the employer address published in the job post for receiving applications, after you approve that job on WhatsApp. In the Google reviewer demo, the synthetic sample goes only to the connected account’s own address. There is no recipient input.</p>
         <p><b>Limited Use.</b> Sanad&apos;s use and transfer to any other app of information received from Google APIs will adhere to the{' '}
           <a className="underline" href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
         <h3 className="font-semibold">How we protect it</h3>

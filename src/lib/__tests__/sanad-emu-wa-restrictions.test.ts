@@ -73,6 +73,7 @@ async function main() {
     rejection = Object.assign(new Error('ambiguous'), { status: 500, providerCode: 475 }); await run(a);
     assert.equal((await rejectedReply.get()).data()!.status, 'needs_review'); assert.equal(failures, 0);
     const ambiguousPosts = posts; rejection = null; await run(a); assert.equal(posts, ambiguousPosts);
+    await (await import('./gateway-enforcement-cases')).gatewayEnforcementCases(db);
     console.log('Passed WA 475 breaker, replies, concurrent probe and alerts');
   } finally { await db.terminate(); await deleteApp(app); }
 }

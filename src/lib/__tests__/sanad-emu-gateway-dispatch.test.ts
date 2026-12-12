@@ -70,6 +70,20 @@ async function stage3UnitCases() {
       }
     }
   }
+  // Same-route fee evidence is rechecked after preparation, at the final kit transport boundary.
+  for (const kind of ['immediate', 'summary'] as const) for (const sameRoute of [true, false]) {
+    const f = fixture(kind);
+    f.store.docs.get('sanad_allocations/kit')!.vacancyId = 'synthetic_vacancy';
+    f.store.docs.get('sanad_postings/post')!.applyUrl = 'https://synthetic.test/apply/one';
+    f.store.seed('sanad_vacancies/synthetic_vacancy', { members: { post: { disposition: 'kit' }, unsafe: { disposition: 'drop' } } });
+    f.deps.claimSlot = async () => {
+      f.store.seed('sanad_postings/unsafe', { flags: ['fee_request'],
+        applyUrl: sameRoute ? 'https://synthetic.test/apply/one' : 'https://synthetic.test/apply/other' });
+      return { allowed: true, reason: 'ok' };
+    };
+    await f.run();
+    assert.equal(f.sends(), sameRoute ? 0 : 1, `${kind}: correlated routes only`);
+  }
   // #1 and #6: dispatch stamps its time; the acknowledgement boundary is exclusive, also with owner config.
   for (const cutoff of ['13:00', '14:30']) for (const offset of [-1, 0, 60_000]) {
     const f = fixture('digest', cairoAt(ymd, cutoff) + offset);
@@ -558,22 +572,37 @@ async function main() {
       assert.equal((await passkey.data()).status, 'queued');
       await sessionRef.update({ status: 'WORKING' });
     }
-    // A definite provider 463 rejection holds only that number and never retries immediately.
-    for (const document of [false, true]) {
+    // Definite provider rejections hold outreach on that number and never retry immediately.
+    for (const code of [463, 475] as const) for (const document of [false, true]) {
       const rejected = document ? await seedDocument() : await seed(), sendsBefore = sendCount;
       const endsAtMs = clock + 180_000, failuresBefore = failures.length;
       sendError = Object.assign(new Error('synthetic enforcement rejection'), {
-        status: 422, providerCode: 463, reachoutTimelock: { isActive: true, endsAtMs },
+        status: 422, providerCode: code, reachoutTimelock: { isActive: true, endsAtMs },
       });
       const result = await rejected.run(); sendError = null;
       assert.equal(result.held, 1); assert.equal(result.failed, 0); assert.equal(result.needsReview, 0);
-      assert.equal((await rejected.data()).status, 'queued'); assert.equal((await rejected.data()).reason, 'reachout_timelock');
+      assert.equal((await rejected.data()).status, 'queued');
+      assert.equal((await rejected.data()).reason, code === 463 ? 'reachout_timelock' : 'message_capped');
       assert.equal((await rejected.data()).notBeforeMs, endsAtMs);
       assert.equal((await healthRef.get()).exists, false, 'Sanad restrictions do not halt conversation replies');
+      const { decideSendSlot } = await import('../gateway/gateway-autosend');
+      assert.equal(decideSendSlot({ day: {}, health: (await healthRef.get()).data() ?? {} },
+        { session, kind: 'ai', dailyCap: 80, minGapMs: 0 }, clock).allowed, true, 'sales AI replies remain eligible');
       assert.equal((await sessionRef.get()).data()!.sanadRestriction.endsAtMs, endsAtMs);
       assert.equal((await rejected.gateway.get()).data()!.sanad.owner, 'sanad');
       assert.equal(failures.length, failuresBefore); await rejected.run(); assert.equal(sendCount, sendsBefore + 1);
       const blocked = await seed({ kind: 'proactive' }); await blocked.run(); assert.equal(sendCount, sendsBefore + 1);
+      const reply = document ? await seedDocument() : await seed();
+      assert.equal((await reply.run()).sent, 1, 'a new conversation reply on the same number remains eligible');
+      assert.equal((await reply.data()).status, 'sent');
+      assert.equal((await sessionRef.get()).data()!.sanadRestriction.active, true, 'reply does not lift the outreach hold');
+      assert.equal((await healthRef.get()).exists, false);
+      // An independent manual halt still blocks replies.
+      await healthRef.set({ haltedByKind: 'manual', haltedUntilMs: endsAtMs + 60_000 });
+      const manualBlocked = await seed(); await manualBlocked.run();
+      assert.equal((await manualBlocked.data()).reason, 'number_halted');
+      assert.equal(sendCount, sendsBefore + 2);
+      await manualBlocked.entry.update({ status: 'cancelled' }); await healthRef.delete();
       const other = `${session}-other`, healthy = await seed({ session: other });
       await track(db.doc(`gateway_sessions/${other}`)).set({ status: 'WORKING' });
       await track(db.doc(`sanad_gateway_sessions/${other}`)).set({ mode: 'transfer_only' });

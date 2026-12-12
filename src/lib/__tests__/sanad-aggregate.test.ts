@@ -22,6 +22,23 @@ function permutations<T>(items: readonly T[]): T[][] {
 }
 
 async function main(): Promise<void> {
+  const clean = member({ applyEmail: 'jobs@synthetic.test', applyUrl: 'https://synthetic.test/apply/one',
+    requirements: requirements({ gender: 'male', minYears: 3, maxYears: 5 }) });
+  for (const flag of ['fee_request', 'scam_signals']) {
+    const unsafe = member({ disposition: 'drop', channel: null, flags: [flag],
+      applyEmail: 'JOBS@synthetic.test', applyUrl: null,
+      requirements: requirements({ gender: 'female', minYears: 9, maxYears: 9 }) });
+    assert.equal(aggregateMembers({ clean, unsafe }).eligible, false, 'same inbox safety conflict');
+    assert.equal(aggregateMembers({ clean, unsafe }).requirements, null, 'conflicting routes supply no requirements');
+    assert.equal(aggregateMembers({ clean, unsafe: { ...unsafe, applyEmail: null,
+      applyUrl: 'https://synthetic.test/apply/one#details' } }).eligible, false, 'same site route safety conflict');
+    assert.equal(aggregateMembers({ clean, unsafe: { ...unsafe, applyEmail: 'other@synthetic.test' } }).eligible, true,
+      'an unrelated unsafe route does not poison the vacancy');
+    assert.deepEqual(aggregateMembers({ clean, unsafe: { ...unsafe, applyEmail: 'other@synthetic.test' } }).requirements,
+      clean.requirements, 'an unrelated dropped member never contributes requirements');
+  }
+  assert.equal(aggregateMembers({ clean, dropped: member({ disposition: 'drop',
+    applyEmail: clean.applyEmail, reasons: ['no_apply_route'] }) }).eligible, true, 'generic drop is not safety evidence');
   const legacy = member();
   delete legacy.requirements;
   delete legacy.seniority;

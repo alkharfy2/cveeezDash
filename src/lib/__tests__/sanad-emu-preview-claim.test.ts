@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { previewAccountingCases } from './sanad-stage5b-preview-cases';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
@@ -18,6 +19,7 @@ async function main() {
   const convA = hash('convA'); const convB = hash('convB'); const nowMs = Date.parse('2026-11-22');
   const refs = [numberHash, hash('replacement'), hash('independent')].map((id) => db.collection(SANAD_PREVIEWS_COLLECTION).doc(id));
   try {
+    await previewAccountingCases(db);
     for (const bad of ['', 'short', '../bad', 'a'.repeat(129)]) {
       await assert.rejects(previewAvailability(db, { numberHash: bad, convId: convA }), /Invalid/);
       await assert.rejects(claimExtractionAttempt(db, { numberHash, convId: bad, replacement: false, nowMs }), /Invalid/);

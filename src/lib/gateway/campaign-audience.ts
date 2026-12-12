@@ -1,5 +1,6 @@
 import { getBrandRegistry } from '../brands/server';
 import { isSanadExcluded } from '../sanad/gateway/ownership';
+import { sanadOutreachHoldUntil } from './outreach-hold';
 /**
  * بناء جمهور حملة البوابة.
  *
@@ -140,7 +141,8 @@ export async function resolveSessionsForLabels(labels: string[], brandId?: strin
   const wanted = new Set(labels.map((l) => String(l).trim()));
 
   for (const doc of snap.docs) {
-    const d = doc.data() as { label?: string; status?: string; phone?: string; brandId?: string };
+    const d = doc.data() as { label?: string; status?: string; phone?: string; brandId?: string;
+      sanadRestriction?: { active?: boolean; endsAtMs?: number } };
     if (brands.find(b => b.id === d.brandId)?.status === 'stopped' || brandId && d.brandId && d.brandId !== brandId) continue;
     const label = String(d.label || d.phone || '').trim();
     if (!label || !wanted.has(label)) continue;
@@ -149,7 +151,7 @@ export async function resolveSessionsForLabels(labels: string[], brandId?: strin
       name: doc.id,
       label,
       status: String(d.status || ''),
-      live: d.status === 'WORKING' || d.status === 'STARTING',
+      live: (d.status === 'WORKING' || d.status === 'STARTING') && sanadOutreachHoldUntil(d, Date.now()) === null,
     });
     byLabel.set(label, list);
   }

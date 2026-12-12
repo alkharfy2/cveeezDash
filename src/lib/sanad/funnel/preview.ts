@@ -1,6 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import type { BudgetCaps, BudgetPool } from '../budget/ledger';
-import { isValidApplyUrl } from '../jobs/checks';
+import { isValidApplyUrl, hasCorrelatedSafetyConflict, needsSafetyEvidence, type RouteSafetyEvidence } from '../jobs/checks';
 import { collectSeed } from '../jobs/collect';
 import { SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
 import { COL } from '../jobs/store';
@@ -11,7 +11,7 @@ import { matchJob, rankJobsForProfile } from '../match/rank';
 import { GOVERNORATE_LABEL_AR, matchReasonsAr, METRO_LABEL_AR, ROLE_LABEL_AR } from '../match/reasons';
 import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
 import { sanadLog } from '../redact';
-import { containsContact, scrubContacts } from './scrub';
+import { containsContact, previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
 import type { PreviewItem, PreviewResult } from './types';
 import { jobVisible } from '../jobs/visibility';
 
@@ -92,16 +92,22 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   const evidence = await Promise.all(top.map(async (result) => {
     const vacancy = (await db.doc(`${COL.vacancies}/${result.vacancyId}`).get()).data();
     if (!jobVisible(vacancy, includeSynthetic)) return null;
-    const members = (vacancy?.members ?? {}) as Record<string, { disposition?: unknown }>;
-    const ids = Object.keys(members).filter((id) => ELIGIBLE.includes(String(members[id]?.disposition)))
-      .sort().slice(0, 10);
+    const members = (vacancy?.members ?? {}) as Record<string, RouteSafetyEvidence & { disposition?: unknown }>;
+    const legacyDrops = Object.keys(members).filter(id => needsSafetyEvidence(members[id]));
+    if (legacyDrops.length > 10) return null;
+    const ids = [...Object.keys(members).filter(id => ELIGIBLE.includes(String(members[id]?.disposition))).sort().slice(0, 10), ...legacyDrops];
     const postings = ids.length ? await db.getAll(...ids.map((id) => db.doc(`${COL.postings}/${id}`))) : [];
     let employer: string | null = null;
     let url: string | null = null;
     let email: string | null = null;
+    const safety = [...Object.values(members), ...postings.flatMap(s => s.exists ? [s.data()!] : [])];
+    let safe = false;
+    let conflicted = false;
     for (const snapshot of postings) {
       const p = snapshot.data();
-      if (!p || !jobVisible(p, includeSynthetic)) continue;
+      if (!p || !jobVisible(p, includeSynthetic) || !ELIGIBLE.includes(p.disposition)) continue;
+      if (hasCorrelatedSafetyConflict(p, safety)) { conflicted = true; continue; }
+      safe = true;
       if (employer === null && p.confidential !== true && typeof p.employerName === 'string' && p.employerName.trim()) {
         employer = p.employerName;
       }
@@ -109,7 +115,8 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       if (email === null && p.channel === 'email' && ['email_auto', 'email_needs_approval'].includes(p.disposition)
         && typeof p.applyEmail === 'string' && p.applyEmail.trim()) email = p.applyEmail;
     }
-    return { employer, url, email };
+    // Missing proof withholds contact and employer; only correlated conflicts hide the vacancy.
+    return conflicted && !safe ? null : { employer, url, email };
   }));
   const contactIndex = pickPreviewContactIndex(evidence, exact.length);
   const siteIndex = contactIndex >= 0 && evidence[contactIndex]?.url != null ? contactIndex : -1;
@@ -120,13 +127,13 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     if (!proof) return [];
     const item: PreviewItem = {
       rank: index + 1, vacancyId: result.vacancyId,
-      titleAr: scrubContacts(job.title) || roleLabel,
-      employerAr: job.employer.confidential || proof.employer === null ? null : scrubContacts(proof.employer) || null,
+      titleAr: previewDisplayText(job.title, displayLimits.title) || roleLabel,
+      employerAr: job.employer.confidential || proof.employer === null ? null : previewDisplayText(proof.employer, displayLimits.employer) || null,
       placeAr: (job.place.governorate === null ? null : GOVERNORATE_LABEL_AR[job.place.governorate])
         ?? (job.place.metro === null ? null : METRO_LABEL_AR[job.place.metro]),
       fresh: result.freshness.fresh, channel: job.eligibleEmail ? 'email' : 'kit',
       ...(index >= exact.length ? { near: true as const } : {}),
-      reasonsAr: matchReasonsAr(result, profile, 3).map(scrubContacts).filter(Boolean),
+      reasonsAr: matchReasonsAr(result, profile, 3).map(text => previewDisplayText(text, displayLimits.reason)).filter(Boolean),
       contact: index !== contactIndex ? null : siteIndex >= 0
         ? { kind: 'url', value: proof.url! } : { kind: 'email', value: proof.email! },
     };

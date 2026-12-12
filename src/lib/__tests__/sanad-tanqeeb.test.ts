@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { SupplyMemory } from './sanad-supply-memory';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,18 +27,20 @@ type Ref = { path: string };
 
 /** Same transaction fake as the Apify suite, plus real posting-id batched existence reads. */
 function fakeDb() {
-  const saved = new Map<string, Record<string, unknown>>();
+  const memory = new SupplyMemory();
+  const saved = memory.docs;
   const batches: string[][] = [];
-  const snapshot = (ref: Ref) => ({ exists: saved.has(ref.path), data: () => saved.get(ref.path) });
+  const snapshot = (ref: Ref) => ({ id: ref.path.split('/').at(-1)!, exists: saved.has(ref.path), data: () => saved.get(ref.path) });
   const tx = {
     get: async (ref: Ref) => snapshot(ref),
     set: (ref: Ref, value: Record<string, unknown>) => { saved.set(ref.path, value); },
     update: (ref: Ref, value: Record<string, unknown>) => { saved.set(ref.path, { ...saved.get(ref.path), ...value }); },
   };
   const db = {
+    collection: (path: string) => memory.collection(path),
     doc: (path: string) => ({ path, set: async (value: Record<string, unknown>) => { saved.set(path, value); } }),
     getAll: async (...args: (Ref | { fieldMask: string[] })[]) => {
-      const mask = args.pop(); assert.deepEqual(mask, { fieldMask: ['sourceJobId'] });
+      if ('fieldMask' in args.at(-1)!) { const mask = args.pop(); assert.deepEqual(mask, { fieldMask: ['sourceJobId'] }); }
       const refs = args as Ref[];
       assert(refs.length > 0 && refs.length <= 250);
       assert(refs.every(ref => ref.path.startsWith('sanad_postings/tanqeeb__')));
@@ -187,6 +190,8 @@ async function main() {
   assert.deepEqual(parseTanqeebDate('31 November 2026', NOW), { ageLabel: '31 November 2026' });
   assert.deepEqual(parseTanqeebDate('30+ days ago', NOW), { ageLabel: '30+ days ago' });
 
+  assert(parseTanqeebDetail('<div data-job-closed="1"></div>').closed);
+  assert.equal(parseTanqeebDetail('<div id="jobDescriptionBody">This job has expired.</div>').closed, false);
   const d = parseTanqeebDetail(detailEn), da = parseTanqeebDetail(detailAr);
   assert.equal(d.title, 'Financial Accountant'); assert.equal(d.company, 'RecruitiX');
   assert.equal(d.country, 'EG'); assert.equal(da.country, 'EG');
@@ -363,7 +368,7 @@ async function main() {
   const brokenDb = scenario();
   brokenDb.deps.db = { doc: (path: string) => ({ path }), getAll: async () => { throw new Error('PRIVATE_SENTINEL'); } } as unknown as Firestore;
   const lookupFailure = await collectTanqeeb(brokenDb.deps);
-  assert.deepEqual(lookupFailure.errors, ['listing:stored_lookup_failed']); assert.equal(lookupFailure.details, 0);
+  assert.deepEqual(lookupFailure.errors, ['revalidation:lookup_failed', 'listing:stored_lookup_failed']); assert.equal(lookupFailure.details, 0);
 
   const reports = fakeDb();
   await saveTanqeebRunReport(reports.db, { ok: true, skipped: 'disabled' }, NOW);

@@ -1520,7 +1520,10 @@
     {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "inboxKey", "order": "ASCENDING"}, {"fieldPath": "state", "order": "ASCENDING"}]},
     {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "convId", "order": "ASCENDING"}, {"fieldPath": "consumedAtMs", "order": "ASCENDING"}]},
     {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "convId", "order": "ASCENDING"}, {"fieldPath": "deliveredAtMs", "order": "ASCENDING"}]},
-    {"collectionGroup": "sanad_summaries", "queryScope": "COLLECTION", "fields": [{"fieldPath": "convId", "order": "ASCENDING"}, {"fieldPath": "ymd", "order": "DESCENDING"}]}
+    {"collectionGroup": "sanad_summaries", "queryScope": "COLLECTION", "fields": [{"fieldPath": "convId", "order": "ASCENDING"}, {"fieldPath": "ymd", "order": "DESCENDING"}]},
+    {"collectionGroup": "sanad_postings", "queryScope": "COLLECTION", "fields": [{"fieldPath": "source", "order": "ASCENDING"}, {"fieldPath": "disposition", "order": "ASCENDING"}, {"fieldPath": "lastSeenMs", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_allocations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "state", "order": "ASCENDING"}, {"fieldPath": "sourcePostingId", "order": "ASCENDING"}]},
+    {"collectionGroup": "sanad_postings", "queryScope": "COLLECTION", "fields": [{"fieldPath": "source", "order": "ASCENDING"}, {"fieldPath": "disposition", "order": "ASCENDING"}, {"fieldPath": "flags", "arrayConfig": "CONTAINS"}, {"fieldPath": "lastSeenMs", "order": "ASCENDING"}]}
   ],
   "fieldOverrides": [
     {"collectionGroup":"employees","fieldPath":"statement","indexes":[]},

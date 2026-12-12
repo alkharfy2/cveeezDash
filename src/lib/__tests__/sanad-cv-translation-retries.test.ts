@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
 import assert from 'node:assert/strict';
 import { memoryCvDb } from './sanad-cv-model-fakes';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
@@ -32,7 +33,7 @@ async function main() {
     assert(clauseNeedsTranslation({ ...latin, text: 'Example جامعة', lang: 'en' }, 'ar'), 'mixed names still need translation');
   }
   const values: Record<string, string> = { Accountant: 'محاسب', 'Reviewed files': 'راجعت الملفات' };
-  const goodOutput = (req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) =>
+  const goodOutput = (req: SanadStructuredRequest<unknown>) => syntheticFidelityVerdicts(req) ?? ({ clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) =>
     ({ clauseId: c.clauseId, text: values[c.text] })) });
   const good: MasterTranslation = { masterHash: master.hash, promptVersion: TRANSLATION_PROMPT_VERSION,
     clauses: Object.fromEntries(master.clauses.filter(c => clauseNeedsTranslation(c, 'ar')).map(c => [c.id, { text: values[c.text], checks: [] }])),
@@ -54,7 +55,7 @@ async function main() {
   const unused = fakeProvider({});
   assert((await requestMasterTranslation({ db: mem.db, providers: [unused] }, args)).ok);
   assert.equal(unused.calls.length, 0, 'superset passes translationComplete without paying again');
-  assert((await reviewMasterTranslation(mem.db, { ...args, masterHash: master.hash, decision: 'approve', by: 'sanad:auto',
+  assert((await reviewMasterTranslation(mem.db, { ...args, masterHash: master.hash, decision: 'approve', by: 'synthetic-admin',
     edits: { [extraId]: 'ignored legacy edit' } })).ok);
   assert(!read().translations!.ar!.clauses[extraId], 'review ignores and prunes obsolete clauses');
   const missing = structuredClone(stored); delete missing.translations.ar.clauses[summaryId];
@@ -117,12 +118,12 @@ async function main() {
   assert.equal((await ensure([fakeProvider(goodOutput)])).outcome, 'translation_busy');
   releaseOutput(); assert.equal((await repairing).approved, true);
   assert.equal(history().length, 1, 'concurrent rechecks do not discard a repair or spend an extra attempt');
-  assert.equal(underlying.calls.length, 1);
+  assert.equal(underlying.calls.length, 2);
   const qualifier = structuredClone(pending);
   qualifier.clauses[summaryId] = { text: 'راجعت الملفات بشكل أساسي', checks: [] };
   seed(qualifier);
   const polarityRepair = fakeProvider((req: SanadStructuredRequest<unknown>) => {
-    assert(JSON.parse(req.user).clauses[0].checks.includes('polarity_changed'));
+    if (req.label === 'sanad.cv-translate-repair') assert(JSON.parse(req.user).clauses[0].checks.includes('polarity_changed'));
     return goodOutput(req);
   });
   assert.equal((await ensure([polarityRepair])).approved, true, 'repair also addresses the strict automatic polarity check');

@@ -47,13 +47,21 @@ export async function readSanadPlansWithStatus(db: Firestore, tx?: Transaction):
     const parsed = parseSanadPlansConfig(snap.data());
     if (parsed.ok) return { config: parsed.config, valid: true, defaultsUsed: false };
     // Do not log customer-controlled config values or validation messages.
-    sanadLog.warn('plans', 'Invalid stored plans config; using defaults');
-    return { config: structuredClone(DEFAULT_SANAD_PLANS), valid: false, defaultsUsed: true };
+    sanadLog.warn('plans', 'Invalid stored plans config; new sales blocked');
+    const config = structuredClone(DEFAULT_SANAD_PLANS);
+    config.plans.forEach(plan => { plan.active = false; });
+    return { config, valid: false, defaultsUsed: false };
   }
   return { config: structuredClone(DEFAULT_SANAD_PLANS), valid: true, defaultsUsed: true };
 }
 export async function readSanadPlans(db: Firestore, tx?: Transaction): Promise<SanadPlansConfig> {
   return (await readSanadPlansWithStatus(db, tx)).config;
+}
+/** Keep the actual corrupt document for repair audit, with an explicit bound for oversized input. */
+export function boundedPlansAuditBefore(raw: unknown): unknown {
+  const json = JSON.stringify(raw ?? null);
+  return Buffer.byteLength(json, 'utf8') <= 32_768 ? raw
+    : { truncated: true, originalBytes: Buffer.byteLength(json, 'utf8'), jsonPrefix: json.slice(0, 8_000) };
 }
 export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: string; nowMs: number }): Promise<PlansValidation> {
   const parsed = parseSanadPlansConfig(input);
@@ -62,7 +70,16 @@ export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: 
   const after = { ...parsed.config, updatedBy: opts.by, updatedAtMs: opts.nowMs };
   const audit = db.collection('sanad_config_audit').doc();
   return db.runTransaction(async tx => {
-    const before = await readSanadPlans(db, tx), errors = validatePlansUpdate(before, after);
+    const snap = await tx.get(db.doc('sanad_config/plans'));
+    const raw = snap.exists ? snap.data()! : null;
+    const previous = raw === null ? { ok: true as const, config: DEFAULT_SANAD_PLANS } : parseSanadPlansConfig(raw);
+    // Preserve recoverable plan identities even while repairing another corrupt field.
+    const plans = previous.ok ? previous.config.plans : (Array.isArray(raw?.plans) ? raw.plans : [])
+      .filter((p: unknown): p is SanadPlansConfig['plans'][number] => !!p && typeof p === 'object'
+        && typeof (p as { id?: unknown }).id === 'string' && /^sanad_[a-z0-9_]{1,40}$/.test((p as { id: string }).id)
+        && ['engineering', 'accounting'].includes((p as { track: string }).track));
+    const errors = validatePlansUpdate({ ...DEFAULT_SANAD_PLANS, plans }, after);
+    const before = boundedPlansAuditBefore(raw);
     if (errors.length) return { ok: false, errors };
     tx.set(db.doc('sanad_config/plans'), after);
     tx.create(audit, { doc: 'plans', by: opts.by, atMs: opts.nowMs, before, after });

@@ -2,6 +2,7 @@ import { assertRecipientNotSuppressed, RecipientSuppressed, SuppressionUnavailab
 import type { DocumentData, DocumentReference, Firestore } from 'firebase-admin/firestore';
 import { nextFollowUp, dueAfterSend, normalizeStageFollowUp, composeFollowUpMessage, inSendingHours, type FollowUpState, type StageFollowUpConfig } from './stage-follow-up';
 import { gatewaySendAddress, normalizePhoneForConversationId } from '../gateway/normalize';
+import { sanadOutreachHoldUntil } from '../gateway/outreach-hold';
 import type { BrandOffer } from '../brands/knowledge';
 import { CLASSIFIED_SOURCES } from './pipeline-stage';
 const sanadOwnsConversation = (c: { sanad?: { owner?: string } } | null | undefined) => c?.sanad?.owner === 'sanad';
@@ -147,6 +148,13 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   const session = String(conv.channelNumberId || '');
   const address = gatewaySendAddress(conv);
   if (!session || !address) { await later(ref, null); return 'no_address'; }
+  const deferOutreachHold = async () => {
+    const data = (await deps.db.collection('gateway_sessions').doc(session).get()).data();
+    const until = sanadOutreachHoldUntil(data, deps.now);
+    if (until === null) return false;
+    await later(ref, until); return true;
+  };
+  if (await deferOutreachHold()) return 'number_halted_after_failures';
   let ownerReadNow = false;
   if (!numbers.has(session)) {
     const data = (await deps.db.collection('gateway_sessions').doc(session).get()).data();
@@ -179,6 +187,7 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   const sendStartedAt = Date.now();
   const beforeSend = () => assertRecipientNotSuppressed({ collection: 'gateway_conversations', conversationId: id, db: deps.db });
   const finalCheck = async () => {
+    if (await deferOutreachHold()) return 'number_halted_after_failures';
     const fresh = (await ref.get()).data();
     if (sanadOwnsConversation(fresh)) {
       await later(ref, null); return 'sanad';

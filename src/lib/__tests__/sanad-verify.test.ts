@@ -165,6 +165,15 @@ async function main() {
     'التقديم من غير رسوم تسجيل',
     'The company will pay a competitive salary.',
     'راتب حول 5000 جنيه شهريا',
+    'مرتب حول 7000 جنيه',
+    'المرتب حول 7000 جنيه على حسب الخبرة',
+    'الراتب حول 6000 جنيه',
+    'أجر حول 5000 جنيه',
+    'يبدأ من حول 5000 جنيه إلى 7000 جنيه',
+    'نطاق الأجر حول 5000 جنيه إلى 7000 جنيه',
+    'راتب حوالي 5000 جنيه شهريا',
+    'مرتب حوالي 7000 جنيه',
+    'حوالي 5000 جنيه',
     'متابعة التحويلات البنكية وسداد الموردين',
     'Process supplier payments of EGP 2M monthly.',
     // Review Q1: the employer paying salary is not a fee.
@@ -235,6 +244,17 @@ async function main() {
     'لا تحوّل على انستاباي',
     'Do not transfer a payment through InstaPay.',
   ];
+  for (const text of ['ابعت 500 جنيه على الرقم ده', 'مطلوب تحويل 500 جنيه',
+    'حول 500 جنيه رسوم', 'ابعت مبلغ 300 جنيه', 'حول 500 جنيه على الرقم ده',
+    'عمولة شهر من المرتب', 'تأمين مسترد اسمي', 'هتدفع تمن اليونيفورم']) {
+    assert.equal(detectMoneyRequest(text).found, true, text);
+    assert.equal(detectMoneyRequest('بدون ' + text).found, false, 'attached negation: ' + text);
+  }
+  for (const text of ['الشركة بتتحمل تمن اليونيفورم', 'تمن اليونيفورم على حساب الشركة',
+    'مرتب وعمولة على المبيعات', 'تدفع الشركة عمولة على المبيعات', 'الشركة بتدفع عمولة شهر من المرتب',
+    'لا تدفع تأمين مسترد', 'لا تدفع عمولة شهر من المرتب']) {
+    assert.equal(detectMoneyRequest(text).found, false, text);
+  }
   for (const t of no) assert.equal(detectMoneyRequest(t).found, false, `should NOT flag: ${t}`);
   console.log('✓ money requests flagged; duties and "no fees" are not');
 

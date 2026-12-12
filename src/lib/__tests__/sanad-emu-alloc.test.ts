@@ -103,6 +103,19 @@ async function main() {
   const sweep = (nowMs: number) => sweepAllocations(db, { nowMs, budgetMs: 60_000, limit: 500, elapsedNowMs: () => 0 });
   try {
     await config();
+    // Legacy vacancy members contain only disposition/channel; full dropped postings retain safety evidence.
+    for (const channel of ['email', 'kit'] as const) {
+      const v = await vacancy({ channel }), c = await customer();
+      const p = (await db.doc(`sanad_postings/${v.sourcePostingId}`).get()).data()!;
+      const badId = id();
+      await db.doc(`sanad_vacancies/${v.vacancyId}`).update({ [`members.${badId}`]: { disposition: 'drop', channel: null } });
+      await db.doc(`sanad_postings/${badId}`).set({ ...p, disposition: 'drop', channel: null, flags: ['fee_request'] });
+      assert.deepEqual(await reserve(c, v), { status: 'refused', reason: 'unsafe_route' });
+      await db.doc(`sanad_postings/${badId}`).update({ applyEmail: 'unrelated@synthetic.test', applyUrl: 'https://synthetic.test/other' });
+      const clean = await reserve(c, v);
+      assert.equal(clean.status, 'reserved', 'unrelated fee route remains isolated');
+      if (clean.status === 'reserved') await releaseAllocation(db, clean.allocId, { reason: 'admin', by: prefix, atMs: now });
+    }
     const saved = await saveAllocConfig(db, { ...DEFAULT_ALLOC_CONFIG, enabled: true }, { by: prefix, nowMs: now });
     assert(saved.ok); assert.equal((await readAllocConfig(db)).updatedBy, prefix);
     const audit = await db.collection('sanad_config_audit').where('doc', '==', 'alloc').where('by', '==', prefix).get();
@@ -264,15 +277,19 @@ async function main() {
     const name1 = `${prefix} alpha`, name2 = `${prefix} beta`, domain = `${id()}.test`;
     const x1 = (await resolveEmployer(db, { nameKey: normalizeCompany(name1).key, websiteDomains: [], applyDomain: null })).employerId!;
     const x2 = (await resolveEmployer(db, { nameKey: normalizeCompany(name2).key, websiteDomains: [], applyDomain: null })).employerId!;
-    const y = (await resolveEmployer(db, { nameKey: null, websiteDomains: [domain], applyDomain: null })).employerId!;
+    const y = (await resolveEmployer(db, { nameKey: null, websiteDomains: [domain], applyDomain: null }, { curatedKnown: true })).employerId!;
     for (const empId of [x1, x2]) for (let i = 0; i < 2; i++) await send((await offer(await vacancy({ employerId: empId }))).allocId, now + i);
     const later = await offer(await vacancy({ employerId: x2 }), undefined, now + 10); await approve(later.allocId, now + 10);
     const testMerge = await offer(await vacancy({ employerId: x1 }), await customer(true));
+    const forged = await resolveEmployer(db, { nameKey: normalizeCompany(name1).key, websiteDomains: [domain], applyDomain: null });
+    assert(forged.ambiguous, 'poster metadata cannot fold a provisional ledger');
+    assert.equal((await db.doc(`sanad_employers/${x1}`).get()).data()?.mergedInto, undefined);
+    assert.equal((await db.doc(`${ALLOC_COL.employer}/${scopedKey('live', x1)}`).get()).data()?.mergedInto, undefined);
     for (const name of [name1, name2]) {
       await upsertPosting(db, normalizePosting({ source: 'jsearch', sourceJobId: id(), observedAtMs: now + 20,
         title: 'Civil Engineer', employerName: name, employerWebsite: `https://${domain}`, publisher: null,
         locationText: 'Cairo', description: `Civil engineer. Send CV to jobs@${domain}`, ageLabel: 'today', postedAtMs: null,
-        applyOptions: [{ publisher: null, url: `https://${domain}/jobs` }], applyLink: null }), { nowMs: now + 20, mx: { [domain]: 'ok' } });
+        applyOptions: [{ publisher: null, url: `https://${domain}/jobs` }], applyLink: null }), { nowMs: now + 20, mx: { [domain]: 'ok' }, curatedKnown: true });
     }
     const merged = (await db.doc(`${ALLOC_COL.employer}/${scopedKey('live', y)}`).get()).data() as EmployerLedger;
     assert.equal(merged.roles[roleId].filter(e => e.state === 'consumed').length, 4);

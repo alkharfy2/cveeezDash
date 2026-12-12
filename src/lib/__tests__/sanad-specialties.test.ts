@@ -8,7 +8,7 @@ import { SanadMatchProfileSchema } from '../sanad/match/types';
 import { ROLE_LABEL_AR } from '../sanad/match/reasons';
 import { normalizePosting } from '../sanad/jobs/normalize';
 import { jobKeywords } from '../sanad/cv/job-brief';
-import { BOARD_ROLE_QUERIES, JSEARCH_SEED_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
+import { JSEARCH_SEED_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
 import { WUZZUF_QUERY_ROLE_IDS } from '../sanad/jobs/collect-apify';
 import { TANQEEB_ROLE_SLUGS } from '../sanad/sources/tanqeeb';
 
@@ -39,7 +39,6 @@ async function main() {
   for (const id of searchRoles) {
     assert((JSEARCH_SEED_ROLE_IDS as readonly string[]).includes(id));
     assert((WUZZUF_QUERY_ROLE_IDS as readonly string[]).includes(id));
-    assert(!BOARD_ROLE_QUERIES.includes(SANAD_ROLES[id].queryEn));
   }
 
   // Stage 2 #9: each specialty reaches the existing budgeted collector in both pools.

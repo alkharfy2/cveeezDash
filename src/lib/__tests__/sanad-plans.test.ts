@@ -87,6 +87,9 @@ const restarted = applyPaidPeriod(lapsed, paid({ activationId: 'x', nowMs: first
 assert.equal(restarted.periods[1].startMs, first.endsAtMs! + DAY_MS);
 const extended = appendFreePeriod(first, { kind: 'extension_manual', days: 7, by: 'ops', nowMs: 3000, reasonAr: 'تمديد' });
 assert.equal(extended.endsAtMs, first.endsAtMs! + 7 * DAY_MS); assert.equal(extended.periods[1].guarantee, null);
+const lateFree = appendFreePeriod(first, { kind: 'extension_manual', days: 7, by: 'synthetic-ops', nowMs: first.endsAtMs! + 10 * DAY_MS });
+assert.equal(lateFree.periods.at(-1)!.startMs, first.endsAtMs! + 10 * DAY_MS);
+assert.equal(lateFree.endsAtMs, first.endsAtMs! + 17 * DAY_MS);
 assert.equal(guaranteePeriod(extended, first.endsAtMs! + 1), extended.periods[0]);
 assert.equal(guaranteePeriod(first, 999), null); assert.equal(guaranteePeriod(second, second.periods[1].startMs), second.periods[1]);
 assert.throws(() => appendFreePeriod(first, { kind: 'extension_manual', days: 0, by: 's', nowMs: 1 }), /invalid_days/);

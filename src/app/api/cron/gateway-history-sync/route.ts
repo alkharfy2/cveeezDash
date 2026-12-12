@@ -1,3 +1,4 @@
+import { isCronAuthorized } from '@/lib/server/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) { return run(request); }
 
 async function run(request: NextRequest): Promise<NextResponse> {
   const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && (request.headers.get('authorization') || '') !== `Bearer ${cronSecret}`) {
+  if (!isCronAuthorized(request.headers.get('authorization'), cronSecret)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   const db = getAdminDb();

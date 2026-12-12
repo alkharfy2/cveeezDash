@@ -1,4 +1,7 @@
+import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { questionDispatchPatch } from '../funnel/question-dispatch';
+import { hasStoredSafetyConflict } from '../jobs/checks';
+import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 import { gatewayErasureActive } from './ownership';
 import { erasureActive } from '../funnel/erasure';
 import { reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
@@ -32,7 +35,7 @@ import type { OpsAlertDeps } from '../ops/alert';
 import { alertRestriction, holdRestriction, restrictionReason, type RestrictionHold } from './restrictions';
 import { claimRestrictionSlot, sanadHealthUntil } from './restriction-slot';
 
-export interface SanadOutboxEntry {
+export interface SanadOutboxEntry extends PreviewDelivery {
   restrictionQueued?: boolean;
   masterReminderId?: string;
   digestId?: string;
@@ -115,6 +118,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
       const proofRef = db.collection('sanad_conversations').doc(entry.convId);
       const proofState = patch.status === 'dry_run' && entry.kind === 'reply' ? (await tx.get(proofRef)).data()?.state : null;
+      if (patch.status === 'dry_run') await recordPreviewDelivery(db, tx, entry.id, entry, deps.now());
       if (proofState) {
         const proof = questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text);
         if (Object.keys(proof).length) tx.update(proofRef, proof);
@@ -275,8 +279,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               if (conv.data()?.subjectId !== documentSubjectId || file.data()?.status !== 'active'
                 || file.data()?.subjectKey !== documentSubjectId || subject.data()?.revoked) reason = 'file_unavailable';
             }
-            const state = !reason && entry.kind === 'proactive'
-              ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data()?.state : null;
+            const currentConversation = !reason && entry.kind === 'proactive'
+              ? (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data() : null;
+            const state = currentConversation?.state;
             if (!reason && entry.kind === 'proactive' && (!state?.paid || !state?.consent || ['stopped', 'erased'].includes(state.stage))) reason = 'no_opt_in';
             if (!reason && entry.masterReminderId) {
               const [reminder, conv, master] = await tx.getAll(db.collection(MASTER_REMINDERS).doc(entry.masterReminderId),
@@ -302,6 +307,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                 const [master, posting] = a ? await tx.getAll(db.doc(`sanad_cv_masters/${entry.convId}`),
                   db.doc(`sanad_postings/${a.sourcePostingId}`)) : [];
                 const approvedMaster = storedMasterDoc(master?.data()), post = posting?.data();
+                const unsafeRoute = a?.vacancyId && post ? await hasStoredSafetyConflict(db, tx, post, a.vacancyId) : false;
                 if (!kit || digest?.convId !== entry.convId || digest?.subjectId !== conv?.data()?.subjectId
                   || a?.convId !== entry.convId || a?.applicationId !== kit.applicationId || a.channel !== 'kit'
                   || (a.state !== 'reserved' && (!!entry.document || a.state !== 'delivered'))
@@ -311,7 +317,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                   || record.review?.verdict === 'rejected'
                   || approvedMaster?.subjectId !== record.subjectId || approvedMaster?.status !== 'approved'
                   || approvedMaster.approval?.hash !== approvedMaster.current.hash || record.masterHash !== approvedMaster.approval?.hash
-                  || !post || post.eligible === false || post.closedAtMs != null) reason = 'kit_unavailable';
+                  || !post || post.eligible === false || post.closedAtMs != null || unsafeRoute) reason = 'kit_unavailable';
               } else {
                 // DECISIONS #83: an immediately delivered kit has no summary; validate it against
                 // its allocation and tailored record directly, under the same gates.
@@ -324,6 +330,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                 const [master, posting] = a ? await tx.getAll(db.doc(`sanad_cv_masters/${entry.convId}`),
                   db.doc(`sanad_postings/${a.sourcePostingId}`)) : [];
                 const approvedMaster = storedMasterDoc(master?.data()), post = posting?.data();
+                const unsafeRoute = a?.vacancyId && post ? await hasStoredSafetyConflict(db, tx, post, a.vacancyId) : false;
                 const daily = await readDailyConfig(db, tx);
                 const st = conv?.data()?.state as FunnelState | undefined;
                 if (!a || a.convId !== entry.convId || a.channel !== 'kit'
@@ -336,7 +343,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                   || (entry.document && record.cv?.fileId !== entry.document.fileId)
                   || approvedMaster?.subjectId !== record.subjectId || approvedMaster?.status !== 'approved'
                   || approvedMaster.approval?.hash !== approvedMaster.current.hash || record.masterHash !== approvedMaster.approval?.hash
-                  || !post || post.eligible === false || post.closedAtMs != null
+                  || !post || post.eligible === false || post.closedAtMs != null || unsafeRoute
                   || !st || st.owner !== 'sanad' || st.stage !== 'active' || st.stoppedAtMs != null
                   || erasureActive(st) || st.expiredAtMs != null) reason = 'kit_unavailable';
               }
@@ -344,7 +351,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             if (!reason && digestRef) {
               const daily = await readDailyConfig(db, tx);
               if (!daily.enabled) reason = 'daily_disabled';
-              else if (digest?.offers?.includes('autopilot') && !daily.autopilotEnabled) reason = 'autopilot_disabled';
+              else if (digest?.offers?.includes('autopilot') && (!autopilotSupplyAvailable(currentConversation ?? undefined) || !daily.autopilotEnabled)) reason = 'autopilot_disabled';
               else if (!digest || digest.status !== 'built' || digest.ymd !== businessYmd(deps.now())) reason = 'stale_digest';
               else if (entry.digestId && deps.now() >= cairoAt(digest.ymd, (await readAllocConfig(db, tx)).ackDeadlineLocal)) reason = 'stale_digest';
               else if (state?.owner !== 'sanad' || state.stage !== 'active' || state.stoppedAtMs != null
@@ -579,6 +586,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const delivered = early ? ackStateFromIndex(early).ack : undefined;
           if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
           if ((entry.summaryId || entry.kitApplicationId) && delivered && delivered.level >= 2) await recordSummaryDelivery(db, tx, entry.id, entry, delivered.atMs);
+          if (delivered && delivered.level >= 2) await recordPreviewDelivery(db, tx, entry.id, entry, delivered.atMs);
           if (entry.masterReminderId) tx.update(db.collection(MASTER_REMINDERS).doc(entry.masterReminderId), { sentAtMs: deps.now() });
           // Keep only the opaque message key on the list. Kit follow-ups are not the numbered summary.
           const listRef = entry.digestId ? db.doc(`sanad_digests/${entry.digestId}`)

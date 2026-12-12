@@ -1,15 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { wahaSessionApi } from '@/lib/gateway/waha-client';
-import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
+import { reconcileGatewayWebhook } from '@/lib/gateway/session-webhooks';
 
 export const dynamic = 'force-dynamic';
 
-// POST /api/waha/sessions/refresh-webhook — re-push the webhook config to EXISTING sessions WITHOUT
-// re-linking / re-scanning QR. Admin only.
-// Run this once after ANY change to the `events` list below — a live session keeps whatever config it
-// was created with, so an added/removed event does nothing for already-linked numbers until this runs.
+// Refresh one intended session; unchanged hooks never trigger a WAHA update/restart.
 export async function POST(request: NextRequest) {
   const auth = await requireCapability(request, 'settings.whatsapp');
   if (auth instanceof NextResponse) return auth;
@@ -20,29 +16,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'gateway not configured (WAHA_HOOK_URL + WAHA_WEBHOOK_HMAC_KEY)' }, { status: 503 });
   }
 
-  const snap = await getAdminDb().collection('gateway_sessions').get();
-  const results: Record<string, string> = {};
-  for (const doc of snap.docs) {
-    const name = doc.id;
-    const d = doc.data() as { brandId?: string; label?: string };
-    const config = {
-      metadata: { brandId: d.brandId, label: d.label },
-      webhooks: [
-        {
-          url: hookUrl,
-          // Keep in sync with create: acks only for allowlisted Sanad sessions.
-          events: ['session.status', 'message', 'message.any', ...(parseGatewaySessions(process.env).has(name) ? ['message.ack'] : [])],
-          hmac: { key: hmacKey },
-          retries: { policy: 'exponential', delaySeconds: 2, attempts: 15 },
-        },
-      ],
-    };
-    try {
-      const res = await wahaSessionApi('PUT', `/api/sessions/${encodeURIComponent(name)}`, { config }, 20000);
-      results[name] = res.ok ? 'updated' : `failed:${res.status}`;
-    } catch {
-      results[name] = 'error';
-    }
+  let body;
+  try { body = await request.json(); } catch { return NextResponse.json({ error: 'invalid_input' }, { status: 400 }); }
+  const name = body?.name;
+  if (typeof name !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(name))
+    return NextResponse.json({ error: 'name_required' }, { status: 400 });
+  if (!(await getAdminDb().collection('gateway_sessions').doc(name).get()).exists)
+    return NextResponse.json({ error: 'session_not_found' }, { status: 404 });
+  try {
+    const outcome = await reconcileGatewayWebhook(name);
+    return NextResponse.json({ ok: true, results: { [name]: outcome } });
+  } catch {
+    return NextResponse.json({ ok: false, error: 'webhook_refresh_failed', results: { [name]: 'failed' } }, { status: 502 });
   }
-  return NextResponse.json({ ok: true, results });
 }

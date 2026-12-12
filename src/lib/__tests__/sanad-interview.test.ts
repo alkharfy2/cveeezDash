@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
 import assert from 'node:assert/strict';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
@@ -148,6 +149,7 @@ async function main() {
   assert(withYears.result.master.sections.summary.some(id => withYears.result.ok && withYears.result.master.clauses
     .some(c => c.id === id && c.text === summaryLines[0] && c.origin === 'customer_approved')));
   const translatedProvider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+    const verdict = syntheticFidelityVerdicts(req); if (verdict) return verdict;
     assert.equal(req.label, 'sanad.cv-translate'); assert.equal(req.dataClass, 'customer');
     const data = JSON.parse(req.user) as { clauses: { clauseId: string }[] };
     return { clauses: data.clauses.map(c => ({ clauseId: c.clauseId, text: 'Prepare reports' })) };

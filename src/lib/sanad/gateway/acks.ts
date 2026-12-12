@@ -3,6 +3,7 @@ import { gatewayInboundId } from './ids';
 import { recordDigestDelivery } from '../daily/delivery';
 import { applyKitDelivery, recordSummaryDelivery, type SummaryDeliveryEntry } from '../daily/summary-delivery';
 import { sanadLog } from '../redact';
+import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 
 export const SANAD_ACKS_COLLECTION = 'sanad_outbox_acks';
 export type AckLevel = -1 | 0 | 1 | 2 | 3 | 4;
@@ -74,12 +75,13 @@ export async function recordSanadAck(deps: { db: Firestore; env?: Record<string,
     const current = (await tx.get(ref)).data() as AckIndex | undefined;
     if (!current?.entryId && !isSessionInflight(input.session, now())) return;
     const entryRef = current?.entryId ? deps.db.collection('sanad_outbox').doc(current.entryId) : null;
-    const entry = entryRef ? (await tx.get(entryRef)).data() as (AckState & SummaryDeliveryEntry & { digestId?: string }) | undefined : undefined;
+    const entry = entryRef ? (await tx.get(entryRef)).data() as (AckState & SummaryDeliveryEntry & PreviewDelivery & { digestId?: string }) | undefined : undefined;
     const incoming: Ack = { level: input.level, atMs: input.atMs };
     const next = mergeAckIndex(current, input.session, incoming);
     const delivery = entry ? mergeSanadAck(entry, incoming).ack : undefined;
     if (entry?.digestId && delivery && delivery.level >= 2) await recordDigestDelivery(deps.db, tx, entry.digestId, delivery.atMs);
     if ((entry?.summaryId || entry?.kitApplicationId) && entryRef && delivery && delivery.level >= 2) await recordSummaryDelivery(deps.db, tx, entryRef.id, entry, delivery.atMs);
+    if (entry && entryRef && delivery && delivery.level >= 2) await recordPreviewDelivery(deps.db, tx, entryRef.id, entry, delivery.atMs);
     if (entryRef && entry) {
       const merged = mergeSanadAck(entry, incoming);
       if (merged !== entry) tx.update(entryRef, { ...(merged.ack ? { ack: merged.ack } : {}),

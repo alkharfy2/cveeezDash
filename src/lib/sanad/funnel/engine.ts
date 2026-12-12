@@ -385,7 +385,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }, false);
     if (!marked) { await handoff('preview_failed'); return; }
     s.preview = { status: p.result.status, atMs: now, vacancyIds };
-    reply(copy.previewMessageAr(p.result)); reply(copy.PITCH); go('paywall'); s.awaiting = 'pitch';
+    result.replies.push({ kind: 'text', text: copy.previewMessageAr(p.result), preview: { status: p.result.status, vacancyIds } });
+    reply(copy.PITCH); go('paywall'); s.awaiting = 'pitch';
     if (p.result.status === 'shown') event('preview_shown', { count: p.result.items.length });
     else event('preview_none');
     event('pitch_sent');
@@ -1134,6 +1135,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   if (s.stage === 'new' && input.adLead) { await handoff('ad_lead'); event('ad_lead'); return finish(); }
   if (m.kind === 'text' && await interceptPayment(m.text)) return finish();
+  // Recover before shared replies (including greetings) can bypass the paywall branch.
+  if (s.stage === 'paywall' && !entitled() && s.preview?.status === 'shown' && services.previewDeliveryFailed
+    && await service('previewDeliveryFailed', () => services.previewDeliveryFailed!(), false)) {
+    s.preview = null; showCard(); go('card'); return finish();
+  }
   if (['text', 'pdf', 'image'].includes(m.kind) && m.text.trim() && await answerConversation(m.text)) return finish();
   if (await interceptCvRequest(m.text)) return finish();
 

@@ -19,7 +19,7 @@ export async function runSanadDispatch(opts?: DispatchOptions) {
   return dispatchSanadOutbox({ db, now: Date.now, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     runtimeFresh: () => readSanadRuntimeFresh(process.env, db), claimSlot: claimNumberSendSlot,
     recordSuccess: session => recordGatewayAutoSend(session), recordFailure: recordGatewayAutoSendFailure,
-    send: sendWahaTextGuarded,
+    send: (session, address, text, beforeSend) => sendWahaTextGuarded(session, address, text, beforeSend, 'sanad'),
     sendFile: sendWahaFileGuarded,
     get blobStore() { return privateR2Store(); },
     mirror: async ({ entry, conversation, providerMessageId, dryRun }) => {

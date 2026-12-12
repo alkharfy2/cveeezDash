@@ -24,9 +24,13 @@ export async function holdRestriction(db: Firestore, session: string, code: 463 
   providerEnd?: number | null): Promise<RestrictionHold> {
   const ref = db.doc(`gateway_sessions/${session}`);
   return db.runTransaction(async tx => {
-    const previous = (await tx.get(ref)).data()?.sanadRestriction as RestrictionHold | undefined;
-    const hold = { ...restrictionHold(nowMs, providerEnd, previous), code };
-    // Sanad-only: never change shared number-health, restart, re-pair or route to another number.
+    const sessionDoc = (await tx.get(ref)).data();
+    const previous = sessionDoc?.sanadRestriction as RestrictionHold | undefined;
+    const known = sessionDoc?.reachoutTimelock;
+    const deadline = Math.max(providerEnd ?? 0, known?.isActive && typeof known.endsAtMs === 'number'
+      && Number.isFinite(known.endsAtMs) ? known.endsAtMs : 0);
+    const hold = { ...restrictionHold(nowMs, deadline, previous), code };
+    // Keep send rejections local: shared health also gates sales conversation replies.
     tx.set(ref, { sanadRestriction: hold }, { merge: true });
     return hold;
   });

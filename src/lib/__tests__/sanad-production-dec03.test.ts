@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
 import assert from 'node:assert/strict';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { validateMaster } from '../sanad/cv/master';
@@ -61,7 +62,7 @@ async function main() {
   const doc = { current: master, subjectId: 'synthetic-subject', translations: { en: incomplete } } as unknown as MasterDoc;
   assert.deepEqual(approvedMasterTranslations(doc, 'en'), {}, 'old approval missing the mixed clause is incomplete');
   const mem = memoryCvDb({ 'sanad_cv_masters/mixed-course': doc as unknown as Record<string, unknown> });
-  const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses
+  const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => syntheticFidelityVerdicts(req) ?? ({ clauses: JSON.parse(req.user).clauses
     .map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: values[c.text] })) }));
   const input = { convId: 'mixed-course', lang: 'en' as const };
   const requested = await requestMasterTranslation({ db: mem.db, providers: [provider] }, input);
