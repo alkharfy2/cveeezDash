@@ -1,6 +1,7 @@
 import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
 import { isAiNightWindow } from '../whatsapp/ai-policy';
 import { sanadOutreachHoldUntil } from './outreach-hold';
+import { replyHealthUntil } from './waha-timelock';
 /**
  * GATEWAY AUTO-SEND — letting the AI reply by itself on WAHA (moderators' personal numbers).
  *
@@ -198,7 +199,9 @@ export async function claimNumberSendSlot(params: SendSlotParams): Promise<AutoS
         if (sanadOutreachHoldUntil(sessionDoc.data(), nowMs) !== null)
           return { allowed: false, reason: 'number_halted_after_failures' };
       }
-      const decision = decideSendSlot({ day: day.data() ?? {}, health: health.data() ?? {} }, params, nowMs);
+      const healthData = health.data() ?? {};
+      const decision = decideSendSlot({ day: day.data() ?? {}, health: params.kind === 'ai'
+        ? { ...healthData, haltedUntilMs: replyHealthUntil(healthData) } : healthData }, params, nowMs);
       if (decision.allowed) {
         tx.set(ref, { ...decision.patch, updatedAt: Timestamp.fromMillis(decision.patch.updatedAt) }, { merge: true });
       }

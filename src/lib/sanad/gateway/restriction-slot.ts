@@ -1,15 +1,8 @@
-import { Timestamp, type DocumentData, type Firestore } from 'firebase-admin/firestore';
+import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { replyHealthUntil as sanadHealthUntil } from '@/lib/gateway/waha-timelock';
 import { dayKey, decideSendSlot, LIMITS_COLLECTION, HEALTH_COLLECTION, type SendSlotParams } from '@/lib/gateway/gateway-autosend';
 
-/** Only a positively identified provider halt may be scoped to proactive traffic. Unknown,
- * legacy, manual and changed failure halts remain closed. The shared health document is never edited. */
-export function sanadHealthUntil(health: DocumentData | null | undefined): number {
-  const proof = health?.reachoutHold;
-  if (proof && proof.untilMs === health?.haltedUntilMs && Number.isFinite(proof.priorUntilMs)
-    && proof.lastFailureAtMs === (health?.lastFailureAtMs ?? null) && proof.haltedByKind === (health?.haltedByKind ?? null)
-    && (health?.consecutiveFailures ?? 0) < 3) return proof.priorUntilMs;
-  return health?.haltedUntilMs ?? 0;
-}
+export { sanadHealthUntil };
 /** Reuse the shared pure decision and SAME transactional counters/caps/pacing. Only provider
  * provenance changes the health input; this path is used for replies and the Sanad half-open probe. */
 export async function claimRestrictionSlot(db: Firestore, params: SendSlotParams) {

@@ -5,6 +5,8 @@ import { resolve } from 'node:path';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { SupplyMemory } from './sanad-supply-memory';
 import { holdRestriction } from '../sanad/gateway/restrictions';
+import { persistReachoutTimelock } from '../gateway/waha-timelock';
+import type { GatewaySendKind } from '../gateway/gateway-autosend';
 
 class CampaignMemory extends SupplyMemory {
   override doc(path: string) {
@@ -67,6 +69,49 @@ async function main() {
     for (const kind of ['ai', 'sanad_reply'] as const)
       assert.equal((await claimNumberSendSlot({ session: 'held', kind, dailyCap: 80, minGapMs: 0 })).allowed, true);
     assert.equal((await m.doc('gateway_number_health/held').get()).exists, false);
+
+    // Owner decision Dec 12: sales AI replies continue during a pure reach-out hold; outreach stays held.
+    {
+      const claim = (session: string, kind: GatewaySendKind = 'ai', nowMs = now) =>
+        claimNumberSendSlot({ session, kind, dailyCap: 80, minGapMs: 0, nowMs });
+      const denied = { allowed: false, reason: 'number_halted_after_failures' };
+      const pure = 'synthetic-pure-reachout';
+      await persistReachoutTimelock(m.db, pure, { isActive: true, endsAtMs: end }, now);
+      const pureHealth = (await m.doc(`gateway_number_health/${pure}`).get()).data();
+      assert.deepEqual(await claim(pure), { allowed: true, reason: 'ok' });
+      for (const kind of ['campaign', 'followup', 'sanad_proactive'] as const)
+        assert.deepEqual(await claim(pure, kind), denied, `${kind} stays held`);
+      assert.deepEqual((await m.doc(`gateway_number_health/${pure}`).get()).data(), pureHealth,
+        'reply and outreach claims never edit shared health');
+
+      const prior = 'synthetic-prior-failure-halt', priorUntilMs = now + 60_000;
+      // A success reset the old streak; its independently active halt still has to expire.
+      m.seed(`gateway_number_health/${prior}`, { haltedUntilMs: priorUntilMs, consecutiveFailures: 0,
+        lastFailureAtMs: now - 1000, haltedByKind: 'campaign' });
+      await persistReachoutTimelock(m.db, prior, { isActive: true, endsAtMs: end }, now);
+      const priorHealth = (await m.doc(`gateway_number_health/${prior}`).get()).data();
+      assert.deepEqual(await claim(prior), denied);
+      assert.deepEqual(await claim(prior, 'ai', priorUntilMs - 1), denied);
+      assert.deepEqual(await claim(prior, 'ai', priorUntilMs), { allowed: true, reason: 'ok' });
+      assert.deepEqual((await m.doc(`gateway_number_health/${prior}`).get()).data(), priorHealth);
+
+      const streak = 'synthetic-reachout-failure-streak';
+      m.seed(`gateway_number_health/${streak}`, { consecutiveFailures: 3, lastFailureAtMs: now - 1000 });
+      await persistReachoutTimelock(m.db, streak, { isActive: true, endsAtMs: end }, now);
+      assert.deepEqual(await claim(streak), denied, 'a matching proof never bypasses a failure streak');
+
+      const changed = 'synthetic-reachout-new-failure';
+      await persistReachoutTimelock(m.db, changed, { isActive: true, endsAtMs: end }, now);
+      await m.doc(`gateway_number_health/${changed}`).update({ lastFailureAtMs: now + 1, consecutiveFailures: 1 });
+      assert.deepEqual(await claim(changed, 'ai', now + 1), denied, 'a later failure invalidates the proof');
+      assert.deepEqual(await claim(changed, 'ai', end - 1), denied, 'the next AI claim stays blocked for the hold');
+      assert.deepEqual(await claim(changed, 'ai', end), { allowed: true, reason: 'ok' });
+
+      const manual = 'synthetic-reachout-manual-halt';
+      await persistReachoutTimelock(m.db, manual, { isActive: true, endsAtMs: end }, now);
+      await m.doc(`gateway_number_health/${manual}`).update({ haltedByKind: 'manual' });
+      assert.deepEqual(await claim(manual), denied, 'a manual halt invalidates the proof');
+    }
     await m.doc('gateway_campaigns/synthetic').update({ sessions: ['other'] });
     assert.equal((await runCampaignTick()).sent, 1, 'a different session keeps sending during the hold');
     assert.deepEqual(sends, ['other']);

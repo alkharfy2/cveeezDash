@@ -47,6 +47,8 @@ Lead, operator and counsel record recovery approval after fixing the cause, secu
 
 Record the evidence in a restricted incident record; link its completion status here without publishing personal contacts or customer wording that has not been approved. These entries are intentionally empty. Number 99 remains shared with sales (#30); the pilot exceptions in #46 and #15 remain in force. The Article-43 entry records counsel's disposition, not a legal conclusion supplied by this runbook.
 
+During a reach-out restriction, sales AI replies continue and outreach stays held (owner decision, Dec 12).
+
 - [ ] Named incident lead and restricted contact record — **OWNER:**
 - [ ] Named VPS operator and restricted contact record — **OWNER:**
 - [ ] Named counsel and restricted contact record — **OWNER:**
