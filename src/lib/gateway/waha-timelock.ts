@@ -1,4 +1,4 @@
-import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import type { DocumentData, Firestore, Transaction } from 'firebase-admin/firestore';
 
 const persistedTimelocks = new Map<string, string>();
 const MAX_PERSISTED_TIMELOCKS = 200;
@@ -37,6 +37,15 @@ export function reachoutHoldUntil(lock: { isActive?: boolean; endsAtMs?: number 
     ? now + 5 * 60_000 : lock.endsAtMs > now ? lock.endsAtMs : null;
 }
 
+/** Only a positively identified provider halt may be scoped to proactive traffic. Unknown,
+ * legacy, manual and changed failure halts remain closed. The shared health document is never edited. */
+export function replyHealthUntil(health: DocumentData | null | undefined): number {
+  const proof = health?.reachoutHold;
+  if (proof && proof.untilMs === health?.haltedUntilMs && Number.isFinite(proof.priorUntilMs)
+    && proof.lastFailureAtMs === (health?.lastFailureAtMs ?? null) && proof.haltedByKind === (health?.haltedByKind ?? null)
+    && (health?.consecutiveFailures ?? 0) < 3) return proof.priorUntilMs;
+  return health?.haltedUntilMs ?? 0;
+}
 /** A provider hold applies to this number across all users of the shared send slot. */
 export async function persistReachoutTimelock(db: Firestore, session: string,
   lock: NonNullable<ReturnType<typeof normalizeReachoutTimelock>>, now: number, transaction?: Transaction): Promise<void> {
@@ -54,8 +63,8 @@ export async function persistReachoutTimelock(db: Firestore, session: string,
     tx.set(sessionRef, { reachoutTimelock: effective }, { merge: true });
     if (until !== null) tx.set(healthRef, {
       haltedUntilMs: Math.max(health?.haltedUntilMs ?? 0, until), haltedAtMs: now,
-      // Additive provenance only: shared gateway callers keep the exact same halt. Sanad can
-      // distinguish this provider reach-out pause from an independent manual/failure halt.
+      // Sales AI and Sanad replies read this provenance to distinguish a provider reach-out
+      // pause from an independent halt; campaigns, follow-ups and Sanad proactive messages do not.
       reachoutHold: { untilMs: Math.max(health?.haltedUntilMs ?? 0, until),
         priorUntilMs: health?.reachoutHold?.untilMs === health?.haltedUntilMs
           && health?.reachoutHold?.lastFailureAtMs === (health?.lastFailureAtMs ?? null)

@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { restrictionHold } from '../sanad/gateway/restrictions';
-import { wahaSendError, reachoutHoldUntil } from '../gateway/waha-timelock';
+import { wahaSendError, reachoutHoldUntil, replyHealthUntil } from '../gateway/waha-timelock';
 import { sanadHealthUntil } from '../sanad/gateway/restriction-slot';
 
 const HOUR = 60 * 60_000, now = 1_800_000_000_000;
@@ -32,7 +32,9 @@ assert.equal(hold.defaultMs, 48 * HOUR);
 assert.equal(restrictionHold(now + 29 * HOUR, null, hold).defaultMs, 6 * HOUR);
 assert.equal(restrictionHold(now, NaN).endsAtMs, now + 6 * HOUR);
 const health = { haltedUntilMs: now + HOUR, reachoutHold: { untilMs: now + HOUR, priorUntilMs: 0, lastFailureAtMs: null, haltedByKind: null } };
-assert.equal(sanadHealthUntil(health), 0, 'known provider hold is scoped inside Sanad');
+// Owner decision Dec 12: sales AI and Sanad replies continue during a pure reach-out hold.
+assert.equal(sanadHealthUntil, replyHealthUntil, 'both reply paths share the same provenance helper');
+assert.equal(sanadHealthUntil(health), 0, 'known provider hold is scoped to outreach');
 assert.equal(sanadHealthUntil({ ...health, lastFailureAtMs: now }), now + HOUR, 'a new failure keeps the halt');
 assert.equal(sanadHealthUntil({ ...health, haltedByKind: 'manual' }), now + HOUR);
 assert.equal(sanadHealthUntil({ ...health, consecutiveFailures: 3 }), now + HOUR);
