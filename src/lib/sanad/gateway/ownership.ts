@@ -32,13 +32,15 @@ export function decideNewConversationOwner(input: {
   const human = (reason: SanadOwnerReason, detail?: string): GatewaySanadField => ({
     owner: 'human', reason, ...(detail ? { detail } : {}), decidedBy: 'system', sinceMs: nowMs, seq: 1, protected: false,
   });
-  if (adLead) return human('ad_lead');
-  if (aliasKnown) return human('inventory_known');
+  // Owner Dec 12 2026 (1-ب): a click-to-WhatsApp ad on a Sanad number is a fresh job-search intent, so it goes to Sanad
+  // even if the number chatted with us before. A file or CV/price wording as the first message still goes to sales.
+  if (aliasKnown && !adLead) return human('inventory_known');
   if (gate.goLiveAtMs !== null && messageAtMs < gate.goLiveAtMs) return human('before_go_live');
   if (firstKind === 'media') return human('media_first');
   const intent = routingIntent(firstText);
   if (intent && ['cv', 'no_cv', 'price', 'both', 'mixed'].includes(intent)) return human('cv_first_message', intent);
-  return { owner: 'sanad', reason: 'new_after_go_live', decidedBy: 'system', sinceMs: nowMs, protectionStartedAtMs: nowMs, seq: 1, protected: true };
+  return { owner: 'sanad', reason: 'new_after_go_live', ...(adLead ? { detail: 'ad_lead' } : {}), decidedBy: 'system',
+    sinceMs: nowMs, protectionStartedAtMs: nowMs, seq: 1, protected: true };
 }
 export function flipToHuman(existing: GatewaySanadField, input: {
   reason: SanadOwnerReason; decidedBy: string; nowMs: number; detail?: string;
