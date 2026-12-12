@@ -254,7 +254,17 @@ async function main() {
     await humanCase(knownLid, 'inventory_known');
     assert.equal((await refs(knownLid).conv.get()).data()!.clientPhone, null);
     // (5)-(8) New sales cases retain the usual flow without privacy or work.
-    await humanCase(envelope({ _data: { ctwaContext: { sourceId: 'test-ad' } } }), 'ad_lead');
+    // Owner Dec 12 (1-ب): a click-to-WhatsApp ad lead goes to Sanad; a known alias does not keep it with sales.
+    for (const aliasKnown of [false, true]) {
+      const ad = envelope({ _data: { ctwaContext: { sourceId: 'test-ad' } } }), adRefs = refs(ad);
+      if (aliasKnown) await track('sanad_gateway_aliases', gatewayAliasDocId(session, 'phone', ad.payload.from.split('@')[0])).set({ inventory: true });
+      const adResult = await saveWithGate(ad);
+      assert.ok(adResult.saved && !adResult.duplicate); assert.equal(adResult.sanad?.owned, true);
+      const adField = (await adRefs.conv.get()).data()!.sanad;
+      assert.equal(adField.owner, 'sanad'); assert.equal(adField.reason, 'new_after_go_live'); assert.equal(adField.detail, 'ad_lead');
+      assert.equal((await adRefs.msg.get()).data()!.privacy, 'sanad');
+    }
+    await humanCase(envelope({ body: 'بكام', _data: { ctwaContext: { sourceId: 'test-ad' } } }), 'cv_first_message', 'price');
     for (const [body, intent] of [['عايز اعمل CV', 'cv'], ['بكام', 'price'], ['معنديش cv', 'no_cv']])
       await humanCase(envelope({ body }), 'cv_first_message', intent);
     await humanCase(envelope({ type: 'image', hasMedia: true, media: { mimetype: 'image/png' } }), 'media_first');

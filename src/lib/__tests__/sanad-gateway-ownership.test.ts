@@ -72,7 +72,8 @@ async function main() {
   for (const routing of ['off', 'transfer_only'] as const)
     assert.equal(decideNewConversationOwner({ ...base, gate: { ...live, routing }, adLead: true }), null);
   const cases = [
-    { args: { adLead: true, aliasKnown: true, messageAtMs: 999, firstKind: 'media' as const, firstText: 'بكام' }, reason: 'ad_lead' },
+    { args: { adLead: true, aliasKnown: true, messageAtMs: 999, firstKind: 'media' as const, firstText: 'بكام' }, reason: 'before_go_live' },
+    { args: { adLead: true, aliasKnown: true, firstKind: 'media' as const, firstText: 'بكام' }, reason: 'media_first' },
     { args: { aliasKnown: true, messageAtMs: 999, firstKind: 'media' as const, firstText: 'بكام' }, reason: 'inventory_known' },
     { args: { messageAtMs: 999, firstKind: 'media' as const, firstText: 'بكام' }, reason: 'before_go_live' },
     { args: { firstKind: 'media' as const, firstText: 'عايز اعمل CV' }, reason: 'media_first' },
@@ -87,6 +88,12 @@ async function main() {
     });
   }
   assert.equal(decideNewConversationOwner({ ...base, firstText: 'بدور على شغل' })?.owner, 'sanad');
+  // Owner Dec 12 (1-ب): an ad lead goes to Sanad, even when the number chatted with us before.
+  for (const aliasKnown of [false, true])
+    assert.deepEqual(decideNewConversationOwner({ ...base, adLead: true, aliasKnown }), { ...sanad, detail: 'ad_lead' });
+  assert.deepEqual(decideNewConversationOwner({ ...base, adLead: true, firstText: 'بكام' }), {
+    owner: 'human', reason: 'cv_first_message', detail: 'price', decidedBy: 'system', sinceMs: 2000, seq: 1, protected: false,
+  });
   const flipped = flipToHuman(sanad, { reason: 'human_reply', decidedBy: 'phone', nowMs: 3000 });
   const handoffAt = 4000, due = handoffAt + 3 * 3_600_000;
   const system = flipToHuman(sanad, { reason: 'handoff', detail: 'unclassified', decidedBy: 'sanad', nowMs: handoffAt });
