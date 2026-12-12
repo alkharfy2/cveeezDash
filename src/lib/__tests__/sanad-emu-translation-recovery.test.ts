@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
@@ -34,7 +35,7 @@ async function fixture(db: Firestore) {
   await f.db.doc(`sanad_cv_masters/${c.convId}`).set({ current: extracted.master, subjectId: c.subjectId, translations: {} });
   for (const x of offers) await f.db.doc(`sanad_tailored/${x.a.applicationId}`).update({ status: 'needs_translation', translationLang: 'ar' });
   let nowMs = morning, fixed = false, calls = 0;
-  const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => ({ clauses: JSON.parse(req.user).clauses.map((clause: { clauseId: string; text: string }) =>
+  const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => syntheticFidelityVerdicts(req) ?? ({ clauses: JSON.parse(req.user).clauses.map((clause: { clauseId: string; text: string }) =>
     ({ clauseId: clause.clauseId, text: (clause.text === 'Accountant' ? 'محاسب' : 'راجعت الملفات') + (fixed ? '' : ' 99') })) }));
   const alerts: string[] = [];
   const deps: DigestDeps = { ...f.deps, runtime: { ...runtime, dryRun: false }, modelProviders: [provider],
@@ -84,7 +85,7 @@ async function main() {
     f.fix();
     const results = await Promise.all([f.tick(recovery), f.tick(recovery)]);
     assert.equal(results.reduce((sum, result) => sum + result.built, 0), 1, 'the build lease admits one replacement');
-    assert.equal(f.provider.calls.length, 3, 'later tick repairs, without re-requesting the translation');
+    assert.equal(f.provider.calls.length, 4, 'later tick repairs and verifies fidelity without re-requesting the translation');
     const rebuilt = await f.digest();
     assert.equal(rebuilt.status, 'built'); assert.equal(rebuilt.items.length, 2); assert(rebuilt.translationRecovery);
     assert.equal(rebuilt.createdAtMs, skipped.createdAtMs);

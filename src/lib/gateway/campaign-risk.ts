@@ -10,6 +10,7 @@
  */
 
 import { getAdminDb } from '@/lib/firebase-admin';
+import { sanadOutreachHoldUntil } from './outreach-hold';
 import { Timestamp } from 'firebase-admin/firestore';
 import { dayKey, LIMITS_COLLECTION, HEALTH_COLLECTION, type DayDocData, type HealthDocData } from './gateway-autosend';
 import { CAMPAIGNS_COLLECTION, RECIPIENTS_SUBCOLLECTION } from './campaign-store';
@@ -20,7 +21,7 @@ import {
 import type { CampaignNumberStats, GatewayCampaign } from '../types/gateway-campaigns';
 
 export interface SessionHealth {
-  bySession: Map<string, { status: string; label: string | null }>;
+  bySession: Map<string, { status: string; label: string | null; outreachHoldUntilMs?: number }>;
   /** `working` = فيه جلسة واحدة على الأقل WORKING بالليبل ده. */
   byLabel: Map<string, { working: boolean; status: string; sessions: string[] }>;
 }
@@ -35,10 +36,11 @@ export async function loadSessionHealth(): Promise<SessionHealth> {
   const bySession: SessionHealth['bySession'] = new Map();
   const grouped = new Map<string, Array<{ name: string; status: string; at: number }>>();
   for (const d of snap.docs) {
-    const x = d.data() as { label?: string; status?: string; updatedAt?: { toMillis?: () => number } };
+    const x = d.data() as { label?: string; status?: string; updatedAt?: { toMillis?: () => number };
+      sanadRestriction?: { active?: boolean; endsAtMs?: number } };
     const status = String(x.status || '').toUpperCase();
     const label = x.label ? String(x.label).trim() : null;
-    bySession.set(d.id, { status, label });
+    bySession.set(d.id, { status, label, outreachHoldUntilMs: sanadOutreachHoldUntil(x, Date.now()) ?? 0 });
     if (!label) continue;
     const list = grouped.get(label) || [];
     list.push({ name: d.id, status, at: x.updatedAt?.toMillis?.() ?? 0 });
@@ -138,7 +140,8 @@ export async function computeCampaignsRisk(
         limits.set(names[i], {
           count: x.count || 0,
           consecutiveFailures: h.consecutiveFailures || 0,
-          haltedUntilMs: Math.max(h.haltedUntilMs ?? 0, x.haltedUntil?.toMillis() ?? 0),
+          haltedUntilMs: Math.max(h.haltedUntilMs ?? 0, x.haltedUntil?.toMillis() ?? 0,
+            health?.bySession.get(names[i])?.outreachHoldUntilMs ?? 0),
         });
       });
     } catch (e) {

@@ -76,6 +76,7 @@ export interface TanqeebCard {
 export interface TanqeebDetail {
   title: string; company: string | null; locationText: string | null; description: string;
   country: string | null;
+  closed?: boolean; validThroughMs?: number | null;
   postDateMs: number | null; publisher: string | null; applyUrl: string | null;
 }
 
@@ -210,7 +211,12 @@ export function parseTanqeebDetail(html: string): TanqeebDetail {
   const dateLabel = html.match(/(?:Post date|تاريخ النشر)<\/span>\s*<span\b[^>]*>([\s\S]*?)<\/span>/i)?.[1];
   const apply = [...html.matchAll(/<a\b[^>]*>/gi)].map(m => attrs(m[0]))
     .find(a => (a.class ?? '').split(/\s+/).includes('apply-btn'));
+  const status = ['job-status', 'job-closed', 'alert-warning'].map(name => classText(html, name) ?? '').join(' ');
   return {
+    // Explicit source status/expiry only; arbitrary text in the description is not closure.
+    closed: /<[^>]+data-job-closed=["'](?:1|true)["'][^>]*>/i.test(html)
+      || /\bthis (?:job|vacancy) (?:has (?:been )?|is )?(?:closed|expired|no longer available)\b|\bapplications? (?:are )?closed\b|انتهت صلاحية|تم [إا]غلاق|الوظيفة مغلقة|هذه الوظيفة لم تعد متاحة/i.test(status),
+    validThroughMs: absoluteDate((str(data.validThrough) ?? '').toLowerCase()),
     title: classText(html, 'job-title-text') ?? str(data.title) ?? '',
     company: classText(html, 'job-meta-company') ?? str(obj(data.hiringOrganization).name),
     country: str(address.addressCountry) ?? str(obj(address.addressCountry).name),
@@ -241,7 +247,7 @@ export function tanqeebToRawPosting(card: TanqeebCard, detail: TanqeebDetail, ob
   const date = parseTanqeebDate(card.dateText ?? '', observedAtMs);
   const applyLink = absoluteUrl(card.applyUrl) ?? absoluteUrl(detail.applyUrl) ?? card.url;
   return {
-    source: 'tanqeeb', sourceJobId: card.id, observedAtMs, title: detail.title || card.title,
+    source: 'tanqeeb', sourceJobId: card.id, sourceUrl: card.url, observedAtMs, title: detail.title || card.title,
     employerName: card.confidential ? null : detail.company ?? card.company, employerWebsite: null,
     publisher: card.source ?? detail.publisher, locationText: detail.locationText ?? card.locationText,
     description: detail.description.slice(0, MAX_POST_CHARS * 4), contactEmail: card.contactEmail,

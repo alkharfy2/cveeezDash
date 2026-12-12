@@ -17,8 +17,10 @@ const BARE_HOST = new RegExp(`(?<![\\p{L}\\p{N}_@-])`
   + `(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?\\.)+(?:${TLDS})(?![\\p{L}\\p{N}])(?:[/?#][^\\s<>"'«»،|]*)?`, 'giu');
 const HANDLE = /@[\p{L}\p{N}_]+/gu;
 // Dates are a deliberate exception: a standalone ISO date is not a telephone number.
-const DATE_OR_PHONE = /(?<![\d-])\d{4}-\d{2}-\d{2}(?![\d-])|\+?\(?\d(?:[\d\s.()\-]*\d)?\)?/g;
-const MESSENGER = /(?:واتساب|واتس|تليجرام|telegram|whatsapp)\s*\+?\(?\d[\d\s.()\-]*/gi;
+const DATE_SOURCE = String.raw`\d{4}(?:-\d{2}-\d{2}|/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12]\d|3[01]))`;
+const IS_DATE = new RegExp(`^${DATE_SOURCE}$`);
+const DATE_OR_PHONE = new RegExp(String.raw`(?<![\d/-])${DATE_SOURCE}(?![\d/-])|\+?\(?\d(?:[\d\s.()/_,،-]*\d)?\)?`, 'g');
+const MESSENGER = /(?:واتساب|واتس|تليجرام|telegram|whatsapp)\s*\+?\(?\d[\d\s.()\/_,،\-]*/gi;
 
 /** One detector path for both removal and the final payload check. */
 function removeContacts(text: string): { text: string; found: boolean } {
@@ -43,7 +45,7 @@ function removeContacts(text: string): { text: string; found: boolean } {
     spans.push({ start: match.index!, end: match.index! + match[0].trimEnd().length });
   }
   for (const match of folded.matchAll(DATE_OR_PHONE)) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(match[0])) continue;
+    if (IS_DATE.test(match[0])) continue;
     if ((match[0].match(/\d/g)?.length ?? 0) >= 7) {
       spans.push({ start: match.index!, end: match.index! + match[0].length });
     }
@@ -68,3 +70,9 @@ export function scrubContacts(text: string): string {
 export function containsContact(text: string): boolean {
   return removeContacts(text).found;
 }
+
+/** Scrub before truncating so a cut cannot expose a fragment of a contact. */
+export function previewDisplayText(text: string, max: number): string {
+  return scrubContacts(text).slice(0, max).trimEnd();
+}
+export const PREVIEW_DISPLAY_LIMITS = { title: 140, employer: 100, place: 60, reason: 80, contact: 500, message: 3500 } as const;

@@ -18,6 +18,7 @@ import { autopilotEffective, autopilotItemEligible } from '../daily/autopilot-po
 import { readDailyConfig } from '../daily/config';
 import { jobVisible, simulatorJobScope } from '../jobs/visibility';
 import { OAUTH } from '../gmail/oauth';
+import { hasStoredSafetyConflict, type RouteSafetyEvidence } from '../jobs/checks';
 import type { Digest } from '../daily/types';
 import type { TailoredRecord } from '../cv/application';
 import { backstopPosition, historyFor, inReapplyWindow, isReofferable, pruneEmployer, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from './decisions';
@@ -49,13 +50,13 @@ export async function resolveCanonicalEmployer(db: Firestore, tx: EmployerReader
   return null;
 }
 
-interface Member { disposition: string; channel: string | null }
+interface Member extends RouteSafetyEvidence { disposition: string; channel: string | null }
 interface Vacancy extends Record<string, unknown> {
   synthetic?: boolean;
   employerId: string; roleId: string; track: Allocation['track']; eligible: boolean; ambiguousIdentity: boolean;
   eligibleEmail: boolean; eligibleKit: boolean; confidential?: boolean; members: Record<string, Member>;
 }
-interface Posting {
+interface Posting extends RouteSafetyEvidence {
   synthetic?: boolean;
   vacancyId: string; disposition: string; channel: string | null; applyEmail?: string | null; applyUrl?: string | null;
   updatedAtMs?: number; updatedAt?: { toMillis(): number }; confidential?: boolean; ambiguousIdentity?: boolean;
@@ -74,6 +75,7 @@ async function readSource(db: Firestore, tx: Transaction, vacancyId: string, sou
   if (p && !jobVisible(p, includeSynthetic)) return { reason: 'synthetic_excluded' } as const;
   if (!p || p.vacancyId !== vacancyId || p.ambiguousIdentity === true
     || !(channel === 'email' ? emailEligible(p) : p.disposition === 'kit' && p.channel === 'site')) return { reason: 'source_ineligible' } as const;
+  if (await hasStoredSafetyConflict(db, tx, p, vacancyId, v.members)) return { reason: 'unsafe_route' } as const;
   let inbox: string | null = null;
   if (channel === 'email') {
     inbox = p.applyEmail?.trim().toLowerCase() ?? null;

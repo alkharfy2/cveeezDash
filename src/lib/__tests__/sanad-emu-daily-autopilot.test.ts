@@ -207,6 +207,9 @@ async function main() {
     await f.db.doc('sanad_tailored/duplicate-history').set({ convId: c.convId, subjectId: c.subjectId });
     assert.deepEqual((await extras()).offers, []);
     await seedApprovals(f, c);
+    await c.ref.update({ 'state.synthetic': false });
+    assert.deepEqual(await extras(), { extras: [], offers: [] }, 'real subscribers receive no unsupported autopilot offer');
+    await c.ref.update({ 'state.synthetic': true });
     await c.ref.update({ lease: { owner: 'busy-fixture', untilMs: f.evening + 60_000 } });
     await f.summaries(); assert.equal((await c.ref.get()).data()?.state.autopilot, null);
     await c.ref.update({ lease: null }); await f.summaries(); await f.summaries();

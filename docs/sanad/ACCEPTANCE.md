@@ -93,7 +93,7 @@ Rows marked `manual` are not code properties. They are proven in Phase L (dogfoo
 | S9 | Real sends need four conditions | `sanad-config.test.ts` | `real sends need production + SANAD_DRY_RUN=false + runtime doc dryRun:false` |
 | S9 | Tests never reach a real service | `sanad-boundary.test.ts` | `L0 guard: tests can only reach loopback; provider keys are stripped` |
 | S10 | Job-search requests carry no personal data | `sanad-normalize.test.ts` | `S10: queries built from canonical ids only; free text refused` |
-| S11 | Recruitment authority from outside the posting | `sanad-emu-pool.test.ts` | `employers: website = authority; agency inbox never merges; conflicts ambiguous; provisional folded` |
+| S11 | Website authority requires independent curatedKnown corroboration | `sanad-emu-pool.test.ts` | `employers: website provisional unless curatedKnown; agency inbox never merges; conflicts ambiguous; provisional folded` |
 | S11 | B6 checks per job | `sanad-checks.test.ts` | `B6 table: drop / hold / kit / needs-approval / auto, with every reason logged` |
 | S12 | Sanad media never at a public URL | `sanad-emu-gateway-worker.test.ts` | `Passed gateway worker scenarios 1–11, commit-time takeover and private media` |
 | S12 | Private storage, signed links | `sanad-emu-storage.test.ts` | `emulator storage lifecycle, serving, revocation, isolation, and purge passed` |

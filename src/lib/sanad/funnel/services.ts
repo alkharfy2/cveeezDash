@@ -39,14 +39,19 @@ export interface FunnelServicesContext {
   gate?: typeof import('../cv/pdf-gate').checkCvPdf;
   /** Tests inject a Gmail config (loopback Google + fake KEK); undefined = read env. */
   gmail?: GmailConfig | null;
-  /** The runner's currently held turn lease, used only to issue the same-turn consent link. */
+  /** The runner's current lease fences extraction reservations and same-turn consent links. */
   turnLeaseOwner?: string;
+  turnId?: string;
   /** Test seam for application preparation (the stored-record fake in emulator fixtures). */
   prepare?: typeof prepareApplication;
 }
 export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices {
   const { db, env, nowMs, convId, numberHash, subjectId, blobStore } = ctx;
   const identity = { numberHash, convId, nowMs };
+  let attemptIndex = 0;
+  const startedAtMs = Date.now();
+  const attemptNowMs = () => nowMs + Date.now() - startedAtMs;
+  const attempts: { replacement: boolean; attemptKey?: string; released?: boolean }[] = [];
   // One lazy config read per turn, shared by claims, model/search budgets and prices.
   let plans: ReturnType<typeof readSanadPlans> | undefined;
   const readPlans = () => plans ??= readSanadPlans(db);
@@ -105,10 +110,23 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     recordForward: input => forwards.recordForward({ db, env, nowMs, convId, numberHash,
       providers: providersFor('paid'), readFile }, input),
     previewAvailability: () => claims.previewAvailability(db, identity),
-    claimExtraction: async opts => claims.claimExtractionAttempt(db, { ...identity, ...opts }, (await readPlans()).freePreview),
-    releaseExtraction: opts => claims.releaseExtractionAttempt(db, { ...identity, ...opts }),
-    async markPreviewUsed(result) {
-      if (!await claims.markPreviewUsed(db, { ...identity, ...result })) throw new Error('Preview claim unavailable');
+    previewDeliveryFailed: () => claims.previewDeliveryFailed(db, identity),
+    claimExtraction: async opts => {
+      const attempt = { ...opts, ...(ctx.turnId ? { attemptKey: claims.extractionAttemptKey(ctx.turnId, attemptIndex++) } : {}) };
+      const result = await claims.claimExtractionAttempt(db, { ...identity, ...attempt, nowMs: attemptNowMs(), leaseOwner: ctx.turnLeaseOwner }, (await readPlans()).freePreview);
+      if (result.ok) attempts.push(attempt);
+      return result;
+    },
+    releaseExtraction: opts => {
+      const attempt = attempts.slice().reverse().find(a => a.replacement === opts.replacement && !a.released);
+      if (ctx.turnId && !attempt) return Promise.resolve();
+      if (attempt) attempt.released = true;
+      return claims.releaseExtractionAttempt(db, { ...identity, ...opts, nowMs: attemptNowMs(), attemptKey: attempt?.attemptKey, leaseOwner: ctx.turnLeaseOwner });
+    },
+    async markPreviewUsed() {
+      const claim = (await db.collection(claims.SANAD_PREVIEWS_COLLECTION).doc(numberHash).get()).data();
+      if (claim?.convId !== convId || !['claimed', 'none'].includes(claim.status)
+        && !(claim.status === 'shown' && !claim.pendingEntryId)) throw new Error('Preview claim unavailable');
     },
     async transcribe(file, { pool }) {
       const bytes = await readFile(file.fileId);

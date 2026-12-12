@@ -1,13 +1,18 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
 import { readSanadHolidays } from '../alloc/config';
-import { isAllowedTanqeebUrl, parseTanqeebDate, parseTanqeebDetail, parseTanqeebListing,
+import { TANQEEB_ORIGIN, isAllowedTanqeebUrl, parseTanqeebDate, parseTanqeebDetail, parseTanqeebListing,
   tanqeebListingUrls, tanqeebToRawPosting, type TanqeebCard } from '../sources/tanqeeb';
-import { normalizePosting } from './normalize';
+import { parseJobPost, type SanadJobFlag } from './parse';
+import { getSanadLlmProviders } from '../llm/providers';
+import type { SanadLlmProvider } from '../llm/types';
+import { normalizePosting, type NormalizedPosting } from './normalize';
 import { mxForPostings, storeAll } from './collect';
 import { closePosting, COL, postingDocId } from './store';
 import type { RawPosting } from '../sources/types';
 import type { MxDeps } from './verify';
+
+import { postingRevalidations, type RevalidationPosting } from './revalidate';
 
 type Env = Record<string, string | undefined>;
 export const TANQEEB_USER_AGENT = 'Mozilla/5.0 (compatible; CveeezSanadBot/1.0; +https://sanad.cveeez.net)';
@@ -20,7 +25,7 @@ export interface TanqeebSummary {
 export interface TanqeebCollectDeps {
   db: Firestore; nowMs: number; env?: Env; fetchImpl?: typeof fetch; timeoutMs?: number;
   holidays?: ReadonlySet<string>; deadlineMs?: number; clock?: () => number; sleep?: (ms: number) => Promise<void>;
-  readRuntime?: () => Promise<SanadRuntime>; mx?: MxDeps;
+  readRuntime?: () => Promise<SanadRuntime>; mx?: MxDeps; providers?: readonly SanadLlmProvider[];
 }
 
 /** Free direct HTML intake. All fetches are sequential, allowlisted and separated by a quiet interval. */
@@ -55,7 +60,7 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
     if (atDeadline()) { stop('deadline'); return false; }
     return true;
   };
-  const request = async (url: string, kind: 'listing' | 'detail'): Promise<string | null> => {
+  const request = async (url: string, kind: 'listing' | 'detail', closed?: () => Promise<void>): Promise<string | null> => {
     if (!isAllowedTanqeebUrl(url)) { s.errors.push(`${kind}:invalid_url`); return null; }
     if (stopped) return null;
     if (atDeadline()) { stop('deadline'); return null; }
@@ -74,6 +79,7 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
       if (res.status === 403 || res.status === 429) {
         stop(res.status === 403 ? 'blocked' : 'rate_limited'); return null;
       }
+      if (kind === 'detail' && (res.status === 404 || res.status === 410)) { await closed?.(); return null; }
       if (!res.ok) { s.errors.push(`${kind}:http_${res.status}`); return null; }
       return await res.text();
     } catch {
@@ -81,6 +87,21 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
     } finally { clearTimeout(timer); lastRequestEnd = clock(); }
   };
 
+  const revalidate: TanqeebCard[] = [];
+  const previous = new Map<string, RevalidationPosting>();
+  if (maxDetails && await ready()) {
+    try {
+      for (const post of await postingRevalidations(deps.db, 'tanqeeb', deps.nowMs, holidays)) {
+        if (!/^\d{1,12}$/.test(post.sourceJobId)) continue;
+        const url = post.sourceUrl ?? `${TANQEEB_ORIGIN}/jobs-in-egypt/all/jobs/0${post.sourceJobId}.html`;
+        if (!isAllowedTanqeebUrl(url)) continue;
+        previous.set(post.sourceJobId, post);
+        revalidate.push({ id: post.sourceJobId, url, title: post.title, company: post.employerName ?? null,
+          country: null, locationText: null, dateText: null, source: post.publisher ?? null, contactEmail: null,
+          applyUrl: null, confidential: post.confidential === true, closed: false });
+      }
+    } catch { s.errors.push('revalidation:lookup_failed'); }
+  }
   const cards = new Map<string, TanqeebCard>(), closedIds = new Set<string>();
   for (const url of tanqeebListingUrls().slice(0, maxPages)) {
     if (stopped) break;
@@ -111,7 +132,7 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
     .sort((a, b) => ('postedAtMs' in b.date ? b.date.postedAtMs : -Infinity)
       - ('postedAtMs' in a.date ? a.date.postedAtMs : -Infinity));
   s.freshCards = fresh.length;
-  if (stopped || !fresh.length || !maxDetails) return s;
+  if (stopped || !maxDetails) return s;
 
   const pending: TanqeebCard[] = [];
   // One existence read per fresh id, in bounded getAll batches, never a per-card get().
@@ -124,18 +145,46 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
       docs.forEach((doc, index) => { if (doc.exists) s.alreadyStored++; else pending.push(batch[index].card); });
     } catch { s.errors.push('listing:stored_lookup_failed'); }
   }
-  const raws: RawPosting[] = [];
-  for (const card of pending.slice(0, maxDetails)) {
+  const raws: RawPosting[] = [], normalized: NormalizedPosting[] = [];
+  let providers = deps.providers;
+  // Revalidate even if the posting disappeared from all current listing pages.
+  const revisits = revalidate.filter(card => !closedIds.has(card.id)).map(card => cards.get(card.id) ?? card);
+  const details = [...revisits, ...pending.filter(card => !revisits.some(old => old.id === card.id))].slice(0, maxDetails);
+  for (const card of details) {
     if (stopped) break;
-    const html = await request(card.url, 'detail');
+    const close = () => closePosting(deps.db, 'tanqeeb', card.id, deps.nowMs);
+    const html = await request(card.url, 'detail', close);
     if (html === null) continue;
     let detail;
     try { detail = parseTanqeebDetail(html); }
     catch { s.errors.push('detail:parse_failed'); continue; }
+    if (detail.closed || (detail.validThroughMs != null && detail.validThroughMs <= deps.nowMs)) {
+      try { await close(); } catch { s.errors.push('detail:close_failed'); }
+      continue;
+    }
     if (!detail.title || !detail.description) { s.errors.push('detail:empty_or_changed_template'); continue; }
     const raw = tanqeebToRawPosting(card, detail, deps.nowMs);
-    if (!raw) { s.nonEgypt++; continue; }
-    raws.push(raw);
+    if (!raw) {
+      s.nonEgypt++;
+      try { await close(); } catch { s.errors.push('detail:close_failed'); }
+      continue;
+    }
+    const post = normalizePosting(raw), prior = previous.get(card.id);
+    if (prior && (post.description !== prior.description || prior.flags?.includes('parse_failed'))
+      && !post.flags.includes('fee_request') && !post.flags.includes('truncated')) {
+      // Reuse the budgeted public-post parser, including its scam check. Missing verdicts
+      // stay held; the same bounded revalidation path retries them on a later run.
+      let flags: SanadJobFlag[] = ['parse_failed'];
+      if (!atDeadline()) {
+        try {
+          providers ??= getSanadLlmProviders(env, { db: deps.db, pool: 'free' });
+          const result = await parseJobPost({ rawText: raw.description, providers, env });
+          flags = result.flags.filter(flag => ['fee_request', 'scam_signals', 'parse_failed', 'truncated'].includes(flag));
+        } catch { /* No parser/network error text enters the source report. */ }
+      }
+      post.flags = [...new Set([...post.flags, ...flags])];
+    }
+    raws.push(raw); normalized.push(post);
     if (raw.contactEmail) s.withContactEmail++;
     // Fixed labels keep untrusted source text (including possible emails) out of the public report.
     const source = ['Tanqeeb.com', 'Forasna', 'LinkedIn', 'mourjan', 'وظف.كوم', 'Wuzzuf .com'].includes(raw.publisher ?? '')
@@ -148,7 +197,7 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
     const mx = await mxForPostings(raws, new Map(), deps.mx, deadline);
     if (!(await runtime()).enabled) { stop('runtime_disabled'); return s; }
     const stored = { postings: 0, newPostings: 0, byDisposition: {}, errors: [] as string[] };
-    const outcome = await storeAll(deps.db, raws.map(normalizePosting), deps.nowMs, mx, undefined, stored, 'tanqeeb', holidays, deadline);
+    const outcome = await storeAll(deps.db, normalized, deps.nowMs, mx, undefined, stored, 'tanqeeb', holidays, deadline);
     s.postings = stored.postings; s.newPostings = stored.newPostings;
     if (stored.errors.length) s.errors.push('store_failed');
     if (outcome.timedOut && !s.errors.includes('deadline')) s.errors.push('deadline');

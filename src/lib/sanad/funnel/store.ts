@@ -1,9 +1,11 @@
+import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { erasureActive } from './erasure';
 import { gatewayErasureActive } from '../gateway/ownership';
 import { Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
 import { questionDispatchPatch } from './question-dispatch';
 import { initialFunnelState } from './engine';
+import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
 import * as copy from './copy';
 import { newSubjectId } from './ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
@@ -101,12 +103,21 @@ export async function releaseLease(db: Firestore, convId: string, owner: string)
     if ((await tx.get(ref)).data()?.lease?.owner === owner) tx.update(ref, { lease: null });
   });
 }
+export async function renewLease(db: Firestore, convId: string, owner: string, nowMs: number): Promise<boolean> {
+  const ref = conversationRef(db, convId);
+  return db.runTransaction(async tx => {
+    const lease = (await tx.get(ref)).data()?.lease;
+    if (lease?.owner !== owner || lease.untilMs <= nowMs) return false;
+    tx.update(ref, { lease: { owner, untilMs: nowMs + 600_000 } }); return true;
+  });
+}
 export async function hasProcessedInbound(db: Firestore, convId: string, inboundId: string): Promise<boolean> {
   validateInboundId(inboundId);
   return (await conversationRef(db, convId).collection('inbound').doc(inboundId).get()).exists;
 }
 export async function commitTurn(db: Firestore, input: {
   convId: string; owner: string; nowMs: number; state: FunnelState; transcript: TranscriptEntry[];
+  leaseNowMs?: number;
   inboundId: string | null; consents: ConsentRecord[]; handoff: HandoffEvent | null; events: FunnelEvent[]; rotateSubject: boolean;
   gateway?: GatewayTurnContext; replies?: OutboundReply[]; triggerAtMs?: number;
   automaticReturnSeq?: number;
@@ -125,7 +136,7 @@ export async function commitTurn(db: Firestore, input: {
   const ref = conversationRef(db, input.convId);
   return db.runTransaction(async tx => {
     const doc = (await tx.get(ref)).data() as Conversation | undefined;
-    if (!doc || doc.lease?.owner !== input.owner) throw new StaleFunnelLease();
+    if (!doc || doc.lease?.owner !== input.owner || doc.lease.untilMs <= (input.leaseNowMs ?? input.nowMs)) throw new StaleFunnelLease();
     const offered = doc.state.master?.offered;
     if (offered && input.state.master?.hash === offered.hash && input.state.master.version === offered.version
       && (!input.state.master.offered || input.state.master.offered.sentAtMs <= offered.sentAtMs)) input.state.master.offered = offered;
@@ -185,7 +196,7 @@ export async function commitTurn(db: Firestore, input: {
           ?? (!summaryHasContent(summary) ? 'nothing_to_say' : null);
       if (!summaryReason && summary?.offers?.includes('autopilot')) {
         const daily = await readDailyConfig(db, tx);
-        if ((!daily.enabled && doc.transport !== 'sim') || !daily.autopilotEnabled) summaryReason = 'autopilot_disabled';
+        if (!autopilotSupplyAvailable(doc) || (!daily.enabled && doc.transport !== 'sim') || !daily.autopilotEnabled) summaryReason = 'autopilot_disabled';
       }
       if (summaryReason || !(input.replies?.length || input.transcript.some(e => e.dir === 'out'))) {
         summaryReason ??= 'no_reply'; input.replies = []; input.transcript = [];
@@ -237,6 +248,16 @@ export async function commitTurn(db: Firestore, input: {
       if (!delayedAllowed) { input.replies = []; input.transcript = []; }
       input.state = doc.state;
     }
+    const previewIndex = (input.replies ?? []).findIndex(r => r.kind === 'text' && r.preview);
+    const previewReply = input.replies?.[previewIndex];
+    const preview = previewReply?.kind === 'text' ? previewReply.preview : undefined;
+    const previewRef = preview ? db.collection(SANAD_PREVIEWS_COLLECTION).doc(doc.numberHash) : null;
+    const previewClaim = previewRef ? (await tx.get(previewRef)).data() : null;
+    // Old engines marked shown before commit. A card with no committed preview proves that window;
+    // recover only that same conversation. All other historical shown claims remain consumed.
+    const legacyUncommitted = previewClaim?.status === 'shown' && !previewClaim.pendingEntryId
+      && doc.state.stage === 'card' && !doc.state.preview;
+    if (preview && (previewClaim?.convId !== input.convId || !['claimed', 'none'].includes(previewClaim.status) && !legacyUncommitted)) throw new Error('Preview claim unavailable');
     const deliverInSim = digestRef && digest && !digestReason && doc.transport === 'sim' && digest.deliveredAtMs === undefined;
     if (gatewayRef && !gatewayDoc?.exists) throw new Error('GatewayConversationMissing');
     if (deliverInSim) await recordDigestDelivery(db, tx, input.digestId!, input.nowMs);
@@ -255,6 +276,14 @@ export async function commitTurn(db: Firestore, input: {
         ...(doc.transport === 'sim' ? { sentAtMs: input.nowMs } : {}) });
       tx.set(reminderVersionRef, { convId: input.convId, subjectId: doc.subjectId, hash: reminder.hash,
         count: reminderCount + 1, atMs: input.nowMs });
+    }
+    if (previewRef && preview) {
+      const entryId = `${input.convId}_${input.inboundId ?? `evt${input.nowMs}`}_${previewIndex}`;
+      tx.update(previewRef, preview.status === 'none'
+        ? { status: 'claimed', lastNoneAtMs: input.nowMs, noneCount: (previewClaim?.noneCount ?? 0) + 1, updatedAtMs: input.nowMs }
+        : doc.transport === 'sim'
+          ? { status: 'shown', vacancyIds: preview.vacancyIds, shownAtMs: input.nowMs, updatedAtMs: input.nowMs }
+          : { status: 'claimed', pendingEntryId: entryId, updatedAtMs: input.nowMs });
     }
     if (gatewayRef && input.gateway) {
       let sanad = gatewayDoc!.data()?.sanad as GatewaySanadField | undefined;
@@ -301,6 +330,8 @@ export async function commitTurn(db: Firestore, input: {
           ...(input.summaryId ? { summaryId: input.summaryId } : {}),
           ...(reminder ? { masterReminderId: reminder.reminderId } : {}),
           ...(reply.kitApplicationId ? { kitApplicationId: reply.kitApplicationId } : {}),
+          ...(reply.kind === 'text' && reply.preview?.status === 'shown'
+            ? { preview: { numberHash: doc.numberHash, vacancyIds: reply.preview.vacancyIds } } : {}),
           text: reply.kind === 'text' ? reply.text : reply.caption,
           ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
             mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,

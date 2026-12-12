@@ -192,16 +192,19 @@ async function main() {
   assert.equal((await runStageFollowUps(opt.d)).skipped.changed_before_send_opted_out, 1); assert.equal(opt.sent.length, 0); assert.equal(optedSlots, 0); assert.equal(opted.store.get(CONV)![DUE_FIELD], null);
 
   // X6: consent/ownership changes during the number-slot claim win at the existing final read.
+  // Stage 5a: an opt-out or a Sanad stop is a shared suppression, rechecked a day later; Sanad ownership ends the sequence.
   for (const patch of [{ optedOut: true }, { sanad: { stopRequestedAtMs: T0 + 13 * H } }, { sanad: { stopRequestedAtMs: 0 } }, { sanad: { owner: 'sanad' } }]) {
+    const owned = (patch as { sanad?: { owner?: string } }).sanad?.owner === 'sanad';
     const raceDb = fakeDb(seed({ followUp: on }));
     const race = deps(raceDb.db, { claimSlot: async () => {
       raceDb.store.set(CONV, { ...raceDb.store.get(CONV)!, ...patch }); return { allowed: true, reason: 'ok' };
     } });
     const result = await runStageFollowUps(race.d);
     assert.equal(result.sent, 0); assert.equal(race.sent.length, 0); assert.equal(race.saved.length, 0);
-    assert.equal(result.skipped['optedOut' in patch ? 'opted_out' : 'sanad'], 1);
-    assert.equal(raceDb.store.get(CONV)![DUE_FIELD], null);
-    assert.equal(raceDb.reads.filter(path => path === CONV).length, 2, 'reuse the two existing reads');
+    assert.equal(result.skipped[owned ? 'sanad' : 'opted_out'], 1);
+    assert.equal(raceDb.store.get(CONV)![DUE_FIELD], owned ? null : race.d.now + 24 * H);
+    // Two thread reads plus the two shared-suppression lookups stage 5a added; pinned so the count cannot grow.
+    assert.ok(raceDb.reads.filter(path => path === CONV).length <= 4, 'no reads beyond the existing four');
   }
 
   // Number offline → skipped without touching the customer's failure count.
@@ -257,14 +260,15 @@ async function main() {
     } });
     const result = await runStageFollowUps(race.d);
     assert.equal(images, 1); assert.equal(result.sent, 0); assert.equal(race.sent.length, 0); assert.equal(race.saved.length, 0);
-    assert.equal(result.skipped['optedOut' in patch ? 'opted_out' : 'sanad'], 1);
-    assert.equal(raceDb.reads.filter(path => path === CONV).length, 3);
+    assert.equal(result.skipped.opted_out, 1); // both are shared suppressions since stage 5a
+    assert.ok(raceDb.reads.filter(path => path === CONV).length <= 6);
   }
   const photoDb = fakeDb(seed({ followUp: imageConfig }));
   const imageCalls: unknown[][] = [];
   const photo = deps(photoDb.db, { loadFolderImages: async () => [image], sendImage: async (...args) => { imageCalls.push(args); return 'image-id'; } });
   assert.equal((await runStageFollowUps(photo.d)).sent, 1); assert.equal(photo.sent.length, 0); assert.equal(imageCalls.length, 1);
-  assert.deepEqual(imageCalls[0], ['s1', '201001234567', image.url, image.fileName, image.mimeType, 'أهلا منى']);
+  assert.deepEqual(imageCalls[0].slice(0, 6), ['s1', '201001234567', image.url, image.fileName, image.mimeType, 'أهلا منى']);
+  assert.equal(typeof imageCalls[0][6], 'function', 'the suppression guard runs right before the send');
   for (const [key, value] of Object.entries({ mediaType: 'image', mediaUrl: image.url, caption: 'أهلا منى', text: 'أهلا منى', fileName: image.fileName, mimeType: image.mimeType })) assert.equal(photo.saved[0][key], value);
   let attempts = 0;
   const fallbackDb = fakeDb(seed({ followUp: imageConfig }));

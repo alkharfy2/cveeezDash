@@ -165,7 +165,7 @@ export async function DELETE(request: NextRequest) {
   const auth = await requireCapability(request, 'settings.whatsapp');
   if (auth instanceof NextResponse) return auth;
   const name = request.nextUrl.searchParams.get('name') || '';
-  if (!name) return NextResponse.json({ error: 'name required' }, { status: 400 });
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(name)) return NextResponse.json({ error: 'name required' }, { status: 400 });
 
   if (request.nextUrl.searchParams.get('force') !== '1') {
     // A failed count must NOT silently open the gate — treat it as "unknown, refuse" and say so.
@@ -198,11 +198,17 @@ export async function DELETE(request: NextRequest) {
     }
   }
 
+  let wahaDeleted = false;
   try {
-    await wahaSessionApi('DELETE', `/api/sessions/${encodeURIComponent(name)}`, undefined, 20000);
-  } catch (e) {
-    console.error('[waha-sessions] waha delete failed (removing our doc anyway)', e);
-  }
+    const removed = await wahaSessionApi('DELETE', `/api/sessions/${encodeURIComponent(name)}`, undefined, 20000);
+    if (removed.ok || removed.status === 404) {
+      const check = await wahaSessionApi('GET', `/api/sessions/${encodeURIComponent(name)}`, undefined, 12000);
+      wahaDeleted = check.status === 404;
+    }
+  } catch { /* Preserve the local record whenever deletion cannot be verified. */ }
+  if (!wahaDeleted) return NextResponse.json({ ok: false, error: 'waha_delete_failed',
+    wahaDeleted: false, archived: false }, { status: 502 });
+  let archived = false;
   try {
     // MOVE the number's record into gateway_sessions_archive (one atomic batch) instead of
     // deleting it — owner rule (Oct 2026). Its label/phone/brand mapping stays recoverable,
@@ -220,9 +226,10 @@ export async function DELETE(request: NextRequest) {
       });
       batch.delete(ref);
       await batch.commit();
+      archived = true;
     }
-  } catch (e) {
-    console.error('[waha-sessions] archive move failed', e);
+  } catch {
+    return NextResponse.json({ ok: false, error: 'archive_failed', wahaDeleted: true, archived: false }, { status: 500 });
   }
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, wahaDeleted: true, archived, archiveOutcome: archived ? 'archived' : 'already_absent' });
 }

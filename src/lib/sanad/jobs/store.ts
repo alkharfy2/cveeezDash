@@ -2,14 +2,14 @@
  * B3 + B5 — the shared job pool in Firestore (PLAN.md v1.4; hardened after code review B1).
  *
  *   sanad_postings/{id}           one per (source, sourceJobId) — the latest judged version
- *   sanad_employers/{id}          canonical employers: names, WEBSITE domains (authority), apply domains (identity only)
+ *   sanad_employers/{id}          canonical employers: names, corroborated website domains, apply domains (identity only)
  *   sanad_employer_alias/{key}    `d:<website domain>` / `n:<name key>` / `a:<apply domain>` → employer id
  *   sanad_vacancy_rounds/{base}   current recruitment round of (employer, role, place, title seniority)
  *   sanad_vacancies/{base_round}  canonical vacancy; `members` = each posting's CURRENT contribution
  *   sanad_searches/{key}          search cache with a fenced lease (complete / partial / failed)
  *
  * Rules:
- *  • Identity never comes from guessing. A website domain or a name links postings; an apply-email domain
+ *  • Identity never comes from guessing. Only independently corroborated websites link identities; names stay provisional; an apply-email domain
  *    is used for identity only when the post has neither (Telegram), and NEVER as authority — an agency's
  *    inbox must not become the employer's domain (reviews G2, P8). Name and domain disagreeing → ambiguous.
  *  • A posting is re-judged on its FIRST observed date every time (P6); an older observation never
@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { DocumentReference, Firestore, Transaction } from 'firebase-admin/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
-import { domainOf, domainWithin, FREE_MAIL_DOMAINS, PUBLISHER_DOMAINS, type JobDisposition } from './checks';
+import { domainOf, domainWithin, FREE_MAIL_DOMAINS, PUBLISHER_DOMAINS, hasCorrelatedSafetyConflict, type RouteSafetyEvidence, type JobDisposition } from './checks';
 import { judgePosting, type JudgedPosting, type MxVerdict, type NormalizedPosting } from './normalize';
 import { normalizeKeyText } from './fingerprint';
 import { unionRequirements } from './requirements-extract';
@@ -57,7 +57,7 @@ export class StaleLeaseError extends Error {
 
 export interface IdentityEvidence {
   nameKey: string | null;
-  /** From the employer's own website — the only domains that count as the employer's (authority). */
+  /** Source-reported website claims; not authority until independently corroborated. */
   websiteDomains: string[];
   /** A corporate apply-email domain — identity for name-less posts only. */
   applyDomain: string | null;
@@ -96,7 +96,7 @@ interface EmployerPlan { res: EmployerResolution; write: () => void }
  * (`clients@recruitco.test`) says nothing about which client is hiring (review B3-R1). Such posts may be
  * counted twice across sources until the Phase F LLM parse supplies the employer name.
  */
-async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence, now: Date): Promise<EmployerPlan> {
+async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence, now: Date, curatedKnown = false): Promise<EmployerPlan> {
   const { nameKey, websiteDomains } = ev;
   const useApply = !nameKey && websiteDomains.length === 0 && ev.applyDomain ? ev.applyDomain : null;
   const none = (res: EmployerResolution): EmployerPlan => ({ res, write: () => {} });
@@ -115,6 +115,25 @@ async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence
   const nameHit = idOf(nSnap);
   const applyHit = idOf(aSnap);
   if (domainHits.size > 1) return none({ employerId: null, provisional: false, ambiguous: true });
+
+  // A matching poster-supplied job-page link is not independent evidence (checkJob).
+  // Read established aliases for conflicts, but never bind a new name/domain or fold a
+  // provisional employer/ledger on that claim. Existing established pairs keep reading.
+  if (!curatedKnown && websiteDomains.length) {
+    const knownDomain = [...domainHits][0] ?? null;
+    if (knownDomain && knownDomain !== nameHit)
+      return none({ employerId: null, provisional: true, ambiguous: true });
+    if (knownDomain && nameHit)
+      return none({ employerId: nameHit, provisional: false, ambiguous: false });
+    if (nameHit) {
+      const employer = (await tx.get(db.doc(`${COL.employers}/${nameHit}`))).data();
+      if ((employer?.domains ?? []).length)
+        return none({ employerId: null, provisional: false, ambiguous: true });
+    }
+    // Keep the website association only in the posting's identityEvidence. A website
+    // without a name has no corroborated employer identity and cannot be allocated.
+    return planEmployer(db, tx, { ...ev, websiteDomains: [], applyDomain: null }, now);
+  }
 
   let employerId: string | null = null;
   let repointName = false;
@@ -168,16 +187,16 @@ async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence
   };
 }
 
-export async function resolveEmployer(db: Firestore, ev: IdentityEvidence): Promise<EmployerResolution> {
+export async function resolveEmployer(db: Firestore, ev: IdentityEvidence, opts: { curatedKnown?: boolean } = {}): Promise<EmployerResolution> {
   return db.runTransaction(async (tx) => {
-    const plan = await planEmployer(db, tx, ev, new Date());
+    const plan = await planEmployer(db, tx, ev, new Date(), opts.curatedKnown === true);
     plan.write();
     return plan.res;
   });
 }
 // ── Vacancies ────────────────────────────────────────────────────────────────
 
-export interface VacancyMember {
+export interface VacancyMember extends RouteSafetyEvidence {
   disposition: JobDisposition;
   channel: 'email' | 'site' | null;
   earliestMs: number | null;
@@ -195,7 +214,7 @@ const ELIGIBLE: readonly JobDisposition[] = ['email_auto', 'email_needs_approval
 export function aggregateMembers(members: Record<string, VacancyMember>) {
   const list = Object.values(members);
   const dates = list.map((m) => m.earliestMs).filter((x): x is number => typeof x === 'number');
-  const live = list.filter((m) => ELIGIBLE.includes(m.disposition));
+  const live = list.filter((m) => ELIGIBLE.includes(m.disposition) && !hasCorrelatedSafetyConflict(m, list));
   const seniorities = [...new Set((live.length ? live : list).flatMap((m) =>
     m.seniority && m.seniority !== 'unspecified' ? [m.seniority] : []))];
   const seniority: SanadSeniority = seniorities.length === 1 ? seniorities[0] : 'unspecified';
@@ -232,6 +251,8 @@ export interface UpsertOptions {
   nowMs: number;
   holidays?: ReadonlySet<string>;
   mx?: Readonly<Record<string, MxVerdict>>;
+  /** Existing independent corroboration signal; never copied from source metadata. */
+  curatedKnown?: boolean;
   /** When collected under a search lease: the write is refused unless that lease is still ours (P7). */
   fence?: { key: string; fence: number };
 }
@@ -258,7 +279,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       const s = await tx.get(db.doc(`${COL.searches}/${opts.fence.key}`));
       if (!s.exists || s.data()!.state !== 'leased' || s.data()!.fence !== opts.fence.fence) throw new StaleLeaseError();
     }
-    const empPlan = await planEmployer(db, tx, identityEvidence(posting), now);
+    const empPlan = await planEmployer(db, tx, identityEvidence(posting), now, opts.curatedKnown === true);
     const emp = empPlan.res;
     const ambiguous = emp.ambiguous || !emp.employerId || !posting.roleId || placeKey === 'unknown' || placeKey === 'conflict';
     const base = emp.employerId ? h(`${emp.employerId}|${roleKey}|${placeKey}|${posting.titleSeniority}`, 28) : null;
@@ -273,7 +294,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     const ageLabel = prior ? prior.ageLabel ?? null : posting.ageLabel;
 
     if (prior && typeof prior.lastSeenMs === 'number' && prior.lastSeenMs > opts.nowMs) {
-      const judged = judgePosting({ ...posting, interval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx, holidays });
+      const judged = judgePosting({ ...posting, interval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx, holidays, curatedKnown: opts.curatedKnown === true });
       return { postingId, vacancyId: prior.vacancyId ?? null, employerId: prior.employerId ?? null, ambiguousIdentity: Boolean(prior.ambiguousIdentity), isNewPosting: false, skipped: 'older_observation' as const, judged };
     }
 
@@ -307,12 +328,12 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     const ownEarliest = interval?.earliestMs ?? null;
     const judgeEarliest = [ownEarliest, vacancyEarliest].filter((x): x is number => x !== null);
     const judgeInterval = judgeEarliest.length ? { earliestMs: Math.min(...judgeEarliest), latestMs: interval?.latestMs ?? Math.min(...judgeEarliest) } : null;
-    const judged = judgePosting({ ...posting, interval: judgeInterval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx, holidays });
+    const judged = judgePosting({ ...posting, interval: judgeInterval, ageLabel }, { nowMs: opts.nowMs, mx: opts.mx, holidays, curatedKnown: opts.curatedKnown === true });
 
     // ── writes ──
     const p = judged.posting;
     const content = {
-      source: p.source, sourceJobId: p.sourceJobId, title: p.title, description: p.description,
+      source: p.source, sourceJobId: p.sourceJobId, sourceUrl: p.sourceUrl ?? null, title: p.title, description: p.description,
       roleId: p.roleId, track: p.track, seniority: p.seniority,
       titleSeniority: p.titleSeniority, governorate: p.place.governorate, metro: p.place.metro, nonEgypt: p.place.nonEgypt,
       placeConflict: p.place.conflict, employerName: p.employerName, employerNameKey: p.employerNameKey,
@@ -322,6 +343,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       sameDomainJobPage: p.sameDomainJobPage, flags: p.flags,
       requirements: p.requirements, skills: p.skills,
       disposition: judged.check.disposition, channel: judged.check.channel, reasons: judged.check.reasons,
+      eligible: ELIGIBLE.includes(judged.check.disposition),
       ageLabel, observedAtMs: prior ? prior.observedAtMs : p.observedAtMs,
       earliestMs: ownEarliest, latestMs: interval?.latestMs ?? null, judgedEarliestMs: judgeInterval?.earliestMs ?? null,
       lastSeenMs: opts.nowMs, vacancyId, vacancyBase: base, ambiguousIdentity: ambiguous,
@@ -341,6 +363,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     if (vref && vs) {
       const members: Record<string, VacancyMember> = { ...(v?.members ?? {}) };
       members[postingId] = { disposition: judged.check.disposition, channel: judged.check.channel, earliestMs: ownEarliest, lastSeenMs: opts.nowMs, ambiguous,
+        flags: p.flags, reasons: judged.check.reasons, applyEmail: p.recipient.applyEmail, applyUrl: p.applyUrl,
         requirements: p.requirements, seniority: p.seniority, skills: p.skills, employerNameKey: p.employerNameKey };
       const priorMember = v?.members?.[postingId];
       const member = members[postingId];

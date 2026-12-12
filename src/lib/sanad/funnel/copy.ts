@@ -1,4 +1,5 @@
-import type { HandoffReason, PreviewResult } from './types';
+import { previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
+import { FUNNEL_LIMITS, type HandoffReason, type PreviewResult } from './types';
 import type { AddGuideSection } from './grammar';
 import type { DigestItem, DigestReply, Summary, SummaryKit, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG, nextCairoYmd } from '../alloc/config';
@@ -97,23 +98,28 @@ export const FORWARD_DAILY_LIMIT = 'وصلت للحد اليومي لمراجع�
 
 export function previewMessageAr(result: PreviewResult): string {
   if (result.status === 'none') return PREVIEW_NONE;
-  const n = result.items.length;
+  const items = result.items.slice(0, FUNNEL_LIMITS.previewItems);
+  const n = items.length;
   const countText = n === 2 ? 'وظيفتين مناسبين' : `${n} ${n >= 3 && n <= 10 ? 'وظايف' : 'وظيفة'} مناسبة`;
   let text = `لقيتلك ${countText} ليك 👇`;
-  for (const item of result.items) {
+  for (const raw of items) {
+    const item = { ...raw, titleAr: previewDisplayText(raw.titleAr, displayLimits.title),
+      employerAr: raw.employerAr && previewDisplayText(raw.employerAr, displayLimits.employer),
+      placeAr: raw.placeAr && previewDisplayText(raw.placeAr, displayLimits.place),
+      reasonsAr: raw.reasonsAr.slice(0, 3).map(reason => previewDisplayText(reason, displayLimits.reason)) };
     text += `\n\n${item.rank}) ${item.titleAr}${item.employerAr ? ` — ${item.employerAr}` : ''}${item.placeAr ? ` — ${item.placeAr}` : ''}${item.fresh ? ' 🆕' : ''}`;
     if (item.reasonsAr.length) text += `\nليه مناسبة: ${item.reasonsAr.join('، ')}`;
     if (item.near) text += '\nقريبة من مجالك (مش مطابقة 100%)';
     text += '\n' + (item.channel === 'email' ? '✉️ هقدّم عليها بنفسي' : '📄 هجهزلك الملف وتدوس تقديم');
   }
-  for (const item of result.items) {
-    if (!item.contact) continue;
+  for (const item of items) {
+    if (!item.contact || item.contact.value.length > displayLimits.contact) continue;
     text += item.contact.kind === 'url'
       ? `\n🔗 لينك التقديم على الوظيفة رقم ${item.rank}: ${item.contact.value}`
       : `\n✉️ إيميل التقديم على الوظيفة رقم ${item.rank}: ${item.contact.value}`;
     break;
   }
-  return text + (n > 1 ? '\n' + PREVIEW_FOOTER : '');
+  return (text + (n > 1 ? '\n' + PREVIEW_FOOTER : '')).slice(0, displayLimits.message);
 }
 
 export const CV_HANDOFF_REASONS: readonly HandoffReason[] = ['cv_request', 'both', 'no_cv', 'price_cv', 'mixed'];

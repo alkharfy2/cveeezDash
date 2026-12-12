@@ -8,6 +8,7 @@ import { initialFunnelState, upgradeFunnelState, step } from '../sanad/funnel/en
 import { AUTOPILOT_CONSENT_VERSION, type FunnelServices } from '../sanad/funnel/types';
 import { autopilotEffective, autopilotOfferEligible, autopilotItemEligible, AUTOPILOT_OFFER } from '../sanad/daily/autopilot-policy';
 import { DEFAULT_DAILY_CONFIG } from '../sanad/daily/config';
+import { autopilotSupplyAvailable } from '../sanad/daily/autopilot-supply';
 import { digestTextAr } from '../sanad/funnel/copy';
 import { digestItem } from '../sanad/daily/store';
 import { previousWorkingDays } from '../sanad/daily/autopilot';
@@ -28,6 +29,10 @@ for (const text of ['الغي رقم 2', 'الغي رقم ٢']) assert.deepEqual
 for (const text of ['الغي', 'لا', 'لا كله', 'الغي 0', 'الغي -2', 'الغي 2 بكرة', 'متبعتش', 'إلغاء 2']) assert.equal(autopilotCancel(text), null);
 
 const nowMs = 2_000_000_000_000, state = initialFunnelState({ nowMs });
+assert(!autopilotSupplyAvailable(undefined));
+assert(!autopilotSupplyAvailable({ transport: 'gateway', state }));
+assert(autopilotSupplyAvailable({ transport: 'gateway', state: initialFunnelState({ nowMs, synthetic: true }) }));
+assert(autopilotSupplyAvailable({ transport: 'sim', state }));
 assert.equal(DEFAULT_DAILY_CONFIG.autopilotEnabled, false);
 assert.equal(state.autopilot, null);
 const legacy = { ...state }; delete (legacy as Partial<typeof state>).autopilot;
@@ -35,7 +40,8 @@ assert.equal(upgradeFunnelState(legacy).autopilot, null);
 Object.assign(state, { stage: 'active', paid: { atMs: nowMs, by: 'staff', activationId: 'fake' },
   consent: { version: 'fake', atMs: nowMs, inboundId: 'fake', reply: '1' },
   applyConsent: { decision: 'granted', version: 'fake', atMs: nowMs, inboundId: 'fake', reply: '1' } });
-const offer = { enabled: true, weekly: false, nowMs, approvals: 5 };
+assert(!autopilotOfferEligible(state, { enabled: true, weekly: false, nowMs, approvals: 5 }), 'no live curated supply: five approvals cannot enable an offer');
+const offer = { simulation: true, enabled: true, weekly: false, nowMs, approvals: 5 };
 assert(autopilotOfferEligible(state, offer));
 for (const opts of [{ approvals: 4 }, { enabled: false }, { weekly: true }]) assert(!autopilotOfferEligible(state, { ...offer, ...opts }));
 state.autopilot = { status: 'off', onAtMs: null, offAtMs: null, offeredAtMs: nowMs - 14 * 86_400_000 + 1, offerSummaryId: 'fake', consent: null };

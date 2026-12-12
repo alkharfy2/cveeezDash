@@ -41,9 +41,10 @@ export function appendFreePeriod(sub: Subscription, input: {
   if (sub.status !== 'active' || sub.endsAtMs === null) throw new Error('not_active');
   if (!Number.isInteger(input.days) || input.days < 1 || input.days > 90) throw new Error('invalid_days');
   if (input.reasonAr !== undefined && (typeof input.reasonAr !== 'string' || input.reasonAr.length > 200)) throw new Error('invalid_reason');
-  const endMs = sub.endsAtMs + input.days * DAY_MS;
+  const startMs = Math.max(sub.endsAtMs, input.nowMs);
+  const endMs = startMs + input.days * DAY_MS;
   return { ...structuredClone(sub), endsAtMs: endMs, updatedAtMs: input.nowMs, periods: [...structuredClone(sub.periods), {
-    activationId: null, planId: null, priceEgp: null, startMs: sub.endsAtMs, endMs, kind: input.kind, by: input.by,
+    activationId: null, planId: null, priceEgp: null, startMs, endMs, kind: input.kind, by: input.by,
     ...(input.reasonAr !== undefined ? { reasonAr: input.reasonAr.trim() } : {}), guarantee: null,
   }] };
 }

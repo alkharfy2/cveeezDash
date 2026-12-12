@@ -11,6 +11,41 @@
  *   email_auto           — email channel with curated recruitment authority; autopilot may send (J2 rules apply)
  */
 import type { SanadJobFlag } from './parse';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import { normalizeEmail } from './verify';
+
+export interface RouteSafetyEvidence {
+  flags?: readonly string[]; reasons?: readonly string[];
+  applyEmail?: string | null; applyUrl?: string | null;
+}
+/** New member summaries carry everything needed; only old/incomplete drops need posting reads. */
+export function needsSafetyEvidence(member: RouteSafetyEvidence & { disposition?: unknown }): boolean {
+  return member.disposition === 'drop' && !(Array.isArray(member.flags) && Array.isArray(member.reasons)
+    && Object.hasOwn(member, 'applyEmail') && Object.hasOwn(member, 'applyUrl'));
+}
+/** Only an identical application route correlates safety evidence across vacancy members. */
+export function hasCorrelatedSafetyConflict(candidate: RouteSafetyEvidence, members: readonly RouteSafetyEvidence[]): boolean {
+  const route = (url: string | null | undefined) => {
+    try { const parsed = new URL(url!); parsed.hash = ''; return parsed.href; } catch { return null; }
+  };
+  const email = candidate.applyEmail ? normalizeEmail(candidate.applyEmail) : null;
+  const url = route(candidate.applyUrl);
+  return members.some(member => [...(member.flags ?? []), ...(member.reasons ?? [])]
+    .some(flag => flag === 'fee_request' || flag === 'scam_signals')
+    && (!!email && !!member.applyEmail && email === normalizeEmail(member.applyEmail)
+      || !!url && url === route(member.applyUrl)));
+}
+
+/** Revalidate legacy member summaries against their dropped postings at reserve/transport time. */
+export async function hasStoredSafetyConflict(db: Firestore, tx: Transaction, candidate: RouteSafetyEvidence, vacancyId: string,
+  knownMembers?: Record<string, RouteSafetyEvidence & { disposition?: string }>): Promise<boolean> {
+  const members = knownMembers ?? (await tx.get(db.doc(`sanad_vacancies/${vacancyId}`))).data()?.members ?? {};
+  const list = Object.values(members) as (RouteSafetyEvidence & { disposition?: string })[];
+  const dropped = Object.keys(members).filter(id => needsSafetyEvidence(members[id]));
+  if (dropped.length > 10) return true;
+  const snapshots = dropped.length ? await tx.getAll(...dropped.map(id => db.doc(`sanad_postings/${id}`))) : [];
+  return hasCorrelatedSafetyConflict(candidate, [candidate, ...list, ...snapshots.flatMap(s => s.exists ? [s.data()!] : [])]);
+}
 
 export type JobDisposition = 'drop' | 'hold' | 'kit' | 'email_needs_approval' | 'email_auto';
 

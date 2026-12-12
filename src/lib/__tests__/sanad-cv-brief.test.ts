@@ -17,6 +17,10 @@ async function main() {
     const mem = memoryBriefDb(); mem.put('sanad_postings/unsafe', unsafePost);
     const provider = fakeProvider({ ...unsafePost.golden, feeRequest: flag === 'fee_request',
       scamSignals: flag === 'scam_signals' ? ['Registration payment requested'] : [] });
+    // Pre-stage-2 cache: successful parse, same text/prompt, but safety flags were lost.
+    mem.put('sanad_job_briefs/unsafe', { postingId: 'unsafe', textHash: jobTextHash(unsafePost.description),
+      briefVersion: 'brief-v1', parseVersion: 'parse-v1', parseOk: true, flags: [],
+      subjectInstruction: null, requestedFields: [] });
     const brief = await buildJobBrief({ db: mem.db, providers: [provider] }, 'unsafe', { nowMs: 0 });
     assert(brief.parseOk); assert(brief.flags.includes(flag)); assert.equal(brief.briefVersion, 'brief-v1');
     assert((await buildJobBrief({ db: mem.db, providers: [provider] }, 'unsafe', { nowMs: 1 })).flags.includes(flag));

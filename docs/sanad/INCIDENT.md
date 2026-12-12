@@ -41,3 +41,17 @@ Start an **operational 72-hour clock from discovery**, including Cairo offset an
 
 ## 8. Recovery and post-mortem
 Lead, operator and counsel record recovery approval after fixing the cause, securing affected access and reviewing pending sends. Verify safely with fakes/loopback; do not send test messages to customers. Restore 99 deliberately with sales coordination; lift runtime and environment kills only after reviewing queued work and unchanged dry-run safeguards. Monitor and record recovery time. Schedule a post-mortem with cause, impact, timeline and assigned corrective actions. **Tabletop pending:** named operators and counsel must walk through kills, 99 containment, evidence collection and notification timing, recording date, attendees and gaps before pilot entry.
+
+
+## Owner entries required before wider launch
+
+Record the evidence in a restricted incident record; link its completion status here without publishing personal contacts or customer wording that has not been approved. These entries are intentionally empty. Number 99 remains shared with sales (#30); the pilot exceptions in #46 and #15 remain in force. The Article-43 entry records counsel's disposition, not a legal conclusion supplied by this runbook.
+
+- [ ] Named incident lead and restricted contact record — **OWNER:**
+- [ ] Named VPS operator and restricted contact record — **OWNER:**
+- [ ] Named counsel and restricted contact record — **OWNER:**
+- [ ] Verified deployed procedure to stop only line 99, including verification and sales impact — **OWNER:**
+- [ ] Notification authority and channel — **OWNER:**
+- [ ] Approved customer wording and approval evidence — **OWNER:**
+- [ ] Recorded tabletop: date, attendees, results and remaining gaps — **OWNER:**
+- [ ] Dated counsel disposition of the Article-43 question and evidence location — **OWNER:**

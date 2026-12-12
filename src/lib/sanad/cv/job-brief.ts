@@ -12,8 +12,10 @@ import { collapseText, normalizeVerbatim } from './verbatim';
 
 export const SANAD_JOB_BRIEFS_COLLECTION = 'sanad_job_briefs';
 export const BRIEF_VERSION = 'brief-v1';
+// Schema is unchanged; pre-stage-2 briefs discarded parser safety flags.
+export const BRIEF_SAFETY_REVISION = 2;
 export interface JobBrief {
-  postingId: string; textHash: string; briefVersion: 'brief-v1'; parseVersion: string | null;
+  postingId: string; textHash: string; briefVersion: 'brief-v1'; parseVersion: string | null; safetyRevision?: number;
   language: 'ar' | 'en' | 'mixed'; title: string; employerName: string | null; confidential: boolean;
   roleIds: string[]; track: string | null; subjectInstruction: string | null;
   requestedFields: { kind: 'expected_salary' | 'current_salary' | 'notice_period' | 'code' | 'other'; label: string; value: string | null }[];
@@ -140,7 +142,8 @@ function currentMetadata(brief: JobBrief, post: Posting): JobBrief {
     roleIds, track: post.track ?? null, keywords: jobKeywords(post.title, post.description, roleIds) };
 }
 const cacheValid = (brief: JobBrief | undefined, textHash: string) => brief?.textHash === textHash
-  && brief.briefVersion === BRIEF_VERSION && brief.parseVersion === SANAD_PARSE_PROMPT_VERSION;
+  && brief.briefVersion === BRIEF_VERSION && brief.parseVersion === SANAD_PARSE_PROMPT_VERSION
+  && brief.safetyRevision === BRIEF_SAFETY_REVISION;
 const retryDue = (data: FirebaseFirestore.DocumentData | undefined, nowMs: number) =>
   nowMs - (data?.updatedAtMs ?? 0) >= 30 * 60_000
   && (data?.parseAttemptDay !== Math.floor(nowMs / 86_400_000) || (data?.parseAttempts ?? 0) < 3);
@@ -178,7 +181,7 @@ export async function buildJobBrief(deps: BriefDeps, postingId: string, { nowMs 
       requestedFields: result.parsed?.requestedFields ?? [] }, post.description, flags);
     const role = post.roleId && Object.hasOwn(SANAD_ROLES, post.roleId) ? post.roleId : classifyRole(post.title);
     const roleIds = role ? [role] : [];
-    const brief: JobBrief = { postingId, textHash, briefVersion: BRIEF_VERSION,
+    const brief: JobBrief = { postingId, textHash, briefVersion: BRIEF_VERSION, safetyRevision: BRIEF_SAFETY_REVISION,
       parseVersion: result.promptVersion, language: detectJobLanguage(`${post.title}\n${post.description}`),
       title: post.title, employerName: post.confidential ? null : post.employerName ?? null,
       confidential: post.confidential ?? false, roleIds, track: post.track ?? null, subjectInstruction, requestedFields,

@@ -67,6 +67,8 @@ async function main() {
     assert.equal(sale.packageId, req.planId); assert.equal(sale.finalAmount, 1234);
     assert.equal(sale.paymentStatus, 'paid'); assert.equal(sale.createdBy, op.uid);
     assert.equal(sale.sanad.activationId, first.activationId); assert.equal(sale.sanad.track, 'engineering');
+    assert.equal(await (await import('../sanad/plans/returning')).returningBuyerEligible(db, undefined,
+      req.gateway!.conversationId, Date.now() + 1), true, 'a stored paid Sanad sale is eligibility evidence without a subscription ledger');
     assert.equal(sale.channel, 'gateway'); assert.equal(sale.discount, 0); assert.equal(sale.originalPrice, 1234);
     assert.equal(sale.clientPhone, '201000000001'); assert.equal(sale.clientName, 'عميل الاختبار');
     assert.deepEqual((await db.doc(`sanad_activations/${first.activationId}`).get()).data()?.approvedBy,
@@ -161,7 +163,9 @@ async function main() {
 
     // Admin approval consumes the request once and preserves seller/commission and Purchase identity.
     const approvedAtMs = nowMs + 60_000;
+    const approvalStarted = Date.now();
     const approved = await reviewActivation(deps, manualId, { decision: 'approve', by: op, nowMs: approvedAtMs }); done(approved);
+    const approvalElapsedMs = Date.now() - approvalStarted;
     assert.equal(approved.activationId, manualId); assert.equal(approved.saleId, `sanad_${manualId}`);
     const approvedSales = await sales(manual); assert.equal(approvedSales.size, 1);
     assert.equal(approvedSales.docs[0].data().createdBy, moderator.uid);
@@ -169,12 +173,16 @@ async function main() {
     assert.deepEqual(approvedSales.docs[0].data().sanad.approvedBy, { uid: op.uid, name: op.name, atMs: approvedAtMs });
     assert.equal((await sub(manual)).periods.length, 1);
     assert.equal((await sub(manual)).pendingActivationAwaiting, false);
-    assert.equal((await sub(manual)).periods[0].startMs, approvedAtMs);
+    const paidPeriod = (await sub(manual)).periods[0];
+    assert(paidPeriod.startMs >= approvedAtMs && paidPeriod.startMs <= approvedAtMs + approvalElapsedMs,
+      'D4-05 anchors entitlement to completion on the approval call clock');
+    assert.equal(paidPeriod.endMs - paidPeriod.startMs, 30 * 86_400_000);
     assert.equal(await held(), beforeManualSeats + 1); assert.equal(blockedPurchases, beforeManualPurchases + 1);
     done(await reviewActivation(deps, manualId, { decision: 'approve', by: op, nowMs: approvedAtMs + 1 }));
     done(await activateSanad(manualDeps, manual));
     done(await resumeActivation(manualDeps, manualId, { nowMs: approvedAtMs + 2, recordSale: manualDeps.recordSale }));
     assert.equal((await sales(manual)).size, 1); assert.equal((await sub(manual)).periods.length, 1);
+    assert.equal((await sub(manual)).periods[0].startMs, paidPeriod.startMs, 'replays preserve the completion anchor');
     assert.equal(await held(), beforeManualSeats + 1); assert.equal(blockedPurchases, beforeManualPurchases + 1);
 
     // Rejection abandons only this request, releases no seats and can never create a sale.

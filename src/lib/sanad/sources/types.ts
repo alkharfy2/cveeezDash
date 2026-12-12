@@ -1,5 +1,5 @@
 /** A job posting as a source gave it, before any normalisation (B2/B7). Public data only. */
-export type SanadSource = 'jsearch' | 'serpapi' | 'telegram' | 'apify' | 'wuzzuf' | 'bayt' | 'tanqeeb' | 'linkedin' | 'indeed' | 'forward';
+export type SanadSource = 'jsearch' | 'serpapi' | 'telegram' | 'apify' | 'wuzzuf' | 'bayt' | 'tanqeeb' | 'forward';
 
 export interface RawPosting {
   /** Public image transcription: any extracted email always requires customer approval. */
@@ -7,13 +7,15 @@ export interface RawPosting {
   source: SanadSource;
   /** The source's own id — unique per source (B3: `sanad_postings` is keyed on source + this). */
   sourceJobId: string;
+  /** Original allowlisted detail URL, retained for bounded source revalidation. */
+  sourceUrl?: string | null;
   /** When WE saw it. Relative ages are anchored here and never re-anchored (B4). */
   observedAtMs: number;
   title: string;
   employerName: string | null;
   /** The employer's website as the source reports it. A fake post controls this too (review W2). */
   employerWebsite: string | null;
-  /** Where the source found it (Wuzzuf, LinkedIn, a Telegram channel…). */
+  /** Where the authorised feed found it (publisher metadata, not a collector). */
   publisher: string | null;
   locationText: string | null;
   description: string;

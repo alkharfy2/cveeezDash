@@ -127,6 +127,17 @@ async function main() {
       assert.deepEqual(Object.keys(item).sort(), ['rank', 'vacancyId', 'titleAr', 'employerAr', 'placeAr', 'fresh', 'channel', 'reasonsAr', 'contact'].sort());
     }
 
+    await db.doc(`${COL.vacancies}/vacancy_0`).update({ title: 'عنوان '.repeat(1000) });
+    await db.doc(`${COL.postings}/posting_0`).update({ employerName: 'شركة '.repeat(1000) });
+    const bounded = (await buildFreePreview(deps, profile)).items.find(item => item.vacancyId === 'vacancy_0')!;
+    assert(bounded.titleAr.length <= 140); assert(bounded.employerAr!.length <= 100);
+    await db.doc(`${COL.vacancies}/vacancy_0`).update({ 'members.unsafe': { disposition: 'drop' } });
+    await db.doc(`${COL.postings}/unsafe`).set({ disposition: 'drop', flags: ['fee_request'], applyEmail: 'hr0@synthetic.test' });
+    const conflict = await buildFreePreview(deps, profile);
+    assert(!conflict.items.some(item => item.vacancyId === 'vacancy_0'), 'legacy same-route fee evidence blocks preview');
+    await db.doc(`${COL.postings}/unsafe`).update({ applyEmail: 'unrelated@synthetic.test' });
+    assert((await buildFreePreview(deps, profile)).items.some(item => item.vacancyId === 'vacancy_0'));
+
     // Real vacancy ids are hex hashes: 7 digits in a row inside the id must not read as a phone number.
     await clearVacancies();
     const hexId = 'ab1234567890cdef1234567890ab_1';

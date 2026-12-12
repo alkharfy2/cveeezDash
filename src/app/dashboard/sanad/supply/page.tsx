@@ -12,7 +12,6 @@ import { apiFetch } from '@/lib/api-client';
 import type { MatchPreviewReport } from '@/lib/sanad/match/preview-report';
 import { ROLE_LABEL_AR } from '@/lib/sanad/match/reasons';
 import { TelegramChannels } from './telegram-channels';
-import type { BoardsSummary } from '@/lib/sanad/jobs/collect-boards';
 import type { TanqeebSummary } from '@/lib/sanad/jobs/collect-tanqeeb';
 import type { TelegramOcrResult } from '@/lib/sanad/jobs/telegram-ocr';
 
@@ -26,9 +25,6 @@ interface TanqeebStatus {
 interface TelegramOcrStatus {
   enabled: boolean; lastRunAtMs: number | null; summary: TelegramOcrResult['summary'] | null;
   stoppedBy: TelegramOcrResult['stoppedBy'];
-}
-interface BoardsStatus {
-  enabled: boolean; linkedinEnabled: boolean; indeedEnabled: boolean; lastRunAtMs: number | null; summary: BoardsSummary | null;
 }
 interface Report {
   generatedAtMs: number;
@@ -118,7 +114,7 @@ function BucketTable({ title, data }: { title: string; data: Record<string, Buck
 }
 
 export default function SanadSupplyPage() {
-  const [data, setData] = useState<{ report: Report; postings: Posting[]; apify: ApifyStatus; tanqeeb: TanqeebStatus; boards: BoardsStatus; telegramOcr: TelegramOcrStatus } | null>(null);
+  const [data, setData] = useState<{ report: Report; postings: Posting[]; apify: ApifyStatus; tanqeeb: TanqeebStatus; telegramOcr: TelegramOcrStatus } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -129,7 +125,7 @@ export default function SanadSupplyPage() {
       const res = await apiFetch('/api/sanad/supply-report');
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-      setData({ report: body.report, postings: body.postings, apify: body.apify, tanqeeb: body.tanqeeb, boards: body.boards, telegramOcr: body.telegramOcr });
+      setData({ report: body.report, postings: body.postings, apify: body.apify, tanqeeb: body.tanqeeb, telegramOcr: body.telegramOcr });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -207,21 +203,6 @@ export default function SanadSupplyPage() {
       setTanqeebNote('فشل التشغيل، جرّب تاني بعد شوية');
     } finally { setTanqeebRunning(false); }
   };
-  const [boardsRunning, setBoardsRunning] = useState(false);
-  const [boardsNote, setBoardsNote] = useState<string | null>(null);
-  const runBoardsNow = async () => {
-    setBoardsRunning(true);
-    setBoardsNote('بيجمّع… ممكن ياخد لحد 7 دقايق');
-    try {
-      const res = await apiFetch('/api/sanad/collect-now?source=boards', { method: 'POST' });
-      const body = await res.json();
-      if (!res.ok) throw new Error('collection_failed');
-      setBoardsNote(body.skipped ? `متشغّلش: ${SKIP[body.skipped] ?? body.skipped}`
-        : `${(body.summary?.linkedin?.newPostings ?? 0) + (body.summary?.indeed?.newPostings ?? 0)} وظيفة جديدة`);
-      await load();
-    } catch { setBoardsNote('فشل التشغيل، جرّب تاني بعد شوية'); }
-    finally { setBoardsRunning(false); }
-  };
   const [matchPreview, setMatchPreview] = useState<MatchPreviewReport | null>(null);
   const [matchLoading, setMatchLoading] = useState(false);
   const [matchError, setMatchError] = useState<string | null>(null);
@@ -267,26 +248,7 @@ export default function SanadSupplyPage() {
           {apifyNote && <span className="text-muted-foreground">{apifyNote}</span>}
         </CardContent>
       </Card>}
-      {data?.boards && <Card>
-        <CardHeader><CardTitle>LinkedIn وIndeed — تجميع مباشر مجاني</CardTitle></CardHeader>
-        <CardContent className="flex flex-wrap items-center gap-3 text-sm">
-          <span>آخر تشغيل: {data.boards.lastRunAtMs ? new Date(data.boards.lastRunAtMs).toLocaleString('ar-EG-u-nu-latn') : 'لسه'}</span>
-          {(['linkedin', 'indeed'] as const).map(site => {
-            const s = data.boards.summary?.[site];
-            const enabled = site === 'linkedin' ? data.boards.linkedinEnabled : data.boards.indeedEnabled;
-            return <div key={site} className="w-full flex flex-wrap gap-3">
-              <Badge variant="outline">{LABEL[site]}: {enabled ? 'شغّال' : 'مقفول'}</Badge>
-              {s && <>
-                <span>{s.queries} بحث · {s.cards} إعلان · {s.fresh} حديث · {s.alreadyStored} متخزّن · {s.details} تفاصيل · {s.postings} اتخزّن</span>
-                <span>{s.newPostings} وظيفة جديدة · {s.withEmail} ببريد</span>
-                {s.errors.length > 0 && <span className="text-destructive">{s.errors.join(' · ')}</span>}
-              </>}
-            </div>;
-          })}
-          <Button size="sm" onClick={() => void runBoardsNow()} disabled={boardsRunning || !data.boards.enabled}>{boardsRunning ? 'بيجمّع…' : 'شغّل دلوقتي'}</Button>
-          {boardsNote && <span className="text-muted-foreground">{boardsNote}</span>}
-        </CardContent>
-      </Card>}
+
 
       {data?.tanqeeb && <Card>
         <CardContent className="flex flex-wrap items-center gap-3 pt-4 text-sm">

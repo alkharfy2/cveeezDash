@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
 import assert from 'node:assert/strict';
 import { memoryCvDb } from './sanad-cv-model-fakes';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
@@ -274,22 +275,24 @@ async function main() {
   const stuckDb = memoryCvDb({ 'sanad_cv_masters/stuck-waw': {
     current: stuckMaster.master, subjectId: 'synthetic-subject', translations: { en: stuckTranslation },
   } });
-  const unusedProvider = fakeProvider({ clauses: [] });
+  const unusedProvider = fakeProvider((req: SanadStructuredRequest<unknown>) => syntheticFidelityVerdicts(req) ?? { clauses: [] });
   const stuckArgs = { convId: 'stuck-waw', lang: 'en' as const };
   const rechecked = await ensureMasterTranslation({ db: stuckDb.db, providers: [unusedProvider], clock: () => 200 }, stuckArgs);
   assert.deepEqual(rechecked, { approved: true, outcome: 'auto_approved_recheck' }, 'storedPendingNewSkillRecheck');
   const unstuckDoc = stuckDb.docs.get('sanad_cv_masters/stuck-waw') as unknown as MasterDoc;
   const unstuck = unstuckDoc.translations!.en!;
   assert.equal(unstuck.status, 'approved');
-  assert.deepEqual(unstuck.clauses[stuckSummaryId], { text: gluedSkillClauses[0].target, checks: [] });
+  assert.equal(unstuck.clauses[stuckSummaryId].text, gluedSkillClauses[0].target);
+  assert.deepEqual(unstuck.clauses[stuckSummaryId].checks, []);
+  assert(unstuck.clauses[stuckSummaryId].fidelity);
   assert.equal(unstuck.reviewedBy, SANAD_AUTO_TRANSLATION_REVIEWER);
   assert.equal(unstuck.reviewedAtMs, 200);
   assert.deepEqual(translationRepairAttempts(unstuck), [{ atMs: 101, provider: null }], 'legacy attempt history survives a successful recheck');
   assert.equal(approvedMasterTranslations(unstuckDoc, 'en')[stuckSummaryId].text, gluedSkillClauses[0].target);
   assert.deepEqual(await ensureMasterTranslation({ db: stuckDb.db, providers: [unusedProvider] }, stuckArgs),
     { approved: true, outcome: 'existing_approved' }, 'approved recheck is idempotent');
-  assert.equal(unusedProvider.calls.length, 0, 'stored pending recheck needs no translation or repair call');
-  console.log('✓ storedPendingNewSkillRecheck: stale new_skill auto-approved despite a spent repair, no model calls');
+  assert.equal(unusedProvider.calls.length, 1, 'stored pending recheck performs one semantic review without translation or repair');
+  console.log('✓ storedPendingNewSkillRecheck: stale new_skill auto-approved despite a spent repair, one semantic review');
   console.log(`✓ translation: ${bad.length} planted failures, 0 misses; ${clean.length} clean translations; reviews, edits, stale hashes and cache`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

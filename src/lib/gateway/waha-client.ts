@@ -1,6 +1,6 @@
 import { gatewayDedupKey } from './normalize';
 import { gatewayMessageIsPrivate } from './privacy';
-import { normalizeReachoutTimelock, persistReachoutTimelock, reachoutHoldUntil, wahaSendError } from './waha-timelock';
+import { normalizeReachoutTimelock, persistReachoutTimelock, persistSendEnforcement, reachoutHoldUntil, wahaSendError } from './waha-timelock';
 // WAHA REST helpers for the gateway: @lid→phone resolution (persistent cache) and
 // server-side media download → R2. Phase-0 review H1/H5.
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -422,6 +422,16 @@ export async function wahaSessionApi(method: 'GET' | 'POST' | 'PUT' | 'DELETE', 
   return { ok: res.ok, status: res.status, data };
 }
 
+/** Rejections also halt the shared sales/AI/campaign/follow-up number health. */
+async function enforcedSendError(session: string, endpoint: string, status: number, detail: string): Promise<Error> {
+  const error = wahaSendError(endpoint, status, detail);
+  if ('providerCode' in error && (error.providerCode === 463 || error.providerCode === 475)) {
+    try { await persistSendEnforcement(getAdminDb(), session, error, Date.now()); }
+    catch { console.error('[waha] enforcement persistence deferred'); }
+  }
+  return error;
+}
+
 /**
  * Human-paced text send (anti-ban §8.2): sendSeen → startTyping → short jittered delay →
  * sendText → stopTyping. Returns WAHA's message id (or null). Modest delay so the moderator's
@@ -432,15 +442,15 @@ export async function sendWahaText(session: string, phone: string, text: string)
 }
 
 export function sendWahaTextGuarded(session: string, address: string, text: string,
-  beforeSend: () => Promise<boolean>): Promise<string | null | { aborted: true }> {
-  return sendWahaTextImpl(session, address, text, beforeSend);
+  beforeSend: () => Promise<boolean>, enforcementScope: 'shared' | 'sanad' = 'shared'): Promise<string | null | { aborted: true }> {
+  return sendWahaTextImpl(session, address, text, beforeSend, enforcementScope);
 }
 
 async function sendWahaTextImpl(session: string, phone: string, text: string): Promise<string | null>;
 async function sendWahaTextImpl(session: string, phone: string, text: string,
-  beforeSend: () => Promise<boolean>): Promise<string | null | { aborted: true }>;
+  beforeSend: () => Promise<boolean>, enforcementScope?: 'shared' | 'sanad'): Promise<string | null | { aborted: true }>;
 async function sendWahaTextImpl(session: string, phone: string, text: string,
-  beforeSend?: () => Promise<boolean>): Promise<string | null | { aborted: true }> {
+  beforeSend?: () => Promise<boolean>, enforcementScope: 'shared' | 'sanad' = 'shared'): Promise<string | null | { aborted: true }> {
   const chatId = toWahaChatId(phone);
   // Non-fatal presence hints — short timeouts so worst-case total stays under the route's maxDuration.
   // Fired CONCURRENTLY: they are independent signals, and awaiting them in series paid two full
@@ -466,7 +476,8 @@ async function sendWahaTextImpl(session: string, phone: string, text: string,
     if (!res.ok) {
       let detail = '';
       try { detail = await res.text(); } catch { /* body unreadable */ }
-      throw wahaSendError('sendText', res.status, detail);
+      throw enforcementScope === 'sanad' ? wahaSendError('sendText', res.status, detail)
+        : await enforcedSendError(session, 'sendText', res.status, detail);
     }
     try {
       const data = (await res.json()) as { id?: { _serialized?: string } | string };
@@ -513,7 +524,7 @@ export async function sendWahaMedia(
   if (!res.ok) {
     let detail = '';
     try { detail = await res.text(); } catch { /* body unreadable */ }
-    throw wahaSendError(endpoint, res.status, detail);
+    throw await enforcedSendError(session, endpoint, res.status, detail);
   }
   let messageId: string | null = null;
   try {

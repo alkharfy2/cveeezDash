@@ -221,14 +221,16 @@ export default function GatewayNumbersPage() {
     } catch { setMsg('تعذّر الاتصال بالخادم.'); }
   };
 
+  const [webhookSession, setWebhookSession] = useState('');
+
   // Re-push webhook config to existing sessions (adds message.any → captures phone-sent replies).
-  const refreshWebhook = async () => {
+  const refreshWebhook = async (name: string) => {
     setMsg('جارٍ تحديث الويبهوك…');
     try {
-      const res = await apiFetch('/api/waha/sessions/refresh-webhook', { method: 'POST' });
+      const res = await apiFetch('/api/waha/sessions/refresh-webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
       const d = await res.json().catch(() => ({}));
       setMsg(res.ok
-        ? `تم تحديث الويبهوك ✅ (${Object.keys(d.results || {}).length} رقم) — دلوقتي الرسايل اللي بتتبعت من التليفون هتظهر`
+        ? (d.results?.[name] === 'unchanged' ? 'الويبهوك مضبوط بالفعل — مفيش إعادة تشغيل.' : 'تم تحديث ويبهوك الرقم المختار ✅')
         : (d.error || 'فشل تحديث الويبهوك'));
     } catch { setMsg('تعذّر الاتصال بالخادم.'); }
   };
@@ -288,7 +290,12 @@ export default function GatewayNumbersPage() {
                 {restarting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4 ms-1" />}
                 إعادة تشغيل البوابة
               </Button>
-              <Button className="border-border bg-surface text-text" variant="outline" size="sm" onClick={refreshWebhook} disabled={loading || restarting} title="لالتقاط الرسايل اللي بتتبعت من التليفون مباشرة">
+              <select aria-label="رقم تحديث الويبهوك" className="rounded-md border bg-surface p-1 text-sm" value={webhookSession}
+                onChange={e => setWebhookSession(e.target.value)} disabled={loading || restarting}>
+                <option value="">اختار رقم لتحديث الويبهوك</option>
+                {sessions.map(s => <option key={s.name} value={s.name}>{s.label || s.name}</option>)}
+              </select>
+              <Button className="border-border bg-surface text-text" variant="outline" size="sm" onClick={() => void refreshWebhook(webhookSession)} disabled={!webhookSession || loading || restarting} title="لالتقاط الرسايل اللي بتتبعت من التليفون مباشرة">
                 تحديث الويبهوك
               </Button>
               <Button className="border-border bg-surface text-text" variant="outline" size="sm" onClick={load} disabled={loading || restarting}>

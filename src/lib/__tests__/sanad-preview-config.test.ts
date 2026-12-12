@@ -35,10 +35,22 @@ async function main() {
     },
   } as unknown as Firestore;
 
-  // Missing config uses defaults; malformed stored ceilings visibly flag fallback.
+  // Only missing config gets sellable defaults; invalid existing config blocks sales (D4-08).
   assert.deepEqual(await readSanadPlansWithStatus(db), { valid: true, defaultsUsed: true, config: DEFAULT_SANAD_PLANS });
+  const blockedConfig = { ...DEFAULT_SANAD_PLANS, plans: DEFAULT_SANAD_PLANS.plans.map(plan => ({ ...plan, active: false })) };
   stored = { ...DEFAULT_SANAD_PLANS, freePreview: { maxExtractionAttempts: -1 } };
-  assert.deepEqual(await readSanadPlansWithStatus(db), { valid: false, defaultsUsed: true, config: DEFAULT_SANAD_PLANS });
+  assert.deepEqual(await readSanadPlansWithStatus(db), { valid: false, defaultsUsed: false, config: blockedConfig });
+
+  // Broken pricing still supplies safe free-preview limits through the real funnel services.
+  stored = { ...DEFAULT_SANAD_PLANS, plans: 'invalid' };
+  assert.deepEqual(await readSanadPlansWithStatus(db), { valid: false, defaultsUsed: false, config: blockedConfig });
+  const fallback = buildFunnelServices({ db, env: { NODE_ENV: 'test' }, nowMs: Date.parse('2026-11-22'),
+    convId: 'conversation_fallback_1234', numberHash: 'number_fallback_123456', subjectId: 'subject_test',
+    blobStore: memoryBlobStore(), moderatorActive: async () => true, search: null });
+  assert.equal(await fallback.priceTextAr('engineering'), null, 'invalid config offers no sellable defaults');
+  assert.deepEqual(await fallback.claimExtraction({ replacement: false }), { ok: true });
+  assert.deepEqual(await fallback.claimExtraction({ replacement: true }), { ok: true });
+  assert.deepEqual(await fallback.claimExtraction({ replacement: false }), { ok: false, reason: 'attempts' });
   const config = structuredClone(DEFAULT_SANAD_PLANS);
   config.freePreview = { maxExtractionAttempts: 4, maxReplacementUploads: 2,
     llmMonthlyMicroUsd: 0, jsearchMonthlyRequests: 0 };

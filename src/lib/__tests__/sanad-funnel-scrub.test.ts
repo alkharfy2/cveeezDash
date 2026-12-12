@@ -1,6 +1,8 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { containsContact, scrubContacts } from '../sanad/funnel/scrub';
+import { previewMessageAr } from '../sanad/funnel/copy';
+import type { PreviewResult } from '../sanad/funnel/types';
 import { sanadLog } from '../sanad/redact';
 
 const contacts = [
@@ -57,3 +59,18 @@ for (const host of ['careers.acme.finance', 'jobs.company.co.uk', 'careers.acme.
   assert.equal(scrubContacts(`مهندس مدني - ${host}`), 'مهندس مدني', host);
 }
 sanadLog.info('test', 'Contact leakage and ordinary-title tables passed');
+
+// Deliberately impossible synthetic contact digits, in Latin and Arabic forms.
+for (const sep of ['/', '_', ',', '،']) for (const digits of [['0999', '000', '0000'], ['٠٩٩٩', '٠٠٠', '٠٠٠٠']]) {
+  const contact = digits.join(sep);
+  assert.equal(scrubContacts(`محاسب ${contact}`), 'محاسب');
+  assert.equal(containsContact(contact), true);
+}
+assert.equal(scrubContacts('موعد 2026/11/22'), 'موعد 2026/11/22');
+assert.equal(scrubContacts('0999/00/00'), '', 'invalid dates do not create a separator bypass');
+const oversized: PreviewResult = { status: 'shown', cacheOnly: true, searchedPairs: 0, items: Array.from({ length: 3 }, (_, i) => ({
+  rank: i + 1, vacancyId: `v${i}`, titleAr: 'عنوان '.repeat(2000), employerAr: 'شركة '.repeat(2000), placeAr: 'مكان '.repeat(2000),
+  fresh: true, channel: 'kit', reasonsAr: ['سبب '.repeat(2000)], contact: { kind: 'url', value: 'https://synthetic.test/' + 'x'.repeat(4000) },
+})) };
+assert(previewMessageAr(oversized).length <= 3500);
+assert(!previewMessageAr(oversized).includes('https://'), 'oversized routes are omitted intact');

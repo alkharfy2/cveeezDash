@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore, type DocumentData } from 'firebase-admin/firestore';
 import { dispatchSanadOutbox, type DispatchDeps } from '../sanad/gateway/dispatch';
-import { activateSanad, type ActivationRequest } from '../sanad/plans/activate';
+import { activateSanad, type ActivationRequest, type SaleInput } from '../sanad/plans/activate';
 import { DEFAULT_SANAD_PLANS } from '../sanad/plans/config';
 import { conversationIdFor } from '../sanad/funnel/ids';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
@@ -187,13 +187,19 @@ async function main() {
   await scenario('dogfood activation is forced test with no sale, seat or guarantee; empty env preserves live activation', async db => {
     const env = { ...baseEnv }, blobStore = memoryBlobStore(); let sales = 0;
     await db.doc('sanad_config/plans').set(DEFAULT_SANAD_PLANS);
-    const deps = { db, env, runtime: live, blobStore, recordSale: async (s: { saleId: string }) => { sales++; return { saleId: s.saleId }; } };
+    const deps = { db, env, runtime: live, blobStore, recordSale: async (s: SaleInput) => {
+      sales++;
+      await db.doc(`sales/${s.saleId}`).set({ sanad: { activationId: s.activationId, planId: s.plan.id },
+        packageId: s.plan.id, finalAmount: s.priceEgp, paymentStatus: 'paid', currency: 'EGP',
+        conversationId: s.gatewayConversationId });
+      return { saleId: s.saleId };
+    } };
     async function activate(id: string, test: boolean) {
       const gateway = { conversationId: id, session: env.SANAD_GATEWAY_SESSIONS, chatKey: id, numberKey: `gw:${phone}` };
       await db.doc(`gateway_conversations/${id}`).set({ channelNumberId: gateway.session, clientPhone: phone, sanad: { owner: 'human', seq: 1 } });
       const req: ActivationRequest = { transport: 'gateway', convId: conversationIdFor('gateway', id, env), gateway,
         activationKey: randomUUID(), planId: 'sanad_eng_30d', paymentMethod: 'other', by: { uid: 'staff', name: null }, test, nowMs, isAdmin: true };
-      const result = await activateSanad(deps, req); assert.equal(result.status, 'done');
+      const result = await activateSanad(deps, req); assert.equal(result.status, 'done', JSON.stringify(result));
       const sub = (await db.doc(`sanad_subscriptions/${req.convId}`).get()).data()!;
       const a = (await db.collection('sanad_activations').where('convId', '==', req.convId).get()).docs[0].data();
       return { sub, a };

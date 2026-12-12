@@ -8,6 +8,7 @@ import { GatewayActionError } from '@/lib/sanad/gateway/actions';
 import { inventoryStep, setGatewayMode } from '@/lib/sanad/gateway/inventory';
 import { wahaChatOverviewPage, wahaLidsPage } from '@/lib/gateway/waha-client';
 import type { Query } from 'firebase-admin/firestore';
+import { reconcileGatewayWebhook } from '@/lib/gateway/session-webhooks';
 import { sanadLog } from '@/lib/sanad/redact';
 
 export const dynamic = 'force-dynamic';
@@ -64,6 +65,10 @@ export async function POST(request: NextRequest) {
     }
     if (body.action !== 'set_mode' || !['off', 'transfer_only', 'live'].includes(body.mode)) {
       throw new GatewayActionError('invalid_action', 400);
+    }
+    if (body.mode !== 'off') {
+      try { await reconcileGatewayWebhook(body.session); }
+      catch { throw new GatewayActionError('webhook_refresh_failed', 502); }
     }
     await setGatewayMode(db, body.session, body.mode, op.uid, () => readSanadRuntimeFresh(process.env, db));
     return NextResponse.json({ ok: true });

@@ -235,6 +235,11 @@ export async function checkMx(domain: string, deps: MxDeps = {}): Promise<MxResu
 // "bank deposits" as duties. Each pattern needs an applicant-pays context.
 const AR_PREFIX = '(?:[وبل]?ال|[وبل])?';
 const MONEY_PATTERNS: { re: RegExp; label: string }[] = [
+  { re: / (?:ابعت|ارسل|مطلوب تحويل) (?:مبلغ )?\d+(?: \d+)* (?:جنيه|egp)(?= )/g, label: 'دفع مبلغ' },
+  // «حول» also means about/around: require an explicit fee or transfer destination.
+  { re: / حول (?:مبلغ )?\d+(?: \d+)* (?:جنيه|egp)(?= (?:رسوم|مصاريف|للتقديم|للتسجيل|علي (?:الرقم|رقم|حساب)|الي (?:الرقم|رقم|حساب)) )/g, label: 'دفع مبلغ' },
+  { re: / (?:ال)?عموله (?:شهر|شهرين|نسبه) من (?:ال)?(?:مرتب|راتب)(?= )/g, label: 'عمولة' },
+  { re: / (?:ال)?تامين (?:مسترد|قابل للاسترداد)(?= )/g, label: 'تأمين' },
   { re: new RegExp(` ${AR_PREFIX}رسوم (?:ال)?(?:تقديم|تسجيل|اشتراك|تدريب|كورس|دوره|معدات|زي|يونيفورم|طقم|كيت|اداريه|كشف|ملف|انضمام|مقابله|رمزيه|استلام)`, 'g'), label: 'رسوم' },
   { re: new RegExp(` ${AR_PREFIX}مصاريف (?:ال)?(?:تدريب|ملف|اداريه|تسجيل|اشتراك|كورس|كشف|تقديم)`, 'g'), label: 'مصاريف' },
   { re: / (?:ادفع|يدفع|تدفع|دفع|سداد|تحويل) (?:مبلغ|(?:ال)?رسوم|(?:ال)?اشتراك|تامين)/g, label: 'دفع مبلغ' },
@@ -253,7 +258,7 @@ const MONEY_PATTERNS: { re: RegExp; label: string }[] = [
   { re: /^ تدفع (?:ال)?عموله (?:للمكتب )?(?:عند التقديم|قبل (?:التعيين|التوظيف))(?= )/g, label: 'عمولة' },
   { re: / (?:ال)?عموله (?:\d+ (?:جنيه )?)?(?:مقدم(?:ا)?|قبل (?:التعيين|التوظيف)|يدفعها المتقدم)(?= )/g, label: 'عمولة' },
   { re: / (?:registration|application|training|course|processing|admin|administrative|joining|interview|onboarding|equipment|uniform|starter kit) fees?(?: |$)/g, label: 'fee' },
-  { re: / (?:سعر|تكلفه|ثمن) (?:ال)?(?:كورس|دوره|تدريب|زي|يونيفورم|طقم|كيت)(?= )/g, label: 'تكلفة' },
+  { re: / (?:سعر|تكلفه|ثمن|تمن) (?:ال)?(?:كورس|دوره|تدريب|زي|يونيفورم|طقم|كيت)(?= )/g, label: 'تكلفة' },
   { re: / (?:ادفع|هتدفع|عليك دفع|مطلوب دفع) (?:تكلفه|ثمن|سعر) (?:ال)?(?:معدات|جهاز|موبايل|شريحه)(?= )/g, label: 'تكلفة' },
   // Buying equipment as a duty or supplying it as an employer is not an applicant purchase.
   { re: / (?:اشتري|عليك شرا|مطلوب شرا|لازم تشتري) (?:ال)?(?:معدات|زي|يونيفورم|طقم|كيت|جهاز|لابتوب|موبايل|شريحه)(?= )/g, label: 'شراء' },
@@ -321,11 +326,12 @@ export function detectMoneyRequest(rawText: string): MoneyRequestResult {
         const start = m.index ?? 0;
         const before = t.slice(0, start).trim().split(' ').filter(Boolean);
         const after = t.slice(start + m[0].length).trim().split(' ').filter(Boolean);
+        if (['عمولة', 'تأمين'].includes(label) && /(?:الشركه (?:بتدفع|تدفع|بتوفر|توفر)|(?:تدفع|بتدفع) الشركه|ندفع|بندفع)$/.test(before.join(' '))) continue;
         // A quoted course/uniform price can be an employer-funded benefit.
         if (label === 'تكلفة' && (/(?:الشركه|صاحب العمل) (?:بتتحمل|تتحمل|بتدفع|تدفع|يسدد|بيسدد)$/.test(before.join(' '))
           || /^(?:علي (?:حساب |نفقه )?(?:الشركه|صاحب العمل)|تتحمله الشركه)/.test(after.join(' ')))) continue;
         // Cost nouns can follow a negated payment verb: «لا تدفع تكلفة الدورة».
-        const negationBefore = label === 'تكلفة' && /^(?:ادفع|هتدفع|تدفع)$/.test(before[before.length - 1] ?? '')
+        const negationBefore = ['تكلفة', 'عمولة', 'تأمين'].includes(label) && /^(?:ادفع|هتدفع|تدفع|دفع)$/.test(before[before.length - 1] ?? '')
           ? before.slice(0, -1) : before;
         if (negatedBefore(negationBefore) || negatedAfter(after)) continue;
         matches.add(label);

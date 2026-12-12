@@ -13,10 +13,11 @@ import { activationEligibility } from '@/lib/sanad/gateway/action-rules';
 import { GatewayActionError } from '@/lib/sanad/gateway/actions';
 import { gatewayIdentity } from '@/lib/sanad/gateway/identity';
 import { conversationIdFor } from '@/lib/sanad/funnel/ids';
-import { readSanadPlans } from '@/lib/sanad/plans/config';
+import { readSanadPlansWithStatus } from '@/lib/sanad/plans/config';
 import { activateSanad, resumeActivation, type Activation, type ActivationResult } from '@/lib/sanad/plans/activate';
 import { activePlans, subscriptionSummary } from '@/lib/sanad/plans/presentation';
 import { addToWaitlist, removeFromWaitlist, seatUsage, subscriptionRef } from '@/lib/sanad/plans/store';
+import { returningBuyerEligible } from '@/lib/sanad/plans/returning';
 import type { Subscription } from '@/lib/sanad/plans/types';
 
 export const dynamic = 'force-dynamic';
@@ -61,16 +62,18 @@ export async function GET(request: NextRequest) {
     const convId = conversationIdFor('gateway', gatewayIdentity(ctx.conversationId, ctx.conversation).chatKey);
     const profileId = ctx.conversation.sanad?.convId;
     const [config, seats, subDoc, profile, wait] = await Promise.all([
-      readSanadPlans(ctx.db), seatUsage(ctx.db), subscriptionRef(ctx.db, convId).get(),
+      readSanadPlansWithStatus(ctx.db), seatUsage(ctx.db), subscriptionRef(ctx.db, convId).get(),
       typeof profileId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(profileId)
         ? ctx.db.doc(`sanad_conversations/${profileId}`).get() : null,
       ctx.db.doc(`sanad_waitlist/${convId}`).get(),
     ]);
     const sub = subDoc.data() as Subscription | undefined;
+    const returningEligible = await returningBuyerEligible(ctx.db, sub, ctx.conversationId, Date.now());
     const pending = sub?.pendingActivationId ? (await ctx.db.doc(`sanad_activations/${sub.pendingActivationId}`).get()).data() as Activation | undefined : null;
     return NextResponse.json({ eligible: e.eligible, ...(e.reasonIfNot ? { reasonIfNot: e.reasonIfNot } : {}),
       // Same rule as activateSanad: dogfood forces test, so the dialog must not ask staff to attest a payment.
-      test: e.runtime.dryRun || dogfoodMode(), plans: activePlans(config, e.runtime.dryRun || dogfoodMode()), seats, subscription: subscriptionSummary(sub),
+      test: e.runtime.dryRun || dogfoodMode(), plans: activePlans(config.config, e.runtime.dryRun || dogfoodMode(), returningEligible),
+      plansReason: !config.valid ? 'plans_config_invalid' : !returningEligible ? 'returning_not_eligible' : null, seats, subscription: subscriptionSummary(sub),
       profileTrack: profile?.data()?.state?.profile?.track ?? null, waitlisted: wait.data()?.status === 'waiting',
       activationNotice: sub?.activationNotice ?? null,
       pendingActivation: pending && !['done', 'abandoned'].includes(pending.status)

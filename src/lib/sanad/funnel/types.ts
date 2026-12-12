@@ -344,7 +344,8 @@ export interface HandoffEvent {
 }
 
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
-export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string } | ({ kind: 'document' } & MasterDocument);
+export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string;
+  preview?: { status: 'shown' | 'none'; vacancyIds: string[] } } | ({ kind: 'document' } & MasterDocument);
 export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string; languageAsk?: string; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
   | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable'; languageAsk?: string };
 
@@ -440,6 +441,8 @@ export interface FunnelServices {
       | { ok: false; error?: 'daily_limit'; notify?: boolean }>;
   /** Peek (no write): 'mine' = this conversation holds the number's claimed attempt. */
   previewAvailability(): Promise<'available' | 'mine' | 'used'>;
+  /** A definite terminal delivery failure permits a fresh card/preview; ambiguous sends never replay. */
+  previewDeliveryFailed?(): Promise<boolean>;
   /**
    * Atomic, before every extraction or correction-free re-extraction call: claims the number's one preview
    * attempt on first use and counts one extraction attempt (≤ 2; a replacement upload ≤ 1).
@@ -452,7 +455,7 @@ export interface FunnelServices {
   applyCorrection(profile: ExtractedProfile, correction: string, opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<ExtractOutcome>;
   /** Read-only ranking (H1/H2, preview mode); may run budgeted searches for missing pairs. */
   buildPreview(profile: SanadMatchProfile, opts: { pool: BudgetPool }): Promise<PreviewOutcome>;
-  /** Marks the number's free preview as consumed. */
+  /** Checks the claim before building a reply; commit/delivery owns consumption. */
   markPreviewUsed(result: { status: 'shown' | 'none'; vacancyIds: string[] }): Promise<void>;
   /** Active priced plans for the customer's track (both tracks when unknown). */
   priceTextAr(track: SanadTrack | null): Promise<string | null>;

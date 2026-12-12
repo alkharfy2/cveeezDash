@@ -112,6 +112,26 @@ const noAi = (f: ReturnType<typeof fake>): void => {
 };
 
 async function main(): Promise<void> {
+  for (const delivery of ['failed', 'ambiguous', 'unavailable'] as const) for (const message of ['hello', 'استفسار مختلف عن الإعلان']) {
+    const s = state('paywall'); s.profile = structuredClone(extracted);
+    s.preview = { status: 'shown', atMs: 1, vacancyIds: ['v1'] };
+    const f = fake(); let checks = 0;
+    f.services.previewDeliveryFailed = async () => {
+      checks++;
+      if (delivery === 'unavailable') throw new Error('service unavailable');
+      return delivery === 'failed';
+    };
+    const r = await run(s, inbound(message), f);
+    assert.equal(checks, 1, 'delivery check must run even for shared conversation replies');
+    assert.equal(r.state.stage, delivery === 'failed' ? 'card' : 'paywall', 'only definite failed delivery reasks the card');
+    assert.equal(count(f, 'buildPreview'), 0);
+    if (delivery === 'failed') {
+      assert.equal(r.state.preview, null); assert.ok(r.state.cardQuestion);
+    } else {
+      assert.deepEqual(r.state.preview, s.preview); assert.equal(r.state.cardQuestion, null);
+    }
+  }
+
   // Real schedule questions preserve daily-list precedence and never become paid CV/onboarding content.
   {
     const nowMs = cairoAt('2026-12-03', '10:00'), nextAtMs = cairoAt('2026-12-06', '09:00');
@@ -1078,10 +1098,16 @@ async function main(): Promise<void> {
     assert.equal(count(f, 'markPreviewUsed'), 1); assert.ok(r.state.profile!.facts.every((fact) => fact.confirmed));
     assert.deepEqual(f.calls.find((c) => c.name === 'markPreviewUsed')?.args, [{ status: 'shown', vacancyIds: ['v1', 'v2', 'v3'] }]);
     const formatted = copy.previewMessageAr(preview);
-    for (const [n, wording] of [[1, '1 وظيفة مناسبة'], [2, 'وظيفتين مناسبين'], [3, '3 وظايف مناسبة'], [10, '10 وظايف مناسبة'], [11, '11 وظيفة مناسبة']] as const) {
+    for (const [n, wording] of [[1, '1 وظيفة مناسبة'], [2, 'وظيفتين مناسبين'], [3, '3 وظايف مناسبة']] as const) {
       const message = copy.previewMessageAr({ ...preview, items: Array.from({ length: n }, (_, i) => ({ ...preview.items[0], rank: i + 1 })) });
       assert.equal(message.split('\n')[0], `لقيتلك ${wording} ليك 👇`, `preview count wording for ${n}`);
       assert.equal(message.includes(copy.PREVIEW_FOOTER), n > 1, `preview footer for ${n}`);
+    }
+    for (const n of [10, 11]) {
+      const message = copy.previewMessageAr({ ...preview, items: Array.from({ length: n }, (_, i) => ({ ...preview.items[0], rank: i + 1 })) });
+      assert.equal(message.split('\n')[0], 'لقيتلك 3 وظايف مناسبة ليك 👇', `preview count capped for ${n}`);
+      assert.deepEqual(message.match(/^\d+\)/gm), ['1)', '2)', '3)'], `preview ranks capped for ${n}`);
+      assert.ok(message.includes(copy.PREVIEW_FOOTER), `preview footer for ${n}`);
     }
     assert.equal((formatted.match(/https:\/\//g) ?? []).length, 1); assert.ok(formatted.includes('رقم 2: https://example.test/apply'));
     assert.ok(formatted.includes(copy.PREVIEW_FOOTER)); assert.ok(!formatted.includes('رقم 1:'));

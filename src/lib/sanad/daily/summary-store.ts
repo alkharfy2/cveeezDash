@@ -1,3 +1,4 @@
+import { autopilotSupplyAvailable } from './autopilot-supply';
 import { erasureActive } from '../funnel/erasure';
 import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
@@ -27,7 +28,7 @@ export async function summaryForTurn(db: Firestore, convId: string, id: string, 
   if (id !== summaryIdFor(convId, businessYmd(nowMs))) return null;
   const [snap, convSnap] = await db.getAll(db.collection(SUMMARIES).doc(id), db.doc(`sanad_conversations/${convId}`));
   const summary = snap.data() as Summary | undefined, conv = convSnap.data() as Conversation | undefined;
-  if (summary?.offers?.includes('autopilot') && !(await readDailyConfig(db)).autopilotEnabled) return null;
+  if (summary?.offers?.includes('autopilot') && (!autopilotSupplyAvailable(conv) || !(await readDailyConfig(db)).autopilotEnabled)) return null;
   return summary?.convId === convId && summary.status === 'built' && conv && !erasureActive(conv.state, conv.purge)
     && summary.subjectId === conv.subjectId && !digestSkipReason(conv.state) ? summary : null;
 }

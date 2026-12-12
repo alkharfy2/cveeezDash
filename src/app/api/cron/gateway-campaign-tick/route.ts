@@ -1,3 +1,4 @@
+import { isCronAuthorized } from '@/lib/server/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { runCampaignTick } from '@/lib/gateway/campaign-engine';
 
@@ -16,7 +17,7 @@ export const maxDuration = 60; // إرسال واحد + تسجيله؛ الإر�
 export async function POST(request: NextRequest) {
   const cronSecret = process.env.CRON_SECRET?.trim();
   const authHeader = request.headers.get('authorization')?.trim();
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+  if (!isCronAuthorized(authHeader, cronSecret)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 

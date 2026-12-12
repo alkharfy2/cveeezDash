@@ -16,7 +16,7 @@ import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
 import { purgeOutbox, SUBJECT_PURGE_COLLECTIONS } from './purge';
 import { buildFunnelServices, type FunnelServicesContext } from './services';
 import { acquireLease, commitTurn, conversationRef, deleteQuery, ensureConversation, hasProcessedInbound,
-  releaseLease, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
+  releaseLease, renewLease, StaleFunnelLease, SANAD_CONSENTS_COLLECTION, SANAD_FUNNEL_EVENTS_COLLECTION, SANAD_HANDOFFS_COLLECTION,
   validateInboundId, StaleSubscriptionExpiry, StaleSubscriptionActivation, type Conversation, type TranscriptEntry } from './store';
 import { type FunnelInput, type FunnelState, type HandoffEvent, type InboundMessage,
   type OutboundReply, type TransportId } from './types';
@@ -61,6 +61,15 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const owner = randomUUID();
   const lease = await acquireLease(deps.db, convId, owner, nowMs);
   if (!lease.ok) return { status: 'busy', convId };
+  const wallStarted = Date.now();
+  let leaseLost = false, renewing = false;
+  const heartbeat = setInterval(async () => {
+    if (renewing) return;
+    renewing = true;
+    try { if (!await renewLease(deps.db, convId, owner, nowMs + Date.now() - wallStarted)) leaseLost = true; }
+    catch { leaseLost = true; }
+    finally { renewing = false; }
+  }, 60_000);
   let result;
   try {
     if (inboundId !== null && await hasProcessedInbound(deps.db, convId, inboundId)) {
@@ -72,7 +81,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     // replies FREE_BUSY). The provider ladder already falls through a throwing provider to the next one, so a
     // throw must never abort the turn: that would discard a fallback's good answer and retry it forever.
     result = await step(state, req.input, buildFunnelServices({ ...deps, transport: req.transport, env, nowMs, convId, numberHash,
-      turnLeaseOwner: owner,
+      turnLeaseOwner: owner, turnId: inboundId ?? `evt${nowMs}`,
       subjectId: stored.subjectId, moderatorActive: deps.moderatorActive ?? (async () =>
         (await conversationRef(deps.db, convId).get()).data()?.sim?.moderatorActive !== false) }));
     // Simulator returns the document directly; gateway delivery is recorded by the dispatcher.
@@ -90,7 +99,8 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
         atMs: nowMs, inboundId }));
       if (result.handoff) transcript.push({ dir: 'note', kind: 'handoff', text: result.handoff.noteAr, fileId: null, atMs: nowMs, inboundId });
     }
-    const committed = await commitTurn(deps.db, { convId, owner, nowMs, state: result.state, transcript, inboundId,
+    if (leaseLost) throw new StaleFunnelLease();
+    const committed = await commitTurn(deps.db, { convId, owner, nowMs, leaseNowMs: nowMs + Date.now() - wallStarted, state: result.state, transcript, inboundId,
       // Control fences compare against WhatsApp's second-precision timestamps: a moderator action's reply is
       // floored to its second, so a STOP sent in that same second still cancels it.
       triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs : Math.floor(nowMs / 1000) * 1000,
@@ -109,7 +119,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     catch { sanadLog.error('funnel', 'lease release failed', { convId }); }
     if (error instanceof StaleSubscriptionExpiry || error instanceof StaleSubscriptionActivation) return { status: 'busy', convId };
     throw error;
-  }
+  } finally { clearInterval(heartbeat); }
   if (result.events.some(e => e.name === 'autopilot_off')) {
     await releaseAutopilotReservations(deps.db, convId, nowMs);
   }

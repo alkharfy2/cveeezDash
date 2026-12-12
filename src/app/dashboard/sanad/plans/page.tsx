@@ -34,7 +34,7 @@ interface Snapshot {
 }
 const TRACK: Record<Track, string> = { engineering: 'مهندسين', accounting: 'محاسبين' };
 const STATUS: Record<SubscriptionRow['status'], string> = { active: 'نشط', expired: 'خلص', ended: 'اتلغى' };
-const PENDING: Record<string, string> = { awaiting_approval: 'مستني موافقة الأدمن', reserved: 'محجوز – لسه البيع', sale_recorded: 'البيع اتسجل', subscribed: 'مستني رسالة سند', abandoned: 'الطلب اترفض أو اتلغى' };
+const PENDING: Record<string, string> = { needs_review: 'محتاج مراجعة المسؤول – سجل البيع محفوظ؛ متسجّلش دفع جديد', awaiting_approval: 'مستني موافقة الأدمن', reserved: 'محجوز – لسه البيع', sale_recorded: 'البيع اتسجل', subscribed: 'مستني رسالة سند', abandoned: 'الطلب اترفض أو اتلغى' };
 const PAYMENT: Record<string, string> = { vodafone_cash: 'فودافون كاش', e_wallet: 'محفظة إلكترونية', kashier: 'كاشير', other: 'طريقة تانية' };
 const ERRORS: Record<string, string> = {
   self_approval: 'مينفعش توافق على طلبك بنفسك؛ لازم أدمن تاني.', already_approved: 'الطلب ده اتوافق عليه خلاص.',

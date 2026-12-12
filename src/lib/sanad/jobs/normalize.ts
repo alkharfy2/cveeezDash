@@ -20,6 +20,7 @@ import type { JobRequirements, SanadSkillId } from './vocab';
 export interface NormalizedPosting {
   source: RawPosting['source'];
   sourceJobId: string;
+  sourceUrl?: string | null;
   observedAtMs: number;
   title: string;
   /** Public source text retained for the later parser and tailoring. */
@@ -137,6 +138,7 @@ export function normalizePosting(raw: RawPosting): NormalizedPosting {
   return {
     source: raw.source,
     sourceJobId: raw.sourceJobId,
+    sourceUrl: raw.sourceUrl ?? null,
     observedAtMs: raw.observedAtMs,
     title: raw.title,
     description: raw.description.slice(0, MAX_POST_CHARS),

@@ -31,7 +31,7 @@ export default function SanadHomePage() {
         <h3 className="font-semibold">How Sanad uses Gmail</h3>
         <ul className="list-disc space-y-1 pl-5">
           <li>Sanad requests only the permission to <b>send email</b> (<code>gmail.send</code>) and your email address (<code>openid</code>, <code>email</code>). It cannot read, delete or change any of your email.</li>
-          <li>Every email is a job application you approved (or that autopilot sends after you switched it on), and it appears in your Sent folder.</li>
+          <li>Every email is a job application you approved on WhatsApp, and it appears in your Sent folder.</li>
           <li>You can disconnect at any time: send «افصل الإيميل» on WhatsApp, or remove Sanad at <a className="underline" href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
         </ul>
         <p><a className="underline" href="/privacy">Privacy policy</a> · <a className="underline" href="/terms">Terms of service</a></p>

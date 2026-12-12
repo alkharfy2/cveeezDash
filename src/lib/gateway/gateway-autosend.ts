@@ -1,5 +1,6 @@
 import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
 import { isAiNightWindow } from '../whatsapp/ai-policy';
+import { sanadOutreachHoldUntil } from './outreach-hold';
 /**
  * GATEWAY AUTO-SEND — letting the AI reply by itself on WAHA (moderators' personal numbers).
  *
@@ -192,6 +193,11 @@ export async function claimNumberSendSlot(params: SendSlotParams): Promise<AutoS
     const healthRef = db.collection(HEALTH_COLLECTION).doc(session);
     return await db.runTransaction(async (tx) => {
       const [day, health] = await tx.getAll(ref, healthRef);
+      if (params.kind === 'campaign' || params.kind === 'followup') {
+        const sessionDoc = await tx.get(db.collection('gateway_sessions').doc(session));
+        if (sanadOutreachHoldUntil(sessionDoc.data(), nowMs) !== null)
+          return { allowed: false, reason: 'number_halted_after_failures' };
+      }
       const decision = decideSendSlot({ day: day.data() ?? {}, health: health.data() ?? {} }, params, nowMs);
       if (decision.allowed) {
         tx.set(ref, { ...decision.patch, updatedAt: Timestamp.fromMillis(decision.patch.updatedAt) }, { merge: true });

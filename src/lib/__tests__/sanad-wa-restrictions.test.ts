@@ -20,6 +20,7 @@ assert.equal(reachoutHoldUntil({ isActive: true, endsAtMs: null }, now), now + 5
 let hold = restrictionHold(now, null);
 assert.equal(hold.endsAtMs, now + 6 * HOUR);
 assert.equal(restrictionHold(now, now + HOUR).endsAtMs, now + HOUR, 'provider deadline wins');
+assert.equal(restrictionHold(now, now + 24 * HOUR).endsAtMs, now + 24 * HOUR, 'late cycle reset must outlast the fallback');
 hold = restrictionHold(now + HOUR, undefined, hold);
 assert.equal(hold.defaultMs, 12 * HOUR);
 hold = restrictionHold(now + 2 * HOUR, null, hold);

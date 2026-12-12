@@ -345,16 +345,15 @@ async function main() {
       assert.equal(retry.status, 'ok'); if (retry.status !== 'ok') throw new Error();
       assert.equal(retry.state.stage, 'paywall'); assert.equal(retry.handoff, null);
       assert.ok((retry.replies[0].kind === 'text' ? retry.replies[0].text : retry.replies[0].caption).includes('لقيتلك'));
-      if (status === 'shown') {
-        assert.deepEqual((await db.doc(`sanad_previews/${identity.numberHash}`).get()).data(), claimBeforeRetry, 'idempotent marking preserves the original claim');
-      } else {
+      {
+        // Legacy pre-commit shown claims with a still-uncommitted card recover lazily too.
         // B3: the retry found real jobs, so the still-open claim is consumed by an actual show —
         // exactly once (the pre-crash 'none' showed the customer nothing, so this retry is the
         // first and only preview display; the duplicate-inbound assertion below proves no re-show).
         const claimAfterRetry = (await db.doc(`sanad_previews/${identity.numberHash}`).get()).data();
         assert.equal(claimAfterRetry!.status, 'shown');
         assert.equal(claimAfterRetry!.attempts, 1);
-        assert.equal(claimAfterRetry!.noneCount, 1, 'the earlier none stays recorded');
+        if (status === 'none') assert.equal(claimAfterRetry!.noneCount, 1, 'the earlier none stays recorded');
         assert.equal(claimAfterRetry!.vacancyIds.length, 3);
         assert.ok(claimAfterRetry!.vacancyIds.every((id: string) => id.startsWith('vacancy_')));
         // Idempotent on the new state too: re-marking 'shown' must not overwrite the real show.

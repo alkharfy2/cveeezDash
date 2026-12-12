@@ -11,7 +11,8 @@ import { readDailyConfig } from './config';
 import { latestDeliveredSummary, summaryIdFor, shiftYmd } from './summary-store';
 import type { Digest, Summary } from './types';
 import { reportBounce } from './bounce';
-import { AUTOPILOT_ON, AUTOPILOT_OFF } from './autopilot-policy';
+import { autopilotSupplyAvailable } from './autopilot-supply';
+import { AUTOPILOT_ON, AUTOPILOT_OFF, AUTOPILOT_UNAVAILABLE } from './autopilot-policy';
 import { issueStatusLink } from './status-link';
 
 export type DailyReply = string | { autopilot: 'on' | 'off'; text: string };
@@ -130,6 +131,7 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
       && !offered.weekly && offered.deliveredAtMs !== undefined && atMs > offered.deliveredAtMs;
     if (delivered && (grammar.autopilotStart(text) || (businessYmd(opts.nowMs) === businessYmd(atMs)
       && a!.offerSummaryId === summaryIdFor(convId, businessYmd(atMs))))) {
+      if (!autopilotSupplyAvailable(conv)) return AUTOPILOT_UNAVAILABLE;
       const sub = (await db.doc(`sanad_subscriptions/${convId}`).get()).data();
       if (sub?.status === 'active' && sub.endsAtMs != null && sub.endsAtMs > opts.nowMs && sub.expiredAtMs == null
         && conv.state.applyConsent?.decision === 'granted') return { autopilot: 'on', text: AUTOPILOT_ON };

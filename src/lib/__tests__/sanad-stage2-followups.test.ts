@@ -89,14 +89,16 @@ test('closing twice with a later clock writes each document only once', async ()
 });
 
 test('only confidential vacancy descriptions are stored and used for employer matching', async () => {
+  // Website-based identity is independently corroborated, including for unnamed members.
+  const corroboratedOpts = { ...opts, curatedKnown: true };
   const s = storage(), named = posting('named', 'Acme');
-  const result = await upsertPosting(s.db, named, opts);
+  const result = await upsertPosting(s.db, named, corroboratedOpts);
   const path = `sanad_vacancies/${result.vacancyId}`;
   assert.equal(s.docs.get(path)!.description, null);
   assert.equal(s.docs.get(path)!.applyEmail, 'hr@recruiter.test');
   s.writes.length = 0;
   const edited = { ...named, description: `${named.description}. Updated duties.` };
-  await upsertPosting(s.db, edited, { ...opts, nowMs: NOW + 1 });
+  await upsertPosting(s.db, edited, { ...corroboratedOpts, nowMs: NOW + 1 });
   assert.equal(s.docs.get(`sanad_postings/${result.postingId}`)!.description, edited.description);
   const vacancyWrites = s.writes.filter(write => write.path === path);
   assert.equal(vacancyWrites.length, 1);
@@ -104,12 +106,12 @@ test('only confidential vacancy descriptions are stored and used for employer ma
   assert.deepEqual(Object.keys(vacancyWrites[0].value).sort(), [
     'lastSeenMs', `members.${result.postingId}.lastSeenMs`,
   ].sort(), 'description-only edits use the timestamp shortcut');
-  const unnamedMember = await upsertPosting(s.db, posting('unnamed-member', null), opts);
+  const unnamedMember = await upsertPosting(s.db, posting('unnamed-member', null), corroboratedOpts);
   assert.equal(unnamedMember.vacancyId, result.vacancyId);
   assert.equal(s.docs.get(path)!.description, null, 'a named member makes the resulting vacancy nonconfidential');
 
   const confidential = storage(), p = posting('confidential', null);
-  const saved = await upsertPosting(confidential.db, p, opts);
+  const saved = await upsertPosting(confidential.db, p, corroboratedOpts);
   assert.equal(confidential.docs.get(`sanad_vacancies/${saved.vacancyId}`)!.description, p.description);
   const { jobs } = await loadRecentMatchJobs(confidential.db, NOW);
   assert.equal(jobs.length, 1);

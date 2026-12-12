@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { identityCases, revalidationCases } from './sanad-stage5b-supply-cases';
 // L2 (emulator) + L3 (fake JSearch): the pool stores postings, merges vacancies from current versions,
 // never pays twice for a search, never re-anchors ages, respects leases, budgets, provider quota and the
 // run deadline. Each case maps to a review-B1 finding.   cd C:\cvz; npm run test:emu
@@ -67,19 +68,25 @@ async function main() {
   const base = { db, apiKey: 'k', baseUrl, seed, caps, mx: MX_OK };
 
   try {
-    // HC1: current eligible members supply facts; dropped members only contribute identity names.
-    const hc = (id: string, description: string) => upsertPosting(db, normalizePosting(raw({
+    // HC1: eligible members supply facts; an unrelated dropped route contributes no requirements.
+    const hc = (id: string, description: string, inbox = 'jobs') => upsertPosting(db, normalizePosting(raw({
       sourceJobId: id, employerName: 'HC1 Builders', employerWebsite: 'https://hc1-builders.test',
-      title: 'Civil Engineer', description: `${description}. Send CV to jobs@hc1-builders.test`,
+      title: 'Civil Engineer', description: `${description}. Send CV to ${inbox}@hc1-builders.test`,
+      applyOptions: [], applyLink: null,
       postedAtMs: NOW - 3_600_000,
     })), { nowMs: NOW, mx: { 'hc1-builders.test': 'ok' } });
     const hc1 = await hc('hc1-first', 'ذكور فقط. AutoCAD');
     const hc2 = await hc('hc1-second', '3-5 years. Revit');
-    const hcDrop = await hc('hc1-fee', 'Registration fee 300 EGP. female. experience 9 years. Tekla');
+    const hcDrop = await hc('hc1-fee', 'Registration fee 300 EGP. female. experience 9 years. Tekla', 'unrelated');
+    assert(hc1.vacancyId);
+    assert.equal(hc1.judged.check.disposition, 'email_needs_approval');
+    assert.equal(hc2.judged.check.disposition, 'email_needs_approval');
     assert.equal(hc1.vacancyId, hc2.vacancyId);
     assert.equal(hc1.vacancyId, hcDrop.vacancyId);
     assert.equal(hcDrop.judged.check.disposition, 'drop');
     const hcVacancy = (await db.doc(`sanad_vacancies/${hc1.vacancyId}`).get()).data()!;
+    assert.equal(hcVacancy.memberCount, 3);
+    assert.equal(hcVacancy.eligibleEmail, true);
     assert.deepEqual([hcVacancy.requirements.gender, hcVacancy.requirements.minYears, hcVacancy.requirements.maxYears], ['male', 3, 5]);
     assert.deepEqual(hcVacancy.requirements.conflicts, []);
     assert.deepEqual(hcVacancy.skills, ['autocad', 'revit']);
@@ -157,8 +164,8 @@ async function main() {
     console.log('✓ P7: an expired worker can neither write postings nor finish the search');
 
     // ── Employers: G2/P8/G9 ──
-    const alpha = await resolveEmployer(db, { nameKey: 'alpha', websiteDomains: ['alpha.test'], applyDomain: null });
-    await resolveEmployer(db, { nameKey: 'beta', websiteDomains: ['beta.test'], applyDomain: null });
+    const alpha = await resolveEmployer(db, { nameKey: 'alpha', websiteDomains: ['alpha.test'], applyDomain: null }, { curatedKnown: true });
+    await resolveEmployer(db, { nameKey: 'beta', websiteDomains: ['beta.test'], applyDomain: null }, { curatedKnown: true });
     const p8 = await resolveEmployer(db, { nameKey: 'beta', websiteDomains: ['alpha.test'], applyDomain: null });
     assert.deepEqual([p8.employerId, p8.ambiguous], [null, true], 'P8: name and website disagree → ambiguous, never merged');
     const agency = await resolveEmployer(db, { nameKey: 'gamma', websiteDomains: [], applyDomain: 'agency.test' });
@@ -169,13 +176,15 @@ async function main() {
     const tg2 = await resolveEmployer(db, { nameKey: null, websiteDomains: [], applyDomain: 'nile-build.test' });
     assert.equal(tg1.employerId, tg2.employerId, 'name-less posts link through their apply domain');
     const prov = await resolveEmployer(db, { nameKey: 'omega', websiteDomains: [], applyDomain: null });
-    const site = await resolveEmployer(db, { nameKey: null, websiteDomains: ['omega.test'], applyDomain: null });
-    const both = await resolveEmployer(db, { nameKey: 'omega', websiteDomains: ['omega.test'], applyDomain: null });
+    const uncorroborated = await resolveEmployer(db, { nameKey: null, websiteDomains: ['omega.test'], applyDomain: null });
+    assert.deepEqual([uncorroborated.employerId, uncorroborated.provisional, uncorroborated.ambiguous], [null, true, true], 'a website alone supplies no employer authority');
+    const site = await resolveEmployer(db, { nameKey: null, websiteDomains: ['omega.test'], applyDomain: null }, { curatedKnown: true });
+    const both = await resolveEmployer(db, { nameKey: 'omega', websiteDomains: ['omega.test'], applyDomain: null }, { curatedKnown: true });
     assert.equal(both.employerId, site.employerId);
     assert.equal((await db.doc(`sanad_employers/${prov.employerId}`).get()).data()!.mergedInto, site.employerId, 'G9: provisional name folded in');
     assert.equal((await resolveEmployer(db, { nameKey: 'omega', websiteDomains: [], applyDomain: null })).employerId, site.employerId, 'the name now resolves to the domain employer');
     assert.equal(alpha.ambiguous, false);
-    console.log('✓ employers: website = authority; agency inbox never merges; conflicts ambiguous; provisional folded');
+    console.log('✓ employers: website provisional unless curatedKnown; agency inbox never merges; conflicts ambiguous; provisional folded');
 
     // ── B2-P6: a repost under a NEW source id is judged on the vacancy's oldest date ──
     const rp1 = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rp1', title: 'Architect' })), { nowMs: NOW, mx: { 'delta-trading.test': 'ok' } });
@@ -195,7 +204,7 @@ async function main() {
 
     // ── B3-R1: an inbox is not an employer — an agency's mailbox never makes its client the agency ──
     const tgPost = (id: string, description: string, at = NOW) => upsertPosting(db, normalizePosting(raw({ source: 'telegram', sourceJobId: id, employerName: null, employerWebsite: null, title: 'مطلوب محاسب', description, observedAtMs: at, ageLabel: null, postedAtMs: at - 3_600_000 })), { nowMs: at, mx: {} });
-    const recruit = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rc-own', employerName: 'RecruitCo', employerWebsite: 'https://recruitco.test', description: 'Accountant for our own office. CV to hr@recruitco.test' })), { nowMs: NOW, mx: {} });
+    const recruit = await upsertPosting(db, normalizePosting(raw({ sourceJobId: 'rc-own', employerName: 'RecruitCo', employerWebsite: 'https://recruitco.test', description: 'Accountant for our own office. CV to hr@recruitco.test' })), { nowMs: NOW, curatedKnown: true, mx: {} });
     const client = await tgPost('ch/beta', 'مطلوب محاسب لشركة بيتا بالقاهرة. السيرة الذاتية على clients@recruitco.test', NOW + 12 * DAY);
     assert.notEqual(client.employerId, recruit.employerId, 'the client is not the agency');
     assert.notEqual(client.vacancyId, recruit.vacancyId);
@@ -221,7 +230,7 @@ async function main() {
 
     // ── B4-R2: an absorbed employer's own rounds never fold into each other ──
     const kp = (id: string, at: number, label: string, over: Partial<RawPosting> = {}) =>
-      upsertPosting(db, normalizePosting(raw({ sourceJobId: id, employerName: 'Kappa Builders', employerWebsite: null, title: 'Planning Engineer', ageLabel: label, observedAtMs: at, ...over })), { nowMs: at, mx: {} });
+      upsertPosting(db, normalizePosting(raw({ sourceJobId: id, employerName: 'Kappa Builders', employerWebsite: null, title: 'Planning Engineer', ageLabel: label, observedAtMs: at, ...over })), { nowMs: at, mx: {}, curatedKnown: true });
     await kp('k1', NOW, 'قبل يومين');
     const k2 = await kp('k2', NOW + 31 * DAY, 'قبل ساعة');
     assert.ok(k2.vacancyId!.endsWith('_2'));
@@ -234,9 +243,9 @@ async function main() {
     // ── G9 in the report: a provisional employer folded later is not double-counted ──
     const mech = async () => (await buildSupplyReport(db, NOW + 3000)).byRole.eng_mechanical?.vacancies ?? 0;
     await upsertPosting(db, normalizePosting(raw({ sourceJobId: 's1', employerName: 'Sigma Group', employerWebsite: null, title: 'Mechanical Engineer' })), { nowMs: NOW, mx: {} });
-    await upsertPosting(db, normalizePosting(raw({ sourceJobId: 's2', employerName: null, employerWebsite: 'https://sigma.test', title: 'Mechanical Engineer' })), { nowMs: NOW, mx: {} });
+    await upsertPosting(db, normalizePosting(raw({ sourceJobId: 's2', employerName: null, employerWebsite: 'https://sigma.test', title: 'Mechanical Engineer' })), { nowMs: NOW, mx: {}, curatedKnown: true });
     const beforeFold = await mech();
-    await upsertPosting(db, normalizePosting(raw({ sourceJobId: 's3', employerName: 'Sigma Group', employerWebsite: 'https://sigma.test', title: 'Mechanical Engineer' })), { nowMs: NOW, mx: {} });
+    await upsertPosting(db, normalizePosting(raw({ sourceJobId: 's3', employerName: 'Sigma Group', employerWebsite: 'https://sigma.test', title: 'Mechanical Engineer' })), { nowMs: NOW, mx: {}, curatedKnown: true });
     assert.equal(await mech(), beforeFold - 1, 'after the fold, the two Sigma vacancies count once');
     console.log('✓ G9: folded employers\' old vacancies are counted once in the report');
 
@@ -502,6 +511,9 @@ async function main() {
     }
     for (const collection of await db.listCollections()) await inspectDocs(collection);
     console.log('✓ JSearch rotates exhausted/unknown/rejected/capped keys, retries the same pair and stores only opaque ids');
+
+    await identityCases(db);
+    await revalidationCases(db);
 
   } finally {
     server.close();

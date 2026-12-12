@@ -1,3 +1,4 @@
+import { isCronAuthorized } from '@/lib/server/cron-auth';
 // Reconciliation cron: the safety net that keeps Airtable in sync with
 // Firestore regardless of which code path wrote the data (UI, webhook,
 // automation). Each run upserts docs created/updated since the last run.
@@ -48,7 +49,7 @@ const PER_COLLECTION_CAP = 150;
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get('authorization');
-  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!isCronAuthorized(authHeader, process.env.CRON_SECRET)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 

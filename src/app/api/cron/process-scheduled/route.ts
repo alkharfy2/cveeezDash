@@ -1,3 +1,4 @@
+import { isCronAuthorized } from '@/lib/server/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { processDueScheduledMessages } from '@/lib/whatsapp/process-scheduled';
 
@@ -12,7 +13,7 @@ export const maxDuration = 60;
 export async function POST(request: NextRequest) {
   const authHeader = request.headers.get('authorization')?.trim();
   const cronSecret = process.env.CRON_SECRET?.trim();
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+  if (!isCronAuthorized(authHeader, cronSecret)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

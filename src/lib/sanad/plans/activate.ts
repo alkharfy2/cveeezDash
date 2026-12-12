@@ -8,7 +8,9 @@ import { gatewayIdentity } from '../gateway/identity';
 import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
 import type { FunnelStage } from '../funnel/types';
 import { sanadLog } from '../redact';
-import { readSanadPlans } from './config';
+import { readSanadPlansWithStatus } from './config';
+import { returningBuyerEligible } from './returning';
+import { alertOps, type OpsAlertDeps } from '../ops/alert';
 import { deliverExpiryTurn } from './expire';
 import { applyPaidPeriod, DAY_MS, emptySubscription, MAX_PERIODS } from './subscription';
 import { heldSeats, releaseSeat, subscriptionRef, SANAD_ACTIVATIONS_COLLECTION, SANAD_WAITLIST_COLLECTION } from './store';
@@ -20,7 +22,7 @@ export interface SaleInput {
   saleId: string; activationId: string; plan: SanadPlan; priceEgp: number; paymentMethod: PaymentMethod;
   by: { uid: string; name: string | null }; gatewayConversationId: string | null; session: string | null;
 }
-export interface ActivationDeps extends FunnelTurnDeps { recordSale?(input: SaleInput): Promise<{ saleId: string }> }
+export interface ActivationDeps extends FunnelTurnDeps, Pick<OpsAlertDeps, 'alertOwner' | 'adminIds' | 'bell' | 'push'> { recordSale?(input: SaleInput): Promise<{ saleId: string }> }
 export interface ActivationRequest {
   transport: 'gateway' | 'sim'; convId: string;
   gateway?: { conversationId: string; session: string; chatKey: string; numberKey: string };
@@ -32,10 +34,11 @@ export interface Activation {
   activationId: string; convId: string; transport: 'gateway' | 'sim'; gatewayConversationId: string | null; session: string | null;
   planId: string; plan: SanadPlan; priceEgp: number | null; paymentMethod: PaymentMethod; by: { uid: string; name: string | null };
   test: boolean; kind: 'new' | 'renewal'; seatTaken: boolean;
-  status: 'awaiting_approval' | 'reserved' | 'sale_recorded' | 'subscribed' | 'done' | 'abandoned'; saleId: string | null;
+  status: 'awaiting_approval' | 'reserved' | 'sale_recorded' | 'subscribed' | 'done' | 'abandoned' | 'needs_review'; saleId: string | null;
   approvedBy?: { uid: string; name: string | null; atMs: number } | null;
   rejectedBy?: { uid: string; name: string | null; atMs: number };
   abandonedReason?: 'approval_lapsed';
+  reviewReason?: string;
   lease: { owner: string; untilMs: number } | null; createdAtMs: number; updatedAtMs: number;
   /** Freeze the guarantee at reservation together with the sold plan. */
   guaranteeTarget: number;
@@ -48,6 +51,21 @@ export type ActivationResult =
   | { status: 'pending'; activationId: string; step: 'reserved' | 'sale_recorded' | 'subscribed' }
   | { status: 'refused'; reason: string; detail?: string };
 const LEASE_MS = 90_000;
+const REVIEW_AGE_MS = 2 * 60 * 60_000;
+class ActivationEvidenceError extends Error {}
+export function saleMatchesActivation(sale: Record<string, unknown> | undefined, a: Activation): boolean {
+  const sanad = sale?.sanad as { activationId?: unknown; planId?: unknown } | undefined;
+  return !!sale && sanad?.activationId === a.activationId && sanad?.planId === a.planId
+    && sale.packageId === a.planId && sale.finalAmount === a.priceEgp && sale.paymentStatus === 'paid'
+    && sale.currency === 'EGP' && sale.conversationId === a.gatewayConversationId;
+}
+async function alertActivationReview(deps: ActivationDeps, a: Activation): Promise<void> {
+  // Synthetic/dry-run activations must never notify the real owner.
+  if (a.test) return;
+  await alertOps(deps, { key: `activation-review:${a.activationId}`, titleAr: 'تفعيل سند محتاج مراجعة',
+    bodyAr: 'تفعيل مدفوع متوقف بسبب تعارض في السجلات. راجع الباقات قبل أي تفعيل جديد؛ سجل البيع محفوظ.',
+    link: '/dashboard/sanad/plans' });
+}
 export function activationIdFor(convId: string, activationKey: string): string {
   return 'act_' + createHash('sha256').update(`${convId}:${activationKey}`).digest('hex').slice(0, 40);
 }
@@ -73,6 +91,7 @@ async function doneResult(deps: ActivationDeps, a: Activation): Promise<Activati
 }
 /** All transitions are fenced by an expiring owner lease; the external sale uses a deterministic id. */
 async function continueActivation(deps: ActivationDeps, a: Activation, owner: string, nowMs: number, resumeOnly: boolean): Promise<ActivationResult> {
+  if (a.status === 'needs_review') { await alertActivationReview(deps, a); return refused('activation_needs_review'); }
   if (a.status === 'awaiting_approval') return { status: 'awaiting_approval', activationId: a.activationId };
   const db = deps.db, ref = db.collection(SANAD_ACTIVATIONS_COLLECTION).doc(a.activationId);
   const startedAtMs = a.approvedBy?.atMs ?? a.createdAtMs;
@@ -92,7 +111,16 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
   try {
     if (a.status === 'reserved') {
       const saleId = a.test ? null : `sanad_${a.activationId}`;
-      const hasSale = saleId ? (await db.doc(`sales/${saleId}`).get()).exists : false;
+      const existingSale = saleId ? await db.doc(`sales/${saleId}`).get() : null;
+      const hasSale = existingSale?.exists ?? false;
+      if (hasSale && !saleMatchesActivation(existingSale!.data(), a)) throw new ActivationEvidenceError('sale_mismatch');
+      if (!a.test && !hasSale && !resumeOnly) {
+        const { valid } = await readSanadPlansWithStatus(db);
+        if (!valid) return refused('plans_config_invalid');
+        const sub = (await subscriptionRef(db, a.convId).get()).data() as Subscription | undefined;
+        if (a.plan.returning && !await returningBuyerEligible(db, sub, a.gatewayConversationId, clock(), undefined, a.activationId))
+          return refused('returning_not_eligible');
+      }
       if (!a.test && !hasSale) {
         if (resumeOnly) {
           if (startedAtMs <= nowMs - 2 * 60 * 60_000) {
@@ -103,7 +131,7 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
               if (current.lease?.owner !== owner || current.lease.untilMs <= clock() || current.status !== 'reserved' || sale.exists
                 || (current.approvedBy?.atMs ?? current.createdAtMs) > nowMs - 2 * 60 * 60_000) return false;
               await releaseSeat(db, tx, { seatHeld: current.seatTaken, track: current.plan.track });
-              if (sub.pendingActivationId === a.activationId) tx.update(subRef, { pendingActivationId: null, pendingActivationAwaiting: false, updatedAtMs: nowMs });
+              if (sub?.pendingActivationId === a.activationId) tx.update(subRef, { pendingActivationId: null, pendingActivationAwaiting: false, updatedAtMs: nowMs });
               tx.update(ref, { status: 'abandoned', lease: null, seatTaken: false, updatedAtMs: nowMs }); return true;
             });
             if (abandoned) return refused('abandoned');
@@ -120,6 +148,7 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
           return { status: 'refused', reason: 'sale_failed', detail: error instanceof Error ? error.message : 'فشل تسجيل البيع' };
         }
       }
+      if (saleId && !saleMatchesActivation((await db.doc(`sales/${saleId}`).get()).data(), a)) throw new ActivationEvidenceError('sale_mismatch');
       if (!await transition({ status: 'sale_recorded', saleId })) return refused('busy');
       a = { ...a, status: 'sale_recorded', saleId };
     }
@@ -131,9 +160,20 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
         const gwRef = a.gatewayConversationId ? db.doc(`gateway_conversations/${a.gatewayConversationId}`) : null;
         const gw = gwRef ? (await tx.get(gwRef)).data() : null;
         if (current.lease?.owner !== owner || current.lease.untilMs <= clock()) return false;
-        if (current.status !== 'sale_recorded' || sub.pendingActivationId !== a.activationId) return false;
+        if (current.status !== 'sale_recorded') return false;
+        if (!a.test && a.saleId !== `sanad_${a.activationId}`) throw new ActivationEvidenceError('sale_mismatch');
+        if (!a.test && !saleMatchesActivation((await tx.get(db.doc(`sales/sanad_${a.activationId}`))).data(), a)) throw new ActivationEvidenceError('sale_mismatch');
+        if (!sub) throw new ActivationEvidenceError('subscription_missing');
+        if (sub.pendingActivationId !== a.activationId) throw new ActivationEvidenceError('subscription_changed');
+        if (a.plan.returning && !await returningBuyerEligible(db, sub, a.gatewayConversationId, clock(), tx, a.activationId))
+          throw new ActivationEvidenceError('returning_not_eligible');
+        if (sub.periods.length >= MAX_PERIODS) throw new ActivationEvidenceError('period_limit');
+        if ((sub.status === 'active') !== (a.kind === 'renewal')) throw new ActivationEvidenceError('subscription_changed');
+        if (a.kind === 'renewal' && (sub.status !== 'active' || sub.track !== a.plan.track || sub.endsAtMs === null))
+          throw new ActivationEvidenceError('invalid_renewal');
+        if (sub.status === 'active' && sub.test !== a.test) throw new ActivationEvidenceError('test_mode_change');
         const next = applyPaidPeriod(sub, { activationId: a.activationId, plan: a.plan, priceEgp: a.priceEgp,
-          kind: a.kind, nowMs: a.approvedBy?.atMs ?? a.createdAtMs, by: a.by.uid, test: a.test, target: a.guaranteeTarget });
+          kind: a.kind, nowMs: clock(), by: a.by.uid, test: a.test, target: a.guaranteeTarget });
         next.seatHeld ||= a.seatTaken;
         tx.set(subRef, next);
         if (wait.exists) tx.update(waitRef, { status: 'activated', updatedAtMs: nowMs });
@@ -150,6 +190,8 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
       a = { ...a, status: 'subscribed' };
     }
     const sub = (await subscriptionRef(db, a.convId).get()).data() as Subscription;
+    if (!sub) throw new ActivationEvidenceError('subscription_missing');
+    if (sub.pendingActivationId !== a.activationId) throw new ActivationEvidenceError('subscription_changed');
     const transport = await subscriptionTransport(db, sub, deps.env ?? process.env, nowMs);
     // The entitlement is already committed. A conversation whose transport can no longer be resolved (deleted, no
     // phone or LID) would otherwise keep pendingActivationId forever and block expiry and every later activation:
@@ -170,6 +212,13 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
       return true;
     });
     return completed ? doneResult(deps, { ...a, status: 'done' }) : refused('busy');
+  } catch (error) {
+    if (!(error instanceof ActivationEvidenceError)) throw error;
+    if (clock() - startedAtMs >= REVIEW_AGE_MS && await transition({ status: 'needs_review', reviewReason: error.message })) {
+      await alertActivationReview(deps, a);
+      return refused('activation_needs_review');
+    }
+    return refused(error.message);
   } finally { await unlock(); }
 }
 export async function activateSanad(deps: ActivationDeps, req: ActivationRequest): Promise<ActivationResult> {
@@ -190,6 +239,7 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
   const reserved = await deps.db.runTransaction(async tx => {
     const old = (await tx.get(ref)).data() as Activation | undefined;
     if (old) {
+      if (old.status === 'needs_review') return old;
       if (old.status === 'done') return old;
       if (old.status === 'abandoned') return old.abandonedReason ?? 'abandoned';
       if (old.status === 'awaiting_approval') {
@@ -199,7 +249,9 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
       if (old.lease && old.lease.untilMs > req.nowMs) return 'busy';
       tx.update(ref, { lease: { owner, untilMs: req.nowMs + LEASE_MS }, updatedAtMs: req.nowMs }); return old;
     }
-    const config = await readSanadPlans(deps.db, tx), plan = config.plans.find(p => p.id === req.planId && p.active);
+    const { config, valid } = await readSanadPlansWithStatus(deps.db, tx);
+    if (!valid) return 'plans_config_invalid';
+    const plan = config.plans.find(p => p.id === req.planId && p.active);
     if (!plan) return 'plan_unavailable';
     if (plan.priceEgp === null && !test) return 'price_unset';
     const subRef = subscriptionRef(deps.db, req.convId);
@@ -209,6 +261,8 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
     if (sub.pendingActivationId && sub.pendingActivationId !== activationId) return 'other_activation_pending';
     if (sub.expiryTurnPending) return 'busy';
     if (sub.periods.length >= MAX_PERIODS) return 'period_limit';
+    if (plan.returning && !await returningBuyerEligible(deps.db, sub, req.gateway?.conversationId ?? null, req.nowMs, tx, activationId))
+      return 'returning_not_eligible';
     const kind = sub.status === 'active' ? 'renewal' : 'new';
     if (kind === 'renewal' && sub.track !== plan.track) return 'track_change';
     if (kind === 'renewal' && sub.test !== test) return 'test_mode_change';
@@ -253,6 +307,7 @@ export async function reviewActivation(deps: ActivationDeps, activationId: strin
     const a = (await tx.get(ref)).data() as Activation | undefined;
     if (!a) return 'activation_not_found';
     if (a.by.uid === opts.by.uid) return 'self_approval';
+    if (a.status === 'needs_review') return a;
     if (a.status === 'abandoned') return a;
     if (a.status === 'done') return opts.decision === 'approve' ? a : 'already_approved';
     if (a.lease && a.lease.untilMs > opts.nowMs) return 'busy';
@@ -276,7 +331,10 @@ export async function reviewActivation(deps: ActivationDeps, activationId: strin
     if (sub.periods.length >= MAX_PERIODS) return 'period_limit';
     const gw = a.gatewayConversationId ? (await tx.get(db.doc(`gateway_conversations/${a.gatewayConversationId}`))).data() : null;
     if (!gw || gw.optedOut || gw.sanad?.stopped || gw.sanad?.stage === 'erased') return 'stopped';
-    const config = await readSanadPlans(db, tx);
+    const { config, valid } = await readSanadPlansWithStatus(db, tx);
+    if (!valid) return 'plans_config_invalid';
+    if (a.plan.returning && !await returningBuyerEligible(db, sub, a.gatewayConversationId, opts.nowMs, tx, activationId))
+      return 'returning_not_eligible';
     const seatTaken = a.kind === 'new';
     if (seatTaken) {
       const seatRef = db.doc(`sanad_seats/${a.plan.track}`), held = heldSeats((await tx.get(seatRef)).data()?.held);
@@ -298,7 +356,8 @@ export async function reviewActivation(deps: ActivationDeps, activationId: strin
 }
 export async function resumeActivations(deps: ActivationDeps, opts: { nowMs: number; budgetMs: number }) {
   const started = Date.now(), counts = { done: 0, abandoned: 0, pending: 0 };
-  const [awaiting, ...snapshots] = await Promise.all([
+  const [reviews, awaiting, ...snapshots] = await Promise.all([
+    deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).where('status', '==', 'needs_review').limit(50).get(),
     // Reuse the existing status/createdAtMs descending index; only overdue requests enter this batch.
     deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).where('status', '==', 'awaiting_approval')
       .where('createdAtMs', '<=', opts.nowMs - DAY_MS).orderBy('createdAtMs', 'desc').limit(50).get(),
@@ -306,6 +365,10 @@ export async function resumeActivations(deps: ActivationDeps, opts: { nowMs: num
       deps.db.collection(SANAD_ACTIVATIONS_COLLECTION).where('status', '==', status)
         .where('updatedAtMs', '<', opts.nowMs - 120_000).orderBy('updatedAtMs').limit(50).get()),
   ]);
+  for (const doc of reviews.docs) {
+    if (Date.now() - started >= opts.budgetMs) break;
+    await alertActivationReview(deps, doc.data() as Activation);
+  }
   for (const doc of awaiting.docs) {
     if (Date.now() - started >= opts.budgetMs) break;
     const lapsed = await deps.db.runTransaction(async tx => {
@@ -343,6 +406,7 @@ export async function resumeActivation(deps: ActivationDeps, activationId: strin
   const a = await deps.db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data() as Activation | undefined;
     if (!current) return 'activation_not_found';
+    if (current.status === 'needs_review') return current;
     if (current.status === 'done') return current;
     if (current.status === 'abandoned') return current.abandonedReason ?? 'abandoned';
     if (current.status === 'awaiting_approval') {

@@ -25,9 +25,10 @@ async function main() {
   process.env.SANAD_GATEWAY_SESSIONS = session;
   const runtime = { enabled: true, killed: false, dryRun: false };
   const deps = { db, env, runtime, blobStore: memoryBlobStore(), moderatorActive: async () => true,
-    async recordSale(input: { saleId: string; activationId: string }) {
+    async recordSale(input: import('../sanad/plans/activate').SaleInput) {
       saleCalls++; if (failSale) throw new Error('fake failure');
-      await db.doc(`sales/${input.saleId}`).set({ activationId: input.activationId, testFixture: true });
+      await db.doc(`sales/${input.saleId}`).set({ sanad: { activationId: input.activationId, planId: input.plan.id }, packageId: input.plan.id, finalAmount: input.priceEgp,
+        paymentStatus: 'paid', currency: 'EGP', conversationId: input.gatewayConversationId, testFixture: true });
       return { saleId: input.saleId };
     } };
   const refs: string[] = [];
@@ -94,6 +95,7 @@ async function main() {
     const concurrentOutbox = await db.collection('sanad_outbox').where('convId', '==', concurrent.convId).get();
     assert.equal(concurrentOutbox.docs.filter(d => d.data().text === copy.ACTIVATED).length, 1);
     const oldEnd = (await sub(r)).endsAtMs!, beforeHeld = await held();
+    clock = Math.max(clock, (await sub(r)).periods[0].startMs + 1);
     const renewal = await activateSanad(deps, { ...r, activationKey: randomUUID(), nowMs: ++clock, planId: 'sanad_eng_30d_returning' });
     done(renewal); assert.equal(renewal.kind, 'renewal'); assert.equal(renewal.subscription.endsAtMs, oldEnd + 30 * 86_400_000);
     assert.equal(await held(), beforeHeld);
@@ -108,7 +110,7 @@ async function main() {
 
     // Paid engineering kits never count. The stored target survives config edits.
     const g = await request(); done(await activateSanad(deps, g)); const paidEnd = (await sub(g)).endsAtMs!;
-    await recordGuaranteeProgress(db, g.convId, { kind: 'kit_delivered', atMs: g.nowMs + 1 });
+    await recordGuaranteeProgress(db, g.convId, { kind: 'kit_delivered', atMs: (await sub(g)).periods[0].startMs + 1 });
     assert.equal((await sub(g)).periods[0].guarantee!.count, 0);
     const ext = await expireDueSubscriptions(deps, { nowMs: paidEnd + 1, budgetMs: 60_000 }); assert(ext.extended >= 1);
     assert.equal((await sub(g)).periods.at(-1)!.kind, 'extension_guarantee'); assert.equal(await held(), 1);
@@ -123,9 +125,13 @@ async function main() {
     const accountingConfig = await config(); accountingConfig.plans[2].priceEgp = 222;
     await db.doc('sanad_config/plans').set(accountingConfig);
     const acc = await request(false, 'sanad_acc_30d'); done(await activateSanad(deps, acc));
-    await recordGuaranteeProgress(db, acc.convId, { kind: 'kit_delivered', atMs: acc.nowMs + 1 });
+    // D4-05: progress happens after entitlement completion, not after the activation request.
+    const accStart = (await sub(acc)).periods[0].startMs;
+    await recordGuaranteeProgress(db, acc.convId, { kind: 'kit_delivered', atMs: accStart - 1 });
+    assert.equal((await sub(acc)).periods[0].guarantee!.count, 0, 'pre-entitlement events never count');
+    await recordGuaranteeProgress(db, acc.convId, { kind: 'kit_delivered', atMs: accStart + 1 });
     assert.equal((await sub(acc)).periods[0].guarantee!.count, 1);
-    for (let i = 0; i < 15; i++) await recordGuaranteeProgress(db, acc.convId, { kind: 'approved_send', atMs: acc.nowMs + 1 });
+    for (let i = 0; i < 15; i++) await recordGuaranteeProgress(db, acc.convId, { kind: 'approved_send', atMs: accStart + 1 });
     assert.equal((await sub(acc)).flags.guarantee2, 'due');
     await extendSubscription(db, acc.convId, { kind: 'guarantee2', by: prefix, nowMs: ++clock });
     assert.equal((await sub(acc)).flags.guarantee2, 'granted'); assert.equal((await sub(acc)).periods.at(-1)!.endMs - (await sub(acc)).periods.at(-1)!.startMs, 30 * 86_400_000);
@@ -189,6 +195,7 @@ async function main() {
     const waiting = await request(); await addToWaitlist(db, { ...wait, convId: waiting.convId });
     await removeFromWaitlist(db, waiting.convId, { by: prefix, nowMs: ++clock });
     assert.equal((await db.doc(`sanad_waitlist/${waiting.convId}`).get()).data()!.status, 'removed');
+    await (await import('./sanad-stage5b-plans-cases')).stage5bPlansCases(db);
     console.log('✓ plans config/audit, activation races, seats, guarantees, recovery, expiry fencing and gateway ownership/outbox');
   } finally { await db.terminate(); await deleteApp(app); }
 }
