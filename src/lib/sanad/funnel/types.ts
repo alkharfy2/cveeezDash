@@ -312,7 +312,7 @@ export const FUNNEL_EVENT_NAMES = [
   'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_failed',
-  'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_done', 'master_thin',
+  'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -418,6 +418,8 @@ export interface FunnelServices {
   gmailAvailable?(): boolean;
   /** Next working-day list strictly after nowMs (Cairo); null means the schedule is unavailable. */
   nextListTime?(nowMs: number): Promise<number | null>;
+  /** Today's reserved list is still awaiting delivery before its acknowledgement deadline. */
+  listPreparing?(nowMs: number): Promise<boolean>;
   summary?(summaryId: string): Promise<import('../daily/types').Summary | null>;
   replyToDaily?(text: string, inboundAtMs: number, inboundId: string, quotedRef?: string): Promise<import('../daily/replies').DailyReply | null>;
   digestItems?(digestId: string): Promise<import('../daily/types').DigestItem[] | null>;

@@ -42,7 +42,15 @@ async function main() {
     }
     await db.doc(`sanad_budget/llm_2026-11-01`).set({ spent: 2_000_000, reserved: 400_000, freeUsed: 500_000, total: 30_000_000, freePool: 10_000_000 });
     await db.doc(`gateway_autosend_limits/${SESSION}_${dayKey(new Date(nowMs))}`).set({ count: 12, sanad_proactiveCount: 4, sanad_replyCount: 9, ai_replyCount: 8 });
-    await db.doc('sanad_tailored/r1').set({ status: 'needs_review', createdAtMs: nowMs - 5 * 3_600_000 });
+    for (const [id, state, age] of [['r1', 'reserved', 5], ['dead', 'released', 346], ['replaced', 'reserved', 10],
+      ['revoked', 'reserved', 11], ['synthetic-post', 'reserved', 12], ['synthetic-vacancy', 'reserved', 13]] as const) {
+      await db.doc(`sanad_tailored/${id}`).set({ status: 'needs_review', createdAtMs: nowMs - age * 3_600_000,
+        allocId: `review-${id}`, subjectId: `review-${id}`, convId: 'c1', postingId: `review-${id}`, vacancyId: `review-${id}` });
+      await db.doc(`sanad_allocations/review-${id}`).set({ state, applicationId: id === 'replaced' ? 'other-app' : id });
+    }
+    await db.doc('sanad_file_subjects/review-revoked').set({ revoked: true });
+    await db.doc('sanad_postings/review-synthetic-post').set({ synthetic: true });
+    await db.doc('sanad_vacancies/review-synthetic-vacancy').set({ synthetic: true });
     await db.doc('sanad_customer_kills/c3').set({ killed: true });
 
     await db.doc('sanad_conversations/c3').set({ transport: 'gateway' });

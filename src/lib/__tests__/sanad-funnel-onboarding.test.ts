@@ -5,6 +5,7 @@ import * as p from '../sanad/funnel/onboarding';
 import { cardTextAr, toMatchProfile } from '../sanad/funnel/profile';
 import { ONBOARDING_STEPS, type ExtractedProfile } from '../sanad/funnel/types';
 import { SanadMatchProfileSchema } from '../sanad/match/types';
+import { Q_EXCLUDED } from '../sanad/funnel/copy';
 
 const profile: ExtractedProfile = {
   track: 'accounting', roleIds: ['acc_general'], years: 4, cityText: 'القاهرة', governorate: 'cairo', metro: 'greater_cairo',
@@ -18,6 +19,9 @@ function invalid(parser: (s: string) => unknown, inputs: string[]): void {
   for (const input of inputs) assert.deepEqual(parser(input), { ok: false }, input);
 }
 async function main(): Promise<void> {
+  assert.equal(p.questionFor('excluded'), Q_EXCLUDED);
+  assert(p.questionFor('excluded', 'Acme').includes('(شركتك الحالية «Acme» مش هقدّم فيها أصلاً)'));
+  assert(!p.questionFor('excluded', 'Acme').includes('اسمها الصح'));
   values(p.parseRestrict, ['القاهرة الكبرى', 'القاهره الكبري', 'اي مكان', 'أي مكان في القاهرة الكبرى (القاهرة والجيزة)'], false);
   values(p.parseRestrict, ['في محافظتي بس', 'الجيزة بس'], true);
   invalid(p.parseRestrict, ['مش القاهرة الكبرى', 'القاهرة الكبرى أو محافظتي بس', 'القاهرة الكبرى ❌']);

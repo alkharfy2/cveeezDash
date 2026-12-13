@@ -54,6 +54,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { getBubbleClasses } from '@/lib/inbox/bubble-styles';
+import { currentOwnerLabel } from '@/lib/inbox/current-owner';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } from 'firebase/firestore';
 import { useFirestore, useUser } from '@/firebase';
@@ -2351,7 +2352,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             {!inPanel && (
               <ClientInfoPanel
                 userId={userId}
-                currentOwner={conversation.assignedModeratorName || 'غير معين'}
+                currentOwner={currentOwnerLabel(conversation)}
                 conversationId={conversation.id}
                 channel={channel}
                 linkedTaskId={linkedTaskId}
@@ -3675,7 +3676,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             <div className="flex items-center gap-3 px-3 py-2 rounded-lg">
               <ClientInfoPanel
                 userId={userId}
-                currentOwner={conversation.assignedModeratorName || 'غير معين'}
+                currentOwner={currentOwnerLabel(conversation)}
                 conversationId={conversation.id}
                 channel={channel}
                 linkedTaskId={linkedTaskId}

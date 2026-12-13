@@ -14,12 +14,15 @@ import { buildFreePreview, type PreviewDeps } from './preview';
 import type { FunnelServices } from './types';
 import { masterServices, type MasterRenderer } from './master-services';
 import { extractPopplerText } from '../cv/pdf-poppler';
-import { approvedKitsForTurn, digestItemsForTurn, replyToDigest } from '../daily/store';
+import { approvedKitsForTurn, digestIdFor, digestItemsForTurn, replyToDigest } from '../daily/store';
 import { prepareApplication } from '../cv/application';
 import type { Digest } from '../daily/types';
 import { summaryForTurn } from '../daily/summary-store';
 import { replyToDaily } from '../daily/replies';
-import { readNextDigestAt } from '../daily/config';
+import { readDailyConfigWithStatus, readNextDigestAt } from '../daily/config';
+import { businessYmd } from '@/lib/tz';
+import { cairoAt, isWorkingDay, readSanadHolidays } from '../alloc/config';
+import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { gmailAvailable, gmailCommandReply } from '../gmail/commands';
 import type { GmailConfig } from '../gmail/config';
 import { readGmailToken } from '../gmail/oauth';
@@ -90,6 +93,16 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     },
     gmailAvailable: () => ctx.gmail !== undefined ? !!ctx.gmail : gmailAvailable(env),
     nextListTime: atMs => readNextDigestAt(db, atMs),
+    listPreparing: async atMs => {
+      const today = businessYmd(atMs);
+      const [{ config, valid }, holidays] = await Promise.all([readDailyConfigWithStatus(db), readSanadHolidays(db)]);
+      if (!valid || !isWorkingDay(today, holidays) || atMs < cairoAt(today, config.digestAtLocal)) return false;
+      const digest = (await db.doc(`sanad_digests/${digestIdFor(convId, today)}`).get()).data() as Digest | undefined;
+      if (digest?.deliveredAtMs != null || digest && digest.subjectId !== subjectId) return false;
+      const rows = await db.collection(ALLOC_COL.allocations).where('convId', '==', convId).where('digestYmd', '==', today).limit(20).get();
+      return rows.docs.some(row => { const a = row.data() as Allocation;
+        return a.state === 'reserved' && a.digestDeliveredAtMs == null && a.ackDeadlineMs > atMs; });
+    },
     summary: id => summaryForTurn(db, convId, id, nowMs),
     replyToDaily: (text, inboundAtMs, inboundId, quotedRef) => replyToDaily(db, convId, text, { nowMs, inboundAtMs, inboundId, quotedRef, env }),
     digestItems: digestId => digestItemsForTurn(db, convId, digestId, nowMs),

@@ -37,7 +37,8 @@ const questions: Record<OnboardingStep, string> = {
   residency: copy.Q_RESIDENCY, restrict: copy.Q_RESTRICT, military: copy.Q_MILITARY, notice: copy.Q_NOTICE,
   salary: copy.Q_SALARY, current_employer: copy.Q_CURRENT_EMPLOYER, excluded: copy.Q_EXCLUDED, apply_consent: copy.Q_APPLY_CONSENT_V1,
 };
-export const questionFor = (step: OnboardingStep): string => questions[step];
+export const questionFor = (step: OnboardingStep, employer?: string | null): string => step === 'excluded'
+  ? copy.excludedQuestionAr(employer) : questions[step];
 
 export function parseResidency(text: string): Parsed<NonNullable<OnboardingAnswers['residency']>> {
   const place = resolvePlace(text);

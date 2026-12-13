@@ -5,7 +5,7 @@ import type { FunnelEventName, TransportId } from './types';
 export const FUNNEL_REPORT_STEPS = [
   'started', 'ad_lead', 'routed_job', 'routed_cv', 'consent_granted', 'consent_refused', 'cv_received',
   'card_shown', 'card_confirmed', 'preview_shown', 'preview_none', 'preview_used_before',
-  'subscribe_requested', 'activated', 'renewed', 'expired', 'onboarding_done', 'erased', 'stopped',
+  'subscribe_requested', 'activated', 'renewed', 'expired', 'onboarding_done', 'interview_answer_failed', 'erased', 'stopped',
 ] as const satisfies readonly FunnelEventName[];
 type ReportEvent = { convId: string; name: FunnelEventName; atMs: number; transport?: TransportId; test?: boolean };
 export interface FunnelSummary {

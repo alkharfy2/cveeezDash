@@ -11,6 +11,7 @@ import { checkTranslatedClause, requestMasterTranslation, reviewMasterTranslatio
   ensureMasterTranslation, SANAD_AUTO_TRANSLATION_REVIEWER, TRANSLATION_PROMPT_VERSION, translationRepairAttempts, type MasterTranslation } from '../sanad/cv/translate';
 import { scanClaimTokens, scanText } from '../sanad/cv/claim-scan';
 import { clauseNeedsTranslation } from '../sanad/cv/clause-language';
+import { checkTranslationFidelity } from '../sanad/cv/translation-fidelity';
 import type { MasterDoc } from '../sanad/cv/store';
 import type { ClauseLang } from '../sanad/cv/types';
 import { tailorFromMaster, refreshSelection } from '../sanad/cv/tailor-code';
@@ -236,12 +237,54 @@ async function main() {
   const neutral = master.clauses.find(c => c.kind === 'phone')!; assert(!clauseNeedsTranslation(neutral, 'ar'));
   const tool = { ...neutral, kind: 'skill' as const, text: 'AutoCAD', lang: 'en' as const };
   assert(!clauseNeedsTranslation(tool, 'ar'));
+  for (const text of ['Primavera P6', 'MS Word', 'Microsoft Office 365', 'Power BI']) assert(!clauseNeedsTranslation({ ...tool, text }, 'ar'), text);
+  for (const text of ['Quantity Surveying', 'I use AutoCAD daily', 'I Use AutoCAD', 'Use AutoCAD daily'])
+    assert(clauseNeedsTranslation({ ...tool, text }, 'ar'), text);
   selection.lang = 'ar'; refreshSelection(selection, master); assert(!selection.needsTranslation.includes(neutral.id));
   // Ordinary English prose needs no parenthetical English to pass bilingual approval.
   const englishRaw = { ...raw, name: 'Synthetic Person', headline: 'Accountant', summary: ['Reviewed files'],
     activities: [{ name: 'Student Ambassador', organization: 'Imaginary Club', date: '2023' }] };
   const english = masterFromRaw(englishRaw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, JSON.stringify(englishRaw), true);
   assert(english.ok);
+  const literalRaw = { ...englishRaw, headline: null, activities: [], skills: ['Primavera P6', 'MS Word'] };
+  const literal = masterFromRaw(literalRaw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, JSON.stringify(literalRaw), true);
+  assert(literal.ok); assert.equal(literal.master.lang, 'en');
+  const literalSummary = literal.master.clauses.find(c => c.kind === 'summary')!;
+  const cachedFidelity = await checkTranslationFidelity({ providers: [fakeProvider(syntheticFidelityVerdicts)] },
+    [{ source: literalSummary, text: 'راجعت الملفات' }]);
+  const literalTranslation: MasterTranslation = { masterHash: literal.master.hash, promptVersion: TRANSLATION_PROMPT_VERSION,
+    clauses: { ...Object.fromEntries(literal.master.sections.skills.map((id, i) => [id, { text: ['برنامج بريمافيرا P6', 'مايكروسوفت وورد'][i], checks: ['latin_token_missing'] }])),
+      [literalSummary.id]: { text: 'راجعت الملفات', checks: [], fidelity: cachedFidelity[literalSummary.id] } },
+    status: 'pending_review', reviewedBy: SANAD_AUTO_TRANSLATION_REVIEWER, reviewedAtMs: 100, createdAtMs: 99,
+    repairAttempts: [1, 2, 3].map(atMs => ({ atMs, provider: null })) };
+  const literalDb = memoryCvDb({ 'sanad_cv_masters/literal': {
+    current: literal.master, subjectId: 'synthetic-subject', translations: { ar: literalTranslation },
+  } });
+  const noModel = fakeProvider(() => { throw new Error('literal skills need no model'); });
+  assert.deepEqual(await ensureMasterTranslation({ db: literalDb.db, providers: [noModel], clock: () => 200 }, { convId: 'literal', lang: 'ar' }),
+    { approved: true, outcome: 'auto_approved_recheck' });
+  const literalDoc = literalDb.docs.get('sanad_cv_masters/literal') as unknown as MasterDoc;
+  assert.equal(literalDoc.translations!.ar!.status, 'approved');
+  assert.deepEqual(Object.keys(literalDoc.translations!.ar!.clauses), [literalSummary.id]);
+  const withObsolete = { ...literalDoc, translations: { ar: { ...literalTranslation, status: 'approved' as const } } };
+  assert.deepEqual(approvedMasterTranslations(literalDoc, 'ar'), approvedMasterTranslations(withObsolete, 'ar'));
+  assert.equal(approvedMasterTranslations(literalDoc, 'ar')[literalSummary.id].text, 'راجعت الملفات'); assert.equal(noModel.calls.length, 0);
+  const beforeNoop = structuredClone(literalDoc);
+  assert((await reviewMasterTranslation(literalDb.db, { convId: 'literal', lang: 'ar', masterHash: literal.master.hash,
+    decision: 'approve', by: SANAD_AUTO_TRANSLATION_REVIEWER, nowMs: 300 }, { providers: [noModel] })).ok);
+  assert.deepEqual(literalDb.docs.get('sanad_cv_masters/literal'), beforeNoop, 'identical automatic reviews do not write a new timestamp');
+  const failedLiteral = structuredClone(literalDoc), failedTranslation = failedLiteral.translations!.ar!;
+  failedTranslation.status = 'pending_review';
+  failedTranslation.clauses[literalSummary.id] = { text: 'راجعت الملفات 99', checks: ['digits_changed'] };
+  literalDb.docs.set('sanad_cv_masters/literal', failedLiteral as unknown as Record<string, unknown>);
+  const failedBefore = structuredClone(failedLiteral);
+  const failedReview = await reviewMasterTranslation(literalDb.db, { convId: 'literal', lang: 'ar', masterHash: literal.master.hash,
+    decision: 'approve', by: SANAD_AUTO_TRANSLATION_REVIEWER, nowMs: 400 }, { providers: [noModel] });
+  assert(!failedReview.ok && failedReview.error === 'translation_checks_failed');
+  assert.deepEqual(literalDb.docs.get('sanad_cv_masters/literal'), failedBefore, 'identical failed automatic reviews never churn the master');
+  assert.deepEqual(await ensureMasterTranslation({ db: literalDb.db, providers: [noModel], clock: () => 500 }, { convId: 'literal', lang: 'ar' }),
+    { approved: false, outcome: 'checks_failed' });
+  assert.deepEqual(literalDb.docs.get('sanad_cv_masters/literal'), failedBefore); assert.equal(noModel.calls.length, 0);
   mem.docs.set('sanad_cv_masters/translate-ar', { current: english.master, subjectId: 'synthetic-subject', translations: {} });
   const arabicValues: Record<string, string> = { 'Synthetic Person': 'شخص افتراضي (Synthetic Person)', Accountant: 'محاسب', 'Reviewed files': 'راجعت الملفات',
     'Student Ambassador': 'سفير طلابي', 'Imaginary Club': 'النادي الخيالي (Imaginary Club)' };

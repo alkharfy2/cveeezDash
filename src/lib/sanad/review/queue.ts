@@ -12,30 +12,36 @@ import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import { inSample, type ReviewConfig } from './config';
 
 const QUEUE_SCAN = 200;
-export async function reviewQueue(db: Firestore, nowMs: number) {
-  const snap = await db.collection(SANAD_TAILORED_COLLECTION).where('status', '==', 'needs_review')
-    .orderBy('createdAtMs', 'desc').limit(QUEUE_SCAN).get();
-  const records = snap.docs.map(d => ({ ...d.data() as TailoredRecord, applicationId: d.id }));
-  const [allocs, subjects, labels] = await Promise.all([
+/** Shared by the review page and metrics: only work that can still be sent counts. */
+export async function liveReviewItems(db: Firestore, records: TailoredRecord[]) {
+  const [allocs, subjects] = await Promise.all([
     records.length ? db.getAll(...records.map(r => db.doc(`sanad_allocations/${r.allocId}`))) : Promise.resolve([]),
     records.length ? db.getAll(...records.map(r => db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(r.subjectId || '-'))) : Promise.resolve([]),
-    reviewCustomerLabels(db, records.map(r => r.convId)),
   ]);
   const [postings, vacancies] = await Promise.all([
     records.length ? db.getAll(...records.map(r => db.doc(`sanad_postings/${r.postingId}`)),
       { fieldMask: ['title', 'employerName', 'confidential', 'synthetic'] }) : [],
     records.length ? db.getAll(...records.map(r => db.doc(`sanad_vacancies/${r.vacancyId}`)), { fieldMask: ['synthetic'] }) : [],
   ]);
-  const items = records.flatMap((r, i) => {
+  return records.flatMap((r, i) => {
     const a = allocs[i]?.data() as Allocation | undefined;
     // Only live work: a released allocation's record can never be sent, so reviewing it is wasted effort.
-    if (!a || a.applicationId !== r.applicationId || a.state !== 'reserved' || subjects[i]?.data()?.revoked === true) return [];
+    if (r.status !== 'needs_review' || !a || a.applicationId !== r.applicationId || a.state !== 'reserved' || subjects[i]?.data()?.revoked === true) return [];
     const post = postings[i]?.data();
     if (post?.synthetic === true || vacancies[i]?.data()?.synthetic === true) return [];
-    return [{ applicationId: r.applicationId, channel: r.channel, scope: r.scope, reviewReasons: r.reviewReasons,
+    return [{ record: r, allocation: a, posting: post }];
+  });
+}
+export async function reviewQueue(db: Firestore, nowMs: number) {
+  const snap = await db.collection(SANAD_TAILORED_COLLECTION).where('status', '==', 'needs_review')
+    .orderBy('createdAtMs', 'desc').limit(QUEUE_SCAN).get();
+  const records = snap.docs.map(d => ({ ...d.data() as TailoredRecord, applicationId: d.id }));
+  const [live, labels] = await Promise.all([liveReviewItems(db, records), reviewCustomerLabels(db, records.map(r => r.convId))]);
+  const items = live.map(({ record: r, allocation: a, posting: post }) => {
+    return { applicationId: r.applicationId, channel: r.channel, scope: r.scope, reviewReasons: r.reviewReasons,
       customer: labels.get(r.convId), approvedByCustomer: a.approvedAtMs != null, waitingMs: Math.max(0, nowMs - r.createdAtMs),
       title: allocationDisplayText(post?.title) ?? '', employer: post?.confidential ? null : allocationDisplayText(post?.employerName),
-      validationOk: r.validation?.ok === true }];
+      validationOk: r.validation?.ok === true };
   }).sort((x, y) => Number(y.approvedByCustomer) - Number(x.approvedByCustomer) || y.waitingMs - x.waitingMs);
   return { items, truncated: snap.size >= QUEUE_SCAN };
 }

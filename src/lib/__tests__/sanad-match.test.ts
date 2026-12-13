@@ -68,6 +68,13 @@ const failures: { code: string; id: string; p?: SanadMatchProfile; j: SanadMatch
 ];
 
 async function main(): Promise<void> {
+  const staleRole = matchJobFromVacancy('stale-role', { roleId: 'eng_technical_office',
+    title: 'Technical Office Manager – MEP ( electrotechnical works )' });
+  assert.equal(staleRole.roleId, 'eng_mep'); assert.equal(staleRole.track, 'engineering');
+  const civil = profile({ track: 'engineering', roleIds: ['eng_site', 'eng_civil', 'eng_qs', 'eng_technical_office'] });
+  assert.equal(check(civil, staleRole, 'role').code, 'role_mismatch');
+  const unclassified = matchJobFromVacancy('stale-unknown', { roleId: 'eng_technical_office', title: 'Synthetic unknown job' });
+  assert.equal(unclassified.roleId, 'eng_technical_office'); assert.equal(unclassified.track, 'engineering');
   // Stage 2 #1: confidential metadata cannot bypass posting evidence.
   const unnamedEmployer = { id: 'unnamed', nameKeys: [], confidential: true };
   for (const evidence of [

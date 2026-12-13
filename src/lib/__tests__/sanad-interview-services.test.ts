@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { masterServices } from '../sanad/funnel/master-services';
 import { initialFunnelState } from '../sanad/funnel/engine';
-import type { FunnelServicesContext } from '../sanad/funnel/services';
+import { buildFunnelServices, type FunnelServicesContext } from '../sanad/funnel/services';
+import { cairoAt } from '../sanad/alloc/config';
+import { DEFAULT_DAILY_CONFIG } from '../sanad/daily/config';
+import { digestIdFor } from '../sanad/daily/store';
 import { fakeProvider } from '../sanad/llm/fake';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
@@ -75,6 +78,45 @@ async function main() {
   assert(prePhaseM.ok); assert.equal(prePhaseM.eligible, false, 'legacy unrendered masters retain their old flow');
   docs.set('sanad_cv_masters/synthetic', { ...stored, subjectId: 'another_subject' });
   assert.equal((await services.buildMasterDraft!({ dataClass: 'customer' })).ok, false);
+  // The gateway schedule reads today's allocations once through the existing convId+digestYmd index.
+  const today = '2026-12-06', afterDigest = cairoAt(today, '10:00'), deadline = cairoAt(today, '13:00');
+  const scheduleDocs = new Map<string, Record<string, unknown>>([
+    ['sanad_config/daily', { ...DEFAULT_DAILY_CONFIG, enabled: true }],
+  ]);
+  const allocations = [
+    { id: 'a', convId: context.convId, digestYmd: today, state: 'released', digestDeliveredAtMs: null, ackDeadlineMs: deadline },
+    { id: 'b', convId: context.convId, digestYmd: today, state: 'reserved', digestDeliveredAtMs: null as number | null, ackDeadlineMs: deadline },
+  ];
+  let allocationReads = 0;
+  const query = (filters: [string, unknown][] = []) => ({
+    where(field: string, op: string, value: unknown) {
+      assert.equal(op, '=='); assert(['convId', 'digestYmd'].includes(field)); return query([...filters, [field, value]]);
+    },
+    limit(n: number) { assert.equal(n, 20); return query(filters); },
+    async get() {
+      allocationReads++;
+      const rows = allocations.filter(a => filters.every(([field, value]) => a[field as 'convId' | 'digestYmd'] === value)).slice(0, 20);
+      return { empty: !rows.length, docs: rows.map(a => ({ id: a.id, data: () => structuredClone(a) })) };
+    },
+  });
+  const scheduleDb = { doc: (path: string) => ({ get: async () => ({ data: () => scheduleDocs.get(path) }) }),
+    collection: (name: string) => { assert.equal(name, 'sanad_allocations'); return query(); } } as unknown as Firestore;
+  const gatewayServices = buildFunnelServices({ ...context, db: scheduleDb });
+  const preparing = gatewayServices.listPreparing!;
+  assert.equal(await preparing(cairoAt(today, '08:00')), false);
+  assert.equal(await preparing(afterDigest), true, 'a released first row does not hide a reserved allocation');
+  assert.equal(allocationReads, 1, 'one bounded query checks every candidate');
+  assert.equal(await preparing(deadline), false, 'the acknowledgement deadline has passed');
+  assert.equal(await preparing(cairoAt('2026-12-07', '10:00')), false, 'yesterday\'s reservations do not count');
+  assert.equal(await preparing(cairoAt('2026-12-04', '10:00')), false, 'weekends do not promise a list');
+  allocations[1].digestDeliveredAtMs = afterDigest;
+  assert.equal(await preparing(afterDigest), false);
+  allocations[1].digestDeliveredAtMs = null;
+  const digestPath = `sanad_digests/${digestIdFor(context.convId, today)}`;
+  scheduleDocs.set(digestPath, { subjectId: context.subjectId, deliveredAtMs: afterDigest });
+  assert.equal(await preparing(afterDigest), false, 'delivered digests use the next scheduled list');
+  scheduleDocs.set(digestPath, { subjectId: context.subjectId, status: 'built' });
+  assert.equal(await preparing(afterDigest), true, 'an undelivered built digest is still preparing');
   console.log('✓ Interview services persist draft edits and approval origin without rendering; final PDF gate remains mandatory');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

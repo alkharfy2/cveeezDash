@@ -1276,7 +1276,7 @@ async function main(): Promise<void> {
     r = await run(r.state, inbound('1'), f); assert.equal(text(r), copy.Q_NOTICE);
     assert.equal(r.state.onboarding!.answers.militaryStatus, 'not_applicable');
     r = await run(r.state, inbound('2'), f); assert.equal(text(r), copy.Q_SALARY);
-    r = await run(r.state, inbound('٨ آلاف'), f); assert.equal(text(r), copy.Q_EXCLUDED);
+    r = await run(r.state, inbound('٨ آلاف'), f); assert.equal(text(r), copy.excludedQuestionAr('Acme'));
     assert.equal(r.state.onboarding!.answers.currentEmployer, 'Acme');
     r = await run(r.state, inbound('لا'), f); assert.equal(text(r), copy.Q_APPLY_CONSENT_V1);
     r = await run(r.state, inbound('١'), f); assert.equal(r.state.stage, 'cv_review');

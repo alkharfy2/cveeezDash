@@ -2,6 +2,7 @@ import './sanad-test-guard';
 import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mock } from 'node:test';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { dailyFixture, env, runtime, session } from './sanad-daily-fixtures';
@@ -12,7 +13,12 @@ import { customerDayKey } from '../sanad/alloc/keys';
 import { runDigests, type DigestDeps } from '../sanad/daily/digest';
 import { runSummaries } from '../sanad/daily/summary';
 import type { Digest } from '../sanad/daily/types';
-import { ensureMasterTranslation } from '../sanad/cv/translate';
+import { ensureMasterTranslation, reviewMasterTranslation, TRANSLATION_PROMPT_VERSION, SANAD_AUTO_TRANSLATION_REVIEWER } from '../sanad/cv/translate';
+import { clauseNeedsTranslation } from '../sanad/cv/clause-language';
+import { prepareApplication } from '../sanad/cv/application';
+import { jobTextHash } from '../sanad/cv/job-brief';
+import { validationBrief } from './sanad-cv-validation-helpers';
+import type { MasterDoc } from '../sanad/cv/store';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { fakeProvider } from '../sanad/llm/fake';
@@ -70,6 +76,60 @@ async function scenario(label: string, test: (f: Awaited<ReturnType<typeof fixtu
 }
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped translation-recovery emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await scenario('failed automatic checks leave the next tick cached and ready items build the digest', async f => {
+    const [failing, ready] = [...f.offers].sort((a, b) => a.a.allocId.localeCompare(b.a.allocId));
+    const ref = f.db.doc(`sanad_cv_masters/${f.c.convId}`), doc = (await ref.get()).data() as MasterDoc, master = doc.current;
+    await ref.update({ status: 'approved', approval: { hash: master.hash, version: master.version, atMs: morning, inboundId: 'synthetic-approval' },
+      answers: {}, 'translations.ar': { masterHash: master.hash, promptVersion: TRANSLATION_PROMPT_VERSION,
+        clauses: Object.fromEntries(master.clauses.filter(c => clauseNeedsTranslation(c, 'ar')).map(c => [c.id,
+          { text: (c.kind === 'headline' ? 'محاسب' : 'راجعت الملفات') + ' 99', checks: ['digits_changed'] }])),
+        status: 'pending_review', reviewedBy: SANAD_AUTO_TRANSLATION_REVIEWER, reviewedAtMs: morning - 1, createdAtMs: morning - 2,
+        repairAttempts: [{ atMs: morning, provider: 'fake' }] } });
+    await f.db.doc('sanad_config/tailor').set({ modelLayer: false });
+    await f.db.doc('sanad_config/review').set({ humanReview: false });
+    for (const offer of f.offers) await f.db.doc(`sanad_postings/${offer.a.sourcePostingId}`).update({ description: 'Synthetic vacancy description' });
+    let renders = 0, budgetSpent = 0, exhaust = true;
+    const realNow = Date.now.bind(Date), dateMock = mock.method(Date, 'now', () => realNow() + budgetSpent);
+    const unused = fakeProvider(() => { throw new Error('cooldown must not invoke a model'); });
+    const deps: DigestDeps = { ...f.deps, modelProviders: [unused],
+      ensureTranslation: ensureMasterTranslation,
+      buildBrief: async (_deps, postingId) => ({ ...validationBrief(), postingId, textHash: jobTextHash('Synthetic vacancy description'),
+        language: postingId === failing.a.sourcePostingId ? 'ar' : 'en', title: 'Accountant', employerName: null,
+        requestedFields: [], keywords: { skillIds: [], certificateIds: [], roleTerms: [], terms: [] }, roleIds: [], subjectInstruction: null }),
+      render: async () => { renders++; return { pdf: Buffer.from(ready.pdf), pages: 1, squeezed: false, overPageLimit: false }; },
+      gate: async () => ({ ok: true, pages: 1, problems: [], missing: [], extra: [], minFontPt: 10, warnings: [],
+        disagreement: false, engines: { pdfjs: { ok: true, pages: 1, problems: [], missing: [], extra: [], minFontPt: 10, warnings: [] },
+          poppler: { ok: true, pages: 1, problems: [], missing: [], extra: [], engine: 'poppler', version: 'fixture' } } }),
+      prepare: async (deps, input) => {
+        const record = await prepareApplication(deps, input);
+        assert.equal(record.status, input.allocId === failing.a.allocId ? 'needs_translation' : 'ready', JSON.stringify(record.reasons));
+        if (exhaust && input.allocId === ready.a.allocId) budgetSpent = 45_001;
+        return record;
+      } };
+    try {
+      const first = await runDigests(deps, { nowMs: morning });
+      assert.equal(first.status, 'partial');
+      assert.equal(first.built, 0); assert.equal(renders, 1, 'first tick prepares the ready item before its budget expires');
+      assert.equal((await failing.digestRef.get()).exists, false);
+      budgetSpent = 0; exhaust = false;
+      const reviewed = await ref.get(), readyRef = f.db.doc(`sanad_tailored/${ready.a.applicationId}`), prepared = (await readyRef.get()).data()!;
+      assert.equal(reviewed.data()!.translations.ar.reviewedBy, SANAD_AUTO_TRANSLATION_REVIEWER);
+      assert(prepared.inputHash);
+      const second = await runDigests(deps, { nowMs: morning + 5 * 60_000 });
+      assert.equal(second.built, 1); assert.equal(renders, 1, 'the second tick performs no new rendering');
+      assert.equal((await readyRef.get()).data()!.inputHash, prepared.inputHash);
+      assert.equal((await readyRef.get()).data()!.updatedAtMs, prepared.updatedAtMs, 'ready preparation is reused');
+      assert((await ref.get()).updateTime!.isEqual(reviewed.updateTime!), 'the second tick makes no translation review write');
+      assert.equal(unused.calls.length, 0);
+      const digest = await f.digest(); assert.equal(digest.status, 'built');
+      assert.deepEqual(digest.items.map(i => i.allocId), [ready.a.allocId]); assert(digest.awaitingTranslation);
+      // Also exercise the review API directly: identical failures are a write-free result.
+      const result = await reviewMasterTranslation(f.db, { convId: f.c.convId, lang: 'ar', masterHash: master.hash,
+        decision: 'approve', by: SANAD_AUTO_TRANSLATION_REVIEWER, nowMs: morning + 6 * 60_000 }, { providers: [unused] });
+      assert(!result.ok && result.error === 'translation_checks_failed');
+      assert((await ref.get()).updateTime!.isEqual(reviewed.updateTime!));
+    } finally { dateMock.mock.restore(); }
+  });
   await scenario('09:00 skip → 09:30 same-id recovery → one list and an evening summary', async f => {
     await f.tick(morning);
     const skipped = await f.digest(), digestId = f.offers[0].digestRef.id;

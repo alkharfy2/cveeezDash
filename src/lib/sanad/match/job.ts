@@ -1,5 +1,5 @@
 import { GOVERNORATE_IDS, METRO_IDS } from '../jobs/places';
-import { SANAD_ROLE_IDS, SANAD_ROLES, type SanadSeniority } from '../jobs/roles';
+import { classifyRole, SANAD_ROLE_IDS, SANAD_ROLES, type SanadSeniority } from '../jobs/roles';
 import { JobRequirementsSchema, SANAD_SKILL_IDS } from '../jobs/vocab';
 import type { SanadMatchJob } from './types';
 
@@ -16,7 +16,7 @@ function names(value: unknown): string[] {
 export function matchJobFromVacancy(
   id: string, data: Record<string, unknown>, employer?: Record<string, unknown> | null,
 ): SanadMatchJob {
-  const roleId = known(SANAD_ROLE_IDS, data.roleId);
+  const roleId = (typeof data.title === 'string' && data.title.trim() ? classifyRole(data.title) : null) ?? known(SANAD_ROLE_IDS, data.roleId);
   const requirements = JobRequirementsSchema.safeParse(data.requirements);
   const nameKeys = [...new Set([...names(data.employerNameKeys), ...names(employer?.names)])].sort();
   return {
