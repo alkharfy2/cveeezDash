@@ -87,13 +87,13 @@ async function main() {
         repairAttempts: [{ atMs: morning, provider: 'fake' }] } });
     await f.db.doc('sanad_config/tailor').set({ modelLayer: false });
     await f.db.doc('sanad_config/review').set({ humanReview: false });
-    for (const offer of f.offers) await f.db.doc(`sanad_postings/${offer.a.sourcePostingId}`).update({ description: 'Synthetic vacancy description' });
+    for (const offer of f.offers) await f.db.doc(`sanad_postings/${offer.a.sourcePostingId}`).update({ description: 'Accountant — synthetic vacancy description' });
     let renders = 0, budgetSpent = 0, exhaust = true;
     const realNow = Date.now.bind(Date), dateMock = mock.method(Date, 'now', () => realNow() + budgetSpent);
     const unused = fakeProvider(() => { throw new Error('cooldown must not invoke a model'); });
     const deps: DigestDeps = { ...f.deps, modelProviders: [unused],
       ensureTranslation: ensureMasterTranslation,
-      buildBrief: async (_deps, postingId) => ({ ...validationBrief(), postingId, textHash: jobTextHash('Synthetic vacancy description'),
+      buildBrief: async (_deps, postingId) => ({ ...validationBrief(), postingId, textHash: jobTextHash('Accountant — synthetic vacancy description'),
         language: postingId === failing.a.sourcePostingId ? 'ar' : 'en', title: 'Accountant', employerName: null,
         requestedFields: [], keywords: { skillIds: [], certificateIds: [], roleTerms: [], terms: [] }, roleIds: [], subjectInstruction: null }),
       render: async () => { renders++; return { pdf: Buffer.from(ready.pdf), pages: 1, squeezed: false, overPageLimit: false }; },
