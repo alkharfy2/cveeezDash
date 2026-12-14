@@ -31,9 +31,11 @@ async function main() {
     assert(jobKeywords(title, '', [id]).roleTerms.includes(title));
     assert.deepEqual(TANQEEB_ROLE_SLUGS[id], TANQEEB_ROLE_SLUGS.eng_site, 'reuse verified broad listings');
   }
-  // Stored classifications are authoritative even when new intake would classify the title differently.
+  // The current classifier wins when it recognises a title; unreadable titles keep their stored role.
   const oldJob = matchJobFromVacancy('legacy-industrial', { title: 'Industrial Engineer', roleId: 'eng_production' });
-  assert.equal(oldJob.roleId, 'eng_production'); assert.equal(oldJob.track, 'engineering');
+  assert.equal(oldJob.roleId, 'eng_industrial'); assert.equal(oldJob.track, 'engineering');
+  const unreadable = matchJobFromVacancy('legacy-unreadable', { title: 'Synthetic unknown job', roleId: 'eng_production' });
+  assert.equal(unreadable.roleId, 'eng_production'); assert.equal(unreadable.track, 'engineering');
 
   const searchRoles = ['eng_interior', 'eng_automation', 'eng_industrial'] as const;
   for (const id of searchRoles) {

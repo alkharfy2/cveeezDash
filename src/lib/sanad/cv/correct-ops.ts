@@ -18,7 +18,7 @@ export const CorrectionOpSchema = z.discriminatedUnion('op', [
 ]);
 export type CorrectionOp = z.infer<typeof CorrectionOpSchema>;
 
-const ITEM_NEW_FIELDS: Record<string, Record<string, ClauseKind>> = {
+export const ITEM_NEW_FIELDS: Record<string, Record<string, ClauseKind>> = {
   experiences: { title: 'exp_title', company: 'exp_company', location: 'exp_location', dates: 'exp_dates', bullets: 'exp_bullet' },
   education: { degree: 'edu_degree', field: 'edu_field', institution: 'edu_institution', dates: 'edu_dates', notes: 'edu_note' },
   certifications: { name: 'cert_name', issuer: 'cert_issuer', date: 'cert_date' },
@@ -303,7 +303,8 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
   const owners = correctionOwners(master, correction);
   const originalSlots = clauseSlots(master.sections);
   function value(text: string, kind: ClauseKind, lang: ClauseLang | null) {
-    if (deferTranslation || !lang || !correctionLanguageMismatch(text, lang, kind)) return { text, check: (t: string) => check(t, kind) };
+    if (deferTranslation) return { text, check: (t: string) => check(t) };
+    if (!lang || !correctionLanguageMismatch(text, lang, kind)) return { text, check: (t: string) => check(t, kind) };
     const converted = convertCorrectionValue(text, lang);
     const derived = convertedValueChecker(text, lang, t => check(t, kind));
     if (converted && derived(converted)) return { text: converted, check: derived };

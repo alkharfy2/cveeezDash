@@ -33,7 +33,7 @@ const summary = summarizeFunnel(events.reverse()); // Input order has no effect.
 assert.deepEqual(summary.counts, {
   started: 3, ad_lead: 1, routed_job: 1, routed_cv: 1, consent_granted: 3, consent_refused: 1,
   cv_received: 3, card_shown: 3, card_confirmed: 3, preview_shown: 1, preview_none: 2,
-  preview_used_before: 1, subscribe_requested: 2, activated: 2, renewed: 1, expired: 1, onboarding_done: 1, erased: 1, stopped: 1,
+  preview_used_before: 1, subscribe_requested: 2, activated: 2, renewed: 1, expired: 1, onboarding_done: 1, interview_answer_failed: 0, erased: 1, stopped: 1,
 });
 assert.equal(summary.counts.started, 3);
 assert.equal(summary.counts.cv_received, 3);

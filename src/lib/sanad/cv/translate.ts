@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { checkTranslationFidelity, fidelityChecks, type TranslationFidelity } from './translation-fidelity';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
@@ -12,8 +13,8 @@ import { SANAD_CV_MASTERS_COLLECTION, storedMasterDoc, type MasterDoc } from './
 import type { Clause, ClauseLang, MasterCv } from './types';
 import { isFixtureMaster } from './fixture-master';
 import type { ApprovedTranslations } from './segments';
-import { clauseNeedsTranslation, NAME_FIELD_KINDS } from './clause-language';
-import { foreignLetters, hasNegation, INVISIBLES, isAcronym, scanClaimTokens, wordForms } from './claim-scan';
+import { clauseNeedsTranslation, CONCEPT_SKILL_ARABIC, protectedArabicLatinTokens } from './clause-language';
+import { foreignLetters, hasNegation, INVISIBLES, scanClaimTokens, wordForms } from './claim-scan';
 import { normalizeVerbatim } from './verbatim';
 import { validateMaster } from './master';
 import { paidModelProviders, fixtureModelProviders, type PaidModelDeps } from './model-provider';
@@ -31,6 +32,11 @@ export const TRANSLATION_REPAIR_INTERVAL_MS = 20 * 60_000;
 export function translationRepairAttempts(translation: MasterTranslation): NonNullable<MasterTranslation['repairAttempts']> {
   return translation.repairAttempts ?? (translation.repairAttemptedAtMs === undefined ? []
     : [{ atMs: translation.repairAttemptedAtMs, provider: null }]);
+}
+function translationRepairDue(translation: MasterTranslation, nowMs: number): boolean {
+  const attempts = translationRepairAttempts(translation);
+  return attempts.length < TRANSLATION_REPAIR_LIMIT
+    && (!attempts.length || nowMs >= attempts.at(-1)!.atMs + TRANSLATION_REPAIR_INTERVAL_MS);
 }
 /** Claim groups, never a general-purpose translator. Unknown claim words still need bilingual review. */
 export const BILINGUAL_CLAIM_WORDS = [
@@ -56,16 +62,6 @@ export const BILINGUAL_CLAIM_WORDS = [
   { kind: 'degree', en: ['diploma'], ar: ['دبلوم'] },
   { kind: 'degree', en: ['mba'], ar: ['ماجستير إدارة الأعمال'] },
 ] as const;
-// Translation equivalence only: do not broaden the job-matching vocabulary.
-const CONCEPT_SKILL_ARABIC: Record<string, readonly string[]> = {
-  tax: ['ضرائب', 'ضريبة', 'ضريبي', 'ضريبية'], vat: ['القيمة المضافة'],
-  e_invoicing: ['الفاتورة الإلكترونية', 'الفواتير الإلكترونية'],
-  payroll: ['رواتب', 'مرتبات', 'أجور'], inventory: ['مخزون', 'مخازن', 'جرد'],
-  ifrs: ['معايير التقارير المالية الدولية', 'معايير المحاسبة الدولية'], eas: ['معايير المحاسبة المصرية'],
-  bim: ['نمذجة معلومات البناء', 'نمذجة معلومات المباني'], hvac: ['تكييف', 'التكييف والتهوية'],
-  fire_fighting: ['مكافحة الحريق', 'مكافحة الحرائق', 'إطفاء'],
-};
-const conceptSkills = new Set(Object.keys(CONCEPT_SKILL_ARABIC));
 function sourceNamesConcept(text: string, id: string): boolean {
   const tokens = normalizeVerbatim(text).split(' ').map(wordForms);
   return CONCEPT_SKILL_ARABIC[id]?.some(alias => {
@@ -94,6 +90,16 @@ function automaticPolarityChanged(source: string, text: string): boolean {
     .filter(i => BILINGUAL_CLAIM_WORDS[i].kind === 'qualifier').map(String);
   return hasNegation(source) !== hasNegation(text) || sorted(qualifiers(source)) !== sorted(qualifiers(text));
 }
+function reviewedTranslationClauses(source: Clause[], old: MasterTranslation, lang: ClauseLang, automatic: boolean,
+  edits: Record<string, string>, fidelity: Record<string, TranslationFidelity>): MasterTranslation['clauses'] {
+  const deterministicFailed = source.some(c => checkTranslatedClause(c, edits[c.id] ?? old.clauses[c.id].text, lang).length
+    || automatic && automaticPolarityChanged(c.text, edits[c.id] ?? old.clauses[c.id].text));
+  return Object.fromEntries(source.map(c => { const text = edits[c.id] ?? old.clauses[c.id].text;
+    const checks = checkTranslatedClause(c, text, lang);
+    if (automatic && automaticPolarityChanged(c.text, text) && !checks.includes('polarity_changed')) checks.push('polarity_changed');
+    if (automatic && !deterministicFailed) checks.push(...fidelityChecks(c.text, text, fidelity[c.id]));
+    return [c.id, { text, checks: [...new Set(checks)], ...(fidelity[c.id] ? { fidelity: fidelity[c.id] } : {}) }]; }));
+}
 export function checkTranslatedClause(source: Pick<Clause, 'text' | 'kind'>, text: string, lang: ClauseLang): string[] {
   const checks = new Set<string>();
   if (hasNegation(source.text) !== hasNegation(text)) checks.add('polarity_changed');
@@ -116,14 +122,7 @@ export function checkTranslatedClause(source: Pick<Clause, 'text' | 'kind'>, tex
   if (sorted(contacts(source.text)) !== sorted(contacts(text))) checks.add('contacts_changed');
   const latin = (s: string) => s.match(/[A-Za-z][A-Za-z0-9]*(?:[.+#/-][A-Za-z0-9]+)*[+#]*/g) ?? [];
   const targetLatin = new Set(latin(text));
-  // Skill vocabulary also includes translatable concepts, such as payroll and tax.
-  const identifiers = scanClaimTokens(source.text).filter(t => ['email', 'url'].includes(t.kind)
-    || (t.kind === 'cert' && !['driving_license', 'own_car', 'eng_syndicate'].includes(t.token))
-    || (t.kind === 'skill' && !conceptSkills.has(t.token)));
-  const nameField = NAME_FIELD_KINDS.includes(source.kind);
-  const protectedLatin = lang === 'en' || nameField ? latin(source.text) : [...source.text.matchAll(/[A-Za-z][A-Za-z0-9]*(?:[.+#/-][A-Za-z0-9]+)*[+#]*/g)]
-    .filter(m => isAcronym(m[0]) || /[0-9.+#]/.test(m[0])
-      || identifiers.some(t => m.index! < t.end && m.index! + m[0].length > t.start)).map(m => m[0]);
+  const protectedLatin = lang === 'en' ? latin(source.text) : protectedArabicLatinTokens(source);
   if (protectedLatin.some(token => !targetLatin.has(token))) checks.add('latin_token_missing');
   for (const [extract, code] of [[extractSkills, 'new_skill'], [extractCertificateMentions, 'new_certificate']] as const) {
     const ids = new Set(extract(source.text));
@@ -294,18 +293,12 @@ export async function reviewMasterTranslation(db: Firestore, input: { convId: st
       // Legacy review forms may submit edits for now-unneeded stored ids. Ignore those alongside the extra clauses.
       if (Object.keys(edits).some(id => !Object.hasOwn(old.clauses, id)) || source.some(c => !Object.hasOwn(old.clauses, c.id)))
         return { ok: false, error: 'translation_clause_mismatch' };
-      const deterministicFailed = source.some(c => checkTranslatedClause(c, edits[c.id] ?? old.clauses[c.id].text, lang).length
-        || by === SANAD_AUTO_TRANSLATION_REVIEWER && automaticPolarityChanged(c.text, edits[c.id] ?? old.clauses[c.id].text));
-      const clauses = Object.fromEntries(source.map(c => { const text = edits[c.id] ?? old.clauses[c.id].text;
-        const checks = checkTranslatedClause(c, text, lang);
-        if (by === SANAD_AUTO_TRANSLATION_REVIEWER && automaticPolarityChanged(c.text, text) && !checks.includes('polarity_changed'))
-          checks.push('polarity_changed');
-        if (by === SANAD_AUTO_TRANSLATION_REVIEWER && !deterministicFailed) checks.push(...fidelityChecks(c.text, text, fidelity[c.id]));
-        return [c.id, { text, checks: [...new Set(checks)], ...(fidelity[c.id] ? { fidelity: fidelity[c.id] } : {}) }]; }));
+      const clauses = reviewedTranslationClauses(source, old, lang, by === SANAD_AUTO_TRANSLATION_REVIEWER, edits, fidelity);
       const failed = Object.values(clauses).some(c => c.checks.length);
       const translation: MasterTranslation = { ...old, clauses, status: decision === 'reject' ? 'rejected' : failed ? 'pending_review' : 'approved',
         reviewedBy: by, reviewedAtMs: nowMs };
-      tx.update(ref, { [`translations.${lang}`]: translation });
+      if (by !== SANAD_AUTO_TRANSLATION_REVIEWER || old.status !== translation.status || !isDeepStrictEqual(old.clauses, clauses))
+        tx.update(ref, { [`translations.${lang}`]: translation });
       return decision === 'approve' && failed ? { ok: false, error: Object.values(clauses).some(c => c.checks.includes('fidelity_unverified'))
         ? 'translation_fidelity_unavailable' : 'translation_checks_failed' } : { ok: true, translation };
     });
@@ -332,9 +325,7 @@ async function repairMasterTranslation(deps: PaidModelDeps & { clock?: () => num
       if (old.status !== 'pending_review') return { translation: old } as const;
       if ((doc.translationRequests?.[lang]?.untilMs ?? 0) > nowMs) return { error: 'translation_busy' } as const;
       const attempts = translationRepairAttempts(old);
-      if (attempts.length >= TRANSLATION_REPAIR_LIMIT) return { error: 'checks_failed' } as const;
-      if (attempts.length && nowMs < attempts.at(-1)!.atMs + TRANSLATION_REPAIR_INTERVAL_MS)
-        return { error: 'checks_failed' } as const;
+      if (!translationRepairDue(old, nowMs)) return { error: 'checks_failed' } as const;
       const source = doc.current.clauses.filter(c => clauseNeedsTranslation(c, lang));
       if (old.promptVersion !== TRANSLATION_PROMPT_VERSION || source.some(c => !Object.hasOwn(old.clauses, c.id)))
         return { error: 'translation_clause_mismatch' } as const;
@@ -417,14 +408,28 @@ export async function ensureMasterTranslation(deps: PaidModelDeps & { clock?: ()
     if (!doc) return { approved: false, outcome: 'no_master' };
     const old = doc.translations?.[input.lang];
     const existing = translationComplete(doc.current, input.lang, old);
+    const usableApproval = Object.keys(approvedMasterTranslations(doc, input.lang)).length > 0
+      || !validateMaster(doc.current).length && !doc.current.clauses.some(c => clauseNeedsTranslation(c, input.lang));
+    if (existing && old.status === 'pending_review' && old.reviewedBy === SANAD_AUTO_TRANSLATION_REVIEWER
+      && !translationRepairDue(old, deps.clock?.() ?? Date.now())) {
+      const source = doc.current.clauses.filter(c => clauseNeedsTranslation(c, input.lang));
+      const deterministicFailed = source.some(c => checkTranslatedClause(c, old.clauses[c.id].text, input.lang).length
+        || automaticPolarityChanged(c.text, old.clauses[c.id].text));
+      const fidelity = deterministicFailed ? {} : Object.fromEntries(source.flatMap(c => old.clauses[c.id].fidelity
+        ? [[c.id, old.clauses[c.id].fidelity!]] : []));
+      // Rule changes may remove clauses or clear old checks even during the repair cooldown.
+      const clauses = reviewedTranslationClauses(source, old, input.lang, true, {}, fidelity);
+      if (Object.values(clauses).some(c => c.checks.length) && isDeepStrictEqual(old.clauses, clauses))
+        return { approved: false, outcome: 'checks_failed' };
+    }
     if (existing && old.status !== 'pending_review' && (old.status !== 'approved' || old.reviewedBy !== SANAD_AUTO_TRANSLATION_REVIEWER
-      || Object.keys(approvedMasterTranslations(doc, input.lang)).length > 0))
+      || usableApproval))
       return { approved: old.status === 'approved', outcome: `existing_${old.status}` };
     const requested: TranslationResult = existing ? { ok: true, translation: old } : await requestMasterTranslation(deps, input);
     if (!requested.ok) return { approved: false, outcome: requested.error };
     const t = requested.translation;
     if (t.status === 'approved' && (t.reviewedBy !== SANAD_AUTO_TRANSLATION_REVIEWER
-      || Object.keys(approvedMasterTranslations(doc, input.lang)).length > 0)) return { approved: true, outcome: 'existing_approved' };
+      || usableApproval)) return { approved: true, outcome: 'existing_approved' };
     if (t.status !== 'pending_review' && t.status !== 'approved') return { approved: false, outcome: `existing_${t.status}` };
     const reviewed = await reviewMasterTranslation(deps.db, { convId: input.convId, lang: input.lang, masterHash: t.masterHash,
       decision: 'approve', by: SANAD_AUTO_TRANSLATION_REVIEWER, nowMs: deps.clock?.() ?? Date.now() }, deps);

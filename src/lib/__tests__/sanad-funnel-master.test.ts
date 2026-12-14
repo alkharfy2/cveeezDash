@@ -11,6 +11,7 @@ import { masterReminderCurrent, MASTER_REMINDER_MIN_AGE_MS } from '../sanad/dail
 import type { Conversation } from '../sanad/funnel/store';
 import type { MasterDoc } from '../sanad/cv/store';
 import { digestSkipReason } from '../sanad/daily/store';
+import { cairoAt } from '../sanad/alloc/config';
 import { erasureActive } from '../sanad/funnel/erasure';
 import { initialFunnelState, step as engineStep, upgradeFunnelState, SUGGESTION_GRACE_MS } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
@@ -131,6 +132,45 @@ async function interviewCases() {
   assert(full.getDraft().clauses.some(c => c.kind === 'summary' && c.text === 'Accountant with 4 years of experience'));
   assert(!full.calls.includes('build') && !full.calls.includes('correct'));
 
+  // The existing summary's years suggestion follows projects and replaces only on an answer.
+  for (const choice of ['1', '2', '3', 'تخطي', 'invalid draft'] as const) {
+    const summary = 'Civil site engineer working on residential and commercial buildings.';
+    const years = interviewFake({ headline: 'Site Engineer', summary: [summary], projects: [],
+      contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: [] },
+      experiences: [{ title: 'Site Engineer', company: null, location: null, dates: '2020 - present', bullets: ['Prepare reports', 'Review records'] }] });
+    const before = structuredClone(years.getDraft()), lines = ['Site engineer with 6 years of experience', 'Review records', 'Prepare reports'];
+    years.services.suggestMaster = async (gap, count) => {
+      assert.deepEqual(gap, { kind: 'summary', suggestion: true, label: 'years' }); assert.equal(count, 6);
+      return choice === 'invalid draft' ? null : lines;
+    };
+    let rendered: MasterCv | undefined;
+    const render = years.services.renderCurrent!;
+    years.services.renderCurrent = async () => { rendered = structuredClone(years.getDraft()); return render(); };
+    const state = paid(); state.profile!.years = 6;
+    let flow = await step(state, inbound('1'), years.services);
+    assert.equal(flow.state.master?.interview?.current?.kind, 'projects');
+    flow = await step(flow.state, inbound('تخطي'), years.services);
+    if (choice !== 'invalid draft') {
+      assert.deepEqual(flow.state.master?.interview?.current, { kind: 'summary', suggestion: true, label: 'years' });
+      assert(text(flow).startsWith('دي نبذة مقترحة فيها سنين خبرتك، هتحل مكان النبذة اللي في الـ CV:'));
+      assert.equal(flow.state.master.interview.asked, 2, 'years is offered last after projects');
+      assert(!years.calls.includes('render'));
+      flow = await step(flow.state, inbound(choice), years.services);
+      if (choice === '2') {
+        assert.equal(text(flow), copy.INTERVIEW_SUGGESTION_EDIT);
+        flow = await step(flow.state, inbound('Site engineer with 6 years of experience'), years.services);
+      }
+    } else assert(!text(flow).includes(copy.interviewPrompt({ kind: 'summary' }, '')), 'invalid years drafts never fall back to a plain question');
+    assert.equal(flow.state.master?.interviewDone, true); assert.equal(years.calls.filter(c => c === 'render').length, 1); assert(rendered);
+    if (choice === '1' || choice === '2') {
+      assert.deepEqual(rendered.sections.summary.map(id => rendered!.clauses.find(c => c.id === id)!.text), choice === '1' ? lines : [lines[0]]);
+      assert(!rendered.clauses.some(c => before.sections.summary.includes(c.id)), 'the rendered master contains no old summary clause');
+    } else {
+      assert.deepEqual(rendered, before, 'skip or a failed suggestion preserves the existing summary');
+      assert.equal(years.applied.length, 0);
+    }
+  }
+
   // F3: queued duplicate choices and replies quoting an old prompt cannot accept the next suggestion.
   const fenced = interviewFake();
   let suggestion = await step(paid(), inbound('1'), fenced.services);
@@ -221,7 +261,9 @@ async function interviewCases() {
   r = await step(paid(), inbound('1'), failure.services);
   const prompt = r.state.master!.interview!.prompt!;
   assert.equal(text(r), `${copy.INTERVIEW_INTRO}\n\n${prompt}`); // the intro leads the first question only
-  r = await step(r.state, inbound('bad answer'), failure.services); assert.equal(text(r), prompt);
+  r = await step(r.state, inbound('bad answer'), failure.services); assert.equal(text(r), `${copy.INTERVIEW_RETRY}\n\n${prompt}`);
+  assert.equal(r.state.master!.interview!.prompt, prompt, 'reminders keep the original prompt');
+  assert.deepEqual(r.events.find(e => e.name === 'interview_answer_failed')?.meta, { gap: 'contact', error: 'invalid_output' });
   r = await step(r.state, inbound('bad answer'), failure.services);
   assert.equal(r.state.master?.interview?.current?.kind, 'headline'); assert.equal(r.state.master.interview.skipped, 1);
 
@@ -336,7 +378,7 @@ async function interviewCases() {
   assert.equal(text(awaiting), copy.MASTER_APPROVAL_WAITING); assert(!delivery.calls.includes('approve'));
 
   // D: missing name is outside the normal checklist, but gets a core-gate prompt below the cap.
-  const core = interviewFake({ name: null, headline: 'Accountant', summary: ['Accountant'],
+  const core = interviewFake({ name: null, headline: 'Accountant', summary: ['Accountant with 4 years of experience'],
     contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: [] },
     experiences: [{ title: 'Accountant', company: null, location: null, dates: '2020 - present', bullets: ['Review records', 'Prepare reports'] }] });
   r = await step(paid(), inbound('1'), core.services);
@@ -346,6 +388,24 @@ async function interviewCases() {
   assert.equal(core.calls.filter(c => c === 'render').length, 1);
 }
 async function main() {
+  for (const [at, next, expected] of [
+    ['2026-12-06 08:00', '2026-12-06 09:00', 'النهارده الساعة 9 الصبح'],
+    ['2026-12-06 10:00', '2026-12-07 09:00', 'بكرة الساعة 9 الصبح'],
+    ['2026-12-03 10:00', '2026-12-06 09:00', 'الأحد الساعة 9 الصبح'],
+  ]) {
+    const f = fake(), now = cairoAt(at.split(' ')[0], at.split(' ')[1]), nextMs = cairoAt(next.split(' ')[0], next.split(' ')[1]);
+    f.services.nextListTime = async () => nextMs;
+    let r = await step(paid(), inbound('1', { atMs: now - 10_000 }), f.services);
+    r = await step(r.state, inbound('1', { atMs: now }), f.services);
+    assert.equal(r.state.stage, 'active'); assert.equal(text(r), `${copy.ONBOARDING_DONE}\nأول قايمة وظايف هتوصلك ${expected} 📋`);
+  }
+  {
+    const f = fake(), s = paid(); s.stage = 'onboarding'; s.profile!.currentEmployer = 'Acme';
+    s.onboarding = { step: 'salary', retries: 0, answers: {} };
+    const r = await step(s, inbound('8000'), f.services);
+    assert.equal(r.state.onboarding?.step, 'excluded'); assert(text(r).includes('شركتك الحالية «Acme»'));
+    assert(r.state.onboarding?.question, 'the dynamic question is tracked for delivery');
+  }
   await interviewCases();
   const fresh = fake();
   let restarted = await step(paid(), inbound('امسح بياناتي'), fresh.services);

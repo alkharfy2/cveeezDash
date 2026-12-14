@@ -31,6 +31,8 @@ for (const [hhmm, friendly] of [['09:00', '9 الصبح'], ['13:30', '1:30 ال�
   assert(!reply.includes(GMAIL_CONNECT_HINT));
 }
 const staticSchedule = jobsScheduleAr(null, cairoAt('2026-12-03', '10:00'), true);
+assert.equal(jobsScheduleAr(cairoAt('2026-12-07', '09:00'), cairoAt('2026-12-06', '10:00'), true, true),
+  'قايمة النهارده بتتجهز وهتوصلك خلال شوية 📋');
 assert(!staticSchedule.includes('الساعة'), 'an unknown schedule never states a default hour'); assert(staticSchedule.includes('الجمعة والسبت والإجازات الرسمية'));
 assert(!staticSchedule.includes('القايمة الجاية:'));
 assert.equal(jobsScheduleAr(null, cairoAt('2026-12-03', '10:00'), false), staticSchedule + '\n' + GMAIL_CONNECT_HINT);

@@ -67,6 +67,8 @@ export const Q_NOTICE = 'لو اتقبلت في شغل، تقدر تبدأ إم�
 export const Q_SALARY = 'أقل مرتب شهري تقبله كام جنيه؟ اكتب رقم، أو 0 لو مش فارقة';
 export const Q_CURRENT_EMPLOYER = 'انت شغال دلوقتي؟ لو آه اكتب اسم الشركة، ولو لأ اكتب «لا»';
 export const Q_EXCLUDED = 'فيه شركات مش عايزني أقدّم فيها؟ اكتب أساميها وافصل بينها بـ «،» أو اكتب «لا»\n(شركتك الحالية مش هقدّم فيها أصلاً)';
+export const excludedQuestionAr = (employer?: string | null) => employer
+  ? Q_EXCLUDED.replace('(شركتك الحالية مش هقدّم فيها أصلاً)', `(شركتك الحالية «${employer}» مش هقدّم فيها أصلاً)`) : Q_EXCLUDED;
 export const Q_APPLY_CONSENT_V1 = 'آخر سؤال: موافق إن سند يقدّم باسمك من إيميلك على الوظايف اللي بالإيميل، ويبعتلك الملف واللينك للوظايف اللي على المواقع؟\n1️⃣ موافق\n2️⃣ مش موافق';
 export const ONBOARDING_DONE = 'تمام، كده ملفك جاهز ✅ هبدأ أدوّرلك وأبعتلك الوظايف المناسبة.';
 export const GMAIL_CONNECT_HINT = 'عشان أقدّم من إيميلك على الوظايف اللي بالإيميل، ابعت «اربط الإيميل» وهيوصلك لينك الربط.';
@@ -187,7 +189,18 @@ const weekdaysAr: Record<ReturnType<typeof businessWeekday>, string> = {
   sunday: 'الأحد', monday: 'الاتنين', tuesday: 'التلات', wednesday: 'الأربع', thursday: 'الخميس',
   friday: 'الجمعة', saturday: 'السبت',
 };
-export function jobsScheduleAr(nextAtMs: number | null, nowMs: number, gmailConnected: boolean): string {
+function listTimeAr(nextAtMs: number | null, nowMs: number): string | null {
+  if (nextAtMs === null || !Number.isFinite(nextAtMs) || nextAtMs <= nowMs) return null;
+  const today = businessYmd(nowMs), next = businessYmd(nextAtMs);
+  const day = next === today ? 'النهارده' : next === nextCairoYmd(today) ? 'بكرة' : weekdaysAr[businessWeekday(nextAtMs)];
+  return `${day} ${localTimeAr(formatBusinessTime(nextAtMs))}`;
+}
+export function firstListAr(nextAtMs: number | null, nowMs: number): string {
+  const time = listTimeAr(nextAtMs, nowMs);
+  return time ? `أول قايمة وظايف هتوصلك ${time} 📋` : '';
+}
+export function jobsScheduleAr(nextAtMs: number | null, nowMs: number, gmailConnected: boolean, preparing = false): string {
+  if (preparing) return 'قايمة النهارده بتتجهز وهتوصلك خلال شوية 📋';
   const known = nextAtMs !== null && Number.isFinite(nextAtMs) && nextAtMs > nowMs;
   // Unknown schedule: no hour at all. The owner can move digestAtLocal, so a default hour could be wrong.
   const time = known ? localTimeAr(formatBusinessTime(nextAtMs)) : '';
@@ -195,9 +208,7 @@ export function jobsScheduleAr(nextAtMs: number | null, nowMs: number, gmailConn
     ? `قايمة الوظايف بتوصلك كل يوم شغل ${time} بتوقيت القاهرة (ما عدا الجمعة والسبت والإجازات الرسمية).`
     : 'قايمة الوظايف بتوصلك كل يوم شغل (ما عدا الجمعة والسبت والإجازات الرسمية).';
   if (known) {
-    const today = businessYmd(nowMs), next = businessYmd(nextAtMs);
-    const day = next === today ? 'النهارده' : next === nextCairoYmd(today) ? 'بكرة' : weekdaysAr[businessWeekday(nextAtMs)];
-    text += ` القايمة الجاية: ${day} ${time} 📋`;
+    text += ` القايمة الجاية: ${listTimeAr(nextAtMs, nowMs)} 📋`;
   }
   return text + (gmailConnected ? '' : `\n${GMAIL_CONNECT_HINT}`);
 }
@@ -299,6 +310,7 @@ export function kitDeliveryTextAr(kit: SummaryKit, caption: string): string {
 }
 
 export const INTERVIEW_SKIP = '(أو ابعت «تخطي»)';
+export const INTERVIEW_RETRY = 'معلش ماعرفتش أضيف ده 🙏 ابعته تاني في سطر واحد، أو ابعت «تخطي».';
 export const INTERVIEW_SUGGESTION_EDIT = 'ابعت الصياغة اللي تناسبك. ' + INTERVIEW_SKIP;
 /** Sent once, before the first interview prompt (DECISIONS #91). */
 export const INTERVIEW_INTRO = 'قبل ما أعملك الـ CV، محتاج منك كام حاجة صغيرة عشان يطلع قوي ويقنع أصحاب الشغل 💪 سؤال سؤال، وأي سؤال تقدر تتخطاه.';
@@ -322,7 +334,8 @@ export function interviewPrompt(gap: import('../cv/gaps').MasterGap, role: strin
 }
 /** DECISIONS #92: a drafted line enters the CV only after «1». The heading says what the lines are and where they go. */
 export function interviewSuggestion(lines: string[], gap?: import('../cv/gaps').MasterGap): string {
-  const heading = gap?.kind === 'summary' ? 'دي نبذة مقترحة عنك من بياناتك، تتحط في أول الـ CV:'
+  const heading = gap?.kind === 'summary' ? gap.label === 'years' ? 'دي نبذة مقترحة فيها سنين خبرتك، هتحل مكان النبذة اللي في الـ CV:'
+    : 'دي نبذة مقترحة عنك من بياناتك، تتحط في أول الـ CV:'
     : `دي مهام معتادة لشغلك${gap?.label ? ` في «${gap.label}»` : ''}، تحب أحطها؟`;
   return [heading, ...lines.map(l => `• ${l}`), '1 تمام / 2 عدّل / 3 شيلهم', INTERVIEW_SKIP].join('\n');
 }

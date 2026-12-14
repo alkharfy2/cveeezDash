@@ -2,6 +2,7 @@
 import { apiFetch } from '@/lib/api-client';
 import { meterSnapshot } from '@/lib/read-meter-client';
 import { listenRecentConversations, type FeedView } from '@/lib/inbox/feed-client';
+import { currentOwnerLabel } from '@/lib/inbox/current-owner';
 
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useUser, useFirestore } from '@/firebase';
@@ -1212,7 +1213,7 @@ export default function WhatsAppInboxPage() {
           key={(selectedConv.channel || 'cveeez') + ':' + selectedConv.id}
           conversationId={selectedConv.id}
           channel={selectedConv.channel || 'cveeez'}
-          currentOwner={selectedConv.assignedModeratorName || 'غير معين'}
+          currentOwner={currentOwnerLabel(selectedConv)}
           userId={userId}
         />
       )}

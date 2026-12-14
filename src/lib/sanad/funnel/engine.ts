@@ -79,13 +79,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const now = input.kind === 'inbound' ? input.message.atMs : input.atMs;
   const inboundId = message?.id ?? null;
   const consumedFileIds = new Set<string>();
+  const onboardingQuestion = (step: Parameters<typeof onboarding.questionFor>[0]) => onboarding.questionFor(step,
+    s.onboarding?.answers.currentEmployer !== undefined ? s.onboarding.answers.currentEmployer : s.profile?.currentEmployer);
   function finish(): StepResult {
     result.replies.forEach((r, index) => {
       if (r.kind !== 'text') return;
       const question = { atMs: now, inboundId, index };
       if (r.text === copy.CONSENT_NOTICE_V1) s.processingNotice = question;
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = question;
-      if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboarding.questionFor(s.onboarding.step))) {
+      if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
         s.onboarding.question = question;
       }
     });
@@ -125,7 +127,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       case 'card': return copy.CARD_REASK;
       case 'editing': return copy.EDIT_ASK;
       case 'paywall': return copy.PAYWALL_MENU;
-      case 'onboarding': return s.onboarding ? onboarding.questionFor(s.onboarding.step) : copy.PAID_NEED_CV;
+      case 'onboarding': return s.onboarding ? onboardingQuestion(s.onboarding.step) : copy.PAID_NEED_CV;
       case 'cv_review': return s.master?.interview ? s.master.interview.prompt ?? copy.BUSY_PAID : s.master?.contactRequest ? copy.masterContactAsk(s.master.contactRequest.missing)
         : s.master?.status === 'editing' ? copy.MASTER_EDIT_ASK : copy.MASTER_REVIEW;
       case 'active': return copy.ACTIVE_HELP;
@@ -416,14 +418,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   const gmailConnected = () => service('gmailConnected', () => services.gmailConnected?.() ?? false, false);
   async function jobsSchedule(): Promise<string> {
+    const preparing = await service('listPreparing', () => services.listPreparing?.(now) ?? false, false);
     const nextAtMs = await service('nextListTime', () => services.nextListTime?.(now) ?? null, null);
-    return copy.jobsScheduleAr(nextAtMs, now, await gmailConnected());
+    return copy.jobsScheduleAr(nextAtMs, now, await gmailConnected(), preparing);
   }
   async function doneCopy(): Promise<string> {
     if (s.applyConsent?.decision === 'refused') return copy.ONBOARDING_DONE_NO_APPLY;
     const recentLink = s.gmailConnectLinkAtMs !== null && now - s.gmailConnectLinkAtMs < 24 * 60 * 60_000;
+    const nextAtMs = await service('nextListTime', () => services.nextListTime?.(now) ?? null, null);
+    const first = copy.firstListAr(nextAtMs, now);
+    const done = copy.ONBOARDING_DONE + (first ? `\n${first}` : '');
     return services.gmailAvailable?.() && !recentLink && !await gmailConnected()
-      ? `${copy.ONBOARDING_DONE}\n${copy.GMAIL_CONNECT_HINT}` : copy.ONBOARDING_DONE;
+      ? `${done}\n${copy.GMAIL_CONNECT_HINT}` : done;
   }
   async function connectGmail(applyConsent?: Parameters<NonNullable<FunnelServices['gmailCommand']>>[1]): Promise<void> {
     const text = await service('gmailCommand', () => services.gmailCommand!('connect', applyConsent), copy.GMAIL_UNAVAILABLE);
@@ -481,6 +487,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const gap = { kind, ...(kind === 'summary' ? { suggestion: true } : {}) } as MasterGap;
       if (!candidates.some(g => g.kind === kind) && !i.offered.includes(gapKey(gap))) candidates.push(gap);
     }
+    // The years-summary replacement is optional polish: it always follows the core gate.
+    candidates = [...candidates.filter(g => g.label !== 'years'), ...candidates.filter(g => g.label === 'years')];
     const core = missingCore(master), unofferedCore = candidates.filter(g => core.includes(g.kind) && !i.offered.includes(gapKey(g)));
     // reserve the remaining budget for core gaps (#94).
     if (unofferedCore.length && INTERVIEW_CAP - i.asked <= unofferedCore.length) candidates = unofferedCore;
@@ -491,7 +499,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (gap.suggestion) {
         lines = await service('suggestMaster', () => services.suggestMaster?.(gap, s.profile?.years ?? null) ?? null, null);
         if (!lines?.length) {
-          if (gap.kind !== 'summary') continue;
+          if (gap.kind !== 'summary' || gap.label === 'years') continue;
           gap = { kind: 'summary' }; lines = null;
         }
       }
@@ -535,7 +543,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         text: `${interviewInstruction(gap)}: ${answer}`, answer, gap, inboundId: inboundId!, years: s.profile?.years ?? null,
         ...(approvedLines ? { approvedLines } : {}) }), unavailable);
       if (!applied.ok) {
-        if (++i.attempts < 2) { reply(i.prompt!); return; }
+        event('interview_answer_failed', { gap: gap.kind, error: applied.error });
+        if (++i.attempts < 2) { reply(`${copy.INTERVIEW_RETRY}\n\n${i.prompt}`); return; }
         i.skipped++;
       } else {
         updateDraft(applied.master); i.answered++;
@@ -729,13 +738,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const first = onboarding.firstStep(s);
     if (!first) return;
     s.onboarding = { step: first, retries: 0, answers: onboarding.skippedAnswers(s) };
-    go('onboarding'); reply(onboarding.questionFor(first));
+    go('onboarding'); reply(onboardingQuestion(first));
   }
   async function onboardingAnswer(text: string): Promise<void> {
     const o = s.onboarding;
     if (!o) return;
     const current = o.step;
-    if (!message || !questionReplyIsCurrent(o.question, message, true)) { reply(onboarding.questionFor(current)); return; }
+    if (!message || !questionReplyIsCurrent(o.question, message, true)) { reply(onboardingQuestion(current)); return; }
     const parsed = current === 'residency' ? onboarding.parseResidency(text)
       : current === 'restrict' ? onboarding.parseRestrict(text)
       : current === 'military' ? onboarding.parseMilitary(text)
@@ -746,7 +755,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!parsed.ok && o.retries < FUNNEL_LIMITS.onboardingRetries) {
       if (current === 'military') o.answers.militaryStatus = null;
       if (current === 'notice') o.answers.noticePeriod = null;
-      o.retries += 1; reply(copy.ONBOARDING_REASK_PREFIX + onboarding.questionFor(current)); return;
+      o.retries += 1; reply(copy.ONBOARDING_REASK_PREFIX + onboardingQuestion(current)); return;
     }
     s.unknownCount = 0; o.retries = 0;
     if (current === 'apply_consent') {
@@ -774,7 +783,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       o.step = next;
       const echo = current === 'salary' && parsed.ok && onboarding.salaryShorthand(text)
         ? `تمام، اعتبرته ${String(parsed.value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} جنيه 👍\n` : '';
-      reply(echo + onboarding.questionFor(next));
+      reply(echo + onboardingQuestion(next));
     }
   }
 
@@ -809,7 +818,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     event(renewal ? 'renewed' : 'activated'); reply(renewal ? copy.renewedAr(input.endsAtMs) : copy.ACTIVATED);
     if (!s.consent) toConsent();
     else if (renewal && s.applyConsent) await resumeAfterOnboarding(true);
-    else if (renewal && s.onboarding) { go('onboarding'); reply(onboarding.questionFor(s.onboarding.step)); }
+    else if (renewal && s.onboarding) { go('onboarding'); reply(onboardingQuestion(s.onboarding.step)); }
     else startOnboarding();
     return finish();
   }
@@ -845,7 +854,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else if (entitled() && s.applyConsent) await resumeAfterOnboarding(true);
     else if (entitled()) {
       if (resume === 'active' || s.stage === 'active') await enterActive(true);
-      else if (s.onboarding) { go('onboarding'); reply(onboarding.questionFor(s.onboarding.step)); }
+      else if (s.onboarding) { go('onboarding'); reply(onboardingQuestion(s.onboarding.step)); }
       else startOnboarding();
     } else if (s.preview) { go('paywall'); reply(copy.PAYWALL_MENU); }
     else if (resume === 'new' || resume === 'routing') { go('routing'); reply(copy.ROUTING_QUESTION); }
@@ -1266,7 +1275,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!s.onboarding) break;
       if (m.kind === 'text') await onboardingAnswer(m.text);
       else if (m.kind === 'voice') { const text = await transcribeVoice(m); if (text !== null) await onboardingAnswer(text); }
-      else reply(copy.ONBOARDING_REASK_PREFIX + onboarding.questionFor(s.onboarding.step));
+      else reply(copy.ONBOARDING_REASK_PREFIX + onboardingQuestion(s.onboarding.step));
       break;
     }
     case 'cv_review': {

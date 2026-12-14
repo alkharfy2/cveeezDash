@@ -65,6 +65,54 @@ async function main() {
   finishMaster(engineer);
   assert(masterGaps(engineer, { years: 5, freshGrad: false }).some(g => g.kind === 'projects'));
   assert.equal(masterGaps(noProjects, { years: 4, freshGrad: false }).at(-1)?.kind, 'summary');
+  const summaryMaster = (text: string) => {
+    const m = structuredClone(full), old = new Set(m.sections.summary);
+    const summary = makeClause(`c${Math.max(...m.clauses.map(c => Number(c.id.slice(1)))) + 1}`, 'summary', text, 'customer_edit', () => true)!;
+    m.clauses = [...m.clauses.filter(c => !old.has(c.id)), summary]; m.sections.summary = [summary.id]; finishMaster(m); return m;
+  };
+  const yearsGap: MasterGap = { kind: 'summary', suggestion: true, label: 'years' };
+  const yearsMaster = summaryMaster('Civil site engineer working on residential and commercial concrete buildings.');
+  const yearsContext = { years: 6, freshGrad: false };
+  assert.deepEqual(masterGaps(yearsMaster, yearsContext).at(-1), yearsGap);
+  for (const summary of ['Civil engineer with 6 years of experience', 'مهندس موقع بخبرة 6 سنين', 'مهندس موقع بخبرة ست سنوات',
+    'Civil engineer with six years of experience', 'Civil engineer with 6+ years of experience', 'Civil engineer with 6 yrs of experience',
+    'مهندس موقع بخبرة ٦ أعوام', 'Civil engineer with 6-year experience']) {
+    assert(!masterGaps(summaryMaster(summary), yearsContext).some(g => g.label === 'years'), summary);
+  }
+  assert(!masterGaps(summaryMaster('Civil engineer with 6 years of experience'), { ...yearsContext, years: 6.5 }).some(g => g.label === 'years'), 'floor of the card years');
+  assert(!masterGaps(summaryMaster('Civil engineer with 6.5 years of experience'), { ...yearsContext, years: 6.5 }).some(g => g.label === 'years'), 'fractional card years');
+  assert(masterGaps(summaryMaster('Civil engineer working on 6 buildings'), yearsContext).some(g => g.label === 'years'), 'a project count is not a duration');
+  for (const years of [null, 0, 0.5, NaN, Infinity]) assert(!masterGaps(yearsMaster, { ...yearsContext, years }).some(g => g.label === 'years'));
+  const yearsProjects = structuredClone(yearsMaster), oldProjects = new Set(yearsProjects.sections.projects.flatMap(p => [p.name, p.description]));
+  yearsProjects.sections.projects = []; yearsProjects.clauses = yearsProjects.clauses.filter(c => !oldProjects.has(c.id)); finishMaster(yearsProjects);
+  assert.deepEqual(masterGaps(yearsProjects, yearsContext).slice(-2).map(g => g.kind), ['projects', 'summary']);
+  assert.equal(new Set(masterGaps(yearsProjects, yearsContext).map(gapKey)).size, masterGaps(yearsProjects, yearsContext).length);
+  const yearsLines = ['Civil engineer with 6 years of experience', 'Supervise site work', 'Prepare progress reports'];
+  assert(validateSuggestion(yearsMaster, yearsGap, yearsLines, 6));
+  assert(!validateSuggestion(yearsMaster, yearsGap, ['Civil engineer with experience', ...yearsLines.slice(1)], 6), 'the draft must state the card years in digits');
+  assert(!validateSuggestion(yearsMaster, yearsGap, ['Civil engineer with 16 years of experience', ...yearsLines.slice(1)], 6), 'a larger count cannot supply the card years');
+  const yearsProvider = fakeProvider({ lines: yearsLines });
+  assert.deepEqual(await suggestMaster({ providers: [yearsProvider], readFile: async () => null }, yearsMaster, yearsGap, 6), yearsLines);
+  assert(yearsProvider.calls[0].system.includes('REPLACE the existing summary'));
+  const yearsRequest = JSON.parse(yearsProvider.calls[0].user);
+  assert.equal(yearsRequest.years, 6); assert.equal(yearsRequest.summary, yearsMaster.clauses.find(c => c.id === yearsMaster.sections.summary[0])!.text);
+  assert.equal(await suggestMaster({ providers: [fakeProvider({ lines: ['Civil engineer with experience', ...yearsLines.slice(1)] })], readFile: async () => null }, yearsMaster, yearsGap, 6), null);
+  const oldSummaryIds = [...yearsMaster.sections.summary], beforeYears = structuredClone(yearsMaster);
+  const yearsApplied = await apply(yearsMaster, yearsGap, yearsLines.join('\n'), undefined, yearsLines, 6);
+  assert(yearsApplied.result.ok);
+  assert.deepEqual(yearsApplied.result.master.sections.summary.map(id => yearsApplied.result.ok && yearsApplied.result.master.clauses.find(c => c.id === id)!.text), yearsLines);
+  assert(!yearsApplied.result.master.clauses.some(c => oldSummaryIds.includes(c.id)), 'approval removes the old summary clauses');
+  assert.deepEqual(yearsMaster, beforeYears, 'replacement operates on a detached master');
+  const editedAnswer = 'مهندس موقع بخبرة 6 سنين';
+  const editProvider = fakeProvider((req: SanadStructuredRequest<unknown>) => syntheticFidelityVerdicts(req) ?? {
+    clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string }) => ({ clauseId: c.clauseId, text: 'Site engineer with 6 years of experience' })),
+  });
+  const yearsEdited = await applyInterviewCorrection({ providers: [editProvider], readFile: async () => null }, yearsMaster,
+    { gap: yearsGap, answer: editedAnswer, text: `${interviewInstruction(yearsGap)}: ${editedAnswer}`, years: 6 });
+  assert(yearsEdited.ok); assert.equal(yearsEdited.master.sections.summary.length, 1);
+  assert(!yearsEdited.master.clauses.some(c => oldSummaryIds.includes(c.id)));
+  assert.equal(yearsEdited.master.clauses.find(c => c.id === yearsEdited.master.sections.summary[0])!.text, 'Site engineer with 6 years of experience');
+  assert(editProvider.calls.some(c => c.label === 'sanad.cv-translation-fidelity'), 'edited text keeps translation and fidelity checks');
 
   // B: fail closed on identifiers, credentials, boasts, numbers/number words, percentages and length.
   const tasks: MasterGap = { kind: 'tasks', itemId: 'x1', suggestion: true };
@@ -171,6 +219,32 @@ async function main() {
   const invented = await apply(master, { kind: 'education' }, 'Synthetic University', {
     ops: [{ op: 'add', section: 'education', kind: 'edu_institution', text: 'Other University' }],
   }); assert(!invented.result.ok);
+  for (const kind of ['courses', 'projects'] as const) {
+    const answer = kind === 'courses' ? 'كورس Primavera P6 من مركز تدريب هندسي سنة 2022'
+      : 'كمبوند النخيل السكني في 6 أكتوبر، 12 عمارة، إشراف على التنفيذ من الأساسات للتشطيبات';
+    const fields = kind === 'courses'
+      ? [['course_name', 'Primavera P6', 'Primavera P6'], ['course_provider', 'مركز تدريب هندسي', 'Engineering Training Center'], ['course_date', '2022', '2022']]
+      : [['project_name', 'كمبوند النخيل السكني', 'Al Nakheel Residential Compound'],
+        ['project_desc', 'في 6 أكتوبر، 12 عمارة، إشراف على التنفيذ من الأساسات للتشطيبات', 'In 6 October, 12 buildings, supervision of construction from foundations to finishes']];
+    const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+      const verdict = syntheticFidelityVerdicts(req); if (verdict) return verdict;
+      if (req.label === 'sanad.master-correct') return { ops: fields.map(([kind, text]) => ({ op: 'add', section: `${kind.startsWith('course') ? 'courses' : 'projects'}.new`, kind, text })) };
+      assert.equal(req.label, 'sanad.cv-translate');
+      return { clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: fields.find(f => f[1] === c.text)![2] })) };
+    });
+    assert.equal(master.lang, 'en');
+    const gap: MasterGap = { kind };
+    const result = await applyInterviewCorrection({ providers: [provider], readFile: async () => null }, master,
+      { gap, answer, text: `${interviewInstruction(gap)}: ${answer}` });
+    assert(result.ok, `${kind}: ${JSON.stringify(result)}`);
+    assert.deepEqual(validateMaster(result.master), []);
+    for (const [kind, , text] of fields) assert(result.master.clauses.some(c => c.kind === kind && c.text === text && c.verbatim === true), text);
+    assert(provider.calls.some(c => c.label === 'sanad.cv-translate')); assert(provider.calls.some(c => c.label === 'sanad.cv-translation-fidelity'));
+  }
+  const inventedCourse = await apply(master, { kind: 'courses' }, 'كورس Primavera P6 من مركز تدريب هندسي سنة 2022', {
+    ops: [{ op: 'add', section: 'courses.new', kind: 'course_name', text: 'AutoCAD' }],
+  }); assert(!inventedCourse.result.ok, 'a course name absent from the answer is rejected');
+  assert.equal(inventedCourse.provider.calls.length, 1, 'invented evidence is rejected before translation');
 
   // C: compact languages, exact section order, joined-field provenance and single PDF occurrence.
   const mappedMaster = await fixtureMaster();

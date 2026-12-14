@@ -1,5 +1,7 @@
 import type { MasterCv } from './types';
 import { experienceRecency } from './tailor-code';
+import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
+import { numberWords } from './suggest';
 
 export const INTERVIEW_CAP = 10;
 export type GapKind = 'contact' | 'headline' | 'dates' | 'tasks' | 'education' | 'graduation_project'
@@ -7,6 +9,14 @@ export type GapKind = 'contact' | 'headline' | 'dates' | 'tasks' | 'education' |
 export interface MasterGap { kind: GapKind; itemId?: string; label?: string; suggestion?: boolean }
 export interface GapContext { years: number | null; freshGrad: boolean }
 export const gapKey = (gap: MasterGap): string => `${gap.kind}:${gap.itemId ?? ''}${gap.suggestion ? ':suggestion' : ''}`;
+const yearsWords = new Set(normalizeLoose('years year yrs سنة سنين سنوات عام أعوام').split(' '));
+function summaryHasDuration(text: string, years: number): boolean {
+  const tokens = normalizeDigits(text).match(/\d+(?:[.,٫]\d+)?|[\p{L}\p{M}]+|\+/gu) ?? [];
+  const counts = new Set([String(years), String(Math.floor(years))]);
+  const number = (token?: string) => !!token && (counts.has(token.replace(/[,٫]/gu, '.')) || numberWords.has(normalizeLoose(token)));
+  return tokens.some((token, i) => yearsWords.has(normalizeLoose(token))
+    && (number(tokens[i - 1]) || number(tokens[i + 1]) || tokens[i - 1] === '+'));
+}
 export function masterGaps(master: MasterCv, context: GapContext): MasterGap[] {
   const s = master.sections, gaps: MasterGap[] = [];
   const fresh = context.freshGrad || context.years !== null && context.years < 1 || !s.experiences.length;
@@ -28,6 +38,9 @@ export function masterGaps(master: MasterCv, context: GapContext): MasterGap[] {
     && /engineer|engineering|مهندس|هندس/iu.test(c.text));
   if (!fresh && engineer && !s.projects.length) gaps.push({ kind: 'projects' });
   if (!s.summary.length) gaps.push({ kind: 'summary', suggestion: true });
+  else if (context.years !== null && Number.isFinite(context.years) && context.years >= 1
+    && !s.summary.some(id => summaryHasDuration(master.clauses.find(c => c.id === id)?.text ?? '', context.years!)))
+    gaps.push({ kind: 'summary', suggestion: true, label: 'years' });
   return gaps.slice(0, INTERVIEW_CAP);
 }
 export function missingCore(master: MasterCv): string[] {

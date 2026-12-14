@@ -16,6 +16,8 @@ import { CUSTOMER_KILLS } from '../safety/kill';
 import { dayKey } from '@/lib/gateway/gateway-autosend';
 import { cachedGet } from '@/lib/client-cache';
 import { SANAD_FUNNEL_EVENTS_COLLECTION } from '../funnel/store';
+import { liveReviewItems } from '../review/queue';
+import type { TailoredRecord } from '../cv/application';
 
 const DAY = 86_400_000, SANAD_SESSION = 'gw_cveeez_9b887060';
 const count = async (q: FirebaseFirestore.Query) => (await q.count().get()).data().count;
@@ -125,9 +127,11 @@ async function loadMetricsView(db: Firestore, nowMs: number, opts: { scope?: 'li
 
   // ── Operations: review queue, kills ──
   const reviewQ = db.collection('sanad_tailored').where('status', '==', 'needs_review');
-  const [reviewCount, oldest, kills] = await Promise.all([count(reviewQ),
+  const [oldest, kills] = await Promise.all([
     // The existing index is (status, createdAtMs DESC): read the newest 200 and take the oldest of them.
-    reviewQ.orderBy('createdAtMs', 'desc').select('createdAtMs').limit(201).get(), count(db.collection(CUSTOMER_KILLS).where('killed', '==', true))]);
+    reviewQ.orderBy('createdAtMs', 'desc').select('status', 'allocId', 'applicationId', 'subjectId', 'postingId', 'vacancyId', 'createdAtMs', 'convId')
+      .limit(201).get(), count(db.collection(CUSTOMER_KILLS).where('killed', '==', true))]);
+  const live = await liveReviewItems(db, oldest.docs.slice(0, 200).map(d => ({ ...d.data() as TailoredRecord, applicationId: d.id })));
 
   return {
     scope, today, asOfMs: nowMs, subscribers: { active: active.length, total: subs.length, truncated: subscriptionsTruncated },
@@ -140,7 +144,7 @@ async function loadMetricsView(db: Firestore, nowMs: number, opts: { scope?: 'li
     o7: { ...funnel, truncated: funnelTruncated }, spend,
     number: { session, count: typeof l.count === 'number' ? l.count : 0, cap: 80, kinds, haltedUntilMs },
     // Spend, the number's counter and these operations counts are shared by both scopes (labelled so on the page).
-    ops: { reviewWaiting: reviewCount, oldestReviewMs: oldest.docs.slice(0, 200).at(-1)?.data().createdAtMs ?? null,
+    ops: { reviewWaiting: live.length, oldestReviewMs: live.length ? Math.min(...live.map(i => i.record.createdAtMs)) : null,
       oldestApprox: oldest.size > 200, truncated: oldest.size > 200, killedCustomers: kills },
     killCriteria: { supplyBelowSeats: supplyBelow, earlySignalBelow4pct: historyTruncated ? null : o4.some(c => c.belowTarget) },
   };
