@@ -2,7 +2,7 @@ import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
 import { resolvePlace } from '../jobs/places';
 import type { MilitaryStatus } from '../match/types';
 import * as copy from './copy';
-import { menuLabelChoice, yesNo } from './grammar';
+import { approvalCore, menuLabelChoice, yesNo } from './grammar';
 import { demographicsConfirmed } from './profile';
 import { ONBOARDING_STEPS, type FunnelState, type NoticePeriod, type OnboardingAnswers, type OnboardingStep } from './types';
 
@@ -138,5 +138,5 @@ export function parseExcluded(text: string): Parsed<string[]> {
 export function parseApplyConsent(text: string): Parsed<'granted' | 'refused'> {
   const answer = yesNo(text);
   const choice = menuLabelChoice(text, [['موافق'], ['مش موافق', 'غير موافق']]);
-  return answer === 'yes' || choice === 1 ? ok('granted') : answer === 'no' || choice === 2 ? ok('refused') : invalid;
+  return answer === 'yes' || (choice === 1 && approvalCore(text) !== null) ? ok('granted') : answer === 'no' || choice === 2 ? ok('refused') : invalid;
 }

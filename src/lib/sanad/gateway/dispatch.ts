@@ -293,7 +293,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               else if (!record || record.convId !== entry.convId || record.ymd !== businessYmd(deps.now())) reason = 'stale_reminder';
               else if (!current || subject?.data()?.revoked || record.subjectId !== current.subjectId
                 || !masterReminderCurrent(current, storedMasterDoc(master.data()), subscription,
-                  { hash: record.hash, version: record.version }, deps.now())) reason = 'funnel_paused';
+                  { hash: record.hash, version: record.version, questionId: record.questionId }, deps.now())) reason = 'funnel_paused';
             }
             const digestRef = entry.digestId ? db.collection('sanad_digests').doc(entry.digestId)
               : entry.summaryId ? db.collection('sanad_summaries').doc(entry.summaryId) : null;
@@ -570,7 +570,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const conversation = await tx.get(gatewayFor(entry));
           const review = entry.document?.masterReview;
           const funnelRef = db.collection('sanad_conversations').doc(entry.convId);
-          const funnel = review || entry.kind === 'reply' ? (await tx.get(funnelRef)).data() : null;
+          const funnel = review || entry.masterReminderId || entry.kind === 'reply' ? (await tx.get(funnelRef)).data() : null;
           const ackRef = providerMessageId ? db.collection(SANAD_ACKS_COLLECTION).doc(gatewayInboundId(entry.session, providerMessageId, env)) : null;
           const early = ackRef ? (await tx.get(ackRef)).data() as AckIndex | undefined : undefined;
           const dailyRef = countsProactiveTurn(entry) ? dailyFor(entry, current.reservationDay) : null;
@@ -605,15 +605,16 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           }
           // Bind the pending question to its own reply turn, never an unrelated or superseded outbound.
           const pendingBounce = funnel?.bounceClarify;
-          if (providerMessageId && entry.kind === 'reply' && entry.index === 0 && !entry.document
+          if (entry.kind === 'reply' && entry.index === 0 && !entry.document
             && pendingBounce?.subjectId === funnel?.subjectId && pendingBounce?.inboundId === entry.turnKey) {
-            tx.update(funnelRef, { 'bounceClarify.messageRef': gatewayMessageRef(entry.session, providerMessageId, env) });
+            tx.update(funnelRef, { 'bounceClarify.sentAtMs': deps.now(),
+              ...(providerMessageId ? { 'bounceClarify.messageRef': gatewayMessageRef(entry.session, providerMessageId, env) } : {}) });
           }
           if (review && funnel?.state?.master?.hash === review.hash && funnel.state.master.version === review.version) {
             tx.update(funnelRef, { 'state.master.offered': { ...review, sentAtMs: deps.now(),
               ...(providerMessageId ? { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) } });
           }
-          if (funnel?.state && entry.kind === 'reply') {
+          if (funnel?.state && (entry.kind === 'reply' || entry.masterReminderId)) {
             const proof = questionDispatchPatch(funnel.state, entry.turnKey, entry.index, deps.now(),
               providerMessageId ? gatewayMessageRef(entry.session, providerMessageId, env) : undefined, entry.document ? undefined : entry.text);
             if (Object.keys(proof).length) tx.update(funnelRef, proof);

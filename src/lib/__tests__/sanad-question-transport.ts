@@ -9,6 +9,10 @@ export function deliverTestQuestions(result: StepResult, input: FunnelInput): vo
   const turn = input.kind === 'inbound' ? input.message.id : `evt${atMs}`;
   result.replies.forEach((reply, index) => {
     const patch = questionDispatchPatch(result.state, turn, index, atMs, undefined, reply.kind === 'text' ? reply.text : undefined);
+    if (patch['state.master.interview.question'] && result.state.master?.interview) {
+      result.state.master.interview.question = patch['state.master.interview.question'];
+      if (patch['state.master.offered']) result.state.master.offered = patch['state.master.offered'];
+    }
     if (patch['state.cardQuestion']) result.state.cardQuestion = patch['state.cardQuestion'];
     if (patch['state.processingNotice']) result.state.processingNotice = patch['state.processingNotice'];
     if (patch['state.onboarding.question'] && result.state.onboarding) result.state.onboarding.question = patch['state.onboarding.question'];

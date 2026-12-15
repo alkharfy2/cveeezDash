@@ -85,6 +85,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     result.replies.forEach((r, index) => {
       if (r.kind !== 'text') return;
       const question = { atMs: now, inboundId, index };
+      const i = s.master?.interview;
+      if (input.kind !== 'master_reminder' && i?.current && i.prompt && r.text.endsWith(i.prompt)) {
+        i.question = question;
+        delete s.master!.offered;
+      }
       if (r.text === copy.CONSENT_NOTICE_V1) s.processingNotice = question;
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = question;
       if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
@@ -439,10 +444,6 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function updateDraft(master: MasterCv): void {
     if (!s.master) return;
     s.master.hash = master.hash; s.master.version = master.version; s.master.status = 'awaiting';
-    // The existing reminder scanner uses this timestamp. During an interview it marks the
-    // draft question only; it is removed before rendering and never grants PDF approval.
-    if (s.master.interview) s.master.offered = { hash: master.hash, version: master.version,
-      sentAtMs: s.master.interview.startedAtMs, interviewQuestion: true };
   }
   async function endInterview(master: MasterCv): Promise<void> {
     const m = s.master!, i = m.interview!;
@@ -509,7 +510,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       i.asked++;
       const role = s.profile?.roleIds[0] ? ROLE_LABEL_AR[s.profile.roleIds[0]] : '';
       i.prompt = lines ? copy.interviewSuggestion(lines, gap) : copy.interviewPrompt(gap, role);
-      i.promptAtMs = now; delete i.promptMessageRef;
+      delete i.promptAtMs; delete i.promptMessageRef;
       // The intro rides only the first prompt; re-asks and reminders repeat the prompt alone.
       event('interview_prompt', { gap: gap.kind }); reply(first ? `${copy.INTERVIEW_INTRO}\n\n${i.prompt}` : i.prompt); return;
     }
@@ -519,12 +520,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const m = s.master!, i = m.interview!, gap = i.current;
     if (grammar.interviewEnd(text)) { if (i.current) i.skipped++; i.endedEarly = true; await advanceInterview(); return; }
     if (!gap || m.interviewDone) { await advanceInterview(); return; }
+    if (i.question !== undefined && !questionReplyIsCurrent(i.question, message!)) {
+      reply(i.prompt!); return;
+    }
     const choice = i.draft && !i.editingSuggestion ? grammar.suggestionReply(text) : null;
-    // #92: a choice must answer the suggestion on screen. Nobody reads 3–5 drafted lines within the
-    // grace window, so a double-tapped «1» never approves the next draft. A quote of a different known
-    // message is not an answer either (same rule as master approval: an unknown ref is accepted).
-    if (choice !== null && i.promptAtMs != null && (message!.atMs <= i.promptAtMs + SUGGESTION_GRACE_MS
-      || !!message?.quotedRef && !!i.promptMessageRef && message.quotedRef !== i.promptMessageRef)) {
+    // Only pre-dispatch legacy prompts use the previous inbound timestamp and optional quote.
+    const sent = i.question?.sentAtMs ?? i.promptAtMs;
+    if (choice !== null && sent != null && (message!.atMs <= sent + SUGGESTION_GRACE_MS
+      || !i.question && message?.quotedRef && i.promptMessageRef && message.quotedRef !== i.promptMessageRef)) {
       reply(i.prompt!); return;
     }
     if (grammar.interviewSkip(text) || choice === 3) {

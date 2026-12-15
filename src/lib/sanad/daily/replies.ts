@@ -35,9 +35,17 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
   if (grammar.autopilotStop(text)) return { autopilot: 'off', text: AUTOPILOT_OFF };
   const cancel = grammar.autopilotCancel(text);
   const outcome = grammar.outcomeReport(text);
-  const pendingEligible = !bounce && pending?.subjectId === conv.subjectId && atMs >= pending.atMs
-    && atMs - pending.atMs <= BOUNCE_CLARIFY_WINDOW_MS && businessYmd(pending.atMs) === businessYmd(atMs)
+  const pendingNumber = !bounce && pending?.subjectId === conv.subjectId
     && selection?.kind === 'numbers' && selection.numbers.length === 1;
+  const pendingEligible = pendingNumber && atMs >= pending.atMs
+    && atMs - pending.atMs <= BOUNCE_CLARIFY_WINDOW_MS && businessYmd(pending.atMs) === businessYmd(atMs);
+  if (pendingNumber && !pendingEligible && opts.quotedRef === undefined) {
+    const digest = await digestForTurn(db, convId, digestIdFor(convId, businessYmd(opts.nowMs)), opts.nowMs);
+    const delivered = digest?.deliveredAtMs ?? digest?.sentAtMs ?? digest?.turnCommittedAtMs;
+    if (digest?.subjectId === conv.subjectId && delivered != null && (pending.sentAtMs ?? pending.atMs) > delivered) {
+      return copy.BOUNCE_OR_DIGEST;
+    }
+  }
   let quotedTarget: 'digest' | 'weekly' | 'autopilot' | 'bounce' | undefined;
   let quotedWeekly: Summary | null = null;
   if (opts.quotedRef !== undefined && (selection || cancel || outcome || grammar.autopilotReply(text))) {
@@ -91,12 +99,13 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
   // never be read as a bounce answer.
   const pendingOpen = pendingEligible && (opts.quotedRef === undefined || quotedTarget === 'bounce');
   if (bounce || pendingOpen) {
-    const latest = await latestDeliveredSummary(db, convId, conv.subjectId, atMs);
-    const bound = pendingOpen ? (await db.doc(`sanad_summaries/${pending!.summaryId}`).get()).data() as Summary | undefined : latest;
+    const bound = pendingOpen ? (await db.doc(`sanad_summaries/${pending!.summaryId}`).get()).data() as Summary | undefined
+      : await latestDeliveredSummary(db, convId, conv.subjectId, atMs, false, opts.quotedRef);
     const summary = bound?.subjectId === conv.subjectId && bound.status === 'built' && bound.turnCommittedAtMs !== undefined
       && bound.deliveredAtMs !== undefined && bound.deliveredAtMs <= atMs
       && bound.createdAtMs <= atMs && atMs - bound.createdAtMs <= 7 * 86_400_000 ? bound : null;
     const n = bounce?.n ?? (pendingOpen && selection?.kind === 'numbers' ? selection.numbers[0] : null);
+    if (bounce && opts.quotedRef !== undefined && !summary?.sent.length) return copy.BOUNCE_SUMMARY_CLARIFY;
     let a: Allocation | undefined;
     if (n !== null) {
       const item = summary?.sent.find(i => i.n === n);
@@ -104,17 +113,18 @@ export async function replyToDaily(db: Firestore, convId: string, text: string, 
         const found = (await db.doc(`sanad_allocations/${item.allocId}`).get()).data() as Allocation | undefined;
         if (found?.applicationId === item.applicationId) a = found;
       }
-    } else {
+    } else if (opts.quotedRef === undefined) {
       const rows = await db.collection('sanad_allocations').where('convId', '==', convId)
         .where('consumedAtMs', '>=', atMs - 7 * 86_400_000).where('consumedAtMs', '<=', atMs).limit(200).get();
       const records = rows.size ? await db.getAll(...rows.docs.map(d => db.doc(`sanad_tailored/${d.data().applicationId}`))) : [];
       const currentApplications = new Set(records.filter(r => r.data()?.subjectId === conv.subjectId && r.data()?.convId === convId).map(r => r.id));
       const sent = rows.docs.map(d => d.data() as Allocation).filter(a => a.channel === 'email' && a.state === 'consumed' && currentApplications.has(a.applicationId));
       if (sent.length === 1) a = sent[0];
-      else if (sent.length > 1 && summary?.sent.length) {
-        await convRef.update({ bounceClarify: { summaryId: summaryIdFor(convId, summary.ymd), subjectId: conv.subjectId, atMs, inboundId: opts.inboundId } });
-        return copy.bounceClarifyAr(summary.sent);
-      }
+      else if (!sent.length) return copy.BOUNCE_NOT_FOUND;
+    }
+    if (n === null && !a && summary?.sent.length) {
+      await convRef.update({ bounceClarify: { summaryId: summaryIdFor(convId, summary.ymd), subjectId: conv.subjectId, atMs, inboundId: opts.inboundId } });
+      return copy.bounceClarifyAr(summary.sent);
     }
     if (!a || a.consumedAtMs === null || a.consumedAtMs > atMs || atMs - a.consumedAtMs > 7 * 86_400_000) return copy.BOUNCE_NOT_FOUND;
     if (!await reportBounce(db, convId, conv.subjectId, a, { atMs: opts.nowMs, inboundId: opts.inboundId })) return copy.BOUNCE_NOT_FOUND;

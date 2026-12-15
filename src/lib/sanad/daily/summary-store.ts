@@ -33,10 +33,13 @@ export async function summaryForTurn(db: Firestore, convId: string, id: string, 
     && summary.subjectId === conv.subjectId && !digestSkipReason(conv.state) ? summary : null;
 }
 /** Latest delivered list, with subject and inbound-time fences; an old subject can never bind a reply. */
-export async function latestDeliveredSummary(db: Firestore, convId: string, subjectId: string, nowMs: number, weekly = false): Promise<Summary | null> {
-  const rows = await db.collection(SUMMARIES).where('convId', '==', convId).orderBy('ymd', 'desc').limit(8).get();
+export async function latestDeliveredSummary(db: Firestore, convId: string, subjectId: string, nowMs: number, weekly = false, messageRef?: string): Promise<Summary | null> {
+  const query = db.collection(SUMMARIES).where('convId', '==', convId);
+  const rows = await (messageRef === undefined ? query.orderBy('ymd', 'desc').limit(8)
+    : query.where('messageRef', '==', messageRef)).get();
   return rows.docs.map(d => d.data() as Summary).find(s => s.subjectId === subjectId && s.status === 'built'
     && s.turnCommittedAtMs !== undefined && s.deliveredAtMs !== undefined && s.deliveredAtMs <= nowMs
     && s.createdAtMs <= nowMs && nowMs - s.createdAtMs <= 7 * 86_400_000
+    && (messageRef === undefined || s.turnCommittedAtMs <= nowMs)
     && (!weekly || s.weekly !== null)) ?? null;
 }
