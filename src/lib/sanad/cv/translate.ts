@@ -202,7 +202,15 @@ export async function translateMasterClauses(deps: PaidModelDeps & { clock?: () 
     status: 'pending_review', reviewedBy: null, reviewedAtMs: null, createdAtMs: deps.clock?.() ?? Date.now() } };
 }
 type TranslationLease = { token: string; masterHash: string; untilMs: number };
-type TranslationDoc = MasterDoc & { translationRequests?: Partial<Record<ClauseLang, TranslationLease>> };
+/** Completed-but-malformed initial answers (missing/duplicate clause ids, schema-invalid) for this master hash. */
+type TranslationFailures = { masterHash: string; promptVersion: string; attempts: { atMs: number; error: string }[] };
+type TranslationDoc = MasterDoc & { translationRequests?: Partial<Record<ClauseLang, TranslationLease>>;
+  translationFailures?: Partial<Record<ClauseLang, TranslationFailures>> };
+const MALFORMED_TRANSLATION = new Set(['translation_clause_mismatch', 'invalid_output']);
+const failuresFor = (doc: TranslationDoc, lang: ClauseLang) => {
+  const f = doc.translationFailures?.[lang];
+  return f && f.masterHash === doc.current.hash && f.promptVersion === TRANSLATION_PROMPT_VERSION ? f.attempts : [];
+};
 
 /** A rule change can require more clauses without changing the master content hash. */
 function translationComplete(master: MasterCv, lang: ClauseLang, translation: MasterTranslation | undefined): translation is MasterTranslation {
@@ -222,6 +230,10 @@ export async function requestMasterTranslation(deps: PaidModelDeps & { clock?: (
       const old = doc.translations?.[lang];
       if (translationComplete(doc.current, lang, old)) return { translation: old } as const;
       if ((doc.translationRequests?.[lang]?.untilMs ?? 0) > nowMs) return { error: 'translation_busy' } as const;
+      // A model that keeps answering malformed output gets the same bounded attempts as repairs.
+      const failed = failuresFor(doc, lang);
+      if (failed.length >= TRANSLATION_REPAIR_LIMIT) return { error: 'translation_attempts_exhausted' } as const;
+      if (failed.length && nowMs < failed.at(-1)!.atMs + TRANSLATION_REPAIR_INTERVAL_MS) return { error: 'translation_cooldown' } as const;
       tx.update(ref, { [`translationRequests.${lang}`]: { token, masterHash: doc.current.hash, untilMs: nowMs + 90_000 } });
       return { doc } as const;
     });
@@ -233,7 +245,16 @@ export async function requestMasterTranslation(deps: PaidModelDeps & { clock?: (
       if (latest?.translationRequests?.[lang]?.token === token) tx.update(ref, { [`translationRequests.${lang}`]: FieldValue.delete() });
     }); };
     const result = await translateMasterClauses({ ...deps, clock: () => nowMs }, { master, lang });
-    if (!result.ok) return result;
+    if (!result.ok) {
+      // Outages (no completed answer) spend nothing; a completed malformed answer is one attempt.
+      if (MALFORMED_TRANSLATION.has(result.error)) await db.runTransaction(async tx => {
+        const latest = storedMasterDoc((await tx.get(ref)).data()) as TranslationDoc | undefined;
+        if (!latest || latest.current.hash !== master.hash || latest.translationRequests?.[lang]?.token !== token) return;
+        const attempts = [...failuresFor(latest, lang), { atMs: nowMs, error: result.error }];
+        tx.update(ref, { [`translationFailures.${lang}`]: { masterHash: master.hash, promptVersion: TRANSLATION_PROMPT_VERSION, attempts } });
+      });
+      return result;
+    }
     const previous = doc.translations?.[lang];
     // Regenerating an incomplete cache must not reset the repair cap for this same master/language.
     const attempts = previous?.masterHash === master.hash ? translationRepairAttempts(previous) : [];
@@ -419,7 +440,11 @@ export async function ensureMasterTranslation(deps: PaidModelDeps & { clock?: ()
         ? [[c.id, old.clauses[c.id].fidelity!]] : []));
       // Rule changes may remove clauses or clear old checks even during the repair cooldown.
       const clauses = reviewedTranslationClauses(source, old, input.lang, true, {}, fidelity);
-      if (Object.values(clauses).some(c => c.checks.length) && isDeepStrictEqual(old.clauses, clauses))
+      // A missing fidelity verdict (reviewer outage) is not a failed verdict: retry the review alone on the
+      // repair interval even after the text repairs are spent (Decision #90: recover automatically).
+      const unverifiedOnly = Object.values(clauses).every(c => c.checks.every(check => check === 'fidelity_unverified'));
+      const reviewRetryDue = unverifiedOnly && (deps.clock?.() ?? Date.now()) >= (old.reviewedAtMs ?? 0) + TRANSLATION_REPAIR_INTERVAL_MS;
+      if (Object.values(clauses).some(c => c.checks.length) && isDeepStrictEqual(old.clauses, clauses) && !reviewRetryDue)
         return { approved: false, outcome: 'checks_failed' };
     }
     if (existing && old.status !== 'pending_review' && (old.status !== 'approved' || old.reviewedBy !== SANAD_AUTO_TRANSLATION_REVIEWER

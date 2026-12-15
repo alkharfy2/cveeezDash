@@ -22,6 +22,7 @@ import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { storeFile } from '../sanad/storage/files';
 import type { MxDeps } from '../sanad/jobs/verify';
 
+import { summaryTextAr } from '../sanad/funnel/copy';
 import { runSummaries } from '../sanad/daily/summary';
 import { summaryIdFor } from '../sanad/daily/summary-store';
 import type { Summary } from '../sanad/daily/types';
@@ -338,6 +339,15 @@ async function main() {
     const c = await f.customer();
     await runSummaries({ ...f.deps, runtime, extras: async () => ['معلومة إضافية'] }, { nowMs: f.evening });
     assert.deepEqual((await f.summary(c.convId)).extras, ['معلومة إضافية']);
+  });
+  // Review round 2, S3#16: an approved email whose send failed for good is reported, never a silent skipped summary.
+  await scenario('a definite send failure builds a summary that reports it', async f => {
+    const x = await f.offer(undefined, true);
+    assert.equal((await releaseAllocation(f.db, x.a.allocId, { reason: 'send_failed', by: 'test', atMs: f.start + 1000 })).status, 'updated');
+    await f.summaries();
+    const built = await f.summary(x.convId);
+    assert.equal(built.status, 'built'); assert.equal(built.failed, 1);
+    assert(summaryTextAr(built).includes('الإرسال فشل فيها'));
   });
   await scenario('early ack joins summary and kit document at dispatch commit without nested ledger transactions', async f => {
     const x = await f.offer(undefined, true, 'kit'); await f.summaries();

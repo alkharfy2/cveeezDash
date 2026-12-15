@@ -403,6 +403,37 @@ async function main(): Promise<void> {
     assert.equal(r.state.onboarding?.step, step);
     assert.equal(text(r), copy.ONBOARDING_REASK_PREFIX + question); noAi(f);
   }
+  // S2#15: an oversized exclusion answer is refused without spending a retry; 20 names then advance.
+  {
+    const s = state('onboarding'); s.onboarding = { step: 'excluded', retries: 0, answers: { currentEmployer: null } };
+    const f = fake(); const names = Array.from({ length: 21 }, (_, i) => `Company ${i}`);
+    let r = await run(s, inbound(names.join('، ')), f);
+    assert.equal(text(r), copy.ONBOARDING_EXCLUDED_TOO_MANY + copy.excludedQuestionAr(null));
+    assert.equal(r.state.onboarding?.step, 'excluded'); assert.equal(r.state.onboarding?.retries, 0);
+    assert.equal(r.state.onboarding?.answers.excludedEmployers, undefined); noAi(f);
+    r = await run(r.state, inbound(names.join('، ')), f);
+    assert.equal(r.state.onboarding?.step, 'excluded', 'repeating it never drops the list'); assert.equal(r.state.onboarding?.retries, 0);
+    r = await run(r.state, inbound(names.slice(0, 20).join('، ')), f);
+    assert.deepEqual(r.state.onboarding?.answers.excludedEmployers ?? r.state.onboarding?.answers.excludedEmployers, names.slice(0, 20));
+  }
+  // S2#15: Sanad's own current-employer protection sits beside the customer's 20, so the profile stays valid.
+  {
+    const s = state('active'); s.profile = structuredClone(extracted); s.profile.currentEmployer = 'New Employer Co';
+    s.profileConfirmedAtMs = 1; const twenty = Array.from({ length: 20 }, (_, i) => `Company ${i}`);
+    s.onboarding = { step: 'apply_consent', retries: 0, answers: { currentEmployer: 'Old Employer Co', excludedEmployers: twenty } };
+    const profile = toMatchProfile(s, 'id');
+    assert.ok(profile, 'twenty exclusions plus a protected employer still form a match profile');
+    assert.deepEqual(profile.excludedEmployers, twenty); assert.deepEqual(profile.protectedEmployers, ['New Employer Co']);
+  }
+  // S1#13: a CV file mid-onboarding is named as unused; the step and its question (the resume point) survive.
+  for (const kind of ['pdf', 'image'] as const) {
+    const s = state('onboarding'); s.onboarding = { step: 'notice', retries: 0, answers: {} };
+    const f = fake(); const sent = file(kind); const r = await run(s, inbound('', kind, sent), f);
+    assert.equal(text(r), copy.ONBOARDING_FILE_NOT_USED + copy.Q_NOTICE);
+    assert.equal(r.state.onboarding?.step, 'notice'); assert.equal(r.state.onboarding?.retries, 0);
+    assert.equal(r.state.onboarding?.question?.index, 0); assert.ok(r.state.onboarding?.question?.inboundId);
+    assert.deepEqual(r.purgeFileIds, [sent.fileId]); noAi(f);
+  }
   // STOP: long pasted text asks once; only the next written answer to a delivered question executes it.
   for (const [command, kind, question] of [['delete my data', 'erasure', copy.CONFIRM_ERASURE],
     ['stop messages', 'stop', copy.CONFIRM_STOP]] as const) {
@@ -1341,7 +1372,7 @@ async function main(): Promise<void> {
     s.paid = { activationId: 'paid', atMs: 1, by: 'staff' };
     s.onboarding = { step: 'residency', retries: 0, answers: {} };
     let r = await run(s, inbound('', 'image', file('image')), f);
-    assert.equal(text(r), copy.ONBOARDING_REASK_PREFIX + copy.Q_RESIDENCY); noAi(f);
+    assert.equal(text(r), copy.ONBOARDING_FILE_NOT_USED + copy.Q_RESIDENCY); noAi(f);
     r = await run(r.state, inbound('', 'voice', file('voice')), f); assert.equal(text(r), copy.Q_RESTRICT);
     assert.deepEqual(f.calls.find((c) => c.name === 'transcribe')?.args[1], { pool: 'paid' });
     const freeBusy = fake({ voice: { ok: false, error: 'budget_exhausted' } });
@@ -1428,9 +1459,11 @@ async function main(): Promise<void> {
     for (const kind of ['pdf', 'file'] as const) {
       const ignored = file(kind === 'file' ? 'pdf' : kind);
       const r = await run(state('active'), inbound('', kind, ignored), f);
-      assert.equal(text(r), copy.ACTIVE_HELP); assert.deepEqual(r.purgeFileIds, [ignored.fileId]);
-      assert.equal(count(f, 'recordForward'), 0);
+      // S1#13: the unused PDF is still purged, but the reply says so and names the replacement path.
+      assert.equal(text(r), kind === 'pdf' ? copy.ACTIVE_PDF_NOT_USED : copy.ACTIVE_HELP); assert.deepEqual(r.purgeFileIds, [ignored.fileId]);
+      assert.equal(count(f, 'recordForward'), 0); assert.equal(r.state.stage, 'active');
     }
+    assert.ok(copy.ACTIVE_PDF_NOT_USED.includes('«عدّل الـ CV»'));
     const missing = await run(state('active'), inbound('', 'image'), f);
     assert.equal(text(missing), copy.FORWARD_FAILED); assert.equal(count(f, 'recordForward'), 0);
   }

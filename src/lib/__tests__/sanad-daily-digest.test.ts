@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { digestSelection } from '../sanad/funnel/grammar';
 import { digestTextAr, digestReplyAr, bounceClarifyAr, jobsScheduleAr, GMAIL_CONNECT_HINT } from '../sanad/funnel/copy';
 import { bindDigestSelection, digestItem, digestItemsForTurn, digestIdFor, replyToDigest } from '../sanad/daily/store';
-import { DEFAULT_DAILY_CONFIG, parseDailyConfig, nextDigestAt, readNextDigestAt } from '../sanad/daily/config';
+import { DEFAULT_DAILY_CONFIG, parseDailyConfig, nextDigestAt, readNextDigestAt, readNextListAt } from '../sanad/daily/config';
 import { cairoAt, parseAllocConfig } from '../sanad/alloc/config';
 import type { Allocation } from '../sanad/alloc/types';
 import type { DigestReply } from '../sanad/daily/types';
@@ -174,6 +174,16 @@ async function scheduleConfigCases() {
   assert.deepEqual(reads.sort(), ['sanad_config/daily', 'sanad_config/holidays']);
   stored.set('sanad_config/daily', { digestAtLocal: 'invalid' });
   await assert.rejects(readNextDigestAt(db, cairoAt('2026-12-03', '14:00')), /Invalid daily schedule/u);
+  // S1#11: the first-list promise follows the daily switch, today's allocation run and the customer's reservation.
+  const morning = cairoAt('2026-12-03', '10:00'), today = cairoAt('2026-12-03', '13:30'), monday = cairoAt('2026-12-07', '13:30');
+  const listAt = (reserved: boolean) => readNextListAt(db, morning, { reservedOn: async ymd => { assert.equal(ymd, '2026-12-03'); return reserved; } });
+  stored.set('sanad_config/daily', { digestAtLocal: '13:30', enabled: false });
+  assert.equal(await listAt(false), null, 'no promise while daily lists are off');
+  stored.set('sanad_config/daily', { digestAtLocal: '13:30', enabled: true });
+  assert.equal(await listAt(false), today, 'before the allocation run: today');
+  stored.set('sanad_alloc_runs/2026-12-03', { state: 'complete' });
+  assert.equal(await listAt(true), today, 'reserved in today\'s run: today');
+  assert.equal(await listAt(false), monday, 'today\'s run passed them by: next working day (holiday skipped)');
 }
 scheduleConfigCases().catch(error => { console.error(error); process.exitCode = 1; });
 

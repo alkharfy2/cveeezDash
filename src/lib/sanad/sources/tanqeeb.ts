@@ -252,6 +252,7 @@ export function tanqeebToRawPosting(card: TanqeebCard, detail: TanqeebDetail, ob
     publisher: card.source ?? detail.publisher, locationText: detail.locationText ?? card.locationText,
     description: detail.description.slice(0, MAX_POST_CHARS * 4), contactEmail: card.contactEmail,
     postedAtMs: detail.postDateMs ?? ('postedAtMs' in date ? date.postedAtMs : null),
+    validThroughMs: detail.validThroughMs ?? null,
     ageLabel: 'ageLabel' in date ? nullable(date.ageLabel) : null,
     applyLink, applyOptions: [],
   };

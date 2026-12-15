@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { buildFreePreview } from '../sanad/funnel/preview';
+import { jobTextHash, SANAD_JOB_BRIEFS_COLLECTION } from '../sanad/cv/job-brief';
 import { previewMessageAr } from '../sanad/funnel/copy';
 import { containsContact } from '../sanad/funnel/scrub';
 import { normalizePosting } from '../sanad/jobs/normalize';
@@ -137,6 +138,14 @@ async function main() {
     assert(!conflict.items.some(item => item.vacancyId === 'vacancy_0'), 'legacy same-route fee evidence blocks preview');
     await db.doc(`${COL.postings}/unsafe`).update({ applyEmail: 'unrelated@synthetic.test' });
     assert((await buildFreePreview(deps, profile)).items.some(item => item.vacancyId === 'vacancy_0'));
+    // Review round 2, S2#13: another customer's preparation found a scam in the CURRENT text → hidden; a verdict on
+    // older text (the posting changed since) is not evidence.
+    const posting0 = (await db.doc(`${COL.postings}/posting_0`).get()).data()!;
+    await db.doc(`${SANAD_JOB_BRIEFS_COLLECTION}/posting_0`).set({ textHash: jobTextHash(posting0.description), flags: ['scam_signals'] });
+    assert(!(await buildFreePreview(deps, profile)).items.some(item => item.vacancyId === 'vacancy_0'), 'brief scam verdict blocks preview');
+    await db.doc(`${SANAD_JOB_BRIEFS_COLLECTION}/posting_0`).update({ textHash: 'older-text' });
+    assert((await buildFreePreview(deps, profile)).items.some(item => item.vacancyId === 'vacancy_0'), 'a stale verdict is not evidence');
+    await db.doc(`${SANAD_JOB_BRIEFS_COLLECTION}/posting_0`).delete();
 
     // Real vacancy ids are hex hashes: 7 digits in a row inside the id must not read as a phone number.
     await clearVacancies();

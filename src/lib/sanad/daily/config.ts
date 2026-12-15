@@ -42,6 +42,17 @@ export async function readNextDigestAt(db: Firestore, nowMs: number): Promise<nu
   if (!valid) throw new Error('Invalid daily schedule');
   return nextDigestAt(nowMs, config, holidays);
 }
+/** The time this customer's next list can really arrive: none while daily lists are off; if today's
+ * allocation already ran without them (e.g. master approved after the snapshot), the next working day. */
+export async function readNextListAt(db: Firestore, nowMs: number,
+  opts: { reservedOn: (ymd: string) => Promise<boolean> }): Promise<number | null> {
+  const [{ config, valid }, holidays] = await Promise.all([readDailyConfigWithStatus(db), readSanadHolidays(db)]);
+  if (!valid) throw new Error('Invalid daily schedule');
+  if (!config.enabled) return null;
+  const next = nextDigestAt(nowMs, config, holidays), ymd = businessYmd(next);
+  if (ymd !== businessYmd(nowMs) || !(await db.doc(`sanad_alloc_runs/${ymd}`).get()).exists || await opts.reservedOn(ymd)) return next;
+  return cairoAt(nextWorkingYmd(ymd, holidays), config.digestAtLocal);
+}
 export type DailyValidation = { ok: true; config: DailyConfig } | { ok: false; errors: string[] };
 export function parseDailyConfig(raw: unknown): DailyValidation {
   const parsed = schema.safeParse(raw);

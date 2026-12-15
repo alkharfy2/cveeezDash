@@ -19,7 +19,7 @@ import { prepareApplication } from '../cv/application';
 import type { Digest } from '../daily/types';
 import { summaryForTurn } from '../daily/summary-store';
 import { replyToDaily } from '../daily/replies';
-import { readDailyConfigWithStatus, readNextDigestAt } from '../daily/config';
+import { readDailyConfigWithStatus, readNextListAt } from '../daily/config';
 import { businessYmd } from '@/lib/tz';
 import { cairoAt, isWorkingDay, readSanadHolidays } from '../alloc/config';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
@@ -91,7 +91,8 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
       return !!await readConnectedGmail(db, convId, subjectId);
     },
     gmailAvailable: () => ctx.gmail !== undefined ? !!ctx.gmail : gmailAvailable(env),
-    nextListTime: atMs => readNextDigestAt(db, atMs),
+    nextListTime: atMs => readNextListAt(db, atMs, { reservedOn: async ymd => !(await db.collection(ALLOC_COL.allocations)
+      .where('convId', '==', convId).where('digestYmd', '==', ymd).limit(1).get()).empty }),
     listPreparing: async atMs => {
       const today = businessYmd(atMs);
       const [{ config, valid }, holidays] = await Promise.all([readDailyConfigWithStatus(db), readSanadHolidays(db)]);

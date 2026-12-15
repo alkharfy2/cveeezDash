@@ -117,7 +117,7 @@ export interface PlaceResult {
   metro: Metro | null;
   /** The text names only a place outside Egypt — never matched to an Egyptian city. */
   nonEgypt: boolean;
-  /** Egyptian AND foreign work places both named — unresolved, never allocated. */
+  /** Egyptian AND foreign work places both named, or the posting's workplace contradicts the source (S2#10): never allocated. */
   conflict: boolean;
   matched: string[];
 }
@@ -203,6 +203,31 @@ export function resolvePlace(text: string | null | undefined): PlaceResult {
     conflict: false,
     matched,
   };
+}
+
+// Review round 2, S2#10: explicit workplace wording only. Office, history and «based in» company mentions stay out.
+const WORKPLACE_PHRASE_RE = new RegExp([
+  String.raw`(?:work(?:ing)?\s+location|job\s+location|location\s+of\s+work|place\s+of\s+work|work\s*place|on-?site\s+(?:in|at))`,
+  String.raw`(?:(?:مكان|مقر|موقع)\s+(?:العمل|الشغل))`,
+].map((x) => `${x}\\s*[:\\-–]?\\s*([^\\n.;،|]{2,60})`).join('|'), 'giu');
+
+/**
+ * The source's structured location against the posting's own workplace: the title («Accountant – Alexandria
+ * Branch») and explicit workplace phrases («Work location: Alexandria», «مكان العمل: الإسكندرية»). Contradicting
+ * evidence in the same metro refines the governorate; another metro (or evidence naming two governorates) is a
+ * conflict, so the job is withheld rather than matched on the source's guess.
+ */
+export function reconcileWorkplace(structured: PlaceResult, title: string, description: string): PlaceResult {
+  if (structured.nonEgypt || structured.conflict || structured.governorate === null) return structured;
+  const evidence = [title, ...[...description.matchAll(WORKPLACE_PHRASE_RE)].map((m) => m[1] ?? m[2] ?? '')];
+  const found = evidence.map((text) => resolvePlace(text)).filter((p) => !p.nonEgypt && !p.conflict && p.governorate !== null);
+  const govs = new Set(found.map((p) => p.governorate));
+  if (!govs.size || (govs.size === 1 && govs.has(structured.governorate))) return structured;
+  const conflict: PlaceResult = { governorate: null, metro: null, nonEgypt: false, conflict: true,
+    matched: [...new Set([...structured.matched, ...found.flatMap((p) => p.matched)])] };
+  if (govs.size > 1) return conflict;
+  const place = found[0];
+  return place.metro !== null && place.metro === structured.metro ? { ...place, matched: [...new Set([...structured.matched, ...place.matched])] } : conflict;
 }
 
 /** Does a job in `job` serve a customer who chose `customer`? Same metro area, unless restricted. */

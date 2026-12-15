@@ -10,7 +10,7 @@ export function matchJob(profile: SanadMatchProfile, job: SanadMatchJob, ctx: Ma
   return {
     profileId: profile.id, vacancyId: job.vacancyId, job, requirements,
     score: scoreMatch(profile, job, requirements),
-    freshness: judgeFreshness(job.earliestMs, ctx.nowMs, ctx.holidays ?? new Set(DEFAULT_EG_HOLIDAYS)),
+    freshness: judgeFreshness(job.earliestMs, ctx.nowMs, ctx.holidays ?? new Set(DEFAULT_EG_HOLIDAYS), job.validThroughMs),
     tieBreak: createHash('sha256').update(`${job.vacancyId}|${profile.id}`).digest('hex'),
   };
 }

@@ -16,7 +16,7 @@ import type { Digest } from './types';
 
 export const STATUS_LABELS = {
   waiting: 'مستنية ردّك', auto: 'هيتبعت تلقائي', queued: 'وافقت عليها، في قائمة الإرسال', sent: 'اتبعت',
-  cancelled: 'اتلغت', expired: 'انتهى وقتها', review: 'محتاجة مراجعة من الفريق', kit: 'ملف التقديم اتبعتلك على واتساب',
+  cancelled: 'اتلغت', expired: 'انتهى وقتها', failed: 'الإرسال فشل ومتبعتتش', review: 'محتاجة مراجعة من الفريق', kit: 'ملف التقديم اتبعتلك على واتساب',
 } as const;
 export interface StatusPageItem { title: string; employerLabel: string; statusLabel: string }
 export interface StatusPageView {
@@ -32,8 +32,8 @@ const updatedFormatter = new Intl.DateTimeFormat('ar-EG', {
 export function allocationStatusLabel(a: Allocation, opts: { nowMs: number; auto: boolean; needsReview?: boolean }): string {
   if (a.state === 'consumed') return STATUS_LABELS.sent;
   if (a.state === 'delivered') return STATUS_LABELS.kit;
-  if (a.state === 'released') return ['ack_timeout', 'unapproved', 'kit_undelivered'].includes(a.releaseReason ?? '')
-    ? STATUS_LABELS.expired : STATUS_LABELS.cancelled;
+  if (a.state === 'released') return a.releaseReason === 'send_failed' ? STATUS_LABELS.failed
+    : ['ack_timeout', 'unapproved', 'kit_undelivered'].includes(a.releaseReason ?? '') ? STATUS_LABELS.expired : STATUS_LABELS.cancelled;
   if (a.needsReview || opts.needsReview) return STATUS_LABELS.review;
   if (a.state === 'authorised') return STATUS_LABELS.queued;
   const deadline = a.channel === 'kit' ? a.deliverDeadlineMs : a.approvalDeadlineMs;

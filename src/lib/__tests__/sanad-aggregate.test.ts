@@ -56,6 +56,11 @@ async function main(): Promise<void> {
   assert.deepEqual(aggregateMembers({ empty: member() }).requirements, requirements());
   console.log('✓ all extracted members union their requirements, including known empty requirements');
 
+  // Review round 2, S2#11: the earliest live deadline closes the vacancy; a dropped member's does not.
+  assert.equal(aggregateMembers({ a: member({ validThroughMs: 50 }), b: member({ validThroughMs: 30 }), c: member() }).validThroughMs, 30);
+  assert.equal(aggregateMembers({ a: member({ validThroughMs: 50 }), d: member({ disposition: 'drop', validThroughMs: 10 }) }).validThroughMs, 50);
+  assert.equal('validThroughMs' in aggregateMembers({ a: member() }), false, 'no stated deadline adds no field');
+
   for (const disposition of ['drop', 'hold'] as const) {
     assert.deepEqual(aggregateMembers({ legacy: { ...legacy, disposition }, known }).requirements, known.requirements);
   }

@@ -82,8 +82,9 @@ assert.equal(label({ digestDeliveredAtMs: nowMs, approvalDeadlineMs: nowMs }), S
 assert.equal(label({ channel: 'kit', digestDeliveredAtMs: nowMs, approvedAtMs: nowMs, deliverDeadlineMs: nowMs }), STATUS_LABELS.expired);
 for (const reason of ['ack_timeout', 'unapproved', 'kit_undelivered', 'declined', 'subscription_inactive', 'vacancy_changed',
   'send_failed', 'merged_over_cap', 'over_cap', 'admin'] as ReleaseReason[]) {
-  assert.equal(label({ state: 'released', releaseReason: reason }), ['ack_timeout', 'unapproved', 'kit_undelivered'].includes(reason)
-    ? STATUS_LABELS.expired : STATUS_LABELS.cancelled);
+  // Review round 2, S3#16: a failed send is its own outcome, never «اتلغت».
+  assert.equal(label({ state: 'released', releaseReason: reason }), reason === 'send_failed' ? STATUS_LABELS.failed
+    : ['ack_timeout', 'unapproved', 'kit_undelivered'].includes(reason) ? STATUS_LABELS.expired : STATUS_LABELS.cancelled);
 }
 const privatePost = { title: 'مهندس hr@example.test 01012345678 https://example.test/cv',
   employerName: 'اسم خاص 01234567890 bad@address', applyInbox: 'hidden@example.test', phone: '01012345678', name: 'اسم عميل', cv: 'private CV' };

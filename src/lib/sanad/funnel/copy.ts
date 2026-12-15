@@ -60,6 +60,12 @@ export const CONFIRM_STOP = 'تحب نوقف رسايل سند خالص؟ ابع
 export const CONFIRM_ERASURE = 'تحب نمسح كل بياناتك عندنا؟ ابعت 1 لو أيوه';
 export const ACTIVATED = 'تم تفعيل اشتراكك في سند ✅ هسألك كام سؤال صغيرين عشان أدوّرلك صح.';
 export const ONBOARDING_REASK_PREFIX = 'معلش مفهمتش 🙏 ';
+// Review round 2, S2#15: more than 20 exclusions is refused, never cut; the question follows (resume point).
+export const ONBOARDING_EXCLUDED_TOO_MANY = 'دي أكتر من 20 شركة 🙏 أقدر أحفظ لحد 20 بس، فابعت أهم 20 شركة مش عايزني أقدّم فيها عشان مفيش اسم يضيع.\n\n';
+// Review round 2, S1#13: a file mid-questions is not used; say so, then repeat the question (the resume point).
+export const ONBOARDING_FILE_NOT_USED = 'الملف ده مستخدمتوش 🙏 نخلّص الأسئلة الأول، وبعدها لو عايز تغيّر الـ CV ابعت «عدّل الـ CV» وبعدين ابعت الملف الجديد.\n\n';
+/** S1#13: an active subscriber's PDF is neither a CV replacement nor a forward until the customer says which. */
+export const ACTIVE_PDF_NOT_USED = 'الملف ده مستخدمتوش 🙏 لو ده CV جديد وعايزني أشتغل بيه بدل القديم، ابعت «عدّل الـ CV» وبعدين ابعت الملف تاني. ولو ده إعلان وظيفة، ابعته صورة أو انسخ كلامه هنا.';
 export const Q_RESIDENCY = 'ساكن فين؟ اكتب المنطقة والمحافظة (مثلاً: مدينة نصر، القاهرة)';
 export const Q_RESTRICT = 'تحب الوظايف تكون فين؟\n1️⃣ أي مكان في القاهرة الكبرى (القاهرة والجيزة)\n2️⃣ محافظتي بس';
 export const Q_MILITARY = 'موقفك من التجنيد إيه؟\n1️⃣ أدّيت الخدمة\n2️⃣ معفي\n3️⃣ إعفاء مؤقت\n4️⃣ مؤجل\n5️⃣ مش منطبق عليّا';
@@ -93,7 +99,9 @@ export const NEXT_STEPS = 'كده دورك تراجع قائمة الوظايف 
 export const PAYMENT_SCREENSHOT = 'لو حوّلت، ابعت صورة التحويل هنا عشان زميلنا يتأكد من الدفع ويفعّل اشتراكك.';
 export const PAYMENT_RECEIVED = 'استلمنا صورة التحويل ✅ زميلنا هيتأكد من الدفع ويفعّل اشتراكك في أقرب وقت';
 export const ACTIVE_VOICE_CONTROL_HINT = 'لو عايز توقف الرسايل اكتب «وقف»، ولو عايز تمسح بياناتك اكتب «امسح بياناتي».';
-export const FORWARD_ACK = 'وصلتني الوظيفة ✅ هضيفها للوظايف اللي بشتغل عليها ليك.';
+// Review round 2, S1#14: a forward is screened and kept private (PLAN.md 548). Nothing applies to it, so the
+// acknowledgement must not promise processing; the customer applies before the deadline.
+export const FORWARD_ACK = 'وصلتني الوظيفة ✅ راجعتها ومالقيتش فيها حاجة مش مطمّنة. أنا مش بقدّم على الإعلانات اللي بتبعتهالي، فلو مناسبة ليك قدّم عليها بنفسك قبل ما التقديم يقفل.';
 export const FORWARD_REJECTED = 'الإعلان ده فيه حاجات مش مطمّنة (زي طلب فلوس)، مش هقدّم عليه 🙏';
 export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، ممكن تبعته كتابة؟';
 export const FORWARD_DAILY_LIMIT = 'وصلت للحد اليومي لمراجعة الإعلانات 🙏 هقدر أراجع إعلانات تانية بكرة.';
@@ -278,6 +286,8 @@ export function summaryTextAr(summary: Summary): string {
     'لما تقدّم بنفسك، ابعت «قدّمت 1» برقم الوظيفة من قائمة ملفات التقديم.');
   if (summary.reviewing) lines.push(`${summary.reviewing} من الطلبات اللي وافقت عليها لسه بيراجعها فريقنا قبل ما تتبعت، وهتوصلك أول ما المراجعة تخلص.`);
   if (summary.rejected) lines.push(`${summary.rejected} وظيفة شلناها بعد مراجعة الجودة ومش هتتبعت.`);
+  // S3#16: a definite Gmail refusal is a failure, not a cancellation; the customer can still apply on their own.
+  if (summary.failed) lines.push(`${summary.failed} من الإيميلات اللي وافقت عليها الإرسال فشل فيها ومتبعتتش. لو لسه عايز الوظيفة دي قدّم عليها بنفسك.`);
   if (summary.weekly) {
     lines.push(`الأسبوع ده: ${summary.weekly.emailsSent} إيميل اتبعت، و${summary.weekly.kitsDelivered} ملف تقديم وصلك.`,
       ...(summary.weekly.asked.length ? ['قائمة متابعة الأسبوع:'] : []), ...summary.weekly.asked.map(summaryLine));

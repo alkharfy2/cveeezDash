@@ -5,7 +5,7 @@ import { normalizePosting } from '../sanad/jobs/normalize';
 import {
   judgeFreshness, parseRelativeAge, publicationInterval, vacancyEarliestMs, workingHoursBetween,
 } from '../sanad/jobs/dates';
-import { placeMatches, resolvePlace } from '../sanad/jobs/places';
+import { placeMatches, reconcileWorkplace, resolvePlace } from '../sanad/jobs/places';
 import { buildJSearchParams, classifyRole, extractSeniority, JSEARCH_SEED_ROLE_IDS, PHASE_B_SEED, SANAD_ROLE_IDS, SANAD_ROLES, titleSeniority } from '../sanad/jobs/roles';
 
 const cairo = (iso: string) => Date.parse(`${iso}+02:00`); // Cairo is UTC+2 in late November (no DST)
@@ -119,6 +119,24 @@ async function main() {
   const riyadh = resolvePlace('Civil Engineer. Cairo head office. Experience required. Work in Riyadh. Send CV to jobs@acme.com.');
   assert.deepEqual([riyadh.governorate, riyadh.conflict], [null, true], 'an explicit foreign work place is never hidden by nearby experience wording');
   assert.equal(resolvePlace('Experience in KSA required. Work location: Riyadh').nonEgypt, true);
+  // Review round 2, S2#10: the posting's own workplace beats the source's location metadata.
+  {
+    const cairo = resolvePlace('Cairo, Egypt');
+    const w = (title: string, description = '') => { const r = reconcileWorkplace(cairo, title, description); return [r.governorate, r.metro, r.conflict]; };
+    assert.deepEqual(w('Accountant – Alexandria Branch', 'Work location: Alexandria. Full-time on-site at our Alexandria branch.'), [null, null, true]);
+    assert.deepEqual(w('Accountant', 'Full-time on-site at our Alexandria branch.'), [null, null, true]);
+    assert.deepEqual(w('محاسب', 'مكان العمل: الإسكندرية'), [null, null, true]);
+    assert.deepEqual(w('Accountant - 6th of October'), ['giza', 'greater_cairo', false], 'same metro: the workplace refines the governorate');
+    assert.deepEqual(w('Accountant', 'Work location: Nasr City'), ['cairo', 'greater_cairo', false]);
+    assert.deepEqual(w('Accountant', 'Our company was founded in Alexandria in 1990 and has offices in Tanta.'), ['cairo', 'greater_cairo', false],
+      'company history is not workplace evidence');
+    assert.deepEqual(w('Accountant', 'Head office in Alexandria. Work location: Cairo'), ['cairo', 'greater_cairo', false]);
+    assert.deepEqual(w('Accountant', 'Work location: Cairo or Alexandria'), ['cairo', 'greater_cairo', false], 'two places in one phrase is no evidence');
+    const job = reconcileWorkplace(cairo, 'Accountant – Alexandria Branch', '');
+    assert.equal(placeMatches({ metro: 'greater_cairo', governorate: 'cairo', restrictToGovernorate: true }, job), false);
+    const none = resolvePlace(null);
+    assert.equal(reconcileWorkplace(none, 'Accountant – Alexandria Branch', ''), none, 'no structured governorate: unchanged');
+  }
   assert.deepEqual(p('Location: Cairo, experience in Saudi Arabia preferred.'), ['cairo', 'greater_cairo', false], 'B3-R3: the nearer cue decides');
   assert.equal(resolvePlace('مهندس مدني للعمل بالسعودية').nonEgypt, true);
   // B4-S1: "working" right after "experience" describes the experience.
@@ -244,6 +262,11 @@ async function main() {
     ['PLC Automation Engineer', 'eng_automation'], ['Software PLC Automation Engineer', 'eng_automation'],
     ['Executive Process Automation Engineer', null], ['Instrumentation Engineer', 'eng_automation'],
     ['Control Engineer', 'eng_automation'], ['PLC Engineer', 'eng_automation'],
+    // S2#8: a non-industrial word before «control» is another trade; seniority and industrial words keep automation.
+    ['Pest Control Engineer', null], ['Pest Control Systems Engineer', null], ['Access Control Engineer', null],
+    ['Credit Control Engineer', null], ['Production Control Engineer', null],
+    ['Senior Control Engineer', 'eng_automation'], ['Process Control Engineer', 'eng_automation'],
+    ['Instrumentation & Control Engineer', 'eng_automation'], ['Lead Control Engineer - Oil & Gas', 'eng_automation'],
     ['SCADA Engineer', 'eng_automation'], ['I&C Engineer', 'eng_automation'],
     ['مهندس ميكاترونكس', 'eng_automation'], ['مهندس تحكم', 'eng_automation'], ['مهندس أجهزة دقيقة', 'eng_automation'],
     ['Lean Manufacturing Engineer', 'eng_industrial'], ['Lean Engineer', 'eng_industrial'],

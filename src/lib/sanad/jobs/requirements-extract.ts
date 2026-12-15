@@ -257,6 +257,14 @@ const NATIONALITIES: Record<string, string[]> = {
   BH: ['بحريني', 'بحرينيه', 'بحرينيين', 'بحرينيون', 'bahraini', 'bahrainis'],
   OM: ['عماني', 'عمانيه', 'عمانيين', 'عمانيون', 'omani', 'omanis'],
   JO: ['اردني', 'اردنيه', 'اردنيين', 'اردنيون', 'jordanian', 'jordanians'],
+  // Review round 2, S2#9: nationalities Egyptian postings restrict to; a code fails a mismatching profile.
+  SD: ['سوداني', 'سودانيه', 'سودانيين', 'سودانيون', 'sudanese'],
+  SY: ['سوري', 'سوريه', 'سوريين', 'سوريون', 'syrian', 'syrians'],
+  PS: ['فلسطيني', 'فلسطينيه', 'فلسطينيين', 'فلسطينيون', 'palestinian', 'palestinians'],
+  IQ: ['عراقي', 'عراقيه', 'عراقيين', 'عراقيون', 'iraqi', 'iraqis'],
+  YE: ['يمني', 'يمنيه', 'يمنيين', 'يمنيون', 'yemeni', 'yemenis'],
+  LY: ['ليبي', 'ليبيه', 'ليبيين', 'ليبيون', 'libyan', 'libyans'],
+  LB: ['لبناني', 'لبنانيه', 'لبنانيين', 'لبنانيون', 'lebanese'],
 };
 const NATIONALITY_ALIASES = Object.fromEntries(Object.entries(NATIONALITIES).map(([code, aliases]) => [code,
   [...new Set(aliases.flatMap((a) => /^[\p{Script=Arabic}]+$/u.test(a) && !a.startsWith('ال') ? [a, `ال${a}`] : [a]))],
@@ -303,6 +311,28 @@ function nationalityPhrases(text: string): string[] {
   }
   for (const h of mentions(c, { egypt: ['للمصريين فقط', 'للمصريين', 'مصريين فقط', 'egyptians only', 'only egyptians'] })) {
     phrases.push(c.text.slice(h.charStart, h.charEnd));
+  }
+  // S2#9: «Sudanese only», «للسوريين فقط», «only Egyptians or Jordanians» restrict without a nationality label.
+  // Arabic needs a known plural nationality («للخريجين فقط» is not one); English also takes a nationality-shaped word
+  // that is not a language or a place («Dokki only»).
+  const only = (i: number) => ['only', 'فقط'].includes(c.tokens[i]?.word ?? '');
+  const restricted = (i: number) => {
+    const w = (c.tokens[i]?.word ?? '').replace(/^لل(?=\p{L}{3})/u, 'ال');
+    return [w, w.replace(/^و(?=\p{L}{3})/u, '')].some((v) => !LANGUAGE_WORDS.has(v)
+      // An Arabic singular after a noun is an adjective («السوق المصري فقط»): people are plural («مصريين فقط»).
+      && (Object.values(NATIONALITY_ALIASES).some((xs) => xs.includes(v)) && (!/^\p{Script=Arabic}+$/u.test(v) || /(?:ين|يون)$/u.test(v))
+        || (/^[a-z]{3,}(?:an|ian|ese|i|ish)$/u.test(v) && !resolvePlace(v).matched.length)));
+  };
+  for (let i = 0; i < c.tokens.length; i++) {
+    let first = i, last = i + 1;
+    if (restricted(i) && only(i + 1)) {
+      while (connector(first - 1) && restricted(first - 2)) first -= 2;
+      last = i + 2;
+    } else if (only(i) && restricted(i + 1)) {
+      last = i + 2;
+      while (connector(last) && restricted(last + 1)) last += 2;
+    } else continue;
+    phrases.push(c.text.slice(c.tokens[first].start, c.tokens[last - 1].end));
   }
   return [...new Set(phrases)];
 }
@@ -358,7 +388,10 @@ function genderMentions(c: Clause): Mention<'male' | 'female'>[] {
 const BOTH = ['للجنسين', 'من الجنسين', 'both genders', 'any gender', 'regardless of gender',
   'irrespective of gender', 'all genders', 'بغض النظر عن النوع', 'بغض النظر عن الجنس', 'ذكور واناث', 'شباب وبنات'];
 
-const MILITARY = { military: ['الخدمه العسكريه', 'خدمه عسكريه', 'التجنيد', 'تجنيد', 'موقف التجنيد', 'الموقف من التجنيد', 'military service', 'military status', 'military obligation', 'military obligations', 'conscription'] };
+const MILITARY = { military: ['الخدمه العسكريه', 'خدمه عسكريه', 'التجنيد', 'تجنيد', 'موقف التجنيد', 'الموقف من التجنيد', 'military service', 'military status', 'military obligation', 'military obligations', 'conscription',
+  // S2#9: Egyptian postings say «الجيش»; only service phrases count («متقاعدين من الجيش» is not a requirement).
+  'انهاء الجيش', 'منهي الجيش', 'خلص الجيش', 'مخلص الجيش', 'اداء الجيش', 'الانتهاء من الجيش', 'الاعفاء من الجيش',
+  'معفي من الجيش', 'موقف الجيش', 'الموقف من الجيش', 'موقفه من الجيش', 'army service'] };
 const RESIDENCY = { residency: ['من سكان', 'سكان', 'المقيمين في', 'المقيمين ب', 'للمقيمين في', 'للمقيمين ب', 'مقيم في', 'مقيم ب', 'يقيم في', 'يقيم ب', 'القاطنين في', 'القاطنين ب', 'residents of', 'resident of', 'residing in', 'living in', 'must live in', 'must live near', 'lives in'] };
 const QUALIFICATIONS = {
   certificate: Object.values(CERTIFICATES).flat(), military: MILITARY.military, residency: RESIDENCY.residency,
@@ -502,8 +535,13 @@ export function extractJobRequirements(title: string, description: string): JobR
   // Weak modifiers attached to occupations are requirements in titles only. Adjacency
   // excludes product/possessive uses such as “Women's Wear Sales”.
   const tc = clause(title), occupations = mentions(tc, TITLE_OCCUPATIONS);
+  // S2#9: «Accountant (Female) Cairo» / «Accountant - Female - Cairo»: a modifier alone in its own title segment.
+  const segment = (h: Mention<'male' | 'female'>) => {
+    const before = tc.text.slice(0, h.charStart).trimEnd(), after = tc.text.slice(h.charEnd).trimStart();
+    return (/[([]$/u.test(before) && /^[)\]]/u.test(after)) || (/(?:^|\s)[-–—|]$/u.test(before) && (!after || /^[-–—|](?:\s|$)/u.test(after)));
+  };
   for (const h of mentions(tc, WEAK_GENDER, true)) {
-    if ((h.start === 0 || h.end === tc.tokens.length)
+    if ((h.start === 0 || h.end === tc.tokens.length || segment(h))
       && occupations.some(o => o.end === h.start || o.start === h.end)
       && !negated(tc, h.start, h.end) && !preferred(tc, h.start, h.end)) genders.add(h.id);
   }
@@ -544,7 +582,7 @@ export function extractJobRequirements(title: string, description: string): JobR
     for (const phrase of nationalityPhrases(c.text)) {
       const mappedList = mapNationality(phrase);
       for (const span of mentions(c, { phrase: [phrase] })) for (let i = span.start; i < span.end; i++) {
-        let word = c.tokens[i].word.replace(/^للمصريين$/u, 'مصريين');
+        let word = c.tokens[i].word.replace(/^للمصريين$/u, 'مصريين').replace(/^لل(?=\p{L}{3})/u, 'ال');
         if (['الجنسيه', 'nationality', 'nationals', 'or', 'and', 'او', 'و', 'only', 'فقط'].includes(word)) continue;
         if (!nationalityWord(word) && word.startsWith('و')) word = word.slice(1);
         if (!nationalityWord(word) || ARAB_NATIONALITY.has(word) || negated(c, i, i + 1) || preferred(c, i, i + 1)) continue;

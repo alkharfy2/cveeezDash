@@ -13,7 +13,7 @@ export async function loadRecentMatchJobs(
     .orderBy('lastSeenMs', 'desc')
     .limit(opts?.limit ?? 1500)
     .select('title', 'description', 'applyEmail', 'applyUrl', 'roleId', 'governorate', 'metro', 'nonEgypt', 'placeConflict', 'seniority',
-      'earliestMs', 'eligible', 'eligibleEmail', 'eligibleKit', 'ambiguousIdentity',
+      'earliestMs', 'validThroughMs', 'eligible', 'eligibleEmail', 'eligibleKit', 'ambiguousIdentity',
       'employerId', 'employerNameKeys', 'requirements', 'skills', 'synthetic')
     .get();
   // Stable traversal fixes which example represents an aggregated reason/question in the staff demo.

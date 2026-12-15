@@ -47,4 +47,6 @@ export interface Summary {
   offers: ('autopilot')[];
   /** K3: today's approved items still with the reviewers, and items the reviewers took out. */
   reviewing?: number; rejected?: number;
+  /** Review round 2, S3#16: approved emails whose send failed for good today (released 'send_failed'). */
+  failed?: number;
 }

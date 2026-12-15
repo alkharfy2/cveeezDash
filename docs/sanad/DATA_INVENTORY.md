@@ -41,7 +41,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 - `sanad_allocations`: the application log the brief requires (G15).
 - The cap ledgers `sanad_alloc_vacancy`, `sanad_alloc_employer`, `sanad_alloc_inbox` and `sanad_alloc_customer_day`.
 
-**Public job data**, not customer data: `sanad_postings`, `sanad_vacancies`, `sanad_vacancy_rounds`, `sanad_employers`, `sanad_employer_alias`, `sanad_job_briefs`, `sanad_job_audits`, `sanad_searches` (role and city queries only, S10), `sanad_telegram_cursors` (per-channel read position only).
+**Public job data**, not customer data: `sanad_postings`, `sanad_vacancies`, `sanad_vacancy_rounds`, `sanad_employers`, `sanad_employer_alias`, `sanad_job_briefs`, `sanad_job_audits`, `sanad_searches` (role and city queries only, S10), `sanad_telegram_cursors` (per-channel read position, plus `ocr-<channel>` docs holding only message ids and image-revision hashes of images OCR judged «not a job», pruned after 104 hours).
 
 ### Job, search and budget retention (COL-6)
 

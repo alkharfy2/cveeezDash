@@ -768,6 +768,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       : current === 'salary' ? onboarding.parseSalary(text)
       : current === 'current_employer' ? onboarding.parseCurrentEmployer(text)
       : current === 'excluded' ? onboarding.parseExcluded(text) : onboarding.parseApplyConsent(text);
+    // S2#15: an oversized exclusion list is refused with its reason and never spends a retry, so it is never dropped.
+    if (!parsed.ok && parsed.reason === 'too_many') { reply(copy.ONBOARDING_EXCLUDED_TOO_MANY + onboardingQuestion(current)); return; }
     if (!parsed.ok && o.retries < FUNNEL_LIMITS.onboardingRetries) {
       if (current === 'military') o.answers.militaryStatus = null;
       if (current === 'notice') o.answers.noticePeriod = null;
@@ -1296,6 +1298,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!s.onboarding) break;
       if (m.kind === 'text') await onboardingAnswer(m.text);
       else if (m.kind === 'voice') { const text = await transcribeVoice(m); if (text !== null) await onboardingAnswer(text); }
+      // S1#13: an unused file is named as unused; the question still ends the reply, so it stays the resume point.
+      else if (m.kind === 'pdf' || m.kind === 'image') reply(copy.ONBOARDING_FILE_NOT_USED + onboardingQuestion(s.onboarding.step));
       else reply(copy.ONBOARDING_REASK_PREFIX + onboardingQuestion(s.onboarding.step));
       break;
     }
@@ -1384,6 +1388,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         else {
           reply(copy.FORWARD_FAILED); event('forward_received', { kind: 'image', status: 'failed' });
         }
+      } else if (m.kind === 'pdf') {
+        // S1#13: never purge a PDF in silence; «عدّل الـ CV» opens cv_review, where a PDF replaces the source.
+        reply(copy.ACTIVE_PDF_NOT_USED);
       } else if (m.kind === 'text') {
         if (grammar.looksLikeJobPost(m.text)) await receiveForward({ kind: 'text', text: m.text, inboundId: m.id });
         else if (s.unknownCount === 0 && s.activeHelpAtMs === null) { reply(copy.ACTIVE_ACK); s.unknownCount = 1; }
