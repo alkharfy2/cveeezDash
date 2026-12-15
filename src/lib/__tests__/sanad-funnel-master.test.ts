@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import { deliverTestQuestions } from './sanad-question-transport';
 import assert from 'node:assert/strict';
 import { masterFromRaw } from '../sanad/cv/extract-master';
@@ -176,30 +177,40 @@ async function interviewCases() {
   let suggestion = await step(paid(), inbound('1'), fenced.services);
   for (const answer of ['تخطي', 'تخطي', 'تخطي', 'تخطي']) suggestion = await step(suggestion.state, inbound(answer), fenced.services);
   assert(suggestion.state.master?.interview?.draft);
-  const firstPromptAt = suggestion.state.master.interview.promptAtMs!;
+  const firstPromptAt = suggestion.state.master.interview.question!.sentAtMs!;
   const approvedSuggestion = await step(suggestion.state, inbound('1'), fenced.services);
   assert.equal(fenced.applied.length, 1); assert(approvedSuggestion.state.master?.interview?.draft, 'next prompt is the summary suggestion');
   const currentInterview = structuredClone(approvedSuggestion.state.master.interview);
-  assert(currentInterview.promptAtMs! > firstPromptAt);
+  const sentAt = currentInterview.question!.sentAtMs!;
+  assert(sentAt > firstPromptAt);
+  const queued = structuredClone(approvedSuggestion.state), question = queued.master!.interview!.question!;
+  delete question.sentAtMs;
+  const unseen = await engineStep(queued, inbound('1'), fenced.services);
+  assert.equal(text(unseen), currentInterview.prompt); assert.equal(fenced.applied.length, 1);
+  assert((await engineStep(queued, inbound('كفاية كده', { quotedRef: 'older' }), fenced.services)).state.master?.interviewDone);
+  const delayed = questionDispatchPatch(queued, question.inboundId!, question.index!, clock, 'current-prompt');
+  queued.master!.interview!.question = delayed['state.master.interview.question'];
+  const tooSoon = await engineStep(queued, inbound('1', { atMs: clock + SUGGESTION_GRACE_MS }), fenced.services);
+  assert.equal(text(tooSoon), currentInterview.prompt); assert.equal(fenced.applied.length, 1);
   for (const choice of ['1', '2', '3']) {
-    for (const patch of [{ atMs: firstPromptAt }, { atMs: currentInterview.promptAtMs! },
-      { atMs: currentInterview.promptAtMs! + SUGGESTION_GRACE_MS }]) {
+    for (const patch of [{ atMs: firstPromptAt }, { atMs: sentAt },
+      { atMs: sentAt + SUGGESTION_GRACE_MS }]) {
       const rejected = await step(approvedSuggestion.state, inbound(choice, patch), fenced.services);
-      assert.deepEqual(rejected.state.master?.interview, currentInterview); assert.equal(fenced.applied.length, 1);
+      assert.deepEqual({ ...rejected.state.master?.interview, question: currentInterview.question }, currentInterview); assert.equal(fenced.applied.length, 1);
       assert.equal(text(rejected), currentInterview.prompt);
     }
   }
-  // A swipe-reply to the suggestion itself is normal; with no known prompt ref the quote is accepted.
+  // A quote must match a dispatched prompt, even if transport supplied no reference.
   const draftBefore = fenced.getDraft();
   const swipeReply = await step(approvedSuggestion.state, inbound('1', { quotedRef: 'some-message' }), fenced.services);
-  assert.equal(swipeReply.state.master?.interviewDone, true); assert.equal(fenced.applied.length, 2);
-  fenced.applied.pop(); fenced.setDraft(draftBefore);
-  const knownPrompt = structuredClone(approvedSuggestion.state); knownPrompt.master!.interview!.promptMessageRef = 'current-prompt';
+  assert.equal(text(swipeReply), currentInterview.prompt); assert.equal(fenced.applied.length, 1);
+  assert.deepEqual(fenced.getDraft(), draftBefore);
+  const knownPrompt = structuredClone(approvedSuggestion.state); knownPrompt.master!.interview!.question!.messageRef = 'current-prompt';
   const wrongQuote = await step(knownPrompt, inbound('1', { quotedRef: 'older-prompt' }), fenced.services);
-  assert.deepEqual(wrongQuote.state.master?.interview, knownPrompt.master!.interview);
+  assert.equal(text(wrongQuote), currentInterview.prompt); assert.equal(fenced.applied.length, 1);
   const acceptedQuote = await step(knownPrompt, inbound('1', { quotedRef: 'current-prompt' }), fenced.services);
   assert.equal(acceptedQuote.state.master?.interviewDone, true); assert.equal(fenced.applied.length, 2);
-  const legacyPrompt = structuredClone(approvedSuggestion.state); delete legacyPrompt.master!.interview!.promptAtMs;
+  const legacyPrompt = structuredClone(approvedSuggestion.state); delete legacyPrompt.master!.interview!.question;
   const legacyChoice = await step(legacyPrompt, inbound('1', { atMs: firstPromptAt, quotedRef: 'legacy-prompt' }), fenced.services);
   assert.equal(legacyChoice.state.master?.interviewDone, true, 'legacy states keep their previous behavior');
 
@@ -277,7 +288,7 @@ async function interviewCases() {
   const before = structuredClone(r.state.master!.interview);
   r = await step(r.state, inbound('بكام'), interruptions.services);
   assert(text(r).includes('السعر التجريبي')); assert(text(r).endsWith(before!.prompt!));
-  assert.deepEqual(r.state.master?.interview, before);
+  assert.deepEqual({ ...r.state.master?.interview, question: before!.question }, before);
   r = await step(r.state, inbound('اتفعل؟'), interruptions.services);
   assert(text(r).includes(copy.ONBOARDING_STATUS)); assert(text(r).endsWith(before!.prompt!));
   assert.equal(interruptions.applied.length, 0);
@@ -352,12 +363,31 @@ async function interviewCases() {
 
   // Reminders re-ask the current draft question only once, including across changed draft hashes.
   const reminder = interviewFake(); r = await step(paid(), inbound('1'), reminder.services);
-  const pending = r.state, expected = { hash: pending.master!.hash!, version: pending.master!.version! };
+  const pending = r.state, expected = { questionId: pending.master!.offered!.questionId, hash: pending.master!.hash!, version: pending.master!.version! };
   const atMs = clock + MASTER_REMINDER_MIN_AGE_MS;
   const conv = { state: pending, subjectId: 'subject', purge: null } as unknown as Conversation;
   const masterDoc = { current: reminder.getDraft(), status: 'awaiting_approval', subjectId: 'subject', pdf: null,
     interviewDraft: true } as MasterDoc;
   assert(masterReminderCurrent(conv, masterDoc, { status: 'active', endsAtMs: atMs + 1000 }, expected, atMs));
+  const iq = pending.master!.interview!.question!;
+  const undelivered = structuredClone(pending);
+  delete undelivered.master!.interview!.question!.sentAtMs;
+  const earlyText = await engineStep(undelivered, inbound('2020 - present'), reminder.services);
+  assert.equal(text(earlyText), pending.master!.interview!.prompt); assert.equal(reminder.applied.length, 0);
+  iq.reminderTurnKey = 'reminder';
+  const proof = questionDispatchPatch(pending, 'reminder', 0, atMs, 'reminder-ref', pending.master!.interview!.prompt);
+  pending.master!.interview!.question = proof['state.master.interview.question'];
+  for (const answer of ['2020 - present', 'تخطي']) {
+    const stale = await engineStep(pending, inbound(answer, { quotedRef: 'previous' }), reminder.services);
+    assert.equal(text(stale), pending.master!.interview!.prompt); assert.equal(reminder.applied.length, 0);
+  }
+  const advanced = await step(pending, inbound('تخطي', { quotedRef: 'reminder-ref', atMs: atMs + 1 }), reminder.services);
+  assert.equal(advanced.state.master!.interview!.skipped, 1);
+  const nextConv = { ...conv, state: advanced.state }, nextOffer = advanced.state.master!.offered!;
+  const sub = { status: 'active', endsAtMs: atMs + 2 * MASTER_REMINDER_MIN_AGE_MS };
+  assert(!masterReminderCurrent(nextConv, masterDoc, sub, nextOffer, atMs + 2));
+  assert(!masterReminderCurrent(nextConv, masterDoc, sub, expected, atMs + MASTER_REMINDER_MIN_AGE_MS + 1));
+  assert(masterReminderCurrent(nextConv, masterDoc, sub, nextOffer, atMs + MASTER_REMINDER_MIN_AGE_MS + 1));
   r = await step(pending, { kind: 'master_reminder', reminderId: 'r1', atMs, ...expected }, reminder.services);
   assert.equal(text(r), pending.master!.interview!.prompt);
   r = await step(r.state, { kind: 'master_reminder', reminderId: 'r2', atMs: atMs + 1, ...expected }, reminder.services);
@@ -369,7 +399,7 @@ async function interviewCases() {
 
   // A reminder's draft timestamp can never approve a PDF before actual dispatch.
   const delivery = interviewFake();
-  let awaiting = await engineStep(paid(), inbound('1'), delivery.services);
+  let awaiting = await step(paid(), inbound('1'), delivery.services);
   const questionMarker = awaiting.state.master!.offered;
   assert(questionMarker?.interviewQuestion);
   awaiting = await engineStep(awaiting.state, inbound('كفاية كده'), delivery.services);

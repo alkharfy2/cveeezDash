@@ -4,7 +4,8 @@ import { addIntentOnly, addSectionHint, failedAddSectionHint, cardReply, collect
 import { isOptOutMessage } from '../whatsapp/opt-out';
 import { masterAddGuideAr } from '../sanad/funnel/copy';
 import { leaveMasterEditing, stripExperienceReorder, subscriptionStatusQuestion, menuLabelChoice } from '../sanad/funnel/grammar';
-import { autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim, jobsWhenQuestion } from '../sanad/funnel/grammar';
+import { parseApplyConsent } from '../sanad/funnel/onboarding';
+import { suggestionReply, masterReply, autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim, jobsWhenQuestion } from '../sanad/funnel/grammar';
 
 const words = (s: string): string[] => s.split(' · ');
 for (const text of ['ضيف الإيميل والرقم ورتّب الخبرة من الأحدث', 'ضيف بيانات التواصل', 'ضيف البريد', 'ضيف رقمي', 'ضيف التليفون', 'ضيف phone', 'ضيف email والخبرة']) {
@@ -96,6 +97,20 @@ async function main(): Promise<void> {
   }
   console.log('invisible marks are removed before daily command punctuation');
 
+  for (const t of ['١ ❎', '٢؟', '٣ ❓', '٢ 🤔', 'كله؟', '1? ✅', '❔ 1', '1 👍 ❌']) assert.equal(digestSelection(t), null, t);
+  for (const suffix of [' ❌', ' 👎', '؟', '?', ' ❔', ' 🤔', ' ❎']) {
+    assert.equal(suggestionReply('1' + suffix), null);
+    assert.equal(suggestionReply('تمام' + suffix), null);
+    assert.equal(masterReply('موافق' + suffix), null);
+    assert.equal(cardReply('صح' + suffix), null);
+    assert.equal(kitSubmission('قدمت 1' + suffix), null);
+    assert.equal(autopilotReply('1' + suffix), null);
+    assert.equal(parseApplyConsent('1' + suffix).ok, false);
+  }
+  for (const suffix of ['.', '!', '،', ',', '…', '👍', '👍🏿', '✅', '✔️', '✔', '👌', '🙏🏽', '❤️', '♥️']) {
+    assert.deepEqual(digestSelection('2 ' + suffix), { kind: 'numbers', numbers: [2] });
+    assert.equal(suggestionReply('تمام ' + suffix), 1);
+  }
   for (const text of ['وقّف التلقائي.', 'بطّل التلقائي ✅', 'وقّف التلقائي!\u200F', 'وقف التلقائي 🙏🏽\u061C']) assert(autopilotStop(text), text);
   for (const text of ['شغّل التلقائي.', 'شغل التلقائي ✅', '1 👍', '1.', 'تمام', 'اه', 'موافق']) {
     assert.equal(autopilotStart(text), false, text); assert.equal(autopilotReply(text), null, text);

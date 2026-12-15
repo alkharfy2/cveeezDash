@@ -209,7 +209,9 @@ export interface OnboardingAnswers {
   excludedEmployers?: string[] | null;
 }
 
+export interface InterviewQuestionId { gapKey: string; atMs: number }
 export interface QuestionDispatch {
+  reminderTurnKey?: string; reminderRef?: string;
   atMs: number; inboundId: string | null; index?: number; sentAtMs?: number; messageRef?: string;
 }
 
@@ -255,13 +257,13 @@ export interface FunnelState {
   cvParts: CvPart[];
   cvSource: CvPart[] | null;
   master: { status: 'building' | 'awaiting' | 'editing' | 'approved' | 'failed'; version: number | null;
-    hash: string | null; offered?: { version: number; hash: string; sentAtMs: number; messageRef?: string; interviewQuestion?: true }; editRounds: number; failures: number;
+    hash: string | null; offered?: { version: number; hash: string; sentAtMs: number; messageRef?: string; interviewQuestion?: true; questionId?: InterviewQuestionId }; editRounds: number; failures: number;
     pendingAdd?: AddGuideSection;
     contactChecked?: boolean;
     interviewDone?: boolean;
     interview?: { startedAtMs: number; freshGrad?: boolean; offered: string[]; asked: number; answered: number; skipped: number;
       suggestionsAccepted: number; endedEarly: boolean; reminderSent?: boolean; attempts: number;
-      current?: MasterGap; prompt?: string; promptAtMs?: number; promptMessageRef?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap };
+      current?: MasterGap; prompt?: string; question?: QuestionDispatch; promptAtMs?: number; promptMessageRef?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap };
     contactRequest?: { missing: ('email' | 'phone')[]; attempts: number; document: MasterDocument; missingCore?: string[] } } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
@@ -289,7 +291,7 @@ export interface FunnelState {
 // ── Inputs and results ───────────────────────────────────────────────────────
 
 export type FunnelInput =
-  | { kind: 'master_reminder'; reminderId: string; hash: string; version: number; atMs: number }
+  | { kind: 'master_reminder'; questionId?: InterviewQuestionId; reminderId: string; hash: string; version: number; atMs: number }
   | { kind: 'summary'; summaryId: string; atMs: number }
   | { kind: 'digest'; digestId: string; atMs: number }
   /** DECISIONS #85: the day's digest was skipped for the master-translation review; tell the customer once. */

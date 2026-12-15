@@ -65,7 +65,7 @@ async function main() {
   assert.equal(first.state.onboarding?.step, 'apply_consent');
   assert.equal((await step(first.state, inbound(22), services)).consents.length, 0);
   const patch = questionDispatchPatch(first.state, 'tap1', 0, 30, 'sent-question');
-  assert.equal(patch['state.onboarding.question'].sentAtMs, 30);
+  assert.equal(patch['state.onboarding.question']?.sentAtMs, 30);
   assert.deepEqual(questionDispatchPatch(first.state, 'superseded', 0, 30), {});
   const legacyNotice = state(); legacyNotice.processingNotice = { atMs: 1, inboundId: 'activation' };
   assert.deepEqual(questionDispatchPatch(legacyNotice, 'activation', 0, 30, undefined, 'unrelated greeting'), {});

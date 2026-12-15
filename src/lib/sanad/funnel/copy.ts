@@ -247,6 +247,8 @@ export function digestReplyAr(result: DigestReply, deliveredNow: readonly number
 }
 
 export const DIGEST_CLOSED = 'قائمة النهارده اتقفلت. بكرة توصلك قائمة جديدة.';
+export const BOUNCE_OR_DIGEST = 'الرقم من ملخص امبارح ولا من قائمة النهارده؟ للتقديم ردّ على القائمة بالرقم.';
+export const BOUNCE_SUMMARY_CLARIFY = 'أنهي رقم ومن ملخص أنهي يوم؟ ردّ على الملخص نفسه بـ «الإيميل رجع» ومعاها الرقم.';
 export const BOUNCE_NOT_FOUND = 'مش لاقي إيميل اتبعت نقدر نربط بيه البلاغ.';
 export const BOUNCE_CONFIRMED = 'تمام، وقفنا الإرسال للإيميل ده عندك، والبلاغ مستني مراجعة الفريق.';
 export const OUTCOME_CLARIFY = 'تقصد أنهي أرقام من تقرير الأسبوع اللي وصلك؟';
@@ -262,7 +264,7 @@ export function kitSubmissionReplyAr(n: number, result: 'recorded' | 'already' |
 const summaryLine = (item: { n: number; title: string; employerLabel: string }) =>
   `${item.n}. ${dailyDisplayText(item.title).slice(0, 80)} — ${dailyDisplayText(item.employerLabel).slice(0, 60)}`;
 export function bounceClarifyAr(sent: readonly SummarySent[]): string {
-  return ['أنهي إيميل رجع؟ ابعت رقمه من آخر ملخص:', ...sent.map(summaryLine)].join('\n');
+  return ['أنهي إيميل رجع؟ ابعت رقمه من دول:', ...sent.map(summaryLine)].join('\n');
 }
 export function summaryGmailReconnectAr(): string {
   return `ربط Gmail محتاج يتجدّد عشان أقدّم من إيميلك. ${GMAIL_CONNECT_HINT}`;

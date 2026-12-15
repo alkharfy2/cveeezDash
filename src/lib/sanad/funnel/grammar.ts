@@ -12,6 +12,12 @@ const gmailDisconnectPhrases = [...mailWords.flatMap(w => [`افصل ${w}`, `ا�
   'disconnect gmail'].map(normalizeText);
 const trailingDecoration = /[\s.!؟?،,…\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]+$/u;
 const negativeMarker = /[👎❌✖🚫⛔🙅]/u;
+/** Check intent before loose normalization can erase a question or a reaction. */
+export function approvalCore(text: string): string | null {
+  if (negativeMarker.test(text) || /[?؟❓❔]/u.test(text)) return null;
+  const core = stripInvisibleMarks(text).replace(/(?:[\s.!،,…]|[👍👌🙏]\p{Emoji_Modifier}?|[✅✔❤♥]\uFE0F?)+$/u, '');
+  return /\p{Extended_Pictographic}|\p{Emoji_Modifier}/u.test(core) ? null : core;
+}
 const commandText = (text: string) => normalizeText(stripInvisibleMarks(text).replace(trailingDecoration, ''));
 const humanHandoffPhrases = [
   'عايز أكلم حد', 'عاوز أكلم حد', 'ممكن أكلم حد', 'عايز أكلم موظف', 'عاوز أكلم موظف', 'ممكن أكلم موظف',
@@ -30,6 +36,7 @@ export const gmailHelpRequest = (text: string): boolean => text.trim().length < 
 
 export function autopilotReply(text: string): string | null {
   const value = normalizeText(stripInvisibleMarks(text));
+  if (approvalCore(text) === null) return null;
   // #55: an explicit «1» only. «تمام»/«اه»/«موافق» are everyday acknowledgements and must never become Gmail-send consent.
   return ['1', 'شغّل التلقائي', 'شغل التلقائي'].map(normalizeText).includes(value) ? value : null;
 }
@@ -91,17 +98,18 @@ export function outcomeReport(text: string): OutcomeReport | null {
 export function digestSelection(text: string): DigestSelection | null {
   const clean = stripInvisibleMarks(text);
   if (negativeMarker.test(clean)) return null;
-  // Trailing punctuation or an emoji («1 3.», «2 👍») does not change the numbers.
-  const value = normalizeDigits(clean.trim()).replace(trailingDecoration, '');
+  if (['ولا واحدة', 'لا'].some(v => normalizeLoose(commandText(clean)) === normalizeLoose(v))) return { kind: 'none' };
+  const core = approvalCore(clean);
+  if (core === null) return null;
+  const value = normalizeDigits(core.trim());
   if (normalizeLoose(value) === normalizeLoose('كله')) return { kind: 'all' };
-  if (['ولا واحدة', 'لا'].some(v => normalizeLoose(value) === normalizeLoose(v))) return { kind: 'none' };
   if (!/^\d+(?:(?:\s+|\s*[,،]\s*|\s*و\s*)\d+)*$/.test(value)) return null;
   return { kind: 'numbers', numbers: [...new Set(value.match(/\d+/g)!.map(Number))] };
 }
 
 export function kitSubmission(text: string): { kind: 'which' } | { kind: 'numbers'; numbers: number[] } | null {
   const value = normalizeText(stripInvisibleMarks(text));
-  if (negativeMarker.test(value)) return null;
+  if (approvalCore(text) === null) return null;
   if (commandText(value) === 'قدمت') return { kind: 'which' };
   if (!value.startsWith('قدمت ')) return null;
   const selection = digestSelection(value.slice('قدمت '.length).replace(/^(?:علي|ع)\s+/u, '').replace(/^رقم\s+/u, ''));
@@ -290,7 +298,7 @@ const yes = list('موافق · موافقه · اوافق · انا موافق 
 const no = list('2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق');
 export function yesNo(text: string): 'yes' | 'no' | null {
   if (negativeMarker.test(text)) return null;
-  return exact(text, yes) ? 'yes' : exact(text, no) ? 'no' : null;
+  return approvalCore(text) !== null && exact(text, yes) ? 'yes' : exact(text, no) ? 'no' : null;
 }
 const confirm = list('1 · صح · صحيح · مظبوط · مضبوط · تمام · تمام كده · كله صح · صح كده · ايوه · ايوا · اه · نعم · yes · ok · okay · اوك');
 const edit = list('2 · عدل · تعديل · عايز اعدل · لا · لاء · لأ · غلط · مش صح · no');
@@ -298,12 +306,12 @@ export function cardReply(text: string): 'confirm' | 'edit' | null {
   if (negativeMarker.test(text)) return null;
   if (text.trim() === '👍') return 'confirm';
   const choice = menuChoice(text);
-  return choice === 1 || exact(text, confirm) ? 'confirm' : choice === 2 || exact(text, edit) ? 'edit' : null;
+  return approvalCore(text) !== null && (choice === 1 || exact(text, confirm)) ? 'confirm' : choice === 2 || exact(text, edit) ? 'edit' : null;
 }
 /** The master menu uses «تمام», while the profile card's numbered label is «صح». */
 export function masterReply(text: string): 'confirm' | 'edit' | null {
   if (negativeMarker.test(text)) return null;
-  return ['1 تمام', 'موافق'].includes(exactText(text)) ? 'confirm' : cardReply(text);
+  return approvalCore(text) !== null && ['1 تمام', 'موافق'].includes(exactText(text)) ? 'confirm' : cardReply(text);
 }
 const done = list('1 · خلاص · خلصت · بس كده · كده خلاص · تمام · done · بس');
 export const collectDone = (text: string): boolean => exact(text, done);
@@ -515,7 +523,7 @@ export const interviewSkip = (text: string): boolean => ['تخطي', 'تخطى']
 export function suggestionReply(text: string): 1 | 2 | 3 | null {
   const value = commandText(text);
   // Words as well as digits: «تمام» / «عدل» / «شيلهم» answer the three-option menu.
-  return ['1', '1 تمام', 'تمام', 'موافق', 'اه', 'ايوه', 'حطها', 'حطهم', 'ok'].map(normalizeText).includes(value) ? 1
+  return approvalCore(text) !== null && ['1', '1 تمام', 'تمام', 'موافق', 'اه', 'ايوه', 'حطها', 'حطهم', 'ok'].map(normalizeText).includes(value) ? 1
     : ['2', '2 عدّل', 'عدل', 'عدّل', 'هعدل'].map(normalizeText).includes(value) ? 2
     : ['3', '3 شيلهم', 'شيلهم', 'شيلها', 'لا', 'لأ', 'مش عايزها', 'مش عايزهم'].map(normalizeText).includes(value) ? 3 : null;
 }

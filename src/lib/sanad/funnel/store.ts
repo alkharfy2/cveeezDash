@@ -12,7 +12,7 @@ import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import type { GatewayTurnContext } from '../gateway/turn';
 import { flipToHuman, type GatewaySanadField } from '../gateway/ownership';
 import { SANAD_GATEWAY_WORK_COLLECTION } from '../gateway/work';
-import type { ConsentRecord, FunnelEvent, FunnelState, HandoffEvent, OutboundReply, TransportId } from './types';
+import type { ConsentRecord, FunnelEvent, FunnelState, HandoffEvent, InterviewQuestionId, OutboundReply, TransportId } from './types';
 import { digestSkipReason, digestSubjectAvailable, type BounceClarify } from '../daily/store';
 import type { Digest } from '../daily/types';
 import { recordDigestDelivery } from '../daily/delivery';
@@ -127,7 +127,7 @@ export async function commitTurn(db: Firestore, input: {
   digestId?: string;
   digestDelayedId?: string;
   summaryId?: string;
-  masterReminder?: { reminderId: string; hash: string; version: number };
+  masterReminder?: { questionId?: InterviewQuestionId; reminderId: string; hash: string; version: number };
   reminderEnv?: Record<string, string | undefined>;
 }): Promise<boolean> {
   if (input.inboundId !== null) validateInboundId(input.inboundId);
@@ -138,7 +138,7 @@ export async function commitTurn(db: Firestore, input: {
     const doc = (await tx.get(ref)).data() as Conversation | undefined;
     if (!doc || doc.lease?.owner !== input.owner || doc.lease.untilMs <= (input.leaseNowMs ?? input.nowMs)) throw new StaleFunnelLease();
     const offered = doc.state.master?.offered;
-    if (offered && input.state.master?.hash === offered.hash && input.state.master.version === offered.version
+    if (offered && !offered.interviewQuestion && input.state.master?.hash === offered.hash && input.state.master.version === offered.version
       && (!input.state.master.offered || input.state.master.offered.sentAtMs <= offered.sentAtMs)) input.state.master.offered = offered;
     // Dispatch can finish while the engine holds its turn lease. Preserve proof for the same question.
     for (const key of ['processingNotice', 'cardQuestion'] as const) {
@@ -148,6 +148,12 @@ export async function commitTurn(db: Firestore, input: {
     const q = doc.state.onboarding?.question, next = input.state.onboarding?.question;
     if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)
       && input.state.onboarding) input.state.onboarding.question = q;
+    const interview = input.state.master?.interview, dispatched = doc.state.master?.interview?.question;
+    if (dispatched?.sentAtMs != null && interview?.question?.atMs === dispatched.atMs
+      && interview.question.inboundId === dispatched.inboundId && interview.question.index === dispatched.index) {
+      interview.question = dispatched;
+      if (offered?.interviewQuestion) input.state.master!.offered = offered;
+    }
     if (input.expiryAtMs !== undefined) {
       const sub = (await tx.get(db.collection('sanad_subscriptions').doc(input.convId))).data();
       if (!sub?.expiryTurnPending || (sub.pendingActivationId && !sub.pendingActivationAwaiting) || !['expired', 'ended'].includes(sub.status)
@@ -231,6 +237,8 @@ export async function commitTurn(db: Firestore, input: {
       if (!reminderAllowed) { input.replies = []; input.transcript = []; }
       // Approval/control changes can race the turn lease. Never restore an older question/state.
       input.state = doc.state;
+      const question = input.state.master?.interview?.question;
+      if (reminderAllowed && question && input.inboundId) question.reminderTurnKey = input.inboundId;
     }
     // DECISIONS #85: the translation-delay notice is claimed atomically, once per digest, and
     // only while the committed digest is still skipped for the translation review.
@@ -272,6 +280,7 @@ export async function commitTurn(db: Firestore, input: {
     }
     if (reminderAllowed && reminderRef && reminderVersionRef && reminder) {
       tx.create(reminderRef, { convId: input.convId, subjectId: doc.subjectId, ymd: businessYmd(input.nowMs),
+        ...(reminder.questionId ? { questionId: reminder.questionId } : {}),
         hash: reminder.hash, version: reminder.version, createdAtMs: input.nowMs,
         ...(doc.transport === 'sim' ? { sentAtMs: input.nowMs } : {}) });
       tx.set(reminderVersionRef, { convId: input.convId, subjectId: doc.subjectId, hash: reminder.hash,
@@ -349,6 +358,10 @@ export async function commitTurn(db: Firestore, input: {
     if (doc.transport === 'sim') (input.replies ?? []).forEach((reply, index) => {
       const patch = questionDispatchPatch(input.state, input.inboundId ?? `evt${input.nowMs}`, index, input.nowMs,
         `sim_${input.inboundId ?? input.nowMs}_${index}`, reply.kind === 'text' ? reply.text : undefined);
+      if (patch['state.master.interview.question'] && input.state.master?.interview) {
+        input.state.master.interview.question = patch['state.master.interview.question'];
+        if (patch['state.master.offered']) input.state.master.offered = patch['state.master.offered'];
+      }
       if (patch['state.processingNotice']) input.state.processingNotice = patch['state.processingNotice'];
       if (patch['state.cardQuestion']) input.state.cardQuestion = patch['state.cardQuestion'];
       if (patch['state.onboarding.question'] && input.state.onboarding) input.state.onboarding.question = patch['state.onboarding.question'];

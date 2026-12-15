@@ -14,7 +14,7 @@ import { kitPostText } from '../funnel/copy';
 
 export const DIGESTS = 'sanad_digests';
 export interface BounceClarify {
-  summaryId: string; subjectId: string; atMs: number; inboundId?: string; messageRef?: string;
+  summaryId: string; subjectId: string; atMs: number; sentAtMs?: number; inboundId?: string; messageRef?: string;
 }
 export const digestIdFor = (convId: string, ymd: string) => `${convId}_${ymd}`;
 export function digestSkipReason(s: FunnelState): string | null {

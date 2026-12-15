@@ -7,7 +7,7 @@ import type { Conversation } from '../funnel/store';
 import { safeErrorDetail, sanadLog } from '../redact';
 import type { DailyConfig } from './config';
 import { MASTER_REMINDERS, MASTER_REMINDER_MAX_PER_HASH, MASTER_REMINDER_MIN_AGE_MS, MASTER_REMINDER_VERSIONS,
-  masterReminderId, masterReminderSkipReason } from './master-reminder-store';
+  interviewQuestionId, masterReminderId, masterReminderSkipReason } from './master-reminder-store';
 
 /** Called with the digest's already-read config/runtime/holidays: no reads outside its window.
  * One projected query (200 max), rotating across ticks so capped/paused customers cannot starve later ids.
@@ -40,7 +40,9 @@ export async function runMasterReminders(deps: FunnelTurnDeps, opts: {
     try {
       const conv = (await deps.db.doc(`sanad_conversations/${row.id}`).get()).data() as Conversation | undefined;
       if (!conv || masterReminderSkipReason(conv.state) || (conv.transport === 'gateway' && !conv.gateway)) continue;
-      const offeredAt = conv.state.master?.offered?.sentAtMs;
+      const questionId = interviewQuestionId(conv.state);
+      const question = conv.state.master?.interview?.question;
+      const offeredAt = question ? question.sentAtMs : conv.state.master?.offered?.sentAtMs;
       if (typeof offeredAt !== 'number' || offeredAt > opts.nowMs - MASTER_REMINDER_MIN_AGE_MS) continue;
       // Cheap pre-checks so a reminded or capped customer never costs a funnel turn; the commit re-checks both.
       const [today, perHash] = await deps.db.getAll(deps.db.collection(MASTER_REMINDERS).doc(masterReminderId(row.id, ymd)),
@@ -49,7 +51,7 @@ export async function runMasterReminders(deps: FunnelTurnDeps, opts: {
       counts.attempted++;
       const result = await runFunnelTurn({ ...deps, nowMs: opts.nowMs }, {
         transport: conv.transport, existingConvId: row.id, chatKey: '', numberKey: '',
-        input: { kind: 'master_reminder', reminderId: masterReminderId(row.id, ymd), hash: current.hash,
+        input: { kind: 'master_reminder', ...(questionId ? { questionId } : {}), reminderId: masterReminderId(row.id, ymd), hash: current.hash,
           version: current.version, atMs: opts.nowMs },
         ...(conv.gateway ? { gateway: { gatewayConversationId: conv.gateway.conversationId, session: conv.gateway.session,
           workId: null, messageDocId: null, storedFileId: null } } : {}),

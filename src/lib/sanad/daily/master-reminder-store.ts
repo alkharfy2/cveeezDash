@@ -2,7 +2,8 @@ import { erasureActive } from '../funnel/erasure';
 import type { DocumentData } from 'firebase-admin/firestore';
 import type { MasterDoc } from '../cv/store';
 import type { Conversation } from '../funnel/store';
-import type { FunnelState } from '../funnel/types';
+import { gapKey } from '../cv/gaps';
+import type { FunnelState, InterviewQuestionId } from '../funnel/types';
 import { digestSkipReason } from './store';
 
 export const MASTER_REMINDERS = 'sanad_master_reminders';
@@ -20,9 +21,20 @@ export function masterReminderSkipReason(state: FunnelState): string | null {
       || !state.master.interview && state.master.offered?.interviewQuestion ? 'not_waiting' : null);
 }
 
+export function interviewQuestionId(state: FunnelState): InterviewQuestionId | undefined {
+  const i = state.master?.interview;
+  if (i?.current) return { gapKey: gapKey(i.current), atMs: i.question?.atMs ?? i.promptAtMs ?? i.startedAtMs };
+}
+
 export function masterReminderCurrent(conv: Conversation, master: MasterDoc | undefined, sub: DocumentData | undefined,
-  expected: { hash: string; version: number }, nowMs: number): boolean {
+  expected: { hash: string; version: number; questionId?: InterviewQuestionId }, nowMs: number): boolean {
   const offered = conv.state.master?.offered;
+  const i = conv.state.master?.interview, current = interviewQuestionId(conv.state);
+  if (i) {
+    if (!current || expected.questionId?.gapKey !== current.gapKey || expected.questionId.atMs !== current.atMs) return false;
+    if (i.question && (i.question.sentAtMs == null || i.question.sentAtMs !== offered?.sentAtMs
+      || offered.questionId?.gapKey !== current.gapKey || offered.questionId.atMs !== current.atMs)) return false;
+  } else if (expected.questionId) return false;
   return !erasureActive(conv.state, conv.purge) && masterReminderSkipReason(conv.state) === null
     && master?.subjectId === conv.subjectId && master.status === 'awaiting_approval'
     && master.current.hash === expected.hash && master.current.version === expected.version

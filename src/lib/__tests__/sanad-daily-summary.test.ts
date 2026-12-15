@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import { suppressionReadIds, suppressionWriteId, suppressionApplies, suppressionCustomerKey } from '../sanad/alloc/keys';
 import assert from 'node:assert/strict';
 import { bounceReport, outcomeReport } from '../sanad/funnel/grammar';
-import { summaryTextAr, bounceClarifyAr, BOUNCE_CONFIRMED, DIGEST_CLOSED, digestReplyAr } from '../sanad/funnel/copy';
+import { BOUNCE_OR_DIGEST, BOUNCE_SUMMARY_CLARIFY, summaryTextAr, bounceClarifyAr, BOUNCE_CONFIRMED, DIGEST_CLOSED, digestReplyAr } from '../sanad/funnel/copy';
 import { digestItem } from '../sanad/daily/store';
 import { lastWorkingDayOfWeek, weekStartYmd } from '../sanad/daily/summary-store';
 import { cairoAt } from '../sanad/alloc/config';
@@ -131,6 +131,47 @@ async function immediateKitCases() {
     store.seed('sanad_outbox/immediate', { convId, kitApplicationId: 'today_v1', status: 'sent', sentAtMs: nowMs - 6000 });
     return store;
   };
+  const opts = { nowMs, inboundAtMs: nowMs, inboundId: 'bounce' };
+  {
+    const store = fixture(), path = `sanad_conversations/${convId}`;
+    const pending = { subjectId, summaryId: convId + '_2026-12-01', atMs: nowMs - 11_000_000, sentAtMs: nowMs - 10_000_000 };
+    store.write(path, { bounceClarify: pending }, true);
+    store.write(`sanad_digests/${convId}_${ymd}`, { deliveredAtMs: nowMs - 10_500_000, messageRef: 'digest' }, true);
+    assert.equal(await replyToDaily(store.db, convId, '٢', opts), BOUNCE_OR_DIGEST);
+    assert.deepEqual(store.docs.get(path)?.bounceClarify, pending);
+    assert.equal(await replyToDaily(store.db, convId, '2', { ...opts, quotedRef: 'digest' }), null);
+    store.write(`sanad_digests/${convId}_${ymd}`, { deliveredAtMs: nowMs - 5000 }, true);
+    assert.equal(await replyToDaily(store.db, convId, '2', opts), null);
+  }
+  {
+    const store = fixture();
+    for (const [day, item, age] of [['2026-12-01', todayItem, 1], ['2026-11-30', oldItem, 2]] as const) {
+      const time = nowMs - age * 86_400_000;
+      store.seed(`sanad_summaries/${convId}_${day}`, { convId, subjectId, ymd: day, messageRef: day, status: 'built',
+        createdAtMs: time, turnCommittedAtMs: time, deliveredAtMs: time, sent: [item], weekly: null });
+      store.write('sanad_allocations/' + item.allocId, { state: 'consumed', consumedAtMs: time, channel: 'email', inboxKey: day }, true);
+    }
+    const report = (quotedRef: string) => replyToDaily(store.db, convId, 'الإيميل رجع 1', { ...opts, quotedRef });
+    assert.equal(await report('unknown'), BOUNCE_SUMMARY_CLARIFY);
+    const oldPath = `sanad_summaries/${convId}_2026-11-30`;
+    for (const patch of [{ subjectId: 'previous' }, { deliveredAtMs: undefined }]) {
+      const original = store.docs.get(oldPath)!;
+      store.write(oldPath, patch, true);
+      assert.equal(await report('2026-11-30'), BOUNCE_SUMMARY_CLARIFY);
+      store.seed(oldPath, original);
+    }
+    assert(!store.docs.get('sanad_allocations/older')?.bounce);
+    assert(!store.docs.get('sanad_allocations/today')?.bounce);
+    assert.equal(await replyToDaily(store.db, convId, 'الإيميل رجع', { ...opts, quotedRef: '2026-11-30' }),
+      bounceClarifyAr([oldItem]));
+    assert.equal((store.docs.get(`sanad_conversations/${convId}`)?.bounceClarify as { summaryId: string }).summaryId,
+      convId + '_2026-11-30');
+    assert.equal(await report('2026-11-30'), BOUNCE_CONFIRMED);
+    assert(store.docs.get('sanad_allocations/older')?.bounce);
+    assert(!store.docs.get('sanad_allocations/today')?.bounce);
+    store.write(oldPath, { createdAtMs: nowMs - 8 * 86_400_000 }, true);
+    assert.equal(await report('2026-11-30'), BOUNCE_SUMMARY_CLARIFY);
+  }
   // Stage 3 #4: quotes bind directly even when immediate and summary numbers collide.
   for (const [text, quotedRef] of [['قدّمت 1', 'pdf_ref'], ['قدّمت', 'cover_ref']] as const) {
     const store = fixture();
