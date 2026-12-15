@@ -192,6 +192,34 @@ async function main() {
       assert.equal(await deliverExpiryTurn(deps, racing.convId, at), false);
       await cleanup();
     }
+    // S4#4: the price, duration and live/test mode the staff confirmed must still be the live terms.
+    const terms = await config(), eng = terms.plans.find(p => p.id === 'sanad_eng_30d')!;
+    const confirmed = { priceEgp: eng.priceEgp, durationDays: eng.durationDays, test: false };
+    const staleTerms = await request();
+    for (const expected of [{ ...confirmed, priceEgp: (eng.priceEgp ?? 0) + 200 }, { ...confirmed, durationDays: eng.durationDays + 1 },
+      { ...confirmed, test: true }]) {
+      assert.deepEqual(await activateSanad(deps, { ...staleTerms, expected }), { status: 'refused', reason: 'terms_changed' });
+    }
+    assert.equal((await db.doc(`sanad_subscriptions/${staleTerms.convId}`).get()).exists, false, 'a refused confirmation reserves nothing');
+    done(await activateSanad(deps, { ...staleTerms, expected: confirmed }));
+    // S4#5: a retried manual extension (same operation id) grants the days once.
+    const beforeExtension = (await sub(staleTerms)).endsAtMs!;
+    for (let i = 0; i < 2; i++) await extendSubscription(db, staleTerms.convId, { kind: 'extension_manual', days: 7, reasonAr: 'تجربة',
+      by: prefix, nowMs: ++clock, opId: 'extension-op-0001' });
+    assert.equal((await sub(staleTerms)).endsAtMs, beforeExtension + 7 * 86_400_000);
+    // S4#6: an unfinished renewal refuses «end now» with a reason instead of a silent success.
+    const renewing = { ...staleTerms, activationKey: randomUUID(), nowMs: ++clock, expected: confirmed };
+    assert.equal((await activateSanad({ ...deps, runtime: { ...runtime, enabled: false } }, renewing)).status, 'pending');
+    const refusedEnd = await endSubscriptionNow(deps, staleTerms.convId, { by: prefix, nowMs: ++clock });
+    assert.equal(refusedEnd.ended, false); assert.equal(refusedEnd.reason, 'activation_in_progress');
+    assert.equal((await sub(staleTerms)).status, 'active');
+    await resumeActivations(deps, { nowMs: renewing.nowMs + 180_000, budgetMs: 60_000 });
+    // S4#16: ending stamps the unfinished periods; contractual end dates stay for audit.
+    const endAt = renewing.nowMs + 200_000, contractual = (await sub(staleTerms)).periods.map(p => p.endMs);
+    assert.equal((await endSubscriptionNow(deps, staleTerms.convId, { by: prefix, nowMs: endAt })).ended, true);
+    const endedPeriods = (await sub(staleTerms)).periods;
+    assert.deepEqual(endedPeriods.map(p => p.endMs), contractual);
+    assert(endedPeriods.length >= 2 && endedPeriods.every(p => p.endMs > endAt ? p.endedAtMs === endAt : p.endedAtMs === undefined));
     const waiting = await request(); await addToWaitlist(db, { ...wait, convId: waiting.convId });
     await removeFromWaitlist(db, waiting.convId, { by: prefix, nowMs: ++clock });
     assert.equal((await db.doc(`sanad_waitlist/${waiting.convId}`).get()).data()!.status, 'removed');

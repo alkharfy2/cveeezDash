@@ -71,6 +71,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_subscriptions: { rule: 'record', note: 'Paid periods, plan, price, guarantee counters.' },
   sanad_activations: { rule: 'record', note: 'Activation sagas tied to the sale and the payment record.' },
   sanad_seats: { rule: 'record', note: 'Seat counters per track.' },
+  sanad_subscription_ops: { rule: 'record', note: 'Replay guard for manual extensions: conv id, kind, days, staff uid, time. No customer content.' },
   sanad_allocations: { rule: 'record', note: 'Application log (brief G15): job, employer inbox, state, times. No CV or email text.' },
   sanad_alloc_vacancy: { rule: 'record', note: 'Cap ledger per vacancy.' },
   sanad_alloc_employer: { rule: 'record', note: 'Cap ledger per employer.' },

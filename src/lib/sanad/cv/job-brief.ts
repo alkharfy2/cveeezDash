@@ -171,7 +171,8 @@ export async function buildJobBrief(deps: BriefDeps, postingId: string, { nowMs 
       return true;
     });
     const result = reserved ? await parseJobPost({ rawText: post.description, env: deps.env,
-      providers: deps.providers ?? getSanadLlmProviders(deps.env, { db: deps.db, pool: 'free' }) })
+      // Only paid application preparation builds briefs: free-preview usage must not starve it (or vice versa).
+      providers: deps.providers ?? getSanadLlmProviders(deps.env, { db: deps.db, pool: 'paid' }) })
       : { parsed: null, flags: [] as string[], promptVersion: SANAD_PARSE_PROMPT_VERSION };
     const flags = new Set<JobBrief['flags'][number]>();
     if (!result.parsed) flags.add('parse_failed');

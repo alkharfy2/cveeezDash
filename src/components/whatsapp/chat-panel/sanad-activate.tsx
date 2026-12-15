@@ -19,7 +19,7 @@ export interface SanadActivationSnapshot {
 }
 const PAYMENT_METHODS = ['vodafone_cash', 'e_wallet', 'kashier', 'other'] as const;
 const KNOWN_ERRORS = ['no_seat', 'price_unset', 'plan_unavailable', 'other_activation_pending', 'track_change', 'stopped',
-  'returning_not_eligible', 'plans_config_invalid', 'activation_needs_review', 'sale_mismatch', 'subscription_missing', 'subscription_changed', 'sale_failed', 'busy', 'confirm_paid_required', 'abandoned', 'approval_lapsed', 'test_mode_change', 'period_limit'];
+  'returning_not_eligible', 'plans_config_invalid', 'activation_needs_review', 'sale_mismatch', 'subscription_missing', 'subscription_changed', 'sale_failed', 'busy', 'confirm_paid_required', 'abandoned', 'approval_lapsed', 'test_mode_change', 'period_limit', 'terms_changed'];
 // One formatter per language for the whole inbox (formatters are costly to build per render).
 const DAY_MONTH = { ar: new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'numeric' }),
   en: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'numeric' }) };
@@ -97,7 +97,8 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
   }
   async function activate() {
     if (!plan || !method || (!data!.test && !confirmed)) return;
-    if (await post({ action: 'activate', planId: plan.id, paymentMethod: method, activationKey: activationKey.current, confirmPaid: confirmed })) {
+    if (await post({ action: 'activate', planId: plan.id, paymentMethod: method, activationKey: activationKey.current, confirmPaid: confirmed,
+      expected: { priceEgp: plan.priceEgp ?? null, durationDays: plan.durationDays, test: !!data!.test } })) {
       setOpen(false); activationKey.current = newKey(); setConfirmed(false);
     }
   }

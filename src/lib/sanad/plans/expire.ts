@@ -66,14 +66,19 @@ export async function expireDueSubscriptions(deps: FunnelTurnDeps, opts: { nowMs
   return counts;
 }
 export async function endSubscriptionNow(deps: FunnelTurnDeps, convId: string, opts: { by: string; nowMs: number }) {
+  let reason: 'not_active' | 'activation_in_progress' | null = null;
   const ended = await deps.db.runTransaction(async tx => {
     const ref = subscriptionRef(deps.db, convId), sub = (await tx.get(ref)).data() as Subscription | undefined;
-    if (!sub || sub.status !== 'active' || (sub.pendingActivationId && !sub.pendingActivationAwaiting)) return false;
+    reason = null;
+    if (!sub || sub.status !== 'active') { reason = 'not_active'; return false; }
+    if (sub.pendingActivationId && !sub.pendingActivationAwaiting) { reason = 'activation_in_progress'; return false; }
     await releaseSeat(deps.db, tx, sub);
     tx.update(ref, { status: 'ended', endsAtMs: opts.nowMs, expiredAtMs: opts.nowMs, seatHeld: false,
+      periods: sub.periods.map(p => p.endMs > opts.nowMs && p.endedAtMs == null ? { ...p, endedAtMs: opts.nowMs } : p),
       flags: { ...sub.flags, endedBy: opts.by }, expiryTurnPending: true, updatedAtMs: opts.nowMs });
     return true;
   });
   const delivered = await deliverExpiryTurn(deps, convId, opts.nowMs);
-  return { ended, delivered };
+  // Assigned inside the transaction callback, so spell the type out (flow analysis would say `null`).
+  return { ended, delivered, reason: reason as 'not_active' | 'activation_in_progress' | null };
 }

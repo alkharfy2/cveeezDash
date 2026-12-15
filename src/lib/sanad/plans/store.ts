@@ -78,17 +78,22 @@ export async function planGuaranteeProgress(db: Firestore, tx: Transaction, conv
 export async function recordGuaranteeProgress(db: Firestore, convId: string, input: GuaranteeProgressInput): Promise<void> {
   await db.runTransaction(async tx => { const write = await planGuaranteeProgress(db, tx, convId, input); write(); });
 }
+export const SUBSCRIPTION_OPS_COLLECTION = 'sanad_subscription_ops';
 export async function extendSubscription(db: Firestore, convId: string, input: {
-  days?: number; kind: 'extension_manual' | 'guarantee2'; by: string; reasonAr?: string; nowMs: number;
+  days?: number; kind: 'extension_manual' | 'guarantee2'; by: string; reasonAr?: string; nowMs: number; opId?: string;
 }): Promise<Subscription> {
   return db.runTransaction(async tx => {
     const ref = subscriptionRef(db, convId), sub = (await tx.get(ref)).data() as Subscription | undefined;
+    // A retried request (lost response) must not grant the days twice: the first commit recorded its id.
+    const opRef = input.opId ? db.collection(SUBSCRIPTION_OPS_COLLECTION).doc(`${convId}_${input.opId}`) : null;
+    if (opRef && (await tx.get(opRef)).exists) { if (!sub) throw new Error('not_active'); return sub; }
     if (!sub || sub.status !== 'active') throw new Error('not_active');
     if (sub.pendingActivationId) throw new Error('other_activation_pending');
     if (input.kind === 'guarantee2' && sub.flags.guarantee2 !== 'due') throw new Error('guarantee2_not_due');
     const days = input.days ?? (input.kind === 'guarantee2' ? 30 : NaN);
     const next = appendFreePeriod(sub, { ...input, days });
     if (input.kind === 'guarantee2') next.flags.guarantee2 = 'granted';
+    if (opRef) tx.create(opRef, { convId, kind: input.kind, days, by: input.by, atMs: input.nowMs });
     tx.set(ref, next); return next;
   });
 }

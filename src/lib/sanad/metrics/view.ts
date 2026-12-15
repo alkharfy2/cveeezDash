@@ -52,7 +52,9 @@ async function loadMetricsView(db: Firestore, nowMs: number, opts: { scope?: 'li
     const rows = await db.collection('sanad_allocations').where('digestYmd', '==', ymd).select('channel', 'scope', 'convId').limit(2001).get();
     const mine = rows.docs.slice(0, 2000).map(r => r.data() as Pick<Allocation, 'channel' | 'scope' | 'convId'>).filter(a => a.scope === scope);
     const start = businessStartOfDayMsForYmd(ymd);
-    const subscribers = subs.filter(s => (firstStart(s) ?? Infinity) < start + DAY && s.periods.some(p => p.startMs < start + DAY && p.endMs > start)).length;
+    // A cancelled period stops counting when it was ended, not at its contractual end.
+    const subscribers = subs.filter(s => (firstStart(s) ?? Infinity) < start + DAY && s.periods.some(p => p.startMs < start + DAY
+      && Math.min(p.endMs, p.endedAtMs ?? Infinity, s.status === 'ended' ? s.expiredAtMs ?? Infinity : Infinity) > start)).length;
     const email = mine.filter(a => a.channel === 'email').length, kit = mine.filter(a => a.channel === 'kit').length;
     o1.push({ ymd, subscribers, email, kit, perSubscriber: ratio(email + kit, subscribers), emailPerSubscriber: ratio(email, subscribers),
       truncated: subscriptionsTruncated || rows.size > 2000 });

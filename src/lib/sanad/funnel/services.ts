@@ -59,7 +59,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
   let plans: ReturnType<typeof readSanadPlans> | undefined;
   const readPlans = () => plans ??= readSanadPlans(db);
   const freeLimits = async (pool: BudgetPool) => pool === 'free' ? (await readPlans()).freePreview : undefined;
-  const budgetFor = (pool: BudgetPool, limits?: FreePreviewLimits) => ({ db, pool, nowMs,
+  const budgetFor = (pool: BudgetPool, limits?: FreePreviewLimits) => ({ db, pool, nowMs, clock: attemptNowMs,
     ...(limits ? { caps: { ...DEFAULT_CAPS.llm, freePool: limits.llmMonthlyMicroUsd } } : {}) });
   const providersFor = (pool: BudgetPool, limits?: FreePreviewLimits) => ctx.llm
     ? ctx.llm.providersFor(pool) : getSanadLlmProviders(env, budgetFor(pool, limits));

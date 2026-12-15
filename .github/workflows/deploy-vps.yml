@@ -140,7 +140,9 @@ jobs:
     needs: [preflight, checks, sanad-pdf-render]
     if: github.event_name != 'pull_request' && needs.preflight.outputs.ready == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The image ships GitHub→VPS over one SSH stream; on slow-route days (Dec 15: ~250 KB/s) that alone
+    # took 25+ min and the 30-min cap cancelled two deploys mid-transfer (the old slot kept serving).
+    timeout-minutes: 60
     permissions:
       contents: read
 

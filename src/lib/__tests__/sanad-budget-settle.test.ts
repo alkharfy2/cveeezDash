@@ -6,6 +6,7 @@ import { withLlmBudget } from '../sanad/llm/budgeted';
 import { fakeProvider } from '../sanad/llm/fake';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
 import { sanadLog } from '../sanad/redact';
+import { DEFAULT_CAPS, periodKey } from '../sanad/budget/ledger';
 
 // Audit B8: when settleBudget fails, the reservation must not be swallowed silently.
 // settleOrAlert retries once; a transient failure still settles, and a persistent failure
@@ -86,6 +87,18 @@ async function main() {
     assert.match(logs.join('\n'), /settle unconfirmed/i, 'a persistent settle failure must raise an Ops alert');
     assert.equal(reservationOf(docs)?.state, 'reserved', 'the unconfirmed reservation stays visible, not silently dropped');
     assert.ok((ledgerOf(docs)!.reserved as number) > 0);
+  }
+  // 3) S4#14: a turn stamped before Cairo midnight whose fallback runs after it books the NEW period.
+  {
+    const { db, docs } = stagedDb();
+    const turnMs = Date.parse('2026-12-31T21:59:55Z'), fallbackMs = Date.parse('2026-12-31T22:00:10Z');
+    const anchor = DEFAULT_CAPS.llm.anchorDay;
+    assert.notEqual(periodKey(turnMs, anchor), periodKey(fallbackMs, anchor), 'fixture must straddle a period boundary');
+    const provider = withLlmBudget(fakeProvider({ a: 1 }, { id: 'anthropic', model: 'claude-haiku-5-5' }),
+      { db, pool: 'paid', nowMs: turnMs, clock: () => fallbackMs });
+    assert.ok(await provider.structured(req));
+    const ledgers = [...docs.keys()].filter(p => p.startsWith('sanad_budget/llm_') && p.split('/').length === 2);
+    assert.equal(ledgers.length, 1); assert(ledgers[0].includes(periodKey(fallbackMs, anchor)), ledgers[0]);
   }
   sanadLog.info('test', 'budget settle: retry recovers transient failures; persistent failures alert Ops (B8)');
 }

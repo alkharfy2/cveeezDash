@@ -42,6 +42,7 @@ const ERRORS: Record<string, string> = {
   no_seat: 'مفيش مكان فاضي دلوقتي.', sale_failed: 'تعذر تسجيل البيع. كمّل التفعيل من المحادثة.',
   stopped: 'التفعيل متوقف على المحادثة دي.', runtime_disabled: 'سند متوقف أو في وضع التجربة دلوقتي.',
   forbidden: 'الصفحة دي للأدمن بس.', not_active: 'الاشتراك مش نشط.', other_activation_pending: 'فيه تفعيل لسه بيكمّل على المحادثة دي.',
+  activation_in_progress: 'الاشتراك لسه شغال: فيه تفعيل أو تجديد مش مكتمل عليه. كمّله أو راجعه من المحادثة الأول، وبعدين أنهِ الاشتراك.',
   guarantee2_not_due: 'ضمان 2 مش مستحق.', invalid_days: 'عدد الأيام لازم يكون من 1 لـ 90.', invalid_reason: 'السبب طويل (200 حرف بالكتير).',
   period_limit: 'الاشتراك وصل لأقصى عدد فترات.', no_subscription: 'مفيش اشتراك.', invalid_extension: 'بيانات المدّ مش صحيحة.',
 };
@@ -61,7 +62,7 @@ export default function SanadPlansPage() {
   const [data, setData] = useState<Snapshot | null>(null), [draft, setDraft] = useState<Config | null>(null);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
   const [error, setError] = useState(''), [saveErrors, setSaveErrors] = useState<string[]>([]), [saved, setSaved] = useState(false);
-  const [extend, setExtend] = useState<{ convId: string; days: string; reason: string } | null>(null);
+  const [extend, setExtend] = useState<{ convId: string; days: string; reason: string; opId: string } | null>(null);
   const [confirmEnd, setConfirmEnd] = useState<string | null>(null);
   const alive = useRef(true);
   const load = useCallback(async () => {
@@ -244,14 +245,14 @@ export default function SanadPlansPage() {
                   <div className="w-20"><NumberField label="أيام" value={numberOrNull(extend.days)} onChange={v => setExtend({ ...extend, days: v === null ? '' : String(v) })} /></div>
                   <label className="block min-w-0 flex-1 space-y-1"><span className="text-xs text-muted-foreground">السبب</span>
                     <input className={field} maxLength={200} value={extend.reason} onChange={e => setExtend({ ...extend, reason: e.target.value })} /></label>
-                  <Button size="sm" disabled={busy || !extend.days} onClick={() => void act({ action: 'extend', convId: s.convId, days: Number(extend.days), reasonAr: extend.reason })}>تأكيد</Button>
+                  <Button size="sm" disabled={busy || !extend.days} onClick={() => void act({ action: 'extend', convId: s.convId, days: Number(extend.days), reasonAr: extend.reason, opId: extend.opId })}>تأكيد</Button>
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => setExtend(null)}>إلغاء</Button></div>
                 : confirmEnd === s.convId
                 ? <div className="flex flex-wrap items-center gap-2"><span className="text-xs">ينتهي دلوقتي؟</span>
                   <Button size="sm" variant="destructive" disabled={busy} onClick={() => void act({ action: 'end', convId: s.convId })}>أيوه، انهيه</Button>
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmEnd(null)}>لا</Button></div>
                 : <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => { setConfirmEnd(null); setExtend({ convId: s.convId, days: '7', reason: '' }); }}>مدّ أيام</Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => { setConfirmEnd(null); setExtend({ convId: s.convId, days: '7', reason: '', opId: crypto.randomUUID() }); }}>مدّ أيام</Button>
                   {s.flags.guarantee2 === 'due' && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act({ action: 'grant_guarantee2', convId: s.convId })}>منحة شهر (ضمان 2)</Button>}
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => { setExtend(null); setConfirmEnd(s.convId); }}>إنهاء الاشتراك</Button></div>}</td>
             </tr>)}</tbody>
