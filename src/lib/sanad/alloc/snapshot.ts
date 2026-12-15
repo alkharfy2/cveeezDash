@@ -73,7 +73,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
   if (!profiles.length) return { profiles, jobs, backstopLeft, digestYmd, reads };
   const recent = await loadRecentMatchJobs(db, nowMs); reads += recent.read;
   const matched = recent.jobs.filter(j => j.eligible && !j.ambiguousIdentity && j.roleId && j.employer.id
-    && !judgeFreshness(j.earliestMs, nowMs, holidays).expired)
+    && !judgeFreshness(j.earliestMs, nowMs, holidays, j.validThroughMs).expired)
     .map(job => ({ job, rankedProfiles: rankProfilesForJob(job, profiles.map(p => p.profile), { nowMs, policy, holidays }) }))
     .filter(j => j.rankedProfiles.length)
     .sort((a, b) => Number(judgeFreshness(b.job.earliestMs, nowMs, holidays).fresh) - Number(judgeFreshness(a.job.earliestMs, nowMs, holidays).fresh)

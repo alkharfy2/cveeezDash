@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
@@ -18,9 +19,18 @@ export const TELEGRAM_OCR_RUN_BUDGET_MS = 420_000;
 export const TELEGRAM_OCR_MAX_BYTES = 2 * 1024 * 1024;
 export const telegramOcrConfigured = (env: SanadEnv = process.env) => env.SANAD_TG_OCR_ENABLED === 'true';
 
+const NEGATIVE_TTL_MS = 104 * 3_600_000;
+/** The CDN path names the stored file: an edited photo is a new file, hence a new revision. */
+function imageRevision(m: TelegramPhotoMessage): string {
+  try { return createHash('sha256').update(new URL(m.photoUrls[0]).pathname).digest('hex').slice(0, 16); }
+  catch { return createHash('sha256').update(m.photoUrls[0] ?? '').digest('hex').slice(0, 16); }
+}
+
 export interface TelegramOcrSummary {
   /** Candidates precede existence checks; images counts download attempts (including failures). */
   channels: number; candidates: number; alreadyStored: number; images: number; ocrCalls: number; jobPosts: number;
+  /** Candidates skipped because OCR already judged this exact image «not a job» (S2#19). */
+  knownNegative: number;
   /** Contact counters describe stored posts; withUrl excludes the automatic Telegram permalink. */
   postings: number; newPostings: number; enriched: number; withEmail: number; withUrl: number; phoneOnly: number; errors: number;
 }
@@ -97,7 +107,7 @@ export function cheapestTelegramOcrProvider(providers: readonly SanadLlmProvider
 
 /** Public photos only. Counters and fixed stop codes are the entire reporting surface. */
 export async function collectTelegramOcr(deps: TelegramOcrDeps): Promise<TelegramOcrResult> {
-  const s: TelegramOcrSummary = { channels: 0, candidates: 0, alreadyStored: 0, images: 0, ocrCalls: 0,
+  const s: TelegramOcrSummary = { channels: 0, candidates: 0, alreadyStored: 0, knownNegative: 0, images: 0, ocrCalls: 0,
     jobPosts: 0, postings: 0, newPostings: 0, enriched: 0, withEmail: 0, withUrl: 0, phoneOnly: 0, errors: 0 };
   const out: TelegramOcrResult = { summary: s, stoppedBy: null };
   const env = deps.env ?? process.env;
@@ -136,7 +146,25 @@ export async function collectTelegramOcr(deps: TelegramOcrDeps): Promise<Telegra
     for (const m of res.photoMessages ?? []) candidates.set(`${m.channel}/${m.messageId}`, { ...m, kind: channel.kind });
   }
   s.candidates = candidates.size;
-  const sorted = [...candidates.values()].sort((a, b) => b.postedAtMs! - a.postedAtMs!);
+  // Review round 2, S2#19: a completed «not a job» verdict is remembered per channel, bound to the image revision
+  // (its CDN path), so the paid OCR never re-reads it. Transient failures are not recorded and stay retryable.
+  const negatives = new Map<string, Record<string, { rev: string; atMs: number }>>();
+  const negativeRef = (channel: string) => deps.db.doc(`${COL.telegramCursors}/ocr-${channel.toLowerCase()}`);
+  for (const channel of new Set([...candidates.values()].map(m => m.channel))) {
+    try {
+      const stored = (await negativeRef(channel).get()).data()?.negatives;
+      negatives.set(channel, stored && typeof stored === 'object' ? { ...stored as Record<string, { rev: string; atMs: number }> } : {});
+    } catch { s.errors++; negatives.set(channel, {}); }
+  }
+  const changedChannels = new Set<string>();
+  const markNegative = (m: TelegramPhotoMessage) => {
+    (negatives.get(m.channel) ?? negatives.set(m.channel, {}).get(m.channel)!)[m.messageId] = { rev: imageRevision(m), atMs: deps.nowMs };
+    changedChannels.add(m.channel);
+  };
+  const knownNegative = (m: TelegramPhotoMessage) => negatives.get(m.channel)?.[m.messageId]?.rev === imageRevision(m);
+  const fresh = [...candidates.values()].filter(m => !knownNegative(m));
+  s.knownNegative = candidates.size - fresh.length;
+  const sorted = fresh.sort((a, b) => b.postedAtMs! - a.postedAtMs!);
   const pending: (typeof sorted[number] & { previouslyStored: boolean })[] = [];
   for (let i = 0; i < sorted.length; i += 250) {
     if (!await ready()) break;
@@ -163,10 +191,10 @@ export async function collectTelegramOcr(deps: TelegramOcrDeps): Promise<Telegra
     const result = await callStructured([provider], { ...request, images: [image] }, env);
     if (result.error === 'budget_exhausted') { out.stoppedBy = 'budget_refused'; break; }
     if (!result.value) { s.errors++; continue; }
-    if (!result.value.isJobPost || !result.value.text.trim()) continue;
+    if (!result.value.isJobPost || !result.value.text.trim()) { markNegative(m); continue; }
     s.jobPosts++;
     const text = `${m.caption}\n${result.value.text}`;
-    if (!keepTelegramMessage(text, m.kind)) continue;
+    if (!keepTelegramMessage(text, m.kind)) { markNegative(m); continue; }
     const raw = telegramMessageToPosting({ channel: m.channel, id: m.messageId, postedAtMs: m.postedAtMs, text }, deps.nowMs);
     raw.flags = ['ocr_text'];
     const normalized = normalizePosting(raw);
@@ -187,6 +215,13 @@ export async function collectTelegramOcr(deps: TelegramOcrDeps): Promise<Telegra
       if (!hasEmail && !hasUrl && /[+\d٠-٩][\d٠-٩ ()-]{7,}/u.test(text)) s.phoneOnly++;
     }
     if (outcome.timedOut) { out.stoppedBy = 'deadline'; break; }
+  }
+  // Bounded: verdicts outlive the 80-hour lookback by a day, newest 300 per channel.
+  for (const channel of changedChannels) {
+    const kept = Object.entries(negatives.get(channel) ?? {}).filter(([, v]) => deps.nowMs - v.atMs < NEGATIVE_TTL_MS)
+      .sort((a, b) => b[1].atMs - a[1].atMs).slice(0, 300);
+    try { await negativeRef(channel).set({ negatives: Object.fromEntries(kept), updatedAt: new Date(deps.nowMs) }); }
+    catch { s.errors++; }
   }
   return out;
 }

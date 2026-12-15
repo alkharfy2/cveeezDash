@@ -90,7 +90,9 @@ export async function runDailyWatchdogs(deps: WatchdogDeps, opts: {
               const [digest, summary] = await deps.db.getAll(deps.db.doc(`sanad_digests/${digestIdFor(row.id, ymd)}`),
                 deps.db.doc(`sanad_summaries/${summaryIdFor(row.id, ymd)}`));
               const d = digest.data(), s = summary.data();
-              if (d?.subjectId === c.subjectId && d?.status === 'built' && d.deliveredAtMs != null
+              // S3#16: a summary skipped because the day left nothing to say (an immediate-kit-only day) is not missing.
+              const nothingToSay = s?.subjectId === c.subjectId && s?.status === 'skipped' && s.reason === 'nothing_to_say';
+              if (d?.subjectId === c.subjectId && d?.status === 'built' && d.deliveredAtMs != null && !nothingToSay
                 && !(s?.subjectId === c.subjectId && s?.status === 'built' && s.deliveredAtMs != null)) next.count++;
             }
           }));

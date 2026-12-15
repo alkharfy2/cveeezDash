@@ -4,6 +4,7 @@ import { isValidApplyUrl, hasCorrelatedSafetyConflict, needsSafetyEvidence, type
 import { collectSeed } from '../jobs/collect';
 import { SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
 import { COL } from '../jobs/store';
+import { jobTextHash, SANAD_JOB_BRIEFS_COLLECTION } from '../cv/job-brief';
 import { loadRecentMatchJobs } from '../match/pool';
 import { loadMatchPolicy } from '../match/policy';
 import { readSanadHolidays } from '../alloc/config';
@@ -97,10 +98,19 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     if (legacyDrops.length > 10) return null;
     const ids = [...Object.keys(members).filter(id => ELIGIBLE.includes(String(members[id]?.disposition))).sort().slice(0, 10), ...legacyDrops];
     const postings = ids.length ? await db.getAll(...ids.map((id) => db.doc(`${COL.postings}/${id}`))) : [];
+    // Review round 2, S2#13: a preparation that parsed the CURRENT text and found a fee/scam is safety evidence for
+    // the same route, so another customer's free preview never shows that link.
+    const briefs = ids.length ? await db.getAll(...ids.map((id) => db.doc(`${SANAD_JOB_BRIEFS_COLLECTION}/${id}`))) : [];
+    const briefEvidence = briefs.flatMap((b, i): RouteSafetyEvidence[] => {
+      const brief = b.data(), p = postings[i]?.data();
+      if (!brief || !p || typeof p.description !== 'string' || brief.textHash !== jobTextHash(p.description)) return [];
+      const flags = Array.isArray(brief.flags) ? brief.flags.filter((f: unknown) => f === 'fee_request' || f === 'scam_signals') : [];
+      return flags.length ? [{ flags, applyEmail: typeof p.applyEmail === 'string' ? p.applyEmail : null, applyUrl: typeof p.applyUrl === 'string' ? p.applyUrl : null }] : [];
+    });
     let employer: string | null = null;
     let url: string | null = null;
     let email: string | null = null;
-    const safety = [...Object.values(members), ...postings.flatMap(s => s.exists ? [s.data()!] : [])];
+    const safety = [...Object.values(members), ...postings.flatMap(s => s.exists ? [s.data()!] : []), ...briefEvidence];
     let safe = false;
     let conflicted = false;
     for (const snapshot of postings) {

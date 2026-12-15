@@ -15,6 +15,12 @@ const MULTILABEL_HOST = /(?<![\p{L}\p{N}_@.-])(?:[a-z0-9-]{1,63}\.){2,}[a-z]{2,2
 const WEB_URL = /https?:\/\/[^\s<>"'«»،|]+|www\.[^\s<>"'«»،|]+/giu;
 const BARE_HOST = new RegExp(`(?<![\\p{L}\\p{N}_@-])`
   + `(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?\\.)+(?:${TLDS})(?![\\p{L}\\p{N}])(?:[/?#][^\\s<>"'«»،|]*)?`, 'giu');
+// Review round 2, S2#20: a lower-case single-dot host needs no known suffix when it carries a path («atlas.ca/apply»)
+// or ends in a two-letter country code («acme.ca»). Case-sensitive with a two-character first label, so dotted
+// titles («B.Sc», «Sr.Accountant», «e.g») survive; «.js» is a script suffix, not a country.
+const SINGLE_DOT_HOST = /(?<![\p{L}\p{N}_@.-])[a-z0-9][a-z0-9-]*[a-z0-9]\.(?:(?!js(?![a-z]))[a-z]{2}(?![\p{L}\p{N}_-]|\.[a-z0-9])|[a-z]{2,24}(?=[/?#]))(?:[/?#][^\s<>"'«»،|]*)?/gu;
+// S2#20: dash and space variants fold to «-» and « » (one code unit each, so offsets still cut the original text).
+const DASH_OR_SPACE = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D\u00A0\u2000-\u200A\u202F\u205F\u3000]/gu;
 const HANDLE = /@[\p{L}\p{N}_]+/gu;
 // Dates are a deliberate exception: a standalone ISO date is not a telephone number.
 const DATE_SOURCE = String.raw`\d{4}(?:-\d{2}-\d{2}|/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12]\d|3[01]))`;
@@ -36,10 +42,11 @@ function removeContacts(text: string): { text: string; found: boolean } {
   remove(WEB_URL);
   remove(MULTILABEL_HOST);
   remove(BARE_HOST);
+  remove(SINGLE_DOT_HOST);
   remove(HANDLE);
 
   // Digit folding is length-preserving: use its offsets to cut the ORIGINAL text, never rewrite titles.
-  const folded = normalizeDigits(out);
+  const folded = normalizeDigits(out).replace(DASH_OR_SPACE, (c) => /\s/u.test(c) ? ' ' : '-');
   const spans: { start: number; end: number }[] = [];
   for (const match of folded.matchAll(MESSENGER)) {
     spans.push({ start: match.index!, end: match.index! + match[0].trimEnd().length });

@@ -157,13 +157,15 @@ export function judgeFreshness(
   earliestMs: number | null,
   nowMs: number,
   holidays: ReadonlySet<string> = new Set(DEFAULT_EG_HOLIDAYS),
+  /** The source's application deadline (review round 2, S2#11): once passed the job is expired at any age. */
+  validThroughMs?: number | null,
 ): Freshness {
   if (earliestMs === null || !Number.isFinite(earliestMs)) {
     return { fresh: false, workingHours: null, calendarDays: null, expired: true };
   }
   const calendarDays = Math.max(0, (nowMs - earliestMs) / DAY_MS);
   const workingHours = workingHoursBetween(earliestMs, nowMs, holidays);
-  const expired = calendarDays > MAX_AGE_DAYS;
+  const expired = calendarDays > MAX_AGE_DAYS || (typeof validThroughMs === 'number' && validThroughMs <= nowMs);
   return { fresh: !expired && workingHours < FRESH_WORKING_HOURS, workingHours, calendarDays, expired };
 }
 

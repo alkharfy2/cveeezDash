@@ -69,14 +69,17 @@ async function main() {
 
     // Two delivered digests: one missing summary and one built-but-undelivered summary.
     const undelivered = await f.customer(), healthy = await f.customer(), noDigest = await f.customer();
+    // Review round 2, S3#16: a summary skipped because the day left nothing to say is not a missing summary.
+    const quiet = await f.customer();
     const evening = cairoAt(f.ymd, DEFAULT_DAILY_CONFIG.summaryAtLocal) + 30 * 60_000;
-    for (const c of [missing, undelivered, healthy, test, sim, killed]) {
+    for (const c of [missing, undelivered, healthy, test, sim, killed, quiet]) {
       await db.doc(`sanad_digests/${digestIdFor(c.convId, f.ymd)}`).set({ convId: c.convId, subjectId: c.subjectId,
         ymd: f.ymd, status: 'built', deliveredAtMs: f.start, items: [] });
     }
     await undelivered.summaryRef.set({ status: 'built', subjectId: undelivered.subjectId });
     await healthy.summaryRef.set({ status: 'built', subjectId: healthy.subjectId, deliveredAtMs: evening - 1 });
     await noDigest.summaryRef.set({ status: 'built', subjectId: noDigest.subjectId });
+    await quiet.summaryRef.set({ status: 'skipped', reason: 'nothing_to_say', subjectId: quiet.subjectId });
     await run(evening - 1); assert.equal(alerts.length, 1);
     await Promise.all([run(evening), run(evening)]);
     assert.equal(alerts.length, 2); assert.equal(bells.length, 2); assert.equal(wa.length, 2);

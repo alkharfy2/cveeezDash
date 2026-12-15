@@ -210,6 +210,10 @@ async function main() {
   assert.equal(noSchema.postDateMs, date('18 November 2026'));
   const raw = tanqeebToRawPosting(cards[0], d, NOW);
   assert(raw);
+  // Review round 2, S2#11: the known deadline survives ingestion and normalisation.
+  assert.equal(tanqeebToRawPosting(cards[0], { ...d, validThroughMs: NOW + 86_400_000 }, NOW)!.validThroughMs, NOW + 86_400_000);
+  assert.equal(normalizePosting(tanqeebToRawPosting(cards[0], { ...d, validThroughMs: NOW + 86_400_000 }, NOW)!).validThroughMs, NOW + 86_400_000);
+  assert.equal(tanqeebToRawPosting(cards[0], { ...d, validThroughMs: null }, NOW)!.validThroughMs, null);
   assert.equal(raw.source, 'tanqeeb'); assert.equal(raw.sourceJobId, cards[0].id);
   assert.equal(raw.publisher, 'Tanqeeb.com'); assert.equal(raw.contactEmail, cards[0].contactEmail);
   assert.equal(raw.applyLink, cards[0].applyUrl);

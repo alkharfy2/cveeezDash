@@ -34,7 +34,7 @@ export function planAllocationBatch(input: AllocationPlanInput): { assignments: 
   const profiles = new Map(input.profiles.map(p => [p.convId, p]));
   const pairs: { assignment: Omit<PlannedAssignment, 'rank'>; fresh: boolean; earliestMs: number | null }[] = [];
   for (const job of input.jobs) {
-    const freshness = judgeFreshness(job.job.earliestMs, input.nowMs, input.holidays);
+    const freshness = judgeFreshness(job.job.earliestMs, input.nowMs, input.holidays, job.job.validThroughMs);
     if (freshness.expired || !job.job.roleId) continue;
     for (const scope of ['live', 'test'] as const) {
       const ranked = job.rankedProfiles

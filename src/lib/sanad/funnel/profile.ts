@@ -6,6 +6,7 @@ import { SANAD_ROLES } from '../jobs/roles';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL, formatYearsAr } from '../match/reasons';
 import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types';
 import type { ExtractedProfile, FunnelState, HandoffReason } from './types';
+import { sanadLog } from '../redact';
 
 export function demographicsShown(state: FunnelState): boolean {
   const shown = state.profileDemographics, profile = state.profile;
@@ -29,10 +30,12 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
   if (!roleIds.length) return null;
   const currentEmployer = a.currentEmployer !== undefined ? a.currentEmployer : p.currentEmployer;
   const excludedEmployers = [...a.excludedEmployers ?? []];
+  // S2#15: Sanad's own protection is kept apart, so it can never push the customer's list past its limit.
+  const protectedEmployers: string[] = [];
   const keys = new Set([currentEmployer, ...excludedEmployers].map(name => normalizeCompany(name).key));
   for (const name of [p.currentEmployer, ...state.masterEmployers ?? []]) {
     const key = normalizeCompany(name).key;
-    if (name && key && !keys.has(key)) { excludedEmployers.push(name); keys.add(key); }
+    if (name && key && !keys.has(key)) { protectedEmployers.push(name); keys.add(key); }
   }
   const result = SanadMatchProfileSchema.safeParse({
     id, track: p.track, roleIds, years: p.years,
@@ -42,8 +45,11 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
     militaryStatus: a.militaryStatus !== undefined ? a.militaryStatus : demographicsConfirmed(state) ? p.militaryStatus : null,
     nationality: demographicsConfirmed(state) ? p.nationality : null,
     certificates: p.certificates, certificatesComplete: false, skills: p.skills,
-    currentEmployer, excludedEmployers, answers: {},
+    currentEmployer, excludedEmployers, ...(protectedEmployers.length ? { protectedEmployers: protectedEmployers.slice(0, 40) } : {}), answers: {},
   });
+  // S2#15: a confirmed customer whose profile fails the schema would silently drop out of allocation; say which
+  // fields (paths only, never values) so the owner sees it in the logs.
+  if (!result.success) sanadLog.warn('funnel:profile', 'invalid match profile', { paths: result.error.issues.map(i => i.path.join('.')).slice(0, 5) });
   return result.success ? result.data : null;
 }
 

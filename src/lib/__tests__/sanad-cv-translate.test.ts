@@ -7,7 +7,7 @@ import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
 import { fakeProvider } from '../sanad/llm/fake';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
-import { checkTranslatedClause, requestMasterTranslation, reviewMasterTranslation, approvedMasterTranslations,
+import { TRANSLATION_REPAIR_INTERVAL_MS, checkTranslatedClause, requestMasterTranslation, reviewMasterTranslation, approvedMasterTranslations,
   ensureMasterTranslation, SANAD_AUTO_TRANSLATION_REVIEWER, TRANSLATION_PROMPT_VERSION, translationRepairAttempts, type MasterTranslation } from '../sanad/cv/translate';
 import { scanClaimTokens, scanText } from '../sanad/cv/claim-scan';
 import { clauseNeedsTranslation } from '../sanad/cv/clause-language';
@@ -227,7 +227,10 @@ async function main() {
   assert(!stale.ok && stale.error === 'stale_hash');
   const missing = await requestMasterTranslation({ db, providers: [fakeProvider({ clauses: [] })] }, args);
   assert(!missing.ok && missing.error === 'translation_clause_mismatch');
-  const unavailable = await requestMasterTranslation({ db, env: {} }, args); assert(!unavailable.ok && unavailable.error === 'no_provider');
+  // Review round 2, S1#9: a malformed answer starts a cooldown before another paid attempt.
+  const cooling = await requestMasterTranslation({ db, env: {} }, args); assert(!cooling.ok && cooling.error === 'translation_cooldown');
+  const later = () => Date.now() + TRANSLATION_REPAIR_INTERVAL_MS + 1;
+  const unavailable = await requestMasterTranslation({ db, env: {}, clock: later }, args); assert(!unavailable.ok && unavailable.error === 'no_provider');
   // Rejection does not retranslate this master: the reviewer can edit the stored text.
   mem.docs.set('sanad_cv_masters/translate', stored);
   const pending = await requestMasterTranslation({ db, providers: [p] }, args); assert(pending.ok);

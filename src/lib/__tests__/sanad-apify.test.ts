@@ -212,6 +212,22 @@ async function main() {
       fetchImpl: async () => ++calls === 1 ? runResponse() : Response.json(payload) });
     assert.equal(invalid.error, 'bad_response'); assert.equal(calls, 2);
   }
+  // Review round 2, S2#18: a malformed poll of a running actor goes through abort/reconciliation; the zero bill of
+  // the creation response is never settled, and a failed abort leaves billing unconfirmed.
+  for (const abortOk of [true, false]) {
+    const paths: string[] = [];
+    const lost = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,
+      fetchImpl: async (url) => {
+        const path = new URL(String(url)).pathname; paths.push(path);
+        if (paths.length === 1) return runResponse('RUNNING', { usageTotalUsd: 0 });
+        if (path.endsWith('/abort')) return new Response(null, { status: abortOk ? 200 : 500 });
+        if (path.includes('/datasets/')) return Response.json([]);
+        return new Response('not json', { status: 200 });
+      } });
+    assert(paths.some(p => p.endsWith('/abort')), 'malformed poll reaches the abort path');
+    assert.equal(lost.chargedMicroUsd, undefined, 'the creation-time zero bill is not the charge');
+    assert.equal(lost.billingUnconfirmed === true, !abortOk);
+  }
   for (const usageTotalUsd of [0, 0.0012345, -1, '0.248', null, undefined]) {
     let calls = 0;
     const charged = await runApifyActor(APIFY_SITES.bayt.actor, {}, { token: 'fake', baseUrl,

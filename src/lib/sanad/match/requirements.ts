@@ -52,7 +52,7 @@ export function evaluateRequirements(
   };
   const ask = (key: string): Question => ({ key, kind: 'profile' });
   const req = job.requirements;
-  const expired = judgeFreshness(job.earliestMs, nowMs, holidays ?? new Set(DEFAULT_EG_HOLIDAYS)).expired;
+  const expired = judgeFreshness(job.earliestMs, nowMs, holidays ?? new Set(DEFAULT_EG_HOLIDAYS), job.validThroughMs).expired;
   add('job_open', !job.eligible || expired ? 'fail' : 'pass',
     !job.eligible ? 'job_closed' : expired ? 'job_expired' : 'open');
   add('requirements_known', req === null ? 'unknown' : 'pass', req === null ? 'not_extracted' : 'extracted');
@@ -147,7 +147,7 @@ export function evaluateRequirements(
     return labels.some(label => label && (employerMatches(key, label) || key.replaceAll(' ', '') === label.replaceAll(' ', '')));
   };
   if (evident(profile.currentEmployer)) add('employer', 'fail', 'current_employer');
-  else if (profile.excludedEmployers.some(evident)) add('employer', 'fail', 'excluded_employer');
+  else if ([...profile.excludedEmployers, ...profile.protectedEmployers ?? []].some(evident)) add('employer', 'fail', 'excluded_employer');
   else add('employer', 'pass', job.employer.confidential ? 'employer_unknown' : 'employer_ok');
 
   const questionOrder = (key: string): number => {

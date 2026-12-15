@@ -177,6 +177,9 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
             const rejected = [...allocations, ...heldRows.docs.map(d => d.data() as Allocation).filter(a => allowed(a) && a.digestYmd !== ymd)]
               .filter(a => a.state === 'released' && a.releaseReason === 'review_rejected').length;
             if (rejected) summary.rejected = rejected;
+            // S3#16: an approved email Gmail refused is reported, never silence (the approval promised this summary).
+            const failed = allocations.filter(a => a.channel === 'email' && a.state === 'released' && a.releaseReason === 'send_failed').length;
+            if (failed) summary.failed = failed;
             if (lastWorkingDayOfWeek(ymd, opts.holidays)) {
               const asked = [];
               for (const a of [...emails, ...delivered].sort((a, b) => a.allocId.localeCompare(b.allocId))) {

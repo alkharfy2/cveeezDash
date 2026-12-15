@@ -42,6 +42,26 @@ async function main() {
   }
   assert.equal(extractJobRequirements('Accountant', 'Female accountant in our team manages invoices.').gender, null,
     'weak occupation adjacency applies only to the title');
+  // Review round 2, S2#9: a modifier alone in its own title segment, «X only» nationalities and «الجيش» wording.
+  for (const [title, gender] of [['Accountant (Female) Cairo', 'female'], ['Accountant - Female - Cairo', 'female'],
+    ['Receptionist [Male] Giza', 'male']] as const) assert.equal(extractJobRequirements(title, '').gender, gender, title);
+  for (const title of ["Accountant (Women's Wear) Cairo", 'Sales - Ladies Fashion - Cairo']) {
+    assert.equal(extractJobRequirements(title, '').gender, null, title);
+  }
+  for (const [text, codes] of [['Sudanese only', ['SD']], ['للسوريين فقط', ['SY']], ['سودانيين فقط', ['SD']],
+    ['Egyptian or Jordanian only', ['EG', 'JO']], ['only Syrians', ['SY']]] as const) {
+    assert.deepEqual(extractJobRequirements('Accountant', text).nationalities, [...codes], text);
+  }
+  for (const text of ['للخريجين فقط', 'Dokki only', 'English only', 'Arabic only', 'خبرة في السوق المصري فقط']) {
+    const r = extractJobRequirements('Accountant', text);
+    assert.equal(r.nationalities, null, text); assert.deepEqual(r.other.filter(o => o.field === 'nationality'), [], text);
+  }
+  for (const text of ['يشترط إنهاء الجيش أو الإعفاء منه', 'معفى من الجيش', 'الموقف من الجيش: منتهي']) {
+    assert.equal(extractJobRequirements('Accountant', text).militaryRequired, true, text);
+  }
+  for (const text of ['لا يشترط إنهاء الجيش', 'يفضل ضباط متقاعدين من الجيش']) {
+    assert.equal(extractJobRequirements('Accountant', text).militaryRequired, false, text);
+  }
   const cases: [string, Partial<JobRequirements>][] = [
     // Round 3: local certificate cues, shared OR negation, company years and alternative routes.
     ['Required: driving license, own car preferred.', { certificates: [{ anyOf: ['driving_license'] }], preferredCertificates: ['own_car'] }],
@@ -78,7 +98,7 @@ async function main() {
     ['يشترط CMA و/أو CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }], preferredCertificates: [] }],
     ['CMA certification or a CPA certification required', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
     ['Egyptian nationality, English required', { nationalities: ['EG'], other: [] }],
-    ['Egyptian or Sudanese nationality required', { nationalities: ['EG'], other: [] }],
+    ['Egyptian or Sudanese nationality required', { nationalities: ['EG', 'SD'], other: [] }],
     ["Male candidates required for a women's clothing store", { gender: 'male' }],
     ['Minimum 3 years experience. Minimum 5 years experience required.', { minYears: 5, maxYears: null }],
     ['Minimum 5 years experience required. Minimum 3 years experience.', { minYears: 5, maxYears: null }],
@@ -101,8 +121,8 @@ async function main() {
     ['Military service not required', { militaryRequired: false }],
     ['الخدمه العسكريه غير مطلوبه', { militaryRequired: false }],
     ['Nationality: Egyptian, age below 35', { nationalities: ['EG'], other: [] }],
-    ['Sudanese nationality required', { nationalities: null, other: [{ field: 'nationality', text: 'sudanese nationality' }] }],
-    ['سوداني الجنسيه', { nationalities: null, other: [{ field: 'nationality', text: 'سوداني الجنسيه' }] }],
+    ['Sudanese nationality required', { nationalities: ['SD'], other: [] }],
+    ['سوداني الجنسيه', { nationalities: ['SD'], other: [] }],
     ['خبرة في نفس المجال، 3 سنوات على الأقل', { minYears: 3, maxYears: null }],
     ['Experience, minimum 3 years', { minYears: 3, maxYears: null }],
     ['Age below 35 and at least 5 years experience', { minYears: 5, maxYears: null }],
@@ -329,7 +349,7 @@ async function main() {
     ['Preferred:\nذكور فقط:', { gender: 'male' }],
     ['3+ years:', { minYears: 3, maxYears: null }],
     ['Fresh graduates:', { minYears: 0, maxYears: 1 }],
-    ['Sudanese nationality:', { nationalities: null, other: [{ field: 'nationality', text: 'sudanese nationality' }] }],
+    ['Sudanese nationality:', { nationalities: ['SD'], other: [] }],
     ['living in Cairo maadi', { residency: null, other: [{ field: 'residency', text: 'living in cairo maadi' }] }],
     ['living in القاهره الكبري', { residency: { governorate: null, metro: 'greater_cairo', text: 'القاهره الكبري' } }],
     ['living in Cairo. living in Alexandria. living in Cairo', { residency: null, conflicts: ['residency'] }],
@@ -380,7 +400,7 @@ async function main() {
     ['male candidates required and military service optional', { gender: 'male', militaryRequired: false }],
     ['Military service required experience optional', { militaryRequired: true }],
     ['Egyptian nationality, Saudi required', { nationalities: ['EG'], other: [] }],
-    ['Nationality: Egyptian or Sudanese required', { nationalities: ['EG'], other: [] }],
+    ['Nationality: Egyptian or Sudanese required', { nationalities: ['EG', 'SD'], other: [] }],
     ['3+ days in the office', { minYears: null, maxYears: null }],
     ['established 3+ years in the market', { minYears: null, maxYears: null }],
     ['male candidates or a female', { gender: null }],

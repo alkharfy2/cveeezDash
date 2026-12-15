@@ -529,7 +529,9 @@ async function main() {
     const a = await step(r.state, inbound(path === 'card' ? '١ تمام' : 'تمام'), f.services);
     assert.equal(a.state.stage, 'active'); assert.equal(a.state.master?.status, 'approved'); assert.equal(text(a), copy.ONBOARDING_DONE);
     assert(a.events.some(e => e.name === 'master_approved'));
-    assert.deepEqual(toMatchProfile(a.state, 'customer')?.excludedEmployers, ['OldCo', 'NewCo', 'ConcurrentCo']);
+    // Review round 2, S2#15: master employers are Sanad's own protection, kept apart from the customer's list.
+    assert.deepEqual(toMatchProfile(a.state, 'customer')?.excludedEmployers, []);
+    assert.deepEqual(toMatchProfile(a.state, 'customer')?.protectedEmployers, ['OldCo', 'NewCo', 'ConcurrentCo']);
     assert.equal(a.state.cvSource, null, 'MS4-approval-clears-source');
     const buildsBeforeReuse = f.calls.filter(call => call === 'build').length;
     // Legacy returns have no apply consent: renewal must still run onboarding.
@@ -705,6 +707,22 @@ async function main() {
     assert.equal(flow.state.master?.status, 'approved');
     assert.equal(flow.state.master?.hash, 'hash2');
     assert(flow.events.some(e => e.name === 'master_approved'));
+  }
+  // S1#13: ACTIVE_PDF_NOT_USED points to «عدّل الـ CV» then the file; that path replaces the source and
+  // drops the old approval (master hash) instead of purging the new PDF.
+  {
+    const swap = fake(); swap.setApproved({ hash: 'hash1', version: 1 });
+    const activeState: FunnelState = { ...paid(), stage: 'active',
+      master: { status: 'approved', hash: 'hash1', version: 1, failures: 0, editRounds: 0 } };
+    let flow = await step(activeState, inbound('', { kind: 'pdf', file: { fileId: 'unasked', bytes: 100, mimeType: 'application/pdf', pages: 2 } }), swap.services);
+    assert.equal(text(flow), copy.ACTIVE_PDF_NOT_USED); assert.deepEqual(flow.purgeFileIds, ['unasked']);
+    assert.equal(flow.state.master?.hash, 'hash1'); assert.equal(swap.calls.includes('extract'), false);
+    flow = await step(flow.state, inbound('عاوز اعدل ال CV'), swap.services);
+    assert.equal(flow.state.stage, 'cv_review'); assert.equal(text(flow), copy.MASTER_EDIT_ASK);
+    const pdf = { fileId: 'new-cv', bytes: 100, mimeType: 'application/pdf', pages: 2 };
+    flow = await step(flow.state, inbound('', { kind: 'pdf', file: pdf }), swap.services);
+    assert(swap.calls.includes('extract')); assert.equal(flow.state.cvSource?.[0].fileId, pdf.fileId);
+    assert.equal(flow.state.master?.hash, null); assert(!flow.purgeFileIds.includes(pdf.fileId));
   }
   {
     const noMaster = fake();

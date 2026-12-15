@@ -206,6 +206,8 @@ export interface VacancyMember extends RouteSafetyEvidence {
   seniority?: SanadSeniority;
   skills: SanadSkillId[];
   employerNameKey: string | null;
+  /** Present only when the source states a deadline, so older members compare unchanged (S2#11). */
+  validThroughMs?: number;
 }
 
 const ELIGIBLE: readonly JobDisposition[] = ['email_auto', 'email_needs_approval', 'kit'];
@@ -218,7 +220,10 @@ export function aggregateMembers(members: Record<string, VacancyMember>) {
   const seniorities = [...new Set((live.length ? live : list).flatMap((m) =>
     m.seniority && m.seniority !== 'unspecified' ? [m.seniority] : []))];
   const seniority: SanadSeniority = seniorities.length === 1 ? seniorities[0] : 'unspecified';
+  // The earliest stated deadline of a live member closes the vacancy (fail closed, S2#11).
+  const deadlines = live.flatMap((m) => typeof m.validThroughMs === 'number' ? [m.validThroughMs] : []);
   return {
+    ...(deadlines.length ? { validThroughMs: Math.min(...deadlines) } : {}),
     memberCount: list.length,
     earliestMs: dates.length ? Math.min(...dates) : null,
     // An emptied vacancy keeps its last sighting (it is simply ineligible, not unknown).
@@ -347,11 +352,13 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       ageLabel, observedAtMs: prior ? prior.observedAtMs : p.observedAtMs,
       earliestMs: ownEarliest, latestMs: interval?.latestMs ?? null, judgedEarliestMs: judgeInterval?.earliestMs ?? null,
       lastSeenMs: opts.nowMs, vacancyId, vacancyBase: base, ambiguousIdentity: ambiguous,
+      ...(p.validThroughMs !== null ? { validThroughMs: p.validThroughMs } : {}),
     };
     // Compare persisted content and decisions, including age/MX rejudging; timestamps alone do not
     // justify rewriting descriptions, employer arrays or the whole vacancy member map.
-    const unchangedExceptDescription = prior && Object.entries(content).every(([key, value]) =>
-      key === 'lastSeenMs' || key === 'description' || isDeepStrictEqual(prior[key], value));
+    const unchangedExceptDescription = prior && (prior.validThroughMs ?? null) === p.validThroughMs
+      && Object.entries(content).every(([key, value]) =>
+        key === 'lastSeenMs' || key === 'description' || isDeepStrictEqual(prior[key], value));
     const unchanged = unchangedExceptDescription && prior.description === content.description;
     if (unchanged) {
       if (prior.lastSeenMs !== opts.nowMs) tx.update(pref, { lastSeenMs: opts.nowMs });
@@ -364,11 +371,12 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       const members: Record<string, VacancyMember> = { ...(v?.members ?? {}) };
       members[postingId] = { disposition: judged.check.disposition, channel: judged.check.channel, earliestMs: ownEarliest, lastSeenMs: opts.nowMs, ambiguous,
         flags: p.flags, reasons: judged.check.reasons, applyEmail: p.recipient.applyEmail, applyUrl: p.applyUrl,
-        requirements: p.requirements, seniority: p.seniority, skills: p.skills, employerNameKey: p.employerNameKey };
+        requirements: p.requirements, seniority: p.seniority, skills: p.skills, employerNameKey: p.employerNameKey,
+        ...(p.validThroughMs !== null ? { validThroughMs: p.validThroughMs } : {}) };
       const priorMember = v?.members?.[postingId];
       const member = members[postingId];
-      const sameMember = priorMember && Object.entries(member).every(([key, value]) =>
-        key === 'lastSeenMs' || isDeepStrictEqual(priorMember[key], value));
+      const sameMember = priorMember && (priorMember.validThroughMs ?? null) === p.validThroughMs
+        && Object.entries(member).every(([key, value]) => key === 'lastSeenMs' || isDeepStrictEqual(priorMember[key], value));
       const aggregate = aggregateMembers(members);
       const description = aggregate.confidential || HIRING_CLIENT.test(normalizeKeyText(p.title + '\n' + p.description))
         ? p.description : null;

@@ -6,7 +6,7 @@ import { approvalCore, menuLabelChoice, yesNo } from './grammar';
 import { demographicsConfirmed } from './profile';
 import { ONBOARDING_STEPS, type FunnelState, type NoticePeriod, type OnboardingAnswers, type OnboardingStep } from './types';
 
-export type Parsed<T> = { ok: true; value: T } | { ok: false };
+export type Parsed<T> = { ok: true; value: T } | { ok: false; reason?: 'too_many' };
 const ok = <T>(value: T): Parsed<T> => ({ ok: true, value });
 const invalid = { ok: false } as const;
 const entries = (text: string): string[] => text.split(' · ').map(normalizeLoose);
@@ -129,10 +129,13 @@ export function parseCurrentEmployer(text: string): Parsed<string | null> {
   const value = text.trim().slice(0, 120);
   return value.length >= 2 ? ok(value) : invalid;
 }
+export const MAX_EXCLUDED_EMPLOYERS = 20;
 const noExcluded = entries('لا · لأ · مفيش · لا مفيش · لا شكرا · لأ شكرا');
 export function parseExcluded(text: string): Parsed<string[]> {
   if (is(text, noExcluded)) return ok([]);
-  const names = text.split(/[،,؛;\/\n\r]+|\s+و\s+/u).map((name) => name.trim().slice(0, 120)).filter(Boolean).slice(0, 20);
+  const names = text.split(/[،,؛;\/\n\r]+|\s+و\s+/u).map((name) => name.trim().slice(0, 120)).filter(Boolean);
+  // Review round 2, S2#15: never keep the first 20 in silence; the customer chooses which names matter.
+  if (names.length > MAX_EXCLUDED_EMPLOYERS) return { ok: false, reason: 'too_many' };
   return names.length ? ok(names) : invalid;
 }
 export function parseApplyConsent(text: string): Parsed<'granted' | 'refused'> {

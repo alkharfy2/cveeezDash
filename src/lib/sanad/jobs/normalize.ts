@@ -9,7 +9,7 @@ import { DEFAULT_EG_HOLIDAYS, judgeFreshness, parseRelativeAge, publicationInter
 import { normalizeCompany, normalizeKeyText } from './fingerprint';
 import { createHash } from 'node:crypto';
 import { MAX_POST_CHARS, type SanadJobFlag } from './parse';
-import { resolvePlace, type PlaceResult } from './places';
+import { reconcileWorkplace, resolvePlace, type PlaceResult } from './places';
 import { decideRecipient, type RecipientDecision } from './recipient';
 import { classifyRole, extractSeniority, SANAD_ROLES, titleSeniority, type SanadRoleId, type SanadSeniority, type SanadTrack } from './roles';
 import { normalizeText } from '@/lib/funnel/arabic';
@@ -22,6 +22,8 @@ export interface NormalizedPosting {
   sourceJobId: string;
   sourceUrl?: string | null;
   observedAtMs: number;
+  /** Source-stated application deadline; null when the source gives none (S2#11). */
+  validThroughMs: number | null;
   title: string;
   /** Public source text retained for the later parser and tailoring. */
   description: string;
@@ -154,12 +156,14 @@ export function normalizePosting(raw: RawPosting): NormalizedPosting {
     sourceJobId: raw.sourceJobId,
     sourceUrl: raw.sourceUrl ?? null,
     observedAtMs: raw.observedAtMs,
+    validThroughMs: typeof raw.validThroughMs === 'number' && Number.isFinite(raw.validThroughMs) ? raw.validThroughMs : null,
     title: raw.title,
     description: raw.description.slice(0, MAX_POST_CHARS),
     roleId,
     track: roleId ? SANAD_ROLES[roleId].track : null,
     seniority: extractSeniority(`${raw.title}\n${raw.description}`),
-    place: resolvePlace(raw.locationText),
+    // S2#10: the posting's own workplace (title, «Work location:») is checked against the source's location.
+    place: reconcileWorkplace(resolvePlace(raw.locationText), raw.title, raw.description),
     ageLabel: raw.ageLabel,
     interval,
     employerName: raw.employerName,

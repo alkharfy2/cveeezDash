@@ -42,6 +42,7 @@ export function matchJobFromVacancy(
     },
     seniority: known(SENIORITIES, data.seniority) ?? 'unspecified',
     earliestMs: typeof data.earliestMs === 'number' && Number.isFinite(data.earliestMs) ? data.earliestMs : null,
+    validThroughMs: typeof data.validThroughMs === 'number' && Number.isFinite(data.validThroughMs) ? data.validThroughMs : null,
     eligible: data.eligible === true, eligibleEmail: data.eligibleEmail === true, eligibleKit: data.eligibleKit === true,
     ambiguousIdentity: data.ambiguousIdentity !== false,
     employer: {

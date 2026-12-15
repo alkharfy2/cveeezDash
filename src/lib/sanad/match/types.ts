@@ -23,6 +23,8 @@ export const SanadMatchProfileSchema = z.object({
   skills: z.array(z.enum(SANAD_SKILL_IDS)).refine(unique, 'skills must be unique'),
   currentEmployer: z.string().max(120).nullable(),
   excludedEmployers: z.array(z.string().max(120)).max(20),
+  /** S2#15: current employers Sanad protects on its own (profile, master CV), apart from the customer's 20. */
+  protectedEmployers: z.array(z.string().max(120)).max(40).optional(),
   answers: z.record(z.boolean()).refine((a) => Object.keys(a).length <= 50, 'at most 50 answers'),
 }).refine((p) => p.roleIds.every((id) => SANAD_ROLES[id].track === p.track), {
   path: ['roleIds'], message: 'every role must belong to the profile track',
@@ -45,6 +47,8 @@ export interface SanadMatchJob {
   place: { governorate: Governorate | null; metro: Metro | null; nonEgypt: boolean; conflict: boolean };
   seniority: SanadSeniority;
   earliestMs: number | null;
+  /** Earliest stated application deadline of the vacancy's live members (S2#11). */
+  validThroughMs?: number | null;
   eligible: boolean;
   eligibleEmail: boolean;
   eligibleKit: boolean;

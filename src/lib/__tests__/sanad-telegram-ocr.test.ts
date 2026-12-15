@@ -271,8 +271,34 @@ async function main() {
     return new Response(png);
   } });
   assert.equal((await collectTelegramOcr(onePhoto.deps)).summary.ocrCalls, 1);
-  const nonJob = scenario({ providers: [fakeProvider({ isJobPost: false, text: 'Public event' })] });
+  const negativeProvider = fakeProvider({ isJobPost: false, text: 'Public event' });
+  const nonJob = scenario({ providers: [negativeProvider] });
   assert.equal((await collectTelegramOcr(nonJob.deps)).summary.jobPosts, 0); assert.equal(nonJob.postings().length, 0);
+  // Review round 2, S2#19: a completed negative verdict is remembered per image revision; the next run pays nothing
+  // for it, an edited photo (new CDN path) is read again, and the record carries no OCR text.
+  const negativeCalls = negativeProvider.calls.length;
+  assert.equal(negativeCalls, 3);
+  const nonJobAgain = await collectTelegramOcr(nonJob.deps);
+  assert.equal(nonJobAgain.summary.knownNegative, 3); assert.equal(nonJobAgain.summary.ocrCalls, 0);
+  assert.equal(negativeProvider.calls.length, negativeCalls);
+  const negativeDoc = nonJob.saved.get(`sanad_telegram_cursors/ocr-${CHANNEL.toLowerCase()}`)!;
+  assert(!JSON.stringify(negativeDoc).includes('Public event'), 'verdicts store ids and revisions only');
+  const verdicts = negativeDoc.negatives as Record<string, { rev: string; atMs: number }>;
+  verdicts['1'] = { ...verdicts['1'], rev: 'older-photo' };
+  const edited = await collectTelegramOcr(nonJob.deps);
+  assert.equal(edited.summary.knownNegative, 2); assert.equal(edited.summary.ocrCalls, 1, 'a changed image is read again');
+  const negativesNow = () => nonJob.saved.get(`sanad_telegram_cursors/ocr-${CHANNEL.toLowerCase()}`)!.negatives as Record<string, { rev: string; atMs: number }>;
+  assert.notEqual(negativesNow()['1'].rev, 'older-photo', 'the re-read verdict is stored under the current revision');
+  await collectTelegramOcr({ ...nonJob.deps, providers: [fakeProvider(() => { throw new Error('synthetic outage'); })] });
+  assert.equal(Object.keys(negativesNow()).length, 3, 'an outage records nothing new');
+  // Bounded: a write drops verdicts past the 104-hour window (the lookback is 80 hours).
+  negativesNow()['2'] = { ...negativesNow()['2'], atMs: NOW - 105 * 3_600_000 };
+  negativesNow()['1'] = { ...negativesNow()['1'], rev: 'older-photo' };
+  await collectTelegramOcr(nonJob.deps);
+  assert.deepEqual(Object.keys(negativesNow()).sort(), ['1', '3']);
+  const flaky = scenario({ providers: [fakeProvider(() => { throw new Error('synthetic outage'); })] });
+  await collectTelegramOcr(flaky.deps);
+  assert.equal(flaky.saved.has(`sanad_telegram_cursors/ocr-${CHANNEL.toLowerCase()}`), false, 'transient failures stay retryable');
   const unreadable = scenario({ providers: [fakeProvider({ isJobPost: true, text: '  ' })] });
   assert.equal((await collectTelegramOcr(unreadable.deps)).summary.postings, 0);
   const phone = scenario({ providers: [fakeProvider({ isJobPost: true, text: 'Civil Engineer Cairo\nWhatsApp 01000000000' })] });

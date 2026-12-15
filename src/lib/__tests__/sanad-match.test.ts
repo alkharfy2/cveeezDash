@@ -90,6 +90,7 @@ async function main(): Promise<void> {
     const j = job({ employer: unnamedEmployer, ...evidence });
     assert.equal(check(profile({ currentEmployer: 'Acme LLC' }), j, 'employer').code, 'current_employer');
     assert.equal(check(profile({ excludedEmployers: ['Acme'] }), j, 'employer').code, 'excluded_employer');
+    assert.equal(check(profile({ protectedEmployers: ['Acme'] }), j, 'employer').code, 'excluded_employer', 'S2#15 protected list');
     assert.equal(allocationEligible(matchJob(profile({ currentEmployer: 'Acme' }), j, ctx), DEFAULT_MATCH_POLICY), false);
   }
   for (const [name, evidence] of [
@@ -150,6 +151,11 @@ async function main(): Promise<void> {
   }
   assert.equal(check(profile(), job({ eligible: false, earliestMs: null }), 'job_open').code, 'job_closed');
   assert.equal(check(profile(), job({ earliestMs: null }), 'job_open').code, 'job_expired');
+  // Review round 2, S2#11: a stated deadline closes a fresh vacancy; the deadline still ahead keeps it open.
+  assert.equal(check(profile(), job({ validThroughMs: nowMs }), 'job_open').code, 'job_expired');
+  assert.equal(check(profile(), job({ validThroughMs: nowMs + DAY }), 'job_open').code, 'open');
+  assert.equal(matchJob(profile(), job({ validThroughMs: nowMs - 1 }), { nowMs, policy: DEFAULT_MATCH_POLICY }).freshness.expired, true,
+    'reservation and delivery (ledger stillMatches) read the same freshness');
   console.log('✓ all 17 fail codes block matching and have Arabic exclusion reasons');
 
   const unknowns: { id: string; code: string; key?: string; p?: SanadMatchProfile; j: SanadMatchJob }[] = [

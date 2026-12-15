@@ -92,7 +92,9 @@ async function main(): Promise<void> {
   values(p.parseExcluded, ['لا شكرا للصناعة، No Company، مش شغال للتجارة'], ['لا شكرا للصناعة', 'No Company', 'مش شغال للتجارة']);
   values(p.parseExcluded, ['ألف، باء, جيم؛ دال; هاء/واو\n زاي و حاء'], ['ألف', 'باء', 'جيم', 'دال', 'هاء', 'واو', 'زاي', 'حاء']);
   const names = Array.from({ length: 21 }, (_, i) => `Company ${i}`);
-  values(p.parseExcluded, [names.join(',')], names.slice(0, 20));
+  // Review round 2, S2#15: 21 names are refused with a reason (never cut to 20); exactly 20 are kept.
+  assert.deepEqual(p.parseExcluded(names.join(',')), { ok: false, reason: 'too_many' });
+  values(p.parseExcluded, [names.slice(0, 20).join(',')], names.slice(0, 20));
   values(p.parseExcluded, ['x'.repeat(130)], ['x'.repeat(120)]);
   invalid(p.parseExcluded, ['', ' ، ; / \n']);
   values(p.parseApplyConsent, ['١', 'موافق', 'yes'], 'granted');
@@ -146,15 +148,18 @@ async function main(): Promise<void> {
   const replacement = structuredClone(state);
   replacement.profile!.currentEmployer = 'NewCo';
   assert.equal(toMatchProfile(replacement, 'id')?.currentEmployer, 'Acme');
-  assert.deepEqual(toMatchProfile(replacement, 'id')?.excludedEmployers, ['Excluded', 'NewCo']);
+  // Review round 2, S2#15: Sanad's own protection is a separate list, never the customer's 20.
+  assert.deepEqual(toMatchProfile(replacement, 'id')?.excludedEmployers, ['Excluded']);
+  assert.deepEqual(toMatchProfile(replacement, 'id')?.protectedEmployers, ['NewCo']);
   replacement.profile!.currentEmployer = 'ACME';
   assert.deepEqual(toMatchProfile(replacement, 'id')?.excludedEmployers, ['Excluded'], 'normalized current employer is already protected');
+  assert.equal(toMatchProfile(replacement, 'id')?.protectedEmployers, undefined);
   replacement.profile!.currentEmployer = 'NewCo'; replacement.onboarding!.answers.excludedEmployers = ['NEWCO'];
   assert.deepEqual(toMatchProfile(replacement, 'id')?.excludedEmployers, ['NEWCO']);
+  assert.equal(toMatchProfile(replacement, 'id')?.protectedEmployers, undefined);
   replacement.onboarding!.answers.excludedEmployers = Array.from({ length: 20 }, (_, i) => `Excluded${i}`);
-  assert.equal(toMatchProfile(replacement, 'id'), null, 'overflow fails closed instead of dropping an exclusion');
-  replacement.onboarding!.answers.excludedEmployers = Array.from({ length: 19 }, (_, i) => `Excluded${i}`);
-  assert.equal(toMatchProfile(replacement, 'id')?.excludedEmployers.length, 20);
+  assert.equal(toMatchProfile(replacement, 'id')?.excludedEmployers.length, 20, 'a full list plus a new employer keeps matching');
+  assert.deepEqual(toMatchProfile(replacement, 'id')?.protectedEmployers, ['NewCo']);
   replacement.profile!.currentEmployer = 'x'.repeat(121);
   assert.equal(toMatchProfile(replacement, 'id'), null, 'overlong employer cannot be silently truncated');
   state.onboarding.answers.currentEmployer = null;

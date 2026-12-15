@@ -58,6 +58,16 @@ for (const title of ['Sr.Civil.Engineer', 'B.Sc.Hons', 'Senior Sr.Civil.Engineer
 for (const host of ['careers.acme.finance', 'jobs.company.co.uk', 'careers.acme.unknownsuffix']) {
   assert.equal(scrubContacts(`مهندس مدني - ${host}`), 'مهندس مدني', host);
 }
+// Review round 2, S2#20: dash/space variants never split a phone number; single-dot hosts need no known suffix.
+for (const contact of ['01012–345678', '01012—345678', '0101\u2011234\u20115678', '010\u00A01234\u00A05678', '010\u202F1234\u202F5678',
+  '٠١٠١٢–٣٤٥٦٧٨', 'atlas.ca/apply', 'atlas.ca', 'acme.zz/jobs?id=1', 'jobs-portal.de']) {
+  assert.equal(containsContact(contact), true, contact);
+  assert.equal(scrubContacts(`Accountant ${contact}`), 'Accountant', contact);
+}
+for (const title of ['node.js developer', 'Accountant 3–5 years', 'محاسب ٣–٥ سنين', 'B.Sc/M.Sc', 'Sr.Accountant/Cairo', 'e.g. Excel']) {
+  assert.equal(scrubContacts(title), title, title);
+  assert.equal(containsContact(title), false, title);
+}
 sanadLog.info('test', 'Contact leakage and ordinary-title tables passed');
 
 // Deliberately impossible synthetic contact digits, in Latin and Arabic forms.

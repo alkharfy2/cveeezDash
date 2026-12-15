@@ -131,6 +131,22 @@ function words(text: string): string {
   return ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
 }
 
+// Words that may stand before «control engineer» in an automation title; anything else («pest», «access», «credit»,
+// «production», «material») names a different trade (review round 2, S2#8).
+const CONTROL_QUALIFIERS = new Set(['senior', 'sr', 'junior', 'jr', 'lead', 'chief', 'principal', 'head', 'assistant',
+  'process', 'industrial', 'instrumentation', 'automation', 'motion', 'electrical', 'plant', 'dcs', 'plc', 'scada', 'c']);
+function industrialControl(t: string): boolean {
+  const tokens = t.trim().split(' ');
+  for (let i = 0; i < tokens.length - 1; i++) {
+    if (tokens[i] !== 'control') continue;
+    let j = i - 1;
+    while (j >= 0 && tokens[j] === 'and') j--;
+    if (j < 0 || CONTROL_QUALIFIERS.has(tokens[j])) continue;
+    return false;
+  }
+  return true;
+}
+
 /** The role a job title belongs to, or null when the title isn't one Sanad serves. */
 export function classifyRole(title: string | null | undefined): SanadRoleId | null {
   if (!title) return null;
@@ -152,6 +168,9 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
     if (NEW_SPECIALTY_IDS.includes(id) && GATED_ENGINEERING_ALIASES.has(a) !== sectorWords) return false;
     // «Quality/Document/Cost/Project Control Engineer» are QA/QC, document control and planning titles.
     if (a === 'control engineer' && / (?:quality|qa|qc|document|documents|cost|project|projects|budget|inventory|stock) control /u.test(t)) return false;
+    // S2#8: «Pest/Access/Credit Control Engineer» are not automation. A word qualifying «control» must be industrial
+    // (or a seniority word), so only industrial-control titles keep the ambiguous control aliases.
+    if ((a === 'control engineer' || a === 'control systems engineer') && !industrialControl(t)) return false;
     if (id === 'eng_automation' && ['automation engineer', 'automation'].includes(a)
       && / (?:software|test|testing|qa|selenium|rpa|devops|web|marketing|sales|process automation) /u.test(t)
       && !/ (?:plc|scada|dcs|industrial|instrumentation|i c|control systems) /u.test(t)) return false;

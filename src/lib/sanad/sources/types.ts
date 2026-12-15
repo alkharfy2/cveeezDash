@@ -25,6 +25,8 @@ export interface RawPosting {
   ageLabel: string | null;
   /** Absolute publication time, when the source gives one. */
   postedAtMs: number | null;
+  /** The source's stated application deadline (Tanqeeb validThrough), kept to the vacancy (S2#11). */
+  validThroughMs?: number | null;
   applyOptions: { publisher: string | null; url: string }[];
   applyLink: string | null;
 }

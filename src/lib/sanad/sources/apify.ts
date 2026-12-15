@@ -102,7 +102,8 @@ export async function runApifyActor(actor: string, input: Record<string, unknown
       try {
         const poll = await request(pollUrl);
         if (!poll.ok) break; // salvage below: the dataset read reports auth/HTTP failures itself
-        if (!await readRun(poll)) return { ok: false, items: [], ...metadata(), error: 'bad_response', status: poll.status };
+        // Review round 2, S2#18: a malformed poll is not terminal billing; abort/reconcile like any lost poll.
+        if (!await readRun(poll)) break;
       } catch {
         // Once a run exists, salvage its paid dataset even when polling loses the connection.
         break;

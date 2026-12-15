@@ -147,7 +147,11 @@ async function main() {
     assert.equal(stillAwaiting.approval, null, 'E2-needs-answer-never-carries-approval');
     await seed('unparsed-email'); await seed('unparsed-kit', { channel: 'kit' });
     assert((await prepare('unparsed-email', { buildBrief: async () => ({ ...brief, parseOk: false }) })).reasons.includes('brief_unparsed'));
-    const kit = await prepare('unparsed-kit', { buildBrief: async () => ({ ...salary, parseOk: false }) });
+    // Review round 2, S2#12: an unparsed brief blocks a kit too (its link would reach the list unscreened), and the
+    // block is not stable, so the next preparation after a successful parse recovers it.
+    const unparsedKit = await prepare('unparsed-kit', { buildBrief: async () => ({ ...salary, parseOk: false }) });
+    assert.equal(unparsedKit.status, 'blocked'); assert(unparsedKit.reasons.includes('brief_unparsed')); assert.equal(unparsedKit.kit, null);
+    const kit = await prepare('unparsed-kit', { buildBrief: async () => salary });
     assert.equal(kit.status, 'ready'); assert(kit.kit); assert.equal(kit.kit.applyUrl, 'https://example.com/apply');
     assert.equal((await db.doc(`${SANAD_FILES_COLLECTION}/${kit.cv!.fileId}`).get()).data()?.kind, 'kit');
     await seed('first-three', { earlier: 2 }); await allocation('race-a', 'first-three'); await allocation('race-b', 'first-three');
