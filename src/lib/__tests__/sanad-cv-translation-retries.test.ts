@@ -3,6 +3,7 @@ import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers'
 import assert from 'node:assert/strict';
 import { memoryCvDb } from './sanad-cv-model-fakes';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
+import { rawText } from '../sanad/qa/correction-corpus';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { clauseNeedsTranslation, NAME_FIELD_KINDS, usableClause } from '../sanad/cv/clause-language';
 import { approvedMasterTranslations, ensureMasterTranslation, requestMasterTranslation, reviewMasterTranslation,
@@ -21,7 +22,7 @@ async function main() {
     summary: ['Reviewed files'], experiences: [], education: [{ degree: 'بكالوريوس', field: null, institution: 'Paper University', dates: '2020', notes: [] }],
     certifications: [], courses: [{ name: 'Python Foundations', provider: 'Coursera', date: '2024' }], activities: [],
     skills: [], languages: [], projects: [], contact: { email: 'synthetic@example.test', phone: '+20 100 000 0000', location: null, links: [] } };
-  const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, JSON.stringify(raw), true);
+  const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, rawText(raw), true);
   assert(extracted.ok); const master = extracted.master, summaryId = master.sections.summary[0];
   const base = master.clauses[0];
   for (const kind of [...NAME_FIELD_KINDS, 'course_name'] as const) {

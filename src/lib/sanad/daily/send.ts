@@ -1,3 +1,4 @@
+import { preparedMailbox } from '../cv/prepared-mail';
 import { gatewayErasureActive } from '../gateway/ownership';
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldPath, type Firestore } from 'firebase-admin/firestore';
@@ -5,7 +6,7 @@ import { businessYmd } from '@/lib/tz';
 import { inWorkingHours, readAllocConfig, readSanadHolidays } from '../alloc/config';
 import { authoriseSend, cancelAuthorisation, completeSend, releaseAllocation } from '../alloc/ledger';
 import { readConnectedGmail } from '../gmail/oauth';
-import { inboxKeyFor, suppressionReadIds, suppressionApplies } from '../alloc/keys';
+import { suppressionReadIds, suppressionApplies } from '../alloc/keys';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { applicationContentHash, prepareApplication, type ApplicationDeps, type TailoredRecord } from '../cv/application';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
@@ -139,6 +140,13 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
     let fence: number | undefined;
     try {
       const record = await (deps.prepare ?? prepareApplication)(deps, { allocId: a.allocId, nowMs: now() });
+      const mailbox = preparedMailbox(record, a);
+      if (!mailbox && record.applicationId === a.applicationId && record.convId === a.convId
+        && (record.status === 'ready' || record.status === 'needs_review')) {
+        const released = await releaseAllocation(db, a.allocId, { reason: 'incomplete_email', by: 'daily-send', atMs: now(), applicationId: a.applicationId });
+        if (released.status === 'updated') counts.released++; else counts.skipped++;
+        continue;
+      }
       const digest = (await db.collection(DIGESTS).doc(digestIdFor(a.convId, a.digestYmd)).get()).data() as Digest | undefined;
       const item = digest?.items.find(i => i.applicationId === a.applicationId && i.allocId === a.allocId);
       if (!item?.contentHash || digest?.status !== 'built' || digest.convId !== a.convId
@@ -161,8 +169,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
       }
       if (record.status !== 'ready' || record.approval?.contentHash !== record.contentHash
         || applicationContentHash(record) !== record.contentHash) { counts.skipped++; continue; }
-      const mailbox = a.applyInbox ? parseMailbox(a.applyInbox) : null;
-      if (!mailbox || !a.inboxKey || a.inboxKey !== inboxKeyFor(mailbox)) { counts.skipped++; continue; }
+      if (!mailbox || !a.inboxKey) { counts.skipped++; continue; }
       const suppressedRefs = suppressionReadIds(a.scope, a.inboxKey).map(id => db.doc(`sanad_suppressed_inboxes/${id}`));
       const suppressedNowFn = async () => (await db.getAll(...suppressedRefs)).some(d => suppressionApplies(d.data(), a.scope, a.convId));
       const [mx, suppressed] = await Promise.all([checkMx(mailbox.split('@')[1], opts.mx), suppressedNowFn()]);

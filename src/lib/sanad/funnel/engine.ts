@@ -551,11 +551,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         ...(approvedLines ? { approvedLines } : {}) }), unavailable);
       if (!applied.ok) {
         event('interview_answer_failed', { gap: gap.kind, error: applied.error });
-        if (++i.attempts < 2) { reply(`${copy.INTERVIEW_RETRY}\n\n${i.prompt}`); return; }
+        if (applied.error === 'unavailable' || ++i.attempts < 2) { reply(`${copy.INTERVIEW_RETRY}\n\n${i.prompt}`); return; }
         i.skipped++;
       } else {
-        updateDraft(applied.master); i.answered++;
-        if (approvedLines) i.suggestionsAccepted++;
+        updateDraft(applied.master);
+        if ((gap.kind === 'headline' || gap.kind === 'name') && !applied.master.sections[gap.kind]) {
+          if (++i.attempts < 2) { reply(i.prompt!); return; }
+          i.skipped++;
+        } else {
+          i.answered++;
+          if (approvedLines) i.suggestionsAccepted++;
+        }
       }
     }
     if (gap.kind === 'tasks' && !gap.suggestion) i.pendingTasks = gap;

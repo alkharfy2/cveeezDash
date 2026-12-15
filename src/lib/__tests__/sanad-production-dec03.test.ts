@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
 import assert from 'node:assert/strict';
+import { rawText } from '../sanad/qa/correction-corpus';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { validateMaster } from '../sanad/cv/master';
 import { storedMasterDoc, type MasterDoc } from '../sanad/cv/store';
@@ -45,7 +46,7 @@ async function main() {
     contact: { email: 'synthetic@example.com', phone: null, location: null, links: [] },
     experiences: [], education: [], certifications: [], activities: [], skills: [], languages: [], projects: [],
     courses: [{ name: courseText, provider: null, date: null }] };
-  const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, JSON.stringify(raw), true);
+  const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'fixture' }, rawText(raw), true);
   assert(extracted.ok); const master = extracted.master;
   assert.equal(master.lang, 'ar');
   const course = master.clauses.find(c => c.kind === 'course_name')!;
@@ -107,7 +108,7 @@ async function main() {
     activities: [{ name: 'سفير طلابي', organization: 'نادي الورق', date: null }],
     skills: ['تحليل البيانات'], languages: [{ name: 'العربية', level: null }],
     projects: [{ name: 'مشروع الورق', description: 'أعددت لوحة التقارير' }] };
-  const all = masterFromRaw(allRaw, master.source, JSON.stringify(allRaw), true); assert(all.ok);
+  const all = masterFromRaw(allRaw, master.source, rawText(allRaw), true); assert(all.ok);
   for (const [kind, value] of names) {
     const old: Clause = all.master.clauses.find(c => c.kind === kind)!; assert(old, kind);
     const corrected = await applyMasterCorrection({ providers: [fakeProvider({ ops: [{ op: 'replace', clauseId: old.id, text: value }] })],

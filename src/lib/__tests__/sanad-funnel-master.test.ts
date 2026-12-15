@@ -3,6 +3,7 @@ import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import { deliverTestQuestions } from './sanad-question-transport';
 import assert from 'node:assert/strict';
 import { currentMasterEmployers, toMatchProfile } from '../sanad/funnel/profile';
+import { rawText } from '../sanad/qa/correction-corpus';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
 import { applyInterviewCorrection } from '../sanad/cv/correct-master';
@@ -86,7 +87,7 @@ function interviewFake(patch: Partial<typeof MASTER_CV_FIXTURES[0]['golden']> = 
     languages: [{ name: 'English', level: 'Native' }],
     projects: [{ name: 'Synthetic Project', description: null }],
     skills: ['Excel', 'SQL', 'Reporting', 'Accounting', 'Planning'], ...patch };
-  const built = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'test' }, JSON.stringify(raw), true);
+  const built = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'test' }, rawText(raw), true);
   assert(built.ok); let draft = built.master, failCount = 0;
   const f = fake(), applied: Parameters<NonNullable<FunnelServices['correctMasterDraft']>>[0][] = [];
   f.services.buildMasterDraft = async () => { f.calls.push('draft-build'); return { ok: true, master: draft, eligible: true }; };
@@ -269,6 +270,14 @@ async function interviewCases() {
     assert.equal(early.calls.filter(c => c === 'render').length, 1);
     assert(r.events.some(e => e.name === 'master_thin'));
   }
+  const split = interviewFake();
+  const askBoth = await step(paid(), inbound('1'), split.services);
+  const askPhone = await step(askBoth.state, inbound('test@example.com'), split.services);
+  assert.equal(askPhone.state.master?.interview?.current?.label, 'phone');
+  const askTitle = await step(askPhone.state, inbound('01012345678'), split.services);
+  assert.equal(askTitle.state.master?.interview?.current?.kind, 'headline');
+  const contactDraft = split.getDraft();
+  assert(contactDraft.sections.contact.email && contactDraft.sections.contact.phone && !contactDraft.sections.headline);
   const failure = interviewFake(); failure.failNext(2);
   r = await step(paid(), inbound('1'), failure.services);
   const prompt = r.state.master!.interview!.prompt!;
@@ -278,6 +287,20 @@ async function interviewCases() {
   assert.deepEqual(r.events.find(e => e.name === 'interview_answer_failed')?.meta, { gap: 'contact', error: 'invalid_output' });
   r = await step(r.state, inbound('bad answer'), failure.services);
   assert.equal(r.state.master?.interview?.current?.kind, 'headline'); assert.equal(r.state.master.interview.skipped, 1);
+  const correct = failure.services.correctMasterDraft!;
+  failure.services.correctMasterDraft = async () => ({ ok: false, error: 'unavailable' });
+  r = await step(r.state, inbound('Accountant'), failure.services);
+  assert.equal(r.state.master?.interview?.attempts, 0, 'outage consumes no attempt');
+  failure.services.correctMasterDraft = correct;
+  r = await step(r.state, inbound('01012345678'), failure.services);
+  assert.equal(r.state.master?.interview?.current?.kind, 'headline');
+  assert.equal(r.state.master.interview.attempts, 1);
+  const draft = failure.getDraft();
+  assert.equal(draft.clauses.find(c => c.id === draft.sections.contact.phone)?.text, '01012345678');
+  r = await step(r.state, inbound('01012345678'), failure.services);
+  assert.notEqual(r.state.master?.interview?.current?.kind, 'headline');
+  assert.equal(r.state.master?.interview?.skipped, 2);
+  assert.equal(failure.getDraft().sections.headline, null);
 
   const withdrawal = interviewFake();
   withdrawal.voice('افصل الإيميل');
@@ -835,7 +858,9 @@ async function main() {
     let r = await step(paid(), inbound('1'), f.services);
     if (skip === 'bad twice') {
       r = await step(r.state, inbound('معرفش'), f.services); assert(!r.replies.some(x => x.kind === 'document'));
-      r = await step(r.state, inbound('مش فاهم'), f.services); assert(text(r).includes(copy.MASTER_CONTACT_FALLBACK));
+      r = await step(r.state, inbound('مش فاهم'), f.services);
+      assert(text(r).includes(copy.MASTER_CONTACT_FALLBACK));
+      assert.equal(r.state.master?.contactRequest, undefined);
     } else r = await step(r.state, inbound(skip), f.services);
     assert(r.replies.some(x => x.kind === 'document')); assert.equal(r.handoff, null); assert(!f.calls.includes('correct'));
   }

@@ -1,8 +1,10 @@
+import { normalizeLoose } from '../../funnel/arabic';
+import { containsQuantity } from './suggest';
 import type { MasterCv, ClauseLang } from './types';
 import type { TailoredSelection } from './tailor-code';
 import { experienceRecency, refreshSelection } from './tailor-code';
 import type { JobBrief } from './job-brief';
-import { composed, wordCount, type ApprovedTranslations } from './segments';
+import { approvedText, composed, wordCount, type ApprovedTranslations } from './segments';
 import { validateComposed } from './validate';
 import { detectClauseLang } from './verbatim';
 
@@ -28,6 +30,22 @@ export function validateModelPiece(piece: ModelPiece, input: { master: MasterCv;
     if (wordCount(piece.text) > (kind === 'summary' ? 60 : 30)) violations.add('model_too_long');
     const sentenceCount = piece.text.split(/[.!?؟。]+(?:\s|$)/u).filter(s => s.trim()).length;
     if (sentenceCount > (kind === 'summary' ? 3 : 1)) violations.add('model_sentence_count');
+    if (kind === 'whyMe') {
+      // Only the template may address a target or assert quantities. Word/citation
+      // coverage alone cannot distinguish "2 teams" from "2 projects".
+      // An exact copy of one cited non-history clause (e.g. the customer's own summary) cannot
+      // swap facts, so it is the one shape allowed to carry years or a title.
+      const sentence = ' ' + normalizeLoose(piece.text) + ' ';
+      const historyKinds = ['exp_title', 'exp_company', 'headline'];
+      const history = master.clauses.filter(c => historyKinds.includes(c.kind));
+      const cited = piece.cites.length === 1 ? master.clauses.find(c => c.id === piece.cites[0]) : undefined;
+      const verbatimCopy = !!cited && !historyKinds.includes(cited.kind)
+        && [cited.text, approvedText(cited.id, cited.text, input.approvedTranslations)].some(value => normalizeLoose(value) === normalizeLoose(piece.text));
+      if (!verbatimCopy && (containsQuantity(piece.text) || /\b(?:years?|yrs?|apply|applying|position|role|application)\b|سنوات|سنين|سنة|وظيف|أتقدم/iu.test(piece.text)
+        || history.some(c => piece.cites.includes(c.id)
+          || [c.text, approvedText(c.id, c.text, input.approvedTranslations)].some(value => sentence.includes(' ' + normalizeLoose(value) + ' ')))))
+        violations.add('model_unbound_fact');
+    }
     if (kind === 'bullet') {
       if (!clauseId || !eligibleBulletIds(selection).has(clauseId)) violations.add('model_bullet_ineligible');
       if (!clauseId || !piece.cites.includes(clauseId)) violations.add('model_bullet_self_cite');

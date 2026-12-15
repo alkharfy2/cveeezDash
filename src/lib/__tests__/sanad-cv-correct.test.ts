@@ -55,9 +55,11 @@ async function main() {
   assert.equal(clause.text, 'New Synthetic Person'); assert.equal(clause.origin, 'customer_edit'); assert.equal(clause.verbatim, true);
   assert.deepEqual(changed.master.clauses.filter(c => c.id !== name), master.clauses.filter(c => c.id !== name));
   const invented = await run([{ op: 'replace', clauseId: name, text: 'Unstated Name' }], 'Please change my name.');
-  assert(invented.ok); assert.equal(invented.master.clauses.find(c => c.id === name)?.verbatim, false); assert(invented.master.reviewRequired);
+  assert(!invented.ok);
+  assert(!(await run([{ op: 'add', section: 'certifications', kind: 'cert_name', text: 'PMP' }], 'Add Excel course')).ok);
+  assert(!(await run([{ op: 'add', section: 'certifications', kind: 'cert_name', text: 'CMA' }], 'Add certification: CMA in progress')).ok);
   const reordered = await run([{ op: 'replace', clauseId: name, text: 'Name Synthetic New' }], 'My name should be New Synthetic Name');
-  assert(reordered.ok); assert.equal(reordered.master.clauses.find(c => c.id === name)?.verbatim, false);
+  assert(!reordered.ok);
   for (const op of [{ op: 'replace' as const, clauseId: master.sections.headline!, text: 'New Synthetic Person' },
     { op: 'delete' as const, clauseId: master.sections.headline! }]) {
     assert.deepEqual(await run([op], 'My name is New Synthetic Person'), { ok: false, error: 'ambiguous_target' }, 'COPS-4-name-cannot-target-headline');

@@ -93,14 +93,14 @@ test('ADV-extract-5: incomplete credentials stay incomplete — CMA with in prog
   assert.equal(verbatimMatcher('CMA\n(in progress)', true)('CMA (in progress)', 'cert_name').verbatim, true, 'full qualifier control');
   const master = convert({ ...empty, certifications: [{ name: 'CMA', issuer: null, date: null }] },
     `${empty.name}\nCertifications\nCMA\n(in progress)`);
-  assert.deepEqual(values(master, 'cert_name'), [{ text: 'CMA', verified: false }], 'line wrapping cannot grant a completed credential');
+  assert.deepEqual(values(master, 'cert_name'), [], 'line wrapping cannot grant a completed credential');
 });
 
 test('ADV-extract-6: preceding qualifiers cannot be dropped — Candidate: CMA', () => {
   assert.equal(verbatimMatcher('Candidate: CMA', true)('Candidate: CMA', 'cert_name').verbatim, true, 'full qualifier control');
   const master = convert({ ...empty, certifications: [{ name: 'CMA', issuer: null, date: null }] },
     `${empty.name}\nCertifications\nCandidate: CMA`);
-  assert.deepEqual(values(master, 'cert_name'), [{ text: 'CMA', verified: false }], 'candidate status before the credential must survive');
+  assert.deepEqual(values(master, 'cert_name'), [], 'candidate status before the credential must survive');
 });
 
 test('ADV-extract-7: omitted model rows cannot authorize cross-job fields — first title paired with second employer', () => {

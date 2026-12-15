@@ -6,6 +6,7 @@ import { erasureActive } from '../funnel/erasure';
  * Nothing is ever sent unreviewed when no reviewer is on duty: the record simply waits (DECISIONS #70).
  */
 import type { Firestore } from 'firebase-admin/firestore';
+import { preparedMailbox } from '../cv/prepared-mail';
 import { releaseAllocation } from '../alloc/ledger';
 import type { Allocation } from '../alloc/types';
 import { SANAD_TAILORED_COLLECTION, type TailoredRecord } from '../cv/application';
@@ -45,6 +46,8 @@ export async function decideReview(db: Firestore, input: {
     if (!a || a.applicationId !== record.applicationId || a.state !== 'reserved' || !c || c.subjectId !== record.subjectId
       || erasureActive(c.state, c.purge) || c.state.stoppedAtMs != null || subject.data()?.revoked === true
       || !record.validation?.ok || !record.cv) return { ok: false, error: 'not_reviewable' } as const;
+    if (input.verdict === 'approved' && (record.channel !== a.channel || record.channel === 'email' && !preparedMailbox(record, a)))
+      return { ok: false, error: 'not_reviewable' } as const;
     const review = { verdict: input.verdict, by: input.by, atMs: input.nowMs, contentHash: record.contentHash,
       ...(input.reason ? { reason: input.reason } : {}) };
     if (input.verdict === 'approved') {

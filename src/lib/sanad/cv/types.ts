@@ -14,7 +14,7 @@ export interface Clause {
   id: string; kind: ClauseKind; lang: ClauseLang;
   /** Collapsed whitespace; caps are enforced by code, with truncation flagged for review. */
   text: string;
-  /** null means there was no source text layer; false includes truncated content. */
+  /** null means no text evidence or an approved draft. Legacy drafts used false. */
   verbatim: boolean | null;
   origin: 'extracted' | 'customer_edit' | 'customer_approved';
 }
@@ -38,7 +38,7 @@ export interface MasterCv {
   /** sha256 of canonical JSON {clauses, sections}, omitting empty activities for legacy compatibility;
    * excludes version and review metadata. */
   hash: string; lang: 'ar' | 'en' | 'mixed'; clauses: Clause[]; sections: MasterSections;
-  source: { kinds: ('pdf' | 'image' | 'text' | 'voice_transcript')[]; textLayer: boolean; promptVersion: string; truncated?: boolean };
+  source: { kinds: ('pdf' | 'image' | 'text' | 'voice_transcript')[]; textLayer: boolean; promptVersion: string; truncated?: boolean; droppedKinds?: ClauseKind[] };
   reviewRequired: boolean;
   reviewReasons: ('not_verbatim' | 'no_text_layer' | 'voice_source' | 'truncated_intake')[];
 }

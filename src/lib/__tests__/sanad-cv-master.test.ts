@@ -1,8 +1,9 @@
-import './sanad-test-guard';
+import { allowGuardedChildProcess } from './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { extractMasterCv, masterFromRaw } from '../sanad/cv/extract-master';
 import { MasterWireSchema, MasterRawSchema, masterJsonSchema } from '../sanad/cv/wire';
+import { masterGaps } from '../sanad/cv/gaps';
 import { validateMaster, masterHash, dominantClauseLang, makeClause, finishMaster, parseContactDetails } from '../sanad/cv/master';
 import { normalizeVerbatim, verbatimChecker, isLangNeutral, detectClauseLang } from '../sanad/cv/verbatim';
 import { fakeProvider, THROW } from '../sanad/llm/fake';
@@ -11,9 +12,25 @@ import { assertReadable, assertWritable, getCollectionMeta } from '../mcp/regist
 import { fixtureMaster, textPart } from './sanad-cv-helpers';
 import { FUNNEL_LIMITS } from '../sanad/funnel/types';
 import { tinyPdf } from './sanad-funnel-fixtures';
-import { masterToCvV2 } from '../sanad/cv/render-master';
+import { masterToCvV2, renderMasterPdf } from '../sanad/cv/render-master';
 
 async function main() {
+  // Persisted approvals predate credential filtering. Even a failed credential
+  // match must leave this exact stored version usable without re-extraction.
+  const original = await fixtureMaster();
+  const stored = structuredClone(original);
+  for (const c of stored.clauses) if (c.origin === 'extracted') c.verbatim = false;
+  stored.reviewRequired = true;
+  stored.reviewReasons = ['not_verbatim'];
+  stored.hash = masterHash(stored);
+  assert(stored.clauses.some(c => c.kind === 'exp_title' && c.verbatim === false));
+  assert.deepEqual(validateMaster(stored), []);
+  const opts = { lang: 'en' as const, years: null };
+  assert.deepEqual(masterToCvV2(stored, opts), masterToCvV2(original, opts));
+  if (process.env.SANAD_RENDER_TESTS === '1') {
+    allowGuardedChildProcess();
+    assert((await renderMasterPdf(stored, { ...opts, nowMs: 0 })).pdf.length > 0);
+  }
   const ordered = await fixtureMaster();
   const job = structuredClone(ordered.sections.experiences[0]);
   const rows = [
@@ -90,8 +107,22 @@ async function main() {
   const minimal = { ...structuredClone(MASTER_CV_FIXTURES[0].golden), name: 'Synthetic Person', headline: null, summary: [],
     contact: { email: null, phone: null, location: null, links: [] }, experiences: [], education: [], certifications: [], courses: [], skills: [], languages: [], projects: [] };
   const sourceInfo = { kinds: ['text' as const], textLayer: true, promptVersion: 'fixture' };
-  const partialCredential = masterFromRaw({ ...minimal, certifications: [{ name: 'CMA', issuer: null, date: null }] }, sourceInfo, 'Synthetic Person\nCMA in progress', true);
-  assert(partialCredential.ok); assert.equal(partialCredential.master.clauses.find(c => c.kind === 'cert_name')?.verbatim, false, 'C2-extraction-kind-wiring');
+  const partialCredential = masterFromRaw({ ...minimal, certifications: [{ name: 'CMA', issuer: 'Institute', date: '2025' }],
+    courses: [{ name: 'Excel', provider: null, date: null }] }, sourceInfo, 'Synthetic Person\nCMA in progress | Institute | 2025\nExcel', true);
+  assert(partialCredential.ok);
+  assert.equal(partialCredential.master.sections.certifications.length, 0);
+  assert(!partialCredential.master.clauses.some(c => c.kind.startsWith('cert_')));
+  assert.equal(partialCredential.master.sections.courses.length, 1);
+  assert.deepEqual(partialCredential.master.source.droppedKinds, ['cert_name']);
+  assert(partialCredential.master.reviewRequired && partialCredential.master.reviewReasons.includes('not_verbatim'));
+  assert(masterGaps(partialCredential.master, { years: 4, freshGrad: false }).some(g => g.kind === 'courses'));
+  const uncertain = masterFromRaw({ ...minimal, experiences: [{ title: 'Engineer', company: null, location: null, dates: null, bullets: [] }],
+    courses: [{ name: 'Python', provider: 'Institute', date: '2025' }] }, sourceInfo, 'Synthetic Person\nPython in progress | Institute | 2025', true);
+  assert(uncertain.ok && uncertain.master.reviewRequired);
+  assert.deepEqual(uncertain.master.source.droppedKinds, ['course_name']);
+  assert(!uncertain.master.clauses.some(c => c.kind.startsWith('course_')));
+  const title = uncertain.master.clauses.find(c => c.id === uncertain.master.sections.experiences[0].title);
+  assert(title?.kind === 'exp_title' && title.text === 'Engineer' && title.verbatim === false);
   const groupedRaw = { ...minimal,
     experiences: [
       { title: 'Engineer Alpha', company: 'OldCo', location: null, dates: '2019 - 2020', bullets: ['Documented Alpha.'] },

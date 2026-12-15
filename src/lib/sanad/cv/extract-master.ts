@@ -3,6 +3,7 @@ import type { ExtractDeps } from '../funnel/extract';
 import { prepareCvInput } from '../funnel/prepare-cv-input';
 import { FUNNEL_LIMITS, truncateCvText, type CvPart } from '../funnel/types';
 import { type ClauseKind, type MasterCv, type MasterOutcome } from './types';
+import { clauseSlots } from './structure';
 import { finishMaster, makeClause, validateMaster } from './master';
 import { verbatimMatcher, type VerbatimDiagnostics } from './verbatim';
 import { verifyClauseGroups } from './verbatim-grouping';
@@ -79,9 +80,17 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
       verify(items.map(ids => ({ anchors: ids, ids })));
     }
   }
-  const master = finishMaster({ schemaVersion: 1, version: 1, hash: '', lang: 'mixed', clauses,
-    sections: { name, headline, summary, contact, experiences, education, certifications, courses, activities, skills, languages, projects },
-    source, reviewRequired: false, reviewReasons: [] });
+  // Group checks can also disqualify a credential. Keep other failed matches
+  // for review because the text layer can be incomplete.
+  const failed = clauses.filter(c => c.verbatim === false && (c.kind === 'cert_name' || c.kind === 'course_name'));
+  const omitted = new Set(failed.map(c => c.id));
+  const sections = { name, headline, summary, contact, experiences, education,
+    certifications: certifications.filter(x => !omitted.has(x.name)),
+    courses: courses.filter(x => !omitted.has(x.name)), activities, skills, languages, projects };
+  const retained = new Set(clauseSlots(sections).flatMap(slot => slot.ids));
+  const master = finishMaster({ schemaVersion: 1, version: 1, hash: '', lang: 'mixed', clauses: clauses.filter(c => retained.has(c.id)), sections,
+    source: failed.length ? { ...source, droppedKinds: [...new Set(failed.map(c => c.kind))] } : source,
+    reviewRequired: false, reviewReasons: [] });
   return validateMaster(master).length ? { ok: false, error: 'invalid_output' } : { ok: true, master };
 }
 export async function extractMasterCv(deps: ExtractDeps, parts: CvPart[],
