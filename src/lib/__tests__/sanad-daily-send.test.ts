@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
+import { decideReview } from '../sanad/review/decide';
 import { dailyFixture } from './sanad-daily-fixtures';
 import { DailyMemory } from './sanad-daily-memory';
 import { DEFAULT_DAILY_CONFIG, parseDailyConfig } from '../sanad/daily/config';
@@ -26,6 +27,20 @@ async function main() {
     assert.equal(allowed, change === 'unchanged', change);
     assert.equal(result.sent, change === 'unchanged' ? 1 : 0);
     assert.equal((await f.allocation(x.a.allocId)).state, change === 'unchanged' ? 'consumed' : 'reserved');
+  }
+  for (const missing of ['email', 'subject', 'body', 'recipient']) {
+    const { db } = new DailyMemory(), f = await dailyFixture(db), x = await f.offer();
+    const ref = db.doc('sanad_tailored/' + x.a.applicationId);
+    if (missing === 'recipient') await db.doc('sanad_allocations/' + x.a.allocId).update({ applyInbox: null });
+    else if (missing === 'email') x.record.email = null;
+    else x.record.email![missing === 'subject' ? 'subject' : 'body'].text = '  ';
+    await ref.update({ status: 'needs_review', email: x.record.email });
+    assert.deepEqual(await decideReview(db, { applicationId: x.a.applicationId, contentHash: x.record.contentHash,
+      verdict: 'approved', by: 'reviewer', nowMs: f.start }), { ok: false, error: 'not_reviewable' });
+    await ref.update({ status: 'ready' });
+    await f.run(f.start);
+    assert.equal((await f.allocation(x.a.allocId)).releaseReason, 'incomplete_email', missing);
+    assert.equal(f.sent.length, 0);
   }
   const values = new Set<number>();
   for (let attempts = 0; attempts < 1000; attempts++) {

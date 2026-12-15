@@ -2,6 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { applyMasterCorrection } from '../sanad/cv/correct-master';
 import type { CorrectionOp } from '../sanad/cv/correct-ops';
+import { rawText } from '../sanad/qa/correction-corpus';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { validateMaster } from '../sanad/cv/master';
 import type { MasterCv } from '../sanad/cv/types';
@@ -29,7 +30,7 @@ async function main() {
     { name: 'Paper Dashboard', description: 'Built internal dashboards.' },
     { name: 'Other Dashboard', description: 'Built internal dashboards.' },
   ];
-  const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'synthetic-boundaries' }, JSON.stringify(raw), true);
+  const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'synthetic-boundaries' }, rawText(raw), true);
   assert(extracted.ok); const master = extracted.master;
 
   // A second item section: provider ownership outranks a shared course name for add and delete.
@@ -45,7 +46,7 @@ async function main() {
   assert(ownDelete.ok); assert.equal(ownDelete.master.sections.courses[0].id, 'r2');
   const sharedEmployerRaw = structuredClone(raw);
   sharedEmployerRaw.experiences.push({ ...structuredClone(raw.experiences[0]), title: 'Support Engineer' });
-  const sharedEmployer = masterFromRaw(sharedEmployerRaw, master.source, JSON.stringify(sharedEmployerRaw), true);
+  const sharedEmployer = masterFromRaw(sharedEmployerRaw, master.source, rawText(sharedEmployerRaw), true);
   assert(sharedEmployer.ok);
   assert.deepEqual(await correct(sharedEmployer.master, [{ op: 'delete', clauseId: sharedEmployer.master.sections.experiences[1].title }],
     'Delete Software Engineer at Paper Labs only'), { ok: false, error: 'ambiguous_target' });

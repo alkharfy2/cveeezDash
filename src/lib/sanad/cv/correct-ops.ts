@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { normalizeLoose, normalizeDigits } from '../../funnel/arabic';
 import { CLAUSE_KINDS, type MasterCv, type ClauseKind, type Clause, type ClauseLang } from './types';
 import { clauseSlots } from './structure';
-import { makeClause } from './master';
+import { makeClause, parseContactDetails, validContact } from './master';
 import { verbatimChecker, normalizeVerbatim, isLangNeutral } from './verbatim';
 import { convertCorrectionValue, convertedValueChecker, correctionLanguageMismatch, replaceCorrectionOccurrences } from './correction-values';
 
@@ -248,6 +248,10 @@ export function correctionItemMissing(master: MasterCv, correction: string): boo
 function replacementKindMatches(kind: ClauseKind, text: string): boolean {
   // Calendar values cannot silently become a title, summary or duty. Conversely,
   // arbitrary prose is not a date. Keep free-form durations and named months valid.
+  if (kind === 'name' || kind === 'headline') {
+    const contact = parseContactDetails(text);
+    if (contact.email || contact.phone || validContact('phone', text) || text.includes('@')) return false;
+  }
   const normalized = normalizeDigits(text).trim();
   const calendar = /^(?:19|20|21)\d{2}(?:\s*[-–—/]\s*(?:(?:19|20|21)\d{2}|present|now|الآن|حتي الآن))?$/iu.test(normalized);
   const dateKind = /_(?:date|dates)$/u.test(kind);
@@ -295,7 +299,18 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
   master.sections.activities ??= [];
   if (!correctionTargetsBound(master, ops, correction)) return false;
   let serial = Math.max(0, ...master.clauses.map(c => Number(c.id.slice(1))));
-  const check = verbatimChecker(correction, !!correction.trim());
+  const literal = verbatimChecker(correction, !!correction.trim());
+  // In a correction the replacement verb and adjacent company/provider delimit
+  // fields. Recheck the literal source with separators, preserving qualifiers.
+  let fields = correction.replace(/(^replace [^\n]+? with|^change [^\n]+? title to|إلى|اشتغلت|المستوى)\s+/gimu, '$1: ')
+    .replace(/\s+at\s+/giu, ' : at ').replace(/\.\s+/gu, '. : ')
+    .replace(/\sو(?=[A-Za-z])/gu, ' و ');
+  for (const op of ops) {
+    if (op.op === 'add' && ['exp_company', 'course_provider'].includes(op.kind) && op.text.trim())
+      fields = fields.replaceAll(' ' + op.text, () => ' : ' + op.text);
+  }
+  const separated = verbatimChecker(fields, !!correction.trim());
+  const check = (text: string, kind?: ClauseKind) => literal(text, kind) || separated(text, kind);
   const replacements: { old: Clause; text: string; verbatim: boolean | null }[] = [];
   const original = new Map(master.clauses.map(c => [c.id, c.text]));
   const removedIds = new Set<string>();
@@ -336,7 +351,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       if (!next) continue;
       // customer_edit includes deterministic, verbatim-derived values; no model translation.
       const clause = makeClause(op.clauseId, old.kind, next.text, 'customer_edit', next.check);
-      if (!clause) return false;
+      if (!clause || clause.verbatim === false) return false;
       changes.push(`${old.text} → ${clause.text}`); master.clauses[index] = clause;
       replacements.push({ old, text: op.text, verbatim: clause.verbatim }); continue;
     }
@@ -377,7 +392,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     const afterIndex = op.after ? slot.ids.indexOf(op.after) : slot.ids.length - 1;
     if (op.after && afterIndex < 0) return false;
     const clause = makeClause(`c${++serial}`, op.kind, next.text, 'customer_edit', next.check);
-    if (!clause) return false;
+    if (!clause || clause.verbatim === false) return false;
     changes.push(`+ ${clause.text}`);
     const ids = [...slot.ids]; ids.splice(afterIndex + 1, 0, clause.id); slot.set(ids); master.clauses.push(clause);
   }
@@ -406,7 +421,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       if (!next) continue;
       const text = phraseSource ? replaceCorrectionOccurrences(old.text, replacement.old.text, next.text) : next.text;
       const clause = makeClause(old.id, old.kind, text, 'customer_edit', () => (old.verbatim === true || old.origin === 'customer_approved') && replacement.verbatim === true && next.check(next.text) === true);
-      if (!clause) return false;
+      if (!clause || clause.verbatim === false) return false;
       master.clauses[i] = clause;
       const change = `${old.text} → ${clause.text}`;
       changes.push(change); propagated.push(change);

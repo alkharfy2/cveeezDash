@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { rawText } from '../sanad/qa/correction-corpus';
 import assert from 'node:assert/strict';
 import { applyMasterCorrection } from '../sanad/cv/correct-master';
 import { masterFromRaw } from '../sanad/cv/extract-master';
@@ -144,7 +145,7 @@ async function sourceKindRegressions() {
       skills: [phrase], languages: [{ name: phrase, level: phrase }],
       projects: [{ name: phrase, description: phrase }] };
     const extracted = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'test' },
-      `${phrase}\n${raw.summary.join('\n')}`, true);
+      rawText(raw), true);
     assert(extracted.ok);
     const master = extracted.master, before = structuredClone(master);
     const contacts: Record<string, string> = { email: 'updated.qa@example.invalid', phone: '01000000909',

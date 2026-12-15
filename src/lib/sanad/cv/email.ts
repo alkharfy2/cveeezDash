@@ -6,7 +6,7 @@ import { clauseRelevance } from './job-vocabulary';
 import { usableClause } from './clause-language';
 export { usableClause } from './clause-language';
 import { validateModelPiece } from './model-piece';
-import { answerRequestedFields, subjectSegments, type RequestedContext } from './requested';
+import { answerRequestedFields, hasPlaceholder, subjectSegments, type RequestedContext } from './requested';
 import { composed, template, formatYears, wordCount, type Segment, type ComposedText, type ApprovedTranslations } from './segments';
 
 export interface CompositionInput {
@@ -62,6 +62,7 @@ export function composeEmail(input: CompositionInput & { answers: RequestedConte
     ...fields.lines.flatMap(line => [...line, template('join.line')]), template(`attached.${p.lang}`), ...p.closing]);
   let body = bodyFor(p.skills);
   if (wordCount(body.text) > 120) body = bodyFor([]);
+  if (hasPlaceholder(subject.text) || hasPlaceholder(body.text)) return { blocked: 'subject_unresolved' };
   const words = wordCount(body.text);
   return words > 120 ? { blocked: 'too_long' } : { subject, body, words };
 }

@@ -8,7 +8,7 @@ export type GapKind = 'contact' | 'headline' | 'dates' | 'tasks' | 'education' |
   | 'training' | 'courses' | 'languages' | 'skills' | 'projects' | 'summary' | 'name';
 export interface MasterGap { kind: GapKind; itemId?: string; label?: string; suggestion?: boolean }
 export interface GapContext { years: number | null; freshGrad: boolean }
-export const gapKey = (gap: MasterGap): string => `${gap.kind}:${gap.itemId ?? ''}${gap.suggestion ? ':suggestion' : ''}`;
+export const gapKey = (gap: MasterGap): string => `${gap.kind}:${gap.itemId ?? (gap.kind === 'contact' ? gap.label : '') ?? ''}${gap.suggestion ? ':suggestion' : ''}`;
 const yearsWords = new Set(normalizeLoose('years year yrs سنة سنين سنوات عام أعوام').split(' '));
 function summaryHasDuration(text: string, years: number): boolean {
   const tokens = normalizeDigits(text).match(/\d+(?:[.,٫]\d+)?|[\p{L}\p{M}]+|\+/gu) ?? [];
@@ -23,6 +23,10 @@ export function masterGaps(master: MasterCv, context: GapContext): MasterGap[] {
   // The label names the one missing field; the phone is never taken from the WhatsApp number (owner rule).
   if (!s.contact.email || !s.contact.phone) gaps.push({ kind: 'contact', ...(s.contact.email ? { label: 'phone' } : s.contact.phone ? { label: 'email' } : {}) });
   if (!s.headline) gaps.push({ kind: 'headline' });
+  // Ask about discarded credentials even if the other list is populated.
+  const lostCredential = !s.certifications.length && master.source.droppedKinds?.includes('cert_name')
+    || !s.courses.length && master.source.droppedKinds?.includes('course_name');
+  if (lostCredential) gaps.push({ kind: 'courses' });
   const jobs = experienceRecency(s).slice(0, 3).map(id => s.experiences.find(x => x.id === id)!);
   const jobGap = (kind: 'dates' | 'tasks', x: typeof jobs[number]): MasterGap => ({ kind, itemId: x.id,
     label: [x.title, x.company].flatMap(id => master.clauses.find(c => c.id === id)?.text ?? []).join(' — ') });
@@ -31,7 +35,7 @@ export function masterGaps(master: MasterCv, context: GapContext): MasterGap[] {
   if (!s.education.length) gaps.push({ kind: 'education' });
   if (fresh && !s.projects.length) gaps.push({ kind: 'graduation_project' });
   if (fresh) gaps.push({ kind: 'training' });
-  if (!s.courses.length && !s.certifications.length) gaps.push({ kind: 'courses' });
+  if (!lostCredential && !s.courses.length && !s.certifications.length) gaps.push({ kind: 'courses' });
   if (!s.languages.length) gaps.push({ kind: 'languages' });
   if (s.skills.length < 5) gaps.push({ kind: 'skills' });
   const engineer = master.clauses.some(c => ['headline', 'exp_title', 'edu_field', 'edu_degree'].includes(c.kind)

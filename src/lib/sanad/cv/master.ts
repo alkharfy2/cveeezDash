@@ -72,9 +72,9 @@ export function finishMaster(master: MasterCv): MasterCv {
     ...(master.source.truncated ? ['truncated_intake' as const] : []),
     ...(!master.source.textLayer ? ['no_text_layer' as const] : []),
     ...(master.source.kinds.includes('voice_transcript') ? ['voice_source' as const] : []),
-    ...(master.clauses.some(c => c.origin !== 'customer_approved' && c.verbatim === false) ? ['not_verbatim' as const] : []),
+    ...(master.source.droppedKinds?.length || master.clauses.some(c => c.origin !== 'customer_approved' && c.verbatim === false) ? ['not_verbatim' as const] : []),
   ];
-  master.reviewRequired = !!master.source.truncated || master.clauses.some(c => c.origin !== 'customer_approved' && c.verbatim !== true);
+  master.reviewRequired = !!master.source.truncated || !!master.source.droppedKinds?.length || master.clauses.some(c => c.origin !== 'customer_approved' && c.verbatim !== true);
   master.hash = masterHash(master);
   return master;
 }
@@ -99,7 +99,7 @@ const masterSchema = z.object({
   lang: z.enum(['ar', 'en', 'mixed']), clauses: z.array(z.object({ id, kind: z.enum(CLAUSE_KINDS), lang: z.enum(['ar', 'en']),
     text: z.string().min(1), verbatim: z.boolean().nullable(), origin: z.enum(['extracted', 'customer_edit', 'customer_approved']) }).strict()).max(1000),
   sections: sectionsSchema,
-  source: z.object({ kinds: z.array(z.enum(['pdf', 'image', 'text', 'voice_transcript'])).min(1), textLayer: z.boolean(), promptVersion: z.string().min(1), truncated: z.boolean().optional() }).strict(),
+  source: z.object({ kinds: z.array(z.enum(['pdf', 'image', 'text', 'voice_transcript'])).min(1), textLayer: z.boolean(), promptVersion: z.string().min(1), truncated: z.boolean().optional(), droppedKinds: z.array(z.enum(CLAUSE_KINDS)).optional() }).strict(),
   reviewRequired: z.boolean(), reviewReasons: z.array(z.enum(['not_verbatim', 'no_text_layer', 'voice_source', 'truncated_intake'])),
 }).strict();
 /** Validates a detached parsed shape, including legacy masters missing activities.

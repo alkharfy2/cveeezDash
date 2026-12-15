@@ -79,13 +79,31 @@ function subjectValue(instruction: string): { value: string; surrounding: string
   if (asSubject && !/job title|position (?:title|name)|name|code|reference|ref\b/iu.test(asSubject[1])) return clean(asSubject[1]);
   return null;
 }
+// {…} is always a template. […], <…> and «…» are templates only when they name a field: «[Mechanical Engineer]» is a
+// literal subject (its MIME checks still apply), «محاسب» is quoted text and [ACC-24] a concrete routing code.
+const placeholderField = /^(?:(?:your|applicant s|applicants|candidate s|candidates)\s+)?(?:full\s+)?(?:name|role|position|title|job|vacancy|job title|position title|position name|job name|code|job code|application code|ref|ref no|reference|reference no|reference number)$|^(?:الاسم|اسمك|الاسم بالكامل|الوظيفة|اسم الوظيفة|المسمى|المسمى الوظيفي|الكود|رقم الوظيفة|رقم الاعلان|رقم الإعلان|المرجع)$/u;
+export function hasPlaceholder(text: string): boolean {
+  for (const m of text.matchAll(/\{[^}]*\}|\[([^\]]*)\]|<([^>]*)>|«([^»]*)»/gu)) {
+    const inner = m[1] ?? m[2] ?? m[3];
+    if (inner === undefined) return true;
+    if (placeholderField.test(inner.normalize('NFKC').toLowerCase().replace(/['’]/gu, ' ').replace(/[_\-.]+/gu, ' ').replace(/\s+/gu, ' ').trim())) return true;
+  }
+  return false;
+}
 export function literalSubject(instruction: string): string | null {
   const subject = subjectValue(instruction);
-  return subject && !subjectTemplate(subject.surrounding).reference && !subjectTemplate(subject.value).template ? subject.value : null;
+  return subject && !hasPlaceholder(instruction) && !subjectTemplate(subject.surrounding).reference && !subjectTemplate(subject.value).template ? subject.value : null;
 }
 export function subjectSegments(brief: JobBrief, name: Segment | null): Segment[] | null {
   const instruction = brief.subjectInstruction;
   if (!instruction) return [template(`subject.${brief.language === 'ar' ? 'ar' : 'en'}`), { kind: 'job', field: 'title', text: brief.title }];
+  if (hasPlaceholder(instruction)) {
+    // A quoted field instruction can be resolved by the code below. Mixed
+    // templates cannot be reconstructed without losing fixed text or order.
+    const field = subjectValue(instruction);
+    if (!field || !subjectReferences.has(normalizeVerbatim(field.value))
+      || field.surrounding && !/^اكتب\s+في الموضوع$/u.test(field.surrounding.trim())) return null;
+  }
   const literal = literalSubject(instruction);
   if (literal) return [{ kind: 'job', field: 'subject', text: literal }];
   const value = subjectValue(instruction);

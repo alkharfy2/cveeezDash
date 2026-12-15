@@ -47,7 +47,7 @@ const mixed: MasterRaw = { ...base(), name: 'آدم ورقي التجريبي', 
   skills: ['Power BI', 'SQL', 'تحليل البيانتا'], languages: [{ name: 'العربية', level: 'اللغة الأم' }] };
 
 // Preserve natural line grouping; every starting clause is copied from this invented source.
-function rawText(raw: MasterRaw): string {
+export function rawText(raw: MasterRaw): string {
   return [raw.name, raw.headline, ...raw.summary, ...Object.values(raw.contact).flat(),
     ...raw.experiences.flatMap(x => [x.title, x.company, x.location, x.dates, ...x.bullets]),
     ...raw.education.flatMap(x => [x.degree, x.field, x.institution, x.dates, ...x.notes]),

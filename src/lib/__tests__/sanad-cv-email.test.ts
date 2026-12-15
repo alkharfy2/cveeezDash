@@ -7,7 +7,7 @@ import { composeEmail, compositionLanguage, usableClause, phrasingVariant } from
 import { tailorFromMaster } from '../sanad/cv/tailor-code';
 import { validateComposed, scanClaimTokens } from '../sanad/cv/validate';
 import { TEMPLATE_REGISTRY, wordCount } from '../sanad/cv/segments';
-import { answerRequestedFields, requestedAnswerValues, formatNoticeEn, formatNoticeAr, literalSubject, subjectSegments } from '../sanad/cv/requested';
+import { answerRequestedFields, requestedAnswerValues, formatNoticeEn, formatNoticeAr, hasPlaceholder, literalSubject, subjectSegments } from '../sanad/cv/requested';
 import { finishMaster } from '../sanad/cv/master';
 
 const masterAnswers = { expected_salary: { text: '15000 EGP', atMs: 1, inboundId: 'salary' },
@@ -40,6 +40,16 @@ for (let i = 0; i < MASTER_CV_FIXTURES.length; i++) for (let j = 0; j < JOB_POST
 assert(outputs > 0 && languageHolds > 0);
 const master = validationMaster(), brief = { ...validationBrief(3), subjectInstruction: null }, selection = tailorFromMaster(master, brief, { years: 5 });
 const args = { master, selection, brief, answers: {}, years: 5, variantSeed: 'a' };
+// S3#10: only field-naming brackets are templates; literal subjects, quoted Arabic text and routing codes stay literal.
+for (const [text, placeholder] of [['[Mechanical Engineer]', false], ['[ACC-24] Accountant', false], ['التقديم على وظيفة «محاسب»', false],
+  ['Contact <hr@acme.test>', false], ['[Your Name] - Accountant', true], ['اكتب [المسمى الوظيفي] في الموضوع', true], ['[Position_Title]', true]] as const)
+  assert.equal(hasPlaceholder(text), placeholder, text);
+for (const token of ['[Job Title]', '{name}', '<role>', '«Job Title»']) {
+  const instruction = 'Subject: Application for ' + token + ' - Ref 123';
+  assert.equal(literalSubject(instruction), null);
+  assert.deepEqual(composeEmail({ ...args, brief: { ...brief, subjectInstruction: instruction } }), { blocked: 'subject_unresolved' });
+  assert.deepEqual(composeEmail({ ...args, brief: { ...brief, employerName: token, confidential: false } }), { blocked: 'subject_unresolved' });
+}
 // Stage 3 #3: compose every requested subject field; the shared provenance gate rejects placeholders.
 for (const instruction of ['Subject: Job title - Your name', 'Please use "Senior Accountant" and your name as the subject.']) {
   const b = { ...brief, title: 'Senior Accountant', subjectInstruction: instruction };

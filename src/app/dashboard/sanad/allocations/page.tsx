@@ -34,7 +34,7 @@ const RELEASE_REASONS: Record<ReleaseReason, string> = {
   content_changed: 'المحتوى اتغيّر بعد الموافقة — الحصة رجعت', digest_excluded: 'ما دخلتش القائمة — الحصة رجعت',
   ack_timeout: 'الرسالة ما وصلتش لحد 1 الضهر', unapproved: 'ما وافقش في نفس اليوم', kit_undelivered: 'الملف ما اتسلّمش',
   declined: 'رفض / وقف', subscription_inactive: 'الاشتراك مش شغّال', vacancy_changed: 'الوظيفة اتغيّرت',
-  send_failed: 'الإرسال فشل', merged_over_cap: 'الشركة اتدمجت وعدّت الحد', over_cap: 'عدّى الحد', admin: 'اتلغى من الإدارة', review_rejected: 'اترفض في مراجعة الجودة',
+  incomplete_email: 'بيانات إيميل التقديم ناقصة أو غير صالحة', send_failed: 'الإرسال فشل', merged_over_cap: 'الشركة اتدمجت وعدّت الحد', over_cap: 'عدّى الحد', admin: 'اتلغى من الإدارة', review_rejected: 'اترفض في مراجعة الجودة',
 };
 const REFUSED: Record<string, string> = {
   match_changed: 'الوظيفة ما بقتش مناسبة', customer_inbox_reapply: 'العميل قدّم على نفس الإيميل قبل كده',

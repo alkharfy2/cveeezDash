@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { toMatchProfile } from '../sanad/funnel/profile';
 import assert from 'node:assert/strict';
 import { deliverTestQuestions } from './sanad-question-transport';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -155,6 +156,21 @@ async function main() {
   const replacementDraft = await replacement.masters.buildMasterDraft!({ dataClass: 'customer' }); assert(replacementDraft.ok);
   assert.equal(replacement.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 0);
   assert(replacementDraft.master.clauses.some(c => c.text === 'Four years'));
+  // Start another upload while the four-year draft is still stored.
+  const nextCard = await step(replacementState, inbound(correctionSource), replacement.services);
+  replacement.persist(nextCard.state);
+  const correctedReplacement = await step(nextCard.state, inbound(correction), replacement.services);
+  replacement.persist(correctedReplacement.state);
+  const confirmed = await step(correctedReplacement.state, inbound('1'), replacement.services);
+  assert.equal(toMatchProfile(confirmed.state, 'synthetic')?.years, 5);
+  replacement.persist(confirmed.state);
+  const rebuilt = await replacement.masters.buildMasterDraft!({ dataClass: 'customer' });
+  assert(rebuilt.ok && rebuilt.master.clauses.some(c => c.text === '5 years'));
+  assert.equal(rebuilt.master.version, replacementDraft.master.version + 1);
+  const renderedReplacement = await step(confirmed.state, inbound('كفاية كده'), replacement.services);
+  assert(renderedReplacement.replies.some(r => r.kind === 'document'));
+  assert.deepEqual(replacement.rendered.at(-1), rebuilt.master);
+  assert.equal(replacement.provider.calls.filter(c => c.label === 'sanad.master-correct').length, 1);
   const failedReplacement = setup(replacementState);
   failedReplacement.services.extractCv = async () => ({ ok: false, error: 'unreadable' });
   const failedExtract = await step(replacementState, inbound(correctionSource), failedReplacement.services);

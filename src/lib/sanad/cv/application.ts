@@ -177,7 +177,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   } catch (error) { logPreparationError(alloc.applicationId, stage, error); block('prepare_error'); }
   // Includes metadata, answers, all brief fields and the clock-dependent page rule, not merely description hashes.
   // Reprepare older snapshots so subject checks and the codes-only gate projection also apply to cached records.
-  record.inputHash = sha(canonical({ version: 'application-i-review-2', alloc: allocInput(alloc), master: doc ?? null, post: postingInput(post),
+  record.inputHash = sha(canonical({ version: 'application-i-review-3', alloc: allocInput(alloc), master: doc ?? null, post: postingInput(post),
     conversation: conversationInput(conv), brief: brief ?? null, selection: selection?.hash ?? null,
     modelLayerEnabled, promptVersion: MODEL_LAYER_PROMPT_VERSION,
     reviewPolicy: { humanReview: reviewConfig.humanReview, samplePct: reviewConfig.samplePct },

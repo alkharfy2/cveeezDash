@@ -8,7 +8,7 @@ export type AllocScope = 'live' | 'test';
 export type AllocState = 'reserved' | 'authorised' | 'consumed' | 'delivered' | 'released';
 export type HoldingState = Exclude<AllocState, 'released'>;
 export type ReleaseReason = 'ack_timeout' | 'unapproved' | 'kit_undelivered' | 'declined' | 'subscription_inactive'
-  | 'vacancy_changed' | 'send_failed' | 'merged_over_cap' | 'over_cap' | 'admin' | 'review_rejected'
+  | 'vacancy_changed' | 'send_failed' | 'merged_over_cap' | 'over_cap' | 'admin' | 'incomplete_email' | 'review_rejected'
   | 'content_changed' | 'digest_excluded';
 export type OutcomeKind = 'called' | 'interview' | 'rejected' | 'no_response';
 export interface AllocHistory { state: AllocState; atMs: number; by: string; reason?: string }

@@ -32,9 +32,34 @@ async function main() {
   assert.equal(map.profile.summary.en, good.text);
   assert.equal(printedFields(master, used.sections, used.lang, opts).filter(f => f.generated).length, 2);
   assert(expectedPrintedStrings(master, used, used.lang).includes(good.text));
+  const numbered = structuredClone(master);
+  numbered.clauses.find(c => c.id === bullet)!.text = 'Managed 2 teams across 12 projects';
+  finishMaster(numbered);
+  const numberedSelection = tailorFromMaster(numbered, brief, { years: 6 });
+  const pastCompany = master.clauses.find(c => c.kind === 'exp_company')!.text;
+  const pastTitle = master.clauses.find(c => c.kind === 'exp_title')!.text;
+  for (const text of ['Managed 12 teams across 2 projects', 'Applying for another role', 'Managed 12 years of projects',
+    'Seeking ' + pastTitle + ' at ' + pastCompany]) {
+    const swapped = { ...result.whyMe!, text, cites: [bullet] };
+    const unsafe = { ...numberedSelection, generated: { ...generated, whyMe: swapped } };
+    const fallback = composeEmail({ master: numbered, selection: unsafe, brief, years: 6, answers: {}, variantSeed: 'model-test' });
+    assert(!('blocked' in fallback));
+    assert(!fallback.body.segments.some(s => s.kind === 'model'));
+    assert(fallback.body.text.includes(brief.title));
+    if (brief.employerName && !brief.confidential) assert(fallback.body.text.includes(brief.employerName));
+    assert(fallback.body.segments.some(s => s.kind === 'derived' && s.text === '6'));
+  }
   const email = composeEmail({ master, selection: used, brief, years: 6, answers: {}, variantSeed: 'model-test' });
   assert(!('blocked' in email)); assert(email.body.segments.some(s => s.kind === 'model' && s.cites.includes(bullet)));
   assert(!email.body.segments.some(s => s.kind === 'derived'));
+  // An exact copy of the customer's own summary may carry its years; one changed word may not.
+  const summaryId = master.sections.summary[0], summaryText = master.clauses.find(c => c.id === summaryId)!.text;
+  assert(/\byears\b/u.test(summaryText));
+  for (const [text, model] of [[summaryText, true], [summaryText.replace(/\b\w+ years\b/u, 'nine years'), false]] as const) {
+    const copied = { ...used, generated: { ...used.generated!, whyMe: { ...result.whyMe!, text, cites: [summaryId] } } };
+    const mail = composeEmail({ master, selection: copied, brief, years: 6, answers: {}, variantSeed: 'model-test' });
+    assert(!('blocked' in mail)); assert.equal(mail.body.segments.some(s => s.kind === 'model'), model, text);
+  }
   map.profile.summary.en += ' Kubernetes'; assert(!validateMappedCv({ master, selection: used, lang: used.lang }, map).ok);
   const forged = structuredClone(used); forged.generated!.summary!.text += ' Kubernetes';
   assert(!validateTailoredCv({ master, selection: forged, lang: used.lang }).ok);

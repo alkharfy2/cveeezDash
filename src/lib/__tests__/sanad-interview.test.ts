@@ -91,6 +91,14 @@ async function main() {
   assert(validateSuggestion(yearsMaster, yearsGap, yearsLines, 6));
   assert(!validateSuggestion(yearsMaster, yearsGap, ['Civil engineer with experience', ...yearsLines.slice(1)], 6), 'the draft must state the card years in digits');
   assert(!validateSuggestion(yearsMaster, yearsGap, ['Civil engineer with 16 years of experience', ...yearsLines.slice(1)], 6), 'a larger count cannot supply the card years');
+  const swapped = ['Experienced civil engineer with 5 years of experience.', 'Managed a team of 5 engineers.', 'Prepared project reports.'];
+  assert(!validateSuggestion(yearsMaster, yearsGap, swapped, 5));
+  assert(!(await apply(yearsMaster, yearsGap, swapped.join('\n'), undefined, swapped, 5)).result.ok);
+  assert(validateSuggestion(yearsMaster, yearsGap, [swapped[0], ...yearsLines.slice(1)], 5.8));
+  assert(validateSuggestion(yearsMaster, yearsGap, ['Civil engineer with 5 years', ...yearsLines.slice(1)], 5.8));
+  const tokenDraft = ['Civil engineer with {duration}', ...yearsLines.slice(1)];
+  assert.deepEqual(await suggestMaster({ providers: [fakeProvider({ lines: tokenDraft })], readFile: async () => null },
+    yearsMaster, yearsGap, 6.8), yearsLines);
   const yearsProvider = fakeProvider({ lines: yearsLines });
   assert.deepEqual(await suggestMaster({ providers: [yearsProvider], readFile: async () => null }, yearsMaster, yearsGap, 6), yearsLines);
   assert(yearsProvider.calls[0].system.includes('REPLACE the existing summary'));
@@ -149,6 +157,10 @@ async function main() {
   const ar = structuredClone(master); ar.lang = 'ar';
   const arSafe = ['متابعة أعمال الخرسانات والتشطيبات في الموقع', 'الإشراف على مقاولي الباطن واستلام بنود الأعمال المنفذة',
     'إعداد التقارير اليومية عن سير العمل بالمشروع'];
+  assert(validateSuggestion(ar, yearsGap, ['مهندس موقع بخبرة ٥ سنين', ...arSafe.slice(1)], 5.8));
+  assert(!validateSuggestion(ar, yearsGap, ['مهندس موقع بخبرة ٥ سنين', 'إدارة فريق من ٥ مهندسين', arSafe[2]], 5));
+  assert(!validateSuggestion(numberSource, yearsGap, ['Accountant with 5 years of experience', 'Prepare 999 invoices', safe[2]], 5));
+  assert(validateSuggestion(numberSource, yearsGap, ['Accountant with 5 years of experience', 'Prepare 999 reports', safe[2]], 5));
   assert(validateSuggestion(ar, tasks, arSafe), 'a real Dec-10 model draft is accepted');
   for (const text of ['استخدام برنامج Primavera P6 في التخطيط', 'التنسيق مع شركة أوراسكوم', 'حاصل على شهادة PMP',
     'أفضل مهندس موقع', 'إدارة فريق من 20 عامل']) assert(!validateSuggestion(ar, tasks, [text, ...arSafe.slice(1)]), text);
@@ -178,6 +190,26 @@ async function main() {
   assert.equal(summaryProvider.calls[0].label, 'sanad.master-summary');
 
   // A/B: exact item id, answer-only evidence, translation without a language-question loop.
+  const firstContact = await apply(master, { kind: 'contact' }, 'test@example.com');
+  assert(firstContact.result.ok);
+  const remaining = masterGaps(firstContact.result.master, yearsContext)[0];
+  assert.equal(remaining.label, 'phone');
+  assert.notEqual(gapKey(remaining), gapKey({ kind: 'contact' }));
+  const secondContact = await apply(firstContact.result.master, remaining, '01012345678');
+  assert(secondContact.result.ok && secondContact.result.master.sections.contact.phone);
+  for (const kind of ['headline', 'name'] as const) {
+    const late = await apply(firstContact.result.master, { kind }, '01012345678');
+    assert(late.result.ok && late.result.master.sections.contact.phone);
+    assert.equal(late.result.master.sections[kind], master.sections[kind]);
+    assert(!(await apply(late.result.master, { kind }, 'test@example.com')).result.ok);
+  }
+  const multi = await apply(master, { kind: 'languages' }, 'English Fluent; French Basic', { ops:
+    ['English', 'Fluent', 'French', 'Basic'].map((text, i) => ({ op: 'add', text,
+      section: i % 2 ? 'languages.new.level' : 'languages.new.name', kind: i % 2 ? 'language_level' : 'language_name' })) });
+  assert(multi.result.ok);
+  const languageMaster = multi.result.master;
+  assert.deepEqual(languageMaster.sections.languages.slice(-2).map(x => [x.name, x.level].map(id =>
+    languageMaster.clauses.find(c => c.id === id)?.text)), [['English', 'Fluent'], ['French', 'Basic']]);
   const target = { kind: 'tasks', itemId: 'x1', label: 'Accountant' } as const;
   const own = await apply(master, target, 'Review records\nPrepare reports');
   assert(own.result.ok); assert.equal(own.provider.calls.length, 0);
@@ -186,7 +218,7 @@ async function main() {
   const accepted = await apply(master, { ...target, suggestion: true }, safe.join('\n'), undefined, safe);
   assert(accepted.result.ok);
   const approved = accepted.result.master.clauses.filter(c => c.origin === 'customer_approved');
-  assert.equal(approved.length, 3); assert(approved.every(c => c.verbatim === false));
+  assert.equal(approved.length, 3); assert(approved.every(c => c.verbatim === null));
   assert(!accepted.result.master.reviewRequired); assert.deepEqual(validateMaster(accepted.result.master), []);
   const summaryGap: MasterGap = { kind: 'summary', suggestion: true };
   const summaryLines = ['Accountant with 5 years of experience', 'Review records', 'Prepare reports'];
@@ -241,6 +273,10 @@ async function main() {
     for (const [kind, , text] of fields) assert(result.master.clauses.some(c => c.kind === kind && c.text === text && c.verbatim === true), text);
     assert(provider.calls.some(c => c.label === 'sanad.cv-translate')); assert(provider.calls.some(c => c.label === 'sanad.cv-translation-fidelity'));
   }
+  const partialCert = await apply(master, { kind: 'courses' }, 'CMA in progress', {
+    ops: [{ op: 'add', section: 'certifications.new.name', kind: 'cert_name', text: 'CMA' }],
+  });
+  assert(!partialCert.result.ok);
   const inventedCourse = await apply(master, { kind: 'courses' }, 'كورس Primavera P6 من مركز تدريب هندسي سنة 2022', {
     ops: [{ op: 'add', section: 'courses.new', kind: 'course_name', text: 'AutoCAD' }],
   }); assert(!inventedCourse.result.ok, 'a course name absent from the answer is rejected');

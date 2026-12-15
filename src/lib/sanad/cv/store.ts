@@ -10,6 +10,7 @@ export type MasterAnswers = Partial<Record<'expected_salary' | 'current_salary',
 export interface MasterDoc {
   /** Awaiting an interview answer, with no PDF or approval authority yet. */
   interviewDraft?: boolean;
+  profileSourceId?: string;
   sourceInboundId?: string | null;
   translations?: Partial<Record<'ar' | 'en', MasterTranslation>>;
   answers: MasterAnswers;
@@ -41,7 +42,7 @@ export async function readMaster(db: Firestore, convId: string): Promise<MasterD
 }
 /** expectedVersion 0/null means absent. Both the stored fence and the proposed next version are checked. */
 export async function saveMasterVersion(db: Firestore, convId: string, subjectId: string, input: MasterCv,
-  opts: { expectedVersion: number | null; nowMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved'; inboundId?: string; interviewDraft?: boolean }): Promise<StoreResult> {
+  opts: { expectedVersion: number | null; nowMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved'; inboundId?: string; profileSourceId?: string; interviewDraft?: boolean }): Promise<StoreResult> {
   const master = structuredClone(input), expected = opts.expectedVersion ?? 0;
   if (!validSubjectKey(subjectId)) return { ok: false, error: 'invalid_master' };
   const target = ref(db, convId);
@@ -57,7 +58,8 @@ export async function saveMasterVersion(db: Firestore, convId: string, subjectId
     if (old?.subjectId === subjectId && opts.inboundId && old.sourceInboundId === opts.inboundId) return { ok: true, doc: old };
     if (validateMaster(master).length || master.version !== expected + 1) return { ok: false, error: 'invalid_master' };
     if ((old?.current.version ?? 0) !== expected) return { ok: false, error: 'conflict' };
-    const doc: MasterDoc = { convId, subjectId, sourceInboundId: opts.inboundId ?? null, current: master, status: opts.interviewDraft ? 'awaiting_approval' : 'draft', ...(opts.interviewDraft ? { interviewDraft: true } : {}), approval: null, pdf: null, answers: old?.answers ?? {},
+    const profileSourceId = opts.origin === 'extracted' ? opts.profileSourceId : old?.profileSourceId;
+    const doc: MasterDoc = { convId, subjectId, ...(profileSourceId ? { profileSourceId } : {}), sourceInboundId: opts.inboundId ?? null, current: master, status: opts.interviewDraft ? 'awaiting_approval' : 'draft', ...(opts.interviewDraft ? { interviewDraft: true } : {}), approval: null, pdf: null, answers: old?.answers ?? {},
       cleanupFileIds: [...new Set([...(old?.cleanupFileIds ?? []), ...(old?.pdf ? [old.pdf.fileId] : [])])],
       history: [...(old?.history ?? []), { version: master.version, hash: master.hash, atMs: opts.nowMs,
         origin: opts.origin }].slice(-20),

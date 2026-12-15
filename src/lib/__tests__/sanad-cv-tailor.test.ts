@@ -13,6 +13,7 @@ import { computeAtsScore } from '../cv-v2/ats-score';
 import { fakeProvider } from '../sanad/llm/fake';
 import { fixtureMaster } from './sanad-cv-helpers';
 import { memoryBriefDb } from './sanad-cv-brief-helpers';
+import { rawText } from '../sanad/qa/correction-corpus';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
 import { buildCvHtml } from '../cv-v2/render/build-cv-html';
@@ -92,7 +93,7 @@ async function main() {
   raw.activities = Array.from({ length: 10 }, (_, i) => ({ name: i === 9 ? 'AutoCAD student club' : `Synthetic activity ${i}`,
     organization: `Imaginary club ${i}`, date: '2023' }));
   raw.certifications = [{ name: 'Other certificate', issuer: null, date: null }, { name: 'PMP', issuer: null, date: null }];
-  const result = masterFromRaw(raw, master.source, JSON.stringify(raw), true); assert(result.ok);
+  const result = masterFromRaw(raw, master.source, rawText(raw), true); assert(result.ok);
   const stress = result.master;
   const certBrief: JobBrief = { ...brief, keywords: { ...brief.keywords, certificateIds: ['pmp'] } };
   let trim = tailorFromMaster(stress, certBrief, { years: 2 });
@@ -141,7 +142,7 @@ async function main() {
   // Hard caps and literal vocabulary coverage cannot be globally monotonic: report the true loss.
   const many = structuredClone(raw);
   many.skills = Array.from({ length: 21 }, (_, i) => `Topic${String.fromCharCode(65 + i)}`);
-  const manyResult = masterFromRaw(many, master.source, JSON.stringify(many), true); assert(manyResult.ok);
+  const manyResult = masterFromRaw(many, master.source, rawText(many), true); assert(manyResult.ok);
   const manyBrief: JobBrief = { ...brief, title: many.skills.join(' '), roleIds: [], keywords: {
     skillIds: [], certificateIds: [], roleTerms: [], terms: many.skills.map(s => s.toLowerCase()) } };
   const capped = tailorFromMaster(manyResult.master, manyBrief, { years: 6 });
