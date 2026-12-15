@@ -26,6 +26,9 @@ async function main() {
     await sub('c2', [period(nowMs - 35 * DAY, nowMs - 5 * DAY)], 'expired');
     await sub('c3', [period(nowMs - 3 * DAY, nowMs + 27 * DAY)]);
     await sub('t1', [period(nowMs - 3 * DAY, nowMs + 27 * DAY)], 'active', true);
+    // c4: staff ended it 10 days ago; its contractual period runs on, but it is no longer served (S4#16).
+    await db.doc('sanad_subscriptions/c4').set({ convId: 'c4', status: 'ended', test: false, startedAtMs: nowMs - 20 * DAY,
+      periods: [{ ...period(nowMs - 20 * DAY, nowMs + 10 * DAY), endedAtMs: nowMs - 10 * DAY }], endsAtMs: nowMs - 10 * DAY, expiredAtMs: nowMs - 10 * DAY });
     // Today's digest: c1 and c3 active → 2 email + 3 kit = 2.5 per subscriber (below 3).
     let n = 0;
     const alloc = (convId: string, patch: Record<string, unknown>) => db.doc(`sanad_allocations/a${++n}`).set({ convId, scope: 'live', ...patch });
@@ -78,9 +81,9 @@ async function main() {
     expireCache();
     const m = await metricsView(db, nowMs);
     assert.notStrictEqual(m, early, 'expiry refreshes the metrics');
-    assert.equal(m.subscribers.active, 2); assert.equal(m.subscribers.total, 3, 'the staff test subscriber is out of the live view');
+    assert.equal(m.subscribers.active, 2); assert.equal(m.subscribers.total, 4, 'the staff test subscriber is out of the live view');
     const today = m.o1.days[0];
-    assert.equal(today.ymd, '2026-11-26'); assert.equal(today.subscribers, 2); assert.equal(today.email, 2); assert.equal(today.kit, 3);
+    assert.equal(today.ymd, '2026-11-26'); assert.equal(today.subscribers, 2, 'a staff-ended subscription stops counting when it ended'); assert.equal(today.email, 2); assert.equal(today.kit, 3);
     assert.equal(today.perSubscriber, 2.5);
     assert.equal(m.o1.days.length, 5); assert(m.o1.days.every(d => !['2026-11-27', '2026-11-28'].includes(d.ymd)), 'weekends are not working days');
     assert.deepEqual([m.o2.denominator, m.o2.interviewReported, m.o2.unknown], [2, 1, 1]); assert.equal(m.o2.rate, 0.5);
@@ -157,8 +160,8 @@ async function main() {
     assert(funnelOverflow.o7.counts.started < 5000);
     assert.equal(funnelOverflow.ops.truncated, true, '201 review rows flag the oldest-row sample');
 
-    // Four existing subscriptions + 996 = exactly the cap; one more must flag every dependent section.
-    await seed('sanad_subscriptions', 'limit_', 996, i => ({ convId: `limit_${i}`, status: 'active', test: true,
+    // Five existing subscriptions + 995 = exactly the cap; one more must flag every dependent section.
+    await seed('sanad_subscriptions', 'limit_', 995, i => ({ convId: `limit_${i}`, status: 'active', test: true,
       periods: [period(nowMs - DAY, nowMs + DAY)], endsAtMs: nowMs + DAY }));
     expireCache();
     assert.equal((await metricsView(db, nowMs)).subscribers.truncated, false);

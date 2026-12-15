@@ -52,6 +52,8 @@ export interface Period {
   activationId: string | null; planId: string | null; priceEgp: number | null; startMs: number; endMs: number;
   kind: 'new' | 'renewal' | 'extension_guarantee' | 'extension_manual' | 'guarantee2'; by: string; reasonAr?: string;
   guarantee: { type: GuaranteeType; target: number; count: number; approvedSends: number; interviewReported: boolean } | null;
+  /** Staff ended the subscription before endMs; endMs stays as the contractual date for audit. */
+  endedAtMs?: number;
 }
 export interface Subscription {
   convId: string; transport: 'gateway' | 'sim'; gatewayConversationId: string | null; session: string | null;

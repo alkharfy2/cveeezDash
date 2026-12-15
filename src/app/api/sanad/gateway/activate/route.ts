@@ -119,10 +119,15 @@ export async function POST(request: NextRequest) {
         || typeof body.activationKey !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(body.activationKey)
         || !['vodafone_cash', 'e_wallet', 'kashier', 'other'].includes(body.paymentMethod)) throw new GatewayActionError('invalid_input', 400);
       if (!testActivation && body.confirmPaid !== true) throw new GatewayActionError('confirm_paid_required', 400);
+      const expected = body.expected;
+      // An old dialog (no terms) must reload rather than confirm a price it may not have shown.
+      if (!expected || typeof expected !== 'object' || !(expected.priceEgp === null || Number.isFinite(expected.priceEgp))
+        || !Number.isFinite(expected.durationDays) || typeof expected.test !== 'boolean') throw new GatewayActionError('terms_changed', 409);
       result = await activateSanad({ ...deps, recordSale }, { transport: 'gateway', convId,
         gateway: { conversationId: ctx.conversationId, session: e.session, chatKey: identity.chatKey, numberKey: identity.numberKey },
         planId: body.planId, activationKey: body.activationKey, paymentMethod: body.paymentMethod,
-        test: testActivation, nowMs, isAdmin: op.role === 'admin', by: { uid: op.uid, name: op.name || null } });
+        test: testActivation, nowMs, isAdmin: op.role === 'admin', by: { uid: op.uid, name: op.name || null },
+        expected: { priceEgp: expected.priceEgp, durationDays: expected.durationDays, test: expected.test } });
     }
     try { await runSanadDispatch({ gatewayConversationId: ctx.conversationId }); }
     catch { sanadLog.error('sanad-activate', 'dispatch deferred'); }

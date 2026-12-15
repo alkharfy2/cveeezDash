@@ -14,6 +14,8 @@ export interface SanadBudgetOptions {
   db: Firestore;
   pool: BudgetPool;
   nowMs?: number;
+  /** Read at each provider attempt, so a fallback after midnight books the new period (wins over nowMs). */
+  clock?: () => number;
   caps?: BudgetCaps;
   alertDeps?: Omit<OpsAlertDeps, 'db'>;
 }
@@ -61,7 +63,7 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
       const snapshot = { ...req, images: req.images?.map((image) => ({ ...image })),
         documents: req.documents?.map((document) => ({ ...document })),
         jsonSchema: JSON.parse(JSON.stringify(structuredJsonSchema(req))) as Record<string, unknown> };
-      const nowMs = options.nowMs ?? Date.now();
+      const nowMs = options.clock?.() ?? options.nowMs ?? Date.now();
       const tariff = findTariff(provider.id, provider.model, nowMs);
       if (!tariff || tariff.kind !== 'llm') return deny(options, 'no_tariff', nowMs);
       const reservation = await reserve(options, llmReserveMicroUsd(snapshot, tariff), nowMs, provider.id);
@@ -86,7 +88,7 @@ export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBud
     budgeted: true,
     async transcribe(req) {
       const snapshot = { ...req, bytes: Uint8Array.from(req.bytes) };
-      const nowMs = options.nowMs ?? Date.now();
+      const nowMs = options.clock?.() ?? options.nowMs ?? Date.now();
       const tariff = findTariff(transcriber.id, transcriber.model, nowMs);
       if (!tariff || tariff.kind !== 'audio') return deny(options, 'no_tariff', nowMs);
       const bound = audioDurationBoundSeconds(snapshot.bytes, snapshot.mimeType);

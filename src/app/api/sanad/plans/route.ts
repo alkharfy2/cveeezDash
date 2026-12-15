@@ -162,15 +162,18 @@ export async function POST(request: NextRequest) {
         try { await runSanadDispatch({ gatewayConversationId: sub.gatewayConversationId }); }
         catch { sanadLog.error('sanad-plans', 'dispatch deferred'); }
       }
+      // A refused end (e.g. an unfinished activation holds the subscription) must not look like success.
+      if (!result.ended) return NextResponse.json({ error: result.reason ?? 'not_active' }, { status: 409 });
       return NextResponse.json({ status: 'ok', ...result });
     }
     if (body.action === 'extend' && (!Number.isInteger(body.days) || body.days < 1 || body.days > 90
+      || typeof body.opId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(body.opId)
       || typeof body.reasonAr !== 'string' || !body.reasonAr.trim() || body.reasonAr.length > 200)) {
       return NextResponse.json({ error: 'invalid_extension' }, { status: 400 });
     }
     try {
       const sub = await extendSubscription(db, body.convId, { kind: body.action === 'extend' ? 'extension_manual' : 'guarantee2',
-        ...(body.action === 'extend' ? { days: body.days, reasonAr: body.reasonAr } : {}), by: op.uid, nowMs });
+        ...(body.action === 'extend' ? { days: body.days, reasonAr: body.reasonAr, opId: body.opId } : {}), by: op.uid, nowMs });
       return NextResponse.json({ status: 'ok', subscription: subscriptionSummary(sub) });
     } catch (error) {
       if (error instanceof Error && ['not_active', 'other_activation_pending', 'guarantee2_not_due', 'period_limit', 'invalid_days', 'invalid_reason'].includes(error.message)) {

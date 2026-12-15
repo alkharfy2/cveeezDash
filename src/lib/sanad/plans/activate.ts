@@ -29,6 +29,8 @@ export interface ActivationRequest {
   sim?: { staffUid: string; label: string; chatKey: string; numberKey: string };
   activationKey: string; planId: string; paymentMethod: PaymentMethod; by: { uid: string; name: string | null };
   test: boolean; nowMs: number; isAdmin?: boolean;
+  /** What the staff member saw and confirmed; a different live price, duration or mode needs a fresh confirmation. */
+  expected?: { priceEgp: number | null; durationDays: number; test: boolean };
 }
 export interface Activation {
   activationId: string; convId: string; transport: 'gateway' | 'sim'; gatewayConversationId: string | null; session: string | null;
@@ -254,6 +256,8 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
     const plan = config.plans.find(p => p.id === req.planId && p.active);
     if (!plan) return 'plan_unavailable';
     if (plan.priceEgp === null && !test) return 'price_unset';
+    if (req.expected && (req.expected.priceEgp !== plan.priceEgp || req.expected.durationDays !== plan.durationDays
+      || req.expected.test !== test)) return 'terms_changed';
     const subRef = subscriptionRef(deps.db, req.convId);
     const sub = (await tx.get(subRef)).data() as Subscription | undefined ?? emptySubscription({ convId: req.convId,
       transport: req.transport, gatewayConversationId: req.gateway?.conversationId ?? null, session: req.gateway?.session ?? null,
