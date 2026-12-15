@@ -8,7 +8,7 @@ import { sanadLog } from '../sanad/redact';
 import type { JobRequirements } from '../sanad/jobs/vocab';
 import { SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS } from '../sanad/jobs/vocab';
 import { SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
-import { matchJobFromVacancy } from '../sanad/match/job';
+import { effectiveRoleId, matchJobFromVacancy } from '../sanad/match/job';
 import { DEFAULT_MATCH_POLICY, loadMatchPolicy, resolveMatchPolicy, SANAD_MATCH_CONFIG_DOC } from '../sanad/match/policy';
 import { allocationEligible, matchJob, previewEligible, rankJobsForProfile, rankProfilesForJob } from '../sanad/match/rank';
 import { certificateQuestionKey, evaluateRequirements, otherQuestionKey } from '../sanad/match/requirements';
@@ -75,6 +75,12 @@ async function main(): Promise<void> {
   assert.equal(check(civil, staleRole, 'role').code, 'role_mismatch');
   const unclassified = matchJobFromVacancy('stale-unknown', { roleId: 'eng_technical_office', title: 'Synthetic unknown job' });
   assert.equal(unclassified.roleId, 'eng_technical_office'); assert.equal(unclassified.track, 'engineering');
+  // S2#7: a title the current classifier vetoes for its stored role loses that role; an unreadable one keeps it.
+  assert.equal(matchJobFromVacancy('stale-tech', { roleId: 'eng_electrical', title: 'Electrical Technician' }).roleId, null);
+  const itArchitect = matchJobFromVacancy('stale-it', { roleId: 'eng_architect', title: 'Software Architect' });
+  assert.equal(itArchitect.roleId, null);
+  assert.equal(effectiveRoleId({ roleId: 'eng_technical_office', title: '  ' }), 'eng_technical_office');
+  assert.equal(effectiveRoleId({ roleId: 'not_a_role', title: null }), null);
   // Stage 2 #1: confidential metadata cannot bypass posting evidence.
   const unnamedEmployer = { id: 'unnamed', nameKeys: [], confidential: true };
   for (const evidence of [

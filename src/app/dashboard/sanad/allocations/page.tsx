@@ -206,8 +206,9 @@ export default function SanadAllocationsPage() {
       if (config.ackDeadlineLocal < config.workStartLocal || config.ackDeadlineLocal > config.workEndLocal)
         errors.push('موعد تأكيد الاستلام لازم يكون داخل ساعات العمل');
       const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
-      if (minutes(config.ackDeadlineLocal) - minutes(config.runAtLocal) < 30)
-        errors.push('موعد التوزيع لازم يكون قبل آخر موعد للاستلام بنص ساعة على الأقل');
+      // Mirrors alloc/config.ts: two 10-minute allocate ticks must fit before ackDeadline − 30 min.
+      if (minutes(config.ackDeadlineLocal) - 30 - Math.ceil(minutes(config.runAtLocal) / 10) * 10 <= 10)
+        errors.push('موعد التوزيع لازم يسيب وقت لدورتين توزيع (كل 10 دقايق) قبل آخر موعد للاستلام بنص ساعة');
     }
     setSaveErrors(errors); setNotice('');
     if (errors.length) return;

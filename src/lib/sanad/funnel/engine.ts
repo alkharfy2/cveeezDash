@@ -1,5 +1,6 @@
 import { normalizeLoose } from '../../funnel/arabic';
 import { sanadLog } from '../redact';
+import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
 import * as grammar from './grammar';
@@ -44,6 +45,8 @@ export function upgradeFunnelState(state: FunnelState): FunnelState {
     pendingControl: clone.pendingControl ?? null, autopilot: clone.autopilot ?? null, cvSource: clone.cvSource ?? null, master: clone.master ?? null };
 }
 
+/** The digest's items could not be read; the turn must not commit, so a later tick retries it. */
+export class DigestReadUnavailable extends Error { constructor() { super('Digest items unavailable'); this.name = 'DigestReadUnavailable'; } }
 /** Catch only the invocation boundary: engine/programming errors must still surface. */
 async function service<T>(operation: keyof FunnelServices, call: () => T | Promise<T>, unavailable: T): Promise<T> {
   try { return await call(); } catch (error) {
@@ -908,7 +911,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   if (input.kind === 'digest') {
     if (digestSkipReason(s) === null) {
-      const items = await service('digestItems', () => services.digestItems?.(input.digestId) ?? null, null);
+      const items = await service<DigestItem[] | null | undefined>('digestItems', () => services.digestItems?.(input.digestId) ?? null, undefined);
+      // S3#7: a failed read is not an empty list. Committing it would skip the digest and release every prepared job.
+      if (items === undefined) throw new DigestReadUnavailable();
       const reconnect = await service('digestReconnect', () => services.digestReconnect?.(input.digestId) ?? null, null);
       if (items?.length || reconnect) reply([items?.length ? copy.digestTextAr(items) : 'وظايف النهارده: مفيش ملفات جاهزة للتقديم بنفسك دلوقتي.', reconnect].filter(Boolean).join('\n'));
     }

@@ -115,6 +115,15 @@ export async function readTailored(db: Firestore, applicationId: string, { maste
 }
 /** Only the fields that define WHAT is prepared. Delivery/approval timestamps change often (Phase J) and must
  * neither block a preparation nor force a re-render that would drop an approval of identical content. */
+/**
+ * The posting as an application input. Re-observing an unchanged posting only moves its timestamps; that must not
+ * invalidate a prepared application or an in-flight preparation (review S2#17 / S3#6). Every other field still counts.
+ */
+const postingInput = (post: Record<string, unknown> | null | undefined) => {
+  if (!post) return null;
+  const { lastSeenMs: _seen, updatedAt: _updated, createdAt: _created, ...input } = post;
+  return input;
+};
 const allocInput = (a: Allocation | undefined) => a ? { applicationId: a.applicationId, version: a.version,
   channel: a.channel, sourcePostingId: a.sourcePostingId, vacancyId: a.vacancyId, convId: a.convId, scope: a.scope,
   preparable: ['reserved', 'authorised'].includes(a.state) } : null;
@@ -168,7 +177,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
   } catch (error) { logPreparationError(alloc.applicationId, stage, error); block('prepare_error'); }
   // Includes metadata, answers, all brief fields and the clock-dependent page rule, not merely description hashes.
   // Reprepare older snapshots so subject checks and the codes-only gate projection also apply to cached records.
-  record.inputHash = sha(canonical({ version: 'application-i-review-2', alloc: allocInput(alloc), master: doc ?? null, post: post ?? null,
+  record.inputHash = sha(canonical({ version: 'application-i-review-2', alloc: allocInput(alloc), master: doc ?? null, post: postingInput(post),
     conversation: conversationInput(conv), brief: brief ?? null, selection: selection?.hash ?? null,
     modelLayerEnabled, promptVersion: MODEL_LAYER_PROMPT_VERSION,
     reviewPolicy: { humanReview: reviewConfig.humanReview, samplePct: reviewConfig.samplePct },
@@ -191,7 +200,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
     if (canonical(allocInput(currentAlloc.data() as Allocation | undefined)) !== canonical(allocInput(alloc))
       || canonical(storedMasterDoc(currentMaster.data()) ?? null) !== canonical(doc ?? null)
       || canonical(conversationInput(currentConv.data() as Conversation | undefined)) !== canonical(conversationInput(conv))
-      || canonical(currentPost.data() ?? null) !== canonical(post ?? null)
+      || canonical(postingInput(currentPost.data())) !== canonical(postingInput(post))
       || currentReview.humanReview !== reviewConfig.humanReview || currentReview.samplePct !== reviewConfig.samplePct)
       throw new Error('Application inputs changed');
     // Do not resurrect even a blocked record after the legal purge barrier has gone up.
@@ -363,7 +372,7 @@ export async function prepareApplication(deps: ApplicationDeps, { allocId, nowMs
       if ((latest.data() as Stored | undefined)?.preparation?.token !== token) throw new Error('Stale preparation fence');
       if (canonical(allocInput(a.data() as Allocation | undefined)) !== canonical(allocInput(alloc)) || canonical(storedMasterDoc(m.data()) ?? null) !== canonical(doc ?? null)
         || canonical(conversationInput(c.data() as Conversation | undefined)) !== canonical(conversationInput(conv))
-        || canonical(p.data() ?? null) !== canonical(post ?? null) || subject?.data()?.revoked
+        || canonical(postingInput(p.data())) !== canonical(postingInput(post)) || subject?.data()?.revoked
         || currentReview.humanReview !== reviewConfig.humanReview || currentReview.samplePct !== reviewConfig.samplePct) finalBlock('inputs_changed');
       if (uploaded && (file?.data()?.status !== 'active' || file.data()?.subjectKey !== subjectId || file.data()?.sha256 !== record.cv?.sha256)) finalBlock('file_unavailable');
       if (earlier.docs.filter(d => d.id !== alloc.applicationId && d.data().status === 'ready').length < 3) final.reviewReasons.push('first_three');

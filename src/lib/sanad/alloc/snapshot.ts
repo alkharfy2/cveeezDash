@@ -10,10 +10,10 @@ import type { MatchPolicy } from '../match/policy';
 import type { Subscription } from '../plans/types';
 import { digestYmdFor, type AllocConfig } from './config';
 import type { AllocationJob, AllocationPlanInput, AllocationProfile, EmployerRole } from './batch';
-import { inReapplyWindow, pruneEmployer } from './decisions';
-import { appliedKey, customerDayKey, scopedKey } from './keys';
+import { finallyReleased, inReapplyWindow, pruneEmployer } from './decisions';
+import { allocationIdFor, appliedKey, customerDayKey, scopedKey } from './keys';
 import { readEmployer } from './ledger';
-import { ALLOC_COL, type VacancyLedger } from './types';
+import { ALLOC_COL, type Allocation, type VacancyLedger } from './types';
 import { customerKillRef } from '../safety/kill';
 import { jobVisible } from '../jobs/visibility';
 import { customerGmailConnected, OAUTH } from '../gmail/oauth';
@@ -122,11 +122,15 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
     const canonicalEmployerId = employers[0].id;
     const ledgers = await getAll((['live', 'test'] as const).map(scope => db.doc(`${ALLOC_COL.vacancy}/${scopedKey(scope, job.vacancyId)}`)));
     const slotsLeft = { live: 0, test: 0 }, heldBy: AllocationJob['heldBy'] = { live: [], test: [] };
+    // S2#5: a customer this vacancy was finally released for (declined, …) must not take a slot reservation refuses.
+    const ranked = matched[i].rankedProfiles.flatMap(r => profiles.filter(p => p.convId === r.profileId));
+    const priors = await getAll(ranked.map(p => db.doc(`${ALLOC_COL.allocations}/${allocationIdFor(p.scope, p.convId, job.vacancyId)}`)));
+    const finals = ranked.filter((_, n) => { const prior = priors[n].data() as Allocation | undefined; return !!prior && finallyReleased(prior); });
     for (const [n, scope] of (['live', 'test'] as const).entries()) {
       const vacancy = (ledgers[n].data() as VacancyLedger | undefined) ?? { holders: {} };
       const employer = pruneEmployer(employers[n]!.data, nowMs);
       slotsLeft[scope] = Math.max(0, config.perVacancy - Object.keys(vacancy.holders).length);
-      heldBy[scope] = Object.values(vacancy.holders).map(h => h.convId);
+      heldBy[scope] = [...Object.values(vacancy.holders).map(h => h.convId), ...finals.filter(p => p.scope === scope).map(p => p.convId)];
       const key: EmployerRole = `${canonicalEmployerId}|${job.roleId}`;
       backstopLeft[scope][key] = Math.max(0, config.perEmployerRole30d - (employer.roles[job.roleId] ?? []).length);
       for (const p of profiles.filter(p => p.scope === scope)) {

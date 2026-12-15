@@ -8,6 +8,7 @@ import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { prepareApplication, type ApplicationDeps } from '../cv/application';
 import { ensureMasterTranslation } from '../cv/translate';
 import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
+import { DigestReadUnavailable } from '../funnel/engine';
 import type { Conversation } from '../funnel/store';
 import { readSanadRuntimeFresh } from '../config';
 import { readCustomerKills } from '../safety/kill';
@@ -204,7 +205,9 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
             if (record.status === 'needs_translation') awaitingTranslation = true;
             if (!['ready', 'needs_review'].includes(record.status) || record.applicationId !== a.applicationId) continue;
             const [post, vacancy] = await db.getAll(db.doc(`sanad_postings/${a.sourcePostingId}`), db.doc(`sanad_vacancies/${a.vacancyId}`));
-            if (post.exists) items.push({ ...digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true, record.contentHash ?? ''),
+            // S2#4: a source refresh can move the posting to another vacancy (another employer); never publish its link.
+            const movedAway = typeof post.data()?.vacancyId === 'string' && post.data()!.vacancyId !== a.vacancyId;
+            if (post.exists && !movedAway) items.push({ ...digestItem(a, post.data()!, items.length + 1, vacancy.data()?.confidential === true, record.contentHash ?? ''),
               ...(a.scope === 'test' ? { test: true } : {}),
               auto: activeSubscription && !erasureActive(conv.state, conv.purge) && autopilotEffective(conv.state, { ...config, enabled: config.enabled || simOnly })
                 && autopilotItemEligible(a, record, vacancy.data()?.confidential === true || post.data()?.confidential === true, minScore) });
@@ -265,12 +268,19 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
       if (!digest || !withinBudget()) continue;
       const conv = (await db.doc(`sanad_conversations/${convId}`).get()).data() as Conversation | undefined;
       if (!conv || (simOnly && conv.transport !== 'sim')) continue;
-      const result = await runFunnelTurn({ db, blobStore: deps.blobStore, env: deps.env, nowMs: now(), runtime }, {
-        transport: conv.transport, existingConvId: convId, chatKey: '', numberKey: '',
-        input: { kind: 'digest', digestId: ref.id, atMs: now() },
-        ...(conv.gateway ? { gateway: { gatewayConversationId: conv.gateway.conversationId, session: conv.gateway.session,
-          workId: null, messageDocId: null, storedFileId: null } } : {}),
-      });
+      let result: Awaited<ReturnType<typeof runFunnelTurn>>;
+      try {
+        result = await runFunnelTurn({ db, blobStore: deps.blobStore, env: deps.env, nowMs: now(), runtime }, {
+          transport: conv.transport, existingConvId: convId, chatKey: '', numberKey: '',
+          input: { kind: 'digest', digestId: ref.id, atMs: now() },
+          ...(conv.gateway ? { gateway: { gatewayConversationId: conv.gateway.conversationId, session: conv.gateway.session,
+            workId: null, messageDocId: null, storedFileId: null } } : {}),
+        });
+      } catch (error) {
+        // S3#7: nothing committed; the built digest stays unsent and the next tick runs this turn again.
+        if (!(error instanceof DigestReadUnavailable)) throw error;
+        counts.failed++; sanadLog.warn('daily:digest', 'digest read failed; retrying next tick', { convId }); continue;
+      }
       if (result.status === 'ok') {
         const committed = (await ref.get()).data() as Digest | undefined;
         // Also replayed for sealed digests on later ticks if a crash interrupted the releases.

@@ -42,7 +42,7 @@ async function stage3UnitCases() {
       runtimeFresh: async () => ({ enabled: true, killed: false, dryRun: false }),
       claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {},
       send: async (_s, _a, _t, guard) => { if (!await guard()) return { aborted: true }; sends++; return 'unit_provider'; },
-      mirror: async () => {} };
+      mirror: async () => {}, kitGate: async () => null };
     return { store, deps, run: () => dispatchSanadOutbox(deps), sends: () => sends };
   }
   // #2: both transport branches must read the current master and posting, including after awaited I/O.
@@ -145,6 +145,8 @@ async function main() {
   let sendError: Error | null = null, mirrorError = false;
   let duringSend: (() => Promise<void>) | null = null, duringClaim: (() => Promise<void>) | null = null;
   let beforeGuard: (() => Promise<void>) | null = null;
+  // The ledger gate itself is covered with real kits in sanad-emu-alloc; here it is a switch.
+  let kitGateReason: string | null = null, kitGateCalls = 0;
   const failures: string[] = [], mirrors: Parameters<DispatchDeps['mirror']>[0][] = [], refs = new Map<string, DocumentReference>();
   const blobStore = memoryBlobStore(), documentSends: { data: string; filename: string; mimetype: string; caption: string }[] = [];
   const track = (ref: DocumentReference) => { refs.set(ref.path, ref); return ref; };
@@ -168,6 +170,7 @@ async function main() {
       sendCount++; if (duringSend) await duringSend(); if (sendError) throw sendError;
       const id = `provider-${session}-${sendCount}`; ackRef(id); return id; },
     mirror: async input => { if (mirrorError) throw new Error('fake mirror outage'); mirrors.push(input); },
+    kitGate: async () => { kitGateCalls++; return kitGateReason; },
   };
   async function seed(patch: DocumentData = {}, gatewayPatch: DocumentData = {}) {
     serial++;
@@ -234,7 +237,7 @@ async function main() {
       assert.equal((await valid.data()).status, 'sent'); assert.equal((await valid.cover.get()).data()!.status, 'sent');
       for (const stage of ['before_dispatch', 'during_claim', 'before_transport'] as const) {
         for (const change of ['admin_release', 'customer_cancel', 'reviewer_release', 'stale_application', 'authorised', 'delivered',
-          'expired', 'no_deadline', 'not_ready', 'no_approval', 'approval_changed', 'content_changed', 'review_rejected'] as const) {
+          'expired', 'no_deadline', 'not_ready', 'no_approval', 'approval_changed', 'content_changed', 'review_rejected', 'ledger_gate'] as const) {
           const kit = await seedKit(), beforeKit = sendCount;
           const mutate = async () => {
             if (['admin_release', 'customer_cancel', 'reviewer_release'].includes(change)) await kit.allocation.update({ state: 'released',
@@ -248,11 +251,12 @@ async function main() {
             if (change === 'approval_changed') await kit.tailored.update({ 'approval.contentHash': 'synthetic-other-hash' });
             if (change === 'content_changed') await kit.tailored.update({ contentHash: 'synthetic-other-hash', 'approval.contentHash': 'synthetic-other-hash' });
             if (change === 'review_rejected') await kit.tailored.update({ review: { verdict: 'rejected' } });
+            if (change === 'ledger_gate') kitGateReason = 'vacancy_changed';
           };
           if (stage === 'before_dispatch') await mutate();
           else if (stage === 'during_claim') duringClaim = mutate;
           else beforeGuard = mutate;
-          await kit.run(); duringClaim = null; beforeGuard = null;
+          await kit.run(); duringClaim = null; beforeGuard = null; kitGateReason = null;
           assert.equal(sendCount, beforeKit + (change === 'delivered' ? 1 : 0), `${stage}: ${change}`);
           for (const entry of [await kit.data(), (await kit.cover.get()).data()!]) {
             if (change === 'delivered' && !entry.document) { assert.equal(entry.status, 'sent', `${stage}: ${change}`); continue; }
@@ -261,9 +265,10 @@ async function main() {
           assert.equal((await kit.summary.get()).data()!.status, 'built');
         }
       }
+      assert.ok(kitGateCalls > 0, 'kit transport consults the ledger gate');
       console.log('kit transport revalidates allocation and approval for PDF and cover text');
     } finally {
-      duringClaim = null; beforeGuard = null;
+      duringClaim = null; beforeGuard = null; kitGateReason = null;
       if (previousDaily.exists) await dailyConfig.set(previousDaily.data()!); else await dailyConfig.delete();
     }
     // (1) Success commits provider ID, echo guard and ack lookup before mirroring once.

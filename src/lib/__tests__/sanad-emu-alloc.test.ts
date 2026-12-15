@@ -9,7 +9,7 @@ import { appliedKey, customerDayKey, scopedKey, inboxKeyFor } from '../sanad/all
 import { DAY_MS } from '../sanad/alloc/decisions';
 import { mergeEmployerLedgers } from '../sanad/alloc/merge';
 import { reserveAllocation, authoriseSend, completeSend, deliverKit, markApproved, markDigestDelivered,
-  recordOutcome, releaseAllocation, reportKitSubmission, resolveCanonicalEmployer, resolveReview, sweepAllocations,
+  kitTransportBlock, recordOutcome, releaseAllocation, reportKitSubmission, resolveCanonicalEmployer, resolveReview, sweepAllocations,
   type ReserveResult } from '../sanad/alloc/ledger';
 import { emptySubscription } from '../sanad/plans/subscription';
 import type { Subscription } from '../sanad/plans/types';
@@ -373,6 +373,25 @@ async function main() {
     await db.doc(`sanad_conversations/${noConsentKit.convId}`).update({ 'state.applyConsent.decision': 'refused' });
     await markDigestDelivered(db, [await application(noConsentKit.allocId)], { atMs: now });
     assert.equal((await deliverKit(db, await application(noConsentKit.allocId), { deliveryRef: id(), atMs: cairoAt('2026-11-23', '20:00') })).status, 'updated');
+    // S2#4/S3#12: the pre-transport gate applies delivery's checks (and the kit's link) without writing anything.
+    for (const change of ['none', 'link', 'moved', 'cap'] as const) {
+      await config();
+      const item = await offer(await vacancy({ channel: 'kit' })), appId = await application(item.allocId);
+      await markDigestDelivered(db, [appId], { atMs: now });
+      if (change === 'link') await db.doc(`sanad_postings/${item.v.sourcePostingId}`).update({ applyUrl: 'https://example.test/replaced' });
+      if (change === 'moved') await db.doc(`sanad_postings/${item.v.sourcePostingId}`).update({ vacancyId: id() });
+      if (change === 'cap') {
+        const other = id();
+        await db.doc(`${ALLOC_COL.vacancy}/${scopedKey('live', item.v.vacancyId)}`).update({
+          [`holders.${other}`]: { convId: id(), state: 'delivered', atMs: now + 1 } });
+        await config({ perVacancy: 1 });
+      }
+      const before = await allocation(item.allocId), at = cairoAt('2026-11-23', '20:00');
+      const block = await db.runTransaction(tx => kitTransportBlock(db, tx, before, at, 'https://example.test/apply'));
+      assert.equal(block, { none: null, link: 'route_changed', moved: 'vacancy_changed', cap: 'over_cap' }[change], change);
+      assert.deepEqual(await allocation(item.allocId), before, `${change}: the gate never writes`);
+    }
+    await config();
 
     // F2/F13: an early reservation cannot jump ahead of applications merged in later, or a lowered vacancy cap.
     for (const channel of ['email', 'kit'] as const) for (const cap of ['merged_role', 'lowered_role', 'lowered_vacancy'] as const) {

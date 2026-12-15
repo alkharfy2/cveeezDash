@@ -36,7 +36,9 @@ async function dispatcher(db: Firestore) {
       if (beforeGuard) await beforeGuard();
       if (!await beforeSend()) return { aborted: true };
       sent.push(text); return `synthetic-${sent.length}`;
-    }, mirror: async ({ entry }) => { mirrored.push(entry.id); } };
+    }, mirror: async ({ entry }) => { mirrored.push(entry.id); },
+    // Staff gating only; the ledger's kit gate is covered with real kits in sanad-emu-alloc.
+    kitGate: async () => null };
   await db.doc(`gateway_sessions/${env.SANAD_GATEWAY_SESSIONS}`).set({ status: 'WORKING' });
   await db.doc(`sanad_gateway_sessions/${env.SANAD_GATEWAY_SESSIONS}`).set({ mode: 'transfer_only' });
   await db.doc('sanad_config/daily').set({ enabled: true });

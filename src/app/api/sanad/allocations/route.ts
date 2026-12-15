@@ -22,7 +22,7 @@ function validationArabic(errors: string[]): string[] {
   return errors.map(message => {
     if (message.includes('workStart must precede workEnd')) return 'بداية العمل لازم تكون قبل نهاية العمل';
     if (message.includes('ackDeadline must be inside working hours')) return 'موعد تأكيد الاستلام لازم يكون داخل ساعات العمل';
-    if (message.includes('runAt must precede ackDeadline')) return 'موعد التوزيع لازم يكون قبل آخر موعد للاستلام بنص ساعة على الأقل';
+    if (message.includes('runAt must leave two allocation runs')) return 'موعد التوزيع لازم يسيب وقت لدورتين توزيع (كل 10 دقايق) قبل آخر موعد للاستلام بنص ساعة';
     if (/^(runAtLocal|ackDeadlineLocal|workStartLocal|workEndLocal):/.test(message)) return 'المواعيد لازم تكون بصيغة ساعة:دقيقة من 00:00 لـ 23:59';
     if (/^(enabled|includeTest):/.test(message)) return 'اختيارات التشغيل والاختبار لازم تكون صح أو غلط';
     if (message.startsWith('reapplyDays:')) return 'مدة إعادة التقديم لازم تكون رقم صحيح من 60 لـ 365 يوم';
