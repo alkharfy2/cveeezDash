@@ -1,3 +1,4 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
 import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
 import { isAiNightWindow } from '../whatsapp/ai-policy';
 import { sanadOutreachHoldUntil } from './outreach-hold';
@@ -208,7 +209,7 @@ export async function claimNumberSendSlot(params: SendSlotParams): Promise<AutoS
       return { allowed: decision.allowed, reason: decision.reason };
     });
   } catch (err) {
-    console.warn('[gateway-autosend] slot claim failed — failing closed', err);
+    console.warn('[gateway-autosend] slot claim failed — failing closed', safeErrorDetail(err));
     return { allowed: false, reason: 'limit_check_error' };
   }
 }
@@ -294,7 +295,7 @@ export async function recordGatewayAutoSend(
       }, { merge: true });
     });
   } catch (err) {
-    console.warn('[gateway-autosend] failed to record send', err);
+    console.warn('[gateway-autosend] failed to record send', safeErrorDetail(err));
   }
 }
 
@@ -337,6 +338,6 @@ export async function recordGatewayAutoSendFailure(
       );
     }
   } catch (err) {
-    console.warn('[gateway-autosend] failed to record failure', err);
+    console.warn('[gateway-autosend] failed to record failure', safeErrorDetail(err));
   }
 }

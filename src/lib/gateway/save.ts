@@ -1,3 +1,5 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
+import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 import { protectedConversation, SANAD_PRIVATE_PREVIEW } from './privacy';
 import { assignConversation } from '../whatsapp/assign';
@@ -13,6 +15,7 @@ import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 //  - Firestore Timestamps + set-once firstMessageAt via a transaction
 import { randomUUID } from 'node:crypto';
 import { isStopRequest, isErasureRequest, gmailDisconnectRequest } from '@/lib/sanad/funnel/grammar';
+import { recordProtectedInbound } from './retention';
 import { conversationIdFor } from '@/lib/sanad/funnel/ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '@/lib/sanad/storage/files';
 import { getSanadGatewayGate, OFF_GATE, type SanadGatewayGate } from '@/lib/sanad/gateway/config';
@@ -339,14 +342,9 @@ export async function saveGatewayInboundMessage(
     if (owned && typeof replyTo?.id === 'string' && replyTo.id) {
       try { quotedRef = gatewayMessageRef(session, replyTo.id); } catch { /* no pepper: no Sanad work either */ }
     }
-    let erasureConvId: string | null = null;
-    if (control === 'gmail_disconnect' && existing?.convId) erasureConvId = existing.convId;
-    else if (control === 'erasure' || control === 'gmail_disconnect') {
-      // Missing production pepper must not prevent the control message itself from being saved.
-      try { erasureConvId = conversationIdFor('gateway', conversationId); } catch { /* skip revocation only */ }
-    }
-    const sanadConversation = erasureConvId
-      ? await tx.get(db.collection('sanad_conversations').doc(erasureConvId)) : null;
+    const isPrivate = protectedConversation({ sanad: existing ?? field });
+    const subjectId = isPrivate ? await recordProtectedInbound(db, tx, conversationId, session,
+      { ...convSnap.data(), ...commonConv }, tsMs, now.toMillis(), control === 'gmail_disconnect') : null;
     // Ordinary work only while the gate is on; control work whenever this is a protected chat's control message.
     const writesWork = (control !== null || (owned && gate.routing !== 'off')) && workRef !== null && inboundId !== null;
     const seq = writesWork ? (convSnap.data()?.sanadInputSeq ?? 0) + 1 : null;
@@ -362,14 +360,13 @@ export async function saveGatewayInboundMessage(
       id: stopPhone, phone: stopPhone, clientName: convSnap.data()?.clientName || null,
       optedOutAt: now, source: control === 'stop' ? 'sanad_stop' : 'gateway_campaign',
     }, { merge: true });
-    if (control === 'gmail_disconnect' && sanadConversation?.exists) tx.update(sanadConversation.ref, { gmailDisconnectPending: true });
-    if (control === 'erasure' && sanadConversation?.exists) tx.set(
-      db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(sanadConversation.data()!.subjectId),
+    if (control === 'erasure' && subjectId) tx.set(
+      db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(subjectId),
       { revoked: true, revokedAt: now.toDate(), reason: 'erasure' });
     const savedMessage: Record<string, unknown> = { ...messageData, ...(adContext ? { adContext } : {}) };
     if (quotedRef) savedMessage.quotedRef = quotedRef;
-    const isPrivate = protectedConversation({ sanad: existing ?? field });
     if (isPrivate) { savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending;
+      if (subjectId) savedMessage.sanadSubjectId = subjectId;
       if (isMediaMsg && !owned) savedMessage.sanadHandoffMedia = true;
       commonConv.lastMessage = SANAD_PRIVATE_PREVIEW;
     }
@@ -573,7 +570,11 @@ export async function saveGatewayPhoneOutbound(
     const isPrivate = protectedConversation(convSnap.data());
     if (isPrivate) {
       summary.lastMessage = SANAD_PRIVATE_PREVIEW;
-      if (isMediaMsg && !owned && !echo) savedMessage.sanadHandoffMedia = true;
+      if (isMediaMsg && !owned && !echo) {
+        const id = existing?.convId ?? conversationIdFor('gateway', conversationId);
+        const subject = (await tx.get(db.collection('sanad_conversations').doc(id))).data()?.subjectId;
+        if (subject) Object.assign(savedMessage, { sanadHandoffMedia: true, sanadSubjectId: subject });
+      }
       savedMessage.privacy = 'sanad';
       delete savedMessage.mediaPending;
       if (echo) Object.assign(savedMessage, { sentBy: 'sanad-system', sentByName: 'سند', automated: true });
@@ -705,6 +706,10 @@ export async function saveHistoricalGatewayMessage(
     const protectionStart = cSnap.data()?.sanad?.protectionStartedAtMs;
     if (protectedConversation(cSnap.data()) && typeof protectionStart === 'number' && tsMs >= protectionStart) {
       savedMessage.privacy = 'sanad'; delete savedMessage.mediaPending;
+      if (!outbound) {
+        const subject = await recordProtectedInbound(db, tx, conversationId, session, { ...cSnap.data(), ...identity }, tsMs, now.toMillis());
+        if (subject) savedMessage.sanadSubjectId = subject;
+      }
     }
     tx.set(msgRef, savedMessage);
     if (!cSnap.exists) {
@@ -917,7 +922,7 @@ export async function assignGatewayConversation(conversationId: string, brandId:
       });
     })();
   } catch (e) {
-    console.error('[gateway] assignGatewayConversation failed', conversationId, e);
+    console.error('[gateway] assignGatewayConversation failed', gatewayLogRef(conversationId), safeErrorDetail(e));
   }
 }
 
@@ -928,7 +933,7 @@ export async function updateGatewayMessageMedia(messageDocId: string, r2Url: str
       .doc(messageDocId)
       .update({ 'content.mediaUrl': r2Url, 'content.storedMediaUrl': r2Url, mediaPending: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp() });
   } catch (e) {
-    console.error('[gateway] updateGatewayMessageMedia failed', messageDocId, e);
+    console.error('[gateway] updateGatewayMessageMedia failed', gatewayLogRef(messageDocId), safeErrorDetail(e));
   }
 }
 

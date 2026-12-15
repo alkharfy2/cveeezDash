@@ -34,8 +34,8 @@ export function useSanadActivation(conversationId: string | undefined, channel: 
   useEffect(() => {
     let cancelled = false;
     if (!key) { setState(null); return; }
-    const params = new URLSearchParams({ conversationId: key, session: session ?? '', hasSanad: String(hasSanad) });
-    void apiFetch(`/api/sanad/gateway/activate?${params}`, { cache: 'no-store' })
+    const params = new URLSearchParams({ session: session ?? '', hasSanad: String(hasSanad) });
+    void apiFetch(`/api/sanad/gateway/activate?${params}`, { cache: 'no-store', headers: { 'X-Sanad-Conversation': key } })
       .then(async response => { const data = await response.json(); if (response.ok && !cancelled) setState({ key, data }); })
       .catch(() => { /* the row simply shows no activation button */ });
     return () => { cancelled = true; };

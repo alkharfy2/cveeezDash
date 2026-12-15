@@ -1,3 +1,4 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
 import { RecipientSuppressed } from '@/lib/gateway/suppression';
 import { protectedConversation } from '@/lib/gateway/privacy';
 import { storeHandoffBytes } from '@/lib/gateway/handoff-media';
@@ -6,6 +7,7 @@ import { canSeeConversation } from '@/lib/whatsapp/ownership';
 import { canAccessConversationBrand, conversationBrand } from '@/lib/whatsapp/brand-access';
 import { suppressionResponse } from '@/lib/gateway/suppression-http';
 import { brandFeatureGuard } from '@/lib/brands/feature-guard';
+import { can } from '@/lib/access/capabilities';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { requireOperator } from '@/lib/api-auth';
@@ -26,8 +28,9 @@ export const maxDuration = 30;
 //     → sends an EXISTING R2 item (media library) without re-uploading. mediaUrl MUST be our R2 url.
 // Same SECURITY anchor as /api/waha/send: session/destination/brand come from the conversation doc.
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireOperator(request, { checkRevoked: true });
   if (auth instanceof NextResponse) return auth;
+  if (!can(auth.access ?? auth, 'inbox.view')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const ct = request.headers.get('content-type') || '';
   let conversationId = '';
@@ -91,7 +94,7 @@ export async function POST(request: NextRequest) {
     });
     if (tooSoon) return NextResponse.json({ error: 'throttled', retry: true }, { status: 429 });
   } catch (e) {
-    console.error('[waha-send-media] throttle check failed', e); // fail-open: don't block sends on a throttle error
+    console.error('[waha-send-media] throttle check failed', safeErrorDetail(e)); // fail-open: don't block sends on a throttle error
   }
 
   // Authorization anchor: the conversation MUST already exist; derive everything from it.
@@ -100,7 +103,7 @@ export async function POST(request: NextRequest) {
   try {
     convSnap = await convRef.get();
   } catch (e) {
-    console.error('[waha-send-media] conversation lookup failed', e);
+    console.error('[waha-send-media] conversation lookup failed', safeErrorDetail(e));
     return NextResponse.json(
       { error: toOperatorErrorMessage(e, 'تعذّر قراءة المحادثة — حاول تاني') },
       { status: 503 },
@@ -138,7 +141,7 @@ export async function POST(request: NextRequest) {
       if (isAlreadyExistsError(e)) {
         return NextResponse.json({ ok: true, duplicate: true });
       }
-      console.error('[waha-send-media] idempotency lock failed — refusing to send', e);
+      console.error('[waha-send-media] idempotency lock failed — refusing to send', safeErrorDetail(e));
       return NextResponse.json(
         { error: toOperatorErrorMessage(e, 'تعذّر تأمين الإرسال — حاول تاني') },
         { status: 503 },
@@ -180,7 +183,7 @@ export async function POST(request: NextRequest) {
       );
       url = `${R2_PUBLIC_URL}/${key}`;
     } catch (e) {
-      console.error('[waha-send-media] R2 upload failed', e);
+      console.error('[waha-send-media] R2 upload failed', safeErrorDetail(e));
       return NextResponse.json({ error: 'upload failed' }, { status: 502 });
     }
   }
@@ -196,7 +199,7 @@ export async function POST(request: NextRequest) {
     const unusable = isSessionUnusableError(e);
     const live = unusable ? await findLiveSessionForLabel(conv.channelNumberDisplay, session) : null;
     if (!live) {
-      console.error('[waha-send-media] send failed', e);
+      console.error('[waha-send-media] send failed', safeErrorDetail(e));
       // الرقم نفسه خرج/واقع: قول ده بالاسم بدل «send failed» — زي مسار النص بالظبط.
       if (unusable) {
         return NextResponse.json(
@@ -212,7 +215,7 @@ export async function POST(request: NextRequest) {
       sentSession = live;
     } catch (e2) {
       if (e2 instanceof RecipientSuppressed) return NextResponse.json({ error: e2.message, code: e2.code }, { status: 409 });
-      console.error('[waha-send-media] retry on live session failed', e2);
+      console.error('[waha-send-media] retry on live session failed', safeErrorDetail(e2));
       return NextResponse.json({ error: describeMediaSendFailure(conv.channelNumberDisplay, live, e2) }, { status: 502 });
     }
   }
@@ -237,7 +240,7 @@ export async function POST(request: NextRequest) {
       mimeType: mime,
     });
   } catch (e) {
-    console.error('[waha-send-media] outbound save failed (message already sent)', e);
+    console.error('[waha-send-media] outbound save failed (message already sent)', safeErrorDetail(e));
   }
 
   return NextResponse.json({ ok: true, messageId, mediaUrl: url });

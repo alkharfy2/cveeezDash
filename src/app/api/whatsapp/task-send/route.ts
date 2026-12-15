@@ -1,5 +1,7 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
 import { RecipientSuppressed } from '@/lib/gateway/suppression';
 import { suppressionResponse } from '@/lib/gateway/suppression-http';
+import { can } from '@/lib/access/capabilities';
 import { NextRequest, NextResponse } from 'next/server';
 import { isValidRecipient } from '@/lib/whatsapp/identity';
 import { requireTaskActorOrSecret } from '@/lib/api-auth';
@@ -27,7 +29,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'taskId, conversationId, text مطلوبة' }, { status: 400 });
   }
 
-  const actor = await requireTaskActorOrSecret(request, taskId);
+  const actor = await requireTaskActorOrSecret(request, taskId, { checkRevoked: conversationId.includes('__') });
   if (actor instanceof NextResponse) return actor;
 
   // Abuse guard — cap per-user send rate (protects the WA number).
@@ -37,6 +39,10 @@ export async function POST(request: NextRequest) {
   // Gateway (WAHA) threads carry a compound `session__phone` id + live in their own
   // collection; self-detect the transport from the id.
   const isGateway = conversationId.includes('__');
+  // Staff need the inbox capability; the task's own designer is scoped by the task and keeps its
+  // task-page reply window (ScopedConversation), which never needed the inbox.
+  if (isGateway && can({ role: actor.role }, 'inbox.view') && !can(actor.access ?? actor, 'inbox.view'))
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const convCollection = isGateway ? 'gateway_conversations' : 'whatsapp_conversations';
 
   const db = getAdminDb();
@@ -76,7 +82,7 @@ export async function POST(request: NextRequest) {
       messageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId }, session, phone, text);
     } catch (error) {
       if (error instanceof RecipientSuppressed) return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
-      console.error('[task-send] gateway send error', error);
+      console.error('[task-send] gateway send error', safeErrorDetail(error));
       return NextResponse.json({ error: 'send failed' }, { status: 502 });
     }
     try {
@@ -92,7 +98,7 @@ export async function POST(request: NextRequest) {
         sentByName: actor.name,
       });
     } catch (mirrorErr) {
-      console.error('[task-send] gateway mirror save failed (message already sent)', mirrorErr);
+      console.error('[task-send] gateway mirror save failed (message already sent)', safeErrorDetail(mirrorErr));
     }
     return NextResponse.json({ success: true, messageId });
   }
@@ -126,7 +132,7 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ success: true, messageId: waMessageId });
   } catch (error) {
-    console.error('[task-send] error', error);
+    console.error('[task-send] error', safeErrorDetail(error));
     const message = error instanceof Error ? error.message : 'خطأ غير معروف';
     return NextResponse.json({ error: message }, { status: 500 });
   }

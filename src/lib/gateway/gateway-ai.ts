@@ -1,3 +1,5 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
+import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { sendCustomerWahaText } from './customer-send';
 import { generateBrandReply } from '../brands/brand-ai';
 import { hasBuiltInBrain } from '../brands/knowledge';
@@ -287,7 +289,7 @@ export async function generateAndSaveGatewaySuggestion(
         conversation: convData || {},
       });
       if (!decision.allowed) {
-        console.log(`[gateway-autosend] holding as suggestion for ${conversationId}: ${decision.reason}`);
+        console.log(`[gateway-autosend] holding as suggestion for ${gatewayLogRef(conversationId)}: ${decision.reason}`);
         return;
       }
 
@@ -299,14 +301,14 @@ export async function generateAndSaveGatewaySuggestion(
       const customerPhone = (convData?.clientPhone as string | undefined) || '';
       const address = gatewaySendAddress(convData as { clientPhone?: string | null; clientLid?: string | null });
       if (!address) {
-        console.warn(`[gateway-autosend] no phone/lid on ${conversationId} — cannot auto-send`);
+        console.warn(`[gateway-autosend] no phone/lid on ${gatewayLogRef(conversationId)} — cannot auto-send`);
         return;
       }
 
       // Generation takes seconds; a moderator reply / opt-out / pause in that window must win.
       const fresh = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data() ?? convData ?? {};
       if (fresh.escalated === true || fresh.aiPaused === true || isSanadAiBlocked(fresh)) {
-        console.log(`[gateway-autosend] ${conversationId} is escalated/paused/opted-out — suggestion only`);
+        console.log(`[gateway-autosend] ${gatewayLogRef(conversationId)} is escalated/paused/opted-out — suggestion only`);
         return;
       }
       // The draft answers the customer's last message; anything sent after it (a moderator from the dashboard or the
@@ -315,7 +317,7 @@ export async function generateAndSaveGatewaySuggestion(
         const latest = opts?.afterSanadHandoff ? await getDb().collection(MSG_COLLECTION)
           .where('conversationId', '==', conversationId).orderBy('timestamp', 'desc').limit(1).get() : null;
         if (latest?.docs[0]?.data().sentBy !== 'sanad-system') {
-          console.log(`[gateway-autosend] ${conversationId} was answered during generation — suggestion only`);
+          console.log(`[gateway-autosend] ${gatewayLogRef(conversationId)} was answered during generation — suggestion only`);
           return;
         }
       }
@@ -331,7 +333,7 @@ export async function generateAndSaveGatewaySuggestion(
         providerMessageId = await sendCustomerWahaText({ collection: CONV_COLLECTION, conversationId }, channelNumberId, address, result.reply);
       } catch (sendErr) {
         await recordGatewayAutoSendFailure(channelNumberId, 'ai');
-        console.error(`[gateway-autosend] send failed on ${channelNumberId}:`, sendErr);
+        console.error(`[gateway-autosend] send failed on ${channelNumberId}:`, safeErrorDetail(sendErr));
         return;
       }
 
@@ -348,11 +350,11 @@ export async function generateAndSaveGatewaySuggestion(
         sentByName: 'AI',
       });
       await recordGatewayAutoSend(channelNumberId, conversationId);
-      console.log(`[gateway-autosend] auto-sent on ${channelNumberId} for ${conversationId}`);
+      console.log(`[gateway-autosend] auto-sent on ${channelNumberId} for ${gatewayLogRef(conversationId)}`);
     } catch (autoErr) {
-      console.error('[gateway-autosend] auto-send path failed (non-fatal):', autoErr);
+      console.error('[gateway-autosend] auto-send path failed (non-fatal):', safeErrorDetail(autoErr));
     }
   } catch (err) {
-    console.error('[gateway-ai] suggestion generation failed (non-fatal):', err);
+    console.error('[gateway-ai] suggestion generation failed (non-fatal):', safeErrorDetail(err));
   }
 }

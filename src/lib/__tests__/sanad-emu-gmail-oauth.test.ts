@@ -49,6 +49,7 @@ async function fixture(db: Firestore, google: FakeGoogle) {
       paid: { activationId: `a${serial}`, by: 'staff', atMs: nowMs - 1000 },
       applyConsent: { version: 'test', decision: 'granted' as const, atMs: nowMs - 1000, inboundId: `p${serial}`, reply: '1' }, ...patch };
     await db.doc(`sanad_conversations/${convId}`).update({ state });
+    await db.doc(`sanad_subscriptions/${convId}`).set({ status: 'active', endsAtMs: nowMs + 86_400_000 });
     return convId;
   }
   const tokenOf = (url: string) => url.split('/connect/')[1];
@@ -181,6 +182,20 @@ async function main() {
     assert.equal(r.result, 'scope');
     assert.equal(f.google.grants.get('300')?.revoked, false, 'never revoke the grant behind the live connection');
     assert.equal((await readGmailToken(f.db, convId))?.status, 'connected');
+  });
+
+  await scenario('subscription ends during Google exchange before publication', async f => {
+    const id = await f.customer(), b = await f.begin(id);
+    const fetch = f.config.fetchImpl;
+    f.config.fetchImpl = async (url, init) => {
+      const response = await fetch(url, init);
+      if (String(url) === f.config.endpoints.token) await f.db.doc(`sanad_subscriptions/${id}`).update({ status: 'ended' });
+      return response;
+    };
+    const code = f.google.issueCode({ challenge: b.challenge, sub: '432' });
+    assert.notEqual((await f.finish(b.state, b.start.cookie, code)).result, 'connected');
+    assert.equal(await readGmailToken(f.db, id), null);
+    assert.equal(f.google.grants.get('432')?.revoked, true);
   });
 
   await scenario('reconnect: same Google account keeps its grant; a different account revokes the old one', async f => {

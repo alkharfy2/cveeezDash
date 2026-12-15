@@ -218,7 +218,7 @@ export async function requireOperatorOrSecret(request: Request): Promise<Operato
  * designer legitimately triggers on their task (e.g. submit-to-review alert).
  * Order: internal/cron secret → operator → the task's assigned designer.
  */
-export async function requireTaskActorOrSecret(request: Request, taskId: string): Promise<Operator | NextResponse> {
+export async function requireTaskActorOrSecret(request: Request, taskId: string, options: { checkRevoked?: boolean } = {}): Promise<Operator | NextResponse> {
   const internalSecret = (process.env.INTERNAL_API_SECRET || '').trim();
   const cronSecret = process.env.CRON_SECRET;
   const headerSecret =
@@ -235,7 +235,7 @@ export async function requireTaskActorOrSecret(request: Request, taskId: string)
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
   if (!token) return retryableUnauthorized('unauthorized');
 
-  const decoded = await getAdminAuth().verifyIdToken(token).catch(() => null);
+  const decoded = await verifyGuardToken(token, options.checkRevoked === true).catch(() => null);
   if (!decoded?.uid) return retryableUnauthorized('invalid_token');
 
   const data = await loadUserDoc(decoded.uid);

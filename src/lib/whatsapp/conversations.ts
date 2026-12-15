@@ -1,3 +1,4 @@
+import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { assignConversation } from './assign';
 import { assignmentLogFields, type AssignmentReason } from './assignment-log';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -338,7 +339,7 @@ export async function lockConversationOwnership(params: {
   // الحقيقية عمرها ما اتقفلت، الشارة فضلت «جديد»، وفي المجموعة صف زبالة.
   const snap = await ref.get();
   if (!snap.exists) {
-    console.error(`[lockOwnership] المحادثة ${params.conversationId} مش موجودة في ${col} — مفيش قفل`);
+    console.error(`[lockOwnership] المحادثة ${gatewayLogRef(params.conversationId)} مش موجودة في ${col} — مفيش قفل`);
     return { locked: false, reason: 'no-conversation' };
   }
 

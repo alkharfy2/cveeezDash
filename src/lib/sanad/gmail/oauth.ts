@@ -142,6 +142,8 @@ async function eligibility(db: Firestore, tx: Transaction, ownerId: string, turn
   if (kind !== 'customer') return { ok: false, reason: 'invalid_owner' };
   const conv = (await tx.get(db.doc(`sanad_conversations/${ownerId}`))).data() as Conversation | undefined;
   if (!conv || erasureActive(conv.state, conv.purge) || !validSubjectKey(conv.subjectId) || conv.revokedSubjects.includes(conv.subjectId)) return { ok: false, reason: 'no_conversation' };
+  const sub = (await tx.get(db.doc(`sanad_subscriptions/${ownerId}`))).data();
+  if (sub?.status !== 'active' || !(sub.endsAtMs > nowMs) || sub.expiredAtMs != null) return { ok: false, reason: 'inactive' };
   const skip = gmailConnectSkipReason(conv.state);
   if (skip) return { ok: false, reason: skip };
   if (conv.state.applyConsent?.decision !== 'granted') {
@@ -250,6 +252,7 @@ export async function completeConnect(db: Firestore, q: {
   state: string | null; code: string | null; error: string | null; cookie: string | null;
 }, opts: { env?: Env; nowMs: number; config: GmailConfig }): Promise<ConnectOutcome> {
   const env = opts.env ?? process.env, now = opts.nowMs, { config } = opts;
+  const started = Date.now();
   if (!q.state || !RANDOM_43.test(q.state) || !q.cookie || !RANDOM_43.test(q.cookie)) return { result: 'invalid' };
   const stateHash = sha256(q.state), stateRef = db.doc(`${OAUTH.states}/${stateHash}`), cookieHash = Buffer.from(sha256(q.cookie), 'hex');
   // Single use: the state is spent before anything is exchanged, whatever happens next. The link is claimed for this
@@ -304,7 +307,8 @@ export async function completeConnect(db: Firestore, q: {
     reviewerBusy = false;
     const link = (await tx.get(linkRef)).data() as ConnectLink | undefined;
     const current = (await tx.get(tokenRef)).data() as GmailToken | undefined;
-    const [runtime, eligible] = [await runtimeOk(db, tx, env), await eligibility(db, tx, s.ownerId, undefined, now)];
+    const publishAt = now + Math.max(0, Date.now() - started);
+    const [runtime, eligible] = [await runtimeOk(db, tx, env), await eligibility(db, tx, s.ownerId, undefined, publishAt)];
     if (!linkLive(link, now) || link.completing?.stateHash !== stateHash || !runtime || !eligible.ok
       || eligible.subjectId !== link.subjectId) return null;
     if (s.kind === 'reviewer') {
@@ -420,13 +424,19 @@ export async function markDisconnected(db: Firestore, ownerId: string, opts: { g
  * Revoke at Google, then keep only hashed proof (K4). If KMS or Google can't be reached the
  * ciphertext is kept as `revoke_pending` and `retryPendingRevokes` finishes it later.
  */
-export async function revokeGmail(db: Firestore, ownerId: string, opts: { config: GmailConfig; nowMs: number; reason: string }): Promise<'revoked' | 'pending' | 'none'> {
+export async function revokeGmail(db: Firestore, ownerId: string, opts: { config: GmailConfig; nowMs: number; reason: string;
+  expected?: Pick<GmailToken, 'generation' | 'subjectId' | 'status'> }): Promise<'revoked' | 'pending' | 'none'> {
   const ref = db.doc(`${OAUTH.tokens}/${ownerId}`);
   const t = (await ref.get()).data() as GmailToken | undefined;
   if (!t || t.status === 'revoked') return 'none';
+  const expected = opts.expected;
+  const matches = (grant?: GmailToken) => !expected || !!grant && grant.generation === expected.generation
+    && grant.subjectId === expected.subjectId && grant.status === expected.status;
+  if (!matches(t)) return 'none';
   let atGoogle = true, revokedAtGoogle = false;
   // Another owner (e.g. a staff smoke test) using the same Google account shares the grant: drop only our copy.
   if (t.sealed && !(await grantInUse(db, t.subHash, ownerId))) {
+    if (expected && !matches((await ref.get()).data() as GmailToken | undefined)) return 'none';
     let refresh: string | null = null;
     try { refresh = await openSecret(opts.config.kek, t.sealed, tokenAad('gmail_refresh', ownerId)); }
     catch (error) {
@@ -434,11 +444,12 @@ export async function revokeGmail(db: Firestore, ownerId: string, opts: { config
       if ((error as { code?: string }).code === 'kms_unavailable') atGoogle = false;
       else sanadLog.warn('gmail:oauth', 'revoke_unopenable_token');
     }
+    if (expected && !matches((await ref.get()).data() as GmailToken | undefined)) return 'none';
     if (refresh) revokedAtGoogle = atGoogle = await revokeAtGoogle(opts.config, refresh);
   }
   return db.runTransaction(async tx => {
     const cur = (await tx.get(ref)).data() as GmailToken | undefined;
-    if (!cur || cur.status === 'revoked') return 'none' as const;
+    if (!cur || cur.status === 'revoked' || !matches(cur)) return 'none' as const;
     if (!atGoogle) {
       if (cur.generation === t.generation) tx.update(ref, { status: 'revoke_pending', updatedAtMs: opts.nowMs, reason: opts.reason });
       return 'pending' as const;
@@ -474,10 +485,15 @@ export async function endGmailForErasure(db: Firestore, ownerId: string, subject
   }
   const t = await readGmailToken(db, ownerId);
   if (!t || t.status === 'revoked' || (t.subjectId != null && !subjects.includes(t.subjectId))) return 'none';
-  if (opts.config) return revokeGmail(db, ownerId, { config: opts.config, nowMs: opts.nowMs, reason: 'erasure' });
-  await db.doc(`${OAUTH.tokens}/${ownerId}`).update({ status: 'revoked', sealed: null, email: null,
-    updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: 'erasure_no_config', reconnectPending: false });
-  return 'revoked';
+  if (opts.config) return revokeGmail(db, ownerId, { config: opts.config, nowMs: opts.nowMs, reason: 'erasure', expected: t });
+  return db.runTransaction(async tx => {
+    const ref = db.doc(`${OAUTH.tokens}/${ownerId}`);
+    const current = (await tx.get(ref)).data();
+    if (!current || current.generation !== t.generation || current.subjectId !== t.subjectId || current.status !== t.status) return 'none';
+    tx.update(ref, { status: 'revoked', sealed: null, email: null, updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs,
+      reason: 'erasure_no_config', reconnectPending: false });
+    return 'revoked';
+  });
 }
 
 /** Expired connect links and states carry no token; they are deleted a day after expiry. */
@@ -498,7 +514,9 @@ export async function retryPendingRevokes(db: Firestore, opts: { config: GmailCo
   const rows = await db.collection(OAUTH.tokens).where('status', '==', 'revoke_pending').limit(opts.limit ?? 20).get();
   let done = 0;
   for (const row of rows.docs) {
-    if (await revokeGmail(db, row.id, { config: opts.config, nowMs: opts.nowMs, reason: (row.data() as GmailToken).reason ?? 'retry' }) === 'revoked') done++;
+    const grant = row.data() as GmailToken;
+    if (await revokeGmail(db, row.id, { config: opts.config, nowMs: opts.nowMs, reason: grant.reason ?? 'retry',
+      expected: { generation: grant.generation, subjectId: grant.subjectId, status: 'revoke_pending' } }) === 'revoked') done++;
   }
   const retired = await db.collection(OAUTH.retired).limit(opts.limit ?? 20).get();
   for (const row of retired.docs) if (await revokeRetired(db, opts.config, row.id)) done++;

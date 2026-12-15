@@ -1,3 +1,4 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -83,7 +84,7 @@ export async function POST(request: NextRequest) {
   try {
     raw = await wahaFetchChatMessages(session, chatId, limit, FETCH_TIMEOUT_MS);
   } catch (e) {
-    console.error('[waha-import] fetch failed', e);
+    console.error('[waha-import] fetch failed', safeErrorDetail(e));
     return NextResponse.json({ error: 'تعذّر جلب المحادثة من واتساب' }, { status: 502 });
   }
 

@@ -54,7 +54,7 @@ export async function purgeOutbox(db: Firestore, convId: string, requestMs: numb
 
 /** Keep message ids as deletion tombstones: both live delivery and history sync dedupe on existence. */
 async function purgeGateway(db: Firestore, convId: string, gatewayConversationId: string,
-  reason: PurgeReason, requestMs: number | null): Promise<number> {
+  reason: PurgeReason, requestMs: number | null, nextSubject?: string): Promise<number> {
   let count = 0;
   let messages = db.collection('gateway_messages').where('conversationId', '==', gatewayConversationId)
     .where('privacy', '==', 'sanad').limit(200);
@@ -65,7 +65,7 @@ async function purgeGateway(db: Firestore, convId: string, gatewayConversationId
     let updates = 0;
     for (const message of snap.docs) {
       const data = message.data();
-      if (data.content?.purged === true) continue;
+      if (data.content?.purged === true || (nextSubject && data.sanadSubjectId === nextSubject)) continue;
       if (reason === 'erasure' && !(data.timestamp?.toMillis() <= requestMs!)) continue;
       batch.update(message.ref, { content: { purged: true }, purgedAt: FieldValue.serverTimestamp(),
         purgeReason: reason, sanadFileId: FieldValue.delete(), 'metadata.profileName': FieldValue.delete() });
@@ -123,11 +123,26 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
   try {
     const doc = lease.doc;
     // Recheck under the lease: the candidate query may have raced a new inbound or activation.
-    const sub = reason === 'retention' ? (await db.collection('sanad_subscriptions').doc(convId).get()).data() : null;
-    const entitled = sub?.status === 'active' && sub.endsAtMs > nowMs && sub.expiredAtMs == null;
-    if (reason === 'retention' && (entitled || doc.purge !== null
-      || typeof doc.state.lastGenuineInboundMs !== 'number'
-      || doc.state.lastGenuineInboundMs > nowMs - RETENTION_DAYS * DAY_MS)) return result;
+    const nextSubject = reason === 'retention' ? newSubjectId() : undefined;
+    if (nextSubject) {
+      // Webhooks do not take the turn lease. Rotate atomically with the final check so a
+      // later inbound belongs to the next subject even during a long blob sweep.
+      const rotated = await db.runTransaction(async tx => {
+        const ref = conversationRef(db, convId);
+        const live = (await tx.get(ref)).data();
+        const sub = (await tx.get(db.collection('sanad_subscriptions').doc(convId))).data();
+        const last = live?.state?.lastGenuineInboundMs;
+        if (!live || live.lease?.owner !== owner || live.subjectId !== doc.subjectId || live.purge != null
+          || typeof last !== 'number' || last > nowMs - RETENTION_DAYS * DAY_MS
+          || (sub?.status === 'active' && sub.endsAtMs > nowMs && sub.expiredAtMs == null)) return false;
+        tx.update(ref, { subjectId: nextSubject, revokedSubjects: [...doc.revokedSubjects, doc.subjectId],
+          state: { ...initialFunnelState({ nowMs, synthetic: doc.state.synthetic }), preview: doc.state.preview,
+            erasureRequestedAtMs: live.state.erasureRequestedAtMs ?? null, freshStartAtMs: live.state.freshStartAtMs ?? null,
+            lastGenuineInboundMs: last } });
+        return true;
+      });
+      if (!rotated) return result;
+    }
     const requestMs = doc.purge?.dueAtMs ?? doc.state.erasureRequestedAtMs;
     if (reason === 'erasure' && (!doc.revokedSubjects.length || requestMs === null || requestMs > nowMs)) return result;
     const subjects = reason === 'retention' ? [doc.subjectId, ...doc.revokedSubjects] : doc.revokedSubjects;
@@ -204,15 +219,14 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
       await batch.commit();
       handoffs = handoffs.startAfter(snap.docs[snap.docs.length - 1]);
     }
-    if (doc.gateway) result.gatewayMessages = await purgeGateway(db, convId, doc.gateway.conversationId, reason, requestMs);
+    if (doc.gateway) result.gatewayMessages = await purgeGateway(db, convId, doc.gateway.conversationId, reason, requestMs, nextSubject);
     // Consents, funnel events and hashed-number preview claims deliberately survive.
     await db.runTransaction(async tx => {
-      if ((await tx.get(ref)).data()?.lease?.owner !== owner) throw new StaleFunnelLease();
+      const current = (await tx.get(ref)).data();
+      if (current?.lease?.owner !== owner) throw new StaleFunnelLease();
       tx.update(ref, { revokedSubjects: [], purge: null, purgedAtMs: nowMs, purgeReason: reason,
-        ...(reason === 'retention' ? {
-          state: { ...initialFunnelState({ nowMs, synthetic: doc.state.synthetic }), preview: doc.state.preview },
-          subjectId: newSubjectId(),
-        } : {}),
+        ...(reason === 'retention' && current.state.lastGenuineInboundMs === doc.state.lastGenuineInboundMs
+          ? { 'state.lastGenuineInboundMs': null } : {}),
       });
     });
     result.purged = true;

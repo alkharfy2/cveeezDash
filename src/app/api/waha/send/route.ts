@@ -1,5 +1,8 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
+import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { RecipientSuppressed } from '@/lib/gateway/suppression';
 import { suppressionResponse } from '@/lib/gateway/suppression-http';
+import { can } from '@/lib/access/capabilities';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -24,8 +27,9 @@ export const maxDuration = 30; // WAHA seen+typing+send can take a few seconds (
 // EXISTING gateway_conversations doc — NOT from client input — so an operator cannot craft an
 // arbitrary `${session}__${phone}` to impersonate another brand's number or originate spam.
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireOperator(request, { checkRevoked: true });
   if (auth instanceof NextResponse) return auth;
+  if (!can(auth.access ?? auth, 'inbox.view')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   let body: { conversationId?: string; content?: { text?: string }; idempotencyKey?: string };
   try {
@@ -49,7 +53,7 @@ export async function POST(request: NextRequest) {
   } catch (e) {
     // Uncaught, this threw the whole handler into a non-JSON 500, so the inbox fell back to its
     // generic "الرسالة لم تُرسل" and a quota outage looked identical to a bad conversation id.
-    console.error('[waha-send] conversation lookup failed', e);
+    console.error('[waha-send] conversation lookup failed', safeErrorDetail(e));
     return NextResponse.json(
       { error: toOperatorErrorMessage(e, 'تعذّر قراءة المحادثة — حاول تاني') },
       { status: 503 },
@@ -85,7 +89,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'مينفعش نبعت رسالة — الإرسال من سند موقوف للأمان' }, { status: 409 });
       }
     } catch (e) {
-      console.error('[waha-send] Sanad safety lookup failed', e);
+      console.error('[waha-send] Sanad safety lookup failed', safeErrorDetail(e));
       return NextResponse.json(
         { error: toOperatorErrorMessage(e, 'تعذّر التحقق من أمان الإرسال — حاول تاني') },
         { status: 503 },
@@ -121,7 +125,7 @@ export async function POST(request: NextRequest) {
       if (isAlreadyExistsError(e)) {
         return NextResponse.json({ ok: true, duplicate: true });
       }
-      console.error('[waha-send] idempotency lock failed — refusing to send', e);
+      console.error('[waha-send] idempotency lock failed — refusing to send', safeErrorDetail(e));
       return NextResponse.json(
         { error: toOperatorErrorMessage(e, 'تعذّر تأمين الإرسال — حاول تاني') },
         { status: 503 },
@@ -150,24 +154,24 @@ export async function POST(request: NextRequest) {
     if (isSessionUnusableError(e)) {
       const live = await findLiveSessionForLabel(conv.channelNumberDisplay, session);
       if (live) {
-        console.warn(`[waha-send] ${session} مش نافعة — إعادة المحاولة على ${live} (رقم ${conv.channelNumberDisplay})`);
+        console.warn(`[waha-send] ${session} مش نافعة — إعادة المحاولة على ${live} (رقم ${gatewayLogRef(conversationId)})`);
         try {
           messageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId }, live, address, text);
           sentSession = live;
         } catch (e2) {
           if (e2 instanceof RecipientSuppressed) return NextResponse.json({ error: e2.message, code: e2.code }, { status: 409 });
-          console.error('[waha-send] retry on live session failed', e2);
+          console.error('[waha-send] retry on live session failed', safeErrorDetail(e2));
           return NextResponse.json({ error: 'send failed' }, { status: 502 });
         }
       } else {
-        console.error('[waha-send] send failed', e);
+        console.error('[waha-send] send failed', safeErrorDetail(e));
         return NextResponse.json(
           { error: describeUnusableSession(conv.channelNumberDisplay, session, e), code: 'session_unusable' },
           { status: 409 },
         );
       }
     } else {
-      console.error('[waha-send] send failed', e);
+      console.error('[waha-send] send failed', safeErrorDetail(e));
       return NextResponse.json({ error: 'send failed' }, { status: 502 });
     }
   }
@@ -189,7 +193,7 @@ export async function POST(request: NextRequest) {
     });
   } catch (e) {
     // The message WAS sent on WhatsApp; only the local mirror failed — report success, log the miss.
-    console.error('[waha-send] outbound save failed (message already sent)', e);
+    console.error('[waha-send] outbound save failed (message already sent)', safeErrorDetail(e));
   }
 
   return NextResponse.json({ ok: true, messageId });

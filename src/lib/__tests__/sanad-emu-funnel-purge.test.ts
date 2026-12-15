@@ -290,11 +290,15 @@ async function main() {
     await db.doc(`sanad_subscriptions/${gatewayPaid.convId}`).set({ status: 'active', endsAtMs: NOW + DAY, expiredAtMs: null });
     const gatewayPaidBefore = (await gatewayPaid.ref.get()).data();
     // The same fenced lease protects gateway data as simulator data.
+    await gatewayOld.ref.update({ 'state.erasureRequestedAtMs': NOW - 100 * DAY, 'state.freshStartAtMs': NOW - 99 * DAY });
     await acquireLease(db, gatewayOld.convId, 'gateway-inflight', NOW);
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, skippedBusy: 1 });
     assert.deepEqual((await gatewayOld.messages[0].ref.get()).data(), gatewayOld.messages[0].data);
     await releaseLease(db, gatewayOld.convId, 'gateway-inflight');
     assert.deepEqual(await runSanadPurge({ db, blobStore }, NOW), { ...zeros, retention: 1, gatewayMessages: 203 });
+    const retained = (await gatewayOld.ref.get()).data()!.state;
+    assert.equal(retained.erasureRequestedAtMs, NOW - 100 * DAY);
+    assert.equal(retained.freshStartAtMs, NOW - 99 * DAY);
     for (const message of gatewayOld.messages) await assertTombstone(message, 'retention');
     await assertNoteTombstones(gatewayOld, 'retention');
     assert.deepEqual((await gatewayOld.publicRef.get()).data(), gatewayOld.publicData);

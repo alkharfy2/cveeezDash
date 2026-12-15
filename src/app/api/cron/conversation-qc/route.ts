@@ -1,3 +1,5 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
+import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldPath, Timestamp, type Firestore, type Query } from 'firebase-admin/firestore';
@@ -129,7 +131,7 @@ export async function GET(req: NextRequest) {
         // Storage failures stay in the durable queue; they do not get a fake grade.
         await jobSnapshot.ref.update({ sourceRevision: revision, attempts: job.attempts + 1,
           retryAt: Timestamp.fromMillis(Date.now() + reviewRetryDelay(job.attempts + 1)), lastError: 'evidence_load_failed' });
-        failed++; console.error('[conversation-review] evidence load failed', job.channel, job.conversationId, error);
+        failed++; console.error('[conversation-review] evidence load failed', job.channel, gatewayLogRef(job.conversationId), safeErrorDetail(error));
         continue;
       }
       const published = await db.runTransaction(async tx => {
@@ -171,7 +173,7 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({ ok: true, discovered: unique.size, queued, processed, scored, classified, failed, stale });
   } catch (error) {
-    console.error('[conversation-review] worker failed', error);
+    console.error('[conversation-review] worker failed', safeErrorDetail(error));
     return NextResponse.json({ error: 'conversation_review_worker_failed' }, { status: 500 });
   } finally {
     if (state) await db.runTransaction(async tx => {
