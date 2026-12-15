@@ -54,7 +54,10 @@ export interface NormalizedPosting {
   skills: SanadSkillId[];
 }
 
-function hostOf(url: string | null | undefined): string | null {
+// Only explicit client wording makes a named intermediary's description employer evidence.
+export const HIRING_CLIENT = /(?:^| )(?:hiring for|on behalf of|لصالح|لشركه)(?: |$)/u;
+
+export function hostOf(url: string | null | undefined): string | null {
   if (!url) return null;
   try {
     const h = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
@@ -80,7 +83,18 @@ const NOT_APPLY_WORDS = ['press', 'media', 'enquiries', 'enquiry', 'inquiries', 
 const padNorm = (s: string) => ` ${normalizeText(s).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
 const hasAny = (padded: string, words: readonly string[]) => words.some((w) => padded.includes(` ${w} `));
 
-export function applyContextOf(text: string, email: string): 'positive' | 'negative' | 'none' {
+// A prohibition overrides even a strong CV keyword or an otherwise approvable inbox.
+export function prohibitsEmail(text: string): boolean {
+  const words = padNorm(text);
+  // A bare «do not apply» / «لا تتقدم» usually qualifies the candidate («… if you lack 3 years»), not the channel.
+  const english = / (?:do ?not|don ?t|do nt|never|no) (?:please )?(?:send|snd|sent|sendd|sned|e ?mails?|mail|submit|cvs?) | (?:do ?not|don ?t|do nt|never) apply (?:via|by|through|to|at|on) (?:e ?mail|this (?:e ?mail|address|mail)) /u;
+  const arabic = / (?:ما? ?ت(?:بعت|بعث|رسل)و?ش|لا ?(?:ترسل|تبعت|تبعث|يرسل)(?:وا|ي)?|(?:ممنوع|عدم|يمنع) (?:ال)?(?:ارسال|بعث)) /u;
+  const siteOnly = / (?:web ?site|webiste|wesbite|portal|online|careers page) only | only (?:via |through |on |at )?(?:our |the )?(?:web ?site|portal|online) | (?:ال)?موقع(?:نا)? (?:الالكتروني )?(?:فقط|بس|حصرا) /u;
+  return english.test(words) || arabic.test(words) || siteOnly.test(words);
+}
+
+export function applyContextOf(text: string, email: string, title = ''): 'positive' | 'negative' | 'none' {
+  if (prohibitsEmail(title + '\n' + text)) return 'negative';
   const at = text.toLowerCase().indexOf(email.toLowerCase());
   if (at < 0) return 'none';
   const windowRaw = text.slice(Math.max(0, at - 160), at);
@@ -156,7 +170,7 @@ export function normalizePosting(raw: RawPosting): NormalizedPosting {
     deobfuscated: deob.applied,
     applyUrl,
     sameDomainJobPage,
-    applyContext: recipient.applyEmail ? applyContextOf(deob.text, recipient.applyEmail) : 'none',
+    applyContext: recipient.applyEmail ? applyContextOf(deob.text, recipient.applyEmail, raw.title) : 'none',
     titleSeniority: titleSeniority(raw.title),
     textKey: createHash('sha256').update(normalizeKeyText(raw.description)).digest('hex').slice(0, 16),
     publisher: raw.publisher,

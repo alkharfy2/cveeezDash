@@ -340,7 +340,8 @@ export async function saveGatewayInboundMessage(
       try { quotedRef = gatewayMessageRef(session, replyTo.id); } catch { /* no pepper: no Sanad work either */ }
     }
     let erasureConvId: string | null = null;
-    if (control === 'erasure') {
+    if (control === 'gmail_disconnect' && existing?.convId) erasureConvId = existing.convId;
+    else if (control === 'erasure' || control === 'gmail_disconnect') {
       // Missing production pepper must not prevent the control message itself from being saved.
       try { erasureConvId = conversationIdFor('gateway', conversationId); } catch { /* skip revocation only */ }
     }
@@ -361,6 +362,7 @@ export async function saveGatewayInboundMessage(
       id: stopPhone, phone: stopPhone, clientName: convSnap.data()?.clientName || null,
       optedOutAt: now, source: control === 'stop' ? 'sanad_stop' : 'gateway_campaign',
     }, { merge: true });
+    if (control === 'gmail_disconnect' && sanadConversation?.exists) tx.update(sanadConversation.ref, { gmailDisconnectPending: true });
     if (control === 'erasure' && sanadConversation?.exists) tx.set(
       db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(sanadConversation.data()!.subjectId),
       { revoked: true, revokedAt: now.toDate(), reason: 'erasure' });

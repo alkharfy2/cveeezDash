@@ -7,6 +7,7 @@ import { questionDispatchPatch } from './question-dispatch';
 import { initialFunnelState } from './engine';
 import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
 import * as copy from './copy';
+import { OAUTH } from '../gmail/oauth';
 import { newSubjectId } from './ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
 import type { GatewayTurnContext } from '../gateway/turn';
@@ -32,6 +33,7 @@ export const SANAD_HANDOFFS_COLLECTION = 'sanad_handoffs';
 export const SANAD_FUNNEL_EVENTS_COLLECTION = 'sanad_funnel_events';
 export interface Conversation {
   gmailConnectNoticeAtMs?: number;
+  gmailDisconnectPending?: boolean;
   transport: TransportId; numberHash: string; subjectId: string; revokedSubjects: string[];
   state: FunnelState; lease: { owner: string; untilMs: number } | null; seq: number;
   createdAtMs: number; updatedAtMs: number; purge: { dueAtMs: number; reason: 'erasure' } | null;
@@ -137,6 +139,7 @@ export async function commitTurn(db: Firestore, input: {
   return db.runTransaction(async tx => {
     const doc = (await tx.get(ref)).data() as Conversation | undefined;
     if (!doc || doc.lease?.owner !== input.owner || doc.lease.untilMs <= (input.leaseNowMs ?? input.nowMs)) throw new StaleFunnelLease();
+    const oldGrant = input.rotateSubject ? await tx.get(db.collection(OAUTH.tokens).doc(input.convId)) : null;
     const offered = doc.state.master?.offered;
     if (offered && !offered.interviewQuestion && input.state.master?.hash === offered.hash && input.state.master.version === offered.version
       && (!input.state.master.offered || input.state.master.offered.sentAtMs <= offered.sentAtMs)) input.state.master.offered = offered;
@@ -366,11 +369,13 @@ export async function commitTurn(db: Firestore, input: {
       if (patch['state.cardQuestion']) input.state.cardQuestion = patch['state.cardQuestion'];
       if (patch['state.onboarding.question'] && input.state.onboarding) input.state.onboarding.question = patch['state.onboarding.question'];
     });
+    if (oldGrant?.data()?.status === 'connected') tx.update(oldGrant.ref,
+      { status: 'revoke_pending', updatedAtMs: input.nowMs, reason: 'erasure' });
     if (input.rotateSubject) tx.set(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId),
       { revoked: true, revokedAt: new Date(input.nowMs), reason: 'erasure' });
     tx.update(ref, {
       state: input.state, seq: doc.seq + entries.length, updatedAtMs: input.nowMs, lease: null,
-      ...(input.rotateSubject ? { subjectId: newSubjectId(), revokedSubjects: [...new Set([...doc.revokedSubjects, doc.subjectId])],
+      ...(input.rotateSubject ? { subjectId: newSubjectId(), revokedSubjects: [...new Set([...doc.revokedSubjects ?? [], doc.subjectId])],
         purge: { dueAtMs: input.nowMs, reason: 'erasure' } } : {}),
     });
     if (input.inboundId !== null && (!reminder || reminderAllowed) && (!input.digestDelayedId || delayedAllowed)) tx.set(ref.collection('inbound').doc(input.inboundId), { atMs: input.nowMs });

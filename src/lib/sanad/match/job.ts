@@ -23,6 +23,7 @@ export function matchJobFromVacancy(
     vacancyId: id,
     title: typeof data.title === 'string' ? data.title : '',
     description: typeof data.description === 'string' ? data.description : '',
+    applyUrl: typeof data.applyUrl === 'string' ? data.applyUrl : null,
     applyEmail: typeof data.applyEmail === 'string' ? data.applyEmail : null,
     roleId, track: roleId === null ? null : SANAD_ROLES[roleId].track,
     place: {

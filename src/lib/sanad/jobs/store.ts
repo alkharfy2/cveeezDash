@@ -23,7 +23,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DocumentReference, Firestore, Transaction } from 'firebase-admin/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { domainOf, domainWithin, FREE_MAIL_DOMAINS, PUBLISHER_DOMAINS, hasCorrelatedSafetyConflict, type RouteSafetyEvidence, type JobDisposition } from './checks';
-import { judgePosting, type JudgedPosting, type MxVerdict, type NormalizedPosting } from './normalize';
+import { HIRING_CLIENT, judgePosting, type JudgedPosting, type MxVerdict, type NormalizedPosting } from './normalize';
 import { normalizeKeyText } from './fingerprint';
 import { unionRequirements } from './requirements-extract';
 import { readSanadHolidays } from '../alloc/config';
@@ -370,8 +370,9 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       const sameMember = priorMember && Object.entries(member).every(([key, value]) =>
         key === 'lastSeenMs' || isDeepStrictEqual(priorMember[key], value));
       const aggregate = aggregateMembers(members);
-      const description = aggregate.confidential ? p.description : null;
-      if (unchangedExceptDescription && sameMember && v?.description === description && v?.applyEmail === p.recipient.applyEmail) {
+      const description = aggregate.confidential || HIRING_CLIENT.test(normalizeKeyText(p.title + '\n' + p.description))
+        ? p.description : null;
+      if (unchangedExceptDescription && sameMember && v?.description === description && v?.applyUrl === p.applyUrl && v?.applyEmail === p.recipient.applyEmail) {
         if (priorMember.lastSeenMs !== opts.nowMs) tx.update(vref, {
           [`members.${postingId}.lastSeenMs`]: opts.nowMs,
           lastSeenMs: Math.max(v.lastSeenMs ?? 0, opts.nowMs),
@@ -380,7 +381,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
         employerId: emp.employerId, roleId: p.roleId, track: p.track, title: v?.title ?? p.title,
         governorate: p.place.governorate, metro: p.place.metro, titleSeniority: p.titleSeniority,
         nonEgypt: p.place.nonEgypt, placeConflict: p.place.conflict,
-        description, applyEmail: p.recipient.applyEmail,
+        description, applyUrl: p.applyUrl, applyEmail: p.recipient.applyEmail,
         publishers: [...new Set([...((v?.publishers as string[] | undefined) ?? []), ...(p.publisher ? [p.publisher] : [])])],
         members, ...aggregate, base, round: v?.round ?? round,
         ...(vs.exists ? {} : { createdAt: now }), updatedAt: now,

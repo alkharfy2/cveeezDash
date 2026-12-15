@@ -30,6 +30,8 @@ async function scenario(name: string, run: (x: { db: Firestore; google: FakeGoog
   let n = 0;
   const connect = async (convId: string, sub = `${2000 + ++n}`) => {
     const refresh = google.seedGrant({ sub, email: `c${sub}@gmail.com` });
+    const conversation = db.doc('sanad_conversations/' + convId);
+    if (convId.startsWith('gateway_') && !(await conversation.get()).exists) await conversation.set({ subjectId: convId });
     const prior = await readGmailToken(db, convId), conv = (await db.doc(`sanad_conversations/${convId}`).get()).data();
     await db.doc(`${OAUTH.tokens}/${convId}`).set({ ownerId: convId, kind: convId.startsWith('staff_') ? 'staff' : 'customer', subjectId: conv?.subjectId ?? null,
       status: 'connected', email: `c${sub}@gmail.com`, emailHash: `e${sub}`, subHash: `s${sub}`, scopes: [...SANAD_GMAIL_SCOPES],
@@ -173,7 +175,7 @@ async function main() {
     assert.equal((await f.run(f.start + 60_000, { sender: gmailMailSender({ db, config, env: gEnv }) })).sent, 1);
   });
 
-  async function lateControl(name: string, stage: 'token' | 'attempt', control: 'kill' | 'STOP' | 'disconnect' | 'replace') {
+  async function lateControl(name: string, stage: 'token' | 'attempt', control: 'kill' | 'STOP' | 'disconnect' | 'replace' | 'pending' | 'subject') {
     await scenario(name, async ({ db, google, config, connect }) => {
       const f = await dailyFixture(db), x = await f.offer(); await connect(x.convId);
       const approvedAtMs = (await f.allocation(x.a.allocId)).approvedAtMs;
@@ -184,6 +186,8 @@ async function main() {
         assert.equal((await f.allocation(x.a.allocId)).state, 'authorised');
         if (control === 'kill') await setCustomerKill(db, { convId: x.convId, killed: true, reason: 'quality', by: 'slot-b', nowMs: f.start });
         if (control === 'STOP') await db.doc(`gateway_conversations/${x.gatewayId}`).update({ 'sanad.stopInboundAtMs': f.start });
+        if (control === 'pending') await x.ref.update({ gmailDisconnectPending: true });
+        if (control === 'subject') await db.doc(OAUTH.tokens + '/' + x.convId).update({ subjectId: 'previous' });
         if (control === 'disconnect') await db.doc(`${OAUTH.tokens}/${x.convId}`).update({ status: 'disconnected', sealed: null });
         if (control === 'replace') await db.doc(`${OAUTH.tokens}/${x.convId}`).update({ generation: 2, subHash: 'replacement-grant' });
       };
@@ -219,6 +223,8 @@ async function main() {
   await lateControl('customer kill committed during Gmail token wait prevents HTTP and resumes after lift', 'token', 'kill');
   await lateControl('gateway STOP committed during Gmail attempt write prevents the HTTP request', 'attempt', 'STOP');
   await lateControl('Gmail disconnect during send preserves the approved reserved allocation', 'token', 'disconnect');
+  await lateControl('pending withdrawal blocks HTTP before worker runs', 'attempt', 'pending');
+  await lateControl('wrong subject blocks HTTP even with identical generation and account hash', 'attempt', 'subject');
   await lateControl('Gmail grant replacement during send preserves the approved reserved allocation', 'attempt', 'replace');
 
   await scenario('throwing final queue check preserves approval and returns the allocation to reserved', async ({ db, google, config, connect }) => {
@@ -274,6 +280,7 @@ async function main() {
   await scenario('no Gmail, revoked grant, KMS down, removed scope → held before authorisation; nothing spent', async ({ db, google, config, kek, connect }) => {
     const f = await dailyFixture(db);
     const none = await f.offer();
+    await db.doc(OAUTH.tokens + '/' + none.convId).delete();
     const revoked = await f.offer(); const subRevoked = await connect(revoked.convId); google.grants.get(subRevoked)!.revoked = true;
     const scoped = await f.offer(); const subScoped = await connect(scoped.convId); google.grants.get(subScoped)!.scope = 'openid https://www.googleapis.com/auth/userinfo.email';
     const kmsDown = await f.offer(); await connect(kmsDown.convId);

@@ -323,6 +323,7 @@ export async function completeConnect(db: Firestore, q: {
       && subscription.test !== true && subscription.transport !== 'sim' && subscription.endsAtMs > now
       && subscription.expiredAtMs == null && !await readCustomerKill(db, s.ownerId, tx);
     const healthDay = countedNow ? { ymd: day, disconnected: false, checkedGeneration: null } : current?.healthDay;
+    if (s.kind === 'customer') tx.update(db.doc('sanad_conversations/' + s.ownerId), { gmailDisconnectPending: false });
     tx.set(tokenRef, { ownerId: s.ownerId, kind: s.kind, subjectId: eligible.subjectId, status: 'connected', email: claims.email,
       emailHash: idHash('email', claims.email, env), subHash, scopes: [...SANAD_GMAIL_SCOPES], sealed,
       generation: (current?.generation ?? 0) + 1, connectedAtMs: now, updatedAtMs: now, endedAtMs: null, reason: null,
@@ -355,6 +356,29 @@ async function revokeRetired(db: Firestore, config: GmailConfig, id: string): Pr
   if (token && !(await revokeAtGoogle(config, token))) return false;
   await ref.delete();
   return true;
+}
+
+type CustomerIdentity = {
+  subjectId?: string; revokedSubjects?: string[]; purgedAtMs?: number; gmailDisconnectPending?: boolean;
+};
+export function customerGmailConnected(c: CustomerIdentity | undefined,
+  grant: { status?: string; subjectId?: string | null; kind?: string; connectedAtMs?: number } | null | undefined): boolean {
+  if (!c?.subjectId || c.revokedSubjects?.includes(c.subjectId) || c.gmailDisconnectPending || grant?.status !== 'connected'
+    || (grant.kind && grant.kind !== 'customer')) return false;
+  if (grant.subjectId != null) return grant.subjectId === c.subjectId;
+  // Purge clears revokedSubjects. A legacy unbound grant must postdate that barrier,
+  // and an outstanding rotation makes its ownership uncertain until reconnect.
+  return !c.revokedSubjects?.length && (c.purgedAtMs == null || (grant.connectedAtMs ?? 0) > c.purgedAtMs);
+}
+
+export async function readConnectedGmail(db: Firestore, ownerId: string, expectedSubject?: string) {
+  if (ownerKindOf(ownerId) !== 'customer') {
+    const token = await readGmailToken(db, ownerId);
+    return expectedSubject === undefined && token?.status === 'connected' ? token : null;
+  }
+  const [conversation, grant] = await db.getAll(db.doc('sanad_conversations/' + ownerId), db.doc(OAUTH.tokens + '/' + ownerId));
+  const c = conversation.data(), token = grant.data() as GmailToken | undefined;
+  return (expectedSubject === undefined || c?.subjectId === expectedSubject) && customerGmailConnected(c, token) ? token ?? null : null;
 }
 
 export async function readGmailToken(db: Firestore, ownerId: string): Promise<GmailToken | null> {
@@ -449,7 +473,7 @@ export async function endGmailForErasure(db: Firestore, ownerId: string, subject
     if (!opts.config) await row.ref.delete(); else await revokeRetired(db, opts.config, row.id);
   }
   const t = await readGmailToken(db, ownerId);
-  if (!t || t.status === 'revoked' || (t.subjectId !== null && !subjects.includes(t.subjectId))) return 'none';
+  if (!t || t.status === 'revoked' || (t.subjectId != null && !subjects.includes(t.subjectId))) return 'none';
   if (opts.config) return revokeGmail(db, ownerId, { config: opts.config, nowMs: opts.nowMs, reason: 'erasure' });
   await db.doc(`${OAUTH.tokens}/${ownerId}`).update({ status: 'revoked', sealed: null, email: null,
     updatedAtMs: opts.nowMs, endedAtMs: opts.nowMs, reason: 'erasure_no_config', reconnectPending: false });

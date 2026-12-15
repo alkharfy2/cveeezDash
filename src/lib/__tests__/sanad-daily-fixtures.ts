@@ -89,6 +89,10 @@ export async function dailyFixture(db: Firestore, ymd = '2026-11-23', options: {
       eligibleEmail: channel === 'email', eligibleKit: channel === 'kit', ambiguousIdentity: false, confidential: false, members: { [sourcePostingId]: member } });
     await db.doc(`sanad_postings/${sourcePostingId}`).set({ ...member, vacancyId, dataClass: 'public', applyEmail: overrides.inbox ?? `hr@${employerId}.test`,
       applyUrl: 'https://example.test/apply', updatedAtMs: nowMs, title: 'Synthetic role', employerName: 'Synthetic employer', city: 'Cairo' });
+    if (channel === 'email') {
+      const grant = db.doc('sanad_oauth_tokens/' + c.convId);
+      if (!(await grant.get()).exists) await grant.set({ status: 'connected', subjectId: c.subjectId });
+    }
     const r = await reserveAllocation(db, { ...c, vacancyId, sourcePostingId, channel, score: 90, tieBreak: c.convId,
       policyVersion: 'test', runId: 'test', nowMs, holidays: overrides.holidays });
     assert(r.status === 'reserved');

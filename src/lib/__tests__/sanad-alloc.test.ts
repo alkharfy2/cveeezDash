@@ -6,7 +6,9 @@ import { backstopPosition, DAY_MS, historyFor, inReapplyWindow, isReofferable, p
 import { emptyEmployerLedger, mergeEmployerLedgers } from '../sanad/alloc/merge';
 import type { Allocation, BackstopEntry, ReleaseReason } from '../sanad/alloc/types';
 import type { Firestore } from 'firebase-admin/firestore';
-import { releaseAllocation } from '../sanad/alloc/ledger';
+import { dailyFixture } from './sanad-daily-fixtures';
+import { DailyMemory } from './sanad-daily-memory';
+import { authoriseSend, releaseAllocation } from '../sanad/alloc/ledger';
 
 assert.deepEqual(parseAllocConfig({}), { ok: true, config: C });
 assert.equal(C.enabled, false); assert.equal(C.includeTest, true);
@@ -138,4 +140,28 @@ async function reservationRefundCases() {
   }
   console.log('✓ transactional ack-timeout refunds, original day/scope, zero floor, idempotence and offered/sent exclusions');
 }
-reservationRefundCases().catch(error => { console.error(error); process.exitCode = 1; });
+async function reservationSafetyCases() {
+  const { db } = new DailyMemory(), f = await dailyFixture(db);
+  for (const change of ['master', 'legacy', 'agency', 'prohibition', 'subject', 'pending', 'unchanged']) {
+    const x = await f.offer();
+    const posting = db.doc('sanad_postings/' + x.a.sourcePostingId);
+    if (change === 'master') await x.ref.update({ 'state.masterEmployers': ['Synthetic Employer'] });
+    if (change === 'legacy') await db.doc('sanad_cv_masters/' + x.convId).update({
+      'current.sections.experiences': [{ company: 'Synthetic Employer', end: 'present' }],
+    });
+    if (change === 'agency') {
+      await x.ref.update({ 'state.profile.currentEmployer': 'Nileworks' });
+      await posting.update({ description: 'Hiring for Nileworks' });
+    }
+    if (change === 'prohibition') await posting.update({ description: 'Do not send your CV by email' });
+    if (change === 'subject') await db.doc('sanad_oauth_tokens/' + x.convId).update({ subjectId: 'old-subject' });
+    if (change === 'pending') await x.ref.update({ gmailDisconnectPending: true });
+    const result = await authoriseSend(db, x.a.allocId, { owner: 'test', nowMs: f.start });
+    if (change === 'unchanged') assert.equal(result.status, 'authorised');
+    else if (change === 'subject' || change === 'pending') {
+      assert.deepEqual(result, { status: 'deferred', reason: 'gmail_disconnected' }, change);
+      assert.equal((await f.allocation(x.a.allocId)).state, 'reserved');
+    } else assert.deepEqual(result, { status: 'refused', reason: 'vacancy_changed' }, change);
+  }
+}
+reservationRefundCases().then(reservationSafetyCases).catch(error => { console.error(error); process.exitCode = 1; });

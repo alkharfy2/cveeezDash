@@ -438,8 +438,10 @@ async function main() {
         if (routingOff) await sessionRef.set({ mode: 'off' });
         const before = (await outbox(n)).length;
         const work = await inbound(n, 'افصل الإيميل', {}, routingOff ? OFF_GATE : live);
+        assert.equal((await conversation(n).get()).data()?.gmailDisconnectPending, true);
         const workerDeps = { ...deps, gmail: config };
         await processConversation(workerDeps, id(n)); await processConversation(workerDeps, id(n));
+        assert.equal((await conversation(n).get()).data()?.gmailDisconnectPending, false);
         assert.equal((await readGmailToken(db, ownerId))?.status, 'revoked');
         assert.equal((await readGmailToken(db, ownerId))?.sealed, null);
         assert.equal(google.grants.get(sub)?.revoked, true);

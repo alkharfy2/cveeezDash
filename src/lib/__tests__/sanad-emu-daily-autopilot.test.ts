@@ -82,6 +82,7 @@ async function fixture(db: Firestore, ymd = '2026-11-23') {
         currentEmployer: null, summaryAr: 'عميل تجريبي', facts: [] },
       applyConsent: { decision: 'granted', version: 'test', atMs: nowMs, inboundId: id(), reply: '1' },
     } });
+    await db.doc('sanad_oauth_tokens/' + convId).set({ status: 'connected', subjectId: c.subjectId });
     return { convId, subjectId: c.subjectId, chatKey, numberKey, gatewayId,
       ref: db.doc(`sanad_conversations/${convId}`), summaryRef: db.doc(`sanad_summaries/${summaryIdFor(convId, ymd)}`),
       gateway: { gatewayConversationId: gatewayId, session, workId: null, messageDocId: null, storedFileId: null } };

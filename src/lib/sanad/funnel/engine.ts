@@ -264,6 +264,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const r = await service('transcribe', () => services.transcribe(m.file!, { pool }), unavailable);
     if (r.ok) {
       consumedFileIds.add(m.file.fileId); s.unknownCount = 0;
+      if (grammar.gmailDisconnectRequest(r.text)) { await disconnectGmail(); return null; }
       if (!(s.master?.interview && grammar.interviewEnd(r.text)) && handleControl(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) return null;
       return r.text;
     }
@@ -617,6 +618,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // A failed read is not a missing approval: never rebuild and re-send an approved CV over an outage.
     if (approved && 'error' in approved) { reply(copy.DAILY_REPLY_RETRY); return; }
     if (approved && (s.master === null || s.master.hash === approved.hash && s.master.version === approved.version)) {
+      if (approved.currentEmployers) {
+        s.masterEmployers = [...new Set([...s.masterEmployers ?? [], ...approved.currentEmployers])];
+      }
       s.master = { status: 'approved', hash: approved.hash, version: approved.version,
         editRounds: s.master?.editRounds ?? 0, failures: 0, ...(s.master?.interviewDone ? { interviewDone: true } : {}) };
       s.cvSource = null;
@@ -928,7 +932,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (confirmed === 'erasure' || grammar.isErasureRequest(text)) {
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
-        cvSource: null, master: null, profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
+        cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
         activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
@@ -1019,7 +1023,6 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       return contextual(copy.GMAIL_BEFORE_APPLY);
     }
-    if (grammar.gmailDisconnectRequest(text)) return say(copy.GMAIL_UNAVAILABLE);
     const intent = text.trim().length < 160 ? grammar.paywallIntent(text) : null;
     if ((s.stage === 'onboarding' || s.stage === 'cv_review' && s.master?.interview) && grammar.onboardingStatusQuestion(text)) return contextual(copy.ONBOARDING_STATUS);
     if (intent === 'price') {
@@ -1132,10 +1135,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     await handoff('paywall_media'); return finish();
   }
   // «افصل الإيميل» is a withdrawal: the revoke runs from any stage; Sanad replies only where it speaks.
-  if (m.kind === 'text' && services.gmailCommand && grammar.gmailDisconnectRequest(m.text)) {
+  async function disconnectGmail() {
+    if (!services.gmailCommand) { reply(copy.GMAIL_UNAVAILABLE); return; }
     const text = await service('gmailCommand', () => services.gmailCommand!('disconnect'), copy.GMAIL_UNAVAILABLE);
     s.gmailConnectLinkAtMs = null;
     if (s.stage !== 'stopped' && s.owner !== 'human') { s.unknownCount = 0; reply(text || copy.GMAIL_UNAVAILABLE); }
+  }
+  if (m.kind === 'text' && grammar.gmailDisconnectRequest(m.text)) {
+    await disconnectGmail();
     return finish();
   }
   if (s.stage === 'stopped') return finish();

@@ -514,6 +514,7 @@ async function main() {
     await replyToDaily(f.db, x.convId, 'الإيميل رجع', opts); assert.equal((await suppression.get()).data()?.reports, 1);
     await replyToDaily(f.db, x.convId, 'الإيميل رجع', { ...opts, inboundId: 'synthetic-repeat-2' }); assert.equal((await suppression.get()).data()?.reports, 2);
     const newcomer = await f.customer();
+    await f.db.doc('sanad_oauth_tokens/' + newcomer.convId).set({ status: 'connected', subjectId: newcomer.subjectId });
     const reserve = (convId: string) => reserveAllocation(f.db, { convId, vacancyId: x.a.vacancyId,
       sourcePostingId: x.a.sourcePostingId, channel: 'email', score: 90, tieBreak: 'synthetic', policyVersion: 'test', runId: 'test', nowMs: f.start });
     assert.equal((await reserve(newcomer.convId)).status, 'reserved');
@@ -523,6 +524,7 @@ async function main() {
     assert.equal(await decideInboxSuppression(f.db, suppression.id, 'confirm', { by: 'synthetic-admin', nowMs: f.start }), true);
     assert.equal((await f.allocation(other.a.allocId)).releaseReason, 'vacancy_changed');
     const blockedCustomer = await f.customer();
+    await f.db.doc('sanad_oauth_tokens/' + blockedCustomer.convId).set({ status: 'connected', subjectId: blockedCustomer.subjectId });
     const blockedReserve = await reserveAllocation(f.db, { convId: blockedCustomer.convId, vacancyId: x.a.vacancyId,
       sourcePostingId: x.a.sourcePostingId, channel: 'email', score: 90, tieBreak: 'synthetic', policyVersion: 'test', runId: 'test', nowMs: f.start });
     assert.equal(blockedReserve.status, 'refused');

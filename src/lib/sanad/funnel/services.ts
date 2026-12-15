@@ -25,7 +25,7 @@ import { cairoAt, isWorkingDay, readSanadHolidays } from '../alloc/config';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { gmailAvailable, gmailCommandReply } from '../gmail/commands';
 import type { GmailConfig } from '../gmail/config';
-import { readGmailToken } from '../gmail/oauth';
+import { readConnectedGmail } from '../gmail/oauth';
 import { gatewayMessageRef } from '../gateway/ids';
 import * as copy from './copy';
 
@@ -88,8 +88,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
       ...(ctx.gmail !== undefined ? { config: ctx.gmail } : {}),
       ...(applyConsent && ctx.turnLeaseOwner ? { applyConsentTurn: { consent: applyConsent, leaseOwner: ctx.turnLeaseOwner, subjectId } } : {}) }),
     gmailConnected: async () => {
-      const token = await readGmailToken(db, convId);
-      return token?.status === 'connected' && token.subjectId === subjectId;
+      return !!await readConnectedGmail(db, convId, subjectId);
     },
     gmailAvailable: () => ctx.gmail !== undefined ? !!ctx.gmail : gmailAvailable(env),
     nextListTime: atMs => readNextDigestAt(db, atMs),

@@ -1,6 +1,8 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
+import { dailyFixture } from './sanad-daily-fixtures';
+import { DailyMemory } from './sanad-daily-memory';
 import { DEFAULT_DAILY_CONFIG, parseDailyConfig } from '../sanad/daily/config';
 import { buildMailMessage, sendGapMs } from '../sanad/daily/send';
 import { dryMailSender, mailHash, selectMailSender, type SanadMailSender } from '../sanad/daily/sender';
@@ -11,6 +13,20 @@ async function main() {
   assert.deepEqual([DEFAULT_DAILY_CONFIG.minGapMinutes, DEFAULT_DAILY_CONFIG.maxGapMinutes, DEFAULT_DAILY_CONFIG.maxPerRun], [8, 25, 20]);
   for (const invalid of [{ sendEnabled: 'true' }, { minGapMinutes: 7 }, { maxGapMinutes: 26 }, { minGapMinutes: 20, maxGapMinutes: 10 },
     { maxPerRun: 21 }, { maxPerRun: 0 }]) assert.equal(parseDailyConfig(invalid).ok, false);
+  for (const change of ['subject', 'withdrawal', 'unchanged']) {
+    const { db } = new DailyMemory(), f = await dailyFixture(db), x = await f.offer();
+    let allowed: boolean | undefined;
+    const sender: SanadMailSender = { kind: 'gmail', async send(convId, message, authorise) {
+      if (change === 'subject') await db.doc('sanad_oauth_tokens/' + convId).update({ subjectId: 'previous' });
+      if (change === 'withdrawal') await x.ref.update({ gmailDisconnectPending: true });
+      allowed = await authorise();
+      return allowed ? { result: 'sent', providerRef: message.applicationId } : { result: 'aborted', code: 'authorisation_refused' };
+    } };
+    const result = await f.run(f.start, { sender });
+    assert.equal(allowed, change === 'unchanged', change);
+    assert.equal(result.sent, change === 'unchanged' ? 1 : 0);
+    assert.equal((await f.allocation(x.a.allocId)).state, change === 'unchanged' ? 'consumed' : 'reserved');
+  }
   const values = new Set<number>();
   for (let attempts = 0; attempts < 1000; attempts++) {
     const gap = sendGapMs('synthetic-conversation', attempts, DEFAULT_DAILY_CONFIG);

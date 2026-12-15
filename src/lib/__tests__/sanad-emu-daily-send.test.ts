@@ -44,7 +44,7 @@ async function fixture(db: Firestore) {
   await db.doc('sanad_config/daily').set({ ...DEFAULT_DAILY_CONFIG, enabled: true, sendEnabled: true });
   await db.doc('sanad_config/alloc').set({ ...DEFAULT_ALLOC_CONFIG, enabled: true, perCustomerDayReservations: 10 });
   async function customer() {
-    const convId = id(), c = await ensureConversation(db, { convId, transport: 'sim', numberHash: id(), nowMs, synthetic: true });
+    const convId = 'sim_' + id(), c = await ensureConversation(db, { convId, transport: 'sim', numberHash: id(), nowMs, synthetic: true });
     const sub: Subscription = { ...emptySubscription({ convId, transport: 'sim', gatewayConversationId: null, session: null, sim: null, test: false }, nowMs),
       status: 'active', track: 'engineering', startedAtMs: nowMs - DAY, endsAtMs: nowMs + 100 * DAY,
       periods: [{ activationId: id(), planId: null, priceEgp: null, startMs: nowMs - DAY, endMs: nowMs + 100 * DAY,
@@ -59,6 +59,7 @@ async function fixture(db: Firestore) {
         currentEmployer: null, summaryAr: 'عميل تجريبي', facts: [] },
       applyConsent: { decision: 'granted', version: 'test', atMs: nowMs, inboundId: id(), reply: '1' },
     } });
+    await db.doc('sanad_oauth_tokens/' + convId).set({ status: 'connected', subjectId: c.subjectId });
     return { convId, subjectId: c.subjectId };
   }
   async function offer(existing?: Awaited<ReturnType<typeof customer>>, approved = true) {

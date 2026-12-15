@@ -4,7 +4,8 @@ import type { Firestore, Transaction, DocumentReference, DocumentSnapshot } from
 import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
 import type { Subscription } from '../plans/types';
 import type { FunnelState } from '../funnel/types';
-import { toMatchProfile } from '../funnel/profile';
+import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from '../cv/store';
+import { currentMasterEmployers, toMatchProfile } from '../funnel/profile';
 import { matchJobFromVacancy } from '../match/job';
 import { resolveMatchPolicy } from '../match/policy';
 import { matchJob, allocationEligible } from '../match/rank';
@@ -17,7 +18,8 @@ import { emptyEmployerLedger } from './merge';
 import { autopilotEffective, autopilotItemEligible } from '../daily/autopilot-policy';
 import { readDailyConfig } from '../daily/config';
 import { jobVisible, simulatorJobScope } from '../jobs/visibility';
-import { OAUTH } from '../gmail/oauth';
+import { customerGmailConnected, OAUTH } from '../gmail/oauth';
+import { prohibitsEmail } from '../jobs/normalize';
 import { hasStoredSafetyConflict, type RouteSafetyEvidence } from '../jobs/checks';
 import type { Digest } from '../daily/types';
 import type { TailoredRecord } from '../cv/application';
@@ -57,6 +59,7 @@ interface Vacancy extends Record<string, unknown> {
   eligibleEmail: boolean; eligibleKit: boolean; confidential?: boolean; members: Record<string, Member>;
 }
 interface Posting extends RouteSafetyEvidence {
+  title?: string; description?: string;
   synthetic?: boolean;
   vacancyId: string; disposition: string; channel: string | null; applyEmail?: string | null; applyUrl?: string | null;
   updatedAtMs?: number; updatedAt?: { toMillis(): number }; confidential?: boolean; ambiguousIdentity?: boolean;
@@ -79,6 +82,7 @@ async function readSource(db: Firestore, tx: Transaction, vacancyId: string, sou
   let inbox: string | null = null;
   if (channel === 'email') {
     inbox = p.applyEmail?.trim().toLowerCase() ?? null;
+    if (prohibitsEmail((p.title ?? '') + '\n' + (p.description ?? ''))) return { reason: 'source_ineligible' } as const;
     if (!inbox) return { reason: 'source_ineligible' } as const;
     const ids = Object.entries(v.members).filter(([, m]) => emailEligible(m)).map(([id]) => id);
     if (ids.length > 10) return { reason: 'conflicting_contacts' } as const;
@@ -89,7 +93,9 @@ async function readSource(db: Firestore, tx: Transaction, vacancyId: string, sou
       return !other || !jobVisible(other, includeSynthetic) || other.vacancyId !== vacancyId || !emailEligible(other) || other.applyEmail?.trim().toLowerCase() !== inbox;
     })) return { reason: 'conflicting_contacts' } as const;
   } else if (!p.applyUrl) return { reason: 'source_ineligible' } as const;
-  return { v, p, inbox, reason: null } as const;
+  // Another member may have been ingested last. Recheck the selected source even on legacy vacancies.
+  return { v: { ...v, description: [v.description, p.title, p.description].join('\n'),
+    applyEmail: p.applyEmail ?? v.applyEmail, applyUrl: p.applyUrl ?? v.applyUrl }, p, inbox, reason: null } as const;
 }
 
 /** Follow both identity and ledger tombstones before using any employer cap. */
@@ -114,6 +120,13 @@ async function stillMatches(db: Firestore, tx: Transaction, vacancyId: string, v
   canonicalId: string, state: FunnelState, convId: string, nowMs: number) {
   const policy = resolveMatchPolicy((await tx.get(db.doc('sanad_config/match'))).data());
   const employer = (await tx.get(db.doc(`sanad_employers/${canonicalId}`))).data();
+  // Already-active conversations can predate the approval projection.
+  if (!state.masterEmployers && state.master?.status === 'approved') {
+    const master = (await tx.get(db.collection(SANAD_CV_MASTERS_COLLECTION).doc(convId))).data() as MasterDoc | undefined;
+    if (master?.status === 'approved' && master.current.hash === state.master.hash && master.current.sections?.experiences) {
+      state = { ...state, masterEmployers: currentMasterEmployers(master.current.sections.experiences) };
+    }
+  }
   const profile = toMatchProfile(state, convId);
   if (!profile) return false;
   const job = matchJobFromVacancy(vacancyId, vacancy, employer);
@@ -205,7 +218,7 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     if (!funnelAllows(state)) return refused('funnel_inactive');
     if (input.channel === 'email' && state!.applyConsent?.decision !== 'granted') return refused('no_apply_consent');
     const grant = input.channel === 'email' ? (await tx.get(db.doc(`${OAUTH.tokens}/${input.convId}`))).data() : undefined;
-    if (grant && grant.status !== 'connected') return refused('gmail_disconnected');
+    if (input.channel === 'email' && !customerGmailConnected(conversation, grant)) return refused('gmail_disconnected');
     const source = await readSource(db, tx, input.vacancyId, input.sourcePostingId, input.channel,
       simulatorJobScope(scope, conversation?.transport));
     if (source.reason) return refused(source.reason);
@@ -402,6 +415,8 @@ export async function authoriseSend(db: Firestore, allocId: string, opts: { owne
     if (!state || state.stoppedAtMs != null || erasureActive(state) || state.stage === 'stopped'
       || state.stage === 'erased' || state.applyConsent?.decision !== 'granted') return release('declined');
     if (!funnelAllows(state)) return defer('funnel_paused');
+    const grant = (await tx.get(db.doc(OAUTH.tokens + '/' + a.convId))).data();
+    if (!customerGmailConnected(conversation, grant)) return defer('gmail_disconnected');
     const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'email', simulatorJobScope(a.scope, conversation?.transport));
     if (source.reason) return release('vacancy_changed');
     const currentEmployer = await resolveCanonicalEmployer(db, tx, source.v.employerId);

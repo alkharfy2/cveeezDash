@@ -3,6 +3,7 @@ import { normalizeText } from '@/lib/funnel/arabic';
 import { DEFAULT_EG_HOLIDAYS, judgeFreshness } from '../jobs/dates';
 import { domainOf, domainWithin, FREE_MAIL_DOMAINS, PUBLISHER_DOMAINS } from '../jobs/checks';
 import { normalizeCompany, normalizeKeyText } from '../jobs/fingerprint';
+import { HIRING_CLIENT, hostOf } from '../jobs/normalize';
 import { placeMatches } from '../jobs/places';
 import { SANAD_CERTIFICATE_IDS } from '../jobs/vocab';
 import type { MatchPolicy } from './policy';
@@ -131,27 +132,23 @@ export function evaluateRequirements(
     }
   }
 
-  if (job.employer.confidential) {
-    // Evidence in an unnamed posting still protects current and excluded employers.
-    const text = ` ${normalizeKeyText(`${job.title}\n${job.description ?? ''}`.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' '))
-      .replace(/(^| )ال(?=\p{L})/gu, '$1')} `;
-    const domain = job.applyEmail ? domainOf(job.applyEmail) : null;
-    const label = domain && ![...FREE_MAIL_DOMAINS, ...PUBLISHER_DOMAINS].some(base => domainWithin(domain, base))
-      ? normalizeCompany(domain.split('.')[0]).key : null;
-    const evident = (name: string | null) => {
-      const key = normalizeCompany(name).key;
-      return key !== null && key.length >= 3 && (text.includes(` ${key} `) || key === label);
-    };
-    if (evident(profile.currentEmployer)) add('employer', 'fail', 'current_employer');
-    else if (profile.excludedEmployers.some(evident)) add('employer', 'fail', 'excluded_employer');
-    else add('employer', 'pass', 'employer_unknown');
-  } else {
-    const current = normalizeCompany(profile.currentEmployer).key;
-    const excluded = profile.excludedEmployers.map((name) => normalizeCompany(name).key);
-    if (current !== null && job.employer.nameKeys.some((key) => employerMatches(current, key))) add('employer', 'fail', 'current_employer');
-    else if (excluded.some((key) => key !== null && job.employer.nameKeys.some((name) => employerMatches(key, name)))) add('employer', 'fail', 'excluded_employer');
-    else add('employer', 'pass', 'employer_ok');
-  }
+  const text = ' ' + normalizeKeyText((job.title + '\n' + (job.description ?? '')).replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu, ' '))
+    .replace(/(^| )ال(?=\p{L})/gu, '$1') + ' ';
+  const client = job.employer.confidential || HIRING_CLIENT.test(text);
+  const labels = [job.applyEmail ? domainOf(job.applyEmail) : null, hostOf(job.applyUrl)]
+    .flatMap(domain => domain && ![...FREE_MAIL_DOMAINS, ...PUBLISHER_DOMAINS].some(base => domainWithin(domain, base))
+      ? domain.split('.').slice(0, -1).map(label => normalizeCompany(label).key) : []);
+  const evident = (name: string | null) => {
+    const key = normalizeCompany(name).key;
+    if (!key) return false;
+    if (job.employer.nameKeys.some(alias => employerMatches(key, alias))) return true;
+    if (job.employer.confidential && key.length < 3) return false;
+    if (client && text.includes(' ' + key + ' ')) return true;
+    return labels.some(label => label && (employerMatches(key, label) || key.replaceAll(' ', '') === label.replaceAll(' ', '')));
+  };
+  if (evident(profile.currentEmployer)) add('employer', 'fail', 'current_employer');
+  else if (profile.excludedEmployers.some(evident)) add('employer', 'fail', 'excluded_employer');
+  else add('employer', 'pass', job.employer.confidential ? 'employer_unknown' : 'employer_ok');
 
   const questionOrder = (key: string): number => {
     const index = ['years', 'city', 'gender', 'military_status', 'nationality'].indexOf(key);

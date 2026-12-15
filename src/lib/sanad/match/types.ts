@@ -38,6 +38,7 @@ export interface SanadMatchJob {
   vacancyId: string;
   title: string;
   description?: string;
+  applyUrl?: string | null;
   applyEmail?: string | null;
   roleId: SanadRoleId | null;
   track: SanadTrack | null;

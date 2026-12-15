@@ -4,7 +4,7 @@
  */
 import type { Firestore } from 'firebase-admin/firestore';
 import { readGmailConfig, type GmailConfig } from './config';
-import { issueConnectLink, readGmailToken, revokeGmail, type ApplyConsentTurn } from './oauth';
+import { issueConnectLink, OAUTH, revokeGmail, type ApplyConsentTurn } from './oauth';
 
 type Env = Record<string, string | undefined>;
 export const GMAIL_UNAVAILABLE = 'ربط Gmail مش متاح لسه. هنبلغك أول ما يبقى جاهز.';
@@ -19,9 +19,16 @@ export async function gmailCommandReply(db: Firestore, convId: string, kind: 'co
   opts: { nowMs: number; env?: Env; config?: GmailConfig | null; applyConsentTurn?: ApplyConsentTurn }): Promise<string> {
   const config = opts.config === undefined ? readGmailConfig(opts.env) : opts.config;
   if (kind === 'disconnect') {
-    const token = await readGmailToken(db, convId);
-    if (!token || token.status === 'revoked') return GMAIL_NOT_CONNECTED;
-    if (!config) return GMAIL_UNAVAILABLE;
+    // Disable locally before network I/O, including voice requests and temporary config outages.
+    const connected = await db.runTransaction(async tx => {
+      const [grant, conversation] = await tx.getAll(db.doc(OAUTH.tokens + '/' + convId), db.doc('sanad_conversations/' + convId));
+      const active = grant.exists && grant.data()?.status !== 'revoked';
+      if (active) tx.update(grant.ref, { status: 'revoke_pending', reason: 'customer', updatedAtMs: opts.nowMs });
+      if (conversation.data()?.gmailDisconnectPending) tx.update(conversation.ref, { gmailDisconnectPending: false });
+      return active;
+    });
+    if (!connected) return GMAIL_NOT_CONNECTED;
+    if (!config) return GMAIL_DISCONNECTED;
     // 'pending' (KMS or Google unreachable) leaves the token `revoke_pending`: no send can use it, and the purge
     // cron finishes the revocation.
     await revokeGmail(db, convId, { config, nowMs: opts.nowMs, reason: 'customer' });

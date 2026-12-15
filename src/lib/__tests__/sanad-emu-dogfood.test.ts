@@ -231,6 +231,7 @@ async function main() {
       const config = readGmailConfig(env, { kek, endpoints: { auth: 'https://accounts.google.com/o/oauth2/v2/auth',
         token: `${google.url}/token`, revoke: `${google.url}/revoke`, gmail: google.url } }); assert(config);
       const ownerId = conversationIdFor('gateway', 'synthetic-gmail', env), refresh = google.seedGrant({ sub: '12345', email: 'staff@gmail.com' });
+      await db.doc('sanad_conversations/' + ownerId).set({ subjectId: 'synthetic', revokedSubjects: [] });
       await db.doc(`${OAUTH.tokens}/${ownerId}`).set({ ownerId, kind: 'customer', subjectId: null, status: 'connected',
         email: 'staff@gmail.com', emailHash: 'synthetic', subHash: 'synthetic', scopes: [...SANAD_GMAIL_SCOPES],
         sealed: await sealSecret(kek, refresh, tokenAad('gmail_refresh', ownerId)), generation: 1, connectedAtMs: nowMs,
