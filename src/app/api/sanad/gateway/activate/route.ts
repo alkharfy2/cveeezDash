@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
   const sessionHint = request.nextUrl.searchParams.get('session');
   if (sessionHint && request.nextUrl.searchParams.get('hasSanad') === 'false' && !parseGatewaySessions().has(sessionHint)) return unavailable();
   try {
-    const id = request.nextUrl.searchParams.get('conversationId');
+    const id = request.headers.get('x-sanad-conversation') ?? request.nextUrl.searchParams.get('conversationId');
     if (typeof id === 'string' && id && !id.includes('/') && id.length <= 512) {
       const quick = (await getAdminDb().doc(`gateway_conversations/${id}`).get()).data();
       if (quick && !quick.sanad && !parseGatewaySessions().has(String(quick.channelNumberId ?? ''))) return unavailable();

@@ -52,7 +52,7 @@
 	#   docker exec cveeez-caddy tail -f /data/access.log
 	@static path /_next/* /icons/* /favicon* /sw.js /workbox-* /manifest.json
 	log_skip @static
-	@sensitive path /google-review /google-review/* /sanad/google-review /api/sanad/google-review /api/sanad/files/* /s/* /connect/* /api/sanad/oauth/* /api/mcp-oauth/*
+	@sensitive path /api/sanad/gateway/activate /google-review /google-review/* /sanad/google-review /api/sanad/google-review /api/sanad/files/* /s/* /connect/* /api/sanad/oauth/* /api/mcp-oauth/*
 	log_skip @sensitive
 	log {
 		output file /data/access.log {

@@ -1,3 +1,4 @@
+import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { canonicalCustomerKey } from '../customer-key';
 import { buildTimeline, assignedAtFor, holderAt } from '../assignments';
 import { isDeepStrictEqual } from 'node:util';
@@ -511,7 +512,7 @@ export async function processKpi(options: {
       while (!boundary) {
         ctx.check();
         if (from <= cap) {
-          console.warn('[kpi] lookback cap reached', source.collection, conversationId);
+          console.warn('[kpi] lookback cap reached', source.collection, gatewayLogRef(conversationId));
           break;
         }
         const previous = (await base.where('timestamp', '<', Timestamp.fromMillis(from))

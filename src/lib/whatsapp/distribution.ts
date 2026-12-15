@@ -1,3 +1,4 @@
+import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { getBrandRegistry } from '../brands/server';
 import { assignConversation, readAssignmentRoster } from './assign';
 import { canAccessBrand } from './brand-access';
@@ -135,7 +136,7 @@ export async function distributeOfficialInbound(params: {
       allowAi: false,
     });
     if (assigned && !assigned.isAi) {
-      console.log(`[distribution] ${line.id} ${params.conversationId} → ${assigned.name}`);
+      console.log(`[distribution] ${line.id} ${gatewayLogRef(params.conversationId)} → ${assigned.name}`);
       await db.collection('notifications').add({
         userId: assigned.id,
         title: `💬 محادثة جديدة · ${lineLabel}`,

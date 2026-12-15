@@ -417,6 +417,9 @@ async function main() {
       assert(saved.saved && !saved.duplicate && saved.sanad?.protected && !saved.sanad.owned);
       const message = (await r.msg.get()).data()!;
       assert.equal(message.privacy, 'sanad'); assert.equal(message.mediaPending, undefined); assert.equal(message.sanadHandoffMedia, true);
+      const funnel = (await track('sanad_conversations', conversationIdFor('gateway', r.convId)).get()).data()!;
+      assert.equal(funnel.subjectId, message.sanadSubjectId);
+      assert.equal(funnel.state.lastGenuineInboundMs, message.timestamp.toMillis());
       assert.equal((await r.conv.get()).data()!.lastMessage, '[محتوى سند خاص]');
       const providerMessageId = 'stage5a-out-' + randomUUID();
       const out = track('gateway_messages', gatewayDedupKey(session, providerMessageId));

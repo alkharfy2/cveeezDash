@@ -44,7 +44,7 @@ export interface SanadOutboxEntry extends PreviewDelivery {
   summaryId?: string;
   kitApplicationId?: string;
   id: string; convId: string; gatewayConversationId: string; session: string; kind: 'reply' | 'proactive';
-  text: string; ownerSeq: number; createdAtMs: number; turnKey: string; index: number;
+  text: string; ownerSeq: number; killGeneration?: number; createdAtMs: number; turnKey: string; index: number;
   document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
   triggerAtMs?: number; control?: 'stop' | 'erasure' | null;
   status: 'queued' | 'sending' | 'sent' | 'dry_run' | 'cancelled' | 'denied' | 'failed' | 'needs_review';
@@ -269,7 +269,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const triggerAtMs = entry.triggerAtMs ?? entry.createdAtMs;
             let reason = !conversation ? 'no_conversation' : sanad?.seq !== entry.ownerSeq ? 'owner_changed' : null;
             // K1: a killed customer gets nothing, control replies included; queued turns are dropped, never sent late.
-            if (!reason && await readCustomerKill(db, entry.convId, tx)) reason = 'customer_killed';
+            if (!reason && await readCustomerKill(db, entry.convId, tx, entry)) reason = 'customer_killed';
             if (!reason && stopAt !== null && triggerAtMs <= stopAt && entry.control !== 'stop') reason = 'stopped';
             if (!reason && entry.control !== 'erasure' && (erasedAt !== null && triggerAtMs <= erasedAt
               || entry.kind === 'proactive' && gatewayErasureActive(sanad))) reason = 'erased';

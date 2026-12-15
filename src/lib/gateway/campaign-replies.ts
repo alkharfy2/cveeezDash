@@ -1,3 +1,4 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
 /**
  * ردود الحملات: تتبّع الرد، واحترام «قف».
  *
@@ -53,7 +54,7 @@ export async function handleCampaignInbound(params: {
   try {
     conv = await db.collection('gateway_conversations').doc(conversationId).get();
   } catch (e) {
-    console.error('[campaign-replies] conversation read failed', e);
+    console.error('[campaign-replies] conversation read failed', safeErrorDetail(e));
     return out;
   }
   if (!conv.exists) return out;
@@ -79,7 +80,7 @@ export async function handleCampaignInbound(params: {
       try {
         await conv.ref.set({ campaignOptedOut: true, campaignOptedOutAt: Timestamp.now() }, { merge: true });
       } catch (e) {
-        console.error('[campaign-replies] conversation opt-out write failed', e);
+        console.error('[campaign-replies] conversation opt-out write failed', safeErrorDetail(e));
       }
 
       // القايمة المشتركة — مفهرسة بالرقم. محادثات الـlid اللي مالهاش رقم بتعتمد
@@ -95,7 +96,7 @@ export async function handleCampaignInbound(params: {
             source: 'gateway_campaign',
           }, { merge: true });
         } catch (e) {
-          console.error('[campaign-replies] optout list write failed', e);
+          console.error('[campaign-replies] optout list write failed', safeErrorDetail(e));
         }
       }
 
@@ -103,7 +104,7 @@ export async function handleCampaignInbound(params: {
 
     // ألغِ أي إرسال مستني ليه في الحملات الشغالة
     await cancelPendingForConversation(conversationId).catch((e) =>
-      console.error('[campaign-replies] cancel pending failed', e));
+      console.error('[campaign-replies] cancel pending failed', safeErrorDetail(e)));
   }
 
   // ── نسب الرد ────────────────────────────────────────────────────────────
@@ -150,7 +151,7 @@ export async function handleCampaignInbound(params: {
         await bumpCampaignStats(lc.id, {}, { label: numberLabel, deltas: { stops: 1 } });
       }
     } catch (e) {
-      console.error('[campaign-replies] attribution failed', e);
+      console.error('[campaign-replies] attribution failed', safeErrorDetail(e));
     }
   }
 
@@ -212,7 +213,7 @@ export async function cancelPendingForConversation(conversationId: string): Prom
       tx.update(d.ref, { status: 'skipped', skipReason: 'opted_out', skippedAt: Timestamp.now() });
       return true;
     }).catch((e) => {
-      console.error('[campaign-replies] cancel tx failed', e);
+      console.error('[campaign-replies] cancel tx failed', safeErrorDetail(e));
       return false;
     });
 

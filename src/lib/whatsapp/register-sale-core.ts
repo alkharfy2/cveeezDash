@@ -1,3 +1,5 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
+import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { NextRequest, NextResponse } from 'next/server';
 import type { Operator } from '@/lib/api-auth';
 import { getDb, Timestamp } from '@/lib/whatsapp/db';
@@ -155,11 +157,11 @@ export async function registerSaleCore(request: Pick<NextRequest, 'json'>, op: O
         conversationsCollection: convCollection,
       });
       if (!r.locked) {
-        console.warn(`[register-sale] sale ${ref.id}: conversation ${conversationId} left UNLOCKED — ${r.reason}`);
+        console.warn(`[register-sale] sale ${ref.id}: conversation ${gatewayLogRef(conversationId)} left UNLOCKED — ${r.reason}`);
       }
     }
     catch (lockErr) {
-      console.error(`[register-sale] ownership lock failed for ${conversationId}:`, lockErr);
+      console.error(`[register-sale] ownership lock failed for ${gatewayLogRef(conversationId)}:`, safeErrorDetail(lockErr));
     }
     // Fire the CAPI Purchase (deduped by sale id) when there's a real amount.
     let capiSent = false;
@@ -183,7 +185,7 @@ export async function registerSaleCore(request: Pick<NextRequest, 'json'>, op: O
         // Non-fatal — the sale is already saved; log so CAPI failures aren't invisible.
         console.error(
           `[register-sale] CAPI Purchase failed for sale ${ref.id}:`,
-          capiErr instanceof Error ? capiErr.message : capiErr);
+          safeErrorDetail(capiErr));
       }
     }
     return NextResponse.json({
@@ -192,7 +194,7 @@ export async function registerSaleCore(request: Pick<NextRequest, 'json'>, op: O
     });
   }
   catch (e) {
-    console.error('register-sale error:', e);
+    console.error('register-sale error:', safeErrorDetail(e));
     return NextResponse.json({
       error: 'فشل تسجيل البيع'
     }, {

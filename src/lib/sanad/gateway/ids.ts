@@ -11,4 +11,9 @@ export function gatewayMessageRef(session: string, providerMessageId: string, en
 export function gatewayAliasDocId(session: string, kind: 'phone' | 'lid', digits: string, env?: Env): string {
   return hmacId(sanadIdKey(env), 'alias', session + '|' + kind + '|' + digits);
 }
+// Diagnostics must also work when Sanad is disabled or the pepper is unavailable.
+export function gatewayLogRef(id: string): string {
+  try { return gatewayInboundId('diagnostic', id).slice(0, 16); }
+  catch { return '[redacted]'; }
+}
 export function gatewayWorkId(inboundId: string): string { return 'w_' + inboundId; }

@@ -73,8 +73,8 @@ async function main() {
     const entry = await queueReply(f, c, now), untouched = await queueReply(f, other, now, 'رد لعميل تاني');
     // Slot A passed every check and claimed the number slot; slot B's admin kills the customer inside the last window.
     for (const hook of ['onClaim', 'onSend'] as const) {
+      if (hook === 'onSend') await setCustomerKill(f.db, { convId: c.convId, killed: false, by: 'admin', nowMs: now - 200 });
       const ref = hook === 'onClaim' ? entry : await queueReply(f, c, now, 'رد تاني');
-      if (hook === 'onSend') await kill(f.db, c.convId, false);
       await dispatchSanadOutbox(slotDeps(f.db, now, { sends, [hook]: async () => { await kill(f.db, c.convId, true); } }),
         { gatewayConversationId: c.gatewayId });
       assert.deepEqual(sends, [], hook);
@@ -88,7 +88,11 @@ async function main() {
     const later = await queueReply(f, c, now + 1000, 'رد بعد الإيقاف');
     await dispatchSanadOutbox(slotDeps(f.db, now + 1000, { sends }), { gatewayConversationId: c.gatewayId });
     assert.equal((await later.get()).data()!.status, 'cancelled'); assert.equal(sends.length, 1);
-    await kill(f.db, c.convId, false);
+    const held = await queueReply(f, c, now + 1200);
+    await setCustomerKill(f.db, { convId: c.convId, killed: false, by: 'admin', nowMs: now + 1500 });
+    await dispatchSanadOutbox(slotDeps(f.db, now + 1600, { sends }), { gatewayConversationId: c.gatewayId });
+    assert.equal((await held.get()).data()!.reason, 'customer_killed');
+    assert.equal(sends.length, 1);
     const afterLift = await queueReply(f, c, now + 2000, 'رد بعد الرجوع');
     await dispatchSanadOutbox(slotDeps(f.db, now + 2000, { sends }), { gatewayConversationId: c.gatewayId });
     assert.equal((await afterLift.get()).data()!.status, 'sent'); assert.deepEqual(sends.at(-1), 'رد بعد الرجوع');

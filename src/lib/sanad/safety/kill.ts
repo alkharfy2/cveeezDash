@@ -18,16 +18,25 @@ export const KILL_REASONS = ['complaint', 'quality', 'payment', 'safety', 'other
 export type KillReason = typeof KILL_REASONS[number];
 export interface CustomerKill {
   convId: string; killed: boolean; reason: KillReason; by: string; atMs: number;
-  liftedBy: string | null; liftedAtMs: number | null;
+  generation?: number; liftedBy: string | null; liftedAtMs: number | null;
 }
 export const customerKillRef = (db: Firestore, convId: string) => db.collection(CUSTOMER_KILLS).doc(convId);
 const validConvId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
 
-/** True when this customer is killed. Uncached; inside `tx` when given. A read failure throws: callers fail closed. */
-export async function readCustomerKill(db: Firestore, convId: string, tx?: Transaction): Promise<boolean> {
-  if (!validConvId(convId)) return true;
+export async function customerKillState(db: Firestore, convId: string, tx?: Transaction) {
+  if (!validConvId(convId)) return { killed: true, generation: 0, liftedAtMs: null };
   const ref = customerKillRef(db, convId), snap = tx ? await tx.get(ref) : await ref.get();
-  return snap.data()?.killed === true;
+  const kill = snap.data() as CustomerKill | undefined;
+  return { killed: kill?.killed === true, generation: kill?.generation ?? 0, liftedAtMs: kill?.liftedAtMs ?? null };
+}
+
+/** Approved mail checks only the live flag. WhatsApp entries cannot cross a kill, even after a lift. */
+export async function readCustomerKill(db: Firestore, convId: string, tx?: Transaction,
+  queued?: { createdAtMs: number; killGeneration?: number }): Promise<boolean> {
+  const kill = await customerKillState(db, convId, tx);
+  if (kill.killed || !queued) return kill.killed;
+  return queued.killGeneration != null ? queued.killGeneration !== kill.generation
+    : kill.liftedAtMs != null && queued.createdAtMs <= kill.liftedAtMs;
 }
 /** Batch form for builders: the killed subset of `convIds` (unknown ids count as killed). */
 export async function readCustomerKills(db: Firestore, convIds: readonly string[]): Promise<Set<string>> {
@@ -53,7 +62,7 @@ export async function setCustomerKill(db: Firestore, input: { convId: string; ki
     const before = current.data() as CustomerKill | undefined;
     if ((before?.killed === true) === input.killed) return { ok: false, error: 'unchanged' } as const;
     const after: CustomerKill = input.killed
-      ? { convId: input.convId, killed: true, reason: input.reason!, by: input.by, atMs: input.nowMs, liftedBy: null, liftedAtMs: null }
+      ? { convId: input.convId, generation: (before?.generation ?? 0) + 1, killed: true, reason: input.reason!, by: input.by, atMs: input.nowMs, liftedBy: null, liftedAtMs: null }
       : { ...before!, killed: false, liftedBy: input.by, liftedAtMs: input.nowMs };
     tx.set(ref, after);
     tx.create(audit, { doc: 'customer_kill', convId: input.convId, by: input.by, atMs: input.nowMs, before: before ?? null, after });

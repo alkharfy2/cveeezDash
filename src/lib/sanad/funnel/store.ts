@@ -24,7 +24,7 @@ import { businessYmd } from '@/lib/tz';
 import { storedMasterDoc } from '../cv/store';
 import { MASTER_REMINDERS, MASTER_REMINDER_MAX_PER_HASH, MASTER_REMINDER_VERSIONS, masterReminderCurrent, masterReminderId } from '../daily/master-reminder-store';
 import { resolveSanadRuntime } from '../config';
-import { readCustomerKill } from '../safety/kill';
+import { customerKillState, readCustomerKill } from '../safety/kill';
 import { dogfoodMode, isDogfoodConversation } from '../dogfood';
 
 export const SANAD_CONVERSATIONS_COLLECTION = 'sanad_conversations';
@@ -69,22 +69,25 @@ export function conversationRef(db: Firestore, convId: string) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(convId)) throw new Error('Invalid Sanad conversation id');
   return db.collection(SANAD_CONVERSATIONS_COLLECTION).doc(convId);
 }
-export async function ensureConversation(db: Firestore, input: {
+export function initialConversation(input: {
   convId: string; transport: TransportId; numberHash: string; nowMs: number; synthetic?: boolean;
   sim?: { staffUid: string; label: string };
   gateway?: { conversationId: string; session: string };
-}): Promise<Conversation> {
+}): Conversation {
+  return {
+    transport: input.transport, numberHash: input.numberHash, subjectId: newSubjectId(), revokedSubjects: [],
+    state: initialFunnelState({ nowMs: input.nowMs, synthetic: input.synthetic }), lease: null, seq: 0,
+    createdAtMs: input.nowMs, updatedAtMs: input.nowMs, purge: null,
+    ...(input.transport === 'sim' && input.sim ? { sim: { ...input.sim, moderatorActive: true } } : {}),
+    ...(input.gateway ? { gateway: input.gateway } : {}),
+  };
+}
+export async function ensureConversation(db: Firestore, input: Parameters<typeof initialConversation>[0]): Promise<Conversation> {
   const ref = conversationRef(db, input.convId);
   return db.runTransaction(async tx => {
     const snap = await tx.get(ref);
     if (snap.exists) return storedConversation(snap.data())!;
-    const doc: Conversation = {
-      transport: input.transport, numberHash: input.numberHash, subjectId: newSubjectId(), revokedSubjects: [],
-      state: initialFunnelState({ nowMs: input.nowMs, synthetic: input.synthetic }), lease: null, seq: 0,
-      createdAtMs: input.nowMs, updatedAtMs: input.nowMs, purge: null,
-      ...(input.transport === 'sim' && input.sim ? { sim: { ...input.sim, moderatorActive: true } } : {}),
-      ...(input.gateway ? { gateway: input.gateway } : {}),
-    };
+    const doc = initialConversation(input);
     tx.create(ref, doc); return doc;
   });
 }
@@ -172,6 +175,7 @@ export async function commitTurn(db: Firestore, input: {
       .doc(`${input.convId}_${input.handoff.inboundId ?? 'evt' + input.handoff.atMs}`) : null;
     const handoffExists = handoffRef ? (await tx.get(handoffRef)).exists : false;
     const gatewayRef = input.gateway ? db.collection('gateway_conversations').doc(input.gateway.gatewayConversationId) : null;
+    const kill = gatewayRef && input.replies?.length ? await customerKillState(db, input.convId, tx) : null;
     const gatewayDoc = gatewayRef ? await tx.get(gatewayRef) : null;
     if (input.automaticReturnSeq !== undefined && (gatewayDoc?.data()?.sanad?.seq !== input.automaticReturnSeq
       || gatewayDoc?.data()?.sanad?.owner !== 'sanad')) throw new StaleFunnelLease();
@@ -307,9 +311,17 @@ export async function commitTurn(db: Firestore, input: {
         : input.events.some(event => event.name === 'stopped') ? 'stop' : null;
       // Confirmed controls (including voice commands) need the same fences as direct gateway commands.
       const inboundAtMs = input.triggerAtMs ?? input.nowMs;
+      const consent = input.consents.find(c => c.kind === 'processing' && c.decision === 'granted'
+        && c.inboundId === input.inboundId && c.atMs === input.state.consent?.atMs);
+      const barrier = Math.max(sanad.erasureRequestedAtMs ?? 0, sanad.erasureInboundAtMs ?? 0,
+        doc.state.erasureRequestedAtMs ?? 0, doc.purge?.dueAtMs ?? 0);
+      if (consent && barrier && consent.atMs > barrier && inboundAtMs > (sanad.erasureInboundAtMs ?? 0)
+        && (sanad.erasureInputSeq == null || !workDoc || workDoc.data()?.seq > sanad.erasureInputSeq)) {
+        input.state.erasureRequestedAtMs = barrier;
+        input.state.freshStartAtMs = consent.atMs;
+        sanad = { ...sanad, freshStartAtMs: consent.atMs };
+      }
       sanad = { ...sanad, convId: input.convId, stage: input.state.stage,
-        ...(input.events.some(event => event.name === 'consent_granted') && input.state.freshStartAtMs != null
-          ? { freshStartAtMs: input.state.freshStartAtMs } : {}),
         ...(input.state.stage === 'stopped' ? { stopped: true } : {}),
         ...(control === 'stop' ? { stopRequestedAtMs: Math.max(sanad.stopRequestedAtMs ?? 0, input.nowMs),
           stopInboundAtMs: Math.max(sanad.stopInboundAtMs ?? 0, inboundAtMs) } : {}),
@@ -332,7 +344,7 @@ export async function commitTurn(db: Firestore, input: {
         // Staff ownership permits ONLY the acknowledgement of the control applied in this turn.
         const acknowledgement = reply.kind === 'text'
           && (control === 'stop' && reply.text === copy.STOPPED || control === 'erasure' && reply.text === copy.ERASED);
-        const cancelled = sanad.owner === 'human' && !flipped && !acknowledgement;
+        const cancelled = kill?.killed || sanad.owner === 'human' && !flipped && !acknowledgement;
         tx.create(db.collection('sanad_outbox')
           .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {
           convId: input.convId, transport: 'gateway', session: input.gateway!.session,
@@ -347,9 +359,9 @@ export async function commitTurn(db: Firestore, input: {
           text: reply.kind === 'text' ? reply.text : reply.caption,
           ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
             mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,
-          ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
+          killGeneration: kill!.generation, ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
           triggerAtMs: input.triggerAtMs ?? input.nowMs, control,
-          notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: 'not_owner' } : {}),
+          notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: kill?.killed ? 'customer_killed' : 'not_owner' } : {}),
         });
       });
       if (workRef && workDoc?.data()?.status === 'pending') tx.update(workRef,
@@ -374,7 +386,8 @@ export async function commitTurn(db: Firestore, input: {
     if (input.rotateSubject) tx.set(db.collection(SANAD_FILE_SUBJECTS_COLLECTION).doc(doc.subjectId),
       { revoked: true, revokedAt: new Date(input.nowMs), reason: 'erasure' });
     tx.update(ref, {
-      state: input.state, seq: doc.seq + entries.length, updatedAtMs: input.nowMs, lease: null,
+      state: { ...input.state, lastGenuineInboundMs: doc.state.lastGenuineInboundMs == null ? input.state.lastGenuineInboundMs
+        : Math.max(doc.state.lastGenuineInboundMs, input.state.lastGenuineInboundMs ?? 0) }, seq: doc.seq + entries.length, updatedAtMs: input.nowMs, lease: null,
       ...(input.rotateSubject ? { subjectId: newSubjectId(), revokedSubjects: [...new Set([...doc.revokedSubjects ?? [], doc.subjectId])],
         purge: { dueAtMs: input.nowMs, reason: 'erasure' } } : {}),
     });

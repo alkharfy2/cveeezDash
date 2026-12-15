@@ -1,7 +1,7 @@
 import { persistHandoffMedia } from '@/lib/gateway/handoff-media';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 import { normalizeReachoutTimelock, persistReachoutTimelock } from '@/lib/gateway/waha-timelock';
-import { sanadLog } from '@/lib/sanad/redact';
+import { safeErrorDetail, sanadLog } from '@/lib/sanad/redact';
 import { optionalWhatsappCheckIn } from '@/lib/attendance/whatsapp-checkin-gate';
 import { getAttendanceSettings } from '@/lib/attendance/settings-service';
 import { NextRequest, NextResponse } from 'next/server';
@@ -91,7 +91,7 @@ export async function POST(request: NextRequest) {
         if (r?.handled) return NextResponse.json({ ok: true, attendance: true });
         // not a staff check-in → fall through to the customer pipeline
       } catch (e) {
-        console.error('[waha-webhook] attendance inbound error', e);
+        console.error('[waha-webhook] attendance inbound error', safeErrorDetail(e));
         return NextResponse.json({ error: 'processing' }, { status: 500 });
       }
     }
@@ -174,7 +174,7 @@ export async function POST(request: NextRequest) {
     // own error so one failure can't cancel its siblings.
     after(async () => {
       const guard = (label: string, p: Promise<unknown>) =>
-        p.catch((e) => console.error(`[waha-webhook] post-200 ${label} failed (non-fatal)`, e));
+        p.catch((e) => console.error(`[waha-webhook] post-200 ${label} failed (non-fatal)`, safeErrorDetail(e)));
 
       await Promise.all([
         needsMedia

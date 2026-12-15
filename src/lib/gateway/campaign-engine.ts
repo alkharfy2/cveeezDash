@@ -1,3 +1,5 @@
+import { safeErrorDetail } from '@/lib/sanad/redact';
+import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { sendCampaignReplacement } from './campaign-replacement';
 import { RecipientSuppressed, recipientSuppression } from './suppression';
 import { getBrandRegistry } from '../brands/server';
@@ -101,7 +103,7 @@ export async function runCampaignTick(): Promise<TickResult> {
   // حالة الأرقام مرة واحدة للنبضة (~6 مستندات). فشل القراءة = `null` = السلوك
   // القديم (نحاول نبعت ومسار الإصلاح بيتصرف) بدل ما النبضة كلها تقف.
   const health = await loadSessionHealth().catch((e) => {
-    console.error('[campaign-engine] session health read failed', e);
+    console.error('[campaign-engine] session health read failed', safeErrorDetail(e));
     return null;
   });
 
@@ -241,7 +243,7 @@ export async function runCampaignTick(): Promise<TickResult> {
       } catch (e) {
         // أي خطأ غير متوقع جوّه الإرسال: بنسجّله ونكمل للرقم اللي بعده بدل ما
         // نرمي الاستثناء لبرّه ونسيب فجوة الفليت محجوزة.
-        console.error('[campaign-engine] session send threw', campaign.id, session, e);
+        console.error('[campaign-engine] session send threw', campaign.id, session, safeErrorDetail(e));
         outcome = { sent: 0, skipped: 0, failed: 0, reason: 'session_threw', campaignId: campaign.id, session };
       }
       if (outcome) {
@@ -267,7 +269,7 @@ export async function runCampaignTick(): Promise<TickResult> {
     // كل أرقام الحملة خلصت مستلمين → خلاص الحملة (لو مفيش حاجة معلّقة)
     await completeIfDrained(campaign);
    } catch (e) {
-    console.error('[campaign-engine] campaign iteration threw', doc.id, e);
+    console.error('[campaign-engine] campaign iteration threw', doc.id, safeErrorDetail(e));
     // الفجوة ممكن تكون اتحجزت قبل ما يرمي — بنرجّعها عشان النبضة الجاية ماتقفش
     await releaseFleetSlot(pacerRef);
    }
@@ -313,7 +315,7 @@ async function claimFleetSlot(ref: FirebaseFirestore.DocumentReference, gapSec: 
     });
   } catch (e) {
     // مش قادرين نتأكد إننا لوحدنا → مانبعتش. الفشل هنا مقفول عن قصد.
-    console.error('[campaign-engine] fleet claim failed', e);
+    console.error('[campaign-engine] fleet claim failed', safeErrorDetail(e));
     return false;
   }
 }
@@ -323,7 +325,7 @@ async function releaseFleetSlot(ref: FirebaseFirestore.DocumentReference): Promi
   try {
     await ref.set({ fleetNextSendAt: 0 }, { merge: true });
   } catch (e) {
-    console.error('[campaign-engine] fleet release failed', e);
+    console.error('[campaign-engine] fleet release failed', safeErrorDetail(e));
   }
 }
 
@@ -383,7 +385,7 @@ async function reapStuckClaims(campaignId: string): Promise<void> {
       console.warn(`[campaign-engine] حجوزات عالقة في ${campaignId}: ${requeued} رجعوا للطابور، ${recovered} اتأكد إنهم اتبعتوا، ${unknown} مش متأكدين (هيتعادوا النبضة الجاية)`);
     }
   } catch (e) {
-    console.error('[campaign-engine] reap failed', e);
+    console.error('[campaign-engine] reap failed', safeErrorDetail(e));
   }
 }
 
@@ -404,7 +406,7 @@ async function outboundExistsSince(conversationId: string | undefined, sinceMs: 
       .get();
     return snap.docs.some((d) => (d.data() as { direction?: string }).direction === 'outbound');
   } catch (e) {
-    console.error('[campaign-engine] outbound lookup failed', e);
+    console.error('[campaign-engine] outbound lookup failed', safeErrorDetail(e));
     return null;
   }
 }
@@ -438,7 +440,7 @@ async function sendOneForSession(
       tx.update(d.ref, { status: 'sending', claimedAt: Timestamp.now() });
       return { ref: d.ref, data: d.data() as GatewayCampaignRecipient };
     }).catch((e) => {
-      console.error('[campaign-engine] claim failed', e);
+      console.error('[campaign-engine] claim failed', safeErrorDetail(e));
       return null;
     });
 
@@ -642,7 +644,7 @@ async function sendOneForSession(
         ...(imageUrl ? { mediaType: 'image' as const, mediaUrl: imageUrl, caption: messageText } : {}),
       });
     } catch (e) {
-      console.error('[campaign-engine] outbound mirror failed (message WAS delivered)', e);
+      console.error('[campaign-engine] outbound mirror failed (message WAS delivered)', safeErrorDetail(e));
     }
 
     // سياق الحملة على المحادثة: من غيره الـAI مش هيفهم لما العميل يرد «٢».
@@ -657,7 +659,7 @@ async function sendOneForSession(
         },
       }, { merge: true });
     } catch (e) {
-      console.error('[campaign-engine] lastCampaign write failed', e);
+      console.error('[campaign-engine] lastCampaign write failed', safeErrorDetail(e));
     }
 
     await advancePacer(pacerRef, campaign, sentSession, pacer);
@@ -692,7 +694,7 @@ async function failRecipient(
   skipped: number,
 ): Promise<TickResult> {
   const message = err instanceof Error ? err.message.slice(0, 300) : 'send failed';
-  console.error('[campaign-engine] send failed', campaign.id, session, message);
+  console.error('[campaign-engine] send failed', campaign.id, session, gatewayLogRef(message));
   await ref.update({ status: 'failed', error: message, failedAt: Timestamp.now() }).catch(() => {});
   await bumpCampaignStats(campaign.id, { pending: -1, failed: 1 });
   // نفس عدّاد الفشل اللي بيوقف الـAI — 3 فشل متتالي على رقم = وقف 6 ساعات
@@ -724,7 +726,7 @@ async function advancePacer(
     // نحدّث النسخة اللي في الذاكرة كمان عشان باقي النبضة تشوف الجديد
     if (pacer.lastBySession) pacer.lastBySession[session] = Date.now();
   } catch (e) {
-    console.error('[campaign-engine] pacer update failed', e);
+    console.error('[campaign-engine] pacer update failed', safeErrorDetail(e));
   }
 }
 
@@ -808,7 +810,7 @@ async function haltIfFailing(campaignId: string): Promise<void> {
       });
     }
   } catch (e) {
-    console.error('[campaign-engine] halt check failed', e);
+    console.error('[campaign-engine] halt check failed', safeErrorDetail(e));
   }
 }
 
@@ -825,6 +827,6 @@ async function completeIfDrained(campaign: GatewayCampaign): Promise<void> {
       await setCampaignStatus(campaign.id, 'completed');
     }
   } catch (e) {
-    console.error('[campaign-engine] completion check failed', e);
+    console.error('[campaign-engine] completion check failed', safeErrorDetail(e));
   }
 }

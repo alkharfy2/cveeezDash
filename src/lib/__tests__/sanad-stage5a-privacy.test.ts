@@ -43,6 +43,9 @@ async function main() {
   const token = new URL(url!, 'https://example.invalid').searchParams.get('token')!;
   assert.equal(await issueHandoffLink(deps, 'receipt', other, env, 1000), null);
   assert.equal(await serveHandoffFile(deps, token, other, env, 2000), null);
+  const revoked = { ...owner, access: { role: owner.role, revokes: ['inbox.view'] } };
+  assert.equal(await issueHandoffLink(deps, 'receipt', revoked, env, 1000), null);
+  assert.equal(await serveHandoffFile(deps, token, revoked, env, 2000), null);
   const result = await serveHandoffFile(deps, token, owner, env, 2000);
   assert.equal(result?.status, 200); assert.deepEqual(result?.body, Uint8Array.from([1, 2, 3]));
   assert.match(result!.headers['Cache-Control'], /no-store/);
