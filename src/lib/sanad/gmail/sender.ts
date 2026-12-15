@@ -15,7 +15,7 @@ import { sanadLog } from '../redact';
 import { dogfoodMode } from '../dogfood';
 import type { GmailConfig } from './config';
 import { buildMime, SanadMimeError } from './mime';
-import { GMAIL_SEND_SCOPE, markDisconnected, ownerKindOf, readGmailToken } from './oauth';
+import { GMAIL_SEND_SCOPE, markDisconnected, ownerKindOf, readConnectedGmail, readGmailToken } from './oauth';
 import { refreshGmailAccess } from './access';
 
 type Env = Record<string, string | undefined>;
@@ -47,7 +47,7 @@ export function gmailMailSender(deps: GmailSenderDeps): SanadMailSender {
   const cache = new Map<string, { token: string; untilMs: number; generation: number }>();
 
   async function access(ownerId: string): Promise<Access> {
-    const t = await readGmailToken(db, ownerId);
+    const t = await readConnectedGmail(db, ownerId);
     if (!t || t.status !== 'connected') return { ok: false, code: 'gmail_not_connected' };
     const hit = cache.get(ownerId);
     if (hit && t.scopes.includes(GMAIL_SEND_SCOPE) && t.sealed && hit.generation === t.generation && hit.untilMs > now())

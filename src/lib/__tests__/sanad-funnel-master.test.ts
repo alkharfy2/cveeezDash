@@ -2,6 +2,7 @@ import './sanad-test-guard';
 import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import { deliverTestQuestions } from './sanad-question-transport';
 import assert from 'node:assert/strict';
+import { currentMasterEmployers, toMatchProfile } from '../sanad/funnel/profile';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
 import { applyInterviewCorrection } from '../sanad/cv/correct-master';
@@ -278,6 +279,13 @@ async function interviewCases() {
   r = await step(r.state, inbound('bad answer'), failure.services);
   assert.equal(r.state.master?.interview?.current?.kind, 'headline'); assert.equal(r.state.master.interview.skipped, 1);
 
+  const withdrawal = interviewFake();
+  withdrawal.voice('افصل الإيميل');
+  withdrawal.services.gmailCommand = async kind => { withdrawal.calls.push(kind); return 'تمام'; };
+  const review = await step(paid(), inbound('1'), withdrawal.services);
+  await step(review.state, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), withdrawal.services);
+  assert.equal(withdrawal.calls.filter(call => call === 'disconnect').length, 1);
+  assert.equal(withdrawal.applied.length, 0);
   const voice = interviewFake(); voice.voice('synthetic@example.com 01012345678');
   r = await step(paid(), inbound('1'), voice.services);
   r = await step(r.state, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), voice.services);
@@ -485,9 +493,20 @@ async function main() {
     assert.deepEqual(r.replies.map(x => x.kind), path === 'renewal' ? ['text', 'document', 'text'] : ['document', 'text']);
     assert(text(r).endsWith(copy.MASTER_REVIEW));
     assert(r.events.some(e => e.name === 'master_sent')); assert.deepEqual(f.calls, ['approval', 'build']);
+    const readApproved = f.services.masterApproved;
+    f.services.masterApproved = async () => {
+      const approved = await readApproved();
+      return approved && { ...approved, currentEmployers: currentMasterEmployers([
+        { company: 'NewCo', dates: null, end: 'present' },
+        { company: 'ConcurrentCo', dates: '2023 حتى الآن', end: null },
+        { company: 'Former', dates: '2020-2021', end: '2021-00' },
+      ]) };
+    };
+    r.state.masterEmployers = ['OldCo'];
     const a = await step(r.state, inbound(path === 'card' ? '١ تمام' : 'تمام'), f.services);
     assert.equal(a.state.stage, 'active'); assert.equal(a.state.master?.status, 'approved'); assert.equal(text(a), copy.ONBOARDING_DONE);
     assert(a.events.some(e => e.name === 'master_approved'));
+    assert.deepEqual(toMatchProfile(a.state, 'customer')?.excludedEmployers, ['OldCo', 'NewCo', 'ConcurrentCo']);
     assert.equal(a.state.cvSource, null, 'MS4-approval-clears-source');
     const buildsBeforeReuse = f.calls.filter(call => call === 'build').length;
     // Legacy returns have no apply consent: renewal must still run onboarding.

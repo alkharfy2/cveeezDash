@@ -23,7 +23,7 @@ async function main() {
   try {
     const db = getFirestore(app), f = await dailyFixture(db), nowMs = f.start;
     const sim = await f.customer(), live = await f.customer(), gatewayTest = await f.customer();
-    await db.doc(`${OAUTH.tokens}/${live.convId}`).set({ status: 'connected' });
+    for (const c of [sim, live, gatewayTest]) await db.doc(OAUTH.tokens + '/' + c.convId).set({ status: 'connected', subjectId: c.subjectId });
     await sim.ref.update({ transport: 'sim', gateway: null, sim: { staffUid: 'simfx-admin', label: 'fixtures' } });
     await sim.ref.update({ 'state.profile.roleIds': ['eng_civil', 'eng_mechanical', 'eng_electrical'] });
     await db.doc(`sanad_subscriptions/${sim.convId}`).update({ test: true });

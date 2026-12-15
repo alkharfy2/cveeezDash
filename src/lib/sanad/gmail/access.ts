@@ -1,6 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import type { GmailConfig } from './config';
-import { GMAIL_SEND_SCOPE, markDisconnected, normaliseScopes, postForm, readGmailToken, OAUTH, type GmailToken } from './oauth';
+import { GMAIL_SEND_SCOPE, markDisconnected, normaliseScopes, postForm, readConnectedGmail, OAUTH, type GmailToken } from './oauth';
 import { openSecret, tokenAad } from './token-crypto';
 
 export type GmailAccess = { ok: true; token: string; generation: number; subHash: string; ttl: number }
@@ -9,7 +9,7 @@ export type GmailAccess = { ok: true; token: string; generation: number; subHash
 export async function refreshGmailAccess(deps: { db: Firestore; config: GmailConfig; now: () => number;
   beforeRefresh?: () => Promise<boolean> }, ownerId: string): Promise<GmailAccess> {
   const { db, config, now } = deps;
-  const t = await readGmailToken(db, ownerId);
+  const t = await readConnectedGmail(db, ownerId);
   if (!t || t.status !== 'connected') return { ok: false, code: 'gmail_not_connected' };
   const health = async (code: 'token_unavailable' | 'kms_unavailable' | null) => {
     // The healthy path (no failure recorded on the grant just read) costs no extra Firestore work.

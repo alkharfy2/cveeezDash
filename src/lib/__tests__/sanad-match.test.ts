@@ -94,6 +94,12 @@ async function main(): Promise<void> {
   ] as const) assert.equal(check(profile({ currentEmployer: name }), job({ employer: unnamedEmployer, ...evidence }), 'employer').code, 'employer_unknown');
   const projected = matchJobFromVacancy('evidence', { title: 'Accountant', description: 'Acme is hiring', applyEmail: 'hr@acme.com' });
   assert.equal(projected.description, 'Acme is hiring'); assert.equal(projected.applyEmail, 'hr@acme.com');
+  for (const evidence of [{ applyEmail: 'jobs@nileworks.eg' }, { applyUrl: 'https://jobs.nileworks.eg/apply' },
+    ...['Hiring for', 'On behalf of', 'لصالح', 'لشركة'].map(prefix => ({ description: prefix + ' Nileworks.' }))]) {
+    const agency = job({ employer: { id: 'atlas', nameKeys: ['atlas staffing'], confidential: false }, ...evidence });
+    assert.equal(check(profile({ currentEmployer: 'Nileworks' }), agency, 'employer').code, 'current_employer');
+    assert.equal(check(profile({ excludedEmployers: ['Nileworks'] }), agency, 'employer').code, 'excluded_employer');
+  }
   assert.equal(check(profile({ currentEmployer: 'Acme' }), projected, 'employer').code, 'current_employer');
   for (const id of SANAD_ROLE_IDS) {
     const track = SANAD_ROLES[id].track;

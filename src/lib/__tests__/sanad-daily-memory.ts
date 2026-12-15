@@ -20,6 +20,7 @@ class Query {
       && path.split('/').length === this.path.split('/').length + 1 && this.filters.every(([key, op, expected]) => {
         const actual = field(data, key);
         if (actual === undefined) return false;
+        if (op === '!=') return actual !== expected;
         if (op === '==') return actual === expected;
         if (op === '>=') return (actual as number) >= (expected as number);
         if (op === '<=') return (actual as number) <= (expected as number);

@@ -60,12 +60,13 @@ async function main() {
         startMs: start, endMs: end, kind: 'new', by: prefix,
         guarantee: { type: track === 'accounting' ? 'kits_or_sends' : 'email_sends', target: 30, count: 0, approvedSends: 0, interviewReported: false } }] };
     await db.doc(`sanad_subscriptions/${convId}`).set(sub);
-    await db.doc(`sanad_conversations/${convId}`).set({ state: { ...initialFunnelState({ nowMs: start }), owner: 'sanad', stage: 'active',
+    await db.doc(`sanad_conversations/${convId}`).set({ subjectId: convId, state: { ...initialFunnelState({ nowMs: start }), owner: 'sanad', stage: 'active',
       profileConfirmedAtMs: start, master: { status: 'approved', hash: 'synthetic-master-hash', version: 1, failures: 0, editRounds: 0 },
       profile: { track: 'engineering', roleIds: [roleId], years: 4, cityText: 'القاهرة', governorate: 'cairo', metro: 'greater_cairo',
         gender: 'male', militaryStatus: 'completed', nationality: 'EG', certificates: [], skills: ['autocad'],
         currentEmployer: null, summaryAr: 'عميل تجريبي', facts: [] },
       applyConsent: { decision: 'granted', version: 'test', atMs: start, inboundId: id(), reply: '1' } } });
+    await db.doc('sanad_oauth_tokens/' + convId).set({ status: 'connected', subjectId: convId });
     return convId;
   }
   async function employer() { const emp = id(); await db.doc(`sanad_employers/${emp}`).set({ provisional: false }); return emp; }

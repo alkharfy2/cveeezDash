@@ -24,7 +24,7 @@ async function customer(db: Firestore, opts: { test?: boolean; consent?: boolean
       sim: { staffUid: 'synthetic-staff', label: convId }, test: opts.test === true }, start),
     status: 'active', track: 'accounting', endsAtMs: nowMs + 30 * DAY, startedAtMs: start,
   });
-  await db.doc(`sanad_conversations/${convId}`).set({ transport: 'sim', sim: { label: convId }, state: {
+  await db.doc(`sanad_conversations/${convId}`).set({ subjectId: convId, transport: 'sim', sim: { label: convId }, state: {
     ...initialFunnelState({ nowMs: start }), stage: opts.stage ?? 'active', owner: 'sanad', profileConfirmedAtMs: start, master: { status: 'approved', hash: 'synthetic-master-hash', version: 1, failures: 0, editRounds: 0 },
     profile: { track: 'accounting', roleIds: ['acc_general'], years: 4, cityText: 'القاهرة', governorate: 'cairo', metro: 'greater_cairo',
       gender: 'male', militaryStatus: 'completed', nationality: 'EG', certificates: [], skills: ['excel'],
@@ -66,6 +66,17 @@ async function scenario(label: string, test: (db: Firestore) => Promise<void>, o
 }
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped allocation runner emulator suite: FIRESTORE_EMULATOR_HOST not set'); return; }
+  await scenario('email allocation requires the current subject and no pending disconnect', async db => {
+    const convId = await customer(db);
+    const allowed = async () => (await loadAllocationSnapshot(db, { nowMs, config: DEFAULT_ALLOC_CONFIG,
+      policy: DEFAULT_MATCH_POLICY })).profiles[0].emailAllowed;
+    assert(await allowed());
+    await db.doc(OAUTH.tokens + '/' + convId).update({ subjectId: 'old' });
+    assert.equal(await allowed(), false);
+    await db.doc(OAUTH.tokens + '/' + convId).update({ subjectId: convId });
+    await db.doc('sanad_conversations/' + convId).update({ gmailDisconnectPending: true });
+    assert.equal(await allowed(), false);
+  });
   await scenario('D6 legacy active without an approved master is excluded', async db => {
     const convId = await customer(db); await vacancy(db);
     for (const master of [null, { status: 'awaiting', hash: 'new-hash', version: 2, failures: 0, editRounds: 0 }]) {

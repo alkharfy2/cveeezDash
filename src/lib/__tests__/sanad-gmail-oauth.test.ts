@@ -1,10 +1,24 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { readGmailConfig, sameOriginForm } from '../sanad/gmail/config';
-import { browserContext, exactScopes, idTokenClaims, normaliseScopes, ownerKindOf, pkceVerifier, SANAD_GMAIL_SCOPES, staffOwnerId, gmailConnectSkipReason } from '../sanad/gmail/oauth';
+import { DailyMemory } from './sanad-daily-memory';
+import { commitTurn } from '../sanad/funnel/store';
+import { gmailCommandReply } from '../sanad/gmail/commands';
+import { OAUTH, readConnectedGmail, customerGmailConnected, browserContext, exactScopes, idTokenClaims, normaliseScopes, ownerKindOf, pkceVerifier, SANAD_GMAIL_SCOPES, staffOwnerId, gmailConnectSkipReason } from '../sanad/gmail/oauth';
 import { initialFunnelState } from '../sanad/funnel/engine';
 import { gmailConnectRequest, gmailDisconnectRequest, isStopRequest } from '../sanad/funnel/grammar';
 import { FAKE_CLIENT_ID, fakeIdToken, fakeKek, FULL_SCOPE } from './sanad-gmail-fixtures';
+
+const connected = { status: 'connected', subjectId: 'A' };
+assert(customerGmailConnected({ subjectId: 'A' }, connected));
+assert(!customerGmailConnected({ subjectId: 'B' }, connected));
+assert(!customerGmailConnected({}, connected));
+assert(!customerGmailConnected({ subjectId: 'A', gmailDisconnectPending: true }, connected));
+assert(customerGmailConnected({ subjectId: 'A' }, { status: 'connected' }));
+assert(!customerGmailConnected({ subjectId: 'B', revokedSubjects: ['A'] }, { status: 'connected' }));
+
+assert(!customerGmailConnected({ subjectId: 'B', revokedSubjects: [], purgedAtMs: 30 }, { status: 'connected', connectedAtMs: 20 }));
+assert(customerGmailConnected({ subjectId: 'B', revokedSubjects: [], purgedAtMs: 30 }, { status: 'connected', connectedAtMs: 40 }));
 
 // C2 (L1): scope set, embedded browsers, id_token claims, owner ids, config validation.
 const nowMs = Date.parse('2026-11-24T12:00:00Z');
@@ -121,4 +135,27 @@ assert(!gmailDisconnectRequest('اربط الإيميل') && !gmailConnectReques
   assert(!ok({ 'sec-fetch-site': 'cross-site' }));
   assert(!sameOriginForm(new Headers({ host: 'dash.cveeez.net', origin: 'https://sanad.cveeez.net' }), home), 'wrong Host');
 }
-console.log('✓ sanad-gmail-oauth');
+async function withdrawalAndRotation() {
+  const store = new DailyMemory(), convId = 'gateway_identitytest';
+  const conversation = 'sanad_conversations/' + convId, grant = OAUTH.tokens + '/' + convId;
+  const state = initialFunnelState({ nowMs });
+  store.seed(conversation, { state, seq: 0, transport: 'gateway', lease: { owner: 'test', untilMs: nowMs + 1 },
+    subjectId: 'A', revokedSubjects: [] });
+  store.seed(grant, connected);
+  assert(await readConnectedGmail(store.db, convId, 'A'));
+  await commitTurn(store.db, { convId, owner: 'test', nowMs, state, transcript: [], inboundId: null,
+    consents: [], handoff: null, events: [], rotateSubject: true });
+  assert.equal(store.snapshot(grant).data()?.status, 'revoke_pending');
+  const subjectId = store.snapshot(conversation).data()?.subjectId as string;
+  assert.notEqual(subjectId, 'A');
+  store.seed(grant, connected);
+  assert.equal(await readConnectedGmail(store.db, convId, subjectId), null);
+  store.seed(grant, { ...connected, subjectId });
+  await store.doc(conversation).update({ gmailDisconnectPending: true });
+  assert.equal(await readConnectedGmail(store.db, convId, subjectId), null);
+  await gmailCommandReply(store.db, convId, 'disconnect', { nowMs, config: null });
+  assert.equal(store.snapshot(conversation).data()?.gmailDisconnectPending, false);
+  assert.equal(store.snapshot(grant).data()?.status, 'revoke_pending');
+  assert.equal(await readConnectedGmail(store.db, convId, subjectId), null);
+}
+withdrawalAndRotation().then(() => console.log('✓ sanad-gmail-oauth')).catch(error => { console.error(error); process.exitCode = 1; });

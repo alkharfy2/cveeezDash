@@ -1,4 +1,6 @@
 import { normalizeDigits } from '../../funnel/arabic';
+import { parseCvDateRange } from '../cv/dates-cv';
+import type { MasterSections } from '../cv/types';
 import { normalizeCompany } from '../jobs/fingerprint';
 import { SANAD_ROLES } from '../jobs/roles';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL, formatYearsAr } from '../match/reasons';
@@ -14,6 +16,11 @@ export function demographicsConfirmed(state: FunnelState): boolean {
   return state.profileConfirmedAtMs !== null && state.profileDemographics?.confirmed === true && demographicsShown(state);
 }
 
+export function currentMasterEmployers(experiences: Pick<MasterSections['experiences'][number], 'company' | 'end' | 'dates'>[]) {
+  return experiences.flatMap(x => x.company && (x.end === 'present' || parseCvDateRange(x.dates ?? '').end === 'present')
+    ? [x.company] : []);
+}
+
 export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfile | null {
   const p = state.profile;
   if (!p || state.profileConfirmedAtMs === null || p.track === null) return null;
@@ -22,8 +29,11 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
   if (!roleIds.length) return null;
   const currentEmployer = a.currentEmployer !== undefined ? a.currentEmployer : p.currentEmployer;
   const excludedEmployers = [...a.excludedEmployers ?? []];
-  if (p.currentEmployer !== null && normalizeCompany(p.currentEmployer).key !== normalizeCompany(currentEmployer).key
-    && !excludedEmployers.some(name => normalizeCompany(name).key === normalizeCompany(p.currentEmployer).key)) excludedEmployers.push(p.currentEmployer);
+  const keys = new Set([currentEmployer, ...excludedEmployers].map(name => normalizeCompany(name).key));
+  for (const name of [p.currentEmployer, ...state.masterEmployers ?? []]) {
+    const key = normalizeCompany(name).key;
+    if (name && key && !keys.has(key)) { excludedEmployers.push(name); keys.add(key); }
+  }
   const result = SanadMatchProfileSchema.safeParse({
     id, track: p.track, roleIds, years: p.years,
     city: a.residency ?? { governorate: p.governorate, metro: p.metro },

@@ -4,7 +4,7 @@ import { FieldPath, type Firestore } from 'firebase-admin/firestore';
 import { businessYmd } from '@/lib/tz';
 import { inWorkingHours, readAllocConfig, readSanadHolidays } from '../alloc/config';
 import { authoriseSend, cancelAuthorisation, completeSend, releaseAllocation } from '../alloc/ledger';
-import { readGmailToken } from '../gmail/oauth';
+import { readConnectedGmail } from '../gmail/oauth';
 import { inboxKeyFor, suppressionReadIds, suppressionApplies } from '../alloc/keys';
 import { ALLOC_COL, type Allocation } from '../alloc/types';
 import { applicationContentHash, prepareApplication, type ApplicationDeps, type TailoredRecord } from '../cv/application';
@@ -195,7 +195,7 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         const sub = subscription.data();
         const [daily, freshRuntime, hours, customerKilled] = await Promise.all([readDailyConfig(db), runtimeFresh(), readAllocConfig(db),
           readCustomerKill(db, a.convId)]);
-        const waiting = !daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed || customerKilled
+        const waiting = c?.gmailDisconnectPending || !daily.enabled || !daily.sendEnabled || !freshRuntime.enabled || freshRuntime.killed || customerKilled
           || (dogfoodMode(env) && a.scope === 'live')
           || (sender.kind !== 'dry' && freshRuntime.dryRun) || !inWorkingHours(now(), hours, holidays)
           || (a.scope === 'test' && !daily.testScope) || (current?.approvalMode === 'autopilot' && !daily.autopilotEnabled);
@@ -274,9 +274,9 @@ export async function runSendQueue(deps: SendQueueDeps, opts: {
         try {
           const isBlocked = await blocked(sender.kind === 'dry' ? 'reserved' : 'authorised');
           if (isBlocked) return false;
-          if (grant) {
-            const current = await readGmailToken(db, a.convId);
-            if (current?.status !== 'connected' || current.generation !== grant.generation || current.subHash !== grant.subHash) {
+          if (sender.kind !== 'dry') {
+            const current = await readConnectedGmail(db, a.convId, record.subjectId);
+            if (!current || grant && (current.generation !== grant.generation || current.subHash !== grant.subHash)) {
               waitingBlock = true; return false;
             }
           }

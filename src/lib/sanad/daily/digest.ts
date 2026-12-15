@@ -24,7 +24,7 @@ import { runDailyWatchdogs } from './watchdogs';
 import type { OpsAlertDeps } from '../ops/alert';
 import { runGmailHealth, type GmailHealthDeps } from '../gmail/health';
 import { claimableReconnect, prepareReconnect, writeReconnectClaim } from '../gmail/reconnect';
-import { readGmailToken } from '../gmail/oauth';
+import { customerGmailConnected, readGmailToken } from '../gmail/oauth';
 import { runReconnectDigests } from './gmail-notices';
 import { runSystemHandoffReturns } from '../gateway/auto-return';
 import { releaseDigestExclusions } from './exclusions';
@@ -174,7 +174,7 @@ export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budget
           if (reopening && !beforeRecoveryCutoff(candidates)) continue;
           const grant = await readGmailToken(db, convId);
           // Reservations made before the morning check keep their #85 deadline, but cannot promise mail.
-          const allocations = candidates.filter(a => a.state === 'reserved' && (a.channel === 'kit' || !grant || grant.status === 'connected'));
+          const allocations = candidates.filter(a => a.state === 'reserved' && (a.channel === 'kit' || (grant ? customerGmailConnected(conv, grant) : !conv.gmailDisconnectPending)));
           testAllocations = allocations.some(a => a.scope === 'test');
           // Never publish a partial per-customer mapping because this run exhausted its item/time budget.
           if (counts.prepared + allocations.length > 200) { partial = true; break; }

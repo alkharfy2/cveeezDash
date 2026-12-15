@@ -269,6 +269,7 @@ export interface FunnelState {
   profile: ExtractedProfile | null;
   /** Customer data, bounded like card edit rounds; replayed only into the first extracted master. */
   profileCorrections?: string[];
+  masterEmployers?: string[];
   profileConfirmedAtMs: number | null;
   /** Exact demographics displayed on the latest card; absent on legacy cards. */
   profileDemographics?: (Pick<ExtractedProfile, 'gender' | 'militaryStatus' | 'nationality'> & { confirmed: boolean }) | null;
@@ -438,7 +439,7 @@ export interface FunnelServices {
     years?: number | null }): Promise<MasterReplyOutcome>;
   correctMaster(opts: { text: string; inboundId: string }): Promise<MasterReplyOutcome>;
   approveMaster(opts: { hash: string; inboundId: string }): Promise<{ ok: true } | { ok: false; error: 'stale_hash' | 'unavailable' }>;
-  masterApproved(): Promise<{ hash: string; version: number } | null>;
+  masterApproved(): Promise<{ currentEmployers?: string[]; hash: string; version: number } | null>;
   recordForward(input: { kind: 'text'; text: string; inboundId: string }
     | { kind: 'image'; file: InboundFile; inboundId: string }):
     Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected' }

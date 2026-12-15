@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { fetchJSearch, fetchJSearchUsage, mapJSearchJob } from '../sanad/sources/jsearch';
 import { buildJSearchParams } from '../sanad/jobs/roles';
-import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
+import { judgePosting, normalizePosting, prohibitsEmail } from '../sanad/jobs/normalize';
 import { deobfuscateEmails } from '../sanad/jobs/deobfuscate';
 
 const FIXTURE = readFileSync(join(process.cwd(), 'src/lib/__tests__/fixtures/sanad/jsearch-search-v2.json'), 'utf8');
@@ -156,6 +156,17 @@ async function main() {
       ...ok.postings[0], sourceJobId: 'x', description,
     }), { nowMs: NOW, mx });
     assert.equal(post('Accountant wanted. Apply through our careers page. Visit us @ acme-eg.test').check.channel, 'site', 'P1: no invented us@');
+    for (const warning of ['Do not send your CV to', "Don't email", 'Dont send', 'do not sned',
+      'ماتبعتش السي في', 'متبعتش', 'لا ترسل', 'ممنوع الإرسال', 'التقديم من الموقع فقط', 'Apply through our website only']) {
+      const blocked = post(warning + ' careers@acme-eg.test');
+      assert.equal(blocked.check.channel, 'site', warning);
+      assert(blocked.check.reasons.includes('not_apply_address'));
+    }
+    assert.equal(post('Send CV to careers@acme-eg.test. Apply through our website only').check.channel, 'site');
+    // A candidate qualifier is not a channel prohibition.
+    assert.equal(prohibitsEmail('Please do not apply if you have less than 3 years. Send your CV to careers@acme-eg.test'), false);
+    assert.equal(prohibitsEmail('لا تتقدم لو خبرتك أقل من 3 سنين، ابعت السي في على careers@acme-eg.test'), false);
+    assert.equal(prohibitsEmail('Do not apply via email. Use the portal.'), true);
     const pressPost = post('Applications through our careers page only. Media enquiries: newsroom@acme-eg.test');
     assert.deepEqual([pressPost.check.channel, pressPost.check.reasons.includes('not_apply_address')], ['site', true], 'P2: an enquiries address is not an inbox');
     assert.equal(post('Candidates must pay EGP 300 before the interview. Send your CV to careers@acme-eg.test.').check.disposition, 'drop', 'P3');

@@ -16,7 +16,7 @@ import { readEmployer } from './ledger';
 import { ALLOC_COL, type VacancyLedger } from './types';
 import { customerKillRef } from '../safety/kill';
 import { jobVisible } from '../jobs/visibility';
-import { OAUTH } from '../gmail/oauth';
+import { customerGmailConnected, OAUTH } from '../gmail/oauth';
 
 interface Member { disposition: string; channel: string | null }
 interface Posting extends Member {
@@ -64,7 +64,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
     const profile = toMatchProfile(state, convId);
     if (!profile) continue;
     profiles.push({ convId, scope: sub.test === true ? 'test' : 'live', profile,
-      emailAllowed: state.applyConsent?.decision === 'granted' && grants[i].data()?.status === 'connected',
+      emailAllowed: state.applyConsent?.decision === 'granted' && customerGmailConnected(conversations[i].data(), grants[i].data()),
       dayRemaining: 0, blockedEmployerRoles: new Set() });
   }
   const days = await getAll(profiles.map(p => db.doc(`${ALLOC_COL.customerDay}/${customerDayKey(p.scope, p.convId, digestYmd)}`)));
