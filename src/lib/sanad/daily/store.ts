@@ -169,5 +169,7 @@ export async function kitAlreadyQueued(db: Firestore, convId: string, applicatio
   const queued = await db.collection('sanad_outbox')
     .where('convId', '==', convId).where('kitApplicationId', '==', applicationId).get();
   return queued.docs.some(d => { const e = d.data();
-    return e.kitDeliveryPending === true || ['queued', 'sending', 'sent', 'dry_run'].includes(e.status); });
+    // S3#11: needs_review = an expired lease or an ambiguous send; the kit may have arrived. Only an explicit
+    // resolution (sent / failed) lets another producer queue it again.
+    return e.kitDeliveryPending === true || ['queued', 'sending', 'sent', 'dry_run', 'needs_review'].includes(e.status); });
 }

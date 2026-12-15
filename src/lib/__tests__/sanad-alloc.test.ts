@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { DEFAULT_ALLOC_CONFIG as C, parseAllocConfig, cairoAt, digestYmdFor, inWorkingHours, isWorkingDay, nextWorkingYmd } from '../sanad/alloc/config';
 import { allocationIdFor, inboxKeyFor, scopedKey, customerDayKey } from '../sanad/alloc/keys';
-import { backstopPosition, DAY_MS, historyFor, inReapplyWindow, isReofferable, pruneBackstop, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from '../sanad/alloc/decisions';
+import { backstopPosition, DAY_MS, finallyReleased, historyFor, inReapplyWindow, isReofferable, pruneBackstop, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from '../sanad/alloc/decisions';
 import { emptyEmployerLedger, mergeEmployerLedgers } from '../sanad/alloc/merge';
 import type { Allocation, BackstopEntry, ReleaseReason } from '../sanad/alloc/types';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -13,7 +13,11 @@ import { authoriseSend, releaseAllocation } from '../sanad/alloc/ledger';
 assert.deepEqual(parseAllocConfig({}), { ok: true, config: C });
 assert.equal(C.enabled, false); assert.equal(C.includeTest, true);
 // F14: a full half hour is required, including across an hour boundary.
-assert.equal(parseAllocConfig({ runAtLocal: '12:29', ackDeadlineLocal: '13:00' }).ok, true);
+assert.equal(parseAllocConfig({ runAtLocal: '12:10', ackDeadlineLocal: '13:00' }).ok, true);
+// Two 10-minute allocate ticks must fit before ackDeadline − 30 min; a window between ticks never allocates.
+assert.equal(parseAllocConfig({ runAtLocal: '12:11', ackDeadlineLocal: '13:00' }).ok, false);
+assert.equal(parseAllocConfig({ runAtLocal: '12:29', ackDeadlineLocal: '13:00' }).ok, false);
+assert.equal(parseAllocConfig({ runAtLocal: '08:51', ackDeadlineLocal: '09:30', workStartLocal: '09:00' }).ok, false);
 // Exactly 30 minutes leaves an empty cron window (the cut-off is exclusive).
 assert.equal(parseAllocConfig({ runAtLocal: '12:30', ackDeadlineLocal: '13:00' }).ok, false);
 assert.equal(parseAllocConfig({ runAtLocal: '12:31', ackDeadlineLocal: '13:00' }).ok, false);
@@ -58,6 +62,13 @@ const reasons: ReleaseReason[] = ['ack_timeout', 'unapproved', 'kit_undelivered'
   'vacancy_changed', 'send_failed', 'merged_over_cap', 'over_cap', 'admin'];
 for (const reason of reasons) assert.equal(isReofferable(reason), ['ack_timeout', 'kit_undelivered', 'subscription_inactive', 'over_cap', 'merged_over_cap'].includes(reason));
 assert.equal(isReofferable(null), false);
+// S2#5: the planner skips exactly the releases reservation would refuse.
+const rel = (releaseReason: ReleaseReason | null, channel: 'kit' | 'email' = 'kit', kitReoffers = 0, state: 'released' | 'reserved' = 'released') =>
+  finallyReleased({ state, releaseReason, channel, kitReoffers });
+assert.equal(rel('declined'), true); assert.equal(rel('vacancy_changed'), true);
+assert.equal(rel('ack_timeout'), false); assert.equal(rel('kit_undelivered'), false);
+assert.equal(rel('kit_undelivered', 'kit', 1), true); assert.equal(rel('kit_undelivered', 'email', 1), false);
+assert.equal(rel('declined', 'kit', 0, 'reserved'), false);
 const now = cairoAt('2026-11-23', '10:00');
 assert.equal(inReapplyWindow(now - 59 * DAY_MS, now, 60), true);
 assert.equal(inReapplyWindow(now - 60 * DAY_MS, now, 60), false);

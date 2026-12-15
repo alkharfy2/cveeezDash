@@ -167,6 +167,15 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   return null;
 }
 
+/**
+ * The title names this role (one of its aliases appears) yet the current classifier does not choose it: a veto such as
+ * an IT «Software Architect», not an unreadable title (review S2#7).
+ */
+export function classifierRejects(title: string, id: SanadRoleId): boolean {
+  const t = words(title);
+  return SANAD_ROLES[id].aliases.some(a => t.includes(` ${words(a).trim()} `)) && classifyRole(title) !== id;
+}
+
 // ── Cities a search may target ───────────────────────────────────────────────
 
 export const SANAD_SEARCH_CITY_IDS = ['greater_cairo', 'alexandria'] as const;

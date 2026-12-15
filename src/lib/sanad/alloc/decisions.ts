@@ -1,5 +1,10 @@
 import type { Allocation, AllocHistory, BackstopEntry, EmployerLedger, ReleaseReason } from './types';
 export const DAY_MS = 86_400_000;
+/** A release reserveAllocation will never re-offer to the same customer (DECISIONS #86: one kit re-offer). */
+export function finallyReleased(a: Pick<Allocation, 'state' | 'releaseReason' | 'channel' | 'kitReoffers'>): boolean {
+  return a.state === 'released' && (!isReofferable(a.releaseReason)
+    || a.channel === 'kit' && a.releaseReason === 'kit_undelivered' && (a.kitReoffers ?? 0) >= 1);
+}
 export function isReofferable(reason: ReleaseReason | null): boolean {
   // over_cap / merged_over_cap may be caused by sends still in flight; reserve re-checks every cap anyway.
   return reason === 'ack_timeout' || reason === 'kit_undelivered' || reason === 'subscription_inactive'

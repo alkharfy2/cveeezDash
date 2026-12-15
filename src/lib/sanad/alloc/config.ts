@@ -4,6 +4,8 @@ import { businessYmd, businessStartOfDayMsForYmd, businessWeekday, BUSINESS_TZ }
 import { DEFAULT_EG_HOLIDAYS } from '../jobs/dates';
 import { sanadLog } from '../redact';
 
+/** deploy/vps/cveeez-dash.cron runs sanad-allocate on every 10-minute mark of the clock. */
+export const ALLOC_CRON_EVERY_MIN = 10;
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const cap = (max: number, fallback: number) => z.number().int().min(1).max(max).default(fallback);
 const schema = z.object({
@@ -19,9 +21,11 @@ const schema = z.object({
   if (c.ackDeadlineLocal < c.workStartLocal || c.ackDeadlineLocal > c.workEndLocal)
     ctx.addIssue({ code: 'custom', message: 'ackDeadline must be inside working hours' });
   const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
-  // Strictly more than 30 minutes: the cron and digestYmdFor treat ackDeadline − 30 min as an exclusive cut-off.
-  if (minutes(c.ackDeadlineLocal) - minutes(c.runAtLocal) <= 30)
-    ctx.addIssue({ code: 'custom', message: 'runAt must precede ackDeadline by at least 30 minutes' });
+  // The cron and digestYmdFor allocate in [runAt, ackDeadline − 30 min). At least two allocate ticks must land in that
+  // window (one may be busy or fail); a window between two ticks would never allocate (08:51 → 09:30).
+  const firstTick = Math.ceil(minutes(c.runAtLocal) / ALLOC_CRON_EVERY_MIN) * ALLOC_CRON_EVERY_MIN;
+  if (minutes(c.ackDeadlineLocal) - 30 - firstTick <= ALLOC_CRON_EVERY_MIN)
+    ctx.addIssue({ code: 'custom', message: `runAt must leave two allocation runs (every ${ALLOC_CRON_EVERY_MIN} minutes) before ackDeadline − 30 minutes` });
 });
 export type AllocConfig = z.infer<typeof schema>;
 export const DEFAULT_ALLOC_CONFIG: AllocConfig = schema.parse({});

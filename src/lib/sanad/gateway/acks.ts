@@ -1,5 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { gatewayInboundId } from './ids';
+import { parseGatewaySessions } from './config';
 import { recordDigestDelivery } from '../daily/delivery';
 import { applyKitDelivery, recordSummaryDelivery, type SummaryDeliveryEntry } from '../daily/summary-delivery';
 import { sanadLog } from '../redact';
@@ -55,6 +56,12 @@ export function isSessionInflight(session: string, now: number): boolean {
   if (now - at > 60_000) { inflight.delete(session); return false; }
   return now >= at;
 }
+/** Shared in-flight marker: during blue/green the slot that sends is not always the slot that receives its acks (S3#14). */
+export const SHARED_INFLIGHT_FIELD = 'inflightAtMs';
+async function sharedInflight(db: Firestore, session: string, now: number): Promise<boolean> {
+  const at = (await db.collection('sanad_gateway_sessions').doc(session).get()).data()?.[SHARED_INFLIGHT_FIELD];
+  return typeof at === 'number' && now >= at && now - at <= 60_000;
+}
 export async function recordSanadAck(deps: { db: Firestore; env?: Record<string, string | undefined>; now?: () => number }, input: {
   session: string; providerMessageId: string; level: AckLevel; atMs: number;
 }): Promise<void> {
@@ -66,14 +73,18 @@ export async function recordSanadAck(deps: { db: Firestore; env?: Record<string,
   const ref = deps.db.collection(SANAD_ACKS_COLLECTION).doc(key);
   // Unknown, non-Sanad acks cost exactly one read and no transaction/write.
   const initial = await ref.get();
-  if (!initial.exists && !isSessionInflight(input.session, now())) {
+  let inflight = isSessionInflight(input.session, now());
+  // Only Sanad's own sessions pay the extra read; other lines' unknown acks stay at one read.
+  if (!initial.exists && !inflight && parseGatewaySessions(deps.env).has(input.session))
+    inflight = await sharedInflight(deps.db, input.session, now());
+  if (!initial.exists && !inflight) {
     if (misses.size >= 1000) misses.delete(misses.keys().next().value!);
     misses.set(key, now() + 30_000);
     return;
   }
   const entryId = await deps.db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data() as AckIndex | undefined;
-    if (!current?.entryId && !isSessionInflight(input.session, now())) return;
+    if (!current?.entryId && !inflight) return;
     const entryRef = current?.entryId ? deps.db.collection('sanad_outbox').doc(current.entryId) : null;
     const entry = entryRef ? (await tx.get(entryRef)).data() as (AckState & SummaryDeliveryEntry & PreviewDelivery & { digestId?: string }) | undefined : undefined;
     const incoming: Ack = { level: input.level, atMs: input.atMs };

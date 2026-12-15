@@ -6,11 +6,12 @@ import type { Subscription } from '../plans/types';
 import type { FunnelState } from '../funnel/types';
 import { SANAD_CV_MASTERS_COLLECTION, type MasterDoc } from '../cv/store';
 import { currentMasterEmployers, toMatchProfile } from '../funnel/profile';
-import { matchJobFromVacancy } from '../match/job';
+import { effectiveRoleId, matchJobFromVacancy } from '../match/job';
+import { SANAD_ROLES } from '../jobs/roles';
 import { resolveMatchPolicy } from '../match/policy';
 import { matchJob, allocationEligible } from '../match/rank';
 import { planGuaranteeProgress, type GuaranteeProgressInput } from '../plans/store';
-import { readAllocConfig, cairoAt, digestYmdFor, inWorkingHours, nextCairoYmd } from './config';
+import { readAllocConfig, cairoAt, digestYmdFor, inWorkingHours, nextCairoYmd, type AllocConfig } from './config';
 import { allocationIdFor, appliedKey, customerDayKey, inboxKeyFor, scopedKey, suppressionReadIds, suppressionApplies } from './keys';
 import { ALLOC_COL, type Allocation, type AllocScope, type EmployerLedger, type VacancyLedger,
   type CustomerDayLedger, type ReleaseReason, type OutcomeKind, type HoldingState, type InboxLedger } from './types';
@@ -23,7 +24,7 @@ import { prohibitsEmail } from '../jobs/normalize';
 import { hasStoredSafetyConflict, type RouteSafetyEvidence } from '../jobs/checks';
 import type { Digest } from '../daily/types';
 import type { TailoredRecord } from '../cv/application';
-import { backstopPosition, historyFor, inReapplyWindow, isReofferable, pruneEmployer, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from './decisions';
+import { backstopPosition, finallyReleased, historyFor, inReapplyWindow, pruneEmployer, recentInboxSends, recentInboxCustomers, isApplied, sweepReason } from './decisions';
 
 type Refusal = { status: 'refused'; reason: string };
 type SimpleResult = { status: 'updated' | 'already' | 'stale' } | Refusal;
@@ -67,7 +68,10 @@ interface Posting extends RouteSafetyEvidence {
 const emailEligible = (p: Member) => p.channel === 'email' && (p.disposition === 'email_auto' || p.disposition === 'email_needs_approval');
 /** Reads the identified posting and every eligible email member; never blends their fields. */
 async function readSource(db: Firestore, tx: Transaction, vacancyId: string, sourcePostingId: string, channel: Allocation['channel'], includeSynthetic: boolean) {
-  const v = (await tx.get(db.doc(`sanad_vacancies/${vacancyId}`))).data() as Vacancy | undefined;
+  const stored = (await tx.get(db.doc(`sanad_vacancies/${vacancyId}`))).data() as Vacancy | undefined;
+  // S2#6: the ledger keys caps and reapply windows on the same role matching uses, never a stale stored one.
+  const roleId = stored && effectiveRoleId(stored);
+  const v: Vacancy | undefined = stored && { ...stored, roleId: roleId ?? '', track: roleId ? SANAD_ROLES[roleId].track : stored.track };
   if (v && !jobVisible(v, includeSynthetic)) return { reason: 'synthetic_excluded' } as const;
   if (!v?.eligible || !v.employerId || !v.roleId || v.ambiguousIdentity !== false) return { reason: 'ambiguous_identity' } as const;
   if (!(channel === 'email' ? v.eligibleEmail : v.eligibleKit)) return { reason: 'vacancy_ineligible' } as const;
@@ -210,9 +214,7 @@ export async function reserveAllocation(db: Firestore, input: ReserveInput): Pro
     if (scope === 'test' && !c.includeTest) return refused('test_excluded');
     const id = allocationIdFor(scope, input.convId, input.vacancyId), prior = await readAllocation(db, tx, id);
     if (prior && prior.state !== 'released') return { status: 'already', allocId: id, version: prior.version };
-    if (prior && !isReofferable(prior.releaseReason)) return refused('final_release');
-    // DECISIONS #86: a kit released undelivered may be re-offered once; the second time is final.
-    if (prior && prior.channel === 'kit' && prior.releaseReason === 'kit_undelivered' && (prior.kitReoffers ?? 0) >= 1) return refused('final_release');
+    if (prior && finallyReleased(prior)) return refused('final_release');
     const conversation = (await tx.get(db.doc(`sanad_conversations/${input.convId}`))).data();
     const state = conversation?.state as FunnelState | undefined;
     if (!funnelAllows(state)) return refused('funnel_inactive');
@@ -542,6 +544,47 @@ export async function resolveReview(db: Firestore, allocId: string, opts: { verd
     return finishSend(db, tx, a, { result: opts.verdict === 'sent' ? 'sent' : 'failed_definite', by: opts.by, nowMs: opts.nowMs });
   });
 }
+type KitBlock = { release: ReleaseReason; detail: string } | { refuse: string } | null;
+/** Every gate a reserved kit must still pass. Reads only, so transport can run it before sending (review S2#4). */
+async function kitBlock(db: Firestore, tx: Transaction, a: Allocation, now: number, c: AllocConfig, slots: Slots,
+  kitApplyUrl?: string): Promise<KitBlock> {
+  const release = (reason: ReleaseReason, detail: string = reason) => ({ release: reason, detail });
+  const expired = sweepReason(a, now);
+  if (expired && expired !== 'review') return release(expired);
+  if (a.scope === 'test' && !c.includeTest) return { refuse: 'test_excluded' };
+  const sub = (await tx.get(db.doc(`sanad_subscriptions/${a.convId}`))).data() as Subscription | undefined;
+  if (!paying(sub, now) || (sub!.test === true ? 'test' : 'live') !== a.scope) return release('subscription_inactive');
+  const conversation = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data();
+  const state = conversation?.state as FunnelState | undefined;
+  if (!state || state.stoppedAtMs != null || erasureActive(state) || state.stage === 'stopped' || state.stage === 'erased')
+    return release('declined');
+  if (!funnelAllows(state)) return { refuse: 'funnel_paused' };
+  const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'kit', simulatorJobScope(a.scope, conversation?.transport));
+  if (source.reason) return release('vacancy_changed');
+  const currentEmployer = await resolveCanonicalEmployer(db, tx, source.v.employerId);
+  const allocationEmployer = await resolveCanonicalEmployer(db, tx, a.employerId);
+  if (!currentEmployer || currentEmployer !== allocationEmployer || source.v.roleId !== a.roleId) return release('vacancy_changed');
+  // S3#12: the prepared kit names one application link; a source that now points elsewhere needs a fresh kit.
+  if (kitApplyUrl !== undefined && kitApplyUrl.trim() !== (source.p.applyUrl ?? '').trim()) return release('vacancy_changed', 'route_changed');
+  if (!(await stillMatches(db, tx, a.vacancyId, source.v, currentEmployer, state, a.convId, now))) return release('vacancy_changed');
+  const block = applicationBlock(a, slots, now, c);
+  if (block) return release(block.reason, block.detail);
+  if (a.deliverDeadlineMs === null) return { refuse: 'delivery_deadline' };
+  return null;
+}
+/**
+ * Read-only pre-transport gate for a reserved kit: source membership, canonical employer, role, link, match, expiry and
+ * caps, exactly as delivery would check them. Returns the refusal reason, or null when the kit may be sent. Delivery
+ * reconciliation (deliverKit's acknowledgement branch) stays unconditional: a document that left must be recorded.
+ */
+export async function kitTransportBlock(db: Firestore, tx: Transaction, a: Allocation, nowMs: number, kitApplyUrl: string): Promise<string | null> {
+  if (a.state !== 'reserved' || a.channel !== 'kit') return null;
+  const c = await readAllocConfig(db, tx), slots = await readSlots(db, tx, a, nowMs);
+  if (!slots) return 'ambiguous_identity';
+  const block = await kitBlock(db, tx, a, nowMs, c, slots, kitApplyUrl);
+  // A paused funnel is the dispatcher's own gate (it skips the summary with that reason); the kit itself is still valid.
+  return !block ? null : 'release' in block ? block.detail : block.refuse === 'funnel_paused' ? null : block.refuse;
+}
 export async function deliverKit(db: Firestore, applicationId: string, opts: { deliveryRef: string; atMs: number }): Promise<SimpleResult> {
   return db.runTransaction(async tx => {
     const allocId = allocationIdFromApplication(applicationId);
@@ -566,28 +609,9 @@ export async function deliverKit(db: Firestore, applicationId: string, opts: { d
     if (a.state !== 'reserved') return refused('not_reserved_kit');
     const c = await readAllocConfig(db, tx), slots = await readSlots(db, tx, a, now);
     if (!slots) return refused('ambiguous_identity');
-    const release = async (reason: ReleaseReason, detail: string = reason): Promise<Refusal> => {
-      await writeRelease(db, tx, a, slots, reason, 'kit_delivery', now); return refused(detail);
-    };
-    const expired = sweepReason(a, now);
-    if (expired && expired !== 'review') return release(expired);
-    if (a.scope === 'test' && !c.includeTest) return refused('test_excluded');
-    const sub = (await tx.get(db.doc(`sanad_subscriptions/${a.convId}`))).data() as Subscription | undefined;
-    if (!paying(sub, now) || (sub!.test === true ? 'test' : 'live') !== a.scope) return release('subscription_inactive');
-    const conversation = (await tx.get(db.doc(`sanad_conversations/${a.convId}`))).data();
-    const state = conversation?.state as FunnelState | undefined;
-    if (!state || state.stoppedAtMs != null || erasureActive(state) || state.stage === 'stopped' || state.stage === 'erased')
-      return release('declined');
-    if (!funnelAllows(state)) return refused('funnel_paused');
-    const source = await readSource(db, tx, a.vacancyId, a.sourcePostingId, 'kit', simulatorJobScope(a.scope, conversation?.transport));
-    if (source.reason) return release('vacancy_changed');
-    const currentEmployer = await resolveCanonicalEmployer(db, tx, source.v.employerId);
-    const allocationEmployer = await resolveCanonicalEmployer(db, tx, a.employerId);
-    if (!currentEmployer || currentEmployer !== allocationEmployer || source.v.roleId !== a.roleId) return release('vacancy_changed');
-    if (!(await stillMatches(db, tx, a.vacancyId, source.v, currentEmployer, state, a.convId, now))) return release('vacancy_changed');
-    const block = applicationBlock(a, slots, now, c);
-    if (block) return release(block.reason, block.detail);
-    if (a.deliverDeadlineMs === null) return refused('delivery_deadline');
+    const block = await kitBlock(db, tx, a, now, c, slots);
+    if (block && 'release' in block) { await writeRelease(db, tx, a, slots, block.release, 'kit_delivery', now); return refused(block.detail); }
+    if (block) return refused(block.refuse);
     const write = await planConsumption(db, tx, a, opts.atMs);
     if (!write) return refused('ambiguous_identity');
     write();

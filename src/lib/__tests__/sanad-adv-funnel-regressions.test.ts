@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
-import { initialFunnelState, step } from '../sanad/funnel/engine';
+import { DigestReadUnavailable, initialFunnelState, step } from '../sanad/funnel/engine';
 import { commitTurn, type Conversation } from '../sanad/funnel/store';
 import * as grammar from '../sanad/funnel/grammar';
 import * as copy from '../sanad/funnel/copy';
@@ -165,10 +165,15 @@ async function main() {
     assert.equal(r.state.unknownCount, 0); assert.equal(r.state.owner, 'sanad');
     if (operation === 'replyToDaily') assert(!f.calls.includes('digest'));
   }
-  for (const input of [{ kind: 'summary' as const, summaryId: 'synthetic-summary', atMs: NOW },
-    { kind: 'digest' as const, digestId: 'synthetic-digest', atMs: NOW }]) {
-    const f = fake(); f.services.summary = f.services.digestItems = async () => { throw new Error('synthetic outage'); };
-    await assert.doesNotReject(() => step(state('active'), input, f.services));
+  {
+    const f = fake(); f.services.summary = async () => { throw new Error('synthetic outage'); };
+    await assert.doesNotReject(() => step(state('active'), { kind: 'summary', summaryId: 'synthetic-summary', atMs: NOW }, f.services));
+  }
+  {
+    // Review S3#7: an unread digest must not commit as an empty turn (that releases every prepared job); the daily
+    // runner catches this and retries on the next tick.
+    const f = fake(); f.services.digestItems = async () => { throw new Error('synthetic outage'); };
+    await assert.rejects(() => step(state('active'), { kind: 'digest', digestId: 'synthetic-digest', atMs: NOW }, f.services), DigestReadUnavailable);
   }
   console.log('PASS extra: daily outages cannot fall through to another list or escalate; proactive reads share the boundary');
 

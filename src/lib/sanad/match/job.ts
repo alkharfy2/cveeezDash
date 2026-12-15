@@ -1,5 +1,5 @@
 import { GOVERNORATE_IDS, METRO_IDS } from '../jobs/places';
-import { classifyRole, SANAD_ROLE_IDS, SANAD_ROLES, type SanadSeniority } from '../jobs/roles';
+import { classifierRejects, classifyRole, SANAD_ROLE_IDS, SANAD_ROLES, type SanadSeniority } from '../jobs/roles';
 import { JobRequirementsSchema, SANAD_SKILL_IDS } from '../jobs/vocab';
 import type { SanadMatchJob } from './types';
 
@@ -12,11 +12,21 @@ function names(value: unknown): string[] {
     typeof s === 'string' && s.trim().length > 0 && s.length <= 200) : [];
 }
 
+/**
+ * The current classifier wins when it recognises the title. A stored role survives only for a missing or unreadable
+ * title, never one the classifier vetoes for that role (an IT «Software Architect» is no building architect).
+ * Matching, reservation and the allocation ledger all use this one role (review S2#6/#7).
+ */
+export function effectiveRoleId(data: { title?: unknown; roleId?: unknown }) {
+  const stored = known(SANAD_ROLE_IDS, data.roleId);
+  if (typeof data.title !== 'string' || !data.title.trim()) return stored;
+  return classifyRole(data.title) ?? (stored && !classifierRejects(data.title, stored) ? stored : null);
+}
 /** Old or malformed stored fields never become optimistic matching facts. */
 export function matchJobFromVacancy(
   id: string, data: Record<string, unknown>, employer?: Record<string, unknown> | null,
 ): SanadMatchJob {
-  const roleId = (typeof data.title === 'string' && data.title.trim() ? classifyRole(data.title) : null) ?? known(SANAD_ROLE_IDS, data.roleId);
+  const roleId = effectiveRoleId(data);
   const requirements = JobRequirementsSchema.safeParse(data.requirements);
   const nameKeys = [...new Set([...names(data.employerNameKeys), ...names(employer?.names)])].sort();
   return {

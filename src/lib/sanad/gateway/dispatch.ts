@@ -15,12 +15,13 @@ import { gatewaySendAddress } from '@/lib/gateway/normalize';
 import { parseGatewaySessions } from './config';
 import { gatewayInboundId, gatewayMessageRef } from './ids';
 import { flipToHuman, textHash, type GatewaySanadField } from './ownership';
-import { ackStateFromIndex, markSessionInflight, registerSanadMessage, SANAD_ACKS_COLLECTION, type AckIndex } from './acks';
+import { ackStateFromIndex, markSessionInflight, registerSanadMessage, SANAD_ACKS_COLLECTION, SHARED_INFLIGHT_FIELD, type AckIndex } from './acks';
 import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION, readFileForSubject } from '../storage/files';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { recordDigestDelivery } from '../daily/delivery';
 import { readDailyConfig } from '../daily/config';
 import { cairoAt, readAllocConfig } from '../alloc/config';
+import { kitTransportBlock } from '../alloc/ledger';
 import { businessYmd } from '@/lib/tz';
 import { applyKitDelivery, recordSummaryDelivery } from '../daily/summary-delivery';
 import { readCustomerKill } from '../safety/kill';
@@ -62,6 +63,8 @@ export interface DispatchDeps extends Pick<OpsAlertDeps, 'alertOwner' | 'adminId
   sendFile?(session: string, address: string, file: { data: string; filename: string; mimetype: string; caption: string },
     beforeSend: () => Promise<boolean>): Promise<string | null | { aborted: true }>;
   mirror(input: { entry: SanadOutboxEntry; conversation: DocumentData; providerMessageId: string | null; dryRun: boolean }): Promise<void>;
+  /** Tests only; production always runs the ledger's kitTransportBlock. */
+  kitGate?: typeof kitTransportBlock;
 }
 export interface DispatchOptions { gatewayConversationId?: string; limit?: number; budgetMs?: number }
 interface GatewaySendConfig { replyDailyCap: number; proactiveSubCap: number; minGapMs: number; proactivePerCustomerPerDay: number }
@@ -135,7 +138,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         // An ambiguous/crashed probe is NEVER replayed. Wait another conservative hold before a different probe.
         ...(patch.status === 'needs_review' ? { 'sanadRestriction.endsAtMs': deps.now() + hold.defaultMs } : {}) });
       const sanad = gateway?.data()?.sanad as GatewaySanadField | undefined;
-      if (sanad) tx.update(gatewayFor(entry), { sanad: flipToHuman(sanad,
+      // S3#13: a late failure (expired lease, lost response) never replaces a newer human ownership decision, e.g. a
+      // moderator who took over meanwhile; rewriting it as a system hand-off would let auto-return take it back.
+      if (sanad?.owner === 'sanad') tx.update(gatewayFor(entry), { sanad: flipToHuman(sanad,
         { reason: 'send_denied', decidedBy: 'sanad', nowMs: deps.now() }) });
       for (const other of queued?.docs ?? []) tx.update(other.ref, { status: 'cancelled', reason: 'send_denied', lease: null });
       return true;
@@ -318,6 +323,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                   || approvedMaster?.subjectId !== record.subjectId || approvedMaster?.status !== 'approved'
                   || approvedMaster.approval?.hash !== approvedMaster.current.hash || record.masterHash !== approvedMaster.approval?.hash
                   || !post || post.eligible === false || post.closedAtMs != null || unsafeRoute) reason = 'kit_unavailable';
+                // S2#4: the same source, employer, link, match, expiry and cap gates delivery would apply.
+                else if (await (deps.kitGate ?? kitTransportBlock)(db, tx, a!, deps.now(), kit!.applyUrl)) reason = 'kit_unavailable';
               } else {
                 // DECISIONS #83: an immediately delivered kit has no summary; validate it against
                 // its allocation and tailored record directly, under the same gates.
@@ -346,6 +353,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                   || !post || post.eligible === false || post.closedAtMs != null || unsafeRoute
                   || !st || st.owner !== 'sanad' || st.stage !== 'active' || st.stoppedAtMs != null
                   || erasureActive(st) || st.expiredAtMs != null) reason = 'kit_unavailable';
+                else if (await (deps.kitGate ?? kitTransportBlock)(db, tx, a, deps.now(), record.kit?.applyUrl ?? '')) reason = 'kit_unavailable';
               }
             }
             if (!reason && digestRef) {
@@ -517,6 +525,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                 await finish(entry, owner, { status: 'queued', reason: 'runtime_dry' }); held = true; return false;
               }
               markSessionInflight(entry.session, deps.now());
+              // S3#14: also share it, so the other deployment slot keeps an ack that beats the provider-id index.
+              await db.collection('sanad_gateway_sessions').doc(entry.session).set({ [SHARED_INFLIGHT_FIELD]: deps.now() }, { merge: true })
+                .catch(() => sanadLog.warn('gateway-dispatch', 'shared inflight marker failed', { session: entry.session }));
               return true;
             } catch {
               await finish(entry, owner, { status: 'queued', reason: 'check_error' }); held = true; return false;
