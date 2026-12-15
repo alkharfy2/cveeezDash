@@ -48,11 +48,14 @@ export async function releaseDailyBuild(db: Firestore, id: string, token: string
     if ((await tx.get(buildRef)).data()?.token === token) tx.delete(buildRef);
   });
 }
+/** Ceiling for one digest run. The VPS cron (cron.sh: flock + curl -m 600) has no 60 s function limit; Dec 14 2026
+ *  showed the old 28 s/45 s Vercel-era budgets needed 15 ticks for 4 subscribers. */
+export const DIGEST_MAX_BUDGET_MS = 150_000;
 /** Customer delivery uses the existing funnel/outbox; owner alerts use the staff sender. */
 export async function runDigests(deps: DigestDeps, opts: { nowMs: number; budgetMs?: number; holidays?: ReadonlySet<string>;
   loadHolidays?: () => Promise<ReadonlySet<string>>; onlyConvId?: string }): Promise<DigestRunResult> {
   const started = Date.now(), { db } = deps, now = () => opts.nowMs + Date.now() - started;
-  const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 45_000, 45_000);
+  const withinBudget = () => Date.now() - started < Math.min(opts.budgetMs ?? 45_000, DIGEST_MAX_BUDGET_MS);
   const counts = { built: 0, queued: 0, skipped: 0, prepared: 0, failed: 0 };
   // Exactly one config read while daily is off; do not instantiate providers or storage here.
   const simOnly = await dailySimScope(db, opts.onlyConvId);

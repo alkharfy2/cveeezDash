@@ -123,7 +123,13 @@ trap - EXIT
 if [ -n "$active" ]; then
   say "slot $active drained; waiting for in-flight work"
   sleep 10
+  # Long cron ticks (sanad-daily runs up to ~230 s) must finish before the old slot stops: Next drops in-flight
+  # requests on SIGTERM. Take the same per-route locks cron.sh holds (bounded wait) and keep them through the stop.
+  exec 7>/run/lock/cveeez-cron-sanad-daily.lock 6>/run/lock/cveeez-cron-sanad-gateway-tick.lock
+  flock -w 300 7 || say "sanad-daily still running after 300 s — stopping slot $active anyway"
+  flock -w 300 6 || say "sanad-gateway-tick still running after 300 s — stopping slot $active anyway"
   docker compose stop "app_$active"
+  exec 7>&- 6>&-
   say "slot $active stopped"
 fi
 if [ -n "$legacy" ]; then
