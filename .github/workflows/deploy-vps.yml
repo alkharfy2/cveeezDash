@@ -106,7 +106,9 @@ jobs:
   # Puppeteer's downloaded browser or the Ubuntu host's packages.
   sanad-pdf-render:
     runs-on: ubuntu-latest
-    container: node:22-bookworm-slim
+    # Same official image from Google's Docker Hub mirror, like the Dockerfile: Docker Hub answered 429 to the
+    # shared runners and blocked the Dec 16 deploy three times.
+    container: mirror.gcr.io/library/node:22-bookworm-slim
     timeout-minutes: 20
     permissions:
       contents: read
