@@ -9,7 +9,9 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { judgeFreshness, MAX_AGE_DAYS, warnHolidayCoverage } from './dates';
 import { readSanadHolidays } from '../alloc/config';
-import { SANAD_ROLES, type SanadRoleId } from './roles';
+import { SANAD_ROLES, type SanadRoleId, type SanadTrack } from './roles';
+import { SANAD_TRACK_IDS } from '../tracks';
+import { guaranteeTypeFor } from '../plans/types';
 
 export interface SupplyBucket {
   /** Eligible vacancies seen in the window. */
@@ -40,7 +42,7 @@ export interface SupplyReport {
    * window is 72 working hours ≈ 3 working days). Each subscriber needs 3/day and each vacancy serves ≤ 3,
    * so seats ≈ qualifying vacancies per day.
    */
-  seats: Record<'accounting' | 'engineering', { freshPerWorkingDay: number; guaranteePerWorkingDay: number; seats: number }>;
+  seats: Record<SanadTrack, { freshPerWorkingDay: number; guaranteePerWorkingDay: number; seats: number }>;
   searches: { complete: number; failed: number; requests: number };
 }
 
@@ -55,10 +57,7 @@ export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 30
   const r: SupplyReport = {
     generatedAtMs: nowMs, windowDays: MAX_AGE_DAYS, totalVacancies: 0, ambiguous: 0, ineligible: 0,
     byTrack: {}, byRole: {}, byMetro: {}, bySeniority: {},
-    seats: {
-      accounting: { freshPerWorkingDay: 0, guaranteePerWorkingDay: 0, seats: 0 },
-      engineering: { freshPerWorkingDay: 0, guaranteePerWorkingDay: 0, seats: 0 },
-    },
+    seats: Object.fromEntries(SANAD_TRACK_IDS.map(track => [track, { freshPerWorkingDay: 0, guaranteePerWorkingDay: 0, seats: 0 }])) as SupplyReport['seats'],
     searches: { complete: 0, failed: 0, requests: 0 },
   };
   const add = (map: Record<string, SupplyBucket>, key: string, fresh: boolean, email: boolean, kit: boolean) => {
@@ -123,9 +122,10 @@ export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 30
     add(r.byMetro, v.metro ?? v.governorate ?? 'unknown', fresh, email, kit);
     add(r.bySeniority, v.seniority ?? 'unspecified', fresh, email, kit);
   }
-  for (const track of ['accounting', 'engineering'] as const) {
+  for (const track of SANAD_TRACK_IDS) {
     const b = r.byTrack[track] ?? bucket();
-    const guarantee = (track === 'engineering' ? b.freshEmail : b.freshAny) / 3;
+    // The guarantee counts email sends for engineering and any kit or send for the other tracks.
+    const guarantee = (guaranteeTypeFor(track) === 'email_sends' ? b.freshEmail : b.freshAny) / 3;
     r.seats[track] = { freshPerWorkingDay: r1(b.fresh / 3), guaranteePerWorkingDay: r1(guarantee), seats: Math.floor(guarantee) };
   }
   const searches = await db.collection('sanad_searches').where('updatedAt', '>=', new Date(since)).limit(1000).get();

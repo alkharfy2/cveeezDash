@@ -8,8 +8,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { apiFetch } from '@/lib/api-client';
+import { SANAD_TRACK_IDS, SANAD_TRACK_LABEL_AR, SANAD_TRACK_PLAN_PREFIX, type SanadTrack } from '@/lib/sanad/tracks';
 
-type Track = 'engineering' | 'accounting';
+type Track = SanadTrack;
 interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; active: boolean }
 interface Config {
   paymentInstructionsAr: string;
@@ -32,7 +33,9 @@ interface Snapshot {
     paymentMethod: string | null; gatewayConversationId: string | null; createdAtMs: number; by: { name: string | null } }[];
   audit: { byName: string; atMs: number }[];
 }
-const TRACK: Record<Track, string> = { engineering: 'مهندسين', accounting: 'محاسبين' };
+const TRACK: Record<Track, string> = SANAD_TRACK_LABEL_AR;
+/** What the monthly guarantee counts per track (engineering: email sends; the rest: kits or sends). */
+const GUARANTEE_UNIT = (t: Track) => t === 'engineering' ? 'تقديمات بالإيميل في الشهر' : 'وظايف بملف مفصّل أو إيميل';
 const STATUS: Record<SubscriptionRow['status'], string> = { active: 'نشط', expired: 'خلص', ended: 'اتلغى' };
 const PENDING: Record<string, string> = { needs_review: 'محتاج مراجعة المسؤول – سجل البيع محفوظ؛ متسجّلش دفع جديد', awaiting_approval: 'مستني موافقة الأدمن', reserved: 'محجوز – لسه البيع', sale_recorded: 'البيع اتسجل', subscribed: 'مستني رسالة سند', abandoned: 'الطلب اترفض أو اتلغى' };
 const PAYMENT: Record<string, string> = { vodafone_cash: 'فودافون كاش', e_wallet: 'محفظة إلكترونية', kashier: 'كاشير', other: 'طريقة تانية' };
@@ -64,6 +67,7 @@ export default function SanadPlansPage() {
   const [error, setError] = useState(''), [saveErrors, setSaveErrors] = useState<string[]>([]), [saved, setSaved] = useState(false);
   const [extend, setExtend] = useState<{ convId: string; days: string; reason: string; opId: string } | null>(null);
   const [confirmEnd, setConfirmEnd] = useState<string | null>(null);
+  const [newTrack, setNewTrack] = useState<Track>('engineering');
   const alive = useRef(true);
   const load = useCallback(async () => {
     const response = await apiFetch('/api/sanad/plans', { cache: 'no-store' });
@@ -83,7 +87,7 @@ export default function SanadPlansPage() {
   function addPlan(track: Track) {
     setDraft(d => {
       if (!d) return d;
-      const prefix = track === 'engineering' ? 'sanad_eng_' : 'sanad_acc_';
+      const prefix = SANAD_TRACK_PLAN_PREFIX[track];
       let n = 1; while (d.plans.some(p => p.id === `${prefix}${n}`)) n++;
       return { ...d, plans: [...d.plans, { id: `${prefix}${n}`, track, labelAr: `سند ${TRACK[track]} – باقة جديدة`, priceEgp: null, durationDays: 30, returning: false, active: true }] };
     });
@@ -110,8 +114,8 @@ export default function SanadPlansPage() {
     const local = [
       ...draft.plans.flatMap(p => [bad(p.priceEgp, true) ? `سعر "${p.labelAr}" لازم يكون رقم صحيح أو فاضي` : '',
         bad(p.durationDays, false) ? `أيام "${p.labelAr}" لازم تكون رقم صحيح` : '']),
-      ...(['engineering', 'accounting'] as Track[]).map(t => bad(draft.seats[t], true) ? `أماكن ال${TRACK[t]} لازم تكون رقم صحيح أو فاضية` : ''),
-      ...(['engineering', 'accounting'] as Track[]).map(t => bad(draft.guarantee.target[t], false) ? `ضمان ال${TRACK[t]} لازم يكون رقم صحيح` : ''),
+      ...SANAD_TRACK_IDS.map(t => bad(draft.seats[t], true) ? `أماكن «${TRACK[t]}» لازم تكون رقم صحيح أو فاضية` : ''),
+      ...SANAD_TRACK_IDS.map(t => bad(draft.guarantee.target[t], false) ? `ضمان «${TRACK[t]}» لازم يكون رقم صحيح` : ''),
       ...Object.values(draft.freePreview).map(v => bad(v, false) ? 'حدود المعاينة لازم تكون أرقام صحيحة' : ''),
       bad(draft.guarantee.extendStepDays, false) ? 'أيام المدّ لازم تكون رقم صحيح' : '',
       bad(draft.guarantee.guarantee2ApprovedSends, false) ? 'رقم ضمان 2 لازم يكون رقم صحيح' : '',
@@ -150,7 +154,7 @@ export default function SanadPlansPage() {
                   {p.active && p.priceEgp === null && <p className="mt-1 text-xs text-destructive">السعر مش متحدد – مش هيتباع</p>}</td>
                 <td className="p-2">{savedIds.has(p.id) ? <span className="inline-block py-1.5">{TRACK[p.track]}</span>
                   : <select className={field} value={p.track} onChange={e => setPlan(i, { track: e.target.value as Track })}>
-                    <option value="engineering">مهندسين</option><option value="accounting">محاسبين</option></select>}</td>
+                    {SANAD_TRACK_IDS.map(t => <option key={t} value={t}>{TRACK[t]}</option>)}</select>}</td>
                 <td className="p-2"><input className={field} inputMode="numeric" dir="ltr" placeholder="مش متحدد"
                   value={p.priceEgp === null ? '' : String(p.priceEgp)} onChange={e => setPlan(i, { priceEgp: numberOrNull(e.target.value) })} /></td>
                 <td className="p-2"><input className={field} inputMode="numeric" dir="ltr" value={Number.isNaN(p.durationDays) ? '' : String(p.durationDays)}
@@ -162,9 +166,10 @@ export default function SanadPlansPage() {
               </tr>)}</tbody>
             </table>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => addPlan('engineering')}>إضافة باقة مهندسين</Button>
-            <Button size="sm" variant="outline" onClick={() => addPlan('accounting')}>إضافة باقة محاسبين</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <select className={`${field} w-auto`} aria-label="تخصص الباقة الجديدة" value={newTrack} onChange={e => setNewTrack(e.target.value as Track)}>
+              {SANAD_TRACK_IDS.map(t => <option key={t} value={t}>{TRACK[t]}</option>)}</select>
+            <Button size="sm" variant="outline" onClick={() => addPlan(newTrack)}>إضافة باقة {TRACK[newTrack]}</Button>
           </div>
           <p className="text-xs text-muted-foreground">السعر بيتسجّل وقت التفعيل؛ تغييره مش بيغيّر اشتراكات اتفعّلت قبل كده. الباقة مبتتمسحش — وقّفها بدل كده.</p>
           <label className="block space-y-1">
@@ -178,19 +183,17 @@ export default function SanadPlansPage() {
       <div className="grid min-w-0 gap-5 md:grid-cols-2">
         <Card className="min-w-0">
           <CardHeader><CardTitle className="text-lg">الأماكن</CardTitle></CardHeader>
-          <CardContent className="space-y-4">{(['engineering', 'accounting'] as Track[]).map(t => <div key={t} className="flex flex-wrap items-end gap-3">
-            <div className="w-40"><NumberField label={`عدد أماكن ال${TRACK[t]}`} value={draft.seats[t]} placeholder="بدون حد"
+          <CardContent className="grid gap-4 sm:grid-cols-2">{SANAD_TRACK_IDS.map(t => <div key={t} className="flex min-w-0 items-end gap-3">
+            <div className="min-w-0 flex-1"><NumberField label={`أماكن «${TRACK[t]}»`} value={draft.seats[t]} placeholder="بدون حد"
               onChange={v => setDraft(d => d && { ...d, seats: { ...d.seats, [t]: v } })} /></div>
-            <p className="pb-2 text-sm text-muted-foreground">محجوز {data.seats[t].held}</p>
+            <p className="shrink-0 pb-2 text-sm text-muted-foreground">محجوز {data.seats[t]?.held ?? 0}</p>
           </div>)}</CardContent>
         </Card>
         <Card className="min-w-0">
           <CardHeader><CardTitle className="text-lg">الضمان</CardTitle></CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
-            <NumberField label="مهندسين: تقديمات بالإيميل في الشهر" value={draft.guarantee.target.engineering}
-              onChange={v => setDraft(d => d && { ...d, guarantee: { ...d.guarantee, target: { ...d.guarantee.target, engineering: v ?? NaN } } })} />
-            <NumberField label="محاسبين: وظايف بملف مفصّل أو إيميل" value={draft.guarantee.target.accounting}
-              onChange={v => setDraft(d => d && { ...d, guarantee: { ...d.guarantee, target: { ...d.guarantee.target, accounting: v ?? NaN } } })} />
+            {SANAD_TRACK_IDS.map(t => <NumberField key={t} label={`${TRACK[t]}: ${GUARANTEE_UNIT(t)}`} value={draft.guarantee.target[t]}
+              onChange={v => setDraft(d => d && { ...d, guarantee: { ...d.guarantee, target: { ...d.guarantee.target, [t]: v ?? NaN } } })} />)}
             <NumberField label="أيام المدّ لو الضمان ماكملش" value={draft.guarantee.extendStepDays}
               onChange={v => setDraft(d => d && { ...d, guarantee: { ...d.guarantee, extendStepDays: v ?? NaN } })} />
             <NumberField label="ضمان 2: تقديمات موافق عليها من غير مقابلة" value={draft.guarantee.guarantee2ApprovedSends}

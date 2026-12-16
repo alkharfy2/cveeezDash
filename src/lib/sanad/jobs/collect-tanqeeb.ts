@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
 import { readSanadHolidays } from '../alloc/config';
 import { TANQEEB_ORIGIN, isAllowedTanqeebUrl, parseTanqeebDate, parseTanqeebDetail, parseTanqeebListing,
-  tanqeebListingUrls, tanqeebToRawPosting, type TanqeebCard } from '../sources/tanqeeb';
+  tanqeebListingUrls, tanqeebToRawPosting, type TanqeebCard, type TanqeebWave } from '../sources/tanqeeb';
 import { parseJobPost, type SanadJobFlag } from './parse';
 import { getSanadLlmProviders } from '../llm/providers';
 import type { SanadLlmProvider } from '../llm/types';
@@ -26,6 +26,8 @@ export interface TanqeebCollectDeps {
   db: Firestore; nowMs: number; env?: Env; fetchImpl?: typeof fetch; timeoutMs?: number;
   holidays?: ReadonlySet<string>; deadlineMs?: number; clock?: () => number; sleep?: (ms: number) => Promise<void>;
   readRuntime?: () => Promise<SanadRuntime>; mx?: MxDeps; providers?: readonly SanadLlmProvider[];
+  /** «core» (default) also revalidates stored Tanqeeb postings; «more» only reads the newer tracks' pages. */
+  wave?: TanqeebWave;
 }
 
 /** Free direct HTML intake. All fetches are sequential, allowlisted and separated by a quiet interval. */
@@ -89,7 +91,8 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
 
   const revalidate: TanqeebCard[] = [];
   const previous = new Map<string, RevalidationPosting>();
-  if (maxDetails && await ready()) {
+  const wave = deps.wave ?? 'core';
+  if (wave === 'core' && maxDetails && await ready()) {
     try {
       for (const post of await postingRevalidations(deps.db, 'tanqeeb', deps.nowMs, holidays)) {
         if (!/^\d{1,12}$/.test(post.sourceJobId)) continue;
@@ -103,7 +106,7 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
     } catch { s.errors.push('revalidation:lookup_failed'); }
   }
   const cards = new Map<string, TanqeebCard>(), closedIds = new Set<string>();
-  for (const url of tanqeebListingUrls().slice(0, maxPages)) {
+  for (const url of tanqeebListingUrls(wave).slice(0, maxPages)) {
     if (stopped) break;
     const html = await request(url, 'listing');
     if (html === null) continue;

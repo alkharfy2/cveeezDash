@@ -10,12 +10,23 @@ import { normalizePosting } from './normalize';
 import { storeAll } from './collect';
 import { SANAD_ROLE_IDS, SANAD_ROLES, type SanadRoleId } from './roles';
 
-/** Broad accountant search covers its specialties; other queries fill distinct coverage gaps. */
+/** Broad accountant search covers its specialties; other queries fill distinct coverage gaps.
+ * The original fifteen run first; the Dec 17, 2026 tracks follow with one query per high-demand role
+ * (Wuzzuf's own counts that day: sales 1,816, customer service 1,333, warehouse 382, procurement 585). */
 export const WUZZUF_QUERY_ROLE_IDS = [
   'acc_general', 'acc_audit', 'acc_financial_analyst', 'eng_civil', 'eng_mechanical',
   'eng_electrical', 'eng_architect', 'eng_qs', 'eng_qaqc', 'eng_hse', 'eng_agri', 'eng_telecom',
   'eng_interior', 'eng_automation', 'eng_industrial',
+  'sales_rep', 'cs_agent', 'cs_telesales', 'sales_real_estate', 'sales_medical_rep', 'tech_software', 'tech_data',
+  'mkt_digital', 'hr_specialist', 'adm_office', 'scm_procurement', 'scm_warehouse',
 ] as const satisfies readonly SanadRoleId[];
+
+/** Bayt: every engineering and accounting role, then one broad search per newer track. Appended last so the
+ * original roles keep the front of the batched run's item budget. */
+export const BAYT_QUERY_ROLE_IDS: readonly SanadRoleId[] = [
+  ...SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'engineering' || SANAD_ROLES[id].track === 'accounting'),
+  'sales_rep', 'cs_agent', 'tech_software', 'tech_data', 'mkt_digital', 'hr_specialist', 'adm_office', 'scm_procurement',
+];
 
 type ApifyQuery = { site: 'wuzzuf'; roleId: SanadRoleId; query: string }
   | { site: 'bayt'; startUrls: { url: string }[] };
@@ -53,14 +64,14 @@ export interface ApifyCollectDeps {
 
 /** S10: Bayt search URLs come only from canonical titles, never customer text. */
 export function baytStartUrls(): { url: string }[] {
-  return SANAD_ROLE_IDS.map(id => {
+  return BAYT_QUERY_ROLE_IDS.map(id => {
     const query = SANAD_ROLES[id].queryEn;
     const slug = query.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     return { url: `https://www.bayt.com/en/egypt/jobs/${slug}-jobs/` };
   });
 }
 
-/** Fifteen canonical Wuzzuf queries + one batched Bayt run; at most three actors, paid pool only. */
+/** Canonical Wuzzuf queries + one batched Bayt run; at most three actors, paid pool only. */
 export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary> {
   const env = deps.env ?? process.env;
   const tokens = apifyTokens(env);

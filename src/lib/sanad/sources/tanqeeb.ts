@@ -1,5 +1,5 @@
 import type { RawPosting } from './types';
-import type { SanadRoleId } from '../jobs/roles';
+import { SANAD_ROLES, type SanadRoleId } from '../jobs/roles';
 import { MAX_POST_CHARS } from '../jobs/parse';
 import { isValidApplyUrl } from '../jobs/checks';
 import { parseRelativeAge } from '../jobs/dates';
@@ -58,10 +58,56 @@ export const TANQEEB_ROLE_SLUGS = {
   eng_interior: { en: 'engineer', ar: 'مهندسين' },
   eng_automation: { en: 'engineer', ar: 'مهندسين' },
   eng_industrial: { en: 'engineer', ar: 'مهندسين' },
+  // Dec 17, 2026 tracks: slugs paired by position from the Dec 17 positions-en/ar sitemaps.
+  sales_rep: { en: 'sales', ar: 'مندوبين-مبيعات' },
+  sales_real_estate: { en: 'Real-Estate-Sales-Jobs', ar: 'وظائف-تسويق-عقارى' },
+  sales_medical_rep: { en: 'Medical-representative-jobs', ar: 'وظائف-مندوبين-دعاية-طبية' },
+  sales_key_account: { en: 'Sales-jobs', ar: 'وظائف-مبيعات' },
+  sales_retail: { en: 'Retail-jobs', ar: 'وظائف-الببع-بالتجزئة' },
+  sales_coordinator: { en: 'Sales-Coordinator-jobs', ar: 'وظائف-منسق-مبيعات' },
+  sales_manager: { en: 'Sales-manager-jobs', ar: 'وظائف-مدير-مبيعات' },
+  cs_agent: { en: 'customer-service', ar: 'خدمة-عملاء' },
+  cs_telesales: { en: 'Telesales', ar: 'تلى-سيلز' },
+  cs_multilingual: { en: 'Call-Center-Jobs', ar: 'وظائف-كول-سنتر' },
+  cs_technical_support: { en: 'Technical-Support', ar: 'دعم-فنى' },
+  cs_team_leader: { en: 'Call-Center-Jobs', ar: 'وظائف-كول-سنتر' },
+  tech_software: { en: 'Programming-jobs', ar: 'وظائف-مبرمجين' },
+  tech_backend: { en: 'Java-Developer-jobs', ar: 'وظائف-مبرمجين-جافا' },
+  tech_frontend: { en: 'Programming-jobs', ar: 'وظائف-مبرمجين' },
+  tech_mobile: { en: 'Android-developers-jobs', ar: 'وظائف-مبرمج-اندرويد' },
+  tech_qa: { en: 'Software-Tester-jobs', ar: 'وظائف-اختبار-البرمجيات' },
+  tech_devops: { en: 'devops-engineer-jobs', ar: 'وظائف-مهندس-ديف-أوبس' },
+  tech_data: { en: 'data-analyst-jobs', ar: 'وظائف-محلل-بيانات' },
+  tech_ai: { en: 'Programming-jobs', ar: 'وظائف-مبرمجين' },
+  tech_support: { en: 'IT-jobs', ar: 'وظائف-IT' },
+  tech_security: { en: 'IT-jobs', ar: 'وظائف-IT' },
+  tech_erp: { en: 'Odoo-developer-jobs', ar: 'Odoo-مطور' },
+  tech_uiux: { en: 'ui-ux-designer-jobs', ar: 'وظائف-ui-ux-designer' },
+  tech_pm: { en: 'IT-jobs', ar: 'وظائف-IT' },
+  mkt_general: { en: 'marketing-jobs', ar: 'وظائف-تسويق' },
+  mkt_digital: { en: 'E-marketing-Jobs', ar: 'وظائف-تسويق-الكترونى' },
+  mkt_social: { en: 'E-marketing-Jobs', ar: 'وظائف-تسويق-الكترونى' },
+  mkt_content: { en: 'marketing-jobs', ar: 'وظائف-تسويق' },
+  mkt_design: { en: 'graphic-designer', ar: 'مصممين' },
+  mkt_video: { en: 'Motion-Graphic-jobs', ar: 'وظائف-موشن-جرافيك' },
+  hr_specialist: { en: 'Human-resources-jobs', ar: 'وظائف-موارد-بشرية' },
+  hr_recruiter: { en: 'recruitment-specialist-jobs', ar: 'وظائف-أخصائي-التوظيف' },
+  hr_manager: { en: 'Human-resources-manager-jobs', ar: 'وظائف-مدير-شئون-عاملين' },
+  adm_office: { en: 'secretary-jobs', ar: 'مطلوب-سكرتير-أو-سكرتيرة' },
+  adm_reception: { en: 'Receptionist-jobs', ar: 'وظائف-موظف-استقبال' },
+  adm_data_entry: { en: 'data-entry', ar: 'داتا-انتري' },
+  scm_procurement: { en: 'procurement-officer', ar: 'وظائف-مشتريات' },
+  scm_supply_chain: { en: 'supply-chain-manager-jobs', ar: 'وظائف-مدير-سلسلة-التوريد' },
+  scm_logistics: { en: 'Logistics-manager-jobs', ar: 'وظائف-مدير-الخدمات-اللوجستية' },
+  scm_warehouse: { en: 'Store-Keeper-Jobs', ar: 'وظائف-أمين-مخازن' },
 } satisfies Record<SanadRoleId, { en: string; ar?: string }>;
 
-export function tanqeebListingUrls(): string[] {
-  return [...new Set(Object.values(TANQEEB_ROLE_SLUGS).flatMap(slugs => [
+/** Two daily waves stay inside one run's request budget: «core» = the engineering and accounting
+ * pages (unchanged), «more» = the Dec 17, 2026 tracks, read by a second cron run. */
+export type TanqeebWave = 'core' | 'more';
+export function tanqeebListingUrls(wave: TanqeebWave = 'core'): string[] {
+  const core = (id: string) => ['engineering', 'accounting'].includes(SANAD_ROLES[id as SanadRoleId].track);
+  return [...new Set(Object.entries(TANQEEB_ROLE_SLUGS).filter(([id]) => core(id) === (wave === 'core')).flatMap(([, slugs]) => [
     ...('ar' in slugs ? [`${TANQEEB_ORIGIN}/ar/s/وظائف/${slugs.ar}`] : []),
     `${TANQEEB_ORIGIN}/s/jobs/${slugs.en}`,
   ]).map(url => new URL(url).href))];

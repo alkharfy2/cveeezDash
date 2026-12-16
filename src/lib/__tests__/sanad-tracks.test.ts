@@ -1,0 +1,132 @@
+import './sanad-test-guard';
+// Dec 17: Sanad serves eight tracks (engineering, accounting + six from the 2026 Egypt demand research).
+import assert from 'node:assert/strict';
+import { classifyRole, SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
+import { ROLE_LABEL_AR } from '../sanad/match/reasons';
+import { TANQEEB_ROLE_SLUGS, tanqeebListingUrls } from '../sanad/sources/tanqeeb';
+import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig } from '../sanad/plans/config';
+import { guaranteeTypeFor } from '../sanad/plans/types';
+import { isSanadTrack, SANAD_TRACK_IDS, SANAD_TRACK_LABEL_AR, SANAD_TRACK_PLAN_PREFIX } from '../sanad/tracks';
+
+// ── Every role is reachable, labelled and collectable ──
+for (const id of SANAD_ROLE_IDS) {
+  const role = SANAD_ROLES[id];
+  assert.ok(isSanadTrack(role.track), `${id} track`);
+  // A role missing from the classification order could never be returned: its own query must reach it.
+  assert.equal(classifyRole(role.queryEn), id, `${id} queryEn «${role.queryEn}»`);
+  assert.ok(ROLE_LABEL_AR[id]?.trim(), `${id} Arabic label`);
+  const slugs = (TANQEEB_ROLE_SLUGS as Record<string, { en: string; ar?: string }>)[id];
+  assert.ok(slugs?.en, `${id} Tanqeeb slug`);
+  // Every new-track role was paired from both sitemaps.
+  if (!['engineering', 'accounting'].includes(role.track)) assert.ok(slugs.ar, `${id} Arabic Tanqeeb slug`);
+}
+for (const track of SANAD_TRACK_IDS) {
+  assert.ok(SANAD_ROLE_IDS.some((id) => SANAD_ROLES[id].track === track), `${track} has roles`);
+  assert.ok(SANAD_TRACK_LABEL_AR[track] && SANAD_TRACK_PLAN_PREFIX[track].startsWith('sanad_'), `${track} label/prefix`);
+}
+assert.equal(new Set(Object.values(SANAD_TRACK_PLAN_PREFIX)).size, SANAD_TRACK_IDS.length, 'plan prefixes are distinct');
+console.log('✓ tracks: every role is reachable, labelled and has Tanqeeb pages');
+
+// ── Real titles → role (probe of prod sanad_postings + the research list) ──
+const TITLES: [string, string | null][] = [
+  // Disciplines and accounting keep winning over the new function tracks.
+  ['QA/QC Engineer', 'eng_qaqc'], ['QA Engineer', 'eng_qaqc'], ['Sales Engineer', 'eng_sales'],
+  ['Network Engineer', 'eng_telecom'], ['Mechanical Engineer', 'eng_mechanical'], ['Civil Site Engineer', 'eng_civil'],
+  ['Technical Office Engineer', 'eng_technical_office'], ['Planning Engineer', 'eng_planning'], ['Architect', 'eng_architect'],
+  ['محاسب مبيعات', 'acc_general'], ['Warehouse Accountant', 'acc_inventory'], ['Accountant', 'acc_general'],
+  ['Payroll Specialist', 'acc_payroll'], ['Tax Accountant', 'acc_tax'], ['Financial Analyst', 'acc_financial_analyst'],
+  // Tech names its field outright.
+  ['Software QA Engineer', 'tech_qa'], ['Software QC -Testing Engineer', 'tech_qa'], ['Manual Software Testing', 'tech_qa'],
+  ['Network Security Engineer', 'tech_security'], ['SOC Analyst Level I', 'tech_security'],
+  ['Backend Developer', 'tech_backend'], ['.NET Developer', 'tech_backend'], ['PHP Laravel Developer', 'tech_backend'],
+  ['Frontend Developer', 'tech_frontend'], ['React Developer', 'tech_frontend'], ['Flutter Developer', 'tech_mobile'],
+  ['Android Developer', 'tech_mobile'], ['Full Stack Developer', 'tech_software'], ['Software Engineer', 'tech_software'],
+  ['Software Architect', 'tech_software'], ['DevOps Engineer', 'tech_devops'], ['Cloud Engineer', 'tech_devops'],
+  ['Data Analyst', 'tech_data'], ['Power BI Developer', 'tech_data'], ['Data Scientist', 'tech_ai'],
+  ['Machine Learning Engineer', 'tech_ai'], ['Odoo Developer', 'tech_erp'], ['SAP Consultant', 'tech_erp'],
+  ['UI/UX Designer', 'tech_uiux'], ['Scrum Master', 'tech_pm'], ['IT Project Manager', 'tech_pm'],
+  ['IT Support Specialist', 'tech_support'], ['Help Desk Engineer', 'tech_support'], ['System Administrator', 'tech_support'],
+  // Customer service and call center (telesales lives here, not in sales).
+  ['Customer Service Representative', 'cs_agent'], ['Call Center Agent', 'cs_agent'], ['خدمة عملاء', 'cs_agent'],
+  ['موظف خدمة عملاء', 'cs_agent'], ['كول سنتر', 'cs_agent'], ['Social Media Moderator', 'cs_agent'],
+  ['Customer Service & Sales', 'cs_agent'], ['Collection Agent', 'cs_agent'], ['Telesales', 'cs_telesales'],
+  ['Telesales Agent - English', 'cs_telesales'], ['Call Center Team Leader', 'cs_team_leader'],
+  ['German Speaking Customer Service', 'cs_multilingual'], ['Technical Support Representative', 'cs_technical_support'],
+  // Sales.
+  ['Sales Representative', 'sales_rep'], ['مندوب مبيعات', 'sales_rep'], ['Sales Executive', 'sales_rep'],
+  ['Inside Sales', 'sales_rep'], ['مندوب تسويق', 'sales_rep'], ['Sales & Marketing Specialist', 'sales_rep'],
+  ['Medical Representative', 'sales_medical_rep'], ['Real Estate Sales Consultant', 'sales_real_estate'],
+  ['Property Consultant', 'sales_real_estate'], ['Key Account Manager', 'sales_key_account'],
+  ['Business Development Manager', 'sales_key_account'], ['Sales Manager', 'sales_manager'], ['Area Sales Manager', 'sales_manager'],
+  ['Sales Coordinator', 'sales_coordinator'], ['Retail Sales Associate', 'sales_retail'], ['Showroom Sales', 'sales_retail'],
+  // Marketing and design.
+  ['Marketing Specialist', 'mkt_general'], ['Brand Manager', 'mkt_general'], ['Digital Marketing Specialist', 'mkt_digital'],
+  ['Media Buyer', 'mkt_digital'], ['SEO Specialist', 'mkt_digital'], ['Social Media Specialist', 'mkt_social'],
+  ['Content Writer', 'mkt_content'], ['Copywriter', 'mkt_content'], ['Graphic Designer', 'mkt_design'],
+  ['Motion Graphics Designer', 'mkt_video'], ['Video Editor', 'mkt_video'],
+  // HR and administration.
+  ['HR Specialist', 'hr_specialist'], ['HR Generalist', 'hr_specialist'], ['Analyst, HRIS Support', 'hr_specialist'],
+  ['Recruiter', 'hr_recruiter'], ['Talent Acquisition Specialist', 'hr_recruiter'], ['HR Manager', 'hr_manager'],
+  ['Office Manager', 'adm_office'], ['Executive Assistant', 'adm_office'], ['Secretary', 'adm_office'],
+  ['Receptionist', 'adm_reception'], ['Front Desk Agent', 'adm_reception'], ['Data Entry', 'adm_data_entry'],
+  // Procurement, supply chain, logistics, warehouses.
+  ['Purchasing Specialist', 'scm_procurement'], ['Procurement Engineer', 'scm_procurement'], ['مشتريات', 'scm_procurement'],
+  ['Supply Chain Planner', 'scm_supply_chain'], ['Logistics Coordinator', 'scm_logistics'],
+  ['Import Export Specialist', 'scm_logistics'], ['Warehouse Supervisor', 'scm_warehouse'], ['Store Keeper', 'scm_warehouse'],
+  ['أمين مخزن', 'scm_warehouse'],
+  // Still outside Sanad (technicians, healthcare, hospitality, ambiguous managers).
+  ['Electrical Technician', null], ['Driver', null], ['Nurse', null], ['Chef', null], ['Pharmacist', null],
+  ['Teacher', null], ['Cashier', null], ['Project Manager', null], ['Product Manager', null], ['Product Designer', null],
+];
+for (const [title, role] of TITLES) assert.equal(classifyRole(title), role, title);
+
+// Prod titles a function word must not pull out of engineering (Dec 17 diff of sanad_postings).
+const NOT_FUNCTION = [
+  '📡 Front Office IPBB Engineer — 🏢 SIS Global — 📍 Giza, Egypt (on-site, rotational shifts)',
+  'Senior Systems Engineer Logistics (Onsite)', 'After-Sales Service Engineer',
+  '📡 Incident Management Engineer (German Speaker) — VOIS — 🏢 Vodafone (VOIS), Technology',
+];
+for (const title of NOT_FUNCTION) {
+  const role = classifyRole(title);
+  assert.ok(role === null || ['engineering', 'tech'].includes(SANAD_ROLES[role].track), `${title} → ${role}`);
+}
+assert.equal(classifyRole('📡 BO CS Core L1 Engineer — Huawei Core Network — 🏢 Huawei (through H-Partners) — recruiter is Huawei\'s Egypt HR partner'), 'eng_telecom');
+// A recruitment agency's name is not an HR vacancy; «تكلفة المبيعات» is accounting vocabulary, not a sales job.
+assert.equal(classifyRole('R — AL TAYAR — For Recruitment & Human Resources'), null);
+assert.equal(classifyRole('إنفراد — للتوظيف و استشارات الموارد البشرية — ENFRAD FOR RECRUITMENT'), null);
+assert.equal(classifyRole('لو اتحسبت غلط، الغلط هيوصل لتكلفة المبيعات، وللأرباح'), null);
+assert.equal(classifyRole('Senior Financial and Business Analyst'), null);
+console.log(`✓ tracks: ${TITLES.length + NOT_FUNCTION.length + 5} titles classify as expected`);
+
+// ── Plans: a stored doc from before the new tracks still parses; new tracks get default seats/targets ──
+const stored = structuredClone(DEFAULT_SANAD_PLANS) as unknown as Record<string, unknown>;
+stored.plans = DEFAULT_SANAD_PLANS.plans.filter((p) => p.track === 'engineering' || p.track === 'accounting');
+stored.seats = { engineering: 12, accounting: 9 };
+stored.guarantee = { ...DEFAULT_SANAD_PLANS.guarantee, target: { engineering: 40, accounting: 25 } };
+const parsed = parseSanadPlansConfig(stored);
+assert.equal(parsed.ok, true, JSON.stringify(parsed));
+if (parsed.ok) {
+  assert.deepEqual([parsed.config.seats.engineering, parsed.config.seats.accounting, parsed.config.seats.sales], [12, 9, 20]);
+  assert.deepEqual([parsed.config.guarantee.target.engineering, parsed.config.guarantee.target.customer_service], [40, 30]);
+  for (const track of SANAD_TRACK_IDS) assert.equal(typeof parsed.config.seats[track], 'number', `seats.${track}`);
+}
+// New tracks ship unpriced: price questions go to the team until the owner sets a price.
+for (const plan of DEFAULT_SANAD_PLANS.plans) {
+  if (plan.track !== 'engineering' && plan.track !== 'accounting') assert.equal(plan.priceEgp, null, plan.id);
+  assert.ok(plan.id.startsWith(SANAD_TRACK_PLAN_PREFIX[plan.track]), plan.id);
+}
+assert.equal(guaranteeTypeFor('engineering'), 'email_sends');
+for (const track of SANAD_TRACK_IDS) if (track !== 'engineering') assert.equal(guaranteeTypeFor(track), 'kits_or_sends', track);
+console.log('✓ tracks: old plans config parses; new tracks default to seats 20 / target 30, unpriced');
+
+// ── Tanqeeb: the core wave reads only engineering + accounting pages; the second wave the rest ──
+const core = tanqeebListingUrls('core'), more = tanqeebListingUrls('more');
+assert.ok(core.length > 0 && more.length > 0);
+assert.equal(new Set([...core, ...more]).size, core.length + more.length, 'waves do not overlap');
+assert.deepEqual(tanqeebListingUrls(), core, 'default wave is core');
+const enUrl = (id: string) => new URL(`/s/jobs/${(TANQEEB_ROLE_SLUGS as Record<string, { en: string }>)[id].en}`, 'https://egypt.tanqeeb.com').href;
+for (const id of SANAD_ROLE_IDS) {
+  const isCore = ['engineering', 'accounting'].includes(SANAD_ROLES[id].track);
+  assert.ok((isCore ? core : more).includes(enUrl(id)), `${id} listing in its wave`);
+}
+console.log('✓ tracks: Tanqeeb waves split core and new-track pages');

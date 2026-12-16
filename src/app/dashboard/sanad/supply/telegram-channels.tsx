@@ -62,7 +62,7 @@ export function TelegramChannels({ refreshKey }: { refreshKey?: number }) {
   return <Card>
     <CardHeader className="pb-2"><CardTitle className="text-base">قنوات تليجرام</CardTitle></CardHeader>
     <CardContent className="space-y-2">
-      <p className="text-xs text-muted-foreground">القنوات العامة بيتاخد منها وظايف المحاسبة والهندسة بس. {atMs ? `آخر تشغيل: ${new Date(atMs).toLocaleString('ar-EG-u-nu-latn')}` : 'لسه مفيش تشغيل متسجل.'}</p>
+      <p className="text-xs text-muted-foreground">القنوات العامة بيتاخد منها وظايف التخصصات اللي سند بيخدمها بس. {atMs ? `آخر تشغيل: ${new Date(atMs).toLocaleString('ar-EG-u-nu-latn')}` : 'لسه مفيش تشغيل متسجل.'}</p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {channels === null ? <p className="text-sm">بيحمّل القنوات…</p> : <>
         <div className="max-h-72 overflow-auto">

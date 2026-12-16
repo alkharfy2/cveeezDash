@@ -2,10 +2,15 @@ import { z } from 'zod';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { sanadLog } from '../redact';
 import { DEFAULT_SANAD_PLANS, DEFAULT_FREE_PREVIEW_LIMITS, type SanadPlansConfig, type SanadTrack } from './types';
+import { isSanadTrack, SANAD_TRACK_IDS } from '../tracks';
 export { DEFAULT_SANAD_PLANS } from './types';
 
 const integer = (min: number, max: number) => z.number().int().min(min).max(max);
-const tracks = <T extends z.ZodTypeAny>(value: T) => z.object({ accounting: value, engineering: value });
+/** Engineering and accounting were required from v1; a stored document written before the Dec 17, 2026 tracks
+ * has no key for them, so a missing one takes the default instead of invalidating the config (and sales). */
+const tracks = <T extends z.ZodTypeAny>(value: T, fallback: Record<SanadTrack, z.infer<T>>) => z.object(
+  Object.fromEntries(SANAD_TRACK_IDS.map(track => [track,
+    track === 'engineering' || track === 'accounting' ? value : value.default(fallback[track])])) as Record<SanadTrack, T>);
 const schema = z.object({
   version: z.literal(1),
   paymentInstructionsAr: z.string().trim().max(2000).default(''),
@@ -16,11 +21,11 @@ const schema = z.object({
     jsearchMonthlyRequests: integer(0, 200).default(DEFAULT_FREE_PREVIEW_LIMITS.jsearchMonthlyRequests),
   }).default({ ...DEFAULT_FREE_PREVIEW_LIMITS }),
   plans: z.array(z.object({ id: z.string().regex(/^sanad_[a-z0-9_]{1,40}$/),
-    track: z.enum(['accounting', 'engineering']), labelAr: z.string().trim().min(1).max(60),
+    track: z.enum(SANAD_TRACK_IDS), labelAr: z.string().trim().min(1).max(60),
     priceEgp: integer(1, 100000).nullable(), durationDays: integer(1, 90), returning: z.boolean(), active: z.boolean(),
-  })).min(1).max(20).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
-  seats: tracks(integer(0, 10000).nullable()),
-  guarantee: z.object({ target: tracks(integer(1, 500)), extendStepDays: integer(1, 30), guarantee2ApprovedSends: integer(1, 500),
+  })).min(1).max(40).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
+  seats: tracks(integer(0, 10000).nullable(), DEFAULT_SANAD_PLANS.seats),
+  guarantee: z.object({ target: tracks(integer(1, 500), DEFAULT_SANAD_PLANS.guarantee.target), extendStepDays: integer(1, 30), guarantee2ApprovedSends: integer(1, 500),
     // Defaulted so plans documents stored before the B1 cap existed stay valid and gain the cap.
     maxExtensions: integer(0, 52).default(DEFAULT_SANAD_PLANS.guarantee.maxExtensions) }),
   updatedBy: z.string().nullable(), updatedAtMs: z.number().finite().nonnegative().nullable(),
@@ -77,7 +82,7 @@ export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: 
     const plans = previous.ok ? previous.config.plans : (Array.isArray(raw?.plans) ? raw.plans : [])
       .filter((p: unknown): p is SanadPlansConfig['plans'][number] => !!p && typeof p === 'object'
         && typeof (p as { id?: unknown }).id === 'string' && /^sanad_[a-z0-9_]{1,40}$/.test((p as { id: string }).id)
-        && ['engineering', 'accounting'].includes((p as { track: string }).track));
+        && isSanadTrack((p as { track: unknown }).track));
     const errors = validatePlansUpdate({ ...DEFAULT_SANAD_PLANS, plans }, after);
     const before = boundedPlansAuditBefore(raw);
     if (errors.length) return { ok: false, errors };

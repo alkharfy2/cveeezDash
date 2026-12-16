@@ -6,8 +6,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useLanguage } from '@/contexts/LanguageContext';
 import { apiFetch } from '@/lib/api-client';
 import { dogfoodReasonText } from './sanad-reasons';
+import type { SanadTrack } from '@/lib/sanad/tracks';
 
-type Track = 'engineering' | 'accounting';
+type Track = SanadTrack;
 interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; sellable: boolean }
 export interface SanadActivationSnapshot {
   eligible: boolean; reasonIfNot?: string; test: boolean; plans: Plan[];

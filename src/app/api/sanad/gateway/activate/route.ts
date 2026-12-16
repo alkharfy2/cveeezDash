@@ -19,6 +19,7 @@ import { activePlans, subscriptionSummary } from '@/lib/sanad/plans/presentation
 import { addToWaitlist, removeFromWaitlist, seatUsage, subscriptionRef } from '@/lib/sanad/plans/store';
 import { returningBuyerEligible } from '@/lib/sanad/plans/returning';
 import type { Subscription } from '@/lib/sanad/plans/types';
+import { isSanadTrack } from '@/lib/sanad/tracks';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -93,7 +94,7 @@ export async function POST(request: NextRequest) {
     if (!identity.phone && !identity.lid) throw new GatewayActionError('identity_missing', 422);
     const convId = conversationIdFor('gateway', identity.chatKey), nowMs = Date.now();
     if (body.action === 'waitlist') {
-      if (body.track !== 'engineering' && body.track !== 'accounting') throw new GatewayActionError('invalid_track', 400);
+      if (!isSanadTrack(body.track)) throw new GatewayActionError('invalid_track', 400);
       await addToWaitlist(ctx.db, { convId, track: body.track, gatewayConversationId: ctx.conversationId,
         session: e.session, by: op.uid, atMs: nowMs });
       return NextResponse.json({ status: 'ok', waitlisted: true });

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { apiFetch } from '@/lib/api-client';
 import type { MatchPreviewReport } from '@/lib/sanad/match/preview-report';
 import { ROLE_LABEL_AR } from '@/lib/sanad/match/reasons';
+import { SANAD_TRACK_IDS, SANAD_TRACK_LABEL_AR, type SanadTrack } from '@/lib/sanad/tracks';
 import { TelegramChannels } from './telegram-channels';
 import type { TanqeebSummary } from '@/lib/sanad/jobs/collect-tanqeeb';
 import type { TelegramOcrResult } from '@/lib/sanad/jobs/telegram-ocr';
@@ -34,7 +35,7 @@ interface Report {
   byRole: Record<string, Bucket>;
   byMetro: Record<string, Bucket>;
   bySeniority: Record<string, Bucket>;
-  seats: Record<'accounting' | 'engineering', { freshPerWorkingDay: number; guaranteePerWorkingDay: number; seats: number }>;
+  seats: Partial<Record<SanadTrack, { freshPerWorkingDay: number; guaranteePerWorkingDay: number; seats: number }>>;
   searches: { complete: number; failed: number; requests: number };
 }
 interface Posting {
@@ -48,6 +49,7 @@ const LABEL: Record<string, string> = {
   wuzzuf: 'Wuzzuf', bayt: 'Bayt', tanqeeb: 'تنقيب', linkedin: 'LinkedIn', indeed: 'Indeed', forward: 'إعادة توجيه',
   // Every canonical role, so a new role never shows as its raw id; the short labels below override.
   ...ROLE_LABEL_AR,
+  ...SANAD_TRACK_LABEL_AR,
   accounting: 'محاسبة', engineering: 'هندسة', other: 'أخرى',
   acc_general: 'محاسب', acc_cost: 'محاسب تكاليف', acc_audit: 'مراجع', eng_civil: 'مهندس مدني', eng_architect: 'معماري',
   eng_mechanical: 'ميكانيكا', eng_electrical: 'كهرباء', eng_site: 'مهندس موقع', eng_technical_office: 'مكتب فني', eng_sales: 'مهندس مبيعات',
@@ -286,16 +288,7 @@ export default function SanadSupplyPage() {
       </Card>}
       {r && (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {(['engineering', 'accounting'] as const).map((t) => (
-              <Card key={t}>
-                <CardHeader className="pb-1"><CardTitle className="text-sm text-muted-foreground">{L(t)}: وظايف جديدة في اليوم</CardTitle></CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-semibold">{r.seats[t].freshPerWorkingDay}</div>
-                  <div className="text-xs text-muted-foreground">تكفي حوالي {r.seats[t].seats} مشترك · للضمان: {r.seats[t].guaranteePerWorkingDay}/يوم</div>
-                </CardContent>
-              </Card>
-            ))}
+          <div className="grid gap-3 sm:grid-cols-2">
             <Card>
               <CardHeader className="pb-1"><CardTitle className="text-sm text-muted-foreground">وظايف آخر 10 أيام</CardTitle></CardHeader>
               <CardContent><div className="text-2xl font-semibold">{r.totalVacancies}</div><div className="text-xs text-muted-foreground">منهم {r.ambiguous} مش واضح صاحبها (مش بتتوزع)</div></CardContent>
@@ -305,6 +298,24 @@ export default function SanadSupplyPage() {
               <CardContent><div className="text-2xl font-semibold">{r.searches.requests}</div><div className="text-xs text-muted-foreground">طلب · {r.searches.complete} نجح · {r.searches.failed} فشل</div></CardContent>
             </Card>
           </div>
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-base">الوظايف الجديدة في اليوم حسب التخصص</CardTitle></CardHeader>
+            <CardContent className="overflow-x-auto">
+              <table className="w-full min-w-[480px] text-sm">
+                <thead><tr className="border-b text-right text-xs text-muted-foreground">
+                  <th className="p-2 font-normal">التخصص</th><th className="p-2 font-normal">جديدة/يوم</th>
+                  <th className="p-2 font-normal">تكفي حوالي</th><th className="p-2 font-normal">للضمان/يوم</th>
+                </tr></thead>
+                <tbody>{SANAD_TRACK_IDS.map((t) => {
+                  const s = r.seats[t];
+                  return <tr key={t} className="border-b last:border-0">
+                    <td className="p-2">{L(t)}</td><td className="p-2 font-semibold">{s?.freshPerWorkingDay ?? 0}</td>
+                    <td className="p-2">{s?.seats ?? 0} مشترك</td><td className="p-2">{s?.guaranteePerWorkingDay ?? 0}</td>
+                  </tr>;
+                })}</tbody>
+              </table>
+            </CardContent>
+          </Card>
           <div className="grid gap-3 lg:grid-cols-2">
             <BucketTable title="حسب المسمى" data={r.byRole} />
             <BucketTable title="حسب المكان" data={r.byMetro} />

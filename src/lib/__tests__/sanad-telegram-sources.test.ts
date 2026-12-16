@@ -76,7 +76,8 @@ async function main() {
 
   assert(keepTelegramMessage('مطلوب محاسب', 'general'));
   assert(!keepTelegramMessage('مطلوب كاشير', 'general'));
-  assert(!keepTelegramMessage('مطلوب مبيعات وكول سنتر', 'general'));
+  assert(keepTelegramMessage('مطلوب مبيعات وكول سنتر', 'general'), 'sales and call center are served since Dec 17');
+  assert(!keepTelegramMessage('مطلوب سواقين وممرضات', 'general'));
   assert(keepTelegramMessage('وظائف اليوم\n\nالقاهرة\nشركة كبيرة\nمطلوب محاسب', 'general'), 'fallback to whole post');
   assert(keepTelegramMessage('مطلوب كاشير', 'engineering'));
   assert(keepTelegramMessage('مطلوب كاشير', 'accounting'));

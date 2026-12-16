@@ -1,4 +1,4 @@
-import type { SanadTrack } from '../jobs/roles';
+import { SANAD_TRACK_IDS, type SanadTrack } from '../tracks';
 
 export type { SanadTrack };
 export interface SanadPlan {
@@ -27,6 +27,17 @@ export type GuaranteeType = 'email_sends' | 'kits_or_sends';
 export function guaranteeTypeFor(track: SanadTrack): GuaranteeType {
   return track === 'engineering' ? 'email_sends' : 'kits_or_sends';
 }
+/** Same value for every track (defaults for seats and guarantee targets). */
+export function tracksRecord<T>(value: T): Record<SanadTrack, T> {
+  return Object.fromEntries(SANAD_TRACK_IDS.map(track => [track, value])) as Record<SanadTrack, T>;
+}
+const NEW_TRACK_PLANS: SanadPlan[] = ([
+  ['sales', 'sales', 'مبيعات'], ['customer_service', 'cs', 'خدمة عملاء'], ['tech', 'tech', 'تكنولوجيا'],
+  ['marketing', 'mkt', 'تسويق'], ['hr_admin', 'hr', 'موارد بشرية وإدارة'], ['supply_chain', 'scm', 'مشتريات ومخازن'],
+] as const).flatMap(([track, prefix, label]) => [
+  { id: `sanad_${prefix}_30d`, track, labelAr: `سند ${label} – 30 يوم`, priceEgp: null, durationDays: 30, returning: false, active: true },
+  { id: `sanad_${prefix}_30d_returning`, track, labelAr: `سند ${label} – تجديد أو عميل سابق`, priceEgp: null, durationDays: 30, returning: true, active: true },
+]);
 export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
   version: 1,
   paymentInstructionsAr: '',
@@ -42,9 +53,12 @@ export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
     // cohort cap is not the per-track seats rule) — needs the owner's explicit go-ahead.
     { id: 'sanad_eng_30d_founders', track: 'engineering', labelAr: 'سند مهندسين – فوج المؤسسين (الشهر الأول)', priceEgp: 490, durationDays: 30, returning: false, active: false },
     { id: 'sanad_eng_90d', track: 'engineering', labelAr: 'سند مهندسين – باقة 3 شهور', priceEgp: 1990, durationDays: 90, returning: false, active: false },
+    // Dec 17, 2026 tracks: unpriced like accounting was, so a customer asking the price goes to the team
+    // until the owner sets one in «باقات سند». Production keeps its stored plans; staff add these there.
+    ...NEW_TRACK_PLANS,
   ],
-  seats: { engineering: 20, accounting: 20 },
-  guarantee: { target: { engineering: 30, accounting: 30 }, extendStepDays: 7, guarantee2ApprovedSends: 15, maxExtensions: 2 }, // DECISIONS #88
+  seats: tracksRecord(20),
+  guarantee: { target: tracksRecord(30), extendStepDays: 7, guarantee2ApprovedSends: 15, maxExtensions: 2 }, // DECISIONS #88
   updatedBy: null, updatedAtMs: null,
 };
 

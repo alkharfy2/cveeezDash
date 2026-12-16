@@ -10,6 +10,7 @@ import { endSubscriptionNow } from '@/lib/sanad/plans/expire';
 import { reviewActivation, type Activation } from '@/lib/sanad/plans/activate';
 import type { SanadPlansConfig, Subscription } from '@/lib/sanad/plans/types';
 import { subscriptionSummary } from '@/lib/sanad/plans/presentation';
+import { SANAD_TRACK_IDS, SANAD_TRACK_LABEL_AR } from '@/lib/sanad/tracks';
 import { sanadPlanDeps } from '@/lib/gateway/sanad-plan-deps';
 import { runSanadDispatch } from '@/lib/gateway/sanad-bridge';
 import { recordSanadSale } from '@/lib/gateway/sanad-sale';
@@ -36,17 +37,18 @@ function validationArabic(raw: string[], input: unknown, before: SanadPlansConfi
         case 'priceEgp': return `سعر "${String(label).slice(0, 60)}" لازم يكون رقم صحيح من 1 لـ 100000 أو فاضي`;
         case 'durationDays': return `مدة ${prefix} لازم تكون رقم صحيح من 1 لـ 90 يوم`;
         case 'labelAr': return `اسم ${prefix} لازم يكون من 1 لـ 60 حرف`;
-        case 'track': return `مسار ${prefix} لازم يكون هندسة أو محاسبة`;
+        case 'track': return `مسار ${prefix} لازم يكون واحد من التخصصات المتاحة`;
         case 'id': return `معرّف ${prefix} لازم يبدأ بـ sanad_ ويحتوي حروف إنجليزية صغيرة وأرقام وشرطة سفلية`;
         case 'active': return `حالة تشغيل ${prefix} لازم تكون صح أو غلط`;
         case 'returning': return `اختيار التجديد في ${prefix} لازم يكون صح أو غلط`;
       }
     }
-    if (message.startsWith('seats.')) return `مقاعد ${message.includes('engineering') ? 'المهندسين' : 'المحاسبين'} لازم تكون رقم صحيح من 0 لـ 10000 أو فاضية`;
-    if (message.startsWith('guarantee.target.')) return `هدف ضمان ${message.includes('engineering') ? 'المهندسين' : 'المحاسبين'} لازم يكون رقم صحيح من 1 لـ 500`;
+    const trackLabel = () => SANAD_TRACK_LABEL_AR[SANAD_TRACK_IDS.find(t => message.split(':')[0].split('.').includes(t)) ?? 'engineering'];
+    if (message.startsWith('seats.')) return `مقاعد «${trackLabel()}» لازم تكون رقم صحيح من 0 لـ 10000 أو فاضية`;
+    if (message.startsWith('guarantee.target.')) return `هدف ضمان «${trackLabel()}» لازم يكون رقم صحيح من 1 لـ 500`;
     if (message.startsWith('guarantee.extendStepDays')) return 'أيام تمديد الضمان لازم تكون رقم صحيح من 1 لـ 30';
     if (message.startsWith('guarantee.guarantee2ApprovedSends')) return 'عدد الإرسالات للضمان الثاني لازم يكون رقم صحيح من 1 لـ 500';
-    if (message.startsWith('plans')) return 'لازم يكون فيه من 1 لـ 20 باقة بمعرّفات مختلفة';
+    if (message.startsWith('plans')) return 'لازم يكون فيه من 1 لـ 40 باقة بمعرّفات مختلفة';
     if (message.startsWith('freePreview.')) return 'حدود المعاينة المجانية لازم تكون أرقام صحيحة جوّه الحدود الموضحة';
     if (message.startsWith('version')) return 'إصدار إعدادات الباقات لازم يكون 1';
     if (message.startsWith('updatedBy')) return 'اسم معدّل الإعدادات لازم يكون نص أو فاضي';

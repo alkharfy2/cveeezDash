@@ -78,7 +78,8 @@ async function main(): Promise<void> {
   // S2#7: a title the current classifier vetoes for its stored role loses that role; an unreadable one keeps it.
   assert.equal(matchJobFromVacancy('stale-tech', { roleId: 'eng_electrical', title: 'Electrical Technician' }).roleId, null);
   const itArchitect = matchJobFromVacancy('stale-it', { roleId: 'eng_architect', title: 'Software Architect' });
-  assert.equal(itArchitect.roleId, null);
+  // Dec 17: IT architects now belong to the tech track; never the building discipline.
+  assert.equal(itArchitect.roleId, 'tech_software'); assert.equal(itArchitect.track, 'tech');
   assert.equal(effectiveRoleId({ roleId: 'eng_technical_office', title: '  ' }), 'eng_technical_office');
   assert.equal(effectiveRoleId({ roleId: 'not_a_role', title: null }), null);
   // Stage 2 #1: confidential metadata cannot bypass posting evidence.
