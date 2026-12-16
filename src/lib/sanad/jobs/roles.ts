@@ -147,6 +147,11 @@ function industrialControl(t: string): boolean {
   return true;
 }
 
+// Final test, Dec 16: «Telecom Site Engineer» builds telecom sites, not buildings, and reached a civil engineer as
+// «نفس تخصصك». Unambiguous telecom words beat the generic site/project function. Not «network» or «transmission»
+// (water networks and power lines are civil/electrical), and not a real function («HSE Engineer - Telecom Projects»).
+const TELECOM_SITE_WORDS = / (?:telecom|telecoms|telecommunication|telecommunications|rf|bts|ftth|fiber optics?|fibre optics?|optical fiber|اتصالات) /u;
+
 /** The role a job title belongs to, or null when the title isn't one Sanad serves. */
 export function classifyRole(title: string | null | undefined): SanadRoleId | null {
   if (!title) return null;
@@ -179,11 +184,22 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   });
   for (const id of CLASSIFY_ORDER) {
     if (nonEngineer && !engineer && NEW_SPECIALTY_IDS.includes(id)) continue;
-    if (matches(id, false)) return id;
+    if (matches(id, false)) return (id === 'eng_site' || id === 'eng_project') && TELECOM_SITE_WORDS.test(t) ? 'eng_telecom' : id;
   }
   if (nonEngineer && !engineer) return null;
   for (const id of NEW_SPECIALTY_IDS) if (matches(id, true)) return id;
   return null;
+}
+
+// Telegram titles join a post's first lines («Hiring Now – Telecom Site Engineer — 📍 Location: Cairo — Requirements:»).
+const HIRING_PREFIX_SEPARATED = /^(?:we\s*['’]?\s*(?:are|re)\s+hiring|now\s+hiring|hiring\s+now|urgent(?:ly)?\s+hiring|hiring|job\s+(?:opening|vacancy)|vacancy)\s*[:\-–—|!]+\s*/iu;
+const HIRING_PREFIX_BARE = /^(?:we\s*['’]?\s*(?:are|re)\s+hiring|now\s+hiring|hiring\s+now)\s+/iu;
+/** The title a customer sees: the joined line that names a served role, without a hiring prefix (final test, Dec 16).
+ * Display only; stored titles, role classification and dedup keys keep the raw title. */
+export function displayJobTitle(title: string): string {
+  const parts = title.split(' — ').map(p => p.trim().replace(HIRING_PREFIX_SEPARATED, '').replace(HIRING_PREFIX_BARE, '').trim()).filter(Boolean);
+  if (!parts.length) return title.trim();
+  return parts.find(p => classifyRole(p) !== null) ?? parts[0];
 }
 
 /**

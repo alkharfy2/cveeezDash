@@ -253,8 +253,12 @@ async function focusedRegressions() {
   const active = state('active', 'paid'), payment = fake(false);
   payment.services.replyToDaily = async () => { throw new Error('payment must precede the daily service'); };
   const forwarded = AUDIT_CORPUS.find(x => x.intent === 'forward')!.text;
-  const paid = await step(active, inbound(`${forwarded.repeat(3)} فيزا عدل CV الخطوة الجاية`), payment.services);
+  const paid = await step(active, inbound(`${forwarded.repeat(3)}\nحولت الاشتراك فيزا، عدل CV الخطوة الجاية`), payment.services);
   assert.equal(paid.handoff?.reason, 'payment'); assert.equal(paid.state.stage, 'active');
+  // Final test, Dec 16: a payment word inside the post itself («فيزا» = work visa, «تتدفع فودافون كاش» = a scam
+  // fee) is the vacancy's text, not the customer paying; it is screened as a forward and never parks the chat.
+  const visaPost = await step(state('active', 'paid'), inbound(`${forwarded.repeat(3)} فيزا عدل CV الخطوة الجاية`), payment.services);
+  assert.notEqual(visaPost.handoff?.reason, 'payment'); assert.equal(visaPost.state.stage, 'active');
   const stale = state('active', 'unpaid'), unpaid = fake(false);
   const rejected = await step(stale, inbound('مساعدة'), unpaid.services);
   assert.equal(rejected.state.stage, 'paywall'); assert.equal(unpaid.content.length, 0);

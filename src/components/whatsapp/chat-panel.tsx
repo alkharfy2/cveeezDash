@@ -1984,7 +1984,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     onRegisterSale: () => setSaleDialogOpen(true),
     line: lineChip,
     serviceWindow: channel === 'gateway' ? { kind: 'none' } : windowExpired ? { kind: 'closed' } : { kind: 'open', hoursLeft: windowHoursLeft },
-    ownerName: conversation.assignedModeratorName || 'غير معين',
+    // Owner 2-أ (Dec 14): while Sanad handles the conversation the owner shown is «سند», not the activating admin;
+    // this card had kept the raw field (final test, Dec 16). The sale lock itself is unchanged.
+    ownerName: currentOwnerLabel(conversation),
     ownerLocked: !!conversation.ownerLocked,
     lockedOwnerName: conversation.ownerModeratorName,
     assignedModeratorId: conversation.assignedModeratorId,

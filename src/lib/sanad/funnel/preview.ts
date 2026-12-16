@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { BudgetCaps, BudgetPool } from '../budget/ledger';
 import { isValidApplyUrl, hasCorrelatedSafetyConflict, needsSafetyEvidence, type RouteSafetyEvidence } from '../jobs/checks';
 import { collectSeed } from '../jobs/collect';
-import { SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
+import { displayJobTitle, SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
 import { COL } from '../jobs/store';
 import { jobTextHash, SANAD_JOB_BRIEFS_COLLECTION } from '../cv/job-brief';
 import { loadRecentMatchJobs } from '../match/pool';
@@ -137,7 +137,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     if (!proof) return [];
     const item: PreviewItem = {
       rank: index + 1, vacancyId: result.vacancyId,
-      titleAr: previewDisplayText(job.title, displayLimits.title) || roleLabel,
+      titleAr: previewDisplayText(displayJobTitle(job.title), displayLimits.title) || roleLabel,
       employerAr: job.employer.confidential || proof.employer === null ? null : previewDisplayText(proof.employer, displayLimits.employer) || null,
       placeAr: (job.place.governorate === null ? null : GOVERNORATE_LABEL_AR[job.place.governorate])
         ?? (job.place.metro === null ? null : METRO_LABEL_AR[job.place.metro]),

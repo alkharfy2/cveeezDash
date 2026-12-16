@@ -43,7 +43,8 @@ export const BILINGUAL_CLAIM_WORDS = [
   // معيد is the academic rank "teaching assistant": the limiter is in the source word itself, so
   // «معيد سابق» → "Former Teaching Assistant" adds no limiter (Dec-3 production false positive).
   { kind: 'qualifier', en: ['assistant'], ar: ['مساعد', 'مساعدة', 'مساعدي', 'مساعدين', 'مساعدون', 'معيد', 'معيدة', 'معيدين', 'معيدون'] },
-  { kind: 'qualifier', en: ['junior'], ar: ['مبتدئ', 'مبتدئة', 'مبتديء'] },
+  // «مبتدئ» as a language level is "Beginner" (final test, Dec 16: Muse's French level was refused as a dropped qualifier).
+  { kind: 'qualifier', en: ['junior', 'beginner'], ar: ['مبتدئ', 'مبتدئة', 'مبتديء'] },
   { kind: 'qualifier', en: ['limited'], ar: ['محدود', 'محدودة'] },
   { kind: 'qualifier', en: ['basic'], ar: ['أساسي', 'أساسية', 'بسيط', 'بسيطة'] },
   { kind: 'seniority', en: ['expert'], ar: ['خبير', 'خبيرة', 'خبراء'] },
@@ -491,7 +492,7 @@ export function approvedMasterTranslations(doc: MasterDoc, lang: ClauseLang): Ap
 /** Interview-only translation: original answer has already passed the correction evidence checks.
  * The final master PDF is the customer's approval; ordinary correction callers keep language asks. */
 export async function translateInterviewClauses(deps: import('../funnel/extract').ExtractDeps,
-  clauses: Clause[], lang: ClauseLang): Promise<Map<string, string> | null> {
+  clauses: Clause[], lang: ClauseLang): Promise<Map<string, string> | 'rejected' | null> {
   const source = clauses.filter(c => clauseNeedsTranslation(c, lang));
   if (!source.length) return new Map();
   const result = await callStructured(deps.providers, { label: 'sanad.cv-translate',
@@ -500,9 +501,14 @@ export async function translateInterviewClauses(deps: import('../funnel/extract'
     schema, jsonSchema, dataClass: 'customer', maxTokens: 2000 }, deps.env);
   if (!result.value || result.value.clauses.length !== source.length) return null;
   const translated = new Map(result.value.clauses.map(c => [c.clauseId, c.text]));
-  if (translated.size !== source.length || source.some(c => !translated.has(c.id)
-    || checkTranslatedClause(c, translated.get(c.id)!, lang).length || automaticPolarityChanged(c.text, translated.get(c.id)!))) return null;
+  if (translated.size !== source.length || source.some(c => !translated.has(c.id))) return null;
+  // A translation the checks refuse is not an outage: 'rejected' spends an interview attempt, while null
+  // (no provider answer) re-asks for free. Final test, Dec 16: a refused level re-asked forever.
+  if (source.some(c => checkTranslatedClause(c, translated.get(c.id)!, lang).length
+    || automaticPolarityChanged(c.text, translated.get(c.id)!))) return 'rejected';
   const fidelity = await checkTranslationFidelity(deps, source.map(c => ({ source: c, text: translated.get(c.id)! })));
-  if (source.some(c => fidelityChecks(c.text, translated.get(c.id)!, fidelity[c.id]).length)) return null;
+  const verdicts = source.map(c => fidelityChecks(c.text, translated.get(c.id)!, fidelity[c.id]));
+  if (verdicts.some(checks => checks.includes('fidelity_unverified'))) return null;
+  if (verdicts.some(checks => checks.length)) return 'rejected';
   return translated;
 }

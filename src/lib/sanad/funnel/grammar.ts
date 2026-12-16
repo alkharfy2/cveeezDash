@@ -480,6 +480,16 @@ export function failedAddSectionHint(text: string): AddGuideSection | null {
   return sections.size === 1 ? addSectionHint(text) : null;
 }
 
+const customerPaymentSpeech = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · محدش رد · محدش بيرد · مفيش حد رد · ليه محدش بيرد · رقم الدفع');
+/** V4 inside a job post (final test, Dec 16): a short line in the customer's own voice about paying or subscribing
+ * («دفعت», «اشترك», «ازاي ادفع») keeps the human route. Payment words that belong to the post («فودافون كاش»,
+ * «فيزا», «رسوم … تتدفع») do not, so the post is screened and a fee request is refused. */
+export function customerPaymentLine(text: string): boolean {
+  return text.split(/\r?\n/u).some(line => {
+    const l = line.trim();
+    return !!l && l.length < 80 && (paymentClaim(l) || phrase(l, customerPaymentSpeech) || phrase(l, subscribeActions));
+  });
+}
 export function paywallIntent(text: string): 'status' | 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
   // Active V4 checks every text, including long forwards; intake callers apply their own bounds.
   if (paymentClaim(text)) return 'payment';
