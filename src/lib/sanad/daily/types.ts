@@ -27,7 +27,9 @@ export interface Digest {
 }
 export type DigestSelection = { kind: 'numbers'; numbers: number[] } | { kind: 'all' } | { kind: 'none' };
 /** Approved numbers exclude customer-approved items that still need the team's quality review. */
-export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; awaitingReview: number[]; refused: { n: number; reason: string }[]; declined: boolean; summaryAtLocal?: string; test?: boolean };
+export type DigestReply = { kind: 'clarify' } | { kind: 'closed' } | { kind: 'result'; approved: number[]; awaitingReview: number[]; refused: { n: number; reason: string }[]; declined: boolean; summaryAtLocal?: string; test?: boolean;
+  /** A repeated approval of an item that already went out (kit queued/delivered, email past `reserved`): acknowledged, never promised again. */
+  alreadySent?: { n: number; channel: 'email' | 'kit' }[] };
 
 export interface SummarySent { n: number; allocId: string; applicationId: string; title: string; employerLabel: string; test?: true }
 export interface SummaryKit extends SummarySent { fileId: string; contentHash: string; coverText: string; applyUrl: string;
