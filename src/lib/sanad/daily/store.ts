@@ -81,6 +81,14 @@ export async function replyToDigest(db: Firestore, convId: string, selection: Di
     if (!a || a.applicationId !== item.applicationId || a.convId !== convId || a.digestYmd !== today) {
       result.refused.push({ n: item.n, reason: 'stale_version' }); continue;
     }
+    if (selection.kind !== 'none' && a.approvedAtMs != null) {
+      // Dec 16 (live, test 3): «كله» sent twice re-approved five kits that were already queued, and the reply promised
+      // to apply and to send an evening summary that never came. What already went out is acknowledged as sent.
+      const past = a.state === 'authorised' || a.state === 'consumed' || a.state === 'delivered';
+      if (past || (a.channel === 'kit' && a.state === 'reserved' && await kitAlreadyQueued(db, convId, a.applicationId))) {
+        (result.alreadySent ??= []).push({ n: item.n, channel: a.channel }); continue;
+      }
+    }
     const deadline = a.approvalDeadlineMs ?? a.deliverDeadlineMs;
     if (selection.kind !== 'none' && (deadline === null || opts.nowMs >= deadline || (a.digestDeliveredAtMs === null && opts.nowMs >= a.ackDeadlineMs))) {
       result.refused.push({ n: item.n, reason: 'approval_deadline' }); continue;

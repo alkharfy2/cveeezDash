@@ -248,6 +248,10 @@ export function digestReplyAr(result: DigestReply, deliveredNow: readonly number
   const lines = later.length ? [`تمام ✅ هقدّم على: ${later.join('، ')}. هبعتلك ملخص ${localTimeAr(result.summaryAtLocal ?? DEFAULT_DAILY_CONFIG.summaryAtLocal)}.`] : [];
   if (now.length) lines.push(`تمام ✅ ملف رقم ${now.join('، ')} ولينك التقديم بتوعه وصلوك تحت 👇`);
   if (result.awaitingReview.length) lines.push(`تمام ✅ سجلنا موافقتك على: ${result.awaitingReview.join('، ')}. فريقنا هيراجع الطلبات دي الأول، واللي يعدّي المراجعة هيتبعت.`);
+  const sentKits = (result.alreadySent ?? []).filter(i => i.channel === 'kit').map(i => i.n);
+  const sentEmails = (result.alreadySent ?? []).filter(i => i.channel === 'email').map(i => i.n);
+  if (sentKits.length) lines.push(sentKits.length === 1 ? `ملف رقم ${sentKits[0]} اتبعتلك قبل كده 👆` : `ملفات رقم ${sentKits.join('، ')} اتبعتولك قبل كده 👆`);
+  if (sentEmails.length) lines.push(sentEmails.length === 1 ? `رقم ${sentEmails[0]} موافقتك عليه متسجلة قبل كده ✅` : `رقم ${sentEmails.join('، ')} موافقتك عليهم متسجلة قبل كده ✅`);
   for (const item of result.refused) lines.push(['approval_deadline', 'ack_deadline', 'closed'].includes(item.reason)
     ? `رقم ${item.n} خلص ميعاده` : `رقم ${item.n} مش متاح دلوقتي، الفريق هيراجعه.`);
   if (result.test && (result.approved.length || result.awaitingReview.length)) lines.push('🧪 (اختبار: الإيميل هيروح لصندوق فريق سند، مش للشركة)');

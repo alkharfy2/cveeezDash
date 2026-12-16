@@ -195,7 +195,8 @@ async function replyScopeCases() {
     [`sanad_conversations/${convId}`, { subjectId: 'subject', state: { owner: 'sanad', stage: 'active', paid: {}, consent: {} } }],
   ]);
   const doc = (path: string) => ({ get: async () => ({ exists: stored.has(path), data: () => stored.get(path) }) });
-  const db = { doc, collection: (path: string) => ({ doc: (id: string) => doc(`${path}/${id}`) }),
+  const noRows = (): unknown => ({ where: noRows, get: async () => ({ docs: [] }) });
+  const db = { doc, collection: (path: string) => ({ doc: (id: string) => doc(`${path}/${id}`), where: noRows }),
     runTransaction: async (work: (tx: unknown) => Promise<unknown>) => work({
       get: (ref: ReturnType<typeof doc>) => ref.get(),
       update: () => assert.fail('already-approved fixtures must not rewrite stored content'),
@@ -227,6 +228,57 @@ async function replyScopeCases() {
   }
 }
 replyScopeCases().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function repeatApprovalCases() {
+  // Dec 16 live (test 3): «كله» arrived twice; the second turn promised to apply to five kits that were already
+  // queued and promised an evening summary that never came. A repeat acknowledges what already went out.
+  const ymd = '2026-11-26', convId = 'repeat_conv', nowMs = cairoAt(ymd, '10:00');
+  const stored = new Map<string, unknown>([
+    ['sanad_config/daily', { enabled: true }],
+    [`sanad_conversations/${convId}`, { subjectId: 'subject', state: { owner: 'sanad', stage: 'active', paid: {}, consent: {} } }],
+    [`sanad_digests/${digestIdFor(convId, ymd)}`, { convId, ymd, subjectId: 'subject', status: 'built', messageRef: 'dispatched_digest',
+      createdAtMs: nowMs - 1000, turnCommittedAtMs: nowMs - 1000, items }],
+  ]);
+  const outbox: Record<string, unknown>[] = [];
+  const doc = (path: string) => ({ get: async () => ({ exists: stored.has(path), data: () => stored.get(path) }) });
+  const query = (filters: [string, unknown][]): unknown => ({
+    where: (field: string, _op: string, value: unknown) => query([...filters, [field, value]]),
+    get: async () => ({ docs: outbox.filter(e => filters.every(([f, v]) => e[f] === v)).map(e => ({ data: () => e })) }),
+  });
+  const db = { doc, collection: (path: string) => ({ doc: (id: string) => doc(`${path}/${id}`),
+    where: (field: string, _op: string, value: unknown) => { assert.equal(path, 'sanad_outbox'); return query([[field, value]]); } }),
+    runTransaction: async (work: (tx: unknown) => Promise<unknown>) => work({
+      get: (ref: ReturnType<typeof doc>) => ref.get(),
+      update: () => assert.fail('a repeated approval never rewrites stored content'),
+    }) } as unknown as Firestore;
+  const alloc = (n: number, state: string) => stored.set(`sanad_allocations/stored_${n}`, { ...allocation(n), convId, digestYmd: ymd,
+    scope: 'live', state, approvedAtMs: nowMs - 60_000, digestDeliveredAtMs: nowMs - 1000, approvalDeadlineMs: nowMs + 60_000 });
+  for (const n of [1, 2, 3]) stored.set(`sanad_tailored/stored_${n}_v2`, { status: 'ready' });
+  const all = async () => { const r = await replyToDigest(db, convId, { kind: 'all' }, { nowMs, inboundAtMs: nowMs }); assert(r.kind === 'result'); return r; };
+
+  // 1 = email already sent, 2 = kit queued in the first turn, 3 = email approved and still waiting for the send.
+  alloc(1, 'consumed'); alloc(2, 'reserved'); alloc(3, 'reserved');
+  outbox.push({ convId, kitApplicationId: 'stored_2_v2', status: 'queued' });
+  let reply = await all();
+  assert.deepEqual(reply.alreadySent, [{ n: 1, channel: 'email' }, { n: 2, channel: 'kit' }]);
+  assert.deepEqual(reply.approved, [3], 'an approved email still waiting for its send keeps the evening promise');
+  assert.equal(digestReplyAr(reply),
+    'تمام ✅ هقدّم على: 3. هبعتلك ملخص الساعة 7 بالليل.\nملف رقم 2 اتبعتلك قبل كده 👆\nرقم 1 موافقتك عليه متسجلة قبل كده ✅');
+
+  // A delivered kit is acknowledged too; an approved kit nobody queued yet (held, prepare failed) is still approved.
+  outbox.length = 0; alloc(1, 'reserved'); alloc(2, 'delivered'); alloc(3, 'delivered');
+  stored.set('sanad_allocations/stored_3', { ...(stored.get('sanad_allocations/stored_3') as object), channel: 'kit' });
+  reply = await all();
+  assert.deepEqual(reply.alreadySent, [{ n: 2, channel: 'kit' }, { n: 3, channel: 'kit' }]);
+  assert.deepEqual(reply.approved, [1]);
+  const kitsOnly = digestReplyAr({ ...reply, approved: [] });
+  assert.equal(kitsOnly, 'ملفات رقم 2، 3 اتبعتولك قبل كده 👆', 'a pure repeat never says «هقدّم» and never promises a summary');
+  alloc(2, 'reserved');
+  reply = await all();
+  assert.deepEqual(reply.approved, [1, 2], 'a kit that never reached the outbox is approved again, so this turn can deliver it');
+
+}
+repeatApprovalCases().catch(error => { console.error(error); process.exitCode = 1; });
 
 async function dispatchProofCases() {
   const convId = 'dispatch_proof', ymd = '2026-12-03', nowMs = cairoAt(ymd, '10:00');
