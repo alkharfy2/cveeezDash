@@ -7,6 +7,7 @@ import { finishMaster, validateMaster, makeClause } from '../sanad/cv/master';
 import { masterGaps, missingCore, gapKey, interviewInstruction, type MasterGap } from '../sanad/cv/gaps';
 import { validateSuggestion, suggestMaster } from '../sanad/cv/suggest';
 import { applyInterviewCorrection } from '../sanad/cv/correct-master';
+import { checkTranslatedClause } from '../sanad/cv/translate';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
 import { fakeProvider, THROW } from '../sanad/llm/fake';
 import { fixtureMaster } from './sanad-cv-helpers';
@@ -244,7 +245,12 @@ async function main() {
     .map(c => ({ clauseId: c.clauseId, text: 'Prepare 999 reports' })) }));
   const badTranslation = await applyInterviewCorrection({ providers: [badProvider], readFile: async () => null }, master,
     { gap: target, answer: arAnswer, text: `${interviewInstruction(target)}: ${arAnswer}` });
-  assert(!badTranslation.ok);
+  // A translation the checks refuse spends an interview attempt; only a missing provider answer is an outage.
+  assert(!badTranslation.ok && badTranslation.error === 'invalid_output', JSON.stringify(badTranslation));
+  const silentProvider = fakeProvider(() => THROW);
+  const silent = await applyInterviewCorrection({ providers: [silentProvider], readFile: async () => null }, master,
+    { gap: target, answer: arAnswer, text: `${interviewInstruction(target)}: ${arAnswer}` });
+  assert(!silent.ok && silent.error === 'unavailable', JSON.stringify(silent));
   const outside = await apply(master, { kind: 'education' }, 'Synthetic University', {
     ops: [{ op: 'add', section: 'skills', kind: 'skill', text: 'Synthetic University' }],
   }); assert(!outside.result.ok, 'model cannot redirect an interview answer');
@@ -272,6 +278,48 @@ async function main() {
     assert.deepEqual(validateMaster(result.master), []);
     for (const [kind, , text] of fields) assert(result.master.clauses.some(c => c.kind === kind && c.text === text && c.verbatim === true), text);
     assert(provider.calls.some(c => c.label === 'sanad.cv-translate')); assert(provider.calls.some(c => c.label === 'sanad.cv-translation-fidelity'));
+  }
+  {
+    // Final test, Dec 16: «وإنجليزي» carries the conjunction; the model's «إنجليزي» failed twice as not_in_source.
+    const answer = 'عربي لغة أم وإنجليزي جيد جدا';
+    const fields = [['language_name', 'عربي', 'Arabic'], ['language_level', 'لغة أم', 'Native'],
+      ['language_name', 'إنجليزي', 'English'], ['language_level', 'جيد جدا', 'Very good']];
+    const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+      const verdict = syntheticFidelityVerdicts(req); if (verdict) return verdict;
+      if (req.label === 'sanad.master-correct') return { ops: fields.map(([kind, text]) => ({ op: 'add', section: 'languages.new', kind, text })) };
+      assert.equal(req.label, 'sanad.cv-translate');
+      return { clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: fields.find(f => f[1] === c.text)![2] })) };
+    });
+    const gap: MasterGap = { kind: 'languages' };
+    const result = await applyInterviewCorrection({ providers: [provider], readFile: async () => null }, master,
+      { gap, answer, text: `${interviewInstruction(gap)}: ${answer}` });
+    assert(result.ok, `languages: ${JSON.stringify(result)}`);
+    assert.deepEqual(validateMaster(result.master), []);
+    const added = result.master.sections.languages.slice(-2).map(x => [x.name, x.level].map(id => result.master.clauses.find(c => c.id === id)?.text));
+    assert.deepEqual(added, [['Arabic', 'Native'], ['English', 'Very good']]);
+    // The separated reading never lends a word the answer does not have.
+    const invented = await apply(master, gap, answer, { ops: [{ op: 'add', section: 'languages.new', kind: 'language_name', text: 'فرنسي' }] });
+    assert(!invented.result.ok, 'a language absent from the answer is still rejected');
+  }
+  {
+    // Final test, Dec 16: «مبتدئ» as a level is "Beginner"; the junior-only qualifier table refused it as dropped.
+    const answer = 'العربية: اللغة الأم، الإنجليزية: جيد جدا، والفرنسية مبتدئ';
+    const fields = [['language_name', 'العربية', 'Arabic'], ['language_level', 'اللغة الأم', 'Native language'],
+      ['language_name', 'الإنجليزية', 'English'], ['language_level', 'جيد جدا', 'Very good'],
+      ['language_name', 'الفرنسية', 'French'], ['language_level', 'مبتدئ', 'Beginner']];
+    const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+      const verdict = syntheticFidelityVerdicts(req); if (verdict) return verdict;
+      if (req.label === 'sanad.master-correct') return { ops: fields.map(([kind, text]) => ({ op: 'add', section: 'languages.new', kind, text })) };
+      return { clauses: JSON.parse(req.user).clauses.map((c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: fields.find(f => f[1] === c.text)![2] })) };
+    });
+    const gap: MasterGap = { kind: 'languages' };
+    const result = await applyInterviewCorrection({ providers: [provider], readFile: async () => null }, master,
+      { gap, answer, text: `${interviewInstruction(gap)}: ${answer}` });
+    assert(result.ok, `beginner level: ${JSON.stringify(result)}`);
+    const added = result.master.sections.languages.slice(-3).map(x => [x.name, x.level].map(id => result.master.clauses.find(c => c.id === id)?.text));
+    assert.deepEqual(added, [['Arabic', 'Native language'], ['English', 'Very good'], ['French', 'Beginner']]);
+    assert.deepEqual(checkTranslatedClause({ kind: 'language_level', text: 'مبتدئ' }, 'Fluent', 'en'), ['qualifier_missing'],
+      'dropping the beginner level is still refused');
   }
   const partialCert = await apply(master, { kind: 'courses' }, 'CMA in progress', {
     ops: [{ op: 'add', section: 'certifications.new.name', kind: 'cert_name', text: 'CMA' }],

@@ -6,7 +6,7 @@ import {
   judgeFreshness, parseRelativeAge, publicationInterval, vacancyEarliestMs, workingHoursBetween,
 } from '../sanad/jobs/dates';
 import { placeMatches, reconcileWorkplace, resolvePlace } from '../sanad/jobs/places';
-import { buildJSearchParams, classifyRole, extractSeniority, JSEARCH_SEED_ROLE_IDS, PHASE_B_SEED, SANAD_ROLE_IDS, SANAD_ROLES, titleSeniority } from '../sanad/jobs/roles';
+import { buildJSearchParams, classifyRole, displayJobTitle, extractSeniority, JSEARCH_SEED_ROLE_IDS, PHASE_B_SEED, SANAD_ROLE_IDS, SANAD_ROLES, titleSeniority } from '../sanad/jobs/roles';
 
 const cairo = (iso: string) => Date.parse(`${iso}+02:00`); // Cairo is UTC+2 in late November (no DST)
 const H = 3_600_000;
@@ -311,7 +311,21 @@ async function main() {
     ['Site Engineer - Finishing', 'eng_site'], ['Technical Office Engineer - Finishing', 'eng_technical_office'],
     ['مهندس موقع تشطيبات', 'eng_site'], ['Network Engineer', 'eng_telecom'], ['مهندس تشطيبات', 'eng_interior'],
     ['Control Systems Engineer', 'eng_automation'], ['Lean Manufacturing Engineer', 'eng_industrial'],
+    // Final test, Dec 16: a telecom site/project engineer is telecom, never a civil «نفس تخصصك».
+    ['Hiring Now – Telecom Site Engineer — 📍 Location: Cairo — Requirements:', 'eng_telecom'],
+    ['Telecom Site Engineer', 'eng_telecom'], ['RF Site Engineer', 'eng_telecom'], ['BTS Site Engineer', 'eng_telecom'],
+    ['FTTH Site Engineer', 'eng_telecom'], ['Site Engineer (Telecom)', 'eng_telecom'], ['مهندس موقع اتصالات', 'eng_telecom'],
+    ['Telecom Project Engineer', 'eng_telecom'], ['Fiber Optics Project Engineer', 'eng_telecom'],
+    ['Site Engineer', 'eng_site'], ['Civil Site Engineer', 'eng_civil'], ['Water Network Site Engineer', 'eng_site'],
+    ['Transmission Line Site Engineer', 'eng_site'], ['Electrical Site Engineer', 'eng_electrical'],
   ] as const) assert.equal(classifyRole(title), want, title);
+  for (const [title, want] of [
+    ['Hiring Now – Telecom Site Engineer — 📍 Location: Cairo — Requirements:', 'Telecom Site Engineer'],
+    ['Hiring Now: Planning Engineer — El Mansour Development is looking for a Planning Engineer — Requirements:', 'Planning Engineer'],
+    ["We're hiring - Site Engineer", 'Site Engineer'], ['Now Hiring Civil Engineer', 'Civil Engineer'],
+    ['مطلوب مهندس مدني — للعمل بالتجمع', 'مطلوب مهندس مدني'], ['Hiring Manager', 'Hiring Manager'],
+    ['Accountant', 'Accountant'], ['Hiring Now', 'Hiring Now'],
+  ] as const) assert.equal(displayJobTitle(title), want, title);
   console.log('✓ S10: queries built from canonical ids only; free text refused');
 
   // ── Seniority ──

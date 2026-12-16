@@ -1417,10 +1417,28 @@ async function main(): Promise<void> {
     }
   }
   {
-    // V4: payment wording inside an active job-post forward always goes to a human first.
-    const f = fake();
-    const r = await run(state('active'), inbound(forwardedPost + ' والمرتب بيتحول فودافون كاش'), f);
-    assert.equal(count(f, 'recordForward'), 0); assert.equal(r.handoff?.reason, 'payment');
+    // V4 keeps payment messages with a human, but a job post with payment words is screened first (final test,
+    // Dec 16): «رسوم تسجيل 500 جنيه تتدفع فودافون كاش» had become «الفريق هيأكد معاك تفاصيل الاشتراك».
+    const scamPost = 'مطلوب مهندس مدني للعمل بالسعودية فورا. رسوم تسجيل 500 جنيه تتدفع فودافون كاش قبل المقابلة';
+    for (const [post, config, expected] of [
+      [forwardedPost + ' والمرتب بيتحول فودافون كاش', {}, copy.FORWARD_ACK],
+      [scamPost, { forward: { ok: true, status: 'rejected' } }, copy.FORWARD_REJECTED],
+      // A multi-line post whose fee sits on a short line of its own is still the post's words.
+      ['مطلوب مهندس مدني للعمل بالسعودية فورا\nخبرة 3 سنين ومرتب ممتاز\nرسوم تسجيل 500 جنيه فودافون كاش', { forward: { ok: true, status: 'rejected' } }, copy.FORWARD_REJECTED],
+    ] satisfies [string, Config, string][]) {
+      const f = fake(config);
+      f.services.replyToDaily = async () => { throw new Error('a payment-worded job post never reaches daily replies'); };
+      const r = await run(state('active'), inbound(post), f);
+      assert.equal(count(f, 'recordForward'), 1); assert.equal(r.handoff, null); assert.equal(r.state.owner, 'sanad');
+      assert.equal(text(r), expected);
+    }
+    // The extractor finds no job post (or cannot screen it): the V4 human route, as before.
+    for (const config of [{ forward: { ok: false } }, { forward: { ok: false, error: 'daily_limit', notify: true } }, { throws: ['recordForward'] }] satisfies Config[]) {
+      const f = fake(config);
+      const r = await run(state('active'), inbound(scamPost), f);
+      assert.equal(r.handoff?.reason, 'payment'); assert.equal(r.handoff?.priority, 'high');
+      assert.equal(text(r), copy.handoffLineAr('payment', true));
+    }
     for (const paid of [false, true]) for (const marker of ['فيزا', 'ايصال']) {
       const s = state('active');
       if (paid) s.paid = { activationId: 'subscriber', atMs: 1, by: 'staff' };
@@ -1429,11 +1447,13 @@ async function main(): Promise<void> {
       const long = `${forwardedPost.repeat(3)} ${marker} الخطوة الجاية`;
       assert(long.length > 300);
       const payment = await run(s, inbound(long), f);
-      assert.equal(payment.handoff?.reason, 'payment'); assert.equal(payment.handoff?.priority, 'high');
-      assert.equal(payment.state.stage, 'active'); assert.equal(payment.state.payment, null);
-      assert.equal(text(payment), copy.handoffLineAr('payment', true));
-      assert.equal(count(f, 'recordForward'), 0); assert.equal(count(f, 'paymentInstructionsAr'), 0);
+      assert.equal(payment.handoff, null); assert.equal(payment.state.stage, 'active'); assert.equal(payment.state.payment, null);
+      assert.equal(text(payment), copy.FORWARD_ACK);
+      assert.equal(count(f, 'recordForward'), 1); assert.equal(count(f, 'paymentInstructionsAr'), 0);
     }
+    // A plain payment message is not a job post and still goes straight to a human.
+    const f = fake(); const r = await run(state('active'), inbound('حولت الاشتراك فودافون كاش'), f);
+    assert.equal(count(f, 'recordForward'), 0); assert.equal(r.handoff?.reason, 'payment');
   }
   {
     const f = fake(); let r = await run(state('active'), inbound('شكرا'), f);

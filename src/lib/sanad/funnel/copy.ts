@@ -327,6 +327,7 @@ export function kitDeliveryTextAr(kit: SummaryKit, caption: string): string {
 
 export const INTERVIEW_SKIP = '(أو ابعت «تخطي»)';
 export const INTERVIEW_RETRY = 'معلش ماعرفتش أضيف ده 🙏 ابعته تاني في سطر واحد، أو ابعت «تخطي».';
+export const INTERVIEW_GAVE_UP = 'معلش برضه ماعرفتش أضيفه 🙏 هكمّل من غيره، ولما يوصلك الـ CV تقدر تختار «عدّل» وتضيفه.';
 export const INTERVIEW_SUGGESTION_EDIT = 'ابعت الصياغة اللي تناسبك. ' + INTERVIEW_SKIP;
 /** Sent once, before the first interview prompt (DECISIONS #91). */
 export const INTERVIEW_INTRO = 'قبل ما أعملك الـ CV، محتاج منك كام حاجة صغيرة عشان يطلع قوي ويقنع أصحاب الشغل 💪 سؤال سؤال، وأي سؤال تقدر تتخطاه.';

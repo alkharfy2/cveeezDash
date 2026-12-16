@@ -187,11 +187,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.unknownCount >= FUNNEL_LIMITS.unknownBeforeHandoff) await handoff('unclassified');
     else reply(prompt);
   }
-  async function receiveForward(forward: Parameters<FunnelServices['recordForward']>[0]): Promise<void> {
+  async function receiveForward(forward: Parameters<FunnelServices['recordForward']>[0], notScreened?: () => Promise<void>): Promise<void> {
     if (!s.consent) { reply(copy.CONSENT_REASK); return; }
     const r = await service('recordForward', () => services.recordForward(forward), { ok: false } as const);
     if (r.ok && forward.kind === 'image') consumedFileIds.add(forward.file.fileId);
     event('forward_received', { kind: forward.kind, status: r.ok ? r.status : 'failed' });
+    // A payment-shaped text that turned out not to be a screenable job post keeps the V4 human route.
+    if (!r.ok && notScreened) { await notScreened(); return; }
     if (!r.ok && 'error' in r && r.error === 'daily_limit') {
       reply(copy.FORWARD_DAILY_LIMIT);
       return;
@@ -552,7 +554,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!applied.ok) {
         event('interview_answer_failed', { gap: gap.kind, error: applied.error });
         if (applied.error === 'unavailable' || ++i.attempts < 2) { reply(`${copy.INTERVIEW_RETRY}\n\n${i.prompt}`); return; }
-        i.skipped++;
+        // Final test, Dec 16: the languages answer failed twice and vanished; the customer thought it was saved.
+        i.skipped++; reply(copy.INTERVIEW_GAVE_UP);
       } else {
         updateDraft(applied.master);
         if ((gap.kind === 'headline' || gap.kind === 'name') && !applied.master.sections[gap.kind]) {
@@ -1322,9 +1325,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (text !== null) { await handoff('unclassified'); reply(copy.ACTIVE_VOICE_CONTROL_HINT); }
         break;
       }
-      // Payment first (V4): a forward that mentions «فيزا»/«ايصال» goes to a human, the cheap mistake.
+      // Payment first (V4): a payment or subscription message goes to a human, the cheap mistake. A job post is
+      // screened first (final test, Dec 16): «رسوم تسجيل 500 جنيه تتدفع فودافون كاش» is a scam fee to warn about,
+      // and it had become a payment handoff («الفريق هيأكد معاك تفاصيل الاشتراك»). Not a job post → the human route.
       if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) {
-        await handoff('payment'); break;
+        if (grammar.looksLikeJobPost(m.text) && !grammar.customerPaymentLine(m.text)) {
+          await receiveForward({ kind: 'text', text: m.text, inboundId: m.id }, () => handoff('payment'));
+        } else await handoff('payment');
+        break;
       }
       if (m.kind === 'text' && grammar.cvEditRequest(m.text)) {
         event('master_edit_requested');

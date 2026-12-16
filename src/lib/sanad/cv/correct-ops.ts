@@ -3,7 +3,7 @@ import { normalizeLoose, normalizeDigits } from '../../funnel/arabic';
 import { CLAUSE_KINDS, type MasterCv, type ClauseKind, type Clause, type ClauseLang } from './types';
 import { clauseSlots } from './structure';
 import { makeClause, parseContactDetails, validContact } from './master';
-import { verbatimChecker, normalizeVerbatim, isLangNeutral } from './verbatim';
+import { verbatimChecker, normalizeVerbatim, isLangNeutral, separateAttachedWaw } from './verbatim';
 import { convertCorrectionValue, convertedValueChecker, correctionLanguageMismatch, replaceCorrectionOccurrences } from './correction-values';
 
 /** Add destinations: top-level slots, contact.<field>, <section>.<itemId>.<field>, or <section>.new.<field>.
@@ -303,8 +303,8 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
   // In a correction the replacement verb and adjacent company/provider delimit
   // fields. Recheck the literal source with separators, preserving qualifiers.
   let fields = correction.replace(/(^replace [^\n]+? with|^change [^\n]+? title to|إلى|اشتغلت|المستوى)\s+/gimu, '$1: ')
-    .replace(/\s+at\s+/giu, ' : at ').replace(/\.\s+/gu, '. : ')
-    .replace(/\sو(?=[A-Za-z])/gu, ' و ');
+    .replace(/\s+at\s+/giu, ' : at ').replace(/\.\s+/gu, '. : ');
+  fields = separateAttachedWaw(fields);
   for (const op of ops) {
     if (op.op === 'add' && ['exp_company', 'course_provider'].includes(op.kind) && op.text.trim())
       fields = fields.replaceAll(' ' + op.text, () => ' : ' + op.text);

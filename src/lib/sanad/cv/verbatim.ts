@@ -209,6 +209,9 @@ export function verbatimMatcher(source: string, hasText: boolean, pdfText = '', 
     return { verbatim: false, reasons: [!foundTokens ? 'not_in_source' : !foundIdentifiers ? 'identifier_mismatch' : 'field_boundary'] };
   };
 }
+/** The conjunction «و» is written attached to the next word («عربي وإنجليزي», «AutoCAD وRevit»). A reading with it
+ * separated lets that word match as a field of its own; callers check it beside the literal source, never instead. */
+export const separateAttachedWaw = (text: string): string => text.replace(/(^|[\s(«"'،,:;؛])و(?=[\p{Script=Arabic}A-Za-z])/gu, '$1و ');
 export function verbatimChecker(source: string, hasText: boolean, pdfText = '', popplerText = ''): (text: string, kind?: ClauseKind) => boolean | null {
   const match = verbatimMatcher(source, hasText, pdfText, popplerText);
   return (text, kind) => match(text, kind).verbatim;

@@ -287,6 +287,7 @@ async function interviewCases() {
   assert.deepEqual(r.events.find(e => e.name === 'interview_answer_failed')?.meta, { gap: 'contact', error: 'invalid_output' });
   r = await step(r.state, inbound('bad answer'), failure.services);
   assert.equal(r.state.master?.interview?.current?.kind, 'headline'); assert.equal(r.state.master.interview.skipped, 1);
+  assert(text(r).startsWith(copy.INTERVIEW_GAVE_UP), 'a second failed answer is announced, never dropped in silence');
   const correct = failure.services.correctMasterDraft!;
   failure.services.correctMasterDraft = async () => ({ ok: false, error: 'unavailable' });
   r = await step(r.state, inbound('Accountant'), failure.services);
