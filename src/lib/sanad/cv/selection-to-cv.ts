@@ -4,6 +4,7 @@ import type { BilingualText } from '../../cv-v2/schema/bilingual';
 import { PRESETS } from '../../cv-v2/presets';
 import { ACTIVITIES_TITLE, COURSES_TITLE, LINKS_TITLE, SKILLS_TITLE, LANGUAGES_TITLE } from './labels';
 import { validateMaster } from './master';
+import { linkedinUrl } from './linkedin';
 import type { ClauseLang, MasterCv, MasterSections } from './types';
 import { approvedText, type ApprovedTranslations } from './segments';
 import type { GeneratedPieces, ModelPiece } from './model-piece';
@@ -52,7 +53,7 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
   });
   const timestamp = '1970-01-01T00:00:00.000Z';
   // #108: a LinkedIn link prints in the header contact row (clickable); other links keep their own block.
-  const linkedin = s.contact.links.find(id => /linkedin\.com/iu.test(byId.get(id)?.text ?? '')) ?? null;
+  const linkedin = s.contact.links.find(id => linkedinUrl(byId.get(id)?.text ?? '')) ?? null;
   const otherLinks = s.contact.links.filter(id => id !== linkedin);
   const profile = ProfileSchema.parse({ id: 'sanad-master', userId: 'sanad',
     fullName: bi('profile.fullName', [s.name]), jobTitle: bi('profile.jobTitle', [s.headline]),

@@ -264,7 +264,7 @@ export interface FunnelState {
     interview?: { startedAtMs: number; freshGrad?: boolean; offered: string[]; asked: number; answered: number; skipped: number;
       suggestionsAccepted: number; endedEarly: boolean; reminderSent?: boolean; attempts: number;
       current?: MasterGap; prompt?: string; question?: QuestionDispatch; promptAtMs?: number; promptMessageRef?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap };
-    contactRequest?: { missing: ('email' | 'phone')[]; attempts: number; document: MasterDocument; missingCore?: string[] } } | null;
+    contactRequest?: { missing: ('email' | 'phone')[]; attempts: number; document: MasterDocument; polished?: true; missingCore?: string[] } } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
   /** Customer data, bounded like card edit rounds; replayed only into the first extracted master. */
@@ -350,7 +350,7 @@ export interface HandoffEvent {
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string;
   preview?: { status: 'shown' | 'none'; vacancyIds: string[] } } | ({ kind: 'document' } & MasterDocument);
-export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; changes?: string; languageAsk?: string; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
+export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; polished?: true; polishCounts?: Record<string, number>; changes?: string; languageAsk?: string; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
   | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable'; languageAsk?: string };
 
 export interface StepResult {
@@ -413,7 +413,7 @@ export interface FunnelServices {
   suggestMaster?(gap: MasterGap, years: number | null): Promise<string[] | null>;
   /** DECISIONS #108: rewrite the draft's headline, summary and bullets once, from its own facts, before the review PDF.
    * Counts and violation codes only — never line text. */
-  polishMaster?(): Promise<{ ok: true; polished: boolean; counts?: Record<string, number> } | { ok: false }>;
+  polishMaster?(years: number | null): Promise<{ ok: true; polished: boolean; counts?: Record<string, number> } | { ok: false }>;
   interviewReminded?(): Promise<boolean>;
   renderCurrent?(): Promise<MasterReplyOutcome>;
   /** Confirm only a reply after this question was delivered, optionally quoting that same question. */

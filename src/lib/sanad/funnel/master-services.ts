@@ -45,7 +45,12 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     }).catch(() => { sanadLog.warn('master', 'pdf_gate_threw'); return null; });
     return gate?.ok ? { ok: true, pdf: rendered.pdf, pages: gate.pages, lang } : { ok: false, missing: gate?.missing ?? [] };
   }
-  async function document(doc: MasterDoc, years: number | null): Promise<MasterReplyOutcome> {
+  function cvHistory(doc: MasterDoc) {
+    const start = doc.history.map(h => h.origin).lastIndexOf('extracted');
+    return doc.history.slice(Math.max(0, start));
+  }
+  const hasPolish = (doc: MasterDoc) => doc.current.clauses.some(c => c.origin === 'sanad_polished');
+  async function document(doc: MasterDoc, years: number | null, s: FunnelState | undefined): Promise<MasterReplyOutcome> {
     if (doc.subjectId !== subjectId) return failed('unavailable');
     let usablePdf = false;
     if (doc.pdf?.masterHash === doc.current.hash) {
@@ -64,9 +69,55 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     }
     // The engine asks for these once, before the first approval offer (owner decision Dec 9).
     const missingContact = (['email', 'phone'] as const).filter(kind => !doc.current.sections.contact[kind]);
-    return { ok: true, version: doc.current.version, hash: doc.current.hash, missingCore: missingCore(doc.current),
+    // An attached PDF for this version may be a gate result still waiting for its first dispatch.
+    const offered = s?.master?.offered;
+    const polished = hasPolish(doc) && !cvHistory(doc).some(h => h.hadPdf)
+      && (offered?.interviewQuestion || offered?.version !== doc.current.version);
+    return { ok: true, ...(polished ? { polished: true } : {}), version: doc.current.version, hash: doc.current.hash, missingCore: missingCore(doc.current),
       document: { fileId: doc.pdf!.fileId, fileName: 'Sanad-CV.pdf', mimeType: 'application/pdf', caption: MASTER_CAPTION },
       ...(missingContact.length ? { missingContact } : {}) };
+  }
+  type PolishSave = { ok: true; doc: MasterDoc; polished: boolean; counts?: Record<string, number> } | { ok: false };
+  async function polish(old: MasterDoc, years: number | null): Promise<PolishSave> {
+    const unchanged = { ok: true, doc: old, polished: false } as const;
+    if (hasPolish(old) || cvHistory(old).some(h => h.origin === 'sanad_polished')) return unchanged;
+    const r = await polishMasterCv(extractionDeps(), old.current, years);
+    if (!r) return unchanged;
+    const { violations, repaired } = r.report;
+    const counts = (master: MasterCv) => {
+      const kept = master.clauses.filter(c => c.origin === 'sanad_polished');
+      const bullets = kept.filter(c => c.kind === 'exp_bullet').length;
+      return { repaired, rejected: Object.values(violations).reduce((a, b) => a + b, 0),
+        headline: kept.filter(c => c.kind === 'headline').length, summary: kept.filter(c => c.kind === 'summary').length,
+        bullets, fallbacks: master.clauses.filter(c => c.kind === 'exp_bullet').length - bullets };
+    };
+    // #108: the polished draft passes the same PDF gate before it replaces the draft. Arabic lines that repeat a
+    // mixed Arabic/Latin name can fail the gate's text layer, so a failure drops the lines the gate could not read
+    // (and lines sharing their words), then every new headline/summary line, then gives up. A polish never hands
+    // the customer to a human: the unpolished draft goes to the review as before.
+    const missing: string[] = [], tried = new Set<string>();
+    const key = (text: string) => normalizeVerbatim(text).split(' ').filter(w => w.length >= 5);
+    const touches = (text: string) => { const own = new Set(key(text));
+      return missing.some(m => m === text || key(m).some(w => own.has(w))); };
+    const attempts = [() => r.master, () => r.variant?.(line => touches(line.text)) ?? null,
+      () => r.variant?.(line => line.kind !== 'bullet' || touches(line.text)) ?? null];
+    for (const [i, attempt] of attempts.entries()) {
+      const candidate = attempt();
+      if (!candidate || tried.has(candidate.hash) || candidate.hash === old.current.hash) continue;
+      tried.add(candidate.hash);
+      const checked = await renderChecked(candidate, years).catch(() => null);
+      if (!checked) continue;
+      if (!checked.ok) { missing.push(...checked.missing); continue; }
+      const saved = await saveMasterVersion(db, convId, subjectId, candidate, { expectedVersion: old.current.version, nowMs,
+        origin: 'sanad_polished', ...(old.interviewDraft ? { interviewDraft: true } : {}) });
+      if (!saved.ok) return { ok: false };
+      // Reuse the checked PDF in both flows. Attachment failure leaves a retryable saved polish.
+      const attached = await storeMasterPdf({ db, store: blobStore }, convId,
+        { masterHash: candidate.hash, pdf: checked.pdf, pages: checked.pages, lang: checked.lang, nowMs }).catch(() => null);
+      return { ok: true, doc: attached?.ok ? attached.doc : saved.doc, polished: true,
+        counts: { ...counts(saved.doc.current), ...(i ? { gateFallback: i } : {}) } };
+    }
+    return { ...unchanged, counts: { ...counts(old.current), gateFailed: 1 } };
   }
   async function build({ dataClass, source, years: confirmedYears }: Parameters<FunnelServices['buildMaster']>[0], draft = false): Promise<MasterReplyOutcome | MasterDraftOutcome> {
     const conversation = (await db.collection('sanad_conversations').doc(convId).get()).data() as Conversation | undefined;
@@ -84,7 +135,7 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     // The latter already saved the replayed content, but has not offered its hash yet.
     if (!freshCard && !source && old?.subjectId === subjectId
       && (s?.master?.hash || profileSourceId && old.profileSourceId === profileSourceId
-        || s?.master?.status === 'failed' && !old.pdf)) return document(old, years);
+        || s?.master?.status === 'failed' && !old.pdf)) return document(old, years, s);
     const parts = source ?? s?.cvSource;
     if (!parts?.length) return { ok: false, error: 'no_source' };
     const publicFixture = s?.synthetic && parts.every(p => p.kind === 'text' && p.text && isSyntheticFixtureText(p.text));
@@ -104,7 +155,12 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     master = finishMaster({ ...master, version: (old?.current.version ?? 0) + 1 });
     const saved = await saveMasterVersion(db, convId, subjectId, master,
       { expectedVersion: old?.current.version ?? null, nowMs, origin: 'extracted', ...(profileSourceId ? { profileSourceId } : {}), ...(draft ? { interviewDraft: true } : {}) });
-    return saved.ok ? draft ? { ok: true, master: saved.doc.current, eligible: true } : document(saved.doc, years) : failed(saved.error);
+    if (!saved.ok) return failed(saved.error);
+    if (draft) return { ok: true, master: saved.doc.current, eligible: true };
+    const result = await polish(saved.doc, years);
+    if (!result.ok) return failed('unavailable');
+    const reply = await document(result.doc, years, s);
+    return reply.ok && result.counts ? { ...reply, polishCounts: result.counts } : reply;
   }
   return {
     async buildMaster(opts) {
@@ -133,62 +189,32 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       const old = await readMaster(db, convId);
       return old?.subjectId === subjectId ? suggestMaster(extractionDeps(), old.current, gap, years) : null;
     },
-    async polishMaster() {
-      const old = await readMaster(db, convId), s = await state();
+    async polishMaster(years) {
+      const old = await readMaster(db, convId);
       if (old?.subjectId !== subjectId) return { ok: false };
-      // Once per CV: a polished draft (or one the customer has since edited) is never rewritten again.
-      if (old.current.clauses.some(c => c.origin === 'sanad_polished') || old.history.some(h => h.origin === 'sanad_polished'))
-        return { ok: true, polished: false };
-      const years = s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null;
-      const r = await polishMasterCv(extractionDeps(), old.current, years);
-      if (!r) return { ok: true, polished: false };
-      const { violations, model: _model, ...report } = r.report;
-      const counts = { ...report, headline: report.headline ? 1 : 0, rejected: Object.values(violations).reduce((a, b) => a + b, 0) };
-      // #108: the polished draft passes the same PDF gate before it replaces the draft. Arabic lines that repeat a
-      // mixed Arabic/Latin name can fail the gate's text layer, so a failure drops the lines the gate could not read
-      // (and lines sharing their words), then every new headline/summary line, then gives up. A polish never hands
-      // the customer to a human: the unpolished draft goes to the review as before.
-      const missing: string[] = [], tried = new Set<string>();
-      const key = (text: string) => normalizeVerbatim(text).split(' ').filter(w => w.length >= 5);
-      const touches = (text: string) => { const own = new Set(key(text));
-        return missing.some(m => m === text || key(m).some(w => own.has(w))); };
-      const attempts = [() => r.master, () => r.variant?.(line => touches(line.text)) ?? null,
-        () => r.variant?.(line => line.kind !== 'bullet' || touches(line.text)) ?? null];
-      for (const [i, attempt] of attempts.entries()) {
-        const candidate = attempt();
-        if (!candidate || tried.has(candidate.hash) || candidate.hash === old.current.hash) continue;
-        tried.add(candidate.hash);
-        const checked = await renderChecked(candidate, years);
-        if (!checked.ok) { missing.push(...checked.missing); continue; }
-        const saved = await saveMasterVersion(db, convId, subjectId, candidate, { expectedVersion: old.current.version, nowMs,
-          origin: 'sanad_polished', ...(old.interviewDraft ? { interviewDraft: true } : {}) });
-        if (!saved.ok) return { ok: false };
-        // Keep the checked PDF, so the review that follows does not render it again (best effort).
-        await storeMasterPdf({ db, store: blobStore }, convId,
-          { masterHash: candidate.hash, pdf: checked.pdf, pages: checked.pages, lang: checked.lang, nowMs }).catch(() => null);
-        const sections = candidate.sections, kept = (id: string | null) => !!id && candidate.clauses.find(c => c.id === id)?.origin === 'sanad_polished';
-        return { ok: true, polished: true, counts: i ? { ...counts, headline: kept(sections.headline) ? 1 : 0,
-          summary: sections.summary.filter(kept).length, gateFallback: i } : counts };
-      }      return { ok: true, polished: false, counts: { ...counts, gateFailed: 1 } };
+      const result = await polish(old, years);
+      if (!result.ok) return result;
+      const { doc: _doc, ...outcome } = result;
+      return outcome;
     },
     async interviewReminded() {
       return !(await db.collection('sanad_master_reminders').where('convId', '==', convId).limit(1).get()).empty;
     },
     async renderCurrent() {
       const old = await readMaster(db, convId), s = await state();
-      return old?.subjectId === subjectId ? document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null) : failed('unavailable');
+      return old?.subjectId === subjectId ? document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s) : failed('unavailable');
     },
     async correctMaster({ text, inboundId }) {
       const old = await readMaster(db, convId), s = await state();
       if (!old || old.subjectId !== subjectId) return failed('unavailable');
-      if (old.sourceInboundId === inboundId) return document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null);
+      if (old.sourceInboundId === inboundId) return document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s);
       const corrected = await applyMasterCorrection(extractionDeps(), old.current, text, { dataClass: 'customer' });
       if (!corrected.ok) return failed(corrected.error);
       if (corrected.master.hash === old.current.hash && corrected.languageAsk) return { ok: false, error: 'language_mismatch', languageAsk: corrected.languageAsk };
       const saved = await saveMasterVersion(db, convId, subjectId, corrected.master,
         { expectedVersion: old.current.version, nowMs, origin: 'customer_edit', inboundId });
       if (!saved.ok) return failed(saved.error);
-      const reply = await document(saved.doc, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null);
+      const reply = await document(saved.doc, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s);
       return reply.ok ? { ...reply, changes: corrected.changes, ...(corrected.languageAsk ? { languageAsk: corrected.languageAsk } : {}) } : reply;
     },
     async approveMaster(opts) {

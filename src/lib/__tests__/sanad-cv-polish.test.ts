@@ -1,10 +1,11 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { makeClause, finishMaster, validateMaster } from '../sanad/cv/master';
-import { validatePolishLine, applyPolishSlots, checkPolishDraft, polishMasterCv, durationPhrase, fillDuration,
+import { validatePolishLine, applyPolishSlots, checkPolishDraft, polishMasterCv, durationPhrase, fillDuration, refreshPolishedLines,
   type PolishRaw, type PolishReport } from '../sanad/cv/polish';
 import { masterGaps, interviewInstruction, type MasterGap } from '../sanad/cv/gaps';
-import { applyInterviewCorrection } from '../sanad/cv/correct-master';
+import { applyInterviewCorrection, applyMasterCorrection } from '../sanad/cv/correct-master';
+import type { CorrectionOp } from '../sanad/cv/correct-ops';
 import { selectionToCvV2, printedFields } from '../sanad/cv/selection-to-cv';
 import { expectedPrintedStrings } from '../sanad/cv/validate-cv';
 import type { SanadStructuredRequest } from '../sanad/llm/types';
@@ -49,7 +50,262 @@ function build(): MasterCv {
 const id = (m: MasterCv, text: string) => m.clauses.find(c => c.text === text)!.id;
 const report = (): PolishReport => ({ model: true, repaired: 0, headline: false, summary: 0, bullets: 0, fallbacks: 0, violations: {} });
 
+function factCases() {
+  const m = build(), [a, b] = m.sections.experiences;
+  const check = (source: string, text = source, kind: 'bullet' | 'summary' | 'headline' = 'bullet',
+    field: ClauseKind = 'exp_bullet', lang: 'ar' | 'en' = 'en') => {
+    const c = makeClause('c800', field, source, 'extracted', () => true)!;
+    return validatePolishLine({ ...m, clauses: [...m.clauses, c] }, { text, cites: [c.id] }, { kind, lang });
+  };
+  const ar = (source: string, text = source) => check(source, text, 'bullet', 'exp_bullet', 'ar');
+  // #2, #29: even an otherwise supported prefix cannot be joined to the card's years.
+  m.clauses.find(c => c.id === a.bullets[0])!.text = 'Completed 1 project';
+  const durations = checkPolishDraft(m, { headline: null, experiences: [], summary: [
+    'Engineer with 1{duration}', 'Engineer with {duration}more', 'Engineer with {duration} in Atlantis', 'Engineer ({duration})',
+  ].map(text => ({ text, cites: [a.title, a.bullets[0]] })) }, 4);
+  assert.equal(fillDuration('Engineer with 1{duration}', '4 years of experience'), 'Engineer with 1{duration}');
+  assert(validatePolishLine(m, { text: 'Engineer with 14 years of experience', cites: [a.title, a.bullets[0]] },
+    { kind: 'summary', lang: 'en', years: 4 }).includes('duration_glued'));
+  assert(durations[0].codes.includes('duration_glued')); assert(durations[1].codes.includes('duration_glued'));
+  assert(durations[2].codes.includes('uncovered_name')); assert.deepEqual(durations[3].codes, []);
+  // #3, #4: exact runs plus local units, including decimal prices, dimensions and hyphenated durations.
+  assert(check('03/2021 - present', 'Worked from 03/2021 - 2025', 'bullet', 'exp_dates').includes('uncovered_number'));
+  assert.deepEqual(check('03/2021 - present', 'Worked from 03/2021 - present', 'bullet', 'exp_dates'), []);
+  assert(check('Supervised 12 workers', 'Supervised 12 projects').includes('number_object'));
+  assert(check('Completed 12 projects', 'Engineer with 12 years of experience', 'summary').includes('number_object'));
+  assert(check('Completed 2.1 billion EGP', 'Completed 2 billion EGP').includes('uncovered_number'));
+  for (const line of ['Supervised 12 workers', 'Supervised 6 site engineers, 4 foremen, and around 180 workers',
+    'Completed 2.1 billion EGP', 'Completed G+38 floors and 3 basements', 'Delivered 6 weeks before schedule',
+    'Completed 85,000 m2 built up area', 'Reduced time from 10 days to 5 days']) assert.deepEqual(check(line), []);
+  assert.deepEqual(check('Poured 9,800 m3 raft foundation', 'Poured 9800 m3 raft foundation'), []);
+  assert.deepEqual(check('Worked 52 hours', 'Worked a 52-hour shift'), []);
+  assert.deepEqual(ar('خفض الوقت من 10 أيام إلى 5 أيام', 'خفض الوقت من ١٠ أيام إلى ٥ أيام'), []);
+  // #5: the negative belongs to an object in every kind of line.
+  assert(check('Prepared reports, not invoices', 'Prepared invoices, not reports').includes('negation_flip'));
+  assert.deepEqual(check('Prepared reports, not invoices'), []);
+  assert(check('Never used Excel', 'Experienced with Excel', 'summary').includes('negation_flip'));
+  assert.deepEqual(check('Never used Excel', 'Never used Excel', 'summary'), []);
+  for (const word of ['بدون', 'لا', 'غير']) {
+    assert(ar('تقارير ' + word + ' فواتير', 'فواتير ' + word + ' تقارير').includes('negation_flip'));
+    assert.deepEqual(ar('تقارير ' + word + ' فواتير'), []);
+  }
+  // #6–8: seniority, responsibility and magnitude each need their own evidence.
+  assert(check('Site Engineer', 'Senior site engineer', 'bullet', 'exp_title').includes('uncovered_seniority'));
+  assert.deepEqual(check('Senior Site Engineer', 'Senior site engineer', 'bullet', 'exp_title'), []);
+  for (const noun of ['manager', 'supervisor', 'director', 'head', 'leader', 'lead', 'chief']) {
+    assert(check('Reported to the project ' + noun, 'Managed the project').includes('role_verb'));
+    assert.deepEqual(check('Project ' + noun, 'Managed the project', 'bullet', 'exp_title'), []);
+  }
+  assert(check('Lead engineer on the project', 'Managed the project').includes('role_verb'));
+  assert.deepEqual(check('Lead the project', 'Managed the project'), []);
+  assert.deepEqual(check('Responsible for the project', 'Led the project'), []);
+  // Simulation, Dec 17: the noun «Supervision» supports «Supervised» (never «management»: see the PMP rule).
+  assert.deepEqual(check('Supervision of steel structure erection and concrete works for factories.', 'Supervised steel structure erection and concrete works for factories'), []);
+  for (const verb of ['Doubled', 'Tripled', 'Quadrupled', 'Halved', 'Multiplied', 'Tenfold', 'x2', '2x']) {
+    assert(check('Improved sales', verb + ' sales').includes('uncovered_outcome'));
+    assert.deepEqual(check(verb + ' sales'), []);
+  }
+  // #9–11: lowercase names, punctuated tools and Arabic places and predicates.
+  assert(check('Prepared reports', 'Prepared reports for acme in dubai with python').includes('novel_words'));
+  assert(check('Prepared reports', 'Prepared reports for acme in dubai with python azure flask django', 'summary').includes('novel_words'));
+  assert.deepEqual(check('Prepared reports for acme in dubai with python'), []);
+  for (const [from, to] of [['C++', 'C#'], ['C#', 'F#'], ['ASP.NET', '.NET'], ['Node.js', 'ASP.NET']]) {
+    assert(check('Developed tools in ' + from, 'Developed tools in ' + to).includes('uncovered_name'));
+    assert.deepEqual(check('Developed tools in ' + from), []);
+  }
+  const inflated = ar('تسجيل الفواتير', 'يدير فريق تسجيل الفواتير في دبي');
+  assert(inflated.includes('uncovered_name') && inflated.includes('uncovered_outcome'));
+  assert(ar('تسجيل الفواتير', 'تسجيل الفواتير بـدبي').includes('uncovered_name'));
+  // Tatweel is never printed: a stretched line is unsafe text, even when its place is in the source.
+  assert(ar('تسجيل الفواتير في دبي', 'تسجيل الفواتير بـدبي').includes('unsafe_text'));
+  assert.deepEqual(ar('تسجيل الفواتير في دبي', 'تسجيل الفواتير في دبي'), []);
+  for (const prep of ['في', 'بـ', 'لدى', 'مع']) assert(ar('تسجيل الفواتير', 'تسجيل الفواتير ' + prep + ' دبي').includes('uncovered_name'));
+  for (const verb of ['يدير', 'أدار', 'يقود', 'قاد', 'يترأس', 'تولى إدارة', 'يتولى إدارة', 'مسؤول عن فريق'])
+    assert(ar('تسجيل الفواتير', verb + ' تسجيل الفواتير').includes('uncovered_outcome'));
+  assert.deepEqual(ar('يدير فريق تسجيل الفواتير في دبي'), []);
+  // #12, #13: keep the credential's status and the title's employer.
+  assert(check('PMP Exam Preparation', 'PMP', 'headline', 'course_name').includes('headline_source'));
+  assert.deepEqual(check('PMP', 'PMP', 'headline', 'cert_name'), []);
+  assert(check('MBA (in progress)', 'MBA', 'headline', 'edu_degree').includes('lost_qualifier'));
+  assert.deepEqual(check('MBA (in progress)', 'MBA (in progress)', 'headline', 'edu_degree'), []);
+  assert(check('شهادة قيد الدراسة', 'شهادة', 'summary', 'cert_name', 'ar').includes('lost_qualifier'));
+  const employment = (text: string) => validatePolishLine(m, { text, cites: [a.title, a.company!, b.company!] }, { kind: 'summary', lang: 'en' });
+  assert(employment('Senior Site Engineer at Beta Builders').includes('wrong_employer'));
+  assert.deepEqual(employment('Senior Site Engineer at Alpha Contracting'), []);
+}
+
+async function retentionCases() {
+  const m = build(), x = m.sections.experiences[0], [reports, result, dates] = x.bullets;
+  const set = (id: string, value: string) => { m.clauses.find(c => c.id === id)!.text = value; };
+  set(reports, 'Prepared reports'); set(result, 'Reduced costs by 20%'); set(dates, 'Delivered in 03/2021 - 2025');
+  finishMaster(m);
+  const raw = (...texts: string[]): PolishRaw => ({ headline: null, summary: [],
+    experiences: [{ id: x.id, bullets: texts.map(text => ({ text, cites: [reports, result, dates] })) }] });
+  const apply = (...texts: string[]) => (applyPolishSlots(m, checkPolishDraft(m, raw(...texts), null), report())?.master ?? m).sections.experiences[0].bullets;
+  // #1 + Dec 17: neither a bare citation nor preserving only one part of an achievement is enough. Such a line is
+  // rejected (lost_fact, sent to repair), so the originals stay in place: nothing is lost and nothing prints twice.
+  for (const line of ['Prepared reports', 'Reduced costs', 'Prepared reports by 20%', 'Delivered in 03/2021']) {
+    assert.deepEqual(apply(line), x.bullets, line);
+    assert(checkPolishDraft(m, raw(line), null)[0].codes.includes('lost_fact'), line);
+  }
+  // Lines that together keep every fact replace all three originals.
+  const all = apply('Reduced costs by 20% and prepared reports', 'Delivered in 03/2021 - 2025');
+  assert.deepEqual(apply('Reduced costs by 20%', 'Prepared reports', 'Delivered in 03/2021 - 2025').filter(id => [reports, result, dates].includes(id)), []);
+  assert(![reports, result, dates].some(id => all.includes(id)), all.join());
+  const arabic = build();
+  for (const c of arabic.clauses) {
+    if (['email', 'phone', 'exp_dates', 'cert_date', 'edu_dates', 'course_date'].includes(c.kind)) continue;
+    c.text = c.id === result ? 'خفض التكاليف' : 'إعداد التقارير'; c.lang = 'ar';
+  }
+  finishMaster(arabic); assert.equal(arabic.lang, 'ar');
+  const arApply = (line: string) => applyPolishSlots(arabic, checkPolishDraft(arabic, raw(line), null), report())!;
+  assert((arApply('إعداد التقارير')?.master ?? arabic).sections.experiences[0].bullets.includes(result));
+  assert(!arApply('خفض التكاليف').master.sections.experiences[0].bullets.includes(result));
+  // #16: unverified evidence stays on the review copy, including its warning.
+  m.clauses.find(c => c.id === result)!.verbatim = false; finishMaster(m);
+  const draft = raw('Reduced costs by 20%', 'Prepared reports');
+  draft.experiences[0].bullets[1].cites = [reports];
+  const checked = checkPolishDraft(m, draft, null);
+  assert(checked[0].codes.includes('unverified_source')); assert.deepEqual(checked[1].codes, []);
+  const safe = applyPolishSlots(m, checked, report())!.master;
+  assert(safe.reviewRequired && safe.sections.experiences[0].bullets.includes(result));
+
+  // #14, #24: the suggestion has no cites of its own. Validate it against the customer's facts, then
+  // retain the same accepted lines if the gate later discards only a bullet.
+  const base = build(), job = base.sections.experiences[0];
+  base.clauses = base.clauses.filter(c => !base.sections.summary.includes(c.id));
+  base.sections.summary = [];
+  base.clauses.find(c => c.id === job.title)!.text = 'Accountant';
+  base.clauses.find(c => c.id === job.bullets[0])!.text = 'Prepared reports';
+  base.clauses.find(c => c.id === job.bullets[1])!.text = 'Reviewed records';
+  finishMaster(base);
+  const suggest = (first: string, bullets = false) => polishMasterCv({ readFile: async () => null,
+    providers: [fakeProvider((req: SanadStructuredRequest<unknown>) => req.label === 'sanad.master-summary'
+      ? { lines: [first, 'Prepared reports', 'Reviewed records'] }
+      : { headline: null, summary: [], experiences: bullets ? [{ id: job.id, bullets: [{ text: 'Prepare reports', cites: [job.bullets[0]] }] }] : [] })] }, base, 4);
+  assert.equal(await suggest('Managed a team'), null);
+  const fallback = await suggest('Accountant with 4 years of experience', true);
+  assert(fallback && fallback.report.bullets === 1 && fallback.report.summary === 3);
+  const summaryOnly = fallback.variant!(line => line.kind === 'bullet')!;
+  assert.equal(summaryOnly.sections.summary.length, 3);
+  assert.deepEqual(summaryOnly.sections.experiences[0].bullets, job.bullets);
+  assert.equal(fallback.variant!(line => line.kind === 'summary')!.sections.summary.length, 0);
+
+  // #23: merging two of six English votes against four Arabic ones would change the PDF labels.
+  const thin = build(), t = thin.sections.experiences[0];
+  Object.assign(thin.sections, { summary: [], education: [], certifications: [], courses: [], skills: [], languages: [], experiences: [t] });
+  t.dates = null; t.bullets = t.bullets.slice(0, 2);
+  thin.clauses = thin.clauses.filter(c => [thin.sections.name, thin.sections.headline, t.title, t.company, ...t.bullets,
+    thin.sections.contact.email, thin.sections.contact.phone].includes(c.id));
+  thin.clauses.find(c => c.id === t.bullets[0])!.text = 'Prepared reports';
+  thin.clauses.find(c => c.id === t.bullets[1])!.text = 'Reviewed records';
+  for (const [i, skill] of ['التخطيط', 'التحليل', 'التنظيم', 'المراجعة'].entries()) {
+    const c = makeClause('c90' + i, 'skill', skill, 'extracted', () => true)!;
+    thin.clauses.push(c); thin.sections.skills.push(c.id);
+  }
+  finishMaster(thin); assert.equal(thin.lang, 'en'); assert.deepEqual(validateMaster(thin), []);
+  const merge: PolishRaw = { headline: null, summary: [], experiences: [{ id: t.id,
+    bullets: [{ text: 'Prepared reports and reviewed records', cites: t.bullets }] }] };
+  const merged = checkPolishDraft(thin, merge, null);
+  assert.deepEqual(merged[0].codes, []); assert.equal(applyPolishSlots(thin, merged, report()), null);
+  merge.summary.push({ text: 'Prepared reports', cites: [t.bullets[0]] });
+  const balanced = await polishMasterCv({ providers: [fakeProvider(merge)], readFile: async () => null }, thin, null);
+  assert.equal(balanced?.master.lang, 'en'); assert.equal(balanced!.variant!(line => line.kind === 'summary'), null);
+}
+
+/** #15: polished lines remember what they stand on; customer corrections re-check them. */
+async function basisCases() {
+  const m = build(), [x1, x2] = m.sections.experiences, [b1, b2] = x1.bullets;
+  const cert = m.sections.certifications[0].name, oldHeadline = m.sections.headline!, oldSummary = m.sections.summary[0];
+  const raw: PolishRaw = {
+    headline: { text: 'Senior Site Engineer | PMP', cites: [x1.title, cert] },
+    summary: [{ text: 'Senior Site Engineer with {duration} of experience at Alpha Contracting and Beta Builders.', cites: [x1.title, x1.company!, x2.company!] },
+      { text: 'Holds the Project Management Professional (PMP) certification.', cites: [cert] }],
+    experiences: [{ id: 'x1', bullets: [{ text: 'As Senior Site Engineer, poured a 9,800 m3 raft foundation in 52 hours without cold joints', cites: [x1.title, b2] },
+      { text: 'Supervised all civil works on site', cites: [b1] }] }],
+  };
+  const slots = checkPolishDraft(m, raw, 14);
+  assert.deepEqual(slots.filter(x => x.codes.length).map(x => [x.key, x.codes]), []);
+  const p = applyPolishSlots(m, slots, report(), 14)!.master;
+  assert.deepEqual(validateMaster(p), []);
+  const at = (cv: MasterCv, x: string | null) => cv.clauses.find(c => c.id === x)!;
+  const head = at(p, p.sections.headline), [s1, s2] = p.sections.summary.map(x => at(p, x)), pour = at(p, p.sections.experiences[0].bullets[0]);
+  assert.deepEqual(head.basis!.cites, [x1.title, cert]);
+  assert.deepEqual(head.basis!.restore.map(c => [c.id, c.text, c.origin]), [[oldHeadline, 'Civil Engineer', 'extracted']]);
+  assert.equal(s1.basis!.years, 14); assert.equal(s2.basis!.years, undefined);
+  assert.deepEqual(s1.basis!.restore.map(c => c.id), [oldSummary]);
+  assert.deepEqual(pour.basis!.cites, [x1.title]);
+  assert.deepEqual(pour.basis!.evidence.map(c => c.id), [b2]); assert.deepEqual(pour.basis!.restore.map(c => c.id), [b2]);
+  assert(!p.clauses.some(c => c.origin !== 'sanad_polished' && 'basis' in c), 'only polished lines carry a basis');
+  // Nothing changed: every line still holds and the master is untouched.
+  const same = structuredClone(p);
+  assert.deepEqual(refreshPolishedLines(same, []), []); assert.deepEqual(same, p);
+
+  const correct = (ops: CorrectionOp[], text: string) =>
+    applyMasterCorrection({ providers: [fakeProvider({ ops })], readFile: async () => null }, p, text, { dataClass: 'customer' });
+  // Deleting the PMP certificate: the headline and the sentence that claimed it go; the customer's headline returns.
+  const noPmp = await correct([{ op: 'delete', clauseId: cert }], 'Delete Project Management Professional (PMP)');
+  assert(noPmp.ok, JSON.stringify(noPmp));
+  assert.deepEqual(validateMaster(noPmp.master), []);
+  assert.equal(at(noPmp.master, noPmp.master.sections.headline).text, 'Civil Engineer');
+  assert.equal(noPmp.master.sections.headline, oldHeadline);
+  assert.deepEqual(noPmp.master.sections.summary.map(x => at(noPmp.master, x).text), [s1.text]);
+  assert(!JSON.stringify(noPmp.master.clauses.map(c => c.text)).includes('PMP'));
+  assert(noPmp.changes!.includes('Senior Site Engineer | PMP → Civil Engineer'), noPmp.changes);
+  assert(noPmp.changes!.includes('− Holds the Project Management Professional (PMP) certification.'), noPmp.changes);
+  // A renamed employer is replaced inside the polished sentence, which stays Sanad's line with its basis.
+  const renamed = await correct([{ op: 'replace', clauseId: x2.company!, text: 'Gamma Builders' }], 'Replace Beta Builders with Gamma Builders');
+  assert(renamed.ok, JSON.stringify(renamed));
+  const sentence = at(renamed.master, renamed.master.sections.summary[0]);
+  assert.equal(sentence.text, 'Senior Site Engineer with 14 years of experience at Alpha Contracting and Gamma Builders.');
+  assert.equal(sentence.origin, 'sanad_polished'); assert(sentence.basis);
+  assert(renamed.changes!.includes(`${s1.text} → ${sentence.text}`), renamed.changes);
+  // Deleting the job and the certificate removes both sentences, so the customer's own summary returns.
+  const bare = await correct([{ op: 'delete', clauseId: x2.title }, { op: 'delete', clauseId: cert }],
+    'Delete Site Engineer at Beta Builders and delete Project Management Professional (PMP)');
+  assert(bare.ok, JSON.stringify(bare));
+  assert.deepEqual(bare.master.sections.summary, [oldSummary]);
+  assert.equal(at(bare.master, oldSummary).text, 'Seeking a challenging position in a reputable company.');
+  // A cited title that changes so the bullet no longer holds (no "Senior" left, and no doubled phrase):
+  // the customer's original bullet comes back verbatim, with its own id.
+  const junior = await correct([{ op: 'replace', clauseId: x1.title, text: 'Site Engineer' }], 'Replace Senior Site Engineer with Site Engineer');
+  assert(junior.ok, JSON.stringify(junior));
+  const bullets = junior.master.sections.experiences[0].bullets.map(x => at(junior.master, x));
+  assert.equal(bullets[0].id, b2);
+  assert.deepEqual([bullets[0].text, bullets[0].origin], ['Poured raft foundation 9,800 m3 in 52 hours without cold joints.', 'extracted']);
+  assert(!bullets.some(c => /Senior/u.test(c.text)));
+  // The customer rewriting a polished line makes it theirs: no basis left behind.
+  const own = await correct([{ op: 'replace', clauseId: pour.id, text: 'Poured the raft foundation in 52 hours' }],
+    `Replace ${pour.text} with Poured the raft foundation in 52 hours`);
+  assert(own.ok, JSON.stringify(own));
+  const mine = at(own.master, pour.id);
+  assert.equal(mine.origin, 'customer_edit'); assert(!('basis' in mine));
+  // A basis on any other clause is invalid.
+  const forged = structuredClone(p);
+  forged.clauses.find(c => c.id === b1 || c.kind === 'name')!.basis = { cites: [], evidence: [], restore: [] };
+  finishMaster(forged);
+  assert(validateMaster(forged).some(x => x.endsWith(':basis')));
+
+  // Dec 17 Arabic run: a line that swaps the original's outcome verb is rejected, so the achievement prints once.
+  const arabic = build();
+  for (const c of arabic.clauses) {
+    if (['email', 'phone', 'exp_dates', 'cert_date', 'edu_dates', 'course_date'].includes(c.kind)) continue;
+    c.text = c.id === b2 ? 'تقليل مدة إقفال الشهر من 10 أيام إلى 5 أيام.' : 'إعداد التقارير'; c.lang = 'ar';
+  }
+  finishMaster(arabic); assert.equal(arabic.lang, 'ar');
+  const twice = checkPolishDraft(arabic, { headline: null, summary: [], experiences: [{ id: 'x1', bullets: [
+    { text: 'تقليص مدة إقفال الشهر من 10 أيام إلى 5 أيام', cites: [b2] }, { text: 'إعداد التقارير', cites: [b1] }] }] }, null);
+  assert.deepEqual(twice.map(x => x.codes), [['lost_fact'], []], 'the repair call is told to keep «تقليل»');
+  const once = applyPolishSlots(arabic, twice, report())!.master;
+  const texts = once.sections.experiences[0].bullets.map(x => at(once, x).text);
+  assert.equal(texts.filter(t => /إقفال الشهر/u.test(t)).length, 1, texts.join(' | '));
+  assert(texts.includes('تقليل مدة إقفال الشهر من 10 أيام إلى 5 أيام.'));
+}
+
 async function main() {
+  factCases();
+  await retentionCases();
+  await basisCases();
   const m = build();
   const [b1, b2, b3] = m.sections.experiences[0].bullets, [b4, b5] = m.sections.experiences[1].bullets;
   const scope1 = new Set([m.sections.experiences[0].title, m.sections.experiences[0].company!, m.sections.experiences[0].dates!, b1, b2, b3]);
@@ -66,6 +322,9 @@ async function main() {
   assert.equal(durationPhrase(0.5, 'en'), null);
   assert.equal(fillDuration('Engineer with {duration} of experience in towers.', '14 years of experience'), 'Engineer with 14 years of experience in towers.');
   assert.equal(fillDuration('مهندس مدني {duration} في الأبراج.', '14 سنة خبرة'), 'مهندس مدني 14 سنة خبرة في الأبراج.');
+  // Dec 17 simulation: «بخبرة تمتد 10 سنوات خبرة» said «خبرة» twice. The short form follows an earlier «خبرة».
+  assert.equal(fillDuration('محاسب أول بخبرة تمتد {duration} لدى شركة النيل.', '10 سنوات خبرة'), 'محاسب أول بخبرة تمتد 10 سنوات لدى شركة النيل.');
+  assert.equal(fillDuration('محاسب أول لديه خبرة {duration} من الخبرة.', '10 سنوات خبرة'), 'محاسب أول لديه خبرة 10 سنوات.');
 
   // B: every fact must come from the cited clauses.
   assert.deepEqual(bullet('Poured a 9,800 m3 raft foundation in 52 hours without cold joints', [b2]), []);
@@ -176,6 +435,27 @@ async function main() {
   const noLink = await applyInterviewCorrection({ providers: [fakeProvider(THROW)], readFile: async () => null }, m,
     { gap, answer: 'مش عندي', text: `${interviewInstruction(gap)}: مش عندي` });
   assert(!noLink.ok);
+
+  // #21, #22, #28: only the parsed host counts, even with Arabic prose or a path containing the domain.
+  const linkAnswer = (cv: MasterCv, value: string) => applyInterviewCorrection({ providers: [fakeProvider(THROW)], readFile: async () => null }, cv,
+    { gap, answer: value, text: `${interviewInstruction(gap)}: ${value}` });
+  const hasGap = (cv: MasterCv) => masterGaps(cv, { years: 14, freshGrad: false }).some(g => g.kind === 'linkedin');
+  const lookalikes = ['https://notlinkedin.com/in/ali', 'https://example.com/linkedin.com/in/ali', 'https://linkedin.com.example.com/in/ali'];
+  const plain = await linkAnswer(m, lookalikes[0] + '؛01012345678');
+  assert(plain.ok && hasGap(plain.master));
+  assert.equal(plain.master.clauses.find(c => c.kind === 'link')!.text, lookalikes[0]);
+  assert(!selectionToCvV2(plain.master, plain.master.sections, 'en').profile.contact.linkedin);
+  assert(!(await linkAnswer(m, lookalikes.join(' '))).ok);
+  const genuine = 'https://eg.linkedin.com/in/ali';
+  const both = await linkAnswer(plain.master, lookalikes.join(' ') + ' «' + genuine + '؛01012345678');
+  assert(both.ok && !hasGap(both.master));
+  assert.equal(selectionToCvV2(both.master, both.master.sections, 'en').profile.contact.linkedin, genuine);
+  const capped = build();
+  for (const [i, url] of [...lookalikes, 'https://example.com/portfolio'].entries()) {
+    const c = makeClause('c80' + i, 'link', url, 'extracted', () => true)!;
+    capped.clauses.push(c); capped.sections.contact.links.push(c.id); finishMaster(capped);
+    assert.equal(hasGap(capped), i < 3);
+  }
 
   // F: render — LinkedIn in the header only, one line per course, a polished summary as one paragraph.
   const render = structuredClone(p);

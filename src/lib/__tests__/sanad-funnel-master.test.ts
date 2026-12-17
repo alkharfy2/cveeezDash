@@ -8,7 +8,7 @@ import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
 import { applyInterviewCorrection } from '../sanad/cv/correct-master';
 import { fakeProvider, THROW } from '../sanad/llm/fake';
-import { masterGaps, type MasterGap } from '../sanad/cv/gaps';
+import { masterGaps, missingCore, type MasterGap } from '../sanad/cv/gaps';
 import type { MasterCv } from '../sanad/cv/types';
 import { masterReminderCurrent, MASTER_REMINDER_MIN_AGE_MS } from '../sanad/daily/master-reminder-store';
 import type { Conversation } from '../sanad/funnel/store';
@@ -101,7 +101,7 @@ function interviewFake(patch: Partial<typeof MASTER_CV_FIXTURES[0]['golden']> = 
   };
   f.services.suggestMaster = async gap => gap.kind === 'tasks'
     ? ['Prepare reports', 'Review records', 'Maintain documents'] : ['Accountant', 'Accountant', 'Accountant'];
-  f.services.renderCurrent = async () => { f.calls.push('render'); return { ...master(draft.version), hash: draft.hash } as MasterReplyOutcome; };
+  f.services.renderCurrent = async () => { f.calls.push('render'); return { ...master(draft.version), hash: draft.hash, missingCore: missingCore(draft) } as MasterReplyOutcome; };
   f.services.priceTextAr = async () => 'السعر التجريبي';
   f.services.interviewReminded = async () => false;
   return { ...f, applied, getDraft: () => draft, failNext(n: number) { failCount = n; }, setDraft(m: MasterCv) { draft = m; } };
@@ -452,21 +452,67 @@ async function interviewCases() {
   assert.deepEqual(r.events.find(e => e.name === 'master_thin')?.meta?.missing, ['name']);
   assert.equal(core.calls.filter(c => c === 'render').length, 1);
 
-  // #108: with the polish service the interview never drafts a summary; the draft is polished once, before the PDF.
+  // #108: a single-language CV with jobs goes straight to polish when only the summary is missing.
   const ready = { headline: 'Accountant', contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: ['linkedin.com/in/synthetic-person'] },
     experiences: [{ title: 'Accountant', company: null, location: null, dates: '2020 - present', bullets: ['Review records', 'Prepare reports'] }] };
   for (const polishedNow of [true, false]) {
     const polish = interviewFake(ready), order: string[] = [];
-    polish.services.polishMaster = async () => { order.push('polish');
+    const confirmed: (number | null)[] = [];
+    polish.services.polishMaster = async years => { order.push('polish'); confirmed.push(years);
       return polishedNow ? { ok: true, polished: true, counts: { bullets: 2, rejected: 1 } } : { ok: true, polished: false }; };
     const render = polish.services.renderCurrent!;
-    polish.services.renderCurrent = async () => { order.push('render'); return render(); };
-    r = await step(paid(), inbound('1'), polish.services);
+    polish.services.renderCurrent = async () => {
+      order.push('render');
+      const reply = await render();
+      return reply.ok && polishedNow ? { ...reply, polished: true, missingCore: [] } : reply;
+    };
+    const card = paid(); card.profileConfirmedAtMs = null;
+    r = await step(card, inbound('1'), polish.services);
+    assert.deepEqual(confirmed, [profile.years], 'the same turn confirmed these years');
+    assert.deepEqual(r.events.find(e => e.name === 'master_thin')?.meta?.missing, polishedNow ? undefined : ['summary']);
     assert.equal(r.state.master?.interviewDone, true, 'no summary question: the draft goes straight to polish and render');
     assert.deepEqual(order, ['polish', 'render']);
     assert.equal(r.replies.filter(x => x.kind === 'document').length, 1);
     assert(text(r).endsWith(polishedNow ? copy.MASTER_REVIEW_POLISHED : copy.MASTER_REVIEW));
     assert.deepEqual(r.events.find(e => e.name === 'master_polished')?.meta, polishedNow ? { bullets: 2, rejected: 1, polished: true } : undefined);
+  }
+  // #19: the old summary question remains available where polish cannot generate a summary.
+  for (const mixed of [true, false]) {
+    const ineligible = interviewFake(mixed ? ready : { ...ready, experiences: [] });
+    if (mixed) ineligible.setDraft({ ...ineligible.getDraft(), lang: 'mixed' });
+    ineligible.services.polishMaster = async () => ({ ok: true, polished: false });
+    ineligible.services.suggestMaster = async () => null;
+    r = await step(paid(), inbound('1'), ineligible.services);
+    if (!mixed) {
+      assert.equal(r.state.master?.interview?.current?.kind, 'training');
+      r = await step(r.state, inbound('تخطي'), ineligible.services);
+    }
+    assert.deepEqual(r.state.master?.interview?.current, { kind: 'summary' });
+    assert(!ineligible.calls.includes('render'));
+  }
+  // #27: the first render can fail after persistence. Only the rendered master knows what to disclose.
+  const retry = interviewFake(ready);
+  let saved = false, firstRender = true;
+  retry.services.polishMaster = async () => {
+    const polished = !saved; saved = true; return { ok: true, polished };
+  };
+  retry.services.renderCurrent = async () => {
+    if (firstRender) { firstRender = false; return { ok: false, error: 'unavailable' }; }
+    const reply = master(2); assert(reply.ok); return { ...reply, polished: true };
+  };
+  r = await step(paid(), inbound('1'), retry.services);
+  assert(!r.replies.some(x => x.kind === 'document'));
+  r = await step(r.state, inbound('تمام'), retry.services);
+  assert(text(r).endsWith(copy.MASTER_REVIEW_POLISHED)); assert(!r.events.some(e => e.name === 'master_polished'));
+  assert(copy.MASTER_REVIEW_POLISHED.startsWith('حسّنت صياغة الـ CV من بياناتك بس'));
+  for (const contact of [true, false]) {
+    const direct = fake(), reply = master(2); assert(reply.ok);
+    direct.builds.push({ ...reply, polished: true, polishCounts: { headline: 1, summary: 0, bullets: 0 },
+      ...(contact ? { missingContact: ['phone' as const] } : {}) });
+    r = await step(paid(), inbound('1'), direct.services);
+    assert.deepEqual(r.events.find(e => e.name === 'master_polished')?.meta, { headline: 1, summary: 0, bullets: 0, polished: true });
+    if (contact) r = await step(r.state, inbound('تخطي'), direct.services);
+    assert(text(r).endsWith(copy.MASTER_REVIEW_POLISHED));
   }
   const polishDown = interviewFake(ready);
   polishDown.services.polishMaster = async () => { throw new Error('polish outage'); };

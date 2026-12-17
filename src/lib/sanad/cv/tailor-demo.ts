@@ -15,6 +15,7 @@ import { composeEmail, compositionLanguage } from './email';
 import { composeKit } from './kit';
 import { answerRequestedFields, requestedAnswerValues } from './requested';
 import type { ComposedText } from './segments';
+import { withoutBasis } from './types';
 
 export function fixtureBrief(post: (typeof JOB_POST_FIXTURES)[number]): JobBrief {
   const flags = new Set<JobBrief['flags'][number]>();
@@ -92,7 +93,7 @@ export async function buildTailorDemo(deps: ModelLayerDeps & {
   if (kit) validation.kit = validateText(kit.cover);
   const needsAnswer = answerRequestedFields(brief, ctx).needsAnswer;
   return { fixtureId: fixture.id, fixtureLabel: fixture.golden.name ?? fixture.id, postId: brief.postingId, postTitle: brief.title,
-    master: { hash: master.hash, clauses: master.clauses }, pdfBase64, email, kit, pageCount, gate, validation,
+    master: { hash: master.hash, clauses: master.clauses.map(withoutBasis) }, pdfBase64, email, kit, pageCount, gate, validation,
     ok: brief.parseOk && Object.values(validation).every(v => v.ok) && gate?.ok === true && !!pdfBase64 && !!email && !!kit && !warnings.includes('needs_translation') && !needsAnswer.length,
     coverage: { before, after: jobCoverage(master, selection.sections, brief, { lang: selection.lang, generated: selection.generated }) },
     model: { ...model, decisions: pieceDecisions(selection, model.error) }, needsAnswer, warnings: [...new Set(warnings)] };

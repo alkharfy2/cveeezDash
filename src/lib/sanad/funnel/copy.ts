@@ -152,7 +152,7 @@ export function expiredNoticeAr(atMs: number): string {
 export const MASTER_CAPTION = 'ده الـ CV اللي هقدّم بيه 📄';
 export const MASTER_REVIEW = 'راجعه كويس: الأسماء والتواريخ والأرقام.\n1️⃣ تمام\n2️⃣ عدّل';
 /** #108: the first review after Sanad rewrote the wording says so, so the customer checks the new lines too. */
-export const MASTER_REVIEW_POLISHED = 'كتبتلك النبذة ووصف كل وظيفة بصياغة احترافية من بياناتك بس، من غير ما أزوّد أي معلومة.\nراجعه كويس: الأسماء والتواريخ والأرقام، ولو فيه جملة مش مظبوطة قولي.\n1️⃣ تمام\n2️⃣ عدّل';
+export const MASTER_REVIEW_POLISHED = 'حسّنت صياغة الـ CV من بياناتك بس، من غير ما أزوّد أي معلومة.\nراجعه كويس: الأسماء والتواريخ والأرقام، ولو فيه جملة مش مظبوطة قولي.\n1️⃣ تمام\n2️⃣ عدّل';
 export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل في الـ CV (مثلاً: التاريخ في شركة X غلط)';
 export const MASTER_EDIT_REASK = 'مقدرتش أحدد التعديل. اكتب اسم الجزء والقيمة الجديدة، مثلاً: غيّر تاريخ خبرتي في شركة النور إلى 2022 - 2025. وممكن تبعت تعديل واحد في كل رسالة.';
 export const MASTER_ITEM_NOT_FOUND = 'ملقيتش البند ده في سيرتك الذاتية. تقصد أنهي بند؟ ابعت اسمه زي ما هو مكتوب، مثلاً: خبرتي في شركة النور.';

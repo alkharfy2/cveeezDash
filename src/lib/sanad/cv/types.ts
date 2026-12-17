@@ -19,6 +19,13 @@ export interface Clause {
   /** sanad_polished (#108): Sanad's professional rewrite of a headline, summary or bullet, checked
    * line by line against the clauses it cites; the customer approves it with the PDF. */
   origin: 'extracted' | 'customer_edit' | 'customer_approved' | 'sanad_polished';
+  /** Master-only dependencies and original wording for a checked rewrite. */
+  basis?: { cites: string[]; evidence: BasisClause[]; restore: BasisClause[]; years?: number | null };
+}
+export type BasisClause = Omit<Clause, 'basis'>;
+/** Flat copies for stored evidence and for boundaries outside the master. */
+export function withoutBasis({ basis: _basis, ...clause }: Clause): BasisClause {
+  return clause;
 }
 /** YYYY-MM; month 00 represents a year with no stated month. */
 export type YearMonth = `${number}-${string}`;

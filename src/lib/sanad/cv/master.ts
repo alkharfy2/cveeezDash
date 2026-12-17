@@ -98,10 +98,17 @@ const sectionsSchema = MasterWireSchema.omit({ isCv: true }).extend({
   languages: z.array(z.object({ id: z.string().regex(/^l[1-9]\d*$/), name: id, level: nullable }).strict()).max(8),
   projects: z.array(z.object({ id: z.string().regex(/^p[1-9]\d*$/), name: id, description: nullable }).strict()).max(8),
 }).strict();
+const flatClause = z.object({ id, kind: z.enum(CLAUSE_KINDS), lang: z.enum(['ar', 'en']),
+  text: z.string().min(1), verbatim: z.boolean().nullable(), origin: z.enum(['extracted', 'customer_edit', 'customer_approved', 'sanad_polished']) }).strict();
+const snapshot = flatClause.refine(c => c.text.length <= clauseCap(c.kind) && c.text === collapseText(c.text)
+  && c.lang === detectClauseLang(c.text) && validContact(c.kind, c.text), { path: ['text'] });
+// A fallback summary cites every customer clause, so cites and evidence share the clause cap; restore holds at most
+// one job's bullets (20) or the old summary (6).
+const basis = z.object({ cites: z.array(id).max(1000), evidence: z.array(snapshot).max(1000),
+  restore: z.array(snapshot).max(20), years: z.number().finite().nullable().optional() }).strict();
 const masterSchema = z.object({
   schemaVersion: z.literal(1), version: z.number().int().positive(), hash: z.string().regex(/^[a-f0-9]{64}$/),
-  lang: z.enum(['ar', 'en', 'mixed']), clauses: z.array(z.object({ id, kind: z.enum(CLAUSE_KINDS), lang: z.enum(['ar', 'en']),
-    text: z.string().min(1), verbatim: z.boolean().nullable(), origin: z.enum(['extracted', 'customer_edit', 'customer_approved', 'sanad_polished']) }).strict()).max(1000),
+  lang: z.enum(['ar', 'en', 'mixed']), clauses: z.array(flatClause.extend({ basis: basis.optional() })).max(1000),
   sections: sectionsSchema,
   source: z.object({ kinds: z.array(z.enum(['pdf', 'image', 'text', 'voice_transcript'])).min(1), textLayer: z.boolean(), promptVersion: z.string().min(1), truncated: z.boolean().optional(), droppedKinds: z.array(z.enum(CLAUSE_KINDS)).optional() }).strict(),
   reviewRequired: z.boolean(), reviewReasons: z.array(z.enum(['not_verbatim', 'no_text_layer', 'voice_source', 'truncated_intake'])),
@@ -116,6 +123,8 @@ export function validateMaster(master: MasterCv): string[] {
   const problems: string[] = [], seen = new Set<string>(), used = new Set<string>();
   const byId = new Map(master.clauses.map(c => [c.id, c]));
   for (const c of master.clauses) {
+    if ('basis' in c && (c.origin !== 'sanad_polished' || !c.basis || c.basis.restore.some(r => r.kind !== c.kind)))
+      problems.push(`${c.id}:basis`);
     if (drafted(c) && !DRAFTED_KINDS[c.origin as keyof typeof DRAFTED_KINDS].includes(c.kind)) problems.push(`${c.id}:approved_kind`);
     if (seen.has(c.id)) problems.push(`${c.id}:duplicate`);
     seen.add(c.id);

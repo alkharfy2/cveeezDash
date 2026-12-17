@@ -2,6 +2,7 @@ import type { MasterCv } from './types';
 import { experienceRecency } from './tailor-code';
 import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
 import { numberWords } from './suggest';
+import { linkedinUrl } from './linkedin';
 
 export const INTERVIEW_CAP = 10;
 export type GapKind = 'contact' | 'headline' | 'dates' | 'tasks' | 'education' | 'graduation_project'
@@ -42,7 +43,8 @@ export function masterGaps(master: MasterCv, context: GapContext): MasterGap[] {
     && /engineer|engineering|مهندس|هندس/iu.test(c.text));
   if (!fresh && engineer && !s.projects.length) gaps.push({ kind: 'projects' });
   // #108: employers look the candidate up; a CV without a LinkedIn link asks for one (skippable).
-  if (!s.contact.links.some(id => /linkedin\.com/iu.test(master.clauses.find(c => c.id === id)?.text ?? ''))) gaps.push({ kind: 'linkedin' });
+  if (s.contact.links.length < 4 && !s.contact.links.some(id => linkedinUrl(master.clauses.find(c => c.id === id)?.text ?? '')))
+    gaps.push({ kind: 'linkedin' });
   if (!s.summary.length) gaps.push({ kind: 'summary', suggestion: true });
   else if (context.years !== null && Number.isFinite(context.years) && context.years >= 1
     && !s.summary.some(id => summaryHasDuration(master.clauses.find(c => c.id === id)?.text ?? '', context.years!)))
