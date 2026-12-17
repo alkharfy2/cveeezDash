@@ -13,6 +13,22 @@ export const ROLE_LABEL_AR: Record<SanadRoleId, string> = {
   eng_hse: 'مهندس سلامة وصحة مهنية', eng_maintenance: 'مهندس صيانة', eng_production: 'مهندس إنتاج', eng_project: 'مهندس مشروعات',
   eng_agri: 'مهندس زراعي', eng_telecom: 'مهندس اتصالات', eng_interior: 'مهندس ديكور وتشطيبات',
   eng_automation: 'مهندس ميكاترونكس وتحكم', eng_industrial: 'مهندس صناعي',
+  sales_rep: 'مندوب مبيعات', sales_real_estate: 'مبيعات عقارات', sales_medical_rep: 'مندوب دعاية طبية',
+  sales_key_account: 'مسؤول حسابات عملاء وتطوير أعمال', sales_retail: 'مبيعات معارض وتجزئة',
+  sales_coordinator: 'منسق مبيعات', sales_manager: 'مدير أو مشرف مبيعات',
+  cs_agent: 'خدمة عملاء وكول سنتر', cs_telesales: 'تيلي سيلز', cs_multilingual: 'خدمة عملاء بلغة أجنبية',
+  cs_technical_support: 'دعم فني للعملاء', cs_team_leader: 'تيم ليدر أو مشرف خدمة عملاء',
+  tech_software: 'مهندس برمجيات', tech_backend: 'مطور Backend', tech_frontend: 'مطور Frontend',
+  tech_mobile: 'مطور تطبيقات موبايل', tech_qa: 'مختبر برمجيات (QA)', tech_devops: 'مهندس DevOps وCloud',
+  tech_data: 'محلل بيانات', tech_ai: 'مهندس ذكاء اصطناعي', tech_support: 'دعم فني IT وشبكات',
+  tech_security: 'أمن معلومات', tech_erp: 'استشاري ERP (Odoo/SAP)', tech_uiux: 'مصمم UI/UX',
+  tech_pm: 'مدير مشروعات تقنية (Scrum/Product Owner)',
+  mkt_general: 'أخصائي تسويق', mkt_digital: 'تسويق إلكتروني', mkt_social: 'سوشيال ميديا', mkt_content: 'كاتب محتوى',
+  mkt_design: 'مصمم جرافيك', mkt_video: 'مونتير وموشن جرافيك',
+  hr_specialist: 'أخصائي موارد بشرية', hr_recruiter: 'أخصائي توظيف', hr_manager: 'مدير موارد بشرية',
+  adm_office: 'سكرتارية وأعمال إدارية', adm_reception: 'موظف استقبال', adm_data_entry: 'مدخل بيانات',
+  adm_project: 'إدارة مشروعات ومنتجات',
+  scm_procurement: 'مشتريات', scm_supply_chain: 'سلاسل إمداد', scm_logistics: 'لوجستيات وشحن', scm_warehouse: 'أمين مخزن ومخازن',
 };
 export const GOVERNORATE_LABEL_AR: Record<Governorate, string> = {
   cairo: 'القاهرة', giza: 'الجيزة', qalyubia: 'القليوبية', alexandria: 'إسكندرية', sharqia: 'الشرقية',
@@ -31,6 +47,11 @@ export const SKILL_LABEL: Record<SanadSkillId, string> = {
   tekla: 'Tekla', civil3d: 'Civil 3D', primavera: 'Primavera', ms_project: 'MS Project', sketchup: 'SketchUp',
   '3ds_max': '3ds Max', lumion: 'Lumion', navisworks: 'Navisworks', bim: 'BIM', carrier_hap: 'HAP',
   dialux: 'DIALux', solidworks: 'SolidWorks', hvac: 'التكييف (HVAC)', fire_fighting: 'مكافحة الحريق', plc: 'PLC',
+  lang_english: 'الإنجليزية', lang_german: 'الألمانية', lang_french: 'الفرنسية', lang_italian: 'الإيطالية',
+  lang_spanish: 'الإسبانية', lang_turkish: 'التركية', lang_russian: 'الروسية', lang_portuguese: 'البرتغالية',
+  lang_dutch: 'الهولندية', lang_japanese: 'اليابانية', lang_chinese: 'الصينية',
+  java: 'Java', python: 'Python', php: 'PHP', dotnet: '.NET', nodejs: 'Node.js', react: 'React', angular: 'Angular',
+  vue: 'Vue', flutter: 'Flutter', kotlin: 'Kotlin', swift: 'Swift', golang: 'Go', ruby: 'Ruby',
 };
 export const CERTIFICATE_LABEL_AR: Record<SanadCertificateId, string> = {
   cma: 'CMA', cpa: 'CPA', acca: 'ACCA', cia: 'CIA', cfa: 'CFA', dipifr: 'DipIFR', pmp: 'PMP', leed: 'LEED',
@@ -88,6 +109,7 @@ export function exclusionReasonAr(check: RequirementCheck, job: SanadMatchJob): 
     case 'job_closed': case 'job_expired': return 'الإعلان قديم أو اتقفل';
     case 'role_mismatch': return 'مش في تخصصك';
     case 'role_unclassified': return 'مش من التخصصات اللي بنخدمها';
+    case 'specialization_missing': return `طالبين ${job.specializations.map((id) => SKILL_LABEL[id]).join(' أو ')}`;
     case 'location_abroad': return 'الشغل برّه مصر';
     case 'location_conflict': return 'مكان الشغل مش واضح';
     case 'other_area': return 'الشغل بعيد عن منطقتك';

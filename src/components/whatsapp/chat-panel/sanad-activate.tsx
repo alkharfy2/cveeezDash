@@ -6,8 +6,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useLanguage } from '@/contexts/LanguageContext';
 import { apiFetch } from '@/lib/api-client';
 import { dogfoodReasonText } from './sanad-reasons';
+import type { SanadTrack } from '@/lib/sanad/tracks';
 
-type Track = 'engineering' | 'accounting';
+type Track = SanadTrack;
 interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; sellable: boolean }
 export interface SanadActivationSnapshot {
   eligible: boolean; reasonIfNot?: string; test: boolean; plans: Plan[];
@@ -70,7 +71,14 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
   const notice = data.activationNotice && <span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.error.approval_lapsed')}</span>;
   if (!data.eligible && !pendingActivation) return notice || null;
   const plans = data.plans.filter(p => p.sellable);
-  const preferred = plans.find(p => p.track === (data.subscription?.status === 'active' ? data.subscription.track : data.profileTrack)) ?? plans[0];
+  // Preselect the customer's own track: its returning plan first (the API lists it only to customers eligible
+  // for it), else its regular plan. A track with no sellable plan preselects nothing — never another track's
+  // plan; staff pick. The track: an active subscription's, else the profile's, else the last subscription's. No known
+  // track preselects nothing either, unless every sellable plan belongs to one track.
+  const track = (data.subscription?.status === 'active' ? data.subscription.track : null) ?? data.profileTrack ?? data.subscription?.track ?? null;
+  const onlyTrack = new Set(plans.map(p => p.track)).size === 1 ? plans[0]?.track : null;
+  const trackPlans = plans.filter(p => p.track === (track ?? onlyTrack));
+  const preferred = trackPlans.find(p => p.returning) ?? trackPlans[0];
   const plan = plans.find(p => p.id === planId) ?? preferred;
   const seat = plan && data.seats ? data.seats[plan.track] : null;
   const renewal = data.subscription?.status === 'active' && data.subscription.track === plan?.track;
@@ -130,6 +138,7 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
           <label className="block space-y-1"><span className="text-xs text-muted-foreground">{t('inbox.sanad.activate.plan')}</span>
             <select className="w-full rounded-md border bg-background px-2 py-1.5 text-sm" value={plan?.id ?? ''} disabled={pending}
               onChange={e => setPlanId(e.target.value)}>
+              {!plan && <option value="" disabled>{t('inbox.sanad.activate.method_choose')}</option>}
               {/* The owner's label often names the duration already («… – 30 يوم»): don't repeat it. */}
               {plans.map(p => <option key={p.id} value={p.id}>{p.labelAr} – {p.priceEgp ?? '—'} {t('inbox.sanad.activate.egp')}
                 {p.labelAr.includes(String(p.durationDays)) ? '' : ` – ${p.durationDays} ${t('inbox.sanad.activate.days')}`}</option>)}

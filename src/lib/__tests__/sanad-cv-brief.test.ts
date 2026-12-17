@@ -124,6 +124,10 @@ async function main() {
   assert.equal(confidential.employerName, null, 'F5-confidential-cache'); assert.equal(confidential.title, 'Current title'); assert.equal(metaFake.calls.length, 1);
   mem.put('sanad_job_briefs/metadata', { ...confidential, parseVersion: 'old-prompt' });
   await buildJobBrief(metaDeps, 'metadata', { nowMs: 3 }); assert.equal(metaFake.calls.length, 2, 'F7-prompt-version-invalidates');
+  // Dec 17 review: the brief carries the role matching uses (title re-classified), never a stale stored one.
+  mem.put('sanad_postings/metadata', { ...fixture, title: 'Call Center Agent', roleId: 'acc_general', track: 'accounting' });
+  const reclassified = await buildJobBrief(metaDeps, 'metadata', { nowMs: 4 });
+  assert.deepEqual([reclassified.roleIds, reclassified.track], [['cs_agent'], 'customer_service'], 'brief-effective-role');
   const retryMem = memoryBriefDb(), retryFake = fakeProvider(THROW), retryDeps = { db: retryMem.db, providers: [retryFake] };
   retryMem.put('sanad_postings/retry', { ...fixture });
   await buildJobBrief(retryDeps, 'retry', { nowMs: 1 }); const firstAttempts = retryFake.calls.length;

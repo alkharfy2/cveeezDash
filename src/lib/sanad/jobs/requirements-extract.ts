@@ -7,11 +7,11 @@ import { SANAD_ROLES } from './roles';
 import { GOVERNORATE_ALIASES, resolvePlace } from './places';
 import type { SanadJobParsed } from './schema';
 import {
-  REQUIREMENT_FIELDS, REQUIREMENTS_EXTRACT_VERSION, SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS,
+  REQUIREMENT_FIELDS, REQUIREMENTS_EXTRACT_VERSION, SANAD_CERTIFICATE_IDS, SANAD_TEXT_SKILL_IDS,
   type CertificateGroup, type JobRequirements, type OtherRequirement, type SanadCertificateId, type SanadSkillId,
 } from './vocab';
 
-const SKILLS: Readonly<Record<SanadSkillId, readonly string[]>> = {
+const SKILLS: Readonly<Record<(typeof SANAD_TEXT_SKILL_IDS)[number], readonly string[]>> = {
   odoo: ['odoo', 'اودو', 'openerp'],
   sap: ['sap', 'sap fico', 'sap fi', 'sap mm', 's4 hana', 's 4hana', 'ساب'],
   oracle: ['oracle', 'oracle erp', 'oracle ebs', 'oracle fusion', 'netsuite', 'اوراكل'],
@@ -171,7 +171,7 @@ export function extractSkills(text: string): SanadSkillId[] {
     if (hits.some((id) => ['etabs', 'sap2000', 'staad'].includes(id)) && c.tokens.some((t) => t.word === 'safe')) hits.push('csi_safe');
     return hits;
   });
-  return sortedIds(SANAD_SKILL_IDS, ids);
+  return sortedIds(SANAD_TEXT_SKILL_IDS, ids);
 }
 export function extractCertificateMentions(text: string): SanadCertificateId[] {
   return sortedIds(SANAD_CERTIFICATE_IDS, clauses(text).flatMap((c) => certificateRuns(c).flatMap((run) => {

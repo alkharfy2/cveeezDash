@@ -2,10 +2,15 @@ import { z } from 'zod';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { sanadLog } from '../redact';
 import { DEFAULT_SANAD_PLANS, DEFAULT_FREE_PREVIEW_LIMITS, type SanadPlansConfig, type SanadTrack } from './types';
+import { isSanadTrack, SANAD_TRACK_IDS } from '../tracks';
 export { DEFAULT_SANAD_PLANS } from './types';
 
 const integer = (min: number, max: number) => z.number().int().min(min).max(max);
-const tracks = <T extends z.ZodTypeAny>(value: T) => z.object({ accounting: value, engineering: value });
+/** Engineering and accounting were required from v1; a stored document written before the Dec 17, 2026 tracks
+ * has no key for them, so a missing one takes the default instead of invalidating the config (and sales). */
+const tracks = <T extends z.ZodTypeAny>(value: T, fallback: Record<SanadTrack, z.infer<T>>) => z.object(
+  Object.fromEntries(SANAD_TRACK_IDS.map(track => [track,
+    track === 'engineering' || track === 'accounting' ? value : value.default(fallback[track])])) as Record<SanadTrack, T>);
 const schema = z.object({
   version: z.literal(1),
   paymentInstructionsAr: z.string().trim().max(2000).default(''),
@@ -16,20 +21,40 @@ const schema = z.object({
     jsearchMonthlyRequests: integer(0, 200).default(DEFAULT_FREE_PREVIEW_LIMITS.jsearchMonthlyRequests),
   }).default({ ...DEFAULT_FREE_PREVIEW_LIMITS }),
   plans: z.array(z.object({ id: z.string().regex(/^sanad_[a-z0-9_]{1,40}$/),
-    track: z.enum(['accounting', 'engineering']), labelAr: z.string().trim().min(1).max(60),
+    track: z.enum(SANAD_TRACK_IDS), labelAr: z.string().trim().min(1).max(60),
     priceEgp: integer(1, 100000).nullable(), durationDays: integer(1, 90), returning: z.boolean(), active: z.boolean(),
-  })).min(1).max(20).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
-  seats: tracks(integer(0, 10000).nullable()),
-  guarantee: z.object({ target: tracks(integer(1, 500)), extendStepDays: integer(1, 30), guarantee2ApprovedSends: integer(1, 500),
+  })).min(1).max(40).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
+  seats: tracks(integer(0, 10000).nullable(), DEFAULT_SANAD_PLANS.seats),
+  guarantee: z.object({ target: tracks(integer(1, 500), DEFAULT_SANAD_PLANS.guarantee.target), extendStepDays: integer(1, 30), guarantee2ApprovedSends: integer(1, 500),
     // Defaulted so plans documents stored before the B1 cap existed stay valid and gain the cap.
     maxExtensions: integer(0, 52).default(DEFAULT_SANAD_PLANS.guarantee.maxExtensions) }),
   updatedBy: z.string().nullable(), updatedAtMs: z.number().finite().nonnegative().nullable(),
 });
 export type PlansValidation = { ok: true; config: SanadPlansConfig } | { ok: false; errors: string[] };
-export function parseSanadPlansConfig(raw: unknown): PlansValidation {
+/** Owner decision Dec 17, 2026 (DECISIONS #112, 4-ب): the new tracks sell at the accounting price. A track
+ * with no plan of its own yet gets its default plans (ids, labels) priced AND switched on/off like the 30-day
+ * accounting plan of the same kind (new / returning) — the active priced one first. Once staff save
+ * «باقات سند» the plans are stored and stand alone. */
+function withInheritedPlans(config: SanadPlansConfig): SanadPlansConfig {
+  const missing = SANAD_TRACK_IDS.filter(track => track !== 'engineering' && track !== 'accounting'
+    && !config.plans.some(p => p.track === track));
+  if (!missing.length) return config;
+  const accounting = (returning: boolean) => {
+    const candidates = config.plans.filter(p => p.track === 'accounting' && p.returning === returning && p.durationDays === 30);
+    return candidates.find(p => p.active && p.priceEgp !== null) ?? candidates.find(p => p.active) ?? candidates[0];
+  };
+  const inherited = DEFAULT_SANAD_PLANS.plans.filter(p => missing.includes(p.track) && !config.plans.some(c => c.id === p.id))
+    .map(p => {
+      const source = accounting(p.returning);
+      return source ? { ...p, priceEgp: source.priceEgp, active: source.active } : { ...p };
+    });
+  return { ...config, plans: [...config.plans, ...inherited] };
+}
+/** `inherit: false` returns exactly the stored/submitted plans — what a save writes and validates. */
+export function parseSanadPlansConfig(raw: unknown, opts: { inherit?: boolean } = {}): PlansValidation {
   try {
     const parsed = schema.safeParse(raw);
-    return parsed.success ? { ok: true, config: parsed.data } : {
+    return parsed.success ? { ok: true, config: opts.inherit === false ? parsed.data : withInheritedPlans(parsed.data) } : {
       ok: false, errors: parsed.error.issues.map(e => `${e.path.join('.')}: ${e.message}`),
     };
   } catch { return { ok: false, errors: ['Invalid plans config'] }; }
@@ -64,7 +89,10 @@ export function boundedPlansAuditBefore(raw: unknown): unknown {
     : { truncated: true, originalBytes: Buffer.byteLength(json, 'utf8'), jsonPrefix: json.slice(0, 8_000) };
 }
 export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: string; nowMs: number }): Promise<PlansValidation> {
-  const parsed = parseSanadPlansConfig(input);
+  // The input is written as-is: inheriting here would let an old dashboard tab (loaded before the new tracks)
+  // silently re-add them at the accounting price over a price staff set, or revive an archived plan. Instead the
+  // check below compares it with the INHERITED previous config, so omitting those plans is refused.
+  const parsed = parseSanadPlansConfig(input, { inherit: false });
   if (!parsed.ok) return parsed;
   if (!opts.by.trim() || !Number.isFinite(opts.nowMs) || opts.nowMs < 0) return { ok: false, errors: ['Invalid update metadata'] };
   const after = { ...parsed.config, updatedBy: opts.by, updatedAtMs: opts.nowMs };
@@ -77,7 +105,7 @@ export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: 
     const plans = previous.ok ? previous.config.plans : (Array.isArray(raw?.plans) ? raw.plans : [])
       .filter((p: unknown): p is SanadPlansConfig['plans'][number] => !!p && typeof p === 'object'
         && typeof (p as { id?: unknown }).id === 'string' && /^sanad_[a-z0-9_]{1,40}$/.test((p as { id: string }).id)
-        && ['engineering', 'accounting'].includes((p as { track: string }).track));
+        && isSanadTrack((p as { track: unknown }).track));
     const errors = validatePlansUpdate({ ...DEFAULT_SANAD_PLANS, plans }, after);
     const before = boundedPlansAuditBefore(raw);
     if (errors.length) return { ok: false, errors };

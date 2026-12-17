@@ -8,6 +8,7 @@ import { placeMatches } from '../jobs/places';
 import { SANAD_CERTIFICATE_IDS } from '../jobs/vocab';
 import type { MatchPolicy } from './policy';
 import type { Question, RequirementCheck, RequirementsResult, SanadMatchJob, SanadMatchProfile } from './types';
+import { hasSpecializations } from '../jobs/specializations';
 
 export interface MatchContext { nowMs: number; policy: MatchPolicy; holidays?: ReadonlySet<string> }
 
@@ -60,6 +61,12 @@ export function evaluateRequirements(
   const roleIndex = job.roleId === null ? -1 : profile.roleIds.indexOf(job.roleId);
   add('role', roleIndex < 0 ? 'fail' : 'pass', job.roleId === null ? 'role_unclassified'
     : roleIndex < 0 ? 'role_mismatch' : roleIndex === 0 ? 'role_primary' : 'role_secondary');
+
+  if (job.specializations.length) {
+    // Each kind the title names (a language, a stack) needs one of its ids: «German Speaking Java Developer» = both.
+    const matched = hasSpecializations(job.specializations, profile.skills);
+    add('specialization', matched ? 'pass' : 'fail', matched ? 'specialization_match' : 'specialization_missing');
+  }
 
   if (job.place.nonEgypt) add('location', 'fail', 'location_abroad');
   else if (job.place.conflict) add('location', 'fail', 'location_conflict');

@@ -5,7 +5,8 @@ import { periodKey } from '../budget/ledger';
 import { recordSourceRun } from '../ops/source-alerts';
 import { apifyTokens } from '../sources/keyring';
 
-export const APIFY_RUN_BUDGET_MS = 240_000;
+// 420 s like Tanqeeb (cron curl allows 600 s): 240 s ran only ~11 of the queries (Dec 9 live run).
+export const APIFY_RUN_BUDGET_MS = 420_000;
 
 export type ApifyRunResult =
   | { ok: true; skipped: 'disabled' | 'not_a_working_day' | 'busy' }

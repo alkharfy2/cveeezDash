@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
 import { readSanadHolidays } from '../alloc/config';
 import { TANQEEB_ORIGIN, isAllowedTanqeebUrl, parseTanqeebDate, parseTanqeebDetail, parseTanqeebListing,
-  tanqeebListingUrls, tanqeebToRawPosting, type TanqeebCard } from '../sources/tanqeeb';
+  tanqeebListingUrls, tanqeebToRawPosting, type TanqeebCard, type TanqeebWave } from '../sources/tanqeeb';
 import { parseJobPost, type SanadJobFlag } from './parse';
 import { getSanadLlmProviders } from '../llm/providers';
 import type { SanadLlmProvider } from '../llm/types';
@@ -17,6 +17,19 @@ import { postingRevalidations, type RevalidationPosting } from './revalidate';
 type Env = Record<string, string | undefined>;
 export const TANQEEB_USER_AGENT = 'Mozilla/5.0 (compatible; CveeezSanadBot/1.0; +https://sanad.cveeez.net)';
 export const tanqeebConfigured = (env: Env = process.env) => env.SANAD_TANQEEB_ENABLED === 'true';
+/** A wave longer than one run's page budget starts where the previous WORKING day's run stopped (wrapping around),
+ * so the tail is read on the following runs instead of never. The cron skips Friday and Saturday, so counting
+ * calendar days would leave the pages those days would have read unread forever. A list that fits is read whole. */
+/** Sunday–Thursday UTC days counted from the epoch (Friday/Saturday share Thursday's index). */
+export function workingDayIndex(nowMs: number): number {
+  const days = Math.floor(nowMs / 86_400_000), weekday = (days + 4) % 7; // 1970-01-01 was a Thursday; 0 = Sunday
+  return Math.floor((days + 4) / 7) * 5 + Math.min(weekday, 4);
+}
+export function dailyListingSlice<T>(urls: readonly T[], maxPages: number, nowMs: number): T[] {
+  if (urls.length <= maxPages) return urls.slice(0, Math.max(0, maxPages));
+  const start = (workingDayIndex(nowMs) * maxPages) % urls.length;
+  return Array.from({ length: maxPages }, (_, i) => urls[(start + i) % urls.length]);
+}
 
 export interface TanqeebSummary {
   listingPages: number; cards: number; freshCards: number; alreadyStored: number; details: number;
@@ -26,6 +39,8 @@ export interface TanqeebCollectDeps {
   db: Firestore; nowMs: number; env?: Env; fetchImpl?: typeof fetch; timeoutMs?: number;
   holidays?: ReadonlySet<string>; deadlineMs?: number; clock?: () => number; sleep?: (ms: number) => Promise<void>;
   readRuntime?: () => Promise<SanadRuntime>; mx?: MxDeps; providers?: readonly SanadLlmProvider[];
+  /** «core» (default) also revalidates stored Tanqeeb postings; «more» only reads the newer tracks' pages. */
+  wave?: TanqeebWave;
 }
 
 /** Free direct HTML intake. All fetches are sequential, allowlisted and separated by a quiet interval. */
@@ -89,7 +104,8 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
 
   const revalidate: TanqeebCard[] = [];
   const previous = new Map<string, RevalidationPosting>();
-  if (maxDetails && await ready()) {
+  const wave = deps.wave ?? 'core';
+  if (wave === 'core' && maxDetails && await ready()) {
     try {
       for (const post of await postingRevalidations(deps.db, 'tanqeeb', deps.nowMs, holidays)) {
         if (!/^\d{1,12}$/.test(post.sourceJobId)) continue;
@@ -103,7 +119,7 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
     } catch { s.errors.push('revalidation:lookup_failed'); }
   }
   const cards = new Map<string, TanqeebCard>(), closedIds = new Set<string>();
-  for (const url of tanqeebListingUrls().slice(0, maxPages)) {
+  for (const url of dailyListingSlice(tanqeebListingUrls(wave), maxPages, deps.nowMs)) {
     if (stopped) break;
     const html = await request(url, 'listing');
     if (html === null) continue;

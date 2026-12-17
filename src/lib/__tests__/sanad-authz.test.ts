@@ -566,7 +566,7 @@ async function routesAuthenticateFirst() {
     '@/lib/gateway/sanad-conversation-access', '@/lib/gateway/sanad-sale', '@/lib/gateway/sanad-plan-deps',
     '@/lib/sanad/gateway/identity', '@/lib/sanad/funnel/ids', '@/lib/sanad/plans/config',
     '@/lib/sanad/plans/activate', '@/lib/sanad/plans/presentation', '@/lib/sanad/plans/store', '@/lib/sanad/plans/returning',
-    '@/lib/sanad/dogfood', '@/lib/gateway/handoff-media']) mocks[id] = {};
+    '@/lib/sanad/dogfood', '@/lib/gateway/handoff-media', '@/lib/sanad/tracks']) mocks[id] = {};
   const handoff = loadMockRoute('files/handoff', mocks);
   for (const method of ['GET', 'POST'] as const) {
     const response = await handoff[method](new NextRequest('http://localhost/api/sanad/files/handoff', { method }));

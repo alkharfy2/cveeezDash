@@ -258,7 +258,7 @@ async function main() {
     ['مهندس ديكور', 'eng_interior'], ['مهندس تشطيبات', 'eng_interior'], ['تصميم داخلي', 'eng_interior'],
     ['Interior Architect', 'eng_architect'],
     ['Automation Engineer', 'eng_automation'], ['Mechatronics Engineer', 'eng_automation'],
-    ['Software Test Automation Engineer', null], ['QA Automation Engineer', null],
+    ['Software Test Automation Engineer', 'tech_qa'], ['QA Automation Engineer', 'tech_qa'],
     ['PLC Automation Engineer', 'eng_automation'], ['Software PLC Automation Engineer', 'eng_automation'],
     ['Executive Process Automation Engineer', null], ['Instrumentation Engineer', 'eng_automation'],
     ['Control Engineer', 'eng_automation'], ['PLC Engineer', 'eng_automation'],
@@ -272,8 +272,8 @@ async function main() {
     ['Lean Manufacturing Engineer', 'eng_industrial'], ['Lean Engineer', 'eng_industrial'],
     ['Continuous Improvement Engineer', 'eng_industrial'], ['Process Improvement Engineer', 'eng_industrial'],
     ['هندسة صناعية', 'eng_industrial'],
-    ['Agriculture Sales Representative', null], ['Network Marketing', null], ['Landscape Labor', null],
-    ['Automation Sales Representative', null], ['Agriculture Accountant', 'acc_general'],
+    ['Agriculture Sales Representative', 'sales_rep'], ['Network Marketing', null], ['Landscape Labor', null],
+    ['Automation Sales Representative', 'sales_rep'], ['Agriculture Accountant', 'acc_general'],
     ['Automation Accountant', 'acc_general'], ['Industrial Accountant', 'acc_general'],
     ['Instrumentation Technician', null], ['Telecom Technician', null], ['فني اتصالات', null],
     ['Electrical & Instrumentation Technician', null], ['Agricultural Technician', null],
@@ -298,7 +298,8 @@ async function main() {
   assert.deepEqual(JSEARCH_SEED_ROLE_IDS, ['acc_general', 'acc_cost', 'acc_audit', 'eng_civil', 'eng_architect',
     'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales', 'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial']);
   assert.deepEqual([...new Set(PHASE_B_SEED.map(s => s.roleId))], [...JSEARCH_SEED_ROLE_IDS]);
-  assert.equal(new Set(SANAD_ROLE_IDS).size, 30);
+  assert.equal(new Set(SANAD_ROLE_IDS).size, SANAD_ROLE_IDS.length);
+  assert.equal(SANAD_ROLE_IDS.length, 72, '30 engineering/accounting roles + 42 in the Dec 17 tracks');
   assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'accounting').length, 10);
   assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'engineering').length, 20);
   for (const id of SANAD_ROLE_IDS) assert.equal(classifyRole(SANAD_ROLES[id].queryEn), id);

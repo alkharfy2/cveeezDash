@@ -17,6 +17,7 @@ import { ALLOC_COL, type Allocation, type VacancyLedger } from './types';
 import { customerKillRef } from '../safety/kill';
 import { jobVisible } from '../jobs/visibility';
 import { customerGmailConnected, OAUTH } from '../gmail/oauth';
+import { SANAD_TRACK_IDS, type SanadTrack } from '../tracks';
 
 interface Member { disposition: string; channel: string | null }
 interface Posting extends Member {
@@ -27,6 +28,28 @@ const emailMember = (m: Member) => m.channel === 'email' && ['email_auto', 'emai
 const kitMember = (m: Member) => m.channel === 'site' && m.disposition === 'kit';
 const byLatest = (a: { id: string; posting: Posting }, b: { id: string; posting: Posting }) =>
   (b.posting.lastSeenMs ?? 0) - (a.posting.lastSeenMs ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+/** Keep at most `max` items, taken round-robin across tracks (SANAD_TRACK_IDS order, each track in its own
+ * order), so 250 sales vacancies cannot crowd out the only engineering one. The result keeps the input order. */
+export function fairShareByTrack<T extends { job: { track: SanadTrack | null } }>(items: readonly T[], max: number): T[] {
+  if (items.length <= max) return [...items];
+  const queues = new Map<string, T[]>();
+  for (const item of items) {
+    const key = item.job.track ?? '';
+    const queue = queues.get(key);
+    if (queue) queue.push(item); else queues.set(key, [item]);
+  }
+  const order = [...SANAD_TRACK_IDS, ''].filter(key => queues.has(key));
+  const chosen = new Set<T>();
+  for (let round = 0; chosen.size < max; round++) {
+    let added = false;
+    for (const key of order) {
+      const queue = queues.get(key)!;
+      if (round < queue.length && chosen.size < max) { chosen.add(queue[round]); added = true; }
+    }
+    if (!added) break;
+  }
+  return items.filter(item => chosen.has(item));
+}
 export interface AllocationSnapshot extends Pick<AllocationPlanInput, 'profiles' | 'jobs' | 'backstopLeft'> {
   digestYmd: string; reads: number;
 }
@@ -72,14 +95,15 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
   const backstopLeft: AllocationSnapshot['backstopLeft'] = { live: {}, test: {} }, jobs: AllocationJob[] = [];
   if (!profiles.length) return { profiles, jobs, backstopLeft, digestYmd, reads };
   const recent = await loadRecentMatchJobs(db, nowMs); reads += recent.read;
-  const matched = recent.jobs.filter(j => j.eligible && !j.ambiguousIdentity && j.roleId && j.employer.id
+  const sorted = recent.jobs.filter(j => j.eligible && !j.ambiguousIdentity && j.roleId && j.employer.id
     && !judgeFreshness(j.earliestMs, nowMs, holidays, j.validThroughMs).expired)
     .map(job => ({ job, rankedProfiles: rankProfilesForJob(job, profiles.map(p => p.profile), { nowMs, policy, holidays }) }))
     .filter(j => j.rankedProfiles.length)
     .sort((a, b) => Number(judgeFreshness(b.job.earliestMs, nowMs, holidays).fresh) - Number(judgeFreshness(a.job.earliestMs, nowMs, holidays).fresh)
       || (b.job.earliestMs ?? -Infinity) - (a.job.earliestMs ?? -Infinity)
-      || (a.job.vacancyId < b.job.vacancyId ? -1 : a.job.vacancyId > b.job.vacancyId ? 1 : 0))
-    .slice(0, Math.max(0, Math.floor(opts.maxVacancies ?? 200)));
+      || (a.job.vacancyId < b.job.vacancyId ? -1 : a.job.vacancyId > b.job.vacancyId ? 1 : 0));
+  // One busy track cannot fill every slot: the cap is shared round-robin by track (each keeps its order).
+  const matched = fairShareByTrack(sorted, Math.max(0, Math.floor(opts.maxVacancies ?? 200)));
   const vacancies = await getAll(matched.map(j => db.doc(`sanad_vacancies/${j.job.vacancyId}`)));
   // Vacancies are independent: build them 20 at a time (sequential awaits cost ~200 round trips at pilot size).
   // Results keep the matched order, so the plan stays deterministic.

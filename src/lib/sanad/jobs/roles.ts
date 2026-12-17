@@ -6,8 +6,9 @@
  * Also classifies a job title into a role (discipline) and a seniority band (B4, review V6).
  */
 import { normalizeText } from '@/lib/funnel/arabic';
+import type { SanadTrack } from '../tracks';
 
-export type SanadTrack = 'accounting' | 'engineering';
+export type { SanadTrack };
 
 export const SANAD_ROLE_IDS = [
   'acc_general', 'acc_cost', 'acc_audit',
@@ -15,6 +16,14 @@ export const SANAD_ROLE_IDS = [
   'eng_civil', 'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales',
   'eng_mep', 'eng_planning', 'eng_qs', 'eng_qaqc', 'eng_hse', 'eng_maintenance', 'eng_production', 'eng_project',
   'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial',
+  // Dec 17, 2026: the six tracks from the Egypt jobs-demand research (see ../tracks.ts).
+  'sales_rep', 'sales_real_estate', 'sales_medical_rep', 'sales_key_account', 'sales_retail', 'sales_coordinator', 'sales_manager',
+  'cs_agent', 'cs_telesales', 'cs_multilingual', 'cs_technical_support', 'cs_team_leader',
+  'tech_software', 'tech_backend', 'tech_frontend', 'tech_mobile', 'tech_qa', 'tech_devops', 'tech_data', 'tech_ai',
+  'tech_support', 'tech_security', 'tech_erp', 'tech_uiux', 'tech_pm',
+  'mkt_general', 'mkt_digital', 'mkt_social', 'mkt_content', 'mkt_design', 'mkt_video',
+  'hr_specialist', 'hr_recruiter', 'hr_manager', 'adm_office', 'adm_reception', 'adm_data_entry', 'adm_project',
+  'scm_procurement', 'scm_supply_chain', 'scm_logistics', 'scm_warehouse',
 ] as const;
 export type SanadRoleId = (typeof SANAD_ROLE_IDS)[number];
 
@@ -101,10 +110,210 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
     aliases: ['industrial engineer', 'lean engineer', 'lean manufacturing engineer', 'continuous improvement engineer',
       'process improvement engineer', 'industrial', 'lean', 'lean manufacturing', 'continuous improvement', 'process improvement',
       'مهندس صناعي', 'هندسه صناعيه', 'صناعي'] },
+
+  // ── Sales ──────────────────────────────────────────────────────────────────
+  sales_rep: { id: 'sales_rep', track: 'sales', queryEn: 'sales representative',
+    aliases: ['sales representative', 'sales representatives', 'sales rep', 'sales reps', 'sales executive', 'sales specialist',
+      'sales agent', 'sales officer', 'sales consultant', 'sales associate', 'sales person', 'salesperson', 'salesman',
+      'field sales', 'outdoor sales', 'indoor sales', 'inside sales', 'direct sales', 'b2b sales', 'b2c sales', 'fmcg sales',
+      'sales', 'مندوب مبيعات', 'مندوبين مبيعات', 'مندوب مبيعات خارجي', 'مندوب بيع', 'مندوب سيلز', 'مندوب تسويق',
+      'اخصائي مبيعات', 'مسوول مبيعات', 'موظف مبيعات', 'مبيعات', 'سيلز'] },
+  sales_real_estate: { id: 'sales_real_estate', track: 'sales', queryEn: 'real estate sales',
+    aliases: ['real estate sales', 'real estate consultant', 'real estate agent', 'real estate broker', 'real estate advisor',
+      'property consultant', 'property advisor', 'property sales', 'مبيعات عقارات', 'مبيعات عقاري', 'سيلز عقارات',
+      'مستشار عقاري', 'مستشار عقارات', 'مسوق عقاري', 'تسويق عقاري', 'وسيط عقاري'] },
+  sales_medical_rep: { id: 'sales_medical_rep', track: 'sales', queryEn: 'medical representative',
+    aliases: ['medical representative', 'medical representatives', 'medical rep', 'medical sales', 'pharmaceutical sales',
+      'pharma sales', 'مندوب دعايه طبيه', 'مندوبين دعايه طبيه', 'مندوب طبي', 'دعايه طبيه'] },
+  sales_key_account: { id: 'sales_key_account', track: 'sales', queryEn: 'key account manager',
+    aliases: ['key account', 'key accounts', 'key account manager', 'key account executive', 'account manager',
+      'account executive', 'business development', 'business developer', 'business development executive',
+      'business development manager', 'business development specialist', 'partnerships manager', 'corporate sales',
+      'مدير حسابات العملاء', 'تطوير الاعمال', 'تطوير اعمال', 'مدير تطوير الاعمال'] },
+  sales_retail: { id: 'sales_retail', track: 'sales', queryEn: 'retail sales',
+    aliases: ['retail sales', 'showroom sales', 'store sales', 'shop sales', 'sales advisor', 'retail associate',
+      'مبيعات معرض', 'مبيعات معارض', 'مبيعات تجزئه', 'بائع', 'بائعه', 'بائعين'] },
+  sales_coordinator: { id: 'sales_coordinator', track: 'sales', queryEn: 'sales coordinator',
+    aliases: ['sales coordinator', 'sales admin', 'sales administrator', 'sales administration', 'sales support',
+      'sales operations', 'منسق مبيعات', 'منسقه مبيعات', 'ادمن مبيعات'] },
+  sales_manager: { id: 'sales_manager', track: 'sales', queryEn: 'sales manager',
+    aliases: ['sales manager', 'sales supervisor', 'sales team leader', 'sales team lead', 'sales director', 'head of sales',
+      'sales head', 'area sales manager', 'regional sales manager', 'sales section head',
+      'مدير مبيعات', 'مشرف مبيعات', 'تيم ليدر مبيعات', 'رييس قسم المبيعات'] },
+
+  // ── Customer service & call center ─────────────────────────────────────────
+  cs_agent: { id: 'cs_agent', track: 'customer_service', queryEn: 'customer service',
+    aliases: ['customer service', 'customer services', 'customer service representative', 'customer service agent',
+      'customer care', 'customer support', 'customer success', 'client service', 'client services', 'customer experience',
+      'call center', 'call centre', 'callcenter', 'contact center', 'contact centre', 'call center agent',
+      'call center operator', 'call centre operator', 'contact center operator',
+      'inbound agent', 'outbound agent', 'chat support', 'live chat', 'email support', 'moderator', 'moderators',
+      'collection agent', 'collections agent', 'collection specialist', 'collections specialist',
+      'خدمه عملاء', 'خدمه العملاء', 'كول سنتر', 'كول سينتر', 'مركز اتصال', 'مركز الاتصال', 'موظف خدمه عملاء', 'مودريتور'] },
+  cs_telesales: { id: 'cs_telesales', track: 'customer_service', queryEn: 'telesales',
+    aliases: ['telesales', 'tele sales', 'telemarketing', 'tele marketing', 'telemarketer', 'phone sales', 'outbound sales agent',
+      'تلي سيلز', 'تيلي سيلز', 'تلى سيلز', 'مبيعات تليفونيه', 'مبيعات هاتفيه', 'تسويق تليفوني', 'تسويق هاتفي',
+      'مبيعات عبر الهاتف', 'مبيعات بالتليفون', 'مبيعات بالتلفون', 'مبيعات بالهاتف'] },
+  cs_multilingual: { id: 'cs_multilingual', track: 'customer_service', queryEn: 'German speaker customer service',
+    aliases: ['german speaker', 'german speaking', 'german speakers', 'french speaker', 'french speaking', 'french speakers',
+      'italian speaker', 'italian speaking', 'spanish speaker', 'spanish speaking', 'turkish speaker', 'dutch speaker',
+      'portuguese speaker', 'german customer service', 'french customer service', 'italian customer service',
+      'spanish customer service', 'german call center', 'french call center', 'bilingual customer service',
+      'متحدث الماني', 'متحدث فرنسي', 'متحدث ايطالي', 'متحدث اسباني', 'خدمه عملاء الماني', 'خدمه عملاء فرنساوي', 'خدمه عملاء فرنسي'] },
+  cs_technical_support: { id: 'cs_technical_support', track: 'customer_service', queryEn: 'technical support representative',
+    aliases: ['technical support representative', 'technical support agent', 'technical support advisor',
+      'technical support associate', 'tech support agent', 'tech support representative', 'technical customer support',
+      'customer technical support', 'technical support call center'] },
+  cs_team_leader: { id: 'cs_team_leader', track: 'customer_service', queryEn: 'call center team leader',
+    aliases: ['call center team leader', 'call centre team leader', 'customer service team leader', 'contact center team leader',
+      'call center supervisor', 'customer service supervisor', 'customer service manager', 'call center manager',
+      'contact center manager', 'customer care manager', 'customer experience manager', 'customer success manager',
+      'مشرف خدمه عملاء', 'مشرف كول سنتر', 'مدير خدمه العملاء', 'تيم ليدر كول سنتر', 'تيم ليدر خدمه عملاء'] },
+
+  // ── Technology ─────────────────────────────────────────────────────────────
+  tech_software: { id: 'tech_software', track: 'tech', queryEn: 'software engineer',
+    aliases: ['software engineer', 'software engineers', 'software developer', 'software development engineer',
+      'full stack', 'fullstack', 'web developer', 'software programmer', 'computer programmer', 'web programmer',
+      'software architect', 'solution architect', 'solutions architect', 'enterprise architect', 'embedded software',
+      'rpa developer', 'game developer', 'مهندس برمجيات', 'مطور برمجيات', 'مطور ويب', 'مبرمج ويب', 'مطور مواقع', 'مبرمج مواقع', 'مطور برامج', 'مبرمج برمجيات', 'مبرمجين'] },
+  tech_backend: { id: 'tech_backend', track: 'tech', queryEn: 'backend developer',
+    aliases: ['backend', 'back end', 'backend developer', 'backend engineer', 'php developer', 'python developer',
+      'java developer', 'net developer', 'dotnet developer', 'asp net developer', 'node js developer', 'nodejs developer',
+      'laravel developer', 'django developer', 'golang developer', 'go developer', 'ruby developer', 'api developer',
+      'مبرمج php', 'مبرمج بايثون', 'مبرمج جافا', 'مطور باك اند', 'باك اند'] },
+  tech_frontend: { id: 'tech_frontend', track: 'tech', queryEn: 'frontend developer',
+    aliases: ['frontend', 'front end', 'frontend developer', 'frontend engineer', 'react developer', 'react js developer',
+      'angular developer', 'vue developer', 'vue js developer', 'javascript developer', 'typescript developer',
+      'wordpress developer', 'shopify developer', 'مطور فرونت اند', 'فرونت اند'] },
+  tech_mobile: { id: 'tech_mobile', track: 'tech', queryEn: 'mobile developer',
+    aliases: ['mobile developer', 'mobile app developer', 'mobile application developer', 'mobile software engineer',
+      'flutter', 'flutter developer', 'android developer', 'android engineer', 'ios developer', 'ios engineer',
+      'react native', 'kotlin developer', 'swift developer', 'مبرمج اندرويد', 'مبرمج تطبيقات', 'مطور تطبيقات', 'مطور فلاتر'] },
+  tech_qa: { id: 'tech_qa', track: 'tech', queryEn: 'software tester',
+    aliases: ['software tester', 'software testing', 'software test engineer', 'software qa', 'software quality assurance',
+      'software quality engineer', 'qa automation', 'automation tester', 'test automation', 'automation testing',
+      'manual tester', 'manual testing', 'software qc', 'qa tester', 'sdet', 'mobile tester', 'web tester', 'game tester',
+      'اختبار البرمجيات', 'مختبر برمجيات'] },
+  tech_devops: { id: 'tech_devops', track: 'tech', queryEn: 'devops engineer',
+    aliases: ['devops', 'dev ops', 'cloud engineer', 'cloud architect', 'site reliability', 'sre',
+      'aws engineer', 'azure engineer', 'kubernetes', 'ديف اوبس'] },
+  tech_data: { id: 'tech_data', track: 'tech', queryEn: 'data analyst',
+    aliases: ['data analyst', 'data analysts', 'data analytics', 'bi analyst', 'bi developer', 'business intelligence',
+      'power bi developer', 'business analyst', 'data engineer', 'data architect', 'big data',
+      'data warehouse', 'data warehousing', 'etl developer',
+      'محلل بيانات', 'تحليل بيانات', 'محلل اعمال'] },
+  tech_ai: { id: 'tech_ai', track: 'tech', queryEn: 'AI engineer',
+    aliases: ['ai engineer', 'ai developer', 'ai specialist', 'artificial intelligence', 'machine learning', 'ml engineer',
+      'data scientist', 'deep learning', 'computer vision', 'nlp engineer', 'generative ai', 'llm engineer', 'prompt engineer',
+      'مهندس ذكاء اصطناعي', 'ذكاء اصطناعي'] },
+  tech_support: { id: 'tech_support', track: 'tech', queryEn: 'IT support',
+    aliases: ['it support', 'it specialist', 'it technician', 'it officer', 'it engineer', 'it administrator', 'it helpdesk',
+      'it manager', 'it supervisor', 'help desk', 'helpdesk', 'desktop support', 'service desk', 'technical support engineer',
+      'technical support specialist', 'system administrator', 'systems administrator', 'sysadmin', 'network administrator',
+      'database administrator', 'dba', 'دعم فني', 'الدعم الفني', 'فني كمبيوتر',
+      'مسوول it', 'مسوول تكنولوجيا المعلومات', 'تكنولوجيا المعلومات', 'نظم معلومات'] },
+  tech_security: { id: 'tech_security', track: 'tech', queryEn: 'cyber security',
+    aliases: ['cyber security', 'cybersecurity', 'information security', 'security analyst', 'soc analyst', 'soc engineer',
+      'penetration tester', 'pentester', 'network security', 'security operations center', 'امن معلومات', 'امن المعلومات',
+      'امن سيبراني', 'الامن السيبراني'] },
+  tech_erp: { id: 'tech_erp', track: 'tech', queryEn: 'ERP consultant',
+    aliases: ['erp consultant', 'erp specialist', 'erp developer', 'erp implementation', 'erp functional', 'odoo developer',
+      'odoo consultant', 'odoo functional', 'odoo implementer', 'odoo specialist', 'sap consultant', 'sap functional',
+      'sap abap', 'sap fico', 'sap mm', 'sap sd', 'oracle consultant', 'dynamics consultant', 'crm consultant',
+      'salesforce developer', 'salesforce administrator', 'مطور odoo', 'استشاري erp'] },
+  tech_uiux: { id: 'tech_uiux', track: 'tech', queryEn: 'UI UX designer',
+    aliases: ['ui ux', 'ux ui', 'ui ux designer', 'ux designer', 'ui designer', 'ux researcher', 'ux writer',
+      'مصمم ui', 'مصمم ux'] },
+  tech_pm: { id: 'tech_pm', track: 'tech', queryEn: 'scrum master',
+    aliases: ['product owner', 'scrum master', 'agile coach', 'it project manager', 'technical project manager',
+      'software project manager', 'digital project manager', 'technical product manager', 'software product manager'] },
+
+  // ── Marketing & design ─────────────────────────────────────────────────────
+  mkt_general: { id: 'mkt_general', track: 'marketing', queryEn: 'marketing specialist',
+    aliases: ['marketing specialist', 'marketing executive', 'marketing coordinator', 'marketing officer', 'marketing manager',
+      'marketing supervisor', 'marketing team leader', 'marketing director', 'head of marketing', 'brand manager',
+      'brand specialist', 'trade marketing', 'marketing communications', 'marcom', 'marketing',
+      'اخصائي تسويق', 'مسوول تسويق', 'مدير تسويق', 'منسق تسويق', 'تسويق', 'التسويق'] },
+  mkt_digital: { id: 'mkt_digital', track: 'marketing', queryEn: 'digital marketing specialist',
+    aliases: ['digital marketing', 'digital marketer', 'online marketing', 'e marketing', 'performance marketing',
+      'performance marketer', 'media buyer', 'media buying', 'paid media', 'ppc', 'sem specialist', 'seo', 'seo specialist',
+      'growth marketing', 'growth marketer', 'email marketing', 'تسويق الكتروني', 'تسويق رقمي', 'تسويق ديجيتال', 'ميديا باير',
+      'مسوق الكتروني'] },
+  mkt_social: { id: 'mkt_social', track: 'marketing', queryEn: 'social media specialist',
+    aliases: ['social media', 'social media specialist', 'social media executive', 'social media manager', 'community manager',
+      'community management', 'سوشيال ميديا', 'السوشيال ميديا'] },
+  mkt_content: { id: 'mkt_content', track: 'marketing', queryEn: 'content writer',
+    aliases: ['content writer', 'content creator', 'content specialist', 'content marketing', 'content manager',
+      'copywriter', 'copy writer', 'creative writer', 'script writer', 'scriptwriter',
+      'كاتب محتوي', 'صانع محتوي', 'كونتنت كريتور', 'كونتنت رايتر', 'كوبي رايتر'] },
+  mkt_design: { id: 'mkt_design', track: 'marketing', queryEn: 'graphic designer',
+    aliases: ['graphic designer', 'graphic design', 'graphics designer', 'visual designer', 'art director', 'web designer',
+      'packaging designer', 'illustrator', 'مصمم جرافيك', 'مصممه جرافيك', 'جرافيك ديزاينر', 'مصمم جرافيكس', 'مصممين جرافيك'] },
+  mkt_video: { id: 'mkt_video', track: 'marketing', queryEn: 'video editor',
+    aliases: ['video editor', 'video editing', 'motion graphics', 'motion graphic', 'motion designer', 'videographer',
+      'video producer', 'مونتير', 'مونتاج', 'موشن جرافيك', 'محرر فيديو'] },
+
+  // ── HR & administration ────────────────────────────────────────────────────
+  hr_specialist: { id: 'hr_specialist', track: 'hr_admin', queryEn: 'HR specialist',
+    aliases: ['hr specialist', 'hr generalist', 'hr officer', 'hr coordinator', 'hr executive', 'hr assistant', 'hr intern',
+      'hr admin', 'hr business partner', 'hrbp', 'hris', 'human resources', 'human resource', 'personnel specialist',
+      'personnel officer', 'compensation and benefits', 'training specialist', 'learning and development',
+      'موارد بشريه', 'الموارد البشريه', 'اخصائي موارد بشريه', 'شوون عاملين', 'شوون العاملين', 'اخصائي شوون العاملين'] },
+  hr_recruiter: { id: 'hr_recruiter', track: 'hr_admin', queryEn: 'recruiter',
+    aliases: ['recruiter', 'recruiters', 'recruitment specialist', 'recruitment officer', 'recruitment coordinator',
+      'talent acquisition', 'headhunter', 'technical recruiter', 'talent sourcing', 'sourcer',
+      'head of recruitment', 'recruitment manager', 'talent acquisition manager', 'اخصائي توظيف', 'مسوول توظيف', 'موظف توظيف'] },
+  hr_manager: { id: 'hr_manager', track: 'hr_admin', queryEn: 'HR manager',
+    aliases: ['hr manager', 'human resources manager', 'human resource manager', 'hr supervisor', 'hr director', 'head of hr',
+      'hr team leader', 'hr section head', 'personnel manager', 'مدير موارد بشريه', 'مدير الموارد البشريه',
+      'مدير شوون العاملين', 'مدير شوون عاملين', 'مشرف موارد بشريه'] },
+  adm_office: { id: 'adm_office', track: 'hr_admin', queryEn: 'administrative assistant',
+    aliases: ['administrative assistant', 'admin assistant', 'administration assistant', 'administrative specialist',
+      'admin specialist', 'admin officer', 'administrative officer', 'administration officer', 'office administrator',
+      'office manager', 'office coordinator', 'office assistant', 'executive assistant', 'personal assistant',
+      'executive secretary', 'secretary', 'admin coordinator', 'سكرتير', 'سكرتيره', 'سكرتاريه', 'مساعد اداري',
+      'موظف اداري', 'موظفه اداريه', 'موظفين اداريين', 'مسوول اداري', 'شوون اداريه', 'مدير مكتب'] },
+  adm_reception: { id: 'adm_reception', track: 'hr_admin', queryEn: 'receptionist',
+    aliases: ['receptionist', 'receptionists', 'front desk', 'front office agent', 'front office receptionist', 'موظف استقبال', 'موظفه استقبال',
+      'موظفين استقبال', 'ريسبشن', 'ريسيبشن'] },
+  adm_data_entry: { id: 'adm_data_entry', track: 'hr_admin', queryEn: 'data entry',
+    aliases: ['data entry', 'data entry specialist', 'data entry clerk', 'data entry operator', 'typist',
+      'مدخل بيانات', 'ادخال بيانات', 'داتا انتري'] },
+  // Owner Dec 17 (DECISIONS #111, 7-ب): a project/product manager title with no field of its own is administration.
+  // A field wins first: IT/software → tech_pm, sales/marketing/supply chain → theirs, construction/site → not served.
+  adm_project: { id: 'adm_project', track: 'hr_admin', queryEn: 'project manager',
+    aliases: ['project manager', 'projects manager', 'product manager', 'program manager', 'programme manager',
+      'project coordinator', 'projects coordinator', 'project management', 'pmo', 'project officer',
+      'مدير مشروع', 'مدير مشروعات', 'مدير مشاريع', 'مدير المشروع', 'مدير المشروعات', 'مدير المشاريع',
+      'مدير منتج', 'مدير المنتج', 'منسق مشروعات', 'منسق مشاريع', 'منسق مشروع'] },
+
+  // ── Purchasing, warehouses & logistics ─────────────────────────────────────
+  scm_procurement: { id: 'scm_procurement', track: 'supply_chain', queryEn: 'procurement specialist',
+    aliases: ['procurement', 'procurement specialist', 'procurement officer', 'procurement engineer', 'purchasing',
+      'purchasing specialist', 'purchasing officer', 'purchasing coordinator', 'purchasing manager', 'purchase specialist',
+      'purchaser', 'buyer', 'sourcing specialist', 'sourcing', 'purchasing engineer', 'sourcing engineer', 'مشتريات', 'المشتريات',
+      'اخصائي مشتريات', 'مسوول مشتريات', 'مندوب مشتريات', 'مدير مشتريات', 'مهندس مشتريات'] },
+  scm_supply_chain: { id: 'scm_supply_chain', track: 'supply_chain', queryEn: 'supply chain specialist',
+    aliases: ['supply chain', 'supply planner', 'supply planning', 'demand planner', 'demand planning', 'material planner',
+      'materials planner', 'supply chain engineer', 'سلاسل امداد', 'سلاسل الامداد', 'سلسله الامداد', 'سلسله التوريد'] },
+  scm_logistics: { id: 'scm_logistics', track: 'supply_chain', queryEn: 'logistics coordinator',
+    aliases: ['logistics', 'logistic', 'logistics engineer', 'logistics coordinator', 'logistics specialist', 'logistics manager', 'shipping coordinator',
+      'shipping specialist', 'import export', 'import and export', 'freight forwarding', 'freight', 'customs clearance',
+      'customs broker', 'dispatcher', 'fleet coordinator', 'لوجستيات', 'لوجيستيات', 'اللوجستيات', 'استيراد وتصدير',
+      'تخليص جمركي', 'شحن دولي'] },
+  scm_warehouse: { id: 'scm_warehouse', track: 'supply_chain', queryEn: 'storekeeper',
+    aliases: ['warehouse', 'warehouse keeper', 'warehouse supervisor', 'warehouse manager', 'warehouse specialist',
+      'warehouse coordinator', 'storekeeper', 'store keeper', 'stores keeper', 'stock controller', 'inventory controller',
+      'inventory specialist', 'inventory control', 'امين مخزن', 'امين مخازن', 'مسوول مخازن', 'مشرف مخازن', 'مدير مخازن',
+      'مخازن', 'مخزن'] },
 };
 
 /** Disciplines beat functions; specific accounting roles beat general accounting. */
 const CLASSIFY_ORDER: SanadRoleId[] = [
+  // Software titles name their field outright, so they go first: «Software QA Engineer» is testing, not QA/QC,
+  // and «Network Security Engineer» is security, not telecom. Their aliases are software-only phrases.
+  'tech_qa', 'tech_security', 'tech_devops', 'tech_ai', 'tech_erp', 'tech_uiux', 'tech_mobile', 'tech_backend',
+  'tech_frontend', 'tech_data', 'tech_pm', 'tech_support', 'tech_software',
   // A discipline beats a function: «Senior Electrical Engineer - Technical Office» is electrical.
   'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_civil',
   'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial',
@@ -112,6 +321,17 @@ const CLASSIFY_ORDER: SanadRoleId[] = [
   'eng_sales', 'eng_mep', 'eng_technical_office', 'eng_site',
   'acc_cost', 'acc_audit', 'acc_tax', 'acc_ap_ar', 'acc_treasury', 'acc_payroll', 'acc_inventory',
   'acc_financial_analyst', 'acc_chief', 'acc_general',
+  // The other tracks come after engineering and accounting («Sales Engineer», «محاسب مبيعات», «Warehouse Accountant»).
+  // Call-center work before sales («Telesales», «Customer Service & Sales»), sales before marketing
+  // («Sales & Marketing», «مندوب تسويق»), HR before purchasing («Talent Sourcing»). Inside a track the
+  // specific role beats the broad one: «Real Estate Sales Manager» is real estate, «HR Admin» is HR.
+  'cs_team_leader', 'cs_multilingual', 'cs_technical_support', 'cs_telesales', 'cs_agent',
+  'sales_medical_rep', 'sales_real_estate', 'sales_manager', 'sales_key_account', 'sales_coordinator', 'sales_retail', 'sales_rep',
+  'mkt_video', 'mkt_design', 'mkt_content', 'mkt_social', 'mkt_digital', 'mkt_general',
+  'hr_manager', 'hr_recruiter', 'hr_specialist', 'adm_data_entry', 'adm_reception', 'adm_office',
+  'scm_supply_chain', 'scm_logistics', 'scm_procurement', 'scm_warehouse',
+  // Last: only a project/product manager title no other role claimed.
+  'adm_project',
 ];
 
 // Bare discipline words need an engineering signal; occupational phrases (e.g. agronomist,
@@ -126,10 +346,83 @@ const GATED_ENGINEERING_ALIASES = new Set([
   'industrial', 'lean', 'lean manufacturing', 'continuous improvement', 'process improvement', 'صناعي',
 ]);
 const NEW_SPECIALTY_IDS: readonly SanadRoleId[] = ['eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial'];
+// Function tracks (not a discipline). An engineer title reaches them only through an alias that says engineer
+// («Procurement Engineer»): «Front Office IPBB Engineer», «Systems Engineer Logistics» and a telecom post that names
+// its «recruiter» stay engineering titles (prod titles, Dec 17).
+const FUNCTION_TRACKS: ReadonlySet<SanadTrack> = new Set(['sales', 'customer_service', 'marketing', 'hr_admin', 'supply_chain']);
+const ENGINEER_WORD = / (?:engineers?|eng|مهندس|مهندسه|مهندسين|مهندسون) /u;
+// A recruitment agency's name («X for Recruitment & Human Resources», «للتوظيف») heads its post; the jobs it lists
+// are not HR jobs.
+// Network marketing (MLM) is not a marketing or sales vacancy Sanad applies to.
+const NETWORK_MARKETING = / (?:network marketing|multi level marketing|mlm|تسويق شبكي|التسويق الشبكي) /u;
+// Only «for …» names an agency: «Head of HR» is an HR manager (review, Dec 17).
+const RECRUITMENT_AGENCY = / for (?:recruitment|recruiting|employment|manpower|hr|human resources) | recruitment (?:agency|agencies|company|services|solutions|consultancy|consultants|consulting) | للتوظيف | الحاق العماله /u;
 
 function words(text: string): string {
   return ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
 }
+/** ` (?:…) ` over phrases normalised exactly like titles: `normalizeText` drops «ء», so «إنشاءات» is «انشاات». */
+function phrasesRe(phrases: readonly string[]): RegExp {
+  const alts = [...new Set(phrases.map(p => words(p).trim()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(` (?:${alts.join('|')}) `, 'u');
+}
+/** A matcher for `text` containing any of `phrases`, both sides normalised like job titles. */
+export function phraseMatcher(phrases: readonly string[]): (text: string) => boolean {
+  const re = phrasesRe(phrases);
+  return text => re.test(words(text));
+}
+// Review Dec 17: an apply-to e-mail («sales@…»), a link or a @handle in a title names no role.
+const CONTACTS = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+|(?:https?:\/\/|www\.)\S+|@[\p{L}\p{N}_.]+/giu;
+/** The title without e-mail addresses, links and @handles (they name a mailbox, not the job). */
+export const stripContacts = (title: string) => title.replace(CONTACTS, ' ');
+const titleWords = (title: string) => words(stripContacts(title));
+
+const NON_ENGINEER_WORDS = ['technician', 'technicians', 'foreman', 'foremen', 'operator', 'operators', 'draftsman',
+  'draftsmen', 'draughtsman', 'draughtsmen', 'فني', 'فنيين', 'فنيون', 'فورمان', 'مشغل', 'مشغلين', 'رسام', 'رسامين'];
+const NON_ENGINEER = phrasesRe(NON_ENGINEER_WORDS);
+// Drivers, workers and technicians are not served (#111): a function or tech role reaches such a title only through
+// an alias that itself names the trade («IT Technician», «Data Entry Operator», «فني كمبيوتر»).
+const BLUE_COLLAR = phrasesRe([...NON_ENGINEER_WORDS, 'driver', 'drivers', 'سائق', 'سائقين', 'سواق', 'سواقين',
+  'worker', 'workers', 'عامل', 'عمال', 'labor', 'labour', 'laborer', 'labourer', 'laborers', 'labourers',
+  'helper', 'helpers', 'loader', 'loaders', 'forklift']);
+// …but a licence requirement or labour law is not a trade («Sales Rep – Driver's License Required», «HR – Labor Relations»).
+const NOT_A_TRADE = phrasesRe(['driver license', 'drivers license', 'driver s license', 'driving license', 'driving licence',
+  'driver licence', 'رخصه قياده', 'رخصه سواقه', 'رخصه قيادة', 'labor relations', 'labour relations', 'labor law', 'labour law',
+  'labor laws', 'labour laws', 'labor office', 'labour office', 'قانون العمل', 'مكتب العمل', 'علاقات العمل', 'شوون العمال']);
+// Occupation first: «Accountant – SAP FICO» is an accountant and «Technical Sales Engineer – Network Security» a
+// sales engineer, not tech roles; «مهندس دعم فني كهرباء» is an electrical engineer, not IT support.
+const ACCOUNTANT = phrasesRe(['accountant', 'accountants', 'accounting', 'محاسب', 'محاسبه', 'محاسبين', 'financial analyst',
+  'financial analysts', 'finance analyst', 'محلل مالي']);
+const DEVELOPER = phrasesRe(['developer', 'developers', 'programmer', 'programmers', 'مبرمج', 'مطور', 'software engineer',
+  'software engineers', 'مهندس برمجيات']);
+const ENGINEERING_SALES = phrasesRe(['sales engineer', 'sales engineers', 'technical sales', 'مهندس مبيعات']);
+const DISCIPLINE = phrasesRe(['electrical', 'mechanical', 'civil', 'mep', 'hvac', 'كهرباء', 'ميكانيكا', 'مدني', 'معماري']);
+// 7-ب: a project/product manager in IT is tech_pm; one on a construction/engineering/real-estate project is an
+// engineering title neither tech nor the admin track claims (it stays unclassified, as before Dec 17). Lower-case
+// «it» is a pronoun («Send it to HR»), so only the upper-case token counts.
+const PROJECT_STRONG_IT = phrasesRe(['software', 'digital', 'web', 'app', 'apps', 'mobile', 'saas', 'erp', 'data', 'ai',
+  'cloud', 'ecommerce', 'e commerce', 'fintech', 'security', 'cyber', 'cybersecurity', 'network', 'networks', 'devops',
+  'scrum', 'agile', 'technology', 'tech', 'برمجيات', 'تكنولوجيا', 'تقني', 'تقنيه', 'رقمي', 'رقميه']);
+const UPPER_IT = /(?:^|[^\p{L}\p{N}])IT(?:[^\p{L}\p{N}]|$)/u;
+// Prod titles, Dec 17: «Project Manager – Tailings» (mining) and «… Senior Project Manager — A leading Engineering
+// Services Company» are engineering posts. Not «site»/«موقع»: «On-site» is a work arrangement, «موقع» also a website.
+const PROJECT_SECTOR = phrasesRe(['engineering', 'هندسي', 'هندسيه', 'هندسه', 'mining', 'tailings', 'تعدين',
+  'construction', 'contracting', 'contractor', 'contractors', 'civil', 'mep', 'electrical', 'mechanical', 'hvac',
+  'plumbing', 'firefighting', 'fire fighting', 'fit out', 'fitout', 'finishing', 'finishes', 'interior', 'infrastructure',
+  'building', 'buildings', 'real estate', 'telecom', 'telecoms', 'solar', 'energy', 'power', 'oil', 'gas', 'petroleum',
+  'factory', 'plant', 'manufacturing', 'industrial', 'landscape', 'مقاولات', 'إنشاءات', 'انشاءات', 'إنشائية', 'انشائيه',
+  'تشطيبات', 'مدني', 'كهرباء', 'ميكانيكا', 'عقارات', 'عقاري', 'مصنع']);
+// «مدير حسابات العملاء» is a key-account manager; «محاسب حسابات العملاء» stays an accountant.
+// Building work beats an IT word («Project Manager – Data Center Construction»); «site» is construction unless it is a
+// work arrangement («On-site», «Off-site»).
+const PROJECT_CONSTRUCTION = phrasesRe(['construction', 'contracting', 'contractor', 'contractors', 'civil', 'mep', 'fit out',
+  'fitout', 'finishing', 'site', 'sites', 'مقاولات', 'إنشاءات', 'انشاءات', 'إنشائية', 'انشائيه', 'تشطيبات', 'مدني']);
+const WORK_ARRANGEMENT = / (?:on|off) site | onsite | offsite /gu;
+const KEY_ACCOUNT_HESABAT = phrasesRe(SANAD_ROLES.sales_key_account.aliases.filter(a => a.includes('حسابات')));
+// «مدير حسابات العملاء والموردين» runs receivables AND payables: an accounting manager, not key accounts.
+const SUPPLIER_ACCOUNTS = phrasesRe(['الموردين', 'موردين', 'والموردين', 'الدائنين', 'والدائنين', 'suppliers', 'vendors', 'payables']);
+const DATA_WAREHOUSE = phrasesRe(['data warehouse', 'data warehousing']);
 
 // Words that may stand before «control engineer» in an automation title; anything else («pest», «access», «credit»,
 // «production», «material») names a different trade (review round 2, S2#8).
@@ -155,16 +448,34 @@ const TELECOM_SITE_WORDS = / (?:telecom|telecoms|telecommunication|telecommunica
 /** The role a job title belongs to, or null when the title isn't one Sanad serves. */
 export function classifyRole(title: string | null | undefined): SanadRoleId | null {
   if (!title) return null;
-  const t = words(title);
-  // «مكتب فني» is an engineering function, not a technician word.
-  const nonEngineer = / (?:technicians?|foreman|foremen|operators?|draftsman|draftsmen|draughtsman|draughtsmen|فني|فنيين|فنيون|فورمان|مشغل|مشغلين|رسام|رسامين) /u.test(t.replace(/ مكتب فني /gu, ' '));
+  const t = titleWords(title);
+  if (NETWORK_MARKETING.test(t)) return null;
+  // «مكتب فني» is an engineering function, not a technician word; «دعم فني» (technical support) is office work.
+  const nonEngineer = NON_ENGINEER.test(t.replace(/ مكتب فني /gu, ' '));
+  const blueCollar = BLUE_COLLAR.test(t.replace(/ (?:مكتب فني|دعم فني|الدعم الفني) /gu, ' ').replace(new RegExp(NOT_A_TRADE.source, 'gu'), ' '));
+  const skipTech = (ACCOUNTANT.test(t) && !DEVELOPER.test(t)) || ENGINEERING_SALES.test(t);
+  const skipTechSupport = DISCIPLINE.test(t);
+  const strongIT = PROJECT_STRONG_IT.test(t) || UPPER_IT.test(stripContacts(title));
+  const projectSector = (PROJECT_SECTOR.test(t) && !strongIT) || PROJECT_CONSTRUCTION.test(t.replace(WORK_ARRANGEMENT, ' '));
+  const keyAccount = KEY_ACCOUNT_HESABAT.test(t) && !SUPPLIER_ACCOUNTS.test(t);
   const itArchitect = / (?:software|solution|solutions|cloud|data|enterprise|it|system|systems|security|network|technical(?! office)|application|integration|infrastructure|devops|salesforce|aws|azure|java|net|sap|erp|crm|platform|backend|frontend|ai|ml) /u.test(t)
     && !/ (?:architectural|building|buildings|landscape|interior|urban|revit|autocad|design studio|معماري) /u.test(t);
   const engineer = / (?:engineers?|eng|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t)
     || (!itArchitect && t.includes(' architect '));
   // Not bare «site»/«موقع»: «Site Accountant - Civil Works» and «محاسب موقع» are accounting titles.
   const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات) /u.test(t);
+  const agency = RECRUITMENT_AGENCY.test(t);
   const matches = (id: SanadRoleId, sectorWords: boolean) => SANAD_ROLES[id].aliases.some((a) => {
+    const track = SANAD_ROLES[id].track;
+    if (engineer && FUNCTION_TRACKS.has(track) && !ENGINEER_WORD.test(words(a))) return false;
+    if (blueCollar && (FUNCTION_TRACKS.has(track) || track === 'tech') && !BLUE_COLLAR.test(words(a))) return false;
+    if (agency && id.startsWith('hr_')) return false;
+    if ((id === 'adm_project' || id === 'tech_pm') && projectSector) return false;
+    if (id === 'scm_warehouse' && DATA_WAREHOUSE.test(t)) return false;
+    // «Cloud Architect - Building Design Studio» is a building architect: an IT architect alias needs an IT context.
+    if (SANAD_ROLES[id].track === 'tech' && !itArchitect && / architect /u.test(words(a))) return false;
+    // «Senior Financial and Business Analyst» is a finance title.
+    if (id === 'tech_data' && a === 'business analyst' && / (?:financial|finance|مالي|ماليه) /u.test(t)) return false;
     if (id === 'eng_architect' && a === 'architect' && itArchitect) return false;
     // Discipline alone does not turn a technician/operator title into an engineer vacancy.
     if (nonEngineer && !engineer && ['mechanical', 'electrical', 'civil', 'mep', 'ميكانيكا', 'كهرباء', 'مدني', 'معماري'].includes(a)) return false;
@@ -184,7 +495,11 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   });
   for (const id of CLASSIFY_ORDER) {
     if (nonEngineer && !engineer && NEW_SPECIALTY_IDS.includes(id)) continue;
-    if (matches(id, false)) return (id === 'eng_site' || id === 'eng_project') && TELECOM_SITE_WORDS.test(t) ? 'eng_telecom' : id;
+    const track = SANAD_ROLES[id].track;
+    if ((skipTech && track === 'tech') || (skipTechSupport && id === 'tech_support') || (keyAccount && track === 'accounting')) continue;
+    if (!matches(id, false)) continue;
+    if (id === 'adm_project' && strongIT && !skipTech) return 'tech_pm';
+    return (id === 'eng_site' || id === 'eng_project') && TELECOM_SITE_WORDS.test(t) ? 'eng_telecom' : id;
   }
   if (nonEngineer && !engineer) return null;
   for (const id of NEW_SPECIALTY_IDS) if (matches(id, true)) return id;
@@ -207,6 +522,7 @@ export function displayJobTitle(title: string): string {
  * an IT «Software Architect», not an unreadable title (review S2#7).
  */
 export function classifierRejects(title: string, id: SanadRoleId): boolean {
+  // The raw title on purpose: a stored role an apply-to address once produced («sales@…») must be vetoed now.
   const t = words(title);
   return SANAD_ROLES[id].aliases.some(a => t.includes(` ${words(a).trim()} `)) && classifyRole(title) !== id;
 }

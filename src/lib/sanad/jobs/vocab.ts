@@ -9,7 +9,8 @@
 import { z } from 'zod';
 import { GOVERNORATE_IDS, METRO_IDS } from './places';
 
-export const SANAD_SKILL_IDS = [
+/** Skills extracted from free text by extractSkills. */
+export const SANAD_TEXT_SKILL_IDS = [
   // Accounting & finance: software, standards, domains
   'odoo', 'sap', 'oracle', 'ms_dynamics', 'quickbooks', 'excel', 'power_bi',
   'ifrs', 'eas', 'tax', 'vat', 'e_invoicing', 'payroll', 'inventory',
@@ -19,6 +20,14 @@ export const SANAD_SKILL_IDS = [
   'carrier_hap', 'dialux', 'solidworks',
   // Engineering domains
   'hvac', 'fire_fighting', 'plc',
+] as const;
+
+export const SANAD_SKILL_IDS = [
+  ...SANAD_TEXT_SKILL_IDS,
+  // Working languages and programming stacks are matched from the job title only.
+  'lang_english', 'lang_german', 'lang_french', 'lang_italian', 'lang_spanish', 'lang_turkish',
+  'lang_russian', 'lang_portuguese', 'lang_dutch', 'lang_japanese', 'lang_chinese',
+  'java', 'python', 'php', 'dotnet', 'nodejs', 'react', 'angular', 'vue', 'flutter', 'kotlin', 'swift', 'golang', 'ruby',
 ] as const;
 export type SanadSkillId = (typeof SANAD_SKILL_IDS)[number];
 

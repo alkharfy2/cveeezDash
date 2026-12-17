@@ -61,7 +61,7 @@ Sanad's edge has three parts:
 - applications sent from the customer's own email, from a phone;
 - the audience CVeeez already has.
 
-**v1 users:** Egypt only; engineers and accountants. About 90% of our paying customers are white-collar. Blue-collar customers are sent to CVeeez's free jobs site. The Gulf comes later.
+**v1 users:** Egypt only; engineers and accountants (Dec 17, 2026: widened to eight white-collar tracks, DECISIONS #109). About 90% of our paying customers are white-collar. Blue-collar customers are sent to CVeeez's free jobs site. The Gulf comes later.
 
 ## 2. Decisions already made (the council)
 

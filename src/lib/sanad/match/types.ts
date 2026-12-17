@@ -3,6 +3,7 @@ import { GOVERNORATE_IDS, METRO_IDS, type Governorate, type Metro } from '../job
 import { SANAD_ROLE_IDS, SANAD_ROLES, type SanadRoleId, type SanadSeniority, type SanadTrack } from '../jobs/roles';
 import { SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS, type JobRequirements, type SanadSkillId } from '../jobs/vocab';
 import type { Freshness } from '../jobs/dates';
+import { SANAD_TRACK_IDS } from '../tracks';
 
 export type MilitaryStatus = 'completed' | 'exempted' | 'temporary_exemption' | 'postponed' | 'not_applicable';
 const unique = <T>(items: T[]): boolean => new Set(items).size === items.length;
@@ -10,7 +11,7 @@ const unique = <T>(items: T[]): boolean => new Set(items).size === items.length;
 /** Only confirmed customer facts enter matching; null explicitly means unknown. */
 export const SanadMatchProfileSchema = z.object({
   id: z.string().min(1).max(128).refine((s) => !s.includes('|'), 'id cannot contain |'),
-  track: z.enum(['accounting', 'engineering']),
+  track: z.enum(SANAD_TRACK_IDS),
   roleIds: z.array(z.enum(SANAD_ROLE_IDS)).min(1).max(4).refine(unique, 'roles must be unique'),
   years: z.number().finite().min(0).max(50).nullable(),
   city: z.object({ governorate: z.enum(GOVERNORATE_IDS).nullable(), metro: z.enum(METRO_IDS).nullable() }),
@@ -56,6 +57,7 @@ export interface SanadMatchJob {
   employer: { id: string | null; nameKeys: string[]; confidential: boolean };
   requirements: JobRequirements | null;
   skills: SanadSkillId[];
+  specializations: SanadSkillId[];
 }
 
 export interface Question { key: string; kind: 'profile' | 'job'; text?: string }

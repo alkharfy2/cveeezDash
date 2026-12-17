@@ -19,7 +19,7 @@ import { keyId } from '../sources/keyring';
 import type { RawPosting } from '../sources/types';
 import { checkMx, type MxDeps } from './verify';
 import { mxVerdict, normalizePosting, type MxVerdict, type NormalizedPosting } from './normalize';
-import { buildJSearchParams, classifyRole, PHASE_B_SEED, type SanadRoleId, type SanadSearchCityId, type SanadSearchWindow } from './roles';
+import { buildJSearchParams, classifyRole, PHASE_B_SEED, phraseMatcher, SANAD_ROLES, type SanadRoleId, type SanadSearchCityId, type SanadSearchWindow } from './roles';
 import type { TelegramChannel, TelegramChannelKind } from '../sources/telegram';
 import { sanadLog } from '../redact';
 import { COL, claimSearch, finishSearch, saveSearchPage, searchKey, StaleLeaseError, upsertPosting } from './store';
@@ -295,8 +295,19 @@ export interface TelegramCollectSummary {
 export function keepTelegramMessage(text: string, kind: TelegramChannelKind): boolean {
   if (kind !== 'general') return true;
   const firstLines = text.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 3).join('\n');
-  return Boolean(classifyRole(firstLines) ?? classifyRole(text));
+  const role = classifyRole(firstLines) ?? classifyRole(text);
+  if (!role) return false;
+  // The newer tracks' words («مبيعات», «تسويق») fill advice posts too («إزاي تزود مبيعات شركتك»): their
+  // messages need a vacancy cue. Engineering and accounting keep the earlier rule (review, Dec 17).
+  const track = SANAD_ROLES[role].track;
+  return track === 'engineering' || track === 'accounting' || hasVacancyCue(text) || EGYPT_MOBILE.test(text);
 }
+// A bare «CV» is no cue («تعلم كتابة CV لمندوب مبيعات»); sending one is. A mobile number to call is.
+const hasVacancyCue = phraseMatcher(['مطلوب', 'مطلوبه', 'مطلوبة', 'مطلوبين', 'نبحث عن', 'بنحتاج', 'محتاجين', 'وظيفه', 'وظيفة',
+  'وظائف', 'فرصه عمل', 'فرصة عمل', 'فرص عمل', 'للتقديم', 'التقديم', 'للتواصل', 'ابعت السيره', 'ارسل السيره', 'أرسل السيرة',
+  'ابعت cv', 'ارسل cv', 'ابعتلنا cv', 'send your cv', 'send cv', 'hiring', 'we are hiring', 'vacancy', 'vacancies',
+  'job opening', 'apply', 'required', 'looking for', 'join our team']);
+const EGYPT_MOBILE = /(?:^|\D)(?:\+?20|0)1[0125]\d{8}(?!\d)/;
 
 /** B7 — public, free, bounded multi-page intake into normalise → judge → merge. */
 export async function collectTelegram(deps: {

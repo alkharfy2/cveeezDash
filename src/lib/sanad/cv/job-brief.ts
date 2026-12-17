@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { parseJobPost, MAX_POST_CHARS, SANAD_PARSE_PROMPT_VERSION } from '../jobs/parse';
 import { extractSkills, extractCertificateMentions } from '../jobs/requirements-extract';
-import { SANAD_ROLES, classifyRole, type SanadRoleId } from '../jobs/roles';
+import { SANAD_ROLES, type SanadRoleId } from '../jobs/roles';
+import { effectiveRoleId } from '../match/job';
 import { getSanadLlmProviders } from '../llm/providers';
 import type { SanadEnv, SanadLlmProvider } from '../llm/types';
 import { collapseText, normalizeVerbatim } from './verbatim';
@@ -134,12 +135,17 @@ export function checkedInstructions(input: Pick<JobBrief, 'subjectInstruction' |
   return { subjectInstruction, requestedFields };
 }
 
+/** The role matching uses (the title re-classified with today's rules, as `effectiveRoleId`), and its track —
+ * never a stale stored role/track the classifier now files elsewhere. */
+function postingRole(post: Posting): { roleIds: SanadRoleId[]; track: string | null } {
+  const role = effectiveRoleId({ title: post.title, roleId: post.roleId });
+  return role ? { roleIds: [role], track: SANAD_ROLES[role].track } : { roleIds: [], track: null };
+}
 function currentMetadata(brief: JobBrief, post: Posting): JobBrief {
-  const role = post.roleId && Object.hasOwn(SANAD_ROLES, post.roleId) ? post.roleId : classifyRole(post.title);
-  const roleIds = role ? [role] : [];
+  const { roleIds, track } = postingRole(post);
   return { ...brief, title: post.title, employerName: post.confidential ? null : post.employerName ?? null,
     confidential: post.confidential ?? false, language: detectJobLanguage(`${post.title}\n${post.description}`),
-    roleIds, track: post.track ?? null, keywords: jobKeywords(post.title, post.description, roleIds) };
+    roleIds, track, keywords: jobKeywords(post.title, post.description, roleIds) };
 }
 const cacheValid = (brief: JobBrief | undefined, textHash: string) => brief?.textHash === textHash
   && brief.briefVersion === BRIEF_VERSION && brief.parseVersion === SANAD_PARSE_PROMPT_VERSION
@@ -180,12 +186,11 @@ export async function buildJobBrief(deps: BriefDeps, postingId: string, { nowMs 
     if (result.flags.includes('truncated') || post.description.length > MAX_POST_CHARS) flags.add('truncated');
     const { subjectInstruction, requestedFields } = checkedInstructions({ subjectInstruction: result.parsed?.subjectInstruction ?? null,
       requestedFields: result.parsed?.requestedFields ?? [] }, post.description, flags);
-    const role = post.roleId && Object.hasOwn(SANAD_ROLES, post.roleId) ? post.roleId : classifyRole(post.title);
-    const roleIds = role ? [role] : [];
+    const { roleIds, track } = postingRole(post);
     const brief: JobBrief = { postingId, textHash, briefVersion: BRIEF_VERSION, safetyRevision: BRIEF_SAFETY_REVISION,
       parseVersion: result.promptVersion, language: detectJobLanguage(`${post.title}\n${post.description}`),
       title: post.title, employerName: post.confidential ? null : post.employerName ?? null,
-      confidential: post.confidential ?? false, roleIds, track: post.track ?? null, subjectInstruction, requestedFields,
+      confidential: post.confidential ?? false, roleIds, track, subjectInstruction, requestedFields,
       keywords: jobKeywords(post.title, post.description, roleIds), parseOk: !!result.parsed, flags: [...flags] };
     const saved = await deps.db.runTransaction(async tx => {
       const [latest, old] = await Promise.all([tx.get(postRef), tx.get(briefRef)]);

@@ -515,6 +515,16 @@ async function main() {
     await identityCases(db);
     await revalidationCases(db);
 
+    const java = normalizePosting(raw({ sourceJobId: 'stack-java', title: 'Java Developer' }));
+    const python = normalizePosting(raw({ sourceJobId: 'stack-python', title: 'Python Developer' }));
+    assert.equal(java.roleId, 'tech_backend');
+    assert.equal(python.roleId, java.roleId);
+    const javaJob = await upsertPosting(db, java, { nowMs: NOW, mx: {} });
+    const pythonJob = await upsertPosting(db, python, { nowMs: NOW, mx: {} });
+    assert.ok(javaJob.vacancyId && pythonJob.vacancyId);
+    assert.equal(javaJob.employerId, pythonJob.employerId);
+    assert.notEqual(javaJob.vacancyId, pythonJob.vacancyId, 'Java and Python openings at one employer are separate vacancies');
+
   } finally {
     server.close();
     await deleteApp(app);

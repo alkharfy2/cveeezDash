@@ -71,6 +71,27 @@ async function main() {
     const audits = await db.collection('sanad_config_audit').where('by', '==', prefix).get();
     assert.equal(audits.size, 1); assert.equal(audits.docs[0].data().before.plans[0].priceEgp, 990);
     assert.equal((await readSanadPlans(db)).plans[0].priceEgp, 1234);
+    // Dec 17 tracks: a stored eng/acc-only doc (production) reads with the new tracks inherited at the accounting
+    // price; saving that view stores them; an old tab that omits them is refused instead of re-adding them at
+    // 990/750 over a price staff set since.
+    {
+      const keep = (await db.doc('sanad_config/plans').get()).data();
+      const engAcc = structuredClone(DEFAULT_SANAD_PLANS);
+      engAcc.plans = engAcc.plans.filter(p => p.track === 'engineering' || p.track === 'accounting');
+      engAcc.plans.forEach(p => { if (p.track === 'accounting') p.priceEgp = p.returning ? 750 : 990; });
+      await db.doc('sanad_config/plans').set(engAcc);
+      const view = await readSanadPlans(db);
+      assert.deepEqual(view.plans.filter(p => p.track === 'sales').map(p => [p.priceEgp, p.active]), [[990, true], [750, true]]);
+      view.plans.find(p => p.id === 'sanad_sales_30d')!.priceEgp = 1200;
+      const by = `${prefix}-inherit`;
+      assert.equal((await saveSanadPlans(db, view, { by, nowMs: ++clock })).ok, true);
+      assert.equal(((await db.doc('sanad_config/plans').get()).data()!.plans as unknown[]).length, view.plans.length, 'inherited plans are stored');
+      const oldTab = await saveSanadPlans(db, engAcc, { by, nowMs: ++clock });
+      assert.equal(oldTab.ok, false);
+      assert.ok(!oldTab.ok && oldTab.errors.some(e => e.includes('sanad_sales_30d') && e.includes('cannot be deleted')), JSON.stringify(oldTab));
+      assert.equal((await readSanadPlans(db)).plans.find(p => p.id === 'sanad_sales_30d')!.priceEgp, 1200, 'refused save leaves the staff price');
+      await db.doc('sanad_config/plans').set(keep!);
+    }
 
     const r = await request();
     const wait = { convId: r.convId, track: 'engineering' as const, gatewayConversationId: r.gateway!.conversationId,

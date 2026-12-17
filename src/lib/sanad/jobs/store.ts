@@ -28,6 +28,7 @@ import { normalizeKeyText } from './fingerprint';
 import { unionRequirements } from './requirements-extract';
 import { readSanadHolidays } from '../alloc/config';
 import type { SanadSeniority } from './roles';
+import { roleSpecializations } from './specializations';
 import { SANAD_SKILL_IDS, type JobRequirements, type SanadSkillId } from './vocab';
 import { planEmployerLedgerMerge } from '../alloc/merge';
 
@@ -272,7 +273,10 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
   // An inbox-keyed post (no name, no website) is its own vacancy per distinct text: two clients advertised
   // through one agency inbox must not merge (B3-R1). An identical re-post still merges.
   const inboxKeyed = !posting.employerNameKey && !posting.employerDomain;
-  const roleKey = (posting.roleId ?? `t:${h(normalizeKeyText(posting.title), 12)}`) + (inboxKeyed ? `|txt:${posting.textKey}` : '');
+  // Only the newer tracks' languages/stacks split a vacancy; engineering/accounting vacancy ids never move.
+  const ids = roleSpecializations(posting.title, posting.roleId);
+  const roleKey = (posting.roleId ?? `t:${h(normalizeKeyText(posting.title), 12)}`) + (inboxKeyed ? `|txt:${posting.textKey}` : '')
+    + (ids.length ? `|sp:${ids.join(',')}` : '');
   const placeKey = posting.place.conflict ? 'conflict'
     : posting.place.governorate ?? posting.place.metro ?? (posting.place.nonEgypt ? 'non_eg' : 'unknown');
 

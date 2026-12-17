@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { normalizeText } from '../funnel/arabic';
 import { GOVERNORATE_ALIASES, GOVERNORATE_IDS, resolvePlace } from '../sanad/jobs/places';
 import { extractCertificateMentions, extractJobRequirements, extractSkills, mapNationality, mergeParsedRequirements, unionRequirements } from '../sanad/jobs/requirements-extract';
-import { JobRequirementsSchema, REQUIREMENTS_EXTRACT_VERSION, SANAD_CERTIFICATE_IDS, SANAD_SKILL_IDS, type JobRequirements } from '../sanad/jobs/vocab';
+import { JobRequirementsSchema, REQUIREMENTS_EXTRACT_VERSION, SANAD_CERTIFICATE_IDS, SANAD_TEXT_SKILL_IDS, type JobRequirements } from '../sanad/jobs/vocab';
 import { aggregateMembers, type VacancyMember } from '../sanad/jobs/store';
 import { matchJobFromVacancy } from '../sanad/match/job';
 import { DEFAULT_MATCH_POLICY } from '../sanad/match/policy';
@@ -523,7 +523,7 @@ async function main() {
     ['HAP software DIALux EVO solid works air conditioning fire alarm SCADA', ['carrier_hap', 'dialux', 'solidworks', 'hvac', 'fire_fighting', 'plc']],
   ];
   for (const [text, want] of skills) assert.deepEqual(extractSkills(text), want, text);
-  assert.deepEqual(extractSkills(skills.map(([s]) => s).join('\n')), [...SANAD_SKILL_IDS]);
+  assert.deepEqual(extractSkills(skills.map(([s]) => s).join('\n')), [...SANAD_TEXT_SKILL_IDS]);
   assert.deepEqual(extractCertificateMentions('CMA CPA ACCA CIA CFA Dip IFR PMP LEED AP نقابة المهندسين رخصة قيادة يمتلك سيارة'), [...SANAD_CERTIFICATE_IDS]);
   assert.deepEqual(extractCertificateMentions('ACCA Careers, ACCA global, ACCA jobs'), []);
   assert.deepEqual(extractCertificateMentions('preferred CPA and CMA. CPA'), ['cma', 'cpa']);

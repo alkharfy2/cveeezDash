@@ -1,6 +1,7 @@
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import type { SanadTrack, Subscription } from './types';
 import { readSanadPlans } from './config';
+import { SANAD_TRACK_IDS } from '../tracks';
 import { appendFreePeriod, guarantee2DueAt, guaranteePeriod } from './subscription';
 
 export const SANAD_SUBSCRIPTIONS_COLLECTION = 'sanad_subscriptions';
@@ -22,9 +23,9 @@ export function heldSeats(raw: unknown): number {
 export async function seatUsage(db: Firestore): Promise<Record<SanadTrack, { held: number; cap: number | null }>> {
   return db.runTransaction(async tx => {
     const config = await readSanadPlans(db, tx);
-    const [eng, acc] = await tx.getAll(db.doc('sanad_seats/engineering'), db.doc('sanad_seats/accounting'));
-    return { engineering: { held: heldSeats(eng.data()?.held), cap: config.seats.engineering },
-      accounting: { held: heldSeats(acc.data()?.held), cap: config.seats.accounting } };
+    const docs = await tx.getAll(...SANAD_TRACK_IDS.map(track => db.collection(SANAD_SEATS_COLLECTION).doc(track)));
+    return Object.fromEntries(SANAD_TRACK_IDS.map((track, i) => [track,
+      { held: heldSeats(docs[i].data()?.held), cap: config.seats[track] }])) as Record<SanadTrack, { held: number; cap: number | null }>;
   });
 }
 export interface WaitlistEntry {
