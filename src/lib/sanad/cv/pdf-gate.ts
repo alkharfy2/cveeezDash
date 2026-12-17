@@ -75,7 +75,9 @@ export function matchPdfJsText(rawPages: readonly PdfTextPage[],
   const candidatesFor = (text: string): Occurrence[] => {
     const needle = words(text), found: Occurrence[] = [];
     if (!needle.length) return [{ids: [], score: 0}];
-    const sequences = hasScriptBoundary(text) ? [normal, ...visualLines]
+    // A mixed Arabic/Latin paragraph that wraps (a customer summary with «Excel وSAP») is visual on every line:
+    // its lines read in order only after each line's runs are reversed (2026-12-17, prod Chromium).
+    const sequences = hasScriptBoundary(text) ? [normal, ...visualLines, visualLines.flat()]
       : [normal, ...visualLines, visualLines.flat(), reversed, ...pages.flatMap(tokens => /\p{Script=Latin}/u.test(text) ? [] : [[...tokens].reverse()])];
     const needles = [needle, ...yearConnectorAlternatives(text).map(words)];
     if (!/\p{L}/u.test(text)) {

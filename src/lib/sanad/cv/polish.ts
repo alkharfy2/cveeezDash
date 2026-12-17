@@ -90,7 +90,6 @@ const PROBLEMS: Record<string, string> = {
   negation_flip: 'Keep the negation immediately before the same object.',
   lost_qualifier: 'Keep the qualification status from the source.',
   wrong_employer: 'Use the employer from the same job as the title.',
-  unverified_source: 'Use only verified source clauses.',
   uncovered_number: 'a number that is not written in the cited clauses (copy numbers exactly)',
   uncovered_date: 'a date that is not written in the cited clauses', number_word: 'a number written as a word',
   uncovered_name: 'a name, acronym or capitalised word that is not in the cited clauses',
@@ -105,6 +104,7 @@ const PROBLEMS: Record<string, string> = {
   new_negation: 'added a negation', headline_new_word: 'a headline word not in the customer’s titles/field/certificates',
   headline_source: 'headline must cite only title, degree field or certificate clauses', duration_twice: 'years written twice',
   duration_echo: 'repeated the words after {duration}', instruction: 'brackets or instructions', unsafe_text: 'unusual characters',
+  repeated_phrase: 'repeats a phrase from an earlier summary sentence: say something new from the clauses, or nothing',
   latin_in_arabic: 'Latin letters in an Arabic headline or summary: use Arabic words only and leave tool and certificate names out (they have their own sections)',
 };
 
@@ -191,21 +191,30 @@ export function durationPhrase(years: number | null, lang: 'ar' | 'en'): string 
 const GLUED_PLACEHOLDER = /[^\s\p{P}]\{duration\}|\{duration\}[\p{L}\p{N}]/u;
 // «بخبرة تمتد {duration}»: Arabic already said «خبرة» just before the years (Dec 17 simulation printed it twice).
 const AR_EXPERIENCE_BEFORE = /خبر[ةه](?:\s+\S+){0,2}\s+$/u;
+// «{duration} of civil engineering experience»: English says «experience» just after the years (Dec 17 real-CV run
+// printed «5 years of experience of civil engineering experience»).
+const EN_EXPERIENCE_AFTER = /^\s+(?:of|in)\s+(?:\S+\s+){0,3}experience\b/iu;
+const shortDuration = (phrase: string) => phrase.replace(/ خبرة$| of experience$/u, '');
 /** Fill {duration} and drop the words a model often repeats around it («{duration} of experience», «بخبرة … {duration}»). */
 export function fillDuration(text: string, phrase: string | null): string {
   if (!phrase || !text.includes('{duration}') || GLUED_PLACEHOLDER.test(text)) return text;
   const echo = phrase.includes('experience') ? /\{duration\}(?:\s+of)?\s+(?:professional\s+)?experience\b/giu : /\{duration\}\s+(?:من\s+)?(?:ال)?خبر[ةه]/gu;
   text = text.replace(echo, '{duration}');
-  if (AR_EXPERIENCE_BEFORE.test(text.slice(0, text.indexOf('{duration}')))) phrase = phrase.replace(/ خبرة$/u, '');
+  const at = text.indexOf('{duration}');
+  if (AR_EXPERIENCE_BEFORE.test(text.slice(0, at)) || EN_EXPERIENCE_AFTER.test(text.slice(at + '{duration}'.length)))
+    phrase = shortDuration(phrase);
   return text.replace('{duration}', phrase);
 }
-/** The years phrase as a line writes it: the full phrase, or in Arabic its short form right after «خبرة». */
+/** The years phrase as a line writes it: the full phrase, or its short form right after «خبرة» / before «… experience». */
 function durationIn(text: string, years: number | null | undefined, lang: 'ar' | 'en'): string | null {
   const phrase = durationPhrase(years ?? null, lang);
   if (!phrase) return null;
   if (text.includes(phrase)) return phrase;
-  const short = phrase.replace(/ خبرة$/u, ''), at = text.indexOf(short);
-  return short !== phrase && at >= 0 && AR_EXPERIENCE_BEFORE.test(text.slice(0, at)) ? short : null;
+  const short = shortDuration(phrase);
+  if (short === phrase) return null;
+  for (let at = text.indexOf(short); at >= 0; at = text.indexOf(short, at + 1))
+    if (lang === 'ar' ? AR_EXPERIENCE_BEFORE.test(text.slice(0, at)) : EN_EXPERIENCE_AFTER.test(text.slice(at + short.length))) return short;
+  return null;
 }
 
 /** Name-like Latin tokens: acronyms, tokens with digits or inner capitals, and capitalised words that do not
@@ -301,7 +310,6 @@ export function validatePolishLine(master: MasterCv, piece: PolishLine, opts: {
       const clause = byId.get(id);
       if (!clause || opts.scope && !opts.scope.has(id)) v.add('cite_out_of_scope'); else cited.push(clause);
     }
-    if (cited.some(c => c.verbatim === false)) v.add('unverified_source');
     if (cited.some(c => /^(?:edu|cert)_/u.test(c.kind) && QUALIFIER.test(normalizeVerbatim(c.text)))
       && !QUALIFIER.test(normalizeVerbatim(text))) v.add('lost_qualifier');
     if (kind !== 'bullet' && wrongEmployer(master, byId, text)) v.add('wrong_employer');
@@ -417,6 +425,12 @@ export function checkPolishDraft(master: MasterCv, raw: PolishRaw, years: number
     const line = { text: fillDuration(piece.text, phrase), cites: piece.cites };
     slots.push({ key: `s${i}`, kind: 'summary', line, codes: validatePolishLine(master, line, { kind: 'summary', lang, years, durationUsed }) });
   });
+  // Dec 17 real CV: two summary sentences both said «ماجستير في التسويق وإدارة المشروعات». A sentence repeating four
+  // words in a row from an earlier accepted one goes to repair (and is dropped if it still repeats).
+  const summaries = slots.filter(x => x.kind === 'summary');
+  summaries.forEach((x, i) => {
+    if (summaries.slice(0, i).some(prev => !prev.codes.length && sharedRun(prev.line.text, x.line.text) >= 4)) x.codes.push('repeated_phrase');
+  });
   const recency = experienceRecency(master.sections);
   for (const x of master.sections.experiences) {
     const out = raw.experiences.find(e => e.id === x.id);
@@ -428,6 +442,18 @@ export function checkPolishDraft(master: MasterCv, raw: PolishRaw, years: number
     for (const slot of losingFacts(master, x.bullets, mine, new Set(mine.filter(slot => slot.codes.length)))) slot.codes.push('lost_fact');
   }
   return slots;
+}
+
+/** Longest run of consecutive words two lines share (normalized). */
+function sharedRun(a: string, b: string): number {
+  const x = normalizeVerbatim(a).split(' ').filter(Boolean), y = normalizeVerbatim(b).split(' ').filter(Boolean);
+  let best = 0;
+  for (let i = 0; i < x.length; i++) for (let j = 0; j < y.length; j++) {
+    let n = 0;
+    while (i + n < x.length && j + n < y.length && x[i + n] === y[j + n]) n++;
+    best = Math.max(best, n);
+  }
+  return best;
 }
 
 /** Several lines may split an achievement. Only the lines citing this particular bullet count. */
@@ -485,17 +511,15 @@ export function applyPolishSlots(master: MasterCv, slots: Slot[], report: Polish
     serial++; next.clauses.push(clause); made.set(clause.id, slot); return clause;
   };
   for (const slot of slots) note(slot.codes);
-  // An alternate set of cites must not silently remove the customer's review warning either.
-  const unverified = new Set(master.clauses.filter(c => c.verbatim === false).map(c => c.id));
   const headline = slots.find(x => x.kind === 'headline' && !x.codes.length);
   const current = s.headline ? master.clauses.find(c => c.id === s.headline)?.text ?? '' : '';
-  if (headline && !unverified.has(s.headline ?? '') && normalizeVerbatim(headline.line.text) !== normalizeVerbatim(current)) {
+  if (headline && normalizeVerbatim(headline.line.text) !== normalizeVerbatim(current)) {
     const clause = fresh('headline', headline);
     if (clause) { s.headline = clause.id; report.headline = true; }
   }
   // Summary: 3–4 checked sentences replace the old summary (often an "Objective"); fewer than 2 keep it.
   const summary = slots.filter(x => x.kind === 'summary' && !x.codes.length);
-  if (!s.summary.some(id => unverified.has(id)) && (summary.length >= 2 || summary.length && !s.summary.length)) {
+  if (summary.length >= 2 || summary.length && !s.summary.length) {
     const ids = summary.flatMap(x => fresh('summary', x)?.id ?? []);
     if (ids.length === summary.length) { s.summary = ids; report.summary = ids.length; }
   }
@@ -533,6 +557,9 @@ export function applyPolishSlots(master: MasterCv, slots: Slot[], report: Polish
     if (!slot) continue;
     const cites = [...new Set(slot.line.cites)].filter(id => before.has(id));
     const job = master.sections.experiences.find(x => x.id === slot.jobId);
+    // #16: a line built from text the extraction could not find word for word in the customer's file keeps that
+    // flag, so the master keeps its «review carefully» warning (finishMaster counts polished clauses flagged false).
+    if (cites.some(id => before.get(id)?.verbatim === false)) clause.verbatim = false;
     clause.basis = { cites: cites.filter(id => used.has(id)), evidence: gone(cites),
       restore: clause.kind === 'headline' ? gone([master.sections.headline]) : clause.kind === 'summary' ? gone(master.sections.summary)
         : gone(cites.filter(id => job?.bullets.includes(id))),
@@ -662,7 +689,8 @@ export function refreshPolishedLines(master: MasterCv, edits: { id: string; befo
       for (const e of edits) if (cites.includes(e.id) && !contains(text, e.after)) text = replaceCorrectionOccurrences(text, e.before, e.after);
       if (text !== c.text) codes = check(text);
     }
-    const kept = codes.length ? null : text === c.text ? c : makeClause(c.id, c.kind, text, 'sanad_polished', () => null);
+    const kept = codes.length ? null : text === c.text ? c
+      : makeClause(c.id, c.kind, text, 'sanad_polished', () => c.verbatim === false ? false : null);
     if (kept) {
       kept.basis = { ...basis, cites };
       if (kept !== c) { master.clauses[master.clauses.indexOf(c)] = kept; changes.push(`${c.text} → ${kept.text}`); }

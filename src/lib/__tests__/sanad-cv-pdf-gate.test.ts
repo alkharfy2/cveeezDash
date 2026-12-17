@@ -46,6 +46,18 @@ async function main() {
   assert.deepEqual(matchRuns(['Power BI sqlو مدختسي تانايب للحم']).missing, [mixed], 'Latin blocks cannot trade places');
   assert.deepEqual(matchPdfJsText([[runs.slice(0, 3).map(str => ({ str })), runs.slice(3).map(str => ({ str }))]],
     { strings: [mixed], labels: [] }).missing, [mixed], 'script reconstruction cannot borrow from another line');
+  // 2026-12-17 prod Chromium: a customer summary with «Excel وSAP» that wraps is visual on BOTH lines; read in
+  // order once each line's runs are reversed. Reordered lines/words or a lost word still fail.
+  const wrappedSummary = 'محاسب يعمل على Excel وSAP، ومهتم بتطوير التقارير الشهرية.';
+  const visualWrap = ['ريوطتب متهمو ،SAPو Excel ىلع لمعي بساحم', '.ةيرهشلا ريراقتلا'];
+  const matchWrap = (lines: string[]) => matchPdfJsText([lines.map(str => [{ str }])], { strings: [wrappedSummary], labels: [] });
+  assert.deepEqual(matchWrap(visualWrap).missing, []); assert.deepEqual(matchWrap(visualWrap).extra, []);
+  for (const altered of [
+    [...visualWrap].reverse(), // lines out of order
+    ['ريوطتب متهمو ،Excelو SAP ىلع لمعي بساحم', visualWrap[1]], // Latin words swapped
+    ['ريوطتب متهمو ،SAPو Excel لمعي ىلع بساحم', visualWrap[1]], // Arabic words swapped
+    [visualWrap[0], 'ريراقتلا'], // word lost on the second line
+  ]) assert.deepEqual(matchWrap(altered).missing, [wrappedSummary], JSON.stringify(altered));
   for (const [expected, visual] of [['وExcel', 'Excelو'], ['بـPython', 'Pythonب'], ['والـCRM', 'CRMلاو']]) {
     assert.deepEqual(matchRuns([visual, ' مدختسي'], `يستخدم ${expected}`).missing, []);
   }
