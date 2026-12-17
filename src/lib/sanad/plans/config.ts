@@ -31,7 +31,7 @@ const schema = z.object({
   updatedBy: z.string().nullable(), updatedAtMs: z.number().finite().nonnegative().nullable(),
 });
 export type PlansValidation = { ok: true; config: SanadPlansConfig } | { ok: false; errors: string[] };
-/** Owner decision Dec 17, 2026 (DECISIONS #111, 4-ب): the new tracks sell at the accounting price. A track
+/** Owner decision Dec 17, 2026 (DECISIONS #112, 4-ب): the new tracks sell at the accounting price. A track
  * with no plan of its own yet gets its default plans (ids, labels) priced AND switched on/off like the 30-day
  * accounting plan of the same kind (new / returning) — the active priced one first. Once staff save
  * «باقات سند» the plans are stored and stand alone. */

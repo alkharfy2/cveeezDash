@@ -48,7 +48,7 @@ export function masterFromRaw(raw: MasterRaw, source: MasterCv['source'], source
   const experiences = raw.experiences.filter(x => x.title.trim()).slice(0, 12).map((x, i) => ({
     id: `x${i + 1}`, title: add('exp_title', x.title, [x.company, x.dates])!, company: add('exp_company', x.company),
     location: add('exp_location', x.location), dates: add('exp_dates', x.dates), start: null, end: null,
-    bullets: list('exp_bullet', x.bullets, 12),
+    bullets: list('exp_bullet', x.bullets, 20),
   }));
   const education = raw.education.filter(x => [x.degree, x.field, x.institution, x.dates, ...x.notes].some(v => v?.trim()))
     .slice(0, 6).map((x, i) => ({ id: `e${i + 1}`, degree: add('edu_degree', x.degree, [x.field, x.institution, x.dates]), field: add('edu_field', x.field),

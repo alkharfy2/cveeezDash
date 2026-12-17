@@ -2,10 +2,11 @@ import type { MasterCv } from './types';
 import { experienceRecency } from './tailor-code';
 import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
 import { numberWords } from './suggest';
+import { linkedinUrl } from './linkedin';
 
 export const INTERVIEW_CAP = 10;
 export type GapKind = 'contact' | 'headline' | 'dates' | 'tasks' | 'education' | 'graduation_project'
-  | 'training' | 'courses' | 'languages' | 'skills' | 'projects' | 'summary' | 'name';
+  | 'training' | 'courses' | 'languages' | 'skills' | 'projects' | 'summary' | 'name' | 'linkedin';
 export interface MasterGap { kind: GapKind; itemId?: string; label?: string; suggestion?: boolean }
 export interface GapContext { years: number | null; freshGrad: boolean }
 export const gapKey = (gap: MasterGap): string => `${gap.kind}:${gap.itemId ?? (gap.kind === 'contact' ? gap.label : '') ?? ''}${gap.suggestion ? ':suggestion' : ''}`;
@@ -41,6 +42,9 @@ export function masterGaps(master: MasterCv, context: GapContext): MasterGap[] {
   const engineer = master.clauses.some(c => ['headline', 'exp_title', 'edu_field', 'edu_degree'].includes(c.kind)
     && /engineer|engineering|مهندس|هندس/iu.test(c.text));
   if (!fresh && engineer && !s.projects.length) gaps.push({ kind: 'projects' });
+  // #108: employers look the candidate up; a CV without a LinkedIn link asks for one (skippable).
+  if (s.contact.links.length < 4 && !s.contact.links.some(id => linkedinUrl(master.clauses.find(c => c.id === id)?.text ?? '')))
+    gaps.push({ kind: 'linkedin' });
   if (!s.summary.length) gaps.push({ kind: 'summary', suggestion: true });
   else if (context.years !== null && Number.isFinite(context.years) && context.years >= 1
     && !s.summary.some(id => summaryHasDuration(master.clauses.find(c => c.id === id)?.text ?? '', context.years!)))
@@ -58,6 +62,6 @@ export function interviewInstruction(gap: MasterGap): string {
   const sections: Record<GapKind, string> = { contact: 'contact.email / contact.phone', headline: 'headline',
     dates: `experiences.${gap.itemId}.dates`, tasks: `experiences.${gap.itemId}.bullets`, education: 'education',
     graduation_project: 'projects', training: 'experiences', courses: 'courses / certifications',
-    languages: 'languages', skills: 'skills', projects: 'projects', summary: 'summary', name: 'name' };
+    languages: 'languages', skills: 'skills', projects: 'projects', summary: 'summary', name: 'name', linkedin: 'contact.links' };
   return `SANAD_INTERVIEW add only to ${sections[gap.kind]}`;
 }

@@ -279,7 +279,7 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   adm_data_entry: { id: 'adm_data_entry', track: 'hr_admin', queryEn: 'data entry',
     aliases: ['data entry', 'data entry specialist', 'data entry clerk', 'data entry operator', 'typist',
       'مدخل بيانات', 'ادخال بيانات', 'داتا انتري'] },
-  // Owner Dec 17 (DECISIONS #110, 7-ب): a project/product manager title with no field of its own is administration.
+  // Owner Dec 17 (DECISIONS #111, 7-ب): a project/product manager title with no field of its own is administration.
   // A field wins first: IT/software → tech_pm, sales/marketing/supply chain → theirs, construction/site → not served.
   adm_project: { id: 'adm_project', track: 'hr_admin', queryEn: 'project manager',
     aliases: ['project manager', 'projects manager', 'product manager', 'program manager', 'programme manager',
@@ -381,7 +381,7 @@ const titleWords = (title: string) => words(stripContacts(title));
 const NON_ENGINEER_WORDS = ['technician', 'technicians', 'foreman', 'foremen', 'operator', 'operators', 'draftsman',
   'draftsmen', 'draughtsman', 'draughtsmen', 'فني', 'فنيين', 'فنيون', 'فورمان', 'مشغل', 'مشغلين', 'رسام', 'رسامين'];
 const NON_ENGINEER = phrasesRe(NON_ENGINEER_WORDS);
-// Drivers, workers and technicians are not served (#110): a function or tech role reaches such a title only through
+// Drivers, workers and technicians are not served (#111): a function or tech role reaches such a title only through
 // an alias that itself names the trade («IT Technician», «Data Entry Operator», «فني كمبيوتر»).
 const BLUE_COLLAR = phrasesRe([...NON_ENGINEER_WORDS, 'driver', 'drivers', 'سائق', 'سائقين', 'سواق', 'سواقين',
   'worker', 'workers', 'عامل', 'عمال', 'labor', 'labour', 'laborer', 'labourer', 'laborers', 'labourers',

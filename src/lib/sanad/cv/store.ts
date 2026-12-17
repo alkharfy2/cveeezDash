@@ -20,7 +20,7 @@ export interface MasterDoc {
   /** Replaced PDFs remain owned until approval and successful cleanup. */
   cleanupFileIds?: string[];
   /** Last 20 versions; no old customer text is duplicated here. */
-  history: { version: number; hash: string; atMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved' }[];
+  history: { version: number; hash: string; atMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved' | 'sanad_polished'; hadPdf?: true }[];
   createdAtMs: number; updatedAtMs: number;
 }
 type StoreResult = { ok: true; doc: MasterDoc } | { ok: false;
@@ -42,7 +42,7 @@ export async function readMaster(db: Firestore, convId: string): Promise<MasterD
 }
 /** expectedVersion 0/null means absent. Both the stored fence and the proposed next version are checked. */
 export async function saveMasterVersion(db: Firestore, convId: string, subjectId: string, input: MasterCv,
-  opts: { expectedVersion: number | null; nowMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved'; inboundId?: string; profileSourceId?: string; interviewDraft?: boolean }): Promise<StoreResult> {
+  opts: { expectedVersion: number | null; nowMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved' | 'sanad_polished'; inboundId?: string; profileSourceId?: string; interviewDraft?: boolean }): Promise<StoreResult> {
   const master = structuredClone(input), expected = opts.expectedVersion ?? 0;
   if (!validSubjectKey(subjectId)) return { ok: false, error: 'invalid_master' };
   const target = ref(db, convId);
@@ -59,9 +59,14 @@ export async function saveMasterVersion(db: Firestore, convId: string, subjectId
     if (validateMaster(master).length || master.version !== expected + 1) return { ok: false, error: 'invalid_master' };
     if ((old?.current.version ?? 0) !== expected) return { ok: false, error: 'conflict' };
     const profileSourceId = opts.origin === 'extracted' ? opts.profileSourceId : old?.profileSourceId;
-    const doc: MasterDoc = { convId, subjectId, ...(profileSourceId ? { profileSourceId } : {}), sourceInboundId: opts.inboundId ?? null, current: master, status: opts.interviewDraft ? 'awaiting_approval' : 'draft', ...(opts.interviewDraft ? { interviewDraft: true } : {}), approval: null, pdf: null, answers: old?.answers ?? {},
+    // A polish can land between saving an interview answer and committing the inbound turn.
+    const sourceInboundId = opts.inboundId ?? (opts.origin === 'sanad_polished' ? old?.sourceInboundId ?? null : null);
+    // Fixture and pre-history docs carry no history array (CI sanad-emu-review).
+    const history = (old?.history ?? []).map(h => old!.pdf && h.version === old!.current.version ? { ...h, hadPdf: true as const } : h);
+    const doc: MasterDoc = { convId, subjectId, ...(profileSourceId ? { profileSourceId } : {}), sourceInboundId, current: master,
+      status: opts.interviewDraft ? 'awaiting_approval' : 'draft', ...(opts.interviewDraft ? { interviewDraft: true } : {}), approval: null, pdf: null, answers: old?.answers ?? {},
       cleanupFileIds: [...new Set([...(old?.cleanupFileIds ?? []), ...(old?.pdf ? [old.pdf.fileId] : [])])],
-      history: [...(old?.history ?? []), { version: master.version, hash: master.hash, atMs: opts.nowMs,
+      history: [...history, { version: master.version, hash: master.hash, atMs: opts.nowMs,
         origin: opts.origin }].slice(-20),
       createdAtMs: old?.createdAtMs ?? opts.nowMs, updatedAtMs: opts.nowMs };
     tx.set(target, doc); return { ok: true, doc };

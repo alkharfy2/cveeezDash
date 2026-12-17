@@ -1,4 +1,4 @@
-import type { MasterCv } from '../cv/types';
+import { withoutBasis, type MasterCv } from '../cv/types';
 import { clauseSlots } from '../cv/structure';
 import { EDIT_FAILED, MASTER_EDIT_ASK, MASTER_ADD_GUIDES } from '../funnel/copy';
 import type { OutboundReply } from '../funnel/types';
@@ -12,7 +12,7 @@ export interface CorrectionObservation {
 export function sectionSnapshot(master: MasterCv, section: Section): string {
   const ids = new Set(clauseSlots(structuredClone(master.sections))
     .filter(s => s.section.split('.')[0] === section).flatMap(s => s.ids));
-  return JSON.stringify({ structure: master.sections[section], clauses: master.clauses.filter(c => ids.has(c.id)) });
+  return JSON.stringify({ structure: master.sections[section], clauses: master.clauses.filter(c => ids.has(c.id)).map(withoutBasis) });
 }
 function sectionText(master: MasterCv, section: Section): string {
   return clauseSlots(structuredClone(master.sections)).filter(s => s.section.split('.')[0] === section)

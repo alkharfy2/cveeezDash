@@ -10,7 +10,7 @@ function schema(raw: boolean) {
     isCv: z.boolean(), name: nullable(120), headline: nullable(), summary: list(text(400), 6),
     contact: z.object({ email: nullable(), phone: nullable(), location: nullable(), links: list(text(), 4) }).strict(),
     experiences: list(z.object({ title: text(), company: nullable(), location: nullable(), dates: nullable(),
-      bullets: list(text(400), 12) }).strict(), 12),
+      bullets: list(text(400), 20) }).strict(), 12),
     education: list(z.object({ degree: nullable(), field: nullable(), institution: nullable(), dates: nullable(),
       notes: list(text(), 4) }).strict(), 6),
     certifications: list(z.object({ name: text(), issuer: nullable(), date: nullable() }).strict(), 20),

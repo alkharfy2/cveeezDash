@@ -100,7 +100,7 @@ export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 30
     // Round start = when the vacancy record was created (not the publication date, which can be older).
     const created = v.createdAt?.toMillis?.() ?? v.lastSeenMs;
     const unit: Unit = {
-      // A German and a French call-center vacancy of one employer are two units of supply (#115).
+      // A German and a French call-center vacancy of one employer are two units of supply (#116).
       key: `${canonical(owner)}|${roleId}|${v.governorate ?? v.metro}|${v.titleSeniority ?? 'any'}|${roleSpecializations(String(v.title ?? ''), roleId).join(',')}`,
       roleId, metro: v.metro ?? null, governorate: v.governorate ?? null, seniority: v.seniority ?? 'unspecified',
       earliestMs: earliest, firstMs: created, email: Boolean(v.eligibleEmail), kit: Boolean(v.eligibleKit),

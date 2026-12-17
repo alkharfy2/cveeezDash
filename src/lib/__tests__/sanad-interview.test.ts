@@ -86,7 +86,7 @@ async function main() {
   for (const years of [null, 0, 0.5, NaN, Infinity]) assert(!masterGaps(yearsMaster, { ...yearsContext, years }).some(g => g.label === 'years'));
   const yearsProjects = structuredClone(yearsMaster), oldProjects = new Set(yearsProjects.sections.projects.flatMap(p => [p.name, p.description]));
   yearsProjects.sections.projects = []; yearsProjects.clauses = yearsProjects.clauses.filter(c => !oldProjects.has(c.id)); finishMaster(yearsProjects);
-  assert.deepEqual(masterGaps(yearsProjects, yearsContext).slice(-2).map(g => g.kind), ['projects', 'summary']);
+  assert.deepEqual(masterGaps(yearsProjects, yearsContext).slice(-3).map(g => g.kind), ['projects', 'linkedin', 'summary']);
   assert.equal(new Set(masterGaps(yearsProjects, yearsContext).map(gapKey)).size, masterGaps(yearsProjects, yearsContext).length);
   const yearsLines = ['Civil engineer with 6 years of experience', 'Supervise site work', 'Prepare progress reports'];
   assert(validateSuggestion(yearsMaster, yearsGap, yearsLines, 6));
@@ -336,7 +336,7 @@ async function main() {
     const mapping = masterToCvV2(mappedMaster, { lang, years: 4 });
     const blocks = mapping.document.blocks;
     assert.deepEqual(blocks.map(b => b.id === 'master-skills' ? 'skills' : b.id === 'master-languages' ? 'languages'
-      : b.id === 'master-links' ? 'links' : b.type),
+      : b.id === 'master-links' ? 'links' : b.id === 'master-courses' ? 'courses' : b.type),
     ['header', 'summary', 'experience', 'education', 'certifications', 'courses', 'skills', 'languages', 'projects',
       ...(mappedMaster.sections.contact.links.length ? ['links'] : [])]);
     assert(!blocks.some(b => b.type === 'languages'));
