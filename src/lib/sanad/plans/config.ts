@@ -32,22 +32,29 @@ const schema = z.object({
 });
 export type PlansValidation = { ok: true; config: SanadPlansConfig } | { ok: false; errors: string[] };
 /** Owner decision Dec 17, 2026 (DECISIONS #111, 4-ب): the new tracks sell at the accounting price. A track
- * with no plan of its own yet gets its default plans (ids, labels) priced like the active 30-day accounting
- * plan of the same kind (new / returning). Once staff save «باقات سند» the plans are stored and stand alone. */
+ * with no plan of its own yet gets its default plans (ids, labels) priced AND switched on/off like the 30-day
+ * accounting plan of the same kind (new / returning) — the active priced one first. Once staff save
+ * «باقات سند» the plans are stored and stand alone. */
 function withInheritedPlans(config: SanadPlansConfig): SanadPlansConfig {
   const missing = SANAD_TRACK_IDS.filter(track => track !== 'engineering' && track !== 'accounting'
     && !config.plans.some(p => p.track === track));
   if (!missing.length) return config;
-  const accounting = (returning: boolean) => config.plans.find(p => p.track === 'accounting' && p.active
-    && p.returning === returning && p.durationDays === 30 && p.priceEgp !== null);
+  const accounting = (returning: boolean) => {
+    const candidates = config.plans.filter(p => p.track === 'accounting' && p.returning === returning && p.durationDays === 30);
+    return candidates.find(p => p.active && p.priceEgp !== null) ?? candidates.find(p => p.active) ?? candidates[0];
+  };
   const inherited = DEFAULT_SANAD_PLANS.plans.filter(p => missing.includes(p.track) && !config.plans.some(c => c.id === p.id))
-    .map(p => ({ ...p, priceEgp: accounting(p.returning)?.priceEgp ?? p.priceEgp }));
+    .map(p => {
+      const source = accounting(p.returning);
+      return source ? { ...p, priceEgp: source.priceEgp, active: source.active } : { ...p };
+    });
   return { ...config, plans: [...config.plans, ...inherited] };
 }
-export function parseSanadPlansConfig(raw: unknown): PlansValidation {
+/** `inherit: false` returns exactly the stored/submitted plans — what a save writes and validates. */
+export function parseSanadPlansConfig(raw: unknown, opts: { inherit?: boolean } = {}): PlansValidation {
   try {
     const parsed = schema.safeParse(raw);
-    return parsed.success ? { ok: true, config: withInheritedPlans(parsed.data) } : {
+    return parsed.success ? { ok: true, config: opts.inherit === false ? parsed.data : withInheritedPlans(parsed.data) } : {
       ok: false, errors: parsed.error.issues.map(e => `${e.path.join('.')}: ${e.message}`),
     };
   } catch { return { ok: false, errors: ['Invalid plans config'] }; }
@@ -82,7 +89,10 @@ export function boundedPlansAuditBefore(raw: unknown): unknown {
     : { truncated: true, originalBytes: Buffer.byteLength(json, 'utf8'), jsonPrefix: json.slice(0, 8_000) };
 }
 export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: string; nowMs: number }): Promise<PlansValidation> {
-  const parsed = parseSanadPlansConfig(input);
+  // The input is written as-is: inheriting here would let an old dashboard tab (loaded before the new tracks)
+  // silently re-add them at the accounting price over a price staff set, or revive an archived plan. Instead the
+  // check below compares it with the INHERITED previous config, so omitting those plans is refused.
+  const parsed = parseSanadPlansConfig(input, { inherit: false });
   if (!parsed.ok) return parsed;
   if (!opts.by.trim() || !Number.isFinite(opts.nowMs) || opts.nowMs < 0) return { ok: false, errors: ['Invalid update metadata'] };
   const after = { ...parsed.config, updatedBy: opts.by, updatedAtMs: opts.nowMs };

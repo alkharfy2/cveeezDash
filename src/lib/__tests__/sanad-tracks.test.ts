@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { classifyRole, SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
 import { ROLE_LABEL_AR } from '../sanad/match/reasons';
 import { TANQEEB_ROLE_SLUGS, tanqeebListingUrls } from '../sanad/sources/tanqeeb';
+import { dailyListingSlice } from '../sanad/jobs/collect-tanqeeb';
+import { fairShareByTrack } from '../sanad/alloc/snapshot';
 import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr } from '../sanad/plans/config';
 import { guaranteeTypeFor, type SanadPlan } from '../sanad/plans/types';
 import { isSanadTrack, SANAD_TRACK_IDS, SANAD_TRACK_LABEL_AR, SANAD_TRACK_PLAN_PREFIX } from '../sanad/tracks';
@@ -156,6 +158,15 @@ const noAcc = structuredClone(stored) as { plans: { track: string; active: boole
 noAcc.plans.filter((p) => p.track === 'accounting').forEach((p) => { p.active = false; });
 const noAccParsed = parseSanadPlansConfig(noAcc);
 assert.ok(noAccParsed.ok && noAccParsed.config.plans.filter((p) => p.track === 'sales').every((p) => p.priceEgp === null));
+// A save writes exactly what was submitted (no inheritance) …
+const raw4 = parseSanadPlansConfig(prodLike, { inherit: false });
+assert.ok(raw4.ok && raw4.config.plans.length === prodLike.plans.length, 'inherit:false keeps the stored plans only');
+// … and accounting switched off (priced) switches the inherited plans off too, at its price.
+const accOff = structuredClone(prodLike) as unknown as { plans: { track: string; active: boolean }[] };
+accOff.plans.filter((p) => p.track === 'accounting').forEach((p) => { p.active = false; });
+const accOffParsed = parseSanadPlansConfig(accOff);
+assert.ok(accOffParsed.ok);
+if (accOffParsed.ok) assert.deepEqual(accOffParsed.config.plans.filter((p) => p.track === 'sales').map((p) => [p.priceEgp, p.active]), [[990, false], [750, false]]);
 assert.equal(guaranteeTypeFor('engineering'), 'email_sends');
 for (const track of SANAD_TRACK_IDS) if (track !== 'engineering') assert.equal(guaranteeTypeFor(track), 'kits_or_sends', track);
 console.log('✓ tracks: old plans config parses; new tracks default to seats 20 / target 30 at the accounting price');
@@ -170,4 +181,24 @@ for (const id of SANAD_ROLE_IDS) {
   const isCore = ['engineering', 'accounting'].includes(SANAD_ROLES[id].track);
   assert.ok((isCore ? core : more).includes(enUrl(id)), `${id} listing in its wave`);
 }
-console.log('✓ tracks: Tanqeeb waves split core and new-track pages');
+// A wave longer than one run's page budget rotates by UTC day: two consecutive days read every page.
+const day = Date.UTC(2026, 11, 17, 5, 30);
+assert.ok(more.length > 40 && more.length <= 80, `more wave has ${more.length} pages`);
+const twoDays = new Set([...dailyListingSlice(more, 40, day), ...dailyListingSlice(more, 40, day + 86_400_000)]);
+assert.equal(twoDays.size, more.length, 'two consecutive days cover the whole second wave');
+assert.equal(dailyListingSlice(more, 40, day).length, 40);
+assert.deepEqual(dailyListingSlice(core, 40, day), core.slice(0, 40), 'a wave that fits is read whole, in order');
+assert.deepEqual(dailyListingSlice(more, 40, day), dailyListingSlice(more, 40, day + 3_600_000), 'same UTC day, same pages');
+console.log('✓ tracks: Tanqeeb waves split core and new-track pages; the long wave rotates daily');
+
+// ── Allocation: 250 fresher sales vacancies cannot push the only engineering one out of the 200 slots ──
+type Fair = { id: string; job: { track: import('../sanad/tracks').SanadTrack | null } };
+const busy: Fair[] = [...Array.from({ length: 250 }, (_, i) => ({ id: `s${i}`, job: { track: 'sales' as const } })),
+  { id: 'e0', job: { track: 'engineering' } }, { id: 'n0', job: { track: null } }];
+const fair = fairShareByTrack(busy, 200);
+assert.equal(fair.length, 200);
+assert.ok(fair.some(f => f.id === 'e0') && fair.some(f => f.id === 'n0'), 'every track keeps a slot');
+assert.deepEqual(fair.filter(f => f.job.track === 'sales').map(f => f.id), busy.slice(0, 198).map(f => f.id), 'each track keeps its own order');
+assert.deepEqual(fair.map(f => f.id), busy.filter(f => fair.includes(f)).map(f => f.id), 'the result keeps the input order');
+assert.deepEqual(fairShareByTrack(busy.slice(0, 5), 200), busy.slice(0, 5), 'under the cap nothing changes');
+console.log('✓ tracks: allocation shares its vacancy cap across tracks');

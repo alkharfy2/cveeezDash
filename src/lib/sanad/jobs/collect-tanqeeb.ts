@@ -17,6 +17,13 @@ import { postingRevalidations, type RevalidationPosting } from './revalidate';
 type Env = Record<string, string | undefined>;
 export const TANQEEB_USER_AGENT = 'Mozilla/5.0 (compatible; CveeezSanadBot/1.0; +https://sanad.cveeez.net)';
 export const tanqeebConfigured = (env: Env = process.env) => env.SANAD_TANQEEB_ENABLED === 'true';
+/** A wave longer than one run's page budget starts at a different place each UTC day (wrapping around), so the
+ * tail is read on the following days instead of never. A list that fits is read whole, in order. */
+export function dailyListingSlice<T>(urls: readonly T[], maxPages: number, nowMs: number): T[] {
+  if (urls.length <= maxPages) return urls.slice(0, Math.max(0, maxPages));
+  const start = (Math.floor(nowMs / 86_400_000) * maxPages) % urls.length;
+  return Array.from({ length: maxPages }, (_, i) => urls[(start + i) % urls.length]);
+}
 
 export interface TanqeebSummary {
   listingPages: number; cards: number; freshCards: number; alreadyStored: number; details: number;
@@ -106,7 +113,7 @@ export async function collectTanqeeb(deps: TanqeebCollectDeps): Promise<TanqeebS
     } catch { s.errors.push('revalidation:lookup_failed'); }
   }
   const cards = new Map<string, TanqeebCard>(), closedIds = new Set<string>();
-  for (const url of tanqeebListingUrls(wave).slice(0, maxPages)) {
+  for (const url of dailyListingSlice(tanqeebListingUrls(wave), maxPages, deps.nowMs)) {
     if (stopped) break;
     const html = await request(url, 'listing');
     if (html === null) continue;

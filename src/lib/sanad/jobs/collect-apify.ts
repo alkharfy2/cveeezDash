@@ -20,6 +20,14 @@ export const WUZZUF_QUERY_ROLE_IDS = [
   'sales_rep', 'cs_agent', 'cs_telesales', 'sales_real_estate', 'sales_medical_rep', 'tech_software', 'tech_data',
   'mkt_digital', 'hr_specialist', 'adm_office', 'scm_procurement', 'scm_warehouse',
 ] as const satisfies readonly SanadRoleId[];
+/** Today's Wuzzuf order: the engineering/accounting queries first, as listed; the newer tracks' queries start at
+ * a different one each UTC day, so a run that hits its deadline does not skip the same tail every day. */
+export function wuzzufQueryOrder(nowMs: number): SanadRoleId[] {
+  const original = WUZZUF_QUERY_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'engineering' || SANAD_ROLES[id].track === 'accounting');
+  const newer = WUZZUF_QUERY_ROLE_IDS.filter(id => !original.includes(id));
+  const start = newer.length ? Math.floor(nowMs / 86_400_000) % newer.length : 0;
+  return [...original, ...newer.slice(start), ...newer.slice(0, start)];
+}
 
 /** Bayt: every engineering and accounting role, then one broad search per newer track. Appended last so the
  * original roles keep the front of the batched run's item budget. */
@@ -96,7 +104,7 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
   // one run covers every role, so a run that hits the deadline still has the broadest source (2026-11-29).
   const queue: ApifyQuery[] = [
     { site: 'bayt', startUrls: baytStartUrls() },
-    ...WUZZUF_QUERY_ROLE_IDS.map(roleId => ({ site: 'wuzzuf' as const, roleId, query: SANAD_ROLES[roleId].queryEn })),
+    ...wuzzufQueryOrder(deps.nowMs).map(roleId => ({ site: 'wuzzuf' as const, roleId, query: SANAD_ROLES[roleId].queryEn })),
   ];
   const runId = randomUUID();
   let next = 0, stopped = false, currentToken = 0;

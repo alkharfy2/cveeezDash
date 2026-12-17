@@ -110,7 +110,8 @@ RUN=/opt/cveeez-dash/cron.sh
 # Free direct HTML supply; inert until SANAD_TANQEEB_ENABLED=true and the Sanad runtime allows it.
 0 7 * * 0-4  root $RUN /api/cron/sanad-tanqeeb-refresh
 # Second Tanqeeb wave: sales, customer service, tech, marketing, HR/admin, supply chain pages (own report + lock).
-45 7 * * 0-4  root $RUN /api/cron/sanad-tanqeeb-refresh?wave=more
+# 05:30 UTC (07:30 Cairo in winter, 08:30 in summer) so its vacancies land before the 08:45 Cairo allocation.
+30 5 * * 0-4  root $RUN /api/cron/sanad-tanqeeb-refresh?wave=more
 # Public Telegram image OCR; default OFF, shares the budgeted Sanad LLM ledger.
 30 7 * * 0-4  root $RUN /api/cron/sanad-telegram-ocr
 # F8: purge non-subscriber data ≤ 90 days after the last genuine message; «امسح بياناتي» at once.

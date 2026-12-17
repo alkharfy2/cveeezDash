@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { APIFY_SITES, apifyCost, baytItemToPosting, runApifyActor, wuzzufItemToPosting } from '../sanad/sources/apify';
-import { apifyCaps, apifyConfigured, baytStartUrls, collectApify, WUZZUF_QUERY_ROLE_IDS, type ApifyCollectDeps } from '../sanad/jobs/collect-apify';
+import { apifyCaps, apifyConfigured, baytStartUrls, collectApify, WUZZUF_QUERY_ROLE_IDS, wuzzufQueryOrder, type ApifyCollectDeps } from '../sanad/jobs/collect-apify';
 import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
 import { MAX_POST_CHARS } from '../sanad/jobs/parse';
 import { EMPTY_LEDGER, evaluateReserve, evaluateSettle, type BudgetCaps } from '../sanad/budget/ledger';
@@ -359,8 +359,18 @@ async function main() {
     'sales_rep', 'cs_agent', 'cs_telesales', 'sales_real_estate', 'sales_medical_rep', 'tech_software', 'tech_data', 'mkt_digital',
     'hr_specialist', 'adm_office', 'scm_procurement', 'scm_warehouse']);
   const wuzzufCalls = inputs.filter(i => i.site === 'wuzzuf');
-  assert.deepEqual(wuzzufCalls.map(c => c.input.query), WUZZUF_QUERY_ROLE_IDS.map(id => SANAD_ROLES[id].queryEn));
-  for (const [index, roleId] of WUZZUF_QUERY_ROLE_IDS.entries()) {
+  assert.deepEqual(wuzzufCalls.map(c => c.input.query), wuzzufQueryOrder(NOW).map(id => SANAD_ROLES[id].queryEn));
+  // The original fifteen always run first, in order; the newer tracks' queries rotate by UTC day and together
+  // are always the whole list.
+  const newerCount = WUZZUF_QUERY_ROLE_IDS.length - 15;
+  for (const day of [0, 1, 2, newerCount - 1, newerCount]) {
+    const order = wuzzufQueryOrder(NOW + day * 86_400_000);
+    assert.deepEqual(order.slice(0, 15), WUZZUF_QUERY_ROLE_IDS.slice(0, 15));
+    assert.deepEqual([...order].sort(), [...WUZZUF_QUERY_ROLE_IDS].sort());
+  }
+  assert.notEqual(wuzzufQueryOrder(NOW)[15], wuzzufQueryOrder(NOW + 86_400_000)[15], 'the first newer query changes daily');
+  assert.deepEqual(wuzzufQueryOrder(NOW), wuzzufQueryOrder(NOW + newerCount * 86_400_000), 'the rotation cycles');
+  for (const [index, roleId] of wuzzufQueryOrder(NOW).entries()) {
     assert.deepEqual(wuzzufCalls[index].input, { query: SANAD_ROLES[roleId].queryEn, country: 'EG',
       maxResults: 30, includeDetails: false });
     assert.deepEqual(s.perQuery.find(q => q.site === 'wuzzuf' && q.roleId === roleId), {
