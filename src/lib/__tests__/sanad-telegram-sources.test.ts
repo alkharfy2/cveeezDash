@@ -82,6 +82,8 @@ async function main() {
   assert(!keepTelegramMessage('إزاي تزود مبيعات شركتك\nنصايح للمديرين', 'general'), 'sales advice is not a vacancy');
   assert(keepTelegramMessage('مطلوب مندوب مبيعات\nالقاهرة', 'general'));
   assert(keepTelegramMessage('Sales Representative\nApply: jobs@example.com', 'general'));
+  assert(keepTelegramMessage('مطلوبة موظفة مبيعات بالقاهرة للتواصل 01012345678', 'general'), 'feminine form + phone');
+  assert(!keepTelegramMessage('تعلم كتابة CV لمندوب مبيعات', 'general'), 'a bare CV mention is no vacancy');
   assert(keepTelegramMessage('وظائف اليوم\n\nالقاهرة\nشركة كبيرة\nمطلوب محاسب', 'general'), 'fallback to whole post');
   assert(keepTelegramMessage('مطلوب كاشير', 'engineering'));
   assert(keepTelegramMessage('مطلوب كاشير', 'accounting'));

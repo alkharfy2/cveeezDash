@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { classifyRole, SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
 import { ROLE_LABEL_AR } from '../sanad/match/reasons';
 import { TANQEEB_ROLE_SLUGS, tanqeebListingUrls } from '../sanad/sources/tanqeeb';
-import { dailyListingSlice } from '../sanad/jobs/collect-tanqeeb';
+import { dailyListingSlice, workingDayIndex } from '../sanad/jobs/collect-tanqeeb';
 import { fairShareByTrack } from '../sanad/alloc/snapshot';
 import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr } from '../sanad/plans/config';
 import { guaranteeTypeFor, type SanadPlan } from '../sanad/plans/types';
@@ -106,6 +106,11 @@ const TITLES: [string, string | null][] = [
   ['مدير حسابات العملاء', 'sales_key_account'], ['محاسب حسابات العملاء', 'acc_general'],
   ['Data Warehouse Developer', 'tech_data'],
   ['موظف مبيعات عبر الهاتف', 'cs_telesales'], ['مندوب مبيعات بالتليفون', 'cs_telesales'],
+  // Codex's focused re-review of those fixes (Dec 17 evening).
+  ['Financial Analyst - Data Warehouse', 'acc_financial_analyst'], ['مدير حسابات العملاء والموردين', 'acc_chief'],
+  ['Sales Representative – Driver’s License Required', 'sales_rep'], ['HR Manager - Labor Relations', 'hr_manager'],
+  ['Software Engineer – Accounting Systems', 'tech_software'], ['Project Manager - Data Center Construction', null],
+  ['Site Project Manager', null], ['Onsite Project Manager', 'adm_project'], ['Teacher — HTTPS://example.com/sales', null],
 ];
 for (const [title, role] of TITLES) assert.equal(classifyRole(title), role, title);
 
@@ -195,10 +200,16 @@ for (const id of SANAD_ROLE_IDS) {
   const isCore = ['engineering', 'accounting'].includes(SANAD_ROLES[id].track);
   assert.ok((isCore ? core : more).includes(enUrl(id)), `${id} listing in its wave`);
 }
-// A wave longer than one run's page budget rotates by UTC day: two consecutive days read every page.
-const day = Date.UTC(2026, 11, 17, 5, 30);
+// A wave longer than one run's page budget rotates by WORKING day (the cron skips Fri/Sat): two consecutive runs —
+// Thursday Dec 17 and Sunday Dec 20 — read every page; Friday would repeat Thursday's pages (no run that day).
+const day = Date.UTC(2026, 11, 17, 5, 30), sunday = day + 3 * 86_400_000;
 assert.ok(more.length > 40 && more.length <= 80, `more wave has ${more.length} pages`);
-const twoDays = new Set([...dailyListingSlice(more, 40, day), ...dailyListingSlice(more, 40, day + 86_400_000)]);
+const twoDays = new Set([...dailyListingSlice(more, 40, day), ...dailyListingSlice(more, 40, sunday)]);
+assert.deepEqual(dailyListingSlice(more, 40, day + 86_400_000), dailyListingSlice(more, 40, day), 'Friday shares Thursday');
+assert.equal(workingDayIndex(sunday), workingDayIndex(day) + 1, 'Sunday follows Thursday');
+// A small page budget still reaches every page within a cycle of runs (no weekday is stuck on the same slice).
+const seen = new Set<string>(); for (let d = 0; d < 14; d++) dailyListingSlice(more, 10, day + d * 86_400_000).forEach(u => seen.add(u));
+assert.equal(seen.size, more.length, '10 pages a run cover the wave within two weeks');
 assert.equal(twoDays.size, more.length, 'two consecutive days cover the whole second wave');
 assert.equal(dailyListingSlice(more, 40, day).length, 40);
 assert.deepEqual(dailyListingSlice(core, 40, day), core.slice(0, 40), 'a wave that fits is read whole, in order');

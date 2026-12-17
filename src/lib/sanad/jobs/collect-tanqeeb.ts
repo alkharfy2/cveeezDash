@@ -17,11 +17,17 @@ import { postingRevalidations, type RevalidationPosting } from './revalidate';
 type Env = Record<string, string | undefined>;
 export const TANQEEB_USER_AGENT = 'Mozilla/5.0 (compatible; CveeezSanadBot/1.0; +https://sanad.cveeez.net)';
 export const tanqeebConfigured = (env: Env = process.env) => env.SANAD_TANQEEB_ENABLED === 'true';
-/** A wave longer than one run's page budget starts at a different place each UTC day (wrapping around), so the
- * tail is read on the following days instead of never. A list that fits is read whole, in order. */
+/** A wave longer than one run's page budget starts where the previous WORKING day's run stopped (wrapping around),
+ * so the tail is read on the following runs instead of never. The cron skips Friday and Saturday, so counting
+ * calendar days would leave the pages those days would have read unread forever. A list that fits is read whole. */
+/** Sunday–Thursday UTC days counted from the epoch (Friday/Saturday share Thursday's index). */
+export function workingDayIndex(nowMs: number): number {
+  const days = Math.floor(nowMs / 86_400_000), weekday = (days + 4) % 7; // 1970-01-01 was a Thursday; 0 = Sunday
+  return Math.floor((days + 4) / 7) * 5 + Math.min(weekday, 4);
+}
 export function dailyListingSlice<T>(urls: readonly T[], maxPages: number, nowMs: number): T[] {
   if (urls.length <= maxPages) return urls.slice(0, Math.max(0, maxPages));
-  const start = (Math.floor(nowMs / 86_400_000) * maxPages) % urls.length;
+  const start = (workingDayIndex(nowMs) * maxPages) % urls.length;
   return Array.from({ length: maxPages }, (_, i) => urls[(start + i) % urls.length]);
 }
 

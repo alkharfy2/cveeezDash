@@ -73,10 +73,12 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
   const plans = data.plans.filter(p => p.sellable);
   // Preselect the customer's own track: its returning plan first (the API lists it only to customers eligible
   // for it), else its regular plan. A track with no sellable plan preselects nothing — never another track's
-  // plan; staff pick. Only with no known track does the first plan stand in.
-  const track = data.subscription?.status === 'active' ? data.subscription.track : data.profileTrack;
-  const trackPlans = track ? plans.filter(p => p.track === track) : plans;
-  const preferred = track ? trackPlans.find(p => p.returning) ?? trackPlans[0] : plans[0];
+  // plan; staff pick. The track: an active subscription's, else the profile's, else the last subscription's. No known
+  // track preselects nothing either, unless every sellable plan belongs to one track.
+  const track = (data.subscription?.status === 'active' ? data.subscription.track : null) ?? data.profileTrack ?? data.subscription?.track ?? null;
+  const onlyTrack = new Set(plans.map(p => p.track)).size === 1 ? plans[0]?.track : null;
+  const trackPlans = plans.filter(p => p.track === (track ?? onlyTrack));
+  const preferred = trackPlans.find(p => p.returning) ?? trackPlans[0];
   const plan = plans.find(p => p.id === planId) ?? preferred;
   const seat = plan && data.seats ? data.seats[plan.track] : null;
   const renewal = data.subscription?.status === 'active' && data.subscription.track === plan?.track;

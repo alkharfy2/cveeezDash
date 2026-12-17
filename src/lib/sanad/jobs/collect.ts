@@ -300,11 +300,14 @@ export function keepTelegramMessage(text: string, kind: TelegramChannelKind): bo
   // The newer tracks' words («مبيعات», «تسويق») fill advice posts too («إزاي تزود مبيعات شركتك»): their
   // messages need a vacancy cue. Engineering and accounting keep the earlier rule (review, Dec 17).
   const track = SANAD_ROLES[role].track;
-  return track === 'engineering' || track === 'accounting' || hasVacancyCue(text);
+  return track === 'engineering' || track === 'accounting' || hasVacancyCue(text) || EGYPT_MOBILE.test(text);
 }
-const hasVacancyCue = phraseMatcher(['مطلوب', 'مطلوبين', 'نبحث عن', 'بنحتاج', 'محتاجين', 'وظيفه', 'وظيفة', 'وظائف',
-  'فرصه عمل', 'فرصة عمل', 'فرص عمل', 'للتقديم', 'التقديم', 'ابعت السيره', 'ارسل السيره', 'أرسل السيرة', 'cv', 'سي في',
-  'hiring', 'we are hiring', 'vacancy', 'vacancies', 'job opening', 'apply', 'required', 'looking for', 'join our team']);
+// A bare «CV» is no cue («تعلم كتابة CV لمندوب مبيعات»); sending one is. A mobile number to call is.
+const hasVacancyCue = phraseMatcher(['مطلوب', 'مطلوبه', 'مطلوبة', 'مطلوبين', 'نبحث عن', 'بنحتاج', 'محتاجين', 'وظيفه', 'وظيفة',
+  'وظائف', 'فرصه عمل', 'فرصة عمل', 'فرص عمل', 'للتقديم', 'التقديم', 'للتواصل', 'ابعت السيره', 'ارسل السيره', 'أرسل السيرة',
+  'ابعت cv', 'ارسل cv', 'ابعتلنا cv', 'send your cv', 'send cv', 'hiring', 'we are hiring', 'vacancy', 'vacancies',
+  'job opening', 'apply', 'required', 'looking for', 'join our team']);
+const EGYPT_MOBILE = /(?:^|\D)(?:\+?20|0)1[0125]\d{8}(?!\d)/;
 
 /** B7 — public, free, bounded multi-page intake into normalise → judge → merge. */
 export async function collectTelegram(deps: {

@@ -373,8 +373,10 @@ export function phraseMatcher(phrases: readonly string[]): (text: string) => boo
   return text => re.test(words(text));
 }
 // Review Dec 17: an apply-to e-mail («sales@…»), a link or a @handle in a title names no role.
-const CONTACTS = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+|(?:https?:\/\/|www\.)\S+|@[\p{L}\p{N}_.]+/gu;
-const titleWords = (title: string) => words(title.replace(CONTACTS, ' '));
+const CONTACTS = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+|(?:https?:\/\/|www\.)\S+|@[\p{L}\p{N}_.]+/giu;
+/** The title without e-mail addresses, links and @handles (they name a mailbox, not the job). */
+export const stripContacts = (title: string) => title.replace(CONTACTS, ' ');
+const titleWords = (title: string) => words(stripContacts(title));
 
 const NON_ENGINEER_WORDS = ['technician', 'technicians', 'foreman', 'foremen', 'operator', 'operators', 'draftsman',
   'draftsmen', 'draughtsman', 'draughtsmen', 'فني', 'فنيين', 'فنيون', 'فورمان', 'مشغل', 'مشغلين', 'رسام', 'رسامين'];
@@ -384,10 +386,16 @@ const NON_ENGINEER = phrasesRe(NON_ENGINEER_WORDS);
 const BLUE_COLLAR = phrasesRe([...NON_ENGINEER_WORDS, 'driver', 'drivers', 'سائق', 'سائقين', 'سواق', 'سواقين',
   'worker', 'workers', 'عامل', 'عمال', 'labor', 'labour', 'laborer', 'labourer', 'laborers', 'labourers',
   'helper', 'helpers', 'loader', 'loaders', 'forklift']);
+// …but a licence requirement or labour law is not a trade («Sales Rep – Driver's License Required», «HR – Labor Relations»).
+const NOT_A_TRADE = phrasesRe(['driver license', 'drivers license', 'driver s license', 'driving license', 'driving licence',
+  'driver licence', 'رخصه قياده', 'رخصه سواقه', 'رخصه قيادة', 'labor relations', 'labour relations', 'labor law', 'labour law',
+  'labor laws', 'labour laws', 'labor office', 'labour office', 'قانون العمل', 'مكتب العمل', 'علاقات العمل', 'شوون العمال']);
 // Occupation first: «Accountant – SAP FICO» is an accountant and «Technical Sales Engineer – Network Security» a
 // sales engineer, not tech roles; «مهندس دعم فني كهرباء» is an electrical engineer, not IT support.
-const ACCOUNTANT = phrasesRe(['accountant', 'accountants', 'accounting', 'محاسب', 'محاسبه', 'محاسبين']);
-const DEVELOPER = phrasesRe(['developer', 'developers', 'programmer', 'programmers', 'مبرمج', 'مطور']);
+const ACCOUNTANT = phrasesRe(['accountant', 'accountants', 'accounting', 'محاسب', 'محاسبه', 'محاسبين', 'financial analyst',
+  'financial analysts', 'finance analyst', 'محلل مالي']);
+const DEVELOPER = phrasesRe(['developer', 'developers', 'programmer', 'programmers', 'مبرمج', 'مطور', 'software engineer',
+  'software engineers', 'مهندس برمجيات']);
 const ENGINEERING_SALES = phrasesRe(['sales engineer', 'sales engineers', 'technical sales', 'مهندس مبيعات']);
 const DISCIPLINE = phrasesRe(['electrical', 'mechanical', 'civil', 'mep', 'hvac', 'كهرباء', 'ميكانيكا', 'مدني', 'معماري']);
 // 7-ب: a project/product manager in IT is tech_pm; one on a construction/engineering/real-estate project is an
@@ -406,7 +414,14 @@ const PROJECT_SECTOR = phrasesRe(['engineering', 'هندسي', 'هندسيه', '
   'factory', 'plant', 'manufacturing', 'industrial', 'landscape', 'مقاولات', 'إنشاءات', 'انشاءات', 'إنشائية', 'انشائيه',
   'تشطيبات', 'مدني', 'كهرباء', 'ميكانيكا', 'عقارات', 'عقاري', 'مصنع']);
 // «مدير حسابات العملاء» is a key-account manager; «محاسب حسابات العملاء» stays an accountant.
+// Building work beats an IT word («Project Manager – Data Center Construction»); «site» is construction unless it is a
+// work arrangement («On-site», «Off-site»).
+const PROJECT_CONSTRUCTION = phrasesRe(['construction', 'contracting', 'contractor', 'contractors', 'civil', 'mep', 'fit out',
+  'fitout', 'finishing', 'site', 'sites', 'مقاولات', 'إنشاءات', 'انشاءات', 'إنشائية', 'انشائيه', 'تشطيبات', 'مدني']);
+const WORK_ARRANGEMENT = / (?:on|off) site | onsite | offsite /gu;
 const KEY_ACCOUNT_HESABAT = phrasesRe(SANAD_ROLES.sales_key_account.aliases.filter(a => a.includes('حسابات')));
+// «مدير حسابات العملاء والموردين» runs receivables AND payables: an accounting manager, not key accounts.
+const SUPPLIER_ACCOUNTS = phrasesRe(['الموردين', 'موردين', 'والموردين', 'الدائنين', 'والدائنين', 'suppliers', 'vendors', 'payables']);
 const DATA_WAREHOUSE = phrasesRe(['data warehouse', 'data warehousing']);
 
 // Words that may stand before «control engineer» in an automation title; anything else («pest», «access», «credit»,
@@ -437,12 +452,12 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   if (NETWORK_MARKETING.test(t)) return null;
   // «مكتب فني» is an engineering function, not a technician word; «دعم فني» (technical support) is office work.
   const nonEngineer = NON_ENGINEER.test(t.replace(/ مكتب فني /gu, ' '));
-  const blueCollar = BLUE_COLLAR.test(t.replace(/ (?:مكتب فني|دعم فني|الدعم الفني) /gu, ' '));
+  const blueCollar = BLUE_COLLAR.test(t.replace(/ (?:مكتب فني|دعم فني|الدعم الفني) /gu, ' ').replace(new RegExp(NOT_A_TRADE.source, 'gu'), ' '));
   const skipTech = (ACCOUNTANT.test(t) && !DEVELOPER.test(t)) || ENGINEERING_SALES.test(t);
   const skipTechSupport = DISCIPLINE.test(t);
-  const strongIT = PROJECT_STRONG_IT.test(t) || UPPER_IT.test(title.replace(CONTACTS, ' '));
-  const projectSector = PROJECT_SECTOR.test(t) && !strongIT;
-  const keyAccount = KEY_ACCOUNT_HESABAT.test(t);
+  const strongIT = PROJECT_STRONG_IT.test(t) || UPPER_IT.test(stripContacts(title));
+  const projectSector = (PROJECT_SECTOR.test(t) && !strongIT) || PROJECT_CONSTRUCTION.test(t.replace(WORK_ARRANGEMENT, ' '));
+  const keyAccount = KEY_ACCOUNT_HESABAT.test(t) && !SUPPLIER_ACCOUNTS.test(t);
   const itArchitect = / (?:software|solution|solutions|cloud|data|enterprise|it|system|systems|security|network|technical(?! office)|application|integration|infrastructure|devops|salesforce|aws|azure|java|net|sap|erp|crm|platform|backend|frontend|ai|ml) /u.test(t)
     && !/ (?:architectural|building|buildings|landscape|interior|urban|revit|autocad|design studio|معماري) /u.test(t);
   const engineer = / (?:engineers?|eng|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t)
@@ -507,7 +522,8 @@ export function displayJobTitle(title: string): string {
  * an IT «Software Architect», not an unreadable title (review S2#7).
  */
 export function classifierRejects(title: string, id: SanadRoleId): boolean {
-  const t = titleWords(title);
+  // The raw title on purpose: a stored role an apply-to address once produced («sales@…») must be vetoed now.
+  const t = words(title);
   return SANAD_ROLES[id].aliases.some(a => t.includes(` ${words(a).trim()} `)) && classifyRole(title) !== id;
 }
 

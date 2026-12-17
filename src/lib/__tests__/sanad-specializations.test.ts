@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { extractJobRequirements, extractSkills } from '../sanad/jobs/requirements-extract';
-import { roleSpecializations, titleSpecializations } from '../sanad/jobs/specializations';
+import { hasSpecializations, roleSpecializations, titleSpecializations } from '../sanad/jobs/specializations';
 import { matchJobFromVacancy } from '../sanad/match/job';
 import { DEFAULT_MATCH_POLICY } from '../sanad/match/policy';
 import { exclusionReasonAr } from '../sanad/match/reasons';
@@ -77,4 +77,15 @@ for (const [title, role, expected] of [
 ] as const) assert.deepEqual(roleSpecializations(title, role), expected, title);
 assert.deepEqual(vacancy('Accountant – Fluent English').specializations, [], 'an accounting vacancy never gates on a language');
 assert.notEqual(evaluateRequirements({ ...profile, track: 'accounting', roleIds: ['acc_general'], skills: [] },
-  vacancy('Accountant – Fluent English'), ctx).checks.find((c) => c.id === 'specialization')?.status, 'fail');console.log('✓ Sanad matches any one language or stack named in the title');
+  vacancy('Accountant – Fluent English'), ctx).checks.find((c) => c.id === 'specialization')?.status, 'fail');// Codex's focused re-review: contacts, Arabic prefixes, stack spellings, «a plus», employer names, per-kind gate.
+for (const [title, expected] of [
+  ['Java Developer - python@example.com', ['java']],
+  ['خدمة عملاء بالألمانية', ['lang_german']], ['خدمة عملاء بالفرنسية', ['lang_french']], ['كول سنتر للإيطالية', ['lang_italian']],
+  ['مطور فلاتر', ['flutter']], ['Backend Developer - Go', ['golang']], ['ReactJS Frontend Developer', ['react']],
+  ['Go-to-Market Engineer', []], ['Sales Representative - French not required', []],
+  ['Sales Representative - German University in Cairo', []], ['Call Center Agent – German is a plus', []],
+] as const) assert.deepEqual(titleSpecializations(title), expected, title);
+assert.equal(hasSpecializations(['lang_german', 'java'], ['lang_german', 'php']), false, 'German Speaking Java Developer needs Java too');
+assert.equal(hasSpecializations(['lang_german', 'java'], ['lang_german', 'java']), true);
+assert.equal(hasSpecializations(['java', 'python'], ['python']), true, 'either stack');
+assert.equal(hasSpecializations([], []), true);console.log('✓ Sanad matches any one language or stack named in the title');

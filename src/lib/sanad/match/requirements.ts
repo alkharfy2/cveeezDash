@@ -8,6 +8,7 @@ import { placeMatches } from '../jobs/places';
 import { SANAD_CERTIFICATE_IDS } from '../jobs/vocab';
 import type { MatchPolicy } from './policy';
 import type { Question, RequirementCheck, RequirementsResult, SanadMatchJob, SanadMatchProfile } from './types';
+import { hasSpecializations } from '../jobs/specializations';
 
 export interface MatchContext { nowMs: number; policy: MatchPolicy; holidays?: ReadonlySet<string> }
 
@@ -62,7 +63,8 @@ export function evaluateRequirements(
     : roleIndex < 0 ? 'role_mismatch' : roleIndex === 0 ? 'role_primary' : 'role_secondary');
 
   if (job.specializations.length) {
-    const matched = job.specializations.some((id) => profile.skills.includes(id));
+    // Each kind the title names (a language, a stack) needs one of its ids: «German Speaking Java Developer» = both.
+    const matched = hasSpecializations(job.specializations, profile.skills);
     add('specialization', matched ? 'pass' : 'fail', matched ? 'specialization_match' : 'specialization_missing');
   }
 
