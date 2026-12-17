@@ -16,7 +16,9 @@ export interface Clause {
   text: string;
   /** null means no text evidence or an approved draft. Legacy drafts used false. */
   verbatim: boolean | null;
-  origin: 'extracted' | 'customer_edit' | 'customer_approved';
+  /** sanad_polished (#108): Sanad's professional rewrite of a headline, summary or bullet, checked
+   * line by line against the clauses it cites; the customer approves it with the PDF. */
+  origin: 'extracted' | 'customer_edit' | 'customer_approved' | 'sanad_polished';
 }
 /** YYYY-MM; month 00 represents a year with no stated month. */
 export type YearMonth = `${number}-${string}`;

@@ -240,13 +240,13 @@ async function main() {
   assert.equal(contacts.master.sections.contact.email, null); assert.equal(contacts.master.sections.contact.phone, null);
   assert.equal(contacts.master.sections.contact.links.length, 2);
   const cap = structuredClone(f.golden); cap.name = 'N'.repeat(150); cap.summary = Array.from({ length: 8 }, () => 'S'.repeat(500));
-  cap.skills = Array.from({ length: 70 }, () => 'K'.repeat(100)); cap.experiences = Array.from({ length: 15 }, () => ({ ...f.golden.experiences[0], bullets: Array.from({ length: 15 }, () => 'B'.repeat(500)) }));
+  cap.skills = Array.from({ length: 70 }, () => 'K'.repeat(100)); cap.experiences = Array.from({ length: 15 }, () => ({ ...f.golden.experiences[0], bullets: Array.from({ length: 22 }, () => 'B'.repeat(500)) }));
   cap.education = Array.from({ length: 8 }, () => ({ ...f.golden.education[0], notes: ['a', 'b', 'c', 'd', 'e'] }));
   cap.certifications = Array.from({ length: 25 }, () => f.golden.certifications[0]); cap.courses = Array.from({ length: 25 }, () => f.golden.courses[0]);
   cap.languages = Array.from({ length: 10 }, () => f.golden.languages[0]); cap.projects = Array.from({ length: 10 }, () => f.golden.projects[0]);
   const { result: capped } = await run(cap); assert(capped.ok);
   const s = capped.master.sections;
-  assert.equal(s.summary.length, 6); assert.equal(s.skills.length, 60); assert.equal(s.experiences.length, 12); assert.equal(s.experiences[0].bullets.length, 12);
+  assert.equal(s.summary.length, 6); assert.equal(s.skills.length, 60); assert.equal(s.experiences.length, 12); assert.equal(s.experiences[0].bullets.length, 20);
   assert.equal(s.education.length, 6); assert.equal(s.education[0].notes.length, 4); assert.equal(s.certifications.length, 20);
   assert.equal(s.courses.length, 20); assert.equal(s.languages.length, 8); assert.equal(s.projects.length, 8);
   assert.equal(capped.master.clauses[0].text.length, 120); assert.equal(capped.master.clauses[0].verbatim, false);

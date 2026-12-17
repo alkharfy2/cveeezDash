@@ -50,7 +50,11 @@ async function main() {
       }
       assert.deepEqual(document.profile, profile);
       // Skills print as one plain-text paragraph (no pills that clip); links keep their own custom block.
-      assert.equal(document.blocks.filter(b => b.type === 'custom-text').length, (master.sections.contact.links.length ? 1 : 0) + 2);
+      // #108: the first LinkedIn link prints in the header; courses are one plain line each (custom text).
+      const linkedin = master.sections.contact.links.find(id => /linkedin\.com/iu.test(master.clauses.find(c => c.id === id)!.text));
+      assert.equal(profile.contact.linkedin, linkedin ? master.clauses.find(c => c.id === linkedin)!.text : '');
+      assert.equal(document.blocks.filter(b => b.type === 'custom-text').length,
+        (master.sections.contact.links.length - (linkedin ? 1 : 0) ? 1 : 0) + 2 + (master.sections.courses.length ? 1 : 0));
       assert(!document.blocks.some(b => b.type === 'skills'), 'no pill skills block');
       const skills = document.blocks.find(b => b.id === 'master-skills')!;
       assert.equal(skills.customContent?.[lang], master.sections.skills.map(id => master.clauses.find(c => c.id === id)!.text).join(lang === 'ar' ? '، ' : ', '));

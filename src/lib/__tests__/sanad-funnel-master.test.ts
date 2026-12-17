@@ -81,7 +81,7 @@ async function step(...args: Parameters<typeof engineStep>) {
 const text = (r: StepResult) => r.replies.filter(x => x.kind === 'text').map(x => x.text).join('\n');
 function interviewFake(patch: Partial<typeof MASTER_CV_FIXTURES[0]['golden']> = {}) {
   const raw = { ...structuredClone(MASTER_CV_FIXTURES[0].golden), name: 'Synthetic Person', headline: null,
-    contact: { email: null, phone: null, location: null, links: [] }, summary: [],
+    contact: { email: null, phone: null, location: null, links: ['linkedin.com/in/synthetic-person'] }, summary: [],
     experiences: [{ title: 'Accountant', company: null, location: null, dates: null, bullets: [] }],
     certifications: [{ name: 'Synthetic Credential', issuer: null, date: null }],
     languages: [{ name: 'English', level: 'Native' }],
@@ -108,7 +108,8 @@ function interviewFake(patch: Partial<typeof MASTER_CV_FIXTURES[0]['golden']> = 
 }
 async function interviewCases() {
   // A: extraction and each answer are drafts; one render only when all prompts end.
-  const full = interviewFake(), suggest = full.services.suggestMaster!;
+  // #108: a CV without a LinkedIn link is asked for one (the other fakes already have a link).
+  const full = interviewFake({ contact: { email: null, phone: null, location: null, links: [] } }), suggest = full.services.suggestMaster!;
   full.services.suggestMaster = async (gap, years) => gap.kind === 'summary'
     ? [`Accountant with ${years} years of experience`, 'Review records', 'Prepare reports'] : suggest(gap, years);
   let r = await step(paid(), inbound('1'), full.services);
@@ -117,7 +118,7 @@ async function interviewCases() {
   assert(!r.replies.some(x => x.kind === 'document')); assert(!full.calls.includes('render'));
   for (const [kind, answer] of [
     ['contact', 'synthetic@example.com 01012345678'], ['headline', 'Accountant'],
-    ['dates', '2020 - present'], ['tasks', 'Prepare reports\nReview records'], ['summary', '1'],
+    ['dates', '2020 - present'], ['tasks', 'Prepare reports\nReview records'], ['linkedin', 'linkedin.com/in/synthetic-person'], ['summary', '1'],
   ] as const) {
     assert.equal(r.state.master?.interview?.current?.kind, kind);
     assert(text(r).endsWith(copy.INTERVIEW_SKIP));
@@ -125,10 +126,10 @@ async function interviewCases() {
   }
   assert.equal(r.state.master?.interviewDone, true); assert.equal(r.state.master?.interview, undefined);
   assert.equal(full.calls.filter(c => c === 'render').length, 1);
-  assert.equal(full.calls.filter(c => c === 'draft-correct').length, 5);
+  assert.equal(full.calls.filter(c => c === 'draft-correct').length, 6);
   assert.equal(r.replies.filter(x => x.kind === 'document').length, 1); assert(text(r).endsWith(copy.MASTER_REVIEW));
   assert.deepEqual(r.events.find(e => e.name === 'interview_done')?.meta,
-    { asked: 5, answered: 5, skipped: 0, suggestionsAccepted: 1, endedEarly: false });
+    { asked: 6, answered: 6, skipped: 0, suggestionsAccepted: 1, endedEarly: false });
   assert(!r.events.some(e => e.name === 'master_thin'));
   assert(full.getDraft().clauses.some(c => c.origin === 'customer_approved'));
   assert.equal(full.applied.at(-1)?.years, profile.years);
@@ -153,10 +154,12 @@ async function interviewCases() {
     let flow = await step(state, inbound('1'), years.services);
     assert.equal(flow.state.master?.interview?.current?.kind, 'projects');
     flow = await step(flow.state, inbound('تخطي'), years.services);
+    assert.equal(flow.state.master?.interview?.current?.kind, 'linkedin');
+    flow = await step(flow.state, inbound('تخطي'), years.services);
     if (choice !== 'invalid draft') {
       assert.deepEqual(flow.state.master?.interview?.current, { kind: 'summary', suggestion: true, label: 'years' });
       assert(text(flow).startsWith('دي نبذة مقترحة فيها سنين خبرتك، هتحل مكان النبذة اللي في الـ CV:'));
-      assert.equal(flow.state.master.interview.asked, 2, 'years is offered last after projects');
+      assert.equal(flow.state.master.interview.asked, 3, 'years is offered last after projects and LinkedIn');
       assert(!years.calls.includes('render'));
       flow = await step(flow.state, inbound(choice), years.services);
       if (choice === '2') {
@@ -361,7 +364,7 @@ async function interviewCases() {
   assert.equal(r.state.master?.interviewDone, true); assert.equal(outage.calls.filter(c => c === 'render').length, 1);
 
   const ownSummary = interviewFake({ headline: 'Accountant',
-    contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: [] },
+    contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: ['linkedin.com/in/synthetic-person'] },
     experiences: [{ title: 'Accountant', company: null, location: null, dates: '2020 - present', bullets: ['Review records', 'Prepare reports'] }] });
   ownSummary.services.suggestMaster = async () => null;
   r = await step(paid(), inbound('1'), ownSummary.services);
@@ -441,13 +444,35 @@ async function interviewCases() {
 
   // D: missing name is outside the normal checklist, but gets a core-gate prompt below the cap.
   const core = interviewFake({ name: null, headline: 'Accountant', summary: ['Accountant with 4 years of experience'],
-    contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: [] },
+    contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: ['linkedin.com/in/synthetic-person'] },
     experiences: [{ title: 'Accountant', company: null, location: null, dates: '2020 - present', bullets: ['Review records', 'Prepare reports'] }] });
   r = await step(paid(), inbound('1'), core.services);
   assert.equal(r.state.master?.interview?.current?.kind, 'name'); assert(!core.calls.includes('render'));
   r = await step(r.state, inbound('تخطي'), core.services);
   assert.deepEqual(r.events.find(e => e.name === 'master_thin')?.meta?.missing, ['name']);
   assert.equal(core.calls.filter(c => c === 'render').length, 1);
+
+  // #108: with the polish service the interview never drafts a summary; the draft is polished once, before the PDF.
+  const ready = { headline: 'Accountant', contact: { email: 'synthetic@example.com', phone: '01012345678', location: null, links: ['linkedin.com/in/synthetic-person'] },
+    experiences: [{ title: 'Accountant', company: null, location: null, dates: '2020 - present', bullets: ['Review records', 'Prepare reports'] }] };
+  for (const polishedNow of [true, false]) {
+    const polish = interviewFake(ready), order: string[] = [];
+    polish.services.polishMaster = async () => { order.push('polish');
+      return polishedNow ? { ok: true, polished: true, counts: { bullets: 2, rejected: 1 } } : { ok: true, polished: false }; };
+    const render = polish.services.renderCurrent!;
+    polish.services.renderCurrent = async () => { order.push('render'); return render(); };
+    r = await step(paid(), inbound('1'), polish.services);
+    assert.equal(r.state.master?.interviewDone, true, 'no summary question: the draft goes straight to polish and render');
+    assert.deepEqual(order, ['polish', 'render']);
+    assert.equal(r.replies.filter(x => x.kind === 'document').length, 1);
+    assert(text(r).endsWith(polishedNow ? copy.MASTER_REVIEW_POLISHED : copy.MASTER_REVIEW));
+    assert.deepEqual(r.events.find(e => e.name === 'master_polished')?.meta, polishedNow ? { bullets: 2, rejected: 1, polished: true } : undefined);
+  }
+  const polishDown = interviewFake(ready);
+  polishDown.services.polishMaster = async () => { throw new Error('polish outage'); };
+  r = await step(paid(), inbound('1'), polishDown.services);
+  assert.equal(r.replies.filter(x => x.kind === 'document').length, 1, 'a polish outage still sends the draft');
+  assert(text(r).endsWith(copy.MASTER_REVIEW));
 }
 async function main() {
   for (const [at, next, expected] of [

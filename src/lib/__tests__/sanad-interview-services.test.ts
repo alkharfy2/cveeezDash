@@ -7,6 +7,7 @@ import { buildFunnelServices, type FunnelServicesContext } from '../sanad/funnel
 import { cairoAt } from '../sanad/alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../sanad/daily/config';
 import { digestIdFor } from '../sanad/daily/store';
+import type { SanadStructuredRequest } from '../sanad/llm/types';
 import { fakeProvider } from '../sanad/llm/fake';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
@@ -117,6 +118,57 @@ async function main() {
   assert.equal(await preparing(afterDigest), false, 'delivered digests use the next scheduled list');
   scheduleDocs.set(digestPath, { subjectId: context.subjectId, status: 'built' });
   assert.equal(await preparing(afterDigest), true, 'an undelivered built digest is still preparing');
+  await polishCases();
   console.log('✓ Interview services persist draft edits and approval origin without rendering; final PDF gate remains mandatory');
+}
+/** #108: a polished draft replaces the draft only after it passes the PDF gate; then the bullets alone; then nothing. */
+async function polishCases() {
+  const state = initialFunnelState({ nowMs: 1 }); state.cvSource = [textPart(MASTER_CV_FIXTURES[0].text)];
+  const docs = new Map<string, Record<string, unknown>>([['sanad_conversations/synthetic', { state }]]);
+  const snap = (path: string) => ({ data: () => structuredClone(docs.get(path)), exists: docs.has(path) });
+  const ref = (path: string) => ({ path, get: async () => snap(path) });
+  const db = { collection: (name: string) => ({ doc: (id: string) => ref(`${name}/${id}`) }),
+    runTransaction: async <T>(run: (tx: unknown) => Promise<T>) => run({ get: async (r: { path: string }) => snap(r.path),
+      set: (r: { path: string }, value: Record<string, unknown>) => docs.set(r.path, structuredClone(value)),
+      update: (r: { path: string }, value: Record<string, unknown>) => Object.assign(docs.get(r.path)!, value) }) } as unknown as Firestore;
+  let renders = 0;
+  const gateResults: boolean[] = [], headlineText = 'Senior Site Engineer | Civil Engineer';
+  const result = (ok: boolean) => {
+    // A failing gate reports the polished headline as unreadable (the Arabic mixed-name case of Dec 17).
+    const pdfjs = { ok, pages: 1, problems: ok ? [] : ['missing_text' as const], missing: ok ? [] : [headlineText], extra: [], minFontPt: 10, warnings: [] };
+    return { ...pdfjs, disagreement: false, engines: { pdfjs, poppler: { engine: 'poppler', version: null, ok, pages: 1,
+      problems: ok ? [] : ['missing_text'], missing: [], extra: [] } } } as Awaited<ReturnType<NonNullable<FunnelServicesContext['gate']>>>;
+  };
+  const context: FunnelServicesContext = { db, convId: 'synthetic', subjectId: 'synthetic_subject', nowMs: 10,
+    numberHash: 'synthetic_number', env: {}, blobStore: memoryBlobStore(), moderatorActive: async () => true,
+    renderMaster: async () => { renders++; return { pdf: new Uint8Array([1]), pages: 1 }; },
+    gate: async () => result(gateResults.shift() ?? false) };
+  const built = await masterServices(context, () => ({ providers: [fakeProvider(MASTER_CV_FIXTURES[0].golden)], readFile: async () => null }))
+    .buildMasterDraft!({ dataClass: 'customer' });
+  assert(built.ok);
+  const m = built.master, x1 = m.sections.experiences[0], text = (id: string) => m.clauses.find(c => c.id === id)!.text;
+  const draft = { headline: { text: headlineText, cites: [x1.title, m.sections.headline!] }, summary: [],
+    experiences: [{ id: x1.id, bullets: [{ text: `${text(x1.bullets[0]).replace(/\.$/u, '')} and ${text(x1.bullets[1]).replace(/\.$/u, '').replace(/^Reviewed/u, 'reviewed')}`,
+      cites: [x1.bullets[0], x1.bullets[1]] }] }] };
+  const polisher = masterServices(context, () => ({ readFile: async () => null,
+    providers: [fakeProvider((req: SanadStructuredRequest<unknown>) => req.label === 'sanad.master-polish' ? draft : MASTER_CV_FIXTURES[0].golden)] }));
+  // Every render fails the gate: the draft stays as it is and no customer is handed off. The second try drops the
+  // unreadable headline; the bullets-only try is the same CV, so it is not rendered again.
+  gateResults.push(false, false, false);
+  const failed = await polisher.polishMaster!();
+  assert(failed.ok && !failed.polished); assert.equal(failed.counts?.gateFailed, 1); assert.equal(renders, 2);
+  let stored = await readMaster(db, 'synthetic'); assert(stored);
+  assert.equal(stored.current.hash, m.hash); assert.equal(stored.history.at(-1)?.origin, 'extracted');
+  // The full polish fails on the headline; without it the CV passes: the headline stays, the bullets are polished.
+  gateResults.length = 0; gateResults.push(false, true);
+  const partial = await polisher.polishMaster!();
+  assert(partial.ok && partial.polished); assert.equal(partial.counts?.gateFallback, 1); assert.equal(partial.counts?.headline, 0);
+  assert.equal(renders, 4);
+  stored = await readMaster(db, 'synthetic'); assert(stored);
+  assert.equal(stored.history.at(-1)?.origin, 'sanad_polished'); assert.deepEqual(validateMaster(stored.current), []);
+  assert.equal(stored.current.clauses.find(c => c.id === stored!.current.sections.headline)!.text, 'Civil Engineer');
+  assert.equal(stored.current.sections.experiences[0].bullets.filter(id => stored!.current.clauses.find(c => c.id === id)!.origin === 'sanad_polished').length, 1);
+  // Once per CV.
+  assert.deepEqual(await polisher.polishMaster!(), { ok: true, polished: false }); assert.equal(renders, 4);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

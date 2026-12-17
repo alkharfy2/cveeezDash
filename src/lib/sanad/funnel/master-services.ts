@@ -1,6 +1,8 @@
 import { extractMasterCv } from '../cv/extract-master';
 import { missingCore } from '../cv/gaps';
 import { suggestMaster } from '../cv/suggest';
+import { polishMasterCv } from '../cv/polish';
+import { normalizeVerbatim } from '../cv/verbatim';
 import { applyInterviewCorrection, applyMasterCorrection } from '../cv/correct-master';
 import { finishMaster } from '../cv/master';
 import { checkCvPdf, presetLabels } from '../cv/pdf-gate';
@@ -25,11 +27,24 @@ export type MasterRenderer = (master: MasterCv, opts: { lang: 'ar' | 'en'; years
 
 /** `extraction` is a thunk: paid providers are built only when a master call actually needs a model. */
 export function masterServices(ctx: FunnelServicesContext, extractionDeps: () => ExtractDeps):
-Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'masterApproved' | 'buildMasterDraft' | 'correctMasterDraft' | 'readMasterDraft' | 'renderCurrent' | 'suggestMaster' | 'interviewReminded'> {
+Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'masterApproved' | 'buildMasterDraft' | 'correctMasterDraft' | 'readMasterDraft' | 'renderCurrent' | 'suggestMaster' | 'polishMaster' | 'interviewReminded'> {
   const { db, convId, subjectId, nowMs, blobStore } = ctx;
   const state = async () => (await db.collection('sanad_conversations').doc(convId).get()).data()?.state as FunnelState | undefined;
   const failed = (error: string): Extract<MasterReplyOutcome, { ok: false }> => ({ ok: false,
     error: error === 'missing_item' || error === 'ambiguous_target' || error === 'budget_exhausted' || error === 'invalid_output' ? error : 'unavailable' });
+  /** The review render and the PDF gate, shared by the review PDF and the polish check (#108). */
+  async function renderChecked(master: MasterCv, years: number | null):
+  Promise<{ ok: true; pdf: Uint8Array; pages: number; lang: 'ar' | 'en' } | { ok: false; missing: string[] }> {
+    const lang = master.lang === 'en' ? 'en' : 'ar';
+    const rendered = await (ctx.renderMaster ?? renderMasterPdf)(master, { lang, years, nowMs });
+    const selection = { masterHash: master.hash, masterVersion: master.version, sections: master.sections } as TailoredSelection;
+    const gate = await (ctx.gate ?? checkCvPdf)(rendered.pdf, {
+      strings: expectedPrintedStrings(master, selection, lang),
+      identifiers: expectedPrintedIdentifiers(master, selection, lang), labels: presetLabels(lang),
+      maxPages: MASTER_REVIEW_MAX_PAGES,
+    }).catch(() => { sanadLog.warn('master', 'pdf_gate_threw'); return null; });
+    return gate?.ok ? { ok: true, pdf: rendered.pdf, pages: gate.pages, lang } : { ok: false, missing: gate?.missing ?? [] };
+  }
   async function document(doc: MasterDoc, years: number | null): Promise<MasterReplyOutcome> {
     if (doc.subjectId !== subjectId) return failed('unavailable');
     let usablePdf = false;
@@ -40,18 +55,10 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       usablePdf = file.data()?.status === 'active' && file.data()?.subjectKey === subjectId && file.data()?.sha256 === doc.pdf.sha256;
     }
     if (!usablePdf) {
-      const lang = doc.current.lang === 'en' ? 'en' : 'ar';
-      const rendered = await (ctx.renderMaster ?? renderMasterPdf)(doc.current, { lang, years, nowMs });
-      const selection = { masterHash: doc.current.hash, masterVersion: doc.current.version,
-        sections: doc.current.sections } as TailoredSelection;
-      const gate = await (ctx.gate ?? checkCvPdf)(rendered.pdf, {
-        strings: expectedPrintedStrings(doc.current, selection, lang),
-        identifiers: expectedPrintedIdentifiers(doc.current, selection, lang), labels: presetLabels(lang),
-        maxPages: MASTER_REVIEW_MAX_PAGES,
-      }).catch(() => { sanadLog.warn('master', 'pdf_gate_threw'); return null; });
-      if (!gate?.ok) return { ok: false, error: 'master_pdf_gate' };
+      const checked = await renderChecked(doc.current, years);
+      if (!checked.ok) return { ok: false, error: 'master_pdf_gate' };
       const stored = await storeMasterPdf({ db, store: blobStore }, convId,
-        { masterHash: doc.current.hash, pdf: rendered.pdf, pages: gate.pages, lang, nowMs });
+        { masterHash: doc.current.hash, pdf: checked.pdf, pages: checked.pages, lang: checked.lang, nowMs });
       if (!stored.ok) return failed(stored.error);
       doc = stored.doc;
     }
@@ -125,6 +132,44 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     async suggestMaster(gap, years) {
       const old = await readMaster(db, convId);
       return old?.subjectId === subjectId ? suggestMaster(extractionDeps(), old.current, gap, years) : null;
+    },
+    async polishMaster() {
+      const old = await readMaster(db, convId), s = await state();
+      if (old?.subjectId !== subjectId) return { ok: false };
+      // Once per CV: a polished draft (or one the customer has since edited) is never rewritten again.
+      if (old.current.clauses.some(c => c.origin === 'sanad_polished') || old.history.some(h => h.origin === 'sanad_polished'))
+        return { ok: true, polished: false };
+      const years = s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null;
+      const r = await polishMasterCv(extractionDeps(), old.current, years);
+      if (!r) return { ok: true, polished: false };
+      const { violations, model: _model, ...report } = r.report;
+      const counts = { ...report, headline: report.headline ? 1 : 0, rejected: Object.values(violations).reduce((a, b) => a + b, 0) };
+      // #108: the polished draft passes the same PDF gate before it replaces the draft. Arabic lines that repeat a
+      // mixed Arabic/Latin name can fail the gate's text layer, so a failure drops the lines the gate could not read
+      // (and lines sharing their words), then every new headline/summary line, then gives up. A polish never hands
+      // the customer to a human: the unpolished draft goes to the review as before.
+      const missing: string[] = [], tried = new Set<string>();
+      const key = (text: string) => normalizeVerbatim(text).split(' ').filter(w => w.length >= 5);
+      const touches = (text: string) => { const own = new Set(key(text));
+        return missing.some(m => m === text || key(m).some(w => own.has(w))); };
+      const attempts = [() => r.master, () => r.variant?.(line => touches(line.text)) ?? null,
+        () => r.variant?.(line => line.kind !== 'bullet' || touches(line.text)) ?? null];
+      for (const [i, attempt] of attempts.entries()) {
+        const candidate = attempt();
+        if (!candidate || tried.has(candidate.hash) || candidate.hash === old.current.hash) continue;
+        tried.add(candidate.hash);
+        const checked = await renderChecked(candidate, years);
+        if (!checked.ok) { missing.push(...checked.missing); continue; }
+        const saved = await saveMasterVersion(db, convId, subjectId, candidate, { expectedVersion: old.current.version, nowMs,
+          origin: 'sanad_polished', ...(old.interviewDraft ? { interviewDraft: true } : {}) });
+        if (!saved.ok) return { ok: false };
+        // Keep the checked PDF, so the review that follows does not render it again (best effort).
+        await storeMasterPdf({ db, store: blobStore }, convId,
+          { masterHash: candidate.hash, pdf: checked.pdf, pages: checked.pages, lang: checked.lang, nowMs }).catch(() => null);
+        const sections = candidate.sections, kept = (id: string | null) => !!id && candidate.clauses.find(c => c.id === id)?.origin === 'sanad_polished';
+        return { ok: true, polished: true, counts: i ? { ...counts, headline: kept(sections.headline) ? 1 : 0,
+          summary: sections.summary.filter(kept).length, gateFallback: i } : counts };
+      }      return { ok: true, polished: false, counts: { ...counts, gateFailed: 1 } };
     },
     async interviewReminded() {
       return !(await db.collection('sanad_master_reminders').where('convId', '==', convId).limit(1).get()).empty;

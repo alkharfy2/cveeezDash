@@ -316,6 +316,7 @@ export const FUNNEL_EVENT_NAMES = [
   'erased', 'stopped', 'forward_received', 'transferred',
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
+  'master_polished',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -410,6 +411,9 @@ export interface FunnelServices {
   correctMasterDraft?(opts: { text: string; answer: string; gap: MasterGap; inboundId: string;
     approvedLines?: string[]; years?: number | null }): Promise<MasterDraftOutcome>;
   suggestMaster?(gap: MasterGap, years: number | null): Promise<string[] | null>;
+  /** DECISIONS #108: rewrite the draft's headline, summary and bullets once, from its own facts, before the review PDF.
+   * Counts and violation codes only — never line text. */
+  polishMaster?(): Promise<{ ok: true; polished: boolean; counts?: Record<string, number> } | { ok: false }>;
   interviewReminded?(): Promise<boolean>;
   renderCurrent?(): Promise<MasterReplyOutcome>;
   /** Confirm only a reply after this question was delivered, optionally quoting that same question. */

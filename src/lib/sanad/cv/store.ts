@@ -20,7 +20,7 @@ export interface MasterDoc {
   /** Replaced PDFs remain owned until approval and successful cleanup. */
   cleanupFileIds?: string[];
   /** Last 20 versions; no old customer text is duplicated here. */
-  history: { version: number; hash: string; atMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved' }[];
+  history: { version: number; hash: string; atMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved' | 'sanad_polished' }[];
   createdAtMs: number; updatedAtMs: number;
 }
 type StoreResult = { ok: true; doc: MasterDoc } | { ok: false;
@@ -42,7 +42,7 @@ export async function readMaster(db: Firestore, convId: string): Promise<MasterD
 }
 /** expectedVersion 0/null means absent. Both the stored fence and the proposed next version are checked. */
 export async function saveMasterVersion(db: Firestore, convId: string, subjectId: string, input: MasterCv,
-  opts: { expectedVersion: number | null; nowMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved'; inboundId?: string; profileSourceId?: string; interviewDraft?: boolean }): Promise<StoreResult> {
+  opts: { expectedVersion: number | null; nowMs: number; origin: 'extracted' | 'customer_edit' | 'customer_approved' | 'sanad_polished'; inboundId?: string; profileSourceId?: string; interviewDraft?: boolean }): Promise<StoreResult> {
   const master = structuredClone(input), expected = opts.expectedVersion ?? 0;
   if (!validSubjectKey(subjectId)) return { ok: false, error: 'invalid_master' };
   const target = ref(db, convId);

@@ -460,6 +460,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     delete m.offered; delete i.current; delete i.draft; delete i.editingSuggestion;
     i.prompt = copy.BUSY_PAID;
+    // DECISIONS #108: the review PDF shows the professionally rewritten draft; a failure keeps the draft as is.
+    let polishedNow = false;
+    if (services.polishMaster) {
+      const polished = await service('polishMaster', () => services.polishMaster!(), { ok: false as const });
+      polishedNow = polished.ok && polished.polished;
+      // Counts and codes only; a gate-failed polish is reported too (polished: false).
+      if (polished.ok && (polished.polished || polished.counts)) event('master_polished', { ...polished.counts, polished: polished.polished });
+    }
     const rendered = await service('renderCurrent', () => services.renderCurrent!(), unavailable);
     if (!rendered.ok) {
       if (rendered.error === 'master_pdf_gate') await handoff('master_pdf_gate');
@@ -473,7 +481,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (missing.length) event('master_thin', { missing });
     result.replies.push({ kind: 'document', ...rendered.document,
       masterReview: { hash: rendered.hash, version: rendered.version }, caption: copy.MASTER_CAPTION });
-    reply(copy.MASTER_REVIEW); event('master_sent', { hash: rendered.hash, version: rendered.version });
+    reply(polishedNow ? copy.MASTER_REVIEW_POLISHED : copy.MASTER_REVIEW); event('master_sent', { hash: rendered.hash, version: rendered.version });
   }
   async function advanceInterview(snapshot?: MasterCv): Promise<void> {
     const m = s.master!, i = m.interview!;
@@ -490,7 +498,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (pending && (master.sections.experiences.find(x => x.id === pending.itemId)?.bullets.length ?? 2) < 2)
       candidates = [{ ...pending, suggestion: true }, ...candidates];
     // Core gate: an unoffered missing core field must get a chance before rendering.
+    // #108: the polish step writes the summary (with the years) from the CV itself, so the interview never drafts one.
+    if (services.polishMaster) candidates = candidates.filter(g => g.kind !== 'summary');
     for (const kind of missingCore(master)) {
+      if (kind === 'summary' && services.polishMaster) continue;
       const gap = { kind, ...(kind === 'summary' ? { suggestion: true } : {}) } as MasterGap;
       if (!candidates.some(g => g.kind === kind) && !i.offered.includes(gapKey(gap))) candidates.push(gap);
     }
