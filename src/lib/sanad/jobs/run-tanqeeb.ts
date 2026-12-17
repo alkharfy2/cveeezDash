@@ -50,9 +50,9 @@ export async function runSanadTanqeeb(opts: { manual?: boolean; wave?: TanqeebWa
 }
 
 /** Only public counters cross the admin API boundary. */
-export async function readTanqeebSupplyStatus(db: Firestore) {
+export async function readTanqeebSupplyStatus(db: Firestore, wave: TanqeebWave = 'core') {
   const [last, runtime] = await Promise.all([
-    db.doc('sanad_config/tanqeeb_last_run').get(), readSanadRuntimeFresh(process.env, db),
+    db.doc(waveDoc(wave)).get(), readSanadRuntimeFresh(process.env, db),
   ]);
   const run = last.data();
   return {

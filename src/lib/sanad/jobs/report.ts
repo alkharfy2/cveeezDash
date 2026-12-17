@@ -11,6 +11,7 @@ import { judgeFreshness, MAX_AGE_DAYS, warnHolidayCoverage } from './dates';
 import { readSanadHolidays } from '../alloc/config';
 import { SANAD_ROLES, type SanadRoleId, type SanadTrack } from './roles';
 import { SANAD_TRACK_IDS } from '../tracks';
+import { effectiveRoleId } from '../match/job';
 import { guaranteeTypeFor } from '../plans/types';
 
 export interface SupplyBucket {
@@ -90,14 +91,16 @@ export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 30
     r.totalVacancies++;
     if (v.ambiguousIdentity) { r.ambiguous++; continue; } // never allocated → not supply
     if (!v.eligible) { r.ineligible++; continue; }
-    if (!v.roleId || (v.metro == null && v.governorate == null)) continue;
+    // The role matching uses (title re-classified with today's rules), so supply counts what can be allocated.
+    const roleId = effectiveRoleId(v);
+    if (!roleId || (v.metro == null && v.governorate == null)) continue;
     const owner = String(v.employerId);
     const earliest = typeof v.earliestMs === 'number' ? v.earliestMs : null;
     // Round start = when the vacancy record was created (not the publication date, which can be older).
     const created = v.createdAt?.toMillis?.() ?? v.lastSeenMs;
     const unit: Unit = {
-      key: `${canonical(owner)}|${v.roleId}|${v.governorate ?? v.metro}|${v.titleSeniority ?? 'any'}`,
-      roleId: v.roleId, metro: v.metro ?? null, governorate: v.governorate ?? null, seniority: v.seniority ?? 'unspecified',
+      key: `${canonical(owner)}|${roleId}|${v.governorate ?? v.metro}|${v.titleSeniority ?? 'any'}`,
+      roleId, metro: v.metro ?? null, governorate: v.governorate ?? null, seniority: v.seniority ?? 'unspecified',
       earliestMs: earliest, firstMs: created, email: Boolean(v.eligibleEmail), kit: Boolean(v.eligibleKit),
     };
     (merged.has(owner) ? strays : units).push(unit);

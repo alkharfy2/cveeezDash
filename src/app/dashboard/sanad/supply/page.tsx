@@ -115,8 +115,46 @@ function BucketTable({ title, data }: { title: string; data: Record<string, Buck
   );
 }
 
+/** One Tanqeeb wave: «core» (engineering + accounting pages) or «more» (the newer tracks' pages, own report). */
+function TanqeebCard({ title, status, source, onDone }: { title: string; status: TanqeebStatus; source: 'tanqeeb' | 'tanqeeb_more'; onDone: () => Promise<void> }) {
+  const [running, setRunning] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const runNow = async () => {
+    setRunning(true);
+    setNote('بيجمّع… ممكن ياخد لحد 7 دقايق');
+    try {
+      const res = await apiFetch(`/api/sanad/collect-now?source=${source}`, { method: 'POST' });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+      setNote(body.skipped ? `متشغّلش: ${SKIP[body.skipped] ?? body.skipped}`
+        : `${body.summary?.newPostings ?? 0} وظيفة جديدة · ${body.summary?.errors?.length ?? 0} خطأ`);
+      await onDone();
+    } catch {
+      setNote('فشل التشغيل، جرّب تاني بعد شوية');
+    } finally { setRunning(false); }
+  };
+  const s = status.summary;
+  return <Card>
+    <CardContent className="flex flex-wrap items-center gap-3 pt-4 text-sm">
+      <span className="font-medium">{title}</span>
+      <Badge variant="outline">{status.enabled ? 'شغّال' : 'مقفول'}</Badge>
+      <span>آخر تشغيل: {status.lastRunAtMs ? new Date(status.lastRunAtMs).toLocaleString('ar-EG-u-nu-latn') : 'لسه'}</span>
+      <span>{s?.newPostings ?? 0} وظيفة جديدة</span>
+      <span>{s?.withContactEmail ?? 0} ببيانات بريد للتواصل</span>
+      <span>{s?.nonEgypt ?? 0} خارج مصر أو مكان غير مؤكد</span>
+      {s && <>
+        <span>{s.listingPages} صفحة · {s.cards} إعلان · {s.freshCards} حديث · {s.alreadyStored} متخزّن · {s.details} تفاصيل · {s.postings} اتخزّن</span>
+        <span>{Object.entries(s.bySource).map(([name, count]) => `${name}: ${count}`).join(' · ')}</span>
+        {s.errors.length > 0 && <span className="text-destructive">{s.errors.join(' · ')}</span>}
+      </>}
+      <Button size="sm" onClick={() => void runNow()} disabled={running || !status.enabled}>{running ? 'بيجمّع…' : 'شغّل دلوقتي'}</Button>
+      {note && <span className="text-muted-foreground">{note}</span>}
+    </CardContent>
+  </Card>;
+}
+
 export default function SanadSupplyPage() {
-  const [data, setData] = useState<{ report: Report; postings: Posting[]; apify: ApifyStatus; tanqeeb: TanqeebStatus; telegramOcr: TelegramOcrStatus } | null>(null);
+  const [data, setData] = useState<{ report: Report; postings: Posting[]; apify: ApifyStatus; tanqeeb: TanqeebStatus; tanqeebMore: TanqeebStatus | null; telegramOcr: TelegramOcrStatus } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -127,7 +165,7 @@ export default function SanadSupplyPage() {
       const res = await apiFetch('/api/sanad/supply-report');
       const body = await res.json();
       if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-      setData({ report: body.report, postings: body.postings, apify: body.apify, tanqeeb: body.tanqeeb, telegramOcr: body.telegramOcr });
+      setData({ report: body.report, postings: body.postings, apify: body.apify, tanqeeb: body.tanqeeb, tanqeebMore: body.tanqeebMore ?? null, telegramOcr: body.telegramOcr });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -189,22 +227,6 @@ export default function SanadSupplyPage() {
       setApifyRunning(false);
     }
   };
-  const [tanqeebRunning, setTanqeebRunning] = useState(false);
-  const [tanqeebNote, setTanqeebNote] = useState<string | null>(null);
-  const runTanqeebNow = async () => {
-    setTanqeebRunning(true);
-    setTanqeebNote('بيجمّع… ممكن ياخد لحد 7 دقايق');
-    try {
-      const res = await apiFetch('/api/sanad/collect-now?source=tanqeeb', { method: 'POST' });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-      setTanqeebNote(body.skipped ? `متشغّلش: ${SKIP[body.skipped] ?? body.skipped}`
-        : `${body.summary?.newPostings ?? 0} وظيفة جديدة · ${body.summary?.errors?.length ?? 0} خطأ`);
-      await load();
-    } catch {
-      setTanqeebNote('فشل التشغيل، جرّب تاني بعد شوية');
-    } finally { setTanqeebRunning(false); }
-  };
   const [matchPreview, setMatchPreview] = useState<MatchPreviewReport | null>(null);
   const [matchLoading, setMatchLoading] = useState(false);
   const [matchError, setMatchError] = useState<string | null>(null);
@@ -252,23 +274,8 @@ export default function SanadSupplyPage() {
       </Card>}
 
 
-      {data?.tanqeeb && <Card>
-        <CardContent className="flex flex-wrap items-center gap-3 pt-4 text-sm">
-          <span className="font-medium">تنقيب مصر (مجاني)</span>
-          <Badge variant="outline">{data.tanqeeb.enabled ? 'شغّال' : 'مقفول'}</Badge>
-          <span>آخر تشغيل: {data.tanqeeb.lastRunAtMs ? new Date(data.tanqeeb.lastRunAtMs).toLocaleString('ar-EG-u-nu-latn') : 'لسه'}</span>
-          <span>{data.tanqeeb.summary?.newPostings ?? 0} وظيفة جديدة</span>
-          <span>{data.tanqeeb.summary?.withContactEmail ?? 0} ببيانات بريد للتواصل</span>
-          <span>{data.tanqeeb.summary?.nonEgypt ?? 0} خارج مصر أو مكان غير مؤكد</span>
-          {data.tanqeeb.summary && <>
-            <span>{data.tanqeeb.summary.listingPages} صفحة · {data.tanqeeb.summary.cards} إعلان · {data.tanqeeb.summary.freshCards} حديث · {data.tanqeeb.summary.alreadyStored} متخزّن · {data.tanqeeb.summary.details} تفاصيل · {data.tanqeeb.summary.postings} اتخزّن</span>
-            <span>{Object.entries(data.tanqeeb.summary.bySource).map(([source, count]) => `${source}: ${count}`).join(' · ')}</span>
-            {data.tanqeeb.summary.errors.length > 0 && <span className="text-destructive">{data.tanqeeb.summary.errors.join(' · ')}</span>}
-          </>}
-          <Button size="sm" onClick={() => void runTanqeebNow()} disabled={tanqeebRunning || !data.tanqeeb.enabled}>{tanqeebRunning ? 'بيجمّع…' : 'شغّل دلوقتي'}</Button>
-          {tanqeebNote && <span className="text-muted-foreground">{tanqeebNote}</span>}
-        </CardContent>
-      </Card>}
+      {data?.tanqeeb && <TanqeebCard title="تنقيب مصر (مجاني)" status={data.tanqeeb} source="tanqeeb" onDone={load} />}
+      {data?.tanqeebMore && <TanqeebCard title="تنقيب – التخصصات الجديدة" status={data.tanqeebMore} source="tanqeeb_more" onDone={load} />}
       {data?.telegramOcr && <Card>
         <CardHeader className="pb-2"><CardTitle className="text-base">صور تليجرام</CardTitle></CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3 text-sm">

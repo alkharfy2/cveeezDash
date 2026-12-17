@@ -19,8 +19,8 @@ export async function GET(request: NextRequest) {
     const { readApifySupplyStatus } = await import('@/lib/sanad/jobs/run-apify');
     const { readTanqeebSupplyStatus } = await import('@/lib/sanad/jobs/run-tanqeeb');
     const { readTelegramOcrSupplyStatus } = await import('@/lib/sanad/jobs/run-telegram-ocr');
-    const [apify, tanqeeb, telegramOcr] = await Promise.all([
-      readApifySupplyStatus(db, now), readTanqeebSupplyStatus(db), readTelegramOcrSupplyStatus(db),
+    const [apify, tanqeeb, tanqeebMore, telegramOcr] = await Promise.all([
+      readApifySupplyStatus(db, now), readTanqeebSupplyStatus(db), readTanqeebSupplyStatus(db, 'more'), readTelegramOcrSupplyStatus(db),
     ]);
     // A small sample of today's freshest postings for the demo screen (public fields only).
     const sample = await db.collection('sanad_postings').orderBy('lastSeenMs', 'desc').limit(40).get();
@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
         disposition: p.disposition, reasons: p.reasons ?? [], applyUrl: p.applyUrl ?? null, vacancyId: p.vacancyId ?? null,
       };
     });
-    return NextResponse.json({ ok: true, report, postings, apify, tanqeeb, telegramOcr });
+    return NextResponse.json({ ok: true, report, postings, apify, tanqeeb, tanqeebMore, telegramOcr });
   } catch (e) {
     sanadLog.error('supply-report', 'failed', e);
     return NextResponse.json({ error: 'report failed' }, { status: 500 });
