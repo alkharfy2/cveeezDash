@@ -61,7 +61,8 @@ export async function saveMasterVersion(db: Firestore, convId: string, subjectId
     const profileSourceId = opts.origin === 'extracted' ? opts.profileSourceId : old?.profileSourceId;
     // A polish can land between saving an interview answer and committing the inbound turn.
     const sourceInboundId = opts.inboundId ?? (opts.origin === 'sanad_polished' ? old?.sourceInboundId ?? null : null);
-    const history = old?.history.map(h => old.pdf && h.version === old.current.version ? { ...h, hadPdf: true as const } : h) ?? [];
+    // Fixture and pre-history docs carry no history array (CI sanad-emu-review).
+    const history = (old?.history ?? []).map(h => old!.pdf && h.version === old!.current.version ? { ...h, hadPdf: true as const } : h);
     const doc: MasterDoc = { convId, subjectId, ...(profileSourceId ? { profileSourceId } : {}), sourceInboundId, current: master,
       status: opts.interviewDraft ? 'awaiting_approval' : 'draft', ...(opts.interviewDraft ? { interviewDraft: true } : {}), approval: null, pdf: null, answers: old?.answers ?? {},
       cleanupFileIds: [...new Set([...(old?.cleanupFileIds ?? []), ...(old?.pdf ? [old.pdf.fileId] : [])])],

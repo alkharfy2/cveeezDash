@@ -46,8 +46,10 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     return gate?.ok ? { ok: true, pdf: rendered.pdf, pages: gate.pages, lang } : { ok: false, missing: gate?.missing ?? [] };
   }
   function cvHistory(doc: MasterDoc) {
-    const start = doc.history.map(h => h.origin).lastIndexOf('extracted');
-    return doc.history.slice(Math.max(0, start));
+    // Pre-history docs carry no history array.
+    const history = doc.history ?? [];
+    const start = history.map(h => h.origin).lastIndexOf('extracted');
+    return history.slice(Math.max(0, start));
   }
   const hasPolish = (doc: MasterDoc) => doc.current.clauses.some(c => c.origin === 'sanad_polished');
   async function document(doc: MasterDoc, years: number | null, s: FunnelState | undefined): Promise<MasterReplyOutcome> {
