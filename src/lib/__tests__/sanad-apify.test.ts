@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { APIFY_SITES, apifyCost, baytItemToPosting, runApifyActor, wuzzufItemToPosting } from '../sanad/sources/apify';
-import { apifyCaps, apifyConfigured, baytStartUrls, collectApify, WUZZUF_QUERY_ROLE_IDS, wuzzufQueryOrder, type ApifyCollectDeps } from '../sanad/jobs/collect-apify';
+import { apifyCaps, apifyConfigured, apifyRetryPlan, baytStartUrls, collectApify, WUZZUF_QUERY_ROLE_IDS, wuzzufQueryOrder, type ApifyCollectDeps } from '../sanad/jobs/collect-apify';
 import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
 import { MAX_POST_CHARS } from '../sanad/jobs/parse';
 import { EMPTY_LEDGER, evaluateReserve, evaluateSettle, type BudgetCaps } from '../sanad/budget/ledger';
@@ -330,6 +330,59 @@ async function main() {
     assert.equal(empty.spentMicroUsd, apifyCost('bayt', 0) + WUZZUF_QUERY_ROLE_IDS.length * apifyCost('wuzzuf', 0));
     assert.deepEqual([...emptyLedger.actuals].sort((a, b) => (a ?? 0) - (b ?? 0)), [apifyCost('bayt', 0), ...Array(WUZZUF_QUERY_ROLE_IDS.length).fill(apifyCost('wuzzuf', 0))]);
   }
+  for (const status of ['FAILED', 'TIMED-OUT']) {
+    const outage = fakeBudget();
+    const starts: string[] = [];
+    const result = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), baseUrl, caps, readRuntime: runtime,
+      budget: { ...outage.budget, reserve: async (db, req) => {
+        const reservation = outage.budget.reserve(db, req);
+        // Hold later reservations until the first three Wuzzuf runs have finished.
+        if (outage.amounts.length > 4) await new Promise(resolve => setTimeout(resolve, 1));
+        return reservation;
+      } },
+      fetchImpl: async (url, init) => {
+        const path = new URL(String(url)).pathname;
+        if (path.startsWith('/v2/datasets/')) return Response.json(path.includes('/bayt/') ? [null] : []);
+        const query = JSON.parse(init!.body as string).query;
+        starts.push(query ?? 'bayt');
+        return query ? runResponse(status) : runResponse('SUCCEEDED', { defaultDatasetId: 'bayt' });
+      } });
+    const firstThree = wuzzufQueryOrder(NOW).slice(0, 3);
+    assert.deepEqual(starts, ['bayt', ...firstThree.map(id => SANAD_ROLES[id].queryEn)]);
+    assert.deepEqual(result.perQuery.map(q => q.site === 'bayt' ? q.site : q.roleId), ['bayt', ...firstThree]);
+    assert.equal(result.perQuery[0].items, 1);
+    assert.equal(result.errors.filter(e => e === 'wuzzuf:site_down').length, 1);
+    assert.equal(result.errors.filter(e => e.endsWith(`:run_${status.toLowerCase()}`)).length, 3);
+    assert.equal(outage.state().reserved, 0);
+  }
+  for (const status of ['FAILED', 'ABORTED']) {
+    let starts = 0;
+    const result = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), baseUrl, caps,
+      readRuntime: runtime, budget: fakeBudget().budget, fetchImpl: async url => {
+        const path = new URL(String(url)).pathname;
+        if (path.startsWith('/v2/datasets/')) return Response.json(path.includes('/first/') ? [null] : []);
+        if (path.includes('bayt')) return runResponse();
+        if (++starts === 1 && status === 'FAILED') return runResponse('SUCCEEDED', { defaultDatasetId: 'first' });
+        return runResponse(status);
+      } });
+    assert.equal(starts, WUZZUF_QUERY_ROLE_IDS.length);
+    assert.equal(result.items, status === 'FAILED' ? 1 : 0);
+    assert(!result.errors.includes('wuzzuf:site_down'));
+    assert.equal(result.errors.filter(e => e.endsWith(`:run_${status.toLowerCase()}`)).length, starts - result.items);
+  }
+  for (const bayt of [false, true]) {
+    const wuzzuf = ['eng_civil', 'acc_audit'] as const;
+    const starts: string[] = [];
+    const result = await collectApify({ db, env, nowMs: NOW, holidays: new Set(), baseUrl, caps, plan: { wuzzuf, bayt },
+      readRuntime: runtime, budget: fakeBudget().budget, fetchImpl: asyncActor(async (_url, init) => {
+        starts.push(JSON.parse(init!.body as string).query ?? 'bayt');
+        return Response.json([]);
+      }) });
+    assert.deepEqual(starts, [...(bayt ? ['bayt'] : []), ...wuzzuf.map(id => SANAD_ROLES[id].queryEn)]);
+    assert.deepEqual(result.errors, []);
+  }
+  console.log('✓ Wuzzuf outage breaker, earlier items, deadline aborts and restricted query plans');
+
   const ledger = fakeBudget();
   let active = 0, maxActive = 0;
   const inputs: Array<{ site: string; input: Record<string, unknown>; url: string }> = [];
@@ -391,6 +444,26 @@ async function main() {
     includeDetails: true, datePosted: 'past-week', sortBy: 'date' });
   assert.deepEqual(s.perQuery.find(q => q.site === 'bayt'), { site: 'bayt', startUrls: expectedUrls, items: 2, newPostings: 0 });
   console.log('✓ fifteen canonical Wuzzuf query runs + one Bayt run with 30 URLs, three actors, exact reserves/settlement');
+
+  // UTC midnight rotates the queries within one Cairo day.
+  const atMs = Date.parse('2026-11-28T23:00:00Z');
+  const order = wuzzufQueryOrder(atMs);
+  const last = { ok: false, ms: 100, atMs, dataClass: 'public', summary: { ...s,
+    errors: ['wuzzuf:acc_audit:run_failed', 'wuzzuf:site_down', 'deadline'],
+    perQuery: [s.perQuery[0], { ...s.perQuery[2], error: 'run_failed' }, s.perQuery[1], { site: 'wuzzuf', roleId: 'unknown' }] } };
+  assert.deepEqual(apifyRetryPlan(last, NOW), { wuzzuf: order.slice(1), bayt: false });
+  assert.equal(apifyRetryPlan(last, atMs - 2 * 3_600_000), null);
+  assert.equal(apifyRetryPlan({ ...last, ok: true, summary: s }, NOW), null);
+  assert.deepEqual(apifyRetryPlan({ ...last, summary: { ...s, perQuery: s.perQuery.slice(1) } }, NOW), { wuzzuf: [], bayt: true });
+  for (const error of ['runtime_disabled', 'token_rejected', 'wuzzuf:acc_general:token_rejected', 'invalid_max_results',
+    'budget_denied', 'bayt:budget_provider_cap', 'wuzzuf:acc_general:budget_total_cap']) {
+    assert.equal(apifyRetryPlan({ ...last, summary: { ...last.summary, errors: ['deadline', error] } }, NOW), null, error);
+  }
+  for (const invalid of [undefined, {}, { ...last, atMs: Infinity }, { ...last, summary: null },
+    { ...last, summary: { ...last.summary, capReached: true } }, { ...last, summary: { ...last.summary, perQuery: [null] } }]) {
+    assert.equal(apifyRetryPlan(invalid, NOW), null);
+  }
+  console.log('✓ Cairo-day retry eligibility, original query order, completed sites and blocked reports');
 
   for (const value of ['0', '1001', '1.5', 'NaN', 'Infinity', 'garbage']) {
     const invalid = await collectApify({ db, env: { ...env, SANAD_APIFY_MAX_RESULTS_PER_SITE: value }, nowMs: NOW,

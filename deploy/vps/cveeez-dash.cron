@@ -101,19 +101,26 @@ RUN=/opt/cveeez-dash/cron.sh
 # whose nearest expiry is inside the brand's window. No-op until a brand marks a batch date as its expiry.
 30 5 * * *    root $RUN /api/cron/inventory-expiry
 
-# Sanad Phase B (PLAN.md v1.4 B3): daily dry collection of PUBLIC job postings via JSearch, 06:30 UTC
-# (08:30/09:30 Cairo), Sun–Thu. Inert unless SANAD_ENABLED=true AND SANAD_JOBS_COLLECT=true AND
-# JSEARCH_API_KEY are in /opt/cveeez-dash/.env; the route also skips Fri/Sat and holidays. Sends nothing.
-30 6 * * 0-4  root $RUN /api/cron/sanad-jobs-refresh
-# B8: owner-enabled Wuzzuf + Bayt supply, separate Apify paid ledger (billing day 28).
-45 6 * * 0-4  root $RUN /api/cron/sanad-apify-refresh
-# Free direct HTML supply; inert until SANAD_TANQEEB_ENABLED=true and the Sanad runtime allows it.
-0 7 * * 0-4  root $RUN /api/cron/sanad-tanqeeb-refresh
-# Second Tanqeeb wave: sales, customer service, tech, marketing, HR/admin, supply chain pages (own report + lock).
-# 05:30 UTC (07:30 Cairo in winter, 08:30 in summer) so its vacancies land before the 08:45 Cairo allocation.
-30 5 * * 0-4  root $RUN /api/cron/sanad-tanqeeb-refresh?wave=more
-# Public Telegram image OCR; default OFF, shares the budgeted Sanad LLM ledger.
-30 7 * * 0-4  root $RUN /api/cron/sanad-telegram-ocr
+# Sanad job supply (DECISIONS #118). The allocation claims the day's vacancies ONCE, at its first tick
+# from 08:45 Cairo = 06:50 UTC in winter but 05:50 UTC in summer (this cron has no time zone). Every
+# collector therefore starts by 05:00 UTC and ends by ~05:10 UTC, so its vacancies are allocated the same
+# morning in both seasons (until Dec 17, 2026 only JSearch made it; Apify, Tanqeeb and OCR waited a day).
+# Phase B (PLAN.md v1.4 B3): JSearch + public Telegram, 04:00 UTC (06:00/07:00 Cairo), Sun–Thu. Inert unless
+# SANAD_ENABLED=true AND SANAD_JOBS_COLLECT=true AND JSEARCH_API_KEY are in /opt/cveeez-dash/.env; the route
+# also skips Fri/Sat and holidays. Sends nothing.
+0 4 * * 0-4   root $RUN /api/cron/sanad-jobs-refresh
+# B8: owner-enabled Wuzzuf + Bayt supply, separate Apify paid ledger (billing day 28); run ≤ 420 s.
+10 4 * * 0-4  root $RUN /api/cron/sanad-apify-refresh
+# Public Telegram image OCR; default OFF, shares the budgeted Sanad LLM ledger; run ≤ 420 s.
+20 4 * * 0-4  root $RUN /api/cron/sanad-telegram-ocr
+# One retry of today's Wuzzuf queries that failed or never started (Wuzzuf down, deadline) and of a failed
+# Bayt run; skips itself when nothing failed or the money cap stopped the first run.
+0 5 * * 0-4   root $RUN /api/cron/sanad-apify-refresh?retry=1
+# Tanqeeb is PAUSED (Dec 17, 2026): its AWS firewall answers 403 to this server's IPv4 and IPv6 for every
+# request (even with a browser user agent) and a JS challenge to home connections, so every run read 0 pages
+# and raised a daily "source stopped" alert. Re-enable only if Tanqeeb allows this server (both waves):
+# 30 4 * * 0-4  root $RUN /api/cron/sanad-tanqeeb-refresh
+# 40 4 * * 0-4  root $RUN /api/cron/sanad-tanqeeb-refresh?wave=more
 # F8: purge non-subscriber data ≤ 90 days after the last genuine message; «امسح بياناتي» at once.
 # Daily 02:45 UTC; runs even when Sanad is disabled; it only deletes.
 45 2 * * *    root $RUN /api/cron/sanad-purge
