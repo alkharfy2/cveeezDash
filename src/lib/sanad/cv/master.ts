@@ -76,9 +76,11 @@ export function finishMaster(master: MasterCv): MasterCv {
     ...(master.source.truncated ? ['truncated_intake' as const] : []),
     ...(!master.source.textLayer ? ['no_text_layer' as const] : []),
     ...(master.source.kinds.includes('voice_transcript') ? ['voice_source' as const] : []),
-    ...(master.source.droppedKinds?.length || master.clauses.some(c => !drafted(c) && c.verbatim === false) ? ['not_verbatim' as const] : []),
+    ...(master.source.droppedKinds?.length || master.clauses.some(c => c.verbatim === false && (!drafted(c) || c.origin === 'sanad_polished')) ? ['not_verbatim' as const] : []),
   ];
-  master.reviewRequired = !!master.source.truncated || !!master.source.droppedKinds?.length || master.clauses.some(c => !drafted(c) && c.verbatim !== true);
+  // A polished line built from unverified text is flagged false (polish.ts #16): it keeps the review warning.
+  master.reviewRequired = !!master.source.truncated || !!master.source.droppedKinds?.length
+    || master.clauses.some(c => !drafted(c) ? c.verbatim !== true : c.origin === 'sanad_polished' && c.verbatim === false);
   master.hash = masterHash(master);
   return master;
 }

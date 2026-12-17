@@ -161,14 +161,20 @@ async function retentionCases() {
   const arApply = (line: string) => applyPolishSlots(arabic, checkPolishDraft(arabic, raw(line), null), report())!;
   assert((arApply('إعداد التقارير')?.master ?? arabic).sections.experiences[0].bullets.includes(result));
   assert(!arApply('خفض التكاليف').master.sections.experiences[0].bullets.includes(result));
-  // #16: unverified evidence stays on the review copy, including its warning.
+  // #16, Dec 17 real CVs: half the stored masters had text the extraction could not find word for word, and polishing
+  // skipped them all. Such text is polished now, and the line built from it keeps the flag and the review warning.
   m.clauses.find(c => c.id === result)!.verbatim = false; finishMaster(m);
+  assert(m.reviewRequired && m.reviewReasons.includes('not_verbatim'));
   const draft = raw('Reduced costs by 20%', 'Prepared reports');
-  draft.experiences[0].bullets[1].cites = [reports];
+  draft.experiences[0].bullets[0].cites = [result]; draft.experiences[0].bullets[1].cites = [reports];
   const checked = checkPolishDraft(m, draft, null);
-  assert(checked[0].codes.includes('unverified_source')); assert.deepEqual(checked[1].codes, []);
+  assert.deepEqual(checked.map(x => x.codes), [[], []]);
   const safe = applyPolishSlots(m, checked, report())!.master;
-  assert(safe.reviewRequired && safe.sections.experiences[0].bullets.includes(result));
+  assert(!safe.clauses.some(c => c.id === result), 'the unverified original is replaced');
+  const flagged = safe.clauses.filter(c => c.origin === 'sanad_polished' && c.kind === 'exp_bullet');
+  assert.deepEqual(flagged.map(c => [c.text, c.verbatim]), [['Reduced costs by 20%', false], ['Prepared reports', null]]);
+  assert(safe.reviewRequired && safe.reviewReasons.includes('not_verbatim'), JSON.stringify(safe.reviewReasons));
+  assert.deepEqual(validateMaster(safe), []);
 
   // #14, #24: the suggestion has no cites of its own. Validate it against the customer's facts, then
   // retain the same accepted lines if the gate later discards only a bullet.
@@ -325,6 +331,11 @@ async function main() {
   // Dec 17 simulation: «بخبرة تمتد 10 سنوات خبرة» said «خبرة» twice. The short form follows an earlier «خبرة».
   assert.equal(fillDuration('محاسب أول بخبرة تمتد {duration} لدى شركة النيل.', '10 سنوات خبرة'), 'محاسب أول بخبرة تمتد 10 سنوات لدى شركة النيل.');
   assert.equal(fillDuration('محاسب أول لديه خبرة {duration} من الخبرة.', '10 سنوات خبرة'), 'محاسب أول لديه خبرة 10 سنوات.');
+  // Dec 17 real-CV run: «5 years of experience of civil engineering experience». English drops «of experience»
+  // when «… experience» follows the years.
+  assert.equal(fillDuration('Civil engineer with {duration} of civil engineering experience at Nile Build.', '5 years of experience'),
+    'Civil engineer with 5 years of civil engineering experience at Nile Build.');
+  assert.equal(fillDuration('Civil engineer with {duration} at Nile Build.', '5 years of experience'), 'Civil engineer with 5 years of experience at Nile Build.');
 
   // B: every fact must come from the cited clauses.
   assert.deepEqual(bullet('Poured a 9,800 m3 raft foundation in 52 hours without cold joints', [b2]), []);
@@ -347,6 +358,16 @@ async function main() {
   const used = { used: false };
   summary('Site Engineer with 14 years of experience.', [m.sections.experiences[1].title], used);
   assert(summary('Civil works on site across 14 years of experience.', [b1], used).includes('duration_twice'));
+  // The short form is the card's years only when «… experience» follows it.
+  assert.deepEqual(summary('Senior Site Engineer with 14 years of civil works experience on site.', [m.sections.experiences[0].title, b1]), []);
+  assert(summary('Senior Site Engineer with 14 years on civil works on site.', [m.sections.experiences[0].title, b1]).includes('uncovered_number'));
+  // Dec 17 real CV: a summary sentence repeating four words in a row from an earlier accepted one goes to repair.
+  const twice = (second: string) => checkPolishDraft(m, { headline: null, experiences: [], summary: [
+    { text: 'Senior Site Engineer with {duration} in civil works on site.', cites: [m.sections.experiences[0].title, b1] },
+    { text: second, cites: [b1] }] }, 14).filter(x => x.kind === 'summary').map(x => x.codes);
+  assert.deepEqual(twice('Delivered civil works on site.')[0], []);
+  assert(twice('Delivered civil works on site.')[1].includes('repeated_phrase'));
+  assert(!twice('Delivered civil works.')[1].includes('repeated_phrase'));
   assert(validatePolishLine(m, { text: 'Senior Site Engineer | PMP | Bridges', cites: [m.sections.experiences[0].title, m.sections.certifications[0].name] },
     { kind: 'headline', lang: 'en' }).includes('headline_new_word'));
   assert(validatePolishLine(m, { text: 'Senior Site Engineer', cites: [b1] }, { kind: 'headline', lang: 'en' }).includes('headline_source'));
