@@ -146,12 +146,14 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
     aliases: ['customer service', 'customer services', 'customer service representative', 'customer service agent',
       'customer care', 'customer support', 'customer success', 'client service', 'client services', 'customer experience',
       'call center', 'call centre', 'callcenter', 'contact center', 'contact centre', 'call center agent',
+      'call center operator', 'call centre operator', 'contact center operator',
       'inbound agent', 'outbound agent', 'chat support', 'live chat', 'email support', 'moderator', 'moderators',
       'collection agent', 'collections agent', 'collection specialist', 'collections specialist',
       'خدمه عملاء', 'خدمه العملاء', 'كول سنتر', 'كول سينتر', 'مركز اتصال', 'مركز الاتصال', 'موظف خدمه عملاء', 'مودريتور'] },
   cs_telesales: { id: 'cs_telesales', track: 'customer_service', queryEn: 'telesales',
     aliases: ['telesales', 'tele sales', 'telemarketing', 'tele marketing', 'telemarketer', 'phone sales', 'outbound sales agent',
-      'تلي سيلز', 'تيلي سيلز', 'تلى سيلز', 'مبيعات تليفونيه', 'مبيعات هاتفيه', 'تسويق تليفوني', 'تسويق هاتفي'] },
+      'تلي سيلز', 'تيلي سيلز', 'تلى سيلز', 'مبيعات تليفونيه', 'مبيعات هاتفيه', 'تسويق تليفوني', 'تسويق هاتفي',
+      'مبيعات عبر الهاتف', 'مبيعات بالتليفون', 'مبيعات بالتلفون', 'مبيعات بالهاتف'] },
   cs_multilingual: { id: 'cs_multilingual', track: 'customer_service', queryEn: 'German speaker customer service',
     aliases: ['german speaker', 'german speaking', 'german speakers', 'french speaker', 'french speaking', 'french speakers',
       'italian speaker', 'italian speaking', 'spanish speaker', 'spanish speaking', 'turkish speaker', 'dutch speaker',
@@ -198,6 +200,7 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   tech_data: { id: 'tech_data', track: 'tech', queryEn: 'data analyst',
     aliases: ['data analyst', 'data analysts', 'data analytics', 'bi analyst', 'bi developer', 'business intelligence',
       'power bi developer', 'business analyst', 'data engineer', 'data architect', 'big data',
+      'data warehouse', 'data warehousing', 'etl developer',
       'محلل بيانات', 'تحليل بيانات', 'محلل اعمال'] },
   tech_ai: { id: 'tech_ai', track: 'tech', queryEn: 'AI engineer',
     aliases: ['ai engineer', 'ai developer', 'ai specialist', 'artificial intelligence', 'machine learning', 'ml engineer',
@@ -258,7 +261,8 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
       'موارد بشريه', 'الموارد البشريه', 'اخصائي موارد بشريه', 'شوون عاملين', 'شوون العاملين', 'اخصائي شوون العاملين'] },
   hr_recruiter: { id: 'hr_recruiter', track: 'hr_admin', queryEn: 'recruiter',
     aliases: ['recruiter', 'recruiters', 'recruitment specialist', 'recruitment officer', 'recruitment coordinator',
-      'talent acquisition', 'headhunter', 'technical recruiter', 'talent sourcing', 'sourcer', 'اخصائي توظيف', 'مسوول توظيف', 'موظف توظيف'] },
+      'talent acquisition', 'headhunter', 'technical recruiter', 'talent sourcing', 'sourcer',
+      'head of recruitment', 'recruitment manager', 'talent acquisition manager', 'اخصائي توظيف', 'مسوول توظيف', 'موظف توظيف'] },
   hr_manager: { id: 'hr_manager', track: 'hr_admin', queryEn: 'HR manager',
     aliases: ['hr manager', 'human resources manager', 'human resource manager', 'hr supervisor', 'hr director', 'head of hr',
       'hr team leader', 'hr section head', 'personnel manager', 'مدير موارد بشريه', 'مدير الموارد البشريه',
@@ -351,17 +355,59 @@ const ENGINEER_WORD = / (?:engineers?|eng|مهندس|مهندسه|مهندسين
 // are not HR jobs.
 // Network marketing (MLM) is not a marketing or sales vacancy Sanad applies to.
 const NETWORK_MARKETING = / (?:network marketing|multi level marketing|mlm|تسويق شبكي|التسويق الشبكي) /u;
-const RECRUITMENT_AGENCY = / (?:for|of) (?:recruitment|recruiting|employment|manpower|hr|human resources) | recruitment (?:agency|agencies|company|services|solutions|consultancy|consultants|consulting) | للتوظيف | الحاق العماله /u;
-// 7-ب: a project/product manager in IT is tech_pm; one on a construction/engineering/real-estate project is an
-// engineering title Sanad's admin track must not claim (it stays unclassified, as before Dec 17).
-const PROJECT_TECH = / (?:software|it|digital|web|app|apps|mobile|technical|technology|tech|saas|erp|data|ai|cloud|ecommerce|e commerce|fintech|security|cyber|cybersecurity|network|networks|برمجيات|تكنولوجيا|تقني|تقنيه|رقمي|رقميه) /u;
-// Prod titles, Dec 17: «Project Manager – Tailings» (mining) and «… Senior Project Manager — A leading Engineering
-// Services Company» are engineering posts.
-const PROJECT_SECTOR = / (?:engineering|هندسي|هندسيه|هندسه|mining|tailings|تعدين|construction|contracting|contractors?|civil|mep|electrical|mechanical|hvac|plumbing|firefighting|fire fighting|site|sites|fit out|fitout|finishing|finishes|interior|infrastructure|building|buildings|real estate|telecom|telecoms|solar|energy|power|oil|gas|petroleum|factory|plant|manufacturing|industrial|landscape|مقاولات|انشاءات|انشائيه|تشطيبات|مدني|كهرباء|ميكانيكا|موقع|مواقع|عقارات|عقاري|مصنع) /u;
+// Only «for …» names an agency: «Head of HR» is an HR manager (review, Dec 17).
+const RECRUITMENT_AGENCY = / for (?:recruitment|recruiting|employment|manpower|hr|human resources) | recruitment (?:agency|agencies|company|services|solutions|consultancy|consultants|consulting) | للتوظيف | الحاق العماله /u;
 
 function words(text: string): string {
   return ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
 }
+/** ` (?:…) ` over phrases normalised exactly like titles: `normalizeText` drops «ء», so «إنشاءات» is «انشاات». */
+function phrasesRe(phrases: readonly string[]): RegExp {
+  const alts = [...new Set(phrases.map(p => words(p).trim()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(` (?:${alts.join('|')}) `, 'u');
+}
+/** A matcher for `text` containing any of `phrases`, both sides normalised like job titles. */
+export function phraseMatcher(phrases: readonly string[]): (text: string) => boolean {
+  const re = phrasesRe(phrases);
+  return text => re.test(words(text));
+}
+// Review Dec 17: an apply-to e-mail («sales@…»), a link or a @handle in a title names no role.
+const CONTACTS = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+|(?:https?:\/\/|www\.)\S+|@[\p{L}\p{N}_.]+/gu;
+const titleWords = (title: string) => words(title.replace(CONTACTS, ' '));
+
+const NON_ENGINEER_WORDS = ['technician', 'technicians', 'foreman', 'foremen', 'operator', 'operators', 'draftsman',
+  'draftsmen', 'draughtsman', 'draughtsmen', 'فني', 'فنيين', 'فنيون', 'فورمان', 'مشغل', 'مشغلين', 'رسام', 'رسامين'];
+const NON_ENGINEER = phrasesRe(NON_ENGINEER_WORDS);
+// Drivers, workers and technicians are not served (#110): a function or tech role reaches such a title only through
+// an alias that itself names the trade («IT Technician», «Data Entry Operator», «فني كمبيوتر»).
+const BLUE_COLLAR = phrasesRe([...NON_ENGINEER_WORDS, 'driver', 'drivers', 'سائق', 'سائقين', 'سواق', 'سواقين',
+  'worker', 'workers', 'عامل', 'عمال', 'labor', 'labour', 'laborer', 'labourer', 'laborers', 'labourers',
+  'helper', 'helpers', 'loader', 'loaders', 'forklift']);
+// Occupation first: «Accountant – SAP FICO» is an accountant and «Technical Sales Engineer – Network Security» a
+// sales engineer, not tech roles; «مهندس دعم فني كهرباء» is an electrical engineer, not IT support.
+const ACCOUNTANT = phrasesRe(['accountant', 'accountants', 'accounting', 'محاسب', 'محاسبه', 'محاسبين']);
+const DEVELOPER = phrasesRe(['developer', 'developers', 'programmer', 'programmers', 'مبرمج', 'مطور']);
+const ENGINEERING_SALES = phrasesRe(['sales engineer', 'sales engineers', 'technical sales', 'مهندس مبيعات']);
+const DISCIPLINE = phrasesRe(['electrical', 'mechanical', 'civil', 'mep', 'hvac', 'كهرباء', 'ميكانيكا', 'مدني', 'معماري']);
+// 7-ب: a project/product manager in IT is tech_pm; one on a construction/engineering/real-estate project is an
+// engineering title neither tech nor the admin track claims (it stays unclassified, as before Dec 17). Lower-case
+// «it» is a pronoun («Send it to HR»), so only the upper-case token counts.
+const PROJECT_STRONG_IT = phrasesRe(['software', 'digital', 'web', 'app', 'apps', 'mobile', 'saas', 'erp', 'data', 'ai',
+  'cloud', 'ecommerce', 'e commerce', 'fintech', 'security', 'cyber', 'cybersecurity', 'network', 'networks', 'devops',
+  'scrum', 'agile', 'technology', 'tech', 'برمجيات', 'تكنولوجيا', 'تقني', 'تقنيه', 'رقمي', 'رقميه']);
+const UPPER_IT = /(?:^|[^\p{L}\p{N}])IT(?:[^\p{L}\p{N}]|$)/u;
+// Prod titles, Dec 17: «Project Manager – Tailings» (mining) and «… Senior Project Manager — A leading Engineering
+// Services Company» are engineering posts. Not «site»/«موقع»: «On-site» is a work arrangement, «موقع» also a website.
+const PROJECT_SECTOR = phrasesRe(['engineering', 'هندسي', 'هندسيه', 'هندسه', 'mining', 'tailings', 'تعدين',
+  'construction', 'contracting', 'contractor', 'contractors', 'civil', 'mep', 'electrical', 'mechanical', 'hvac',
+  'plumbing', 'firefighting', 'fire fighting', 'fit out', 'fitout', 'finishing', 'finishes', 'interior', 'infrastructure',
+  'building', 'buildings', 'real estate', 'telecom', 'telecoms', 'solar', 'energy', 'power', 'oil', 'gas', 'petroleum',
+  'factory', 'plant', 'manufacturing', 'industrial', 'landscape', 'مقاولات', 'إنشاءات', 'انشاءات', 'إنشائية', 'انشائيه',
+  'تشطيبات', 'مدني', 'كهرباء', 'ميكانيكا', 'عقارات', 'عقاري', 'مصنع']);
+// «مدير حسابات العملاء» is a key-account manager; «محاسب حسابات العملاء» stays an accountant.
+const KEY_ACCOUNT_HESABAT = phrasesRe(SANAD_ROLES.sales_key_account.aliases.filter(a => a.includes('حسابات')));
+const DATA_WAREHOUSE = phrasesRe(['data warehouse', 'data warehousing']);
 
 // Words that may stand before «control engineer» in an automation title; anything else («pest», «access», «credit»,
 // «production», «material») names a different trade (review round 2, S2#8).
@@ -387,10 +433,16 @@ const TELECOM_SITE_WORDS = / (?:telecom|telecoms|telecommunication|telecommunica
 /** The role a job title belongs to, or null when the title isn't one Sanad serves. */
 export function classifyRole(title: string | null | undefined): SanadRoleId | null {
   if (!title) return null;
-  const t = words(title);
+  const t = titleWords(title);
   if (NETWORK_MARKETING.test(t)) return null;
-  // «مكتب فني» is an engineering function, not a technician word.
-  const nonEngineer = / (?:technicians?|foreman|foremen|operators?|draftsman|draftsmen|draughtsman|draughtsmen|فني|فنيين|فنيون|فورمان|مشغل|مشغلين|رسام|رسامين) /u.test(t.replace(/ مكتب فني /gu, ' '));
+  // «مكتب فني» is an engineering function, not a technician word; «دعم فني» (technical support) is office work.
+  const nonEngineer = NON_ENGINEER.test(t.replace(/ مكتب فني /gu, ' '));
+  const blueCollar = BLUE_COLLAR.test(t.replace(/ (?:مكتب فني|دعم فني|الدعم الفني) /gu, ' '));
+  const skipTech = (ACCOUNTANT.test(t) && !DEVELOPER.test(t)) || ENGINEERING_SALES.test(t);
+  const skipTechSupport = DISCIPLINE.test(t);
+  const strongIT = PROJECT_STRONG_IT.test(t) || UPPER_IT.test(title.replace(CONTACTS, ' '));
+  const projectSector = PROJECT_SECTOR.test(t) && !strongIT;
+  const keyAccount = KEY_ACCOUNT_HESABAT.test(t);
   const itArchitect = / (?:software|solution|solutions|cloud|data|enterprise|it|system|systems|security|network|technical(?! office)|application|integration|infrastructure|devops|salesforce|aws|azure|java|net|sap|erp|crm|platform|backend|frontend|ai|ml) /u.test(t)
     && !/ (?:architectural|building|buildings|landscape|interior|urban|revit|autocad|design studio|معماري) /u.test(t);
   const engineer = / (?:engineers?|eng|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t)
@@ -399,9 +451,12 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات) /u.test(t);
   const agency = RECRUITMENT_AGENCY.test(t);
   const matches = (id: SanadRoleId, sectorWords: boolean) => SANAD_ROLES[id].aliases.some((a) => {
-    if (engineer && FUNCTION_TRACKS.has(SANAD_ROLES[id].track) && !ENGINEER_WORD.test(words(a))) return false;
+    const track = SANAD_ROLES[id].track;
+    if (engineer && FUNCTION_TRACKS.has(track) && !ENGINEER_WORD.test(words(a))) return false;
+    if (blueCollar && (FUNCTION_TRACKS.has(track) || track === 'tech') && !BLUE_COLLAR.test(words(a))) return false;
     if (agency && id.startsWith('hr_')) return false;
-    if (id === 'adm_project' && PROJECT_SECTOR.test(t)) return false;
+    if ((id === 'adm_project' || id === 'tech_pm') && projectSector) return false;
+    if (id === 'scm_warehouse' && DATA_WAREHOUSE.test(t)) return false;
     // «Cloud Architect - Building Design Studio» is a building architect: an IT architect alias needs an IT context.
     if (SANAD_ROLES[id].track === 'tech' && !itArchitect && / architect /u.test(words(a))) return false;
     // «Senior Financial and Business Analyst» is a finance title.
@@ -425,8 +480,10 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   });
   for (const id of CLASSIFY_ORDER) {
     if (nonEngineer && !engineer && NEW_SPECIALTY_IDS.includes(id)) continue;
+    const track = SANAD_ROLES[id].track;
+    if ((skipTech && track === 'tech') || (skipTechSupport && id === 'tech_support') || (keyAccount && track === 'accounting')) continue;
     if (!matches(id, false)) continue;
-    if (id === 'adm_project' && PROJECT_TECH.test(t)) return 'tech_pm';
+    if (id === 'adm_project' && strongIT && !skipTech) return 'tech_pm';
     return (id === 'eng_site' || id === 'eng_project') && TELECOM_SITE_WORDS.test(t) ? 'eng_telecom' : id;
   }
   if (nonEngineer && !engineer) return null;
@@ -450,7 +507,7 @@ export function displayJobTitle(title: string): string {
  * an IT «Software Architect», not an unreadable title (review S2#7).
  */
 export function classifierRejects(title: string, id: SanadRoleId): boolean {
-  const t = words(title);
+  const t = titleWords(title);
   return SANAD_ROLES[id].aliases.some(a => t.includes(` ${words(a).trim()} `)) && classifyRole(title) !== id;
 }
 

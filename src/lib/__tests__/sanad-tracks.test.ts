@@ -92,6 +92,20 @@ const TITLES: [string, string | null][] = [
   // Still outside Sanad (technicians, healthcare, hospitality).
   ['Electrical Technician', null], ['Driver', null], ['Nurse', null], ['Chef', null], ['Pharmacist', null],
   ['Teacher', null], ['Cashier', null], ['Product Designer', null],
+  // Codex adversarial review, Dec 17 (every row reproduced on the first build).
+  ['Accountant – SAP FICO experience required', 'acc_general'],
+  ['Technical Sales Engineer – Network Security', 'eng_sales'],
+  ['مهندس دعم فني كهرباء', 'eng_electrical'],
+  ['Front-End Loader Operator', null], ['Warehouse Driver', null], ['مطلوب عمال مخازن', null], ['Warehouse Worker', null],
+  ['IT Technician', 'tech_support'], ['Data Entry Operator', 'adm_data_entry'], ['Call Center Operator', 'cs_agent'],
+  ['Hiring a Driver — Cairo — apply at sales@example.com', null], ['مطلوب سائق — شركة تسويق عقاري', null],
+  ['Project Manager (On-site)', 'adm_project'], ['Project Manager – IT Infrastructure', 'tech_pm'],
+  ['Technical Project Manager – Construction', null], ['مدير مشروع إنشاءات', null],
+  ['Project Manager — Send it to HR', 'adm_project'],
+  ['Head of HR', 'hr_manager'], ['Head of Recruitment', 'hr_recruiter'],
+  ['مدير حسابات العملاء', 'sales_key_account'], ['محاسب حسابات العملاء', 'acc_general'],
+  ['Data Warehouse Developer', 'tech_data'],
+  ['موظف مبيعات عبر الهاتف', 'cs_telesales'], ['مندوب مبيعات بالتليفون', 'cs_telesales'],
 ];
 for (const [title, role] of TITLES) assert.equal(classifyRole(title), role, title);
 
