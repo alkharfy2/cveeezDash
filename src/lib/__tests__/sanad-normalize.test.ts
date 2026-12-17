@@ -299,7 +299,7 @@ async function main() {
     'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales', 'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial']);
   assert.deepEqual([...new Set(PHASE_B_SEED.map(s => s.roleId))], [...JSEARCH_SEED_ROLE_IDS]);
   assert.equal(new Set(SANAD_ROLE_IDS).size, SANAD_ROLE_IDS.length);
-  assert.equal(SANAD_ROLE_IDS.length, 71, '30 engineering/accounting roles + 41 in the Dec 17 tracks');
+  assert.equal(SANAD_ROLE_IDS.length, 72, '30 engineering/accounting roles + 42 in the Dec 17 tracks');
   assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'accounting').length, 10);
   assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'engineering').length, 20);
   for (const id of SANAD_ROLE_IDS) assert.equal(classifyRole(SANAD_ROLES[id].queryEn), id);

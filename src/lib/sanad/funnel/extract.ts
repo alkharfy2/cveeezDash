@@ -9,7 +9,7 @@ import { callStructured, type SanadEnv, type SanadLlmProvider, type SanadStructu
 import { FACT_TYPES, FUNNEL_LIMITS, type CvPart, type ExtractedProfile, type ExtractOutcome, type FactSource } from './types';
 import { prepareCvInput } from './prepare-cv-input';
 
-export const CV_EXTRACT_PROMPT_VERSION = 'cv-extract-v5';
+export const CV_EXTRACT_PROMPT_VERSION = 'cv-extract-v6';
 export interface ExtractDeps {
   providers: readonly SanadLlmProvider[];
   readFile(fileId: string): Promise<Uint8Array | null>;
@@ -61,7 +61,7 @@ sales = sales representatives, real-estate and medical sales, key accounts/busin
 customer_service = customer service, call center, telesales, foreign-language agents, technical-support agents, call-center team leaders;
 tech = software/web/mobile developers, QA testers, DevOps/cloud, data analysts, AI, IT support/networks, cybersecurity, ERP consultants, UI/UX, scrum/IT project roles;
 marketing = marketing, digital marketing/media buying, social media, content writing, graphic design, video editing/motion graphics;
-hr_admin = HR, recruitment, personnel, administrative assistants/secretaries, receptionists, data entry;
+hr_admin = HR, recruitment, personnel, administrative assistants/secretaries, receptionists, data entry, and project/product/program managers whose CV names no IT, construction or engineering field (adm_project);
 supply_chain = procurement/purchasing, supply chain planning, logistics/shipping/import-export, warehouses/storekeepers;
 other = everyone else (doctors, nurses, pharmacists, teachers, chefs, drivers, factory technicians and workers, ...).
 An engineer who works in sales is engineering (eng_sales); an accountant is accounting even in a sales company.

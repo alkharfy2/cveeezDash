@@ -22,7 +22,7 @@ export const SANAD_ROLE_IDS = [
   'tech_software', 'tech_backend', 'tech_frontend', 'tech_mobile', 'tech_qa', 'tech_devops', 'tech_data', 'tech_ai',
   'tech_support', 'tech_security', 'tech_erp', 'tech_uiux', 'tech_pm',
   'mkt_general', 'mkt_digital', 'mkt_social', 'mkt_content', 'mkt_design', 'mkt_video',
-  'hr_specialist', 'hr_recruiter', 'hr_manager', 'adm_office', 'adm_reception', 'adm_data_entry',
+  'hr_specialist', 'hr_recruiter', 'hr_manager', 'adm_office', 'adm_reception', 'adm_data_entry', 'adm_project',
   'scm_procurement', 'scm_supply_chain', 'scm_logistics', 'scm_warehouse',
 ] as const;
 export type SanadRoleId = (typeof SANAD_ROLE_IDS)[number];
@@ -275,6 +275,13 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   adm_data_entry: { id: 'adm_data_entry', track: 'hr_admin', queryEn: 'data entry',
     aliases: ['data entry', 'data entry specialist', 'data entry clerk', 'data entry operator', 'typist',
       'مدخل بيانات', 'ادخال بيانات', 'داتا انتري'] },
+  // Owner Dec 17 (DECISIONS #110, 7-ب): a project/product manager title with no field of its own is administration.
+  // A field wins first: IT/software → tech_pm, sales/marketing/supply chain → theirs, construction/site → not served.
+  adm_project: { id: 'adm_project', track: 'hr_admin', queryEn: 'project manager',
+    aliases: ['project manager', 'projects manager', 'product manager', 'program manager', 'programme manager',
+      'project coordinator', 'projects coordinator', 'project management', 'pmo', 'project officer',
+      'مدير مشروع', 'مدير مشروعات', 'مدير مشاريع', 'مدير المشروع', 'مدير المشروعات', 'مدير المشاريع',
+      'مدير منتج', 'مدير المنتج', 'منسق مشروعات', 'منسق مشاريع', 'منسق مشروع'] },
 
   // ── Purchasing, warehouses & logistics ─────────────────────────────────────
   scm_procurement: { id: 'scm_procurement', track: 'supply_chain', queryEn: 'procurement specialist',
@@ -319,6 +326,8 @@ const CLASSIFY_ORDER: SanadRoleId[] = [
   'mkt_video', 'mkt_design', 'mkt_content', 'mkt_social', 'mkt_digital', 'mkt_general',
   'hr_manager', 'hr_recruiter', 'hr_specialist', 'adm_data_entry', 'adm_reception', 'adm_office',
   'scm_supply_chain', 'scm_logistics', 'scm_procurement', 'scm_warehouse',
+  // Last: only a project/product manager title no other role claimed.
+  'adm_project',
 ];
 
 // Bare discipline words need an engineering signal; occupational phrases (e.g. agronomist,
@@ -343,6 +352,12 @@ const ENGINEER_WORD = / (?:engineers?|eng|مهندس|مهندسه|مهندسين
 // Network marketing (MLM) is not a marketing or sales vacancy Sanad applies to.
 const NETWORK_MARKETING = / (?:network marketing|multi level marketing|mlm|تسويق شبكي|التسويق الشبكي) /u;
 const RECRUITMENT_AGENCY = / (?:for|of) (?:recruitment|recruiting|employment|manpower|hr|human resources) | recruitment (?:agency|agencies|company|services|solutions|consultancy|consultants|consulting) | للتوظيف | الحاق العماله /u;
+// 7-ب: a project/product manager in IT is tech_pm; one on a construction/engineering/real-estate project is an
+// engineering title Sanad's admin track must not claim (it stays unclassified, as before Dec 17).
+const PROJECT_TECH = / (?:software|it|digital|web|app|apps|mobile|technical|technology|tech|saas|erp|data|ai|cloud|ecommerce|e commerce|fintech|security|cyber|cybersecurity|network|networks|برمجيات|تكنولوجيا|تقني|تقنيه|رقمي|رقميه) /u;
+// Prod titles, Dec 17: «Project Manager – Tailings» (mining) and «… Senior Project Manager — A leading Engineering
+// Services Company» are engineering posts.
+const PROJECT_SECTOR = / (?:engineering|هندسي|هندسيه|هندسه|mining|tailings|تعدين|construction|contracting|contractors?|civil|mep|electrical|mechanical|hvac|plumbing|firefighting|fire fighting|site|sites|fit out|fitout|finishing|finishes|interior|infrastructure|building|buildings|real estate|telecom|telecoms|solar|energy|power|oil|gas|petroleum|factory|plant|manufacturing|industrial|landscape|مقاولات|انشاءات|انشائيه|تشطيبات|مدني|كهرباء|ميكانيكا|موقع|مواقع|عقارات|عقاري|مصنع) /u;
 
 function words(text: string): string {
   return ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
@@ -386,6 +401,7 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   const matches = (id: SanadRoleId, sectorWords: boolean) => SANAD_ROLES[id].aliases.some((a) => {
     if (engineer && FUNCTION_TRACKS.has(SANAD_ROLES[id].track) && !ENGINEER_WORD.test(words(a))) return false;
     if (agency && id.startsWith('hr_')) return false;
+    if (id === 'adm_project' && PROJECT_SECTOR.test(t)) return false;
     // «Cloud Architect - Building Design Studio» is a building architect: an IT architect alias needs an IT context.
     if (SANAD_ROLES[id].track === 'tech' && !itArchitect && / architect /u.test(words(a))) return false;
     // «Senior Financial and Business Analyst» is a finance title.
@@ -409,7 +425,9 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   });
   for (const id of CLASSIFY_ORDER) {
     if (nonEngineer && !engineer && NEW_SPECIALTY_IDS.includes(id)) continue;
-    if (matches(id, false)) return (id === 'eng_site' || id === 'eng_project') && TELECOM_SITE_WORDS.test(t) ? 'eng_telecom' : id;
+    if (!matches(id, false)) continue;
+    if (id === 'adm_project' && PROJECT_TECH.test(t)) return 'tech_pm';
+    return (id === 'eng_site' || id === 'eng_project') && TELECOM_SITE_WORDS.test(t) ? 'eng_telecom' : id;
   }
   if (nonEngineer && !engineer) return null;
   for (const id of NEW_SPECIALTY_IDS) if (matches(id, true)) return id;

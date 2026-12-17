@@ -27,6 +27,7 @@ export const ROLE_LABEL_AR: Record<SanadRoleId, string> = {
   mkt_design: 'مصمم جرافيك', mkt_video: 'مونتير وموشن جرافيك',
   hr_specialist: 'أخصائي موارد بشرية', hr_recruiter: 'أخصائي توظيف', hr_manager: 'مدير موارد بشرية',
   adm_office: 'سكرتارية وأعمال إدارية', adm_reception: 'موظف استقبال', adm_data_entry: 'مدخل بيانات',
+  adm_project: 'إدارة مشروعات ومنتجات',
   scm_procurement: 'مشتريات', scm_supply_chain: 'سلاسل إمداد', scm_logistics: 'لوجستيات وشحن', scm_warehouse: 'أمين مخزن ومخازن',
 };
 export const GOVERNORATE_LABEL_AR: Record<Governorate, string> = {

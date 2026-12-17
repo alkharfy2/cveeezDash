@@ -96,6 +96,7 @@ export const TANQEEB_ROLE_SLUGS = {
   adm_office: { en: 'secretary-jobs', ar: 'مطلوب-سكرتير-أو-سكرتيرة' },
   adm_reception: { en: 'Receptionist-jobs', ar: 'وظائف-موظف-استقبال' },
   adm_data_entry: { en: 'data-entry', ar: 'داتا-انتري' },
+  adm_project: { en: 'project-manager-jobs', ar: 'وظائف-مدير-مشروعات' },
   scm_procurement: { en: 'procurement-officer', ar: 'وظائف-مشتريات' },
   scm_supply_chain: { en: 'supply-chain-manager-jobs', ar: 'وظائف-مدير-سلسلة-التوريد' },
   scm_logistics: { en: 'Logistics-manager-jobs', ar: 'وظائف-مدير-الخدمات-اللوجستية' },

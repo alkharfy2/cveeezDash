@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { classifyRole, SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
 import { ROLE_LABEL_AR } from '../sanad/match/reasons';
 import { TANQEEB_ROLE_SLUGS, tanqeebListingUrls } from '../sanad/sources/tanqeeb';
-import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig } from '../sanad/plans/config';
-import { guaranteeTypeFor } from '../sanad/plans/types';
+import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr } from '../sanad/plans/config';
+import { guaranteeTypeFor, type SanadPlan } from '../sanad/plans/types';
 import { isSanadTrack, SANAD_TRACK_IDS, SANAD_TRACK_LABEL_AR, SANAD_TRACK_PLAN_PREFIX } from '../sanad/tracks';
 
 // ── Every role is reachable, labelled and collectable ──
@@ -74,9 +74,22 @@ const TITLES: [string, string | null][] = [
   ['Supply Chain Planner', 'scm_supply_chain'], ['Logistics Coordinator', 'scm_logistics'],
   ['Import Export Specialist', 'scm_logistics'], ['Warehouse Supervisor', 'scm_warehouse'], ['Store Keeper', 'scm_warehouse'],
   ['أمين مخزن', 'scm_warehouse'],
-  // Still outside Sanad (technicians, healthcare, hospitality, ambiguous managers).
+  // A project/product manager with no field is administration (owner 7-ب); a field decides first.
+  ['Project Manager', 'adm_project'], ['Product Manager', 'adm_project'], ['Senior Program Manager', 'adm_project'],
+  ['Project Coordinator', 'adm_project'], ['مدير مشروعات', 'adm_project'], ['مطلوب مدير مشروع', 'adm_project'],
+  ['Project Manager - Software House', 'tech_pm'], ['Digital Product Manager', 'tech_pm'], ['IT Project Manager', 'tech_pm'],
+  ['Marketing Project Manager', 'mkt_general'], ['Supply Chain Project Manager', 'scm_supply_chain'],
+  ['Construction Project Manager', null], ['Project Manager - Fit-Out', null], ['MEP Project Manager', null],
+  ['مدير مشروع مقاولات', null], ['Project Manager (Civil Engineer)', 'eng_civil'], ['Project Engineer', 'eng_project'],
+  // Prod titles (Dec 17 diff of sanad_postings).
+  ['Project Manager – Tailings', null],
+  ['We\'re Hiring | #Senior_Project_Manager📢 — A leading Engineering Services Company is seeking an experienced Senior Project Manager', null],
+  ['📡 Associate Security Project Manager | Orange Business — 📍 Heliopolis / Cairo, Egypt', 'tech_pm'],
+  ['📡 Project Coordinator — Core Network & Data Center Projects — 🏢 Afro Egypt', 'tech_pm'],
+  ['WE ARE HIRING | Project Manager — Location: New Administrative Capital', 'adm_project'],
+  // Still outside Sanad (technicians, healthcare, hospitality).
   ['Electrical Technician', null], ['Driver', null], ['Nurse', null], ['Chef', null], ['Pharmacist', null],
-  ['Teacher', null], ['Cashier', null], ['Project Manager', null], ['Product Manager', null], ['Product Designer', null],
+  ['Teacher', null], ['Cashier', null], ['Product Designer', null],
 ];
 for (const [title, role] of TITLES) assert.equal(classifyRole(title), role, title);
 
@@ -110,14 +123,42 @@ if (parsed.ok) {
   assert.deepEqual([parsed.config.guarantee.target.engineering, parsed.config.guarantee.target.customer_service], [40, 30]);
   for (const track of SANAD_TRACK_IDS) assert.equal(typeof parsed.config.seats[track], 'number', `seats.${track}`);
 }
-// New tracks ship unpriced: price questions go to the team until the owner sets a price.
+// New tracks sell at the accounting price (owner 4-ب): the defaults mirror the unpriced default accounting plans …
+const defaultAcc = (returning: boolean) => DEFAULT_SANAD_PLANS.plans.find((p) => p.id === (returning ? 'sanad_acc_30d_returning' : 'sanad_acc_30d'))!;
 for (const plan of DEFAULT_SANAD_PLANS.plans) {
-  if (plan.track !== 'engineering' && plan.track !== 'accounting') assert.equal(plan.priceEgp, null, plan.id);
+  if (plan.track !== 'engineering' && plan.track !== 'accounting') assert.equal(plan.priceEgp, defaultAcc(plan.returning).priceEgp, plan.id);
   assert.ok(plan.id.startsWith(SANAD_TRACK_PLAN_PREFIX[plan.track]), plan.id);
 }
+// … and a stored config without them (production, Dec 17) gets them priced from ITS accounting plans.
+const prodLike = structuredClone(stored) as { plans: { id: string; priceEgp: number | null }[] };
+prodLike.plans.find((p) => p.id === 'sanad_acc_30d')!.priceEgp = 990;
+prodLike.plans.find((p) => p.id === 'sanad_acc_30d_returning')!.priceEgp = 750;
+const inherited = parseSanadPlansConfig(prodLike);
+assert.equal(inherited.ok, true);
+if (inherited.ok) {
+  for (const track of SANAD_TRACK_IDS.filter((t) => t !== 'engineering' && t !== 'accounting')) {
+    const trackPlans: SanadPlan[] = inherited.config.plans.filter((p: SanadPlan) => p.track === track);
+    assert.deepEqual(trackPlans.map((p) => [p.id, p.priceEgp, p.active]),
+      [[`${SANAD_TRACK_PLAN_PREFIX[track]}30d`, 990, true], [`${SANAD_TRACK_PLAN_PREFIX[track]}30d_returning`, 750, true]], track);
+  }
+  assert.match(priceTextAr(inherited.config, 'sales') ?? '', /990 جنيه[\s\S]*750 جنيه/);
+  // A track the owner already priced keeps its own plans; parsing again changes nothing.
+  const own = structuredClone(inherited.config);
+  own.plans.find((p) => p.id === 'sanad_sales_30d')!.priceEgp = 1200;
+  const again = parseSanadPlansConfig(own);
+  assert.ok(again.ok && again.config.plans.find((p) => p.id === 'sanad_sales_30d')!.priceEgp === 1200);
+  assert.ok(again.ok && again.config.plans.length === inherited.config.plans.length);
+  // Stored eng/acc plans are untouched.
+  assert.deepEqual(inherited.config.plans.slice(0, prodLike.plans.length).map((p) => p.priceEgp), prodLike.plans.map((p) => p.priceEgp));
+}
+// Accounting not on sale (no active priced 30-day plan) → the new tracks stay unpriced, never priced from engineering.
+const noAcc = structuredClone(stored) as { plans: { track: string; active: boolean }[] };
+noAcc.plans.filter((p) => p.track === 'accounting').forEach((p) => { p.active = false; });
+const noAccParsed = parseSanadPlansConfig(noAcc);
+assert.ok(noAccParsed.ok && noAccParsed.config.plans.filter((p) => p.track === 'sales').every((p) => p.priceEgp === null));
 assert.equal(guaranteeTypeFor('engineering'), 'email_sends');
 for (const track of SANAD_TRACK_IDS) if (track !== 'engineering') assert.equal(guaranteeTypeFor(track), 'kits_or_sends', track);
-console.log('✓ tracks: old plans config parses; new tracks default to seats 20 / target 30, unpriced');
+console.log('✓ tracks: old plans config parses; new tracks default to seats 20 / target 30 at the accounting price');
 
 // ── Tanqeeb: the core wave reads only engineering + accounting pages; the second wave the rest ──
 const core = tanqeebListingUrls('core'), more = tanqeebListingUrls('more');

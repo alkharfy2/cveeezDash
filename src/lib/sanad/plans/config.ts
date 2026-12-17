@@ -31,10 +31,23 @@ const schema = z.object({
   updatedBy: z.string().nullable(), updatedAtMs: z.number().finite().nonnegative().nullable(),
 });
 export type PlansValidation = { ok: true; config: SanadPlansConfig } | { ok: false; errors: string[] };
+/** Owner decision Dec 17, 2026 (DECISIONS #111, 4-ب): the new tracks sell at the accounting price. A track
+ * with no plan of its own yet gets its default plans (ids, labels) priced like the active 30-day accounting
+ * plan of the same kind (new / returning). Once staff save «باقات سند» the plans are stored and stand alone. */
+function withInheritedPlans(config: SanadPlansConfig): SanadPlansConfig {
+  const missing = SANAD_TRACK_IDS.filter(track => track !== 'engineering' && track !== 'accounting'
+    && !config.plans.some(p => p.track === track));
+  if (!missing.length) return config;
+  const accounting = (returning: boolean) => config.plans.find(p => p.track === 'accounting' && p.active
+    && p.returning === returning && p.durationDays === 30 && p.priceEgp !== null);
+  const inherited = DEFAULT_SANAD_PLANS.plans.filter(p => missing.includes(p.track) && !config.plans.some(c => c.id === p.id))
+    .map(p => ({ ...p, priceEgp: accounting(p.returning)?.priceEgp ?? p.priceEgp }));
+  return { ...config, plans: [...config.plans, ...inherited] };
+}
 export function parseSanadPlansConfig(raw: unknown): PlansValidation {
   try {
     const parsed = schema.safeParse(raw);
-    return parsed.success ? { ok: true, config: parsed.data } : {
+    return parsed.success ? { ok: true, config: withInheritedPlans(parsed.data) } : {
       ok: false, errors: parsed.error.issues.map(e => `${e.path.join('.')}: ${e.message}`),
     };
   } catch { return { ok: false, errors: ['Invalid plans config'] }; }

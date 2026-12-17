@@ -53,8 +53,9 @@ export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
     // cohort cap is not the per-track seats rule) — needs the owner's explicit go-ahead.
     { id: 'sanad_eng_30d_founders', track: 'engineering', labelAr: 'سند مهندسين – فوج المؤسسين (الشهر الأول)', priceEgp: 490, durationDays: 30, returning: false, active: false },
     { id: 'sanad_eng_90d', track: 'engineering', labelAr: 'سند مهندسين – باقة 3 شهور', priceEgp: 1990, durationDays: 90, returning: false, active: false },
-    // Dec 17, 2026 tracks: unpriced like accounting was, so a customer asking the price goes to the team
-    // until the owner sets one in «باقات سند». Production keeps its stored plans; staff add these there.
+    // Dec 17, 2026 tracks: same price as accounting (owner 4-ب). A stored config without them gets them
+    // priced from its accounting plans on read (config.ts withInheritedPlans); here they mirror the default
+    // accounting plans above, which are unpriced.
     ...NEW_TRACK_PLANS,
   ],
   seats: tracksRecord(20),
