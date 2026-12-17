@@ -47,6 +47,11 @@ export const SKILL_LABEL: Record<SanadSkillId, string> = {
   tekla: 'Tekla', civil3d: 'Civil 3D', primavera: 'Primavera', ms_project: 'MS Project', sketchup: 'SketchUp',
   '3ds_max': '3ds Max', lumion: 'Lumion', navisworks: 'Navisworks', bim: 'BIM', carrier_hap: 'HAP',
   dialux: 'DIALux', solidworks: 'SolidWorks', hvac: 'التكييف (HVAC)', fire_fighting: 'مكافحة الحريق', plc: 'PLC',
+  lang_english: 'الإنجليزية', lang_german: 'الألمانية', lang_french: 'الفرنسية', lang_italian: 'الإيطالية',
+  lang_spanish: 'الإسبانية', lang_turkish: 'التركية', lang_russian: 'الروسية', lang_portuguese: 'البرتغالية',
+  lang_dutch: 'الهولندية', lang_japanese: 'اليابانية', lang_chinese: 'الصينية',
+  java: 'Java', python: 'Python', php: 'PHP', dotnet: '.NET', nodejs: 'Node.js', react: 'React', angular: 'Angular',
+  vue: 'Vue', flutter: 'Flutter', kotlin: 'Kotlin', swift: 'Swift', golang: 'Go', ruby: 'Ruby',
 };
 export const CERTIFICATE_LABEL_AR: Record<SanadCertificateId, string> = {
   cma: 'CMA', cpa: 'CPA', acca: 'ACCA', cia: 'CIA', cfa: 'CFA', dipifr: 'DipIFR', pmp: 'PMP', leed: 'LEED',
@@ -104,6 +109,7 @@ export function exclusionReasonAr(check: RequirementCheck, job: SanadMatchJob): 
     case 'job_closed': case 'job_expired': return 'الإعلان قديم أو اتقفل';
     case 'role_mismatch': return 'مش في تخصصك';
     case 'role_unclassified': return 'مش من التخصصات اللي بنخدمها';
+    case 'specialization_missing': return `طالبين ${job.specializations.map((id) => SKILL_LABEL[id]).join(' أو ')}`;
     case 'location_abroad': return 'الشغل برّه مصر';
     case 'location_conflict': return 'مكان الشغل مش واضح';
     case 'other_area': return 'الشغل بعيد عن منطقتك';

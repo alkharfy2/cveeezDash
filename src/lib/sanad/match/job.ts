@@ -1,5 +1,6 @@
 import { GOVERNORATE_IDS, METRO_IDS } from '../jobs/places';
 import { classifierRejects, classifyRole, SANAD_ROLE_IDS, SANAD_ROLES, type SanadSeniority } from '../jobs/roles';
+import { roleSpecializations } from '../jobs/specializations';
 import { JobRequirementsSchema, SANAD_SKILL_IDS } from '../jobs/vocab';
 import type { SanadMatchJob } from './types';
 
@@ -27,11 +28,12 @@ export function matchJobFromVacancy(
   id: string, data: Record<string, unknown>, employer?: Record<string, unknown> | null,
 ): SanadMatchJob {
   const roleId = effectiveRoleId(data);
+  const title = typeof data.title === 'string' ? data.title : '';
   const requirements = JobRequirementsSchema.safeParse(data.requirements);
   const nameKeys = [...new Set([...names(data.employerNameKeys), ...names(employer?.names)])].sort();
   return {
     vacancyId: id,
-    title: typeof data.title === 'string' ? data.title : '',
+    title, specializations: roleSpecializations(title, roleId),
     description: typeof data.description === 'string' ? data.description : '',
     applyUrl: typeof data.applyUrl === 'string' ? data.applyUrl : null,
     applyEmail: typeof data.applyEmail === 'string' ? data.applyEmail : null,

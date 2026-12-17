@@ -77,6 +77,7 @@ militaryStatus: completed, exempted, temporary_exemption, postponed, not_applica
 nationality: two-letter country code only when nationality is explicitly stated.
 certificate ids (only when written):
 ${SANAD_CERTIFICATE_IDS.map((id) => `${id} — ${CERTIFICATE_LABEL_AR[id]}`).join('\n')}
+Map languages the CV states at working proficiency or higher to their lang_* ids. Map programming languages and frameworks to their corresponding skill ids.
 skill ids (only when written):
 ${SANAD_SKILL_IDS.map((id) => `${id} — ${SKILL_LABEL[id]}`).join('\n')}
 currentEmployer: employer of a current role ("present", «حتى الآن»), otherwise null.

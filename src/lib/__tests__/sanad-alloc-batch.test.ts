@@ -24,7 +24,7 @@ function job(id: string, patch: Partial<SanadMatchJob> = {}, employerId = `emplo
       ambiguousIdentity: false, employer: { id: employerId, nameKeys: ['synthetic company'], confidential: false },
       requirements: { version: 'req-v1', source: 'code', gender: null, militaryRequired: false, nationalities: null,
         minYears: 3, maxYears: 5, certificates: [], preferredCertificates: [], residency: null, other: [], conflicts: [] },
-      skills: ['excel', 'odoo'], ...patch,
+      skills: ['excel', 'odoo'], specializations: [], ...patch,
     } };
 }
 function input(profiles: AllocationProfile[], jobs: AllocationJob[]): AllocationPlanInput {

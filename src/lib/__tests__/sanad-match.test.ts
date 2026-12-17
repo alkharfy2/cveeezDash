@@ -39,7 +39,7 @@ function job(patch: Partial<SanadMatchJob> = {}): SanadMatchJob {
     place: { governorate: 'cairo', metro: 'greater_cairo', nonEgypt: false, conflict: false },
     seniority: 'mid_3_5', earliestMs: nowMs - 3_600_000, eligible: true, eligibleEmail: true, eligibleKit: true,
     ambiguousIdentity: false, employer: { id: 'company-1', nameKeys: ['acme'], confidential: false },
-    requirements: requirements(), skills: ['odoo', 'excel', 'tax', 'vat'], ...patch,
+    requirements: requirements(), skills: ['odoo', 'excel', 'tax', 'vat'], specializations: [], ...patch,
   };
 }
 function check(p: SanadMatchProfile, j: SanadMatchJob, id: string): RequirementCheck {

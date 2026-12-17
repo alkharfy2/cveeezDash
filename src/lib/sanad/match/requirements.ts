@@ -61,6 +61,11 @@ export function evaluateRequirements(
   add('role', roleIndex < 0 ? 'fail' : 'pass', job.roleId === null ? 'role_unclassified'
     : roleIndex < 0 ? 'role_mismatch' : roleIndex === 0 ? 'role_primary' : 'role_secondary');
 
+  if (job.specializations.length) {
+    const matched = job.specializations.some((id) => profile.skills.includes(id));
+    add('specialization', matched ? 'pass' : 'fail', matched ? 'specialization_match' : 'specialization_missing');
+  }
+
   if (job.place.nonEgypt) add('location', 'fail', 'location_abroad');
   else if (job.place.conflict) add('location', 'fail', 'location_conflict');
   else if (job.place.governorate === null && job.place.metro === null) add('location', 'unknown', 'location_unknown');

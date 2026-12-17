@@ -57,6 +57,7 @@ export interface SanadMatchJob {
   employer: { id: string | null; nameKeys: string[]; confidential: boolean };
   requirements: JobRequirements | null;
   skills: SanadSkillId[];
+  specializations: SanadSkillId[];
 }
 
 export interface Question { key: string; kind: 'profile' | 'job'; text?: string }
