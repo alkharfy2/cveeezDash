@@ -328,6 +328,12 @@ The reviews are in `reviews/{c1,j1-codex-a,j1-codex-b,k1}-codex.md`. Claude chec
 | 106 | LinkedIn and Indeed source code | **Removed.** Both scrapers were disabled; LinkedIn contradicts #16 and the Indeed source impersonated Indeed's iPhone app with its embedded app key. Removing the code removes that key from the repo. | Owner «موافق», Dec 11 (option أ). |
 | 107 | Who gets the 750 EGP returning price | **Only a customer with an earlier paid Sanad period**, checked by the system at activation; others get the first-time price. Renewals keep 750 as today. | Owner «موافق», Dec 11 (option أ). |
 
+## Round 20, 2026-12-17 (owner request: «السيرة الذاتية اللي بيعملها سند رائعة»)
+
+| # | Topic | Decision | Source |
+|---|---|---|---|
+| 108 | Master CV wording (amends #37/#38/#92 for the master only) | **Sanad rewrites the headline, the summary and every job's bullets professionally, from the customer's own facts, once, right before the review PDF.** One model call drafts; code checks every line against the clauses it cites (numbers, dates, names, places, tools, credentials, seniority and leadership verbs, results and praise words, negations, new details); one repair call gets the rejected lines with the reasons; a line that still fails falls back to the customer's original bullet, and no original is ever dropped. The interview no longer drafts a summary (the polish writes it, with the confirmed years). Clause origin `sanad_polished`; the customer approves the PDF as before («1 تمام / 2 عدّل»), and the first review message says the wording was rewritten. Also: the extraction keeps up to 20 bullets per job (12 dropped a senior CV's achievements), the interview asks for a LinkedIn link (skippable) and prints it in the header, and courses print one plain line each. Each polished line remembers what it was built from (the clauses it cites and the customer's original wording); after every customer correction it is re-checked, and a line that no longer holds is fixed literally (a renamed employer) or goes back to the customer's own wording (deleting a PMP certificate removes PMP from the headline). A line that drops part of an achievement is rejected rather than printed beside the original. Found by a full senior-engineer simulation on the live container. | Owner request Dec 17; details decided by Claude (decide-then-report). |
+
 ## Still open
 
 1. The missing attendance session (side finding above).

@@ -73,7 +73,9 @@ export function syntheticContact(text: string, kind: 'email' | 'phone' | 'link')
  * their digit scripts, punctuation positions and scheme/bare-host form survive. */
 export function structuralTwin(source: MasterCv): MasterCv {
   if (validateMaster(source).length) throw new Error('invalid_twin_source');
-  const blocked = new Set(source.clauses.flatMap(c => words(c.text).map(w => w.toLowerCase())));
+  // Rebuild only visible clauses. Hidden originals must neither survive nor reappear in synthetic text.
+  const blocked = new Set(source.clauses.flatMap(c => [c, ...c.basis?.evidence ?? [], ...c.basis?.restore ?? []])
+    .flatMap(c => words(c.text).map(w => w.toLowerCase())));
   const clauses = source.clauses.map(c => {
     let text: string;
     if (c.kind === 'email' || c.kind === 'link' || c.kind === 'phone') text = syntheticContact(c.text, c.kind);

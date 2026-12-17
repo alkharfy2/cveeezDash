@@ -6,7 +6,7 @@ import { validateMaster } from './master';
 import { clauseSlots } from './structure';
 import { selectedClauseIds } from './job-vocabulary';
 import { printedFields, selectionToCvV2, printedFieldText } from './selection-to-cv';
-import { ACTIVITIES_TITLE, LINKS_TITLE, SKILLS_TITLE, LANGUAGES_TITLE } from './labels';
+import { ACTIVITIES_TITLE, COURSES_TITLE, LINKS_TITLE, SKILLS_TITLE, LANGUAGES_TITLE } from './labels';
 import { pickBilingual } from '../../cv-v2/schema/bilingual';
 import { INVISIBLES, foreignLetters } from './claim-scan';
 import { validationResult, type ValidationResult, type Violation } from './validate';
@@ -114,7 +114,8 @@ function fixedLabel(path: string, text: string, mapping: Mapping, lang: ClauseLa
   return !!block && ((block.type === 'custom-text'
     && ((block.id === 'master-links' && text === LINKS_TITLE[lang])
       || (block.id === 'master-skills' && text === SKILLS_TITLE[lang])
-      || (block.id === 'master-languages' && text === LANGUAGES_TITLE[lang])))
+      || (block.id === 'master-languages' && text === LANGUAGES_TITLE[lang])
+      || (block.id === 'master-courses' && text === COURSES_TITLE[lang])))
     || (block.type === 'volunteer' && block.id === 'master-activities' && text === ACTIVITIES_TITLE[lang]));
 }
 export function validateTailoredCv(input: ValidateCvInput): ValidationResult {
@@ -137,7 +138,8 @@ export function expectedPrintedStrings(master: MasterCv, selection: TailoredSele
   if (selection.masterHash !== master.hash || selection.masterVersion !== master.version) throw new Error('Stale selection');
   return printedFields(master, selection.sections, lang, { certificationsBeforeEducation: selection.certificationsBeforeEducation, generated: selection.generated })
     // These profile inventories are metadata: the adapter prints custom text blocks instead.
-    .filter(f => !f.path.startsWith('profile.socialLinks.') && !f.path.startsWith('profile.skills.') && !f.path.startsWith('profile.languages.'))
+    .filter(f => !f.path.startsWith('profile.socialLinks.') && !f.path.startsWith('profile.skills.') && !f.path.startsWith('profile.languages.')
+      && !f.path.startsWith('profile.courses.'))
     .flatMap(f => f.generated ? [f.piece!.text] : f.clauseIds.map(id => {
       const clause = master.clauses.find(c => c.id === id);
       if (!clause) throw new Error('Unknown clause');

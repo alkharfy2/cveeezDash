@@ -2,19 +2,23 @@ import { ProfileSchema, type Profile } from '../../cv-v2/schema/profile';
 import { DocumentSchema, type Document } from '../../cv-v2/schema/document';
 import type { BilingualText } from '../../cv-v2/schema/bilingual';
 import { PRESETS } from '../../cv-v2/presets';
-import { ACTIVITIES_TITLE, LINKS_TITLE, SKILLS_TITLE, LANGUAGES_TITLE } from './labels';
+import { ACTIVITIES_TITLE, COURSES_TITLE, LINKS_TITLE, SKILLS_TITLE, LANGUAGES_TITLE } from './labels';
 import { validateMaster } from './master';
+import { linkedinUrl } from './linkedin';
 import type { ClauseLang, MasterCv, MasterSections } from './types';
 import { approvedText, type ApprovedTranslations } from './segments';
 import type { GeneratedPieces, ModelPiece } from './model-piece';
 
 export const MASTER_PRESET = 'classic-professional';
 export interface SelectionMapOptions { certificationsBeforeEducation?: boolean; approvedTranslations?: ApprovedTranslations; generated?: GeneratedPieces }
-export interface PrintedField { path: string; clauseIds: string[]; separator: string; generated?: true; piece?: ModelPiece; clauseId?: string; groups?: string[][] }
+export interface PrintedField { path: string; clauseIds: string[]; separator: string; generated?: true; piece?: ModelPiece; clauseId?: string; groups?: string[][];
+  /** With groups: join each group's clauses with this (one line per item) instead of «a (b)». */
+  inner?: string }
 
 /** Formatting and provenance use the same manifest, including language parentheses. */
 export function printedFieldText(field: PrintedField, resolve: (id: string) => string): string {
-  return field.groups ? field.groups.map(ids => resolve(ids[0]) + (ids[1] ? ` (${resolve(ids[1])})` : '')).join(field.separator)
+  return field.groups ? field.groups.map(ids => field.inner !== undefined ? ids.map(resolve).join(field.inner)
+    : resolve(ids[0]) + (ids[1] ? ` (${resolve(ids[1])})` : '')).join(field.separator)
     : field.clauseIds.map(resolve).join(field.separator);
 }
 
@@ -48,11 +52,16 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
     ar: '', en: '', [lang]: text(`${path}.${lang}`, ids, separator),
   });
   const timestamp = '1970-01-01T00:00:00.000Z';
+  // #108: a LinkedIn link prints in the header contact row (clickable); other links keep their own block.
+  const linkedin = s.contact.links.find(id => linkedinUrl(byId.get(id)?.text ?? '')) ?? null;
+  const otherLinks = s.contact.links.filter(id => id !== linkedin);
   const profile = ProfileSchema.parse({ id: 'sanad-master', userId: 'sanad',
     fullName: bi('profile.fullName', [s.name]), jobTitle: bi('profile.jobTitle', [s.headline]),
-    summary: bi('profile.summary', s.summary, '\n'), photoUrl: '',
+    // #108: Sanad's own summary sentences read as one paragraph; customer lines keep their line breaks.
+    summary: bi('profile.summary', s.summary, s.summary.length && s.summary.every(id => byId.get(id)?.origin === 'sanad_polished') ? ' ' : '\n'), photoUrl: '',
     contact: { email: text('profile.contact.email', [s.contact.email]),
-      phone: text('profile.contact.phone', [s.contact.phone]), location: bi('profile.contact.location', [s.contact.location]) },
+      phone: text('profile.contact.phone', [s.contact.phone]), location: bi('profile.contact.location', [s.contact.location]),
+      ...(linkedin ? { linkedin: text('profile.contact.linkedin', [linkedin]) } : {}) },
     socialLinks: s.contact.links.map((id, i) => ({ id, label: bi(`profile.socialLinks.${i}.label`, [id]),
       url: text(`profile.socialLinks.${i}.url`, [id]) })),
     experiences: s.experiences.map((x, i) => {
@@ -115,11 +124,21 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
   blocks[languagesIndex] = { ...blocks[languagesIndex], id: 'master-languages', type: 'custom-text',
     style: { customTitle: { ...LANGUAGES_TITLE } }, customContent: { ar: '', en: '',
       [lang]: printedFieldText(languageField, id => approvedText(id, byId.get(id)!.text, opts.approvedTranslations)) } };
+  // #108: one plain line per course («name • provider • date»): a long course list no longer adds a page.
+  const coursesIndex = blocks.findIndex(b => b.id === 'master-courses');
+  if (coursesIndex >= 0 && s.courses.length) {
+    const coursesField: PrintedField = { path: `document.blocks.${coursesIndex}.customContent.${lang}`,
+      clauseIds: s.courses.flatMap(x => [x.name, x.provider, x.date].filter((id): id is string => !!id)),
+      groups: s.courses.map(x => [x.name, x.provider, x.date].filter((id): id is string => !!id)), separator: '\n', inner: ' • ' };
+    fields.push(coursesField);
+    blocks[coursesIndex] = { ...blocks[coursesIndex], type: 'custom-text', style: { customTitle: { ...COURSES_TITLE } },
+      customContent: { ar: '', en: '', [lang]: printedFieldText(coursesField, id => approvedText(id, byId.get(id)!.text, opts.approvedTranslations)) } };
+  }
   // Links alone need a custom section: the social-links block repeats label + URL.
   // One compact block, all links together, no per-language runs or blank paragraphs.
-  if (s.contact.links.length) blocks.push({ id: 'master-links', type: 'custom-text', column: 'main',
+  if (otherLinks.length) blocks.push({ id: 'master-links', type: 'custom-text', column: 'main',
     order: 0, visible: true, style: { customTitle: { ...LINKS_TITLE } },
-    customContent: bi(`document.blocks.${blocks.length}.customContent`, s.contact.links, '\n') });
+    customContent: bi(`document.blocks.${blocks.length}.customContent`, otherLinks, '\n') });
   blocks.forEach((b, i) => { b.order = i; });
   const document = DocumentSchema.parse({ ...structuredClone(preset), id: 'sanad-master', userId: 'sanad',
     profileId: profile.id, title: '', language: lang, blocks, profile, createdAt: timestamp, updatedAt: timestamp });

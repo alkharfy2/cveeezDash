@@ -13,7 +13,7 @@ const schema = z.object({ lines: z.array(z.string().min(1).max(300)).min(3).max(
 const { $schema: _dialect, ...jsonSchema } = zodToJsonSchema(schema, { $refStrategy: 'none' });
 export const numberWords = new Set(normalizeLoose(`zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion first second third fourth fifth sixth seventh eighth ninth tenth
 صفر واحد واحدة اثنان اثنين اتنين اثنتان اثنتين ثلاثة ثلاثه ثلاث تلاتة تلاته أربعة اربعة اربع أربعه خمسة خمسه خمس ستة سته ست سبعة سبعه سبع ثمانية ثمانيه ثمان تمانية تمانيه تسعة تسعه تسع عشرة عشره عشر عشرين عشرون ثلاثين ثلاثون تلاتين أربعين اربعين أربعون خمسين خمسون ستين ستون سبعين سبعون ثمانين ثمانون تمانين تسعين تسعون مئة مائة ميه ميتين مائتين ألف الف ألفين الفين آلاف الاف مليون ملايين مليار مليارات أول اول ثاني ثان تاني ثالث رابع خامس سادس سابع ثامن تاسع عاشر`).split(/\s+/u));
-const englishLineStarts = new Set(`prepare review manage coordinate maintain monitor support assist handle ensure track follow conduct perform supervise plan organize process analyze report update develop implement communicate respond provide inspect check verify record document schedule train lead oversee experienced skilled dedicated motivated detail-oriented results-driven proven professional reliable
+export const englishLineStarts = new Set(`prepare review manage coordinate maintain monitor support assist handle ensure track follow conduct perform supervise plan organize process analyze report update develop implement communicate respond provide inspect check verify record document schedule train lead oversee experienced skilled dedicated motivated detail-oriented results-driven proven professional reliable
 accomplish achieve act adapt administer advise align allocate arrange assess audit balance build calculate carry collaborate collect combine compare compile complete compute confirm consolidate consult contribute control create define deliver demonstrate design determine direct distribute drive edit enable encourage enforce enhance establish evaluate examine execute expand facilitate finalize focus forecast formulate gather generate guide identify improve inform initiate integrate interpret introduce investigate issue liaise listen measure mentor negotiate observe operate optimize order participate prepare present prioritize produce promote protect reconcile recommend recruit reduce register regulate repair research resolve retain revise safeguard secure select serve simplify solve sort streamline strengthen submit supply test troubleshoot validate welcome work write
 capable committed consistent dependable diligent effective efficient flexible focused knowledgeable organized practical proactive resourceful responsible versatile analytical collaborative attentive enthusiastic`.split(/\s+/u));
 /** A line may open with a common verb/opener in any simple form: Prepare, Prepares, Prepared, Preparing. */
@@ -27,7 +27,7 @@ export function containsQuantity(text: string): boolean {
   return /\p{N}/u.test(text) || normalizeLoose(text).split(' ').some(w =>
     numberWords.has(w) || w.startsWith('و') && numberWords.has(w.slice(1)));
 }
-function experiencePhrases(n: number, lang: 'en' | 'ar'): string[] {
+export function experiencePhrases(n: number, lang: 'en' | 'ar'): string[] {
   if (lang === 'en') {
     const span = n + (n === 1 ? ' year' : ' years');
     return [span + ' of experience', span + ' experience', span + (n === 1 ? "'s" : "'") + ' experience'];
@@ -47,7 +47,8 @@ export function validateSuggestion(master: MasterCv, gap: MasterGap, lines: stri
   const lang = master.lang === 'en' ? 'en' : 'ar';
   if (lines.some(text => clauseNeedsTranslation({ id: 'draft', origin: 'extracted', verbatim: false, kind: gap.kind === 'tasks' ? 'exp_bullet' : 'summary', text, lang: detectClauseLang(text) }, lang))) return false;
   const jobIds = gap.kind === 'tasks' && job ? new Set([job.title, job.company, job.location, job.dates, ...job.bullets]) : null;
-  const facts = master.clauses.filter(c => c.origin !== 'customer_approved' && c.verbatim !== false && (!jobIds || jobIds.has(c.id)))
+  // Drafted lines (approved suggestions, #108 polished lines) are never evidence for a new draft.
+  const facts = master.clauses.filter(c => c.origin !== 'customer_approved' && c.origin !== 'sanad_polished' && c.verbatim !== false && (!jobIds || jobIds.has(c.id)))
     .map(c => normalizeDigits(c.text).toLowerCase());
   // Only one deterministic duration may draw its number from the card.
   const phrases = gap.kind === 'summary' && years !== null && Number.isFinite(years) && years >= 1

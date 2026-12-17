@@ -6,6 +6,7 @@ export const LINKS_TITLE = Object.freeze({ ar: 'روابط', en: 'Links' });
 export const ACTIVITIES_TITLE = Object.freeze({ ar: 'أنشطة وعضويات', en: 'Activities & Memberships' });
 export const LANGUAGES_TITLE = Object.freeze({ ar: getSectionTitle('languages', 'ar'), en: getSectionTitle('languages', 'en') });
 export const SKILLS_TITLE = Object.freeze({ ar: getSectionTitle('skills', 'ar'), en: getSectionTitle('skills', 'en') });
+export const COURSES_TITLE = Object.freeze({ ar: getSectionTitle('courses', 'ar'), en: getSectionTitle('courses', 'en') });
 export function presetLabels(lang: 'ar' | 'en'): string[] {
   return [...new Set([...CLASSIC_PROFESSIONAL.blocks.filter(b => !['awards', 'volunteer', 'interests'].includes(b.type))
     .map(b => getSectionTitle(b.type, lang)), getSectionTitle('courses', lang), ACTIVITIES_TITLE[lang], LINKS_TITLE[lang]])].filter(Boolean);

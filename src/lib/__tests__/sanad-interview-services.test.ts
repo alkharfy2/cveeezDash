@@ -7,10 +7,11 @@ import { buildFunnelServices, type FunnelServicesContext } from '../sanad/funnel
 import { cairoAt } from '../sanad/alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../sanad/daily/config';
 import { digestIdFor } from '../sanad/daily/store';
+import type { SanadStructuredRequest } from '../sanad/llm/types';
 import { fakeProvider } from '../sanad/llm/fake';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
-import { readMaster, attachMasterPdf } from '../sanad/cv/store';
+import { readMaster, attachMasterPdf, saveMasterVersion } from '../sanad/cv/store';
 import { interviewInstruction } from '../sanad/cv/gaps';
 import { validateMaster } from '../sanad/cv/master';
 import { textPart } from './sanad-cv-helpers';
@@ -117,6 +118,99 @@ async function main() {
   assert.equal(await preparing(afterDigest), false, 'delivered digests use the next scheduled list');
   scheduleDocs.set(digestPath, { subjectId: context.subjectId, status: 'built' });
   assert.equal(await preparing(afterDigest), true, 'an undelivered built digest is still preparing');
+  await polishCases();
   console.log('✓ Interview services persist draft edits and approval origin without rendering; final PDF gate remains mandatory');
+}
+/** #108: a polished draft replaces the draft only after it passes the PDF gate; then the bullets alone; then nothing. */
+async function polishCases() {
+  const state = initialFunnelState({ nowMs: 1 }); state.cvSource = [textPart(MASTER_CV_FIXTURES[0].text)];
+  const docs = new Map<string, Record<string, unknown>>([['sanad_conversations/synthetic', { state }]]);
+  const snap = (path: string) => ({ data: () => structuredClone(docs.get(path)), exists: docs.has(path) });
+  const ref = (path: string) => ({ path, get: async () => snap(path) });
+  const db = { collection: (name: string) => ({ doc: (id: string) => ref(`${name}/${id}`) }),
+    runTransaction: async <T>(run: (tx: unknown) => Promise<T>) => run({ get: async (r: { path: string }) => snap(r.path),
+      create: (r: { path: string }, value: Record<string, unknown>) => docs.set(r.path, structuredClone(value)),
+      set: (r: { path: string }, value: Record<string, unknown>) => docs.set(r.path, structuredClone(value)),
+      update: (r: { path: string }, value: Record<string, unknown>) => Object.assign(docs.get(r.path)!, value) }) } as unknown as Firestore;
+  let renders = 0;
+  const gateResults: boolean[] = [], headlineText = 'Senior Site Engineer | Civil Engineer';
+  const unreadable = 'Prepared weekly progress reports';
+  const result = (ok: boolean) => {
+    // A failing gate reports the polished headline as unreadable (the Arabic mixed-name case of Dec 17).
+    const pdfjs = { ok, pages: 1, problems: ok ? [] : ['missing_text' as const], missing: ok ? [] : [headlineText, unreadable], extra: [], minFontPt: 10, warnings: [] };
+    return { ...pdfjs, disagreement: false, engines: { pdfjs, poppler: { engine: 'poppler', version: null, ok, pages: 1,
+      problems: ok ? [] : ['missing_text'], missing: [], extra: [] } } } as Awaited<ReturnType<NonNullable<FunnelServicesContext['gate']>>>;
+  };
+  const context: FunnelServicesContext = { db, convId: 'synthetic', subjectId: 'synthetic_subject', nowMs: 10,
+    numberHash: 'synthetic_number', env: {}, blobStore: memoryBlobStore(), moderatorActive: async () => true,
+    renderMaster: async () => { renders++; return { pdf: new Uint8Array([1]), pages: 1 }; },
+    gate: async () => result(gateResults.shift() ?? false) };
+  const built = await masterServices(context, () => ({ providers: [fakeProvider(MASTER_CV_FIXTURES[0].golden)], readFile: async () => null }))
+    .buildMasterDraft!({ dataClass: 'customer' });
+  assert(built.ok);
+  const m = built.master, x1 = m.sections.experiences[0], text = (id: string) => m.clauses.find(c => c.id === id)!.text;
+  const draft = { headline: { text: headlineText, cites: [x1.title, m.sections.headline!] }, summary: [],
+    experiences: [{ id: x1.id, bullets: [{ text: `${text(x1.bullets[0]).replace(/\.$/u, '')} and ${text(x1.bullets[1]).replace(/\.$/u, '').replace(/^Reviewed/u, 'reviewed')}`,
+      cites: [x1.bullets[0], x1.bullets[1]] }, { text: unreadable, cites: [x1.bullets[2]] }] }] };
+  const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => req.label === 'sanad.master-polish' ? draft : MASTER_CV_FIXTURES[0].golden);
+  const polisher = masterServices(context, () => ({ readFile: async () => null, providers: [provider] }));
+  // Every render fails the gate: the draft stays as it is and no customer is handed off. The second try drops the
+  // unreadable headline; the bullets-only try is the same CV, so it is not rendered again.
+  gateResults.push(false, false, false);
+  const failed = await polisher.polishMaster!(null);
+  assert(failed.ok && !failed.polished); assert.equal(failed.counts?.gateFailed, 1); assert.equal(renders, 2);
+  let stored = await readMaster(db, 'synthetic'); assert(stored);
+  assert.equal(stored.current.hash, m.hash); assert.equal(stored.history.at(-1)?.origin, 'extracted');
+  // #17: the interview turn may replay after the checked polish was already saved.
+  const gap = { kind: 'linkedin' as const }, answer = 'https://linkedin.com/in/synthetic-person';
+  const input = { gap, answer, text: `${interviewInstruction(gap)}: ${answer}`, inboundId: 'answer-X' };
+  const answered = await polisher.correctMasterDraft!(input); assert(answered.ok);
+  // #26: the gate drops the new headline and one of two bullets. Count only what was saved.
+  gateResults.length = 0; gateResults.push(false, true);
+  const partial = await polisher.polishMaster!(7);
+  assert.equal(JSON.parse(provider.calls.filter(c => c.label === 'sanad.master-polish').at(-1)!.user).years, 7);
+  assert(partial.ok && partial.polished); assert.equal(partial.counts?.gateFallback, 1); assert.equal(partial.counts?.headline, 0);
+  assert.equal(renders, 4);
+  stored = await readMaster(db, 'synthetic'); assert(stored);
+  assert.equal(stored.history.at(-1)?.origin, 'sanad_polished'); assert.deepEqual(validateMaster(stored.current), []);
+  assert.equal(stored.current.clauses.find(c => c.id === stored!.current.sections.headline)!.text, 'Civil Engineer');
+  assert.equal(stored.current.sections.experiences[0].bullets.filter(id => stored!.current.clauses.find(c => c.id === id)!.origin === 'sanad_polished').length, 1);
+  assert.equal(partial.counts?.bullets, 1); assert.equal(partial.counts?.summary, 0);
+  assert.equal(partial.counts?.fallbacks, stored.current.clauses.filter(c => c.kind === 'exp_bullet' && c.origin !== 'sanad_polished').length);
+  assert.equal(stored.sourceInboundId, 'answer-X'); assert(stored.pdf);
+  const replayed = await polisher.correctMasterDraft!(input);
+  assert(replayed.ok); assert.deepEqual(replayed.master, stored.current);
+  assert.deepEqual(await polisher.polishMaster!(7), { ok: true, polished: false }); assert.equal(renders, 4);
+  const review = await polisher.renderCurrent!(); assert(review.ok && review.polished); assert.equal(renders, 4);
+  // #27: a dispatched version and a subsequent customer edit get the ordinary review.
+  docs.set('sanad_conversations/synthetic', { state: { ...state, master: { offered: { version: review.version, hash: review.hash } } } });
+  const resent = await polisher.renderCurrent!(); assert(resent.ok && !resent.polished);
+  const calls = () => provider.calls.filter(c => c.label === 'sanad.master-polish').length;
+  const before = calls();
+  gateResults.push(true);
+  const edited = await polisher.correctMaster({ text: 'updated@example.com', inboundId: 'edit-email' });
+  assert(edited.ok && !edited.polished); assert.equal(calls(), before);
+  // #18: editing away the last polished bullet must not trigger a second polish of this CV.
+  const restored = await saveMasterVersion(db, 'synthetic', context.subjectId, { ...answered.master, version: edited.version + 1 },
+    { expectedVersion: edited.version, origin: 'customer_edit', nowMs: 11, inboundId: 'restore-bullets' });
+  assert(restored.ok && !restored.doc.current.clauses.some(c => c.origin === 'sanad_polished'));
+  assert.deepEqual(await polisher.polishMaster!(7), { ok: true, polished: false }); assert.equal(calls(), before);
+  // A new direct extraction starts its own history, even when the prior CV was polished and edited.
+  gateResults.push(true);
+  const replacement = await polisher.buildMaster({ pool: 'paid', dataClass: 'customer', years: 8,
+    source: [textPart(MASTER_CV_FIXTURES[0].text, { inboundId: 'replacement' })] });
+  assert(replacement.ok && replacement.polished); assert.equal(calls(), before + 1);
+  assert.equal(replacement.polishCounts?.bullets, 2); assert.equal(replacement.polishCounts?.headline, 1);
+  stored = await readMaster(db, 'synthetic'); assert(stored);
+  assert.deepEqual(stored.history.slice(-2).map(h => h.origin), ['extracted', 'sanad_polished']);
+  assert.equal(stored.sourceInboundId, null);
+  assert.deepEqual(await polisher.polishMaster!(8), { ok: true, polished: false });
+  assert.equal(calls(), before + 1); assert.equal(renders, 6, 'the direct build reuses the checked PDF');
+  // The same non-draft path works on the first build, with only a headline accepted.
+  docs.delete('sanad_cv_masters/synthetic'); docs.set('sanad_conversations/synthetic', { state });
+  draft.experiences = []; gateResults.push(true);
+  const first = await polisher.buildMaster({ pool: 'paid', dataClass: 'customer', years: null });
+  assert(first.ok && first.polished); assert.equal(first.polishCounts?.headline, 1); assert.equal(first.polishCounts?.bullets, 0);
+  assert.equal(calls(), before + 2); assert.equal(renders, 7);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

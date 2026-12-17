@@ -451,7 +451,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!s.master) return;
     s.master.hash = master.hash; s.master.version = master.version; s.master.status = 'awaiting';
   }
-  async function endInterview(master: MasterCv): Promise<void> {
+  async function endInterview(): Promise<void> {
     const m = s.master!, i = m.interview!;
     if (!m.interviewDone) {
       m.interviewDone = true;
@@ -460,6 +460,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     delete m.offered; delete i.current; delete i.draft; delete i.editingSuggestion;
     i.prompt = copy.BUSY_PAID;
+    // DECISIONS #108: the review PDF shows the professionally rewritten draft; a failure keeps the draft as is.
+    if (services.polishMaster) {
+      const years = s.profileConfirmedAtMs != null ? s.profile?.years ?? null : null;
+      const polished = await service('polishMaster', () => services.polishMaster!(years), { ok: false as const });
+      // Counts and codes only; a gate-failed polish is reported too (polished: false).
+      if (polished.ok && (polished.polished || polished.counts)) event('master_polished', { ...polished.counts, polished: polished.polished });
+    }
     const rendered = await service('renderCurrent', () => services.renderCurrent!(), unavailable);
     if (!rendered.ok) {
       if (rendered.error === 'master_pdf_gate') await handoff('master_pdf_gate');
@@ -469,11 +476,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     m.hash = rendered.hash; m.version = rendered.version; m.failures = 0; m.status = 'awaiting';
     m.contactChecked = true; delete m.interview;
-    const missing = missingCore(master);
-    if (missing.length) event('master_thin', { missing });
+    if (rendered.missingCore?.length) event('master_thin', { missing: rendered.missingCore });
     result.replies.push({ kind: 'document', ...rendered.document,
       masterReview: { hash: rendered.hash, version: rendered.version }, caption: copy.MASTER_CAPTION });
-    reply(copy.MASTER_REVIEW); event('master_sent', { hash: rendered.hash, version: rendered.version });
+    reply(rendered.polished ? copy.MASTER_REVIEW_POLISHED : copy.MASTER_REVIEW); event('master_sent', { hash: rendered.hash, version: rendered.version });
   }
   async function advanceInterview(snapshot?: MasterCv): Promise<void> {
     const m = s.master!, i = m.interview!;
@@ -484,13 +490,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       master = current.master;
     }
     updateDraft(master);
-    if (m.interviewDone || i.endedEarly || i.asked >= INTERVIEW_CAP) { await endInterview(master); return; }
+    if (m.interviewDone || i.endedEarly || i.asked >= INTERVIEW_CAP) { await endInterview(); return; }
     let candidates = masterGaps(master, { years: s.profile?.years ?? null, freshGrad: i.freshGrad ?? (s.profile?.years ?? 1) < 1 });
     const pending = i.pendingTasks; delete i.pendingTasks;
     if (pending && (master.sections.experiences.find(x => x.id === pending.itemId)?.bullets.length ?? 2) < 2)
       candidates = [{ ...pending, suggestion: true }, ...candidates];
     // Core gate: an unoffered missing core field must get a chance before rendering.
+    // Graduates without jobs and mixed CVs still need the #94 summary offer.
+    const canDraftSummary = services.polishMaster && master.lang !== 'mixed' && master.sections.experiences.length > 0;
+    if (canDraftSummary) candidates = candidates.filter(g => g.kind !== 'summary');
     for (const kind of missingCore(master)) {
+      if (kind === 'summary' && canDraftSummary) continue;
       const gap = { kind, ...(kind === 'summary' ? { suggestion: true } : {}) } as MasterGap;
       if (!candidates.some(g => g.kind === kind) && !i.offered.includes(gapKey(gap))) candidates.push(gap);
     }
@@ -520,7 +530,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // The intro rides only the first prompt; re-asks and reminders repeat the prompt alone.
       event('interview_prompt', { gap: gap.kind }); reply(first ? `${copy.INTERVIEW_INTRO}\n\n${i.prompt}` : i.prompt); return;
     }
-    await endInterview(master);
+    await endInterview();
   }
   async function interviewAnswer(text: string): Promise<void> {
     const m = s.master!, i = m.interview!, gap = i.current;
@@ -604,15 +614,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (built.ok) {
       s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0 };
       delete s.master.offered;
+      if (built.polishCounts) event('master_polished', { ...built.polishCounts, polished: !!built.polished });
       if (!s.master.contactChecked && built.missingContact?.length) {
-        s.master.contactRequest = { missing: built.missingContact, attempts: 0, document: built.document,
+        s.master.contactRequest = { missing: built.missingContact, attempts: 0, document: built.document, ...(built.polished ? { polished: true } : {}),
           ...(built.missingCore?.length ? { missingCore: built.missingCore } : {}) };
         reply(copy.masterContactAsk(built.missingContact)); return;
       }
       s.master.contactChecked = true;
       if (built.missingCore?.length) event('master_thin', { missing: built.missingCore });
       result.replies.push({ kind: 'document', ...built.document, masterReview: { version: built.version, hash: built.hash }, caption: copy.MASTER_CAPTION });
-      reply(copy.MASTER_REVIEW); event('master_sent', { version: built.version, hash: built.hash });
+      reply(built.polished ? copy.MASTER_REVIEW_POLISHED : copy.MASTER_REVIEW); event('master_sent', { version: built.version, hash: built.hash });
     } else if (built.error === 'master_pdf_gate') { await handoff('master_pdf_gate');
     } else if (built.error === 'no_source') {
       s.master.status = 'failed'; reply(copy.PAID_NEED_CV); go('awaiting_cv');
@@ -665,7 +676,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.master.status = 'awaiting';
       if (request.missingCore?.length) event('master_thin', { missing: request.missingCore });
       result.replies.push({ kind: 'document', ...request.document, masterReview: { version: s.master.version!, hash: s.master.hash! }, caption: copy.MASTER_CAPTION });
-      reply(copy.MASTER_REVIEW); event('master_sent', { version: s.master.version!, hash: s.master.hash! }); return;
+      reply(request.polished ? copy.MASTER_REVIEW_POLISHED : copy.MASTER_REVIEW); event('master_sent', { version: s.master.version!, hash: s.master.hash! }); return;
     }
     if (s.master.status === 'editing') {
       if (!text.trim()) { await unknown(copy.MASTER_EDIT_ASK); return; }

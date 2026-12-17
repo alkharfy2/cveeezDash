@@ -21,7 +21,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   // ── Customer content: erased ──────────────────────────────────────────────────────────────────────────
   sanad_conversations: { rule: 'scrubbed', scrubbed: ['state.profile', 'state.master', 'state.cvSource', 'state.onboarding'],
     note: 'Funnel state. Erasure clears profile/CV/master/onboarding at the request; retention resets the whole state and rotates the subject.' },
-  sanad_cv_masters: { rule: 'erased', note: "The customer's master CV (their own clauses) and translations." },
+  sanad_cv_masters: { rule: 'erased', note: "The customer's master CV, including polished lines, their cited evidence and original wording, and translations." },
   sanad_tailored: { rule: 'erased', note: 'Tailored CV + email/kit text per application (subject-scoped).' },
   sanad_files: { rule: 'scrubbed', scrubbed: ['bytes'], note: 'Blob metadata; the private R2 object is deleted, the row stays as purge proof (status purged).' },
   sanad_file_subjects: { rule: 'proof', note: 'Revocation barrier per subject id (revoked flag); stops every file link at once.' },
@@ -101,4 +101,6 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
 export const NOT_COLLECTIONS: readonly string[] = ['sanad_acc_30d', 'sanad_acc_30d_returning', 'sanad_eng_30d', 'sanad_eng_30d_founders', 'sanad_eng_90d',
   'sanad_eng_30d_returning', 'sanad_proactive', 'sanad_reply', 'sanad_stop',
   // API error codes and name prefixes.
-  'sanad_off', 'sanad_protected', 'sanad_acc_', 'sanad_eng_', 'sanad_oauth'];
+  'sanad_off', 'sanad_protected', 'sanad_acc_', 'sanad_eng_', 'sanad_oauth',
+  // Master clause origin (#108), stored inside sanad_cv_masters.
+  'sanad_polished'];

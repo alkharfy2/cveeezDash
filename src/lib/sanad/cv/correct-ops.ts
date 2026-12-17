@@ -402,6 +402,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     if (phraseSource && normalizeVerbatim(replacement.old.text).split(' ').length < 2) continue;
     for (let i = 0; i < master.clauses.length; i++) {
       const old = master.clauses[i];
+      if (old.origin === 'sanad_polished' && old.basis) continue; // Rechecked once against the final corrected master.
       // Match original content as well, so one replacement cannot cascade through a value
       // just introduced by another operation in this same correction.
       const source = original.get(old.id);
@@ -420,7 +421,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
       const next = value(replacement.text, old.kind, isLangNeutral(old) ? null : old.lang);
       if (!next) continue;
       const text = phraseSource ? replaceCorrectionOccurrences(old.text, replacement.old.text, next.text) : next.text;
-      const clause = makeClause(old.id, old.kind, text, 'customer_edit', () => (old.verbatim === true || old.origin === 'customer_approved') && replacement.verbatim === true && next.check(next.text) === true);
+      const clause = makeClause(old.id, old.kind, text, 'customer_edit', () => (old.verbatim === true || old.origin === 'customer_approved' || old.origin === 'sanad_polished') && replacement.verbatim === true && next.check(next.text) === true);
       if (!clause || clause.verbatim === false) return false;
       master.clauses[i] = clause;
       const change = `${old.text} → ${clause.text}`;
