@@ -47,10 +47,11 @@ export function decideAiTakeover(input: {
   nowMs: number;
   aiEnabled: boolean;
   humanActive: boolean;
+  anyHour?: boolean;
 }): AiTakeoverDecision {
   if (!AI_OWNING_LINES.has(input.lineId)) return { ok: false, reason: 'line_suggestion_only' };
   if (!input.aiEnabled) return { ok: false, reason: 'ai_disabled' };
-  if (!isAiNightWindow(input.nowMs)) return { ok: false, reason: 'outside_ai_window' };
+  if (!input.anyHour && !isAiNightWindow(input.nowMs)) return { ok: false, reason: 'outside_ai_window' };
   if (input.humanActive) return { ok: false, reason: 'human_active' };
   return { ok: true, reason: 'night_no_human' };
 }
@@ -64,8 +65,8 @@ const humanCache = new Map<string, { at: number; active: boolean }>();
  * نشط = نبضة طازة والتاب ظاهر (`isLiveOnline`) + الحساب شغّال + الدور بيرد + مسموح له بالبراند.
  * التكلفة: استعلام واحد على النبضات الطازة + قراءة مستندات أصحابها بس (عادةً أقل من 10).
  */
-export async function hasActiveHuman(brand: string, nowMs: number = Date.now()): Promise<boolean> {
-  const hit = humanCache.get(brand);
+export async function hasActiveHuman(brand: string, nowMs: number = Date.now(), opts?: { fresh?: boolean }): Promise<boolean> {
+  const hit = !opts?.fresh && humanCache.get(brand);
   if (hit && nowMs >= hit.at && nowMs - hit.at < HUMAN_CACHE_TTL_MS) return hit.active;
 
   const db = getDb();
@@ -94,16 +95,19 @@ export async function hasActiveHuman(brand: string, nowMs: number = Date.now()):
 }
 
 /** هل ينفع الـAI يستلم محادثة على الخط ده دلوقتي؟ */
-export async function canAiTakeOver(lineId: OfficialLineId, nowMs: number = Date.now(), brand: string = lineId): Promise<AiTakeoverDecision> {
+export async function canAiTakeOver(lineId: OfficialLineId, nowMs: number = Date.now(), brand: string = lineId,
+  opts?: { anyHour?: boolean }): Promise<AiTakeoverDecision> {
   // الخط اللي مالوش AI مالك أو برا النافذة: مفيش داعي نقرا أي حاجة.
-  const cheap = decideAiTakeover({ lineId, nowMs, aiEnabled: true, humanActive: false });
+  const anyHour = opts?.anyHour === true;
+  const cheap = decideAiTakeover({ lineId, nowMs, aiEnabled: true, humanActive: false, anyHour });
   if (!cheap.ok) return cheap;
 
   const { getWhatsAppSettings } = await import('./settings');
   const settings = await getWhatsAppSettings().catch(() => null);
   const aiEnabled = settings?.aiEnabled === true;
-  const humanActive = aiEnabled ? await hasActiveHuman(brand, nowMs) : false;
-  return decideAiTakeover({ lineId, nowMs, aiEnabled, humanActive });
+  // A moderator may have come online while the Sanad draft was being generated.
+  const humanActive = aiEnabled ? await hasActiveHuman(brand, nowMs, { fresh: anyHour }) : false;
+  return decideAiTakeover({ lineId, nowMs, aiEnabled, humanActive, anyHour });
 }
 
 export function invalidateHumanCache() { humanCache.clear(); }

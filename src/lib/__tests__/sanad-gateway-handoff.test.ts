@@ -14,14 +14,14 @@ async function main() {
   const cv = ['cv_request', 'both', 'no_cv', 'price_cv', 'mixed'];
   assert.deepEqual(Object.keys(SANAD_HANDOFF_SYNTHETIC_INBOUND).sort(), [...cv].sort());
   for (const reason of [...cv, 'subscribe', 'price', 'payment', 'paywall_media', 'unknown']) {
-    for (const aiWindow of [false, true]) for (const priority of ['normal', 'high'] as const) {
-      assert.equal(decideHandoffRoute({ reason, priority, moderatorActive: true, aiWindow }), 'moderator');
-      assert.equal(decideHandoffRoute({ reason, priority, moderatorActive: false, aiWindow }),
-        priority === 'normal' && aiWindow && cv.includes(reason) ? 'sales_ai' : 'queue');
+    for (const priority of ['normal', 'high'] as const) {
+      assert.equal(decideHandoffRoute({ reason, priority, moderatorActive: true }), 'moderator');
+      assert.equal(decideHandoffRoute({ reason, priority, moderatorActive: false }),
+        priority === 'normal' && cv.includes(reason) ? 'sales_ai' : 'queue');
     }
   }
   for (const line of Object.values(SANAD_HANDOFF_SYNTHETIC_INBOUND)) assert.ok(line.length > 5 && /[\u0600-\u06ff]/.test(line));
-  for (const reason of ['toString', '__proto__']) assert.equal(decideHandoffRoute({ reason, priority: 'normal', moderatorActive: false, aiWindow: true }), 'queue');
+  for (const reason of ['toString', '__proto__']) assert.equal(decideHandoffRoute({ reason, priority: 'normal', moderatorActive: false }), 'queue');
 
   const messages = [
     { id: 'public', content: { text: 'بكام السي في؟' } },

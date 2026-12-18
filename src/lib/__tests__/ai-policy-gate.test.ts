@@ -51,11 +51,22 @@ async function main() {
   assert.equal((await canAiAutoReply({ lineId: 'cveeez', conversation: {}, nowMs: now }, deps)).reason, 'human_active');
   decision = { ok: false, reason: 'outside_ai_window' };
   assert.equal((await canAiAutoReply({ brand: 'cveeez', conversation: {}, nowMs: now }, deps)).allowed, false);
+  const handoff = { brand: 'cveeez', conversation: {}, nowMs: now, anyHour: true };
+  let forwarded: { anyHour?: boolean } | undefined;
+  const human = await canAiAutoReply(handoff, { canAiTakeOver: async (_line, _now, _brand, opts) => {
+    forwarded = opts;
+    return { ok: false, reason: 'human_active' };
+  } });
+  assert.deepEqual(forwarded, { anyHour: true });
+  assert.deepEqual(human, { allowed: false, reason: 'human_active' });
   const before = calls;
   await canAiAutoReply({ brand: 'cveeez', conversation: { aiPaused: true }, nowMs: now }, deps);
   assert.equal(calls, before, 'cheap conversation block makes no policy reads');
   for (const mode of ['enforce', 'off']) {
     process.env.AI_GATE_MODE = mode;
+    assert.equal((await canAiAutoReply({ ...handoff, conversation: { aiPaused: true } }, deps)).reason, 'ai_paused');
+    assert.equal((await canAiAutoReply({ ...handoff, conversation: { lastHumanReplyAt: now } }, deps)).reason, 'human_replied_recently');
+    assert.equal((await canAiAutoReply({ ...handoff, conversation: { optedOut: true } }, deps)).reason, 'opted_out');
     decision = { ok: true, reason: 'any_settings' };
     for (let hour = 0; hour < 24; hour++) {
       for (const conversation of [{}, { aiPaused: true }, { lastHumanReplyAt: now }]) {

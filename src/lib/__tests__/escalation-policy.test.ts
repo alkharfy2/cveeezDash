@@ -65,11 +65,20 @@ test('the AI window is [00:00, 09:00) Cairo', () => {
   assert.equal(isAiNightWindow(cairo(23, 59)), false);
 });
 
-test('daytime: the AI never takes over, even with nobody online', () => {
+test('daytime by default: the AI stays out, even with nobody online', () => {
   assert.deepEqual(
     decideAiTakeover({ lineId: 'cveeez', nowMs: cairo(13), aiEnabled: true, humanActive: false }),
     { ok: false, reason: 'outside_ai_window' },
   );
+});
+
+test('Sanad CV handoff lifts only the time window', () => {
+  const day = { lineId: 'cveeez', nowMs: cairo(16), anyHour: true, aiEnabled: true, humanActive: false } as const;
+  assert.equal(decideAiTakeover(day).ok, true);
+  assert.deepEqual(decideAiTakeover({ ...day, aiEnabled: false }), { ok: false, reason: 'ai_disabled' });
+  assert.deepEqual(decideAiTakeover({ ...day, humanActive: true }), { ok: false, reason: 'human_active' });
+  assert.deepEqual(decideAiTakeover({ ...day, lineId: 'promptmaster' }), { ok: false, reason: 'line_suggestion_only' });
+  assert.deepEqual(decideAiTakeover({ ...day, anyHour: false }), { ok: false, reason: 'outside_ai_window' });
 });
 
 test('night with a moderator active: the AI stays out', () => {

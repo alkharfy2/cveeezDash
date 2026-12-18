@@ -1,23 +1,79 @@
 import { randomUUID } from 'node:crypto';
 import { Timestamp, type Firestore, type Query } from 'firebase-admin/firestore';
 import { getAdminDb } from '../firebase-admin';
-import { hasActiveHuman, isAiNightWindow } from '../whatsapp/ai-policy';
+import { hasActiveHuman } from '../whatsapp/ai-policy';
+import { canAccessBrand } from '../whatsapp/brand-access';
+import { getCurrentShiftSlot, getOnShiftModerators, getShiftConfig } from '../shift-service';
+import { sendPushToUsers } from '../push-fcm';
+import { sendOwnerWhatsApp } from '../notify/staff-sender';
+import { opsAlertId } from '../sanad/ops/alert';
+import { gatewayLogRef } from '../sanad/gateway/ids';
 import { decideHandoffRoute, SANAD_HANDOFF_SYNTHETIC_INBOUND, type SanadHandoffRoute } from '../sanad/gateway/handoff';
 import { assignGatewayConversation } from './save';
-import { generateAndSaveGatewaySuggestion } from './gateway-ai';
+import { gatewaySuggestionReason, generateAndSaveGatewaySuggestion, loadRuntimeGatewayBrands } from './gateway-ai';
+import { gatewayAutoSendSwitches } from './gateway-autosend';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../sanad/config';
 import { parseGatewaySessions, type SanadGatewaySessionDoc } from '../sanad/gateway/config';
+
+/** Claim held while the sales AI generates and sends (the routing claim itself is 60 s). */
+const SALES_AI_LEASE_MS = 180_000;
 
 export interface SanadHandoffDeps {
   db: Firestore;
   now: () => number;
   hasActiveHuman: typeof hasActiveHuman;
-  isAiNightWindow: typeof isAiNightWindow;
+  salesAiSwitches: (brandId: string) => ReturnType<typeof gatewayAutoSendSwitches>;
   salesAi: typeof generateAndSaveGatewaySuggestion;
+  alertHuman: (input: HandoffAlert) => Promise<void>;
   assignGatewayConversation: typeof assignGatewayConversation;
   env?: Record<string, string | undefined>;
   runtimeFresh: () => Promise<SanadRuntime>;
   readSession: (session: string) => Promise<SanadGatewaySessionDoc | null>;
+}
+
+interface HandoffAlert {
+  gatewayId: string; handoffId: string; brandId: string; reason: string;
+  clientName?: string; assignedModerator?: string;
+}
+
+function handoffLabel(reason: string): string {
+  switch (reason) {
+    case 'cv_request': return 'عايز يعمل CV';
+    case 'no_cv': return 'معندوش CV وعايز يعمل واحد';
+    case 'price_cv': return 'بيسأل عن سعر الـ CV';
+    case 'both': case 'mixed': return 'عايز CV وبيدوّر على شغل';
+    default: return 'محتاج حد من الفريق';
+  }
+}
+
+async function alertHuman(db: Firestore, input: HandoffAlert): Promise<void> {
+  const title = '🚨 عميل من سند مستني رد';
+  const name = input.clientName || 'عميل';
+  const label = handoffLabel(input.reason);
+  const link = `/dashboard/whatsapp?conversation=${encodeURIComponent(input.gatewayId)}&channel=gateway`;
+  const push = async () => {
+    const recipients = new Set<string>();
+    if (input.assignedModerator) recipients.add(input.assignedModerator);
+    try {
+      const { day, shift, ymd } = getCurrentShiftSlot(await getShiftConfig());
+      const ids = shift ? await getOnShiftModerators(day, shift, ymd) : [];
+      if (ids.length) {
+        const users = await db.getAll(...ids.map(uid => db.collection('users').doc(uid)));
+        for (const user of users) if (canAccessBrand(user.data(), input.brandId)) recipients.add(user.id);
+      }
+    } catch { console.error('[sanad-handoff] roster_failed'); }
+    await sendPushToUsers({ event: 'whatsapp_escalation', includeAdmins: true, userIds: [...recipients],
+      title, body: `${name} — ${label}. محدش رد عليه لسه.`, link });
+  };
+  const whatsapp = async () => {
+    const result = await sendOwnerWhatsApp(`${title}\nالعميل: ${name}\n${label}\nhttps://dash.cveeez.net${link}`,
+      { kind: 'handoff_alert', ref: opsAlertId(input.handoffId) });
+    if (!result.ok) console.error('[sanad-handoff] whatsapp_failed', result.reason);
+  };
+  await Promise.all([
+    push().catch(() => console.error('[sanad-handoff] push_failed')),
+    whatsapp().catch(() => console.error('[sanad-handoff] whatsapp_failed')),
+  ]);
 }
 
 /** Gateway-side boundary: Sanad itself must never import the sales model ladder. */
@@ -26,7 +82,9 @@ export async function routeSanadHandoffs(opts: {
 } = {}, injected: Partial<SanadHandoffDeps> = {}) {
   const db = injected.db ?? getAdminDb();
   const deps: SanadHandoffDeps = { db, now: Date.now,
-    hasActiveHuman, isAiNightWindow, salesAi: generateAndSaveGatewaySuggestion, assignGatewayConversation,
+    hasActiveHuman, salesAi: generateAndSaveGatewaySuggestion, assignGatewayConversation,
+    salesAiSwitches: async brandId => gatewayAutoSendSwitches({ brandId, runtimeBrands: await loadRuntimeGatewayBrands(brandId) }),
+    alertHuman: input => alertHuman(db, input),
     runtimeFresh: () => readSanadRuntimeFresh(injected.env ?? process.env, db),
     readSession: async session => session ? (await db.collection('sanad_gateway_sessions').doc(session).get()).data() ?? null : null,
     ...injected };
@@ -66,85 +124,152 @@ export async function routeSanadHandoffs(opts: {
     try {
       const link = (await db.collection('sanad_conversations').doc(entry.convId).get()).data()?.gateway;
       const gatewayId = link?.conversationId;
-      const gatewayRef = typeof gatewayId === 'string' && gatewayId ? db.collection('gateway_conversations').doc(gatewayId) : null;
-      const conversation = gatewayRef ? (await gatewayRef.get()).data() : undefined;
-      if (!gatewayRef || !conversation) {
-        await db.runTransaction(async tx => {
-          if (owns((await tx.get(doc.ref)).data())) tx.update(doc.ref, { status: 'failed', failureReason: 'conversation_missing', lease: null });
-        });
-        counts.failed++; continue;
-      }
-      if (opts.gatewayConversationId && gatewayId !== opts.gatewayConversationId) { counts.held++; continue; }
-      const replies = await db.collection('sanad_outbox').where('convId', '==', entry.convId)
-        .where('turnKey', '==', entry.inboundId ?? `evt${entry.atMs}`).get();
-      if (replies.docs.some(reply => ['queued', 'sending'].includes(reply.data().status))) {
+      const release = async () => {
         await db.runTransaction(async tx => {
           if (owns((await tx.get(doc.ref)).data())) tx.update(doc.ref, { status: 'pending', lease: null });
         });
-        counts.held++; continue;
+        counts.held++;
+      };
+      // A stale reverse link must not tie up the real conversation for the full lease.
+      if (opts.gatewayConversationId && gatewayId && gatewayId !== opts.gatewayConversationId) {
+        await release(); continue;
+      }
+      const gatewayRef = typeof gatewayId === 'string' && gatewayId ? db.collection('gateway_conversations').doc(gatewayId) : null;
+      const conversation = gatewayRef ? (await gatewayRef.get()).data() : undefined;
+      const cv = Object.hasOwn(SANAD_HANDOFF_SYNTHETIC_INBOUND, entry.reason);
+      const notify = async (fresh?: FirebaseFirestore.DocumentData, assignedModerator?: string) => {
+        try {
+          await deps.alertHuman({ gatewayId, handoffId: doc.id, reason: entry.reason, assignedModerator,
+            brandId: fresh?.brandId ?? conversation?.brandId ?? 'unknown', clientName: fresh?.clientName });
+        } catch { console.error('[sanad-handoff] alert_failed'); }
+      };
+      if (!gatewayRef || !conversation) {
+        const claimed = await db.runTransaction(async tx => {
+          const current = (await tx.get(doc.ref)).data();
+          if (!owns(current)) return false;
+          const alert = !!gatewayRef && current?.humanAlertAtMs == null;
+          tx.update(doc.ref, { status: 'failed', failureReason: 'conversation_missing', lease: null,
+            ...(alert ? { humanAlertAtMs: deps.now() } : {}) });
+          return alert;
+        });
+        if (claimed) {
+          if (cv) console.warn('[sanad-handoff] conversation_missing', gatewayLogRef(gatewayId));
+          await notify();
+        } else if (!gatewayRef) console.error('[sanad-handoff] conversation_missing');
+        counts.failed++; continue;
+      }
+      const replies = await db.collection('sanad_outbox').where('convId', '==', entry.convId)
+        .where('turnKey', '==', entry.inboundId ?? `evt${entry.atMs}`).get();
+      if (replies.docs.some(reply => ['queued', 'sending'].includes(reply.data().status))) {
+        await release(); continue;
       }
       const brandId = String(conversation.brandId ?? 'unknown');
       const session = String(conversation.channelNumberId ?? '');
-      const [runtime, sessionDoc] = await Promise.all([deps.runtimeFresh(), deps.readSession(session)]);
-      let route: SanadHandoffRoute = entry.salesAiStartedAtMs !== undefined && entry.salesAiCompletedAtMs === undefined
-        ? 'queue' : (entry.routingRoute as SanadHandoffRoute | undefined) ?? decideHandoffRoute({
-        reason: entry.reason, priority: entry.priority, moderatorActive: await deps.hasActiveHuman(brandId),
-        aiWindow: deps.isAiNightWindow(deps.now()),
-      });
-      if (route === 'sales_ai' && (!runtime.enabled || runtime.killed || runtime.dryRun
-        || !parseGatewaySessions(deps.env ?? process.env).has(session) || !['live', 'transfer_only'].includes(String(sessionDoc?.mode)))) route = 'queue';
+      const sameHandoff = (data: FirebaseFirestore.DocumentData) => data.sanad?.handoff?.atMs === entry.atMs
+        && data.sanad.handoff.reason === entry.reason && data.sanad.convId === entry.convId;
+      const salesHandoff = (data: FirebaseFirestore.DocumentData) => sameHandoff(data)
+        && data.sanad.owner === 'human' && data.sanad.handoff.priority !== 'high'
+        && data.brandId === brandId && data.channelNumberId === session;
+      const canRouteSales = async () => {
+        const [runtime, sessionDoc] = await Promise.all([deps.runtimeFresh(), deps.readSession(session)]);
+        return runtime.enabled && !runtime.killed && !runtime.dryRun && parseGatewaySessions(deps.env ?? process.env).has(session)
+          && ['live', 'transfer_only'].includes(String(sessionDoc?.mode));
+      };
+      // Never replay a possibly sending invocation. A reclaimed lease only verifies the mirror.
+      const startedAi = entry.salesAiStartedAtMs !== undefined;
+      let route: SanadHandoffRoute;
+      let outcome: string | undefined;
+      try {
+        if (startedAi) route = 'sales_ai';
+        else if (entry.routingRoute === 'moderator' || entry.routingRoute === 'queue') route = entry.routingRoute;
+        else route = decideHandoffRoute({ reason: entry.reason, priority: entry.priority,
+          moderatorActive: await deps.hasActiveHuman(brandId, deps.now(), { fresh: true }) });
+        if (route === 'sales_ai' && !startedAi) {
+          if (!await canRouteSales()) outcome = 'runtime_gate_closed';
+          else {
+            const switches = await deps.salesAiSwitches(brandId);
+            if (!switches.ok) outcome = gatewaySuggestionReason(switches.reason);
+          }
+          if (outcome) route = 'queue';
+        }
+      } catch {
+        route = 'queue';
+        outcome = 'policy_unavailable';
+      }
       const noteRef = gatewayRef.collection('notes').doc(`sanad_${doc.id}`);
       const prepared = await db.runTransaction(async tx => {
         const current = (await tx.get(doc.ref)).data();
         const fresh = (await tx.get(gatewayRef)).data();
         const note = await tx.get(noteRef);
-        if (!owns(current) || !fresh) return false;
+        if (!owns(current)) return null;
+        if (!fresh) return 'queue';
         if (!note.exists) tx.create(noteRef, { text: entry.noteAr, createdBy: 'sanad-system', createdByName: 'سند',
           createdAt: Timestamp.fromMillis(deps.now()), isPinned: false });
-        tx.update(doc.ref, { routingRoute: route });
-        if (route !== 'sales_ai') tx.set(gatewayRef, { escalated: true, escalatedAt: Timestamp.fromMillis(deps.now()),
-          escalationReason: 'sanad:' + entry.reason }, { merge: true });
-        return true;
+        const changed = route === 'sales_ai' && !startedAi && !salesHandoff(fresh);
+        const chosen = changed ? 'queue' : route;
+        tx.update(doc.ref, { routingRoute: chosen,
+          ...(changed ? { salesAiOutcome: 'handoff_changed' } : outcome ? { salesAiOutcome: outcome } : {}),
+          // A slow model ladder (Dec 18: 56 s of 429 rotation) must not outlive the 60 s claim and drop the reply.
+          ...(chosen === 'sales_ai' && !startedAi ? { salesAiStartedAtMs: deps.now(),
+            lease: { owner: token, untilMs: deps.now() + SALES_AI_LEASE_MS } } : {}) });
+        if (chosen !== 'sales_ai' && sameHandoff(fresh)) tx.update(gatewayRef, { escalated: true,
+          escalatedAt: Timestamp.fromMillis(deps.now()), escalationReason: 'sanad:' + entry.reason });
+        return chosen;
       });
       if (!prepared) continue;
-      if (route === 'moderator') await deps.assignGatewayConversation(gatewayId, brandId);
-      if (route === 'sales_ai') {
-        // Checkpoint a possibly sending call before entering it. A crashed/ambiguous call must never auto-send twice.
-        const call = await db.runTransaction(async tx => {
-          const current = (await tx.get(doc.ref)).data();
-          if (!owns(current) || current?.salesAiStartedAtMs !== undefined) return false;
-          tx.update(doc.ref, { salesAiStartedAtMs: deps.now() });
-          return true;
-        });
-        if (call) {
-          const line = SANAD_HANDOFF_SYNTHETIC_INBOUND[entry.reason as keyof typeof SANAD_HANDOFF_SYNTHETIC_INBOUND];
-          await deps.salesAi(gatewayId, `sanad_${doc.id}`, brandId, String(conversation.channelNumberId ?? ''), undefined,
-            { syntheticInbound: line, afterSanadHandoff: true });
-          await db.runTransaction(async tx => {
-            if (owns((await tx.get(doc.ref)).data())) tx.update(doc.ref, { salesAiCompletedAtMs: deps.now() });
+      if (prepared === 'moderator') await deps.assignGatewayConversation(gatewayId, brandId);
+      if (prepared === 'sales_ai' && !startedAi) {
+        const line = SANAD_HANDOFF_SYNTHETIC_INBOUND[entry.reason as keyof typeof SANAD_HANDOFF_SYNTHETIC_INBOUND];
+        const result = await deps.salesAi(gatewayId, `sanad_${doc.id}`, brandId, session, undefined,
+          { syntheticInbound: line, afterSanadHandoff: true },
+          async fresh => salesHandoff(fresh) && await canRouteSales() && owns((await doc.ref.get()).data()));
+        const reason = gatewaySuggestionReason(result.reason);
+        await db.runTransaction(async tx => {
+          if (owns((await tx.get(doc.ref)).data())) tx.update(doc.ref, {
+            salesAiCompletedAtMs: deps.now(), salesAiOutcome: reason, salesAiSent: result.sent,
           });
-        }
-        const latest = (await db.collection('gateway_messages').where('conversationId', '==', gatewayId)
-          .orderBy('timestamp', 'desc').limit(1).get()).docs[0]?.data();
-        if (latest?.sentBy !== 'ai-gateway' || !(latest.timestamp?.toMillis?.() > entry.atMs)) route = 'queue';
+        });
       }
       const finished = await db.runTransaction(async tx => {
         const current = (await tx.get(doc.ref)).data();
         const fresh = (await tx.get(gatewayRef)).data();
-        if (!owns(current)) return false;
-        tx.update(doc.ref, { status: 'routed', route, routingRoute: route, routedAtMs: deps.now(), lease: null });
-        if (fresh && route === 'queue') tx.set(gatewayRef, { escalated: true, escalatedAt: Timestamp.fromMillis(deps.now()),
-          escalationReason: 'sanad:' + entry.reason }, { merge: true });
-        // Never overwrite a newer handoff or recreate a conversation deleted during routing.
-        if (fresh && fresh.sanad?.handoff?.atMs === entry.atMs && fresh.sanad.handoff.reason === entry.reason) {
-          tx.set(gatewayRef, { sanad: { handoff: { status: 'routed', route } } }, { merge: true });
+        if (!current || !owns(current)) return null;
+        let finalRoute = prepared;
+        let reason = current.salesAiOutcome === 'runtime_gate_closed' ? 'runtime_gate_closed'
+          : current.salesAiOutcome ? gatewaySuggestionReason(current.salesAiOutcome)
+          : entry.priority === 'high' ? 'high_priority' : 'queued';
+        if (prepared === 'sales_ai') {
+          const latest = (await tx.get(db.collection('gateway_messages').where('conversationId', '==', gatewayId)
+            .orderBy('timestamp', 'desc').limit(1))).docs[0]?.data();
+          if (current.salesAiSent === false || latest?.sentBy !== 'ai-gateway' || !(latest.timestamp?.toMillis?.() > entry.atMs)) {
+            finalRoute = 'queue';
+            if (!current.salesAiOutcome) reason = 'send_unconfirmed';
+            else if (reason === 'sent') reason = 'answer_unverified';
+          }
         }
-        return true;
+        const uid = typeof fresh?.assignedModerator === 'string' ? fresh.assignedModerator.trim() : '';
+        const assignedModerator = uid && uid !== 'AI' ? uid : undefined;
+        if (finalRoute === 'moderator') reason = assignedModerator ? 'human_active' : 'moderator_unassigned';
+        if (!fresh) reason = 'conversation_missing';
+        const alert = current.humanAlertAtMs == null && (finalRoute === 'queue' || (finalRoute === 'moderator' && !assignedModerator));
+        tx.update(doc.ref, { status: 'routed', route: finalRoute, routingRoute: finalRoute, routedAtMs: deps.now(), lease: null,
+          ...(alert ? { humanAlertAtMs: deps.now() } : {}),
+          ...(prepared === 'sales_ai' && !current.salesAiOutcome ? { salesAiOutcome: finalRoute === 'sales_ai' ? 'sent' : reason } : {}) });
+        // Never overwrite a newer handoff or recreate a conversation deleted during routing.
+        if (fresh && sameHandoff(fresh)) {
+          if (finalRoute === 'queue') tx.update(gatewayRef, { escalated: true, escalatedAt: Timestamp.fromMillis(deps.now()),
+            escalationReason: 'sanad:' + entry.reason });
+          tx.set(gatewayRef, { sanad: { handoff: { status: 'routed', route: finalRoute } } }, { merge: true });
+        }
+        return { alert, fresh, assignedModerator, reason, finalRoute };
       });
-      if (finished) counts.routed++;
+      if (!finished) continue;
+      counts.routed++;
+      if (cv && finished.finalRoute !== 'sales_ai') console.warn(`[sanad-handoff] ${finished.reason}`, gatewayLogRef(gatewayId));
+      if (finished.alert) await notify(finished.fresh, finished.assignedModerator);
     } catch (error) {
-      // Leave the lease in place; the next run retries once it expires.
-      console.error('[sanad-handoff] routing failed', error instanceof Error ? error.name : 'UnknownError');
+      // Leave the lease in place; the next run retries once it expires. Error name only (no ids/text).
+      console.error('[sanad-handoff] routing_failed', error instanceof Error ? error.name : 'UnknownError');
       counts.failed++;
     }
   }

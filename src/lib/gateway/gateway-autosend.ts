@@ -1,6 +1,7 @@
 import { safeErrorDetail } from '@/lib/sanad/redact';
 import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
 import { isAiNightWindow } from '../whatsapp/ai-policy';
+import { getWhatsAppSettings } from '../whatsapp/settings';
 import { sanadOutreachHoldUntil } from './outreach-hold';
 import { replyHealthUntil } from './waha-timelock';
 /**
@@ -17,7 +18,7 @@ import { replyHealthUntil } from './waha-timelock';
  *
  *   1. OFF unless the brand explicitly opts in       (`gateway_brands/{id}.autoSendEnabled`)
  *   2. Env break-glass that kills it instantly       (`GATEWAY_AUTOSEND_DISABLED=true`)
- *   3. Only inside the AI shift window               (16:00–08:00 Cairo — humans own the day)
+ *   3. Only inside the AI shift window               (except Sanad CV handoffs, decision #120)
  *   4. Per-number daily cap                          (default 80 sends/number/day)
  *   5. Per-conversation cooldown                     (no rapid-fire on one chat)
  *   6. Confidence floor                              (weak drafts stay suggestions)
@@ -228,6 +229,21 @@ export interface AutoSendDecision {
   reason: string;
 }
 
+type GatewaySwitches = { ok: true } | { ok: false; reason: 'env_kill_switch' | 'brand_autosend_disabled' | 'ai_disabled' };
+
+/** Preflight before spending a model call. The send policy re-reads settings after generation. */
+export async function gatewayAutoSendSwitches(params: {
+  brandId: string; runtimeBrands?: GatewayBrand[];
+}, opts?: { deferAiEnabledToPolicy?: boolean }): Promise<GatewaySwitches> {
+  if (process.env.GATEWAY_AUTOSEND_DISABLED === 'true') return { ok: false, reason: 'env_kill_switch' };
+  // Seeds don't opt in. Use the same runtime merge as the suggestion gate.
+  if (!isAutoSendEnabledBrand(params.brandId, params.runtimeBrands)) return { ok: false, reason: 'brand_autosend_disabled' };
+  if (!opts?.deferAiEnabledToPolicy && (await getWhatsAppSettings().catch(() => null))?.aiEnabled !== true) {
+    return { ok: false, reason: 'ai_disabled' };
+  }
+  return { ok: true };
+}
+
 /**
  * Decide whether this specific draft may be sent automatically.
  * `session` is the WAHA session (one per gateway number) — limits are tracked per number,
@@ -240,30 +256,26 @@ export async function canGatewayAutoSend(params: {
   confidence: number;
   runtimeBrands?: GatewayBrand[];
   conversation?: Record<string, unknown>;
+  anyHour?: boolean;
 }): Promise<AutoSendDecision> {
   const { brandId, session, conversationId, confidence, runtimeBrands } = params;
 
-  if (process.env.GATEWAY_AUTOSEND_DISABLED === 'true') {
-    return { allowed: false, reason: 'env_kill_switch' };
-  }
+  const switches = await gatewayAutoSendSwitches(params, { deferAiEnabledToPolicy: !params.anyHour });
+  if (!switches.ok && switches.reason === 'env_kill_switch') return { allowed: false, reason: switches.reason };
   if (!session) return { allowed: false, reason: 'no_session' };
+  if (!Number.isFinite(confidence)) return { allowed: false, reason: 'low_confidence' };
   if (confidence < MIN_CONFIDENCE) {
     return { allowed: false, reason: `low_confidence_${confidence.toFixed(2)}` };
   }
-  if (!isInAiShiftWindow()) {
+  if (!params.anyHour && !isInAiShiftWindow()) {
     return { allowed: false, reason: 'outside_ai_shift_window' };
   }
 
-  // Brand must explicitly opt in. Resolved through the SAME seed-merge the AI gate uses —
-  // `gateway_brands` is empty in production and every brand comes from the code seeds, so a
-  // raw lookup in `runtimeBrands` would never match and auto-send could never fire at all.
-  // Seeds carry no `autoSendEnabled`, so this stays off until someone creates the brand doc.
-  if (!isAutoSendEnabledBrand(brandId, runtimeBrands)) {
-    return { allowed: false, reason: 'brand_autosend_disabled' };
-  }
+  if (!switches.ok) return { allowed: false, reason: switches.reason };
 
   if (!params.conversation) return { allowed: false, reason: 'conversation_required' };
-  const policy = await canAiAutoReply({ conversationId, collection: 'gateway_conversations', brand: brandId, conversation: params.conversation, nowMs: Date.now(), runtimeBrands });
+  const policy = await canAiAutoReply({ conversationId, collection: 'gateway_conversations', brand: brandId,
+    conversation: params.conversation, nowMs: Date.now(), runtimeBrands, anyHour: params.anyHour });
   if (!policy.allowed) return { allowed: false, reason: policy.reason || 'ai_policy' };
 
   // Reserve before sending. AI replies bypass number pacing because a denied draft has no retry,
