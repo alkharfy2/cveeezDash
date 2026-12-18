@@ -121,6 +121,7 @@ import { useToast } from '@/hooks/use-toast';
 import { CHANNELS } from '@/lib/channel-config';
 import { avatarColor } from '@/lib/whatsapp/avatar-color';
 import { resolveBrand } from '@/lib/gateway/brands';
+import { providerMessageKey } from '@/lib/gateway/quote';
 import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
 const RegisterSaleDialog = dynamic(() => import('@/components/orders/chat-sale-dialog').then((m) => m.ChatSaleDialog), { ssr: false });
 const TaskLinkDialog = dynamic(() => import('@/components/whatsapp/TaskLinkDialog').then((m) => m.TaskLinkDialog), { ssr: false });
@@ -130,6 +131,11 @@ import { LEAD_STAGE_CONFIG, LOST_REASONS, formatMessageTime, formatDate } from '
 
 import { StatusIcon, MessageContent } from './chat-panel/message-content';
 import { officialSendAddress } from '@/lib/whatsapp/identity';
+
+function replyPreview(target?: MessageItem): string {
+  return target?.content?.text || target?.content?.caption ||
+    (target?.type === 'image' ? '📷 صورة' : target?.type === 'document' ? '📄 مستند' : target?.type === 'audio' ? '🎤 رسالة صوتية' : '...');
+}
 
 // Friendly names for the AI engine that produced a reply — shown as a small internal badge so staff
 // can see which model is answering (Gemini when healthy, a fallback when Gemini is out).
@@ -1845,6 +1851,18 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     if (file) { e.preventDefault(); uploadAndSendFile(file); }
   };
 
+  // Keep document ids and bare WAHA keys distinct in a single lookup.
+  const replyTargets = useMemo(() => {
+    const targets = new Map<string, MessageItem>();
+    for (const m of messages) {
+      targets.set(`id:${m.id}`, m);
+      if (typeof m.providerMessageId === 'string') {
+        targets.set(`key:${providerMessageKey(m.providerMessageId)}`, m);
+      }
+    }
+    return targets;
+  }, [messages]);
+
   // Map reactions onto their target messages (WhatsApp-style); the latest
   // reaction per target wins. Empty emoji = reaction removed. Memoized so it
   // only recomputes when the message list actually changes.
@@ -2865,6 +2883,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                     group.messages[msgIdx - 1]?.direction !== 'inbound'
                   );
                   const tone = getBubbleClasses({ direction: msg.direction, sentBy: msg.sentBy });
+                  const { replyToMessageId, replyToKey, replyToDirection, replyToPreview } = msg.content;
+                  const target = (replyToMessageId ? replyTargets.get(`id:${replyToMessageId}`) : undefined)
+                    ?? (replyToKey ? replyTargets.get(`key:${replyToKey}`) : undefined);
+                  // The loaded target knows its own side; the stored direction is only a guess from WAHA's participant.
+                  const direction = target?.direction || replyToDirection;
+                  const quoteAuthor = direction === 'inbound' ? conversation.clientName : direction === 'outbound' ? 'أنت' : null;
                   return (
                     <div
                       key={msg.id}
@@ -3000,21 +3024,21 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                             {msg.metadata.profileName}
                           </p>
                         )}
-                        {msg.content.replyToMessageId && (
+                        {(replyToMessageId || replyToKey) && (
                           <div
                             className={cn(
                               'rounded-lg px-2 py-1 mb-1 border-s-2 border-current text-[11px] cursor-pointer',
                               tone.onPrimary ? 'bg-primary-foreground/15 hover:bg-primary-foreground/25' : 'bg-muted/60 hover:bg-muted',
                             )}
                             onClick={() => {
-                              const el = document.querySelector(`[data-msg-id="${msg.content.replyToMessageId}"]`);
+                              const id = target?.id ?? replyToMessageId;
+                              if (!id) return;
+                              const el = document.querySelector(`[data-msg-id="${CSS.escape(id)}"]`);
                               el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                             }}
                           >
-                            <span className="font-medium text-inherit">
-                              {msg.content.replyToDirection === 'inbound' ? conversation.clientName : 'أنت'}
-                            </span>
-                            <p className="truncate text-inherit opacity-75">{msg.content.replyToPreview || messages.find((m) => m.id === msg.content.replyToMessageId)?.content?.text || '...'}</p>
+                            {quoteAuthor && <span className="font-medium text-inherit">{quoteAuthor}</span>}
+                            <p className="truncate text-inherit opacity-75">{replyToPreview || replyPreview(target)}</p>
                           </div>
                         )}
                         <MessageContent msg={msg} channel={channel} />
@@ -3135,7 +3159,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 {replyTo.direction === 'inbound' ? conversation.clientName : 'أنت'}
               </span>
               <p className="text-xs text-text-muted truncate">
-                {replyTo.content.text || replyTo.content.caption || (replyTo.type === 'image' ? '📷 صورة' : replyTo.type === 'document' ? '📄 مستند' : replyTo.type === 'audio' ? '🎤 رسالة صوتية' : '...')}
+                {replyPreview(replyTo)}
               </p>
             </div>
             <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" onClick={() => setReplyTo(null)}>

@@ -5,6 +5,7 @@ import type { WhatsAppChannel } from '@/lib/channel-config';
 
 export interface MessageItem {
   id: string;
+  providerMessageId?: string;
   conversationId: string;
   from: string;
   to: string;
@@ -29,6 +30,7 @@ export interface MessageItem {
     buttonReplyDescription?: string;
     transcription?: string;
     replyToMessageId?: string;
+    replyToKey?: string;
     replyToPreview?: string;
     replyToDirection?: string;
     buttons?: string[];

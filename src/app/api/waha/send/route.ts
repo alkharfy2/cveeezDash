@@ -8,7 +8,7 @@ import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { sendCustomerWahaText } from '@/lib/gateway/customer-send';
-import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
+import { saveGatewayOutboundMessage, type GatewayOutboundQuote } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId, gatewaySendAddress } from '@/lib/gateway/normalize';
 import { findLiveSessionForLabel, isSessionUnusableError, describeUnusableSession } from '@/lib/gateway/session-heal';
 import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
@@ -22,6 +22,34 @@ import { gatewayErasureActive, type GatewaySanadField } from '@/lib/sanad/gatewa
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // WAHA seen+typing+send can take a few seconds (Phase-2 review M6)
 
+async function resolveReply(conversationId: string, id: unknown): Promise<{ replyTo?: string; quote?: GatewayOutboundQuote }> {
+  if (typeof id !== 'string' || !id.startsWith('waha:') || id.length > 300 || id.includes('/')) return {};
+  try {
+    const snap = await getAdminDb().collection('gateway_messages').doc(id).get();
+    const target = snap.data();
+    if (!snap.exists || target?.conversationId !== conversationId) return {};
+
+    const providerId = target.providerMessageId;
+    const replyTo = typeof providerId === 'string' && providerId.trim() && !providerId.startsWith('local_')
+      ? providerId : undefined;
+    // Private targets can still be quoted on WhatsApp, but never copied into the mirror.
+    if (target.privacy === 'sanad') return { replyTo };
+    const preview = target.content?.text || target.content?.caption;
+    const direction = target.direction;
+    return {
+      replyTo,
+      quote: {
+        replyToMessageId: id,
+        ...(typeof preview === 'string' && preview ? { replyToPreview: preview.slice(0, 200) } : {}),
+        ...(direction === 'inbound' || direction === 'outbound' ? { replyToDirection: direction } : {}),
+      },
+    };
+  } catch (e) {
+    console.error('[waha-send] quote lookup failed', safeErrorDetail(e));
+    return {};
+  }
+}
+
 // POST /api/waha/send — moderator sends an outbound text on a gateway conversation.
 // SECURITY (Phase-2 review C0): the sending number, destination and brand are derived from the
 // EXISTING gateway_conversations doc — NOT from client input — so an operator cannot craft an
@@ -31,7 +59,7 @@ export async function POST(request: NextRequest) {
   if (auth instanceof NextResponse) return auth;
   if (!can(auth.access ?? auth, 'inbox.view')) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
-  let body: { conversationId?: string; content?: { text?: string }; idempotencyKey?: string };
+  let body: { conversationId?: string; content?: { text?: string }; idempotencyKey?: string; replyToMessageId?: string };
   try {
     body = await request.json();
   } catch {
@@ -133,10 +161,12 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const { replyTo, quote } = await resolveReply(conversationId, body.replyToMessageId);
+  const sendOptions = replyTo ? { replyTo } : undefined;
   let messageId: string | null = null;
   let sentSession = session;
   try {
-    messageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId }, session, address, text);
+    messageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId }, session, address, text, sendOptions);
   } catch (e) {
     if (e instanceof RecipientSuppressed) return NextResponse.json({ error: e.message, code: e.code }, { status: 409 });
     // Deleting + re-adding a number mints a NEW random session name, but every existing conversation
@@ -156,7 +186,7 @@ export async function POST(request: NextRequest) {
       if (live) {
         console.warn(`[waha-send] ${session} مش نافعة — إعادة المحاولة على ${live} (رقم ${gatewayLogRef(conversationId)})`);
         try {
-          messageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId }, live, address, text);
+          messageId = await sendCustomerWahaText({ collection: 'gateway_conversations', conversationId }, live, address, text, sendOptions);
           sentSession = live;
         } catch (e2) {
           if (e2 instanceof RecipientSuppressed) return NextResponse.json({ error: e2.message, code: e2.code }, { status: 409 });
@@ -187,6 +217,7 @@ export async function POST(request: NextRequest) {
       customerLid: conv.clientLid ?? null,
       conversationId,
       text,
+      quote,
       providerMessageId: messageId || '',
       sentBy: auth.uid, // authenticated uid only — never client-supplied (audit integrity)
       sentByName: auth.name,
