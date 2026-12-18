@@ -155,7 +155,8 @@ export async function POST(request: NextRequest) {
     await saveOutboundMessage({
       to,
       type: msgType,
-      content: content || {},
+      content: type === 'text' && typeof replyToMessageId === 'string' && replyToMessageId.trim()
+        ? { ...content, replyToMessageId } : content || {},
       waMessageId,
       // Identity comes from the verified token — never trust a client-supplied sentBy.
       sentBy: op.uid,
