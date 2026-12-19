@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
+import { businessYmd } from '@/lib/tz';
 import { readSanadRuntimeFresh, type SanadRuntime } from '../config';
 import { readSanadHolidays } from '../alloc/config';
 import { sanadLog } from '../redact';
@@ -61,6 +62,7 @@ export interface ApifySummary {
 }
 export interface ApifyCollectDeps {
   db: Firestore; nowMs: number; env?: ApifyEnv;
+  plan?: { wuzzuf: readonly SanadRoleId[]; bayt: boolean };
   /** Test overrides: Bayt total and Wuzzuf per-query item limits, respectively. */
   maxResults?: number; wuzzufMaxResults?: number;
   baseUrl?: string; fetchImpl?: typeof fetch; timeoutMs?: number;
@@ -68,6 +70,32 @@ export interface ApifyCollectDeps {
   /** Test seams; production always checks the fresh global kill and the transactional paid ledger. */
   readRuntime?: () => Promise<SanadRuntime>;
   budget?: { reserve: typeof reserveBudget; settle: typeof settleBudget };
+}
+
+/** Retry only missing or unsuccessful queries from today's original pass. */
+export function apifyRetryPlan(last: unknown, nowMs: number): { wuzzuf: SanadRoleId[]; bayt: boolean } | null {
+  const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!isRecord(last) || typeof last.atMs !== 'number' || !Number.isFinite(new Date(last.atMs).getTime())
+    || businessYmd(last.atMs) !== businessYmd(nowMs) || !isRecord(last.summary)) return null;
+  const { capReached, errors, perQuery } = last.summary;
+  if (capReached !== false || !Array.isArray(errors) || !Array.isArray(perQuery)) return null;
+  for (const error of errors) {
+    if (typeof error !== 'string') return null;
+    if (error.split(':').some(code => code.startsWith('budget_')
+      || ['runtime_disabled', 'token_rejected', 'invalid_max_results'].includes(code))) return null;
+  }
+  const completed = new Set<string>();
+  let bayt = true;
+  for (const q of perQuery) {
+    if (!isRecord(q) || (q.error !== undefined && typeof q.error !== 'string')) return null;
+    if (q.site === 'bayt') {
+      if (!q.error) bayt = false;
+    } else if (q.site === 'wuzzuf' && typeof q.roleId === 'string') {
+      if (!q.error && Object.hasOwn(SANAD_ROLES, q.roleId)) completed.add(q.roleId);
+    } else return null;
+  }
+  const wuzzuf = wuzzufQueryOrder(last.atMs).filter(id => !completed.has(id));
+  return bayt || wuzzuf.length ? { wuzzuf, bayt } : null;
 }
 
 /** S10: Bayt search URLs come only from canonical titles, never customer text. */
@@ -102,12 +130,14 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
   const budget = deps.budget ?? { reserve: reserveBudget, settle: settleBudget };
   // Wuzzuf ignores search URL queries, so each canonical title needs its own actor run. Bayt goes first:
   // one run covers every role, so a run that hits the deadline still has the broadest source (2026-11-29).
-  const queue: ApifyQuery[] = [
-    { site: 'bayt', startUrls: baytStartUrls() },
-    ...wuzzufQueryOrder(deps.nowMs).map(roleId => ({ site: 'wuzzuf' as const, roleId, query: SANAD_ROLES[roleId].queryEn })),
-  ];
+  const plan = deps.plan ?? { bayt: true, wuzzuf: wuzzufQueryOrder(deps.nowMs) };
+  const queue: ApifyQuery[] = [];
+  if (plan.bayt) queue.push({ site: 'bayt', startUrls: baytStartUrls() });
+  for (const roleId of plan.wuzzuf) queue.push({ site: 'wuzzuf', roleId, query: SANAD_ROLES[roleId].queryEn });
   const runId = randomUUID();
   let next = 0, stopped = false, currentToken = 0;
+  let wuzzufFailures = 0, wuzzufHasItems = false;
+  const blocked = (site: ApifyQuery['site']) => site === 'wuzzuf' && wuzzufFailures >= 3;
   // All three workers share this monotonic pointer; an older in-flight result cannot revive a dead token.
   const retireToken = (index: number, state: 'rejected' | 'capped') => {
     s.tokens[index].state = state;
@@ -116,7 +146,7 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
   const stop = (reason: string) => { if (!stopped) s.errors.push(reason); stopped = true; };
   const atDeadline = () => deps.deadlineMs !== undefined && clock() >= deps.deadlineMs - 15_000;
   await Promise.all(Array.from({ length: 3 }, async () => {
-    while (!stopped && next < queue.length) {
+    while (!stopped && next < queue.length && !blocked(queue[next].site)) {
       if (atDeadline()) { stop('deadline'); break; }
       if (!(await readRuntime()).enabled) { stop('runtime_disabled'); break; }
       // Another worker may consume the last task while this one awaits the fresh runtime gate.
@@ -129,7 +159,8 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
       const label = task.site === 'wuzzuf' ? `${site}:${task.roleId}` : site;
       const error = (code: string) => { stats.error = code; s.errors.push(`${label}:${code}`); };
       const worstCase = apifyCost(site, maxResults);
-      while (!stopped) {
+      let attempted = false;
+      while (!stopped && !blocked(site)) {
         const tokenIndex = currentToken, tokenStats = s.tokens[tokenIndex];
         if (!tokenStats) { s.capReached = true; stop('token_rejected'); break; }
         const provider = tokenStats.id;
@@ -152,8 +183,8 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
           if (!await settle(0)) error('settle_failed');
           break;
         }
-        // A peer may retire this token while this worker awaits its reservation/runtime read.
-        if (tokenIndex !== currentToken) {
+        // A peer may retire the token or trip the breaker during the reservation/runtime read.
+        if (tokenIndex !== currentToken || blocked(site)) {
           if (!await settle(0)) error('settle_failed');
           continue;
         }
@@ -171,6 +202,14 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
           retireToken(tokenIndex, 'rejected');
           if (currentToken < tokens.length) continue;
           s.capReached = true; error('token_rejected'); stopped = true; break;
+        }
+        attempted = true;
+        // Share actor outcomes before awaiting settlement. In-flight runs still finish.
+        if (site === 'wuzzuf' && result.ok) {
+          if (result.items.length) wuzzufHasItems = true;
+          else if (!wuzzufHasItems && (result.runStatus === 'FAILED' || result.runStatus === 'TIMED-OUT')) {
+            if (++wuzzufFailures === 3) s.errors.push('wuzzuf:site_down');
+          }
         }
         s.runs++;
         tokenStats.runs++;
@@ -200,6 +239,7 @@ export async function collectApify(deps: ApifyCollectDeps): Promise<ApifySummary
         if (outcome.timedOut) stop('deadline');
         break;
       }
+      if (!attempted && !stats.error) s.perQuery.splice(s.perQuery.indexOf(stats), 1);
     }
   }));
   return s;
