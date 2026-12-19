@@ -50,7 +50,13 @@ async function main() {
   assert.deepEqual(validateMaster(twin), []);
   assert.notEqual(twin.hash, master.hash);
   const textValues = twin.clauses.map(c => c.text).join(' ');
-  for (const word of secrets) assert(!textValues.toLowerCase().includes(word.toLowerCase()), word);
+  // Random letters can spell a short secret by chance ("test" did, ~0.35% of runs), so every
+  // secret is checked as a whole word and only long ones (26^-8 odds) as a substring too.
+  const twinWords = new Set(textValues.toLowerCase().match(/[a-z]{3,}/g) ?? []);
+  for (const word of secrets) {
+    assert(!twinWords.has(word.toLowerCase()), word);
+    if (word.length >= 8) assert(!textValues.toLowerCase().includes(word.toLowerCase()), word);
+  }
   assert(!JSON.stringify(twin).includes('Secretpromptmetadata'));
   assert.equal(twin.clauses.find(c => c.kind === 'phone')!.text, '+77 (777) 777-7777');
   assert.equal(syntheticContact('Private.Contact+23@Customer.test', 'email'), 'Xxxxxxx.Xxxxxxx+77@Xxxxxxxx.xxxx');
