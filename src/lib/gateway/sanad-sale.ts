@@ -27,8 +27,13 @@ export async function recordSanadSale(op: Operator, input: Pick<SaleInput,
     role: op.uid === activation.by.uid ? op.role : 'moderator' };
   const response = await registerSaleCore({ json: async () => body }, seller, async data => {
     const ref = db.doc(`sales/${input.saleId}`);
-    await ref.create({ ...data, sanad: { activationId: input.activationId, planId: input.plan.id, track: input.plan.track,
-      approvedBy: activation.approvedBy } });
+    // Fence a delayed sale against the no-sale timeout that releases the payment.
+    await db.runTransaction(async tx => {
+      const current = await tx.get(db.doc(`sanad_activations/${input.activationId}`));
+      if (current.data()?.status !== 'reserved') throw new Error('approval_required');
+      tx.create(ref, { ...data, sanad: { activationId: input.activationId, planId: input.plan.id, track: input.plan.track,
+        approvedBy: activation.approvedBy, paymentId: activation.paymentId ?? null } });
+    });
     return { id: ref.id };
   });
   const result = await response.json();

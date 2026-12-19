@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { seedPayment } from './sanad-payment-fixture';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
@@ -200,6 +201,7 @@ async function main() {
       const gateway = { conversationId: id, session: env.SANAD_GATEWAY_SESSIONS, chatKey: id, numberKey: `gw:${phone}` };
       await db.doc(`gateway_conversations/${id}`).set({ channelNumberId: gateway.session, clientPhone: phone, sanad: { owner: 'human', seq: 1 } });
       const req: ActivationRequest = { transport: 'gateway', convId: conversationIdFor('gateway', id, env), gateway,
+        paymentId: env.SANAD_DOGFOOD_IDS ? null : await seedPayment(db, nowMs, 990),
         activationKey: randomUUID(), planId: 'sanad_eng_30d', paymentMethod: 'other', by: { uid: 'staff', name: null }, test, nowMs, isAdmin: true };
       const result = await activateSanad(deps, req); assert.equal(result.status, 'done', JSON.stringify(result));
       const sub = (await db.doc(`sanad_subscriptions/${req.convId}`).get()).data()!;

@@ -255,8 +255,12 @@ export async function POST(request: NextRequest) {
   };
 
   try {
-    await docRef.set(record);
+    // A concurrent delivery can finish and be matched after the dedupe read.
+    await docRef.create(record);
   } catch (e) {
+    if ((e as { code?: number })?.code === 6) {
+      return NextResponse.json({ success: true, id: safeId, duplicate: true });
+    }
     console.error('[kashier-webhook] failed to write payment', e);
     return NextResponse.json({ success: false, error: 'Write failed' }, { status: 500 });
   }

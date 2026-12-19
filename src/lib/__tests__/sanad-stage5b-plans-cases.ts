@@ -1,3 +1,4 @@
+import { seedPayment } from './sanad-payment-fixture';
 import assert from 'node:assert/strict';
 import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { activateSanad, activationIdFor, resumeActivations, saleMatchesActivation, type Activation, type ActivationRequest, type SaleInput } from '../sanad/plans/activate';
@@ -26,13 +27,13 @@ export async function stage5bPlansCases(db: Firestore) {
     return { sanad: { activationId: id, planId }, packageId: planId, finalAmount: amount,
       conversationId, paymentStatus: 'paid', currency: 'EGP' };
   }
-  async function request(): Promise<ActivationRequest> {
+  async function request(price = 990): Promise<ActivationRequest> {
     const gatewayId = `${session}__synthetic-${++serial}`;
     await db.doc(`gateway_conversations/${gatewayId}`).set({ channelNumberId: session,
       clientLid: '700001@lid', sanad: { owner: 'human', seq: 1 } });
     return { transport: 'gateway', convId: conversationIdFor('gateway', gatewayId, env),
       gateway: { conversationId: gatewayId, session, chatKey: gatewayId, numberKey: 'gw-lid:700001' },
-      activationKey: `synthetic-key-${serial}`, planId: 'sanad_eng_30d', paymentMethod: 'other',
+      paymentId: await seedPayment(db, now, price), activationKey: `synthetic-key-${serial}`, planId: 'sanad_eng_30d', paymentMethod: 'other',
       by: { uid: 'synthetic-staff', name: null }, test: false, isAdmin: true, nowMs: now };
   }
   const subscription = async (req: ActivationRequest) => (await db.doc(`sanad_subscriptions/${req.convId}`).get()).data() as Subscription;
@@ -50,11 +51,11 @@ export async function stage5bPlansCases(db: Firestore) {
   assert.equal((await activateSanad(deps, first)).status, 'pending');
   const paid = await subscription(first);
   await db.doc(`sanad_subscriptions/${first.convId}`).set({ ...paid, pendingActivationId: null });
-  const renewal = { ...first, activationKey: 'synthetic-renewal', planId: 'sanad_eng_30d_returning', nowMs: now + DAY_MS };
+  const renewal = { ...first, paymentId: await seedPayment(db, now + DAY_MS, 750), activationKey: 'synthetic-renewal', planId: 'sanad_eng_30d_returning', nowMs: now + DAY_MS };
   assert.equal((await activateSanad(deps, renewal)).status, 'pending');
   assert.equal((await subscription(first)).periods.at(-1)!.priceEgp, 750);
   assert.equal((await subscription(first)).periods.at(-1)!.kind, 'renewal');
-  const earlier = await request();
+  const earlier = await request(750);
   await db.doc(`sanad_subscriptions/${earlier.convId}`).set({ ...paid, convId: earlier.convId, status: 'expired',
     pendingActivationId: null, seatHeld: false, periods: paid.periods.map(p => ({ ...p, startMs: now - 40 * DAY_MS, endMs: now - 10 * DAY_MS })) });
   assert.equal((await activateSanad(deps, { ...earlier, planId: renewal.planId })).status, 'pending');

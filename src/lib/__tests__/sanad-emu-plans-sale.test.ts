@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { seedPayment } from './sanad-payment-fixture';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
@@ -39,7 +40,8 @@ async function main() {
     await db.doc(`gateway_conversations/${id}`).set({ channel: 'gateway', channelNumberId: session,
       clientName: 'عميل الاختبار', clientPhone: phone, brandId: 'cveeez', assignedModerator: op.uid,
       assignedModeratorName: op.name, lastInboundAt: nowMs, sanad: { owner: 'human', seq: 1, protected: false } });
-    return { transport: 'gateway', convId: conversationIdFor('gateway', id, env),
+    const price = (await db.doc('sanad_config/plans').get()).data()!.plans.find((p: { id: string }) => p.id === planId)?.priceEgp;
+    return { transport: 'gateway', paymentId: test || price == null ? null : await seedPayment(db, nowMs, price), convId: conversationIdFor('gateway', id, env),
       gateway: { conversationId: id, session, chatKey: id, numberKey: `gw:${phone}` },
       planId, activationKey: randomUUID(), paymentMethod: 'vodafone_cash', test, nowMs, by: op, isAdmin: true };
   }
@@ -64,6 +66,7 @@ async function main() {
     assert.equal(first.saleId, `sanad_${activationIdFor(req.convId, req.activationKey)}`);
     const firstSales = await sales(req); assert.equal(firstSales.size, 1);
     const sale = firstSales.docs[0].data();
+    assert.equal(sale.sanad.paymentId, req.paymentId);
     assert.equal(sale.packageId, req.planId); assert.equal(sale.finalAmount, 1234);
     assert.equal(sale.paymentStatus, 'paid'); assert.equal(sale.createdBy, op.uid);
     assert.equal(sale.sanad.activationId, first.activationId); assert.equal(sale.sanad.track, 'engineering');
@@ -82,7 +85,7 @@ async function main() {
     config.plans[0].priceEgp = 1456;
     assert.equal((await saveSanadPlans(db, config, { by: op.uid, nowMs: nowMs + 1 })).ok, true);
     const oldEnd = (await sub(req)).endsAtMs!;
-    const renewal = await activateSanad(deps, { ...req, activationKey: randomUUID(), nowMs: nowMs + 2 }); done(renewal);
+    const renewal = await activateSanad(deps, { ...req, paymentId: await seedPayment(db, nowMs, 1456), activationKey: randomUUID(), nowMs: nowMs + 2 }); done(renewal);
     assert.equal(renewal.kind, 'renewal'); assert.equal(renewal.subscription.endsAtMs, oldEnd + 30 * 86_400_000);
     assert.equal((await sales(req)).size, 2);
     assert.equal((await db.doc(`sales/${renewal.saleId}`).get()).data()?.finalAmount, 1456);
@@ -212,7 +215,7 @@ async function main() {
     const paid = expiringSub.periods.filter(p => p.kind === 'new' || p.kind === 'renewal').at(-1)!;
     paid.guarantee!.count = paid.guarantee!.target;
     await db.doc(`sanad_subscriptions/${req.convId}`).set(expiringSub);
-    const awaitingRenewal = { ...req, activationKey: randomUUID(), by: moderator, isAdmin: false, nowMs: periodEnd - 60_000 };
+    const awaitingRenewal = { ...req, paymentId: await seedPayment(db, periodEnd - 60_000, 1456), activationKey: randomUUID(), by: moderator, isAdmin: false, nowMs: periodEnd - 60_000 };
     const awaitingRenewalId = activationIdFor(req.convId, awaitingRenewal.activationKey);
     const beforeExpirySales = (await sales(req)).size, beforeExpirySeats = await held(), beforeExpiryPurchases = blockedPurchases;
     assert.equal((await activateSanad(manualDeps, awaitingRenewal)).status, 'awaiting_approval');
