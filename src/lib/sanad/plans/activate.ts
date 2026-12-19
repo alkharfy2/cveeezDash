@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { FieldValue } from 'firebase-admin/firestore';
+import { checkPayment } from './payment';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import type { Transaction } from 'firebase-admin/firestore';
 import { getSanadRuntime } from '../config';
 import { dogfoodMode } from '../dogfood';
@@ -17,7 +18,7 @@ import { heldSeats, releaseSeat, subscriptionRef, SANAD_ACTIVATIONS_COLLECTION, 
 import { subscriptionTransport } from './transport';
 import type { SanadPlan, Subscription } from './types';
 
-type PaymentMethod = 'vodafone_cash' | 'e_wallet' | 'kashier' | 'other' | null;
+type PaymentMethod = 'vodafone_cash' | 'instapay' | 'e_wallet' | 'kashier' | 'other' | null;
 export interface SaleInput {
   saleId: string; activationId: string; plan: SanadPlan; priceEgp: number; paymentMethod: PaymentMethod;
   by: { uid: string; name: string | null }; gatewayConversationId: string | null; session: string | null;
@@ -27,12 +28,13 @@ export interface ActivationRequest {
   transport: 'gateway' | 'sim'; convId: string;
   gateway?: { conversationId: string; session: string; chatKey: string; numberKey: string };
   sim?: { staffUid: string; label: string; chatKey: string; numberKey: string };
-  activationKey: string; planId: string; paymentMethod: PaymentMethod; by: { uid: string; name: string | null };
+  activationKey: string; paymentId: string | null; planId: string; paymentMethod: PaymentMethod; by: { uid: string; name: string | null };
   test: boolean; nowMs: number; isAdmin?: boolean;
   /** What the staff member saw and confirmed; a different live price, duration or mode needs a fresh confirmation. */
   expected?: { priceEgp: number | null; durationDays: number; test: boolean };
 }
 export interface Activation {
+  paymentId?: string | null;
   activationId: string; convId: string; transport: 'gateway' | 'sim'; gatewayConversationId: string | null; session: string | null;
   planId: string; plan: SanadPlan; priceEgp: number | null; paymentMethod: PaymentMethod; by: { uid: string; name: string | null };
   test: boolean; kind: 'new' | 'renewal'; seatTaken: boolean;
@@ -73,9 +75,19 @@ export function activationIdFor(convId: string, activationKey: string): string {
 }
 const refused = (reason: string): ActivationResult => ({ status: 'refused', reason });
 
+async function boundPayment(db: ActivationDeps['db'], tx: Transaction, a: Activation) {
+  if (a.test || !a.paymentId) return null;
+  const ref = db.collection('sms_payments').doc(a.paymentId);
+  return (await tx.get(ref)).data()?.matchedTaskId === `sanad_${a.activationId}` ? ref : null;
+}
+const releasedPayment = { isMatched: false, matchStatus: 'unmatched', matchedTaskId: null,
+  matchedSanadActivationId: null, matchedAt: null, matchedClientName: null, matchedBy: null };
+
 /** Awaiting review has never reserved a seat or recorded a sale. */
 async function lapseAwaitingApproval(deps: ActivationDeps, tx: Transaction, a: Activation, nowMs: number): Promise<Activation> {
   const subRef = subscriptionRef(deps.db, a.convId), sub = (await tx.get(subRef)).data() as Subscription | undefined;
+  const payment = await boundPayment(deps.db, tx, a);
+  if (payment) tx.update(payment, releasedPayment);
   if (sub?.pendingActivationId === a.activationId) tx.update(subRef, {
     pendingActivationId: null, pendingActivationAwaiting: false, activationNotice: 'approval_lapsed', updatedAtMs: nowMs,
   });
@@ -132,7 +144,9 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
               const sale = await tx.get(db.doc(`sales/${saleId}`));
               if (current.lease?.owner !== owner || current.lease.untilMs <= clock() || current.status !== 'reserved' || sale.exists
                 || (current.approvedBy?.atMs ?? current.createdAtMs) > nowMs - 2 * 60 * 60_000) return false;
+              const payment = await boundPayment(db, tx, current);
               await releaseSeat(db, tx, { seatHeld: current.seatTaken, track: current.plan.track });
+              if (payment) tx.update(payment, releasedPayment);
               if (sub?.pendingActivationId === a.activationId) tx.update(subRef, { pendingActivationId: null, pendingActivationAwaiting: false, updatedAtMs: nowMs });
               tx.update(ref, { status: 'abandoned', lease: null, seatTaken: false, updatedAtMs: nowMs }); return true;
             });
@@ -226,7 +240,7 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
 export async function activateSanad(deps: ActivationDeps, req: ActivationRequest): Promise<ActivationResult> {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(req.activationKey) || !/^[A-Za-z0-9_-]{1,128}$/.test(req.convId)
     || !Number.isFinite(req.nowMs) || req.nowMs < 0 || !req.by.uid?.trim()
-    || ![null, 'vodafone_cash', 'e_wallet', 'kashier', 'other'].includes(req.paymentMethod)) return refused('invalid_request');
+    || ![null, 'vodafone_cash', 'instapay', 'e_wallet', 'kashier', 'other'].includes(req.paymentMethod)) return refused('invalid_request');
   const identity = req.transport === 'gateway' ? req.gateway : req.sim;
   if (!identity || conversationIdFor(req.transport, identity.chatKey, deps.env) !== req.convId) return refused('invalid_identity');
   if (req.transport === 'sim' && (!req.sim || req.sim.chatKey !== simChatKey(req.sim.staffUid, req.sim.label)
@@ -270,12 +284,16 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
     const kind = sub.status === 'active' ? 'renewal' : 'new';
     if (kind === 'renewal' && sub.track !== plan.track) return 'track_change';
     if (kind === 'renewal' && sub.test !== test) return 'test_mode_change';
+    let clientName: string | null = null;
     if (req.transport === 'gateway') {
       const gw = (await tx.get(deps.db.doc(`gateway_conversations/${req.gateway!.conversationId}`))).data();
       if (!gw || gw.optedOut || gw.sanad?.stopped) return 'stopped';
+      clientName = gw.clientName ?? null;
       if (String(gw.channelNumberId ?? '') !== req.gateway!.session
         || gatewayIdentity(req.gateway!.conversationId, gw).numberKey !== req.gateway!.numberKey) return 'invalid_identity';
     }
+    const payment = test ? null : await checkPayment(deps.db, tx, req.paymentId, activationId, plan.priceEgp, req.nowMs);
+    if (typeof payment === 'string') return payment;
     const awaitingApproval = !test && req.isAdmin !== true;
     const seatTaken = !test && !awaitingApproval && kind === 'new';
     if (seatTaken) {
@@ -284,7 +302,10 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
       if (cap !== null && held >= cap) return 'no_seat';
       tx.set(seatRef, { held: held + 1 });
     }
-    const activation: Activation = { activationId, convId: req.convId, transport: req.transport,
+    if (payment) tx.update(payment, { isMatched: true, matchStatus: 'matched', matchedTaskId: `sanad_${activationId}`,
+      matchedSanadActivationId: activationId, matchedAt: Timestamp.fromMillis(req.nowMs), matchedClientName: clientName,
+      matchedFromScreenshot: false, matchedBy: req.by.uid });
+    const activation: Activation = { activationId, paymentId: payment?.id ?? null, convId: req.convId, transport: req.transport,
       gatewayConversationId: req.gateway?.conversationId ?? null, session: req.gateway?.session ?? null,
       planId: plan.id, plan, priceEgp: plan.priceEgp, paymentMethod: req.paymentMethod, by: req.by, test, kind, seatTaken,
       status: awaitingApproval ? 'awaiting_approval' : 'reserved', saleId: null,
@@ -322,13 +343,16 @@ export async function reviewActivation(deps: ActivationDeps, activationId: strin
     }
     if (a.createdAtMs <= opts.nowMs - DAY_MS) return lapseAwaitingApproval(deps, tx, a, opts.nowMs);
     const subRef = subscriptionRef(db, a.convId), sub = (await tx.get(subRef)).data() as Subscription | undefined;
+    const payment = await boundPayment(db, tx, a);
     if (opts.decision === 'reject') {
+      if (payment) tx.update(payment, releasedPayment);
       // Awaiting requests have never taken a seat or applied a paid period.
       if (sub?.pendingActivationId === activationId) tx.update(subRef, { pendingActivationId: null, pendingActivationAwaiting: false, updatedAtMs: opts.nowMs });
       const rejected: Activation = { ...a, status: 'abandoned', lease: null, seatTaken: false, updatedAtMs: opts.nowMs,
         rejectedBy: { uid: opts.by.uid, name: opts.by.name, atMs: opts.nowMs } };
       tx.set(ref, rejected); return rejected;
     }
+    if (a.paymentId && !payment) return 'payment_unlinked';
     if (!sub || (sub.status === 'active') !== (a.kind === 'renewal') || sub.expiryTurnPending
       || (a.kind === 'renewal' && (sub.track !== a.plan.track || sub.test !== a.test || sub.endsAtMs === null))) return 'subscription_changed';
     if (sub.pendingActivationId !== activationId) return 'other_activation_pending';

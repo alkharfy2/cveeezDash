@@ -15,6 +15,7 @@ import { gatewayIdentity } from '@/lib/sanad/gateway/identity';
 import { conversationIdFor } from '@/lib/sanad/funnel/ids';
 import { readSanadPlansWithStatus } from '@/lib/sanad/plans/config';
 import { activateSanad, resumeActivation, type Activation, type ActivationResult } from '@/lib/sanad/plans/activate';
+import { availablePayments } from '@/lib/sanad/plans/payment';
 import { activePlans, subscriptionSummary } from '@/lib/sanad/plans/presentation';
 import { addToWaitlist, removeFromWaitlist, seatUsage, subscriptionRef } from '@/lib/sanad/plans/store';
 import { returningBuyerEligible } from '@/lib/sanad/plans/returning';
@@ -25,7 +26,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const unavailable = () => NextResponse.json({ eligible: false, reasonIfNot: 'session_not_allowed', test: true,
-  plans: [], seats: null, subscription: null, profileTrack: null, waitlisted: false, pendingActivation: null });
+  plans: [], payments: [], seats: null, subscription: null, profileTrack: null, waitlisted: false, pendingActivation: null });
 function failure(error: unknown) {
   if (error instanceof GatewayActionError) return NextResponse.json({ error: error.message }, { status: error.status });
   sanadLog.error('sanad-activate', 'action failed', { error: error instanceof Error ? error.name : 'UnknownError' });
@@ -71,9 +72,11 @@ export async function GET(request: NextRequest) {
     const sub = subDoc.data() as Subscription | undefined;
     const returningEligible = await returningBuyerEligible(ctx.db, sub, ctx.conversationId, Date.now());
     const pending = sub?.pendingActivationId ? (await ctx.db.doc(`sanad_activations/${sub.pendingActivationId}`).get()).data() as Activation | undefined : null;
+    const test = e.runtime.dryRun || dogfoodMode(), plans = activePlans(config.config, test, returningEligible);
+    const prices = new Set(plans.map(p => p.priceEgp).filter(price => price !== null));
+    const payments = test || !e.eligible || !prices.size ? [] : await availablePayments(ctx.db, prices, Date.now());
     return NextResponse.json({ eligible: e.eligible, ...(e.reasonIfNot ? { reasonIfNot: e.reasonIfNot } : {}),
-      // Same rule as activateSanad: dogfood forces test, so the dialog must not ask staff to attest a payment.
-      test: e.runtime.dryRun || dogfoodMode(), plans: activePlans(config.config, e.runtime.dryRun || dogfoodMode(), returningEligible),
+      test, plans, payments,
       plansReason: !config.valid ? 'plans_config_invalid' : !returningEligible ? 'returning_not_eligible' : null, seats, subscription: subscriptionSummary(sub),
       profileTrack: profile?.data()?.state?.profile?.track ?? null, waitlisted: wait.data()?.status === 'waiting',
       activationNotice: sub?.activationNotice ?? null,
@@ -104,7 +107,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ status: 'ok', waitlisted: false });
     }
     const deps = sanadPlanDeps(ctx.db, e.runtime, String(ctx.conversation.brandId ?? 'cveeez'));
-    // Dogfood activations are tests (activateSanad forces test=true): no sale, no payment attestation.
+    // Dogfood activations are tests (activateSanad forces test=true): no sale, no payment binding.
     const testActivation = e.runtime.dryRun || dogfoodMode();
     const recordSale = testActivation ? undefined : recordSanadSale.bind(null, op);
     let result: ActivationResult;
@@ -118,15 +121,16 @@ export async function POST(request: NextRequest) {
     } else {
       if (typeof body.planId !== 'string' || !/^sanad_[a-z0-9_]{1,40}$/.test(body.planId)
         || typeof body.activationKey !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(body.activationKey)
-        || !['vodafone_cash', 'e_wallet', 'kashier', 'other'].includes(body.paymentMethod)) throw new GatewayActionError('invalid_input', 400);
-      if (!testActivation && body.confirmPaid !== true) throw new GatewayActionError('confirm_paid_required', 400);
+        || !['vodafone_cash', 'instapay', 'e_wallet', 'kashier', 'other'].includes(body.paymentMethod)) throw new GatewayActionError('invalid_input', 400);
+      const paymentId = typeof body.paymentId === 'string' ? body.paymentId : null;
+      if (!testActivation && !paymentId?.trim()) throw new GatewayActionError('payment_required', 400);
       const expected = body.expected;
       // An old dialog (no terms) must reload rather than confirm a price it may not have shown.
       if (!expected || typeof expected !== 'object' || !(expected.priceEgp === null || Number.isFinite(expected.priceEgp))
         || !Number.isFinite(expected.durationDays) || typeof expected.test !== 'boolean') throw new GatewayActionError('terms_changed', 409);
       result = await activateSanad({ ...deps, recordSale }, { transport: 'gateway', convId,
         gateway: { conversationId: ctx.conversationId, session: e.session, chatKey: identity.chatKey, numberKey: identity.numberKey },
-        planId: body.planId, activationKey: body.activationKey, paymentMethod: body.paymentMethod,
+        planId: body.planId, paymentId, activationKey: body.activationKey, paymentMethod: body.paymentMethod,
         test: testActivation, nowMs, isAdmin: op.role === 'admin', by: { uid: op.uid, name: op.name || null },
         expected: { priceEgp: expected.priceEgp, durationDays: expected.durationDays, test: expected.test } });
     }

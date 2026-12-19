@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
         const { activateSanad } = await import('@/lib/sanad/plans/activate');
         const activation = await activateSanad(ctx, { transport: 'sim', convId: identity.convId,
           sim: { staffUid: op.uid, label, chatKey: identity.chatKey, numberKey: identity.numberKey },
-          planId: body.planId, activationKey, paymentMethod: null, test: true, nowMs, by: { uid: op.uid, name: op.name || null } });
+          planId: body.planId, activationKey, paymentId: null, paymentMethod: null, test: true, nowMs, by: { uid: op.uid, name: op.name || null } });
         if (activation.status === 'refused') return NextResponse.json({ error: activation.reason }, { status: 409 });
         status = activation.status === 'done' ? 'ok' : 'busy';
         kind = activation.status === 'done' ? activation.kind : 'pending';

@@ -180,11 +180,11 @@ async function markClaimed(
   reasons: string[],
 ): Promise<void> {
   // isMatched stays false (still needs a human) — candidate stored separately.
-  await db.collection('sms_payments').doc(paymentId).update({
-    matchStatus: 'claimed',
-    claimedTaskId: taskId,
-    claimedClientName: clientName,
-    matchConfidence: confidence,
-    matchReasons: reasons,
+  const ref = db.collection('sms_payments').doc(paymentId);
+  await db.runTransaction(async tx => {
+    const payment = (await tx.get(ref)).data();
+    if (!payment || payment.isMatched || payment.voided) return;
+    tx.update(ref, { matchStatus: 'claimed', claimedTaskId: taskId, claimedClientName: clientName,
+      matchConfidence: confidence, matchReasons: reasons });
   });
 }

@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type Firestore } from 'firebase-admin/firestore';
 
 type Data = Record<string, unknown>;
 type Ref = { path: string; id: string; get(): Promise<Snap>; update(data: Data): Promise<void>; set(data: Data): Promise<void> };
 type Snap = { id: string; ref: Ref; exists: boolean; data(): Data | undefined };
-const clone = <T>(value: T): T => structuredClone(value);
+// structuredClone strips the Firestore prototype from receipt timestamps.
+function clone<T>(value: T): T {
+  if (value instanceof Timestamp) return value;
+  const copy = structuredClone(value);
+  if (value && typeof value === 'object') {
+    for (const [key, field] of Object.entries(value)) {
+      if (field instanceof Timestamp) (copy as Data)[key] = field;
+    }
+  }
+  return copy;
+}
 const field = (data: Data, key: string): unknown => key.split('.').reduce<unknown>((v, k) =>
   v && typeof v === 'object' ? (v as Data)[k] : undefined, data);
 class Query {

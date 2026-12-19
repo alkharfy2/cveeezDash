@@ -23,14 +23,15 @@ export async function POST(request: NextRequest) {
 
   const db = getAdminDb();
 
-  // Clear the payment's match fields.
-  await db.collection('sms_payments').doc(paymentId).update({
-    isMatched: false,
-    matchedTaskId: null,
-    matchedAt: null,
-    matchedClientName: null,
-    matchedFromScreenshot: null,
+  const ref = db.collection('sms_payments').doc(paymentId);
+  const cleared = await db.runTransaction(async tx => {
+    const payment = (await tx.get(ref)).data();
+    if (String(payment?.matchedTaskId ?? '').startsWith('sanad_')) return false;
+    tx.update(ref, { isMatched: false, matchedTaskId: null, matchedAt: null,
+      matchedClientName: null, matchedFromScreenshot: null });
+    return true;
   });
+  if (!cleared) return NextResponse.json({ error: 'SANAD_PAYMENT' }, { status: 409 });
 
   // Clear whichever linked slot on the task pointed at this payment.
   if (taskId) {

@@ -1,4 +1,5 @@
 import './sanad-test-guard';
+import { seedPayment } from './sanad-payment-fixture';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
@@ -39,13 +40,14 @@ async function main() {
     if (test) {
       const sim = { staffUid: prefix, label: id, chatKey: simChatKey(prefix, id), numberKey: simNumberKey(prefix, id) };
       const convId = conversationIdFor('sim', sim.chatKey, env); refs.push(convId);
-      return { transport: 'sim', convId, sim, activationKey: randomUUID(), planId, paymentMethod: null, by: { uid: prefix, name: null }, test, nowMs: ++clock };
+      return { transport: 'sim', convId, sim, activationKey: randomUUID(), planId, paymentId: null, paymentMethod: null, by: { uid: prefix, name: null }, test, nowMs: ++clock };
     }
     await db.doc(`gateway_conversations/${gatewayId}`).set({ channelNumberId: session, clientPhone: `2010000${String(count).padStart(5, '0')}`,
       sanad: { owner: 'human', reason: 'ad_lead', seq: 3, protected: false, kept: 'value' }, escalated: true, escalationReason: 'sanad:subscribe' });
     const gateway = { conversationId: gatewayId, session, chatKey: gatewayId, numberKey: `gw:2010000${String(count).padStart(5, '0')}` };
     const convId = conversationIdFor('gateway', gateway.chatKey, env); refs.push(convId);
-    return { transport: 'gateway', convId, gateway, activationKey: randomUUID(), planId, paymentMethod: 'other', by: { uid: prefix, name: null }, test, nowMs: ++clock, isAdmin: true };
+    const price = (await readSanadPlans(db)).plans.find(p => p.id === planId)!.priceEgp!;
+    return { transport: 'gateway', convId, gateway, paymentId: await seedPayment(db, clock, price), activationKey: randomUUID(), planId, paymentMethod: 'other', by: { uid: prefix, name: null }, test, nowMs: ++clock, isAdmin: true };
   }
   async function config(cap = 20) {
     const c = structuredClone(DEFAULT_SANAD_PLANS); c.seats.engineering = cap;
@@ -117,7 +119,7 @@ async function main() {
     assert.equal(concurrentOutbox.docs.filter(d => d.data().text === copy.ACTIVATED).length, 1);
     const oldEnd = (await sub(r)).endsAtMs!, beforeHeld = await held();
     clock = Math.max(clock, (await sub(r)).periods[0].startMs + 1);
-    const renewal = await activateSanad(deps, { ...r, activationKey: randomUUID(), nowMs: ++clock, planId: 'sanad_eng_30d_returning' });
+    const renewal = await activateSanad(deps, { ...r, paymentId: await seedPayment(db, clock, 750), activationKey: randomUUID(), nowMs: ++clock, planId: 'sanad_eng_30d_returning' });
     done(renewal); assert.equal(renewal.kind, 'renewal'); assert.equal(renewal.subscription.endsAtMs, oldEnd + 30 * 86_400_000);
     assert.equal(await held(), beforeHeld);
     await cleanup(); assert.equal(await held(), 0);
@@ -129,6 +131,14 @@ async function main() {
     assert.equal(await held(), 1); assert.equal((await seatUsage(db)).engineering.cap, 1);
     await cleanup(); assert.equal(await held(), 0); await config();
 
+    // Different conversations compete for one receipt.
+    const left = await request(), right = await request();
+    const shared = await Promise.all([left, { ...right, paymentId: left.paymentId }].map(req => activateSanad(deps, req)));
+    assert.equal(shared.filter(r => r.status === 'done').length, 1);
+    assert.deepEqual(shared.filter(r => r.status === 'refused'), [{ status: 'refused', reason: 'payment_already_linked' }]);
+    const winner = shared.find(r => r.status === 'done')!;
+    assert.equal((await db.doc(`sms_payments/${left.paymentId}`).get()).data()?.matchedTaskId, `sanad_${winner.activationId}`);
+    await cleanup();
     // Paid engineering kits never count. The stored target survives config edits.
     const g = await request(); done(await activateSanad(deps, g)); const paidEnd = (await sub(g)).endsAtMs!;
     await recordGuaranteeProgress(db, g.convId, { kind: 'kit_delivered', atMs: (await sub(g)).periods[0].startMs + 1 });
@@ -191,12 +201,12 @@ async function main() {
       const racing = await request(); done(await activateSanad(deps, racing));
       const s = await sub(racing); s.periods[0].guarantee!.count = 30;
       await db.doc(`sanad_subscriptions/${racing.convId}`).set(s);
-      const at = s.endsAtMs! + 1;
+      const at = s.endsAtMs! + 1, paymentId = await seedPayment(db, at, 990);
       const results = await Promise.all([
-        activateSanad(deps, { ...racing, activationKey: 'renew-race-key', nowMs: at }),
+        activateSanad(deps, { ...racing, paymentId, activationKey: 'renew-race-key', nowMs: at }),
         expireDueSubscriptions(deps, { nowMs: at, budgetMs: 60_000 }),
       ]);
-      if (results[0].status !== 'done') done(await activateSanad(deps, { ...racing, activationKey: 'renew-race-key', nowMs: at + 1000 }));
+      if (results[0].status !== 'done') done(await activateSanad(deps, { ...racing, paymentId, activationKey: 'renew-race-key', nowMs: at + 1000 }));
       const current = await sub(racing); assert.equal(current.status, 'active'); assert.equal(current.periods.length, 2);
       assert(current.endsAtMs! > at); assert.equal(current.seatHeld, true);
       assert.equal(await held(), 1);
@@ -229,7 +239,7 @@ async function main() {
       by: prefix, nowMs: ++clock, opId: 'extension-op-0001' });
     assert.equal((await sub(staleTerms)).endsAtMs, beforeExtension + 7 * 86_400_000);
     // S4#6: an unfinished renewal refuses «end now» with a reason instead of a silent success.
-    const renewing = { ...staleTerms, activationKey: randomUUID(), nowMs: ++clock, expected: confirmed };
+    const renewing = { ...staleTerms, paymentId: await seedPayment(db, clock, eng.priceEgp!), activationKey: randomUUID(), nowMs: ++clock, expected: confirmed };
     assert.equal((await activateSanad({ ...deps, runtime: { ...runtime, enabled: false } }, renewing)).status, 'pending');
     const refusedEnd = await endSubscriptionNow(deps, staleTerms.convId, { by: prefix, nowMs: ++clock });
     assert.equal(refusedEnd.ended, false); assert.equal(refusedEnd.reason, 'activation_in_progress');
