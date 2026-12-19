@@ -441,16 +441,23 @@ export async function sendWahaText(session: string, phone: string, text: string)
   return sendWahaTextImpl(session, phone, text);
 }
 
+export interface WahaTextOptions {
+  replyTo?: string;
+}
+
 export function sendWahaTextGuarded(session: string, address: string, text: string,
-  beforeSend: () => Promise<boolean>, enforcementScope: 'shared' | 'sanad' = 'shared'): Promise<string | null | { aborted: true }> {
-  return sendWahaTextImpl(session, address, text, beforeSend, enforcementScope);
+  beforeSend: () => Promise<boolean>, enforcementScope: 'shared' | 'sanad' = 'shared',
+  options?: WahaTextOptions): Promise<string | null | { aborted: true }> {
+  return sendWahaTextImpl(session, address, text, beforeSend, enforcementScope, options);
 }
 
 async function sendWahaTextImpl(session: string, phone: string, text: string): Promise<string | null>;
 async function sendWahaTextImpl(session: string, phone: string, text: string,
-  beforeSend: () => Promise<boolean>, enforcementScope?: 'shared' | 'sanad'): Promise<string | null | { aborted: true }>;
+  beforeSend: () => Promise<boolean>, enforcementScope?: 'shared' | 'sanad',
+  options?: WahaTextOptions): Promise<string | null | { aborted: true }>;
 async function sendWahaTextImpl(session: string, phone: string, text: string,
-  beforeSend?: () => Promise<boolean>, enforcementScope: 'shared' | 'sanad' = 'shared'): Promise<string | null | { aborted: true }> {
+  beforeSend?: () => Promise<boolean>, enforcementScope: 'shared' | 'sanad' = 'shared',
+  options?: WahaTextOptions): Promise<string | null | { aborted: true }> {
   const chatId = toWahaChatId(phone);
   // Non-fatal presence hints — short timeouts so worst-case total stays under the route's maxDuration.
   // Fired CONCURRENTLY: they are independent signals, and awaiting them in series paid two full
@@ -468,7 +475,9 @@ async function sendWahaTextImpl(session: string, phone: string, text: string,
   let messageId: string | null = null;
   try {
     if (beforeSend && !await beforeSend()) return { aborted: true };
-    const res = await wahaPost('/api/sendText', { session, chatId, text }, 15000);
+    const res = await wahaPost('/api/sendText', {
+      session, chatId, text, ...(options?.replyTo ? { reply_to: options.replyTo } : {}),
+    }, 15000);
     // Only a non-ok HTTP status is a real failure. If res.ok, the message WAS delivered — an odd/
     // non-JSON body must NOT throw (that would 502 → client retry → double-send). Phase-2 review M5.
     // Carry WAHA's own reason forward. A bare status hid the one error that actually matters here —

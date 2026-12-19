@@ -1,11 +1,16 @@
 import { assertRecipientNotSuppressed, type SuppressionInput } from './suppression';
-import { sendWahaTextGuarded, sendWahaMedia } from './waha-client';
+import { sendWahaTextGuarded, sendWahaMedia, type WahaTextOptions } from './waha-client';
+export interface CustomerTextOptions extends WahaTextOptions {
+  /** Runs right before the POST; returning false aborts the send (thrown as `send_aborted`). */
+  beforeSend?: () => Promise<boolean>;
+}
 export async function sendCustomerWahaText(input: SuppressionInput, session: string, address: string, text: string,
-  beforeSend?: () => Promise<boolean>) {
+  options: CustomerTextOptions = {}) {
+  const { beforeSend, ...wahaOptions } = options;
   const result = await sendWahaTextGuarded(session, address, text, async () => {
     if (beforeSend && !await beforeSend()) return false;
     await assertRecipientNotSuppressed(input); return true;
-  });
+  }, 'shared', wahaOptions);
   if (typeof result === 'object' && result !== null) throw new Error('send_aborted');
   return result;
 }

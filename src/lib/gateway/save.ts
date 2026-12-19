@@ -26,6 +26,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { resolveLidToPhone } from './waha-client';
 import { extractAdContext } from './ad-context';
+import { extractGatewayQuote } from './quote';
 import { supersedeGatewaySuggestions } from './gateway-ai';
 import { isHumanSender, coverageOnInbound, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import {
@@ -369,6 +370,8 @@ export async function saveGatewayInboundMessage(
       if (subjectId) savedMessage.sanadSubjectId = subjectId;
       if (isMediaMsg && !owned) savedMessage.sanadHandoffMedia = true;
       commonConv.lastMessage = SANAD_PRIVATE_PREVIEW;
+    } else if (p.replyTo) {
+      savedMessage.content = { ...content, ...extractGatewayQuote(p.replyTo, env.me) };
     }
     tx.set(msgRef, savedMessage);
     const inputSeq = seq === null ? {} : { sanadInputSeq: seq };
@@ -578,6 +581,8 @@ export async function saveGatewayPhoneOutbound(
       savedMessage.privacy = 'sanad';
       delete savedMessage.mediaPending;
       if (echo) Object.assign(savedMessage, { sentBy: 'sanad-system', sentByName: 'سند', automated: true });
+    } else if (p.replyTo) {
+      savedMessage.content = { ...content, ...extractGatewayQuote(p.replyTo, env.me) };
     }
     tx.set(msgRef, savedMessage);
     if (!convSnap.exists) {
@@ -710,6 +715,8 @@ export async function saveHistoricalGatewayMessage(
         const subject = await recordProtectedInbound(db, tx, conversationId, session, { ...cSnap.data(), ...identity }, tsMs, now.toMillis());
         if (subject) savedMessage.sanadSubjectId = subject;
       }
+    } else if (p.replyTo) {
+      savedMessage.content = { ...content, ...extractGatewayQuote(p.replyTo, env.me) };
     }
     tx.set(msgRef, savedMessage);
     if (!cSnap.exists) {
@@ -727,6 +734,12 @@ export async function saveHistoricalGatewayMessage(
   });
 }
 
+export interface GatewayOutboundQuote {
+  replyToMessageId: string;
+  replyToPreview?: string;
+  replyToDirection?: 'inbound' | 'outbound';
+}
+
 /** Save a moderator/AI OUTBOUND gateway message (Phase 2 send). Writes gateway_messages +
  *  updates the conversation (lastMessage/at/direction, resets unreadCount, ++messageCount). */
 export async function saveGatewayOutboundMessage(opts: {
@@ -740,6 +753,7 @@ export async function saveGatewayOutboundMessage(opts: {
   conversationId: string;
   text: string;
   providerMessageId: string;
+  quote?: GatewayOutboundQuote;
   sentBy: string;
   sentByName?: string;
   automated?: boolean;
@@ -810,8 +824,9 @@ export async function saveGatewayOutboundMessage(opts: {
     const convSnap = await tx.get(convRef);
     // An AI reply always starts with an existing conversation. Never revive one deleted during delivery.
     if (!convSnap.exists && opts.sentBy === 'ai-gateway') throw new Error('conversation_missing');
+    const isPrivate = protectedConversation(convSnap.data());
     const common = {
-      lastMessage: protectedConversation(convSnap.data()) ? SANAD_PRIVATE_PREVIEW : preview,
+      lastMessage: isPrivate ? SANAD_PRIVATE_PREVIEW : preview,
       lastMessageAt: now,
       lastMessageDirection: 'outbound',
       updatedAt: now,
@@ -892,8 +907,12 @@ export async function saveGatewayOutboundMessage(opts: {
         messageCount: 1,
       }), { merge: true });
     }
-    if (protectedConversation(convSnap.data())) { messageData.privacy = 'sanad'; }
-    tx.set(msgRef, messageData);
+    const savedMessage = { ...messageData };
+    if (isPrivate) savedMessage.privacy = 'sanad';
+    else if (!opts.privacy && !isMedia && opts.quote) {
+      savedMessage.content = { ...content, ...opts.quote };
+    }
+    tx.set(msgRef, savedMessage);
   });
 
   // Operator has replied → clear any pending AI draft so a stale suggestion can't cause a double-reply.

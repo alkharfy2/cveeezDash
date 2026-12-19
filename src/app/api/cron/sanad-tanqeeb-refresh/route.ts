@@ -5,7 +5,8 @@ import { sanadLog } from '@/lib/sanad/redact';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 480;
 
-/** 07:00 UTC Sun–Thu (engineering + accounting pages); `?wave=more` at 07:45 UTC reads the newer tracks' pages.
+/** Cron PAUSED since Dec 17, 2026 (Tanqeeb's firewall blocks the server; DECISIONS #118). When enabled: core wave
+ * (engineering + accounting pages) and `?wave=more` (the newer tracks' pages), Sun–Thu before the allocation.
  * Manual runs use the authenticated admin collect-now API. */
 export async function GET(request: NextRequest) {
   if (!isCronAuthorized(request.headers.get('authorization'), process.env.CRON_SECRET?.trim())) {

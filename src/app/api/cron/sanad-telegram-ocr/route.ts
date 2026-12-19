@@ -5,7 +5,7 @@ import { sanadLog } from '@/lib/sanad/redact';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 480;
 
-/** 07:30 UTC Sun–Thu (30 7 * * 0-4). */
+/** 04:20 UTC Sun–Thu (20 4 * * 0-4), before the morning allocation (DECISIONS #118). */
 export async function GET(request: NextRequest) {
   if (!isCronAuthorized(request.headers.get('authorization'), process.env.CRON_SECRET?.trim())) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });

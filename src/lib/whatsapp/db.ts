@@ -22,6 +22,7 @@ export interface MessageContent {
   reactionEmoji?: string;
   reactionMessageId?: string;
   replyToMessageId?: string;
+  replyToKey?: string;
   replyToPreview?: string;
   replyToDirection?: string;
   isNote?: boolean;

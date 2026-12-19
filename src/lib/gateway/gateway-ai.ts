@@ -360,10 +360,10 @@ export async function generateAndSaveGatewaySuggestion(
     let refusal: string | null = null;
     try {
       providerMessageId = await sendCustomerWahaText({ collection: CONV_COLLECTION, conversationId }, channelNumberId,
-        address, result.reply, anyHour ? async () => {
+        address, result.reply, { beforeSend: anyHour ? async () => {
           try { refusal = await handoffCheck(); } catch { refusal = 'error'; }
           return !refusal;
-        } : undefined);
+        } : undefined });
     } catch (sendErr) {
       if (refusal) return held(refusal);
       if (sendErr instanceof RecipientSuppressed) return held('opted_out');
