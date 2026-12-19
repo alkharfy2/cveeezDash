@@ -51,6 +51,12 @@ export const ALLOWED_EXCEPTIONS: Record<string, string> = {
   'src/lib/whatsapp/distribution.ts': 'staff assignment notifications',
   'src/lib/messenger/distribute.ts': 'staff assignment notifications (Messenger distribution)',
   'src/lib/gateway/session-alerts.ts': 'staff session health alerts',
+  // Decision #120 (Dec 18 2026): staff push + owner WhatsApp only; the customer reply goes through gated gateway-ai.
+  'src/lib/gateway/sanad-handoff.ts': 'staff escalation for an unanswered Sanad handoff (push + owner WhatsApp)',
+  // These three were already unregistered on main (the guard was red before #120).
+  'src/lib/gateway/customer-send.ts': 'low-level WAHA customer transport with suppression check; policy belongs to the calling path',
+  'src/lib/gateway/sanad-bridge.ts': 'Sanad funnel transport; Sanad runtime, consent and per-session gates own it',
+  'src/lib/sanad/ops/alert.ts': 'staff Sanad operations alerts (bell + push + owner WhatsApp)',
   'src/lib/orders/server/expiry-alerts.ts': 'staff stock-expiry digest (bell + push to admins)',
   'src/lib/moderator-alerts.ts': 'staff notifications',
   'src/lib/ai-failure-alert.ts': 'staff AI failure alerts',

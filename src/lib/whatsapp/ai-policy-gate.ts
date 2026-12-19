@@ -69,6 +69,7 @@ async function decideAiAutoReply(params: {
   runtimeBrands?: GatewayBrand[];
   conversationId?: string;
   collection?: string;
+  anyHour?: boolean;
 }, deps?: Partial<AiReplyDependencies>): Promise<{ allowed: boolean; reason?: string }> {
   const line = aiPolicyLine(params);
   if (line === 'promptmaster') return { allowed: false, reason: 'line_suggestion_only' };
@@ -80,7 +81,8 @@ async function decideAiAutoReply(params: {
       : evaluateSuppression(params.conversation);
     if (suppression.suppressed) return { allowed: false, reason: 'opted_out' };
   } catch { return { allowed: false, reason: 'suppression_unavailable' }; }
-  if (process.env.AI_GATE_MODE === 'off') return { allowed: true };
+  // The Sanad window exception always requires the full policy, even in legacy rollout mode.
+  if (!params.anyHour && process.env.AI_GATE_MODE === 'off') return { allowed: true };
   const local = conversationAiPermission(params.conversation, params.nowMs);
   if (!local.allowed) return local;
   const registered = GATEWAY_BRAND_SEEDS.some(b => b.id === params.brand) || params.runtimeBrands?.some(b => b.id === params.brand);
@@ -89,7 +91,7 @@ async function decideAiAutoReply(params: {
   if (!lineId) return { allowed: false, reason: 'brand_policy_unmapped' };
   try {
     const policy = deps?.canAiTakeOver || (await import('./ai-policy')).canAiTakeOver;
-    const decision = await policy(lineId, params.nowMs, params.brand || lineId);
+    const decision = await policy(lineId, params.nowMs, params.brand || lineId, params.anyHour ? { anyHour: true } : undefined);
     return { allowed: decision.ok, reason: decision.reason };
   } catch {
     return { allowed: false, reason: 'policy_unavailable' };
@@ -135,7 +137,7 @@ export async function canAiAutoReply(params: Parameters<typeof decideAiAutoReply
           }
         });
       }
-    } catch (error) { console.error('[ai-policy-gate] handback failed', error); }
+    } catch { console.error('[ai-policy-gate] handback_failed'); }
   }
   return decision;
 }

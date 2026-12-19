@@ -1,14 +1,13 @@
 import { safeErrorDetail } from '@/lib/sanad/redact';
 import { gatewayLogRef } from '@/lib/sanad/gateway/ids';
 import { sendCustomerWahaText } from './customer-send';
+import { RecipientSuppressed, SuppressionUnavailable } from './suppression';
 import { generateBrandReply } from '../brands/brand-ai';
 import { hasBuiltInBrain } from '../brands/knowledge';
-import { resolveRegistryBrand } from '../brands/registry';
+import { normalizeBrand, resolveRegistryBrand } from '../brands/registry';
 import { getBrandRegistry } from '../brands/server';
 import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
-// Gateway AI co-pilot (suggestion-only, D1). Mirrors messenger/ai-suggestion.ts on gateway_*
-// collections, BRAND-GATED (B2, runtime-aware) and cost-guarded. Reuses the PURE generateAutoReply
-// (NOT scheduleAiProcessing — Phase-0 review A1). Never auto-sends.
+// Gateway drafts use the pure generateAutoReply. Only the guarded webhook/handoff path may send.
 import { getDb, Timestamp } from '../whatsapp/db';
 import { isAiEnabledBrand, resolveBrand } from './brands';
 import { shouldSkipAi } from '../ai-skip-rules';
@@ -17,6 +16,7 @@ import { filterGatewayHistoryMessages, isSanadAiBlocked } from '../sanad/gateway
 export { filterGatewayHistoryMessages } from '../sanad/gateway/privacy';
 
 export interface GatewaySuggestionOptions { syntheticInbound?: string; afterSanadHandoff?: boolean }
+export type GatewaySuggestionOutcome = { sent: boolean; reason: string };
 type GatewayReply = { reply: string; intent: string; confidence: number; suggestedAction?: string; escalateReason?: string; aiProvider?: string };
 export interface GatewaySuggestionDeps {
   generateReply: (input: { brandId: string; clientMessage: string; conversationHistory: string; clientName?: string; customInstructions?: string }) => Promise<GatewayReply>;
@@ -27,8 +27,13 @@ const CONV_COLLECTION = 'gateway_conversations';
 const MSG_COLLECTION = 'gateway_messages';
 
 // Load owner-added brands (merged with seeds by the callers) so runtime aiEnabled toggles work.
-export async function loadRuntimeGatewayBrands(): Promise<GatewayBrand[]> {
+export async function loadRuntimeGatewayBrands(freshBrandId?: string): Promise<GatewayBrand[]> {
   try {
+    // The registry caches settings for five minutes. Re-read the owner's switches for a handoff.
+    if (freshBrandId) {
+      const brand = await getDb().collection('gateway_brands').doc(freshBrandId).get();
+      return brand.exists ? [normalizeBrand(freshBrandId, brand.data())] : [];
+    }
     return await getBrandRegistry();
   } catch {
     return [];
@@ -51,7 +56,8 @@ export async function saveGatewaySuggestion(
 ): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
-  await db.collection(SUGGESTIONS_COLLECTION).doc(suggestionDocId).set(
+  const batch = db.batch();
+  batch.set(db.collection(SUGGESTIONS_COLLECTION).doc(suggestionDocId),
     stripUndef({
       conversationId,
       brandId,
@@ -67,10 +73,9 @@ export async function saveGatewaySuggestion(
   );
   // Only the intent is mirrored — the other fields had no readers anywhere.
   // See the note in src/lib/whatsapp/starred-replies.ts.
-  await db.collection(CONV_COLLECTION).doc(conversationId).set(
-    { latestAiIntent: suggestion.intent },
-    { merge: true },
-  );
+  // A draft must never recreate a conversation deleted during generation.
+  batch.update(db.collection(CONV_COLLECTION).doc(conversationId), { latestAiIntent: suggestion.intent });
+  await batch.commit();
 }
 
 // Latest pending draft, dropped once superseded (a newer client message OR an operator reply).
@@ -198,7 +203,7 @@ export async function generateGatewaySuggestion(
   // Cost guard: skip trivial acks / emoji-only ("ok", "شكرا", "تمام", 👍) like the official pipeline.
   if (shouldSkipAi(lastInboundText).skip) return null;
   const conversation = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data();
-  if (isSanadAiBlocked(conversation)) return null;
+  if (!conversation || isSanadAiBlocked(conversation)) return null;
 
   let customInstructions: string | undefined;
   if (brandId === 'cveeez' || brandId === 'promptmaster') try {
@@ -241,6 +246,23 @@ export async function generateGatewaySuggestion(
   };
 }
 
+// Slot diagnostics include counts and confidence scores. Persist only fixed codes.
+const suggestionReasons = new Set([
+  'brand_ai_disabled', 'newer_message', 'no_reply', 'no_address', 'conversation_missing',
+  'escalated_or_paused', 'answered_during_generation', 'handoff_changed', 'send_failed', 'error', 'sent',
+  'env_kill_switch', 'brand_autosend_disabled', 'no_session', 'low_confidence', 'outside_ai_shift_window',
+  'conversation_required', 'ai_policy', 'line_suggestion_only', 'ai_disabled', 'outside_ai_window', 'human_active',
+  'opted_out', 'suppression_unavailable', 'ai_paused', 'moderator_in_conversation', 'human_replied_recently',
+  'brand_policy_unmapped', 'policy_unavailable', 'number_halted_after_failures', 'daily_cap_reached',
+  'conversation_cooldown', 'limit_check_error',
+]);
+export function gatewaySuggestionReason(reason: unknown): string {
+  if (typeof reason !== 'string') return 'error';
+  if (reason.startsWith('low_confidence_')) return 'low_confidence';
+  if (reason.startsWith('daily_cap_reached_')) return 'daily_cap_reached';
+  return suggestionReasons.has(reason) ? reason : 'error';
+}
+
 // Auto path: generate on inbound + persist. Called from the webhook via after(). Coalesces bursts:
 // skips if a newer client message already arrived (that message's own after() will draft).
 export async function generateAndSaveGatewaySuggestion(
@@ -250,111 +272,124 @@ export async function generateAndSaveGatewaySuggestion(
   channelNumberId: string,
   triggerTsMs?: number | null,
   opts?: GatewaySuggestionOptions,
-): Promise<void> {
+  stillRouting?: (conversation: FirebaseFirestore.DocumentData) => Promise<boolean>,
+): Promise<GatewaySuggestionOutcome> {
+  const anyHour = opts?.afterSanadHandoff === true;
+  const held = (reason: string) => ({ sent: false, reason: gatewaySuggestionReason(reason) });
   try {
-    const runtimeBrands = await loadRuntimeGatewayBrands();
-    if (!isAiEnabledBrand(brandId, runtimeBrands)) return;
+    const runtimeBrands = await loadRuntimeGatewayBrands(anyHour ? brandId : undefined);
+    if (!isAiEnabledBrand(brandId, runtimeBrands)) return held('brand_ai_disabled');
 
-    const conv = await getDb().collection(CONV_COLLECTION).doc(conversationId).get();
-    const convData = conv.data();
-    const clientName = (convData?.clientName as string | undefined) || undefined;
-    // Coalesce a burst: if a newer message has arrived since this one, let it draft instead.
-    const lastMsgMs = (convData?.lastMessageAt as { toMillis?: () => number } | undefined)?.toMillis?.();
-    if (triggerTsMs && lastMsgMs && lastMsgMs > triggerTsMs) return;
+    const ref = getDb().collection(CONV_COLLECTION).doc(conversationId);
+    const convData = (await ref.get()).data();
+    if (!convData) return held('conversation_missing');
+    const clientName = (convData.clientName as string | undefined) || undefined;
+    const lastMsgMs = convData.lastMessageAt?.toMillis?.();
+    if (triggerTsMs && lastMsgMs && lastMsgMs > triggerTsMs) return held('newer_message');
 
     const result = await generateGatewaySuggestion(conversationId, brandId, clientName, runtimeBrands, opts);
-    if (!result) return;
+    if (!result?.reply?.trim()) return held('no_reply');
     await saveGatewaySuggestion(conversationId, suggestionDocId, brandId, channelNumberId, result.messageTsMs, {
       suggestedReply: result.reply,
       intent: result.intent,
       confidence: result.confidence,
       suggestedAction: result.suggestedAction,
       escalateReason: result.escalateReason,
-      aiProvider: 'aiProvider' in result ? result.aiProvider : undefined,
+      aiProvider: result.aiProvider,
     });
 
-    // AUTO-SEND (owner decision 2026-08-04): the evening moderators whose personal numbers these
-    // are have quit, so a draft nobody clicks is a customer nobody answers. Every guard lives in
-    // canGatewayAutoSend and fails closed — the draft above is already saved, so a refusal here
-    // simply leaves the normal suggestion behaviour intact.
-    try {
-      const { canGatewayAutoSend, recordGatewayAutoSend, recordGatewayAutoSendFailure } =
-        await import('./gateway-autosend');
-      const decision = await canGatewayAutoSend({
-        brandId,
-        session: channelNumberId,
-        conversationId,
-        confidence: result.confidence,
-        runtimeBrands,
-        conversation: convData || {},
-      });
-      if (!decision.allowed) {
-        console.log(`[gateway-autosend] holding as suggestion for ${gatewayLogRef(conversationId)}: ${decision.reason}`);
-        return;
-      }
+    const { canGatewayAutoSend, gatewayAutoSendSwitches, recordGatewayAutoSend, recordGatewayAutoSendFailure } =
+      await import('./gateway-autosend');
+    const decision = await canGatewayAutoSend({
+      brandId, session: channelNumberId, conversationId, confidence: result.confidence,
+      runtimeBrands, conversation: convData, anyHour,
+    });
+    if (!decision.allowed) return held(decision.reason);
 
-      // ── عنوان الإرسال: الرقم لو موجود، وإلا الـlid ─────────────────────────
-      // كان بيطلب `clientPhone` وبس، فمحادثات الـlid (اللي WAHA مش كاشف رقمها)
-      // كان بيتخطاها من غير رد — والعميل ده بالذات هو اللي كان مختفي أصلاً.
-      // نفس الدالة اللي مسار المودريتور بيستخدمها، فمستحيل يختلفوا.
-      const { gatewaySendAddress } = await import('./normalize');
-      const customerPhone = (convData?.clientPhone as string | undefined) || '';
-      const address = gatewaySendAddress(convData as { clientPhone?: string | null; clientLid?: string | null });
-      if (!address) {
-        console.warn(`[gateway-autosend] no phone/lid on ${gatewayLogRef(conversationId)} — cannot auto-send`);
-        return;
-      }
+    const { gatewaySendAddress } = await import('./normalize');
+    const fresh = (await ref.get()).data();
+    if (!fresh) return held('conversation_missing');
+    const address = gatewaySendAddress(fresh);
+    if (!address) return held('no_address');
 
-      // Generation takes seconds; a moderator reply / opt-out / pause in that window must win.
-      const fresh = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data() ?? convData ?? {};
-      if (fresh.escalated === true || fresh.aiPaused === true || isSanadAiBlocked(fresh)) {
-        console.log(`[gateway-autosend] ${gatewayLogRef(conversationId)} is escalated/paused/opted-out — suggestion only`);
-        return;
-      }
-      // The draft answers the customer's last message; anything sent after it (a moderator from the dashboard or the
-      // phone, a campaign) already answered — a dashboard reply doesn't touch the fields the policy reads.
-      if (fresh.lastMessageDirection === 'outbound') {
-        const latest = opts?.afterSanadHandoff ? await getDb().collection(MSG_COLLECTION)
+    // The Sanad acknowledgement is the only outbound that may precede a sales reply.
+    const checkReply = async (current: FirebaseFirestore.DocumentData): Promise<string | null> => {
+      if (current.escalated === true || current.aiPaused === true || isSanadAiBlocked(current)) return 'escalated_or_paused';
+      if (anyHour && current.sanad?.lastStaffMessageAtMs >= current.sanad?.handoff?.atMs) return 'answered_during_generation';
+      if (current.lastMessageDirection === 'outbound') {
+        const latest = anyHour ? await getDb().collection(MSG_COLLECTION)
           .where('conversationId', '==', conversationId).orderBy('timestamp', 'desc').limit(1).get() : null;
-        if (latest?.docs[0]?.data().sentBy !== 'sanad-system') {
-          console.log(`[gateway-autosend] ${gatewayLogRef(conversationId)} was answered during generation — suggestion only`);
-          return;
-        }
+        if (latest?.docs[0]?.data().sentBy !== 'sanad-system') return 'answered_during_generation';
+      } else if (current.lastMessageAt?.toMillis?.() > (lastMsgMs ?? 0)) {
+        return 'newer_message';
       }
+      return null;
+    };
+    const blocked = await checkReply(fresh);
+    if (blocked) return held(blocked);
 
-      const { saveGatewayOutboundMessage } = await import('./save');
-      let providerMessageId: string | null = null;
-      try {
-        if (!(await canAiAutoReply({ conversationId, collection: 'gateway_conversations', brand: brandId, conversation: fresh, nowMs: Date.now(), runtimeBrands })).allowed) return;
-        // A human reply after delivery clears this normally; a failed mirror must not lose the hand-off.
-        if (!hasBuiltInBrain(brandId) && result.suggestedAction === 'escalate') {
-          await getDb().collection(CONV_COLLECTION).doc(conversationId).set({ escalated: true, escalatedAt: Timestamp.now(), escalationReason: 'brand_ai:' + (result.escalateReason || 'unknown_info') }, { merge: true });
-        }
-        providerMessageId = await sendCustomerWahaText({ collection: CONV_COLLECTION, conversationId }, channelNumberId, address, result.reply);
-      } catch (sendErr) {
-        await recordGatewayAutoSendFailure(channelNumberId, 'ai');
-        console.error(`[gateway-autosend] send failed on ${channelNumberId}:`, safeErrorDetail(sendErr));
-        return;
-      }
-
-      await saveGatewayOutboundMessage({
-        session: channelNumberId,
-        brandId,
-        channelNumberDisplay: (convData?.channelNumberDisplay as string | undefined) || null,
-        customerPhone: customerPhone || null,
-        customerLid: (convData?.clientLid as string | undefined) ?? null,
-        conversationId,
-        text: result.reply,
-        providerMessageId: providerMessageId || '',
-        sentBy: 'ai-gateway',
-        sentByName: 'AI',
-      });
-      await recordGatewayAutoSend(channelNumberId, conversationId);
-      console.log(`[gateway-autosend] auto-sent on ${channelNumberId} for ${gatewayLogRef(conversationId)}`);
-    } catch (autoErr) {
-      console.error('[gateway-autosend] auto-send path failed (non-fatal):', safeErrorDetail(autoErr));
+    const { saveGatewayOutboundMessage } = await import('./save');
+    const finalPolicy = async (current: FirebaseFirestore.DocumentData, brands: GatewayBrand[]) => {
+      const policy = await canAiAutoReply({ conversationId, collection: CONV_COLLECTION, brand: brandId,
+        conversation: current, nowMs: Date.now(), runtimeBrands: brands, anyHour });
+      return policy.allowed ? null : policy.reason || 'ai_policy';
+    };
+    // WAHA pauses for typing. Check the lease, owner switches and human activity after that pause.
+    const handoffCheck = async (): Promise<string | null> => {
+      const [snap, brands] = await Promise.all([ref.get(), loadRuntimeGatewayBrands(brandId)]);
+      const current = snap.data();
+      if (!current) return 'conversation_missing';
+      if (gatewaySendAddress(current) !== address) return 'handoff_changed';
+      const switches = await gatewayAutoSendSwitches({ brandId, runtimeBrands: brands }, { deferAiEnabledToPolicy: true });
+      if (!switches.ok) return switches.reason;
+      if (!isAiEnabledBrand(brandId, brands)) return 'brand_ai_disabled';
+      const denied = await checkReply(current) ?? await finalPolicy(current, brands);
+      if (denied) return denied;
+      if (stillRouting && !await stillRouting(current)) return 'handoff_changed';
+      return null;
+    };
+    if (!anyHour) {
+      const refusal = await finalPolicy(fresh, runtimeBrands);
+      if (refusal) return held(refusal);
     }
+    // A human reply after delivery clears this normally; a failed mirror must not lose the hand-off.
+    if (!hasBuiltInBrain(brandId) && result.suggestedAction === 'escalate') {
+      await ref.update({ escalated: true, escalatedAt: Timestamp.now(), escalationReason: 'brand_ai:' + (result.escalateReason || 'unknown_info') });
+    }
+    let providerMessageId: string | null = null;
+    let refusal: string | null = null;
+    try {
+      providerMessageId = await sendCustomerWahaText({ collection: CONV_COLLECTION, conversationId }, channelNumberId,
+        address, result.reply, { beforeSend: anyHour ? async () => {
+          try { refusal = await handoffCheck(); } catch { refusal = 'error'; }
+          return !refusal;
+        } : undefined });
+    } catch (sendErr) {
+      if (refusal) return held(refusal);
+      if (sendErr instanceof RecipientSuppressed) return held('opted_out');
+      if (sendErr instanceof SuppressionUnavailable) return held('suppression_unavailable');
+      await recordGatewayAutoSendFailure(channelNumberId, 'ai');
+      console.error('[gateway-autosend] send_failed', gatewayLogRef(conversationId), safeErrorDetail(sendErr));
+      return held('send_failed');
+    }
+
+    await saveGatewayOutboundMessage({
+      session: channelNumberId,
+      brandId,
+      channelNumberDisplay: fresh.channelNumberDisplay || null,
+      customerPhone: fresh.clientPhone || null,
+      customerLid: fresh.clientLid ?? null,
+      conversationId,
+      text: result.reply,
+      providerMessageId: providerMessageId || '',
+      sentBy: 'ai-gateway',
+      sentByName: 'AI',
+    });
+    await recordGatewayAutoSend(channelNumberId, conversationId);
+    return { sent: true, reason: 'sent' };
   } catch (err) {
-    console.error('[gateway-ai] suggestion generation failed (non-fatal):', safeErrorDetail(err));
+    // safeErrorDetail is redacted; without it a production failure here is undiagnosable.
+    console.error('[gateway-ai] error', gatewayLogRef(conversationId), safeErrorDetail(err));
+    return held('error');
   }
 }

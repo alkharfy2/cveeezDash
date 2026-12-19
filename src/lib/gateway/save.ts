@@ -822,6 +822,8 @@ export async function saveGatewayOutboundMessage(opts: {
   const humanSender = isHumanSender(opts.sentBy, messageData.automated);
   await db.runTransaction(async (tx) => {
     const convSnap = await tx.get(convRef);
+    // An AI reply always starts with an existing conversation. Never revive one deleted during delivery.
+    if (!convSnap.exists && opts.sentBy === 'ai-gateway') throw new Error('conversation_missing');
     const isPrivate = protectedConversation(convSnap.data());
     const common = {
       lastMessage: isPrivate ? SANAD_PRIVATE_PREVIEW : preview,
