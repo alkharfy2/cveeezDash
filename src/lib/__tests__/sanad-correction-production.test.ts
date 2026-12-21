@@ -125,17 +125,18 @@ async function main() {
   assert.equal(longer.clauses.find(c => c.id === id)!.text, 'Senior Software Engineer');
   console.log('✓ a job title changes only its own item and an exactly matching headline');
 
-  for (const error of ['ambiguous_target', 'invalid_output', 'unreadable', 'unavailable', 'budget_exhausted'] as const) {
+  for (const error of ['ambiguous_target', 'no_change', 'invalid_output', 'unreadable', 'precheck', 'unavailable', 'budget_exhausted'] as const) {
+    const counter = error === 'ambiguous_target' || error === 'no_change' ? 'unclearEdits' : 'failures';
     const services = correctionServices(async () => ({ ok: false, error }));
     const first = await step(reviewState(), inbound('Change Paper Labs dates to 2022 - 2025 and add Docker to skills'), services);
-    assert.equal(first.handoff, null); assert.equal(first.state.master?.failures, 1);
+    assert.equal(first.handoff, null); assert.equal(first.state.master?.[counter], 1);
     assert.equal(first.state.master?.editRounds, 0); assert.equal(text(first), copy.MASTER_EDIT_REASK);
     assert(!text(first).includes(copy.MASTER_ADD_GUIDES.skill));
     const second = await step(first.state, inbound('Change Paper Labs dates to 2022 - 2025'), services);
-    assert.equal(second.handoff, null); assert.equal(second.state.master?.failures, 2);
+    assert.equal(second.handoff, null); assert.equal(second.state.master?.[counter], 2);
     assert.equal(text(second), copy.MASTER_EDIT_EXIT);
     const third = await step(second.state, inbound('Change Paper Labs dates to 2022 - 2025'), services);
-    assert.equal(third.handoff?.reason, 'extraction_failed');
+    assert.equal(third.handoff?.reason, counter === 'unclearEdits' ? 'master_edit_unclear' : 'master_edit_failed');
   }
   const services = correctionServices(async () => ({ ok: false, error: 'invalid_output' }));
   for (const test of productionCases.filter(test => test.id.endsWith('-multi'))) {
@@ -151,7 +152,7 @@ async function main() {
     assert.equal(second.handoff, null); assert.equal(second.state.master?.failures, 2);
     assert.equal(text(second), copy.MASTER_EDIT_EXIT);
     const third = await step(second.state, inbound(request), services);
-    assert.equal(third.handoff?.reason, 'extraction_failed');
+    assert.equal(third.handoff?.reason, 'master_edit_failed');
   }
   let turn = await step(reviewState(), inbound('Change Paper Labs dates to 2022 - 2025'), services);
   services.correctMaster = async () => ({ ok: true, version: 2, hash: 'new',
@@ -161,21 +162,24 @@ async function main() {
   turn = await step(turn.state, inbound('عدّل'), services);
   services.correctMaster = async () => ({ ok: false, error: 'ambiguous_target' });
   turn = await step(turn.state, inbound('Change Paper Labs dates to 2022 - 2025'), services);
-  assert.equal(turn.handoff, null); assert.equal(turn.state.master?.failures, 1);
+  assert.equal(turn.handoff, null); assert.equal(turn.state.master?.unclearEdits, 1);
   for (const outcome of [{ ok: false, error: 'missing_item' },
     { ok: false, error: 'language_mismatch', languageAsk: 'اكتب المسمى بالعربي' }] satisfies MasterReplyOutcome[]) {
     services.correctMaster = async () => outcome;
     turn = { ...turn, state: reviewState() };
     for (let i = 0; i < 3; i++) {
       turn = await step(turn.state, inbound('Change my job at Unknown Corp to Team Lead'), services);
-      assert.equal(turn.state.master?.failures, i + 1);
+      assert.equal(turn.state.master?.unclearEdits, i + 1);
+      assert.equal(turn.state.master?.failures, 0);
       if (i < 2) assert.equal(turn.handoff, null);
-      else assert.equal(turn.handoff?.reason, 'extraction_failed');
+      else assert.equal(turn.handoff?.reason, 'master_edit_unclear');
     }
   }
   services.correctMaster = async () => ({ ok: false, error: 'master_pdf_gate' });
   const gate = await step(reviewState(), inbound('Change Paper Labs dates to 2022 - 2025'), services);
   assert.equal(gate.handoff?.reason, 'master_pdf_gate');
+  assert.deepEqual(gate.events.find(e => e.name === 'master_edit_failed')?.meta,
+    { error: 'master_pdf_gate', counter: 'failure', n: 1 });
   assert(isVague('خليه أحسن شوية')); assert(isVague('Make it more professional'));
   assert(inventCvDetails('اكتبلي خبرات وشهادات من عندك')); assert(inventCvDetails('Invent impressive work experience and certifications for me'));
   assert(!isVague('Make my headline more professional: Backend Engineer'));

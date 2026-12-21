@@ -211,13 +211,17 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       if (!old || old.subjectId !== subjectId) return failed('unavailable');
       if (old.sourceInboundId === inboundId) return document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s);
       const corrected = await applyMasterCorrection(extractionDeps(), old.current, text, { dataClass: 'customer' });
-      if (!corrected.ok) return failed(corrected.error);
+      if (!corrected.ok) {
+        const { error } = corrected;
+        return error === 'precheck' || error === 'unreadable' || error === 'no_change' ? { ok: false, error } : failed(error);
+      }
       if (corrected.master.hash === old.current.hash && corrected.languageAsk) return { ok: false, error: 'language_mismatch', languageAsk: corrected.languageAsk };
       const saved = await saveMasterVersion(db, convId, subjectId, corrected.master,
         { expectedVersion: old.current.version, nowMs, origin: 'customer_edit', inboundId });
       if (!saved.ok) return failed(saved.error);
       const reply = await document(saved.doc, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s);
-      return reply.ok ? { ...reply, changes: corrected.changes, ...(corrected.languageAsk ? { languageAsk: corrected.languageAsk } : {}) } : reply;
+      return reply.ok ? { ...reply, changes: corrected.changes, ...(corrected.translated ? { translated: corrected.translated } : {}),
+        ...(corrected.languageAsk ? { languageAsk: corrected.languageAsk } : {}) } : reply;
     },
     async approveMaster(opts) {
       const old = await readMaster(db, convId);

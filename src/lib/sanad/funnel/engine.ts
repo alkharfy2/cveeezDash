@@ -474,7 +474,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (m.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID); }
       return;
     }
-    m.hash = rendered.hash; m.version = rendered.version; m.failures = 0; m.status = 'awaiting';
+    m.hash = rendered.hash; m.version = rendered.version; m.failures = 0; m.unclearEdits = 0; m.status = 'awaiting';
     m.contactChecked = true; delete m.interview;
     if (rendered.missingCore?.length) event('master_thin', { missing: rendered.missingCore });
     result.replies.push({ kind: 'document', ...rendered.document,
@@ -612,7 +612,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       years: s.profileConfirmedAtMs !== null ? s.profile?.years ?? null : null,
       ...(source ? { source } : {}) }), unavailable);
     if (built.ok) {
-      s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0 };
+      s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0, unclearEdits: 0 };
       delete s.master.offered;
       if (built.polishCounts) event('master_polished', { ...built.polishCounts, polished: !!built.polished });
       if (!s.master.contactChecked && built.missingContact?.length) {
@@ -645,10 +645,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         s.masterEmployers = [...new Set([...s.masterEmployers ?? [], ...approved.currentEmployers])];
       }
       s.master = { status: 'approved', hash: approved.hash, version: approved.version,
-        editRounds: s.master?.editRounds ?? 0, failures: 0, ...(s.master?.interviewDone ? { interviewDone: true } : {}) };
+        editRounds: s.master?.editRounds ?? 0, failures: 0, unclearEdits: 0, ...(s.master?.interviewDone ? { interviewDone: true } : {}) };
       s.cvSource = null;
       go('active'); if (!silent) reply(await doneCopy());
     } else await sendMaster();
+  }
+  function resetEditCounters(master: NonNullable<FunnelState['master']>): void {
+    master.failures = 0;
+    master.unclearEdits = 0;
   }
   async function masterAnswer(text: string): Promise<void> {
     if (s.master?.interview) { await interviewAnswer(text); return; }
@@ -683,6 +687,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!s.consent) { toConsent(); return; }
       const leave = grammar.leaveMasterEditing(text);
       if (leave) {
+        resetEditCounters(s.master);
         s.master.status = 'awaiting'; delete s.master.pendingAdd; s.unknownCount = 0;
         const offered = s.master.offered;
         if (!offered || offered.hash !== s.master.hash || offered.version !== s.master.version) { await sendMaster(); return; }
@@ -704,11 +709,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const instruction = pending && !grammar.cvEditRequest(text) ? `${ADD_GUIDE_INSTRUCTION[pending]}: ${text}` : text;
       const edited = await service('correctMaster', () => services.correctMaster({ text: instruction.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
       if (!edited.ok) {
+        const unclear = !!edited.languageAsk || ['missing_item', 'ambiguous_target', 'language_mismatch', 'no_change'].includes(edited.error);
+        s.master.unclearEdits = unclear ? (s.master.unclearEdits ?? 0) + 1 : 0;
+        const n = unclear ? s.master.unclearEdits : ++s.master.failures;
+        event('master_edit_failed', { error: edited.error, counter: unclear ? 'unclear' : 'failure', n });
         if (edited.error === 'master_pdf_gate') { await handoff('master_pdf_gate'); return; }
-        s.master.failures += 1;
-        if (s.master.failures >= 3) await handoff('extraction_failed');
-        else if (s.master.failures >= 2) reply(copy.MASTER_EDIT_EXIT);
-        // Language asks count too: a customer who keeps writing in the other language must still reach the exit.
+        if (n >= 3) await handoff(unclear ? 'master_edit_unclear' : 'master_edit_failed');
+        else if (n >= 2) reply(copy.MASTER_EDIT_EXIT);
         else if (edited.languageAsk) reply(edited.languageAsk);
         else if (edited.error === 'missing_item') reply(copy.MASTER_ITEM_NOT_FOUND);
         else {
@@ -718,12 +725,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         }
         return;
       }
-      s.master = { ...s.master, status: edited.languageAsk ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash, editRounds: s.master.editRounds + 1, failures: 0 };
+      s.master = { ...s.master, status: edited.languageAsk ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash,
+        editRounds: s.master.editRounds + 1, failures: 0, unclearEdits: 0 };
       delete s.master.pendingAdd;
       delete s.master.offered;
       if (edited.missingCore?.length) event('master_thin', { missing: edited.missingCore });
       result.replies.push({ kind: 'document', ...edited.document, masterReview: { version: edited.version, hash: edited.hash }, caption: [copy.MASTER_CAPTION, edited.changes].filter(Boolean).join('\n') });
-      reply(edited.languageAsk ?? copy.MASTER_REVIEW); event('master_edited', { version: edited.version, hash: edited.hash }); return;
+      reply(edited.languageAsk ?? copy.MASTER_REVIEW);
+      event('master_edited', { version: edited.version, hash: edited.hash, ...(edited.translated ? { translated: edited.translated } : {}) }); return;
     }
     const action = grammar.masterReply(text);
     if (action === 'confirm') {
@@ -743,6 +752,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           s.profile.facts = s.profile.facts.map(fact => ({ ...fact, confirmed: true }));
           s.profileConfirmedAtMs = now; event('card_confirmed');
         }
+        resetEditCounters(s.master);
         s.master.status = 'approved'; event('master_approved', { version: s.master.version!, hash: s.master.hash });
         await enterActive();
       } else if (approved.error === 'stale_hash') await sendMaster();
@@ -751,7 +761,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.unknownCount = 0;
       if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
       else {
-        s.master.status = 'editing'; s.master.failures = 0; delete s.master.pendingAdd;
+        s.master.status = 'editing'; resetEditCounters(s.master); delete s.master.pendingAdd;
         if (action === 'edit' || grammar.correctionIntentOnly(text)) reply(copy.MASTER_EDIT_ASK);
         else await masterAnswer(text);
       }
@@ -760,7 +770,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (addIntent) {
         s.unknownCount = 0;
         if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
-        else { s.master.status = 'editing'; s.master.pendingAdd = addIntent; reply(copy.masterAddGuideAr(addIntent)); }
+        else { s.master.status = 'editing'; resetEditCounters(s.master); s.master.pendingAdd = addIntent; reply(copy.masterAddGuideAr(addIntent)); }
       } else await unknown(copy.MASTER_REVIEW);
     }
   }
@@ -1028,6 +1038,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(copy.MASTER_EXPERIENCE_ORDER);
       if (await answerConversation(rest)) return true;
       if (s.master) {
+        if (s.master.status !== 'editing') resetEditCounters(s.master);
         go('cv_review'); s.master.status = 'editing';
         await masterAnswer(rest); return true;
       }
@@ -1085,7 +1096,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (!s.master) { go('awaiting_cv'); return say(copy.PAID_NEED_CV); }
         if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return true; }
         go('cv_review');
-        if (s.master.status !== 'editing') s.master.failures = 0;
+        if (s.master.status !== 'editing') resetEditCounters(s.master);
         s.master.status = 'editing';
         if (add) s.master.pendingAdd = add; else delete s.master.pendingAdd;
         return say(add ? copy.masterAddGuideAr(add) : copy.MASTER_EDIT_ASK);
@@ -1350,7 +1361,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         s.unknownCount = 0;
         if (!s.master) { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
         else if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
-        else { go('cv_review'); s.master.status = 'editing'; s.master.failures = 0; delete s.master.pendingAdd; await masterAnswer(m.text); }
+        else { go('cv_review'); s.master.status = 'editing'; resetEditCounters(s.master); delete s.master.pendingAdd; await masterAnswer(m.text); }
         break;
       }
       if (m.kind === 'text' && grammar.nextStepsRequest(m.text) && !grammar.jobsWhenQuestion(m.text)) {

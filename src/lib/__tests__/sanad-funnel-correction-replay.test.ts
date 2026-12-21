@@ -7,7 +7,9 @@ import { initialFunnelState, step as engineStep } from '../sanad/funnel/engine';
 import { masterServices } from '../sanad/funnel/master-services';
 import { purgeConversation, RETENTION_DAYS } from '../sanad/funnel/purge';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
-import { fakeProvider } from '../sanad/llm/fake';
+import { fakeProvider, NO_ANSWER } from '../sanad/llm/fake';
+import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
+import { masterCorrectionLanguageAsk } from '../sanad/funnel/copy';
 import { SanadBudgetDenied, type SanadStructuredRequest } from '../sanad/llm/types';
 import { FUNNEL_LIMITS, type FunnelServices, type FunnelState, type ExtractedProfile } from '../sanad/funnel/types';
 import type { PdfGateResult } from '../sanad/cv/pdf-gate';
@@ -65,6 +67,8 @@ function memoryDb() {
 }
 
 const correction = 'خبرتي 5 سنين مش 4، وساكن في الشيخ زايد مش 6 أكتوبر';
+const courseRequest = 'عايز اضيف كورس سلامه مهنيه OSHA خدته سنة 2023';
+const courseName = 'سلامه مهنيه OSHA', translatedName = 'Occupational Safety and Health (OSHA) Course';
 const profile: ExtractedProfile = { track: 'engineering', roleIds: ['eng_civil'], years: 4, cityText: '6th of October',
   governorate: 'giza', metro: 'greater_cairo', gender: null, militaryStatus: null, nationality: null,
   certificates: [], skills: [], currentEmployer: null, summaryAr: 'مهندس مدني', facts: [] };
@@ -84,6 +88,17 @@ function setup(state: FunnelState, mode = 'success') {
   let gateCalls = 0;
   const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
     if (req.label === 'sanad.master-extract') return correctionRaw;
+    const verdict = syntheticFidelityVerdicts(req);
+    if (verdict) return verdict;
+    if (req.label === 'sanad.cv-translate') {
+      if (mode !== 'course') return NO_ANSWER;
+      const { clauses } = JSON.parse(req.user);
+      return { clauses: [{ clauseId: clauses[0].clauseId, text: translatedName }] };
+    }
+    if (mode.startsWith('course')) return { ops: [
+      { op: 'add', section: 'courses', kind: 'course_name', text: courseName },
+      { op: 'add', section: 'courses.new.date', kind: 'course_date', text: '2023' },
+    ] };
     if (mode === 'budget') throw new SanadBudgetDenied('exhausted');
     if (mode === 'malformed') return { ops: [] };
     if (mode === 'invalid_output') return { ops: [{ op: 'replace', clauseId: 'c9999', text: '5 سنين' }] };
@@ -228,6 +243,47 @@ async function main() {
   assert(partial.replies.some(r => r.kind === 'document' && r.caption?.includes('Four years → 5 years')));
   assert(partial.replies.some(r => r.kind === 'text' && r.text.includes('Site Engineer')));
   console.log('✓ language asks reach the customer for blocked and partially applied corrections');
+
+  for (const mode of ['course', 'course_outage']) {
+    const fixture = setup(card(), mode);
+    const first = await fixture.masters.buildMaster({ pool: 'paid', dataClass: 'customer' });
+    assert(first.ok);
+    const state = { ...reviewing, master: { ...reviewing.master, hash: first.hash, version: first.version } };
+    fixture.persist(state);
+    assert.equal(fixture.rendered[0].lang, 'en');
+    assert.equal(fixture.rendered[0].sections.courses.length, 0);
+    const turn = await step(state, inbound(courseRequest), fixture.services);
+    const doc = fixture.docs.get(`sanad_cv_masters/${fixture.convId}`) as unknown as MasterDoc;
+    assert.equal(turn.handoff, null);
+    assert.equal(turn.state.master?.failures, 0);
+    const request = fixture.provider.calls.find(c => c.label === 'sanad.cv-translate')!;
+    assert.equal(request.dataClass, 'customer');
+    const { lang, clauses } = JSON.parse(request.user);
+    assert.equal(lang, 'en');
+    assert.deepEqual(clauses, [{ clauseId: clauses[0].clauseId, kind: 'course_name', text: courseName }]);
+    if (mode === 'course') {
+      assert.equal(turn.state.master?.unclearEdits, 0);
+      assert.equal(turn.state.master?.status, 'awaiting');
+      assert.equal(doc.current.version, first.version + 1);
+      assert.deepEqual(fixture.rendered.at(-1), doc.current);
+      const [course] = doc.current.sections.courses;
+      const name = doc.current.clauses.find(c => c.id === course.name)!;
+      assert.equal(name.text, translatedName); assert.equal(name.origin, 'customer_edit'); assert.equal(name.verbatim, true);
+      assert.equal(doc.current.clauses.find(c => c.id === course.date)?.text, '2023');
+      assert(turn.replies.some(r => r.kind === 'document' && r.caption.includes(`+ ${translatedName} — 2023 (اتترجمت من كلامك)`)));
+      assert.deepEqual(turn.events.find(e => e.name === 'master_edited')?.meta,
+        { version: doc.current.version, hash: doc.current.hash, translated: 1 });
+    } else {
+      assert.equal(turn.state.master?.unclearEdits, 1);
+      assert.equal(turn.state.master?.status, 'editing');
+      assert.equal(doc.current.hash, first.hash); assert.equal(fixture.rendered.length, 1);
+      assert.deepEqual(turn.replies, [{ kind: 'text', text: masterCorrectionLanguageAsk('en', courseName) }]);
+      assert.deepEqual(turn.events.find(e => e.name === 'master_edit_failed')?.meta,
+        { error: 'language_mismatch', counter: 'unclear', n: 1 });
+      assert(!JSON.stringify(turn.events).includes(courseName));
+    }
+  }
+  console.log('✓ Arabic OSHA edit saves and renders the checked English course with its date, or asks without spending a failure');
 
   const missing = setup(card(), 'malformed');
   const seeded = await missing.masters.buildMaster({ pool: 'paid', dataClass: 'customer' }); assert(seeded.ok);

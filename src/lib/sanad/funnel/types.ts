@@ -188,6 +188,8 @@ export type HandoffReason =
   | 'paywall_media'      // an image / file / voice in paywall mode — maybe a receipt
   | 'unclassified'       // repeated replies Sanad can't classify
   | 'edit_rounds'        // edit rounds used up
+  | 'master_edit_failed'
+  | 'master_edit_unclear'
   | 'extraction_failed'  // the CV couldn't be read within the allowed attempts
   | 'master_pdf_gate'
   | 'preview_failed';    // the preview couldn't be built
@@ -258,6 +260,7 @@ export interface FunnelState {
   cvSource: CvPart[] | null;
   master: { status: 'building' | 'awaiting' | 'editing' | 'approved' | 'failed'; version: number | null;
     hash: string | null; offered?: { version: number; hash: string; sentAtMs: number; messageRef?: string; interviewQuestion?: true; questionId?: InterviewQuestionId }; editRounds: number; failures: number;
+    unclearEdits?: number; // Absent on older conversations.
     pendingAdd?: AddGuideSection;
     contactChecked?: boolean;
     interviewDone?: boolean;
@@ -314,7 +317,7 @@ export const FUNNEL_EVENT_NAMES = [
   'preview_shown', 'preview_none', 'preview_used_before', 'pitch_sent', 'subscribe_requested', 'handoff',
   'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',
-  'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_failed',
+  'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished',
 ] as const;
@@ -350,8 +353,8 @@ export interface HandoffEvent {
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string;
   preview?: { status: 'shown' | 'none'; vacancyIds: string[] } } | ({ kind: 'document' } & MasterDocument);
-export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; polished?: true; polishCounts?: Record<string, number>; changes?: string; languageAsk?: string; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
-  | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable'; languageAsk?: string };
+export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; polished?: true; polishCounts?: Record<string, number>; changes?: string; translated?: number; languageAsk?: string; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
+  | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_change' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable' | 'precheck'; languageAsk?: string };
 
 export interface StepResult {
   state: FunnelState;

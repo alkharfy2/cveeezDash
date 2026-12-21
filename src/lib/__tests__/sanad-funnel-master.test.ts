@@ -3,6 +3,7 @@ import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import { deliverTestQuestions } from './sanad-question-transport';
 import assert from 'node:assert/strict';
 import { currentMasterEmployers, toMatchProfile } from '../sanad/funnel/profile';
+import { handoffOrigin } from '../sanad/gateway/ownership';
 import { rawText } from '../sanad/qa/correction-corpus';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
@@ -889,6 +890,7 @@ async function main() {
     intent.edits.push(master(2));
     const okAdd = await step(langAsk.state, inbound('عاوز اضيف خبره اني اشتغلت مدير مصنع مكة ستور من سنة 2022 الي 2023'), intent.services);
     assert.equal(okAdd.state.master?.editRounds, 1, 'D-success-counts-round');
+    assert.equal(okAdd.state.master?.unclearEdits, 0);
     assert.equal(okAdd.state.master?.version, 2);
   }
   // Dec 9: every editing exit re-asks approval without correcting or approving anything.
@@ -918,16 +920,37 @@ async function main() {
     r = await step(r.state, inbound('رتّب الخبرة من الأحدث'), f.services);
     assert(text(r).includes(copy.MASTER_EXPERIENCE_ORDER)); assert(!f.calls.includes('correct'));
   }
-  {
+  for (const [error, counter, reason, label] of [
+    ['missing_item', 'unclear', 'master_edit_unclear', 'طلب تعديل CV مش واضح'],
+    ['unavailable', 'failure', 'master_edit_failed', 'تعديل الـ CV ماتمش (عطل)'],
+  ] as const) {
     const f = fake(); let r = await step(paid(), inbound('1'), f.services);
     r = await step(r.state, inbound('2'), f.services);
     for (const [i, phrase] of ['دي مش خبرة جديدة، التعديل على الـ CV نفسه', 'البند هو أحمد سمير، التعديل تحته', 'غير البند أحمد سمير'].entries()) {
-      f.edits.push({ ok: false, error: 'missing_item' });
+      f.edits.push({ ok: false, error });
       r = await step(r.state, inbound(phrase), f.services);
-      assert.equal(r.state.master?.failures, i + 1);
+      assert.equal(r.state.master?.failures, counter === 'failure' ? i + 1 : 0);
+      assert.equal(r.state.master?.unclearEdits, counter === 'unclear' ? i + 1 : 0);
+      assert.deepEqual(r.events.filter(e => e.name === 'master_edit_failed').map(e => e.meta), [{ error, counter, n: i + 1 }]);
+      assert(!JSON.stringify(r.events).includes(phrase));
+      if (i < 2) assert.equal(r.handoff, null);
       if (i === 1) assert.equal(text(r), copy.MASTER_EDIT_EXIT);
     }
-    assert.equal(r.handoff?.reason, 'extraction_failed');
+    assert.equal(r.handoff?.reason, reason);
+    assert(r.handoff.noteAr.includes(label));
+    assert.equal(handoffOrigin('handoff', reason), 'system');
+  }
+  {
+    const f = fake(); let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('2'), f.services);
+    for (const error of ['missing_item', 'unavailable', 'ambiguous_target'] as const) {
+      f.edits.push({ ok: false, error });
+      r = await step(r.state, inbound('غير البند في شركة الخيال'), f.services);
+      assert.equal(r.handoff, null); assert.notEqual(text(r), copy.MASTER_EDIT_EXIT);
+    }
+    assert.equal(r.state.master?.unclearEdits, 1); assert.equal(r.state.master?.failures, 1);
+    r = await step(r.state, inbound('سيبه كده'), f.services);
+    assert.equal(r.state.master?.unclearEdits, 0); assert.equal(r.state.master?.failures, 0);
   }
   // Contact capture is additive: old services/states without metadata retain the original review flow.
   for (const missingContact of [['email', 'phone'], ['email'], ['phone']] as const) {
