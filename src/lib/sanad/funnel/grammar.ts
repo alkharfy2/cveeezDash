@@ -235,6 +235,12 @@ function controlText(text: string, polite: readonly string[]): string {
 // Use the same 80-character boundary as looksLikeJobPost: pasted CVs/posts and long
 // transcripts need confirmation, even when they contain a valid control phrase.
 const CONTROL_LONG_MESSAGE_CHARS = 80;
+// A refusal to a price, a menu choice or a question must never erase an account.
+const objections = list('مش موافق · مش موافقة · مش موافقه · غير موافق · غير موافقة · مش موافق على استخدام بياناتي · مش موافقة على استخدام بياناتي · انا مش موافق · انا مش موافقة · لا اوافق');
+export const searchObjection = (text: string) => text.length < CONTROL_LONG_MESSAGE_CHARS
+  && !/[?؟❓❔]/u.test(text) && objections.includes(normalizeLoose(commandText(text)));
+export const withdrawSearch = (text: string, noticeAtMs: number | undefined | null, atMs: number) =>
+  noticeAtMs != null && atMs >= noticeAtMs && searchObjection(text);
 export const isErasureRequest = (text: string): boolean => text.trim().length < CONTROL_LONG_MESSAGE_CHARS
   && erasure.includes(controlText(text, erasureFillers));
 export const isStopRequest = (text: string): boolean => text.trim().length < CONTROL_LONG_MESSAGE_CHARS

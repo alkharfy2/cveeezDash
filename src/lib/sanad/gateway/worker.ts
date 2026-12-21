@@ -117,7 +117,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       if (!message.exists) throw new Error('GatewayInputMissing');
       const m = message.data()!;
       const text = m.content?.text || m.content?.caption || '';
-      const erasure = isErasureRequest(text);
+      const erasure = current.control === 'erasure' || isErasureRequest(text);
       const disconnect = gmailDisconnectRequest(text);
       control = erasure || isStopRequest(text) || disconnect;
       if (controlsOnly && !control) continue;
@@ -189,7 +189,8 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         }
       }
       const result = await runFunnelTurn(turnDeps, { transport: 'gateway', chatKey: gatewayConversationId, numberKey,
-        input: { kind: 'inbound', adLead: false, message: { id: item.inboundId, atMs: item.atMs, kind: item.kind,
+        input: { kind: 'inbound', adLead: false, searchWithdrawal: current.control === 'erasure',
+          message: { id: item.inboundId, atMs: item.atMs, kind: item.kind,
           text, file, ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
         gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId, storedFileId: file?.fileId || null } });
       committed = result.status === 'ok';

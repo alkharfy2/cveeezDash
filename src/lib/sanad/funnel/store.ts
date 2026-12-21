@@ -322,6 +322,7 @@ export async function commitTurn(db: Firestore, input: {
         sanad = { ...sanad, freshStartAtMs: consent.atMs };
       }
       sanad = { ...sanad, convId: input.convId, stage: input.state.stage,
+        searchNoticeAtMs: input.state.jobSearch?.noticeAtMs ?? null,
         ...(input.state.stage === 'stopped' ? { stopped: true } : {}),
         ...(control === 'stop' ? { stopRequestedAtMs: Math.max(sanad.stopRequestedAtMs ?? 0, input.nowMs),
           stopInboundAtMs: Math.max(sanad.stopInboundAtMs ?? 0, inboundAtMs) } : {}),

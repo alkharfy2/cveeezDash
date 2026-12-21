@@ -216,6 +216,17 @@ async function main() {
     await run(9);
     assert.equal((await conversation(9).get()).data()!.state.stage, 'job_search');
     assert.deepEqual((await outbox(9)).map(d => d.text), [copy.ROUTING_QUESTION, copy.ASK_JOB_SEARCH]);
+    await inbound(9, 'أنا محاسب'); await run(9);
+    assert.ok((await outbox(9)).some(d => d.text.includes(copy.SEARCH_PRIVACY)));
+    assert.ok((await gateway(9).get()).data()!.sanad.searchNoticeAtMs);
+    const objection = await inbound(9, 'مش موافق');
+    assert.equal((await objection.work.get()).data()!.control, 'erasure');
+    assert.ok((await gateway(9).get()).data()!.sanad.erasureRequestedAtMs);
+    await run(9);
+    const withdrawn = (await conversation(9).get()).data()!;
+    assert.equal(withdrawn.state.stage, 'erased');
+    assert.ok(withdrawn.purge?.dueAtMs);
+    assert.equal((await gateway(9).get()).data()!.sanad.searchNoticeAtMs, null);
     // A queued CV from a revoked subject never fetches media or retries; erasure still rotates and schedules purge.
     await inbound(10, 'بدور على شغل'); await inbound(10, 'كمل'); await run(10); await dispatch(10);
     await inbound(10, 'موافق'); await run(10);

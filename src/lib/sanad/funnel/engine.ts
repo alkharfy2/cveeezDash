@@ -3,7 +3,7 @@ import { sanadLog } from '../redact';
 import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
-import { outsideCurrentFields, searchChoices } from './job-search';
+import { outsideCurrentFields, searchChoices, startsWithJobDetails } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
@@ -94,8 +94,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         i.question = question;
         delete s.master!.offered;
       }
-      if (r.text === copy.CONSENT_NOTICE || r.text === copy.CONSENT_DETAILS) {
-        s.processingNotice = { ...question, version: CONSENT_NOTICE_VERSION };
+      if (r.text === copy.CONSENT_NOTICE || r.text === copy.CONSENT_DETAILS || r.text === copy.EARLY_FILE_NOTICE) {
+        const version = r.text === copy.EARLY_FILE_NOTICE ? CONSENT_NOTICE_VERSION + '-file' : CONSENT_NOTICE_VERSION;
+        s.processingNotice = { ...question, version };
       }
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = question;
       if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
@@ -214,8 +215,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     reply(!r.ok ? copy.FORWARD_FAILED : r.status === 'rejected' ? copy.FORWARD_REJECTED : copy.FORWARD_ACK);
   }
   function toConsent(): void {
+    const earlyFile = s.cvParts.length > 0 && !s.jobSearch?.noticeAtMs && !entitled()
+      && !erasureActive(s) && ['new', 'routing', 'job_search'].includes(s.stage);
+    if (earlyFile) s.jobSearch = { ...s.jobSearch, noticeAtMs: now };
     go('consent');
-    event('consent_asked'); reply(copy.CONSENT_NOTICE);
+    event('consent_asked'); reply(earlyFile ? copy.EARLY_FILE_NOTICE : copy.CONSENT_NOTICE);
   }
   async function jobSearch(text: string, entering = false): Promise<void> {
     const offered = s.jobSearch?.offeredFor;
@@ -226,8 +230,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     const jobPost = grammar.looksLikeJobPost(text);
     const choices = jobPost ? {} : searchChoices(text);
+    // The customer's request permits this local lookup only. A CV still needs a
+    // delivered processing question. Do not record a "yes" on the customer's behalf.
+    const noticeAtMs = s.jobSearch?.noticeAtMs ?? now;
+    const prefix = s.jobSearch?.noticeAtMs == null ? copy.SEARCH_PRIVACY + '\n\n' : '';
     if (!jobPost && !choices.field && !s.jobSearch?.field && !offered && outsideCurrentFields(text)) {
-      await handoff('no_track'); return;
+      s.jobSearch = { noticeAtMs };
+      await handoff('no_track', prefix + copy.talentReferralAr('cv')); return;
     }
     if (!choices.field && !choices.place) {
       if (entering) reply(stagePrompt());
@@ -237,12 +246,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const { field, place } = { ...s.jobSearch, ...choices };
     s.unknownCount = 0;
     if (!field || !place) {
-      s.jobSearch = choices;
-      reply(stagePrompt()); return;
+      s.jobSearch = { ...choices, noticeAtMs };
+      reply(prefix + stagePrompt()); return;
     }
     const items = await service('suggestJobs', () => services.suggestJobs?.({ field, place }) ?? null, null);
-    s.jobSearch = { offeredFor: field.track };
-    reply(copy.jobSuggestionsAr(items));
+    s.jobSearch = { offeredFor: field.track, noticeAtMs };
+    reply(prefix + copy.jobSuggestionsAr(items));
   }
   function usedPreview(): void {
     s.preview = { status: 'used_before', atMs: now, vacancyIds: [] };
@@ -264,7 +273,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (m.kind !== 'text' && m.kind !== 'pdf' && m.kind !== 'image') return false;
     const choice = withMenu ? grammar.menuChoice(m.text) : null;
     const intent = choice === 1 ? 'job' : choice === 2 ? 'cv' : grammar.routingIntent(m.text);
-    if (intent === null) return false;
+    if (intent === null) {
+      return m.kind === 'text' && !grammar.looksLikeJobPost(m.text) && startsWithJobDetails(m.text)
+        ? route('job') : false;
+    }
     if (m.kind === 'pdf' || m.kind === 'image') {
       if (intent === 'job') {
         const part = acceptFile(m); if (part) queueFile(part);
@@ -1179,6 +1191,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       await route(routing); return true;
     }
     return false;
+  }
+  if (m.kind === 'text' && (input.searchWithdrawal && grammar.searchObjection(m.text)
+    || grammar.withdrawSearch(m.text, s.jobSearch?.noticeAtMs, m.atMs))) {
+    handleControl('', 'erasure');
+    return finish();
   }
   const pending = s.pendingControl;
   if (pending) {
