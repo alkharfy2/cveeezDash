@@ -274,7 +274,9 @@ export interface FunnelState {
     interviewDone?: boolean;
     interview?: { startedAtMs: number; freshGrad?: boolean; offered: string[]; asked: number; answered: number; skipped: number;
       suggestionsAccepted: number; endedEarly: boolean; reminderSent?: boolean; attempts: number;
-      current?: MasterGap; prompt?: string; question?: QuestionDispatch; promptAtMs?: number; promptMessageRef?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap };
+      current?: MasterGap; prompt?: string; question?: QuestionDispatch; promptAtMs?: number; promptMessageRef?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap;
+      /** Audit #23: an over-long answer is taken in two parts for the same question. */
+      split?: 'first' | 'second' };
     contactRequest?: { missing: ('email' | 'phone')[]; attempts: number; document: MasterDocument; polished?: true; missingCore?: string[] } } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;

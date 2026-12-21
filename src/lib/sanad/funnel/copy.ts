@@ -118,6 +118,8 @@ export const ACTIVE_HELP = 'لو محتاج تعرف اللي جاي ابعت «
 export const NEXT_STEPS = 'كده دورك تراجع قائمة الوظايف اللي هتوصلك في أيام العمل، من الأحد للخميس ما عدا الإجازات. ابعت أرقام الوظايف اللي موافق عليها زي «1 3»، أو «كله» للموافقة على القائمة، أو «لا» لو مش مناسبك حاجة. لو بترد على قائمة قديمة، استنى توضيح القائمة الحالية.\nالوظايف اللي بالإيميل: بعد موافقتك على التقديم وربط Gmail، التقديمات اللي توافق عليها بتتجهّز وتتراجع وبتتبعت من إيميلك خلال مواعيد العمل. الوظايف اللي على المواقع: بنبعتلك ملف CV مفصّل + لينك التقديم عشان تقدّم بنفسك.\nفي موعد الملخص اليومي هتعرف اللي اتبعت واللي لسه مستني، وتوصلك الملفات الجاهزة للوظايف اللي على المواقع. وفي آخر يوم عمل فيه متابعة أسبوعية.\nتقدر تبعتلي إعلان وظيفة لمراجعته. لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». للإيقاف ابعت «وقف»، ولمسح بياناتك «امسح بياناتي»، ولفصل Gmail «افصل الإيميل».';
 export const PAYMENT_SCREENSHOT = 'لو حوّلت، ابعت صورة التحويل هنا عشان زميلنا يتأكد من الدفع ويفعّل اشتراكك.';
 export const PAYMENT_RECEIVED = 'استلمنا صورة التحويل ✅ زميلنا هيتأكد من الدفع ويفعّل اشتراكك في أقرب وقت';
+/** Audit #15: the screenshot's download failed — never claim it arrived. */
+export const PAYMENT_MEDIA_MISSING = 'الصورة موصلتش عندي كويس 🙏 ابعتها تاني لو سمحت، وزميلنا هيتابع معاك تفعيل الاشتراك';
 export const ACTIVE_VOICE_CONTROL_HINT = 'لو عايز توقف الرسايل اكتب «وقف»، ولو عايز تمسح بياناتك اكتب «امسح بياناتي».';
 // Review round 2, S1#14: a forward is screened and kept private (PLAN.md 548). Nothing applies to it, so the
 // acknowledgement must not promise processing; the customer applies before the deadline.
@@ -366,6 +368,9 @@ export function kitDeliveryTextAr(kit: SummaryKit, caption: string): string {
 
 export const INTERVIEW_SKIP = '(أو ابعت «تخطي»)';
 export const INTERVIEW_RETRY = 'معلش ماعرفتش أضيف ده 🙏 ابعته تاني في سطر واحد، أو ابعت «تخطي».';
+/** Audit #23: an answer over the correction limit; no retry is spent. */
+export const INTERVIEW_TOO_LONG = 'الرسالة طويلة شوية 🙏 ابعتها على جزئين: الجزء الأول دلوقتي، وبعده الجزء التاني.';
+export const INTERVIEW_SECOND_PART = 'تمام ✅ ابعت الجزء التاني.';
 export const INTERVIEW_GAVE_UP = 'معلش برضه ماعرفتش أضيفه 🙏 هكمّل من غيره، ولما يوصلك الـ CV تقدر تختار «عدّل» وتضيفه.';
 export const INTERVIEW_SUGGESTION_EDIT = 'ابعت الصياغة اللي تناسبك. ' + INTERVIEW_SKIP;
 /** Sent once, before the first interview prompt (DECISIONS #91). */

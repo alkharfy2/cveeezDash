@@ -279,15 +279,21 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (m.file.durationBoundSec > FUNNEL_LIMITS.voiceMaxSeconds) { reply(copy.VOICE_TOO_LONG); return null; }
     if (cvIntake && !await claimExtraction(replacement)) return null;
     const r = await service('transcribe', () => services.transcribe(m.file!, { pool }), unavailable);
+    // Audit #14 (Dec 21): a free intake's claim is for reading a CV. A voice note that yields no CV text (no transcript
+    // for any reason, or a transcript that is a command/question) gives it back, so two outages cannot burn both
+    // attempts before the customer's real PDF arrives.
+    const release = async () => {
+      if (cvIntake && !entitled()) await service('releaseExtraction', () => services.releaseExtraction({ replacement }), undefined);
+    };
     if (r.ok) {
       consumedFileIds.add(m.file.fileId); s.unknownCount = 0;
-      if (grammar.gmailDisconnectRequest(r.text)) { await disconnectGmail(); return null; }
-      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && handleControl(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) return null;
+      if (grammar.gmailDisconnectRequest(r.text)) { await release(); await disconnectGmail(); return null; }
+      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && handleControl(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) {
+        await release(); return null;
+      }
       return r.text;
     }
-    if (cvIntake && !entitled() && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
-      await service('releaseExtraction', () => services.releaseExtraction({ replacement }), undefined);
-    }
+    await release();
     reply(r.error === 'budget_exhausted' && !entitled() && s.stage !== 'active' ? copy.FREE_BUSY : copy.VOICE_FAILED);
     return null;
   }
@@ -571,7 +577,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           gap = { kind: 'summary' }; lines = null;
         }
       }
-      i.current = gap; i.attempts = 0; delete i.editingSuggestion;
+      i.current = gap; i.attempts = 0; delete i.editingSuggestion; delete i.split;
       if (lines) i.draft = lines; else delete i.draft;
       const first = i.asked === 0;
       i.asked++;
@@ -609,6 +615,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       const approvedLines = choice === 1 ? i.draft : undefined;
       const answer = approvedLines ? approvedLines.join('\n') : text;
+      // Audit #23 (Dec 21): over the correction limit is not a failed answer — no retry spent; take it in two parts.
+      if (!approvedLines && answer.length > FUNNEL_LIMITS.maxCorrectionChars) {
+        i.split = i.split ?? 'first'; reply(copy.INTERVIEW_TOO_LONG); return;
+      }
       const applied = await service('correctMasterDraft', () => services.correctMasterDraft!({
         text: `${interviewInstruction(gap)}: ${answer}`, answer, gap, inboundId: inboundId!, years: s.profile?.years ?? null,
         ...(approvedLines ? { approvedLines } : {}) }), unavailable);
@@ -623,14 +633,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if ((gap.kind === 'headline' || gap.kind === 'name') && !applied.master.sections[gap.kind]) {
           if (++i.attempts < 2) { reply(i.prompt!); return; }
           i.skipped++;
+        } else if (i.split === 'first') {
+          // Part one is saved; the same question stays open for part two.
+          i.split = 'second'; i.answered++; i.attempts = 0; reply(copy.INTERVIEW_SECOND_PART); return;
         } else {
-          i.answered++;
+          if (i.split !== 'second') i.answered++;
           if (approvedLines) i.suggestionsAccepted++;
         }
       }
     }
     if (gap.kind === 'tasks' && !gap.suggestion) i.pendingTasks = gap;
-    delete i.current; delete i.draft; delete i.editingSuggestion;
+    delete i.current; delete i.draft; delete i.editingSuggestion; delete i.split;
     await advanceInterview();
   }
   async function sendMaster(source?: CvPart[]): Promise<void> {
@@ -1032,7 +1045,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
 
   if (input.kind === 'summary') {
     if (digestSkipReason(s) === null) {
-      const summary = await service('summary', () => services.summary?.(input.summaryId) ?? null, null);
+      const summary = await service<Awaited<ReturnType<NonNullable<FunnelServices['summary']>>> | null | undefined>('summary',
+        () => services.summary?.(input.summaryId) ?? null, undefined);
+      // Audit #13 (Dec 21): a failed read is not "nothing to say". Committing it would mark the report sent and later
+      // runs would skip it with its kits; the daily runner catches this and retries on the next tick (S3#7 pattern).
+      if (summary === undefined) throw new DigestReadUnavailable();
       if (summary) {
         if (summary.offers?.includes('autopilot') && !summary.weekly) s.autopilot = { status: 'off', onAtMs: null, offAtMs: null,
           consent: null, ...s.autopilot, offeredAtMs: now, offerSummaryId: input.summaryId };
@@ -1342,7 +1359,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     && await service('previewDeliveryFailed', () => services.previewDeliveryFailed!(), false)) {
     s.preview = null; showCard(); go('card'); return finish();
   }
-  if (['text', 'pdf', 'image'].includes(m.kind) && m.text.trim() && await answerConversation(m.text)) return finish();
+  // Audit #15 (Dec 21): media on the paywall is the transfer screenshot Sanad asked for; a caption such as «السلام عليكم»
+  // must not answer it as chat and drop the image — the paywall branch below routes it.
+  const paywallMedia = s.stage === 'paywall' && m.kind !== 'text';
+  if (['text', 'pdf', 'image'].includes(m.kind) && m.text.trim() && !paywallMedia && await answerConversation(m.text)) return finish();
   if (await interceptCvRequest(m.text)) return finish();
 
   switch (s.stage) {
@@ -1436,8 +1456,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     case 'paywall': {
       if (['pdf', 'image', 'voice', 'file'].includes(m.kind)) {
         s.awaiting = null;
-        if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && await paymentOffer()) await handoff('payment', copy.PAYMENT_RECEIVED);
-        else await handoff('paywall_media');
+        // Audit #15: «استلمنا صورة التحويل» only for a file that was actually stored (a failed download arrives fileless).
+        if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && await paymentOffer()) {
+          await handoff('payment', m.file ? copy.PAYMENT_RECEIVED : copy.PAYMENT_MEDIA_MISSING);
+        } else await handoff('paywall_media');
         break;
       }
       if (s.expiredAtMs != null && s.expiryNoticeAtMs == null) {

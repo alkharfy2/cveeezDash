@@ -307,6 +307,15 @@ async function main(): Promise<void> {
       assert.equal(text(receipt), copy.PAYMENT_RECEIVED); assert.deepEqual(receipt.purgeFileIds, []); noAi(f);
       const captionStop = await run(s, inbound('وقف', kind, upload), f); assert.equal(captionStop.state.stage, 'stopped'); assert.equal(captionStop.handoff, null);
     }
+    // Audit #15 (Dec 21): a greeting caption does not swallow the screenshot; a failed download never gets «استلمنا».
+    for (const caption of ['السلام عليكم', 'صباح الخير']) {
+      const f = fake({ paymentInstructions: offer }); const greeted = await run(s, inbound(caption, 'image', file('image')), f);
+      assert.equal(greeted.handoff?.reason, 'payment'); assert.equal(text(greeted), copy.PAYMENT_RECEIVED);
+    }
+    {
+      const missing = await run(s, inbound('', 'image', null), fake({ paymentInstructions: offer }));
+      assert.equal(missing.handoff?.reason, 'payment'); assert.equal(text(missing), copy.PAYMENT_MEDIA_MISSING);
+    }
     for (const kind of ['voice', 'file'] as const) assert.equal((await run(s, inbound('', kind), fake({ paymentInstructions: offer }))).handoff?.reason, 'paywall_media');
     for (const command of ['اشترك', 'ازاي ادفع', 'دفعت']) assert.ok((await run(s, inbound(command), fake())).handoff);
     const longCv = 'محاسب خبرة في الإدارة المالية ودفعت رسوم الدراسة وبشتغل على Excel. '.repeat(6);
@@ -780,8 +789,15 @@ async function main(): Promise<void> {
       const f = fake({ voice: { ok: false, error } }); const r = await run(state(stage), inbound('', 'voice', file('voice')), f);
       assert.deepEqual(f.calls.slice(0, 2).map(c => c.name), ['claimExtraction', 'transcribe']);
       assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 0);
-      assert.equal(count(f, 'releaseExtraction'), error === 'unavailable' ? 0 : 1);
+      // Audit #14 (Dec 21): every failed transcription gives the claim back (it used to keep it on «unavailable»).
+      assert.equal(count(f, 'releaseExtraction'), 1);
       assert.equal(text(r), error === 'budget_exhausted' ? copy.FREE_BUSY : copy.VOICE_FAILED);
+    }
+    {
+      // A command transcript is not CV content: the claim goes back and nothing is extracted.
+      const f = fake({ voice: { ok: true, text: 'كفاية' } }); const r = await run(state(stage), inbound('', 'voice', file('voice')), f);
+      assert.equal(count(f, 'releaseExtraction'), 1); assert.equal(count(f, 'extractCv'), 0);
+      assert.equal(r.state.stage, 'stopped');
     }
     const f = fake(); const r = await run(state(stage), inbound('', 'voice', file('voice')), f);
     assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'claimExtraction'), 1);

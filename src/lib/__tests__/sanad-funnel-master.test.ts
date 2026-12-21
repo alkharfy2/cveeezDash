@@ -283,6 +283,23 @@ async function interviewCases() {
   assert.equal(askTitle.state.master?.interview?.current?.kind, 'headline');
   const contactDraft = split.getDraft();
   assert(contactDraft.sections.contact.email && contactDraft.sections.contact.phone && !contactDraft.sections.headline);
+  {
+    // Audit #23 (Dec 21): an answer over 1,000 characters asks for two parts, spends no retry and calls no model;
+    // part one is saved and the same question waits for part two, then the interview moves on.
+    const before = split.calls.filter(c => c === 'draft-correct').length;
+    let long = await step(structuredClone(askTitle.state), inbound('محاسب '.repeat(200)), split.services);
+    assert.equal(text(long), copy.INTERVIEW_TOO_LONG);
+    assert.equal(long.state.master?.interview?.attempts, 0); assert.equal(long.state.master?.interview?.current?.kind, 'headline');
+    assert.equal(split.calls.filter(c => c === 'draft-correct').length, before);
+    long = await step(long.state, inbound('Senior Accountant'), split.services);
+    assert.equal(text(long), copy.INTERVIEW_SECOND_PART); assert.equal(long.state.master?.interview?.current?.kind, 'headline');
+    const answered = long.state.master!.interview!.answered;
+    long = await step(long.state, inbound('Financial Reporting'), split.services);
+    assert.notEqual(long.state.master?.interview?.current?.kind, 'headline');
+    assert.equal(long.state.master?.interview?.split, undefined);
+    assert.equal(long.state.master?.interview?.answered, answered, 'two parts count as one answer');
+    assert.equal(split.calls.filter(c => c === 'draft-correct').length, before + 2);
+  }
   const failure = interviewFake(); failure.failNext(2);
   r = await step(paid(), inbound('1'), failure.services);
   const prompt = r.state.master!.interview!.prompt!;
