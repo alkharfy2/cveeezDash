@@ -364,6 +364,26 @@ async function main() {
       assert.equal((await revoked.data()).reason, 'file_unavailable'); assert.equal(sendCount, beforeRevoked);
       const missing = await seedDocument(); await db.doc(`sanad_files/${missing.fileId}`).delete(); await missing.run();
       assert.equal((await missing.data()).reason, 'file_unavailable'); assert.equal(sendCount, beforeRevoked);
+      {
+        // Audit #12 (Dec 21): a lost master review PDF is recorded on the funnel and its outage retry is due now,
+        // so the tick re-renders and resends it (the funnel bounds the resends and then hands off).
+        const lostReview = await seedDocument();
+        await lostReview.conv.update({ 'state.owner': 'sanad', 'state.stage': 'cv_review',
+          'state.master': { status: 'awaiting', hash: 'synthetic-review', version: 3, editRounds: 0, failures: 0 } });
+        await lostReview.entry.update({ 'document.masterReview': { version: 3, hash: 'synthetic-review' } });
+        await db.doc(`sanad_files/${lostReview.fileId}`).delete(); await lostReview.run();
+        assert.equal((await lostReview.data()).reason, 'file_unavailable'); assert.equal(sendCount, beforeRevoked);
+        const st = (await lostReview.conv.get()).data()!.state;
+        assert.equal(st.master.deliveryLost.count, 1); assert.equal(st.master.deliveryLost.hash, 'synthetic-review');
+        assert.equal(st.outageRetry.kind, 'master'); assert.equal(typeof st.outageRetry.dueAtMs, 'number');
+        // A different (older) review version is not this master's loss.
+        const stale = await seedDocument();
+        await stale.conv.update({ 'state.owner': 'sanad', 'state.stage': 'cv_review',
+          'state.master': { status: 'awaiting', hash: 'synthetic-newer', version: 4, editRounds: 0, failures: 0 } });
+        await stale.entry.update({ 'document.masterReview': { version: 3, hash: 'synthetic-review' } });
+        await db.doc(`sanad_files/${stale.fileId}`).delete(); await stale.run();
+        assert.equal((await stale.conv.get()).data()!.state.master.deliveryLost, undefined);
+      }
       const ambiguous = await seedDocument(); sendError = new Error('fake timeout'); await ambiguous.run(); sendError = null;
       assert.equal((await ambiguous.data()).status, 'needs_review'); const afterAmbiguous = sendCount;
       await ambiguous.run(); assert.equal(sendCount, afterAmbiguous);

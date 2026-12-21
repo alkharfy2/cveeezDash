@@ -50,6 +50,8 @@ export const FUNNEL_LIMITS = {
   /** Owner 5-أ: an outage while building a subscriber's CV is retried every 2 minutes, 3 times, before a hand-off. */
   outageRetryDelayMs: 120_000,
   outageRetries: 3,
+  /** Audit #12: a master review PDF lost before sending is re-rendered and resent this many times. */
+  masterDeliveryResends: 2,
   /** Audit Dec 21: a pending STOP/erasure confirmation expires (a «1» days later must not erase). */
   controlConfirmTtlMs: 24 * 3_600_000,
   previewItems: 3,
@@ -271,6 +273,8 @@ export interface FunnelState {
     pendingAdd?: AddGuideSection;
     pendingDuties?: { text: string; choices: DutyChoice[] };
     contactChecked?: boolean;
+    /** Audit #12: the review PDF was lost before transport (dispatch cancelled it); resent at most twice, then handed off. */
+    deliveryLost?: { hash: string; version: number; count: number; atMs: number };
     interviewDone?: boolean;
     interview?: { startedAtMs: number; freshGrad?: boolean; offered: string[]; asked: number; answered: number; skipped: number;
       suggestionsAccepted: number; endedEarly: boolean; reminderSent?: boolean; attempts: number;

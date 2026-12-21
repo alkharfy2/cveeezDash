@@ -1065,6 +1065,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const runnable = s.owner === 'sanad' && entitled() && !!s.consent && s.stage !== 'stopped' && s.stage !== 'erased'
       && (due.kind === 'master' ? s.stage === 'cv_review' && !!s.master : s.stage === 'collecting' && s.cvParts.length > 0);
     if (!runnable) { s.outageRetry = null; return finish(); }
+    // Audit #12: the review PDF was lost before sending (gateway dispatch). Re-render and resend up to twice; a third
+    // loss goes to the team instead of «النسخة الجديدة في الطريق» forever.
+    const lost = due.kind === 'master' ? s.master?.deliveryLost : undefined;
+    if (lost && lost.hash === s.master?.hash && lost.count > FUNNEL_LIMITS.masterDeliveryResends) {
+      s.outageRetry = null; delete s.master!.deliveryLost;
+      event('master_failed', { error: 'delivery_lost' }); await handoff('extraction_failed'); return finish();
+    }
     if (due.kind === 'master') await sendMaster(); else await runExtraction(!!due.replacement);
     const failed = !!result.handoff || result.events.some(e => ['master_failed', 'extraction_failed'].includes(e.name));
     event('outage_retry_result', { kind: due.kind, attempt: due.attempt, ok: !failed });

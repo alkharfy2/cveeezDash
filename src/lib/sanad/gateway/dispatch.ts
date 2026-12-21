@@ -91,6 +91,24 @@ function commitProactiveTurn(daily: DocumentData | null | undefined, entry: Sana
 }
 
 /** No transport is retried after it has possibly been called. Only queued entries can be claimed. */
+
+/** Audit #12 (Dec 21): a master review PDF that vanished before transport was cancelled silently — no offer was
+ * recorded, «1» got «النسخة الجديدة في الطريق» forever and the reminders skipped it. Record the loss and schedule the
+ * funnel's outage retry now; the retry re-renders and resends (bounded by FUNNEL_LIMITS.masterDeliveryResends), then
+ * hands off. Only for the master still on offer, while Sanad owns the review. */
+async function masterDeliveryLost(db: Firestore, convId: string, review: { version: number; hash: string }, nowMs: number): Promise<void> {
+  const ref = db.collection('sanad_conversations').doc(convId);
+  try {
+    await db.runTransaction(async tx => {
+      const st = (await tx.get(ref)).data()?.state as FunnelState | undefined, m = st?.master;
+      if (!st || !m || m.hash !== review.hash || m.version !== review.version || st.owner !== 'sanad' || st.stage !== 'cv_review') return;
+      const count = (m.deliveryLost?.hash === review.hash ? m.deliveryLost.count : 0) + 1;
+      tx.update(ref, { 'state.master.deliveryLost': { hash: review.hash, version: review.version, count, atMs: nowMs },
+        'state.outageRetry': { kind: 'master', attempt: count, dueAtMs: nowMs } });
+    });
+  } catch { sanadLog.warn('gateway-dispatch', 'master delivery loss not recorded', { convId }); }
+}
+
 export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOptions = {}) {
   const { db } = deps, env = deps.env ?? process.env;
   const counts = { sent: 0, dryRun: 0, cancelled: 0, denied: 0, failed: 0, needsReview: 0, held: 0, mirrored: 0 };
@@ -393,7 +411,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             if (reason) {
               releaseReservation();
               if (reason !== 'kit_unavailable' && digestRef && digest?.status === 'built' && digest.deliveredAtMs === undefined) tx.update(digestRef, { status: 'skipped', reason });
-              tx.update(refFor(entry), { status: 'cancelled', reason, lease: null }); return { cancelled: true };
+              tx.update(refFor(entry), { status: 'cancelled', reason, lease: null }); return { cancelled: true, reason };
             }
             const haltedUntilMs = sanadHealthUntil(health);
             if (haltedUntilMs > deps.now()) {
@@ -451,7 +469,12 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             return { conversation: conversation!, dryRun: runtime.dryRun,
               providerHold: (health?.haltedUntilMs ?? 0) > deps.now() && haltedUntilMs !== health?.haltedUntilMs };
           });
-          if (result && 'cancelled' in result) counts.cancelled++;
+          if (result && 'cancelled' in result) {
+            counts.cancelled++;
+            if ('reason' in result && result.reason === 'file_unavailable' && entry.document?.masterReview) {
+              await masterDeliveryLost(db, entry.convId, entry.document.masterReview, deps.now());
+            }
+          }
           if (result && 'held' in result) held = true;
           return result?.conversation ? { conversation: result.conversation, dryRun: result.dryRun, providerHold: result.providerHold } : null;
         }
@@ -514,7 +537,10 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                 const file = blobStore && typeof subjectId === 'string'
                   ? await readFileForSubject({ db, store: blobStore }, entry.document.fileId, subjectId) : null;
                 if (!file || file.contentType !== 'application/pdf') {
-                  if (await finish(entry, owner, { status: 'cancelled', reason: 'file_unavailable' })) counts.cancelled++;
+                  if (await finish(entry, owner, { status: 'cancelled', reason: 'file_unavailable' })) {
+                    counts.cancelled++;
+                    if (entry.document.masterReview) await masterDeliveryLost(db, entry.convId, entry.document.masterReview, deps.now());
+                  }
                   return false;
                 }
                 filePayload.data = Buffer.from(file.bytes).toString('base64');
@@ -623,7 +649,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           }
           if (review && funnel?.state?.master?.hash === review.hash && funnel.state.master.version === review.version) {
             tx.update(funnelRef, { 'state.master.offered': { ...review, sentAtMs: deps.now(),
-              ...(providerMessageId ? { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) } });
+              ...(providerMessageId ? { messageRef: gatewayMessageRef(entry.session, providerMessageId, env) } : {}) },
+              ...(funnel.state.master.deliveryLost ? { 'state.master.deliveryLost': FieldValue.delete() } : {}) });
           }
           if (funnel?.state && (entry.kind === 'reply' || entry.masterReminderId)) {
             const proof = questionDispatchPatch(funnel.state, entry.turnKey, entry.index, deps.now(),

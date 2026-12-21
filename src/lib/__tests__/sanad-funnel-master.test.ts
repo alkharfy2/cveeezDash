@@ -759,6 +759,22 @@ async function main() {
     assert.equal(tick.replies.length, 0); assert.equal(f.calls.filter(x => x === 'build').length, 2);
   }
   {
+    // Audit #12 (Dec 21): dispatch lost the review PDF (file_unavailable) and scheduled a retry: the tick re-renders and
+    // resends; once the resends are used up, the next loss hands off instead of «النسخة الجديدة في الطريق» forever.
+    const f = fake(); let t = await step(paid(), inbound('1'), f.services);
+    assert.equal(t.replies.filter(x => x.kind === 'document').length, 1);
+    const builds = f.calls.filter(x => x === 'build').length, m = t.state.master!;
+    const lost = (count: number) => { const st = structuredClone(t.state);
+      st.master!.deliveryLost = { hash: m.hash!, version: m.version!, count, atMs: clock };
+      st.outageRetry = { kind: 'master', attempt: count, dueAtMs: clock }; return st; };
+    const resent = await step(lost(1), { kind: 'retry_due', retryId: 'lost1', atMs: clock + 1 }, f.services);
+    assert.equal(resent.replies.filter(x => x.kind === 'document').length, 1); assert.equal(resent.handoff, null);
+    assert.equal(f.calls.filter(x => x === 'build').length, builds + 1); assert.equal(resent.state.outageRetry, null);
+    const gaveUp = await step(lost(FUNNEL_LIMITS.masterDeliveryResends + 1), { kind: 'retry_due', retryId: 'lost3', atMs: clock + 1 }, f.services);
+    assert.equal(gaveUp.handoff?.reason, 'extraction_failed'); assert.equal(f.calls.filter(x => x === 'build').length, builds + 1);
+    assert.equal(gaveUp.state.outageRetry, null); assert.equal(gaveUp.state.master?.deliveryLost, undefined);
+  }
+  {
     // A staff take-over or STOP drops the pending retry; free customers keep FREE/BUSY wording (no retry).
     const f = fake(); f.builds.push({ ok: false, error: 'unavailable' });
     const t = await step(paid(), inbound('1'), f.services); const held = structuredClone(t.state); held.owner = 'human';
