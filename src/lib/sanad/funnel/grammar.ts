@@ -319,9 +319,10 @@ export function menuLabelChoice(text: string, labels: readonly (readonly string[
   return matches.length === 1 ? matches[0] : null;
 }
 // «موافق» and «1» typed together (one message, two lines) is still one answer to the consent question
-// (campaign 2026-12-21: «موافق\n1» fell through to unknown and the second unknown paged a human).
-const yes = list('موافق · موافقه · اوافق · انا موافق · موافق جدا · نعم · ايوه · ايوا · اه · ايوه موافق · اه موافق · تمام موافق · ok · okay · yes · agree · i agree · 1 · 1 موافق · موافق 1 · موافقه 1 · 1 موافقه · انا موافق 1 · موافق موافق · نعم موافق · موافق تمام');
-const no = list('2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق · مش موافق 2');
+// (campaign 2026-12-21: «موافق\n1» fell through to unknown and the second unknown paged a human; the typo «موفق»
+// sent twice did the same).
+const yes = list('موافق · موافقه · اوافق · انا موافق · موافق جدا · نعم · ايوه · ايوا · اه · ايوه موافق · اه موافق · تمام موافق · ok · okay · yes · agree · i agree · 1 · 1 موافق · موافق 1 · موافقه 1 · 1 موافقه · انا موافق 1 · موافق موافق · نعم موافق · موافق تمام · موفق · انا موفق · موفقه');
+const no = list('2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق · مش موافق 2 · مش موفق');
 export function yesNo(text: string): 'yes' | 'no' | null {
   if (negativeMarker.test(text)) return null;
   return approvalCore(text) !== null && exact(text, yes) ? 'yes' : exact(text, no) ? 'no' : null;

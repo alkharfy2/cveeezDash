@@ -242,6 +242,7 @@ async function main(): Promise<void> {
   assert.equal(yesNo('موافق يا فندم لو سمحت please'), 'yes');
   assert.equal(yesNo('موافق\n1'), 'yes'); assert.equal(yesNo('1\nموافق'), 'yes'); assert.equal(yesNo('مش موافق\n2'), 'no');
   assert.equal(yesNo('مش فاهم'), null); assert.equal(yesNo('ممكن توضيح اكتر'), null);
+  assert.equal(yesNo('موفق'), 'yes'); assert.equal(yesNo('مش موفق'), 'no');
   assert.equal(yesNo('موافق\n2'), null); assert.equal(yesNo('1\nمش موافق'), null);
   for (const q of ['ممكن توضيح اكتر', 'تفاصيل اكثر', 'مش فاهم', 'وضحلي', 'ممكن تفاصيل']) {
     assert.equal(consentClarification(q), true, q); assert.equal(privacyRequest(q, true), false, q);
