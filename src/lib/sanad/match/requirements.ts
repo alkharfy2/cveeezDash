@@ -43,6 +43,19 @@ function employerMatches(a: string, b: string): boolean {
     && ` ${long} `.includes(` ${short} `);
 }
 
+const INTERN_TITLE_RE = / (?:intern|interns|internship|trainee|traineeship|متدرب|متدربين) /u;
+// Workplace cities only, never markets: «Call Center Agent – Saudi Account» or «US Account» is an Egyptian job.
+const TITLE_ABROAD_RE = / (?:miami|florida|toronto|vancouver|berlin|munich|amsterdam|new york|los angeles|chicago) /u;
+const SENTENCE_START_RE = /^\W*(?:we\s*(?:'|’)?\s*re |we are |are you |looking for |join our |join us |mastery of |proficiency in )/iu;
+const titleWords = (title: string) => ` ${normalizeText(title).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+export const titleNamesAbroad = (title: string): boolean => TITLE_ABROAD_RE.test(titleWords(title));
+export const isInternshipTitle = (title: string): boolean => INTERN_TITLE_RE.test(titleWords(title));
+/** A sentence from the post body carried into the title field by a source. */
+export function titleIsSentence(title: string): boolean {
+  const t = title.trim();
+  return SENTENCE_START_RE.test(`${t} `) || t.split(/\s+/).filter(Boolean).length > 16;
+}
+
 export function evaluateRequirements(
   profile: SanadMatchProfile, job: SanadMatchJob, { nowMs, policy, holidays }: MatchContext,
 ): RequirementsResult {
@@ -62,13 +75,23 @@ export function evaluateRequirements(
   add('role', roleIndex < 0 ? 'fail' : 'pass', job.roleId === null ? 'role_unclassified'
     : roleIndex < 0 ? 'role_mismatch' : roleIndex === 0 ? 'role_primary' : 'role_secondary');
 
+  // Campaign 2026-12-21 (preview quality): a job-post sentence stored as the title («We're looking for a creative…»,
+  // «Mastery of professional graphic design…») is not a usable vacancy title; an internship is never offered to
+  // someone with five or more years of experience («Administrative Assistant Intern» shown to 17–20-year candidates).
+  if (titleIsSentence(job.title)) add('title', 'fail', 'title_is_sentence');
+  if (profile.years !== null && profile.years >= 5 && isInternshipTitle(job.title)) {
+    add('seniority', 'fail', 'internship_for_experienced');
+  }
+
   if (job.specializations.length) {
     // Each kind the title names (a language, a stack) needs one of its ids: «German Speaking Java Developer» = both.
     const matched = hasSpecializations(job.specializations, profile.skills);
     add('specialization', matched ? 'pass' : 'fail', matched ? 'specialization_match' : 'specialization_missing');
   }
 
-  if (job.place.nonEgypt) add('location', 'fail', 'location_abroad');
+  // Campaign 2026-12-21: «Account Executive-Miami/South Florida» was stored with the source's Egyptian city and shown
+  // to an Alexandria customer. A foreign workplace named in the title wins over the source's location.
+  if (job.place.nonEgypt || titleNamesAbroad(job.title)) add('location', 'fail', 'location_abroad');
   else if (job.place.conflict) add('location', 'fail', 'location_conflict');
   else if (job.place.governorate === null && job.place.metro === null) add('location', 'unknown', 'location_unknown');
   else if (profile.city.governorate === null && profile.city.metro === null) {

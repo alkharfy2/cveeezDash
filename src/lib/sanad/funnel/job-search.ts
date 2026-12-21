@@ -3,6 +3,7 @@ import { judgeFreshness } from '../jobs/dates';
 import { placeMatches, resolvePlace } from '../jobs/places';
 import { classifyRole, phraseMatcher, SANAD_ROLES, stripContacts, type SanadTrack } from '../jobs/roles';
 import type { SanadMatchJob } from '../match/types';
+import { titleIsSentence, titleNamesAbroad } from '../match/requirements';
 import type { JobSearch } from './types';
 
 // People often reply with a field, while the vacancy classifier expects a job title.
@@ -57,7 +58,9 @@ export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: numbe
   const broad = !field.roleId || ['acc_general', 'sales_rep', 'cs_agent', 'mkt_general'].includes(field.roleId);
   const exact = (job: SanadMatchJob) => Number(job.roleId === field.roleId);
   const local = (job: SanadMatchJob) => Number(!!place.governorate && job.place.governorate === place.governorate);
+  // Same title guards as the CV preview (campaign 2026-12-21): no post sentence as a title, no foreign city in it.
   return jobs.filter(job => job.eligible && job.track === field.track && (broad || job.roleId === field.roleId)
+    && !titleIsSentence(job.title) && !titleNamesAbroad(job.title)
     && placeMatches(place, { ...job.place, matched: [] })
     && !judgeFreshness(job.earliestMs, nowMs, holidays, job.validThroughMs).expired)
     .sort((a, b) => exact(b) - exact(a) || local(b) - local(a) || b.earliestMs! - a.earliestMs! || a.vacancyId.localeCompare(b.vacancyId));

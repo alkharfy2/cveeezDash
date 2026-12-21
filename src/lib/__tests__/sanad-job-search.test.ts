@@ -29,6 +29,9 @@ const jobs = [
   job('commute', { governorate: 'giza' }),
   job('older', { earliestMs: now - 2 * hour }),
   job('newer', {}),
+  // Campaign 2026-12-21 title guards: a foreign city in the title, a post sentence as the title.
+  job('miami', { title: 'Accountant - Miami/South Florida' }),
+  job('sentence', { title: 'We are looking for an accountant محاسب to join our growing team' }),
 ];
 function matches(input: string) {
   const { field, place } = searchChoices(input);
