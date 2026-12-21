@@ -241,7 +241,8 @@ export interface ConsentSnapshot {
 export interface FunnelState {
   version: typeof FUNNEL_STATE_VERSION;
   stage: FunnelStage;
-  jobSearch?: (Partial<JobSearch> & { offeredFor?: SanadTrack }) | null;
+  /** Scope is the current directory lookup only. Never a CV, application or messaging grant. */
+  jobSearch?: (Partial<JobSearch> & { offeredFor?: SanadTrack; noticeAtMs?: number }) | null;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
   owner: 'sanad' | 'human';
   /** Staff simulator: only built-in CV fixture extraction is public; files are refused. */
@@ -308,7 +309,9 @@ export type FunnelInput =
   | { kind: 'digest_delayed'; digestId: string; atMs: number }
   /** Phase C: the customer just finished the Gmail OAuth flow (callback). A reply to their own action. */
   | { kind: 'gmail_connected'; email: string; atMs: number }
-  | { kind: 'inbound'; message: InboundMessage; /** Transport says the chat started from a CVeeez ad. */ adLead: boolean }
+  | { kind: 'inbound'; message: InboundMessage; /** Transport says the chat started from a CVeeez ad. */ adLead: boolean;
+      /** Contextual objection already fenced at gateway intake, even if the worker has since advanced. */
+      searchWithdrawal?: boolean }
   /** G1 «تفعيل سند» (in Phase F: the simulator's staff button). Idempotent on `activationId`. */
   | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null }
   | { kind: 'expired'; atMs: number }

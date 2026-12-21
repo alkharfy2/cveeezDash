@@ -27,6 +27,13 @@ export const outsideCurrentFields = phraseMatcher([
   'doctor', 'dentist', 'pharmacist', 'nurse', 'lawyer', 'teacher', 'driver', 'chef', 'waiter', 'security guard',
 ]);
 
+/** Recognise an opening self-description without routing ads or questions as candidates. */
+export function startsWithJobDetails(input: string): boolean {
+  if (/[?؟]|(?:^|\s)(?:مطلوب|مطلوبه|نبحث|نعلن|للعمل|للتقديم|hiring|wanted)(?=\s|$)/iu.test(normalizeText(input))) return false;
+  const { field, place } = searchChoices(input);
+  return !!(field || outsideCurrentFields(input)) && (!!place || /(?:^|\s)(?:انا|مجالي|خبرتي|شغال|شغاله|خبره)(?:\s|$)/u.test(normalizeText(input)));
+}
+
 export function searchChoices(input: string): Partial<JobSearch> {
   const text = stripContacts(input);
   const title = normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ')

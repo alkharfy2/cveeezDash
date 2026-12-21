@@ -16,6 +16,16 @@ export const ASK_JOB_FIELD = 'بتدوّر على شغل في مجال إيه؟ 
 export const JOB_SEARCH_HELP = 'اكتبلي المجال والمدينة في رسالة، زي «محاسب من الجيزة».';
 export const JOB_SEARCH_CONTINUE = 'تحب أراجع خبرتك وأدوّرلك على فرص أدق؟ ابعت «كمّل».';
 export const JOB_SEARCH_DONE = 'تمام، بالتوفيق لحضرتك 🙏';
+export const SEARCH_PRIVACY = [
+  'بإرسالك بياناتك، إنت موافق نستخدمها لترشيح وظايف ليك بس.',
+  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية.',
+  'لو مش موافق، اكتب «مش موافق» وهنسجّل طلب مسح بياناتك.',
+].join('\n');
+export const EARLY_FILE_NOTICE = [
+  'بإرسالك الملف، إنت موافق نستخدمه للبحث عن شغل ليك بس.',
+  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية.',
+  'اكتب «موافق» لتحليل الـCV بالذكاء الاصطناعي واستلام فرص على واتساب، أو «مش موافق» لتسجيل طلب مسح بياناتك.',
+].join('\n');
 export function jobSuggestionsAr(items: JobSuggestion[] | null): string {
   const lines = items?.slice(0, FUNNEL_LIMITS.previewItems).map((item, i) =>
     `${i + 1}. ${[item.titleAr, item.employerAr, item.placeAr].filter(Boolean).join(' — ')}`);

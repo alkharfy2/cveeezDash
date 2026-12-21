@@ -682,7 +682,7 @@ async function main(): Promise<void> {
       assert.equal(r.state.stage, typed.state.stage === 'job_search' ? 'consent' : typed.state.stage, entry);
       assert.equal(r.handoff?.reason, typed.handoff?.reason, entry); noAi(f);
       if (r.state.stage === 'consent') {
-        assert.equal(text(r), copy.CONSENT_NOTICE);
+        assert.equal(text(r), copy.EARLY_FILE_NOTICE);
         assert.deepEqual(r.state.cvParts.map(p => p.fileId), [upload.fileId]); assert.deepEqual(r.purgeFileIds, []);
       } else {
         assert.deepEqual(r.replies, typed.replies, entry);
@@ -834,6 +834,14 @@ async function main(): Promise<void> {
   sanadLog.info('test', 'F1/F2/F7/F8/F9/F13/F14/F15 engine regressions passed');
   const initial = initialFunnelState({ nowMs: 0 });
   assert.equal(initial.stage, 'new'); assert.equal(initial.owner, 'sanad'); assert.equal(initial.startedAtMs, 0);
+  for (const type of ['pdf', 'image'] as const) {
+    const f = fake(); const upload = file(type);
+    const early = await run(initial, inbound('بدور على شغل', type, upload), f);
+    assert.equal(text(early), copy.EARLY_FILE_NOTICE);
+    assert.equal(early.state.consent, null); assert.equal(early.state.processingNotice?.version, 'consent-v3-file');
+    const objection = await run(early.state, inbound('مش موافق'), f);
+    assert.ok(objection.erase); assert.deepEqual(objection.purgeFileIds, [upload.fileId]); noAi(f);
+  }
   {
     const f = fake(); const pdf = file('pdf');
     let r = await run(initial, inbound('', 'pdf', pdf), f);
@@ -891,27 +899,43 @@ async function main(): Promise<void> {
     assert.deepEqual(opening.events.map(e => e.name), ['started', 'routed_job']);
     assert.equal(opening.state.processingNotice, undefined);
     const field = await run(opening.state, inbound('محاسب'), f);
-    assert.equal(text(field), copy.ASK_JOB_PLACE);
+    const privacy = copy.SEARCH_PRIVACY + '\n\n';
+    assert.equal(text(field), privacy + copy.ASK_JOB_PLACE);
     const place = await run(opening.state, inbound('من الجيزة'), f);
-    assert.equal(text(place), copy.ASK_JOB_FIELD);
+    assert.equal(text(place), privacy + copy.ASK_JOB_FIELD);
     assert.equal(count(f, 'suggestJobs'), 0);
-    for (const result of [
+    const searches = [
       await run(field.state, inbound('الجيزة'), f),
       await run(place.state, inbound('محاسب'), f),
       await run(opening.state, inbound('محاسب من الجيزة'), f),
       await run(initial, inbound('بدور على شغل محاسب في الجيزة'), f),
-    ]) {
-      assert.deepEqual(result.state.jobSearch, { offeredFor: 'accounting' });
+      await run(initial, inbound('أنا محاسب من الجيزة وخبرتي ٣ سنين'), f),
+    ];
+    for (const [index, result] of searches.entries()) {
+      assert.equal(result.state.jobSearch?.offeredFor, 'accounting');
+      assert.ok(result.state.jobSearch?.noticeAtMs);
       assert.equal(result.state.preview, null); assert.equal(result.state.profile, null);
       assert.equal(result.state.consent, null); assert.deepEqual(result.consents, []);
-      assert.equal(text(result), copy.jobSuggestionsAr(preview.items));
+      assert.equal(text(result), (index < 2 ? '' : privacy) + copy.jobSuggestionsAr(preview.items));
       assert(!text(result).includes('https')); assert(!text(result).includes(copy.CONSENT_NOTICE));
     }
-    assert.equal(count(f, 'suggestJobs'), 4);
+    assert.equal(count(f, 'suggestJobs'), 5);
     for (const call of f.calls) assert.deepEqual(call.args, [{ field: { track: 'accounting', roleId: 'acc_general' },
       place: { governorate: 'giza', metro: 'greater_cairo' } }]);
     const erased = await run(field.state, inbound('امسح بياناتي'), f);
     assert.equal(erased.state.jobSearch, null); assert(erased.erase);
+    for (const answer of ['مش موافق', 'مش موافقة', 'أنا مش موافق', 'غير موافق', 'مش موافق على استخدام بياناتي']) {
+      const withdrawn = await run(searches[4].state, inbound(answer), f);
+      assert.equal(withdrawn.erase, true, answer); assert.equal(withdrawn.state.stage, 'erased');
+      assert.equal(withdrawn.state.jobSearch, null); assert.equal(text(withdrawn), copy.ERASED);
+    }
+    for (const answer of ['مش موافق؟', 'مش موافق على السعر', 'لا', '٢', 'مش دلوقتي']) {
+      assert.ok(!(await run(field.state, inbound(answer), f)).erase, answer);
+    }
+    assert.ok(!(await run(opening.state, inbound('مش موافق'), f)).erase);
+    for (const ad of ['مطلوب محاسب في الجيزة', 'محاسب في الجيزة؟']) {
+      assert.equal((await run(initial, inbound(ad), f)).state.stage, 'routing');
+    }
     const fileTurn = await run(place.state, inbound('', 'pdf', file('pdf')), f);
     assert.equal(text(fileTurn), copy.CONSENT_NOTICE); assert.equal(fileTurn.state.cvParts.length, 1);
     f.services.suggestJobs = async () => [];
@@ -1119,7 +1143,8 @@ async function main(): Promise<void> {
     const start = await run(initial, inbound('بدوّر على شغل'), f);
     const nurse = await run(start.state, inbound('ممرضة من طنطا'), f);
     assert.equal(nurse.handoff?.reason, 'no_track');
-    assert.equal(text(nurse), copy.talentReferralAr('cv'));
+    assert.equal(text(nurse), copy.SEARCH_PRIVACY + '\n\n' + copy.talentReferralAr('cv'));
+    assert.ok((await run(nurse.state, inbound('مش موافق'), f)).erase);
     assert.equal(nurse.state.consent, null); noAi(f);
     const supported = await run(start.state, inbound('مبيعات في القاهرة'), f);
     assert(!text(supported).includes(copy.TALENT_LINK));

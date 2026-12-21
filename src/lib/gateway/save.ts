@@ -14,7 +14,7 @@ import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 //  - atomic dedup via docRef.create() (not exists()+set())
 //  - Firestore Timestamps + set-once firstMessageAt via a transaction
 import { randomUUID } from 'node:crypto';
-import { isStopRequest, isErasureRequest, gmailDisconnectRequest } from '@/lib/sanad/funnel/grammar';
+import { isStopRequest, isErasureRequest, searchObjection, withdrawSearch, gmailDisconnectRequest } from '@/lib/sanad/funnel/grammar';
 import { recordProtectedInbound } from './retention';
 import { conversationIdFor } from '@/lib/sanad/funnel/ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '@/lib/sanad/storage/files';
@@ -311,7 +311,7 @@ export async function saveGatewayInboundMessage(
   // at once, and only the engine's erasure turn rotates it and schedules the purge). HMAC only: no read.
   let inboundId: string | null = null;
   if (gate.routing !== 'off') inboundId = gatewayInboundId(session, p.id);
-  else if (isErasureRequest(text) || isStopRequest(text) || gmailDisconnectRequest(text)) {
+  else if (isErasureRequest(text) || searchObjection(text) || isStopRequest(text) || gmailDisconnectRequest(text)) {
     try { inboundId = gatewayInboundId(session, p.id); } catch { /* no pepper: suppression only, no work */ }
   }
   const workId = inboundId ? gatewayWorkId(inboundId) : null;
@@ -329,14 +329,19 @@ export async function saveGatewayInboundMessage(
     if (msgSnap.exists) return { duplicate: true, owned: false, protected: false, control: null, hasWork: false } as const;
     const aliases = !convSnap.exists && gate.routing === 'live'
       ? await Promise.all(aliasRefs.map(ref => tx.get(ref))) : [];
+    const kind = gatewayInboundKind(messageType, mediaMime);
     const field = !convSnap.exists ? decideNewConversationOwner({
       gate, aliasKnown: aliases.some(snap => snap.exists), adLead: adContext != null,
-      firstKind: messageType === 'text' ? 'text' : 'media', firstText: text, messageAtMs: tsMs, nowMs: now.toMillis(),
+      firstKind: kind === 'text' || kind === 'pdf' || kind === 'image' ? kind : 'media',
+      firstText: text, messageAtMs: tsMs, nowMs: now.toMillis(),
     }) : null;
     const existing = convSnap.data()?.sanad as GatewaySanadField | undefined;
     const owned = (existing ?? field)?.owner === 'sanad';
+    const notice = existing?.searchNoticeAtMs;
+    const erase = isErasureRequest(text) || (messageType === 'text' && notice != null
+      && (existing?.lastStaffMessageAtMs ?? -1) < notice && withdrawSearch(text, notice, tsMs));
     const control: 'stop' | 'erasure' | 'gmail_disconnect' | null = convSnap.exists && existing?.protected === true
-      ? isErasureRequest(text) ? 'erasure' : isStopRequest(text) ? 'stop'
+      ? erase ? 'erasure' : isStopRequest(text) ? 'stop'
         : gmailDisconnectRequest(text) ? 'gmail_disconnect' : null : null;
     const replyTo = p.replyTo as { id?: unknown } | null | undefined;
     let quotedRef: string | undefined;
@@ -377,8 +382,8 @@ export async function saveGatewayInboundMessage(
     const inputSeq = seq === null ? {} : { sanadInputSeq: seq };
     if (seq !== null && workRef && inboundId) tx.set(workRef, { ...buildGatewayWorkItem({
       session, gatewayConversationId: conversationId, messageDocId: dedupKey, inboundId,
-      atMs: tsMs, kind: gatewayInboundKind(messageType, mediaMime),
-      control: isErasureRequest(text) ? 'erasure' : isStopRequest(text) ? 'stop'
+      atMs: tsMs, kind,
+      control: erase ? 'erasure' : isStopRequest(text) ? 'stop'
         : gmailDisconnectRequest(text) ? 'gmail_disconnect' : null,
       ...(quotedRef ? { quotedRef } : {}),
     }, now.toMillis()), seq });

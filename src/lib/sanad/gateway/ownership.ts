@@ -11,6 +11,7 @@ export interface GatewaySanadField {
   sinceMs: number; seq: number; protected: boolean; lastSendTextHash?: string; lastSendAtMs?: number;
   convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number; freshStartAtMs?: number;
   stopInboundAtMs?: number; erasureInboundAtMs?: number; erasureInputSeq?: number;
+  searchNoticeAtMs?: number | null;
   handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' | 'routed'; route?: 'moderator' | 'sales_ai' | 'queue' };
 }
 /** Fresh consent must be newer than both gateway erasure clocks. */
@@ -24,7 +25,7 @@ export function isSanadExcluded(conv: { sanad?: unknown } | null | undefined): b
   return sanad?.owner === 'sanad' || sanad?.stopped === true || sanad?.stage === 'erased' || gatewayErasureActive(sanad);
 }
 export function decideNewConversationOwner(input: {
-  gate: SanadGatewayGate; aliasKnown: boolean; adLead: boolean; firstKind: 'text' | 'media';
+  gate: SanadGatewayGate; aliasKnown: boolean; adLead: boolean; firstKind: 'text' | 'media' | 'pdf' | 'image';
   firstText: string; messageAtMs: number; nowMs: number;
 }): GatewaySanadField | null {
   const { gate, aliasKnown, adLead, firstKind, firstText, messageAtMs, nowMs } = input;
@@ -33,11 +34,11 @@ export function decideNewConversationOwner(input: {
     owner: 'human', reason, ...(detail ? { detail } : {}), decidedBy: 'system', sinceMs: nowMs, seq: 1, protected: false,
   });
   // Owner Dec 12 2026 (1-ب): a click-to-WhatsApp ad on a Sanad number is a fresh job-search intent, so it goes to Sanad
-  // even if the number chatted with us before. A file or CV/price wording as the first message still goes to sales.
+  // even if the number chatted with us before. A file only enters Sanad with a clear job-search caption.
   if (aliasKnown && !adLead) return human('inventory_known');
   if (gate.goLiveAtMs !== null && messageAtMs < gate.goLiveAtMs) return human('before_go_live');
-  if (firstKind === 'media') return human('media_first');
   const intent = routingIntent(firstText);
+  if (firstKind === 'media' || (firstKind !== 'text' && intent !== 'job')) return human('media_first');
   if (intent && ['cv', 'no_cv', 'price', 'both', 'mixed'].includes(intent)) return human('cv_first_message', intent);
   return { owner: 'sanad', reason: 'new_after_go_live', ...(adLead ? { detail: 'ad_lead' } : {}), decidedBy: 'system',
     sinceMs: nowMs, protectionStartedAtMs: nowMs, seq: 1, protected: true };

@@ -88,6 +88,11 @@ async function main() {
     });
   }
   assert.equal(decideNewConversationOwner({ ...base, firstText: 'بدور على شغل' })?.owner, 'sanad');
+  for (const firstKind of ['image', 'pdf'] as const) {
+    assert.equal(decideNewConversationOwner({ ...base, firstKind, firstText: 'بدور على شغل' })?.owner, 'sanad');
+    assert.equal(decideNewConversationOwner({ ...base, firstKind, firstText: '' })?.owner, 'human');
+    assert.equal(decideNewConversationOwner({ ...base, firstKind, firstText: 'عايز اعمل cv' })?.owner, 'human');
+  }
   // Owner Dec 12 (1-ب): an ad lead goes to Sanad, even when the number chatted with us before.
   for (const aliasKnown of [false, true])
     assert.deepEqual(decideNewConversationOwner({ ...base, adLead: true, aliasKnown }), { ...sanad, detail: 'ad_lead' });
