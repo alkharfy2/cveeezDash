@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { printedFieldText } from '../sanad/cv/selection-to-cv';
+import { groupSkills, SKILL_GROUP_LABELS } from '../sanad/cv/skill-groups';
 import { ProfileSchema } from '../cv-v2/schema/profile';
 import { DocumentSchema } from '../cv-v2/schema/document';
 import { masterToCvV2, maxPagesFor, printedFields, MASTER_PRESET } from '../sanad/cv/render-master';
@@ -57,7 +58,13 @@ async function main() {
         (master.sections.contact.links.length - (linkedin ? 1 : 0) ? 1 : 0) + 2 + (master.sections.courses.length ? 1 : 0));
       assert(!document.blocks.some(b => b.type === 'skills'), 'no pill skills block');
       const skills = document.blocks.find(b => b.id === 'master-skills')!;
-      assert.equal(skills.customContent?.[lang], master.sections.skills.map(id => master.clauses.find(c => c.id === id)!.text).join(lang === 'ar' ? '، ' : ', '));
+      // Owner 4-أ: labelled groups (programs / technical / soft) when the skills span more than one group.
+      const sep = lang === 'ar' ? '، ' : ', ', skillText = (id: string) => master.clauses.find(c => c.id === id)!.text;
+      const groups = groupSkills(master.sections.skills.map(id => ({ id, text: skillText(id) })));
+      assert.equal(skills.customContent?.[lang], groups.length > 1
+        ? groups.map(g => `${SKILL_GROUP_LABELS[g.kind][lang]} ${g.ids.map(skillText).join(sep)}`).join('\n')
+        : master.sections.skills.map(skillText).join(sep));
+      assert.deepEqual(groups.flatMap(g => g.ids).sort(), [...master.sections.skills].sort(), 'every skill printed once');
       assert(document.blocks.some(b => b.type === 'education'), 'mixed education keeps the standard item layout');
       const fields = printedFields(master, master.sections, lang);
       assert.equal(new Set(fields.map(f => f.path)).size, fields.length);
