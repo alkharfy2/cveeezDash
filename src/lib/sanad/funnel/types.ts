@@ -45,6 +45,8 @@ export const FUNNEL_LIMITS = {
   minCvTextChars: 40,
   maxCvTextChars: 12_000,
   maxCorrectionChars: 1_000,
+  /** Text kept from a message received while staff owned the chat (replayed on return). */
+  maxHeldTextChars: 4_000,
   previewItems: 3,
   /** Unknown replies in one stage before the conversation is handed to a human (E3: "can't classify"). */
   unknownBeforeHandoff: 2,
@@ -291,6 +293,8 @@ export interface FunnelState {
   stoppedAtMs: number | null;
   erasureRequestedAtMs: number | null;
   freshStartAtMs?: number | null;
+  /** The customer's latest message while staff owned the chat (owner 2-أ, Dec 21): answered on return if nobody did. */
+  heldInbound?: InboundMessage | null;
 }
 
 // ── Inputs and results ───────────────────────────────────────────────────────
@@ -308,8 +312,10 @@ export type FunnelInput =
   | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null }
   | { kind: 'expired'; atMs: number }
   /** «رجّع لسند»: a moderator gives the conversation back. */
-  | { kind: 'returned_to_sanad'; by: string; atMs: number; automatic?: boolean; gatewaySeq?: number }
-  | { kind: 'transferred'; by: string; atMs: number }
+  | { kind: 'returned_to_sanad'; by: string; atMs: number; automatic?: boolean; gatewaySeq?: number;
+    /** The chat's last message is the customer's (nobody answered it); absent = unknown, treated as waiting. */
+    customerWaiting?: boolean }
+  | { kind: 'transferred'; by: string; atMs: number; customerWaiting?: boolean }
   | { kind: 'human_took_over'; by: string; atMs: number };
 
 export const FUNNEL_EVENT_NAMES = [
@@ -320,7 +326,7 @@ export const FUNNEL_EVENT_NAMES = [
   'erased', 'stopped', 'forward_received', 'transferred',
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
-  'master_polished',
+  'master_polished', 'held_message_replayed',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 

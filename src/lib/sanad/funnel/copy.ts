@@ -34,6 +34,8 @@ export const REFUSED_HINT = 'لو حابب نكمل ابعت «موافق»';
 export const VOICE_FORMAT = 'ابعت voice note عادي من واتساب، أو اكتبلي';
 export const VOICE_TOO_LONG = 'الـ voice طويل، خليه أقل من دقيقتين أو اكتبلي';
 export const VOICE_FAILED = 'مقدرتش أسمع الـ voice كويس، ممكن تكتبلي؟';
+/** A file sent while staff held the chat whose bytes were not kept (owner 2-أ). */
+export const HELD_MEDIA_RESEND = 'معلش الملف اللي بعته وإنت مع الفريق موصلنيش، ابعته تاني لو سمحت 🙏';
 export const NOT_CV = 'الملف ده مش باين إنه CV 🤔 ابعت الـ CV بتاعك PDF أو صور، أو اكتبلي خبرتك';
 export const NO_TRACK = 'سند لسه مش بيخدم المجال ده 🙏 سند بيخدم المهندسين والمحاسبين والمبيعات وخدمة العملاء والكول سنتر والبرمجة والـIT والتسويق والتصميم والموارد البشرية والإدارة والمشتريات والمخازن واللوجستيات';
 export const FREE_BUSY = 'فيه ضغط على الخدمة المجانية دلوقتي 🙏 جرّب تاني بعد شوية وابعت 1';

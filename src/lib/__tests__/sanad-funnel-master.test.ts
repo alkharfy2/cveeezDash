@@ -1061,6 +1061,61 @@ async function main() {
     const r = await step(s, inbound('يعني كده أنا اشتركت ولا لسه؟ أدفع إزاي؟'), f.services);
     assert.equal(text(r), `${copy.PAYWALL_STATUS}\nطرق الدفع الاختبارية`); assert.equal(r.handoff, null);
   }
+  // Owner 2-أ (Dec 21 live test): a message sent while staff held the chat is answered on «رجّع لسند».
+  {
+    const details = 'ضيف كورس بريمافيرا 2022 وكورس OSHA 2023';
+    const held = async () => {
+      const f = fake(); let r = await step(paid(), inbound('1'), f.services);
+      r = await step(r.state, inbound('2'), f.services);
+      r = await step(r.state, inbound('عايز أكلم حد'), f.services);
+      assert.equal(r.handoff?.reason, 'human_request');
+      r = await step(r.state, inbound(details), f.services);
+      assert.equal(r.replies.length, 0); assert.equal(r.state.heldInbound?.text, details);
+      f.calls.length = 0;
+      return { f, r };
+    };
+    {
+      const { f, r } = await held();
+      const back = await step(r.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock, customerWaiting: true }, f.services);
+      assert.deepEqual(f.calls, ['correct']);
+      assert.equal(back.replies[0].kind, 'document'); assert.equal(back.state.master?.hash, 'hash2');
+      assert.equal(back.state.owner, 'sanad'); assert.equal(back.state.heldInbound, null);
+      assert.deepEqual(back.events.map(e => e.name).slice(0, 2), ['returned_to_sanad', 'held_message_replayed']);
+      assert(!JSON.stringify(back.events).includes('OSHA'));
+      // A duplicate return is a no-op: the message is not replayed twice.
+      const again = await step(back.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock, customerWaiting: true }, f.services);
+      assert.deepEqual(f.calls, ['correct']); assert.equal(again.replies.length, 0);
+    }
+    {
+      // Staff answered after the customer's message: the normal resume prompt, no replay.
+      const { f, r } = await held();
+      const back = await step(r.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock, customerWaiting: false }, f.services);
+      assert(!f.calls.includes('correct')); assert.equal(back.state.heldInbound, null);
+      assert(!back.events.some(e => e.name === 'held_message_replayed'));
+    }
+    {
+      // Automatic (silent) return: a fresh held message is answered, a day-old one is not.
+      const { f, r } = await held();
+      const fresh = await step(r.state, { kind: 'returned_to_sanad', by: 'system', atMs: clock + 2 * 3_600_000, automatic: true, customerWaiting: true }, f.services);
+      assert.deepEqual(f.calls, ['correct']); assert.equal(fresh.replies[0].kind, 'document');
+      const old = await held();
+      const stale = await step(old.r.state, { kind: 'returned_to_sanad', by: 'system', atMs: clock + 30 * 3_600_000, automatic: true, customerWaiting: true }, old.f.services);
+      assert(!old.f.calls.includes('correct')); assert.equal(stale.replies.length, 0); assert.equal(stale.state.owner, 'sanad');
+    }
+    {
+      // A held file whose bytes were not kept: ask for it again, then the usual prompt.
+      const { f, r } = await held();
+      r.state.heldInbound = { id: 'img', atMs: clock, kind: 'image', text: '', file: null };
+      const back = await step(r.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock, customerWaiting: true }, f.services);
+      assert(text(back).startsWith(copy.HELD_MEDIA_RESEND)); assert(!f.calls.includes('correct'));
+    }
+    {
+      // STOP while staff hold the chat drops the held message.
+      const { f, r } = await held();
+      const stopped = await step(r.state, inbound('وقف'), f.services);
+      assert.equal(stopped.state.heldInbound, null);
+    }
+  }
   sanadLog.info('test', 'Passed master gate paths, approval/staleness, edits, failures, source replacement, controls and migration');
 }
 main().catch(error => { sanadLog.error('test', 'Master funnel suite failed', error); process.exitCode = 1; });

@@ -104,6 +104,15 @@ async function main() {
       await ref(6).update({ 'sanad.owner': 'human', 'sanad.seq': 99 }); throw new Error('later_decision');
     } }, { conversationId: ref(6).id, action: 'transfer', uid: 'moderator', role: 'admin', atMs: now + 21 }), /later_decision/);
     assert.equal((await ref(6).get()).data()!.sanad.seq, 99);
+    // Owner 2-أ: the turn learns whether the chat's last message is still the customer's (a held message is replayed).
+    for (const [n, direction, waiting] of [[10, 'outbound', false], [11, 'inbound', true]] as const) {
+      await seed(n, { lastMessageDirection: direction }); let seen: { customerWaiting?: boolean } | null = null;
+      await performGatewayAction({ ...deps, turn: async (_d, req) => {
+        seen = req.input as { customerWaiting?: boolean };
+        return { status: 'ok', state: { stage: 'routing' }, replies: [] } as unknown as Awaited<ReturnType<typeof runFunnelTurn>>;
+      } }, { conversationId: ref(n).id, action: 'transfer', uid: 'moderator', role: 'admin', atMs: now + 22 + n });
+      assert.equal(seen!.customerWaiting, waiting);
+    }
     await assert.rejects(setGatewayMode(db, session, 'live', 'admin', async () => ({ ...runtime, dryRun: false })), /inventory_incomplete/);
     await seed(7, { clientLid: '700003@lid' });
     const seedBatch = db.batch();

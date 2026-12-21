@@ -64,6 +64,8 @@ async function service<T>(operation: keyof FunnelServices, call: () => T | Promi
   }
 }
 const unavailable = { ok: false, error: 'unavailable' } as const;
+/** An automatic (silent, 3-hour) return answers a held message only while it is this fresh. */
+const HELD_REPLAY_MAX_AGE_MS = 24 * 3_600_000;
 /** A suggestion choice sent this soon after the prompt was emitted predates reading it (#92). */
 export const SUGGESTION_GRACE_MS = 5_000;
 /** Model-facing context for a bare reply to a section guide; never sent to the customer. */
@@ -902,7 +904,25 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       event('returned_to_sanad'); return finish();
     }
     const resume = s.handoff?.resumeStage ?? s.stage;
+    const handoffAtMs = s.handoff?.atMs ?? 0;
+    const held = s.heldInbound ?? null;
+    s.heldInbound = null;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
+    // Owner 2-أ (Dec 21): the customer's last message that nobody answered while staff held the chat is
+    // processed now, exactly as if it had just arrived, instead of the generic stage prompt. The live
+    // test lost a CV-details message this way. An automatic (silent) return replays only a fresh one.
+    if (held && input.customerWaiting !== false && held.atMs >= handoffAtMs && !s.expiredAtMs
+      && (!input.automatic || now - held.atMs < HELD_REPLAY_MAX_AGE_MS)) {
+      go(resume);
+      const missingMedia = held.kind !== 'text' && !held.file;
+      event('held_message_replayed', { kind: held.kind, ageMinutes: Math.max(0, Math.round((now - held.atMs) / 60_000)) });
+      if (!missingMedia) {
+        const replay = await step(result.state, { kind: 'inbound', message: { ...held, atMs: Math.max(held.atMs, now) }, adLead: false }, services);
+        return { ...replay, events: [...result.events, ...replay.events], consents: [...result.consents, ...replay.consents],
+          purgeFileIds: [...new Set([...result.purgeFileIds, ...replay.purgeFileIds])] };
+      }
+      if (!input.automatic) reply(copy.HELD_MEDIA_RESEND);
+    }
     if (input.automatic) { go(resume); return finish(); } // Silent; the next daily/customer turn resumes work.
     if (s.expiredAtMs != null) {
       go('paywall');
@@ -988,12 +1008,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, heldInbound: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
       if (s.stage !== 'stopped') reply(copy.STOPPED);
-      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; event('stopped'); return true;
+      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.heldInbound = null; event('stopped'); return true;
     }
     const mention = grammar.controlMention(text);
     if (mention && s.stage !== 'stopped' && s.stage !== 'erased' && s.owner === 'sanad') {
@@ -1206,7 +1226,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
   if (s.stage === 'stopped') return finish();
-  if (s.owner === 'human') return finish();
+  if (s.owner === 'human') {
+    // Kept (one slot, newest wins) so «رجّع لسند» can answer it; the file stays stored under staff ownership.
+    s.heldInbound = { ...m, text: m.text.slice(0, FUNNEL_LIMITS.maxHeldTextChars) };
+    return finish();
+  }
+  s.heldInbound = null;
   if (s.stage === 'erased') {
     s = result.state = { ...initialFunnelState({ nowMs: now, synthetic: s.synthetic }),
       lastGenuineInboundMs: s.lastGenuineInboundMs, preview: s.preview, erasureRequestedAtMs: s.erasureRequestedAtMs };
