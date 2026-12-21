@@ -9,7 +9,7 @@ import { checkCvPdf, presetLabels } from '../cv/pdf-gate';
 import { expectedPrintedStrings, expectedPrintedIdentifiers } from '../cv/validate-cv';
 import type { TailoredSelection } from '../cv/tailor-code';
 import { MASTER_REVIEW_MAX_PAGES, renderMasterPdf } from '../cv/render-master';
-import { currentMasterEmployers } from './profile';
+import { currentMasterEmployers, masterMatchFacts } from './profile';
 import { approveMaster, readMaster, saveMasterVersion, type MasterDoc } from '../cv/store';
 import { storeMasterPdf } from '../cv/store-pdf';
 import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
@@ -242,7 +242,7 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       return subject.data()?.revoked !== true && file.data()?.status === 'active' && file.data()?.subjectKey === subjectId
         && file.data()?.sha256 === doc.pdf.sha256
         ? { hash: doc.current.hash, version: doc.current.version,
-          currentEmployers: currentMasterEmployers(doc.current.sections.experiences) } : null;
+          currentEmployers: currentMasterEmployers(doc.current.sections.experiences), matchFacts: masterMatchFacts(doc.current) } : null;
     },
   };
 }

@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import { deliverTestQuestions } from './sanad-question-transport';
 import assert from 'node:assert/strict';
-import { currentMasterEmployers, toMatchProfile } from '../sanad/funnel/profile';
+import { currentMasterEmployers, masterMatchFacts, toMatchProfile } from '../sanad/funnel/profile';
 import { handoffOrigin } from '../sanad/gateway/ownership';
 import { rawText } from '../sanad/qa/correction-corpus';
 import { masterFromRaw } from '../sanad/cv/extract-master';
@@ -617,7 +617,19 @@ async function main() {
       ]) };
     };
     r.state.masterEmployers = ['OldCo'];
+    // Audit #16 (Dec 21): the approved master no longer names Python; matching must follow it.
+    const withFacts = f.services.masterApproved;
+    f.services.masterApproved = async () => {
+      const approved = await withFacts();
+      return approved && { ...approved, matchFacts: masterMatchFacts({ clauses: [
+        { id: 'k1', kind: 'skill', lang: 'en', text: 'Excel', verbatim: true, origin: 'extracted' },
+        { id: 'k2', kind: 'skill', lang: 'en', text: 'React.js', verbatim: true, origin: 'customer_edit' },
+      ] as MasterCv['clauses'] }) };
+    };
+    r.state.profile!.skills = ['excel', 'python', 'odoo']; r.state.profile!.certificates = ['cma'];
     const a = await step(r.state, inbound(path === 'card' ? '١ تمام' : 'تمام'), f.services);
+    assert.deepEqual(a.state.profile?.skills, ['excel', 'react']); assert.deepEqual(a.state.profile?.certificates, []);
+    assert.deepEqual(toMatchProfile(a.state, 'customer')?.skills, ['excel', 'react']);
     assert.equal(a.state.stage, 'active'); assert.equal(a.state.master?.status, 'approved'); assert.equal(text(a), copy.ONBOARDING_DONE);
     assert(a.events.some(e => e.name === 'master_approved'));
     // Review round 2, S2#15: master employers are Sanad's own protection, kept apart from the customer's list.

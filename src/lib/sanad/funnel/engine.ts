@@ -13,7 +13,7 @@ import type { MasterCv } from '../cv/types';
 import { ROLE_LABEL_AR } from '../match/reasons';
 import { parseContactDetails } from '../cv/master';
 import { isSyntheticFixtureText } from './fixtures';
-import { cardTextAr, demographicsShown, handoffNoteAr, toMatchProfile } from './profile';
+import { cardTextAr, demographicsShown, handoffNoteAr, refreshMatchFacts, toMatchProfile } from './profile';
 import {
   APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
@@ -716,6 +716,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (approved && (s.master === null || s.master.hash === approved.hash && s.master.version === approved.version)) {
       if (approved.currentEmployers) {
         s.masterEmployers = [...new Set([...s.masterEmployers ?? [], ...approved.currentEmployers])];
+      }
+      // Audit #16 (Dec 21): Python removed from the master must stop Python vacancies — matching reads the profile.
+      if (approved.matchFacts && s.profile) {
+        const next = refreshMatchFacts(s.profile, approved.matchFacts);
+        if (next.skills.join() !== s.profile.skills.join() || next.certificates.join() !== s.profile.certificates.join()) {
+          s.profile = { ...s.profile, ...next };
+        }
       }
       s.master = { status: 'approved', hash: approved.hash, version: approved.version,
         editRounds: s.master?.editRounds ?? 0, failures: 0, unclearEdits: 0, ...(s.master?.interviewDone ? { interviewDone: true } : {}) };

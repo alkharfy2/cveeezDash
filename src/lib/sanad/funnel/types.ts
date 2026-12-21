@@ -468,7 +468,9 @@ export interface FunnelServices {
     years?: number | null }): Promise<MasterReplyOutcome>;
   correctMaster(opts: { text: string; inboundId: string; dutyExperienceId?: string }): Promise<MasterReplyOutcome>;
   approveMaster(opts: { hash: string; inboundId: string }): Promise<{ ok: true } | { ok: false; error: 'stale_hash' | 'unavailable' }>;
-  masterApproved(): Promise<{ currentEmployers?: string[]; hash: string; version: number } | null>;
+  masterApproved(): Promise<{ currentEmployers?: string[]; hash: string; version: number;
+    /** Audit #16: skills/certificates the approved master still evidences (text-detected). */
+    matchFacts?: { skills: SanadSkillId[]; certificates: SanadCertificateId[] } } | null>;
   recordForward(input: { kind: 'text'; text: string; inboundId: string }
     | { kind: 'image'; file: InboundFile; inboundId: string }):
     Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected'; partial?: boolean }
