@@ -6,6 +6,7 @@ import { normalizeCompany, normalizeKeyText } from '../jobs/fingerprint';
 import { HIRING_CLIENT, hostOf } from '../jobs/normalize';
 import { placeMatches } from '../jobs/places';
 import { SANAD_CERTIFICATE_IDS } from '../jobs/vocab';
+import { titleSeniority } from '../jobs/roles';
 import type { MatchPolicy } from './policy';
 import type { Question, RequirementCheck, RequirementsResult, SanadMatchJob, SanadMatchProfile } from './types';
 import { hasSpecializations } from '../jobs/specializations';
@@ -43,17 +44,34 @@ function employerMatches(a: string, b: string): boolean {
     && ` ${long} `.includes(` ${short} `);
 }
 
-const INTERN_TITLE_RE = / (?:intern|interns|internship|trainee|traineeship|متدرب|متدربين) /u;
-// Workplace cities only, never markets: «Call Center Agent – Saudi Account» or «US Account» is an Egyptian job.
-const TITLE_ABROAD_RE = / (?:miami|florida|toronto|vancouver|berlin|munich|amsterdam|new york|los angeles|chicago) /u;
-const SENTENCE_START_RE = /^\W*(?:we\s*(?:'|’)?\s*re |we are |are you |looking for |join our |join us |mastery of |proficiency in )/iu;
-const titleWords = (title: string) => ` ${normalizeText(title).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
-export const titleNamesAbroad = (title: string): boolean => TITLE_ABROAD_RE.test(titleWords(title));
-export const isInternshipTitle = (title: string): boolean => INTERN_TITLE_RE.test(titleWords(title));
+const INTERN_TITLE_RE = / (?:intern|interns|internship|trainee|trainees|traineeship|متدرب|متدربه|تحت التدريب) /u;
+const titleWords = (title: string) => ` ${normalizeText(title).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
+/** A plain internship: an intern word, and nothing in the title, band or minimum years says the role is senior. */
+export function isInternshipFor(title: string, seniority: string, minYears: number | null | undefined): boolean {
+  return INTERN_TITLE_RE.test(titleWords(title)) && titleSeniority(title) !== 'senior'
+    && seniority !== 'mid_3_5' && seniority !== 'senior_5_plus' && !(minYears != null && minYears >= 3);
+}
+// Workplace only, never a market or a brand: a title SEGMENT (after - | , ( or /) made only of place words.
+// «Account Executive-Miami/South Florida» → abroad; «Florida Blue Account», «Chicago Chicken Maadi» → not.
+const ABROAD_PLACES = new Set(['miami', 'florida', 'toronto', 'vancouver', 'berlin', 'munich', 'amsterdam', 'chicago', 'texas',
+  'new', 'york', 'los', 'angeles', 'california', 'london', 'usa']);
+const ABROAD_ANCHORS = new Set(['miami', 'florida', 'toronto', 'vancouver', 'berlin', 'munich', 'amsterdam', 'chicago', 'texas', 'york', 'angeles', 'california', 'london']);
+const PLACE_FILLERS = new Set(['south', 'north', 'east', 'west', 'central', 'greater', 'area', 'us', 'fl', 'ny', 'ca', 'tx', 'onsite', 'on', 'site', 'hybrid', 'remote']);
+export function titleNamesAbroad(title: string): boolean {
+  const segments = title.toLowerCase().split(/[-–—|,(/)]+/u).slice(1);
+  return segments.some((segment) => {
+    const words = segment.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+    return words.some((w) => ABROAD_ANCHORS.has(w)) && words.every((w) => ABROAD_PLACES.has(w) || PLACE_FILLERS.has(w));
+  });
+}
+// A body sentence in the title field: opens like a sentence. «Looking for»/«Join our» only with sentence shape.
+const SENTENCE_START_RE = /^[^\p{L}\p{N}]*(?:we\s*(?:'|’)?\s*re |we are |are you |mastery of |proficiency in )/iu;
+const WEAK_START_RE = /^[^\p{L}\p{N}]*(?:looking for |join our |join us )/iu;
+const SENTENCE_SHAPE_RE = /(?: to join | our (?:growing |amazing |dynamic )?team|\.\s*$)/iu;
 /** A sentence from the post body carried into the title field by a source. */
 export function titleIsSentence(title: string): boolean {
-  const t = title.trim();
-  return SENTENCE_START_RE.test(`${t} `) || t.split(/\s+/).filter(Boolean).length > 16;
+  const t = `${title.trim()} `;
+  return SENTENCE_START_RE.test(t) || (WEAK_START_RE.test(t) && SENTENCE_SHAPE_RE.test(` ${t}`));
 }
 
 export function evaluateRequirements(
@@ -75,14 +93,6 @@ export function evaluateRequirements(
   add('role', roleIndex < 0 ? 'fail' : 'pass', job.roleId === null ? 'role_unclassified'
     : roleIndex < 0 ? 'role_mismatch' : roleIndex === 0 ? 'role_primary' : 'role_secondary');
 
-  // Campaign 2026-12-21 (preview quality): a job-post sentence stored as the title («We're looking for a creative…»,
-  // «Mastery of professional graphic design…») is not a usable vacancy title; an internship is never offered to
-  // someone with five or more years of experience («Administrative Assistant Intern» shown to 17–20-year candidates).
-  if (titleIsSentence(job.title)) add('title', 'fail', 'title_is_sentence');
-  if (profile.years !== null && profile.years >= 5 && isInternshipTitle(job.title)) {
-    add('seniority', 'fail', 'internship_for_experienced');
-  }
-
   if (job.specializations.length) {
     // Each kind the title names (a language, a stack) needs one of its ids: «German Speaking Java Developer» = both.
     const matched = hasSpecializations(job.specializations, profile.skills);
@@ -100,6 +110,14 @@ export function evaluateRequirements(
     add('location', 'pass', job.place.governorate !== null && job.place.governorate === profile.city.governorate
       ? 'same_governorate' : 'same_metro');
   } else add('location', 'fail', 'other_area');
+
+  // Campaign 2026-12-21 (preview quality): a body sentence stored as the title («We're looking for a creative…»,
+  // «Mastery of professional graphic design…») is not a usable vacancy title; a plain internship is never offered to
+  // someone with five or more years («Administrative Assistant Intern» shown to 17–20-year candidates).
+  if (titleIsSentence(job.title)) add('title', 'fail', 'title_is_sentence');
+  if (profile.years !== null && profile.years >= 5 && isInternshipFor(job.title, job.seniority, req?.minYears)) {
+    add('seniority', 'fail', 'internship_for_experienced');
+  }
 
   if (req !== null) {
     if (req.conflicts.includes('residency')) add('residency', 'unknown', 'conflicting_requirement');
