@@ -3,7 +3,7 @@ import { sanadLog } from '../redact';
 import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
-import { searchChoices } from './job-search';
+import { outsideCurrentFields, searchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
@@ -181,7 +181,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (copy.CV_HANDOFF_REASONS.includes(reason)) purgePending();
     // Ad leads need no shift lookup and produce no customer message.
     const onShift = reason === 'ad_lead' ? false : await service('moderatorActive', () => services.moderatorActive(), false);
-    reply(text ?? copy.handoffLineAr(reason, onShift));
+    if (reason === 'no_track' && !entitled() && !text) {
+      const source = s.cvSource?.length ? s.cvSource : s.cvParts;
+      const file = source.some(part => part.kind === 'pdf' || part.kind === 'image');
+      const typed = source.some(part => part.kind === 'text') || resumeStage === 'job_search';
+      reply(copy.talentReferralAr(file ? 'linkedin' : typed ? 'cv' : undefined));
+    } else reply(text ?? copy.handoffLineAr(reason, onShift));
     result.handoff = {
       reason, inboundId, atMs: now, noteAr: handoffNoteAr(s, reason),
       priority: copy.HIGH_PRIORITY_REASONS.includes(reason) ? 'high' : 'normal',
@@ -219,7 +224,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // Continuing requests the notice. Only a later reply to the sent notice can grant consent.
       toConsent(); return;
     }
-    const choices = grammar.looksLikeJobPost(text) ? {} : searchChoices(text);
+    const jobPost = grammar.looksLikeJobPost(text);
+    const choices = jobPost ? {} : searchChoices(text);
+    if (!jobPost && !choices.field && !s.jobSearch?.field && !offered && outsideCurrentFields(text)) {
+      await handoff('no_track'); return;
+    }
     if (!choices.field && !choices.place) {
       if (entering) reply(stagePrompt());
       else await unknown(!s.jobSearch ? copy.JOB_SEARCH_HELP : stagePrompt());

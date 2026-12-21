@@ -21,7 +21,7 @@ export function gatewayErasureActive(s: Pick<GatewaySanadField, 'erasureRequeste
 /** Shared campaign/follow-up suppression, including after ownership returns to sales. */
 export function isSanadExcluded(conv: { sanad?: unknown } | null | undefined): boolean {
   const sanad = conv?.sanad as Partial<GatewaySanadField> | undefined;
-  return sanad?.owner === 'sanad' || sanad?.stopped === true;
+  return sanad?.owner === 'sanad' || sanad?.stopped === true || sanad?.stage === 'erased' || gatewayErasureActive(sanad);
 }
 export function decideNewConversationOwner(input: {
   gate: SanadGatewayGate; aliasKnown: boolean; adLead: boolean; firstKind: 'text' | 'media';

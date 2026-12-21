@@ -27,13 +27,13 @@ export function jobSuggestionsAr(items: JobSuggestion[] | null): string {
 const CONSENT_CHOICES = '1️⃣ موافق   2️⃣ مش موافق';
 export const CONSENT_NOTICE = [
   'موافق إن سند يحلّل الـCV بالذكاء الاصطناعي ويبعتلك وظايف على واتساب؟',
-  'بياناتك بتتحلّل وبتتخزّن برّه مصر. الاشتراك اختياري.',
+  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية.',
   CONSENT_CHOICES,
   'للتفاصيل اكتب «خصوصية».',
 ].join('\n');
 export const PRIVACY_DETAILS = [
   'سند بيستخدم بياناتك بس عشان يدوّرلك على شغل.',
-  '• بنحلّل الـCV بالذكاء الاصطناعي وبنخزّن البيانات عند مقدّمي خدمة برّه مصر زي Google.',
+  '• بنحلّل الـCV بالذكاء الاصطناعي وبنخزّن البيانات على سيرفرات خارجية عند مقدّمي خدمة زي Google.',
   '• بنبعت وظايف وتحديثات على واتساب. لإيقافها اكتب «وقف».',
   '• الموافقة دي مش اشتراك مدفوع. الدفع باختيارك.',
   '• لو ما اشتركتش، بنمسح بياناتك بعد ٩٠ يوم من آخر رسالة.',
@@ -64,7 +64,15 @@ export const VOICE_FORMAT = 'ابعت تسجيل صوتي من واتساب أو
 export const VOICE_TOO_LONG = 'ممكن تختصر التسجيل لدقيقتين أو تكتب خبرتك هنا؟';
 export const VOICE_FAILED = 'الصوت مش واضح عندي. ممكن تكتبلي الكلام هنا؟';
 export const NOT_CV = 'مش لاقي بيانات الشغل في الملف. ابعت الـCV أو اكتب خبرتك هنا.';
-export const NO_TRACK = 'مجالك لسه مش متاح في سند.';
+export const NO_TRACK = 'سند لسه مش بيغطّي مجالك، بس تقدر تسجّل مجانًا في شبكة مواهب CVeeez 👇';
+export const TALENT_LINK = 'https://cveeez.net/talent';
+export const TALENT_REQUESTS = 'لو شركة موثّقة مهتمة بملفك، هيوصلك طلب تواصل وإنت تختار توافق أو لأ.';
+export const OPTIONAL_CV = 'تقدر تسجّل من غير CV. ولو حابب نجهّزلك واحد من خبرتك، اكتب «CV» لمعرفة تكلفة الخدمة.';
+export const OPTIONAL_LINKEDIN = 'ولو حابب تظبط بروفايلك على LinkedIn، اكتب «لينكدإن» لمعرفة تكلفة الخدمة.';
+export function talentReferralAr(offer?: 'cv' | 'linkedin'): string {
+  const extra = offer === 'cv' ? OPTIONAL_CV : offer === 'linkedin' ? OPTIONAL_LINKEDIN : '';
+  return [NO_TRACK, TALENT_LINK, TALENT_REQUESTS].join('\n') + (extra ? '\n\n' + extra : '');
+}
 export const FREE_BUSY = 'فيه ضغط دلوقتي 🙏 ابعت 1 بعد شوية عشان أجرّب تاني.';
 export const ATTEMPTS_USED = 'الفحص المجاني متاح لملف واحد بس.';
 export const CARD_REASK = 'البيانات صح؟ ابعت 1 للتأكيد أو 2 للتعديل.';
@@ -170,7 +178,7 @@ export function handoffLineAr(reason: HandoffReason, moderatorActive: boolean): 
   if (reason === 'ad_lead' || reason === 'moderator') return '';
   if (CV_HANDOFF_REASONS.includes(reason)) return moderatorActive ? HANDOFF_CV_ON_SHIFT : HANDOFF_CV_OFF_SHIFT;
   if (HIGH_PRIORITY_REASONS.includes(reason)) return moderatorActive ? HANDOFF_SUB_ON_SHIFT : HANDOFF_SUB_OFF_SHIFT;
-  return reason === 'no_track' ? NO_TRACK + '\n' + HANDOFF_GENERIC : HANDOFF_GENERIC;
+  return reason === 'no_track' ? talentReferralAr() : HANDOFF_GENERIC;
 }
 
 // Reuse one formatter: allocating Intl formatters per turn exhausted production memory.

@@ -17,6 +17,16 @@ const fields: [SanadTrack, (text: string) => boolean][] = [
   ['supply_chain', phraseMatcher(['سلاسل الإمداد', 'اللوجستيات', 'المشتريات', 'المخازن'])],
 ];
 
+// Only explicit occupations, after the supported-role lookup. A typo or an unknown
+// city is not evidence that Sanad can't serve the customer's field.
+export const outsideCurrentFields = phraseMatcher([
+  'طبيب', 'طبيبة', 'دكتور اسنان', 'صيدلي', 'صيدلانية', 'صيدلة', 'تمريض', 'ممرض', 'ممرضة', 'علاج طبيعي',
+  'مدرس', 'مدرسة لغة', 'معلم', 'تدريس', 'محامي', 'محامية', 'محاماة', 'محاماه', 'مستشار قانوني',
+  'سائق', 'سواق', 'سائقين', 'نجار', 'سباك', 'لحام', 'نقاش', 'عامل نظافة', 'عامل انتاج', 'فرد امن',
+  'حارس امن', 'شيف', 'طباخ', 'ويتر', 'جرسون', 'باريستا', 'كوافير', 'حلاق', 'مترجم', 'صحفي',
+  'doctor', 'dentist', 'pharmacist', 'nurse', 'lawyer', 'teacher', 'driver', 'chef', 'waiter', 'security guard',
+]);
+
 export function searchChoices(input: string): Partial<JobSearch> {
   const text = stripContacts(input);
   const title = normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ')

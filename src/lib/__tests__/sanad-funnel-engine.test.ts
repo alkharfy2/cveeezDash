@@ -923,6 +923,8 @@ async function main(): Promise<void> {
     assert.equal(text(notice), copy.CONSENT_NOTICE); assert.equal(notice.state.consent, null);
     assert.deepEqual(notice.events.map(e => e.name), ['consent_asked']);
     assert.ok(text(notice).length < 180);
+    assert.ok(text(notice).includes('على سيرفرات خارجية'));
+    assert.ok(!text(notice).includes('مصر'));
     assert.equal((await run(notice.state, inbound('موافق'), f)).state.stage, 'awaiting_cv');
     for (const question of ['خصوصية', 'الخصوصية', 'تفاصيل', 'موافق على إيه؟']) {
       const details = await run(notice.state, inbound(question), f);
@@ -1090,6 +1092,33 @@ async function main(): Promise<void> {
   }
   sanadLog.info('test', 'Rejected and ignored inbound attachments purge immediately; all four retention exceptions are preserved');
   console.log('✓ photo collection, file/audio limits and synthetic data isolation');
+
+  {
+    const f = fake();
+    const start = await run(initial, inbound('بدوّر على شغل'), f);
+    const nurse = await run(start.state, inbound('ممرضة من طنطا'), f);
+    assert.equal(nurse.handoff?.reason, 'no_track');
+    assert.equal(text(nurse), copy.talentReferralAr('cv'));
+    assert.equal(nurse.state.consent, null); noAi(f);
+    const supported = await run(start.state, inbound('مبيعات في القاهرة'), f);
+    assert(!text(supported).includes(copy.TALENT_LINK));
+    const unclear = await run(start.state, inbound('مش متأكد'), f);
+    assert.ok(!text(unclear).includes(copy.TALENT_LINK));
+    for (const kind of ['text', 'pdf', 'image', 'voice'] as const) {
+      const g = fake({ extract: [{ ok: true, profile: { ...extracted, track: null, roleIds: [] } }] });
+      let result = await run(state(), kind === 'text'
+        ? inbound('أنا مدرس لغة عربية من المنصورة وعندي خبرة خمس سنين في التدريس')
+        : inbound('', kind, file(kind)), g);
+      if (kind === 'image') result = await run(result.state, inbound('1'), g);
+      assert.equal(result.handoff?.reason, 'no_track', kind);
+      const answer = text(result);
+      assert.equal(answer.split('https://cveeez.net/talent').length, 2);
+      assert.ok(answer.includes('مجانًا'));
+      assert.equal(answer.includes(copy.OPTIONAL_CV), kind === 'text');
+      assert.equal(answer.includes(copy.OPTIONAL_LINKEDIN), kind === 'pdf' || kind === 'image');
+      assert.ok(!answer.includes(copy.PITCH) && !answer.includes('اشترك'));
+    }
+  }
 
   for (const [outcomes, expected, claims] of [
     [[{ ok: true, profile: extracted }], 'card', 1],

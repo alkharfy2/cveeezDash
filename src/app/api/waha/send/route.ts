@@ -105,8 +105,17 @@ export async function POST(request: NextRequest) {
   // Human takeover and handoff replies remain allowed; only the customer's safety barriers apply.
   if (conv.sanad) {
     const sanad = conv.sanad;
+    // Only this authenticated, one-to-one text route permits an admin to answer
+    // an erasure request. Never clear the erasure clocks or override a separate STOP.
     if (sanad.stage === 'erased' || gatewayErasureActive(sanad)) {
-      return NextResponse.json({ error: 'مينفعش نبعت رسالة — العميل طلب مسح بياناته من سند' }, { status: 409 });
+      const staff = auth.role === 'admin'
+        ? (await getAdminDb().collection('users').doc(auth.uid).get()).data() : null;
+      if (staff?.role !== 'admin' || staff.isActive === false) {
+        return NextResponse.json({ error: 'العميل طلب مسح بياناته من سند. الرد اليدوي متاح للأدمن فقط.' }, { status: 409 });
+      }
+      if (sanad.stopped || sanad.stage === 'stopped' || sanad.stopRequestedAtMs != null || sanad.stopInboundAtMs != null || conv.optedOut) {
+        return NextResponse.json({ error: 'العميل طلب إيقاف الرسائل.' }, { status: 409 });
+      }
     }
     try {
       const db = getAdminDb();

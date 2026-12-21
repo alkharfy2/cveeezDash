@@ -158,8 +158,8 @@ async function main() {
     auth.verifyIdToken = async token => ({ uid: token, sub: token } as DecodedIdToken);
     const manualSanad = { owner: 'sanad', seq: 3, reason: 'moderator_transfer', protected: true };
     const manualSeed = (patch: Record<string, unknown> = {}) => seed(20, { sanad: manualSanad, ...patch });
-    const manualSend = (idempotencyKey: string) => send(new NextRequest('http://localhost/api/waha/send', {
-      method: 'POST', headers: { authorization: `Bearer ${uid}`, 'content-type': 'application/json' },
+    const manualSend = (idempotencyKey: string, sender = uid) => send(new NextRequest('http://localhost/api/waha/send', {
+      method: 'POST', headers: { authorization: `Bearer ${sender}`, 'content-type': 'application/json' },
       body: JSON.stringify({ conversationId: ref(20).id, content: { text: 'أهلاً، معاك فريق الدعم' }, idempotencyKey }),
     }));
     async function refused(name: string, patch: Record<string, unknown>, status = 409) {
@@ -223,6 +223,37 @@ async function main() {
       await ref(20).update({ 'sanad.erasureRequestedAtMs': now });
       response = await manualSend(`manual-${randomUUID()}`); assert.equal(response.status, 409);
       assert.equal(requested.length, freshSendCount, 'second erasure blocks a fresh-start staff reply');
+      const { isSanadExcluded } = await import('../sanad/gateway/ownership');
+      const adminUid = `actions-admin-${randomUUID()}`;
+      await db.doc(`users/${adminUid}`).set({ role: 'admin', isActive: true });
+      const adminSend = (key = `manual-${randomUUID()}`) => manualSend(key, adminUid);
+      const erased = { ...manualSanad, stage: 'erased', erasureRequestedAtMs: now, erasureInboundAtMs: now - 1 };
+      await manualSeed({ sanad: erased });
+      const adminKey = `manual-${randomUUID()}`;
+      const sends = () => requested.filter(url => url === '/api/sendText').length;
+      const beforeAdmin = sends();
+      assert.equal((await adminSend(adminKey)).status, 200);
+      assert.equal((await adminSend(adminKey)).status, 200);
+      assert.equal(sends(), beforeAdmin + 1);
+      const afterReply = (await ref(20).get()).data()!;
+      assert.equal(afterReply.sanad.owner, 'human');
+      assert.equal(afterReply.sanad.stage, 'erased');
+      assert.equal(afterReply.sanad.erasureRequestedAtMs, now);
+      assert.equal(afterReply.sanad.erasureInboundAtMs, now - 1);
+      assert.equal(afterReply.sanad.freshStartAtMs, undefined);
+      assert(isSanadExcluded(afterReply), 'an admin response never reopens campaigns');
+      await manualSeed({ sanad: { ...erased, stopRequestedAtMs: now - 10 } });
+      assert.equal((await adminSend()).status, 409);
+      await manualSeed({ sanad: erased, optedOut: true });
+      assert.equal((await adminSend()).status, 409);
+      await manualSeed({ sanad: erased });
+      await runtimeRef.update({ killed: true });
+      assert.equal((await adminSend()).status, 409);
+      await runtimeRef.update({ killed: false });
+      await db.doc(`users/${adminUid}`).update({ role: 'moderator' });
+      assert.equal((await adminSend()).status, 409, 'a cached admin role cannot outlive demotion');
+      assert.equal(sends(), beforeAdmin + 1);
+      console.log('✓ Only admins can manually reply after erasure. STOP, suppression, kill switches and erasure still apply');
       console.log('✓ Dashboard sends refuse unauthorized, stopped, erased and killed threads before locks; human takeover and handoff replies work');
     } finally {
       auth.verifyIdToken = originalVerify;
