@@ -124,6 +124,8 @@ export const ACTIVE_VOICE_CONTROL_HINT = 'لو عايز توقف الرسايل 
 // Review round 2, S1#14: a forward is screened and kept private (PLAN.md 548). Nothing applies to it, so the
 // acknowledgement must not promise processing; the customer applies before the deadline.
 export const FORWARD_ACK = 'وصلتني الوظيفة ✅ راجعتها ومالقيتش فيها حاجة مش مطمّنة. أنا مش بقدّم على الإعلانات اللي بتبعتهالي، فلو مناسبة ليك قدّم عليها بنفسك قبل ما التقديم يقفل.';
+/** Audit #9: the copy Sanad screened may be incomplete — no reassurance, only the fee warning. */
+export const FORWARD_ACK_UNVERIFIED = 'وصلتني الوظيفة ✅ أنا مش بقدّم على الإعلانات اللي بتبعتهالي، فلو مناسبة ليك قدّم عليها بنفسك قبل ما التقديم يقفل. وخلي بالك: أي جهة تطلب منك فلوس قبل الشغل (رسوم أو تأمين) متدفعلهاش.';
 export const FORWARD_REJECTED = 'الإعلان ده فيه حاجات مش مطمّنة (زي طلب فلوس)، مش هقدّم عليه 🙏';
 export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، ممكن تبعته كتابة؟';
 export const FORWARD_DAILY_LIMIT = 'وصلت للحد اليومي لمراجعة الإعلانات 🙏 هقدر أراجع إعلانات تانية بكرة.';

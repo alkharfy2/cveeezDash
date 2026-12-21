@@ -210,7 +210,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(copy.FORWARD_DAILY_LIMIT);
       return;
     }
-    reply(!r.ok ? copy.FORWARD_FAILED : r.status === 'rejected' ? copy.FORWARD_REJECTED : copy.FORWARD_ACK);
+    reply(!r.ok ? copy.FORWARD_FAILED : r.status === 'rejected' ? copy.FORWARD_REJECTED : r.partial ? copy.FORWARD_ACK_UNVERIFIED : copy.FORWARD_ACK);
   }
   function toConsent(): void {
     go('consent');

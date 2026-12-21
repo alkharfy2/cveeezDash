@@ -467,7 +467,7 @@ export interface FunnelServices {
   masterApproved(): Promise<{ currentEmployers?: string[]; hash: string; version: number } | null>;
   recordForward(input: { kind: 'text'; text: string; inboundId: string }
     | { kind: 'image'; file: InboundFile; inboundId: string }):
-    Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected' }
+    Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected'; partial?: boolean }
       | { ok: false; error?: 'daily_limit'; notify?: boolean }>;
   /** Peek (no write): 'mine' = this conversation holds the number's claimed attempt. */
   previewAvailability(): Promise<'available' | 'mine' | 'used'>;

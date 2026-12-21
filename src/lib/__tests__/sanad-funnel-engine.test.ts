@@ -1413,6 +1413,8 @@ async function main(): Promise<void> {
   for (const [config, expected, status] of [
     [{}, copy.FORWARD_ACK, 'private'],
     [{ forward: { ok: true, status: 'private' } }, copy.FORWARD_ACK, 'private'],
+    // Audit #9: an unverified (non-verbatim) copy gets no «مالقيتش حاجة مش مطمّنة» reassurance.
+    [{ forward: { ok: true, status: 'private', partial: true } }, copy.FORWARD_ACK_UNVERIFIED, 'private'],
     [{ forward: { ok: true, status: 'rejected' } }, copy.FORWARD_REJECTED, 'rejected'],
     [{ forward: { ok: false } }, copy.FORWARD_FAILED, 'failed'],
     [{ forward: { ok: false, error: 'daily_limit', notify: true } }, copy.FORWARD_DAILY_LIMIT, 'failed'],
