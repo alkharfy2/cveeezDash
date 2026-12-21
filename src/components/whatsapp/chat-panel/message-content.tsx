@@ -221,7 +221,68 @@ function VoiceMessagePlayer({ src }: { src: string }) {
   );
 }
 
-export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; channel?: WhatsAppChannel }) {
+// Types a blob: URL on our origin may render inline; anything else (html, svg, …) is only downloaded.
+const INLINE_SAFE = /^(image\/(jpeg|png|webp|gif)|audio\/[a-z0-9.+-]+|video\/(mp4|3gpp|webm)|application\/pdf)$/;
+
+/** Admin-only: fetch a Sanad-private customer file on demand (moderators keep the lock line). */
+function SanadPrivateFile({ msg }: { msg: MessageItem }) {
+  const { t } = useLanguage();
+  const [state, setState] = useState<{ url: string; type: string } | 'loading' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const url = typeof state === 'object' && state ? state.url : null;
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+
+  const open = async () => {
+    setState('loading');
+    setError(null);
+    try {
+      const res = await apiFetch(`/api/sanad/gateway/private-file?messageId=${encodeURIComponent(msg.id)}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const raw = typeof body?.error === 'string' ? body.error : '';
+        setError(isArabic(raw) ? raw : ARABIC_ERRORS[raw] ?? 'تعذّر فتح الملف');
+        setState(null);
+        return;
+      }
+      const type = (res.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
+      const safe = INLINE_SAFE.test(type) ? type : 'application/octet-stream';
+      const blob = new Blob([await res.arrayBuffer()], { type: safe });
+      setState({ url: URL.createObjectURL(blob), type: safe });
+    } catch {
+      setError('تعذّر فتح الملف');
+      setState(null);
+    }
+  };
+
+  if (state && state !== 'loading') {
+    const name = msg.content.fileName || 'file';
+    if (state.type.startsWith('image/')) {
+      return <a href={state.url} target="_blank" rel="noopener noreferrer">
+        <img src={state.url} alt={name} className="max-h-72 max-w-full rounded-md object-contain" />
+      </a>;
+    }
+    if (state.type.startsWith('audio/')) return <audio controls src={state.url} className="max-w-full" />;
+    if (state.type.startsWith('video/')) return <video controls src={state.url} className="max-h-72 max-w-full rounded-md" />;
+    const inline = state.type === 'application/pdf';
+    return <a href={state.url} target="_blank" rel="noopener noreferrer" {...(inline ? {} : { download: name })}
+      className="flex items-center gap-2 text-sm underline underline-offset-2">
+      <FileText className="h-4 w-4 shrink-0" /><span className="truncate">{name}</span><Download className="h-3.5 w-3.5 shrink-0" />
+    </a>;
+  }
+  return <div className="space-y-1">
+    <p className="flex items-center gap-2 text-sm"><Lock className="h-4 w-4 shrink-0" />{t('inbox.sanad.private_file')}</p>
+    <button type="button" onClick={open} disabled={state === 'loading'}
+      className="inline-flex items-center gap-1.5 rounded-md border border-current/30 px-2 py-1 text-xs font-medium hover:bg-black/10 disabled:opacity-60">
+      {state === 'loading' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+      {t('inbox.sanad.view_private_file')}
+    </button>
+    {error && <p className="text-xs text-destructive">{error}</p>}
+  </div>;
+}
+
+export function MessageContent({ msg, channel = 'cveeez', canViewPrivate = false }: {
+  msg: MessageItem; channel?: WhatsAppChannel; canViewPrivate?: boolean;
+}) {
   const { t } = useLanguage();
   const [privateError, setPrivateError] = useState<string | null>(null);
   const [openingPrivate, setOpeningPrivate] = useState(false);
@@ -253,9 +314,10 @@ export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; 
         {msg.sanadDryRun === true && <Badge variant="outline" className="text-[10px]">{t('inbox.sanad.dry_run')}</Badge>}
       </div>}
     {purged ? <p className="text-sm text-muted-foreground">{t('inbox.sanad.purged')}</p>
-      : privateFile ? <p className="flex items-center gap-2 text-sm"><Lock className="h-4 w-4 shrink-0" />{t('inbox.sanad.private_file')}
+      : privateFile ? (canViewPrivate ? <SanadPrivateFile msg={msg} />
+        : <p className="flex items-center gap-2 text-sm"><Lock className="h-4 w-4 shrink-0" />{t('inbox.sanad.private_file')}
           {msg.sanadHandoffMedia && <button type="button" className="underline" disabled={openingPrivate} onClick={openPrivate}>{t('inbox.sanad.open_file')}</button>}
-          {privateError && <span role="alert">{privateError}</span>}</p>
+          {privateError && <span role="alert">{privateError}</span>}</p>)
         : <MessageBody msg={msg} channel={channel} />}
   </div>;
 }

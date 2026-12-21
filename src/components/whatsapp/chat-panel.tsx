@@ -3041,7 +3041,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                             <p className="truncate text-inherit opacity-75">{replyToPreview || replyPreview(target)}</p>
                           </div>
                         )}
-                        <MessageContent msg={msg} channel={channel} />
+                        <MessageContent msg={msg} channel={channel} canViewPrivate={currentUser?.role === 'admin'} />
                         {/* Translate button for inbound messages with non-Arabic text */}
                         {msg.direction === 'inbound' && msg.content.text && /[a-zA-Z]{3,}/.test(msg.content.text) && !translations[msg.id] && (
                           <button

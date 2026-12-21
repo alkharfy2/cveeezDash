@@ -83,6 +83,8 @@ export const SANAD_ENTRY_POINTS: readonly {
     note: 'Operators need both conversation visibility and brand access, rechecked in the ownership transaction.' },
   { path: 'src/app/api/sanad/gateway/session/route.ts', kind: 'api', guard: 'admin', methods: ['GET', 'POST'],
     note: 'Explicit admin role after requireOperator gates inventory, counts and mode changes.' },
+  { path: 'src/app/api/sanad/gateway/private-file/route.ts', kind: 'api', guard: 'admin', methods: ['GET'],
+    note: 'Explicit admin role after requireOperator (revocation-checked) plus conversation and brand access; purged messages and revoked Sanad files stay unreadable.' },
   { path: 'src/app/dashboard/sanad/plans/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
     note: 'Plans, prices, seats and subscribers are read and changed only through the admin /api/sanad/plans route.' },
   { path: 'src/app/dashboard/sanad/allocations/page.tsx', kind: 'page', guard: 'admin-api-only', methods: [],
