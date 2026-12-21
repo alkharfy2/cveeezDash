@@ -365,7 +365,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
         reply(entitled() ? copy.BUSY_PAID : copy.FREE_BUSY); go('collecting');
       } else if (r.error === 'precheck' || r.error === 'not_cv' || r.error === 'unreadable') {
-        reply(r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
+        const typedOnly = s.cvParts.length > 0 && s.cvParts.every(part => part.kind === 'text');
+        reply(typedOnly ? copy.NOT_CV_TEXT : r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
         purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error });
       } else await extractionFailed(r.error);
       return;

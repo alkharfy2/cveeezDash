@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { addIntentOnly, addSectionHint, failedAddSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
+import { addIntentOnly, addSectionHint, failedAddSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, menuChoice, paywallIntent, privacyRequest, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 import { masterAddGuideAr } from '../sanad/funnel/copy';
 import { leaveMasterEditing, stripExperienceReorder, subscriptionStatusQuestion, menuLabelChoice } from '../sanad/funnel/grammar';
@@ -240,6 +240,11 @@ async function main(): Promise<void> {
   check(yesNo, '2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق', 'no');
   assert.equal(yesNo('١'), 'yes'); assert.equal(yesNo('٢'), 'no');
   assert.equal(yesNo('موافق يا فندم لو سمحت please'), 'yes');
+  assert.equal(yesNo('موافق\n1'), 'yes'); assert.equal(yesNo('1\nموافق'), 'yes'); assert.equal(yesNo('مش موافق\n2'), 'no');
+  assert.equal(yesNo('مش فاهم'), null); assert.equal(yesNo('ممكن توضيح اكتر'), null);
+  for (const q of ['ممكن توضيح اكتر', 'تفاصيل اكثر', 'مش فاهم', 'وضحلي', 'ممكن تفاصيل']) {
+    assert.equal(privacyRequest(q, true), true, q); assert.equal(privacyRequest(q, false), false, q);
+  }
   assert.equal(yesNo('مش موافق بس هفكر'), null);
   check(cardReply, '1 · صح · صحيح · مظبوط · مضبوط · تمام · تمام كده · كله صح · صح كده · ايوه · ايوا · اه · نعم · yes · ok · okay · اوك · 👍', 'confirm');
   check(cardReply, '2 · عدل · تعديل · عايز اعدل · لا · لاء · لأ · غلط · مش صح · no', 'edit');

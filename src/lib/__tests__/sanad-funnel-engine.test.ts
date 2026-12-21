@@ -926,7 +926,13 @@ async function main(): Promise<void> {
     assert.ok(text(notice).includes('على سيرفرات خارجية'));
     assert.ok(!text(notice).includes('مصر'));
     assert.equal((await run(notice.state, inbound('موافق'), f)).state.stage, 'awaiting_cv');
-    for (const question of ['خصوصية', 'الخصوصية', 'تفاصيل', 'موافق على إيه؟']) {
+    // Campaign 2026-12-21: «موافق» and «1» on two lines is one yes, never an unknown that pages a human.
+    for (const both of ['موافق\n1', '1\nموافق', 'موافق 1']) {
+      const r = await run(notice.state, inbound(both), f);
+      assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(r.handoff, null); assert.equal(r.consents.length, 1);
+    }
+    assert.equal((await run(notice.state, inbound('مش موافق\n2'), f)).state.stage, 'refused');
+    for (const question of ['خصوصية', 'الخصوصية', 'تفاصيل', 'موافق على إيه؟', 'ممكن توضيح اكتر', 'تفاصيل اكثر', 'مش فاهم', 'ممكن تفاصيل']) {
       const details = await run(notice.state, inbound(question), f);
       assert.equal(text(details), copy.CONSENT_DETAILS); assert.equal(details.state.consent, null);
       assert.equal(details.consents.length, 0); assert.equal(details.state.stage, 'consent');
@@ -1192,6 +1198,9 @@ async function main(): Promise<void> {
     const f = fake({ extract: [{ ok: false, error }] }); const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
     assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(r.state.cvParts.length, 0);
     assert.equal(text(r), error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
+    // A typed message is not a file (campaign 2026-12-21): the reply names the message, never «الملف».
+    const typed = await run(state(), inbound('هوا انا يعني كتبتلك خبراتي وبياناتي هاتعملولي انت السيرة بتاعتي ولا ايه'), fake({ extract: [{ ok: false, error }] }));
+    assert.equal(typed.state.stage, 'awaiting_cv'); assert.equal(text(typed), copy.NOT_CV_TEXT); assert(!text(typed).includes('الملف'));
   }
   {
     const f = fake({ claims: [{ ok: false, reason: 'used' }] }); const r = await run(state(), inbound('', 'pdf', file('pdf')), f);

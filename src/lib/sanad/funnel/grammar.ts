@@ -147,7 +147,11 @@ export function jobsWhenQuestion(text: string): boolean {
 
 const exact = (text: string, entries: readonly string[]): boolean => entries.includes(exactText(text));
 const privacy = list('خصوصية · سياسة الخصوصية · تفاصيل الخصوصية · بياناتي فين · بتعملوا ايه ببياناتي · privacy');
-const consentDetails = list('تفاصيل · تفاصيل الموافقة · موافق على ايه · اوافق على ايه · تفاصيل اكتر');
+// At the consent question only: a request to explain gets the full notice, not a bare «ابعت 1 أو 2»
+// (campaign 2026-12-21: «ممكن توضيح اكتر», «تفاصيل اكثر», «مش فاهم» were answered with the re-ask or the pitch).
+const consentDetails = list('تفاصيل · تفاصيل الموافقة · موافق على ايه · اوافق على ايه · تفاصيل اكتر · تفاصيل اكثر · ممكن تفاصيل · ممكن تفاصيل اكتر · ممكن تفاصيل اكثر · ' +
+  'توضيح · توضيح اكتر · توضيح اكثر · ممكن توضيح · ممكن توضيح اكتر · ممكن توضيح اكثر · وضح · وضح اكتر · وضحلي · وضحي · ممكن توضح · ' +
+  'اشرح · اشرحلي · ممكن تشرح · ممكن تشرحلي · مش فاهم · مش فاهمه · مش فاهم حاجه · مفهمتش · مافهمتش · يعني ايه · يعني ايه الكلام ده · ايه ده');
 export const privacyRequest = (text: string, atConsent: boolean) =>
   exact(text, privacy) || atConsent && exact(text, consentDetails);
 const freeQuestions = list('مجاني · مجانا · ببلاش · بفلوس · ده بفلوس · ده مجاني · دي بفلوس · الخدمة بفلوس · الخدمة دي بفلوس · الخدمة مجانية · الخدمة ببلاش · في فلوس · فيه فلوس · الفحص مجاني · الفحص بفلوس · هدفع حاجة · لازم ادفع · مجاني ولا بفلوس · ببلاش ولا بفلوس · هل الخدمة مجانية · هل في رسوم · لازم اشترك · الاشتراك اجباري · هل لازم اشترك · free');
@@ -305,8 +309,10 @@ export function menuLabelChoice(text: string, labels: readonly (readonly string[
   }) ? [i + 1] : []);
   return matches.length === 1 ? matches[0] : null;
 }
-const yes = list('موافق · موافقه · اوافق · انا موافق · موافق جدا · نعم · ايوه · ايوا · اه · ايوه موافق · اه موافق · تمام موافق · ok · okay · yes · agree · i agree · 1 · 1 موافق');
-const no = list('2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق');
+// «موافق» and «1» typed together (one message, two lines) is still one answer to the consent question
+// (campaign 2026-12-21: «موافق\n1» fell through to unknown and the second unknown paged a human).
+const yes = list('موافق · موافقه · اوافق · انا موافق · موافق جدا · نعم · ايوه · ايوا · اه · ايوه موافق · اه موافق · تمام موافق · ok · okay · yes · agree · i agree · 1 · 1 موافق · موافق 1 · موافقه 1 · 1 موافقه · انا موافق 1 · موافق موافق · نعم موافق · موافق تمام');
+const no = list('2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق · مش موافق 2');
 export function yesNo(text: string): 'yes' | 'no' | null {
   if (negativeMarker.test(text)) return null;
   return approvalCore(text) !== null && exact(text, yes) ? 'yes' : exact(text, no) ? 'no' : null;
