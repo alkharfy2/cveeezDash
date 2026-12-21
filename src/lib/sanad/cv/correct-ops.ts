@@ -49,11 +49,11 @@ const PLACEHOLDER_MODIFIERS = new Set([
 ]);
 
 export function isGenericItemPlaceholder(text: string): boolean {
-  if (/\d/.test(normalizeDigits(text))) return false;
   const tokens = normalizeLoose(text).split(' ').filter(Boolean);
   if (!tokens.length) return false;
   let hasNoun = false;
   for (const token of tokens) {
+    if (/^\d+$/u.test(token)) continue; // A requested count is not a title or a course name.
     if (PLACEHOLDER_NOUNS.has(token)) hasNoun = true;
     else if (!PLACEHOLDER_MODIFIERS.has(token)) return false;
   }
@@ -195,7 +195,12 @@ export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], co
   const slots = clauseSlots(master.sections);
   const owners = correctionOwners(master, correction);
   const mentions = (id: string) => {
-    const text = normalizeVerbatim(master.clauses.find(c => c.id === id)?.text ?? '');
+    const clause = master.clauses.find(c => c.id === id);
+    const text = normalizeVerbatim(clause?.text ?? '');
+    if (clause?.kind === 'language_name' && (text === 'english' || text === 'arabic')) {
+      const alias = text === 'english' ? 'انجليزي' : 'عربي';
+      if (matchesFieldReference(message, alias) || matchesFieldReference(message, 'ال' + alias)) return true;
+    }
     return !!text && message.includes(` ${text} `);
   };
   const itemSlots = (id: string) => {
@@ -221,12 +226,39 @@ export function correctionTargetsBound(master: MasterCv, ops: CorrectionOp[], co
     // Cross-script replacements can now change the master, so they need the same binding.
     const text = normalizeVerbatim(target.text);
     const sameKind = master.clauses.filter(c => c.kind === target.kind);
+    if (op.op === 'replace' && target.kind === 'headline' && message.includes(` انا ${normalizeVerbatim(op.text)} `)) return true;
+    if (op.op === 'replace' && master.sections.education.length === 1
+      && ['edu_degree', 'edu_field', 'edu_institution', 'edu_dates'].includes(target.kind)
+      && matchesFieldReference(message, 'التعليم')) return true;
     return (sameKind.length === 1 && fieldReferences[target.kind].some(ref => matchesFieldReference(message, ref)))
       || identifying(target.id).some(mentions)
       || (!!text && message.includes(` ${text} `))
       || text.split(' ').some(word => /^\p{L}{3,}$/u.test(word) && message.includes(` ${word} `)
         && !sameKind.some(c => c.id !== target.id && normalizeVerbatim(c.text).split(' ').includes(word)));
   });
+}
+
+/** Bind duties before validation. Never redirect a named job, a new item or an invalid id. */
+export function bindDutyAdds(master: MasterCv, ops: CorrectionOp[], correction: string, selected?: string) {
+  const jobs = master.sections.experiences;
+  const current = jobs.filter(x => x.end === 'present');
+  const owners = correctionOwners(master, correction);
+  const named = jobs.filter(x => owners.allows(`experiences.${x.id}.bullets`));
+  const previous = /\b(?:previous|former|past) (?:job|role|position)\b|(?:شغلي|الشغل|الوظيفه|الشركه) (?:السابقه?|القديمه?|اللي فاتت?)/u.test(normalizeVerbatim(correction));
+  for (const op of ops) {
+    if (op.op !== 'add' || op.kind !== 'exp_bullet') continue;
+    const unresolved = op.section === 'experiences.unspecified.bullets' || op.section === 'experiences.previous.bullets';
+    if (!unresolved && !jobs.some(x => op.section === `experiences.${x.id}.bullets`)) continue;
+    if (!unresolved && !selected && named.length < jobs.length) continue; // Existing owner checks reject wrong targets.
+    const target = selected ?? (named.length === 1 ? named[0].id
+      : !previous && op.section !== 'experiences.previous.bullets' && current.length === 1 ? current[0].id : undefined);
+    if (!target) {
+      const text = (id: string | null) => master.clauses.find(c => c.id === id)?.text ?? null;
+      return jobs.map(x => ({ id: x.id, title: text(x.title)!, company: text(x.company) }));
+    }
+    op.section = `experiences.${target}.bullets`;
+  }
+  return null;
 }
 
 /** Only explicit experience selectors in the same script. Accept partial names;
@@ -306,6 +338,10 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     .replace(/(^|\s)(كورس|دورة|دوره)\s+/gu, '$1$2: ').replace(/\s+(خدته|أخدته|اخدته)\s+/gu, ' : $1 ')
     .replace(/\s+at\s+/giu, ' : at ').replace(/\.\s+/gu, '. : ');
   fields = separateAttachedWaw(fields);
+  // Spoken fact lists have no punctuation. Recover field boundaries at explicit labels
+  // and year markers, keeping the complete text (including credential qualifiers).
+  fields = fields.replace(/\s+(?=(?:سن[هة] +)?[12١٢][0-9٠-٩]{3}(?!\d)|جامع[هة] |و (?:خدت|اخدت|أخدت|التعليم) )/gu, ' : ')
+    .replace(/(^|\s)(كورس|دورة|دوره|التعليم|عندي|انا|أنا)\s+/gu, '$1$2: ');
   for (const op of ops) {
     if (op.op === 'add' && ['exp_company', 'course_provider'].includes(op.kind) && op.text.trim())
       fields = fields.replaceAll(' ' + op.text, () => ' : ' + op.text);
@@ -371,6 +407,7 @@ export function applyCorrectionOps(master: MasterCv, ops: CorrectionOp[], correc
     }
     let section = op.section;
     if (!replacementKindMatches(op.kind, op.text)) return false;
+    if ((op.kind === 'exp_title' || op.kind === 'course_name') && /^\d+$/u.test(normalizeLoose(op.text))) return false;
     if (['phone', 'email', 'link'].includes(op.kind) && check(op.text, op.kind) !== true) return false;
     const newRef = /^([a-z]+)\.new\.([a-z]+)$/.exec(section);
     if (newRef) {

@@ -6,14 +6,16 @@ import { masterFromRaw } from '../sanad/cv/extract-master';
 import { validateMaster } from '../sanad/cv/master';
 import type { MasterCv } from '../sanad/cv/types';
 import { SYNTHETIC_CVS, startingMaster } from '../sanad/qa/correction-corpus';
-import { fakeProvider } from '../sanad/llm/fake';
+import { fakeProvider, NO_ANSWER } from '../sanad/llm/fake';
+import type { SanadStructuredRequest } from '../sanad/llm/types';
+import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
 import { step } from '../sanad/funnel/engine';
 import { correctionServices, inbound, reviewState } from './sanad-correction-production-helpers';
 import recordings from './fixtures/sanad-correction-production-ops.json';
 
 /** Invariant inventory (all data below is synthetic):
  * DECISIONS #37: copy customer wording; show a revised PDF for approval.
- * correct-master v4: only requested fields/items; no substituted missing item;
+ * correct-master v5: only requested fields/items; no substituted missing item;
  *   existing ids/kinds, <=20 operations, customer-data-only providers.
  * correct-ops: owning-item binding, same-list `after`, cascaded required-name
  *   deletion, atomic rejection on a detached master, no placeholder facts.
@@ -101,13 +103,32 @@ test('ADV-correct-5: calendar values cannot become job titles through add — ad
   assert(!result.ok, 'add bypassed the calendar/kind guard and created a job titled 2026');
 });
 
-test('ADV-correct-6: English prose requires English wording even with Latin tools — Arabic duty containing SQL', async () => {
+test('ADV-correct-6: translate an Arabic duty once, preserving SQL, and ask on translator failure', async () => {
   const master = startingMaster('engineer'), id = master.sections.experiences[0].bullets[0];
-  const result = await correct(master, [{ op: 'replace', clauseId: id, text: 'إعداد التقارير باستخدام SQL' }],
-    'Change Paper Labs duty to: إعداد التقارير باستخدام SQL');
-  assert(result.ok);
-  assert.equal(textAt(result.master, id), textAt(master, id), 'one Latin tool bypassed language clarification for Arabic prose in an English slot');
-  assert(result.languageAsk, 'ask the customer for English wording');
+  const before = structuredClone(master), text = 'إعداد التقارير باستخدام SQL';
+  for (const translation of ['Prepared reports using SQL', null]) {
+    const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+      if (req.label === 'sanad.master-correct') return { ops: [{ op: 'replace', clauseId: id, text }] };
+      return syntheticFidelityVerdicts(req) ?? (translation ? { clauses: [{ clauseId: id, text: translation }] } : NO_ANSWER);
+    });
+    const result = await applyMasterCorrection({ providers: [provider], readFile: async () => null }, master,
+      `Change Paper Labs duty to: ${text}`, { dataClass: 'customer' });
+    assert.deepEqual(master, before);
+    assert(result.ok);
+    assert.deepEqual(validateMaster(result.master), []);
+    assert.equal(provider.calls.filter(c => c.label === 'sanad.master-correct').length, 1);
+    const translator = provider.calls.filter(c => c.label === 'sanad.cv-translate');
+    assert.equal(translator.length, 1);
+    assert.deepEqual(JSON.parse(translator[0].user), { lang: 'en', clauses: [{ clauseId: id, kind: 'exp_bullet', text }] });
+    if (translation) {
+      assert.equal(textAt(result.master, id), 'Prepared reports using SQL');
+      assert.equal(result.translated, 1);
+      assert.equal(result.languageAsk, undefined);
+    } else {
+      assert.deepEqual(result.master, before);
+      assert(result.languageAsk?.includes('بالإنجليزي'));
+    }
+  }
 });
 
 test('ADV-correct-7: a complete active-stage correction is consumed once — غير التليفون إلى 01000000909', async () => {

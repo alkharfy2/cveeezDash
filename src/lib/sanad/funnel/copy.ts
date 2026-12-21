@@ -1,6 +1,7 @@
 import { previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
 import { FUNNEL_LIMITS, type HandoffReason, type PreviewResult } from './types';
 import type { AddGuideSection } from './grammar';
+import type { DutyChoice, UnappliedEdit } from '../cv/types';
 import type { DigestItem, DigestReply, Summary, SummaryKit, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG, nextCairoYmd } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
@@ -154,6 +155,23 @@ export const MASTER_REVIEW = 'راجعه كويس: الأسماء والتوار
 /** #108: the first review after Sanad rewrote the wording says so, so the customer checks the new lines too. */
 export const MASTER_REVIEW_POLISHED = 'حسّنت صياغة الـ CV من بياناتك بس، من غير ما أزوّد أي معلومة.\nراجعه كويس: الأسماء والتواريخ والأرقام، ولو فيه جملة مش مظبوطة قولي.\n1️⃣ تمام\n2️⃣ عدّل';
 export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل في الـ CV (مثلاً: التاريخ في شركة X غلط)';
+export function masterDutyQuestion(choices: DutyChoice[]): string {
+  return ['المهام دي تبع أنهي شغلانة؟', ...choices.map(({ title, company }, i) =>
+    `${i + 1}. ${[title, company].filter(Boolean).join(' — ')}`)].join('\n');
+}
+const otherEdit = 'في جزء مقدرتش أنفذه، ابعته لوحده بتفاصيله.';
+export const MASTER_UNAPPLIED: Record<UnappliedEdit, string> = {
+  experiences_more: 'عشان أضيف خبرة محتاج لكل واحدة: المسمى، الشركة، من امتى لامتى، وأهم مهامك. مش هضيف خبرة من عندي.',
+  courses_more: 'ابعتلي اسم كل كورس والجهة اللي أخدته منها والسنة، وأنا أضيفهم.',
+  education_details: 'تحب تضيف إيه في التعليم؟ مثلاً التقدير أو مشروع التخرج.',
+  phone_missing: 'الرقم مش ظاهر لأنه مكانش في الـ CV. ابعت الرقم اللي عايزه يظهر وأنا أحطه.',
+  skills_layout: `شكل المهارات — ${otherEdit}`,
+  photo: `الصورة — ${otherEdit}`,
+  other: otherEdit,
+};
+export function masterEditAsks(kinds: UnappliedEdit[] = [], languageAsk?: string): string {
+  return [languageAsk, ...new Set(kinds.map(kind => MASTER_UNAPPLIED[kind]))].filter(Boolean).join('\n');
+}
 export const MASTER_EDIT_REASK = 'مقدرتش أحدد التعديل. اكتب اسم الجزء والقيمة الجديدة، مثلاً: غيّر تاريخ خبرتي في شركة النور إلى 2022 - 2025. وممكن تبعت تعديل واحد في كل رسالة.';
 export const MASTER_ITEM_NOT_FOUND = 'ملقيتش البند ده في سيرتك الذاتية. تقصد أنهي بند؟ ابعت اسمه زي ما هو مكتوب، مثلاً: خبرتي في شركة النور.';
 export const MASTER_VAGUE_ASK = 'عايز تغيّر إيه بالظبط؟ مثلاً: غيّر المسمى الوظيفي في شركة النور إلى محاسب أول. وممكن تبعت تعديل واحد في كل رسالة.';

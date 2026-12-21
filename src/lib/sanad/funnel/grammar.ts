@@ -2,6 +2,7 @@ import { normalizeDigits, normalizeLoose, normalizeText, stripInvisibleMarks } f
 import { hasOptOutMention, isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
 import type { DigestSelection } from '../daily/types';
+import type { DutyChoice } from '../cv/types';
 
 const statusLinkPhrases = ['حالتي', 'الحالة', 'رابط الحالة', 'رابط المتابعة', 'ابعتلي الرابط', 'رابط جديد'].map(normalizeText);
 export const statusLinkRequest = (text: string): boolean => statusLinkPhrases.includes(normalizeText(text));
@@ -162,9 +163,20 @@ const vague = list('مش عارف · معرفش · مش واضح · مش فاه�
 const vagueCorrections = list('خليه أحسن شوية · خليه أحسن · Make it more professional · Make it better');
 export const isVagueCorrection = (text: string): boolean => exact(text, vagueCorrections);
 export const isVague = (text: string): boolean => exact(text, vague) || isVagueCorrection(text) || !normalizeLoose(text);
-export const inventCvDetails = (text: string): boolean => text.length < 500
-  && /(?:خبرات|خبره|شهادات|experience|certifications?|credentials?)/iu.test(normalizeLoose(text))
-  && /(?:من عندك|اخترع|الفلي|invent|make up|fabricate)/iu.test(normalizeLoose(text));
+export function inventCvDetails(text: string): boolean {
+  if (text.length >= 500) return false;
+  // «متخترعش ... من عندك» constrains a real edit. Keep the original message for extraction.
+  const request = normalizeLoose(text).replace(/(?:^| )و?(?:ما? ?تخترعش|لا تخترع)(?: [^]*?من عندك)?(?= |$)/gu, ' ');
+  return /(?:خبرات|خبره|شهادات|experience|certifications?|credentials?)/iu.test(request)
+    && /(?:من عندك|اخترع|الفلي|invent|make up|fabricate)/iu.test(request);
+}
+export function dutyChoice(text: string, choices: DutyChoice[]): string | undefined {
+  const number = normalizeDigits(text.trim());
+  if (/^[1-9]\d*$/u.test(number)) return choices[Number(number) - 1]?.id;
+  const name = normalizeLoose(text);
+  const matches = choices.filter(c => name && c.company && normalizeLoose(c.company) === name);
+  return matches.length === 1 ? matches[0].id : undefined;
+}
 const complaints = list('انتو نصابين · الخدمه وحشه · انا زعلان · في مشكله');
 export const complaintRequest = (text: string): boolean => text.trim().length < 160 && phrase(text, complaints);
 

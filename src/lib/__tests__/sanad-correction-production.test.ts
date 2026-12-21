@@ -48,7 +48,7 @@ async function main() {
     }
     if (r.calls.length) {
       const request = r.calls[0], input = JSON.parse(request.user.split('\n<<<CORRECTION>>>')[0]);
-      assert(request.system.includes('master-correct-v4'));
+      assert(request.system.includes('master-correct-v5'));
       assert(request.system.includes('return {ops: []}'));
       assert(input.targets.some((c: { id: string; kind: string; section: string }) =>
         c.id === 'c10' && c.kind === 'exp_dates' && c.section === 'experiences.x1.dates'));

@@ -206,22 +206,26 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       const old = await readMaster(db, convId), s = await state();
       return old?.subjectId === subjectId ? document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s) : failed('unavailable');
     },
-    async correctMaster({ text, inboundId }) {
+    async correctMaster({ text, inboundId, dutyExperienceId }) {
       const old = await readMaster(db, convId), s = await state();
       if (!old || old.subjectId !== subjectId) return failed('unavailable');
       if (old.sourceInboundId === inboundId) return document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s);
-      const corrected = await applyMasterCorrection(extractionDeps(), old.current, text, { dataClass: 'customer' });
+      const corrected = await applyMasterCorrection(extractionDeps(), old.current, text, { dataClass: 'customer', dutyExperienceId });
       if (!corrected.ok) {
         const { error } = corrected;
         return error === 'precheck' || error === 'unreadable' || error === 'no_change' ? { ok: false, error } : failed(error);
       }
-      if (corrected.master.hash === old.current.hash && corrected.languageAsk) return { ok: false, error: 'language_mismatch', languageAsk: corrected.languageAsk };
+      const followUp = { ...(corrected.languageAsk ? { languageAsk: corrected.languageAsk } : {}),
+        ...(corrected.unapplied ? { unapplied: corrected.unapplied } : {}) };
+      if (corrected.master.hash === old.current.hash) {
+        if (corrected.dutyChoices) return { ok: false, error: 'ambiguous_target', dutyChoices: corrected.dutyChoices };
+        return { ok: false, error: corrected.languageAsk ? 'language_mismatch' : 'no_change', ...followUp };
+      }
       const saved = await saveMasterVersion(db, convId, subjectId, corrected.master,
         { expectedVersion: old.current.version, nowMs, origin: 'customer_edit', inboundId });
       if (!saved.ok) return failed(saved.error);
       const reply = await document(saved.doc, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s);
-      return reply.ok ? { ...reply, changes: corrected.changes, ...(corrected.translated ? { translated: corrected.translated } : {}),
-        ...(corrected.languageAsk ? { languageAsk: corrected.languageAsk } : {}) } : reply;
+      return reply.ok ? { ...reply, changes: corrected.changes, ...(corrected.translated ? { translated: corrected.translated } : {}), ...followUp } : reply;
     },
     async approveMaster(opts) {
       const old = await readMaster(db, convId);

@@ -79,6 +79,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   };
   let s = result.state;
   const message = input.kind === 'inbound' ? input.message : null;
+  // A job choice belongs only to the next inbound, even if a shared intent consumes it.
+  const pendingDuties = s.stage === 'cv_review' && s.master?.status === 'editing' ? s.master.pendingDuties : undefined;
+  if (message && s.master) delete s.master.pendingDuties;
   const now = input.kind === 'inbound' ? input.message.atMs : input.atMs;
   const inboundId = message?.id ?? null;
   const consumedFileIds = new Set<string>();
@@ -654,7 +657,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     master.failures = 0;
     master.unclearEdits = 0;
   }
-  async function masterAnswer(text: string): Promise<void> {
+  async function masterAnswer(text: string, dutyExperienceId?: string): Promise<void> {
     if (s.master?.interview) { await interviewAnswer(text); return; }
     if (s.master?.status === 'failed' || !s.master) { await sendMaster(); return; }
     if (s.master.contactRequest) {
@@ -706,15 +709,30 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // A bare factual reply to a section guide («ضيف مهارة» → «Docker») carries the
       // guide's section to the model; a complete correction sentence goes as written.
       const pending = s.master.pendingAdd;
-      const instruction = pending && !grammar.cvEditRequest(text) ? `${ADD_GUIDE_INSTRUCTION[pending]}: ${text}` : text;
-      const edited = await service('correctMaster', () => services.correctMaster({ text: instruction.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
+      const guided = pending && !grammar.cvEditRequest(text) ? `${ADD_GUIDE_INSTRUCTION[pending]}: ${text}` : text;
+      const instruction = guided.length <= FUNNEL_LIMITS.maxCorrectionChars ? guided : text.slice(0, FUNNEL_LIMITS.maxCorrectionChars);
+      const edited = await service('correctMaster', () => services.correctMaster({ text: instruction, inboundId: inboundId!,
+        ...(dutyExperienceId ? { dutyExperienceId } : {}) }), unavailable);
+      const asks = copy.masterEditAsks(edited.unapplied, edited.languageAsk);
       if (!edited.ok) {
+        if (edited.dutyChoices?.length && !dutyExperienceId) {
+          delete s.master.pendingAdd;
+          s.master.pendingDuties = { text: instruction, choices: edited.dutyChoices };
+          reply(copy.masterDutyQuestion(edited.dutyChoices)); return;
+        }
+        if (edited.unapplied?.length) {
+          delete s.master.pendingAdd;
+          if (edited.languageAsk || edited.unapplied.some(kind => !['skills_layout', 'photo', 'other'].includes(kind))) {
+            reply(asks); return;
+          }
+        }
         const unclear = !!edited.languageAsk || ['missing_item', 'ambiguous_target', 'language_mismatch', 'no_change'].includes(edited.error);
         s.master.unclearEdits = unclear ? (s.master.unclearEdits ?? 0) + 1 : 0;
         const n = unclear ? s.master.unclearEdits : ++s.master.failures;
         event('master_edit_failed', { error: edited.error, counter: unclear ? 'unclear' : 'failure', n });
         if (edited.error === 'master_pdf_gate') { await handoff('master_pdf_gate'); return; }
         if (n >= 3) await handoff(unclear ? 'master_edit_unclear' : 'master_edit_failed');
+        else if (edited.unapplied?.length) reply(asks);
         else if (n >= 2) reply(copy.MASTER_EDIT_EXIT);
         else if (edited.languageAsk) reply(edited.languageAsk);
         else if (edited.error === 'missing_item') reply(copy.MASTER_ITEM_NOT_FOUND);
@@ -725,13 +743,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         }
         return;
       }
-      s.master = { ...s.master, status: edited.languageAsk ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash,
+      s.master = { ...s.master, status: asks ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash,
         editRounds: s.master.editRounds + 1, failures: 0, unclearEdits: 0 };
       delete s.master.pendingAdd;
       delete s.master.offered;
       if (edited.missingCore?.length) event('master_thin', { missing: edited.missingCore });
       result.replies.push({ kind: 'document', ...edited.document, masterReview: { version: edited.version, hash: edited.hash }, caption: [copy.MASTER_CAPTION, edited.changes].filter(Boolean).join('\n') });
-      reply(edited.languageAsk ?? copy.MASTER_REVIEW);
+      reply(asks || copy.MASTER_REVIEW);
       event('master_edited', { version: edited.version, hash: edited.hash, ...(edited.translated ? { translated: edited.translated } : {}) }); return;
     }
     const action = grammar.masterReply(text);
@@ -1021,6 +1039,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.looksLikeJobPost(text)) return false;
     if (grammar.humanHandoffRequest(text)) { await handoff('human_request'); return true; }
     if (s.stage === 'cv_review' && s.master?.contactRequest) return false;
+    if (pendingDuties && (message?.kind === 'text' || message?.kind === 'voice')) {
+      const selected = grammar.dutyChoice(text, pendingDuties.choices);
+      if (selected) { await masterAnswer(pendingDuties.text, selected); return true; }
+    }
     if (s.stage === 'cv_review' && s.master?.status === 'editing'
       && (grammar.leaveMasterEditing(text) || grammar.stripExperienceReorder(text).reordered || parseContactDetails(text).email || parseContactDetails(text).phone)) {
       await masterAnswer(text); return true;

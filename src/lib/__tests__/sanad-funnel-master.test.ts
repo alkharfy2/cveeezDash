@@ -9,6 +9,7 @@ import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
 import { applyInterviewCorrection } from '../sanad/cv/correct-master';
 import { fakeProvider, THROW } from '../sanad/llm/fake';
+import { dutyNote, factDump, siteJobs, vagueEdit } from './sanad-cv-correction-fixtures';
 import { masterGaps, missingCore, type MasterGap } from '../sanad/cv/gaps';
 import type { MasterCv } from '../sanad/cv/types';
 import { masterReminderCurrent, MASTER_REMINDER_MIN_AGE_MS } from '../sanad/daily/master-reminder-store';
@@ -892,6 +893,61 @@ async function main() {
     assert.equal(okAdd.state.master?.editRounds, 1, 'D-success-counts-round');
     assert.equal(okAdd.state.master?.unclearEdits, 0);
     assert.equal(okAdd.state.master?.version, 2);
+  }
+  {
+    const f = fake();
+    const review = await step(paid(), inbound('1'), f.services);
+    const editing = (await step(review.state, inbound('2'), f.services)).state;
+    const edits: Parameters<FunnelServices['correctMaster']>[0][] = [];
+    const correct = f.services.correctMaster;
+    f.services.correctMaster = opts => { edits.push(opts); return correct(opts); };
+    const choices = siteJobs.map(({ title, company }, i) => ({ title, company, id: `x${i + 1}` })).reverse();
+    f.voice(dutyNote);
+    f.edits.push({ ok: false, error: 'ambiguous_target', dutyChoices: choices });
+    const question = await step(editing, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), f.services);
+    assert.equal(text(question), 'المهام دي تبع أنهي شغلانة؟\n1. Site Engineer — Nile Build Contracting\n2. Junior Site Engineer — Delta Structures Co.');
+    assert.equal(question.replies.length, 1);
+    assert.deepEqual(question.state.master?.pendingDuties, { text: dutyNote, choices });
+    assert.equal(question.state.master?.unclearEdits, 0); assert.equal(question.state.master?.failures, 0);
+    assert.equal(question.state.master?.editRounds, 0); assert(!question.events.some(e => e.name === 'master_edit_failed'));
+    for (const [answer, id] of [['1', 'x2'], ['٢', 'x1'], ['Delta Structures Co', 'x1'], ['nile build contracting', 'x2']]) {
+      const applied = await step(question.state, inbound(answer), f.services);
+      assert.equal(edits.at(-1)?.text, dutyNote); assert.equal(edits.at(-1)?.dutyExperienceId, id);
+      assert.equal(applied.state.master?.pendingDuties, undefined); assert.equal(applied.state.master?.editRounds, 1);
+      assert.equal(applied.replies[0].kind, 'document'); assert.equal(text(applied), copy.MASTER_REVIEW);
+    }
+    const dropped = await step(question.state, inbound('ضيف مهارة'), f.services);
+    assert.equal(dropped.state.master?.pendingDuties, undefined); assert.equal(text(dropped), copy.MASTER_ADD_GUIDES.skill);
+    const changed = await step(question.state, inbound('غير المسمى الوظيفي إلى مهندس'), f.services);
+    assert.equal(changed.state.master?.pendingDuties, undefined); assert.equal(edits.at(-1)?.text, 'غير المسمى الوظيفي إلى مهندس');
+    assert.equal(edits.at(-1)?.dutyExperienceId, undefined);
+
+    const kinds = ['experiences_more', 'education_details', 'phone_missing', 'skills_layout', 'courses_more', 'photo'] as const;
+    editing.master!.unclearEdits = 1;
+    f.edits.push({ ok: false, error: 'no_change', unapplied: [...kinds] });
+    const asks = await step(editing, inbound(vagueEdit), f.services);
+    assert.equal(edits.at(-1)?.text, vagueEdit); assert.equal(asks.replies.length, 1);
+    assert.equal(text(asks), kinds.map(k => copy.MASTER_UNAPPLIED[k]).join('\n'));
+    assert(!text(asks).includes(copy.MASTER_EDIT_EXIT)); assert.equal(asks.state.master?.status, 'editing');
+    assert.equal(asks.state.master?.unclearEdits, 1); assert.equal(asks.state.master?.failures, 0);
+    assert.equal(asks.state.master?.editRounds, 0); assert.equal(asks.state.master?.hash, editing.master?.hash);
+    assert(!asks.events.some(e => e.name === 'master_edit_failed')); assert.equal(asks.handoff, null);
+    for (const message of [factDump, factDump.padStart(1000, 'بص ')]) {
+      const updated = master(2); assert(updated.ok);
+      f.edits.push({ ...updated, unapplied: ['skills_layout'], changes: '+ Primavera — 2022' });
+      const partial = await step(asks.state, inbound(message), f.services);
+      assert.equal(edits.at(-1)?.text, message);
+      assert.deepEqual(partial.replies.map(x => x.kind), ['document', 'text']);
+      assert(partial.replies[0].kind === 'document');
+      assert.equal(partial.replies[0].caption, copy.MASTER_CAPTION + '\n+ Primavera — 2022');
+      assert.equal(text(partial), copy.MASTER_UNAPPLIED.skills_layout);
+      assert.equal(partial.state.master?.editRounds, 1); assert.equal(partial.state.master?.status, 'editing');
+      assert.equal(partial.state.master?.unclearEdits, 0); assert.equal(partial.state.master?.failures, 0);
+    }
+    f.edits.push({ ok: false, error: 'no_change', unapplied: ['other'] });
+    const other = await step(question.state, inbound('ظبطلي الجزء ده كمان'), f.services);
+    assert.equal(other.state.master?.unclearEdits, 1); assert.equal(other.state.master?.failures, 0);
+    assert.equal(text(other), copy.MASTER_UNAPPLIED.other);
   }
   // Dec 9: every editing exit re-asks approval without correcting or approving anything.
   for (const phrase of ['سيبه كده', 'سيب الـCV كده', 'خليه زي ما هو', 'تمام كده', 'كده تمام', 'مش عايز أعدل', 'لا خلاص', 'خلاص كده', 'مفيش تعديل', '1', 'موافق', 'طب سيب الـCV كده، هتبعت الوظايف امتى؟']) {

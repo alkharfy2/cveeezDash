@@ -15,7 +15,7 @@
  */
 import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
 import type { BudgetPool } from '../budget/ledger';
-import type { MasterCv } from '../cv/types';
+import type { DutyChoice, MasterCv, UnappliedEdit } from '../cv/types';
 import type { MasterGap } from '../cv/gaps';
 import type { AddGuideSection } from './grammar';
 import type { Governorate, Metro } from '../jobs/places';
@@ -262,6 +262,7 @@ export interface FunnelState {
     hash: string | null; offered?: { version: number; hash: string; sentAtMs: number; messageRef?: string; interviewQuestion?: true; questionId?: InterviewQuestionId }; editRounds: number; failures: number;
     unclearEdits?: number; // Absent on older conversations.
     pendingAdd?: AddGuideSection;
+    pendingDuties?: { text: string; choices: DutyChoice[] };
     contactChecked?: boolean;
     interviewDone?: boolean;
     interview?: { startedAtMs: number; freshGrad?: boolean; offered: string[]; asked: number; answered: number; skipped: number;
@@ -353,8 +354,8 @@ export interface HandoffEvent {
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string;
   preview?: { status: 'shown' | 'none'; vacancyIds: string[] } } | ({ kind: 'document' } & MasterDocument);
-export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; polished?: true; polishCounts?: Record<string, number>; changes?: string; translated?: number; languageAsk?: string; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
-  | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_change' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable' | 'precheck'; languageAsk?: string };
+export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; polished?: true; polishCounts?: Record<string, number>; changes?: string; translated?: number; languageAsk?: string; unapplied?: UnappliedEdit[]; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
+  | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_change' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable' | 'precheck'; languageAsk?: string; unapplied?: UnappliedEdit[]; dutyChoices?: DutyChoice[] };
 
 export interface StepResult {
   state: FunnelState;
@@ -444,7 +445,7 @@ export interface FunnelServices {
     source?: CvPart[];
     /** Includes a profile confirmed in this same turn. */
     years?: number | null }): Promise<MasterReplyOutcome>;
-  correctMaster(opts: { text: string; inboundId: string }): Promise<MasterReplyOutcome>;
+  correctMaster(opts: { text: string; inboundId: string; dutyExperienceId?: string }): Promise<MasterReplyOutcome>;
   approveMaster(opts: { hash: string; inboundId: string }): Promise<{ ok: true } | { ok: false; error: 'stale_hash' | 'unavailable' }>;
   masterApproved(): Promise<{ currentEmployers?: string[]; hash: string; version: number } | null>;
   recordForward(input: { kind: 'text'; text: string; inboundId: string }
