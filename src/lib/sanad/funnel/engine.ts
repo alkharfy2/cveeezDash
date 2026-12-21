@@ -172,7 +172,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   };
   async function handoff(reason: HandoffReason, text?: string): Promise<void> {
     const resumeStage = s.stage;
-    s.owner = 'human';
+    s.owner = 'human'; s.outageRetry = null;
     s.unknownCount = 0;
     s.handoff = { reason, atMs: now, inboundId, resumeStage };
     if (copy.CV_HANDOFF_REASONS.includes(reason)) purgePending();
@@ -287,6 +287,19 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function extractionFailed(error: string): Promise<void> {
     event('extraction_failed', { error }); await handoff('extraction_failed');
   }
+  /** Owner 5-أ: a subscriber's build/read outage is retried by the gateway tick (outage-retry.ts), with ONE waiting
+   * message per build. 'none' = not an outage or not entitled (old path); 'exhausted' = 3 retries failed (hand off). */
+  function outageRetry(kind: 'master' | 'extraction', error: string, replacement = false): 'retry' | 'exhausted' | 'none' {
+    if (!entitled() || !['unavailable', 'budget_exhausted', 'no_provider', 'timeout'].includes(error)) { clearRetry(kind); return 'none'; }
+    const attempt = s.outageRetry?.kind === kind ? s.outageRetry.attempt + 1 : 1;
+    if (attempt > FUNNEL_LIMITS.outageRetries) { s.outageRetry = null; return 'exhausted'; }
+    s.outageRetry = { kind, attempt, dueAtMs: now + FUNNEL_LIMITS.outageRetryDelayMs, ...(replacement ? { replacement: true } : {}) };
+    event('outage_retry_scheduled', { kind, attempt });
+    // Silent on the tick's own retries; a customer who writes meanwhile is still answered.
+    if (attempt === 1 || input.kind === 'inbound') reply(kind === 'master' ? copy.MASTER_PREPARING : copy.CV_READING);
+    return 'retry';
+  }
+  function clearRetry(kind: 'master' | 'extraction'): void { if (s.outageRetry?.kind === kind) s.outageRetry = null; }
   async function claimExtraction(replacement: boolean): Promise<boolean> {
     // A subscriber's CV is read on the paid budget: the free preview's attempt limits don't apply.
     if (entitled()) return true;
@@ -325,13 +338,27 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     for (const rep of giveBack) await service('releaseExtraction', () => services.releaseExtraction({ replacement: rep }), undefined);
     if (!r.ok) {
       if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
-        reply(entitled() ? copy.BUSY_PAID : copy.FREE_BUSY); go('collecting');
+        const retry = outageRetry('extraction', r.error, replacement);
+        if (retry === 'exhausted') { await extractionFailed(r.error); return; }
+        if (retry === 'none') reply(entitled() ? copy.BUSY_PAID : copy.FREE_BUSY);
+        go('collecting');
       } else if (r.error === 'precheck' || r.error === 'not_cv' || r.error === 'unreadable') {
+        clearRetry('extraction');
+        if (replacement && s.profile && s.cvSource?.length) {
+          // Live test Dec 21: a transfer screenshot after the card threw the accepted CV and the card away. Only the
+          // rejected upload is dropped; stage, profile, master and the accepted CV stay.
+          purgePending(); event('replacement_rejected', { error: r.error });
+          if (s.stage === 'collecting') s.stage = s.master?.status && s.master.status !== 'building' ? 'cv_review'
+            : s.profileConfirmedAtMs !== null && entitled() ? 'active' : 'card';
+          reply([copy.REPLACEMENT_REJECTED, stagePrompt()].filter(Boolean).join('\n'));
+          return;
+        }
         reply(r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
         purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error });
-      } else await extractionFailed(r.error);
+      } else { clearRetry('extraction'); await extractionFailed(r.error); }
       return;
     }
+    clearRetry('extraction');
     s.cvParts.forEach(part => { if (part.fileId) consumedFileIds.add(part.fileId); });
     s.cvSource = structuredClone(s.cvParts);
     s.master = { status: 'building', version: null, hash: null, editRounds: 0, failures: 0,
@@ -475,10 +502,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const rendered = await service('renderCurrent', () => services.renderCurrent!(), unavailable);
     if (!rendered.ok) {
       if (rendered.error === 'master_pdf_gate') await handoff('master_pdf_gate');
-      else { m.failures++; event('master_failed', { error: rendered.error });
-        if (m.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID); }
+      else {
+        event('master_failed', { error: rendered.error });
+        const retry = outageRetry('master', rendered.error);
+        if (retry === 'retry') { i.prompt = copy.MASTER_PREPARING; return; }
+        m.failures++;
+        if (retry === 'exhausted' || m.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
+      }
       return;
     }
+    clearRetry('master');
     m.hash = rendered.hash; m.version = rendered.version; m.failures = 0; m.unclearEdits = 0; m.status = 'awaiting';
     m.contactChecked = true; delete m.interview;
     if (rendered.missingCore?.length) event('master_thin', { missing: rendered.missingCore });
@@ -491,7 +524,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     let master = snapshot;
     if (!master) {
       const current = await service('readMasterDraft', () => services.readMasterDraft!(), unavailable);
-      if (!current.ok) { i.prompt = copy.BUSY_PAID; reply(i.prompt); return; }
+      if (!current.ok) {
+        const retry = outageRetry('master', current.error);
+        if (retry === 'exhausted') { await handoff('extraction_failed'); return; }
+        i.prompt = retry === 'retry' ? copy.MASTER_PREPARING : copy.BUSY_PAID;
+        if (retry === 'none') reply(i.prompt);
+        return;
+      }
       master = current.master;
     }
     updateDraft(master);
@@ -600,11 +639,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const draft = await service('buildMasterDraft', () => services.buildMasterDraft!({ dataClass,
         years: s.profileConfirmedAtMs !== null ? s.profile?.years ?? null : null, ...(source ? { source } : {}) }), unavailable);
       if (!draft.ok) {
-        s.master.status = 'failed'; s.master.failures++; event('master_failed', { error: draft.error });
-        if (draft.error === 'no_source') { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
-        else if (s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
+        s.master.status = 'failed'; event('master_failed', { error: draft.error });
+        const retry = draft.error === 'no_source' ? 'none' : outageRetry('master', draft.error);
+        if (retry === 'retry') return;
+        s.master.failures++;
+        if (draft.error === 'no_source') { clearRetry('master'); reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
+        else if (retry === 'exhausted' || s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
         return;
       }
+      clearRetry('master');
       if (draft.eligible !== false) {
         s.master.interview = { startedAtMs: now, freshGrad: (s.profile?.years ?? 1) < 1 || !draft.master.sections.experiences.length, offered: [], asked: 0, answered: 0, skipped: 0,
           suggestionsAccepted: 0, endedEarly: false, attempts: 0 };
@@ -618,6 +661,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       years: s.profileConfirmedAtMs !== null ? s.profile?.years ?? null : null,
       ...(source ? { source } : {}) }), unavailable);
     if (built.ok) {
+      clearRetry('master');
       s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0, unclearEdits: 0 };
       delete s.master.offered;
       if (built.polishCounts) event('master_polished', { ...built.polishCounts, polished: !!built.polished });
@@ -632,10 +676,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(built.polished ? copy.MASTER_REVIEW_POLISHED : copy.MASTER_REVIEW); event('master_sent', { version: built.version, hash: built.hash });
     } else if (built.error === 'master_pdf_gate') { await handoff('master_pdf_gate');
     } else if (built.error === 'no_source') {
-      s.master.status = 'failed'; reply(copy.PAID_NEED_CV); go('awaiting_cv');
+      clearRetry('master'); s.master.status = 'failed'; reply(copy.PAID_NEED_CV); go('awaiting_cv');
     } else {
-      s.master.status = 'failed'; s.master.failures += 1; event('master_failed', { error: built.error });
-      if (s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
+      s.master.status = 'failed'; event('master_failed', { error: built.error });
+      const retry = outageRetry('master', built.error);
+      if (retry === 'retry') return;
+      s.master.failures += 1;
+      if (retry === 'exhausted' || s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
     }
   }
   /** The single gate into active: approval must still match the stored current master. */
@@ -985,6 +1032,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     return finish();
   }
+  if (input.kind === 'retry_due') {
+    const due = s.outageRetry;
+    if (!due || now < due.dueAtMs) return finish();
+    const runnable = s.owner === 'sanad' && entitled() && !!s.consent && s.stage !== 'stopped' && s.stage !== 'erased'
+      && (due.kind === 'master' ? s.stage === 'cv_review' && !!s.master : s.stage === 'collecting' && s.cvParts.length > 0);
+    if (!runnable) { s.outageRetry = null; return finish(); }
+    if (due.kind === 'master') await sendMaster(); else await runExtraction(!!due.replacement);
+    const failed = !!result.handoff || result.events.some(e => ['master_failed', 'extraction_failed'].includes(e.name));
+    event('outage_retry_result', { kind: due.kind, attempt: due.attempt, ok: !failed });
+    return finish();
+  }
   if (input.kind === 'master_reminder') {
     if (masterReminderSkipReason(s) === null && !s.master?.contactRequest && s.master?.hash === input.hash && s.master.version === input.version) {
       if (s.master.interview) {
@@ -1024,12 +1082,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, heldInbound: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, heldInbound: null, outageRetry: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
       if (s.stage !== 'stopped') reply(copy.STOPPED);
-      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.heldInbound = null; event('stopped'); return true;
+      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.heldInbound = null; s.outageRetry = null; event('stopped'); return true;
     }
     const mention = grammar.controlMention(text);
     if (mention && s.stage !== 'stopped' && s.stage !== 'erased' && s.owner === 'sanad') {

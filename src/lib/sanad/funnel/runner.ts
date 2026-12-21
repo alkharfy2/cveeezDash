@@ -46,7 +46,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const runtime = deps.runtime ?? await getSanadRuntime(env);
   if (!runtime.enabled) return { status: 'disabled' };
   const nowMs = deps.nowMs ?? Date.now();
-  if (req.existingConvId && !['digest', 'digest_delayed', 'summary', 'master_reminder', 'gmail_connected'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
+  if (req.existingConvId && !['digest', 'digest_delayed', 'summary', 'master_reminder', 'gmail_connected', 'retry_due'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
   const existing = req.existingConvId ? (await conversationRef(deps.db, req.existingConvId).get()).data() as Conversation | undefined : undefined;
   if (req.existingConvId && (!existing || existing.transport !== req.transport)) throw new Error('Digest conversation missing');
   const convId = req.existingConvId ?? conversationIdFor(req.transport, req.chatKey, env);
@@ -54,7 +54,8 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const inboundId = req.input.kind === 'inbound' ? req.input.message.id : req.input.kind === 'digest' ? req.input.digestId
     : req.input.kind === 'digest_delayed' ? `${req.input.digestId}:delayed`
     : req.input.kind === 'summary' ? `summary_${req.input.summaryId}`
-      : req.input.kind === 'master_reminder' ? `master_${req.input.reminderId}` : null;
+      : req.input.kind === 'master_reminder' ? `master_${req.input.reminderId}`
+      : req.input.kind === 'retry_due' ? `retry_${req.input.retryId}` : null;
   if (inboundId !== null) validateInboundId(inboundId);
   if (!existing) await ensureConversation(deps.db, { convId, transport: req.transport, numberHash, nowMs, synthetic: req.synthetic, sim: req.sim,
     ...(req.gateway ? { gateway: { conversationId: req.gateway.gatewayConversationId, session: req.gateway.session } } : {}) });

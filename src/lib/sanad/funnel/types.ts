@@ -47,6 +47,9 @@ export const FUNNEL_LIMITS = {
   maxCorrectionChars: 1_000,
   /** Text kept from a message received while staff owned the chat (replayed on return). */
   maxHeldTextChars: 4_000,
+  /** Owner 5-أ: an outage while building a subscriber's CV is retried every 2 minutes, 3 times, before a hand-off. */
+  outageRetryDelayMs: 120_000,
+  outageRetries: 3,
   previewItems: 3,
   /** Unknown replies in one stage before the conversation is handed to a human (E3: "can't classify"). */
   unknownBeforeHandoff: 2,
@@ -295,6 +298,8 @@ export interface FunnelState {
   freshStartAtMs?: number | null;
   /** The customer's latest message while staff owned the chat (owner 2-أ, Dec 21): answered on return if nobody did. */
   heldInbound?: InboundMessage | null;
+  /** Owner 5-أ (Dec 21): a provider outage while building a subscriber's CV, retried automatically (outage-retry.ts). */
+  outageRetry?: { kind: 'master' | 'extraction'; attempt: number; dueAtMs: number; replacement?: boolean } | null;
 }
 
 // ── Inputs and results ───────────────────────────────────────────────────────
@@ -316,7 +321,9 @@ export type FunnelInput =
     /** The chat's last message is the customer's (nobody answered it); absent = unknown, treated as waiting. */
     customerWaiting?: boolean }
   | { kind: 'transferred'; by: string; atMs: number; customerWaiting?: boolean }
-  | { kind: 'human_took_over'; by: string; atMs: number };
+  | { kind: 'human_took_over'; by: string; atMs: number }
+  /** The gateway tick found `state.outageRetry` due (owner 5-أ). */
+  | { kind: 'retry_due'; retryId: string; atMs: number };
 
 export const FUNNEL_EVENT_NAMES = [
   'started', 'ad_lead', 'routing_asked', 'routed_job', 'routed_cv', 'consent_asked', 'consent_granted',
@@ -326,7 +333,7 @@ export const FUNNEL_EVENT_NAMES = [
   'erased', 'stopped', 'forward_received', 'transferred',
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
-  'master_polished', 'held_message_replayed',
+  'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 

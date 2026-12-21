@@ -41,6 +41,11 @@ export const TRUST_ANSWER = 'معاك سند، مساعد الوظايف من CV
   + '• المعاينة مجانية: بتشوف فيها وظايف حقيقية مناسبة ليك قبل ما تدفع أي حاجة.\n'
   + '• مفيش أي فلوس غير لو وافقت بنفسك على باقة مدفوعة، والدفع بيكون بس بالطرق اللي بنبعتها هنا.\n'
   + '• مفيش ضمان للتعيين، وتقدر توقف في أي وقت لو بعت «وقف».';
+/** Owner 5-أ: one message on a provider outage; Sanad retries by itself (never «ابعت 1»). */
+export const MASTER_PREPARING = 'بجهّز الـ CV بتاعك، هيوصلك خلال دقايق 🙏';
+export const CV_READING = 'بقرأ الـ CV بتاعك دلوقتي، هرد عليك خلال دقايق 🙏';
+/** A stray non-CV image/file after the CV was already accepted (live test Dec 21: a transfer screenshot). */
+export const REPLACEMENT_REJECTED = 'الصورة دي مش باين إنها CV، فسيبت الـ CV اللي معايا زي ما هو ✅ لو عايز تغيّره ابعت الـ CV الجديد كامل.';
 /** A malformed email in an email question (live test Dec 21: «name@example,com»). */
 export const EMAIL_TYPO_HINT = 'الإيميل شكله فيه غلطة صغيرة (زي فصلة بدل النقطة أو مسافة). ابعته تاني كده: name@example.com، أو ابعت «تخطي».';
 /** A residence correction in the middle of onboarding. */

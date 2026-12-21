@@ -699,13 +699,59 @@ async function main() {
   assert.equal(boundedIntake.state.cvSource?.[0].text, padded.slice(0, padded.lastIndexOf('\n', FUNNEL_LIMITS.maxCvTextChars)), 'C6-last-complete-line');
   assert.equal(boundedIntake.state.cvSource?.[0].truncated, true, 'C6-intake-truncation-flag');
   assert(!boundedIntake.state.cvSource?.[0].text?.endsWith('CMA'), 'C6-no-partial-claim');
-  const outage = fake(); outage.builds.push(...Array.from({ length: 3 }, (): MasterReplyOutcome => ({ ok: false, error: 'budget_exhausted' })));
+  // Owner 5-أ: an outage schedules an automatic retry (one waiting line per customer message, never «ابعت 1»);
+  // the first build + 3 retries failing hands off.
+  const outage = fake(); outage.builds.push(...Array.from({ length: 4 }, (): MasterReplyOutcome => ({ ok: false, error: 'budget_exhausted' })));
   r = await step(paid(), inbound('1'), outage.services);
-  for (let i = 1; i <= 3; i++) {
-    assert.equal(r.state.master?.failures, i); assert(r.events.some(e => e.name === 'master_failed'));
-    if (i < 3) { assert.equal(text(r), copy.BUSY_PAID); r = await step(r.state, inbound('حاول'), outage.services); }
+  for (let i = 1; i <= 4; i++) {
+    assert(r.events.some(e => e.name === 'master_failed'));
+    if (i < 4) {
+      assert.equal(text(r), copy.MASTER_PREPARING); assert.equal(r.state.master?.failures, 0);
+      assert.equal(r.state.outageRetry?.attempt, i); assert.equal(r.state.outageRetry?.kind, 'master');
+      r = await step(r.state, inbound('حاول'), outage.services);
+    }
   }
-  assert.equal(r.handoff?.reason, 'extraction_failed'); assert.equal(outage.calls.filter(x => x === 'build').length, 3);
+  assert.equal(r.handoff?.reason, 'extraction_failed'); assert.equal(outage.calls.filter(x => x === 'build').length, 4);
+  assert.equal(r.state.outageRetry, null);
+  {
+    // The tick: silent retries at +2 min, success sends the CV once; a not-yet-due or cleared retry is a no-op.
+    const f = fake(); f.builds.push({ ok: false, error: 'unavailable' }, { ok: false, error: 'unavailable' });
+    let t = await step(paid(), inbound('1'), f.services);
+    assert.equal(text(t), copy.MASTER_PREPARING); assert(!text(t).includes(copy.BUSY_PAID));
+    assert(t.events.some(e => e.name === 'outage_retry_scheduled' && e.meta?.attempt === 1));
+    const due = t.state.outageRetry!.dueAtMs; assert.equal(due, clock + FUNNEL_LIMITS.outageRetryDelayMs);
+    const early = await step(t.state, { kind: 'retry_due', retryId: 'r0', atMs: due - 1 }, f.services);
+    assert.equal(early.replies.length, 0); assert.equal(f.calls.filter(x => x === 'build').length, 2 - 1);
+    t = await step(t.state, { kind: 'retry_due', retryId: 'r1', atMs: due }, f.services);
+    assert.equal(t.replies.length, 0, 'automatic retries are silent'); assert.equal(t.state.outageRetry?.attempt, 2);
+    assert(t.events.some(e => e.name === 'outage_retry_result' && e.meta?.ok === false));
+    t = await step(t.state, { kind: 'retry_due', retryId: 'r2', atMs: t.state.outageRetry!.dueAtMs }, f.services);
+    assert.equal(t.replies.filter(x => x.kind === 'document').length, 1); assert(text(t).includes(copy.MASTER_REVIEW));
+    assert.equal(t.state.outageRetry, null); assert.equal(t.state.master?.status, 'awaiting');
+    assert(t.events.some(e => e.name === 'outage_retry_result' && e.meta?.ok === true));
+    const again = await step(t.state, { kind: 'retry_due', retryId: 'r3', atMs: clock + 10 * 60_000 }, f.services);
+    assert.equal(again.replies.length, 0); assert.equal(f.calls.filter(x => x === 'build').length, 3);
+  }
+  {
+    // A customer «1» while a retry is pending builds now; the later tick finds nothing to do (no duplicate build).
+    const f = fake(); f.builds.push({ ok: false, error: 'budget_exhausted' });
+    let t = await step(paid(), inbound('1'), f.services); const due = t.state.outageRetry!.dueAtMs;
+    t = await step(t.state, inbound('1'), f.services);
+    assert.equal(t.replies.filter(x => x.kind === 'document').length, 1); assert.equal(t.state.outageRetry, null);
+    const tick = await step(t.state, { kind: 'retry_due', retryId: 'r', atMs: due }, f.services);
+    assert.equal(tick.replies.length, 0); assert.equal(f.calls.filter(x => x === 'build').length, 2);
+  }
+  {
+    // A staff take-over or STOP drops the pending retry; free customers keep FREE/BUSY wording (no retry).
+    const f = fake(); f.builds.push({ ok: false, error: 'unavailable' });
+    const t = await step(paid(), inbound('1'), f.services); const held = structuredClone(t.state); held.owner = 'human';
+    const tick = await step(held, { kind: 'retry_due', retryId: 'h', atMs: t.state.outageRetry!.dueAtMs }, f.services);
+    assert.equal(tick.replies.length, 0); assert.equal(tick.state.outageRetry, null); assert.equal(f.calls.filter(x => x === 'build').length, 1);
+    const stop = await step(t.state, inbound('وقف'), f.services); assert.equal(stop.state.outageRetry ?? null, null);
+    const invalid = fake(); invalid.builds.push({ ok: false, error: 'invalid_output' });
+    const bad = await step(paid(), inbound('1'), invalid.services);
+    assert.equal(text(bad), copy.BUSY_PAID); assert.equal(bad.state.outageRetry ?? null, null); assert.equal(bad.state.master?.failures, 1);
+  }
   const missing = fake(); missing.builds.push({ ok: false, error: 'no_source' });
   const noSource = paid(); noSource.cvSource = null;
   r = await step(noSource, inbound('1'), missing.services); assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(text(r), copy.PAID_NEED_CV);

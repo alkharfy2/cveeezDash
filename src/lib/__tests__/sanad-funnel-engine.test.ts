@@ -1354,7 +1354,13 @@ async function main(): Promise<void> {
     const g = fake({ extract: [{ ok: false, error: 'unavailable' }, { ok: false, error: 'unavailable' }] });
     const busy = structuredClone(s); busy.stage = 'awaiting_cv'; busy.onboarding = null; busy.applyConsent = { version: 'apply-v1', atMs: 4, inboundId: 'x', reply: '1', decision: 'granted' };
     const b = await run(busy, inbound('', 'pdf', file('pdf')), g);
-    assert.equal(text(b), copy.BUSY_PAID); assert.equal(count(g, 'claimExtraction'), 0); assert.equal(count(g, 'releaseExtraction'), 0);
+    assert.equal(text(b), copy.CV_READING); assert.equal(count(g, 'claimExtraction'), 0); assert.equal(count(g, 'releaseExtraction'), 0);
+    // Owner 5-أ: the tick re-reads the kept CV silently; the third read succeeds and shows the card.
+    assert.equal(b.state.stage, 'collecting'); assert.equal(b.state.outageRetry?.kind, 'extraction'); assert.equal(b.state.cvParts.length, 1);
+    const b2 = await run(b.state, { kind: 'retry_due', retryId: 'x1', atMs: b.state.outageRetry!.dueAtMs }, g);
+    assert.equal(b2.replies.length, 0); assert.equal(b2.state.outageRetry?.attempt, 2); assert.equal(count(g, 'extractCv'), 2);
+    const b3 = await run(b2.state, { kind: 'retry_due', retryId: 'x2', atMs: b2.state.outageRetry!.dueAtMs }, g);
+    assert.equal(b3.state.stage, 'card'); assert.equal(b3.state.outageRetry, null); assert.equal(count(g, 'extractCv'), 3);
     // A moderator returning a paid, onboarded conversation without a CV asks for the CV again.
     const human = structuredClone(busy); human.owner = 'human'; human.handoff = { reason: 'payment', atMs: 5, inboundId: 'p', resumeStage: 'awaiting_cv' };
     const back = await run(human, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, fake());
@@ -1675,5 +1681,23 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     const r = await run(s, inbound('ربنا يكرمك يا باشا'), f);
     assert.equal(r.handoff, null); assert.equal(r.state.unknownCount, 0); noAi(f);
   }
-  console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy');
+  {
+    // S5: a stray non-CV image after the card keeps the card, the profile and the accepted CV (live test Dec 21).
+    const f = fake({ extract: [{ ok: false, error: 'not_cv' }] }); const s = state('card');
+    s.cvSource = [{ kind: 'pdf', fileId: 'accepted-cv', text: null, mimeType: 'application/pdf', bytes: 1000, pages: 2, inboundId: 'cv', atMs: 1 }];
+    const stray = file('image');
+    let r = await run(s, inbound('', 'image', stray), f);
+    assert.equal(r.state.stage, 'collecting');
+    r = await run(r.state, inbound('بس كده'), f);
+    assert.equal(count(f, 'extractCv'), 1); assert.equal(r.state.stage, 'card');
+    assert(text(r).startsWith(copy.REPLACEMENT_REJECTED), text(r)); assert(!text(r).includes(copy.NOT_CV));
+    assert.deepEqual(r.state.profile, s.profile); assert.deepEqual(r.state.cvSource, s.cvSource);
+    assert.deepEqual(r.purgeFileIds, [stray.fileId]); assert.equal(r.state.cvParts.length, 0);
+    assert(r.events.some(e => e.name === 'replacement_rejected')); assert(!r.events.some(e => e.name === 'extraction_failed'));
+    // A first upload that is not a CV keeps today's behaviour.
+    const g = fake({ extract: [{ ok: false, error: 'not_cv' }] }); const first = state('consent'); first.consent = null;
+    let q = await run(first, inbound('', 'pdf', file('pdf')), g); q = await run(q.state, inbound('موافق'), g);
+    assert.equal(q.state.stage, 'awaiting_cv'); assert(text(q).includes(copy.NOT_CV));
+  }
+  console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy, stray image keeps the card');
 })().catch(err => { console.error(err); process.exitCode = 1; });
