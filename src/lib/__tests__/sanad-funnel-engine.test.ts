@@ -950,6 +950,18 @@ async function main(): Promise<void> {
     assert.ok(text(notice).includes('على سيرفرات خارجية'));
     assert.ok(!text(notice).includes('مصر'));
     assert.equal((await run(notice.state, inbound('موافق'), f)).state.stage, 'awaiting_cv');
+    {
+      // Campaign 2026-12-21 (عمرو ادريس): an answer typed before the notice arrived re-asks, but the re-ask keeps the
+      // delivered notice, so the next answer after it is granted instead of looping into a handoff.
+      const sent = notice.state.processingNotice?.sentAtMs; assert.ok(sent != null);
+      const early: FunnelInput = { kind: 'inbound', message: { id: 'early', atMs: sent - 1, text: 'موافق', kind: 'text', file: null }, adLead: false };
+      // Out-of-order delivery: step directly, since run() asserts arrival order.
+      const reask = await step(notice.state, early, f.services); deliverTestQuestions(reask, early);
+      assert.equal(text(reask), copy.CONSENT_NOTICE); assert.equal(reask.state.consent, null);
+      assert.equal(reask.state.processingNotice?.sentAtMs, sent);
+      const again = await run(reask.state, inbound('1'), f);
+      assert.equal(again.state.stage, 'awaiting_cv'); assert.equal(again.handoff, null); assert.equal(again.consents.length, 1);
+    }
     // Campaign 2026-12-21: «موافق» and «1» on two lines is one yes, never an unknown that pages a human.
     for (const both of ['موافق\n1', '1\nموافق', 'موافق 1']) {
       const r = await run(notice.state, inbound(both), f);
