@@ -365,7 +365,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
         reply(entitled() ? copy.BUSY_PAID : copy.FREE_BUSY); go('collecting');
       } else if (r.error === 'precheck' || r.error === 'not_cv' || r.error === 'unreadable') {
-        const typedOnly = s.cvParts.length > 0 && s.cvParts.every(part => part.kind === 'text');
+        const typedOnly = s.cvParts.length > 0 && s.cvParts.every(part => part.kind === 'text' || part.kind === 'voice_transcript');
         reply(typedOnly ? copy.NOT_CV_TEXT : r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
         purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error });
       } else await extractionFailed(r.error);
@@ -1092,6 +1092,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (shortCommand && grammar.privacyRequest(text, s.stage === 'consent')) {
       return say(s.stage === 'consent' ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS);
+    }
+    if (shortCommand && s.stage === 'consent' && grammar.consentClarification(text)) {
+      // Canned help/how questions never escalate (audit I5); other «explain» wording counts toward a human.
+      if (grammar.nextStepsRequest(text) || grammar.paywallIntent(text) === 'how') return say(copy.CONSENT_DETAILS);
+      await unknown(copy.CONSENT_DETAILS); return true;
     }
     if (!entitled() && shortCommand && (grammar.freeServiceQuestion(text) || grammar.declinesPaidPlan(text))) {
       return contextual(copy.FREE_EXPLAINED);

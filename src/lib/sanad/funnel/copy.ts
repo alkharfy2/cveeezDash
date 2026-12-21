@@ -64,8 +64,8 @@ export const VOICE_FORMAT = 'ابعت تسجيل صوتي من واتساب أو
 export const VOICE_TOO_LONG = 'ممكن تختصر التسجيل لدقيقتين أو تكتب خبرتك هنا؟';
 export const VOICE_FAILED = 'الصوت مش واضح عندي. ممكن تكتبلي الكلام هنا؟';
 export const NOT_CV = 'مش لاقي بيانات الشغل في الملف. ابعت الـCV أو اكتب خبرتك هنا.';
-// A typed message is not a file: say «رسالتك», never «الملف» (campaign 2026-12-21).
-export const NOT_CV_TEXT = 'مش لاقي في رسالتك بيانات شغلك 🙏 اكتبلي شغلك وسنين خبرتك ومدينتك في رسالة واحدة، أو ابعت الـCV.';
+// Typed or spoken words are not a file: never «الملف» (campaign 2026-12-21).
+export const NOT_CV_TEXT = 'مش لاقي في كلامك بيانات شغلك 🙏 اكتبلي شغلك وسنين خبرتك ومدينتك، أو ابعت الـCV.';
 export const NO_TRACK = 'سند لسه مش بيغطّي مجالك، بس تقدر تسجّل مجانًا في شبكة مواهب CVeeez 👇';
 export const TALENT_LINK = 'https://cveeez.net/talent';
 export const TALENT_REQUESTS = 'لو شركة موثّقة مهتمة بملفك، هيوصلك طلب تواصل وإنت تختار توافق أو لأ.';
