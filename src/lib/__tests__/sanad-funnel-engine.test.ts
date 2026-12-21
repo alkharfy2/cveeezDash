@@ -1725,5 +1725,18 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     const fresh = await run(asked.state, { kind: 'retry_due', retryId: 'control_2', atMs: ++clock }, delivered);
     assert.equal(fresh.state.stage, 'confirming_control', 'a fresh question is kept');
   }
+  {
+    // Audit #7: «افصل الإيميل» as an image caption withdraws Gmail like a text message does.
+    const f = fake({ gmail: true, connected: true, gmailReply: 'تم فصل الإيميل' }); const s = state('active');
+    const r = await run(s, inbound('افصل الإيميل', 'image', file('image')), f);
+    assert.equal(count(f, 'gmailCommand'), 1); assert.equal(f.calls.find(c => c.name === 'gmailCommand')!.args[0], 'disconnect');
+    assert.equal(text(r), 'تم فصل الإيميل');
+    // Audit #19: the excluded list is echoed back as parsed.
+    const o = state('onboarding'); o.profile = structuredClone(extracted);
+    o.onboarding = { step: 'excluded', retries: 0, answers: {} };
+    const ex = await run(o, inbound('Acme وNile'), fake());
+    assert.deepEqual(ex.state.onboarding?.answers.excludedEmployers, ['Acme', 'Nile']);
+    assert(text(ex).startsWith(copy.excludedSavedAr(['Acme', 'Nile'])), text(ex));
+  }
   console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy, stray image keeps the card');
 })().catch(err => { console.error(err); process.exitCode = 1; });

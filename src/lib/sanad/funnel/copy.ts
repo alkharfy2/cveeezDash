@@ -91,6 +91,7 @@ export const Q_MILITARY = 'موقفك من التجنيد إيه؟\n1️⃣ أد
 export const Q_NOTICE = 'لو اتقبلت في شغل، تقدر تبدأ إمتى؟\n1️⃣ فوراً\n2️⃣ خلال أسبوعين\n3️⃣ خلال شهر\n4️⃣ أكتر من شهر';
 export const Q_SALARY = 'أقل مرتب شهري تقبله كام جنيه؟ اكتب رقم، أو 0 لو مش فارقة';
 export const Q_CURRENT_EMPLOYER = 'انت شغال دلوقتي؟ لو آه اكتب اسم الشركة، ولو لأ اكتب «لا»';
+export const excludedSavedAr = (names: string[]): string => `تمام، مش هقدّم في: ${names.map(n => `«${n}»`).join('، ')} ✅`;
 export const Q_EXCLUDED = 'فيه شركات مش عايزني أقدّم فيها؟ اكتب أساميها وافصل بينها بـ «،» أو اكتب «لا»\n(شركتك الحالية مش هقدّم فيها أصلاً)';
 export const excludedQuestionAr = (employer?: string | null) => employer
   ? Q_EXCLUDED.replace('(شركتك الحالية مش هقدّم فيها أصلاً)', `(شركتك الحالية «${employer}» مش هقدّم فيها أصلاً)`) : Q_EXCLUDED;

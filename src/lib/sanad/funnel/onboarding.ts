@@ -13,7 +13,9 @@ const entries = (text: string): string[] => text.split(' · ').map(normalizeLoos
 const is = (text: string, values: readonly string[]): boolean => values.includes(normalizeLoose(text));
 
 function applicable(state: FunnelState, step: OnboardingStep): boolean {
-  if (step === 'restrict') return state.onboarding?.answers.residency?.metro === 'greater_cairo';
+  // Audit #17: «القاهرة والجيزة» resolves a metro but no governorate; «محافظتي بس» would then match nothing, so the
+  // governorate-only question is asked only when there is a governorate to restrict to.
+  if (step === 'restrict') return state.onboarding?.answers.residency?.metro === 'greater_cairo' && !!state.onboarding.answers.residency.governorate;
   if (step === 'military') return !(demographicsConfirmed(state) && state.profile?.gender === 'female');
   if (step === 'current_employer') return !state.profile?.currentEmployer;
   return true;
@@ -78,7 +80,7 @@ export function parseRestrict(text: string): Parsed<boolean> {
   return choice === 1 ? ok(false) : choice === 2 ? ok(true) : invalid;
 }
 const militaryWords: [MilitaryStatus, string[]][] = [
-  ['temporary_exemption', entries('اعفاء مؤقت')], ['not_applicable', entries('مش منطبق · مش منطبق عليا · بنت · انثى')],
+  ['temporary_exemption', entries('اعفاء مؤقت · معفي مؤقت · معفي مؤقتا · معفى مؤقت · معافى مؤقت · مؤقت')], ['not_applicable', entries('مش منطبق · مش منطبق عليا · بنت · انثى')],
   ['completed', entries('اديت · خلصت جيش · ادي الخدمه · أديت الخدمة')],
   ['exempted', entries('معفي · اعفاء نهائي')], ['postponed', entries('مؤجل · تاجيل')],
 ];
@@ -90,7 +92,7 @@ export function parseMilitary(text: string): Parsed<MilitaryStatus> {
 }
 const noticeWords: [NoticePeriod, string[]][] = [
   ['immediate', entries('فورا · حالا · على طول')], ['two_weeks', entries('اسبوعين · خلال اسبوعين')],
-  ['more', entries('اكتر من شهر')], ['one_month', entries('شهر · خلال شهر')],
+  ['more', entries('اكتر من شهر · شهر ونص · شهر و نص · شهرين · 2 شهر · تلات شهور · 3 شهور · اكتر من كده')], ['one_month', entries('شهر · خلال شهر')],
 ];
 const noticeChoices: NoticePeriod[] = ['immediate', 'two_weeks', 'one_month', 'more'];
 export function parseNotice(text: string): Parsed<NoticePeriod> {
@@ -156,7 +158,10 @@ export const MAX_EXCLUDED_EMPLOYERS = 20;
 const noExcluded = entries('لا · لأ · مفيش · لا مفيش · لا شكرا · لأ شكرا');
 export function parseExcluded(text: string): Parsed<string[]> {
   if (is(text, noExcluded)) return ok([]);
-  const names = text.split(/[،,؛;\/\n\r]+|\s+و\s+/u).map((name) => name.trim().slice(0, 120)).filter(Boolean);
+  // Audit #19: «Acme وNile» / «النيل والأهرام» are two names (attached «و» before a Latin name or before «ال»), as are
+  // «A and B». «&» stays inside a name («Procter & Gamble»), and so does a word-internal «و» («اوراسكوم»).
+  const names = text.split(/[،,؛;\/\n\r]+|\s+و\s+|\s+و(?=[A-Za-z])|\s+و(?=ال\S)|\s+and\s+/iu)
+    .map((name) => name.trim().slice(0, 120)).filter(Boolean);
   // Review round 2, S2#15: never keep the first 20 in silence; the customer chooses which names matter.
   if (names.length > MAX_EXCLUDED_EMPLOYERS) return { ok: false, reason: 'too_many' };
   return names.length ? ok(names) : invalid;

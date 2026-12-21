@@ -315,11 +315,16 @@ export function menuLabelChoice(text: string, labels: readonly (readonly string[
   const exactMatches = labels.flatMap((aliases, i) => aliases.some(a => exactText(a) === value) ? [i + 1] : []);
   if (exactMatches.length === 1) return exactMatches[0];
   if (/(?:^|\s)(?:مش|لا|غير|موش|مفيش)(?:\s|$)/u.test(value)) return null;
-  const matches = labels.flatMap((aliases, i) => aliases.some(alias => {
-    const label = exactText(alias);
-    return value.length >= 3 && (` ${label} `.includes(` ${value} `) || ` ${value} `.includes(` ${label} `));
-  }) ? [i + 1] : []);
-  return matches.length === 1 ? matches[0] : null;
+  const hits = labels.map(aliases => aliases.map(exactText).filter(label =>
+    value.length >= 3 && (` ${label} `.includes(` ${value} `) || ` ${value} `.includes(` ${label} `))));
+  const matches = hits.flatMap((found, i) => found.length ? [i + 1] : []);
+  if (matches.length === 1) return matches[0];
+  // Audit #18: a qualified label beats the bare word inside it («معفي مؤقت» ⊃ «معفي», «شهر ونص» ⊃ «شهر»);
+  // unrelated labels («معفي أو مؤجل») stay ambiguous.
+  const longest = hits.flat().sort((a, b) => b.length - a.length)[0];
+  if (!longest || !hits.flat().every(label => ` ${longest} `.includes(` ${label} `))) return null;
+  const owner = hits.flatMap((found, i) => found.includes(longest) ? [i + 1] : []);
+  return owner.length === 1 ? owner[0] : null;
 }
 // Owner 1-أ (Dec 21): Egyptian everyday yes-words answer a yes/no question («ماشي» was refused twice in a live test).
 const yes = list('موافق · موافقه · اوافق · انا موافق · موافق جدا · نعم · ايوه · ايوا · اه · ايوه موافق · اه موافق · تمام موافق · ok · okay · yes · agree · i agree · 1 · 1 موافق'

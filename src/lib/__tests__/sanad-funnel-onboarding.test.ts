@@ -188,5 +188,23 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     assert.equal(p.residencyCorrection(text), null, text);
   for (const text of ['اكتوبر', 'فاكتوبر', 'مدينة اكتوبر', '6 اكتوبر', 'السادس من أكتوبر'])
     assert.equal(p.parseResidency(text).ok && (p.parseResidency(text) as { value: { governorate: string } }).value.governorate, 'giza', text);
+  // Audit #17/#18/#19 (Dec 21).
+  assert.deepEqual(p.parseMilitary('معفي مؤقت'), { ok: true, value: 'temporary_exemption' });
+  assert.deepEqual(p.parseMilitary('معفي'), { ok: true, value: 'exempted' });
+  assert.deepEqual(p.parseMilitary('معفي أو مؤجل'), { ok: false });
+  assert.deepEqual(p.parseNotice('بعد شهر ونص'), { ok: true, value: 'more' });
+  assert.deepEqual(p.parseNotice('خلال شهر'), { ok: true, value: 'one_month' });
+  assert.deepEqual(p.parseNotice('أسبوعين أو شهر'), { ok: false });
+  assert.deepEqual(p.parseExcluded('Acme وNile'), { ok: true, value: ['Acme', 'Nile'] });
+  assert.deepEqual(p.parseExcluded('النيل والأهرام'), { ok: true, value: ['النيل', 'الأهرام'] });
+  assert.deepEqual(p.parseExcluded('Acme and Nile'), { ok: true, value: ['Acme', 'Nile'] });
+  for (const name of ['Procter & Gamble', 'شركة وادي دجلة', 'اوراسكوم']) assert.deepEqual(p.parseExcluded(name), { ok: true, value: [name] });
+  {
+    const metroOnly = initialFunnelState({ nowMs: 1 });
+    metroOnly.onboarding = { step: 'residency', retries: 0, answers: { residency: { governorate: null, metro: 'greater_cairo', text: 'القاهرة والجيزة' } } };
+    assert.equal(p.stepApplies(metroOnly, 'restrict'), false, 'no governorate-only option without a governorate');
+    metroOnly.onboarding.answers.residency = { governorate: 'giza', metro: 'greater_cairo', text: 'الدقي' };
+    assert.equal(p.stepApplies(metroOnly, 'restrict'), true);
+  }
   console.log('✓ Dec-21 residence correction mid-onboarding and bare «اكتوبر»');
 }

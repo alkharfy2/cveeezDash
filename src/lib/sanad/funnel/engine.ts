@@ -914,7 +914,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (next) {
       o.step = next;
       const echo = current === 'salary' && parsed.ok && onboarding.salaryShorthand(text)
-        ? `تمام، اعتبرته ${String(parsed.value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} جنيه 👍\n` : '';
+        ? `تمام، اعتبرته ${String(parsed.value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} جنيه 👍\n`
+        // Audit #19: echo the split list so a wrong split is visible.
+        : current === 'excluded' && parsed.ok && Array.isArray(parsed.value) && parsed.value.length
+          ? copy.excludedSavedAr(parsed.value as string[]) + '\n' : '';
       reply(echo + onboardingQuestion(next));
     }
   }
@@ -1303,6 +1306,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else go(s.onboarding && !s.applyConsent ? 'onboarding' : s.profile ? 'card' : 'awaiting_cv');
     }
   }
+  // Audit #7 (Dec 21): the gateway also recognises «افصل الإيميل» as an image/file CAPTION and marks the conversation
+  // gmailDisconnectPending; handle it for every message kind (after the entitlement repair, before media handling)
+  // so the flag clears.
+  if (m.text && grammar.gmailDisconnectRequest(m.text)) {
+    await disconnectGmail();
+    return finish();
+  }
   if (wasPaywall && entitled() && s.owner === 'sanad' && ['pdf', 'image', 'voice', 'file'].includes(m.kind)) {
     await handoff('paywall_media'); return finish();
   }
@@ -1312,10 +1322,6 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const text = await service('gmailCommand', () => services.gmailCommand!('disconnect'), copy.GMAIL_UNAVAILABLE);
     s.gmailConnectLinkAtMs = null;
     if (s.stage !== 'stopped' && s.owner !== 'human') { s.unknownCount = 0; reply(text || copy.GMAIL_UNAVAILABLE); }
-  }
-  if (m.kind === 'text' && grammar.gmailDisconnectRequest(m.text)) {
-    await disconnectGmail();
-    return finish();
   }
   if (s.stage === 'stopped') return finish();
   if (s.owner === 'human') {
