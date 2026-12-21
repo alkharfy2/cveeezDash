@@ -224,58 +224,90 @@ function VoiceMessagePlayer({ src }: { src: string }) {
 // Types a blob: URL on our origin may render inline; anything else (html, svg, …) is only downloaded.
 const INLINE_SAFE = /^(image\/(jpeg|png|webp|gif)|audio\/[a-z0-9.+-]+|video\/(mp4|3gpp|webm)|application\/pdf)$/;
 
-/** Admin-only: fetch a Sanad-private customer file on demand (moderators keep the lock line). */
-function SanadPrivateFile({ msg }: { msg: MessageItem }) {
-  const { t } = useLanguage();
-  const [state, setState] = useState<{ url: string; type: string } | 'loading' | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const url = typeof state === 'object' && state ? state.url : null;
-  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+// Loaded private files per message, so a re-render/remount of the thread never re-downloads them.
+// Bounded: the oldest blob URL is released once more than 40 files were opened in this tab.
+const privateFileCache = new Map<string, { url: string; type: string }>();
+function cachePrivateFile(id: string, value: { url: string; type: string }) {
+  privateFileCache.set(id, value);
+  if (privateFileCache.size > 40) {
+    const [oldest] = privateFileCache.keys();
+    URL.revokeObjectURL(privateFileCache.get(oldest)!.url);
+    privateFileCache.delete(oldest);
+  }
+}
 
-  const open = async () => {
-    setState('loading');
+/**
+ * Admin-only: a Sanad-private customer file rendered like any other file (owner, Dec 21 — no lock
+ * for the admin). Images and voice notes load on their own; documents and videos load on click.
+ * Moderators never mount this; they keep the lock line.
+ */
+function SanadPrivateFile({ msg }: { msg: MessageItem }) {
+  const [file, setFile] = useState(() => privateFileCache.get(msg.id) ?? null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = msg.content.fileName || (msg.type === 'image' || msg.type === 'sticker' ? 'image' : 'file');
+  const auto = ['image', 'sticker', 'audio', 'voice'].includes(msg.type);
+
+  const load = async (target?: Window | null) => {
+    setLoading(true);
     setError(null);
     try {
       const res = await apiFetch(`/api/sanad/gateway/private-file?messageId=${encodeURIComponent(msg.id)}`);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         const raw = typeof body?.error === 'string' ? body.error : '';
+        target?.close();
         setError(isArabic(raw) ? raw : ARABIC_ERRORS[raw] ?? 'تعذّر فتح الملف');
-        setState(null);
         return;
       }
       const type = (res.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
       const safe = INLINE_SAFE.test(type) ? type : 'application/octet-stream';
-      const blob = new Blob([await res.arrayBuffer()], { type: safe });
-      setState({ url: URL.createObjectURL(blob), type: safe });
+      const loaded = { url: URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: safe })), type: safe };
+      cachePrivateFile(msg.id, loaded);
+      setFile(loaded);
+      if (target) target.location.href = loaded.url; // PDF: the tab opened on click shows it
+      else if (!auto && safe !== 'application/pdf') {
+        const a = document.createElement('a'); a.href = loaded.url; a.download = name; a.click();
+      }
     } catch {
+      target?.close();
       setError('تعذّر فتح الملف');
-      setState(null);
+    } finally {
+      setLoading(false);
     }
   };
 
-  if (state && state !== 'loading') {
-    const name = msg.content.fileName || 'file';
-    if (state.type.startsWith('image/')) {
-      return <a href={state.url} target="_blank" rel="noopener noreferrer">
-        <img src={state.url} alt={name} className="max-h-72 max-w-full rounded-md object-contain" />
-      </a>;
-    }
-    if (state.type.startsWith('audio/')) return <audio controls src={state.url} className="max-w-full" />;
-    if (state.type.startsWith('video/')) return <video controls src={state.url} className="max-h-72 max-w-full rounded-md" />;
-    const inline = state.type === 'application/pdf';
-    return <a href={state.url} target="_blank" rel="noopener noreferrer" {...(inline ? {} : { download: name })}
-      className="flex items-center gap-2 text-sm underline underline-offset-2">
-      <FileText className="h-4 w-4 shrink-0" /><span className="truncate">{name}</span><Download className="h-3.5 w-3.5 shrink-0" />
+  useEffect(() => {
+    if (auto && !privateFileCache.has(msg.id)) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [msg.id]);
+
+  if (file?.type.startsWith('image/')) {
+    return <a href={file.url} target="_blank" rel="noopener noreferrer">
+      <img src={file.url} alt={name} className="max-h-72 max-w-full rounded-md object-contain" />
     </a>;
   }
+  if (file?.type.startsWith('audio/')) return <audio controls src={file.url} className="max-w-full" />;
+  if (file?.type.startsWith('video/')) return <video controls src={file.url} className="max-h-72 max-w-full rounded-md" />;
+
+  const pdf = msg.type === 'pdf' || msg.content.mimeType === 'application/pdf' || /\.pdf$/i.test(name);
+  const onClick = () => {
+    if (file) {
+      if (file.type === 'application/pdf') window.open(file.url, '_blank', 'noopener');
+      else { const a = document.createElement('a'); a.href = file.url; a.download = name; a.click(); }
+      return;
+    }
+    // Open the tab inside the click (popup blockers), then point it at the file once it arrives.
+    void load(pdf ? window.open('', '_blank') : null);
+  };
   return <div className="space-y-1">
-    <p className="flex items-center gap-2 text-sm"><Lock className="h-4 w-4 shrink-0" />{t('inbox.sanad.private_file')}</p>
-    <button type="button" onClick={open} disabled={state === 'loading'}
-      className="inline-flex items-center gap-1.5 rounded-md border border-current/30 px-2 py-1 text-xs font-medium hover:bg-black/10 disabled:opacity-60">
-      {state === 'loading' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
-      {t('inbox.sanad.view_private_file')}
-    </button>
+    {auto && !error
+      ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{name}</p>
+      : <button type="button" onClick={onClick} disabled={loading}
+          className="flex max-w-full items-center gap-2 text-sm underline underline-offset-2 disabled:opacity-60">
+          {loading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <FileText className="h-4 w-4 shrink-0" />}
+          <span className="truncate">{name}</span><Download className="h-3.5 w-3.5 shrink-0" />
+        </button>}
     {error && <p className="text-xs text-destructive">{error}</p>}
   </div>;
 }
