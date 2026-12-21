@@ -73,6 +73,21 @@ async function main(): Promise<void> {
   assert.equal(staleRole.roleId, 'eng_mep'); assert.equal(staleRole.track, 'engineering');
   const civil = profile({ track: 'engineering', roleIds: ['eng_site', 'eng_civil', 'eng_qs', 'eng_technical_office'] });
   assert.equal(check(civil, staleRole, 'role').code, 'role_mismatch');
+  const mep = profile({ track: 'engineering', roleIds: ['eng_mep', 'eng_site', 'eng_technical_office'] });
+  for (const [title, expected] of [
+    ['Architectural Technical Office Engineer', 'eng_architect'], ['Technical Office Engineer – Ductwork', 'eng_mechanical'],
+    ['Electrical Site Engineer', 'eng_electrical'], ['مهندس موقع تكييف', 'eng_mechanical'], ['Plumbing Site Engineer', 'eng_mep'],
+  ] as const) {
+    const vacancy = matchJobFromVacancy('discipline', { title, roleId: 'eng_technical_office' });
+    assert.equal(vacancy.roleId, expected, title);
+    assert.equal(check(civil, vacancy, 'role').code, 'role_mismatch', title);
+  }
+  for (const title of ['Civil Site Engineer', 'Structural Technical Office Engineer', 'مهندس مكتب فني مدني']) {
+    const vacancy = matchJobFromVacancy('civil', { title, roleId: 'eng_site' });
+    assert.equal(check(mep, vacancy, 'role').code, 'role_mismatch', title);
+    assert.equal(check(civil, vacancy, 'role').code, 'role_secondary', title);
+  }
+  assert.equal(check(civil, matchJobFromVacancy('generic', { title: 'Technical Office Engineer' }), 'role').code, 'role_secondary');
   const unclassified = matchJobFromVacancy('stale-unknown', { roleId: 'eng_technical_office', title: 'Synthetic unknown job' });
   assert.equal(unclassified.roleId, 'eng_technical_office'); assert.equal(unclassified.track, 'engineering');
   // S2#7: a title the current classifier vetoes for its stored role loses that role; an unreadable one keeps it.
@@ -466,8 +481,10 @@ async function main(): Promise<void> {
   assert.equal(valid.seniority, 'senior_5_plus'); assert.equal(valid.employer.id, 'id');
   console.log('✓ defensive old/new vacancy adapter, invalid fields and merged employer names');
 
-  for (const [n, text] of [[0, 'أقل من سنة'], [0.4, 'أقل من سنة'], [0.6, 'سنة'], [1, 'سنة'], [1.6, 'سنتين'],
-    [2, 'سنتين'], [3, '3 سنين'], [10, '10 سنين'], [10.6, '11 سنة'], [11, '11 سنة'], [20, '20 سنة']] as const) assert.equal(formatYearsAr(n), text);
+  for (const [n, text] of [[0, 'أقل من سنة'], [0.4, 'أقل من سنة'], [0.5, '6 شهور'], [0.6, '6 شهور'],
+    [1, 'سنة'], [1.6, 'سنة ونص'], [2, 'سنتين'], [2.5, 'سنتين ونص'], [3, '3 سنين'], [6, '6 سنين'],
+    [6.49, '6 سنين'], [6.5, '6 سنين ونص'], [10, '10 سنين'], [10.6, '10 سنين ونص'], [11, '11 سنة'],
+    [11.5, '11 سنة ونص'], [20, '20 سنة']] as const) assert.equal(formatYearsAr(n), text);
   assert.deepEqual(matchReasonsAr(perfect, profile()), ['نفس تخصصك: محاسب', 'خبرتك 4 سنين والمطلوب 3–5 سنين', 'طالبين Odoo، Excel، الضرائب وده عندك']);
   assert.deepEqual(matchReasonsAr(perfect, profile(), 4).at(-1), 'في القاهرة');
   assert.deepEqual(matchReasonsAr(perfect, profile(), 0), []);
@@ -481,6 +498,7 @@ async function main(): Promise<void> {
     [11, 15, 12, 'خبرتك 12 سنة والمطلوب 11–15 سنة'],
     [12, null, 12, 'خبرتك 12 سنة والمطلوب 12+ سنة'],
     [5, null, 5, 'خبرتك 5 سنين والمطلوب 5+ سنين'],
+    [5, null, 6.5, 'خبرتك 6 سنين ونص والمطلوب 5+ سنين'],
     [9, 11, 10, 'خبرتك 10 سنين والمطلوب 9–11 سنة'],
   ] as const) {
     const p = profile({ years });

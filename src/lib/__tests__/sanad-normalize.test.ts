@@ -123,6 +123,16 @@ async function main() {
   {
     const cairo = resolvePlace('Cairo, Egypt');
     const w = (title: string, description = '') => { const r = reconcileWorkplace(cairo, title, description); return [r.governorate, r.metro, r.conflict]; };
+    for (const place of ['Libya', 'Saudi Arabia', 'KSA', 'Riyadh', 'Jeddah', 'UAE', 'United Arab Emirates',
+      'Dubai', 'Abu Dhabi', 'Qatar', 'Doha', 'Kuwait', 'Oman', 'Bahrain', 'Iraq', 'Jordan', 'ليبيا', 'السعودية',
+      'بالرياض', 'بجدة', 'الإمارات', 'أبو ظبي', 'قطر', 'الدوحة', 'الكويت', 'عُمان', 'البحرين', 'العراق', 'الأردن']) {
+      assert.deepEqual(w(`Façade Site Engineer - ${place}`), [null, null, true], place);
+    }
+    assert.deepEqual(w('Site Engineer — Cairo / Libya'), [null, null, true]);
+    assert.deepEqual(w('Site Engineer', 'Interviews in Cairo. Work in Riyadh.'), [null, null, true]);
+    assert.deepEqual(w('مهندس موقع', 'خبرة سابقة مطلوبة، للعمل بدبي'), [null, null, true]);
+    assert.deepEqual(w('Site Engineer', 'Experience in KSA preferred. Work at Lebanon Square.'), ['cairo', 'greater_cairo', false]);
+    assert.equal(reconcileWorkplace(resolvePlace(null), 'Site Engineer - Libya', '').nonEgypt, true);
     assert.deepEqual(w('Accountant – Alexandria Branch', 'Work location: Alexandria. Full-time on-site at our Alexandria branch.'), [null, null, true]);
     assert.deepEqual(w('Accountant', 'Full-time on-site at our Alexandria branch.'), [null, null, true]);
     assert.deepEqual(w('محاسب', 'مكان العمل: الإسكندرية'), [null, null, true]);
@@ -168,6 +178,15 @@ async function main() {
     ['Technical Office Manager – MEP ( electrotechnical works )', 'eng_mep'],
     ['Civil Technical Office Engineer', 'eng_civil'],
     ['MEP Site Engineer', 'eng_mep'],
+    ['Architectural Technical Office Engineer', 'eng_architect'], ['مهندس موقع معماري', 'eng_architect'],
+    ['Technical Office Engineer – Ductwork', 'eng_mechanical'], ['Duct Site Engineer', 'eng_mechanical'],
+    ['HVAC Technical Office Engineer', 'eng_mechanical'], ['مهندس مكتب فني تكييف', 'eng_mechanical'],
+    ['مهندس موقع ميكانيكا', 'eng_mechanical'], ['مهندس مكتب فني كهرباء', 'eng_electrical'],
+    ['Plumbing Site Engineer', 'eng_mep'], ['مهندس مكتب فني صحي', 'eng_mep'],
+    ['Technical Office Engineer - Fire Fighting', 'eng_mep'], ['مهندس موقع مكافحة الحريق', 'eng_mep'],
+    ['MEP Planning Engineer', 'eng_mep'], ['Quantity Surveyor – Plumbing', 'eng_mep'],
+    ['HVAC Technician', null], ['Plumbing Foreman', null],
+    ['Technical Office Engineer', 'eng_technical_office'], ['Structural Engineer', 'eng_civil'],
     ['Civil Site Engineer', 'eng_civil'],
     ['Civil Technical Office Manager', 'eng_civil'],
     ['MEP مكتب فني', 'eng_mep'],

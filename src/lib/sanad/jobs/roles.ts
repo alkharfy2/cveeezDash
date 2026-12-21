@@ -36,6 +36,15 @@ export interface SanadRole {
   aliases: string[];
 }
 
+// These qualifiers identify a discipline only alongside an engineering function.
+const QUALIFIERS = {
+  eng_civil: ['civil', 'structural', 'انشائي'],
+  eng_architect: ['architectural', 'معماريه', 'المعماري', 'المعماريه'],
+  eng_mechanical: ['ductwork', 'duct', 'ducts', 'hvac', 'تكييف', 'التكييف', 'ميكانيكي', 'الميكانيكا'],
+  eng_electrical: ['الكهرباء', 'كهربائي'],
+  eng_mep: ['mep', 'plumbing', 'صحي', 'الصحي', 'fire fighting', 'firefighting', 'حريق', 'الحريق'],
+};
+
 export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   acc_general: { id: 'acc_general', track: 'accounting', queryEn: 'accountant',
     aliases: ['accountant', 'general accountant', 'senior accountant', 'financial accountant', 'gl accountant', 'accounting specialist', 'accounting supervisor', 'accounting team lead', 'accounting leader', 'finance graduate', 'محاسب', 'محاسبه', 'محاسب عام', 'محاسبين', 'مشرف حسابات'] },
@@ -58,13 +67,16 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   acc_chief: { id: 'acc_chief', track: 'accounting', queryEn: 'chief accountant',
     aliases: ['chief accountant', 'finance manager', 'financial manager', 'financial controller', 'accounting manager', 'chief accounting officer', 'cfo', 'رئيس حسابات', 'مدير حسابات', 'مدير مالي', 'مراقب مالي'] },
   eng_civil: { id: 'eng_civil', track: 'engineering', queryEn: 'civil engineer',
-    aliases: ['civil engineer', 'structural engineer', 'civil site engineer', 'civil', 'مهندس مدني', 'مهندس انشائي', 'مدني'] },
+    aliases: ['civil engineer', 'structural engineer', 'civil site engineer', 'مهندس مدني', 'مهندس انشائي', 'مدني', ...QUALIFIERS.eng_civil] },
   eng_architect: { id: 'eng_architect', track: 'engineering', queryEn: 'architect',
-    aliases: ['architect', 'architectural engineer', 'interior architect', 'مهندس معماري', 'معماري'] },
+    aliases: ['architect', 'architectural engineer', 'interior architect', 'مهندس معماري', 'معماري',
+      ...QUALIFIERS.eng_architect] },
   eng_mechanical: { id: 'eng_mechanical', track: 'engineering', queryEn: 'mechanical engineer',
-    aliases: ['mechanical engineer', 'mechanical site engineer', 'hvac engineer', 'mechanical', 'مهندس ميكانيكا', 'مهندس ميكانيكي', 'ميكانيكا'] },
+    aliases: ['mechanical engineer', 'mechanical site engineer', 'hvac engineer', 'mechanical', 'مهندس ميكانيكا', 'مهندس ميكانيكي', 'ميكانيكا',
+      ...QUALIFIERS.eng_mechanical] },
   eng_electrical: { id: 'eng_electrical', track: 'engineering', queryEn: 'electrical engineer',
-    aliases: ['electrical engineer', 'electrical site engineer', 'elec eng', 'elv systems engineer', 'low current engineer', 'electrical', 'مهندس كهرباء', 'مهندس كهربا', 'كهرباء'] },
+    aliases: ['electrical engineer', 'electrical site engineer', 'elec eng', 'elv systems engineer', 'low current engineer', 'electrical', 'مهندس كهرباء', 'مهندس كهربا', 'كهرباء',
+      ...QUALIFIERS.eng_electrical] },
   eng_site: { id: 'eng_site', track: 'engineering', queryEn: 'site engineer',
     aliases: ['site engineer', 'construction engineer', 'execution engineer', 'مهندس موقع', 'مهندس تنفيذ', 'مهندس تنفيذي'] },
   eng_technical_office: { id: 'eng_technical_office', track: 'engineering', queryEn: 'technical office engineer',
@@ -74,7 +86,7 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
     aliases: ['sales engineer', 'sales engineers', 'technical sales engineer', 'presales engineer', 'pre sales engineer',
       'business development engineer', 'مهندس مبيعات', 'مهندس مبيعات فني'] },
   eng_mep: { id: 'eng_mep', track: 'engineering', queryEn: 'MEP engineer',
-    aliases: ['mep engineer', 'mep design', 'plumbing engineer', 'مهندس mep', 'مهندس صحي', 'mep'] },
+    aliases: ['mep engineer', 'mep design', 'plumbing engineer', 'مهندس mep', 'مهندس صحي', ...QUALIFIERS.eng_mep] },
   eng_planning: { id: 'eng_planning', track: 'engineering', queryEn: 'planning engineer',
     aliases: ['planning engineer', 'planning cost control', 'planning and cost control', 'cost control engineer', 'project control', 'project controls', 'مهندس تخطيط', 'مهندس تخطيط ومتابعة'] },
   eng_qs: { id: 'eng_qs', track: 'engineering', queryEn: 'quantity surveyor',
@@ -317,8 +329,8 @@ const CLASSIFY_ORDER: SanadRoleId[] = [
   // A discipline beats a function: «Senior Electrical Engineer - Technical Office» is electrical.
   'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_civil',
   'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial',
-  'eng_maintenance', 'eng_production', 'eng_qaqc', 'eng_hse', 'eng_planning', 'eng_qs', 'eng_project',
-  'eng_sales', 'eng_mep', 'eng_technical_office', 'eng_site',
+  'eng_maintenance', 'eng_production', 'eng_qaqc', 'eng_hse', 'eng_sales',
+  'eng_mep', 'eng_planning', 'eng_qs', 'eng_project', 'eng_technical_office', 'eng_site',
   'acc_cost', 'acc_audit', 'acc_tax', 'acc_ap_ar', 'acc_treasury', 'acc_payroll', 'acc_inventory',
   'acc_financial_analyst', 'acc_chief', 'acc_general',
   // The other tracks come after engineering and accounting («Sales Engineer», «محاسب مبيعات», «Warehouse Accountant»).
@@ -337,7 +349,8 @@ const CLASSIFY_ORDER: SanadRoleId[] = [
 // Bare discipline words need an engineering signal; occupational phrases (e.g. agronomist,
 // interior designer, agriculture quality manager) identify a served specialty on their own.
 const GATED_ENGINEERING_ALIASES = new Set([
-  'civil', 'mep', 'agronomy', 'horticulture', 'agricultural', 'agriculture', 'landscape',
+  ...Object.values(QUALIFIERS).flat(),
+  'agronomy', 'horticulture', 'agricultural', 'agriculture', 'landscape',
   'telecom', 'telecommunications', 'communications', 'electronics', 'rf', 'drive test', 'transmission',
   'core network', 'network', 'cs core', 'ims', 'svc', 'اتصالات', 'الكترونيات',
   'interior design', 'fit out', 'finishing', 'ديكور', 'تشطيبات',
@@ -463,7 +476,7 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   const engineer = / (?:engineers?|eng|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t)
     || (!itArchitect && t.includes(' architect '));
   // Not bare «site»/«موقع»: «Site Accountant - Civil Works» and «محاسب موقع» are accounting titles.
-  const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات) /u.test(t);
+  const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات|quantity surveyor|quantity surveying|حصر كميات) /u.test(t);
   const agency = RECRUITMENT_AGENCY.test(t);
   const matches = (id: SanadRoleId, sectorWords: boolean) => SANAD_ROLES[id].aliases.some((a) => {
     const track = SANAD_ROLES[id].track;

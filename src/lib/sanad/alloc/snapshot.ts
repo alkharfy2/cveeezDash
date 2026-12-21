@@ -3,6 +3,7 @@ import type { DocumentReference, DocumentSnapshot, Firestore } from 'firebase-ad
 import type { FunnelState } from '../funnel/types';
 import { toMatchProfile } from '../funnel/profile';
 import { judgeFreshness } from '../jobs/dates';
+import { hasForeignWorkplace } from '../jobs/places';
 import { loadRecentMatchJobs } from '../match/pool';
 import { rankProfilesForJob } from '../match/rank';
 import { matchJobFromVacancy } from '../match/job';
@@ -21,6 +22,7 @@ import { SANAD_TRACK_IDS, type SanadTrack } from '../tracks';
 
 interface Member { disposition: string; channel: string | null }
 interface Posting extends Member {
+  title?: string; description?: string;
   synthetic?: boolean;
   vacancyId: string; applyEmail?: string; applyUrl?: string; lastSeenMs?: number; ambiguousIdentity?: boolean;
 }
@@ -133,6 +135,7 @@ export async function loadAllocationSnapshot(db: Firestore, opts: {
       return posting && jobVisible(posting) && posting.vacancyId === job.vacancyId && posting.ambiguousIdentity !== true
         && ((emailMember(member) && emailMember(posting)) || (kitMember(member) && kitMember(posting))) ? [{ id, posting }] : [];
     }).sort(byLatest);
+    if (eligible.some(({ posting }) => hasForeignWorkplace(posting.title, posting.description))) return null;
     const emails = eligible.filter(p => emailMember(p.posting));
     const inboxes = new Set(emails.map(p => p.posting.applyEmail?.trim().toLowerCase()).filter(Boolean));
     const email = job.eligibleEmail && emails.length === members.filter(([, m]) => emailMember(m)).length

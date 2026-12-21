@@ -2,6 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { BudgetCaps, BudgetPool } from '../budget/ledger';
 import { isValidApplyUrl, hasCorrelatedSafetyConflict, needsSafetyEvidence, type RouteSafetyEvidence } from '../jobs/checks';
 import { collectSeed } from '../jobs/collect';
+import { hasForeignWorkplace } from '../jobs/places';
 import { displayJobTitle, SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
 import { COL } from '../jobs/store';
 import { jobTextHash, SANAD_JOB_BRIEFS_COLLECTION } from '../cv/job-brief';
@@ -75,13 +76,14 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   }
 
   const exact = ranked.slice(0, 3);
-  // #76: the free preview always shows 3 jobs when the track has them. Fewer exact matches are topped up with the
-  // nearest open jobs of the same track in Egypt (same role first, then fewer failed checks, fresher, higher score).
+  // #76: top up with nearby open jobs in Egypt. Engineering roles span distinct disciplines, so even
+  // a near match must be one of the engineer's roles.
   const taken = new Set(exact.map((r) => r.vacancyId));
   const checkOf = (r: MatchResult, id: string) => r.requirements.checks.find((c) => c.id === id);
   const near = exact.length >= 3 ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
     .map((job) => matchJob(profile, job, { nowMs, policy, holidays }))
     .filter((r) => checkOf(r, 'job_open')?.status === 'pass'
+      && (profile.track !== 'engineering' || checkOf(r, 'role')?.status === 'pass')
       && !['location_abroad', 'location_conflict'].includes(checkOf(r, 'location')?.code ?? ''))
     .sort((a, b) => Number(checkOf(b, 'role')?.status === 'pass') - Number(checkOf(a, 'role')?.status === 'pass')
       || a.requirements.checks.filter((c) => c.status === 'fail').length - b.requirements.checks.filter((c) => c.status === 'fail').length
@@ -116,6 +118,8 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     for (const snapshot of postings) {
       const p = snapshot.data();
       if (!p || !jobVisible(p, includeSynthetic) || !ELIGIBLE.includes(p.disposition)) continue;
+      // A named employer's vacancy may omit the full posting description.
+      if (hasForeignWorkplace(p.title, p.description)) return null;
       if (hasCorrelatedSafetyConflict(p, safety)) { conflicted = true; continue; }
       safe = true;
       if (employer === null && p.confidential !== true && typeof p.employerName === 'string' && p.employerName.trim()) {
