@@ -250,8 +250,9 @@ function controlText(text: string, polite: readonly string[]): string {
 // Use the same 80-character boundary as looksLikeJobPost: pasted CVs/posts and long
 // transcripts need confirmation, even when they contain a valid control phrase.
 const CONTROL_LONG_MESSAGE_CHARS = 80;
+// Audit Dec 21: «امسح بياناتي؟» / «امسح بياناتي ❌» are questions/refusals, never the destructive command.
 export const isErasureRequest = (text: string): boolean => text.trim().length < CONTROL_LONG_MESSAGE_CHARS
-  && erasure.includes(controlText(text, erasureFillers));
+  && approvalCore(text) !== null && erasure.includes(controlText(text, erasureFillers));
 export const isStopRequest = (text: string): boolean => text.trim().length < CONTROL_LONG_MESSAGE_CHARS
   && ([text, normalizeText(text), text.replace(/ـ/g, '')].some(isOptOutMessage)
     || sanadStopWords.includes(controlText(text, controlFillers)));
@@ -261,7 +262,7 @@ export function controlMention(text: string): 'erasure' | 'stop' | null {
   return [text, normalizeText(text), text.replace(/ـ/g, '')].some(hasOptOutMention)
     || phrase(text, sanadStopWords) ? 'stop' : null;
 }
-export const controlConfirmationReply = (text: string): boolean => !negativeMarker.test(text)
+export const controlConfirmationReply = (text: string): boolean => approvalCore(text) !== null
   && exact(text, list('1 · ايوه · ايوا · اه · نعم · yes'));
 
 const jobs = list('بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند · تدورلي على شغل · ادور على شغل · وادور على شغل · وبدور على شغل');
@@ -331,16 +332,23 @@ export function yesNo(text: string): 'yes' | 'no' | null {
 }
 const confirm = list('1 · صح · صحيح · مظبوط · مضبوط · تمام · تمام كده · كله صح · صح كده · ايوه · ايوا · اه · نعم · yes · ok · okay · اوك');
 const edit = list('2 · عدل · تعديل · عايز اعدل · لا · لاء · لأ · غلط · مش صح · no');
+/** The card's own numbered labels only (audit Dec 21: other questions' labels such as «1 فوراً» never confirm). */
+const cardLabels = { confirm: list('1 · 1 صح · 1 تمام · 1 صحيح'), edit: list('2 · 2 عدل · 2 تعديل · 2 عايز اعدل · 2 غلط') };
 export function cardReply(text: string): 'confirm' | 'edit' | null {
   if (negativeMarker.test(text)) return null;
   if (text.trim() === '👍') return 'confirm';
-  const choice = menuChoice(text);
-  return approvalCore(text) !== null && (choice === 1 || exact(text, confirm)) ? 'confirm' : choice === 2 || exact(text, edit) ? 'edit' : null;
+  const value = exactText(text);
+  return approvalCore(text) !== null && (cardLabels.confirm.includes(value) || exact(text, confirm)) ? 'confirm'
+    : cardLabels.edit.includes(value) || exact(text, edit) ? 'edit' : null;
 }
-/** The master menu uses «تمام», while the profile card's numbered label is «صح». */
+/** The master menu uses «تمام», while the profile card's numbered label is «صح». Audit Dec 21: only the master's
+ * own labels — «1 أديت الخدمة» / «1 فوراً» (onboarding labels in the shared menu) never approve the CV. */
+const masterLabels = { confirm: list('1 · 1 تمام · 1 موافق · 1 صح · موافق'), edit: list('2 · 2 عدل · 2 تعديل · 2 عايز اعدل') };
 export function masterReply(text: string): 'confirm' | 'edit' | null {
   if (negativeMarker.test(text)) return null;
-  return approvalCore(text) !== null && ['1 تمام', 'موافق'].includes(exactText(text)) ? 'confirm' : cardReply(text);
+  const value = exactText(text);
+  if (approvalCore(text) !== null && (masterLabels.confirm.includes(value) || exact(text, confirm))) return 'confirm';
+  return masterLabels.edit.includes(value) || exact(text, edit) ? 'edit' : null;
 }
 const done = list('1 · خلاص · خلصت · بس كده · بس كدا · كده خلاص · كدا خلاص · خلاص كده · خلاص كدا · تمام · done · بس');
 export const collectDone = (text: string): boolean => exact(text, done);

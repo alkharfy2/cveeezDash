@@ -367,6 +367,20 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
   for (const text of ['name@example,com', 'name @example.com', 'name.gmail.com', 'name@gmail', 'name@example، com'])
     assert(malformedEmail(text), text);
   for (const text of ['name@example.com', 'تخطي', 'مش عايز', '01012345678', 'Name.Surname@Example.co']) assert(!malformedEmail(text), text);
+  // Audit #1/#6/#8 (Dec 21).
+  for (const text of ['امسح بياناتي؟', 'امسح بياناتي ❌', 'امسح بياناتي?']) assert(!isErasureRequest(text), text);
+  for (const text of ['امسح بياناتي', 'امسحوا بياناتي لو سمحت', 'امسح بياناتي 🙏']) assert(isErasureRequest(text), text);
+  for (const text of ['١؟', '1؟', '1 ❌', 'ايوه؟']) assert(!controlConfirmationReply(text), text);
+  for (const text of ['1', '١', 'ايوه', 'نعم']) assert(controlConfirmationReply(text), text);
+  for (const text of ['مش عايز الغاء الاشتراك', 'انا مش عاوز الغاء الاشتراك خالص', 'بلاش الغاء الاشتراك', "don't stop messages"])
+    { assert(!isStopRequest(text), text); assert(!isOptOutMessage(text), text); }
+  for (const text of ['الغاء الاشتراك', 'عايز الغاء الاشتراك', 'مش عايز رسائل', 'وقف', 'مش عايز الرسايل دي، الغاء الاشتراك'])
+    assert(isStopRequest(text), text);
+  for (const text of ['1 أديت الخدمة', '1 فوراً', '1 أي مكان في القاهرة الكبرى', '1 موافق ❌']) assert.equal(masterReply(text), null, text);
+  for (const text of ['1 تمام', 'موافق', '1', '1️⃣', 'تمام']) assert.equal(masterReply(text), 'confirm', text);
+  for (const text of ['2', '2 عدل', 'عدل']) assert.equal(masterReply(text), 'edit', text);
+  for (const text of ['1 فوراً', '1 أديت الخدمة']) assert.equal(cardReply(text), null, text);
+  for (const text of ['1 صح', '1', 'صح']) assert.equal(cardReply(text), 'confirm', text);
   console.log('✓ Dec-21 understanding: yes-words, done, schedule, courtesy, trust and email-typo grammar');
 }
 })().catch(err => { console.error(err); process.exitCode = 1; });

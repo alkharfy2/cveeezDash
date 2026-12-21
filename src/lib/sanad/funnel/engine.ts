@@ -165,6 +165,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.stage === 'confirming_control') s.stage = s.pendingControl.resumeStage;
     s.pendingControl = null;
   }
+  // Audit Dec 21: an unanswered STOP/erasure question lapses after 24 h (any input, incl. the gateway tick), so it no
+  // longer pauses daily lists and a late «1» cannot authorise erasure.
+  let controlLapsed = false;
+  if (s.pendingControl && now - s.pendingControl.atMs >= FUNNEL_LIMITS.controlConfirmTtlMs) {
+    if (s.stage === 'confirming_control') s.stage = s.pendingControl.resumeStage;
+    s.pendingControl = null; controlLapsed = true; event('control_expired');
+  }
   const purgePending = (): void => {
     result.purgeFileIds.push(...s.cvParts.flatMap((part) => part.fileId ? [part.fileId] : []));
     result.purgeFileIds = [...new Set(result.purgeFileIds)];
@@ -1263,7 +1270,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // Restore only our temporary pause; never lift a later STOP/erasure or ownership change.
     const awaitingControl = s.stage === 'confirming_control';
     if (awaitingControl) s.stage = pending.resumeStage;
-    if (awaitingControl && s.owner === 'sanad' && m.kind === 'text' && grammar.controlConfirmationReply(m.text)) {
+    // Audit #2: a yes/no word answers the control question, never the step underneath («موافق» was taken as apply consent).
+    const answer = m.kind === 'text' ? (grammar.controlConfirmationReply(m.text) ? 'yes' : grammar.yesNo(m.text)) : null;
+    // (A stage that contradicts entitlement — paid on the paywall, unpaid in active — keeps the normal path that fixes it.)
+    const consistent = s.stage === 'active' ? entitled() : s.stage === 'paywall' ? !entitled() : true;
+    if (awaitingControl && s.owner === 'sanad' && answer === 'no' && consistent && !grammar.isStopRequest(m.text) && !grammar.isErasureRequest(m.text)) {
+      reply(stagePrompt()); return finish();
+    }
+    if (awaitingControl && s.owner === 'sanad' && answer === 'yes') {
       if (m.id !== pending.inboundId && now > pending.atMs
         && await service('controlQuestionDelivered', () => services.controlQuestionDelivered?.(pending, now, m.quotedRef) ?? false, false)) {
         handleControl('', pending.kind);
@@ -1271,6 +1285,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // An unbound yes must not become a purchase or numbered-list selection after resuming.
       return finish();
     }
+  }
+  if (controlLapsed && m.kind === 'text' && (grammar.controlConfirmationReply(m.text) || grammar.yesNo(m.text) === 'yes')) {
+    reply(copy.CONTROL_EXPIRED); return finish();
   }
   if (!(s.master?.interview && grammar.interviewEnd(m.text)) && handleControl(m.text)) return finish();
   const wasPaywall = s.stage === 'paywall';

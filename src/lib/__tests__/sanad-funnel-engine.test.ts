@@ -10,7 +10,7 @@ import { SanadMatchProfileSchema } from '../sanad/match/types';
 import { isSyntheticFixtureText, SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { sanadLog } from '../sanad/redact';
 import { cairoAt } from '../sanad/alloc/config';
-import { ONBOARDING_STEPS } from '../sanad/funnel/types';
+import { FUNNEL_LIMITS, ONBOARDING_STEPS } from '../sanad/funnel/types';
 import { questionFor } from '../sanad/funnel/onboarding';
 
 const extracted: ExtractedProfile = {
@@ -1698,6 +1698,32 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     const g = fake({ extract: [{ ok: false, error: 'not_cv' }] }); const first = state('consent'); first.consent = null;
     let q = await run(first, inbound('', 'pdf', file('pdf')), g); q = await run(q.state, inbound('موافق'), g);
     assert.equal(q.state.stage, 'awaiting_cv'); assert(text(q).includes(copy.NOT_CV));
+  }
+  {
+    // Audit #2/#3 (Dec 21): a yes/no answers the pending STOP/erasure question, never the step underneath; it lapses in 24 h.
+    const base = state('onboarding'); base.profile = structuredClone(extracted); base.profileConfirmedAtMs = 3;
+    base.onboarding = { step: 'apply_consent', retries: 0, answers: {} };
+    const f = fake(); f.services.masterApproved = async () => null;
+    const asked = await run(base, inbound('هو ينفع امسح بياناتي من هنا؟'), f);
+    assert.equal(asked.state.stage, 'confirming_control'); assert.equal(text(asked), copy.CONFIRM_ERASURE);
+    const yes = await run(asked.state, inbound('موافق'), f);
+    assert.equal(yes.state.applyConsent, null, '«موافق» is not apply consent'); assert.equal(text(yes), copy.CONTROL_REPLY_CLARIFY);
+    assert.equal(yes.state.stage, 'onboarding'); assert.equal(yes.erase, false);
+    const no = await run(asked.state, inbound('لا'), f);
+    assert.equal(no.state.applyConsent, null, '«لا» is not a refusal of apply consent');
+    assert.equal(no.state.stage, 'onboarding'); assert.equal(text(no), questionFor('apply_consent'));
+    const delivered = fake({ controlDelivered: true });
+    const erased = await run(asked.state, inbound('موافق'), delivered);
+    assert.equal(erased.state.stage, 'erased'); assert.equal(erased.erase, true);
+    // Lapsed: a «1» a day later never erases, and the tick's retry_due input restores the paused stage.
+    const old = structuredClone(asked.state); old.pendingControl!.atMs = clock - FUNNEL_LIMITS.controlConfirmTtlMs - 1;
+    const late = await run(old, inbound('1'), delivered);
+    assert.equal(late.erase, false); assert.equal(text(late), copy.CONTROL_EXPIRED); assert.equal(late.state.stage, 'onboarding');
+    assert.equal(late.state.pendingControl, null); assert(late.events.some(e => e.name === 'control_expired'));
+    const ticked = await run(old, { kind: 'retry_due', retryId: 'control_1', atMs: ++clock }, delivered);
+    assert.equal(ticked.state.stage, 'onboarding'); assert.equal(ticked.state.pendingControl, null); assert.equal(ticked.replies.length, 0);
+    const fresh = await run(asked.state, { kind: 'retry_due', retryId: 'control_2', atMs: ++clock }, delivered);
+    assert.equal(fresh.state.stage, 'confirming_control', 'a fresh question is kept');
   }
   console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy, stray image keeps the card');
 })().catch(err => { console.error(err); process.exitCode = 1; });

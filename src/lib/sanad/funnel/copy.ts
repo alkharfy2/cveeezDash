@@ -17,6 +17,8 @@ export const CONSENT_REASK = 'محتاج ردك على الموافقة الأو
 export const MASTER_APPROVAL_CLARIFY = 'راجع آخر ملف CV وصلك، وابعت 1 لو تمام أو 2 لو عايز تعدّل.';
 export const MASTER_APPROVAL_WAITING = 'النسخة الجديدة في الطريق. راجع ملف الـ CV لما يوصلك وبعدين أكد الموافقة.';
 export const DAILY_REPLY_RETRY = 'مش قادر أراجع ردك دلوقتي 🙏 ابعته تاني بعد شوية.';
+/** A yes to a STOP/erasure question older than 24 h (audit Dec 21). */
+export const CONTROL_EXPIRED = 'سؤالي عن الإيقاف/المسح كان من أكتر من يوم، فمش هنفّذ حاجة دلوقتي 🙏 لو لسه عايز ابعت «وقف» أو «امسح بياناتي» تاني.';
 export const CONTROL_REPLY_CLARIFY = 'محتاج أتأكد من قصدك 🙏 ابعت «وقف» للإيقاف، أو «امسح بياناتي» للمسح.';
 export const CONSENT_FILE_WAITING = 'وصلني الملف ✅ بس مش هقراه غير بعد موافقتك. ابعت 1 لو موافق أو 2 لو مش موافق';
 export const CONSENT_REFUSED = 'تمام، مش هنستخدم بياناتك في أي حاجة. لو غيّرت رأيك ابعت «موافق».';

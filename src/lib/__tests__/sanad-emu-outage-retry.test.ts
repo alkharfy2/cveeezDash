@@ -42,8 +42,16 @@ async function main() {
     const held = await customer(db, s => { s.owner = 'human'; s.outageRetry = { kind: 'master', attempt: 1, dueAtMs: nowMs - 1 }; });
     const future = await customer(db, s => { s.outageRetry = { kind: 'master', attempt: 1, dueAtMs: nowMs + 60_000 }; });
     const none = await customer(db, () => {});
+    // Audit Dec 21: a STOP/erasure question unanswered for 24 h is lapsed by the same pass (daily lists resume).
+    const lapsed = await customer(db, s => { s.stage = 'confirming_control';
+      s.pendingControl = { kind: 'erasure', inboundId: 'q', atMs: nowMs - 25 * 3_600_000, resumeStage: 'cv_review' }; });
+    const fresh = await customer(db, s => { s.stage = 'confirming_control';
+      s.pendingControl = { kind: 'stop', inboundId: 'q2', atMs: nowMs - 3_600_000, resumeStage: 'cv_review' }; });
     const before = (await none.get()).data()?.updatedAtMs;
-    assert.deepEqual(await runOutageRetries(deps, { nowMs, budgetMs: 10_000 }), { attempted: 1 });
+    assert.deepEqual(await runOutageRetries(deps, { nowMs, budgetMs: 10_000 }), { attempted: 2 });
+    const lapsedState = (await lapsed.get()).data()?.state;
+    assert.equal(lapsedState.stage, 'cv_review'); assert.equal(lapsedState.pendingControl, null);
+    assert.equal((await fresh.get()).data()?.state.stage, 'confirming_control');
     assert.equal((await held.get()).data()?.state.outageRetry, null);
     assert.equal((await future.get()).data()?.state.outageRetry.dueAtMs, nowMs + 60_000);
     assert.equal((await none.get()).data()?.updatedAtMs, before);
@@ -52,7 +60,7 @@ async function main() {
     // Killed or disabled runtime: no query at all.
     assert.deepEqual(await runOutageRetries({ ...deps, runtime: { ...runtime, killed: true } }, { nowMs: nowMs + 120_000 }), { attempted: 0 });
     assert.equal((await future.get()).data()?.state.outageRetry.attempt, 1);
-    console.log('✓ outage retry pass: bounded due query, declined retries cleared, future/absent rows untouched');
+    console.log('✓ outage retry pass: bounded due query, declined retries cleared, lapsed control questions restored, others untouched');
   } finally { await deleteApp(app); }
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

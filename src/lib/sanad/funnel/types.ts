@@ -50,6 +50,8 @@ export const FUNNEL_LIMITS = {
   /** Owner 5-أ: an outage while building a subscriber's CV is retried every 2 minutes, 3 times, before a hand-off. */
   outageRetryDelayMs: 120_000,
   outageRetries: 3,
+  /** Audit Dec 21: a pending STOP/erasure confirmation expires (a «1» days later must not erase). */
+  controlConfirmTtlMs: 24 * 3_600_000,
   previewItems: 3,
   /** Unknown replies in one stage before the conversation is handed to a human (E3: "can't classify"). */
   unknownBeforeHandoff: 2,
@@ -333,7 +335,7 @@ export const FUNNEL_EVENT_NAMES = [
   'erased', 'stopped', 'forward_received', 'transferred',
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
-  'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected',
+  'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
