@@ -97,7 +97,7 @@ async function main() {
     }
     await batch.commit();
     let result = await send('main', 'السلام عليكم');
-    assert.equal(result.state.stage, 'routing'); assert.ok((result.replies[0].kind === 'text' ? result.replies[0].text : result.replies[0].caption).includes('بتدوّر على شغل'));
+    assert.equal(result.state.stage, 'routing'); assert.ok((result.replies[0].kind === 'text' ? result.replies[0].text : result.replies[0].caption).includes('بدوّر على شغل'));
     const before = (await conversationRef(db, convId).get()).data()!;
     assert.ok(await ownSimConversation(db, convId, staffUid));
     assert.equal(await ownSimConversation(db, convId, 'another-staff'), null);
@@ -196,14 +196,24 @@ async function main() {
     assert.equal((await conversationRef(db, convId).get()).data()?.state.lastGenuineInboundMs, lastInbound);
 
     // Another label of the same staff member is an independent number and gets its own preview.
-    await send('second', 'بدور على شغل', {}, true); await send('second', 'موافق', {}, false);
+    const opening = await send('second', 'بدور على شغل', {}, true);
+    assert.equal(opening.state.stage, 'job_search');
+    const calls = provider.calls.length;
+    const suggestions = await send('second', 'محاسب تكاليف من القاهرة');
+    assert.equal(suggestions.state.consent, null); assert.equal(suggestions.state.preview, null);
+    assert.equal(provider.calls.length, calls);
+    const listings = suggestions.replies.map(r => r.kind === 'text' ? r.text : r.caption).join('\n');
+    assert.equal(listings.match(/محاسب تكاليف/g)?.length, 3);
+    assert.ok(listings.includes('القاهرة') && !listings.includes('https') && !listings.includes('@'));
+    assert.equal((await send('second', 'كمل')).state.stage, 'consent');
+    await send('second', 'موافق', {}, false);
     result = await send('second', SYNTHETIC_CVS[0].text); assert.equal(result.state.synthetic, true, 'creation fixes synthetic mode');
     assert.equal(provider.calls.at(-1)?.dataClass, 'public');
     result = await send('second', '1'); assert.equal(result.state.preview?.status, 'shown');
     assert.notEqual(result.convId, convId);
 
     // The I-T1 fixtures are available in the simulator and build a full master, with no Chromium.
-    await send('full-master', 'بدور على شغل', {}, true); await send('full-master', 'موافق');
+    await send('full-master', 'بدور على شغل', {}, true); await send('full-master', 'كمل'); await send('full-master', 'موافق');
     await send('full-master', MASTER_CV_FIXTURES[0].text); await send('full-master', '1');
     const fullActivation = await runFunnelTurn({ ...deps, nowMs: ++clock }, request('full-master',
       { kind: 'activated', activationId: 'full', by: staffUid, atMs: clock }));
@@ -246,7 +256,7 @@ async function main() {
     await resetSimConversation(db, blobStore, migrated.convId);
 
     // Hold an actual provider call open so the second runner deterministically observes the lease.
-    await send('race', 'بدور على شغل', {}, true); await send('race', 'موافق');
+    await send('race', 'بدور على شغل', {}, true); await send('race', 'كمل'); await send('race', 'موافق');
     const entered = deferred(), finish = deferred();
     const blocking = { ...provider, async structured(req: Parameters<typeof provider.structured>[0]) {
       entered.resolve(); await finish.promise; return provider.structured(req);
@@ -325,7 +335,7 @@ async function main() {
     // F5: simulate a crash after marking consumption but before committing the confirmation turn.
     for (const status of ['shown', 'none'] as const) {
       const label = `preview-retry-${status}`;
-      await send(label, 'بدور على شغل', {}, true); await send(label, 'موافق');
+      await send(label, 'بدور على شغل', {}, true); await send(label, 'كمل'); await send(label, 'موافق');
       const card = await send(label, SYNTHETIC_CVS[0].text);
       assert.equal(card.state.stage, 'card');
       const identity = { convId: card.convId, numberHash: numberHashFor(simNumberKey(staffUid, label), env), nowMs: clock };
@@ -404,7 +414,7 @@ async function main() {
     assert.equal((await db.doc(`sanad_previews/${numberHash}`).get()).exists, false);
     assert.equal((await db.doc(`sanad_files/${stored.file!.fileId}`).get()).data()?.status, 'purged');
     assert.equal(blobStore.contents.size, 0);
-    await send('main', 'بدور على شغل', {}, true); await send('main', 'موافق');
+    await send('main', 'بدور على شغل', {}, true); await send('main', 'كمل'); await send('main', 'موافق');
     await send('main', SYNTHETIC_CVS[0].text); result = await send('main', '1');
     assert.equal(result.state.preview?.status, 'shown', 'reset restores the same label preview');
 

@@ -41,14 +41,14 @@ function fake(connected: boolean) {
 let clock = 100;
 const inbound = (text: string): FunnelInput => ({ kind: 'inbound', adLead: false,
   message: { id: `audit-${++clock}`, atMs: clock, kind: 'text', text, file: null } });
-const stages = ['new', 'routing', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing', 'paywall', 'onboarding',
+const stages = ['new', 'routing', 'job_search', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing', 'paywall', 'onboarding',
   'cv_review', 'active', 'refused', 'confirming_control', 'stopped', 'erased'] as const satisfies readonly FunnelStage[];
 // Compile-time exhaustiveness when a stage is added.
 const allStages: Record<FunnelStage, true> = Object.fromEntries(stages.map(s => [s, true])) as Record<typeof stages[number], true>;
 void allStages;
 function state(stage: FunnelStage, entitlement: 'unpaid' | 'paid' | 'expired'): FunnelState {
   const s = initialFunnelState({ nowMs: 0 }); s.stage = stage;
-  s.consent = ['new', 'routing', 'consent', 'refused'].includes(stage) ? null : { version: 'consent-v1', atMs: 1, inboundId: 'consent', reply: '1' };
+  s.consent = ['new', 'routing', 'job_search', 'consent', 'refused'].includes(stage) ? null : { version: 'consent-v1', atMs: 1, inboundId: 'consent', reply: '1' };
   if (stage === 'consent') s.processingNotice = { atMs: 1, inboundId: 'fixture-notice', sentAtMs: 1 };
   if (stage === 'card' || stage === 'editing') s.cardQuestion = { atMs: 1, inboundId: 'fixture-card', sentAtMs: 1 };
   if (entitlement !== 'unpaid') s.paid = { activationId: 'paid', atMs: 1, by: 'staff' };
@@ -235,7 +235,7 @@ async function focusedRegressions() {
   const fresh = state('new', 'unpaid'), f = fake(false);
   const hello = await step(fresh, inbound('السلام عليكم'), f.services);
   assert.equal(hello.state.stage, 'routing');
-  assert.equal((await step(hello.state, inbound('1'), f.services)).state.stage, 'consent');
+  assert.equal((await step(hello.state, inbound('1'), f.services)).state.stage, 'job_search');
   const ad = inbound('شكرا'); assert(ad.kind === 'inbound'); ad.adLead = true;
   assert.equal((await step(fresh, ad, f.services)).replies.length, 0);
   // R6: no consent, unavailable Gmail, or a blank service reply never produces silence or CV processing.

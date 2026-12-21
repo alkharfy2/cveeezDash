@@ -3,6 +3,7 @@ import { sanadLog } from '../redact';
 import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
+import { searchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
@@ -93,7 +94,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         i.question = question;
         delete s.master!.offered;
       }
-      if (r.text === copy.CONSENT_NOTICE_V1) s.processingNotice = question;
+      if (r.text === copy.CONSENT_NOTICE || r.text === copy.CONSENT_DETAILS) {
+        s.processingNotice = { ...question, version: CONSENT_NOTICE_VERSION };
+      }
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = question;
       if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
         s.onboarding.question = question;
@@ -128,6 +131,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function stagePrompt(): string {
     switch (s.stage) {
       case 'new': case 'routing': return copy.ROUTING_QUESTION;
+      case 'job_search':
+        if (s.jobSearch?.offeredFor) return copy.JOB_SEARCH_CONTINUE;
+        if (s.jobSearch?.field) return copy.ASK_JOB_PLACE;
+        if (s.jobSearch?.place) return copy.ASK_JOB_FIELD;
+        return copy.ASK_JOB_SEARCH;
       case 'consent': return copy.CONSENT_REASK;
       case 'refused': return copy.REFUSED_HINT;
       case 'awaiting_cv': return copy.ASK_CV;
@@ -202,7 +210,30 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   function toConsent(): void {
     go('consent');
-    event('routed_job'); event('consent_asked'); reply(copy.CONSENT_NOTICE_V1);
+    event('consent_asked'); reply(copy.CONSENT_NOTICE);
+  }
+  async function jobSearch(text: string, entering = false): Promise<void> {
+    const offered = s.jobSearch?.offeredFor;
+    if (!entering && (['كمل', 'نكمل', 'عايز اكمل', 'عاوز اكمل'].includes(normalizeLoose(text))
+      || offered && grammar.yesNo(text) === 'yes')) {
+      // Continuing requests the notice. Only a later reply to the sent notice can grant consent.
+      toConsent(); return;
+    }
+    const choices = grammar.looksLikeJobPost(text) ? {} : searchChoices(text);
+    if (!choices.field && !choices.place) {
+      if (entering) reply(stagePrompt());
+      else await unknown(!s.jobSearch ? copy.JOB_SEARCH_HELP : stagePrompt());
+      return;
+    }
+    const { field, place } = { ...s.jobSearch, ...choices };
+    s.unknownCount = 0;
+    if (!field || !place) {
+      s.jobSearch = choices;
+      reply(stagePrompt()); return;
+    }
+    const items = await service('suggestJobs', () => services.suggestJobs?.({ field, place }) ?? null, null);
+    s.jobSearch = { offeredFor: field.track };
+    reply(copy.jobSuggestionsAr(items));
   }
   function usedPreview(): void {
     s.preview = { status: 'used_before', atMs: now, vacancyIds: [] };
@@ -213,8 +244,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function route(intent: grammar.RoutingIntent | null): Promise<boolean> {
     if (intent === null) return false;
     s.unknownCount = 0;
-    if (intent === 'job') toConsent();
-    else await handoff(intent === 'cv' ? 'cv_request' : intent === 'price' ? 'price_cv' : intent);
+    if (intent === 'job') {
+      event('routed_job');
+      if (s.cvParts.length || entitled() || erasureActive(s)) toConsent();
+      else { go('job_search'); await jobSearch(message?.text ?? '', true); }
+    } else await handoff(intent === 'cv' ? 'cv_request' : intent === 'price' ? 'price_cv' : intent);
     return true;
   }
   async function routeEntry(m: InboundMessage, withMenu: boolean): Promise<boolean> {
@@ -346,12 +380,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else { reply(copy.ASK_CV); go('awaiting_cv'); }
   }
   async function grantProcessing(text: string): Promise<void> {
-    const snapshot = { version: CONSENT_NOTICE_VERSION, atMs: now, inboundId: inboundId!, reply: normalizeLoose(text).slice(0, 40) };
+    const snapshot = { version: processingVersion(), atMs: now, inboundId: inboundId!, reply: normalizeLoose(text).slice(0, 40) };
     if (erasureActive(s)) s.freshStartAtMs = now;
-    s.consent = snapshot; s.unknownCount = 0;
+    s.consent = snapshot; s.unknownCount = 0; s.jobSearch = null;
     result.consents.push({ ...snapshot, kind: 'processing', decision: 'granted' });
     event('consent_granted'); await afterConsent();
   }
+  // Notices already sent before versioning the question used the previous wording.
+  function processingVersion(): string { return s.processingNotice?.version ?? 'consent-v2'; }
   function processingReplyIsCurrent(): boolean {
     return !!message && questionReplyIsCurrent(s.processingNotice, message);
   }
@@ -398,11 +434,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }, false);
     if (!marked) { await handoff('preview_failed'); return; }
     s.preview = { status: p.result.status, atMs: now, vacancyIds };
-    result.replies.push({ kind: 'text', text: copy.previewMessageAr(p.result), preview: { status: p.result.status, vacancyIds } });
-    reply(copy.PITCH); go('paywall'); s.awaiting = 'pitch';
-    if (p.result.status === 'shown') event('preview_shown', { count: p.result.items.length });
-    else event('preview_none');
-    event('pitch_sent');
+    const shown = p.result.status === 'shown';
+    const text = copy.previewMessageAr(p.result) + (shown ? '' : '\n' + copy.NO_MATCH_NEXT);
+    result.replies.push({ kind: 'text', text, preview: { status: p.result.status, vacancyIds } });
+    go('paywall'); s.awaiting = shown ? 'pitch' : null;
+    if (shown) {
+      event('preview_shown', { count: p.result.items.length });
+      reply(copy.PITCH); event('pitch_sent');
+    } else event('preview_none');
   }
   async function receiveCv(m: InboundMessage, replacement: boolean): Promise<void> {
     if (m.kind === 'pdf' || m.kind === 'image') {
@@ -888,9 +927,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (resume === 'active' || s.stage === 'active') await enterActive(true);
       else if (s.onboarding) { go('onboarding'); reply(onboardingQuestion(s.onboarding.step)); }
       else startOnboarding();
-    } else if (s.preview) { go('paywall'); reply(copy.PAYWALL_MENU); }
+    } else if (resume === 'job_search') { go(resume); reply(stagePrompt()); }
+    else if (s.preview) { go('paywall'); reply(copy.PAYWALL_MENU); }
     else if (resume === 'new' || resume === 'routing') { go('routing'); reply(copy.ROUTING_QUESTION); }
-    else if (resume === 'consent') { go('consent'); reply(copy.CONSENT_NOTICE_V1); }
+    else if (resume === 'consent') { go('consent'); reply(copy.CONSENT_NOTICE); }
     else if (resume === 'card' || resume === 'editing') {
       if (s.profile) { go('card'); showCard(); }
       else { go('awaiting_cv'); reply(copy.ASK_CV); }
@@ -960,12 +1000,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
       if (s.stage !== 'stopped') reply(copy.STOPPED);
-      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; event('stopped'); return true;
+      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.jobSearch = null; event('stopped'); return true;
     }
     const mention = grammar.controlMention(text);
     if (mention && s.stage !== 'stopped' && s.stage !== 'erased' && s.owner === 'sanad') {
@@ -980,6 +1020,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // Corrections and onboarding answers are not CV texts, so a longer payment question is still caught there.
     const cap = s.stage === 'card' || s.stage === 'editing' || s.stage === 'onboarding' || s.stage === 'cv_review' ? 300 : 80;
     if (s.stage === 'new' || s.stage === 'routing' || text.trim().length >= cap || grammar.looksLikeJobPost(text)) return false;
+    if (!entitled() && grammar.freeServiceQuestion(text)) return false;
+    if (!entitled() && (s.stage === 'paywall' || s.stage === 'job_search') && grammar.declinesOffer(text)) {
+      s.awaiting = null; s.unknownCount = 0;
+      if (s.stage === 'job_search') { s.jobSearch = null; go('routing'); }
+      reply(copy.JOB_SEARCH_DONE); return true;
+    }
+    if (!entitled() && grammar.declinesPaidPlan(text)) return false;
     const intent = grammar.paywallIntent(text);
     if (intent !== 'payment' && intent !== 'subscribe') return false;
     await requestPayment(intent, text); return true;
@@ -1033,6 +1080,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       return contextual(copy.PAID_NEED_CV);
     }
+    if (shortCommand && grammar.privacyRequest(text, s.stage === 'consent')) {
+      return say(s.stage === 'consent' ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS);
+    }
+    if (!entitled() && shortCommand && (grammar.freeServiceQuestion(text) || grammar.declinesPaidPlan(text))) {
+      return contextual(copy.FREE_EXPLAINED);
+    }
     if (grammar.inventCvDetails(text)) return say(copy.MASTER_REAL_DETAILS);
     if (grammar.isVagueCorrection(text)) return say(copy.MASTER_VAGUE_ASK);
     // Numbered and affirmative answers stay bound to the question the customer actually saw.
@@ -1054,7 +1107,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if ((s.stage === 'onboarding' || s.stage === 'cv_review' && s.master?.interview) && grammar.onboardingStatusQuestion(text)) return contextual(copy.ONBOARDING_STATUS);
     if (intent === 'price') {
       s.awaiting = null;
-      const price = await service('priceTextAr', () => services.priceTextAr(s.profile?.track ?? null), null);
+      const track = s.profile?.track ?? s.jobSearch?.offeredFor ?? s.jobSearch?.field?.track ?? null;
+      const price = await service('priceTextAr', () => services.priceTextAr(track), null);
       if (price) return s.stage === 'paywall' ? say(price + '\n' + copy.SUBSCRIBE_PROMPT) : contextual(price);
       if (s.stage === 'new' || s.stage === 'routing') return false;
       await handoff('price'); return true;
@@ -1068,14 +1122,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'onboarding' || s.stage === 'cv_review') {
         return say(await jobsSchedule() + '\n' + (s.stage === 'cv_review' && !s.master?.interview ? copy.MASTER_REVIEW : stagePrompt()));
       }
-      return contextual(copy.JOBS_HELP + '\n' + (entitled() ? copy.PAID_NEXT_STEPS : copy.HOW_IT_WORKS));
+      return contextual(copy.JOBS_HELP + '\n' + (entitled() ? copy.PAID_NEXT_STEPS : copy.SERVICE_EXPLAINED));
     }
     if (grammar.nextStepsRequest(text) || intent === 'how') {
       const jobs = grammar.jobsQuestion(text) ? copy.JOBS_HELP + '\n' : '';
       if (s.stage === 'active') return say(jobs + copy.NEXT_STEPS + (!await gmailConnected() ? '\n' + copy.GMAIL_CONNECT_HINT : ''));
       if (entitled()) return contextual(jobs + copy.PAID_NEXT_STEPS);
-      if (s.stage === 'paywall' && intent === 'how') { s.awaiting = 'pitch'; return say(jobs + copy.HOW_IT_WORKS); }
-      return contextual(jobs + copy.HOW_IT_WORKS);
+      if (s.stage === 'paywall') { s.awaiting = 'pitch'; return say(jobs + copy.HOW_IT_WORKS); }
+      return contextual(jobs + copy.SERVICE_EXPLAINED);
     }
     if (s.master?.interview) return false;
     const add = grammar.addIntentOnly(text) ?? grammar.bareSectionIntentOnly(text), editOnly = grammar.correctionIntentOnly(text);
@@ -1213,12 +1267,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else await unknown(m.kind === 'voice' ? copy.WRITE_PLEASE : copy.ROUTING_REASK);
       break;
     }
+    case 'job_search': {
+      const intent = grammar.routingIntent(m.text);
+      if (intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent)) await route(intent);
+      else if (m.kind === 'pdf' || m.kind === 'image') {
+        const part = acceptFile(m); if (!part) break;
+        queueFile(part); toConsent();
+      } else if (m.kind === 'text') await jobSearch(m.text);
+      else reply(copy.WRITE_PLEASE + '\n' + stagePrompt());
+      break;
+    }
     case 'consent': {
       const decision = m.kind === 'text' ? grammar.yesNo(m.text) : null;
       if (decision !== null && !processingReplyIsCurrent()) toConsent();
       else if (decision === 'yes') await grantProcessing(m.text);
       else if (decision === 'no') {
-        result.consents.push({ kind: 'processing', version: CONSENT_NOTICE_VERSION, decision: 'refused',
+        s.jobSearch = null;
+        result.consents.push({ kind: 'processing', version: processingVersion(), decision: 'refused',
           reply: normalizeLoose(m.text).slice(0, 40), inboundId: m.id, atMs: now });
         event('consent_refused'); reply(copy.CONSENT_REFUSED); go('refused'); purgePending();
       } else if (m.kind === 'pdf' || m.kind === 'image') {

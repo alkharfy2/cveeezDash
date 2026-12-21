@@ -1,0 +1,47 @@
+import { normalizeText } from '@/lib/funnel/arabic';
+import { judgeFreshness } from '../jobs/dates';
+import { placeMatches, resolvePlace } from '../jobs/places';
+import { classifyRole, phraseMatcher, SANAD_ROLES, stripContacts, type SanadTrack } from '../jobs/roles';
+import type { SanadMatchJob } from '../match/types';
+import type { JobSearch } from './types';
+
+// People often reply with a field, while the vacancy classifier expects a job title.
+const fields: [SanadTrack, (text: string) => boolean][] = [
+  ['engineering', phraseMatcher(['هندسة', 'الهندسة', 'مهندس', 'مهندسة', 'engineering', 'engineer'])],
+  ['accounting', phraseMatcher(['المحاسبة', 'حسابات', 'الحسابات', 'accounting'])],
+  ['sales', phraseMatcher(['المبيعات', 'مبيعات', 'سيلز', 'sales'])],
+  ['customer_service', phraseMatcher(['خدمه عملاء', 'خدمه العملاء', 'كول سنتر', 'customer service', 'call center'])],
+  ['tech', phraseMatcher(['برمجة', 'البرمجة', 'مبرمج', 'مبرمجة', 'تكنولوجيا المعلومات', 'it', 'software', 'programming'])],
+  ['marketing', phraseMatcher(['التسويق', 'تسويق', 'ماركتنج', 'marketing'])],
+  ['hr_admin', phraseMatcher(['hr', 'الموارد البشرية', 'إدارة', 'الإدارة', 'إداري', 'إدارية', 'admin'])],
+  ['supply_chain', phraseMatcher(['سلاسل الإمداد', 'اللوجستيات', 'المشتريات', 'المخازن'])],
+];
+
+export function searchChoices(input: string): Partial<JobSearch> {
+  const text = stripContacts(input);
+  const title = normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/(^| )ال(?=مبيعات|محاسب|تسويق|مشتريات|مخازن|مهندس)/gu, '$1')
+    .replace(/(^| )مهندسه /gu, '$1مهندس ').replace(/(^| )(مدني|معماري)ه(?= |$)/gu, '$1$2');
+  const roleId = classifyRole(text) ?? classifyRole(title);
+  const track = roleId ? SANAD_ROLES[roleId].track : fields.find(([, matches]) => matches(text))?.[0];
+  const place = resolvePlace(normalizeText(text).replace(/(^| )قاهره(?= |$)/gu, '$1القاهره')
+    .replace(/(^| )اكتوبر$/u, '$1مدينة اكتوبر'));
+  const choices: Partial<JobSearch> = {};
+  if (track) choices.field = { track, roleId };
+  if (!place.nonEgypt && !place.conflict && (place.governorate || place.metro)) {
+    choices.place = { governorate: place.governorate, metro: place.metro };
+  }
+  return choices;
+}
+
+/** Broad replies like «محاسب» can also show related vacancies. Keep specific requests narrow. */
+export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: number, holidays: ReadonlySet<string>): SanadMatchJob[] {
+  const { field, place } = query;
+  const broad = !field.roleId || ['acc_general', 'sales_rep', 'cs_agent', 'mkt_general'].includes(field.roleId);
+  const exact = (job: SanadMatchJob) => Number(job.roleId === field.roleId);
+  const local = (job: SanadMatchJob) => Number(!!place.governorate && job.place.governorate === place.governorate);
+  return jobs.filter(job => job.eligible && job.track === field.track && (broad || job.roleId === field.roleId)
+    && placeMatches(place, { ...job.place, matched: [] })
+    && !judgeFreshness(job.earliestMs, nowMs, holidays, job.validThroughMs).expired)
+    .sort((a, b) => exact(b) - exact(a) || local(b) - local(a) || b.earliestMs! - a.earliestMs! || a.vacancyId.localeCompare(b.vacancyId));
+}

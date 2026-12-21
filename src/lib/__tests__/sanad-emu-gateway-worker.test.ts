@@ -91,9 +91,9 @@ async function main() {
     assert.deepEqual((await outbox(1)).map(d => [d.text, d.status, d.ownerSeq]), [[copy.ROUTING_QUESTION, 'queued', 1]]);
     assert.equal((await gateway(1).get()).data()!.sanad.convId, conversation(1).id);
     assert.equal((await gateway(1).get()).data()!.sanad.stage, 'routing');
-    // (2) Two saved turns are processed in inbound order, despite opaque work IDs.
-    await inbound(1, '1'); await inbound(1, 'موافق'); await run(1);
-    assert.deepEqual((await outbox(1)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1, copy.CONSENT_NOTICE_V1]);
+    // (2) Saved turns are processed in inbound order, despite opaque work IDs.
+    await inbound(1, '1'); await inbound(1, 'كمل'); await inbound(1, 'موافق'); await run(1);
+    assert.deepEqual((await outbox(1)).map(d => d.text), [copy.ROUTING_QUESTION, copy.ASK_JOB_SEARCH, copy.CONSENT_NOTICE, copy.CONSENT_NOTICE]);
     assert.equal((await conversation(1).get()).data()!.state.consent, null, 'queued consent cannot authorize CV processing');
     await dispatch(1); await inbound(1, 'موافق'); await run(1);
     assert.equal((await conversation(1).get()).data()!.state.stage, 'awaiting_cv');
@@ -120,7 +120,7 @@ async function main() {
     await run(2); await run(2); assert.equal((await outbox(2)).length, 1);
     // (5) A throwing provider is absorbed by the provider ladder and the engine's outage handling: the turn commits
     // once (never discarded and retried forever), with one reply, and nothing is left pending.
-    await inbound(3, 'السلام عليكم'); await inbound(3, '1'); await run(3);
+    await inbound(3, 'بدوّر على شغل'); await inbound(3, 'كمل'); await run(3);
     await dispatch(3); await inbound(3, 'موافق'); await run(3);
     const retry = await inbound(3, 'أنا محاسب تكاليف خبرة خمس سنين في القاهرة وبعرف Excel وSAP وبدور على شغل');
     failLlm = true; await run(3);
@@ -130,9 +130,9 @@ async function main() {
     assert.equal((await outbox(3)).length, 4);
     await run(3); assert.equal((await outbox(3)).length, 4);
     // (6) Overlapping workers cannot process any of the three inbounds twice or reorder their replies.
-    const race = [await inbound(4, 'السلام عليكم'), await inbound(4, '1'), await inbound(4, 'موافق')];
+    const race = [await inbound(4, 'بدور على شغل'), await inbound(4, 'كمل'), await inbound(4, 'موافق')];
     await Promise.all([run(4), run(4)]); await run(4);
-    assert.deepEqual((await outbox(4)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1, copy.CONSENT_NOTICE_V1]);
+    assert.deepEqual((await outbox(4)).map(d => d.text), [copy.ASK_JOB_SEARCH, copy.CONSENT_NOTICE, copy.CONSENT_NOTICE]);
     assert.equal((await conversation(4).get()).data()!.state.consent, null);
     assert.equal((await conversation(4).collection('inbound').get()).size, 3);
     for (const item of race) assert.equal((await item.work.get()).data()!.status, 'done');
@@ -214,10 +214,10 @@ async function main() {
     await greeting.work.update({ inboundId: 'same-second-z' });
     await choice.work.update({ inboundId: 'same-second-a' });
     await run(9);
-    assert.equal((await conversation(9).get()).data()!.state.stage, 'consent');
-    assert.deepEqual((await outbox(9)).map(d => d.text), [copy.ROUTING_QUESTION, copy.CONSENT_NOTICE_V1]);
+    assert.equal((await conversation(9).get()).data()!.state.stage, 'job_search');
+    assert.deepEqual((await outbox(9)).map(d => d.text), [copy.ROUTING_QUESTION, copy.ASK_JOB_SEARCH]);
     // A queued CV from a revoked subject never fetches media or retries; erasure still rotates and schedules purge.
-    await inbound(10, 'بدور على شغل'); await run(10); await dispatch(10);
+    await inbound(10, 'بدور على شغل'); await inbound(10, 'كمل'); await run(10); await dispatch(10);
     await inbound(10, 'موافق'); await run(10);
     const beforeErasure = (await conversation(10).get()).data()!;
     const waitingCv = await inbound(10, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf' } });
@@ -261,7 +261,7 @@ async function main() {
     }
     await sessionRef.set({ mode: 'live' });
     // Unavailable media increments only retry progress and blocks later input until retry exhaustion.
-    await inbound(15, 'بدور على شغل'); await run(15); await dispatch(15);
+    await inbound(15, 'بدور على شغل'); await inbound(15, 'كمل'); await run(15); await dispatch(15);
     await inbound(15, 'موافق'); await run(15);
     const unavailable = await inbound(15, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf' } });
     const later = await inbound(15, 'تمام');

@@ -115,14 +115,27 @@ export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: 
   });
 }
 export function priceTextAr(config: SanadPlansConfig, track: SanadTrack | null): string | null {
-  const lines = config.plans.filter(p => p.active && p.priceEgp !== null && (track === null || p.track === track))
-    .sort((a, b) => Number(a.returning) - Number(b.returning))
-    .map(p => `• ${p.labelAr}: ${p.priceEgp} جنيه لمدة ${p.durationDays} يوم`);
-  return lines.length ? 'سعر الاشتراك في سند:\n' + lines.join('\n') : null;
+  const plans = config.plans.filter(p => p.active && p.priceEgp !== null && (track === null || p.track === track))
+    .sort((a, b) => Number(a.returning) - Number(b.returning));
+  // When no field is known, combine identical standard offers. Preserve custom terms verbatim.
+  const groups = new Map<string, { labels: string[]; terms: string }>();
+  for (const p of plans) {
+    const duration = `${p.durationDays} يوم`;
+    const suffix = p.returning ? ' – تجديد أو عميل سابق' : ' – ' + duration;
+    const standard = p.labelAr.startsWith('سند ') && p.labelAr.endsWith(suffix);
+    const label = standard ? p.labelAr.slice(0, -suffix.length) : p.labelAr;
+    const terms = (standard && p.returning ? 'تجديد أو عميل سابق · ' : '') + `${p.priceEgp} جنيه لمدة ${duration}`;
+    const key = standard ? terms : p.id;
+    const group = groups.get(key) ?? { labels: [], terms };
+    group.labels.push(group.labels.length ? label.replace(/^سند /u, '') : label);
+    groups.set(key, group);
+  }
+  const lines = [...groups.values()].map(group => `• ${group.labels.join('، ')} — ${group.terms}`);
+  return lines.length ? 'سعر الاشتراك في سند 👇\n' + lines.join('\n') : null;
 }
 /** Unknown tracks must never be offered prices from an unrelated track. */
 export function paymentInstructionsTextAr(config: SanadPlansConfig, track: SanadTrack | null): string | null {
   if (!track || !config.paymentInstructionsAr.trim()) return null;
   const price = priceTextAr(config, track);
-  return price ? `${price}\n\n${config.paymentInstructionsAr.trim()}\n\nبعد ما تحوّل ابعت صورة التحويل هنا` : null;
+  return price ? `${price}\n\nطريقة الدفع 👇\n${config.paymentInstructionsAr.trim()}\n\nبعد التحويل ابعت صورة الإيصال هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.` : null;
 }

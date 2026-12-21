@@ -22,7 +22,7 @@ assert(instructions.ok); assert.equal(instructions.config.paymentInstructionsAr,
 assert.equal(paymentInstructionsTextAr(config(), 'engineering'), null);
 assert.equal(paymentInstructionsTextAr(instructions.config, null), null);
 assert.equal(paymentInstructionsTextAr(instructions.config, 'accounting'), null);
-assert.equal(paymentInstructionsTextAr(instructions.config, 'engineering'), priceTextAr(config(), 'engineering') + '\n\nحوّل على وسيلة الدفع المحددة\nواحتفظ بالإيصال\n\nبعد ما تحوّل ابعت صورة التحويل هنا');
+assert.equal(paymentInstructionsTextAr(instructions.config, 'engineering'), priceTextAr(config(), 'engineering') + '\n\nطريقة الدفع 👇\nحوّل على وسيلة الدفع المحددة\nواحتفظ بالإيصال\n\nبعد التحويل ابعت صورة الإيصال هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.');
 assert.deepEqual(config().freePreview, {
   maxExtractionAttempts: 2, maxReplacementUploads: 1, llmMonthlyMicroUsd: 10_000_000, jsearchMonthlyRequests: 60,
 });
@@ -64,10 +64,14 @@ const removed = config(); removed.plans.pop(); assert.equal(validatePlansUpdate(
 const retracked = config(); retracked.plans[0].track = 'accounting'; assert.equal(validatePlansUpdate(config(), retracked).length, 1);
 const archived = config(); archived.plans[0].active = false; assert.deepEqual(validatePlansUpdate(config(), archived), []);
 assert.equal(priceTextAr(config(), 'accounting'), null);
-const eng = priceTextAr(config(), 'engineering'); assert(eng); assert(eng.startsWith('سعر الاشتراك في سند:\n• سند مهندسين'));
+const eng = priceTextAr(config(), 'engineering'); assert(eng); assert(eng.startsWith('سعر الاشتراك في سند 👇\n• سند مهندسين'));
+assert(!eng.includes('مهندسين – 30 يوم'), 'duration only appears once per plan');
 assert(eng.includes('990 جنيه لمدة 30 يوم')); assert(eng.indexOf('990') < eng.indexOf('750'));
 assert.equal(priceTextAr(config(), null), eng);
 const all = config(); all.plans[2].priceEgp = 111; assert(priceTextAr(all, null)!.includes('111 جنيه'));
+const grouped = structuredClone(all); grouped.plans[2].priceEgp = 990;
+assert(priceTextAr(grouped, null)!.includes('سند مهندسين، محاسبين — 990 جنيه لمدة 30 يوم'));
+assert.equal(priceTextAr(grouped, null)!.match(/990 جنيه/g)?.length, 1);
 assert(!priceTextAr(all, 'engineering')!.includes('محاسبين'));
 all.plans.forEach(p => { p.active = false; }); assert.equal(priceTextAr(all, null), null);
 

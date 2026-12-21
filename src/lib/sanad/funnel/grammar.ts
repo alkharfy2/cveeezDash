@@ -146,6 +146,17 @@ export function jobsWhenQuestion(text: string): boolean {
 }
 
 const exact = (text: string, entries: readonly string[]): boolean => entries.includes(exactText(text));
+const privacy = list('خصوصية · سياسة الخصوصية · تفاصيل الخصوصية · بياناتي فين · بتعملوا ايه ببياناتي · privacy');
+const consentDetails = list('تفاصيل · تفاصيل الموافقة · موافق على ايه · اوافق على ايه · تفاصيل اكتر');
+export const privacyRequest = (text: string, atConsent: boolean) =>
+  exact(text, privacy) || atConsent && exact(text, consentDetails);
+const freeQuestions = list('مجاني · مجانا · ببلاش · بفلوس · ده بفلوس · ده مجاني · دي بفلوس · الخدمة بفلوس · الخدمة دي بفلوس · الخدمة مجانية · الخدمة ببلاش · في فلوس · فيه فلوس · الفحص مجاني · الفحص بفلوس · هدفع حاجة · لازم ادفع · مجاني ولا بفلوس · ببلاش ولا بفلوس · هل الخدمة مجانية · هل في رسوم · لازم اشترك · الاشتراك اجباري · هل لازم اشترك · free');
+export const freeServiceQuestion = (text: string) => freeQuestions.includes(exactText(text).replace(/^(?:هو|هي|هل) /u, ''))
+  || exact(text, freeQuestions);
+const declinesSubscription = list('مش عايز اشترك · مش عاوز اشترك · مش عايزه اشترك · مش عاوزه اشترك · مش هشترك · مش حابب اشترك');
+export const declinesPaidPlan = (text: string) => exact(text, declinesSubscription);
+const notNow = list('مش دلوقتي · هفكر · هفكر وارجعلك · مش مهتم · لا شكرا');
+export const declinesOffer = (text: string) => declinesPaidPlan(text) || exact(text, notNow) || yesNo(text) === 'no';
 const phrase = (text: string, entries: readonly string[]): boolean => {
   const padded = ` ${normalizeLoose(text)} `;
   return entries.some((entry) => padded.includes(` ${entry} `));

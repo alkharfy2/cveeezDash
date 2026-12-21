@@ -25,7 +25,7 @@ import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
 
 export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
-export const CONSENT_NOTICE_VERSION = 'consent-v2';
+export const CONSENT_NOTICE_VERSION = 'consent-v3';
 export const APPLY_CONSENT_VERSION = 'apply-v1';
 export const AUTOPILOT_CONSENT_VERSION = 'autopilot-v1';
 
@@ -155,9 +155,17 @@ export interface ExtractedProfile {
 
 // ── State ────────────────────────────────────────────────────────────────────
 
+/** Temporary menu choices only. Never used as confirmed CV facts. */
+export interface JobSearch {
+  field: { track: SanadTrack; roleId: SanadRoleId | null };
+  place: { governorate: Governorate | null; metro: Metro | null };
+}
+export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'employerAr' | 'placeAr'>;
+
 export type FunnelStage =
   | 'new'          // nothing handled yet
   | 'routing'      // asked «بتدوّر على شغل ولا عايز تعمل CV؟»
+  | 'job_search'   // public suggestions before CV processing consent
   | 'consent'      // consent notice sent
   | 'awaiting_cv'  // consent given, waiting for a CV
   | 'collecting'   // photos arriving; waiting for more or «1»
@@ -233,6 +241,7 @@ export interface ConsentSnapshot {
 export interface FunnelState {
   version: typeof FUNNEL_STATE_VERSION;
   stage: FunnelStage;
+  jobSearch?: (Partial<JobSearch> & { offeredFor?: SanadTrack }) | null;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
   owner: 'sanad' | 'human';
   /** Staff simulator: only built-in CV fixture extraction is public; files are refused. */
@@ -251,7 +260,7 @@ export interface FunnelState {
   pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;
   consent: ConsentSnapshot | null;
   /** The latest processing notice; optional for states written before question fencing. */
-  processingNotice?: QuestionDispatch | null;
+  processingNotice?: (QuestionDispatch & { version?: string }) | null;
   cardQuestion?: QuestionDispatch | null;
   /** Received but not yet extracted (before consent, or while photos are being collected). */
   cvParts: CvPart[];
@@ -406,6 +415,8 @@ export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; 
 
 export type MasterDraftOutcome = { ok: true; master: MasterCv; eligible?: boolean } | Extract<MasterReplyOutcome, { ok: false }>;
 export interface FunnelServices {
+  /** Public listings only. Never calls a provider or consumes the CV preview. */
+  suggestJobs?(query: JobSearch): Promise<JobSuggestion[]>;
   buildMasterDraft?(opts: { dataClass: 'customer' | 'public'; source?: CvPart[]; years?: number | null }): Promise<MasterDraftOutcome>;
   readMasterDraft?(): Promise<MasterDraftOutcome>;
   correctMasterDraft?(opts: { text: string; answer: string; gap: MasterGap; inboundId: string;

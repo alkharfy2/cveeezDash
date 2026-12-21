@@ -61,6 +61,7 @@ async function main() {
     const first = await send(label, 'بدور على شغل');
     const ref = conversationRef(db, first.convId);
     const original = (await ref.get()).data()!;
+    await send(label, 'كمل');
     await send(label, 'موافق');
     const file = await storeInboundFile(deps, { convId: first.convId, subjectId: original.subjectId,
       bytes: tinyPdf(), mimeType: 'application/pdf' });

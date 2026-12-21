@@ -54,14 +54,16 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
 }
 
 export function cardTextAr(profile: ExtractedProfile): string {
-  const lines = [`انت: ${profile.summaryAr}`];
-  lines.push(`• النوع: ${profile.gender === 'female' ? 'أنثى' : profile.gender === 'male' ? 'ذكر' : 'مش معروف'}`);
-  lines.push(`• الجنسية: ${profile.nationality === 'EG' ? 'مصري' : profile.nationality ?? 'مش معروف'}`);
+  const lines = ['راجع بياناتك قبل ما أدوّرلك 👇', profile.summaryAr];
+  const details: string[] = [];
+  if (profile.gender) details.push(`النوع: ${profile.gender === 'female' ? 'أنثى' : 'ذكر'}`);
+  if (profile.nationality) details.push(`الجنسية: ${profile.nationality === 'EG' ? 'مصري' : profile.nationality}`);
   const military = { completed: 'أديت الخدمة', exempted: 'إعفاء نهائي', temporary_exemption: 'إعفاء مؤقت', postponed: 'مؤجل', not_applicable: 'مش منطبق' };
-  lines.push(`• موقف الجيش: ${profile.militaryStatus ? military[profile.militaryStatus] : 'مش معروف'}`);
+  if (profile.militaryStatus) details.push(`موقف الجيش: ${military[profile.militaryStatus]}`);
   if (profile.years !== null) lines.push(`• الخبرة: ${formatYearsAr(profile.years)}`);
   const city = profile.cityText ?? (profile.governorate ? GOVERNORATE_LABEL_AR[profile.governorate] : null);
-  if (city || profile.metro) lines.push(`• المكان: ${city ?? ''}${profile.metro ? ` (${METRO_LABEL_AR[profile.metro]})` : ''}`);
+  const metro = profile.metro && METRO_LABEL_AR[profile.metro];
+  if (city || metro) lines.push(`• المكان: ${city && metro && city !== metro ? `${city} (${metro})` : city || metro}`);
   if (profile.certificates.length) lines.push(`• الشهادات: ${profile.certificates.slice(0, 5).map((id) => CERTIFICATE_LABEL_AR[id]).join('، ')}`);
   const seen = new Set<string>();
   const skillTexts = profile.facts.filter((f) => f.type === 'skill').flatMap((f) => f.valueAr.split(/[,،;؛\n|]+/u))
@@ -76,8 +78,9 @@ export function cardTextAr(profile: ExtractedProfile): string {
     skills = (separator > 0 ? head.slice(0, separator) : head.replace(/\s+\S*$/u, '')).trimEnd() + '…';
   }
   if (skills) lines.push(`• المهارات: ${skills}`);
+  if (details.length) lines.push('• ' + details.join(' · '));
   lines.push(`• الوظايف اللي تناسبك: ${profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
-  return lines.join('\n') + '\n\nالكلام ده صح؟\n1️⃣ صح\n2️⃣ عدّل';
+  return lines.join('\n') + '\n\n1️⃣ صح   2️⃣ عدّل';
 }
 
 const REASON_LABELS: Record<HandoffReason, string> = {

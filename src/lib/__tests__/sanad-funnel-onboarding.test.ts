@@ -123,7 +123,8 @@ async function main(): Promise<void> {
   assert.equal(toMatchProfile(state, 'id')?.militaryStatus, null);
   state.profile!.militaryStatus = null;
   const card = cardTextAr(state.profile!);
-  for (const line of ['النوع: أنثى', 'الجنسية: مصري', 'موقف الجيش: مش معروف']) assert.ok(card.includes(line));
+  for (const line of ['النوع: أنثى', 'الجنسية: مصري']) assert.ok(card.includes(line));
+  assert.ok(!card.includes('موقف الجيش') && !card.includes('مش معروف'));
   state.profileDemographics = { gender: 'female', militaryStatus: null, nationality: 'EG', confirmed: false };
   assert.equal(p.nextStep(state, 'residency'), 'military');
   state.profileDemographics.confirmed = true;

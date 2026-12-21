@@ -10,7 +10,7 @@ import { readFileForSubject } from '../storage/files';
 import { applyCvCorrection, extractCvFacts } from './extract';
 import * as claims from './preview-claim';
 import * as forwards from './forwards';
-import { buildFreePreview, type PreviewDeps } from './preview';
+import { buildFreePreview, suggestJobs, type PreviewDeps } from './preview';
 import type { FunnelServices } from './types';
 import { masterServices, type MasterRenderer } from './master-services';
 import { extractPopplerText } from '../cv/pdf-poppler';
@@ -153,6 +153,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     extractCv: async (parts, { pool, dataClass }) => extractCvFacts({ providers: providersFor(pool, await freeLimits(pool)), readFile, env, nowMs: ctx.nowMs }, parts, { dataClass }),
     applyCorrection: async (profile, correction, { pool, dataClass }) =>
       applyCvCorrection({ providers: providersFor(pool, await freeLimits(pool)), readFile, env, nowMs: ctx.nowMs }, profile, correction, { dataClass }),
+    suggestJobs: query => suggestJobs(db, convId, nowMs, query),
     async buildPreview(profile, { pool }) {
       try {
         const limits = await freeLimits(pool);

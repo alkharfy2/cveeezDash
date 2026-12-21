@@ -57,6 +57,7 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     async masterApproved() { return { hash: 'approved-master', version: 1 }; },
     async recordForward(input) { touch('recordForward', input); return config.forward ?? { ok: true, status: 'private' }; },
     async previewAvailability() { touch('previewAvailability'); return config.availability ?? 'available'; },
+    async suggestJobs(query) { touch('suggestJobs', query); return preview.items; },
     async claimExtraction(opts) { touch('claimExtraction', opts); return config.claims?.shift() ?? { ok: true }; },
     async releaseExtraction(opts) { touch('releaseExtraction', opts); },
     async transcribe(file, opts) { touch('transcribe', file, opts); return config.voice ?? { ok: true, text: 'أنا محاسب خبرة أربع سنين في القاهرة وبعرف Excel وOdoo' }; },
@@ -670,7 +671,7 @@ async function main(): Promise<void> {
     const f = fake(); const r = await run(state('card'), inbound(entry), f);
     assert.equal(r.state.stage, 'stopped'); assert.equal(text(r), copy.STOPPED); noAi(f);
   }
-  // G4: captions route like text; job media waits for consent and sales media is purged.
+  // G4: a job attachment needs processing consent immediately; sales media is purged.
   for (const stage of ['new', 'routing'] as const) for (const kind of ['pdf', 'image'] as const) {
     const entries = ['بدور على شغل', 'عايز اعمل CV جديد', 'معنديش CV', 'الاتنين', 'بكام', 'عايز اعمل CV وادور على شغل',
       ...(stage === 'routing' ? ['1', '2', '1️⃣ بدوّر على شغل', '2️⃣ عايز أعمل CV'] : [])];
@@ -678,11 +679,13 @@ async function main(): Promise<void> {
       const s = initialFunnelState({ nowMs: 1 }); s.stage = stage;
       const typed = await run(s, inbound(entry), fake()); const f = fake(); const upload = file(kind);
       const r = await run(s, inbound(entry, kind, upload), f);
-      assert.equal(r.state.stage, typed.state.stage, entry); assert.equal(r.handoff?.reason, typed.handoff?.reason, entry);
-      assert.deepEqual(r.replies, typed.replies, entry); noAi(f);
+      assert.equal(r.state.stage, typed.state.stage === 'job_search' ? 'consent' : typed.state.stage, entry);
+      assert.equal(r.handoff?.reason, typed.handoff?.reason, entry); noAi(f);
       if (r.state.stage === 'consent') {
+        assert.equal(text(r), copy.CONSENT_NOTICE);
         assert.deepEqual(r.state.cvParts.map(p => p.fileId), [upload.fileId]); assert.deepEqual(r.purgeFileIds, []);
       } else {
+        assert.deepEqual(r.replies, typed.replies, entry);
         assert.equal(r.state.owner, 'human'); assert.deepEqual(r.state.cvParts, []); assert.deepEqual(r.purgeFileIds, [upload.fileId]);
       }
     }
@@ -708,11 +711,11 @@ async function main(): Promise<void> {
   {
     const s = initialFunnelState({ nowMs: 1 }); const f = fake({ availability: 'used' });
     let r = await run(s, { kind: 'activated', activationId: 'early', by: 'staff', atMs: ++clock }, f);
-    assert.deepEqual(r.replies.map(p => p.kind === 'text' ? p.text : p.caption), [copy.ACTIVATED, copy.CONSENT_NOTICE_V1]);
+    assert.deepEqual(r.replies.map(p => p.kind === 'text' ? p.text : p.caption), [copy.ACTIVATED, copy.CONSENT_NOTICE]);
     assert.equal(r.state.stage, 'consent'); assert.equal(r.state.consent, null); assert.ok(r.state.paid); noAi(f);
     r = await run(r.state, inbound('موافق'), f);
     assert.equal(r.state.stage, 'onboarding'); assert.equal(text(r), copy.Q_RESIDENCY);
-    assert.equal(r.consents[0].version, 'consent-v2'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
+    assert.equal(r.consents[0].version, 'consent-v3'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
   }
   for (const stage of ['onboarding', 'active'] as const) {
     const s = state(stage); s.consent = null; s.paid = { activationId: 'early', by: 'staff', atMs: 1 };
@@ -871,8 +874,8 @@ async function main(): Promise<void> {
   {
     const f = fake(); let r = await run(initial, inbound('السلام عليكم'), f);
     assert.equal(text(r), copy.ROUTING_QUESTION);
-    r = await run(r.state, inbound('1'), f); assert.equal(text(r), copy.CONSENT_NOTICE_V1);
-    r = await run(initial, inbound('بدور على شغل'), f); assert.equal(r.state.stage, 'consent');
+    r = await run(r.state, inbound('1'), f); assert.equal(text(r), copy.ASK_JOB_SEARCH);
+    r = await run(initial, inbound('بدور على شغل'), f); assert.equal(r.state.stage, 'job_search');
     r = await run(initial, inbound('', 'voice', file('voice')), f); assert.ok(text(r).startsWith(copy.WRITE_PLEASE)); noAi(f);
     r = await run(initial, inbound('anything', 'text', null, true), f);
     assert.equal(r.handoff?.reason, 'ad_lead'); assert.equal(r.replies.length, 0); assert.ok(r.events.some((e) => e.name === 'ad_lead'));
@@ -880,6 +883,66 @@ async function main(): Promise<void> {
     r = await run(r.state, inbound('امسح بياناتي'), f); assert.equal(r.erase, true);
     const human = state('card'); human.owner = 'human';
     r = await run(human, inbound('وقف'), f); assert.equal(text(r), copy.STOPPED); assert.equal(r.state.stage, 'stopped');
+  }
+  {
+    const f = fake();
+    const opening = await run(initial, inbound('بدوّر على شغل'), f);
+    assert.equal(text(opening), copy.ASK_JOB_SEARCH);
+    assert.deepEqual(opening.events.map(e => e.name), ['started', 'routed_job']);
+    assert.equal(opening.state.processingNotice, undefined);
+    const field = await run(opening.state, inbound('محاسب'), f);
+    assert.equal(text(field), copy.ASK_JOB_PLACE);
+    const place = await run(opening.state, inbound('من الجيزة'), f);
+    assert.equal(text(place), copy.ASK_JOB_FIELD);
+    assert.equal(count(f, 'suggestJobs'), 0);
+    for (const result of [
+      await run(field.state, inbound('الجيزة'), f),
+      await run(place.state, inbound('محاسب'), f),
+      await run(opening.state, inbound('محاسب من الجيزة'), f),
+      await run(initial, inbound('بدور على شغل محاسب في الجيزة'), f),
+    ]) {
+      assert.deepEqual(result.state.jobSearch, { offeredFor: 'accounting' });
+      assert.equal(result.state.preview, null); assert.equal(result.state.profile, null);
+      assert.equal(result.state.consent, null); assert.deepEqual(result.consents, []);
+      assert.equal(text(result), copy.jobSuggestionsAr(preview.items));
+      assert(!text(result).includes('https')); assert(!text(result).includes(copy.CONSENT_NOTICE));
+    }
+    assert.equal(count(f, 'suggestJobs'), 4);
+    for (const call of f.calls) assert.deepEqual(call.args, [{ field: { track: 'accounting', roleId: 'acc_general' },
+      place: { governorate: 'giza', metro: 'greater_cairo' } }]);
+    const erased = await run(field.state, inbound('امسح بياناتي'), f);
+    assert.equal(erased.state.jobSearch, null); assert(erased.erase);
+    const fileTurn = await run(place.state, inbound('', 'pdf', file('pdf')), f);
+    assert.equal(text(fileTurn), copy.CONSENT_NOTICE); assert.equal(fileTurn.state.cvParts.length, 1);
+    f.services.suggestJobs = async () => [];
+    const empty = await run(field.state, inbound('أسوان'), f);
+    assert.equal(text(empty), copy.jobSuggestionsAr([]));
+    const declined = await run(empty.state, inbound('لا'), f);
+    assert.equal(text(declined), copy.JOB_SEARCH_DONE); assert.deepEqual(declined.consents, []);
+    const notice = await run(empty.state, inbound('كمّل'), f);
+    assert.equal(text(notice), copy.CONSENT_NOTICE); assert.equal(notice.state.consent, null);
+    assert.deepEqual(notice.events.map(e => e.name), ['consent_asked']);
+    assert.ok(text(notice).length < 180);
+    assert.equal((await run(notice.state, inbound('موافق'), f)).state.stage, 'awaiting_cv');
+    for (const question of ['خصوصية', 'الخصوصية', 'تفاصيل', 'موافق على إيه؟']) {
+      const details = await run(notice.state, inbound(question), f);
+      assert.equal(text(details), copy.CONSENT_DETAILS); assert.equal(details.state.consent, null);
+      assert.equal(details.consents.length, 0); assert.equal(details.state.stage, 'consent');
+      const decision = await run(details.state, inbound('٢'), f);
+      assert.equal(decision.state.stage, 'refused'); assert.equal(decision.consents[0].version, 'consent-v3');
+      assert.equal((await run(details.state, inbound('1'), f)).consents[0].version, 'consent-v3');
+    }
+    const old = state('consent'); old.consent = null;
+    assert.equal((await run(old, inbound('موافق'), f)).consents[0].version, 'consent-v2');
+    const priceService = fake({ price: '٣٠٠ جنيه' });
+    const price = await run(empty.state, inbound('بكام'), priceService);
+    assert.deepEqual(priceService.calls[0].args, ['accounting']); assert.ok(text(price).includes('٣٠٠ جنيه'));
+    for (const question of ['الخدمة بفلوس؟', 'هو ده بفلوس؟', 'هل لازم اشترك؟', 'مش عايز اشترك']) {
+      const free = await run(notice.state, inbound(question), f);
+      assert.ok(text(free).includes(copy.FREE_EXPLAINED)); assert.equal(free.state.stage, 'consent');
+      assert.equal(free.consents.length, 0); assert.equal(free.handoff, null);
+    }
+    noAi(f);
   }
   {
     const f = fake({ availability: 'used' }); const s = state('consent'); s.consent = null;
@@ -1036,7 +1099,7 @@ async function main(): Promise<void> {
   ] as [ExtractOutcome[], string, number][]) {
     const f = fake({ extract: outcomes }); const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
     assert.equal(r.handoff?.reason ?? r.state.stage, expected); assert.equal(count(f, 'claimExtraction'), claims);
-    if (expected === 'card') { assert.ok(text(r).includes('انت:')); assert.ok(text(r).includes('محاسب تكاليف')); }
+    if (expected === 'card') { assert.ok(text(r).includes('راجع بياناتك')); assert.ok(text(r).includes('محاسب تكاليف')); }
     if (expected === 'no_track') assert.ok(r.state.profile);
   }
   {
@@ -1129,23 +1192,23 @@ async function main(): Promise<void> {
     assert.equal(count(f, 'markPreviewUsed'), 1); assert.ok(r.state.profile!.facts.every((fact) => fact.confirmed));
     assert.deepEqual(f.calls.find((c) => c.name === 'markPreviewUsed')?.args, [{ status: 'shown', vacancyIds: ['v1', 'v2', 'v3'] }]);
     const formatted = copy.previewMessageAr(preview);
-    for (const [n, wording] of [[1, '1 وظيفة مناسبة'], [2, 'وظيفتين مناسبين'], [3, '3 وظايف مناسبة']] as const) {
+    for (const [n, wording] of [[1, 'فرصة'], [2, 'فرصتين'], [3, '٣ فرص']] as const) {
       const message = copy.previewMessageAr({ ...preview, items: Array.from({ length: n }, (_, i) => ({ ...preview.items[0], rank: i + 1 })) });
-      assert.equal(message.split('\n')[0], `لقيتلك ${wording} ليك 👇`, `preview count wording for ${n}`);
+      assert.equal(message.split('\n')[0], `لقيتلك ${wording} حسب خبرتك 👇`, `preview count wording for ${n}`);
       assert.equal(message.includes(copy.PREVIEW_FOOTER), n > 1, `preview footer for ${n}`);
     }
     for (const n of [10, 11]) {
       const message = copy.previewMessageAr({ ...preview, items: Array.from({ length: n }, (_, i) => ({ ...preview.items[0], rank: i + 1 })) });
-      assert.equal(message.split('\n')[0], 'لقيتلك 3 وظايف مناسبة ليك 👇', `preview count capped for ${n}`);
+      assert.equal(message.split('\n')[0], 'لقيتلك ٣ فرص حسب خبرتك 👇', `preview count capped for ${n}`);
       assert.deepEqual(message.match(/^\d+\)/gm), ['1)', '2)', '3)'], `preview ranks capped for ${n}`);
       assert.ok(message.includes(copy.PREVIEW_FOOTER), `preview footer for ${n}`);
     }
-    assert.equal((formatted.match(/https:\/\//g) ?? []).length, 1); assert.ok(formatted.includes('رقم 2: https://example.test/apply'));
-    assert.ok(formatted.includes(copy.PREVIEW_FOOTER)); assert.ok(!formatted.includes('رقم 1:'));
+    assert.equal((formatted.match(/https:\/\//g) ?? []).length, 1); assert.ok(formatted.includes('رقم 2\nhttps://example.test/apply'));
+    assert.ok(formatted.includes(copy.PREVIEW_FOOTER)); assert.ok(!formatted.includes('رقم 1\n'));
     const without = structuredClone(preview); without.items[1].contact = null;
     assert.ok(!copy.previewMessageAr(without).includes('لينك التقديم'));
     without.items[1].contact = { kind: 'email', value: 'apply@example.test' };
-    assert.ok(copy.previewMessageAr(without).includes('إيميل التقديم على الوظيفة رقم 2: apply@example.test'));
+    assert.ok(copy.previewMessageAr(without).includes('إيميل التقديم على الوظيفة رقم 2\napply@example.test'));
     assert.equal(copy.previewMessageAr({ ...preview, status: 'none', items: [] }), copy.PREVIEW_NONE);
     const multiple = structuredClone(preview);
     multiple.items[2].contact = { kind: 'email', value: 'hidden@example.test' };
@@ -1168,7 +1231,8 @@ async function main(): Promise<void> {
   {
     const f = fake({ preview: { ok: true, result: { ...preview, status: 'none', items: [] } } });
     const r = await run(state('card'), inbound('صح'), f);
-    assert.equal((r.replies[0].kind === 'text' ? r.replies[0].text : r.replies[0].caption), copy.PREVIEW_NONE); assert.equal((r.replies[1].kind === 'text' ? r.replies[1].text : r.replies[1].caption), copy.PITCH);
+    assert.equal(r.replies.length, 1); assert.equal(text(r), copy.PREVIEW_NONE + '\n' + copy.NO_MATCH_NEXT);
+    assert.equal(r.state.awaiting, null); assert.ok(!r.events.some(e => e.name === 'pitch_sent'));
     assert.ok(r.events.some((e) => e.name === 'preview_none'));
     const voice = fake({ voice: { ok: true, text: 'صح' } });
     assert.equal((await run(state('card'), inbound('', 'voice', file('voice')), voice)).state.stage, 'paywall');
@@ -1254,6 +1318,10 @@ async function main(): Promise<void> {
     const noPitch = structuredClone(paywall!); noPitch.awaiting = null;
     const quiet = fake(); const acknowledged = await run(noPitch, inbound(entry), quiet);
     assert.equal(text(acknowledged), copy.PAYWALL_COURTESY); assert.equal(acknowledged.handoff, null); assert.equal(quiet.calls.length, 0);
+  }
+  for (const entry of ['لا', 'لا شكرا', 'مش عايز اشترك', 'هفكر']) {
+    const f = fake(); const r = await run(paywall!, inbound(entry), f);
+    assert.equal(text(r), copy.JOB_SEARCH_DONE); assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
   }
   for (const entry of ['شكرا', 'متشكر']) {
     const f = fake(); const r = await run(paywall!, inbound(entry), f);
@@ -1537,7 +1605,7 @@ async function main(): Promise<void> {
   sanadLog.info('test', 'Active forwards use private intake, coded events, file consumption and payment precedence');
 
   for (const [resume, expectedStage, prompt] of [
-    ['new', 'routing', copy.ROUTING_QUESTION], ['consent', 'consent', copy.CONSENT_NOTICE_V1],
+    ['new', 'routing', copy.ROUTING_QUESTION], ['consent', 'consent', copy.CONSENT_NOTICE],
     ['collecting', 'awaiting_cv', copy.ASK_CV], ['card', 'card', cardTextAr(extracted)],
   ] as const) {
     const f = fake(); const s = state(resume); s.owner = 'human';
@@ -1598,7 +1666,7 @@ async function main(): Promise<void> {
     s.handoff = { reason: 'subscribe', atMs: 4, inboundId: 'sub', resumeStage: 'consent' };
     const f = fake();
     const r = await run(s, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f);
-    assert.equal(r.state.stage, 'consent'); assert.equal(r.state.owner, 'sanad'); assert.equal(text(r), copy.CONSENT_NOTICE_V1);
+    assert.equal(r.state.stage, 'consent'); assert.equal(r.state.owner, 'sanad'); assert.equal(text(r), copy.CONSENT_NOTICE);
     assert.equal(r.state.onboarding, null);
     // Consent then starts onboarding (paid), never the free preview.
     const g = await run(r.state, inbound('موافق'), f);

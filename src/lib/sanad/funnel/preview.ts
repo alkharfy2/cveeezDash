@@ -13,7 +13,8 @@ import { GOVERNORATE_LABEL_AR, matchReasonsAr, METRO_LABEL_AR, ROLE_LABEL_AR } f
 import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
 import { sanadLog } from '../redact';
 import { containsContact, previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
-import type { PreviewItem, PreviewResult } from './types';
+import { FUNNEL_LIMITS, type JobSearch, type JobSuggestion, type PreviewItem, type PreviewResult } from './types';
+import { nearbyJobs } from './job-search';
 import { jobVisible } from '../jobs/visibility';
 
 export interface PreviewDeps {
@@ -39,11 +40,39 @@ export function pickPreviewContactIndex(evidence: readonly (PreviewContactEviden
   return siteIndex >= 0 ? siteIndex : exact.findIndex((e) => e?.email != null);
 }
 
+async function allowSynthetic(db: Firestore, convId?: string): Promise<boolean> {
+  const conversation = convId ? (await db.doc(`sanad_conversations/${convId}`).get()).data() : null;
+  return conversation?.transport === 'sim' && conversation.state?.synthetic === true;
+}
+
+function listing(job: SanadMatchJob, employer: string | null): JobSuggestion {
+  const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
+  return {
+    titleAr: previewDisplayText(displayJobTitle(job.title), displayLimits.title) || roleLabel,
+    employerAr: job.employer.confidential || employer === null ? null : previewDisplayText(employer, displayLimits.employer) || null,
+    placeAr: (job.place.governorate === null ? null : GOVERNORATE_LABEL_AR[job.place.governorate])
+      ?? (job.place.metro === null ? null : METRO_LABEL_AR[job.place.metro]),
+  };
+}
+
+/** A local directory lookup, separate from the one-per-number CV preview and its contact. */
+export async function suggestJobs(db: Firestore, convId: string, nowMs: number, query: JobSearch): Promise<JobSuggestion[]> {
+  const includeSynthetic = await allowSynthetic(db, convId);
+  const [{ jobs }, holidays] = await Promise.all([loadRecentMatchJobs(db, nowMs, { includeSynthetic }), readSanadHolidays(db)]);
+  const top = nearbyJobs(query, jobs, nowMs, holidays).slice(0, FUNNEL_LIMITS.previewItems);
+  const results = await Promise.all(top.map(async job => {
+    const proof = await previewEvidence(db, job.vacancyId, includeSynthetic);
+    if (!proof) return null;
+    const item = listing(job, proof.employer);
+    return containsContact(JSON.stringify(item)) ? null : item;
+  }));
+  return results.filter(item => item !== null);
+}
+
 /** Free proof of matching: shared cache, optional budgeted top-up, at most one checked contact. */
 export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchProfile): Promise<PreviewResult> {
   const { db, nowMs } = deps;
-  const conversation = deps.convId ? (await db.doc(`sanad_conversations/${deps.convId}`).get()).data() : null;
-  const includeSynthetic = conversation?.transport === 'sim' && conversation.state?.synthetic === true;
+  const includeSynthetic = await allowSynthetic(db, deps.convId);
   const policy = await loadMatchPolicy(db);
   // B10: freshness in the preview must use the owner's configured holidays (sanad_config/holidays),
   // like every other path — not the built-in list that matchJob falls back to when none are passed.
@@ -90,44 +119,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       || (a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0))
     .slice(0, 3 - exact.length);
   const top = [...exact, ...near];
-  const evidence = await Promise.all(top.map(async (result) => {
-    const vacancy = (await db.doc(`${COL.vacancies}/${result.vacancyId}`).get()).data();
-    if (!jobVisible(vacancy, includeSynthetic)) return null;
-    const members = (vacancy?.members ?? {}) as Record<string, RouteSafetyEvidence & { disposition?: unknown }>;
-    const legacyDrops = Object.keys(members).filter(id => needsSafetyEvidence(members[id]));
-    if (legacyDrops.length > 10) return null;
-    const ids = [...Object.keys(members).filter(id => ELIGIBLE.includes(String(members[id]?.disposition))).sort().slice(0, 10), ...legacyDrops];
-    const postings = ids.length ? await db.getAll(...ids.map((id) => db.doc(`${COL.postings}/${id}`))) : [];
-    // Review round 2, S2#13: a preparation that parsed the CURRENT text and found a fee/scam is safety evidence for
-    // the same route, so another customer's free preview never shows that link.
-    const briefs = ids.length ? await db.getAll(...ids.map((id) => db.doc(`${SANAD_JOB_BRIEFS_COLLECTION}/${id}`))) : [];
-    const briefEvidence = briefs.flatMap((b, i): RouteSafetyEvidence[] => {
-      const brief = b.data(), p = postings[i]?.data();
-      if (!brief || !p || typeof p.description !== 'string' || brief.textHash !== jobTextHash(p.description)) return [];
-      const flags = Array.isArray(brief.flags) ? brief.flags.filter((f: unknown) => f === 'fee_request' || f === 'scam_signals') : [];
-      return flags.length ? [{ flags, applyEmail: typeof p.applyEmail === 'string' ? p.applyEmail : null, applyUrl: typeof p.applyUrl === 'string' ? p.applyUrl : null }] : [];
-    });
-    let employer: string | null = null;
-    let url: string | null = null;
-    let email: string | null = null;
-    const safety = [...Object.values(members), ...postings.flatMap(s => s.exists ? [s.data()!] : []), ...briefEvidence];
-    let safe = false;
-    let conflicted = false;
-    for (const snapshot of postings) {
-      const p = snapshot.data();
-      if (!p || !jobVisible(p, includeSynthetic) || !ELIGIBLE.includes(p.disposition)) continue;
-      if (hasCorrelatedSafetyConflict(p, safety)) { conflicted = true; continue; }
-      safe = true;
-      if (employer === null && p.confidential !== true && typeof p.employerName === 'string' && p.employerName.trim()) {
-        employer = p.employerName;
-      }
-      if (url === null && p.channel === 'site' && typeof p.applyUrl === 'string' && isValidApplyUrl(p.applyUrl)) url = p.applyUrl;
-      if (email === null && p.channel === 'email' && ['email_auto', 'email_needs_approval'].includes(p.disposition)
-        && typeof p.applyEmail === 'string' && p.applyEmail.trim()) email = p.applyEmail;
-    }
-    // Missing proof withholds contact and employer; only correlated conflicts hide the vacancy.
-    return conflicted && !safe ? null : { employer, url, email };
-  }));
+  const evidence = await Promise.all(top.map(result => previewEvidence(db, result.vacancyId, includeSynthetic)));
   const contactIndex = pickPreviewContactIndex(evidence, exact.length);
   const siteIndex = contactIndex >= 0 && evidence[contactIndex]?.url != null ? contactIndex : -1;
   const items = top.flatMap((result, index): PreviewItem[] => {
@@ -137,10 +129,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     if (!proof) return [];
     const item: PreviewItem = {
       rank: index + 1, vacancyId: result.vacancyId,
-      titleAr: previewDisplayText(displayJobTitle(job.title), displayLimits.title) || roleLabel,
-      employerAr: job.employer.confidential || proof.employer === null ? null : previewDisplayText(proof.employer, displayLimits.employer) || null,
-      placeAr: (job.place.governorate === null ? null : GOVERNORATE_LABEL_AR[job.place.governorate])
-        ?? (job.place.metro === null ? null : METRO_LABEL_AR[job.place.metro]),
+      ...listing(job, proof.employer),
       fresh: result.freshness.fresh, channel: job.eligibleEmail ? 'email' : 'kit',
       ...(index >= exact.length ? { near: true as const } : {}),
       reasonsAr: matchReasonsAr(result, profile, 3).map(text => previewDisplayText(text, displayLimits.reason)).filter(Boolean),
@@ -157,4 +146,43 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     return [item];
   });
   return { status: items.length ? 'shown' : 'none', items, searchedPairs, cacheOnly };
+}
+
+async function previewEvidence(db: Firestore, vacancyId: string, includeSynthetic: boolean) {
+  const vacancy = (await db.doc(`${COL.vacancies}/${vacancyId}`).get()).data();
+  if (!jobVisible(vacancy, includeSynthetic)) return null;
+  const members = (vacancy?.members ?? {}) as Record<string, RouteSafetyEvidence & { disposition?: unknown }>;
+  const legacyDrops = Object.keys(members).filter(id => needsSafetyEvidence(members[id]));
+  if (legacyDrops.length > 10) return null;
+  const ids = [...Object.keys(members).filter(id => ELIGIBLE.includes(String(members[id]?.disposition))).sort().slice(0, 10), ...legacyDrops];
+  const postings = ids.length ? await db.getAll(...ids.map((id) => db.doc(`${COL.postings}/${id}`))) : [];
+  // Review round 2, S2#13: a preparation that parsed the CURRENT text and found a fee/scam is safety evidence for
+  // the same route, so another customer's free preview never shows that link.
+  const briefs = ids.length ? await db.getAll(...ids.map((id) => db.doc(`${SANAD_JOB_BRIEFS_COLLECTION}/${id}`))) : [];
+  const briefEvidence = briefs.flatMap((b, i): RouteSafetyEvidence[] => {
+    const brief = b.data(), p = postings[i]?.data();
+    if (!brief || !p || typeof p.description !== 'string' || brief.textHash !== jobTextHash(p.description)) return [];
+    const flags = Array.isArray(brief.flags) ? brief.flags.filter((f: unknown) => f === 'fee_request' || f === 'scam_signals') : [];
+    return flags.length ? [{ flags, applyEmail: typeof p.applyEmail === 'string' ? p.applyEmail : null, applyUrl: typeof p.applyUrl === 'string' ? p.applyUrl : null }] : [];
+  });
+  let employer: string | null = null;
+  let url: string | null = null;
+  let email: string | null = null;
+  const safety = [...Object.values(members), ...postings.flatMap(s => s.exists ? [s.data()!] : []), ...briefEvidence];
+  let safe = false;
+  let conflicted = false;
+  for (const snapshot of postings) {
+    const p = snapshot.data();
+    if (!p || !jobVisible(p, includeSynthetic) || !ELIGIBLE.includes(p.disposition)) continue;
+    if (hasCorrelatedSafetyConflict(p, safety)) { conflicted = true; continue; }
+    safe = true;
+    if (employer === null && p.confidential !== true && typeof p.employerName === 'string' && p.employerName.trim()) {
+      employer = p.employerName;
+    }
+    if (url === null && p.channel === 'site' && typeof p.applyUrl === 'string' && isValidApplyUrl(p.applyUrl)) url = p.applyUrl;
+    if (email === null && p.channel === 'email' && ['email_auto', 'email_needs_approval'].includes(p.disposition)
+      && typeof p.applyEmail === 'string' && p.applyEmail.trim()) email = p.applyEmail;
+  }
+  // Missing proof withholds contact and employer; only correlated conflicts hide the vacancy.
+  return conflicted && !safe ? null : { employer, url, email };
 }
