@@ -1,4 +1,4 @@
-import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
+import { normalizeDigits, normalizeLoose, normalizeText } from '../../funnel/arabic';
 import { resolvePlace } from '../jobs/places';
 import type { MilitaryStatus } from '../match/types';
 import * as copy from './copy';
@@ -40,11 +40,34 @@ const questions: Record<OnboardingStep, string> = {
 export const questionFor = (step: OnboardingStep, employer?: string | null): string => step === 'excluded'
   ? copy.excludedQuestionAr(employer) : questions[step];
 
+/** A residency answer of bare «اكتوبر» / «فاكتوبر» means the city (the place index needs «6 اكتوبر», since the
+ *  bare month is ambiguous in job text). Only applied to a residency answer. */
+const octoberCity = (text: string): string =>
+  /(?:^|\s)(?:6|السادس من)\s+[فب]?اكتوبر/u.test(normalizeText(text)) ? text
+    : normalizeText(text).replace(/(^|\s)[فب]?اكتوبر(?=\s|$)/u, '$16 اكتوبر');
 export function parseResidency(text: string): Parsed<NonNullable<OnboardingAnswers['residency']>> {
-  const place = resolvePlace(text);
+  const place = resolvePlace(octoberCity(text));
   if (place.nonEgypt || place.conflict || (!place.governorate && !place.metro)) return invalid;
   return ok({ governorate: place.governorate, metro: place.metro, text: text.trim().slice(0, 80) });
 }
+/** «لا استنى انا ساكن فاكتوبر مش الدقي» while another onboarding question is open (live test Dec 21). */
+const residencyLead = /^(?:(?:لا|لاء|استني|استنا|معلش|قصدي|اصلا|انا|بس|طب|و)\s+)*(?:ساكن|ساكنه|سكني|عايش|عايشه|قاعد|قاعده|مقيم|مقيمه)\s+(.+)$/u;
+export function residencyCorrection(text: string): NonNullable<OnboardingAnswers['residency']> | null {
+  if (text.trim().length >= 100) return null;
+  // normalizeText (not Loose): Loose drops the article, and «معادي» no longer resolves.
+  const match = residencyLead.exec(normalizeText(text).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim());
+  if (!match) return null;
+  // Drop the place being corrected («… مش الدقي») and a leading «في/ف/ب».
+  const place = match[1].split(/\s+(?:مش|بدل|مو)\s+/u)[0].replace(/^(?:في|ف|ب)\s+/u, '').trim();
+  // The detached form first, so the stored/echoed place reads «اكتوبر», not «فاكتوبر».
+  for (const candidate of [place.replace(/^[فب](?=\S{3,})/u, ''), place]) {
+    const parsed = candidate ? parseResidency(candidate) : invalid;
+    if (parsed.ok) return parsed.value;
+  }
+  return null;
+}
+/** Whether a step still applies after an earlier answer changed. */
+export const stepApplies = (state: FunnelState, step: OnboardingStep): boolean => applicable(state, step);
 const anywhere = entries('أي مكان');
 const local = entries('محافظتي بس · نفس المحافظه');
 export function parseRestrict(text: string): Parsed<boolean> {

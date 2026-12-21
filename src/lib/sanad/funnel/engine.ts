@@ -568,7 +568,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         ...(approvedLines ? { approvedLines } : {}) }), unavailable);
       if (!applied.ok) {
         event('interview_answer_failed', { gap: gap.kind, error: applied.error });
-        if (applied.error === 'unavailable' || ++i.attempts < 2) { reply(`${copy.INTERVIEW_RETRY}\n\n${i.prompt}`); return; }
+        const retry = gap.kind === 'contact' && grammar.malformedEmail(answer) ? copy.EMAIL_TYPO_HINT : copy.INTERVIEW_RETRY;
+        if (applied.error === 'unavailable' || ++i.attempts < 2) { reply(`${retry}\n\n${i.prompt}`); return; }
         // Final test, Dec 16: the languages answer failed twice and vanished; the customer thought it was saved.
         i.skipped++; reply(copy.INTERVIEW_GAVE_UP);
       } else {
@@ -679,7 +680,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           if (request.missing.length) { reply(copy.masterContactAsk(request.missing)); return; }
         } else request.attempts++;
       } else if (!skip) request.attempts++;
-      if (!skip && request.missing.length && request.attempts < 2) { reply(copy.masterContactAsk(request.missing)); return; }
+      if (!skip && request.missing.length && request.attempts < 2) {
+        reply([request.missing.includes('email') && grammar.malformedEmail(text) ? copy.EMAIL_TYPO_HINT : '',
+          copy.masterContactAsk(request.missing)].filter(Boolean).join('\n')); return;
+      }
       if (!skip && request.missing.length) reply(copy.MASTER_CONTACT_FALLBACK);
       s.master.contactChecked = true; delete s.master.contactRequest;
       s.master.status = 'awaiting';
@@ -805,6 +809,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!o) return;
     const current = o.step;
     if (!message || !questionReplyIsCurrent(o.question, message, true)) { reply(onboardingQuestion(current)); return; }
+    const residency = current === 'residency' ? null : onboarding.residencyCorrection(text);
+    if (residency) {
+      // A corrected earlier answer: store it, drop a restrict answer that no longer applies, re-ask the open question.
+      s.unknownCount = 0; o.answers = { ...o.answers, residency };
+      if (!onboarding.stepApplies(s, 'restrict')) delete o.answers.restrictToGovernorate;
+      if (!onboarding.stepApplies(s, current)) {
+        const next = onboarding.nextStep(s, current);
+        if (!next) { reply(copy.residencyCorrectedAr(residency.text)); await resumeAfterOnboarding(); return; }
+        o.step = next;
+      }
+      reply(`${copy.residencyCorrectedAr(residency.text)}\n${onboardingQuestion(o.step)}`); return;
+    }
     const parsed = current === 'residency' ? onboarding.parseResidency(text)
       : current === 'restrict' ? onboarding.parseRestrict(text)
       : current === 'military' ? onboarding.parseMilitary(text)
@@ -1074,6 +1090,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'active') s.activeHelpAtMs = now;
       return say([line, stagePrompt()].filter(Boolean).join('\n'));
     };
+    if (grammar.trustQuestion(text)) return contextual(copy.TRUST_ANSWER);
     if (!s.master?.interview && (s.stage === 'active' || s.stage === 'cv_review') && grammar.stripExperienceReorder(text).reordered) {
       const rest = grammar.stripExperienceReorder(text).rest;
       if (!rest) return contextual(copy.MASTER_EXPERIENCE_ORDER);

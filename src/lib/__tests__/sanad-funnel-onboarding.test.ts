@@ -174,3 +174,19 @@ async function main(): Promise<void> {
   console.log('✓ pure step skipping and confirmed, schema-valid profile mapping with onboarding overrides');
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });
+// Live Muse test Dec 21: a residence correction typed while another onboarding question is open.
+{
+  const giza = { governorate: 'giza', metro: 'greater_cairo' };
+  assert.deepEqual(p.residencyCorrection('لا استنى انا ساكن فاكتوبر مش الدقي'), { ...giza, text: 'اكتوبر' });
+  assert.deepEqual(p.residencyCorrection('انا ساكن في المعادي'), { governorate: 'cairo', metro: 'greater_cairo', text: 'المعادي' });
+  assert.deepEqual(p.residencyCorrection('معلش أنا ساكن في 6 أكتوبر'), { ...giza, text: '6 اكتوبر' });
+  assert.deepEqual(p.residencyCorrection('ساكن بالدقي'), { ...giza, text: 'الدقي' });
+  assert.deepEqual(p.residencyCorrection('ساكن في فيصل'), { ...giza, text: 'فيصل' });
+  assert.equal(p.residencyCorrection('ساكن ف بنها')?.governorate, 'qalyubia');
+  for (const text of ['ساكن', 'انا ساكن فين؟', 'عايش في الامارات', 'ساكن في المريخ', 'عايز شغل في المعادي', 'المعادي',
+    `انا ساكن في المعادي ${'و'.repeat(100)}`])
+    assert.equal(p.residencyCorrection(text), null, text);
+  for (const text of ['اكتوبر', 'فاكتوبر', 'مدينة اكتوبر', '6 اكتوبر', 'السادس من أكتوبر'])
+    assert.equal(p.parseResidency(text).ok && (p.parseResidency(text) as { value: { governorate: string } }).value.governorate, 'giza', text);
+  console.log('✓ Dec-21 residence correction mid-onboarding and bare «اكتوبر»');
+}

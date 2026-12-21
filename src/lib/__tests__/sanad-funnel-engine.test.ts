@@ -1638,3 +1638,42 @@ async function main(): Promise<void> {
   console.log('✓ round-2 fixes: paid return needs consent, no refund after a paid transcription, long payment questions');
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });
+// Live Muse test Dec 21 (owner 1-أ, S3): everyday yes-words, trust questions, a mid-onboarding residence fix, courtesy.
+(async () => {
+  {
+    const f = fake(); const s = state('consent'); s.consent = null;
+    let r = await run(s, inbound('', 'pdf', file('pdf')), f);
+    r = await run(r.state, inbound('ماشي'), f);
+    assert.equal(count(f, 'extractCv'), 1, 'consent «ماشي» starts the free analysis'); assert.ok(r.state.consent);
+  }
+  {
+    const s = state('onboarding'); s.profile = structuredClone(extracted); s.profileConfirmedAtMs = 3;
+    s.onboarding = { step: 'apply_consent', retries: 0, answers: {} };
+    const f = fake(); f.services.masterApproved = async () => null;
+    const r = await run(s, inbound('ماشي يا باشا'), f);
+    assert.equal(r.state.stage, 'cv_review', 'apply consent «ماشي يا باشا» = granted');
+    assert(r.events.some(e => e.name === 'apply_consent_granted'));
+  }
+  for (const stage of ['paywall', 'active'] as const) {
+    const s = state(stage); s.profile = structuredClone(extracted);
+    if (stage === 'paywall') s.preview = { status: 'shown', atMs: 1, vacancyIds: ['v1'] };
+    const f = fake(); const r = await run(s, inbound('انتو مين؟ ده نصب ولا ايه'), f);
+    assert(text(r).includes(copy.TRUST_ANSWER), stage); assert.equal(r.handoff, null, stage); assert.equal(r.state.stage, stage);
+    noAi(f);
+  }
+  {
+    const s = state('onboarding'); s.profile = structuredClone(extracted);
+    s.onboarding = { step: 'salary', retries: 0, answers: { residency: { governorate: 'giza', metro: 'greater_cairo', text: 'الدقي' } } };
+    const f = fake(); const r = await run(s, inbound('لا استنى انا ساكن فاكتوبر مش الدقي'), f);
+    assert.deepEqual(r.state.onboarding?.answers.residency, { governorate: 'giza', metro: 'greater_cairo', text: 'اكتوبر' });
+    assert.equal(r.state.onboarding?.step, 'salary');
+    assert(text(r).startsWith(copy.residencyCorrectedAr('اكتوبر')), text(r)); assert(text(r).includes(questionFor('salary')));
+    assert.equal(r.handoff, null); noAi(f);
+  }
+  {
+    const s = state('active'); const f = fake();
+    const r = await run(s, inbound('ربنا يكرمك يا باشا'), f);
+    assert.equal(r.handoff, null); assert.equal(r.state.unknownCount, 0); noAi(f);
+  }
+  console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy');
+})().catch(err => { console.error(err); process.exitCode = 1; });

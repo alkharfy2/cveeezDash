@@ -36,6 +36,15 @@ export const VOICE_TOO_LONG = 'الـ voice طويل، خليه أقل من دق
 export const VOICE_FAILED = 'مقدرتش أسمع الـ voice كويس، ممكن تكتبلي؟';
 /** A file sent while staff held the chat whose bytes were not kept (owner 2-أ). */
 export const HELD_MEDIA_RESEND = 'معلش الملف اللي بعته وإنت مع الفريق موصلنيش، ابعته تاني لو سمحت 🙏';
+/** Who Sanad is, for «انتو مين؟ ده نصب؟» (live test Dec 21). Every line is a promise the code keeps (consent notice, pitch, JOBS_HELP). */
+export const TRUST_ANSWER = 'معاك سند، مساعد الوظايف من CVeeez 👋 CVeeez شركة مصرية بتكتب الـ CV وبتساعد الناس في التقديم على الشغل.\n'
+  + '• المعاينة مجانية: بتشوف فيها وظايف حقيقية مناسبة ليك قبل ما تدفع أي حاجة.\n'
+  + '• مفيش أي فلوس غير لو وافقت بنفسك على باقة مدفوعة، والدفع بيكون بس بالطرق اللي بنبعتها هنا.\n'
+  + '• مفيش ضمان للتعيين، وتقدر توقف في أي وقت لو بعت «وقف».';
+/** A malformed email in an email question (live test Dec 21: «name@example,com»). */
+export const EMAIL_TYPO_HINT = 'الإيميل شكله فيه غلطة صغيرة (زي فصلة بدل النقطة أو مسافة). ابعته تاني كده: name@example.com، أو ابعت «تخطي».';
+/** A residence correction in the middle of onboarding. */
+export const residencyCorrectedAr = (place: string): string => `تمام، عدّلت السكن لـ ${place} ✅`;
 export const NOT_CV = 'الملف ده مش باين إنه CV 🤔 ابعت الـ CV بتاعك PDF أو صور، أو اكتبلي خبرتك';
 export const NO_TRACK = 'سند لسه مش بيخدم المجال ده 🙏 سند بيخدم المهندسين والمحاسبين والمبيعات وخدمة العملاء والكول سنتر والبرمجة والـIT والتسويق والتصميم والموارد البشرية والإدارة والمشتريات والمخازن واللوجستيات';
 export const FREE_BUSY = 'فيه ضغط على الخدمة المجانية دلوقتي 🙏 جرّب تاني بعد شوية وابعت 1';

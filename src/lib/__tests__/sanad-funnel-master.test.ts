@@ -1021,6 +1021,17 @@ async function main() {
     assert(r.replies.some(x => x.kind === 'document')); assert(text(r).includes(copy.MASTER_REVIEW));
     assert.equal(r.state.master?.editRounds, 0);
   }
+  // Live Muse test Dec 21: «name@example,com» gets a typo hint before the re-ask, not the generic retry.
+  {
+    const f = fake(); const built = master(); assert(built.ok);
+    f.builds.push({ ...built, missingContact: ['email'] });
+    let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('synthetic@example,com'), f.services);
+    assert.equal(text(r), `${copy.EMAIL_TYPO_HINT}\n${copy.masterContactAsk(['email'])}`);
+    assert(!r.replies.some(x => x.kind === 'document')); assert.equal(r.state.master?.contactRequest?.attempts, 1);
+    r = await step(r.state, inbound('معرفش'), f.services);
+    assert(text(r).includes(copy.MASTER_CONTACT_FALLBACK)); assert(!text(r).includes(copy.EMAIL_TYPO_HINT));
+  }
   for (const skip of ['تخطي', 'مش عايز', 'bad twice']) {
     const f = fake(); const built = master(); assert(built.ok);
     f.builds.push({ ...built, missingContact: ['email', 'phone'] });
