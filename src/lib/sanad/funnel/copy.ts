@@ -47,6 +47,11 @@ export const isSearchPrompt = (text: string): boolean => {
  * these waited for a human who had nothing to add. */
 export const TRY_ANOTHER_FIELD = `ولو يناسبك شغل في مجال من دول، ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
 export const OUTSIDE_AGAIN = `المجال ده مش متاح عند سند دلوقتي 🙏 لو يناسبك مجال من دول ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
+const OPEN_FIELDS = '2️⃣ مبيعات\n3️⃣ خدمة عملاء وكول سنتر\n4️⃣ سكرتارية وإدارة\n9️⃣ مشتريات ومخازن';
+/** Their CV is outside the eight fields (campaign 2026-12-22: these leads were handed to staff and lost). Numbers match JOB_FIELDS_MENU. */
+export const PICK_FIELD = `مجالك الأساسي لسه مش عند سند 🙏 بس ممكن أدوّرلك في مجال من دول لو يناسبك، ابعت رقمه:\n${OPEN_FIELDS}`;
+export const PICK_FIELD_AGAIN = `ابعت رقم المجال اللي يناسبك وأدوّرلك فيه:\n${OPEN_FIELDS}`;
+export const PICK_FIELD_PRO = `المجال ده محتاج مؤهل أو خبرة فيه. لو عندك، اكتبهالي في رسالة. ولو لأ، ابعت رقم مجال من دول:\n${OPEN_FIELDS}`;
 // Campaign 2026-12-22: the list is in English because companies post it that way.
 export const JOB_TITLES_AS_POSTED = 'أسماء الوظايف مكتوبة زي ما الشركات نزلتها 🙏 لما أراجع خبرتك، كل وظيفة هتوصلك ومعاها سبب مناسبتها ليك بالعربي.';
 export const JOB_SEARCH_HELP = `ابعت رقم المجال واسم المحافظة في رسالة واحدة، زي «2 القاهرة» 🙏\n${JOB_FIELDS_MENU}\nولو أي شغل يناسبك اكتب «أي شغل» ومدينتك.`;
@@ -144,9 +149,12 @@ export function talentReferralAr(offer?: 'cv' | 'linkedin'): string {
   const extra = offer === 'cv' ? OPTIONAL_CV : offer === 'linkedin' ? OPTIONAL_LINKEDIN : '';
   return [NO_TRACK, TALENT_LINK, TALENT_REQUESTS].join('\n') + (extra ? '\n\n' + extra : '');
 }
+export const pickFieldAr = (): string => `${PICK_FIELD}\n\nولو مش مناسبين، سجّل مجانًا في شبكة مواهب CVeeez:\n${TALENT_LINK}\nولو عايز CV احترافي من خبرتك، اكتب «CV».`;
 export const FREE_BUSY = 'فيه ضغط دلوقتي 🙏 ابعت 1 بعد شوية عشان أجرّب تاني.';
 export const ATTEMPTS_USED = 'الفحص المجاني متاح لملف واحد بس.';
 export const CARD_REASK = 'البيانات صح؟ ابعت 1 للتأكيد أو 2 للتعديل.';
+/** The free card's corrections are used up: never a dead end (campaign 2026-12-22: two managers waited for staff here). */
+export const EDITS_DONE = 'كده البيانات الأساسية تمام ✅ ولو لسه فيه حاجة عايز تظبطها، هتراجع الـCV بنفسك قبل أي تقديم.\nأدوّرلك دلوقتي؟ ابعت 1.';
 export const EDIT_ASK = 'ابعتلي التصحيح في رسالة واحدة، زي «خبرتي ٦ سنين وساكن في الجيزة».';
 export const EDIT_FAILED = 'ممكن تكتب المعلومة الصح مباشرة؟ زي «خبرتي ٦ سنين».';
 export const PREVIEW_USED_BEFORE = 'استخدمت الفحص المجاني على الرقم ده قبل كده.';
@@ -163,6 +171,8 @@ export const pitchAr = (offer: string | null): string => offer
 export const howItWorksAr = (offer: string | null): string => offer ? `${SERVICE_EXPLAINED}\n${offer}.\n${SUBSCRIBE_PROMPT}` : HOW_IT_WORKS;
 export const NO_MATCH_NEXT = 'لو حابب تعرف إزاي بندوّر على فرص جديدة، ابعت «إزاي».';
 export const FREE_EXPLAINED = 'الترشيحات الأولية وفحص الـCV لأول مرة مجانًا. المتابعة اليومية وتجهيز CV لكل وظيفة باشتراك اختياري.';
+/** #122: «هدفع فلوس؟» hears the lowest real price too, so nobody meets it only at the end. */
+export const freeExplainedAr = (offer: string | null): string => offer ? `${FREE_EXPLAINED}\n${offer}.` : FREE_EXPLAINED;
 export const PAYWALL_MENU = 'اكتب «بكام» للسعر، «إزاي» لشرح الخدمة، أو «اشترك» لطريقة الدفع.';
 export const PAYWALL_COURTESY = 'العفو، بالتوفيق لحضرتك 🙏';
 export const HANDOFF_CV_ON_SHIFT = 'هحوّلك لزميلي في فريق الـCV يساعدك دلوقتي.';
@@ -256,7 +266,7 @@ export function previewMessageAr(result: PreviewResult): string {
       placeAr: raw.placeAr && previewDisplayText(raw.placeAr, displayLimits.place),
       reasonsAr: raw.reasonsAr.slice(0, 1).map(reason => previewDisplayText(reason, displayLimits.reason)) };
     text += `\n\n${i + 1}) ${[item.titleAr, item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
-    const reason = item.near ? 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
+    const reason = item.near ? item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
     if (reason) text += '\n' + reason;
   }
   for (const [i, item] of items.entries()) {

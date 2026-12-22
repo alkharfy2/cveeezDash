@@ -142,7 +142,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       rank: index + 1, vacancyId: result.vacancyId,
       ...listing(job, proof.employer),
       fresh: result.freshness.fresh, channel: job.eligibleEmail ? 'email' : 'kit',
-      ...(index >= exact.length ? { near: true as const } : {}),
+      ...(index >= exact.length ? { near: true as const, ...(checkOf(result, 'location')?.code === 'other_area' ? { elsewhere: true } : {}) } : {}),
       reasonsAr: matchReasonsAr(result, profile, 3).map(text => previewDisplayText(text, displayLimits.reason)).filter(Boolean),
       contact: index !== contactIndex ? null : siteIndex >= 0
         ? { kind: 'url', value: proof.url! } : { kind: 'email', value: proof.email! },

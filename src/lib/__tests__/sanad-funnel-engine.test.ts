@@ -874,7 +874,7 @@ async function main(): Promise<void> {
     assert.equal(text(await run(open.state, inbound('محتاج شغل في السعودية'), f)), copy.LOCAL_ONLY);
     assert.equal(text(await run(state(), inbound('معنديش خبره لاسف'), f)), copy.FIRST_JOB);
     assert.equal(text(await run(state(), inbound('هوا انا يعني كتبتلك خبراتي وبياناتي هاتعملولي انت cv'), f)), copy.CV_QUESTION);
-    assert.equal(text(await run(state(), inbound('سواق'), f)), copy.talentReferralAr('cv'));
+    assert.equal(text(await run(state(), inbound('سواق'), f)), copy.pickFieldAr());
     assert.equal(text(await run(open.state, inbound('', 'file'), f)), copy.FILE_UNSUPPORTED);
     const notice = await run(open.state, inbound('كمل'), f);
     // Owner 1-أ (Dec 21): «تمام» answers the consent question. (The bare re-ask was a leftover that contradicted it.)
@@ -991,6 +991,15 @@ async function main(): Promise<void> {
       const fee = await run(field.state, inbound('معلش فى اى رسوم هتتقدم'), fake());
       assert.ok(text(fee).startsWith(copy.FREE_EXPLAINED), text(fee)); assert.equal(fee.handoff, null);
       assert.equal(fee.state.stage, 'job_search');
+      const trial = fake(); trial.services.trialOfferAr = async () => 'جرّب أسبوع بـ250 جنيه';
+      for (const said of ['هدفع فلوس؟', 'بفلوس ولا ايه', 'بدون دفع اشتراك']) {
+        const free = await run(field.state, inbound(said), trial);
+        assert.ok(text(free).startsWith(copy.FREE_EXPLAINED + '\nجرّب أسبوع بـ250 جنيه.'), `${said}: ${text(free)}`);
+        assert.equal(free.handoff, null); assert.equal(free.state.stage, 'job_search');
+      }
+      for (const said of ['أدفع كام', 'هيكلفني كام', 'كام في الشهر']) assert.equal(grammar.paywallIntent(said), 'price', said);
+      assert.notEqual(grammar.paywallIntent('المرتب كام في الشهر'), 'price');
+      assert.notEqual(grammar.paywallIntent('عايزة خدمة عملاء من البيت بس وبدون دفع اشتراك'), 'subscribe');
     }
     {
       // Campaign 2026-12-22: «أي حاجة» searches the fields that take beginners instead of asking again.
@@ -1300,26 +1309,41 @@ async function main(): Promise<void> {
         ? inbound('أنا مدرس لغة عربية من المنصورة وعندي خبرة خمس سنين في التدريس')
         : inbound('', kind, file(kind)), g);
       if (kind === 'image') result = await run(result.state, inbound('1'), g);
-      assert.equal(result.handoff?.reason, 'no_track', kind);
+      // Campaign 2026-12-22: outside the eight fields is a question, not a dead end with staff.
+      assert.equal(result.handoff, null, kind); assert.equal(result.state.stage, 'awaiting_cv');
       const answer = text(result);
-      assert.equal(answer.split('https://cveeez.net/talent').length, 2);
-      assert.ok(answer.includes('مجانًا'));
-      assert.equal(answer.includes(copy.OPTIONAL_CV), kind === 'text');
-      assert.equal(answer.includes(copy.OPTIONAL_LINKEDIN), kind === 'pdf' || kind === 'image');
+      assert.equal(answer, copy.pickFieldAr()); assert.equal(answer.split('https://cveeez.net/talent').length, 2);
       assert.ok(!answer.includes(copy.PITCH) && !answer.includes('اشترك'));
+      for (const [said, track, role] of [['3', 'customer_service', 'cs_agent'], ['مخازن', 'supply_chain', 'scm_warehouse'], ['أي شغل', 'customer_service', 'cs_agent']]) {
+        const picked = await run(result.state, inbound(said), g);
+        assert.equal(picked.state.stage, 'card', said); assert.equal(picked.state.profile?.track, track); assert.equal(picked.state.profile?.roleIds[0], role);
+        assert.equal(picked.state.fieldPick, false); assert.ok(text(picked).includes('راجع بياناتك'));
+      }
+      const pro = await run(result.state, inbound('8'), g);
+      assert.equal(text(pro), copy.PICK_FIELD_PRO); assert.equal(pro.state.stage, 'awaiting_cv');
+      assert.equal((await run(result.state, inbound('CV'), g)).handoff?.reason, 'cv_request');
     }
   }
 
   for (const [outcomes, expected, claims] of [
     [[{ ok: true, profile: extracted }], 'card', 1],
-    [[{ ok: true, profile: { ...extracted, track: null } }], 'no_track', 1],
+    [[{ ok: true, profile: { ...extracted, track: null } }], 'awaiting_cv', 1],
     [[{ ok: false, error: 'invalid_output' }, { ok: true, profile: extracted }], 'card', 2],
     [[{ ok: false, error: 'invalid_output' }, { ok: false, error: 'invalid_output' }], 'extraction_failed', 2],
   ] as [ExtractOutcome[], string, number][]) {
     const f = fake({ extract: outcomes }); const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
     assert.equal(r.handoff?.reason ?? r.state.stage, expected); assert.equal(count(f, 'claimExtraction'), claims);
     if (expected === 'card') { assert.ok(text(r).includes('راجع بياناتك')); assert.ok(text(r).includes('محاسب تكاليف')); }
-    if (expected === 'no_track') assert.ok(r.state.profile);
+    if (expected === 'awaiting_cv') { assert.ok(r.state.profile); assert.equal(r.state.fieldPick, true); }
+    if (expected === 'awaiting_cv') {
+      // They had searched in warehouses before consent: that field is used instead of asking again.
+      const wanted = state(); wanted.wantedField = { track: 'supply_chain', roleId: null };
+      const none = (): ExtractOutcome[] => [{ ok: true, profile: { ...extracted, track: null } }];
+      const g = fake({ extract: none() }), used = await run(wanted, inbound('', 'pdf', file('pdf')), g);
+      assert.equal(used.state.stage, 'card'); assert.deepEqual(used.state.profile?.roleIds, ['scm_warehouse', 'scm_logistics']);
+      const tech = state(); tech.wantedField = { track: 'engineering', roleId: null };
+      assert.equal((await run(tech, inbound('', 'pdf', file('pdf')), fake({ extract: none() }))).state.fieldPick, true);
+    }
   }
   {
     const f = fake({ extract: [{ ok: false, error: 'budget_exhausted' }] });
@@ -1473,7 +1497,8 @@ async function main(): Promise<void> {
     const voice = fake({ voice: { ok: true, text: 'صح' } });
     assert.equal((await run(state('card'), inbound('', 'voice', file('voice')), voice)).state.stage, 'paywall');
     const correction = fake({ corrections: [{ ok: true, profile: { ...extracted, roleIds: [] } }] });
-    assert.equal((await run(state('card'), inbound('غير تخصصي'), correction)).handoff?.reason, 'no_track');
+    const outside = await run(state('card'), inbound('غير تخصصي'), correction);
+    assert.equal(outside.handoff, null); assert.equal(text(outside), copy.pickFieldAr());
   }
   {
     const f = fake(); let r = await run(state('card'), inbound('2'), f);
@@ -1481,7 +1506,10 @@ async function main(): Promise<void> {
     r = await run(r.state, inbound('خبرتي 6 سنين'), f); assert.equal(count(f, 'applyCorrection'), 1); assert.equal(r.state.stage, 'card');
     r = await run(r.state, inbound('غير المكان إلى الجيزة'), f); r = await run(r.state, inbound('ضيف مهارة Python'), f);
     assert.equal(r.state.editRounds, 3);
-    r = await run(r.state, inbound('تعديل رابع'), f); assert.equal(r.handoff?.reason, 'edit_rounds');
+    assert.ok(text(r).includes('فئات الإعلانات'));
+    r = await run(r.state, inbound('تعديل رابع'), f);
+    assert.equal(r.handoff, null); assert.equal(text(r), copy.EDITS_DONE); assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'applyCorrection'), 3);
+    r = await run(r.state, inbound('2'), f); assert.equal(text(r), copy.EDITS_DONE); assert.equal(r.handoff, null);
   }
   for (const entry of ['2', '٢', 'عدل', 'عدّل', 'تعديل', 'عايز اعدل', 'لا', 'لاء', 'لأ', 'غلط', 'مش صح', 'no']) {
     const f = fake(); const s = state('editing'); s.editRounds = 3;
@@ -1567,7 +1595,7 @@ async function main(): Promise<void> {
     const r = await run(current, inbound('خبرتي ست سنين'), invalid);
     assert.equal(r.state.editRounds, 3); assert.equal(text(r), copy.EDIT_FAILED);
     const capped = await run(r.state, inbound('خبرتي سبع سنين'), invalid);
-    assert.equal(capped.handoff?.reason, 'edit_rounds'); assert.equal(count(invalid, 'applyCorrection'), 1);
+    assert.equal(text(capped), copy.EDITS_DONE); assert.equal(capped.handoff, null); assert.equal(count(invalid, 'applyCorrection'), 1);
   }
   console.log('✓ edit outages preserve rounds and invalid correction answers consume a round');
   console.log('✓ confirmation, projected preview contacts, correction caps and replacement claims');

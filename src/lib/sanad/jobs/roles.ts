@@ -538,9 +538,13 @@ const HIRING_PREFIX_BARE = /^(?:we\s*['’]?\s*(?:are|re)\s+hiring|now\s+hiring|
 // Campaign 2026-12-22: «ABC Company is hiring | Accountant», «IMMEDIATE HIRING | X», «#Hiring X», «**X**», «📍 X».
 const HIRING_PREFIX_NAMED = /^(?:[^|:–—]{2,40}?\s+(?:is|are)\s+(?:now\s+|currently\s+)?hiring|(?:immediate|urgent)\s+(?:hiring|vacancy|requirement)|(?:job\s+)?(?:position|title)|المسمى الوظيفي|الوظيفة|اسم الوظيفة)\s*[:\-–—|!]+\s*/iu;
 const TITLE_MARKS = /^[\s*_~#>•▪◾🔹🔸\-–—|:!.\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u20E3]+|[\s*_~#>\-–—|:!.\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u20E3]+$/gu;
-const SENTENCE_START_RE = /^[^\p{L}\p{N}]*(?:we(?:\s*['’]\s*|\s+a)re |are you |mastery of |proficiency in |your (?:creativity|career|next|dream|new) |if you |do you |don['’]t )/iu;
+const SENTENCE_START_RE = /^[^\p{L}\p{N}]*(?:we(?:\s*['’]\s*|\s+a)re |are you |mastery of |proficiency in |your (?:creativity|career|next|dream|new) |if you(?:\s*['’]\s*re)? |do you |don['’]t )/iu;
 const WEAK_START_RE = /^[^\p{L}\p{N}]*(?:looking for |join our |join us )/iu;
 const SENTENCE_SHAPE_RE = /(?: to join | our (?:growing |amazing |dynamic )?team|\.\s*$)/iu;
+/** Working languages Sanad has no skill for: nobody here can say they have one. */
+export const RARE_LANGUAGE_RE = /\b(?:greek|polish|hebrew|korean|mandarin|hindi|urdu|czech|swedish|danish|norwegian|finnish|romanian|hungarian|persian|farsi)\b/iu;
+/** A vacancy held for people with disabilities; Sanad never asks about that, so it cannot offer one. */
+export const isReservedPost = phraseMatcher(['disability hiring', 'people with disabilities', 'ذوي الهمم', 'ذوي الاحتياجات']);
 /** A sentence from the post body carried into the title field by a source. */
 export function titleIsSentence(title: string): boolean {
   const t = `${title.trim()} `;

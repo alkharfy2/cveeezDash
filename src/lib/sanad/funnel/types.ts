@@ -286,6 +286,10 @@ export interface FunnelState {
     retry?: boolean }) | null;
   /** What they wrote about their work before consent or in short pieces, used as their CV text once they agree. */
   cvDraft?: string | null;
+  /** The field they searched in before consent; used when their CV itself names none of the eight fields. */
+  wantedField?: JobSearch['field'] | null;
+  /** They were asked to pick another field: their CV or text is outside the eight fields. */
+  fieldPick?: boolean;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
   owner: 'sanad' | 'human';
   /** Staff simulator: only built-in CV fixture extraction is public; files are refused. */
@@ -463,6 +467,8 @@ export interface PreviewItem {
   reasonsAr: string[];
   /** #76: a top-up item from the same track that is not an exact match (another area, role or experience). */
   near?: true;
+  /** A top-up outside their area: the text says so. */
+  elsewhere?: boolean;
   /** Exactly one item of a preview carries a contact (DECISIONS #26, W14); the others carry none. */
   contact: { kind: 'url' | 'email'; value: string } | null;
 }

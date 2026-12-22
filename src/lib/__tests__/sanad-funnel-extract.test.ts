@@ -97,7 +97,7 @@ async function main() {
     for (const years of [4, null]) {
       const result = toExtractedProfile({ ...engineer, years, summaryAr: `مهندس موقع عنده حوالي ${phrase} خبرة في الخرسانات` }, 'cv_text');
       assert.ok(result.ok);
-      assert.equal(result.profile.summaryAr, `مهندس موقع في الخرسانات${years !== null ? `، عنده ${formatYearsAr(years)} خبرة` : ''}`);
+      assert.equal(result.profile.summaryAr, `مهندس موقع في الخرسانات${years !== null ? `، خبرة ${formatYearsAr(years)}` : ''}`);
       const card = cardTextAr(result.profile);
       if (years !== null) assert.ok(card.includes(`• الخبرة: ${formatYearsAr(years)}`));
       else assert.ok(!card.includes('• الخبرة:'));
@@ -128,14 +128,14 @@ async function main() {
   const result = await extractCvFacts(deps, [part('text', { text: 'first' }), part('voice_transcript', { text: 'second' }),
     ...['image/jpeg', 'image/png', 'image/webp'].map((mimeType) => part('image', { fileId: 'photo', mimeType }))], { dataClass: 'public' });
   assert.ok(result.ok); assert.equal(result.profile.summaryAr.length, 200);
-  assert.ok(result.profile.summaryAr.endsWith(`عنده ${formatYearsAr(accountant.years!)} خبرة`));
+  assert.ok(result.profile.summaryAr.endsWith(`خبرة ${formatYearsAr(accountant.years!)}`));
   assert.ok(result.profile.facts.every((f) => f.source === 'cv_image'));
   const req = provider.calls[0];
   assert.equal(req.label, 'sanad.cv-extract'); assert.equal(req.maxTokens, 4000); assert.equal(req.dataClass, 'public');
   assert.equal(req.user, '<<<CV>>>\nfirst\n\nsecond\n<<<END>>>'); assert.equal(req.images?.length, 3);
   assert.equal(req.images?.[0].base64, 'AQID');
-  assert.equal(CV_EXTRACT_PROMPT_VERSION, 'cv-extract-v6');
-  assert.match(req.system, /Version: cv-extract-v6/);
+  assert.equal(CV_EXTRACT_PROMPT_VERSION, 'cv-extract-v7');
+  assert.match(req.system, /Version: cv-extract-v7/);
   assert.match(req.system, /specialties choose track engineering and the matching role/);
   for (const id of ['eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial'] as const) {
     assert.ok(req.system.includes(`${id} — ${ROLE_LABEL_AR[id]}`));
@@ -143,7 +143,7 @@ async function main() {
     assert.ok(specialty.ok);
     assert.equal(specialty.profile.track, 'engineering');
     assert.deepEqual(specialty.profile.roleIds, [id]);
-    assert.ok(cardTextAr(specialty.profile).includes(`• الوظايف اللي تناسبك: ${ROLE_LABEL_AR[id]}`));
+    assert.ok(cardTextAr(specialty.profile).includes(`• هدوّرلك في إعلانات: ${ROLE_LABEL_AR[id]}`));
   }
   assert.ok(req.system.includes('Africa/Cairo is 2026-12-09 (YYYY-MM-DD)'));
   for (const present of ['Present', 'حتى الآن', 'لحد دلوقتي', 'لحد النهارده']) assert.ok(req.system.includes(present));
@@ -216,7 +216,7 @@ async function main() {
   const correctProvider = fakeProvider(correctedRaw);
   const corrected = await applyCvCorrection({ ...deps, providers: [correctProvider] }, original.profile, 'زود الخبرة لـ6 سنين' + 'س'.repeat(1100), opts);
   assert.ok(corrected.ok); assert.equal(corrected.profile.facts[0].source, 'cv_pdf'); assert.equal(corrected.profile.facts[1].source, 'customer_edit');
-  assert.ok(corrected.profile.summaryAr.includes(`عنده ${formatYearsAr(6)} خبرة`));
+  assert.ok(corrected.profile.summaryAr.includes(`خبرة ${formatYearsAr(6)}`));
   assert.ok(!corrected.profile.summaryAr.includes('5 سنين'));
   assert.equal(correctProvider.calls[0].label, 'sanad.cv-correct'); assert.equal(correctProvider.calls[0].maxTokens, 4000);
   const [currentJson, correctionBlock] = correctProvider.calls[0].user.split('\n<<<CORRECTION>>>\n');

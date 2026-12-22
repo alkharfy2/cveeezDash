@@ -117,7 +117,8 @@ async function main() {
   assert.equal(systemReturnDue({ ...lead, autoReturnedAtMs: 1 }, due, true), true);
   assert.equal(systemReturnDue({ ...lead, lastStaffMessageAtMs: handoffAt }, twenty, true), false);
   for (const stage of ['paywall', 'onboarding', 'active', 'cv_review', undefined]) assert.equal(systemReturnDue({ ...lead, stage }, twenty, true), false, stage);
-  for (const detail of ['no_track', 'master_pdf_gate']) assert.equal(systemReturnDue({ ...lead, detail }, twenty, true), false, detail);
+  assert.equal(systemReturnDue({ ...lead, detail: 'no_track' }, twenty, true), true);
+  assert.equal(systemReturnDue({ ...lead, detail: 'master_pdf_gate' }, twenty, true), false);
   for (const detail of ['payment', 'cv_request', 'human_request', 'moderator']) {
     assert.equal(systemReturnDue(flipToHuman(sanad, { reason: 'handoff', detail, decidedBy: 'sanad', nowMs: handoffAt }), due), false);
   }

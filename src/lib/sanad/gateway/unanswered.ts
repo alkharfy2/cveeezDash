@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FieldPath, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
+import { FieldPath, FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
 import { readSanadRuntimeFresh } from '../config';
 import * as copy from '../funnel/copy';
 import { erasureActive } from '../funnel/erasure';
@@ -174,8 +174,17 @@ async function answerOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
   });
   if (!claimed || !ask || !c) return false;
   const { numberKey } = gatewayIdentity(id, g);
-  const turn = await (deps.turn ?? runFunnelTurn)({ ...deps, runtime, nowMs }, { transport: 'gateway', chatKey: id, numberKey,
-    gateway: { gatewayConversationId: id, session, workId: null, messageDocId: null, storedFileId: null },
-    input: { kind: 'prompt_again', atMs: nowMs } });
-  return turn.status === 'ok' && turn.replies.length > 0;
+  try {
+    const turn = await (deps.turn ?? runFunnelTurn)({ ...deps, runtime, nowMs }, { transport: 'gateway', chatKey: id, numberKey,
+      gateway: { gatewayConversationId: id, session, workId: null, messageDocId: null, storedFileId: null },
+      input: { kind: 'prompt_again', atMs: nowMs } });
+    if (turn.status === 'ok') return turn.replies.length > 0;
+  } catch { sanadLog.warn('gateway:unanswered', 'turn_failed', { convId }); }
+  // Nothing was committed (busy chat, provider outage): give the claim back, or this customer is never reached again.
+  await db.runTransaction(async tx => {
+    if ((await tx.get(ref)).data()?.sanad?.waitingHandledAtMs === lastInboundAtMs) {
+      tx.update(ref, { 'sanad.waitingHandledAtMs': s.waitingHandledAtMs ?? FieldValue.delete() });
+    }
+  });
+  return false;
 }
