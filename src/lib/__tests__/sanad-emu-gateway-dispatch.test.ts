@@ -281,6 +281,21 @@ async function main() {
     assert.equal((await ackRef(data.providerMessageId).get()).data()!.entryId, item.entry.id);
     assert.equal(data.mirrorPending, undefined, 'a mirrored entry leaves the bounded mirror-retry query');
     await item.run(); assert.equal(mirrors.length, mirrorBefore + 1); assert.equal(sendCount, before + 1);
+    {
+      const { CONSENT_FILE_WAITING, ROUTING_QUESTION, SUBSCRIBE_PROMPT } = await import('../sanad/funnel/copy');
+      for (const prompt of [ROUTING_QUESTION, CONSENT_FILE_WAITING, '٢٥٠ جنيه\n' + SUBSCRIBE_PROMPT]) {
+        const burst = await seed({ text: prompt });
+        const duplicate = await second(burst, { text: prompt });
+        const priorClaims = claimCount;
+        await burst.run();
+        assert.equal((await burst.data()).status, 'sent');
+        assert.equal((await duplicate.get()).data()!.reason, 'duplicate_prompt');
+        assert.equal(claimCount, priorClaims + 1);
+      }
+      const stale = await seed({ capRecovery: { atMs: clock, stage: 'routing' }, text: ROUTING_QUESTION }, { stage: 'routing' });
+      await stale.gateway.update({ lastMessageDirection: 'outbound', messageCount: 2 });
+      await stale.run(); assert.equal((await stale.data()).reason, 'recovery_stale');
+    }
     // The echo guard is written BEFORE the transport call: WhatsApp's fromMe echo can outrun the post-send commit.
     {
       const echo = await seed({ text: 'رد سند قبل الصدى' });

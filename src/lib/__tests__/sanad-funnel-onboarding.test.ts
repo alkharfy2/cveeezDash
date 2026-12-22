@@ -33,7 +33,7 @@ async function main(): Promise<void> {
   invalid(p.parseNotice, ['أسبوعين أو شهر', 'مش فوراً']);
   values(p.parseApplyConsent, ['موافق'], 'granted');
   values(p.parseApplyConsent, ['مش موافق'], 'refused');
-  invalid(p.parseApplyConsent, ['موافق أو مش موافق', 'موافق ❌']);
+  invalid(p.parseApplyConsent, ['موافق أو مش موافق', 'موافق ❌', 'موافق\n٢', '١\nمش موافق', 'مش متأكد إني موافق']);
   values(p.parseSalary, ['25', 'يعني 25', 'تقريبا 25', 'تقريبًا 25', 'حوالي 25', 'في حدود 25', 'حاجة زي 25', 'على الأقل 25', '٢٥'], 25000);
   values(p.parseSalary, ['1'], 1000); values(p.parseSalary, ['300'], 300000);
   values(p.parseSalary, ['301'], 301); values(p.parseSalary, ['25 جنيه'], 25);

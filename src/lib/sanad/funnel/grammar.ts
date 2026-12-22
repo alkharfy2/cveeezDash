@@ -151,7 +151,7 @@ const consentDetails = list('تفاصيل · تفاصيل الموافقة · م
 // At the consent question only: «explain it» gets the full notice instead of the bare «ابعت 1 أو 2» (campaign 2026-12-21:
 // «ممكن توضيح اكتر», «تفاصيل اكثر», «مش فاهم» got the re-ask or the pitch). Still counted as unknown by the engine, so a
 // customer who stays confused after the details reaches a human.
-const consentClarify = list('تفاصيل اكثر · ممكن تفاصيل · ممكن تفاصيل اكتر · ممكن تفاصيل اكثر · ' +
+const consentClarify = list('تفاصيل اكثر · ممكن تفاصيل · ممكن تفاصيل اكتر · ممكن تفاصيل اكثر · مش فاهمه حاجه · ' +
   'توضيح · توضيح اكتر · توضيح اكثر · ممكن توضيح · ممكن توضيح اكتر · ممكن توضيح اكثر · وضح · وضح اكتر · وضحلي · وضحي · ممكن توضح · ' +
   'اشرح · اشرحلي · ممكن تشرح · ممكن تشرحلي · مش فاهم · مش فاهمه · مش فاهم حاجه · مفهمتش · مافهمتش · يعني ايه · يعني ايه الكلام ده · ايه ده');
 export const consentClarification = (text: string) => exact(text, consentClarify);
@@ -182,6 +182,14 @@ const declinesSubscription = list('مش عايز اشترك · مش عاوز ا�
 export const declinesPaidPlan = (text: string) => exact(text, declinesSubscription);
 const notNow = list('مش دلوقتي · هفكر · هفكر وارجعلك · مش مهتم · لا شكرا');
 export const declinesOffer = (text: string) => declinesPaidPlan(text) || exact(text, notNow) || yesNo(text) === 'no';
+const costConcerns = list('معيش فلوس · ممعيش فلوس · معاياش فلوس · مش معايا فلوس · معنديش فلوس · الفلوس مش متوفرة · المبلغ مش متوفر · المبلغ كبير عليا · غالي · غالي جدا · السعر غالي · الاشتراك غالي · مش قادر ادفع · مش هقدر ادفع · غالي عليا · للاسف مش متوفر');
+export const budgetObjection = (text: string) => costConcerns.includes(exactText(text).replace(/^(?:لا |للاسف )+/u, '')) || exact(text, costConcerns);
+const beginner = list('معنديش خبرة · ما عنديش خبرة · بدون خبرة · من غير خبرة · اول مرة اشتغل · اول مرة هشتغل · لسه متخرج · حديث التخرج · فريش');
+export const firstJob = (text: string) => beginner.includes(exactText(text).replace(/ (?:للاسف|لاسف)$/u, ''));
+export const homeJob = (text: string) => phrase(text, list('من البيت · من المنزل · عن بعد · شغل اون لاين · شغل اونلاين · work from home'));
+export const serviceQuestion = (text: string) => exact(text, list('الشغل عباره عن اي · الشغل عباره عن ايه · ممكن تفاصيل الشغل · ممكن اعرف اكتر عن الشركة · اشترك في ايه · ايه هي خدمة سند · سند بيعمل ايه'));
+export const cvServiceQuestion = (text: string) => text.length < 180 && /(?:هتعملولي|هاتعملولي|هتعملوا لي|هتعملي|هتجهزلي|هتكتبلي)/u.test(normalizeLoose(text))
+  && /(?:^| )(?:cv|سيره ذاتيه)(?: |$)/u.test(normalizeLoose(text));
 const phrase = (text: string, entries: readonly string[]): boolean => {
   const padded = ` ${normalizeLoose(text)} `;
   return entries.some((entry) => padded.includes(` ${entry} `));
@@ -292,7 +300,7 @@ export function routingIntent(text: string): RoutingIntent | null {
   if (phrase(text, noCv)) return 'no_cv';
   if (exact(text, bothExact) || phrase(text, listBoth)) return 'both';
   if (phrase(text, routingPrices) || exact(text, barePrice)) return 'price';
-  const job = phrase(text, jobs) || exact(text, bareJob);
+  const job = phrase(text, jobs) || exact(text, bareJob) || phrase(text, list('بدور ع شغل · بدور ع وظيفة · بدور ع وظيفه · شغل من البيت'));
   const cv = phrase(text, cvCreate) || exact(text, bareCv);
   return job && cv ? 'mixed' : cv ? 'cv' : job ? 'job' : null;
 }
@@ -364,7 +372,7 @@ export const collectDone = (text: string): boolean => exact(text, done);
 const payment = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · فودافون كاش · انستاباي · انستا باي · instapay · فيزا · تحويل بنكي · محدش رد · محدش بيرد · مفيش حد رد · ليه محدش بيرد · رقم الدفع · الايصال · ايصال');
 const subscribe = list('اشترك · عايز اشترك · عاوز اشترك · عايزه اشترك · هشترك · اشتراك · ازاي اشترك · subscribe · موافق اشترك');
 const subscribeActions = subscribe.filter((entry) => entry !== normalizeLoose('اشتراك'));
-const prices = list('بكام · السعر · الاسعار · سعر الاشتراك · كام الاشتراك · تكلفه · price · how much');
+const prices = list('بكام · السعر · الاسعار · سعر الاشتراك · كام الاشتراك · الاشتراك بكام · رسوم اشتراك · رسوم الاشتراك · تكلفه · price · how much');
 const how = list('ازاي · بيشتغل ازاي · بتشتغل ازاي · ازاي بيشتغل · بتقدم ازاي · ازاي بتقدموا · يعني ايه · ايه هو سند · ايه سند · how does it work');
 const courtesy = list('شكرا · شكرا جزيلا · الف شكر · متشكر · متشكره · تسلم · تسلمي · تسلم ايدك · ربنا يخليك · ربنا يباركلك · تمام · تمام كده · اوك · ok · okay · حاضر · ماشي · طيب');
 const courtesyEmoji = new Set(['👍', '🙏', '❤️', '👌', '✅']);

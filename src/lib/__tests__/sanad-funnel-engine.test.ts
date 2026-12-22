@@ -844,6 +844,23 @@ async function main(): Promise<void> {
   sanadLog.info('test', 'F1/F2/F7/F8/F9/F13/F14/F15 engine regressions passed');
   const initial = initialFunnelState({ nowMs: 0 });
   assert.equal(initial.stage, 'new'); assert.equal(initial.owner, 'sanad'); assert.equal(initial.startedAtMs, 0);
+  {
+    const f = fake();
+    const open = await run(initial, inbound('بدور ع شغل'), f);
+    assert.equal(text(open), copy.ASK_JOB_SEARCH);
+    assert.equal(text(await run(initial, inbound('بدور على شغل من البيت'), f)), copy.REMOTE_JOB);
+    assert.equal(text(await run(open.state, inbound('محتاج شغل في السعودية'), f)), copy.LOCAL_ONLY);
+    assert.equal(text(await run(state(), inbound('معنديش خبره لاسف'), f)), copy.FIRST_JOB);
+    assert.equal(text(await run(state(), inbound('هوا انا يعني كتبتلك خبراتي وبياناتي هاتعملولي انت cv'), f)), copy.CV_QUESTION);
+    assert.equal(text(await run(state(), inbound('سواق'), f)), copy.talentReferralAr('cv'));
+    assert.equal(text(await run(open.state, inbound('', 'file'), f)), copy.FILE_UNSUPPORTED);
+    const notice = await run(open.state, inbound('كمل'), f);
+    assert.equal(text(await run(notice.state, inbound('تمام'), f)), copy.CONSENT_REASK);
+    assert.ok(text(await run(notice.state, inbound('', 'file'), f)).includes(copy.FILE_UNSUPPORTED));
+    assert.equal(text(await run(notice.state, inbound('مش فاهمه حاجه'), f)), copy.CONSENT_DETAILS);
+    assert.equal(text(await run(state('refused'), inbound('الشغل عباره عن اي'), f)), copy.SERVICE_BRIEF);
+    noAi(f);
+  }
   for (const type of ['pdf', 'image'] as const) {
     const f = fake(); const upload = file(type);
     const early = await run(initial, inbound('بدور على شغل', type, upload), f);
@@ -1455,6 +1472,11 @@ async function main(): Promise<void> {
   for (const entry of ['لا', 'لا شكرا', 'مش عايز اشترك', 'هفكر']) {
     const f = fake(); const r = await run(paywall!, inbound(entry), f);
     assert.equal(text(r), copy.JOB_SEARCH_DONE); assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
+  }
+  for (const entry of ['لا ممعيش فلوس', 'للأسف المبلغ مش متوفر', 'للاسف مش متوفر', 'المبلغ كبير عليا']) {
+    const r = await run(paywall!, inbound(entry), fake());
+    assert.equal(text(r), copy.PRICE_OBJECTION, entry);
+    assert.equal(r.handoff?.reason, 'price'); assert.equal(r.state.awaiting, null);
   }
   for (const entry of ['شكرا', 'متشكر']) {
     const f = fake(); const r = await run(paywall!, inbound(entry), f);

@@ -1,5 +1,6 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { questionDispatchPatch } from '../funnel/question-dispatch';
+import { ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, ASK_JOB_SEARCH, ASK_JOB_FIELD, ASK_JOB_PLACE, SUBSCRIBE_PROMPT } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 import { gatewayErasureActive } from './ownership';
@@ -48,6 +49,7 @@ export interface SanadOutboxEntry extends PreviewDelivery {
   text: string; ownerSeq: number; killGeneration?: number; createdAtMs: number; turnKey: string; index: number;
   document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
   triggerAtMs?: number; control?: 'stop' | 'erasure' | null;
+  capRecovery?: { atMs: number; stage: 'routing' | 'job_search' };
   status: 'queued' | 'sending' | 'sent' | 'dry_run' | 'cancelled' | 'denied' | 'failed' | 'needs_review';
   notBeforeMs: number; attempts: number; lease: { owner: string; untilMs: number } | null;
   providerMessageId?: string | null; mirroredAtMs?: number;
@@ -77,6 +79,7 @@ export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): 
     minGapMs: number('minGapMs', 4000), proactivePerCustomerPerDay: number('proactivePerCustomerPerDay', 2, 2) };
 }
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
+const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, ASK_JOB_SEARCH, ASK_JOB_FIELD, ASK_JOB_PLACE]);
 export function outboxCairoDay(now: number): string { return cairoFormatter.format(new Date(now)); }
 const compare = (a: SanadOutboxEntry, b: SanadOutboxEntry) => a.createdAtMs - b.createdAtMs
   || a.turnKey.localeCompare(b.turnKey) || a.index - b.index || a.id.localeCompare(b.id);
@@ -279,6 +282,25 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const erasedAt = typeof erasure === 'number' && Number.isFinite(erasure) ? erasure : null;
             const triggerAtMs = entry.triggerAtMs ?? entry.createdAtMs;
             let reason = !conversation ? 'no_conversation' : sanad?.seq !== entry.ownerSeq ? 'owner_changed' : null;
+            // Recheck even in the final transport guard. A deferred first response
+            // is obsolete once a staff reply or another inbound has arrived.
+            if (!reason && entry.capRecovery && (entry.kind !== 'reply' || entry.control || entry.document
+              || sanad?.owner !== 'sanad' || sanad.stage !== entry.capRecovery.stage || sanad.stopped
+              || stopAt != null || erasedAt != null || sanad.lastStaffMessageAtMs != null || conversation?.campaignOptedOut
+              || conversation?.lastMessageDirection !== 'inbound' || conversation.messageCount !== 1
+              || conversation.lastInboundAt?.toMillis() !== triggerAtMs || conversation.lastMessageAt?.toMillis() !== triggerAtMs
+              || triggerAtMs > deps.now() || deps.now() - triggerAtMs >= 86_400_000)) reason = 'recovery_stale';
+            // Only confirmed sends count. The echo guard is set before transport and may represent a failure.
+            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document
+              && (burstPrompts.has(entry.text) || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
+              && conversation?.sanad?.lastConfirmedHash === textHash(entry.text)
+              && deps.now() - conversation.sanad.lastConfirmedAtMs < 60_000) reason = 'duplicate_prompt';
+            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (
+              entry.text === ROUTING_QUESTION && sanad?.stage && sanad.stage !== 'routing'
+              || entry.text === CONSENT_FILE_WAITING && sanad?.stage && sanad.stage !== 'consent'
+              || [ASK_JOB_FIELD, ASK_JOB_PLACE, ASK_JOB_SEARCH].includes(entry.text)
+                && conversation?.lastInboundAt?.toMillis() > triggerAtMs && sanad?.stage !== 'job_search'
+            )) reason = 'prompt_superseded';
             // K1: a killed customer gets nothing, control replies included; queued turns are dropped, never sent late.
             if (!reason && await readCustomerKill(db, entry.convId, tx, entry)) reason = 'customer_killed';
             if (!reason && stopAt !== null && triggerAtMs <= stopAt && entry.control !== 'stop') reason = 'stopped';
@@ -645,6 +667,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             ...(early ? ackStateFromIndex(early) : {}) });
           if (conversation.exists) tx.update(gatewayFor(entry), {
             'sanad.lastSendTextHash': textHash(entry.text), 'sanad.lastSendAtMs': deps.now(),
+            'sanad.lastConfirmedHash': textHash(entry.text), 'sanad.lastConfirmedAtMs': deps.now(),
           });
           if (ackRef) tx.set(ackRef, { ...(early ?? { level: 0, levelAtMs: deps.now(), history: [] }),
             entryId: entry.id, session: entry.session, early: false });

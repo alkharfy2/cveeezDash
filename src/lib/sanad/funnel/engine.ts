@@ -4,6 +4,7 @@ import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
 import { outsideCurrentFields, searchChoices, startsWithJobDetails } from './job-search';
+import { resolvePlace } from '../jobs/places';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
@@ -237,6 +238,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     const jobPost = grammar.looksLikeJobPost(text);
     const choices = jobPost ? {} : searchChoices(text);
+    if (!jobPost && resolvePlace(text).nonEgypt) {
+      const field = choices.field ?? s.jobSearch?.field;
+      s.jobSearch = { ...(field ? { field } : {}),
+        ...(s.jobSearch?.noticeAtMs != null ? { noticeAtMs: s.jobSearch.noticeAtMs } : {}) };
+      reply(copy.LOCAL_ONLY); return;
+    }
+    if (!jobPost && !choices.field && !s.jobSearch?.field && grammar.homeJob(text)) {
+      if (choices.place) s.jobSearch = { ...s.jobSearch, place: choices.place };
+      reply(copy.REMOTE_JOB); return;
+    }
     // The customer's request permits this local lookup only. A CV still needs a
     // delivered processing question. Do not record a "yes" on the customer's behalf.
     const noticeAtMs = s.jobSearch?.noticeAtMs ?? now;
@@ -1052,6 +1063,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // Corrections and onboarding answers are not CV texts, so a longer payment question is still caught there.
     const cap = s.stage === 'card' || s.stage === 'editing' || s.stage === 'onboarding' || s.stage === 'cv_review' ? 300 : 80;
     if (s.stage === 'new' || s.stage === 'routing' || text.trim().length >= cap || grammar.looksLikeJobPost(text)) return false;
+    if (!entitled() && grammar.serviceQuestion(text)) return false;
+    if (!entitled() && s.stage === 'paywall' && grammar.budgetObjection(text)) {
+      s.awaiting = null; await handoff('price', copy.PRICE_OBJECTION); return true;
+    }
     if (!entitled() && grammar.freeServiceQuestion(text)) return false;
     if (!entitled() && (s.stage === 'paywall' || s.stage === 'job_search') && grammar.declinesOffer(text)) {
       s.awaiting = null; s.unknownCount = 0;
@@ -1096,6 +1111,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     const shortCommand = text.trim().length < 120;
     const say = (line: string) => { s.unknownCount = 0; reply(line); return true; };
+    if (!entitled() && shortCommand && grammar.serviceQuestion(text)) return say(copy.SERVICE_BRIEF);
+    if (s.stage === 'consent' && grammar.isAcknowledgement(text)) return say(copy.CONSENT_REASK);
+    if (s.stage === 'paywall' && !entitled() && !s.payment?.awaitingReceipt && shortCommand
+      && grammar.routingIntent(text) === 'job' && resolvePlace(text).nonEgypt) {
+      s.awaiting = null; go('job_search'); s.jobSearch = null; return say(copy.LOCAL_ONLY);
+    }
+    if (s.stage === 'awaiting_cv' && grammar.cvServiceQuestion(text)) return say(copy.CV_QUESTION);
+    if (shortCommand && (s.stage === 'awaiting_cv' || s.stage === 'job_search') && grammar.firstJob(text)) return say(copy.FIRST_JOB);
     const contextual = (line = '') => {
       if (s.stage === 'new') { go('routing'); event('started'); event('routing_asked'); }
       if (s.stage === 'active') s.activeHelpAtMs = now;
@@ -1279,6 +1302,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.isCourtesy(m.text)) return finish();
   }
   if (s.stage === 'new' && input.adLead) { await handoff('ad_lead'); event('ad_lead'); return finish(); }
+  if (m.kind === 'file' && ['new', 'routing', 'job_search', 'consent'].includes(s.stage)) {
+    reply(copy.FILE_UNSUPPORTED + (s.stage === 'consent' ? '\n' + copy.CONSENT_REASK : ''));
+    return finish();
+  }
   if (m.kind === 'text' && await interceptPayment(m.text)) return finish();
   // Recover before shared replies (including greetings) can bypass the paywall branch.
   if (s.stage === 'paywall' && !entitled() && s.preview?.status === 'shown' && services.previewDeliveryFailed
@@ -1348,6 +1375,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (m.kind === 'text') {
         const intent = grammar.routingIntent(m.text);
         if (intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent)) await route(intent);
+        else if (!entitled() && m.text.trim().length < FUNNEL_LIMITS.minCvTextChars && outsideCurrentFields(m.text)
+          && !searchChoices(m.text).field && !/[?؟]/u.test(m.text)) await handoff('no_track', copy.talentReferralAr('cv'));
         else if (m.text.trim().length >= FUNNEL_LIMITS.minCvTextChars) {
           if (s.synthetic && !isSyntheticFixtureText(m.text)) { reply(copy.SYNTHETIC_FIXTURES_ONLY); break; }
           s.cvParts.push(textPart(m.text.trim(), 'text')); await runExtraction(false);
