@@ -14,7 +14,10 @@ import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 import { runOutageRetries } from '@/lib/sanad/funnel/outage-retry';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 120;
+// The number sends one message every few seconds, so on a busy day the first send window leaves a queue behind.
+// Keep sending until shortly before the next two-minute tick (cron.sh never overlaps a route).
+const SEND_UNTIL_MS = 105_000;
 
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim();
@@ -52,6 +55,8 @@ export async function GET(request: NextRequest) {
     if (remainingMs > 0) await runSanadDispatch({ budgetMs: Math.max(0, remainingMs - 5_000) });
     const routingBudget = 50_000 - (Date.now() - started);
     if (routingBudget > 0) await routeSanadHandoffs({ budgetMs: routingBudget });
+    const extraMs = SEND_UNTIL_MS - (Date.now() - started);
+    if (extraMs > 10_000) await runSanadDispatch({ budgetMs: extraMs });
     return NextResponse.json(counts);
   } catch {
     sanadLog.error('cron:sanad-gateway-tick', 'tick failed');

@@ -108,6 +108,16 @@ async function main() {
       assert.equal(await pass(NOON), 0, `once: ${n}`);
     }
 
+    // (2b) The turn could not run (busy chat): the customer is not written off, the next pass reaches them.
+    await inbound(30, 'السلام عليكم'); await run(30);
+    for (const reply of await outbox(30)) await reply.ref.update({ status: 'denied', reason: 'number_daily_cap_reached' });
+    await db.doc('sanad_digest_runs/waiting_customers').delete();
+    assert.equal(await answerWaitingCustomers({ ...deps, turn: async () => ({ status: 'busy', convId: conversation(30).id }) },
+      { nowMs: NOON, sessions: new Set([session]), budgetMs: 60_000 }), 0);
+    assert.equal(await pass(NOON), 1); assert.equal((await texts(30)).length, 2);
+    await (await outbox(30)).at(-1)!.ref.update({ status: 'denied', reason: 'number_daily_cap_reached' });
+    assert.equal(await pass(NOON), 0);
+
     // (3) «هحوّلك لزميل» and nobody came: the returned chat gets the next question. Not after a staff reply.
     for (const [n, staff] of [[5, false], [6, true]] as const) {
       await inbound(n, 'السلام عليكم'); await run(n); await delivered(n);

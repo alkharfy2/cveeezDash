@@ -707,6 +707,18 @@ async function main() {
     const message = (await messageRef.get()).data()!;
     assert.equal(message.privacy, 'sanad'); assert.equal(message.sanadDryRun, true); assert.equal(message.automated, true);
     assert.equal((await item.gateway.get()).data()!.sanad.seq, 1); assert.equal((await item.gateway.get()).data()!.sanad.owner, 'sanad');
+    // Campaign 2026-12-22: a backlog leaves in waiting order, not document-id order; daily messages wait for replies.
+    {
+      const at = (minutes: number) => clock - minutes * 60_000, order: string[] = [];
+      const newer = await seed({ text: 'أحدث', createdAtMs: at(60) }), daily = await seed({ text: 'يومي', kind: 'proactive', createdAtMs: at(120) });
+      const older = await seed({ text: 'أقدم', createdAtMs: at(90) });
+      await dispatch({ ...deps, send: async (_s, _a, text, beforeSend) => {
+        if (!await beforeSend()) return { aborted: true }; order.push(text); return null;
+      } }, { limit: 2 });
+      assert.deepEqual(order, ['أقدم', 'أحدث']);
+      assert.equal((await older.data()).status, 'sent'); assert.equal((await newer.data()).status, 'sent');
+      assert.equal((await daily.data()).status, 'queued');
+    }
     assert.ok(successes > 0);
     console.log('Passed gateway dispatcher and durable ack emulator scenarios (13 required cases + safety races/retries)');
   } finally {

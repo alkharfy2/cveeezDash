@@ -225,8 +225,13 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
   }
   const stoppedSessions = new Set<string>(); let processed = 0, stopRun = false;
   const notifiedSessions = new Set<string>();
-  for (const entries of groups.values()) {
-    entries.sort(compare);
+  // Campaign 2026-12-22: the query returns document-id order, so with a backlog the same customers were reached first on
+  // every tick and others waited half an hour. Replies go before daily messages, then whoever has waited longest.
+  for (const entries of groups.values()) entries.sort(compare);
+  const waiting = [...groups.values()].sort((a, b) =>
+    Number(!a.some(e => e.kind === 'reply')) - Number(!b.some(e => e.kind === 'reply'))
+    || Math.min(...a.map(e => e.createdAtMs)) - Math.min(...b.map(e => e.createdAtMs)));
+  for (const entries of waiting) {
     const sessionName = entries[0].session;
     if (!notifiedSessions.has(sessionName)) {
       notifiedSessions.add(sessionName);
