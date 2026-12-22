@@ -70,7 +70,8 @@ export const FILE_UNSUPPORTED = 'ممكن تبعت الـCV بصيغة PDF أو 
 export const SYNTHETIC_FIXTURES_ONLY = 'في المحادثة الوهمية ابعت السيرة من الأزرار الجاهزة بس 🙏';
 export const IMAGE_TOO_BIG = 'الصورة أكبر من ٥ ميجا. ممكن تبعتها بحجم أصغر؟';
 export const REFUSED_HINT = 'لو حابب نكمل ابعت «موافق»';
-export const VOICE_FORMAT = 'ابعت تسجيل صوتي من واتساب أو اكتب خبرتك هنا.';
+// Campaign 2026-12-21: a customer whose audio we can't read sent it twice and got the same line twice. Point to text.
+export const VOICE_FORMAT = 'التسجيل ده مش بيفتح عندي 🙏 ممكن تكتب خبرتك في رسالة؟ شغلك وسنين خبرتك ومدينتك.';
 export const VOICE_TOO_LONG = 'ممكن تختصر التسجيل لدقيقتين أو تكتب خبرتك هنا؟';
 export const VOICE_FAILED = 'الصوت مش واضح عندي. ممكن تكتبلي الكلام هنا؟';
 export const NOT_CV = 'مش لاقي بيانات الشغل في الملف. ابعت الـCV أو اكتب خبرتك هنا.';
