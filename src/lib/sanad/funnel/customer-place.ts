@@ -35,6 +35,7 @@ const TOWNS: Record<string, readonly string[]> = {
   'البحر الاحمر': ['سفاجا', 'راس غارب', 'مرسي علم', 'الجونه'],
   'جنوب سينا': ['دهب', 'نويبع', 'طور سينا', 'راس سدر'],
   'الاسماعيليه': ['التل الكبير', 'القنطره', 'القصاصين'],
+  'الوادي الجديد': ['الواحات', 'الخارجه', 'الداخله', 'الفرافره'],
   'بورسعيد': ['بور سعيد', 'بورفواد', 'بور فواد'],
 };
 const TOWN_LIST = Object.entries(TOWNS).flatMap(([place, towns]) => towns.map(town => [town, place] as const))
@@ -64,9 +65,18 @@ function oneEdit(a: string, b: string): boolean {
 const ANYWHERE = / (?:اي مكان|اي محافظه|اي مدينه|كل المحافظات|جميع المحافظات|مصر كلها|داخل مصر|جوه مصر|جوا مصر|في مصر|ف مصر) /u;
 const words = (text: string) => ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/gu, ' ').trim()} `;
 
+/** «كنت مهندس زراعي في السعودية» tells where they worked, not where they want to: only a wish makes it a request abroad. */
+const workedAbroad = (text: string): boolean => {
+  const t = words(text);
+  return / (?:و)?(?:كنت|اشتغلت|شغلت|رجعت|راجع|خبرتي|خبره|خبراتي|سابقا) /u.test(t)
+    && !/ (?:و)?(?:عايز|عايزه|عاوز|عاوزه|محتاج|محتاجه|بدور|ادور|نفسي|حابب|حابه|ارجع|اسافر|السفر|سفر|عقد|فيزا|مطلوب|اريد|ابحث) /u.test(t);
+};
 /** The customer's text with towns, dropped articles and one-letter slips rewritten to names resolvePlace knows. */
 function readable(text: string): string {
-  let t = words(text);
+  // Two joined names typed as one word: «القاهرهوالجيزه».
+  let t = words(text).replace(/(\p{L}{3,}ه)(?=وال\p{L}{3,})/gu, '$1 ')
+    // Where they studied is not where they live: «المنوفيه … كليه تربيه جامعه القاهره».
+    .replace(/ (?:ب|من )?جامعه \p{L}+(?= )/gu, ' ');
   for (const [town, place] of TOWN_LIST) {
     for (const prefix of ['', 'ب', 'و']) {
       const needle = ` ${prefix}${town} `;
@@ -86,7 +96,7 @@ function readable(text: string): string {
 export function customerPlace(text: string): { place: Place | null; abroad: boolean } {
   const t = readable(text);
   const found = resolvePlace(t);
-  if (found.nonEgypt) return { place: null, abroad: true };
+  if (found.nonEgypt) return { place: null, abroad: !workedAbroad(text) };
   if (!found.conflict && (found.governorate || found.metro)) return { place: { governorate: found.governorate, metro: found.metro }, abroad: false };
   // «القليوبية المرج الجديدة»: two different places. The first one inside a metro area is where the work is.
   const each = [...found.matched].sort((a, b) => t.indexOf(a) - t.indexOf(b)).map(alias => resolvePlace(alias)).filter(p => p.governorate || p.metro);
@@ -99,6 +109,6 @@ export function customerPlace(text: string): { place: Place | null; abroad: bool
     const p = target ? resolvePlace(target) : null;
     if (p) return { place: { governorate: p.governorate, metro: p.metro }, abroad: false };
   }
-  if (ANYWHERE.test(t) || t.trim() === 'مصر') return { place: { governorate: null, metro: 'greater_cairo' }, abroad: false };
+  if (ANYWHERE.test(t) || ANYWHERE.test(words(text)) || t.trim() === 'مصر') return { place: { governorate: null, metro: 'greater_cairo' }, abroad: false };
   return { place: null, abroad: false };
 }

@@ -62,6 +62,31 @@ export async function stage5bPlansCases(db: Firestore) {
   assert.equal((await subscription(earlier)).periods.at(-1)!.priceEgp, 750);
   assert.equal(await returningBuyerEligible(db, { ...paid, test: true }, null, now + DAY_MS), false);
 
+  // #122: the one-week trial sells once, only to a customer with no paid period; its days wait for the first list.
+  const week = { id: 'sanad_eng_7d', track: 'engineering' as const, labelAr: 'سند مهندسين – أسبوع تجربة', priceEgp: 250, durationDays: 7,
+    returning: false, active: true, trial: { jobs: 7, maxExtensions: 1 } };
+  const weekConfig = { ...structuredClone(DEFAULT_SANAD_PLANS), plans: [...structuredClone(DEFAULT_SANAD_PLANS.plans), week] };
+  await db.doc('sanad_config/plans').set(weekConfig);
+  const trial = { ...await request(250), planId: week.id };
+  assert.equal((await activateSanad(deps, trial)).status, 'pending');
+  const onTrial = await subscription(trial);
+  assert.equal(onTrial.periods[0].daysFromFirstList, 7); assert.equal(onTrial.periods[0].guarantee!.target, 7);
+  assert(onTrial.endsAtMs! >= now + 14 * DAY_MS && onTrial.endsAtMs! < now + 14 * DAY_MS + 60_000);
+  await db.doc(`sanad_subscriptions/${trial.convId}`).set({ ...onTrial, pendingActivationId: null });
+  assert.deepEqual(await activateSanad(deps, { ...trial, paymentId: await seedPayment(db, now + DAY_MS, 250), activationKey: 'synthetic-second-week',
+    nowMs: now + DAY_MS }), { status: 'refused', reason: 'trial_used' });
+  assert.deepEqual(activePlans(weekConfig, false, false).filter(p => p.id === week.id).length, 1);
+  assert(!activePlans(weekConfig, false, true).some(p => p.id === week.id)); assert(activePlans(weekConfig, true).some(p => p.id === week.id));
+  // Its week ends with fewer than seven listed jobs: one more week, then it really expires.
+  const ended = now + 8 * DAY_MS;
+  await db.doc(`sanad_subscriptions/${trial.convId}`).set({ ...onTrial, pendingActivationId: null, endsAtMs: ended,
+    periods: [{ ...onTrial.periods[0], startMs: now + DAY_MS, endMs: ended }] });
+  await expireDueSubscriptions(deps, { nowMs: ended, budgetMs: 60_000 });
+  assert.equal((await subscription(trial)).endsAtMs, ended + 7 * DAY_MS); assert.equal((await subscription(trial)).status, 'active');
+  await expireDueSubscriptions(deps, { nowMs: ended + 7 * DAY_MS, budgetMs: 60_000 });
+  assert.equal((await subscription(trial)).status, 'expired');
+  await db.doc('sanad_config/plans').set(DEFAULT_SANAD_PLANS);
+
   // A corrupt custom config cannot silently sell defaults; the repaired audit preserves its real prior values.
   const corrupt = { ...structuredClone(DEFAULT_SANAD_PLANS), seats: { engineering: 3, accounting: 4 } };
   corrupt.plans[0].priceEgp = 2345;

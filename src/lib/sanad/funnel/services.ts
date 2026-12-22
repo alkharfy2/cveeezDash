@@ -1,4 +1,4 @@
-import { readSanadPlans, priceTextAr, paymentInstructionsTextAr } from '../plans/config';
+import { readSanadPlans, priceTextAr, paymentInstructionsTextAr, trialOfferAr } from '../plans/config';
 import type { FreePreviewLimits } from '../plans/types';
 import type { Firestore } from 'firebase-admin/firestore';
 import { DEFAULT_CAPS, type BudgetPool } from '../budget/ledger';
@@ -164,11 +164,12 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
       }
       catch { return { ok: false, error: 'unavailable' }; }
     },
-    async priceTextAr(track) {
-      try { return priceTextAr(await readPlans(), track); } catch { return null; }
+    async priceTextAr(track, subscribedBefore) {
+      try { return priceTextAr(await readPlans(), track, subscribedBefore); } catch { return null; }
     },
-    async paymentInstructionsAr(track) {
-      return paymentInstructionsTextAr(await readPlans(), track);
+    async trialOfferAr(track) { return trialOfferAr(await readPlans(), track); },
+    async paymentInstructionsAr(track, subscribedBefore) {
+      return paymentInstructionsTextAr(await readPlans(), track, subscribedBefore);
     },
     moderatorActive: () => ctx.moderatorActive(), profileId: () => convId,
   };

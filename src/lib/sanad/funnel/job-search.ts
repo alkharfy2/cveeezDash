@@ -54,7 +54,7 @@ const otherOccupations = phraseMatcher([
   'مدير مطعم', 'مطعم', 'مطاعم', 'فني انتاج ادوية', 'سياحة وفنادق', 'سياحة', 'السياحة', 'شركة سياحة', 'فنادق', 'الفنادق', 'فندق', 'مهنة فنادق',
   'هاوس كيبنج', 'هاوس كيبينج', 'هاوس كيك', 'هاوس', 'housekeeping', 'hotel', 'hotels', 'الأغذية والمشروبات', 'اغذية ومشروبات', 'خدمة الغرف', 'خدمة الغرفة',
   'طبيب', 'طبيبة', 'دكتور اسنان', 'صيدلي', 'صيدلانية', 'صيدلة', 'صيدليه', 'الأدوية', 'ادوية', 'تمريض', 'التمريض', 'ممرض', 'ممرضة', 'ممرضه', 'علاج طبيعي', 'تمريض خاص',
-  'مدارس', 'المدارس', 'في مدرسة', 'مشرفة مدرسة', 'مدرس', 'مدرسة لغة', 'مدرسة من', 'شغل مدرسة', 'مدرسة ابتدائي', 'معلم', 'معلمة', 'تدريس', 'التدريس', 'حضانة', 'حضانه', 'مشرفة باص', 'مشرف باص', 'باص مدرسة',
+  'مدارس', 'المدارس', 'في مدرسة', 'مشرفة مدرسة', 'مدرس', 'مدرسة لغة', 'مدرسة من', 'شغل مدرسة', 'مدرسة ابتدائي', 'معلم', 'معلمة', 'مدرسة رياض', 'رياض اطفال', 'رياض الأطفال', 'تدريس', 'التدريس', 'حضانة', 'حضانه', 'مشرفة باص', 'مشرف باص', 'باص مدرسة',
   'محامي', 'محامية', 'محاماة', 'محاماه', 'مستشار قانوني',
   'شغل بالسيارة', 'شغل بسيارتي', 'بعربيتي', 'بسيارتي', 'شغل بعربية', 'سائق', 'السائق', 'سواق', 'سائقين', 'سواقين', 'ونش', 'ونش شوكة', 'لودر', 'جرار زراعي', 'سائق جرار', 'رخصة قيادة', 'رخصه قياده', 'رخصة تانية', 'رخصة درجة تانية',
   'نجار', 'النجار', 'نجارة', 'النجارة', 'حدادة', 'الحدادة', 'تركيبات', 'مراقب فحص', 'مراقبة فحص', 'فحص نهائي', 'مجالي فحص', 'سباك', 'سباكة', 'لحام', 'نقاش', 'حداد', 'مبلط', 'جبس بورد', 'جبسوم بورد', 'معمار', 'المعمار', 'مقاول', 'صنايعي', 'صنيعي', 'سنجر', 'خياطة', 'خياط', 'ترزي',
@@ -66,6 +66,8 @@ const otherOccupations = phraseMatcher([
   'مترجم', 'مترجمة', 'صحفي', 'صحفية',
   'doctor', 'dentist', 'pharmacist', 'nurse', 'lawyer', 'teacher', 'driver', 'chef', 'waiter', 'security guard', 'cashier',
 ]);
+/** A craft named with an engineering word («لحام كهرباء») is still a craft; «مهندس كهرباء» is not. */
+const craft = phraseMatcher(['لحام', 'نجار', 'سباك', 'حداد', 'نقاش', 'مبلط', 'صنايعي', 'فني', 'كهربائي', 'ميكانيكي']);
 const words = (text: string) => normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/gu, ' ').trim();
 /** A technical diploma is a degree, not a trade: «معهد فني تجاري» still asks for any office job. */
 export const outsideCurrentFields = (text: string): boolean => {
@@ -138,7 +140,8 @@ export interface SearchChoices extends Partial<Pick<JobSearch, 'field' | 'place'
 export function searchChoices(input: string): SearchChoices {
   const text = stripContacts(input);
   const { rest, excluded } = splitNegated(text);
-  const field = deliveryWork(text) ? undefined : fieldOf(excluded.length ? rest : text);
+  const named = deliveryWork(text) ? undefined : fieldOf(excluded.length ? rest : text);
+  const field = named?.track === 'engineering' && craft(text) && !/مهندس|هندس/u.test(words(text)) ? undefined : named;
   const { place, abroad } = customerPlace(text);
   const choices: SearchChoices = {};
   if (field && !excluded.includes(field.track)) choices.field = { ...field };

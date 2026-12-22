@@ -62,6 +62,15 @@ for (const [text, want] of [['المبيعات ميت غمر دقهليه', 'dak
   assert.equal(gov(text), want, text);
 }
 assert.equal(searchChoices('محتاج شغل في السعودية').abroad, true);
+// Campaign Dec 22: past work abroad is experience, not a wish to travel.
+for (const text of ['عندي خبره في الزراعه علشان انا كنت مهندس زراعي في السعوديه', 'كنت شغال محاسب في دبي ٣ سنين'])
+  assert.equal(searchChoices(text).abroad, undefined, text);
+for (const text of ['كنت محاسب في دبي وعايز ارجع', 'بدوّر على شغل في الرياض وعندي خبره']) assert.equal(searchChoices(text).abroad, true, text);
+for (const text of ['أي محافظة', 'اي محافظه', 'ايوه عادي في القاهرهوالجيزه'])
+  assert.deepEqual(searchChoices(text).place, { governorate: null, metro: 'greater_cairo' }, text);
+assert.equal(searchChoices('افضل في الواحات').place?.governorate, 'new_valley');
+assert.equal(searchChoices('المنوفيه \nحاصله علي كليه تربيه جامعه القاهره رياض الأطفال').place?.governorate, 'monufia');
+assert.equal(searchChoices('خريج تجارة جامعة عين شمس من الجيزة').place?.governorate, 'giza');
 const track = (text: string) => searchChoices(text).field?.track ?? null;
 for (const [text, want] of [['كول سنتر عربي من التجمع', 'customer_service'], ['شغل مثلا ارد على رسايل', 'customer_service'], ['مدخل بيانات من المنيب جيزه', 'hr_admin'],
   ['خبرة في الحسابات من الجيزة', 'accounting'], ['مسؤل صرف فى مخازن الجيزه', 'supply_chain'], ['انا كونت كريتور ومدوريتور', 'customer_service'], ['موظف اداري', 'hr_admin'],
@@ -79,6 +88,8 @@ assert.equal(gov('بولاق دكرور'), 'giza'); assert.equal(track('رد ع�
 assert.deepEqual(searchChoices('مبيعات لا').excluded, ['sales']); assert.equal(track('مبيعات لا'), null);
 assert.equal(track('اشتغلت كذا حاجة غير المحاماه سكرتارية واستقبال'), 'hr_admin');
 for (const [text, want] of [['محلات ملابس', 'sales'], ['بعرف ابيع كويس', 'sales'], ['شغل محل في الجيزة', 'sales']] as const) assert.equal(track(text), want, text);
+for (const text of ['أنا لحام كهرباء', 'نجار مسلح', 'فني كهرباء']) { assert.equal(track(text), null, text); assert.ok(outsideCurrentFields(text), text); }
+assert.equal(track('مهندس كهرباء'), 'engineering');
 for (const text of ['شيف جزار اسماك', 'يدور علي شغل بوفيه', 'مشرف قسم مخبوزات في القاهره', 'في ملابس الجاهزه', 'انا اشراف هوس في مستشفي خاص', 'فني صيانه تكييفات', 'مجال النجاره من المكن', 'فني او مهني او تركيبات', 'كنت بشتغل مشرفه في مدارس انترناشيونال', 'بدور على شغل بالسيارة']) assert.ok(outsideCurrentFields(text), text);
 for (const text of ['ممكن خدمه عملاء بس عربي فقط', 'كول سنتر عربي', 'انا مش بفهم انجليزي عايزه حاجه بالعربي', 'خدمة عملاء عربي من البيت']) assert.ok(arabicOnly(text), text);
 for (const text of ['بجيد العربي والانجليزي', 'والإنجليزية متوسطه']) assert.ok(!arabicOnly(text), text);

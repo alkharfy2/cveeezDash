@@ -29,7 +29,7 @@ function validationArabic(raw: string[], input: unknown, before: SanadPlansConfi
     if (message.includes('cannot be deleted')) return 'مينفعش تمسح باقة – وقّفها بدل كده';
     const id = message.match(/^Plan (\S+)/)?.[1];
     if (id) return `مينفعش تغيّر مسار باقة "${before.plans.find(p => p.id === id)?.labelAr ?? id}"`;
-    const match = message.match(/^plans\.(\d+)\.(\w+):/);
+    const match = message.match(/^plans\.(\d+)\.(\w+)[.:]/);
     const label = match ? plans[Number(match[1])]?.labelAr ?? `رقم ${Number(match[1]) + 1}` : '';
     const prefix = `باقة "${String(label).slice(0, 60)}"`;
     if (match) {
@@ -40,6 +40,7 @@ function validationArabic(raw: string[], input: unknown, before: SanadPlansConfi
         case 'track': return `مسار ${prefix} لازم يكون واحد من التخصصات المتاحة`;
         case 'id': return `معرّف ${prefix} لازم يبدأ بـ sanad_ ويحتوي حروف إنجليزية صغيرة وأرقام وشرطة سفلية`;
         case 'active': return `حالة تشغيل ${prefix} لازم تكون صح أو غلط`;
+        case 'trial': return `ضمان تجربة ${prefix} لازم يكون من 1 لـ 100 وظيفة، ومرات المدّ من 0 لـ 10`;
         case 'returning': return `اختيار التجديد في ${prefix} لازم يكون صح أو غلط`;
       }
     }

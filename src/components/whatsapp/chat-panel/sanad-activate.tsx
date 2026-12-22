@@ -18,14 +18,14 @@ export interface SanadActivationSnapshot {
   payments: Payment[];
   eligible: boolean; reasonIfNot?: string; test: boolean; plans: Plan[];
   seats: Record<Track, { held: number; cap: number | null }> | null;
-  subscription: { status: 'none' | 'active' | 'expired' | 'ended'; track: Track | null; planId: string | null; endsAtMs: number | null; test: boolean } | null;
+  subscription: { status: 'none' | 'active' | 'expired' | 'ended'; track: Track | null; planId: string | null; endsAtMs: number | null; test: boolean; awaitingFirstList?: boolean } | null;
   profileTrack: Track | null; waitlisted: boolean; pendingActivation: { activationId: string; status: string } | null;
   plansReason?: 'plans_config_invalid' | 'returning_not_eligible' | null;
   activationNotice?: 'approval_lapsed' | null;
 }
 const PAYMENT_METHODS = ['vodafone_cash', 'instapay', 'e_wallet', 'kashier', 'other'] as const;
 const KNOWN_ERRORS = ['no_seat', 'price_unset', 'plan_unavailable', 'other_activation_pending', 'track_change', 'stopped',
-  'returning_not_eligible', 'plans_config_invalid', 'activation_needs_review', 'sale_mismatch', 'subscription_missing', 'subscription_changed', 'sale_failed', 'busy', 'payment_required',
+  'returning_not_eligible', 'trial_used', 'plans_config_invalid', 'activation_needs_review', 'sale_mismatch', 'subscription_missing', 'subscription_changed', 'sale_failed', 'busy', 'payment_required',
   'payment_not_found', 'payment_voided', 'payment_already_linked', 'payment_amount_mismatch', 'payment_too_old', 'payment_unlinked', 'abandoned', 'approval_lapsed', 'test_mode_change', 'period_limit', 'terms_changed'];
 // One formatter per language for the whole inbox (formatters are costly to build per render).
 const RELATIVE = { en: new Intl.RelativeTimeFormat('en', { numeric: 'auto' }),
@@ -57,6 +57,7 @@ export type SanadActivation = ReturnType<typeof useSanadActivation>;
 export function sanadSubscriptionChip(activation: SanadActivation, t: (k: string) => string, language: string): string {
   const sub = activation.data?.subscription;
   if (!sub) return '';
+  if (sub.status === 'active' && sub.awaitingFirstList) return t('inbox.sanad.activate.awaiting_first_list');
   if (sub.status === 'active' && sub.endsAtMs) {
     return t('inbox.sanad.activate.subscribed_until').replace('{date}', DAY_MONTH[language === 'en' ? 'en' : 'ar'].format(sub.endsAtMs));
   }
@@ -161,7 +162,7 @@ export function SanadActivateButton({ activation }: { activation: SanadActivatio
                 {p.labelAr.includes(String(p.durationDays)) ? '' : ` – ${p.durationDays} ${t('inbox.sanad.activate.days')}`}</option>)}
             </select></label>
           {plan && data.profileTrack && plan.track !== data.profileTrack && <p className="text-xs text-destructive">{t('inbox.sanad.activate.track_warning')}</p>}
-          {renewal && data.subscription?.endsAtMs && plan && <p className="text-xs text-muted-foreground">
+          {renewal && data.subscription?.endsAtMs && !data.subscription.awaitingFirstList && plan && <p className="text-xs text-muted-foreground">
             {t('inbox.sanad.activate.renewal_line').replace('{date}', fmt.format(data.subscription.endsAtMs + plan.durationDays * 86_400_000))}</p>}
           {!renewal && seat && <p className="text-xs text-muted-foreground">{left === null ? t('inbox.sanad.activate.seats_unlimited')
             : t('inbox.sanad.activate.seats_left').replace('{n}', String(left))}</p>}

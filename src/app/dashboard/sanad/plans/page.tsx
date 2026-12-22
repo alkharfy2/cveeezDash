@@ -11,7 +11,8 @@ import { apiFetch } from '@/lib/api-client';
 import { SANAD_TRACK_IDS, SANAD_TRACK_LABEL_AR, SANAD_TRACK_PLAN_PREFIX, type SanadTrack } from '@/lib/sanad/tracks';
 
 type Track = SanadTrack;
-interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; active: boolean }
+interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; active: boolean;
+  trial?: { jobs: number; maxExtensions: number } }
 interface Config {
   paymentInstructionsAr: string;
   freePreview: { maxExtractionAttempts: number; maxReplacementUploads: number; llmMonthlyMicroUsd: number; jsearchMonthlyRequests: number };
@@ -113,7 +114,8 @@ export default function SanadPlansPage() {
     const bad = (v: number | null, nullable: boolean) => v === null ? !nullable : !Number.isInteger(v);
     const local = [
       ...draft.plans.flatMap(p => [bad(p.priceEgp, true) ? `سعر "${p.labelAr}" لازم يكون رقم صحيح أو فاضي` : '',
-        bad(p.durationDays, false) ? `أيام "${p.labelAr}" لازم تكون رقم صحيح` : '']),
+        bad(p.durationDays, false) ? `أيام "${p.labelAr}" لازم تكون رقم صحيح` : '',
+        p.trial && (bad(p.trial.jobs, false) || bad(p.trial.maxExtensions, false)) ? `ضمان تجربة "${p.labelAr}" لازم يكون أرقام صحيحة` : '']),
       ...SANAD_TRACK_IDS.map(t => bad(draft.seats[t], true) ? `أماكن «${TRACK[t]}» لازم تكون رقم صحيح أو فاضية` : ''),
       ...SANAD_TRACK_IDS.map(t => bad(draft.guarantee.target[t], false) ? `ضمان «${TRACK[t]}» لازم يكون رقم صحيح` : ''),
       ...Object.values(draft.freePreview).map(v => bad(v, false) ? 'حدود المعاينة لازم تكون أرقام صحيحة' : ''),
@@ -151,7 +153,14 @@ export default function SanadPlansPage() {
               </tr></thead>
               <tbody>{draft.plans.map((p, i) => <tr key={p.id} className="border-b align-top last:border-0">
                 <td className="p-2"><input className={field} value={p.labelAr} maxLength={60} onChange={e => setPlan(i, { labelAr: e.target.value })} />
-                  {p.active && p.priceEgp === null && <p className="mt-1 text-xs text-destructive">السعر مش متحدد – مش هيتباع</p>}</td>
+                  {p.active && p.priceEgp === null && <p className="mt-1 text-xs text-destructive">السعر مش متحدد – مش هيتباع</p>}
+                  {!p.returning && <label className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                    <input type="checkbox" checked={!!p.trial} onChange={e => setPlan(i, { trial: e.target.checked ? { jobs: 7, maxExtensions: 1 } : undefined })} />
+                    تجربة: مرة واحدة للعميل، وبتبدأ من أول قايمة وظايف</label>}
+                  {p.trial && <div className="mt-1 grid grid-cols-2 gap-2">
+                    <NumberField label="ضمان: وظايف في القوايم" value={p.trial.jobs} onChange={v => setPlan(i, { trial: { ...p.trial!, jobs: v ?? NaN } })} />
+                    <NumberField label="مرات المدّ لو ماكملش" value={p.trial.maxExtensions} onChange={v => setPlan(i, { trial: { ...p.trial!, maxExtensions: v ?? NaN } })} />
+                  </div>}</td>
                 <td className="p-2">{savedIds.has(p.id) ? <span className="inline-block py-1.5">{TRACK[p.track]}</span>
                   : <select className={field} value={p.track} onChange={e => setPlan(i, { track: e.target.value as Track })}>
                     {SANAD_TRACK_IDS.map(t => <option key={t} value={t}>{TRACK[t]}</option>)}</select>}</td>
@@ -159,7 +168,7 @@ export default function SanadPlansPage() {
                   value={p.priceEgp === null ? '' : String(p.priceEgp)} onChange={e => setPlan(i, { priceEgp: numberOrNull(e.target.value) })} /></td>
                 <td className="p-2"><input className={field} inputMode="numeric" dir="ltr" value={Number.isNaN(p.durationDays) ? '' : String(p.durationDays)}
                   onChange={e => setPlan(i, { durationDays: Number(e.target.value) })} /></td>
-                <td className="p-2"><select className={field} value={p.returning ? 'yes' : 'no'} onChange={e => setPlan(i, { returning: e.target.value === 'yes' })}>
+                <td className="p-2"><select className={field} value={p.returning ? 'yes' : 'no'} onChange={e => setPlan(i, e.target.value === 'yes' ? { returning: true, trial: undefined } : { returning: false })}>
                   <option value="no">لا</option><option value="yes">أيوه</option></select></td>
                 <td className="p-2"><select className={field} value={p.active ? 'on' : 'off'} onChange={e => setPlan(i, { active: e.target.value === 'on' })}>
                   <option value="on">مفعّلة</option><option value="off">موقوفة</option></select></td>
