@@ -79,6 +79,8 @@ assert.equal(gov('بولاق دكرور'), 'giza'); assert.equal(track('رد ع�
 assert.deepEqual(searchChoices('مبيعات لا').excluded, ['sales']); assert.equal(track('مبيعات لا'), null);
 assert.equal(track('اشتغلت كذا حاجة غير المحاماه سكرتارية واستقبال'), 'hr_admin');
 for (const [text, want] of [['محلات ملابس', 'sales'], ['بعرف ابيع كويس', 'sales'], ['شغل محل في الجيزة', 'sales']] as const) assert.equal(track(text), want, text);
+for (const text of ['أنا لحام كهرباء', 'نجار مسلح', 'فني كهرباء']) { assert.equal(track(text), null, text); assert.ok(outsideCurrentFields(text), text); }
+assert.equal(track('مهندس كهرباء'), 'engineering');
 for (const text of ['شيف جزار اسماك', 'يدور علي شغل بوفيه', 'مشرف قسم مخبوزات في القاهره', 'في ملابس الجاهزه', 'انا اشراف هوس في مستشفي خاص', 'فني صيانه تكييفات', 'مجال النجاره من المكن', 'فني او مهني او تركيبات', 'كنت بشتغل مشرفه في مدارس انترناشيونال', 'بدور على شغل بالسيارة']) assert.ok(outsideCurrentFields(text), text);
 for (const text of ['ممكن خدمه عملاء بس عربي فقط', 'كول سنتر عربي', 'انا مش بفهم انجليزي عايزه حاجه بالعربي', 'خدمة عملاء عربي من البيت']) assert.ok(arabicOnly(text), text);
 for (const text of ['بجيد العربي والانجليزي', 'والإنجليزية متوسطه']) assert.ok(!arabicOnly(text), text);

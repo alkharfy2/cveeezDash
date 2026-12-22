@@ -66,6 +66,8 @@ const otherOccupations = phraseMatcher([
   'مترجم', 'مترجمة', 'صحفي', 'صحفية',
   'doctor', 'dentist', 'pharmacist', 'nurse', 'lawyer', 'teacher', 'driver', 'chef', 'waiter', 'security guard', 'cashier',
 ]);
+/** A craft named with an engineering word («لحام كهرباء») is still a craft; «مهندس كهرباء» is not. */
+const craft = phraseMatcher(['لحام', 'نجار', 'سباك', 'حداد', 'نقاش', 'مبلط', 'صنايعي', 'فني', 'كهربائي', 'ميكانيكي']);
 const words = (text: string) => normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/gu, ' ').trim();
 /** A technical diploma is a degree, not a trade: «معهد فني تجاري» still asks for any office job. */
 export const outsideCurrentFields = (text: string): boolean => {
@@ -138,7 +140,8 @@ export interface SearchChoices extends Partial<Pick<JobSearch, 'field' | 'place'
 export function searchChoices(input: string): SearchChoices {
   const text = stripContacts(input);
   const { rest, excluded } = splitNegated(text);
-  const field = deliveryWork(text) ? undefined : fieldOf(excluded.length ? rest : text);
+  const named = deliveryWork(text) ? undefined : fieldOf(excluded.length ? rest : text);
+  const field = named?.track === 'engineering' && craft(text) && !/مهندس|هندس/u.test(words(text)) ? undefined : named;
   const { place, abroad } = customerPlace(text);
   const choices: SearchChoices = {};
   if (field && !excluded.includes(field.track)) choices.field = { ...field };
