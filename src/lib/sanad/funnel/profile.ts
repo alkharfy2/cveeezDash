@@ -79,7 +79,8 @@ function displaySummaryAr(profile: ExtractedProfile): string {
     `$1 ${formatYearsAr(profile.years)} خبرة`);
 }
 
-export function cardTextAr(profile: ExtractedProfile): string {
+/** `edited`: they corrected the card, usually because the search categories are not their own job title. */
+export function cardTextAr(profile: ExtractedProfile, edited = false): string {
   const lines = ['راجع بياناتك قبل ما أدوّرلك 👇', displaySummaryAr(profile)];
   const details: string[] = [];
   if (profile.gender) details.push(`النوع: ${profile.gender === 'female' ? 'أنثى' : 'ذكر'}`);
@@ -105,7 +106,8 @@ export function cardTextAr(profile: ExtractedProfile): string {
   }
   if (skills) lines.push(`• المهارات: ${skills}`);
   if (details.length) lines.push('• ' + details.join(' · '));
-  lines.push(`• الوظايف اللي تناسبك: ${profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
+  lines.push(`• هدوّرلك في إعلانات: ${profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
+  if (edited) lines.push('دي فئات الإعلانات اللي ببحث فيها، ومسماك زي ما هو مكتوب فوق.');
   return lines.join('\n') + '\n\n1️⃣ صح   2️⃣ عدّل';
 }
 

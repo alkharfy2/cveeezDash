@@ -4,7 +4,7 @@ import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
 import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail, menuPick, onSiteWork, outsideCurrentFields, picksListedJob, searchChoices,
-  saysSearch, starter, startsWithJobDetails, type SearchChoices } from './job-search';
+  saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
@@ -155,7 +155,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         return copy.ASK_JOB_SEARCH;
       case 'consent': return copy.CONSENT_REASK;
       case 'refused': return copy.REFUSED_HINT;
-      case 'awaiting_cv': return s.cvDraft ? copy.ASK_EXPERIENCE : copy.ASK_CV;
+      case 'awaiting_cv': return s.fieldPick && !entitled() ? copy.PICK_FIELD_AGAIN : s.cvDraft ? copy.ASK_EXPERIENCE : copy.ASK_CV;
       case 'collecting': return copy.COLLECT_HINT;
       case 'card': return copy.CARD_REASK;
       case 'editing': return copy.EDIT_ASK;
@@ -182,7 +182,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const { gender, militaryStatus, nationality } = s.profile;
     s.profileDemographics = { gender, militaryStatus, nationality, confirmed: false };
     s.cardQuestion = { atMs: now, inboundId, index: result.replies.length };
-    reply(prefix + cardTextAr(s.profile));
+    reply(prefix + cardTextAr(s.profile, s.editRounds > 0));
   }
   const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean | string[]>): void => {
     result.events.push({ name, atMs: now, ...(meta ? { meta } : {}) });
@@ -289,7 +289,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(list + '\n' + copy.ANOTHER_SEARCH); return;
     }
     js.offeredFor = query.field.track;
-    if (s.consent && !erasureActive(s)) { s.cvDraft = [searchFacts(), s.cvDraft].filter(Boolean).join('\n') || null; go('awaiting_cv'); reply(list + '\n\n' + stagePrompt()); return; }
+    if (s.consent && !erasureActive(s)) { if (js.field && !js.any) s.wantedField = js.field; s.cvDraft = [searchFacts(), s.cvDraft].filter(Boolean).join('\n') || null; go('awaiting_cv'); reply(list + '\n\n' + stagePrompt()); return; }
     if (!offeredBefore) event('consent_asked');
     reply(list + '\n\n' + copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE);
   }
@@ -524,6 +524,19 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     return true;
   }
+  /** Their CV names none of the eight fields, but they searched in (or just picked) one. */
+  function useWantedField(): boolean {
+    const roles = !entitled() && s.wantedField ? chosenRoles(s.wantedField) : [];
+    if (!s.profile || !roles.length) return false;
+    s.profile = { ...s.profile, track: s.wantedField!.track, roleIds: roles }; return true;
+  }
+  /** Outside the eight fields: ask for a field they would also take. A subscriber still goes to the team. */
+  async function outsideFields(): Promise<void> {
+    if (entitled()) { await handoff('no_track'); return; }
+    const again = !!s.fieldPick;
+    s.cvParts = []; s.fieldPick = true; event('outside_field');
+    go('awaiting_cv'); reply(again ? copy.OUTSIDE_AGAIN : copy.pickFieldAr());
+  }
   async function runExtraction(replacement: boolean, preClaimed = false): Promise<void> {
     if (!s.consent) { toConsent(); return; }
     const recoveringMaster = entitled() && !!s.applyConsent && s.master?.status === 'failed' && !s.cvSource?.length;
@@ -574,8 +587,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.master = { status: 'building', version: null, hash: null, editRounds: 0, failures: 0,
       ...(s.master?.interviewDone || s.master?.interview || s.master?.version ? { interviewDone: true } : {}) };
     s.profile = structuredClone(r.profile); s.profileCorrections = []; s.profileConfirmedAtMs = null; s.profileDemographics = null;
-    if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
-    s.cvParts = []; s.cvDraft = null;
+    if ((s.profile.track === null || !s.profile.roleIds.length) && !useWantedField()) { await outsideFields(); return; }
+    s.cvParts = []; s.cvDraft = null; s.fieldPick = false;
     if (recoveringMaster) { await sendMaster(s.cvSource); return; }
     showCard(); go('card'); event('card_shown');
   }
@@ -594,6 +607,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (erasureActive(s)) s.freshStartAtMs = now;
     const typed = s.cvDraft ?? '', written = typed.length >= FUNNEL_LIMITS.minCvTextChars && experienceDetail(typed);
     s.cvDraft = [searchFacts(), typed].filter(Boolean).join('\n') || null;
+    if (s.jobSearch?.field && !s.jobSearch.any) s.wantedField = s.jobSearch.field;
     s.consent = snapshot; s.unknownCount = 0; s.jobSearch = null;
     result.consents.push({ ...snapshot, kind: 'processing', decision: 'granted' });
     event('consent_granted'); await afterConsent(written);
@@ -606,13 +620,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function applyEdit(text: string): Promise<void> {
     if (!s.profile) return;
     if (!s.consent) { toConsent(); return; }
-    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return; }
+    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { reply(copy.EDITS_DONE); go('card'); return; }
     s.unknownCount = 0; s.editRounds += 1;
     const r = await service('applyCorrection', () => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
     if (r.ok) {
       s.profileCorrections = [...s.profileCorrections ?? [], text.slice(0, FUNNEL_LIMITS.maxCorrectionChars)].slice(-FUNNEL_LIMITS.maxEditRounds);
       s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
-      if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
+      if ((s.profile.track === null || !s.profile.roleIds.length) && !useWantedField()) { await outsideFields(); return; }
       showCard(); go('card'); event('card_edited');
     } else {
       if (['budget_exhausted', 'no_provider', 'unavailable'].includes(r.error)) s.editRounds -= 1;
@@ -1226,6 +1240,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const handoffAtMs = s.handoff?.atMs ?? 0;
     const held = s.heldInbound ?? null;
     s.heldInbound = null;
+    if (s.handoff?.reason === 'no_track' && s.profile?.track === null && !entitled()) s.fieldPick = true;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
     // Owner 2-أ (Dec 21): the customer's last message that nobody answered while staff held the chat is
     // processed now, exactly as if it had just arrived, instead of the generic stage prompt. The live
@@ -1263,7 +1278,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     else if (resume === 'card' || resume === 'editing') {
       if (s.profile) { go('card'); showCard(); }
       else { go('awaiting_cv'); reply(copy.ASK_CV); }
-    } else if (resume === 'awaiting_cv' || resume === 'collecting') { go('awaiting_cv'); reply(copy.ASK_CV); }
+    } else if (resume === 'awaiting_cv' || resume === 'collecting') { go('awaiting_cv'); reply(s.fieldPick ? copy.PICK_FIELD : copy.ASK_CV); }
     return finish();
   }
 
@@ -1353,7 +1368,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null, cvDraft: null, heldInbound: null, outageRetry: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null, cvDraft: null, wantedField: null, fieldPick: false, heldInbound: null, outageRetry: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
@@ -1721,7 +1736,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (decision !== null && !processingReplyIsCurrent()) toConsent();
       else if (decision === 'yes') await grantProcessing(m.text);
       else if (decision === 'no') {
-        s.jobSearch = null; s.cvDraft = null;
+        s.jobSearch = null; s.cvDraft = null; s.wantedField = null;
         result.consents.push({ kind: 'processing', version: processingVersion(), decision: 'refused',
           reply: normalizeLoose(m.text).slice(0, 40), inboundId: m.id, atMs: now });
         event('consent_refused'); reply(copy.CONSENT_REFUSED); go('refused'); purgePending();
@@ -1741,6 +1756,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       else { reply(copy.REFUSED_HINT); s.unknownCount += 1; }
       break;
     case 'awaiting_cv': {
+      const field = m.kind === 'text' && s.fieldPick && !entitled() ? pickedField(m.text) : null;
+      if (field) {
+        s.unknownCount = 0;
+        if (!chosenRoles(field).length) { reply(copy.PICK_FIELD_PRO); break; }
+        s.wantedField = field; s.fieldPick = false;
+        if (useWantedField()) { s.cvDraft = null; showCard(); go('card'); event('card_shown'); }
+        else { keepDraft(`بدوّر على شغل. المجال: ${SANAD_TRACK_LABEL_AR[field.track]}`); reply(copy.ASK_EXPERIENCE); }
+        break;
+      }
       if (m.kind === 'text') {
         const intent = grammar.routingIntent(m.text);
         if (intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent)) await route(intent);
@@ -1749,11 +1773,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         else if (s.cvDraft && !/[?؟]/u.test(m.text) && (experienceDetail(m.text) || m.text.trim().length >= 20)) {
           keepDraft(m.text); s.cvParts.push(textPart(s.cvDraft, 'text')); await runExtraction(false);
         } else if (!entitled() && m.text.trim().length < FUNNEL_LIMITS.minCvTextChars && outsideCurrentFields(m.text)
-          && !searchChoices(m.text).field && !/[?؟]/u.test(m.text)) await handoff('no_track', copy.talentReferralAr('cv'));
+          && !searchChoices(m.text).field && !/[?؟]/u.test(m.text)) { keepDraft(m.text); await outsideFields(); }
         else if (m.text.trim().length >= FUNNEL_LIMITS.minCvTextChars) {
           if (s.synthetic && !isSyntheticFixtureText(m.text)) { reply(copy.SYNTHETIC_FIXTURES_ONLY); break; }
           s.cvParts.push(textPart(m.text.trim(), 'text')); await runExtraction(false);
-        } else await unknown(s.cvDraft ? copy.ASK_EXPERIENCE_REASK : copy.ASK_CV_REASK);
+        } else await unknown(s.fieldPick ? copy.PICK_FIELD_AGAIN : s.cvDraft ? copy.ASK_EXPERIENCE_REASK : copy.ASK_CV_REASK);
       } else if (['pdf', 'image', 'voice'].includes(m.kind)) await receiveCv(m, false);
       else if (m.kind === 'file') reply(copy.FILE_UNSUPPORTED);
       else await unknown(copy.ASK_CV_REASK);
@@ -1782,7 +1806,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const action = grammar.cardReply(text), correction = grammar.cardCorrection(text);
       if (action === 'confirm') await confirmCard();
       else if (action === 'edit') {
-        if (s.stage === 'card' && s.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
+        if (s.stage === 'card' && s.editRounds >= FUNNEL_LIMITS.maxEditRounds) reply(copy.EDITS_DONE);
         else { reply(copy.EDIT_ASK); go('editing'); }
       } else if (grammar.isCourtesy(text)) s.unknownCount = 0;
       else if (s.stage === 'card' && text.length < 4) await unknown(copy.CARD_REASK);

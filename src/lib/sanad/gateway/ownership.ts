@@ -72,7 +72,7 @@ const SEND_DENIED_RETURN_MS = 10 * 60_000;
 /** «هحوّلك لزميل» before any subscription, and nobody took the chat (campaign Dec 22: 27 leads waited for hours). On an
  * uncapped number Sanad picks it up again after this long, once; if it is handed off again, the usual time applies. */
 const UNTAKEN_RETURN_MS = 20 * 60_000;
-const UNTAKEN_REASONS = ['unclassified', 'extraction_failed', 'preview_failed', 'edit_rounds'];
+const UNTAKEN_REASONS = ['unclassified', 'extraction_failed', 'preview_failed', 'edit_rounds', 'no_track'];
 const BEFORE_OFFER = ['new', 'routing', 'job_search', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing'];
 function returnAfterMs(s: GatewaySanadField, uncapped: boolean): number {
   if (!uncapped) return SYSTEM_RETURN_MS;

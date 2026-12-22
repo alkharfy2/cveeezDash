@@ -191,6 +191,21 @@ export function menuPick(input: string): { n: number; field: Field; alone: boole
   if (rest && !customerPlace(rest).place && !fieldOf(rest) && !anyWork(rest) && !homeWork(rest)) return null;
   return { n, field: { ...MENU_FIELDS[n - 1] }, alone: !rest, rest };
 }
+/** Campaign 2026-12-22: roles a customer without that background can start from when they choose the field themselves.
+ * Accounting, tech and engineering are not here: those need a degree or real work in the field. */
+const STARTER_ROLES: Partial<Record<SanadTrack, readonly SanadRoleId[]>> = {
+  sales: ['sales_rep', 'sales_retail'], customer_service: ['cs_agent', 'cs_telesales'], marketing: ['mkt_social', 'mkt_general'],
+  hr_admin: ['adm_office', 'adm_reception', 'adm_data_entry'], supply_chain: ['scm_warehouse', 'scm_logistics'],
+};
+export function chosenRoles(field: Field): SanadRoleId[] {
+  const starters = STARTER_ROLES[field.track] ?? [];
+  return starters.length ? [...new Set([...(field.roleId ? [field.roleId] : []), ...starters])].slice(0, 4) : [];
+}
+/** The answer to «ابعت رقم مجال من دول»: a menu number, a field name or «أي شغل»; a longer text is new experience. */
+export function pickedField(text: string): Field | null {
+  if (words(text).split(' ').length > 8) return null;
+  return menuPick(text)?.field ?? searchChoices(text).field ?? (anyWork(text) ? { ...ANY_FIELD } : null);
+}
 const homeWork = phraseMatcher(['من البيت', 'من المنزل', 'عن بعد', 'اون لاين', 'اونلاين', 'online', 'remote']);
 
 // In the directory the title is the only reliable positive remote-work signal.

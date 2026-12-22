@@ -134,8 +134,8 @@ async function main() {
   assert.equal(req.label, 'sanad.cv-extract'); assert.equal(req.maxTokens, 4000); assert.equal(req.dataClass, 'public');
   assert.equal(req.user, '<<<CV>>>\nfirst\n\nsecond\n<<<END>>>'); assert.equal(req.images?.length, 3);
   assert.equal(req.images?.[0].base64, 'AQID');
-  assert.equal(CV_EXTRACT_PROMPT_VERSION, 'cv-extract-v6');
-  assert.match(req.system, /Version: cv-extract-v6/);
+  assert.equal(CV_EXTRACT_PROMPT_VERSION, 'cv-extract-v7');
+  assert.match(req.system, /Version: cv-extract-v7/);
   assert.match(req.system, /specialties choose track engineering and the matching role/);
   for (const id of ['eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial'] as const) {
     assert.ok(req.system.includes(`${id} — ${ROLE_LABEL_AR[id]}`));
@@ -143,7 +143,7 @@ async function main() {
     assert.ok(specialty.ok);
     assert.equal(specialty.profile.track, 'engineering');
     assert.deepEqual(specialty.profile.roleIds, [id]);
-    assert.ok(cardTextAr(specialty.profile).includes(`• الوظايف اللي تناسبك: ${ROLE_LABEL_AR[id]}`));
+    assert.ok(cardTextAr(specialty.profile).includes(`• هدوّرلك في إعلانات: ${ROLE_LABEL_AR[id]}`));
   }
   assert.ok(req.system.includes('Africa/Cairo is 2026-12-09 (YYYY-MM-DD)'));
   for (const present of ['Present', 'حتى الآن', 'لحد دلوقتي', 'لحد النهارده']) assert.ok(req.system.includes(present));

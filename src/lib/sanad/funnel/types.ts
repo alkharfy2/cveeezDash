@@ -286,6 +286,10 @@ export interface FunnelState {
     retry?: boolean }) | null;
   /** What they wrote about their work before consent or in short pieces, used as their CV text once they agree. */
   cvDraft?: string | null;
+  /** The field they searched in before consent; used when their CV itself names none of the eight fields. */
+  wantedField?: JobSearch['field'] | null;
+  /** They were asked to pick another field: their CV or text is outside the eight fields. */
+  fieldPick?: boolean;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
   owner: 'sanad' | 'human';
   /** Staff simulator: only built-in CV fixture extraction is public; files are refused. */
