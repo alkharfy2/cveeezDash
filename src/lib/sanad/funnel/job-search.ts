@@ -13,7 +13,7 @@ import type { JobSearch } from './types';
 type Field = JobSearch['field'];
 // People often reply with a field, while the vacancy classifier expects a job title.
 const fields: [Field, (text: string) => boolean][] = [
-  [{ track: 'customer_service', roleId: null }, phraseMatcher(['الرد على الرسائل', 'ارد على رسايل', 'رد على رسايل', 'رد على الرسائل', 'رد على العملاء', 'رد علي العملاء', 'الرد على العملاء', 'ارد على العملاء', 'خدمة عملاء شات',
+  [{ track: 'customer_service', roleId: null }, phraseMatcher(['الرد على الرسائل', 'ارد على رسايل', 'ارد على مكالمات', 'ارد على مكلمات', 'ارد على التليفونات', 'الرد على المكالمات', 'الرد على التليفونات', 'رد على رسايل', 'رد على الرسائل', 'رد على العملاء', 'رد علي العملاء', 'الرد على العملاء', 'ارد على العملاء', 'خدمة عملاء شات',
     'مدوريتور', 'موديريتور', 'مودريتور', 'مودريتر', 'موديراتور', 'موديرتور'])],
   [{ track: 'hr_admin', roleId: 'adm_data_entry' }, phraseMatcher(['داتا انتري', 'داتا انتري اونلاين', 'داتا انترى', 'داتا', 'اكسيل', 'الاكسيل'])],
   [{ track: 'engineering', roleId: 'eng_hse' }, phraseMatcher(['الامن الصناعي', 'امن صناعي', 'سلامة وصحة مهنية', 'السلامة والصحة المهنية', 'سلامه مهنيه', 'اخصائي سلامة', 'hse'])],
@@ -71,7 +71,9 @@ const craft = phraseMatcher(['لحام', 'نجار', 'سباك', 'حداد', 'ن
 const words = (text: string) => normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/gu, ' ').trim();
 /** A technical diploma is a degree, not a trade: «معهد فني تجاري» still asks for any office job. */
 export const outsideCurrentFields = (text: string): boolean => {
-  const work = words(text).replace(/(^| )(معهد|دبلوم|ثانوي|موهل|تعليم|بكالوريوس) (?:فني|فنيه|صنايع|صناعي)(?= |$)/gu, '$1$2');
+  const plain = words(text);
+  // A driving licence next to a degree is one more detail; alone, or with «سواق», it is the job.
+  const work = (/(?:^| )(?:دبلوم|بكالوريوس|ليسانس|موهل)(?: |$)/u.test(plain) ? plain.replace(/(^| )رخصه (?:ال)?قياده(?: \S+)?(?= |$)/gu, '$1') : plain).replace(/(^| )(معهد|دبلوم|ثانوي|موهل|تعليم|بكالوريوس) (?:فني|فنيه|صنايع|صناعي)(?= |$)/gu, '$1$2');
   // «عامل» alone is a job; «عامل ايه» is a greeting.
   return deliveryWork(work) || otherOccupations(work) || /^(?:(?:انا|شغل|عايز شغل|عايزه شغل|عاوز شغل|بدور علي شغل) )?عامل(?:ه)?(?: (?:في|ف) .+)?$/u.test(work);
 };
@@ -139,7 +141,8 @@ export interface SearchChoices extends Partial<Pick<JobSearch, 'field' | 'place'
   excluded?: SanadTrack[]; abroad?: boolean;
 }
 export function searchChoices(input: string): SearchChoices {
-  const text = stripContacts(input);
+  // «مدنيه بدر» is the city of Badr, not civil engineering (campaign 2026-12-22).
+  const text = stripContacts(input).replace(/(^|\s)مدني[هة]\s+(?=(?:ال)?(?:بدر|نصر|سلام|عبور|شروق|رحاب|سادات|عاشر|[اأ]كتوبر|زايد)(?:\s|$))/gu, '$1مدينة ');
   const { rest, excluded } = splitNegated(text);
   const named = deliveryWork(text) ? undefined : fieldOf(excluded.length ? rest : text);
   const field = named?.track === 'engineering' && craft(text) && !/مهندس|هندس/u.test(words(text)) ? undefined : named;
@@ -193,10 +196,16 @@ export const picksListedJob = (text: string): boolean => words(text).split(' ').
 /** A number from the fields menu, alone («3») or with details («3 الجيزة»). `alone` numbers count only as an answer to a
  * menu the customer has received; «6 اكتوبر» and «3 سنين خبرة» are never a pick. */
 export function menuPick(input: string): { n: number; field: Field; alone: boolean; rest: string } | null {
-  const t = normalizeText(input.replace(/[\uFE0F\u20E3]/gu, '')).replace(/[()[\]]/gu, ' ').trim();
+  const t = normalizeText(input.replace(/[\uFE0F\u20E3]/gu, '')).replace(/[()[\]]/gu, ' ').trim()
+    .replace(/^(?:طب|طيب|خلاص|ممكن|عايز|عاوز|عايزه|عاوزه|اختار|هختار)\s*(?=(?:رقم\s*)?[1-9](?!\d))/u, '');
   if (/^6\s*(?:من\s*)?(?:اكتوبر|october)/u.test(t)) return null;
   const m = /^(?:رقم\s*)?([1-9])(?!\d)[\s.\-_،,:/]*((?:(?:و|او)?\s*[1-9](?!\d)[\s.\-_،,:/]*)*)([^]*)$/u.exec(t);
-  if (!m) return null;
+  if (!m) {
+    // «اسكندريه 2»: the same answer with the city first.
+    const tail = /^(\D{3,40}?)[\s.\-_،,:/]+(?:رقم\s*)?([1-9])$/u.exec(t), city = tail?.[1].trim();
+    return !tail || !city || city.split(/\s+/u).length > 4 || experienceDetail(city) || !customerPlace(city).place ? null
+      : { n: Number(tail[2]), field: { ...MENU_FIELDS[Number(tail[2]) - 1] }, alone: false, rest: city };
+  }
   const n = Number(m[1]), rest = m[3].trim();
   if (rest && !customerPlace(rest).place && !fieldOf(rest) && !anyWork(rest) && !homeWork(rest)) return null;
   return { n, field: { ...MENU_FIELDS[n - 1] }, alone: !rest, rest };

@@ -147,7 +147,7 @@ export async function commitTurn(db: Firestore, input: {
     if (offered && !offered.interviewQuestion && input.state.master?.hash === offered.hash && input.state.master.version === offered.version
       && (!input.state.master.offered || input.state.master.offered.sentAtMs <= offered.sentAtMs)) input.state.master.offered = offered;
     // Dispatch can finish while the engine holds its turn lease. Preserve proof for the same question.
-    for (const key of ['processingNotice', 'cardQuestion', 'editsNote'] as const) {
+    for (const key of ['processingNotice', 'cardQuestion'] as const) {
       const q = doc.state[key], next = input.state[key];
       if ((q?.sentAtMs ?? q?.firstSentAtMs) != null && next?.atMs === q!.atMs && next.inboundId === q!.inboundId && (next.index ?? 0) === (q!.index ?? 0)) input.state[key] = q;
     }
@@ -362,7 +362,7 @@ export async function commitTurn(db: Firestore, input: {
         const cancelled = kill?.killed || sanad.owner === 'human' && !flipped && !acknowledgement;
         tx.create(db.collection('sanad_outbox')
           .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {
-          convId: input.convId, transport: 'gateway', session: input.gateway!.session,
+          convId: input.convId, subjectId: doc.subjectId, transport: 'gateway', session: input.gateway!.session,
           gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId || reminder || input.digestDelayedId ? 'proactive' : 'reply',
           ...(input.digestId ? { digestId: input.digestId } : {}),
           ...(input.digestId && digest?.translationRecovery ? { translationRecovery: true } : {}),
@@ -399,7 +399,6 @@ export async function commitTurn(db: Firestore, input: {
       }
       if (patch['state.processingNotice']) input.state.processingNotice = patch['state.processingNotice'];
       if (patch['state.cardQuestion']) input.state.cardQuestion = patch['state.cardQuestion'];
-      if (patch['state.editsNote']) input.state.editsNote = patch['state.editsNote'];
       if (patch['state.jobSearch.menu'] && input.state.jobSearch) input.state.jobSearch.menu = patch['state.jobSearch.menu'];
       if (patch['state.onboarding.question'] && input.state.onboarding) input.state.onboarding.question = patch['state.onboarding.question'];
     });

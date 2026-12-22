@@ -158,7 +158,9 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     async answerQuestion({ question, step, customer, vacancyIds, track, returning }, { pool, dataClass }) {
       const [config, jobs] = await Promise.all([readPlans(), shownJobs(db, convId, vacancyIds)]);
       const facts = [...copy.SALES_FACTS, returning ? null : trialOfferAr(config, track), priceTextAr(config, track, returning)].filter((line): line is string => !!line)
-        .flatMap(line => line.split('\n')).map(line => line.replace(/^• /u, '').trim()).filter(Boolean);
+        .flatMap(line => line.split('\n')).map(line => line.replace(/^• /u, '').trim()).filter(Boolean)
+        // A first customer never hears the returning price from the model; «بكام» lists it.
+        .filter(line => returning || !/تجديد|عميل سابق/u.test(line));
       return answerCustomer({ providers: providersFor(pool, await freeLimits(pool)), env }, { question, step, customer, jobs, facts }, { dataClass });
     },
     async buildPreview(profile, { pool, remoteOnly }) {

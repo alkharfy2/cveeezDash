@@ -82,6 +82,13 @@ for (const text of ['عامل', 'شغل عامل', 'السباكه', 'مجاري
   assert.ok(outsideCurrentFields(text), text);
 }
 for (const text of ['انا حاصله ع معهد فني تجاري', 'معايا دبلوم فني', 'بدور على شغل', 'مبيعات في القاهرة', 'امن معلومات'].slice(0, 4)) assert.ok(!outsideCurrentFields(text), text);
+// Campaign 2026-12-23: the city first, a filler glued to the number, a misspelt «مدينة», and a licence next to a degree.
+assert.deepEqual([menuPick('اسكندريه 2')?.n, menuPick('القاهرة رقم 3')?.n, menuPick('طب5\nمحافظه المنوفيه')?.n, menuPick('طب 5')?.n], [2, 3, 5, 5]);
+for (const text of ['خبره 2', 'عندي خبره القاهره 3', 'عايز 3 فرص', 'مدينة 6 اكتوبر', 'موافق 1']) assert.equal(menuPick(text), null, text);
+assert.equal(searchChoices('القاهره مدنيه بدر').field, undefined); assert.equal(searchChoices('القاهره مدنيه بدر').place?.governorate, 'cairo');
+assert.equal(searchChoices('مهندسة مدنيه القاهره').field?.roleId, 'eng_civil');
+assert.ok(!outsideCurrentFields('دبلوم تجاره 35سنه مركز ديرمواس محافظة المنيا رخصه قياده 3')); assert.ok(outsideCurrentFields('رخصه قياده خاصه القاهره')); assert.ok(outsideCurrentFields('دبلوم صنايع سواق رخصه قياده'));
+assert.equal(searchChoices('انا عايزه ارد مثلا علي رسايل او ارد علي مكلمات').field?.track, 'customer_service');
 assert.ok(!outsideCurrentFields('عامل ايه'));
 for (const text of ['عايز شغل عامل في القاهرة', 'عامل في الجيزة']) assert.ok(outsideCurrentFields(text), text);
 for (const title of ['خدمة عملاء - الشغل مش من البيت', 'مبيعات مش عن بعد']) assert.ok(!isRemoteTitle(title), title);

@@ -35,17 +35,16 @@ export function questionReplyIsCurrent(question: QuestionDispatch | null | undef
       || (question?.priorRefs ?? []).includes(message.quotedRef));
 }
 
-type DispatchPatch = Partial<Record<'state.processingNotice' | 'state.cardQuestion' | 'state.editsNote' | 'state.onboarding.question'
+type DispatchPatch = Partial<Record<'state.processingNotice' | 'state.cardQuestion' | 'state.onboarding.question'
   | 'state.jobSearch.menu' | 'state.master.interview.question', QuestionDispatch>> & { 'state.master.offered'?: NonNullable<FunnelState['master']>['offered'] };
 
 /** Shared by actual sends, dry-run dispatch and committed simulator transcripts. */
 export function questionDispatchPatch(state: FunnelState, turnKey: string, index: number,
-  sentAtMs: number, messageRef?: string, text?: string, triggerAtMs?: number): DispatchPatch {
+  sentAtMs: number, messageRef?: string, text?: string, sameSubject = true): DispatchPatch {
   const patch: DispatchPatch = {};
   const master = state.master, i = master?.interview;
   for (const [path, question] of [
     ['state.processingNotice', state.processingNotice], ['state.cardQuestion', state.cardQuestion],
-    ['state.editsNote', state.editsNote],
     ['state.onboarding.question', state.onboarding?.question],
     ['state.jobSearch.menu', state.jobSearch?.menu],
     ['state.master.interview.question', i?.question],
@@ -56,7 +55,7 @@ export function questionDispatchPatch(state: FunnelState, turnKey: string, index
       patch[path] = { ...question, sentAtMs, ...(messageRef ? { messageRef } : {}) };
     } else if (question && text && asksTheSame(path, 'version' in question ? question.version : undefined, text)
       // A copy still on the wire while the customer erased everything proves nothing about who starts again after it.
-      && !(triggerAtMs != null && triggerAtMs <= (state.erasureRequestedAtMs ?? 0))) {
+      && sameSubject) {
       // Campaign 2026-12-22: two lists queued back to back; the first copy's delivery belonged to no pending question, so
       // «1», «موافق» and «1موافق» were each «before the notice» and brought the same question three more times.
       patch[path] = resentQuestion(question, { atMs: question.atMs, inboundId: null, sentAtMs, ...(messageRef ? { messageRef } : {}) });

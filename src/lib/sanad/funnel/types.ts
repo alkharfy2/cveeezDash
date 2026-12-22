@@ -341,8 +341,6 @@ export interface FunnelState {
   profile: ExtractedProfile | null;
   /** Customer data, bounded like card edit rounds; replayed only into the first extracted master. */
   profileCorrections?: string[];
-  /** The last «no more edits» line: what was typed before it arrived gets no second one. */
-  editsNote?: QuestionDispatch | null;
   masterEmployers?: string[];
   profileConfirmedAtMs: number | null;
   /** Exact demographics displayed on the latest card; absent on legacy cards. */

@@ -279,6 +279,13 @@ export function looksLikeJobPost(text: string): boolean {
   return Number(contact) + Number(phrase(text, jobPostWords)) + Number(classifyRole(text) !== null) >= 2;
 }
 
+/** «وظيفه لسيده … ترغب في العمل»: somebody describing the job they want, not a company's post. */
+export const seeksWork = (text: string): boolean =>
+  /(?:^| )(?:انا|ارغب|يرغب|ترغب|عايز|عايزه|عاوز|عاوزه|محتاج|محتاجه|بدور|ابحث|خبرتي|اشتغلت|عندي|معايا)(?: |$)/u.test(normalizeLoose(text));
+/** «انت ذكاء اصطناعي ولا انسان», «انا بكلم حد حقيقي؟». */
+export const asksIfBot = (text: string): boolean => text.trim().length < 80
+  && /(?:^| )(?:انت|انتي|انتو|انتوا|حضرتك|ده|دا|بكلم|بتكلم|بيرد)(?: \S+){0,4} (?:روبوت|ربوت|بوت|انسان|بني ادم|ذكا\S* \S*صطناعي\S*|(?:حد|شخص) (?:حقيقي|بجد))(?: |$)/u.test(normalizeLoose(text));
+
 const erasure = list('امسح بياناتي · امسح بيناتي · امسح بيناتى · امسح بيانتي · امسح بيانتى · امسح بيناتي كلها · مسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data · امسح البيانات بتاعتي · امسحوا البيانات · احذف البيانات · احذفوا البيانات · امسح الداتا · امسحوا الداتا · امسح كل حاجه عني');
 // These whole-command words are Sanad-only: on the sales line they are ambiguous.
 const sanadStopWords = [
@@ -336,7 +343,7 @@ export type RoutingIntent = 'job' | 'cv' | 'both' | 'no_cv' | 'price' | 'mixed';
 /** «بدوّرعلى شغل», «ببددوّر على شغل»: the ad's own text retyped with a lost space or a doubled letter. */
 const gluedJob = (text: string): boolean => /^[12]?(?:انا)?بدور(?:علي|ع)(?:شغل|وظيفه|عمل(?![اي]))/u.test(normalizeLoose(text).replace(/\s+/gu, '').replace(/(.)\1+/gu, '$1'));
 /** «مش محتاج منكم شغل»: the whole message turns a job down. */
-const refusesJob = (text: string): boolean => /^(?:لا |انا |شكرا )*(?:مش|مو) (?:محتاج|محتاجه|عايز|عايزه|عاوز|عاوزه)(?: \S+){0,2} (?:شغل|وظيفه)(?: (?:دلوقتي|خلاص|تاني))?$/u.test(normalizeLoose(text));
+export const refusesJob = (text: string): boolean => /^(?:لا |انا |شكرا )*(?:مش|مو) (?:محتاج|محتاجه|عايز|عايزه|عاوز|عاوزه)(?: \S+){0,2} (?:شغل|وظيفه)(?: (?:دلوقتي|خلاص|تاني))?$/u.test(normalizeLoose(text));
 export function routingIntent(text: string): RoutingIntent | null {
   text = text.replace(/^(\s*[12١٢۱۲])(?=\p{L})/u, '$1 '); // «1ابحث عن شغل»
   if (phrase(text, noCv)) return 'no_cv';

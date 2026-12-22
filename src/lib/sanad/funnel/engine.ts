@@ -92,8 +92,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const consumedFileIds = new Set<string>();
   /** The card answering this message is already in the queue: say nothing more. */
   let cardOnItsWay = false;
-  /** Typed before the last «no more edits» line reached them: that line is the reply. */
-  let alreadyAnswered = false, askedAi = false;
+  let askedAi = false;
   const onboardingQuestion = (step: Parameters<typeof onboarding.questionFor>[0]) => onboarding.questionFor(step,
     s.onboarding?.answers.currentEmployer !== undefined ? s.onboarding.answers.currentEmployer : s.profile?.currentEmployer);
   function finish(): StepResult {
@@ -116,7 +115,6 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       // A bare digit answers the fields menu only once a menu was delivered.
       if (s.stage === 'job_search' && r.text.includes(copy.JOB_FIELDS_MENU)) s.jobSearch = { ...s.jobSearch, menu: resent(s.jobSearch?.menu) };
-      if (r.text === copy.EDIT_NOTED || r.text === copy.EDITS_DONE) s.editsNote = question;
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = resent(s.cardQuestion);
       if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
         s.onboarding.question = question;
@@ -133,7 +131,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // staff, but a withdrawal must always be acknowledged (Phase E/K rule; emulator worker (9), funnel human-erasure).
       if (state.owner === 'human') {
         result.replies = result.replies.filter(r => r.kind === 'text' && (r.text === copy.STOPPED || r.text === copy.ERASED));
-      } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay && !alreadyAnswered) reply(stagePrompt());
+      } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay) reply(stagePrompt());
     }
     return result;
   }
@@ -320,13 +318,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function jobSearch(input: string, entering = false): Promise<void> {
     const agreed = entering ? null : grammar.leadingYes(input);
-    if (agreed && s.jobSearch?.offeredFor && processingReplyIsCurrent()) { s.unknownCount = 0; keepDraft(agreed.rest); await grantProcessing('موافق'); return; }
+    // The question on their screen last owns a bare digit: «1» after the consent notice is a yes, after the menu it is accounting.
+    const onScreen = (q: QuestionDispatch | null | undefined) => q?.sentAtMs ?? q?.firstSentAtMs ?? 0;
+    const consentLast = !!s.processingNotice && onScreen(s.processingNotice) >= onScreen(s.jobSearch?.menu);
+    if (agreed && s.jobSearch?.offeredFor && (consentLast || !/^\s*[1١۱]/u.test(input)) && processingReplyIsCurrent()) { s.unknownCount = 0; keepDraft(agreed.rest); await grantProcessing('موافق'); return; }
     const text = agreed ? agreed.rest : input;
     const js = s.jobSearch ?? {}, offered = !!js.offeredFor, value = normalizeLoose(text);
     const hello = entering && state.stage === 'new' ? copy.HELLO + '\n' : '';
-    const jobPost = grammar.looksLikeJobPost(text);
-    // The question asked last owns a bare digit: «1» after the consent notice is a yes, after the menu it is accounting.
-    const consentOpen = offered && !!s.processingNotice && s.processingNotice.atMs >= (js.menu?.atMs ?? 0);
+    const jobPost = grammar.looksLikeJobPost(text) && !grammar.seeksWork(text);
+    const consentOpen = offered && consentLast;
     const pick = entering || jobPost || !js.menu ? null : menuPick(text);
     const picked = pick && (!pick.alone || !!message && questionReplyIsCurrent(js.menu, message) && !(consentOpen && pick.n <= 2)) ? pick : null;
     if (!entering && ['كمل', 'نكمل', 'عايز اكمل', 'عاوز اكمل', 'كملي', 'اكمل'].includes(value)) { toConsent(); return; }
@@ -448,6 +448,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (m.kind !== 'text' && m.kind !== 'pdf' && m.kind !== 'image') return false;
     const choice = withMenu ? grammar.menuChoice(m.text) : null;
     const intent = choice === 1 ? 'job' : choice === 2 ? 'cv' : grammar.routingIntent(m.text);
+    if (intent === null && m.kind === 'text' && grammar.refusesJob(m.text)) { s.unknownCount = 0; reply(copy.JOB_SEARCH_DONE); return true; }
     if (intent === null) {
       if (m.kind !== 'text' || grammar.looksLikeJobPost(m.text)) return false;
       // After the first question a bare «مبيعات», «الجيزة» or «أي شغل» already answers it.
@@ -644,12 +645,6 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function processingReplyIsCurrent(): boolean {
     return !!message && questionReplyIsCurrent(s.processingNotice, message);
   }
-  /** Several messages typed before this answer arrived get it once. */
-  function editsDone(text: string): void {
-    const note = s.editsNote;
-    if (note && message && (note.sentAtMs != null ? message.atMs <= note.sentAtMs : now - note.atMs < FUNNEL_LIMITS.queuedCardMs)) { alreadyAnswered = true; return; }
-    reply(text);
-  }
   async function applyEdit(text: string): Promise<void> {
     if (!s.profile) return;
     if (!s.consent) { toConsent(); return; }
@@ -658,14 +653,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const saveCorrection = () => {
       // The newest years replace the older ones, and later notes give way before the edits the model already applied.
       const saved = [...(s.profileCorrections ?? []).filter(old => years === null || statedYears(old) === null), text.slice(0, FUNNEL_LIMITS.maxCorrectionChars)];
-      if (saved.length > FUNNEL_LIMITS.maxSavedCorrections) saved.splice(saved.findIndex((old, i) => i >= FUNNEL_LIMITS.maxEditRounds && statedYears(old) === null), 1);
+      if (saved.length > FUNNEL_LIMITS.maxSavedCorrections) {
+        const [firstNote] = saved.flatMap((old, i) => statedYears(old) === null ? [i] : []).slice(FUNNEL_LIMITS.maxEditRounds);
+        saved.splice(firstNote, 1);
+      }
       s.profileCorrections = saved;
     };
     if (years !== null) {
       s.profile = { ...s.profile, years }; saveCorrection(); s.profileConfirmedAtMs = null;
       showCard(); go('card'); event('card_edited'); return;
     }
-    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { saveCorrection(); editsDone(copy.EDIT_NOTED); go('card'); return; }
+    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { saveCorrection(); reply(copy.EDIT_NOTED); go('card'); return; }
     s.unknownCount = 0; s.editRounds += 1;
     const cardBefore = cardTextAr(s.profile), asked = s.cardQuestion;
     const r = await service('applyCorrection', () => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
@@ -1417,7 +1415,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, editsNote: null, fieldPick: false, heldInbound: null, outageRetry: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, fieldPick: false, heldInbound: null, outageRetry: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
@@ -1536,6 +1534,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (shortCommand && s.stage === 'job_search' && consentAsked && grammar.moreDetails(text)) {
       return say(copy.LIST_DETAILS + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
     }
+    if (grammar.asksIfBot(text)) return contextual(copy.BOT_ANSWER);
     if (shortCommand && grammar.privacyRequest(text, consentAsked)) return say(consentAsked ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS);
     if (shortCommand && (consentAsked || s.stage === 'refused') && grammar.analysisQuestion(text)) {
       return say(consentAsked ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS + '\n\n' + copy.REFUSED_HINT);
@@ -1798,7 +1797,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else if (m.kind === 'pdf' || m.kind === 'image') {
         const part = acceptFile(m); if (!part) break; queueFile(part);
         reply(copy.CONSENT_FILE_WAITING);
-      } else if (m.kind === 'voice') reply(copy.CONSENT_REASK);
+      } else if (m.kind === 'voice') reply(copy.VOICE_NEEDS_CONSENT);
       // Describing the experience here is not a misunderstanding: keep it and repeat the question.
       else if (m.kind === 'text' && (experienceDetail(m.text) || searchChoices(m.text).field)) { keepDraft(m.text); reply(copy.CONSENT_REASK); }
       else await unknown(copy.CONSENT_REASK);
@@ -1861,7 +1860,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const action = grammar.cardReply(text), correction = grammar.cardCorrection(text);
       if (action === 'confirm') await confirmCard();
       else if (action === 'edit') {
-        if (s.stage === 'card' && s.editRounds >= FUNNEL_LIMITS.maxEditRounds) editsDone(copy.EDITS_DONE);
+        if (s.stage === 'card' && s.editRounds >= FUNNEL_LIMITS.maxEditRounds) reply(copy.EDITS_DONE);
         else { reply(copy.EDIT_ASK); go('editing'); }
       } else if (grammar.isCourtesy(text)) s.unknownCount = 0;
       else if (s.stage === 'card' && text.length < 4) await unknown(copy.CARD_REASK);

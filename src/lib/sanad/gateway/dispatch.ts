@@ -1,7 +1,7 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { questionDispatchPatch } from '../funnel/question-dispatch';
 import { planListSent } from '../plans/store';
-import { ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, SUBSCRIBE_PROMPT, isSearchPrompt } from '../funnel/copy';
+import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, SUBSCRIBE_PROMPT, isSearchPrompt } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 import { gatewayErasureActive } from './ownership';
@@ -47,6 +47,8 @@ export interface SanadOutboxEntry extends PreviewDelivery {
   summaryId?: string;
   kitApplicationId?: string;
   id: string; convId: string; gatewayConversationId: string; session: string; kind: 'reply' | 'proactive';
+  /** Whose data this answers; a restart after an erasure is another subject. Absent on entries queued before 2026-12-23. */
+  subjectId?: string;
   text: string; ownerSeq: number; killGeneration?: number; createdAtMs: number; turnKey: string; index: number;
   document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
   triggerAtMs?: number; control?: 'stop' | 'erasure' | null;
@@ -80,7 +82,7 @@ export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): 
     minGapMs: number('minGapMs', 4000), proactivePerCustomerPerDay: number('proactivePerCustomerPerDay', 2, 2) };
 }
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
-const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU]);
+const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, EDIT_NOTED, EDITS_DONE]);
 export function outboxCairoDay(now: number): string { return cairoFormatter.format(new Date(now)); }
 const compare = (a: SanadOutboxEntry, b: SanadOutboxEntry) => a.createdAtMs - b.createdAtMs
   || a.turnKey.localeCompare(b.turnKey) || a.index - b.index || a.id.localeCompare(b.id);
@@ -144,10 +146,11 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       const dailyRef = current.reservationDay || (patch.status === 'dry_run' && countsProactiveTurn(entry)) ? dailyFor(entry, current.reservationDay) : null;
       const daily = dailyRef ? (await tx.get(dailyRef)).data() : null;
       const proofRef = db.collection('sanad_conversations').doc(entry.convId);
-      const proofState = patch.status === 'dry_run' && entry.kind === 'reply' ? (await tx.get(proofRef)).data()?.state : null;
+      const proofDoc = patch.status === 'dry_run' && entry.kind === 'reply' ? (await tx.get(proofRef)).data() : null, proofState = proofDoc?.state;
       if (patch.status === 'dry_run') await recordPreviewDelivery(db, tx, entry.id, entry, deps.now());
       if (proofState) {
-        const proof = questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text, entry.triggerAtMs);
+        const proof = questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text,
+          entry.subjectId !== undefined && entry.subjectId === proofDoc!.subjectId);
         if (Object.keys(proof).length) tx.update(proofRef, proof);
       }
       // Ambiguous sends retain their daily reservation: they may have reached the customer.
@@ -702,7 +705,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           }
           if (funnel?.state && (entry.kind === 'reply' || entry.masterReminderId)) {
             const proof = questionDispatchPatch(funnel.state, entry.turnKey, entry.index, deps.now(),
-              providerMessageId ? gatewayMessageRef(entry.session, providerMessageId, env) : undefined, entry.document ? undefined : entry.text, entry.triggerAtMs);
+              providerMessageId ? gatewayMessageRef(entry.session, providerMessageId, env) : undefined, entry.document ? undefined : entry.text,
+              entry.subjectId !== undefined && entry.subjectId === funnel.subjectId);
             if (Object.keys(proof).length) tx.update(funnelRef, proof);
           }
           tx.update(refFor(entry), { status: 'sent', providerMessageId, sentAtMs: deps.now(), lease: null, mirrorPending: true,

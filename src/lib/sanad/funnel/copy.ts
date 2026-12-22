@@ -181,10 +181,12 @@ export const FREE_EXPLAINED = 'الترشيحات الأولية وفحص الـ
 /** #122: «هدفع فلوس؟» hears the lowest real price too, so nobody meets it only at the end. */
 export const freeExplainedAr = (offer: string | null): string => offer ? `${FREE_EXPLAINED}\n${offer}.` : FREE_EXPLAINED;
 /** What the model may say about Sanad (sales-answer.ts). Every line is a promise the code or the staff keep; prices are added from the owner's plans. */
+export const BOT_ANSWER = 'أنا سند، برنامج بالذكاء الاصطناعي من CVeeez بيدوّر على شغل ويجهّز الـCV 🤖 ومعايا فريق حقيقي بيساعد لما يلزم.';
 export const SALES_FACTS: readonly string[] = [
   SERVICE_EXPLAINED,
   FREE_EXPLAINED,
   'سند مساعد الوظايف من CVeeez، شركة مصرية بتكتب الـCV وبتساعد الناس في التقديم على الشغل.',
+  'سند برنامج بالذكاء الاصطناعي مش إنسان، ووراه فريق من CVeeez بيراجع الدفع ويساعد لما يلزم.',
   'سند مش صاحب الشغل ومش مكتب توظيف. الوظايف نزلتها شركات، والتعيين والمرتب والمواعيد قرار الشركة. مفيش ضمان للتعيين.',
   'سند بيغطّي مصر بس، وأغلب الوظايف في القاهرة والجيزة، والشغل من البيت قليل.',
   'الاشتراك بيتدفع قبل ما نبدأ، لأنه مقابل البحث وتجهيز الـCV مش مقابل التعيين. مفيش دفع بعد الشغل.',

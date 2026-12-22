@@ -73,28 +73,41 @@ const tokensOf = (value: string): string[] => value.split(/[^\p{L}\p{N}]+/u).fil
 
 // A job, a company's call or a result stated as a fact.
 const PROMISE = /^[وف]?(?:هتشتغل|هتتوظف|هتتعين|هتتقبل|هتستلم|ه(?:ن)?(?:وظف|شغل|عين)|هيتصل|هيكلم|هتكلمك|هتتصل|هيتواصل|هتتواصل|هتقبض)/u;
-const PROMISED_JOB = /(?:^| )[وف]?(?:هتلاقي|هنلاقي|هلاقي|هنجيب|هجيب|هنوفر|هوفر)\S*(?: \S+)? (?:شغل|شغلانه|وظيفه)(?= |$)/u;
-const STARTS_WORK = /هتبدا\S* (?:ال)?(?:شغل|وظيفه)|(?:مرتب|راتب)\S* (?:ال)?(?:ثابت|كويس|عالي|حلو|ممتاز|مجزي|محترم)/u;
+const FINDS = /^[وف]?(?:هتلاقي|هنلاقي|هلاقي|هنجيب|هجيب|هنوفر|هوفر|هتبدا)/u, JOB = /^(?:ال|ب|لل)?(?:شغل|شغلانه|وظيفه)$/u;
+const PAY = /^(?:ال|ب)?(?:مرتب|راتب)/u, GOOD = /^(?:ال)?(?:ثابت|كويس|عالي|حلو|ممتاز|مجزي|محترم)/u;
 const GUARANTEE = /ضمن|ضمان|مضمون/u;
 // «مش», «مفيش», «منقدرش», «مابنضمنش». Never a bare «ما» («هتشتغل أول ما تشترك») nor «متقلقش»: both come with a promise.
-const NEGATION = /^[وف]?(?:مش|مفيش|محدش|بدون|ولا|لا|(?!معلش|مت)ما?\p{L}{2,}ش)$/u;
+const NEGATION = /^[وف]?(?:مش|مفيش|محدش|بدون|ولا|لا|(?!معلش|ما?ت)ما?\p{L}{2,}ش)$/u;
 /** The word itself, or one of the four before it in the same clause, says no. «و…» starts a new statement. */
 const negated = (tokens: string[], at: number): boolean => NEGATION.test(tokens[at]) || tokens[at - 1] === 'غير'
   || !/^و(?!لا$)/u.test(tokens[at]) && tokens.slice(Math.max(0, at - 4), at).some(token => NEGATION.test(token));
-/** «مش هتشتغل», «مفيش ضمان إنك هتشتغل»; not «مش محتاج خبرة هتشتغل», where the no belongs to something else. */
-const deniesOutcome = (tokens: string[], at: number): boolean => NEGATION.test(tokens[at - 1] ?? '')
-  || /^(?:ان|انك|انكم|اننا|انه|انها|اني)$/u.test(tokens[at - 1] ?? '') && negated(tokens, at);
+/** «مش هتشتغل», «مفيش ضمان إن الشركة هتكلمك»; not «مش محتاج خبرة هتشتغل», where the no belongs to something else. */
+function deniesOutcome(tokens: string[], at: number): boolean {
+  if (NEGATION.test(tokens[at - 1] ?? '')) return true;
+  return [at - 1, at - 2, at - 3].some(link => /^(?:ان|انك|انكم|اننا|انه|انها|اني)$/u.test(tokens[link] ?? '') && !/^شا/u.test(tokens[link + 1]) && negated(tokens, link));
+}
+function promises(tokens: string[]): boolean {
+  return tokens.some((token, at) => {
+    if (PROMISE.test(token) || FINDS.test(token) && !/^(?:تفاصيل|اسم|عنوان|بيانات)/u.test(tokens[at + 1] ?? '') && tokens.slice(at + 1, at + 4).some(next => JOB.test(next))) return !deniesOutcome(tokens, at);
+    if (PAY.test(token) && GOOD.test(tokens[at + 1] ?? '')) return !negated(tokens, at);
+    return token !== 'ضمن' && GUARANTEE.test(token) && !negated(tokens, at);
+  });
+}
 
-const WALLET = /انستاباي|instapay|فودافون|كاش(?!ير)|فيزا/giu;
+const WALLET = /انستا ?باي|insta ?pay|فودافون|كاش(?!ير)|فيزا|محفظ[هت]|تحويل بنكي|حساب بنكي/giu, PAYING = /حول|تحويل|ادفع|دفع|محفظ/u;
 const SECRET = /كلمه (?:ال)?(?:سر|مرور)|باسورد|password|رقم(?:ك)? (?:ال)?(?:بطاق|قومي|فيزا|كارت|حساب)|كود (?:ال)?(?:تحقق|تفعيل)|\botp\b/iu;
-const DOMAIN = /[a-z0-9][a-z0-9-]*\.[a-z]{2,}/giu;
-const TEAM_ONLY = /خصم|تقسيط|استرداد|استرجاع|(?:رجوع|رجع).*(?:فلوس|مبلغ)|(?:فلوس|مبلغ).*(?:رجوع|رجع)/u;
-const RETURNS = '[وف]?(?:ه|هي|هت|هن|بي|بن|بت)ت?رجع\\S*', MONEY_BACK = '(?:ال)?(?:فلوس|مبلغ)\\S*';
-const TEAM_PROMISE = new RegExp(`(?:^| )(?:${RETURNS} (?:\\S+ ){0,2}${MONEY_BACK}|${MONEY_BACK} (?:\\S+ ){0,2}${RETURNS})|(?:عمل|دي|دوك|ديك)\\S* (?:\\S+ )?خصم|(?:فيه|في|ليك|ليكي|عندنا) (?:\\S+ )?خصم`, 'u');
+const DOMAIN = /[a-z0-9][a-z0-9-]*\.[a-z]{2,}|[\p{L}\d-]+\.(?:مصر|موقع|شبكه|السعوديه)(?!\p{L})/giu;
+// Refunds, discounts and instalments: only «ask the team», in words that decide nothing.
+const RETURNS = String.raw`[وف]?(?:ه|هي|هت|هن|بي|بن|بت|ن|ي|ت)ت?رجع\S*`, PAID = String.raw`(?:ال|ب)?(?:فلوس|مبلغ|تمن|قيمه|حقك|جنيه|اشتراك)\S*`;
+const MONEY_BACK = new RegExp(String.raw`(?:^| )(?:${RETURNS} (?:\S+ ){0,2}${PAID}|${PAID} (?:\S+ ){0,2}${RETURNS})(?= |$)`, 'u');
+const TEAM_ONLY = /خصم|تقسيط|استرداد|استرجاع|رجوع (?:ال)?(?:فلوس|مبلغ)/u;
+const ASKS_TEAM = /(?:عند|مع|قرار|راي|اختصاص|مس\S{1,3}ليه|صلاحيات|اسال|تسال|كلم|يرجع ل) ?(?:ال)?فريق|للفريق|فريق (?:\S+ ){0,3}\S*(?:رد|فيد|قول|بلغ|حدد|قرر|وضح|جاوب|راجع|شوف|ساعد)|(?:رد|فيد|قول|بلغ|حدد|قرر|وضح|جاوب)\S* (?:\S+ ){0,3}(?:ال)?فريق/u;
+const DECIDES = /وافق|(?:^| )(?:متاح|موجود|هياخد|هتاخد|تاخد)|(?:عمل|دي|دوك|ديك)\S* (?:\S+ )?خصم|(?:فيه|في|ليك|ليكي|عندنا) (?:\S+ )?خصم|خصم \S*(?:ليك|عشانك)/u;
 const FREE = /^[وف]?(?:ال|ب|ل)?(?:مجان|ببلاش)/u;
-const REALLY_FREE = /ترشيح|معاين|فحص|فرص|وظايف|وظائف|خطوه|مراجع|كمان|زياده|اضافي|مواهب/u;
+const REALLY_FREE = /ترشيح|معاين|فحص|فرص|وظايف|وظائف|خطوه|مراجع|مواهب|(?:اسبوع|بنمد|هنمد|بيتمد|نمد)/u;
+const PAID_THING = /(?:^| )[وف]?(?:ال)?(?:اشتراك|خدمه|متابعه|تجهيز)\S* (?:(?!و)\S+ ){0,2}(?:مجان|ببلاش)/u;
 
-const WEEK = /اسبوع|تجرب/u, MONTH = /شهر|^30$|^يوم$/u, RENEWAL = /تجديد|جدد|سابق|قبل كده/u;
+const WEEK = /اسبوع|تجرب/u, MONTH = /شهر/u, RENEWAL = /تجديد|جدد|سابق|قبل كده/u, UNIT = /^(?:يوم|ايام|وظايف|وظيف|وظائف|سنين|سنه|فرص|ترشيح|مناسب|ساع|شهور|اسابيع|صفح|صور)/u;
 const MONEY = /(\S+) ?(?:جنيه|جنيها|ج\.م|egp)/giu;
 /** Every number is known, yet «الأسبوع بـ900» or «250 في الشهر» is still a wrong price: each price keeps its own period. */
 function misprices(sentence: string, facts: readonly string[]): boolean {
@@ -106,16 +119,23 @@ function misprices(sentence: string, facts: readonly string[]): boolean {
   // «الشهر بـ30 جنيه» reuses a known number, «بعشرة جنيه» has none: money is only ever one of the owner's prices.
   if ([...sentence.matchAll(MONEY)].some(([, amount]) => !prices.has(/\d+$/u.exec(amount)?.[0] ?? ''))) return true;
   const tokens = tokensOf(sentence), used = new Set<number>();
-  const period = (at: number) => WEEK.test(tokens[at] ?? '') ? 'week' : MONTH.test(tokens[at] ?? '') ? 'month' : null;
+  const period = (at: number): string | null => {
+    const token = tokens[at] ?? '';
+    if (/^\d+$/u.test(token) && /^(?:يوم|ايام)/u.test(tokens[at + 1] ?? '')) return token === '7' ? 'week' : token === '30' ? 'month' : 'other';
+    return WEEK.test(token) ? 'week' : MONTH.test(token) ? 'month' : null;
+  };
+  // «900 جنيه في الشهر», «250 للأسبوع»: a period tied to the price by its own words beats one that only stands before it.
+  const tied = (at: number) => period(at) !== null && (/^(?:في|ف|لمده|كل|عن)$/u.test(tokens[at - 1] ?? '') || /^(?:لل|بال)/u.test(tokens[at]));
   return tokens.some((token, at) => {
     const amount = /\d+/u.exec(token)?.[0];
     if (!amount) return false;
-    if (!prices.has(amount)) return /^[وف]?ب\d/u.test(token) && !/^[\p{L}]/u.test(tokens[at + 1] ?? '');
+    if (!prices.has(amount)) return /^[وف]?ب\d/u.test(token) && !UNIT.test(tokens[at + 1] ?? '');
     if (!priced.week.has(amount) && !priced.month.has(amount) && !RENEWAL.test(sentence)) return true;
-    const near = [at - 1, at - 2, at + 1, at + 2, at + 3, at + 4].find(index => !used.has(index) && period(index) !== null);
+    const free = (index: number) => !used.has(index) && period(index) !== null;
+    const near = [at - 1].find(free) ?? [at + 1, at + 2, at + 3].find(index => free(index) && tied(index)) ?? [at - 2, at + 1, at + 2, at + 3, at + 4].find(free);
     if (near === undefined) return false;
     used.add(near);
-    return period(near) === 'week' ? !priced.week.has(amount) : !priced.month.has(amount) && !priced.renewal.has(amount);
+    return period(near) === 'week' ? !priced.week.has(amount) : period(near) !== 'month' || !priced.month.has(amount) && !priced.renewal.has(amount);
   });
 }
 
@@ -128,16 +148,16 @@ export function safeAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' | 
   if (numbers(text).some(n => !known.has(n))) return null;
   const jobs = fold(input.jobs.join(' ')).toLowerCase();
   // An address the model made up or a secret nobody here asks for; «Node.js» is a job title.
-  if (SECRET.test(fold(text)) || (text.match(DOMAIN) ?? []).some(name => !jobs.includes(name.toLowerCase()))) return null;
+  if (SECRET.test(fold(text)) || (fold(text).match(DOMAIN) ?? []).some(name => !jobs.includes(name.toLowerCase()))) return null;
   for (const sentence of fold(text).split(/[.!؟?\n]/u)) {
-    // The payment method is the code's own message; refunds and discounts are the team's answer, never a policy worded here.
-    if ((sentence.match(WALLET) ?? []).some(name => !jobs.includes(name.toLowerCase())) || TEAM_ONLY.test(sentence) && (!/الفريق/u.test(sentence) || TEAM_PROMISE.test(sentence))) return null;
+    // The payment method is the code's own message; an employer called «فودافون» is only a name.
+    if ((sentence.match(WALLET) ?? []).some(name => PAYING.test(sentence) || !jobs.includes(name.toLowerCase()))) return null;
+    if (MONEY_BACK.test(sentence) || TEAM_ONLY.test(sentence) && (!ASKS_TEAM.test(sentence) || DECIDES.test(sentence))) return null;
     if (misprices(sentence, input.facts)) return null;
     for (const clause of sentence.split(/[،,؛;:]| (?:بس|لكن) /u)) {
       const tokens = tokensOf(clause);
-      if (tokens.some((token, at) => PROMISE.test(token) && !deniesOutcome(tokens, at) || token !== 'ضمن' && GUARANTEE.test(token) && !negated(tokens, at))) return null;
-      if ((PROMISED_JOB.test(clause) || STARTS_WORK.test(clause)) && !tokens.some(token => NEGATION.test(token))) return null;
-      if (tokens.some((token, at) => FREE.test(token) && !negated(tokens, at)) && !REALLY_FREE.test(clause)) return null;
+      if (promises(tokens)) return null;
+      if (tokens.some((token, at) => FREE.test(token) && !negated(tokens, at)) && (!REALLY_FREE.test(clause) || PAID_THING.test(clause))) return null;
       if (/(?:^| )7(?: |$)/u.test(clause) && /كل يوم|يوميا|في اليوم/u.test(clause)) return null;
     }
   }

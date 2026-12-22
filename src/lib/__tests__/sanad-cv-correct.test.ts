@@ -124,9 +124,18 @@ async function main() {
     if (input.includes('010')) assert.equal(result.master.clauses.find(c => c.id === result.master.sections.contact.phone)?.text, '01012345678');
   }
   // Codex review 2026-12-22: a number the customer turns down was written over the right one.
-  for (const denied of ['ده مش رقمي 01112345679', '01112345679 غلط', '01112345679 ده مش رقمي']) {
-    const result = await applyMasterCorrection({ providers: [fakeProvider({ ops: [] })], readFile: async () => null }, master, denied, { dataClass: 'customer' });
-    assert.ok(!JSON.stringify(result.ok ? result.master.clauses : []).includes('01112345679'), denied);
+  // … and the model suggesting the same value does not bring it back.
+  for (const [kind, value, says] of [['phone', '01112345679', ['ده مش رقمي 01112345679', '01112345679 غلط', '01112345679 ده مش رقمي', '01112345679 مش الرقم بتاعي']],
+    ['email', 'old@example.com', ['old@example.com مش الإيميل بتاعي', 'ده مش الإيميل بتاعي old@example.com']]] as const) {
+    const clauseId = master.sections.contact[kind]!;
+    for (const denied of says) for (const ops of [[], [{ op: 'replace', clauseId, text: value }]] as CorrectionOp[][]) {
+      const result = await applyMasterCorrection({ providers: [fakeProvider({ ops })], readFile: async () => null }, master, denied, { dataClass: 'customer' });
+      assert.ok(!JSON.stringify(result.ok ? result.master.clauses : []).includes(value), denied);
+    }
+  }
+  for (const [kind, value, says] of [['phone', '01112345679', 'رقمي الجديد 01112345679 مش رقمي القديم'], ['email', 'new@example.com', 'إيميلي الجديد new@example.com مش إيميلي القديم']] as const) {
+    const given = await applyMasterCorrection({ providers: [fakeProvider({ ops: [] })], readFile: async () => null }, master, says, { dataClass: 'customer' });
+    assert(given.ok, says); assert.equal(given.master.clauses.find(c => c.id === given.master.sections.contact[kind])?.text, value);
   }
   { const right = await applyMasterCorrection({ providers: [fakeProvider({ ops: [] })], readFile: async () => null }, master, 'رقمي مش ده، رقمي 01112345679', { dataClass: 'customer' });
     assert(right.ok); assert.equal(right.master.clauses.find(c => c.id === right.master.sections.contact.phone)?.text, '01112345679'); }
