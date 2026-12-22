@@ -4,6 +4,7 @@ import { isAiNightWindow } from '../whatsapp/ai-policy';
 import { getWhatsAppSettings } from '../whatsapp/settings';
 import { sanadOutreachHoldUntil } from './outreach-hold';
 import { replyHealthUntil } from './waha-timelock';
+import { sanadReplyLimit } from './sanad-reply-limit';
 /**
  * GATEWAY AUTO-SEND — letting the AI reply by itself on WAHA (moderators' personal numbers).
  *
@@ -144,7 +145,7 @@ export function decideSendSlot(
 
     if (kind === 'sanad_reply') {
       const replies = day.sanad_replyCount ?? 0;
-      const cap = Math.min(params.dailyCap, 300);
+      const cap = Math.min(params.dailyCap, sanadReplyLimit(params.session));
       if (replies >= cap) return deny(`sanad_reply_cap_reached_${replies}/${cap}`);
     } else {
       const count = day.count ?? 0;

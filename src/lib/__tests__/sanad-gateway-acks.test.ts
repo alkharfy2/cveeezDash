@@ -41,6 +41,12 @@ async function main() {
   assert.equal(isSessionInflight('never-seen', 100_000), false);
   assert.deepEqual(resolveGatewaySendConfig({ replyDailyCap: 999, proactiveSubCap: 99, minGapMs: -1, proactivePerCustomerPerDay: 'bad' }),
     { replyDailyCap: 300, proactiveSubCap: 30, minGapMs: 4000, proactivePerCustomerPerDay: 2 });
+  const line99 = 'gw_cveeez_9b887060';
+  assert.deepEqual(resolveGatewaySendConfig({}, line99), { ...resolveGatewaySendConfig(), replyDailyCap: 600 });
+  assert.equal(resolveGatewaySendConfig({ replyDailyCap: 999 }, line99).replyDailyCap, 600);
+  assert.equal(resolveGatewaySendConfig({ replyDailyCap: 0 }, line99).replyDailyCap, 0);
+  assert.equal(resolveGatewaySendConfig({ replyDailyCap: 'bad' }, line99).replyDailyCap, 300);
+  assert.equal(resolveGatewaySendConfig({}, '99').replyDailyCap, 300);
   assert.equal(outboxCairoDay(Date.parse('2026-11-22T22:30:00Z')), '2026-11-23');
   // A fake document proves fresh reads never consume or populate getSanadRuntime's cache.
   let reads = 0, killed = false;

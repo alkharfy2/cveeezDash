@@ -64,10 +64,22 @@ test('Sanad reply neither reads nor writes total count or proactive count', () =
   assert.deepEqual(decision.patch, { session: base.session, sanad_replyCount: 3, lastSendAt: NOW, updatedAt: NOW });
   assert.equal(Object.hasOwn(decision.patch!, 'count'), false);
 });
-test('reply throttle respects requested cap and maximum 300, before pacing', () => {
+test('default reply throttle respects requested cap and maximum 300, before pacing', () => {
   denied('sanad_reply_cap_reached_5/5', { sanad_replyCount: 5, lastSendAt: NOW }, { kind: 'sanad_reply', dailyCap: 5, minGapMs: 1000 });
   denied('sanad_reply_cap_reached_300/300', { sanad_replyCount: 300 }, { kind: 'sanad_reply', dailyCap: 1000 });
   assert.equal(decide({ count: 80, sanad_replyCount: 299 }, { kind: 'sanad_reply', dailyCap: 1000 }).patch?.sanad_replyCount, 300);
+});
+test('line 99 can reserve replies 301 through 600 only, with normal pacing and halts', () => {
+  const args = { session: 'gw_cveeez_9b887060', kind: 'sanad_reply', dailyCap: 900 } as const;
+  for (const n of [300, 599]) {
+    assert.equal(decide({ sanad_replyCount: n }, args).patch?.sanad_replyCount, n + 1);
+  }
+  denied('sanad_reply_cap_reached_600/600', { sanad_replyCount: 600 }, args);
+  denied('sanad_reply_cap_reached_300/300', { sanad_replyCount: 300 }, { ...args, session: '99' });
+  denied('sanad_reply_cap_reached_200/200', { sanad_replyCount: 200 }, { ...args, dailyCap: 200 });
+  denied('number_min_gap', { sanad_replyCount: 300, lastSendAt: NOW }, { ...args, minGapMs: 4000 });
+  denied('number_halted_after_failures', { sanad_replyCount: 300 }, args, { haltedUntilMs: NOW + 1 });
+  for (const kind of automated) denied('daily_cap_reached_80/80', { count: 80 }, { ...args, kind });
 });
 test('automated sends ignore an exhausted reply throttle', () => {
   for (const kind of automated) assert.equal(decide({ sanad_replyCount: 300 }, { kind }).allowed, true);

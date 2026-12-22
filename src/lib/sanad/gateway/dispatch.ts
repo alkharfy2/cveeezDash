@@ -5,6 +5,7 @@ import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-c
 import { gatewayErasureActive } from './ownership';
 import { erasureActive } from '../funnel/erasure';
 import { reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
+import { sanadReplyLimit } from '@/lib/gateway/sanad-reply-limit';
 import { randomUUID } from 'node:crypto';
 import { FieldValue, Timestamp, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
 import { liveDeliveryEnabled, type SanadRuntime } from '../config';
@@ -68,10 +69,11 @@ export interface DispatchDeps extends Pick<OpsAlertDeps, 'alertOwner' | 'adminId
 }
 export interface DispatchOptions { gatewayConversationId?: string; limit?: number; budgetMs?: number }
 interface GatewaySendConfig { replyDailyCap: number; proactiveSubCap: number; minGapMs: number; proactivePerCustomerPerDay: number }
-export function resolveGatewaySendConfig(doc: DocumentData = {}): GatewaySendConfig {
+export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): GatewaySendConfig {
   const number = (key: string, fallback: number, max = Number.MAX_SAFE_INTEGER) =>
     typeof doc[key] === 'number' && Number.isSafeInteger(doc[key]) && doc[key] >= 0 ? Math.min(doc[key], max) : fallback;
-  return { replyDailyCap: number('replyDailyCap', 300, 300), proactiveSubCap: number('proactiveSubCap', 30, 30),
+  const limit = sanadReplyLimit(session);
+  return { replyDailyCap: number('replyDailyCap', doc.replyDailyCap === undefined ? limit : 300, limit), proactiveSubCap: number('proactiveSubCap', 30, 30),
     minGapMs: number('minGapMs', 4000), proactivePerCustomerPerDay: number('proactivePerCustomerPerDay', 2, 2) };
 }
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -102,8 +104,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
   const refFor = (entry: SanadOutboxEntry) => collection.doc(entry.id);
   const gatewayFor = (entry: SanadOutboxEntry) => db.collection('gateway_conversations').doc(entry.gatewayConversationId);
   const dailyFor = (entry: SanadOutboxEntry, day = outboxCairoDay(deps.now())) => db.collection('sanad_outbox_daily').doc(`${entry.convId}_${day}`);
-  let config = resolveGatewaySendConfig();
-  try { config = resolveGatewaySendConfig((await db.doc('sanad_config/gateway').get()).data()); }
+  let configDoc: DocumentData = { replyDailyCap: 300 };
+  try { configDoc = (await db.doc('sanad_config/gateway').get()).data() ?? {}; }
   catch { sanadLog.error('gateway-dispatch', 'gateway config unreadable; using safe defaults'); }
 
   // Every transition of a claimed entry is conditional on the exact lease owner.
@@ -220,6 +222,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
     for (const entry of entries) {
       if (stopRun || !withinBudget() || processed >= (opts.limit ?? 50)) return counts;
       if (stoppedSessions.has(entry.session) && entry.kind === 'proactive') continue;
+      const config = resolveGatewaySendConfig(configDoc, entry.session);
       // Retry only the min-gap hold, always starting again from a queued lease and fresh gates.
       for (;;) {
         if (!withinBudget()) return counts;
