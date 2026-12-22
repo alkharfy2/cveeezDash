@@ -62,6 +62,13 @@ for (const [text, want] of [['المبيعات ميت غمر دقهليه', 'dak
   assert.equal(gov(text), want, text);
 }
 assert.equal(searchChoices('محتاج شغل في السعودية').abroad, true);
+// Campaign Dec 22: past work abroad is experience, not a wish to travel.
+for (const text of ['عندي خبره في الزراعه علشان انا كنت مهندس زراعي في السعوديه', 'كنت شغال محاسب في دبي ٣ سنين'])
+  assert.equal(searchChoices(text).abroad, undefined, text);
+for (const text of ['كنت محاسب في دبي وعايز ارجع', 'بدوّر على شغل في الرياض وعندي خبره']) assert.equal(searchChoices(text).abroad, true, text);
+for (const text of ['أي محافظة', 'اي محافظه', 'ايوه عادي في القاهرهوالجيزه'])
+  assert.deepEqual(searchChoices(text).place, { governorate: null, metro: 'greater_cairo' }, text);
+assert.equal(searchChoices('افضل في الواحات').place?.governorate, 'new_valley');
 const track = (text: string) => searchChoices(text).field?.track ?? null;
 for (const [text, want] of [['كول سنتر عربي من التجمع', 'customer_service'], ['شغل مثلا ارد على رسايل', 'customer_service'], ['مدخل بيانات من المنيب جيزه', 'hr_admin'],
   ['خبرة في الحسابات من الجيزة', 'accounting'], ['مسؤل صرف فى مخازن الجيزه', 'supply_chain'], ['انا كونت كريتور ومدوريتور', 'customer_service'], ['موظف اداري', 'hr_admin'],

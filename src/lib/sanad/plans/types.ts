@@ -4,6 +4,9 @@ export type { SanadTrack };
 export interface SanadPlan {
   id: string; track: SanadTrack; labelAr: string; priceEgp: number | null;
   durationDays: number; returning: boolean; active: boolean;
+  /** DECISIONS #122: a one-time trial for a customer with no paid Sanad period yet. Its days start with the first job
+   * list, and it promises `jobs` listed jobs or up to `maxExtensions` free extensions. */
+  trial?: { jobs: number; maxExtensions: number };
 }
 export interface FreePreviewLimits {
   maxExtractionAttempts: number; maxReplacementUploads: number;
@@ -23,7 +26,7 @@ export interface SanadPlansConfig {
     maxExtensions: number };
   updatedBy: string | null; updatedAtMs: number | null;
 }
-export type GuaranteeType = 'email_sends' | 'kits_or_sends';
+export type GuaranteeType = 'email_sends' | 'kits_or_sends' | 'listed_jobs';
 export function guaranteeTypeFor(track: SanadTrack): GuaranteeType {
   return track === 'engineering' ? 'email_sends' : 'kits_or_sends';
 }
@@ -66,7 +69,11 @@ export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
 export interface Period {
   activationId: string | null; planId: string | null; priceEgp: number | null; startMs: number; endMs: number;
   kind: 'new' | 'renewal' | 'extension_guarantee' | 'extension_manual' | 'guarantee2'; by: string; reasonAr?: string;
-  guarantee: { type: GuaranteeType; target: number; count: number; approvedSends: number; interviewReported: boolean } | null;
+  guarantee: { type: GuaranteeType; target: number; count: number; approvedSends: number; interviewReported: boolean;
+    /** Trial only: overrides the config's cap for this period. */
+    maxExtensions?: number } | null;
+  /** Trial only: the days this period gets from the first job list; endMs is provisional until it is sent. */
+  daysFromFirstList?: number;
   /** Staff ended the subscription before endMs; endMs stays as the contractual date for audit. */
   endedAtMs?: number;
 }

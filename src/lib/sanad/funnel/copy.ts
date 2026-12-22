@@ -157,6 +157,10 @@ export const SUBSCRIBE_PROMPT = 'لو حابب تعرف طريقة الدفع، 
 export const PITCH = PITCH_FIRST_SENTENCE + '\nللسعر ابعت «بكام». تحب تشترك؟ ابعت «اشترك».';
 export const SERVICE_EXPLAINED = PITCH_FIRST_SENTENCE + '\nبإذنك وبعد ربط Gmail بقدّم بالإيميل. لو التقديم على موقع، ببعتلك الملف واللينك عشان تقدّم بنفسك.';
 export const HOW_IT_WORKS = SERVICE_EXPLAINED + '\n' + SUBSCRIBE_PROMPT;
+/** #122: with a trial on sale the offer itself says the price; `offer` is «جرّب أسبوع بـ250 جنيه» from the owner's plans. */
+export const pitchAr = (offer: string | null): string => offer
+  ? `${offer} 👌\nهجهّزلك CV احترافي، وأدوّرلك كل يوم عمل، وأجهّز CV لكل وظيفة تختارها.\nتحب تبدأ؟ ابعت «اشترك». ولباقي الأسعار ابعت «بكام».` : PITCH;
+export const howItWorksAr = (offer: string | null): string => offer ? `${SERVICE_EXPLAINED}\n${offer}.\n${SUBSCRIBE_PROMPT}` : HOW_IT_WORKS;
 export const NO_MATCH_NEXT = 'لو حابب تعرف إزاي بندوّر على فرص جديدة، ابعت «إزاي».';
 export const FREE_EXPLAINED = 'الترشيحات الأولية وفحص الـCV لأول مرة مجانًا. المتابعة اليومية وتجهيز CV لكل وظيفة باشتراك اختياري.';
 export const PAYWALL_MENU = 'اكتب «بكام» للسعر، «إزاي» لشرح الخدمة، أو «اشترك» لطريقة الدفع.';
@@ -187,6 +191,7 @@ export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من 
 export const CONFIRM_STOP = 'تحب نوقف رسايل سند خالص؟ ابعت 1 لو أيوه';
 export const CONFIRM_ERASURE = 'تحب نمسح كل بياناتك عندنا؟ ابعت 1 لو أيوه';
 export const ACTIVATED = 'تم تفعيل اشتراكك في سند ✅ هسألك كام سؤال صغيرين عشان أدوّرلك صح.';
+export const ACTIVATED_TRIAL = ACTIVATED + '\nوقت التجربة بيبدأ من أول قايمة وظايف توصلك، مش من دلوقتي.';
 export const ONBOARDING_REASK_PREFIX = 'معلش مفهمتش 🙏 ';
 // Review round 2, S2#15: more than 20 exclusions is refused, never cut; the question follows (resume point).
 export const ONBOARDING_EXCLUDED_TOO_MANY = 'دي أكتر من 20 شركة 🙏 أقدر أحفظ لحد 20 بس، فابعت أهم 20 شركة مش عايزني أقدّم فيها عشان مفيش اسم يضيع.\n\n';

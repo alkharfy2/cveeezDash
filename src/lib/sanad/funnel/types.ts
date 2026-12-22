@@ -54,6 +54,8 @@ export const FUNNEL_LIMITS = {
   masterDeliveryResends: 2,
   /** Audit Dec 21: a pending STOP/erasure confirmation expires (a «1» days later must not erase). */
   controlConfirmTtlMs: 24 * 3_600_000,
+  /** How long a card shown but not marked sent counts as still on its way. */
+  queuedCardMs: 5 * 60_000,
   previewItems: 3,
   /** Unknown replies in one stage before the conversation is handed to a human (E3: "can't classify"). */
   unknownBeforeHandoff: 2,
@@ -364,7 +366,7 @@ export type FunnelInput =
       /** Contextual objection already fenced at gateway intake, even if the worker has since advanced. */
       searchWithdrawal?: boolean }
   /** G1 «تفعيل سند» (in Phase F: the simulator's staff button). Idempotent on `activationId`. */
-  | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null }
+  | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null; startsWithFirstList?: boolean }
   | { kind: 'expired'; atMs: number }
   /** «رجّع لسند»: a moderator gives the conversation back. */
   | { kind: 'returned_to_sanad'; by: string; atMs: number; automatic?: boolean; gatewaySeq?: number;
@@ -543,9 +545,12 @@ export interface FunnelServices {
   /** Checks the claim before building a reply; commit/delivery owns consumption. */
   markPreviewUsed(result: { status: 'shown' | 'none'; vacancyIds: string[] }): Promise<void>;
   /** Active priced plans for the customer's track (both tracks when unknown). */
-  priceTextAr(track: SanadTrack | null): Promise<string | null>;
+  /** `subscribedBefore` leaves the one-time trial out. */
+  priceTextAr(track: SanadTrack | null, subscribedBefore?: boolean): Promise<string | null>;
+  /** «جرّب أسبوع بـ250 جنيه» when a trial is on sale for the track (every track when unknown), else null. */
+  trialOfferAr?(track: SanadTrack | null): Promise<string | null>;
   /** Full track prices + owner instructions + receipt request, or null for the legacy staff flow. */
-  paymentInstructionsAr?(track: SanadTrack | null): Promise<string | null>;
+  paymentInstructionsAr?(track: SanadTrack | null, subscribedBefore?: boolean): Promise<string | null>;
   /** Is a moderator on shift now (decides the handoff line, E3)? */
   moderatorActive(): Promise<boolean>;
   /** Opaque, stable id for the match profile (no '|'). */

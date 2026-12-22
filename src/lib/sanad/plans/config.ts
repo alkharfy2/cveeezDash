@@ -23,7 +23,8 @@ const schema = z.object({
   plans: z.array(z.object({ id: z.string().regex(/^sanad_[a-z0-9_]{1,40}$/),
     track: z.enum(SANAD_TRACK_IDS), labelAr: z.string().trim().min(1).max(60),
     priceEgp: integer(1, 100000).nullable(), durationDays: integer(1, 90), returning: z.boolean(), active: z.boolean(),
-  })).min(1).max(40).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
+    trial: z.object({ jobs: integer(1, 100), maxExtensions: integer(0, 10) }).optional(),
+  }).refine(p => !(p.trial && p.returning), 'a trial cannot be a returning plan')).min(1).max(40).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
   seats: tracks(integer(0, 10000).nullable(), DEFAULT_SANAD_PLANS.seats),
   guarantee: z.object({ target: tracks(integer(1, 500), DEFAULT_SANAD_PLANS.guarantee.target), extendStepDays: integer(1, 30), guarantee2ApprovedSends: integer(1, 500),
     // Defaulted so plans documents stored before the B1 cap existed stay valid and gain the cap.
@@ -114,28 +115,46 @@ export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: 
     return { ok: true, config: after };
   });
 }
-export function priceTextAr(config: SanadPlansConfig, track: SanadTrack | null): string | null {
-  const plans = config.plans.filter(p => p.active && p.priceEgp !== null && (track === null || p.track === track))
-    .sort((a, b) => Number(a.returning) - Number(b.returning));
+const sellable = (config: SanadPlansConfig, track: SanadTrack | null, subscribedBefore: boolean) => config.plans.filter(p =>
+  p.active && p.priceEgp !== null && (track === null || p.track === track) && !(p.trial && subscribedBefore));
+const daysAr = (days: number) => days === 7 ? 'أسبوع' : days > 2 && days < 11 ? `${days} أيام` : `${days} يوم`;
+/** The trial line of the offer («جرّب أسبوع بـ250 جنيه»), or null when none is sold — or its terms differ by track. */
+export function trialOfferAr(config: SanadPlansConfig, track: SanadTrack | null): string | null {
+  const trials = sellable(config, track, false).filter(p => p.trial);
+  const offers = new Set(trials.map(p => `جرّب ${daysAr(p.durationDays)} بـ${p.priceEgp} جنيه`));
+  return offers.size === 1 ? [...offers][0] : null;
+}
+function trialTermsAr(plans: SanadPlansConfig['plans'], extendDays: number): string | null {
+  const terms = new Set(plans.flatMap(p => p.trial ? [`${daysAr(p.durationDays)} التجربة بيبدأ من أول قايمة وظايف توصلك.`
+    + (p.trial.maxExtensions ? ` ولو بعتنالك فيه أقل من ${p.trial.jobs} وظايف مناسبة، بنمدّه ${daysAr(extendDays)} كمان مجانًا.` : '')] : []));
+  return terms.size === 1 ? [...terms][0] : null;
+}
+export function priceTextAr(config: SanadPlansConfig, track: SanadTrack | null, subscribedBefore = false): string | null {
+  const plans = sellable(config, track, subscribedBefore)
+    .sort((a, b) => Number(a.returning) - Number(b.returning) || Number(!a.trial) - Number(!b.trial));
   // When no field is known, combine identical standard offers. Preserve custom terms verbatim.
   const groups = new Map<string, { labels: string[]; terms: string }>();
   for (const p of plans) {
     const duration = `${p.durationDays} يوم`;
-    const suffix = p.returning ? ' – تجديد أو عميل سابق' : ' – ' + duration;
+    const suffix = p.returning ? ' – تجديد أو عميل سابق' : p.trial ? ` – ${daysAr(p.durationDays)} تجربة` : ' – ' + duration;
     const standard = p.labelAr.startsWith('سند ') && p.labelAr.endsWith(suffix);
     const label = standard ? p.labelAr.slice(0, -suffix.length) : p.labelAr;
-    const terms = (standard && p.returning ? 'تجديد أو عميل سابق · ' : '') + `${p.priceEgp} جنيه لمدة ${duration}`;
+    const terms = p.trial ? `${daysAr(p.durationDays)} تجربة لأول مرة · ${p.priceEgp} جنيه`
+      : (standard && p.returning ? 'تجديد أو عميل سابق · ' : '') + `${p.priceEgp} جنيه لمدة ${duration}`;
     const key = standard ? terms : p.id;
     const group = groups.get(key) ?? { labels: [], terms };
     group.labels.push(group.labels.length ? label.replace(/^سند /u, '') : label);
     groups.set(key, group);
   }
-  const lines = [...groups.values()].map(group => `• ${group.labels.join('، ')} — ${group.terms}`);
-  return lines.length ? 'سعر الاشتراك في سند 👇\n' + lines.join('\n') : null;
+  // Every track at one price needs no list of names.
+  const lines = [...groups.values()].map(group =>
+    `• ${group.labels.length === SANAD_TRACK_IDS.length ? 'كل التخصصات' : group.labels.join('، ')} — ${group.terms}`);
+  const trialTerms = trialTermsAr(plans, config.guarantee.extendStepDays);
+  return lines.length ? 'سعر الاشتراك في سند 👇\n' + lines.join('\n') + (trialTerms ? '\n' + trialTerms : '') : null;
 }
 /** Unknown tracks must never be offered prices from an unrelated track. */
-export function paymentInstructionsTextAr(config: SanadPlansConfig, track: SanadTrack | null): string | null {
+export function paymentInstructionsTextAr(config: SanadPlansConfig, track: SanadTrack | null, subscribedBefore = false): string | null {
   if (!track || !config.paymentInstructionsAr.trim()) return null;
-  const price = priceTextAr(config, track);
+  const price = priceTextAr(config, track, subscribedBefore);
   return price ? `${price}\n\nطريقة الدفع 👇\n${config.paymentInstructionsAr.trim()}\n\nبعد التحويل ابعت صورة الإيصال هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.` : null;
 }

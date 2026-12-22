@@ -2,7 +2,7 @@ import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import type { SanadTrack, Subscription } from './types';
 import { readSanadPlans } from './config';
 import { SANAD_TRACK_IDS } from '../tracks';
-import { appendFreePeriod, guarantee2DueAt, guaranteePeriod } from './subscription';
+import { appendFreePeriod, guarantee2DueAt, guaranteePeriod, startOnFirstList } from './subscription';
 
 export const SANAD_SUBSCRIPTIONS_COLLECTION = 'sanad_subscriptions';
 export const SANAD_ACTIVATIONS_COLLECTION = 'sanad_activations';
@@ -67,7 +67,8 @@ export async function planGuaranteeProgress(db: Firestore, tx: Transaction, conv
     const config = await readSanadPlans(db, tx);
     for (const event of events) {
       const period = guaranteePeriod(sub, event.atMs)!, g = period.guarantee!;
-      if (event.kind === 'email_send' || (event.kind === 'kit_delivered' && g.type === 'kits_or_sends')) g.count++;
+      // A trial counts the jobs on its lists instead (planListSent).
+      if (g.type !== 'listed_jobs' && (event.kind === 'email_send' || (event.kind === 'kit_delivered' && g.type === 'kits_or_sends'))) g.count++;
       if (event.kind === 'approved_send') g.approvedSends++;
       if (event.kind === 'interview_reported') g.interviewReported = true;
       if (guarantee2DueAt(period, config, event.atMs) && sub.flags.guarantee2 !== 'granted') sub.flags.guarantee2 = 'due';
@@ -75,6 +76,17 @@ export async function planGuaranteeProgress(db: Firestore, tx: Transaction, conv
       sub.updatedAtMs = Math.max(sub.updatedAtMs, event.atMs);
     }
     return () => { tx.set(ref, sub); };
+}
+/** A job list is being marked sent: it starts a waiting trial, and each job on it counts toward the trial's promise.
+ * Reads only; the returned function writes. A list already marked sent changes nothing. */
+export async function planListSent(db: Firestore, tx: Transaction, convId: string, digestId: string, atMs: number): Promise<() => void> {
+  const ref = subscriptionRef(db, convId), [subDoc, digestDoc] = await tx.getAll(ref, db.collection('sanad_digests').doc(digestId));
+  const sub = subDoc.data() as Subscription | undefined, digest = digestDoc.data() as { items?: unknown[]; sentAtMs?: number } | undefined;
+  if (!sub || sub.status !== 'active' || !digest?.items?.length || digest.sentAtMs !== undefined) return () => {};
+  const next = structuredClone(startOnFirstList(sub, atMs)), guarantee = guaranteePeriod(next, atMs)?.guarantee;
+  if (guarantee?.type === 'listed_jobs') guarantee.count += digest.items.length;
+  else if (next.endsAtMs === sub.endsAtMs) return () => {};
+  return () => { tx.set(ref, { ...next, updatedAtMs: Math.max(sub.updatedAtMs, atMs) }); };
 }
 export async function recordGuaranteeProgress(db: Firestore, convId: string, input: GuaranteeProgressInput): Promise<void> {
   await db.runTransaction(async tx => { const write = await planGuaranteeProgress(db, tx, convId, input); write(); });

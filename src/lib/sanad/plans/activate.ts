@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { checkPayment } from './payment';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
-import type { Transaction } from 'firebase-admin/firestore';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { getSanadRuntime } from '../config';
 import { dogfoodMode } from '../dogfood';
 import { conversationIdFor, simChatKey, simNumberKey } from '../funnel/ids';
@@ -13,7 +13,7 @@ import { readSanadPlansWithStatus } from './config';
 import { returningBuyerEligible } from './returning';
 import { alertOps, type OpsAlertDeps } from '../ops/alert';
 import { deliverExpiryTurn } from './expire';
-import { applyPaidPeriod, DAY_MS, emptySubscription, MAX_PERIODS } from './subscription';
+import { applyPaidPeriod, awaitingFirstList, DAY_MS, emptySubscription, MAX_PERIODS } from './subscription';
 import { heldSeats, releaseSeat, subscriptionRef, SANAD_ACTIVATIONS_COLLECTION, SANAD_WAITLIST_COLLECTION } from './store';
 import { subscriptionTransport } from './transport';
 import type { SanadPlan, Subscription } from './types';
@@ -216,7 +216,8 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
     if (!transport && !unreachable) return { status: 'pending', activationId: a.activationId, step: 'subscribed' };
     if (transport) {
       const turn = await runFunnelTurn({ ...deps, nowMs }, { ...transport, input: { kind: 'activated', activationId: a.activationId,
-        by: a.by.uid, atMs: nowMs, renewal: a.kind === 'renewal', endsAtMs: sub.endsAtMs } });
+        by: a.by.uid, atMs: nowMs, renewal: a.kind === 'renewal', endsAtMs: awaitingFirstList(sub) ? null : sub.endsAtMs,
+        ...(a.plan.trial ? { startsWithFirstList: true } : {}) } });
       if (turn.status !== 'ok') return { status: 'pending', activationId: a.activationId, step: 'subscribed' };
     } else sanadLog.warn('plans', 'Activation finished without a welcome turn', { activationId: a.activationId });
     const completed = await db.runTransaction(async tx => {
@@ -236,6 +237,13 @@ async function continueActivation(deps: ActivationDeps, a: Activation, owner: st
     }
     return refused(error.message);
   } finally { await unlock(); }
+}
+/** #107: the returning price needs an earlier paid period. #122: the trial needs there to be none. */
+async function planEligibility(db: Firestore, plan: SanadPlan, sub: Subscription | undefined, gatewayConversationId: string | null,
+  nowMs: number, tx: Transaction, activationId: string): Promise<'returning_not_eligible' | 'trial_used' | null> {
+  if (!plan.returning && !plan.trial) return null;
+  const paidBefore = await returningBuyerEligible(db, sub, gatewayConversationId, nowMs, tx, activationId);
+  return plan.returning && !paidBefore ? 'returning_not_eligible' : plan.trial && paidBefore ? 'trial_used' : null;
 }
 export async function activateSanad(deps: ActivationDeps, req: ActivationRequest): Promise<ActivationResult> {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(req.activationKey) || !/^[A-Za-z0-9_-]{1,128}$/.test(req.convId)
@@ -279,8 +287,8 @@ export async function activateSanad(deps: ActivationDeps, req: ActivationRequest
     if (sub.pendingActivationId && sub.pendingActivationId !== activationId) return 'other_activation_pending';
     if (sub.expiryTurnPending) return 'busy';
     if (sub.periods.length >= MAX_PERIODS) return 'period_limit';
-    if (plan.returning && !await returningBuyerEligible(deps.db, sub, req.gateway?.conversationId ?? null, req.nowMs, tx, activationId))
-      return 'returning_not_eligible';
+    const planRefusal = await planEligibility(deps.db, plan, sub, req.gateway?.conversationId ?? null, req.nowMs, tx, activationId);
+    if (planRefusal) return planRefusal;
     const kind = sub.status === 'active' ? 'renewal' : 'new';
     if (kind === 'renewal' && sub.track !== plan.track) return 'track_change';
     if (kind === 'renewal' && sub.test !== test) return 'test_mode_change';
@@ -361,8 +369,8 @@ export async function reviewActivation(deps: ActivationDeps, activationId: strin
     if (!gw || gw.optedOut || gw.sanad?.stopped || gw.sanad?.stage === 'erased') return 'stopped';
     const { config, valid } = await readSanadPlansWithStatus(db, tx);
     if (!valid) return 'plans_config_invalid';
-    if (a.plan.returning && !await returningBuyerEligible(db, sub, a.gatewayConversationId, opts.nowMs, tx, activationId))
-      return 'returning_not_eligible';
+    const planRefusal = await planEligibility(db, a.plan, sub, a.gatewayConversationId, opts.nowMs, tx, activationId);
+    if (planRefusal) return planRefusal;
     const seatTaken = a.kind === 'new';
     if (seatTaken) {
       const seatRef = db.doc(`sanad_seats/${a.plan.track}`), held = heldSeats((await tx.get(seatRef)).data()?.held);

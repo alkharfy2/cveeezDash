@@ -1,8 +1,10 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, validatePlansUpdate } from '../sanad/plans/config';
-import { appendFreePeriod, applyPaidPeriod, DAY_MS, expiryDecision, guarantee2Due, guarantee2DueAt, guaranteeExtensionsUsed, guaranteePeriod } from '../sanad/plans/subscription';
+import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, trialOfferAr, validatePlansUpdate } from '../sanad/plans/config';
+import { appendFreePeriod, applyPaidPeriod, awaitingFirstList, DAY_MS, expiryDecision, extensionCap, guarantee2Due, guarantee2DueAt,
+  guaranteeExtensionsUsed, guaranteePeriod, startOnFirstList, TRIAL_SETUP_DAYS } from '../sanad/plans/subscription';
 import { guaranteeTypeFor } from '../sanad/plans/types';
+import { SANAD_TRACK_IDS } from '../sanad/tracks';
 
 const config = () => structuredClone(DEFAULT_SANAD_PLANS);
 const plan = DEFAULT_SANAD_PLANS.plans[0];
@@ -75,6 +77,43 @@ assert.equal(priceTextAr(grouped, null)!.match(/990 جنيه/g)?.length, 1);
 assert(!priceTextAr(all, 'engineering')!.includes('محاسبين'));
 all.plans.forEach(p => { p.active = false; }); assert.equal(priceTextAr(all, null), null);
 
+// --- #122: the one-week trial ------------------------------------------------------------------------------------
+const week = { id: 'sanad_eng_7d', track: 'engineering' as const, labelAr: 'سند مهندسين – أسبوع تجربة', priceEgp: 250, durationDays: 7,
+  returning: false, active: true, trial: { jobs: 7, maxExtensions: 1 } };
+const withWeek = config(); withWeek.plans[0].priceEgp = 900; withWeek.plans.push(week);
+const parsedWeek = parseSanadPlansConfig(withWeek); assert(parsedWeek.ok);
+assert.deepEqual(parsedWeek.config.plans.find(p => p.id === week.id), week, 'the trial terms survive a save');
+for (const bad of [{ ...week, returning: true }, { ...week, trial: { jobs: 0, maxExtensions: 1 } }, { ...week, trial: { jobs: 7, maxExtensions: 11 } }])
+  assert.equal(parseSanadPlansConfig({ ...config(), plans: [...config().plans, bad] }).ok, false);
+assert.equal(priceTextAr(withWeek, 'engineering'), ['سعر الاشتراك في سند 👇', '• سند مهندسين — أسبوع تجربة لأول مرة · 250 جنيه',
+  '• سند مهندسين — 900 جنيه لمدة 30 يوم', '• سند مهندسين — تجديد أو عميل سابق · 750 جنيه لمدة 30 يوم',
+  'أسبوع التجربة بيبدأ من أول قايمة وظايف توصلك. ولو بعتنالك فيه أقل من 7 وظايف مناسبة، بنمدّه أسبوع كمان مجانًا.'].join('\n'));
+assert(!priceTextAr(withWeek, 'engineering', true)!.includes('تجربة'), 'a customer who subscribed before is not offered the trial');
+assert.equal(trialOfferAr(withWeek, 'engineering'), 'جرّب أسبوع بـ250 جنيه');
+assert.equal(trialOfferAr(withWeek, 'accounting'), null); assert.equal(trialOfferAr(config(), null), null);
+const everyTrack = config(); everyTrack.plans = SANAD_TRACK_IDS.map(track => ({ ...week, id: `sanad_x_${track}`, track, labelAr: `سند ${track} – أسبوع تجربة` }));
+assert(priceTextAr(everyTrack, null)!.includes('• كل التخصصات — أسبوع تجربة لأول مرة · 250 جنيه'));
+everyTrack.plans[0].priceEgp = 200; assert.equal(trialOfferAr(everyTrack, null), null, 'no single price to say before the track is known');
+{
+  const sold = applyPaidPeriod(null, paid({ plan: week, priceEgp: 250 })), hour = 3_600_000;
+  assert.equal(sold.endsAtMs, 1000 + (7 + TRIAL_SETUP_DAYS) * DAY_MS, 'open while the CV and the questions are being finished');
+  assert.deepEqual(sold.periods[0].guarantee, { type: 'listed_jobs', target: 7, count: 0, approvedSends: 0, interviewReported: false, maxExtensions: 1 });
+  assert(awaitingFirstList(sold));
+  // A month bought before the first list, and a manual extension, keep their full length after the trial.
+  const month = applyPaidPeriod(sold, paid({ activationId: 'month', kind: 'renewal', nowMs: 2000 }));
+  assert.equal(month.endsAtMs, sold.endsAtMs! + 30 * DAY_MS);
+  const at = 1000 + 3 * DAY_MS + hour, started = startOnFirstList(month, at);
+  assert.deepEqual([started.periods[0].startMs, started.periods[0].endMs], [at, at + 7 * DAY_MS]);
+  assert.deepEqual([started.periods[1].startMs, started.endsAtMs], [at + 7 * DAY_MS, at + 37 * DAY_MS]);
+  assert(!awaitingFirstList(started)); assert.equal(startOnFirstList(started, at + DAY_MS), started, 'the second list moves nothing');
+  assert.equal(sold.periods[0].daysFromFirstList, 7, 'pure helper');
+  // Fewer than 7 listed jobs: one free week, never two. Seven: it ends on time. No second guarantee on a trial.
+  const alone = startOnFirstList(sold, at); assert.equal(expiryDecision(alone, config()), 'extend_guarantee');
+  const once = structuredClone(alone); once.flags = { guaranteeExtended: true, guaranteeExtensions: 1 };
+  assert.equal(expiryDecision(once, config()), 'expire'); assert.equal(extensionCap(once, config()), 1);
+  const met = structuredClone(alone); met.periods[0].guarantee!.count = 7; assert.equal(expiryDecision(met, config()), 'expire');
+  met.periods[0].guarantee!.approvedSends = 99; assert.equal(guarantee2Due(met.periods[0], config()), false);
+}
 const first = applyPaidPeriod(null, paid());
 assert.equal(first.endsAtMs, 1000 + 30 * DAY_MS); assert.equal(first.periods[0].guarantee?.type, 'email_sends');
 assert.deepEqual(applyPaidPeriod(first, paid()), first);

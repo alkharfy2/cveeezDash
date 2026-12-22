@@ -24,16 +24,18 @@ export async function availablePayments(db: Firestore, prices: ReadonlySet<numbe
     .select('extractedAmount', 'currency', 'receivedAt', 'voided', 'provider', 'senderName', 'payerPhone', 'reference');
   const payments = [];
   const field = (value: unknown) => typeof value === 'string' ? value : null;
-  // Page until 30 eligible receipts, even when newer payments belong to other products.
+  // Page until each price has 30 receipts: 250 EGP is also a CV's price, and those must not hide the month's receipts.
+  const left = new Map([...prices].map(price => [price, 30]));
   let page = await query.limit(60).get();
   while (page.size) {
     for (const doc of page.docs) {
       const p = doc.data(), amountEgp = Number(p.extractedAmount), receivedAtMs = receivedMs(p.receivedAt);
-      if (!validId(doc.id) || p.voided === true || !isEgp(p.currency) || !prices.has(amountEgp) || !Number.isFinite(receivedAtMs)) continue;
+      if (!validId(doc.id) || p.voided === true || !isEgp(p.currency) || !left.get(amountEgp) || !Number.isFinite(receivedAtMs)) continue;
       const phone = field(p.payerPhone)?.replace(/\D/g, '');
       payments.push({ id: doc.id, amountEgp, receivedAtMs, provider: field(p.provider), senderName: field(p.senderName),
         payerPhoneLast4: phone && phone.length > 4 ? phone.slice(-4) : null, reference: field(p.reference) });
-      if (payments.length === 30) return payments;
+      left.set(amountEgp, left.get(amountEgp)! - 1);
+      if ([...left.values()].every(n => n === 0)) return payments;
     }
     if (page.size < 60) break;
     page = await query.startAfter(page.docs.at(-1)!).limit(60).get();

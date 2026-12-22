@@ -1,5 +1,6 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { questionDispatchPatch } from '../funnel/question-dispatch';
+import { planListSent } from '../plans/store';
 import { ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, SUBSCRIBE_PROMPT, isSearchPrompt } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
@@ -660,6 +661,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const immediateDigestRef = immediateAllocation?.convId === entry.convId
             ? db.doc(`sanad_digests/${entry.convId}_${immediateAllocation.digestYmd}`) : null;
           const immediateDigest = immediateDigestRef ? (await tx.get(immediateDigestRef)).data() : null;
+          const listSent = entry.digestId ? await planListSent(db, tx, entry.convId, entry.digestId, deps.now()) : null;
           const delivered = early ? ackStateFromIndex(early).ack : undefined;
           if (entry.digestId && delivered && delivered.level >= 2) await recordDigestDelivery(db, tx, entry.digestId, delivered.atMs);
           if ((entry.summaryId || entry.kitApplicationId) && delivered && delivered.level >= 2) await recordSummaryDelivery(db, tx, entry.id, entry, delivered.atMs);
@@ -669,6 +671,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           const listRef = entry.digestId ? db.doc(`sanad_digests/${entry.digestId}`)
             : entry.summaryId && !entry.kitApplicationId && !entry.document && entry.index === 0
               ? db.doc(`sanad_summaries/${entry.summaryId}`) : null;
+          listSent?.();
           if (listRef && providerMessageId) tx.update(listRef, { messageRef: gatewayMessageRef(entry.session, providerMessageId, env),
             ...(entry.digestId ? { sentAtMs: deps.now() } : {}) });
           if (entry.summaryId && entry.kitApplicationId && providerMessageId) {

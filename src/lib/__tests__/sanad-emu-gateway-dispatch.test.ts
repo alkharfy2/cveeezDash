@@ -84,6 +84,21 @@ async function stage3UnitCases() {
     await f.run();
     assert.equal(f.sends(), sameRoute ? 0 : 1, `${kind}: correlated routes only`);
   }
+  // #122: the first list sent starts the trial's days and its jobs count; the send is recorded once.
+  {
+    const f = fixture('digest'), path = 'sanad_subscriptions/stage3', now = f.deps.now(), day = 86_400_000;
+    const guarantee = { type: 'listed_jobs', target: 7, count: 0, approvedSends: 0, interviewReported: false, maxExtensions: 1 };
+    f.store.seed(path, { status: 'active', test: false, endsAtMs: now + 12 * day, updatedAtMs: 1, flags: {},
+      periods: [{ kind: 'new', startMs: now - 2 * day, endMs: now + 12 * day, daysFromFirstList: 7, guarantee }] });
+    await f.run(); await f.run();
+    const sub = f.store.docs.get(path) as { endsAtMs: number; periods: { startMs: number; daysFromFirstList?: number; guarantee: { count: number } }[] };
+    assert.equal(f.sends(), 1); assert.equal(sub.endsAtMs, now + 7 * day);
+    assert.deepEqual([sub.periods[0].startMs, sub.periods[0].daysFromFirstList, sub.periods[0].guarantee.count], [now, undefined, 1]);
+    // An ordinary month is not touched by its lists.
+    const g = fixture('digest'); const month = { status: 'active', test: false, endsAtMs: now + day, updatedAtMs: 1, flags: {},
+      periods: [{ kind: 'new', startMs: 0, endMs: now + day, guarantee: { ...guarantee, type: 'kits_or_sends', target: 30 } }] };
+    g.store.seed(path, structuredClone(month)); await g.run(); assert.equal(g.sends(), 1); assert.deepEqual(g.store.docs.get(path), month);
+  }
   // #1 and #6: dispatch stamps its time; the acknowledgement boundary is exclusive, also with owner config.
   for (const cutoff of ['13:00', '14:30']) for (const offset of [-1, 0, 60_000]) {
     const f = fixture('digest', cairoAt(ymd, cutoff) + offset);

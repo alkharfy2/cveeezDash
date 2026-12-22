@@ -1404,6 +1404,20 @@ async function main(): Promise<void> {
     assert.equal(refused.state.stage, 'card'); assert.equal(count(photos, 'extractCv'), 0);
   }
   console.log('✓ extraction outcomes, bounded retry, attempt claims and budget release');
+  {
+    // #122: with a trial on sale the offer says its price; without one, or for a past subscriber, the old text stays.
+    const f = fake({ paymentInstructions: 'ادفع هنا' }); f.services.trialOfferAr = async () => 'جرّب أسبوع بـ250 جنيه';
+    const seen: unknown[] = []; f.services.priceTextAr = async (_track, before) => { seen.push(before); return 'السعر'; };
+    const offer = await run(state('card'), inbound('1'), f), pitch = offer.replies[1];
+    assert.equal(pitch.kind === 'text' && pitch.text, copy.pitchAr('جرّب أسبوع بـ250 جنيه')); assert.ok(text(offer).includes('250 جنيه'));
+    let r = await run(offer.state, inbound('ازاي'), f); assert.equal(text(r), copy.howItWorksAr('جرّب أسبوع بـ250 جنيه')); assert.ok(text(r).endsWith('\n' + copy.SUBSCRIBE_PROMPT));
+    r = await run(r.state, inbound('بكام'), f); assert.equal(text(r), 'السعر\n' + copy.SUBSCRIBE_PROMPT);
+    const past = structuredClone(offer.state); past.paid = { activationId: 'old', atMs: 1, by: 'staff' }; past.expiredAtMs = 2; past.expiryNoticeAtMs = 3;
+    r = await run(past, inbound('ازاي'), f); assert.equal(text(r), copy.HOW_IT_WORKS);
+    await run(r.state, inbound('بكام'), f); assert.deepEqual(seen, [false, true]);
+    const activated = await run(offer.state, { kind: 'activated', activationId: 'trial', by: 'staff', atMs: ++clock, endsAtMs: null, startsWithFirstList: true }, f);
+    assert.equal(activated.replies[0].kind === 'text' && activated.replies[0].text, copy.ACTIVATED_TRIAL);
+  }
 
   let paywall: FunnelState;
   {
@@ -1496,6 +1510,34 @@ async function main(): Promise<void> {
   for (const entry of ['؟', '؟؟', '', 'xyz', ' ا ']) {
     const f = fake(); const r = await run(state('card'), inbound(entry), f);
     assert.equal(text(r), copy.CARD_REASK); assert.equal(r.handoff, null); noAi(f);
+  }
+  // Campaign Dec 22: a city alone on the card is the missing detail, not a menu word.
+  for (const entry of ['المنوفيه', 'الجيزة', 'طنطا']) {
+    const f = fake(); const r = await run(state('card'), inbound(entry), f);
+    assert.equal(f.calls.find((c) => c.name === 'applyCorrection')?.args[1], `ساكن في ${entry}`); assert.equal(r.state.stage, 'card');
+  }
+  {
+    // Campaign Dec 22: a CV captioned with its file name is a CV, not «عايز أعمل CV»; a bare «CV» after the offer invites it.
+    const f = fake(), s = state('job_search'); s.consent = null; s.cvParts = [];
+    s.jobSearch = { field: { track: 'accounting', roleId: 'acc_general' }, place: { governorate: 'giza', metro: null }, offeredFor: 'accounting' };
+    s.processingNotice = { atMs: 1, inboundId: 'offer', sentAtMs: 1 };
+    const sent = await run(s, inbound('new cv.pdf', 'pdf', file('pdf')), f);
+    assert.equal(sent.handoff, null); assert.equal(text(sent), copy.EARLY_FILE_NOTICE);
+    const bare = await run(s, inbound('Cv'), f); assert.equal(bare.handoff, null); assert.equal(text(bare), copy.SEND_CV_HERE);
+  }
+  {
+    // «صح» typed while the corrected card is still queued: it is on its way and asks this, so no second copy.
+    const f = fake(), s = state('card'); s.cardQuestion = { atMs: clock, inboundId: 'edit' };
+    const queued = await step(s, inbound('صح'), f.services); assert.deepEqual(queued.replies, []); assert.equal(queued.state.stage, 'card');
+    // Queued long ago (a lost send): show it again.
+    const lost = structuredClone(s); clock += 6 * 60_000;
+    const again = await step(lost, inbound('صح'), f.services); assert.equal(again.replies.length, 1); assert.equal(count(f, 'buildPreview'), 0);
+    // A yes that crossed the delivered card re-shows the same card; the next yes, sent after the first copy, confirms it.
+    const crossed = state('card'); crossed.cardQuestion = { atMs: clock, inboundId: 'edit', sentAtMs: clock + 2, messageRef: 'card-1' };
+    const shown = await step(crossed, inbound('صح'), f.services); assert.equal(shown.replies.length, 1);
+    assert.equal(shown.state.cardQuestion?.firstSentAtMs, crossed.cardQuestion.sentAtMs);
+    clock += 5; const yes = await step(shown.state, inbound('اه'), f.services);
+    assert.equal(yes.state.stage, 'paywall'); assert.equal(count(f, 'buildPreview'), 1);
   }
   console.log('✓ repeated edit requests and courtesy preserve edit rounds; short card replies re-ask then hand off');
   {
