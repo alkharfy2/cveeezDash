@@ -23,8 +23,8 @@ export function geminiPaidProvider({ apiKey, model, baseUrl = 'https://generativ
         ] }],
         generationConfig: {
           responseMimeType: 'application/json',
-          maxOutputTokens: requiredMaxTokens(req.maxTokens) + GEMINI_THINKING_BUDGET,
-          thinkingConfig: { thinkingBudget: GEMINI_THINKING_BUDGET },
+          maxOutputTokens: requiredMaxTokens(req.maxTokens) + GEMINI_THINKING_BUDGET, // headroom stays whatever the request asks for
+          thinkingConfig: { thinkingBudget: req.thinkingBudget ?? GEMINI_THINKING_BUDGET },
         },
       };
       const answer = await postJson<GeminiResponse>(`${baseUrl.replace(/\/$/, '')}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {

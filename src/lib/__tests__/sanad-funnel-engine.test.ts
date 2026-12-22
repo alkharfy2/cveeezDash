@@ -284,6 +284,43 @@ async function main(): Promise<void> {
     const failed = fake({ gmail: true, gmailReply: 'الربط غير متاح' }); const fallback = await run(s, inbound('1'), failed);
     assert.equal(fallback.state.gmailConnectLinkAtMs, null); assert.ok(text(fallback).includes(copy.GMAIL_CONNECT_HINT));
   }
+  // Campaign 2026-12-22: a question in the customer's own words at the offer is answered, not met with the menu again.
+  {
+    const offer = 'سعر الاشتراك\nطريقة الدفع'; const said = 'أيوه، أقل تجربة أسبوع بـ250 جنيه.';
+    const at = (): FunnelState => { const s = state('paywall'); s.profile = structuredClone(extracted); s.preview = { status: 'shown', atMs: clock, vacancyIds: ['v1'] }; return s; };
+    const ai = (kind: 'answer' | 'noted' | 'goodbye' | 'subscribe' | 'staff' | null) => {
+      const f = fake({ paymentInstructions: offer });
+      f.services.answerQuestion = async (...args) => { f.calls.push({ name: 'answerQuestion', args: structuredClone(args) }); return kind && { kind, text: kind === 'answer' ? said : '' }; };
+      return f;
+    };
+    for (const question of ['انا اللي هدفع ال 250', 'لما اشتغل ان شاء الله', 'ممكن افهم اكتر', 'مش عاوزه بفلوس', 'المكان فين']) {
+      const f = ai('answer'), r = await run(at(), inbound(question), f);
+      assert.equal(text(r), said + '\n' + copy.START_PROMPT, question); assert.equal(r.handoff, null); assert.equal(r.state.awaiting, 'pitch');
+      assert.equal(count(f, 'answerQuestion'), 1); assert.deepEqual((f.calls.find(c => c.name === 'answerQuestion')!.args[0] as { vacancyIds: string[] }).vacancyIds, ['v1']);
+      const yes = await run(r.state, inbound('تمام'), f); assert.equal(text(yes), offer, 'a yes to the answer asks for the payment details');
+    }
+    // The owner's fixed words, prices and payment details never go through the model.
+    for (const command of ['بكام', 'إزاي', 'اشترك', 'دفعت', 'لا شكرا']) { const f = ai('answer'); await run(at(), inbound(command), f); assert.equal(count(f, 'answerQuestion'), 0, command); }
+    assert.equal(text(await run(at(), inbound('طب عايزة نبدأ بقى'), ai('subscribe'))), offer);
+    assert.equal(text(await run(at(), inbound('معايا بكالوريوس تجارة'), ai('noted'))), copy.PAYWALL_NOTED);
+    assert.equal(text(await run(at(), inbound('سيبك مني خلاص'), ai('goodbye'))), copy.PAYWALL_COURTESY);
+    assert.equal((await run(at(), inbound('الموظف اللي كلمني كان وحش'), ai('staff'))).handoff?.reason, 'unclassified');
+    // No model answer, no consent, a subscriber or a spent allowance: the fixed menu, then a person.
+    let r = await run(at(), inbound('المكان فين'), ai(null)); assert.equal(text(r), copy.PAYWALL_MENU);
+    r = await run(r.state, inbound('المكان فين'), ai(null)); assert.equal(r.handoff?.reason, 'unclassified');
+    { const s = at(); s.consent = null; const f = ai('answer'); await run(s, inbound('المكان فين'), f); assert.equal(count(f, 'answerQuestion'), 0, 'never before the consent'); }
+    { let s = at(); const f = ai('answer'); for (let i = 0; i < FUNNEL_LIMITS.maxAiAnswersPerDay + 1; i++) s = (await run(s, inbound('المكان فين'), f)).state;
+      assert.equal(count(f, 'answerQuestion'), FUNNEL_LIMITS.maxAiAnswersPerDay); s.aiAnswers!.sinceMs = clock - 25 * 3_600_000;
+      await run(s, inbound('المكان فين'), f); assert.equal(count(f, 'answerQuestion'), FUNNEL_LIMITS.maxAiAnswersPerDay + 1); }
+    // «الاسم …» typed right after «صح» was written before the offer: not a misunderstanding of it.
+    { const early = inbound('الاسم هبة احمد'); const s = at(); s.preview!.atMs = ++clock + 5; s.unknownCount = 1; const f = ai('answer');
+      const kept = await run(s, early, f); assert.equal(text(kept), ""); assert.equal(kept.handoff, null); assert.equal(count(f, 'answerQuestion'), 0); }
+    for (const ask of ['1ابحث عن شغل', 'ابحث عن شغل يكون مرتب كويس', 'انا رجل على الله بدور على فرصة عمل']) assert.equal(grammar.routingIntent(ask), 'job', ask);
+    // While they are asked to describe their work, a question is answered and the request stays.
+    { const s = state('awaiting_cv'); s.cvDraft = 'بدوّر على شغل. المجال: مبيعات'; const f = ai('answer'); r = await run(s, inbound('مش عارف اكتب ايه'), f);
+      assert.equal(text(r), said + '\n\n' + copy.ASK_EXPERIENCE); assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(r.state.unknownCount, 0); }
+    console.log('✓ free-form questions at the offer get one real answer; prices, payment, consent and limits stay in code');
+  }
   // Configured payment stays with Sanad until a receipt/second payment claim; legacy handoffs remain intact.
   {
     const offer = 'سعر الاشتراك في سند:\n• سند محاسبين: 500 جنيه لمدة 30 يوم\n\nحوّل على وسيلة الدفع المحددة\n\nبعد ما تحوّل ابعت صورة التحويل هنا';
@@ -1466,6 +1503,9 @@ async function main(): Promise<void> {
     assert.equal((formatted.match(/https:\/\//g) ?? []).length, 1); assert.ok(formatted.includes('رقم 2\nhttps://example.test/apply'));
     assert.ok(formatted.includes(copy.PREVIEW_FOOTER)); assert.ok(!formatted.includes('رقم 1\n'));
     const without = structuredClone(preview); without.items[1].contact = null;
+    const english = { ...preview.items[0], titleAr: 'HR Specialist', roleAr: 'أخصائي موارد بشرية' };
+    assert.ok(copy.previewMessageAr({ ...preview, items: [english] }).includes('1) HR Specialist (أخصائي موارد بشرية)'), 'the free matches carry the role in Arabic too');
+    assert.ok(!copy.previewMessageAr({ ...preview, items: [{ ...english, titleAr: 'أخصائي موارد بشرية' }] }).includes('('), 'an Arabic title is not repeated');
     assert.ok(!copy.previewMessageAr(without).includes('لينك التقديم'));
     without.items[1].contact = { kind: 'email', value: 'apply@example.test' };
     assert.ok(copy.previewMessageAr(without).includes('إيميل التقديم على الوظيفة رقم 2\napply@example.test'));

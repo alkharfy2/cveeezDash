@@ -85,10 +85,12 @@ export const REMOTE_NONE = 'مفيش دلوقتي فرص مكتوب بوضوح �
 export interface JobListKind { remoteOnly?: boolean; any?: boolean; afterPreview?: boolean }
 export const ON_SITE_INSTEAD = 'لو يناسبك شغل من مقر الشركة، اكتبلي مدينتك وهدوّرلك فيها.';
 export const ON_SITE_FIELD = 'لو يناسبك شغل من مقر الشركة، ابعت رقم مجالك ومعاه مدينتك:\n' + JOB_FIELDS_MENU;
+/** «Storekeeper (أمين مخزن)»: most titles are posted in English and customers asked «ابعتها بالعربي». */
+const bilingualTitle = ({ titleAr, roleAr }: Pick<JobSuggestion, 'titleAr' | 'roleAr'>): string => roleAr && !/[\u0621-\u064A]/u.test(titleAr) ? `${titleAr} (${roleAr})` : titleAr;
 /** The list only. Bullets, not numbers: after it «1» answers the consent question and nothing else. */
 export function jobSuggestionsAr(items: JobSuggestion[] | null, { remoteOnly = false, any = false, afterPreview = false }: JobListKind = {}): string {
   if (!items) return SEARCH_UNAVAILABLE;
-  const lines = items.slice(0, FUNNEL_LIMITS.previewItems).map(item => `▪️ ${[item.titleAr, item.employerAr, item.placeAr].filter(Boolean).join(' — ')}`);
+  const lines = items.slice(0, FUNNEL_LIMITS.previewItems).map(item => `▪️ ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}`);
   const body = !lines.length ? remoteOnly ? REMOTE_NONE : any ? 'ملقيتش وظايف مناسبة قريبة منك دلوقتي 🙏' : 'ملقيتش وظايف متاحة في مجالك قريبة منك دلوقتي 🙏'
     : [remoteOnly ? 'الفرص دي مكتوب في عنوانها إنها عن بُعد 👇'
       : items[0].elsewhere ? 'مفيش فرص قريبة منك في المجال ده دلوقتي 🙏 دي فرص في القاهرة والجيزة لو يناسبك الانتقال 👇'
@@ -173,7 +175,25 @@ export const NO_MATCH_NEXT = 'لو حابب تعرف إزاي بندوّر عل�
 export const FREE_EXPLAINED = 'الترشيحات الأولية وفحص الـCV لأول مرة مجانًا. المتابعة اليومية وتجهيز CV لكل وظيفة باشتراك اختياري.';
 /** #122: «هدفع فلوس؟» hears the lowest real price too, so nobody meets it only at the end. */
 export const freeExplainedAr = (offer: string | null): string => offer ? `${FREE_EXPLAINED}\n${offer}.` : FREE_EXPLAINED;
+/** What the model may say about Sanad (sales-answer.ts). Every line is a promise the code or the staff keep; prices are added from the owner's plans. */
+export const SALES_FACTS: readonly string[] = [
+  SERVICE_EXPLAINED,
+  FREE_EXPLAINED,
+  'سند مساعد الوظايف من CVeeez، شركة مصرية بتكتب الـCV وبتساعد الناس في التقديم على الشغل.',
+  'سند مش صاحب الشغل ومش مكتب توظيف. الوظايف نزلتها شركات، والتعيين والمرتب والمواعيد قرار الشركة. مفيش ضمان للتعيين.',
+  'سند بيغطّي مصر بس، وأغلب الوظايف في القاهرة والجيزة، والشغل من البيت قليل.',
+  'الاشتراك بيتدفع قبل ما نبدأ، لأنه مقابل البحث وتجهيز الـCV مش مقابل التعيين. مفيش دفع بعد الشغل.',
+  'مفيش سحب تلقائي من العميل: بيدفع مرة لكل مدة، وبعدها هو اللي يقرر يجدّد أو لأ.',
+  'الخطوات بعد «اشترك»: طريقة الدفع بتوصل هنا، العميل بيبعت صورة الإيصال، الفريق بيراجعها ويفعّل، وبعدها بنجهّز الـCV وهو يراجعه، وبعد موافقته بتبدأ قوايم الوظايف كل يوم عمل.',
+  'تفاصيل التقديم على الترشيحات بتكون مع الاشتراك، إلا لو مكتوبة في الترشيح نفسه.',
+  'عادي تبدأ من غير خبرة: سند بيدوّر على وظايف تناسب مستوى خبرتك.',
+  'أسماء الوظايف مكتوبة بالإنجليزي زي ما الشركات نزلتها.',
+  'للمسح أو الإيقاف: «امسح بياناتي» أو «وقف».',
+];
 export const PAYWALL_MENU = 'اكتب «بكام» للسعر، «إزاي» لشرح الخدمة، أو «اشترك» لطريقة الدفع.';
+/** Under a model answer at the offer; the answer itself never carries the call to action. */
+export const START_PROMPT = 'تحب تبدأ؟ ابعت «اشترك».';
+export const PAYWALL_NOTED = 'تمام، وصلني ✅ لو عندك أي سؤال اكتبه هنا.\n' + START_PROMPT;
 export const PAYWALL_COURTESY = 'العفو، بالتوفيق لحضرتك 🙏';
 export const HANDOFF_CV_ON_SHIFT = 'هحوّلك لزميلي في فريق الـCV يساعدك دلوقتي.';
 export const HANDOFF_CV_OFF_SHIFT = 'هحوّلك لفريق الـCV، وهيردّوا عليك أول ما يكونوا متاحين.';
@@ -265,7 +285,7 @@ export function previewMessageAr(result: PreviewResult): string {
       employerAr: raw.employerAr && previewDisplayText(raw.employerAr, displayLimits.employer),
       placeAr: raw.placeAr && previewDisplayText(raw.placeAr, displayLimits.place),
       reasonsAr: raw.reasonsAr.slice(0, 1).map(reason => previewDisplayText(reason, displayLimits.reason)) };
-    text += `\n\n${i + 1}) ${[item.titleAr, item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
+    text += `\n\n${i + 1}) ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
     const reason = item.near ? item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
     if (reason) text += '\n' + reason;
   }

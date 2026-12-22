@@ -18,6 +18,7 @@ import type { BudgetPool } from '../budget/ledger';
 import type { DutyChoice, MasterCv, UnappliedEdit } from '../cv/types';
 import type { MasterGap } from '../cv/gaps';
 import type { AddGuideSection } from './grammar';
+import type { SalesAnswer, SalesQuestion } from './sales-answer';
 import type { Governorate, Metro } from '../jobs/places';
 import type { SanadRoleId, SanadTrack } from '../jobs/roles';
 import type { SanadCertificateId, SanadSkillId } from '../jobs/vocab';
@@ -59,6 +60,8 @@ export const FUNNEL_LIMITS = {
   previewItems: 3,
   /** Unknown replies in one stage before the conversation is handed to a human (E3: "can't classify"). */
   unknownBeforeHandoff: 2,
+  /** Free-form questions the model answers for one unpaid customer in 24 h; after that the fixed menu answers (cost, loops). */
+  maxAiAnswersPerDay: 8,
   /** The free search has three different ways to ask before a person is paged (campaign 2026-12-22: 33 handoffs here). */
   unknownBeforeSearchHandoff: 3,
   /** Their own words kept until they agree to the analysis. */
@@ -183,7 +186,7 @@ export interface JobSearch {
   languages?: SanadSkillId[];
   arabicOnly?: boolean;
 }
-export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'employerAr' | 'placeAr'> & {
+export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'roleAr' | 'employerAr' | 'placeAr'> & {
   /** Nothing in their area: the same field in Greater Cairo, said so in the message. */
   elsewhere?: boolean };
 
@@ -288,6 +291,8 @@ export interface FunnelState {
   cvDraft?: string | null;
   /** The field they searched in before consent; used when their CV itself names none of the eight fields. */
   wantedField?: JobSearch['field'] | null;
+  /** Model answers used in the current 24 h window (absent = none). */
+  aiAnswers?: { sinceMs: number; count: number };
   /** They were asked to pick another field: their CV or text is outside the eight fields. */
   fieldPick?: boolean;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
@@ -394,7 +399,7 @@ export const FUNNEL_EVENT_NAMES = [
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
-  'jobs_listed', 'outside_field', 'prompt_repeated',
+  'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -458,6 +463,8 @@ export interface PreviewItem {
   vacancyId: string;
   /** No email, phone, URL or handle (scrubbed). */
   titleAr: string;
+  /** The role in Arabic, for titles posted in English. */
+  roleAr?: string;
   /** Scrubbed display name; null when the employer is confidential or unknown. */
   employerAr: string | null;
   placeAr: string | null;
@@ -486,6 +493,9 @@ export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; 
 
 export type MasterDraftOutcome = { ok: true; master: MasterCv; eligible?: boolean } | Extract<MasterReplyOutcome, { ok: false }>;
 export interface FunnelServices {
+  /** Words an answer to a free-form question from facts only; null = no safe answer, so the fixed text replies. */
+  answerQuestion?(input: { question: string; step: SalesQuestion['step']; customer: string[]; vacancyIds: string[]; track: SanadTrack | null },
+    opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<SalesAnswer | null>;
   /** Public listings only. Never calls a provider or consumes the CV preview. */
   suggestJobs?(query: JobSearch): Promise<JobSuggestion[]>;
   buildMasterDraft?(opts: { dataClass: 'customer' | 'public'; source?: CvPart[]; years?: number | null }): Promise<MasterDraftOutcome>;
