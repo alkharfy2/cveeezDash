@@ -8,17 +8,20 @@ import { linkedinUrl } from './linkedin';
 import type { ClauseLang, MasterCv, MasterSections } from './types';
 import { approvedText, type ApprovedTranslations } from './segments';
 import type { GeneratedPieces, ModelPiece } from './model-piece';
+import { groupSkills, SKILL_GROUP_LABELS } from './skill-groups';
 
 export const MASTER_PRESET = 'classic-professional';
 export interface SelectionMapOptions { certificationsBeforeEducation?: boolean; approvedTranslations?: ApprovedTranslations; generated?: GeneratedPieces }
 export interface PrintedField { path: string; clauseIds: string[]; separator: string; generated?: true; piece?: ModelPiece; clauseId?: string; groups?: string[][];
   /** With groups: join each group's clauses with this (one line per item) instead of «a (b)». */
-  inner?: string }
+  inner?: string;
+  /** With groups: a generated label printed before each group (skills, owner 4-أ); listed in presetLabels. */
+  labels?: string[] }
 
 /** Formatting and provenance use the same manifest, including language parentheses. */
 export function printedFieldText(field: PrintedField, resolve: (id: string) => string): string {
-  return field.groups ? field.groups.map(ids => field.inner !== undefined ? ids.map(resolve).join(field.inner)
-    : resolve(ids[0]) + (ids[1] ? ` (${resolve(ids[1])})` : '')).join(field.separator)
+  return field.groups ? field.groups.map((ids, k) => (field.labels?.[k] ? `${field.labels[k]} ` : '')
+    + (field.inner !== undefined ? ids.map(resolve).join(field.inner) : resolve(ids[0]) + (ids[1] ? ` (${resolve(ids[1])})` : ''))).join(field.separator)
     : field.clauseIds.map(resolve).join(field.separator);
 }
 
@@ -112,7 +115,17 @@ function mapFields(master: MasterCv, s: MasterSections, lang: ClauseLang, opts: 
   // instead; the profile inventory is metadata, just like socialLinks below.
   const skillsIndex = blocks.findIndex(b => b.type === 'skills');
   if (skillsIndex < 0) throw new Error('MASTER_PRESET has no skills block');
-  blocks[skillsIndex] = { ...blocks[skillsIndex], id: 'master-skills', type: 'custom-text',
+  // Owner 4-أ: labelled groups (programs / technical / soft), one line each; a single group prints as one plain line.
+  const shown = (id: string) => approvedText(id, byId.get(id)?.text ?? '', opts.approvedTranslations);
+  const skillGroups = groupSkills(s.skills.map(id => ({ id, text: shown(id) })));
+  if (skillGroups.length > 1) {
+    const skillsField: PrintedField = { path: `document.blocks.${skillsIndex}.customContent.${lang}`,
+      clauseIds: skillGroups.flatMap(g => g.ids), groups: skillGroups.map(g => g.ids),
+      labels: skillGroups.map(g => SKILL_GROUP_LABELS[g.kind][lang]), separator: '\n', inner: lang === 'ar' ? '، ' : ', ' };
+    fields.push(skillsField);
+    blocks[skillsIndex] = { ...blocks[skillsIndex], id: 'master-skills', type: 'custom-text',
+      style: { customTitle: { ...SKILLS_TITLE } }, customContent: { ar: '', en: '', [lang]: printedFieldText(skillsField, shown) } };
+  } else blocks[skillsIndex] = { ...blocks[skillsIndex], id: 'master-skills', type: 'custom-text',
     style: { customTitle: { ...SKILLS_TITLE } },
     customContent: bi(`document.blocks.${skillsIndex}.customContent`, s.skills, lang === 'ar' ? '، ' : ', ') };
   const languagesIndex = blocks.findIndex(b => b.type === 'languages');

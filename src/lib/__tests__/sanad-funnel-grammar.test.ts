@@ -359,3 +359,45 @@ async function main(): Promise<void> {
   console.log('✓ addIntentOnly and addSectionHint classify intent-only add requests and failed adds');
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });
+(async () => {
+// Live Muse test Dec 21 (owner 1-أ): everyday Egyptian yes-words, «بس كدا», schedule/trust questions, typo'd emails.
+{
+  const { trustQuestion, malformedEmail } = await import('../sanad/funnel/grammar');
+  for (const text of ['ماشي', 'اوك', 'اوكي', 'اوكيه', 'تمام', 'تمام كده', 'تمام كدا', 'صح', 'صح كده', 'ماشي موافق', 'اوك موافق',
+    'تمام يا باشا', 'ماشي يا باشا', 'خلاص موافق', 'يلا', 'يلا بينا', 'اكيد', 'طبعا', 'ماشى', 'أوك 👍'])
+    assert.equal(yesNo(text), 'yes', text);
+  for (const text of ['ماشي بس مش موافق', 'تمام بس عدل الخبرة', 'تمام؟', 'ماشي ❌', 'صح كده ولا لا', 'مش تمام', 'يلا مش عايز'])
+    assert.equal(yesNo(text), null, text);
+  for (const text of ['بس كدا', 'كدا خلاص', 'خلاص كده', 'خلاص كدا']) assert(collectDone(text), text);
+  assert(!collectDone('بس كدا ولا لسه فيه'));
+  for (const text of ['الوظايف هتبعتولي امتى', 'هيبعتولي الوظايف امتى يا فندم', 'الوظائف بتيجي الساعة كام',
+    'هي القايمة دي هتوصل كل يوم الساعة كام بالظبط', 'الوظايف هيوصلوا امتى ولا ايه'])
+    assert(jobsWhenQuestion(text), text);
+  for (const text of ['كام سنة خبرة', 'الساعة كام', 'عايز وظايف محاسبة في التجمع']) assert(!jobsWhenQuestion(text), text);
+  for (const text of ['ربنا يكرمك', 'ربنا يكرمك يا باشا', 'شكرا يا باشمهندس', 'تسلم ربنا يخليك', 'شكرا جدا', 'متشكر اوي'])
+    assert(isCourtesy(text), text);
+  for (const text of ['يا باشا', 'شكرا بس فين الوظايف', 'ربنا يكرمك ابعتلي الوظايف']) assert(!isCourtesy(text), text);
+  for (const text of ['انتو مين؟', 'ده نصب ولا ايه', 'انتو شركة حقيقية؟', 'ايه ضمان اني مش هتنصب عليا'])
+    assert(trustQuestion(text), text);
+  assert(!trustQuestion('مطلوب محاسب لشركة مقاولات خبرة 3 سنين، المقر التجمع، ابعت CV على jobs@example.com. انتو مين؟'));
+  assert(!trustQuestion('عايز وظايف محاسبة'));
+  for (const text of ['name@example,com', 'name @example.com', 'name.gmail.com', 'name@gmail', 'name@example، com'])
+    assert(malformedEmail(text), text);
+  for (const text of ['name@example.com', 'تخطي', 'مش عايز', '01012345678', 'Name.Surname@Example.co']) assert(!malformedEmail(text), text);
+  // Audit #1/#6/#8 (Dec 21).
+  for (const text of ['امسح بياناتي؟', 'امسح بياناتي ❌', 'امسح بياناتي?']) assert(!isErasureRequest(text), text);
+  for (const text of ['امسح بياناتي', 'امسحوا بياناتي لو سمحت', 'امسح بياناتي 🙏']) assert(isErasureRequest(text), text);
+  for (const text of ['١؟', '1؟', '1 ❌', 'ايوه؟']) assert(!controlConfirmationReply(text), text);
+  for (const text of ['1', '١', 'ايوه', 'نعم']) assert(controlConfirmationReply(text), text);
+  for (const text of ['مش عايز الغاء الاشتراك', 'انا مش عاوز الغاء الاشتراك خالص', 'بلاش الغاء الاشتراك', "don't stop messages"])
+    { assert(!isStopRequest(text), text); assert(!isOptOutMessage(text), text); }
+  for (const text of ['الغاء الاشتراك', 'عايز الغاء الاشتراك', 'مش عايز رسائل', 'وقف', 'مش عايز الرسايل دي، الغاء الاشتراك'])
+    assert(isStopRequest(text), text);
+  for (const text of ['1 أديت الخدمة', '1 فوراً', '1 أي مكان في القاهرة الكبرى', '1 موافق ❌']) assert.equal(masterReply(text), null, text);
+  for (const text of ['1 تمام', 'موافق', '1', '1️⃣', 'تمام']) assert.equal(masterReply(text), 'confirm', text);
+  for (const text of ['2', '2 عدل', 'عدل']) assert.equal(masterReply(text), 'edit', text);
+  for (const text of ['1 فوراً', '1 أديت الخدمة']) assert.equal(cardReply(text), null, text);
+  for (const text of ['1 صح', '1', 'صح']) assert.equal(cardReply(text), 'confirm', text);
+  console.log('✓ Dec-21 understanding: yes-words, done, schedule, courtesy, trust and email-typo grammar');
+}
+})().catch(err => { console.error(err); process.exitCode = 1; });

@@ -2,6 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { BudgetCaps, BudgetPool } from '../budget/ledger';
 import { isValidApplyUrl, hasCorrelatedSafetyConflict, needsSafetyEvidence, type RouteSafetyEvidence } from '../jobs/checks';
 import { collectSeed } from '../jobs/collect';
+import { hasForeignWorkplace } from '../jobs/places';
 import { displayJobTitle, SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
 import { COL } from '../jobs/store';
 import { jobTextHash, SANAD_JOB_BRIEFS_COLLECTION } from '../cv/job-brief';
@@ -59,14 +60,21 @@ function listing(job: SanadMatchJob, employer: string | null): JobSuggestion {
 export async function suggestJobs(db: Firestore, convId: string, nowMs: number, query: JobSearch): Promise<JobSuggestion[]> {
   const includeSynthetic = await allowSynthetic(db, convId);
   const [{ jobs }, holidays] = await Promise.all([loadRecentMatchJobs(db, nowMs, { includeSynthetic }), readSanadHolidays(db)]);
-  const top = nearbyJobs(query, jobs, nowMs, holidays).slice(0, FUNNEL_LIMITS.previewItems);
-  const results = await Promise.all(top.map(async job => {
-    const proof = await previewEvidence(db, job.vacancyId, includeSynthetic);
-    if (!proof) return null;
-    const item = listing(job, proof.employer);
-    return containsContact(JSON.stringify(item)) ? null : item;
-  }));
-  return results.filter(item => item !== null);
+  const search = async (wanted: JobSearch): Promise<JobSuggestion[]> => {
+    // A few spares: a job hidden by its safety evidence must not shorten the list or empty it.
+    const top = nearbyJobs(wanted, jobs, nowMs, holidays).slice(0, FUNNEL_LIMITS.previewItems * 2);
+    const results = await Promise.all(top.map(async job => {
+      const proof = await previewEvidence(db, job.vacancyId, includeSynthetic);
+      if (!proof) return null;
+      const item = listing(job, proof.employer);
+      return containsContact(JSON.stringify(item)) ? null : item;
+    }));
+    return results.filter(item => item !== null).slice(0, FUNNEL_LIMITS.previewItems);
+  };
+  const local = await search(query);
+  if (local.length || query.remoteOnly || query.place.metro === 'greater_cairo') return local;
+  // Campaign 2026-12-22: outside Greater Cairo most fields have no vacancy at all. Offer the same field there, and say so.
+  return (await search({ ...query, place: { governorate: null, metro: 'greater_cairo' } })).map(item => ({ ...item, elsewhere: true }));
 }
 
 /** Free proof of matching: shared cache, optional budgeted top-up, at most one checked contact. */
@@ -104,13 +112,14 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   }
 
   const exact = ranked.slice(0, 3);
-  // #76: the free preview always shows 3 jobs when the track has them. Fewer exact matches are topped up with the
-  // nearest open jobs of the same track in Egypt (same role first, then fewer failed checks, fresher, higher score).
+  // #76: top up with nearby open jobs in Egypt. Engineering roles span distinct disciplines, so even
+  // a near match must be one of the engineer's roles.
   const taken = new Set(exact.map((r) => r.vacancyId));
   const checkOf = (r: MatchResult, id: string) => r.requirements.checks.find((c) => c.id === id);
   const near = exact.length >= 3 ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
     .map((job) => matchJob(profile, job, { nowMs, policy, holidays }))
     .filter((r) => checkOf(r, 'job_open')?.status === 'pass'
+      && (profile.track !== 'engineering' || checkOf(r, 'role')?.status === 'pass')
       && !['location_abroad', 'location_conflict'].includes(checkOf(r, 'location')?.code ?? '')
       // Campaign 2026-12-21: never top up with a sentence-as-title or an internship for an experienced customer.
       && checkOf(r, 'title')?.status !== 'fail' && checkOf(r, 'seniority')?.status !== 'fail')
@@ -176,6 +185,8 @@ async function previewEvidence(db: Firestore, vacancyId: string, includeSyntheti
   for (const snapshot of postings) {
     const p = snapshot.data();
     if (!p || !jobVisible(p, includeSynthetic) || !ELIGIBLE.includes(p.disposition)) continue;
+    // A named employer's vacancy may omit the full posting description.
+    if (hasForeignWorkplace(p.title, p.description)) return null;
     if (hasCorrelatedSafetyConflict(p, safety)) { conflicted = true; continue; }
     safe = true;
     if (employer === null && p.confidential !== true && typeof p.employerName === 'string' && p.employerName.trim()) {

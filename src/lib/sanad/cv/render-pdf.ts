@@ -1,4 +1,5 @@
 import { buildCvHtml } from '../../cv-v2/render/build-cv-html';
+import { groupSkills, SKILL_GROUP_LABELS, type SkillGroupKind } from './skill-groups';
 import { launchCvBrowser } from '../../cv-v2/render/launch-browser';
 import { resolvePageSettings } from '../../cv-v2/tokens';
 import type { Document, Profile } from '../../cv-v2/schema';
@@ -30,21 +31,28 @@ function isolateSkillItems(html: string, opts: Options): string {
   if (!block?.customContent) return html;
   const lang = opts.language;
   const sep = block.customContent[lang] ? (lang === 'ar' ? '، ' : ', ') : (block.customContent.ar ? '، ' : ', ');
-  const items = opts.profile.skills.map(s => stripHarakat(s.name[lang] || s.name.ar || s.name.en)).filter(Boolean);
+  const raw = opts.profile.skills.map(s => s.name[lang] || s.name.ar || s.name.en).filter(Boolean);
+  const items = raw.map(stripHarakat);
   if (!items.length) return html;
   const blockStart = html.indexOf('<div data-block-id="master-skills"');
   if (blockStart < 0) return html;
   const nextBlock = html.indexOf('<div data-block-id="', blockStart + 1);
   const blockEnd = nextBlock >= 0 ? nextBlock : html.length;
-  const rawNeedle = `>${escapeHtml(items.join(sep))}</span>`;
+  // Owner 4-أ: the same grouping selection-to-cv printed (one labelled line per group), else one plain line.
+  const groups = groupSkills(raw.map((text, i) => ({ id: String(i), text })));
+  const labelOf = (kind: SkillGroupKind) => SKILL_GROUP_LABELS[kind][lang === 'ar' ? 'ar' : 'en'];
+  const lines = groups.length > 1 ? groups.map(g => ({ label: labelOf(g.kind), items: g.ids.map(i => items[Number(i)]) }))
+    : [{ label: '', items }];
+  const rawNeedle = `>${escapeHtml(lines.map(l => (l.label ? `${l.label} ` : '') + l.items.join(sep)).join('\n'))}</span>`;
   const pos = html.indexOf(rawNeedle, blockStart);
   if (pos < 0 || pos >= blockEnd) return html;
   const isOppositeScript = lang === 'ar'
     ? (s: string) => !/\p{Script=Arabic}/u.test(s) && /\p{Script=Latin}/u.test(s)
     : (s: string) => /\p{Script=Arabic}/u.test(s) && !/\p{Script=Latin}/u.test(s);
-  const isolated = items.map(item => isOppositeScript(item)
-    ? `<bdi class="sanad-skill-isolate">${escapeHtml(item)}</bdi>`
-    : `<bdi>${escapeHtml(item)}</bdi>`).join(sep);
+  const bdi = (item: string) => isOppositeScript(item)
+    ? `<bdi class="sanad-skill-isolate">${escapeHtml(item)}</bdi>` : `<bdi>${escapeHtml(item)}</bdi>`;
+  const isolated = lines.map(l => (l.label ? `<span class="sanad-skill-label">${escapeHtml(l.label)}</span> ` : '')
+    + l.items.map(bdi).join(sep)).join('\n');
   return `${html.slice(0, pos)}>${isolated}</span>${html.slice(pos + rawNeedle.length)}`;
 }
 
@@ -80,6 +88,7 @@ export async function buildSanadCvHtml(opts: Options): Promise<string> {
   unicode-bidi: isolate !important;
 }
 [data-block-id="master-skills"] bdi { unicode-bidi: isolate; }
+[data-block-id="master-skills"] .sanad-skill-label { font-weight: 700; }
 [data-block-id="master-skills"] .sanad-skill-isolate {
   display: inline-block;
   max-width: 100%;

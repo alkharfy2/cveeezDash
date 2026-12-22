@@ -149,7 +149,8 @@ export async function POST(request: NextRequest) {
       try { await cancelPendingForConversation(res.conversationId); }
       catch { sanadLog.error('waha-webhook', 'sanad_stop_cancel_failed'); }
     }
-    if (res.sanad?.workId) after(() => runSanadGatewayWorker(res.conversationId, { debounceMs: 1500 }));
+    // Long enough for «كول سنتر» … «من الجيزة» typed as two messages to be read as one request.
+    if (res.sanad?.workId) after(() => runSanadGatewayWorker(res.conversationId, { debounceMs: 3500 }));
   } else if (res.saved && res.duplicate && res.sanadWorkId) {
     try {
       const work = await getAdminDb().collection('sanad_gateway_work').doc(res.sanadWorkId).get();

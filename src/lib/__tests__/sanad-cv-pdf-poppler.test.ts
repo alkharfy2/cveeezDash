@@ -54,6 +54,16 @@ async function main() {
   await check('سنوات خمس خبرة\f', [], ar);
   await check('خمس خبرة سنوات\f', ['missing_text', 'extra_text'], ar);
   await check('Cairo مصر،القاهرة\f', [], { strings: ['Cairo', 'القاهرة، مصر'], labels: [] });
+  // Skill-group labels share a line with their skills (owner 4-أ, caught by the render gate Dec 22). Only at the line's
+  // edge, against approved text; anywhere else, or twice, the words are extra text. Ordinary headings stay whole lines.
+  const skills = { strings: ['AutoCAD', 'Teamwork'], labels: ['Software & Tools:', 'Soft Skills:', 'Education'] };
+  await check('Software & Tools: AutoCAD\nSoft Skills: Teamwork\f', [], skills);
+  await check('Software & Tools: AutoCAD\nSoft Skills: Teamwork\nSoft Skills: Leadership\f', ['extra_text'], skills);
+  await check('Education AutoCAD\nTeamwork\f', ['extra_text'], skills);
+  const arSkills = { strings: ['حساب الأحمال', 'ETAP'], labels: ['مهارات فنية:'] };
+  await check('مهارات فنية: حساب الأحمال، ETAP\f', [], arSkills);
+  await check('ETAP ، حساب الأحمال :مهارات فنية\f', [], arSkills);
+  await check('حساب الأحمال مهارات فنية ETAP\f', ['extra_text'], arSkills);
   // A letters-free range on an Arabic line prints right-to-left (production 2026-11-30: «2011-2013» → «2013-2011»).
   // Its parts may come in reverse order, each intact; scrambled digits or a range with letters still fail.
   const range = { strings: ['د. إبراهيم الفقي', '2011-2013'], labels: [] };

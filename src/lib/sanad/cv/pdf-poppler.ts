@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import type { PdfExpectation } from './pdf-gate';
 import { normalizeVerbatim } from './verbatim';
 import { compactPdfText, normalizePdfText, PDF_BIDI_CONTROLS as CONTROLS, reverseNumericRange, yearConnectorAlternatives } from './pdf-text';
+import { SKILL_GROUP_LABELS } from './skill-groups';
 import { popplerViews, occurrences, allocate } from './pdf-poppler-match';
+
+const SKILL_LABELS: ReadonlySet<string> = new Set(Object.values(SKILL_GROUP_LABELS).flatMap(label => [label.ar, label.en]));
 
 export type PopplerProblem = 'too_many_pages' | 'missing_text' | 'extra_text' | 'presentation_forms'
   | 'replacement_char' | 'split_words' | 'engine_error';
@@ -251,7 +254,16 @@ export async function checkPopplerPdf(pdf: Uint8Array, expect: PdfExpectation,
       const key = letterDigits(label);
       const line = views.find(v => v.some(view => view.letters.map(c => c.value).join('') === key
         && view.letters.every(c => !used.has(c.id))));
-      if (line) line[0].letters.forEach(c => used.add(c.id));
+      if (line) { line[0].letters.forEach(c => used.add(c.id)); continue; }
+      // A skill-group label shares its line with the skills it names (owner 4-أ). It must sit at the line's edge, right
+      // against approved text, so a stray copy of the same words elsewhere is still extra text. Poppler may emit a mixed
+      // Arabic line in physical order, which puts the opening (right-hand) label last.
+      if (!SKILL_LABELS.has(label)) continue;
+      const own = (letters: typeof original, next?: (typeof original)[number]) => !!next && used.has(next.id)
+        && letters.map(c => c.value).join('') === key && letters.every(c => !used.has(c.id)) ? letters : null;
+      const lead = views.map(([{ letters }]) => own(letters.slice(0, key.length), letters[key.length])
+        ?? (/\p{Script=Arabic}/u.test(label) ? own(letters.slice(-key.length), letters.at(-key.length - 1)) : null)).find(Boolean);
+      lead?.forEach(c => used.add(c.id));
     }
     result.extra = fragments(original.map(c => used.has(c.id) ? CONSUMED : c.value).join(''));
     if (result.missing.length) problems.add('missing_text');

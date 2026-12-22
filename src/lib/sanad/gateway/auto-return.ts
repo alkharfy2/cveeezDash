@@ -7,6 +7,7 @@ import { readCustomerKill } from '../safety/kill';
 import { sanadLog } from '../redact';
 import { performGatewayAction, type GatewayActionDeps } from './actions';
 import { systemReturnDue, type GatewaySanadField } from './ownership';
+import { uncappedReplies } from '@/lib/gateway/sanad-reply-limit';
 
 /** Existing daily tick, including before digest time. Bounded rotating scan; a global lease
  * prevents overlapping ticks from reading the same page. No per-customer monitoring rows. */
@@ -37,7 +38,7 @@ export async function runSystemHandoffReturns(deps: Omit<GatewayActionDeps, 'run
         if (Date.now() - started >= (opts.budgetMs ?? 4000)) break;
         after = row.id;
         const g = row.data(), s = g.sanad as GatewaySanadField;
-        if (!systemReturnDue(s, opts.nowMs) || g.optedOut) continue;
+        if (!systemReturnDue(s, opts.nowMs, uncappedReplies(g.channelNumberId)) || g.optedOut) continue;
         if (!s.convId) continue; // Legacy/unbound inventory is never claimed automatically.
         const c = (await deps.db.doc(`sanad_conversations/${s.convId}`).get()).data();
         const sub = (await deps.db.doc(`sanad_subscriptions/${s.convId}`).get()).data();

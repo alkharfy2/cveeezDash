@@ -104,6 +104,12 @@ async function main() {
   const system = flipToHuman(sanad, { reason: 'handoff', detail: 'unclassified', decidedBy: 'sanad', nowMs: handoffAt });
   assert.equal(systemReturnDue(system, due - 1), false); assert.equal(systemReturnDue(system, due), true);
   assert.equal(systemReturnDue({ ...system, lastStaffMessageAtMs: handoffAt }, due), false);
+  // A reply that could not leave comes back in ten minutes where no daily cap can refuse it again; a real handoff never does.
+  const denied = flipToHuman(sanad, { reason: 'send_denied', decidedBy: 'sanad', nowMs: handoffAt }), soon = handoffAt + 600_000;
+  assert.equal(systemReturnDue(denied, soon), false); assert.equal(systemReturnDue(denied, due), true);
+  assert.equal(systemReturnDue(denied, soon - 1, true), false); assert.equal(systemReturnDue(denied, soon, true), true);
+  assert.equal(systemReturnDue(system, soon, true), false);
+  assert.equal(systemReturnDue({ ...denied, lastStaffMessageAtMs: handoffAt }, soon, true), false);
   for (const detail of ['payment', 'cv_request', 'human_request', 'moderator']) {
     assert.equal(systemReturnDue(flipToHuman(sanad, { reason: 'handoff', detail, decidedBy: 'sanad', nowMs: handoffAt }), due), false);
   }

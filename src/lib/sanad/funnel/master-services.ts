@@ -9,7 +9,7 @@ import { checkCvPdf, presetLabels } from '../cv/pdf-gate';
 import { expectedPrintedStrings, expectedPrintedIdentifiers } from '../cv/validate-cv';
 import type { TailoredSelection } from '../cv/tailor-code';
 import { MASTER_REVIEW_MAX_PAGES, renderMasterPdf } from '../cv/render-master';
-import { currentMasterEmployers } from './profile';
+import { currentMasterEmployers, masterMatchFacts } from './profile';
 import { approveMaster, readMaster, saveMasterVersion, type MasterDoc } from '../cv/store';
 import { storeMasterPdf } from '../cv/store-pdf';
 import { SANAD_FILES_COLLECTION, SANAD_FILE_SUBJECTS_COLLECTION } from '../storage/files';
@@ -206,18 +206,26 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       const old = await readMaster(db, convId), s = await state();
       return old?.subjectId === subjectId ? document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s) : failed('unavailable');
     },
-    async correctMaster({ text, inboundId }) {
+    async correctMaster({ text, inboundId, dutyExperienceId }) {
       const old = await readMaster(db, convId), s = await state();
       if (!old || old.subjectId !== subjectId) return failed('unavailable');
       if (old.sourceInboundId === inboundId) return document(old, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s);
-      const corrected = await applyMasterCorrection(extractionDeps(), old.current, text, { dataClass: 'customer' });
-      if (!corrected.ok) return failed(corrected.error);
-      if (corrected.master.hash === old.current.hash && corrected.languageAsk) return { ok: false, error: 'language_mismatch', languageAsk: corrected.languageAsk };
+      const corrected = await applyMasterCorrection(extractionDeps(), old.current, text, { dataClass: 'customer', dutyExperienceId });
+      if (!corrected.ok) {
+        const { error } = corrected;
+        return error === 'precheck' || error === 'unreadable' || error === 'no_change' ? { ok: false, error } : failed(error);
+      }
+      const followUp = { ...(corrected.languageAsk ? { languageAsk: corrected.languageAsk } : {}),
+        ...(corrected.unapplied ? { unapplied: corrected.unapplied } : {}) };
+      if (corrected.master.hash === old.current.hash) {
+        if (corrected.dutyChoices) return { ok: false, error: 'ambiguous_target', dutyChoices: corrected.dutyChoices };
+        return { ok: false, error: corrected.languageAsk ? 'language_mismatch' : 'no_change', ...followUp };
+      }
       const saved = await saveMasterVersion(db, convId, subjectId, corrected.master,
         { expectedVersion: old.current.version, nowMs, origin: 'customer_edit', inboundId });
       if (!saved.ok) return failed(saved.error);
       const reply = await document(saved.doc, s?.profileConfirmedAtMs != null ? s.profile?.years ?? null : null, s);
-      return reply.ok ? { ...reply, changes: corrected.changes, ...(corrected.languageAsk ? { languageAsk: corrected.languageAsk } : {}) } : reply;
+      return reply.ok ? { ...reply, changes: corrected.changes, ...(corrected.translated ? { translated: corrected.translated } : {}), ...followUp } : reply;
     },
     async approveMaster(opts) {
       const old = await readMaster(db, convId);
@@ -234,7 +242,7 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
       return subject.data()?.revoked !== true && file.data()?.status === 'active' && file.data()?.subjectKey === subjectId
         && file.data()?.sha256 === doc.pdf.sha256
         ? { hash: doc.current.hash, version: doc.current.version,
-          currentEmployers: currentMasterEmployers(doc.current.sections.experiences) } : null;
+          currentEmployers: currentMasterEmployers(doc.current.sections.experiences), matchFacts: masterMatchFacts(doc.current) } : null;
     },
   };
 }

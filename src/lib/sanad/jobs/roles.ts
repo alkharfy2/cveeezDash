@@ -36,6 +36,15 @@ export interface SanadRole {
   aliases: string[];
 }
 
+// These qualifiers identify a discipline only alongside an engineering function.
+const QUALIFIERS = {
+  eng_civil: ['civil', 'structural', 'انشائي'],
+  eng_architect: ['architectural', 'معماريه', 'المعماري', 'المعماريه'],
+  eng_mechanical: ['ductwork', 'duct', 'ducts', 'hvac', 'تكييف', 'التكييف', 'ميكانيكي', 'الميكانيكا'],
+  eng_electrical: ['الكهرباء', 'كهربائي'],
+  eng_mep: ['mep', 'plumbing', 'صحي', 'الصحي', 'fire fighting', 'firefighting', 'حريق', 'الحريق'],
+};
+
 export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   acc_general: { id: 'acc_general', track: 'accounting', queryEn: 'accountant',
     aliases: ['accountant', 'general accountant', 'senior accountant', 'financial accountant', 'gl accountant', 'accounting specialist', 'accounting supervisor', 'accounting team lead', 'accounting leader', 'finance graduate', 'محاسب', 'محاسبه', 'محاسب عام', 'محاسبين', 'مشرف حسابات'] },
@@ -58,13 +67,16 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
   acc_chief: { id: 'acc_chief', track: 'accounting', queryEn: 'chief accountant',
     aliases: ['chief accountant', 'finance manager', 'financial manager', 'financial controller', 'accounting manager', 'chief accounting officer', 'cfo', 'رئيس حسابات', 'مدير حسابات', 'مدير مالي', 'مراقب مالي'] },
   eng_civil: { id: 'eng_civil', track: 'engineering', queryEn: 'civil engineer',
-    aliases: ['civil engineer', 'structural engineer', 'civil site engineer', 'civil', 'مهندس مدني', 'مهندس انشائي', 'مدني'] },
+    aliases: ['civil engineer', 'structural engineer', 'civil site engineer', 'مهندس مدني', 'مهندس انشائي', 'مدني', ...QUALIFIERS.eng_civil] },
   eng_architect: { id: 'eng_architect', track: 'engineering', queryEn: 'architect',
-    aliases: ['architect', 'architectural engineer', 'interior architect', 'مهندس معماري', 'معماري'] },
+    aliases: ['architect', 'architectural engineer', 'interior architect', 'مهندس معماري', 'معماري',
+      ...QUALIFIERS.eng_architect] },
   eng_mechanical: { id: 'eng_mechanical', track: 'engineering', queryEn: 'mechanical engineer',
-    aliases: ['mechanical engineer', 'mechanical site engineer', 'hvac engineer', 'mechanical', 'مهندس ميكانيكا', 'مهندس ميكانيكي', 'ميكانيكا'] },
+    aliases: ['mechanical engineer', 'mechanical site engineer', 'hvac engineer', 'mechanical', 'مهندس ميكانيكا', 'مهندس ميكانيكي', 'ميكانيكا',
+      ...QUALIFIERS.eng_mechanical] },
   eng_electrical: { id: 'eng_electrical', track: 'engineering', queryEn: 'electrical engineer',
-    aliases: ['electrical engineer', 'electrical site engineer', 'elec eng', 'elv systems engineer', 'low current engineer', 'electrical', 'مهندس كهرباء', 'مهندس كهربا', 'كهرباء'] },
+    aliases: ['electrical engineer', 'electrical site engineer', 'elec eng', 'elv systems engineer', 'low current engineer', 'electrical', 'مهندس كهرباء', 'مهندس كهربا', 'كهرباء',
+      ...QUALIFIERS.eng_electrical] },
   eng_site: { id: 'eng_site', track: 'engineering', queryEn: 'site engineer',
     aliases: ['site engineer', 'construction engineer', 'execution engineer', 'مهندس موقع', 'مهندس تنفيذ', 'مهندس تنفيذي'] },
   eng_technical_office: { id: 'eng_technical_office', track: 'engineering', queryEn: 'technical office engineer',
@@ -74,7 +86,7 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
     aliases: ['sales engineer', 'sales engineers', 'technical sales engineer', 'presales engineer', 'pre sales engineer',
       'business development engineer', 'مهندس مبيعات', 'مهندس مبيعات فني'] },
   eng_mep: { id: 'eng_mep', track: 'engineering', queryEn: 'MEP engineer',
-    aliases: ['mep engineer', 'mep design', 'plumbing engineer', 'مهندس mep', 'مهندس صحي', 'mep'] },
+    aliases: ['mep engineer', 'mep design', 'plumbing engineer', 'مهندس mep', 'مهندس صحي', ...QUALIFIERS.eng_mep] },
   eng_planning: { id: 'eng_planning', track: 'engineering', queryEn: 'planning engineer',
     aliases: ['planning engineer', 'planning cost control', 'planning and cost control', 'cost control engineer', 'project control', 'project controls', 'مهندس تخطيط', 'مهندس تخطيط ومتابعة'] },
   eng_qs: { id: 'eng_qs', track: 'engineering', queryEn: 'quantity surveyor',
@@ -317,8 +329,8 @@ const CLASSIFY_ORDER: SanadRoleId[] = [
   // A discipline beats a function: «Senior Electrical Engineer - Technical Office» is electrical.
   'eng_architect', 'eng_mechanical', 'eng_electrical', 'eng_civil',
   'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial',
-  'eng_maintenance', 'eng_production', 'eng_qaqc', 'eng_hse', 'eng_planning', 'eng_qs', 'eng_project',
-  'eng_sales', 'eng_mep', 'eng_technical_office', 'eng_site',
+  'eng_maintenance', 'eng_production', 'eng_qaqc', 'eng_hse', 'eng_sales',
+  'eng_mep', 'eng_planning', 'eng_qs', 'eng_project', 'eng_technical_office', 'eng_site',
   'acc_cost', 'acc_audit', 'acc_tax', 'acc_ap_ar', 'acc_treasury', 'acc_payroll', 'acc_inventory',
   'acc_financial_analyst', 'acc_chief', 'acc_general',
   // The other tracks come after engineering and accounting («Sales Engineer», «محاسب مبيعات», «Warehouse Accountant»).
@@ -337,7 +349,8 @@ const CLASSIFY_ORDER: SanadRoleId[] = [
 // Bare discipline words need an engineering signal; occupational phrases (e.g. agronomist,
 // interior designer, agriculture quality manager) identify a served specialty on their own.
 const GATED_ENGINEERING_ALIASES = new Set([
-  'civil', 'mep', 'agronomy', 'horticulture', 'agricultural', 'agriculture', 'landscape',
+  ...Object.values(QUALIFIERS).flat(),
+  'agronomy', 'horticulture', 'agricultural', 'agriculture', 'landscape',
   'telecom', 'telecommunications', 'communications', 'electronics', 'rf', 'drive test', 'transmission',
   'core network', 'network', 'cs core', 'ims', 'svc', 'اتصالات', 'الكترونيات',
   'interior design', 'fit out', 'finishing', 'ديكور', 'تشطيبات',
@@ -358,8 +371,21 @@ const NETWORK_MARKETING = / (?:network marketing|multi level marketing|mlm|تس�
 // Only «for …» names an agency: «Head of HR» is an HR manager (review, Dec 17).
 const RECRUITMENT_AGENCY = / for (?:recruitment|recruiting|employment|manpower|hr|human resources) | recruitment (?:agency|agencies|company|services|solutions|consultancy|consultants|consulting) | للتوظيف | الحاق العماله /u;
 
+// One message or title goes through dozens of matchers in a row: keep the last one only.
+let lastText: string | undefined, lastWords = '';
 function words(text: string): string {
-  return ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
+  if (text !== lastText) {
+    lastWords = ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
+    lastText = text;
+  }
+  return lastWords;
+}
+/** The fixed role vocabulary, normalised once. */
+const aliasCache = new Map<string, string>();
+function aliasWords(alias: string): string {
+  let w = aliasCache.get(alias);
+  if (w === undefined) aliasCache.set(alias, w = words(alias));
+  return w;
 }
 /** ` (?:…) ` over phrases normalised exactly like titles: `normalizeText` drops «ء», so «إنشاءات» is «انشاات». */
 function phrasesRe(phrases: readonly string[]): RegExp {
@@ -463,17 +489,17 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   const engineer = / (?:engineers?|eng|مهندس|مهندسه|مهندسين|مهندسون) /u.test(t)
     || (!itArchitect && t.includes(' architect '));
   // Not bare «site»/«موقع»: «Site Accountant - Civil Works» and «محاسب موقع» are accounting titles.
-  const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات) /u.test(t);
+  const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات|quantity surveyor|quantity surveying|حصر كميات) /u.test(t);
   const agency = RECRUITMENT_AGENCY.test(t);
   const matches = (id: SanadRoleId, sectorWords: boolean) => SANAD_ROLES[id].aliases.some((a) => {
     const track = SANAD_ROLES[id].track;
-    if (engineer && FUNCTION_TRACKS.has(track) && !ENGINEER_WORD.test(words(a))) return false;
-    if (blueCollar && (FUNCTION_TRACKS.has(track) || track === 'tech') && !BLUE_COLLAR.test(words(a))) return false;
+    if (engineer && FUNCTION_TRACKS.has(track) && !ENGINEER_WORD.test(aliasWords(a))) return false;
+    if (blueCollar && (FUNCTION_TRACKS.has(track) || track === 'tech') && !BLUE_COLLAR.test(aliasWords(a))) return false;
     if (agency && id.startsWith('hr_')) return false;
     if ((id === 'adm_project' || id === 'tech_pm') && projectSector) return false;
     if (id === 'scm_warehouse' && DATA_WAREHOUSE.test(t)) return false;
     // «Cloud Architect - Building Design Studio» is a building architect: an IT architect alias needs an IT context.
-    if (SANAD_ROLES[id].track === 'tech' && !itArchitect && / architect /u.test(words(a))) return false;
+    if (SANAD_ROLES[id].track === 'tech' && !itArchitect && / architect /u.test(aliasWords(a))) return false;
     // «Senior Financial and Business Analyst» is a finance title.
     if (id === 'tech_data' && a === 'business analyst' && / (?:financial|finance|مالي|ماليه) /u.test(t)) return false;
     if (id === 'eng_architect' && a === 'architect' && itArchitect) return false;
@@ -491,7 +517,7 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
       && / (?:software|test|testing|qa|selenium|rpa|devops|web|marketing|sales|process automation) /u.test(t)
       && !/ (?:plc|scada|dcs|industrial|instrumentation|i c|control systems) /u.test(t)) return false;
     if (GATED_ENGINEERING_ALIASES.has(a) && !engineeringSignal) return false;
-    return t.includes(` ${words(a).trim()} `);
+    return t.includes(` ${aliasWords(a).trim()} `);
   });
   for (const id of CLASSIFY_ORDER) {
     if (nonEngineer && !engineer && NEW_SPECIALTY_IDS.includes(id)) continue;
@@ -509,12 +535,28 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
 // Telegram titles join a post's first lines («Hiring Now – Telecom Site Engineer — 📍 Location: Cairo — Requirements:»).
 const HIRING_PREFIX_SEPARATED = /^(?:we\s*['’]?\s*(?:are|re)\s+hiring|now\s+hiring|hiring\s+now|urgent(?:ly)?\s+hiring|hiring|job\s+(?:opening|vacancy)|vacancy)\s*[:\-–—|!]+\s*/iu;
 const HIRING_PREFIX_BARE = /^(?:we\s*['’]?\s*(?:are|re)\s+hiring|now\s+hiring|hiring\s+now)\s+/iu;
+// Campaign 2026-12-22: «ABC Company is hiring | Accountant», «IMMEDIATE HIRING | X», «#Hiring X», «**X**», «📍 X».
+const HIRING_PREFIX_NAMED = /^(?:[^|:–—]{2,40}?\s+(?:is|are)\s+(?:now\s+|currently\s+)?hiring|(?:immediate|urgent)\s+(?:hiring|vacancy|requirement)|(?:job\s+)?(?:position|title)|المسمى الوظيفي|الوظيفة|اسم الوظيفة)\s*[:\-–—|!]+\s*/iu;
+const TITLE_MARKS = /^[\s*_~#>•▪◾🔹🔸\-–—|:!.\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u20E3]+|[\s*_~#>\-–—|:!.\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u20E3]+$/gu;
+const SENTENCE_START_RE = /^[^\p{L}\p{N}]*(?:we(?:\s*['’]\s*|\s+a)re |are you |mastery of |proficiency in |your (?:creativity|career|next|dream|new) |if you |do you |don['’]t )/iu;
+const WEAK_START_RE = /^[^\p{L}\p{N}]*(?:looking for |join our |join us )/iu;
+const SENTENCE_SHAPE_RE = /(?: to join | our (?:growing |amazing |dynamic )?team|\.\s*$)/iu;
+/** A sentence from the post body carried into the title field by a source. */
+export function titleIsSentence(title: string): boolean {
+  const t = `${title.trim()} `;
+  return SENTENCE_START_RE.test(t) || (WEAK_START_RE.test(t) && SENTENCE_SHAPE_RE.test(` ${t}`));
+}
 /** The title a customer sees: the joined line that names a served role, without a hiring prefix (final test, Dec 16).
  * Display only; stored titles, role classification and dedup keys keep the raw title. */
 export function displayJobTitle(title: string): string {
-  const parts = title.split(' — ').map(p => p.trim().replace(HIRING_PREFIX_SEPARATED, '').replace(HIRING_PREFIX_BARE, '').trim()).filter(Boolean);
+  // NFKC: posts copied with decorative letters («𝗣𝗼𝘀𝗶𝘁𝗶𝗼𝗻») read as plain ones.
+  const parts = title.normalize('NFKC').split(' — ').map(p => p.replace(/\*\*|__/gu, '').replace(TITLE_MARKS, '')
+    .replace(HIRING_PREFIX_SEPARATED, '').replace(HIRING_PREFIX_BARE, '').replace(HIRING_PREFIX_NAMED, '')
+    .replace(TITLE_MARKS, '').trim()).filter(Boolean);
   if (!parts.length) return title.trim();
-  return parts.find(p => classifyRole(p) !== null) ?? parts[0];
+  // A body sentence can name the role too («Mastery of professional graphic design»): the title line wins over it.
+  return parts.find(p => classifyRole(p) !== null && !titleIsSentence(p))
+    ?? parts.find(p => classifyRole(p) !== null) ?? parts.find(p => !titleIsSentence(p)) ?? parts[0];
 }
 
 /**
@@ -524,7 +566,7 @@ export function displayJobTitle(title: string): string {
 export function classifierRejects(title: string, id: SanadRoleId): boolean {
   // The raw title on purpose: a stored role an apply-to address once produced («sales@…») must be vetoed now.
   const t = words(title);
-  return SANAD_ROLES[id].aliases.some(a => t.includes(` ${words(a).trim()} `)) && classifyRole(title) !== id;
+  return SANAD_ROLES[id].aliases.some(a => t.includes(` ${aliasWords(a).trim()} `)) && classifyRole(title) !== id;
 }
 
 // ── Cities a search may target ───────────────────────────────────────────────

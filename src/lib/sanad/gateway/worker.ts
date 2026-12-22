@@ -12,6 +12,7 @@ import { purgeFile } from '../storage/files';
 import { parseGatewaySessions } from './config';
 import { gatewayIdentity } from './identity';
 import { flipToHuman, type GatewaySanadField } from './ownership';
+import { joinsNext } from './pieces';
 import { SANAD_GATEWAY_WORK_COLLECTION, type GatewayWorkItem } from './work';
 
 export interface GatewayWorkerDeps extends Omit<FunnelTurnDeps, 'nowMs' | 'moderatorActive'> {
@@ -79,8 +80,12 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       { convId, workId: workRef.id });
   }
   let ordinaryBlocked = false;
-  for (const workDoc of items) {
+  // Pieces of one request sent as separate messages, waiting for the last piece to answer them all.
+  let pieces: { workId: string; inboundId: string; text: string }[] = [];
+  for (const [index, workDoc] of items.entries()) {
     const item = workDoc.data() as GatewayWorkItem;
+    const before = pieces;
+    pieces = [];
     if (!sessions.has(item.session)) return;
     let file: InboundFile | null = null;
     let uploadFileId: string | null = null;
@@ -110,7 +115,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         });
         continue;
       }
-      if (control === false && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
+      if (control === false && !current.replay && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
         await failOrExpire(workDoc.ref, false, pickedAtMs); continue;
       }
       const message = await deps.db.collection('gateway_messages').doc(item.messageDocId).get();
@@ -131,11 +136,21 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
         continue;
       }
       // Legacy work has no persisted control kind; classify it before expiring it.
-      if (!control && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
+      if (!control && !current.replay && pickedAtMs - item.atMs > 6 * 60 * 60 * 1000) {
         await failOrExpire(workDoc.ref, false, pickedAtMs); continue;
       }
       if (!gateway.exists) throw new Error('GatewayConversationMissing');
       const g = gateway.data()!;
+      const next = items[index + 1];
+      if (!control && next && sanad?.owner === 'sanad' && next.data().kind === 'text') {
+        const [work, following] = await deps.db.getAll(next.ref, deps.db.collection('gateway_messages').doc(next.data().messageDocId));
+        const nextWork = work.data() as GatewayWorkItem | undefined;
+        if (nextWork?.status === 'pending' && (nextWork.nextAttemptAt ?? 0) <= pickedAtMs
+          && joinsNext(sanad.stage, current, text, nextWork, following.data()?.content?.text ?? '')) {
+          pieces = [...before, { workId: workDoc.id, inboundId: item.inboundId, text }];
+          continue;
+        }
+      }
       const { phone, lid, numberKey } = gatewayIdentity(gatewayConversationId, g);
       const turnDeps = { ...deps, env, runtime, nowMs: pickedAtMs,
         moderatorActive: () => deps.moderatorActive(String(g.brandId ?? 'unknown')) };
@@ -191,8 +206,9 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       const result = await runFunnelTurn(turnDeps, { transport: 'gateway', chatKey: gatewayConversationId, numberKey,
         input: { kind: 'inbound', adLead: false, searchWithdrawal: current.control === 'erasure',
           message: { id: item.inboundId, atMs: item.atMs, kind: item.kind,
-          text, file, ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
-        gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId, storedFileId: file?.fileId || null } });
+          text: [...before.map(p => p.text), text].join('\n'), file, ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
+        gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId, storedFileId: file?.fileId || null,
+          ...(before.length ? { merged: before.map(({ workId, inboundId }) => ({ workId, inboundId })) } : {}) } });
       committed = result.status === 'ok';
       if (result.status === 'duplicate') await deps.db.runTransaction(async tx => {
         if ((await tx.get(workDoc.ref)).data()?.status === 'pending') tx.update(workDoc.ref,

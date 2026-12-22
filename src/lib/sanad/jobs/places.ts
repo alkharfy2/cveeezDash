@@ -74,7 +74,7 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
   [['6 اكتوبر', 'مدينه 6 اكتوبر', 'السادس من اكتوبر', 'مدينه اكتوبر', '6th of october', '6 october', 'october city', 'sixth of october'], 'giza', GC],
   [['الشيخ زايد', 'sheikh zayed', 'el sheikh zayed'], 'giza', GC],
   [['القريه الذكيه', 'smart village'], 'giza', GC],
-  [['الدقي', 'dokki', 'حي المهندسين', 'المهندسين الجيزه', 'mohandessin', 'mohandeseen', 'الهرم', 'haram', 'العمرانيه', 'امبابه', 'imbaba', 'حدائق الاهرام', 'الوراق', 'بولاق الدكرور', 'ابو رواش', 'abu rawash'], 'giza', GC],
+  [['الدقي', 'dokki', 'حي المهندسين', 'المهندسين الجيزه', 'mohandessin', 'mohandeseen', 'الهرم', 'haram', 'العمرانيه', 'امبابه', 'imbaba', 'حدائق الاهرام', 'الوراق', 'بولاق الدكرور', 'بولاق دكرور', 'بولاق الدكرور جيزه', 'ابو رواش', 'abu rawash'], 'giza', GC],
   // Qalyubia — only its Greater-Cairo edge is in the metro
   [['العبور', 'مدينه العبور', 'obour', 'el obour', 'شبرا الخيمه', 'shubra el kheima', 'الخانكه', 'قليوب'], 'qalyubia', GC],
   [['بنها', 'benha'], 'qalyubia', null],
@@ -103,10 +103,14 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
 
 const NON_EGYPT = [
   'السعوديه', 'الرياض', 'جده', 'الدمام', 'مكه المكرمه', 'المدينه المنوره', 'دبي', 'ابوظبي', 'ابو ظبي', 'الشارقه',
-  'الامارات', 'دوله قطر', 'الدوحه', 'الكويت', 'البحرين', 'عمان', 'مسقط', 'الاردن', 'لبنان', 'العراق', 'ليبيا',
+  'الامارات', 'قطر', 'الدوحه', 'الكويت', 'البحرين', 'عمان', 'مسقط', 'الاردن', 'لبنان', 'العراق', 'ليبيا',
+  'طرابلس', 'بنغازي', 'بغداد', 'بيروت', 'المنامه', 'مكه',
   'saudi', 'ksa', 'riyadh', 'jeddah', 'dammam', 'dubai', 'abu dhabi', 'sharjah', 'uae', 'qatar', 'doha',
   'kuwait', 'bahrain', 'oman', 'muscat', 'jordan', 'amman', 'lebanon', 'iraq', 'libya',
+  'united arab emirates', 'abudhabi', 'mecca', 'makkah', 'medina', 'madinah', 'tripoli', 'benghazi', 'baghdad', 'beirut', 'manama',
 ];
+// Most clauses in a full description contain no foreign name. Skip the per-mention cue checks for those.
+const FOREIGN_NAME = new RegExp(NON_EGYPT.join('|'), 'u');
 
 const ENTRIES: Entry[] = RAW.flatMap(([aliases, gov, metro]) => aliases.map((alias) => ({ alias, gov, metro })))
   // Longest first, so «القاهره الجديده» wins over «القاهره» and «شبرا الخيمه» over «شبرا».
@@ -154,13 +158,17 @@ const LOOKBACK = 6;
  */
 function foreignWorkPlace(rawText: string): boolean {
   for (const part of rawText.split(CLAUSE_SPLIT)) {
-    const words = clean(part).trim().split(' ');
+    const clause = clean(part);
+    if (!FOREIGN_NAME.test(clause)) continue;
+    const words = clause.trim().split(' ');
     for (const w of NON_EGYPT) {
       const wl = w.split(' ').length;
       for (let i = 0; i + wl <= words.length; i++) {
         if (words.slice(i, i + wl).join(' ') !== w
           && !(wl === 1 && ['ب', 'ل', 'و', 'ف', 'وب', 'ول', 'فب'].some((prefix) => words[i] === `${prefix}${w}`))) continue;
         if (STREET_BEFORE.has(words[i - 1] ?? '') || STREET_AFTER.has(words[i + wl] ?? '')) continue;
+        // «مواسير قطر 500 مم» describes a diameter.
+        if (w === 'قطر' && /^\d/u.test(words[i + 1] ?? '')) continue;
         let cue: 'work' | 'exp' | null = null;
         for (let j = i - 1; j >= Math.max(0, i - LOOKBACK); j--) {
           if (WORKPLACE_WORDS.has(words[j])) {
@@ -176,6 +184,12 @@ function foreignWorkPlace(rawText: string): boolean {
     }
   }
   return false;
+}
+
+/** Keep title and body cues independent, including when rechecking legacy postings. */
+export function hasForeignWorkplace(title: unknown, description: unknown): boolean {
+  return (typeof title === 'string' && foreignWorkPlace(title))
+    || (typeof description === 'string' && foreignWorkPlace(description));
 }
 
 export function resolvePlace(text: string | null | undefined): PlaceResult {
@@ -218,7 +232,12 @@ const WORKPLACE_PHRASE_RE = new RegExp([
  * conflict, so the job is withheld rather than matched on the source's guess.
  */
 export function reconcileWorkplace(structured: PlaceResult, title: string, description: string): PlaceResult {
-  if (structured.nonEgypt || structured.conflict || structured.governorate === null) return structured;
+  if (structured.nonEgypt || structured.conflict) return structured;
+  if (hasForeignWorkplace(title, description)) {
+    const conflict = structured.governorate !== null || structured.metro !== null || structured.matched.length > 0;
+    return { ...structured, governorate: null, metro: null, nonEgypt: !conflict, conflict };
+  }
+  if (structured.governorate === null) return structured;
   const evidence = [title, ...[...description.matchAll(WORKPLACE_PHRASE_RE)].map((m) => m[1] ?? m[2] ?? '')];
   const found = evidence.map((text) => resolvePlace(text)).filter((p) => !p.nonEgypt && !p.conflict && p.governorate !== null);
   const govs = new Set(found.map((p) => p.governorate));

@@ -15,7 +15,7 @@ export function questionReplyIsCurrent(question: QuestionDispatch | null | undef
 }
 
 type DispatchPatch = Partial<Record<'state.processingNotice' | 'state.cardQuestion' | 'state.onboarding.question'
-  | 'state.master.interview.question', QuestionDispatch>> & { 'state.master.offered'?: NonNullable<FunnelState['master']>['offered'] };
+  | 'state.jobSearch.menu' | 'state.master.interview.question', QuestionDispatch>> & { 'state.master.offered'?: NonNullable<FunnelState['master']>['offered'] };
 
 /** Shared by actual sends, dry-run dispatch and committed simulator transcripts. */
 export function questionDispatchPatch(state: FunnelState, turnKey: string, index: number,
@@ -25,6 +25,7 @@ export function questionDispatchPatch(state: FunnelState, turnKey: string, index
   for (const [path, question] of [
     ['state.processingNotice', state.processingNotice], ['state.cardQuestion', state.cardQuestion],
     ['state.onboarding.question', state.onboarding?.question],
+    ['state.jobSearch.menu', state.jobSearch?.menu],
     ['state.master.interview.question', i?.question],
   ] as const) {
     const matchesReply = question?.index === undefined

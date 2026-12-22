@@ -9,7 +9,9 @@ import { sanadLog } from '@/lib/sanad/redact';
 import { routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
 import { checkSanadSessions } from '@/lib/sanad/gateway/session-health';
 import { runSystemHandoffReturns } from '@/lib/sanad/gateway/auto-return';
+import { answerWaitingCustomers } from '@/lib/sanad/gateway/unanswered';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
+import { runOutageRetries } from '@/lib/sanad/funnel/outage-retry';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -19,7 +21,7 @@ export async function GET(request: NextRequest) {
   if (!isCronAuthorized(request.headers.get('authorization'), secret)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
-  const counts = { pending: 0, recent: 0, conversations: 0, processed: 0 };
+  const counts = { pending: 0, recent: 0, conversations: 0, processed: 0, waiting: 0 };
   try {
     const sessions = parseGatewaySessions();
     // Cheap checks first: an unconfigured production deployment performs zero Firestore reads.
@@ -30,6 +32,9 @@ export async function GET(request: NextRequest) {
     await runSystemHandoffReturns({ db: getAdminDb(), get blobStore() { return privateR2Store(); } },
       { nowMs: started, budgetMs: 4000 });
     await checkSanadSessions({ db: getAdminDb(), runtime }, { nowMs: started, sessions });
+    // After the returns above, before the queue below: a chat that just came back is answered in this same tick.
+    counts.waiting = await answerWaitingCustomers({ db: getAdminDb(), get blobStore() { return privateR2Store(); } },
+      { nowMs: Date.now(), sessions, budgetMs: 8000 });
     const { groups, pending, recent } = await pendingGatewayConversations(getAdminDb(), sessions, started);
     counts.pending = pending; counts.recent = recent;
     counts.conversations = groups.size;
@@ -39,6 +44,10 @@ export async function GET(request: NextRequest) {
       await runSanadGatewayWorker(conversationId, { dispatch: false });
       counts.processed++;
     }
+    // Owner 5-أ: due outage retries (CV build/read), before dispatch so their replies leave in this tick.
+    const retryBudget = 30_000 - (Date.now() - started);
+    if (retryBudget > 0) await runOutageRetries({ db: getAdminDb(), blobStore: privateR2Store(), runtime },
+      { nowMs: Date.now(), budgetMs: retryBudget });
     const remainingMs = 50_000 - (Date.now() - started);
     if (remainingMs > 0) await runSanadDispatch({ budgetMs: Math.max(0, remainingMs - 5_000) });
     const routingBudget = 50_000 - (Date.now() - started);

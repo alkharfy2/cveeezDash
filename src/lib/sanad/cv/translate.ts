@@ -489,8 +489,8 @@ export function approvedMasterTranslations(doc: MasterDoc, lang: ClauseLang): Ap
   } catch { return {}; }
 }
 
-/** Interview-only translation: original answer has already passed the correction evidence checks.
- * The final master PDF is the customer's approval; ordinary correction callers keep language asks. */
+/** Interview answers and edits have already passed the correction evidence checks.
+ * The customer reviews the translated wording in the final master PDF. */
 export async function translateInterviewClauses(deps: import('../funnel/extract').ExtractDeps,
   clauses: Clause[], lang: ClauseLang): Promise<Map<string, string> | 'rejected' | null> {
   const source = clauses.filter(c => clauseNeedsTranslation(c, lang));

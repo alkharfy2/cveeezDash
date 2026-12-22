@@ -4,4 +4,6 @@ export interface GatewayTurnContext {
   workId: string | null;
   messageDocId: string | null;
   storedFileId: string | null;
+  /** Earlier pieces of the same request read together with this turn's message: completed with it. */
+  merged?: { workId: string; inboundId: string }[];
 }

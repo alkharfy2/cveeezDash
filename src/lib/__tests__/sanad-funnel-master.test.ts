@@ -2,12 +2,14 @@ import './sanad-test-guard';
 import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import { deliverTestQuestions } from './sanad-question-transport';
 import assert from 'node:assert/strict';
-import { currentMasterEmployers, toMatchProfile } from '../sanad/funnel/profile';
+import { currentMasterEmployers, masterMatchFacts, toMatchProfile } from '../sanad/funnel/profile';
+import { handoffOrigin } from '../sanad/gateway/ownership';
 import { rawText } from '../sanad/qa/correction-corpus';
 import { masterFromRaw } from '../sanad/cv/extract-master';
 import { finishMaster } from '../sanad/cv/master';
 import { applyInterviewCorrection } from '../sanad/cv/correct-master';
 import { fakeProvider, THROW } from '../sanad/llm/fake';
+import { dutyNote, factDump, siteJobs, vagueEdit } from './sanad-cv-correction-fixtures';
 import { masterGaps, missingCore, type MasterGap } from '../sanad/cv/gaps';
 import type { MasterCv } from '../sanad/cv/types';
 import { masterReminderCurrent, MASTER_REMINDER_MIN_AGE_MS } from '../sanad/daily/master-reminder-store';
@@ -281,6 +283,23 @@ async function interviewCases() {
   assert.equal(askTitle.state.master?.interview?.current?.kind, 'headline');
   const contactDraft = split.getDraft();
   assert(contactDraft.sections.contact.email && contactDraft.sections.contact.phone && !contactDraft.sections.headline);
+  {
+    // Audit #23 (Dec 21): an answer over 1,000 characters asks for two parts, spends no retry and calls no model;
+    // part one is saved and the same question waits for part two, then the interview moves on.
+    const before = split.calls.filter(c => c === 'draft-correct').length;
+    let long = await step(structuredClone(askTitle.state), inbound('محاسب '.repeat(200)), split.services);
+    assert.equal(text(long), copy.INTERVIEW_TOO_LONG);
+    assert.equal(long.state.master?.interview?.attempts, 0); assert.equal(long.state.master?.interview?.current?.kind, 'headline');
+    assert.equal(split.calls.filter(c => c === 'draft-correct').length, before);
+    long = await step(long.state, inbound('Senior Accountant'), split.services);
+    assert.equal(text(long), copy.INTERVIEW_SECOND_PART); assert.equal(long.state.master?.interview?.current?.kind, 'headline');
+    const answered = long.state.master!.interview!.answered;
+    long = await step(long.state, inbound('Financial Reporting'), split.services);
+    assert.notEqual(long.state.master?.interview?.current?.kind, 'headline');
+    assert.equal(long.state.master?.interview?.split, undefined);
+    assert.equal(long.state.master?.interview?.answered, answered, 'two parts count as one answer');
+    assert.equal(split.calls.filter(c => c === 'draft-correct').length, before + 2);
+  }
   const failure = interviewFake(); failure.failNext(2);
   r = await step(paid(), inbound('1'), failure.services);
   const prompt = r.state.master!.interview!.prompt!;
@@ -598,7 +617,19 @@ async function main() {
       ]) };
     };
     r.state.masterEmployers = ['OldCo'];
+    // Audit #16 (Dec 21): the approved master no longer names Python; matching must follow it.
+    const withFacts = f.services.masterApproved;
+    f.services.masterApproved = async () => {
+      const approved = await withFacts();
+      return approved && { ...approved, matchFacts: masterMatchFacts({ clauses: [
+        { id: 'k1', kind: 'skill', lang: 'en', text: 'Excel', verbatim: true, origin: 'extracted' },
+        { id: 'k2', kind: 'skill', lang: 'en', text: 'React.js', verbatim: true, origin: 'customer_edit' },
+      ] as MasterCv['clauses'] }) };
+    };
+    r.state.profile!.skills = ['excel', 'python', 'odoo']; r.state.profile!.certificates = ['cma'];
     const a = await step(r.state, inbound(path === 'card' ? '١ تمام' : 'تمام'), f.services);
+    assert.deepEqual(a.state.profile?.skills, ['excel', 'react']); assert.deepEqual(a.state.profile?.certificates, []);
+    assert.deepEqual(toMatchProfile(a.state, 'customer')?.skills, ['excel', 'react']);
     assert.equal(a.state.stage, 'active'); assert.equal(a.state.master?.status, 'approved'); assert.equal(text(a), copy.ONBOARDING_DONE);
     assert(a.events.some(e => e.name === 'master_approved'));
     // Review round 2, S2#15: master employers are Sanad's own protection, kept apart from the customer's list.
@@ -697,13 +728,75 @@ async function main() {
   assert.equal(boundedIntake.state.cvSource?.[0].text, padded.slice(0, padded.lastIndexOf('\n', FUNNEL_LIMITS.maxCvTextChars)), 'C6-last-complete-line');
   assert.equal(boundedIntake.state.cvSource?.[0].truncated, true, 'C6-intake-truncation-flag');
   assert(!boundedIntake.state.cvSource?.[0].text?.endsWith('CMA'), 'C6-no-partial-claim');
-  const outage = fake(); outage.builds.push(...Array.from({ length: 3 }, (): MasterReplyOutcome => ({ ok: false, error: 'budget_exhausted' })));
+  // Owner 5-أ: an outage schedules an automatic retry (one waiting line per customer message, never «ابعت 1»);
+  // the first build + 3 retries failing hands off.
+  const outage = fake(); outage.builds.push(...Array.from({ length: 4 }, (): MasterReplyOutcome => ({ ok: false, error: 'budget_exhausted' })));
   r = await step(paid(), inbound('1'), outage.services);
-  for (let i = 1; i <= 3; i++) {
-    assert.equal(r.state.master?.failures, i); assert(r.events.some(e => e.name === 'master_failed'));
-    if (i < 3) { assert.equal(text(r), copy.BUSY_PAID); r = await step(r.state, inbound('حاول'), outage.services); }
+  for (let i = 1; i <= 4; i++) {
+    assert(r.events.some(e => e.name === 'master_failed'));
+    if (i < 4) {
+      assert.equal(text(r), copy.MASTER_PREPARING); assert.equal(r.state.master?.failures, 0);
+      assert.equal(r.state.outageRetry?.attempt, i); assert.equal(r.state.outageRetry?.kind, 'master');
+      r = await step(r.state, inbound('حاول'), outage.services);
+    }
   }
-  assert.equal(r.handoff?.reason, 'extraction_failed'); assert.equal(outage.calls.filter(x => x === 'build').length, 3);
+  assert.equal(r.handoff?.reason, 'extraction_failed'); assert.equal(outage.calls.filter(x => x === 'build').length, 4);
+  assert.equal(r.state.outageRetry, null);
+  {
+    // The tick: silent retries at +2 min, success sends the CV once; a not-yet-due or cleared retry is a no-op.
+    const f = fake(); f.builds.push({ ok: false, error: 'unavailable' }, { ok: false, error: 'unavailable' });
+    let t = await step(paid(), inbound('1'), f.services);
+    assert.equal(text(t), copy.MASTER_PREPARING); assert(!text(t).includes(copy.BUSY_PAID));
+    assert(t.events.some(e => e.name === 'outage_retry_scheduled' && e.meta?.attempt === 1));
+    const due = t.state.outageRetry!.dueAtMs; assert.equal(due, clock + FUNNEL_LIMITS.outageRetryDelayMs);
+    const early = await step(t.state, { kind: 'retry_due', retryId: 'r0', atMs: due - 1 }, f.services);
+    assert.equal(early.replies.length, 0); assert.equal(f.calls.filter(x => x === 'build').length, 2 - 1);
+    t = await step(t.state, { kind: 'retry_due', retryId: 'r1', atMs: due }, f.services);
+    assert.equal(t.replies.length, 0, 'automatic retries are silent'); assert.equal(t.state.outageRetry?.attempt, 2);
+    assert(t.events.some(e => e.name === 'outage_retry_result' && e.meta?.ok === false));
+    t = await step(t.state, { kind: 'retry_due', retryId: 'r2', atMs: t.state.outageRetry!.dueAtMs }, f.services);
+    assert.equal(t.replies.filter(x => x.kind === 'document').length, 1); assert(text(t).includes(copy.MASTER_REVIEW));
+    assert.equal(t.state.outageRetry, null); assert.equal(t.state.master?.status, 'awaiting');
+    assert(t.events.some(e => e.name === 'outage_retry_result' && e.meta?.ok === true));
+    const again = await step(t.state, { kind: 'retry_due', retryId: 'r3', atMs: clock + 10 * 60_000 }, f.services);
+    assert.equal(again.replies.length, 0); assert.equal(f.calls.filter(x => x === 'build').length, 3);
+  }
+  {
+    // A customer «1» while a retry is pending builds now; the later tick finds nothing to do (no duplicate build).
+    const f = fake(); f.builds.push({ ok: false, error: 'budget_exhausted' });
+    let t = await step(paid(), inbound('1'), f.services); const due = t.state.outageRetry!.dueAtMs;
+    t = await step(t.state, inbound('1'), f.services);
+    assert.equal(t.replies.filter(x => x.kind === 'document').length, 1); assert.equal(t.state.outageRetry, null);
+    const tick = await step(t.state, { kind: 'retry_due', retryId: 'r', atMs: due }, f.services);
+    assert.equal(tick.replies.length, 0); assert.equal(f.calls.filter(x => x === 'build').length, 2);
+  }
+  {
+    // Audit #12 (Dec 21): dispatch lost the review PDF (file_unavailable) and scheduled a retry: the tick re-renders and
+    // resends; once the resends are used up, the next loss hands off instead of «النسخة الجديدة في الطريق» forever.
+    const f = fake(); let t = await step(paid(), inbound('1'), f.services);
+    assert.equal(t.replies.filter(x => x.kind === 'document').length, 1);
+    const builds = f.calls.filter(x => x === 'build').length, m = t.state.master!;
+    const lost = (count: number) => { const st = structuredClone(t.state);
+      st.master!.deliveryLost = { hash: m.hash!, version: m.version!, count, atMs: clock };
+      st.outageRetry = { kind: 'master', attempt: count, dueAtMs: clock }; return st; };
+    const resent = await step(lost(1), { kind: 'retry_due', retryId: 'lost1', atMs: clock + 1 }, f.services);
+    assert.equal(resent.replies.filter(x => x.kind === 'document').length, 1); assert.equal(resent.handoff, null);
+    assert.equal(f.calls.filter(x => x === 'build').length, builds + 1); assert.equal(resent.state.outageRetry, null);
+    const gaveUp = await step(lost(FUNNEL_LIMITS.masterDeliveryResends + 1), { kind: 'retry_due', retryId: 'lost3', atMs: clock + 1 }, f.services);
+    assert.equal(gaveUp.handoff?.reason, 'extraction_failed'); assert.equal(f.calls.filter(x => x === 'build').length, builds + 1);
+    assert.equal(gaveUp.state.outageRetry, null); assert.equal(gaveUp.state.master?.deliveryLost, undefined);
+  }
+  {
+    // A staff take-over or STOP drops the pending retry; free customers keep FREE/BUSY wording (no retry).
+    const f = fake(); f.builds.push({ ok: false, error: 'unavailable' });
+    const t = await step(paid(), inbound('1'), f.services); const held = structuredClone(t.state); held.owner = 'human';
+    const tick = await step(held, { kind: 'retry_due', retryId: 'h', atMs: t.state.outageRetry!.dueAtMs }, f.services);
+    assert.equal(tick.replies.length, 0); assert.equal(tick.state.outageRetry, null); assert.equal(f.calls.filter(x => x === 'build').length, 1);
+    const stop = await step(t.state, inbound('وقف'), f.services); assert.equal(stop.state.outageRetry ?? null, null);
+    const invalid = fake(); invalid.builds.push({ ok: false, error: 'invalid_output' });
+    const bad = await step(paid(), inbound('1'), invalid.services);
+    assert.equal(text(bad), copy.BUSY_PAID); assert.equal(bad.state.outageRetry ?? null, null); assert.equal(bad.state.master?.failures, 1);
+  }
   const missing = fake(); missing.builds.push({ ok: false, error: 'no_source' });
   const noSource = paid(); noSource.cvSource = null;
   r = await step(noSource, inbound('1'), missing.services); assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(text(r), copy.PAID_NEED_CV);
@@ -889,7 +982,63 @@ async function main() {
     intent.edits.push(master(2));
     const okAdd = await step(langAsk.state, inbound('عاوز اضيف خبره اني اشتغلت مدير مصنع مكة ستور من سنة 2022 الي 2023'), intent.services);
     assert.equal(okAdd.state.master?.editRounds, 1, 'D-success-counts-round');
+    assert.equal(okAdd.state.master?.unclearEdits, 0);
     assert.equal(okAdd.state.master?.version, 2);
+  }
+  {
+    const f = fake();
+    const review = await step(paid(), inbound('1'), f.services);
+    const editing = (await step(review.state, inbound('2'), f.services)).state;
+    const edits: Parameters<FunnelServices['correctMaster']>[0][] = [];
+    const correct = f.services.correctMaster;
+    f.services.correctMaster = opts => { edits.push(opts); return correct(opts); };
+    const choices = siteJobs.map(({ title, company }, i) => ({ title, company, id: `x${i + 1}` })).reverse();
+    f.voice(dutyNote);
+    f.edits.push({ ok: false, error: 'ambiguous_target', dutyChoices: choices });
+    const question = await step(editing, inbound('', { kind: 'voice', file: { fileId: 'voice', mimeType: 'audio/ogg', bytes: 10, durationBoundSec: 2 } }), f.services);
+    assert.equal(text(question), 'المهام دي تبع أنهي شغلانة؟\n1. Site Engineer — Nile Build Contracting\n2. Junior Site Engineer — Delta Structures Co.');
+    assert.equal(question.replies.length, 1);
+    assert.deepEqual(question.state.master?.pendingDuties, { text: dutyNote, choices });
+    assert.equal(question.state.master?.unclearEdits, 0); assert.equal(question.state.master?.failures, 0);
+    assert.equal(question.state.master?.editRounds, 0); assert(!question.events.some(e => e.name === 'master_edit_failed'));
+    for (const [answer, id] of [['1', 'x2'], ['٢', 'x1'], ['Delta Structures Co', 'x1'], ['nile build contracting', 'x2']]) {
+      const applied = await step(question.state, inbound(answer), f.services);
+      assert.equal(edits.at(-1)?.text, dutyNote); assert.equal(edits.at(-1)?.dutyExperienceId, id);
+      assert.equal(applied.state.master?.pendingDuties, undefined); assert.equal(applied.state.master?.editRounds, 1);
+      assert.equal(applied.replies[0].kind, 'document'); assert.equal(text(applied), copy.MASTER_REVIEW);
+    }
+    const dropped = await step(question.state, inbound('ضيف مهارة'), f.services);
+    assert.equal(dropped.state.master?.pendingDuties, undefined); assert.equal(text(dropped), copy.MASTER_ADD_GUIDES.skill);
+    const changed = await step(question.state, inbound('غير المسمى الوظيفي إلى مهندس'), f.services);
+    assert.equal(changed.state.master?.pendingDuties, undefined); assert.equal(edits.at(-1)?.text, 'غير المسمى الوظيفي إلى مهندس');
+    assert.equal(edits.at(-1)?.dutyExperienceId, undefined);
+
+    const kinds = ['experiences_more', 'education_details', 'phone_missing', 'skills_layout', 'courses_more', 'photo'] as const;
+    editing.master!.unclearEdits = 1;
+    f.edits.push({ ok: false, error: 'no_change', unapplied: [...kinds] });
+    const asks = await step(editing, inbound(vagueEdit), f.services);
+    assert.equal(edits.at(-1)?.text, vagueEdit); assert.equal(asks.replies.length, 1);
+    assert.equal(text(asks), kinds.map(k => copy.MASTER_UNAPPLIED[k]).join('\n'));
+    assert(!text(asks).includes(copy.MASTER_EDIT_EXIT)); assert.equal(asks.state.master?.status, 'editing');
+    assert.equal(asks.state.master?.unclearEdits, 1); assert.equal(asks.state.master?.failures, 0);
+    assert.equal(asks.state.master?.editRounds, 0); assert.equal(asks.state.master?.hash, editing.master?.hash);
+    assert(!asks.events.some(e => e.name === 'master_edit_failed')); assert.equal(asks.handoff, null);
+    for (const message of [factDump, factDump.padStart(1000, 'بص ')]) {
+      const updated = master(2); assert(updated.ok);
+      f.edits.push({ ...updated, unapplied: ['skills_layout'], changes: '+ Primavera — 2022' });
+      const partial = await step(asks.state, inbound(message), f.services);
+      assert.equal(edits.at(-1)?.text, message);
+      assert.deepEqual(partial.replies.map(x => x.kind), ['document', 'text']);
+      assert(partial.replies[0].kind === 'document');
+      assert.equal(partial.replies[0].caption, copy.MASTER_CAPTION + '\n+ Primavera — 2022');
+      assert.equal(text(partial), copy.MASTER_UNAPPLIED.skills_layout);
+      assert.equal(partial.state.master?.editRounds, 1); assert.equal(partial.state.master?.status, 'editing');
+      assert.equal(partial.state.master?.unclearEdits, 0); assert.equal(partial.state.master?.failures, 0);
+    }
+    f.edits.push({ ok: false, error: 'no_change', unapplied: ['other'] });
+    const other = await step(question.state, inbound('ظبطلي الجزء ده كمان'), f.services);
+    assert.equal(other.state.master?.unclearEdits, 1); assert.equal(other.state.master?.failures, 0);
+    assert.equal(text(other), copy.MASTER_UNAPPLIED.other);
   }
   // Dec 9: every editing exit re-asks approval without correcting or approving anything.
   for (const phrase of ['سيبه كده', 'سيب الـCV كده', 'خليه زي ما هو', 'تمام كده', 'كده تمام', 'مش عايز أعدل', 'لا خلاص', 'خلاص كده', 'مفيش تعديل', '1', 'موافق', 'طب سيب الـCV كده، هتبعت الوظايف امتى؟']) {
@@ -918,16 +1067,37 @@ async function main() {
     r = await step(r.state, inbound('رتّب الخبرة من الأحدث'), f.services);
     assert(text(r).includes(copy.MASTER_EXPERIENCE_ORDER)); assert(!f.calls.includes('correct'));
   }
-  {
+  for (const [error, counter, reason, label] of [
+    ['missing_item', 'unclear', 'master_edit_unclear', 'طلب تعديل CV مش واضح'],
+    ['unavailable', 'failure', 'master_edit_failed', 'تعديل الـ CV ماتمش (عطل)'],
+  ] as const) {
     const f = fake(); let r = await step(paid(), inbound('1'), f.services);
     r = await step(r.state, inbound('2'), f.services);
     for (const [i, phrase] of ['دي مش خبرة جديدة، التعديل على الـ CV نفسه', 'البند هو أحمد سمير، التعديل تحته', 'غير البند أحمد سمير'].entries()) {
-      f.edits.push({ ok: false, error: 'missing_item' });
+      f.edits.push({ ok: false, error });
       r = await step(r.state, inbound(phrase), f.services);
-      assert.equal(r.state.master?.failures, i + 1);
+      assert.equal(r.state.master?.failures, counter === 'failure' ? i + 1 : 0);
+      assert.equal(r.state.master?.unclearEdits, counter === 'unclear' ? i + 1 : 0);
+      assert.deepEqual(r.events.filter(e => e.name === 'master_edit_failed').map(e => e.meta), [{ error, counter, n: i + 1 }]);
+      assert(!JSON.stringify(r.events).includes(phrase));
+      if (i < 2) assert.equal(r.handoff, null);
       if (i === 1) assert.equal(text(r), copy.MASTER_EDIT_EXIT);
     }
-    assert.equal(r.handoff?.reason, 'extraction_failed');
+    assert.equal(r.handoff?.reason, reason);
+    assert(r.handoff.noteAr.includes(label));
+    assert.equal(handoffOrigin('handoff', reason), 'system');
+  }
+  {
+    const f = fake(); let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('2'), f.services);
+    for (const error of ['missing_item', 'unavailable', 'ambiguous_target'] as const) {
+      f.edits.push({ ok: false, error });
+      r = await step(r.state, inbound('غير البند في شركة الخيال'), f.services);
+      assert.equal(r.handoff, null); assert.notEqual(text(r), copy.MASTER_EDIT_EXIT);
+    }
+    assert.equal(r.state.master?.unclearEdits, 1); assert.equal(r.state.master?.failures, 1);
+    r = await step(r.state, inbound('سيبه كده'), f.services);
+    assert.equal(r.state.master?.unclearEdits, 0); assert.equal(r.state.master?.failures, 0);
   }
   // Contact capture is additive: old services/states without metadata retain the original review flow.
   for (const missingContact of [['email', 'phone'], ['email'], ['phone']] as const) {
@@ -941,6 +1111,17 @@ async function main() {
     assert.equal(r.state.master?.version, 2); assert.equal(r.state.master?.contactRequest, undefined);
     assert(r.replies.some(x => x.kind === 'document')); assert(text(r).includes(copy.MASTER_REVIEW));
     assert.equal(r.state.master?.editRounds, 0);
+  }
+  // Live Muse test Dec 21: «name@example,com» gets a typo hint before the re-ask, not the generic retry.
+  {
+    const f = fake(); const built = master(); assert(built.ok);
+    f.builds.push({ ...built, missingContact: ['email'] });
+    let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('synthetic@example,com'), f.services);
+    assert.equal(text(r), `${copy.EMAIL_TYPO_HINT}\n${copy.masterContactAsk(['email'])}`);
+    assert(!r.replies.some(x => x.kind === 'document')); assert.equal(r.state.master?.contactRequest?.attempts, 1);
+    r = await step(r.state, inbound('معرفش'), f.services);
+    assert(text(r).includes(copy.MASTER_CONTACT_FALLBACK)); assert(!text(r).includes(copy.EMAIL_TYPO_HINT));
   }
   for (const skip of ['تخطي', 'مش عايز', 'bad twice']) {
     const f = fake(); const built = master(); assert(built.ok);
@@ -981,6 +1162,61 @@ async function main() {
     f.services.paymentInstructionsAr = async () => 'طرق الدفع الاختبارية';
     const r = await step(s, inbound('يعني كده أنا اشتركت ولا لسه؟ أدفع إزاي؟'), f.services);
     assert.equal(text(r), `${copy.PAYWALL_STATUS}\nطرق الدفع الاختبارية`); assert.equal(r.handoff, null);
+  }
+  // Owner 2-أ (Dec 21 live test): a message sent while staff held the chat is answered on «رجّع لسند».
+  {
+    const details = 'ضيف كورس بريمافيرا 2022 وكورس OSHA 2023';
+    const held = async () => {
+      const f = fake(); let r = await step(paid(), inbound('1'), f.services);
+      r = await step(r.state, inbound('2'), f.services);
+      r = await step(r.state, inbound('عايز أكلم حد'), f.services);
+      assert.equal(r.handoff?.reason, 'human_request');
+      r = await step(r.state, inbound(details), f.services);
+      assert.equal(r.replies.length, 0); assert.equal(r.state.heldInbound?.text, details);
+      f.calls.length = 0;
+      return { f, r };
+    };
+    {
+      const { f, r } = await held();
+      const back = await step(r.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock, customerWaiting: true }, f.services);
+      assert.deepEqual(f.calls, ['correct']);
+      assert.equal(back.replies[0].kind, 'document'); assert.equal(back.state.master?.hash, 'hash2');
+      assert.equal(back.state.owner, 'sanad'); assert.equal(back.state.heldInbound, null);
+      assert.deepEqual(back.events.map(e => e.name).slice(0, 2), ['returned_to_sanad', 'held_message_replayed']);
+      assert(!JSON.stringify(back.events).includes('OSHA'));
+      // A duplicate return is a no-op: the message is not replayed twice.
+      const again = await step(back.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock, customerWaiting: true }, f.services);
+      assert.deepEqual(f.calls, ['correct']); assert.equal(again.replies.length, 0);
+    }
+    {
+      // Staff answered after the customer's message: the normal resume prompt, no replay.
+      const { f, r } = await held();
+      const back = await step(r.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock, customerWaiting: false }, f.services);
+      assert(!f.calls.includes('correct')); assert.equal(back.state.heldInbound, null);
+      assert(!back.events.some(e => e.name === 'held_message_replayed'));
+    }
+    {
+      // Automatic (silent) return: a fresh held message is answered, a day-old one is not.
+      const { f, r } = await held();
+      const fresh = await step(r.state, { kind: 'returned_to_sanad', by: 'system', atMs: clock + 2 * 3_600_000, automatic: true, customerWaiting: true }, f.services);
+      assert.deepEqual(f.calls, ['correct']); assert.equal(fresh.replies[0].kind, 'document');
+      const old = await held();
+      const stale = await step(old.r.state, { kind: 'returned_to_sanad', by: 'system', atMs: clock + 30 * 3_600_000, automatic: true, customerWaiting: true }, old.f.services);
+      assert(!old.f.calls.includes('correct')); assert.equal(stale.replies.length, 0); assert.equal(stale.state.owner, 'sanad');
+    }
+    {
+      // A held file whose bytes were not kept: ask for it again, then the usual prompt.
+      const { f, r } = await held();
+      r.state.heldInbound = { id: 'img', atMs: clock, kind: 'image', text: '', file: null };
+      const back = await step(r.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock, customerWaiting: true }, f.services);
+      assert(text(back).startsWith(copy.HELD_MEDIA_RESEND)); assert(!f.calls.includes('correct'));
+    }
+    {
+      // STOP while staff hold the chat drops the held message.
+      const { f, r } = await held();
+      const stopped = await step(r.state, inbound('وقف'), f.services);
+      assert.equal(stopped.state.heldInbound, null);
+    }
   }
   sanadLog.info('test', 'Passed master gate paths, approval/staleness, edits, failures, source replacement, controls and migration');
 }

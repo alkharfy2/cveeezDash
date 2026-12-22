@@ -1,5 +1,8 @@
 /** Copy-only master contract. All content references are clause ids, never generated prose. */
 export type ClauseLang = 'ar' | 'en';
+export const UNAPPLIED_EDITS = ['experiences_more', 'courses_more', 'education_details', 'phone_missing', 'skills_layout', 'photo', 'other'] as const;
+export type UnappliedEdit = (typeof UNAPPLIED_EDITS)[number];
+export interface DutyChoice { id: string; title: string; company: string | null }
 export const CLAUSE_KINDS = [
   'name', 'headline', 'summary', 'email', 'phone', 'location', 'link',
   'exp_title', 'exp_company', 'exp_location', 'exp_dates', 'exp_bullet',

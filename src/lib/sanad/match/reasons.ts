@@ -59,11 +59,12 @@ export const CERTIFICATE_LABEL_AR: Record<SanadCertificateId, string> = {
 };
 
 export function formatYearsAr(n: number): string {
-  const years = Math.round(n);
-  if (years < 1) return 'أقل من سنة';
-  if (years === 1) return 'سنة';
-  if (years === 2) return 'سنتين';
-  return `${years} ${years <= 10 ? 'سنين' : 'سنة'}`;
+  // Match the CV extractor's half-year precision without overstating a partial year.
+  const years = Math.floor(n);
+  const half = n - years >= 0.5;
+  if (years < 1) return half ? '6 شهور' : 'أقل من سنة';
+  const whole = years === 1 ? 'سنة' : years === 2 ? 'سنتين' : `${years} ${years <= 10 ? 'سنين' : 'سنة'}`;
+  return half ? `${whole} ونص` : whole;
 }
 
 export function matchReasonsAr(r: MatchResult, profile: SanadMatchProfile, max = 3): string[] {

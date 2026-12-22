@@ -14,8 +14,10 @@ export function gatewayInboundKind(type: WhatsAppMessageType, mimeType: string |
 export interface GatewayWorkItem {
   session: string; gatewayConversationId: string; messageDocId: string; inboundId: string; atMs: number; kind: InboundKind;
   status: 'pending' | 'done' | 'skipped'; attempts: number; createdAtMs: number; updatedAtMs: number;
-  quotedRef?: string; seq?: number; doneAtMs?: number; reason?: 'stale' | 'erased' | 'worker_failed'; lastError?: string;
+  quotedRef?: string; seq?: number; doneAtMs?: number; reason?: 'stale' | 'erased' | 'worker_failed' | 'merged'; lastError?: string;
   nextAttemptAt?: number;
+  /** Queued again on purpose for a customer nobody answered (unanswered.ts): its age is known, never «stale». */
+  replay?: true;
   /** Undefined on legacy work: classify from the message before applying a retry ceiling. */
   control?: 'stop' | 'erasure' | 'gmail_disconnect' | null;
 }

@@ -136,6 +136,11 @@ async function main() {
   console.log('✓ WAV PCM consistency is required before reserving transcription cost or calling a provider');
   assert.equal(audioDurationBoundSeconds(opusOgg(120), 'audio/ogg'), 121);
   assert.equal(audioDurationBoundSeconds(opusOgg(1.5), 'audio/ogg; codecs=opus'), 3);
+  // Real WhatsApp voice notes: complete pages, no end-of-stream flag. A header alone or an open packet stays unbounded.
+  const pages = [opusOgg(1).subarray(0, 47), oggPage(0, Buffer.from('OpusTags'), 0, 1, 1), oggPage(7 * 48_000 + 312, new Uint8Array(40), 0, 1, 2)];
+  assert.equal(audioDurationBoundSeconds(Buffer.concat(pages), 'audio/ogg; codecs=opus'), 8, 'no end-of-stream flag');
+  assert.equal(audioDurationBoundSeconds(Buffer.concat(pages.slice(0, 2)), 'audio/ogg'), null, 'headers only');
+  assert.equal(audioDurationBoundSeconds(Buffer.concat(pages).subarray(0, -5), 'audio/ogg'), null, 'truncated page');
   const noHead = opusOgg(5, 0).subarray(47);
   assert.equal(audioDurationBoundSeconds(noHead, 'audio/ogg'), null);
   const identification = Buffer.alloc(30);

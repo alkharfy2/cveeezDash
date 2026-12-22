@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { nearbyJobs, searchChoices } from '../sanad/funnel/job-search';
+import { arabicOnly, asksWhatIsAvailable, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, anyWork } from '../sanad/funnel/job-search';
+import { JOB_FIELDS_MENU } from '../sanad/funnel/copy';
 import { matchJobFromVacancy } from '../sanad/match/job';
 
 const now = Date.parse('2026-12-21T09:00:00Z');
@@ -17,7 +18,8 @@ assert.equal(searchChoices('أنا مجال التدريس أو السكرتار
 assert.equal(searchChoices('الكول سنتر').field?.roleId, 'cs_agent');
 assert.deepEqual(searchChoices('السلام عليكم'), {});
 assert.deepEqual(searchChoices('التمريض'), {});
-assert.equal(searchChoices('من القاهرة والإسكندرية').place, undefined);
+// Two cities: the first one named, instead of asking a customer who already answered.
+assert.deepEqual(searchChoices('من القاهرة والإسكندرية').place, cairo);
 assert.deepEqual(searchChoices('بدور على شغل'), {});
 
 const job = (id: string, patch: Record<string, unknown>) => matchJobFromVacancy(id, {
@@ -52,4 +54,56 @@ assert.equal(searchChoices('من بلقاس').place?.governorate, 'dakahlia');
 assert.deepEqual(matches('محاسب تكاليف من القاهرة'), ['related']);
 assert.deepEqual(matches('محاسب من سوهاج'), []);
 assert.deepEqual(matches('محاسب من اسكندرية'), ['wrong_city']);
+// ── Campaign 2026-12-22: what customers really typed (no names) ──
+const gov = (text: string) => searchChoices(text).place?.governorate ?? searchChoices(text).place?.metro ?? null;
+for (const [text, want] of [['المبيعات ميت غمر دقهليه', 'dakahlia'], ['انا من الممصورة', 'dakahlia'], ['من مدينه السنبلاوين', 'dakahlia'], ['المنوفيه مركز منوف', 'monufia'],
+  ['من القليوبية المرج الجديدة', 'cairo'], ['الشيخ زايد', 'giza'], ['October', null], ['اكتوبر', 'giza'], ['شبرا مصر', 'cairo'], ['من شبرا الخيمه', 'qalyubia'],
+  ['بدوّر على شغل فى الزقازيق', 'sharqia'], ['لو هتشوفلي شغل ف مصر تمام', 'greater_cairo'], ['الترقيه كويسة', null], ['عايز اعرف الدنيا ماشية ازاي', null]] as const) {
+  assert.equal(gov(text), want, text);
+}
+assert.equal(searchChoices('محتاج شغل في السعودية').abroad, true);
+const track = (text: string) => searchChoices(text).field?.track ?? null;
+for (const [text, want] of [['كول سنتر عربي من التجمع', 'customer_service'], ['شغل مثلا ارد على رسايل', 'customer_service'], ['مدخل بيانات من المنيب جيزه', 'hr_admin'],
+  ['خبرة في الحسابات من الجيزة', 'accounting'], ['مسؤل صرف فى مخازن الجيزه', 'supply_chain'], ['انا كونت كريتور ومدوريتور', 'customer_service'], ['موظف اداري', 'hr_admin'],
+  ['مندوب تسليم', null], ['مندوب توصيل', null], ['سواق درجة تانية من المنصورة', null], ['امن معلومات', 'tech'], ['الامن الصناعي', 'engineering'], ['مدير تسويق', 'marketing']] as const) {
+  assert.equal(track(text), want, text);
+}
+for (const text of ['امن بنات', 'سائق رخصة تانية', 'نظافه من الجيزه', 'تمريض خاص', 'فني جبس بورد محافظه القليوبيه', 'مدير مطعم فاست فوود', 'كاشير', 'مندوب تسليم', 'بارستا من شبين القناطر']) {
+  assert.ok(outsideCurrentFields(text), text);
+}
+for (const text of ['انا حاصله ع معهد فني تجاري', 'معايا دبلوم فني', 'بدور على شغل', 'مبيعات في القاهرة', 'امن معلومات'].slice(0, 4)) assert.ok(!outsideCurrentFields(text), text);
+// Exclusions: they asked for anything but these and got exactly these.
+assert.deepEqual(searchChoices('محتاجة شغل اون لاين غير التسويق والمبيعات'), { excluded: ['marketing', 'sales'] });
+assert.deepEqual(searchChoices('انا عايز شغل بره مجال المبيعات').excluded, ['sales']);
+assert.equal(gov('بولاق دكرور'), 'giza'); assert.equal(track('رد علي العملاء'), 'customer_service');
+assert.deepEqual(searchChoices('مبيعات لا').excluded, ['sales']); assert.equal(track('مبيعات لا'), null);
+assert.equal(track('اشتغلت كذا حاجة غير المحاماه سكرتارية واستقبال'), 'hr_admin');
+for (const [text, want] of [['محلات ملابس', 'sales'], ['بعرف ابيع كويس', 'sales'], ['شغل محل في الجيزة', 'sales']] as const) assert.equal(track(text), want, text);
+for (const text of ['شيف جزار اسماك', 'يدور علي شغل بوفيه', 'مشرف قسم مخبوزات في القاهره', 'في ملابس الجاهزه', 'انا اشراف هوس في مستشفي خاص', 'فني صيانه تكييفات', 'مجال النجاره من المكن', 'فني او مهني او تركيبات', 'كنت بشتغل مشرفه في مدارس انترناشيونال', 'بدور على شغل بالسيارة']) assert.ok(outsideCurrentFields(text), text);
+for (const text of ['ممكن خدمه عملاء بس عربي فقط', 'كول سنتر عربي', 'انا مش بفهم انجليزي عايزه حاجه بالعربي', 'خدمة عملاء عربي من البيت']) assert.ok(arabicOnly(text), text);
+for (const text of ['بجيد العربي والانجليزي', 'والإنجليزية متوسطه']) assert.ok(!arabicOnly(text), text);
+for (const text of ['اي حاجه', 'اوافق ع اي', 'بدور على شغل في اي مجال']) assert.ok(anyWork(text), text);
+for (const text of ['تقلي مبتدأ', 'ست بيت', 'اول مرة اشتغل', 'معايا دبلوم تجاره', 'طالبه']) assert.ok(starter(text), text);
+for (const text of ['هو المتاح شغل ايه', 'اية الشغل المتاح حاليا']) assert.ok(asksWhatIsAvailable(text), text);
+assert.ok(picksListedJob('عجبتني التانية')); assert.ok(!picksListedJob('ورينى كدة الاول')); assert.ok(!picksListedJob('لما نشوف الشغل الاول'));
+// The numbered menu: the same order as the message, alone or with a city; an address or years are never a choice.
+assert.deepEqual(JOB_FIELDS_MENU.split('\n').map((_, i) => menuPick(String(i + 1))?.field.track),
+  ['accounting', 'sales', 'customer_service', 'hr_admin', 'hr_admin', 'marketing', 'tech', 'engineering', 'supply_chain']);
+assert.equal(JOB_FIELDS_MENU.split('\n').length, 9);
+for (const [text, n, alone] of [['3', 3, true], ['٣', 3, true], ['3️⃣', 3, true], ['رقم 3', 3, true], ['3 الجيزة', 3, false], ['3-الجيزه', 3, false], ['2 و 3', 2, true], ['4 من البيت', 4, false]] as const) {
+  const pick = menuPick(text); assert.equal(pick?.n, n, text); assert.equal(pick?.alone, alone, text);
+}
+for (const text of ['6 اكتوبر', '3 سنين خبرة', '15 مايو', '10', '01000000000', '5 ساعات']) assert.equal(menuPick(text), null, text);
+// «أي حاجة»: one job from each beginner field in turn; never a manager, a foreign language or a post reserved for others.
+const mixed = [job('cs1', { title: 'Call Center Agent' }), job('cs2', { title: 'Customer Service Representative' }), job('sale', { title: 'Sales Representative' }),
+  job('desk', { title: 'Secretary' }), job('boss', { title: 'Sales Manager' }), job('greek', { title: 'Customer Service - Greek Speaking' }), job('acc', {}),
+  job('reserved', { title: 'Call Center Agent - Disability Hiring' })];
+const any = { field: { track: 'customer_service', roleId: null }, place: cairo, any: true } as const;
+assert.deepEqual(nearbyJobs(any, mixed, now, new Set()).map(j => j.track), ['customer_service', 'sales', 'hr_admin', 'customer_service']);
+assert.deepEqual(nearbyJobs({ ...any, excluded: ['sales'] }, mixed, now, new Set()).map(j => j.track), ['customer_service', 'hr_admin', 'customer_service']);
+// «عربي بس» hides posts that name English; without it they come last.
+const langs = [job('en', { title: 'Customer Service Agent (English)' }), job('ar', { title: 'Customer Service Agent', earliestMs: now - 5 * hour })];
+const cs = { field: { track: 'customer_service', roleId: 'cs_agent' }, place: cairo } as const;
+assert.deepEqual(nearbyJobs(cs, langs, now, new Set()).map(j => j.vacancyId), ['ar', 'en']);
+assert.deepEqual(nearbyJobs({ ...cs, arabicOnly: true }, langs, now, new Set()).map(j => j.vacancyId), ['ar']);
 console.log('✓ Local job suggestions respect role, area, eligibility and expiry');

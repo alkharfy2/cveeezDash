@@ -48,7 +48,19 @@ export function isOptOutMessage(text: string): boolean {
       if (normalized.endsWith(` ${polite}`)) normalized = normalized.slice(0, -polite.length).trim();
     }
   } while (normalized !== previous);
-  return OPT_OUT_EXACT.includes(normalized) || OPT_OUT_PHRASES.some((p) => normalized.includes(p));
+  return OPT_OUT_EXACT.includes(normalized) || OPT_OUT_PHRASES.some((p) => phraseNotNegated(normalized, p));
+}
+
+// «مش عايز الغاء الاشتراك» / «متلغيش الاشتراك» keep the subscription (Sanad audit, Dec 2026). A phrase counts only
+// if some occurrence has no negation in the three words before it; phrases that are themselves negative
+// («مش عايز رسائل») start with the negation and are unaffected.
+const NEGATION_BEFORE = /(?:^| )(?:مش|ما|مو|بلاش|متلغيش|ماتلغيش|متوقفش|ماتوقفش|dont|don t|do not|not)(?: |$)/u;
+function phraseNotNegated(normalized: string, phrase: string): boolean {
+  for (let at = normalized.indexOf(phrase); at >= 0; at = normalized.indexOf(phrase, at + 1)) {
+    const before = normalized.slice(0, at).trim().split(' ').slice(-3).join(' ');
+    if (!NEGATION_BEFORE.test(before)) return true;
+  }
+  return false;
 }
 
 /** A mention needs clarification in Sanad; it must never directly suppress marketing. */

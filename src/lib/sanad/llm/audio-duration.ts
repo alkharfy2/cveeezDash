@@ -46,7 +46,11 @@ function opusBound(bytes: Uint8Array, view: DataView): number | null {
     if (pageSerial === serial) granule = Number(view.getBigUint64(offset + 6, true));
     offset = end;
   }
-  if (serial === undefined || !streams.get(serial)?.ended || !Number.isSafeInteger(granule) || granule < preSkip) return null;
+  // Campaign 2026-12-22: WhatsApp voice notes end on a complete page without the end-of-stream flag, so every real note
+  // got «التسجيل ده مش بيفتح عندي». The last page's sample count still bounds the audio when no packet is left open; the
+  // loop above already rejects a truncated page.
+  const last = serial === undefined ? undefined : streams.get(serial);
+  if (!last || last.continued || (!last.ended && last.sequence < 2) || !Number.isSafeInteger(granule) || granule < preSkip) return null;
   return Math.ceil((granule - preSkip) / 48_000) + 1;
 }
 

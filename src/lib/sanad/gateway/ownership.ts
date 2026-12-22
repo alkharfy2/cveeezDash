@@ -12,6 +12,8 @@ export interface GatewaySanadField {
   convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number; freshStartAtMs?: number;
   stopInboundAtMs?: number; erasureInboundAtMs?: number; erasureInputSeq?: number;
   searchNoticeAtMs?: number | null;
+  /** The unanswered customer message already picked up by the waiting-customers pass: once per message. */
+  waitingHandledAtMs?: number;
   handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' | 'routed'; route?: 'moderator' | 'sales_ai' | 'queue' };
 }
 /** Fresh consent must be newer than both gateway erasure clocks. */
@@ -57,12 +59,17 @@ export function flipToHuman(existing: GatewaySanadField, input: {
 export function handoffOrigin(reason: string, detail?: string): 'customer' | 'staff' | 'system' {
   if (reason === 'human_reply' || (reason === 'handoff' && detail === 'moderator')) return 'staff';
   if (['send_denied', 'worker_failed'].includes(reason)) return 'system';
-  if (reason === 'handoff' && detail && ['unclassified', 'edit_rounds', 'extraction_failed', 'master_pdf_gate', 'preview_failed', 'no_track'].includes(detail)) return 'system';
+  if (reason === 'handoff' && detail && ['unclassified', 'edit_rounds', 'master_edit_failed', 'master_edit_unclear',
+    'extraction_failed', 'master_pdf_gate', 'preview_failed', 'no_track'].includes(detail)) return 'system';
   return 'customer';
 }
-export function systemReturnDue(s: GatewaySanadField | undefined, nowMs: number): boolean {
+const SYSTEM_RETURN_MS = 3 * 60 * 60_000;
+/** A reply that could not leave (`send_denied`) is not a conversation staff need to handle. On a number with no daily
+ * reply cap it comes back in minutes; on a capped number the next reply would only be denied again. */
+const SEND_DENIED_RETURN_MS = 10 * 60_000;
+export function systemReturnDue(s: GatewaySanadField | undefined, nowMs: number, uncapped = false): boolean {
   return !!s && s.owner === 'human' && s.protected && (s.handoffOrigin ?? handoffOrigin(s.reason, s.detail ?? s.handoff?.reason)) === 'system'
-    && nowMs - s.sinceMs >= 3 * 60 * 60_000 && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
+    && nowMs - s.sinceMs >= (uncapped && s.reason === 'send_denied' ? SEND_DENIED_RETURN_MS : SYSTEM_RETURN_MS) && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
     && !s.stopped && s.stopRequestedAtMs == null && s.stopInboundAtMs == null
     && !gatewayErasureActive(s);
 }

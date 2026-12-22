@@ -7,6 +7,7 @@ import { cairoAt, isWorkingDay, nextCairoYmd } from '../alloc/config';
 import type { Allocation } from '../alloc/types';
 import { prepareApplication } from '../cv/application';
 import { runFunnelTurn } from '../funnel/runner';
+import { DigestReadUnavailable } from '../funnel/engine';
 import { kitPostText } from '../funnel/copy';
 import { prepareReconnect, claimableReconnect, writeReconnectClaim } from '../gmail/reconnect';
 import type { Conversation } from '../funnel/store';
@@ -227,11 +228,18 @@ export async function runSummaries(deps: SummaryDeps, opts: { nowMs: number; bud
         finally { await releaseDailyBuild(db, buildRef.id, token); }
       }
       if (!summary || summary.status === 'skipped' || !canStart()) continue;
-      const result = await runFunnelTurn({ db, blobStore: deps.blobStore, env: deps.env, nowMs: now(), runtime }, {
-        transport: conv.transport, existingConvId: convId, chatKey: '', numberKey: '', input: { kind: 'summary', summaryId: ref.id, atMs: now() },
-        ...(conv.gateway ? { gateway: { gatewayConversationId: conv.gateway.conversationId, session: conv.gateway.session,
-          workId: null, messageDocId: null, storedFileId: null } } : {}),
-      });
+      let result: Awaited<ReturnType<typeof runFunnelTurn>>;
+      try {
+        result = await runFunnelTurn({ db, blobStore: deps.blobStore, env: deps.env, nowMs: now(), runtime }, {
+          transport: conv.transport, existingConvId: convId, chatKey: '', numberKey: '', input: { kind: 'summary', summaryId: ref.id, atMs: now() },
+          ...(conv.gateway ? { gateway: { gatewayConversationId: conv.gateway.conversationId, session: conv.gateway.session,
+            workId: null, messageDocId: null, storedFileId: null } } : {}),
+        });
+      } catch (error) {
+        // Audit #13: nothing committed; the built summary stays pending (no turnCommittedAtMs) and the next tick retries.
+        if (!(error instanceof DigestReadUnavailable)) throw error;
+        counts.failed++; sanadLog.warn('daily:summary', 'summary read failed; retrying next tick', { convId }); continue;
+      }
       if (result.status === 'ok') counts.queued++;
     }
     if (page.size < 100) break;
