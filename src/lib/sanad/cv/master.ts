@@ -22,8 +22,8 @@ export function validContact(kind: ClauseKind, text: string): boolean {
 }
 /** «ده مش رقمي 010…», «010… غلط»: the customer turns this value down. «رقمي الجديد 010… مش رقمي القديم» gives it. */
 const TURNED_DOWN = new RegExp([
-  '(?:^| )(?:مش|ليس) (?:ده |دا )?(?:رقم|ايميل|بريد)\\S*(?: بتاعي)?(?: ده| دا)? contactvalue(?: |$)', '(?:^| )(?:رقمي|ايميلي)(?: ده| دا)? (?:مش|ليس) contactvalue(?: |$)',
-  '(?:^| )contactvalue(?: ده| دا)? مش (?:صح|بتاعي|(?:رقم|ايميل|بريد)\\S*(?: بتاعي)?)(?: ده| دا| خالص| اصلا)?$', '(?:^| )contactvalue(?: ده| دا)? (?:غلط|قديم|لغيه|الغيه|شيله|امسحه)(?: |$)',
+  '(?:^| )(?:مش|ليس) (?:ده |دا )?(?:رقم|ايميل|بريد)\\S*(?: بتاعي)?(?: ده| دا)? contactvalue(?: |$)', '(?:^| )(?:مش|ليس) contactvalue(?: |$)',
+  '(?:^| )contactvalue(?: ده| دا)? مش (?:صح|بتاعي|(?:رقم|ايميل|بريد)\\S*(?: بتاعي)?)(?: ده| دا| خالص| اصلا)?(?: (?:شيل|امسح|الغ|لغ|احذف|غير)\\S*)?$', '(?:^| )contactvalue(?: ده| دا)? (?:غلط|قديم|لغيه|الغيه|شيله|امسحه)(?: |$)',
 ].join('|'), 'u');
 const turnsDown = (text: string, value: string): boolean => text.replaceAll(value, ' contactvalue ').split(/[،,؛.\n]/u).some(clause => TURNED_DOWN.test(normalizeLoose(clause)));
 /** Only identifiers supplied in this reply; never infer a phone from the chat address. */
@@ -34,11 +34,12 @@ export function parseContactDetails(text: string): { email?: string; phone?: str
   const phoneSource = emails.reduce((source, email) => source.replaceAll(email, ' '), text);
   const phones = [...phoneSource.matchAll(/(?<![\p{L}\p{N}])(?:\+?[2٢۲][\s().-]*[0٠۰]|[0٠۰])[\s().-]*[1١۱][\s().-]*[0125٠١٢٥۰۱۲۵](?:[\s().-]*[0-9٠-٩۰-۹]){8}(?![\p{L}\p{N}])/gu)]
     .map(m => m[0]).filter(v => validContact('phone', v));
-  const email = new Set(emails).size === 1 ? emails[0] : undefined;
-  const phone = new Set(phones).size === 1 ? phones[0] : undefined;
-  for (const value of [email, phone]) if (value) rest = rest.replaceAll(value, ' ');
-  const denied = [email, phone].filter((value): value is string => !!value && turnsDown(text, value));
-  return { ...(email && !denied.includes(email) ? { email } : {}), ...(phone && !denied.includes(phone) ? { phone } : {}), ...(denied.length ? { denied } : {}), rest };
+  // «رقمي X مش Y»: Y is turned down, so X alone is what they gave.
+  const denied = [...new Set([...emails, ...phones])].filter(value => turnsDown(text, value));
+  const one = (values: string[]) => { const kept = new Set(values.filter(value => !denied.includes(value))); return kept.size === 1 ? [...kept][0] : undefined; };
+  const email = one(emails), phone = one(phones);
+  for (const value of [email, phone, ...denied]) if (value) rest = rest.replaceAll(value, ' ');
+  return { ...(email ? { email } : {}), ...(phone ? { phone } : {}), ...(denied.length ? { denied } : {}), rest };
 }
 export function makeClause(id: string, kind: ClauseKind, raw: string | null, origin: Clause['origin'],
   check: (text: string) => boolean | null): Clause | null {

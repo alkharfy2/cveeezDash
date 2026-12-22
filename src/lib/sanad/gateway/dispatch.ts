@@ -83,6 +83,10 @@ export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): 
 }
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
 const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, EDIT_NOTED, EDITS_DONE]);
+/** A reply proves a question was shown only to the person it answered. Entries queued before 2026-12-23 carry no subject: they count while
+ * nobody erased anything in this chat. */
+const sameSubject = (entry: SanadOutboxEntry, doc: DocumentData): boolean => entry.subjectId === undefined
+  ? doc.state?.erasureRequestedAtMs == null : entry.subjectId === doc.subjectId;
 export function outboxCairoDay(now: number): string { return cairoFormatter.format(new Date(now)); }
 const compare = (a: SanadOutboxEntry, b: SanadOutboxEntry) => a.createdAtMs - b.createdAtMs
   || a.turnKey.localeCompare(b.turnKey) || a.index - b.index || a.id.localeCompare(b.id);
@@ -150,7 +154,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       if (patch.status === 'dry_run') await recordPreviewDelivery(db, tx, entry.id, entry, deps.now());
       if (proofState) {
         const proof = questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text,
-          entry.subjectId !== undefined && entry.subjectId === proofDoc!.subjectId);
+          sameSubject(entry, proofDoc!));
         if (Object.keys(proof).length) tx.update(proofRef, proof);
       }
       // Ambiguous sends retain their daily reservation: they may have reached the customer.
@@ -706,7 +710,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           if (funnel?.state && (entry.kind === 'reply' || entry.masterReminderId)) {
             const proof = questionDispatchPatch(funnel.state, entry.turnKey, entry.index, deps.now(),
               providerMessageId ? gatewayMessageRef(entry.session, providerMessageId, env) : undefined, entry.document ? undefined : entry.text,
-              entry.subjectId !== undefined && entry.subjectId === funnel.subjectId);
+              sameSubject(entry, funnel));
             if (Object.keys(proof).length) tx.update(funnelRef, proof);
           }
           tx.update(refFor(entry), { status: 'sent', providerMessageId, sentAtMs: deps.now(), lease: null, mirrorPending: true,

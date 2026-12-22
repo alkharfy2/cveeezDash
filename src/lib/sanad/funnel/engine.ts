@@ -318,8 +318,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function jobSearch(input: string, entering = false): Promise<void> {
     const agreed = entering ? null : grammar.leadingYes(input);
-    // The question on their screen last owns a bare digit: «1» after the consent notice is a yes, after the menu it is accounting.
-    const onScreen = (q: QuestionDispatch | null | undefined) => q?.sentAtMs ?? q?.firstSentAtMs ?? 0;
+    // The question on their screen when they typed owns a bare digit: «1» after the consent notice is a yes, after the menu it is
+    // accounting. A copy delivered after they typed counts only by its first delivery.
+    const onScreen = (q: QuestionDispatch | null | undefined) => [q?.sentAtMs, q?.firstSentAtMs].find(at => at != null && at < (message?.atMs ?? Infinity)) ?? 0;
     const consentLast = !!s.processingNotice && onScreen(s.processingNotice) >= onScreen(s.jobSearch?.menu);
     if (agreed && s.jobSearch?.offeredFor && (consentLast || !/^\s*[1١۱]/u.test(input)) && processingReplyIsCurrent()) { s.unknownCount = 0; keepDraft(agreed.rest); await grantProcessing('موافق'); return; }
     const text = agreed ? agreed.rest : input;

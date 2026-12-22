@@ -324,6 +324,8 @@ async function main(): Promise<void> {
     for (const returning of [false, true]) { const s = at(); if (returning) { s.paid = { activationId: 'old', atMs: 1, by: 'staff' }; s.expiredAtMs = s.expiryNoticeAtMs = clock; } const f = ai('answer');
       await run(s, inbound('المكان فين'), f); assert.equal((f.calls.find(c => c.name === 'answerQuestion')!.args[0] as { returning: boolean }).returning, returning); }
     for (const no of ['مش محتاج منكم شغل', 'لا شكرا مش عايز شغل']) assert.equal(grammar.routingIntent(no), null, no);
+    for (const post of ['مطلوب موظفين مبيعات في القاهرة خبرة سنتين، لو عايز تقدم ابعت بياناتك على الإيميل jobs@example.com', 'شركة كبرى تعلن عن حاجتها إلى محاسبين، لو محتاج وظيفة ابعت سيرتك الذاتية على jobs@example.com']) assert.equal(grammar.seeksWork(post), false, post);
+    for (const ask of ['مطلوب وظيفة محاسب، انا عندي خبرة 5 سنين وساكن في الجيزة', 'وظيفه لسيده ترغب في العمل بصحة جيدة']) assert.equal(grammar.seeksWork(ask), true, ask);
     assert.equal(grammar.routingIntent('مش لاقي شغل'), 'job'); assert.equal(grammar.routingIntent('بدور على عملاء جدد'), null);
     // «خدمة عملاء» glued to «على» is a field, not the word «عمل».
     assert.equal(grammar.routingIntent('بدور علىعملاء'), null);
@@ -1203,6 +1205,9 @@ async function main(): Promise<void> {
       const one = (atMs: number): FunnelInput => ({ kind: 'inbound', message: { id: 'one', atMs, text: '1', kind: 'text', file: null }, adLead: false });
       const pick = await step(both, one(at + 3), f.services);
       assert.equal(pick.state.consent, null); assert.deepEqual(pick.consents, []); assert.equal(pick.state.stage, 'job_search');
+      // A second copy of the notice delivered after they typed changes nothing about what they answered.
+      both.processingNotice = { ...both.processingNotice!, firstSentAtMs: at, sentAtMs: at + 10 };
+      assert.deepEqual((await step(both, one(at + 3), f.services)).consents, []);
       both.jobSearch!.menu!.sentAtMs = at - 1;
       assert.equal((await step(both, one(at + 3), f.services)).consents.length, 1, 'the notice came last');
     }

@@ -279,9 +279,12 @@ export function looksLikeJobPost(text: string): boolean {
   return Number(contact) + Number(phrase(text, jobPostWords)) + Number(classifyRole(text) !== null) >= 2;
 }
 
-/** «وظيفه لسيده … ترغب في العمل»: somebody describing the job they want, not a company's post. */
-export const seeksWork = (text: string): boolean =>
-  /(?:^| )(?:انا|ارغب|يرغب|ترغب|عايز|عايزه|عاوز|عاوزه|محتاج|محتاجه|بدور|ابحث|خبرتي|اشتغلت|عندي|معايا)(?: |$)/u.test(normalizeLoose(text));
+/** «وظيفه لسيده … ترغب في العمل»: somebody describing the job they want. «مطلوب … لو عايز تقدّم ابعت بياناتك» stays a company's post. */
+export const seeksWork = (text: string): boolean => {
+  const value = normalizeLoose(text);
+  return /(?:^| )(?:انا|بدور|ابحث|خبرتي|اشتغلت|(?:ارغب|يرغب|ترغب) في|(?:عايز|عايزه|عاوز|عاوزه|محتاج|محتاجه) (?:شغل|شغلانه|وظيفه|عمل|اشتغل|فرصه))(?: |$)/u.test(value)
+    && !/(?:^| )(?:مطلوب (?!وظيف|شغل|عمل|فرص)\S|للتقديم|(?:ابعت|ابعتوا|ارسل|ارسال|يرسل|ترسل)\S* (?:\S+ ){0,2}(?:بياناتك|سيرتك|سيره|cv|سيفي)|تعلن|نوفر|انضم)/u.test(value);
+};
 /** «انت ذكاء اصطناعي ولا انسان», «انا بكلم حد حقيقي؟». */
 export const asksIfBot = (text: string): boolean => text.trim().length < 80
   && /(?:^| )(?:انت|انتي|انتو|انتوا|حضرتك|ده|دا|بكلم|بتكلم|بيرد)(?: \S+){0,4} (?:روبوت|ربوت|بوت|انسان|بني ادم|ذكا\S* \S*صطناعي\S*|(?:حد|شخص) (?:حقيقي|بجد))(?: |$)/u.test(normalizeLoose(text));
