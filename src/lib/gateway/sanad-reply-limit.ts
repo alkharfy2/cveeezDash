@@ -1,5 +1,7 @@
-// Line 99 only, approved 2026-12-22. A renamed/reused display label must
-// never transfer the exception to a different WhatsApp session.
-export function sanadReplyLimit(session: string): number {
-  return session === 'gw_cveeez_9b887060' ? 600 : 300;
+// Only direct Sanad replies on line 99 are uncapped. Pin the exception to the
+// session, never its reusable label. Zero still disables replies. Infinity is
+// only used for the in-memory comparison; the persisted counter stays numeric.
+export function sanadReplyLimit(session: string, requested: number): number {
+  if (session === 'gw_cveeez_9b887060' && requested > 0) return Number.POSITIVE_INFINITY;
+  return Math.min(requested, 300);
 }

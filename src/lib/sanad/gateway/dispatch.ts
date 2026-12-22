@@ -74,8 +74,8 @@ interface GatewaySendConfig { replyDailyCap: number; proactiveSubCap: number; mi
 export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): GatewaySendConfig {
   const number = (key: string, fallback: number, max = Number.MAX_SAFE_INTEGER) =>
     typeof doc[key] === 'number' && Number.isSafeInteger(doc[key]) && doc[key] >= 0 ? Math.min(doc[key], max) : fallback;
-  const limit = sanadReplyLimit(session);
-  return { replyDailyCap: number('replyDailyCap', doc.replyDailyCap === undefined ? limit : 300, limit), proactiveSubCap: number('proactiveSubCap', 30, 30),
+  const replyDailyCap = sanadReplyLimit(session, number('replyDailyCap', 300, 300));
+  return { replyDailyCap, proactiveSubCap: number('proactiveSubCap', 30, 30),
     minGapMs: number('minGapMs', 4000), proactivePerCustomerPerDay: number('proactivePerCustomerPerDay', 2, 2) };
 }
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });

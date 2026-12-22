@@ -145,7 +145,7 @@ export function decideSendSlot(
 
     if (kind === 'sanad_reply') {
       const replies = day.sanad_replyCount ?? 0;
-      const cap = Math.min(params.dailyCap, sanadReplyLimit(params.session));
+      const cap = sanadReplyLimit(params.session, params.dailyCap);
       if (replies >= cap) return deny(`sanad_reply_cap_reached_${replies}/${cap}`);
     } else {
       const count = day.count ?? 0;
