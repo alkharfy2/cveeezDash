@@ -3,10 +3,12 @@ import type { SanadRuntime } from '../config';
 import { conversationIdFor, numberHashFor } from '../funnel/ids';
 import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
 import { ensureConversation } from '../funnel/store';
-import { actionEligibility, type ModeratorAction } from './action-rules';
+import { actionEligibility, timestampMs, type ModeratorAction } from './action-rules';
 import { parseGatewaySessions, SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
 import { gatewayIdentity } from './identity';
 import { systemReturnDue } from './ownership';
+import { queueUnansweredMessages } from './unanswered';
+import { uncappedReplies } from '@/lib/gateway/sanad-reply-limit';
 
 export class GatewayActionError extends Error {
   constructor(message: string, public status = 409) { super(message); }
@@ -28,7 +30,7 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     if (!snap.exists) throw new GatewayActionError('conversation_not_found', 404);
     const g = snap.data()!;
     if (input.automatic && (input.action !== 'return' || runtime.killed || runtime.dryRun
-      || g.sanad?.seq !== input.expectedSeq || !systemReturnDue(g.sanad, input.atMs))) throw new GatewayActionError('automatic_return_fenced');
+      || g.sanad?.seq !== input.expectedSeq || !systemReturnDue(g.sanad, input.atMs, uncappedReplies(g.channelNumberId)))) throw new GatewayActionError('automatic_return_fenced');
     deps.authorize?.(g);
     const session = String(g.channelNumberId ?? '');
     const allowed = parseGatewaySessions(env).has(session);
@@ -46,19 +48,27 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     tx.update(ref, { sanad, ...(clearEscalation ? { escalated: false, escalationReason: FieldValue.delete() } : {}) });
     return { g, session, seq, identity, clearEscalation };
   });
-  let result;
+  let result, waitingQueued = false;
   // Owner 2-أ: a held customer message is answered on return only if the chat's last message is still theirs.
   const customerWaiting = written.g.lastMessageDirection !== 'outbound';
   try {
     const convId = conversationIdFor('gateway', written.identity.chatKey, env);
     await ensureConversation(db, { convId, transport: 'gateway', numberHash: numberHashFor(written.identity.numberKey, env),
       nowMs: input.atMs, gateway: { conversationId: input.conversationId, session: written.session } });
+    // Messages that arrived while staff held the chat have no Sanad work: queue them, so the customer gets the answer to
+    // what they wrote instead of a generic question. An automatic return leaves this to the waiting-customers pass.
+    const lastInboundAtMs = timestampMs(written.g.lastInboundAt);
+    if (input.action === 'return' && !input.automatic && customerWaiting && lastInboundAtMs !== null) {
+      waitingQueued = (await queueUnansweredMessages(db, { gatewayConversationId: input.conversationId, convId, session: written.session,
+        sanadSeq: written.seq, lastInboundAtMs, nowMs: input.atMs, env })).result === 'queued';
+    }
     result = await (deps.turn ?? runFunnelTurn)({ ...deps, runtime, nowMs: input.atMs }, {
       transport: 'gateway', chatKey: written.identity.chatKey, numberKey: written.identity.numberKey,
       gateway: { gatewayConversationId: input.conversationId, session: written.session, workId: null,
         messageDocId: null, storedFileId: null },
       input: input.action === 'return'
         ? { kind: 'returned_to_sanad', by: input.uid, atMs: input.atMs, customerWaiting,
+          ...(waitingQueued ? { replayQueued: true } : {}),
           ...(input.automatic ? { automatic: true, gatewaySeq: written.seq } : {}) }
         : { kind: 'transferred', by: input.uid, atMs: input.atMs, customerWaiting },
     });
@@ -77,5 +87,5 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     });
     throw error;
   }
-  return { ok: true, stage: result.state.stage, queuedReplies: result.replies.length };
+  return { ok: true, stage: result.state.stage, queuedReplies: result.replies.length, ...(waitingQueued ? { waitingQueued } : {}) };
 }

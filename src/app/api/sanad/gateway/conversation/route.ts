@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { hasActiveHuman } from '@/lib/whatsapp/ai-policy';
@@ -7,7 +7,7 @@ import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import { actionEligibility } from '@/lib/sanad/gateway/action-rules';
 import { GatewayActionError, performGatewayAction } from '@/lib/sanad/gateway/actions';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
-import { runSanadDispatch } from '@/lib/gateway/sanad-bridge';
+import { runSanadDispatch, runSanadGatewayWorker } from '@/lib/gateway/sanad-bridge';
 import { sanadConversationAccess } from '@/lib/gateway/sanad-conversation-access';
 import { sanadLog } from '@/lib/sanad/redact';
 
@@ -68,6 +68,8 @@ export async function POST(request: NextRequest) {
       runtimeFresh: () => readSanadRuntimeFresh(process.env, ctx.db),
       moderatorActive: () => hasActiveHuman(String(ctx.conversation.brandId ?? 'unknown')) },
     { conversationId: ctx.conversationId, action: body.action, uid: op.uid, role: op.role, atMs: Date.now() });
+    // The customer's waiting messages are read after the response: a turn may call the AI. The tick resumes any failure.
+    if (result.waitingQueued) after(() => runSanadGatewayWorker(ctx.conversationId));
     // A dispatch failure leaves the committed, durable outbox for the tick to resume.
     try { await runSanadDispatch({ gatewayConversationId: ctx.conversationId }); }
     catch (error) { sanadLog.error('gateway-conversation', 'dispatch deferred', { error: error instanceof Error ? error.name : 'UnknownError' }); }

@@ -6,7 +6,7 @@ import { normalizeCompany, normalizeKeyText } from '../jobs/fingerprint';
 import { HIRING_CLIENT, hostOf } from '../jobs/normalize';
 import { placeMatches } from '../jobs/places';
 import { SANAD_CERTIFICATE_IDS } from '../jobs/vocab';
-import { titleSeniority } from '../jobs/roles';
+import { displayJobTitle, titleIsSentence, titleSeniority } from '../jobs/roles';
 import type { MatchPolicy } from './policy';
 import type { Question, RequirementCheck, RequirementsResult, SanadMatchJob, SanadMatchProfile } from './types';
 import { hasSpecializations } from '../jobs/specializations';
@@ -64,16 +64,6 @@ export function titleNamesAbroad(title: string): boolean {
     return words.some((w) => ABROAD_ANCHORS.has(w)) && words.every((w) => ABROAD_PLACES.has(w) || PLACE_FILLERS.has(w));
   });
 }
-// A body sentence in the title field: opens like a sentence. «Looking for»/«Join our» only with sentence shape.
-const SENTENCE_START_RE = /^[^\p{L}\p{N}]*(?:we(?:\s*['’]\s*|\s+a)re |are you |mastery of |proficiency in )/iu;
-const WEAK_START_RE = /^[^\p{L}\p{N}]*(?:looking for |join our |join us )/iu;
-const SENTENCE_SHAPE_RE = /(?: to join | our (?:growing |amazing |dynamic )?team|\.\s*$)/iu;
-/** A sentence from the post body carried into the title field by a source. */
-export function titleIsSentence(title: string): boolean {
-  const t = `${title.trim()} `;
-  return SENTENCE_START_RE.test(t) || (WEAK_START_RE.test(t) && SENTENCE_SHAPE_RE.test(` ${t}`));
-}
-
 export function evaluateRequirements(
   profile: SanadMatchProfile, job: SanadMatchJob, { nowMs, policy, holidays }: MatchContext,
 ): RequirementsResult {
@@ -114,7 +104,7 @@ export function evaluateRequirements(
   // Campaign 2026-12-21 (preview quality): a body sentence stored as the title («We're looking for a creative…»,
   // «Mastery of professional graphic design…») is not a usable vacancy title; a plain internship is never offered to
   // someone with five or more years («Administrative Assistant Intern» shown to 17–20-year candidates).
-  if (titleIsSentence(job.title)) add('title', 'fail', 'title_is_sentence');
+  if (titleIsSentence(displayJobTitle(job.title))) add('title', 'fail', 'title_is_sentence');
   if (profile.years !== null && profile.years >= 5 && isInternshipFor(job.title, job.seniority, req?.minYears)) {
     add('seniority', 'fail', 'internship_for_experienced');
   }

@@ -1,0 +1,104 @@
+import { normalizeText } from '@/lib/funnel/arabic';
+import { resolvePlace, type Governorate, type Metro } from '../jobs/places';
+
+/**
+ * Where a CUSTOMER says they are. Kept apart from the vacancy gazetteer (jobs/places.ts): a small town, a missing
+ * article or a typo in a chat answer is safe to read generously, while the same words inside a job post are not
+ * («رشيد» is a person, «الصف» a class). Campaign 2026-12-22: «ميت غمر», «الممصورة», «السنبلاوين», «منوف» and
+ * «القليوبية المرج الجديدة» all got the city question again.
+ */
+type Place = { governorate: Governorate | null; metro: Metro | null };
+
+// Written in normalizeText form; the value is an alias resolvePlace already knows.
+const TOWNS: Record<string, readonly string[]> = {
+  'القاهره': ['دار السلام', 'البساتين', 'السيده زينب', 'الزاويه الحمرا', 'الزاويه', 'حدائق القبه', 'منشيه ناصر', 'الاميريه', 'الوايلي',
+    'روض الفرج', 'بولاق ابو العلا', 'عزبه النخل', 'الشرابيه', 'النزهه الجديده', 'جسر السويس'],
+  'الجيزه': ['البدرشين', 'كرداسه', 'اوسيم', 'العياط', 'المنيب', 'البحر الاعظم', 'الحوامديه', 'ابو النمرس', 'اطفيح', 'منشيه القناطر',
+    'ارض اللوا', 'صفط اللبن', 'المريوطيه', 'حدايق الاهرام', 'حدايق اكتوبر', 'حدائق اكتوبر', 'العجوزه', 'ميدان لبنان', 'الكيت كات', 'ناهيا'],
+  'القليوبيه': ['شبين القناطر', 'طوخ', 'قها', 'كفر شكر', 'القناطر الخيريه', 'القناطر', 'ابو زعبل', 'الخصوص', 'مسطرد', 'باسوس'],
+  'الاسكندريه': ['العجمي', 'المندره', 'سيدي بشر', 'العصافره', 'الدخيله', 'المعموره', 'السيوف', 'محرم بك', 'كرموز', 'باكوس', 'فيكتوريا', 'الورديان', 'كينج مريوط'],
+  'الدقهليه': ['ميت غمر', 'السنبلاوين', 'بلقاس', 'دكرنس', 'شربين', 'طلخا', 'منيه النصر', 'الجماليه', 'المنزله', 'نبروه', 'تمي الامديد', 'بني عبيد', 'اجا', 'جمصه'],
+  'الشرقيه': ['بلبيس', 'فاقوس', 'منيا القمح', 'ابو كبير', 'ههيا', 'ديرب نجم', 'مشتول السوق', 'ابو حماد', 'كفر صقر', 'الابراهيميه', 'القرين', 'العاشر'],
+  'الغربيه': ['كفر الزيات', 'زفتي', 'السنطه', 'سمنود', 'قطور', 'بسيون'],
+  'المنوفيه': ['شبين الكوم', 'شبين', 'منوف', 'اشمون', 'الباجور', 'قويسنا', 'بركه السبع', 'تلا', 'الشهدا', 'سرس الليان', 'السادات'],
+  'البحيره': ['كفر الدوار', 'ايتاي البارود', 'ابو حمص', 'كوم حماده', 'حوش عيسي', 'ادكو', 'الدلنجات', 'شبراخيت', 'المحموديه', 'وادي النطرون', 'النوباريه', 'ابو المطامير'],
+  'كفر الشيخ': ['بيلا', 'سيدي سالم', 'مطوبس', 'الحامول', 'بلطيم', 'فوه', 'قلين', 'الرياض كفر الشيخ'],
+  'دمياط': ['راس البر', 'فارسكور', 'كفر سعد', 'الزرقا'],
+  'الفيوم': ['سنورس', 'اطسا', 'طاميه', 'ابشواي', 'يوسف الصديق'],
+  'بني سويف': ['الواسطي', 'ببا', 'الفشن', 'سمسطا', 'اهناسيا'],
+  'المنيا': ['سمالوط', 'مطاي', 'بني مزار', 'ابو قرقاص', 'دير مواس', 'العدوه'],
+  'اسيوط': ['ابنوب', 'ابو تيج', 'القوصيه', 'صدفا', 'الغنايم', 'البداري', 'ساحل سليم'],
+  'سوهاج': ['المراغه', 'البلينا', 'طما', 'جهينه', 'المنشاه', 'ساقلته'],
+  'قنا': ['قوص', 'نقاده', 'دشنا', 'فرشوط', 'ابو تشت'],
+  'الاقصر': ['اسنا', 'ارمنت', 'القرنه'],
+  'اسوان': ['ادفو', 'نصر النوبه', 'دراو', 'ابو سمبل'],
+  'البحر الاحمر': ['سفاجا', 'راس غارب', 'مرسي علم', 'الجونه'],
+  'جنوب سينا': ['دهب', 'نويبع', 'طور سينا', 'راس سدر'],
+  'الاسماعيليه': ['التل الكبير', 'القنطره', 'القصاصين'],
+  'بورسعيد': ['بور سعيد', 'بورفواد', 'بور فواد'],
+};
+const TOWN_LIST = Object.entries(TOWNS).flatMap(([place, towns]) => towns.map(town => [town, place] as const))
+  .sort((a, b) => b[0].length - a[0].length);
+
+// The article people drop when typing fast: «زقازيق», «منصوره», «معادي».
+const ARTICLE = new Set(['قاهره', 'منصوره', 'زقازيق', 'منوفيه', 'قليوبيه', 'شرقيه', 'بحيره', 'دقهليه', 'سويس', 'اسماعيليه', 'غردقه',
+  'معادي', 'هرم', 'دقي', 'مقطم', 'تجمع', 'مرج', 'عبور', 'شروق', 'محله', 'مهندسين', 'رحاب', 'اقصر', 'عجمي']);
+// Names long enough that one wrong letter is still unmistakable. Left out on purpose: «المنيا» («الدنيا»), «الغربيه» («العربيه»).
+const TYPO_TARGETS = ['القاهره', 'الجيزه', 'الاسكندريه', 'اسكندريه', 'المنصوره', 'الزقازيق', 'المنوفيه', 'القليوبيه', 'الشرقيه', 'البحيره', 'الدقهليه',
+  'الاسماعيليه', 'بورسعيد', 'الغردقه', 'دمنهور', 'السنبلاوين', 'المعادي'];
+const NOT_TYPOS = new Set(['الترقيه', 'الماهره', 'الظاهره', 'الشرعيه', 'الجزه', 'الشرفيه', 'المهاره']);
+
+function oneEdit(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++;
+    // Two swapped neighbours («القاهرة» → «القهارة») count as one slip.
+    else if (a[i] === b[j + 1] && a[i + 1] === b[j]) { i += 2; j += 2; } else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+const ANYWHERE = / (?:اي مكان|اي محافظه|اي مدينه|كل المحافظات|جميع المحافظات|مصر كلها|داخل مصر|جوه مصر|جوا مصر|في مصر|ف مصر) /u;
+const words = (text: string) => ` ${normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/gu, ' ').trim()} `;
+
+/** The customer's text with towns, dropped articles and one-letter slips rewritten to names resolvePlace knows. */
+function readable(text: string): string {
+  let t = words(text);
+  for (const [town, place] of TOWN_LIST) {
+    for (const prefix of ['', 'ب', 'و']) {
+      const needle = ` ${prefix}${town} `;
+      if (t.includes(needle)) t = t.split(needle).join(` ${place} `);
+    }
+  }
+  t = t.replace(/ (?:مدينه )?(?:6 )?اكتوبر /gu, ' مدينه 6 اكتوبر ').replace(/ محافظه /gu, ' ');
+  return t.split(' ').map(token => {
+    const bare = token.replace(/^[بوفل](?=.{4})/u, '');
+    if (ARTICLE.has(token)) return `ال${token}`;
+    if (ARTICLE.has(bare)) return `ال${bare}`;
+    return token;
+  }).join(' ');
+}
+
+/** `abroad` = only a place outside Egypt was named. `anywhere` = no preference inside Egypt. */
+export function customerPlace(text: string): { place: Place | null; abroad: boolean } {
+  const t = readable(text);
+  const found = resolvePlace(t);
+  if (found.nonEgypt) return { place: null, abroad: true };
+  if (!found.conflict && (found.governorate || found.metro)) return { place: { governorate: found.governorate, metro: found.metro }, abroad: false };
+  // «القليوبية المرج الجديدة»: two different places. The first one inside a metro area is where the work is.
+  const each = [...found.matched].sort((a, b) => t.indexOf(a) - t.indexOf(b)).map(alias => resolvePlace(alias)).filter(p => p.governorate || p.metro);
+  const pick = each.find(p => p.metro) ?? each[0];
+  if (pick && !found.conflict) return { place: { governorate: pick.governorate, metro: pick.metro }, abroad: false };
+  for (const token of t.split(' ')) {
+    const word = token.replace(/^[بوف](?=ال)/u, '');
+    if (word.length < 6 || NOT_TYPOS.has(word)) continue;
+    const target = TYPO_TARGETS.find(name => oneEdit(word, name) || (word.length >= 6 && name.length > word.length && name.startsWith(word)));
+    const p = target ? resolvePlace(target) : null;
+    if (p) return { place: { governorate: p.governorate, metro: p.metro }, abroad: false };
+  }
+  if (ANYWHERE.test(t) || t.trim() === 'مصر') return { place: { governorate: null, metro: 'greater_cairo' }, abroad: false };
+  return { place: null, abroad: false };
+}

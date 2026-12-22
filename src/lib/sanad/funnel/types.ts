@@ -57,6 +57,10 @@ export const FUNNEL_LIMITS = {
   previewItems: 3,
   /** Unknown replies in one stage before the conversation is handed to a human (E3: "can't classify"). */
   unknownBeforeHandoff: 2,
+  /** The free search has three different ways to ask before a person is paged (campaign 2026-12-22: 33 handoffs here). */
+  unknownBeforeSearchHandoff: 3,
+  /** Their own words kept until they agree to the analysis. */
+  maxCvDraftChars: 2000,
   /** An onboarding answer that can't be parsed is asked again this many times, then left unknown (null). */
   onboardingRetries: 1,
 } as const;
@@ -169,8 +173,17 @@ export interface JobSearch {
   remoteOnly?: boolean;
   field: { track: SanadTrack; roleId: SanadRoleId | null };
   place: { governorate: Governorate | null; metro: Metro | null };
+  /** «أي حاجة» / a first job: search the fields that take beginners, not one field. */
+  any?: boolean;
+  /** Fields they ruled out («غير التسويق والمبيعات»). */
+  excluded?: SanadTrack[];
+  /** Working languages they said they have, and «عربي بس». */
+  languages?: SanadSkillId[];
+  arabicOnly?: boolean;
 }
-export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'employerAr' | 'placeAr'>;
+export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'employerAr' | 'placeAr'> & {
+  /** Nothing in their area: the same field in Greater Cairo, said so in the message. */
+  elsewhere?: boolean };
 
 export type FunnelStage =
   | 'new'          // nothing handled yet
@@ -256,7 +269,21 @@ export interface FunnelState {
   version: typeof FUNNEL_STATE_VERSION;
   stage: FunnelStage;
   /** Scope is the current directory lookup only. Never a CV, application or messaging grant. */
-  jobSearch?: (Partial<JobSearch> & { offeredFor?: SanadTrack; noticeAtMs?: number }) | null;
+  jobSearch?: (Partial<JobSearch> & { offeredFor?: SanadTrack; noticeAtMs?: number;
+    /** The one-line privacy note was sent (campaign 2026-12-22); the older `noticeAtMs` promised «مش موافق» = erase. */
+    infoAtMs?: number;
+    /** The numbered fields menu: a bare digit counts only after it was delivered. */
+    menu?: QuestionDispatch | null;
+    /** They were told there is no home work in their field; a city after that means on-site is fine. */
+    remoteNone?: boolean;
+    /** The talent-network referral was sent: the next outside field gets the short answer. */
+    outside?: boolean;
+    /** «هندسة إيه؟» was asked once; a second vague answer searches all engineering. */
+    kindAsked?: boolean;
+    /** The vacancy read failed: their next message runs the same search again. */
+    retry?: boolean }) | null;
+  /** What they wrote about their work before consent or in short pieces, used as their CV text once they agree. */
+  cvDraft?: string | null;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
   owner: 'sanad' | 'human';
   /** Staff simulator: only built-in CV fixture extraction is public; files are refused. */
@@ -342,9 +369,13 @@ export type FunnelInput =
   /** «رجّع لسند»: a moderator gives the conversation back. */
   | { kind: 'returned_to_sanad'; by: string; atMs: number; automatic?: boolean; gatewaySeq?: number;
     /** The chat's last message is the customer's (nobody answered it); absent = unknown, treated as waiting. */
-    customerWaiting?: boolean }
+    customerWaiting?: boolean;
+    /** The messages nobody answered are queued as their own turns: no generic prompt before their answer. */
+    replayQueued?: boolean }
   | { kind: 'transferred'; by: string; atMs: number; customerWaiting?: boolean }
   | { kind: 'human_took_over'; by: string; atMs: number }
+  /** Their last message was read but its reply never left (daily cap, owner change): ask the current question again. */
+  | { kind: 'prompt_again'; atMs: number }
   /** The gateway tick found `state.outageRetry` due (owner 5-أ). */
   | { kind: 'retry_due'; retryId: string; atMs: number };
 
@@ -357,6 +388,7 @@ export const FUNNEL_EVENT_NAMES = [
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
+  'jobs_listed', 'outside_field', 'prompt_repeated',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 

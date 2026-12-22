@@ -1,35 +1,129 @@
 import { normalizeText } from '@/lib/funnel/arabic';
 import { judgeFreshness } from '../jobs/dates';
-import { placeMatches, resolvePlace } from '../jobs/places';
-import { classifyRole, phraseMatcher, SANAD_ROLES, stripContacts, type SanadTrack } from '../jobs/roles';
+import { placeMatches } from '../jobs/places';
+import { classifyRole, displayJobTitle, phraseMatcher, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority,
+  type SanadRoleId, type SanadTrack } from '../jobs/roles';
+import { titleSpecializations } from '../jobs/specializations';
+import type { SanadSkillId } from '../jobs/vocab';
 import type { SanadMatchJob } from '../match/types';
-import { titleIsSentence, titleNamesAbroad } from '../match/requirements';
+import { titleNamesAbroad } from '../match/requirements';
+import { customerPlace } from './customer-place';
 import type { JobSearch } from './types';
 
+type Field = JobSearch['field'];
 // People often reply with a field, while the vacancy classifier expects a job title.
-const fields: [SanadTrack, (text: string) => boolean][] = [
-  ['customer_service', phraseMatcher(['الرد على الرسائل', 'ارد على رسايل', 'رد على رسايل', 'رد على الرسائل', 'خدمة عملاء شات'])],
-  ['hr_admin', phraseMatcher(['داتا انتري', 'داتا انتري اونلاين'])],
-  ['engineering', phraseMatcher(['هندسة', 'الهندسة', 'مهندس', 'مهندسة', 'engineering', 'engineer'])],
-  ['accounting', phraseMatcher(['المحاسبة', 'حسابات', 'الحسابات', 'accounting'])],
-  ['sales', phraseMatcher(['المبيعات', 'مبيعات', 'سيلز', 'sales'])],
-  ['customer_service', phraseMatcher(['خدمه عملاء', 'خدمه العملاء', 'كول سنتر', 'customer service', 'call center'])],
-  ['tech', phraseMatcher(['برمجة', 'البرمجة', 'مبرمج', 'مبرمجة', 'تكنولوجيا المعلومات', 'it', 'software', 'programming'])],
-  ['marketing', phraseMatcher(['التسويق', 'تسويق', 'ماركتنج', 'marketing'])],
-  ['hr_admin', phraseMatcher(['hr', 'الموارد البشرية', 'إدارة', 'الإدارة', 'إداري', 'إدارية', 'admin'])],
-  ['supply_chain', phraseMatcher(['سلاسل الإمداد', 'اللوجستيات', 'المشتريات', 'المخازن'])],
+const fields: [Field, (text: string) => boolean][] = [
+  [{ track: 'customer_service', roleId: null }, phraseMatcher(['الرد على الرسائل', 'ارد على رسايل', 'رد على رسايل', 'رد على الرسائل', 'خدمة عملاء شات',
+    'مدوريتور', 'موديريتور', 'مودريتور', 'مودريتر', 'موديراتور', 'موديرتور'])],
+  [{ track: 'hr_admin', roleId: 'adm_data_entry' }, phraseMatcher(['داتا انتري', 'داتا انتري اونلاين', 'داتا انترى', 'داتا', 'اكسيل', 'الاكسيل'])],
+  [{ track: 'engineering', roleId: 'eng_hse' }, phraseMatcher(['الامن الصناعي', 'امن صناعي', 'سلامة وصحة مهنية', 'السلامة والصحة المهنية', 'سلامه مهنيه', 'اخصائي سلامة', 'hse'])],
+  [{ track: 'engineering', roleId: null }, phraseMatcher(['هندسة', 'الهندسة', 'مهندس', 'مهندسة', 'engineering', 'engineer'])],
+  [{ track: 'accounting', roleId: null }, phraseMatcher(['المحاسبة', 'محاسبة', 'حسابات', 'الحسابات', 'accounting', 'امين خزينة', 'امين خزنة'])],
+  [{ track: 'sales', roleId: null }, phraseMatcher(['المبيعات', 'مبيعات', 'السيلز', 'سيلز', 'البيع', 'بياع', 'بياعة', 'ببيع', 'ابيع', 'بابيع', 'مندوب', 'مندوبة', 'مندوب عام', 'سيلز مان', 'sales'])],
+  [{ track: 'sales', roleId: 'sales_retail' }, phraseMatcher(['محلات', 'المحلات', 'محل ملابس', 'محلات ملابس', 'في محل', 'ف محل', 'شغل محل', 'بايع', 'بايعه', 'بائع', 'بائعة'])],
+  [{ track: 'customer_service', roleId: null }, phraseMatcher(['خدمه عملاء', 'خدمه العملاء', 'خدمة عمله', 'خدمه عملا', 'كول سنتر', 'الكول سنتر', 'كولسنتر', 'كول سينتر',
+    'customer service', 'call center'])],
+  [{ track: 'tech', roleId: null }, phraseMatcher(['برمجة', 'البرمجة', 'مبرمج', 'مبرمجة', 'تكنولوجيا المعلومات', 'it', 'اي تي', 'software', 'programming'])],
+  [{ track: 'marketing', roleId: 'mkt_design' }, phraseMatcher(['جرافيك', 'الجرافيك', 'تصميم', 'التصميم', 'مصمم', 'مصممة', 'فوتوشوب', 'رسامة', 'رسام'])],
+  [{ track: 'marketing', roleId: null }, phraseMatcher(['التسويق', 'تسويق', 'ماركتنج', 'ماركتينج', 'الماركتنج', 'marketing', 'دعاية', 'الدعاية', 'دعايا', 'الدعايا', 'دعاية واعلان',
+    'كونتنت', 'كونتينت', 'كونت كريتور', 'كونتت كريتور', 'محتوى', 'سوشيال', 'علاقات عامة', 'العلاقات العامة'])],
+  [{ track: 'hr_admin', roleId: 'hr_specialist' }, phraseMatcher(['hr', 'اتش ار', 'الموارد البشرية', 'موارد بشرية'])],
+  [{ track: 'hr_admin', roleId: 'adm_office' }, phraseMatcher(['إدارة', 'الإدارة', 'إداري', 'ادارى', 'إدارية', 'اعمال ادارية', 'admin', 'سكرتارية', 'السكرتارية', 'السكرتيره',
+    'ادارة اعمال', 'ادارة الاعمال', 'اداره مكتب', 'مدير اداري'])],
+  [{ track: 'hr_admin', roleId: 'adm_reception' }, phraseMatcher(['استقبال', 'الاستقبال', 'ريسبشن', 'رسيبشن', 'الريسبشن'])],
+  [{ track: 'supply_chain', roleId: null }, phraseMatcher(['سلاسل الإمداد', 'اللوجستيات', 'المشتريات', 'مشتريات', 'مشريات', 'المخازن', 'مخازن', 'مخزن', 'امين مخزن', 'شركات الشحن', 'اوبريشن شحن'])],
 ];
 
+/** The numbered menu Sanad sends (copy.JOB_FIELDS_MENU keeps the same order). */
+const MENU_FIELDS: readonly Field[] = [
+  { track: 'accounting', roleId: null }, { track: 'sales', roleId: null }, { track: 'customer_service', roleId: null },
+  { track: 'hr_admin', roleId: 'adm_office' }, { track: 'hr_admin', roleId: 'hr_specialist' }, { track: 'marketing', roleId: null },
+  { track: 'tech', roleId: null }, { track: 'engineering', roleId: null }, { track: 'supply_chain', roleId: null },
+];
+/** «أي حاجة»: the fields that take people without a specialty. */
+export const ENTRY_TRACKS: readonly SanadTrack[] = ['customer_service', 'sales', 'hr_admin'];
+export const ANY_FIELD: Field = { track: 'customer_service', roleId: null };
+
+// These occupations contain a served word («مندوب»), so they are read before the served fields.
+const deliveryWork = phraseMatcher(['مندوب توصيل', 'مندوب تسليم', 'مندوب شحن', 'توصيل طلبات', 'دليفري', 'ديليفري', 'طيار دليفري', 'delivery',
+  'كابتن صاله', 'كابتن صالة', 'امين شرطة', 'مهندس زراعي بيطري']);
 // Only explicit occupations, after the supported-role lookup. A typo or an unknown
 // city is not evidence that Sanad can't serve the customer's field.
-export const outsideCurrentFields = phraseMatcher([
-  'سواقه', 'بارستا', 'كهربائي كنترول', 'كهربائي سيارات', 'مدير مطعم', 'فني انتاج ادوية', 'خدمة اجتماعية', 'سياحة وفنادق',
-  'طبيب', 'طبيبة', 'دكتور اسنان', 'صيدلي', 'صيدلانية', 'صيدلة', 'تمريض', 'ممرض', 'ممرضة', 'علاج طبيعي',
-  'مدرس', 'مدرسة لغة', 'معلم', 'تدريس', 'محامي', 'محامية', 'محاماة', 'محاماه', 'مستشار قانوني',
-  'سائق', 'سواق', 'سائقين', 'نجار', 'سباك', 'لحام', 'نقاش', 'عامل نظافة', 'عامل انتاج', 'فرد امن',
-  'حارس امن', 'امن بنات', 'امن وحراسه', 'اشراف امني', 'مشرف امن', 'مدير امن', 'نظافه', 'نظافة', 'عاملة نظافة', 'شيف', 'طباخ', 'ويتر', 'جرسون', 'باريستا', 'كوافير', 'حلاق', 'مترجم', 'صحفي',
-  'doctor', 'dentist', 'pharmacist', 'nurse', 'lawyer', 'teacher', 'driver', 'chef', 'waiter', 'security guard',
+const otherOccupations = phraseMatcher([
+  'سواقه', 'السواقه', 'بارستا', 'باريستا', 'كهربائي', 'كهربائى', 'كهرباء', 'الكهرباء', 'كهربا', 'فني كهربا', 'فني', 'فنى', 'الفني', 'كهربائي كنترول', 'كهربائي سيارات', 'ميكانيكي',
+  'مدير مطعم', 'مطعم', 'مطاعم', 'فني انتاج ادوية', 'سياحة وفنادق', 'سياحة', 'السياحة', 'شركة سياحة', 'فنادق', 'الفنادق', 'فندق', 'مهنة فنادق',
+  'هاوس كيبنج', 'هاوس كيبينج', 'هاوس كيك', 'هاوس', 'housekeeping', 'hotel', 'hotels', 'الأغذية والمشروبات', 'اغذية ومشروبات', 'خدمة الغرف', 'خدمة الغرفة',
+  'طبيب', 'طبيبة', 'دكتور اسنان', 'صيدلي', 'صيدلانية', 'صيدلة', 'صيدليه', 'الأدوية', 'ادوية', 'تمريض', 'التمريض', 'ممرض', 'ممرضة', 'ممرضه', 'علاج طبيعي', 'تمريض خاص',
+  'مدارس', 'المدارس', 'في مدرسة', 'مشرفة مدرسة', 'مدرس', 'مدرسة لغة', 'مدرسة من', 'شغل مدرسة', 'مدرسة ابتدائي', 'معلم', 'معلمة', 'تدريس', 'التدريس', 'حضانة', 'حضانه', 'مشرفة باص', 'مشرف باص', 'باص مدرسة',
+  'محامي', 'محامية', 'محاماة', 'محاماه', 'مستشار قانوني',
+  'شغل بالسيارة', 'شغل بسيارتي', 'بعربيتي', 'بسيارتي', 'شغل بعربية', 'سائق', 'السائق', 'سواق', 'سائقين', 'سواقين', 'ونش', 'ونش شوكة', 'لودر', 'جرار زراعي', 'سائق جرار', 'رخصة قيادة', 'رخصه قياده', 'رخصة تانية', 'رخصة درجة تانية',
+  'نجار', 'النجار', 'نجارة', 'النجارة', 'حدادة', 'الحدادة', 'تركيبات', 'مراقب فحص', 'مراقبة فحص', 'فحص نهائي', 'مجالي فحص', 'سباك', 'سباكة', 'لحام', 'نقاش', 'حداد', 'مبلط', 'جبس بورد', 'جبسوم بورد', 'معمار', 'المعمار', 'مقاول', 'صنايعي', 'صنيعي', 'سنجر', 'خياطة', 'خياط', 'ترزي',
+  'ملابس جاهزة', 'ملابس جاهزه', 'مكوجي', 'عامل نظافة', 'عامل بوفيه', 'عمال', 'مشرف عمال', 'عامل انتاج', 'انتاج', 'الانتاج', 'خطوط انتاج', 'مشرف تشغيل', 'فني تشغيل', 'مصنع', 'مصانع', 'المصانع',
+  'تعبئة', 'تعبئه', 'التعبئة', 'تعبئة وتغليف', 'تعبة وتغليف', 'تعبة وتغاليف', 'تغليف', 'التغليف', 'مراقب جودة', 'مراقبة جودة', 'مراقب جوده', 'مراقبه جوده', 'طباعة', 'الطباعه',
+  'فرد امن', 'فرد أمن', 'افراد امن', 'حارس امن', 'حارس', 'حراسة', 'حراسه', 'امن', 'الامن', 'أمن', 'الأمن', 'امن بنات', 'امن وحراسه', 'اشراف امن', 'اشراف امني', 'مشرف امن', 'مدير امن', 'مدير امني', 'مجال الامن',
+  'بواب', 'نظافه', 'نظافة', 'النظافة', 'ونضافه', 'نضافه', 'عاملة نظافة', 'عاملة', 'دادة', 'جليسة اطفال', 'جليسة مسنين', 'مربية', 'شغالة',
+  'شيف', 'طباخ', 'طباخة', 'طبخ', 'الطبخ', 'مساعد شيف', 'ستيور', 'ستيوارد', 'ويتر', 'جرسون', 'كوافير', 'حلاق', 'كاشير', 'الكاشير', 'سوبر ماركت', 'سوبرماركت',
+  'مترجم', 'مترجمة', 'صحفي', 'صحفية',
+  'doctor', 'dentist', 'pharmacist', 'nurse', 'lawyer', 'teacher', 'driver', 'chef', 'waiter', 'security guard', 'cashier',
 ]);
+const words = (text: string) => normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/gu, ' ').trim();
+/** A technical diploma is a degree, not a trade: «معهد فني تجاري» still asks for any office job. */
+export const outsideCurrentFields = (text: string): boolean => {
+  const work = words(text).replace(/(^| )(معهد|دبلوم|ثانوي|موهل|تعليم|بكالوريوس) (?:فني|فنيه|صنايع|صناعي)(?= |$)/gu, '$1$2');
+  return deliveryWork(work) || otherOccupations(work);
+};
+
+/** The served field a short phrase names, or undefined. */
+function fieldOf(text: string): Field | undefined {
+  const title = words(text)
+    .replace(/(^| )ال(?=مبيعات|محاسب|تسويق|مشتريات|مخازن|مهندس)/gu, '$1')
+    .replace(/(^| )مهندسه /gu, '$1مهندس ').replace(/(^| )(مدني|معماري)ه(?= |$)/gu, '$1$2');
+  // Fallback only: «السكرتاريه» / «إدخال البيانات» name a role with the article on every word (campaign 2026-12-22).
+  const bare = title.replace(/(^| )ال(?=\p{L}{3})/gu, '$1');
+  // «والمبيعات», «وخدمة العملاء»: the conjunction is glued to the next field.
+  const split = title.replace(/(^| )و(?=\p{L}{4})/gu, '$1و ');
+  for (const candidate of new Set([text, title, bare, split])) {
+    const roleId = classifyRole(candidate);
+    if (roleId) return { track: SANAD_ROLES[roleId].track, roleId };
+  }
+  return fields.find(([, matches]) => matches(text) || matches(split))?.[0];
+}
+
+// «غير التسويق والمبيعات», «مش عاوزة مبيعات», «مبيعات لا» (campaign 2026-12-22: they got sales and marketing jobs).
+const NEGATOR = /(^| )(?:غير|بدون|بلاش|ماعدا|معدا|ما عدا|الا|مش(?: (?:عايز|عاوز|عايزه|عاوزه|عوزه|حابب|حابه|بحب|لاقي|هينفع))?)(?: (?:في|ف|مجال|شغل))*((?: \S+){1,4})/gu;
+function splitNegated(text: string): { rest: string; excluded: SanadTrack[] } {
+  const excluded = new Set<SanadTrack>();
+  const strip = (list: string[]): number => {
+    let used = 0;
+    while (used < list.length) {
+      const one = list[used].replace(/^و(?=\p{L}{4})/u, ''), two = list.slice(used, used + 2).join(' ').replace(/^و(?=\p{L}{4})/u, '');
+      if (used > 0 && ['و', 'او', 'ولا'].includes(list[used])) { used++; continue; }
+      const single = fieldOf(one), pair = !single && list.length > used + 1 && !fieldOf(list[used + 1]) ? fieldOf(two) : undefined;
+      const hit = single ?? pair;
+      // «غير المحاماه سكرتارية»: the next field belongs to the exclusion only when «و» or «أو» joins it.
+      if (!hit || used > 0 && !/^و/u.test(list[used]) && !['و', 'او', 'ولا'].includes(list[used - 1])) break;
+      excluded.add(hit.track); used += single ? 1 : 2;
+    }
+    return used;
+  };
+  let rest = words(text).replace(NEGATOR, (all: string, lead: string, tail: string) => {
+    const list = tail.trim().split(' '), used = strip(list);
+    return used ? `${lead}${list.slice(used).join(' ')}` : all;
+  });
+  const trailing = /(?:^| )((?:\S+ )?\S+) لا$/u.exec(rest);
+  if (trailing) {
+    const list = trailing[1].split(' ').filter(w => w !== 'لا'), used = strip(list.length === 2 && fieldOf(list[1]) ? list.slice(1) : list);
+    if (used) rest = rest.slice(0, trailing.index).trim();
+  }
+  return { rest, excluded: [...excluded] };
+}
+
+/** The words say which job is wanted: field, place, exclusion, home work, any work or a first job. */
+export function saysSearch(text: string): boolean {
+  if (anyWork(text) || starter(text)) return true;
+  const { field, place, excluded } = searchChoices(text);
+  return !!(field || place || excluded);
+}
 
 /** Recognise an opening self-description without routing ads or questions as candidates. */
 export function startsWithJobDetails(input: string): boolean {
@@ -38,41 +132,115 @@ export function startsWithJobDetails(input: string): boolean {
   return !!(field || outsideCurrentFields(input)) && (!!place || /(?:^|\s)(?:انا|مجالي|خبرتي|شغال|شغاله|خبره)(?:\s|$)/u.test(normalizeText(input)));
 }
 
-export function searchChoices(input: string): Partial<JobSearch> {
+export interface SearchChoices extends Partial<Pick<JobSearch, 'field' | 'place' | 'languages' | 'arabicOnly'>> {
+  excluded?: SanadTrack[]; abroad?: boolean;
+}
+export function searchChoices(input: string): SearchChoices {
   const text = stripContacts(input);
-  const title = normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .replace(/(^| )ال(?=مبيعات|محاسب|تسويق|مشتريات|مخازن|مهندس)/gu, '$1')
-    .replace(/(^| )مهندسه /gu, '$1مهندس ').replace(/(^| )(مدني|معماري)ه(?= |$)/gu, '$1$2');
-  // Fallback only: «السكرتاريه» / «إدخال البيانات» name a role with the article on every word (campaign 2026-12-22).
-  const bare = title.replace(/(^| )ال(?=\p{L}{3})/gu, '$1');
-  const roleId = classifyRole(text) ?? classifyRole(title) ?? classifyRole(bare);
-  const track = roleId ? SANAD_ROLES[roleId].track : fields.find(([, matches]) => matches(text))?.[0];
-  const place = resolvePlace(normalizeText(text).replace(/(^| )قاهره(?= |$)/gu, '$1القاهره')
-    .replace(/(^| )شبين الكوم(?= |$)/gu, '$1المنوفية').replace(/(^| )بلقاس(?= |$)/gu, '$1الدقهلية')
-    .replace(/(^| )شبين القناطر(?= |$)/gu, '$1القليوبية')
-    .replace(/(^| )اكتوبر$/u, '$1مدينة اكتوبر'));
-  const choices: Partial<JobSearch> = {};
-  if (track) choices.field = { track, roleId };
-  if (!place.nonEgypt && !place.conflict && (place.governorate || place.metro)) {
-    choices.place = { governorate: place.governorate, metro: place.metro };
+  const { rest, excluded } = splitNegated(text);
+  const field = deliveryWork(text) ? undefined : fieldOf(excluded.length ? rest : text);
+  const { place, abroad } = customerPlace(text);
+  const choices: SearchChoices = {};
+  if (field && !excluded.includes(field.track)) choices.field = { ...field };
+  if (place) choices.place = place;
+  if (abroad) choices.abroad = true;
+  if (excluded.length) choices.excluded = excluded;
+  if (arabicOnly(text)) choices.arabicOnly = true;
+  else {
+    const languages = titleSpecializations(rest).filter(id => id.startsWith('lang_'));
+    if (languages.length) choices.languages = languages;
   }
   return choices;
 }
 
+const noEnglish = / (?:(?:بدون|من غير|مش|بلاش|مليش في|ماليش في|معيش|معييش|مبعرفش|مش بفهم|مش بعرف|مش هستخدم|مش عندي)(?: \S+)? (?:ال|بال|ب)?(?:انجليزي|انجليزيه|انجلش|انجلوش|لغه|لغات)|شغلي كله عربي|بالعربي|عربي بس|عربي فقط|فقط عربي|(?:خدمه|كول سنتر|شات) \S*\s?عربي\S*|كول سنتر ب?عربي|لغه عربيه) /u;
+/** «كول سنتر عربي», «مش بفهم انجليزي», «من غير لغات». */
+export const arabicOnly = (text: string): boolean => noEnglish.test(` ${words(text)} `);
+
+const anyWorkPhrase = phraseMatcher(['اي حاجه', 'اي حاجة', 'اي شغل', 'اي شغلانه', 'اي شغلة', 'اي وظيفه', 'اي وظيفة', 'اي وظايف', 'اي مجال', 'اي فرصه', 'اي فرصة',
+  'اي عمل', 'اي مهنه', 'اي مهنة', 'اي شي', 'اوافق ع اي', 'موافق ع اي', 'ع اي', 'مجال معين', 'المجال مش فارق', 'مش فارق المجال', 'مش هيفرق المجال', 'مش هايفرق المجال',
+  'مش فارقه', 'كل المجالات', 'جميع المجالات', 'اي شغل متاح', 'any job', 'anything']);
+const newStarter = phraseMatcher(['معنديش خبره', 'معنديش خبرة', 'ماعنديش خبره', 'ما عنديش خبره', 'مفيش خبره', 'من غير خبره', 'بدون خبره', 'اول مره اشتغل', 'اول مرة', 'أول مرة اشتغل',
+  'مشتغلتش قبل كده', 'مشتغلتش قبل كدة', 'ماشتغلتش قبل كده', 'اكتساب خبره', 'حديث التخرج', 'حديثة التخرج', 'لسه متخرج', 'لسه بدرس', 'فريش', 'مبتدا', 'مبتدئ', 'مبتدئة', 'مبتدأ', 'ست بيت', 'ربه منزل', 'ربة منزل', 'ربه بيت',
+  'طالب', 'طالبه', 'طالبة', 'من غير موهل', 'من غير مؤهل', 'دبلوم', 'بكالوريوس', 'ليسانس', 'خريج', 'خريجه', 'خريجة', 'تعليم متوسط', 'معهد فني', 'شغل حكومي', 'وظيفه حكوميه']);
+/** No particular field («أي حاجة»), or a first job: Sanad searches the fields that take beginners. */
+export const anyWork = (text: string): boolean => anyWorkPhrase(text);
+export const starter = (text: string): boolean => newStarter(text);
+/** Years, degree, age or conditions: something a CV would say, so it is kept for the analysis. */
+export const experienceDetail = (text: string): boolean => /(?:^| )(?:و|ب)?(?:خبره|خبرتي|خبراتي|سنين|سنه|سنوات|سنتين|شهور|اشتغلت|بشتغل|شغال|شغاله|كنت|خريج|خريجه|بكالوريوس|ليسانس|دبلوم|موهل|موهلي|جامعه|كليه|معهد|كورس|كورسات|بعرف|بجيد|excel|word|السن|سني|متزوج|متزوجه|اعزب|مرتب|راتب|ساعات|مسائي|مسائيه|صباحي|بارت|experience|years?|graduate|bachelor)(?: |$)|\p{N}(?:سنه|سنين|سنوات|س)(?: |$)/u.test(` ${words(text)} `);
+/** «هو المتاح شغل ايه», «ايه الوظايف الموجودة»: they want to see the options. */
+export const asksWhatIsAvailable = (text: string): boolean => words(text).split(' ').length <= 12
+  && / (?:ايه|اي|ايه هي|اية|ايش|هل يوجد|في) (?:ال)?(?:شغل|وظايف|وظيفه|مجالات|المجالات|متاح)| (?:المتاح|الموجود|الموجوده|المتاحه) /u.test(` ${words(text)} `);
+/** «من المكتب», «حضوري»: on-site is fine after asking for home work. */
+export const onSiteWork = phraseMatcher(['من المكتب', 'حضوري', 'من الشركه', 'من الشركة', 'من مقر الشركة', 'مش لازم من البيت', 'انزل شغل', 'مش من البيت']);
+/** «رقم 3», «التانية», «عجبتني الأولى»: a job from the list Sanad just sent. */
+export const picksListedJob = (text: string): boolean => words(text).split(' ').length <= 12
+  && !/ (?:وريني|اشوف|نشوف|شوف|ابعت|ابعتلي) /u.test(` ${words(text)} `) && / (?:رقم [1-9]|الاولي|الاول|التانيه|التاني|التالته|التالت|الاخيره|الاخير|دي مناسبه|مناسبه ليا|مناسب ليا|عجبتني|اقدم ازاي|اقدم فين|عايز اقدم|عايزه اقدم|عاوز اقدم) /u.test(` ${words(text)} `);
+
+/** A number from the fields menu, alone («3») or with details («3 الجيزة»). `alone` numbers count only as an answer to a
+ * menu the customer has received; «6 اكتوبر» and «3 سنين خبرة» are never a pick. */
+export function menuPick(input: string): { n: number; field: Field; alone: boolean; rest: string } | null {
+  const t = normalizeText(input.replace(/[\uFE0F\u20E3]/gu, '')).replace(/[()[\]]/gu, ' ').trim();
+  if (/^6\s*(?:من\s*)?(?:اكتوبر|october)/u.test(t)) return null;
+  const m = /^(?:رقم\s*)?([1-9])(?!\d)[\s.\-_،,:/]*((?:(?:و|او)?\s*[1-9](?!\d)[\s.\-_،,:/]*)*)([^]*)$/u.exec(t);
+  if (!m) return null;
+  const n = Number(m[1]), rest = m[3].trim();
+  if (rest && !customerPlace(rest).place && !fieldOf(rest) && !anyWork(rest) && !homeWork(rest)) return null;
+  return { n, field: { ...MENU_FIELDS[n - 1] }, alone: !rest, rest };
+}
+const homeWork = phraseMatcher(['من البيت', 'من المنزل', 'عن بعد', 'اون لاين', 'اونلاين', 'online', 'remote']);
+
 // In the directory the title is the only reliable positive remote-work signal.
-const remoteTitle = phraseMatcher(['remote', 'work from home', 'wfh', 'عن بعد', 'من المنزل', 'من البيت']);
+const remoteTitle = phraseMatcher(['remote', 'remotely', 'work from home', 'wfh', 'عن بعد', 'من المنزل', 'من البيت', 'اونلاين']);
 const notRemote = phraseMatcher(['not remote', 'non remote', 'no remote', 'hybrid', 'on site', 'onsite', 'ليس عن بعد']);
+/** Working languages Sanad has no skill for: nobody here can say they have one. */
+const rareLanguage = /\b(?:greek|polish|hebrew|korean|mandarin|hindi|urdu|czech|swedish|danish|norwegian|finnish|romanian|hungarian|persian|farsi)\b/iu;
+/** Needs a pharmacy or science degree: last for someone who just said «مبيعات». */
+const medicalSales = /\b(?:medical|pharma\w*)\b|دعايه طبيه|دعاية طبية/iu;
+const reservedPost = phraseMatcher(['disability hiring', 'people with disabilities', 'ذوي الهمم', 'ذوي الاحتياجات']);
+const NOT_ENTRY: ReadonlySet<SanadRoleId> = new Set(['cs_multilingual', 'cs_team_leader', 'cs_technical_support', 'sales_manager', 'sales_medical_rep',
+  'sales_key_account', 'hr_manager', 'hr_recruiter', 'hr_specialist', 'adm_project']);
+// Titles people treat as one kind of work: a data-entry seeker also wants office and reception jobs, not recruiting.
+const FAMILIES: readonly (readonly SanadRoleId[])[] = [
+  ['adm_office', 'adm_reception', 'adm_data_entry'], ['hr_specialist', 'hr_recruiter', 'hr_manager'],
+  ['sales_rep', 'sales_retail', 'sales_real_estate', 'sales_coordinator'], ['cs_agent', 'cs_telesales'],
+  ['mkt_general', 'mkt_digital', 'mkt_social', 'mkt_content'], ['mkt_design', 'mkt_video'],
+  ['scm_logistics', 'scm_warehouse', 'scm_supply_chain'],
+];
+const BROAD: ReadonlySet<SanadRoleId> = new Set(['acc_general', 'sales_rep', 'cs_agent', 'mkt_general']);
+
+function roleFits(query: JobSearch, job: SanadMatchJob): boolean {
+  if (query.any) return !!job.track && ENTRY_TRACKS.includes(job.track) && !query.excluded?.includes(job.track) && !!job.roleId && !NOT_ENTRY.has(job.roleId)
+    && !['mid_3_5', 'senior_5_plus'].includes(job.seniority) && titleSeniority(job.title) !== 'senior';
+  if (job.track !== query.field.track) return false;
+  const wanted = query.field.roleId;
+  return !wanted || BROAD.has(wanted) || job.roleId === wanted
+    || (!!job.roleId && FAMILIES.some(family => family.includes(wanted) && family.includes(job.roleId!)));
+}
+/** Another working language in the title needs the customer to have offered it; English only when they ruled it out. */
+function languageFits(query: JobSearch, job: SanadMatchJob): boolean {
+  const asked: SanadSkillId[] = [...new Set([...job.specializations, ...titleSpecializations(job.title)])].filter(id => id.startsWith('lang_'));
+  return !rareLanguage.test(job.title) && asked.every(id => id === 'lang_english' ? !query.arabicOnly : !!query.languages?.includes(id));
+}
+
 /** Broad replies like «محاسب» can also show related vacancies. Keep specific requests narrow. */
 export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: number, holidays: ReadonlySet<string>): SanadMatchJob[] {
   const { field, place } = query;
-  const broad = !field.roleId || ['acc_general', 'sales_rep', 'cs_agent', 'mkt_general'].includes(field.roleId);
-  const exact = (job: SanadMatchJob) => Number(job.roleId === field.roleId);
+  const exact = (job: SanadMatchJob) => Number(!query.any && job.roleId === field.roleId);
   const local = (job: SanadMatchJob) => Number(!!place.governorate && job.place.governorate === place.governorate);
+  // Most of these customers read Arabic only: a title that asks for English comes after the ones that do not.
+  const plain = (job: SanadMatchJob) => Number((query.languages?.includes('lang_english') || !titleSpecializations(job.title).includes('lang_english'))
+    && (field.roleId === 'sales_medical_rep' || !medicalSales.test(job.title)));
   // Same title guards as the CV preview (campaign 2026-12-21): no post sentence as a title, no foreign city in it.
-  return jobs.filter(job => job.eligible && job.track === field.track && (broad || job.roleId === field.roleId)
-    && (!query.remoteOnly || (remoteTitle(job.title) && !notRemote(job.title)))
-    && !titleIsSentence(job.title) && !titleNamesAbroad(job.title)
-    && placeMatches(place, { ...job.place, matched: [] })
+  const found = jobs.filter(job => job.eligible && roleFits(query, job) && languageFits(query, job)
+    && (query.remoteOnly ? remoteTitle(job.title) && !notRemote(job.title) && !job.place.nonEgypt
+      : placeMatches(place, { ...job.place, matched: [] }))
+    && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !reservedPost(job.title)
     && !judgeFreshness(job.earliestMs, nowMs, holidays, job.validThroughMs).expired)
-    .sort((a, b) => exact(b) - exact(a) || local(b) - local(a) || b.earliestMs! - a.earliestMs! || a.vacancyId.localeCompare(b.vacancyId));
+    .sort((a, b) => exact(b) - exact(a) || plain(b) - plain(a) || local(b) - local(a)
+      || b.earliestMs! - a.earliestMs! || a.vacancyId.localeCompare(b.vacancyId));
+  if (!query.any) return found;
+  // «أي حاجة»: one from each field in turn, so three call-center posts never hide the rest.
+  const byTrack = ENTRY_TRACKS.map(track => found.filter(job => job.track === track));
+  return Array.from({ length: Math.max(0, ...byTrack.map(list => list.length)) }, (_, i) => byTrack.flatMap(list => list[i] ?? [])).flat();
 }

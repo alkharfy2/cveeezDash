@@ -11,49 +11,81 @@ import { businessWeekday, businessYmd, formatBusinessTime } from '@/lib/tz';
 export const ROUTING_QUESTION = 'أهلاً بيك 👋 أنا سند من CVeeez. أساعدك في إيه؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV';
 export const ROUTING_REASK = 'ابعت 1 للبحث عن شغل، أو 2 لعمل CV.';
 export const WRITE_PLEASE = 'ممكن تكتبلي ردّك هنا؟ 🙏';
-export const ASK_JOB_SEARCH = 'ممكن أعرف مجال حضرتك وبتدوّر على شغل في أنهي مدينة؟ 😊\nهدوّرلك مجانًا على أقرب ٣ فرص متاحة في مصر.';
+export const HELLO = 'أهلاً بيك 👋 أنا سند من CVeeez.';
+/** Campaign 2026-12-22: 289 customers, 109 reached a question they could answer. One digit answers this one. The order
+ * is job-search.ts MENU_FIELDS. */
+export const JOB_FIELDS_MENU = [
+  '1️⃣ محاسبة', '2️⃣ مبيعات', '3️⃣ خدمة عملاء وكول سنتر', '4️⃣ سكرتارية وإدارة', '5️⃣ موارد بشرية HR',
+  '6️⃣ تسويق وتصميم', '7️⃣ برمجة وIT', '8️⃣ هندسة', '9️⃣ مشتريات ومخازن',
+].join('\n');
+const OTHER_FIELD = 'مجال تاني أو أي شغل؟ اكتبه مع مدينتك.';
+export const ASK_JOB_SEARCH = `هدوّرلك مجانًا على أقرب ٣ فرص 👌\nابعت رقم مجالك ومعاه مدينتك، زي «3 الجيزة»:\n${JOB_FIELDS_MENU}\n${OTHER_FIELD}`;
 export const LOCAL_ONLY = 'سند بيغطّي الوظايف في مصر حاليًا. لو يناسبك شغل هنا، اكتبلي المدينة اللي بتفضّلها.';
 export const FIRST_JOB = 'عادي تبدأ من غير خبرة 😊 اكتبلي مؤهلك ومدينتك وأي مهارة عندك، زي «خريج تجارة من طنطا وبعرف أستخدم Excel».';
-export const REMOTE_JOB = 'فهمت إنك بتدوّر على شغل من البيت. مش كل فرصنا عن بُعد. أنهي مجال يناسبك، زي خدمة العملاء أو المبيعات؟';
+/** The city is already known from the search. */
+export const FIRST_JOB_SHORT = 'عادي تبدأ من غير خبرة 😊 اكتبلي مؤهلك وأي مهارة عندك، زي «خريج تجارة وبعرف أستخدم Excel».';
+export const BEGINNER_OK = 'عادي تبدأ من غير خبرة 😊';
 export const PRICE_OBJECTION = 'متفهّم إن المبلغ مش مناسب دلوقتي 🙏 الترشيحات اللي وصلتك مجانية. هخلّي الفريق يراجع معاك إمكانية الخصم قبل أي دفع.';
 export const CV_QUESTION = 'تقدر تكتب خبرتك هنا من غير CV. هنرشّحلك وظايف مجانًا، وتجهيز CV لكل وظيفة بتختارها ضمن الاشتراك الاختياري.';
 export const SERVICE_BRIEF = 'سند بيساعدك تلاقي شغل في مصر حسب مجالك ومدينتك. أول ٣ ترشيحات حسب المتاح مجانًا، والمتابعة اليومية باشتراك اختياري.';
 export const ASK_JOB_PLACE = 'بتدوّر على شغل في أنهي مدينة أو محافظة؟';
-export const ASK_JOB_FIELD = 'بتدوّر على شغل في مجال إيه؟ زي المحاسبة أو المبيعات.';
-// Campaign 2026-12-22 (ام مكه): «اي حاجه» / an unclear answer gets the fields, not the same question again.
-export const ASK_JOB_FIELD_LIST = 'سند بيدوّر دلوقتي في المجالات دي: المحاسبة، المبيعات، خدمة العملاء والكول سنتر، السكرتارية والإدارة، الموارد البشرية، التسويق، البرمجة والـIT، الهندسة، المشتريات والمخازن.\nاكتبلي أقرب مجال ليك.';
-// Campaign 2026-12-22 (dinaabdullah, Samar): the list is in English because companies post it that way.
-export const JOB_TITLES_AS_POSTED = 'أسماء الوظايف مكتوبة زي ما الشركات نزلتها 🙏\nلو تحب أراجع خبرتك وأدوّرلك على فرص أدق، ابعت «كمّل»، وكل وظيفة هتوصلك ومعاها سبب مناسبتها ليك بالعربي.';
-export const JOB_SEARCH_HELP = 'اكتبلي المجال والمدينة في رسالة، زي «محاسب من الجيزة».';
-export const JOB_SEARCH_CONTINUE = 'تحب أراجع خبرتك وأدوّرلك على فرص أدق؟ ابعت «كمّل».';
+export const ASK_JOB_PLACE_HELP = 'اكتبلي اسم المحافظة أو المدينة بس، زي: القاهرة، الجيزة، الإسكندرية، المنصورة، طنطا.\nولو أي مكان في مصر يناسبك اكتب «أي مكان».';
+export const ASK_JOB_FIELD = `بتدوّر على شغل في مجال إيه؟ ابعت الرقم:\n${JOB_FIELDS_MENU}\nمجال تاني أو أي شغل؟ اكتبه.`;
+// Campaign 2026-12-22: an unclear answer gets different words, not the same question again.
+export const ASK_JOB_FIELD_LIST = `مش متأكد إني فهمت المجال 🙏 ابعت رقم أقرب مجال ليك:\n${JOB_FIELDS_MENU}\nولو أي شغل يناسبك اكتب «أي شغل».`;
+/** An engineer without a discipline: a civil engineer must not get mechanical posts. */
+export const ENGINEERING_KINDS = 'مدني، معماري، كهرباء، ميكانيكا، اتصالات';
+export const ASK_ENGINEERING = `هندسة إيه بالظبط (${ENGINEERING_KINDS})؟`;
+/** Before the question repeated to a customer whose answer never left, or who was promised staff and heard nobody. */
+export const LATE_REPLY = 'معلش اتأخرنا عليك 🙏';
+/** A bare field/city question, with or without the greeting and the privacy line (gateway dispatch: never twice in a burst). */
+export const isSearchPrompt = (text: string): boolean => {
+  const bare = text.replace(LATE_REPLY + '\n', '').replace(HELLO + '\n', '').replace('\n\n' + SEARCH_PRIVACY, '');
+  return [ASK_JOB_SEARCH, ASK_JOB_FIELD, ASK_JOB_PLACE].includes(bare);
+};
+/** Fields outside the eight tracks (#111): the talent network, then the fields Sanad does search. No staff handoff: 15 of
+ * these waited for a human who had nothing to add. */
+export const TRY_ANOTHER_FIELD = `ولو يناسبك شغل في مجال من دول، ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
+export const OUTSIDE_AGAIN = `المجال ده مش متاح عند سند دلوقتي 🙏 لو يناسبك مجال من دول ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
+// Campaign 2026-12-22: the list is in English because companies post it that way.
+export const JOB_TITLES_AS_POSTED = 'أسماء الوظايف مكتوبة زي ما الشركات نزلتها 🙏 لما أراجع خبرتك، كل وظيفة هتوصلك ومعاها سبب مناسبتها ليك بالعربي.';
+export const JOB_SEARCH_HELP = `ابعت رقم المجال واسم المحافظة في رسالة واحدة، زي «2 القاهرة» 🙏\n${JOB_FIELDS_MENU}\nولو أي شغل يناسبك اكتب «أي شغل» ومدينتك.`;
 export const JOB_SEARCH_DONE = 'تمام، بالتوفيق لحضرتك 🙏';
-export const SEARCH_PRIVACY = [
-  'بإرسالك بياناتك، إنت موافق نستخدمها لترشيح وظايف ليك بس.',
-  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية.',
-  'لو مش موافق، اكتب «مش موافق» وهنسجّل طلب مسح بياناتك.',
-].join('\n');
+/** Shown once, under the first question about field or city. */
+export const SEARCH_PRIVACY = '🔒 بنستخدم كلامك للبحث عن شغل ليك بس، وبيتخزّن على سيرفرات خارجية. لمسحه اكتب «امسح بياناتي».';
 export const EARLY_FILE_NOTICE = [
   'بإرسالك الملف، إنت موافق نستخدمه للبحث عن شغل ليك بس.',
   'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية.',
   'اكتب «موافق» لتحليل الـCV بالذكاء الاصطناعي واستلام فرص على واتساب، أو «مش موافق» لتسجيل طلب مسح بياناتك.',
 ].join('\n');
-export function jobSuggestionsAr(items: JobSuggestion[] | null, remoteOnly = false, afterPreview = false): string {
-  const lines = items?.slice(0, FUNNEL_LIMITS.previewItems).map((item, i) =>
-    `${i + 1}. ${[item.titleAr, item.employerAr, item.placeAr].filter(Boolean).join(' — ')}`);
-  const body = !lines ? 'مش قادر أراجع الوظايف دلوقتي 🙏'
-    : remoteOnly && !lines.length ? 'ملقيتش فرصة في مجالك ومنطقتك مكتوب بوضوح إنها من البيت حاليًا.'
-    : remoteOnly ? ['الفرص دي مذكور في عنوانها إنها عن بُعد 👇', ...lines].join('\n')
-    : !lines.length ? 'ملقيتش وظايف متاحة في مجالك قريبة منك دلوقتي 🙏'
-    : ['دي أقرب الفرص لمجالك ومكانك 👇', ...lines].join('\n');
-  return afterPreview ? body + '\nالبحث هنا على مستوى المحافظة أو المدن القريبة، مش الحي بالتحديد.' : body + '\n\n' + JOB_SEARCH_CONTINUE;
-}
 const CONSENT_CHOICES = '1️⃣ موافق   2️⃣ مش موافق';
 export const CONSENT_NOTICE = [
   'موافق إن سند يحلّل الـCV بالذكاء الاصطناعي ويبعتلك وظايف على واتساب؟',
-  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية.',
+  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. للتفاصيل اكتب «خصوصية».',
+  // The choices stay last: seven campaign customers answered the last line they read, «خصوصية», and stopped there.
   CONSENT_CHOICES,
-  'للتفاصيل اكتب «خصوصية».',
 ].join('\n');
+/** Said right before CONSENT_NOTICE: what the yes gives. Campaign 2026-12-22: «ابعت كمّل» lost 83 of 109 at this step. */
+export const NEXT_STEP_FREE = 'عايز ترشيحات على قد خبرتك؟ الخطوة الجاية مجانية: هتكتب خبرتك في رسالة أو تبعت CV، وأختارلك الأنسب ليك.';
+export const JOB_PICK = 'اختيار حلو 👌 قبل التقديم لازم أتأكد إن الوظيفة مناسبة لخبرتك.';
+export const SAME_SEARCH = 'دي أقرب الفرص المتاحة دلوقتي لنفس المجال والمكان 🙏 تقدر تكتب مجال أو مدينة تانية.';
+export const SEARCH_CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك 👍 لو تحب أدوّر في مجال أو مدينة تانية اكتبها، ولو غيّرت رأيك اكتب «موافق».';
+export const SEARCH_UNAVAILABLE = 'مش قادر أراجع الوظايف دلوقتي 🙏 ابعتلي «تاني» كمان شوية وهدوّرلك.';
+export const ANOTHER_SEARCH = 'اكتبلي مدينة قريبة تانية، أو ابعت رقم مجال تاني:\n' + JOB_FIELDS_MENU;
+export const REMOTE_NONE = 'مفيش دلوقتي فرص مكتوب بوضوح إنها من البيت 🙏';
+export interface JobListKind { remoteOnly?: boolean; any?: boolean; afterPreview?: boolean }
+export const ON_SITE_INSTEAD = 'لو يناسبك شغل من مقر الشركة، اكتبلي مدينتك وهدوّرلك فيها.';
+export const ON_SITE_FIELD = 'لو يناسبك شغل من مقر الشركة، ابعت رقم مجالك ومعاه مدينتك:\n' + JOB_FIELDS_MENU;
+/** The list only. Bullets, not numbers: after it «1» answers the consent question and nothing else. */
+export function jobSuggestionsAr(items: JobSuggestion[] | null, { remoteOnly = false, any = false, afterPreview = false }: JobListKind = {}): string {
+  if (!items) return SEARCH_UNAVAILABLE;
+  const lines = items.slice(0, FUNNEL_LIMITS.previewItems).map(item => `▪️ ${[item.titleAr, item.employerAr, item.placeAr].filter(Boolean).join(' — ')}`);
+  const body = !lines.length ? remoteOnly ? REMOTE_NONE : any ? 'ملقيتش وظايف مناسبة قريبة منك دلوقتي 🙏' : 'ملقيتش وظايف متاحة في مجالك قريبة منك دلوقتي 🙏'
+    : [remoteOnly ? 'الفرص دي مكتوب في عنوانها إنها عن بُعد 👇'
+      : items[0].elsewhere ? 'مفيش فرص قريبة منك في المجال ده دلوقتي 🙏 دي فرص في القاهرة والجيزة لو يناسبك الانتقال 👇'
+      : any ? 'دي فرص قريبة منك ومتاحة من غير تخصص محدد 👇' : 'دي أقرب الفرص لمجالك ومكانك 👇', ...lines].join('\n');
+  return afterPreview ? body + '\nالبحث هنا على مستوى المحافظة أو المدن القريبة، مش الحي بالتحديد.' : body;
+}
 export const PRIVACY_DETAILS = [
   'سند بيستخدم بياناتك بس عشان يدوّرلك على شغل.',
   '• بنحلّل الـCV بالذكاء الاصطناعي وبنخزّن البيانات على سيرفرات خارجية عند مقدّمي خدمة زي Google.',
@@ -65,7 +97,11 @@ export const PRIVACY_DETAILS = [
 export const CONSENT_DETAILS = PRIVACY_DETAILS + '\n\nموافق نكمّل؟\n' + CONSENT_CHOICES;
 // Only used to recognize queued legacy notices without a reply index (consent-v2).
 export const CONSENT_NOTICE_V1 = 'قبل ما نبدأ، محتاج موافقتك على الآتي:\n• سند هيحلل الـ CV بتاعك بالذكاء الاصطناعي عشان يدورلك على وظايف. بياناتك بتتحلل وبتتخزن عند مزودين خدمة برّه مصر (زي Google)، للغرض ده بس.\n• هنبعتلك على واتساب وظايف وتحديثات. توقفها في أي وقت لو بعت «وقف».\n• مفيش أي فلوس هتتدفع غير لو وافقت بنفسك على باقة مدفوعة.\n• لو مااشتركتش، بياناتك بتتمسح بعد 90 يوم من آخر رسالة.\n• لو كتبت «امسح بياناتي» في أي وقت، هنوقف استخدامها فوراً ونمسحها خلال 30 يوم (والنسخ الاحتياطية بتتمسح بعدها بـ 30 يوم كمان).\nموافق؟ ابعت «موافق» أو 1. مش موافق؟ ابعت 2';
-export const CONSENT_REASK = 'ابعت 1 لو موافق أو 2 لو مش موافق. للتفاصيل اكتب «خصوصية».';
+export const CONSENT_REASK = 'ابعت 1 لو موافق أو 2 لو مش موافق.';
+/** «ممكن تفاصيل اكتر» under a job list asks about the jobs, not about privacy. */
+export const LIST_DETAILS = 'دي وظايف نزلتها الشركات فعلاً 🙏 بعد ما أراجع خبرتك مجانًا، ببعتلك الأنسب ليك ومعاه سبب مناسبته. تفاصيل التقديم بتكون مع الاشتراك.';
+/** Years, degree or last job sent while the consent question is open. */
+export const DETAIL_NOTED = 'تمام، هاخد ده في الاعتبار ✅ فاضل موافقتك عشان أراجع خبرتك وأختارلك الأنسب.';
 export const MASTER_APPROVAL_CLARIFY = 'راجع آخر ملف CV وصلك، وابعت 1 لو تمام أو 2 لو عايز تعدّل.';
 export const MASTER_APPROVAL_WAITING = 'النسخة الجديدة في الطريق. راجع ملف الـ CV لما يوصلك وبعدين أكد الموافقة.';
 export const DAILY_REPLY_RETRY = 'مش قادر أراجع ردك دلوقتي 🙏 ابعته تاني بعد شوية.';
@@ -75,6 +111,9 @@ export const CONTROL_REPLY_CLARIFY = 'محتاج أتأكد من قصدك 🙏 �
 export const CONSENT_FILE_WAITING = 'وصلني الملف ✅ هستنى موافقتك قبل ما أفتحه.\n1️⃣ موافق   2️⃣ مش موافق';
 export const CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك. لو غيّرت رأيك اكتب «موافق».';
 export const ASK_CV = 'اكتبلي مجالك وخبرتك ومدينتك، مثلاً «محاسب من الجيزة، خبرة ٣ سنين وبعرف Excel».\nوممكن بدل الكتابة تبعت فويس لحد دقيقتين، أو CV بصيغة PDF لحد ٤ صفحات أو ٣ صور.';
+/** After a search we already have the field and the city: ask only for what is missing. */
+export const ASK_EXPERIENCE = 'تمام ✅ فاضل خطوة واحدة: اكتبلي اشتغلت إيه وكام سنة، وأهم حاجة بتعرف تعملها.\nأول مرة تشتغل؟ اكتب مؤهلك وأي مهارة عندك.\nوممكن تبعت فويس لحد دقيقتين، أو CV بصيغة PDF لحد ٤ صفحات أو ٣ صور.';
+export const ASK_EXPERIENCE_REASK = 'مستني خبرتك في رسالة 🙏 مثلاً «٣ سنين كاشير وبعرف Excel» أو «خريج تجارة ٢٠٢٤ ومن غير خبرة».';
 export const ASK_CV_REASK = 'ابعت الـCV أو اكتب خبرتك في رسالة واحدة، مثلاً 👇\n«محاسب في الجيزة، خبرة ٣ سنين في التكاليف وبستخدم Excel».';
 export const PHOTO_ACK = 'وصلت الصورة ✅ ابعت باقي الصفحات، أو ابعت 1 لو خلصت.';
 export const COLLECT_HINT = 'لو دي كل الصفحات ابعت 1. لو فيه باقي ابعته دلوقتي.';

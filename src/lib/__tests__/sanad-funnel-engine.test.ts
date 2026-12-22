@@ -10,7 +10,8 @@ import { SanadMatchProfileSchema } from '../sanad/match/types';
 import { isSyntheticFixtureText, SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { sanadLog } from '../sanad/redact';
 import { cairoAt } from '../sanad/alloc/config';
-import { FUNNEL_LIMITS, ONBOARDING_STEPS } from '../sanad/funnel/types';
+import { CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, ONBOARDING_STEPS } from '../sanad/funnel/types';
+import * as grammar from '../sanad/funnel/grammar';
 import { questionFor } from '../sanad/funnel/onboarding';
 
 const extracted: ExtractedProfile = {
@@ -813,7 +814,7 @@ async function main(): Promise<void> {
     assert.equal(count(f, 'transcribe'), 1); assert.equal(count(f, 'claimExtraction'), 0);
     assert.equal(count(f, 'applyCorrection'), stage === 'onboarding' ? 0 : 1);
   }
-  // Campaign 2026-12-22 (Samar): «يعني ايه تحلل بياناتي ؟» after a refusal explains the processing, not the paid plan.
+  // Campaign 2026-12-22: «يعني ايه تحلل بياناتي ؟» after a refusal explains the processing, not the paid plan.
   {
     const refused = state('consent'); refused.consent = null;
     const r = await run(refused, inbound('2'), fake());
@@ -863,9 +864,10 @@ async function main(): Promise<void> {
   {
     const f = fake();
     const open = await run(initial, inbound('بدور ع شغل'), f);
-    assert.equal(text(open), copy.ASK_JOB_SEARCH);
+    assert.equal(text(open), copy.HELLO + '\n' + copy.ASK_JOB_SEARCH);
+    // Home work needs no city; without a field the open home jobs are shown at once.
     const remote = await run(initial, inbound('بدور على شغل من البيت'), f);
-    assert.equal(text(remote), copy.REMOTE_JOB);
+    assert.ok(text(remote).includes('عن بُعد')); assert.ok(text(remote).endsWith(copy.CONSENT_NOTICE));
     const filtered = await run(remote.state, inbound('خدمة عملاء في الجيزة'), f);
     assert.equal(filtered.state.jobSearch?.remoteOnly, true);
     assert.ok(text(filtered).includes('عن بُعد'));
@@ -875,7 +877,8 @@ async function main(): Promise<void> {
     assert.equal(text(await run(state(), inbound('سواق'), f)), copy.talentReferralAr('cv'));
     assert.equal(text(await run(open.state, inbound('', 'file'), f)), copy.FILE_UNSUPPORTED);
     const notice = await run(open.state, inbound('كمل'), f);
-    assert.equal(text(await run(notice.state, inbound('تمام'), f)), copy.CONSENT_REASK);
+    // Owner 1-أ (Dec 21): «تمام» answers the consent question. (The bare re-ask was a leftover that contradicted it.)
+    for (const yes of ['تمام', 'ماشي', 'اوك']) assert.equal((await run(notice.state, inbound(yes), f)).state.stage, 'awaiting_cv', yes);
     assert.ok(text(await run(notice.state, inbound('', 'file'), f)).includes(copy.FILE_UNSUPPORTED));
     assert.equal(text(await run(notice.state, inbound('مش فاهمه حاجه'), f)), copy.CONSENT_DETAILS);
     assert.equal(text(await run(state('refused'), inbound('الشغل عباره عن اي'), f)), copy.SERVICE_BRIEF);
@@ -939,36 +942,62 @@ async function main(): Promise<void> {
     const human = state('card'); human.owner = 'human';
     r = await run(human, inbound('وقف'), f); assert.equal(text(r), copy.STOPPED); assert.equal(r.state.stage, 'stopped');
   }
+  // Campaign 2026-12-22, second read: near home is not home work; a glued number, a detail and «تفاصيل» after the list.
+  {
+    for (const near of ['عايزه شغل قريبا من البيت', 'شغل قريب من بيتي', 'لا مش من البيت']) assert.equal(grammar.homeJob(near), false, near);
+    for (const home of ['شغل من البيت', 'عايز اشتغل من المنزل', 'اونلاين']) assert.equal(grammar.homeJob(home), true, home);
+    assert.equal(grammar.yesNo('1موافق'), 'yes'); assert.equal(grammar.yesNo('2مش موافق'), 'no');
+    assert.equal(grammar.cardReply('1صح'), 'confirm'); assert.equal(grammar.cardReply('2عدل'), 'edit'); assert.equal(grammar.masterReply('1تمام'), 'confirm');
+    assert.equal(grammar.cardCorrection('2عدل / خبرتي ٣ سنين'), 'خبرتي ٣ سنين'); assert.equal(grammar.cardCorrection('خبرتي ٣ سنين'), 'خبرتي ٣ سنين');
+    for (const ask of ['ممكن اعرف يعني ايه اشتراك', 'الاشتراك ده ايه بقى بفلوس يعني', 'تفاصيل الاشتراك']) assert.equal(grammar.paywallIntent(ask), 'how', ask);
+    for (const pay of ['عايز اشترك', 'اشترك', 'ازاي اشترك', 'اشتراك']) assert.equal(grammar.paywallIntent(pay), 'subscribe', pay);
+    assert.equal(grammar.paywallIntent('الاشتراك بكام'), 'price');
+    const f = fake(), list = await run(initial, inbound('بدور على شغل محاسب في الجيزة'), f);
+    assert.ok(text(list).endsWith(copy.CONSENT_NOTICE)); assert.ok(copy.CONSENT_NOTICE.endsWith('مش موافق'), 'the choices are the last line');
+    const detail = await run(list.state, inbound('انا خبره 5سنوات'), f);
+    assert.equal(text(detail), copy.DETAIL_NOTED + '\n\n' + copy.CONSENT_NOTICE); assert.ok(detail.state.cvDraft?.includes('5سنوات'));
+    const more = await run(list.state, inbound('ممكن تفاصيل اكتر'), f);
+    assert.equal(text(more), copy.LIST_DETAILS + '\n\n' + copy.CONSENT_REASK);
+    assert.equal(text(await run(more.state, inbound('تمام شكرا'), f)), copy.CHAT_COURTESY + '\n\n' + copy.CONSENT_REASK);
+    assert.equal((await run(more.state, inbound('1موافق'), f)).state.consent?.version, CONSENT_NOTICE_VERSION);
+    const home = await run(initial, inbound('بدور على شغل خدمة عملاء من البيت'), f);
+    assert.equal(home.state.jobSearch?.remoteOnly, true);
+    assert.equal((await run(home.state, inbound('اسكندريه'), f)).state.jobSearch?.remoteOnly, undefined, 'a city after the home list asks for jobs there');
+  }
   {
     const f = fake();
     const opening = await run(initial, inbound('بدوّر على شغل'), f);
-    assert.equal(text(opening), copy.ASK_JOB_SEARCH);
+    assert.equal(text(opening), copy.HELLO + '\n' + copy.ASK_JOB_SEARCH);
     assert.deepEqual(opening.events.map(e => e.name), ['started', 'routed_job']);
     assert.equal(opening.state.processingNotice, undefined);
     const field = await run(opening.state, inbound('محاسب'), f);
-    const privacy = copy.SEARCH_PRIVACY + '\n\n';
-    assert.equal(text(field), privacy + copy.ASK_JOB_PLACE);
+    const privacy = '\n\n' + copy.SEARCH_PRIVACY;
+    assert.equal(text(field), copy.ASK_JOB_PLACE + privacy);
     const place = await run(opening.state, inbound('من الجيزة'), f);
     {
-      // Campaign 2026-12-22 (Norhan): a fee question mid-search is answered, not met with the city question again.
+      // Campaign 2026-12-22: a fee question mid-search is answered, not met with the city question again.
       const fee = await run(field.state, inbound('معلش فى اى رسوم هتتقدم'), fake());
       assert.ok(text(fee).startsWith(copy.FREE_EXPLAINED), text(fee)); assert.equal(fee.handoff, null);
       assert.equal(fee.state.stage, 'job_search');
     }
     {
-      // Campaign 2026-12-22 (ام مكه): an unclear field answer lists the fields instead of repeating the question.
-      const anything = await run(place.state, inbound('اي حاجه'), fake());
-      assert.equal(text(anything), copy.ASK_JOB_FIELD_LIST); assert.equal(anything.handoff, null);
-      // (نوجا, Диша): cleaning and security are outside the fields, so they get the talent referral, not the question again.
-      // Bare «الامن» could be «الامن الصناعي» (in scope), so it gets the field list, not the referral (review 2026-12-22).
-      assert.equal(text(await run(place.state, inbound('الامن'), fake())), copy.ASK_JOB_FIELD_LIST);
-      for (const job of ['نظافه', 'امن بنات', 'اشراف امني']) {
+      // Campaign 2026-12-22: «أي حاجة» searches the fields that take beginners instead of asking again.
+      const g = fake(), anything = await run(place.state, inbound('اي حاجه'), g);
+      assert.equal((g.calls.at(-1)!.args[0] as { any?: boolean }).any, true); assert.equal(anything.handoff, null);
+      assert.ok(text(anything).endsWith(copy.CONSENT_NOTICE));
+      // Cleaning and security are outside the fields: the talent referral plus the fields Sanad has, never a dead handoff.
+      for (const job of ['نظافه', 'امن بنات', 'اشراف امني', 'الامن']) {
         const outside = await run(place.state, inbound(job), fake());
-        assert.equal(outside.handoff?.reason, 'no_track', job);
+        assert.equal(outside.handoff, null, job); assert.equal(outside.state.stage, 'job_search');
+        assert.ok(text(outside).startsWith(copy.talentReferralAr('cv')), job); assert.ok(text(outside).endsWith(copy.TRY_ANOTHER_FIELD));
+        assert.equal(text(await run(outside.state, inbound(job), fake())), copy.OUTSIDE_AGAIN);
+        assert.equal((await run(outside.state, inbound('1'), fake())).state.jobSearch?.offeredFor, 'accounting', 'the menu number works after it');
       }
+      assert.equal((await run(place.state, inbound('الامن الصناعي'), fake())).state.jobSearch?.offeredFor, 'engineering');
     }
-    assert.equal(text(place), privacy + copy.ASK_JOB_FIELD);
+    assert.equal(text(place), copy.ASK_JOB_FIELD + privacy);
     assert.equal(count(f, 'suggestJobs'), 0);
+    const listed = (items: Parameters<typeof copy.jobSuggestionsAr>[0]) => [copy.jobSuggestionsAr(items), copy.NEXT_STEP_FREE, copy.CONSENT_NOTICE].join('\n\n');
     const searches = [
       await run(field.state, inbound('الجيزة'), f),
       await run(place.state, inbound('محاسب'), f),
@@ -978,19 +1007,31 @@ async function main(): Promise<void> {
     ];
     for (const [index, result] of searches.entries()) {
       assert.equal(result.state.jobSearch?.offeredFor, 'accounting');
-      assert.ok(result.state.jobSearch?.noticeAtMs);
       assert.equal(result.state.preview, null); assert.equal(result.state.profile, null);
       assert.equal(result.state.consent, null); assert.deepEqual(result.consents, []);
-      assert.equal(text(result), (index < 2 ? '' : privacy) + copy.jobSuggestionsAr(preview.items));
-      assert(!text(result).includes('https')); assert(!text(result).includes(copy.CONSENT_NOTICE));
+      assert.equal(text(result), (index > 2 ? copy.HELLO + '\n' : '') + listed(preview.items));
+      assert(!text(result).includes('https')); assert(!/^\d\./mu.test(text(result)), 'no list numbers: «1» is the consent answer');
+      // The consent question came in the same message: one «موافق» / «1» after it is enough.
+      const agreed = await run(result.state, inbound(index % 2 ? '1' : 'موافق'), fake());
+      assert.equal(agreed.consents[0]?.decision, 'granted'); assert.equal(agreed.state.jobSearch, null);
+      assert.equal(agreed.state.stage, 'awaiting_cv'); assert.equal(text(agreed), copy.ASK_EXPERIENCE);
     }
     assert.equal(count(f, 'suggestJobs'), 5);
     for (const call of f.calls) assert.deepEqual(call.args, [{ field: { track: 'accounting', roleId: 'acc_general' },
       place: { governorate: 'giza', metro: 'greater_cairo' } }]);
     const erased = await run(field.state, inbound('امسح بياناتي'), f);
     assert.equal(erased.state.jobSearch, null); assert(erased.erase);
+    // The new line names «امسح بياناتي» for erasure, so «مش موافق» only refuses the analysis and the search goes on.
+    for (const answer of ['مش موافق', '2', 'لا']) {
+      const refused = await run(searches[4].state, inbound(answer), f);
+      assert.ok(!refused.erase, answer); assert.equal(refused.state.stage, 'job_search'); assert.equal(refused.consents[0]?.decision, 'refused');
+      assert.equal(text(refused), copy.SEARCH_CONSENT_REFUSED);
+      assert.equal((await run(refused.state, inbound('موافق'), fake())).consents[0]?.decision, 'granted');
+    }
+    // A state from before 2026-12-22 was promised that «مش موافق» erases; that promise still holds.
+    const promised = structuredClone(searches[4].state); promised.jobSearch!.noticeAtMs = 1;
     for (const answer of ['مش موافق', 'مش موافقة', 'أنا مش موافق', 'غير موافق', 'مش موافق على استخدام بياناتي']) {
-      const withdrawn = await run(searches[4].state, inbound(answer), f);
+      const withdrawn = await run(promised, inbound(answer), f);
       assert.equal(withdrawn.erase, true, answer); assert.equal(withdrawn.state.stage, 'erased');
       assert.equal(withdrawn.state.jobSearch, null); assert.equal(text(withdrawn), copy.ERASED);
     }
@@ -1005,23 +1046,23 @@ async function main(): Promise<void> {
     assert.equal(text(fileTurn), copy.CONSENT_NOTICE); assert.equal(fileTurn.state.cvParts.length, 1);
     f.services.suggestJobs = async () => [];
     const empty = await run(field.state, inbound('أسوان'), f);
-    assert.equal(text(empty), copy.jobSuggestionsAr([]));
-    // Campaign 2026-12-22 (Norhan): another city after the list keeps the field and searches again.
+    assert.equal(text(empty), copy.jobSuggestionsAr([]) + '\n' + copy.ANOTHER_SEARCH); assert.equal(empty.state.jobSearch?.offeredFor, undefined);
+    // Campaign 2026-12-22: another city after the list keeps the field and searches again.
     f.services.suggestJobs = async (query) => { f.calls.push({ name: 'suggestJobs', args: [query] }); return preview.items; };
     const before = f.calls.length;
     const again = await run(empty.state, inbound('طيب في القاهرة'), f);
-    assert.equal(text(again), copy.jobSuggestionsAr(preview.items));
+    assert.equal(text(again), listed(preview.items));
     assert.deepEqual(f.calls.at(-1)?.args, [{ field: { track: 'accounting', roleId: 'acc_general' },
       place: { governorate: 'cairo', metro: 'greater_cairo' } }]);
     assert.equal(f.calls.length, before + 1);
-    // Campaign 2026-12-22 (dinaabdullah): «ترجم بالعربي» on the list is answered, not counted toward a handoff.
+    // Campaign 2026-12-22: «ترجم بالعربي» on the list is answered, not counted toward a handoff.
     for (const ask of ['ترجم بالعربي', 'مش بالانجليزي ياريت عربي']) {
       const tr = await run(again.state, inbound(ask), f);
-      assert.equal(text(tr), copy.JOB_TITLES_AS_POSTED); assert.equal(tr.handoff, null);
-      assert.equal(tr.state.unknownCount, again.state.unknownCount + 1, 'repeats still count toward a human');
+      assert.equal(text(tr), copy.JOB_TITLES_AS_POSTED + '\n\n' + copy.CONSENT_NOTICE); assert.equal(tr.handoff, null);
+      assert.equal(tr.state.jobSearch?.arabicOnly, true); assert.equal(tr.state.unknownCount, 0);
     }
     f.services.suggestJobs = async () => [];
-    const declined = await run(empty.state, inbound('لا'), f);
+    const declined = await run(empty.state, inbound('مش مهتم'), f);
     assert.equal(text(declined), copy.JOB_SEARCH_DONE); assert.deepEqual(declined.consents, []);
     const notice = await run(empty.state, inbound('كمّل'), f);
     assert.equal(text(notice), copy.CONSENT_NOTICE); assert.equal(notice.state.consent, null);
@@ -1031,7 +1072,7 @@ async function main(): Promise<void> {
     assert.ok(!text(notice).includes('مصر'));
     assert.equal((await run(notice.state, inbound('موافق'), f)).state.stage, 'awaiting_cv');
     {
-      // Campaign 2026-12-21 (عمرو ادريس): an answer typed before the notice arrived re-asks, but the re-ask keeps the
+      // Campaign 2026-12-21: an answer typed before the notice arrived re-asks, but the re-ask keeps the
       // delivered notice, so the next answer after it is granted instead of looping into a handoff.
       const sent = notice.state.processingNotice?.sentAtMs; assert.ok(sent != null);
       const early: FunnelInput = { kind: 'inbound', message: { id: 'early', atMs: sent - 1, text: 'موافق', kind: 'text', file: null }, adLead: false };
@@ -1234,9 +1275,8 @@ async function main(): Promise<void> {
     const f = fake();
     const start = await run(initial, inbound('بدوّر على شغل'), f);
     const nurse = await run(start.state, inbound('ممرضة من طنطا'), f);
-    assert.equal(nurse.handoff?.reason, 'no_track');
-    assert.equal(text(nurse), copy.SEARCH_PRIVACY + '\n\n' + copy.talentReferralAr('cv'));
-    assert.ok((await run(nurse.state, inbound('مش موافق'), f)).erase);
+    assert.equal(nurse.handoff, null); assert.ok(nurse.events.some(e => e.name === 'outside_field'));
+    assert.equal(text(nurse), copy.talentReferralAr('cv') + '\n\n' + copy.TRY_ANOTHER_FIELD);
     assert.equal(nurse.state.consent, null); noAi(f);
     const supported = await run(start.state, inbound('مبيعات في القاهرة'), f);
     assert(!text(supported).includes(copy.TALENT_LINK));

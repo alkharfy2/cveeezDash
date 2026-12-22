@@ -181,6 +181,8 @@ export async function commitTurn(db: Firestore, input: {
       || gatewayDoc?.data()?.sanad?.owner !== 'sanad')) throw new StaleFunnelLease();
     const workRef = input.gateway?.workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(input.gateway.workId) : null;
     const workDoc = workRef ? await tx.get(workRef) : null;
+    const mergedWork = input.gateway?.merged?.length
+      ? await tx.getAll(...input.gateway.merged.map(m => db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(m.workId))) : [];
     const digestRef = input.digestId ? db.collection('sanad_digests').doc(input.digestId) : null;
     const digest = digestRef ? (await tx.get(digestRef)).data() as Digest | undefined : undefined;
     let digestReason: string | null = null;
@@ -367,6 +369,11 @@ export async function commitTurn(db: Firestore, input: {
       });
       if (workRef && workDoc?.data()?.status === 'pending') tx.update(workRef,
         { status: 'done', doneAtMs: input.nowMs, updatedAtMs: input.nowMs });
+      mergedWork.forEach((work, i) => {
+        if (work.data()?.status !== 'pending') return;
+        tx.update(work.ref, { status: 'done', reason: 'merged', doneAtMs: input.nowMs, updatedAtMs: input.nowMs });
+        tx.set(ref.collection('inbound').doc(input.gateway!.merged![i].inboundId), { atMs: input.nowMs });
+      });
       if (input.gateway.storedFileId && input.gateway.messageDocId) tx.update(
         db.collection('gateway_messages').doc(input.gateway.messageDocId), { sanadFileId: input.gateway.storedFileId });
     }
@@ -380,6 +387,7 @@ export async function commitTurn(db: Firestore, input: {
       }
       if (patch['state.processingNotice']) input.state.processingNotice = patch['state.processingNotice'];
       if (patch['state.cardQuestion']) input.state.cardQuestion = patch['state.cardQuestion'];
+      if (patch['state.jobSearch.menu'] && input.state.jobSearch) input.state.jobSearch.menu = patch['state.jobSearch.menu'];
       if (patch['state.onboarding.question'] && input.state.onboarding) input.state.onboarding.question = patch['state.onboarding.question'];
     });
     if (oldGrant?.data()?.status === 'connected') tx.update(oldGrant.ref,

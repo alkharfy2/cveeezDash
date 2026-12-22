@@ -132,7 +132,7 @@ async function main() {
     // (6) Overlapping workers cannot process any of the three inbounds twice or reorder their replies.
     const race = [await inbound(4, 'بدور على شغل'), await inbound(4, 'كمل'), await inbound(4, 'موافق')];
     await Promise.all([run(4), run(4)]); await run(4);
-    assert.deepEqual((await outbox(4)).map(d => d.text), [copy.ASK_JOB_SEARCH, copy.CONSENT_NOTICE, copy.CONSENT_NOTICE]);
+    assert.deepEqual((await outbox(4)).map(d => d.text), [`${copy.HELLO}\n${copy.ASK_JOB_SEARCH}`, copy.CONSENT_NOTICE, copy.CONSENT_NOTICE]);
     assert.equal((await conversation(4).get()).data()!.state.consent, null);
     assert.equal((await conversation(4).collection('inbound').get()).size, 3);
     for (const item of race) assert.equal((await item.work.get()).data()!.status, 'done');
@@ -218,7 +218,9 @@ async function main() {
     assert.deepEqual((await outbox(9)).map(d => d.text), [copy.ROUTING_QUESTION, copy.ASK_JOB_SEARCH]);
     await inbound(9, 'أنا محاسب'); await run(9);
     assert.ok((await outbox(9)).some(d => d.text.includes(copy.SEARCH_PRIVACY)));
-    assert.ok((await gateway(9).get()).data()!.sanad.searchNoticeAtMs);
+    assert.equal((await gateway(9).get()).data()!.sanad.searchNoticeAtMs, null, 'the one-line note never turns «مش موافق» into an erasure');
+    // A customer who got the older notice was promised exactly that: «مش موافق» still erases.
+    await conversation(9).update({ 'state.jobSearch.noticeAtMs': clock }); await gateway(9).update({ 'sanad.searchNoticeAtMs': clock });
     const objection = await inbound(9, 'مش موافق');
     assert.equal((await objection.work.get()).data()!.control, 'erasure');
     assert.ok((await gateway(9).get()).data()!.sanad.erasureRequestedAtMs);

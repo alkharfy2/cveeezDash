@@ -216,7 +216,7 @@ async function main() {
       for (const [enabled, killed, sessions] of [['true', 'false', ''], ['false', 'false', 's'], ['true', 'true', 's']]) {
         process.env.SANAD_ENABLED = enabled; process.env.SANAD_KILL = killed; process.env.SANAD_GATEWAY_SESSIONS = sessions;
         const response = await call(request('test-secret')); assert.equal(response.status, 200);
-        assert.deepEqual(await response.json(), { pending: 0, recent: 0, conversations: 0, processed: 0 });
+        assert.deepEqual(await response.json(), { pending: 0, recent: 0, conversations: 0, processed: 0, waiting: 0 });
         assert.equal(getApps().length, 0);
       }
     }

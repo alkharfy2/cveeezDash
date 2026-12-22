@@ -1,6 +1,6 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { questionDispatchPatch } from '../funnel/question-dispatch';
-import { ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, ASK_JOB_SEARCH, ASK_JOB_FIELD, ASK_JOB_PLACE, SUBSCRIBE_PROMPT } from '../funnel/copy';
+import { ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, SUBSCRIBE_PROMPT, isSearchPrompt } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 import { gatewayErasureActive } from './ownership';
@@ -79,7 +79,7 @@ export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): 
     minGapMs: number('minGapMs', 4000), proactivePerCustomerPerDay: number('proactivePerCustomerPerDay', 2, 2) };
 }
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
-const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, ASK_JOB_SEARCH, ASK_JOB_FIELD, ASK_JOB_PLACE]);
+const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU]);
 export function outboxCairoDay(now: number): string { return cairoFormatter.format(new Date(now)); }
 const compare = (a: SanadOutboxEntry, b: SanadOutboxEntry) => a.createdAtMs - b.createdAtMs
   || a.turnKey.localeCompare(b.turnKey) || a.index - b.index || a.id.localeCompare(b.id);
@@ -310,15 +310,22 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               || triggerAtMs > deps.now() || deps.now() - triggerAtMs >= 86_400_000)) reason = 'recovery_stale';
             // Only confirmed sends count. The echo guard is set before transport and may represent a failure.
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document
-              && (burstPrompts.has(entry.text) || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
+              && (burstPrompts.has(entry.text) || isSearchPrompt(entry.text) || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
               && conversation?.sanad?.lastConfirmedHash === textHash(entry.text)
               && deps.now() - conversation.sanad.lastConfirmedAtMs < 60_000) reason = 'duplicate_prompt';
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (
               entry.text === ROUTING_QUESTION && sanad?.stage && sanad.stage !== 'routing'
               || entry.text === CONSENT_FILE_WAITING && sanad?.stage && sanad.stage !== 'consent'
-              || [ASK_JOB_FIELD, ASK_JOB_PLACE, ASK_JOB_SEARCH].includes(entry.text)
+              || isSearchPrompt(entry.text)
                 && conversation?.lastInboundAt?.toMillis() > triggerAtMs && sanad?.stage !== 'job_search'
             )) reason = 'prompt_superseded';
+            // Campaign 2026-12-22: the customer already sent the field or the city this question asks for, and its answer is
+            // queued behind it.
+            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && isSearchPrompt(entry.text)
+              && conversation?.lastInboundAt?.toMillis() > triggerAtMs) {
+              const later = await tx.get(collection.where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', 'queued'));
+              if (later.docs.some(d => d.data().kind === 'reply' && (d.data().triggerAtMs ?? 0) > triggerAtMs)) reason = 'prompt_superseded';
+            }
             // K1: a killed customer gets nothing, control replies included; queued turns are dropped, never sent late.
             if (!reason && await readCustomerKill(db, entry.convId, tx, entry)) reason = 'customer_killed';
             if (!reason && stopAt !== null && triggerAtMs <= stopAt && entry.control !== 'stop') reason = 'stopped';

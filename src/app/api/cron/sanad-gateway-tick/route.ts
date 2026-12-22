@@ -9,6 +9,7 @@ import { sanadLog } from '@/lib/sanad/redact';
 import { routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
 import { checkSanadSessions } from '@/lib/sanad/gateway/session-health';
 import { runSystemHandoffReturns } from '@/lib/sanad/gateway/auto-return';
+import { answerWaitingCustomers } from '@/lib/sanad/gateway/unanswered';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
 import { runOutageRetries } from '@/lib/sanad/funnel/outage-retry';
 
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
   if (!isCronAuthorized(request.headers.get('authorization'), secret)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
-  const counts = { pending: 0, recent: 0, conversations: 0, processed: 0 };
+  const counts = { pending: 0, recent: 0, conversations: 0, processed: 0, waiting: 0 };
   try {
     const sessions = parseGatewaySessions();
     // Cheap checks first: an unconfigured production deployment performs zero Firestore reads.
@@ -31,6 +32,9 @@ export async function GET(request: NextRequest) {
     await runSystemHandoffReturns({ db: getAdminDb(), get blobStore() { return privateR2Store(); } },
       { nowMs: started, budgetMs: 4000 });
     await checkSanadSessions({ db: getAdminDb(), runtime }, { nowMs: started, sessions });
+    // After the returns above, before the queue below: a chat that just came back is answered in this same tick.
+    counts.waiting = await answerWaitingCustomers({ db: getAdminDb(), get blobStore() { return privateR2Store(); } },
+      { nowMs: Date.now(), sessions, budgetMs: 8000 });
     const { groups, pending, recent } = await pendingGatewayConversations(getAdminDb(), sessions, started);
     counts.pending = pending; counts.recent = recent;
     counts.conversations = groups.size;
