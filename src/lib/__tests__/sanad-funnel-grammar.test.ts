@@ -6,6 +6,10 @@ import { masterAddGuideAr } from '../sanad/funnel/copy';
 import { leaveMasterEditing, stripExperienceReorder, subscriptionStatusQuestion, menuLabelChoice } from '../sanad/funnel/grammar';
 import { parseApplyConsent } from '../sanad/funnel/onboarding';
 import { suggestionReply, masterReply, autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim, jobsWhenQuestion } from '../sanad/funnel/grammar';
+import { freeServiceQuestion } from '../sanad/funnel/grammar';
+// Campaign 2026-12-22 (Norhan): a fee question with words around it; job details that only name fees are not one.
+for (const q of ['معلش فى اى رسوم هتتقدم', 'في رسوم؟', 'هل في اي مصاريف', 'فيه رسوم للتقديم', 'اي رسوم', 'هل في رسوم']) assert.equal(freeServiceQuestion(q), true, q);
+for (const q of ['خبرة في رسوم الجمارك ٥ سنين', 'محاسب مصاريف في القاهرة', 'رسوم', 'السلام عليكم']) assert.equal(freeServiceQuestion(q), false, q);
 
 const words = (s: string): string[] => s.split(' · ');
 for (const text of ['ضيف الإيميل والرقم ورتّب الخبرة من الأحدث', 'ضيف بيانات التواصل', 'ضيف البريد', 'ضيف رقمي', 'ضيف التليفون', 'ضيف phone', 'ضيف email والخبرة']) {

@@ -254,7 +254,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(prefix + stagePrompt()); return;
     }
     const items = await service('suggestJobs', () => services.suggestJobs?.({ field, place }) ?? null, null);
-    s.jobSearch = { offeredFor: field.track, noticeAtMs };
+    // Keep what they asked for, so «طيب في القاهرة» after the list searches again with the same field (campaign 2026-12-22).
+    s.jobSearch = { field, place, offeredFor: field.track, noticeAtMs };
     reply(prefix + copy.jobSuggestionsAr(items));
   }
   function usedPreview(): void {

@@ -40,7 +40,9 @@ export function searchChoices(input: string): Partial<JobSearch> {
   const title = normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/(^| )ال(?=مبيعات|محاسب|تسويق|مشتريات|مخازن|مهندس)/gu, '$1')
     .replace(/(^| )مهندسه /gu, '$1مهندس ').replace(/(^| )(مدني|معماري)ه(?= |$)/gu, '$1$2');
-  const roleId = classifyRole(text) ?? classifyRole(title);
+  // Fallback only: «السكرتاريه» / «إدخال البيانات» name a role with the article on every word (campaign 2026-12-22).
+  const bare = title.replace(/(^| )ال(?=\p{L}{3})/gu, '$1');
+  const roleId = classifyRole(text) ?? classifyRole(title) ?? classifyRole(bare);
   const track = roleId ? SANAD_ROLES[roleId].track : fields.find(([, matches]) => matches(text))?.[0];
   const place = resolvePlace(normalizeText(text).replace(/(^| )قاهره(?= |$)/gu, '$1القاهره')
     .replace(/(^| )اكتوبر$/u, '$1مدينة اكتوبر'));

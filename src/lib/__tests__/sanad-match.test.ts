@@ -175,7 +175,7 @@ async function main(): Promise<void> {
   // A senior band or minimum keeps a trainee-titled role open to an experienced customer.
   assert.equal(evaluateRequirements(profile({ years: 8 }), job({ title: 'Trainee Development Lead', seniority: 'unspecified',
     requirements: requirements({ minYears: 5, maxYears: null }) }), ctx).checks.find((c) => c.id === 'seniority'), undefined);
-  console.log('✓ all 17+ fail codes block matching and have Arabic exclusion reasons');
+  console.log('✓ all 17 fail codes block matching and have Arabic exclusion reasons');
 
   const unknowns: { id: string; code: string; key?: string; p?: SanadMatchProfile; j: SanadMatchJob }[] = [
     { id: 'requirements_known', code: 'not_extracted', j: job({ requirements: null }) },

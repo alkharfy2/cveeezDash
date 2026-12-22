@@ -902,6 +902,12 @@ async function main(): Promise<void> {
     const privacy = copy.SEARCH_PRIVACY + '\n\n';
     assert.equal(text(field), privacy + copy.ASK_JOB_PLACE);
     const place = await run(opening.state, inbound('من الجيزة'), f);
+    {
+      // Campaign 2026-12-22 (Norhan): a fee question mid-search is answered, not met with the city question again.
+      const fee = await run(field.state, inbound('معلش فى اى رسوم هتتقدم'), f);
+      assert.ok(text(fee).startsWith(copy.FREE_EXPLAINED), text(fee)); assert.equal(fee.handoff, null);
+      assert.equal(fee.state.stage, 'job_search');
+    }
     assert.equal(text(place), privacy + copy.ASK_JOB_FIELD);
     assert.equal(count(f, 'suggestJobs'), 0);
     const searches = [
@@ -941,6 +947,15 @@ async function main(): Promise<void> {
     f.services.suggestJobs = async () => [];
     const empty = await run(field.state, inbound('أسوان'), f);
     assert.equal(text(empty), copy.jobSuggestionsAr([]));
+    // Campaign 2026-12-22 (Norhan): another city after the list keeps the field and searches again.
+    f.services.suggestJobs = async (query) => { f.calls.push({ name: 'suggestJobs', args: [query] }); return preview.items; };
+    const before = f.calls.length;
+    const again = await run(empty.state, inbound('طيب في القاهرة'), f);
+    assert.equal(text(again), copy.jobSuggestionsAr(preview.items));
+    assert.deepEqual(f.calls.at(-1)?.args, [{ field: { track: 'accounting', roleId: 'acc_general' },
+      place: { governorate: 'cairo', metro: 'greater_cairo' } }]);
+    assert.equal(f.calls.length, before + 1);
+    f.services.suggestJobs = async () => [];
     const declined = await run(empty.state, inbound('لا'), f);
     assert.equal(text(declined), copy.JOB_SEARCH_DONE); assert.deepEqual(declined.consents, []);
     const notice = await run(empty.state, inbound('كمّل'), f);

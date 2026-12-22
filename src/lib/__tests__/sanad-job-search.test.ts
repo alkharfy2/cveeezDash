@@ -11,6 +11,12 @@ assert.deepEqual(searchChoices('المبيعات من اسكندرية'), { fiel
 assert.deepEqual(searchChoices('مهندسة مدنية، القاهرة'), { field: { track: 'engineering', roleId: 'eng_civil' }, place: cairo });
 assert.equal(searchChoices('خدمة عملاء من طنطا').place?.governorate, 'gharbia');
 assert.equal(searchChoices('accountant in cairo').field?.roleId, 'acc_general');
+// Campaign 2026-12-22: the article on every word still names the role.
+assert.equal(searchChoices('السكرتاريه').field?.roleId, 'adm_office');
+assert.equal(searchChoices('أنا مجال التدريس أو السكرتاريه أو إدخال البيانات').field?.track, 'hr_admin');
+assert.equal(searchChoices('الكول سنتر').field?.roleId, 'cs_agent');
+assert.deepEqual(searchChoices('السلام عليكم'), {});
+assert.deepEqual(searchChoices('التمريض'), {});
 assert.equal(searchChoices('من القاهرة والإسكندرية').place, undefined);
 assert.deepEqual(searchChoices('بدور على شغل'), {});
 
