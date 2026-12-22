@@ -6,7 +6,7 @@ import { gatewayErasureActive } from './ownership';
 import { erasureActive } from '../funnel/erasure';
 import { reachoutHoldUntil } from '@/lib/gateway/waha-timelock';
 import { randomUUID } from 'node:crypto';
-import { FieldValue, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore';
 import { liveDeliveryEnabled, type SanadRuntime } from '../config';
 import { dogfoodMode, isDogfoodConversation, isStaffTester } from '../dogfood';
 import { sanadIdKey } from '../funnel/ids';
@@ -140,8 +140,15 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       const sanad = gateway?.data()?.sanad as GatewaySanadField | undefined;
       // S3#13: a late failure (expired lease, lost response) never replaces a newer human ownership decision, e.g. a
       // moderator who took over meanwhile; rewriting it as a system hand-off would let auto-return take it back.
+      // Campaign 2026-12-22: at the daily reply cap the customer gets nothing, so the team must see the chat
+      // (escalated + a note), not a silent «مع الفريق» that no alert ever points to.
+      const capped = typeof patch.reason === 'string' && patch.reason.includes('cap_reached');
       if (sanad?.owner === 'sanad') tx.update(gatewayFor(entry), { sanad: flipToHuman(sanad,
-        { reason: 'send_denied', decidedBy: 'sanad', nowMs: deps.now() }) });
+        { reason: 'send_denied', decidedBy: 'sanad', nowMs: deps.now() }),
+        ...(capped ? { escalated: true, escalatedAt: Timestamp.fromMillis(deps.now()), escalationReason: 'sanad:reply_cap' } : {}) });
+      if (capped && sanad?.owner === 'sanad') tx.set(gatewayFor(entry).collection('notes').doc(`sanad_cap_${outboxCairoDay(deps.now())}`), {
+        text: 'سند وصل لحد الردود اليومي للرقم ومقدرش يرد على العميل ده. العميل مستني رد من الفريق.',
+        createdBy: 'sanad-system', createdByName: 'سند', createdAt: Timestamp.fromMillis(deps.now()), isPinned: true });
       for (const other of queued?.docs ?? []) tx.update(other.ref, { status: 'cancelled', reason: 'send_denied', lease: null });
       return true;
     });
