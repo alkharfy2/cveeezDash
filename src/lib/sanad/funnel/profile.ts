@@ -72,8 +72,15 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
   return result.success ? result.data : null;
 }
 
+// Previously extracted profiles may still have a rounded duration in the generated summary suffix.
+function displaySummaryAr(profile: ExtractedProfile): string {
+  if (profile.years === null) return profile.summaryAr;
+  return profile.summaryAr.replace(/(عنده|عندها) (?:أقل من سنة|سنة|سنتين|\d+ (?:سنين|سنة|شهور))(?: ونص)? خبرة$/u,
+    `$1 ${formatYearsAr(profile.years)} خبرة`);
+}
+
 export function cardTextAr(profile: ExtractedProfile): string {
-  const lines = ['راجع بياناتك قبل ما أدوّرلك 👇', profile.summaryAr];
+  const lines = ['راجع بياناتك قبل ما أدوّرلك 👇', displaySummaryAr(profile)];
   const details: string[] = [];
   if (profile.gender) details.push(`النوع: ${profile.gender === 'female' ? 'أنثى' : 'ذكر'}`);
   if (profile.nationality) details.push(`الجنسية: ${profile.nationality === 'EG' ? 'مصري' : profile.nationality}`);
@@ -114,7 +121,7 @@ const REASON_LABELS: Record<HandoffReason, string> = {
   preview_failed: 'تعذر تجهيز المعاينة',
 };
 function noteSummary(state: FunnelState): string {
-  let summary = normalizeDigits(state.profile?.summaryAr ?? '')
+  let summary = normalizeDigits(state.profile ? displaySummaryAr(state.profile) : '')
     .replace(/(?:https?:\/\/|www\.)\S+/giu, '')
     .replace(/[^\s@]+@[^\s@]+/gu, '')
     .replace(/@[^\s،,;؛]+/gu, '')

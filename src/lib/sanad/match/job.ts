@@ -1,4 +1,4 @@
-import { GOVERNORATE_IDS, METRO_IDS } from '../jobs/places';
+import { GOVERNORATE_IDS, hasForeignWorkplace, METRO_IDS } from '../jobs/places';
 import { classifierRejects, classifyRole, SANAD_ROLE_IDS, SANAD_ROLES, type SanadSeniority } from '../jobs/roles';
 import { roleSpecializations } from '../jobs/specializations';
 import { JobRequirementsSchema, SANAD_SKILL_IDS } from '../jobs/vocab';
@@ -40,7 +40,9 @@ export function matchJobFromVacancy(
     roleId, track: roleId === null ? null : SANAD_ROLES[roleId].track,
     place: {
       governorate: known(GOVERNORATE_IDS, data.governorate), metro: known(METRO_IDS, data.metro),
-      nonEgypt: data.nonEgypt === true, conflict: data.placeConflict === true,
+      nonEgypt: data.nonEgypt === true,
+      // Cached vacancies can predate the workplace check. Both preview and daily ranking use this projection.
+      conflict: data.placeConflict === true || hasForeignWorkplace(title, data.description),
     },
     seniority: known(SENIORITIES, data.seniority) ?? 'unspecified',
     earliestMs: typeof data.earliestMs === 'number' && Number.isFinite(data.earliestMs) ? data.earliestMs : null,

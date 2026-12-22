@@ -13,7 +13,11 @@ import type { MasterDoc } from '../sanad/cv/store';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import { initialFunnelState } from '../sanad/funnel/engine';
 import { storedConversation } from '../sanad/funnel/store';
-import { cairoAt } from '../sanad/alloc/config';
+import { cairoAt, DEFAULT_ALLOC_CONFIG } from '../sanad/alloc/config';
+import { loadAllocationSnapshot } from '../sanad/alloc/snapshot';
+import { DEFAULT_MATCH_POLICY } from '../sanad/match/policy';
+import { buildFreePreview } from '../sanad/funnel/preview';
+import { cardTextAr, handoffNoteAr, toMatchProfile } from '../sanad/funnel/profile';
 import { DEFAULT_DAILY_CONFIG } from '../sanad/daily/config';
 import { runDigests } from '../sanad/daily/digest';
 import { runMasterReminders } from '../sanad/daily/master-reminders';
@@ -177,6 +181,54 @@ function appFixture() {
 
 const cases: { name: string; run: () => Promise<void> }[] = [];
 const test = (name: string, run: () => Promise<void>) => cases.push({ name, run });
+
+test('S4: civil preview and daily allocation agree on discipline, workplace and experience', async () => {
+  const store = new MemoryStore(), convId = 'synthetic_engineer';
+  const state = initialFunnelState({ nowMs });
+  state.stage = 'active';
+  state.owner = 'sanad';
+  state.profileConfirmedAtMs = nowMs;
+  state.profile = {
+    track: 'engineering', roleIds: ['eng_site', 'eng_civil', 'eng_technical_office'], years: 6.5,
+    cityText: 'الجيزة', governorate: 'giza', metro: 'greater_cairo', gender: 'male', militaryStatus: null,
+    nationality: null, certificates: [], skills: [], currentEmployer: null, facts: [],
+    summaryAr: 'مهندس موقع، عنده 7 سنين خبرة', // previously stored, rounded suffix
+  };
+  state.master = { status: 'approved', hash: 'synthetic-master', version: 1, editRounds: 0, failures: 0 };
+  store.seed(`sanad_conversations/${convId}`, { state });
+  store.seed(`sanad_subscriptions/${convId}`, { status: 'active', endsAtMs: nowMs + 86_400_000 });
+  const profile = toMatchProfile(state, convId);
+  assert.ok(profile);
+  assert.equal(profile.years, 6.5);
+  assert.match(cardTextAr(state.profile), /• الخبرة: 6 سنين ونص/);
+  for (const text of [cardTextAr(state.profile), handoffNoteAr(state, 'subscribe')]) {
+    assert.match(text, /عنده 6 سنين ونص خبرة/);
+    assert.doesNotMatch(text, /7 سنين/);
+  }
+  const member = { disposition: 'kit', channel: 'site' };
+  for (const [id, title, description] of [
+    ['arch', 'Architectural Technical Office Engineer', ''],
+    ['duct', 'Technical Office Engineer – Ductwork', ''],
+    ['foreign', 'Façade Site Engineer - Libya', ''],
+    ['abroad', 'Site Engineer', 'Cairo interviews. Work in Dubai.'],
+    ['local', 'Technical Office Engineer', 'Experience in Saudi Arabia preferred.'],
+  ]) {
+    store.seed(`sanad_employers/${id}`, { provisional: false });
+    store.seed(`sanad_vacancies/${id}`, {
+      title, roleId: 'eng_technical_office', governorate: 'cairo', metro: 'greater_cairo', nonEgypt: false, placeConflict: false,
+      lastSeenMs: nowMs, earliestMs: nowMs, eligible: true, eligibleKit: true, ambiguousIdentity: false,
+      employerId: id, employerNameKeys: [`synthetic beams ${id}`], members: { [id]: member },
+      requirements: { version: 'req-v1', source: 'code', gender: null, militaryRequired: false, nationalities: null,
+        minYears: 5, maxYears: null, certificates: [], preferredCertificates: [], residency: null, other: [], conflicts: [] },
+    });
+    store.seed(`sanad_postings/${id}`, { ...member, vacancyId: id, title, description, applyUrl: 'https://example.test/apply' });
+  }
+  const preview = await buildFreePreview({ db: store.db, nowMs, pool: 'free' }, profile);
+  assert.deepEqual(preview.items.map(i => i.vacancyId), ['local'], 'no cross-discipline or foreign top-ups');
+  assert.ok(preview.items[0].reasonsAr.includes('خبرتك 6 سنين ونص والمطلوب 5+ سنين'));
+  const daily = await loadAllocationSnapshot(store.db, { nowMs, config: DEFAULT_ALLOC_CONFIG, policy: DEFAULT_MATCH_POLICY });
+  assert.deepEqual(daily.jobs.map(j => j.job.vacancyId), ['local']);
+});
 
 test('ADV-daily-1: auto-approved translations preserve every claim — No experience with Excel becomes خبرة في Excel', async () => {
   const store = new MemoryStore(), master = validationMaster();
