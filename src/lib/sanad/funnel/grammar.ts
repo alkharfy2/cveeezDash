@@ -325,7 +325,7 @@ export function controlMention(text: string): 'erasure' | 'stop' | null {
 export const controlConfirmationReply = (text: string): boolean => approvalCore(text) !== null
   && exact(text, list('1 · ايوه · ايوا · اه · نعم · yes'));
 
-const jobs = list('بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند · تدورلي على شغل · ادور على شغل · وادور على شغل · وبدور على شغل');
+const jobs = list('بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند · تدورلي على شغل · ادور على شغل · وادور على شغل · وبدور على شغل · ابحث عن شغل · ابحث عن عمل · بدور على عمل · بدور على فرصه عمل · ابحث عن فرصه عمل');
 const cvCreate = list('اعمل cv · اعملي cv · اعملى cv · عمل cv · عايز cv · عاوز cv · عايزه cv · محتاج cv · محتاجه cv · cv جديد · تعديل cv · اعدل cv · تصميم cv · اكتب cv · اعمل سيره ذاتيه · سيره ذاتيه جديده · عايز سيره ذاتيه · وعايز cv · need a cv · need cv · i need a cv · make my cv · make a cv · write my cv · cv writing · update my cv · fix my cv · new cv · create a cv · اظبط cv · اظبطلي cv · ظبطلي cv · تظبيط cv · تعديل ال cv · اعدلي cv · اعدللي cv · عايز اظبط cv · محتاج اظبط cv');
 // Merely owning/sending a CV is intentionally absent from cvCreate.
 // Egyptian spellings vary («معايا»/«معايه»/«معاي»); «سيفي»/«سي في» already normalise to cv. Owner's test 2026-11-22.
@@ -334,6 +334,7 @@ const bothExact = list('الاتنين · الاثنين · الاتنين مع 
 const routingPrices = list('بكام · السعر · الاسعار · سعر · تكلفه · كام السعر · how much · price');
 export type RoutingIntent = 'job' | 'cv' | 'both' | 'no_cv' | 'price' | 'mixed';
 export function routingIntent(text: string): RoutingIntent | null {
+  text = text.replace(/^(\s*[12١٢۱۲])(?=\p{L})/u, '$1 '); // «1ابحث عن شغل»
   if (phrase(text, noCv)) return 'no_cv';
   if (exact(text, bothExact) || phrase(text, listBoth)) return 'both';
   if (phrase(text, routingPrices) || exact(text, barePrice)) return 'price';

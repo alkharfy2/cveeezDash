@@ -92,6 +92,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const consumedFileIds = new Set<string>();
   /** The card answering this message is already in the queue: say nothing more. */
   let cardOnItsWay = false;
+  /** A line written before the offer reached them: the offer that followed it is the reply. */
+  let offerIsReply = false;
   const onboardingQuestion = (step: Parameters<typeof onboarding.questionFor>[0]) => onboarding.questionFor(step,
     s.onboarding?.answers.currentEmployer !== undefined ? s.onboarding.answers.currentEmployer : s.profile?.currentEmployer);
   function finish(): StepResult {
@@ -130,7 +132,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // staff, but a withdrawal must always be acknowledged (Phase E/K rule; emulator worker (9), funnel human-erasure).
       if (state.owner === 'human') {
         result.replies = result.replies.filter(r => r.kind === 'text' && (r.text === copy.STOPPED || r.text === copy.ERASED));
-      } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay) reply(stagePrompt());
+      } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay && !offerIsReply) reply(stagePrompt());
     }
     return result;
   }
@@ -231,6 +233,33 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.unknownCount += 1;
     if (s.unknownCount >= limit) await handoff('unclassified');
     else reply(prompt);
+  }
+  /** The customer's own question, worded by the model from facts the code supplies. Only after the consent, and only
+   * where the alternative is the same fixed line again (campaign 2026-12-22). False = the caller's fixed reply stands. */
+  async function answerByAi(text: string): Promise<boolean> {
+    const step = s.stage === 'paywall' ? 'offer' as const : s.stage === 'awaiting_cv' ? 'describe_work' as const : null;
+    if (!step || entitled() || !s.consent || erasureActive(s) || !services.answerQuestion || grammar.looksLikeJobPost(text)) return false;
+    const used = s.aiAnswers && now - s.aiAnswers.sinceMs < 24 * 3_600_000 ? s.aiAnswers : { sinceMs: now, count: 0 };
+    if (used.count >= FUNNEL_LIMITS.maxAiAnswersPerDay) return false;
+    const p = s.profile, roles = (p?.roleIds ?? []).map(id => ROLE_LABEL_AR[id]);
+    const track = p?.track ?? s.wantedField?.track ?? null;
+    const customer = [roles.length ? `المجال: ${roles.join('، ')}` : track && `المجال: ${SANAD_TRACK_LABEL_AR[track]}`, p?.cityText && `المدينة: ${p.cityText}`,
+      p?.gender && (p.gender === 'female' ? 'female' : 'male')].filter((line): line is string => !!line);
+    const answer = await service('answerQuestion', () => services.answerQuestion!({ question: text.trim(), step, customer,
+      vacancyIds: step === 'offer' ? s.preview?.vacancyIds ?? [] : [], track }, { pool, dataClass }), null);
+    if (!answer) return false;
+    s.aiAnswers = { sinceMs: used.sinceMs, count: used.count + 1 };
+    event('ai_answered', { kind: answer.kind, step });
+    // Before the offer there is nothing to buy or to thank for yet: those keep the stage's own next question.
+    if (step !== 'offer' && !['answer', 'goodbye'].includes(answer.kind)) return false;
+    s.unknownCount = 0; s.awaiting = null;
+    if (answer.kind === 'subscribe') await requestPayment('subscribe', text);
+    else if (answer.kind === 'staff') await handoff('unclassified');
+    else if (answer.kind === 'goodbye') reply(copy.PAYWALL_COURTESY);
+    else if (answer.kind === 'noted') reply(copy.PAYWALL_NOTED);
+    else if (step === 'offer') { s.awaiting = 'pitch'; reply(answer.text.includes('اشترك»') ? answer.text : answer.text + '\n' + copy.START_PROMPT); }
+    else reply(answer.text + '\n\n' + stagePrompt());
+    return true;
   }
   async function receiveForward(forward: Parameters<FunnelServices['recordForward']>[0], notScreened?: () => Promise<void>): Promise<void> {
     if (!s.consent) { reply(copy.CONSENT_REASK); return; }
@@ -1497,6 +1526,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       await unknown(copy.CONSENT_DETAILS); return true;
     }
     if (!entitled() && shortCommand && (grammar.freeServiceQuestion(text) || grammar.declinesPaidPlan(text))) {
+      if (s.stage === 'paywall' && await answerByAi(text)) return true;
       return contextual(copy.freeExplainedAr(await trialOffer()));
     }
     if (grammar.inventCvDetails(text)) return say(copy.MASTER_REAL_DETAILS);
@@ -1541,6 +1571,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const jobs = grammar.jobsQuestion(text) ? copy.JOBS_HELP + '\n' : '';
       if (s.stage === 'active') return say(jobs + copy.NEXT_STEPS + (!await gmailConnected() ? '\n' + copy.GMAIL_CONNECT_HINT : ''));
       if (entitled()) return contextual(jobs + copy.PAID_NEXT_STEPS);
+      // The menu word itself keeps the full fixed explanation; a question in their own words gets its own answer.
+      if (s.stage === 'paywall' && normalizeLoose(text) !== 'ازاي' && await answerByAi(text)) return true;
       if (s.stage === 'paywall') { s.awaiting = 'pitch'; return say(jobs + copy.howItWorksAr(await trialOffer())); }
       return contextual(jobs + copy.SERVICE_EXPLAINED);
     }
@@ -1572,7 +1604,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (grammar.isGreeting(text)) return contextual(['new', 'routing'].includes(s.stage) ? '' : copy.CHAT_ACK);
     if (grammar.complaintRequest(text)) return contextual(copy.COMPLAINT_ACK);
-    if (grammar.isVague(text) && !(s.stage === 'job_search' && /\p{L}/u.test(text))) return contextual();
+    if (grammar.isVague(text) && !(s.stage === 'job_search' && /\p{L}/u.test(text))) {
+      if (s.stage === 'paywall' && /\p{L}/u.test(text) && await answerByAi(text)) return true;
+      return contextual();
+    }
     // Only short isolated words are menu ambiguity; long bodies must reach the correction length bound.
     if ((s.stage === 'editing' || s.stage === 'card' || s.stage === 'cv_review' && s.master?.status === 'editing')
       && ((shortCommand && !normalizeLoose(text).includes(' ') && !cityAlone(text) && !(s.stage === 'cv_review' && s.master?.pendingAdd))
@@ -1777,7 +1812,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         else if (m.text.trim().length >= FUNNEL_LIMITS.minCvTextChars) {
           if (s.synthetic && !isSyntheticFixtureText(m.text)) { reply(copy.SYNTHETIC_FIXTURES_ONLY); break; }
           s.cvParts.push(textPart(m.text.trim(), 'text')); await runExtraction(false);
-        } else await unknown(s.fieldPick ? copy.PICK_FIELD_AGAIN : s.cvDraft ? copy.ASK_EXPERIENCE_REASK : copy.ASK_CV_REASK);
+        } else if (!await answerByAi(m.text)) await unknown(s.fieldPick ? copy.PICK_FIELD_AGAIN : s.cvDraft ? copy.ASK_EXPERIENCE_REASK : copy.ASK_CV_REASK);
       } else if (['pdf', 'image', 'voice'].includes(m.kind)) await receiveCv(m, false);
       else if (m.kind === 'file') reply(copy.FILE_UNSUPPORTED);
       else await unknown(copy.ASK_CV_REASK);
@@ -1843,7 +1878,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (price) reply(price + '\n' + copy.SUBSCRIBE_PROMPT); else await handoff('price');
       } else if (intent === 'how') { reply(copy.howItWorksAr(await trialOffer())); s.awaiting = 'pitch'; }
       else if (intent === 'courtesy') reply(copy.PAYWALL_COURTESY);
-      else await unknown(copy.PAYWALL_MENU);
+      // Written before the offer existed («الاسم …» sent right after «صح»): it answers nothing the customer has seen here.
+      else if (s.preview && m.atMs < s.preview.atMs) offerIsReply = true;
+      else if (!await answerByAi(m.text)) await unknown(copy.PAYWALL_MENU);
       break;
     }
     case 'onboarding': {

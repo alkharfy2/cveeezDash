@@ -32,6 +32,8 @@ export interface SanadStructuredRequest<T> {
   jsonSchema?: Readonly<Record<string, unknown>>;
   dataClass: SanadDataClass;
   maxTokens?: number;
+  /** Gemini thinking tokens below the default cap, for short answers; the ledger still reserves the full cap. */
+  thinkingBudget?: number;
   images?: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; base64: string }[];
   documents?: { mimeType: 'application/pdf'; base64: string; pages: number }[];
 }

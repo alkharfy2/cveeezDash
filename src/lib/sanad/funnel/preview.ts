@@ -10,6 +10,7 @@ import { loadRecentMatchJobs } from '../match/pool';
 import { loadMatchPolicy } from '../match/policy';
 import { readSanadHolidays } from '../alloc/config';
 import { matchJob, rankJobsForProfile } from '../match/rank';
+import { matchJobFromVacancy } from '../match/job';
 import { GOVERNORATE_LABEL_AR, matchReasonsAr, METRO_LABEL_AR, ROLE_LABEL_AR } from '../match/reasons';
 import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
 import { sanadLog } from '../redact';
@@ -50,10 +51,25 @@ function listing(job: SanadMatchJob, employer: string | null): JobSuggestion {
   const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
   return {
     titleAr: previewDisplayText(displayJobTitle(job.title), displayLimits.title) || roleLabel,
+    ...(job.roleId === null ? {} : { roleAr: roleLabel }),
     employerAr: job.employer.confidential || employer === null ? null : previewDisplayText(employer, displayLimits.employer) || null,
     placeAr: (job.place.governorate === null ? null : GOVERNORATE_LABEL_AR[job.place.governorate])
       ?? (job.place.metro === null ? null : METRO_LABEL_AR[job.place.metro]),
   };
+}
+
+/** The suggestions a customer already received, as facts for an answer about them (no contacts). */
+export async function shownJobs(db: Firestore, convId: string, vacancyIds: string[]): Promise<string[]> {
+  const includeSynthetic = await allowSynthetic(db, convId);
+  const lines = await Promise.all(vacancyIds.slice(0, FUNNEL_LIMITS.previewItems).map(async id => {
+    const vacancy = (await db.doc(`${COL.vacancies}/${id}`).get()).data();
+    const proof = vacancy ? await previewEvidence(db, id, includeSynthetic) : null;
+    if (!vacancy || !proof) return null;
+    const item = listing(matchJobFromVacancy(id, vacancy), proof.employer);
+    const line = [item.titleAr, item.roleAr && `in Arabic: ${item.roleAr}`, item.employerAr, item.placeAr].filter(Boolean).join(' — ');
+    return containsContact(line) ? null : line;
+  }));
+  return lines.filter(line => line !== null);
 }
 
 /** A local directory lookup, separate from the one-per-number CV preview and its contact. */
