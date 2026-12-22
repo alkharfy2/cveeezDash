@@ -1482,7 +1482,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       await unknown(copy.CONSENT_DETAILS); return true;
     }
     if (!entitled() && shortCommand && (grammar.freeServiceQuestion(text) || grammar.declinesPaidPlan(text))) {
-      return contextual(copy.FREE_EXPLAINED);
+      return contextual(copy.freeExplainedAr(await trialOffer()));
     }
     if (grammar.inventCvDetails(text)) return say(copy.MASTER_REAL_DETAILS);
     if (grammar.isVagueCorrection(text)) return say(copy.MASTER_VAGUE_ASK);

@@ -991,6 +991,15 @@ async function main(): Promise<void> {
       const fee = await run(field.state, inbound('معلش فى اى رسوم هتتقدم'), fake());
       assert.ok(text(fee).startsWith(copy.FREE_EXPLAINED), text(fee)); assert.equal(fee.handoff, null);
       assert.equal(fee.state.stage, 'job_search');
+      const trial = fake(); trial.services.trialOfferAr = async () => 'جرّب أسبوع بـ250 جنيه';
+      for (const said of ['هدفع فلوس؟', 'بفلوس ولا ايه', 'بدون دفع اشتراك']) {
+        const free = await run(field.state, inbound(said), trial);
+        assert.ok(text(free).startsWith(copy.FREE_EXPLAINED + '\nجرّب أسبوع بـ250 جنيه.'), `${said}: ${text(free)}`);
+        assert.equal(free.handoff, null); assert.equal(free.state.stage, 'job_search');
+      }
+      for (const said of ['أدفع كام', 'هيكلفني كام', 'كام في الشهر']) assert.equal(grammar.paywallIntent(said), 'price', said);
+      assert.notEqual(grammar.paywallIntent('المرتب كام في الشهر'), 'price');
+      assert.notEqual(grammar.paywallIntent('عايزة خدمة عملاء من البيت بس وبدون دفع اشتراك'), 'subscribe');
     }
     {
       // Campaign 2026-12-22: «أي حاجة» searches the fields that take beginners instead of asking again.

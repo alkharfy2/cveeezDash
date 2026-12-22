@@ -165,7 +165,7 @@ export const consentClarification = (text: string) => exact(text, consentClarify
 export const moreDetails = (text: string) => exact(text, moreDetailsWords);
 export const privacyRequest = (text: string, atConsent: boolean) =>
   exact(text, privacy) || atConsent && exact(text, consentDetails);
-const freeQuestions = list('مجاني · مجانا · ببلاش · بفلوس · ده بفلوس · ده مجاني · دي بفلوس · الخدمة بفلوس · الخدمة دي بفلوس · الخدمة مجانية · الخدمة ببلاش · في فلوس · فيه فلوس · الفحص مجاني · الفحص بفلوس · هدفع حاجة · هدفع فلوس · هدفع فلوس ولا لا · في مقابل الخدمة · فيه مقابل · مقابل الخدمة · لازم ادفع · مجاني ولا بفلوس · ببلاش ولا بفلوس · هل الخدمة مجانية · هل في رسوم · لازم اشترك · الاشتراك اجباري · هل لازم اشترك · free');
+const freeQuestions = list('مجاني · مجانا · ببلاش · بفلوس · ده بفلوس · ده مجاني · دي بفلوس · الخدمة بفلوس · الخدمة دي بفلوس · الخدمة مجانية · الخدمة ببلاش · في فلوس · فيه فلوس · الفحص مجاني · الفحص بفلوس · هدفع حاجة · هدفع فلوس · هدفع فلوس ولا لا · في مقابل الخدمة · فيه مقابل · مقابل الخدمة · لازم ادفع · مجاني ولا بفلوس · ببلاش ولا بفلوس · بفلوس ولا مجاني · بفلوس ولا ايه · هل الخدمة مجانية · هل في رسوم · لازم اشترك · الاشتراك اجباري · هل لازم اشترك · free');
 // Campaign 2026-12-22: «ترجم بالعربي» / «مش بالانجليزي ياريت عربي» about the job list.
 export function translationRequest(text: string): boolean {
   const value = normalizeLoose(text);
@@ -181,8 +181,12 @@ export function analysisQuestion(text: string): boolean {
 }
 // «معلش فى اى رسوم هتتقدم» (campaign 2026-12-22): a short «is there a fee» question with words around it.
 const feeAsk = /^(?:(?:معلش|طب|طيب|بس|هو|هي|يعني|ممكن اعرف|عايز اعرف|سؤال) )*(?:هل )?(?:في|فيه|اي)(?: اي)? (?:رسوم|مصاريف)(?: |$)|(?:^| )(?:في|فيه) اي (?:رسوم|مصاريف)(?: |$)/u;
+/** «بدون دفع اشتراك» (campaign 2026-12-22) names the subscription to refuse it, never to buy it. */
+export const withoutSubscription = (text: string): boolean =>
+  /(?:^| )و?(?:بدون|من غير|بلا) (?:(?:دفع|اي|رسوم) )*(?:ال)?اشتراك(?: |$)/u.test(normalizeLoose(text));
 export const freeServiceQuestion = (text: string) => freeQuestions.includes(exactText(text).replace(/^(?:هو|هي|هل) /u, ''))
   || exact(text, freeQuestions)
+  || (withoutSubscription(text) && normalizeLoose(text).split(' ').length <= 5)
   || (normalizeLoose(text).split(' ').length <= 8 && feeAsk.test(normalizeLoose(text))
     && /[?؟]|(?:^| )(?:هل|اي)(?: |$)/u.test(normalizeLoose(text) + ' ' + text.trim())
     && !/(?:^| )(?:التقديم|للتقديم|الوظيفه|وظيفه|الشركه|انتقالات|مواصلات)(?: |$)/u.test(normalizeLoose(text)));
@@ -338,7 +342,7 @@ export function routingIntent(text: string): RoutingIntent | null {
   return job && cv ? 'mixed' : cv ? 'cv' : job ? 'job' : null;
 }
 const listBoth = list('الاتنين مع بعض');
-const barePrice = list('كام');
+const barePrice = list('كام · كام في الشهر');
 const bareJob = list('شغل');
 const bareCv = list('cv · سيره ذاتيه');
 
@@ -439,7 +443,7 @@ export const collectDone = (text: string): boolean => exact(text, done);
 const payment = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · فودافون كاش · انستاباي · انستا باي · instapay · فيزا · تحويل بنكي · محدش رد · محدش بيرد · مفيش حد رد · ليه محدش بيرد · رقم الدفع · الايصال · ايصال');
 const subscribe = list('اشترك · عايز اشترك · عاوز اشترك · عايزه اشترك · هشترك · اشتراك · ازاي اشترك · subscribe · موافق اشترك');
 const subscribeActions = subscribe.filter((entry) => entry !== normalizeLoose('اشتراك'));
-const prices = list('بكام · السعر · الاسعار · سعر الاشتراك · كام الاشتراك · الاشتراك بكام · الاشتراك كام · الاشنراك كام · والاشتراك كام · والاشنراك كام · هدفع كام · سعر الباقة · كام سعر الباقة · سعر الباقه · رسوم اشتراك · رسوم الاشتراك · تكلفه · price · how much');
+const prices = list('بكام · السعر · الاسعار · ادفع كام · هيكلفني كام · سعر الاشتراك · كام الاشتراك · الاشتراك بكام · الاشتراك كام · الاشنراك كام · والاشتراك كام · والاشنراك كام · هدفع كام · سعر الباقة · كام سعر الباقة · سعر الباقه · رسوم اشتراك · رسوم الاشتراك · تكلفه · price · how much');
 const how = list('ازاي · بيشتغل ازاي · بتشتغل ازاي · ازاي بيشتغل · بتقدم ازاي · ازاي بتقدموا · يعني ايه · ايه هو سند · ايه سند · how does it work');
 const courtesy = list('شكرا · تمام شكرا · ماشي شكرا · اوك شكرا · طيب شكرا · شكرا ليك · شكرا لحضرتك · شكرا جزيلا · الف شكر · متشكر · متشكره · تسلم · تسلمي · تسلم ايدك · ربنا يخليك · ربنا يباركلك · ربنا يكرمك · تمام · تمام كده · اوك · ok · okay · حاضر · ماشي · طيب');
 const courtesyEmoji = new Set(['👍', '🙏', '❤️', '👌', '✅']);
@@ -625,7 +629,7 @@ export function paywallIntent(text: string): 'status' | 'subscribe' | 'price' | 
   const price = phrase(text, prices) || exact(text, barePrice);
   if (!price && subscriptionQuestion(text)) return 'how';
   // The noun in «سعر الاشتراك» is a price question, not a request to subscribe.
-  if (phrase(text, subscribe) && (!price || phrase(text, subscribeActions))) return 'subscribe';
+  if (phrase(text, subscribe) && (!price || phrase(text, subscribeActions)) && !withoutSubscription(text)) return 'subscribe';
   if (price) return 'price';
   if (phrase(text, how)) return 'how';
   return isCourtesy(text) ? 'courtesy' : null;

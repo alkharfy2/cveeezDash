@@ -163,6 +163,8 @@ export const pitchAr = (offer: string | null): string => offer
 export const howItWorksAr = (offer: string | null): string => offer ? `${SERVICE_EXPLAINED}\n${offer}.\n${SUBSCRIBE_PROMPT}` : HOW_IT_WORKS;
 export const NO_MATCH_NEXT = 'لو حابب تعرف إزاي بندوّر على فرص جديدة، ابعت «إزاي».';
 export const FREE_EXPLAINED = 'الترشيحات الأولية وفحص الـCV لأول مرة مجانًا. المتابعة اليومية وتجهيز CV لكل وظيفة باشتراك اختياري.';
+/** #122: «هدفع فلوس؟» hears the lowest real price too, so nobody meets it only at the end. */
+export const freeExplainedAr = (offer: string | null): string => offer ? `${FREE_EXPLAINED}\n${offer}.` : FREE_EXPLAINED;
 export const PAYWALL_MENU = 'اكتب «بكام» للسعر، «إزاي» لشرح الخدمة، أو «اشترك» لطريقة الدفع.';
 export const PAYWALL_COURTESY = 'العفو، بالتوفيق لحضرتك 🙏';
 export const HANDOFF_CV_ON_SHIFT = 'هحوّلك لزميلي في فريق الـCV يساعدك دلوقتي.';
