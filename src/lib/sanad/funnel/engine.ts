@@ -244,8 +244,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         ...(s.jobSearch?.noticeAtMs != null ? { noticeAtMs: s.jobSearch.noticeAtMs } : {}) };
       reply(copy.LOCAL_ONLY); return;
     }
-    if (!jobPost && !choices.field && !s.jobSearch?.field && grammar.homeJob(text)) {
-      if (choices.place) s.jobSearch = { ...s.jobSearch, place: choices.place };
+    const fromHome = !jobPost && grammar.homeJob(text);
+    const remoteOnly = fromHome || (s.jobSearch?.remoteOnly && !['من المكتب', 'حضوري', 'من الشركه'].includes(normalizeLoose(text)));
+    const preference = remoteOnly ? { remoteOnly: true } : {};
+    if (!choices.field && !s.jobSearch?.field && fromHome) {
+      s.jobSearch = { ...s.jobSearch, ...choices, ...preference };
       reply(copy.REMOTE_JOB); return;
     }
     // The customer's request permits this local lookup only. A CV still needs a
@@ -256,7 +259,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.jobSearch = { noticeAtMs };
       await handoff('no_track', prefix + copy.talentReferralAr('cv')); return;
     }
-    if (!choices.field && !choices.place) {
+    if (!choices.field && !choices.place && !fromHome && !(s.jobSearch?.remoteOnly && !remoteOnly)) {
       if (entering) reply(stagePrompt());
       else if (offered && grammar.translationRequest(text)) await unknown(copy.JOB_TITLES_AS_POSTED);
       else await unknown(!s.jobSearch ? copy.JOB_SEARCH_HELP
@@ -266,13 +269,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const { field, place } = { ...s.jobSearch, ...choices };
     s.unknownCount = 0;
     if (!field || !place) {
-      s.jobSearch = { ...choices, noticeAtMs };
+      s.jobSearch = { ...(field ? { field } : {}), ...(place ? { place } : {}), ...preference, noticeAtMs };
       reply(prefix + stagePrompt()); return;
     }
-    const items = await service('suggestJobs', () => services.suggestJobs?.({ field, place }) ?? null, null);
+    const items = await service('suggestJobs', () => services.suggestJobs?.({ field, place, ...preference }) ?? null, null);
     // Keep what they asked for, so «طيب في القاهرة» after the list searches again with the same field (campaign 2026-12-22).
-    s.jobSearch = { field, place, offeredFor: field.track, noticeAtMs };
-    reply(prefix + copy.jobSuggestionsAr(items));
+    s.jobSearch = { field, place, ...preference, offeredFor: field.track, noticeAtMs };
+    reply(prefix + copy.jobSuggestionsAr(items, !!remoteOnly));
   }
   function usedPreview(): void {
     s.preview = { status: 'used_before', atMs: now, vacancyIds: [] };
@@ -1113,9 +1116,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const say = (line: string) => { s.unknownCount = 0; reply(line); return true; };
     if (!entitled() && shortCommand && grammar.serviceQuestion(text)) return say(copy.SERVICE_BRIEF);
     if (s.stage === 'consent' && grammar.isAcknowledgement(text)) return say(copy.CONSENT_REASK);
-    if (s.stage === 'paywall' && !entitled() && !s.payment?.awaitingReceipt && shortCommand
-      && grammar.routingIntent(text) === 'job' && resolvePlace(text).nonEgypt) {
-      s.awaiting = null; go('job_search'); s.jobSearch = null; return say(copy.LOCAL_ONLY);
+    if (s.stage === 'paywall' && !entitled() && !s.payment?.awaitingReceipt && shortCommand && s.profile?.track
+      && grammar.routingIntent(text) === 'job' && !grammar.paywallIntent(text)) {
+      const { place, field } = searchChoices(text);
+      if (resolvePlace(text).nonEgypt) { s.awaiting = null; return say(copy.LOCAL_ONLY); }
+      if (place) {
+        s.awaiting = null;
+        const target = field ?? { track: s.profile.track, roleId: s.profile.roleIds[0] ?? null };
+        const remoteOnly = grammar.homeJob(text);
+        const items = await service('suggestJobs', () => services.suggestJobs?.({ field: target, place, remoteOnly }) ?? null, null);
+        return say(copy.jobSuggestionsAr(items, remoteOnly, true));
+      }
     }
     if (s.stage === 'awaiting_cv' && grammar.cvServiceQuestion(text)) return say(copy.CV_QUESTION);
     if (shortCommand && (s.stage === 'awaiting_cv' || s.stage === 'job_search') && grammar.firstJob(text)) return say(copy.FIRST_JOB);

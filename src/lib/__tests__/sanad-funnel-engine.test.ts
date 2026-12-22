@@ -848,7 +848,11 @@ async function main(): Promise<void> {
     const f = fake();
     const open = await run(initial, inbound('بدور ع شغل'), f);
     assert.equal(text(open), copy.ASK_JOB_SEARCH);
-    assert.equal(text(await run(initial, inbound('بدور على شغل من البيت'), f)), copy.REMOTE_JOB);
+    const remote = await run(initial, inbound('بدور على شغل من البيت'), f);
+    assert.equal(text(remote), copy.REMOTE_JOB);
+    const filtered = await run(remote.state, inbound('خدمة عملاء في الجيزة'), f);
+    assert.equal(filtered.state.jobSearch?.remoteOnly, true);
+    assert.ok(text(filtered).includes('عن بُعد'));
     assert.equal(text(await run(open.state, inbound('محتاج شغل في السعودية'), f)), copy.LOCAL_ONLY);
     assert.equal(text(await run(state(), inbound('معنديش خبره لاسف'), f)), copy.FIRST_JOB);
     assert.equal(text(await run(state(), inbound('هوا انا يعني كتبتلك خبراتي وبياناتي هاتعملولي انت cv'), f)), copy.CV_QUESTION);
@@ -1472,6 +1476,12 @@ async function main(): Promise<void> {
   for (const entry of ['لا', 'لا شكرا', 'مش عايز اشترك', 'هفكر']) {
     const f = fake(); const r = await run(paywall!, inbound(entry), f);
     assert.equal(text(r), copy.JOB_SEARCH_DONE); assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
+  }
+  {
+    const f = fake();
+    const updated = await run(paywall!, inbound('انا محتاجه شغل في المعادي'), f);
+    assert.equal(count(f, 'suggestJobs'), 1); assert.equal(updated.handoff, null);
+    assert.ok(text(updated).includes('مش الحي بالتحديد')); assert.equal(updated.state.stage, 'paywall');
   }
   for (const entry of ['لا ممعيش فلوس', 'للأسف المبلغ مش متوفر', 'للاسف مش متوفر', 'المبلغ كبير عليا']) {
     const r = await run(paywall!, inbound(entry), fake());

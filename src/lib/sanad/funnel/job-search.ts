@@ -8,6 +8,8 @@ import type { JobSearch } from './types';
 
 // People often reply with a field, while the vacancy classifier expects a job title.
 const fields: [SanadTrack, (text: string) => boolean][] = [
+  ['customer_service', phraseMatcher(['الرد على الرسائل', 'ارد على رسايل', 'رد على رسايل', 'رد على الرسائل', 'خدمة عملاء شات'])],
+  ['hr_admin', phraseMatcher(['داتا انتري', 'داتا انتري اونلاين'])],
   ['engineering', phraseMatcher(['هندسة', 'الهندسة', 'مهندس', 'مهندسة', 'engineering', 'engineer'])],
   ['accounting', phraseMatcher(['المحاسبة', 'حسابات', 'الحسابات', 'accounting'])],
   ['sales', phraseMatcher(['المبيعات', 'مبيعات', 'سيلز', 'sales'])],
@@ -21,6 +23,7 @@ const fields: [SanadTrack, (text: string) => boolean][] = [
 // Only explicit occupations, after the supported-role lookup. A typo or an unknown
 // city is not evidence that Sanad can't serve the customer's field.
 export const outsideCurrentFields = phraseMatcher([
+  'سواقه', 'بارستا', 'كهربائي كنترول', 'كهربائي سيارات', 'مدير مطعم', 'فني انتاج ادوية', 'خدمة اجتماعية', 'سياحة وفنادق',
   'طبيب', 'طبيبة', 'دكتور اسنان', 'صيدلي', 'صيدلانية', 'صيدلة', 'تمريض', 'ممرض', 'ممرضة', 'علاج طبيعي',
   'مدرس', 'مدرسة لغة', 'معلم', 'تدريس', 'محامي', 'محامية', 'محاماة', 'محاماه', 'مستشار قانوني',
   'سائق', 'سواق', 'سائقين', 'نجار', 'سباك', 'لحام', 'نقاش', 'عامل نظافة', 'عامل انتاج', 'فرد امن',
@@ -45,6 +48,8 @@ export function searchChoices(input: string): Partial<JobSearch> {
   const roleId = classifyRole(text) ?? classifyRole(title) ?? classifyRole(bare);
   const track = roleId ? SANAD_ROLES[roleId].track : fields.find(([, matches]) => matches(text))?.[0];
   const place = resolvePlace(normalizeText(text).replace(/(^| )قاهره(?= |$)/gu, '$1القاهره')
+    .replace(/(^| )شبين الكوم(?= |$)/gu, '$1المنوفية').replace(/(^| )بلقاس(?= |$)/gu, '$1الدقهلية')
+    .replace(/(^| )شبين القناطر(?= |$)/gu, '$1القليوبية')
     .replace(/(^| )اكتوبر$/u, '$1مدينة اكتوبر'));
   const choices: Partial<JobSearch> = {};
   if (track) choices.field = { track, roleId };
@@ -54,6 +59,9 @@ export function searchChoices(input: string): Partial<JobSearch> {
   return choices;
 }
 
+// In the directory the title is the only reliable positive remote-work signal.
+const remoteTitle = phraseMatcher(['remote', 'work from home', 'wfh', 'عن بعد', 'من المنزل', 'من البيت']);
+const notRemote = phraseMatcher(['not remote', 'non remote', 'no remote', 'hybrid', 'on site', 'onsite', 'ليس عن بعد']);
 /** Broad replies like «محاسب» can also show related vacancies. Keep specific requests narrow. */
 export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: number, holidays: ReadonlySet<string>): SanadMatchJob[] {
   const { field, place } = query;
@@ -62,6 +70,7 @@ export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: numbe
   const local = (job: SanadMatchJob) => Number(!!place.governorate && job.place.governorate === place.governorate);
   // Same title guards as the CV preview (campaign 2026-12-21): no post sentence as a title, no foreign city in it.
   return jobs.filter(job => job.eligible && job.track === field.track && (broad || job.roleId === field.roleId)
+    && (!query.remoteOnly || (remoteTitle(job.title) && !notRemote(job.title)))
     && !titleIsSentence(job.title) && !titleNamesAbroad(job.title)
     && placeMatches(place, { ...job.place, matched: [] })
     && !judgeFreshness(job.earliestMs, nowMs, holidays, job.validThroughMs).expired)

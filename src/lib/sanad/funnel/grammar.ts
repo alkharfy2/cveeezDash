@@ -186,7 +186,8 @@ const costConcerns = list('معيش فلوس · ممعيش فلوس · معاي�
 export const budgetObjection = (text: string) => costConcerns.includes(exactText(text).replace(/^(?:لا |للاسف )+/u, '')) || exact(text, costConcerns);
 const beginner = list('معنديش خبرة · ما عنديش خبرة · بدون خبرة · من غير خبرة · اول مرة اشتغل · اول مرة هشتغل · لسه متخرج · حديث التخرج · فريش');
 export const firstJob = (text: string) => beginner.includes(exactText(text).replace(/ (?:للاسف|لاسف)$/u, ''));
-export const homeJob = (text: string) => phrase(text, list('من البيت · من المنزل · عن بعد · شغل اون لاين · شغل اونلاين · work from home'));
+const fromHome = list('من البيت · من المنزل · عن بعد · شغل اون لاين · شغل اونلاين · كول سنتر اون لاين · كول سنتر اونلاين · work from home');
+export const homeJob = (text: string) => phrase(text, fromHome);
 export const serviceQuestion = (text: string) => exact(text, list('الشغل عباره عن اي · الشغل عباره عن ايه · ممكن تفاصيل الشغل · ممكن اعرف اكتر عن الشركة · اشترك في ايه · ايه هي خدمة سند · سند بيعمل ايه'));
 export const cvServiceQuestion = (text: string) => text.length < 180 && /(?:هتعملولي|هاتعملولي|هتعملوا لي|هتعملي|هتجهزلي|هتكتبلي)/u.test(normalizeLoose(text))
   && /(?:^| )(?:cv|سيره ذاتيه)(?: |$)/u.test(normalizeLoose(text));

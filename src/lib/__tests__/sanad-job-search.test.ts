@@ -45,6 +45,10 @@ function matches(input: string) {
   return nearbyJobs({ field, place }, jobs, now, new Set()).map(j => j.vacancyId);
 }
 assert.deepEqual(matches('محاسب من القاهرة'), ['newer', 'older', 'commute', 'related']);
+const remotes = [job('home', { title: 'Accountant - Remote' }), job('office', { title: 'Accountant - Not Remote' }), ...jobs];
+assert.deepEqual(nearbyJobs({ field: { track: 'accounting', roleId: 'acc_general' }, place: cairo, remoteOnly: true }, remotes, now, new Set()).map(j => j.vacancyId), ['home']);
+assert.equal(searchChoices('من شبين الكوم').place?.governorate, 'monufia');
+assert.equal(searchChoices('من بلقاس').place?.governorate, 'dakahlia');
 assert.deepEqual(matches('محاسب تكاليف من القاهرة'), ['related']);
 assert.deepEqual(matches('محاسب من سوهاج'), []);
 assert.deepEqual(matches('محاسب من اسكندرية'), ['wrong_city']);

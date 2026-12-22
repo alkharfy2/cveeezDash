@@ -157,6 +157,7 @@ export interface ExtractedProfile {
 
 /** Temporary menu choices only. Never used as confirmed CV facts. */
 export interface JobSearch {
+  remoteOnly?: boolean;
   field: { track: SanadTrack; roleId: SanadRoleId | null };
   place: { governorate: Governorate | null; metro: Metro | null };
 }

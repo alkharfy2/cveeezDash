@@ -36,13 +36,15 @@ export const EARLY_FILE_NOTICE = [
   'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية.',
   'اكتب «موافق» لتحليل الـCV بالذكاء الاصطناعي واستلام فرص على واتساب، أو «مش موافق» لتسجيل طلب مسح بياناتك.',
 ].join('\n');
-export function jobSuggestionsAr(items: JobSuggestion[] | null): string {
+export function jobSuggestionsAr(items: JobSuggestion[] | null, remoteOnly = false, afterPreview = false): string {
   const lines = items?.slice(0, FUNNEL_LIMITS.previewItems).map((item, i) =>
     `${i + 1}. ${[item.titleAr, item.employerAr, item.placeAr].filter(Boolean).join(' — ')}`);
   const body = !lines ? 'مش قادر أراجع الوظايف دلوقتي 🙏'
+    : remoteOnly && !lines.length ? 'ملقيتش فرصة في مجالك ومنطقتك مكتوب بوضوح إنها من البيت حاليًا.'
+    : remoteOnly ? ['الفرص دي مذكور في عنوانها إنها عن بُعد 👇', ...lines].join('\n')
     : !lines.length ? 'ملقيتش وظايف متاحة في مجالك قريبة منك دلوقتي 🙏'
     : ['دي أقرب الفرص لمجالك ومكانك 👇', ...lines].join('\n');
-  return body + '\n\n' + JOB_SEARCH_CONTINUE;
+  return afterPreview ? body + '\nالبحث هنا على مستوى المحافظة أو المدن القريبة، مش الحي بالتحديد.' : body + '\n\n' + JOB_SEARCH_CONTINUE;
 }
 const CONSENT_CHOICES = '1️⃣ موافق   2️⃣ مش موافق';
 export const CONSENT_NOTICE = [
