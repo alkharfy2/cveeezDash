@@ -125,7 +125,7 @@ async function main() {
     for (const item of first.items) {
       const { contact: _contact, ...display } = item;
       assert.equal(containsContact(JSON.stringify(display)), false);
-      assert.deepEqual(Object.keys(item).sort(), ['rank', 'vacancyId', 'titleAr', 'employerAr', 'placeAr', 'fresh', 'channel', 'reasonsAr', 'contact'].sort());
+      assert.deepEqual(Object.keys(item).sort(), ['rank', 'vacancyId', 'titleAr', 'roleAr', 'employerAr', 'placeAr', 'fresh', 'channel', 'reasonsAr', 'contact'].sort());
     }
 
     await db.doc(`${COL.vacancies}/vacancy_0`).update({ title: 'عنوان '.repeat(1000) });

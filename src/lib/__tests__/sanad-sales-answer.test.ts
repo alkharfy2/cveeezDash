@@ -1,3 +1,4 @@
+import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import * as copy from '../sanad/funnel/copy';
 import { answerCustomer, safeAnswer, type SalesQuestion } from '../sanad/funnel/sales-answer';

@@ -1503,6 +1503,9 @@ async function main(): Promise<void> {
     assert.equal((formatted.match(/https:\/\//g) ?? []).length, 1); assert.ok(formatted.includes('رقم 2\nhttps://example.test/apply'));
     assert.ok(formatted.includes(copy.PREVIEW_FOOTER)); assert.ok(!formatted.includes('رقم 1\n'));
     const without = structuredClone(preview); without.items[1].contact = null;
+    const english = { ...preview.items[0], titleAr: 'HR Specialist', roleAr: 'أخصائي موارد بشرية' };
+    assert.ok(copy.previewMessageAr({ ...preview, items: [english] }).includes('1) HR Specialist (أخصائي موارد بشرية)'), 'the free matches carry the role in Arabic too');
+    assert.ok(!copy.previewMessageAr({ ...preview, items: [{ ...english, titleAr: 'أخصائي موارد بشرية' }] }).includes('('), 'an Arabic title is not repeated');
     assert.ok(!copy.previewMessageAr(without).includes('لينك التقديم'));
     without.items[1].contact = { kind: 'email', value: 'apply@example.test' };
     assert.ok(copy.previewMessageAr(without).includes('إيميل التقديم على الوظيفة رقم 2\napply@example.test'));

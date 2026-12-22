@@ -86,7 +86,7 @@ export interface JobListKind { remoteOnly?: boolean; any?: boolean; afterPreview
 export const ON_SITE_INSTEAD = 'لو يناسبك شغل من مقر الشركة، اكتبلي مدينتك وهدوّرلك فيها.';
 export const ON_SITE_FIELD = 'لو يناسبك شغل من مقر الشركة، ابعت رقم مجالك ومعاه مدينتك:\n' + JOB_FIELDS_MENU;
 /** «Storekeeper (أمين مخزن)»: most titles are posted in English and customers asked «ابعتها بالعربي». */
-const bilingualTitle = ({ titleAr, roleAr }: JobSuggestion): string => roleAr && !/[\u0621-\u064A]/u.test(titleAr) ? `${titleAr} (${roleAr})` : titleAr;
+const bilingualTitle = ({ titleAr, roleAr }: Pick<JobSuggestion, 'titleAr' | 'roleAr'>): string => roleAr && !/[\u0621-\u064A]/u.test(titleAr) ? `${titleAr} (${roleAr})` : titleAr;
 /** The list only. Bullets, not numbers: after it «1» answers the consent question and nothing else. */
 export function jobSuggestionsAr(items: JobSuggestion[] | null, { remoteOnly = false, any = false, afterPreview = false }: JobListKind = {}): string {
   if (!items) return SEARCH_UNAVAILABLE;
@@ -285,7 +285,7 @@ export function previewMessageAr(result: PreviewResult): string {
       employerAr: raw.employerAr && previewDisplayText(raw.employerAr, displayLimits.employer),
       placeAr: raw.placeAr && previewDisplayText(raw.placeAr, displayLimits.place),
       reasonsAr: raw.reasonsAr.slice(0, 1).map(reason => previewDisplayText(reason, displayLimits.reason)) };
-    text += `\n\n${i + 1}) ${[item.titleAr, item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
+    text += `\n\n${i + 1}) ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
     const reason = item.near ? item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
     if (reason) text += '\n' + reason;
   }
