@@ -230,6 +230,9 @@ async function main() {
     assert.equal((await order(['excel', 'lang_english']))[0], 'vacancy_0', 'the freshest post leads for someone who speaks English');
     const arabic = await order(['excel']);
     assert.deepEqual([arabic.length, arabic[2]], [3, 'vacancy_0'], 'English-speaking posts come last without English');
+    await db.doc(`${COL.vacancies}/vacancy_2`).update({ title: 'Cost Accountant - Remote' });
+    const home = await buildFreePreview({ ...deps, remoteOnly: true }, { ...profile, skills: ['excel'] });
+    assert.deepEqual([home.items[0].vacancyId, home.items.map(i => !!i.remote)], ['vacancy_2', [true, false, false]], 'work from home comes first for someone who asked for it');
     await clearVacancies();
 
     const description = 'ن'.repeat(12_001);

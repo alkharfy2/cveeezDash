@@ -333,12 +333,14 @@ const noCv = list('معنديش cv · ماعنديش cv · ما عنديش cv ·
 const bothExact = list('الاتنين · الاثنين · الاتنين مع بعض · الاتنين يا ريت');
 const routingPrices = list('بكام · السعر · الاسعار · سعر · تكلفه · كام السعر · how much · price');
 export type RoutingIntent = 'job' | 'cv' | 'both' | 'no_cv' | 'price' | 'mixed';
+/** «بدوّرعلى شغل», «ببددوّر على شغل»: the ad's own text retyped with a lost space or a doubled letter. */
+const gluedJob = (text: string): boolean => /^[12]?(?:انا)?بدور(?:علي|ع)(?:شغل|وظيفه|عمل)/u.test(normalizeLoose(text).replace(/\s+/gu, '').replace(/(.)\1+/gu, '$1'));
 export function routingIntent(text: string): RoutingIntent | null {
   text = text.replace(/^(\s*[12١٢۱۲])(?=\p{L})/u, '$1 '); // «1ابحث عن شغل»
   if (phrase(text, noCv)) return 'no_cv';
   if (exact(text, bothExact) || phrase(text, listBoth)) return 'both';
   if (phrase(text, routingPrices) || exact(text, barePrice)) return 'price';
-  const job = phrase(text, jobs) || exact(text, bareJob) || phrase(text, list('بدور ع شغل · بدور ع وظيفة · بدور ع وظيفه · شغل من البيت'));
+  const job = phrase(text, jobs) || exact(text, bareJob) || phrase(text, list('بدور ع شغل · بدور ع وظيفة · بدور ع وظيفه · شغل من البيت')) || gluedJob(text);
   const cv = phrase(text, cvCreate) || exact(text, bareCv);
   return job && cv ? 'mixed' : cv ? 'cv' : job ? 'job' : null;
 }
