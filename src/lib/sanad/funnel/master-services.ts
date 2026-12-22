@@ -146,7 +146,7 @@ Pick<FunnelServices, 'buildMaster' | 'correctMaster' | 'approveMaster' | 'master
     let master = extracted.master;
     // A saved first extraction is the replay marker, even if PDF rendering later fails.
     if (freshCard || (!source && !old && !s?.master?.version && !s?.master?.editRounds)) {
-      for (const text of (s?.profileCorrections ?? []).slice(0, FUNNEL_LIMITS.maxEditRounds)) {
+      for (const text of (s?.profileCorrections ?? []).slice(0, FUNNEL_LIMITS.maxSavedCorrections)) {
         try {
           const replay = await applyMasterCorrection(extractionDeps(), master, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { dataClass: 'customer' });
           if (replay.ok) master = replay.master;

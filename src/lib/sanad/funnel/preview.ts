@@ -75,6 +75,9 @@ export async function shownJobs(db: Firestore, convId: string, vacancyIds: strin
   return lines.filter(line => line !== null);
 }
 
+/** Fields whose roles are close enough to stand in for each other; an engineer's or a developer's are not. */
+const KINDRED_ROLES: ReadonlySet<string> = new Set(['accounting', 'sales', 'customer_service', 'hr_admin', 'supply_chain']);
+
 /** A local directory lookup, separate from the one-per-number CV preview and its contact. */
 export async function suggestJobs(db: Firestore, convId: string, nowMs: number, query: JobSearch): Promise<JobSuggestion[]> {
   const includeSynthetic = await allowSynthetic(db, convId);
@@ -90,7 +93,10 @@ export async function suggestJobs(db: Firestore, convId: string, nowMs: number, 
     }));
     return results.filter(item => item !== null).slice(0, FUNNEL_LIMITS.previewItems);
   };
-  const local = await search(query);
+  const near = await search(query);
+  // «مدير مبيعات» in Cairo found nothing while sales posts were open: the rest of the same field comes before «ملقيتش».
+  const local = near.length || query.remoteOnly || !query.field.roleId || !KINDRED_ROLES.has(query.field.track) ? near
+    : await search({ ...query, field: { track: query.field.track, roleId: null } });
   if (local.length || query.remoteOnly || query.place.metro === 'greater_cairo') return local;
   // Campaign 2026-12-22: outside Greater Cairo most fields have no vacancy at all. Offer the same field there, and say so.
   return (await search({ ...query, place: { governorate: null, metro: 'greater_cairo' } })).map(item => ({ ...item, elsewhere: true }));

@@ -4,7 +4,7 @@ import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
 import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail, menuPick, onSiteWork, outsideCurrentFields, picksListedJob, searchChoices,
-  saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, type SearchChoices } from './job-search';
+  saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, statedYears, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
@@ -18,12 +18,12 @@ import { parseContactDetails } from '../cv/master';
 import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, demographicsShown, handoffNoteAr, refreshMatchFacts, toMatchProfile } from './profile';
 import {
-  APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
+  APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
   type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type JobSearch, type QuestionDispatch, type StepResult,
 } from './types';
 
-import { questionReplyIsCurrent } from './question-dispatch';
+import { consentNoticeVersion, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
 
 export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean }): FunnelState {
   return {
@@ -93,7 +93,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** The card answering this message is already in the queue: say nothing more. */
   let cardOnItsWay = false;
   /** A line written before the offer reached them: the offer that followed it is the reply. */
-  let offerIsReply = false;
+  let alreadyAnswered = false;
   const onboardingQuestion = (step: Parameters<typeof onboarding.questionFor>[0]) => onboarding.questionFor(step,
     s.onboarding?.answers.currentEmployer !== undefined ? s.onboarding.answers.currentEmployer : s.profile?.currentEmployer);
   function finish(): StepResult {
@@ -106,8 +106,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         i.question = question;
         delete s.master!.offered;
       }
-      if (r.text.endsWith(copy.CONSENT_NOTICE) || r.text === copy.CONSENT_DETAILS || r.text === copy.EARLY_FILE_NOTICE) {
-        const version = r.text === copy.EARLY_FILE_NOTICE ? CONSENT_NOTICE_VERSION + '-file' : CONSENT_NOTICE_VERSION;
+      const version = consentNoticeVersion(r.text);
+      if (version !== null) {
         // Campaign 2026-12-21: «كمل» then «موافق»/«1» typed fast. Each early answer re-sent the notice and
         // the re-send replaced the already-delivered one, so every later answer was «before the notice» again: four
         // notices, then a handoff. A re-send of the same notice keeps when the first one was delivered, so a reply after
@@ -132,7 +132,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // staff, but a withdrawal must always be acknowledged (Phase E/K rule; emulator worker (9), funnel human-erasure).
       if (state.owner === 'human') {
         result.replies = result.replies.filter(r => r.kind === 'text' && (r.text === copy.STOPPED || r.text === copy.ERASED));
-      } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay && !offerIsReply) reply(stagePrompt());
+      } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay && !alreadyAnswered) reply(stagePrompt());
     }
     return result;
   }
@@ -173,12 +173,6 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** A lone city on the card («المنوفيه») is the missing detail, not a menu word. */
   const cityAlone = (text: string): boolean => !normalizeLoose(text).trim().includes(' ') && !!searchChoices(text).place;
-  /** A question sent again keeps when its first copy was delivered, so a reply after that copy still answers it. */
-  function resentQuestion(question: QuestionDispatch, delivered: QuestionDispatch | null | undefined): QuestionDispatch {
-    const first = delivered?.firstSentAtMs ?? delivered?.sentAtMs;
-    return first == null ? question : { ...question, firstSentAtMs: first,
-      priorRefs: [...(delivered?.priorRefs ?? []), ...(delivered?.messageRef ? [delivered.messageRef] : [])].slice(-5) };
-  }
   function showCard(prefix = ''): void {
     if (!s.profile) return;
     const { gender, militaryStatus, nationality } = s.profile;
@@ -456,7 +450,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (m.kind !== 'text' || grammar.looksLikeJobPost(m.text)) return false;
       // After the first question a bare «مبيعات», «الجيزة» or «أي شغل» already answers it.
       const { field, place } = withMenu ? searchChoices(m.text) : {};
-      return field || place || withMenu && (anyWork(m.text) || starter(m.text) || outsideCurrentFields(m.text) || grammar.homeJob(m.text))
+      return field || place || withMenu && (anyWork(m.text) || starter(m.text) || outsideCurrentFields(m.text) || grammar.homeJob(m.text)
+          || /(?:^| )(?:شغل|وظيفه|وظايف)(?= |$)/u.test(normalizeLoose(m.text)))
         || startsWithJobDetails(m.text) ? route('job') : false;
     }
     if (m.kind === 'pdf' || m.kind === 'image') {
@@ -646,17 +641,32 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function processingReplyIsCurrent(): boolean {
     return !!message && questionReplyIsCurrent(s.processingNotice, message);
   }
+  /** Several messages typed before this answer arrived get it once. */
+  function editsDone(text: string): void {
+    if (s.editsDoneAtMs != null && message && message.atMs < s.editsDoneAtMs) { alreadyAnswered = true; return; }
+    s.editsDoneAtMs = now; reply(text);
+  }
   async function applyEdit(text: string): Promise<void> {
     if (!s.profile) return;
     if (!s.consent) { toConsent(); return; }
-    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { reply(copy.EDITS_DONE); go('card'); return; }
+    const saveCorrection = () => { s.profileCorrections = [...s.profileCorrections ?? [], text.slice(0, FUNNEL_LIMITS.maxCorrectionChars)].slice(-FUNNEL_LIMITS.maxSavedCorrections); };
+    // «الخبره 10 سنين» needs no model and no edit round: it was refused four times after three other edits (campaign 2026-12-22).
+    const years = statedYears(text);
+    if (years !== null) {
+      s.profile = { ...s.profile, years }; saveCorrection(); s.profileConfirmedAtMs = null;
+      showCard(); go('card'); event('card_edited'); return;
+    }
+    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { saveCorrection(); editsDone(copy.EDIT_NOTED); go('card'); return; }
     s.unknownCount = 0; s.editRounds += 1;
+    const cardBefore = cardTextAr(s.profile), asked = s.cardQuestion;
     const r = await service('applyCorrection', () => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
     if (r.ok) {
-      s.profileCorrections = [...s.profileCorrections ?? [], text.slice(0, FUNNEL_LIMITS.maxCorrectionChars)].slice(-FUNNEL_LIMITS.maxEditRounds);
+      saveCorrection();
       s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
       if ((s.profile.track === null || !s.profile.roleIds.length) && !useWantedField()) { await outsideFields(); return; }
       showCard(); go('card'); event('card_edited');
+      // «دور حسب الـCV» changed nothing: a «1» to the card already on their screen confirms the same data.
+      if (cardTextAr(s.profile) === cardBefore) s.cardQuestion = resentQuestion(s.cardQuestion!, asked);
     } else {
       if (['budget_exhausted', 'no_provider', 'unavailable'].includes(r.error)) s.editRounds -= 1;
       if (r.error === 'budget_exhausted') reply(copy.FREE_BUSY);
@@ -1841,7 +1851,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const action = grammar.cardReply(text), correction = grammar.cardCorrection(text);
       if (action === 'confirm') await confirmCard();
       else if (action === 'edit') {
-        if (s.stage === 'card' && s.editRounds >= FUNNEL_LIMITS.maxEditRounds) reply(copy.EDITS_DONE);
+        if (s.stage === 'card' && s.editRounds >= FUNNEL_LIMITS.maxEditRounds) editsDone(copy.EDITS_DONE);
         else { reply(copy.EDIT_ASK); go('editing'); }
       } else if (grammar.isCourtesy(text)) s.unknownCount = 0;
       else if (s.stage === 'card' && text.length < 4) await unknown(copy.CARD_REASK);
@@ -1879,7 +1889,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else if (intent === 'how') { reply(copy.howItWorksAr(await trialOffer())); s.awaiting = 'pitch'; }
       else if (intent === 'courtesy') reply(copy.PAYWALL_COURTESY);
       // Written before the offer existed («الاسم …» sent right after «صح»): it answers nothing the customer has seen here.
-      else if (s.preview && m.atMs < s.preview.atMs) offerIsReply = true;
+      else if (s.preview && m.atMs < s.preview.atMs) alreadyAnswered = true;
       else if (!await answerByAi(m.text)) await unknown(copy.PAYWALL_MENU);
       break;
     }

@@ -1,6 +1,23 @@
 import { gapKey } from '../cv/gaps';
-import { CONSENT_NOTICE_V1 } from './copy';
-import type { FunnelState, InboundMessage, QuestionDispatch } from './types';
+import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, JOB_FIELDS_MENU } from './copy';
+import { CONSENT_NOTICE_VERSION, type FunnelState, type InboundMessage, type QuestionDispatch } from './types';
+
+/** The version of the consent notice this outbound carries, or null when it asks nothing about consent. */
+export const consentNoticeVersion = (text: string): string | null => text === EARLY_FILE_NOTICE ? `${CONSENT_NOTICE_VERSION}-file`
+  : text.endsWith(CONSENT_NOTICE) || text === CONSENT_DETAILS ? CONSENT_NOTICE_VERSION : null;
+
+/** A question sent again keeps when its first copy was delivered, so a reply after that copy still answers it. */
+export function resentQuestion<Q extends QuestionDispatch>(question: Q, delivered: QuestionDispatch | null | undefined): Q {
+  const first = delivered?.firstSentAtMs ?? delivered?.sentAtMs;
+  return first == null ? question : { ...question, firstSentAtMs: first,
+    priorRefs: [...(delivered?.priorRefs ?? []), ...(delivered?.messageRef ? [delivered.messageRef] : [])].slice(-5) };
+}
+
+/** The same notice or menu, word for word: whichever copy arrived first asked the question. */
+function asksTheSame(path: string, version: string | undefined, text: string): boolean {
+  return path === 'state.processingNotice' ? version !== undefined && consentNoticeVersion(text) === version
+    : path === 'state.jobSearch.menu' && text.includes(JOB_FIELDS_MENU);
+}
 
 /** Only an entirely absent card/onboarding field is a pre-deploy legacy question.
  * Quoted legacy answers cannot establish which question was seen. Reasking upgrades it.
@@ -32,6 +49,11 @@ export function questionDispatchPatch(state: FunnelState, turnKey: string, index
       ? path === 'state.processingNotice' && text === CONSENT_NOTICE_V1 : question.index === index;
     if (question && matchesReply && turnKey === (question.inboundId ?? `evt${question.atMs}`)) {
       patch[path] = { ...question, sentAtMs, ...(messageRef ? { messageRef } : {}) };
+    } else if (question && text && question.sentAtMs == null && question.firstSentAtMs == null
+      && asksTheSame(path, 'version' in question ? question.version : undefined, text)) {
+      // Campaign 2026-12-22: two lists queued back to back; the first copy's delivery belonged to no pending question, so
+      // «1», «موافق» and «1موافق» were each «before the notice» and brought the same question three more times.
+      patch[path] = resentQuestion(question, { atMs: question.atMs, inboundId: null, sentAtMs, ...(messageRef ? { messageRef } : {}) });
     }
   }
   const dispatched = patch['state.master.interview.question'];

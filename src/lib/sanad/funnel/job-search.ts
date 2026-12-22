@@ -72,7 +72,8 @@ const words = (text: string) => normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, 
 /** A technical diploma is a degree, not a trade: «معهد فني تجاري» still asks for any office job. */
 export const outsideCurrentFields = (text: string): boolean => {
   const work = words(text).replace(/(^| )(معهد|دبلوم|ثانوي|موهل|تعليم|بكالوريوس) (?:فني|فنيه|صنايع|صناعي)(?= |$)/gu, '$1$2');
-  return deliveryWork(work) || otherOccupations(work);
+  // «عامل» alone is a job; «عامل ايه» is a greeting.
+  return deliveryWork(work) || otherOccupations(work) || /^(?:(?:انا|شغل|عايز شغل|بدور علي شغل) )?عامل(?:ه)?$/u.test(work);
 };
 
 /** The served field a short phrase names, or undefined. */
@@ -171,6 +172,13 @@ export const anyWork = (text: string): boolean => anyWorkPhrase(text);
 export const starter = (text: string): boolean => newStarter(text);
 /** Years, degree, age or conditions: something a CV would say, so it is kept for the analysis. */
 export const experienceDetail = (text: string): boolean => /(?:^| )(?:و|ب)?(?:خبره|خبرتي|خبراتي|سنين|سنه|سنوات|سنتين|شهور|اشتغلت|بشتغل|شغال|شغاله|كنت|خريج|خريجه|بكالوريوس|ليسانس|دبلوم|موهل|موهلي|جامعه|كليه|معهد|كورس|كورسات|بعرف|بجيد|excel|word|السن|سني|متزوج|متزوجه|اعزب|مرتب|راتب|ساعات|مسائي|مسائيه|صباحي|بارت|experience|years?|graduate|bachelor)(?: |$)|\p{N}(?:سنه|سنين|سنوات|س)(?: |$)/u.test(` ${words(text)} `);
+/** «الخبره 10 سنين», «لا خبره 10»: only their years, nothing else. */
+export function statedYears(text: string): number | null {
+  const t = words(text);
+  const years = Number((/^(?:لا )?(?:انا )?(?:(?:عدد )?سنين )?(?:ال)?(?:خبره|خبرتي)(?: (?:هي|بس|حوالي))? (\d{1,2}) ?(?:سنين|سنه|سنوات|عام)?(?: بس)?$/u.exec(t)
+    ?? /^(?:لا )?(?:انا )?(?:عندي )?(\d{1,2}) ?(?:سنين|سنه|سنوات) (?:خبره|خبره بس)$/u.exec(t))?.[1] ?? NaN);
+  return years <= 50 ? years : null;
+}
 /** «هو المتاح شغل ايه», «ايه الوظايف الموجودة»: they want to see the options. */
 export const asksWhatIsAvailable = (text: string): boolean => words(text).split(' ').length <= 12
   && / (?:ايه|اي|ايه هي|اية|ايش|هل يوجد|في) (?:ال)?(?:شغل|وظايف|وظيفه|مجالات|المجالات|متاح)| (?:المتاح|الموجود|الموجوده|المتاحه) /u.test(` ${words(text)} `);

@@ -3,7 +3,7 @@ import { erasureActive } from './erasure';
 import { gatewayErasureActive } from '../gateway/ownership';
 import { Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
-import { questionDispatchPatch } from './question-dispatch';
+import { questionDispatchPatch, resentQuestion } from './question-dispatch';
 import { initialFunnelState } from './engine';
 import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
 import * as copy from './copy';
@@ -149,7 +149,13 @@ export async function commitTurn(db: Firestore, input: {
     // Dispatch can finish while the engine holds its turn lease. Preserve proof for the same question.
     for (const key of ['processingNotice', 'cardQuestion'] as const) {
       const q = doc.state[key], next = input.state[key];
-      if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)) input.state[key] = q;
+      if ((q?.sentAtMs ?? q?.firstSentAtMs) != null && next?.atMs === q!.atMs && next.inboundId === q!.inboundId && (next.index ?? 0) === (q!.index ?? 0)) input.state[key] = q;
+    }
+    // The previous copy of the same notice went out while this turn was asking it again: its delivery still counts.
+    const notice = doc.state.processingNotice, again = input.state.processingNotice, delivered = notice?.firstSentAtMs ?? notice?.sentAtMs;
+    if (delivered != null && again && !input.rotateSubject && again.version !== undefined && again.version === notice!.version
+      && again.sentAtMs == null && again.firstSentAtMs == null && delivered >= (input.state.freshStartAtMs ?? 0)) {
+      input.state.processingNotice = resentQuestion(again, notice);
     }
     const q = doc.state.onboarding?.question, next = input.state.onboarding?.question;
     if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)

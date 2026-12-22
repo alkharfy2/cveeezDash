@@ -42,6 +42,8 @@ export const FUNNEL_LIMITS = {
   maxForwardAttemptsPerDay: 10,
   maxReplacementUploads: DEFAULT_FREE_PREVIEW_LIMITS.maxReplacementUploads,
   maxEditRounds: 3,
+  /** Card corrections kept for the master CV, the ones after the last edit round included. */
+  maxSavedCorrections: 6,
   /** A typed message shorter than this is not treated as a CV. */
   minCvTextChars: 40,
   maxCvTextChars: 12_000,
@@ -337,6 +339,8 @@ export interface FunnelState {
   profile: ExtractedProfile | null;
   /** Customer data, bounded like card edit rounds; replayed only into the first extracted master. */
   profileCorrections?: string[];
+  /** When the card last said its edits are used up. */
+  editsDoneAtMs?: number;
   masterEmployers?: string[];
   profileConfirmedAtMs: number | null;
   /** Exact demographics displayed on the latest card; absent on legacy cards. */

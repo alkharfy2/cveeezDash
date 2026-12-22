@@ -1,5 +1,6 @@
 import './sanad-test-guard';
 import { deliverTestQuestions } from './sanad-question-transport';
+import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import assert from 'node:assert/strict';
 import { initialFunnelState, step, upgradeFunnelState } from '../sanad/funnel/engine';
 import { gmailLinkAr } from '../sanad/gmail/commands';
@@ -1141,6 +1142,20 @@ async function main(): Promise<void> {
       const again = await run(reask.state, inbound('1'), f);
       assert.equal(again.state.stage, 'awaiting_cv'); assert.equal(again.handoff, null); assert.equal(again.consents.length, 1);
     }
+    {
+      // Campaign 2026-12-22: the first list went out after a second one was queued. Its notice is the same question, so
+      // «1» typed under it is a yes; it used to bring the notice three more times.
+      const queued = structuredClone(notice.state); const asked = queued.processingNotice!;
+      queued.processingNotice = { atMs: asked.atMs, inboundId: 'second-list', index: 0, version: asked.version };
+      const later = asked.sentAtMs! + 5;
+      assert.deepEqual(questionDispatchPatch(queued, 'first-list', 0, later, 'ref-1', 'قايمة'), {}, 'another text proves nothing');
+      const patch = questionDispatchPatch(queued, 'first-list', 0, later, 'ref-1', 'قايمة\n\n' + copy.CONSENT_NOTICE);
+      queued.processingNotice = patch['state.processingNotice']!;
+      assert.equal(queued.processingNotice.firstSentAtMs, later); assert.deepEqual(queued.processingNotice.priorRefs, ['ref-1']);
+      const yes = (atMs: number): FunnelInput => ({ kind: 'inbound', message: { id: 'yes', atMs, text: '1', kind: 'text', file: null }, adLead: false });
+      const early = await step(queued, yes(later - 1), f.services); assert.equal(early.state.consent, null, 'before the first copy it is still not an answer');
+      const granted = await step(queued, yes(later + 1), f.services); assert.equal(granted.consents.length, 1); assert.equal(granted.state.stage, 'awaiting_cv');
+    }
     // Campaign 2026-12-21: «موافق» and «1» on two lines is one yes, never an unknown that pages a human.
     for (const both of ['موافق\n1', '1\nموافق', 'موافق 1']) {
       const r = await run(notice.state, inbound(both), f);
@@ -1550,13 +1565,20 @@ async function main(): Promise<void> {
   {
     const f = fake(); let r = await run(state('card'), inbound('2'), f);
     assert.equal(text(r), copy.EDIT_ASK); assert.equal(r.state.stage, 'editing');
-    r = await run(r.state, inbound('خبرتي 6 سنين'), f); assert.equal(count(f, 'applyCorrection'), 1); assert.equal(r.state.stage, 'card');
+    r = await run(r.state, inbound('آخر شغل كان محاسب تكاليف'), f); assert.equal(count(f, 'applyCorrection'), 1); assert.equal(r.state.stage, 'card');
     r = await run(r.state, inbound('غير المكان إلى الجيزة'), f); r = await run(r.state, inbound('ضيف مهارة Python'), f);
     assert.equal(r.state.editRounds, 3);
     assert.ok(text(r).includes('فئات الإعلانات'));
     r = await run(r.state, inbound('تعديل رابع'), f);
-    assert.equal(r.handoff, null); assert.equal(text(r), copy.EDITS_DONE); assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'applyCorrection'), 3);
+    assert.equal(r.handoff, null); assert.equal(text(r), copy.EDIT_NOTED); assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'applyCorrection'), 3);
+    assert.equal(r.state.profileCorrections?.at(-1), 'تعديل رابع', 'a late correction is kept for the CV');
     r = await run(r.state, inbound('2'), f); assert.equal(text(r), copy.EDITS_DONE); assert.equal(r.handoff, null);
+    // Campaign 2026-12-22: «لا», «الخبره 10سنين», «انت كتبها25», «غلط» typed in a row met the same text five times and 25 years stayed.
+    const typedBefore: FunnelInput = { kind: 'inbound', message: { id: 'burst', atMs: r.state.editsDoneAtMs! - 1, text: 'غلط', kind: 'text', file: null }, adLead: false };
+    const burst = await step(r.state, typedBefore, f.services); assert.equal(burst.replies.length, 0); assert.equal(burst.handoff, null);
+    const years = await run(r.state, inbound('الخبره 10سنين'), f);
+    assert.equal(years.state.profile?.years, 10); assert.ok(text(years).includes('10 سنين')); assert.equal(years.state.stage, 'card'); assert.equal(count(f, 'applyCorrection'), 3, 'years alone need no model');
+    assert.equal((await run(years.state, inbound('1'), f)).state.stage, 'paywall');
   }
   for (const entry of ['2', '٢', 'عدل', 'عدّل', 'تعديل', 'عايز اعدل', 'لا', 'لاء', 'لأ', 'غلط', 'مش صح', 'no']) {
     const f = fake(); const s = state('editing'); s.editRounds = 3;
@@ -1642,7 +1664,7 @@ async function main(): Promise<void> {
     const r = await run(current, inbound('خبرتي ست سنين'), invalid);
     assert.equal(r.state.editRounds, 3); assert.equal(text(r), copy.EDIT_FAILED);
     const capped = await run(r.state, inbound('خبرتي سبع سنين'), invalid);
-    assert.equal(text(capped), copy.EDITS_DONE); assert.equal(capped.handoff, null); assert.equal(count(invalid, 'applyCorrection'), 1);
+    assert.equal(text(capped), copy.EDIT_NOTED); assert.equal(capped.handoff, null); assert.equal(count(invalid, 'applyCorrection'), 1);
   }
   console.log('✓ edit outages preserve rounds and invalid correction answers consume a round');
   console.log('✓ confirmation, projected preview contacts, correction caps and replacement claims');

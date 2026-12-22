@@ -296,7 +296,7 @@ async function main() {
   const capped = card(); capped.profileCorrections = ['one', 'two', 'three'];
   const bounds = setup(capped), long = 'x'.repeat(FUNNEL_LIMITS.maxCorrectionChars + 50);
   const bounded = await step(capped, inbound(long), bounds.services);
-  assert.equal(bounded.state.profileCorrections?.length, FUNNEL_LIMITS.maxEditRounds);
+  assert.equal(bounded.state.profileCorrections?.length, 4, 'a correction after the last edit round is kept too');
   assert.equal(bounded.state.profileCorrections?.at(-1)?.length, FUNNEL_LIMITS.maxCorrectionChars);
   const erased = await step(edited.state, inbound('امسح بياناتي'), f.services);
   assert(erased.erase); assert.deepEqual(erased.state.profileCorrections, []); assert.equal(erased.state.profile, null);
