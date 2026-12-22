@@ -9,12 +9,12 @@ import { suggestionReply, masterReply, autopilotCancel, autopilotReply, autopilo
 import { freeServiceQuestion } from '../sanad/funnel/grammar';
 import { translationRequest, analysisQuestion } from '../sanad/funnel/grammar';
 for (const q of ['ترجم بالعربي', 'ترجم اللي بالانجليزي', 'مش بالانجليزي ياريت عربي']) assert.equal(translationRequest(q), true, q);
-for (const q of ['عايز CV عربي', 'كمل', 'محاسب من الجيزة']) assert.equal(translationRequest(q), false, q);
+for (const q of ['عايز CV عربي', 'كمل', 'محاسب من الجيزة', 'ترجم السيرة بالعربي', 'ترجم الcv', 'مدرس عربي']) assert.equal(translationRequest(q), false, q);
 for (const q of ['يعني ايه تحلل بياناتي ؟', 'ليه تحللوا الcv']) assert.equal(analysisQuestion(q), true, q);
-for (const q of ['تحليل', 'موافق على التحليل', 'محلل مالي']) assert.equal(analysisQuestion(q), false, q);
+for (const q of ['تحليل', 'موافق على التحليل', 'محلل مالي', 'اي تحليل']) assert.equal(analysisQuestion(q), false, q);
 // Campaign 2026-12-22 (Norhan): a fee question with words around it; job details that only name fees are not one.
-for (const q of ['معلش فى اى رسوم هتتقدم', 'في رسوم؟', 'هل في اي مصاريف', 'فيه رسوم للتقديم', 'اي رسوم', 'هل في رسوم']) assert.equal(freeServiceQuestion(q), true, q);
-for (const q of ['خبرة في رسوم الجمارك ٥ سنين', 'محاسب مصاريف في القاهرة', 'رسوم', 'السلام عليكم']) assert.equal(freeServiceQuestion(q), false, q);
+for (const q of ['معلش فى اى رسوم هتتقدم', 'في رسوم؟', 'هل في اي مصاريف', 'فيه رسوم؟', 'اي رسوم', 'هل في رسوم']) assert.equal(freeServiceQuestion(q), true, q);
+for (const q of ['خبرة في رسوم الجمارك ٥ سنين', 'محاسب مصاريف في القاهرة', 'رسوم', 'السلام عليكم', 'فيه رسوم على التقديم في الوظيفه دي', 'في مصاريف انتقالات']) assert.equal(freeServiceQuestion(q), false, q);
 
 const words = (s: string): string[] => s.split(' · ');
 for (const text of ['ضيف الإيميل والرقم ورتّب الخبرة من الأحدث', 'ضيف بيانات التواصل', 'ضيف البريد', 'ضيف رقمي', 'ضيف التليفون', 'ضيف phone', 'ضيف email والخبرة']) {

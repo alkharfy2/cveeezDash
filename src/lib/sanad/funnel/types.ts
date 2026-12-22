@@ -221,6 +221,8 @@ export interface InterviewQuestionId { gapKey: string; atMs: number }
 export interface QuestionDispatch {
   reminderTurnKey?: string; reminderRef?: string;
   atMs: number; inboundId: string | null; index?: number; sentAtMs?: number; messageRef?: string;
+  /** A re-sent notice keeps when the first one was delivered and the refs of the earlier sends (campaign 2026-12-21). */
+  firstSentAtMs?: number; priorRefs?: string[];
 }
 
 export interface OnboardingState {

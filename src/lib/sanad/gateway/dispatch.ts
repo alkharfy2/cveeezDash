@@ -142,7 +142,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       // moderator who took over meanwhile; rewriting it as a system hand-off would let auto-return take it back.
       // Campaign 2026-12-22: at the daily reply cap the customer gets nothing, so the team must see the chat
       // (escalated + a note), not a silent «مع الفريق» that no alert ever points to.
-      const capped = typeof patch.reason === 'string' && patch.reason.includes('cap_reached');
+      const capped = entry.kind === 'reply' && typeof patch.reason === 'string' && patch.reason.includes('cap_reached')
+        && !patch.reason.includes('subcap');
       if (sanad?.owner === 'sanad') tx.update(gatewayFor(entry), { sanad: flipToHuman(sanad,
         { reason: 'send_denied', decidedBy: 'sanad', nowMs: deps.now() }),
         ...(capped ? { escalated: true, escalatedAt: Timestamp.fromMillis(deps.now()), escalationReason: 'sanad:reply_cap' } : {}) });

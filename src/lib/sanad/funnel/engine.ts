@@ -98,9 +98,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         const version = r.text === copy.EARLY_FILE_NOTICE ? CONSENT_NOTICE_VERSION + '-file' : CONSENT_NOTICE_VERSION;
         // Campaign 2026-12-21 (عمرو ادريس): «كمل» then «موافق»/«1» typed fast. Each early answer re-sent the notice and
         // the re-send replaced the already-delivered one, so every later answer was «before the notice» again: four
-        // notices, then a handoff. A re-send of the same notice keeps the delivered one, so a reply after it still counts.
+        // notices, then a handoff. A re-send of the same notice keeps when the first one was delivered, so a reply after
+        // it still counts, and keeps the earlier refs, so a quote of any delivered copy counts too.
         const delivered = s.processingNotice;
-        if (!(delivered?.sentAtMs != null && delivered.version === version)) s.processingNotice = { ...question, version };
+        const first = delivered?.version === version ? delivered.firstSentAtMs ?? delivered.sentAtMs : undefined;
+        s.processingNotice = first == null ? { ...question, version } : { ...question, version, firstSentAtMs: first,
+          priorRefs: [...(delivered?.priorRefs ?? []), ...(delivered?.messageRef ? [delivered.messageRef] : [])].slice(-5) };
       }
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = question;
       if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
@@ -244,7 +247,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (!choices.field && !choices.place) {
       if (entering) reply(stagePrompt());
-      else if (offered && grammar.translationRequest(text)) { s.unknownCount = 0; reply(copy.JOB_TITLES_AS_POSTED); }
+      else if (offered && grammar.translationRequest(text)) await unknown(copy.JOB_TITLES_AS_POSTED);
       else await unknown(!s.jobSearch ? copy.JOB_SEARCH_HELP
         : !offered && s.jobSearch.place && !s.jobSearch.field ? copy.ASK_JOB_FIELD_LIST : stagePrompt());
       return;

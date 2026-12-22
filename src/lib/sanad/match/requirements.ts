@@ -65,7 +65,7 @@ export function titleNamesAbroad(title: string): boolean {
   });
 }
 // A body sentence in the title field: opens like a sentence. «Looking for»/«Join our» only with sentence shape.
-const SENTENCE_START_RE = /^[^\p{L}\p{N}]*(?:we\s*(?:'|’)?\s*re |we are |are you |mastery of |proficiency in )/iu;
+const SENTENCE_START_RE = /^[^\p{L}\p{N}]*(?:we(?:\s*['’]\s*|\s+a)re |are you |mastery of |proficiency in )/iu;
 const WEAK_START_RE = /^[^\p{L}\p{N}]*(?:looking for |join our |join us )/iu;
 const SENTENCE_SHAPE_RE = /(?: to join | our (?:growing |amazing |dynamic )?team|\.\s*$)/iu;
 /** A sentence from the post body carried into the title field by a source. */

@@ -161,20 +161,23 @@ const freeQuestions = list('مجاني · مجانا · ببلاش · بفلوس
 // Campaign 2026-12-22: «ترجم بالعربي» / «مش بالانجليزي ياريت عربي» about the job list.
 export function translationRequest(text: string): boolean {
   const value = normalizeLoose(text);
-  return value.split(' ').length <= 8 && /(?:^| )(?:ترجم|ترجمه|ترجملي|ترجمها|ترجمهم)(?: |$)|(?:^| )(?:بالعربي|عربي)(?: |$)/u.test(value)
-    && !/(?:^| )(?:cv|سي في|سيرة|السيرة)(?: |$)/u.test(value);
+  const asks = /(?:^| )(?:ترجم|ترجمه|ترجملي|ترجمها|ترجمهم)(?: |$)/u.test(value)
+    || (/(?:^| )(?:بالعربي|عربي)(?: |$)/u.test(value) && /(?:^| )(?:بالانجليزي|انجليزي|انجلش|english)(?: |$)/u.test(value));
+  return value.split(' ').length <= 8 && asks && !/(?:^| )(?:ال)?(?:cv|سيره|سي ?في)(?: |$)/u.test(value);
 }
 // Campaign 2026-12-22 (Samar): «يعني ايه تحلل بياناتي ؟» asks what the consent means.
 export function analysisQuestion(text: string): boolean {
   const value = normalizeLoose(text);
   return value.split(' ').length <= 8 && /(?:^| )(?:تحلل|تحليل|يحلل|بتحلل|هتحلل|تحللوا)(?: |$)/u.test(value)
-    && /(?:^| )(?:يعني|ايه|ازاي|ليه|ازاى|اي)(?: |$)|[?؟]/u.test(text.trim() + ' ' + value);
+    && /(?:^| )(?:يعني|ايه|ازاي|ليه|ازاى)(?: |$)|[?؟]/u.test(text.trim() + ' ' + value) && !yesNo(text);
 }
 // «معلش فى اى رسوم هتتقدم» (campaign 2026-12-22): a short «is there a fee» question with words around it.
 const feeAsk = /^(?:(?:معلش|طب|طيب|بس|هو|هي|يعني|ممكن اعرف|عايز اعرف|سؤال) )*(?:هل )?(?:في|فيه|اي)(?: اي)? (?:رسوم|مصاريف)(?: |$)|(?:^| )(?:في|فيه) اي (?:رسوم|مصاريف)(?: |$)/u;
 export const freeServiceQuestion = (text: string) => freeQuestions.includes(exactText(text).replace(/^(?:هو|هي|هل) /u, ''))
   || exact(text, freeQuestions)
-  || (normalizeLoose(text).split(' ').length <= 8 && feeAsk.test(normalizeLoose(text)));
+  || (normalizeLoose(text).split(' ').length <= 8 && feeAsk.test(normalizeLoose(text))
+    && /[?؟]|(?:^| )(?:هل|اي)(?: |$)/u.test(normalizeLoose(text) + ' ' + text.trim())
+    && !/(?:^| )(?:التقديم|للتقديم|الوظيفه|وظيفه|الشركه|انتقالات|مواصلات)(?: |$)/u.test(normalizeLoose(text)));
 const declinesSubscription = list('مش عايز اشترك · مش عاوز اشترك · مش عايزه اشترك · مش عاوزه اشترك · مش هشترك · مش حابب اشترك');
 export const declinesPaidPlan = (text: string) => exact(text, declinesSubscription);
 const notNow = list('مش دلوقتي · هفكر · هفكر وارجعلك · مش مهتم · لا شكرا');

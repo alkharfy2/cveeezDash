@@ -923,7 +923,9 @@ async function main(): Promise<void> {
       const anything = await run(place.state, inbound('اي حاجه'), fake());
       assert.equal(text(anything), copy.ASK_JOB_FIELD_LIST); assert.equal(anything.handoff, null);
       // (نوجا, Диша): cleaning and security are outside the fields, so they get the talent referral, not the question again.
-      for (const job of ['نظافه', 'الامن']) {
+      // Bare «الامن» could be «الامن الصناعي» (in scope), so it gets the field list, not the referral (review 2026-12-22).
+      assert.equal(text(await run(place.state, inbound('الامن'), fake())), copy.ASK_JOB_FIELD_LIST);
+      for (const job of ['نظافه', 'امن بنات', 'اشراف امني']) {
         const outside = await run(place.state, inbound(job), fake());
         assert.equal(outside.handoff?.reason, 'no_track', job);
       }
@@ -978,7 +980,8 @@ async function main(): Promise<void> {
     // Campaign 2026-12-22 (dinaabdullah): «ترجم بالعربي» on the list is answered, not counted toward a handoff.
     for (const ask of ['ترجم بالعربي', 'مش بالانجليزي ياريت عربي']) {
       const tr = await run(again.state, inbound(ask), f);
-      assert.equal(text(tr), copy.JOB_TITLES_AS_POSTED); assert.equal(tr.handoff, null); assert.equal(tr.state.unknownCount, 0);
+      assert.equal(text(tr), copy.JOB_TITLES_AS_POSTED); assert.equal(tr.handoff, null);
+      assert.equal(tr.state.unknownCount, again.state.unknownCount + 1, 'repeats still count toward a human');
     }
     f.services.suggestJobs = async () => [];
     const declined = await run(empty.state, inbound('لا'), f);
@@ -998,7 +1001,7 @@ async function main(): Promise<void> {
       // Out-of-order delivery: step directly, since run() asserts arrival order.
       const reask = await step(notice.state, early, f.services); deliverTestQuestions(reask, early);
       assert.equal(text(reask), copy.CONSENT_NOTICE); assert.equal(reask.state.consent, null);
-      assert.equal(reask.state.processingNotice?.sentAtMs, sent);
+      assert.equal(reask.state.processingNotice?.firstSentAtMs, sent, 'the re-send keeps the first delivery time');
       const again = await run(reask.state, inbound('1'), f);
       assert.equal(again.state.stage, 'awaiting_cv'); assert.equal(again.handoff, null); assert.equal(again.consents.length, 1);
     }
