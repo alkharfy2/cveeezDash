@@ -266,7 +266,7 @@ export function previewMessageAr(result: PreviewResult): string {
       placeAr: raw.placeAr && previewDisplayText(raw.placeAr, displayLimits.place),
       reasonsAr: raw.reasonsAr.slice(0, 1).map(reason => previewDisplayText(reason, displayLimits.reason)) };
     text += `\n\n${i + 1}) ${[item.titleAr, item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
-    const reason = item.near ? 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
+    const reason = item.near ? item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
     if (reason) text += '\n' + reason;
   }
   for (const [i, item] of items.entries()) {

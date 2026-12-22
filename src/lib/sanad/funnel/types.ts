@@ -467,6 +467,8 @@ export interface PreviewItem {
   reasonsAr: string[];
   /** #76: a top-up item from the same track that is not an exact match (another area, role or experience). */
   near?: true;
+  /** A top-up outside their area: the text says so. */
+  elsewhere?: boolean;
   /** Exactly one item of a preview carries a contact (DECISIONS #26, W14); the others carry none. */
   contact: { kind: 'url' | 'email'; value: string } | null;
 }

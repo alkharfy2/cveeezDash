@@ -219,7 +219,7 @@ async function main() {
     // #76: no exact match in Alexandria → the nearest open job of the same track is still shown, marked near.
     const empty = await buildFreePreview(deps, { ...profile, city: { governorate: 'alexandria', metro: 'alexandria' } });
     assert.deepEqual([empty.status, empty.cacheOnly, empty.items.map(i => [i.vacancyId, i.near])], ['shown', true, [['cached_one', true]]]);
-    assert(previewMessageAr(empty).includes('قريبة من مجالك'));
+    assert(previewMessageAr(empty).includes('في محافظة تانية، لو يناسبك الانتقال'));
     const engineer = await buildFreePreview(deps, { ...profile, track: 'engineering', roleIds: ['eng_civil'] });
     assert.deepEqual([engineer.status, engineer.items], ['none', []], 'another track is never used to fill the preview');
 

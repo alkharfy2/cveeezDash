@@ -120,7 +120,9 @@ export function toExtractedProfile(raw: CvExtractionRaw, source: FactSource, pre
   }).slice(0, 40).map((fact, index) => ({ ...fact, id: `f${index + 1}` }));
   const summary = raw.summaryAr.replace(SUMMARY_YEARS, '').replace(/\s+/gu, ' ').replace(/^[\s،,;؛]+|[\s،,;؛]+$/gu, '')
     || (roleIds[0] ? ROLE_LABEL_AR[roleIds[0]] : '');
-  const duration = years !== null ? `${raw.gender === 'female' ? 'عندها' : 'عنده'} ${formatYearsAr(years)} خبرة` : '';
+  // Gender only when the CV states it: «مسؤولة سوشيال ميديا، عنده سنة خبرة» (campaign 2026-12-22).
+  const duration = years === null ? '' : raw.gender === 'female' || raw.gender === 'male'
+    ? `${raw.gender === 'female' ? 'عندها' : 'عنده'} ${formatYearsAr(years)} خبرة` : `خبرة ${formatYearsAr(years)}`;
   const suffix = duration ? `${summary ? '، ' : ''}${duration}` : '';
   const summaryAr = summary.slice(0, 200 - suffix.length).trimEnd() + suffix;
   return { ok: true, profile: {

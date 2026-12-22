@@ -1,7 +1,7 @@
 import { normalizeText } from '@/lib/funnel/arabic';
 import { judgeFreshness } from '../jobs/dates';
 import { placeMatches } from '../jobs/places';
-import { classifyRole, displayJobTitle, phraseMatcher, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority,
+import { classifyRole, displayJobTitle, isReservedPost, phraseMatcher, RARE_LANGUAGE_RE, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority,
   type SanadRoleId, type SanadTrack } from '../jobs/roles';
 import { titleSpecializations } from '../jobs/specializations';
 import type { SanadSkillId } from '../jobs/vocab';
@@ -211,11 +211,8 @@ const homeWork = phraseMatcher(['من البيت', 'من المنزل', 'عن ب
 // In the directory the title is the only reliable positive remote-work signal.
 const remoteTitle = phraseMatcher(['remote', 'remotely', 'work from home', 'wfh', 'عن بعد', 'من المنزل', 'من البيت', 'اونلاين']);
 const notRemote = phraseMatcher(['not remote', 'non remote', 'no remote', 'hybrid', 'on site', 'onsite', 'ليس عن بعد']);
-/** Working languages Sanad has no skill for: nobody here can say they have one. */
-const rareLanguage = /\b(?:greek|polish|hebrew|korean|mandarin|hindi|urdu|czech|swedish|danish|norwegian|finnish|romanian|hungarian|persian|farsi)\b/iu;
 /** Needs a pharmacy or science degree: last for someone who just said «مبيعات». */
 const medicalSales = /\b(?:medical|pharma\w*)\b|دعايه طبيه|دعاية طبية/iu;
-const reservedPost = phraseMatcher(['disability hiring', 'people with disabilities', 'ذوي الهمم', 'ذوي الاحتياجات']);
 const NOT_ENTRY: ReadonlySet<SanadRoleId> = new Set(['cs_multilingual', 'cs_team_leader', 'cs_technical_support', 'sales_manager', 'sales_medical_rep',
   'sales_key_account', 'hr_manager', 'hr_recruiter', 'hr_specialist', 'adm_project']);
 // Titles people treat as one kind of work: a data-entry seeker also wants office and reception jobs, not recruiting.
@@ -238,7 +235,7 @@ function roleFits(query: JobSearch, job: SanadMatchJob): boolean {
 /** Another working language in the title needs the customer to have offered it; English only when they ruled it out. */
 function languageFits(query: JobSearch, job: SanadMatchJob): boolean {
   const asked: SanadSkillId[] = [...new Set([...job.specializations, ...titleSpecializations(job.title)])].filter(id => id.startsWith('lang_'));
-  return !rareLanguage.test(job.title) && asked.every(id => id === 'lang_english' ? !query.arabicOnly : !!query.languages?.includes(id));
+  return !RARE_LANGUAGE_RE.test(job.title) && asked.every(id => id === 'lang_english' ? !query.arabicOnly : !!query.languages?.includes(id));
 }
 
 /** Broad replies like «محاسب» can also show related vacancies. Keep specific requests narrow. */
@@ -253,7 +250,7 @@ export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: numbe
   const found = jobs.filter(job => job.eligible && roleFits(query, job) && languageFits(query, job)
     && (query.remoteOnly ? remoteTitle(job.title) && !notRemote(job.title) && !job.place.nonEgypt
       : placeMatches(place, { ...job.place, matched: [] }))
-    && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !reservedPost(job.title)
+    && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !isReservedPost(job.title)
     && !judgeFreshness(job.earliestMs, nowMs, holidays, job.validThroughMs).expired)
     .sort((a, b) => exact(b) - exact(a) || plain(b) - plain(a) || local(b) - local(a)
       || b.earliestMs! - a.earliestMs! || a.vacancyId.localeCompare(b.vacancyId));

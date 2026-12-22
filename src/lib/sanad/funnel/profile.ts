@@ -75,8 +75,9 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
 // Previously extracted profiles may still have a rounded duration in the generated summary suffix.
 function displaySummaryAr(profile: ExtractedProfile): string {
   if (profile.years === null) return profile.summaryAr;
-  return profile.summaryAr.replace(/(عنده|عندها) (?:أقل من سنة|سنة|سنتين|\d+ (?:سنين|سنة|شهور))(?: ونص)? خبرة$/u,
-    `$1 ${formatYearsAr(profile.years)} خبرة`);
+  const years = '(?:أقل من سنة|سنة|سنتين|\\d+ (?:سنين|سنة|شهور))(?: ونص)?';
+  return profile.summaryAr.replace(new RegExp(`(عنده|عندها) ${years} خبرة$`, 'u'), `$1 ${formatYearsAr(profile.years)} خبرة`)
+    .replace(new RegExp(`، خبرة ${years}$`, 'u'), `، خبرة ${formatYearsAr(profile.years)}`);
 }
 
 /** `edited`: they corrected the card, usually because the search categories are not their own job title. */
