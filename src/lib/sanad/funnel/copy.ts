@@ -53,12 +53,12 @@ export const JOB_SEARCH_HELP = `ابعت رقم المجال واسم المحا
 export const JOB_SEARCH_DONE = 'تمام، بالتوفيق لحضرتك 🙏';
 /** Shown once, under the first question about field or city. */
 export const SEARCH_PRIVACY = '🔒 بنستخدم كلامك للبحث عن شغل ليك بس، وبيتخزّن على سيرفرات خارجية. لمسحه اكتب «امسح بياناتي».';
-export const EARLY_FILE_NOTICE = [
-  'بإرسالك الملف، إنت موافق نستخدمه للبحث عن شغل ليك بس.',
-  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية.',
-  'اكتب «موافق» لتحليل الـCV بالذكاء الاصطناعي واستلام فرص على واتساب، أو «مش موافق» لتسجيل طلب مسح بياناتك.',
-].join('\n');
 const CONSENT_CHOICES = '1️⃣ موافق   2️⃣ مش موافق';
+export const EARLY_FILE_NOTICE = [
+  'وصلني الملف ✅ موافق أحلّله بالذكاء الاصطناعي وأبعتلك أنسب الوظايف ليك على واتساب مجانًا؟',
+  'مش هفتحه قبل موافقتك. بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. للتفاصيل اكتب «خصوصية».',
+  CONSENT_CHOICES,
+].join('\n');
 export const CONSENT_NOTICE = [
   'موافق إن سند يحلّل الـCV بالذكاء الاصطناعي ويبعتلك وظايف على واتساب؟',
   'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. للتفاصيل اكتب «خصوصية».',
@@ -68,6 +68,10 @@ export const CONSENT_NOTICE = [
 /** Said right before CONSENT_NOTICE: what the yes gives. Campaign 2026-12-22: «ابعت كمّل» lost 83 of 109 at this step. */
 export const NEXT_STEP_FREE = 'عايز ترشيحات على قد خبرتك؟ الخطوة الجاية مجانية: هتكتب خبرتك في رسالة أو تبعت CV، وأختارلك الأنسب ليك.';
 export const JOB_PICK = 'اختيار حلو 👌 قبل التقديم لازم أتأكد إن الوظيفة مناسبة لخبرتك.';
+/** A voice note during the search: it is not opened before the consent (campaign 2026-12-22: three in a row got «اكتب»). */
+export const VOICE_NEEDS_CONSENT = 'وصلني الفويس 🎙️ مش بقدر أسمعه قبل موافقتك. لو موافق، ابعت 1 وبعدها ابعت الفويس تاني.';
+/** «ابعتلك الـCV؟» */
+export const SEND_CV_HERE = 'آه، ابعت الـCV هنا PDF أو صورة 🙏';
 export const SAME_SEARCH = 'دي أقرب الفرص المتاحة دلوقتي لنفس المجال والمكان 🙏 تقدر تكتب مجال أو مدينة تانية.';
 export const SEARCH_CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك 👍 لو تحب أدوّر في مجال أو مدينة تانية اكتبها، ولو غيّرت رأيك اكتب «موافق».';
 export const SEARCH_UNAVAILABLE = 'مش قادر أراجع الوظايف دلوقتي 🙏 ابعتلي «تاني» كمان شوية وهدوّرلك.';

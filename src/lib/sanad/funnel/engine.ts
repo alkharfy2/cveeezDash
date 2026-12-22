@@ -242,7 +242,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function toConsent(): void {
     const earlyFile = s.cvParts.length > 0 && !s.jobSearch?.noticeAtMs && !s.jobSearch?.infoAtMs && !entitled()
       && !erasureActive(s) && ['new', 'routing', 'job_search'].includes(s.stage);
-    if (earlyFile) s.jobSearch = { ...s.jobSearch, noticeAtMs: now };
+    if (earlyFile) s.jobSearch = { ...s.jobSearch, infoAtMs: now };
     go('consent');
     event('consent_asked'); reply(earlyFile ? copy.EARLY_FILE_NOTICE : copy.CONSENT_NOTICE);
   }
@@ -287,7 +287,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!offeredBefore) event('consent_asked');
     reply(list + '\n\n' + copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE);
   }
-  async function jobSearch(text: string, entering = false): Promise<void> {
+  async function jobSearch(input: string, entering = false): Promise<void> {
+    const agreed = entering ? null : grammar.leadingYes(input);
+    if (agreed && s.jobSearch?.offeredFor && processingReplyIsCurrent()) { s.unknownCount = 0; keepDraft(agreed.rest); await grantProcessing('موافق'); return; }
+    const text = agreed ? agreed.rest : input;
     const js = s.jobSearch ?? {}, offered = !!js.offeredFor, value = normalizeLoose(text);
     const hello = entering && state.stage === 'new' ? copy.HELLO + '\n' : '';
     const jobPost = grammar.looksLikeJobPost(text);
@@ -296,6 +299,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const pick = entering || jobPost || !js.menu ? null : menuPick(text);
     const picked = pick && (!pick.alone || !!message && questionReplyIsCurrent(js.menu, message) && !(consentOpen && pick.n <= 2)) ? pick : null;
     if (!entering && ['كمل', 'نكمل', 'عايز اكمل', 'عاوز اكمل', 'كملي', 'اكمل'].includes(value)) { toConsent(); return; }
+    if (!entering && !jobPost && grammar.offersCv(text)) { s.unknownCount = 0; reply(copy.SEND_CV_HERE); return; }
     const answer = entering || jobPost || picked ? null : grammar.yesNo(text);
     if (answer === 'yes') {
       s.unknownCount = 0;
@@ -374,7 +378,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (next.field && excluded.includes(next.field.track)) delete next.field;
     if (choices.languages) { next.languages = [...new Set([...js.languages ?? [], ...choices.languages])]; delete next.arabicOnly; }
     if (choices.arabicOnly) next.arabicOnly = true;
-    if (fromHome) next.remoteOnly = true; else if (onSite) { delete next.remoteOnly; delete next.remoteNone; }
+    if (fromHome) next.remoteOnly = true;
+    else if (onSite) { delete next.remoteOnly; delete next.remoteNone; if (!next.field && next.place) next.any = true; }
     const lead = hello + (beginner && js.field ? copy.BEGINNER_OK + '\n' : '');
     // Asked once, together with the city when that is missing too.
     const askKind = next.field?.track === 'engineering' && !next.field.roleId && !js.kindAsked;
@@ -1679,11 +1684,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         const part = acceptFile(m); if (!part) break;
         queueFile(part); toConsent();
       } else if (m.kind === 'text') await jobSearch(m.text);
-      else reply(copy.WRITE_PLEASE + '\n' + stagePrompt());
+      else if (m.kind === 'voice' && !s.synthetic) {
+        s.unknownCount = 0; if (!s.jobSearch?.offeredFor) go('consent');
+        event('consent_asked'); reply(copy.VOICE_NEEDS_CONSENT + '\n\n' + copy.CONSENT_NOTICE);
+      } else reply(copy.WRITE_PLEASE + '\n' + stagePrompt());
       break;
     }
     case 'consent': {
-      const decision = m.kind === 'text' ? grammar.yesNo(m.text) : null;
+      const agreed = m.kind === 'text' ? grammar.leadingYes(m.text) : null;
+      if (agreed) keepDraft(agreed.rest);
+      const decision = agreed ? 'yes' : m.kind === 'text' ? grammar.yesNo(m.text) : null;
       if (decision !== null && !processingReplyIsCurrent()) toConsent();
       else if (decision === 'yes') await grantProcessing(m.text);
       else if (decision === 'no') {

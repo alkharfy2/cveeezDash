@@ -74,10 +74,12 @@ for (const text of ['امن بنات', 'سائق رخصة تانية', 'نظاف
 for (const text of ['انا حاصله ع معهد فني تجاري', 'معايا دبلوم فني', 'بدور على شغل', 'مبيعات في القاهرة', 'امن معلومات'].slice(0, 4)) assert.ok(!outsideCurrentFields(text), text);
 // Exclusions: they asked for anything but these and got exactly these.
 assert.deepEqual(searchChoices('محتاجة شغل اون لاين غير التسويق والمبيعات'), { excluded: ['marketing', 'sales'] });
+assert.deepEqual(searchChoices('انا عايز شغل بره مجال المبيعات').excluded, ['sales']);
+assert.equal(gov('بولاق دكرور'), 'giza'); assert.equal(track('رد علي العملاء'), 'customer_service');
 assert.deepEqual(searchChoices('مبيعات لا').excluded, ['sales']); assert.equal(track('مبيعات لا'), null);
 assert.equal(track('اشتغلت كذا حاجة غير المحاماه سكرتارية واستقبال'), 'hr_admin');
 for (const [text, want] of [['محلات ملابس', 'sales'], ['بعرف ابيع كويس', 'sales'], ['شغل محل في الجيزة', 'sales']] as const) assert.equal(track(text), want, text);
-for (const text of ['مجال النجاره من المكن', 'فني او مهني او تركيبات', 'كنت بشتغل مشرفه في مدارس انترناشيونال', 'بدور على شغل بالسيارة']) assert.ok(outsideCurrentFields(text), text);
+for (const text of ['شيف جزار اسماك', 'يدور علي شغل بوفيه', 'مشرف قسم مخبوزات في القاهره', 'في ملابس الجاهزه', 'انا اشراف هوس في مستشفي خاص', 'فني صيانه تكييفات', 'مجال النجاره من المكن', 'فني او مهني او تركيبات', 'كنت بشتغل مشرفه في مدارس انترناشيونال', 'بدور على شغل بالسيارة']) assert.ok(outsideCurrentFields(text), text);
 for (const text of ['ممكن خدمه عملاء بس عربي فقط', 'كول سنتر عربي', 'انا مش بفهم انجليزي عايزه حاجه بالعربي', 'خدمة عملاء عربي من البيت']) assert.ok(arabicOnly(text), text);
 for (const text of ['بجيد العربي والانجليزي', 'والإنجليزية متوسطه']) assert.ok(!arabicOnly(text), text);
 for (const text of ['اي حاجه', 'اوافق ع اي', 'بدور على شغل في اي مجال']) assert.ok(anyWork(text), text);

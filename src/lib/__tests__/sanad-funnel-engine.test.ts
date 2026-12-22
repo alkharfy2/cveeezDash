@@ -889,8 +889,11 @@ async function main(): Promise<void> {
     const early = await run(initial, inbound('بدور على شغل', type, upload), f);
     assert.equal(text(early), copy.EARLY_FILE_NOTICE);
     assert.equal(early.state.consent, null); assert.equal(early.state.processingNotice?.version, 'consent-v3-file');
+    // A no deletes the unopened file and keeps the lead; it is not an erasure request (campaign 2026-12-22).
     const objection = await run(early.state, inbound('مش موافق'), f);
-    assert.ok(objection.erase); assert.deepEqual(objection.purgeFileIds, [upload.fileId]); noAi(f);
+    assert.ok(!objection.erase); assert.equal(objection.state.stage, 'refused'); assert.equal(text(objection), copy.CONSENT_REFUSED);
+    assert.deepEqual(objection.purgeFileIds, [upload.fileId]); noAi(f);
+    assert.equal((await run(early.state, inbound('1'), f)).state.consent?.version, 'consent-v3-file');
   }
   {
     const f = fake(); const pdf = file('pdf');
@@ -960,6 +963,15 @@ async function main(): Promise<void> {
     assert.equal(text(more), copy.LIST_DETAILS + '\n\n' + copy.CONSENT_REASK);
     assert.equal(text(await run(more.state, inbound('تمام شكرا'), f)), copy.CHAT_COURTESY + '\n\n' + copy.CONSENT_REASK);
     assert.equal((await run(more.state, inbound('1موافق'), f)).state.consent?.version, CONSENT_NOTICE_VERSION);
+    const withMore = await run(list.state, inbound('موافق\nشؤون القانونيه والاداريه'), f);
+    assert.equal(withMore.state.consent?.version, CONSENT_NOTICE_VERSION); assert.ok(withMore.state.cvDraft?.includes('والاداريه'));
+    const offers = await run(list.state, inbound('ابعتلك ال سي في'), f);
+    assert.equal(text(offers), copy.SEND_CV_HERE); assert.equal(offers.handoff, null);
+    const spoken = await run((await run(initial, inbound('بدوّر على شغل'), f)).state, inbound('', 'voice', file('voice')), f);
+    assert.equal(spoken.state.stage, 'consent'); assert.equal(text(spoken), copy.VOICE_NEEDS_CONSENT + '\n\n' + copy.CONSENT_NOTICE);
+    assert.equal((await run(spoken.state, inbound('1'), f)).state.stage, 'awaiting_cv');
+    const anyHome = await run(initial, inbound('بدور على شغل من البيت'), f);
+    assert.equal((await run(anyHome.state, inbound('انا من المنصوره'), f)).state.jobSearch?.any, true, 'home work, then only a city: any job there');
     const home = await run(initial, inbound('بدور على شغل خدمة عملاء من البيت'), f);
     assert.equal(home.state.jobSearch?.remoteOnly, true);
     assert.equal((await run(home.state, inbound('اسكندريه'), f)).state.jobSearch?.remoteOnly, undefined, 'a city after the home list asks for jobs there');

@@ -389,7 +389,7 @@ const yes = list('موافق · موافقه · اوافق · انا موافق 
   // Owner 1-أ (Dec 21): Egyptian everyday yes-words answer a yes/no question («ماشي» was refused twice in a live test).
   + ' · ماشي · اوك · اوكي · اوكيه · تمام · تمام كده · تمام كدا · صح · صح كده · صح كدا · ماشي موافق · اوك موافق · تمام يا باشا · ماشي يا باشا'
   + ' · خلاص موافق · يلا · يلا بينا · اكيد · طبعا');
-const no = list('2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق · مش موافق 2 · مش موفق');
+const no = list('2 · خلاص مش موافق · لا مش موافق · انا مش موافق · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق · مش موافق 2 · مش موفق');
 /** «1موافق», «2عدل»: the choice number typed against its label. */
 const unglued = (text: string): string => text.replace(/^(\s*[12١٢۱۲])(?=\p{L})/u, '$1 ');
 export function yesNo(input: string): 'yes' | 'no' | null {
@@ -397,6 +397,17 @@ export function yesNo(input: string): 'yes' | 'no' | null {
   if (negativeMarker.test(text)) return null;
   return approvalCore(text) !== null && exact(text, yes) ? 'yes' : exact(text, no) ? 'no' : null;
 }
+/** «موافق» on the first line, then more about the work: the yes counts and the rest is kept (campaign 2026-12-22). */
+export function leadingYes(text: string): { rest: string } | null {
+  const [first, ...more] = text.trim().split(/\n+/u), rest = more.join('\n').trim();
+  return rest && yesNo(first) === 'yes' && yesNo(text) === null && !/[?؟]/u.test(rest) ? { rest } : null;
+}
+/** «ابعتلك ال سي في»: they offer their CV; they do not ask us to write one. */
+export const offersCv = (text: string): boolean => {
+  const value = normalizeLoose(text);
+  return value.split(' ').length <= 8 && /(?:^| )(?:ابعتلك|ابعتلكم|ابعتلكوا|هبعتلك|ابعت لك|ابعته|ابعتها|هبعت|ممكن ابعت|ابعت)(?: |$)/u.test(value)
+    && /(?:^| )(?:ال)?(?:cv|سيفي|سي في|سيره|سيره ذاتيه|سيرتي)(?: |$)/u.test(value) && !/(?:^| )(?:ابعتلي|ابعتولي|ابعتهولي)(?: |$)/u.test(value);
+};
 const confirm = list('1 · صح · صحيح · مظبوط · مضبوط · تمام · تمام كده · كله صح · صح كده · ايوه · ايوا · اه · نعم · yes · ok · okay · اوك');
 const edit = list('2 · عدل · تعديل · عايز اعدل · لا · لاء · لأ · غلط · مش صح · no');
 /** The card's own numbered labels only (audit Dec 21: other questions' labels such as «1 فوراً» never confirm). */

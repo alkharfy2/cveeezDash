@@ -74,7 +74,7 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
   [['6 اكتوبر', 'مدينه 6 اكتوبر', 'السادس من اكتوبر', 'مدينه اكتوبر', '6th of october', '6 october', 'october city', 'sixth of october'], 'giza', GC],
   [['الشيخ زايد', 'sheikh zayed', 'el sheikh zayed'], 'giza', GC],
   [['القريه الذكيه', 'smart village'], 'giza', GC],
-  [['الدقي', 'dokki', 'حي المهندسين', 'المهندسين الجيزه', 'mohandessin', 'mohandeseen', 'الهرم', 'haram', 'العمرانيه', 'امبابه', 'imbaba', 'حدائق الاهرام', 'الوراق', 'بولاق الدكرور', 'ابو رواش', 'abu rawash'], 'giza', GC],
+  [['الدقي', 'dokki', 'حي المهندسين', 'المهندسين الجيزه', 'mohandessin', 'mohandeseen', 'الهرم', 'haram', 'العمرانيه', 'امبابه', 'imbaba', 'حدائق الاهرام', 'الوراق', 'بولاق الدكرور', 'بولاق دكرور', 'بولاق الدكرور جيزه', 'ابو رواش', 'abu rawash'], 'giza', GC],
   // Qalyubia — only its Greater-Cairo edge is in the metro
   [['العبور', 'مدينه العبور', 'obour', 'el obour', 'شبرا الخيمه', 'shubra el kheima', 'الخانكه', 'قليوب'], 'qalyubia', GC],
   [['بنها', 'benha'], 'qalyubia', null],
