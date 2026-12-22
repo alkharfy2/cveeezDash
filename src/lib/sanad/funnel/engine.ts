@@ -96,7 +96,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       if (r.text === copy.CONSENT_NOTICE || r.text === copy.CONSENT_DETAILS || r.text === copy.EARLY_FILE_NOTICE) {
         const version = r.text === copy.EARLY_FILE_NOTICE ? CONSENT_NOTICE_VERSION + '-file' : CONSENT_NOTICE_VERSION;
-        s.processingNotice = { ...question, version };
+        // Campaign 2026-12-21 (عمرو ادريس): «كمل» then «موافق»/«1» typed fast. Each early answer re-sent the notice and
+        // the re-send replaced the already-delivered one, so every later answer was «before the notice» again: four
+        // notices, then a handoff. A re-send of the same notice keeps when the first one was delivered, so a reply after
+        // it still counts, and keeps the earlier refs, so a quote of any delivered copy counts too.
+        const delivered = s.processingNotice;
+        const first = delivered?.version === version ? delivered.firstSentAtMs ?? delivered.sentAtMs : undefined;
+        s.processingNotice = first == null ? { ...question, version } : { ...question, version, firstSentAtMs: first,
+          priorRefs: [...(delivered?.priorRefs ?? []), ...(delivered?.messageRef ? [delivered.messageRef] : [])].slice(-5) };
       }
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = question;
       if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
@@ -240,7 +247,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (!choices.field && !choices.place) {
       if (entering) reply(stagePrompt());
-      else await unknown(!s.jobSearch ? copy.JOB_SEARCH_HELP : stagePrompt());
+      else if (offered && grammar.translationRequest(text)) await unknown(copy.JOB_TITLES_AS_POSTED);
+      else await unknown(!s.jobSearch ? copy.JOB_SEARCH_HELP
+        : !offered && s.jobSearch.place && !s.jobSearch.field ? copy.ASK_JOB_FIELD_LIST : stagePrompt());
       return;
     }
     const { field, place } = { ...s.jobSearch, ...choices };
@@ -250,7 +259,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(prefix + stagePrompt()); return;
     }
     const items = await service('suggestJobs', () => services.suggestJobs?.({ field, place }) ?? null, null);
-    s.jobSearch = { offeredFor: field.track, noticeAtMs };
+    // Keep what they asked for, so «طيب في القاهرة» after the list searches again with the same field (campaign 2026-12-22).
+    s.jobSearch = { field, place, offeredFor: field.track, noticeAtMs };
     reply(prefix + copy.jobSuggestionsAr(items));
   }
   function usedPreview(): void {
@@ -1104,6 +1114,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (shortCommand && grammar.privacyRequest(text, s.stage === 'consent')) {
       return say(s.stage === 'consent' ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS);
+    }
+    if (shortCommand && (s.stage === 'consent' || s.stage === 'refused') && grammar.analysisQuestion(text)) {
+      return say(s.stage === 'consent' ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS + '\n\n' + copy.REFUSED_HINT);
     }
     if (shortCommand && s.stage === 'consent' && grammar.consentClarification(text)) {
       // Canned help/how questions never escalate (audit I5); other «explain» wording counts toward a human.

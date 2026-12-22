@@ -8,8 +8,10 @@ import type { FunnelState, InboundMessage, QuestionDispatch } from './types';
 export function questionReplyIsCurrent(question: QuestionDispatch | null | undefined,
   message: Pick<InboundMessage, 'atMs' | 'quotedRef'>, legacy = false): boolean {
   if (question === undefined && legacy) return !message.quotedRef;
-  return question?.sentAtMs != null && message.atMs > question.sentAtMs
-    && (!message.quotedRef || message.quotedRef === question.messageRef || message.quotedRef === question.reminderRef);
+  const since = question?.firstSentAtMs ?? question?.sentAtMs;
+  return since != null && message.atMs > since
+    && (!message.quotedRef || message.quotedRef === question?.messageRef || message.quotedRef === question?.reminderRef
+      || (question?.priorRefs ?? []).includes(message.quotedRef));
 }
 
 type DispatchPatch = Partial<Record<'state.processingNotice' | 'state.cardQuestion' | 'state.onboarding.question'

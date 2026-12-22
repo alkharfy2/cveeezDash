@@ -13,6 +13,10 @@ export const WRITE_PLEASE = 'ممكن تكتبلي ردّك هنا؟ 🙏';
 export const ASK_JOB_SEARCH = 'ممكن أعرف مجال حضرتك ومن أنهي مدينة؟ 😊\nهدوّرلك على أقرب ٣ فرص مناسبة ليك.';
 export const ASK_JOB_PLACE = 'بتدوّر على شغل في أنهي مدينة أو محافظة؟';
 export const ASK_JOB_FIELD = 'بتدوّر على شغل في مجال إيه؟ زي المحاسبة أو المبيعات.';
+// Campaign 2026-12-22 (ام مكه): «اي حاجه» / an unclear answer gets the fields, not the same question again.
+export const ASK_JOB_FIELD_LIST = 'سند بيدوّر دلوقتي في المجالات دي: المحاسبة، المبيعات، خدمة العملاء والكول سنتر، السكرتارية والإدارة، الموارد البشرية، التسويق، البرمجة والـIT، الهندسة، المشتريات والمخازن.\nاكتبلي أقرب مجال ليك.';
+// Campaign 2026-12-22 (dinaabdullah, Samar): the list is in English because companies post it that way.
+export const JOB_TITLES_AS_POSTED = 'أسماء الوظايف مكتوبة زي ما الشركات نزلتها 🙏\nلو تحب أراجع خبرتك وأدوّرلك على فرص أدق، ابعت «كمّل»، وكل وظيفة هتوصلك ومعاها سبب مناسبتها ليك بالعربي.';
 export const JOB_SEARCH_HELP = 'اكتبلي المجال والمدينة في رسالة، زي «محاسب من الجيزة».';
 export const JOB_SEARCH_CONTINUE = 'تحب أراجع خبرتك وأدوّرلك على فرص أدق؟ ابعت «كمّل».';
 export const JOB_SEARCH_DONE = 'تمام، بالتوفيق لحضرتك 🙏';
@@ -70,7 +74,8 @@ export const FILE_UNSUPPORTED = 'ممكن تبعت الـCV بصيغة PDF أو 
 export const SYNTHETIC_FIXTURES_ONLY = 'في المحادثة الوهمية ابعت السيرة من الأزرار الجاهزة بس 🙏';
 export const IMAGE_TOO_BIG = 'الصورة أكبر من ٥ ميجا. ممكن تبعتها بحجم أصغر؟';
 export const REFUSED_HINT = 'لو حابب نكمل ابعت «موافق»';
-export const VOICE_FORMAT = 'ابعت تسجيل صوتي من واتساب أو اكتب خبرتك هنا.';
+// Campaign 2026-12-21: a customer whose audio we can't read sent it twice and got the same line twice. Point to text.
+export const VOICE_FORMAT = 'التسجيل ده مش بيفتح عندي 🙏 ممكن تكتب خبرتك في رسالة؟ شغلك وسنين خبرتك ومدينتك.';
 export const VOICE_TOO_LONG = 'ممكن تختصر التسجيل لدقيقتين أو تكتب خبرتك هنا؟';
 export const VOICE_FAILED = 'الصوت مش واضح عندي. ممكن تكتبلي الكلام هنا؟';
 export const NOT_CV = 'مش لاقي بيانات الشغل في الملف. ابعت الـCV أو اكتب خبرتك هنا.';

@@ -111,7 +111,9 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   const near = exact.length >= 3 ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
     .map((job) => matchJob(profile, job, { nowMs, policy, holidays }))
     .filter((r) => checkOf(r, 'job_open')?.status === 'pass'
-      && !['location_abroad', 'location_conflict'].includes(checkOf(r, 'location')?.code ?? ''))
+      && !['location_abroad', 'location_conflict'].includes(checkOf(r, 'location')?.code ?? '')
+      // Campaign 2026-12-21: never top up with a sentence-as-title or an internship for an experienced customer.
+      && checkOf(r, 'title')?.status !== 'fail' && checkOf(r, 'seniority')?.status !== 'fail')
     .sort((a, b) => Number(checkOf(b, 'role')?.status === 'pass') - Number(checkOf(a, 'role')?.status === 'pass')
       || a.requirements.checks.filter((c) => c.status === 'fail').length - b.requirements.checks.filter((c) => c.status === 'fail').length
       || Number(b.freshness.fresh) - Number(a.freshness.fresh)

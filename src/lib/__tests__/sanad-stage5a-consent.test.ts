@@ -81,3 +81,16 @@ async function main() {
   console.log('PASS stage5a consent: early/double taps, wrong quotes, legacy once, processing proof and simulator commit');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });
+
+// Review 2026-12-22: a re-sent notice keeps the first delivery time and accepts a quote of any delivered copy.
+{
+  const current = questionReplyIsCurrent;
+  const resent = { atMs: 50, inboundId: 'i2', sentAtMs: 200, messageRef: 'ref2', firstSentAtMs: 100, priorRefs: ['ref1'] };
+  assert.equal(current(resent, { atMs: 150 }), true, 'after the first copy, before the second');
+  assert.equal(current(resent, { atMs: 90 }), false, 'before any copy');
+  assert.equal(current(resent, { atMs: 250, quotedRef: 'ref1' }), true, 'quote of the first copy');
+  assert.equal(current(resent, { atMs: 250, quotedRef: 'ref2' }), true, 'quote of the second copy');
+  assert.equal(current(resent, { atMs: 250, quotedRef: 'other' }), false, 'quote of another message');
+  const pending = { atMs: 50, inboundId: 'i2', firstSentAtMs: 100, priorRefs: ['ref1'] };
+  assert.equal(current(pending, { atMs: 150 }), true, 'the second copy not sent yet');
+}

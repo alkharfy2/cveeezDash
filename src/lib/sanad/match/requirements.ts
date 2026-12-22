@@ -6,6 +6,7 @@ import { normalizeCompany, normalizeKeyText } from '../jobs/fingerprint';
 import { HIRING_CLIENT, hostOf } from '../jobs/normalize';
 import { placeMatches } from '../jobs/places';
 import { SANAD_CERTIFICATE_IDS } from '../jobs/vocab';
+import { titleSeniority } from '../jobs/roles';
 import type { MatchPolicy } from './policy';
 import type { Question, RequirementCheck, RequirementsResult, SanadMatchJob, SanadMatchProfile } from './types';
 import { hasSpecializations } from '../jobs/specializations';
@@ -43,6 +44,36 @@ function employerMatches(a: string, b: string): boolean {
     && ` ${long} `.includes(` ${short} `);
 }
 
+const INTERN_TITLE_RE = / (?:intern|interns|internship|trainee|trainees|traineeship|متدرب|متدربه|تحت التدريب) /u;
+const titleWords = (title: string) => ` ${normalizeText(title).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim()} `;
+/** A plain internship: an intern word, and nothing in the title, band or minimum years says the role is senior. */
+export function isInternshipFor(title: string, seniority: string, minYears: number | null | undefined): boolean {
+  return INTERN_TITLE_RE.test(titleWords(title)) && titleSeniority(title) !== 'senior'
+    && seniority !== 'mid_3_5' && seniority !== 'senior_5_plus' && !(minYears != null && minYears >= 3);
+}
+// Workplace only, never a market or a brand: a title SEGMENT (after - | , ( or /) made only of place words.
+// «Account Executive-Miami/South Florida» → abroad; «Florida Blue Account», «Chicago Chicken Maadi» → not.
+const ABROAD_PLACES = new Set(['miami', 'florida', 'toronto', 'vancouver', 'berlin', 'munich', 'amsterdam', 'chicago', 'texas',
+  'new', 'york', 'los', 'angeles', 'california', 'london', 'usa']);
+const ABROAD_ANCHORS = new Set(['miami', 'florida', 'toronto', 'vancouver', 'berlin', 'munich', 'amsterdam', 'chicago', 'texas', 'york', 'angeles', 'california', 'london']);
+const PLACE_FILLERS = new Set(['south', 'north', 'east', 'west', 'central', 'greater', 'area', 'us', 'fl', 'ny', 'ca', 'tx', 'onsite', 'on', 'site', 'hybrid', 'remote']);
+export function titleNamesAbroad(title: string): boolean {
+  const segments = title.toLowerCase().split(/[-–—|,(/)]+/u).slice(1);
+  return segments.some((segment) => {
+    const words = segment.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+    return words.some((w) => ABROAD_ANCHORS.has(w)) && words.every((w) => ABROAD_PLACES.has(w) || PLACE_FILLERS.has(w));
+  });
+}
+// A body sentence in the title field: opens like a sentence. «Looking for»/«Join our» only with sentence shape.
+const SENTENCE_START_RE = /^[^\p{L}\p{N}]*(?:we(?:\s*['’]\s*|\s+a)re |are you |mastery of |proficiency in )/iu;
+const WEAK_START_RE = /^[^\p{L}\p{N}]*(?:looking for |join our |join us )/iu;
+const SENTENCE_SHAPE_RE = /(?: to join | our (?:growing |amazing |dynamic )?team|\.\s*$)/iu;
+/** A sentence from the post body carried into the title field by a source. */
+export function titleIsSentence(title: string): boolean {
+  const t = `${title.trim()} `;
+  return SENTENCE_START_RE.test(t) || (WEAK_START_RE.test(t) && SENTENCE_SHAPE_RE.test(` ${t}`));
+}
+
 export function evaluateRequirements(
   profile: SanadMatchProfile, job: SanadMatchJob, { nowMs, policy, holidays }: MatchContext,
 ): RequirementsResult {
@@ -68,7 +99,9 @@ export function evaluateRequirements(
     add('specialization', matched ? 'pass' : 'fail', matched ? 'specialization_match' : 'specialization_missing');
   }
 
-  if (job.place.nonEgypt) add('location', 'fail', 'location_abroad');
+  // Campaign 2026-12-21: «Account Executive-Miami/South Florida» was stored with the source's Egyptian city and shown
+  // to an Alexandria customer. A foreign workplace named in the title wins over the source's location.
+  if (job.place.nonEgypt || titleNamesAbroad(job.title)) add('location', 'fail', 'location_abroad');
   else if (job.place.conflict) add('location', 'fail', 'location_conflict');
   else if (job.place.governorate === null && job.place.metro === null) add('location', 'unknown', 'location_unknown');
   else if (profile.city.governorate === null && profile.city.metro === null) {
@@ -77,6 +110,14 @@ export function evaluateRequirements(
     add('location', 'pass', job.place.governorate !== null && job.place.governorate === profile.city.governorate
       ? 'same_governorate' : 'same_metro');
   } else add('location', 'fail', 'other_area');
+
+  // Campaign 2026-12-21 (preview quality): a body sentence stored as the title («We're looking for a creative…»,
+  // «Mastery of professional graphic design…») is not a usable vacancy title; a plain internship is never offered to
+  // someone with five or more years («Administrative Assistant Intern» shown to 17–20-year candidates).
+  if (titleIsSentence(job.title)) add('title', 'fail', 'title_is_sentence');
+  if (profile.years !== null && profile.years >= 5 && isInternshipFor(job.title, job.seniority, req?.minYears)) {
+    add('seniority', 'fail', 'internship_for_experienced');
+  }
 
   if (req !== null) {
     if (req.conflicts.includes('residency')) add('residency', 'unknown', 'conflicting_requirement');

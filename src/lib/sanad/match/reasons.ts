@@ -112,6 +112,8 @@ export function exclusionReasonAr(check: RequirementCheck, job: SanadMatchJob): 
     case 'specialization_missing': return `طالبين ${job.specializations.map((id) => SKILL_LABEL[id]).join(' أو ')}`;
     case 'location_abroad': return 'الشغل برّه مصر';
     case 'location_conflict': return 'مكان الشغل مش واضح';
+    case 'title_is_sentence': return 'عنوان الإعلان مش واضح';
+    case 'internship_for_experienced': return 'تدريب لحديثي التخرج';
     case 'other_area': return 'الشغل بعيد عن منطقتك';
     case 'residency_mismatch': {
       const residency = req?.residency;

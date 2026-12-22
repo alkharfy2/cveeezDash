@@ -53,6 +53,11 @@ const failures: { code: string; id: string; p?: SanadMatchProfile; j: SanadMatch
   { code: 'role_unclassified', id: 'role', j: job({ roleId: null, track: null }) },
   { code: 'role_mismatch', id: 'role', j: job({ roleId: 'eng_civil', track: 'engineering' }) },
   { code: 'location_abroad', id: 'location', j: job({ place: { ...job().place, nonEgypt: true } }) },
+  { code: 'location_abroad', id: 'location', j: job({ title: 'Account Executive-Miami/South Florida' }) },
+  { code: 'title_is_sentence', id: 'title', j: job({ title: "We're looking for a creative and proactive Content Creator to join our team" }) },
+  { code: 'title_is_sentence', id: 'title', j: job({ title: 'Mastery of professional graphic design and video editing tools.' }) },
+  { code: 'internship_for_experienced', id: 'seniority', p: profile({ years: 17 }), j: job({ title: 'Administrative Assistant Intern', seniority: 'unspecified', requirements: requirements({ minYears: null, maxYears: null }) }) },
+  { code: 'internship_for_experienced', id: 'seniority', p: profile({ years: 17 }), j: job({ title: 'سكرتيرة متدربة', seniority: 'fresh_grad', requirements: requirements({ minYears: null, maxYears: null }) }) },
   { code: 'location_conflict', id: 'location', j: job({ place: { ...job().place, conflict: true } }) },
   { code: 'other_area', id: 'location', j: job({ place: { ...job().place, governorate: 'alexandria', metro: 'alexandria' } }) },
   { code: 'residency_mismatch', id: 'residency', j: job({ requirements: requirements({ residency: { governorate: 'giza', metro: 'greater_cairo', text: 'الجيزة' } }) }) },
@@ -157,6 +162,19 @@ async function main(): Promise<void> {
   assert.equal(check(profile(), job({ validThroughMs: nowMs + DAY }), 'job_open').code, 'open');
   assert.equal(matchJob(profile(), job({ validThroughMs: nowMs - 1 }), { nowMs, policy: DEFAULT_MATCH_POLICY }).freshness.expired, true,
     'reservation and delivery (ledger stillMatches) read the same freshness');
+  // Campaign 2026-12-21 title guards must not drop real Egyptian vacancies.
+  for (const title of ['Internship Program Supervisor', 'مشرف متدربين', 'English Customer Service – Florida Blue Account – Smart Village',
+    'Cashier – Chicago Chicken Maadi', 'New York Life Insurance Sales – Nasr City', 'Looking for Senior Accountant – Nasr City',
+    'شركة كبرى looking for Senior Accountant', 'مطلوب محاسب عام - Join our team as Accountant',
+    'مطلوب محاسب عام خبرة من 3 إلى 5 سنوات للعمل في شركة مقاولات بمدينة نصر القاهرة بمرتب مجزي',
+    'Senior Accountant - Nasr City - Cairo | Full Time | 5-7 Years | Hybrid | Contracting Company']) {
+    const r = evaluateRequirements(profile({ years: 8 }), job({ title }), ctx);
+    for (const id of ['title', 'seniority']) assert.equal(r.checks.find((c) => c.id === id), undefined, `${id}: ${title}`);
+    assert.notEqual(r.checks.find((c) => c.id === 'location')?.code, 'location_abroad', title);
+  }
+  // A senior band or minimum keeps a trainee-titled role open to an experienced customer.
+  assert.equal(evaluateRequirements(profile({ years: 8 }), job({ title: 'Trainee Development Lead', seniority: 'unspecified',
+    requirements: requirements({ minYears: 5, maxYears: null }) }), ctx).checks.find((c) => c.id === 'seniority'), undefined);
   console.log('✓ all 17 fail codes block matching and have Arabic exclusion reasons');
 
   const unknowns: { id: string; code: string; key?: string; p?: SanadMatchProfile; j: SanadMatchJob }[] = [

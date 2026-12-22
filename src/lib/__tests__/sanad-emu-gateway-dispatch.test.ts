@@ -435,6 +435,10 @@ async function main() {
     item = await seed(); const deniedSibling = await second(item); slot = { allowed: false, reason: 'sanad_reply_cap_reached_300/300' };
     before = sendCount; await item.run(); assert.equal((await item.data()).status, 'denied'); assert.equal(sendCount, before);
     assert.equal((await item.gateway.get()).data()!.sanad.reason, 'send_denied');
+    // Campaign 2026-12-22: the capped chat is escalated with a pinned note, so the team sees the waiting customer.
+    assert.equal((await item.gateway.get()).data()!.escalated, true);
+    assert.equal((await item.gateway.get()).data()!.escalationReason, 'sanad:reply_cap');
+    assert.equal((await item.gateway.collection('notes').get()).docs.filter(d => d.id.startsWith('sanad_cap_')).length, 1);
     assert.equal((await deniedSibling.get()).data()!.status, 'cancelled'); slot = { allowed: true, reason: 'ok' };
     // (10) Definite 4xx versus ambiguous transport rejection; neither is resent.
     for (const [error, status] of [[Object.assign(new Error('sendText failed: HTTP 422 invalid'), { status: 422 }), 'failed'],
