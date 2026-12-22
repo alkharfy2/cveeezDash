@@ -73,7 +73,7 @@ const words = (text: string) => normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, 
 export const outsideCurrentFields = (text: string): boolean => {
   const work = words(text).replace(/(^| )(معهد|دبلوم|ثانوي|موهل|تعليم|بكالوريوس) (?:فني|فنيه|صنايع|صناعي)(?= |$)/gu, '$1$2');
   // «عامل» alone is a job; «عامل ايه» is a greeting.
-  return deliveryWork(work) || otherOccupations(work) || /^(?:(?:انا|شغل|عايز شغل|بدور علي شغل) )?عامل(?:ه)?$/u.test(work);
+  return deliveryWork(work) || otherOccupations(work) || /^(?:(?:انا|شغل|عايز شغل|عايزه شغل|عاوز شغل|بدور علي شغل) )?عامل(?:ه)?(?: (?:في|ف) .+)?$/u.test(work);
 };
 
 /** The served field a short phrase names, or undefined. */
@@ -174,6 +174,8 @@ export const starter = (text: string): boolean => newStarter(text);
 export const experienceDetail = (text: string): boolean => /(?:^| )(?:و|ب)?(?:خبره|خبرتي|خبراتي|سنين|سنه|سنوات|سنتين|شهور|اشتغلت|بشتغل|شغال|شغاله|كنت|خريج|خريجه|بكالوريوس|ليسانس|دبلوم|موهل|موهلي|جامعه|كليه|معهد|كورس|كورسات|بعرف|بجيد|excel|word|السن|سني|متزوج|متزوجه|اعزب|مرتب|راتب|ساعات|مسائي|مسائيه|صباحي|بارت|experience|years?|graduate|bachelor)(?: |$)|\p{N}(?:سنه|سنين|سنوات|س)(?: |$)/u.test(` ${words(text)} `);
 /** «الخبره 10 سنين», «لا خبره 10»: only their years, nothing else. */
 export function statedYears(text: string): number | null {
+  // «خبرتي ١٠ سنين؟» asks and «… ❌» refuses: neither states it.
+  if (/[?؟❌✖✗]/u.test(text)) return null;
   const t = words(text);
   const years = Number((/^(?:لا )?(?:انا )?(?:(?:عدد )?سنين )?(?:ال)?(?:خبره|خبرتي)(?: (?:هي|بس|حوالي))? (\d{1,2}) ?(?:سنين|سنه|سنوات|عام)?(?: بس)?$/u.exec(t)
     ?? /^(?:لا )?(?:انا )?(?:عندي )?(\d{1,2}) ?(?:سنين|سنه|سنوات) (?:خبره|خبره بس)$/u.exec(t))?.[1] ?? NaN);
@@ -218,7 +220,7 @@ const homeWork = phraseMatcher(['من البيت', 'من المنزل', 'عن ب
 
 // In the directory the title is the only reliable positive remote-work signal.
 const remoteTitle = phraseMatcher(['remote', 'remotely', 'work from home', 'wfh', 'عن بعد', 'من المنزل', 'من البيت', 'اونلاين']);
-const notRemote = phraseMatcher(['not remote', 'non remote', 'no remote', 'hybrid', 'on site', 'onsite', 'ليس عن بعد']);
+const notRemote = phraseMatcher(['not remote', 'non remote', 'no remote', 'hybrid', 'on site', 'onsite', 'ليس عن بعد', 'مش عن بعد', 'مش من البيت', 'مش من المنزل', 'مش اونلاين', 'غير متاح عن بعد']);
 export const isRemoteTitle = (title: string): boolean => remoteTitle(title) && !notRemote(title);
 /** Needs a pharmacy or science degree: last for someone who just said «مبيعات». */
 const medicalSales = /\b(?:medical|pharma\w*)\b|دعايه طبيه|دعاية طبية/iu;

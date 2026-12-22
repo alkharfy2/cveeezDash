@@ -31,7 +31,7 @@ for (const [title, expected] of [
   ['Accountant', []],
 ] as const) assert.deepEqual(titleSpecializations(title), expected, title);
 for (const [title, asks] of [['Customer service B1+/B2 Grads', true], ['English Customer Service Agent', true], ['B2B Sales Executive', false], ['Telesales Agent', false],
-  ['Accountant - English is a plus', false]] as const) assert.equal(titleAsksEnglish(title), asks, title);
+  ['Accountant - SAP B1', false], ['SAP Business One B1 Consultant', false], ['Customer service B1', true], ['Accountant - English is a plus', false]] as const) assert.equal(titleAsksEnglish(title), asks, title);
 
 assert.deepEqual(extractSkills('German, Java, Python, Excel'), ['excel']);
 const nowMs = Date.parse('2026-11-23T10:00:00+02:00');

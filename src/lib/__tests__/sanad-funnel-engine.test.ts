@@ -313,9 +313,20 @@ async function main(): Promise<void> {
     { let s = at(); const f = ai('answer'); for (let i = 0; i < FUNNEL_LIMITS.maxAiAnswersPerDay + 1; i++) s = (await run(s, inbound('المكان فين'), f)).state;
       assert.equal(count(f, 'answerQuestion'), FUNNEL_LIMITS.maxAiAnswersPerDay); s.aiAnswers!.sinceMs = clock - 25 * 3_600_000;
       await run(s, inbound('المكان فين'), f); assert.equal(count(f, 'answerQuestion'), FUNNEL_LIMITS.maxAiAnswersPerDay + 1); }
-    // «الاسم …» typed right after «صح» was written before the offer: not a misunderstanding of it.
-    { const early = inbound('الاسم هبة احمد'); const s = at(); s.preview!.atMs = ++clock + 5; s.unknownCount = 1; const f = ai('answer');
-      const kept = await run(s, early, f); assert.equal(text(kept), ""); assert.equal(kept.handoff, null); assert.equal(count(f, 'answerQuestion'), 0); }
+    // A wording the guard refused is paid for like a sent one: once per message, and it uses the day's allowance.
+    for (const question of ['المكان فين', 'مش عاوزه بفلوس', 'ليه الاشتراك بفلوس؟', 'مش فاهم', 'مين معايا', 'ممكن افهم اكتر']) {
+      const f = ai(null), refused = await run(at(), inbound(question), f);
+      assert.ok(count(f, 'answerQuestion') <= 1, question); assert.equal(refused.state.aiAnswers?.count ?? 0, count(f, 'answerQuestion'), question);
+      assert.ok(text(refused) || refused.handoff, question);
+    }
+    { const s = at(); s.aiAnswers = { sinceMs: clock, count: FUNNEL_LIMITS.maxAiAnswersPerDay }; const f = ai(null); await run(s, inbound('المكان فين'), f); assert.equal(count(f, 'answerQuestion'), 0); }
+    // Who subscribed before is told so to the model: the returning price, never the trial week.
+    for (const returning of [false, true]) { const s = at(); if (returning) { s.paid = { activationId: 'old', atMs: 1, by: 'staff' }; s.expiredAtMs = s.expiryNoticeAtMs = clock; } const f = ai('answer');
+      await run(s, inbound('المكان فين'), f); assert.equal((f.calls.find(c => c.name === 'answerQuestion')!.args[0] as { returning: boolean }).returning, returning); }
+    for (const no of ['مش محتاج منكم شغل', 'لا شكرا مش عايز شغل']) assert.equal(grammar.routingIntent(no), null, no);
+    assert.equal(grammar.routingIntent('مش لاقي شغل'), 'job'); assert.equal(grammar.routingIntent('بدور على عملاء جدد'), null);
+    // «خدمة عملاء» glued to «على» is a field, not the word «عمل».
+    assert.equal(grammar.routingIntent('بدور علىعملاء'), null);
     for (const ask of ['بدوّرعلى شغل', 'ببددوّر على شغل', '1ابحث عن شغل', 'ابحث عن شغل يكون مرتب كويس', 'انا رجل على الله بدور على فرصة عمل']) assert.equal(grammar.routingIntent(ask), 'job', ask);
     // While they are asked to describe their work, a question is answered and the request stays.
     { const s = state('awaiting_cv'); s.cvDraft = 'بدوّر على شغل. المجال: مبيعات'; const f = ai('answer'); r = await run(s, inbound('مش عارف اكتب ايه'), f);
@@ -1013,6 +1024,11 @@ async function main(): Promise<void> {
     const home = await run(initial, inbound('بدور على شغل خدمة عملاء من البيت'), f);
     assert.equal(home.state.jobSearch?.remoteOnly, true);
     assert.equal((await run(home.state, inbound('اسكندريه'), f)).state.jobSearch?.remoteOnly, undefined, 'a city after the home list asks for jobs there');
+    // The consent clears the search; the wish for home work still reaches the three free matches.
+    { const agreed = await run(home.state, inbound('موافق'), f); assert.equal(agreed.state.jobSearch, null); assert.equal(agreed.state.wantedRemote, true);
+      const card = await run(agreed.state, inbound('خدمة عملاء خبرة سنتين من القاهرة وبعرف Excel'), f); assert.equal(card.state.stage, 'card');
+      await run(card.state, inbound('صح'), f);
+      assert.equal((f.calls.filter(c => c.name === 'buildPreview').at(-1)!.args[1] as { remoteOnly?: boolean }).remoteOnly, true); }
   }
   {
     const f = fake();
@@ -1155,6 +1171,19 @@ async function main(): Promise<void> {
       const yes = (atMs: number): FunnelInput => ({ kind: 'inbound', message: { id: 'yes', atMs, text: '1', kind: 'text', file: null }, adLead: false });
       const early = await step(queued, yes(later - 1), f.services); assert.equal(early.state.consent, null, 'before the first copy it is still not an answer');
       const granted = await step(queued, yes(later + 1), f.services); assert.equal(granted.consents.length, 1); assert.equal(granted.state.stage, 'awaiting_cv');
+      // A second identical copy arriving later adds its reference, so a quote of either is an answer; the first time stays.
+      const third = questionDispatchPatch(queued, 'other-list', 0, later + 9, 'ref-2', copy.CONSENT_NOTICE)['state.processingNotice']!;
+      assert.equal(third.firstSentAtMs, later); assert.deepEqual(third.priorRefs, ['ref-1', 'ref-2']);
+      // … nor does a late copy move the time of a question that was itself delivered.
+      assert.equal(questionDispatchPatch({ ...queued, processingNotice: { ...asked } }, 'other-list', 0, later + 9, 'ref-2', copy.CONSENT_NOTICE)['state.processingNotice']!.firstSentAtMs, asked.sentAtMs);
+      // The short notice does not stand for the full details they asked for; the details do stand for the short notice.
+      const bare = { ...queued, processingNotice: { atMs: asked.atMs, inboundId: 'second-list', index: 0, version: asked.version + '-details' } };
+      assert.deepEqual(questionDispatchPatch(bare, 'first-list', 0, later, 'ref-1', copy.CONSENT_NOTICE), {});
+      bare.processingNotice.version = asked.version!; assert.ok(questionDispatchPatch(bare, 'first-list', 0, later, 'ref-1', copy.CONSENT_DETAILS)['state.processingNotice']);
+      // A copy triggered before «امسح بياناتي» and still on the wire proves nothing to whoever starts again.
+      const again = { ...bare, erasureRequestedAtMs: later - 2 };
+      assert.deepEqual(questionDispatchPatch(again, 'first-list', 0, later, 'ref-1', copy.CONSENT_NOTICE, later - 3), {});
+      assert.ok(questionDispatchPatch(again, 'first-list', 0, later, 'ref-1', copy.CONSENT_NOTICE, later - 1)['state.processingNotice']);
     }
     // Campaign 2026-12-21: «موافق» and «1» on two lines is one yes, never an unknown that pages a human.
     for (const both of ['موافق\n1', '1\nموافق', 'موافق 1']) {
@@ -1182,8 +1211,8 @@ async function main(): Promise<void> {
       assert.equal(text(details), copy.CONSENT_DETAILS); assert.equal(details.state.consent, null);
       assert.equal(details.consents.length, 0); assert.equal(details.state.stage, 'consent');
       const decision = await run(details.state, inbound('٢'), f);
-      assert.equal(decision.state.stage, 'refused'); assert.equal(decision.consents[0].version, 'consent-v3');
-      assert.equal((await run(details.state, inbound('1'), f)).consents[0].version, 'consent-v3');
+      assert.equal(decision.state.stage, 'refused'); assert.equal(decision.consents[0].version, 'consent-v3-details');
+      assert.equal((await run(details.state, inbound('1'), f)).consents[0].version, 'consent-v3-details');
     }
     const old = state('consent'); old.consent = null;
     assert.equal((await run(old, inbound('موافق'), f)).consents[0].version, 'consent-v2');
@@ -1574,8 +1603,19 @@ async function main(): Promise<void> {
     assert.equal(r.state.profileCorrections?.at(-1), 'تعديل رابع', 'a late correction is kept for the CV');
     r = await run(r.state, inbound('2'), f); assert.equal(text(r), copy.EDITS_DONE); assert.equal(r.handoff, null);
     // Campaign 2026-12-22: «لا», «الخبره 10سنين», «انت كتبها25», «غلط» typed in a row met the same text five times and 25 years stayed.
-    const typedBefore: FunnelInput = { kind: 'inbound', message: { id: 'burst', atMs: r.state.editsDoneAtMs! - 1, text: 'غلط', kind: 'text', file: null }, adLead: false };
-    const burst = await step(r.state, typedBefore, f.services); assert.equal(burst.replies.length, 0); assert.equal(burst.handoff, null);
+    // Three typed before that line reached them get one line; a line that never went out does not silence them for good.
+    { const waiting = structuredClone(r.state); delete waiting.editsNote!.sentAtMs;
+      const typed = (atMs: number): FunnelInput => ({ kind: 'inbound', message: { id: 'burst', atMs, text: 'غلط', kind: 'text', file: null }, adLead: false });
+      for (const at of [1, 2]) { const burst = await step(waiting, typed(waiting.editsNote!.atMs + at), f.services); assert.equal(burst.replies.length, 0); assert.equal(burst.handoff, null); }
+      assert.equal(text(await step(waiting, typed(waiting.editsNote!.atMs + FUNNEL_LIMITS.queuedCardMs), f.services)), copy.EDITS_DONE);
+      assert.equal((await step(r.state, typed(r.state.editsNote!.sentAtMs! - 1), f.services)).replies.length, 0);
+      assert.equal(text(await step(r.state, typed(r.state.editsNote!.sentAtMs! + 1), f.services)), copy.EDITS_DONE); }
+    // Later notes and repeated years never push out what the model applied.
+    { let s = r.state; const applied = s.profileCorrections!.slice(0, 3);
+      for (const note of ['خبرتي 6 سنين', 'ملحوظة أولى', 'خبرتي 7 سنين', 'ملحوظة تانية', 'ملحوظة تالتة', 'خبرتي 8 سنين', 'ملحوظة رابعة']) s = (await run(s, inbound(note), f)).state;
+      assert.deepEqual(s.profileCorrections!.slice(0, 3), applied); assert.equal(s.profileCorrections!.length, FUNNEL_LIMITS.maxSavedCorrections);
+      assert.deepEqual(s.profileCorrections!.filter(note => note.startsWith('خبرتي')), ['خبرتي 8 سنين']); assert.equal(s.profileCorrections!.at(-1), 'ملحوظة رابعة'); }
+    for (const doubt of ['خبرتي 25 سنين؟', 'خبرتي 25 سنين ❌']) assert.notEqual((await run(r.state, inbound(doubt), f)).state.profile?.years, 25, doubt);
     const years = await run(r.state, inbound('الخبره 10سنين'), f);
     assert.equal(years.state.profile?.years, 10); assert.ok(text(years).includes('10 سنين')); assert.equal(years.state.stage, 'card'); assert.equal(count(f, 'applyCorrection'), 3, 'years alone need no model');
     assert.equal((await run(years.state, inbound('1'), f)).state.stage, 'paywall');

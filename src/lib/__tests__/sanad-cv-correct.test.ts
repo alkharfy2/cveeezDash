@@ -123,6 +123,13 @@ async function main() {
     if (input.includes('@')) assert.equal(result.master.clauses.find(c => c.id === result.master.sections.contact.email)?.text, 'synthetic.contact@example.com');
     if (input.includes('010')) assert.equal(result.master.clauses.find(c => c.id === result.master.sections.contact.phone)?.text, '01012345678');
   }
+  // Codex review 2026-12-22: a number the customer turns down was written over the right one.
+  for (const denied of ['ده مش رقمي 01112345679', '01112345679 غلط', '01112345679 ده مش رقمي']) {
+    const result = await applyMasterCorrection({ providers: [fakeProvider({ ops: [] })], readFile: async () => null }, master, denied, { dataClass: 'customer' });
+    assert.ok(!JSON.stringify(result.ok ? result.master.clauses : []).includes('01112345679'), denied);
+  }
+  { const right = await applyMasterCorrection({ providers: [fakeProvider({ ops: [] })], readFile: async () => null }, master, 'رقمي مش ده، رقمي 01112345679', { dataClass: 'customer' });
+    assert(right.ok); assert.equal(right.master.clauses.find(c => c.id === right.master.sections.contact.phone)?.text, '01112345679'); }
   const withoutContacts = structuredClone(master);
   const removed = [withoutContacts.sections.contact.email, withoutContacts.sections.contact.phone];
   withoutContacts.sections.contact.email = null; withoutContacts.sections.contact.phone = null;

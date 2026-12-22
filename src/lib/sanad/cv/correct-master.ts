@@ -28,6 +28,11 @@ export async function applyMasterCorrection(deps: ExtractDeps, master: MasterCv,
   const correction = correctionText.slice(0, FUNNEL_LIMITS.maxCorrectionChars);
   if (!correction.trim()) return { ok: false, error: 'precheck' };
   const contact = parseContactDetails(correction);
+  // «ده مش رقمي 010…» turns the value down: code must not put it in the CV.
+  for (const kind of ['email', 'phone'] as const) {
+    const clauses = contact[kind] ? correction.replaceAll(contact[kind]!, ' contactvalue ').split(/[،,؛.\n]/u).map(normalizeLoose) : [];
+    if (clauses.some(said => /(?:^| )(?:مش|ليس) (?:ده |دا )?(?:رقمي|ايميلي|بتاعي)(?: ده| دا)? contactvalue(?: |$)|(?:^| )contactvalue(?: ده| دا)? (?:مش (?:بتاعي|رقمي|ايميلي|صح)|غلط|قديم|لغيه|الغيه|شيله|امسحه)(?: |$)/u.test(said))) delete contact[kind];
+  }
   const contactOps: CorrectionOp[] = (['email', 'phone'] as const).flatMap(kind => {
     const text = contact[kind];
     if (!text) return [];

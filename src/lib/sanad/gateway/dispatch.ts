@@ -147,7 +147,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       const proofState = patch.status === 'dry_run' && entry.kind === 'reply' ? (await tx.get(proofRef)).data()?.state : null;
       if (patch.status === 'dry_run') await recordPreviewDelivery(db, tx, entry.id, entry, deps.now());
       if (proofState) {
-        const proof = questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text);
+        const proof = questionDispatchPatch(proofState, entry.turnKey, entry.index, deps.now(), undefined, entry.document ? undefined : entry.text, entry.triggerAtMs);
         if (Object.keys(proof).length) tx.update(proofRef, proof);
       }
       // Ambiguous sends retain their daily reservation: they may have reached the customer.
@@ -702,7 +702,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
           }
           if (funnel?.state && (entry.kind === 'reply' || entry.masterReminderId)) {
             const proof = questionDispatchPatch(funnel.state, entry.turnKey, entry.index, deps.now(),
-              providerMessageId ? gatewayMessageRef(entry.session, providerMessageId, env) : undefined, entry.document ? undefined : entry.text);
+              providerMessageId ? gatewayMessageRef(entry.session, providerMessageId, env) : undefined, entry.document ? undefined : entry.text, entry.triggerAtMs);
             if (Object.keys(proof).length) tx.update(funnelRef, proof);
           }
           tx.update(refFor(entry), { status: 'sent', providerMessageId, sentAtMs: deps.now(), lease: null, mirrorPending: true,

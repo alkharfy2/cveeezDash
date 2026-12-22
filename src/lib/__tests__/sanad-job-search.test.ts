@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { arabicOnly, asksWhatIsAvailable, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, statedYears, anyWork } from '../sanad/funnel/job-search';
+import { isJobDigest } from '../sanad/jobs/roles';
+import { arabicOnly, asksWhatIsAvailable, isRemoteTitle, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, statedYears, anyWork } from '../sanad/funnel/job-search';
 import { JOB_FIELDS_MENU } from '../sanad/funnel/copy';
 import { matchJobFromVacancy } from '../sanad/match/job';
 
@@ -82,6 +83,11 @@ for (const text of ['عامل', 'شغل عامل', 'السباكه', 'مجاري
 }
 for (const text of ['انا حاصله ع معهد فني تجاري', 'معايا دبلوم فني', 'بدور على شغل', 'مبيعات في القاهرة', 'امن معلومات'].slice(0, 4)) assert.ok(!outsideCurrentFields(text), text);
 assert.ok(!outsideCurrentFields('عامل ايه'));
+for (const text of ['عايز شغل عامل في القاهرة', 'عامل في الجيزة']) assert.ok(outsideCurrentFields(text), text);
+for (const title of ['خدمة عملاء - الشغل مش من البيت', 'مبيعات مش عن بعد']) assert.ok(!isRemoteTitle(title), title);
+assert.ok(isRemoteTitle('خدمة عملاء من البيت'));
+for (const title of ['تجميعة الوظائف اليومية — مطلوب خدمة عملاء', 'تجميع وظايف اليوم']) assert.ok(isJobDigest(title), title);
+for (const text of ['خبرتي ١٠ سنين؟', 'خبرتي ١٠ سنين ❌']) assert.equal(statedYears(text), null, text);
 for (const [text, years] of [['الخبره 10سنين', 10], ['لا خبره 10', 10], ['خبرتي ٦ سنين', 6], ['عندي 4 سنين خبرة', 4], ['خبرتي ٦ سنين وساكن في الجيزة', null], ['لا انا عندي 25 سنه خبره 10 سنين', null],
   ['عمري 30 سنه', null], ['خبره 99', null]] as const) assert.equal(statedYears(text), years, text);
 // Exclusions: they asked for anything but these and got exactly these.

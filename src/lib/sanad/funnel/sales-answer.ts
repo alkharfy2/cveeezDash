@@ -66,26 +66,80 @@ goodbye = they clearly do not want to continue (textAr empty);
 staff = they already paid, complain about a person or a payment, or want a different CVeeez service such as only a CV (textAr empty).`;
 
 const ARABIC = /[\u0621-\u064A]/gu;
-// «مش بضمن», «مفيش ضمان» are honest; any other guarantee wording is not ours to give.
-const PROMISE = /(?:هتشتغل|هتتوظف|هتتعين|هتتقبل|هنوظفك|هنشغلك|هعينك|وظيفتك مضمونه|100|١٠٠)/u;
-const GUARANTEE = /(?:مضمون|ضمان|نضمن|اضمن|بضمن|هضمن)/u;
-const NEGATED = /(?:مش|مفيش|ما |محدش|مقدرش|منقدرش|مانقدرش|من غير|بدون|ولا|لا )/u;
-const FORBIDDEN = /(?:خصم|تقسيط|استرداد|استرجاع|نرجعلك|هنرجع|انستاباي|instapay|فودافون|كاش|فيزا)/iu;
-const fold = (value: string): string => normalizeDigits(value).replace(/[\u064B-\u0652\u0640]/gu, '').replace(/[أإآ]/gu, 'ا').replace(/ة/gu, 'ه');
+const fold = (value: string): string => normalizeDigits(value).replace(/[\u064B-\u0652\u0640]/gu, '').replace(/[أإآ]/gu, 'ا').replace(/ة/gu, 'ه')
+  .replace(/ى/gu, 'ي').replace(/من غير/gu, 'بدون');
 const numbers = (value: string): string[] => normalizeDigits(value).match(/\d+/g) ?? [];
+const tokensOf = (value: string): string[] => value.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
-/** Null when the wording leaves the supplied facts: an unknown number, a promise, a contact, or not Arabic. */
+// A job, a company's call or a result stated as a fact.
+const PROMISE = /^[وف]?(?:هتشتغل|هتتوظف|هتتعين|هتتقبل|هتستلم|ه(?:ن)?(?:وظف|شغل|عين)|هيتصل|هيكلم|هتكلمك|هتتصل|هيتواصل|هتتواصل|هتقبض)/u;
+const PROMISED_JOB = /(?:^| )[وف]?(?:هتلاقي|هنلاقي|هلاقي|هنجيب|هجيب|هنوفر|هوفر)\S*(?: \S+)? (?:شغل|شغلانه|وظيفه)(?= |$)/u;
+const STARTS_WORK = /هتبدا\S* (?:ال)?(?:شغل|وظيفه)|(?:مرتب|راتب)\S* (?:ال)?(?:ثابت|كويس|عالي|حلو|ممتاز|مجزي|محترم)/u;
+const GUARANTEE = /ضمن|ضمان|مضمون/u;
+// «مش», «مفيش», «منقدرش», «مابنضمنش». Never a bare «ما» («هتشتغل أول ما تشترك») nor «متقلقش»: both come with a promise.
+const NEGATION = /^[وف]?(?:مش|مفيش|محدش|بدون|ولا|لا|(?!معلش|مت)ما?\p{L}{2,}ش)$/u;
+/** The word itself, or one of the four before it in the same clause, says no. «و…» starts a new statement. */
+const negated = (tokens: string[], at: number): boolean => NEGATION.test(tokens[at]) || tokens[at - 1] === 'غير'
+  || !/^و(?!لا$)/u.test(tokens[at]) && tokens.slice(Math.max(0, at - 4), at).some(token => NEGATION.test(token));
+/** «مش هتشتغل», «مفيش ضمان إنك هتشتغل»; not «مش محتاج خبرة هتشتغل», where the no belongs to something else. */
+const deniesOutcome = (tokens: string[], at: number): boolean => NEGATION.test(tokens[at - 1] ?? '')
+  || /^(?:ان|انك|انكم|اننا|انه|انها|اني)$/u.test(tokens[at - 1] ?? '') && negated(tokens, at);
+
+const WALLET = /انستاباي|instapay|فودافون|كاش(?!ير)|فيزا/giu;
+const SECRET = /كلمه (?:ال)?(?:سر|مرور)|باسورد|password|رقم(?:ك)? (?:ال)?(?:بطاق|قومي|فيزا|كارت|حساب)|كود (?:ال)?(?:تحقق|تفعيل)|\botp\b/iu;
+const DOMAIN = /[a-z0-9][a-z0-9-]*\.[a-z]{2,}/giu;
+const TEAM_ONLY = /خصم|تقسيط|استرداد|استرجاع|(?:رجوع|رجع).*(?:فلوس|مبلغ)|(?:فلوس|مبلغ).*(?:رجوع|رجع)/u;
+const RETURNS = '[وف]?(?:ه|هي|هت|هن|بي|بن|بت)ت?رجع\\S*', MONEY_BACK = '(?:ال)?(?:فلوس|مبلغ)\\S*';
+const TEAM_PROMISE = new RegExp(`(?:^| )(?:${RETURNS} (?:\\S+ ){0,2}${MONEY_BACK}|${MONEY_BACK} (?:\\S+ ){0,2}${RETURNS})|(?:عمل|دي|دوك|ديك)\\S* (?:\\S+ )?خصم|(?:فيه|في|ليك|ليكي|عندنا) (?:\\S+ )?خصم`, 'u');
+const FREE = /^[وف]?(?:ال|ب|ل)?(?:مجان|ببلاش)/u;
+const REALLY_FREE = /ترشيح|معاين|فحص|فرص|وظايف|وظائف|خطوه|مراجع|كمان|زياده|اضافي|مواهب/u;
+
+const WEEK = /اسبوع|تجرب/u, MONTH = /شهر|^30$|^يوم$/u, RENEWAL = /تجديد|جدد|سابق|قبل كده/u;
+const MONEY = /(\S+) ?(?:جنيه|جنيها|ج\.م|egp)/giu;
+/** Every number is known, yet «الأسبوع بـ900» or «250 في الشهر» is still a wrong price: each price keeps its own period. */
+function misprices(sentence: string, facts: readonly string[]): boolean {
+  const priced = { week: new Set<string>(), month: new Set<string>(), renewal: new Set<string>() };
+  for (const fact of facts.map(fold)) for (const [, amount] of fact.matchAll(/(\d+) ?جنيه/gu)) {
+    priced[WEEK.test(fact) ? 'week' : RENEWAL.test(fact) ? 'renewal' : 'month'].add(amount);
+  }
+  const prices = new Set([...priced.week, ...priced.month, ...priced.renewal]);
+  // «الشهر بـ30 جنيه» reuses a known number, «بعشرة جنيه» has none: money is only ever one of the owner's prices.
+  if ([...sentence.matchAll(MONEY)].some(([, amount]) => !prices.has(/\d+$/u.exec(amount)?.[0] ?? ''))) return true;
+  const tokens = tokensOf(sentence), used = new Set<number>();
+  const period = (at: number) => WEEK.test(tokens[at] ?? '') ? 'week' : MONTH.test(tokens[at] ?? '') ? 'month' : null;
+  return tokens.some((token, at) => {
+    const amount = /\d+/u.exec(token)?.[0];
+    if (!amount) return false;
+    if (!prices.has(amount)) return /^[وف]?ب\d/u.test(token) && !/^[\p{L}]/u.test(tokens[at + 1] ?? '');
+    if (!priced.week.has(amount) && !priced.month.has(amount) && !RENEWAL.test(sentence)) return true;
+    const near = [at - 1, at - 2, at + 1, at + 2, at + 3, at + 4].find(index => !used.has(index) && period(index) !== null);
+    if (near === undefined) return false;
+    used.add(near);
+    return period(near) === 'week' ? !priced.week.has(amount) : !priced.month.has(amount) && !priced.renewal.has(amount);
+  });
+}
+
+/** Null when the wording leaves the supplied facts: an unknown or misplaced number, a promise, a contact, or not Arabic. */
 export function safeAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' | 'customer' | 'jobs' | 'question'>): string | null {
   const text = textAr.replace(/[*_#`]/gu, '').replace(/[ \t]+/gu, ' ').replace(/\n{2,}/gu, '\n').trim();
   if (text.length < 8 || text.length > MAX_ANSWER_CHARS || (text.match(ARABIC)?.length ?? 0) < text.length * 0.4) return null;
   if (containsContact(text)) return null;
   const known = new Set(numbers([...input.facts, ...input.customer, ...input.jobs].join(' ')));
   if (numbers(text).some(n => !known.has(n))) return null;
-  const value = fold(text);
-  for (const sentence of value.split(/[.!؟?\n]/u)) {
-    // Refunds and discounts are the team's answer, never a policy worded here.
-    if (FORBIDDEN.test(sentence) && !/الفريق/u.test(sentence)) return null;
-    if ((PROMISE.test(sentence) || GUARANTEE.test(sentence)) && !NEGATED.test(sentence)) return null;
+  const jobs = fold(input.jobs.join(' ')).toLowerCase();
+  // An address the model made up or a secret nobody here asks for; «Node.js» is a job title.
+  if (SECRET.test(fold(text)) || (text.match(DOMAIN) ?? []).some(name => !jobs.includes(name.toLowerCase()))) return null;
+  for (const sentence of fold(text).split(/[.!؟?\n]/u)) {
+    // The payment method is the code's own message; refunds and discounts are the team's answer, never a policy worded here.
+    if ((sentence.match(WALLET) ?? []).some(name => !jobs.includes(name.toLowerCase())) || TEAM_ONLY.test(sentence) && (!/الفريق/u.test(sentence) || TEAM_PROMISE.test(sentence))) return null;
+    if (misprices(sentence, input.facts)) return null;
+    for (const clause of sentence.split(/[،,؛;:]| (?:بس|لكن) /u)) {
+      const tokens = tokensOf(clause);
+      if (tokens.some((token, at) => PROMISE.test(token) && !deniesOutcome(tokens, at) || token !== 'ضمن' && GUARANTEE.test(token) && !negated(tokens, at))) return null;
+      if ((PROMISED_JOB.test(clause) || STARTS_WORK.test(clause)) && !tokens.some(token => NEGATION.test(token))) return null;
+      if (tokens.some((token, at) => FREE.test(token) && !negated(tokens, at)) && !REALLY_FREE.test(clause)) return null;
+      if (/(?:^| )7(?: |$)/u.test(clause) && /كل يوم|يوميا|في اليوم/u.test(clause)) return null;
+    }
   }
   return text;
 }

@@ -293,6 +293,8 @@ export interface FunnelState {
   cvDraft?: string | null;
   /** The field they searched in before consent; used when their CV itself names none of the eight fields. */
   wantedField?: JobSearch['field'] | null;
+  /** They searched for work from home before consent: the three free matches put it first. */
+  wantedRemote?: boolean;
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
   /** They were asked to pick another field: their CV or text is outside the eight fields. */
@@ -339,8 +341,8 @@ export interface FunnelState {
   profile: ExtractedProfile | null;
   /** Customer data, bounded like card edit rounds; replayed only into the first extracted master. */
   profileCorrections?: string[];
-  /** When the card last said its edits are used up. */
-  editsDoneAtMs?: number;
+  /** The last «no more edits» line: what was typed before it arrived gets no second one. */
+  editsNote?: QuestionDispatch | null;
   masterEmployers?: string[];
   profileConfirmedAtMs: number | null;
   /** Exact demographics displayed on the latest card; absent on legacy cards. */
@@ -500,7 +502,9 @@ export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; 
 export type MasterDraftOutcome = { ok: true; master: MasterCv; eligible?: boolean } | Extract<MasterReplyOutcome, { ok: false }>;
 export interface FunnelServices {
   /** Words an answer to a free-form question from facts only; null = no safe answer, so the fixed text replies. */
-  answerQuestion?(input: { question: string; step: SalesQuestion['step']; customer: string[]; vacancyIds: string[]; track: SanadTrack | null },
+  answerQuestion?(input: { question: string; step: SalesQuestion['step']; customer: string[]; vacancyIds: string[]; track: SanadTrack | null;
+    /** Subscribed before: the returning price, and no trial week. */
+    returning: boolean },
     opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<SalesAnswer | null>;
   /** Public listings only. Never calls a provider or consumes the CV preview. */
   suggestJobs?(query: JobSearch): Promise<JobSuggestion[]>;
