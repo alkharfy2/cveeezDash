@@ -43,7 +43,8 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     const seq = (typeof g.sanad?.seq === 'number' ? g.sanad.seq : 0) + 1;
     const sanad = { ...g.sanad, owner: 'sanad', reason: input.action === 'return' ? 'returned' : 'moderator_transfer',
       decidedBy: input.uid, sinceMs: input.atMs, seq, protected: true,
-      ...(!g.sanad?.protected ? { protectionStartedAtMs: input.atMs } : {}), handoff: null };
+      ...(!g.sanad?.protected ? { protectionStartedAtMs: input.atMs } : {}), handoff: null,
+      ...(input.automatic && g.sanad?.reason === 'handoff' ? { autoReturnedAtMs: input.atMs } : {}) };
     const clearEscalation = input.action === 'return' && String(g.escalationReason ?? '').startsWith('sanad:');
     tx.update(ref, { sanad, ...(clearEscalation ? { escalated: false, escalationReason: FieldValue.delete() } : {}) });
     return { g, session, seq, identity, clearEscalation };

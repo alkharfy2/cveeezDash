@@ -74,7 +74,9 @@ const workedAbroad = (text: string): boolean => {
 /** The customer's text with towns, dropped articles and one-letter slips rewritten to names resolvePlace knows. */
 function readable(text: string): string {
   // Two joined names typed as one word: «القاهرهوالجيزه».
-  let t = words(text).replace(/(\p{L}{3,}ه)(?=وال\p{L}{3,})/gu, '$1 ');
+  let t = words(text).replace(/(\p{L}{3,}ه)(?=وال\p{L}{3,})/gu, '$1 ')
+    // Where they studied is not where they live: «المنوفيه … كليه تربيه جامعه القاهره».
+    .replace(/ (?:ب|من )?جامعه \p{L}+(?= )/gu, ' ');
   for (const [town, place] of TOWN_LIST) {
     for (const prefix of ['', 'ب', 'و']) {
       const needle = ` ${prefix}${town} `;

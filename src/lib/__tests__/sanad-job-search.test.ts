@@ -69,6 +69,8 @@ for (const text of ['كنت محاسب في دبي وعايز ارجع', 'بدو
 for (const text of ['أي محافظة', 'اي محافظه', 'ايوه عادي في القاهرهوالجيزه'])
   assert.deepEqual(searchChoices(text).place, { governorate: null, metro: 'greater_cairo' }, text);
 assert.equal(searchChoices('افضل في الواحات').place?.governorate, 'new_valley');
+assert.equal(searchChoices('المنوفيه \nحاصله علي كليه تربيه جامعه القاهره رياض الأطفال').place?.governorate, 'monufia');
+assert.equal(searchChoices('خريج تجارة جامعة عين شمس من الجيزة').place?.governorate, 'giza');
 const track = (text: string) => searchChoices(text).field?.track ?? null;
 for (const [text, want] of [['كول سنتر عربي من التجمع', 'customer_service'], ['شغل مثلا ارد على رسايل', 'customer_service'], ['مدخل بيانات من المنيب جيزه', 'hr_admin'],
   ['خبرة في الحسابات من الجيزة', 'accounting'], ['مسؤل صرف فى مخازن الجيزه', 'supply_chain'], ['انا كونت كريتور ومدوريتور', 'customer_service'], ['موظف اداري', 'hr_admin'],

@@ -110,6 +110,14 @@ async function main() {
   assert.equal(systemReturnDue(denied, soon - 1, true), false); assert.equal(systemReturnDue(denied, soon, true), true);
   assert.equal(systemReturnDue(system, soon, true), false);
   assert.equal(systemReturnDue({ ...denied, lastStaffMessageAtMs: handoffAt }, soon, true), false);
+  // Campaign Dec 22: a lead nobody took comes back after twenty minutes, once, on an uncapped number only.
+  const lead = { ...system, stage: 'job_search' }, twenty = handoffAt + 20 * 60_000;
+  assert.equal(systemReturnDue(lead, twenty - 1, true), false); assert.equal(systemReturnDue(lead, twenty, true), true);
+  assert.equal(systemReturnDue(lead, twenty), false); assert.equal(systemReturnDue({ ...lead, autoReturnedAtMs: 1 }, twenty, true), false);
+  assert.equal(systemReturnDue({ ...lead, autoReturnedAtMs: 1 }, due, true), true);
+  assert.equal(systemReturnDue({ ...lead, lastStaffMessageAtMs: handoffAt }, twenty, true), false);
+  for (const stage of ['paywall', 'onboarding', 'active', 'cv_review', undefined]) assert.equal(systemReturnDue({ ...lead, stage }, twenty, true), false, stage);
+  for (const detail of ['no_track', 'master_pdf_gate']) assert.equal(systemReturnDue({ ...lead, detail }, twenty, true), false, detail);
   for (const detail of ['payment', 'cv_request', 'human_request', 'moderator']) {
     assert.equal(systemReturnDue(flipToHuman(sanad, { reason: 'handoff', detail, decidedBy: 'sanad', nowMs: handoffAt }), due), false);
   }

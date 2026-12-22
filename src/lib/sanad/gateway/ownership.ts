@@ -14,6 +14,8 @@ export interface GatewaySanadField {
   searchNoticeAtMs?: number | null;
   /** The unanswered customer message already picked up by the waiting-customers pass: once per message. */
   waitingHandledAtMs?: number;
+  /** The last time the system took a handed-off chat back because nobody answered it. */
+  autoReturnedAtMs?: number;
   handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' | 'routed'; route?: 'moderator' | 'sales_ai' | 'queue' };
 }
 /** Fresh consent must be newer than both gateway erasure clocks. */
@@ -67,9 +69,20 @@ const SYSTEM_RETURN_MS = 3 * 60 * 60_000;
 /** A reply that could not leave (`send_denied`) is not a conversation staff need to handle. On a number with no daily
  * reply cap it comes back in minutes; on a capped number the next reply would only be denied again. */
 const SEND_DENIED_RETURN_MS = 10 * 60_000;
+/** «هحوّلك لزميل» before any subscription, and nobody took the chat (campaign Dec 22: 27 leads waited for hours). On an
+ * uncapped number Sanad picks it up again after this long, once; if it is handed off again, the usual time applies. */
+const UNTAKEN_RETURN_MS = 20 * 60_000;
+const UNTAKEN_REASONS = ['unclassified', 'extraction_failed', 'preview_failed', 'edit_rounds'];
+const BEFORE_OFFER = ['new', 'routing', 'job_search', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing'];
+function returnAfterMs(s: GatewaySanadField, uncapped: boolean): number {
+  if (!uncapped) return SYSTEM_RETURN_MS;
+  if (s.reason === 'send_denied') return SEND_DENIED_RETURN_MS;
+  return s.reason === 'handoff' && s.autoReturnedAtMs == null && UNTAKEN_REASONS.includes(s.detail ?? s.handoff?.reason ?? '')
+    && BEFORE_OFFER.includes(s.stage ?? '') ? UNTAKEN_RETURN_MS : SYSTEM_RETURN_MS;
+}
 export function systemReturnDue(s: GatewaySanadField | undefined, nowMs: number, uncapped = false): boolean {
   return !!s && s.owner === 'human' && s.protected && (s.handoffOrigin ?? handoffOrigin(s.reason, s.detail ?? s.handoff?.reason)) === 'system'
-    && nowMs - s.sinceMs >= (uncapped && s.reason === 'send_denied' ? SEND_DENIED_RETURN_MS : SYSTEM_RETURN_MS) && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
+    && nowMs - s.sinceMs >= returnAfterMs(s, uncapped) && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
     && !s.stopped && s.stopRequestedAtMs == null && s.stopInboundAtMs == null
     && !gatewayErasureActive(s);
 }
