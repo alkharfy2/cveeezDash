@@ -1,9 +1,9 @@
 import { normalizeText } from '@/lib/funnel/arabic';
 import { judgeFreshness } from '../jobs/dates';
 import { placeMatches } from '../jobs/places';
-import { classifyRole, displayJobTitle, isReservedPost, phraseMatcher, RARE_LANGUAGE_RE, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority,
+import { classifyRole, displayJobTitle, isJobDigest, isReservedPost, phraseMatcher, RARE_LANGUAGE_RE, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority,
   type SanadRoleId, type SanadTrack } from '../jobs/roles';
-import { titleSpecializations } from '../jobs/specializations';
+import { titleAsksEnglish, titleSpecializations } from '../jobs/specializations';
 import type { SanadSkillId } from '../jobs/vocab';
 import type { SanadMatchJob } from '../match/types';
 import { titleNamesAbroad } from '../match/requirements';
@@ -235,7 +235,8 @@ function roleFits(query: JobSearch, job: SanadMatchJob): boolean {
 /** Another working language in the title needs the customer to have offered it; English only when they ruled it out. */
 function languageFits(query: JobSearch, job: SanadMatchJob): boolean {
   const asked: SanadSkillId[] = [...new Set([...job.specializations, ...titleSpecializations(job.title)])].filter(id => id.startsWith('lang_'));
-  return !RARE_LANGUAGE_RE.test(job.title) && asked.every(id => id === 'lang_english' ? !query.arabicOnly : !!query.languages?.includes(id));
+  return !RARE_LANGUAGE_RE.test(job.title) && !(query.arabicOnly && titleAsksEnglish(job.title))
+    && asked.every(id => id === 'lang_english' || !!query.languages?.includes(id));
 }
 
 /** Broad replies like «محاسب» can also show related vacancies. Keep specific requests narrow. */
@@ -244,13 +245,13 @@ export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: numbe
   const exact = (job: SanadMatchJob) => Number(!query.any && job.roleId === field.roleId);
   const local = (job: SanadMatchJob) => Number(!!place.governorate && job.place.governorate === place.governorate);
   // Most of these customers read Arabic only: a title that asks for English comes after the ones that do not.
-  const plain = (job: SanadMatchJob) => Number((query.languages?.includes('lang_english') || !titleSpecializations(job.title).includes('lang_english'))
+  const plain = (job: SanadMatchJob) => Number((query.languages?.includes('lang_english') || !titleAsksEnglish(job.title))
     && (field.roleId === 'sales_medical_rep' || !medicalSales.test(job.title)));
   // Same title guards as the CV preview (campaign 2026-12-21): no post sentence as a title, no foreign city in it.
   const found = jobs.filter(job => job.eligible && roleFits(query, job) && languageFits(query, job)
     && (query.remoteOnly ? remoteTitle(job.title) && !notRemote(job.title) && !job.place.nonEgypt
       : placeMatches(place, { ...job.place, matched: [] }))
-    && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !isReservedPost(job.title)
+    && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !isReservedPost(job.title) && !isJobDigest(job.title)
     && !judgeFreshness(job.earliestMs, nowMs, holidays, job.validThroughMs).expired)
     .sort((a, b) => exact(b) - exact(a) || plain(b) - plain(a) || local(b) - local(a)
       || b.earliestMs! - a.earliestMs! || a.vacancyId.localeCompare(b.vacancyId));

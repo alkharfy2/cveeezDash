@@ -4,6 +4,7 @@ import { isValidApplyUrl, hasCorrelatedSafetyConflict, needsSafetyEvidence, type
 import { collectSeed } from '../jobs/collect';
 import { hasForeignWorkplace } from '../jobs/places';
 import { displayJobTitle, SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
+import { titleAsksEnglish } from '../jobs/specializations';
 import { COL } from '../jobs/store';
 import { jobTextHash, SANAD_JOB_BRIEFS_COLLECTION } from '../cv/job-brief';
 import { loadRecentMatchJobs } from '../match/pool';
@@ -127,7 +128,9 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     }
   }
 
-  const exact = ranked.slice(0, 3);
+  // Campaign 2026-12-22: 20 of 40 customers with no English saw English-speaking posts right before the offer.
+  const asksEnglish = (r: MatchResult) => Number(!profile.skills.includes('lang_english') && titleAsksEnglish(r.job.title));
+  const exact = [...ranked].sort((a, b) => asksEnglish(a) - asksEnglish(b)).slice(0, 3);
   // #76: top up with nearby open jobs in Egypt. Engineering roles span distinct disciplines, so even
   // a near match must be one of the engineer's roles.
   const taken = new Set(exact.map((r) => r.vacancyId));
@@ -140,6 +143,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       // Campaign 2026-12-21: never top up with a sentence-as-title or an internship for an experienced customer.
       && checkOf(r, 'title')?.status !== 'fail' && checkOf(r, 'seniority')?.status !== 'fail')
     .sort((a, b) => Number(checkOf(b, 'role')?.status === 'pass') - Number(checkOf(a, 'role')?.status === 'pass')
+      || asksEnglish(a) - asksEnglish(b)
       || a.requirements.checks.filter((c) => c.status === 'fail').length - b.requirements.checks.filter((c) => c.status === 'fail').length
       || Number(b.freshness.fresh) - Number(a.freshness.fresh)
       || (b.score?.score ?? 0) - (a.score?.score ?? 0)

@@ -58,6 +58,7 @@ const failures: { code: string; id: string; p?: SanadMatchProfile; j: SanadMatch
   { code: 'title_is_sentence', id: 'title', j: job({ title: 'Mastery of professional graphic design and video editing tools.' }) },
   { code: 'title_is_sentence', id: 'title', j: job({ title: 'If you’re passionate about creating engaging content, we’d love to meet you' }) },
   { code: 'reserved_post', id: 'title', j: job({ title: 'Junior Administrative Assistant (Disability Hiring)' }) },
+  { code: 'title_is_sentence', id: 'title', j: job({ title: 'تجميع وظايف اليوم الاربعاء 16-12-2026 لكافة التخصيصات والمؤهلات في مصر — مطلوب خدمة عملاء' }) },
   { code: 'language_not_covered', id: 'title', j: job({ title: 'Customer Service Representative - Greek Speaking' }) },
   { code: 'internship_for_experienced', id: 'seniority', p: profile({ years: 17 }), j: job({ title: 'Administrative Assistant Intern', seniority: 'unspecified', requirements: requirements({ minYears: null, maxYears: null }) }) },
   { code: 'internship_for_experienced', id: 'seniority', p: profile({ years: 17 }), j: job({ title: 'سكرتيرة متدربة', seniority: 'fresh_grad', requirements: requirements({ minYears: null, maxYears: null }) }) },

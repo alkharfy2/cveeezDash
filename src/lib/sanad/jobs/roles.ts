@@ -545,6 +545,8 @@ const SENTENCE_SHAPE_RE = /(?: to join | our (?:growing |amazing |dynamic )?team
 export const RARE_LANGUAGE_RE = /\b(?:greek|polish|hebrew|korean|mandarin|hindi|urdu|czech|swedish|danish|norwegian|finnish|romanian|hungarian|persian|farsi)\b/iu;
 /** A vacancy held for people with disabilities; Sanad never asks about that, so it cannot offer one. */
 export const isReservedPost = phraseMatcher(['disability hiring', 'people with disabilities', 'ذوي الهمم', 'ذوي الاحتياجات']);
+/** A channel's daily round-up («تجميع وظايف اليوم …») is many posts, not one vacancy. */
+export const isJobDigest = phraseMatcher(['تجميع وظايف', 'تجميع وظائف', 'تجميعة وظايف', 'تجميعة وظائف']);
 /** A sentence from the post body carried into the title field by a source. */
 export function titleIsSentence(title: string): boolean {
   const t = `${title.trim()} `;
