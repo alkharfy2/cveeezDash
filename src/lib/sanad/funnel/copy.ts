@@ -13,6 +13,10 @@ export const WRITE_PLEASE = 'ممكن تكتبلي ردّك هنا؟ 🙏';
 export const ASK_JOB_SEARCH = 'ممكن أعرف مجال حضرتك ومن أنهي مدينة؟ 😊\nهدوّرلك على أقرب ٣ فرص مناسبة ليك.';
 export const ASK_JOB_PLACE = 'بتدوّر على شغل في أنهي مدينة أو محافظة؟';
 export const ASK_JOB_FIELD = 'بتدوّر على شغل في مجال إيه؟ زي المحاسبة أو المبيعات.';
+// Campaign 2026-12-22 (ام مكه): «اي حاجه» / an unclear answer gets the fields, not the same question again.
+export const ASK_JOB_FIELD_LIST = 'سند بيدوّر دلوقتي في المجالات دي: المحاسبة، المبيعات، خدمة العملاء والكول سنتر، السكرتارية والإدارة، الموارد البشرية، التسويق، البرمجة والـIT، الهندسة، المشتريات والمخازن.\nاكتبلي أقرب مجال ليك.';
+// Campaign 2026-12-22 (dinaabdullah, Samar): the list is in English because companies post it that way.
+export const JOB_TITLES_AS_POSTED = 'أسماء الوظايف مكتوبة زي ما الشركات نزلتها 🙏\nلو تحب أراجع خبرتك وأدوّرلك على فرص أدق، ابعت «كمّل»، وكل وظيفة هتوصلك ومعاها سبب مناسبتها ليك بالعربي.';
 export const JOB_SEARCH_HELP = 'اكتبلي المجال والمدينة في رسالة، زي «محاسب من الجيزة».';
 export const JOB_SEARCH_CONTINUE = 'تحب أراجع خبرتك وأدوّرلك على فرص أدق؟ ابعت «كمّل».';
 export const JOB_SEARCH_DONE = 'تمام، بالتوفيق لحضرتك 🙏';

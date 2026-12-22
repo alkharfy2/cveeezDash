@@ -797,6 +797,16 @@ async function main(): Promise<void> {
     assert.equal(count(f, 'transcribe'), 1); assert.equal(count(f, 'claimExtraction'), 0);
     assert.equal(count(f, 'applyCorrection'), stage === 'onboarding' ? 0 : 1);
   }
+  // Campaign 2026-12-22 (Samar): «يعني ايه تحلل بياناتي ؟» after a refusal explains the processing, not the paid plan.
+  {
+    const refused = state('consent'); refused.consent = null;
+    const r = await run(refused, inbound('2'), fake());
+    assert.equal(r.state.stage, 'refused');
+    const ask = await run(r.state, inbound('يعني ايه تحلل بياناتي ؟'), fake());
+    assert.equal(text(ask), copy.PRIVACY_DETAILS + '\n\n' + copy.REFUSED_HINT); assert.equal(ask.handoff, null);
+    const asked = await run(refused, inbound('يعني ايه تحلل بياناتي ؟'), fake());
+    assert.equal(text(asked), copy.CONSENT_DETAILS); assert.equal(asked.state.stage, 'consent');
+  }
   // F14: pending files have one representation, and pre-provider rejection releases the claim.
   {
     const first = file('pdf'), second = file('pdf'), dropped = file('image'); const f = fake();
@@ -904,9 +914,19 @@ async function main(): Promise<void> {
     const place = await run(opening.state, inbound('من الجيزة'), f);
     {
       // Campaign 2026-12-22 (Norhan): a fee question mid-search is answered, not met with the city question again.
-      const fee = await run(field.state, inbound('معلش فى اى رسوم هتتقدم'), f);
+      const fee = await run(field.state, inbound('معلش فى اى رسوم هتتقدم'), fake());
       assert.ok(text(fee).startsWith(copy.FREE_EXPLAINED), text(fee)); assert.equal(fee.handoff, null);
       assert.equal(fee.state.stage, 'job_search');
+    }
+    {
+      // Campaign 2026-12-22 (ام مكه): an unclear field answer lists the fields instead of repeating the question.
+      const anything = await run(place.state, inbound('اي حاجه'), fake());
+      assert.equal(text(anything), copy.ASK_JOB_FIELD_LIST); assert.equal(anything.handoff, null);
+      // (نوجا, Диша): cleaning and security are outside the fields, so they get the talent referral, not the question again.
+      for (const job of ['نظافه', 'الامن']) {
+        const outside = await run(place.state, inbound(job), fake());
+        assert.equal(outside.handoff?.reason, 'no_track', job);
+      }
     }
     assert.equal(text(place), privacy + copy.ASK_JOB_FIELD);
     assert.equal(count(f, 'suggestJobs'), 0);
@@ -955,6 +975,11 @@ async function main(): Promise<void> {
     assert.deepEqual(f.calls.at(-1)?.args, [{ field: { track: 'accounting', roleId: 'acc_general' },
       place: { governorate: 'cairo', metro: 'greater_cairo' } }]);
     assert.equal(f.calls.length, before + 1);
+    // Campaign 2026-12-22 (dinaabdullah): «ترجم بالعربي» on the list is answered, not counted toward a handoff.
+    for (const ask of ['ترجم بالعربي', 'مش بالانجليزي ياريت عربي']) {
+      const tr = await run(again.state, inbound(ask), f);
+      assert.equal(text(tr), copy.JOB_TITLES_AS_POSTED); assert.equal(tr.handoff, null); assert.equal(tr.state.unknownCount, 0);
+    }
     f.services.suggestJobs = async () => [];
     const declined = await run(empty.state, inbound('لا'), f);
     assert.equal(text(declined), copy.JOB_SEARCH_DONE); assert.deepEqual(declined.consents, []);

@@ -244,7 +244,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (!choices.field && !choices.place) {
       if (entering) reply(stagePrompt());
-      else await unknown(!s.jobSearch ? copy.JOB_SEARCH_HELP : stagePrompt());
+      else if (offered && grammar.translationRequest(text)) { s.unknownCount = 0; reply(copy.JOB_TITLES_AS_POSTED); }
+      else await unknown(!s.jobSearch ? copy.JOB_SEARCH_HELP
+        : !offered && s.jobSearch.place && !s.jobSearch.field ? copy.ASK_JOB_FIELD_LIST : stagePrompt());
       return;
     }
     const { field, place } = { ...s.jobSearch, ...choices };
@@ -1109,6 +1111,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (shortCommand && grammar.privacyRequest(text, s.stage === 'consent')) {
       return say(s.stage === 'consent' ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS);
+    }
+    if (shortCommand && (s.stage === 'consent' || s.stage === 'refused') && grammar.analysisQuestion(text)) {
+      return say(s.stage === 'consent' ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS + '\n\n' + copy.REFUSED_HINT);
     }
     if (shortCommand && s.stage === 'consent' && grammar.consentClarification(text)) {
       // Canned help/how questions never escalate (audit I5); other «explain» wording counts toward a human.

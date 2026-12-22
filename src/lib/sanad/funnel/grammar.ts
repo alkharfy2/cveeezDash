@@ -158,6 +158,18 @@ export const consentClarification = (text: string) => exact(text, consentClarify
 export const privacyRequest = (text: string, atConsent: boolean) =>
   exact(text, privacy) || atConsent && exact(text, consentDetails);
 const freeQuestions = list('مجاني · مجانا · ببلاش · بفلوس · ده بفلوس · ده مجاني · دي بفلوس · الخدمة بفلوس · الخدمة دي بفلوس · الخدمة مجانية · الخدمة ببلاش · في فلوس · فيه فلوس · الفحص مجاني · الفحص بفلوس · هدفع حاجة · لازم ادفع · مجاني ولا بفلوس · ببلاش ولا بفلوس · هل الخدمة مجانية · هل في رسوم · لازم اشترك · الاشتراك اجباري · هل لازم اشترك · free');
+// Campaign 2026-12-22: «ترجم بالعربي» / «مش بالانجليزي ياريت عربي» about the job list.
+export function translationRequest(text: string): boolean {
+  const value = normalizeLoose(text);
+  return value.split(' ').length <= 8 && /(?:^| )(?:ترجم|ترجمه|ترجملي|ترجمها|ترجمهم)(?: |$)|(?:^| )(?:بالعربي|عربي)(?: |$)/u.test(value)
+    && !/(?:^| )(?:cv|سي في|سيرة|السيرة)(?: |$)/u.test(value);
+}
+// Campaign 2026-12-22 (Samar): «يعني ايه تحلل بياناتي ؟» asks what the consent means.
+export function analysisQuestion(text: string): boolean {
+  const value = normalizeLoose(text);
+  return value.split(' ').length <= 8 && /(?:^| )(?:تحلل|تحليل|يحلل|بتحلل|هتحلل|تحللوا)(?: |$)/u.test(value)
+    && /(?:^| )(?:يعني|ايه|ازاي|ليه|ازاى|اي)(?: |$)|[?؟]/u.test(text.trim() + ' ' + value);
+}
 // «معلش فى اى رسوم هتتقدم» (campaign 2026-12-22): a short «is there a fee» question with words around it.
 const feeAsk = /^(?:(?:معلش|طب|طيب|بس|هو|هي|يعني|ممكن اعرف|عايز اعرف|سؤال) )*(?:هل )?(?:في|فيه|اي)(?: اي)? (?:رسوم|مصاريف)(?: |$)|(?:^| )(?:في|فيه) اي (?:رسوم|مصاريف)(?: |$)/u;
 export const freeServiceQuestion = (text: string) => freeQuestions.includes(exactText(text).replace(/^(?:هو|هي|هل) /u, ''))
