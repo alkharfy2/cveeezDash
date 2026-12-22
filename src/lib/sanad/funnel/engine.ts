@@ -688,7 +688,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (id === null) { await handoff('preview_failed'); return; }
     const mp = toMatchProfile(s, id);
     if (!mp) { await handoff(s.profile.track === null ? 'no_track' : 'preview_failed'); return; }
-    const p = await service('buildPreview', () => services.buildPreview(mp, { pool }), unavailable);
+    const p = await service('buildPreview', () => services.buildPreview(mp, { pool, ...(s.jobSearch?.remoteOnly ? { remoteOnly: true } : {}) }), unavailable);
     if (!p.ok) { await handoff('preview_failed'); return; }
     const vacancyIds = p.result.items.map((item) => item.vacancyId);
     const marked = await service('markPreviewUsed', async () => {
@@ -697,7 +697,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!marked) { await handoff('preview_failed'); return; }
     s.preview = { status: p.result.status, atMs: now, vacancyIds };
     const shown = p.result.status === 'shown';
-    const text = copy.previewMessageAr(p.result) + (shown ? '' : '\n' + copy.NO_MATCH_NEXT);
+    const text = copy.previewMessageAr(p.result, !!s.jobSearch?.remoteOnly) + (shown ? '' : '\n' + copy.NO_MATCH_NEXT);
     result.replies.push({ kind: 'text', text, preview: { status: p.result.status, vacancyIds } });
     go('paywall'); s.awaiting = shown ? 'pitch' : null;
     if (shown) {

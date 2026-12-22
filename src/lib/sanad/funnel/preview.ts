@@ -4,6 +4,7 @@ import { isValidApplyUrl, hasCorrelatedSafetyConflict, needsSafetyEvidence, type
 import { collectSeed } from '../jobs/collect';
 import { hasForeignWorkplace } from '../jobs/places';
 import { displayJobTitle, SANAD_SEARCH_CITY_IDS } from '../jobs/roles';
+import { titleAsksEnglish } from '../jobs/specializations';
 import { COL } from '../jobs/store';
 import { jobTextHash, SANAD_JOB_BRIEFS_COLLECTION } from '../cv/job-brief';
 import { loadRecentMatchJobs } from '../match/pool';
@@ -16,7 +17,7 @@ import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/typ
 import { sanadLog } from '../redact';
 import { containsContact, previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
 import { FUNNEL_LIMITS, type JobSearch, type JobSuggestion, type PreviewItem, type PreviewResult } from './types';
-import { nearbyJobs } from './job-search';
+import { isRemoteTitle, nearbyJobs } from './job-search';
 import { jobVisible } from '../jobs/visibility';
 
 export interface PreviewDeps {
@@ -25,6 +26,8 @@ export interface PreviewDeps {
   pool: BudgetPool;
   /** Read stored identity before permitting simulator-only public supply. */
   convId?: string;
+  /** They asked for work from home only: posts titled so come first. */
+  remoteOnly?: boolean;
   /** JSearch top-up for missing (role, city) pairs; omitted → cache only. */
   search?: { apiKeys: string[]; baseUrl?: string; fetchImpl?: typeof fetch; caps?: BudgetCaps; deadlineMs?: number };
 }
@@ -127,7 +130,10 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     }
   }
 
-  const exact = ranked.slice(0, 3);
+  // Campaign 2026-12-22: 20 of 40 customers with no English saw English-speaking posts right before the offer.
+  const asksEnglish = (r: MatchResult) => Number(!profile.skills.includes('lang_english') && titleAsksEnglish(r.job.title));
+  const onSite = (r: MatchResult) => Number(!!deps.remoteOnly && !isRemoteTitle(r.job.title));
+  const exact = [...ranked].sort((a, b) => onSite(a) - onSite(b) || asksEnglish(a) - asksEnglish(b)).slice(0, 3);
   // #76: top up with nearby open jobs in Egypt. Engineering roles span distinct disciplines, so even
   // a near match must be one of the engineer's roles.
   const taken = new Set(exact.map((r) => r.vacancyId));
@@ -139,7 +145,8 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       && !['location_abroad', 'location_conflict'].includes(checkOf(r, 'location')?.code ?? '')
       // Campaign 2026-12-21: never top up with a sentence-as-title or an internship for an experienced customer.
       && checkOf(r, 'title')?.status !== 'fail' && checkOf(r, 'seniority')?.status !== 'fail')
-    .sort((a, b) => Number(checkOf(b, 'role')?.status === 'pass') - Number(checkOf(a, 'role')?.status === 'pass')
+    .sort((a, b) => onSite(a) - onSite(b) || Number(checkOf(b, 'role')?.status === 'pass') - Number(checkOf(a, 'role')?.status === 'pass')
+      || asksEnglish(a) - asksEnglish(b)
       || a.requirements.checks.filter((c) => c.status === 'fail').length - b.requirements.checks.filter((c) => c.status === 'fail').length
       || Number(b.freshness.fresh) - Number(a.freshness.fresh)
       || (b.score?.score ?? 0) - (a.score?.score ?? 0)
@@ -157,6 +164,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     const item: PreviewItem = {
       rank: index + 1, vacancyId: result.vacancyId,
       ...listing(job, proof.employer),
+      ...(isRemoteTitle(job.title) ? { remote: true as const } : {}),
       fresh: result.freshness.fresh, channel: job.eligibleEmail ? 'email' : 'kit',
       ...(index >= exact.length ? { near: true as const, ...(checkOf(result, 'location')?.code === 'other_area' ? { elsewhere: true } : {}) } : {}),
       reasonsAr: matchReasonsAr(result, profile, 3).map(text => previewDisplayText(text, displayLimits.reason)).filter(Boolean),

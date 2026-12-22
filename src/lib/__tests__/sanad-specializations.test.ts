@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { extractJobRequirements, extractSkills } from '../sanad/jobs/requirements-extract';
-import { hasSpecializations, roleSpecializations, titleSpecializations } from '../sanad/jobs/specializations';
+import { hasSpecializations, roleSpecializations, titleAsksEnglish, titleSpecializations } from '../sanad/jobs/specializations';
 import { matchJobFromVacancy } from '../sanad/match/job';
 import { DEFAULT_MATCH_POLICY } from '../sanad/match/policy';
 import { exclusionReasonAr } from '../sanad/match/reasons';
@@ -30,6 +30,8 @@ for (const [title, expected] of [
   ['Node Operator', []],
   ['Accountant', []],
 ] as const) assert.deepEqual(titleSpecializations(title), expected, title);
+for (const [title, asks] of [['Customer service B1+/B2 Grads', true], ['English Customer Service Agent', true], ['B2B Sales Executive', false], ['Telesales Agent', false],
+  ['Accountant - English is a plus', false]] as const) assert.equal(titleAsksEnglish(title), asks, title);
 
 assert.deepEqual(extractSkills('German, Java, Python, Excel'), ['excel']);
 const nowMs = Date.parse('2026-11-23T10:00:00+02:00');

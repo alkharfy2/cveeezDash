@@ -161,6 +161,9 @@ export const EDIT_ASK = 'ابعتلي التصحيح في رسالة واحدة�
 export const EDIT_FAILED = 'ممكن تكتب المعلومة الصح مباشرة؟ زي «خبرتي ٦ سنين».';
 export const PREVIEW_USED_BEFORE = 'استخدمت الفحص المجاني على الرقم ده قبل كده.';
 export const PREVIEW_NONE = 'ملقيتش فرص مناسبة لخبرتك ضمن الوظايف المتاحة دلوقتي.';
+/** They asked for work from home: say plainly which of the three are not. */
+export const PREVIEW_NO_REMOTE = 'مفيش دلوقتي فرص من البيت في مجالك 🙏 دي فرص من مقر الشركة لو تناسبك.';
+export const PREVIEW_FEW_REMOTE = 'شغل البيت المتاح دلوقتي قليل، فضفتلك معاه فرص من مقر الشركة.';
 export const PREVIEW_FOOTER = 'باقي تفاصيل التقديم متاحة بعد الاشتراك.';
 export const PITCH_FIRST_SENTENCE = 'مع الاشتراك بدوّرلك كل يوم عمل، وبجهّز CV لكل وظيفة تختارها.';
 export const SUBSCRIBE_PROMPT = 'لو حابب تعرف طريقة الدفع، ابعت «اشترك».';
@@ -274,19 +277,20 @@ export const FORWARD_REJECTED = 'الإعلان ده فيه حاجات مش مط
 export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، ممكن تبعته كتابة؟';
 export const FORWARD_DAILY_LIMIT = 'وصلت للحد اليومي لمراجعة الإعلانات 🙏 هقدر أراجع إعلانات تانية بكرة.';
 
-export function previewMessageAr(result: PreviewResult): string {
+export function previewMessageAr(result: PreviewResult, remoteOnly = false): string {
   if (result.status === 'none' || !result.items.length) return PREVIEW_NONE;
   const items = result.items.slice(0, FUNNEL_LIMITS.previewItems);
   const n = items.length;
   const countText = n === 1 ? 'فرصة' : n === 2 ? 'فرصتين' : '٣ فرص';
-  let text = `لقيتلك ${countText} حسب خبرتك 👇`;
+  const remote = items.filter(item => item.remote).length;
+  let text = `لقيتلك ${countText} حسب خبرتك 👇` + (!remoteOnly || remote === n ? '' : '\n' + (remote ? PREVIEW_FEW_REMOTE : PREVIEW_NO_REMOTE));
   for (const [i, raw] of items.entries()) {
     const item = { ...raw, titleAr: previewDisplayText(raw.titleAr, displayLimits.title),
       employerAr: raw.employerAr && previewDisplayText(raw.employerAr, displayLimits.employer),
       placeAr: raw.placeAr && previewDisplayText(raw.placeAr, displayLimits.place),
       reasonsAr: raw.reasonsAr.slice(0, 1).map(reason => previewDisplayText(reason, displayLimits.reason)) };
     text += `\n\n${i + 1}) ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
-    const reason = item.near ? item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
+    const reason = item.near ? item.remote ? 'مكتوب في عنوانها إنها عن بُعد' : item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
     if (reason) text += '\n' + reason;
   }
   for (const [i, item] of items.entries()) {

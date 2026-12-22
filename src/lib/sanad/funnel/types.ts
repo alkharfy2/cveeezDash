@@ -476,6 +476,8 @@ export interface PreviewItem {
   near?: true;
   /** A top-up outside their area: the text says so. */
   elsewhere?: boolean;
+  /** The title says the work is remote. */
+  remote?: true;
   /** Exactly one item of a preview carries a contact (DECISIONS #26, W14); the others carry none. */
   contact: { kind: 'url' | 'email'; value: string } | null;
 }
@@ -557,7 +559,7 @@ export interface FunnelServices {
   extractCv(parts: CvPart[], opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<ExtractOutcome>;
   applyCorrection(profile: ExtractedProfile, correction: string, opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<ExtractOutcome>;
   /** Read-only ranking (H1/H2, preview mode); may run budgeted searches for missing pairs. */
-  buildPreview(profile: SanadMatchProfile, opts: { pool: BudgetPool }): Promise<PreviewOutcome>;
+  buildPreview(profile: SanadMatchProfile, opts: { pool: BudgetPool; remoteOnly?: boolean }): Promise<PreviewOutcome>;
   /** Checks the claim before building a reply; commit/delivery owns consumption. */
   markPreviewUsed(result: { status: 'shown' | 'none'; vacancyIds: string[] }): Promise<void>;
   /** Active priced plans for the customer's track (both tracks when unknown). */

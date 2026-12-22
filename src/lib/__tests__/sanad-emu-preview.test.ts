@@ -223,6 +223,18 @@ async function main() {
     const engineer = await buildFreePreview(deps, { ...profile, track: 'engineering', roleIds: ['eng_civil'] });
     assert.deepEqual([engineer.status, engineer.items], ['none', []], 'another track is never used to fill the preview');
 
+    // Campaign 2026-12-22: a customer with no English sees the posts that do not ask for it first; English never hides one.
+    await clearVacancies(); await seedThree(false);
+    await db.doc(`${COL.vacancies}/vacancy_0`).update({ title: 'Cost Accountant (English Speaker)', earliestMs: NOW - 60_000 });
+    const order = async (skills: SanadMatchProfile['skills']) => (await buildFreePreview(deps, { ...profile, skills })).items.map(i => i.vacancyId);
+    assert.equal((await order(['excel', 'lang_english']))[0], 'vacancy_0', 'the freshest post leads for someone who speaks English');
+    const arabic = await order(['excel']);
+    assert.deepEqual([arabic.length, arabic[2]], [3, 'vacancy_0'], 'English-speaking posts come last without English');
+    await db.doc(`${COL.vacancies}/vacancy_2`).update({ title: 'Cost Accountant - Remote' });
+    const home = await buildFreePreview({ ...deps, remoteOnly: true }, { ...profile, skills: ['excel'] });
+    assert.deepEqual([home.items[0].vacancyId, home.items.map(i => !!i.remote)], ['vacancy_2', [true, false, false]], 'work from home comes first for someone who asked for it');
+    await clearVacancies();
+
     const description = 'ن'.repeat(12_001);
     const stored = await upsertPosting(db, normalizePosting({
       source: 'jsearch', sourceJobId: 'description-test', observedAtMs: NOW, title: 'Cost Accountant',

@@ -315,7 +315,7 @@ async function main(): Promise<void> {
     // «الاسم …» typed right after «صح» was written before the offer: not a misunderstanding of it.
     { const early = inbound('الاسم هبة احمد'); const s = at(); s.preview!.atMs = ++clock + 5; s.unknownCount = 1; const f = ai('answer');
       const kept = await run(s, early, f); assert.equal(text(kept), ""); assert.equal(kept.handoff, null); assert.equal(count(f, 'answerQuestion'), 0); }
-    for (const ask of ['1ابحث عن شغل', 'ابحث عن شغل يكون مرتب كويس', 'انا رجل على الله بدور على فرصة عمل']) assert.equal(grammar.routingIntent(ask), 'job', ask);
+    for (const ask of ['بدوّرعلى شغل', 'ببددوّر على شغل', '1ابحث عن شغل', 'ابحث عن شغل يكون مرتب كويس', 'انا رجل على الله بدور على فرصة عمل']) assert.equal(grammar.routingIntent(ask), 'job', ask);
     // While they are asked to describe their work, a question is answered and the request stays.
     { const s = state('awaiting_cv'); s.cvDraft = 'بدوّر على شغل. المجال: مبيعات'; const f = ai('answer'); r = await run(s, inbound('مش عارف اكتب ايه'), f);
       assert.equal(text(r), said + '\n\n' + copy.ASK_EXPERIENCE); assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(r.state.unknownCount, 0); }
@@ -1505,6 +1505,13 @@ async function main(): Promise<void> {
     const without = structuredClone(preview); without.items[1].contact = null;
     const english = { ...preview.items[0], titleAr: 'HR Specialist', roleAr: 'أخصائي موارد بشرية' };
     assert.ok(copy.previewMessageAr({ ...preview, items: [english] }).includes('1) HR Specialist (أخصائي موارد بشرية)'), 'the free matches carry the role in Arabic too');
+    // Campaign 2026-12-22: «اونلاين» only, then three on-site posts with no word about it.
+    const near = { ...english, near: true as const, elsewhere: true };
+    assert.ok(copy.previewMessageAr({ ...preview, items: [near] }, true).includes(copy.PREVIEW_NO_REMOTE));
+    const mixedPlaces = copy.previewMessageAr({ ...preview, items: [{ ...near, remote: true }, near] }, true);
+    assert.ok(mixedPlaces.includes(copy.PREVIEW_FEW_REMOTE)); assert.ok(mixedPlaces.includes('مكتوب في عنوانها إنها عن بُعد'));
+    assert.ok(!copy.previewMessageAr({ ...preview, items: [{ ...near, remote: true }] }, true).includes('مقر الشركة'));
+    assert.ok(!copy.previewMessageAr({ ...preview, items: [near] }).includes('من البيت'), 'nobody else reads about work from home');
     assert.ok(!copy.previewMessageAr({ ...preview, items: [{ ...english, titleAr: 'أخصائي موارد بشرية' }] }).includes('('), 'an Arabic title is not repeated');
     assert.ok(!copy.previewMessageAr(without).includes('لينك التقديم'));
     without.items[1].contact = { kind: 'email', value: 'apply@example.test' };

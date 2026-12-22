@@ -77,7 +77,7 @@ for (const [text, want] of [['كول سنتر عربي من التجمع', 'cust
   ['مندوب تسليم', null], ['مندوب توصيل', null], ['سواق درجة تانية من المنصورة', null], ['امن معلومات', 'tech'], ['الامن الصناعي', 'engineering'], ['مدير تسويق', 'marketing']] as const) {
   assert.equal(track(text), want, text);
 }
-for (const text of ['امن بنات', 'سائق رخصة تانية', 'نظافه من الجيزه', 'تمريض خاص', 'فني جبس بورد محافظه القليوبيه', 'مدير مطعم فاست فوود', 'كاشير', 'مندوب تسليم', 'بارستا من شبين القناطر']) {
+for (const text of ['السباكه', 'مجاري المطاعم', 'امن بنات', 'سائق رخصة تانية', 'نظافه من الجيزه', 'تمريض خاص', 'فني جبس بورد محافظه القليوبيه', 'مدير مطعم فاست فوود', 'كاشير', 'مندوب تسليم', 'بارستا من شبين القناطر']) {
   assert.ok(outsideCurrentFields(text), text);
 }
 for (const text of ['انا حاصله ع معهد فني تجاري', 'معايا دبلوم فني', 'بدور على شغل', 'مبيعات في القاهرة', 'امن معلومات'].slice(0, 4)) assert.ok(!outsideCurrentFields(text), text);
@@ -113,8 +113,9 @@ const any = { field: { track: 'customer_service', roleId: null }, place: cairo, 
 assert.deepEqual(nearbyJobs(any, mixed, now, new Set()).map(j => j.track), ['customer_service', 'sales', 'hr_admin', 'customer_service']);
 assert.deepEqual(nearbyJobs({ ...any, excluded: ['sales'] }, mixed, now, new Set()).map(j => j.track), ['customer_service', 'hr_admin', 'customer_service']);
 // «عربي بس» hides posts that name English; without it they come last.
-const langs = [job('en', { title: 'Customer Service Agent (English)' }), job('ar', { title: 'Customer Service Agent', earliestMs: now - 5 * hour })];
+const langs = [job('en', { title: 'Customer Service Agent (English)' }), job('ar', { title: 'Customer Service Agent', earliestMs: now - 5 * hour }),
+  job('digest', { title: 'تجميع وظائف اليوم — خدمة عملاء' }), job('level', { title: 'Customer service B1+/B2 Grads', earliestMs: now - 2 * hour })];
 const cs = { field: { track: 'customer_service', roleId: 'cs_agent' }, place: cairo } as const;
-assert.deepEqual(nearbyJobs(cs, langs, now, new Set()).map(j => j.vacancyId), ['ar', 'en']);
+assert.deepEqual(nearbyJobs(cs, langs, now, new Set()).map(j => j.vacancyId), ['ar', 'en', 'level']);
 assert.deepEqual(nearbyJobs({ ...cs, arabicOnly: true }, langs, now, new Set()).map(j => j.vacancyId), ['ar']);
 console.log('✓ Local job suggestions respect role, area, eligibility and expiry');

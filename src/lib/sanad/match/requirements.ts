@@ -6,7 +6,7 @@ import { normalizeCompany, normalizeKeyText } from '../jobs/fingerprint';
 import { HIRING_CLIENT, hostOf } from '../jobs/normalize';
 import { placeMatches } from '../jobs/places';
 import { SANAD_CERTIFICATE_IDS } from '../jobs/vocab';
-import { displayJobTitle, isReservedPost, RARE_LANGUAGE_RE, titleIsSentence, titleSeniority } from '../jobs/roles';
+import { displayJobTitle, isJobDigest, isReservedPost, RARE_LANGUAGE_RE, titleIsSentence, titleSeniority } from '../jobs/roles';
 import type { MatchPolicy } from './policy';
 import type { Question, RequirementCheck, RequirementsResult, SanadMatchJob, SanadMatchProfile } from './types';
 import { hasSpecializations } from '../jobs/specializations';
@@ -104,7 +104,7 @@ export function evaluateRequirements(
   // Campaign 2026-12-21 (preview quality): a body sentence stored as the title («We're looking for a creative…»,
   // «Mastery of professional graphic design…») is not a usable vacancy title; a plain internship is never offered to
   // someone with five or more years («Administrative Assistant Intern» shown to 17–20-year candidates).
-  if (titleIsSentence(displayJobTitle(job.title))) add('title', 'fail', 'title_is_sentence');
+  if (titleIsSentence(displayJobTitle(job.title)) || isJobDigest(job.title)) add('title', 'fail', 'title_is_sentence');
   // Campaign 2026-12-22: «(Disability Hiring)» came first, with the free link, and «Greek Speaking» went to three customers.
   else if (isReservedPost(job.title)) add('title', 'fail', 'reserved_post');
   else if (RARE_LANGUAGE_RE.test(job.title)) add('title', 'fail', 'language_not_covered');

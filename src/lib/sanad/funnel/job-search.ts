@@ -1,9 +1,9 @@
 import { normalizeText } from '@/lib/funnel/arabic';
 import { judgeFreshness } from '../jobs/dates';
 import { placeMatches } from '../jobs/places';
-import { classifyRole, displayJobTitle, isReservedPost, phraseMatcher, RARE_LANGUAGE_RE, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority,
+import { classifyRole, displayJobTitle, isJobDigest, isReservedPost, phraseMatcher, RARE_LANGUAGE_RE, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority,
   type SanadRoleId, type SanadTrack } from '../jobs/roles';
-import { titleSpecializations } from '../jobs/specializations';
+import { titleAsksEnglish, titleSpecializations } from '../jobs/specializations';
 import type { SanadSkillId } from '../jobs/vocab';
 import type { SanadMatchJob } from '../match/types';
 import { titleNamesAbroad } from '../match/requirements';
@@ -57,7 +57,7 @@ const otherOccupations = phraseMatcher([
   'مدارس', 'المدارس', 'في مدرسة', 'مشرفة مدرسة', 'مدرس', 'مدرسة لغة', 'مدرسة من', 'شغل مدرسة', 'مدرسة ابتدائي', 'معلم', 'معلمة', 'مدرسة رياض', 'رياض اطفال', 'رياض الأطفال', 'تدريس', 'التدريس', 'حضانة', 'حضانه', 'مشرفة باص', 'مشرف باص', 'باص مدرسة',
   'محامي', 'محامية', 'محاماة', 'محاماه', 'مستشار قانوني',
   'شغل بالسيارة', 'شغل بسيارتي', 'بعربيتي', 'بسيارتي', 'شغل بعربية', 'سائق', 'السائق', 'سواق', 'سائقين', 'سواقين', 'ونش', 'ونش شوكة', 'لودر', 'جرار زراعي', 'سائق جرار', 'رخصة قيادة', 'رخصه قياده', 'رخصة تانية', 'رخصة درجة تانية',
-  'نجار', 'النجار', 'نجارة', 'النجارة', 'حدادة', 'الحدادة', 'تركيبات', 'مراقب فحص', 'مراقبة فحص', 'فحص نهائي', 'مجالي فحص', 'سباك', 'سباكة', 'لحام', 'نقاش', 'حداد', 'مبلط', 'جبس بورد', 'جبسوم بورد', 'معمار', 'المعمار', 'مقاول', 'صنايعي', 'صنيعي', 'سنجر', 'خياطة', 'خياط', 'ترزي',
+  'نجار', 'النجار', 'نجارة', 'النجارة', 'حدادة', 'الحدادة', 'تركيبات', 'مراقب فحص', 'مراقبة فحص', 'فحص نهائي', 'مجالي فحص', 'سباك', 'سباكة', 'السباكة', 'تسليك مجاري', 'مجاري', 'محارة', 'نقاشة', 'النقاشة', 'لحام', 'نقاش', 'حداد', 'مبلط', 'جبس بورد', 'جبسوم بورد', 'معمار', 'المعمار', 'مقاول', 'صنايعي', 'صنيعي', 'سنجر', 'خياطة', 'خياط', 'ترزي',
   'مخبوزات', 'مخبز', 'فران', 'جزار', 'جزاره', 'بوفيه', 'كافتيريا', 'كافيهات', 'كافيه', 'اشراف هوس', 'اشراف عمال', 'التحاليل الطبية', 'تحاليل طبية', 'صيانة تكييف', 'صيانة تكييفات', 'الملابس الجاهزة', 'ملابس الجاهزة', 'ملابس جاهزة', 'ملابس جاهزه', 'مكوجي', 'عامل نظافة', 'عامل بوفيه', 'عمال', 'مشرف عمال', 'عامل انتاج', 'انتاج', 'الانتاج', 'خطوط انتاج', 'مشرف تشغيل', 'فني تشغيل', 'مصنع', 'مصانع', 'المصانع',
   'تعبئة', 'تعبئه', 'التعبئة', 'تعبئة وتغليف', 'تعبة وتغليف', 'تعبة وتغاليف', 'تغليف', 'التغليف', 'مراقب جودة', 'مراقبة جودة', 'مراقب جوده', 'مراقبه جوده', 'طباعة', 'الطباعه',
   'فرد امن', 'فرد أمن', 'افراد امن', 'حارس امن', 'حارس', 'حراسة', 'حراسه', 'امن', 'الامن', 'أمن', 'الأمن', 'امن بنات', 'امن وحراسه', 'اشراف امن', 'اشراف امني', 'مشرف امن', 'مدير امن', 'مدير امني', 'مجال الامن',
@@ -211,6 +211,7 @@ const homeWork = phraseMatcher(['من البيت', 'من المنزل', 'عن ب
 // In the directory the title is the only reliable positive remote-work signal.
 const remoteTitle = phraseMatcher(['remote', 'remotely', 'work from home', 'wfh', 'عن بعد', 'من المنزل', 'من البيت', 'اونلاين']);
 const notRemote = phraseMatcher(['not remote', 'non remote', 'no remote', 'hybrid', 'on site', 'onsite', 'ليس عن بعد']);
+export const isRemoteTitle = (title: string): boolean => remoteTitle(title) && !notRemote(title);
 /** Needs a pharmacy or science degree: last for someone who just said «مبيعات». */
 const medicalSales = /\b(?:medical|pharma\w*)\b|دعايه طبيه|دعاية طبية/iu;
 const NOT_ENTRY: ReadonlySet<SanadRoleId> = new Set(['cs_multilingual', 'cs_team_leader', 'cs_technical_support', 'sales_manager', 'sales_medical_rep',
@@ -235,7 +236,8 @@ function roleFits(query: JobSearch, job: SanadMatchJob): boolean {
 /** Another working language in the title needs the customer to have offered it; English only when they ruled it out. */
 function languageFits(query: JobSearch, job: SanadMatchJob): boolean {
   const asked: SanadSkillId[] = [...new Set([...job.specializations, ...titleSpecializations(job.title)])].filter(id => id.startsWith('lang_'));
-  return !RARE_LANGUAGE_RE.test(job.title) && asked.every(id => id === 'lang_english' ? !query.arabicOnly : !!query.languages?.includes(id));
+  return !RARE_LANGUAGE_RE.test(job.title) && !(query.arabicOnly && titleAsksEnglish(job.title))
+    && asked.every(id => id === 'lang_english' || !!query.languages?.includes(id));
 }
 
 /** Broad replies like «محاسب» can also show related vacancies. Keep specific requests narrow. */
@@ -244,13 +246,13 @@ export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: numbe
   const exact = (job: SanadMatchJob) => Number(!query.any && job.roleId === field.roleId);
   const local = (job: SanadMatchJob) => Number(!!place.governorate && job.place.governorate === place.governorate);
   // Most of these customers read Arabic only: a title that asks for English comes after the ones that do not.
-  const plain = (job: SanadMatchJob) => Number((query.languages?.includes('lang_english') || !titleSpecializations(job.title).includes('lang_english'))
+  const plain = (job: SanadMatchJob) => Number((query.languages?.includes('lang_english') || !titleAsksEnglish(job.title))
     && (field.roleId === 'sales_medical_rep' || !medicalSales.test(job.title)));
   // Same title guards as the CV preview (campaign 2026-12-21): no post sentence as a title, no foreign city in it.
   const found = jobs.filter(job => job.eligible && roleFits(query, job) && languageFits(query, job)
-    && (query.remoteOnly ? remoteTitle(job.title) && !notRemote(job.title) && !job.place.nonEgypt
+    && (query.remoteOnly ? isRemoteTitle(job.title) && !job.place.nonEgypt
       : placeMatches(place, { ...job.place, matched: [] }))
-    && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !isReservedPost(job.title)
+    && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !isReservedPost(job.title) && !isJobDigest(job.title)
     && !judgeFreshness(job.earliestMs, nowMs, holidays, job.validThroughMs).expired)
     .sort((a, b) => exact(b) - exact(a) || plain(b) - plain(a) || local(b) - local(a)
       || b.earliestMs! - a.earliestMs! || a.vacancyId.localeCompare(b.vacancyId));
