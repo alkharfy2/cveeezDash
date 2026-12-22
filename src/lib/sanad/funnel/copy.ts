@@ -1,6 +1,7 @@
 import { previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
 import { FUNNEL_LIMITS, type HandoffReason, type JobSuggestion, type PreviewResult } from './types';
 import type { AddGuideSection } from './grammar';
+import type { DutyChoice, UnappliedEdit } from '../cv/types';
 import type { DigestItem, DigestReply, Summary, SummaryKit, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG, nextCairoYmd } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
@@ -68,6 +69,8 @@ export const CONSENT_REASK = 'ابعت 1 لو موافق أو 2 لو مش موا
 export const MASTER_APPROVAL_CLARIFY = 'راجع آخر ملف CV وصلك، وابعت 1 لو تمام أو 2 لو عايز تعدّل.';
 export const MASTER_APPROVAL_WAITING = 'النسخة الجديدة في الطريق. راجع ملف الـ CV لما يوصلك وبعدين أكد الموافقة.';
 export const DAILY_REPLY_RETRY = 'مش قادر أراجع ردك دلوقتي 🙏 ابعته تاني بعد شوية.';
+/** A yes to a STOP/erasure question older than 24 h (audit Dec 21). */
+export const CONTROL_EXPIRED = 'سؤالي عن الإيقاف/المسح كان من أكتر من يوم، فمش هنفّذ حاجة دلوقتي 🙏 لو لسه عايز ابعت «وقف» أو «امسح بياناتي» تاني.';
 export const CONTROL_REPLY_CLARIFY = 'محتاج أتأكد من قصدك 🙏 ابعت «وقف» للإيقاف، أو «امسح بياناتي» للمسح.';
 export const CONSENT_FILE_WAITING = 'وصلني الملف ✅ هستنى موافقتك قبل ما أفتحه.\n1️⃣ موافق   2️⃣ مش موافق';
 export const CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك. لو غيّرت رأيك اكتب «موافق».';
@@ -120,6 +123,22 @@ export const HANDOFF_CV_OFF_SHIFT = 'هحوّلك لفريق الـCV، وهير
 export const HANDOFF_SUB_ON_SHIFT = 'هحوّلك لزميلي يراجع معاك تفاصيل الاشتراك.';
 export const HANDOFF_SUB_OFF_SHIFT = 'فريق الاشتراكات هيردّ عليك أول ما يكون متاح.';
 export const HANDOFF_GENERIC = 'هحوّلك لزميل من الفريق يساعدك 🙏';
+/** A file sent while staff held the chat whose bytes were not kept (owner 2-أ). */
+export const HELD_MEDIA_RESEND = 'معلش الملف اللي بعته وإنت مع الفريق موصلنيش، ابعته تاني لو سمحت 🙏';
+/** Who Sanad is, for «انتو مين؟ ده نصب؟» (live test Dec 21). Every line is a promise the code keeps (consent notice, pitch, JOBS_HELP). */
+export const TRUST_ANSWER = 'معاك سند، مساعد الوظايف من CVeeez 👋 CVeeez شركة مصرية بتكتب الـ CV وبتساعد الناس في التقديم على الشغل.\n'
+  + '• المعاينة مجانية: بتشوف فيها وظايف حقيقية مناسبة ليك قبل ما تدفع أي حاجة.\n'
+  + '• مفيش أي فلوس غير لو وافقت بنفسك على باقة مدفوعة، والدفع بيكون بس بالطرق اللي بنبعتها هنا.\n'
+  + '• مفيش ضمان للتعيين، وتقدر توقف في أي وقت لو بعت «وقف».';
+/** Owner 5-أ: one message on a provider outage; Sanad retries by itself (never «ابعت 1»). */
+export const MASTER_PREPARING = 'بجهّز الـ CV بتاعك، هيوصلك خلال دقايق 🙏';
+export const CV_READING = 'بقرأ الـ CV بتاعك دلوقتي، هرد عليك خلال دقايق 🙏';
+/** A stray non-CV image/file after the CV was already accepted (live test Dec 21: a transfer screenshot). */
+export const REPLACEMENT_REJECTED = 'الصورة دي مش باين إنها CV، فسيبت الـ CV اللي معايا زي ما هو ✅ لو عايز تغيّره ابعت الـ CV الجديد كامل.';
+/** A malformed email in an email question (live test Dec 21: «name@example,com»). */
+export const EMAIL_TYPO_HINT = 'الإيميل شكله فيه غلطة صغيرة (زي فصلة بدل النقطة أو مسافة). ابعته تاني كده: name@example.com، أو ابعت «تخطي».';
+/** A residence correction in the middle of onboarding. */
+export const residencyCorrectedAr = (place: string): string => `تمام، عدّلت السكن لـ ${place} ✅`;
 export const ERASED = 'تمام ✅ وقفنا أي استخدام لبياناتك، وهتتمسح خلال 30 يوم.\nلو كنت ربطت جيميل، فصلناه دلوقتي. الإيميلات اللي اتبعتت قبل كده بتفضل في «المرسل» عندك في جيميل، ومنقدرش نمسحها من هناك.';
 export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند.';
 export const CONFIRM_STOP = 'تحب نوقف رسايل سند خالص؟ ابعت 1 لو أيوه';
@@ -138,6 +157,7 @@ export const Q_MILITARY = 'موقفك من التجنيد إيه؟\n1️⃣ أد
 export const Q_NOTICE = 'لو اتقبلت في شغل، تقدر تبدأ إمتى؟\n1️⃣ فوراً\n2️⃣ خلال أسبوعين\n3️⃣ خلال شهر\n4️⃣ أكتر من شهر';
 export const Q_SALARY = 'أقل مرتب شهري تقبله كام جنيه؟ اكتب رقم، أو 0 لو مش فارقة';
 export const Q_CURRENT_EMPLOYER = 'انت شغال دلوقتي؟ لو آه اكتب اسم الشركة، ولو لأ اكتب «لا»';
+export const excludedSavedAr = (names: string[]): string => `تمام، مش هقدّم في: ${names.map(n => `«${n}»`).join('، ')} ✅`;
 export const Q_EXCLUDED = 'فيه شركات مش عايزني أقدّم فيها؟ اكتب أساميها وافصل بينها بـ «،» أو اكتب «لا»\n(شركتك الحالية مش هقدّم فيها أصلاً)';
 export const excludedQuestionAr = (employer?: string | null) => employer
   ? Q_EXCLUDED.replace('(شركتك الحالية مش هقدّم فيها أصلاً)', `(شركتك الحالية «${employer}» مش هقدّم فيها أصلاً)`) : Q_EXCLUDED;
@@ -164,10 +184,14 @@ export const ACTIVE_HELP = 'لو محتاج تعرف اللي جاي ابعت «
 export const NEXT_STEPS = 'كده دورك تراجع قائمة الوظايف اللي هتوصلك في أيام العمل، من الأحد للخميس ما عدا الإجازات. ابعت أرقام الوظايف اللي موافق عليها زي «1 3»، أو «كله» للموافقة على القائمة، أو «لا» لو مش مناسبك حاجة. لو بترد على قائمة قديمة، استنى توضيح القائمة الحالية.\nالوظايف اللي بالإيميل: بعد موافقتك على التقديم وربط Gmail، التقديمات اللي توافق عليها بتتجهّز وتتراجع وبتتبعت من إيميلك خلال مواعيد العمل. الوظايف اللي على المواقع: بنبعتلك ملف CV مفصّل + لينك التقديم عشان تقدّم بنفسك.\nفي موعد الملخص اليومي هتعرف اللي اتبعت واللي لسه مستني، وتوصلك الملفات الجاهزة للوظايف اللي على المواقع. وفي آخر يوم عمل فيه متابعة أسبوعية.\nتقدر تبعتلي إعلان وظيفة لمراجعته. لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». للإيقاف ابعت «وقف»، ولمسح بياناتك «امسح بياناتي»، ولفصل Gmail «افصل الإيميل».';
 export const PAYMENT_SCREENSHOT = 'ابعت صورة التحويل هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.';
 export const PAYMENT_RECEIVED = 'وصلني المرفق ✅ الفريق هيراجع التحويل ويأكدلك التفعيل.';
+/** Audit #15: the screenshot's download failed — never claim it arrived. */
+export const PAYMENT_MEDIA_MISSING = 'الصورة موصلتش عندي كويس 🙏 ابعتها تاني لو سمحت، وزميلنا هيتابع معاك تفعيل الاشتراك';
 export const ACTIVE_VOICE_CONTROL_HINT = 'لو عايز توقف الرسايل اكتب «وقف»، ولو عايز تمسح بياناتك اكتب «امسح بياناتي».';
 // Review round 2, S1#14: a forward is screened and kept private (PLAN.md 548). Nothing applies to it, so the
 // acknowledgement must not promise processing; the customer applies before the deadline.
 export const FORWARD_ACK = 'وصلتني الوظيفة ✅ راجعتها ومالقيتش فيها حاجة مش مطمّنة. أنا مش بقدّم على الإعلانات اللي بتبعتهالي، فلو مناسبة ليك قدّم عليها بنفسك قبل ما التقديم يقفل.';
+/** Audit #9: the copy Sanad screened may be incomplete — no reassurance, only the fee warning. */
+export const FORWARD_ACK_UNVERIFIED = 'وصلتني الوظيفة ✅ أنا مش بقدّم على الإعلانات اللي بتبعتهالي، فلو مناسبة ليك قدّم عليها بنفسك قبل ما التقديم يقفل. وخلي بالك: أي جهة تطلب منك فلوس قبل الشغل (رسوم أو تأمين) متدفعلهاش.';
 export const FORWARD_REJECTED = 'الإعلان ده فيه حاجات مش مطمّنة (زي طلب فلوس)، مش هقدّم عليه 🙏';
 export const FORWARD_FAILED = 'مقدرتش أقرا الإعلان ده، ممكن تبعته كتابة؟';
 export const FORWARD_DAILY_LIMIT = 'وصلت للحد اليومي لمراجعة الإعلانات 🙏 هقدر أراجع إعلانات تانية بكرة.';
@@ -219,6 +243,23 @@ export const MASTER_REVIEW = 'راجعه كويس: الأسماء والتوار
 /** #108: the first review after Sanad rewrote the wording says so, so the customer checks the new lines too. */
 export const MASTER_REVIEW_POLISHED = 'حسّنت صياغة الـ CV من بياناتك بس، من غير ما أزوّد أي معلومة.\nراجعه كويس: الأسماء والتواريخ والأرقام، ولو فيه جملة مش مظبوطة قولي.\n1️⃣ تمام\n2️⃣ عدّل';
 export const MASTER_EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل في الـ CV (مثلاً: التاريخ في شركة X غلط)';
+export function masterDutyQuestion(choices: DutyChoice[]): string {
+  return ['المهام دي تبع أنهي شغلانة؟', ...choices.map(({ title, company }, i) =>
+    `${i + 1}. ${[title, company].filter(Boolean).join(' — ')}`)].join('\n');
+}
+const otherEdit = 'في جزء مقدرتش أنفذه، ابعته لوحده بتفاصيله.';
+export const MASTER_UNAPPLIED: Record<UnappliedEdit, string> = {
+  experiences_more: 'عشان أضيف خبرة محتاج لكل واحدة: المسمى، الشركة، من امتى لامتى، وأهم مهامك. مش هضيف خبرة من عندي.',
+  courses_more: 'ابعتلي اسم كل كورس والجهة اللي أخدته منها والسنة، وأنا أضيفهم.',
+  education_details: 'تحب تضيف إيه في التعليم؟ مثلاً التقدير أو مشروع التخرج.',
+  phone_missing: 'الرقم مش ظاهر لأنه مكانش في الـ CV. ابعت الرقم اللي عايزه يظهر وأنا أحطه.',
+  skills_layout: `شكل المهارات — ${otherEdit}`,
+  photo: `الصورة — ${otherEdit}`,
+  other: otherEdit,
+};
+export function masterEditAsks(kinds: UnappliedEdit[] = [], languageAsk?: string): string {
+  return [languageAsk, ...new Set(kinds.map(kind => MASTER_UNAPPLIED[kind]))].filter(Boolean).join('\n');
+}
 export const MASTER_EDIT_REASK = 'مقدرتش أحدد التعديل. اكتب اسم الجزء والقيمة الجديدة، مثلاً: غيّر تاريخ خبرتي في شركة النور إلى 2022 - 2025. وممكن تبعت تعديل واحد في كل رسالة.';
 export const MASTER_ITEM_NOT_FOUND = 'ملقيتش البند ده في سيرتك الذاتية. تقصد أنهي بند؟ ابعت اسمه زي ما هو مكتوب، مثلاً: خبرتي في شركة النور.';
 export const MASTER_VAGUE_ASK = 'عايز تغيّر إيه بالظبط؟ مثلاً: غيّر المسمى الوظيفي في شركة النور إلى محاسب أول. وممكن تبعت تعديل واحد في كل رسالة.';
@@ -394,6 +435,9 @@ export function kitDeliveryTextAr(kit: SummaryKit, caption: string): string {
 
 export const INTERVIEW_SKIP = '(أو ابعت «تخطي»)';
 export const INTERVIEW_RETRY = 'معلش ماعرفتش أضيف ده 🙏 ابعته تاني في سطر واحد، أو ابعت «تخطي».';
+/** Audit #23: an answer over the correction limit; no retry is spent. */
+export const INTERVIEW_TOO_LONG = 'الرسالة طويلة شوية 🙏 ابعتها على جزئين: الجزء الأول دلوقتي، وبعده الجزء التاني.';
+export const INTERVIEW_SECOND_PART = 'تمام ✅ ابعت الجزء التاني.';
 export const INTERVIEW_GAVE_UP = 'معلش برضه ماعرفتش أضيفه 🙏 هكمّل من غيره، ولما يوصلك الـ CV تقدر تختار «عدّل» وتضيفه.';
 export const INTERVIEW_SUGGESTION_EDIT = 'ابعت الصياغة اللي تناسبك. ' + INTERVIEW_SKIP;
 /** Sent once, before the first interview prompt (DECISIONS #91). */

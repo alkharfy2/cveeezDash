@@ -62,24 +62,27 @@ async function main() {
     assert.equal(provider.calls.length, 1); assert.equal(mxCalls, 1);
     assert.equal((await db.collection(SANAD_FORWARDS_COLLECTION).get()).size, 1);
 
-    for (const [id, postText, original, status] of [
-      ['paraphrase', POST.replace('للعمل في مصنع', 'للعمل لدى شركة'), WRAPPED, 'private'],
-      ['changed-address', POST.replace('hr@synthetic.test', 'jobs@synthetic.test'), WRAPPED, 'private'],
-      ['short', 'مطلوب محاسب hr@synthetic.test', WRAPPED, 'private'],
-      ['fee', FEE, FEE, 'rejected'],
+    for (const [id, postText, original, status, partial] of [
+      // Audit #9: a non-verbatim copy may be incomplete — reported as partial (no reassurance).
+      ['paraphrase', POST.replace('للعمل في مصنع', 'للعمل لدى شركة'), WRAPPED, 'private', true],
+      ['changed-address', POST.replace('hr@synthetic.test', 'jobs@synthetic.test'), WRAPPED, 'private', true],
+      ['short', 'مطلوب محاسب hr@synthetic.test', WRAPPED, 'private', true],
+      ['fee', FEE, FEE, 'rejected', false],
       // A paraphrased fee post is still refused: the scam verdict doesn't depend on provenance.
-      ['fee-paraphrase', FEE.replace('للعمل في مصنع', 'للعمل لدى شركة'), FEE, 'rejected'],
+      ['fee-paraphrase', FEE.replace('للعمل في مصنع', 'للعمل لدى شركة'), FEE, 'rejected', false],
       // Nothing to apply to is not a scam: kept privately, never pooled.
-      ['no-route', 'مطلوب محاسب تكاليف للعمل في مصنع بالقاهرة بخبرة ثلاث سنوات وإجادة برنامج Excel وإعداد التقارير الشهرية', null, 'private'],
+      ['no-route', 'مطلوب محاسب تكاليف للعمل في مصنع بالقاهرة بخبرة ثلاث سنوات وإجادة برنامج Excel وإعداد التقارير الشهرية', null, 'private', false],
     ] as const) {
       const p = fakeProvider({ isJobPost: true, postText, extra: 'ignored by lenient validation' });
-      assert.deepEqual(await recordForward({ ...deps, providers: [p] }, textInput(id, original ?? postText)), { ok: true, status });
+      assert.deepEqual(await recordForward({ ...deps, providers: [p] }, textInput(id, original ?? postText)),
+        { ok: true, status, ...(partial ? { partial: true } : {}) });
       assert.equal(p.calls.length, 1); assert.equal(await poolSize(), 0);
       const saved = (await record(id).get()).data()!;
       assert.equal(saved.status, status); assert.equal(saved.postText, postText);
       assert.equal(typeof saved.verbatim, 'boolean');
       assert.equal('postingId' in saved, false); assert.equal('vacancyId' in saved, false);
       if (id === 'fee') { assert.equal(saved.disposition, 'drop'); assert.ok(saved.reasons.includes('fee_request')); }
+      assert.equal(saved.partial === true, partial);
     }
     // F3: even a verbatim extract containing the customer's private wrapper stays private.
     const sensitive = POST + '\nأنا أحمد، مرتبي الحالي ١٢٠٠٠ جنيه، قدّملي عليها';
@@ -100,6 +103,14 @@ async function main() {
     assert.deepEqual(imageRequest.images, [{ mimeType: 'image/png', base64: 'AQID' }]);
     // The remaining intake scenarios run the next day, after the first ten attempts.
     deps.nowMs = NOW + DAY;
+    {
+      // Audit #9 (Dec 21): the model dropped the fee sentence; the customer's original text still carries it → refused.
+      const omitted = fakeProvider({ isJobPost: true, postText: POST });
+      assert.deepEqual(await recordForward({ ...deps, providers: [omitted] }, textInput('fee-omitted', `شوف دي 👇\n${FEE}`)),
+        { ok: true, status: 'rejected' });
+      const saved = (await record('fee-omitted').get()).data()!;
+      assert.equal(saved.disposition, 'drop'); assert.ok(saved.reasons.includes('fee_request')); assert.equal(saved.postText, POST);
+    }
     const feeImage = fakeProvider({ isJobPost: true, postText: FEE });
     // A fee screenshot is refused too (and, like every screenshot, never pooled).
     assert.deepEqual(await recordForward({ ...deps, providers: [feeImage] }, { ...image, inboundId: 'fee-image' }), { ok: true, status: 'rejected' });

@@ -1,13 +1,119 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { fakeProvider } from '../sanad/llm/fake';
+import type { SanadStructuredRequest } from '../sanad/llm/types';
+import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
+import { masterFromRaw } from '../sanad/cv/extract-master';
+import { rawText } from '../sanad/qa/correction-corpus';
+import { correctionRaw, dutyNote, factDump, siteJobs, vagueEdit } from './sanad-cv-correction-fixtures';
 import { applyMasterCorrection } from '../sanad/cv/correct-master';
 import { applyCorrectionOps, type CorrectionOp } from '../sanad/cv/correct-ops';
 import { validateMaster, finishMaster } from '../sanad/cv/master';
 import { fixtureMaster } from './sanad-cv-helpers';
 import type { MasterCv } from '../sanad/cv/types';
 
+async function siteEdits() {
+  function siteMaster(experiences = siteJobs) {
+    const raw = { ...correctionRaw, experiences, languages: [{ name: 'English', level: 'Good' }],
+      education: [{ degree: 'Bachelor of Civil Engineering', field: null, institution: 'Sample University', dates: '2019', notes: [] }] };
+    const built = masterFromRaw(raw, { kinds: ['text'], textLayer: true, promptVersion: 'test' }, rawText(raw), true);
+    assert(built.ok); assert.equal(built.master.lang, 'en');
+    return built.master;
+  }
+  const duties = new Map([
+    ['كنت ماسك التنفيذ في الموقع', 'Handled on-site execution'],
+    ['بتابع مقاولين الباطن', 'Follow up with subcontractors'],
+    ['بعمل حصر الكميات', 'Prepare quantity takeoffs'],
+    ['براجع الرسومات مع المكتب الفني', 'Review drawings with the technical office'],
+    ['بطلّع تقرير يومي للإدارة', 'Prepare a daily report for management'],
+  ]);
+  const translations = new Map<string, string>([...duties, ['مهندس مدنى موقع', 'Civil Site Engineer'], ['بريمافيرا', 'Primavera'],
+    ['سلامه مهنيه OSHA', 'Occupational Safety OSHA'], ['كمبوند النخيل', 'Al Nakheel Compound'],
+    ['ف اكتوبر 12 عماره', 'In Sixth of October, 12 buildings'], ['العربي', 'Arabic'], ['كويس جدا', 'Very good'],
+    ['جامعة القاهره', 'Cairo University']]);
+  async function edit(master: MasterCv, text: string, ops: CorrectionOp[], unapplied: string[] = [], dutyExperienceId?: string) {
+    const before = structuredClone(master);
+    const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+      if (req.label === 'sanad.master-correct') return { ops, unapplied };
+      return syntheticFidelityVerdicts(req) ?? { clauses: JSON.parse(req.user).clauses.map(
+        (c: { clauseId: string; text: string }) => ({ clauseId: c.clauseId, text: translations.get(c.text) })) };
+    });
+    const r = await applyMasterCorrection({ providers: [provider], readFile: async () => null }, master, text,
+      { dataClass: 'customer', dutyExperienceId });
+    assert.deepEqual(master, before);
+    assert(provider.calls[0].user.endsWith(`<<<CORRECTION>>>\n${text}\n<<<END>>>`));
+    assert.equal(JSON.parse(provider.calls[0].user.split('\n<<<CORRECTION>>>')[0]).dutyExperienceId, dutyExperienceId);
+    if (r.ok) assert.deepEqual(validateMaster(r.master), []);
+    return { r, calls: provider.calls.map(c => c.label) };
+  }
+  const master = siteMaster(), single = siteMaster(siteJobs.slice(0, 1));
+  const past = siteMaster([siteJobs[0], { ...siteJobs[1], dates: 'Aug 2021–Jul 2024' }]);
+  const bothCurrent = siteMaster([{ ...siteJobs[0], dates: 'Jul 2020–حاليا' }, siteJobs[1]]);
+  const bullets: CorrectionOp[] = [...duties.keys()].map(text => ({ op: 'add', section: 'experiences.unspecified.bullets', kind: 'exp_bullet', text }));
+  for (const input of [past, bothCurrent]) {
+    const { r, calls } = await edit(input, dutyNote, bullets);
+    assert(r.ok); assert.deepEqual(r.master, input);
+    assert.deepEqual(r.dutyChoices?.map(c => c.company), input.sections.experiences.map(x => input.clauses.find(c => c.id === x.company)!.text));
+    assert.deepEqual(calls, ['sanad.master-correct']);
+  }
+  const previous = await edit(master, 'في شغلي القديم ' + dutyNote, bullets);
+  assert(previous.r.ok && previous.r.dutyChoices?.length === 2);
+  for (const [input, selected, expected] of [[master, undefined, 'x2'], [single, undefined, 'x1'], [past, 'x1', 'x1'], [past, 'x2', 'x2']] as const) {
+    const { r, calls } = await edit(input, dutyNote, bullets, [], selected);
+    assert(r.ok && !r.languageAsk);
+    assert.equal(r.translated, duties.size);
+    assert.deepEqual(calls, ['sanad.master-correct', 'sanad.cv-translate', 'sanad.cv-translation-fidelity']);
+    for (const x of r.master.sections.experiences) {
+      assert.deepEqual(x.bullets.map((id): string => r.master.clauses.find(c => c.id === id)!.text), x.id === expected ? [...duties.values()] : []);
+    }
+  }
+  const education = master.sections.education[0];
+  const dumpOps: CorrectionOp[] = [
+    { op: 'replace', clauseId: master.sections.headline!, text: 'مهندس مدنى موقع' },
+    { op: 'add', section: 'courses', kind: 'course_name', text: 'بريمافيرا' },
+    { op: 'add', section: 'courses.new.date', kind: 'course_date', text: '2022' },
+    { op: 'add', section: 'courses', kind: 'course_name', text: 'سلامه مهنيه OSHA' },
+    { op: 'add', section: 'courses.new.date', kind: 'course_date', text: '2023' },
+    { op: 'add', section: 'projects', kind: 'project_name', text: 'كمبوند النخيل' },
+    { op: 'add', section: 'projects.new.description', kind: 'project_desc', text: 'ف اكتوبر 12 عماره' },
+    { op: 'add', section: 'languages', kind: 'language_name', text: 'العربي' },
+    { op: 'add', section: 'languages.new.level', kind: 'language_level', text: 'كويس جدا' },
+    { op: 'replace', clauseId: master.sections.languages[0].level!, text: 'كويس جدا' },
+    { op: 'replace', clauseId: education.institution!, text: 'جامعة القاهره' },
+    { op: 'replace', clauseId: education.dates!, text: '2020' },
+  ];
+  assert(dumpOps.length <= 20);
+  for (const message of [factDump, factDump.padStart(1000, 'بص ')]) {
+    const { r, calls } = await edit(master, message, dumpOps, ['skills_layout']);
+    assert(r.ok && !r.languageAsk);
+    assert.deepEqual(calls, ['sanad.master-correct', 'sanad.cv-translate', 'sanad.cv-translation-fidelity']);
+    assert.deepEqual(r.unapplied, ['skills_layout']);
+    const s = r.master.sections, at = (id: string | null) => r.master.clauses.find(c => c.id === id)?.text;
+    assert.equal(at(s.headline), 'Civil Site Engineer');
+    assert.deepEqual(s.courses.map(x => [at(x.name), at(x.date), x.provider]), [['Primavera', '2022', null], ['Occupational Safety OSHA', '2023', null]]);
+    assert.deepEqual(s.projects.map(x => [at(x.name), at(x.description)]), [['Al Nakheel Compound', 'In Sixth of October, 12 buildings']]);
+    assert.deepEqual(s.languages.map(x => [at(x.name), at(x.level)]), [['English', 'Very good'], ['Arabic', 'Very good']]);
+    assert.deepEqual(s.education.map(x => [at(x.institution), at(x.dates)]), [['Cairo University', '2020']]);
+    assert.deepEqual(s.experiences, master.sections.experiences); assert.deepEqual(s.contact, master.sections.contact);
+    assert.deepEqual(s.skills, master.sections.skills);
+  }
+  const kinds = ['experiences_more', 'education_details', 'phone_missing', 'skills_layout', 'courses_more', 'photo'];
+  const vague = await edit(master, vagueEdit, [], kinds);
+  assert(vague.r.ok); assert.deepEqual(vague.r.unapplied, kinds); assert.deepEqual(vague.r.master, master);
+  assert.deepEqual(vague.calls, ['sanad.master-correct']);
+  assert.deepEqual((await edit(master, vagueEdit, [], ['free text'])).r, { ok: false, error: 'invalid_output' });
+  for (const [section, kind, text, madeUp] of [['experiences', 'exp_title', '5 خبرات', 'Site Manager'],
+    ['courses', 'course_name', '4 كورسات', 'PMP']] as const) {
+    for (const value of [text, madeUp, text[0]]) {
+      const bad = await edit(master, text, [{ op: 'add', section, kind, text: value }]);
+      assert.deepEqual(bad.r, { ok: false, error: 'invalid_output' });
+      assert.deepEqual(bad.calls, ['sanad.master-correct']);
+    }
+  }
+}
+
 async function main() {
+  await siteEdits();
   const master = await fixtureMaster(), original = structuredClone(master);
   for (const input of ['synthetic.contact@example.com', '01012345678', 'synthetic.contact@example.com 01012345678', 'ضيف الإيميل synthetic.contact@example.com والرقم 01012345678 ورتّب الخبرة من الأحدث']) {
     const noModel = fakeProvider({ ops: [] });
@@ -40,7 +146,7 @@ async function main() {
   assert(activity.ok); assert.equal(activity.master.sections.activities.length, 1);
   assert.equal(activity.master.sections.activities[0].id, 'a1'); assert.deepEqual(validateMaster(activity.master), []);
   assert(activity.master.clauses.filter(c => c.kind.startsWith('activity_')).every(c => c.verbatim === true));
-  assert(activityProvider.calls[0].system.includes('Version: master-correct-v4.'));
+  assert(activityProvider.calls[0].system.includes('Version: master-correct-v5.'));
   const removedActivity = structuredClone(activity.master), activityName = removedActivity.sections.activities[0].name;
   assert(applyCorrectionOps(removedActivity, [{ op: 'delete', clauseId: activityName }], 'Remove Synthetic Student Ambassador'));
   finishMaster(removedActivity); assert.deepEqual(validateMaster(removedActivity), []);
@@ -166,7 +272,7 @@ async function main() {
   ] });
   const prodFixed = await applyMasterCorrection({ providers: [prodProvider], readFile: async () => null }, arMaster, prodMsg1, { dataClass: 'customer' });
   assert(prodFixed.ok, 'A-production-sentence-1-succeeds');
-  assert(prodProvider.calls[0].system.includes('Version: master-correct-v4'), 'A-prompt-version-bumped');
+  assert(prodProvider.calls[0].system.includes('Version: master-correct-v5'), 'A-prompt-version-bumped');
   assert.deepEqual(validateMaster(prodFixed.master), []);
   assert.equal(prodFixed.master.sections.experiences.length, 1);
   const newExp = prodFixed.master.sections.experiences[0];

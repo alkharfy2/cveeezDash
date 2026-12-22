@@ -15,7 +15,7 @@
  */
 import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
 import type { BudgetPool } from '../budget/ledger';
-import type { MasterCv } from '../cv/types';
+import type { DutyChoice, MasterCv, UnappliedEdit } from '../cv/types';
 import type { MasterGap } from '../cv/gaps';
 import type { AddGuideSection } from './grammar';
 import type { Governorate, Metro } from '../jobs/places';
@@ -45,6 +45,15 @@ export const FUNNEL_LIMITS = {
   minCvTextChars: 40,
   maxCvTextChars: 12_000,
   maxCorrectionChars: 1_000,
+  /** Text kept from a message received while staff owned the chat (replayed on return). */
+  maxHeldTextChars: 4_000,
+  /** Owner 5-أ: an outage while building a subscriber's CV is retried every 2 minutes, 3 times, before a hand-off. */
+  outageRetryDelayMs: 120_000,
+  outageRetries: 3,
+  /** Audit #12: a master review PDF lost before sending is re-rendered and resent this many times. */
+  masterDeliveryResends: 2,
+  /** Audit Dec 21: a pending STOP/erasure confirmation expires (a «1» days later must not erase). */
+  controlConfirmTtlMs: 24 * 3_600_000,
   previewItems: 3,
   /** Unknown replies in one stage before the conversation is handed to a human (E3: "can't classify"). */
   unknownBeforeHandoff: 2,
@@ -197,6 +206,8 @@ export type HandoffReason =
   | 'paywall_media'      // an image / file / voice in paywall mode — maybe a receipt
   | 'unclassified'       // repeated replies Sanad can't classify
   | 'edit_rounds'        // edit rounds used up
+  | 'master_edit_failed'
+  | 'master_edit_unclear'
   | 'extraction_failed'  // the CV couldn't be read within the allowed attempts
   | 'master_pdf_gate'
   | 'preview_failed';    // the preview couldn't be built
@@ -271,12 +282,18 @@ export interface FunnelState {
   cvSource: CvPart[] | null;
   master: { status: 'building' | 'awaiting' | 'editing' | 'approved' | 'failed'; version: number | null;
     hash: string | null; offered?: { version: number; hash: string; sentAtMs: number; messageRef?: string; interviewQuestion?: true; questionId?: InterviewQuestionId }; editRounds: number; failures: number;
+    unclearEdits?: number; // Absent on older conversations.
     pendingAdd?: AddGuideSection;
+    pendingDuties?: { text: string; choices: DutyChoice[] };
     contactChecked?: boolean;
+    /** Audit #12: the review PDF was lost before transport (dispatch cancelled it); resent at most twice, then handed off. */
+    deliveryLost?: { hash: string; version: number; count: number; atMs: number };
     interviewDone?: boolean;
     interview?: { startedAtMs: number; freshGrad?: boolean; offered: string[]; asked: number; answered: number; skipped: number;
       suggestionsAccepted: number; endedEarly: boolean; reminderSent?: boolean; attempts: number;
-      current?: MasterGap; prompt?: string; question?: QuestionDispatch; promptAtMs?: number; promptMessageRef?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap };
+      current?: MasterGap; prompt?: string; question?: QuestionDispatch; promptAtMs?: number; promptMessageRef?: string; draft?: string[]; editingSuggestion?: boolean; pendingTasks?: MasterGap;
+      /** Audit #23: an over-long answer is taken in two parts for the same question. */
+      split?: 'first' | 'second' };
     contactRequest?: { missing: ('email' | 'phone')[]; attempts: number; document: MasterDocument; polished?: true; missingCore?: string[] } } | null;
   /** Latest extraction, with corrections applied. */
   profile: ExtractedProfile | null;
@@ -300,6 +317,10 @@ export interface FunnelState {
   stoppedAtMs: number | null;
   erasureRequestedAtMs: number | null;
   freshStartAtMs?: number | null;
+  /** The customer's latest message while staff owned the chat (owner 2-أ, Dec 21): answered on return if nobody did. */
+  heldInbound?: InboundMessage | null;
+  /** Owner 5-أ (Dec 21): a provider outage while building a subscriber's CV, retried automatically (outage-retry.ts). */
+  outageRetry?: { kind: 'master' | 'extraction'; attempt: number; dueAtMs: number; replacement?: boolean } | null;
 }
 
 // ── Inputs and results ───────────────────────────────────────────────────────
@@ -319,9 +340,13 @@ export type FunnelInput =
   | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null }
   | { kind: 'expired'; atMs: number }
   /** «رجّع لسند»: a moderator gives the conversation back. */
-  | { kind: 'returned_to_sanad'; by: string; atMs: number; automatic?: boolean; gatewaySeq?: number }
-  | { kind: 'transferred'; by: string; atMs: number }
-  | { kind: 'human_took_over'; by: string; atMs: number };
+  | { kind: 'returned_to_sanad'; by: string; atMs: number; automatic?: boolean; gatewaySeq?: number;
+    /** The chat's last message is the customer's (nobody answered it); absent = unknown, treated as waiting. */
+    customerWaiting?: boolean }
+  | { kind: 'transferred'; by: string; atMs: number; customerWaiting?: boolean }
+  | { kind: 'human_took_over'; by: string; atMs: number }
+  /** The gateway tick found `state.outageRetry` due (owner 5-أ). */
+  | { kind: 'retry_due'; retryId: string; atMs: number };
 
 export const FUNNEL_EVENT_NAMES = [
   'started', 'ad_lead', 'routing_asked', 'routed_job', 'routed_cv', 'consent_asked', 'consent_granted',
@@ -329,9 +354,9 @@ export const FUNNEL_EVENT_NAMES = [
   'preview_shown', 'preview_none', 'preview_used_before', 'pitch_sent', 'subscribe_requested', 'handoff',
   'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',
-  'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_failed',
+  'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
-  'master_polished',
+  'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -365,8 +390,8 @@ export interface HandoffEvent {
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
 export type OutboundReply = { kind: 'text'; text: string; kitApplicationId?: string;
   preview?: { status: 'shown' | 'none'; vacancyIds: string[] } } | ({ kind: 'document' } & MasterDocument);
-export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; polished?: true; polishCounts?: Record<string, number>; changes?: string; languageAsk?: string; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
-  | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable'; languageAsk?: string };
+export type MasterReplyOutcome = { ok: true; version: number; hash: string; document: MasterDocument; polished?: true; polishCounts?: Record<string, number>; changes?: string; translated?: number; languageAsk?: string; unapplied?: UnappliedEdit[]; missingCore?: string[]; missingContact?: ('email' | 'phone')[] }
+  | { ok: false; error: 'missing_item' | 'ambiguous_target' | 'no_change' | 'no_source' | 'unavailable' | 'budget_exhausted' | 'invalid_output' | 'master_pdf_gate' | 'language_mismatch' | 'unreadable' | 'precheck'; languageAsk?: string; unapplied?: UnappliedEdit[]; dutyChoices?: DutyChoice[] };
 
 export interface StepResult {
   state: FunnelState;
@@ -458,12 +483,14 @@ export interface FunnelServices {
     source?: CvPart[];
     /** Includes a profile confirmed in this same turn. */
     years?: number | null }): Promise<MasterReplyOutcome>;
-  correctMaster(opts: { text: string; inboundId: string }): Promise<MasterReplyOutcome>;
+  correctMaster(opts: { text: string; inboundId: string; dutyExperienceId?: string }): Promise<MasterReplyOutcome>;
   approveMaster(opts: { hash: string; inboundId: string }): Promise<{ ok: true } | { ok: false; error: 'stale_hash' | 'unavailable' }>;
-  masterApproved(): Promise<{ currentEmployers?: string[]; hash: string; version: number } | null>;
+  masterApproved(): Promise<{ currentEmployers?: string[]; hash: string; version: number;
+    /** Audit #16: skills/certificates the approved master still evidences (text-detected). */
+    matchFacts?: { skills: SanadSkillId[]; certificates: SanadCertificateId[] } } | null>;
   recordForward(input: { kind: 'text'; text: string; inboundId: string }
     | { kind: 'image'; file: InboundFile; inboundId: string }):
-    Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected' }
+    Promise<{ ok: true; status: 'pooled' | 'private' | 'rejected'; partial?: boolean }
       | { ok: false; error?: 'daily_limit'; notify?: boolean }>;
   /** Peek (no write): 'mine' = this conversation holds the number's claimed attempt. */
   previewAvailability(): Promise<'available' | 'mine' | 'used'>;

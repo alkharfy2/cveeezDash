@@ -47,6 +47,8 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     return { g, session, seq, identity, clearEscalation };
   });
   let result;
+  // Owner 2-أ: a held customer message is answered on return only if the chat's last message is still theirs.
+  const customerWaiting = written.g.lastMessageDirection !== 'outbound';
   try {
     const convId = conversationIdFor('gateway', written.identity.chatKey, env);
     await ensureConversation(db, { convId, transport: 'gateway', numberHash: numberHashFor(written.identity.numberKey, env),
@@ -56,9 +58,9 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
       gateway: { gatewayConversationId: input.conversationId, session: written.session, workId: null,
         messageDocId: null, storedFileId: null },
       input: input.action === 'return'
-        ? { kind: 'returned_to_sanad', by: input.uid, atMs: input.atMs,
+        ? { kind: 'returned_to_sanad', by: input.uid, atMs: input.atMs, customerWaiting,
           ...(input.automatic ? { automatic: true, gatewaySeq: written.seq } : {}) }
-        : { kind: 'transferred', by: input.uid, atMs: input.atMs },
+        : { kind: 'transferred', by: input.uid, atMs: input.atMs, customerWaiting },
     });
     if (result.status !== 'ok') throw new GatewayActionError(`turn_${result.status}`, 500);
   } catch (error) {

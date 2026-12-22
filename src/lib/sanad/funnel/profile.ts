@@ -1,7 +1,10 @@
 import { normalizeDigits } from '../../funnel/arabic';
 import { parseCvDateRange } from '../cv/dates-cv';
-import type { MasterSections } from '../cv/types';
+import type { MasterCv, MasterSections } from '../cv/types';
 import { normalizeCompany } from '../jobs/fingerprint';
+import { extractCertificateMentions, extractSkills } from '../jobs/requirements-extract';
+import { titleSpecializations } from '../jobs/specializations';
+import { SANAD_SKILL_IDS, type SanadCertificateId, type SanadSkillId } from '../jobs/vocab';
 import { SANAD_ROLES } from '../jobs/roles';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL, formatYearsAr } from '../match/reasons';
 import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types';
@@ -20,6 +23,22 @@ export function demographicsConfirmed(state: FunnelState): boolean {
 export function currentMasterEmployers(experiences: Pick<MasterSections['experiences'][number], 'company' | 'end' | 'dates'>[]) {
   return experiences.flatMap(x => x.company && (x.end === 'present' || parseCvDateRange(x.dates ?? '').end === 'present')
     ? [x.company] : []);
+}
+
+/** Audit #16 (Dec 21): what the approved master still evidences for matching — every clause, so a skill named only
+ * in a bullet still counts. Tools/standards come from the requirement vocabulary; programming stacks and working
+ * languages (title-only ids) from the specialization detector, clause by clause. */
+export function masterMatchFacts(master: Pick<MasterCv, 'clauses'>): { skills: SanadSkillId[]; certificates: SanadCertificateId[] } {
+  const text = master.clauses.map(c => c.text).join('\n');
+  const found = new Set<string>([...extractSkills(text), ...master.clauses.flatMap(c => titleSpecializations(c.text))]);
+  return { skills: SANAD_SKILL_IDS.filter(id => found.has(id)), certificates: extractCertificateMentions(text) };
+}
+/** Matching reads profile.skills/certificates. After approval they follow the master, deletions included (Python removed
+ * from the master stops Python vacancies). Certificates are marked incomplete in the match profile, so one the
+ * detector misses only widens matching. */
+export function refreshMatchFacts(_profile: Pick<ExtractedProfile, 'skills' | 'certificates'>,
+  facts: { skills: SanadSkillId[]; certificates: SanadCertificateId[] }): { skills: SanadSkillId[]; certificates: SanadCertificateId[] } {
+  return { skills: [...new Set(facts.skills)], certificates: [...new Set(facts.certificates)] };
 }
 
 export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfile | null {
@@ -90,6 +109,7 @@ const REASON_LABELS: Record<HandoffReason, string> = {
   price_cv: 'سعر CV', mixed: 'طلب شغل وعمل CV', no_track: 'خارج التخصصات المتاحة',
   subscribe: 'طلب اشتراك', price: 'سعر الاشتراك', payment: 'الدفع', paywall_media: 'مرفق بعد المعاينة',
   unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة CV',
+  master_edit_failed: 'تعديل الـ CV ماتمش (عطل)', master_edit_unclear: 'طلب تعديل CV مش واضح',
   master_pdf_gate: 'تعذر التحقق من ملف CV',
   preview_failed: 'تعذر تجهيز المعاينة',
 };

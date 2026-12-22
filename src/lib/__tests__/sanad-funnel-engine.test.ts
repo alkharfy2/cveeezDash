@@ -10,7 +10,7 @@ import { SanadMatchProfileSchema } from '../sanad/match/types';
 import { isSyntheticFixtureText, SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { sanadLog } from '../sanad/redact';
 import { cairoAt } from '../sanad/alloc/config';
-import { ONBOARDING_STEPS } from '../sanad/funnel/types';
+import { FUNNEL_LIMITS, ONBOARDING_STEPS } from '../sanad/funnel/types';
 import { questionFor } from '../sanad/funnel/onboarding';
 
 const extracted: ExtractedProfile = {
@@ -307,6 +307,15 @@ async function main(): Promise<void> {
       assert.equal(receipt.handoff?.reason, 'payment'); assert.equal(receipt.handoff?.priority, 'high');
       assert.equal(text(receipt), copy.PAYMENT_RECEIVED); assert.deepEqual(receipt.purgeFileIds, []); noAi(f);
       const captionStop = await run(s, inbound('وقف', kind, upload), f); assert.equal(captionStop.state.stage, 'stopped'); assert.equal(captionStop.handoff, null);
+    }
+    // Audit #15 (Dec 21): a greeting caption does not swallow the screenshot; a failed download never gets «استلمنا».
+    for (const caption of ['السلام عليكم', 'صباح الخير']) {
+      const f = fake({ paymentInstructions: offer }); const greeted = await run(s, inbound(caption, 'image', file('image')), f);
+      assert.equal(greeted.handoff?.reason, 'payment'); assert.equal(text(greeted), copy.PAYMENT_RECEIVED);
+    }
+    {
+      const missing = await run(s, inbound('', 'image', null), fake({ paymentInstructions: offer }));
+      assert.equal(missing.handoff?.reason, 'payment'); assert.equal(text(missing), copy.PAYMENT_MEDIA_MISSING);
     }
     for (const kind of ['voice', 'file'] as const) assert.equal((await run(s, inbound('', kind), fake({ paymentInstructions: offer }))).handoff?.reason, 'paywall_media');
     for (const command of ['اشترك', 'ازاي ادفع', 'دفعت']) assert.ok((await run(s, inbound(command), fake())).handoff);
@@ -783,8 +792,15 @@ async function main(): Promise<void> {
       const f = fake({ voice: { ok: false, error } }); const r = await run(state(stage), inbound('', 'voice', file('voice')), f);
       assert.deepEqual(f.calls.slice(0, 2).map(c => c.name), ['claimExtraction', 'transcribe']);
       assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 0);
-      assert.equal(count(f, 'releaseExtraction'), error === 'unavailable' ? 0 : 1);
+      // Audit #14 (Dec 21): every failed transcription gives the claim back (it used to keep it on «unavailable»).
+      assert.equal(count(f, 'releaseExtraction'), 1);
       assert.equal(text(r), error === 'budget_exhausted' ? copy.FREE_BUSY : copy.VOICE_FAILED);
+    }
+    {
+      // A command transcript is not CV content: the claim goes back and nothing is extracted.
+      const f = fake({ voice: { ok: true, text: 'كفاية' } }); const r = await run(state(stage), inbound('', 'voice', file('voice')), f);
+      assert.equal(count(f, 'releaseExtraction'), 1); assert.equal(count(f, 'extractCv'), 0);
+      assert.equal(r.state.stage, 'stopped');
     }
     const f = fake(); const r = await run(state(stage), inbound('', 'voice', file('voice')), f);
     assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'claimExtraction'), 1);
@@ -1587,7 +1603,13 @@ async function main(): Promise<void> {
     const g = fake({ extract: [{ ok: false, error: 'unavailable' }, { ok: false, error: 'unavailable' }] });
     const busy = structuredClone(s); busy.stage = 'awaiting_cv'; busy.onboarding = null; busy.applyConsent = { version: 'apply-v1', atMs: 4, inboundId: 'x', reply: '1', decision: 'granted' };
     const b = await run(busy, inbound('', 'pdf', file('pdf')), g);
-    assert.equal(text(b), copy.BUSY_PAID); assert.equal(count(g, 'claimExtraction'), 0); assert.equal(count(g, 'releaseExtraction'), 0);
+    assert.equal(text(b), copy.CV_READING); assert.equal(count(g, 'claimExtraction'), 0); assert.equal(count(g, 'releaseExtraction'), 0);
+    // Owner 5-أ: the tick re-reads the kept CV silently; the third read succeeds and shows the card.
+    assert.equal(b.state.stage, 'collecting'); assert.equal(b.state.outageRetry?.kind, 'extraction'); assert.equal(b.state.cvParts.length, 1);
+    const b2 = await run(b.state, { kind: 'retry_due', retryId: 'x1', atMs: b.state.outageRetry!.dueAtMs }, g);
+    assert.equal(b2.replies.length, 0); assert.equal(b2.state.outageRetry?.attempt, 2); assert.equal(count(g, 'extractCv'), 2);
+    const b3 = await run(b2.state, { kind: 'retry_due', retryId: 'x2', atMs: b2.state.outageRetry!.dueAtMs }, g);
+    assert.equal(b3.state.stage, 'card'); assert.equal(b3.state.outageRetry, null); assert.equal(count(g, 'extractCv'), 3);
     // A moderator returning a paid, onboarded conversation without a CV asks for the CV again.
     const human = structuredClone(busy); human.owner = 'human'; human.handoff = { reason: 'payment', atMs: 5, inboundId: 'p', resumeStage: 'awaiting_cv' };
     const back = await run(human, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, fake());
@@ -1624,6 +1646,8 @@ async function main(): Promise<void> {
   for (const [config, expected, status] of [
     [{}, copy.FORWARD_ACK, 'private'],
     [{ forward: { ok: true, status: 'private' } }, copy.FORWARD_ACK, 'private'],
+    // Audit #9: an unverified (non-verbatim) copy gets no «مالقيتش حاجة مش مطمّنة» reassurance.
+    [{ forward: { ok: true, status: 'private', partial: true } }, copy.FORWARD_ACK_UNVERIFIED, 'private'],
     [{ forward: { ok: true, status: 'rejected' } }, copy.FORWARD_REJECTED, 'rejected'],
     [{ forward: { ok: false } }, copy.FORWARD_FAILED, 'failed'],
     [{ forward: { ok: false, error: 'daily_limit', notify: true } }, copy.FORWARD_DAILY_LIMIT, 'failed'],
@@ -1871,3 +1895,99 @@ async function main(): Promise<void> {
   console.log('✓ round-2 fixes: paid return needs consent, no refund after a paid transcription, long payment questions');
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });
+// Live Muse test Dec 21 (owner 1-أ, S3): everyday yes-words, trust questions, a mid-onboarding residence fix, courtesy.
+(async () => {
+  {
+    const f = fake(); const s = state('consent'); s.consent = null;
+    let r = await run(s, inbound('', 'pdf', file('pdf')), f);
+    r = await run(r.state, inbound('ماشي'), f);
+    assert.equal(count(f, 'extractCv'), 1, 'consent «ماشي» starts the free analysis'); assert.ok(r.state.consent);
+  }
+  {
+    const s = state('onboarding'); s.profile = structuredClone(extracted); s.profileConfirmedAtMs = 3;
+    s.onboarding = { step: 'apply_consent', retries: 0, answers: {} };
+    const f = fake(); f.services.masterApproved = async () => null;
+    const r = await run(s, inbound('ماشي يا باشا'), f);
+    assert.equal(r.state.stage, 'cv_review', 'apply consent «ماشي يا باشا» = granted');
+    assert(r.events.some(e => e.name === 'apply_consent_granted'));
+  }
+  for (const stage of ['paywall', 'active'] as const) {
+    const s = state(stage); s.profile = structuredClone(extracted);
+    if (stage === 'paywall') s.preview = { status: 'shown', atMs: 1, vacancyIds: ['v1'] };
+    const f = fake(); const r = await run(s, inbound('انتو مين؟ ده نصب ولا ايه'), f);
+    assert(text(r).includes(copy.TRUST_ANSWER), stage); assert.equal(r.handoff, null, stage); assert.equal(r.state.stage, stage);
+    noAi(f);
+  }
+  {
+    const s = state('onboarding'); s.profile = structuredClone(extracted);
+    s.onboarding = { step: 'salary', retries: 0, answers: { residency: { governorate: 'giza', metro: 'greater_cairo', text: 'الدقي' } } };
+    const f = fake(); const r = await run(s, inbound('لا استنى انا ساكن فاكتوبر مش الدقي'), f);
+    assert.deepEqual(r.state.onboarding?.answers.residency, { governorate: 'giza', metro: 'greater_cairo', text: 'اكتوبر' });
+    assert.equal(r.state.onboarding?.step, 'salary');
+    assert(text(r).startsWith(copy.residencyCorrectedAr('اكتوبر')), text(r)); assert(text(r).includes(questionFor('salary')));
+    assert.equal(r.handoff, null); noAi(f);
+  }
+  {
+    const s = state('active'); const f = fake();
+    const r = await run(s, inbound('ربنا يكرمك يا باشا'), f);
+    assert.equal(r.handoff, null); assert.equal(r.state.unknownCount, 0); noAi(f);
+  }
+  {
+    // S5: a stray non-CV image after the card keeps the card, the profile and the accepted CV (live test Dec 21).
+    const f = fake({ extract: [{ ok: false, error: 'not_cv' }] }); const s = state('card');
+    s.cvSource = [{ kind: 'pdf', fileId: 'accepted-cv', text: null, mimeType: 'application/pdf', bytes: 1000, pages: 2, inboundId: 'cv', atMs: 1 }];
+    const stray = file('image');
+    let r = await run(s, inbound('', 'image', stray), f);
+    assert.equal(r.state.stage, 'collecting');
+    r = await run(r.state, inbound('بس كده'), f);
+    assert.equal(count(f, 'extractCv'), 1); assert.equal(r.state.stage, 'card');
+    assert(text(r).startsWith(copy.REPLACEMENT_REJECTED), text(r)); assert(!text(r).includes(copy.NOT_CV));
+    assert.deepEqual(r.state.profile, s.profile); assert.deepEqual(r.state.cvSource, s.cvSource);
+    assert.deepEqual(r.purgeFileIds, [stray.fileId]); assert.equal(r.state.cvParts.length, 0);
+    assert(r.events.some(e => e.name === 'replacement_rejected')); assert(!r.events.some(e => e.name === 'extraction_failed'));
+    // A first upload that is not a CV keeps today's behaviour.
+    const g = fake({ extract: [{ ok: false, error: 'not_cv' }] }); const first = state('consent'); first.consent = null;
+    let q = await run(first, inbound('', 'pdf', file('pdf')), g); q = await run(q.state, inbound('موافق'), g);
+    assert.equal(q.state.stage, 'awaiting_cv'); assert(text(q).includes(copy.NOT_CV));
+  }
+  {
+    // Audit #2/#3 (Dec 21): a yes/no answers the pending STOP/erasure question, never the step underneath; it lapses in 24 h.
+    const base = state('onboarding'); base.profile = structuredClone(extracted); base.profileConfirmedAtMs = 3;
+    base.onboarding = { step: 'apply_consent', retries: 0, answers: {} };
+    const f = fake(); f.services.masterApproved = async () => null;
+    const asked = await run(base, inbound('هو ينفع امسح بياناتي من هنا؟'), f);
+    assert.equal(asked.state.stage, 'confirming_control'); assert.equal(text(asked), copy.CONFIRM_ERASURE);
+    const yes = await run(asked.state, inbound('موافق'), f);
+    assert.equal(yes.state.applyConsent, null, '«موافق» is not apply consent'); assert.equal(text(yes), copy.CONTROL_REPLY_CLARIFY);
+    assert.equal(yes.state.stage, 'onboarding'); assert.equal(yes.erase, false);
+    const no = await run(asked.state, inbound('لا'), f);
+    assert.equal(no.state.applyConsent, null, '«لا» is not a refusal of apply consent');
+    assert.equal(no.state.stage, 'onboarding'); assert.equal(text(no), questionFor('apply_consent'));
+    const delivered = fake({ controlDelivered: true });
+    const erased = await run(asked.state, inbound('موافق'), delivered);
+    assert.equal(erased.state.stage, 'erased'); assert.equal(erased.erase, true);
+    // Lapsed: a «1» a day later never erases, and the tick's retry_due input restores the paused stage.
+    const old = structuredClone(asked.state); old.pendingControl!.atMs = clock - FUNNEL_LIMITS.controlConfirmTtlMs - 1;
+    const late = await run(old, inbound('1'), delivered);
+    assert.equal(late.erase, false); assert.equal(text(late), copy.CONTROL_EXPIRED); assert.equal(late.state.stage, 'onboarding');
+    assert.equal(late.state.pendingControl, null); assert(late.events.some(e => e.name === 'control_expired'));
+    const ticked = await run(old, { kind: 'retry_due', retryId: 'control_1', atMs: ++clock }, delivered);
+    assert.equal(ticked.state.stage, 'onboarding'); assert.equal(ticked.state.pendingControl, null); assert.equal(ticked.replies.length, 0);
+    const fresh = await run(asked.state, { kind: 'retry_due', retryId: 'control_2', atMs: ++clock }, delivered);
+    assert.equal(fresh.state.stage, 'confirming_control', 'a fresh question is kept');
+  }
+  {
+    // Audit #7: «افصل الإيميل» as an image caption withdraws Gmail like a text message does.
+    const f = fake({ gmail: true, connected: true, gmailReply: 'تم فصل الإيميل' }); const s = state('active');
+    const r = await run(s, inbound('افصل الإيميل', 'image', file('image')), f);
+    assert.equal(count(f, 'gmailCommand'), 1); assert.equal(f.calls.find(c => c.name === 'gmailCommand')!.args[0], 'disconnect');
+    assert.equal(text(r), 'تم فصل الإيميل');
+    // Audit #19: the excluded list is echoed back as parsed.
+    const o = state('onboarding'); o.profile = structuredClone(extracted);
+    o.onboarding = { step: 'excluded', retries: 0, answers: {} };
+    const ex = await run(o, inbound('Acme وNile'), fake());
+    assert.deepEqual(ex.state.onboarding?.answers.excludedEmployers, ['Acme', 'Nile']);
+    assert(text(ex).startsWith(copy.excludedSavedAr(['Acme', 'Nile'])), text(ex));
+  }
+  console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy, stray image keeps the card');
+})().catch(err => { console.error(err); process.exitCode = 1; });

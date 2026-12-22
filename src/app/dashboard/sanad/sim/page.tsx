@@ -34,6 +34,7 @@ const EVENT: Record<string, string> = {
   consent_asked: 'طلب الموافقة', consent_granted: 'وافق على المعالجة', consent_refused: 'رفض المعالجة', cv_received: 'استلام السيرة',
   extraction_failed: 'تعذر استخراج البيانات', card_shown: 'عرض البيانات', card_edited: 'تعديل البيانات', card_confirmed: 'تأكيد البيانات',
   master_sent: 'عرض السيرة', master_approved: 'موافقة على السيرة', master_edited: 'تعديل السيرة', master_failed: 'تعذر تجهيز السيرة',
+  master_edit_failed: 'تعديل الـ CV ماتمش',
   preview_shown: 'عرض المعاينة', preview_none: 'مفيش نتائج معاينة', preview_used_before: 'المعاينة مستخدمة قبل كده', pitch_sent: 'عرض الاشتراك',
   subscribe_requested: 'طلب الاشتراك', handoff: 'تحويل للفريق', returned_to_sanad: 'رجوع لسند', activated: 'تفعيل الاشتراك', renewed: 'تجديد', expired: 'انتهاء الاشتراك',
   onboarding_done: 'اكتمال أسئلة الاشتراك', apply_consent_granted: 'وافق على التقديم', apply_consent_refused: 'رفض التقديم', erased: 'طلب المسح', stopped: 'إيقاف',
@@ -42,6 +43,7 @@ const REASON: Record<string, string> = {
   ad_lead: 'إعلان', cv_request: 'طلب سيرة ذاتية', both: 'شغل وسيرة ذاتية', no_cv: 'مفيش سيرة ذاتية', price_cv: 'سعر السيرة',
   mixed: 'طلب مختلط', no_track: 'خارج التخصصات', subscribe: 'اشتراك', price: 'سعر الاشتراك', payment: 'دفع', paywall_media: 'مرفق بعد المعاينة',
   unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة السيرة', preview_failed: 'تعذر المعاينة',
+  master_edit_failed: 'تعديل الـ CV ماتمش (عطل)', master_edit_unclear: 'طلب تعديل CV مش واضح',
 };
 const ERROR: Record<string, string> = {
   disabled: 'محاكي سند مش متفعّل على السيرفر دلوقتي.', id_key_missing: 'مفتاح حماية مُعرّفات سند مش متظبط. محتاج مسؤول السيرفر يظبطه.',

@@ -8,6 +8,8 @@ import { convertCorrectionValue, convertedValueChecker, replaceCorrectionOccurre
 import { verbatimChecker } from '../sanad/cv/verbatim';
 import { resolvePlace } from '../sanad/jobs/places';
 import { fakeProvider } from '../sanad/llm/fake';
+import type { SanadStructuredRequest } from '../sanad/llm/types';
+import { syntheticFidelityVerdicts } from './sanad-translation-fidelity-helpers';
 import { correctionTargetsBound, type CorrectionOp } from '../sanad/cv/correct-ops';
 import type { MasterCv } from '../sanad/cv/types';
 import { correctionRaw, correctionSource } from './sanad-cv-correction-fixtures';
@@ -55,6 +57,45 @@ async function main() {
     assert.equal(convertCorrectionValue(text, 'en'), null, text);
   console.log('✓ derived verbatim accepts exactly fixed output; prose and unknown or inconsistent places are refused');
 
+  const translate = async (input: MasterCv, ops: CorrectionOp[], request: string, translation: string) => {
+    const provider = fakeProvider((req: SanadStructuredRequest<unknown>) => {
+      if (req.label === 'sanad.master-correct') return { ops };
+      return syntheticFidelityVerdicts(req) ?? { clauses: JSON.parse(req.user).clauses.map(({ clauseId }: { clauseId: string }) =>
+        ({ clauseId, text: translation })) };
+    });
+    const result = await applyMasterCorrection({ providers: [provider], readFile: async () => null }, input, request, { dataClass: 'customer' });
+    return { result, calls: provider.calls };
+  };
+  const titleOp: CorrectionOp = { op: 'replace', clauseId: title, text: 'مهندس موقع' };
+  const checked = await translate(master, [titleOp, { op: 'replace', clauseId: dates, text: '5 سنين' },
+    { op: 'add', section: 'contact.links', kind: 'link', text: 'https://fictional.invalid/test' }],
+    'المسمى الوظيفي: مهندس موقع، خبرتي 5 سنين\nhttps://fictional.invalid/test', 'Site Engineer');
+  assert(checked.result.ok && !checked.result.languageAsk);
+  assert.equal(checked.result.translated, 2);
+  assert(checked.result.changes?.includes('Civil Engineer → Site Engineer (اتترجمت من كلامك)'));
+  assert(!checked.result.changes?.includes('مهندس موقع'));
+  assert.equal(checked.result.master.clauses.find(c => c.kind === 'headline')!.text, 'Site Engineer');
+  assert.equal(checked.result.master.clauses.find(c => c.id === dates)!.text, '5 years');
+  assert.deepEqual(validateMaster(checked.result.master), []);
+  assert.deepEqual(checked.calls.slice(1).map(c => c.label), ['sanad.cv-translate', 'sanad.cv-translation-fidelity']);
+  assert(checked.calls.slice(1).every(c => !c.user.includes('fictional.invalid') && !c.user.includes('5 سنين')));
+
+  const bilingual = structuredClone(master), summary = bilingual.sections.summary[0];
+  Object.assign(bilingual.clauses.find(c => c.id === summary)!, { text: 'أراجع التقارير', lang: 'ar' });
+  finishMaster(bilingual);
+  const toArabic = await translate(bilingual, [{ op: 'replace', clauseId: summary, text: 'Prepare reports' }],
+    'summary: Prepare reports', 'إعداد التقارير');
+  assert(toArabic.result.ok && !toArabic.result.languageAsk);
+  assert.equal(toArabic.result.master.clauses.find(c => c.id === summary)!.text, 'إعداد التقارير');
+  assert.equal(JSON.parse(toArabic.calls[1].user).lang, 'ar');
+  const rejected = await translate(master, [{ op: 'add', section: 'courses', kind: 'course_name', text: 'سلامه مهنيه OSHA' },
+    { op: 'add', section: 'courses.new.date', kind: 'course_date', text: '2023' }],
+    'عايز اضيف كورس سلامه مهنيه OSHA خدته سنة 2023', 'Occupational Safety Course');
+  assert(rejected.result.ok && rejected.result.languageAsk?.includes('OSHA'));
+  assert.deepEqual(rejected.result.master, master);
+  assert.deepEqual(rejected.calls.slice(1).map(c => c.label), ['sanad.cv-translate']);
+  console.log('✓ edits translate in either direction, propagate checked wording and reject a dropped OSHA token');
+
   const blocked = await run([{ op: 'replace', clauseId: title, text: 'مهندس موقع' },
     { op: 'replace', clauseId: dates, text: '5 سنين' }], 'المسمى الوظيفي: مهندس موقع، خبرتي 5 سنين');
   assert(blocked.ok); assert(blocked.languageAsk?.includes('بالإنجليزي')); assert(blocked.languageAsk?.includes('Site Engineer'));
@@ -63,14 +104,16 @@ async function main() {
   const onlyBlocked = await run([{ op: 'replace', clauseId: title, text: 'مهندس موقع' }], 'المسمى الوظيفي: مهندس موقع');
   assert(onlyBlocked.ok && onlyBlocked.languageAsk); assert.deepEqual(onlyBlocked.master, master);
   const bareBlocked = await run([{ op: 'replace', clauseId: title, text: 'مهندس موقع' }], 'مهندس موقع');
-  assert(bareBlocked.ok && bareBlocked.languageAsk); assert.deepEqual(bareBlocked.master, master);
+  assert.deepEqual(bareBlocked, { ok: false, error: 'ambiguous_target' });
+  const unchanged = await run([{ op: 'replace', clauseId: title, text: 'Civil Engineer' }], 'job title: Civil Engineer');
+  assert.deepEqual(unchanged, { ok: false, error: 'no_change' });
   const followup = await run([{ op: 'replace', clauseId: title, text: 'Site Engineer' }], 'job title: Site Engineer');
   assert(followup.ok); assert.equal(followup.master.clauses.find(c => c.id === title)!.text, 'Site Engineer');
   const addBlocked = await run([{ op: 'add', section: 'experiences', kind: 'exp_title', text: 'مهندس موقع' },
     { op: 'add', section: 'skills', kind: 'skill', text: 'BIM' }], 'مهندس موقع\nBIM');
   assert(addBlocked.ok && addBlocked.languageAsk); assert.equal(addBlocked.master.sections.experiences.length, 1);
   assert(addBlocked.master.clauses.some(c => c.text === 'BIM'));
-  console.log('✓ unsafe cross-script replace/add asks with an example while valid operations still apply');
+  console.log('✓ unavailable translation asks for wording while valid operations still apply and unbound targets stay protected');
 
   const observed = await run([{ op: 'replace', clauseId: dates, text: '5 سنين' },
     { op: 'replace', clauseId: location, text: 'الشيخ زايد' }], 'خبرتي 5 سنين مش 4، وساكن في الشيخ زايد مش 6 أكتوبر');

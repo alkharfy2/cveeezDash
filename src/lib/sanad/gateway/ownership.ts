@@ -57,7 +57,8 @@ export function flipToHuman(existing: GatewaySanadField, input: {
 export function handoffOrigin(reason: string, detail?: string): 'customer' | 'staff' | 'system' {
   if (reason === 'human_reply' || (reason === 'handoff' && detail === 'moderator')) return 'staff';
   if (['send_denied', 'worker_failed'].includes(reason)) return 'system';
-  if (reason === 'handoff' && detail && ['unclassified', 'edit_rounds', 'extraction_failed', 'master_pdf_gate', 'preview_failed', 'no_track'].includes(detail)) return 'system';
+  if (reason === 'handoff' && detail && ['unclassified', 'edit_rounds', 'master_edit_failed', 'master_edit_unclear',
+    'extraction_failed', 'master_pdf_gate', 'preview_failed', 'no_track'].includes(detail)) return 'system';
   return 'customer';
 }
 export function systemReturnDue(s: GatewaySanadField | undefined, nowMs: number): boolean {

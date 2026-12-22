@@ -10,6 +10,7 @@ import { routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
 import { checkSanadSessions } from '@/lib/sanad/gateway/session-health';
 import { runSystemHandoffReturns } from '@/lib/sanad/gateway/auto-return';
 import { privateR2Store } from '@/lib/sanad/storage/r2-private';
+import { runOutageRetries } from '@/lib/sanad/funnel/outage-retry';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -39,6 +40,10 @@ export async function GET(request: NextRequest) {
       await runSanadGatewayWorker(conversationId, { dispatch: false });
       counts.processed++;
     }
+    // Owner 5-أ: due outage retries (CV build/read), before dispatch so their replies leave in this tick.
+    const retryBudget = 30_000 - (Date.now() - started);
+    if (retryBudget > 0) await runOutageRetries({ db: getAdminDb(), blobStore: privateR2Store(), runtime },
+      { nowMs: Date.now(), budgetMs: retryBudget });
     const remainingMs = 50_000 - (Date.now() - started);
     if (remainingMs > 0) await runSanadDispatch({ budgetMs: Math.max(0, remainingMs - 5_000) });
     const routingBudget = 50_000 - (Date.now() - started);

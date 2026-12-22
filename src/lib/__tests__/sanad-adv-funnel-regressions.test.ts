@@ -166,8 +166,12 @@ async function main() {
     if (operation === 'replyToDaily') assert(!f.calls.includes('digest'));
   }
   {
+    // Audit #13 (Dec 21): an unread summary must not commit as "nothing to say" either; the runner retries next tick.
     const f = fake(); f.services.summary = async () => { throw new Error('synthetic outage'); };
-    await assert.doesNotReject(() => step(state('active'), { kind: 'summary', summaryId: 'synthetic-summary', atMs: NOW }, f.services));
+    await assert.rejects(() => step(state('active'), { kind: 'summary', summaryId: 'synthetic-summary', atMs: NOW }, f.services), DigestReadUnavailable);
+    const none = fake(); none.services.summary = async () => null;
+    const quiet = await step(state('active'), { kind: 'summary', summaryId: 'synthetic-summary', atMs: NOW }, none.services);
+    assert.equal(quiet.replies.length, 0);
   }
   {
     // Review S3#7: an unread digest must not commit as an empty turn (that releases every prepared job); the daily

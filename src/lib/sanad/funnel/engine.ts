@@ -15,7 +15,7 @@ import type { MasterCv } from '../cv/types';
 import { ROLE_LABEL_AR } from '../match/reasons';
 import { parseContactDetails } from '../cv/master';
 import { isSyntheticFixtureText } from './fixtures';
-import { cardTextAr, demographicsShown, handoffNoteAr, toMatchProfile } from './profile';
+import { cardTextAr, demographicsShown, handoffNoteAr, refreshMatchFacts, toMatchProfile } from './profile';
 import {
   APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
@@ -66,6 +66,8 @@ async function service<T>(operation: keyof FunnelServices, call: () => T | Promi
   }
 }
 const unavailable = { ok: false, error: 'unavailable' } as const;
+/** An automatic (silent, 3-hour) return answers a held message only while it is this fresh. */
+const HELD_REPLAY_MAX_AGE_MS = 24 * 3_600_000;
 /** A suggestion choice sent this soon after the prompt was emitted predates reading it (#92). */
 export const SUGGESTION_GRACE_MS = 5_000;
 /** Model-facing context for a bare reply to a section guide; never sent to the customer. */
@@ -81,6 +83,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   };
   let s = result.state;
   const message = input.kind === 'inbound' ? input.message : null;
+  // A job choice belongs only to the next inbound, even if a shared intent consumes it.
+  const pendingDuties = s.stage === 'cv_review' && s.master?.status === 'editing' ? s.master.pendingDuties : undefined;
+  if (message && s.master) delete s.master.pendingDuties;
   const now = input.kind === 'inbound' ? input.message.atMs : input.atMs;
   const inboundId = message?.id ?? null;
   const consumedFileIds = new Set<string>();
@@ -177,6 +182,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.stage === 'confirming_control') s.stage = s.pendingControl.resumeStage;
     s.pendingControl = null;
   }
+  // Audit Dec 21: an unanswered STOP/erasure question lapses after 24 h (any input, incl. the gateway tick), so it no
+  // longer pauses daily lists and a late «1» cannot authorise erasure.
+  let controlLapsed = false;
+  if (s.pendingControl && now - s.pendingControl.atMs >= FUNNEL_LIMITS.controlConfirmTtlMs) {
+    if (s.stage === 'confirming_control') s.stage = s.pendingControl.resumeStage;
+    s.pendingControl = null; controlLapsed = true; event('control_expired');
+  }
   const purgePending = (): void => {
     result.purgeFileIds.push(...s.cvParts.flatMap((part) => part.fileId ? [part.fileId] : []));
     result.purgeFileIds = [...new Set(result.purgeFileIds)];
@@ -184,7 +196,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   };
   async function handoff(reason: HandoffReason, text?: string): Promise<void> {
     const resumeStage = s.stage;
-    s.owner = 'human';
+    s.owner = 'human'; s.outageRetry = null;
     s.unknownCount = 0;
     s.handoff = { reason, atMs: now, inboundId, resumeStage };
     if (copy.CV_HANDOFF_REASONS.includes(reason)) purgePending();
@@ -220,7 +232,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(copy.FORWARD_DAILY_LIMIT);
       return;
     }
-    reply(!r.ok ? copy.FORWARD_FAILED : r.status === 'rejected' ? copy.FORWARD_REJECTED : copy.FORWARD_ACK);
+    reply(!r.ok ? copy.FORWARD_FAILED : r.status === 'rejected' ? copy.FORWARD_REJECTED : r.partial ? copy.FORWARD_ACK_UNVERIFIED : copy.FORWARD_ACK);
   }
   function toConsent(): void {
     const earlyFile = s.cvParts.length > 0 && !s.jobSearch?.noticeAtMs && !entitled()
@@ -346,21 +358,40 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (m.file.durationBoundSec > FUNNEL_LIMITS.voiceMaxSeconds) { reply(copy.VOICE_TOO_LONG); return null; }
     if (cvIntake && !await claimExtraction(replacement)) return null;
     const r = await service('transcribe', () => services.transcribe(m.file!, { pool }), unavailable);
+    // Audit #14 (Dec 21): a free intake's claim is for reading a CV. A voice note that yields no CV text (no transcript
+    // for any reason, or a transcript that is a command/question) gives it back, so two outages cannot burn both
+    // attempts before the customer's real PDF arrives.
+    const release = async () => {
+      if (cvIntake && !entitled()) await service('releaseExtraction', () => services.releaseExtraction({ replacement }), undefined);
+    };
     if (r.ok) {
       consumedFileIds.add(m.file.fileId); s.unknownCount = 0;
-      if (grammar.gmailDisconnectRequest(r.text)) { await disconnectGmail(); return null; }
-      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && handleControl(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) return null;
+      if (grammar.gmailDisconnectRequest(r.text)) { await release(); await disconnectGmail(); return null; }
+      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && handleControl(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) {
+        await release(); return null;
+      }
       return r.text;
     }
-    if (cvIntake && !entitled() && (r.error === 'budget_exhausted' || r.error === 'no_provider')) {
-      await service('releaseExtraction', () => services.releaseExtraction({ replacement }), undefined);
-    }
+    await release();
     reply(r.error === 'budget_exhausted' && !entitled() && s.stage !== 'active' ? copy.FREE_BUSY : copy.VOICE_FAILED);
     return null;
   }
   async function extractionFailed(error: string): Promise<void> {
     event('extraction_failed', { error }); await handoff('extraction_failed');
   }
+  /** Owner 5-أ: a subscriber's build/read outage is retried by the gateway tick (outage-retry.ts), with ONE waiting
+   * message per build. 'none' = not an outage or not entitled (old path); 'exhausted' = 3 retries failed (hand off). */
+  function outageRetry(kind: 'master' | 'extraction', error: string, replacement = false): 'retry' | 'exhausted' | 'none' {
+    if (!entitled() || !['unavailable', 'budget_exhausted', 'no_provider', 'timeout'].includes(error)) { clearRetry(kind); return 'none'; }
+    const attempt = s.outageRetry?.kind === kind ? s.outageRetry.attempt + 1 : 1;
+    if (attempt > FUNNEL_LIMITS.outageRetries) { s.outageRetry = null; return 'exhausted'; }
+    s.outageRetry = { kind, attempt, dueAtMs: now + FUNNEL_LIMITS.outageRetryDelayMs, ...(replacement ? { replacement: true } : {}) };
+    event('outage_retry_scheduled', { kind, attempt });
+    // Silent on the tick's own retries; a customer who writes meanwhile is still answered.
+    if (attempt === 1 || input.kind === 'inbound') reply(kind === 'master' ? copy.MASTER_PREPARING : copy.CV_READING);
+    return 'retry';
+  }
+  function clearRetry(kind: 'master' | 'extraction'): void { if (s.outageRetry?.kind === kind) s.outageRetry = null; }
   async function claimExtraction(replacement: boolean): Promise<boolean> {
     // A subscriber's CV is read on the paid budget: the free preview's attempt limits don't apply.
     if (entitled()) return true;
@@ -399,14 +430,28 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     for (const rep of giveBack) await service('releaseExtraction', () => services.releaseExtraction({ replacement: rep }), undefined);
     if (!r.ok) {
       if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
-        reply(entitled() ? copy.BUSY_PAID : copy.FREE_BUSY); go('collecting');
+        const retry = outageRetry('extraction', r.error, replacement);
+        if (retry === 'exhausted') { await extractionFailed(r.error); return; }
+        if (retry === 'none') reply(entitled() ? copy.BUSY_PAID : copy.FREE_BUSY);
+        go('collecting');
       } else if (r.error === 'precheck' || r.error === 'not_cv' || r.error === 'unreadable') {
+        clearRetry('extraction');
+        if (replacement && s.profile && s.cvSource?.length) {
+          // Live test Dec 21: a transfer screenshot after the card threw the accepted CV and the card away. Only the
+          // rejected upload is dropped; stage, profile, master and the accepted CV stay.
+          purgePending(); event('replacement_rejected', { error: r.error });
+          if (s.stage === 'collecting') s.stage = s.master?.status && s.master.status !== 'building' ? 'cv_review'
+            : s.profileConfirmedAtMs !== null && entitled() ? 'active' : 'card';
+          reply([copy.REPLACEMENT_REJECTED, stagePrompt()].filter(Boolean).join('\n'));
+          return;
+        }
         const typedOnly = s.cvParts.length > 0 && s.cvParts.every(part => part.kind === 'text' || part.kind === 'voice_transcript');
         reply(typedOnly ? copy.NOT_CV_TEXT : r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
         purgePending(); go('awaiting_cv'); event('extraction_failed', { error: r.error });
-      } else await extractionFailed(r.error);
+      } else { clearRetry('extraction'); await extractionFailed(r.error); }
       return;
     }
+    clearRetry('extraction');
     s.cvParts.forEach(part => { if (part.fileId) consumedFileIds.add(part.fileId); });
     s.cvSource = structuredClone(s.cvParts);
     s.master = { status: 'building', version: null, hash: null, editRounds: 0, failures: 0,
@@ -555,11 +600,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const rendered = await service('renderCurrent', () => services.renderCurrent!(), unavailable);
     if (!rendered.ok) {
       if (rendered.error === 'master_pdf_gate') await handoff('master_pdf_gate');
-      else { m.failures++; event('master_failed', { error: rendered.error });
-        if (m.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID); }
+      else {
+        event('master_failed', { error: rendered.error });
+        const retry = outageRetry('master', rendered.error);
+        if (retry === 'retry') { i.prompt = copy.MASTER_PREPARING; return; }
+        m.failures++;
+        if (retry === 'exhausted' || m.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
+      }
       return;
     }
-    m.hash = rendered.hash; m.version = rendered.version; m.failures = 0; m.status = 'awaiting';
+    clearRetry('master');
+    m.hash = rendered.hash; m.version = rendered.version; m.failures = 0; m.unclearEdits = 0; m.status = 'awaiting';
     m.contactChecked = true; delete m.interview;
     if (rendered.missingCore?.length) event('master_thin', { missing: rendered.missingCore });
     result.replies.push({ kind: 'document', ...rendered.document,
@@ -571,7 +622,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     let master = snapshot;
     if (!master) {
       const current = await service('readMasterDraft', () => services.readMasterDraft!(), unavailable);
-      if (!current.ok) { i.prompt = copy.BUSY_PAID; reply(i.prompt); return; }
+      if (!current.ok) {
+        const retry = outageRetry('master', current.error);
+        if (retry === 'exhausted') { await handoff('extraction_failed'); return; }
+        i.prompt = retry === 'retry' ? copy.MASTER_PREPARING : copy.BUSY_PAID;
+        if (retry === 'none') reply(i.prompt);
+        return;
+      }
       master = current.master;
     }
     updateDraft(master);
@@ -605,7 +662,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           gap = { kind: 'summary' }; lines = null;
         }
       }
-      i.current = gap; i.attempts = 0; delete i.editingSuggestion;
+      i.current = gap; i.attempts = 0; delete i.editingSuggestion; delete i.split;
       if (lines) i.draft = lines; else delete i.draft;
       const first = i.asked === 0;
       i.asked++;
@@ -643,12 +700,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       const approvedLines = choice === 1 ? i.draft : undefined;
       const answer = approvedLines ? approvedLines.join('\n') : text;
+      // Audit #23 (Dec 21): over the correction limit is not a failed answer — no retry spent; take it in two parts.
+      if (!approvedLines && answer.length > FUNNEL_LIMITS.maxCorrectionChars) {
+        i.split = i.split ?? 'first'; reply(copy.INTERVIEW_TOO_LONG); return;
+      }
       const applied = await service('correctMasterDraft', () => services.correctMasterDraft!({
         text: `${interviewInstruction(gap)}: ${answer}`, answer, gap, inboundId: inboundId!, years: s.profile?.years ?? null,
         ...(approvedLines ? { approvedLines } : {}) }), unavailable);
       if (!applied.ok) {
         event('interview_answer_failed', { gap: gap.kind, error: applied.error });
-        if (applied.error === 'unavailable' || ++i.attempts < 2) { reply(`${copy.INTERVIEW_RETRY}\n\n${i.prompt}`); return; }
+        const retry = gap.kind === 'contact' && grammar.malformedEmail(answer) ? copy.EMAIL_TYPO_HINT : copy.INTERVIEW_RETRY;
+        if (applied.error === 'unavailable' || ++i.attempts < 2) { reply(`${retry}\n\n${i.prompt}`); return; }
         // Final test, Dec 16: the languages answer failed twice and vanished; the customer thought it was saved.
         i.skipped++; reply(copy.INTERVIEW_GAVE_UP);
       } else {
@@ -656,14 +718,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if ((gap.kind === 'headline' || gap.kind === 'name') && !applied.master.sections[gap.kind]) {
           if (++i.attempts < 2) { reply(i.prompt!); return; }
           i.skipped++;
+        } else if (i.split === 'first') {
+          // Part one is saved; the same question stays open for part two.
+          i.split = 'second'; i.answered++; i.attempts = 0; reply(copy.INTERVIEW_SECOND_PART); return;
         } else {
-          i.answered++;
+          if (i.split !== 'second') i.answered++;
           if (approvedLines) i.suggestionsAccepted++;
         }
       }
     }
     if (gap.kind === 'tasks' && !gap.suggestion) i.pendingTasks = gap;
-    delete i.current; delete i.draft; delete i.editingSuggestion;
+    delete i.current; delete i.draft; delete i.editingSuggestion; delete i.split;
     await advanceInterview();
   }
   async function sendMaster(source?: CvPart[]): Promise<void> {
@@ -679,11 +744,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const draft = await service('buildMasterDraft', () => services.buildMasterDraft!({ dataClass,
         years: s.profileConfirmedAtMs !== null ? s.profile?.years ?? null : null, ...(source ? { source } : {}) }), unavailable);
       if (!draft.ok) {
-        s.master.status = 'failed'; s.master.failures++; event('master_failed', { error: draft.error });
-        if (draft.error === 'no_source') { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
-        else if (s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
+        s.master.status = 'failed'; event('master_failed', { error: draft.error });
+        const retry = draft.error === 'no_source' ? 'none' : outageRetry('master', draft.error);
+        if (retry === 'retry') return;
+        s.master.failures++;
+        if (draft.error === 'no_source') { clearRetry('master'); reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
+        else if (retry === 'exhausted' || s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
         return;
       }
+      clearRetry('master');
       if (draft.eligible !== false) {
         s.master.interview = { startedAtMs: now, freshGrad: (s.profile?.years ?? 1) < 1 || !draft.master.sections.experiences.length, offered: [], asked: 0, answered: 0, skipped: 0,
           suggestionsAccepted: 0, endedEarly: false, attempts: 0 };
@@ -697,7 +766,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       years: s.profileConfirmedAtMs !== null ? s.profile?.years ?? null : null,
       ...(source ? { source } : {}) }), unavailable);
     if (built.ok) {
-      s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0 };
+      clearRetry('master');
+      s.master = { ...s.master, status: 'awaiting', hash: built.hash, version: built.version, failures: 0, unclearEdits: 0 };
       delete s.master.offered;
       if (built.polishCounts) event('master_polished', { ...built.polishCounts, polished: !!built.polished });
       if (!s.master.contactChecked && built.missingContact?.length) {
@@ -711,10 +781,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(built.polished ? copy.MASTER_REVIEW_POLISHED : copy.MASTER_REVIEW); event('master_sent', { version: built.version, hash: built.hash });
     } else if (built.error === 'master_pdf_gate') { await handoff('master_pdf_gate');
     } else if (built.error === 'no_source') {
-      s.master.status = 'failed'; reply(copy.PAID_NEED_CV); go('awaiting_cv');
+      clearRetry('master'); s.master.status = 'failed'; reply(copy.PAID_NEED_CV); go('awaiting_cv');
     } else {
-      s.master.status = 'failed'; s.master.failures += 1; event('master_failed', { error: built.error });
-      if (s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
+      s.master.status = 'failed'; event('master_failed', { error: built.error });
+      const retry = outageRetry('master', built.error);
+      if (retry === 'retry') return;
+      s.master.failures += 1;
+      if (retry === 'exhausted' || s.master.failures >= 3) await handoff('extraction_failed'); else reply(copy.BUSY_PAID);
     }
   }
   /** The single gate into active: approval must still match the stored current master. */
@@ -729,13 +802,24 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (approved.currentEmployers) {
         s.masterEmployers = [...new Set([...s.masterEmployers ?? [], ...approved.currentEmployers])];
       }
+      // Audit #16 (Dec 21): Python removed from the master must stop Python vacancies — matching reads the profile.
+      if (approved.matchFacts && s.profile) {
+        const next = refreshMatchFacts(s.profile, approved.matchFacts);
+        if (next.skills.join() !== s.profile.skills.join() || next.certificates.join() !== s.profile.certificates.join()) {
+          s.profile = { ...s.profile, ...next };
+        }
+      }
       s.master = { status: 'approved', hash: approved.hash, version: approved.version,
-        editRounds: s.master?.editRounds ?? 0, failures: 0, ...(s.master?.interviewDone ? { interviewDone: true } : {}) };
+        editRounds: s.master?.editRounds ?? 0, failures: 0, unclearEdits: 0, ...(s.master?.interviewDone ? { interviewDone: true } : {}) };
       s.cvSource = null;
       go('active'); if (!silent) reply(await doneCopy());
     } else await sendMaster();
   }
-  async function masterAnswer(text: string): Promise<void> {
+  function resetEditCounters(master: NonNullable<FunnelState['master']>): void {
+    master.failures = 0;
+    master.unclearEdits = 0;
+  }
+  async function masterAnswer(text: string, dutyExperienceId?: string): Promise<void> {
     if (s.master?.interview) { await interviewAnswer(text); return; }
     if (s.master?.status === 'failed' || !s.master) { await sendMaster(); return; }
     if (s.master.contactRequest) {
@@ -755,7 +839,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           if (request.missing.length) { reply(copy.masterContactAsk(request.missing)); return; }
         } else request.attempts++;
       } else if (!skip) request.attempts++;
-      if (!skip && request.missing.length && request.attempts < 2) { reply(copy.masterContactAsk(request.missing)); return; }
+      if (!skip && request.missing.length && request.attempts < 2) {
+        reply([request.missing.includes('email') && grammar.malformedEmail(text) ? copy.EMAIL_TYPO_HINT : '',
+          copy.masterContactAsk(request.missing)].filter(Boolean).join('\n')); return;
+      }
       if (!skip && request.missing.length) reply(copy.MASTER_CONTACT_FALLBACK);
       s.master.contactChecked = true; delete s.master.contactRequest;
       s.master.status = 'awaiting';
@@ -768,6 +855,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (!s.consent) { toConsent(); return; }
       const leave = grammar.leaveMasterEditing(text);
       if (leave) {
+        resetEditCounters(s.master);
         s.master.status = 'awaiting'; delete s.master.pendingAdd; s.unknownCount = 0;
         const offered = s.master.offered;
         if (!offered || offered.hash !== s.master.hash || offered.version !== s.master.version) { await sendMaster(); return; }
@@ -786,14 +874,31 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // A bare factual reply to a section guide («ضيف مهارة» → «Docker») carries the
       // guide's section to the model; a complete correction sentence goes as written.
       const pending = s.master.pendingAdd;
-      const instruction = pending && !grammar.cvEditRequest(text) ? `${ADD_GUIDE_INSTRUCTION[pending]}: ${text}` : text;
-      const edited = await service('correctMaster', () => services.correctMaster({ text: instruction.slice(0, FUNNEL_LIMITS.maxCorrectionChars), inboundId: inboundId! }), unavailable);
+      const guided = pending && !grammar.cvEditRequest(text) ? `${ADD_GUIDE_INSTRUCTION[pending]}: ${text}` : text;
+      const instruction = guided.length <= FUNNEL_LIMITS.maxCorrectionChars ? guided : text.slice(0, FUNNEL_LIMITS.maxCorrectionChars);
+      const edited = await service('correctMaster', () => services.correctMaster({ text: instruction, inboundId: inboundId!,
+        ...(dutyExperienceId ? { dutyExperienceId } : {}) }), unavailable);
+      const asks = copy.masterEditAsks(edited.unapplied, edited.languageAsk);
       if (!edited.ok) {
+        if (edited.dutyChoices?.length && !dutyExperienceId) {
+          delete s.master.pendingAdd;
+          s.master.pendingDuties = { text: instruction, choices: edited.dutyChoices };
+          reply(copy.masterDutyQuestion(edited.dutyChoices)); return;
+        }
+        if (edited.unapplied?.length) {
+          delete s.master.pendingAdd;
+          if (edited.languageAsk || edited.unapplied.some(kind => !['skills_layout', 'photo', 'other'].includes(kind))) {
+            reply(asks); return;
+          }
+        }
+        const unclear = !!edited.languageAsk || ['missing_item', 'ambiguous_target', 'language_mismatch', 'no_change'].includes(edited.error);
+        s.master.unclearEdits = unclear ? (s.master.unclearEdits ?? 0) + 1 : 0;
+        const n = unclear ? s.master.unclearEdits : ++s.master.failures;
+        event('master_edit_failed', { error: edited.error, counter: unclear ? 'unclear' : 'failure', n });
         if (edited.error === 'master_pdf_gate') { await handoff('master_pdf_gate'); return; }
-        s.master.failures += 1;
-        if (s.master.failures >= 3) await handoff('extraction_failed');
-        else if (s.master.failures >= 2) reply(copy.MASTER_EDIT_EXIT);
-        // Language asks count too: a customer who keeps writing in the other language must still reach the exit.
+        if (n >= 3) await handoff(unclear ? 'master_edit_unclear' : 'master_edit_failed');
+        else if (edited.unapplied?.length) reply(asks);
+        else if (n >= 2) reply(copy.MASTER_EDIT_EXIT);
         else if (edited.languageAsk) reply(edited.languageAsk);
         else if (edited.error === 'missing_item') reply(copy.MASTER_ITEM_NOT_FOUND);
         else {
@@ -803,12 +908,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         }
         return;
       }
-      s.master = { ...s.master, status: edited.languageAsk ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash, editRounds: s.master.editRounds + 1, failures: 0 };
+      s.master = { ...s.master, status: asks ? 'editing' : 'awaiting', version: edited.version, hash: edited.hash,
+        editRounds: s.master.editRounds + 1, failures: 0, unclearEdits: 0 };
       delete s.master.pendingAdd;
       delete s.master.offered;
       if (edited.missingCore?.length) event('master_thin', { missing: edited.missingCore });
       result.replies.push({ kind: 'document', ...edited.document, masterReview: { version: edited.version, hash: edited.hash }, caption: [copy.MASTER_CAPTION, edited.changes].filter(Boolean).join('\n') });
-      reply(edited.languageAsk ?? copy.MASTER_REVIEW); event('master_edited', { version: edited.version, hash: edited.hash }); return;
+      reply(asks || copy.MASTER_REVIEW);
+      event('master_edited', { version: edited.version, hash: edited.hash, ...(edited.translated ? { translated: edited.translated } : {}) }); return;
     }
     const action = grammar.masterReply(text);
     if (action === 'confirm') {
@@ -828,6 +935,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
           s.profile.facts = s.profile.facts.map(fact => ({ ...fact, confirmed: true }));
           s.profileConfirmedAtMs = now; event('card_confirmed');
         }
+        resetEditCounters(s.master);
         s.master.status = 'approved'; event('master_approved', { version: s.master.version!, hash: s.master.hash });
         await enterActive();
       } else if (approved.error === 'stale_hash') await sendMaster();
@@ -836,7 +944,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.unknownCount = 0;
       if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
       else {
-        s.master.status = 'editing'; s.master.failures = 0; delete s.master.pendingAdd;
+        s.master.status = 'editing'; resetEditCounters(s.master); delete s.master.pendingAdd;
         if (action === 'edit' || grammar.correctionIntentOnly(text)) reply(copy.MASTER_EDIT_ASK);
         else await masterAnswer(text);
       }
@@ -845,7 +953,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (addIntent) {
         s.unknownCount = 0;
         if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
-        else { s.master.status = 'editing'; s.master.pendingAdd = addIntent; reply(copy.masterAddGuideAr(addIntent)); }
+        else { s.master.status = 'editing'; resetEditCounters(s.master); s.master.pendingAdd = addIntent; reply(copy.masterAddGuideAr(addIntent)); }
       } else await unknown(copy.MASTER_REVIEW);
     }
   }
@@ -860,6 +968,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!o) return;
     const current = o.step;
     if (!message || !questionReplyIsCurrent(o.question, message, true)) { reply(onboardingQuestion(current)); return; }
+    const residency = current === 'residency' ? null : onboarding.residencyCorrection(text);
+    if (residency) {
+      // A corrected earlier answer: store it, drop a restrict answer that no longer applies, re-ask the open question.
+      s.unknownCount = 0; o.answers = { ...o.answers, residency };
+      if (!onboarding.stepApplies(s, 'restrict')) delete o.answers.restrictToGovernorate;
+      if (!onboarding.stepApplies(s, current)) {
+        const next = onboarding.nextStep(s, current);
+        if (!next) { reply(copy.residencyCorrectedAr(residency.text)); await resumeAfterOnboarding(); return; }
+        o.step = next;
+      }
+      reply(`${copy.residencyCorrectedAr(residency.text)}\n${onboardingQuestion(o.step)}`); return;
+    }
     const parsed = current === 'residency' ? onboarding.parseResidency(text)
       : current === 'restrict' ? onboarding.parseRestrict(text)
       : current === 'military' ? onboarding.parseMilitary(text)
@@ -899,7 +1019,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (next) {
       o.step = next;
       const echo = current === 'salary' && parsed.ok && onboarding.salaryShorthand(text)
-        ? `تمام، اعتبرته ${String(parsed.value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} جنيه 👍\n` : '';
+        ? `تمام، اعتبرته ${String(parsed.value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} جنيه 👍\n`
+        // Audit #19: echo the split list so a wrong split is visible.
+        : current === 'excluded' && parsed.ok && Array.isArray(parsed.value) && parsed.value.length
+          ? copy.excludedSavedAr(parsed.value as string[]) + '\n' : '';
       reply(echo + onboardingQuestion(next));
     }
   }
@@ -959,7 +1082,25 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       event('returned_to_sanad'); return finish();
     }
     const resume = s.handoff?.resumeStage ?? s.stage;
+    const handoffAtMs = s.handoff?.atMs ?? 0;
+    const held = s.heldInbound ?? null;
+    s.heldInbound = null;
     s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
+    // Owner 2-أ (Dec 21): the customer's last message that nobody answered while staff held the chat is
+    // processed now, exactly as if it had just arrived, instead of the generic stage prompt. The live
+    // test lost a CV-details message this way. An automatic (silent) return replays only a fresh one.
+    if (held && input.customerWaiting !== false && held.atMs >= handoffAtMs && !s.expiredAtMs
+      && (!input.automatic || now - held.atMs < HELD_REPLAY_MAX_AGE_MS)) {
+      go(resume);
+      const missingMedia = held.kind !== 'text' && !held.file;
+      event('held_message_replayed', { kind: held.kind, ageMinutes: Math.max(0, Math.round((now - held.atMs) / 60_000)) });
+      if (!missingMedia) {
+        const replay = await step(result.state, { kind: 'inbound', message: { ...held, atMs: Math.max(held.atMs, now) }, adLead: false }, services);
+        return { ...replay, events: [...result.events, ...replay.events], consents: [...result.consents, ...replay.consents],
+          purgeFileIds: [...new Set([...result.purgeFileIds, ...replay.purgeFileIds])] };
+      }
+      if (!input.automatic) reply(copy.HELD_MEDIA_RESEND);
+    }
     if (input.automatic) { go(resume); return finish(); } // Silent; the next daily/customer turn resumes work.
     if (s.expiredAtMs != null) {
       go('paywall');
@@ -997,7 +1138,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
 
   if (input.kind === 'summary') {
     if (digestSkipReason(s) === null) {
-      const summary = await service('summary', () => services.summary?.(input.summaryId) ?? null, null);
+      const summary = await service<Awaited<ReturnType<NonNullable<FunnelServices['summary']>>> | null | undefined>('summary',
+        () => services.summary?.(input.summaryId) ?? null, undefined);
+      // Audit #13 (Dec 21): a failed read is not "nothing to say". Committing it would mark the report sent and later
+      // runs would skip it with its kits; the daily runner catches this and retries on the next tick (S3#7 pattern).
+      if (summary === undefined) throw new DigestReadUnavailable();
       if (summary) {
         if (summary.offers?.includes('autopilot') && !summary.weekly) s.autopilot = { status: 'off', onAtMs: null, offAtMs: null,
           consent: null, ...s.autopilot, offeredAtMs: now, offerSummaryId: input.summaryId };
@@ -1005,6 +1150,24 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         pushKitReplies(summary.kits);
       }
     }
+    return finish();
+  }
+  if (input.kind === 'retry_due') {
+    const due = s.outageRetry;
+    if (!due || now < due.dueAtMs) return finish();
+    const runnable = s.owner === 'sanad' && entitled() && !!s.consent && s.stage !== 'stopped' && s.stage !== 'erased'
+      && (due.kind === 'master' ? s.stage === 'cv_review' && !!s.master : s.stage === 'collecting' && s.cvParts.length > 0);
+    if (!runnable) { s.outageRetry = null; return finish(); }
+    // Audit #12: the review PDF was lost before sending (gateway dispatch). Re-render and resend up to twice; a third
+    // loss goes to the team instead of «النسخة الجديدة في الطريق» forever.
+    const lost = due.kind === 'master' ? s.master?.deliveryLost : undefined;
+    if (lost && lost.hash === s.master?.hash && lost.count > FUNNEL_LIMITS.masterDeliveryResends) {
+      s.outageRetry = null; delete s.master!.deliveryLost;
+      event('master_failed', { error: 'delivery_lost' }); await handoff('extraction_failed'); return finish();
+    }
+    if (due.kind === 'master') await sendMaster(); else await runExtraction(!!due.replacement);
+    const failed = !!result.handoff || result.events.some(e => ['master_failed', 'extraction_failed'].includes(e.name));
+    event('outage_retry_result', { kind: due.kind, attempt: due.attempt, ok: !failed });
     return finish();
   }
   if (input.kind === 'master_reminder') {
@@ -1046,12 +1209,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null, heldInbound: null, outageRetry: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
       if (s.stage !== 'stopped') reply(copy.STOPPED);
-      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.jobSearch = null; event('stopped'); return true;
+      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.jobSearch = null; s.heldInbound = null; s.outageRetry = null; event('stopped'); return true;
     }
     const mention = grammar.controlMention(text);
     if (mention && s.stage !== 'stopped' && s.stage !== 'erased' && s.owner === 'sanad') {
@@ -1108,6 +1271,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.looksLikeJobPost(text)) return false;
     if (grammar.humanHandoffRequest(text)) { await handoff('human_request'); return true; }
     if (s.stage === 'cv_review' && s.master?.contactRequest) return false;
+    if (pendingDuties && (message?.kind === 'text' || message?.kind === 'voice')) {
+      const selected = grammar.dutyChoice(text, pendingDuties.choices);
+      if (selected) { await masterAnswer(pendingDuties.text, selected); return true; }
+    }
     if (s.stage === 'cv_review' && s.master?.status === 'editing'
       && (grammar.leaveMasterEditing(text) || grammar.stripExperienceReorder(text).reordered || parseContactDetails(text).email || parseContactDetails(text).phone)) {
       await masterAnswer(text); return true;
@@ -1135,12 +1302,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'active') s.activeHelpAtMs = now;
       return say([line, stagePrompt()].filter(Boolean).join('\n'));
     };
+    if (grammar.trustQuestion(text)) return contextual(copy.TRUST_ANSWER);
     if (!s.master?.interview && (s.stage === 'active' || s.stage === 'cv_review') && grammar.stripExperienceReorder(text).reordered) {
       const rest = grammar.stripExperienceReorder(text).rest;
       if (!rest) return contextual(copy.MASTER_EXPERIENCE_ORDER);
       reply(copy.MASTER_EXPERIENCE_ORDER);
       if (await answerConversation(rest)) return true;
       if (s.master) {
+        if (s.master.status !== 'editing') resetEditCounters(s.master);
         go('cv_review'); s.master.status = 'editing';
         await masterAnswer(rest); return true;
       }
@@ -1213,7 +1382,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (!s.master) { go('awaiting_cv'); return say(copy.PAID_NEED_CV); }
         if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return true; }
         go('cv_review');
-        if (s.master.status !== 'editing') s.master.failures = 0;
+        if (s.master.status !== 'editing') resetEditCounters(s.master);
         s.master.status = 'editing';
         if (add) s.master.pendingAdd = add; else delete s.master.pendingAdd;
         return say(add ? copy.masterAddGuideAr(add) : copy.MASTER_EDIT_ASK);
@@ -1268,7 +1437,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // Restore only our temporary pause; never lift a later STOP/erasure or ownership change.
     const awaitingControl = s.stage === 'confirming_control';
     if (awaitingControl) s.stage = pending.resumeStage;
-    if (awaitingControl && s.owner === 'sanad' && m.kind === 'text' && grammar.controlConfirmationReply(m.text)) {
+    // Audit #2: a yes/no word answers the control question, never the step underneath («موافق» was taken as apply consent).
+    const answer = m.kind === 'text' ? (grammar.controlConfirmationReply(m.text) ? 'yes' : grammar.yesNo(m.text)) : null;
+    // (A stage that contradicts entitlement — paid on the paywall, unpaid in active — keeps the normal path that fixes it.)
+    const consistent = s.stage === 'active' ? entitled() : s.stage === 'paywall' ? !entitled() : true;
+    if (awaitingControl && s.owner === 'sanad' && answer === 'no' && consistent && !grammar.isStopRequest(m.text) && !grammar.isErasureRequest(m.text)) {
+      reply(stagePrompt()); return finish();
+    }
+    if (awaitingControl && s.owner === 'sanad' && answer === 'yes') {
       if (m.id !== pending.inboundId && now > pending.atMs
         && await service('controlQuestionDelivered', () => services.controlQuestionDelivered?.(pending, now, m.quotedRef) ?? false, false)) {
         handleControl('', pending.kind);
@@ -1276,6 +1452,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // An unbound yes must not become a purchase or numbered-list selection after resuming.
       return finish();
     }
+  }
+  if (controlLapsed && m.kind === 'text' && (grammar.controlConfirmationReply(m.text) || grammar.yesNo(m.text) === 'yes')) {
+    reply(copy.CONTROL_EXPIRED); return finish();
   }
   if (!(s.master?.interview && grammar.interviewEnd(m.text)) && handleControl(m.text)) return finish();
   const wasPaywall = s.stage === 'paywall';
@@ -1291,6 +1470,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else go(s.onboarding && !s.applyConsent ? 'onboarding' : s.profile ? 'card' : 'awaiting_cv');
     }
   }
+  // Audit #7 (Dec 21): the gateway also recognises «افصل الإيميل» as an image/file CAPTION and marks the conversation
+  // gmailDisconnectPending; handle it for every message kind (after the entitlement repair, before media handling)
+  // so the flag clears.
+  if (m.text && grammar.gmailDisconnectRequest(m.text)) {
+    await disconnectGmail();
+    return finish();
+  }
   if (wasPaywall && entitled() && s.owner === 'sanad' && ['pdf', 'image', 'voice', 'file'].includes(m.kind)) {
     await handoff('paywall_media'); return finish();
   }
@@ -1301,12 +1487,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.gmailConnectLinkAtMs = null;
     if (s.stage !== 'stopped' && s.owner !== 'human') { s.unknownCount = 0; reply(text || copy.GMAIL_UNAVAILABLE); }
   }
-  if (m.kind === 'text' && grammar.gmailDisconnectRequest(m.text)) {
-    await disconnectGmail();
+  if (s.stage === 'stopped') return finish();
+  if (s.owner === 'human') {
+    // Kept (one slot, newest wins) so «رجّع لسند» can answer it; the file stays stored under staff ownership.
+    s.heldInbound = { ...m, text: m.text.slice(0, FUNNEL_LIMITS.maxHeldTextChars) };
     return finish();
   }
-  if (s.stage === 'stopped') return finish();
-  if (s.owner === 'human') return finish();
+  s.heldInbound = null;
   if (s.stage === 'erased') {
     s = result.state = { ...initialFunnelState({ nowMs: now, synthetic: s.synthetic }),
       lastGenuineInboundMs: s.lastGenuineInboundMs, preview: s.preview, erasureRequestedAtMs: s.erasureRequestedAtMs };
@@ -1323,7 +1510,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     && await service('previewDeliveryFailed', () => services.previewDeliveryFailed!(), false)) {
     s.preview = null; showCard(); go('card'); return finish();
   }
-  if (['text', 'pdf', 'image'].includes(m.kind) && m.text.trim() && await answerConversation(m.text)) return finish();
+  // Audit #15 (Dec 21): media on the paywall is the transfer screenshot Sanad asked for; a caption such as «السلام عليكم»
+  // must not answer it as chat and drop the image — the paywall branch below routes it.
+  const paywallMedia = s.stage === 'paywall' && m.kind !== 'text';
+  if (['text', 'pdf', 'image'].includes(m.kind) && m.text.trim() && !paywallMedia && await answerConversation(m.text)) return finish();
   if (await interceptCvRequest(m.text)) return finish();
 
   switch (s.stage) {
@@ -1430,8 +1620,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     case 'paywall': {
       if (['pdf', 'image', 'voice', 'file'].includes(m.kind)) {
         s.awaiting = null;
-        if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && await paymentOffer()) await handoff('payment', copy.PAYMENT_RECEIVED);
-        else await handoff('paywall_media');
+        // Audit #15: «استلمنا صورة التحويل» only for a file that was actually stored (a failed download arrives fileless).
+        if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && await paymentOffer()) {
+          await handoff('payment', m.file ? copy.PAYMENT_RECEIVED : copy.PAYMENT_MEDIA_MISSING);
+        } else await handoff('paywall_media');
         break;
       }
       if (s.expiredAtMs != null && s.expiryNoticeAtMs == null) {
@@ -1500,7 +1692,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         s.unknownCount = 0;
         if (!s.master) { reply(copy.PAID_NEED_CV); go('awaiting_cv'); }
         else if (s.master.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
-        else { go('cv_review'); s.master.status = 'editing'; s.master.failures = 0; delete s.master.pendingAdd; await masterAnswer(m.text); }
+        else { go('cv_review'); s.master.status = 'editing'; resetEditCounters(s.master); delete s.master.pendingAdd; await masterAnswer(m.text); }
         break;
       }
       if (m.kind === 'text' && grammar.nextStepsRequest(m.text) && !grammar.jobsWhenQuestion(m.text)) {
