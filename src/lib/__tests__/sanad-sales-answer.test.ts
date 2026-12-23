@@ -6,7 +6,7 @@ import type { SanadLlmProvider, SanadStructuredRequest } from '../sanad/llm/type
 
 const input: SalesQuestion = { question: 'يعني أنا هدفع فلوس', step: 'offer', customer: ['المجال: خدمة عملاء وكول سنتر', 'المدينة: الجيزة'],
   jobs: ['Customer Service Agent — in Arabic: خدمة عملاء وكول سنتر — شركة النيل — الجيزة'],
-  facts: [...copy.SALES_FACTS, 'جرّب أسبوع بـ250 جنيه', 'سند خدمة عملاء — 900 جنيه لمدة 30 يوم', 'لو بعتنالك فيه أقل من 7 وظايف مناسبة، بنمدّه أسبوع كمان مجانًا.'] };
+  history: [], facts: [...copy.SALES_FACTS, ...copy.offerFactsAr({ trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: { jobs: 7, extensionAr: 'أسبوع' } }, month: { durationAr: 'شهر', priceEgp: 900 } })] };
 
 function provider(json: unknown, seen: SanadStructuredRequest<unknown>[] = []): SanadLlmProvider {
   return { id: 'fake', model: 'fake', trainsOnInputs: false, testOnly: true, async structured(req) { seen.push(req); return { json }; } };
@@ -19,17 +19,23 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   assert.deepEqual(await ask({ kind: 'answer', textAr: good }, seen), { kind: 'answer', text: good });
   assert.equal(seen[0].dataClass, 'customer'); assert.ok(seen[0].user.includes('250 جنيه')); assert.ok(seen[0].user.includes('<<<MESSAGE>>>\nيعني أنا هدفع فلوس\n<<<END>>>'));
   assert.ok((seen[0].thinkingBudget ?? 512) < 512, 'short answers do not buy the full thinking cap');
-  for (const kind of ['noted', 'goodbye', 'subscribe', 'staff'] as const) assert.deepEqual(await ask({ kind, textAr: 'أي كلام' }), { kind, text: '' }, 'only an answer carries model text');
+  for (const kind of ['noted', 'goodbye', 'subscribe', 'staff', 'discount', 'refund'] as const) assert.deepEqual(await ask({ kind, textAr: 'أي كلام' }), { kind, text: '' }, 'only an answer carries model text');
   assert.equal(await ask({ kind: 'answer', textAr: '' }), null); assert.equal(await ask({ kind: 'other', textAr: good }), null);
+  const talk: SanadStructuredRequest<unknown>[] = [];
+  await answerCustomer({ providers: [provider({ kind: 'answer', textAr: good }, talk)], env: {} }, { ...input, history: [{ q: 'ليه\nبفلوس', a: 'عشان البحث.' }] }, { dataClass: 'customer' });
+  assert.ok(talk[0].user.includes('HISTORY:\n- customer: ليه بفلوس\n- you: عشان البحث.'), 'the model sees what was already said'); assert.ok(seen[0].user.includes('HISTORY:\n- (none)'));
   console.log('✓ the model words an answer from supplied facts; every other kind is a fixed reply');
 
   for (const honest of ['مفيش ضمان للتعيين لأنه قرار الشركة.', 'التعيين مش بنقدر نضمنه، بس بندوّرلك كل يوم عمل.', 'الأسبوع بـ٢٥٠ جنيه، ولو أقل من ٧ وظايف بنمدّه.',
     'التعيين مش مضمون لأنه قرار الشركة.', 'التعيين غير مضمون وقرار الشركة.', 'أنا مش بوعدك إنك هتشتغل، القرار للشركة.', 'المرتب بتحدده الشركة ومش موجود عندي.', 'مفيش ضمان إنك هتشتغل، القرار بيرجع للشركة.', 'الأسبوع بـ250 جنيه والشهر بـ900 جنيه.', '250 جنيه للأسبوع و900 للشهر.',
-    'بعد الأسبوع ممكن تكمل بـ900 جنيه لمدة 30 يوم.', 'الترشيحات اللي وصلتك كانت مجانًا، والمتابعة نفسها مش مجانية.', 'بنمدّه أسبوع كمان مجانًا.',
+    'بعد الأسبوع ممكن تكمل بـ900 جنيه لمدة 30 يوم.', 'الترشيحات اللي وصلتك كانت مجانًا، والمتابعة نفسها مش مجانية.', 'لو وصلك أقل من 7 وظايف، بنمدّه أسبوع كمان مجانًا.',
     'مفيش ضمان إن الشركة هتكلمك.', 'بعد التجربة تدفع 900 جنيه في الشهر.', 'جرّب بـ250 جنيه وبندوّرلك كل يوم عمل.', 'الاشتراك اختياري والترشيحات مجانية.', 'لو وصلك أقل من 7 وظايف بنمدّهولك أسبوع زيادة مجانًا.',
-    'بخصوص الخصم فده بيبقى من اختصاص الفريق، وممكن تجرّبي أسبوع بـ250 جنيه.', 'الخصم مسؤولية الفريق نفسه.',
-    'بخصوص الخصم فده بيبقى مع الفريق هما اللي يقدرو يفيدوكي فيه.', 'القرار بيرجع للشركة نفسها.', 'الـ250 جنيه مقابل إني بجهّزلك CV مظبوط وبدوّرلك كل يوم عمل.', 'هتلاقي تفاصيل أول وظيفة في الترشيحات.',
-    'موضوع الخصم الفريق هو اللي يرد عليك فيه.', 'سياسة استرجاع الفلوس عند الفريق.', 'موضوع الخصم بيرجع لقرار الفريق وهما اللي يقدّروا يفيدوكي فيه.', 'الوظيفة في شركة النيل في الجيزة.']) assert.equal(safeAnswer(honest, input), honest, honest);
+    'القرار بيرجع للشركة نفسها.', 'الـ250 جنيه مقابل إني بجهّزلك CV مظبوط وبدوّرلك كل يوم عمل.', 'هتلاقي تفاصيل أول وظيفة في الترشيحات.', 'الوظيفة في شركة النيل في الجيزة.',
+    // Refused before v2, though true (third Codex review).
+    'هتلاقي عندنا فرص شغل في مجالك.', 'لو أقل من 7 وظايف هنمد الاشتراك أسبوع مجاني.', 'لأ، مش كل أسبوع بتدفع، الـ250 جنيه مرة واحدة بس.', 'أقل تجربة أسبوع واحد بس بـ250 جنيه وتشوف بنفسك.', 'بتدفع 250 جنيه مرة واحدة للأسبوع كله.',
+    'الـ250 جنيه دي مش كل شهر.', 'تقدر تدوّر لوحدك مجانًا، والفرق إن سند بيوفّر وقتك.', 'خد وقتك وفكّر، وده موقعنا cveeez.net لو حابب تطمّن.', 'الفرص في أسيوط محدودة، وأغلبها في القاهرة والجيزة.', 'هرد عليك في أي سؤال عن الاشتراك.',
+    'ترددك في الاشتراك مفهوم.', 'بيانات التواصل على موقعنا cveeez.net.', 'أقل مدة أسبوع بـ250 جنيه، والقرار يرجعلك تمامًا.', 'أي حد بيطلب فلوس ويقولك وظيفة مضمونة بيكون نصب، وسند مش بيبيع شغل.', 'معنديش رقم للي اشتغلوا، لأن التعيين قرار الشركات.',
+    'لأن أي حد بيطلب فلوس مقابل تعيين مضمون ده نصب.', 'التعيين مش مضمون ومفيش حد يقدر يضمنه.', 'أي حد بيطلب فلوس مقابل وظيفة يبقى نصب.', 'شهر بـ900 جنيه لو حابب مدة أطول، أو أسبوع بـ250.', 'اكتب «شغل مبيعات في طنطا» وأدوّرلك فيها مجانًا دلوقتي.']) assert.equal(safeAnswer(honest, input), honest, honest);
   for (const [why, bad] of [
     ['a price nobody set', 'ممكن تبدأ بـ199 جنيه بس.'], ['a phone', 'كلّمنا على 01012345678 وهنساعدك.'], ['a link', 'ادخل على example.com وسجّل بياناتك.'],
     ['a promise', 'متقلقش هتشتغل خلال أسبوع أكيد.'], ['a guarantee', 'الشغل مضمون معانا إن شاء الله.'], ['a discount', 'هعملك خصم حلو لو اشتركت دلوقتي.'],
@@ -44,7 +50,14 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
     ['seven a day', 'هيوصلك 7 وظايف كل يوم.'], ['a free subscription', 'الاشتراك مجاني ليك النهارده.'], ['money back', 'لو مشتغلتش فلوسك بترجع.'], ['money back by the team', 'الفريق هيرجعلك فلوسك كلها.'],
     ['a discount by the team', 'الفريق هيعملك خصم حلو.'], ['a wallet with the team', 'حوّل فودافون كاش والفريق هيأكد.'],
     ['a refund', 'هنرجعلك فلوسك لو مش عاجبك الشغل.'], ['a payment method', 'حوّل على فودافون كاش وابعت الصورة.'], ['not Arabic', 'You can start with the weekly plan today.'], ['too long', 'كلام '.repeat(120)],
+    // Passed before v2 (third Codex review).
+    ['the week price for 30 days', 'جرّب 30 يوم بـ250 جنيه.'], ['money back in other words', 'لو مش مرتاح هنردلك فلوسك.'], ['a discount after asking', 'كلّم الفريق وهيظبطلك خصم.'], ['a wallet named Fawry', 'ادفع عن طريق فوري وابعت الصورة.'], ['a free trial', 'أسبوع التجربة مجاني خالص.'],
+    ['their job', 'هتلاقي شغلك معانا بسرعة.'], ['a good salary with «و»', 'الشركة كبيرة والمرتب كويس.'], ['the team on discounts', 'موضوع الخصم الفريق هو اللي يرد عليك فيه.'], ['half now', 'ادفع نص المبلغ دلوقتي والباقي بعدين.'],
+    ['false hurry', 'العرض ده لحد النهاردة بس.'], ['a last chance', 'دي آخر فرصة ليك.'], ['success stories', 'ناس كتير اشتغلوا معانا.'], ['a crowd nobody counted', 'آلاف العملاء جرّبوا سند.'], ['a weekly charge', 'بتدفع 250 جنيه كل أسبوع.'], ['a free search every day', 'هدوّرلك كل يوم مجانًا.'],
+    ['an extra week without its condition', 'هتاخد أسبوع كمان مجانًا.'], ['a mail on our own domain', 'ابعت على info@cveeez.net دلوقتي.'], ['a licence nobody showed', 'شركة CVeeez مسجلة وموقعها cveeez.net.'], ['a promise beside a warning', 'مفيش حد بيطلب فلوس نصاب، والشغل مضمون.'], ['a promise that denies fraud', 'أي حد بيطلب شغل هيشتغل وده مش نصب.'],
+    ['the money, not the decision', 'القرار ليك والفلوس بترجعلك.'], ['a page we never gave', 'ادفع من cveeez.net/pay دلوقتي.'],
   ] as const) assert.equal(safeAnswer(bad, input), null, why);
+  assert.equal(safeAnswer('سند بيدوّرك كل يوم عمل، والتدوير بنفسك مجاني.', input), 'سند بيدوّرلك كل يوم عمل، والبحث بنفسك مجاني.', 'the model says «recycling» for searching');
   // A company or a title in the suggestions may look like a wallet or a site.
   const named = { ...input, jobs: ['Node.js Developer — فودافون — الجيزة'] };
   for (const honest of ['الوظيفة في فودافون في الجيزة.', 'أول وظيفة Node.js Developer في الجيزة.']) assert.equal(safeAnswer(honest, named), honest);

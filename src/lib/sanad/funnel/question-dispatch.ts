@@ -1,5 +1,5 @@
 import { gapKey } from '../cv/gaps';
-import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, JOB_FIELDS_MENU } from './copy';
+import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, isOfferQuestion, JOB_FIELDS_MENU } from './copy';
 import { CONSENT_NOTICE_VERSION, type FunnelState, type InboundMessage, type QuestionDispatch } from './types';
 
 const DETAILED = `${CONSENT_NOTICE_VERSION}-details`;
@@ -20,7 +20,7 @@ export function resentQuestion<Q extends QuestionDispatch>(question: Q, delivere
 /** The same notice or menu, word for word: whichever copy arrived first asked the question. */
 function asksTheSame(path: string, version: string | undefined, text: string): boolean {
   return path === 'state.processingNotice' ? noticeCovers(consentNoticeVersion(text), version)
-    : path === 'state.jobSearch.menu' && text.includes(JOB_FIELDS_MENU);
+    : path === 'state.offerQuestion' ? isOfferQuestion(text) : path === 'state.jobSearch.menu' && text.includes(JOB_FIELDS_MENU);
 }
 
 /** Only an entirely absent card/onboarding field is a pre-deploy legacy question.
@@ -36,7 +36,7 @@ export function questionReplyIsCurrent(question: QuestionDispatch | null | undef
 }
 
 type DispatchPatch = Partial<Record<'state.processingNotice' | 'state.cardQuestion' | 'state.onboarding.question'
-  | 'state.jobSearch.menu' | 'state.master.interview.question', QuestionDispatch>> & { 'state.master.offered'?: NonNullable<FunnelState['master']>['offered'] };
+  | 'state.jobSearch.menu' | 'state.offerQuestion' | 'state.master.interview.question', QuestionDispatch>> & { 'state.master.offered'?: NonNullable<FunnelState['master']>['offered'] };
 
 /** Shared by actual sends, dry-run dispatch and committed simulator transcripts. */
 export function questionDispatchPatch(state: FunnelState, turnKey: string, index: number,
@@ -46,7 +46,7 @@ export function questionDispatchPatch(state: FunnelState, turnKey: string, index
   for (const [path, question] of [
     ['state.processingNotice', state.processingNotice], ['state.cardQuestion', state.cardQuestion],
     ['state.onboarding.question', state.onboarding?.question],
-    ['state.jobSearch.menu', state.jobSearch?.menu],
+    ['state.jobSearch.menu', state.jobSearch?.menu], ['state.offerQuestion', state.offerQuestion],
     ['state.master.interview.question', i?.question],
   ] as const) {
     const matchesReply = question?.index === undefined

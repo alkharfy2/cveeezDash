@@ -29,6 +29,7 @@ const preview: PreviewResult = {
     { rank: 3, vacancyId: 'v3', titleAr: 'مراجع', employerAr: null, placeAr: null, fresh: false, channel: 'email', reasonsAr: [], contact: null },
   ],
 };
+const OFFER = { trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: { jobs: 7, extensionAr: 'أسبوع' } }, month: { durationAr: 'شهر', priceEgp: 900 } };
 type Claim = Awaited<ReturnType<FunnelServices['claimExtraction']>>;
 interface Config {
   extract?: ExtractOutcome[]; corrections?: ExtractOutcome[]; claims?: Claim[];
@@ -50,7 +51,7 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     gmailAvailable: () => config.gmail ?? false,
     async gmailConnected() { touch('gmailConnected'); return config.connected ?? false; },
     async gmailCommand(...args) { touch('gmailCommand', ...args); return config.gmailReply ?? gmailLinkAr('https://sanad.test/connect/signed-link'); },
-    async paymentInstructionsAr(track) { touch('paymentInstructionsAr', track); return config.paymentInstructions ?? null; },
+    async paymentInstructionsAr(track, _before, headline) { touch('paymentInstructionsAr', track); return config.paymentInstructions ? [headline, config.paymentInstructions].filter(Boolean).join('\n\n') : null; },
     async controlQuestionDelivered(...args) { touch('controlQuestionDelivered', ...args); return config.controlDelivered ?? false; },
     async buildMaster() { touch('buildMaster'); return { ok: true, hash: 'approved-master', version: 1,
       document: { fileId: 'private-master', fileName: 'CV.pdf', mimeType: 'application/pdf', caption: copy.MASTER_CAPTION } }; },
@@ -303,8 +304,8 @@ async function main(): Promise<void> {
     // The owner's fixed words, prices and payment details never go through the model.
     for (const command of ['بكام', 'إزاي', 'اشترك', 'دفعت', 'لا شكرا']) { const f = ai('answer'); await run(at(), inbound(command), f); assert.equal(count(f, 'answerQuestion'), 0, command); }
     assert.equal(text(await run(at(), inbound('طب عايزة نبدأ بقى'), ai('subscribe'))), offer);
-    assert.equal(text(await run(at(), inbound('معايا بكالوريوس تجارة'), ai('noted'))), copy.PAYWALL_NOTED);
-    assert.equal(text(await run(at(), inbound('سيبك مني خلاص'), ai('goodbye'))), copy.PAYWALL_COURTESY);
+    assert.equal(text(await run(at(), inbound('معايا بكالوريوس تجارة'), ai('noted'))), copy.PAYWALL_NOTED + '\n' + copy.START_PROMPT);
+    assert.equal(text(await run(at(), inbound('سيبك مني خلاص'), ai('goodbye'))), copy.ASK_REASON);
     assert.equal((await run(at(), inbound('الموظف اللي كلمني كان وحش'), ai('staff'))).handoff?.reason, 'unclassified');
     // No model answer, no consent, a subscriber or a spent allowance: the fixed menu, then a person.
     let r = await run(at(), inbound('المكان فين'), ai(null)); assert.equal(text(r), copy.PAYWALL_MENU);
@@ -339,6 +340,99 @@ async function main(): Promise<void> {
       assert.equal(text(r), said + '\n\n' + copy.ASK_EXPERIENCE); assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(r.state.unknownCount, 0); }
     console.log('✓ free-form questions at the offer get one real answer; prices, payment, consent and limits stay in code');
   }
+  // The offer is a choice of two, the payment details follow it, and an answer remembers what was said (campaign 2026-12-23).
+  {
+    const methods = 'طريقة الدفع 👇\n1) كذا\n2) كذا';
+    const at = (patch: Partial<FunnelState> = {}): FunnelState => { const s = state('paywall'); s.profile = structuredClone(extracted); s.awaiting = 'pitch'; s.preview = { status: 'shown', atMs: clock, vacancyIds: ['v1'] };
+      s.offerQuestion = { atMs: clock, inboundId: 'offered', index: 1, sentAtMs: clock }; return Object.assign(s, patch); };
+    type Answer = Awaited<ReturnType<NonNullable<FunnelServices['answerQuestion']>>>;
+    const shop = (...answers: Answer[]) => {
+      const f = fake({ paymentInstructions: methods }); f.services.offerTerms = async () => OFFER;
+      f.services.answerQuestion = async (...args) => { f.calls.push({ name: 'answerQuestion', args: structuredClone(args) }); return answers.shift() ?? null; };
+      return f;
+    };
+    const historyOf = (f: ReturnType<typeof fake>) => (f.calls.filter(c => c.name === 'answerQuestion').at(-1)!.args[0] as { history: unknown }).history;
+    for (const [said, plan] of [['1', 'trial'], ['١', 'trial'], ['1️⃣', 'trial'], ['2', 'month'], ['٢', 'month'], ['أسبوع', 'trial'], ['عايز التجربة', 'trial'], ['الشهر', 'month'], ['هشترك شهر', 'month'], ['أبو 250', 'trial'], ['عايز اشترك أسبوع', 'trial'], ['2 شهر', 'month']] as const) {
+      const f = shop(), r = await run(at(), inbound(said), f);
+      assert.equal(text(r), copy.paymentHeadlineAr(OFFER, plan) + '\n\n' + methods, said); assert.equal(r.state.payment?.plan, plan, said);
+      assert.equal(r.handoff, null); assert.equal(r.state.awaiting, null); assert.equal(count(f, 'answerQuestion'), 0);
+    }
+    {
+      const r = await run(at(), inbound('اشترك'), shop());
+      assert.equal(text(r), copy.paymentHeadlineAr(OFFER, null) + '\n\n' + methods); assert.equal(r.state.payment?.plan, undefined);
+    }
+    // A bare yes under two offers picks neither: one short question, never a second time.
+    for (const said of ['تمام', 'اه', 'موافق']) {
+      let r = await run(at(), inbound(said), shop());
+      assert.equal(text(r), copy.choosePlanAr(OFFER), said); assert.equal(r.state.awaiting, 'pitch'); assert.equal(r.state.payment, null);
+      assert.ok(text(await run(r.state, inbound('2'), shop())).startsWith(copy.paymentHeadlineAr(OFFER, 'month')));
+      r = await run(r.state, inbound(said), shop()); assert.equal(text(r), copy.paymentHeadlineAr(OFFER, null) + '\n\n' + methods);
+    }
+    // Campaign 2026-12-23: «1» then «صح» to the card. The second was typed before the offer arrived and must not buy it.
+    for (const said of ['صح', '1', '2', 'تمام', 'اه']) {
+      const waiting = at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1 } }), f = shop(), r = await run(waiting, inbound(said), f);
+      assert.deepEqual(r.replies, [], said); assert.equal(r.handoff, null); assert.equal(r.state.awaiting, 'pitch'); assert.equal(r.state.payment, null); assert.equal(count(f, 'answerQuestion'), 0);
+    }
+    { // A price question then is still answered, and an offer lost on the way does not silence the chat.
+      const waiting = () => at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1 } });
+      assert.equal(text(await run(waiting(), inbound('بكام'), shop())), copy.offerPriceAr(OFFER, true));
+      const lost = waiting(); lost.offerQuestion!.atMs -= 200_000; assert.equal(text(await run(lost, inbound('تمام'), shop())), copy.choosePlanAr(OFFER));
+      const again = await step(at(), inbound('بكام'), shop().services); assert.equal(again.state.offerQuestion?.sentAtMs, undefined);
+      assert.ok(again.state.offerQuestion?.firstSentAtMs, 'the offer already on their screen keeps counting'); assert.equal((await run(again.state, inbound('1'), shop())).state.payment?.plan, 'trial');
+      const delivered = questionDispatchPatch(waiting(), 'elsewhere', 0, clock + 5, 'ref', copy.pitchAr(OFFER))['state.offerQuestion']; assert.equal(delivered?.firstSentAtMs, clock + 5);
+      for (const said of [copy.pitchAr(OFFER), copy.pitchAr(null), copy.howItWorksAr(OFFER), copy.offerPriceAr(OFFER, true), copy.choosePlanAr(OFFER), copy.START_PROMPT, copy.startPromptAr(OFFER)]) assert.ok(copy.isOfferQuestion(said), said);
+      assert.ok(!copy.isOfferQuestion(copy.offerPriceAr(OFFER, false))); assert.ok(!copy.isOfferQuestion(copy.RECEIPT_PROMPT));
+    }
+    // A question, a refusal or both at once is not a choice.
+    for (const said of ['الأسبوع بكام', 'أسبوع ولا شهر', 'مش عايز الشهر', 'الأسبوع فيه ايه؟', 'كل أسبوع أدفع', '3']) assert.equal(grammar.planChoice(said, { trial: 250, month: 900 }, true), null, said);
+    assert.equal(grammar.planChoice('2', { trial: 250, month: null }, true), null); assert.equal(grammar.planChoice('1', { trial: 250, month: 900 }, false), null);
+
+    // The payment methods are numbered too: «2» picks one, and is neither a no nor the month.
+    let r = await run(at(), inbound('1'), shop());
+    for (const said of ['2', '3', 'فودافون كاش', 'هحول انستا باي']) { const f = shop(), noted = await run(r.state, inbound(said), f); assert.equal(text(noted), copy.METHOD_NOTED, said); assert.equal(noted.state.payment?.plan, 'trial'); assert.equal(noted.handoff, null); }
+    assert.equal(text(await run(r.state, inbound('تمام شكرا'), shop())), copy.RECEIPT_PROMPT, 'not a goodbye to somebody about to pay');
+    r = await run(r.state, inbound('خليها شهر'), shop()); assert.equal(r.state.payment?.plan, 'month', 'they may change their mind');
+    r = await run(r.state, inbound('ادفع ازاي'), shop()); assert.ok(text(r).startsWith(copy.paymentHeadlineAr(OFFER, 'month')), 'the choice is kept');
+    const receipt = await run(r.state, inbound('', 'image', { fileId: 'receipt', mimeType: 'image/jpeg', bytes: 10 }), shop());
+    assert.equal(receipt.handoff?.reason, 'payment'); assert.ok(receipt.handoff!.noteAr.includes('اختار: الشهر'), 'staff see which one was chosen');
+
+    // An answer that asks its own question leaves room for the reply; the next answer knows the last one.
+    let f = shop({ kind: 'answer', text: 'براحتك. إيه أكتر حاجة شاغلاك؟' }, { kind: 'answer', text: 'المكان في الجيزة.' });
+    r = await run(at(), inbound('مش عارف والله 01012345678'), f); assert.equal(text(r), 'براحتك. إيه أكتر حاجة شاغلاك؟'); assert.equal(r.state.awaiting, null); assert.deepEqual(historyOf(f), []);
+    r = await run(r.state, inbound('المكان فين'), f); assert.equal(text(r), 'المكان في الجيزة.\n' + copy.startPromptAr(OFFER)); assert.equal(r.state.awaiting, 'pitch');
+    assert.deepEqual(historyOf(f), [{ q: 'مش عارف والله', a: 'براحتك. إيه أكتر حاجة شاغلاك؟' }], 'no contact is kept or sent');
+    { const gone = await run(r.state, inbound('امسح بياناتي'), f); assert.equal(gone.state.stage, 'erased'); assert.deepEqual(gone.state.salesTalk, []); }
+
+    // No, then the reason, then an answer to that reason.
+    f = shop({ kind: 'answer', text: 'مفهوم، أقل مدة أسبوع بـ250 جنيه.' });
+    r = await run(at(), inbound('لا شكرا'), f); assert.equal(text(r), copy.ASK_REASON); assert.equal(count(f, 'answerQuestion'), 0);
+    r = await run(r.state, inbound('السعر'), f); assert.equal(text(r), 'مفهوم، أقل مدة أسبوع بـ250 جنيه.\n' + copy.startPromptAr(OFFER), 'the price is their reason, not a question');
+    assert.deepEqual(historyOf(f), [{ q: 'لا شكرا', a: copy.ASK_REASON }]);
+    r = await run(r.state, inbound('لا شكرا'), f); assert.equal(text(r), copy.OFFER_GOODBYE);
+
+    // «غالي» hears what the smallest offer buys once; the second time a person looks at the price. Discounts and refunds are never worded by the model.
+    f = shop({ kind: 'answer', text: 'حقك. الأسبوع أقل مبلغ.' }, { kind: 'answer', text: 'لا يقال' });
+    r = await run(at(), inbound('غالي'), f); assert.ok(text(r).startsWith('حقك.')); assert.equal(r.handoff, null);
+    r = await run(r.state, inbound('غالي عليا'), f); assert.equal(text(r), copy.PRICE_OBJECTION); assert.equal(r.handoff?.reason, 'price'); assert.equal(count(f, 'answerQuestion'), 1);
+    r = await run(at(), inbound('ممكن تنزلوا السعر شوية يعني'), shop({ kind: 'discount', text: '' })); assert.equal(text(r), copy.PRICE_OBJECTION); assert.equal(r.handoff?.reason, 'price');
+    r = await run(at(), inbound('لو معجبنيش الفلوس بترجع'), shop({ kind: 'refund', text: '' })); assert.equal(text(r), copy.refundAnswerAr(OFFER)); assert.equal(r.handoff, null);
+    assert.equal((await run(r.state, inbound('عايز أكلم موظف'), shop())).handoff?.reason, 'human_request', 'the words the refund answer gives work');
+    // The answers send people to a free search of another field and city: those exact words run it, also as an answer to «إيه اللي موقّفك».
+    for (const patch of [{}, { awaiting: 'reason' as const, reasonAsked: true }]) for (const said of ['شغل مبيعات في طنطا', 'خدمة عملاء في الدقي']) {
+      const g = shop(), found = await run(at(patch), inbound(said), g); assert.equal(count(g, 'suggestJobs'), 1, said); assert.equal(count(g, 'answerQuestion'), 0);
+      assert.ok(text(found).endsWith(copy.startPromptAr(OFFER))); assert.equal(found.handoff, null); assert.equal(found.state.awaiting, 'pitch');
+    }
+    for (const later of ['هقرر وهرجعلكم', 'شكراً معنديش تاني']) assert.equal(text(await run(at(), inbound(later), shop())), copy.ASK_REASON, later);
+    assert.equal(text(await run(at(), inbound('طيب تمام'), shop())), copy.choosePlanAr(OFFER)); assert.equal(grammar.yesNo('مزافق'), 'yes');
+    // The words of a command inside another sentence are not the command.
+    for (const said of ['السعر عالي ليه كده', 'اشترك ايه؟', 'عايز اشترك بس خايف']) { const asked = shop({ kind: 'answer', text: 'حقك تسأل، ده اللي هتستلمه.' }); assert.ok(text(await run(at(), inbound(said), asked)).startsWith('حقك تسأل'), said); assert.equal(count(asked, 'answerQuestion'), 1); }
+    for (const said of ['بكام الاشتراك', 'السعر كام لو سمحت', 'طب بكام']) { const asked = shop({ kind: 'answer', text: 'لا يقال' }); assert.equal(text(await run(at(), inbound(said), asked)), copy.offerPriceAr(OFFER, true), said); }
+    { const asked = shop(null); assert.equal(text(await run(at(), inbound('السعر عالي ليه كده'), asked)), copy.offerPriceAr(OFFER, true), 'without a model answer the fixed one stands'); }
+    // After the payment details an answer points at the receipt, not back at the choice.
+    r = await run(at({ awaiting: null, payment: { awaitingReceipt: true, screenshotAsked: false, plan: 'trial' } }), inbound('هو لازم ابعت صورة'), shop({ kind: 'answer', text: 'آه عشان الفريق يفعّل.' }));
+    assert.equal(text(r), 'آه عشان الفريق يفعّل.\n' + copy.RECEIPT_PROMPT); assert.equal(r.state.awaiting, null);
+    console.log('✓ two options, one payment message for the choice, one question about a no, and answers that remember');
+  }
   // Configured payment stays with Sanad until a receipt/second payment claim; legacy handoffs remain intact.
   {
     const offer = 'سعر الاشتراك في سند:\n• سند محاسبين: 500 جنيه لمدة 30 يوم\n\nحوّل على وسيلة الدفع المحددة\n\nبعد ما تحوّل ابعت صورة التحويل هنا';
@@ -348,7 +442,7 @@ async function main(): Promise<void> {
       assert.equal(text(r), offer); assert.equal(r.state.owner, 'sanad'); assert.equal(r.state.stage, 'paywall');
       assert.equal(r.handoff, null); assert.equal(r.state.awaiting, null); assert.equal(r.state.payment?.awaitingReceipt, true); noAi(f);
       const ack = await run(r.state, inbound('تمام'), f);
-      assert.equal(text(ack), copy.PAYWALL_COURTESY); assert.equal(ack.handoff, null);
+      assert.equal(text(ack), copy.RECEIPT_PROMPT); assert.equal(ack.handoff, null);
       assert.equal(ack.state.payment?.awaitingReceipt, true);
       assert.equal(count(f, 'paymentInstructionsAr'), 1, 'receipt request is not another pitch');
     }
@@ -1058,7 +1152,7 @@ async function main(): Promise<void> {
       const fee = await run(field.state, inbound('معلش فى اى رسوم هتتقدم'), fake());
       assert.ok(text(fee).startsWith(copy.FREE_EXPLAINED), text(fee)); assert.equal(fee.handoff, null);
       assert.equal(fee.state.stage, 'job_search');
-      const trial = fake(); trial.services.trialOfferAr = async () => 'جرّب أسبوع بـ250 جنيه';
+      const trial = fake(); trial.services.offerTerms = async () => OFFER;
       for (const said of ['هدفع فلوس؟', 'بفلوس ولا ايه', 'بدون دفع اشتراك']) {
         const free = await run(field.state, inbound(said), trial);
         assert.ok(text(free).startsWith(copy.FREE_EXPLAINED + '\nجرّب أسبوع بـ250 جنيه.'), `${said}: ${text(free)}`);
@@ -1537,15 +1631,15 @@ async function main(): Promise<void> {
   console.log('✓ extraction outcomes, bounded retry, attempt claims and budget release');
   {
     // #122: with a trial on sale the offer says its price; without one, or for a past subscriber, the old text stays.
-    const f = fake({ paymentInstructions: 'ادفع هنا' }); f.services.trialOfferAr = async () => 'جرّب أسبوع بـ250 جنيه';
+    const f = fake({ paymentInstructions: 'ادفع هنا' }); f.services.offerTerms = async () => OFFER;
     const seen: unknown[] = []; f.services.priceTextAr = async (_track, before) => { seen.push(before); return 'السعر'; };
     const offer = await run(state('card'), inbound('1'), f), pitch = offer.replies[1];
-    assert.equal(pitch.kind === 'text' && pitch.text, copy.pitchAr('جرّب أسبوع بـ250 جنيه')); assert.ok(text(offer).includes('250 جنيه'));
-    let r = await run(offer.state, inbound('ازاي'), f); assert.equal(text(r), copy.howItWorksAr('جرّب أسبوع بـ250 جنيه')); assert.ok(text(r).endsWith('\n' + copy.SUBSCRIBE_PROMPT));
-    r = await run(r.state, inbound('بكام'), f); assert.equal(text(r), 'السعر\n' + copy.SUBSCRIBE_PROMPT);
+    assert.equal(pitch.kind === 'text' && pitch.text, copy.pitchAr(OFFER)); assert.ok(text(offer).includes('250 جنيه'));
+    let r = await run(offer.state, inbound('ازاي'), f); assert.equal(text(r), copy.howItWorksAr(OFFER)); assert.ok(text(r).endsWith('\n' + copy.startPromptAr(OFFER)));
+    r = await run(r.state, inbound('بكام'), f); assert.equal(text(r), copy.offerPriceAr(OFFER, true)); assert.equal(r.state.awaiting, 'pitch');
     const past = structuredClone(offer.state); past.paid = { activationId: 'old', atMs: 1, by: 'staff' }; past.expiredAtMs = 2; past.expiryNoticeAtMs = 3;
     r = await run(past, inbound('ازاي'), f); assert.equal(text(r), copy.HOW_IT_WORKS);
-    await run(r.state, inbound('بكام'), f); assert.deepEqual(seen, [false, true]);
+    await run(r.state, inbound('بكام'), f); assert.deepEqual(seen, [true]);
     const activated = await run(offer.state, { kind: 'activated', activationId: 'trial', by: 'staff', atMs: ++clock, endsAtMs: null, startsWithFirstList: true }, f);
     assert.equal(activated.replies[0].kind === 'text' && activated.replies[0].text, copy.ACTIVATED_TRIAL);
   }
@@ -1567,14 +1661,15 @@ async function main(): Promise<void> {
     for (const n of [10, 11]) {
       const message = copy.previewMessageAr({ ...preview, items: Array.from({ length: n }, (_, i) => ({ ...preview.items[0], rank: i + 1 })) });
       assert.equal(message.split('\n')[0], 'لقيتلك ٣ فرص حسب خبرتك 👇', `preview count capped for ${n}`);
-      assert.deepEqual(message.match(/^\d+\)/gm), ['1)', '2)', '3)'], `preview ranks capped for ${n}`);
+      assert.equal(message.match(/^▪️ /gmu)?.length, 3, `preview capped for ${n}`); assert.ok(!/^\d/mu.test(message), 'a digit under the list belongs to the offer');
       assert.ok(message.includes(copy.PREVIEW_FOOTER), `preview footer for ${n}`);
     }
-    assert.equal((formatted.match(/https:\/\//g) ?? []).length, 1); assert.ok(formatted.includes('رقم 2\nhttps://example.test/apply'));
-    assert.ok(formatted.includes(copy.PREVIEW_FOOTER)); assert.ok(!formatted.includes('رقم 1\n'));
+    assert.equal((formatted.match(/https:\/\//g) ?? []).length, 1); assert.ok(formatted.includes('لينك التقديم على «محاسب تكاليف»\nhttps://example.test/apply'));
+    assert.ok(formatted.includes(copy.PREVIEW_FOOTER));
+    assert.ok(copy.previewMessageAr({ ...preview, reviewed: 64 }).startsWith('راجعت 64 إعلان في مجالك ولقيتلك ٣ فرص حسب خبرتك 👇')); assert.ok(copy.previewMessageAr({ ...preview, reviewed: 6 }).startsWith('لقيتلك'), 'a small number says nothing');
     const without = structuredClone(preview); without.items[1].contact = null;
     const english = { ...preview.items[0], titleAr: 'HR Specialist', roleAr: 'أخصائي موارد بشرية' };
-    assert.ok(copy.previewMessageAr({ ...preview, items: [english] }).includes('1) HR Specialist (أخصائي موارد بشرية)'), 'the free matches carry the role in Arabic too');
+    assert.ok(copy.previewMessageAr({ ...preview, items: [english] }).includes('▪️ HR Specialist (أخصائي موارد بشرية)'), 'the free matches carry the role in Arabic too');
     // Campaign 2026-12-22: «اونلاين» only, then three on-site posts with no word about it.
     const near = { ...english, near: true as const, elsewhere: true };
     assert.ok(copy.previewMessageAr({ ...preview, items: [near] }, true).includes(copy.PREVIEW_NO_REMOTE));
@@ -1585,18 +1680,18 @@ async function main(): Promise<void> {
     assert.ok(!copy.previewMessageAr({ ...preview, items: [{ ...english, titleAr: 'أخصائي موارد بشرية' }] }).includes('('), 'an Arabic title is not repeated');
     assert.ok(!copy.previewMessageAr(without).includes('لينك التقديم'));
     without.items[1].contact = { kind: 'email', value: 'apply@example.test' };
-    assert.ok(copy.previewMessageAr(without).includes('إيميل التقديم على الوظيفة رقم 2\napply@example.test'));
+    assert.ok(copy.previewMessageAr(without).includes('إيميل التقديم على «محاسب تكاليف»\napply@example.test'));
     assert.equal(copy.previewMessageAr({ ...preview, status: 'none', items: [] }), copy.PREVIEW_NONE);
     const multiple = structuredClone(preview);
     multiple.items[2].contact = { kind: 'email', value: 'hidden@example.test' };
     const limited = copy.previewMessageAr(multiple);
     assert.ok(limited.includes('https://example.test/apply')); assert.ok(!limited.includes('hidden@example.test'));
-    assert.equal((limited.match(/التقديم على الوظيفة رقم/g) ?? []).length, 1);
+    assert.equal((limited.match(/التقديم على «/g) ?? []).length, 1);
     multiple.items[0].contact = { kind: 'email', value: 'first@example.test' };
     const firstOnly = copy.previewMessageAr(multiple);
     assert.ok(firstOnly.includes('first@example.test')); assert.ok(!firstOnly.includes('https://example.test/apply'));
     assert.ok(!firstOnly.includes('hidden@example.test'));
-    assert.equal((firstOnly.match(/التقديم على الوظيفة رقم/g) ?? []).length, 1);
+    assert.equal((firstOnly.match(/التقديم على «/g) ?? []).length, 1);
     assert.ok(!handoffNoteAr(r.state, 'subscribe').includes('https://'));
     assert.ok(handoffNoteAr(r.state, 'subscribe').includes('اتعرض عليه 3 وظايف'));
     const sensitive = structuredClone(r.state);
@@ -1742,11 +1837,13 @@ async function main(): Promise<void> {
     assert.equal(r.handoff?.reason, 'subscribe'); assert.equal(r.handoff.priority, 'high'); noAi(f);
     const noPitch = structuredClone(paywall!); noPitch.awaiting = null;
     const quiet = fake(); const acknowledged = await run(noPitch, inbound(entry), quiet);
-    assert.equal(text(acknowledged), copy.PAYWALL_COURTESY); assert.equal(acknowledged.handoff, null); assert.equal(quiet.calls.length, 0);
+    assert.equal(text(acknowledged), copy.ASK_REASON); assert.equal(acknowledged.handoff, null); assert.equal(quiet.calls.length, 0);
   }
   for (const entry of ['لا', 'لا شكرا', 'مش عايز اشترك', 'هفكر']) {
     const f = fake(); const r = await run(paywall!, inbound(entry), f);
-    assert.equal(text(r), copy.JOB_SEARCH_DONE); assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
+    assert.equal(text(r), copy.ASK_REASON); assert.equal(r.handoff, null); assert.equal(r.state.awaiting, 'reason');
+    const again = await run(r.state, inbound(entry), f); assert.equal(text(again), copy.OFFER_GOODBYE, 'asked once, then goodbye'); assert.equal(again.state.awaiting, null);
+    assert.ok(f.calls.every(call => call.name === 'offerTerms'));
   }
   {
     const f = fake();
@@ -1761,13 +1858,14 @@ async function main(): Promise<void> {
   }
   for (const entry of ['شكرا', 'متشكر']) {
     const f = fake(); const r = await run(paywall!, inbound(entry), f);
-    assert.equal(text(r), copy.PAYWALL_COURTESY); assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
+    assert.equal(text(r), copy.ASK_REASON); assert.equal(r.handoff, null); assert.equal(f.calls.length, 0);
+    assert.equal(text(await run(r.state, inbound(entry), f)), copy.PAYWALL_COURTESY);
   }
   {
     const f = fake({ price: '250 جنيه' }); let r = await run(paywall!, inbound('بكام'), f);
     assert.ok(text(r).includes('250 جنيه')); assert.equal(r.state.awaiting, null);
     r = await run(paywall!, inbound('ازاي'), f); assert.equal(text(r), copy.HOW_IT_WORKS); assert.equal(r.state.awaiting, 'pitch');
-    r = await run(paywall!, inbound('شكرا'), f); assert.equal(text(r), copy.PAYWALL_COURTESY); assert.equal(r.state.awaiting, null);
+    r = await run(paywall!, inbound('شكرا'), f); assert.equal(text(r), copy.ASK_REASON); assert.equal(r.state.awaiting, 'reason');
     r = await run(paywall!, inbound('unknown'), f); assert.equal(text(r), copy.PAYWALL_MENU); assert.equal(r.state.awaiting, null);
     r = await run(r.state, inbound('unknown again'), f); assert.equal(r.handoff?.reason, 'unclassified'); noAi(f);
   }

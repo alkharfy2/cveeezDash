@@ -139,6 +139,7 @@ export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string
     lines.push(`الوظايف: ${state.profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
   }
   if (state.preview?.status === 'shown') lines.push(`المعاينة: اتعرض عليه ${state.preview.vacancyIds.length} وظايف`);
+  if (state.payment?.plan) lines.push(`اختار: ${state.payment.plan === 'trial' ? 'أسبوع التجربة' : 'الشهر'}`);
   lines.push(`الموافقة: ${state.consent ? 'موجودة' : 'مش موجودة'}`);
   return lines.join('\n').slice(0, 1200);
 }

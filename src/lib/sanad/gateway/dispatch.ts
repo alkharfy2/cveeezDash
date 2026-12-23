@@ -1,7 +1,7 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { questionDispatchPatch } from '../funnel/question-dispatch';
 import { planListSent } from '../plans/store';
-import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, SUBSCRIBE_PROMPT, isSearchPrompt } from '../funnel/copy';
+import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, isSearchPrompt } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 import { gatewayErasureActive } from './ownership';
@@ -82,7 +82,7 @@ export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): 
     minGapMs: number('minGapMs', 4000), proactivePerCustomerPerDay: number('proactivePerCustomerPerDay', 2, 2) };
 }
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
-const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, EDIT_NOTED, EDITS_DONE]);
+const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, EDIT_NOTED, EDITS_DONE, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED]);
 /** A reply proves a question was shown only to the person it answered. Entries queued before 2026-12-23 carry no subject: they count while
  * nobody erased anything in this chat. */
 const sameSubject = (entry: SanadOutboxEntry, doc: DocumentData): boolean => entry.subjectId === undefined
@@ -323,7 +323,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               || triggerAtMs > deps.now() || deps.now() - triggerAtMs >= 86_400_000)) reason = 'recovery_stale';
             // Only confirmed sends count. The echo guard is set before transport and may represent a failure.
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document
-              && (burstPrompts.has(entry.text) || isSearchPrompt(entry.text) || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
+              && (burstPrompts.has(entry.text) || isSearchPrompt(entry.text) || isOfferQuestion(entry.text) || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
               && conversation?.sanad?.lastConfirmedHash === textHash(entry.text)
               && deps.now() - conversation.sanad.lastConfirmedAtMs < 60_000) reason = 'duplicate_prompt';
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (

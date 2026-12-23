@@ -297,8 +297,9 @@ async function main() {
     assert.equal(data.mirrorPending, undefined, 'a mirrored entry leaves the bounded mirror-retry query');
     await item.run(); assert.equal(mirrors.length, mirrorBefore + 1); assert.equal(sendCount, before + 1);
     {
-      const { CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, ROUTING_QUESTION, SUBSCRIBE_PROMPT } = await import('../sanad/funnel/copy');
-      for (const prompt of [ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, '٢٥٠ جنيه\n' + SUBSCRIBE_PROMPT]) {
+      const { ASK_REASON, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, ROUTING_QUESTION, SUBSCRIBE_PROMPT, startPromptAr } = await import('../sanad/funnel/copy');
+      const offer = { trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: null }, month: { durationAr: 'شهر', priceEgp: 900 } };
+      for (const prompt of [ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, '٢٥٠ جنيه\n' + SUBSCRIBE_PROMPT, ASK_REASON, 'السعر\n' + startPromptAr(offer)]) {
         const burst = await seed({ text: prompt });
         const duplicate = await second(burst, { text: prompt });
         const priorClaims = claimCount;
@@ -324,11 +325,12 @@ async function main() {
     runtime.dryRun = true;
     const dryQuestion = await seed();
     const pendingQuestion = { atMs: clock - 10, inboundId: 'turn', index: 0 };
-    await dryQuestion.conv.update({ 'state.cardQuestion': pendingQuestion,
+    await dryQuestion.conv.update({ 'state.cardQuestion': pendingQuestion, 'state.offerQuestion': pendingQuestion,
       'state.processingNotice': pendingQuestion, 'state.onboarding': { step: 'apply_consent', retries: 0, answers: {}, question: pendingQuestion } });
     await dryQuestion.run();
     const dryState = (await dryQuestion.conv.get()).data()!.state;
     assert.equal(dryState.cardQuestion.sentAtMs, clock);
+    assert.equal(dryState.offerQuestion.sentAtMs, clock);
     assert.equal(dryState.processingNotice.sentAtMs, clock);
     assert.equal(dryState.onboarding.question.sentAtMs, clock);
     runtime.dryRun = false;

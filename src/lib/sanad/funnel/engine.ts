@@ -7,6 +7,8 @@ import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail
   saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, statedYears, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
+import { scrubContacts } from './scrub';
+import type { OfferTerms } from '../plans/config';
 import { digestSkipReason } from '../daily/store';
 import { masterReminderSkipReason } from '../daily/master-reminder-store';
 import { kitCaptionAr } from '../cv/kit';
@@ -90,9 +92,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const now = input.kind === 'inbound' ? input.message.atMs : input.atMs;
   const inboundId = message?.id ?? null;
   const consumedFileIds = new Set<string>();
-  /** The card answering this message is already in the queue: say nothing more. */
+  /** The card or the offer that follows this message is already in the queue: say nothing more. */
   let cardOnItsWay = false;
   let askedAi = false;
+  let offerCache: OfferTerms | null = null;
   const onboardingQuestion = (step: Parameters<typeof onboarding.questionFor>[0]) => onboarding.questionFor(step,
     s.onboarding?.answers.currentEmployer !== undefined ? s.onboarding.answers.currentEmployer : s.profile?.currentEmployer);
   function finish(): StepResult {
@@ -115,6 +118,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       // A bare digit answers the fields menu only once a menu was delivered.
       if (s.stage === 'job_search' && r.text.includes(copy.JOB_FIELDS_MENU)) s.jobSearch = { ...s.jobSearch, menu: resent(s.jobSearch?.menu) };
+      if (s.stage === 'paywall' && copy.isOfferQuestion(r.text)) s.offerQuestion = resent(s.offerQuestion);
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = resent(s.cardQuestion);
       if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
         s.onboarding.question = question;
@@ -241,7 +245,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // Counted before the call and asked once per message: a rejected wording costs the same as a sent one.
     askedAi = true; s.aiAnswers = { sinceMs: used.sinceMs, count: used.count + 1 };
     const answer = await service('answerQuestion', () => services.answerQuestion!({ question: text.trim(), step, customer, returning: s.paid !== null,
-      vacancyIds: step === 'offer' ? s.preview?.vacancyIds ?? [] : [], track }, { pool, dataClass }), null);
+      vacancyIds: step === 'offer' ? s.preview?.vacancyIds ?? [] : [], track, history: s.salesTalk ?? [] }, { pool, dataClass }), null);
     if (!answer) return false;
     event('ai_answered', { kind: answer.kind, step });
     // Before the offer there is nothing to buy or to thank for yet: those keep the stage's own next question.
@@ -249,11 +253,33 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.unknownCount = 0; s.awaiting = null;
     if (answer.kind === 'subscribe') await requestPayment('subscribe', text);
     else if (answer.kind === 'staff') await handoff('unclassified');
-    else if (answer.kind === 'goodbye') reply(copy.PAYWALL_COURTESY);
-    else if (answer.kind === 'noted') reply(copy.PAYWALL_NOTED);
-    else if (step === 'offer') { s.awaiting = 'pitch'; reply(answer.text.includes('اشترك»') ? answer.text : answer.text + '\n' + copy.START_PROMPT); }
-    else reply(answer.text + '\n\n' + stagePrompt());
+    else if (answer.kind === 'goodbye') { if (step === 'offer') closeOffer(text, copy.OFFER_GOODBYE); else reply(copy.PAYWALL_COURTESY); }
+    else if (answer.kind === 'discount') await handoff('price', copy.PRICE_OBJECTION);
+    else if (answer.kind === 'refund') { const said = copy.refundAnswerAr(await offerTerms()); remember(text, said); reply(said); }
+    else if (answer.kind === 'noted') { const next = await nextStep(); reply(copy.PAYWALL_NOTED + '\n' + next); }
+    else {
+      remember(text, answer.text);
+      // A question of their own leaves room for the answer; anything else says how to go on.
+      if (step !== 'offer') reply(answer.text + '\n\n' + stagePrompt());
+      else reply(/[?؟][^\p{L}\p{N}]*$/u.test(answer.text) || answer.text.includes('اشترك»') ? answer.text : answer.text + '\n' + await nextStep());
+    }
     return true;
+  }
+  function remember(question: string, said: string): void {
+    s.salesTalk = [...(s.salesTalk ?? []), { q: scrubContacts(question).slice(0, 200), a: said.slice(0, 320) }].slice(-4);
+  }
+  /** What to send next at the offer: the receipt once the payment details are out, else 1 or 2. */
+  async function nextStep(): Promise<string> {
+    if (s.payment?.awaitingReceipt) return copy.RECEIPT_PROMPT;
+    s.awaiting = 'pitch';
+    return copy.startPromptAr(await offerTerms());
+  }
+  /** Thanks or a no at the offer: ask once what holds them back, then say goodbye. */
+  function closeOffer(text: string, goodbye: string): void {
+    const ask = !s.reasonAsked && s.preview?.status === 'shown' && !s.paid;
+    s.unknownCount = 0; s.awaiting = ask ? 'reason' : null;
+    if (ask) { s.reasonAsked = true; remember(text, copy.ASK_REASON); }
+    reply(ask ? copy.ASK_REASON : goodbye);
   }
   async function receiveForward(forward: Parameters<FunnelServices['recordForward']>[0], notScreened?: () => Promise<void>): Promise<void> {
     if (!s.consent) { reply(copy.CONSENT_REASK); return; }
@@ -432,7 +458,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function usedPreview(): Promise<void> {
     s.preview = { status: 'used_before', atMs: now, vacancyIds: [] };
     go('paywall'); s.awaiting = 'pitch';
-    reply(copy.PREVIEW_USED_BEFORE + '\n' + copy.pitchAr(await trialOffer()));
+    s.offerQuestion = null; reply(copy.PREVIEW_USED_BEFORE + '\n' + copy.pitchAr(await offerTerms()));
     event('preview_used_before'); event('pitch_sent');
   }
   async function route(intent: grammar.RoutingIntent | null): Promise<boolean> {
@@ -721,7 +747,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     go('paywall'); s.awaiting = shown ? 'pitch' : null;
     if (shown) {
       event('preview_shown', { count: p.result.items.length });
-      reply(copy.pitchAr(await trialOffer())); event('pitch_sent');
+      s.offerQuestion = null; reply(copy.pitchAr(await offerTerms())); event('pitch_sent');
     } else event('preview_none');
   }
   async function receiveCv(m: InboundMessage, replacement: boolean): Promise<void> {
@@ -1416,7 +1442,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, fieldPick: false, heldInbound: null, outageRetry: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, salesTalk: [], reasonAsked: false, planAsked: false, offerQuestion: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, fieldPick: false, heldInbound: null, outageRetry: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
@@ -1437,39 +1463,62 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const cap = s.stage === 'card' || s.stage === 'editing' || s.stage === 'onboarding' || s.stage === 'cv_review' ? 300 : 80;
     if (s.stage === 'new' || s.stage === 'routing' || text.trim().length >= cap || grammar.looksLikeJobPost(text)) return false;
     if (!entitled() && grammar.serviceQuestion(text)) return false;
+    if (!entitled() && s.stage === 'paywall') {
+      if (await planPick(text)) { await requestPayment('subscribe', text); return true; }
+      // The payment methods are a numbered list too: «2» there is Vodafone Cash, not a no.
+      if (s.payment?.awaitingReceipt && s.awaiting === null && grammar.paymentMethodPick(text)) { s.unknownCount = 0; reply(copy.METHOD_NOTED); return true; }
+    }
     if (!entitled() && s.stage === 'paywall' && grammar.budgetObjection(text)) {
+      // The first time they hear what the smallest offer buys; the second time a person looks at the price.
+      if (!s.salesTalk?.some(turn => grammar.budgetObjection(turn.q)) && await answerByAi(text)) return true;
       s.awaiting = null; await handoff('price', copy.PRICE_OBJECTION); return true;
     }
     if (!entitled() && grammar.freeServiceQuestion(text)) return false;
     // In the search «2» is a menu number or the answer to the consent question, and a plain «لا» there answers that question.
     const searchAnswer = s.stage === 'job_search' && (/^[2٢۲]/u.test(text.trim()) || !!s.jobSearch?.offeredFor && grammar.yesNo(text) === 'no');
     if (!entitled() && !searchAnswer && (s.stage === 'paywall' || s.stage === 'job_search') && grammar.declinesOffer(text)) {
-      s.awaiting = null; s.unknownCount = 0;
-      if (s.stage === 'job_search') { s.jobSearch = null; go('routing'); }
+      if (s.stage === 'paywall') { closeOffer(text, copy.OFFER_GOODBYE); return true; }
+      s.awaiting = null; s.unknownCount = 0; s.jobSearch = null; go('routing');
       reply(copy.JOB_SEARCH_DONE); return true;
     }
     if (!entitled() && grammar.declinesPaidPlan(text)) return false;
     const intent = grammar.paywallIntent(text);
     if (intent !== 'payment' && intent !== 'subscribe') return false;
+    if (!entitled() && s.stage === 'paywall' && intent === 'subscribe' && !grammar.plainRequest(text, 'subscribe') && await answerByAi(text)) return true;
     await requestPayment(intent, text); return true;
   }
-  async function paymentOffer(): Promise<string | null> {
-    return service('paymentInstructionsAr', () => services.paymentInstructionsAr?.(s.profile?.track ?? null, s.paid !== null) ?? null, null);
+  async function paymentOffer(headline: string | null = null): Promise<string | null> {
+    return service('paymentInstructionsAr', () => services.paymentInstructionsAr?.(s.profile?.track ?? null, s.paid !== null, headline) ?? null, null);
   }
-  /** The one-time trial, for a customer who never subscribed. */
-  async function trialOffer(): Promise<string | null> {
-    return s.paid ? null : service('trialOfferAr', () => services.trialOfferAr?.(s.profile?.track ?? null) ?? null, null);
+  /** The week and the month, for a customer who never subscribed. */
+  async function offerTerms(): Promise<OfferTerms | null> {
+    if (s.paid) return null;
+    return offerCache ??= await service('offerTerms', () => services.offerTerms?.(s.profile?.track ?? null) ?? null, null);
+  }
+  /** Was an offer question delivered before they typed this? */
+  function offerOnScreen(): boolean {
+    const since = s.offerQuestion?.firstSentAtMs ?? s.offerQuestion?.sentAtMs;
+    return since != null && now > since;
+  }
+  /** Campaign 2026-12-23: «1» then «صح» to the same card. The second one arrived while the free matches were on their way and bought the subscription.
+   * Past three minutes the offer is lost, not late: then it is read as usual. */
+  const answersBeforeOffer = (text: string): boolean => s.stage === 'paywall' && s.awaiting === 'pitch' && !!s.offerQuestion && !offerOnScreen()
+    && now - s.offerQuestion.atMs < 180_000 && (grammar.yesNo(text) !== null || grammar.menuChoice(text) !== null || grammar.isAcknowledgement(text));
+  async function planPick(text: string): Promise<'trial' | 'month' | null> {
+    const offer = /[\p{L}\p{N}]/u.test(text) && text.length <= 60 ? await offerTerms() : null;
+    return offer && grammar.planChoice(text, { trial: offer.trial.priceEgp, month: offer.month?.priceEgp ?? null }, s.awaiting === 'pitch' && offerOnScreen());
   }
   async function requestPayment(reason: 'payment' | 'subscribe', text: string): Promise<void> {
     if (entitled() || s.stage !== 'paywall') { await handoff(reason); return; }
-    const offer = await paymentOffer();
+    const terms = await offerTerms(), plan = await planPick(text) ?? s.payment?.plan ?? null;
+    const offer = await paymentOffer(terms && copy.paymentHeadlineAr(terms, plan));
     if (!offer) { await handoff(reason); return; }
     if (grammar.paymentClaim(text)) {
       if (s.payment?.screenshotAsked) { await handoff('payment'); return; }
-      s.payment = { awaitingReceipt: true, screenshotAsked: true };
+      s.payment = { awaitingReceipt: true, screenshotAsked: true, ...(plan ? { plan } : {}) };
       go('paywall'); s.awaiting = null; reply(copy.PAYMENT_SCREENSHOT); return;
     }
-    s.payment = { awaitingReceipt: true, screenshotAsked: s.payment?.screenshotAsked ?? false };
+    s.payment = { awaitingReceipt: true, screenshotAsked: s.payment?.screenshotAsked ?? false, ...(plan ? { plan } : {}) };
     go('paywall'); s.awaiting = null; reply(offer);
     if (reason === 'subscribe') event('subscribe_requested');
   }
@@ -1507,7 +1556,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         s.awaiting = null;
         const target = field ?? { track: s.profile.track, roleId: s.profile.roleIds[0] ?? null };
         const items = await service('suggestJobs', () => services.suggestJobs?.({ field: target, place: where, remoteOnly }) ?? null, null);
-        return say(copy.jobSuggestionsAr(items, { remoteOnly, afterPreview: true }) + '\n\n' + copy.PAYWALL_MENU);
+        return say(copy.jobSuggestionsAr(items, { remoteOnly, afterPreview: true }) + '\n\n' + (await offerTerms() ? await nextStep() : copy.PAYWALL_MENU));
       }
     }
     if (s.stage === 'awaiting_cv' && grammar.cvServiceQuestion(text)) return say(copy.CV_QUESTION);
@@ -1547,7 +1596,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (!entitled() && shortCommand && (grammar.freeServiceQuestion(text) || grammar.declinesPaidPlan(text))) {
       if (s.stage === 'paywall' && await answerByAi(text)) return true;
-      return contextual(copy.freeExplainedAr(await trialOffer()));
+      return contextual(copy.freeExplainedAr(await offerTerms()));
     }
     if (grammar.inventCvDetails(text)) return say(copy.MASTER_REAL_DETAILS);
     if (grammar.isVagueCorrection(text)) return say(copy.MASTER_VAGUE_ASK);
@@ -1569,7 +1618,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const intent = text.trim().length < 160 ? grammar.paywallIntent(text) : null;
     if ((s.stage === 'onboarding' || s.stage === 'cv_review' && s.master?.interview) && grammar.onboardingStatusQuestion(text)) return contextual(copy.ONBOARDING_STATUS);
     if (intent === 'price') {
+      // «السعر» answers «إيه اللي موقّفك؟»: they know the price, it is the reason. «السعر عالي ليه» is no price question either.
+      if (s.stage === 'paywall' && (s.awaiting === 'reason' || !grammar.plainRequest(text, 'price')) && await answerByAi(text)) return true;
       s.awaiting = null;
+      const terms = entitled() ? null : await offerTerms();
+      if (terms) {
+        if (s.stage !== 'paywall') return contextual(copy.offerPriceAr(terms, false));
+        s.awaiting = 'pitch'; return say(copy.offerPriceAr(terms, true));
+      }
       const track = s.profile?.track ?? s.jobSearch?.offeredFor ?? s.jobSearch?.field?.track ?? null;
       const price = await service('priceTextAr', () => services.priceTextAr(track, s.paid !== null), null);
       if (price) return s.stage === 'paywall' ? say(price + '\n' + copy.SUBSCRIBE_PROMPT) : contextual(price);
@@ -1593,7 +1649,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (entitled()) return contextual(jobs + copy.PAID_NEXT_STEPS);
       // The menu word itself keeps the full fixed explanation; a question in their own words gets its own answer.
       if (s.stage === 'paywall' && normalizeLoose(text) !== 'ازاي' && await answerByAi(text)) return true;
-      if (s.stage === 'paywall') { s.awaiting = 'pitch'; return say(jobs + copy.howItWorksAr(await trialOffer())); }
+      if (s.stage === 'paywall') { s.awaiting = 'pitch'; return say(jobs + copy.howItWorksAr(await offerTerms())); }
       return contextual(jobs + copy.SERVICE_EXPLAINED);
     }
     if (s.master?.interview) return false;
@@ -1619,7 +1675,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!searching && grammar.cvEditRequest(text) && !['card', 'editing', 'cv_review', 'active'].includes(s.stage)) return contextual();
     if (grammar.isCourtesy(text)) {
       if (s.stage === 'active') return say(copy.ACTIVE_COURTESY);
-      if (s.stage === 'paywall') { s.awaiting = null; return say(copy.PAYWALL_COURTESY); }
+      if (s.stage === 'paywall') {
+        if (s.payment?.awaitingReceipt) { s.awaiting = null; return say(copy.RECEIPT_PROMPT); }
+        closeOffer(text, copy.PAYWALL_COURTESY); return true;
+      }
       return contextual(copy.CHAT_COURTESY);
     }
     if (grammar.isGreeting(text)) return contextual(['new', 'routing'].includes(s.stage) ? '' : copy.CHAT_ACK);
@@ -1731,6 +1790,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     reply(copy.FILE_UNSUPPORTED + (s.stage === 'consent' ? '\n' + copy.CONSENT_REASK : ''));
     return finish();
   }
+  if (m.kind === 'text' && !entitled() && answersBeforeOffer(m.text)) { cardOnItsWay = true; return finish(); }
   if (m.kind === 'text' && await interceptPayment(m.text)) return finish();
   // Recover before shared replies (including greetings) can bypass the paywall branch.
   if (s.stage === 'paywall' && !entitled() && s.preview?.status === 'shown' && services.previewDeliveryFailed
@@ -1884,6 +1944,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       if (m.kind !== 'text') break;
       if (s.awaiting === 'pitch' && (grammar.yesNo(m.text) === 'yes' || grammar.menuChoice(m.text) === 1 || grammar.isAcknowledgement(m.text))) {
+        const terms = await offerTerms();
+        if (terms?.month && !s.planAsked) { s.planAsked = true; s.unknownCount = 0; reply(copy.choosePlanAr(terms)); break; }
         s.awaiting = null; await requestPayment('subscribe', m.text); break;
       }
       s.awaiting = null;
@@ -1896,7 +1958,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       else if (intent === 'price') {
         const price = await service('priceTextAr', () => services.priceTextAr(s.profile?.track ?? null, s.paid !== null), null);
         if (price) reply(price + '\n' + copy.SUBSCRIBE_PROMPT); else await handoff('price');
-      } else if (intent === 'how') { reply(copy.howItWorksAr(await trialOffer())); s.awaiting = 'pitch'; }
+      } else if (intent === 'how') { reply(copy.howItWorksAr(await offerTerms())); s.awaiting = 'pitch'; }
       else if (intent === 'courtesy') reply(copy.PAYWALL_COURTESY);
       else if (!await answerByAi(m.text)) await unknown(copy.PAYWALL_MENU);
       break;

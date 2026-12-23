@@ -1,4 +1,4 @@
-import { readSanadPlans, priceTextAr, paymentInstructionsTextAr, trialOfferAr } from '../plans/config';
+import { readSanadPlans, priceTextAr, paymentInstructionsTextAr, offerTerms } from '../plans/config';
 import type { FreePreviewLimits } from '../plans/types';
 import type { Firestore } from 'firebase-admin/firestore';
 import { DEFAULT_CAPS, type BudgetPool } from '../budget/ledger';
@@ -155,13 +155,14 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     applyCorrection: async (profile, correction, { pool, dataClass }) =>
       applyCvCorrection({ providers: providersFor(pool, await freeLimits(pool)), readFile, env, nowMs: ctx.nowMs }, profile, correction, { dataClass }),
     suggestJobs: query => suggestJobs(db, convId, nowMs, query),
-    async answerQuestion({ question, step, customer, vacancyIds, track, returning }, { pool, dataClass }) {
+    async answerQuestion({ question, step, customer, vacancyIds, track, returning, history }, { pool, dataClass }) {
       const [config, jobs] = await Promise.all([readPlans(), shownJobs(db, convId, vacancyIds)]);
-      const facts = [...copy.SALES_FACTS, returning ? null : trialOfferAr(config, track), priceTextAr(config, track, returning)].filter((line): line is string => !!line)
-        .flatMap(line => line.split('\n')).map(line => line.replace(/^• /u, '').trim()).filter(Boolean)
-        // A first customer never hears the returning price from the model; «بكام» lists it.
-        .filter(line => returning || !/تجديد|عميل سابق/u.test(line));
-      return answerCustomer({ providers: providersFor(pool, await freeLimits(pool)), env }, { question, step, customer, jobs, facts }, { dataClass });
+      const offer = returning ? null : offerTerms(config, track), renewal = /تجديد|عميل سابق/u;
+      const listed = (priceTextAr(config, track, returning) ?? '').split('\n').map(line => line.replace(/^• /u, '').trim()).filter(Boolean);
+      // A first customer never hears the returning price from the model, and a returning one hears only that.
+      const prices = offer ? copy.offerFactsAr(offer) : listed.filter(line => !line.includes('جنيه') || renewal.test(line) === (returning && listed.some(l => renewal.test(l))));
+      return answerCustomer({ providers: providersFor(pool, await freeLimits(pool)), env },
+        { question, step, customer, jobs, facts: [...copy.SALES_FACTS, ...prices], history }, { dataClass });
     },
     async buildPreview(profile, { pool, remoteOnly }) {
       try {
@@ -176,9 +177,9 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     async priceTextAr(track, subscribedBefore) {
       try { return priceTextAr(await readPlans(), track, subscribedBefore); } catch { return null; }
     },
-    async trialOfferAr(track) { return trialOfferAr(await readPlans(), track); },
-    async paymentInstructionsAr(track, subscribedBefore) {
-      return paymentInstructionsTextAr(await readPlans(), track, subscribedBefore);
+    async offerTerms(track) { return offerTerms(await readPlans(), track); },
+    async paymentInstructionsAr(track, subscribedBefore, headline) {
+      return paymentInstructionsTextAr(await readPlans(), track, subscribedBefore, headline);
     },
     moderatorActive: () => ctx.moderatorActive(), profileId: () => convId,
   };

@@ -186,7 +186,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     }
     return [item];
   });
-  return { status: items.length ? 'shown' : 'none', items, searchedPairs, cacheOnly };
+  return { status: items.length ? 'shown' : 'none', items, searchedPairs, cacheOnly, reviewed: jobs.filter(job => job.track === profile.track).length };
 }
 
 async function previewEvidence(db: Firestore, vacancyId: string, includeSynthetic: boolean) {

@@ -14,6 +14,7 @@
  *    synthetic CV fixtures uses the `public` data class; corrections always use `customer`.
  */
 import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
+import type { OfferTerms } from '../plans/config';
 import type { BudgetPool } from '../budget/ledger';
 import type { DutyChoice, MasterCv, UnappliedEdit } from '../cv/types';
 import type { MasterGap } from '../cv/gaps';
@@ -297,6 +298,14 @@ export interface FunnelState {
   wantedRemote?: boolean;
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
+  /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
+  salesTalk?: { q: string; a: string }[];
+  /** «إيه اللي موقّفك؟» was asked; it is never asked twice. */
+  reasonAsked?: boolean;
+  /** A bare «تمام» at the offer was asked «1 ولا 2؟» once; the next one gets the payment details with both prices. */
+  planAsked?: boolean;
+  /** The last message that asked them to choose at the offer; a «1» or «صح» typed before it arrived answers something else. */
+  offerQuestion?: QuestionDispatch | null;
   /** They were asked to pick another field: their CV or text is outside the eight fields. */
   fieldPick?: boolean;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
@@ -311,9 +320,10 @@ export interface FunnelState {
   /** Persisted fallback-menu throttle, independent of recognised replies resetting unknownCount. */
   activeHelpAtMs: number | null;
   gmailConnectLinkAtMs: number | null;
-  payment: { awaitingReceipt: boolean; screenshotAsked: boolean } | null;
+  /** `plan` = the offer they picked, when they said which. */
+  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month' } | null;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
-  awaiting: 'pitch' | null;
+  awaiting: 'pitch' | 'reason' | null;
   pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;
   consent: ConsentSnapshot | null;
   /** The latest processing notice; optional for states written before question fencing. */
@@ -494,13 +504,15 @@ export interface PreviewResult {
   searchedPairs: number;
   /** The free search budget was exhausted (or there is no search key): cached vacancies only. */
   cacheOnly: boolean;
+  /** Recent vacancies of the customer's field that were compared with their profile. */
+  reviewed?: number;
 }
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
 export type MasterDraftOutcome = { ok: true; master: MasterCv; eligible?: boolean } | Extract<MasterReplyOutcome, { ok: false }>;
 export interface FunnelServices {
   /** Words an answer to a free-form question from facts only; null = no safe answer, so the fixed text replies. */
-  answerQuestion?(input: { question: string; step: SalesQuestion['step']; customer: string[]; vacancyIds: string[]; track: SanadTrack | null;
+  answerQuestion?(input: { question: string; step: SalesQuestion['step']; customer: string[]; vacancyIds: string[]; track: SanadTrack | null; history: SalesQuestion['history'];
     /** Subscribed before: the returning price, and no trial week. */
     returning: boolean },
     opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<SalesAnswer | null>;
@@ -571,10 +583,10 @@ export interface FunnelServices {
   /** Active priced plans for the customer's track (both tracks when unknown). */
   /** `subscribedBefore` leaves the one-time trial out. */
   priceTextAr(track: SanadTrack | null, subscribedBefore?: boolean): Promise<string | null>;
-  /** «جرّب أسبوع بـ250 جنيه» when a trial is on sale for the track (every track when unknown), else null. */
-  trialOfferAr?(track: SanadTrack | null): Promise<string | null>;
-  /** Full track prices + owner instructions + receipt request, or null for the legacy staff flow. */
-  paymentInstructionsAr?(track: SanadTrack | null, subscribedBefore?: boolean): Promise<string | null>;
+  /** The trial week and the month a first-time customer chooses between, or null when no trial is on sale for the track (every track when unknown). */
+  offerTerms?(track: SanadTrack | null): Promise<OfferTerms | null>;
+  /** Track prices (or `headline`, what they chose) + owner instructions + receipt request, or null for the legacy staff flow. */
+  paymentInstructionsAr?(track: SanadTrack | null, subscribedBefore?: boolean, headline?: string | null): Promise<string | null>;
   /** Is a moderator on shift now (decides the handoff line, E3)? */
   moderatorActive(): Promise<boolean>;
   /** Opaque, stable id for the match profile (no '|'). */
