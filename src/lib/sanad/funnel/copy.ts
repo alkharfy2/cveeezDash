@@ -172,6 +172,8 @@ export const PREVIEW_NONE = 'ملقيتش فرص مناسبة لخبرتك ضم�
 /** They asked for work from home: say plainly which of the three are not. */
 export const PREVIEW_NO_REMOTE = 'مفيش دلوقتي فرص من البيت في مجالك 🙏 دي فرص من مقر الشركة لو تناسبك.';
 export const PREVIEW_FEW_REMOTE = 'شغل البيت المتاح دلوقتي قليل، فضفتلك معاه فرص من مقر الشركة.';
+/** The reason line of a post that asks for English, for a customer whose profile has none (campaign 2026-12-23). */
+export const PREVIEW_ASKS_ENGLISH = 'بتطلب إنجليزي';
 export const PREVIEW_FOOTER = 'باقي تفاصيل التقديم متاحة بعد الاشتراك.';
 export const PITCH_FIRST_SENTENCE = 'مع الاشتراك بدوّرلك كل يوم عمل، وبجهّز CV لكل وظيفة تختارها.';
 export const SUBSCRIBE_PROMPT = 'لو حابب تعرف طريقة الدفع، ابعت «اشترك».';
@@ -392,7 +394,7 @@ export function previewMessageAr(result: PreviewResult, remoteOnly = false): str
       reasonsAr: raw.reasonsAr.slice(0, 1).map(reason => previewDisplayText(reason, displayLimits.reason)) };
     // Bullets: under it, «1» and «2» choose the offer.
     text += `\n\n▪️ ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
-    const reason = item.near ? item.remote ? 'مكتوب في عنوانها إنها عن بُعد' : item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
+    const reason = item.asksEnglish ? PREVIEW_ASKS_ENGLISH : item.near ? item.remote ? 'مكتوب في عنوانها إنها عن بُعد' : item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
     if (reason) text += '\n' + reason;
   }
   for (const item of items) {

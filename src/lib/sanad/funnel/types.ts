@@ -503,6 +503,8 @@ export interface PreviewItem {
   elsewhere?: boolean;
   /** The title says the work is remote. */
   remote?: true;
+  /** The title asks for English and their profile names none: the text says so. */
+  asksEnglish?: true;
   /** Exactly one item of a preview carries a contact (DECISIONS #26, W14); the others carry none. */
   contact: { kind: 'url' | 'email'; value: string } | null;
 }
