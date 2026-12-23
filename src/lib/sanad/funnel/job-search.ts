@@ -168,6 +168,8 @@ export function searchChoices(input: string): SearchChoices {
   else if (field?.roleId && field.track === 'sales' && field.roleId !== 'sales_rep' && outdoorWork.test(words(text)) && !coordination.test(words(text))) {
     excluded.splice(excluded.indexOf('sales'), 1); choices.field = { ...field };
   }
+  // «مبيعات إن دور»: a shop or a showroom, never the street.
+  if (choices.field?.roleId === 'sales_rep' && indoorWork(words(text))) choices.field = { ...choices.field, roleId: 'sales_retail' };
   if (place) choices.place = place;
   if (abroad) choices.abroad = true;
   if (excluded.length) choices.excluded = excluded;
@@ -184,6 +186,10 @@ const noEnglish = /^ (?:عايز |عايزه |عاوز |عاوزه |محتاج |
 const turnsDown = (work: string): RegExp => new RegExp(`(?:^| )و?(?:مش|بلاش|غير|بدون|ولا|مو|ليس|ليست)(?: (?:عايز|عاوز|عوز|حابب|حابه|بحب|بفضل|هينفع|ينفع|محتاج)\\S*)?(?: (?!لاقي|غير|الا|عايز|عاوز|عوز|بس|لكن|انا|انام|اقعد|ابقي|نبقي|اترمي|بعيد|شرط|مشكله|فارق|لازم|هيفرق)\\S+){0,4}? (?:و|ب|ف|ل)?(?:ال)?(?:${work})(?: |$)`, 'u');
 const OUTDOOR_WORDS = 'مندوب\\S*|شارع|ميداني\\S*|مبيعات خارجي\\S*|خارج (?:ال)?(?:مكان|مكتب|شركه|محل)';
 const outdoorWork = turnsDown(OUTDOOR_WORDS), targetWork = turnsDown('تارجت|تارجيت|تارقت|target'), coordination = turnsDown('منسق مبيعات|منسقه مبيعات');
+/** «مبيعات إن دور», «مبيعات ثابته في مكان مش متنقله» (Dec 23): the outdoor jobs are what they do not want. */
+const indoorWork = (said: string): boolean => !/(?:^| )(?:اوت ?دور|outdoor|out door)(?: |$)/u.test(said)
+  && (/(?:^| )(?:ان ?دور|indoor|in door)(?= |$)|(?:^| )مبيعات (?:\S+ )?داخلي\S*(?= |$)/u.test(said) || /(?:^| )(?:مبيعات|سيلز|sales)(?= |$)/u.test(said)
+    && /(?:^| )(?:مش|غير|بدون|من غير|بلاش) (?:متنقل\S*|متحرك\S*|تنقل|نزول|لف)(?= |$)|(?:^| )(?:ثابت\S* في مكان|مكان ثابت|جوه (?:ال)?(?:محل|فرع|معرض)|داخل (?:ال)?(?:محل|فرع|معرض))(?= |$)/u.test(said));
 const OUTDOOR_ROLES: readonly SanadRoleId[] = ['sales_rep', 'sales_medical_rep', 'sales_real_estate'];
 /** The kinds of work they turn down, for the rest of the chat. Campaign 2026-12-23: «مش عايزه مندوب ولا حاجه في الشارع» was «noted», and the three
  * free matches were all outdoor sales. */
@@ -193,7 +199,7 @@ export function ruledOut(text: string, onCard: readonly SanadRoleId[] = []): Avo
   const no = /^لا (?!.* بس$)(.+)$/u.exec(words(text))?.[1], named = no && !NEGATED.test(no) ? searchChoices(no).field : undefined;
   if (named?.roleId && onCard.includes(named.roleId) && no!.split(' ').length <= 3 && !/^(?:انا|شغلي|مجالي|عايز|عاوز|عوز|بدور|محتاج)/u.test(no!)
     && (named.track !== 'sales' || outdoorWork.test(`مش ${no}`))) return ruledOut(`مش ${no}`);
-  const said = words(text), outdoor = outdoorWork.test(said), target = targetWork.test(said);
+  const said = words(text), outdoor = outdoorWork.test(said) || indoorWork(said), target = targetWork.test(said);
   // «مش عايز مندوب مبيعات» leaves the shop and the office; «مش عايز مبيعات ولا مندوب» leaves nothing of the field.
   const tracks = searchChoices(outdoor ? said.replace(/(?:^| )(?:و|ال)*مندوب\S*(?: (?:ال)?مبيعات)?(?= |$)/gu, ' ') : text).excluded ?? [];
   if (target && !tracks.includes('sales')) tracks.push('sales');

@@ -2943,6 +2943,12 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
     for (const [said, place] of [['عايز شغل في مصر كلها', { governorate: null, metro: 'greater_cairo' }], ['بلاش القاهره عايز الجيزه', { governorate: 'giza', metro: 'greater_cairo' }]] as const) assert.deepEqual((await run(list, inbound(said), fake())).state.jobSearch?.place, place, said);
     for (const said of ['عندي 30 عميل', 'عندي 20 الف مرتب دلوقتي', 'المرتب من 5 ل 7', 'خبره من 3 ل 5 سنين', 'هكلمكم بعد العصر']) { const r = text(await run(list, inbound(said), fake())); assert.ok(!r.includes(copy.EARLY_ANSWERS.age) && !r.includes(copy.EARLY_ANSWERS.hours), said); }
     assert.ok(!text(await run(list, inbound('شغال في مستشفى 5 سنين'), fake())).includes('cveeez.net/talent')); }
+  // «مبيعات إن دور»: the shop or the showroom is searched, and the street is left out from then on.
+  for (const said of ['اعمال اداريه \nمبيعات أن دور \nاو اكتوبر بسكن', 'مبيعات indoor في اكتوبر', 'مبيعات ثابته في مكان مش متنقله في اكتوبر']) {
+    const at = { ...state('job_search'), consent: null }, f = fake(), r = await run(at, inbound(said), f), asked = f.calls.find(c => c.name === 'suggestJobs')?.args[0] as { field?: unknown; avoid?: { roleIds?: string[] } } | undefined;
+    assert.deepEqual(asked?.field, { track: 'sales', roleId: 'sales_retail' }, said); assert.ok(asked?.avoid?.roleIds?.includes('sales_rep'), said); assert.equal(r.state.stage, 'job_search');
+  }
+  { const at = { ...state('job_search'), consent: null }, f = fake(); await run(at, inbound('مبيعات اوت دور في اكتوبر'), f); assert.equal((f.calls.find(c => c.name === 'suggestJobs')?.args[0] as any).field.roleId, 'sales_rep'); }
   // Field and city beside «معايا سي في» are the search itself.
   for (const said of ['معايا سي في محاسب القاهرة', 'عندي سي في وعايز شغل محاسب القاهرة', 'محاسب من السودان مقيم في مصر']) for (const stage of ['new', 'job_search'] as const) {
     const at = stage === 'new' ? initialFunnelState({ nowMs: 1 }) : { ...state('job_search'), consent: null }, f = fake(); await run(at, inbound(said), f); assert.equal(count(f, 'suggestJobs'), 1, stage + ' ' + said); }
