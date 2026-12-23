@@ -2930,6 +2930,7 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
   for (const said of ['مش موافق على استخدام بياناتي', 'مش موافق ان الذكاء الاصطناعي يحلل بياناتي', 'مش عايز ادي بيانات']) assert.equal(text(await run(state(), inbound(said), fake())), copy.LEFT, said);
   { const asked = state('consent'); asked.consent = null;
     for (const said of ['بلاش بعيد', 'بلاش تأخير', 'بلاش تأخير موافق', 'مش موافق على العنوان', 'موافق على انك تستخدم اسمي بس']) { const r = await run(asked, inbound(said), fake()); assert.equal(r.consents.length, 0, said); assert.equal(r.state.stage, 'consent', said); }
+    for (const said of ['عايزه تفاصيل', 'وبعدين يعني ما انا مش فاهمه الموضوع عايزه توضيح اكثر', 'عايزه توضيح اكتر']) assert.ok(text(await run(asked, inbound(said), fake())).length > copy.CONSENT_REASK.length + 60, said);
     for (const said of ['لا مش موافق طبعا', 'مش موافق على بيانات', 'بلاش تحللوا حاجه', 'خلاص بلاش اتعب حد معايا', 'بلاش']) assert.equal((await run(asked, inbound(said), fake())).consents.at(-1)?.decision, 'refused', said); }
   // The list: each line once, then it counts as not understood and a person comes.
   { const list = state('job_search'); list.consent = null; list.jobSearch = { field: { track: 'accounting', roleId: null }, place: { governorate: 'cairo', metro: null }, offeredFor: 'accounting' } as never; list.processingNotice = { atMs: 1, inboundId: 'fixture', sentAtMs: 1 };
