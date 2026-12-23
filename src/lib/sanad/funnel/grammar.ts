@@ -532,7 +532,7 @@ export function leadingYes(text: string): { rest: string } | null {
 const yesWrap = /(?:^| )(?:ان شاء الله|انشاء الله|باذن الله|يا ?ريت|بسرعه|لو سمحت\S?|من فضلك|يا (?:فندم|باشا|بشمهندس|استاذ|ريس)|خصوصيه|علي خصوصيه|طبعا|اكيد|جدا|خالص|علي بركه الله|توكلنا علي الله)(?= |$)/gu;
 const agrees = /^(?:(?:ايوه|ايوا|اه|نعم|طيب|تمام|اوك|ok|خلاص|انا|ماشي|1) )*(?:موافق|موافقه|موفق|موفقه|اوافق|مزافق|موافف|مواقق|موافئ)(?= |$)/u;
 /** Anything that limits or delays the yes makes it no yes: «موافق بس مش دلوقتي», «موافق من غير ذكاء اصطناعي». */
-const limits = /(?:^| )و?(?:لو|بشرط|لما|بعد|اول|اعرف|افهم|فهمني|قولي|قولولي|اشوف|نشوف|هشوف|افكر|هفكر|علي (?:وظيف\S*|شغل\S*|مرتب|راتب|سعر)|دلوقتي|دلوقت|بعدين|لسه|استني\S*|بدون|من غير|بلاش|بلا|الا|ماعدا|غير|ع اي|علي اي|ع ايه|علي ايه|ليه)(?= |$)/u;
+const limits = /(?:^| )و?(?:لو|بشرط|لما|بعد|اول|مين|فين|ازاي|هل|حد|اعرف|افهم|فهمني|قولي|قولولي|اشوف|نشوف|هشوف|افكر|هفكر|علي (?:وظيف\S*|شغل\S*|مرتب|راتب|سعر)|دلوقتي|دلوقت|بعدين|لسه|استني\S*|بدون|من غير|بلاش|بلا|الا|ماعدا|غير|ع اي|علي اي|ع ايه|علي ايه|ليه)(?= |$)/u;
 const ourUse = /(?:^| )\S{0,3}(?:بيانات|معلومات|ذكا|تحلل|تحليل|خزن|خصوصي|رسايل|رسائل|واتس|صور|رقم|اسم|سيرفر)/u, saysNo = /(?:^| )و?(?:مش|لا|ولا|مفيش|م\S{2,}ش)(?= |$)/u;
 /** The consent question answered in a sentence: «موافق ان شاء الله», «موافق وعندي خبرة ٥ سنين», «موافق بس معنديش CV» (campaign 2026-12-23: each heard
  * «ابعت 1 لو موافق» again). Only for that question: «موقف» and «مرافق» are its typos there and other words anywhere else. */
@@ -587,6 +587,8 @@ const done = list('1 · خلاص · خلصت · بس كده · بس كدا · ك
 export const collectDone = (text: string): boolean => exact(text, done);
 
 const payment = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · فودافون كاش · انستاباي · انستا باي · instapay · فيزا · تحويل بنكي · رقم الدفع · الايصال · ايصال');
+/** «لو دفعت هشتغل امتى», «لو حولت ومجاليش شغل»: a question about what follows, not a payment. */
+export const asksIfPaid = (text: string): boolean => /(?:^| )(?:و|ف|ب)?(?:لو|اذا|لما|بعد ما) (?:\S+ )?(?:دفعت|حولت|سددت|اشتركت|بدفع|ادفع|احول)(?= |$)/u.test(normalizeLoose(text)) && !/(?:^| )(?:ازاي|فين|رقم|علي كام|لمين)(?= |$)/u.test(normalizeLoose(text));
 const saysNobodyAnswered = (text: string): boolean => phrase(text, list('محدش رد · محدش بيرد · مفيش حد رد'));
 /** «محدش رد عليا» about this chat and nothing more: «قدمت في شركات ومحدش رد» is about companies, and a question in the same message comes first. */
 export const nobodyAnswered = (text: string): boolean => text.trim().length < 120 && saysNobodyAnswered(text) && paywallIntent(text) === null && routingIntent(text) === null

@@ -1595,7 +1595,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!entitled() && grammar.declinesPaidPlan(text)) return false;
     const intent = grammar.paywallIntent(text, entitled());
     if (intent !== 'payment' && intent !== 'subscribe') return false;
-    if (!entitled() && s.stage === 'paywall' && intent === 'subscribe' && !grammar.plainRequest(text, 'subscribe') && await answerByAi(text)) return true;
+    if (!entitled() && s.stage === 'paywall' && (intent === 'subscribe' && !grammar.plainRequest(text, 'subscribe') || grammar.asksIfPaid(text)) && await answerByAi(text)) return true;
     await requestPayment(intent, text); return true;
   }
   async function paymentOffer(headline: string | null = null): Promise<string | null> {

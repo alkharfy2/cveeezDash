@@ -2530,7 +2530,7 @@ async function main(): Promise<void> {
       'موافقه بس الشغل يكون قريب من البيت']) {
       const r = await run(asked(), inbound(yes), fake()); assert.equal(r.state.stage, 'awaiting_cv', yes); assert.equal(r.consents.at(-1)?.decision, 'granted', yes);
     }
-    for (const no of ['موافق بس مش عايزكم تحللوا بياناتي', 'موافق بس من غير ذكاء اصطناعي', 'موافق بس مش دلوقتي', 'موافق بس متبعتوش بياناتي لحد', 'موافق لو ببلاش', 'مش موافق عليها', 'موافق على ايه', 'انا موقف شغل من سنه', 'موافق؟', 'تمام شكرا', 'موافق بعد ما اشوف الوظايف', 'موافق بس قولي الاول هتعملوا ايه', 'موافق على الوظيفة دي', 'موافق بس عايز اعرف التفاصيل']) {
+    for (const no of ['موافق بس مش عايزكم تحللوا بياناتي', 'موافق بس من غير ذكاء اصطناعي', 'موافق بس مش دلوقتي', 'موافق بس متبعتوش بياناتي لحد', 'موافق لو ببلاش', 'مش موافق عليها', 'موافق على ايه', 'انا موقف شغل من سنه', 'موافق؟', 'تمام شكرا', 'موافق بعد ما اشوف الوظايف', 'موافق بس قولي الاول هتعملوا ايه', 'موافق على الوظيفة دي', 'موافق بس عايز اعرف التفاصيل', 'موافق بس مين هيشوف بياناتي']) {
       const r = await run(asked(), inbound(no), fake()); assert.equal(r.state.consent, null, no); assert.equal(r.consents.length, 0, no);
     }
     assert.ok((await run(asked(), inbound('موافق وعندي خبره 5 سنين'), fake())).state.cvDraft?.includes('خبره 5'));
@@ -2559,6 +2559,8 @@ async function main(): Promise<void> {
       assert.equal(query.field.track, 'sales'); assert.equal(query.place.governorate, 'giza');
       assert.match(handoffNoteAr(r.state, 'payment'), /آخر بحث طلبه بنفسه: .+ في الجيزة/u); }
     for (const [said, part] of [['👍', 'تبدأ بأنهي واحدة'], ['بدا', 'تبدأ بأنهي واحدة'], ['عايز ادفع', 'PAY'], ['ابعت الرقم', 'PAY'], ['احولك ازاي', 'PAY'], ['تشترك ازاي', 'PAY'], ['بكم', 'سعر الاشتراك']] as const) assert.ok(text(await run(offer(), inbound(said), selling())).includes(part), said);
+    // A question about what follows the payment is answered; it brings no account numbers.
+    for (const said of ['لو دفعت هشتغل امتى', 'طب لو دفعت ومجاليش شغل']) { const r = await run(offer(), inbound(said), selling()); assert.ok(text(r).includes('مفهوم.') && !text(r).includes('PAY'), said); }
     // A hard situation: «تمام» under the answer closes it, with no price again. Swearing gets no question back.
     { const f = selling(); let r = await run(offer(), inbound('ظروفي صعبة ومش شغال من سنة'), f); r = await run(r.state, inbound('تمام'), f); assert.equal(text(r), copy.PAYWALL_NOTED); }
     assert.equal(text(await run(offer(), inbound('روح يا حيوان'), selling())), copy.OFFER_GOODBYE);
