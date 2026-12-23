@@ -204,7 +204,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   // Audit Dec 21: an unanswered STOP/erasure question lapses after 24 h (any input, incl. the gateway tick), so it no
   // longer pauses daily lists and a late «1» cannot authorise erasure.
   // Lapsed by the tick: only steps where a yes commits something, and nothing else was asked since, still need the guard.
-  let controlLapsed = !!s.controlLapsed && ['consent', 'job_search', 'card', 'paywall', 'onboarding'].includes(s.stage);
+  let controlLapsed = !!s.controlLapsed && !['active', 'cv_review', 'stopped', 'erased'].includes(s.stage);
   if (s.pendingControl && now - s.pendingControl.atMs >= FUNNEL_LIMITS.controlConfirmTtlMs) {
     if (s.stage === 'confirming_control') s.stage = s.pendingControl.resumeStage;
     s.pendingControl = null; controlLapsed = true; event('control_expired');
@@ -1482,14 +1482,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** A message after «وقف». True = the turn is over. */
   async function afterStop(): Promise<boolean> {
-    if (s.owner !== 'sanad') return false;
+    // Written before the stop and read after it: the stop came last.
+    if (s.owner !== 'sanad' || now <= (s.stoppedAtMs ?? 0)) return false;
     const receipt = !entitled() && s.payment?.awaitingReceipt && (m.kind === 'image' || m.kind === 'pdf');
-    // A subscriber's daily messages never start again because they asked for a price.
+    // A subscriber's daily messages start again only when they ask for exactly that, to subscribe, or say they paid.
     const quiet = m.kind === 'text' && (!/\p{L}/u.test(m.text) || grammar.isCourtesy(m.text) || grammar.isAcknowledgement(m.text) || grammar.yesNo(m.text) !== null
         || grammar.menuChoice(m.text) !== null || grammar.declinesOffer(m.text) || grammar.isStopRequest(m.text) || grammar.controlMention(m.text) !== null
-        || grammar.gmailDisconnectRequest(m.text) || grammar.foundJob(m.text) || !/[?؟]/u.test(m.text) && /(?:^| )و?(?:مش|بلاش|كفايه|خلاص|بطل\S*|م\S+ش)(?: |$)/u.test(normalizeLoose(m.text)));
-    const back = receipt ? 'request' : m.kind !== 'text' || s.paid && grammar.paywallIntent(m.text) === 'price' ? null
-      : grammar.comesBack(m.text) ?? (!quiet && !s.paid && searchChoices(m.text).field && !grammar.refundOrCancel(m.text) ? 'request' : null);
+        || grammar.gmailDisconnectRequest(m.text) || grammar.foundJob(m.text) || !/[?؟]/u.test(m.text) && /(?:^| )و?(?:مش|بلاش|كفايه|خلاص|بطل\S*|م\S{3,}ش)(?: |$)/u.test(normalizeLoose(m.text)));
+    const asks = m.kind === 'text' ? grammar.comesBack(m.text) : null;
+    const back = receipt ? 'request' : m.kind !== 'text' || s.paid && asks === 'request' && !['subscribe', 'payment'].includes(grammar.paywallIntent(m.text) ?? '') ? null
+      : asks ?? (!quiet && !s.paid && searchChoices(m.text).field && !grammar.refundOrCancel(m.text) ? 'request' : null);
     if (!back) {
       if (m.kind === 'text' && (grammar.humanHandoffRequest(m.text) || grammar.complaintRequest(m.text) || grammar.refundOrCancel(m.text))) { await handoff('human_request'); return true; }
       if (!quiet && !s.stopHintSent) { s.stopHintSent = true; reply(copy.STOPPED_HINT); }

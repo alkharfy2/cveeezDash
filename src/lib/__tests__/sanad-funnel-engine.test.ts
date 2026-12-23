@@ -2034,7 +2034,7 @@ async function main(): Promise<void> {
     }
     const buyer = await run(stopped.state, inbound('عوزه اشترك معتكوم'), fake());
     assert.ok(text(buyer).startsWith(copy.SUBSCRIBE_FIRST)); assert.ok(text(buyer).includes(copy.CONSENT_NOTICE)); assert.equal(buyer.state.stoppedAtMs, null);
-    for (const quiet of ['شكرا', 'تمام', 'اوك', '2', '1', 'لا', 'موافق', 'مش موافق', 'مش عايز اشترك', 'انا مش عايز شغل', 'لقيت شغل الحمد لله', 'مش محتاج خلاص', 'بطلوا بقى', 'وقف', 'متبعتوش تاني', 'لقيت شغل ومش محتاج حاجة']) {
+    for (const quiet of ['شكرا', 'تمام', 'اوك', '2', '1', 'لا', 'موافق', 'مش موافق', 'مش عايز اشترك', 'انا مش عايز شغل', 'لقيت شغل الحمد لله', 'مش محتاج خلاص', 'بطلوا بقى', 'وقف', 'متبعتوش تاني', 'لقيت شغل ومش محتاج حاجة', 'متبعتليش وظايف تاني']) {
       const r = await run(stopped.state, inbound(quiet), fake()); assert.equal(r.state.stage, 'stopped', quiet); assert.equal(r.replies.length, 0, quiet); assert.notEqual(r.state.stoppedAtMs, null);
     }
     // Anything else is answered once with the way back, and starts nothing.
@@ -2052,7 +2052,11 @@ async function main(): Promise<void> {
     // A subscriber goes back to the daily list, a state saved before this rule too; an erased one starts again.
     const active = state('active'); active.paid = { activationId: 'p', atMs: 1, by: 'staff' }; active.profile = structuredClone(extracted);
     const off = await run(active, inbound('وقف'), f), on = await run(off.state, inbound('كمل'), fake()); assert.equal(on.state.stage, 'active'); assert.equal(text(on), copy.BACK_AFTER_STOP + '\n\n' + copy.ACTIVE_HELP);
-    const price = await run(off.state, inbound('بكام التجديد'), fake()); assert.equal(price.state.stage, 'stopped'); assert.equal(text(price), copy.STOPPED_HINT);
+    // Codex review 11: only a clear request starts a subscriber's messages again, and only one written after the stop.
+    for (const said of ['بكام التجديد', 'ليه موقفتوش الرسايل؟', 'ليه لسه بتبعتوا وظايف؟']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(text(r), copy.STOPPED_HINT, said); }
+    for (const said of ['متبعتليش وظايف تاني', 'مش عايز وظايف']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(r.replies.length, 0, said); }
+    const late = inbound('كمّل'); if (late.kind === 'inbound') late.message.atMs = off.state.stoppedAtMs!;
+    const stale = await step(off.state, late, fake().services); assert.equal(stale.state.stage, 'stopped'); assert.equal(stale.replies.length, 0);
     const { stoppedFrom: _from, ...old } = left.state; assert.equal((await run(old as FunnelState, inbound('كمل'), fake())).state.stage, 'paywall');
     const gone = await run((await run(state('erased'), inbound('وقف'), f)).state, inbound('بدوّر على شغل'), fake()); assert.equal(gone.state.consent, null); assert.ok(text(gone).includes(copy.ASK_JOB_SEARCH));
   }
@@ -2508,6 +2512,8 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
       const byTick = await run(notice, { kind: 'retry_due', retryId: 'control_3', atMs: ++clock }, fake()), later = await run(byTick.state, inbound(yes), fake());
       assert.equal(text(later), copy.CONTROL_EXPIRED, yes); assert.equal(later.consents.length, 0); assert.equal((await run(later.state, inbound('موافق'), fake())).consents.length, 1);
     }
+    const refused = { ...structuredClone(notice), stage: 'confirming_control' as const, pendingControl: { ...notice.pendingControl!, resumeStage: 'refused' as const } };
+    const lapsed = await run(refused, { kind: 'retry_due', retryId: 'control_4', atMs: ++clock }, fake()); assert.equal((await run(lapsed.state, inbound('1'), fake())).consents.length, 0);
     const fresh = await run(asked.state, { kind: 'retry_due', retryId: 'control_2', atMs: ++clock }, delivered);
     assert.equal(fresh.state.stage, 'confirming_control', 'a fresh question is kept');
   }

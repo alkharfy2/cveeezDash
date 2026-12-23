@@ -200,6 +200,12 @@ export async function commitTurn(db: Firestore, input: {
     const gatewayRef = input.gateway ? db.collection('gateway_conversations').doc(input.gateway.gatewayConversationId) : null;
     const kill = gatewayRef && input.replies?.length ? await customerKillState(db, input.convId, tx) : null;
     const gatewayDoc = gatewayRef ? await tx.get(gatewayRef) : null;
+    // «كمّل» was written before a STOP that is already saved: the stop came last. Nothing of the return is kept, whatever is still waiting in line.
+    const savedStop = (gatewayDoc?.data()?.sanad as GatewaySanadField | undefined)?.stopInboundAtMs;
+    if (savedStop != null && (input.triggerAtMs ?? input.nowMs) <= savedStop && input.events.some(event => event.name === 'stop_lifted')) {
+      input.state = { ...doc.state, lastGenuineInboundMs: input.state.lastGenuineInboundMs };
+      input.replies = []; input.consents = []; input.events = []; input.transcript = input.transcript.filter(e => e.dir !== 'out');
+    }
     if (input.automaticReturnSeq !== undefined && (gatewayDoc?.data()?.sanad?.seq !== input.automaticReturnSeq
       || gatewayDoc?.data()?.sanad?.owner !== 'sanad')) throw new StaleFunnelLease();
     const workRef = input.gateway?.workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(input.gateway.workId) : null;
