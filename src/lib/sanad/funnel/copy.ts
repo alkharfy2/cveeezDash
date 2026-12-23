@@ -313,7 +313,13 @@ export const EMAIL_TYPO_HINT = 'الإيميل شكله فيه غلطة صغير
 /** A residence correction in the middle of onboarding. */
 export const residencyCorrectedAr = (place: string): string => `تمام، عدّلت السكن لـ ${place} ✅`;
 export const ERASED = 'تمام ✅ وقفنا أي استخدام لبياناتك، وهتتمسح خلال 30 يوم.\nلو كنت ربطت جيميل، فصلناه دلوقتي. الإيميلات اللي اتبعتت قبل كده بتفضل في «المرسل» عندك في جيميل، ومنقدرش نمسحها من هناك.';
-export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند.';
+/** The way back is named: half of those who sent «وقف» had copied it from the privacy details (campaign 2026-12-23). */
+export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند. لو حبيت ترجع في أي وقت، اكتب «كمّل».';
+export const BACK_AFTER_STOP = 'ولا يهمك 🙏 رجعنا تاني.';
+/** Once after a stop, when they write something else: they are not left in silence, and nothing starts again by itself. */
+export const STOPPED_HINT = 'الرسايل متوقفة زي ما طلبت 🙏 لو عايز ترجع، اكتب «كمّل».';
+/** «عايز اشترك» before the offer. */
+export const SUBSCRIBE_FIRST = 'أهلًا بيك 👏 قبل ما تشترك بتأكد الأول إن فيه وظايف تناسبك، وده مجاني.';
 export const CONFIRM_STOP = 'تحب نوقف رسايل سند خالص؟ ابعت 1 لو أيوه';
 export const CONFIRM_ERASURE = 'تحب نمسح كل بياناتك عندنا؟ ابعت 1 لو أيوه';
 export const ACTIVATED = 'تم تفعيل اشتراكك في سند ✅ هسألك كام سؤال صغيرين عشان أدوّرلك صح.';

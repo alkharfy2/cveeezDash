@@ -443,6 +443,10 @@ async function main() {
     item = await seed({}, { stopRequestedAtMs: clock - 50 }); await item.gateway.update({ optedOut: true });
     const confirmation = await second(item, { text: 'STOPPED', createdAtMs: clock - 10, triggerAtMs: clock - 50, control: 'stop' });
     await item.run(); assert.equal((await item.data()).reason, 'stopped'); assert.equal((await confirmation.get()).data()!.status, 'sent');
+    // A STOP they took back still holds everything written before it; the answer to the return goes out.
+    item = await seed({ createdAtMs: clock - 60, triggerAtMs: clock - 60 }, { lastStopAtMs: clock - 50 }); await item.gateway.update({ optedOut: false });
+    const returned = await second(item, { text: 'BACK', createdAtMs: clock - 10, triggerAtMs: clock - 40 });
+    await item.run(); assert.equal((await item.data()).reason, 'stopped'); assert.equal((await returned.get()).data()!.status, 'sent');
     // X1: a late-processed old turn is fenced by the triggering message, including exact equality.
     for (const control of ['stop', 'erasure'] as const) {
       const inboundField = control === 'stop' ? 'stopInboundAtMs' : 'erasureInboundAtMs';

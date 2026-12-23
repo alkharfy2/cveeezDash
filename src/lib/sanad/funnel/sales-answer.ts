@@ -184,7 +184,7 @@ function misprices(sentence: string, facts: readonly string[]): boolean {
   const between = String.raw`(?: (?!ل?كل |${WEEK} |${MONTH} |${OTHER} )[^\s\d]+){0,3}`;
   for (const [prices, own, others] of [[week, WEEK, `(?:${MONTH}|${OTHER})`], [month, MONTH, `(?:${WEEK}|${OTHER})`]] as const) for (const price of prices) {
     // «التجربة بـ250 جنيه لمدة أسبوعين»: the right pair and then another length for the same money.
-    if (new RegExp(String.raw` \p{L}{0,4}${price}(?: جنيه)?(?: (?:بس|فقط|كامله|كلها))?(?: (?:لمده|في|خلال|طول|كل|عن|علي|مدار|يعني|\S{0,4}(?:ستمر|مدتها|مدته|غطي|كفي)\S*))+ ${others}(?! \p{L}{0,4}\d)`, 'u').test(rest)) return true;
+    if (new RegExp(String.raw` \p{L}{0,4}${price}(?: جنيه)?(?: (?:بس|فقط|كامله|كلها))?(?: ،)?(?: (?:لمده|في|خلال|طول|كل|عن|علي|مدار|يعني|\S{0,4}(?:ستمر|مدتها|مدته|غطي|كفي)\S*))+ ${others}(?! \p{L}{0,4}\d)`, 'u').test(rest)) return true;
     rest = rest.replace(new RegExp(String.raw` ${own}${between} \p{L}{0,4}${price}(?: جنيه)?(?= )`, 'gu'), ' ')
       .replace(new RegExp(String.raw` \p{L}{0,4}${price}(?: جنيه)?${between} ${own}(?= )`, 'gu'), ' ');
   }

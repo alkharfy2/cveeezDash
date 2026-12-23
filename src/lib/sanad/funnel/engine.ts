@@ -203,10 +203,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   // Audit Dec 21: an unanswered STOP/erasure question lapses after 24 h (any input, incl. the gateway tick), so it no
   // longer pauses daily lists and a late «1» cannot authorise erasure.
-  let controlLapsed = false;
+  // Lapsed by the tick: only steps where a yes commits something, and nothing else was asked since, still need the guard.
+  let controlLapsed = !!s.controlLapsed && ['consent', 'job_search', 'card', 'paywall', 'onboarding'].includes(s.stage);
   if (s.pendingControl && now - s.pendingControl.atMs >= FUNNEL_LIMITS.controlConfirmTtlMs) {
     if (s.stage === 'confirming_control') s.stage = s.pendingControl.resumeStage;
     s.pendingControl = null; controlLapsed = true; event('control_expired');
+    if (input.kind !== 'inbound') s.controlLapsed = true;
   }
   const purgePending = (): void => {
     result.purgeFileIds.push(...s.cvParts.flatMap((part) => part.fileId ? [part.fileId] : []));
@@ -1461,8 +1463,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
-      if (s.stage !== 'stopped') reply(copy.STOPPED);
-      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.jobSearch = null; s.cvDraft = null; s.heldInbound = null; s.outageRetry = null; event('stopped'); return true;
+      if (s.stage !== 'stopped') { reply(copy.STOPPED); s.stoppedFrom = s.stage === 'confirming_control' && s.pendingControl ? s.pendingControl.resumeStage : s.stage; delete s.stopHintSent; }
+      // The field and city they named are kept for a return; the list and the consent question under it are not.
+      const { field, place } = s.jobSearch ?? {};
+      s.jobSearch = field || place ? { ...(field ? { field } : {}), ...(place ? { place } : {}) } : null;
+      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.cvDraft = null; s.heldInbound = null; s.outageRetry = null; event('stopped'); return true;
     }
     const mention = grammar.controlMention(text);
     // Stopped stays stopped; the exact words erase from there too.
@@ -1474,6 +1479,36 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       return true;
     }
     return false;
+  }
+  /** A message after «وقف». True = the turn is over. */
+  async function afterStop(): Promise<boolean> {
+    if (s.owner !== 'sanad') return false;
+    const receipt = !entitled() && s.payment?.awaitingReceipt && (m.kind === 'image' || m.kind === 'pdf');
+    // A subscriber's daily messages never start again because they asked for a price.
+    const quiet = m.kind === 'text' && (!/\p{L}/u.test(m.text) || grammar.isCourtesy(m.text) || grammar.isAcknowledgement(m.text) || grammar.yesNo(m.text) !== null
+        || grammar.menuChoice(m.text) !== null || grammar.declinesOffer(m.text) || grammar.isStopRequest(m.text) || grammar.controlMention(m.text) !== null
+        || grammar.gmailDisconnectRequest(m.text) || grammar.foundJob(m.text) || !/[?؟]/u.test(m.text) && /(?:^| )و?(?:مش|بلاش|كفايه|خلاص|بطل\S*|م\S+ش)(?: |$)/u.test(normalizeLoose(m.text)));
+    const back = receipt ? 'request' : m.kind !== 'text' || s.paid && grammar.paywallIntent(m.text) === 'price' ? null
+      : grammar.comesBack(m.text) ?? (!quiet && !s.paid && searchChoices(m.text).field && !grammar.refundOrCancel(m.text) ? 'request' : null);
+    if (!back) {
+      if (m.kind === 'text' && (grammar.humanHandoffRequest(m.text) || grammar.complaintRequest(m.text) || grammar.refundOrCancel(m.text))) { await handoff('human_request'); return true; }
+      if (!quiet && !s.stopHintSent) { s.stopHintSent = true; reply(copy.STOPPED_HINT); }
+      return false;
+    }
+    // A state saved before `stoppedFrom` existed: the entitlement repair below moves a subscriber on from the paywall.
+    const from = receipt ? 'paywall' : s.stoppedFrom ?? (s.paid || s.preview?.status === 'shown' ? 'paywall' : !s.consent || erasureActive(s) ? 'job_search' : s.profile ? 'card' : 'awaiting_cv');
+    go(from); s.stoppedAtMs = null; delete s.stoppedFrom; delete s.stopHintSent; event('stop_lifted');
+    if (s.stage === 'erased' || s.stage === 'new' || (entitled() ? s.stage === 'paywall' : ['active', 'cv_review', 'onboarding'].includes(s.stage))) return false;
+    const vague = back === 'request' && s.stage === 'job_search' && grammar.routingIntent(m.text) === 'job' && !searchChoices(m.text).field && !searchChoices(m.text).place;
+    if (back === 'request' && !vague) return false;
+    await currentStep(copy.BACK_AFTER_STOP); return true;
+  }
+  /** One line, then the step they are on; a search that already has its field and city runs again. */
+  async function currentStep(line: string): Promise<void> {
+    s.unknownCount = 0;
+    if (s.stage === 'job_search' && s.jobSearch && !s.jobSearch.offeredFor && searchQuery(s.jobSearch)) { await runSearch(line + '\n\n'); return; }
+    if (s.stage === 'paywall' && !entitled()) await offerTerms();
+    reply(line + '\n\n' + (s.stage === 'consent' ? copy.CONSENT_NOTICE : stagePrompt()));
   }
   async function interceptPayment(text: string): Promise<boolean> {
     // Corrections and onboarding answers are not CV texts, so a longer payment question is still caught there.
@@ -1556,6 +1591,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.awaiting = null; await requestPayment('subscribe', text);
   }
   async function requestPayment(reason: 'payment' | 'subscribe', text: string): Promise<void> {
+    if (reason === 'subscribe' && text.trim().length < 60 && !entitled() && !s.subscribeEarly && ['job_search', 'consent', 'refused', 'awaiting_cv', 'card'].includes(s.stage)) {
+      s.subscribeEarly = true; await currentStep(copy.SUBSCRIBE_FIRST); return;
+    }
     if (entitled() || s.stage !== 'paywall') { await handoff(reason); return; }
     const terms = await offerTerms(), sent = terms && grammar.paymentClaim(text) ? grammar.claimedAmount(text) : null;
     // «حوّلت 900» says more than the «1» before it. An amount that is neither price leaves the plan open for the staff.
@@ -1779,6 +1817,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return finish();
   }
   const pending = s.pendingControl;
+  delete s.controlLapsed;
   if (pending) {
     // A delayed inbound cannot answer or dismiss a later control question. Explicit withdrawal still wins.
     if (s.stage === 'confirming_control' && now <= pending.atMs) {
@@ -1816,10 +1855,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(copy.CONTROL_REPLY_CLARIFY); return finish();
     }
   }
-  if (controlLapsed && m.kind === 'text' && (grammar.controlConfirmationReply(m.text) || grammar.yesNo(m.text) === 'yes')) {
+  if (controlLapsed && s.owner === 'sanad' && m.kind === 'text' && !grammar.isStopRequest(m.text) && !grammar.isErasureRequest(m.text)
+    && (grammar.controlConfirmationReply(m.text) || grammar.yesNo(m.text) === 'yes' || grammar.leadingYes(m.text))) {
     reply(copy.CONTROL_EXPIRED); return finish();
   }
   if (!(s.master?.interview && grammar.interviewEnd(m.text)) && handleControl(m.text)) return finish();
+  if (s.stage === 'stopped' && await afterStop()) return finish();
   const wasPaywall = s.stage === 'paywall';
   // Repair stale entitlement stages without consuming the customer's text or losing control barriers.
   if (s.owner === 'sanad' && !['stopped', 'erased'].includes(s.stage)) {

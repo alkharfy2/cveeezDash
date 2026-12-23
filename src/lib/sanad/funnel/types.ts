@@ -371,6 +371,13 @@ export interface FunnelState {
   autopilot: { status: 'off' | 'on'; offeredAtMs: number | null; offerSummaryId: string | null;
     onAtMs: number | null; offAtMs: number | null; consent: ConsentSnapshot | null } | null;
   stoppedAtMs: number | null;
+  /** Where «وقف» stopped them; they go on from there if they come back. */
+  stoppedFrom?: FunnelStage;
+  stopHintSent?: boolean;
+  /** The «تأكيد المسح؟» question lapsed and nobody has written since: a late «1» still answers that question, never the step under it. */
+  controlLapsed?: boolean;
+  /** «عايز اشترك» before the offer was answered with the step that comes first; the second time a person takes it. */
+  subscribeEarly?: boolean;
   erasureRequestedAtMs: number | null;
   freshStartAtMs?: number | null;
   /** The customer's latest message while staff owned the chat (owner 2-أ, Dec 21): answered on return if nobody did. */
@@ -417,7 +424,7 @@ export const FUNNEL_EVENT_NAMES = [
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
-  'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered',
+  'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'stop_lifted',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 

@@ -1,7 +1,7 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { erasureActive } from './erasure';
 import { gatewayErasureActive } from '../gateway/ownership';
-import { Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
 import { questionDispatchPatch, resentQuestion, noticeCovers } from './question-dispatch';
 import { initialFunnelState } from './engine';
@@ -357,6 +357,11 @@ export async function commitTurn(db: Firestore, input: {
         ...(input.handoff ? { handoff: { reason: input.handoff.reason, priority: input.handoff.priority,
           atMs: input.handoff.atMs, status: 'pending' as const } } : {}) };
       tx.set(gatewayRef, { sanad }, { merge: true });
+      const stopAt = Math.max(sanad.stopInboundAtMs ?? sanad.stopRequestedAtMs ?? 0, sanad.lastStopAtMs ?? 0);
+      // They came back after «وقف». A STOP newer than this message stays, and the campaign opt-out always does: they asked for Sanad, not for offers.
+      if (input.events.some(event => event.name === 'stop_lifted') && !control && inboundAtMs > stopAt) {
+        tx.set(gatewayRef, { optedOut: false, sanad: { stopped: false, stopRequestedAtMs: FieldValue.delete(), stopInboundAtMs: FieldValue.delete(), lastStopAtMs: stopAt } }, { merge: true });
+      }
       if (control === 'stop') {
         const optedOutAt = Timestamp.fromMillis(input.nowMs);
         tx.set(gatewayRef, { optedOut: true, optedOutAt, campaignOptedOut: true, campaignOptedOutAt: optedOutAt }, { merge: true });

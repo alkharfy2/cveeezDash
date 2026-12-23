@@ -345,9 +345,29 @@ const asksControl = (text: string): 'erasure' | 'stop' | null => {
 export function controlMention(text: string): 'erasure' | 'stop' | null {
   if (phrase(text, erasure) && !isErasureRequest(text)) return 'erasure';
   const asked = isErasureRequest(text) || isStopRequest(text) ? null : asksControl(text);
-  if (asked === 'erasure' || text.trim().length < CONTROL_LONG_MESSAGE_CHARS) return asked;
+  if (asked || text.trim().length < CONTROL_LONG_MESSAGE_CHARS) return asked;
   return [text, normalizeText(text), text.replace(/ـ/g, '')].some(hasOptOutMention)
     || phrase(text, sanadStopWords) ? 'stop' : null;
+}
+/** «لقيت شغل الحمد لله»: the good reason to have stopped. */
+export const foundJob = (text: string): boolean => /(?:^| )(?<!لو )(?:لقيت|لاقيت|اتعينت|استلمت) (?:\S+ )?(?:شغل|شغلانه|وظيفه|عمل)(?: |$)/u.test(normalizeLoose(text))
+  && !/(?:^| )(?:عايز\S*|عاوز\S*|محتاج\S*|بدور|ادور)(?: |$)/u.test(normalizeLoose(text));
+/** «عايز فلوسي», «الغي الاشتراك»: about money already paid; a person answers. */
+export const refundOrCancel = (text: string): boolean => text.trim().length < 160
+  && /(?:^| )(?:فلوسي|فلوسنا|استرداد|استرجاع|\S{0,3}(?:الغي|الغاء|لغي)\S* (?:ال)?اشتراك\S*)(?: |$)/u.test(normalizeLoose(text));
+/** After «وقف»: did they ask to go on? `resume` = the stop was a mistake, or «كمّل»; `request` = they want something now (a job, the price, to
+ * subscribe, a payment). Campaign 2026-12-23: «لا انا اتلغبطت» and «عايزه اشترك معاكم» two minutes after a mistaken «وقف» got silence. Thanks, «تمام»,
+ * a number and every refusal stay silent. */
+export function comesBack(text: string): 'resume' | 'request' | null {
+  if (text.trim().length >= 160 || isStopRequest(text) || isErasureRequest(text) || declinesOffer(text) || refundOrCancel(text)) return null;
+  const value = normalizeLoose(text);
+  if (/(?:^| )(?:مش|مو|ما|ولا|مكنتش|ماكنتش) (?:كنت |كان )?(?:عايز\S*|عاوز\S*|عوز\S*|قصد\S*|اقصد) (?:\S+ )?\S{0,3}وقف|(?:^| )(?:ما)?م?وقفت(?:ش|وش)(?: |$)/u.test(value)) return 'resume';
+  if (controlMention(text) !== null || refusesJob(text) || foundJob(text) || withoutSubscription(text)
+    || /(?:^| )و?(?:مش|مو|بلاش|مبقتش|مابقتش) (?:\S+ )?(?:عايز\S*|عاوز\S*|عوز\S*|محتاج\S*|هشترك|اشترك|هكمل|اكمل|مهتم\S*|حابب|حابه)(?: |$)/u.test(value)) return null;
+  const intent = paywallIntent(text);
+  if (intent === 'subscribe' || intent === 'price' || intent === 'payment' || startsNow(text)) return 'request';
+  if (/(?:^| )(?:اتلغبط\S*|اتلخبط\S*|لغبط\S*|لخبط\S*|بالغلط|غلطت|مقصدش|مقصدتش|مكنتش اقصد|ماكنتش اقصد|مش قصدي|مكانش قصدي|رجع(?:ني|وني|يني|لي|ولي|هالي)|شغل(?:وا|ي)? (?:ال)?(?:رسايل|رسائل)|ابعتو?لي (?:\S+ )?تاني|start|ابدا|(?:عايز|عايزه|عاوز|عاوزه|عوزه|حابب|حابه) ارجع|كمل|كملي|كملوا|نكمل|اكمل)(?: |$)/u.test(value)) return 'resume';
+  return routingIntent(text) === 'job' ? 'request' : null;
 }
 export const controlConfirmationReply = (text: string): boolean => approvalCore(text) !== null
   && exact(text, list('1 · ايوه · ايوا · اه · نعم · yes'));
