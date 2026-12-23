@@ -164,6 +164,7 @@ export const NO_CV_WRITE = 'مش لازم CV 👍 اكتبلي اشتغلت إي
 export const CV_WHICH = 'عندك CV جاهز؟ ابعته هنا PDF أو Word أو صور 👍\nولو عايزنا نكتبلك CV جديد، اكتب «CV».';
 /** One line each, above the consent question. */
 export const EARLY_ANSWERS: Record<EarlyQuestion, string> = {
+  age: 'السن مش شرط عند سند 👍 كل شركة بتحدد شروطها بنفسها في الإعلان.',
   degree: 'كل إعلان وله شروطه 👍 فيه وظايف بتطلب مؤهل معيّن، وفيه وظايف بتهتم بالخبرة أكتر. اكتبلي مؤهلك وخبرتك وأدوّرلك على اللي يناسبهم.',
   contact: 'بيانات التقديم للشركة بتوصلك مع الاشتراك، والترشيحات الأولى مجانًا.',
   hours: 'المواعيد بتحددها الشركة نفسها، ومش كل الإعلانات بتكتبها.',
@@ -180,6 +181,10 @@ export const DISTRESS = 'كلامك مهم وواصلني 🤍 أنا برنام
 /** «لا خلاص», «بلاش», «مش عايز أكمل» while we still ask them for something. */
 export const LEFT = 'تمام، مفيش مشكلة 👍 مش هكمّل غير لو حبيت، ووقتها اكتبلي هنا.\nولو عايز بياناتك تتمسح اكتب «امسح بياناتي».';
 export const FOUND_WORK = 'ألف مبروك 🎉 ربنا يوفّقك. لو احتجت سند في أي وقت اكتبلي هنا.';
+export const HOME_OR_OFFICE = 'أغلب الإعلانات شغل من مقر الشركة، وفيه وظايف من البيت بس أقل 👍 لو عايز من البيت بس اكتب «من البيت».';
+export const ASK_OTHER_FIELD = 'اكتبلي اسم المجال اللي بتدوّر فيه ومدينتك، ولو سند بيغطّيه أدوّرلك فورًا 🙏';
+/** They chose a field and then said their work today is another one. */
+export const workNowAr = (field: string): string => `شغلك الحالي مش من المجالات اللي سند بيدوّر فيها دلوقتي، بس أقدر أكمّل معاك في ${field} زي ما اخترت.`;
 /** «هسأل ابني وأرد عليكم» before the offer. */
 export const LATER = 'على راحتك 👍 وقت ما تحب نكمّل اكتبلي هنا.';
 export const REFUSED_HINT = 'لو حابب نكمل ابعت «موافق»';

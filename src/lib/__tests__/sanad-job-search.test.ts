@@ -164,4 +164,19 @@ for (const said of ['المحاسبة بكام', 'محاسب', 'شغل المح�
 assert.equal(searchChoices('المرتبات كام').field, undefined); assert.equal(searchChoices('المرتبات قليلة').field, undefined); assert.equal(searchChoices('عندي خبرة في شغل المرتبات').field?.track, 'accounting');
 for (const said of ['شغل بره مصر', 'عايز شغل خارج مصر', 'عايز اسافر']) assert.equal(searchChoices(said).abroad, true, said);
 for (const said of ['عايز اسافر اسكندرية', 'كنت شغال بره مصر ورجعت', 'مش عايز شغل بره مصر']) assert.ok(!searchChoices(said).abroad, said);
+// 1,850 real messages, Dec 23. Letters glued to a field or a city, the numbers of the menu inside words, and trades Sanad does not serve.
+for (const [said, governorate] of [['عايز شغل فى الضرايب بسوهاج', 'sohag'], ['يكون لسيوط أو للوادي', 'assiut'], ['باسوان', 'aswan'], ['وطنطا', 'gharbia']] as const) assert.equal(searchChoices(said).place?.governorate, governorate, said);
+assert.equal(searchChoices('عاوزة بأكتوبر').place?.metro, 'greater_cairo'); assert.equal(searchChoices('اشتغلت من ٢٠٠٦ حتي أكتوبر ٢٠٢٤').place, undefined); assert.equal(searchChoices('لحد اكتوبر').place, undefined);
+for (const [said, track] of [['عندى خبرة بخدمه العملاء', 'customer_service'], ['اوالمخازن', 'supply_chain'], ['للمبيعات', 'sales']] as const) assert.equal(searchChoices(said).field?.track, track, said);
+for (const said of ['تغطى تكاليف المعيشة', 'بيانات', 'بسمة', 'وليد', 'لبنى']) assert.equal(searchChoices(said).field, undefined, said);
+for (const said of ['صيانه', 'جوده', 'السوبرماركت', 'انا كبابجي', 'اخصائي اجتماعي', 'زراعة', 'عايزه عيادات', 'اوامن', 'أنا عاوزة بمدرسة', 'بريستا من المنصوره']) assert.equal(outsideCurrentFields(said), true, said);
+for (const said of ['مش شرط سواق', 'خريجة زراعة قسم وقاية', 'ليسانس آداب علم نفس', 'شغالة في شركة', 'صيانة هاردات ولاب توب', 'اوقات الشغل', 'المعيشة صعبة']) assert.equal(outsideCurrentFields(said), false, said);
+for (const [said, n] of [['وممكن رقم 3', 3], ['طب لو 3او 4', 3], ['2 أو 9ممكن', 2], ['1الي 4', 1], ['عباره عن رقم 3', 3], ['الجيزة3', 3], ['ورقم 9', 9], ['2/9 اوسائق خاص', 2], ['او 5 اسوان ادفو', 5]] as const) assert.equal(menuPick(said)?.n, n, said);
+for (const said of ['اكتوبر 6', '6 اكتوبر', 'عندي 3 عيال', 'من 7الي 4', '3 سنين خبرة', 'مواليد 2']) assert.equal(menuPick(said), null, said);
+for (const said of ['من السودان', 'بس في الخارج', 'اسافر', 'رياض', 'موجد با رياض']) assert.equal(searchChoices(said).abroad, true, said);
+for (const said of ['انا من شارع السودان', 'رياض اطفال', 'نفسي اسافر بس دلوقتي عايز شغل محاسب', 'كنت شغال بره مصر ونزلت وعايز شغل هنا']) assert.ok(!searchChoices(said).abroad, said);
+for (const said of ['محتاج عربي', 'ممكن عربي', 'عايز اكونت عربي']) assert.equal(arabicOnly(said), true, said);
+for (const said of ['محتاج عربيه', 'عندي عربيه وعايز شغل', 'مدرس عربي وانجليزي']) assert.equal(arabicOnly(said), false, said);
+for (const said of ['مؤهل متوسط', 'انا المؤهل ابتدائي', 'مش معايا موهل', 'ينفع بدون مؤهل']) assert.equal(starter(said), true, said);
+for (const said of ['ليس لي مجال', 'المهم أحصل علي عمل']) assert.equal(anyWork(said), true, said);
 console.log('✓ Local job suggestions respect role, area, eligibility and expiry');

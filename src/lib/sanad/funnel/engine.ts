@@ -198,10 +198,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const cityAlone = (text: string): boolean => !normalizeLoose(text).trim().includes(' ') && !!searchChoices(text).place;
   /** «مؤجل», «بنت», «سنتين», «كاشير» under the card: one word that says what to change, written out for whoever reads it. */
   const cardFact = (text: string): string | null => {
-    const value = normalizeLoose(text), years = ({ 'سنه': '1 سنة', 'سنتين': '2 سنين' } as Record<string, string>)[value] ?? (/^\d{1,2} ?(?:سنه|سنين|سنوات)$/u.test(value) ? value : null);
+    const value = normalizeLoose(text), years = ({ 'سنه': '1 سنة', 'سنتين': '2 سنين' } as Record<string, string>)[value] ?? (/^(?:\d|1[0-5]) ?(?:سنه|سنين|سنوات)$/u.test(value) ? value : null);
     if (years) return `الخبرة ${years}`;
     if (cityAlone(text)) return `ساكن في ${text}`;
-    if (/^(?:(?:جيش|تجنيد) )?(?:معفي|معافي|معاف|اعفاء|موجل|موجله|تاجيل)(?: (?:من )?(?:جيش|تجنيد|نهايي|موقت))?$/u.test(value)) return `موقفي من التجنيد: ${text}`;
+    if (/^(?:(?:جيش|تجنيد) )?(?:معفي|معافي|معاف|اعفا|موجل|موجله|تاجيل)(?: (?:من )?(?:جيش|تجنيد|نهايي|موقت))?$/u.test(value)) return `موقفي من التجنيد: ${text}`;
     if (/^(?:انا )?(?:بنت|ولد|راجل|انثي|انسه|ذكر)$/u.test(value)) return `أنا ${text}`;
     return !value.includes(' ') && (searchChoices(text).field || outsideCurrentFields(text)) ? `بدوّر على شغل: ${text}` : null;
   };
@@ -407,9 +407,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const consentOpen = offered && consentLast;
     const pick = entering || jobPost || !js.menu ? null : menuPick(text);
     const picked = pick && (!pick.alone || !!message && questionReplyIsCurrent(js.menu, message) && !(consentOpen && pick.n <= 2)) ? pick : null;
-    if (!entering && ['كمل', 'نكمل', 'عايز اكمل', 'عاوز اكمل', 'كملي', 'اكمل'].includes(value)) { toConsent(); return; }
+    if (!entering && ['كمل', 'نكمل', 'عايز اكمل', 'عاوز اكمل', 'كملي', 'اكمل'].includes(value)) { if (offered && processingReplyIsCurrent()) { s.unknownCount = 0; reply(copy.CONSENT_REASK); } else toConsent(); return; }
     if (!entering && !jobPost && grammar.offersCv(text)) { s.unknownCount = 0; reply(copy.SEND_CV_HERE); return; }
-    const answer = entering || jobPost || picked ? null : offered && (grammar.refusesAnalysis(text) || grammar.leaves(text)) ? 'no' : grammar.yesNo(text);
+    const answer = entering || jobPost || picked ? null : offered && (grammar.refusesAnalysis(text) || grammar.leaves(text) || grammar.refusesTheTool(text) || grammar.refusesInWords(text) && !saysSearch(text) && !searchChoices(text).arabicOnly) ? 'no' : grammar.yesNo(text);
     if (answer === 'yes') {
       s.unknownCount = 0;
       // «موافق» under the talent-network referral accepts that offer.
@@ -430,6 +430,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     const choices: SearchChoices = jobPost ? {} : searchChoices(picked ? picked.rest : text);
     if (picked) choices.field ??= picked.field;
+    // «شغل في مصر» after they named their city is no request for Cairo.
+    if (js.place && choices.place && !choices.place.governorate && /(?:^| )(?:في|ف|داخل|جوه|جوا) مصر(?: |$)/u.test(value)) delete choices.place;
     // «مدني» alone answers «هندسة إيه؟».
     if (!choices.field && js.field?.track === 'engineering' && !js.field.roleId && !jobPost) {
       const kind = searchChoices('مهندس ' + text).field;
@@ -440,11 +442,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.unknownCount = 0; s.jobSearch = { ...rest, ...(choices.field ? { field: choices.field } : {}) };
       reply(copy.LOCAL_ONLY); return;
     }
+    if (!jobPost && !choices.field && !choices.place && grammar.asksIfHome(text)) {
+      s.unknownCount = 0; reply([copy.HOME_OR_OFFICE, offered ? processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE : stagePrompt()].join('\n\n')); return;
+    }
     const fromHome = !jobPost && grammar.homeJob(text);
     const onSite = !jobPost && !fromHome && (onSiteWork(text) || (!!js.remoteNone || offered && !!js.remoteOnly && !choices.field) && !!choices.place);
     const detail = !jobPost && experienceDetail(text);
     // «كنت شغال أمن في مول» after they chose a field is their history, not a new request.
-    const outside = !jobPost && !choices.field && !(js.field && detail) && outsideCurrentFields(text);
+    const otherWork = !jobPost && !choices.field && outsideCurrentFields(text), outside = otherWork && !(js.field && detail);
     const anyJob = !jobPost && !choices.field && anyWork(text) && !(outside && /(?:^| )(?:في |ف )?(?:مجالي|مجالى|تخصصي)(?: |$)/u.test(value));
     const beginner = !jobPost && !choices.field && !outside && starter(text);
     // «عندي خبرة ٥ سنين … وبعرف مرتبات» after they chose a field describes them; it does not change the search.
@@ -455,6 +460,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.unknownCount = 0; s.jobSearch = { ...rest, ...(choices.place ? { place: choices.place } : {}), outside: true };
       event('outside_field');
       reply(js.outside ? copy.OUTSIDE_AGAIN : [hello.trim(), copy.talentReferralAr('cv'), copy.TRY_ANOTHER_FIELD].filter(Boolean).join('\n\n')); return;
+    }
+    // «أعمل مدرسة، خبرة ١٦ سنة» after they chose accounting: said now, not after the whole review. What they used to do is only history.
+    if (offered && otherWork && detail && !choices.place && js.field && !/(?:^| )(?:و)?(?:كنت|اشتغلت|سابقا|زمان|قبل كده)(?: |$)/u.test(value)) {
+      s.unknownCount = 0; reply(copy.workNowAr(SANAD_TRACK_LABEL_AR[js.field.track]) + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE)); return;
     }
     if (offered && !picked && !choices.place && picksListedJob(text)) {
       s.unknownCount = 0; reply(copy.JOB_PICK + '\n\n' + copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE); return;
@@ -473,6 +482,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (js.retry && searchQuery(js)) { s.unknownCount = 0; await runSearch(); return; }
       if (entering) { reply(hello + stagePrompt()); return; }
       const next = offered ? copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE : askAgain();
+      if (!jobPost && grammar.anotherField(text)) { s.unknownCount = 0; reply(copy.ASK_OTHER_FIELD); return; }
+      // «عايزة في محافظتي», «قريب من البيت»: nobody asked them where home is.
+      if (!jobPost && grammar.nearMe(text) && (offered || !js.place)) { s.unknownCount = 0; reply(offered || js.field || js.any ? copy.ASK_JOB_PLACE : stagePrompt()); return; }
+      if (!jobPost && grammar.waits(text)) { s.unknownCount = 0; reply(offered && processingReplyIsCurrent() ? copy.CONSENT_REASK : next); return; }
       if (!jobPost && asksWhatIsAvailable(text)) { s.unknownCount = 0; reply(offered ? copy.SAME_SEARCH + '\n\n' + copy.CONSENT_NOTICE : next); return; }
       // Age, years or a salary wish is an answer to a later question, not a misunderstanding.
       if (detail) { s.unknownCount = 0; reply(offered ? copy.DETAIL_NOTED + '\n\n' + copy.CONSENT_NOTICE : next); return; }
@@ -1624,7 +1637,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** «عايز أعدل الـCV ده» under a file is work for the CV team. */
   const ordersCv = (caption: string): boolean => ['cv', 'mixed', 'both'].includes(grammar.routingIntent(caption) ?? '') && /(?:^| )(?:عايز\S*|عاوز\S*|محتاج\S*|ممكن|ياريت|\S?عدل\S*|\S?ظبط\S*|\S?عمل\S*|\S?صمم\S*|\S?كتب\S*|need|make|edit|fix|update|write)(?: |$)/u.test(normalizeLoose(caption));
   /** The consent question answered in a sentence. «موافق على التانية» picks a job from the list instead. */
-  const consents = (text: string): boolean => grammar.consentInWords(text) && !picksListedJob(text);
+  const consents = (text: string): boolean => grammar.consentInWords(text) && !picksListedJob(text) && !(s.stage === 'job_search' && normalizeLoose(text) === 'واحد');
   /** The last thing we said was «is this a receipt, or a CV?». */
   const fileAsked = (): boolean => s.salesTalk?.at(-1)?.a === copy.OFFER_FILE_ASK;
   /** They say it is paid, name the receipt, or wait for somebody to look at it: the payment details never go out again on this. */
@@ -1636,7 +1649,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** Before anything else that reads the message: «دفعت ومحدش رد عليا، أنا هنتحر» is not about the receipt. */
   async function distressed(text: string): Promise<boolean> { if (!grammar.despair(text)) return false; await handoff('distress', copy.DISTRESS); return true; }
   async function interceptPayment(text: string): Promise<boolean> {
-    if (!entitled() && grammar.paidElsewhere(text)) return false;
+    if (!entitled() && grammar.paidElsewhere(text) && !(s.stage === 'paywall' && grammar.claimsPaid(text))) return false;
+    // «هشوف», then «2» for the month: the only numbers on their screen are the plans. It is no «لا», and «1» may still mean «السعر».
+    if (!entitled() && s.stage === 'paywall' && s.awaiting === 'reason' && !s.payment?.awaitingReceipt && /^[^\p{L}\p{N}]*[12١٢۱۲][^\p{L}\p{N}]*$/u.test(text)) {
+      const terms = await offerTerms();
+      if (terms?.month) { s.unknownCount = 0; s.awaiting = 'pitch'; reply(copy.choosePlanAr(terms)); return true; }
+    }
     if (saysPaid(text)) { await requestPayment('payment', text); return true; }
     // Corrections and onboarding answers are not CV texts, so a longer payment question is still caught there.
     const cap = s.stage === 'card' || s.stage === 'editing' || s.stage === 'onboarding' || s.stage === 'cv_review' ? 300 : 80;
@@ -1668,8 +1686,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const intent = grammar.paywallIntent(text, entitled());
     if (intent !== 'payment' && intent !== 'subscribe') return false;
     // «كنت شغال في محل فودافون كاش» and «معايا فيزا وعايز شغل» name no way to pay; «لو دفعت هتضمنولي شغل» asks before there is anything to pay.
-    if (!entitled() && s.stage !== 'paywall' && (grammar.asksIfPaid(text) || intent === 'payment' && !grammar.paymentClaim(text) && (tellsWork(text) || saysSearch(text) || searchChoices(text).abroad || grammar.routingIntent(text) === 'job'))) return false;
-    if (!entitled() && s.stage === 'paywall' && intent === 'payment' && grammar.methodTrouble(text) && await answerByAi(text)) return true;
+    if (!entitled() && s.stage !== 'paywall' && (grammar.asksIfPaid(text) || intent === 'payment' && !grammar.paymentClaim(text) && !grammar.claimsPaid(text) && (/(?:^| )و?(?:عايز|عاوز|محتاج|بدور)\S? (?:علي )?(?:شغل|وظيفه)(?: |$)/u.test(normalizeLoose(text)) || tellsWork(text) || saysSearch(text) || searchChoices(text).abroad || grammar.routingIntent(text) === 'job'))) return false;
+    if (!entitled() && s.stage === 'paywall' && intent === 'payment' && !grammar.claimsPaid(text) && grammar.methodTrouble(text) && await answerByAi(text)) return true;
     if (!entitled() && s.stage === 'paywall' && (intent === 'subscribe' && !grammar.plainRequest(text, 'subscribe') || grammar.asksIfPaid(text)) && await answerByAi(text)) return true;
     await requestPayment(intent, text); return true;
   }
@@ -1801,15 +1819,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (consentAsked) return say(copy.NO_CV_NEEDED + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
     }
     if (!entitled() && grammar.foundWork(text)) return say(copy.FOUND_WORK);
-    if (!entitled() && grammar.comesLater(text) && !searchChoices(text).field && !searchChoices(text).place) { if (s.stage !== 'paywall') return say(copy.LATER); closeOffer(text, copy.OFFER_GOODBYE); return true; }
+    if (!entitled() && grammar.comesLater(text) && !searchChoices(text).field && !searchChoices(text).place) return say(copy.LATER);
     // «لا خلاص» or «مش موافق على استخدام بياناتي» once they had agreed: they leave, and nothing more is asked of them.
-    if (!entitled() && ['awaiting_cv', 'collecting', 'card', 'editing'].includes(s.stage) && (grammar.leaves(text) || grammar.searchObjection(text))) return say(copy.LEFT);
+    if (!entitled() && ['awaiting_cv', 'collecting', 'card', 'editing'].includes(s.stage) && (grammar.refusesTheTool(text) || grammar.searchObjection(text) || ['awaiting_cv', 'card'].includes(s.stage) && grammar.leaves(text))) return say(copy.LEFT);
+    // «لا خلاص» after «ابعت باقي الصفحات» means that was all of it, and under «إيه اللي نعدّله؟» that nothing is to change.
+    if (s.stage === 'editing' && !entitled() && s.profile && grammar.leaves(text)) { go('card'); showCard(); return true; }
     if (s.stage === 'paywall' && !entitled() && shortCommand && grammar.insults(text)) { closeOffer(text, copy.OFFER_GOODBYE); return true; }
     if (s.stage === 'paywall' && !entitled() && !s.payment?.awaitingReceipt && shortCommand && !/[?؟]/u.test(text) && outsideCurrentFields(text) && !searchChoices(text).field) {
       s.awaiting = null; remember(text, copy.OUTSIDE_AT_OFFER); return say(copy.OUTSIDE_AT_OFFER);
     }
     if (s.stage === 'paywall' && !entitled() && (!s.payment?.awaitingReceipt || namesFieldAndPlace(text)) && shortCommand && s.profile?.track
-      && (grammar.routingIntent(text) === 'job' || saysSearch(text) && !asksAboutOwnField(text) || grammar.homeJob(text) || ruledOut(text, s.profile.roleIds)) && !grammar.trustQuestion(text)
+      && (grammar.routingIntent(text) === 'job' || saysSearch(text) && !asksAboutOwnField(text) || grammar.homeJob(text) || ruledOut(text, s.profile.roleIds)) && !grammar.trustQuestion(text) && !grammar.asksIfHome(text)
       // «السعر والوظايف مش مناسبة، عايزة كول سنتر من البيت»: the wish can be served now.
       && (!grammar.paywallIntent(text) || (s.awaiting === 'reason' || normalizeLoose(text).includes('مش مناسب')) && grammar.paywallIntent(text) === 'price' && grammar.homeJob(text))) {
       const { place, field: named, abroad, languages, arabicOnly } = searchChoices(text);
@@ -1837,11 +1857,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (s.stage === 'awaiting_cv' && grammar.cvServiceQuestion(text)) return say(copy.CV_QUESTION);
     if (shortCommand && s.stage === 'awaiting_cv' && grammar.firstJob(text)) { keepDraft(text); return say(s.jobSearch || s.cvDraft?.includes('المدينة: ') ? copy.FIRST_JOB_SHORT : copy.FIRST_JOB); }
-    const contextual = (line = '', gap = s.stage === 'job_search' ? '\n\n' : '\n') => {
+    const contextual = (line = '', gap = s.stage === 'job_search' ? '\n\n' : '\n', listed = false) => {
       if (s.stage === 'new') { go('routing'); event('started'); event('routing_asked'); }
       if (s.stage === 'active') s.activeHelpAtMs = now;
       // The full consent notice is already right above: only its two choices again.
-      const prompt = s.stage === 'job_search' && s.jobSearch?.offeredFor && processingReplyIsCurrent() ? copy.CONSENT_REASK : line ? stagePrompt() : askAgain();
+      const prompt = s.stage === 'job_search' && s.jobSearch?.offeredFor && processingReplyIsCurrent() ? copy.CONSENT_REASK : line && !listed ? stagePrompt() : askAgain();
       return say([line, prompt].filter(Boolean).join(gap));
     };
     if (!entitled() && (consentAsked || ['new', 'routing', 'job_search', 'awaiting_cv'].includes(s.stage)) && !experienceDetail(text) && grammar.offersCv(text)) return ['new', 'routing'].includes(s.stage) ? contextual(copy.SEND_CV_HERE) : say(copy.SEND_CV_HERE);
@@ -1851,7 +1871,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (grammar.trustQuestion(text) || !entitled() && grammar.paidElsewhere(text)) return s.stage === 'paywall' && await answerByAi(text) || contextual(copy.TRUST_ANSWER);
     const early = !entitled() && !s.consent && (consentAsked || s.stage === 'job_search' || s.stage === 'refused') ? grammar.earlyQuestion(text) : null;
-    if (early && (early !== 'others' || consentAsked && !searchChoices(text).field && !searchChoices(text).place)) return contextual(copy.EARLY_ANSWERS[early], '\n\n');
+    // «عندي ٤٥ سنة», «شغل ٨ ساعات»: kept for the review too; a field or a city in the same message is the search itself.
+    const saysMore = (early === 'age' || early === 'hours' || early === 'others') && (saysSearch(text) || outsideCurrentFields(text) || grammar.homeJob(text));
+    if (early && !saysMore && (early !== 'others' || consentAsked)) {
+      if ((early === 'age' || early === 'hours') && !/[?؟]/u.test(text)) keepDraft(text);
+      // They did answer the open question, with neither field nor city: the numbered list, not the same question again.
+      return contextual(copy.EARLY_ANSWERS[early], '\n\n', true);
+    }
     if (!s.master?.interview && (s.stage === 'active' || s.stage === 'cv_review') && grammar.stripExperienceReorder(text).reordered) {
       const rest = grammar.stripExperienceReorder(text).rest;
       if (!rest) return contextual(copy.MASTER_EXPERIENCE_ORDER);
@@ -1865,7 +1891,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       return contextual(copy.PAID_NEED_CV);
     }
     if (!entitled() && grammar.nobodyAnswered(text) && !saysSearch(text)) return contextual(copy.NOBODY_ANSWERED);
-    if (shortCommand && s.stage === 'job_search' && consentAsked && grammar.moreDetails(text)) {
+    if (shortCommand && s.stage === 'job_search' && consentAsked && (grammar.moreDetails(text) || grammar.consentClarification(text))) {
       return say(copy.LIST_DETAILS + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
     }
     if (grammar.asksIfBot(text)) return contextual(copy.BOT_ANSWER);
@@ -1936,7 +1962,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     // «مشتريات ومخازن يعني إيه؟» under the list of fields: the jobs of that field answer it better than how Sanad works.
     const asksField = s.stage === 'job_search' && !s.jobSearch?.offeredFor && intent === 'how' && !!searchChoices(text).field;
-    if ((!work && grammar.nextStepsRequest(text) || intent === 'how') && !asksField && !(s.stage === 'job_search' && onSiteWork(text))) {
+    if ((!work && grammar.nextStepsRequest(text) || intent === 'how') && !asksField && !(s.stage === 'job_search' && (onSiteWork(text) || grammar.homeJob(text)))) {
       const jobs = grammar.jobsQuestion(text) ? copy.JOBS_HELP + '\n' : '';
       if (s.stage === 'active') return say(jobs + copy.NEXT_STEPS + (!await gmailConnected() ? '\n' + copy.GMAIL_CONNECT_HINT : ''));
       if (entitled()) return contextual(jobs + copy.PAID_NEXT_STEPS);
@@ -2120,6 +2146,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const beforeConsent = ['new', 'routing', 'job_search', 'consent'].includes(s.stage), orders = ordersCv(m.text), human = grammar.humanHandoffRequest(m.text), asks = /[?؟]/u.test(m.text) || orders;
   const captionOnly = sentFile && !human && (beforeConsent ? !asks : !orders);
   if (sentFile && grammar.paymentClaim(m.text)) { await handoff('payment'); return finish(); }
+  // «مش موافق تحللوه» under the file takes the yes back for it.
+  if (sentFile && !beforeConsent && (grammar.refusesAnalysis(m.text) || grammar.refusesTheTool(m.text) || /(?:^| )(?:بلاش|من غير|بدون) (?:\S+ )?(?:ذكا|ai|تحليل)(?: |$)/iu.test(normalizeLoose(m.text)))) {
+    if (m.file?.fileId) result.purgeFileIds.push(m.file.fileId);
+    reply(copy.LEFT); return finish();
+  }
   if (sentFile && !beforeConsent && orders && ['awaiting_cv', 'collecting', 'card', 'editing'].includes(s.stage)) { await route('cv'); return finish(); }
   if (['text', 'pdf', 'image'].includes(m.kind) && m.text.trim() && !paywallMedia && !politeCaption && !captionOnly && await answerConversation(m.text)) {
     if (sentFile && s.owner === 'sanad' && ['new', 'routing', 'job_search', 'consent'].includes(s.stage)) { const part = acceptFile(m); if (part) queueFile(part); }
@@ -2173,7 +2204,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     case 'consent': {
       const agreed = m.kind === 'text' ? grammar.leadingYes(m.text) : null;
       if (agreed) keepDraft(agreed.rest);
-      const answer = m.kind === 'text' ? grammar.refusesAnalysis(m.text) || grammar.leaves(m.text) ? 'no' : grammar.yesNo(m.text) : null, inWords = !agreed && answer === null && m.kind === 'text' && consents(m.text);
+      const answer = m.kind === 'text' ? grammar.refusesAnalysis(m.text) || grammar.leaves(m.text) || grammar.refusesTheTool(m.text) || grammar.refusesInWords(m.text) && !saysSearch(m.text) ? 'no' : grammar.yesNo(m.text) : null, inWords = !agreed && answer === null && m.kind === 'text' && consents(m.text);
       if (inWords && describesWork(m.text)) keepDraft(m.text);
       const decision = agreed || inWords ? 'yes' : answer;
       if (decision !== null && !processingReplyIsCurrent()) toConsent();
@@ -2188,7 +2219,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (captionAgrees(m.text)) await grantProcessing(m.text); else reply(copy.CONSENT_FILE_WAITING);
       } else if (m.kind === 'voice') reply(copy.VOICE_NEEDS_CONSENT);
       // Describing the experience here is not a misunderstanding: keep it and repeat the question.
-      else if (m.kind === 'text' && (experienceDetail(m.text) || searchChoices(m.text).field)) { keepDraft(m.text); reply(copy.CONSENT_REASK); }
+      else if (m.kind === 'text' && (!grammar.looksLikeJobPost(m.text) || /^\s*موافق/u.test(m.text)) && (describesWork(m.text) || anyWork(m.text) || starter(m.text))) { keepDraft(m.text); s.unknownCount = 0; reply(copy.DETAIL_NOTED + '\n' + copy.CONSENT_REASK); }
+      else if (m.kind === 'text' && grammar.waits(m.text)) reply(copy.CONSENT_REASK);
       else await unknown(copy.CONSENT_REASK);
       break;
     }
@@ -2230,7 +2262,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     case 'collecting': {
       const replacement = s.profile !== null;
       if (['pdf', 'image', 'voice'].includes(m.kind)) await receiveCv(m, replacement);
-      else if (m.kind === 'text' && grammar.collectDone(m.text)) await runExtraction(replacement);
+      else if (m.kind === 'text' && (grammar.collectDone(m.text) || grammar.leaves(m.text))) await runExtraction(replacement);
       else if (m.kind === 'text' && m.text.trim().length >= FUNNEL_LIMITS.minCvTextChars) {
         if (s.synthetic && !isSyntheticFixtureText(m.text)) { reply(copy.SYNTHETIC_FIXTURES_ONLY); break; }
         s.cvParts.push(textPart(m.text.trim(), 'text')); await runExtraction(replacement);
@@ -2255,7 +2287,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else if (grammar.isCourtesy(text)) s.unknownCount = 0;
       else if (s.stage === 'card' && text.length < 4 && !cardFact(text)) await unknown(copy.CARD_REASK);
       // «لو روحت القاهرة فيه سكن؟» got the same card back as if it were a correction (campaign 2026-12-23).
-      else if (s.stage === 'card' && /[?؟]\s*$|^(?:هو|هل|يعني ايه|ايه هو|ايه هي|ايه ال)(?: |$)/u.test(text) && !entitled() && await answerByAi(text)) break;
+      else if (s.stage === 'card' && /[?؟]\s*$|^(?:هو|هل|كام|ايه|اية|بكام|ليه|يعني ايه|ولا مجان\S*|لم يتم|انت بت\S*|انتو بت\S*)(?:[\s.]|$)|^ايه ال/u.test(text) && !entitled() && await answerByAi(text)) break;
       else if (text) await applyEdit(cardFact(text) ?? correction);
       break;
     }
