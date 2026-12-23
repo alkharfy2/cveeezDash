@@ -28,6 +28,8 @@ export const FIRST_JOB = 'عادي تبدأ من غير خبرة 😊 اكتبل
 /** The city is already known from the search. */
 export const FIRST_JOB_SHORT = 'عادي تبدأ من غير خبرة 😊 اكتبلي مؤهلك وأي مهارة عندك، زي «خريج تجارة وبعرف أستخدم Excel».';
 export const BEGINNER_OK = 'عادي تبدأ من غير خبرة 😊';
+/** No money now, said while the model is down: nothing is sold again and nobody is promised a discount. */
+export const NO_MONEY = 'متفهّم جدًا، مفيش أي مشكلة 🙏 الترشيحات اللي وصلتك مجانية ومش مطلوب منك حاجة. ووقت ما ظروفك تسمح اكتبلي هنا ونكمّل.';
 export const PRICE_OBJECTION = 'متفهّم إن المبلغ مش مناسب دلوقتي 🙏 الترشيحات اللي وصلتك مجانية. هخلّي الفريق يراجع معاك إمكانية الخصم قبل أي دفع.';
 export const CV_QUESTION = 'تقدر تكتب خبرتك هنا من غير CV. هنرشّحلك وظايف مجانًا، وتجهيز CV لكل وظيفة بتختارها ضمن الاشتراك الاختياري.';
 export const SERVICE_BRIEF = 'سند بيساعدك تلاقي شغل في مصر حسب مجالك ومدينتك. أول ٣ ترشيحات حسب المتاح مجانًا، والمتابعة اليومية باشتراك اختياري.';
@@ -99,6 +101,8 @@ export const JOB_PICK = 'اختيار حلو 👌 قبل التقديم لازم
 export const VOICE_NEEDS_CONSENT = 'وصلني الفويس 🎙️ مش بقدر أسمعه قبل موافقتك. لو موافق، ابعت 1 وبعدها ابعت الفويس تاني.';
 /** «ابعتلك الـCV؟» */
 export const SEND_CV_HERE = 'آه، ابعت الـCV هنا PDF أو Word أو صورة 🙏';
+/** «قريب من البيت» when the city is known already. */
+export const CITY_LEVEL = 'البحث هنا على مستوى المحافظة أو المدن القريبة، مش الحي بالتحديد. ولو عايز مدينة تانية اكتبها.';
 export const SAME_SEARCH = 'دي أقرب الفرص المتاحة دلوقتي لنفس المجال والمكان 🙏 تقدر تكتب مجال أو مدينة تانية.';
 export const SEARCH_CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك 👍 لو تحب أدوّر في مجال أو مدينة تانية اكتبها، ولو غيّرت رأيك اكتب «موافق».';
 export const SEARCH_UNAVAILABLE = 'مش قادر أراجع الوظايف دلوقتي 🙏 ابعتلي «تاني» كمان شوية وهدوّرلك.';
@@ -164,6 +168,10 @@ export const NO_CV_WRITE = 'مش لازم CV 👍 اكتبلي اشتغلت إي
 export const CV_WHICH = 'عندك CV جاهز؟ ابعته هنا PDF أو Word أو صور 👍\nولو عايزنا نكتبلك CV جديد، اكتب «CV».';
 /** One line each, above the consent question. */
 export const EARLY_ANSWERS: Record<EarlyQuestion, string> = {
+  age: 'السن مش شرط عند سند 👍 كل شركة بتحدد شروطها بنفسها في الإعلان.',
+  degree: 'كل إعلان وله شروطه 👍 فيه وظايف بتطلب مؤهل معيّن، وفيه وظايف بتهتم بالخبرة أكتر. اكتبلي مؤهلك وخبرتك وأدوّرلك على اللي يناسبهم.',
+  contact: 'بيانات التقديم للشركة بتوصلك مع الاشتراك، والترشيحات الأولى مجانًا.',
+  hours: 'المواعيد بتحددها الشركة نفسها، ومش كل الإعلانات بتكتبها.',
   salary: 'المرتب بتحدده الشركة نفسها حسب الخبرة، ومش كل الإعلانات بتكتبه.',
   place: 'المدينة مكتوبة جنب الوظيفة لو الإعلان ذاكرها، والعنوان بالتفصيل عند الشركة نفسها.',
   office: 'سند شغّال أونلاين هنا على واتساب، وهو تبع شركة CVeeez. بيانات التواصل على cveeez.net.',
@@ -174,6 +182,15 @@ export const EARLY_ANSWERS: Record<EarlyQuestion, string> = {
 };
 /** Someone who talks of dying. 16328 is the free, confidential, round-the-clock line of the General Secretariat of Mental Health (checked 2026-12-23). */
 export const DISTRESS = 'كلامك مهم وواصلني 🤍 أنا برنامج، ومش هقدر أساعدك في ده زي إنسان.\nلو بتفكر تأذي نفسك، كلّم دلوقتي حد قريب منك، أو الخط الساخن للصحة النفسية 16328: مجاني وسرّي وشغّال 24 ساعة.\nوبلّغت زميل من الفريق يكلّمك هنا.';
+/** «لا خلاص», «بلاش», «مش عايز أكمل» while we still ask them for something. */
+export const LEFT = 'تمام، مفيش مشكلة 👍 مش هكمّل غير لو حبيت، ووقتها اكتبلي هنا.\nولو عايز بياناتك تتمسح اكتب «امسح بياناتي».';
+export const FOUND_WORK = 'ألف مبروك 🎉 ربنا يوفّقك. لو احتجت سند في أي وقت اكتبلي هنا.';
+export const HOME_OR_OFFICE = 'أغلب الإعلانات شغل من مقر الشركة، وفيه وظايف من البيت بس أقل 👍 لو عايز من البيت بس اكتب «من البيت».';
+export const ASK_OTHER_FIELD = 'اكتبلي اسم المجال اللي بتدوّر فيه ومدينتك، ولو سند بيغطّيه أدوّرلك فورًا 🙏';
+/** They chose a field and then said their work today is another one. */
+export const workNowAr = (field: string): string => `شغلك الحالي مش من المجالات اللي سند بيدوّر فيها دلوقتي، بس أقدر أكمّل معاك في ${field} زي ما اخترت.`;
+/** «هسأل ابني وأرد عليكم» before the offer. */
+export const LATER = 'على راحتك 👍 وقت ما تحب نكمّل اكتبلي هنا.';
 export const REFUSED_HINT = 'لو حابب نكمل ابعت «موافق»';
 // Campaign 2026-12-21: a customer whose audio we can't read sent it twice and got the same line twice. Point to text.
 export const VOICE_FORMAT = 'التسجيل ده مش بيفتح عندي 🙏 ممكن تكتب خبرتك في رسالة؟ شغلك وسنين خبرتك ومدينتك.';

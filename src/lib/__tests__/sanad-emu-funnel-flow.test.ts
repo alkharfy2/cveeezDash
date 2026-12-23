@@ -206,7 +206,8 @@ async function main() {
     const listings = suggestions.replies.map(r => r.kind === 'text' ? r.text : r.caption).join('\n');
     assert.equal(listings.match(/محاسب تكاليف/g)?.length, 3);
     assert.ok(listings.includes('القاهرة') && !listings.includes('https') && !listings.includes('@'));
-    assert.equal((await send('second', 'كمل')).state.stage, 'consent');
+    // The consent question is already on the screen under the list: its two choices again, not the whole notice.
+    { const again = await send('second', 'كمل'); assert.equal(again.state.stage, 'job_search'); assert.equal(again.replies.map(r => r.kind === 'text' ? r.text : r.caption).join('\n'), copy.CONSENT_REASK); }
     await send('second', 'موافق', {}, false);
     result = await send('second', SYNTHETIC_CVS[0].text); assert.equal(result.state.synthetic, true, 'creation fixes synthetic mode');
     assert.equal(provider.calls.at(-1)?.dataClass, 'public');

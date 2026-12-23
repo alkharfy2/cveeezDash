@@ -299,7 +299,7 @@ export interface FunnelState {
     /** «هندسة إيه؟» was asked once; a second vague answer searches all engineering. */
     kindAsked?: boolean;
     /** The vacancy read failed: their next message runs the same search again. */
-    retry?: boolean }) | null;
+    retry?: boolean; /** The one-line answers they heard in this search: each once, then the message counts as not understood. */ told?: ('field' | 'place' | 'near' | 'wait')[] }) | null;
   /** What they wrote about their work before consent or in short pieces, used as their CV text once they agree. */
   cvDraft?: string | null;
   /** The field they searched in before consent; used when their CV itself names none of the eight fields. */
@@ -310,6 +310,8 @@ export interface FunnelState {
   avoid?: Avoid | null;
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
+  /** «الخطوات بسيطة» was sent at the offer: the next question nobody can read goes to a person, and the next «إزاي» gets the way to pay. */
+  toldHowAtMs?: number | null;
   /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
   /** Our last reply invited «اكتب «CV»» for a CV we write: a bare «CV» right after it asks for that. */
   cvInvited?: boolean;
