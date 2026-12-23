@@ -290,14 +290,27 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (s.payment?.awaitingReceipt) await handoff('payment'); else await startNow(text);
         return true;
       }
+      // Money already paid, or whether it comes back: the policy for a question, a person for a demand.
+      if (grammar.refundOrCancel(text)) {
+        if (/[?؟]|(?:^| )(?:لو|هل|ينفع|ممكن) /u.test(text)) { const said = copy.refundAnswerAr(await offerTerms()); s.unknownCount = 0; s.awaiting = null; remember(text, said); reply(said); }
+        else await handoff('payment');
+        return true;
+      }
+      if (grammar.refusesToPay(text)) { closeOffer(text, copy.OFFER_GOODBYE); return true; }
+      if (grammar.methodTrouble(text) && !grammar.budgetObjection(text)) { await handoff('payment'); return true; }
       if (grammar.budgetObjection(text) || grammar.trustQuestion(text) || grammar.paidElsewhere(text)) return false;
+      const heard = (line: string): number => s.salesTalk?.filter(turn => turn.a === line.slice(0, 320)).length ?? 0;
       const early = grammar.earlyQuestion(text);
-      if (early && early !== 'degree' && early !== 'others' && early !== 'no_pay') { s.unknownCount = 0; reply(copy.EARLY_ANSWERS[early] + '\n' + await nextStep()); return true; }
+      if (early && early !== 'degree' && early !== 'others' && early !== 'no_pay') {
+        const line = copy.EARLY_ANSWERS[early];
+        if (heard(line)) { await handoff('unclassified'); return true; }
+        s.unknownCount = 0; remember(text, line); reply(line + '\n' + await nextStep()); return true;
+      }
       const held = grammar.holdsBack(text);
       if (held) {
-        const line = held === 'money' ? copy.NO_MONEY : held === 'trust' ? copy.TRUST_ANSWER : held === 'jobs' ? copy.SEARCH_ELSEWHERE : copy.LATER;
+        const line = held === 'money' || held === 'after_work' ? copy.NO_MONEY : held === 'trust' ? copy.TRUST_ANSWER : held === 'jobs' ? copy.SEARCH_ELSEWHERE : copy.LATER;
         // The same doubt a second time needs a person, not the same words.
-        if (held !== 'later' && s.salesTalk?.some(turn => turn.a === line.slice(0, 320))) { await handoff(held === 'money' ? 'price' : 'unclassified', held === 'money' ? copy.PRICE_OBJECTION : undefined); return true; }
+        if (heard(line) > (held === 'later' ? 1 : 0)) { await handoff(line === copy.NO_MONEY ? 'price' : 'unclassified', line === copy.NO_MONEY ? copy.PRICE_OBJECTION : undefined); return true; }
         s.unknownCount = 0; s.awaiting = null; remember(text, line); reply(line); return true;
       }
       // Once. Campaign 2026-12-23: with the model down for hours somebody who asked for a person and how to pay got the same text six times.
@@ -499,9 +512,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (entering) { reply(hello + stagePrompt()); return; }
       const next = offered ? copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE : askAgain();
       // Each line once; the same words again count as not understood, so nobody hears one question for ever.
-      const once = async (told: NonNullable<NonNullable<FunnelState['jobSearch']>['told']>, line: string, other: string): Promise<void> => {
-        if (s.jobSearch?.told === told) { await unknown(other, FUNNEL_LIMITS.unknownBeforeSearchHandoff); return; }
-        s.unknownCount = 0; s.jobSearch = { ...(s.jobSearch ?? {}), told }; reply(line);
+      const once = async (told: NonNullable<NonNullable<FunnelState['jobSearch']>['told']>[number], line: string, other: string): Promise<void> => {
+        if (s.jobSearch?.told?.includes(told)) { await unknown(other, FUNNEL_LIMITS.unknownBeforeSearchHandoff); return; }
+        s.unknownCount = 0; s.jobSearch = { ...(s.jobSearch ?? {}), told: [...s.jobSearch?.told ?? [], told] }; reply(line);
       };
       if (!jobPost && grammar.anotherField(text)) { await once('field', copy.ASK_OTHER_FIELD, copy.ASK_JOB_FIELD_LIST); return; }
       // «عايزة في محافظتي», «قريب من البيت»: nobody asked them where home is.
@@ -1676,8 +1689,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function interceptPayment(text: string): Promise<boolean> {
     if (!entitled() && grammar.paidElsewhere(text) && !(s.stage === 'paywall' && grammar.claimsPaid(text))) return false;
     // «بعد ما دفعت محدش رد عليا», «سددت الاشتراك من يومين»: before any offer it is still money somebody has to look for.
-    if (!entitled() && s.stage !== 'paywall' && grammar.claimsPaid(text) && !grammar.asksIfPaid(text) && !/[?؟]/u.test(text)
-      && /(?:^| )(?:و|ف|ل|ب)?(?:اشتراك\S*|سند|عندكم|عندكو|ليكم|لكم|ليكو|لكو|منكم|محدش|ماحدش|فلوس|مبلغ|جنيه|\d{3,4})(?= |$)/u.test(normalizeLoose(text))) { await handoff('payment'); return true; }
+    if (!entitled() && s.stage !== 'paywall' && grammar.paidUs(text)) { await handoff('payment'); return true; }
     // «هشوف», then «2» for the month: the only numbers on their screen are the plans. It is no «لا», and «1» may still mean «السعر».
     if (!entitled() && s.stage === 'paywall' && s.awaiting === 'reason' && !s.payment?.awaitingReceipt && /^[^\p{L}\p{N}]*[12١٢۱۲][^\p{L}\p{N}]*$/u.test(text)) {
       const terms = await offerTerms();
@@ -2173,7 +2185,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const sentFile = (m.kind === 'pdf' || m.kind === 'image') && !!m.file && !entitled() && !paywallMedia;
   const beforeConsent = ['new', 'routing', 'job_search', 'consent'].includes(s.stage), orders = ordersCv(m.text), human = grammar.humanHandoffRequest(m.text), asks = /[?؟]/u.test(m.text) || orders;
   const captionOnly = sentFile && !human && (beforeConsent ? !asks : !orders);
-  if (sentFile && (grammar.paymentClaim(m.text) || grammar.claimsPaid(m.text) || m.kind === 'image' && grammar.namesReceipt(m.text))) { await handoff('payment'); return finish(); }
+  // «بعته» and «تم» under it say the CV is sent (second reader, 2026-12-23).
+  if (sentFile && (grammar.paidUs(m.text, m.kind === 'image') || m.kind === 'image' && grammar.namesReceipt(m.text))) { await handoff('payment'); return finish(); }
   // «مش موافق تحللوه» under the file takes the yes back for it.
   if (sentFile && !beforeConsent && (grammar.refusesAnalysis(m.text) || grammar.refusesTheTool(m.text) || /(?:^| )(?:بلاش|من غير|بدون) (?:(?!شغل|وظيفه|مجال)\S+ )?(?:ذكا|ai|تحليل)(?: |$)/iu.test(normalizeLoose(m.text)))) {
     if (m.file?.fileId) result.purgeFileIds.push(m.file.fileId);
@@ -2319,7 +2332,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // «لو روحت القاهرة فيه سكن؟» got the same card back as if it were a correction (campaign 2026-12-23).
       else if (s.stage === 'card' && /[?؟]\s*$|^(?:هو|هل|كام|ايه|اية|بكام|ليه|يعني ايه|ولا مجان\S*|لم يتم|انت بت\S*|انتو بت\S*)(?:[\s.]|$)|^ايه ال/u.test(text) && !entitled()
         // «ليه القاهرة انا في الجيزة» opens like a question and corrects the card.
-        && !(!/[?؟]\s*$/u.test(text) && (/(?:^| )(?:انا|خبرتي|عندي|معايا)(?: |$)/u.test(normalizeLoose(text)) && describesWork(text) || !/^\s*(?:انت|انتو) /u.test(text) && /(?:^| )(?:غلط|ناقص\S*|اضافه|\S?ضيف\S*|تضاف)(?: |$)/u.test(normalizeLoose(text))))
+        && !(!/[?؟]\s*$|^\s*هل /u.test(text) && (/(?:^| )(?:انا|خبرتي|عندي|معايا)(?: |$)/u.test(normalizeLoose(text)) && describesWork(text) || !/^\s*(?:انت|انتو) /u.test(text) && /(?:^| )(?:غلط|ناقص\S*|اضافه|\S?ضيف\S*|تضاف)(?: |$)/u.test(normalizeLoose(text))))
         && await answerByAi(text)) break;
       else if (text) await applyEdit(cardFact(text) ?? correction);
       break;
@@ -2328,7 +2341,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (['pdf', 'image', 'file'].includes(m.kind) || m.kind === 'voice' && (entitled() || !s.consent)) {
         s.awaiting = null;
         // A CV or a job ad from somebody who has no payment details yet is no transfer (campaign 2026-12-23).
-        const isReceipt = s.payment?.awaitingReceipt || grammar.paymentClaim(m.text) || grammar.claimsPaid(m.text) || grammar.namesReceipt(m.text) || await captionIsPrice(m.text);
+        const isReceipt = s.payment?.awaitingReceipt || grammar.paidUs(m.text, true) || grammar.namesReceipt(m.text) || await captionIsPrice(m.text);
         if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && !isReceipt) {
           s.unknownCount = 0; remember(m.text.trim() || 'ملف', copy.OFFER_FILE_ASK, true);
           reply(copy.OFFER_FILE_ASK + '\n' + await nextStep()); break;

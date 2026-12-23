@@ -2916,10 +2916,42 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
     assert.equal((await run(state(stage), inbound(said), fake())).handoff?.reason, 'payment', stage + ' ' + said);
   for (const said of ['دفعت 2000 لمكتب توظيف ومشتغلتش', 'دفعت فلوس كورس محاسبة', 'حولت من كلية هندسة لتجارة سنة 2019', 'لو دفعت 250 هشتغل']) assert.equal((await run(state('awaiting_cv'), inbound(said), fake())).handoff, null, said);
   for (const caption of ['حولت ومحدش رد', 'ده ايصال الدفع', 'صورة التحويل']) { const f = fake(), r = await run(state('awaiting_cv'), inbound(caption, 'image', file('image')), f); assert.equal(r.handoff?.reason, 'payment', caption); noAi(f); }
+  // The next independent reading. A caption that says the file is sent is no payment, and an accountant's past is no transfer to us.
+  for (const stage of ['awaiting_cv', 'job_search', 'consent', 'new'] as const) for (const kind of ['pdf', 'image'] as const) for (const caption of ['تم', 'بعته', 'وصلك', 'اشتغلت محاسب حولت حسابات الشركه وسددت موردين'])
+    assert.notEqual((await run(state(stage), inbound(caption, kind, file(kind)), fake())).handoff?.reason, 'payment', stage + kind + caption);
+  for (const [stage, said] of [['awaiting_cv', 'محاسبه في مدرسه سددت التامينات والضرايب وعملت مرتبات 150 موظف'], ['awaiting_cv', 'مدير مبيعات خبره 8 سنين حققت تارجت وحولت فرع خسران لفرع بيكسب 200 الف جنيه'], ['job_search', 'كنت بدفع مرتبات العمال وحولت فلوس للموردين انا محاسب'],
+    ['job_search', 'محاسب القاهره وحولت شهاداتي وكورسات ب 3000'], ['new', 'محاسب حولت مبالغ وسددت موردين 5000 فاتوره القاهره'], ['card', 'زود سددت فواتير موردين بمبلغ مليون'], ['awaiting_cv', 'واحد نصاب قالي ادفع 300 جنيه ودفعت ومحدش رد']] as const)
+    assert.equal((await run(state(stage), inbound(said), fake())).handoff, null, said);
+  assert.equal((await run(state('consent'), inbound('موافق وكنت محاسب سددت شيكات بمبلغ كبير'), fake())).state.stage, 'awaiting_cv');
+  for (const [stage, said] of [['new', 'انا دفعت'], ['new', 'تم الدفع'], ['new', 'دفعت 250 ومحدش رد عليا ليه؟'], ['job_search', 'دافع 250 ومحدش رد'], ['job_search', 'بعتلكو ٢٥٠ على المحفظه']] as const)
+    assert.equal((await run(state(stage), inbound(said), fake())).handoff?.reason, 'payment', said);
+  // Already paid: the payment details never go out again.
+  assert.ok(!text(await run(s, inbound('من ساعة ما دفعت مفيش رد'), fake())).includes('PAY'));
+  // A no, a fear, a condition or a question at the offer, while nobody can read it, is never taken for buying.
+  for (const said of ['مش هدفع ولا مليم', 'لن اشترك', 'مش ناوي اشترك', 'عمري ما هحول فلوس', 'انا غير موافق على الدفع', 'فكرت ومش هشترك']) {
+    const one = await run(s, inbound(said), down()), two = await run(one.state, inbound('قولتلك ' + said), down());
+    assert.ok(text(one).startsWith(copy.OFFER_GOODBYE.slice(0, 6)) || text(one).includes('موقّفك'), said + ' -> ' + text(one)); assert.ok(!text(two).includes('PAY') && !text(two).includes('تبدأ بأنهي'), said);
+  }
+  for (const [said, line] of [['خايف احول وتنصبوا عليا', copy.TRUST_ANSWER], ['انا اشتركت قبل كده في موقع ونصبوا عليا', copy.TRUST_ANSWER], ['هدفع بعد ما اشتغل', copy.NO_MONEY], ['هدفع لما اقبض', copy.NO_MONEY], ['موافق بس مش معايا فلوس', copy.NO_MONEY],
+    ['لو اشتركت ومجاش شغل فلوسي ترجع؟', copy.refundAnswerAr(OFFER)]] as const) assert.equal(text(await run(s, inbound(said), down())), line, said);
+  for (const said of ['عايز اسبوع مجاني', 'ليه اشترك اصلا؟', 'انا كنت شغال في فودافون', 'هل صاحب الشغل موافق']) assert.ok(!text(await run(s, inbound(said), down())).includes('تبدأ بأنهي'), said);
+  { const paying = structuredClone(s); paying.payment = { awaitingReceipt: true, screenshotAsked: false }; assert.equal((await run(paying, inbound('رجعولي فلوسي'), down())).handoff?.reason, 'payment'); }
+  { let at = s, r = null as StepResult | null; for (let i = 0; i < 3; i++) { r = await run(at, inbound('هستخير'), down()); at = r.state; } assert.ok(r!.handoff, 'the same line is not said for ever'); }
+  // A plain no with a tail is still a no; a yes that ends in «بس» is still a yes.
+  for (const said of ['مش موافق يا باشا', 'مش موافق على الشروط', 'مش موافق دلوقتي', 'مش موافق على حاجه زي دي', 'مش موافق على سيرفرات خارجيه']) assert.equal((await run(state('consent'), inbound(said), fake())).state.stage, 'refused', said);
+  for (const said of ['موافق حلل بياناتي وابعتلي وظايف في القاهره بس', 'موافق اسمي محمد علي بس']) assert.equal((await run(state('consent'), inbound(said), fake())).state.stage, 'awaiting_cv', said);
+  assert.equal((await run(state('consent'), inbound('موافق تستخدم اسمي بس'), fake())).state.stage, 'consent');
+  // Erase and stop, in their own words; an old employer on the card is an edit.
+  for (const said of ['احذفوا رقمي من البيانات اللي عندكم', 'امسحو رقمي من بياناتكم', 'امسح رقمي من الملف بتاعكم', 'احذف كل بياناتي', 'لو سمحت متكلمونيش تاني على الرقم ده', 'متكلمونيش تاني انا لقيت شغل', 'لا ترسلون شي'])
+    assert.equal((await run(s, inbound(said), fake())).state.stage, 'confirming_control', said);
+  assert.notEqual((await run(state('card'), inbound('امسح كل معلومات الشركه القديمه عندكم'), fake())).state.stage, 'confirming_control');
+  for (const said of ['بلاش تكتب استخدام اودو', 'بلاش تحليل بيانات دي مش مهارتي']) assert.ok(!text(await run(state('card'), inbound(said), fake())).includes(copy.LEFT), said);
   // «مش عايز» while we wait for more pages stops; «لا خلاص» says that was all.
   { const c = state('collecting'); c.cvParts = [{ kind: 'text', text: 'محاسب خبرة 4 سنين في الجيزة', inboundId: 'x', atMs: 1 } as never];
     for (const said of ['مش عايز', 'مش هكمل', 'انسى', 'بلاش']) { const f = fake(), r = await run(c, inbound(said), f); assert.equal(text(r), copy.LEFT, said); noAi(f); }
-    for (const said of ['لا خلاص', 'مش محتاج']) { const f = fake(); await run(c, inbound(said), f); assert.equal(count(f, 'extractCv'), 1, said); } }
+    for (const said of ['لا خلاص', 'مفيش تاني']) { const f = fake(); await run(c, inbound(said), f); assert.equal(count(f, 'extractCv'), 1, said); }
+    // «خلاص مش محتاج» may be the service itself they no longer need: no model reads the pages on it.
+    for (const said of ['خلاص مش محتاج', 'مش محتاج']) { const f = fake(); await run(c, inbound(said), f); noAi(f); } }
   // A number to take off the file is an edit, a complaint is no order to stop.
   for (const said of ['شيل رقمي من الملف', 'احذف رقمي من البيانات واكتب رقم تاني']) assert.notEqual((await run(state('card'), inbound(said), fake())).state.stage, 'confirming_control', said);
   for (const said of ['متكلمتش', 'متبعتوش حاجة']) assert.notEqual((await run(s, inbound(said), fake())).state.stage, 'confirming_control', said);

@@ -160,6 +160,9 @@ assert.deepEqual(nearbyJobs(cs, langs, now, new Set()).map(j => j.vacancyId), ['
 assert.deepEqual(nearbyJobs({ ...cs, arabicOnly: true }, langs, now, new Set()).map(j => j.vacancyId), ['ar']);
 // What they say about their own work is no question; a question about pay is no payroll job.
 for (const said of ['عندي خبرة 5 سنين في شغل المحاسبة', 'محاسب تكلفة خبرة سنتين', 'بعرف ازاي اتعامل مع العملاء في المبيعات']) assert.equal(tellsWork(said), true, said);
+for (const [said, governorate] of [['محاسب مش عايز غير القاهره', 'cairo'], ['محاسب مفيش غير القاهره', 'cairo'], ['محاسب بلاش القاهرة والجيزة عايز اسكندرية', 'alexandria'], ['بلاش القاهرة وعايز الجيزة', 'giza']] as const) assert.equal(searchChoices(said).place?.governorate, governorate, said);
+for (const said of ['انا في مصر وعايز شغل في السعوديه محاسب', 'انا مقيم في السعوديه ومش في مصر محاسب']) assert.equal(searchChoices(said).abroad, true, said);
+for (const said of ['محاسب من السودان مقيم في مصر عايز شغل', 'كنت في السعودية ورجعت مصر وعايز شغل محاسب']) assert.ok(!searchChoices(said).abroad, said);
 for (const said of ['how does it work', 'الجيميل مش شغال', 'الايميل مش شغال عندي', 'المحاسبة بكام', 'محاسب', 'شغل المحاسبة ده فين', 'عايز اعرف وظايف المحاسبة']) assert.equal(tellsWork(said), false, said);
 assert.equal(searchChoices('المرتبات كام').field, undefined); assert.equal(searchChoices('المرتبات قليلة').field, undefined); assert.equal(searchChoices('عندي خبرة في شغل المرتبات').field?.track, 'accounting');
 for (const said of ['شغل بره مصر', 'عايز شغل خارج مصر', 'عايز اسافر']) assert.equal(searchChoices(said).abroad, true, said);
