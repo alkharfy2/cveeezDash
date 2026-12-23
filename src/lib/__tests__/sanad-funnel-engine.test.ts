@@ -2027,7 +2027,7 @@ async function main(): Promise<void> {
     const f = fake(), searching = { ...state('job_search'), consent: null, jobSearch: { field: { track: 'customer_service' as const, roleId: null }, place: { governorate: 'giza' as const, metro: null }, offeredFor: 'customer_service' as const } };
     const stopped = await run(searching, inbound('وقف'), f);
     assert.equal(text(stopped), copy.STOPPED); assert.ok(copy.STOPPED.includes('«كمّل»')); assert.equal(stopped.state.jobSearch?.offeredFor, undefined);
-    for (const back of ['لا انا اتلغبطت', 'كمّل', 'بعتها بالغلط', 'انا مش عايز أوقف', 'بدوّر على شغل', 'انا مكنتش عايز اوقف', 'انا موقفتش حاجة', 'رجعولي الرسايل', 'ابعتولي تاني']) {
+    for (const back of ['لا انا اتلغبطت', 'كمّل', 'بعتها بالغلط', 'انا مش عايز أوقف', 'بدوّر على شغل', 'انا مكنتش عايز اوقف', 'انا موقفتش حاجة', 'لا معلش مش عايز أوقف الرسايل', 'رجعولي الرسايل', 'ابعتولي تاني']) {
       const r = await run(stopped.state, inbound(back), fake());
       assert.equal(r.state.stage, 'job_search', back); assert.equal(r.state.stoppedAtMs, null); assert.equal(r.state.consent, null); assert.equal(r.consents.length, 0);
       assert.ok(text(r).startsWith(copy.BACK_AFTER_STOP), back); assert.ok(text(r).includes(copy.CONSENT_NOTICE), back); assert.ok(r.events.some(e => e.name === 'stop_lifted'));
@@ -2054,7 +2054,7 @@ async function main(): Promise<void> {
     const off = await run(active, inbound('وقف'), f), on = await run(off.state, inbound('كمل'), fake()); assert.equal(on.state.stage, 'active'); assert.equal(text(on), copy.BACK_AFTER_STOP + '\n\n' + copy.ACTIVE_HELP);
     // Codex review 11: only a clear request starts a subscriber's messages again, and only one written after the stop.
     for (const said of ['بكام التجديد', 'ليه موقفتوش الرسايل؟', 'موقفتش الرسايل ليه؟', 'ليه لسه بتبعتوا وظايف؟']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(text(r), copy.STOPPED_HINT, said); }
-    for (const said of ['متبعتليش وظايف تاني', 'مش عايز وظايف']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(r.replies.length, 0, said); }
+    for (const said of ['متبعتليش وظايف تاني', 'مش عايز وظايف', 'مش عايز أوقف الاشتراك بس متبعتليش وظايف تاني', 'اتلغبطت بس متبعتوش تاني']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(r.replies.length, 0, said); }
     const late = inbound('كمّل'); if (late.kind === 'inbound') late.message.atMs = off.state.stoppedAtMs!;
     const older = inbound('وقف'); if (older.kind === 'inbound') older.message.atMs = 1;
     assert.equal((await step(off.state, older, fake().services)).state.stoppedAtMs, off.state.stoppedAtMs, 'an older stop delivered late never moves the stop back');
