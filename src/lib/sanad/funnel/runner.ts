@@ -8,7 +8,7 @@ import { sanadLog } from '../redact';
 import type { GatewayTurnContext } from '../gateway/turn';
 import type { SanadBlobStore } from '../storage/blob-store';
 import { MAX_FILE_BYTES, purgeFile, revokeSubjectFiles, SANAD_FILES_COLLECTION, storeFile } from '../storage/files';
-import { classifyFile, prepareInboundFile } from './cv-input';
+import { classifyFile, prepareInboundFile, wordIsNoReceipt } from './cv-input';
 import { upgradeFunnelState, step } from './engine';
 import { SANAD_FORWARDS_COLLECTION } from './forwards';
 import { conversationIdFor, numberHashFor } from './ids';
@@ -81,7 +81,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     // Both transports share the engine's outage handling (a provider outage gives the free attempt back and
     // replies FREE_BUSY). The provider ladder already falls through a throwing provider to the next one, so a
     // throw must never abort the turn: that would discard a fallback's good answer and retry it forever.
-    result = await step(state, req.input, buildFunnelServices({ ...deps, transport: req.transport, env, nowMs, convId, numberHash,
+    result = await step(state, wordIsNoReceipt(req.input, state.stage), buildFunnelServices({ ...deps, transport: req.transport, env, nowMs, convId, numberHash,
       turnLeaseOwner: owner, turnId: inboundId ?? `evt${nowMs}`,
       subjectId: stored.subjectId, moderatorActive: deps.moderatorActive ?? (async () =>
         (await conversationRef(deps.db, convId).get()).data()?.sim?.moderatorActive !== false) }));

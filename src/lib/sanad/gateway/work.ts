@@ -1,12 +1,13 @@
 import type { WhatsAppMessageType } from '@/lib/types/whatsapp';
 import type { InboundKind } from '../funnel/types';
+import { isDocx } from '../funnel/docx-text';
 export const SANAD_GATEWAY_WORK_COLLECTION = 'sanad_gateway_work';
 export const SANAD_GATEWAY_ALIASES_COLLECTION = 'sanad_gateway_aliases';
 export function gatewayInboundKind(type: WhatsAppMessageType, mimeType: string | null): InboundKind {
   switch (type) {
     case 'text': return 'text';
     case 'image': return 'image';
-    case 'document': return mimeType?.split(';', 1)[0].trim().toLowerCase() === 'application/pdf' ? 'pdf' : 'file';
+    case 'document': return mimeType?.split(';', 1)[0].trim().toLowerCase() === 'application/pdf' || isDocx(mimeType) ? 'pdf' : 'file';
     case 'audio': return 'voice';
     default: return 'other';
   }
