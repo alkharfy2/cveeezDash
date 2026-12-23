@@ -11,6 +11,7 @@ import { CONSENT_NOTICE_V1 } from '../sanad/funnel/copy';
 import { dailyFixture, env as dailyEnv } from './sanad-daily-fixtures';
 import { DailyMemory } from './sanad-daily-memory';
 import { cairoAt } from '../sanad/alloc/config';
+import { businessYmd } from '../tz';
 
 /** Stage 3 transport regressions run entirely in memory, even without the emulator. */
 async function stage3UnitCases() {
@@ -494,6 +495,13 @@ async function main() {
     slot = { allowed: true, reason: 'ok' }; item = await seed(); await sessionRef.update({ status: 'STOPPED' });
     await item.run(); assert.equal((await item.data()).reason, 'session_down'); assert.equal((await item.data()).notBeforeMs, clock + 5 * 60_000);
     await sessionRef.update({ status: 'WORKING' }); clock += 5 * 60_000; await item.run(); assert.equal((await item.data()).status, 'sent');
+    // Codex review 17: a retried card that waited for its session past midnight wakes nobody; it leaves at eight.
+    { const was = clock, day = businessYmd(clock + 86_400_000); item = await seed({ dayOnly: true }); before = sendCount;
+      clock = cairoAt(day, '00:03'); await item.run(); assert.equal(sendCount, before);
+      assert.equal((await item.data()).reason, 'quiet_hours'); assert.equal((await item.data()).notBeforeMs, cairoAt(day, '08:00'));
+      // Codex review 18: a reply they are waiting for tonight does not wait behind it.
+      const tonight = await second(item, { dayOnly: false, notBeforeMs: clock, reason: null }); await item.run(); assert.equal((await tonight.get()).data()!.status, 'sent'); assert.equal((await item.data()).status, 'queued');
+      clock = cairoAt(day, '08:00'); await item.run(); assert.equal((await item.data()).status, 'sent'); clock = was; }
     // (9) A reply cap denial hands off and cancels all other queued entries.
     item = await seed(); const deniedSibling = await second(item); slot = { allowed: false, reason: 'sanad_reply_cap_reached_300/300' };
     before = sendCount; await item.run(); assert.equal((await item.data()).status, 'denied'); assert.equal(sendCount, before);

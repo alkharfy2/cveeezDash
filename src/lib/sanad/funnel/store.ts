@@ -21,6 +21,8 @@ import type { Summary } from '../daily/types';
 import { summaryHasContent } from '../daily/summary-store';
 import { readDailyConfig } from '../daily/config';
 import { businessYmd } from '@/lib/tz';
+import { cardTextAr } from './profile';
+import { cairoAt } from '../alloc/config';
 import { storedMasterDoc } from '../cv/store';
 import { MASTER_REMINDERS, MASTER_REMINDER_MAX_PER_HASH, MASTER_REMINDER_VERSIONS, masterReminderCurrent, masterReminderId } from '../daily/master-reminder-store';
 import { resolveSanadRuntime } from '../config';
@@ -124,7 +126,7 @@ export async function commitTurn(db: Firestore, input: {
   convId: string; owner: string; nowMs: number; state: FunnelState; transcript: TranscriptEntry[];
   leaseNowMs?: number;
   inboundId: string | null; consents: ConsentRecord[]; handoff: HandoffEvent | null; events: FunnelEvent[]; rotateSubject: boolean;
-  gateway?: GatewayTurnContext; replies?: OutboundReply[]; triggerAtMs?: number;
+  gateway?: GatewayTurnContext; replies?: OutboundReply[]; triggerAtMs?: number; /** Never delivered between midnight and eight. */ dayOnly?: boolean;
   automaticReturnSeq?: number;
   /** Fence a delayed expiry against a subsequent activation, inside the turn commit itself. */
   expiryAtMs?: number;
@@ -200,6 +202,9 @@ export async function commitTurn(db: Firestore, input: {
     const gatewayRef = input.gateway ? db.collection('gateway_conversations').doc(input.gateway.gatewayConversationId) : null;
     const kill = gatewayRef && input.replies?.length ? await customerKillState(db, input.convId, tx) : null;
     const gatewayDoc = gatewayRef ? await tx.get(gatewayRef) : null;
+    // A retried card held for the morning, and they write at night: they are awake, so it no longer waits.
+    const heldForMorning = gatewayRef && input.gateway?.workId && input.inboundId && input.nowMs < cairoAt(businessYmd(input.nowMs), '08:00')
+      ? (await tx.get(db.collection('sanad_outbox').where('gatewayConversationId', '==', gatewayRef.id).where('status', '==', 'queued'))).docs.filter(d => d.data().dayOnly !== undefined) : [];
     // «كمّل» was written before a STOP that is already saved: the stop came last. Nothing of the return is kept, whatever is still waiting in line.
     const savedStop = (gatewayDoc?.data()?.sanad as GatewaySanadField | undefined)?.stopInboundAtMs;
     if (savedStop != null && (input.triggerAtMs ?? input.nowMs) <= savedStop && input.events.some(event => event.name === 'stop_lifted')) {
@@ -377,6 +382,10 @@ export async function commitTurn(db: Firestore, input: {
         }, { merge: true });
       }
       const turnKey = input.summaryId ?? input.inboundId ?? `evt${input.nowMs}`;
+      // This turn shows the card again: the held copy never leaves. Otherwise it goes out now, before the new reply.
+      const card = input.state.profile && heldForMorning.length ? cardTextAr(input.state.profile) : null;
+      const shownAgain = card !== null && (input.replies ?? []).some(reply => reply.kind === 'text' && reply.text.includes(card));
+      for (const held of heldForMorning) tx.update(held.ref, shownAgain ? { status: 'cancelled', reason: 'superseded' } : { dayOnly: false, notBeforeMs: input.nowMs });
       (input.replies ?? []).forEach((reply, index) => {
         // Staff ownership permits ONLY the acknowledgement of the control applied in this turn.
         const acknowledgement = reply.kind === 'text'
@@ -397,7 +406,7 @@ export async function commitTurn(db: Firestore, input: {
           ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
             mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,
           killGeneration: kill!.generation, ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
-          triggerAtMs: input.triggerAtMs ?? input.nowMs, control,
+          triggerAtMs: input.triggerAtMs ?? input.nowMs, control, ...(input.dayOnly ? { dayOnly: true } : {}),
           notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: kill?.killed ? 'customer_killed' : 'not_owner' } : {}),
         });
       });
