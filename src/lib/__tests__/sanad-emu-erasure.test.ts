@@ -175,7 +175,10 @@ async function main() {
     assert.equal((await waitRef.get()).data()?.atMs, requestAt + 1);
     assert.equal((await fresh.ref.get()).data()?.state.erasureRequestedAtMs, requestAt);
     assert.equal((await fresh.ref.get()).data()?.state.freshStartAtMs, requestAt + 20);
+    // Before the subscription it is asked about once (#142); the second time it is done.
     assert.equal((await f.send(fresh, 'امسح بياناتي', requestAt + 86_400_001)).status, 'ok');
+    assert(!gatewayErasureActive((await gatewayRef.get()).data()!.sanad)); assert(!erasureActive((await fresh.ref.get()).data()!.state));
+    assert.equal((await f.send(fresh, 'امسح بياناتي', requestAt + 86_400_002)).status, 'ok');
     assert(gatewayErasureActive((await gatewayRef.get()).data()!.sanad));
     assert(erasureActive((await fresh.ref.get()).data()!.state));
     console.log('✓ fresh consent persists at both levels, retains stale-input fences and a second erasure blocks again');
