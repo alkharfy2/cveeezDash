@@ -11,6 +11,7 @@ import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types'
 import { avoidsRole, namedRoles, searchChoices, yearsOfWork } from './job-search';
 import { customerPlace } from './customer-place';
 import type { CvPart, ExtractedProfile, FunnelState, HandoffReason, JobSearch } from './types';
+import type { PaymentMethodId } from '../plans/types';
 import { sanadLog } from '../redact';
 import { SANAD_TRACK_LABEL_AR } from '../tracks';
 
@@ -137,6 +138,7 @@ function noteSummary(state: FunnelState): string {
   for (const part of [...state.cvParts, ...state.cvSource ?? []]) if (part.fileId) summary = summary.split(part.fileId).join('');
   return summary.trim().slice(0, 200);
 }
+const METHOD_LABELS: Record<PaymentMethodId, string> = { vodafone_cash: 'فودافون كاش', instapay: 'إنستاباي', card: 'فيزا أو ماستركارد', bank: 'تحويل بنكي' };
 export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string {
   const lines = [`سند — سبب التحويل: ${REASON_LABELS[reason]}`];
   if (state.profile) {
@@ -144,6 +146,7 @@ export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string
     lines.push(`الوظايف: ${state.profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
   }
   if (state.preview?.status === 'shown') lines.push(`المعاينة: اتعرض عليه ${state.preview.vacancyIds.length} وظايف`);
+  if (state.payment?.method) lines.push(`طريقة الدفع اللي اختارها: ${METHOD_LABELS[state.payment.method]}`);
   if (state.payment?.plan) lines.push(`اختار: ${state.payment.plan === 'trial' ? 'أسبوع التجربة' : 'الشهر'}`);
   const { field, place } = state.offerSearch ?? {};
   const asked = [field && (field.roleId ? ROLE_LABEL_AR[field.roleId] : SANAD_TRACK_LABEL_AR[field.track]),
