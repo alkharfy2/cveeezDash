@@ -361,7 +361,7 @@ export const refundOrCancel = (text: string): boolean => text.trim().length < 16
 export function comesBack(text: string): 'resume' | 'request' | null {
   if (text.trim().length >= 160 || isStopRequest(text) || isErasureRequest(text) || declinesOffer(text) || refundOrCancel(text)) return null;
   const value = normalizeLoose(text);
-  if (/(?:^| )(?:مش|مو|ما|ولا|مكنتش|ماكنتش) (?:كنت |كان )?(?:عايز\S*|عاوز\S*|عوز\S*|قصد\S*|اقصد) (?:\S+ )?\S{0,3}وقف|^(?:لا )?(?:انا )?(?:ما)?م?وقفتش(?: |$)/u.test(value)) return 'resume';
+  if (/(?:^| )(?:مش|مو|ما|ولا|مكنتش|ماكنتش) (?:كنت |كان )?(?:عايز\S*|عاوز\S*|عوز\S*|قصد\S*|اقصد) (?:\S+ )?\S{0,3}وقف|^(?:لا )?انا (?:ما)?م?وقفتش(?: حاجه)?$/u.test(value)) return 'resume';
   // «متبعتليش وظايف تاني», «ليه لسه بتبعتوا»: a complaint about the messages never starts them again.
   if (/(?:^| )(?:و?م\S{3,}ش|و?بلاش|كفايه|بطل\S*|ليه|لسه)(?: |$)/u.test(value.replace(/(?:^| )(?:مقصد(?:ت)?ش|م(?:ا)?كنتش (?:اقصد|قصدي)|مكانش قصدي)(?= |$)/gu, ' اتلغبطت'))
     || controlMention(text) !== null || refusesJob(text) || foundJob(text) || withoutSubscription(text)

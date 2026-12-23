@@ -1467,7 +1467,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // The field and city they named are kept for a return; the list and the consent question under it are not.
       const { field, place } = s.jobSearch ?? {};
       s.jobSearch = field || place ? { ...(field ? { field } : {}), ...(place ? { place } : {}) } : null;
-      go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.cvDraft = null; s.heldInbound = null; s.outageRetry = null; event('stopped'); return true;
+      go('stopped'); s.stoppedAtMs = Math.max(s.stoppedAtMs ?? 0, now); s.awaiting = null; s.pendingControl = null; s.cvDraft = null; s.heldInbound = null; s.outageRetry = null; event('stopped'); return true;
     }
     const mention = grammar.controlMention(text);
     // Stopped stays stopped; the exact words erase from there too.

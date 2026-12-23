@@ -170,6 +170,7 @@ async function main() {
     // «كمّل» written before that STOP and delivered late starts nothing; one written after it does.
     const stopSec = Math.floor(last.sanad.stopInboundAtMs / 1000); await inbound(4, 'كمل', { timestamp: stopSec - 5 }); await run(4);
     assert.equal((await conversation(4).get()).data()!.state.stage, 'stopped'); assert.equal((await gateway(4).get()).data()!.sanad.stage, 'stopped'); assert.equal((await gateway(4).get()).data()!.optedOut, true);
+    await inbound(4, 'STOP', { timestamp: stopSec - 9 }); assert.equal((await gateway(4).get()).data()!.sanad.stopInboundAtMs, last.sanad.stopInboundAtMs, 'the latest STOP counts, whatever arrives after it'); await run(4);
     await inbound(4, 'كمل'); await run(4); assert.equal((await gateway(4).get()).data()!.optedOut, false); await inbound(4, 'وقف'); await run(4);
     // (9) Human-owned protected erasure revokes files in the save transaction and confirms while still human.
     const before = (await conversation(1).get()).data()!;
