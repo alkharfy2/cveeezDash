@@ -291,6 +291,11 @@ export const refundAnswerAr = (offer: OfferTerms | null): string => {
   const guarantee = offer && guaranteeAr(offer);
   return `سؤال في محله 🙏 الاشتراك مقابل البحث وتجهيز الـCV، مش مقابل التعيين.${guarantee ? ` في ${offer.trial.durationAr} التجربة، ${guarantee}.` : ''}\nأما استرجاع المبلغ فالفريق هو اللي يرد عليك فيه. لو عايز تسألهم اكتب «عايز أكلم موظف».`;
 };
+/** «بتضمنولي شغل؟»: said by the code, so the no is always plain and the trial's own promise is named exactly. */
+export const hiringAnswerAr = (offer: OfferTerms | null): string => {
+  const guarantee = offer && guaranteeAr(offer);
+  return `بصراحة لا، مفيش ضمان للتعيين، ده قرار الشركة نفسها 🙏 اللي بتاخده من الاشتراك: بحث كل يوم عمل، وCV احترافي من خبرتك بيتظبط على كل وظيفة تختارها.${guarantee ? `\nوفي ${offer.trial.durationAr} التجربة، ${guarantee}.` : ''}`;
+};
 export const NO_MATCH_NEXT = 'لو حابب تعرف إزاي بندوّر على فرص جديدة، ابعت «إزاي».';
 export const FREE_EXPLAINED = 'الترشيحات الأولية وفحص الـCV لأول مرة مجانًا. المتابعة اليومية وتجهيز CV لكل وظيفة باشتراك اختياري.';
 /** #122: «هدفع فلوس؟» hears the lowest real price too, so nobody meets it only at the end. */
@@ -323,6 +328,11 @@ export const PAYWALL_MENU = 'اكتب «بكام» للسعر، «إزاي» ل�
 /** Under a model answer at the offer; the answer itself never carries the call to action. */
 export const START_PROMPT = 'تحب تبدأ؟ ابعت «اشترك».';
 export const PAYWALL_NOTED = 'تمام، وصلني ✅ لو عندك أي سؤال اكتبه هنا.';
+/** «محدش رد عليا» before any payment; the step they are on follows. */
+export const NOBODY_ANSWERED = 'معلش على التأخير 🙏 أنا معاك دلوقتي.';
+/** A file at the offer from somebody who has no payment details yet: a CV or a job ad was announced as a transfer (campaign 2026-12-23). */
+export const OFFER_FILE_ASK = 'الملف اللي بعته ما استخدمتوش 🙏 هو إيصال تحويل، ولا CV أو إعلان وظيفة؟';
+export const OFFER_FILE_LATER = 'تمام 👍 مش محتاجه دلوقتي. بعد الاشتراك تقدر تبعتلي CV جديد أو إعلان وظيفة وأراجعه.';
 export const PAYWALL_COURTESY = 'العفو، بالتوفيق لحضرتك 🙏';
 export const HANDOFF_CV_ON_SHIFT = 'هحوّلك لزميلي في فريق الـCV يساعدك دلوقتي.';
 export const HANDOFF_CV_OFF_SHIFT = 'هحوّلك لفريق الـCV، وهيردّوا عليك أول ما يكونوا متاحين.';
@@ -349,6 +359,8 @@ export const ERASED = 'تمام ✅ وقفنا أي استخدام لبيانا�
 /** The way back is named: half of those who sent «وقف» had copied it from the privacy details (campaign 2026-12-23). */
 export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند. لو حبيت ترجع في أي وقت، اكتب «كمّل».';
 export const BACK_AFTER_STOP = 'ولا يهمك 🙏 رجعنا تاني.';
+/** «كمّل» while the staff hold the chat (a receipt under review): the messages are back, the chat stays with them. */
+export const BACK_WITH_STAFF = 'تمام، الرسايل رجعت تاني ✅ والفريق بيتابع معاك هنا.';
 /** Once after a stop, when they write something else: they are not left in silence, and nothing starts again by itself. */
 export const STOPPED_HINT = 'الرسايل متوقفة زي ما طلبت 🙏 لو عايز ترجع، اكتب «كمّل».';
 /** «عايز اشترك» before the offer. */
@@ -396,6 +408,8 @@ export const PAID_NEXT_STEPS = 'هنكمل أسئلة الاشتراك، وبع�
 export const ACTIVE_HELP = 'لو محتاج تعرف اللي جاي ابعت «الخطوة الجاية». للموافقة على وظايف القائمة ابعت أرقامها زي «1 3». لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». للإيقاف ابعت «وقف»، ولمسح بياناتك «امسح بياناتي»، ولفصل Gmail «افصل الإيميل».';
 export const NEXT_STEPS = 'كده دورك تراجع قائمة الوظايف اللي هتوصلك في أيام العمل، من الأحد للخميس ما عدا الإجازات. ابعت أرقام الوظايف اللي موافق عليها زي «1 3»، أو «كله» للموافقة على القائمة، أو «لا» لو مش مناسبك حاجة. لو بترد على قائمة قديمة، استنى توضيح القائمة الحالية.\nالوظايف اللي بالإيميل: بعد موافقتك على التقديم وربط Gmail، التقديمات اللي توافق عليها بتتجهّز وتتراجع وبتتبعت من إيميلك خلال مواعيد العمل. الوظايف اللي على المواقع: بنبعتلك ملف CV مفصّل + لينك التقديم عشان تقدّم بنفسك.\nفي موعد الملخص اليومي هتعرف اللي اتبعت واللي لسه مستني، وتوصلك الملفات الجاهزة للوظايف اللي على المواقع. وفي آخر يوم عمل فيه متابعة أسبوعية.\nتقدر تبعتلي إعلان وظيفة لمراجعته. لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». للإيقاف ابعت «وقف»، ولمسح بياناتك «امسح بياناتي»، ولفصل Gmail «افصل الإيميل».';
 export const PAYMENT_SCREENSHOT = 'ابعت صورة التحويل هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.';
+/** «ده الإيصال» about a file that was not kept. */
+export const RECEIPT_AGAIN = 'معلش، ابعت صورة الإيصال هنا تاني عشان الفريق يراجع التحويل 🙏';
 export const PAYMENT_RECEIVED = 'وصلني المرفق ✅ الفريق هيراجع التحويل ويأكدلك التفعيل.';
 /** Audit #15: the screenshot's download failed — never claim it arrived. */
 export const PAYMENT_MEDIA_MISSING = 'الصورة موصلتش عندي كويس 🙏 ابعتها تاني لو سمحت، وزميلنا هيتابع معاك تفعيل الاشتراك';

@@ -541,6 +541,119 @@ async function main(): Promise<void> {
     assert.equal(text(r), 'آه عشان الفريق يفعّل.\n' + copy.RECEIPT_PROMPT); assert.equal(r.state.awaiting, null);
     console.log('✓ two options, one payment message for the choice, one question about a no, and answers that remember');
   }
+  // Campaign 2026-12-23: «I paid», files, privacy and guarantees at the offer.
+  {
+    const methods = 'طريقة الدفع 👇\n1) كذا\n2) كذا';
+    const at = (patch: Partial<FunnelState> = {}): FunnelState => Object.assign(state('paywall'), { profile: structuredClone(extracted), awaiting: 'pitch', preview: { status: 'shown', atMs: clock, vacancyIds: ['v1'] },
+      offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, sentAtMs: clock, version: 'choice' } }, patch);
+    const sent = (screenshotAsked = false): FunnelState => at({ awaiting: null, payment: { awaitingReceipt: true, screenshotAsked, plan: 'trial' } });
+    const shop = (answer: Awaited<ReturnType<NonNullable<FunnelServices['answerQuestion']>>> = null, config: Config = {}) => {
+      const f = fake({ paymentInstructions: methods, ...config }); f.services.offerTerms = async () => OFFER;
+      f.services.answerQuestion = async (...args) => { f.calls.push({ name: 'answerQuestion', args: structuredClone(args) }); return answer; };
+      return f;
+    };
+    // «وصلني ✅» after the payment details reads as «the money arrived», and staff must see that it is about money.
+    const noted = await run(sent(), inbound('اسمي على المحفظة مختلف'), shop({ kind: 'noted', text: '' }));
+    assert.equal(text(noted), copy.RECEIPT_PROMPT); assert.equal(noted.handoff, null);
+    assert.equal((await run(sent(), inbound('الموظف كلمني وحش'), shop({ kind: 'staff', text: '' }))).handoff?.reason, 'payment');
+    assert.equal((await run(at(), inbound('الموظف كلمني وحش'), shop({ kind: 'staff', text: '' }))).handoff?.reason, 'unclassified');
+    // Paid already: the screenshot once, then a person. Never the payment details again, never «it arrived».
+    for (const said of ['حولت والله', 'حولت من محل', 'انا دفعت امبارح ومحدش فعل الاشتراك', 'تم', 'بعت', 'تم التحويل', 'تم الدفع يا باشا', 'بعتلك الايصال', 'حولت خلاص هتفعلوا امتى؟', 'لو سمحت انا حولت من ساعة', 'محول من امبارح', 'محدش رد', 'محدش بيرد', 'هو حضرتك محدش رد ليه',
+      'السلام عليكم انا حولت المبلغ امبارح بالليل من محل جنب البيت ومحدش رد عليا ولا حد فعل الاشتراك لحد دلوقتي']) {
+      const f = shop({ kind: 'noted', text: '' }); let r = await run(sent(), inbound(said), f);
+      assert.equal(text(r), copy.PAYMENT_SCREENSHOT, said); assert.equal(r.handoff, null, said); assert.equal(r.state.payment?.screenshotAsked, true); assert.equal(r.state.payment?.plan, 'trial', said);
+      r = await run(r.state, inbound(said), f);
+      assert.equal(r.handoff?.reason, 'payment', said); assert.ok(!text(r).includes(methods), said); assert.equal(count(f, 'answerQuestion'), 0, said);
+    }
+    for (const said of ['مفيش ايصال', 'معنديش صورة للتحويل', 'الايصال ضاع مني', 'المحل ماداني ايصال ومش معايا ايصال']) {
+      const r = await run(sent(), inbound(said), shop()); assert.equal(r.handoff?.reason, 'payment', said); assert.ok(!text(r).includes(methods), said);
+    }
+    { // The sum they name still tells the staff which plan it was; the time of day is no sum.
+      const month = await run(sent(), inbound('حولت 900 جنيه من محل'), shop()); assert.equal(month.state.payment?.plan, 'month');
+      assert.equal((await run(sent(), inbound('حولت من 10 دقايق من محل'), shop())).state.payment?.plan, 'trial');
+      const voice = await run(sent(), inbound('', 'voice', file('voice')), shop(null, { voice: { ok: true, text: 'انا حولت من محل امبارح' } })); assert.equal(text(voice), copy.PAYMENT_SCREENSHOT);
+    }
+    // Not yet, how, and soon are no claims.
+    for (const said of ['لسه محولتش', 'هحول بكرة', 'هدفع بالليل ان شاء الله', 'مش عارف احول', 'لو حولت دلوقتي هتبدأوا امتى', 'بعت الـCV لشركات كتير', 'حولت من كلية تجارة لحقوق', 'ينفع على دفعتين']) {
+      const r = await run(sent(), inbound(said), shop({ kind: 'answer', text: 'ده رد على سؤالك.' })); assert.notEqual(text(r), copy.PAYMENT_SCREENSHOT, said); assert.equal(r.state.payment?.screenshotAsked, false, said); assert.equal(r.handoff, null, said);
+    }
+    for (const said of ['احول ازاي', 'ازاي ادفع']) assert.ok(text(await run(sent(), inbound(said), shop())).includes(methods), said);
+
+    // «محدش رد» before any payment is about us: sorry, and their own next step.
+    for (const said of ['محدش رد', 'محدش بيرد', 'محدش رد عليا', 'هو حضرتك محدش رد ليه']) {
+      const offered = await run(at(), inbound(said), shop());
+      assert.equal(text(offered), copy.NOBODY_ANSWERED + '\n' + copy.paywallMenuAr(OFFER), said); assert.equal(offered.handoff, null); assert.equal(offered.state.payment, null);
+      for (const [from, next] of [['consent', copy.CONSENT_REASK], ['awaiting_cv', copy.ASK_CV], ['card', copy.CARD_REASK], ['job_search', copy.ASK_JOB_SEARCH]] as const) {
+        const r = await run(state(from), inbound(said), shop()); assert.ok(text(r).startsWith(copy.NOBODY_ANSWERED), `${from}: ${said}`); assert.ok(text(r).endsWith(next), `${from}: ${said}`);
+        assert.equal(r.handoff, null); assert.equal(r.state.stage, from);
+      }
+      assert.equal((await run(state('active'), inbound(said), shop())).handoff?.reason, 'payment', 'a subscriber keeps the human route');
+    }
+    { const search = await run(state('job_search'), inbound('قدمت في شركات كتير ومحدش رد'), shop()); assert.ok(!text(search).includes(copy.NOBODY_ANSWERED)); assert.equal(search.handoff, null); }
+    assert.ok(text(await run(at(), inbound('محدش رد عليا بكام الاشتراك'), shop())).includes('250'), 'their question comes first');
+
+    // A file nobody asked for is neither a payment nor a new CV.
+    for (const [caption, kind] of [['', 'image'], ['cv mohamed.pdf', 'pdf'], ['ايه رايك في الوظيفه دي', 'image'], ['السلام عليكم', 'image'], ['السيرة الذاتية بتاعتي', 'pdf']] as const) {
+      const upload = file(kind), f = shop(); let r = await run(at(), inbound(caption, kind, upload), f);
+      assert.equal(text(r), copy.OFFER_FILE_ASK + '\n' + copy.startPromptAr(OFFER), caption); assert.equal(r.handoff, null); assert.equal(r.state.owner, 'sanad'); assert.equal(r.state.stage, 'paywall');
+      assert.deepEqual(r.purgeFileIds, [upload.fileId]); assert.equal(r.state.payment, null); noAi(f);
+      for (const said of ['ده الايصال', 'صوره التحويل', 'ايصال', 'ايوه ده ايصال التحويل', 'تحويل']) {
+        const again = await run(r.state, inbound(said), f); assert.equal(text(again), copy.RECEIPT_AGAIN, said); assert.equal(again.handoff, null);
+        const receipt = await run(again.state, inbound('', 'image', file('image')), f); assert.equal(receipt.handoff?.reason, 'payment'); assert.equal(text(receipt), copy.PAYMENT_RECEIVED);
+      }
+      for (const said of ['cv', 'ده السي في بتاعي', 'دي وظيفه', 'اعلان وظيفة']) {
+        const later = await run(r.state, inbound(said), f); assert.equal(text(later), copy.OFFER_FILE_LATER + '\n' + copy.startPromptAr(OFFER), said); assert.equal(later.handoff, null); noAi(f);
+      }
+      r = await run(r.state, inbound('1'), f); assert.equal(r.state.payment?.plan, 'trial', 'the choice under it still works');
+    }
+    for (const caption of ['حولت', 'ده ايصال التحويل', 'حولت من محل', '250 جنيه']) {
+      const r = await run(at(), inbound(caption, 'image', file('image')), shop()); assert.equal(r.handoff?.reason, 'payment', caption); assert.equal(text(r), copy.PAYMENT_RECEIVED, caption);
+    }
+
+    // Privacy is a fixed text wherever it is asked, and «nobody may analyse it» is a no.
+    for (const said of ['بياناتي بتروح فين ومين بيشوفها', 'مين هيشوف بياناتي', 'هتعملوا ايه ببياناتي', 'يعني ايه سيرفرات خارجيه', 'هي بياناتي في امان؟', 'انتو بتحللوا ايه بالظبط']) {
+      const f = shop({ kind: 'answer', text: 'بياناتك مش بتتشارك مع حد.' }), offered = await run(at(), inbound(said), f);
+      assert.equal(text(offered), copy.PRIVACY_DETAILS + '\n\n' + copy.paywallMenuAr(OFFER), said); assert.equal(count(f, 'answerQuestion'), 0, said);
+      const asked = await run({ ...state('consent'), consent: null }, inbound(said), shop()); assert.equal(text(asked), copy.CONSENT_DETAILS, said); assert.equal(asked.state.stage, 'consent'); assert.equal(asked.consents.length, 0);
+    }
+    for (const said of ['مش عايز حد يحلل بياناتي', 'لا مش عايز حد يشوف بياناتي', 'مش موافق تحللوا بياناتي']) {
+      const no = await run({ ...state('consent'), consent: null }, inbound(said), shop());
+      assert.equal(no.state.stage, 'refused', said); assert.equal(no.consents[0]?.decision, 'refused'); assert.equal(no.state.consent, null); assert.equal(text(no), copy.CONSENT_REFUSED);
+      const listed = { ...state('job_search'), consent: null, processingNotice: { atMs: 1, inboundId: 'fixture', sentAtMs: 1, version: 'consent-v4' }, jobSearch: { field: { track: 'accounting' as const, roleId: null }, place: { governorate: 'cairo' as const, metro: null }, offeredFor: 'accounting' as const } } as FunnelState;
+      const search = await run(listed, inbound(said), shop()); assert.equal(text(search), copy.SEARCH_CONSENT_REFUSED, said); assert.equal(search.consents[0]?.decision, 'refused'); assert.equal(search.state.consent, null);
+    }
+
+    // No guarantee of being hired, said by the code.
+    for (const said of ['بتضمنولي شغل؟', 'في ضمان للتعيين؟', 'لو اشتركت هتضمنولي وظيفه', 'ايه الضمان اني هشتغل']) {
+      const f = shop({ kind: 'answer', text: 'لا يقال' }), r = await run(at(), inbound(said), f);
+      assert.equal(text(r), copy.hiringAnswerAr(OFFER) + '\n' + copy.startPromptAr(OFFER), said); assert.equal(count(f, 'answerQuestion'), 0); assert.equal(r.handoff, null);
+      assert.equal(text(await run(sent(), inbound(said), shop())), copy.hiringAnswerAr(OFFER) + '\n' + copy.RECEIPT_PROMPT, said);
+    }
+    assert.ok(copy.hiringAnswerAr(OFFER).includes('أقل من 7 وظايف')); assert.ok(!copy.hiringAnswerAr(null).includes('7'));
+
+    // After a receipt the staff hold the chat: «كمّل» starts the messages again and leaves the chat with them.
+    {
+      const receipt = await run(sent(), inbound('', 'image', file('image')), shop()); assert.equal(receipt.state.owner, 'human');
+      const stopped = await run(receipt.state, inbound('وقف'), shop()); assert.equal(text(stopped), copy.STOPPED); assert.equal(stopped.state.stage, 'stopped');
+      for (const said of ['كمّل', 'رجعولي الرسايل', 'لا انا اتلغبطت']) {
+        const back = await run(stopped.state, inbound(said), shop());
+        assert.equal(text(back), copy.BACK_WITH_STAFF, said); assert.equal(back.state.owner, 'human'); assert.equal(back.state.handoff?.reason, 'payment'); assert.equal(back.handoff, null);
+        assert.equal(back.state.stage, 'paywall'); assert.equal(back.state.stoppedAtMs, null); assert.ok(back.events.some(e => e.name === 'stop_lifted'));
+        assert.equal((await run(back.state, inbound('كمّل'), shop())).replies.length, 0, 'once');
+        assert.equal(text(await run(back.state, inbound('وقف'), shop())), copy.STOPPED, 'STOP works again');
+      }
+      for (const said of ['شكرا', 'فين الاشتراك', 'عايز اشترك', 'موافق', '1', 'متبعتوش تاني', 'مش عايز اكمل', 'وقف', 'ليه لسه بتبعتوا']) {
+        const quiet = await run(stopped.state, inbound(said), shop()); assert.equal(quiet.state.stage, 'stopped', said); assert.equal(quiet.replies.length, 0, said); assert.notEqual(quiet.state.stoppedAtMs, null);
+      }
+      const late = inbound('كمّل'); if (late.kind === 'inbound') late.message.atMs = stopped.state.stoppedAtMs!;
+      const stale = await step(stopped.state, late, shop().services); assert.equal(stale.state.stage, 'stopped'); assert.equal(stale.replies.length, 0);
+      const erased = await run(stopped.state, inbound('امسح بياناتي'), shop()); assert.equal(erased.state.stage, 'erased'); assert.equal(text(await run(erased.state, inbound('كمّل'), shop())), '', 'nothing to lift after an erasure');
+      // Handed over while already stopped: the staff can give the chat back to a live step.
+      const person = await run((await run(at(), inbound('وقف'), shop())).state, inbound('عايز اكلم حد'), shop()); assert.equal(person.state.stage, 'stopped');
+      const lifted = await run(person.state, inbound('كمّل'), shop()); assert.equal(text(lifted), copy.BACK_WITH_STAFF); assert.equal(lifted.state.handoff?.resumeStage, 'paywall');
+    }
+    console.log('✓ paid claims, unasked files, privacy, guarantees and «كمّل» beside the staff');
+  }
   // Configured payment stays with Sanad until a receipt/second payment claim; legacy handoffs remain intact.
   {
     const offer = 'سعر الاشتراك في سند:\n• سند محاسبين: 500 جنيه لمدة 30 يوم\n\nحوّل على وسيلة الدفع المحددة\n\nبعد ما تحوّل ابعت صورة التحويل هنا';
@@ -559,20 +672,22 @@ async function main(): Promise<void> {
     r = await run(r.state, inbound('اشترك'), f); assert.equal(r.state.payment?.screenshotAsked, true);
     r = await run(structuredClone(r.state), inbound('حوّلت'), f); assert.equal(r.handoff?.reason, 'payment'); assert.equal(r.handoff?.priority, 'high');
     assert.equal((await run(r.state, inbound('دفعت'), f)).replies.length, 0);
+    // A receipt is one we asked for (or one whose caption says so): the payment details went out first.
+    const waiting: FunnelState = { ...s, awaiting: null, payment: { awaitingReceipt: true, screenshotAsked: false } };
     for (const kind of ['image', 'pdf'] as const) {
       const f = fake({ paymentInstructions: offer }); const upload = file(kind, { pages: null });
-      const receipt = await run(s, inbound('', kind, upload), f);
+      const receipt = await run(waiting, inbound('', kind, upload), f);
       assert.equal(receipt.handoff?.reason, 'payment'); assert.equal(receipt.handoff?.priority, 'high');
       assert.equal(text(receipt), copy.PAYMENT_RECEIVED); assert.deepEqual(receipt.purgeFileIds, []); noAi(f);
       const captionStop = await run(s, inbound('وقف', kind, upload), f); assert.equal(captionStop.state.stage, 'stopped'); assert.equal(captionStop.handoff, null);
     }
     // Audit #15 (Dec 21): a greeting caption does not swallow the screenshot; a failed download never gets «استلمنا».
     for (const caption of ['السلام عليكم', 'صباح الخير']) {
-      const f = fake({ paymentInstructions: offer }); const greeted = await run(s, inbound(caption, 'image', file('image')), f);
+      const f = fake({ paymentInstructions: offer }); const greeted = await run(waiting, inbound(caption, 'image', file('image')), f);
       assert.equal(greeted.handoff?.reason, 'payment'); assert.equal(text(greeted), copy.PAYMENT_RECEIVED);
     }
     {
-      const missing = await run(s, inbound('', 'image', null), fake({ paymentInstructions: offer }));
+      const missing = await run(waiting, inbound('', 'image', null), fake({ paymentInstructions: offer }));
       assert.equal(missing.handoff?.reason, 'payment'); assert.equal(text(missing), copy.PAYMENT_MEDIA_MISSING);
     }
     assert.equal((await run(s, inbound('', 'file'), fake({ paymentInstructions: offer }))).handoff?.reason, 'paywall_media');
@@ -616,7 +731,7 @@ async function main(): Promise<void> {
     assert.equal(text(claimed), entitled ? copy.handoffLineAr('payment', true) : copy.PAYMENT_SCREENSHOT);
     assert.equal(claimed.state.payment?.awaitingReceipt ?? false, !entitled);
     for (const kind of ['image', 'pdf'] as const) {
-      const receipt = await run(s, inbound('', kind, file(kind)), f);
+      const receipt = await run(entitled ? s : claimed.state, inbound('', kind, file(kind)), f);
       assert.equal(receipt.handoff?.reason, entitled ? 'paywall_media' : 'payment');
       assert.equal(text(receipt), entitled ? copy.handoffLineAr('paywall_media', true) : copy.PAYMENT_RECEIVED);
     }
@@ -823,7 +938,8 @@ async function main(): Promise<void> {
     assert.equal(humanExpired.state.stage, 'active'); assert.equal(humanExpired.replies.length, 0);
     const returned = await run(humanExpired.state, { kind: 'returned_to_sanad', by: 'ops', atMs: ++clock }, f);
     assert.equal(returned.state.stage, 'paywall'); assert.equal(text(returned), copy.expiredNoticeAr(humanExpired.state.expiredAtMs!));
-    const media = await run(expired.state, inbound('', 'image', file('image')), f); assert.equal(media.handoff?.reason, 'paywall_media');
+    const media = await run(expired.state, inbound('', 'image', file('image')), f); assert.equal(media.handoff, null); assert.ok(text(media).startsWith(copy.OFFER_FILE_ASK));
+    const renews = await run(expired.state, inbound('حولت التجديد', 'image', file('image')), f); assert.equal(renews.handoff?.reason, 'paywall_media', 'no payment details are configured here');
     const payment = await run(expired.state, inbound('اشترك'), f); assert.equal(payment.handoff?.reason, 'subscribe');
     const intake = { ...expired.state, stage: 'awaiting_cv' as const };
     const free = fake(); await run(intake, inbound('محاسب خبرة خمس سنين في القاهرة وبشتغل على Excel وOdoo'), free);
@@ -1000,6 +1116,8 @@ async function main(): Promise<void> {
   // F7: short commercial requests precede every owned-stage dispatch, preserving human/STOP precedence.
   for (const stage of ['consent', 'awaiting_cv', 'collecting', 'card', 'editing', 'onboarding', 'active', 'paywall'] as const) {
     for (const [entry, reason] of [['اشترك', 'subscribe'], ['ازاي ادفع', 'payment'], ['دفعت', 'payment'], ['محدش رد', 'payment']] as const) {
+      // Before any payment «محدش رد» asks for an answer, not for the payment team.
+      if (entry === 'محدش رد' && !['onboarding', 'active'].includes(stage)) continue;
       const f = fake(); const s = state(stage); s.onboarding = { step: 'salary', retries: 0, answers: {} };
       let r = await run(s, inbound(entry), f);
       if (reason === 'subscribe' && ['consent', 'awaiting_cv', 'card'].includes(stage)) {
@@ -1626,7 +1744,7 @@ async function main(): Promise<void> {
   }
   {
     const upload = file('image'); const f = fake();
-    const r = await run(state('paywall'), inbound('', 'image', upload), f);
+    const r = await run({ ...state('paywall'), payment: { awaitingReceipt: true, screenshotAsked: false } }, inbound('', 'image', upload), f);
     assert.ok(r.handoff); assert.deepEqual(r.state.cvParts, []); assert.deepEqual(r.purgeFileIds, []); noAi(f);
     const s = state('active'); s.owner = 'human';
     const human = await run(s, inbound('', 'pdf', file('pdf')), fake());
@@ -2013,7 +2131,8 @@ async function main(): Promise<void> {
   }
   for (const kind of ['image', 'pdf', 'file'] as const) {
     const f = fake(); const r = await run(paywall!, inbound('', kind, file(kind === 'file' ? 'pdf' : kind)), f);
-    assert.equal(r.handoff?.reason, 'paywall_media'); noAi(f);
+    assert.equal(r.handoff?.reason, kind === 'file' ? 'paywall_media' : undefined); noAi(f);
+    if (kind !== 'file') assert.equal(text(r), copy.OFFER_FILE_ASK + '\n' + copy.START_PROMPT);
   }
   console.log('✓ canned paywall routing, contextual pitch replies and zero AI processing');
 
