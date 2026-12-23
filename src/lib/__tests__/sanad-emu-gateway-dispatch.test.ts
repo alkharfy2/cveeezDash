@@ -297,9 +297,9 @@ async function main() {
     assert.equal(data.mirrorPending, undefined, 'a mirrored entry leaves the bounded mirror-retry query');
     await item.run(); assert.equal(mirrors.length, mirrorBefore + 1); assert.equal(sendCount, before + 1);
     {
-      const { ASK_REASON, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, ROUTING_QUESTION, SUBSCRIBE_PROMPT, startPromptAr } = await import('../sanad/funnel/copy');
+      const { ASK_REASON, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, JOB_SEARCH_HELP, ROUTING_QUESTION, SUBSCRIBE_PROMPT, startPromptAr } = await import('../sanad/funnel/copy');
       const offer = { trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: null }, month: { durationAr: 'شهر', priceEgp: 900 } };
-      for (const prompt of [ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, '٢٥٠ جنيه\n' + SUBSCRIBE_PROMPT, ASK_REASON, 'السعر\n' + startPromptAr(offer)]) {
+      for (const prompt of [ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, '٢٥٠ جنيه\n' + SUBSCRIBE_PROMPT, ASK_REASON, 'السعر\n' + startPromptAr(offer), JOB_SEARCH_HELP]) {
         const burst = await seed({ text: prompt });
         const duplicate = await second(burst, { text: prompt });
         const priorClaims = claimCount;
@@ -308,6 +308,9 @@ async function main() {
         assert.equal((await duplicate.get()).data()!.reason, 'duplicate_prompt');
         assert.equal(claimCount, priorClaims + 1);
       }
+      // The same list again for a message written after they saw it: a repeated answer is better than none.
+      const seen = await seed({ text: JOB_SEARCH_HELP }), asked = await second(seen, { text: JOB_SEARCH_HELP, triggerAtMs: clock + 1 });
+      await seen.run(); assert.equal((await asked.get()).data()!.status, 'sent');
       const stale = await seed({ capRecovery: { atMs: clock, stage: 'routing' }, text: ROUTING_QUESTION }, { stage: 'routing' });
       await stale.gateway.update({ lastMessageDirection: 'outbound', messageCount: 2 });
       await stale.run(); assert.equal((await stale.data()).reason, 'recovery_stale');

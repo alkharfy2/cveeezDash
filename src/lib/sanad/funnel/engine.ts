@@ -25,7 +25,7 @@ import {
   type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type JobSearch, type QuestionDispatch, type StepResult,
 } from './types';
 
-import { consentNoticeVersion, lastSeenAt, noticeCovers, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
+import { consentNoticeVersion, lastSeenAt, methodsVersion, noticeCovers, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
 
 export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean }): FunnelState {
   return {
@@ -120,7 +120,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // A bare digit answers the fields menu only once a menu was delivered.
       if (s.stage === 'job_search' && r.text.includes(copy.JOB_FIELDS_MENU)) s.jobSearch = { ...s.jobSearch, menu: resent(s.jobSearch?.menu) };
       if (s.stage === 'paywall' && copy.isOfferQuestion(r.text)) s.offerQuestion = resent(s.offerQuestion);
-      if (s.payment && r.text === methodsText) s.payment.menu = resent(s.payment.menu);
+      if (s.payment && r.text === methodsText) s.payment.menu = { ...resent(s.payment.menu), version: methodsVersion(r.text) };
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = resent(s.cardQuestion);
       if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
         s.onboarding.question = question;
@@ -177,6 +177,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       case 'erased': return copy.ERASED;
     }
   }
+  /** The first question is short and open; whoever did not answer it gets the numbered list, never the same words (the second copy is dropped
+   * as a duplicate within a minute, and they would hear nothing). */
+  const askAgain = (): string => { const ask = stagePrompt(); return ask === copy.ASK_JOB_SEARCH ? copy.JOB_SEARCH_HELP : ask; };
   /** A lone city on the card («المنوفيه») is the missing detail, not a menu word. */
   const cityAlone = (text: string): boolean => !normalizeLoose(text).trim().includes(' ') && !!searchChoices(text).place;
   function showCard(prefix = ''): void {
@@ -371,14 +374,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (answer === 'yes') {
       s.unknownCount = 0;
       // «موافق» under the talent-network referral accepts that offer.
-      if (!offered) reply(js.outside && !js.field ? copy.talentReferralAr('cv') : stagePrompt());
+      if (!offered) reply(js.outside && !js.field ? copy.talentReferralAr('cv') : askAgain());
       else if (processingReplyIsCurrent()) await grantProcessing(text);
       else toConsent();
       return;
     }
     if (answer === 'no') {
       s.unknownCount = 0;
-      if (!offered) { reply(stagePrompt()); return; }
+      if (!offered) { reply(askAgain()); return; }
       s.cvDraft = null;
       if (processingReplyIsCurrent()) {
         result.consents.push({ kind: 'processing', version: processingVersion(), decision: 'refused', reply: value.slice(0, 40), inboundId: inboundId!, atMs: now });
@@ -425,8 +428,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!choices.field && !choices.place && !anyField && !fromHome && !onSite && !choices.excluded && !choices.arabicOnly && !choices.languages && !beginner) {
       if (js.retry && searchQuery(js)) { s.unknownCount = 0; await runSearch(); return; }
       if (entering) { reply(hello + stagePrompt()); return; }
-      // The first question is short and open; whoever did not answer it gets the numbered list, not the same words.
-      const ask = stagePrompt(), next = offered ? copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE : ask === copy.ASK_JOB_SEARCH ? copy.JOB_SEARCH_HELP : ask;
+      const next = offered ? copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE : askAgain();
       if (!jobPost && asksWhatIsAvailable(text)) { s.unknownCount = 0; reply(offered ? copy.SAME_SEARCH + '\n\n' + copy.CONSENT_NOTICE : next); return; }
       // Age, years or a salary wish is an answer to a later question, not a misunderstanding.
       if (detail) { s.unknownCount = 0; reply(offered ? copy.DETAIL_NOTED + '\n\n' + copy.CONSENT_NOTICE : next); return; }
@@ -1597,7 +1599,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (s.stage === 'paywall' && !entitled() && (!s.payment?.awaitingReceipt || namesFieldAndPlace(text)) && shortCommand && s.profile?.track
       && (grammar.routingIntent(text) === 'job' || saysSearch(text) || grammar.homeJob(text)) && !grammar.paywallIntent(text) && !grammar.trustQuestion(text)) {
-      const { place, field, abroad } = searchChoices(text);
+      const { place, field, abroad, languages, arabicOnly } = searchChoices(text);
       if (abroad) { s.awaiting = null; return say(copy.LOCAL_ONLY); }
       const own = s.profile.governorate || s.profile.metro ? { governorate: s.profile.governorate, metro: s.profile.metro } : null;
       const remoteOnly = grammar.homeJob(text), where = place ?? s.jobSearch?.place ?? (remoteOnly ? { governorate: null, metro: null } : field ? own : null);
@@ -1607,7 +1609,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (where && !sameSearch) {
         s.awaiting = null;
         const target = field ?? { track: s.profile.track, roleId: s.profile.roleIds[0] ?? null };
-        const items = await service('suggestJobs', () => services.suggestJobs?.({ field: target, place: where, remoteOnly }, toMatchProfile(s, 'search')) ?? null, null);
+        const items = await service('suggestJobs', () => services.suggestJobs?.({ field: target, place: where, remoteOnly, ...(languages ? { languages } : {}), ...(arabicOnly ? { arabicOnly } : {}) }, toMatchProfile(s, 'search')) ?? null, null);
         const listed = copy.jobSuggestionsAr(items, { remoteOnly, afterPreview: true });
         const found = !(items && !items.length);
         remember(text, listed, found);
@@ -1620,8 +1622,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (s.stage === 'new') { go('routing'); event('started'); event('routing_asked'); }
       if (s.stage === 'active') s.activeHelpAtMs = now;
       // The full consent notice is already right above: only its two choices again.
-      const own = s.stage === 'job_search' && s.jobSearch?.offeredFor && processingReplyIsCurrent() ? copy.CONSENT_REASK : stagePrompt();
-      const prompt = !line && own === copy.ASK_JOB_SEARCH ? copy.JOB_SEARCH_HELP : own;
+      const prompt = s.stage === 'job_search' && s.jobSearch?.offeredFor && processingReplyIsCurrent() ? copy.CONSENT_REASK : line ? stagePrompt() : askAgain();
       return say([line, prompt].filter(Boolean).join(s.stage === 'job_search' ? '\n\n' : '\n'));
     };
     if (grammar.trustQuestion(text)) return s.stage === 'paywall' && await answerByAi(text) || contextual(copy.TRUST_ANSWER);

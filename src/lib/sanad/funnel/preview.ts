@@ -82,15 +82,17 @@ const KINDRED_ROLES: ReadonlySet<string> = new Set(['accounting', 'sales', 'cust
 /** A local directory lookup, separate from the one-per-number CV preview and its contact. */
 export async function suggestJobs(db: Firestore, convId: string, nowMs: number, query: JobSearch, who?: SanadMatchProfile | null): Promise<JobSuggestion[]> {
   const includeSynthetic = await allowSynthetic(db, convId);
-  const [{ jobs: open }, holidays, policy] = await Promise.all([loadRecentMatchJobs(db, nowMs, { includeSynthetic }), readSanadHolidays(db), who ? loadMatchPolicy(db) : null]);
+  const [{ jobs }, holidays, policy] = await Promise.all([loadRecentMatchJobs(db, nowMs, { includeSynthetic }), readSanadHolidays(db), who ? loadMatchPolicy(db) : null]);
   // After the card a search knows the person: what the free matches leave out (a junior post for 15 years of work, the other gender,
   // residents of another city) must not come back when they ask again.
-  const jobs = !who || !policy ? open : open.filter(job => !evaluateRequirements(who, job, { nowMs, policy, holidays }).checks
-    .some(check => check.status === 'fail' && ['seniority', 'gender', 'residency'].includes(check.id)));
+  const suits = (job: SanadMatchJob): boolean => !who || !policy || !evaluateRequirements(who, job, { nowMs, policy, holidays }).checks
+    .some(check => check.status === 'fail' && ['seniority', 'gender', 'residency'].includes(check.id));
+  const languages = [...new Set([...query.languages ?? [], ...(who?.skills ?? []).filter(skill => skill.startsWith('lang_'))])];
+  if (languages.length) query = { ...query, languages };
   const junior = (job: SanadMatchJob) => Number((who?.years ?? 0) >= 5 && isJuniorTitle(job.title, job.requirements?.minYears));
   const search = async (wanted: JobSearch): Promise<JobSuggestion[]> => {
     // A few spares: a job hidden by its safety evidence must not shorten the list or empty it.
-    const top = nearbyJobs(wanted, jobs, nowMs, holidays).sort((a, b) => junior(a) - junior(b)).slice(0, FUNNEL_LIMITS.previewItems * 2);
+    const top = nearbyJobs(wanted, jobs, nowMs, holidays).filter(suits).sort((a, b) => junior(a) - junior(b)).slice(0, FUNNEL_LIMITS.previewItems * 2);
     const results = await Promise.all(top.map(async job => {
       const proof = await previewEvidence(db, job.vacancyId, includeSynthetic);
       if (!proof) return null;

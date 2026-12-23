@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { gapKey } from '../cv/gaps';
 import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, isOfferQuestion, JOB_FIELDS_MENU } from './copy';
 import { CONSENT_NOTICE_VERSION, type FunnelState, type InboundMessage, type QuestionDispatch } from './types';
@@ -17,9 +18,12 @@ export function resentQuestion<Q extends QuestionDispatch>(question: Q, delivere
     priorRefs: [...new Set([...(question.priorRefs ?? []), ...(delivered?.priorRefs ?? []), ...(delivered?.messageRef ? [delivered.messageRef] : [])])].slice(-5) };
 }
 
+/** The payment methods close with the owner's own text; the headline above it changes with the plan. Only a hash is kept: it names wallets. */
+export const methodsVersion = (text: string): string => createHash('sha256').update(text.trimEnd().slice(-80)).digest('hex').slice(0, 12);
 /** The same notice or menu, word for word: whichever copy arrived first asked the question. */
 function asksTheSame(path: string, version: string | undefined, text: string): boolean {
   return path === 'state.processingNotice' ? noticeCovers(consentNoticeVersion(text), version)
+    : path === 'state.payment.menu' ? version !== undefined && methodsVersion(text) === version
     : path === 'state.offerQuestion' ? isOfferQuestion(text) : path === 'state.jobSearch.menu' && text.includes(JOB_FIELDS_MENU);
 }
 

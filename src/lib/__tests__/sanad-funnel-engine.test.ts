@@ -507,6 +507,14 @@ async function main(): Promise<void> {
       // A no while the methods are out ends the wait, and thanks after it is no reason to ask for a receipt.
       const left = await run(paying, inbound('هفكر'), shop()); assert.equal(text(left), copy.ASK_REASON);
       const bye = await run(left.state, inbound('شكرا'), shop()); assert.equal(text(bye), copy.PAYWALL_COURTESY); assert.equal(bye.state.payment?.awaitingReceipt, false);
+      { // Codex review 6. Two copies of the methods queued back to back: the first one delivered already owns «2».
+        const one = await step(at(), inbound('1'), shop().services), two = await step(one.state, inbound('أحول فين'), shop().services); assert.equal(two.state.payment?.menu?.sentAtMs, undefined);
+        const sent = (one.replies[0] as { text: string }).text, proof = questionDispatchPatch(two.state, 'elsewhere', 0, clock + 5, 'ref', sent)['state.payment.menu']; assert.equal(proof?.firstSentAtMs, clock + 5);
+        clock += 10_000; const picked = await run({ ...two.state, payment: { ...two.state.payment!, menu: proof } }, inbound('2'), shop()); assert.equal(text(picked), copy.METHOD_NOTED); assert.equal(picked.state.payment?.plan, 'trial');
+        assert.ok(!JSON.stringify(two.state).includes('طريقة الدفع'), 'the wallets are not copied into the state');
+      }
+      for (const [said, sum] of [['حوّلت 900 جنيه، رقم العملية 1234', 900], ['حوّلت 900.00 جنيه', 900], ['حولت ٢٥٠ج', 250], ['تم التحويل 250 رقم العملية: 55512', 250], ['حولت 250 و 900', null], ['رقم العملية 1234', null], ['حولت 900', 900]] as const) assert.equal(grammar.claimedAmount(said), sum, said);
+      { const g = shop(); await run(at({ profileConfirmedAtMs: clock }), inbound('عايز خدمة عملاء ألماني في القاهرة'), g); assert.deepEqual((g.calls.find(c => c.name === 'suggestJobs')!.args[0] as { languages?: string[] }).languages, ['lang_german']); }
       // Complaints and fears that name a field or a city are not searches.
       for (const said of ['وظايف المبيعات دي بعيدة عن القاهرة', 'الوظايف دي مش مناسبة ليا', 'شغل مبيعات في القاهرة ده نصب؟']) { const g = shop(); await run(at(), inbound(said), g); assert.equal(count(g, 'suggestJobs'), 0, said); }
       for (const said of ['عايز شغل مبيعات مش بعيد عن القاهرة', 'شوفلي مبيعات في طنطا']) { const g = shop(); await run(at({ profileConfirmedAtMs: clock }), inbound(said), g); assert.equal(count(g, 'suggestJobs'), 1, said);
@@ -1231,7 +1239,7 @@ async function main(): Promise<void> {
     assert.equal(text(opening), copy.HELLO + '\n' + copy.ASK_JOB_SEARCH);
     // The open question comes once; an answer that names neither field nor city gets the numbered list, a city gets the field list.
     assert.ok(!copy.ASK_JOB_SEARCH.includes('1️⃣') && copy.ASK_JOB_SEARCH.length < 110);
-    for (const vague of ['شغل', 'عمري ٣٩', 'ايه وظائف المتاحة', 'خدمات']) assert.equal(text(await run(opening.state, inbound(vague), f)), copy.JOB_SEARCH_HELP, vague);
+    for (const vague of ['شغل', 'عمري ٣٩', 'ايه وظائف المتاحة', 'خدمات', '1', '2', 'موافق', 'تمام']) assert.equal(text(await run(opening.state, inbound(vague), f)), copy.JOB_SEARCH_HELP, vague);
     assert.ok(text(await run(opening.state, inbound('القاهرة'), f)).startsWith(copy.ASK_JOB_FIELD)); assert.ok(text(await run(opening.state, inbound('السلام عليكم'), f)).endsWith(copy.ASK_JOB_SEARCH));
     assert.deepEqual(opening.events.map(e => e.name), ['started', 'routed_job']);
     assert.equal(opening.state.processingNotice, undefined);

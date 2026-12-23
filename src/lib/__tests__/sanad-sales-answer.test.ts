@@ -70,6 +70,13 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   for (const right of ['لو وصلك أقل من سبع وظايف، هنزودك أسبوع مجانًا.', 'لو وصلك أقل من 7 وظايف مناسبة، بنمدّلك أسبوع تاني مجانًا.', 'شهر كامل بـ900 جنيه، والتجربة أسبوع بـ250 جنيه.',
     'الشهر بـ900 جنيه والتجربة بـ250 جنيه.', 'هتاخد CV جاهز وتراجعه بنفسك قبل ما يتبعت.', 'أسبوع تجربة بـ250 جنيه أقل من سعر الشهر.'])
     assert.equal(safeAnswer(right, input), right, right);
+  // Codex review 6: the same sentences with one more word, a comma or a dual.
+  for (const wrong of ['تقدر تبدأ شهر كامل معانا كتجربة بـ250 جنيه.', 'تقدر تبدأ شهر كامل معانا، كتجربة بـ250 جنيه.', 'لو ملقتش شغل هتاخد المبلغ، متقلقش.', 'لو وصلك أقل من وظيفتين، هنمدّلك شهرين مجانًا.',
+    'لو وصلك أقل من وظيفتين هنمدّلك أسبوع مجانًا.', 'لو وصلك أقل من 30 وظيفة هنمدّلك أسبوع مجانًا.', 'لو الوظايف قليلة هنمدّلك شهرين مجانًا.', 'لو مش عاجبك، الفلوس بترجع، متقلقش.'])
+    assert.equal(safeAnswer(wrong, input), null, wrong);
+  for (const right of ['هتاخد مقابل الفلوس بحث يومي وتجهيز للـCV.', 'سعر الأسبوع أقل من تمن الشهر.', 'الشهر كتير عليك دلوقتي؟ التجربة بـ250 جنيه وبعدها تقرر.', 'بدل ما تدفع تمن شهر كامل، التجربة بـ250 جنيه.',
+    'لو الوظايف المناسبة كانت قليلة، بنمدّلك أسبوع تاني مجانًا.', 'الترشيحات بتفضل معاك تقدر ترجعلها، والاشتراك اختياري.'])
+    assert.equal(safeAnswer(right, input), right, right);
   // Their own age and years may be said back; a sum they offer may not. Doing it alone is free.
   assert.equal(safeAnswer('خبرتك 21 سنة هتتكتب في الـCV زي ما هي.', { ...input, question: 'وانا بعد 21 سنه اشتغل junior' }), 'خبرتك 21 سنة هتتكتب في الـCV زي ما هي.');
   assert.equal(safeAnswer('تمام، 150 مناسبة.', { ...input, question: 'خليها 150' }), null);

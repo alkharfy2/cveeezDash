@@ -325,7 +325,7 @@ export interface FunnelState {
   activeHelpAtMs: number | null;
   gmailConnectLinkAtMs: number | null;
   /** `plan` = the offer they picked, when they said which. `menu` = the payment methods, a numbered list of its own once it was delivered. */
-  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month'; menu?: QuestionDispatch } | null;
+  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month'; menu?: QuestionDispatch & { version?: string } } | null;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
   awaiting: 'pitch' | 'reason' | null;
   pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;

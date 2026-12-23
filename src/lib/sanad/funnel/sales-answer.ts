@@ -132,7 +132,7 @@ const DOMAIN = /[a-z0-9][a-z0-9-]*\.[a-z]{2,}|[\p{L}\d-]+\.(?:مصر|موقع|ش
 // Money terms only the team decides, false hurry and success stories: the code or nobody says them.
 const RETURNS = String.raw`[وف]?(?:ه|هي|هت|هن|بي|بن|بت|ن|ي|ت)ت?(?:رجع\S*|رد(?:ل\S+|وا|وها|ها|ه)?)`, PAID = String.raw`[وف]?(?:ال|ب)?(?:فلوس|مبلغ|تمن|قيمه|حقك|جنيه|اشتراك)\S*`;
 const GETS = String.raw`[وف]?(?:هت|بت|ت)ت?(?:اخد|ستلم|وصل)\S*`, THEIR_MONEY = String.raw`(?:(?:ال)?فلوسك\S*|(?:ال)?(?:فلوس|مبلغ))`;
-const MONEY_BACK = new RegExp(String.raw`(?:^| )(?:${RETURNS} (?:\S+ ){0,2}${PAID}|${PAID} (?:\S+ ){0,2}${RETURNS}|${GETS} (?:\S+ ){0,1}${THEIR_MONEY}|[وف]?${THEIR_MONEY} (?:\S+ ){0,2}${GETS})(?= |$)`, 'u');
+const MONEY_BACK = new RegExp(String.raw`(?:^| )(?:${RETURNS} (?:[^\s،]+ ){0,2}${PAID}|${PAID} (?:[^\s،]+ ){0,2}${RETURNS}|${GETS} (?:(?!مقابل|بدل|قصاد|،)\S+ ){0,1}${THEIR_MONEY}|[وف]?${THEIR_MONEY} (?:[^\s،]+ ){0,2}${GETS})(?= |$)`, 'u');
 const NOT_OURS = new RegExp(['خصم', 'خصوم', 'تخفيض', 'تقسيط', 'قسط', 'سترد', 'استرداد', 'استرجاع', '(?:قلل|نزل|خفض|نقص|رخص|ظبط)\\S* (?:\\S+ ){0,2}(?:ال)?(?:سعر|مبلغ|تمن)', 'سعر (?:اقل|خاص|مميز|مخصوص|احسن)', 'رجوع (?:ال)?(?:فلوس|مبلغ)', 'نص (?:ال)?(?:مبلغ|تمن|فلوس)', 'دفعتين', 'جزء من (?:ال)?(?:مبلغ|فلوس|تمن)',
   'اخر فرصه', '(?:اماكن|عرض|فتره) (?:\\S+ )?محدود', 'عرض (?:\\S+ ){0,3}(?:لحد|ينتهي|هينتهي|هيخلص)', '(?:الاف|مئات|عشرات) (?:من )?(?:ال)?(?:عملا|ناس|شباب|متقدم|شرك)',
   '(?:عملا|ناس) كتير (?:اشتغل|اتوظف|لقي)', 'شرك(?:ه|تنا) (?:\\S+ ){0,2}(?:مسجل|مرخص|معتمد|رسمي|موثوق)', 'سجل تجاري', 'ترخيص'].join('|'), 'u');
@@ -146,21 +146,26 @@ const PAID_THING = /(?:^| )[وف]?(?:ال)?(?:اشتراك|خدمه|متابعه
 /** «لو أقل من 7، بنمدّه أسبوع مجانًا»: the one free thing inside the subscription. */
 const EXTRA_WEEK = /(?:[وف]?(?:بن|هن|بيت|هيت|ن|ه)مد\S* (?:\S+ ){0,4}?|(?:ال)?اسبوع (?:كمان|زياده|اضافي|تاني) (?:\S+ )?|[وف]?(?:بن|هن|ن|ه)زود\S* (?:\S+ ){0,3}?)(?:مجان|ببلاش)\S*/gu;
 /** Its only condition: too few suitable jobs. «لو ملقتش شغل» would be insurance against unemployment. */
-const TOO_FEW = /اقل (?:من|عن) |(?:وظايف|ترشيحات|فرص)\S* (?:\S+ ){0,2}(?:قليل|اقل)/u;
-const WORD_NUMBERS: readonly [RegExp, string][] = [[/^(?:تلات|ثلاث)/u, '3'], [/^(?:اربع)/u, '4'], [/^خمس(?!ين)/u, '5'], [/^(?:ست|سته)$/u, '6'], [/^سبع(?!ين)/u, '7'],
+const FEW = /(?:وظايف|ترشيحات|فرص)\S* (?:\S+ ){0,2}(?:قليل|اقل(?! (?:من|عن)))/u, JOBS = /^(?:ال)?(?:وظايف|وظيف|وظائف|فرص|ترشيح|اعلان)/u;
+const WORD_NUMBERS: readonly [RegExp, string][] = [[/^(?:تلات|ثلاث)/u, '3'], [/^اربع/u, '4'], [/^خمس(?!ين)/u, '5'], [/^سته?$/u, '6'], [/^سبع(?!ين)/u, '7'],
   [/^(?:تمن|تمان|ثمان)(?!ين)/u, '8'], [/^تسع(?!ين)/u, '9'], [/^عشر(?!ين)/u, '10'], [/^(?:حداشر|اتناشر|عشرين|تلاتين|خمسين|ميه|مئه)$/u, 'many']];
-const ANOTHER_LENGTH = /(?:^| )\S{0,3}(?:شهر|شهور|سنه|سنتين|يوم|يومين|ايام|اسبوعين|اسابيع)(?= |$)/u;
-/** «أقل من خمس وظايف» when the owner's guarantee says seven. */
-function wrongThreshold(sentence: string, facts: readonly string[]): boolean {
+const ANOTHER_LENGTH = /(?:^| )\S{0,3}(?:شهر|شهرين|شهور|سنه|سنتين|سنين|يوم|يومين|ايام|اسبوعين|اسابيع)(?= |$)/u;
+/** What a sentence says about too few jobs: the owner's own number (or none), another number, or nothing. */
+function threshold(sentence: string, facts: readonly string[]): 'own' | 'wrong' | null {
   const own = facts.map(fold).flatMap(fact => [...fact.matchAll(/اقل من (\d+)/gu)].map(([, n]) => n));
-  return [...sentence.matchAll(/اقل (?:من|عن) (\S+)/gu)].some(([, word]) => {
-    const n = /^\d+$/u.exec(word)?.[0] ?? WORD_NUMBERS.find(([re]) => re.test(word))?.[1];
-    return n !== undefined && !own.includes(n);
-  });
+  let said: 'own' | null = own.length && FEW.test(sentence) ? 'own' : null;
+  for (const [, word, next = ''] of sentence.matchAll(/اقل (?:من|عن) (\S+)(?: (\S+))?/gu)) {
+    // «أقل من وظيفتين» counts in the word itself; «أقل من تمن الشهر» is a price, «أقل من 250 جنيه» too.
+    const n = /^\d+$/u.test(word) ? /^(?:جنيه|ج)/u.test(next) ? null : word : JOBS.test(next) ? WORD_NUMBERS.find(([re]) => re.test(word))?.[1] ?? null : JOBS.test(word) ? '1' : null;
+    if (n === null) continue;
+    if (!own.includes(n)) return 'wrong';
+    said = 'own';
+  }
+  return said;
 }
 
 const UNIT = /^(?:يوم|ايام|وظايف|وظيف|وظائف|سنين|سنه|فرص|ترشيح|مناسب|ساع|شهور|اسابيع|صفح|صور)/u, MONEY = /(\S+) ?(?:جنيه|جنيها|ج\.م|egp)/giu;
-const WEEK = String.raw`(?:7 ايام|\S{0,3}اسبوع\S*|(?:(?=و)|(?<!(?:شهر|30 يوم|سنه) (?:(?!و|او )[^\s\d]+ )?))\S{0,3}تجربه)`, MONTH = String.raw`(?:30 يوم|\S{0,3}شهر\S*)`, OTHER = String.raw`(?:(?!(?:7|30) )\d+ (?:يوم|ايام)|\S{0,3}(?:سنه|سنوي)\S*)`;
+const WEEK = String.raw`(?:7 ايام|\S{0,3}اسبوع\S*|(?:(?=و)|(?<!(?:شهر|30 يوم|سنه) (?:(?!و|او |،)[^\s\d]+ ){0,3}))(?!ك)\S{0,3}تجربه)`, MONTH = String.raw`(?:30 يوم|\S{0,3}شهر\S*)`, OTHER = String.raw`(?:(?!(?:7|30) )\d+ (?:يوم|ايام)|\S{0,3}(?:سنه|سنوي)\S*)`;
 /** «الأسبوع بـ900», «250 في الشهر», «جرّب 30 يوم بـ250»: every number is known and the price is still wrong. The phrases that name a price with its own
  * period are taken out first; what is left may not put a price beside another period. */
 function misprices(sentence: string, facts: readonly string[]): boolean {
@@ -172,7 +177,8 @@ function misprices(sentence: string, facts: readonly string[]): boolean {
   if ([...sentence.matchAll(MONEY)].some(([, word]) => !/^(?:كام|اي|كل)$/u.test(word) && !week.has(/\d+$/u.exec(word)?.[0] ?? '') && !month.has(/\d+$/u.exec(word)?.[0] ?? ''))) return true;
   const tokens = tokensOf(sentence);
   if (tokens.some((token, at) => /^[وف]?ب\d+$/u.test(token) && !UNIT.test(tokens[at + 1] ?? '') && ![...week, ...month].includes(/\d+/u.exec(token)![0]))) return true;
-  let rest = ` ${tokens.join(' ')} `.replace(new RegExp(String.raw` (?:مش|مفيش|ولا) (?:كل |في )?(?:${WEEK}|${MONTH})(?= )`, 'gu'), ' ');
+  // A comma ends what a duration says: «الشهر كتير عليك، التجربة بـ250».
+  let rest = ` ${sentence.replace(/[،,؛;:]/gu, ' ، ').split(/[^\p{L}\p{N}،]+/u).filter(Boolean).join(' ')} `.replace(new RegExp(String.raw` (?:مش|مفيش|ولا) (?:كل |في )?(?:${WEEK}|${MONTH})(?= )`, 'gu'), ' ');
   const between = String.raw`(?: (?!ل?كل |${WEEK} |${MONTH} |${OTHER} )[^\s\d]+){0,3}`;
   for (const [prices, own] of [[week, WEEK], [month, MONTH]] as const) for (const price of prices) {
     rest = rest.replace(new RegExp(String.raw` ${own}${between} \p{L}{0,4}${price}(?: جنيه)?(?= )`, 'gu'), ' ')
@@ -205,11 +211,13 @@ export function safeAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' | 
   for (const sentence of fold(checked).split(/[.!؟?\n]/u)) {
     // The payment method is the code's own message; an employer called «فودافون» is only a name.
     if ((sentence.match(WALLET) ?? []).some(name => PAYING.test(sentence) || !jobs.includes(name.toLowerCase()))) return null;
-    if (MONEY_BACK.test(sentence.replace(THEIR_CALL, ' ')) || NOT_OURS.test(sentence) || misprices(sentence, input.facts) || wrongThreshold(sentence, input.facts)) return null;
+    // The comma stays a word of its own: it ends a thought, and «هتاخد المبلغ، متقلقش» still says the money comes back.
+    const few = threshold(sentence, input.facts), spoken = sentence.replace(/[«»"“”()]/gu, ' ').replace(/[،,؛;:]/gu, ' ، ').replace(/\s+/gu, ' ').trim();
+    if (MONEY_BACK.test(spoken.replace(THEIR_CALL, ' ')) || NOT_OURS.test(spoken) || misprices(sentence, input.facts) || few === 'wrong') return null;
     for (const clause of sentence.replace(FRAUD, ' ').split(/[،,؛;:]| (?:بس|لكن) /u)) {
       const tokens = tokensOf(clause);
       if (promises(tokens)) return null;
-      const free = weekExtra && TOO_FEW.test(sentence) && !ANOTHER_LENGTH.test(clause) ? clause.replace(EXTRA_WEEK, ' ') : clause, words = tokensOf(free);
+      const free = weekExtra && few === 'own' && !ANOTHER_LENGTH.test(clause) ? clause.replace(EXTRA_WEEK, ' ') : clause, words = tokensOf(free);
       if (words.some((token, at) => FREE.test(token) && !negated(words, at)) && (!REALLY_FREE.test(free) || PAID_THING.test(free))) return null;
       if (/(?:^| )7(?: |$)/u.test(clause) && /كل يوم|يوميا|في اليوم/u.test(clause)) return null;
     }

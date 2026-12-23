@@ -696,8 +696,12 @@ export function planChoice(text: string, prices: { trial: number; month: number 
 }
 /** The sum in «حولت 900 جنيه». A phone or a reference number is no sum. */
 export const claimedAmount = (text: string): number | null => {
-  const sums = (normalizeDigits(text).match(/(?<!\d)\d{2,5}(?!\d)/gu) ?? []).map(Number);
-  return sums.length === 1 ? sums[0] : null;
+  const value = normalizeDigits(text).replace(/(?<!\d)(\d{2,5})[.,٫]0{1,2}(?!\d)/gu, '$1');
+  const one = (found: string[]): number | null => { const sums = new Set(found.map(Number)); return sums.size === 1 ? [...sums][0] : null; };
+  const priced = [...value.matchAll(/(?<!\d)(\d{2,5}) ?(?:جنيه|جنية|ج(?!\p{L})|egp|le(?!\p{L}))/giu)].map(([, n]) => n);
+  if (priced.length) return one(priced);
+  // «رقم العملية 1234» names the transfer, not its sum.
+  return one(value.replace(/(?:رقم|كود|مرجع|العملي[ةه]|عملي[ةه]|ref\S*|id)[\s:#-]*(?:(?:ال)?(?:عملي[ةه]|مرجع|تحويل|معامل[ةه])[\s:#-]*)?\d+/giu, ' ').match(/(?<!\d)\d{2,5}(?!\d)/gu) ?? []);
 };
 const methodWords = new Set(list('انا · عايز · عاوز · عايزه · هدفع · ادفع · هحول · احول · حول · في · علي · من · عن · طريق · ب · تمام · ماشي · خلاص · رقم · ده · دي · فودافون · كاش · انستاباي · انستا · باي · instapay · insta · pay · فيزا · visa · ماستر · كارد · بنك · بنكي · تحويل · حساب · محفظه'));
 const methodName = /^(?:ب|ال)?(?:فودافون|كاش|انستاباي|انستا|instapay|insta|فيزا|visa|ماستر|بنكي|بنك|محفظه)$/u;

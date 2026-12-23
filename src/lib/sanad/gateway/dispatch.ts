@@ -1,7 +1,7 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { questionDispatchPatch } from '../funnel/question-dispatch';
 import { planListSent } from '../plans/store';
-import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, isSearchPrompt } from '../funnel/copy';
+import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, isSearchHelp, isSearchPrompt } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 import { gatewayErasureActive } from './ownership';
@@ -326,6 +326,9 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               && (burstPrompts.has(entry.text) || isSearchPrompt(entry.text) || isOfferQuestion(entry.text) || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
               && conversation?.sanad?.lastConfirmedHash === textHash(entry.text)
               && deps.now() - conversation.sanad.lastConfirmedAtMs < 60_000) reason = 'duplicate_prompt';
+            // The longer list is only dropped for a message written before the first copy was on their screen: after it, silence would be worse.
+            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && isSearchHelp(entry.text)
+              && conversation?.sanad?.lastConfirmedHash === textHash(entry.text) && triggerAtMs <= conversation.sanad.lastConfirmedAtMs) reason = 'duplicate_prompt';
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (
               entry.text === ROUTING_QUESTION && sanad?.stage && sanad.stage !== 'routing'
               || entry.text === CONSENT_FILE_WAITING && sanad?.stage && sanad.stage !== 'consent'
@@ -334,7 +337,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             )) reason = 'prompt_superseded';
             // Campaign 2026-12-22: the customer already sent the field or the city this question asks for, and its answer is
             // queued behind it.
-            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && isSearchPrompt(entry.text)
+            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (isSearchPrompt(entry.text) || isSearchHelp(entry.text))
               && conversation?.lastInboundAt?.toMillis() > triggerAtMs) {
               const later = await tx.get(collection.where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', 'queued'));
               if (later.docs.some(d => d.data().kind === 'reply' && (d.data().triggerAtMs ?? 0) > triggerAtMs)) reason = 'prompt_superseded';

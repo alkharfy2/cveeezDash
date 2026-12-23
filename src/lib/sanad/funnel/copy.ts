@@ -45,6 +45,8 @@ export const isSearchPrompt = (text: string): boolean => {
   const bare = text.replace(LATE_REPLY + '\n', '').replace(HELLO + '\n', '').replace('\n\n' + SEARCH_PRIVACY, '');
   return [ASK_JOB_SEARCH, ASK_JOB_FIELD, ASK_JOB_PLACE].includes(bare);
 };
+/** The longer second question. In a burst every message before it asks for the same list. */
+export const isSearchHelp = (text: string): boolean => [JOB_SEARCH_HELP, ASK_JOB_FIELD_LIST, ASK_JOB_PLACE_HELP].includes(text.replace(LATE_REPLY + '\n', ''));
 /** Fields outside the eight tracks (#111): the talent network, then the fields Sanad does search. No staff handoff: 15 of
  * these waited for a human who had nothing to add. */
 export const TRY_ANOTHER_FIELD = `ولو يناسبك شغل في مجال من دول، ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
