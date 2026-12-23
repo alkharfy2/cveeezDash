@@ -1762,7 +1762,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       return say(s.stage === 'job_search' ? copy.SERVICE_BRIEF + '\n\n' + stagePrompt() : copy.SERVICE_BRIEF);
     }
     // «موافق وعندي خبرة ٥ سنين», «موافق بس معنديش CV»: the yes comes first, whatever else the sentence has.
-    if ((consentAsked || s.stage === 'refused') && consents(text)) return false;
+    if ((consentAsked || s.stage === 'refused') && (consents(text) || grammar.leadingYes(text))) return false;
     if (!entitled() && grammar.lacksCv(text) && !experienceDetail(text)) {
       if (s.stage === 'awaiting_cv') return say(copy.NO_CV_WRITE);
       if (consentAsked) return say(copy.NO_CV_NEEDED + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
