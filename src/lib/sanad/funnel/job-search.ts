@@ -229,8 +229,10 @@ export const anyWork = (text: string): boolean => anyWorkPhrase(text);
 export const starter = (text: string): boolean => newStarter(text);
 /** «عندي خبرة 5 سنين في شغل المحاسبة», «محاسب تكلفة خبرة سنتين», «بعرف ازاي اتعامل مع العملاء»: they tell us their work. «تكلفة», «مساعدة» and «ازاي» inside it ask nothing. */
 export const tellsWork = (text: string): boolean => {
-  const said = words(text).replace(/(?:^| )(?:و)?(?:بعرف|عارف|عارفه|اعرف|اتعلمت|تعلمت) (?:ازاي|كيف)(?= |$)/gu, ' بعرف').trim();
-  return !/[?؟]/u.test(text) && said.split(' ').length >= 3 && (experienceDetail(said) || !!searchChoices(text).field)
+  const said = words(text).replace(/(?:^| )(?:و)?(?:بعرف|عارف|عارفه|اعرف|اتعلمت|تعلمت) (?:ازاي|كيف)(?= |$)/gu, ' بعرف')
+    // «الجيميل مش شغال» is about the mail, not about their work.
+    .replace(/(?:^| )(?:ال)?(?:جيميل|ايميل|ميل|gmail|email|لينك|رابط|موقع|نت|موبايل|تليفون|رقم|واتس\S*|اكونت) (?:مش|مو|ما) شغال\S?(?= |$)/gu, ' ').trim();
+  return !/[?؟]/u.test(text) && !/^(?:how|what|why|when|where|who|is|are|do|does|can) /iu.test(said) && said.split(' ').length >= 3 && (experienceDetail(said) || !!searchChoices(text).field)
     && !/(?:^| )(?:و|ب)?(?:بكام|كام|(?:ال)?سعر\S*|(?:ال)?اسعار|ايه|اي|ليه|فين|امتي|هل|ازاي|ازي|كيف|ممكن|اشترك\S*|(?:ال)?اشتراك|مجاني|مجانا|ببلاش|بفلوس|(?:ال)?فلوس|رسوم|ادفع|وضحلي|يعني|مش فاهم\S*|عايز اعرف|عايزه اعرف)(?= |$)/u.test(said);
 };
 /** Years, degree, age or conditions: something a CV would say, so it is kept for the analysis. */
