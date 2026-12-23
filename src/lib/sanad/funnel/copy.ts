@@ -1,6 +1,7 @@
 import { previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
-import { FUNNEL_LIMITS, type HandoffReason, type JobSuggestion, type PreviewResult } from './types';
-import type { AddGuideSection } from './grammar';
+import { FUNNEL_LIMITS, type Avoid, type HandoffReason, type JobSuggestion, type PreviewResult } from './types';
+import { SANAD_TRACK_LABEL_AR } from '../tracks';
+import type { AddGuideSection, EarlyQuestion } from './grammar';
 import type { DutyChoice, UnappliedEdit } from '../cv/types';
 import type { OfferTerms } from '../plans/config';
 import type { DigestItem, DigestReply, Summary, SummaryKit, SummarySent } from '../daily/types';
@@ -52,8 +53,24 @@ export const isSearchHelp = (text: string): boolean => [JOB_SEARCH_HELP, ASK_JOB
 export const TRY_ANOTHER_FIELD = `ولو يناسبك شغل في مجال من دول، ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
 export const OUTSIDE_AGAIN = `المجال ده مش متاح عند سند دلوقتي 🙏 لو يناسبك مجال من دول ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
 const OPEN_FIELDS = '2️⃣ مبيعات\n3️⃣ خدمة عملاء وكول سنتر\n4️⃣ سكرتارية وإدارة\n9️⃣ مشتريات ومخازن';
+const FIELD_NAMES = JOB_FIELDS_MENU.split('\n').map(line => line.replace(/^\S+ /u, '')).join('، ');
+/** A field Sanad does not search, named at the offer: the free search answered it with jobs of the old field (tested 2026-12-23). No numbers: «1» and «2» are the two durations there. */
+export const OUTSIDE_AT_OFFER = `المجال ده مش متاح عند سند دلوقتي 🙏\nالمتاح: ${FIELD_NAMES}.\nلو يناسبك حاجة منهم، اكتب اسمها ومعاها مدينتك وأدوّرلك مجانًا.`
+  + '\nولو لأ، سجّل مجانًا في شبكة مواهب CVeeez: https://cveeez.net/talent';
 /** Their CV is outside the eight fields (campaign 2026-12-22: these leads were handed to staff and lost). Numbers match JOB_FIELDS_MENU. */
 export const PICK_FIELD = `مجالك الأساسي لسه مش عند سند 🙏 بس ممكن أدوّرلك في مجال من دول لو يناسبك، ابعت رقمه:\n${OPEN_FIELDS}`;
+/** They turned this work down in their own words; it is said back once so they know it was heard. */
+export function avoidedAr(avoid: Avoid): string {
+  const names = [...(avoid.tracks ?? []).map(track => SANAD_TRACK_LABEL_AR[track]),
+    ...(!avoid.tracks?.includes('sales') && avoid.roleIds?.includes('sales_rep') ? ['شغل المندوبين اللي في الشارع'] : []),
+    ...(!avoid.tracks?.includes('sales') && avoid.roleIds?.includes('sales_coordinator') ? ['تنسيق المبيعات'] : []), ...(avoid.english ? ['وظايف عنوانها بيطلب إنجليزي'] : [])];
+  return `تمام، مش هدوّرلك في ${names.join(' ولا ')} 👍`;
+}
+/** At the offer, under jobs from several fields: the daily lists need one of them. */
+export const WHICH_FIELD = 'أنهي مجال أقرب ليك؟ اكتب اسمه وأدوّرلك فيه.';
+/** Nothing of their fields is left after what they turned down. */
+export const pickOtherFieldAr = (avoid: Avoid | null | undefined): string => 'تحب أدوّرلك في إيه؟ ابعت الرقم:\n'
+  + OPEN_FIELDS.split('\n').filter((_line, i) => !avoid?.tracks?.includes((['sales', 'customer_service', 'hr_admin', 'supply_chain'] as const)[i])).join('\n') + '\nولو مجال تاني اكتبه.';
 export const PICK_FIELD_AGAIN = `ابعت رقم المجال اللي يناسبك وأدوّرلك فيه:\n${OPEN_FIELDS}`;
 export const PICK_FIELD_PRO = `المجال ده محتاج مؤهل أو خبرة فيه. لو عندك، اكتبهالي في رسالة. ولو لأ، ابعت رقم مجال من دول:\n${OPEN_FIELDS}`;
 // Campaign 2026-12-22: the list is in English because companies post it that way.
@@ -81,7 +98,7 @@ export const JOB_PICK = 'اختيار حلو 👌 قبل التقديم لازم
 /** A voice note during the search: it is not opened before the consent (campaign 2026-12-22: three in a row got «اكتب»). */
 export const VOICE_NEEDS_CONSENT = 'وصلني الفويس 🎙️ مش بقدر أسمعه قبل موافقتك. لو موافق، ابعت 1 وبعدها ابعت الفويس تاني.';
 /** «ابعتلك الـCV؟» */
-export const SEND_CV_HERE = 'آه، ابعت الـCV هنا PDF أو صورة 🙏';
+export const SEND_CV_HERE = 'آه، ابعت الـCV هنا PDF أو Word أو صورة 🙏';
 export const SAME_SEARCH = 'دي أقرب الفرص المتاحة دلوقتي لنفس المجال والمكان 🙏 تقدر تكتب مجال أو مدينة تانية.';
 export const SEARCH_CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك 👍 لو تحب أدوّر في مجال أو مدينة تانية اكتبها، ولو غيّرت رأيك اكتب «موافق».';
 export const SEARCH_UNAVAILABLE = 'مش قادر أراجع الوظايف دلوقتي 🙏 ابعتلي «تاني» كمان شوية وهدوّرلك.';
@@ -127,19 +144,36 @@ export const CONTROL_EXPIRED = 'سؤالي عن الإيقاف/المسح كان
 export const CONTROL_REPLY_CLARIFY = 'محتاج أتأكد من قصدك 🙏 ابعت «وقف» للإيقاف، أو «امسح بياناتي» للمسح.';
 export const CONSENT_FILE_WAITING = 'وصلني الملف ✅ هستنى موافقتك قبل ما أفتحه.\n1️⃣ موافق   2️⃣ مش موافق';
 export const CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك. لو غيّرت رأيك اكتب «موافق».';
-export const ASK_CV = 'اكتبلي مجالك وخبرتك ومدينتك، مثلاً «محاسب من الجيزة، خبرة ٣ سنين وبعرف Excel».\nوممكن بدل الكتابة تبعت فويس لحد دقيقتين، أو CV بصيغة PDF لحد ٤ صفحات أو ٣ صور.';
+export const ASK_CV = 'اكتبلي مجالك وخبرتك ومدينتك، مثلاً «محاسب من الجيزة، خبرة ٣ سنين وبعرف Excel».\nوممكن بدل الكتابة تبعت فويس لحد دقيقتين، أو CV بصيغة PDF أو Word لحد ٤ صفحات أو ٣ صور.';
 /** After a search we already have the field and the city: ask only for what is missing. */
-export const ASK_EXPERIENCE = 'تمام ✅ فاضل خطوة واحدة: اكتبلي اشتغلت إيه وكام سنة، وأهم حاجة بتعرف تعملها.\nأول مرة تشتغل؟ اكتب مؤهلك وأي مهارة عندك.\nوممكن تبعت فويس لحد دقيقتين، أو CV بصيغة PDF لحد ٤ صفحات أو ٣ صور.';
+export const ASK_EXPERIENCE = 'تمام ✅ فاضل خطوة واحدة: اكتبلي اشتغلت إيه وكام سنة، وأهم حاجة بتعرف تعملها.\nأول مرة تشتغل؟ اكتب مؤهلك وأي مهارة عندك.\nوممكن تبعت فويس لحد دقيقتين، أو CV بصيغة PDF أو Word لحد ٤ صفحات أو ٣ صور.';
 export const ASK_EXPERIENCE_REASK = 'مستني خبرتك في رسالة 🙏 مثلاً «٣ سنين كاشير وبعرف Excel» أو «خريج تجارة ٢٠٢٤ ومن غير خبرة».';
 export const ASK_CV_REASK = 'ابعت الـCV أو اكتب خبرتك في رسالة واحدة، مثلاً 👇\n«محاسب في الجيزة، خبرة ٣ سنين في التكاليف وبستخدم Excel».';
 export const PHOTO_ACK = 'وصلت الصورة ✅ ابعت باقي الصفحات، أو ابعت 1 لو خلصت.';
 export const COLLECT_HINT = 'لو دي كل الصفحات ابعت 1. لو فيه باقي ابعته دلوقتي.';
 export const PDF_TOO_BIG = 'حجم الملف أكبر من ٥ ميجا. ابعت نسخة أصغر أو لحد ٣ صور.';
 export const PDF_TOO_MANY_PAGES = 'ممكن تبعت أهم ٤ صفحات في ملف PDF، أو لحد ٣ صور؟';
-export const FILE_UNREADABLE = 'الملف مش بيفتح عندي. ممكن تبعته تاني PDF أو صور واضحة؟';
-export const FILE_UNSUPPORTED = 'ممكن تبعت الـCV بصيغة PDF أو صور؟ أو اكتب خبرتك هنا.';
+export const FILE_UNREADABLE = 'الملف مش بيفتح عندي. ممكن تبعته تاني PDF أو Word أو صور واضحة؟';
+export const FILE_UNSUPPORTED = 'ممكن تبعت الـCV بصيغة PDF أو Word ‏(docx) أو صور؟ أو اكتب خبرتك هنا.';
 export const SYNTHETIC_FIXTURES_ONLY = 'في المحادثة الوهمية ابعت السيرة من الأزرار الجاهزة بس 🙏';
 export const IMAGE_TOO_BIG = 'الصورة أكبر من ٥ ميجا. ممكن تبعتها بحجم أصغر؟';
+/** «معنديش CV» after the free list or the yes (campaign 2026-12-23: it went to the CV team and the free matches stopped). Asking for a CV still goes there. */
+export const NO_CV_NEEDED = 'مش لازم CV 👍 هتكتب خبرتك في رسالة عادية وأدوّرلك على أساسها. ولو عايزنا نكتبلك CV، اكتب «CV».';
+export const NO_CV_WRITE = 'مش لازم CV 👍 اكتبلي اشتغلت إيه وكام سنة، وأهم حاجة بتعرف تعملها، وأدوّرلك على أساسها.\nأول مرة تشتغل؟ اكتب مؤهلك وأي مهارة عندك.\nولو عايزنا نكتبلك CV، اكتب «CV».';
+/** A bare «CV» that answers no offer of ours (campaign 2026-12-22/23: they meant the CV they were about to send, and were left waiting for the CV team). */
+export const CV_WHICH = 'عندك CV جاهز؟ ابعته هنا PDF أو Word أو صور 👍\nولو عايزنا نكتبلك CV جديد، اكتب «CV».';
+/** One line each, above the consent question. */
+export const EARLY_ANSWERS: Record<EarlyQuestion, string> = {
+  salary: 'المرتب بتحدده الشركة نفسها حسب الخبرة، ومش كل الإعلانات بتكتبه.',
+  place: 'المدينة مكتوبة جنب الوظيفة لو الإعلان ذاكرها، والعنوان بالتفصيل عند الشركة نفسها.',
+  office: 'سند شغّال أونلاين هنا على واتساب، وهو تبع شركة CVeeez. بيانات التواصل على cveeez.net.',
+  guarantee: 'بصراحة لأ: التعيين قرار الشركة ومحدش يقدر يضمنه. سند بيدوّرلك ويساعدك تقدّم صح.',
+  licence: 'سند تبع CVeeez، شركة مصرية بتكتب الـCV وبتساعد الناس في التقديم على الشغل. بيانات الشركة والتواصل على cveeez.net.',
+  others: 'أكيد 👍 اكتبلي مجال تاني أو مدينة تانية وأدوّرلك فيهم مجانًا.',
+  no_pay: 'مش مطلوب منك تدفع حاجة دلوقتي 👍 الترشيحات الأولى مجانًا، والاشتراك بعدها اختياري.',
+};
+/** Someone who talks of dying. 16328 is the free, confidential, round-the-clock line of the General Secretariat of Mental Health (checked 2026-12-23). */
+export const DISTRESS = 'كلامك مهم وواصلني 🤍 أنا برنامج، ومش هقدر أساعدك في ده زي إنسان.\nلو بتفكر تأذي نفسك، كلّم دلوقتي حد قريب منك، أو الخط الساخن للصحة النفسية 16328: مجاني وسرّي وشغّال 24 ساعة.\nوبلّغت زميل من الفريق يكلّمك هنا.';
 export const REFUSED_HINT = 'لو حابب نكمل ابعت «موافق»';
 // Campaign 2026-12-21: a customer whose audio we can't read sent it twice and got the same line twice. Point to text.
 export const VOICE_FORMAT = 'التسجيل ده مش بيفتح عندي 🙏 ممكن تكتب خبرتك في رسالة؟ شغلك وسنين خبرتك ومدينتك.';
@@ -176,6 +210,8 @@ export const PREVIEW_NONE = 'ملقيتش فرص مناسبة لخبرتك ضم�
 /** They asked for work from home: say plainly which of the three are not. */
 export const PREVIEW_NO_REMOTE = 'مفيش دلوقتي فرص من البيت في مجالك 🙏 دي فرص من مقر الشركة لو تناسبك.';
 export const PREVIEW_FEW_REMOTE = 'شغل البيت المتاح دلوقتي قليل، فضفتلك معاه فرص من مقر الشركة.';
+/** The reason line of a post that asks for English, for a customer whose profile has none (campaign 2026-12-23). */
+export const PREVIEW_ASKS_ENGLISH = 'بتطلب إنجليزي';
 export const PREVIEW_FOOTER = 'باقي تفاصيل التقديم متاحة بعد الاشتراك.';
 export const PITCH_FIRST_SENTENCE = 'مع الاشتراك بدوّرلك كل يوم عمل، وبجهّز CV لكل وظيفة تختارها.';
 export const SUBSCRIBE_PROMPT = 'لو حابب تعرف طريقة الدفع، ابعت «اشترك».';
@@ -198,7 +234,7 @@ const startChoiceAr = (offer: OfferTerms): string => offer.month
 export const startPromptAr = (offer: OfferTerms | null): string => offer?.month
   ? `تحب تبدأ؟ ${startChoiceAr(offer)}` : START_PROMPT;
 /** Campaign 2026-12-23: «هدفع 250 جنيه ولا هاخد 250 جنيه؟». «أسبوع تجربة: 250 جنيه» can be read as a paid trial week at work, so it says who pays. */
-const PAID_FOR = 'الاشتراك ده إنت اللي بتدفعه، مقابل البحث وتجهيز الـCV، مش مقابل الوظيفة نفسها.';
+const PAID_FOR = 'إنت اللي بتدفع الاشتراك، مرة واحدة للمدة اللي تختارها ومن غير تجديد تلقائي. وهو مقابل البحث وتجهيز الـCV، مش مقابل الوظيفة نفسها.';
 /** #122: with a trial on sale the offer itself says the price. Campaign 2026-12-22: of 81 who saw one line with one price, 39 never wrote again and
  * most of the rest asked what the money is for, so the offer says what they get, for how much, and what the money does not buy. */
 export const pitchAr = (offer: OfferTerms | null): string => offer ? [
@@ -263,6 +299,11 @@ export const refundAnswerAr = (offer: OfferTerms | null): string => {
   const guarantee = offer && guaranteeAr(offer);
   return `سؤال في محله 🙏 الاشتراك مقابل البحث وتجهيز الـCV، مش مقابل التعيين.${guarantee ? ` في ${offer.trial.durationAr} التجربة، ${guarantee}.` : ''}\nأما استرجاع المبلغ فالفريق هو اللي يرد عليك فيه. لو عايز تسألهم اكتب «عايز أكلم موظف».`;
 };
+/** «بتضمنولي شغل؟»: said by the code, so the no is always plain and the trial's own promise is named exactly. */
+export const hiringAnswerAr = (offer: OfferTerms | null): string => {
+  const guarantee = offer && guaranteeAr(offer);
+  return `بصراحة لا، مفيش ضمان للتعيين، ده قرار الشركة نفسها 🙏 اللي بتاخده من الاشتراك: بحث كل يوم عمل، وCV احترافي من خبرتك بيتظبط على كل وظيفة تختارها.${guarantee ? `\nوفي ${offer.trial.durationAr} التجربة، ${guarantee}.` : ''}`;
+};
 export const NO_MATCH_NEXT = 'لو حابب تعرف إزاي بندوّر على فرص جديدة، ابعت «إزاي».';
 export const FREE_EXPLAINED = 'الترشيحات الأولية وفحص الـCV لأول مرة مجانًا. المتابعة اليومية وتجهيز CV لكل وظيفة باشتراك اختياري.';
 /** #122: «هدفع فلوس؟» hears the lowest real price too, so nobody meets it only at the end. */
@@ -281,6 +322,7 @@ export const SALES_FACTS: readonly string[] = [
   'العميل يقدر يدوّر لوحده مجانًا. الفرق إن سند بيعمل ده بداله كل يوم عمل، وبيظبط الـCV على كل وظيفة.',
   'الـCV بيتكتب من خبرة العميل الحقيقية بس، والعميل بيراجعه ويعدّله قبل ما يتبعت لأي شركة.',
   'العميل يقدر يكتب هنا مجال ومدينة تانيين، زي «شغل مبيعات في طنطا»، وسند يدوّرله فيهم مجانًا قبل ما يشترك.',
+  `سند بيدوّر في المجالات دي بس: ${FIELD_NAMES}. أي مجال تاني، زي السواقة والأمن والمطاعم والطب والتدريس، مش متاح عنده دلوقتي.`,
   'سند بيغطّي مصر بس، وأغلب الوظايف في القاهرة والجيزة، والشغل من البيت قليل.',
   'الاشتراك بيتدفع قبل ما نبدأ، لأنه مقابل البحث وتجهيز الـCV مش مقابل التعيين. مفيش دفع بعد الشغل.',
   'مفيش سحب تلقائي من العميل: بيدفع مرة لكل مدة، وبعدها هو اللي يقرر يجدّد أو لأ.',
@@ -294,6 +336,11 @@ export const PAYWALL_MENU = 'اكتب «بكام» للسعر، «إزاي» ل�
 /** Under a model answer at the offer; the answer itself never carries the call to action. */
 export const START_PROMPT = 'تحب تبدأ؟ ابعت «اشترك».';
 export const PAYWALL_NOTED = 'تمام، وصلني ✅ لو عندك أي سؤال اكتبه هنا.';
+/** «محدش رد عليا» before any payment; the step they are on follows. */
+export const NOBODY_ANSWERED = 'معلش على التأخير 🙏 أنا معاك دلوقتي.';
+/** A file at the offer from somebody who has no payment details yet: a CV or a job ad was announced as a transfer (campaign 2026-12-23). */
+export const OFFER_FILE_ASK = 'الملف اللي بعته ما استخدمتوش 🙏 هو إيصال تحويل، ولا CV أو إعلان وظيفة؟';
+export const OFFER_FILE_LATER = 'تمام 👍 مش محتاجه دلوقتي. بعد الاشتراك تقدر تبعتلي CV جديد أو إعلان وظيفة وأراجعه.';
 export const PAYWALL_COURTESY = 'العفو، بالتوفيق لحضرتك 🙏';
 export const HANDOFF_CV_ON_SHIFT = 'هحوّلك لزميلي في فريق الـCV يساعدك دلوقتي.';
 export const HANDOFF_CV_OFF_SHIFT = 'هحوّلك لفريق الـCV، وهيردّوا عليك أول ما يكونوا متاحين.';
@@ -320,6 +367,8 @@ export const ERASED = 'تمام ✅ وقفنا أي استخدام لبيانا�
 /** The way back is named: half of those who sent «وقف» had copied it from the privacy details (campaign 2026-12-23). */
 export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند. لو حبيت ترجع في أي وقت، اكتب «كمّل».';
 export const BACK_AFTER_STOP = 'ولا يهمك 🙏 رجعنا تاني.';
+/** «كمّل» while the staff hold the chat (a receipt under review): the messages are back, the chat stays with them. */
+export const BACK_WITH_STAFF = 'تمام، الرسايل رجعت تاني ✅ والفريق بيتابع معاك هنا.';
 /** Once after a stop, when they write something else: they are not left in silence, and nothing starts again by itself. */
 export const STOPPED_HINT = 'الرسايل متوقفة زي ما طلبت 🙏 لو عايز ترجع، اكتب «كمّل».';
 /** «عايز اشترك» before the offer. */
@@ -352,7 +401,7 @@ export const gmailConnectedAr = (email: string) =>
   `تم ربط Gmail ✅ (${email})\nمن دلوقتي طلبات التقديم اللي توافق عليها هتتبعت من الإيميل ده، وهتلاقيها عندك في «المرسل».\nلو مش انت اللي ربطته ابعت «افصل الإيميل».`;
 export const ONBOARDING_DONE_NO_APPLY ='تمام ✅ مش هقدّم باسمك على أي وظيفة. هبعتلك الوظايف المناسبة والملفات وانت تقدّم بنفسك.';
 export const BUSY_PAID = 'فيه ضغط على الخدمة دلوقتي 🙏 جرّب تاني بعد شوية وابعت 1';
-export const PAID_NEED_CV = 'تمام ✅ فاضل حاجة واحدة: ابعتلي الـ CV بتاعك (ملف PDF أو صور، أو اكتبلي خبرتك في رسالة) عشان أبدأ أدوّرلك.';
+export const PAID_NEED_CV = 'تمام ✅ فاضل حاجة واحدة: ابعتلي الـ CV بتاعك (ملف PDF أو Word أو صور، أو اكتبلي خبرتك في رسالة) عشان أبدأ أدوّرلك.';
 export const PAID_REVIEW_CARD = 'تمام ✅ راجع بياناتك الأول:';
 export const ACTIVE_ACK = 'تمام 👍 أنا شغال على الوظايف بتاعتك.';
 export const ACTIVE_COURTESY = 'العفو 🙏 لو محتاج حاجة ابعت «مساعدة».';
@@ -367,6 +416,8 @@ export const PAID_NEXT_STEPS = 'هنكمل أسئلة الاشتراك، وبع�
 export const ACTIVE_HELP = 'لو محتاج تعرف اللي جاي ابعت «الخطوة الجاية». للموافقة على وظايف القائمة ابعت أرقامها زي «1 3». لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». للإيقاف ابعت «وقف»، ولمسح بياناتك «امسح بياناتي»، ولفصل Gmail «افصل الإيميل».';
 export const NEXT_STEPS = 'كده دورك تراجع قائمة الوظايف اللي هتوصلك في أيام العمل، من الأحد للخميس ما عدا الإجازات. ابعت أرقام الوظايف اللي موافق عليها زي «1 3»، أو «كله» للموافقة على القائمة، أو «لا» لو مش مناسبك حاجة. لو بترد على قائمة قديمة، استنى توضيح القائمة الحالية.\nالوظايف اللي بالإيميل: بعد موافقتك على التقديم وربط Gmail، التقديمات اللي توافق عليها بتتجهّز وتتراجع وبتتبعت من إيميلك خلال مواعيد العمل. الوظايف اللي على المواقع: بنبعتلك ملف CV مفصّل + لينك التقديم عشان تقدّم بنفسك.\nفي موعد الملخص اليومي هتعرف اللي اتبعت واللي لسه مستني، وتوصلك الملفات الجاهزة للوظايف اللي على المواقع. وفي آخر يوم عمل فيه متابعة أسبوعية.\nتقدر تبعتلي إعلان وظيفة لمراجعته. لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». للإيقاف ابعت «وقف»، ولمسح بياناتك «امسح بياناتي»، ولفصل Gmail «افصل الإيميل».';
 export const PAYMENT_SCREENSHOT = 'ابعت صورة التحويل هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.';
+/** «ده الإيصال» about a file that was not kept. */
+export const RECEIPT_AGAIN = 'معلش، ابعت صورة الإيصال هنا تاني عشان الفريق يراجع التحويل 🙏';
 export const PAYMENT_RECEIVED = 'وصلني المرفق ✅ الفريق هيراجع التحويل ويأكدلك التفعيل.';
 /** Audit #15: the screenshot's download failed — never claim it arrived. */
 export const PAYMENT_MEDIA_MISSING = 'الصورة موصلتش عندي كويس 🙏 ابعتها تاني لو سمحت، وزميلنا هيتابع معاك تفعيل الاشتراك';
@@ -396,7 +447,7 @@ export function previewMessageAr(result: PreviewResult, remoteOnly = false): str
       reasonsAr: raw.reasonsAr.slice(0, 1).map(reason => previewDisplayText(reason, displayLimits.reason)) };
     // Bullets: under it, «1» and «2» choose the offer.
     text += `\n\n▪️ ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
-    const reason = item.near ? item.remote ? 'مكتوب في عنوانها إنها عن بُعد' : item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
+    const reason = item.asksEnglish ? PREVIEW_ASKS_ENGLISH : item.near ? item.remote ? 'مكتوب في عنوانها إنها عن بُعد' : item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
     if (reason) text += '\n' + reason;
   }
   for (const item of items) {
@@ -411,7 +462,7 @@ export function previewMessageAr(result: PreviewResult, remoteOnly = false): str
 }
 
 export const CV_HANDOFF_REASONS: readonly HandoffReason[] = ['cv_request', 'both', 'no_cv', 'price_cv', 'mixed'];
-export const HIGH_PRIORITY_REASONS: readonly HandoffReason[] = ['subscribe', 'price', 'payment', 'paywall_media'];
+export const HIGH_PRIORITY_REASONS: readonly HandoffReason[] = ['subscribe', 'price', 'payment', 'paywall_media', 'distress'];
 export function handoffLineAr(reason: HandoffReason, moderatorActive: boolean): string {
   if (reason === 'ad_lead' || reason === 'moderator') return '';
   if (CV_HANDOFF_REASONS.includes(reason)) return moderatorActive ? HANDOFF_CV_ON_SHIFT : HANDOFF_CV_OFF_SHIFT;

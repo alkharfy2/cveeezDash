@@ -17,8 +17,8 @@ import { GOVERNORATE_LABEL_AR, matchReasonsAr, METRO_LABEL_AR, ROLE_LABEL_AR } f
 import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
 import { sanadLog } from '../redact';
 import { containsContact, previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
-import { FUNNEL_LIMITS, type JobSearch, type JobSuggestion, type PreviewItem, type PreviewResult } from './types';
-import { isRemoteTitle, nearbyJobs } from './job-search';
+import { FUNNEL_LIMITS, type Avoid, type JobSearch, type JobSuggestion, type PreviewItem, type PreviewResult } from './types';
+import { avoidsJob, isRemoteTitle, nearbyJobs } from './job-search';
 import { jobVisible } from '../jobs/visibility';
 
 export interface PreviewDeps {
@@ -29,6 +29,8 @@ export interface PreviewDeps {
   convId?: string;
   /** They asked for work from home only: posts titled so come first. */
   remoteOnly?: boolean;
+  /** Work they turned down. */
+  avoid?: Avoid;
   /** JSearch top-up for missing (role, city) pairs; omitted → cache only. */
   search?: { apiKeys: string[]; baseUrl?: string; fetchImpl?: typeof fetch; caps?: BudgetCaps; deadlineMs?: number };
 }
@@ -127,7 +129,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   const holidays = await readSanadHolidays(db);
   let jobs: SanadMatchJob[] = [];
   const rank = async () => {
-    jobs = (await loadRecentMatchJobs(db, nowMs, { includeSynthetic })).jobs;
+    jobs = (await loadRecentMatchJobs(db, nowMs, { includeSynthetic })).jobs.filter(job => !avoidsJob(deps.avoid, job));
     return rankJobsForProfile(profile, jobs, { nowMs, policy, holidays, mode: 'preview' });
   };
   let ranked = await rank();
@@ -151,17 +153,23 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     }
   }
 
+  const checkOf = (r: MatchResult, id: string) => r.requirements.checks.find((c) => c.id === id);
   // Campaign 2026-12-22: 20 of 40 customers with no English saw English-speaking posts right before the offer.
-  const asksEnglish = (r: MatchResult) => Number(!profile.skills.includes('lang_english') && titleAsksEnglish(r.job.title));
+  const speaksEnglish = profile.skills.includes('lang_english');
+  const asksEnglish = (r: MatchResult) => Number(!speaksEnglish && titleAsksEnglish(r.job.title));
+  // Campaign 2026-12-23: the only two exact posts asked for English, and the customer left. Without English, near posts come before
+  // those, except one for another language or stack they lack («German speaker»): that is the last resort.
+  const barrier = (r: MatchResult) => speaksEnglish ? 0 : checkOf(r, 'specialization')?.status === 'fail' ? 2 : asksEnglish(r);
   // From five years on a junior post comes last; from eight the matcher drops it.
   const junior = (r: MatchResult) => Number((profile.years ?? 0) >= 5 && isJuniorTitle(r.job.title, r.job.requirements?.minYears));
   const onSite = (r: MatchResult) => Number(!!deps.remoteOnly && !isRemoteTitle(r.job.title));
-  const exact = [...ranked].sort((a, b) => onSite(a) - onSite(b) || asksEnglish(a) - asksEnglish(b) || junior(a) - junior(b)).slice(0, 3);
+  const exact = [...ranked].sort((a, b) => onSite(a) - onSite(b) || asksEnglish(a) - asksEnglish(b) || junior(a) - junior(b));
   // #76: top up with nearby open jobs in Egypt. Engineering roles span distinct disciplines, so even
   // a near match must be one of the engineer's roles.
   const taken = new Set(exact.map((r) => r.vacancyId));
-  const checkOf = (r: MatchResult, id: string) => r.requirements.checks.find((c) => c.id === id);
-  const near = exact.length >= 3 ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
+  // A few spares: a job hidden by its safety evidence must not shorten the list.
+  const wanted = FUNNEL_LIMITS.previewItems * 2;
+  const near = exact.filter((r) => !barrier(r) && !onSite(r)).length >= wanted ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
     .map((job) => matchJob(profile, job, { nowMs, policy, holidays }))
     .filter((r) => checkOf(r, 'job_open')?.status === 'pass'
       && (profile.track !== 'engineering' || checkOf(r, 'role')?.status === 'pass')
@@ -175,26 +183,30 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       || a.requirements.checks.filter((c) => c.status === 'fail').length - b.requirements.checks.filter((c) => c.status === 'fail').length
       || Number(b.freshness.fresh) - Number(a.freshness.fresh)
       || (b.score?.score ?? 0) - (a.score?.score ?? 0)
-      || (a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0))
-    .slice(0, 3 - exact.length);
-  const top = [...exact, ...near];
+      || (a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0));
+  // Asked for work from home only: a remote post in English still comes before an on-site one, and the list never says there is none.
+  const lacks = (r: MatchResult) => Number(barrier(r) === 2);
+  const top = [...exact, ...near].sort((a, b) => lacks(a) - lacks(b) || onSite(a) - onSite(b) || barrier(a) - barrier(b)).slice(0, wanted);
   const evidence = await Promise.all(top.map(result => previewEvidence(db, result.vacancyId, includeSynthetic)));
-  const contactIndex = pickPreviewContactIndex(evidence, exact.length);
-  const siteIndex = contactIndex >= 0 && evidence[contactIndex]?.url != null ? contactIndex : -1;
-  const items = top.flatMap((result, index): PreviewItem[] => {
+  const shown = top.flatMap((result, index) => {
+    const proof = evidence[index];
+    return proof ? [{ result, proof, isNear: !taken.has(result.vacancyId) }] : [];
+  }).slice(0, FUNNEL_LIMITS.previewItems);
+  // Exact and near posts can alternate: a near one offers no contact here, whatever its place in the list.
+  const contactIndex = pickPreviewContactIndex(shown.map(({ proof, isNear }) => isNear ? null : proof), shown.length);
+  const items = shown.map(({ result, proof, isNear }, index): PreviewItem => {
     const { job } = result;
     const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
-    const proof = evidence[index];
-    if (!proof) return [];
     const item: PreviewItem = {
       rank: index + 1, vacancyId: result.vacancyId,
       ...listing(job, proof.employer),
       ...(isRemoteTitle(job.title) ? { remote: true as const } : {}),
       fresh: result.freshness.fresh, channel: job.eligibleEmail ? 'email' : 'kit',
-      ...(index >= exact.length ? { near: true as const, ...(checkOf(result, 'location')?.code === 'other_area' ? { elsewhere: true } : {}) } : {}),
+      ...(asksEnglish(result) ? { asksEnglish: true as const } : {}),
+      ...(isNear ? { near: true as const, ...(checkOf(result, 'location')?.code === 'other_area' ? { elsewhere: true } : {}) } : {}),
       reasonsAr: matchReasonsAr(result, profile, 3).map(text => previewDisplayText(text, displayLimits.reason)).filter(Boolean),
-      contact: index !== contactIndex ? null : siteIndex >= 0
-        ? { kind: 'url', value: proof.url! } : { kind: 'email', value: proof.email! },
+      contact: index !== contactIndex ? null : proof.url != null
+        ? { kind: 'url', value: proof.url } : { kind: 'email', value: proof.email! },
     };
     // Display fields only: the vacancy id is a hex hash, and 7 digits in a row would read as a phone number.
     if (containsContact(JSON.stringify([item.titleAr, item.employerAr, item.placeAr, item.reasonsAr]))) {
@@ -203,7 +215,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       item.reasonsAr = [];
       sanadLog.warn('preview', 'Contact detected in preview display fields', { vacancyId: item.vacancyId });
     }
-    return [item];
+    return item;
   });
   return { status: items.length ? 'shown' : 'none', items, searchedPairs, cacheOnly, reviewed: jobs.filter(job => job.track === profile.track).length };
 }

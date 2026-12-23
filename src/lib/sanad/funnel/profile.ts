@@ -8,10 +8,11 @@ import { SANAD_SKILL_IDS, type SanadCertificateId, type SanadSkillId } from '../
 import { SANAD_ROLES } from '../jobs/roles';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL, formatYearsAr } from '../match/reasons';
 import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types';
-import { namedRoles, searchChoices, yearsOfWork } from './job-search';
+import { avoidsRole, namedRoles, searchChoices, yearsOfWork } from './job-search';
 import { customerPlace } from './customer-place';
 import type { CvPart, ExtractedProfile, FunnelState, HandoffReason, JobSearch } from './types';
 import { sanadLog } from '../redact';
+import { SANAD_TRACK_LABEL_AR } from '../tracks';
 
 export function demographicsShown(state: FunnelState): boolean {
   const shown = state.profileDemographics, profile = state.profile;
@@ -47,7 +48,9 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
   const p = state.profile;
   if (!p || state.profileConfirmedAtMs === null || p.track === null) return null;
   const a = state.onboarding?.answers ?? {};
-  const roleIds = [...new Set(p.roleIds)].filter((role) => SANAD_ROLES[role]?.track === p.track).slice(0, 4);
+  const own = [...new Set(p.roleIds)].filter((role) => SANAD_ROLES[role]?.track === p.track), wanted = own.filter(role => !avoidsRole(state.avoid, role));
+  // Never an empty profile: a subscriber without one would silently drop out of the daily lists.
+  const roleIds = (wanted.length ? wanted : own).slice(0, 4);
   if (!roleIds.length) return null;
   const currentEmployer = a.currentEmployer !== undefined ? a.currentEmployer : p.currentEmployer;
   const excludedEmployers = [...a.excludedEmployers ?? []];
@@ -66,7 +69,7 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
     militaryStatus: a.militaryStatus !== undefined ? a.militaryStatus : demographicsConfirmed(state) ? p.militaryStatus : null,
     nationality: demographicsConfirmed(state) ? p.nationality : null,
     certificates: p.certificates, certificatesComplete: false, skills: p.skills,
-    currentEmployer, excludedEmployers, ...(protectedEmployers.length ? { protectedEmployers: protectedEmployers.slice(0, 40) } : {}), answers: {},
+    currentEmployer, excludedEmployers, ...(protectedEmployers.length ? { protectedEmployers: protectedEmployers.slice(0, 40) } : {}), ...(state.avoid?.english ? { avoidEnglish: true } : {}), answers: {},
   });
   // S2#15: a confirmed customer whose profile fails the schema would silently drop out of allocation; say which
   // fields (paths only, never values) so the owner sees it in the logs.
@@ -120,7 +123,7 @@ const REASON_LABELS: Record<HandoffReason, string> = {
   ad_lead: 'إعلان CVeeez', cv_request: 'طلب عمل CV', both: 'شغل وCV', no_cv: 'مفيش CV',
   price_cv: 'سعر CV', mixed: 'طلب شغل وعمل CV', no_track: 'خارج التخصصات المتاحة',
   subscribe: 'طلب اشتراك', price: 'سعر الاشتراك', payment: 'الدفع', paywall_media: 'مرفق بعد المعاينة',
-  unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة CV',
+  distress: 'عاجل: كلام عن الموت أو إيذاء النفس — كلّمه بنفسك دلوقتي', unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة CV',
   master_edit_failed: 'تعديل الـ CV ماتمش (عطل)', master_edit_unclear: 'طلب تعديل CV مش واضح',
   master_pdf_gate: 'تعذر التحقق من ملف CV',
   preview_failed: 'تعذر تجهيز المعاينة',
@@ -142,6 +145,12 @@ export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string
   }
   if (state.preview?.status === 'shown') lines.push(`المعاينة: اتعرض عليه ${state.preview.vacancyIds.length} وظايف`);
   if (state.payment?.plan) lines.push(`اختار: ${state.payment.plan === 'trial' ? 'أسبوع التجربة' : 'الشهر'}`);
+  const { field, place } = state.offerSearch ?? {};
+  const asked = [field && (field.roleId ? ROLE_LABEL_AR[field.roleId] : SANAD_TRACK_LABEL_AR[field.track]),
+    place?.governorate ? GOVERNORATE_LABEL_AR[place.governorate] : place?.metro ? METRO_LABEL_AR[place.metro] : null].filter(Boolean).join(' في ');
+  if (asked) lines.push(`آخر بحث طلبه بنفسه: ${asked} (القوايم اليومية ماشية على بياناته اللي فوق، راجعها معاه)`);
+  const avoided = [...(state.avoid?.tracks ?? []).map(track => SANAD_TRACK_LABEL_AR[track]), ...(state.avoid?.roleIds ?? []).filter(id => !state.avoid?.tracks?.includes(SANAD_ROLES[id].track)).map(id => ROLE_LABEL_AR[id])];
+  if (avoided.length) lines.push(`قال مش عايز: ${avoided.join('، ')}${state.profile?.roleIds.length && state.profile.roleIds.every(id => avoidsRole(state.avoid, id)) ? ' — وده كل اللي في بياناته، اتفق معاه على مجال بديل قبل التفعيل' : ''}`);
   lines.push(`الموافقة: ${state.consent ? 'موجودة' : 'مش موجودة'}`);
   return lines.join('\n').slice(0, 1200);
 }

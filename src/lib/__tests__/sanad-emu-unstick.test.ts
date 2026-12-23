@@ -100,6 +100,29 @@ async function main() {
     assert.equal((await raced.ref.get()).data()!.sanad.owner, 'human');
     assert.equal((await db.doc(`sanad_conversations/${raced.convId}`).get()).data()!.state.owner, 'human');
   });
+  await scenario('a CV order nobody took: back to the job search after an hour if they wrote again, still on the staff list', async db => {
+    const f = await dailyFixture(db), at = f.start, line = 'gw_cveeez_9b887060', lineEnv = { ...liveEnv, SANAD_GATEWAY_SESSIONS: line };
+    await db.doc('sanad_config/runtime').set({ dryRun: false });
+    await db.doc(`sanad_gateway_sessions/${line}`).set({ mode: 'live' });
+    const seed = async (n: number, wroteAgain: boolean, answered = false) => {
+      const gatewayId = `${line}__20100000${n}`, convId = conversationIdFor('gateway', gatewayId, lineEnv);
+      await ensureConversation(db, { convId, transport: 'gateway', numberHash: `synthetic-cv-${n}`, nowMs: at, synthetic: true, gateway: { conversationId: gatewayId, session: line } });
+      await db.doc(`sanad_conversations/${convId}`).update({ state: { ...initialFunnelState({ nowMs: at, synthetic: true }), owner: 'human', stage: 'job_search',
+        handoff: { reason: 'cv_request', atMs: at, inboundId: 'synthetic', resumeStage: 'job_search' } } });
+      const sanad = { ...flipToHuman({ owner: 'sanad', reason: 'returned', decidedBy: 'test', sinceMs: at - 1, seq: 1, protected: true, convId },
+        { reason: 'handoff', detail: 'cv_request', decidedBy: 'sanad', nowMs: at }), stage: 'job_search' };
+      const ref = db.doc(`gateway_conversations/${gatewayId}`);
+      await ref.set({ channelNumberId: line, clientPhone: `20100000000${n}`, sanad, escalated: true, escalationReason: 'sanad:cv_request',
+        lastInboundAt: new Date(wroteAgain ? at + 10 * 60_000 : at - 1000), lastMessageDirection: answered ? 'outbound' : 'inbound' });
+      return ref;
+    };
+    const waiting = await seed(1, true), quiet = await seed(2, false), served = await seed(3, true, true);
+    const deps = { db, blobStore: f.blobStore, env: lineEnv };
+    await runSystemHandoffReturns(deps, { nowMs: at + HOUR - 1, budgetMs: 30_000 }); assert.equal((await waiting.get()).data()!.sanad.owner, 'human');
+    await runSystemHandoffReturns(deps, { nowMs: at + HOUR, budgetMs: 30_000 });
+    const back = (await waiting.get()).data()!; assert.equal(back.sanad.owner, 'sanad'); assert.equal(back.escalated, true); assert.equal(back.escalationReason, 'sanad:cv_request');
+    for (const ref of [quiet, served]) assert.equal((await ref.get()).data()!.sanad.owner, 'human');
+  });
   await scenario('E7 refunds changed approval and legacy reserved reviews, never authorises or sends', async db => {
     const f = await dailyFixture(db), x = await f.offer();
     const day = db.doc(`sanad_alloc_customer_day/${customerDayKey('live', x.convId, f.ymd)}`);

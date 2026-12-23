@@ -164,13 +164,13 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
       return answerCustomer({ providers: providersFor(pool, await freeLimits(pool)), env },
         { question, step, customer, jobs, facts: [...copy.SALES_FACTS, ...prices], history }, { dataClass });
     },
-    async buildPreview(profile, { pool, remoteOnly }) {
+    async buildPreview(profile, { pool, remoteOnly, avoid }) {
       try {
         const limits = await freeLimits(pool);
         const caps = search?.caps ?? DEFAULT_CAPS.jsearch;
         const previewSearch = search && limits ? { ...search, caps: { ...caps,
           freePool: Math.min(caps.total, limits.jsearchMonthlyRequests) } } : search;
-        return { ok: true, result: await buildFreePreview({ db, nowMs, pool, convId, remoteOnly, search: previewSearch }, profile) };
+        return { ok: true, result: await buildFreePreview({ db, nowMs, pool, convId, remoteOnly, avoid, search: previewSearch }, profile) };
       }
       catch { return { ok: false, error: 'unavailable' }; }
     },

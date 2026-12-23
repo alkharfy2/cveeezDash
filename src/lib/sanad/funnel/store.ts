@@ -202,8 +202,8 @@ export async function commitTurn(db: Firestore, input: {
     const gatewayRef = input.gateway ? db.collection('gateway_conversations').doc(input.gateway.gatewayConversationId) : null;
     const kill = gatewayRef && input.replies?.length ? await customerKillState(db, input.convId, tx) : null;
     const gatewayDoc = gatewayRef ? await tx.get(gatewayRef) : null;
-    // A retried card held for the morning, and they write at night: they are awake, so it no longer waits.
-    const heldForMorning = gatewayRef && input.gateway?.workId && input.inboundId && input.nowMs < cairoAt(businessYmd(input.nowMs), '08:00')
+    // A retried card held for the morning, and they write at night: they are awake, so it no longer waits. The half hour after eight catches one let go and not sent yet.
+    const heldForMorning = gatewayRef && input.gateway?.workId && input.inboundId && input.nowMs < cairoAt(businessYmd(input.nowMs), '08:30')
       ? (await tx.get(db.collection('sanad_outbox').where('gatewayConversationId', '==', gatewayRef.id).where('status', '==', 'queued'))).docs.filter(d => d.data().dayOnly !== undefined) : [];
     // «كمّل» was written before a STOP that is already saved: the stop came last. Nothing of the return is kept, whatever is still waiting in line.
     const savedStop = (gatewayDoc?.data()?.sanad as GatewaySanadField | undefined)?.stopInboundAtMs;
@@ -370,7 +370,8 @@ export async function commitTurn(db: Firestore, input: {
       tx.set(gatewayRef, { sanad }, { merge: true });
       const stopAt = Math.max(sanad.stopInboundAtMs ?? sanad.stopRequestedAtMs ?? 0, sanad.lastStopAtMs ?? 0);
       // They came back after «وقف». A STOP newer than this message stays, and the campaign opt-out always does: they asked for Sanad, not for offers.
-      if (input.events.some(event => event.name === 'stop_lifted') && !control && inboundAtMs > stopAt) {
+      const lifted = input.events.some(event => event.name === 'stop_lifted') && !control && inboundAtMs > stopAt;
+      if (lifted) {
         tx.set(gatewayRef, { optedOut: false, sanad: { stopped: false, stopRequestedAtMs: FieldValue.delete(), stopInboundAtMs: FieldValue.delete(), lastStopAtMs: stopAt } }, { merge: true });
       }
       if (control === 'stop') {
@@ -383,13 +384,14 @@ export async function commitTurn(db: Firestore, input: {
       }
       const turnKey = input.summaryId ?? input.inboundId ?? `evt${input.nowMs}`;
       // This turn shows the card again: the held copy never leaves. Otherwise it goes out now, before the new reply.
-      const card = input.state.profile && heldForMorning.length ? cardTextAr(input.state.profile) : null;
-      const shownAgain = card !== null && (input.replies ?? []).some(reply => reply.kind === 'text' && reply.text.includes(card));
+      const profile = heldForMorning.length ? input.state.profile : null, cards = profile ? [cardTextAr(profile), cardTextAr(profile, true)] : [];
+      const shownAgain = (input.replies ?? []).some(reply => reply.kind === 'text' && cards.some(card => reply.text.includes(card)));
       for (const held of heldForMorning) tx.update(held.ref, shownAgain ? { status: 'cancelled', reason: 'superseded' } : { dayOnly: false, notBeforeMs: input.nowMs });
       (input.replies ?? []).forEach((reply, index) => {
-        // Staff ownership permits ONLY the acknowledgement of the control applied in this turn.
+        // Staff ownership permits ONLY the acknowledgement of the control applied (or the stop lifted) in this turn.
         const acknowledgement = reply.kind === 'text'
-          && (control === 'stop' && reply.text === copy.STOPPED || control === 'erasure' && reply.text === copy.ERASED);
+          && (control === 'stop' && reply.text === copy.STOPPED || control === 'erasure' && reply.text === copy.ERASED
+            || lifted && reply.text === copy.BACK_WITH_STAFF);
         const cancelled = kill?.killed || sanad.owner === 'human' && !flipped && !acknowledgement;
         tx.create(db.collection('sanad_outbox')
           .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {

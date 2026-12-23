@@ -26,6 +26,8 @@ export const SanadMatchProfileSchema = z.object({
   excludedEmployers: z.array(z.string().max(120)).max(20),
   /** S2#15: current employers Sanad protects on its own (profile, master CV), apart from the customer's 20. */
   protectedEmployers: z.array(z.string().max(120)).max(40).optional(),
+  /** They said «من غير إنجليزي»: a title that asks for it is never theirs. Absent = not said. */
+  avoidEnglish: z.boolean().optional(),
   answers: z.record(z.boolean()).refine((a) => Object.keys(a).length <= 50, 'at most 50 answers'),
 }).refine((p) => p.roleIds.every((id) => SANAD_ROLES[id].track === p.track), {
   path: ['roleIds'], message: 'every role must belong to the profile track',

@@ -7,7 +7,7 @@ import { leaveMasterEditing, stripExperienceReorder, subscriptionStatusQuestion,
 import { parseApplyConsent } from '../sanad/funnel/onboarding';
 import { suggestionReply, masterReply, autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim, jobsWhenQuestion } from '../sanad/funnel/grammar';
 import { freeServiceQuestion } from '../sanad/funnel/grammar';
-import { translationRequest, analysisQuestion } from '../sanad/funnel/grammar';
+import { comesBack, confirmsControl, translationRequest, analysisQuestion, asksHiringGuarantee, claimsPaid, claimedAmount, dataQuestion, namesFile, namesReceipt, nobodyAnswered, noReceipt, refusesAnalysis } from '../sanad/funnel/grammar';
 for (const q of ['ترجم بالعربي', 'ترجم اللي بالانجليزي', 'مش بالانجليزي ياريت عربي']) assert.equal(translationRequest(q), true, q);
 for (const q of ['عايز CV عربي', 'كمل', 'محاسب من الجيزة', 'ترجم السيرة بالعربي', 'ترجم الcv', 'مدرس عربي']) assert.equal(translationRequest(q), false, q);
 for (const q of ['يعني ايه تحلل بياناتي ؟', 'ليه تحللوا الcv']) assert.equal(analysisQuestion(q), true, q);
@@ -272,7 +272,7 @@ async function main(): Promise<void> {
   assert.equal(collectDone('١'), true); assert.equal(collectDone('لسه مخلصتش'), false);
   console.log('✓ exact menus, consent, card replies and collection completion');
 
-  check(paywallIntent, 'دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · فودافون كاش · انستاباي · انستا باي · instapay · فيزا · تحويل بنكي · محدش رد · محدش بيرد · مفيش حد رد · ليه محدش بيرد · رقم الدفع · الايصال · ايصال', 'payment', true);
+  check(paywallIntent, 'دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · فودافون كاش · انستاباي · انستا باي · instapay · فيزا · تحويل بنكي · رقم الدفع · الايصال · ايصال', 'payment', true);
   check(paywallIntent, 'اشترك · عايز اشترك · عاوز اشترك · عايزه اشترك · هشترك · اشتراك · ازاي اشترك · subscribe · موافق اشترك', 'subscribe', true);
   check(paywallIntent, 'بكام · السعر · الاسعار · سعر الاشتراك · كام الاشتراك · تكلفه · price · how much', 'price', true);
   check(paywallIntent, 'كام', 'price');
@@ -281,12 +281,42 @@ async function main(): Promise<void> {
   check(isCourtesy, courtesy, true); check(paywallIntent, courtesy, 'courtesy');
   check(isAcknowledgement, 'تمام · ماشي · اوك · ok · حاضر · طيب', true);
   assert.equal(isAcknowledgement('تمام يا فندم'), true);
-  for (const text of ['شكرا', 'متشكر', 'ربنا يخليك', 'مش تمام', 'طيب بس بكام', '👍']) assert.equal(isAcknowledgement(text), false, text);
+  for (const text of ['شكرا', 'متشكر', 'ربنا يخليك', 'مش تمام', 'طيب بس بكام', '🙏']) assert.equal(isAcknowledgement(text), false, text);
+  // Campaign 2026-12-23: a thumb under the offer says «تمام»; it was asked «إيه اللي موقّفك؟».
+  for (const text of ['👍', '👍🏽', '👌', '✅', '👍👍']) assert.equal(isAcknowledgement(text), true, text);
   assert.equal(paywallIntent('ازاي اشترك وادفع فودافون كاش'), 'payment');
   assert.equal(paywallIntent('اشترك بكام'), 'subscribe');
   assert.equal(isCourtesy('مش تمام'), false); assert.equal(isCourtesy('🤷'), false);
   assert.equal(paywallIntent('hello'), null);
   console.log('✓ every paywall phrase, priority and emoji courtesy');
+  // Campaign 2026-12-23. Each reading with the phrases next to it that mean something else.
+  const reads = (fn: (text: string) => boolean, yes: string[], no: string[]) => { for (const text of yes) assert.equal(fn(text), true, `${fn.name}: ${text}`); for (const text of no) assert.equal(fn(text), false, `${fn.name}: ${text}`); };
+  for (const alone of ['محدش رد', 'محدش بيرد', 'مفيش حد رد', 'ليه محدش بيرد']) { assert.equal(paywallIntent(alone), null, alone); assert.equal(paywallIntent(alone, true), 'payment', alone); }
+  reads(nobodyAnswered, ['محدش رد', 'محدش بيرد', 'محدش رد عليا', 'هو حضرتك محدش رد ليه', 'مفيش حد رد عليا', 'السلام عليكم محدش رد عليا من امبارح'],
+    ['قدمت في شركات كتير ومحدش رد', 'الشركات محدش رد عليا', 'بعت الـCV ومحدش رد', 'محدش رد على الايميل', 'عملت انترفيو ومحدش رد', 'قدمت على وظايف ومحدش بيرد', 'محدش رد عليا بكام الاشتراك', 'محدش رد ازاي ادفع', 'محدش رد عايز اشترك', 'محدش رد وانا عايز شغل', 'دفعت ومحدش رد', 'محدش عارف', 'رد عليا', 'تمام', 'محدش كلمني من الشركة']);
+  reads(claimsPaid, ['حولت والله', 'حولت من محل', 'انا دفعت امبارح ومحدش فعل الاشتراك', 'تم', 'بعت', 'تم التحويل', 'بعت الايصال', 'المبلغ اتحول', 'وصلتكم الفلوس ؟', 'لا انا حولت', 'بعد ما حولت محدش رد', 'لما حولت محدش رد عليا', 'انا دافع من امبارح', 'محول من ساعتين', 'لو سمحت حولت', 'حولت من رقم مراتي', 'تم الدفع ✅'],
+    ['لسه محولتش', 'مدفعتش حاجة', 'مش حولت', 'انا لسه ما حولت', 'احول ازاي', 'هحول بكرة', 'هكون دفعت بكرة', 'لو حولت هتفعلوا امتى', 'اول ما حولت هبعتلك', 'حولت من كلية لكلية', 'حولت مجالي للمبيعات', 'انا دفعت 2019', 'ينفع على دفعتين', 'دفعت كورسات كتير', 'دفعت لمكتب قبل كده وطلع نصاب',
+      'بعت الـCV', 'بعت بياناتي', 'تم التعيين', 'عندي دافع قوي للشغل', 'فني محولات كهرباء', 'مش عارف حولت ولا لأ', 'حاولت احول ومنفعش', 'عملت مقابلة امبارح', 'خلصت الجامعة', 'تمام', 'اه', '1', 'دفعت كام']);
+  reads(noReceipt, ['مفيش ايصال', 'مش معايا ايصال', 'الايصال ضاع', 'مجاليش ايصال', 'المحل مدانيش ايصال', 'معنديش صورة للتحويل', 'ماخدتش سكرين'],
+    ['لو مفيش ايصال', 'هو لازم ايصال', 'معنديش صورة شخصية', 'مفيش صورة في الاعلان', 'مفيش فلوس', 'معنديش خبرة', 'مفيش شغل', 'هبعت الايصال', 'مش معايا فلوس', 'ده الايصال', 'مفيش مشكلة هبعت الصورة', 'مش عندي واتساب', 'الصورة وصلت؟', 'مفيش حد رد', 'الايصال اهو']);
+  reads(claimsPaid, ['بعت الفلوس ومحدش رد', 'بعت ليكم المبلغ من امبارح ومحدش عبرني'], ['بعت طلب اشتراك ولسه مدفعتش', 'بعت الفلوس لاخويا ولسه محولتش','ولو دفعت ٩٠٠ هشتغل امتى', 'ولو كنت دفعت', 'لو بعت الفلوس هتردوا', 'بعت عربيتي', 'مبعتش الفلوس', 'ما بعت الفلوس']);
+  for (const no of ['اتلخبطت بياناتي عندكم', 'رجعولي اللي دفعته', 'رجعولي اللي أنا دفعته', 'رجعولي حقي', 'رجعولي', 'مش هينفع نكمل', 'مش عايز اكمل', 'مش هكمل', 'ولا هرجع تاني', 'مش ناوي ارجع']) assert.equal(comesBack(no), null, no);
+  for (const yes of ['رجعولي الرسايل', 'رجعوني', 'انا اتلغبطت', 'اتلخبطت والله', 'كمّل', 'لا كمل', 'مش قصدي كمل', 'عايز نكمل', 'مقصدش']) assert.equal(comesBack(yes), 'resume', yes);
+  for (const [said, kind] of [['ايوه امسح كل بياناتي', 'erasure'], ['نعم امسحوا بياناتي لو سمحت', 'erasure'], ['ايوه وقف', 'stop'], ['موافق امسحوها', 'erasure'], ['ايوه امسح', 'erasure'], ['ايوه وقفوا الرسايل', 'stop']] as const) assert.equal(confirmsControl(said, kind), true, said);
+  for (const [said, kind] of [['تمام الغوا طلب المسح', 'erasure'], ['ايوه بس كنت بسأل عن المسح', 'erasure'], ['تمام مش مهم المسح', 'erasure'], ['ايوه امسحوا الرسالة دي', 'erasure'], ['تمام الغوا الايقاف', 'stop'], ['موافق متمسحوش', 'erasure'], ['لا امسحوها', 'erasure'], ['موافق بس مش دلوقتي امسحوها', 'erasure'], ['موافق', 'erasure'], ['ايوه وقفوا الرسايل', 'erasure'], ['ايوه امسحوها؟', 'erasure']] as const) assert.equal(confirmsControl(said, kind), false, said);
+  reads(namesReceipt, ['ده إيصال تحويل ٩٠٠ جنيه', 'ايصال 250'], ['عايز ٩٠٠ جنيه', '900']);
+  reads(namesReceipt, ['ده الايصال', 'صوره التحويل', 'الايصال اهو', 'ايوه ده ايصال التحويل', 'سكرين التحويل'],
+    ['صورة', 'دي صورتي', 'تحويل', 'التحويل بنكي', 'فودافون كاش', 'صورة البطاقة', 'صورة شخصية', 'سكرين', 'وصل؟', 'ده الـCV', 'هو لازم ايصال', 'ازاي اطلع ايصال', 'مفيش ايصال', 'هبعت الايصال بكرة', 'طريقة الدفع', 'صورة الوظيفة']);
+  assert.equal(namesReceipt('الصورة', true), true); assert.equal(namesReceipt('ابعت التحويل فين', true), false, 'where to pay'); assert.equal(namesReceipt('تحويل بنكي', true), false, 'a payment method');
+  reads(namesFile, ['cv', 'ده السي في بتاعي', 'دي وظيفة', 'اعلان وظيفه', 'لا ده CV'], ['عايز cv', 'عايز وظيفة', 'وظيفة محاسب', 'اعملي cv', 'فين الوظيفة', 'شغل', 'صورة', 'تمام', 'ابعت cv فين', '1', 'ايصال']);
+  reads(dataQuestion, ['بياناتي بتروح فين ومين بيشوفها', 'مين هيشوف بياناتي', 'مين اللي بيشوف الcv بتاعي', 'يعني ايه سيرفرات خارجيه', 'هي بياناتي في امان', 'بتحللوا ايه', 'ليه محتاجين بياناتي', 'البيانات دي بتروح فين', 'حد غيركم هيشوف بياناتي؟', 'خايف على بياناتي', 'هتبعتوا بياناتي لمين'],
+    ['في شغل محلل بيانات؟', 'فيه وظايف ادخال بيانات من البيت؟', 'مدخل بيانات خبرة سنتين؟', 'كورس تحليل بيانات فين', 'عايز اعدل بياناتي ازاي', 'ابعت بياناتي فين', 'بياناتي صح كده؟', 'بياناتي غلط ليه', 'وصلتكم بياناتي؟', 'مين هيشوفلي شغل', 'مين بيشوف لي وظيفة', 'بيانات الدفع ايه', 'ايه البيانات المطلوبة', 'موافق تحللوا بياناتي', 'مين معايا', 'انتو مين', 'نتيجة التحليل فين', 'بكام الاشتراك']);
+  reads(refusesAnalysis, ['مش عايز حد يحلل بياناتي', 'مش عايزكم تحللوا بياناتي', 'لا مش عايز حد يشوف بياناتي', 'مش موافق تحللوا بياناتي', 'بلاش تحليل', 'متحللوش بياناتي'],
+    ['مش عايز شغل تحليل بيانات', 'مش عايز حد غيركم يشوف بياناتي', 'مش عايز حد يشوف بياناتي في الشركة', 'مش فاهم يعني ايه تحلل', 'مش عايز اكتب بياناتي تاني', 'موافق تحللوا', 'حلل بياناتي', 'عايزكم تحللوا بياناتي', 'مش عايز فلوس', 'مش عايز اشوف وظايف', 'مش عايز مندوب', 'هو انتو مش بتحللوا؟', 'مش عايز اشترك', 'مش موافق على السعر', 'لو مش عايز حد يحلل بياناتي؟']);
+  reads(asksHiringGuarantee, ['بتضمنولي شغل؟', 'في ضمان للتعيين؟', 'ايه الضمان اني هشتغل', 'لو اشتركت هتضمنلي وظيفة', 'الشغل مضمون؟', 'ضمان شغل', 'اضمن الشغل ازاي', 'عايز ضمان للشغل', 'هو الشغل مضمون ولا لا'],
+    ['اضمن حقي ازاي', 'ايه الضمان انكم مش نصابين', 'عايز شغل ضمان جودة', 'مهندس ضمان جودة', 'شغل في الضمان الاجتماعي', 'فيه تأمين في الشغل؟', 'عايز شغل مضمون', 'مفيش ضمان للتعيين', 'انا عارف ان مفيش ضمان للشغل', 'في ضمان استرداد؟', 'هتشتغلوا امتى', 'عايز شغل', 'بكام الاشتراك', 'ايه الضمان', 'اضمن فلوسي ازاي', 'هشتغل ايه']);
+  for (const [said, sum] of [['حولت من 10 دقايق', null], ['دفعت الساعة 11', null], ['حولت 250 يوم 22', 250], ['دفعت ٩٠٠ الساعة ١٠', 900], ['حولت 500 جنيه', 500]] as const) assert.equal(claimedAmount(said), sum, said);
+  console.log('✓ paid claims, receipts, silence, privacy, refusals and guarantees next to their look-alikes');
   // Owner's test 2026-11-22: Egyptian spellings of «I don't have a CV».
   for (const text of ['مش معايه سيفي', 'مش معايه cv', 'مش معايا سي في', 'معيش CV', 'لسه معملتش سي في', "I don't have a CV", 'مفيش عندي cv']) {
     assert.equal(routingIntent(text), 'no_cv', text);

@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { isJobDigest } from '../sanad/jobs/roles';
-import { arabicOnly, asksWhatIsAvailable, isRemoteTitle, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, statedYears, anyWork, yearsOfWork } from '../sanad/funnel/job-search';
+import { arabicOnly, asksWhatIsAvailable, isRemoteTitle, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, statedYears, anyWork, ruledOut, avoidsJob, yearsOfWork } from '../sanad/funnel/job-search';
 import { JOB_FIELDS_MENU } from '../sanad/funnel/copy';
 import { matchJobFromVacancy } from '../sanad/match/job';
 
@@ -55,6 +55,24 @@ assert.equal(searchChoices('من بلقاس').place?.governorate, 'dakahlia');
 assert.deepEqual(matches('محاسب تكاليف من القاهرة'), ['related']);
 assert.deepEqual(matches('محاسب من سوهاج'), []);
 assert.deepEqual(matches('محاسب من اسكندرية'), ['wrong_city']);
+// ── Campaign 2026-12-23: the work they turn down ──
+{
+  const rep = ['sales_rep', 'sales_medical_rep', 'sales_real_estate'];
+  for (const [said, want] of [['مش مندوب', { roleIds: rep }], ['انا عايزه حاجه في المكان مش فى الشارع', { roleIds: rep }], ['مبيعات داخليه وليست خارج مكان الشغل', { roleIds: rep }],
+    ['مش عايزه مبيعات ولا مندوب', { tracks: ['sales'], roleIds: [...rep, 'cs_telesales'] }], ['بلاش سكرتاريه', { tracks: ['hr_admin'] }], ['مش عايزة كول سنتر', { tracks: ['customer_service'] }],
+    ['مش عايزة تارجت', { tracks: ['sales'], roleIds: ['cs_telesales'] }], ['انا مش عايزه حاجه خالص فيها مبيعات او مندوب مبيعات', { tracks: ['sales'], roleIds: ['cs_telesales'] }],
+    ['أنا من القاهرة ومش عايز مبيعات', { tracks: ['sales'], roleIds: ['cs_telesales'] }], ['أنا عاوزة حاجة لغة عربية', { english: true }], ['كول سنتر عربي مش انجليش', { english: true }], ['الانجلش ضعيف', { english: true }], ['لينك التقديم كله انجليزي', { english: true }]] as const) assert.deepEqual(ruledOut(said), want, said);
+  for (const said of ['مش لاقي شغل مبيعات', 'مش لاقي شغل مندوب', 'مش عايز غير مبيعات', 'مش مشكله مندوب', 'مش لازم مندوب', 'مش شرط خدمة عملاء', 'مش فارق معايا مندوب ولا محل', 'مش عايز شغل خارج مصر', 'مش هدفع عموله', 'مش عايز لف ودوران', 'مش عايز انام في الشارع',
+    'مش عايز اسافر خارج القاهرة', 'معنديش خبرة مبيعات', 'انجليزي كويس', 'بلاش مبيعات؟', 'عايز مندوب مبيعات', 'محاسب في القاهرة']) assert.equal(ruledOut(said), null, said);
+  // «لا …» turns down only what the card says; elsewhere it corrects a choice.
+  assert.deepEqual(ruledOut('لا مندوب مبيعات', ['sales_retail', 'sales_rep']), { roleIds: rep }); assert.equal(ruledOut('لا مندوب مبيعات', ['acc_general']), null); for (const said of ['لا مبيعات بس', 'لا انا مندوب مبيعات', 'لا مبيعات معارض', 'لا عايز مندوب مبيعات']) assert.equal(ruledOut(said, ['sales_rep', 'sales_retail']), null, said);
+  assert.equal(searchChoices('مش لاقي شغل مبيعات').field?.track, 'sales'); assert.equal(searchChoices('مش عايز غير مبيعات').field?.track, 'sales');
+  assert.equal(searchChoices('انا مش مندوب انا مدير مبيعات').field?.roleId, 'sales_manager'); assert.equal(searchChoices('الانجلش ضعيف').languages, undefined);
+  const posts = [job('outdoor', { title: 'Outdoor Sales Representative' }), job('shop', { title: 'Retail Sales Associate' }), job('en', { title: 'Customer Service Agent (English Speaker)' }), job('ar', { title: 'Customer Service Agent' })];
+  assert.deepEqual(posts.filter(j => !avoidsJob({ roleIds: ['sales_rep'], english: true }, j)).map(j => j.vacancyId), ['shop', 'ar']);
+  assert.deepEqual(nearbyJobs({ field: { track: 'sales', roleId: null }, place: cairo, avoid: { roleIds: ['sales_rep'] } }, posts, now, new Set()).map(j => j.vacancyId), ['shop']);
+  assert.deepEqual(posts.filter(j => !avoidsJob(null, j)).length, 4);
+}
 // ── Campaign 2026-12-22: what customers really typed (no names) ──
 const gov = (text: string) => searchChoices(text).place?.governorate ?? searchChoices(text).place?.metro ?? null;
 for (const [text, want] of [['المبيعات ميت غمر دقهليه', 'dakahlia'], ['انا من الممصورة', 'dakahlia'], ['من مدينه السنبلاوين', 'dakahlia'], ['المنوفيه مركز منوف', 'monufia'],

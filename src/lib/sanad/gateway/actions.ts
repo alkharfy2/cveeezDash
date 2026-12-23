@@ -3,10 +3,10 @@ import type { SanadRuntime } from '../config';
 import { conversationIdFor, numberHashFor } from '../funnel/ids';
 import { runFunnelTurn, type FunnelTurnDeps } from '../funnel/runner';
 import { ensureConversation } from '../funnel/store';
-import { actionEligibility, timestampMs, type ModeratorAction } from './action-rules';
+import { actionEligibility, timestampMs, waitingSince, type ModeratorAction } from './action-rules';
 import { parseGatewaySessions, SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
 import { gatewayIdentity } from './identity';
-import { systemReturnDue } from './ownership';
+import { isStaffRequest, systemReturnDue } from './ownership';
 import { queueUnansweredMessages } from './unanswered';
 import { uncappedReplies } from '@/lib/gateway/sanad-reply-limit';
 
@@ -30,7 +30,7 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
     if (!snap.exists) throw new GatewayActionError('conversation_not_found', 404);
     const g = snap.data()!;
     if (input.automatic && (input.action !== 'return' || runtime.killed || runtime.dryRun
-      || g.sanad?.seq !== input.expectedSeq || !systemReturnDue(g.sanad, input.atMs, uncappedReplies(g.channelNumberId)))) throw new GatewayActionError('automatic_return_fenced');
+      || g.sanad?.seq !== input.expectedSeq || !systemReturnDue(g.sanad, input.atMs, uncappedReplies(g.channelNumberId), waitingSince(g)))) throw new GatewayActionError('automatic_return_fenced');
     deps.authorize?.(g);
     const session = String(g.channelNumberId ?? '');
     const allowed = parseGatewaySessions(env).has(session);
@@ -45,7 +45,8 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
       decidedBy: input.uid, sinceMs: input.atMs, seq, protected: true,
       ...(!g.sanad?.protected ? { protectionStartedAtMs: input.atMs } : {}), handoff: null,
       ...(input.automatic && g.sanad?.reason === 'handoff' ? { autoReturnedAtMs: input.atMs } : {}) };
-    const clearEscalation = input.action === 'return' && String(g.escalationReason ?? '').startsWith('sanad:');
+    // Nobody took the request: Sanad goes on with the search, and the request stays on the staff's list.
+    const clearEscalation = input.action === 'return' && String(g.escalationReason ?? '').startsWith('sanad:') && !(input.automatic && isStaffRequest(g.sanad));
     tx.update(ref, { sanad, ...(clearEscalation ? { escalated: false, escalationReason: FieldValue.delete() } : {}) });
     return { g, session, seq, identity, clearEscalation };
   });

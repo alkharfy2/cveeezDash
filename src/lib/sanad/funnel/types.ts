@@ -79,7 +79,7 @@ export type TransportId = 'sim' | 'gateway';
 
 // ── Inbound ──────────────────────────────────────────────────────────────────
 
-/** 'file' = any other document (docx, xlsx, …); 'other' = sticker, location, contact card, reaction… */
+/** 'pdf' = a one-file CV: PDF or Word .docx; 'file' = any other document (doc, xlsx, …); 'other' = sticker, location, contact card, reaction… */
 export type InboundKind = 'text' | 'image' | 'pdf' | 'voice' | 'file' | 'other';
 
 /** A file the transport already put in Sanad's private storage (D1) before the engine runs. */
@@ -106,6 +106,8 @@ export interface InboundMessage {
   /** Body or caption; '' when there is none. */
   text: string;
   file: InboundFile | null;
+  /** The type the sender's app gave the file: known also when it could not be downloaded (`file` is null). */
+  mimeType?: string;
 }
 
 // ── CV and profile ───────────────────────────────────────────────────────────
@@ -190,7 +192,10 @@ export interface JobSearch {
   /** Working languages they said they have, and «عربي بس». */
   languages?: SanadSkillId[];
   arabicOnly?: boolean;
+  avoid?: Avoid;
 }
+/** Work the customer turned down in their own words. It never comes back unless they ask for it. */
+export interface Avoid { tracks?: SanadTrack[]; roleIds?: SanadRoleId[]; /** Titles that ask for English. */ english?: boolean }
 export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'roleAr' | 'employerAr' | 'placeAr'> & {
   /** Nothing in their area: the same field in Greater Cairo, said so in the message. */
   elsewhere?: boolean };
@@ -227,6 +232,7 @@ export type HandoffReason =
   | 'price'              // Sanad price asked and no price text configured
   | 'payment'            // «دفعت», «ازاي ادفع», «محدش رد», a payment method (V4)
   | 'paywall_media'      // an image / file / voice in paywall mode — maybe a receipt
+  | 'distress'           // talks of dying or of hurting themselves: a person, first
   | 'unclassified'       // repeated replies Sanad can't classify
   | 'edit_rounds'        // edit rounds used up
   | 'master_edit_failed'
@@ -300,10 +306,16 @@ export interface FunnelState {
   wantedField?: JobSearch['field'] | null;
   /** They searched for work from home before consent: the three free matches put it first. */
   wantedRemote?: boolean;
+  /** Work they turned down («مش عايز مبيعات», «عربي بس»). */
+  avoid?: Avoid | null;
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
   /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
-  salesTalk?: { q: string; a: string; /** The invitation to choose a duration was under it. */ invited?: boolean }[];
+  /** Our last reply invited «اكتب «CV»» for a CV we write: a bare «CV» right after it asks for that. */
+  cvInvited?: boolean;
+  salesTalk?: { q: string; a: string; /** The invitation to choose a duration was under it. */ invited?: boolean; /** A hard situation: no invitation follows. */ quiet?: boolean }[];
+  /** The field and the city they named at the offer: the next search there starts from them, and the staff note carries them. */
+  offerSearch?: Partial<Pick<JobSearch, 'field' | 'place'>>;
   /** «إيه اللي موقّفك؟» was asked; it is never asked twice. */
   reasonAsked?: boolean;
   /** A bare «تمام» at the offer was asked «1 ولا 2؟» once; the next one gets the payment details with both prices. */
@@ -506,6 +518,8 @@ export interface PreviewItem {
   elsewhere?: boolean;
   /** The title says the work is remote. */
   remote?: true;
+  /** The title asks for English and their profile names none: the text says so. */
+  asksEnglish?: true;
   /** Exactly one item of a preview carries a contact (DECISIONS #26, W14); the others carry none. */
   contact: { kind: 'url' | 'email'; value: string } | null;
 }
@@ -591,7 +605,7 @@ export interface FunnelServices {
   extractCv(parts: CvPart[], opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<ExtractOutcome>;
   applyCorrection(profile: ExtractedProfile, correction: string, opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<ExtractOutcome>;
   /** Read-only ranking (H1/H2, preview mode); may run budgeted searches for missing pairs. */
-  buildPreview(profile: SanadMatchProfile, opts: { pool: BudgetPool; remoteOnly?: boolean }): Promise<PreviewOutcome>;
+  buildPreview(profile: SanadMatchProfile, opts: { pool: BudgetPool; remoteOnly?: boolean; avoid?: Avoid }): Promise<PreviewOutcome>;
   /** Checks the claim before building a reply; commit/delivery owns consumption. */
   markPreviewUsed(result: { status: 'shown' | 'none'; vacancyIds: string[] }): Promise<void>;
   /** Active priced plans for the customer's track (both tracks when unknown). */

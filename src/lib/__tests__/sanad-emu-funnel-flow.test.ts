@@ -23,7 +23,8 @@ import type { FunnelTurnRequest } from '../sanad/funnel/runner';
 import type { InboundMessage, FunnelInput, OnboardingStep } from '../sanad/funnel/types';
 import { COL } from '../sanad/jobs/store';
 import { sanadLog } from '../sanad/redact';
-import { tinyPdf, tinyWav } from './sanad-funnel-fixtures';
+import { DOCX_MIME } from '../sanad/funnel/docx-text';
+import { tinyDocx, tinyPdf, tinyWav } from './sanad-funnel-fixtures';
 import { boundedSimBody, ownSimConversation, simLabel, SIM_MAX_UPLOAD_BYTES, SimPayloadTooLarge, simTranscriptView, simStateView, simReplyView } from '../sanad/funnel/sim-api';
 import { MASTER_CV_FIXTURES } from '../sanad/cv/fixtures';
 import { readMaster } from '../sanad/cv/store';
@@ -390,6 +391,27 @@ async function main() {
       const card = await send(label, 'موافق'); assert.equal(card.state.stage, 'card');
       assert.equal(provider.calls.length, callsBefore + 1);
       assert.equal(provider.calls.at(-1)?.documents?.length, 1); assert.equal(provider.calls.at(-1)?.documents?.[0].pages, 2);
+      await resetSimConversation(db, blobStore, first.convId);
+    }
+
+    // Campaign 2026-12-23: a Word CV waits for the consent like a PDF, is read as text after it, and is never a transfer receipt.
+    {
+      const label = 'word-cv'; const first = await send(label, 'بدور على شغل');
+      const subjectId = (await conversationRef(db, first.convId).get()).data()!.subjectId, callsBefore = provider.calls.length;
+      const word = (bytes = tinyDocx()) => storeInboundFile(deps, { convId: first.convId, subjectId, bytes, mimeType: DOCX_MIME });
+      const damaged = await send(label, 'cv.docx', await word(new Uint8Array([1, 2, 3])));
+      assert.deepEqual([damaged.replies.map(r => r.kind === 'text' && r.text), damaged.state.cvParts.length], [[copy.FILE_UNREADABLE], 0]);
+      const cv = await word(); assert.equal(cv.kind, 'pdf'); assert.equal(cv.file?.pages, 1);
+      const waiting = await send(label, 'cv.docx', cv);
+      assert.deepEqual([waiting.state.stage, waiting.state.consent, waiting.state.cvParts.length], ['consent', null, 1]);
+      assert.equal(provider.calls.length, callsBefore, 'no analysis before the consent');
+      const card = await send(label, 'موافق'); assert.equal(card.state.stage, 'card');
+      assert.equal(provider.calls.length, callsBefore + 1);
+      assert.equal(provider.calls.at(-1)?.documents?.length, 0); assert.ok(provider.calls.at(-1)?.user.includes('Accountant with five years of experience'));
+      assert.equal((await send(label, '1')).state.stage, 'paywall');
+      const atOffer = await send(label, 'cv.docx', await word());
+      assert.equal(atOffer.handoff?.reason, 'paywall_media');
+      assert.ok(!atOffer.replies.some(r => r.kind === 'text' && r.text === copy.PAYMENT_RECEIVED));
       await resetSimConversation(db, blobStore, first.convId);
     }
 

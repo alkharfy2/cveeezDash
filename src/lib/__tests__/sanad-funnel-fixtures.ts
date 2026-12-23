@@ -1,3 +1,4 @@
+import { deflateRawSync } from 'node:zlib';
 import './sanad-test-guard';
 
 /** Tiny handwritten PDFs with a real xref table; no dependency or fixture files. */
@@ -21,6 +22,22 @@ export function tinyPdf(pages = 1, options: { visible?: string; hidden?: string 
   pdf += offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Uint8Array.from(Buffer.from(pdf));
+}
+
+/** A Word file as Word zips it: its XML parts, deflated. A string is the body of word/document.xml. */
+export function tinyDocx(content: string | Record<string, string> = '<w:p><w:r><w:t>Accountant with five years of experience</w:t></w:r></w:p>'): Uint8Array {
+  const files = typeof content === 'string' ? { '[Content_Types].xml': '<Types/>', 'word/document.xml': `<?xml version="1.0"?><w:document><w:body>${content}</w:body></w:document>` } : content;
+  const local: Buffer[] = [], central: Buffer[] = []; let offset = 0;
+  for (const [path, xml] of Object.entries(files)) {
+    const name = Buffer.from(path), data = deflateRawSync(xml), head = Buffer.alloc(30), entry = Buffer.alloc(46);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(8, 8); head.writeUInt32LE(data.length, 18); head.writeUInt16LE(name.length, 26);
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(8, 10); entry.writeUInt32LE(data.length, 20); entry.writeUInt32LE(Buffer.byteLength(xml), 24);
+    entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(offset, 42);
+    local.push(head, name, data); central.push(entry, name); offset += 30 + name.length + data.length;
+  }
+  const directory = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
+  return Uint8Array.from(Buffer.concat([...local, directory, end]));
 }
 
 export function tinyWav(): Uint8Array {

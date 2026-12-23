@@ -8,6 +8,9 @@ export interface ActionConversation {
   channel?: unknown; channelNumberId?: unknown; optedOut?: unknown; lastInboundAt?: unknown;
   sanad?: { owner?: unknown; stopped?: unknown; protected?: unknown; stage?: unknown } | null;
 }
+/** When the customer wrote last, if nothing went out after it. */
+export const waitingSince = (c: { lastInboundAt?: unknown; lastMessageDirection?: unknown }): number | null =>
+  c.lastMessageDirection === 'outbound' ? null : timestampMs(c.lastInboundAt);
 export function timestampMs(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (value instanceof Date) return value.getTime();
