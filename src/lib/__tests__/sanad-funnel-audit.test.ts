@@ -32,6 +32,8 @@ function fake(connected: boolean) {
     async buildPreview() { return { ok: true, result: { status: 'none', items: [], searchedPairs: 0, cacheOnly: true } }; },
     async markPreviewUsed() {}, async priceTextAr() { return 'الاشتراك 100 جنيه'; },
     async paymentInstructionsAr() { return 'حوّل على وسيلة الدفع وابعت صورة التحويل هنا'; },
+    async paymentMethods() { return { priceAr: 'الاشتراك 100 جنيه', methods: [{ id: 'vodafone_cash', labelAr: 'فودافون كاش', textAr: 'حوّل {amount} على 01000000001' },
+      { id: 'instapay', labelAr: 'إنستاباي', textAr: 'حوّل {amount} على test@instapay' }] }; },
     async moderatorActive() { return true; }, profileId: () => 'audit-profile',
     gmailAvailable: () => true, async gmailConnected() { return connected; },
     async gmailCommand(kind) { return kind === 'connect' ? 'اربط Gmail من https://example.test/connect/audit' : 'تم فصل Gmail'; },

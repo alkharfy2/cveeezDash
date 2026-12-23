@@ -13,7 +13,7 @@
  *  • Customer data reaches only budgeted, non-training providers (S6). Only extraction of built-in
  *    synthetic CV fixtures uses the `public` data class; corrections always use `customer`.
  */
-import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
+import { DEFAULT_FREE_PREVIEW_LIMITS, type PaymentMethod, type PaymentMethodId } from '../plans/types';
 import type { OfferTerms } from '../plans/config';
 import type { BudgetPool } from '../budget/ledger';
 import type { DutyChoice, MasterCv, UnappliedEdit } from '../cv/types';
@@ -340,8 +340,9 @@ export interface FunnelState {
   /** Persisted fallback-menu throttle, independent of recognised replies resetting unknownCount. */
   activeHelpAtMs: number | null;
   gmailConnectLinkAtMs: number | null;
-  /** `plan` = the offer they picked, when they said which. `menu` = the payment methods, a numbered list of its own once it was delivered. */
-  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month'; menu?: QuestionDispatch & { version?: string } } | null;
+  /** `plan` = the offer they picked, when they said which. `menu` = the payment methods, a numbered list of its own once it was delivered.
+   * `choosing` = they have the list and no account yet; `method` = the account they were sent last (#140). Neither: the older text with every account. */
+  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month'; menu?: (QuestionDispatch & { version?: string }) | null; choosing?: true; method?: PaymentMethodId } | null;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
   awaiting: 'pitch' | 'reason' | null;
   /** `again` = the erasure question went out a second time: its answer needs no proof of delivery. */
@@ -446,7 +447,7 @@ export const FUNNEL_EVENT_NAMES = [
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
-  'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'stop_lifted',
+  'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'payment_method_sent', 'stop_lifted',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -622,6 +623,8 @@ export interface FunnelServices {
   offerTerms?(track: SanadTrack | null): Promise<OfferTerms | null>;
   /** Track prices (or `headline`, what they chose) + owner instructions + receipt request, or null for the legacy staff flow. */
   paymentInstructionsAr?(track: SanadTrack | null, subscribedBefore?: boolean, headline?: string | null): Promise<string | null>;
+  /** The ways to pay, one account each (#140), or null when the owner set none: then `paymentInstructionsAr` answers. */
+  paymentMethods?(track: SanadTrack | null, subscribedBefore?: boolean): Promise<{ methods: PaymentMethod[]; priceAr: string } | null>;
   /** Is a moderator on shift now (decides the handoff line, E3)? */
   moderatorActive(): Promise<boolean>;
   /** Opaque, stable id for the match profile (no '|'). */

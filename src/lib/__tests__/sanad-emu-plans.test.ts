@@ -94,6 +94,28 @@ async function main() {
       assert.equal((await readSanadPlans(db)).plans.find(p => p.id === 'sanad_sales_30d')!.priceEgp, 1200, 'refused save leaves the staff price');
       await db.doc('sanad_config/plans').set(keep!);
     }
+    // #140: a tab opened before the payment methods existed sends no such key; only an explicit [] deletes them.
+    {
+      const keep = (await db.doc('sanad_config/plans').get()).data()!, by = `${prefix}-methods`;
+      const methods = [{ id: 'instapay' as const, labelAr: 'إنستاباي', textAr: 'حوّل {amount} على test@instapay' },
+        { id: 'vodafone_cash' as const, labelAr: 'فودافون كاش', textAr: 'حوّل {amount} على 01000000000' }];
+      const view = await readSanadPlans(db), { paymentMethods: _none, ...oldTab } = view;
+      const stored = async () => (await db.doc('sanad_config/plans').get()).data()!.paymentMethods;
+      assert.equal((await saveSanadPlans(db, { ...view, paymentMethods: methods }, { by, nowMs: ++clock })).ok, true);
+      assert.deepEqual(await stored(), methods);
+      const kept = await saveSanadPlans(db, { ...oldTab, paymentInstructionsAr: 'نص قديم' }, { by, nowMs: ++clock });
+      assert(kept.ok); assert.deepEqual(kept.config.paymentMethods, methods); assert.deepEqual(await stored(), methods);
+      assert.equal((await readSanadPlans(db)).paymentInstructionsAr, 'نص قديم', 'the rest of the old tab is saved');
+      // Another field of the stored document is unreadable: the repair still keeps the accounts.
+      await db.doc('sanad_config/plans').update({ seats: 'corrupt' });
+      assert.equal((await saveSanadPlans(db, oldTab, { by, nowMs: ++clock })).ok, true); assert.deepEqual(await stored(), methods);
+      assert.equal((await saveSanadPlans(db, { ...view, paymentMethods: [] }, { by, nowMs: ++clock })).ok, true);
+      assert.deepEqual(await stored(), []);
+      const log = (await db.collection('sanad_config_audit').where('by', '==', by).get()).docs.map(d => d.data()).sort((a, b) => a.atMs - b.atMs);
+      assert.deepEqual(log.map(a => [a.before.paymentMethods ?? [], a.after.paymentMethods]), [[[], methods], [methods, methods], [methods, methods], [methods, []]],
+        'the audit can give deleted accounts back');
+      await db.doc('sanad_config/plans').set(keep);
+    }
 
     const r = await request();
     const wait = { convId: r.convId, track: 'engineering' as const, gatewayConversationId: r.gateway!.conversationId,

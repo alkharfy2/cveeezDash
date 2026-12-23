@@ -1,4 +1,4 @@
-import { readSanadPlans, priceTextAr, paymentInstructionsTextAr, offerTerms } from '../plans/config';
+import { readSanadPlans, priceTextAr, paymentInstructionsTextAr, paymentMethodsFor, offerTerms } from '../plans/config';
 import type { FreePreviewLimits } from '../plans/types';
 import type { Firestore } from 'firebase-admin/firestore';
 import { DEFAULT_CAPS, type BudgetPool } from '../budget/ledger';
@@ -181,6 +181,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     async paymentInstructionsAr(track, subscribedBefore, headline) {
       return paymentInstructionsTextAr(await readPlans(), track, subscribedBefore, headline);
     },
+    async paymentMethods(track, subscribedBefore) { return paymentMethodsFor(await readPlans(), track, subscribedBefore); },
     moderatorActive: () => ctx.moderatorActive(), profileId: () => convId,
   };
 }

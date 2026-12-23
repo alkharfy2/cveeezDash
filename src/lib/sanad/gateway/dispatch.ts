@@ -1,7 +1,7 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { questionDispatchPatch } from '../funnel/question-dispatch';
 import { planListSent } from '../plans/store';
-import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, isSearchHelp, isSearchPrompt } from '../funnel/copy';
+import { ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, PAYWALL_MENU, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, SUBSCRIBE_PROMPT, isOfferQuestion, PICK_METHOD_AGAIN, isSearchHelp, isSearchPrompt, paymentListOf } from '../funnel/copy';
 import { hasStoredSafetyConflict } from '../jobs/checks';
 import { recordPreviewDelivery, type PreviewDelivery } from '../funnel/preview-claim';
 import { gatewayErasureActive } from './ownership';
@@ -86,7 +86,7 @@ export function resolveGatewaySendConfig(doc: DocumentData = {}, session = ''): 
     minGapMs: number('minGapMs', 4000), proactivePerCustomerPerDay: number('proactivePerCustomerPerDay', 2, 2) };
 }
 const cairoFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
-const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, EDIT_NOTED, EDITS_DONE, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED]);
+const burstPrompts = new Set([ROUTING_QUESTION, CONSENT_FILE_WAITING, PAYWALL_MENU, EDIT_NOTED, EDITS_DONE, ASK_REASON, OFFER_GOODBYE, RECEIPT_PROMPT, METHOD_NOTED, PICK_METHOD_AGAIN]);
 /** A reply proves a question was shown only to the person it answered. Entries queued before 2026-12-23 carry no subject: they count while
  * nobody erased anything in this chat. */
 const sameSubject = (entry: SanadOutboxEntry, doc: DocumentData): boolean => entry.subjectId === undefined
@@ -333,7 +333,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               && conversation?.sanad?.lastConfirmedHash === textHash(entry.text)
               && deps.now() - conversation.sanad.lastConfirmedAtMs < 60_000) reason = 'duplicate_prompt';
             // The longer list and the offer are only dropped for a message written before the first copy was on their screen: after it, silence would be worse.
-            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (isSearchHelp(entry.text) || isOfferQuestion(entry.text) || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
+            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (isSearchHelp(entry.text) || isOfferQuestion(entry.text) || paymentListOf(entry.text) !== null || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
               && conversation?.sanad?.lastConfirmedHash === textHash(entry.text) && triggerAtMs <= conversation.sanad.lastConfirmedAtMs) reason = 'duplicate_prompt';
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (
               entry.text === ROUTING_QUESTION && sanad?.stage && sanad.stage !== 'routing'

@@ -33,12 +33,12 @@ export class SanadProviderParseError extends Error {
 }
 
 /** Never include response bodies or underlying fetch errors, which may echo private inputs. */
-export async function postJson<T>(url: string, init: RequestInit, timeoutMs = 60_000): Promise<T> {
+async function sendJson<T>(method: 'POST' | 'PATCH', url: string, init: RequestInit, timeoutMs = 60_000): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let status: number | undefined;
   try {
-    const response = await fetch(url, { ...init, method: 'POST', redirect: 'error', signal: controller.signal });
+    const response = await fetch(url, { ...init, method, redirect: 'error', signal: controller.signal });
     status = response.status;
     if (!response.ok) throw new SanadProviderHttpError(status);
     return await response.json() as T;
@@ -51,6 +51,9 @@ export async function postJson<T>(url: string, init: RequestInit, timeoutMs = 60
     clearTimeout(timer);
   }
 }
+
+export const postJson = <T>(url: string, init: RequestInit, timeoutMs?: number) => sendJson<T>('POST', url, init, timeoutMs);
+export const patchJson = <T>(url: string, init: RequestInit, timeoutMs?: number) => sendJson<T>('PATCH', url, init, timeoutMs);
 
 export function requiredMaxTokens(maxTokens: number | undefined): number {
   if (maxTokens === undefined || !Number.isSafeInteger(maxTokens) || maxTokens <= 0) {

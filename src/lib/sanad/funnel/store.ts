@@ -174,7 +174,9 @@ export async function commitTurn(db: Firestore, input: {
     }
     const methods = doc.state.payment?.menu, asked = input.state.payment?.menu;
     if (methods && asked && asked.sentAtMs == null && !input.rotateSubject) {
-      input.state.payment!.menu = asked.atMs === methods.atMs && asked.inboundId === methods.inboundId && asked.index === methods.index ? methods : resentQuestion(asked, methods);
+      input.state.payment!.menu = asked.atMs === methods.atMs && asked.inboundId === methods.inboundId && asked.index === methods.index ? methods
+        // «2» in the older text with every account is another way to pay than «2» in the list.
+        : methods.version && methods.version !== asked.version ? asked : resentQuestion(asked, methods);
     }
     const q = doc.state.onboarding?.question, next = input.state.onboarding?.question;
     if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)

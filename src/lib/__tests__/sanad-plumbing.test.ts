@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { anthropicProvider } from '../sanad/llm/providers/anthropic';
-import { geminiPaidProvider } from '../sanad/llm/providers/gemini';
+import { geminiCachesIdle, geminiPaidProvider } from '../sanad/llm/providers/gemini';
 import { groqWhisperTranscriber } from '../sanad/llm/providers/groq-whisper';
 import { getSanadLlmProviders, getSanadTranscribers } from '../sanad/llm/providers';
 import { withLlmBudget, withAudioBudget } from '../sanad/llm/budgeted';
 import { audioDurationBoundSeconds } from '../sanad/llm/audio-duration';
 import { callStructured, providerRefusal, transcribeAudio, SanadBudgetDenied, type SanadStructuredRequest, type SanadTranscriber } from '../sanad/llm/types';
-import { findTariff, llmReserveMicroUsd, audioReserveMicroUsd } from '../sanad/budget/tariffs';
+import { findTariff, llmActualMicroUsd, llmReserveMicroUsd, audioReserveMicroUsd } from '../sanad/budget/tariffs';
 import { reserveBudget } from '../sanad/budget/ledger';
 import { structuredJsonSchema } from '../sanad/llm/schema';
 import { withLoopback } from './sanad-llm-test-server';
@@ -338,6 +338,38 @@ async function main() {
       assert.equal(reservation.amount, pricedAmount);
     });
   }
+
+  // Prompt caching stays inside one reservation per request, the refused cached call included, and its cost lands in the ledger.
+  await withLoopback(async ({ baseUrl, handle, requests }) => {
+    const ledger = ledgerFake();
+    const provider = withLlmBudget(geminiPaidProvider({ apiKey: 'loopback', baseUrl, model: 'gemini-flash-latest', paidConfirmed: true }), { ...options, db: ledger.db });
+    let gone = false;
+    handle((wire) => {
+      if (wire.url.endsWith('/cachedContents')) return { body: { name: 'cachedContents/c1', usageMetadata: { totalTokenCount: 4161 } } };
+      const cached = !!JSON.parse(wire.body).cachedContent;
+      if (cached && gone) return { body: {}, status: 403 };
+      return { body: { candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+        usageMetadata: { promptTokenCount: 4206, candidatesTokenCount: 300, ...(cached ? { cachedContentTokenCount: 4161 } : {}) } } };
+    });
+    const price = findTariff('gemini-paid', 'gemini-flash-latest', nowMs);
+    assert.ok(price?.kind === 'llm');
+    const base = { provider: 'gemini-paid', model: 'gemini-flash-latest', inputTokens: 4206, outputTokens: 300 };
+    const starts = { ...base, inputTokens: 4206 + 4206 + 16, outputTokens: 316, cachedInputTokens: 4206, cacheWriteTokens: 4206, cacheTokenHours: 4206 };
+    let spent = 0, calls = 0;
+    for (const [usage, wires] of [[base, 1], [starts, 3], [{ ...base, cachedInputTokens: 4161 }, 1], [base, 2]] as const) {
+      gone = wires === 2;
+      const before = requests.length;
+      const answer = await provider.structured({ ...request, system: 's'.repeat(14_000), cacheSystem: true });
+      await geminiCachesIdle();
+      assert.deepEqual(answer?.usage, usage);
+      assert.equal(requests.length - before, wires);
+      spent += llmActualMicroUsd(usage, price)!; calls++;
+      const documents = [...ledger.documents.entries()];
+      const state = documents.find(([path]) => !path.includes('/reservations/'))![1];
+      assert.equal(documents.filter(([path]) => path.includes('/reservations/')).length, calls, 'one reservation per request');
+      assert.equal(state.spent, spent); assert.equal(state.reserved, 0);
+    }
+  });
 
   sanadLog.info('test', 'provider endpoints, budget enforcement, immutable reservations and both alerts passed');
 }

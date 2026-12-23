@@ -34,15 +34,24 @@ export interface SanadStructuredRequest<T> {
   maxTokens?: number;
   /** Gemini thinking tokens below the default cap, for short answers; the ledger still reserves the full cap. */
   thinkingBudget?: number;
+  /** The system text is the same for everybody and holds no customer data, so a provider may keep it cached on its side. */
+  cacheSystem?: true;
   images?: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; base64: string }[];
   documents?: { mimeType: 'application/pdf'; base64: string; pages: number }[];
 }
 
+/** Everything the request made the provider bill. A request that starts a prompt cache also reports the cache's warm-up call. */
 export interface SanadUsage {
   provider: string;
   model: string;
   inputTokens: number;
   outputTokens: number;
+  /** The part of `inputTokens` read from a prompt cache. */
+  cachedInputTokens?: number;
+  /** Tokens written to a new prompt cache, on top of `inputTokens`. */
+  cacheWriteTokens?: number;
+  /** Cache storage bought: tokens × hours. */
+  cacheTokenHours?: number;
 }
 
 export type SanadNoAnswerReason = 'max_tokens' | 'unparseable';

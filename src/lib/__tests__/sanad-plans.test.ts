@@ -1,9 +1,10 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, offerTerms, validatePlansUpdate } from '../sanad/plans/config';
+import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, paymentMethodsFor, offerTerms, validatePlansUpdate } from '../sanad/plans/config';
+import { paymentListOf, paymentAmountAr, paymentDetailsAr, paymentMenuAr } from '../sanad/funnel/copy';
 import { appendFreePeriod, applyPaidPeriod, awaitingFirstList, DAY_MS, expiryDecision, extensionCap, guarantee2Due, guarantee2DueAt,
   guaranteeExtensionsUsed, guaranteePeriod, startOnFirstList, TRIAL_SETUP_DAYS } from '../sanad/plans/subscription';
-import { guaranteeTypeFor } from '../sanad/plans/types';
+import { guaranteeTypeFor, type PaymentMethod } from '../sanad/plans/types';
 import { SANAD_TRACK_IDS } from '../sanad/tracks';
 
 const config = () => structuredClone(DEFAULT_SANAD_PLANS);
@@ -100,6 +101,57 @@ assert.equal(offerTerms(withWeek, 'accounting'), null); assert.equal(offerTerms(
   const chosen = { ...withWeek, paymentInstructionsAr: 'حوّل هنا' };
   assert.ok(paymentInstructionsTextAr(chosen, 'engineering', false, 'أسبوع بـ250')!.startsWith('أسبوع بـ250\n\nطريقة الدفع 👇\nحوّل هنا\n\n'), 'what they chose stands instead of the whole price list');
   assert.ok(paymentInstructionsTextAr(chosen, 'engineering')!.startsWith('سعر الاشتراك في سند'));
+}
+// --- #140: the payment methods, one account at a time ---------------------------------------------------------------
+{
+  const cash: PaymentMethod = { id: 'vodafone_cash', labelAr: 'فودافون كاش', textAr: 'حوّل {amount} على 01000000000' };
+  const card: PaymentMethod = { id: 'card', labelAr: 'فيزا', textAr: 'ادفع {amount} من هنا: https://pay.example/x\nالمبلغ {amount}' };
+  const { paymentMethods: _none, ...oldDocument } = config();
+  const old = parseSanadPlansConfig(oldDocument); assert(old.ok); assert.deepEqual(old.config.paymentMethods, [], 'a document stored before the methods has none');
+  const parsed = parseSanadPlansConfig({ ...withWeek, paymentMethods: [{ ...cash, labelAr: ' فودافون كاش ', textAr: `  ${cash.textAr}\n` }, card] });
+  assert(parsed.ok); assert.deepEqual(parsed.config.paymentMethods, [cash, card], 'trimmed, in the order the owner set');
+  const errorsOf = (paymentMethods: unknown) => { const p = parseSanadPlansConfig({ ...config(), paymentMethods }); return p.ok ? [] : p.errors; };
+  for (const [name, methods, expected] of [
+    ['no {amount}', [{ ...cash, textAr: 'حوّل على 01000000000' }], /^paymentMethods\.0\.textAr: .*\{amount\}/],
+    ['spaced { amount }', [{ ...cash, textAr: 'حوّل { amount } على 01000000000' }], /^paymentMethods\.0\.textAr: /],
+    ['text too long', [cash, { ...card, textAr: '{amount}'.padEnd(601, 'x') }], /^paymentMethods\.1\.textAr: /],
+    ['text too short', [{ ...cash, textAr: '{amount}' }], /^paymentMethods\.0\.textAr: /],
+    ['no name', [{ ...cash, labelAr: '  ' }], /^paymentMethods\.0\.labelAr: /],
+    ['name too long', [{ ...cash, labelAr: 'x'.repeat(41) }], /^paymentMethods\.0\.labelAr: /],
+    ['unknown kind', [{ ...cash, id: 'cheque' }], /^paymentMethods\.0\.id: /],
+    ['same kind twice', [cash, { ...cash, labelAr: 'رقم تاني' }], /^paymentMethods: duplicate/],
+    ['five', [cash, card, { ...cash, id: 'instapay' }, { ...cash, id: 'bank' }, cash], /^paymentMethods: /],
+    ['null', null, /^paymentMethods: /],
+  ] as const) assert.match(errorsOf(methods)[0] ?? '', expected, name);
+  assert.deepEqual(errorsOf([{ ...cash, labelAr: 'x'.repeat(40), textAr: '{amount}'.padEnd(600, 'x') }]), [], 'the limits themselves are allowed');
+
+  const live = parsed.config;
+  assert.equal(paymentMethodsFor(live, null), null, 'no track: no price to put in the text');
+  assert.equal(paymentMethodsFor(live, 'accounting'), null, 'no price for the track');
+  assert.equal(paymentMethodsFor(withWeek, 'engineering'), null, 'no methods: the single text answers');
+  assert.deepEqual(paymentMethodsFor(live, 'engineering'), { methods: [cash, card], priceAr: priceTextAr(withWeek, 'engineering') });
+  assert.equal(paymentMethodsFor(live, 'engineering', true)!.priceAr, priceTextAr(withWeek, 'engineering', true));
+
+  const list = '\n\nتحب تدفع بإيه؟\n1️⃣ فودافون كاش\n2️⃣ فيزا\n\nابعت الرقم وهبعتلك البيانات.', returningPrice = priceTextAr(live, 'engineering', true)!;
+  const noMonth = { ...weekOffer, month: null };
+  for (const [name, offer, choice, headline, amount] of [
+    ['trial', weekOffer, 'trial', 'تمام 👌 أسبوع تجربة بـ250 جنيه.', '250 جنيه'],
+    ['month', weekOffer, 'month', 'تمام 👌 شهر كامل بـ900 جنيه.', '900 جنيه'],
+    ['month asked, none on sale', noMonth, 'month', 'تمام 👌 أسبوع تجربة بـ250 جنيه.', '250 جنيه'],
+    ['nothing chosen, one offer', noMonth, null, 'تمام 👌 أسبوع تجربة بـ250 جنيه.', '250 جنيه'],
+    ['returning customer', null, null, returningPrice, 'مبلغ الاشتراك'],
+  ] as const) {
+    assert.equal(paymentMenuAr(offer, choice, returningPrice, live.paymentMethods), headline + list, name);
+    assert.equal(paymentAmountAr(offer, choice), amount, name);
+  }
+  const both = paymentMenuAr(weekOffer, null, returningPrice, live.paymentMethods);
+  assert(both.startsWith('تمام 👌 المدة اللي تناسبك:\n') && both.includes('250 جنيه') && both.includes('900 جنيه') && both.endsWith(list), 'nothing chosen: both prices');
+  assert.equal(paymentAmountAr(weekOffer, null), '250 جنيه (أسبوع) أو 900 جنيه (شهر)');
+  assert(paymentListOf(both)); assert(!both.includes('01000000000') && !both.includes('pay.example'), 'the list carries no account');
+  assert.equal(paymentDetailsAr(cash, '250 جنيه'), 'حوّل 250 جنيه على 01000000000\n\nبعدها ابعت صورة التحويل هنا، والفريق يراجعها ويفعّل اشتراكك.');
+  const byCard = paymentDetailsAr(card, '900 جنيه');
+  assert.equal(byCard, 'ادفع 900 جنيه من هنا: https://pay.example/x\nالمبلغ 900 جنيه\n\nبعدها ابعت صورة تأكيد الدفع هنا، والفريق يراجعها ويفعّل اشتراكك.', 'every {amount} is replaced');
+  assert(!paymentListOf(byCard) && !byCard.includes('01000000000'), 'one account only');
 }
 const everyTrack = config(); everyTrack.plans = SANAD_TRACK_IDS.map(track => ({ ...week, id: `sanad_x_${track}`, track, labelAr: `سند ${track} – أسبوع تجربة` }));
 assert(priceTextAr(everyTrack, null)!.includes('• كل التخصصات — أسبوع تجربة لأول مرة · 250 جنيه'));
