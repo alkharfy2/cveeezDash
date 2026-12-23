@@ -299,6 +299,7 @@ export function paymentHeadlineAr(offer: OfferTerms, plan: 'trial' | 'month' | n
   if (plan === 'trial' || !offer.month) return `تمام 👌 ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه، وبيبدأ من أول قايمة وظايف توصلك.${guarantee ? `\n${guarantee}.` : ''}`;
   return `تمام 👌 حوّل مبلغ المدة اللي تناسبك:\n${optionsAr(offer, false)}`;
 }
+const WHICH_METHOD = '\n\nتحب تدفع بإيه؟\n';
 const PICK_METHOD = 'ابعت الرقم وهبعتلك البيانات.';
 /** #140 (campaign 2026-12-23): of 24 who got every account in one long message, 14 went silent. The owner's shorter version: how, then one account. */
 export function paymentMenuAr(offer: OfferTerms | null, plan: 'trial' | 'month' | null, priceAr: string, methods: readonly PaymentMethod[]): string {
@@ -306,9 +307,12 @@ export function paymentMenuAr(offer: OfferTerms | null, plan: 'trial' | 'month' 
     : plan === 'month' && offer.month ? `تمام 👌 ${offer.month.durationAr} كامل بـ${offer.month.priceEgp} جنيه.`
     : plan === 'trial' || !offer.month ? `تمام 👌 ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه.`
     : `تمام 👌 المدة اللي تناسبك:\n${optionsAr(offer, false)}`;
-  return `${headline}\n\nتحب تدفع بإيه؟\n${methods.map((method, i) => `${i + 1}️⃣ ${method.labelAr}`).join('\n')}\n\n${PICK_METHOD}`;
+  return `${headline}${WHICH_METHOD}${methods.map((method, i) => `${i + 1}️⃣ ${method.labelAr}`).join('\n')}\n\n${PICK_METHOD}`;
 }
-export const isPaymentMenu = (text: string): boolean => text.endsWith(PICK_METHOD);
+/** The numbered list without the price above it, or null when the text is not that list. */
+export const paymentListOf = (text: string): string | null => text.endsWith(PICK_METHOD) && text.includes(WHICH_METHOD) ? text.slice(text.lastIndexOf(WHICH_METHOD)) : null;
+/** For everything that is no choice yet, with the list on their screen. */
+export const PICK_METHOD_AGAIN = 'ابعت رقم الطريقة اللي تناسبك من الرسالة اللي فوق، وهبعتلك البيانات على طول 🙏';
 /** The sum they send. Nothing chosen yet: both, each with its duration. */
 export const paymentAmountAr = (offer: OfferTerms | null, plan: 'trial' | 'month' | null): string => !offer ? 'مبلغ الاشتراك'
   : plan === 'month' && offer.month ? `${offer.month.priceEgp} جنيه`

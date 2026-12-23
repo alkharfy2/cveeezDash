@@ -1,3 +1,4 @@
+import type { PaymentMethodId } from '../plans/types';
 import { normalizeDigits, normalizeLoose, normalizeText, stripInvisibleMarks } from '../../funnel/arabic';
 import { hasOptOutMention, isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
@@ -957,6 +958,24 @@ export function paymentMethodPick(text: string): boolean {
   const tokens = normalizeLoose(text).split(' ').filter(Boolean);
   return tokens.length === 1 && /^[1-4]$/u.test(tokens[0])
     || tokens.some(token => methodName.test(token)) && tokens.every(token => methodWords.has(token) || methodName.test(token) || /^[1-4]$/u.test(token));
+}
+const METHOD_NAMES: readonly [PaymentMethodId, RegExp][] = [
+  ['instapay', /^(?:ب|ال|بال)?(?:انستا\p{L}*|instapay|insta)$/u], ['card', /^(?:ب|ال|بال)?(?:فيزا|visa|ماستر\p{L}*|mastercard|كارت|بطاقه)$/u],
+  ['bank', /^(?:ب|ال|بال)?(?:بنك|بنكي|بنكيه)$/u], ['vodafone_cash', /^(?:ب|ال|بال)?(?:فودافون|فودا?ف?و?ن|كاش|محفظه)$/u]];
+/** The one way to pay a message names. Two of them, or a no, name none: they need the list. */
+export function namedMethod(text: string): PaymentMethodId | null {
+  const words = normalizeLoose(text);
+  if (negativeMarker.test(text) || /(?:^| )و?(?:مش|لا|غير|بلاش|بدل|م\S{2,}ش)(?= |$)/u.test(words)) return null;
+  const found = new Set(words.split(' ').flatMap(token => METHOD_NAMES.find(([, name]) => name.test(token.replace(/^و(?=ف|انس)/u, '')))?.[0] ?? []));
+  return found.size === 1 ? [...found][0] : null;
+}
+/** Their choice from the numbered list: «2», «رقم ٢», «فودافون كاش», «هحوّل انستا باي». */
+export function pickedMethod(text: string): number | PaymentMethodId | null {
+  if (text.length > 60 || /[?؟]/u.test(text) || negativeMarker.test(text)) return null;
+  const tokens = normalizeLoose(text).split(' ').map(token => token.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+  const digits = tokens.filter(token => /^[1-9]$/u.test(token));
+  if (!tokens.every(token => methodWords.has(token) || /^[1-9]$/u.test(token) || METHOD_NAMES.some(([, name]) => name.test(token)))) return null;
+  return namedMethod(text) ?? (digits.length === 1 && !tokens.some(token => METHOD_NAMES.some(([, name]) => name.test(token))) ? Number(digits[0]) : null);
 }
 /** «هدفع فودافون كاش وابعتلك», «هحوّل بكرة ان شاء الله»: a promise, with the payment details already on their screen. Campaign 2026-12-23: a chief
  * accountant who wrote it was told «اكتب بكام للسعر». «هدفع لما أشتغل» has a condition and is not one. */
