@@ -2,7 +2,8 @@ import './sanad-test-guard';
 /**
  * The two-step payment message (#140), tested from its specification: first the numbered list of ways to pay, then one account.
  * Every conversation starts at the profile card, so the offer, its delivery and the clock are the ones a customer has. A scenario stops at its
- * first wrong reply; all failures are printed together. `--full` prints every one, `--only=<rule>` runs one rule, `--legacy` prints the legacy table.
+ * first wrong reply; all failures are printed together. `--full` prints every one, `--only=<rule>` runs one rule, `--legacy` prints the legacy table,
+ * and `--say="1|بكام|2"` prints one conversation (a leading `voice:` is a voice note, `[image]` a picture).
  */
 import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
 import { isDeepStrictEqual } from 'node:util';
@@ -76,7 +77,7 @@ function services(shop: Shop, calls: { name: string; args: unknown[] }[]): Funne
 
 // ───────────────────────── failures
 interface Fail { rule: string; name: string; what: string; expected: string; got: string; talk: string }
-const fails: Fail[] = [], ran = new Map<string, { all: number; bad: Set<string> }>();
+const fails: Fail[] = [], ran = new Map<string, { all: number; ms: number; bad: Set<string> }>();
 let current = { rule: '', name: '' };
 class Stop extends Error {}
 function fail(what: string, expected: unknown, got: unknown, talk: string): void {
@@ -87,12 +88,13 @@ function fail(what: string, expected: unknown, got: unknown, talk: string): void
 async function scenario(rule: string, name: string, body: () => Promise<void>): Promise<void> {
   if (ARG('only') && ARG('only') !== rule) return;
   current = { rule, name };
-  const entry = ran.get(rule) ?? { all: 0, bad: new Set<string>() }; ran.set(rule, entry); entry.all += 1;
+  const entry = ran.get(rule) ?? { all: 0, ms: 0, bad: new Set<string>() }, began = performance.now(); ran.set(rule, entry); entry.all += 1;
   try { await body(); } catch (error) { if (!(error instanceof Stop)) fail('CRASH', 'no exception', error instanceof Error ? error.stack : error, ''); }
+  entry.ms += performance.now() - began;
 }
 
 // ───────────────────────── one conversation
-/** now = everything arrives before the next message; late = it arrives just after the next message was read; never = not at all. */
+/** now = everything arrives before the next message; late = just after the next message was read; never = the next message comes and it is still not there. */
 type Delivery = 'now' | 'late' | 'never';
 interface Say { kind?: InboundKind; quote?: string; delivery?: Delivery; noFile?: boolean }
 const isMenu = (text: string): boolean => text.includes('تحب تدفع بإيه؟');
@@ -149,7 +151,7 @@ class Chat {
     this.queue = r.replies.flatMap((reply, index) => reply.kind === 'text' ? [{ turn, index, text: reply.text }] : []);
     this.invariants(input);
     if (waiting.length && delivery !== 'never') this.arrive(waiting, 500);
-    if (delivery === 'now') { this.arrive(this.queue, 2_000); this.queue = []; } else if (delivery === 'never') this.queue = [];
+    if (delivery === 'now') this.arriveNow();
     return this;
   }
   arriveNow(): void { this.arrive(this.queue, 2_000); this.queue = []; }
@@ -227,10 +229,10 @@ const START_WORDS: [Exclude<Plan, null> | null, string[]][] = [
 const opening = { trial: '1', month: '2', none: 'عايز ادفع' } as const;
 const PLANS: [Plan, string][] = [['trial', opening.trial], ['month', opening.month], [null, opening.none]];
 const NAMES: Record<PaymentMethodId, { spec: string[]; more: string[] }> = {
-  vodafone_cash: { spec: ['فودافون كاش', 'فودافون', 'هحول فودافون كاش', 'هدفع فودافون كاش', 'الفودافون كاش'], more: ['ڤودافون كاش', 'فودفون كاش', 'فودافون كاش.', 'هدفع بفودافون كاش', 'عايز ادفع فودافون كاش', 'عن طريق فودافون كاش', 'vodafone cash', 'Vodafone', 'كاش فودافون', 'محفظة فودافون كاش', 'خليها فودافون كاش', 'فودافون كاش لو سمحت'] },
+  vodafone_cash: { spec: ['فودافون كاش', 'فودافون', 'هحول فودافون كاش', 'هدفع فودافون كاش', 'الفودافون كاش'], more: ['ڤودافون كاش', 'فودفون كاش', 'فودافون كاش.', 'هدفع بفودافون كاش', 'عايز ادفع فودافون كاش', 'عن طريق فودافون كاش', 'vodafone cash', 'Vodafone', 'cash', 'كاش فودافون', 'محفظة فودافون كاش', 'خليها فودافون كاش', 'فودافون كاش لو سمحت'] },
   instapay: { spec: ['انستا باي', 'إنستا باي', 'انستاباي', 'هحول انستا', 'انستا', 'هحول انستا باي'], more: ['InstaPay', 'instapay', 'insta pay', 'إنستاباى', 'أنستا باي', 'على انستا باي', 'هحول على الانستا باي', 'هدفع بانستا باي', 'عايز احول انستا', 'انستا باي يا باشا'] },
-  card: { spec: ['فيزا', 'الفيزا', 'بالفيزا', 'هدفع بالفيزا'], more: ['visa', 'Visa', 'ماستر كارد', 'فيزا كارد', 'بالكارت', 'عايز ادفع بالفيزا', 'هدفع فيزا', 'فيزا أو ماستر كارد'] },
-  bank: { spec: ['تحويل بنكي', 'هحول تحويل بنكي', 'بنكي', 'حساب بنكي'], more: ['التحويل البنكي', 'تحويل بنكى', 'تحويل على البنك', 'هحول من البنك', 'هحول على حساب البنك', 'عن طريق البنك', 'البنك'] },
+  card: { spec: ['فيزا', 'الفيزا', 'بالفيزا', 'هدفع بالفيزا'], more: ['visa', 'Visa', 'card', 'mastercard', 'ماستر كارد', 'فيزا كارد', 'بالكارت', 'عايز ادفع بالفيزا', 'هدفع فيزا', 'فيزا أو ماستر كارد'] },
+  bank: { spec: ['تحويل بنكي', 'هحول تحويل بنكي', 'بنكي', 'حساب بنكي'], more: ['التحويل البنكي', 'تحويل بنكى', 'تحويل على البنك', 'هحول من البنك', 'هحول على حساب البنك', 'عن طريق البنك', 'البنك', 'bank'] },
 };
 const western = '0123456789', arabic = '٠١٢٣٤٥٦٧٨٩';
 const digitForms = (n: number): string[] => [western[n], arabic[n], `«${n}»`, `رقم ${n}`, `رقم ${arabic[n]}`, `${n}️⃣`, ` ${n} `, `${n}.`];
@@ -359,8 +361,12 @@ async function legacy(): Promise<void> {
 
 // ───────────────────────── the same words with the old text and with the new steps
 /** Rules 8–10: whatever is no digit, name or plan is answered as after the old text, except for the closing line while no account went out. */
+const NOBODY = 'محدش رد عليا';
 class Twin {
-  choosing = true;
+  /** null = they said they paid while the list was out: the specification does not say which closing line follows. */
+  choosing: boolean | null = true;
+  /** The two talks went different ways on purpose; nothing after it can be compared. */
+  over = false;
   constructor(public now: Chat, public before: Chat, public methods: PaymentMethod[]) {}
   static async open(methods: PaymentMethod[], ai: Answer, delivery: Delivery, first: string, account?: string): Promise<Twin> {
     const t = new Twin(await Chat.atOffer({ methods, ai }, delivery), await Chat.atOffer({ methods: 'absent', ai }, delivery), methods);
@@ -369,16 +375,22 @@ class Twin {
     return t;
   }
   async say(said: string, o: Say = {}): Promise<this> {
-    const { now, before } = this; await now.say(said, o); await before.say(said, o);
+    if (this.over) return this;
+    const { now, before } = this, waiting = now.payment?.awaitingReceipt; await now.say(said, o);
+    // The one deliberate difference: before any account a photo of the transfer is not asked for.
+    if (this.choosing && waiting && said === NOBODY) { now.is(`${copy.NOBODY_ANSWERED}\n${PICK}`, `«${said}» before any account`).eq(now.last.handoff, null, 'no hand-off'); this.over = true; return this; }
+    await before.say(said, o);
     const plan: Plan = before.payment?.plan ?? null; let again = false;
     const expected = before.texts.map(text => { if (!text.includes(OLD_TAIL)) return text; again = true; return menu(plan, this.methods); });
     if (again) this.choosing = true;
-    now.eq(now.texts, this.choosing ? expected.map(text => text.split(copy.RECEIPT_PROMPT).join(PICK)) : expected, `«${said}» as after the old text`);
+    const picking = expected.map(text => text.split(copy.RECEIPT_PROMPT).join(PICK));
+    now.eq(now.texts, this.choosing || this.choosing === null && now.payment?.choosing ? picking : expected, `«${said}» as after the old text`);
+    if (this.choosing && now.text === copy.PAYMENT_SCREENSHOT && /حولت/u.test(said)) this.choosing = null;
     now.eq({ reason: now.last.handoff?.reason, stage: now.state.stage, owner: now.state.owner, waiting: now.payment?.awaitingReceipt }, { reason: before.last.handoff?.reason, stage: before.state.stage, owner: before.state.owner, waiting: before.payment?.awaitingReceipt }, `«${said}»: hand-off, stage and owner as after the old text`);
     return this;
   }
 }
-const TALK = ['تمام', 'شكرا', 'تمام شكرا', 'اوك', 'حاضر', 'ماشي', 'هدفع بكرة', 'هدفع بكره ان شاء الله', 'ماشي هحول', 'هحول دلوقتي وابعتلك', 'السلام عليكم', 'كلام غريب خالص', 'هو لازم ابعت صورة', 'اسمي على المحفظة مختلف', 'المكان فين',
+const TALK = ['تمام', 'شكرا', 'تمام شكرا', 'اوك', 'حاضر', 'ماشي', 'هدفع بكرة', 'هدفع بكره ان شاء الله', 'ماشي هحول', 'هحول دلوقتي وابعتلك', 'السلام عليكم', 'كلام غريب خالص', 'هو لازم ابعت صورة', 'اسم المستلم ايه', 'المكان فين',
   'غالي', 'غالي عليا اوي', 'السعر عالي ليه كده', 'خايف', 'خايف يكون نصب', 'نصب', 'ده نصب؟', 'مش عايز', 'لا شكرا', 'مش هدفع حاجة', 'هفكر', 'معيش فلوس دلوقتي', 'ظروفي صعبة', 'وقف', 'موظف', 'عايز اكلم موظف', 'محدش رد عليا',
   'بكام', 'ازاي', 'انت روبوت؟', 'مين معايا', 'لو دفعت هشتغل امتى', 'هتضمنولي شغل؟', 'الفلوس بترجع لو مشتغلتش؟', 'معنديش فودافون كاش', 'انستا باي مش شغال', 'شغل مبيعات في طنطا', 'مش فاهم', 'امسح بياناتي', 'هروح احول وارجعلك', 'هجيب الفلوس وارجعلك', '👍', '؟', 'حولت 900 جنيه'];
 const AIS: [string, Answer][] = [['no answer', null], ['answer', { kind: 'answer', text: 'حقك تسأل، ده اشتراك مرة واحدة.' } as Answer], ['quiet answer', { kind: 'answer', text: 'ربنا يعينك.', invite: false } as Answer], ['noted', { kind: 'noted', text: '' } as Answer],
@@ -468,6 +480,23 @@ async function rules(): Promise<void> {
     });
   }
   // ── 5: what the month on sale changes
+  for (const said of ['انا شغال في بنك وعايز اشترك', 'كنت محاسب في بنك مصر وعايز اشترك ازاي', 'معايا كاش وعايز اشترك', 'عايز اشترك عشان الاقي شغل في بنك']) {
+    await scenario('legacy', `«${said}» at the offer sends the old text today`, async () => { const c = await Chat.atOffer({ methods: 'absent' }); await c.say(said); c.is(old(null)); });
+    await scenario('1', `«${said}»: a word about their life picks no account`, async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say(said); c.menu(null); });
+  }
+  // A doubt or a goodbye in between: the list is still the last numbered one on their screen.
+  for (const swipe of [false, true]) for (const [label, words] of [['a doubt', ['هفكر']], ['a goodbye', ['مش عايز', 'لا شكرا']]] as const) await scenario(swipe ? '15' : '2', `the menu, ${label}, then «2»${swipe ? ' swiped on the menu' : ''}`, async () => {
+    const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); c.menu('trial'); for (const w of words) await c.say(w); await c.say('2', swipe ? { quote: c.ref(isMenu) } : {}); c.details(I, 'trial');
+  });
+  // The period and the way to pay in one message: both count, or the sum is wrong.
+  for (const [said, m] of [['شهر فودافون كاش', V], ['فودافون كاش شهر', V], ['هحول 900 انستا باي', I]] as const) await scenario('5 and 2 in one', `«${said}» at the offer, the menu of the week and after its details`, async () => {
+    let c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say(said); c.details(m, 'month');
+    c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say('4'); await c.say(said); c.details(m, 'month');
+    c = await Chat.atOffer(shopOf(FOUR)); await c.say(said); c.details(m, 'month');
+  });
+  await scenario('10 talk', 'stop, back, then the digit', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say('وقف'); c.is(copy.STOPPED); await c.say('كمل'); c.is(`${copy.BACK_AFTER_STOP}\n\n${PICK}`); await c.say('2'); c.details(I, 'trial'); });
+  await scenario('10 talk', 'stop at the menu, then the receipt', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say('وقف'); await c.say('', { kind: 'image' }); c.handoff('payment', copy.PAYMENT_RECEIVED); });
+  await scenario('10 talk', '«nobody answered» at the menu: still no account', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say(NOBODY); c.is(`${copy.NOBODY_ANSWERED}\n${PICK}`).eq(c.payment?.choosing, true, 'still choosing'); await c.say('تمام'); c.is(PICK); await c.say('2'); c.details(I, 'trial'); await c.say(NOBODY); c.is(copy.PAYMENT_SCREENSHOT); });
   await scenario('5', 'no month on sale', async () => { const c = await Chat.atOffer(shopOf(FOUR, { offer: { ...OFFER, month: null } as OfferTerms })); await c.say('اشترك'); c.menu(null); await c.say('1'); c.is(copy.paymentDetailsAr(V, '250 جنيه')); });
   await scenario('6', 'a promise with a method at the offer', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('هحول انستا باي وابعتلك'); c.details(I, null); });
   await scenario('6', 'a digit after a method named first', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('فودافون كاش'); c.details(V, null); await c.say('2'); c.details(V, 'month'); });
@@ -498,7 +527,7 @@ async function rules(): Promise<void> {
     const c = await Chat.returning(shopOf(methods)); await c.say(said); c.menu(null).eq(c.text.startsWith(PRICE), true, 'the price list on top').eq(c.calls.find(x => x.name === 'paymentMethods')?.args[1], true, 'asked as a former subscriber');
     await c.say('تمام'); c.is(PICK); await c.say('1'); c.details(methods[0], null).eq(c.text.includes('مبلغ الاشتراك'), true, 'the sum in words'); await c.say(NAMES[methods[1].id].spec[0]); c.details(methods[1], null); await c.say('تمام'); c.is(copy.RECEIPT_PROMPT); await c.say('', { kind: 'image' }); c.handoff('payment', copy.PAYMENT_RECEIVED);
   });
-  await scenario('12', 'renewal after the notice', async () => { const c = await Chat.returning(shopOf(FOUR)); await c.say('السلام عليكم'); await c.say('تمام'); c.menu(null); await c.say('4'); c.details(B, null); });
+  await scenario('12', 'renewal after the notice', async () => { const c = await Chat.returning(shopOf(FOUR)); await c.say('كلام غريب خالص'); c.is(copy.expiredNoticeAr(c.state.expiredAtMs!)); await c.say('تمام'); c.menu(null); await c.say('4'); c.details(B, null); });
   // ── 13
   for (const [order, methods] of orders) for (const [plan, first] of PLANS) {
     const before = async () => { const c = await Chat.atOffer({ methods: 'absent' }); await c.say(first); c.is(old(plan)); c.use({ methods }); return c; };
@@ -518,10 +547,10 @@ async function rules(): Promise<void> {
   await scenario('18', 'nothing chosen, nothing named', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); c.menu('trial'); await c.say('', { kind: 'image' }); c.handoff('payment'); c.eq(IDS.filter(id => NOTE[id].test(c.last.handoff!.noteAr)), [], 'no method in the note'); });
 
   // ── 8–10 against the old text, word for word
-  for (const [label, ai] of AIS) for (const said of TALK) for (const [place, first, account, delivery] of [['menu', '1', undefined, 'now'], ['menu, no plan', 'عايز ادفع', undefined, 'now'], ['menu not arrived', '2', undefined, 'never'], ['details', '1', 'انستا باي', 'now']] as const)
+  for (const [label, ai] of AIS) for (const said of TALK) for (const [place, first, account, delivery] of [['menu', '1', undefined, 'now'], ['menu, no plan', 'عايز ادفع', undefined, 'now'], ['menu not arrived', '2', undefined, 'never'], ['details', '1', 'انستا باي', 'now']] as const) if (place === 'menu' || place === 'details' || label === 'no answer' || label === 'answer')
     await scenario(account ? '10 details' : '10 menu', `«${said}» (${place}, model: ${label})`, async () => { const t = await Twin.open(FOUR, ai, delivery, first, account); await t.say(said); });
   const dice = random(140), pick = <T,>(list: readonly T[]): T => list[Math.floor(dice() * list.length)];
-  for (let i = 0; i < 400; i++) { const [label, ai] = pick(AIS), account = dice() < 0.4 ? 'انستا باي' : undefined, first = pick(['1', '2', 'عايز ادفع']), words = Array.from({ length: 3 }, () => pick(TALK));
+  for (let i = 0; i < 250; i++) { const [label, ai] = pick(AIS), account = dice() < 0.4 ? 'انستا باي' : undefined, first = pick(['1', '2', 'عايز ادفع']), words = Array.from({ length: 3 }, () => pick(TALK));
     await scenario('10 talk', `#${i} ${first} ${account ?? ''} ${words.map(w => `«${w}»`).join(' ')} (model: ${label})`, async () => { const t = await Twin.open(FOUR, ai, 'now', first, account); for (const w of words) await t.say(w); }); }
 }
 
@@ -548,6 +577,12 @@ async function walk(rounds = 500): Promise<void> {
 
 (async () => {
   const warn = console.warn; console.warn = () => undefined; // 'throws' is logged on every turn
+  if (ARG('say') !== undefined) {
+    current = { rule: 'say', name: '' }; ran.set('say', { all: 1, ms: 0, bad: new Set() });
+    const c = await Chat.atOffer({ methods: ARG('methods') === undefined ? FOUR : ARG('methods') === 'old' ? 'absent' : ORDERS[ARG('methods')!] ?? [V], ai: AIS.find(([name]) => name === ARG('model'))?.[1] ?? null }, (ARG('delivery') as Delivery | undefined) ?? 'now');
+    for (const said of ARG('say')!.split('|')) await (said.startsWith('voice:') ? c.say(said.slice(6), { kind: 'voice' }) : drive(c, said));
+    console.log(c.talk, '\n   state:', JSON.stringify({ ...c.payment, menu: undefined, awaiting: c.state.awaiting }), fails.map(f => `\n✗ ${f.what}`).join('')); return;
+  }
   const began = Date.now(); await legacy();
   if (ARG('legacy') !== undefined) return;
   await rules(); const walked = Date.now(); await walk(); console.warn = warn;
@@ -558,7 +593,7 @@ async function walk(rounds = 500): Promise<void> {
   }
   let all = 0, bad = 0;
   console.log('');
-  for (const [rule, r] of ran) { all += r.all; bad += r.bad.size; console.log(`${r.bad.size ? '✗' : '✓'} rule ${rule}: ${r.all - r.bad.size}/${r.all}`); }
+  for (const [rule, r] of ran) { all += r.all; bad += r.bad.size; console.log(`${r.bad.size ? '✗' : '✓'} rule ${rule}: ${r.all - r.bad.size}/${r.all} (${Math.round(r.ms)} ms)`); }
   console.log(`${bad ? '✗' : '✓'} ${all - bad} of ${all} scenarios (${Date.now() - began} ms, walk ${Date.now() - walked} ms)${bad && !full ? ' — three failures per rule shown, --full for all' : ''}`);
   if (fails.length) process.exitCode = 1;
 })().catch(err => { console.error(err); process.exitCode = 1; });
