@@ -24,7 +24,22 @@ export const maxDuration = 60;
 
 function validationArabic(raw: string[], input: unknown, before: SanadPlansConfig): string[] {
   const plans = (input && typeof input === 'object' && 'plans' in input && Array.isArray(input.plans)) ? input.plans : [];
+  const methods: { id?: unknown; labelAr?: unknown }[] = (input && typeof input === 'object' && 'paymentMethods' in input && Array.isArray(input.paymentMethods)) ? input.paymentMethods : [];
+  const methodName = (i: number) => { const label = methods[i]?.labelAr; return typeof label === 'string' && label.trim() ? `«${label.trim().slice(0, 40)}»` : `رقم ${i + 1}`; };
   return raw.map(message => {
+    // First: a kind nobody knows is quoted inside the message, so its text could look like any branch below.
+    if (message.startsWith('paymentMethods')) {
+      const method = message.match(/^paymentMethods\.(\d+)\.?(\w*)/);
+      if (!method) {
+        const twins = methods.flatMap((m, i) => methods.some((other, n) => n !== i && other?.id === m?.id) ? [methodName(i)] : []);
+        return message.includes('duplicate') ? `كل نوع دفع بيتضاف مرة واحدة بس؛ المتكرر: ${twins.join(' و')}` : 'طرق الدفع لازم تكون 4 بالكتير';
+      }
+      const name = methodName(Number(method[1]));
+      if (method[2] === 'labelAr') return `اسم طريقة الدفع ${name} لازم يكون من 1 لـ 40 حرف`;
+      if (method[2] === 'textAr') return message.includes('{amount}') ? `نص طريقة الدفع ${name} لازم يكون فيه {amount} عشان السعر يتكتب مكانها`
+        : `نص طريقة الدفع ${name} لازم يكون من 10 لـ 600 حرف`;
+      return `نوع طريقة الدفع ${name} مش من الأنواع المتاحة`;
+    }
     if (message.startsWith('paymentInstructionsAr')) return 'تعليمات الدفع لازم تكون نص بحد أقصى 2000 حرف';
     if (message.includes('cannot be deleted')) return 'مينفعش تمسح باقة – وقّفها بدل كده';
     const id = message.match(/^Plan (\S+)/)?.[1];

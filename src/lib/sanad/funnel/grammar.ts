@@ -1,3 +1,4 @@
+import type { PaymentMethodId } from '../plans/types';
 import { normalizeDigits, normalizeLoose, normalizeText, stripInvisibleMarks } from '../../funnel/arabic';
 import { hasOptOutMention, isOptOutMessage } from '../../whatsapp/opt-out';
 import { classifyRole } from '../jobs/roles';
@@ -957,6 +958,51 @@ export function paymentMethodPick(text: string): boolean {
   const tokens = normalizeLoose(text).split(' ').filter(Boolean);
   return tokens.length === 1 && /^[1-4]$/u.test(tokens[0])
     || tokens.some(token => methodName.test(token)) && tokens.every(token => methodWords.has(token) || methodName.test(token) || /^[1-4]$/u.test(token));
+}
+const METHOD_NAMES: readonly [PaymentMethodId, RegExp][] = [
+  ['instapay', /^(?:ب|ال|بال)?(?:انستا\p{L}*|instapay|insta)$/u], ['card', /^(?:ب|ال|بال)?(?:فيزا|visa|ماستر\p{L}*|mastercard|master|كارت|card|بطاقه)$/u],
+  ['bank', /^(?:ب|ال|بال)?(?:بنك|بنكي|بنكيه|bank)$/u], ['vodafone_cash', /^(?:ب|ال|بال)?(?:فودافون|فودا?ف?و?ن|vodafone?|كاش|cash|محفظه)$/u]];
+/** The one way to pay a message names. Two of them, or a no, name none: they need the list. */
+export function namedMethod(text: string): PaymentMethodId | null {
+  const words = normalizeLoose(text);
+  if (negativeMarker.test(text) || /(?:^| )و?(?:مش|لا|غير|بلاش|بدل|م\S{2,}ش)(?= |$)/u.test(words)) return null;
+  const found = new Set(words.split(' ').flatMap(token => METHOD_NAMES.find(([, name]) => name.test(token.replace(/^و(?=ف|انس)/u, '')))?.[0] ?? []));
+  return found.size === 1 ? [...found][0] : null;
+}
+/** Paying, and right after it the way: «عايز ادفع انستا», «اشترك بفودافون كاش», «رقم المحفظة». «شغال في بنك وعايز اشترك» is about their life. */
+const PAYS_BY = /(?:^| )و?(?:[هحانيبت]{0,2}(?:دفع|حول|شترك)|(?:ال)?(?:دفع|تحويل|اشتراك|رقم|حساب))\p{L}{0,3}(?: (?:علي|من|عن|طريق|في|ب|رقم|حساب|الفلوس|المبلغ))* (\S+)/gu;
+export function paysBy(text: string): PaymentMethodId | null {
+  const picked = pickedMethod(text);
+  if (typeof picked === 'string') return picked;
+  const named = namedMethod(text), name = METHOD_NAMES.find(([id]) => id === named)?.[1];
+  return name && [...normalizeLoose(text).matchAll(PAYS_BY)].some(([, word]) => name.test(word)) ? named : null;
+}
+const pickFillers = new Set(list('خليها · خليه · يبقي · افضل · احسن · اسهل · طيب · اوك · ok · لو · سمحت · سمحتي · من · فضلك · يا · باشا · فندم · ريس · استاذ · يافندم · او · شهر · كامل · اسبوع · تجربه · جنيه · كارت'));
+const METHOD_NUMBERS: Record<string, string> = { واحد: '1', واحده: '1', اتنين: '2', اثنين: '2', تلاته: '3', ثلاثه: '3', اربعه: '4' };
+/** Alone in the message only: «عايز طريقة تانية» asks for another one. */
+const METHOD_ORDINALS: Record<string, string> = { اولي: '1', اولاني: '1', تانيه: '2', ثانيه: '2', تالته: '3', ثالثه: '3', رابعه: '4' };
+/** The period inside a longer message about paying: «هدفع الشهر فودافون», «هحول 900 انستا». «هدفع اول الشهر», «بعد اسبوع» say when, not which. */
+export function planNamed(text: string, prices: { trial: number; month: number | null }): 'trial' | 'month' | null {
+  if (/[?؟]/u.test(text) || negativeMarker.test(text)) return null;
+  const words = normalizeLoose(text);
+  if (/(?:^| )(?:في )?(?:اول|اخر|اواخر|اوايل|بعد|كمان|خلال|نص|قبل|نهايه|بدايه|كل)(?: ال)? ?(?:ال)?(?:شهر|اسبوع)|(?:شهر|اسبوع) (?:ال)?(?:جاي|جي|جايه|قادم|ده|دا|بعد)(?= |$)/u.test(words)) return null;
+  const said = new Set(words.split(' ').flatMap(raw => { const token = raw.replace(/^(?:و|ب|ل|لل|بال)(?=\d|اسبوع|شهر|تجرب)/u, '');
+    return /^(?:اسبوع|اسبوعي|تجربه)$/u.test(token) || token === String(prices.trial) ? ['trial' as const] : prices.month !== null && (/^(?:شهر|شهري)$/u.test(token) || token === String(prices.month)) ? ['month' as const] : []; }));
+  return said.size === 1 ? [...said][0] : null;
+}
+/** One account is on their screen and they want another: «في طريقة تانية؟», «معنديش انستا», «طرق الدفع ايه». */
+export function wantsOtherMethod(text: string): boolean {
+  const words = normalizeLoose(text);
+  return text.length <= 60 && (/(?:^| )(?:\S*طريقه|وسيله) (?:دفع |للدفع )?(?:تانيه|ثانيه|اخري|غير)|(?:^| )(?:طرق|وسايل) (?:ال)?(?:دفع|تانيه)/u.test(words)
+    || /(?:^| )(?:معنديش|ماعنديش|معيش|مامعيش|مش عندي|مش معايا|مبستخدمش|مش بستخدم|غير|بدل) /u.test(words) && words.split(' ').some(token => METHOD_NAMES.some(([, name]) => name.test(token))));
+}
+/** Their choice from the numbered list: «2», «رقم ٢», «فودافون كاش», «هحوّل انستا باي». */
+export function pickedMethod(text: string): number | PaymentMethodId | null {
+  if (text.length > 60 || /[?؟]/u.test(text) || negativeMarker.test(text)) return null;
+  const tokens = normalizeLoose(text).split(' ').map(token => token.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).map((token, _, all) => METHOD_NUMBERS[token] ?? (all.length === 1 ? METHOD_ORDINALS[token] : undefined) ?? token);
+  const digits = tokens.filter(token => /^[1-9]$/u.test(token));
+  if (!tokens.every(token => methodWords.has(token) || pickFillers.has(token) || /^(?:[1-9]|\d{3,4})$/u.test(token) || METHOD_NAMES.some(([, name]) => name.test(token)))) return null;
+  return namedMethod(text) ?? (digits.length === 1 && !tokens.some(token => METHOD_NAMES.some(([, name]) => name.test(token))) ? Number(digits[0]) : null);
 }
 /** «هدفع فودافون كاش وابعتلك», «هحوّل بكرة ان شاء الله»: a promise, with the payment details already on their screen. Campaign 2026-12-23: a chief
  * accountant who wrote it was told «اكتب بكام للسعر». «هدفع لما أشتغل» has a condition and is not one. */
