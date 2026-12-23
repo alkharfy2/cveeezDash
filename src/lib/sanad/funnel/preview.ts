@@ -12,6 +12,7 @@ import { loadMatchPolicy } from '../match/policy';
 import { readSanadHolidays } from '../alloc/config';
 import { matchJob, rankJobsForProfile } from '../match/rank';
 import { matchJobFromVacancy } from '../match/job';
+import { isJuniorTitle } from '../match/requirements';
 import { GOVERNORATE_LABEL_AR, matchReasonsAr, METRO_LABEL_AR, ROLE_LABEL_AR } from '../match/reasons';
 import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
 import { sanadLog } from '../redact';
@@ -138,8 +139,10 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
 
   // Campaign 2026-12-22: 20 of 40 customers with no English saw English-speaking posts right before the offer.
   const asksEnglish = (r: MatchResult) => Number(!profile.skills.includes('lang_english') && titleAsksEnglish(r.job.title));
+  // From five years on a junior post comes last; from eight the matcher drops it.
+  const junior = (r: MatchResult) => Number((profile.years ?? 0) >= 5 && isJuniorTitle(r.job.title, r.job.requirements?.minYears));
   const onSite = (r: MatchResult) => Number(!!deps.remoteOnly && !isRemoteTitle(r.job.title));
-  const exact = [...ranked].sort((a, b) => onSite(a) - onSite(b) || asksEnglish(a) - asksEnglish(b)).slice(0, 3);
+  const exact = [...ranked].sort((a, b) => onSite(a) - onSite(b) || asksEnglish(a) - asksEnglish(b) || junior(a) - junior(b)).slice(0, 3);
   // #76: top up with nearby open jobs in Egypt. Engineering roles span distinct disciplines, so even
   // a near match must be one of the engineer's roles.
   const taken = new Set(exact.map((r) => r.vacancyId));
@@ -150,9 +153,11 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       && (profile.track !== 'engineering' || checkOf(r, 'role')?.status === 'pass')
       && !['location_abroad', 'location_conflict'].includes(checkOf(r, 'location')?.code ?? '')
       // Campaign 2026-12-21: never top up with a sentence-as-title or an internship for an experienced customer.
-      && checkOf(r, 'title')?.status !== 'fail' && checkOf(r, 'seniority')?.status !== 'fail')
+      && checkOf(r, 'title')?.status !== 'fail' && checkOf(r, 'seniority')?.status !== 'fail'
+      // «Male Applicants Only», «Alexandria Residents Only»: a post that turns them away is no suggestion.
+      && checkOf(r, 'gender')?.status !== 'fail' && checkOf(r, 'residency')?.status !== 'fail')
     .sort((a, b) => onSite(a) - onSite(b) || Number(checkOf(b, 'role')?.status === 'pass') - Number(checkOf(a, 'role')?.status === 'pass')
-      || asksEnglish(a) - asksEnglish(b)
+      || asksEnglish(a) - asksEnglish(b) || junior(a) - junior(b)
       || a.requirements.checks.filter((c) => c.status === 'fail').length - b.requirements.checks.filter((c) => c.status === 'fail').length
       || Number(b.freshness.fresh) - Number(a.freshness.fresh)
       || (b.score?.score ?? 0) - (a.score?.score ?? 0)

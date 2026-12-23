@@ -299,7 +299,7 @@ export interface FunnelState {
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
   /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
-  salesTalk?: { q: string; a: string }[];
+  salesTalk?: { q: string; a: string; /** The invitation to choose a duration was under it. */ invited?: boolean }[];
   /** «إيه اللي موقّفك؟» was asked; it is never asked twice. */
   reasonAsked?: boolean;
   /** A bare «تمام» at the offer was asked «1 ولا 2؟» once; the next one gets the payment details with both prices. */

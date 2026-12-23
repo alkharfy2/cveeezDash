@@ -62,6 +62,7 @@ const failures: { code: string; id: string; p?: SanadMatchProfile; j: SanadMatch
   { code: 'language_not_covered', id: 'title', j: job({ title: 'Customer Service Representative - Greek Speaking' }) },
   { code: 'internship_for_experienced', id: 'seniority', p: profile({ years: 17 }), j: job({ title: 'Administrative Assistant Intern', seniority: 'unspecified', requirements: requirements({ minYears: null, maxYears: null }) }) },
   { code: 'internship_for_experienced', id: 'seniority', p: profile({ years: 17 }), j: job({ title: 'سكرتيرة متدربة', seniority: 'fresh_grad', requirements: requirements({ minYears: null, maxYears: null }) }) },
+  { code: 'junior_for_experienced', id: 'seniority', p: profile({ years: 23 }), j: job({ title: 'Junior Store Keeper', requirements: requirements({ minYears: null, maxYears: null }) }) },
   { code: 'location_conflict', id: 'location', j: job({ place: { ...job().place, conflict: true } }) },
   { code: 'other_area', id: 'location', j: job({ place: { ...job().place, governorate: 'alexandria', metro: 'alexandria' } }) },
   { code: 'residency_mismatch', id: 'residency', j: job({ requirements: requirements({ residency: { governorate: 'giza', metro: 'greater_cairo', text: 'الجيزة' } }) }) },

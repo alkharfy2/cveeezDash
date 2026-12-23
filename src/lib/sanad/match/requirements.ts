@@ -51,6 +51,12 @@ export function isInternshipFor(title: string, seniority: string, minYears: numb
   return INTERN_TITLE_RE.test(titleWords(title)) && titleSeniority(title) !== 'senior'
     && seniority !== 'mid_3_5' && seniority !== 'senior_5_plus' && !(minYears != null && minYears >= 3);
 }
+const JUNIOR_TITLE_RE = / (?:junior|jr|entry level|fresh|fresher|fresh graduates?|graduates?|جونيور|حديث التخرج|حديثي التخرج|مبتدئ|مبتدي|مبتدئين|مبتديين) /u;
+/** «Junior Store Keeper» was the first suggestion for people with 23 to 38 years, right before the offer (campaign 2026-12-22, 12 of 57 lists).
+ * «Assistant» is no junior word here: executive assistants have decades behind them. */
+export function isJuniorTitle(title: string, minYears: number | null | undefined): boolean {
+  return JUNIOR_TITLE_RE.test(titleWords(title)) && titleSeniority(title) !== 'senior' && !(minYears != null && minYears >= 3);
+}
 // Workplace only, never a market or a brand: a title SEGMENT (after - | , ( or /) made only of place words.
 // «Account Executive-Miami/South Florida» → abroad; «Florida Blue Account», «Chicago Chicken Maadi» → not.
 const ABROAD_PLACES = new Set(['miami', 'florida', 'toronto', 'vancouver', 'berlin', 'munich', 'amsterdam', 'chicago', 'texas',
@@ -110,6 +116,8 @@ export function evaluateRequirements(
   else if (RARE_LANGUAGE_RE.test(job.title)) add('title', 'fail', 'language_not_covered');
   if (profile.years !== null && profile.years >= 5 && isInternshipFor(job.title, job.seniority, req?.minYears)) {
     add('seniority', 'fail', 'internship_for_experienced');
+  } else if (profile.years !== null && profile.years >= 8 && isJuniorTitle(job.title, req?.minYears)) {
+    add('seniority', 'fail', 'junior_for_experienced');
   }
 
   if (req !== null) {

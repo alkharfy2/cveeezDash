@@ -16,7 +16,8 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
 (async () => {
   const good = 'أيوه، المتابعة باشتراك، وأقل تجربة أسبوع بـ250 جنيه. الترشيحات الأولية كانت مجانًا.';
   const seen: SanadStructuredRequest<unknown>[] = [];
-  assert.deepEqual(await ask({ kind: 'answer', textAr: good }, seen), { kind: 'answer', text: good });
+  assert.deepEqual(await ask({ kind: 'answer', textAr: good }, seen), { kind: 'answer', text: good, invite: true });
+  assert.equal((await ask({ kind: 'answer', textAr: good, invite: false }) as { invite: boolean }).invite, false);
   assert.equal(seen[0].dataClass, 'customer'); assert.ok(seen[0].user.includes('250 جنيه')); assert.ok(seen[0].user.includes('<<<MESSAGE>>>\nيعني أنا هدفع فلوس\n<<<END>>>'));
   assert.ok((seen[0].thinkingBudget ?? 512) < 512, 'short answers do not buy the full thinking cap');
   for (const kind of ['noted', 'goodbye', 'subscribe', 'staff', 'discount', 'refund'] as const) assert.deepEqual(await ask({ kind, textAr: 'أي كلام' }), { kind, text: '' }, 'only an answer carries model text');
@@ -62,6 +63,10 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   // The same opening under every answer sounds like a machine; only a fear of fraud earns it.
   assert.equal(safeAnswer('حقك طبعًا، المسافة بتفرق في الشغل.', { ...input, question: 'بعيد عني' }), 'المسافة بتفرق في الشغل.');
   assert.equal(safeAnswer('حقك طبعًا، أي حد بيبيع وظيفة نصاب.', { ...input, question: 'ده نصب ولا ايه' }), 'حقك طبعًا، أي حد بيبيع وظيفة نصاب.');
+  // Their own age and years may be said back; a sum they offer may not. Doing it alone is free.
+  assert.equal(safeAnswer('خبرتك 21 سنة هتتكتب في الـCV زي ما هي.', { ...input, question: 'وانا بعد 21 سنه اشتغل junior' }), 'خبرتك 21 سنة هتتكتب في الـCV زي ما هي.');
+  assert.equal(safeAnswer('تمام، 150 مناسبة.', { ...input, question: 'خليها 150' }), null);
+  assert.ok(safeAnswer('وظف موقع بتدوّر فيه بنفسك، وده تقدر تعمله مجانًا في أي وقت.', input));
   // Codex review 4: each of these passed.
   for (const wrong of ['أول شهر تجربة بـ250 جنيه.', 'تجربة شهر بـ250 جنيه.', 'لو ملقتش شغل، تقدر تسترد فلوسك.', 'ممكن نقلل لك السعر لو هتشترك شهر كامل.', 'في سعر خاص ليك النهارده.', 'تقدر تدفع عن طريق البنك.',
     'سند هيلاقيلك شغل.', 'المرتب هيكون ثابت.', 'المرتب كمان كويس.', 'سند بيجيبلك وظيفة في مجالك.', 'لو ملقتش شغل، هنمدلك أسبوع مجانًا.', 'هنزودلك أسبوع مجانًا.']) assert.equal(safeAnswer(wrong, input), null, wrong);

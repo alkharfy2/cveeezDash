@@ -14,6 +14,7 @@ No customer data here: the wordings are paraphrased.
 | «نصب؟» | In Egypt people are told, rightly, that paying for a job is a scam | Agree first, then checkable facts: no job is sold, no guarantee, cveeez.net, the smallest price |
 | «شكرا» and «هفكر» ended the chat | Nobody learned the reason | One question about the reason, once, then a goodbye |
 | «اشترك» brought a price list and about 25 lines of payment methods | The moment of yes became reading work | The chosen plan and its price come first |
+| 12 of 57 lists shown to people with 5 to 38 years opened with a «Junior» post, right before the price | The sample of the service argued against it | Junior posts go last from 5 years and are dropped from 8 (#129) |
 | «1» then «صح» to the profile card bought the subscription | An old answer was read as a new one | A bare answer counts only after the offer was delivered (`state.offerQuestion`) |
 
 ## Evidence used
@@ -27,6 +28,8 @@ No customer data here: the wordings are paraphrased.
 | Never argue; accept the second no | [Motivational interviewing](https://pmc.ncbi.nlm.nih.gov/articles/PMC5958907/). «You are free to decide» itself has a weak effect ([meta-analysis](https://open.lnu.se/index.php/metapsychology/article/download/2640/3402)), so it is not a set phrase. |
 | Show the work done: «راجعت N إعلان في مجالك» | [Buell & Norton 2011](https://www.hbs.edu/ris/Publication%20Files/Norton_Michael_The%20labor%20illusion%20How%20operational_f4269b70-3732-4fc4-8113-72d0c47533e0.pdf). The number is always the real count of reviewed vacancies. |
 | Say first that whoever sells a job is a fraud | Egyptian warnings: [Banker](https://www.banker.news/159829), [Masrawy](https://www.masrawy.com/news/news_egypt/details/2026/11/26/3084689/) |
+| Do not raise a worry they did not raise | [Osman & Speer, Egyptian job seekers](https://docs.iza.org/dp16599.pdf): a text that set out to correct a fear helped some people and put others off. The same study saw applications fall even with a fee of 200 EGP, so the price stays a real obstacle, not a misunderstanding. |
+| Tie the answer to the need they stated, answer the objection, then propose one next step; not under every answer | [Field study of an AI sales agent](https://arxiv.org/html/2610.25461): the better agent did these more often and pressed less. Written by the company that sells it; read it as a hint. `invite` in the model answer carries this rule. |
 | Never describe the fee as the price of a job | Reported reading of [Labour Law 14/2025](https://alhasswalawfirm.com/law-library/law-14-2025), art. 43. **Not legal advice; the owner should ask a lawyer.** |
 
 ## Lines the model may not cross

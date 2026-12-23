@@ -460,6 +460,29 @@ async function main(): Promise<void> {
     }
     for (const later of ['هقرر وهرجعلكم', 'شكراً معنديش تاني']) assert.equal(text(await run(at(), inbound(later), shop())), copy.ASK_REASON, later);
     assert.equal(text(await run(at(), inbound('طيب تمام'), shop())), copy.choosePlanAr(OFFER)); assert.equal(grammar.yesNo('مزافق'), 'yes');
+    // How to start is not repeated under every answer, and never under one the model marks as a hard moment.
+    {
+      const g = shop({ kind: 'answer', text: 'أول رد.', invite: true }, { kind: 'answer', text: 'تاني رد.', invite: true }, { kind: 'answer', text: 'تالت رد.', invite: true }, { kind: 'answer', text: 'ربنا يعينك.', invite: false });
+      let talk = await run(at(), inbound('المكان فين'), g); assert.equal(text(talk), 'أول رد.\n' + copy.startPromptAr(OFFER));
+      talk = await run(talk.state, inbound('طيب والمواعيد'), g); assert.equal(text(talk), 'تاني رد.');
+      assert.equal((await run(talk.state, inbound('2'), shop())).state.payment?.plan, 'month', 'the two choices are still on their screen');
+      assert.equal(text(await run(talk.state, inbound('تمام'), shop())), '👌 ' + copy.startPromptAr(OFFER)); assert.equal(text(await run(talk.state, inbound('شكرا'), shop())), copy.ASK_REASON);
+      talk = await run(talk.state, inbound('ومين بيقدم'), g); assert.equal(text(talk), 'تالت رد.\n' + copy.startPromptAr(OFFER));
+      talk = await run(at(), inbound('ظروفي صعبة'), { ...g }); assert.equal(text(talk), 'ربنا يعينك.'); assert.equal(talk.handoff, null);
+    }
+    // The city they already gave, inside a complaint, is not a new search; a field alone is searched there. Nothing found sells nothing.
+    {
+      const away = shop({ kind: 'answer', text: 'أغلب الفرص في القاهرة والجيزة.', invite: false }), r2 = await run(at(), inbound('الوظايف دي بعيدة عن القاهرة'), away);
+      assert.equal(count(away, 'suggestJobs'), 0); assert.equal(text(r2), 'أغلب الفرص في القاهرة والجيزة.');
+      const none = shop(); none.services.suggestJobs = async query => { none.calls.push({ name: 'suggestJobs', args: [query] }); return []; };
+      const empty = await run(at(), inbound('عايز سكرتارية'), none), asked = none.calls.find(c => c.name === 'suggestJobs')!.args[0] as { place: { governorate: string }; field: { track: string } };
+      assert.equal(asked.field.track, 'hr_admin'); assert.equal(asked.place.governorate, 'cairo'); assert.ok(text(empty).endsWith(copy.SEARCH_ELSEWHERE)); assert.ok(!text(empty).includes('تحب تبدأ'));
+      assert.equal(empty.state.salesTalk?.at(-1)?.q, 'عايز سكرتارية', 'the next answer knows what was searched');
+    }
+    // A fear of fraud at the offer gets its own answer; the fixed text stays for the rest of the funnel and for an outage.
+    assert.equal(text(await run(at(), inbound('ده نصب؟'), shop({ kind: 'answer', text: 'حقك تتأكد.', invite: false }))), 'حقك تتأكد.'); assert.ok(text(await run(at(), inbound('ده نصب؟'), shop())).startsWith(copy.TRUST_ANSWER));
+    assert.equal(text(await run(at(), inbound('عايز ابدا معاكم يعني اعمل ايه'), shop({ kind: 'subscribe', text: '' }))), copy.choosePlanAr(OFFER), 'the model heard a yes: which one is still theirs to say');
+    assert.equal(text(await run(at(), inbound('كلام غريب خالص'), shop())), copy.paywallUnclearAr(OFFER));
     // The words of a command inside another sentence are not the command.
     for (const said of ['السعر عالي ليه كده', 'اشترك ايه؟', 'عايز اشترك بس خايف']) { const asked = shop({ kind: 'answer', text: 'حقك تسأل، ده اللي هتستلمه.' }); assert.ok(text(await run(at(), inbound(said), asked)).startsWith('حقك تسأل'), said); assert.equal(count(asked, 'answerQuestion'), 1); }
     for (const said of ['بكام الاشتراك', 'السعر كام لو سمحت', 'طب بكام']) { const asked = shop({ kind: 'answer', text: 'لا يقال' }); assert.equal(text(await run(at(), inbound(said), asked)), copy.offerPriceAr(OFFER, true), said); }

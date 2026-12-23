@@ -183,9 +183,11 @@ export function optionsAr(offer: OfferTerms, numbered: boolean): string {
   return [`${mark(1)}${offer.trial.durationAr} تجربة: ${offer.trial.priceEgp} جنيه${guarantee ? ` (${guarantee})` : ''}`,
     offer.month && `${mark(2)}${offer.month.durationAr} كامل: ${offer.month.priceEgp} جنيه`].filter(Boolean).join('\n');
 }
+const startChoiceAr = (offer: OfferTerms): string => offer.month
+  ? `ابعت 1 (${offer.trial.durationAr} تجربة) أو 2 (${offer.month.durationAr} كامل).` : 'ابعت «اشترك».';
 /** The call to action under anything said at the offer. One digit is the easiest answer (campaign 2026-12-22). */
 export const startPromptAr = (offer: OfferTerms | null): string => offer?.month
-  ? `تحب تبدأ؟ ابعت 1 (${offer.trial.durationAr} تجربة) أو 2 (${offer.month.durationAr} كامل).` : START_PROMPT;
+  ? `تحب تبدأ؟ ${startChoiceAr(offer)}` : START_PROMPT;
 const PAID_FOR = 'الفلوس مقابل البحث وتجهيز الـCV، مش مقابل الوظيفة نفسها.';
 /** #122: with a trial on sale the offer itself says the price. Campaign 2026-12-22: of 81 who saw one line with one price, 39 never wrote again and
  * most of the rest asked what the money is for, so the offer says what they get, for how much, and what the money does not buy. */
@@ -207,8 +209,16 @@ export const howItWorksAr = (offer: OfferTerms | null): string => offer ? [
 ].join('\n') : HOW_IT_WORKS;
 /** «تمام» under two offers says yes to neither: one short question before the payment details. */
 export const choosePlanAr = (offer: OfferTerms): string => `تمام 👌 تبدأ بأنهي واحدة؟\n${optionsAr(offer, true)}\nابعت 1 أو 2 وهبعتلك طريقة الدفع.`;
+/** Under a reply at the offer that is not an answer (a greeting, «انت روبوت؟»). */
+export const paywallMenuAr = (offer: OfferTerms | null): string => offer
+  ? `لو عندك سؤال اكتبه وهجاوبك، ولو حابب تبدأ ${startChoiceAr(offer)}` : PAYWALL_MENU;
+/** The model had no usable answer. */
+export const paywallUnclearAr = (offer: OfferTerms | null): string => offer
+  ? `معلش، ممكن تكتبها بطريقة تانية؟ 🙏 ولو حابب تبدأ ${startChoiceAr(offer)}` : PAYWALL_MENU;
+/** A free search that found nothing sells nothing. */
+export const SEARCH_ELSEWHERE = 'تحب أجرّب مدينة تانية أو مجال تاني؟ اكتبهم مع بعض، زي «مبيعات في القاهرة».';
 /** Every message a bare «1», «صح» or «تمام» answers at the offer. */
-export const isOfferQuestion = (text: string): boolean => /تحب (?:تبدأ|تشترك)؟ ابعت|تختار 1 ولا 2؟|ابعت 1 أو 2 وهبعتلك/u.test(text);
+export const isOfferQuestion = (text: string): boolean => /(?:تحب|حابب) (?:تبدأ|تشترك)؟? ابعت|تختار 1 ولا 2؟|ابعت 1 أو 2 وهبعتلك/u.test(text);
 /** «بكام» from somebody who never subscribed: the two offers and what they include, not every plan in the list. */
 export const offerPriceAr = (offer: OfferTerms, numbered: boolean): string => [
   'سعر الاشتراك في سند 👇', optionsAr(offer, numbered),
