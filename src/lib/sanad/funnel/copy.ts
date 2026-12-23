@@ -45,7 +45,7 @@ export const ASK_ENGINEERING = `هندسة إيه بالظبط (${ENGINEERING_KI
 export const LATE_REPLY = 'معلش اتأخرنا عليك 🙏';
 /** A bare field/city question, with or without the greeting and the privacy line (gateway dispatch: never twice in a burst). */
 export const isSearchPrompt = (text: string): boolean => {
-  const bare = text.replace(LATE_REPLY + '\n', '').replace(HELLO + '\n', '').replace('\n\n' + SEARCH_PRIVACY, '');
+  const bare = text.replace(LATE_REPLY + '\n', '').replace(HELLO + '\n', '').replace(SEARCH_PRIVACY + '\n\n', '');
   return [ASK_JOB_SEARCH, ASK_JOB_FIELD, ASK_JOB_PLACE].includes(bare);
 };
 /** The longer second question. In a burst every message before it asks for the same list. */
@@ -80,7 +80,9 @@ export const JOB_TITLES_AS_POSTED = 'أسماء الوظايف مكتوبة زي
 export const JOB_SEARCH_HELP = `ابعت رقم المجال واسم المحافظة في رسالة واحدة، زي «2 القاهرة» 🙏\n${JOB_FIELDS_MENU}\nولو أي شغل يناسبك اكتب «أي شغل» ومدينتك.`;
 export const JOB_SEARCH_DONE = 'تمام، بالتوفيق لحضرتك 🙏';
 /** Shown once, under the first question about field or city. */
-export const SEARCH_PRIVACY = '🔒 بنستخدم كلامك للبحث عن شغل ليك بس، وبيتخزّن على سيرفرات خارجية. لمسحه اكتب «امسح بياناتي».';
+/** Above the question, never under it: «لمسحه اكتب «امسح بياناتي»» as the last line was typed back as the next step, and four people a day erased
+ * themselves (campaign 2026-12-23). */
+export const SEARCH_PRIVACY = '🔒 كلامك بنستخدمه للبحث عن شغل ليك بس، وبيتخزّن على سيرفرات خارجية، وبنمسحه وقت ما تطلب.';
 const CONSENT_CHOICES = '1️⃣ موافق   2️⃣ مش موافق';
 export const EARLY_FILE_NOTICE = [
   'وصلني الملف ✅ موافق أحلّله بالذكاء الاصطناعي وأبعتلك أنسب الوظايف ليك على واتساب مجانًا؟',
@@ -144,8 +146,10 @@ export const MASTER_APPROVAL_CLARIFY = 'راجع آخر ملف CV وصلك، و�
 export const MASTER_APPROVAL_WAITING = 'النسخة الجديدة في الطريق. راجع ملف الـ CV لما يوصلك وبعدين أكد الموافقة.';
 export const DAILY_REPLY_RETRY = 'مش قادر أراجع ردك دلوقتي 🙏 ابعته تاني بعد شوية.';
 /** A yes to a STOP/erasure question older than 24 h (audit Dec 21). */
-export const CONTROL_EXPIRED = 'سؤالي عن الإيقاف/المسح كان من أكتر من يوم، فمش هنفّذ حاجة دلوقتي 🙏 لو لسه عايز ابعت «وقف» أو «امسح بياناتي» تاني.';
-export const CONTROL_REPLY_CLARIFY = 'محتاج أتأكد من قصدك 🙏 ابعت «وقف» للإيقاف، أو «امسح بياناتي» للمسح.';
+export const CONTROL_EXPIRED = 'سؤالي عن الإيقاف/المسح كان من أكتر من يوم، فمش هنفّذ حاجة دلوقتي 🙏 لو لسه عايز كده اكتبلي طلبك تاني.';
+export const CONTROL_REPLY_CLARIFY = 'محتاج أتأكد من قصدك 🙏 لو عايز توقف الرسايل ابعت «وقف»، ولو لأ نكمّل عادي.';
+/** Stopped, and asking for the erasure in other words. */
+export const ERASE_WHILE_STOPPED = 'الرسايل متوقفة زي ما طلبت. ولو عايز كل اللي بعته يتمسح، ابعت «امسح بياناتي» وهيتمسح على طول.';
 export const CONSENT_FILE_WAITING = 'وصلني الملف ✅ هستنى موافقتك قبل ما أفتحه.\n1️⃣ موافق   2️⃣ مش موافق';
 export const CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك. لو غيّرت رأيك اكتب «موافق».';
 export const ASK_CV = 'اكتبلي مجالك وخبرتك ومدينتك، مثلاً «محاسب من الجيزة، خبرة ٣ سنين وبعرف Excel».\nوممكن بدل الكتابة تبعت فويس لحد دقيقتين، أو CV بصيغة PDF أو Word لحد ٤ صفحات أو ٣ صور.';
@@ -183,7 +187,7 @@ export const EARLY_ANSWERS: Record<EarlyQuestion, string> = {
 /** Someone who talks of dying. 16328 is the free, confidential, round-the-clock line of the General Secretariat of Mental Health (checked 2026-12-23). */
 export const DISTRESS = 'كلامك مهم وواصلني 🤍 أنا برنامج، ومش هقدر أساعدك في ده زي إنسان.\nلو بتفكر تأذي نفسك، كلّم دلوقتي حد قريب منك، أو الخط الساخن للصحة النفسية 16328: مجاني وسرّي وشغّال 24 ساعة.\nوبلّغت زميل من الفريق يكلّمك هنا.';
 /** «لا خلاص», «بلاش», «مش عايز أكمل» while we still ask them for something. */
-export const LEFT = 'تمام، مفيش مشكلة 👍 مش هكمّل غير لو حبيت، ووقتها اكتبلي هنا.\nولو عايز بياناتك تتمسح اكتب «امسح بياناتي».';
+export const LEFT = 'تمام، مفيش مشكلة 👍 بياناتك بتتمسح وقت ما تطلب.\nومش هكمّل غير لو حبيت، ووقتها اكتبلي هنا.';
 export const FOUND_WORK = 'ألف مبروك 🎉 ربنا يوفّقك. لو احتجت سند في أي وقت اكتبلي هنا.';
 export const HOME_OR_OFFICE = 'أغلب الإعلانات شغل من مقر الشركة، وفيه وظايف من البيت بس أقل 👍 لو عايز من البيت بس اكتب «من البيت».';
 export const ASK_OTHER_FIELD = 'اكتبلي اسم المجال اللي بتدوّر فيه ومدينتك، ولو سند بيغطّيه أدوّرلك فورًا 🙏';
@@ -347,7 +351,7 @@ export const SALES_FACTS: readonly string[] = [
   'تفاصيل التقديم على الترشيحات بتكون مع الاشتراك، إلا لو مكتوبة في الترشيح نفسه.',
   'عادي تبدأ من غير خبرة: سند بيدوّر على وظايف تناسب مستوى خبرتك.',
   'أسماء الوظايف مكتوبة بالإنجليزي زي ما الشركات نزلتها.',
-  'للمسح أو الإيقاف: «امسح بياناتي» أو «وقف».',
+  'العميل يقدر يطلب هنا مسح بياناته أو إيقاف الرسايل في أي وقت.',
 ];
 export const PAYWALL_MENU = 'اكتب «بكام» للسعر، «إزاي» لشرح الخدمة، أو «اشترك» لطريقة الدفع.';
 /** Under a model answer at the offer; the answer itself never carries the call to action. */
@@ -391,7 +395,9 @@ export const STOPPED_HINT = 'الرسايل متوقفة زي ما طلبت 🙏
 /** «عايز اشترك» before the offer. */
 export const SUBSCRIBE_FIRST = 'أهلًا بيك 👏 قبل ما تشترك بتأكد الأول إن فيه وظايف تناسبك، وده مجاني.';
 export const CONFIRM_STOP = 'تحب نوقف رسايل سند خالص؟ ابعت 1 لو أيوه';
-export const CONFIRM_ERASURE = 'تحب نمسح كل بياناتك عندنا؟ ابعت 1 لو أيوه';
+export const CONFIRM_ERASURE = 'تأكيد قبل المسح 🙏 كل اللي بعته هيتمسح، والبحث عن شغل ليك هيقف.\nابعت 1 للمسح، أو 2 نكمّل.';
+/** Other words the second time: the same text within a minute is dropped as a repeat (gateway dispatch). */
+export const CONFIRM_ERASURE_AGAIN = 'عشان أتأكد قبل ما أمسح كل اللي بعته وأوقف البحث:\nابعت 1 للمسح، أو 2 نكمّل.';
 export const ACTIVATED = 'تم تفعيل اشتراكك في سند ✅ هسألك كام سؤال صغيرين عشان أدوّرلك صح.';
 export const ACTIVATED_TRIAL = ACTIVATED + '\nوقت التجربة بيبدأ من أول قايمة وظايف توصلك، مش من دلوقتي.';
 export const ONBOARDING_REASK_PREFIX = 'معلش مفهمتش 🙏 ';
@@ -430,15 +436,15 @@ export const GMAIL_ALREADY_CONNECTED = 'Gmail مربوط بالفعل ✅ لو �
 export const COMPLAINT_ACK = 'حقك علينا 🙏 قولي تفاصيل المشكلة عشان نساعدك.';
 export const JOBS_HELP = 'الفرص حسب خبرتك والمتاح، والمرتب حسب الإعلان. التعيين قرار الشركة.';
 export const PAID_NEXT_STEPS = 'هنكمل أسئلة الاشتراك، وبعدها تراجع الـ CV وتوافق عليه. بعدها هبعتلك الوظايف المناسبة وتختار اللي أقدّم عليه.';
-export const ACTIVE_HELP = 'لو محتاج تعرف اللي جاي ابعت «الخطوة الجاية». للموافقة على وظايف القائمة ابعت أرقامها زي «1 3». لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». للإيقاف ابعت «وقف»، ولمسح بياناتك «امسح بياناتي»، ولفصل Gmail «افصل الإيميل».';
-export const NEXT_STEPS = 'كده دورك تراجع قائمة الوظايف اللي هتوصلك في أيام العمل، من الأحد للخميس ما عدا الإجازات. ابعت أرقام الوظايف اللي موافق عليها زي «1 3»، أو «كله» للموافقة على القائمة، أو «لا» لو مش مناسبك حاجة. لو بترد على قائمة قديمة، استنى توضيح القائمة الحالية.\nالوظايف اللي بالإيميل: بعد موافقتك على التقديم وربط Gmail، التقديمات اللي توافق عليها بتتجهّز وتتراجع وبتتبعت من إيميلك خلال مواعيد العمل. الوظايف اللي على المواقع: بنبعتلك ملف CV مفصّل + لينك التقديم عشان تقدّم بنفسك.\nفي موعد الملخص اليومي هتعرف اللي اتبعت واللي لسه مستني، وتوصلك الملفات الجاهزة للوظايف اللي على المواقع. وفي آخر يوم عمل فيه متابعة أسبوعية.\nتقدر تبعتلي إعلان وظيفة لمراجعته. لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». للإيقاف ابعت «وقف»، ولمسح بياناتك «امسح بياناتي»، ولفصل Gmail «افصل الإيميل».';
+export const ACTIVE_HELP = 'لو محتاج تعرف اللي جاي ابعت «الخطوة الجاية». للموافقة على وظايف القائمة ابعت أرقامها زي «1 3». لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». بياناتك بتتمسح وقت ما تطلب. للإيقاف ابعت «وقف»، ولفصل Gmail «افصل الإيميل».';
+export const NEXT_STEPS = 'كده دورك تراجع قائمة الوظايف اللي هتوصلك في أيام العمل، من الأحد للخميس ما عدا الإجازات. ابعت أرقام الوظايف اللي موافق عليها زي «1 3»، أو «كله» للموافقة على القائمة، أو «لا» لو مش مناسبك حاجة. لو بترد على قائمة قديمة، استنى توضيح القائمة الحالية.\nالوظايف اللي بالإيميل: بعد موافقتك على التقديم وربط Gmail، التقديمات اللي توافق عليها بتتجهّز وتتراجع وبتتبعت من إيميلك خلال مواعيد العمل. الوظايف اللي على المواقع: بنبعتلك ملف CV مفصّل + لينك التقديم عشان تقدّم بنفسك.\nفي موعد الملخص اليومي هتعرف اللي اتبعت واللي لسه مستني، وتوصلك الملفات الجاهزة للوظايف اللي على المواقع. وفي آخر يوم عمل فيه متابعة أسبوعية.\nتقدر تبعتلي إعلان وظيفة لمراجعته. لو عايز تعدّل الـ CV ابعت «عدّل الـ CV». بياناتك بتتمسح وقت ما تطلب. للإيقاف ابعت «وقف»، ولفصل Gmail «افصل الإيميل».';
 export const PAYMENT_SCREENSHOT = 'ابعت صورة التحويل هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.';
 /** «ده الإيصال» about a file that was not kept. */
 export const RECEIPT_AGAIN = 'معلش، ابعت صورة الإيصال هنا تاني عشان الفريق يراجع التحويل 🙏';
 export const PAYMENT_RECEIVED = 'وصلني المرفق ✅ الفريق هيراجع التحويل ويأكدلك التفعيل.';
 /** Audit #15: the screenshot's download failed — never claim it arrived. */
 export const PAYMENT_MEDIA_MISSING = 'الصورة موصلتش عندي كويس 🙏 ابعتها تاني لو سمحت، وزميلنا هيتابع معاك تفعيل الاشتراك';
-export const ACTIVE_VOICE_CONTROL_HINT = 'لو عايز توقف الرسايل اكتب «وقف»، ولو عايز تمسح بياناتك اكتب «امسح بياناتي».';
+export const ACTIVE_VOICE_CONTROL_HINT = 'بياناتك بتتمسح وقت ما تطلب ده كتابة هنا. ولو عايز توقف الرسايل اكتب «وقف».';
 // Review round 2, S1#14: a forward is screened and kept private (PLAN.md 548). Nothing applies to it, so the
 // acknowledgement must not promise processing; the customer applies before the deadline.
 export const FORWARD_ACK = 'وصلتني الوظيفة ✅ راجعتها ومالقيتش فيها حاجة مش مطمّنة. أنا مش بقدّم على الإعلانات اللي بتبعتهالي، فلو مناسبة ليك قدّم عليها بنفسك قبل ما التقديم يقفل.';

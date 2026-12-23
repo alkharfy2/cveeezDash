@@ -465,6 +465,8 @@ const asksControl = (text: string): 'erasure' | 'stop' | null => {
   const value = normalizeLoose(text);
   if (/(?:^| )(?:مش|ولا|بلاش|غير) (?:\S+ ){0,2}\S{0,2}(?:مسح|وقف)/u.test(value)) return null;
   if (/(?:^| )[وف]?(?:[اتني]|ي?ت)?(?:مسح|حذف)(?!\S*ش(?: |$))\S* (?:\S+ ){0,2}(?:بياناتي|بيناتي|بيانتي|معلوماتي|داتا)(?: |$)/u.test(value)) return 'erasure';
+  // «يا ريت نمسح البيانات» at the offer got a goodbye. «ادخال ومسح البيانات» and «امسح بيانات الشركة» are work and the CV.
+  if (/(?:^| )[وف]?[اتن](?:مسح|حذف)(?:و|وا|ي|لي|ولي)? (?:كل )?بيانات(?: (?:كلها|دي|خالص|خلاص|بقي|(?:من )?عندكم|(?:من )?عندكو|لو سمحت\S?|من فضلك))*$/u.test(value)) return 'erasure';
   if (!/(?:^| )(?:cv|سيره|سيرتي)(?: |$)/u.test(value) && /(?:^| )[وف]?[اتني]?(?:مسح|حذف|شيل)(?!\S*ش(?: |$))\S* (?:رقمي|رقم بتاعي|رقم موبايلي|رقم تليفوني)(?: (?:من (?!(?:ال)?(?:ملف|بيانات|cv|سيره|كارت|صفحه|سي)(?! (?:\S+ ){0,2}(?:عندكم|عندكو|بتاعكم|بتاعكو|بتاعتكم|لديكم)(?: |$))(?!\S*ك[مو](?: |$)))|خالص|خلاص|لو) ?.*)?$/u.test(value)) return 'erasure';
   // «امسحوا كل حاجة عندكم عني». «امسح كل معلومات الشركة القديمة عندكم» is about a line of the card.
   if (!/(?:^| )(?:ال)?(?:شركه|خبره|خبرات|شغل|وظيفه|كورس\S*|مهار\S*|قديم\S*)(?: |$)/u.test(value) && /(?:^| )[وف]?[اتني]?(?:مسح|حذف)(?!\S*ش(?: |$))\S* (?:كل|اي) (?:حاجه|شي|المعلومات|معلومات|بيانات) (?:\S+ ){0,3}(?:عني|تخصني|بتاعتي|عندكم|عندكو)(?= |$)/u.test(value)) return 'erasure';
@@ -505,6 +507,17 @@ export function comesBack(text: string): 'resume' | 'request' | null {
 }
 export const controlConfirmationReply = (text: string): boolean => approvalCore(text) !== null
   && exact(text, list('1 · ايوه · ايوا · اه · نعم · yes'));
+/** What they say to «ابعت 1 للمسح، أو 2 نكمّل». `maybe` = a yes that can belong to the question underneath («موافق», «تمام»). null = an ordinary message. */
+export function erasureAnswer(text: string): 'yes' | 'maybe' | 'no' | null {
+  const value = normalizeLoose(text);
+  if (yesNo(text) === 'no' || comesBack(text) === 'resume'
+    || /(?:^| )(?:(?:مش|بلاش) (?:\S+ )?\S{0,2}(?:مسح|حذف)|لا ت(?:مسح|حذف)|م(?:ا ?)?[اتن]?(?:مسح|حذف)\S*ش)/u.test(value)) return 'no';
+  if (controlConfirmationReply(text) || value === 'واحد' || confirmsControl(text, 'erasure')) return 'yes';
+  // Asked again in their own words. A question about it is not the order.
+  if (controlMention(text) === 'erasure' && text.length < CONTROL_LONG_MESSAGE_CHARS)
+    return /[?؟]/u.test(text) || /(?:^| )(?:هل|هو|ينفع|ازاي|ليه|يعني)(?: |$)/u.test(value) ? 'maybe' : 'yes';
+  return yesNo(text) === 'yes' || leadingYes(text) || consentInWords(text) ? 'maybe' : null;
+}
 
 const jobs = list('بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند · تدورلي على شغل · ادور على شغل · وادور على شغل · وبدور على شغل · ابحث عن شغل · ابحث عن عمل · بدور على عمل · بدور على فرصه عمل · ابحث عن فرصه عمل');
 const cvCreate = list('اعمل cv · اعملي cv · اعملى cv · عمل cv · عايز cv · عاوز cv · عايزه cv · محتاج cv · محتاجه cv · cv جديد · تعديل cv · اعدل cv · تصميم cv · اكتب cv · اعمل سيره ذاتيه · سيره ذاتيه جديده · عايز سيره ذاتيه · وعايز cv · need a cv · need cv · i need a cv · make my cv · make a cv · write my cv · cv writing · update my cv · fix my cv · new cv · create a cv · اظبط cv · اظبطلي cv · ظبطلي cv · تظبيط cv · تعديل ال cv · اعدلي cv · اعدللي cv · عايز اظبط cv · محتاج اظبط cv');
@@ -630,13 +643,13 @@ export function consentInWords(input: string): boolean {
   const rest = bare.replace(agrees, ' ').trim();
   return !limits.test(rest) && !limitsUse(rest) && !aboutTheWork.test(rest) && yesNo(rest) !== 'no';
 }
-/** A yes that also names what it is for: «موافق امسحوها» under «امسح بياناتك؟», «ايوه وقفوا الرسايل» under the stop question. */
+/** The order itself, with or without a yes: «امسح» and «موافق امسحوها» under «امسح بياناتك؟», «ايوه وقفوا الرسايل» under the stop question. */
 export function confirmsControl(text: string, kind: 'stop' | 'erasure'): boolean {
   // It cannot be undone, so the whole sentence must be the order: «تمام الغوا طلب المسح» and «ايوه كنت بسأل عن المسح» are not.
   return !/[?؟]/u.test(text) && !negativeMarker.test(text) && (kind === 'erasure' ? ORDERS_ERASURE : ORDERS_STOP).test(normalizeLoose(text));
 }
-const ORDER_YES = '^(?:(?:موافق|موافقه|موفق|اوافق|ايوه|ايوا|اه|نعم|اكيد|طبعا|تمام|ماشي|اوك|ok|1|انا) )+', ORDER_END = '(?: (?:لو سمحت\\S?|من فضلك|خلاص|فورا|حالا|دلوقتي|دلوقت|شكرا|يا فندم))*$';
-const ORDERS_ERASURE = new RegExp(`${ORDER_YES}(?:[اتني]?(?:مسح|حذف)(?:و|وا|ي)?(?:ها|هم|ه|لي|ولي|هالي|هولي)?)(?: (?:كل|كل حاجه|بياناتي|بيناتي|معلوماتي|بيانات|حاجه|رقمي|من عندكم))*${ORDER_END}`, 'u');
+const ORDER_YES = '^(?:(?:موافق|موافقه|موفق|اوافق|ايوه|ايوا|اه|نعم|اكيد|طبعا|تمام|ماشي|اوك|ok|1|انا) )*', ORDER_END = '(?: (?:لو سمحت\\S?|من فضلك|خلاص|فورا|حالا|دلوقتي|دلوقت|شكرا|يا فندم))*$';
+const ORDERS_ERASURE = new RegExp(`${ORDER_YES}(?:لل?مسح|[اتني]?(?:مسح|حذف)(?:و|وا|ي)?(?:ها|هم|ه|لي|ولي|هالي|هولي)?)(?: (?:كل|كل حاجه|بياناتي|بيناتي|معلوماتي|بيانات|حاجه|رقمي|من عندكم))*${ORDER_END}`, 'u');
 const ORDERS_STOP = new RegExp(`${ORDER_YES}(?:[اتني]?(?:وقف|بطل)(?:و|وا|ي)?(?:ها|هم|ه)?)(?: (?:كل|رسايل|رسائل|رساله|اشعارات|ارسال|بعت))*${ORDER_END}`, 'u');
 /** «معنديش CV», with nothing about their work and no wish to have one made. */
 export const lacksCv = (text: string): boolean => normalizeLoose(text).split(' ').length <= 8 && phrase(text, noCv) && !wantsCvMade(text);
@@ -666,8 +679,9 @@ export function cardReply(input: string): 'confirm' | 'edit' | null {
   if (negativeMarker.test(text)) return null;
   if (thumbsUp(text)) return 'confirm';
   const value = exactText(text);
-  return approvalCore(text) !== null && (cardLabels.confirm.includes(value) || exact(text, confirm) || exact(text, cardRight)) ? 'confirm'
-    : cardLabels.edit.includes(value) || exact(text, edit) ? 'edit' : null;
+  // «موافق» and «واحد» answer «صح؟ ابعت 1 … أو 2» like «1» does (campaign 2026-12-23: the card came back five times).
+  return approvalCore(text) !== null && (cardLabels.confirm.includes(value) || exact(text, confirm) || exact(text, cardRight) || value === 'واحد' || yesNo(text) === 'yes') ? 'confirm'
+    : cardLabels.edit.includes(value) || exact(text, edit) || /^(?:اتنين|اثنين)$/u.test(value) ? 'edit' : null;
 }
 /** The master menu uses «تمام», while the profile card's numbered label is «صح». Audit Dec 21: only the master's
  * own labels — «1 أديت الخدمة» / «1 فوراً» (onboarding labels in the shared menu) never approve the CV. */

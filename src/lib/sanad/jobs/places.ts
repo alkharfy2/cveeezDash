@@ -38,12 +38,12 @@ const GOVERNORATES: [string[], Governorate, Metro | null][] = [
   [['الغربيه', 'gharbia'], 'gharbia', null],
   [['المنوفيه', 'monufia'], 'monufia', null],
   [['البحيره', 'beheira'], 'beheira', null],
-  [['البحر الاحمر', 'red sea'], 'red_sea', null],
-  [['جنوب سينا', 'south sinai'], 'south_sinai', null],
+  [['البحر الاحمر', 'البحرالاحمر', 'red sea'], 'red_sea', null],
+  [['جنوب سينا', 'جنوبسينا', 'south sinai'], 'south_sinai', null],
   [['دمياط', 'damietta'], 'damietta', null],
-  [['كفر الشيخ', 'محافظه كفر الشيخ', 'kafr el sheikh', 'kafr elsheikh'], 'kafr_el_sheikh', null],
+  [['كفر الشيخ', 'كفرالشيخ', 'محافظه كفر الشيخ', 'kafr el sheikh', 'kafr elsheikh'], 'kafr_el_sheikh', null],
   [['الفيوم', 'فيوم', 'محافظه الفيوم', 'fayoum', 'faiyum', 'el fayoum'], 'fayoum', null],
-  [['بني سويف', 'محافظه بني سويف', 'beni suef', 'beni sweif'], 'beni_suef', null],
+  [['بني سويف', 'بنيسويف', 'محافظه بني سويف', 'beni suef', 'beni sweif'], 'beni_suef', null],
   [['المنيا', 'منيا', 'محافظه المنيا', 'minya', 'el minya'], 'minya', null],
   [['اسيوط', 'محافظه اسيوط', 'assiut', 'asyut'], 'assiut', null],
   [['سوهاج', 'محافظه سوهاج', 'sohag', 'suhag'], 'sohag', null],
@@ -51,8 +51,8 @@ const GOVERNORATES: [string[], Governorate, Metro | null][] = [
   [['الاقصر', 'محافظه الاقصر', 'luxor'], 'luxor', null],
   [['اسوان', 'محافظه اسوان', 'aswan'], 'aswan', null],
   [['مطروح', 'محافظه مطروح', 'matrouh'], 'matrouh', null],
-  [['الوادي الجديد', 'new valley'], 'new_valley', null],
-  [['شمال سينا', 'north sinai'], 'north_sinai', null],
+  [['الوادي الجديد', 'الواديالجديد', 'new valley'], 'new_valley', null],
+  [['شمال سينا', 'شمالسينا', 'north sinai'], 'north_sinai', null],
 ];
 
 /** Only governorate-level names; town/district residency must stay a customer question. */

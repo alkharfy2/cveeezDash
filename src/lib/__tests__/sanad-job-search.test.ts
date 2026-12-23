@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { isJobDigest } from '../sanad/jobs/roles';
 import { arabicOnly, asksWhatIsAvailable, isRemoteTitle, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, statedYears, anyWork, ruledOut, avoidsJob, yearsOfWork, tellsWork } from '../sanad/funnel/job-search';
 import { JOB_FIELDS_MENU } from '../sanad/funnel/copy';
+import { GOVERNORATE_IDS } from '../sanad/jobs/places';
+import { GOVERNORATE_LABEL_AR } from '../sanad/match/reasons';
 import { matchJobFromVacancy } from '../sanad/match/job';
 
 const now = Date.parse('2026-12-21T09:00:00Z');
@@ -182,4 +184,13 @@ for (const said of ['محتاج عربي', 'ممكن عربي', 'عايز اكو
 for (const said of ['محتاج عربيه', 'عندي عربيه وعايز شغل', 'مدرس عربي وانجليزي']) assert.equal(arabicOnly(said), false, said);
 for (const said of ['مؤهل متوسط', 'انا المؤهل ابتدائي', 'مش معايا موهل', 'ينفع بدون مؤهل']) assert.equal(starter(said), true, said);
 for (const said of ['ليس لي مجال', 'المهم أحصل علي عمل']) assert.equal(anyWork(said), true, said);
+// Campaign 2026-12-23: «كفرالشيخ» and «غربيه» got the city question again. Every governorate, typed joined, without «ال» and with either ه or ة.
+for (const id of GOVERNORATE_IDS) {
+  const name = GOVERNORATE_LABEL_AR[id], bare = name.split(' ').map(word => word.replace(/^ال/u, '')).join(' ');
+  for (const form of new Set([name, bare, name.replace(/ /gu, ''), bare.replace(/ /gu, '')].flatMap(said => [said, said.replace(/ة/gu, 'ه'), said.replace(/ه$/u, 'ة')])))
+    for (const said of [form, `محاسب ${form}`, `ساكن في ${form}`]) assert.equal(searchChoices(said).place?.governorate, id, said);
+}
+for (const said of ['حي غربي', 'مطبخ غربي', 'غربي', 'شرقي', 'بحري', 'ساحل', 'حلويات شرقية', 'حلويات غربيه', 'موسيقى شرقيه', 'ملابس غربية', 'كفر', 'الشيخ', 'وادي', 'جديد', 'احمر', 'جنوب', 'شمال', 'بني', 'عربيه', 'غريبه', 'تجربه'])
+  assert.equal(searchChoices(said).place, undefined, said);
+assert.equal(searchChoices('منيا').place?.governorate, 'minya'); assert.equal(searchChoices('منيا القمح').place?.governorate, 'sharqia');
 console.log('✓ Local job suggestions respect role, area, eligibility and expiry');

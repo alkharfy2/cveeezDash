@@ -21,6 +21,7 @@ import { SANAD_FILE_SUBJECTS_COLLECTION } from '@/lib/sanad/storage/files';
 import { getSanadGatewayGate, OFF_GATE, type SanadGatewayGate } from '@/lib/sanad/gateway/config';
 import { gatewayInboundId, gatewayMessageRef, gatewayAliasDocId, gatewayWorkId } from '@/lib/sanad/gateway/ids';
 import { decideNewConversationOwner, flipToHuman, gatewayErasureActive, isSanadEcho, type GatewaySanadField } from '@/lib/sanad/gateway/ownership';
+import { asksBeforeErasing } from '@/lib/sanad/funnel/erasure';
 import { buildGatewayWorkItem, gatewayInboundKind, SANAD_GATEWAY_WORK_COLLECTION, SANAD_GATEWAY_ALIASES_COLLECTION } from '@/lib/sanad/gateway/work';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
@@ -340,7 +341,9 @@ export async function saveGatewayInboundMessage(
     const notice = existing?.searchNoticeAtMs;
     const erase = isErasureRequest(text) || (messageType === 'text' && notice != null
       && (existing?.lastStaffMessageAtMs ?? -1) < notice && withdrawSearch(text, notice, tsMs));
-    const control: 'stop' | 'erasure' | 'gmail_disconnect' | null = convSnap.exists && existing?.protected === true
+    // Still on the way to the offer: the engine asks once first, and its own commit writes the fence on the answer.
+    const asksFirst = owned && gate.routing !== 'off' && isErasureRequest(text) && asksBeforeErasing(existing?.stage);
+    const control: 'stop' | 'erasure' | 'gmail_disconnect' | null = convSnap.exists && existing?.protected === true && !asksFirst
       ? erase ? 'erasure' : isStopRequest(text) ? 'stop'
         : gmailDisconnectRequest(text) ? 'gmail_disconnect' : null : null;
     const replyTo = p.replyTo as { id?: unknown } | null | undefined;

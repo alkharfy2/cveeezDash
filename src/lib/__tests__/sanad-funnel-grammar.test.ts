@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { addIntentOnly, addSectionHint, failedAddSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, consentClarification, menuChoice, paywallIntent, privacyRequest, routingIntent, yesNo } from '../sanad/funnel/grammar';
+import { addIntentOnly, addSectionHint, failedAddSectionHint, cardReply, collectDone, controlConfirmationReply, controlMention, cvEditRequest, erasureAnswer, isAcknowledgement, isCourtesy, isErasureRequest, isStopRequest, looksLikeJobPost, consentClarification, menuChoice, paywallIntent, privacyRequest, routingIntent, yesNo } from '../sanad/funnel/grammar';
 import { isOptOutMessage } from '../whatsapp/opt-out';
 import { masterAddGuideAr } from '../sanad/funnel/copy';
 import { leaveMasterEditing, stripExperienceReorder, subscriptionStatusQuestion, menuLabelChoice } from '../sanad/funnel/grammar';
@@ -204,6 +204,10 @@ async function main(): Promise<void> {
     assert.equal(controlMention(long), kind);
   }
   assert.equal(controlMention('امسح بياناتي'), null);
+  for (const said of ['يا ريت نمسح البيانات', 'امسحوا البيانات كلها لو سمحت', 'نحذف البيانات من عندكم']) assert.ok(controlMention(said) === 'erasure' || isErasureRequest(said), said);
+  for (const said of ['ادخال ومسح البيانات', 'امسح بيانات الشركة القديمة', 'امسح الخبرة الاولى', 'متمسحوش البيانات', 'بمسح البيانات القديمة وادخل الجديدة', 'مسح بيانات العملاء']) assert.equal(controlMention(said), null, said);
+  for (const [said, answer] of [['1', 'yes'], ['ايوه', 'yes'], ['امسح', 'yes'], ['ايوه امسحوا كل حاجة', 'yes'], ['مش عايز اكمل امسح بياناتي', 'yes'], ['موافق', 'maybe'], ['تمام', 'maybe'], ['هو ينفع امسح بياناتي', 'maybe'],
+    ['2', 'no'], ['لا', 'no'], ['نكمّل', 'no'], ['مش عايز امسح بياناتي', 'no'], ['متمسحوش حاجة', 'no'], ['القاهرة', null], ['3 سنين خبرة', null], ['امسح الخبرة الاولى', null], ['بكام', null]] as const) assert.equal(erasureAnswer(said), answer, said);
   // The privacy details name the two ways out without quoting a command, so they are understood in the customer's own words, and confirmed.
   for (const [said, kind] of [['عايز تمسحوا بياناتي', 'erasure'], ['ممكن تمسحوا كل بياناتي', 'erasure'], ['عايز اوقف الرسايل', 'stop'], ['ممكن توقفوا الرسايل دي', 'stop'],
     ['ممكن توقفوا الرسايل دي لو سمحتوا أنا لقيت شغل خلاص ومش محتاج الخدمة دلوقتي وشكرا ليكم على المساعدة', 'stop'],
