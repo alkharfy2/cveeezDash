@@ -6,7 +6,7 @@ import type { FunnelInput, StepResult } from '../sanad/funnel/types';
  */
 export function deliverTestQuestions(result: StepResult, input: FunnelInput): void {
   const atMs = input.kind === 'inbound' ? input.message.atMs : input.atMs;
-  const turn = input.kind === 'inbound' ? input.message.id : `evt${atMs}`;
+  const turn = input.kind === 'inbound' ? input.message.id : input.kind === 'retry_due' ? `retry_${input.retryId}` : `evt${atMs}`;
   result.replies.forEach((reply, index) => {
     const patch = questionDispatchPatch(result.state, turn, index, atMs, undefined, reply.kind === 'text' ? reply.text : undefined);
     if (patch['state.master.interview.question'] && result.state.master?.interview) {

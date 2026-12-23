@@ -1809,14 +1809,14 @@ async function main(): Promise<void> {
   {
     const f = fake({ extract: [{ ok: false, error: 'budget_exhausted' }] });
     const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
-    assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting'); assert.equal(r.state.cvParts.length, 1);
+    assert.equal(text(r), copy.CV_WAITING); assert.equal(r.state.stage, 'collecting'); assert.equal(r.state.cvParts.length, 1);
     assert.equal(count(f, 'releaseExtraction'), 1);
     assert.deepEqual(f.calls.find((c) => c.name === 'releaseExtraction')?.args, [{ replacement: false }]);
   }
   for (const replacement of [false, true]) {
     const f = fake({ extract: [{ ok: false, error: 'no_provider' }] }); const upload = file('pdf');
     const r = await run(state(replacement ? 'card' : 'awaiting_cv'), inbound('', 'pdf', upload), f);
-    assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting'); assert.equal(r.handoff, null);
+    assert.equal(text(r), copy.CV_WAITING); assert.equal(r.state.stage, 'collecting'); assert.equal(r.handoff, null);
     assert.equal(r.state.cvParts[0].fileId, upload.fileId); assert.deepEqual(r.purgeFileIds, []);
     assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 1);
     assert.deepEqual(f.calls.find((c) => c.name === 'releaseExtraction')?.args, [{ replacement }]);
@@ -1834,7 +1834,7 @@ async function main(): Promise<void> {
       ];
       assert.deepEqual(f.calls.filter((c) => c.name === 'releaseExtraction').map((c) => c.args), released, `${first}→${error}`);
       if (error === 'budget_exhausted' || error === 'no_provider' || error === 'unavailable') {
-        assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting'); assert.equal(r.handoff, null);
+        assert.equal(text(r), copy.CV_WAITING); assert.equal(r.state.stage, 'collecting'); assert.equal(r.handoff, null);
         assert.equal(r.state.cvParts[0].fileId, upload.fileId);
       } else if (error === 'not_cv' || error === 'unreadable') {
         assert.equal(text(r), error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
@@ -1848,7 +1848,7 @@ async function main(): Promise<void> {
     // A provider outage neither hands off, retries nor burns the free attempt; «1» tries again later.
     const f = fake({ extract: [{ ok: false, error: 'unavailable' }] });
     const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
-    assert.equal(r.handoff, null); assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting');
+    assert.equal(r.handoff, null); assert.equal(text(r), copy.CV_WAITING); assert.equal(r.state.stage, 'collecting');
     assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 1, 'no retry after an outage');
     assert.deepEqual(f.calls.filter((c) => c.name === 'releaseExtraction').map((c) => c.args), [[{ replacement: false }]]);
     const again = await run(r.state, inbound('1'), fake());
@@ -2074,11 +2074,24 @@ async function main(): Promise<void> {
     for (let attempt = 0; attempt < 4; attempt++) {
       const r = await run(current, inbound('خبرتي ست سنين'), f);
       assert.equal(r.state.editRounds, 2); assert.equal(r.handoff, null);
-      assert.equal(text(r), error === 'budget_exhausted' ? copy.FREE_BUSY : copy.EDIT_FAILED);
-      assert.equal(r.state.stage, 'editing'); assert.deepEqual(r.state.profile, current.profile);
-      current = r.state;
+      // No model: the years they wrote are taken as they stand and the card comes back.
+      assert.equal(r.state.stage, 'card'); assert.deepEqual(r.state.profile, { ...current.profile, years: 6 }); assert.match(text(r), /الخبرة: 6 سنين/u);
+      current = r.state; current.stage = 'editing';
     }
     assert.equal(count(f, 'applyCorrection'), 4);
+    const noted = await run(state('editing'), inbound('عندي شهادة سلامة مهنية من شركة كبيرة'), fake({ corrections: [{ ok: false, error }] }));
+    assert.equal(text(noted), copy.EDIT_NOTED); assert.equal(noted.state.stage, 'card'); assert.equal(noted.state.profileCorrections?.length, 1);
+    // Codex review 18: work they deny is not theirs, and a certificate beside the work does not hide it.
+    for (const said of ['أنا مش شغال سكرتير', 'أنا ماشتغلتش سكرتير', 'عندي شهادة ICDL، وكورس مبيعات']) {
+      const denied = await run(state('editing'), inbound(said), fake({ corrections: [{ ok: false, error }] }));
+      assert.equal(text(denied), copy.EDIT_NOTED, said); assert.equal(denied.state.profileCorrections?.length, 1);
+    }
+    for (const said of ['مش مبيعات أنا سكرتيرة وعندي شهادة ICDL', 'أنا سكرتيرة معايا شهادة ICDL', 'أنا سكرتيرة بس مش شغالة حاليا']) {
+      const beside = await run(state('editing'), inbound(said), fake({ corrections: [{ ok: false, error }] }));
+      assert.equal(beside.state.profile?.track, 'hr_admin', said);
+    }
+    const moved = await run(state('editing'), inbound('ساكنة في المنصورة وعايزة سكرتارية'), fake({ corrections: [{ ok: false, error }] }));
+    assert.equal(moved.state.profile?.track, 'hr_admin'); assert.equal(moved.state.profile?.governorate, 'dakahlia');
     const invalid = fake({ corrections: [{ ok: false, error: 'invalid_output' }] });
     const r = await run(current, inbound('خبرتي ست سنين'), invalid);
     assert.equal(r.state.editRounds, 3); assert.equal(text(r), copy.EDIT_FAILED);
@@ -2570,6 +2583,53 @@ async function main(): Promise<void> {
     }
     for (const said of ['هموت من الجوع', 'هموت على شغل', 'نفسي اموت في الشغل ده', 'مش عايز اعيش في القاهره', 'كنت بموت نفسي في الشغل', 'بموت نفسي عشان الشغل']) assert.equal(grammar.despair(said), false, said);
   }
+  {
+    // Campaign 2026-12-23: the prepaid AI balance ran out for hours. A lead's file is kept and read later; nobody is asked to send «1» «بعد شوية».
+    const down = { ok: false as const, error: 'unavailable' as const }, at8 = Date.UTC(2026, 11, 23, 8, 0);
+    const f = fake({ extract: Array.from({ length: 30 }, () => ({ ...down })) });
+    let r = await run(state(), { kind: 'inbound', message: { id: 'cv', atMs: at8, text: '', kind: 'pdf', file: file('pdf') }, adLead: false }, f);
+    assert.equal(text(r), copy.CV_WAITING); assert.equal(r.state.outageRetry?.dueAtMs, at8 + 5 * 60_000);
+    const early = await run(r.state, { kind: 'inbound', message: { id: 'more', atMs: at8 + 60_000, text: 'تمام', kind: 'text', file: null }, adLead: false }, f);
+    assert.equal(early.handoff, null); assert.equal(early.state.outageRetry?.attempt, 1);
+    // Silent on every retry, asleep until eight, and a person only after a whole day.
+    let tries = 0, spoke = 0;
+    for (let i = 0; i < 80 && r.state.outageRetry && !r.handoff; i++) {
+      const due = r.state.outageRetry.dueAtMs, hour = new Date(due + 2 * 3_600_000).getUTCHours(), before = count(f, 'extractCv');
+      r = await run(r.state, { kind: 'retry_due', retryId: `t${i}`, atMs: due }, f);
+      if (hour < 8) assert.equal(count(f, 'extractCv'), before, 'no try at night'); else tries++;
+      if (!r.handoff && r.replies.length) spoke++;
+    }
+    assert.equal(spoke, 0); assert.equal(tries, FUNNEL_LIMITS.leadRetryMinutes.length); assert.equal(r.handoff?.reason, 'extraction_failed');
+    // The balance is back: the next retry shows the card.
+    const g = fake({ extract: [{ ...down }] });
+    const waiting = await run(state(), { kind: 'inbound', message: { id: 'cv2', atMs: at8, text: '', kind: 'pdf', file: file('pdf') }, adLead: false }, g);
+    const back = await run(waiting.state, { kind: 'retry_due', retryId: 'ok', atMs: waiting.state.outageRetry!.dueAtMs }, g);
+    assert.equal(back.state.stage, 'card'); assert.equal(back.state.outageRetry, null); assert.ok(back.replies.length);
+    // Codex review 17: the card of a retry is confirmed like any other; «امسح بياناتي» waiting at the gateway stops the retry; a refused claim ends it.
+    const yes = await run(back.state, { kind: 'inbound', message: { id: 'yes', atMs: waiting.state.outageRetry!.dueAtMs + 20_000, text: '1', kind: 'text', file: null }, adLead: false }, g);
+    assert.equal(yes.state.stage, 'paywall'); assert.ok(yes.replies.length);
+    const k = fake(), blocked = await run(waiting.state, { kind: 'retry_due', retryId: 'b', atMs: waiting.state.outageRetry!.dueAtMs, blocked: true }, k);
+    assert.equal(count(k, 'extractCv'), 0); assert.equal(blocked.replies.length, 0); assert.equal(blocked.state.outageRetry, null);
+    const twice = structuredClone(waiting.state); twice.profile = structuredClone(extracted);
+    assert.equal((await run(twice, { kind: 'retry_due', retryId: 'c', atMs: waiting.state.outageRetry!.dueAtMs }, fake({ claims: [{ ok: false, reason: 'replacements' }] }))).state.outageRetry, null);
+    const wrong = state('card'); wrong.profile = { ...structuredClone(extracted), track: 'sales', roleIds: ['sales_rep'] };
+    const fixed = await run(wrong, inbound('مش مبيعات أنا محاسب خبرة ست سنين'), fake({ corrections: [{ ...down }] }));
+    assert.deepEqual(fixed.state.profile?.roleIds, ['acc_general']); assert.equal(fixed.state.profile?.years, 6);
+    // Typed work needs no model at all; a line that names no field still waits for one.
+    for (const [said, track, years] of [['اشتغلت سيلز ملابس 3 سنين في الجيزة وعايز شغل قريب مني', 'sales', 3], ['خدمة عملاء وكول سنتر خبرة سنتين ساكنة في القاهرة', 'customer_service', 2],
+      ['سكرتيرة ومعنديش خبرة قبل كده وساكنة في طنطا', 'hr_admin', 0], ['أنا محاسب عندي 25 سنة وعايز شغل قريب من بيتي في القاهرة', 'accounting', null], ['عندي 25 سنة واشتغلت في مبيعات ملابس فترة كبيرة وساكن في اسكندرية', 'sales', null]] as const) {
+      const typed = await run(state(), inbound(said), fake({ extract: [{ ...down }] }));
+      assert.equal(typed.state.stage, 'card', said); assert.equal(typed.state.profile?.track, track, said); assert.equal(typed.state.profile?.years, years, said);
+      assert.equal(typed.handoff, null); assert.equal(typed.state.outageRetry ?? null, null);
+    }
+    const unknownWork = await run(state(), inbound('بشتغل في مكان كبير بقالي فترة وعايز حاجة أحسن من كده'), fake({ extract: [{ ...down }] }));
+    assert.equal(text(unknownWork), copy.CV_WAITING); assert.equal(unknownWork.state.stage, 'collecting');
+    // A question at the offer while no model answers: what the service is and a way to a person, never «اكتبها بطريقة تانية».
+    const s = state('paywall'), h = fake(); s.profile = structuredClone(extracted); s.preview = { status: 'shown', atMs: 2, vacancyIds: ['v1'] };
+    Object.assign(h.services, { offerTerms: async () => OFFER, answerQuestion: async () => ({ kind: 'down', text: '' }) });
+    const asked = await run(s, inbound('طيب والشركات دي بتكلمني إمتى بعد ما أقدم؟'), h);
+    assert.ok(text(asked).endsWith(copy.ASK_A_PERSON)); assert.equal(asked.handoff, null); assert.equal(asked.state.aiAnswers?.count ?? 0, 0);
+  }
 
   for (const method of ['previewAvailability', 'claimExtraction', 'extractCv', 'transcribe', 'applyCorrection', 'buildPreview', 'markPreviewUsed', 'priceTextAr', 'moderatorActive', 'profileId'] as const) {
     const f = fake({ throws: [method] });
@@ -2579,7 +2639,7 @@ async function main(): Promise<void> {
       : method === 'applyCorrection' ? inbound('خبرتي ست سنين') : method === 'priceTextAr' ? inbound('بكام') : method === 'moderatorActive' ? inbound('دفعت') : inbound('1');
     const r = await run(s, input, f); assert.ok(r.replies.length || r.handoff, method);
     // A thrown extraction is an outage: no retry, the busy reply, the claim given back.
-    if (method === 'extractCv') { assert.equal(count(f, 'extractCv'), 1); assert.equal(text(r), copy.FREE_BUSY); assert.equal(count(f, 'releaseExtraction'), 1); }
+    if (method === 'extractCv') { assert.equal(count(f, 'extractCv'), 1); assert.equal(text(r), copy.CV_WAITING); assert.equal(count(f, 'releaseExtraction'), 1); }
   }
   // ENG-1: operation and allowlisted class/code survive, with no arbitrary exception or customer text.
   for (const [error, errorClass, errorCode] of [
@@ -2593,8 +2653,8 @@ async function main(): Promise<void> {
       const f = fake(); f.services.applyCorrection = async () => { throw error; };
       const s = state('editing'); s.editRounds = 2;
       const r = await run(s, inbound('private customer correction'), f);
-      assert.equal(r.state.editRounds, 2); assert.equal(r.state.stage, 'editing');
-      assert.equal(text(r), copy.EDIT_FAILED); assert.deepEqual(r.state.profile, s.profile);
+      assert.equal(r.state.editRounds, 2); assert.equal(r.state.stage, 'card');
+      assert.equal(text(r), copy.EDIT_NOTED); assert.deepEqual(r.state.profile, s.profile);
       assert.equal(lines.length, 1);
       assert.ok(lines[0].includes('service_failed'));
       assert.ok(lines[0].includes('"operation":"applyCorrection"'));
@@ -2625,7 +2685,8 @@ async function main(): Promise<void> {
     const r = await run(state('awaiting_cv'), inbound('', 'voice', file('voice')), f);
     assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'transcribe'), 1);
     assert.equal(count(f, 'releaseExtraction'), 0, `${error}: transcription already ran`);
-    assert.equal(text(r), copy.FREE_BUSY);
+    // They said what they do, so the card is made from their own words.
+    assert.equal(r.state.stage, 'card'); assert.equal(r.state.profile?.track, 'accounting'); assert.equal(r.state.profile?.years, 4); assert.equal(r.state.profile?.governorate, 'cairo');
   }
   {
     // Typed CV text: nothing ran, so the attempt is still given back.

@@ -8,8 +8,9 @@ import { SANAD_SKILL_IDS, type SanadCertificateId, type SanadSkillId } from '../
 import { SANAD_ROLES } from '../jobs/roles';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL, formatYearsAr } from '../match/reasons';
 import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types';
-import { avoidsRole } from './job-search';
-import type { ExtractedProfile, FunnelState, HandoffReason } from './types';
+import { avoidsRole, namedRoles, searchChoices, yearsOfWork } from './job-search';
+import { customerPlace } from './customer-place';
+import type { CvPart, ExtractedProfile, FunnelState, HandoffReason, JobSearch } from './types';
 import { sanadLog } from '../redact';
 import { SANAD_TRACK_LABEL_AR } from '../tracks';
 
@@ -150,4 +151,22 @@ export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string
   if (asked) lines.push(`آخر بحث طلبه بنفسه: ${asked} (القوايم اليومية ماشية على بياناته اللي فوق، راجعها معاه)`);
   lines.push(`الموافقة: ${state.consent ? 'موجودة' : 'مش موجودة'}`);
   return lines.join('\n').slice(0, 1200);
+}
+
+/** No model answers, and what they wrote names the work: the card from their own words, which they check before anything else happens
+ * (2026-12-23: with the AI balance empty nobody could get past this step). Null when a file or a field without a clear role needs the model. */
+export function profileFromWords(parts: readonly CvPart[], wanted: JobSearch['field'] | null): ExtractedProfile | null {
+  const texts = parts.map(part => part.kind === 'text' || part.kind === 'voice_transcript' ? part.text?.trim() : null);
+  if (!texts.length || texts.some(text => !text)) return null;
+  const text = texts.join('\n'), field = wanted ?? searchChoices(text).field;
+  if (!field) return null;
+  const roleIds = namedRoles(field);
+  if (!roleIds.length) return null;
+  const years = yearsOfWork(text), place = customerPlace(text).place;
+  return {
+    track: field.track, roleIds, years, cityText: null, governorate: place?.governorate ?? null, metro: place?.metro ?? null,
+    gender: null, militaryStatus: null, nationality: null, certificates: [], skills: [], currentEmployer: null,
+    summaryAr: ROLE_LABEL_AR[roleIds[0]] + (years ? `، خبرة ${formatYearsAr(years)}` : ''),
+    facts: [{ id: 'f1', type: 'other', valueAr: text.slice(0, 300), source: 'cv_text', confirmed: false }],
+  };
 }

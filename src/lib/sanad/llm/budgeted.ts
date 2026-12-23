@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { reserveBudget, settleBudget, periodKey, DEFAULT_CAPS, type BudgetCaps, type BudgetPool } from '../budget/ledger';
-import { alertBudget } from '../ops/budget-alerts';
+import { alertBudget, alertNoCredit } from '../ops/budget-alerts';
 import type { OpsAlertDeps } from '../ops/alert';
 import { findTariff, llmReserveMicroUsd, llmActualMicroUsd, audioReserveMicroUsd, audioActualMicroUsd } from '../budget/tariffs';
 import { SanadBudgetDenied, type SanadLlmProvider, type SanadTranscriber, type SanadProviderAnswer } from './types';
@@ -49,10 +49,16 @@ async function settleOrAlert(options: SanadBudgetOptions,
   });
 }
 
-/** Provider HTTP answers that mean the request was refused before any model work (never billed). */
-const UNBILLED_STATUSES = new Set([400, 401, 403, 404, 413, 429]);
+/** Provider HTTP answers that mean the request was refused before any model work (never billed). 402: the prepaid balance is empty
+ * (2026-12-23); each such call kept its whole reservation and ate the month's cap for nothing. */
+const UNBILLED_STATUSES = new Set([400, 401, 402, 403, 404, 413, 429]);
 export function unbilledRefusal(err: unknown): boolean {
   return err instanceof SanadProviderHttpError && UNBILLED_STATUSES.has(err.status);
+}
+
+/** An empty balance stops every CV and every answer until a person pays: they hear of it at once, not from the customers. */
+async function noteRefusal(options: SanadBudgetOptions, provider: string, err: unknown, nowMs: number): Promise<void> {
+  if (err instanceof SanadProviderHttpError && err.status === 402) await alertNoCredit({ db: options.db, ...options.alertDeps }, { provider, nowMs });
 }
 
 export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOptions): SanadLlmProvider {
@@ -74,6 +80,7 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
         // Definite request rejections release the reservation. Timeouts and generic server errors
         // may follow billable work, so keep the whole reservation.
         await settleOrAlert(options, reservation, unbilledRefusal(err) ? 0 : null);
+        await noteRefusal(options, provider.id, err, nowMs);
         throw err;
       }
       await settleOrAlert(options, reservation, answer?.usage ? llmActualMicroUsd(answer.usage, tariff) : null);
@@ -100,6 +107,7 @@ export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBud
         answer = await transcriber.transcribe(snapshot);
       } catch (err) {
         await settleOrAlert(options, reservation, unbilledRefusal(err) ? 0 : null);
+        await noteRefusal(options, transcriber.id, err, nowMs);
         throw err;
       }
       await settleOrAlert(options, reservation, answer?.durationSeconds != null ? audioActualMicroUsd(answer.durationSeconds, tariff) : null);

@@ -4,7 +4,7 @@ import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
 import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail, menuPick, onSiteWork, outsideCurrentFields, picksListedJob, searchChoices,
-  saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, statedYears, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
+  saysSearch, starter, startsWithJobDetails, chosenRoles, namedRoles, pickedField, statedYears, yearsOfWork, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { scrubContacts } from './scrub';
@@ -18,7 +18,7 @@ import { GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_AR } from '../match/re
 import { SANAD_TRACK_LABEL_AR } from '../tracks';
 import { parseContactDetails } from '../cv/master';
 import { isSyntheticFixtureText } from './fixtures';
-import { cardTextAr, demographicsShown, handoffNoteAr, refreshMatchFacts, toMatchProfile } from './profile';
+import { cardTextAr, demographicsShown, handoffNoteAr, profileFromWords, refreshMatchFacts, toMatchProfile } from './profile';
 import {
   APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type Avoid, type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
@@ -26,6 +26,11 @@ import {
 } from './types';
 
 import { consentNoticeVersion, lastSeenAt, methodsVersion, noticeCovers, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
+
+/** In a correction read without a model: a certificate they add, or work they say is not theirs. */
+const ADDS_OR_DENIES = /(?:^| )(?:و|ب|ف)?(?:شهاده|شهادات|كورس\S*|دوره|دورات|دبلومه)(?= |$)|(?:^| )(?:و|ف)?(?:(?:مش|مو|ما|مكنتش|ماكنتش|عمري ما) (?:كنت |كنتش )?(?:شغال\S?|بشتغل|اشتغلت|اشتغل|اشتغلتش)|ما?(?:شتغلتش|اشتغلتش|بشتغلش))(?= |$)/u;
+const cairoHours = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hourCycle: 'h23' });
+const cairoHour = (atMs: number): number => Number(cairoHours.format(atMs));
 
 export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean }): FunnelState {
   return {
@@ -91,6 +96,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (message && s.master) delete s.master.pendingDuties;
   const now = input.kind === 'inbound' ? input.message.atMs : input.atMs;
   const inboundId = message?.id ?? null;
+  /** The runner's turn key: a question sent by the tick's retry is delivered under it, and only a delivered card can be confirmed. */
+  const questionKey = input.kind === 'retry_due' ? `retry_${input.retryId}` : inboundId;
   const consumedFileIds = new Set<string>();
   /** The card or the offer that follows this message is already in the queue: say nothing more. */
   let cardOnItsWay = false;
@@ -102,7 +109,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function finish(): StepResult {
     result.replies.forEach((r, index) => {
       if (r.kind !== 'text') return;
-      const question = { atMs: now, inboundId, index };
+      const question = { atMs: now, inboundId: questionKey, index };
       const resent = (delivered: QuestionDispatch | null | undefined) => resentQuestion(question, delivered);
       const i = s.master?.interview;
       if (input.kind !== 'master_reminder' && i?.current && i.prompt && r.text.endsWith(i.prompt)) {
@@ -190,7 +197,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!s.profile) return;
     const { gender, militaryStatus, nationality } = s.profile;
     s.profileDemographics = { gender, militaryStatus, nationality, confirmed: false };
-    s.cardQuestion = { atMs: now, inboundId, index: result.replies.length };
+    s.cardQuestion = { atMs: now, inboundId: questionKey, index: result.replies.length };
     reply(prefix + cardTextAr(s.profile, s.editRounds > 0));
   }
   const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean | string[]>): void => {
@@ -261,6 +268,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const answer = await service('answerQuestion', () => services.answerQuestion!({ question: text.trim(), step, customer, returning: s.paid !== null,
       vacancyIds: step === 'offer' ? s.preview?.vacancyIds ?? [] : [], track, history: (s.salesTalk ?? []).map(({ q, a }) => ({ q, a })) }, { pool, dataClass }), null);
     if (!answer) return false;
+    if (answer.kind === 'down') {
+      // Nobody can read the question now. «ممكن تكتبها بطريقة تانية؟» would blame their wording, so they get what the service is and a way to a person.
+      s.aiAnswers = used;
+      if (step !== 'offer') return false;
+      s.unknownCount = 0; reply(copy.howItWorksAr(await offerTerms()) + '\n\n' + copy.ASK_A_PERSON); s.awaiting = 'pitch'; return true;
+    }
     event('ai_answered', { kind: answer.kind, step });
     // Before the offer there is nothing to buy or to thank for yet: those keep the stage's own next question.
     if (step !== 'offer' && !['answer', 'goodbye'].includes(answer.kind)) return false;
@@ -576,15 +589,19 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     event('extraction_failed', { error }); await handoff('extraction_failed');
   }
   /** Owner 5-أ: a subscriber's build/read outage is retried by the gateway tick (outage-retry.ts), with ONE waiting
-   * message per build. 'none' = not an outage or not entitled (old path); 'exhausted' = 3 retries failed (hand off). */
+   * message per build. 'none' = not an outage, or a build before the subscription; 'exhausted' = every retry failed (hand off).
+   * Before the subscription only the reading of a CV is retried, over a day (leadRetryMinutes). */
   function outageRetry(kind: 'master' | 'extraction', error: string, replacement = false): 'retry' | 'exhausted' | 'none' {
-    if (!entitled() || !['unavailable', 'budget_exhausted', 'no_provider', 'timeout'].includes(error)) { clearRetry(kind); return 'none'; }
-    const attempt = s.outageRetry?.kind === kind ? s.outageRetry.attempt + 1 : 1;
-    if (attempt > FUNNEL_LIMITS.outageRetries) { s.outageRetry = null; return 'exhausted'; }
-    s.outageRetry = { kind, attempt, dueAtMs: now + FUNNEL_LIMITS.outageRetryDelayMs, ...(replacement ? { replacement: true } : {}) };
+    const lead = !entitled();
+    if (lead && (kind === 'master' || s.synthetic) || !['unavailable', 'budget_exhausted', 'no_provider', 'timeout'].includes(error)) { clearRetry(kind); return 'none'; }
+    const last = s.outageRetry?.kind === kind ? s.outageRetry.attempt : 0;
+    // What the customer writes while waiting is one more try, not one of the day's scheduled ones.
+    const attempt = lead && last && input.kind === 'inbound' ? last : last + 1;
+    if (attempt > (lead ? FUNNEL_LIMITS.leadRetryMinutes.length : FUNNEL_LIMITS.outageRetries)) { s.outageRetry = null; return 'exhausted'; }
+    s.outageRetry = { kind, attempt, dueAtMs: now + (lead ? FUNNEL_LIMITS.leadRetryMinutes[attempt - 1] * 60_000 : FUNNEL_LIMITS.outageRetryDelayMs), ...(replacement ? { replacement: true } : {}) };
     event('outage_retry_scheduled', { kind, attempt });
     // Silent on the tick's own retries; a customer who writes meanwhile is still answered.
-    if (attempt === 1 || input.kind === 'inbound') reply(kind === 'master' ? copy.MASTER_PREPARING : copy.CV_READING);
+    if (attempt === 1 && input.kind !== 'retry_due' || input.kind === 'inbound') reply(kind === 'master' ? copy.MASTER_PREPARING : lead ? copy.CV_WAITING : copy.CV_READING);
     return 'retry';
   }
   function clearRetry(kind: 'master' | 'extraction'): void { if (s.outageRetry?.kind === kind) s.outageRetry = null; }
@@ -594,6 +611,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const claim = await service('claimExtraction', () => services.claimExtraction({ replacement }), null);
     if (!claim) { await extractionFailed('unavailable'); return false; }
     if (!claim.ok) {
+      clearRetry('extraction'); // A refusal is final: the same retry would come due on every tick.
       if (claim.reason === 'used') await usedPreview();
       else if (s.profile) {
         purgePending(); showCard(copy.ATTEMPTS_USED + '\n'); go('card');
@@ -654,11 +672,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // and retrying timeouts kept a customer waiting ~4 min before «فيه ضغط» (production test, 2026-11-22).
     if (!r.ok && r.error === 'invalid_output') {
       const retry = entitled() ? { ok: true as const } : await service('claimExtraction', () => services.claimExtraction({ replacement: false }), null);
-      if (!retry?.ok) { await extractionFailed(r.error); return; }
+      if (!retry?.ok) { clearRetry('extraction'); await extractionFailed(r.error); return; }
       r = await service('extractCv', () => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
       if (!r.ok && outage(r.error) && !entitled()) giveBack.push(false);
     }
     for (const rep of giveBack) await service('releaseExtraction', () => services.releaseExtraction({ replacement: rep }), undefined);
+    const fromWords = !r.ok && outage(r.error) && r.error !== 'precheck' && !entitled() && !s.synthetic ? profileFromWords(s.cvParts, s.wantedField ?? null) : null;
+    if (fromWords) { r = { ok: true, profile: fromWords }; event('card_from_words'); }
     if (!r.ok) {
       if (r.error === 'budget_exhausted' || r.error === 'no_provider' || r.error === 'unavailable') {
         const retry = outageRetry('extraction', r.error, replacement);
@@ -759,9 +779,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (cardTextAr(s.profile) === cardBefore) s.cardQuestion = resentQuestion(s.cardQuestion!, asked);
     } else {
       if (['budget_exhausted', 'no_provider', 'unavailable'].includes(r.error)) s.editRounds -= 1;
-      if (r.error === 'budget_exhausted') reply(copy.FREE_BUSY);
+      if (!entitled() && !s.synthetic && ['budget_exhausted', 'no_provider', 'unavailable'].includes(r.error)) editWithoutModel(text, saveCorrection);
+      else if (r.error === 'budget_exhausted') reply(copy.FREE_BUSY);
       else { reply(copy.EDIT_FAILED); go('editing'); }
     }
+  }
+  /** No model to read the correction: a field or a city is taken as it stands, anything else is kept for the CV, and the search goes on. */
+  function editWithoutModel(text: string, saveCorrection: () => void): void {
+    // «عندي شهادة سلامة مهنية» adds a certificate and «مش شغال محاسب» denies the work: neither part names their field. «أنا محاسب» does.
+    const work = text.split(/[.،,؛;!\n]+|(?:^|\s)و\s?(?=عند|معا|حاصل|واخد|مش|لسه)|\s(?:بس|لكن)\s|\s(?=(?:معايا|معاي|عندي|حاصل|حاصله|واخد|واخده)\s+(?:على\s+)?(?:ال)?(?:شهاد|كورس|دور|دبلوم))/u).filter((part): part is string => !!part?.trim() && !ADDS_OR_DENIES.test(normalizeLoose(part))).join(' ');
+    const { place } = searchChoices(text), { field } = searchChoices(work), years = yearsOfWork(text);
+    const works = /(?:^| )(?:انا|شغال\S?|بشتغل|اشتغلت|مجالي|شغلي|وظيفتي)(?= |$)/u.test(normalizeLoose(work));
+    const roleIds = !field ? [] : works ? namedRoles(field) : chosenRoles(field);
+    saveCorrection();
+    if (!s.profile || !place && !roleIds.length && years === null) { reply(copy.EDIT_NOTED); go('card'); return; }
+    s.profile = { ...s.profile, ...(roleIds.length ? { track: field!.track, roleIds, summaryAr: ROLE_LABEL_AR[roleIds[0]] } : {}), ...(years !== null ? { years } : {}),
+      ...(place ? { cityText: null, governorate: place.governorate, metro: place.metro } : {}) };
+    s.profileConfirmedAtMs = null; showCard(); go('card'); event('card_edited');
   }
   async function confirmCard(): Promise<void> {
     if (!s.profile) return;
@@ -1442,9 +1476,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (input.kind === 'retry_due') {
     const due = s.outageRetry;
     if (!due || now < due.dueAtMs) return finish();
-    const runnable = s.owner === 'sanad' && entitled() && !!s.consent && s.stage !== 'stopped' && s.stage !== 'erased'
+    // «امسح بياناتي» or «وقف» is saved and waits for its own turn: nothing of theirs goes to a model before it.
+    if (input.blocked) { s.outageRetry = null; return finish(); }
+    const runnable = s.owner === 'sanad' && (entitled() || due.kind === 'extraction') && !!s.consent && s.stage !== 'stopped' && s.stage !== 'erased'
       && (due.kind === 'master' ? s.stage === 'cv_review' && !!s.master : s.stage === 'collecting' && s.cvParts.length > 0);
     if (!runnable) { s.outageRetry = null; return finish(); }
+    // A lead's card may wait for the morning; nobody is woken for it.
+    if (!entitled() && cairoHour(now) < 8) { due.dueAtMs = now + 30 * 60_000; return finish(); }
     // Audit #12: the review PDF was lost before sending (gateway dispatch). Re-render and resend up to twice; a third
     // loss goes to the team instead of «النسخة الجديدة في الطريق» forever.
     const lost = due.kind === 'master' ? s.master?.deliveryLost : undefined;

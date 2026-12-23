@@ -190,6 +190,10 @@ export function talentReferralAr(offer?: 'cv' | 'linkedin'): string {
   return [NO_TRACK, TALENT_LINK, TALENT_REQUESTS].join('\n') + (extra ? '\n\n' + extra : '');
 }
 export const pickFieldAr = (): string => `${PICK_FIELD}\n\nولو مش مناسبين، سجّل مجانًا في شبكة مواهب CVeeez:\n${TALENT_LINK}\nولو عايز CV احترافي من خبرتك، اكتب «CV».`;
+/** While no model answers (sales-answer.ts, 'down'). */
+export const ASK_A_PERSON = 'ولو سؤالك عن حاجة تانية، اكتب «عايز أكلم موظف» وزميلي يرد عليك.';
+/** Sanad comes back by itself (outage-retry.ts): nobody has to guess when to send «1» again. */
+export const CV_WAITING = 'وصلني اللي كتبته ✅ فيه ضغط على الخدمة دلوقتي، وأول ما أقراه هبعتلك النتيجة هنا. مش محتاج تبعته تاني 🙏';
 export const FREE_BUSY = 'فيه ضغط دلوقتي 🙏 ابعت 1 بعد شوية عشان أجرّب تاني.';
 export const ATTEMPTS_USED = 'الفحص المجاني متاح لملف واحد بس.';
 export const CARD_REASK = 'البيانات صح؟ ابعت 1 للتأكيد أو 2 للتعديل.';
