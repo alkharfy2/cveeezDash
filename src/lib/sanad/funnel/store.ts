@@ -171,7 +171,9 @@ export async function commitTurn(db: Firestore, input: {
         : offer.firstSentAtMs == null && doc.state.stage !== 'paywall' ? offer : resentQuestion(offer, shown);
     }
     const methods = doc.state.payment?.menu, asked = input.state.payment?.menu;
-    if (methods?.sentAtMs != null && asked && asked.sentAtMs == null && asked.atMs === methods.atMs && asked.inboundId === methods.inboundId && asked.index === methods.index) input.state.payment!.menu = methods;
+    if (methods && asked && asked.sentAtMs == null && !input.rotateSubject) {
+      input.state.payment!.menu = asked.atMs === methods.atMs && asked.inboundId === methods.inboundId && asked.index === methods.index ? methods : resentQuestion(asked, methods);
+    }
     const q = doc.state.onboarding?.question, next = input.state.onboarding?.question;
     if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)
       && input.state.onboarding) input.state.onboarding.question = q;

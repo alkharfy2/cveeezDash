@@ -51,9 +51,9 @@ export function isInternshipFor(title: string, seniority: string, minYears: numb
   return INTERN_TITLE_RE.test(titleWords(title)) && titleSeniority(title) !== 'senior'
     && seniority !== 'mid_3_5' && seniority !== 'senior_5_plus' && !(minYears != null && minYears >= 3);
 }
-const JUNIOR_TITLE_RE = / (?:junior|jr|entry level|fresh|fresher|fresh graduates?|graduates?|جونيور|حديث التخرج|حديثي التخرج|مبتدئ|مبتدي|مبتدئين|مبتديين) /u;
+const JUNIOR_TITLE_RE = / (?:junior|jr|entry level|fresh|fresher|fresh graduates?|جونيور|حديث التخرج|حديثي التخرج|مبتدئ|مبتدي|مبتدئين|مبتديين) /u;
 /** «Junior Store Keeper» was the first suggestion for people with 23 to 38 years, right before the offer (campaign 2026-12-22, 12 of 57 lists).
- * «Assistant» is no junior word here: executive assistants have decades behind them. */
+ * «Assistant» is no junior word here: executive assistants have decades behind them. Nor is «Graduates Only»: that asks for a degree. */
 export function isJuniorTitle(title: string, minYears: number | null | undefined): boolean {
   return JUNIOR_TITLE_RE.test(titleWords(title)) && titleSeniority(title) !== 'senior' && !(minYears != null && minYears >= 3);
 }

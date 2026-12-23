@@ -19,8 +19,9 @@ export const JOB_FIELDS_MENU = [
   '1️⃣ محاسبة', '2️⃣ مبيعات', '3️⃣ خدمة عملاء وكول سنتر', '4️⃣ سكرتارية وإدارة', '5️⃣ موارد بشرية HR',
   '6️⃣ تسويق وتصميم', '7️⃣ برمجة وIT', '8️⃣ هندسة', '9️⃣ مشتريات ومخازن',
 ].join('\n');
-const OTHER_FIELD = 'مجال تاني أو أي شغل؟ اكتبه مع مدينتك.';
-export const ASK_JOB_SEARCH = `هدوّرلك مجانًا على أقرب ٣ فرص 👌\nابعت رقم مجالك ومعاه مدينتك، زي «3 الجيزة»:\n${JOB_FIELDS_MENU}\n${OTHER_FIELD}`;
+/** Short and open on purpose. Campaign 2026-12-22, same ad: this question was answered within the hour by 87% (100 of 115), the numbered list
+ * that replaced it by 68% (235 of 346; 60% in the same hours of the day). The list still comes second, when the answer needs it. */
+export const ASK_JOB_SEARCH = 'ممكن أعرف مجال حضرتك وبتدوّر على شغل في أنهي مدينة؟ 😊\nهدوّرلك مجانًا على أقرب ٣ فرص متاحة في مصر.';
 export const LOCAL_ONLY = 'سند بيغطّي الوظايف في مصر حاليًا. لو يناسبك شغل هنا، اكتبلي المدينة اللي بتفضّلها.';
 export const FIRST_JOB = 'عادي تبدأ من غير خبرة 😊 اكتبلي مؤهلك ومدينتك وأي مهارة عندك، زي «خريج تجارة من طنطا وبعرف أستخدم Excel».';
 /** The city is already known from the search. */
@@ -213,8 +214,9 @@ export const choosePlanAr = (offer: OfferTerms): string => `تمام 👌 تبد
 export const paywallMenuAr = (offer: OfferTerms | null): string => offer
   ? `لو عندك سؤال اكتبه وهجاوبك، ولو حابب تبدأ ${startChoiceAr(offer)}` : PAYWALL_MENU;
 /** The model had no usable answer. */
+export const WRITE_AGAIN = 'معلش، ممكن تكتبها بطريقة تانية؟ 🙏 ';
 export const paywallUnclearAr = (offer: OfferTerms | null): string => offer
-  ? `معلش، ممكن تكتبها بطريقة تانية؟ 🙏 ولو حابب تبدأ ${startChoiceAr(offer)}` : PAYWALL_MENU;
+  ? `${WRITE_AGAIN}ولو حابب تبدأ ${startChoiceAr(offer)}` : PAYWALL_MENU;
 /** A free search that found nothing sells nothing. */
 export const SEARCH_ELSEWHERE = 'تحب أجرّب مدينة تانية أو مجال تاني؟ اكتبهم مع بعض، زي «مبيعات في القاهرة».';
 /** Every message a bare «1», «صح» or «تمام» answers at the offer. */

@@ -63,6 +63,13 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   // The same opening under every answer sounds like a machine; only a fear of fraud earns it.
   assert.equal(safeAnswer('حقك طبعًا، المسافة بتفرق في الشغل.', { ...input, question: 'بعيد عني' }), 'المسافة بتفرق في الشغل.');
   assert.equal(safeAnswer('حقك طبعًا، أي حد بيبيع وظيفة نصاب.', { ...input, question: 'ده نصب ولا ايه' }), 'حقك طبعًا، أي حد بيبيع وظيفة نصاب.');
+  // Codex review 5: a month at the week's price, money back in other words, and the free week with another length or threshold.
+  for (const wrong of ['تقدر تبدأ شهر كامل كتجربة بـ250 جنيه.', 'لو ملقتش شغل هتاخد فلوسك تاني.', 'فلوسك هتوصلك تاني لو مش مرتاح.', 'لو معجبكش هتاخدي المبلغ كله.',
+    'لو وصلك أقل من 7 وظايف، هنزودك شهر مجانًا.', 'لو وصلك أقل من 7 وظايف هنمدّلك أسبوعين مجانًا.', 'لو وصلك أقل من خمس وظايف هنمدّلك أسبوع مجانًا.', 'لو وصلك أقل من عشر وظايف مناسبة بنمد الأسبوع.'])
+    assert.equal(safeAnswer(wrong, input), null, wrong);
+  for (const right of ['لو وصلك أقل من سبع وظايف، هنزودك أسبوع مجانًا.', 'لو وصلك أقل من 7 وظايف مناسبة، بنمدّلك أسبوع تاني مجانًا.', 'شهر كامل بـ900 جنيه، والتجربة أسبوع بـ250 جنيه.',
+    'الشهر بـ900 جنيه والتجربة بـ250 جنيه.', 'هتاخد CV جاهز وتراجعه بنفسك قبل ما يتبعت.', 'أسبوع تجربة بـ250 جنيه أقل من سعر الشهر.'])
+    assert.equal(safeAnswer(right, input), right, right);
   // Their own age and years may be said back; a sum they offer may not. Doing it alone is free.
   assert.equal(safeAnswer('خبرتك 21 سنة هتتكتب في الـCV زي ما هي.', { ...input, question: 'وانا بعد 21 سنه اشتغل junior' }), 'خبرتك 21 سنة هتتكتب في الـCV زي ما هي.');
   assert.equal(safeAnswer('تمام، 150 مناسبة.', { ...input, question: 'خليها 150' }), null);

@@ -60,7 +60,7 @@ function fake(config: Config = {}): { services: FunnelServices; calls: { name: k
     async masterApproved() { return { hash: 'approved-master', version: 1 }; },
     async recordForward(input) { touch('recordForward', input); return config.forward ?? { ok: true, status: 'private' }; },
     async previewAvailability() { touch('previewAvailability'); return config.availability ?? 'available'; },
-    async suggestJobs(query) { touch('suggestJobs', query); return preview.items; },
+    async suggestJobs(query, who) { touch('suggestJobs', query, ...(who ? [who] : [])); return preview.items; },
     async claimExtraction(opts) { touch('claimExtraction', opts); return config.claims?.shift() ?? { ok: true }; },
     async releaseExtraction(opts) { touch('releaseExtraction', opts); },
     async transcribe(file, opts) { touch('transcribe', file, opts); return config.voice ?? { ok: true, text: 'أنا محاسب خبرة أربع سنين في القاهرة وبعرف Excel وOdoo' }; },
@@ -483,6 +483,35 @@ async function main(): Promise<void> {
     assert.equal(text(await run(at(), inbound('ده نصب؟'), shop({ kind: 'answer', text: 'حقك تتأكد.', invite: false }))), 'حقك تتأكد.'); assert.ok(text(await run(at(), inbound('ده نصب؟'), shop())).startsWith(copy.TRUST_ANSWER));
     assert.equal(text(await run(at(), inbound('عايز ابدا معاكم يعني اعمل ايه'), shop({ kind: 'subscribe', text: '' }))), copy.choosePlanAr(OFFER), 'the model heard a yes: which one is still theirs to say');
     assert.equal(text(await run(at(), inbound('كلام غريب خالص'), shop())), copy.paywallUnclearAr(OFFER));
+    // Codex review 5.
+    {
+      const spoken = (said: string) => { const g = fake({ paymentInstructions: methods, voice: { ok: true, text: said } }); g.services.offerTerms = async () => OFFER; g.services.answerQuestion = async () => null; return g; };
+      const consent = state('awaiting_cv').consent, voice = () => inbound('', 'voice', file('voice'));
+      // A command in a voice note comes before the renewal notice; an answer typed or said before the offer arrived chooses nothing.
+      const expired = await run(at({ consent, expiredAtMs: clock, expiryNoticeAtMs: null }), voice(), spoken('امسح بياناتي')); assert.equal(expired.state.stage, 'erased');
+      const early = await run(at({ consent, offerQuestion: { atMs: clock, inboundId: 'offered', index: 1 } }), voice(), spoken('صح')); assert.deepEqual(early.replies, []); assert.equal(early.state.payment, null);
+      // The lower of the two numbered lists on their screen owns «2».
+      const paying = (await run(at(), inbound('1'), shop())).state, greeted = await run(paying, inbound('السلام عليكم'), shop());
+      assert.ok(text(greeted).endsWith(copy.RECEIPT_PROMPT)); assert.equal(text(await run(greeted.state, inbound('2'), shop())), copy.METHOD_NOTED);
+      const onItsWay = await step(paying, inbound('بكام'), shop().services); assert.equal(onItsWay.state.offerQuestion?.sentAtMs, undefined);
+      const before = await run(onItsWay.state, inbound('2'), shop()); assert.equal(text(before), copy.METHOD_NOTED); assert.equal(before.state.payment?.plan, 'trial');
+      const priced = await run(paying, inbound('بكام'), shop()); assert.equal((await run(priced.state, inbound('2'), shop())).state.payment?.plan, 'month');
+      assert.equal(text(await run(paying, inbound('كلام غريب خالص'), shop())), copy.WRITE_AGAIN + copy.RECEIPT_PROMPT);
+      // The sum in the last message or under the receipt is what the staff read.
+      const claimed = await run(paying, inbound('حولت'), shop()), corrected = await run(claimed.state, inbound('حولت 900 جنيه'), shop());
+      assert.equal(corrected.handoff?.reason, 'payment'); assert.ok(corrected.handoff!.noteAr.includes('اختار: الشهر'));
+      for (const [caption, note] of [['900 جنيه', 'اختار: الشهر'], ['تم', 'اختار: أسبوع التجربة']] as const) {
+        const paid = await run(paying, inbound(caption, 'image', { fileId: 'receipt', mimeType: 'image/jpeg', bytes: 10 }), shop()); assert.ok(paid.handoff!.noteAr.includes(note), caption);
+      }
+      assert.ok(!(await run(paying, inbound('500 جنيه', 'image', { fileId: 'receipt', mimeType: 'image/jpeg', bytes: 10 }), shop())).handoff!.noteAr.includes('اختار'));
+      // A no while the methods are out ends the wait, and thanks after it is no reason to ask for a receipt.
+      const left = await run(paying, inbound('هفكر'), shop()); assert.equal(text(left), copy.ASK_REASON);
+      const bye = await run(left.state, inbound('شكرا'), shop()); assert.equal(text(bye), copy.PAYWALL_COURTESY); assert.equal(bye.state.payment?.awaitingReceipt, false);
+      // Complaints and fears that name a field or a city are not searches.
+      for (const said of ['وظايف المبيعات دي بعيدة عن القاهرة', 'الوظايف دي مش مناسبة ليا', 'شغل مبيعات في القاهرة ده نصب؟']) { const g = shop(); await run(at(), inbound(said), g); assert.equal(count(g, 'suggestJobs'), 0, said); }
+      for (const said of ['عايز شغل مبيعات مش بعيد عن القاهرة', 'شوفلي مبيعات في طنطا']) { const g = shop(); await run(at({ profileConfirmedAtMs: clock }), inbound(said), g); assert.equal(count(g, 'suggestJobs'), 1, said);
+        assert.equal((g.calls.find(c => c.name === 'suggestJobs')!.args[1] as { years: number }).years, extracted.years, 'the search knows who asks'); }
+    }
     // The words of a command inside another sentence are not the command.
     for (const said of ['السعر عالي ليه كده', 'اشترك ايه؟', 'عايز اشترك بس خايف']) { const asked = shop({ kind: 'answer', text: 'حقك تسأل، ده اللي هتستلمه.' }); assert.ok(text(await run(at(), inbound(said), asked)).startsWith('حقك تسأل'), said); assert.equal(count(asked, 'answerQuestion'), 1); }
     for (const said of ['بكام الاشتراك', 'السعر كام لو سمحت', 'طب بكام']) { const asked = shop({ kind: 'answer', text: 'لا يقال' }); assert.equal(text(await run(at(), inbound(said), asked)), copy.offerPriceAr(OFFER, true), said); }
@@ -1200,6 +1229,10 @@ async function main(): Promise<void> {
     const f = fake();
     const opening = await run(initial, inbound('بدوّر على شغل'), f);
     assert.equal(text(opening), copy.HELLO + '\n' + copy.ASK_JOB_SEARCH);
+    // The open question comes once; an answer that names neither field nor city gets the numbered list, a city gets the field list.
+    assert.ok(!copy.ASK_JOB_SEARCH.includes('1️⃣') && copy.ASK_JOB_SEARCH.length < 110);
+    for (const vague of ['شغل', 'عمري ٣٩', 'ايه وظائف المتاحة', 'خدمات']) assert.equal(text(await run(opening.state, inbound(vague), f)), copy.JOB_SEARCH_HELP, vague);
+    assert.ok(text(await run(opening.state, inbound('القاهرة'), f)).startsWith(copy.ASK_JOB_FIELD)); assert.ok(text(await run(opening.state, inbound('السلام عليكم'), f)).endsWith(copy.ASK_JOB_SEARCH));
     assert.deepEqual(opening.events.map(e => e.name), ['started', 'routed_job']);
     assert.equal(opening.state.processingNotice, undefined);
     const field = await run(opening.state, inbound('محاسب'), f);

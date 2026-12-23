@@ -246,6 +246,11 @@ const complaints = list('انتو نصابين · الخدمه وحشه · ان�
 const trust = list('انتو مين · انتوا مين · انتم مين · مين انتو · مين انتوا · مين انتم · ده نصب · دا نصب · دي نصبه · نصب ولا · نصابين'
   + ' · حراميه · ده حقيقي · دا حقيقي · انتو حقيقيين · موثوق · موثوقين · مضمون · مضمونين · ازاي اثق · اثق فيكم · هتنصبوا · هتنصب · نصب عليا · شركه حقيقيه · شركه بجد · scam · fake');
 export const trustQuestion = (text: string): boolean => text.trim().length < 120 && !looksLikeJobPost(text) && phrase(text, trust);
+/** «الوظايف دي بعيدة», «مش عاجبني»: about the jobs they saw. «عايز شغل مش بعيد» asks for others. */
+export const jobsComplaint = (text: string): boolean => {
+  const value = ` ${normalizeLoose(text)} `;
+  return /(?<!(?:مش|يكون|تكون|ميكونش|متكونش|غير) )(?<=\s\S{0,2})بعيد|مش (?:مناسب|عاجب|حلو|كويس|نافع)|وحش|زفت/u.test(value) && !/ (?:عايز|عاوز|محتاج|نفسي|ابحث|دور|شوف|هات)\S* /u.test(value);
+};
 export const complaintRequest = (text: string): boolean => text.trim().length < 160 && phrase(text, complaints);
 
 const paidClaims = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · انا دفعت · انا حولت · تم التحويل');

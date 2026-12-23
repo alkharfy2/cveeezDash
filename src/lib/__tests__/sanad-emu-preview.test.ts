@@ -237,6 +237,11 @@ async function main() {
     const greaterCairo = { governorate: 'cairo', metro: 'greater_cairo' } as const;
     assert.equal((await suggestJobs(db, 'nobody', NOW, { field: { track: 'accounting', roleId: 'acc_chief' }, place: greaterCairo })).length, 3);
     assert.equal((await suggestJobs(db, 'nobody', NOW, { field: { track: 'engineering', roleId: 'eng_civil' }, place: greaterCairo })).length, 0);
+    // Campaign 2026-12-22: «Junior» led the list for people with decades of work. Last from five years, gone from eight, also when they search again after the card.
+    await db.doc(`${COL.vacancies}/vacancy_1`).update({ title: 'Junior Cost Accountant', earliestMs: NOW - 30_000 });
+    const search5 = async (years: number | null) => (await suggestJobs(db, 'nobody', NOW, { field: { track: 'accounting', roleId: 'acc_chief' }, place: greaterCairo }, years === null ? null : { ...profile, years })).map(i => i.titleAr.includes('Junior'));
+    assert.deepEqual([await search5(null), await search5(6), await search5(12)], [[true, false, false], [false, false, true], [false, false]]);
+    assert.equal((await buildFreePreview(deps, { ...profile, years: 6, skills: ['excel', 'lang_english'] })).items.at(-1)?.vacancyId, 'vacancy_1');
     await clearVacancies();
 
     const description = 'ن'.repeat(12_001);

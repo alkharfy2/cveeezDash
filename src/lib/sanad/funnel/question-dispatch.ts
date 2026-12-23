@@ -12,8 +12,8 @@ export const noticeCovers = (delivered: string | null | undefined, asked: string
 
 /** A question sent again keeps when its first copy was delivered, so a reply after that copy still answers it. */
 export function resentQuestion<Q extends QuestionDispatch>(question: Q, delivered: QuestionDispatch | null | undefined): Q {
-  const first = delivered?.firstSentAtMs ?? delivered?.sentAtMs;
-  return first == null ? question : { ...question, firstSentAtMs: Math.min(question.firstSentAtMs ?? question.sentAtMs ?? first, first),
+  const first = delivered?.firstSentAtMs ?? delivered?.sentAtMs, last = Math.max(...[question.lastSentAtMs, delivered?.lastSentAtMs, delivered?.sentAtMs, first].map(t => t ?? 0));
+  return first == null ? question : { ...question, lastSentAtMs: last, firstSentAtMs: Math.min(question.firstSentAtMs ?? question.sentAtMs ?? first, first),
     priorRefs: [...new Set([...(question.priorRefs ?? []), ...(delivered?.priorRefs ?? []), ...(delivered?.messageRef ? [delivered.messageRef] : [])])].slice(-5) };
 }
 
@@ -33,6 +33,12 @@ export function questionReplyIsCurrent(question: QuestionDispatch | null | undef
   return since != null && message.atMs > since
     && (!message.quotedRef || message.quotedRef === question?.messageRef || message.quotedRef === question?.reminderRef
       || (question?.priorRefs ?? []).includes(message.quotedRef));
+}
+
+/** When the newest copy they had seen before `atMs` arrived. */
+export function lastSeenAt(question: QuestionDispatch | null | undefined, atMs: number): number | null {
+  const seen = [question?.sentAtMs, question?.lastSentAtMs, question?.firstSentAtMs].filter((t): t is number => t != null && t < atMs);
+  return seen.length ? Math.max(...seen) : null;
 }
 
 type DispatchPatch = Partial<Record<'state.processingNotice' | 'state.cardQuestion' | 'state.onboarding.question'

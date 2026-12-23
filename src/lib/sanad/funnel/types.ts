@@ -256,6 +256,8 @@ export interface QuestionDispatch {
   atMs: number; inboundId: string | null; index?: number; sentAtMs?: number; messageRef?: string;
   /** A re-sent notice keeps when the first one was delivered and the refs of the earlier sends (campaign 2026-12-21). */
   firstSentAtMs?: number; priorRefs?: string[];
+  /** When its newest delivered copy arrived, kept while the next copy is on its way: which of two numbered lists is the lower one. */
+  lastSentAtMs?: number;
 }
 
 export interface OnboardingState {
@@ -519,7 +521,7 @@ export interface FunnelServices {
     returning: boolean },
     opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<SalesAnswer | null>;
   /** Public listings only. Never calls a provider or consumes the CV preview. */
-  suggestJobs?(query: JobSearch): Promise<JobSuggestion[]>;
+  suggestJobs?(query: JobSearch, who?: SanadMatchProfile | null): Promise<JobSuggestion[]>;
   buildMasterDraft?(opts: { dataClass: 'customer' | 'public'; source?: CvPart[]; years?: number | null }): Promise<MasterDraftOutcome>;
   readMasterDraft?(): Promise<MasterDraftOutcome>;
   correctMasterDraft?(opts: { text: string; answer: string; gap: MasterGap; inboundId: string;

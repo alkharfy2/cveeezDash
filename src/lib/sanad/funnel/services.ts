@@ -154,7 +154,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     extractCv: async (parts, { pool, dataClass }) => extractCvFacts({ providers: providersFor(pool, await freeLimits(pool)), readFile, env, nowMs: ctx.nowMs }, parts, { dataClass }),
     applyCorrection: async (profile, correction, { pool, dataClass }) =>
       applyCvCorrection({ providers: providersFor(pool, await freeLimits(pool)), readFile, env, nowMs: ctx.nowMs }, profile, correction, { dataClass }),
-    suggestJobs: query => suggestJobs(db, convId, nowMs, query),
+    suggestJobs: (query, who) => suggestJobs(db, convId, nowMs, query, who),
     async answerQuestion({ question, step, customer, vacancyIds, track, returning, history }, { pool, dataClass }) {
       const [config, jobs] = await Promise.all([readPlans(), shownJobs(db, convId, vacancyIds)]);
       const offer = returning ? null : offerTerms(config, track), renewal = /تجديد|عميل سابق/u;
