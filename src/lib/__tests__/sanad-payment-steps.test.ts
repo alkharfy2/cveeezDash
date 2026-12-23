@@ -361,7 +361,7 @@ async function legacy(): Promise<void> {
 
 // ───────────────────────── the same words with the old text and with the new steps
 /** Rules 8–10: whatever is no digit, name or plan is answered as after the old text, except for the closing line while no account went out. */
-const NOBODY = 'محدش رد عليا';
+const NOBODY = 'محدش رد عليا', NO_WALLET = 'معنديش فودافون كاش';
 class Twin {
   /** null = they said they paid while the list was out: the specification does not say which closing line follows. */
   choosing: boolean | null = true;
@@ -376,9 +376,11 @@ class Twin {
   }
   async say(said: string, o: Say = {}): Promise<this> {
     if (this.over) return this;
-    const { now, before } = this, waiting = now.payment?.awaitingReceipt; await now.say(said, o);
+    const { now, before } = this, waiting = now.payment?.awaitingReceipt && now.state.owner !== 'human'; await now.say(said, o);
     // The one deliberate difference: before any account a photo of the transfer is not asked for.
     if (this.choosing && waiting && said === NOBODY) { now.is(`${copy.NOBODY_ANSWERED}\n${PICK}`, `«${said}» before any account`).eq(now.last.handoff, null, 'no hand-off'); this.over = true; return this; }
+    // The second one: with a single account on their screen, «معنديش فودافون كاش» needs the list, not «send the receipt».
+    if (this.choosing === false && waiting && said === NO_WALLET) { now.is(menu(now.payment?.plan ?? null, this.methods), `«${said}» after an account`).eq(now.last.handoff, null, 'no hand-off'); this.over = true; return this; }
     await before.say(said, o);
     const plan: Plan = before.payment?.plan ?? null; let again = false;
     const expected = before.texts.map(text => { if (!text.includes(OLD_TAIL)) return text; again = true; return menu(plan, this.methods); });
@@ -496,6 +498,22 @@ async function rules(): Promise<void> {
   });
   await scenario('10 talk', 'stop, back, then the digit', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say('وقف'); c.is(copy.STOPPED); await c.say('كمل'); c.is(`${copy.BACK_AFTER_STOP}\n\n${PICK}`); await c.say('2'); c.details(I, 'trial'); });
   await scenario('10 talk', 'stop at the menu, then the receipt', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say('وقف'); await c.say('', { kind: 'image' }); c.handoff('payment', copy.PAYMENT_RECEIVED); });
+  // The independent review of 2026-12-23: a sum, a period or an account that was not the one they asked for.
+  const review = async (name: string, says: string[], check: (c: Chat) => void) => scenario('review', name, async () => { const c = await Chat.atOffer(shopOf(FOUR)); for (const said of says) await c.say(said); check(c); });
+  for (const [says, method, plan] of [
+    [['1', 'هدفع شهر فودافون كاش'], V, 'month'], [['1', 'هحول 900 فودافون كاش'], V, 'month'], [['2', 'هدفع اسبوع فودافون كاش'], V, 'trial'], [['1', '1', 'هحول 900 انستا'], I, 'month'],
+    [['1', 'شهر فودافون كاش'], V, 'month'], [['شهر فودافون كاش'], V, 'month'], [['1', '1', 'هفكر', '2'], I, 'trial'], [['1', 'هفكر', '2'], I, 'trial'],
+    [['2', '1', 'الشهر'], V, 'month'], [['1', '1', '250 جنيه'], V, 'trial'], [['1', 'اتنين'], I, 'trial'], [['1', 'رقم واحد'], V, 'trial'], [['1', 'التانية'], I, 'trial'],
+  ] as const) await review(`«${says.join('» «')}» is ${method.id}, ${plan}`, [...says], c => c.details(method, plan));
+  // «I'll pay at the start of the month» is a date, never the month plan.
+  for (const when of ['هدفع اول الشهر', 'هحول اخر الشهر ان شاء الله', 'هدفع بعد اسبوع', 'هدفع الشهر الجاي']) {
+    await review(`«${when}» at the menu keeps the week`, ['1', when, '1'], c => c.details(V, 'trial'));
+    await review(`«${when}» after an account keeps the week`, ['1', '1', when, '2'], c => c.details(I, 'trial'));
+  }
+  for (const other of ['في طريقة تانية؟', 'عايز طريقة دفع تانية', 'طرق الدفع ايه', 'معنديش فودافون']) await review(`«${other}» after an account is the list`, ['1', '1', other], c => c.menu('trial'));
+  await review('a number that leads nowhere reaches a person', ['1', '7', '7', '7'], c => c.handoff('payment'));
+  await scenario('review', 'the methods change after an account was sent', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say('1'); c.use({ methods: [I, V] }); await c.say('2'); c.is(menu('trial', [I, V])); });
+  await scenario('review', 'a photo after «هفكر» is the transfer', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say('1'); await c.say('هفكر'); await c.say('', { kind: 'image' }); c.handoff('payment', copy.PAYMENT_RECEIVED); });
   await scenario('10 talk', '«nobody answered» at the menu: still no account', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say(NOBODY); c.is(`${copy.NOBODY_ANSWERED}\n${PICK}`).eq(c.payment?.choosing, true, 'still choosing'); await c.say('تمام'); c.is(PICK); await c.say('2'); c.details(I, 'trial'); await c.say(NOBODY); c.is(copy.PAYMENT_SCREENSHOT); });
   await scenario('5', 'no month on sale', async () => { const c = await Chat.atOffer(shopOf(FOUR, { offer: { ...OFFER, month: null } as OfferTerms })); await c.say('اشترك'); c.menu(null); await c.say('1'); c.is(copy.paymentDetailsAr(V, '250 جنيه')); });
   await scenario('6', 'a promise with a method at the offer', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('هحول انستا باي وابعتلك'); c.details(I, null); });

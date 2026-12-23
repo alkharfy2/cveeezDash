@@ -1698,7 +1698,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // «بعد ما دفعت محدش رد عليا», «سددت الاشتراك من يومين»: before any offer it is still money somebody has to look for.
     if (!entitled() && s.stage !== 'paywall' && grammar.paidUs(text)) { await handoff('payment'); return true; }
     // «هشوف», then «2» for the month: the only numbers on their screen are the plans. It is no «لا», and «1» may still mean «السعر».
-    if (!entitled() && s.stage === 'paywall' && s.awaiting === 'reason' && !s.payment?.awaitingReceipt && /^[^\p{L}\p{N}]*[12١٢۱۲][^\p{L}\p{N}]*$/u.test(text)) {
+    if (!entitled() && s.stage === 'paywall' && s.awaiting === 'reason' && !paying() && /^[^\p{L}\p{N}]*[12١٢۱۲][^\p{L}\p{N}]*$/u.test(text)) {
       const terms = await offerTerms();
       if (terms?.month) { s.unknownCount = 0; s.awaiting = 'pitch'; reply(copy.choosePlanAr(terms)); return true; }
     }
@@ -1711,19 +1711,23 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (await planPick(text)) { await requestPayment('subscribe', text); return true; }
       if (await answersOlderMessage(text)) return true;
       if (grammar.startsNow(text)) { await startNow(text); return true; }
-      if (s.awaiting !== 'reason' && !grammar.asksWhereToPay(text)) {
+      if ((s.awaiting !== 'reason' || s.payment?.choosing || s.payment?.method) && !grammar.asksWhereToPay(text)) {
         const pick = grammar.pickedMethod(text);
         // The name says it all, even before the list; a digit needs the list on their screen.
-        if (pick !== null && (typeof pick === 'string' ? s.payment?.awaitingReceipt || await waysToPay() : s.payment?.awaitingReceipt && methodsOnScreen()) && await sendMethod(pick)) return true;
+        if (pick !== null && (typeof pick === 'string' ? s.payment?.awaitingReceipt || await waysToPay() : paying() && methodsOnScreen()) && await sendMethod(pick, text)) return true;
+        // The list is still on its way and no other numbered one is on their screen: «2» is no goodbye.
+        if (typeof pick === 'number' && s.payment?.choosing && !message?.quotedRef && !methodsOnScreen()) { await listMethods(); return true; }
       }
       // The payment methods are a numbered list too: «2» there is Vodafone Cash, not a no.
       if (s.payment?.awaitingReceipt && s.awaiting !== 'reason' && methodsOnScreen() && grammar.paymentMethodPick(text) && !grammar.asksWhereToPay(text)) { s.unknownCount = 0; reply(copy.METHOD_NOTED); return true; }
       if (s.payment?.awaitingReceipt && grammar.promisesPayment(text)) {
-        const named = grammar.namedMethod(text);
-        if (named && named !== s.payment.method && await sendMethod(named)) return true;
+        const said = await planSaid(text), changed = said !== null && said !== s.payment.plan, named = grammar.namedMethod(text) ?? (changed ? s.payment.method : undefined);
+        if (named && (changed || named !== s.payment.method) && await sendMethod(named, text)) return true;
+        if (changed) { await requestPayment('payment', text); return true; }
         s.unknownCount = 0; s.awaiting = null; reply(payNext()); return true;
       }
       if (grammar.asksWhereToPay(text)) { await requestPayment('payment', text); return true; }
+      if (s.payment?.awaitingReceipt && s.payment.method && grammar.wantsOtherMethod(text) && await waysToPay()) { await listMethods(); return true; }
     }
     if (!entitled() && s.stage === 'paywall' && grammar.budgetObjection(text)) {
       // The first time they hear what the smallest offer buys; the second time a person looks at the price.
@@ -1762,20 +1766,27 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     return text ? { text } : null;
   }
   /** The account behind their choice. False: it answers the older text, which has every account in it. */
-  async function sendMethod(pick: number | PaymentMethodId): Promise<boolean> {
-    const ways = await waysToPay(), plan = s.payment?.plan ?? null;
+  async function sendMethod(pick: number | PaymentMethodId, text = ''): Promise<boolean> {
+    const ways = await waysToPay(), plan = await planSaid(text) ?? s.payment?.plan ?? null;
     if (ways) {
       const terms = await offerTerms();
       // The number counts only in the list they have: the owner may have changed the order since, and the older text had another one.
       const listed = s.payment?.menu?.version === methodsVersion(copy.paymentMenuAr(terms, plan, ways.priceAr, ways.methods));
       const method = typeof pick === 'string' ? ways.methods.find(({ id }) => id === pick) : listed ? ways.methods[pick - 1] : undefined;
       if (method) { s.unknownCount = 0; showMethods(accountOf(method, terms, plan), plan); return true; }
-      if (typeof pick === 'number' && !listed && !s.payment?.choosing) return false;
-    } else if (!s.payment?.choosing) return false;
-    const terms = await offerTerms(), offer = await paymentOffer(terms && copy.paymentHeadlineAr(terms, plan), plan);
-    if (offer) { s.unknownCount = 0; showMethods(offer, plan); } else await handoff('payment');
+      if (typeof pick === 'number' && !listed && !s.payment?.choosing && !s.payment?.method) return false;
+    } else if (!s.payment?.choosing && !s.payment?.method) return false;
+    // The same number or name that leads nowhere, for the third time: a person.
+    const misses = s.unknownCount + 1;
+    if (misses > 2) await handoff('payment'); else { await listMethods(plan); s.unknownCount = misses; }
     return true;
   }
+  async function listMethods(plan = s.payment?.plan ?? null): Promise<void> {
+    const terms = await offerTerms(), offer = await paymentOffer(terms && copy.paymentHeadlineAr(terms, plan), plan);
+    if (offer) showMethods(offer, plan); else await handoff('payment');
+  }
+  /** The period named inside a longer message about paying. */
+  async function planSaid(text: string): Promise<'trial' | 'month' | null> { const o = text ? await offerTerms() : null; return o && grammar.planNamed(text, { trial: o.trial.priceEgp, month: o.month?.priceEgp ?? null }); }
   /** The week and the month, for a customer who never subscribed. */
   async function offerTerms(): Promise<OfferTerms | null> {
     if (s.paid) return null;
@@ -1792,16 +1803,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const offerOnScreen = (): boolean => !!message && questionReplyIsCurrent(s.offerQuestion, message);
   /** The payment methods arrived. A state saved before they were tracked has no `menu` and counts as arrived. */
   const methodsOnScreen = (): boolean => !!message && questionReplyIsCurrent(s.payment?.menu, message, true);
+  /** The list or an account is out. «هفكر» ends the wait for the receipt, not what is on their screen. */
+  const paying = (): boolean => !!(s.payment?.awaitingReceipt || s.payment?.choosing || s.payment?.method);
   /** The last numbered list they can see is the offer, or they swiped on it. A newer copy still on its way does not count yet. */
   const offerIsNumbered = (): boolean => {
     if (!offerOnScreen() || s.offerQuestion?.version !== 'choice' || s.awaiting === 'reason') return false;
-    if (message?.quotedRef || !s.payment?.awaitingReceipt || !methodsOnScreen()) return true;
-    const methods = lastSeenAt(s.payment.menu, now);
+    if (message?.quotedRef || !paying() || !methodsOnScreen()) return true;
+    const methods = lastSeenAt(s.payment?.menu, now);
     return methods === null ? s.awaiting === 'pitch' : (lastSeenAt(s.offerQuestion, now) ?? 0) > methods;
   };
   /** «2» swiped on the profile card («2️⃣ عدّل») is no month: ask which one. */
   async function answersOlderMessage(text: string): Promise<boolean> {
-    if (!message?.quotedRef || !/^[^\p{L}\p{N}]*[12١٢۱۲][^\p{L}\p{N}]*$/u.test(text) || offerOnScreen() || s.payment?.awaitingReceipt && methodsOnScreen()) return false;
+    if (!message?.quotedRef || !/^[^\p{L}\p{N}]*[12١٢۱۲][^\p{L}\p{N}]*$/u.test(text) || offerOnScreen() || paying() && methodsOnScreen()) return false;
     const terms = await offerTerms();
     if (!terms?.month) return false;
     s.unknownCount = 0; s.awaiting = 'pitch'; reply(copy.choosePlanAr(terms)); return true;
@@ -1830,7 +1843,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function showMethods({ text, choosing, method }: PaymentText, plan = s.payment?.plan ?? null): void {
     s.payment = { awaitingReceipt: true, screenshotAsked: s.payment?.screenshotAsked ?? false, ...(plan ? { plan } : {}), ...(s.payment?.menu ? { menu: s.payment.menu } : {}),
       // One account is no numbered list: with none before it, «2» still means the month.
-      ...(choosing ? { choosing } : {}), ...(method ? { method, menu: s.payment?.menu ?? null } : {}) };
+      ...(choosing ? { choosing } : {}), ...(method ? { method, ...(s.payment ? {} : { menu: null }) } : {}) };
     go('paywall'); s.awaiting = null; reply(text);
     if (method) event('payment_method_sent', { method }); else methodsText = text;
   }
@@ -1845,20 +1858,21 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const terms = await offerTerms(), sent = terms && claimed ? grammar.claimedAmount(text) : null;
     // «حوّلت 900» says more than the «1» before it. An amount that is neither price leaves the plan open for the staff.
     const plan = sent !== null && terms ? sent === terms.trial.priceEgp ? 'trial' as const : sent === terms.month?.priceEgp ? 'month' as const : null
-      : await planPick(text) ?? s.payment?.plan ?? null;
+      : await planPick(text) ?? (claimed ? null : await planSaid(text)) ?? s.payment?.plan ?? null;
     const offer = await paymentOffer(terms && copy.paymentHeadlineAr(terms, plan), plan);
     if (!offer) { await handoff(reason); return; }
     const menu = s.payment?.menu ? { menu: s.payment.menu } : {};
     if (claimed) {
       // Said twice, or nothing to show for it: a person looks for the transfer.
       const asked = s.payment?.screenshotAsked || grammar.noReceipt(text);
-      s.payment = { awaitingReceipt: true, screenshotAsked: true, ...(plan ? { plan } : {}), ...menu, ...(s.payment?.method ? { method: s.payment.method } : {}) };
+      const method = grammar.namedMethod(text) ?? s.payment?.method;
+      s.payment = { awaitingReceipt: true, screenshotAsked: true, ...(plan ? { plan } : {}), ...menu, ...(method ? { method } : {}) };
       // The staff note reads the plan: it must carry the sum of this message, not the choice before it.
       if (asked) { await handoff('payment'); return; }
       go('paywall'); s.awaiting = null; reply(again ? copy.RECEIPT_AGAIN : copy.PAYMENT_SCREENSHOT); return;
     }
     // They named one («هدفع فودافون كاش»), or changed only the period after they had an account: that account, no list.
-    const id = grammar.paysBy(text) ?? (plan !== (s.payment?.plan ?? null) ? s.payment?.method : undefined), ways = id && await waysToPay();
+    const id = grammar.paysBy(text) ?? (plan !== (s.payment?.plan ?? null) || await planPick(text) ? s.payment?.method : undefined), ways = id && await waysToPay();
     const method = ways ? ways.methods.find(one => one.id === id) : undefined;
     showMethods(method ? accountOf(method, terms, plan) : offer, plan);
     if (reason === 'subscribe') event('subscribe_requested');
@@ -2389,7 +2403,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (['pdf', 'image', 'file'].includes(m.kind) || m.kind === 'voice' && (entitled() || !s.consent)) {
         s.awaiting = null;
         // A CV or a job ad from somebody who has no payment details yet is no transfer (campaign 2026-12-23).
-        const isReceipt = s.payment?.awaitingReceipt || grammar.paidUs(m.text, true) || grammar.namesReceipt(m.text) || await captionIsPrice(m.text);
+        // «هفكر» after the account went out ends the waiting, but a photo that follows is still most likely the transfer.
+        const isReceipt = s.payment?.awaitingReceipt || s.payment?.method || grammar.paidUs(m.text, true) || grammar.namesReceipt(m.text) || await captionIsPrice(m.text);
         if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && !isReceipt) {
           s.unknownCount = 0; remember(m.text.trim() || 'ملف', copy.OFFER_FILE_ASK, true);
           reply(copy.OFFER_FILE_ASK + '\n' + await nextStep()); break;
