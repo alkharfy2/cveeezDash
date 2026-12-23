@@ -53,6 +53,8 @@ export const FUNNEL_LIMITS = {
   maxHeldTextChars: 4_000,
   /** Owner 5-أ: an outage while building a subscriber's CV is retried every 2 minutes, 3 times, before a hand-off. */
   outageRetryDelayMs: 120_000,
+  /** Before a subscription the wait may be hours (2026-12-23: the prepaid AI balance ran out mid-campaign), so the tries spread over a day. */
+  leadRetryMinutes: [5, 10, 15, 30, 30, 60, 60, 60, 120, 120, 120, 240, 240, 240] as readonly number[],
   outageRetries: 3,
   /** Audit #12: a master review PDF lost before sending is re-rendered and resent this many times. */
   masterDeliveryResends: 2,
@@ -417,7 +419,7 @@ export type FunnelInput =
 
 export const FUNNEL_EVENT_NAMES = [
   'started', 'ad_lead', 'routing_asked', 'routed_job', 'routed_cv', 'consent_asked', 'consent_granted',
-  'consent_refused', 'cv_received', 'extraction_failed', 'card_shown', 'card_edited', 'card_confirmed',
+  'consent_refused', 'cv_received', 'extraction_failed', 'card_from_words', 'card_shown', 'card_edited', 'card_confirmed',
   'preview_shown', 'preview_none', 'preview_used_before', 'pitch_sent', 'subscribe_requested', 'handoff',
   'returned_to_sanad', 'activated', 'renewed', 'expired', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
   'erased', 'stopped', 'forward_received', 'transferred',

@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
+import { alertNoCredit } from '../sanad/ops/budget-alerts';
 import { alertOps, opsAlertId, safeOpsText, type OpsAlert, type OpsAlertDeps } from '../sanad/ops/alert';
 
 async function main() {
@@ -51,6 +52,17 @@ async function main() {
   assert.deepEqual(notifications.map(n => n.userId).sort(), ['resolved-admin-a', 'resolved-admin-b']);
   assert(notifications.every(n => n.isRead === false && n.createdAt instanceof Date && n.link === '/dashboard/sanad/daily'));
   await assert.doesNotReject(alertOps({ ...deps, db: { doc: () => { throw new Error('store failed'); } } as unknown as Firestore }, alert));
+  // The prepaid AI balance ran out mid-campaign (2026-12-23) and nobody was told: one alert per six hours, on every channel, naming no customer.
+  {
+    delivered.length = 0;
+    const live = { ...deps, runtime: { enabled: true, killed: false, dryRun: false } as never }, at = Date.UTC(2026, 11, 23, 8, 0);
+    for (let i = 0; i < 5; i++) await alertNoCredit(live, { provider: 'gemini-paid', nowMs: at + i * 60_000 });
+    assert.equal(delivered.filter(d => d.channel === 'wa').length, 1); assert.match(delivered.find(d => d.channel === 'wa')!.text, /رصيد/u);
+    await alertNoCredit(live, { provider: 'gemini-paid', nowMs: at + 7 * 3_600_000 });
+    assert.equal(delivered.filter(d => d.channel === 'wa').length, 2);
+    await alertNoCredit({ ...live, runtime: { enabled: true, killed: false, dryRun: true } as never }, { provider: 'other', nowMs: at });
+    assert.equal(delivered.filter(d => d.channel === 'wa').length, 2);
+  }
   console.log('✓ ops alerts: concurrent claim-once, admin bell + push + WhatsApp, independent failures, PII-free bodies/proofs');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

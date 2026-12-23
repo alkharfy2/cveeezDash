@@ -188,6 +188,23 @@ export function statedYears(text: string): number | null {
     ?? /^(?:لا )?(?:انا )?(?:عندي )?(\d{1,2}) ?(?:سنين|سنه|سنوات) (?:خبره|خبره بس)$/u.exec(t))?.[1] ?? NaN);
   return years <= 50 ? years : null;
 }
+const NEVER_WORKED = / و?(?:معنديش|ماعنديش|مفيش|مفيش عندي|من غير|بدون) (?:اي )?(?:خبره|خبرات)| و?(?:مشتغلتش|ماشتغلتش|اول مره اشتغل|اول شغل) /u;
+const YEARS_IN_WORDS: Record<string, number> = { 'ثلاث': 3, 'تلات': 3, 'ثلاثه': 3, 'تلاته': 3, 'اربع': 4, 'اربعه': 4, 'خمس': 5, 'خمسه': 5, 'ست': 6, 'سته': 6, 'سبع': 7, 'سبعه': 7,
+  'تمن': 8, 'تمان': 8, 'ثمان': 8, 'تماني': 8, 'ثماني': 8, 'تسع': 9, 'تسعه': 9, 'عشر': 10, 'عشره': 10, 'عشرين': 20 };
+const NUMBER_WORDS = new RegExp(String.raw` (${Object.keys(YEARS_IN_WORDS).join('|')})(?= (?:سنين|سنوات|سنه|عام) )`, 'gu');
+/** Years of work inside a longer text: «محاسب خبرة 4 سنين في القاهرة». An age («عندي 25 سنة») or two different numbers is null. */
+export function yearsOfWork(text: string): number | null {
+  if (/[?؟]/u.test(text)) return null;
+  const t = ` ${words(text)} `.replace(/ سنتين /gu, ' 2 سنين ').replace(NUMBER_WORDS, (_, word: string) => ` ${YEARS_IN_WORDS[word]}`);
+  if (NEVER_WORKED.test(t)) return 0;
+  // An age («عندي 25 سنه») is no experience, and years at two jobs are not added up here.
+  const said = [...t.matchAll(/ و?(\d{1,2}) ?(?:سنين|سنوات|سنه|عام)(?= )/gu)].map(m => ({ years: Number(m[1]), before: t.slice(0, m.index).split(' ').slice(-6), after: t.slice(m.index + m[0].length) }));
+  const isAge = ({ before }: typeof said[number]) => /^(?:و?عندي|و?عندى|و?سني|و?عمري|و?السن|و?سن)$/u.test(before.at(-1) ?? '');
+  const worked = said.filter(one => !isAge(one)), [only] = worked.length ? worked : said;
+  if (!only || worked.length > 1 || !worked.length && said.length > 1 || only.years > 50) return null;
+  const named = / ?(?:من )?(?:ال)?(?:خبره|شغل)(?: |$)/u.test(only.after.slice(0, 12)) || !isAge(only) && only.before.some(word => /^(?:و|ب)?(?:خبره|خبرتي|بقالي|اشتغلت|بشتغل|شغال|شغاله)$/u.test(word));
+  return named ? only.years : null;
+}
 /** «هو المتاح شغل ايه», «ايه الوظايف الموجودة»: they want to see the options. */
 export const asksWhatIsAvailable = (text: string): boolean => words(text).split(' ').length <= 12
   && / (?:ايه|اي|ايه هي|اية|ايش|هل يوجد|في) (?:ال)?(?:شغل|وظايف|وظيفه|مجالات|المجالات|متاح)| (?:المتاح|الموجود|الموجوده|المتاحه) /u.test(` ${words(text)} `);

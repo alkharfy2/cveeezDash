@@ -12,8 +12,9 @@ import { containsContact } from './scrub';
 export const SALES_ANSWER_PROMPT_VERSION = 'sales-answer-v2';
 const MAX_ANSWER_CHARS = 480;
 
-/** noted = thanks, «تمام» or a detail about themselves; staff = only a person can settle it; discount/refund = the team's decisions, worded by the code. */
-export type SalesAnswerKind = 'answer' | 'noted' | 'goodbye' | 'subscribe' | 'staff' | 'discount' | 'refund';
+/** noted = thanks, «تمام» or a detail about themselves; staff = only a person can settle it; discount/refund = the team's decisions, worded by the code;
+ * down = no provider answered at all (never the model's own choice). */
+export type SalesAnswerKind = 'answer' | 'noted' | 'goodbye' | 'subscribe' | 'staff' | 'discount' | 'refund' | 'down';
 /** `invite` = after this answer the next natural step is to choose a duration; the code adds the line. */
 export interface SalesAnswer { kind: SalesAnswerKind; text: string; invite?: boolean }
 export interface SalesQuestion {
@@ -242,7 +243,7 @@ export async function answerCustomer(deps: { providers: readonly SanadLlmProvide
       section('HISTORY', input.history.flatMap(({ q, a }) => [`customer: ${q}`, `you: ${a}`].map(line => line.replace(/\s+/gu, ' ')))),
       `<<<MESSAGE>>>\n${input.question.slice(0, 600)}\n<<<END>>>`].join('\n\n'),
   }, deps.env);
-  if (!result.value) return null;
+  if (!result.value) return ['unavailable', 'budget_exhausted', 'no_provider'].includes(result.error ?? '') ? { kind: 'down', text: '' } : null;
   const { kind, textAr, invite } = result.value;
   if (kind !== 'answer') return { kind, text: '' };
   const text = safeAnswer(textAr ?? '', input);

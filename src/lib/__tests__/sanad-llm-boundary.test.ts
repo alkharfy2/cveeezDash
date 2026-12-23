@@ -286,7 +286,7 @@ async function main() {
     assert.equal(audioCalls, audioCallsBefore, 'denied audio reservation never invokes the provider');
   }
   // Definite request rejections release reservations; server errors and timeouts remain ambiguous.
-  for (const status of [400, 401, 403, 404, 413, 429]) assert.equal(unbilledRefusal(new SanadProviderHttpError(status)), true, String(status));
+  for (const status of [400, 401, 402, 403, 404, 413, 429]) assert.equal(unbilledRefusal(new SanadProviderHttpError(status)), true, String(status));
   for (const status of [500, 502, 503, 504, 529]) assert.equal(unbilledRefusal(new SanadProviderHttpError(status)), false, String(status));
   for (const err of [new SanadProviderHttpError(408), new Error('Sanad provider timeout'), null]) assert.equal(unbilledRefusal(err), false);
   sanadLog.info('test', 'customer-data boundary, factory isolation, tariff bounds, and denial outcomes passed');
