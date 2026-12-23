@@ -76,8 +76,8 @@ const SEND_DENIED_RETURN_MS = 10 * 60_000;
 const UNTAKEN_RETURN_MS = 20 * 60_000;
 const UNTAKEN_REASONS = ['unclassified', 'extraction_failed', 'preview_failed', 'edit_rounds', 'no_track'];
 /** They asked for a CV, or how to subscribe before they had an offer, nobody took it, and they wrote again: Sanad goes on with the job search, once, and
- * the request stays open for staff (campaign Dec 22-23: six people typed «CV» as we told them and none was answered). */
-const REQUEST_REASONS = ['cv_request', 'no_cv', 'both', 'mixed', 'price_cv', 'subscribe', 'price', 'payment'];
+ * the request stays open for staff. A payment they say they made («حوّلت») stays with the staff (campaign Dec 22-23: six people typed «CV» as we told them and none was answered). */
+const REQUEST_REASONS = ['cv_request', 'no_cv', 'both', 'mixed', 'price_cv', 'subscribe', 'price'];
 const REQUEST_RETURN_MS = 60 * 60_000;
 export const isStaffRequest = (s: GatewaySanadField | undefined): boolean => s?.reason === 'handoff' && REQUEST_REASONS.includes(s.detail ?? s.handoff?.reason ?? '');
 const untakenRequest = (s: GatewaySanadField, nowMs: number, waitingSinceMs: number | null | undefined): boolean => isStaffRequest(s) && s.autoReturnedAtMs == null

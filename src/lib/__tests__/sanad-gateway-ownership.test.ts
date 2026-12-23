@@ -130,7 +130,8 @@ async function main() {
   assert.equal(systemReturnDue({ ...order, lastStaffMessageAtMs: handoffAt + 1 }, hour, true, wrote), false); assert.equal(systemReturnDue({ ...order, autoReturnedAtMs: 1 }, hour, true, wrote), false);
   for (const detail of ['human_request', 'distress', 'moderator', 'ad_lead', 'paywall_media']) assert.equal(systemReturnDue({ ...order, detail }, due, true, wrote), false, detail);
   // «عايز اشترك» before there was an offer is the same; once there is one, the money is with the staff.
-  for (const detail of ['subscribe', 'price', 'payment']) { assert.equal(systemReturnDue({ ...order, detail }, hour, true, wrote), true, detail); assert.equal(systemReturnDue({ ...order, detail, stage: 'paywall' }, due, true, wrote), false, detail); }
+  assert.equal(systemReturnDue({ ...order, detail: 'payment' }, due, true, wrote), false, 'money they say they sent stays with the staff');
+  for (const detail of ['subscribe', 'price']) { assert.equal(systemReturnDue({ ...order, detail }, hour, true, wrote), true, detail); assert.equal(systemReturnDue({ ...order, detail, stage: 'paywall' }, due, true, wrote), false, detail); }
   assert.equal(isStaffRequest(order), true); assert.equal(isStaffRequest({ ...order, detail: 'human_request' }), false); assert.equal(isStaffRequest({ ...order, reason: 'human_reply' }), false);
   for (const barrier of ['stopped', 'stopRequestedAtMs', 'stopInboundAtMs', 'erasureRequestedAtMs', 'erasureInboundAtMs'])
     assert.equal(systemReturnDue({ ...system, [barrier]: barrier === 'stopped' ? true : handoffAt }, due), false);

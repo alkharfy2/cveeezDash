@@ -1707,8 +1707,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (reason === 'subscribe' && text.trim().length < 60 && !entitled() && !s.subscribeEarly && ['job_search', 'consent', 'refused', 'awaiting_cv', 'card'].includes(s.stage)) {
       s.subscribeEarly = true; await currentStep(copy.SUBSCRIBE_FIRST); return;
     }
-    if (entitled() || s.stage !== 'paywall') { await handoff(reason); return; }
     const claimed = grammar.paymentClaim(text) || saysPaid(text), again = fileAsked();
+    // «ازاي أدفع» before there is an offer asks to subscribe; «حوّلت ٢٥٠» is money a person has to look for.
+    if (entitled() || s.stage !== 'paywall') { await handoff(entitled() || claimed ? reason : 'subscribe'); return; }
     const terms = await offerTerms(), sent = terms && claimed ? grammar.claimedAmount(text) : null;
     // «حوّلت 900» says more than the «1» before it. An amount that is neither price leaves the plan open for the staff.
     const plan = sent !== null && terms ? sent === terms.trial.priceEgp ? 'trial' as const : sent === terms.month?.priceEgp ? 'month' as const : null

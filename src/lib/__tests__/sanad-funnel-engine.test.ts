@@ -558,7 +558,7 @@ async function main(): Promise<void> {
     assert.equal((await run(sent(), inbound('الموظف كلمني وحش'), shop({ kind: 'staff', text: '' }))).handoff?.reason, 'payment');
     assert.equal((await run(at(), inbound('الموظف كلمني وحش'), shop({ kind: 'staff', text: '' }))).handoff?.reason, 'unclassified');
     // Paid already: the screenshot once, then a person. Never the payment details again, never «it arrived».
-    for (const said of ['حولت والله', 'حولت من محل', 'انا دفعت امبارح ومحدش فعل الاشتراك', 'تم', 'بعت', 'تم التحويل', 'تم الدفع يا باشا', 'بعتلك الايصال', 'حولت خلاص هتفعلوا امتى؟', 'لو سمحت انا حولت من ساعة', 'محول من امبارح', 'محدش رد', 'محدش بيرد', 'هو حضرتك محدش رد ليه',
+    for (const said of ['حولت والله', 'حولت من محل', 'انا دفعت امبارح ومحدش فعل الاشتراك', 'تم', 'بعت', 'تم التحويل', 'تم الدفع يا باشا', 'بعتلك الايصال', 'حولت خلاص هتفعلوا امتى؟', 'بعت دلوقتي الفلوس على فودافون كاش ومستني التفعيل', 'لو سمحت انا حولت من ساعة', 'محول من امبارح', 'محدش رد', 'محدش بيرد', 'هو حضرتك محدش رد ليه',
       'السلام عليكم انا حولت المبلغ امبارح بالليل من محل جنب البيت ومحدش رد عليا ولا حد فعل الاشتراك لحد دلوقتي']) {
       const f = shop({ kind: 'noted', text: '' }); let r = await run(sent(), inbound(said), f);
       assert.equal(text(r), copy.PAYMENT_SCREENSHOT, said); assert.equal(r.handoff, null, said); assert.equal(r.state.payment?.screenshotAsked, true); assert.equal(r.state.payment?.plan, 'trial', said);
@@ -1123,7 +1123,8 @@ async function main(): Promise<void> {
       if (reason === 'subscribe' && ['consent', 'awaiting_cv', 'card'].includes(stage)) {
         assert.ok(text(r).startsWith(copy.SUBSCRIBE_FIRST), stage); assert.equal(r.state.owner, 'sanad'); assert.equal(r.state.stage, stage); r = await run(r.state, inbound(entry), f);
       }
-      assert.equal(r.handoff?.reason, reason, `${stage}: ${entry}`); assert.equal(r.state.owner, 'human');
+      // Before the offer, how to pay is a wish to subscribe; only «دفعت» is money to look for (Codex review 26).
+      assert.equal(r.handoff?.reason, entry === 'ازاي ادفع' && !['onboarding', 'active', 'paywall'].includes(stage) ? 'subscribe' : reason, `${stage}: ${entry}`); assert.equal(r.state.owner, 'human');
       assert.equal(r.state.editRounds, 0); noAi(f);
       s.owner = 'human'; const human = fake();
       assert.equal((await run(s, inbound(entry), human)).replies.length, 0); assert.equal(human.calls.length, 0);
@@ -2201,7 +2202,7 @@ async function main(): Promise<void> {
     for (const said of ['متبعتليش وظايف تاني', 'مش عايز وظايف', 'مش عايز أوقف الاشتراك بس متبعتليش وظايف تاني', 'اتلغبطت بس متبعتوش تاني']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(r.replies.length, 0, said); }
     // Codex review 15: what we got wrong is a complaint, never their own mistake; «رجعولي الفلوس» goes to a person.
     for (const said of ['انتوا لخبطتوا بياناتي كلها', 'بياناتي اتلخبطت عندكم', 'بتبعتولي وظايف بالغلط', 'انتوا غلطتوا في اسمي', 'مش راجع ابدا']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); }
-    for (const said of ['رجعولي الفلوس', 'رجعلي ال250 جنيه']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(r.handoff?.reason, 'human_request', said); }
+    for (const said of ['رجعولي الفلوس', 'رجعولي حقي تاني', 'رجعلي ال250 جنيه']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(r.handoff?.reason, 'human_request', said); }
     for (const said of ['انا اتلغبط', 'معلش اتلخبطت', 'انا لخبطت', 'كانت بالغلط', 'دوست وقف بالغلط']) assert.equal((await run(off.state, inbound(said), fake())).state.stage, 'active', said);
     const late = inbound('كمّل'); if (late.kind === 'inbound') late.message.atMs = off.state.stoppedAtMs!;
     const older = inbound('وقف'); if (older.kind === 'inbound') older.message.atMs = 1;
@@ -2843,10 +2844,10 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     list.processingNotice = { atMs: 1, inboundId: 'offer', sentAtMs: 1 };
     const notice = state('consent'); notice.consent = null; notice.processingNotice = { atMs: 1, inboundId: 'offer', sentAtMs: 1 };
     for (const base of [list, notice]) {
-      for (const said of ['موافق على التانية', 'موافق بس ما تحللوش بياناتي', 'موافق\nبس مش عايزكم تحللوا بياناتي', 'تمام\nمش عايز حد يحلل بياناتي', 'موافق\nبعد ما اشوف الوظايف', 'موافق امسحوا بياناتي',
+      for (const said of ['موافق على التانية', 'موافق\nعلى الوظيفة التانية', 'موافق\nلا شكرا', 'موافق لا شكرا', 'موافق على محاسب التكاليف', 'موافق اشتغل بمرتب 5000', 'موافق أنزل مقابلة بكره', 'موافق عليها', 'موافق بس محدش يشوف الكلام ده', 'موافق خلاص متبعتوش تاني', 'موافق ومش موافق', 'موافق بس ما تحللوش بياناتي', 'موافق\nبس مش عايزكم تحللوا بياناتي', 'تمام\nمش عايز حد يحلل بياناتي', 'موافق\nبعد ما اشوف الوظايف', 'موافق امسحوا بياناتي',
         'تمام\nمش موافق', 'موافق\nمن غير ذكاء اصطناعي', 'موافق\nبس من غير ما تشوفوا بياناتي', 'موافق\nلا خلاص مش عايز', 'موافق\nلو بياناتي هتفضل سرية'])
         assert.equal((await run(base, inbound(said), fake())).consents.filter(c => c.decision !== 'refused').length, 0, base.stage + ': ' + said);
-      for (const said of ['موافق على تحليل بياناتي وأنا طالب في السنة التانية', 'موافق\nمدخل بيانات من غير خبرة', 'موافق\nمش عايز شغل مبيعات', 'موافق\nاشتغلت محاسب بعد التخرج', 'موافق بعد كدا هتبعتلي المكان والعنوان', 'ماشي انا موافقه بس يكون حاجه اعرف فيها', 'موافق وعندي خبرة ٥ سنين', 'موافق\nمعنديش CV'])
+      for (const said of ['موافق على تحليل بياناتي وأنا طالب في السنة التانية', 'موافق على استخدام البيانات المرسلة', 'موافق على كل حاجة', 'موافق على الشروط', 'موافق على طول', 'موافقه بس مش اكتر من 3 ساعات ويكون عربي', 'موافق\nمدخل بيانات من غير خبرة', 'موافق\nمش عايز شغل مبيعات', 'موافق\nاشتغلت محاسب بعد التخرج', 'موافق بعد كدا هتبعتلي المكان والعنوان', 'ماشي انا موافقه بس يكون حاجه اعرف فيها', 'موافق وعندي خبرة ٥ سنين', 'موافق\nمعنديش CV'])
         assert.equal((await run(base, inbound(said), fake())).consents.length, 1, base.stage + ': ' + said);
     }
     assert.equal((await run(notice, inbound('تمام\nمش عايز حد يحلل بياناتي'), fake())).state.stage, 'refused');
