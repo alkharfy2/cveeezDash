@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, paymentMethodsFor, offerTerms, validatePlansUpdate } from '../sanad/plans/config';
-import { isPaymentMenu, paymentAmountAr, paymentDetailsAr, paymentMenuAr } from '../sanad/funnel/copy';
+import { paymentListOf, paymentAmountAr, paymentDetailsAr, paymentMenuAr } from '../sanad/funnel/copy';
 import { appendFreePeriod, applyPaidPeriod, awaitingFirstList, DAY_MS, expiryDecision, extensionCap, guarantee2Due, guarantee2DueAt,
   guaranteeExtensionsUsed, guaranteePeriod, startOnFirstList, TRIAL_SETUP_DAYS } from '../sanad/plans/subscription';
 import { guaranteeTypeFor, type PaymentMethod } from '../sanad/plans/types';
@@ -147,11 +147,11 @@ assert.equal(offerTerms(withWeek, 'accounting'), null); assert.equal(offerTerms(
   const both = paymentMenuAr(weekOffer, null, returningPrice, live.paymentMethods);
   assert(both.startsWith('تمام 👌 المدة اللي تناسبك:\n') && both.includes('250 جنيه') && both.includes('900 جنيه') && both.endsWith(list), 'nothing chosen: both prices');
   assert.equal(paymentAmountAr(weekOffer, null), '250 جنيه (أسبوع) أو 900 جنيه (شهر)');
-  assert(isPaymentMenu(both)); assert(!both.includes('01000000000') && !both.includes('pay.example'), 'the list carries no account');
+  assert(paymentListOf(both)); assert(!both.includes('01000000000') && !both.includes('pay.example'), 'the list carries no account');
   assert.equal(paymentDetailsAr(cash, '250 جنيه'), 'حوّل 250 جنيه على 01000000000\n\nبعدها ابعت صورة التحويل هنا، والفريق يراجعها ويفعّل اشتراكك.');
   const byCard = paymentDetailsAr(card, '900 جنيه');
   assert.equal(byCard, 'ادفع 900 جنيه من هنا: https://pay.example/x\nالمبلغ 900 جنيه\n\nبعدها ابعت صورة تأكيد الدفع هنا، والفريق يراجعها ويفعّل اشتراكك.', 'every {amount} is replaced');
-  assert(!isPaymentMenu(byCard) && !byCard.includes('01000000000'), 'one account only');
+  assert(!paymentListOf(byCard) && !byCard.includes('01000000000'), 'one account only');
 }
 const everyTrack = config(); everyTrack.plans = SANAD_TRACK_IDS.map(track => ({ ...week, id: `sanad_x_${track}`, track, labelAr: `سند ${track} – أسبوع تجربة` }));
 assert(priceTextAr(everyTrack, null)!.includes('• كل التخصصات — أسبوع تجربة لأول مرة · 250 جنيه'));
