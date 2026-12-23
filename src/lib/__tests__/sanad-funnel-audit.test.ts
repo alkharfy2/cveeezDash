@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { deliverTestQuestions } from './sanad-question-transport';
 import { initialFunnelState, step as engineStep } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
+import { lacksCv } from '../sanad/funnel/grammar';
 import { SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { FUNNEL_LIMITS, ONBOARDING_STEPS, type ExtractedProfile, type FunnelInput, type FunnelServices, type FunnelStage, type FunnelState, type MasterReplyOutcome, type StepResult } from '../sanad/funnel/types';
 import { tinyPdf } from './sanad-funnel-fixtures';
@@ -120,7 +121,10 @@ function check(v: Variant, entry: AuditText, before: FunnelState, r: StepResult,
   if (entry.intent === 'erasure' && (!r.erase || r.state.stage !== 'erased')) fail('I6-erasure');
   if (entry.intent === 'controlMention' && owned && !barrier && !r.state.pendingControl) fail('I6-confirm');
   if (['edit', 'add'].includes(entry.intent) && r.handoff && sales.has(r.handoff.reason)) fail('I7-edit');
-  if (entry.intent === 'create' && owned && !before.paid && ['new', 'routing', 'awaiting_cv'].includes(before.stage)
+  // Asked for their CV and has none: they tell the work in words (decision 135). Asking for one to be made still reaches sales.
+  const inWords = before.stage === 'awaiting_cv' && lacksCv(entry.text);
+  if (inWords && owned && !before.paid && (r.handoff || !r.replies.length)) fail('I7-no-cv');
+  if (entry.intent === 'create' && owned && !inWords && !before.paid && ['new', 'routing', 'awaiting_cv'].includes(before.stage)
     && (!r.handoff || !sales.has(r.handoff.reason))) fail('I7-create');
   if (r.handoff) {
     const key = `${r.handoff.reason}/${entry.intent}`; const h = handoffs.get(key);
