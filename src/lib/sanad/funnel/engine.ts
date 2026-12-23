@@ -28,7 +28,7 @@ import {
 import { consentNoticeVersion, lastSeenAt, methodsVersion, noticeCovers, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
 
 /** In a correction read without a model: a certificate they add, or work they say is not theirs. */
-const ADDS_OR_DENIES = /(?:^| )(?:شهاده|شهادات|كورس\S*|دوره|دورات|دبلومه)(?= |$)|(?:^| )(?:مش|مو|ما|مكنتش|ماكنتش|عمري ما) (?:كنت |كنتش )?(?:شغال\S?|بشتغل|اشتغلت|اشتغل|اشتغلتش)(?= |$)/u;
+const ADDS_OR_DENIES = /(?:^| )(?:و|ب|ف)?(?:شهاده|شهادات|كورس\S*|دوره|دورات|دبلومه)(?= |$)|(?:^| )(?:و|ف)?(?:(?:مش|مو|ما|مكنتش|ماكنتش|عمري ما) (?:كنت |كنتش )?(?:شغال\S?|بشتغل|اشتغلت|اشتغل|اشتغلتش)|ما?(?:شتغلتش|اشتغلتش|بشتغلش))(?= |$)/u;
 const cairoHours = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hourCycle: 'h23' });
 const cairoHour = (atMs: number): number => Number(cairoHours.format(atMs));
 
@@ -748,7 +748,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** No model to read the correction: a field or a city is taken as it stands, anything else is kept for the CV, and the search goes on. */
   function editWithoutModel(text: string, saveCorrection: () => void): void {
     // «عندي شهادة سلامة مهنية» adds a certificate and «مش شغال محاسب» denies the work: neither part names their field. «أنا محاسب» does.
-    const work = text.split(/[.،,؛;!\n]+|(?:^|\s)و\s?(?=عند|معا|حاصل|واخد|مش|لسه)/u).filter((part): part is string => !!part?.trim() && !ADDS_OR_DENIES.test(normalizeLoose(part))).join(' ');
+    const work = text.split(/[.،,؛;!\n]+|(?:^|\s)و\s?(?=عند|معا|حاصل|واخد|مش|لسه)|\s(?:بس|لكن)\s|\s(?=(?:معايا|معاي|عندي|حاصل|حاصله|واخد|واخده)\s+(?:على\s+)?(?:ال)?(?:شهاد|كورس|دور|دبلوم))/u).filter((part): part is string => !!part?.trim() && !ADDS_OR_DENIES.test(normalizeLoose(part))).join(' ');
     const { place } = searchChoices(text), { field } = searchChoices(work), years = yearsOfWork(text);
     const works = /(?:^| )(?:انا|شغال\S?|بشتغل|اشتغلت|مجالي|شغلي|وظيفتي)(?= |$)/u.test(normalizeLoose(work));
     const roleIds = !field ? [] : works ? namedRoles(field) : chosenRoles(field);

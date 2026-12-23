@@ -101,6 +101,7 @@ for (const text of ['خبرتي ١٠ سنين؟', 'خبرتي ١٠ سنين ❌'
 for (const [text, years] of [['الخبره 10سنين', 10], ['لا خبره 10', 10], ['خبرتي ٦ سنين', 6], ['عندي 4 سنين خبرة', 4], ['خبرتي ٦ سنين وساكن في الجيزة', null], ['لا انا عندي 25 سنه خبره 10 سنين', null],
   ['عمري 30 سنه', null], ['خبره 99', null]] as const) assert.equal(statedYears(text), years, text);
 for (const [text, years] of [['محاسب خبرة 4 سنين في القاهرة', 4], ['أنا محاسب سني 25 سنة، خبرة 3 شهور', null], ['عمري 30 سنة وعندي خبرة 6 سنين', 6], ['عندي 25 سنة، خبرة 3 شهور', null],
+  ['عندي 25 سنة، خبرة ست شهور', null], ['العمر 25 سنة، خبرة ست شهور', null], ['عندي 25 سنة خبرة 3 شهور', null], ['عندي 5 سنين خبرة، 3 منهم في البنك', 5], ['محاسب خبرة في البنوك، 4 سنين', 4],
   ['عندي 10 سنين خبرة', 10], ['عندي 25 سنه وعايز شغل', null], ['من غير خبرة', 0]] as const) assert.equal(yearsOfWork(text), years, text);
 // Exclusions: they asked for anything but these and got exactly these.
 assert.deepEqual(searchChoices('محتاجة شغل اون لاين غير التسويق والمبيعات'), { excluded: ['marketing', 'sales'] });

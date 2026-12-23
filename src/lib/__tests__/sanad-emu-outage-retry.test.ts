@@ -76,7 +76,8 @@ async function main() {
     }
     // Codex review 18: a card held for the morning, and they write at night. A turn that shows the card again replaces the held copy; any other turn lets it go now.
     const night = Date.UTC(2026, 11, 21, 22, 30), morning = Date.UTC(2026, 11, 22, 6, 0);
-    for (const [name, said, expected] of [['again', '1', { status: 'cancelled', reason: 'superseded' }], ['asks', 'بكام', { status: 'queued', dayOnly: false, notBeforeMs: night }]] as const) {
+    for (const [name, said, expected] of [['again', '1', { status: 'cancelled', reason: 'superseded' }], ['asks', 'بكام', { status: 'queued', dayOnly: false, notBeforeMs: night }],
+      ['marks', '؟', { status: 'queued', dayOnly: false, notBeforeMs: night }]] as const) {
       const gatewayId = `gw-night-${name}`, convId = conversationIdFor('gateway', `synthetic-night-${name}`, env);
       await db.doc(`gateway_conversations/${gatewayId}`).set({ sessionName: 'synthetic-session', sanad: { owner: 'sanad', seq: 1 } });
       await ensureConversation(db, { convId, transport: 'gateway', numberHash: numberHashFor(name, env), nowMs: night - 3_600_000,
@@ -93,6 +94,13 @@ async function main() {
           workId: `work-${name}`, messageDocId: null, storedFileId: null } });
       assert.equal(turn.status, 'ok', name);
       const after = (await held.get()).data()!; for (const [key, value] of Object.entries(expected)) assert.equal(after[key], value, `${name} ${key}`);
+      // Let go by «؟» and still not sent when «1» brings the card again: one copy, not two.
+      if (name === 'marks') {
+        await runFunnelTurn({ ...deps, nowMs: night + 400_000 }, { transport: 'gateway', chatKey: `synthetic-night-${name}`, numberKey: name,
+          input: { kind: 'inbound', message: { id: 'night_after', kind: 'text', text: '1', atMs: night + 400_000, file: null }, adLead: false }, gateway: { gatewayConversationId: gatewayId, session: 'synthetic-session',
+            workId: 'work-after', messageDocId: null, storedFileId: null } });
+        assert.equal((await held.get()).data()!.reason, 'superseded');
+      }
     }
     // Killed or disabled runtime: no query at all.
     assert.deepEqual(await runOutageRetries({ ...deps, runtime: { ...runtime, killed: true } }, { nowMs: nowMs + 120_000 }), { attempted: 0 });

@@ -54,6 +54,8 @@ export interface SanadOutboxEntry extends PreviewDelivery {
   triggerAtMs?: number; control?: 'stop' | 'erasure' | null;
   /** An automatic retry finished it: it may have waited for a session, and nobody is woken for it. */
   dayOnly?: boolean;
+  /** Why it waits or ended. */
+  reason?: string;
   capRecovery?: { atMs: number; stage: 'routing' | 'job_search' };
   status: 'queued' | 'sending' | 'sent' | 'dry_run' | 'cancelled' | 'denied' | 'failed' | 'needs_review';
   notBeforeMs: number; attempts: number; lease: { owner: string; untilMs: number } | null;
@@ -275,8 +277,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             .where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', status))));
           if (live.flatMap(snap => snap.docs).some(d => {
             const sibling = d.data();
-            // Held for the morning: it does not hold back what they are waiting for now.
-            if (sibling.dayOnly && !entry.dayOnly && sibling.notBeforeMs > deps.now()) return false;
+            // Held for the morning (and for nothing else): it does not hold back what they are waiting for now.
+            if (sibling.dayOnly && sibling.reason === 'quiet_hours' && !entry.dayOnly && sibling.notBeforeMs > deps.now()) return false;
             if (hold?.active && entry.kind === 'reply' && !entry.restrictionQueued && sibling.status === 'queued'
               && (sibling.kind === 'proactive' || sibling.restrictionQueued)) return false;
             return compare({ ...sibling, id: d.id } as SanadOutboxEntry, entry) < 0;
@@ -508,7 +510,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             const morning = cairoAt(businessYmd(deps.now()), '08:00');
             if (entry.dayOnly && deps.now() < morning) {
               releaseReservation();
-              tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: morning, reason: 'quiet_hours' });
+              tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: morning, reason: 'quiet_hours' }); entry.reason = 'quiet_hours';
               return { held: true };
             }
             if (gatewaySession?.status !== 'WORKING') {
@@ -756,7 +758,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
       }
       // Any unclaimed/held entry blocks its conversation, including one another dispatcher owns.
       // One held for the morning does not: the claim below checks the siblings again.
-      if (entry.status === 'queued' && !entry.dayOnly) {
+      if (entry.status === 'queued' && !(entry.dayOnly && entry.reason === 'quiet_hours')) {
         const restriction = (await db.doc(`gateway_sessions/${entry.session}`).get()).data()?.sanadRestriction;
         if (!restriction?.active || (entry.kind === 'reply' && !entry.restrictionQueued)) break;
       }
