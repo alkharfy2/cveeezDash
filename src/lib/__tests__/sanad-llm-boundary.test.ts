@@ -191,13 +191,21 @@ async function main() {
   const freshnessDeadline = Date.now() + 60 * 86_400_000;
   const expiryMs = Date.parse('2027-07-01');
   for (const tariff of TARIFFS) {
-    assert.ok(tariff.validUntil === undefined || Date.parse(tariff.validUntil) > freshnessDeadline,
-      `${tariff.id}: explicit tariff expiry must stay more than 60 days ahead of the test run`);
+    // A dated row followed without a gap by the next price for the same models may end; the last row never does.
+    const endMs = tariff.validUntil === undefined ? Infinity : Date.parse(tariff.validUntil);
+    const successor = TARIFFS.find((next) => next.provider === tariff.provider && Date.parse(next.validFrom) === endMs + 1);
+    if (successor) assert.deepEqual(successor.model, tariff.model, `${tariff.id}: the next price covers the same models`);
+    else assert.ok(endMs > freshnessDeadline, `${tariff.id}: explicit tariff expiry must stay more than 60 days ahead of the test run`);
     const expiring = { ...tariff, validUntil: '2027-07-01' };
     for (const model of typeof tariff.model === 'string' ? [tariff.model] : tariff.model) {
       assert.equal(findTariff(tariff.provider, model, expiryMs, [expiring]), expiring, `${tariff.id}: exact expiry is inclusive`);
       assert.equal(findTariff(tariff.provider, model, expiryMs + 1, [expiring]), null, `${tariff.id}: expiry +1ms fails closed`);
       assert.equal(findTariff(tariff.provider, model, Date.parse(tariff.validFrom) - 1, [tariff]), null);
+      if (successor) {
+        assert.equal(findTariff(tariff.provider, model, endMs), tariff, `${tariff.id}: valid to its last millisecond`);
+        assert.equal(findTariff(tariff.provider, model, endMs + 1), successor, `${tariff.id}: no gap before the next price`);
+        continue;
+      }
       assert.equal(findTariff(tariff.provider, model, expiryMs + 1), tariff, `${tariff.id}: current rate survives the old cutoff`);
       assert.equal(findTariff(tariff.provider, model, Date.parse('2030-01-01')), tariff, `${tariff.id}: current rate is open-ended`);
     }
@@ -208,6 +216,41 @@ async function main() {
     assert.equal(tariffExpiryWarnings(expiryMs + 1, [expiring]).length, 1, 'expired rates still warn');
   }
   assert.deepEqual(tariffExpiryWarnings(nowMs), [], 'open-ended rates need no expiry warning');
+  const [oldPrice, newPrice] = TARIFFS.filter((t) => t.provider === 'gemini-paid');
+  assert.ok(oldPrice.kind === 'llm' && newPrice.kind === 'llm');
+  // A succeeded price is silent before and after its end; without its successor, or with one that misses a model or starts late, it warns.
+  for (const at of ['2026-12-01', '2026-12-31', '2027-01-15']) {
+    assert.deepEqual(tariffExpiryWarnings(Date.parse(at), [oldPrice, newPrice]), [], at);
+    for (const rows of [[oldPrice], [oldPrice, { ...newPrice, model: 'gemini-flash-latest' }], [oldPrice, { ...newPrice, validFrom: '2027-01-01' }]]) {
+      assert.deepEqual(tariffExpiryWarnings(Date.parse(at), rows).map((t) => t.id), [oldPrice.id], at);
+    }
+  }
+  // Google's prices double on 2027-01-01; the ledger switches at the first instant of the day before (UTC).
+  const switchMs = Date.parse('2026-12-31T00:00:00Z');
+  for (const model of ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash']) {
+    assert.equal(findTariff('gemini-paid', model, switchMs - 1), oldPrice);
+    assert.equal(findTariff('gemini-paid', model, switchMs), newPrice);
+  }
+  assert.deepEqual([oldPrice, newPrice].map((t) => [t.inMicroUsdPerMTok, t.outMicroUsdPerMTok, t.cachedInMicroUsdPerMTok, t.cacheMicroUsdPerMTokHour]),
+    [[750_000, 3_750_000, 75_000, 500_000], [1_500_000, 7_500_000, 150_000, 1_000_000]]);
+  const bill = { provider: 'gemini-paid', model: 'gemini-flash-latest', inputTokens: 4206, outputTokens: 300 };
+  for (const [usage, before, after] of [
+    [bill, 4280, 8559],
+    [{ ...bill, cachedInputTokens: 4161 }, 1471, 2942],
+    [{ ...bill, cachedInputTokens: 4161, cacheTokenHours: 2220 }, 2581, 5162],
+    // The request that starts a cache: its own prompt, the writing, one hour of storage and the warm-up call.
+    [{ ...bill, inputTokens: 4206 + 4161 + 16, outputTokens: 316, cachedInputTokens: 4161, cacheWriteTokens: 4161, cacheTokenHours: 4161 }, 9865, 19_730],
+  ] as const) {
+    assert.equal(llmActualMicroUsd(usage, oldPrice), before);
+    assert.equal(llmActualMicroUsd(usage, newPrice), after);
+  }
+  for (const nonsense of [{ cachedInputTokens: 4207 }, { cachedInputTokens: -1 }, { cachedInputTokens: NaN }, { cacheWriteTokens: -1 },
+    { cacheWriteTokens: Infinity }, { cacheTokenHours: -1 }, { cacheTokenHours: 0.5 }]) {
+    assert.equal(llmActualMicroUsd({ ...bill, ...nonsense }, oldPrice), null, JSON.stringify(nonsense));
+  }
+  // Unknown cache prices never make a request cheaper: cached input costs the full rate, and storage keeps the whole reservation.
+  assert.equal(llmActualMicroUsd({ ...bill, cachedInputTokens: 4161 }, haiku), llmActualMicroUsd(bill, haiku));
+  assert.equal(llmActualMicroUsd({ ...bill, cacheTokenHours: 1 }, haiku), null);
   // B6: an open-ended rate is treated as expiring checkedOn + 90 days for review warnings, so the
   // warning does eventually fire (Anthropic checked 2026-11-19 → effective expiry 2027-02-17).
   assert.ok(tariffExpiryWarnings(Date.parse('2026-12-20')).some((t) => t.id === 'anthropic-haiku-2026-11-19'),
@@ -230,7 +273,8 @@ async function main() {
   // (Haiku 5,000 → 5,220 in; 100 out). Gemini: 8,000 → 8,220 in; 100 + 512 capped thinking tokens out.
   assert.equal(llmReserveMicroUsd(worked, haiku), 572);
   assert.equal(gemini.extraOutputTokenBound, GEMINI_THINKING_BUDGET);
-  assert.equal(llmReserveMicroUsd(worked, gemini), 16_920);
+  assert.equal(llmReserveMicroUsd(worked, gemini), 8_460);
+  assert.equal(llmReserveMicroUsd(worked, newPrice), 16_920);
   assert.ok(llmReserveMicroUsd(worked, gemini)! >= llmActualMicroUsd({ provider: 'gemini-paid', model: 'gemini-flash-latest',
     inputTokens: 8_220, outputTokens: worked.maxTokens! + GEMINI_THINKING_BUDGET }, gemini)!);
   assert.equal(llmActualMicroUsd({ provider: 'anthropic', model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 8 }, haiku), 5);
