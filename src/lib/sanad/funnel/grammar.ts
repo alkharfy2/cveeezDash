@@ -167,6 +167,26 @@ export const privacyRequest = (text: string, atConsent: boolean) =>
   exact(text, privacy) || atConsent && (exact(text, consentDetails)
     // «عايز تفاصيل الخصوصية», «ايه الخصوصية دي»: the notice invites the question in words.
     || text.trim().length < 60 && /(?:^| )خصوصي[هت]\S?(?: |$)/u.test(normalizeLoose(text)) && yesNo(text) === null && !negativeMarker.test(text) && !/\d/u.test(normalizeDigits(text)));
+/** «بياناتي بتروح فين», «مين هيشوف بياناتي», «يعني ايه سيرفرات خارجيه», «بتحللوا ايه»: what happens to their data (campaign 2026-12-23: the model said it is
+ * never shared). «شغل تحليل بيانات» is a job, «اعدل بياناتي فين» an edit. */
+export function dataQuestion(text: string): boolean {
+  const value = normalizeLoose(text), says = (words: string): boolean => new RegExp(`(?:^| )(?:${words})(?: |$)`, 'u').test(value);
+  const asks = /[?؟]/u.test(text) || says('و?(?:ايه|اي|ازاي|ليه|فين|مين|لمين|هل|حد|امتي|خايف\\S*|قلقان\\S*)') || /^(?:\S+ )?(?:هو|هي) /u.test(value);
+  if (!asks || value.split(' ').length > 16 || yesNo(text) !== null) return false;
+  if (says('مين (?:\\S+ ){0,2}(?:ب|ه)?ي(?:شوف|طلع علي)(?:ها|ه|هم)?(?! (?:لي|ليا|لنا))')) return true;
+  if (says('(?:و|ب|لل)?(?:خصوصي[هت]\\S?|سيرفر\\S*|سرفر\\S*)')) return true;
+  if (says('(?:و|ف)?(?:ب|ل)?(?:بياناتي|بيناتي|بيانتي|معلوماتي)')) return !says('[اه]?(?:عدل|غير|صحح|كتب|كمل|زود|ضيف|دخل|حط|سجل|شوف|بعت)(?:ها|لك|لكم|ت)?|تعديل|تغيير|غلط|ناقص\\S*|كامل\\S*|صح|مظبوط\\S*|وصل\\S*|شو?فت\\S*');
+  if (says('\\S{0,3}(?:شغل|وظيفه|وظايف|وظائف|مدخل|ادخال|محلل|كورس|مجال|نتيجه)')) return false;
+  return says('(?:بت|هت|ت)حلل\\S*|تحليل') || says('(?:ب|ل)?(?:ال)?(?:بيانات|داتا|معلومات)') && says('(?:ب|ه)?(?:ت|ي)(?:روح|شوف|تشاف|خزن|تخزن|حفظ|تحفظ|تباع|بيع|تسرب|شارك|ستخدم|عمل|تمسح)\\S*');
+}
+/** «مش عايز حد يحلل بياناتي» at the consent question is a no. «غيركم», «بس» and «لو» make it a condition: asked again instead. */
+export function refusesAnalysis(text: string): boolean {
+  const value = normalizeLoose(text);
+  return value.split(' ').length <= 10 && !/[?؟]/u.test(text)
+    && !/(?:^| )(?:غير\S*|الا|لو|بس|قبل|ليه|ايه|فاهم\S*|عارف\S*|شغل|وظيفه|وظايف|مجال|كورس|شرك\S*)(?: |$)/u.test(value)
+    && (/(?:^| )(?:(?:مش|مو) (?:عايز\S*|عاوز\S*|عوز\S*|حابب|حابه|موافق\S*|هوافق)|بلاش)(?: \S+){0,2} (?:\S{0,3}حلل\S*|تحليل)(?: |$)|(?:^| )ما?ت?حلل\S*ش(?: |$)/u.test(value)
+      || /(?:^| )(?:مش|مو) (?:عايز\S*|عاوز\S*|عوز\S*|حابب|حابه|موافق\S*|هوافق)(?: \S+){0,2} \S{0,2}(?:شوف|اخد|اخدو|خزن|ستخدم|شارك)\S* (?:بياناتي|بيناتي|معلوماتي)(?: |$)/u.test(value));
+}
 const freeQuestions = list('مجاني · مجانا · ببلاش · بفلوس · ده بفلوس · ده مجاني · دي بفلوس · الخدمة بفلوس · الخدمة دي بفلوس · الخدمة مجانية · الخدمة ببلاش · في فلوس · فيه فلوس · الفحص مجاني · الفحص بفلوس · هدفع حاجة · هدفع فلوس · هدفع فلوس ولا لا · في مقابل الخدمة · فيه مقابل · مقابل الخدمة · لازم ادفع · مجاني ولا بفلوس · ببلاش ولا بفلوس · بفلوس ولا مجاني · بفلوس ولا ايه · هل الخدمة مجانية · هل في رسوم · لازم اشترك · الاشتراك اجباري · هل لازم اشترك · free');
 // Campaign 2026-12-22: «ترجم بالعربي» / «مش بالانجليزي ياريت عربي» about the job list.
 export function translationRequest(text: string): boolean {
@@ -248,6 +268,15 @@ const complaints = list('انتو نصابين · الخدمه وحشه · ان�
 const trust = list('انتو مين · انتوا مين · انتم مين · مين انتو · مين انتوا · مين انتم · ده نصب · دا نصب · دي نصبه · نصب ولا · نصابين'
   + ' · حراميه · ده حقيقي · دا حقيقي · انتو حقيقيين · موثوق · موثوقين · مضمون · مضمونين · ازاي اثق · اثق فيكم · هتنصبوا · هتنصب · نصب عليا · شركه حقيقيه · شركه بجد · scam · fake');
 export const trustQuestion = (text: string): boolean => text.trim().length < 120 && !looksLikeJobPost(text) && phrase(text, trust);
+/** «بتضمنولي شغل؟», «في ضمان للتعيين؟». «اضمن حقي ازاي» fears a fraud and «شغل ضمان جودة» is a job. */
+export function asksHiringGuarantee(text: string): boolean {
+  const value = normalizeLoose(text), says = (words: string): boolean => new RegExp(`(?:^| )(?:${words})(?: |$)`, 'u').test(value);
+  if (text.trim().length >= 120 || looksLikeJobPost(text) || says('\\S{0,3}(?:جوده|اجتماعي|تامين\\S*|حقي|فلوس\\S*|استرداد|استرجاع)|عارف\\S*|فاهم\\S*')) return false;
+  if (!says('(?:ال|ب|ل|لل|بال)?(?:شغل|شغلانه|وظيفه|تعيين|توظيف)|[اهي]شتغل|(?:ا|ه|هات)?ت(?:عين|قبل|وظف)|اني (?:ات|هت)\\S+')) return false;
+  if (says('(?:و|ف)?[به]?[اتني]ضمن\\S*')) return true;
+  if (!says('(?:و|ب)?(?:ضمان|ضمانات|مضمون|مضمونه)')) return false;
+  return /[?؟]/u.test(text) || says('(?:في|فيه|ايه|اي|هل|هو|هي|فين) (?:\\S+ ){0,2}(?:ضمان|ضمانات|مضمون|مضمونه)|(?:عايز|عايزه|عاوز|عاوزه|محتاج|محتاجه) ضمان') || /^(?:ضمان \S+|(?:شغل|وظيفه|تعيين) مضمون\S*)$/u.test(value);
+}
 /** «الوظايف دي بعيدة», «مش عاجبني»: about the jobs they saw. «عايز شغل مش بعيد» asks for others. */
 export const jobsComplaint = (text: string): boolean => {
   const value = ` ${normalizeLoose(text)} `;
@@ -280,6 +309,43 @@ export const paymentClaim = (text: string): boolean => {
     || (tokens.some(t => t === 'تم' || t === 'خلصت') && tokens.some(t => t === 'تحويل' || t === 'دفع'));
   return verb && tokens.every(t => paidVerbRe.test(t) || sentVerbRe.test(t) || paymentFillers.has(t) || /^\p{N}+$/u.test(t));
 };
+/** Once the payment details are out, a past «حولت» is about our money whatever else the message says («حولت من محل», «دفعت امبارح ومحدش فعل الاشتراك»), and a
+ * bare «تم» or «بعت» answers them too. Not a no, a condition, another payee, an old payment or a change of field. */
+export function claimsPaid(text: string): boolean {
+  if (text.length >= 300 || negativeMarker.test(text) || looksLikeJobPost(text)) return false;
+  const tokens = normalizeLoose(normalizeDigits(text).replace(/لو\s*سمحت\S*/gu, ' ')).split(' ').filter(t => t && t !== 'انا');
+  if (tokens.length <= 10 && tokens.some(t => doneVerbRe.test(t)) && tokens.every(t => doneVerbRe.test(t) || paymentFillers.has(t) || receiptTalk.has(t) || /^\p{N}+$/u.test(t))) return true;
+  if (/(?:^| )(?:لمكتب|لمكاتب|مكاتب|لشركات|لناس)(?: |$)/u.test(tokens.join(' '))) return false;
+  return tokens.some((token, at) => {
+    const [back, before] = [tokens[at - 2] ?? '', tokens[at - 1] ?? ''], rest = tokens.slice(at + 1).join(' ');
+    if (!paidLooseRe.test(token) && !(/^(?:دافع|محول)(?:ه|ها)?$/u.test(token) && (text.includes('أنا') || text.includes('انا') || /^(?:من|ليكم|لكم|خلاص|مبلغ|فلوس|امبارح)(?: |$)/u.test(rest)))) return false;
+    if (/^(?:مش|مو|لو|اذا|هكون|هبقي|اكون|ابقي)$/u.test(before) || before === 'ما' && back !== 'بعد' || /^(?:مش|لو|اذا)$/u.test(back) && /^(?:عارف\S*|متاكد\S*|فاكر\S*|كنت|كان)$/u.test(before)) return false;
+    return !/^(?:كام|(?:19|20)\d\d|(?:من |الي |في |ل)?(?:مجال\S*|تخصص\S*|كليه|كليتي|جامعه|قسم|شغل|وظيفه|كارير)|(?:\S+ )?(?:ايجار|كورس\S*|دراسه|مدرسه|مصاريف))(?: |$)/u.test(rest);
+  });
+}
+const paidLooseRe = /^(?:و|ف)?(?:دفعت|حولت|سددت)(?:ها|ه|هم|لكم|لكو|لكوا|لك|ليكم|هالكم|هالك|كم)?$/u;
+const doneVerbRe = /^(?:و|ف)?(?:تم|خلصت|عملت|عملته|اتحول|اتحولت|اتبعت|اتبعتت|اتدفع|وصلكم|وصلتكم|وصلك|(?:بعت|بعتت|ارسلت|رسلت)(?:ها|ه|هم|لكم|لكو|لكوا|لك|ليكم|هالكم|هالك|هولك|هولكم)?)$/u;
+const receiptTalk = new Set(list('ايصال · وصل · صوره · سكرين · اسكرين · سكرينه · شوت · لقطه · عمليه · ايداع · سداد · ارسال · ده · دي · دا · هو · هي · اهو · اهي · ايوه · ايوا · اه · نعم · والله · العظيم · حضرتك · لحضرتك · باشا · استاذ · طيب · طب'
+  + ' · اللي · فوق · هنا · بتاع · بتاعت · بتاعي · كان · كانت · امبارح · النهارده · انهارده · بليل · بالليل · الصبح · ساعه · ساعتين · دقيقه · دقايق · يوم · يومين · بدري · اول · لسه · ابعت · ابعته · ابعتها · فين · الحمدلله'));
+/** «ده الايصال», «صوره التحويل», «ابعت الايصال فين». `expected` = we are waiting for it: «الصورة» or «التحويل» alone is enough. */
+export function namesReceipt(text: string, expected = false): boolean {
+  const tokens = normalizeLoose(text).split(' ').filter(Boolean), has = (words: RegExp): boolean => tokens.some(t => words.test(t));
+  if (tokens.length > 8 || negativeMarker.test(text) || !tokens.every(t => receiptTalk.has(t) || moneyWords.has(t) || doneVerbRe.test(t) || ['يا', 'فندم', 'انا', 'من', 'علي'].includes(t))) return false;
+  const picture = has(/^(?:صوره|وصل|سكرين|اسكرين|سكرينه|لقطه)$/u), transfer = has(/^(?:تحويل|دفع|عمليه|ايداع)$/u);
+  return has(/^ايصال$/u) || (expected ? picture || transfer && !has(/^(?:ابعت\S*|فين)$/u) : picture && transfer);
+}
+/** «ده CV», «دي وظيفة»: the other answer to «هو إيصال تحويل، ولا CV أو إعلان وظيفة؟». */
+export const namesFile = (text: string): boolean => {
+  const tokens = normalizeLoose(text).split(' ').filter(Boolean);
+  return tokens.length <= 6 && tokens.some(t => ['cv', 'سيره', 'سيرتي', 'وظيفه', 'اعلان'].includes(t)) && tokens.every(t => fileTalk.has(t));
+};
+const fileTalk = new Set(list('cv · سيره · ذاتيه · سيرتي · الذاتيه · وظيفه · اعلان · شغل · صوره · ملف · ده · دي · دا · هو · هي · لا · لاء · اه · ايوه · انا · بتاع · بتاعي · بتاعتي · عن · جديد · يا · فندم · باشا'));
+/** «مفيش ايصال», «الايصال ضاع»: paid, and nothing to show for it. */
+export function noReceipt(text: string): boolean {
+  const value = normalizeLoose(text), proof = '(?:ايصال|وصل|سكرين\\S*|اسكرين\\S*|صوره|اثبات)';
+  return text.length < 160 && !/(?:^| )(?:لو|شخصي\S*|اعلان|وظيفه|وظايف|لازم|منكم)(?: |$)/u.test(value)
+    && new RegExp(`(?:^| )و?(?:ما?(?:فيش|عنديش|عيش|معيش|عاييش|جاش|جاليش|طلعش|طلعليش|لقتش|لقيتش|خدتش|اخدتش|صورتش|دانيش|ادانيش|دونيش)|مش (?:معايا|معاي|لاقي|لاقيه|عندي|طالع|طالعلي|راضي يطلع)) (?:\\S+ )?${proof}(?: |$)|(?:^| )${proof} (?:\\S+ )?(?:ضاع\\S*|اتمسح\\S*|مش (?:معايا|موجود\\S*|عندي|لاقي\\S*)|ما?جاش|ما?طلعش)(?: |$)`, 'u').test(value);
+}
 
 const jobPostWords = list('مطلوب · وظيفه · وظائف · فرصه عمل · فرصه شغل · للتقديم · التقديم · ارسال السيره الذاتيه · ابعت cv · ارسل cv · hiring · we are hiring · vacancy · job opening · required · requirements · apply · send your cv · send cv · المتطلبات · الشروط');
 export function looksLikeJobPost(text: string): boolean {
@@ -366,7 +432,7 @@ export function comesBack(text: string): 'resume' | 'request' | null {
   if (/(?:^| )(?:و?م\S{3,}ش|و?بلاش|كفايه|بطل\S*|ليه|لسه)(?: |$)/u.test(value.replace(/(?:^| )(?:مقصد(?:ت)?ش|م(?:ا)?كنتش (?:اقصد|قصدي)|مكانش قصدي)(?= |$)/gu, ' اتلغبطت'))
     || controlMention(text) !== null || refusesJob(text) || foundJob(text) || withoutSubscription(text)
     || /(?:^| )و?(?:مش|مو|بلاش|مبقتش|مابقتش) (?:\S+ )?(?:عايز\S*|عاوز\S*|عوز\S*|محتاج\S*|هشترك|اشترك|هكمل|اكمل|مهتم\S*|حابب|حابه)(?: |$)/u.test(value)) return null;
-  const intent = paywallIntent(text);
+  const intent = paywallIntent(text, true);
   if (intent === 'subscribe' || intent === 'price' || intent === 'payment' || startsNow(text)) return 'request';
   // Their own mistake, said first: «انتوا لخبطتوا بياناتي» and «بتبعتولي بالغلط» are complaints about us.
   if (/^(?:(?:لا|انا|معلش|بس|اسف|اسفه|سوري|والله|كان|كانت|ده|دي|دا|جت|جات) )*(?:اتلغبطت?|اتلخبطت?|انا (?:لغبطت|لخبطت|غلطت)|غلطت|(?:(?:بعت|كتبت|وقفت|دوست|دست|ضغطت)(?:ها|ه)? (?:\S+ )?)?بالغلط)(?: |$)|^(?:start|ابدا)$/u.test(value)) return 'resume';
@@ -496,7 +562,11 @@ export function masterReply(input: string): 'confirm' | 'edit' | null {
 const done = list('1 · خلاص · خلصت · بس كده · بس كدا · كده خلاص · كدا خلاص · خلاص كده · خلاص كدا · تمام · done · بس');
 export const collectDone = (text: string): boolean => exact(text, done);
 
-const payment = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · فودافون كاش · انستاباي · انستا باي · instapay · فيزا · تحويل بنكي · محدش رد · محدش بيرد · مفيش حد رد · ليه محدش بيرد · رقم الدفع · الايصال · ايصال');
+const payment = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · فودافون كاش · انستاباي · انستا باي · instapay · فيزا · تحويل بنكي · رقم الدفع · الايصال · ايصال');
+const saysNobodyAnswered = (text: string): boolean => phrase(text, list('محدش رد · محدش بيرد · مفيش حد رد'));
+/** «محدش رد عليا» about this chat and nothing more: «قدمت في شركات ومحدش رد» is about companies, and a question in the same message comes first. */
+export const nobodyAnswered = (text: string): boolean => text.trim().length < 120 && saysNobodyAnswered(text) && paywallIntent(text) === null && routingIntent(text) === null
+  && !/(?:^| )(?:و|ف|ب|ل|لل)?(?:[اب]?قدم\S*|تقديم\S*|شرك\S*|اعلان\S*|وظيفه|وظايف|وظائف|مقابله|انترفيو|cv|سيره|ايميل\S*)(?: |$)/u.test(normalizeLoose(text));
 const subscribe = list('اشترك · عايز اشترك · عاوز اشترك · عايزه اشترك · هشترك · اشتراك · ازاي اشترك · subscribe · موافق اشترك');
 const subscribeActions = subscribe.filter((entry) => entry !== normalizeLoose('اشتراك'));
 const prices = list('بكام · السعر · الاسعار · ادفع كام · هيكلفني كام · سعر الاشتراك · كام الاشتراك · الاشتراك بكام · الاشتراك كام · الاشنراك كام · والاشتراك كام · والاشنراك كام · هدفع كام · سعر الباقة · كام سعر الباقة · سعر الباقه · رسوم اشتراك · رسوم الاشتراك · تكلفه · price · how much');
@@ -677,11 +747,12 @@ export function customerPaymentLine(text: string): boolean {
     return !!l && l.length < 80 && (paymentClaim(l) || phrase(l, customerPaymentSpeech) || phrase(l, subscribeActions));
   });
 }
-export function paywallIntent(text: string): 'status' | 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
+/** `subscriber`: from somebody who paid, «محدش رد» is a call for the team; before that it asks for an answer, not for the payment details. */
+export function paywallIntent(text: string, subscriber = false): 'status' | 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
   // Active V4 checks every text, including long forwards; intake callers apply their own bounds.
   if (paymentClaim(text)) return 'payment';
   if (subscriptionStatusQuestion(text)) return 'status';
-  if (phrase(text, payment)) return 'payment';
+  if (phrase(text, payment) || subscriber && saysNobodyAnswered(text)) return 'payment';
   const price = phrase(text, prices) || exact(text, barePrice);
   if (!price && subscriptionQuestion(text)) return 'how';
   // The noun in «سعر الاشتراك» is a price question, not a request to subscribe.
@@ -730,13 +801,15 @@ export function planChoice(text: string, prices: { trial: number; month: number 
   if (!digit && tokens.some(token => /^(?:[هن]?جرب|اجرب)$/u.test(token))) digit = 'trial';
   return numbered && digit && (digit === 'trial' || prices.month !== null) ? digit : null;
 }
-/** The sum in «حولت 900 جنيه». A phone or a reference number is no sum. */
+/** «من 10 دقايق», «الساعة 11», «يوم 22». */
+const CLOCK = /(?:الساع[هة]|يوم)\s*\d+(?:[:.]\d+)?|\d+\s*(?:دقيق|دقايق|دقائق|ساع|يوم(?!\s*\d)|ايام|أيام)\p{L}*/gu;
+/** The sum in «حولت 900 جنيه». A phone, a reference number or a time is no sum. */
 export const claimedAmount = (text: string): number | null => {
   const value = normalizeDigits(text).replace(/(?<!\d)(\d{2,5})[.,٫]0{1,2}(?!\d)/gu, '$1');
   const one = (found: string[]): number | null => { const sums = new Set(found.map(Number)); return sums.size === 1 ? [...sums][0] : null; };
   const priced = [...value.matchAll(/(?<!\d)(\d{2,5}) ?(?:جنيه|جنية|ج(?!\p{L})|egp|le(?!\p{L}))/giu)].map(([, n]) => n);
   if (priced.length) return one(priced);
-  return one(value.replace(TRANSFER_REFERENCE, ' ').match(/(?<!\d)\d{2,5}(?!\d)/gu) ?? []);
+  return one(value.replace(TRANSFER_REFERENCE, ' ').replace(CLOCK, ' ').match(/(?<!\d)\d{2,5}(?!\d)/gu) ?? []);
 };
 const methodWords = new Set(list('انا · عايز · عاوز · عايزه · هدفع · ادفع · هحول · احول · حول · في · علي · من · عن · طريق · ب · تمام · ماشي · خلاص · رقم · ده · دي · فودافون · كاش · انستاباي · انستا · باي · instapay · insta · pay · فيزا · visa · ماستر · كارد · بنك · بنكي · تحويل · حساب · محفظه'));
 const methodName = /^(?:ب|ال)?(?:فودافون|فودا?ف?و?ن|كاش|انستاباي|انستا|instapay|insta|فيزا|visa|ماستر|بنكي|بنك|محفظه)$/u;

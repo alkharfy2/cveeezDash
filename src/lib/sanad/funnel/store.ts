@@ -365,7 +365,8 @@ export async function commitTurn(db: Firestore, input: {
       tx.set(gatewayRef, { sanad }, { merge: true });
       const stopAt = Math.max(sanad.stopInboundAtMs ?? sanad.stopRequestedAtMs ?? 0, sanad.lastStopAtMs ?? 0);
       // They came back after «وقف». A STOP newer than this message stays, and the campaign opt-out always does: they asked for Sanad, not for offers.
-      if (input.events.some(event => event.name === 'stop_lifted') && !control && inboundAtMs > stopAt) {
+      const lifted = input.events.some(event => event.name === 'stop_lifted') && !control && inboundAtMs > stopAt;
+      if (lifted) {
         tx.set(gatewayRef, { optedOut: false, sanad: { stopped: false, stopRequestedAtMs: FieldValue.delete(), stopInboundAtMs: FieldValue.delete(), lastStopAtMs: stopAt } }, { merge: true });
       }
       if (control === 'stop') {
@@ -378,9 +379,10 @@ export async function commitTurn(db: Firestore, input: {
       }
       const turnKey = input.summaryId ?? input.inboundId ?? `evt${input.nowMs}`;
       (input.replies ?? []).forEach((reply, index) => {
-        // Staff ownership permits ONLY the acknowledgement of the control applied in this turn.
+        // Staff ownership permits ONLY the acknowledgement of the control applied (or the stop lifted) in this turn.
         const acknowledgement = reply.kind === 'text'
-          && (control === 'stop' && reply.text === copy.STOPPED || control === 'erasure' && reply.text === copy.ERASED);
+          && (control === 'stop' && reply.text === copy.STOPPED || control === 'erasure' && reply.text === copy.ERASED
+            || lifted && reply.text === copy.BACK_WITH_STAFF);
         const cancelled = kill?.killed || sanad.owner === 'human' && !flipped && !acknowledgement;
         tx.create(db.collection('sanad_outbox')
           .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {

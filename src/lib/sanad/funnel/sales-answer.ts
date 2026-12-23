@@ -139,7 +139,40 @@ const NOT_OURS = new RegExp(['خصم', 'خصوم', 'تخفيض', 'تقسيط', '
 /** «القرار يرجعلك» gives nothing back. */
 const THEIR_CALL = /(?:^| )[وف]?(?:ال)?(?:قرار|اختيار|راي|امر|كلمه)[،,]? (?:(?!\S*(?:فلوس|مبلغ|جنيه))\S+ ){0,2}?\S*رجع\S*/gu;
 /** «أي حد بيقولك وظيفة مضمونة يبقى نصاب» warns about a promise; it makes none. */
-const FRAUD = /(?:^| )\S?(?:اي|كل) (?:حد|واحد|شركه|جهه|مكتب) (?:\S+ ){0,1}?\S*(?:طلب|قول|وعد|اخد|ضمن)\S* (?:(?!مش )\S+ ){0,12}?\S?(?:نصب|نصاب)\S*/gu;
+const FRAUD = /(?:^| )\S?(?:اي|كل) (?:حد|واحد|شركه|جهه|مكتب) (?:\S+ ){0,1}?\S*(?:طلب|قول|وعد|اخد|ضمن)\S* (?:(?:(?!مش )\S+ ){0,12}?\S?(?:نصب|نصاب|احتيال|محتال)\S*|(?:(?!مش |ولا |\S?(?:مفيش|محدش) |\S?ه[تين])\S+ ){0,12}?مش (?:مظبوط|مضبوط)\S*)/gu;
+/** «يدوّchannelه»: a broken word. «الـCV» and «بـExcel» keep their tatweel; a bare «الCV» is given one. */
+const GLUED = /[\u0621-\u063A\u0641-\u064A][\u064B-\u0652]*[A-Za-z]{2}/u, BARE_PREFIX = /(?<![\p{L}\p{M}\u0640])([وف]?(?:ال|لل|بال|ب|ل|ك)?)(?=[A-Za-z]{2})/gu;
+const MONEY_IN = String.raw`(?:ال)?(?:تحويل|فلوس|مبلغ|دفع|دفعه|ايصال)(?:ك|كم)?`, WORKED = String.raw`(?:ما )?(?:اول )?(?:ال)?(?:شغل|تعيين|وظيفه|مرتب|[تي]?شتغل\S*|اشتغلت|[تي]?تعين\S*|[تي]قبض\S*)`;
+const wholeWords = (...claims: string[]): RegExp[] => claims.map(claim => new RegExp(`(?<=^| )(?:و|ف)?(?:${claim})(?= |$)`, 'gu'));
+/** Said by the staff or by nobody: money that arrived, a subscription that is active, how soon a person answers, paying after the work, compensation, a price
+ * about to go up. The honest no to each stays («مفيش دفع بعد الشغل», «السعر مش هيزيد»). */
+const STAFF_ONLY = wholeWords(
+  String.raw`${MONEY_IN} (?:\S+ )?(?:وصل|وصلت|وصلنا|وصلتنا|وصلني|اتاكد|اتراجع)`, String.raw`(?:وصلنا|وصلني|وصلتنا|استلمنا|استلمت|جالنا|تم استلام|راجعنا|ا?تاكدنا (?:من|ان)) (?:\S+ )?${MONEY_IN}`,
+  String.raw`(?:ال)?اشتراك(?:ك|كم)? (?:\S+ )?(?:اتفعل|مفعل|متفعل)`, String.raw`اشتراك(?:ك|كم) (?:\S+ )?(?:شغال|نشط|فعال|بدا)`, String.raw`(?:فعلنا|فعلت|تم تفعيل|اتفعل) (?:\S+ )?(?:ال)?اشتراك\S*`,
+  String.raw`(?:خلال|بعد|كمان|في ظرف|في اقل من) (?:\S+ )?(?:ساعه|ساعات|ساعتين|دقيقه|دقايق|دقائق)(?! (?:ال)?(?:عمل|شغل|دوام))`,
+  String.raw`(?:[هب]ي|ي|[هب]ت)(?:رد|راجع|فعل|تفعل|تم|تابع)\S* (?:\S+ ){0,3}(?:النهارده|انهارده|بكره|الليله|حالا|فورا|في الحال|علي طول|بسرعه)`,
+  String.raw`(?:[هب]?[تن]?|ال|ا)دفع\S* (?:\S+ ){0,3}(?:بعد|لما|وقت) ${WORKED}`, String.raw`(?:[هب][نيت]?ت?|ن|تت)عوض\S*|(?:ال)?تعويض\S*`,
+  String.raw`(?:[هب]?ي|[هب]ت)(?:غلي|(?:زيد|علي|رتفع) (?:\S+ )?(?:بكره|قريب|النهارده))`, String.raw`(?:ال)?(?:سعر|اسعار|تمن|عرض) (?:\S+ ){0,3}(?:(?:[هب]?ي|[هب]ت)(?:زيد|علي|رتفع|نتهي|خلص)|(?:النهارده|انهارده|دلوقتي) (?:بس|فقط))`);
+/** Papers of the company that the facts do not have; «معنديش معلومة عن السجل الضريبي» is honest. */
+const PAPERS = wholeWords(String.raw`(?:معتمد|مرخص|مسجل|تصريح|موثق)\S* (?:\S+ ){0,2}\S{0,2}(?:وزار|ضراي?ب|حكوم|الدول)\S*`, String.raw`(?:ال)?(?:سجل|بطاق|رقم|ملف)\S* (?:ال)?(?:ضريبي|تجاري)\S*`, '(?:مرخص|معتمد)ين');
+/** «لما التحويل يوصل», «بيتأكد إن المبلغ وصل»: still to happen. */
+const NOT_YET = /^(?:لما|لو|اذا|بعد|قبل|ان|انه|انها|لحد|اول)$/u;
+function claims(clause: string): boolean {
+  const said = tokensOf(clause).join(' ');
+  const found = (group: RegExp[], denied: (tokens: string[], at: number, end: number) => boolean) => group.some(claim => [...said.matchAll(claim)].some(({ 0: hit, index }) => {
+    const at = said.slice(0, index).split(' ').filter(Boolean).length, end = at + hit.split(' ').length, tokens = said.split(' ');
+    return !tokens.slice(at, end).some(token => NEGATION.test(token) || token === 'كام') && !denied(tokens, at, end);
+  }));
+  return found(STAFF_ONLY, (tokens, at) => deniesOutcome(tokens, at) || /(?:^| )(?:مش|مفيش|م\S+ش) (?:مطلوب(?: منك)?|[هبي]\S?نفع|لازم|ممكن|معناه\S*|[هب]يكون|فيه|عند\S*)$/u.test(tokens.slice(Math.max(0, at - 3), at).join(' '))
+      || NOT_YET.test(tokens[at - 1] ?? '') || tokens[at - 1] === 'ما' && NOT_YET.test(tokens[at - 2] ?? ''))
+    || found(PAPERS, (tokens, at, end) => tokens.slice(Math.max(0, at - 4), at).some(token => NEGATION.test(token)) || NEGATION.test(tokens[end] ?? ''));
+}
+/** «مش هتدفع غير لما تشتغل»: a promise made with a no. */
+const ONLY_AFTER_WORK = new RegExp(String.raw`(?:^| )(?:(?:مش|محدش|ولا) (?:\S+ ){0,2}?\S*دفع\S*|م\S*دفع\S*ش) (?:\S+ ){0,3}?(?:غير|الا) (?:بعد|لما|لو|وقت) ${WORKED}(?= |$)`, 'u');
+/** The data is stored with outside providers and erased within 30 days (PRIVACY_DETAILS): it is never «shared with nobody» nor «deleted at once». */
+const NOT_SHARED = /(?:^| )(?:(?:مش|ولا|عمرنا ما|م\S{2,}ش) (?:\S+ ){0,3}?\S*(?:شارك|بيع|تباع|نبعت|تتبعت|تطلع|تروح|توصل|ندي)\S* (?:\S+ ){0,3}?ل?(?:حد|طرف|اطراف|جهه|جهات)(?! (?:\S+ )?(?:غير|الا|قبل|بدون) )|م\S*(?:شارك|بيع)\S*ش |(?:محدش|مفيش حد) (?:\S+ ){0,2}?\S*(?:شوف|يطلع)|(?:في امان|سريه|محميه|امنه) (?:تماما|جدا|خالص))/u;
+const AT_ONCE = /(?:^| )\S{0,4}(?:مسح|حذف)\S* (?:(?!و|\S*وقف)\S+ ){0,3}?(?:فورا|في الحال|حالا|علي طول|في ساعتها|في نفس اليوم)(?= |$)|(?:^| )(?:فورا|في الحال|حالا|علي طول) (?!و)\S{0,4}(?:مسح|حذف)/u;
+const PERSONAL = /بيانات|معلومات|داتا|خصوصي|سيره|(?<![a-z])cv(?![a-z])/iu;
 const FREE = /^[وف]?(?:ال|ب|ل)?(?:مجان|ببلاش)/u;
 const REALLY_FREE = /ترشيح|(?<!\p{L})المتاح(?!\p{L})|معاين|فحص|فرص|وظايف|وظائف|خطوه|مراجع|مواهب|دور|لوحدك|بنفسك|(?<!\p{L})[وف]?تعمل/u;
 const PAID_THING = /(?:^| )[وف]?(?:ال)?(?:اشتراك|خدمه|متابعه|تجهيز|تجربه|اسبوع|شهر|باق[هات]|[اتنيه]?شترك)\S* (?:(?!و)\S+ ){0,2}(?:مجان|ببلاش)|كل يوم/u;
@@ -199,10 +232,11 @@ export function safeAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' | 
   // «تدوير» is recycling, and «بيدوّرك» is not a word: both are the model's slips for searching.
   // «حقك طبعًا» opens every second answer, whatever was asked; it means something only to somebody who fears a fraud.
   const opened = AFRAID.test(fold(input.question)) ? textAr : textAr.replace(OPENER, '');
-  const text = opened.replace(/تدوير/gu, 'بحث').replace(/([بهنأاي]\S?دوّ?ر)(ك|كم)(?!\p{L})/gu, '$1ل$2').replace(/[*_#`]/gu, '').replace(/[ \t]+/gu, ' ').replace(/\n{2,}/gu, '\n').trim();
+  const text = opened.replace(/تدوير/gu, 'بحث').replace(/([بهنأاي]\S?دوّ?ر)(ك|كم)(?!\p{L})/gu, '$1ل$2').replace(/[*_#`]/gu, '').replace(BARE_PREFIX, (_, prefix: string) => prefix && prefix + 'ـ').replace(/[ \t]+/gu, ' ').replace(/\n{2,}/gu, '\n').trim();
   if (text.length < 8 || text.length > MAX_ANSWER_CHARS || (text.match(ARABIC)?.length ?? 0) < text.length * 0.4) return null;
   const checked = text.replace(OWN_SITE, 'موقعنا');
-  if (containsContact(checked)) return null;
+  if (containsContact(checked) || GLUED.test(text)) return null;
+  const personal = PERSONAL.test(fold(text));
   // Their own age or years («بعد 21 سنة») may be repeated; a sum they offer may not.
   const years = [...normalizeDigits(input.question).matchAll(/(?<!\d)(\d{1,2}) ?(?:سن|عام|شهر|شهور)|(?:سني|عمري|عندي) (\d{1,2})(?!\d)/gu)].map(([, a, b]) => a ?? b);
   const known = new Set([...numbers([...input.facts, ...input.customer, ...input.jobs].join(' ')), ...years]);
@@ -218,6 +252,8 @@ export function safeAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' | 
     // The comma stays a word of its own: it ends a thought, and «هتاخد المبلغ، متقلقش» still says the money comes back.
     const few = threshold(sentence, input.facts), spoken = sentence.replace(/[«»"“”()]/gu, ' ').replace(/[،,؛;:]/gu, ' ، ').replace(/\s+/gu, ' ').trim();
     if (MONEY_BACK.test(spoken.replace(THEIR_CALL, ' ')) || NOT_OURS.test(spoken) || misprices(sentence, input.facts) || few === 'wrong') return null;
+    if (ONLY_AFTER_WORK.test(spoken) || personal && (NOT_SHARED.test(spoken) || AT_ONCE.test(spoken))) return null;
+    if (sentence.split(/[،,؛;:]| لكن /u).some(claims)) return null;
     for (const clause of sentence.replace(FRAUD, ' ').split(/[،,؛;:]| (?:بس|لكن) /u)) {
       const tokens = tokensOf(clause);
       if (promises(tokens)) return null;

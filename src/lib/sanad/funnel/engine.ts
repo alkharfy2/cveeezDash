@@ -137,9 +137,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     result.purgeFileIds = [...new Set(result.purgeFileIds)];
     if (input.kind === 'inbound') {
       // Under staff ownership only control confirmations (STOP / erasure) reach the customer: the chat belongs to
-      // staff, but a withdrawal must always be acknowledged (Phase E/K rule; emulator worker (9), funnel human-erasure).
+      // staff, but a withdrawal must always be acknowledged (Phase E/K rule; emulator worker (9), funnel human-erasure),
+      // and so must the return from one: STOPPED itself says «اكتب «كمّل»».
       if (state.owner === 'human') {
-        result.replies = result.replies.filter(r => r.kind === 'text' && (r.text === copy.STOPPED || r.text === copy.ERASED));
+        result.replies = result.replies.filter(r => r.kind === 'text' && [copy.STOPPED, copy.ERASED, copy.BACK_WITH_STAFF].includes(r.text));
       } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay) reply(stagePrompt());
     }
     return result;
@@ -264,10 +265,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (step !== 'offer' && !['answer', 'goodbye'].includes(answer.kind)) return false;
     s.unknownCount = 0; s.awaiting = null;
     if (answer.kind === 'subscribe') await startNow(text);
-    else if (answer.kind === 'staff') await handoff('unclassified');
+    else if (answer.kind === 'staff') await handoff(s.payment?.awaitingReceipt ? 'payment' : 'unclassified');
     else if (answer.kind === 'goodbye') { if (step === 'offer') closeOffer(text, copy.OFFER_GOODBYE); else reply(copy.PAYWALL_COURTESY); }
     else if (answer.kind === 'discount') await handoff('price', copy.PRICE_OBJECTION);
     else if (answer.kind === 'refund') { const said = copy.refundAnswerAr(await offerTerms()); remember(text, said); reply(said); }
+    // «وصلني ✅» after the payment details reads as «the money arrived».
+    else if (answer.kind === 'noted' && s.payment?.awaitingReceipt) { remember(text, copy.RECEIPT_PROMPT, true); reply(copy.RECEIPT_PROMPT); }
     else if (answer.kind === 'noted') {
       const invited = !s.salesTalk?.at(-1)?.invited;
       remember(text, copy.PAYWALL_NOTED, invited); reply(invited ? copy.PAYWALL_NOTED + '\n' + await nextStep() : copy.PAYWALL_NOTED);
@@ -376,7 +379,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const picked = pick && (!pick.alone || !!message && questionReplyIsCurrent(js.menu, message) && !(consentOpen && pick.n <= 2)) ? pick : null;
     if (!entering && ['كمل', 'نكمل', 'عايز اكمل', 'عاوز اكمل', 'كملي', 'اكمل'].includes(value)) { toConsent(); return; }
     if (!entering && !jobPost && grammar.offersCv(text)) { s.unknownCount = 0; reply(copy.SEND_CV_HERE); return; }
-    const answer = entering || jobPost || picked ? null : grammar.yesNo(text);
+    const answer = entering || jobPost || picked ? null : offered && grammar.refusesAnalysis(text) ? 'no' : grammar.yesNo(text);
     if (answer === 'yes') {
       s.unknownCount = 0;
       // «موافق» under the talent-network referral accepts that offer.
@@ -1516,15 +1519,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** A message after «وقف». True = the turn is over. */
   async function afterStop(): Promise<boolean> {
-    // Written before the stop and read after it: the stop came last.
-    if (s.owner !== 'sanad' || now <= (s.stoppedAtMs ?? 0)) return false;
+    // Written before the stop and read after it: the stop came last. While the staff hold the chat only «كمّل» itself is read.
+    const staff = s.owner === 'human';
+    if (now <= (s.stoppedAtMs ?? 0) || staff && (m.kind !== 'text' || grammar.comesBack(m.text) !== 'resume')) return false;
     const receipt = !entitled() && s.payment?.awaitingReceipt && (m.kind === 'image' || m.kind === 'pdf');
     // A subscriber's daily messages start again only when they ask for exactly that, to subscribe, or say they paid.
     const quiet = m.kind === 'text' && (!/\p{L}/u.test(m.text) || grammar.isCourtesy(m.text) || grammar.isAcknowledgement(m.text) || grammar.yesNo(m.text) !== null
         || grammar.menuChoice(m.text) !== null || grammar.declinesOffer(m.text) || grammar.isStopRequest(m.text) || grammar.controlMention(m.text) !== null
         || grammar.gmailDisconnectRequest(m.text) || grammar.foundJob(m.text) || !/[?؟]/u.test(m.text) && /(?:^| )و?(?:مش|بلاش|كفايه|خلاص|بطل\S*|م\S{3,}ش)(?: |$)/u.test(normalizeLoose(m.text)));
     const asks = m.kind === 'text' ? grammar.comesBack(m.text) : null;
-    const back = receipt ? 'request' : m.kind !== 'text' || s.paid && asks === 'request' && !['subscribe', 'payment'].includes(grammar.paywallIntent(m.text) ?? '') ? null
+    const back = receipt ? 'request' : m.kind !== 'text' || s.paid && asks === 'request' && !['subscribe', 'payment'].includes(grammar.paywallIntent(m.text, true) ?? '') ? null
       : asks ?? (!quiet && !s.paid && searchChoices(m.text).field && !grammar.refundOrCancel(m.text) ? 'request' : null);
     if (!back) {
       if (m.kind === 'text' && (grammar.humanHandoffRequest(m.text) || grammar.complaintRequest(m.text) || grammar.refundOrCancel(m.text))) { await handoff('human_request'); return true; }
@@ -1534,6 +1538,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // A state saved before `stoppedFrom` existed: the entitlement repair below moves a subscriber on from the paywall.
     const from = receipt ? 'paywall' : s.stoppedFrom ?? (s.paid || s.preview?.status === 'shown' ? 'paywall' : !s.consent || erasureActive(s) ? 'job_search' : s.profile ? 'card' : 'awaiting_cv');
     go(from); s.stoppedAtMs = null; delete s.stoppedFrom; delete s.stopHintSent; event('stop_lifted');
+    if (staff) {
+      if (s.handoff?.resumeStage === 'stopped') s.handoff.resumeStage = from;
+      reply(copy.BACK_WITH_STAFF); return true;
+    }
     if (s.stage === 'erased' || s.stage === 'new' || (entitled() ? s.stage === 'paywall' : ['active', 'cv_review', 'onboarding'].includes(s.stage))) return false;
     const vague = back === 'request' && s.stage === 'job_search' && grammar.routingIntent(m.text) === 'job' && !searchChoices(m.text).field && !searchChoices(m.text).place;
     if (back === 'request' && !vague) return false;
@@ -1546,11 +1554,20 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.stage === 'paywall' && !entitled()) await offerTerms();
     reply(line + '\n\n' + (s.stage === 'consent' ? copy.CONSENT_NOTICE : stagePrompt()));
   }
+  /** The last thing we said was «is this a receipt, or a CV?». */
+  const fileAsked = (): boolean => s.salesTalk?.at(-1)?.a === copy.OFFER_FILE_ASK;
+  /** They say it is paid, name the receipt, or wait for somebody to look at it: the payment details never go out again on this. */
+  function saysPaid(text: string): boolean {
+    if (entitled() || s.stage !== 'paywall') return false;
+    const waiting = !!s.payment?.awaitingReceipt;
+    return grammar.namesReceipt(text, waiting || fileAsked()) || waiting && (grammar.claimsPaid(text) || grammar.noReceipt(text) || grammar.nobodyAnswered(text));
+  }
   async function interceptPayment(text: string): Promise<boolean> {
+    if (saysPaid(text)) { await requestPayment('payment', text); return true; }
     // Corrections and onboarding answers are not CV texts, so a longer payment question is still caught there.
     const cap = s.stage === 'card' || s.stage === 'editing' || s.stage === 'onboarding' || s.stage === 'cv_review' ? 300 : 80;
     if (s.stage === 'new' || s.stage === 'routing' || text.trim().length >= cap || grammar.looksLikeJobPost(text)) return false;
-    if (!entitled() && grammar.serviceQuestion(text)) return false;
+    if (!entitled() && (grammar.serviceQuestion(text) || s.stage === 'paywall' && grammar.asksHiringGuarantee(text))) return false;
     if (!entitled() && s.stage === 'paywall') {
       if (await planPick(text)) { await requestPayment('subscribe', text); return true; }
       if (await answersOlderMessage(text)) return true;
@@ -1574,7 +1591,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(copy.JOB_SEARCH_DONE); return true;
     }
     if (!entitled() && grammar.declinesPaidPlan(text)) return false;
-    const intent = grammar.paywallIntent(text);
+    const intent = grammar.paywallIntent(text, entitled());
     if (intent !== 'payment' && intent !== 'subscribe') return false;
     if (!entitled() && s.stage === 'paywall' && intent === 'subscribe' && !grammar.plainRequest(text, 'subscribe') && await answerByAi(text)) return true;
     await requestPayment(intent, text); return true;
@@ -1586,6 +1603,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function offerTerms(): Promise<OfferTerms | null> {
     if (s.paid) return null;
     return offerCache ??= await service('offerTerms', () => services.offerTerms?.(s.profile?.track ?? null) ?? null, null);
+  }
+  /** «250 جنيه» alone under a picture: the sum of a transfer. */
+  async function captionIsPrice(caption: string): Promise<boolean> {
+    const sum = caption.trim().length <= 20 ? grammar.claimedAmount(caption) : null, terms = sum === null ? null : await offerTerms();
+    return !!terms && (sum === terms.trial.priceEgp || sum === terms.month?.priceEgp);
   }
   /** Was an offer question delivered before they typed this? */
   const offerArrived = (): boolean => { const since = s.offerQuestion?.firstSentAtMs ?? s.offerQuestion?.sentAtMs; return since != null && now > since; };
@@ -1632,19 +1654,21 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.subscribeEarly = true; await currentStep(copy.SUBSCRIBE_FIRST); return;
     }
     if (entitled() || s.stage !== 'paywall') { await handoff(reason); return; }
-    const terms = await offerTerms(), sent = terms && grammar.paymentClaim(text) ? grammar.claimedAmount(text) : null;
+    const claimed = grammar.paymentClaim(text) || saysPaid(text), again = fileAsked();
+    const terms = await offerTerms(), sent = terms && claimed ? grammar.claimedAmount(text) : null;
     // «حوّلت 900» says more than the «1» before it. An amount that is neither price leaves the plan open for the staff.
     const plan = sent !== null && terms ? sent === terms.trial.priceEgp ? 'trial' as const : sent === terms.month?.priceEgp ? 'month' as const : null
       : await planPick(text) ?? s.payment?.plan ?? null;
     const offer = await paymentOffer(terms && copy.paymentHeadlineAr(terms, plan));
     if (!offer) { await handoff(reason); return; }
     const menu = s.payment?.menu ? { menu: s.payment.menu } : {};
-    if (grammar.paymentClaim(text)) {
-      const asked = s.payment?.screenshotAsked;
+    if (claimed) {
+      // Said twice, or nothing to show for it: a person looks for the transfer.
+      const asked = s.payment?.screenshotAsked || grammar.noReceipt(text);
       s.payment = { awaitingReceipt: true, screenshotAsked: true, ...(plan ? { plan } : {}), ...menu };
       // The staff note reads the plan: it must carry the sum of this message, not the choice before it.
       if (asked) { await handoff('payment'); return; }
-      go('paywall'); s.awaiting = null; reply(copy.PAYMENT_SCREENSHOT); return;
+      go('paywall'); s.awaiting = null; reply(again ? copy.RECEIPT_AGAIN : copy.PAYMENT_SCREENSHOT); return;
     }
     s.payment = { awaitingReceipt: true, screenshotAsked: s.payment?.screenshotAsked ?? false, ...(plan ? { plan } : {}), ...menu };
     go('paywall'); s.awaiting = null; methodsText = offer; reply(offer);
@@ -1674,6 +1698,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const shortCommand = text.trim().length < 120;
     const say = (line: string) => { s.unknownCount = 0; reply(line); return true; };
     const consentAsked = s.stage === 'consent' || s.stage === 'job_search' && !!s.jobSearch?.offeredFor;
+    // A no in their own words: the consent question itself records it.
+    if (consentAsked && grammar.refusesAnalysis(text)) return false;
+    if (s.stage === 'paywall' && !entitled() && grammar.asksHiringGuarantee(text)) {
+      const said = copy.hiringAnswerAr(await offerTerms());
+      remember(text, said, true); return say(said + '\n' + await nextStep());
+    }
+    if (s.stage === 'paywall' && fileAsked() && grammar.namesFile(text)) { remember(text, copy.OFFER_FILE_LATER, true); return say(copy.OFFER_FILE_LATER + '\n' + await nextStep()); }
     if (!entitled() && shortCommand && grammar.serviceQuestion(text)) {
       return say(s.stage === 'job_search' ? copy.SERVICE_BRIEF + '\n\n' + stagePrompt() : copy.SERVICE_BRIEF);
     }
@@ -1722,11 +1753,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       return contextual(copy.PAID_NEED_CV);
     }
+    if (!entitled() && grammar.nobodyAnswered(text) && !saysSearch(text)) return contextual(copy.NOBODY_ANSWERED);
     if (shortCommand && s.stage === 'job_search' && consentAsked && grammar.moreDetails(text)) {
       return say(copy.LIST_DETAILS + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
     }
     if (grammar.asksIfBot(text)) return contextual(copy.BOT_ANSWER);
-    if (shortCommand && grammar.privacyRequest(text, consentAsked)) {
+    if (shortCommand && (grammar.privacyRequest(text, consentAsked) || !entitled() && (consentAsked || s.stage === 'paywall') && grammar.dataQuestion(text))) {
       if (consentAsked) return say(copy.CONSENT_DETAILS);
       // Typed right after «موافق»: the details must not be the last thing they read, or they lose the step they were on.
       if (s.stage === 'paywall') await offerTerms();
@@ -2007,7 +2039,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     case 'consent': {
       const agreed = m.kind === 'text' ? grammar.leadingYes(m.text) : null;
       if (agreed) keepDraft(agreed.rest);
-      const decision = agreed ? 'yes' : m.kind === 'text' ? grammar.yesNo(m.text) : null;
+      const decision = agreed ? 'yes' : m.kind === 'text' ? grammar.refusesAnalysis(m.text) ? 'no' : grammar.yesNo(m.text) : null;
       if (decision !== null && !processingReplyIsCurrent()) toConsent();
       else if (decision === 'yes') await grantProcessing(m.text);
       else if (decision === 'no') {
@@ -2093,6 +2125,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     case 'paywall': {
       if (['pdf', 'image', 'file'].includes(m.kind) || m.kind === 'voice' && (entitled() || !s.consent)) {
         s.awaiting = null;
+        // A CV or a job ad from somebody who has no payment details yet is no transfer (campaign 2026-12-23).
+        const isReceipt = s.payment?.awaitingReceipt || grammar.paymentClaim(m.text) || grammar.claimsPaid(m.text) || grammar.namesReceipt(m.text) || await captionIsPrice(m.text);
+        if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && !isReceipt) {
+          s.unknownCount = 0; remember(m.text.trim() || 'ملف', copy.OFFER_FILE_ASK, true);
+          reply(copy.OFFER_FILE_ASK + '\n' + await nextStep()); break;
+        }
         // Audit #15: «استلمنا صورة التحويل» only for a file that was actually stored (a failed download arrives fileless).
         if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && await paymentOffer()) {
           // «900 جنيه» under the receipt says which plan was paid, whatever was chosen before.
@@ -2164,7 +2202,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // Payment first (V4): a payment or subscription message goes to a human, the cheap mistake. A job post is
       // screened first (final test, Dec 16): «رسوم تسجيل 500 جنيه تتدفع فودافون كاش» is a scam fee to warn about,
       // and it had become a payment handoff («الفريق هيأكد معاك تفاصيل الاشتراك»). Not a job post → the human route.
-      if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) {
+      if (m.kind === 'text' && ['payment', 'subscribe'].includes(grammar.paywallIntent(m.text, true) ?? '')) {
         if (grammar.looksLikeJobPost(m.text) && !grammar.customerPaymentLine(m.text)) {
           await receiveForward({ kind: 'text', text: m.text, inboundId: m.id }, () => handoff('payment'));
         } else await handoff('payment');

@@ -14,13 +14,13 @@ import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 //  - atomic dedup via docRef.create() (not exists()+set())
 //  - Firestore Timestamps + set-once firstMessageAt via a transaction
 import { randomUUID } from 'node:crypto';
-import { isStopRequest, isErasureRequest, searchObjection, withdrawSearch, gmailDisconnectRequest } from '@/lib/sanad/funnel/grammar';
+import { comesBack, isStopRequest, isErasureRequest, searchObjection, withdrawSearch, gmailDisconnectRequest } from '@/lib/sanad/funnel/grammar';
 import { recordProtectedInbound } from './retention';
 import { conversationIdFor } from '@/lib/sanad/funnel/ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '@/lib/sanad/storage/files';
 import { getSanadGatewayGate, OFF_GATE, type SanadGatewayGate } from '@/lib/sanad/gateway/config';
 import { gatewayInboundId, gatewayMessageRef, gatewayAliasDocId, gatewayWorkId } from '@/lib/sanad/gateway/ids';
-import { decideNewConversationOwner, flipToHuman, isSanadEcho, type GatewaySanadField } from '@/lib/sanad/gateway/ownership';
+import { decideNewConversationOwner, flipToHuman, gatewayErasureActive, isSanadEcho, type GatewaySanadField } from '@/lib/sanad/gateway/ownership';
 import { buildGatewayWorkItem, gatewayInboundKind, SANAD_GATEWAY_WORK_COLLECTION, SANAD_GATEWAY_ALIASES_COLLECTION } from '@/lib/sanad/gateway/work';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
@@ -351,8 +351,11 @@ export async function saveGatewayInboundMessage(
     const isPrivate = protectedConversation({ sanad: existing ?? field });
     const subjectId = isPrivate ? await recordProtectedInbound(db, tx, conversationId, session,
       { ...convSnap.data(), ...commonConv }, tsMs, now.toMillis(), control === 'gmail_disconnect') : null;
+    // «كمّل» after «وقف» while the staff hold the chat: Sanad lifts the stop and leaves the chat with them.
+    const back = !owned && existing?.protected === true && (existing.stopped === true || existing.stopInboundAtMs != null)
+      && !gatewayErasureActive(existing) && messageType === 'text' && comesBack(text) === 'resume';
     // Ordinary work only while the gate is on; control work whenever this is a protected chat's control message.
-    const writesWork = (control !== null || (owned && gate.routing !== 'off')) && workRef !== null && inboundId !== null;
+    const writesWork = (control !== null || ((owned || back) && gate.routing !== 'off')) && workRef !== null && inboundId !== null;
     const seq = writesWork ? (convSnap.data()?.sanadInputSeq ?? 0) + 1 : null;
     const salesStop = !owned && messageType === 'text' && isOptOutMessage(text);
     const controlPatch = control === 'stop'
