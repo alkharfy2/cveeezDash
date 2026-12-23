@@ -52,6 +52,8 @@ export interface SanadOutboxEntry extends PreviewDelivery {
   text: string; ownerSeq: number; killGeneration?: number; createdAtMs: number; turnKey: string; index: number;
   document?: { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; masterReview?: { version: number; hash: string } };
   triggerAtMs?: number; control?: 'stop' | 'erasure' | null;
+  /** An automatic retry finished it: it may have waited for a session, and nobody is woken for it. */
+  dayOnly?: boolean;
   capRecovery?: { atMs: number; stage: 'routing' | 'job_search' };
   status: 'queued' | 'sending' | 'sent' | 'dry_run' | 'cancelled' | 'denied' | 'failed' | 'needs_review';
   notBeforeMs: number; attempts: number; lease: { owner: string; untilMs: number } | null;
@@ -500,6 +502,12 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
                   notBeforeMs: Math.max(restriction.endsAtMs, deps.now()), reason: restrictionReason(restriction.code) });
                 return { held: true };
               }
+            }
+            const morning = cairoAt(businessYmd(deps.now()), '08:00');
+            if (entry.dayOnly && deps.now() < morning) {
+              releaseReservation();
+              tx.update(refFor(entry), { status: 'queued', lease: null, notBeforeMs: morning, reason: 'quiet_hours' });
+              return { held: true };
             }
             if (gatewaySession?.status !== 'WORKING') {
               releaseReservation();

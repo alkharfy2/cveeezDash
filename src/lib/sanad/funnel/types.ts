@@ -415,7 +415,8 @@ export type FunnelInput =
   /** Their last message was read but its reply never left (daily cap, owner change): ask the current question again. */
   | { kind: 'prompt_again'; atMs: number }
   /** The gateway tick found `state.outageRetry` due (owner 5-أ). */
-  | { kind: 'retry_due'; retryId: string; atMs: number };
+  /** `blocked`: the customer's STOP or erasure is saved at the gateway and not processed yet. */
+  | { kind: 'retry_due'; retryId: string; atMs: number; blocked?: boolean };
 
 export const FUNNEL_EVENT_NAMES = [
   'started', 'ad_lead', 'routing_asked', 'routed_job', 'routed_cv', 'consent_asked', 'consent_granted',

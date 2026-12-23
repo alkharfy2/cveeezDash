@@ -1,5 +1,6 @@
 import { runFunnelTurn, type FunnelTurnDeps } from './runner';
 import type { Conversation } from './store';
+import { gatewayErasureActive, type GatewaySanadField } from '../gateway/ownership';
 import { safeErrorDetail, sanadLog } from '../redact';
 import { FUNNEL_LIMITS } from './types';
 
@@ -37,9 +38,11 @@ export async function runOutageRetries(deps: FunnelTurnDeps, opts: { nowMs: numb
     if (!retry || (conv.transport === 'gateway' && !conv.gateway)) continue;
     counts.attempted++;
     try {
+      const sanad = conv.gateway ? (await deps.db.collection('gateway_conversations').doc(conv.gateway.conversationId).get()).data()?.sanad as GatewaySanadField | undefined : undefined;
+      const blocked = gatewayErasureActive(sanad) || sanad?.stopRequestedAtMs != null || sanad?.stopInboundAtMs != null;
       await runFunnelTurn({ ...deps, nowMs: opts.nowMs }, {
         transport: conv.transport, existingConvId: row.id, chatKey: '', numberKey: '',
-        input: { kind: 'retry_due', retryId: outageRetryId(retry), atMs: opts.nowMs },
+        input: { kind: 'retry_due', retryId: outageRetryId(retry), atMs: opts.nowMs, ...(blocked ? { blocked } : {}) },
         ...(conv.gateway ? { gateway: { gatewayConversationId: conv.gateway.conversationId, session: conv.gateway.session,
           workId: null, messageDocId: null, storedFileId: null } } : {}),
       });

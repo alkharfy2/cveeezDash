@@ -104,7 +104,10 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     const committed = await commitTurn(deps.db, { convId, owner, nowMs, leaseNowMs: nowMs + Date.now() - wallStarted, state: result.state, transcript, inboundId,
       // Control fences compare against WhatsApp's second-precision timestamps: a moderator action's reply is
       // floored to its second, so a STOP sent in that same second still cancels it.
-      triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs : Math.floor(nowMs / 1000) * 1000,
+      // A retry answers the message they sent before it: a STOP or an erasure since then cancels its reply too.
+      triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs
+        : Math.min(Math.floor(nowMs / 1000) * 1000, req.input.kind === 'retry_due' ? result.state.lastGenuineInboundMs ?? Infinity : Infinity),
+      ...(req.input.kind === 'retry_due' && !result.state.paid ? { dayOnly: true } : {}),
       consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase,
       ...(req.input.kind === 'returned_to_sanad' && req.input.automatic ? { automaticReturnSeq: req.input.gatewaySeq } : {}),
       ...(req.input.kind === 'expired' ? { expiryAtMs: req.input.atMs } : {}),

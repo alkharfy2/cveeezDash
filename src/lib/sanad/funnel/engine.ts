@@ -4,7 +4,7 @@ import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
 import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail, menuPick, onSiteWork, outsideCurrentFields, picksListedJob, searchChoices,
-  saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, statedYears, yearsOfWork, type SearchChoices } from './job-search';
+  saysSearch, starter, startsWithJobDetails, chosenRoles, namedRoles, pickedField, statedYears, yearsOfWork, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { scrubContacts } from './scrub';
@@ -94,6 +94,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (message && s.master) delete s.master.pendingDuties;
   const now = input.kind === 'inbound' ? input.message.atMs : input.atMs;
   const inboundId = message?.id ?? null;
+  /** The runner's turn key: a question sent by the tick's retry is delivered under it, and only a delivered card can be confirmed. */
+  const questionKey = input.kind === 'retry_due' ? `retry_${input.retryId}` : inboundId;
   const consumedFileIds = new Set<string>();
   /** The card or the offer that follows this message is already in the queue: say nothing more. */
   let cardOnItsWay = false;
@@ -105,7 +107,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function finish(): StepResult {
     result.replies.forEach((r, index) => {
       if (r.kind !== 'text') return;
-      const question = { atMs: now, inboundId, index };
+      const question = { atMs: now, inboundId: questionKey, index };
       const resent = (delivered: QuestionDispatch | null | undefined) => resentQuestion(question, delivered);
       const i = s.master?.interview;
       if (input.kind !== 'master_reminder' && i?.current && i.prompt && r.text.endsWith(i.prompt)) {
@@ -192,7 +194,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!s.profile) return;
     const { gender, militaryStatus, nationality } = s.profile;
     s.profileDemographics = { gender, militaryStatus, nationality, confirmed: false };
-    s.cardQuestion = { atMs: now, inboundId, index: result.replies.length };
+    s.cardQuestion = { atMs: now, inboundId: questionKey, index: result.replies.length };
     reply(prefix + cardTextAr(s.profile, s.editRounds > 0));
   }
   const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean | string[]>): void => {
@@ -599,6 +601,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const claim = await service('claimExtraction', () => services.claimExtraction({ replacement }), null);
     if (!claim) { await extractionFailed('unavailable'); return false; }
     if (!claim.ok) {
+      clearRetry('extraction'); // A refusal is final: the same retry would come due on every tick.
       if (claim.reason === 'used') await usedPreview();
       else if (s.profile) {
         purgePending(); showCard(copy.ATTEMPTS_USED + '\n'); go('card');
@@ -637,7 +640,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // and retrying timeouts kept a customer waiting ~4 min before «فيه ضغط» (production test, 2026-11-22).
     if (!r.ok && r.error === 'invalid_output') {
       const retry = entitled() ? { ok: true as const } : await service('claimExtraction', () => services.claimExtraction({ replacement: false }), null);
-      if (!retry?.ok) { await extractionFailed(r.error); return; }
+      if (!retry?.ok) { clearRetry('extraction'); await extractionFailed(r.error); return; }
       r = await service('extractCv', () => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
       if (!r.ok && outage(r.error) && !entitled()) giveBack.push(false);
     }
@@ -742,7 +745,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** No model to read the correction: a field or a city is taken as it stands, anything else is kept for the CV, and the search goes on. */
   function editWithoutModel(text: string, saveCorrection: () => void): void {
-    const { field, place } = searchChoices(text), roleIds = field ? chosenRoles(field) : [], years = yearsOfWork(text);
+    const { field, place } = searchChoices(text), years = yearsOfWork(text), said = normalizeLoose(text);
+    // «عندي شهادة سلامة مهنية» adds a certificate; «أنا محاسب» corrects the work itself.
+    const works = /(?:^| )(?:انا|شغال\S?|بشتغل|اشتغلت|مجالي|شغلي|وظيفتي)(?= |$)/u.test(said), certificate = /(?:^| )(?:شهاده|شهادات|كورس\S*|دوره|دورات|دبلومه)(?= |$)/u.test(said);
+    const roleIds = !field || certificate ? [] : works ? namedRoles(field) : chosenRoles(field);
     saveCorrection();
     if (!s.profile || !place && !roleIds.length && years === null) { reply(copy.EDIT_NOTED); go('card'); return; }
     s.profile = { ...s.profile, ...(roleIds.length ? { track: field!.track, roleIds, summaryAr: ROLE_LABEL_AR[roleIds[0]] } : {}), ...(years !== null ? { years } : {}),
@@ -1428,6 +1434,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (input.kind === 'retry_due') {
     const due = s.outageRetry;
     if (!due || now < due.dueAtMs) return finish();
+    // «امسح بياناتي» or «وقف» is saved and waits for its own turn: nothing of theirs goes to a model before it.
+    if (input.blocked) { s.outageRetry = null; return finish(); }
     const runnable = s.owner === 'sanad' && (entitled() || due.kind === 'extraction') && !!s.consent && s.stage !== 'stopped' && s.stage !== 'erased'
       && (due.kind === 'master' ? s.stage === 'cv_review' && !!s.master : s.stage === 'collecting' && s.cvParts.length > 0);
     if (!runnable) { s.outageRetry = null; return finish(); }

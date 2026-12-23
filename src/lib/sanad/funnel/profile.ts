@@ -8,7 +8,7 @@ import { SANAD_SKILL_IDS, type SanadCertificateId, type SanadSkillId } from '../
 import { SANAD_ROLES } from '../jobs/roles';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL, formatYearsAr } from '../match/reasons';
 import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types';
-import { chosenRoles, searchChoices, yearsOfWork } from './job-search';
+import { namedRoles, searchChoices, yearsOfWork } from './job-search';
 import { customerPlace } from './customer-place';
 import type { CvPart, ExtractedProfile, FunnelState, HandoffReason, JobSearch } from './types';
 import { sanadLog } from '../redact';
@@ -153,7 +153,7 @@ export function profileFromWords(parts: readonly CvPart[], wanted: JobSearch['fi
   if (!texts.length || texts.some(text => !text)) return null;
   const text = texts.join('\n'), field = wanted ?? searchChoices(text).field;
   if (!field) return null;
-  const roleIds = chosenRoles(field).length ? chosenRoles(field) : field.roleId ? [field.roleId] : [];
+  const roleIds = namedRoles(field);
   if (!roleIds.length) return null;
   const years = yearsOfWork(text), place = customerPlace(text).place;
   return {

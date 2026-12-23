@@ -2373,9 +2373,19 @@ async function main(): Promise<void> {
     const waiting = await run(state(), { kind: 'inbound', message: { id: 'cv2', atMs: at8, text: '', kind: 'pdf', file: file('pdf') }, adLead: false }, g);
     const back = await run(waiting.state, { kind: 'retry_due', retryId: 'ok', atMs: waiting.state.outageRetry!.dueAtMs }, g);
     assert.equal(back.state.stage, 'card'); assert.equal(back.state.outageRetry, null); assert.ok(back.replies.length);
+    // Codex review 17: the card of a retry is confirmed like any other; «امسح بياناتي» waiting at the gateway stops the retry; a refused claim ends it.
+    const yes = await run(back.state, { kind: 'inbound', message: { id: 'yes', atMs: waiting.state.outageRetry!.dueAtMs + 20_000, text: '1', kind: 'text', file: null }, adLead: false }, g);
+    assert.equal(yes.state.stage, 'paywall'); assert.ok(yes.replies.length);
+    const k = fake(), blocked = await run(waiting.state, { kind: 'retry_due', retryId: 'b', atMs: waiting.state.outageRetry!.dueAtMs, blocked: true }, k);
+    assert.equal(count(k, 'extractCv'), 0); assert.equal(blocked.replies.length, 0); assert.equal(blocked.state.outageRetry, null);
+    const twice = structuredClone(waiting.state); twice.profile = structuredClone(extracted);
+    assert.equal((await run(twice, { kind: 'retry_due', retryId: 'c', atMs: waiting.state.outageRetry!.dueAtMs }, fake({ claims: [{ ok: false, reason: 'replacements' }] }))).state.outageRetry, null);
+    const wrong = state('card'); wrong.profile = { ...structuredClone(extracted), track: 'sales', roleIds: ['sales_rep'] };
+    const fixed = await run(wrong, inbound('مش مبيعات أنا محاسب خبرة ست سنين'), fake({ corrections: [{ ...down }] }));
+    assert.deepEqual(fixed.state.profile?.roleIds, ['acc_general']); assert.equal(fixed.state.profile?.years, 6);
     // Typed work needs no model at all; a line that names no field still waits for one.
     for (const [said, track, years] of [['اشتغلت سيلز ملابس 3 سنين في الجيزة وعايز شغل قريب مني', 'sales', 3], ['خدمة عملاء وكول سنتر خبرة سنتين ساكنة في القاهرة', 'customer_service', 2],
-      ['سكرتيرة ومعنديش خبرة قبل كده وساكنة في طنطا', 'hr_admin', 0], ['عندي 25 سنة واشتغلت في مبيعات ملابس فترة كبيرة وساكن في اسكندرية', 'sales', null]] as const) {
+      ['سكرتيرة ومعنديش خبرة قبل كده وساكنة في طنطا', 'hr_admin', 0], ['أنا محاسب عندي 25 سنة وعايز شغل قريب من بيتي في القاهرة', 'accounting', null], ['عندي 25 سنة واشتغلت في مبيعات ملابس فترة كبيرة وساكن في اسكندرية', 'sales', null]] as const) {
       const typed = await run(state(), inbound(said), fake({ extract: [{ ...down }] }));
       assert.equal(typed.state.stage, 'card', said); assert.equal(typed.state.profile?.track, track, said); assert.equal(typed.state.profile?.years, years, said);
       assert.equal(typed.handoff, null); assert.equal(typed.state.outageRetry ?? null, null);

@@ -57,6 +57,22 @@ async function main() {
     assert.equal((await none.get()).data()?.updatedAtMs, before);
     // Nothing due any more: the next tick reads an empty page.
     assert.deepEqual(await runOutageRetries(deps, { nowMs: nowMs + 1, budgetMs: 10_000 }), { attempted: 0 });
+    // Codex review 17: «امسح بياناتي» is saved at the gateway and not processed yet. The due retry sends nothing of theirs to a model and ends.
+    for (const [name, sanad, tries] of [['erasure', { owner: 'sanad', seq: 1, erasureRequestedAtMs: nowMs - 500, erasureInboundAtMs: nowMs - 600 }, false],
+      ['stop', { owner: 'sanad', seq: 1, stopRequestedAtMs: nowMs - 500 }, false], ['none', { owner: 'sanad', seq: 1 }, true]] as const) {
+      const gatewayId = `gw-${name}`, convId = conversationIdFor('gateway', `synthetic-${name}`, env);
+      await db.doc(`gateway_conversations/${gatewayId}`).set({ sessionName: 'synthetic-session', sanad });
+      await ensureConversation(db, { convId, transport: 'gateway', numberHash: numberHashFor(name, env), nowMs: nowMs - 1000,
+        gateway: { conversationId: gatewayId, session: 'synthetic-session' } });
+      const state = initialFunnelState({ nowMs: nowMs - 1000 });
+      state.stage = 'collecting'; state.lastGenuineInboundMs = nowMs - 1000; state.consent = { version: 'test', atMs: nowMs - 1000, inboundId: 'consent', reply: '1' };
+      state.cvParts = [{ kind: 'text', text: 'بشتغل في مكان كبير بقالي فترة وعايز حاجة أحسن من كده', fileId: null, mimeType: null, bytes: 1, pages: null, inboundId: 'cv', atMs: nowMs - 1000 } as never];
+      state.outageRetry = { kind: 'extraction', attempt: 1, dueAtMs: nowMs - 1 };
+      await db.doc(`sanad_conversations/${convId}`).update({ state });
+      await runOutageRetries(deps, { nowMs: nowMs + 1000, budgetMs: 10_000 });
+      const after = (await db.doc(`sanad_conversations/${convId}`).get()).data()!.state;
+      assert.equal(!!after.outageRetry, tries, name); if (tries) assert.equal(after.outageRetry.attempt, 2, name);
+    }
     // Killed or disabled runtime: no query at all.
     assert.deepEqual(await runOutageRetries({ ...deps, runtime: { ...runtime, killed: true } }, { nowMs: nowMs + 120_000 }), { attempted: 0 });
     assert.equal((await future.get()).data()?.state.outageRetry.attempt, 1);

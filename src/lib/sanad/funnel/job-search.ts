@@ -202,7 +202,8 @@ export function yearsOfWork(text: string): number | null {
   const isAge = ({ before }: typeof said[number]) => /^(?:و?عندي|و?عندى|و?سني|و?عمري|و?السن|و?سن)$/u.test(before.at(-1) ?? '');
   const worked = said.filter(one => !isAge(one)), [only] = worked.length ? worked : said;
   if (!only || worked.length > 1 || !worked.length && said.length > 1 || only.years > 50) return null;
-  const named = / ?(?:من )?(?:ال)?(?:خبره|شغل)(?: |$)/u.test(only.after.slice(0, 12)) || !isAge(only) && only.before.some(word => /^(?:و|ب)?(?:خبره|خبرتي|بقالي|اشتغلت|بشتغل|شغال|شغاله)$/u.test(word));
+  // Right after the number only: «عندي 25 سنه وعايز شغل» is an age.
+  const named = /^ (?:من |في )?(?:ال)?(?:خبره|شغل)(?= |$)/u.test(only.after) || !isAge(only) && only.before.some(word => /^(?:و|ب)?(?:خبره|خبرتي|بقالي|اشتغلت|بشتغل|شغال|شغاله)$/u.test(word));
   return named ? only.years : null;
 }
 /** «هو المتاح شغل ايه», «ايه الوظايف الموجودة»: they want to see the options. */
@@ -240,6 +241,11 @@ const STARTER_ROLES: Partial<Record<SanadTrack, readonly SanadRoleId[]>> = {
 export function chosenRoles(field: Field): SanadRoleId[] {
   const starters = STARTER_ROLES[field.track] ?? [];
   return starters.length ? [...new Set([...(field.roleId ? [field.roleId] : []), ...starters])].slice(0, 4) : [];
+}
+/** The same, for somebody who says it is their work: «أنا محاسب» names a role nobody starts from without the background. */
+export function namedRoles(field: Field): SanadRoleId[] {
+  const roles = chosenRoles(field);
+  return roles.length ? roles : field.roleId ? [field.roleId] : [];
 }
 /** The answer to «ابعت رقم مجال من دول»: a menu number, a field name or «أي شغل»; a longer text is new experience. */
 export function pickedField(text: string): Field | null {

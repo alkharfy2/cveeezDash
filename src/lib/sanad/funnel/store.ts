@@ -124,7 +124,7 @@ export async function commitTurn(db: Firestore, input: {
   convId: string; owner: string; nowMs: number; state: FunnelState; transcript: TranscriptEntry[];
   leaseNowMs?: number;
   inboundId: string | null; consents: ConsentRecord[]; handoff: HandoffEvent | null; events: FunnelEvent[]; rotateSubject: boolean;
-  gateway?: GatewayTurnContext; replies?: OutboundReply[]; triggerAtMs?: number;
+  gateway?: GatewayTurnContext; replies?: OutboundReply[]; triggerAtMs?: number; /** Never delivered between midnight and eight. */ dayOnly?: boolean;
   automaticReturnSeq?: number;
   /** Fence a delayed expiry against a subsequent activation, inside the turn commit itself. */
   expiryAtMs?: number;
@@ -397,7 +397,7 @@ export async function commitTurn(db: Firestore, input: {
           ...(reply.kind === 'document' ? { document: { fileId: reply.fileId, fileName: reply.fileName,
             mimeType: reply.mimeType, caption: reply.caption, ...(reply.masterReview ? { masterReview: reply.masterReview } : {}) } } : {}), index, turnKey,
           killGeneration: kill!.generation, ownerSeq: sanad.seq, status: cancelled ? 'cancelled' : 'queued', createdAtMs: input.nowMs,
-          triggerAtMs: input.triggerAtMs ?? input.nowMs, control,
+          triggerAtMs: input.triggerAtMs ?? input.nowMs, control, ...(input.dayOnly ? { dayOnly: true } : {}),
           notBeforeMs: input.nowMs, attempts: 0, lease: null, ...(cancelled ? { reason: kill?.killed ? 'customer_killed' : 'not_owner' } : {}),
         });
       });
