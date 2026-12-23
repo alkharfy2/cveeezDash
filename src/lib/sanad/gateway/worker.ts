@@ -206,7 +206,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       const result = await runFunnelTurn(turnDeps, { transport: 'gateway', chatKey: gatewayConversationId, numberKey,
         input: { kind: 'inbound', adLead: false, searchWithdrawal: current.control === 'erasure',
           message: { id: item.inboundId, atMs: item.atMs, kind: item.kind,
-          text: [...before.map(p => p.text), text].join('\n'), file, ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
+          text: [...before.map(p => p.text), text].join('\n'), file, ...(m.content?.mimeType ? { mimeType: String(m.content.mimeType) } : {}), ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
         gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId, storedFileId: file?.fileId || null,
           ...(before.length ? { merged: before.map(({ workId, inboundId }) => ({ workId, inboundId })) } : {}) } });
       committed = result.status === 'ok';

@@ -2064,7 +2064,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   // Audit #15 (Dec 21): media on the paywall is the transfer screenshot Sanad asked for; a caption such as «السلام عليكم»
   // must not answer it as chat and drop the image — the paywall branch below routes it.
   const paywallMedia = s.stage === 'paywall' && m.kind !== 'text';
-  if (['text', 'pdf', 'image'].includes(m.kind) && m.text.trim() && !paywallMedia && await answerConversation(m.text)) return finish();
+  // «السلام عليكم» under a CV greets us; the file is what they sent, and an answer to the greeting alone would throw it away.
+  const politeCaption = m.kind !== 'text' && (grammar.isGreeting(m.text) || grammar.isCourtesy(m.text) || grammar.isAcknowledgement(m.text));
+  if (['text', 'pdf', 'image'].includes(m.kind) && m.text.trim() && !paywallMedia && !politeCaption && await answerConversation(m.text)) return finish();
   if (await interceptCvRequest(m.text)) return finish();
 
   switch (s.stage) {

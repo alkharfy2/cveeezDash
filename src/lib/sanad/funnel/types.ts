@@ -106,6 +106,8 @@ export interface InboundMessage {
   /** Body or caption; '' when there is none. */
   text: string;
   file: InboundFile | null;
+  /** The type the sender's app gave the file: known also when it could not be downloaded (`file` is null). */
+  mimeType?: string;
 }
 
 // ── CV and profile ───────────────────────────────────────────────────────────

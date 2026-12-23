@@ -237,6 +237,12 @@ async function main() {
     await db.doc(`${COL.vacancies}/vacancy_2`).update({ title: 'Cost Accountant - Remote (English Speaker)' });
     const homeEnglish = await buildFreePreview({ ...deps, remoteOnly: true }, { ...profile, skills: ['excel'] });
     assert.deepEqual([homeEnglish.items[0].vacancyId, homeEnglish.items[0].asksEnglish], ['vacancy_2', true]);
+    // Codex review 24: six exact on-site posts must not hide the one near post that is from home.
+    const stay = (await db.doc(`${COL.vacancies}/vacancy_0`).get()).data()!;
+    for (let i = 3; i < 9; i++) await db.doc(`${COL.vacancies}/vacancy_${i}`).set({ ...stay, title: `Cost Accountant ${'ABCDEFGHI'[i]}` });
+    await db.doc(`${COL.vacancies}/vacancy_2`).update({ roleId: 'acc_tax', title: 'Tax Accountant - Remote' });
+    const nearHome = await buildFreePreview({ ...deps, remoteOnly: true }, { ...profile, skills: ['excel'] });
+    assert.deepEqual([nearHome.items[0].vacancyId, nearHome.items[0].remote, nearHome.items[0].near], ['vacancy_2', true, true]);
     // Campaign 2026-12-23: the only exact posts asked for English and she left. Near posts without English come before them, the contact
     // still comes from an exact post, and «German speaker» never takes the place of either.
     await clearVacancies(); await seedThree(true);

@@ -3,7 +3,7 @@ import { FALLBACK_GEMINI_MODEL } from '@/ai/genkit';
 import { ai } from '@/ai/genkit';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { requireStaff } from '@/lib/api-auth';
-import mammoth from 'mammoth';
+import { docxText } from '@/lib/sanad/funnel/docx-text';
 import Groq from 'groq-sdk';
 
 export const runtime = 'nodejs';
@@ -67,9 +67,8 @@ export async function POST(request: NextRequest) {
       fileType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
       fileName.endsWith('.docx')
     ) {
-      // On Node mammoth reads `buffer` only: `arrayBuffer` failed with «Could not find file in options» for every Word upload.
-      const result = await mammoth.extractRawText({ buffer: Buffer.from(await file.arrayBuffer()) });
-      extractedText = result.value.trim();
+      // The bounded reader Sanad uses for customers' files: a crafted .docx keeps mammoth's parser busy for minutes and blocks the server.
+      extractedText = docxText(new Uint8Array(await file.arrayBuffer()), { minChars: 1, maxChars: 200_000 }) ?? '';
     }
     // Text Files
     else if (fileType === 'text/plain' || fileName.endsWith('.txt')) {

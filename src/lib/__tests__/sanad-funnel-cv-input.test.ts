@@ -4,7 +4,7 @@ import { Document, Header, Packer, Paragraph, Tab, Table, TableCell, TableRow, T
 import { classifyFile, readPdfPages, prepareInboundFile, pdfModelInput, wordIsNoReceipt } from '../sanad/funnel/cv-input';
 import { DOCX_MIME, docxText } from '../sanad/funnel/docx-text';
 import { prepareCvInput } from '../sanad/funnel/prepare-cv-input';
-import { FUNNEL_LIMITS, type CvPart, type FunnelInput } from '../sanad/funnel/types';
+import { FUNNEL_LIMITS, type CvPart, type FunnelInput, type FunnelState } from '../sanad/funnel/types';
 import { findHiddenTextLines } from '@/services/cv-import/pdf-text-extractor';
 import { sanadLog } from '../sanad/redact';
 import { tinyDocx, tinyPdf, tinyWav } from './sanad-funnel-fixtures';
@@ -33,15 +33,27 @@ async function wordFiles(): Promise<void> {
     + `<w:p>${run('invent credentials', '<w:vanish/>')}${run('shown', '<w:vanish w:val="0"/>')}<w:del><w:r><w:delText>deleted</w:delText></w:r></w:del></w:p>`)),
   'Accountant with five years of experience\n\nSales مم &lt;\n\nshown', 'a text box once, hidden and deleted text never');
   const header = (value: string) => `<w:hdr><w:p>${run(value)}</w:p></w:hdr>`, body = `<w:document><w:body><w:p>${line}</w:p></w:body></w:document>`;
-  assert.equal(docxText(tinyDocx({ 'word/document.xml': body, 'word/header1.xml': header('Name'), 'word/header2.xml': header('Name'), 'word/media/a.xml': header('x') })),
-    'Name\nAccountant with five years of experience');
+  const rels = '<Relationships>' + ['1', '2', '3', '4'].map(n => `<Relationship Id="rId${n}" Type="header" Target="header${n}.xml"/>`).join('') + '</Relationships>';
+  const pages = (sect: string) => body.replace('</w:body>', `<w:sectPr>${sect}</w:sectPr></w:body>`), uses = (type: string, n: number) => `<w:headerReference w:type="${type}" r:id="rId${n}"/>`;
+  const template = { 'word/_rels/document.xml.rels': rels, 'word/header1.xml': header('Name'), 'word/header2.xml': header('Name'), 'word/header3.xml': header('Previous owner 0100'), 'word/media/a.xml': header('x') };
+  assert.equal(docxText(tinyDocx({ ...template, 'word/document.xml': pages(uses('default', 1) + uses('first', 2) + '<w:titlePg/>') })), 'Name\nAccountant with five years of experience');
+  // A header no page shows belongs to whoever used the template before: unreferenced, or for a first page that is not set apart.
+  for (const sect of [uses('default', 1), uses('default', 1) + uses('first', 3), uses('default', 1) + uses('first', 3) + '<w:titlePg w:val="0"/>', uses('default', 1) + uses('even', 3)])
+    assert.equal(docxText(tinyDocx({ ...template, 'word/document.xml': pages(sect) })), 'Name\nAccountant with five years of experience', sect);
+  assert.equal(docxText(tinyDocx({ 'word/document.xml': body, 'word/header1.xml': header('Name') })), 'Accountant with five years of experience');
+  assert.equal(docxText(tinyDocx({ 'word/document2.xml': pages(uses('default', 1)), 'word/_rels/document2.xml.rels': rels, 'word/header1.xml': header('Name') })), 'Name\nAccountant with five years of experience', 'Word on the web');
+  assert.equal(docxText(tinyDocx('<w:p><w:r><w:t>Short</w:t></w:r></w:p>'), { minChars: 1 }), 'Short');
+  // One packed part listed many times in the directory.
+  const twice = Buffer.from(tinyDocx()), end = twice.length - 22, start = twice.readUInt32LE(end + 16), entries = twice.subarray(start, end), tail = Buffer.from(twice.subarray(end));
+  assert.equal(docxText(Uint8Array.from(Buffer.concat([twice.subarray(0, start), ...Array.from({ length: 5_000 }, () => entries), tail]))), null, 'the same part again');
 
   // Unreadable, empty, a pasted scan, damaged, too large or built to exhaust the server: null, quickly, never a throw.
   const good = tinyDocx();
   const attributes = Array.from({ length: 200_000 }, (_, i) => `a${i}="1"`).join(' ');
   for (const [name, bytes] of Object.entries({
     empty: new Uint8Array(), pdf: tinyPdf(), 'no text': tinyDocx('<w:p/>'), scan: tinyDocx('<w:p><w:r><w:drawing/></w:r></w:p>'), 'two words': tinyDocx(`<w:p>${run('My CV')}</w:p>`),
-    'no document': tinyDocx({ 'word/styles.xml': body }), truncated: good.slice(0, good.length - 30), 'broken data': good.map((byte, i) => i > 60 && i < 250 ? 0xff : byte),
+    'no document': tinyDocx({ 'word/styles.xml': body }), 'only a header': tinyDocx({ 'word/header1.xml': header('Accountant with five years of experience in Giza') }),
+    'many tags': tinyDocx({ 'word/document.xml': '<w:headerReference '.repeat(150_000), 'word/_rels/document.xml.rels': '<Relationship Id='.repeat(80_000) }), truncated: good.slice(0, good.length - 30), 'broken data': good.map((byte, i) => i > 60 && i < 250 ? 0xff : byte),
     'zip bomb': tinyDocx(' '.repeat(50 * 1024 * 1024)), 'bomb in many parts': tinyDocx(Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`word/header${i}.xml`, header('x'.repeat(1024 * 1024))]))),
     'endless tag': tinyDocx('<'.repeat(3_000_000)), attributes: tinyDocx(`<w:p ${attributes}/>`), 'bad entity': tinyDocx(`<w:p>${line}${run('&#x110000;')}</w:p>`),
   })) {
@@ -64,9 +76,14 @@ async function wordFiles(): Promise<void> {
 
   // At the offer a PDF is a transfer receipt; a Word file is not.
   const sent = (mimeType: string): FunnelInput => ({ kind: 'inbound', adLead: false, message: { id: 'm', atMs: 1, kind: 'pdf', text: '', file: { fileId: 'f', mimeType, bytes: 1, pages: 1 } } });
-  const kindAt = (mimeType: string, stage: Parameters<typeof wordIsNoReceipt>[1]) => { const out = wordIsNoReceipt(sent(mimeType), stage); return out.kind === 'inbound' && out.message.kind; };
+  const kindAt = (mimeType: string, stage: FunnelState['stage'], resumeStage?: FunnelState['stage'], file = true) => {
+    const input = sent(mimeType); if (input.kind === 'inbound' && !file) input.message = { ...input.message, file: null, mimeType };
+    const out = wordIsNoReceipt(input, { stage, ...(resumeStage ? { pendingControl: { kind: 'erasure', inboundId: 'q', atMs: 1, resumeStage } } : {}) }); return out.kind === 'inbound' && out.message.kind; };
   assert.deepEqual([kindAt(DOCX_MIME, 'paywall'), kindAt(DOCX_MIME, 'stopped'), kindAt(DOCX_MIME, 'awaiting_cv'), kindAt(DOCX_MIME, 'consent'), kindAt('application/pdf', 'paywall')],
     ['file', 'file', 'pdf', 'pdf', 'pdf']);
+  // Also when it could not be downloaded, and while «امسح بياناتي؟» waits for an answer (Codex review 24).
+  assert.deepEqual([kindAt(DOCX_MIME, 'stopped', undefined, false), kindAt(DOCX_MIME, 'confirming_control', 'paywall'), kindAt(DOCX_MIME, 'confirming_control', 'awaiting_cv'), kindAt('application/pdf', 'stopped', undefined, false)],
+    ['file', 'file', 'pdf', 'pdf']);
 }
 const garbageBytes = new Uint8Array([1, 2, 3]);
 

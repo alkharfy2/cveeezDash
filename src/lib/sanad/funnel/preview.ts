@@ -169,7 +169,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   const taken = new Set(exact.map((r) => r.vacancyId));
   // A few spares: a job hidden by its safety evidence must not shorten the list.
   const wanted = FUNNEL_LIMITS.previewItems * 2;
-  const near = exact.filter((r) => !barrier(r)).length >= wanted ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
+  const near = exact.filter((r) => !barrier(r) && !onSite(r)).length >= wanted ? [] : jobs.filter((job) => !taken.has(job.vacancyId) && job.track === profile.track)
     .map((job) => matchJob(profile, job, { nowMs, policy, holidays }))
     .filter((r) => checkOf(r, 'job_open')?.status === 'pass'
       && (profile.track !== 'engineering' || checkOf(r, 'role')?.status === 'pass')

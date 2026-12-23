@@ -2857,6 +2857,11 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     }
     const lapsed = structuredClone(asked.state); lapsed.pendingControl!.atMs = clock - FUNNEL_LIMITS.controlConfirmTtlMs - 1;
     const late = await run(lapsed, inbound('موافق امسحوها'), fake({ controlDelivered: true })); assert.equal(text(late), copy.CONTROL_EXPIRED); assert.equal(late.erase, false);
+    // A greeting under a file is manners; the file is the message (Codex review 24).
+    for (const caption of ['السلام عليكم', 'شكرا', 'تمام']) {
+      const cv = state('awaiting_cv'); cv.profile = null; cv.cvParts = [];
+      const f = fake(), r = await run(cv, inbound(caption, 'pdf', file('pdf')), f); assert.equal(count(f, 'extractCv'), 1, caption); assert.equal(r.purgeFileIds.length, 0, caption);
+    }
     // Distress is heard before the money, also in a caption under a screenshot.
     const paying = state('paywall'); paying.payment = { awaitingReceipt: true, screenshotAsked: false };
     for (const message of [inbound('دفعت ٢٥٠ ومحدش رد عليا، أنا هنتحر'), inbound('انا هنتحر', 'image', file('image'))]) {

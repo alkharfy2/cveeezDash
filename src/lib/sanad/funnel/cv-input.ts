@@ -41,8 +41,10 @@ export async function prepareInboundFile(input: { bytes: Uint8Array; mimeType: s
 }
 
 /** At the offer a PDF is taken for the transfer receipt. A Word file never is: it goes to the team as an attachment, as before. */
-export function wordIsNoReceipt(input: FunnelInput, stage: FunnelState['stage']): FunnelInput {
-  return input.kind === 'inbound' && input.message.kind === 'pdf' && isDocx(input.message.file?.mimeType) && ['paywall', 'stopped'].includes(stage)
+export function wordIsNoReceipt(input: FunnelInput, state: Pick<FunnelState, 'stage' | 'pendingControl'>): FunnelInput {
+  // A question about a STOP or an erasure only covers the step they are on, and a file that could not be downloaded is still a Word file.
+  const stage = state.stage === 'confirming_control' ? state.pendingControl?.resumeStage ?? state.stage : state.stage;
+  return input.kind === 'inbound' && input.message.kind === 'pdf' && isDocx(input.message.file?.mimeType ?? input.message.mimeType) && ['paywall', 'stopped'].includes(stage)
     ? { ...input, message: { ...input.message, kind: 'file' } } : input;
 }
 
