@@ -74,7 +74,7 @@ for (const claim of ['دفعت', 'حوّلت', 'حولتلكم', 'دفعت لو 
 for (const other of ['ازاي ادفع', 'لسه مدفعتش', 'مش حولت', 'دفعت ❌', 'مطلوب محاسب']) assert(!paymentClaim(other), other);
 // E2E Dec-4 (38 → 99): natural payment statements re-sent the whole price list instead of asking for the receipt.
 for (const claim of ['حولت الفلوس على انستاباي دلوقتي', 'حوّلت 990 جنيه فودافون كاش', 'بعتلكم الفلوس خلاص', 'تم الدفع يا فندم',
-  'دفعتها انستاباي', 'انا حولت المبلغ على حسابكم', 'خلصت التحويل', 'حوّلت 900 جنيه، رقم العملية 1234', 'تم التحويل 250 رقم العملية: ٥٥٥١٢', 'دفعت 900 ref: 123456']) assert(paymentClaim(claim), claim);
+  'دفعتها انستاباي', 'انا حولت المبلغ على حسابكم', 'خلصت التحويل', 'حوّلت 900 جنيه، رقم العملية 1234', 'حولت ٩٠٠ج رقم العملية ١٢٣٤', 'دفعت 250جنيه', 'تم الدفع 900 EGP', 'تم التحويل 250 رقم العملية: ٥٥٥١٢', 'دفعت 900 ref: 123456']) assert(paymentClaim(claim), claim);
 for (const other of ['هحول الفلوس دلوقتي', 'لو حولت الفلوس هيتفعل امتى', 'حولت الفلوس؟', 'بعت الـ CV', 'بعتلك', 'مش هحول',
   'حولت الفلوس بس لسه موصلش رد', 'لسه محولتش الفلوس']) assert(!paymentClaim(other), other);
 const postWithPayment = 'مطلوب محاسب للعمل بالقاهرة بخبرة ثلاث سنوات وإجادة Excel. للتقديم ارسل CV إلى hr@synthetic.test بدون رسوم أو ايصال. الخطوة الجاية مقابلة';
@@ -204,6 +204,9 @@ async function main(): Promise<void> {
     assert.equal(controlMention(long), kind);
   }
   assert.equal(controlMention('امسح بياناتي'), null);
+  // The privacy details name the two ways out without quoting a command, so they are understood in the customer's own words, and confirmed.
+  for (const [said, kind] of [['عايز تمسحوا بياناتي', 'erasure'], ['ممكن تمسحوا كل بياناتي', 'erasure'], ['عايز اوقف الرسايل', 'stop'], ['ممكن توقفوا الرسايل دي', 'stop'],
+    ['متمسحوش بياناتي', null], ['مش عايز توقفوا الرسايل', null], ['بشتغل في مسح بيانات العملاء', null], ['اتوقفت عن الشغل من سنة', null]] as const) assert.equal(controlMention(said), kind, said);
   assert.equal(controlMention('delete my data '.padEnd(79, 'x')), 'erasure');
   assert.equal(controlMention('delete my data '.padEnd(80, 'x')), 'erasure');
   assert.equal(controlMention('x'.repeat(100) + ' nonstop mydata'), null);

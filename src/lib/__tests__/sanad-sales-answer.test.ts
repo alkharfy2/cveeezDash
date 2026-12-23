@@ -81,6 +81,11 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   for (const wrong of ['شهرين بـ900 جنيه.', 'تقدر تشترك شهرين بـ900 جنيه.', 'بأسبوعين بـ250 جنيه.', 'أسبوعين تجربة بـ250 جنيه.', '3 شهور بـ900 جنيه.', 'الـ900 جنيه لمدة شهرين.', 'يومين بـ250 جنيه.'])
     assert.equal(safeAnswer(wrong, input), null, wrong);
   for (const right of ['شهر كامل بـ900 جنيه.', 'بعد شهرين خبرة تقدر تقدّم على وظايف أعلى.', 'الأسبوع بـ250 جنيه والشهر بـ900 جنيه.']) assert.equal(safeAnswer(right, input), right, right);
+  // Codex review 8: the right pair and then another length for the same money; a subscription or a package that costs nothing.
+  for (const wrong of ['التجربة بـ250 جنيه لمدة أسبوعين.', 'الأسبوع بـ250 جنيه بس لمدة شهر.', 'الشهر بـ900 جنيه لمدة شهرين.', 'تقدر تشترك مجانًا في الباقة المتاحة لمدة شهر.', 'الباقة مجانية ليك.', 'اشترك مجانًا دلوقتي.'])
+    assert.equal(safeAnswer(wrong, input), null, wrong);
+  for (const right of ['بشوفلك المتاح مجانًا.', 'التجربة بـ250 جنيه في الأسبوع والشهر بـ900 جنيه.', 'تدفع 250 جنيه عن الأسبوع أو 900 جنيه عن الشهر.', 'الشهر بـ900 جنيه لمدة 30 يوم.',
+    'جرّب بـ250 جنيه لمدة أسبوع، وبعده الشهر بـ900 جنيه.']) assert.equal(safeAnswer(right, input), right, right);
   // Their own age and years may be said back; a sum they offer may not. Doing it alone is free.
   assert.equal(safeAnswer('خبرتك 21 سنة هتتكتب في الـCV زي ما هي.', { ...input, question: 'وانا بعد 21 سنه اشتغل junior' }), 'خبرتك 21 سنة هتتكتب في الـCV زي ما هي.');
   assert.equal(safeAnswer('تمام، 150 مناسبة.', { ...input, question: 'خليها 150' }), null);

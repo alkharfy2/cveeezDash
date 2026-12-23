@@ -65,13 +65,14 @@ export const SEARCH_PRIVACY = '🔒 بنستخدم كلامك للبحث عن ش
 const CONSENT_CHOICES = '1️⃣ موافق   2️⃣ مش موافق';
 export const EARLY_FILE_NOTICE = [
   'وصلني الملف ✅ موافق أحلّله بالذكاء الاصطناعي وأبعتلك أنسب الوظايف ليك على واتساب مجانًا؟',
-  'مش هفتحه قبل موافقتك. بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. للتفاصيل اكتب «خصوصية».',
+  'مش هفتحه قبل موافقتك. بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. ولو عايز تفاصيل الخصوصية، اسألني.',
   CONSENT_CHOICES,
 ].join('\n');
 export const CONSENT_NOTICE = [
   'موافق إن سند يحلّل الـCV بالذكاء الاصطناعي ويبعتلك وظايف على واتساب؟',
-  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. للتفاصيل اكتب «خصوصية».',
-  // The choices stay last: seven campaign customers answered the last line they read, «خصوصية», and stopped there.
+  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. ولو عايز تفاصيل الخصوصية، اسألني.',
+  // The choices stay last, and no other word is quoted: «للتفاصيل اكتب «خصوصية»» read as an order. 59 of 331 who answered typed it, many right
+  // after «موافق», and a quarter of them never wrote again (campaign 2026-12-23).
   CONSENT_CHOICES,
 ].join('\n');
 /** Said right before CONSENT_NOTICE: what the yes gives. Campaign 2026-12-22: «ابعت كمّل» lost 83 of 109 at this step. */
@@ -101,13 +102,14 @@ export function jobSuggestionsAr(items: JobSuggestion[] | null, { remoteOnly = f
       : any ? 'دي فرص قريبة منك ومتاحة من غير تخصص محدد 👇' : 'دي أقرب الفرص لمجالك ومكانك 👇', ...lines].join('\n');
   return afterPreview ? body + '\nالبحث هنا على مستوى المحافظة أو المدن القريبة، مش الحي بالتحديد.' : body;
 }
+/** Of five customers who typed «وقف», four had just read «لإيقافها اكتب «وقف»» here: the ways out are named, not quoted as the thing to write. */
 export const PRIVACY_DETAILS = [
   'سند بيستخدم بياناتك بس عشان يدوّرلك على شغل.',
   '• بنحلّل الـCV بالذكاء الاصطناعي وبنخزّن البيانات على سيرفرات خارجية عند مقدّمي خدمة زي Google.',
-  '• بنبعت وظايف وتحديثات على واتساب. لإيقافها اكتب «وقف».',
+  '• بنبعت وظايف وتحديثات على واتساب، وتقدر توقفها في أي وقت بكلمة وقف.',
   '• الموافقة دي مش اشتراك مدفوع. الدفع باختيارك.',
   '• لو ما اشتركتش، بنمسح بياناتك بعد ٩٠ يوم من آخر رسالة.',
-  '• لو كتبت «امسح بياناتي» بنوقف استخدامها فورًا ونمسحها خلال ٣٠ يوم، والنسخ الاحتياطية خلال ٣٠ يوم كمان.',
+  '• لو طلبت في أي وقت نمسح بياناتك، بنوقف استخدامها فورًا ونمسحها خلال ٣٠ يوم، والنسخ الاحتياطية خلال ٣٠ يوم كمان.',
 ].join('\n');
 export const CONSENT_DETAILS = PRIVACY_DETAILS + '\n\nموافق نكمّل؟\n' + CONSENT_CHOICES;
 // Only used to recognize queued legacy notices without a reply index (consent-v2).
@@ -191,7 +193,8 @@ const startChoiceAr = (offer: OfferTerms): string => offer.month
 /** The call to action under anything said at the offer. One digit is the easiest answer (campaign 2026-12-22). */
 export const startPromptAr = (offer: OfferTerms | null): string => offer?.month
   ? `تحب تبدأ؟ ${startChoiceAr(offer)}` : START_PROMPT;
-const PAID_FOR = 'الفلوس مقابل البحث وتجهيز الـCV، مش مقابل الوظيفة نفسها.';
+/** Campaign 2026-12-23: «هدفع 250 جنيه ولا هاخد 250 جنيه؟». «أسبوع تجربة: 250 جنيه» can be read as a paid trial week at work, so it says who pays. */
+const PAID_FOR = 'الاشتراك ده إنت اللي بتدفعه، مقابل البحث وتجهيز الـCV، مش مقابل الوظيفة نفسها.';
 /** #122: with a trial on sale the offer itself says the price. Campaign 2026-12-22: of 81 who saw one line with one price, 39 never wrote again and
  * most of the rest asked what the money is for, so the offer says what they get, for how much, and what the money does not buy. */
 export const pitchAr = (offer: OfferTerms | null): string => offer ? [

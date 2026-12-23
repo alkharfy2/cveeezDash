@@ -27,7 +27,7 @@ import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
 
 export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
-export const CONSENT_NOTICE_VERSION = 'consent-v3';
+export const CONSENT_NOTICE_VERSION = 'consent-v4';
 export const APPLY_CONSENT_VERSION = 'apply-v1';
 export const AUTOPILOT_CONSENT_VERSION = 'autopilot-v1';
 

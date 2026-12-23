@@ -982,7 +982,7 @@ async function main(): Promise<void> {
     assert.equal(r.state.stage, 'consent'); assert.equal(r.state.consent, null); assert.ok(r.state.paid); noAi(f);
     r = await run(r.state, inbound('موافق'), f);
     assert.equal(r.state.stage, 'onboarding'); assert.equal(text(r), copy.Q_RESIDENCY);
-    assert.equal(r.consents[0].version, 'consent-v3'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
+    assert.equal(r.consents[0].version, 'consent-v4'); assert.equal(count(f, 'previewAvailability'), 0); noAi(f);
   }
   for (const stage of ['onboarding', 'active'] as const) {
     const s = state(stage); s.consent = null; s.paid = { activationId: 'early', by: 'staff', atMs: 1 };
@@ -1145,12 +1145,12 @@ async function main(): Promise<void> {
     const f = fake(); const upload = file(type);
     const early = await run(initial, inbound('بدور على شغل', type, upload), f);
     assert.equal(text(early), copy.EARLY_FILE_NOTICE);
-    assert.equal(early.state.consent, null); assert.equal(early.state.processingNotice?.version, 'consent-v3-file');
+    assert.equal(early.state.consent, null); assert.equal(early.state.processingNotice?.version, 'consent-v4-file');
     // A no deletes the unopened file and keeps the lead; it is not an erasure request (campaign 2026-12-22).
     const objection = await run(early.state, inbound('مش موافق'), f);
     assert.ok(!objection.erase); assert.equal(objection.state.stage, 'refused'); assert.equal(text(objection), copy.CONSENT_REFUSED);
     assert.deepEqual(objection.purgeFileIds, [upload.fileId]); noAi(f);
-    assert.equal((await run(early.state, inbound('1'), f)).state.consent?.version, 'consent-v3-file');
+    assert.equal((await run(early.state, inbound('1'), f)).state.consent?.version, 'consent-v4-file');
   }
   {
     const f = fake(); const pdf = file('pdf');
@@ -1443,13 +1443,25 @@ async function main(): Promise<void> {
       assert.equal(help.handoff, null); assert.equal(text(help), copy.CONSENT_DETAILS);
       assert.equal((await run(help.state, inbound('يعني ايه'), f)).handoff, null);
     }
-    for (const question of ['خصوصية', 'الخصوصية', 'تفاصيل', 'موافق على إيه؟']) {
+    for (const question of ['خصوصية', 'الخصوصية', 'تفاصيل', 'موافق على إيه؟', 'عايز تفاصيل الخصوصية', 'ايه الخصوصية دي']) {
       const details = await run(notice.state, inbound(question), f);
       assert.equal(text(details), copy.CONSENT_DETAILS); assert.equal(details.state.consent, null);
       assert.equal(details.consents.length, 0); assert.equal(details.state.stage, 'consent');
       const decision = await run(details.state, inbound('٢'), f);
-      assert.equal(decision.state.stage, 'refused'); assert.equal(decision.consents[0].version, 'consent-v3-details');
-      assert.equal((await run(details.state, inbound('1'), f)).consents[0].version, 'consent-v3-details');
+      assert.equal(decision.state.stage, 'refused'); assert.equal(decision.consents[0].version, 'consent-v4-details');
+      assert.equal((await run(details.state, inbound('1'), f)).consents[0].version, 'consent-v4-details');
+    }
+    // Campaign 2026-12-23: «للتفاصيل اكتب «خصوصية»» and «لإيقافها اكتب «وقف»» were read as orders. Nothing is quoted as the thing to write,
+    // and after the yes the details end with the step they were on.
+    for (const shown of [copy.CONSENT_NOTICE, copy.EARLY_FILE_NOTICE, copy.PRIVACY_DETAILS]) assert.ok(!/[«»]/u.test(shown), shown);
+    for (const disclosed of ['سيرفرات خارجية', 'الخصوصية']) for (const shown of [copy.CONSENT_NOTICE, copy.EARLY_FILE_NOTICE]) assert.ok(shown.includes(disclosed));
+    for (const disclosed of ['Google', 'سيرفرات خارجية', 'كلمة وقف', '٩٠ يوم', 'نمسح بياناتك', '٣٠ يوم']) assert.ok(copy.PRIVACY_DETAILS.includes(disclosed), disclosed);
+    {
+      const after = await run(state('awaiting_cv'), inbound('خصوصية'), f);
+      assert.equal(text(after), copy.PRIVACY_DETAILS + '\n\n' + copy.ASK_CV); assert.equal(after.state.stage, 'awaiting_cv');
+      const card = state('card'); card.profile = structuredClone(extracted); assert.ok(text(await run(card, inbound('خصوصيه'), f)).endsWith(copy.CARD_REASK));
+      assert.equal(text(await run(state('job_search'), inbound('خصوصية'), f)), copy.PRIVACY_DETAILS + '\n\n' + copy.ASK_JOB_SEARCH);
+      const teacher = await run({ ...state('job_search'), jobSearch: null }, inbound('مدرس خصوصي'), f); assert.ok(!text(teacher).includes(copy.PRIVACY_DETAILS));
     }
     const old = state('consent'); old.consent = null;
     assert.equal((await run(old, inbound('موافق'), f)).consents[0].version, 'consent-v2');

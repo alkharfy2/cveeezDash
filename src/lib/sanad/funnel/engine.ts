@@ -1621,12 +1621,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     if (s.stage === 'awaiting_cv' && grammar.cvServiceQuestion(text)) return say(copy.CV_QUESTION);
     if (shortCommand && s.stage === 'awaiting_cv' && grammar.firstJob(text)) { keepDraft(text); return say(s.jobSearch || s.cvDraft?.includes('المدينة: ') ? copy.FIRST_JOB_SHORT : copy.FIRST_JOB); }
-    const contextual = (line = '') => {
+    const contextual = (line = '', gap = s.stage === 'job_search' ? '\n\n' : '\n') => {
       if (s.stage === 'new') { go('routing'); event('started'); event('routing_asked'); }
       if (s.stage === 'active') s.activeHelpAtMs = now;
       // The full consent notice is already right above: only its two choices again.
       const prompt = s.stage === 'job_search' && s.jobSearch?.offeredFor && processingReplyIsCurrent() ? copy.CONSENT_REASK : line ? stagePrompt() : askAgain();
-      return say([line, prompt].filter(Boolean).join(s.stage === 'job_search' ? '\n\n' : '\n'));
+      return say([line, prompt].filter(Boolean).join(gap));
     };
     if (grammar.trustQuestion(text)) return s.stage === 'paywall' && await answerByAi(text) || contextual(copy.TRUST_ANSWER);
     if (!s.master?.interview && (s.stage === 'active' || s.stage === 'cv_review') && grammar.stripExperienceReorder(text).reordered) {
@@ -1645,7 +1645,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       return say(copy.LIST_DETAILS + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
     }
     if (grammar.asksIfBot(text)) return contextual(copy.BOT_ANSWER);
-    if (shortCommand && grammar.privacyRequest(text, consentAsked)) return say(consentAsked ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS);
+    if (shortCommand && grammar.privacyRequest(text, consentAsked)) {
+      if (consentAsked) return say(copy.CONSENT_DETAILS);
+      // Typed right after «موافق»: the details must not be the last thing they read, or they lose the step they were on.
+      if (s.stage === 'paywall') await offerTerms();
+      return contextual(copy.PRIVACY_DETAILS, '\n\n');
+    }
     if (shortCommand && (consentAsked || s.stage === 'refused') && grammar.analysisQuestion(text)) {
       return say(consentAsked ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS + '\n\n' + copy.REFUSED_HINT);
     }

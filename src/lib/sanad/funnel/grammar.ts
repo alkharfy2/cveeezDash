@@ -164,7 +164,9 @@ export const consentClarification = (text: string) => exact(text, consentClarify
 /** «ممكن تفاصيل اكتر»: more about whatever Sanad just sent. */
 export const moreDetails = (text: string) => exact(text, moreDetailsWords);
 export const privacyRequest = (text: string, atConsent: boolean) =>
-  exact(text, privacy) || atConsent && exact(text, consentDetails);
+  exact(text, privacy) || atConsent && (exact(text, consentDetails)
+    // «عايز تفاصيل الخصوصية», «ايه الخصوصية دي»: the notice invites the question in words.
+    || text.trim().length < 60 && /(?:^| )خصوصي[هت]\S?(?: |$)/u.test(normalizeLoose(text)) && yesNo(text) === null && !negativeMarker.test(text) && !/\d/u.test(normalizeDigits(text)));
 const freeQuestions = list('مجاني · مجانا · ببلاش · بفلوس · ده بفلوس · ده مجاني · دي بفلوس · الخدمة بفلوس · الخدمة دي بفلوس · الخدمة مجانية · الخدمة ببلاش · في فلوس · فيه فلوس · الفحص مجاني · الفحص بفلوس · هدفع حاجة · هدفع فلوس · هدفع فلوس ولا لا · في مقابل الخدمة · فيه مقابل · مقابل الخدمة · لازم ادفع · مجاني ولا بفلوس · ببلاش ولا بفلوس · بفلوس ولا مجاني · بفلوس ولا ايه · هل الخدمة مجانية · هل في رسوم · لازم اشترك · الاشتراك اجباري · هل لازم اشترك · free');
 // Campaign 2026-12-22: «ترجم بالعربي» / «مش بالانجليزي ياريت عربي» about the job list.
 export function translationRequest(text: string): boolean {
@@ -258,7 +260,7 @@ const paidClaims = list('دفعت · حولت · حولتلكم · بعت الف
 const paidVerbRe = /^(?:و|ف)?(?:دفعت|حولت|سددت)(?:ها|ه|هم|لكم|لك|ليكم)?$/u;
 /** "Sent" only counts as payment next to a money word ("بعت الفلوس"), never alone ("بعت الـ CV"). */
 const sentVerbRe = /^(?:و|ف)?(?:بعت|بعتت|ارسلت|رسلت)(?:ها|ه|هم|لكم|لك|ليكم)?$/u;
-const moneyWords = new Set(list('فلوس · مبلغ · اشتراك · قيمه · تحويل · دفع · جنيه · ج'));
+const moneyWords = new Set(list('فلوس · مبلغ · اشتراك · قيمه · تحويل · دفع · جنيه · ج · egp · le'));
 const paymentFillers = new Set([...moneyWords, ...list(
   'تم · خلصت · علي · ع · عن · طريق · ب · انستاباي · انستا · باي · instapay · insta · pay · فودافون · كاش · vodafone · cash · '
   + 'فوري · بنك · بنكي · حساب · حسابكم · حسابك · رقم · دلوقتي · حالا · الحين · خلاص · تمام · يا · فندم · انا · لكم · ليكم · '
@@ -270,7 +272,7 @@ const TRANSFER_REFERENCE = /(?<!\p{L})[وب]?(?:رقم|كود|مرجع|العم�
 export const paymentClaim = (text: string): boolean => {
   if (text.trim().length >= 80 || negativeMarker.test(text) || /[?؟]/u.test(text)) return false;
   if (exact(text, paidClaims)) return true;
-  const tokens = normalizeLoose(normalizeDigits(text).replace(TRANSFER_REFERENCE, ' ').replace(/لو\s*سمحت|من\s*فضلك/gu, ' ')).split(' ').filter(Boolean)
+  const tokens = normalizeLoose(normalizeDigits(text).replace(TRANSFER_REFERENCE, ' ').replace(/(?<=\d)(?=(?:جنيه|جنية|ج|egp|le)(?!\p{L}))/giu, ' ').replace(/لو\s*سمحت|من\s*فضلك/gu, ' ')).split(' ').filter(Boolean)
     .map(t => t.replace(/^(?:و|ف|ب)(?=(?:فلوس|مبلغ|تحويل|انستاباي|فودافون|كاش|بنك)$)/u, ''));
   if (!tokens.length || tokens.length > 12) return false;
   const money = tokens.some(t => moneyWords.has(t));
@@ -333,9 +335,16 @@ export const isErasureRequest = (text: string): boolean => text.trim().length < 
 export const isStopRequest = (text: string): boolean => text.trim().length < CONTROL_LONG_MESSAGE_CHARS
   && ([text, normalizeText(text), text.replace(/ـ/g, '')].some(isOptOutMessage)
     || sanadStopWords.includes(controlText(text, controlFillers)));
+/** «عايز تمسحوا بياناتي», «ممكن توقفوا الرسايل»: asked in their own words, so it is confirmed first. */
+const asksControl = (text: string): 'erasure' | 'stop' | null => {
+  const value = normalizeLoose(text);
+  if (/(?:^| )(?:مش|ولا|بلاش|غير) (?:\S+ ){0,2}\S{0,2}(?:مسح|وقف)/u.test(value)) return null;
+  if (/(?:^| )[وف]?(?:[اتني]|ي?ت)?مسح(?!\S*ش(?: |$))\S* (?:\S+ ){0,2}(?:بياناتي|بيناتي|بيانتي|معلوماتي|داتا)(?: |$)/u.test(value)) return 'erasure';
+  return /(?:^| )[وف]?(?:[اتني])?وقف(?!\S*ش(?: |$))\S* (?:\S+ )?(?:رسايل|رسائل|رساله|اشعارات)(?: |$)/u.test(value) ? 'stop' : null;
+};
 export function controlMention(text: string): 'erasure' | 'stop' | null {
   if (phrase(text, erasure) && !isErasureRequest(text)) return 'erasure';
-  if (text.trim().length < CONTROL_LONG_MESSAGE_CHARS) return null;
+  if (text.trim().length < CONTROL_LONG_MESSAGE_CHARS) return isErasureRequest(text) || isStopRequest(text) ? null : asksControl(text);
   return [text, normalizeText(text), text.replace(/ـ/g, '')].some(hasOptOutMention)
     || phrase(text, sanadStopWords) ? 'stop' : null;
 }

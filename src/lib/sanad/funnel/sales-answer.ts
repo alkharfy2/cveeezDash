@@ -141,8 +141,8 @@ const THEIR_CALL = /(?:^| )[وف]?(?:ال)?(?:قرار|اختيار|راي|ام�
 /** «أي حد بيقولك وظيفة مضمونة يبقى نصاب» warns about a promise; it makes none. */
 const FRAUD = /(?:^| )\S?(?:اي|كل) (?:حد|واحد|شركه|جهه|مكتب) (?:\S+ ){0,1}?\S*(?:طلب|قول|وعد|اخد|ضمن)\S* (?:(?!مش )\S+ ){0,12}?\S?(?:نصب|نصاب)\S*/gu;
 const FREE = /^[وف]?(?:ال|ب|ل)?(?:مجان|ببلاش)/u;
-const REALLY_FREE = /ترشيح|المتاح|معاين|فحص|فرص|وظايف|وظائف|خطوه|مراجع|مواهب|دور|لوحدك|بنفسك|(?<!\p{L})[وف]?تعمل/u;
-const PAID_THING = /(?:^| )[وف]?(?:ال)?(?:اشتراك|خدمه|متابعه|تجهيز|تجربه|اسبوع|شهر)\S* (?:(?!و)\S+ ){0,2}(?:مجان|ببلاش)|كل يوم/u;
+const REALLY_FREE = /ترشيح|(?<!\p{L})المتاح(?!\p{L})|معاين|فحص|فرص|وظايف|وظائف|خطوه|مراجع|مواهب|دور|لوحدك|بنفسك|(?<!\p{L})[وف]?تعمل/u;
+const PAID_THING = /(?:^| )[وف]?(?:ال)?(?:اشتراك|خدمه|متابعه|تجهيز|تجربه|اسبوع|شهر|باق[هات]|[اتنيه]?شترك)\S* (?:(?!و)\S+ ){0,2}(?:مجان|ببلاش)|كل يوم/u;
 /** «لو أقل من 7، بنمدّه أسبوع مجانًا»: the one free thing inside the subscription. */
 const EXTRA_WEEK = /(?:[وف]?(?:بن|هن|بيت|هيت|ن|ه)مد\S* (?:\S+ ){0,4}?|(?:ال)?اسبوع (?:كمان|زياده|اضافي|تاني) (?:\S+ )?|[وف]?(?:بن|هن|ن|ه)زود\S* (?:\S+ ){0,3}?)(?:مجان|ببلاش)\S*/gu;
 /** Its only condition: too few suitable jobs. «لو ملقتش شغل» would be insurance against unemployment. */
@@ -180,7 +180,9 @@ function misprices(sentence: string, facts: readonly string[]): boolean {
   // A comma ends what a duration says: «الشهر كتير عليك، التجربة بـ250».
   let rest = ` ${sentence.replace(/[،,؛;:]/gu, ' ، ').split(/[^\p{L}\p{N}،]+/u).filter(Boolean).join(' ')} `.replace(new RegExp(String.raw` (?:مش|مفيش|ولا) (?:كل |في )?(?:${WEEK}|${MONTH})(?= )`, 'gu'), ' ');
   const between = String.raw`(?: (?!ل?كل |${WEEK} |${MONTH} |${OTHER} )[^\s\d]+){0,3}`;
-  for (const [prices, own] of [[week, WEEK], [month, MONTH]] as const) for (const price of prices) {
+  for (const [prices, own, others] of [[week, WEEK, `(?:${MONTH}|${OTHER})`], [month, MONTH, `(?:${WEEK}|${OTHER})`]] as const) for (const price of prices) {
+    // «التجربة بـ250 جنيه لمدة أسبوعين»: the right pair and then another length for the same money.
+    if (new RegExp(String.raw` \p{L}{0,4}${price}(?: جنيه)?(?: (?:بس|فقط|كامله|كلها))?(?: (?:لمده|في|خلال|طول|كل|عن|علي|مدار|تغطي|بتغطي))+ ${others}(?! \p{L}{0,4}\d)`, 'u').test(rest)) return true;
     rest = rest.replace(new RegExp(String.raw` ${own}${between} \p{L}{0,4}${price}(?: جنيه)?(?= )`, 'gu'), ' ')
       .replace(new RegExp(String.raw` \p{L}{0,4}${price}(?: جنيه)?${between} ${own}(?= )`, 'gu'), ' ');
   }
