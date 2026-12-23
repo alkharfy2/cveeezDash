@@ -275,6 +275,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             .where('gatewayConversationId', '==', entry.gatewayConversationId).where('status', '==', status))));
           if (live.flatMap(snap => snap.docs).some(d => {
             const sibling = d.data();
+            // Held for the morning: it does not hold back what they are waiting for now.
+            if (sibling.dayOnly && !entry.dayOnly && sibling.notBeforeMs > deps.now()) return false;
             if (hold?.active && entry.kind === 'reply' && !entry.restrictionQueued && sibling.status === 'queued'
               && (sibling.kind === 'proactive' || sibling.restrictionQueued)) return false;
             return compare({ ...sibling, id: d.id } as SanadOutboxEntry, entry) < 0;
@@ -753,7 +755,8 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
         processed++; entry.status = 'sent'; break;
       }
       // Any unclaimed/held entry blocks its conversation, including one another dispatcher owns.
-      if (entry.status === 'queued') {
+      // One held for the morning does not: the claim below checks the siblings again.
+      if (entry.status === 'queued' && !entry.dayOnly) {
         const restriction = (await db.doc(`gateway_sessions/${entry.session}`).get()).data()?.sanadRestriction;
         if (!restriction?.active || (entry.kind === 'reply' && !entry.restrictionQueued)) break;
       }

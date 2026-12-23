@@ -1,3 +1,4 @@
+import { gatewayErasureActive, type GatewaySanadField } from '../gateway/ownership';
 import { releaseAutopilotReservations } from '../daily/autopilot';
 import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -78,6 +79,11 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     }
     const stored = lease.doc;
     const state = upgradeFunnelState(stored.state);
+    // Read under the lease, right before the engine: a STOP or an erasure saved at the gateway and not processed yet ends the retry before any model work.
+    if (req.input.kind === 'retry_due' && req.gateway) {
+      const sanad = (await deps.db.collection('gateway_conversations').doc(req.gateway.gatewayConversationId).get()).data()?.sanad as GatewaySanadField | undefined;
+      if (gatewayErasureActive(sanad) || sanad?.stopRequestedAtMs != null || sanad?.stopInboundAtMs != null) req.input.blocked = true;
+    }
     // Both transports share the engine's outage handling (a provider outage gives the free attempt back and
     // replies FREE_BUSY). The provider ladder already falls through a throwing provider to the next one, so a
     // throw must never abort the turn: that would discard a fallback's good answer and retry it forever.
@@ -107,7 +113,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       // A retry answers the message they sent before it: a STOP or an erasure since then cancels its reply too.
       triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs
         : Math.min(Math.floor(nowMs / 1000) * 1000, req.input.kind === 'retry_due' ? result.state.lastGenuineInboundMs ?? Infinity : Infinity),
-      ...(req.input.kind === 'retry_due' && !result.state.paid ? { dayOnly: true } : {}),
+      ...(req.input.kind === 'retry_due' && (!result.state.paid || result.state.expiredAtMs != null) ? { dayOnly: true } : {}),
       consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase,
       ...(req.input.kind === 'returned_to_sanad' && req.input.automatic ? { automaticReturnSeq: req.input.gatewaySeq } : {}),
       ...(req.input.kind === 'expired' ? { expiryAtMs: req.input.atMs } : {}),

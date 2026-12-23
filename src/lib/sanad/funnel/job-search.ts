@@ -198,12 +198,14 @@ export function yearsOfWork(text: string): number | null {
   const t = ` ${words(text)} `.replace(/ سنتين /gu, ' 2 سنين ').replace(NUMBER_WORDS, (_, word: string) => ` ${YEARS_IN_WORDS[word]}`);
   if (NEVER_WORKED.test(t)) return 0;
   // An age («عندي 25 سنه») is no experience, and years at two jobs are not added up here.
-  const said = [...t.matchAll(/ و?(\d{1,2}) ?(?:سنين|سنوات|سنه|عام)(?= )/gu)].map(m => ({ years: Number(m[1]), before: t.slice(0, m.index).split(' ').slice(-6), after: t.slice(m.index + m[0].length) }));
-  const isAge = ({ before }: typeof said[number]) => /^(?:و?عندي|و?عندى|و?سني|و?عمري|و?السن|و?سن)$/u.test(before.at(-1) ?? '');
+  const said = [...t.matchAll(/ و?(\d{1,2}) ?(?:سنين|سنوات|سنه|عام)(?= )/gu)].map(m => ({ years: Number(m[1]), before: t.slice(0, m.index).split(' ').slice(-6), after: t.slice(m.index + m[0].length) }))
+    // «سني 25 سنة، خبرة 3 شهور»: said to be an age, whatever comes after it.
+    .filter(one => !/^(?:و|ب)?(?:سني|عمري|السن|سن|عمر)$/u.test(one.before.at(-1) ?? ''));
+  const isAge = ({ before }: typeof said[number]) => /^(?:و?عندي|و?عندى)$/u.test(before.at(-1) ?? '');
   const worked = said.filter(one => !isAge(one)), [only] = worked.length ? worked : said;
   if (!only || worked.length > 1 || !worked.length && said.length > 1 || only.years > 50) return null;
   // Right after the number only: «عندي 25 سنه وعايز شغل» is an age.
-  const named = /^ (?:من |في )?(?:ال)?(?:خبره|شغل)(?= |$)/u.test(only.after) || !isAge(only) && only.before.some(word => /^(?:و|ب)?(?:خبره|خبرتي|بقالي|اشتغلت|بشتغل|شغال|شغاله)$/u.test(word));
+  const named = /^ (?:من |في )?(?:ال)?(?:خبره|شغل)(?= |$)(?! (?:حوالي )?\d)/u.test(only.after) || !isAge(only) && only.before.some(word => /^(?:و|ب)?(?:خبره|خبرتي|بقالي|اشتغلت|بشتغل|شغال|شغاله)$/u.test(word));
   return named ? only.years : null;
 }
 /** «هو المتاح شغل ايه», «ايه الوظايف الموجودة»: they want to see the options. */

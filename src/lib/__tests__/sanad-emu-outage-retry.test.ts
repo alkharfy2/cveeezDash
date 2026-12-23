@@ -9,6 +9,7 @@ import { conversationIdFor, numberHashFor } from '../sanad/funnel/ids';
 import { runOutageRetries } from '../sanad/funnel/outage-retry';
 import { memoryBlobStore } from '../sanad/storage/blob-store';
 import type { FunnelState } from '../sanad/funnel/types';
+import { runFunnelTurn } from '../sanad/funnel/runner';
 
 // Owner 5-أ (Dec 21): the gateway tick's outage-retry pass. Engine behaviour is unit-tested in sanad-funnel-master;
 // this suite proves the bounded query, the runner wiring and that a retry the engine declines is cleared (never stuck).
@@ -72,6 +73,26 @@ async function main() {
       await runOutageRetries(deps, { nowMs: nowMs + 1000, budgetMs: 10_000 });
       const after = (await db.doc(`sanad_conversations/${convId}`).get()).data()!.state;
       assert.equal(!!after.outageRetry, tries, name); if (tries) assert.equal(after.outageRetry.attempt, 2, name);
+    }
+    // Codex review 18: a card held for the morning, and they write at night. A turn that shows the card again replaces the held copy; any other turn lets it go now.
+    const night = Date.UTC(2026, 11, 21, 22, 30), morning = Date.UTC(2026, 11, 22, 6, 0);
+    for (const [name, said, expected] of [['again', '1', { status: 'cancelled', reason: 'superseded' }], ['asks', 'بكام', { status: 'queued', dayOnly: false, notBeforeMs: night }]] as const) {
+      const gatewayId = `gw-night-${name}`, convId = conversationIdFor('gateway', `synthetic-night-${name}`, env);
+      await db.doc(`gateway_conversations/${gatewayId}`).set({ sessionName: 'synthetic-session', sanad: { owner: 'sanad', seq: 1 } });
+      await ensureConversation(db, { convId, transport: 'gateway', numberHash: numberHashFor(name, env), nowMs: night - 3_600_000,
+        gateway: { conversationId: gatewayId, session: 'synthetic-session' } });
+      const state = initialFunnelState({ nowMs: night - 3_600_000 });
+      state.stage = 'card'; state.lastGenuineInboundMs = night - 3_600_000; state.consent = { version: 'test', atMs: night - 3_600_000, inboundId: 'consent', reply: '1' };
+      state.profile = { track: 'accounting', roleIds: ['acc_general'], years: 4, facts: [], fieldWork: 'unknown', englishLevel: null, certificates: [], skills: ['excel'], gender: null, militaryStatus: null, nationality: null, summaryAr: 'محاسب عام', governorate: 'cairo', metro: 'greater_cairo', cityText: null } as never;
+      state.cardQuestion = { version: 'card', atMs: night - 1_900_000, inboundId: 'retry_x', index: 0 } as never;
+      await db.doc(`sanad_conversations/${convId}`).update({ state });
+      const held = db.doc(`sanad_outbox/held-${name}`);
+      await held.set({ convId, gatewayConversationId: gatewayId, session: 'synthetic-session', kind: 'reply', text: 'card', status: 'queued', dayOnly: true, notBeforeMs: morning, createdAtMs: night - 1_900_000 });
+      const turn = await runFunnelTurn({ ...deps, nowMs: night }, { transport: 'gateway', chatKey: `synthetic-night-${name}`, numberKey: name,
+        input: { kind: 'inbound', message: { id: `night_${name}`, kind: 'text', text: said, atMs: night, file: null }, adLead: false }, gateway: { gatewayConversationId: gatewayId, session: 'synthetic-session',
+          workId: `work-${name}`, messageDocId: null, storedFileId: null } });
+      assert.equal(turn.status, 'ok', name);
+      const after = (await held.get()).data()!; for (const [key, value] of Object.entries(expected)) assert.equal(after[key], value, `${name} ${key}`);
     }
     // Killed or disabled runtime: no query at all.
     assert.deepEqual(await runOutageRetries({ ...deps, runtime: { ...runtime, killed: true } }, { nowMs: nowMs + 120_000 }), { attempted: 0 });

@@ -27,6 +27,8 @@ import {
 
 import { consentNoticeVersion, lastSeenAt, methodsVersion, noticeCovers, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
 
+/** In a correction read without a model: a certificate they add, or work they say is not theirs. */
+const ADDS_OR_DENIES = /(?:^| )(?:شهاده|شهادات|كورس\S*|دوره|دورات|دبلومه)(?= |$)|(?:^| )(?:مش|مو|ما|مكنتش|ماكنتش|عمري ما) (?:كنت |كنتش )?(?:شغال\S?|بشتغل|اشتغلت|اشتغل|اشتغلتش)(?= |$)/u;
 const cairoHours = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hourCycle: 'h23' });
 const cairoHour = (atMs: number): number => Number(cairoHours.format(atMs));
 
@@ -745,10 +747,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** No model to read the correction: a field or a city is taken as it stands, anything else is kept for the CV, and the search goes on. */
   function editWithoutModel(text: string, saveCorrection: () => void): void {
-    const { field, place } = searchChoices(text), years = yearsOfWork(text), said = normalizeLoose(text);
-    // «عندي شهادة سلامة مهنية» adds a certificate; «أنا محاسب» corrects the work itself.
-    const works = /(?:^| )(?:انا|شغال\S?|بشتغل|اشتغلت|مجالي|شغلي|وظيفتي)(?= |$)/u.test(said), certificate = /(?:^| )(?:شهاده|شهادات|كورس\S*|دوره|دورات|دبلومه)(?= |$)/u.test(said);
-    const roleIds = !field || certificate ? [] : works ? namedRoles(field) : chosenRoles(field);
+    // «عندي شهادة سلامة مهنية» adds a certificate and «مش شغال محاسب» denies the work: neither part names their field. «أنا محاسب» does.
+    const work = text.split(/[.،,؛;!\n]+|(?:^|\s)و\s?(?=عند|معا|حاصل|واخد|مش|لسه)/u).filter((part): part is string => !!part?.trim() && !ADDS_OR_DENIES.test(normalizeLoose(part))).join(' ');
+    const { place } = searchChoices(text), { field } = searchChoices(work), years = yearsOfWork(text);
+    const works = /(?:^| )(?:انا|شغال\S?|بشتغل|اشتغلت|مجالي|شغلي|وظيفتي)(?= |$)/u.test(normalizeLoose(work));
+    const roleIds = !field ? [] : works ? namedRoles(field) : chosenRoles(field);
     saveCorrection();
     if (!s.profile || !place && !roleIds.length && years === null) { reply(copy.EDIT_NOTED); go('card'); return; }
     s.profile = { ...s.profile, ...(roleIds.length ? { track: field!.track, roleIds, summaryAr: ROLE_LABEL_AR[roleIds[0]] } : {}), ...(years !== null ? { years } : {}),

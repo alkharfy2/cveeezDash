@@ -1963,6 +1963,11 @@ async function main(): Promise<void> {
     assert.equal(count(f, 'applyCorrection'), 4);
     const noted = await run(state('editing'), inbound('عندي شهادة سلامة مهنية من شركة كبيرة'), fake({ corrections: [{ ok: false, error }] }));
     assert.equal(text(noted), copy.EDIT_NOTED); assert.equal(noted.state.stage, 'card'); assert.equal(noted.state.profileCorrections?.length, 1);
+    // Codex review 18: work they deny is not theirs, and a certificate beside the work does not hide it.
+    const denied = await run(state('editing'), inbound('أنا مش شغال محاسب'), fake({ corrections: [{ ok: false, error }] }));
+    assert.equal(text(denied), copy.EDIT_NOTED); assert.equal(denied.state.profileCorrections?.length, 1);
+    const beside = await run(state('editing'), inbound('مش مبيعات أنا سكرتيرة وعندي شهادة ICDL'), fake({ corrections: [{ ok: false, error }] }));
+    assert.equal(beside.state.profile?.track, 'hr_admin');
     const moved = await run(state('editing'), inbound('ساكنة في المنصورة وعايزة سكرتارية'), fake({ corrections: [{ ok: false, error }] }));
     assert.equal(moved.state.profile?.track, 'hr_admin'); assert.equal(moved.state.profile?.governorate, 'dakahlia');
     const invalid = fake({ corrections: [{ ok: false, error: 'invalid_output' }] });

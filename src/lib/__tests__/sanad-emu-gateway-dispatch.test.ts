@@ -499,6 +499,8 @@ async function main() {
     { const was = clock, day = businessYmd(clock + 86_400_000); item = await seed({ dayOnly: true }); before = sendCount;
       clock = cairoAt(day, '00:03'); await item.run(); assert.equal(sendCount, before);
       assert.equal((await item.data()).reason, 'quiet_hours'); assert.equal((await item.data()).notBeforeMs, cairoAt(day, '08:00'));
+      // Codex review 18: a reply they are waiting for tonight does not wait behind it.
+      const tonight = await second(item, { dayOnly: false, notBeforeMs: clock, reason: null }); await item.run(); assert.equal((await tonight.get()).data()!.status, 'sent'); assert.equal((await item.data()).status, 'queued');
       clock = cairoAt(day, '08:00'); await item.run(); assert.equal((await item.data()).status, 'sent'); clock = was; }
     // (9) A reply cap denial hands off and cancels all other queued entries.
     item = await seed(); const deniedSibling = await second(item); slot = { allowed: false, reason: 'sanad_reply_cap_reached_300/300' };
