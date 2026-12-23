@@ -36,7 +36,8 @@ async function main() {
     const { conversationIdFor } = load<typeof import('../sanad/funnel/ids')>('sanad/funnel/ids');
     const session = 'synthetic', env = { NODE_ENV: 'test', SANAD_ID_PEPPER: process.env.SANAD_ID_PEPPER, SANAD_GATEWAY_SESSIONS: session };
     mem.seed(`sanad_gateway_sessions/${session}`, { mode: 'live' });
-    let clock = Math.floor(Date.now() / 1000) * 1000 - 600_000, serial = 0;
+    // Noon: before 08:30 in Cairo the store also looks for a card held for the morning, a query this in-memory transaction does not have.
+    let clock = new Date().setUTCHours(10, 0, 0, 0), serial = 0;
     const chat = (n: number) => {
       const phone = '2010000000' + n, id = buildGatewayConversationId(session, phone), convId = conversationIdFor('gateway', id, env);
       const field = () => mem.rows.get(`gateway_conversations/${id}`)!, state = () => mem.rows.get(`sanad_conversations/${convId}`)!.state;
