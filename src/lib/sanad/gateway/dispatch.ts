@@ -344,7 +344,7 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
             }
             // K1: a killed customer gets nothing, control replies included; queued turns are dropped, never sent late.
             if (!reason && await readCustomerKill(db, entry.convId, tx, entry)) reason = 'customer_killed';
-            if (!reason && triggerAtMs <= (stopAt ?? sanad?.lastStopAtMs ?? -1) && entry.control !== 'stop') reason = 'stopped';
+            if (!reason && triggerAtMs <= Math.max(stopAt ?? -1, sanad?.lastStopAtMs ?? -1) && entry.control !== 'stop') reason = 'stopped';
             if (!reason && entry.control !== 'erasure' && (erasedAt !== null && triggerAtMs <= erasedAt
               || entry.kind === 'proactive' && gatewayErasureActive(sanad))) reason = 'erased';
             if (!reason && conversation?.optedOut === true && stopAt === null) reason = 'opted_out';

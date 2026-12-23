@@ -2034,7 +2034,7 @@ async function main(): Promise<void> {
     }
     const buyer = await run(stopped.state, inbound('عوزه اشترك معتكوم'), fake());
     assert.ok(text(buyer).startsWith(copy.SUBSCRIBE_FIRST)); assert.ok(text(buyer).includes(copy.CONSENT_NOTICE)); assert.equal(buyer.state.stoppedAtMs, null);
-    for (const quiet of ['شكرا', 'تمام', 'اوك', '2', '1', 'لا', 'موافق', 'مش موافق', 'مش عايز اشترك', 'انا مش عايز شغل', 'لقيت شغل الحمد لله', 'مش محتاج خلاص', 'بطلوا بقى', 'وقف', 'متبعتوش تاني', 'لقيت شغل ومش محتاج حاجة', 'متبعتليش وظايف تاني']) {
+    for (const quiet of ['شكرا', 'تمام', 'اوك', '2', '1', 'لا', 'موافق', 'مش موافق', 'مش عايز اشترك', 'انا مش عايز شغل', 'لقيت شغل الحمد لله', 'مش محتاج خلاص', 'بطلوا بقى', 'وقف', 'متبعتوش تاني', 'لقيت شغل ومش محتاج حاجة', 'متبعتليش وظايف تاني', 'مش عايز أكمل، وقف الرسايل', 'مش عايز اوقف بس وقف الرسايل']) {
       const r = await run(stopped.state, inbound(quiet), fake()); assert.equal(r.state.stage, 'stopped', quiet); assert.equal(r.replies.length, 0, quiet); assert.notEqual(r.state.stoppedAtMs, null);
     }
     // Anything else is answered once with the way back, and starts nothing.
