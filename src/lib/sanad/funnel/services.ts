@@ -81,7 +81,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
       return !!question && question.convId === convId && question.kind === 'reply'
         && question.status === 'sent' && question.ack?.level >= 2
         && question.ack.atMs < atMs && question.turnKey === pending.inboundId
-        && question.text === (pending.kind === 'erasure' ? copy.CONFIRM_ERASURE : copy.CONFIRM_STOP)
+        && (pending.kind === 'erasure' ? [copy.CONFIRM_ERASURE, copy.CONFIRM_ERASURE_AGAIN] : [copy.CONFIRM_STOP]).includes(question.text)
         && (!quotedRef || !!question.providerMessageId
           && quotedRef === gatewayMessageRef(question.session, question.providerMessageId, env));
     },

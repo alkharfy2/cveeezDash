@@ -345,7 +345,10 @@ export interface FunnelState {
   payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month'; menu?: (QuestionDispatch & { version?: string }) | null; choosing?: true; method?: PaymentMethodId } | null;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
   awaiting: 'pitch' | 'reason' | null;
-  pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;
+  /** `again` = the erasure question went out a second time: its answer needs no proof of delivery. */
+  pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage; again?: true } | null;
+  /** When we asked «ابعت 1 للمسح، أو 2 نكمّل». Asking for the erasure once more within the day erases at once. */
+  erasureAskedAtMs?: number | null;
   consent: ConsentSnapshot | null;
   /** The latest processing notice; optional for states written before question fencing. */
   processingNotice?: (QuestionDispatch & { version?: string }) | null;
@@ -415,7 +418,9 @@ export type FunnelInput =
   | { kind: 'gmail_connected'; email: string; atMs: number }
   | { kind: 'inbound'; message: InboundMessage; /** Transport says the chat started from a CVeeez ad. */ adLead: boolean;
       /** Contextual objection already fenced at gateway intake, even if the worker has since advanced. */
-      searchWithdrawal?: boolean }
+      searchWithdrawal?: boolean;
+      /** The gateway revoked the data the moment this message was saved: nothing is left to ask. */
+      erasureSaved?: boolean }
   /** G1 «تفعيل سند» (in Phase F: the simulator's staff button). Idempotent on `activationId`. */
   | { kind: 'activated'; activationId: string; by: string; atMs: number; renewal?: boolean; endsAtMs?: number | null; startsWithFirstList?: boolean }
   | { kind: 'expired'; atMs: number }

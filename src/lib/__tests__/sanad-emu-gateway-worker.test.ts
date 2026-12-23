@@ -71,6 +71,8 @@ async function main() {
     return { result, envelope, work: db.collection('sanad_gateway_work').doc(result.sanad.workId) };
   }
   const run = (n: number) => processConversation(deps, id(n));
+  /** The intake reads the mirrored stage: past the offer «امسح بياناتي» is a barrier at once. */
+  const subscribed = (n: number) => gateway(n).update({ 'sanad.stage': 'active' });
   const dispatch = async (n: number) => {
     const sentAtMs = ++clock;
     const result = await dispatchSanadOutbox({ db, env, now: () => sentAtMs, sleep: async () => {},
@@ -247,12 +249,23 @@ async function main() {
     assert.equal(withdrawn.state.stage, 'erased');
     assert.ok(withdrawn.purge?.dueAtMs);
     assert.equal((await gateway(9).get()).data()!.sanad.searchNoticeAtMs, null);
+    // #142: before the subscription the intake writes no barrier; the engine asks, and the answer erases for good.
+    await inbound(72, 'بدور على شغل'); await run(72);
+    const beforeAsking = (await conversation(72).get()).data()!;
+    const copied = await inbound(72, 'امسح بياناتي'); assert.equal(copied.result.sanad!.control, null); await run(72);
+    assert.equal((await outbox(72)).at(-1)!.text, copy.CONFIRM_ERASURE); assert.equal((await gateway(72).get()).data()!.sanad.erasureRequestedAtMs ?? null, null);
+    // No receipt for the question: «1» is asked about once more, and then it counts.
+    await inbound(72, '1'); await run(72); assert.equal((await outbox(72)).at(-1)!.text, copy.CONFIRM_ERASURE_AGAIN);
+    await inbound(72, '1'); await run(72);
+    const agreed = (await conversation(72).get()).data()!;
+    assert.equal(agreed.state.stage, 'erased'); assert.ok(agreed.purge?.dueAtMs); assert.ok(agreed.revokedSubjects.includes(beforeAsking.subjectId));
+    assert.ok((await gateway(72).get()).data()!.sanad.erasureRequestedAtMs);
     // A queued CV from a revoked subject never fetches media or retries; erasure still rotates and schedules purge.
     await inbound(10, 'بدور على شغل'); await inbound(10, 'كمل'); await run(10); await dispatch(10);
     await inbound(10, 'موافق'); await run(10);
     const beforeErasure = (await conversation(10).get()).data()!;
     const waitingCv = await inbound(10, '', { type: 'document', hasMedia: true, media: { mimetype: 'application/pdf' } });
-    const barrier = await inbound(10, 'امسح بياناتي');
+    await subscribed(10); const barrier = await inbound(10, 'امسح بياناتي');
     assert.equal((await db.doc(`sanad_file_subjects/${beforeErasure.subjectId}`).get()).data()!.revoked, true);
     const beforeFetches = fetches, beforePuts = blobStore.calls.put.length;
     await run(10);
@@ -265,7 +278,7 @@ async function main() {
     assert.ok(afterErasure.revokedSubjects.includes(beforeErasure.subjectId));
     // STOP and erasure bypass the six-hour stale limit, including control captions.
     for (const [n, body, stage] of [[11, 'STOP', 'stopped'], [12, 'امسح بياناتي', 'erased']] as const) {
-      await inbound(n, 'السلام عليكم'); await run(n);
+      await inbound(n, 'السلام عليكم'); await run(n); await subscribed(n);
       const control = await inbound(n, body, { type: 'image', hasMedia: true, media: { mimetype: 'image/png' } });
       await control.work.update({ atMs: clock - 7 * 3600_000 });
       const beforeControlFetches: number = fetches;
@@ -386,7 +399,7 @@ async function main() {
         await stale.work.update({ atMs: clock - 7 * 3600_000,
           ...(legacy ? { control: FieldValue.delete(), seq: FieldValue.delete() } : {}) });
         if (!legacy) await db.collection('gateway_messages').doc(stale.result.messageDocId).delete();
-        const erasure = await inbound(n, 'امسح بياناتي');
+        await subscribed(n); const erasure = await inbound(n, 'امسح بياناتي');
         const ownerBefore = (await gateway(n).get()).data()!.sanad;
         assert.equal(ownerBefore.owner, 'sanad');
         await run(n);
@@ -406,7 +419,7 @@ async function main() {
       for (const [n, body, kind] of [[21, 'STOP', 'stop'], [22, 'امسح بياناتي', 'erasure'],
         [23, 'افصل الإيميل', 'gmail_disconnect']] as const) {
         clock = startClock;
-        await inbound(n, 'السلام عليكم'); await run(n);
+        await inbound(n, 'السلام عليكم'); await run(n); await subscribed(n);
         const pendingControl = await inbound(n, body);
         assert.equal((await pendingControl.work.get()).data()!.control, kind);
         await pendingControl.work.update({ atMs: clock - 7 * 3600_000 });

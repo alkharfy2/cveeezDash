@@ -2,7 +2,7 @@ import { normalizeLoose } from '../../funnel/arabic';
 import { sanadLog } from '../redact';
 import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
-import { erasureActive } from './erasure';
+import { asksBeforeErasing, erasureActive } from './erasure';
 import { refusesPlace } from './customer-place';
 import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail, tellsWork, menuPick, onSiteWork, outsideCurrentFields, picksListedJob, searchChoices,
   saysSearch, starter, startsWithJobDetails, chosenRoles, namedRoles, pickedField, statedYears, yearsOfWork, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
@@ -105,6 +105,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   let cardOnItsWay = false;
   let askedAi = false;
   let offerCache: OfferTerms | null = null;
+  /** «ابعت 1 للمسح، أو 2 نكمّل» is open and this message may answer it. */
+  let erasurePending: FunnelState['pendingControl'] = null;
   let waysCache: { methods: PaymentMethod[]; priceAr: string } | null | undefined;
   let methodsText: string | null = null;
   const onboardingQuestion = (step: Parameters<typeof onboarding.questionFor>[0]) => onboarding.questionFor(step,
@@ -558,10 +560,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (askKind) next.kindAsked = true;
     const query = searchQuery(next);
     if (askKind || !query) {
-      const info = next.infoAtMs == null && next.noticeAtMs == null ? '\n\n' + copy.SEARCH_PRIVACY : '';
+      const info = next.infoAtMs == null && next.noticeAtMs == null ? copy.SEARCH_PRIVACY + '\n\n' : '';
       if (info) next.infoAtMs = now;
       delete next.offeredFor; s.jobSearch = next;
-      reply(lead + (askKind ? copy.ASK_ENGINEERING + (query ? '' : '\n' + copy.ASK_JOB_PLACE) : stagePrompt()) + info); return;
+      reply(lead + info + (askKind ? copy.ASK_ENGINEERING + (query ? '' : '\n' + copy.ASK_JOB_PLACE) : stagePrompt())); return;
     }
     if (JSON.stringify(query) === searched) {
       s.jobSearch = next;
@@ -650,9 +652,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (cvIntake && !entitled()) await service('releaseExtraction', () => services.releaseExtraction({ replacement }), undefined);
     };
     if (r.ok) {
-      consumedFileIds.add(m.file.fileId); s.unknownCount = 0;
+      consumedFileIds.add(m.file.fileId);
+      // Under the card a voice note may say nothing we can use: applyEdit decides whether it counts.
+      if (s.stage !== 'card' && s.stage !== 'editing') s.unknownCount = 0;
       if (grammar.gmailDisconnectRequest(r.text)) { await release(); await disconnectGmail(); return null; }
-      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && handleControl(r.text) || await distressed(r.text) || dropsEarlyAnswer(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) {
+      if (!(s.master?.interview && grammar.interviewEnd(r.text)) && (await answersErasure(r.text) || handleControl(r.text)) || await distressed(r.text) || dropsEarlyAnswer(r.text) || await interceptPayment(r.text) || await answerConversation(r.text) || await interceptCvRequest(r.text)) {
         await release(); return null;
       }
       return r.text;
@@ -699,7 +703,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** Their CV names none of the eight fields, but they searched in (or just picked) one. */
   function useWantedField(): boolean {
-    const roles = !entitled() && s.wantedField ? chosenRoles(s.wantedField).filter(id => !avoidsRole(s.avoid, id)) : [];
+    // «أنا محاسبة» and a CV read as something else: the role they named, not «مجالك مش عندنا» (campaign 2026-12-23).
+    const roles = !entitled() && s.wantedField ? namedRoles(s.wantedField).filter(id => !avoidsRole(s.avoid, id)) : [];
     if (!s.profile || !roles.length) return false;
     s.profile = { ...s.profile, track: s.wantedField!.track, roleIds: roles }; return true;
   }
@@ -842,17 +847,24 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       showCard(copy.avoidedAr(out) + '\n\n'); go('card'); event('card_edited'); return;
     }
     if (lastRound) { saveCorrection(); reply(copy.EDIT_NOTED); go('card'); return; }
+    const unread = s.unknownCount;
     s.unknownCount = 0; s.editRounds += 1;
-    const cardBefore = cardTextAr(s.profile), asked = s.cardQuestion;
+    const cardBefore = cardTextAr(s.profile), asked = s.cardQuestion, shown = s.profileDemographics;
     const r = await service('applyCorrection', () => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
     if (r.ok) {
       saveCorrection();
       s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
       if ((s.profile.track === null || !s.profile.roleIds.length) && !useWantedField()) { await outsideFields(); return; }
       if (!keepWanted()) { await otherField(copy.avoidedAr(out ?? { tracks: s.profile.track ? [s.profile.track] : [] })); return; }
-      showCard(); go('card'); event('card_edited');
+      const same = cardTextAr(s.profile) === cardBefore;
+      // The same card for the third time is no answer (campaign 2026-12-23: five in a row): the note is kept and the search offered, then a person.
+      if (same && unread >= FUNNEL_LIMITS.unknownBeforeHandoff) { await handoff('unclassified'); return; }
+      if (same && unread) { s.profileDemographics = shown; reply(copy.EDIT_NOTED); } else showCard();
+      go('card'); event('card_edited');
+      if (!same) return;
+      s.unknownCount = unread + 1;
       // «دور حسب الـCV» changed nothing: a «1» to the card already on their screen confirms the same data.
-      if (cardTextAr(s.profile) === cardBefore) s.cardQuestion = resentQuestion(s.cardQuestion!, asked);
+      s.cardQuestion = resentQuestion(s.cardQuestion!, asked);
     } else {
       if (['budget_exhausted', 'no_provider', 'unavailable'].includes(r.error)) s.editRounds -= 1;
       if (!entitled() && !s.synthetic && ['budget_exhausted', 'no_provider', 'unavailable'].includes(r.error)) editWithoutModel(text, saveCorrection);
@@ -1615,10 +1627,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     ? { ...input.message, text: '' } : input.message;
   s.lastGenuineInboundMs = Math.max(s.lastGenuineInboundMs ?? m.atMs, m.atMs);
   function handleControl(text: string, confirmed?: 'stop' | 'erasure'): boolean {
-    if (confirmed === 'erasure' || grammar.isErasureRequest(text)) {
+    const wantsErasure = grammar.isErasureRequest(text);
+    if (wantsErasure && !confirmed && !s.paid && s.owner === 'sanad' && asksBeforeErasing(s.stage) && !(input.kind === 'inbound' && input.erasureSaved)
+      && !(s.erasureAskedAtMs != null && now - s.erasureAskedAtMs < FUNNEL_LIMITS.controlConfirmTtlMs)) { askErasure(); return true; }
+    if (confirmed === 'erasure' || wantsErasure) {
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
-        cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
+        cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null, erasureAskedAtMs: null,
         activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, salesTalk: [], toldHowAtMs: null, reasonAsked: false, planAsked: false, offerQuestion: null, earlyAnswerFor: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, avoid: null, fieldPick: false, heldInbound: null, outageRetry: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
@@ -1631,14 +1646,39 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     const mention = grammar.controlMention(text);
     // Stopped stays stopped; the exact words erase from there too.
-    if (mention === 'erasure' && s.stage === 'stopped' && s.owner === 'sanad') { reply(copy.CONTROL_REPLY_CLARIFY); return true; }
+    if (mention === 'erasure' && s.stage === 'stopped' && s.owner === 'sanad') { reply(copy.ERASE_WHILE_STOPPED); return true; }
+    if (mention === 'erasure' && s.stage !== 'stopped' && s.stage !== 'erased' && s.owner === 'sanad') { askErasure(); return true; }
     if (mention && s.stage !== 'stopped' && s.stage !== 'erased' && s.owner === 'sanad') {
       s.pendingControl = { kind: mention, inboundId: m.id, atMs: now, resumeStage: s.stage };
       go('confirming_control');
-      reply(mention === 'erasure' ? copy.CONFIRM_ERASURE : copy.CONFIRM_STOP);
+      reply(copy.CONFIRM_STOP);
       return true;
     }
     return false;
+  }
+  function askErasure(again = false): void {
+    s.pendingControl = { kind: 'erasure', inboundId: m.id, atMs: now, resumeStage: s.pendingControl?.resumeStage ?? s.stage, ...(again ? { again } : {}) };
+    s.erasureAskedAtMs = now; go('confirming_control');
+    reply(again ? copy.CONFIRM_ERASURE_AGAIN : copy.CONFIRM_ERASURE);
+  }
+  /** Their answer to the erasure question. False = an ordinary message, which goes on to the step they were at. */
+  async function answersErasure(text: string): Promise<boolean> {
+    const asked = erasurePending, answer = asked && grammar.erasureAnswer(text);
+    erasurePending = null;
+    // «وقف» and the request itself, sent again, need no question: handleControl.
+    if (!asked || !answer || asked.inboundId === m.id || grammar.isStopRequest(text) || grammar.isErasureRequest(text)) return false;
+    if (answer !== 'no') {
+      // A receipt that never came must not cost them the erasure: the second question needs none.
+      const seen = asked.again && !m.quotedRef
+        || await service('controlQuestionDelivered', () => services.controlQuestionDelivered?.(asked, now, m.quotedRef) ?? false, false);
+      if (seen && (answer === 'yes' || asked.again && grammar.yesNo(text) === 'yes')) { handleControl('', 'erasure'); return true; }
+      // Never the consent, a purchase or a list number of the step underneath.
+      if (!asked.again) { askErasure(true); return true; }
+    } else s.erasureAskedAtMs = null;
+    // (A stage that contradicts entitlement — paid on the paywall, unpaid in active — keeps the normal path that fixes it.)
+    if (answer === 'no' && (s.stage === 'active' ? !entitled() : s.stage === 'paywall' && entitled())) return false;
+    if (s.stage === 'paywall') await offerTerms();
+    reply(stagePrompt()); return true;
   }
   /** A message after «وقف». True = the turn is over. */
   async function afterStop(): Promise<boolean> {
@@ -1966,6 +2006,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const prompt = s.stage === 'job_search' && s.jobSearch?.offeredFor && processingReplyIsCurrent() ? copy.CONSENT_REASK : line && !listed ? stagePrompt() : askAgain();
       return say([line, prompt].filter(Boolean).join(gap));
     };
+    /** Unreadable under the card counts: the second time a person answers, never the same question for ever. */
+    const unread = async () => { if (s.stage !== 'card' && s.stage !== 'editing') return contextual(); await unknown(stagePrompt()); return true; };
     if (!entitled() && (consentAsked || ['new', 'routing', 'job_search', 'awaiting_cv'].includes(s.stage)) && !experienceDetail(text) && grammar.offersCv(text) && !(['new', 'routing', 'job_search'].includes(s.stage) && searchChoices(text).field)) return ['new', 'routing'].includes(s.stage) ? contextual(copy.SEND_CV_HERE) : say(copy.SEND_CV_HERE);
     // A bare «CV» asks for a CV we write only right after we offered one; before that most of them meant the CV they were about to send.
     if (!entitled() && grammar.saysOnlyCv(text) && message?.kind !== 'pdf' && message?.kind !== 'image' && (consentAsked || s.stage === 'job_search' || s.stage === 'awaiting_cv')) {
@@ -2116,12 +2158,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.complaintRequest(text)) return contextual(copy.COMPLAINT_ACK);
     if (grammar.isVague(text) && !(s.stage === 'job_search' && /\p{L}/u.test(text))) {
       if (s.stage === 'paywall' && /\p{L}/u.test(text) && await answerByAi(text)) return true;
-      return contextual();
+      return unread();
     }
     // Only short isolated words are menu ambiguity; long bodies must reach the correction length bound.
     if ((s.stage === 'editing' || s.stage === 'card' || s.stage === 'cv_review' && s.master?.status === 'editing')
       && ((shortCommand && !normalizeLoose(text).includes(' ') && !cardFact(text) && !(s.stage === 'cv_review' && s.master?.pendingAdd))
-        || grammar.digestSelection(text) || grammar.menuChoice(text))) return contextual();
+        || grammar.digestSelection(text) || grammar.menuChoice(text))) return unread();
     // An explicit creation request is not a correction to the current CV.
     const routing = grammar.routingIntent(text);
     if (shortCommand && !grammar.cvEditRequest(text) && ['card', 'editing'].includes(s.stage)
@@ -2145,7 +2187,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       else reply(stagePrompt());
       return finish();
     }
-    if (s.stage === 'confirming_control' && m.quotedRef
+    if (s.stage === 'confirming_control' && pending.kind === 'stop' && m.quotedRef
       && !await service('controlQuestionDelivered', () => services.controlQuestionDelivered?.(pending, now, m.quotedRef) ?? false, false)) {
       if (grammar.isStopRequest(m.text) || grammar.isErasureRequest(m.text)) handleControl(m.text);
       else reply(stagePrompt());
@@ -2155,14 +2197,19 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // Restore only our temporary pause; never lift a later STOP/erasure or ownership change.
     const awaitingControl = s.stage === 'confirming_control';
     if (awaitingControl) s.stage = pending.resumeStage;
+    if (awaitingControl && pending.kind === 'erasure' && s.owner === 'sanad') {
+      erasurePending = pending; s.erasureAskedAtMs ??= pending.atMs;
+      if (m.kind === 'text' && await answersErasure(m.text)) return finish();
+    }
+    const stopAsked = awaitingControl && pending.kind === 'stop';
     // Audit #2: a yes/no word answers the control question, never the step underneath («موافق» was taken as apply consent).
     const answer = m.kind === 'text' ? (grammar.controlConfirmationReply(m.text) || grammar.confirmsControl(m.text, pending.kind) ? 'yes' : grammar.yesNo(m.text)) : null;
     // (A stage that contradicts entitlement — paid on the paywall, unpaid in active — keeps the normal path that fixes it.)
     const consistent = s.stage === 'active' ? entitled() : s.stage === 'paywall' ? !entitled() : true;
-    if (awaitingControl && s.owner === 'sanad' && answer === 'no' && consistent && !grammar.isStopRequest(m.text) && !grammar.isErasureRequest(m.text)) {
+    if (stopAsked && s.owner === 'sanad' && answer === 'no' && consistent && !grammar.isStopRequest(m.text) && !grammar.isErasureRequest(m.text)) {
       reply(stagePrompt()); return finish();
     }
-    if (awaitingControl && s.owner === 'sanad' && answer === 'yes') {
+    if (stopAsked && s.owner === 'sanad' && answer === 'yes') {
       if (m.id !== pending.inboundId && now > pending.atMs
         && await service('controlQuestionDelivered', () => services.controlQuestionDelivered?.(pending, now, m.quotedRef) ?? false, false)) {
         handleControl('', pending.kind);
@@ -2171,13 +2218,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       return finish();
     }
     // «1» and more under it, joined into one turn: a yes to the control question, never to the consent or the offer underneath.
-    if (awaitingControl && s.owner === 'sanad' && m.kind === 'text' && (grammar.leadingYes(m.text) || grammar.consentInWords(m.text)) && !grammar.isStopRequest(m.text) && !grammar.isErasureRequest(m.text)) {
+    if (stopAsked && s.owner === 'sanad' && m.kind === 'text' && (grammar.leadingYes(m.text) || grammar.consentInWords(m.text)) && !grammar.isStopRequest(m.text) && !grammar.isErasureRequest(m.text)) {
       reply(copy.CONTROL_REPLY_CLARIFY); return finish();
     }
   }
   if (controlLapsed && s.owner === 'sanad' && m.kind === 'text' && !grammar.isStopRequest(m.text) && !grammar.isErasureRequest(m.text)
     && (grammar.controlConfirmationReply(m.text) || grammar.yesNo(m.text) === 'yes' || grammar.leadingYes(m.text) || grammar.consentInWords(m.text) || (['erasure', 'stop'] as const).some(kind => grammar.confirmsControl(m.text, kind)))) {
-    reply(copy.CONTROL_EXPIRED); return finish();
+    if (s.stage === 'paywall') await offerTerms();
+    reply(copy.CONTROL_EXPIRED + '\n\n' + stagePrompt()); return finish();
   }
   if (!(s.master?.interview && grammar.interviewEnd(m.text)) && handleControl(m.text)) return finish();
   if (s.stage === 'stopped' && s.owner === 'sanad' && m.text.trim() && await distressed(m.text)) return finish();

@@ -205,6 +205,7 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
       }
       const result = await runFunnelTurn(turnDeps, { transport: 'gateway', chatKey: gatewayConversationId, numberKey,
         input: { kind: 'inbound', adLead: false, searchWithdrawal: current.control === 'erasure',
+          erasureSaved: erasure && typeof item.seq === 'number' && item.seq <= (sanad?.erasureInputSeq ?? 0),
           message: { id: item.inboundId, atMs: item.atMs, kind: item.kind,
           text: [...before.map(p => p.text), text].join('\n'), file, ...(m.content?.mimeType ? { mimeType: String(m.content.mimeType) } : {}), ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
         gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId, storedFileId: file?.fileId || null,

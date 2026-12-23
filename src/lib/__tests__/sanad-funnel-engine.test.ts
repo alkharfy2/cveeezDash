@@ -110,6 +110,12 @@ async function run(s: FunnelState, input: FunnelInput, f: ReturnType<typeof fake
   return r;
 }
 const text = (r: StepResult): string => r.replies.map((item) => item.kind === 'text' ? item.text : item.caption).join('\n');
+/** Before the subscription «امسح بياناتي» is asked about once, and asking again erases. */
+const eraseAsked = async (s: FunnelState, f: ReturnType<typeof fake>): Promise<StepResult> => {
+  const asked = await run(s, inbound('امسح بياناتي'), f);
+  assert.equal(text(asked), copy.CONFIRM_ERASURE); assert.equal(asked.erase, false); assert.equal(asked.state.stage, 'confirming_control');
+  return run(asked.state, inbound('امسح بياناتي'), f);
+};
 const count = (f: ReturnType<typeof fake>, name: keyof FunnelServices): number => f.calls.filter((c) => c.name === name).length;
 const noAi = (f: ReturnType<typeof fake>): void => {
   for (const name of ['transcribe', 'extractCv', 'applyCorrection', 'claimExtraction', 'recordForward'] as const) assert.equal(count(f, name), 0, name);
@@ -425,7 +431,7 @@ async function main(): Promise<void> {
     r = await run(at(), inbound('مش عارف والله 01012345678'), f); assert.equal(text(r), 'براحتك. إيه أكتر حاجة شاغلاك؟'); assert.equal(r.state.awaiting, null); assert.deepEqual(historyOf(f), []);
     r = await run(r.state, inbound('المكان فين'), f); assert.equal(text(r), 'المكان في الجيزة.\n' + copy.startPromptAr(OFFER)); assert.equal(r.state.awaiting, 'pitch');
     assert.deepEqual(historyOf(f), [{ q: 'مش عارف والله', a: 'براحتك. إيه أكتر حاجة شاغلاك؟' }], 'no contact is kept or sent');
-    { const gone = await run(r.state, inbound('امسح بياناتي'), f); assert.equal(gone.state.stage, 'erased'); assert.deepEqual(gone.state.salesTalk, []); }
+    { const gone = await eraseAsked(r.state, f); assert.equal(gone.state.stage, 'erased'); assert.deepEqual(gone.state.salesTalk, []); }
 
     // No, then the reason, then an answer to that reason.
     f = shop({ kind: 'answer', text: 'مفهوم، أقل مدة أسبوع بـ250 جنيه.' });
@@ -488,7 +494,7 @@ async function main(): Promise<void> {
       const spoken = (said: string) => { const g = fake({ paymentInstructions: methods, voice: { ok: true, text: said } }); g.services.offerTerms = async () => OFFER; g.services.answerQuestion = async () => null; return g; };
       const consent = state('awaiting_cv').consent, voice = () => inbound('', 'voice', file('voice'));
       // A command in a voice note comes before the renewal notice; an answer typed or said before the offer arrived chooses nothing.
-      const expired = await run(at({ consent, expiredAtMs: clock, expiryNoticeAtMs: null }), voice(), spoken('امسح بياناتي')); assert.equal(expired.state.stage, 'erased');
+      const expired = await run(at({ consent, paid: { activationId: 'old', atMs: 3, by: 'staff' }, expiredAtMs: clock, expiryNoticeAtMs: null }), voice(), spoken('امسح بياناتي')); assert.equal(expired.state.stage, 'erased');
       const early = await run(at({ consent, offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, version: 'choice' } }), voice(), spoken('صح')); assert.deepEqual(early.replies, []); assert.equal(early.state.payment, null);
       // The lower of the two numbered lists on their screen owns «2».
       const paying = (await run(at(), inbound('1'), shop())).state, greeted = await run(paying, inbound('السلام عليكم'), shop());
@@ -849,7 +855,12 @@ async function main(): Promise<void> {
     assert.equal(later.erase, false); assert.equal(later.state.stoppedAtMs, null);
     const undelivered = await run(prompted.state, inbound('1'), fake());
     assert.equal(undelivered.erase, false); assert.equal(undelivered.state.stoppedAtMs, null);
-    assert.equal(undelivered.state.pendingControl, null);
+    // Not proven delivered: STOP is dropped; the erasure is asked once more, and that answer needs no proof.
+    assert.equal(undelivered.state.pendingControl?.again, kind === 'erasure' ? true : undefined);
+    if (kind === 'erasure') {
+      assert.equal(text(undelivered), copy.CONFIRM_ERASURE_AGAIN); assert.equal(undelivered.state.stage, 'confirming_control');
+      assert.equal((await run(undelivered.state, inbound('1'), fake())).state.stage, 'erased');
+    } else assert.equal(undelivered.state.pendingControl, null);
     for (const patch of [{ atMs: prompted.state.pendingControl!.atMs }, { id: prompted.state.pendingControl!.inboundId }]) {
       const input = inbound('1'); assert.equal(input.kind, 'inbound');
       if (input.kind !== 'inbound') throw new Error('Expected inbound');
@@ -874,9 +885,10 @@ async function main(): Promise<void> {
   for (const command of ['stop please', 'بطل', 'امسح بياناتي', 'مش عايز رسائل تاني منكم',
     'لو سمحت وقف الرسائل خلاص', 'please stop sending me this']) {
     const f = fake(); const r = await run(state(), inbound(command), f);
-    assert.equal(r.state.stage, command === 'امسح بياناتي' ? 'erased' : 'stopped');
-    assert.equal(r.state.pendingControl, null);
-    assert.equal(text(r), command === 'امسح بياناتي' ? copy.ERASED : copy.STOPPED); noAi(f);
+    // Before the subscription the erasure is asked about once; STOP never is.
+    assert.equal(r.state.stage, command === 'امسح بياناتي' ? 'confirming_control' : 'stopped');
+    assert.equal(r.state.pendingControl?.kind, command === 'امسح بياناتي' ? 'erasure' : undefined);
+    assert.equal(text(r), command === 'امسح بياناتي' ? copy.CONFIRM_ERASURE : copy.STOPPED); noAi(f);
   }
   for (const mention of ['السيرة مكتوب فيها امسح بياناتي', 'the sample says delete my data']) {
     const original = state('paywall'); original.profile = structuredClone(extracted);
@@ -1140,7 +1152,7 @@ async function main(): Promise<void> {
       assert.equal(voiced.state.stage, typed.state.stage); assert.equal(voiced.erase, typed.erase);
       assert.equal(voiced.state.owner, typed.state.owner); assert.equal(voiced.handoff?.reason, typed.handoff?.reason);
       assert.deepEqual(voiced.replies, typed.replies); assert.equal(count(f, 'applyCorrection'), 0); assert.equal(count(f, 'extractCv'), 0);
-      if (command === 'امسح بياناتي') assert.equal(voiced.state.profile, null);
+      if (command === 'امسح بياناتي') assert.equal((await run(voiced.state, inbound('', 'voice', file('voice')), f)).state.profile, null);
     }
   }
   // F9: returning ownership cannot undo a customer STOP.
@@ -1376,18 +1388,18 @@ async function main(): Promise<void> {
     { // A word of the list they did not understand names the field; «شوفلي حاجة مناسبة» is any job.
       const g = fake(), listed = await run(opening.state, inbound('شغل'), g), place = await run(listed.state, inbound('المنصورة'), g);
       await run(place.state, inbound('ممكن يكون مشتريات ومخازن يعني ايه'), g); assert.equal((g.calls.find(c => c.name === 'suggestJobs')!.args[0] as { field: { track: string } }).field.track, 'supply_chain');
-      assert.ok(text(await run(opening.state, inbound('انا معاي شهاده ثانويه شوفلي حاجه منسبه'), g)).startsWith(copy.ASK_JOB_PLACE));
+      assert.ok(text(await run(opening.state, inbound('انا معاي شهاده ثانويه شوفلي حاجه منسبه'), g)).endsWith(copy.ASK_JOB_PLACE));
     }
     // The open question comes once; an answer that names neither field nor city gets the numbered list, a city gets the field list.
     assert.ok(!copy.ASK_JOB_SEARCH.includes('1️⃣') && copy.ASK_JOB_SEARCH.length < 110);
     for (const vague of ['شغل', 'ايه وظائف المتاحة', 'خدمات', '1', '2', 'موافق', 'تمام']) assert.equal(text(await run(opening.state, inbound(vague), f)), copy.JOB_SEARCH_HELP, vague);
     assert.equal(text(await run(opening.state, inbound('عمري ٣٩'), f)), copy.EARLY_ANSWERS.age + '\n\n' + copy.JOB_SEARCH_HELP);
-    assert.ok(text(await run(opening.state, inbound('القاهرة'), f)).startsWith(copy.ASK_JOB_FIELD)); assert.ok(text(await run(opening.state, inbound('السلام عليكم'), f)).endsWith(copy.ASK_JOB_SEARCH));
+    assert.ok(text(await run(opening.state, inbound('القاهرة'), f)).endsWith(copy.ASK_JOB_FIELD)); assert.ok(text(await run(opening.state, inbound('السلام عليكم'), f)).endsWith(copy.ASK_JOB_SEARCH));
     assert.deepEqual(opening.events.map(e => e.name), ['started', 'routed_job']);
     assert.equal(opening.state.processingNotice, undefined);
     const field = await run(opening.state, inbound('محاسب'), f);
-    const privacy = '\n\n' + copy.SEARCH_PRIVACY;
-    assert.equal(text(field), copy.ASK_JOB_PLACE + privacy);
+    const privacy = copy.SEARCH_PRIVACY + '\n\n';
+    assert.equal(text(field), privacy + copy.ASK_JOB_PLACE);
     const place = await run(opening.state, inbound('من الجيزة'), f);
     {
       // Campaign 2026-12-22: a fee question mid-search is answered, not met with the city question again.
@@ -1419,7 +1431,7 @@ async function main(): Promise<void> {
       }
       assert.equal((await run(place.state, inbound('الامن الصناعي'), fake())).state.jobSearch?.offeredFor, 'engineering');
     }
-    assert.equal(text(place), copy.ASK_JOB_FIELD + privacy);
+    assert.equal(text(place), privacy + copy.ASK_JOB_FIELD);
     assert.equal(count(f, 'suggestJobs'), 0);
     const listed = (items: Parameters<typeof copy.jobSuggestionsAr>[0]) => [copy.jobSuggestionsAr(items), copy.NEXT_STEP_FREE, copy.CONSENT_NOTICE].join('\n\n');
     const searches = [
@@ -1443,7 +1455,7 @@ async function main(): Promise<void> {
     assert.equal(count(f, 'suggestJobs'), 5);
     for (const call of f.calls) assert.deepEqual(call.args, [{ field: { track: 'accounting', roleId: 'acc_general' },
       place: { governorate: 'giza', metro: 'greater_cairo' } }]);
-    const erased = await run(field.state, inbound('امسح بياناتي'), f);
+    const erased = await eraseAsked(field.state, f);
     assert.equal(erased.state.jobSearch, null); assert(erased.erase);
     // The new line names «امسح بياناتي» for erasure, so «مش موافق» only refuses the analysis and the search goes on.
     for (const answer of ['مش موافق', '2', 'لا']) {
@@ -1590,10 +1602,10 @@ async function main(): Promise<void> {
     }
     { // Codex review 9. «عايز تمسحوا بياناتي» is confirmed; a yes with more under it is no consent; and it is heard after «وقف» too.
       const asked = await run(notice.state, inbound('عايز تمسحوا بياناتي'), f); assert.equal(text(asked), copy.CONFIRM_ERASURE); assert.equal(asked.state.stage, 'confirming_control');
-      const mixed = await run(asked.state, inbound('1\nدلوقتي'), f); assert.equal(text(mixed), copy.CONTROL_REPLY_CLARIFY); assert.equal(mixed.state.consent, null); assert.equal(mixed.consents.length, 0);
+      const mixed = await run(asked.state, inbound('1\nدلوقتي'), f); assert.equal(text(mixed), copy.CONFIRM_ERASURE_AGAIN); assert.equal(mixed.state.consent, null); assert.equal(mixed.consents.length, 0);
       assert.equal((await run(mixed.state, inbound('امسح بياناتي'), f)).state.stage, 'erased');
       const stopped = await run(notice.state, inbound('وقف'), f), heard = await run(stopped.state, inbound('عايز تمسحوا بياناتي'), f);
-      assert.equal(text(heard), copy.CONTROL_REPLY_CLARIFY); assert.equal(heard.state.stage, 'stopped');
+      assert.equal(text(heard), copy.ERASE_WHILE_STOPPED); assert.equal(heard.state.stage, 'stopped');
       assert.equal((await run(heard.state, inbound('امسح بياناتي'), f)).state.stage, 'erased');
     }
     const old = state('consent'); old.consent = null;
@@ -1714,7 +1726,9 @@ async function main(): Promise<void> {
     const upload = file('pdf'); const s = state('collecting');
     s.cvParts = [{ kind: 'pdf', fileId: upload.fileId, mimeType: 'application/pdf', bytes: 100,
       pages: 1, text: null, inboundId: 'old', atMs: 1 }];
-    const r = await run(s, inbound('امسح بياناتي', 'pdf', upload), fake());
+    const asked = await run(s, inbound('امسح بياناتي', 'pdf', upload), fake());
+    assert.deepEqual(asked.purgeFileIds, [], 'their pages stay until they answer');
+    const r = await run(asked.state, inbound('امسح بياناتي', 'pdf', upload), fake());
     assert.deepEqual(r.purgeFileIds, [upload.fileId], 'purge ids are deduplicated');
     const empty = await run(state(), inbound('', 'pdf', file('pdf', { fileId: '', pages: 5 })), fake());
     assert.deepEqual(empty.purgeFileIds, [], 'uploads without a stored id need no purge');
@@ -1975,7 +1989,8 @@ async function main(): Promise<void> {
     assert.equal(outside.handoff, null); assert.equal(text(outside), copy.pickFieldAr());
   }
   {
-    const f = fake(); let r = await run(state('card'), inbound('2'), f);
+    const edits = [{ years: 6 }, { years: 6, cityText: 'الجيزة' }, { years: 6, cityText: 'الجيزة', skills: [] }];
+    const f = fake({ corrections: edits.map(edit => ({ ok: true, profile: { ...structuredClone(extracted), ...edit } })) }); let r = await run(state('card'), inbound('2'), f);
     assert.equal(text(r), copy.EDIT_ASK); assert.equal(r.state.stage, 'editing');
     r = await run(r.state, inbound('آخر شغل كان محاسب تكاليف'), f); assert.equal(count(f, 'applyCorrection'), 1); assert.equal(r.state.stage, 'card');
     r = await run(r.state, inbound('غير المكان إلى الجيزة'), f); r = await run(r.state, inbound('ضيف مهارة Python'), f);
@@ -2268,7 +2283,7 @@ async function main(): Promise<void> {
   {
     const f = fake(); const s = state('card'); s.preview = { status: 'shown', atMs: 1, vacancyIds: ['v1'] };
     s.cvParts = [{ kind: 'pdf', fileId: 'private', text: null, bytes: 1, mimeType: 'application/pdf', pages: 1, inboundId: 'x', atMs: 1 }];
-    let r = await run(s, inbound('امسح بياناتي'), f);
+    let r = await eraseAsked(s, f);
     assert.equal(r.erase, true); assert.equal(r.state.profile, null); assert.deepEqual(r.purgeFileIds, ['private']);
     assert.equal(r.state.onboarding, null); assert.equal(r.state.handoff, null);
     r = await run(r.state, inbound('شكرا'), f); assert.equal(r.replies.length, 0); assert.equal(r.state.stage, 'new');
@@ -2793,6 +2808,80 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
     let q = await run(first, inbound('', 'pdf', file('pdf')), g); q = await run(q.state, inbound('موافق'), g);
     assert.equal(q.state.stage, 'awaiting_cv'); assert(text(q).includes(copy.NOT_CV));
   }
+  { // Campaign 2026-12-23: «لمسحه اكتب «امسح بياناتي»» under the city question was typed back as the next step, and they erased themselves.
+    assert.deepEqual(Object.entries(copy).filter(([, line]) => [line].flat().some(l => typeof l === 'string' && l.includes('امسح بياناتي'))).map(([name]) => name).filter(name => name !== 'CONSENT_NOTICE_V1'),
+      ['ERASE_WHILE_STOPPED'], 'nothing we ask names the order, except to somebody who has just asked for it');
+    const seen = { controlDelivered: true }, opening = state('job_search'); opening.consent = null; opening.cvParts = [];
+    const field = await run(opening, inbound('محاسب'), fake(seen)), shown = text(field);
+    assert.ok(shown.includes('وبنمسحه وقت ما تطلب')); assert.ok(shown.endsWith(copy.ASK_JOB_PLACE)); assert.ok(copy.isSearchPrompt(shown));
+    const ask = async (s: FunnelState, said = 'امسح بياناتي', f = fake(seen)) => { const r = await run(s, inbound(said), f); assert.equal(text(r), copy.CONFIRM_ERASURE, s.stage); assert.equal(r.erase, false); assert.deepEqual(r.purgeFileIds, []); return r.state; };
+    const asked = await ask(field.state);
+    assert.ok(copy.CONFIRM_ERASURE.includes('هيتمسح') && copy.CONFIRM_ERASURE.includes('هيقف'));
+    for (const said of ['1', '١', 'ايوه', 'امسح', 'امسحها', '1 للمسح', 'واحد', 'امسح بياناتي', 'عايزكم تمسحوا بياناتي']) {
+      const r = await run(asked, inbound(said), fake(seen)); assert.equal(r.erase, true, said); assert.equal(r.state.stage, 'erased', said); assert.equal(text(r), copy.ERASED, said); assert.equal(r.state.erasureAskedAtMs, null);
+    }
+    for (const said of ['2', 'لا', 'نكمّل', 'كمل', '2 نكمل', 'مش عايز امسح بياناتي', 'لا متمسحش']) {
+      const r = await run(asked, inbound(said), fake(seen)); assert.equal(r.erase, false, said); assert.equal(r.state.stage, 'job_search', said); assert.equal(text(r), copy.ASK_JOB_PLACE, said);
+      const f = fake(seen); const next = await run(r.state, inbound('القاهرة'), f); assert.equal(next.state.jobSearch?.place?.governorate, 'cairo', said);
+      await ask(r.state); // A no closes the question: another request, even the same day, is asked about again.
+    }
+    // An ordinary answer to the question they were at goes on from there; asking once more within the day erases at once.
+    const answered = await run(asked, inbound('القاهرة'), fake(seen)); assert.equal(answered.erase, false); assert.equal(answered.state.jobSearch?.place?.governorate, 'cairo'); assert.equal(answered.state.pendingControl, null);
+    assert.equal((await run(answered.state, inbound('امسح بياناتي'), fake())).erase, true);
+    // No answer: nothing is erased and nobody is reminded; a day later the step is still theirs.
+    const quiet = await run(asked, { kind: 'retry_due', retryId: 'control_9', atMs: asked.pendingControl!.atMs + FUNNEL_LIMITS.controlConfirmTtlMs }, fake(seen));
+    assert.equal(quiet.erase, false); assert.deepEqual(quiet.replies, []); assert.equal(quiet.state.stage, 'job_search'); clock = Math.max(clock, asked.pendingControl!.atMs + FUNNEL_LIMITS.controlConfirmTtlMs);
+    await ask(quiet.state);
+    // «2» brings back the question of every step before the subscription.
+    for (const [stage, prompt] of [['routing', copy.ROUTING_QUESTION], ['consent', copy.CONSENT_REASK], ['refused', copy.REFUSED_HINT], ['awaiting_cv', copy.ASK_CV], ['collecting', copy.COLLECT_HINT], ['card', copy.CARD_REASK], ['editing', copy.EDIT_ASK], ['paywall', copy.PAYWALL_MENU]] as const) {
+      const at = await ask(state(stage)), back = await run(at, inbound('2'), fake(seen)); assert.equal(back.state.stage, stage); assert.ok(text(back).includes(prompt), stage + ': ' + text(back));
+      assert.equal((await run(at, inbound('1'), fake(seen))).erase, true, stage);
+    }
+    // «موافق» may be the answer to the consent question underneath: neither a consent nor an erasure until it is clear.
+    const notice = state('consent'); notice.consent = null;
+    const unclear = await run(await ask(notice), inbound('موافق'), fake(seen)); assert.equal(text(unclear), copy.CONFIRM_ERASURE_AGAIN); assert.equal(unclear.consents.length, 0); assert.equal(unclear.erase, false);
+    const kept = await run(unclear.state, inbound('2'), fake(seen)); assert.equal(kept.state.stage, 'consent'); assert.equal((await run(kept.state, inbound('موافق'), fake(seen))).consents.length, 1);
+    for (const said of ['1', 'موافق']) assert.equal((await run(unclear.state, inbound(said), fake())).erase, true, said + ': no proof of delivery is needed the second time');
+    const wordy = await run(unclear.state, inbound('موافق وعندي خبرة ٥ سنين'), fake(seen)); assert.equal(wordy.erase, false); assert.equal(wordy.consents.length, 0); assert.equal(text(wordy), copy.CONSENT_REASK);
+    // «1» quoting another of our messages answers that one.
+    const quoting = () => { const q = inbound('1'); if (q.kind === 'inbound') q.message.quotedRef = 'older'; return q; };
+    let quoted = await run(await ask(field.state), quoting(), fake()); assert.equal(text(quoted), copy.CONFIRM_ERASURE_AGAIN);
+    quoted = await run(quoted.state, quoting(), fake()); assert.equal(quoted.erase, false); assert.equal(text(quoted), copy.ASK_JOB_PLACE); assert.equal((await run(quoted.state, inbound('امسح بياناتي'), fake())).erase, true);
+    // A subscriber, a stopped chat, a chat with the staff, and a request the gateway has already carried out: at once.
+    for (const [name, patch] of [['subscriber', { stage: 'active', paid: { activationId: 'p', atMs: 1, by: 'staff' } }], ['stopped', { stage: 'stopped', stoppedAtMs: 1 }], ['staff', { owner: 'human' }]] as const)
+      assert.equal((await run({ ...state('card'), ...patch } as FunnelState, inbound('امسح بياناتي'), fake())).erase, true, name);
+    const saved = inbound('امسح بياناتي'); if (saved.kind === 'inbound') saved.erasureSaved = true;
+    assert.equal((await run(state('card'), saved, fake())).erase, true);
+    // The answer in a voice note.
+    const spoken = await run(await ask(state('card')), inbound('', 'voice', file('voice')), fake({ ...seen, voice: { ok: true, text: 'ايوه امسحوها' } })); assert.equal(spoken.erase, true);
+    // «يا ريت نمسح البيانات» at the offer got a goodbye.
+    const offer = state('paywall'); offer.profile = structuredClone(extracted);
+    for (const said of ['يا ريت نمسح البيانات', 'احنا نمسح البيانات خالص', 'ممكن تمسحوا البيانات من عندكم']) { const f = fake(seen), at = await ask(offer, said, f); noAi(f); assert.equal((await run(at, inbound('1'), f)).erase, true, said); }
+    console.log('✓ erasure before the subscription is asked about once, never lost and never taken for the next step');
+  }
+  { // Campaign 2026-12-23: «موافق», «واحد» and three voice notes under the card brought the same card five times.
+    for (const said of ['موافق', 'واحد', 'ماشي']) assert.equal((await run(state('card'), inbound(said), fake())).state.stage, 'paywall', said);
+    assert.equal(text(await run(state('card'), inbound('اتنين'), fake())), copy.EDIT_ASK);
+    const undelivered = state('card'); undelivered.cardQuestion = null; assert.equal((await run(undelivered, inbound('موافق'), fake())).state.stage, 'card', 'only a card they have on their screen');
+    const same = () => fake({ voice: { ok: true, text: 'يا فندم أنا مستني من بدري والله' }, corrections: [{ ok: true, profile: structuredClone(extracted) }] }), voice = () => inbound('', 'voice', file('voice'));
+    let r = await run(state('card'), voice(), same()); assert.ok(text(r).startsWith('راجع بياناتك')); assert.equal(r.state.unknownCount, 1);
+    assert.equal((await run(r.state, inbound('٣'), fake())).handoff?.reason, 'unclassified');
+    r = await run(r.state, voice(), same()); assert.equal(text(r), copy.EDIT_NOTED); assert.equal(r.handoff, null);
+    assert.equal((await run(r.state, inbound('واحد'), fake())).state.stage, 'paywall');
+    assert.equal((await run(r.state, voice(), same())).handoff?.reason, 'unclassified');
+    let digits = await run(state('card'), inbound('٣'), fake()); assert.equal(text(digits), copy.CARD_REASK); digits = await run(digits.state, inbound('٥'), fake()); assert.equal(digits.handoff?.reason, 'unclassified');
+    // A correction that did change the card starts the count again.
+    const changed = await run((await run(state('card'), voice(), same())).state, inbound('خبرتي في التكاليف مش العام'), fake()); assert.equal(changed.state.unknownCount, 0); assert.equal(changed.handoff, null);
+    console.log('✓ the card is confirmed by «موافق» and «واحد», and nobody meets it for ever');
+  }
+  { // Campaign 2026-12-23: «انا محاسبة», accounting jobs shown, then a CV read as something else: «مجالك الأساسي لسه مش عند سند».
+    const read = () => fake({ extract: [{ ok: true, profile: { ...structuredClone(extracted), track: null, roleIds: [] } }] });
+    const named = state('awaiting_cv'); named.wantedField = { track: 'accounting', roleId: 'acc_general' };
+    const r = await run(named, inbound('', 'pdf', file('pdf')), read()); assert.equal(r.state.stage, 'card'); assert.equal(r.state.profile?.track, 'accounting'); assert.deepEqual(r.state.profile?.roleIds, ['acc_general']);
+    // A menu number alone claims no accounting work.
+    const picked = state('awaiting_cv'); picked.wantedField = { track: 'accounting', roleId: null };
+    assert.equal(text(await run(picked, inbound('', 'pdf', file('pdf')), read())), copy.pickFieldAr());
+  }
   {
     // Audit #2/#3 (Dec 21): a yes/no answers the pending STOP/erasure question, never the step underneath; it lapses in 24 h.
     const base = state('onboarding'); base.profile = structuredClone(extracted); base.profileConfirmedAtMs = 3;
@@ -2801,27 +2890,29 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
     const asked = await run(base, inbound('هو ينفع امسح بياناتي من هنا؟'), f);
     assert.equal(asked.state.stage, 'confirming_control'); assert.equal(text(asked), copy.CONFIRM_ERASURE);
     const yes = await run(asked.state, inbound('موافق'), f);
-    assert.equal(yes.state.applyConsent, null, '«موافق» is not apply consent'); assert.equal(text(yes), copy.CONTROL_REPLY_CLARIFY);
-    assert.equal(yes.state.stage, 'onboarding'); assert.equal(yes.erase, false);
+    assert.equal(yes.state.applyConsent, null, '«موافق» is not apply consent'); assert.equal(text(yes), copy.CONFIRM_ERASURE_AGAIN);
+    assert.equal(yes.state.pendingControl?.resumeStage, 'onboarding'); assert.equal(yes.erase, false);
     const no = await run(asked.state, inbound('لا'), f);
     assert.equal(no.state.applyConsent, null, '«لا» is not a refusal of apply consent');
     assert.equal(no.state.stage, 'onboarding'); assert.equal(text(no), questionFor('apply_consent'));
     const delivered = fake({ controlDelivered: true });
-    const erased = await run(asked.state, inbound('موافق'), delivered);
+    // «موافق» can belong to the question underneath: asked once more, then it is a yes.
+    const erased = await run((await run(asked.state, inbound('موافق'), delivered)).state, inbound('موافق'), delivered);
+    assert.equal((await run(asked.state, inbound('ايوه'), delivered)).erase, true);
     assert.equal(erased.state.stage, 'erased'); assert.equal(erased.erase, true);
     // Lapsed: a «1» a day later never erases, and the tick's retry_due input restores the paused stage.
     const old = structuredClone(asked.state); old.pendingControl!.atMs = clock - FUNNEL_LIMITS.controlConfirmTtlMs - 1;
     const late = await run(old, inbound('1'), delivered);
-    assert.equal(late.erase, false); assert.equal(text(late), copy.CONTROL_EXPIRED); assert.equal(late.state.stage, 'onboarding');
+    assert.equal(late.erase, false); assert.equal(text(late).split('\n\n')[0], copy.CONTROL_EXPIRED); assert.equal(late.state.stage, 'onboarding');
     assert.equal(late.state.pendingControl, null); assert(late.events.some(e => e.name === 'control_expired'));
     const ticked = await run(old, { kind: 'retry_due', retryId: 'control_1', atMs: ++clock }, delivered);
     assert.equal(ticked.state.stage, 'onboarding'); assert.equal(ticked.state.pendingControl, null); assert.equal(ticked.replies.length, 0);
     // Codex review 10: after the tick lapsed it, and with more written under the «1», it is still no consent.
     const notice = state('consent'); notice.pendingControl = { kind: 'erasure', inboundId: 'asked', atMs: clock - FUNNEL_LIMITS.controlConfirmTtlMs - 1, resumeStage: 'consent' }; notice.stage = 'confirming_control'; notice.consent = null;
     for (const yes of ['1', 'موافق', '1\nدلوقتي']) {
-      const sameTurn = await run(notice, inbound(yes), fake()); assert.equal(text(sameTurn), copy.CONTROL_EXPIRED, yes); assert.equal(sameTurn.consents.length, 0);
+      const sameTurn = await run(notice, inbound(yes), fake()); assert.equal(text(sameTurn).split('\n\n')[0], copy.CONTROL_EXPIRED, yes); assert.equal(sameTurn.consents.length, 0);
       const byTick = await run(notice, { kind: 'retry_due', retryId: 'control_3', atMs: ++clock }, fake()), later = await run(byTick.state, inbound(yes), fake());
-      assert.equal(text(later), copy.CONTROL_EXPIRED, yes); assert.equal(later.consents.length, 0); assert.equal((await run(later.state, inbound('موافق'), fake())).consents.length, 1);
+      assert.equal(text(later).split('\n\n')[0], copy.CONTROL_EXPIRED, yes); assert.equal(later.consents.length, 0); assert.equal((await run(later.state, inbound('موافق'), fake())).consents.length, 1);
     }
     const refused = { ...structuredClone(notice), stage: 'confirming_control' as const, pendingControl: { ...notice.pendingControl!, resumeStage: 'refused' as const } };
     const lapsed = await run(refused, { kind: 'retry_due', retryId: 'control_4', atMs: ++clock }, fake()); assert.equal((await run(lapsed.state, inbound('1'), fake())).consents.length, 0);
@@ -2859,10 +2950,10 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
     const asked = await run(notice, inbound('عايز تمسحوا بياناتي'), fake()); assert.equal(text(asked), copy.CONFIRM_ERASURE);
     const erased = await run(asked.state, inbound('موافق امسحوها'), fake({ controlDelivered: true })); assert.equal(erased.erase, true); assert.equal(erased.consents.length, 0);
     for (const said of ['موافق امسحوها', 'موافق ان شاء الله', 'موافق وعندي خبرة ٥ سنين']) {
-      const early = await run(asked.state, inbound(said), fake()); assert.equal(early.erase, false, said); assert.equal(text(early), copy.CONTROL_REPLY_CLARIFY, said); assert.equal(early.consents.length, 0, said);
+      const early = await run(asked.state, inbound(said), fake()); assert.equal(early.erase, false, said); assert.equal(text(early), copy.CONFIRM_ERASURE_AGAIN, said); assert.equal(early.consents.length, 0, said);
     }
     const lapsed = structuredClone(asked.state); lapsed.pendingControl!.atMs = clock - FUNNEL_LIMITS.controlConfirmTtlMs - 1;
-    const late = await run(lapsed, inbound('موافق امسحوها'), fake({ controlDelivered: true })); assert.equal(text(late), copy.CONTROL_EXPIRED); assert.equal(late.erase, false);
+    const late = await run(lapsed, inbound('موافق امسحوها'), fake({ controlDelivered: true })); assert.equal(text(late).split('\n\n')[0], copy.CONTROL_EXPIRED); assert.equal(late.erase, false);
     // A greeting under a file is manners; the file is the message (Codex review 24).
     for (const caption of ['السلام عليكم', 'شكرا', 'تمام']) {
       const cv = state('awaiting_cv'); cv.profile = null; cv.cvParts = [];

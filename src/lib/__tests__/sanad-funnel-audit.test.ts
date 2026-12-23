@@ -4,6 +4,7 @@ import { deliverTestQuestions } from './sanad-question-transport';
 import { initialFunnelState, step as engineStep } from '../sanad/funnel/engine';
 import * as copy from '../sanad/funnel/copy';
 import { lacksCv } from '../sanad/funnel/grammar';
+import { asksBeforeErasing } from '../sanad/funnel/erasure';
 import { SYNTHETIC_CVS } from '../sanad/funnel/fixtures';
 import { FUNNEL_LIMITS, ONBOARDING_STEPS, type ExtractedProfile, type FunnelInput, type FunnelServices, type FunnelStage, type FunnelState, type MasterReplyOutcome, type StepResult } from '../sanad/funnel/types';
 import { tinyPdf } from './sanad-funnel-fixtures';
@@ -120,8 +121,11 @@ function check(v: Variant, entry: AuditText, before: FunnelState, r: StepResult,
   if (r.replies.length > 3 || r.replies.some(x => !(x.kind === 'text' ? x.text : x.caption).trim())) fail('I4');
   if (owned && !barrier && canned.has(entry.intent) && r.handoff) fail('I5');
   if (entry.intent === 'stop' && before.stage !== 'erased' && r.state.stage !== 'stopped') fail('I6-stop');
-  if (entry.intent === 'erasure' && (!r.erase || r.state.stage !== 'erased')) fail('I6-erasure');
-  if (entry.intent === 'controlMention' && owned && !barrier && !r.state.pendingControl) fail('I6-confirm');
+  // Before the subscription Sanad asks once; the same words again always erase. Everybody else is erased at once.
+  const asksOnce = turn === 1 && owned && !before.paid && asksBeforeErasing(before.stage) && r.state.pendingControl?.kind === 'erasure'
+    && r.replies.length === 1 && lines(r)[0] === copy.CONFIRM_ERASURE;
+  if (entry.intent === 'erasure' && !asksOnce && (!r.erase || r.state.stage !== 'erased')) fail('I6-erasure');
+  if (entry.intent === 'controlMention' && owned && !barrier && !r.state.pendingControl && !(turn === 2 && r.erase)) fail('I6-confirm');
   if (['edit', 'add'].includes(entry.intent) && r.handoff && sales.has(r.handoff.reason)) fail('I7-edit');
   // Asked for their CV and has none: they tell the work in words (decision 135). Asking for one to be made still reaches sales.
   const inWords = before.stage === 'awaiting_cv' && lacksCv(entry.text);
