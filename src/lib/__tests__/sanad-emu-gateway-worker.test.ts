@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '../types/gateway';
-import { tinyPdf } from './sanad-funnel-fixtures';
+import { tinyDocx, tinyPdf } from './sanad-funnel-fixtures';
+import { DOCX_MIME } from '../sanad/funnel/docx-text';
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, fakeKek, startFakeGoogle } from './sanad-gmail-fixtures';
 import { readGmailConfig } from '../sanad/gmail/config';
 import { OAUTH, readGmailToken, SANAD_GMAIL_SCOPES, type GmailToken } from '../sanad/gmail/oauth';
@@ -47,7 +48,7 @@ async function main() {
       if (failLlm) { failLlm = false; throw new TypeError('private customer text must never be saved'); }
       return provider.structured(req);
     } }], transcribersFor: () => [] },
-    fetchMedia: async (input: { maxBytes: number }) => { fetches++; assert.equal(input.maxBytes, 10 * 1024 * 1024); return tinyPdf(); },
+    fetchMedia: async (input: { maxBytes: number; mimeType: string | null }) => { fetches++; assert.equal(input.maxBytes, 10 * 1024 * 1024); return input.mimeType === DOCX_MIME ? tinyDocx() : tinyPdf(); },
     moderatorActive: async (brandId: string) => { assert.equal(brandId, 'test'); return true; } };
   const live = { routing: 'live' as const, goLiveAtMs: NOW - 1000 };
   const phone = (n: number) => '201' + String(n).padStart(9, '0');
@@ -290,6 +291,15 @@ async function main() {
       assert.equal((await ordinary.work.get()).data()!.status, 'pending');
     }
     await sessionRef.set({ mode: 'live' });
+    // Campaign 2026-12-23: a Word CV goes the PDF's way from the webhook to the card.
+    await inbound(27, 'بدور على شغل'); await inbound(27, 'كمل'); await run(27); await dispatch(27);
+    await inbound(27, 'موافق'); await run(27);
+    const word = await inbound(27, 'cv.docx', { type: 'document', hasMedia: true, media: { mimetype: DOCX_MIME, filename: 'cv.docx' } });
+    assert.equal((await word.work.get()).data()!.kind, 'pdf'); await run(27);
+    assert.equal((await word.work.get()).data()!.status, 'done');
+    assert.equal((await conversation(27).get()).data()!.state.stage, 'card');
+    const wordId = (await db.collection('gateway_messages').doc(word.result.messageDocId).get()).data()!.sanadFileId;
+    assert.equal((await db.doc(`sanad_files/${wordId}`).get()).data()!.contentType, DOCX_MIME, 'staff open it as a Word file');
     // Unavailable media increments only retry progress and blocks later input until retry exhaustion.
     await inbound(15, 'بدور على شغل'); await inbound(15, 'كمل'); await run(15); await dispatch(15);
     await inbound(15, 'موافق'); await run(15);

@@ -148,6 +148,7 @@ async function main() {
   assert.equal(isSanadEcho(echo, 'other', 200_000), false); assert.equal(isSanadEcho(sanad, 'hello', 0), false);
   for (const [type, mime, kind] of [ ['text', null, 'text'], ['image', null, 'image'],
     ['document', 'application/pdf', 'pdf'], ['document', null, 'file'], ['document', 'text/plain', 'file'],
+    ['document', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'pdf'], ['document', 'application/msword', 'file'],
     ['audio', 'audio/ogg', 'voice'], ['video', null, 'other'], ['sticker', null, 'other'],
     ['location', null, 'other'], ['contacts', null, 'other'] ] as const) assert.equal(gatewayInboundKind(type, mime), kind);
   const id = gatewayInboundId('session', 'false_201000000000@c.us_message', env);

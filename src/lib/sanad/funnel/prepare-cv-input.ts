@@ -2,6 +2,7 @@ import { extractPDFText } from '@/services/cv-import/pdf-text-extractor';
 import type { SanadDataClass, SanadStructuredRequest } from '../llm/types';
 import { FUNNEL_LIMITS, type CvPart } from './types';
 import { pdfModelInput } from './cv-input';
+import { docxText, isDocx } from './docx-text';
 
 /** Shared bounded multimodal intake; PDF verification is optional for profile-only extraction. */
 export async function prepareCvInput(deps: { readFile(id: string): Promise<Uint8Array | null>;
@@ -31,6 +32,11 @@ export async function prepareCvInput(deps: { readFile(id: string): Promise<Uint8
       const mime = part.mimeType?.split(';', 1)[0].trim().toLowerCase();
       if (mime !== 'image/jpeg' && mime !== 'image/png' && mime !== 'image/webp') return { ok: false as const, error: 'precheck' as const };
       images.push({ mimeType: mime, base64: Buffer.from(bytes).toString('base64') });
+    } else if (isDocx(part.mimeType)) {
+      const text = docxText(bytes);
+      if (text === null) return { ok: false as const, error: 'precheck' as const };
+      texts.push(text); sourceTexts.push(text);
+      dataClass = 'customer';
     } else {
       const input = await pdfModelInput(bytes);
       if (opts.sourceText) {

@@ -233,6 +233,38 @@ async function main() {
     await db.doc(`${COL.vacancies}/vacancy_2`).update({ title: 'Cost Accountant - Remote' });
     const home = await buildFreePreview({ ...deps, remoteOnly: true }, { ...profile, skills: ['excel'] });
     assert.deepEqual([home.items[0].vacancyId, home.items.map(i => !!i.remote)], ['vacancy_2', [true, false, false]], 'work from home comes first for someone who asked for it');
+    // Campaign 2026-12-23: the only exact posts asked for English and she left. Near posts without English come before them, the contact
+    // still comes from an exact post, and «German speaker» never takes the place of either.
+    await clearVacancies(); await seedThree(true);
+    const set = (id: string, over: Record<string, unknown>) => db.doc(`${COL.vacancies}/${id}`).update(over);
+    await set('vacancy_0', { title: 'Cost Accountant (English Speaker)' }); await set('vacancy_1', { title: 'Cost Accountant B1+/B2' });
+    await set('vacancy_2', { roleId: 'acc_tax', title: 'محاسب ضرائب' });
+    const noEnglish = { ...profile, skills: ['excel'] } as SanadMatchProfile, list = async (who: SanadMatchProfile) => (await buildFreePreview(deps, who)).items;
+    const brief = (items: Awaited<ReturnType<typeof list>>) => items.map(i => [i.vacancyId, !!i.near, !!i.asksEnglish, i.contact?.value ?? null]);
+    const url = 'https://careers.synthetic.test/apply';
+    assert.deepEqual(brief(await list(noEnglish)), [['vacancy_2', true, false, null], ['vacancy_0', false, true, null], ['vacancy_1', false, true, url]]);
+    assert.deepEqual(brief(await list({ ...profile, skills: ['excel', 'lang_english'] })), [['vacancy_0', false, false, null], ['vacancy_1', false, false, url], ['vacancy_2', true, false, null]], 'with English nothing changed');
+    // An exact post without English leads the near ones.
+    await set('vacancy_1', { title: 'محاسب تكاليف' });
+    assert.deepEqual(brief(await list(noEnglish)), [['vacancy_1', false, false, url], ['vacancy_2', true, false, null], ['vacancy_0', false, true, null]]);
+    // A post hidden by its safety evidence is replaced by the next one, and so is the one whose contact would have been shown.
+    await db.doc(`${COL.vacancies}/spare`).set(vacancy({ roleId: 'acc_tax', title: 'أخصائي ضرائب', governorate: 'alexandria', metro: 'alexandria', members: { posting_spare: { disposition: 'kit' } } }));
+    await db.doc(`${COL.postings}/posting_spare`).set({ channel: 'site', disposition: 'kit', applyUrl: 'https://near.synthetic.test/apply', employerName: 'شركة تجريبية', confidential: false });
+    assert.deepEqual((await list(noEnglish)).map(i => i.vacancyId), ['vacancy_1', 'vacancy_2', 'spare'], 'enough without English: none is shown');
+    await set('vacancy_1', { 'members.unsafe': { disposition: 'drop' } });
+    await db.doc(`${COL.postings}/unsafe`).set({ disposition: 'drop', flags: ['fee_request'], applyUrl: url });
+    const spared = await buildFreePreview(deps, noEnglish);
+    assert.deepEqual([brief(spared.items), spared.items.map(i => i.rank)], [[['vacancy_2', true, false, null], ['spare', true, false, null], ['vacancy_0', false, true, 'HR0@synthetic.test']], [1, 2, 3]]);
+    assert(!JSON.stringify(spared.items).includes('near.synthetic.test'), 'a near post never shows its contact');
+    // Another foreign language is worse than English for somebody with neither.
+    await clearVacancies();
+    const service = { ...profile, track: 'customer_service', roleIds: ['cs_agent'], skills: [] } as SanadMatchProfile;
+    for (const [id, title, over] of [['cs_english', 'Customer Service (English Speaker)', {}], ['cs_german', 'German Customer Service Agent', { roleId: 'cs_multilingual' }], ['cs_far', 'Customer Service Agent', { governorate: 'alexandria', metro: 'alexandria' }]] as const) {
+      await db.doc(`${COL.vacancies}/${id}`).set(vacancy({ title, roleId: 'cs_agent', skills: [], members: {}, ...over }));
+    }
+    const cs = await list(service);
+    assert.deepEqual(cs.map(i => [i.vacancyId, !!i.near, !!i.elsewhere]), [['cs_far', true, true], ['cs_english', false, false], ['cs_german', true, false]]);
+    await clearVacancies(); await seedThree(false); await set('vacancy_0', { title: 'Cost Accountant (English Speaker)', earliestMs: NOW - 60_000 }); await set('vacancy_2', { title: 'Cost Accountant - Remote' });
     // «مدير مبيعات» in Cairo met «ملقيتش» while posts of the same field were open; another engineer's work never stands in.
     const greaterCairo = { governorate: 'cairo', metro: 'greater_cairo' } as const;
     assert.equal((await suggestJobs(db, 'nobody', NOW, { field: { track: 'accounting', roleId: 'acc_chief' }, place: greaterCairo })).length, 3);

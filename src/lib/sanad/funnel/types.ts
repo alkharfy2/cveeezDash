@@ -77,7 +77,7 @@ export type TransportId = 'sim' | 'gateway';
 
 // ── Inbound ──────────────────────────────────────────────────────────────────
 
-/** 'file' = any other document (docx, xlsx, …); 'other' = sticker, location, contact card, reaction… */
+/** 'pdf' = a one-file CV: PDF or Word .docx; 'file' = any other document (doc, xlsx, …); 'other' = sticker, location, contact card, reaction… */
 export type InboundKind = 'text' | 'image' | 'pdf' | 'voice' | 'file' | 'other';
 
 /** A file the transport already put in Sanad's private storage (D1) before the engine runs. */
@@ -511,6 +511,8 @@ export interface PreviewItem {
   elsewhere?: boolean;
   /** The title says the work is remote. */
   remote?: true;
+  /** The title asks for English and their profile names none: the text says so. */
+  asksEnglish?: true;
   /** Exactly one item of a preview carries a contact (DECISIONS #26, W14); the others carry none. */
   contact: { kind: 'url' | 'email'; value: string } | null;
 }
