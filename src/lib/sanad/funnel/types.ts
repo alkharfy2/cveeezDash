@@ -306,6 +306,8 @@ export interface FunnelState {
   planAsked?: boolean;
   /** The last message that asked them to choose at the offer; a «1» or «صح» typed before it arrived answers something else. */
   offerQuestion?: QuestionDispatch | null;
+  /** The offer (its `atMs`) for which one such early answer was already passed over in silence. */
+  earlyAnswerFor?: number | null;
   /** They were asked to pick another field: their CV or text is outside the eight fields. */
   fieldPick?: boolean;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
@@ -320,8 +322,8 @@ export interface FunnelState {
   /** Persisted fallback-menu throttle, independent of recognised replies resetting unknownCount. */
   activeHelpAtMs: number | null;
   gmailConnectLinkAtMs: number | null;
-  /** `plan` = the offer they picked, when they said which. */
-  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month' } | null;
+  /** `plan` = the offer they picked, when they said which. `menu` = the payment methods, a numbered list of its own once it was delivered. */
+  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month'; menu?: QuestionDispatch } | null;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
   awaiting: 'pitch' | 'reason' | null;
   pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;

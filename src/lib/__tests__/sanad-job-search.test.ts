@@ -90,6 +90,7 @@ assert.equal(searchChoices('مهندسة مدنيه القاهره').field?.role
 assert.ok(!outsideCurrentFields('دبلوم تجاره 35سنه مركز ديرمواس محافظة المنيا رخصه قياده 3')); assert.ok(outsideCurrentFields('رخصه قياده خاصه القاهره')); assert.ok(outsideCurrentFields('دبلوم صنايع سواق رخصه قياده'));
 assert.equal(searchChoices('انا عايزه ارد مثلا علي رسايل او ارد علي مكلمات').field?.track, 'customer_service');
 assert.ok(!outsideCurrentFields('عامل ايه'));
+assert.equal(searchChoices('ميكانيكا سيارات في الجيزة').field, undefined); assert.equal(searchChoices('مهندس ميكانيكا سيارات').field?.track, 'engineering');
 for (const text of ['منا بقول في مجال النسيج', 'وظيفه عامل بنزينه في الجيزه', 'اشتغل غفره', 'الميكانيك السيارات', 'بيبي سيتر', 'رعايه مسنين']) assert.ok(outsideCurrentFields(text), text);
 for (const text of ['هندسة ميكانيكا', 'مهندس صيانة']) assert.ok(!outsideCurrentFields(text), text);
 for (const text of ['عايز شغل عامل في القاهرة', 'عامل في الجيزة']) assert.ok(outsideCurrentFields(text), text);

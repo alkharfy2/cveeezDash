@@ -44,6 +44,7 @@ HOW TO WRITE textAr: warm, simple Egyptian colloquial Arabic, the way a kind and
 2. Then one or two concrete FACTS that answer the worry behind the question, in terms of what they will receive, tied to their own field, city or a job in JOBS when that helps. No adjectives like «مميز», «أفضل», «رائع».
 3. Then stop, and leave the decision to them. Only when their doubt is vague (they say no, or «مش عارف», without a reason), end instead with one short easy question that finds the reason.
 - HISTORY is what you both already said. Never repeat a sentence or an argument from it, and do not greet or introduce yourself again. If they raise the same doubt again, accept that it is their call and add at most one new fact.
+- Answer the doubt they have. Never bring up a worry they did not mention (fraud, no guarantee, few jobs): naming it puts it in their head.
 - Never argue, never tell them they misunderstood, no guilt, no hurry, no «آخر فرصة».
 - Vary your words. Do not open with «حقك» or «طبعًا» unless they fear a scam, do not close with a set phrase like «القرار ليك», and mention a price only when the question is about money.
 - Say «البحث» and «بيدوّرلك», never «تدوير» or «بيدوّرك».
@@ -95,7 +96,7 @@ const tokensOf = (value: string): string[] => value.split(/[^\p{L}\p{N}]+/u).fil
 
 // A job, a company's call or a result stated as a fact.
 const PROMISE = /^[وف]?(?:ه[تي]شتغل|ه[تي]توظف|ه[تي]تعين|ه[تي]تقبل|هتستلم|ه(?:ن)?(?:وظف|شغل|عين)|هيتصل|هيكلم|هتكلمك|هتتصل|هيتواصل|هتتواصل|هتقبض)|^(?:اتوظف|اتعين|اتقبل)وا$/u;
-const FINDS = /^[وف]?(?:هتلاقي|هنلاقي|هلاقي|هنجيب|هجيب|هنوفر|هوفر|هتبدا)/u, JOB = /^(?:ال|ب|لل)?(?:شغل|شغلانه|وظيفه|وظيفت)(?:ك|كم)?$/u, CHANCES = /^(?:ال)?(?:فرص|فرصه|ترشيحات|اعلانات)$/u;
+const FINDS = /^[وف]?(?:[هب][تنيأا]?(?:لاقي|لقي|جيب|وفر)|هتبدا)/u, JOB = /^(?:ال|ب|لل)?(?:شغل|شغلانه|وظيفه|وظيفت)(?:ك|كم)?$/u, CHANCES = /^(?:ال)?(?:فرص|فرصه|ترشيحات|اعلانات)$/u;
 const PAY = /^[وف]?(?:ال|ب)?(?:مرتب|راتب)/u, GOOD = /^(?:ال)?(?:ثابت|كويس|عالي|حلو|ممتاز|مجزي|محترم)/u;
 const GUARANTEE = /ضمن|ضمان|مضمون/u;
 // «مش», «مفيش», «منقدرش», «مابنضمنش». Never a bare «ما» («هتشتغل أول ما تشترك») nor «متقلقش»: both come with a promise.
@@ -112,19 +113,20 @@ function promises(tokens: string[]): boolean {
   return tokens.some((token, at) => {
     const next = tokens.slice(at + 1, at + 4), job = next.findIndex(word => JOB.test(word));
     if (PROMISE.test(token) || FINDS.test(token) && job >= 0 && !/^(?:تفاصيل|اسم|عنوان|بيانات)/u.test(next[0]) && !next.slice(0, job).some(word => CHANCES.test(word))) return !deniesOutcome(tokens, at);
-    if (PAY.test(token) && GOOD.test(tokens[at + 1] ?? '')) return !negated(tokens, at);
+    // «المرتب ثابت», «المرتب هيكون كويس».
+    if (PAY.test(token) && GOOD.test(tokens.slice(at + 1).find(word => !/^(?:[هب]ي?(?:كون|بقي)|يكون|يبقي|هو|كمان|برضه|هناك|فيها|دايما|غالبا)$/u.test(word)) ?? '')) return !negated(tokens, at);
     if (token === 'اشتغلوا') return !negated(tokens, at);
     return token !== 'ضمن' && GUARANTEE.test(token) && !negated(tokens, at);
   });
 }
 
-const WALLET = /انستا ?باي|insta ?pay|فودافون|كاش(?!ير)|فيزا|محفظ[هت]|تحويل بنكي|حساب بنكي|(?:علي|ب|من|طريق|ماكينه|محل) ?فوري|fawry/giu, PAYING = /حول|تحويل|ادفع|دفع|محفظ/u;
+const WALLET = /انستا ?باي|insta ?pay|فودافون|كاش(?!ير)|فيزا|محفظ[هت]|تحويل بنكي|حساب بنكي|(?<!\p{L})(?:ال|ب|بال|لل)?بنك(?!\p{L})|(?:علي|ب|من|طريق|ماكينه|محل) ?فوري|fawry/giu, PAYING = /حول|تحويل|ادفع|دفع|محفظ/u;
 const SECRET = /كلمه (?:ال)?(?:سر|مرور)|باسورد|password|رقم(?:ك)? (?:ال)?(?:بطاق|قومي|فيزا|كارت|حساب)|كود (?:ال)?(?:تحقق|تفعيل)|\botp\b/iu;
 const DOMAIN = /[a-z0-9][a-z0-9-]*\.[a-z]{2,}|[\p{L}\d-]+\.(?:مصر|موقع|شبكه|السعوديه)(?!\p{L})/giu, OWN_SITE = /(?<![\p{L}\d@./-])cveeez\.net(?!\.?[\p{L}\d]|[/-])/giu;
 // Money terms only the team decides, false hurry and success stories: the code or nobody says them.
 const RETURNS = String.raw`[وف]?(?:ه|هي|هت|هن|بي|بن|بت|ن|ي|ت)ت?(?:رجع\S*|رد(?:ل\S+|وا|وها|ها|ه)?)`, PAID = String.raw`[وف]?(?:ال|ب)?(?:فلوس|مبلغ|تمن|قيمه|حقك|جنيه|اشتراك)\S*`;
 const MONEY_BACK = new RegExp(String.raw`(?:^| )(?:${RETURNS} (?:\S+ ){0,2}${PAID}|${PAID} (?:\S+ ){0,2}${RETURNS})(?= |$)`, 'u');
-const NOT_OURS = new RegExp(['خصم', 'خصوم', 'تخفيض', 'تقسيط', 'قسط', 'استرداد', 'استرجاع', 'رجوع (?:ال)?(?:فلوس|مبلغ)', 'نص (?:ال)?(?:مبلغ|تمن|فلوس)', 'دفعتين', 'جزء من (?:ال)?(?:مبلغ|فلوس|تمن)',
+const NOT_OURS = new RegExp(['خصم', 'خصوم', 'تخفيض', 'تقسيط', 'قسط', 'سترد', 'استرداد', 'استرجاع', '(?:قلل|نزل|خفض|نقص|رخص|ظبط)\\S* (?:\\S+ ){0,2}(?:ال)?(?:سعر|مبلغ|تمن)', 'سعر (?:اقل|خاص|مميز|مخصوص|احسن)', 'رجوع (?:ال)?(?:فلوس|مبلغ)', 'نص (?:ال)?(?:مبلغ|تمن|فلوس)', 'دفعتين', 'جزء من (?:ال)?(?:مبلغ|فلوس|تمن)',
   'اخر فرصه', '(?:اماكن|عرض|فتره) (?:\\S+ )?محدود', 'عرض (?:\\S+ ){0,3}(?:لحد|ينتهي|هينتهي|هيخلص)', '(?:الاف|مئات|عشرات) (?:من )?(?:ال)?(?:عملا|ناس|شباب|متقدم|شرك)',
   '(?:عملا|ناس) كتير (?:اشتغل|اتوظف|لقي)', 'شرك(?:ه|تنا) (?:\\S+ ){0,2}(?:مسجل|مرخص|معتمد|رسمي|موثوق)', 'سجل تجاري', 'ترخيص'].join('|'), 'u');
 /** «القرار يرجعلك» gives nothing back. */
@@ -135,10 +137,12 @@ const FREE = /^[وف]?(?:ال|ب|ل)?(?:مجان|ببلاش)/u;
 const REALLY_FREE = /ترشيح|معاين|فحص|فرص|وظايف|وظائف|خطوه|مراجع|مواهب|دور|لوحدك|بنفسك/u;
 const PAID_THING = /(?:^| )[وف]?(?:ال)?(?:اشتراك|خدمه|متابعه|تجهيز|تجربه|اسبوع|شهر)\S* (?:(?!و)\S+ ){0,2}(?:مجان|ببلاش)|كل يوم/u;
 /** «لو أقل من 7، بنمدّه أسبوع مجانًا»: the one free thing inside the subscription. */
-const EXTRA_WEEK = /(?:[وف]?(?:بن|هن|بيت|هيت|ن|ه)مد\S* (?:\S+ ){0,4}?|(?:ال)?اسبوع (?:كمان|زياده|اضافي|تاني) (?:\S+ )?)(?:مجان|ببلاش)\S*/gu;
+const EXTRA_WEEK = /(?:[وف]?(?:بن|هن|بيت|هيت|ن|ه)مد\S* (?:\S+ ){0,4}?|(?:ال)?اسبوع (?:كمان|زياده|اضافي|تاني) (?:\S+ )?|[وف]?(?:بن|هن|ن|ه)زود\S* (?:\S+ ){0,3}?)(?:مجان|ببلاش)\S*/gu;
+/** Its only condition: too few suitable jobs. «لو ملقتش شغل» would be insurance against unemployment. */
+const TOO_FEW = /اقل من \d+|(?:وظايف|ترشيحات|فرص)\S* (?:\S+ ){0,2}(?:قليل|اقل)/u;
 
 const UNIT = /^(?:يوم|ايام|وظايف|وظيف|وظائف|سنين|سنه|فرص|ترشيح|مناسب|ساع|شهور|اسابيع|صفح|صور)/u, MONEY = /(\S+) ?(?:جنيه|جنيها|ج\.م|egp)/giu;
-const WEEK = String.raw`(?:7 ايام|\S{0,3}اسبوع\S*|\S{0,3}تجربه)`, MONTH = String.raw`(?:30 يوم|\S{0,3}شهر\S*)`, OTHER = String.raw`(?:(?!(?:7|30) )\d+ (?:يوم|ايام)|\S{0,3}(?:سنه|سنوي)\S*)`;
+const WEEK = String.raw`(?:7 ايام|\S{0,3}اسبوع\S*|(?<!(?:شهر|30 يوم|سنه) )\S{0,3}تجربه)`, MONTH = String.raw`(?:30 يوم|\S{0,3}شهر\S*)`, OTHER = String.raw`(?:(?!(?:7|30) )\d+ (?:يوم|ايام)|\S{0,3}(?:سنه|سنوي)\S*)`;
 /** «الأسبوع بـ900», «250 في الشهر», «جرّب 30 يوم بـ250»: every number is known and the price is still wrong. The phrases that name a price with its own
  * period are taken out first; what is left may not put a price beside another period. */
 function misprices(sentence: string, facts: readonly string[]): boolean {
@@ -160,10 +164,14 @@ function misprices(sentence: string, facts: readonly string[]): boolean {
   return has(week) && new RegExp(String.raw` (?:ل?كل ${WEEK}|${MONTH}|${OTHER}) `, 'u').test(rest) || has(month) && new RegExp(String.raw` (?:${WEEK}|${OTHER}) `, 'u').test(rest);
 }
 
+const AFRAID = /نصب|نصاب|حرامي|ضمن|ضمان|حقي|مطمن|اطمن|اثق|ثقه|خايف|قلق|وهمي/u;
+const OPENER = /^\s*(?:و?ده )?حقك(?: (?:طبع[اًـ]*|تمام[اًـ]*|علينا|أكيد|اكيد))*\s*[،,.!]+\s*/u;
 /** Null when the wording leaves the supplied facts: an unknown or misplaced number, a promise, a contact, or not Arabic. */
 export function safeAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' | 'customer' | 'jobs' | 'question'>): string | null {
   // «تدوير» is recycling, and «بيدوّرك» is not a word: both are the model's slips for searching.
-  const text = textAr.replace(/تدوير/gu, 'بحث').replace(/([بهن]\S?دوّ?ر)(ك|كم)(?!\p{L})/gu, '$1ل$2').replace(/[*_#`]/gu, '').replace(/[ \t]+/gu, ' ').replace(/\n{2,}/gu, '\n').trim();
+  // «حقك طبعًا» opens every second answer, whatever was asked; it means something only to somebody who fears a fraud.
+  const opened = AFRAID.test(fold(input.question)) ? textAr : textAr.replace(OPENER, '');
+  const text = opened.replace(/تدوير/gu, 'بحث').replace(/([بهنأاي]\S?دوّ?ر)(ك|كم)(?!\p{L})/gu, '$1ل$2').replace(/[*_#`]/gu, '').replace(/[ \t]+/gu, ' ').replace(/\n{2,}/gu, '\n').trim();
   if (text.length < 8 || text.length > MAX_ANSWER_CHARS || (text.match(ARABIC)?.length ?? 0) < text.length * 0.4) return null;
   const checked = text.replace(OWN_SITE, 'موقعنا');
   if (containsContact(checked)) return null;
@@ -179,7 +187,7 @@ export function safeAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' | 
     for (const clause of sentence.replace(FRAUD, ' ').split(/[،,؛;:]| (?:بس|لكن) /u)) {
       const tokens = tokensOf(clause);
       if (promises(tokens)) return null;
-      const free = /(?:^| )(?:لو|اقل) /u.test(sentence) ? clause.replace(EXTRA_WEEK, ' ') : clause, words = tokensOf(free);
+      const free = TOO_FEW.test(sentence) ? clause.replace(EXTRA_WEEK, ' ') : clause, words = tokensOf(free);
       if (words.some((token, at) => FREE.test(token) && !negated(words, at)) && (!REALLY_FREE.test(free) || PAID_THING.test(free))) return null;
       if (/(?:^| )7(?: |$)/u.test(clause) && /كل يوم|يوميا|في اليوم/u.test(clause)) return null;
     }

@@ -170,6 +170,8 @@ export async function commitTurn(db: Firestore, input: {
         // A question already on their screen keeps counting while a newer copy is on its way — unless this turn made a new offer.
         : offer.firstSentAtMs == null && doc.state.stage !== 'paywall' ? offer : resentQuestion(offer, shown);
     }
+    const methods = doc.state.payment?.menu, asked = input.state.payment?.menu;
+    if (methods?.sentAtMs != null && asked && asked.sentAtMs == null && asked.atMs === methods.atMs && asked.inboundId === methods.inboundId && asked.index === methods.index) input.state.payment!.menu = methods;
     const q = doc.state.onboarding?.question, next = input.state.onboarding?.question;
     if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)
       && input.state.onboarding) input.state.onboarding.question = q;
@@ -407,6 +409,7 @@ export async function commitTurn(db: Firestore, input: {
       if (patch['state.processingNotice']) input.state.processingNotice = patch['state.processingNotice'];
       if (patch['state.cardQuestion']) input.state.cardQuestion = patch['state.cardQuestion'];
       if (patch['state.offerQuestion']) input.state.offerQuestion = patch['state.offerQuestion'];
+      if (patch['state.payment.menu'] && input.state.payment) input.state.payment.menu = patch['state.payment.menu'];
       if (patch['state.jobSearch.menu'] && input.state.jobSearch) input.state.jobSearch.menu = patch['state.jobSearch.menu'];
       if (patch['state.onboarding.question'] && input.state.onboarding) input.state.onboarding.question = patch['state.onboarding.question'];
     });

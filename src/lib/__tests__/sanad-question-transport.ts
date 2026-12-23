@@ -15,6 +15,7 @@ export function deliverTestQuestions(result: StepResult, input: FunnelInput): vo
     }
     if (patch['state.cardQuestion']) result.state.cardQuestion = patch['state.cardQuestion'];
     if (patch['state.offerQuestion']) result.state.offerQuestion = patch['state.offerQuestion'];
+    if (patch['state.payment.menu'] && result.state.payment) result.state.payment.menu = patch['state.payment.menu'];
     if (patch['state.jobSearch.menu'] && result.state.jobSearch) result.state.jobSearch.menu = patch['state.jobSearch.menu'];
     if (patch['state.processingNotice']) result.state.processingNotice = patch['state.processingNotice'];
     if (patch['state.onboarding.question'] && result.state.onboarding) result.state.onboarding.question = patch['state.onboarding.question'];

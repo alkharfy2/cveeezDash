@@ -664,23 +664,36 @@ const onlyWordsOf = (entries: readonly string[]) => { const words = new Set([...
 const priceWords = onlyWordsOf(prices), subscribeWords = onlyWordsOf(subscribeActions);
 /** «بكام الاشتراك» and «عايز اشترك» have one fixed answer. «السعر عالي ليه» and «اشترك ايه؟» use the same words to say something else. */
 export const plainRequest = (text: string, intent: 'price' | 'subscribe'): boolean => intent === 'price' ? priceWords(text) : subscribeWords(text) && !/[?؟]/u.test(text);
-const planWords = new Set(list('انا · عايز · عاوز · عايزه · عاوزه · ممكن · تمام · خلاص · ماشي · اوك · ok · حابب · حابه · هختار · اختار · اخترت · اشترك · هشترك · نبدا · ابدا · هبدا · خليها · خليني · نخليها · خلينا · في · علي · من · ل · ب · لمده · هاخد · اخد · ناخد · باقه · نظام · اشتراك · عرض · اختيار · رقم · واحد · بس · طيب · طب · كامل · جنيه · جرب · اجرب · نجرب · هجرب · اول · كده · ده · دي · لو · سمحت · يا · باشا · فندم · ان · شاء · الله · اه · ايوه · موافق'));
+const planWords = new Set(list('انا · عايز · عاوز · عايزه · عاوزه · ممكن · تمام · خلاص · ماشي · اوك · ok · حابب · حابه · هختار · اختار · اخترت · اشترك · هشترك · نبدا · ابدا · هبدا · خليها · خليني · نخليها · خلينا · في · علي · من · ل · ب · لمده · هاخد · اخد · ناخد · باقه · نظام · اشتراك · عرض · اختيار · رقم · نمره · اللي · بتاع · بتاعت · واحد · بس · طيب · طب · كامل · جنيه · جرب · اجرب · نجرب · هجرب · اول · كده · ده · دي · لو · سمحت · يا · باشا · فندم · ان · شاء · الله · اه · ايوه · موافق'));
 /** What they picked at the offer: «1», «أسبوع», «عايز الشهر», «أبو 250». Only words that belong to choosing — a question or anything else is null. `numbered` = the
  * two options were the last thing on their screen, so a bare digit is one of them. */
 export function planChoice(text: string, prices: { trial: number; month: number | null }, numbered: boolean): 'trial' | 'month' | null {
   if (text.length > 60 || /[?؟]/u.test(text) || negativeMarker.test(text)) return null;
   const said = new Set<'trial' | 'month'>();
   let digit: 'trial' | 'month' | null = null;
-  for (const raw of normalizeLoose(text).split(' ').filter(Boolean)) {
+  const tokens = normalizeLoose(text).split(' ').filter(Boolean);
+  // normalizeLoose drops the article, and only with it is the word one of the two: «عايز أشترك تاني» is again, «عايز أرخص» is a price.
+  const ordinal = /(?:^|\s)ال(?:[أا]ول|[أا]رخص|تاني|ثاني)/u.test(text);
+  // «واحد», «رقم واحد», «التانية», and «أجرّب» for the week that is sold as a try. A digit in words means the same as the digit.
+  if (/^(?:(?:رقم|نمره|اختار|هختار|عايز|عاوز|عايزه|عاوزه) )?(?:واحد|واحده)$/u.test(tokens.join(' '))) digit = 'trial';
+  for (const raw of tokens) {
     const token = raw.replace(/^(?:و|ب|ل|لل|بال|ابو|ام)(?=\d|اسبوع|شهر|تجرب)/u, '');
     if (/^(?:اسبوع|اسبوعي|تجربه|تجريبي)$/u.test(token) || token === String(prices.trial)) said.add('trial');
-    else if (/^(?:شهر|شهري)$/u.test(token) || token === String(prices.month)) said.add('month');
+    else if (/^(?:شهر|شهري)$/u.test(token) || token === String(prices.month)) { if (prices.month === null) return null; said.add('month'); }
     else if (token === '1' || token === '2') digit = token === '1' ? 'trial' : 'month';
+    else if (ordinal && /^(?:اولي|اولاني|ارخص)$/u.test(token) || ordinal && token === 'اول' && tokens.at(-1) === raw) digit ??= 'trial';
+    else if (ordinal && /^(?:تاني|تانيه|ثاني|ثانيه)$/u.test(token) || /^(?:اتنين|اثنين)$/u.test(token)) digit ??= 'month';
     else if (!planWords.has(token) && !['ابو', 'ام'].includes(token)) return null;
   }
   if (said.size) return said.size > 1 || digit && !said.has(digit) ? null : [...said][0];
+  if (!digit && tokens.some(token => /^(?:[هن]?جرب|اجرب)$/u.test(token))) digit = 'trial';
   return numbered && digit && (digit === 'trial' || prices.month !== null) ? digit : null;
 }
+/** The sum in «حولت 900 جنيه». A phone or a reference number is no sum. */
+export const claimedAmount = (text: string): number | null => {
+  const sums = (normalizeDigits(text).match(/(?<!\d)\d{2,5}(?!\d)/gu) ?? []).map(Number);
+  return sums.length === 1 ? sums[0] : null;
+};
 const methodWords = new Set(list('انا · عايز · عاوز · عايزه · هدفع · ادفع · هحول · احول · حول · في · علي · من · عن · طريق · ب · تمام · ماشي · خلاص · رقم · ده · دي · فودافون · كاش · انستاباي · انستا · باي · instapay · insta · pay · فيزا · visa · ماستر · كارد · بنك · بنكي · تحويل · حساب · محفظه'));
 const methodName = /^(?:ب|ال)?(?:فودافون|كاش|انستاباي|انستا|instapay|insta|فيزا|visa|ماستر|بنكي|بنك|محفظه)$/u;
 /** One of the payment methods in the message above it («2», «فودافون كاش», «هحوّل انستا باي»), not a question about it. */
@@ -690,6 +703,11 @@ export function paymentMethodPick(text: string): boolean {
   return tokens.length === 1 && /^[1-4]$/u.test(tokens[0])
     || tokens.some(token => methodName.test(token)) && tokens.every(token => methodWords.has(token) || methodName.test(token) || /^[1-4]$/u.test(token));
 }
+/** «يلا نبدأ», «ايوه عايز»: they want to start, whatever was said last. Not «ابدا» alone: it is also «أبداً». */
+export const startsNow = (text: string): boolean => exact(text, list('يلا نبدا · نبدا · تمام نبدا · ماشي نبدا · خلينا نبدا · عايز ابدا · عاوز ابدا · عايزه ابدا · عاوزه ابدا · حابب ابدا · حابه ابدا · انا عايز ابدا · انا عايزه ابدا · تمام عايز ابدا · ماشي عايزه ابدا · ماشي عايز ابدا · ايوه عايز · ايوه عايزه · اه عايز · اه عايزه · ايوه ابدا · اه ابدا · ايوه نبدا · جاهز · انا جاهز · جاهزه · توكلنا علي الله · علي بركه الله · نبدا علي بركه الله'))
+  || /^\s*[أا]بد[أئ]\s*[.!]*\s*$/u.test(text);
+/** Where or how to send the money, in the words people use at the offer. */
+export const asksWhereToPay = (text: string): boolean => text.length < 80 && phrase(text, list('ازاي احول · احول ازاي · هحول ازاي · احول علي كام · هحول علي كام · احول علي رقم · هحول علي رقم · احول فين · هحول فين · ادفع فين · هدفع فين · هدفع ازاي · الدفع ازاي · الدفع فين · احول علي ايه · ابعت الفلوس فين · هبعت الفلوس فين · ابعت الفلوس ازاي · رقم المحفظه · رقم التحويل · رقم الدفع · الرقم اللي هحول عليه · رقم فودافون كاش · احول لمين'));
 export const asksHowToPay = (text: string): boolean => phrase(text, list('ادفع ازاي · ازاي ادفع · طرق الدفع · طريقه الدفع'));
 // A pure «امتى القايمة؟» keeps its exact schedule answer (engine jobsWhenQuestion branch); this covers the
 // status-shaped questions that used to count as an invalid onboarding answer.

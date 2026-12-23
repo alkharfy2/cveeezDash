@@ -376,6 +376,8 @@ async function main(): Promise<void> {
     { // A price question then is still answered, and an offer lost on the way does not silence the chat.
       const waiting = () => at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1 } });
       assert.equal(text(await run(waiting(), inbound('بكام'), shop())), copy.offerPriceAr(OFFER, true));
+      // Once only: if the offer arrived and its proof is late, the second answer is asked about.
+      const early = await run(waiting(), inbound('1'), shop()); assert.deepEqual(early.replies, []); assert.equal(text(await run(early.state, inbound('1'), shop())), copy.choosePlanAr(OFFER));
       const lost = waiting(); lost.offerQuestion!.atMs -= 200_000; assert.equal(text(await run(lost, inbound('تمام'), shop())), copy.choosePlanAr(OFFER));
       const again = await step(at(), inbound('بكام'), shop().services); assert.equal(again.state.offerQuestion?.sentAtMs, undefined);
       assert.ok(again.state.offerQuestion?.firstSentAtMs, 'the offer already on their screen keeps counting'); assert.equal((await run(again.state, inbound('1'), shop())).state.payment?.plan, 'trial');
@@ -386,6 +388,28 @@ async function main(): Promise<void> {
     // A question, a refusal or both at once is not a choice.
     for (const said of ['الأسبوع بكام', 'أسبوع ولا شهر', 'مش عايز الشهر', 'الأسبوع فيه ايه؟', 'كل أسبوع أدفع', '3']) assert.equal(grammar.planChoice(said, { trial: 250, month: 900 }, true), null, said);
     assert.equal(grammar.planChoice('2', { trial: 250, month: null }, true), null); assert.equal(grammar.planChoice('1', { trial: 250, month: 900 }, false), null);
+
+    // Codex review 4. The month is not for sale: the word picks nothing.
+    assert.equal(grammar.planChoice('عايز الشهر', { trial: 250, month: null }, true), null);
+    { // «2» swiped on the profile card is «عدّل», not the month; swiped on the offer it is the month.
+      const seen = at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, sentAtMs: clock, messageRef: 'offer-ref' } });
+      const swiped = async (ref: string) => { const turn = inbound('2'); if (turn.kind === 'inbound') turn.message.quotedRef = ref; return run(structuredClone(seen), turn, shop()); };
+      const card = await swiped('card-ref'); assert.equal(text(card), copy.choosePlanAr(OFFER)); assert.equal(card.state.payment, null);
+      assert.equal((await swiped('offer-ref')).state.payment?.plan, 'month');
+    }
+    { // «اشترك» then «2» before the payment methods arrived: the offer is still the only numbered list they see.
+      const asked = await step(at(), inbound('اشترك'), shop().services); assert.equal(asked.state.payment?.menu?.sentAtMs, undefined); assert.ok(asked.state.payment?.menu);
+      const picked = await run(asked.state, inbound('2'), shop()); assert.equal(picked.state.payment?.plan, 'month');
+      const old = at({ awaiting: null, payment: { awaitingReceipt: true, screenshotAsked: false } }); assert.equal(text(await run(old, inbound('2'), shop())), copy.METHOD_NOTED, 'a state from before the menu was tracked');
+    }
+    { // The sum they sent says which one, whatever they picked before.
+      const chosen = (await run(at(), inbound('1'), shop())).state;
+      for (const [said, plan] of [['حولت 900 جنيه', 'month'], ['حولت 250', 'trial'], ['حولت 500 جنيه', undefined], ['حولت', 'trial']] as const) assert.equal((await run(structuredClone(chosen), inbound(said), shop())).state.payment?.plan, plan, said);
+      // A goodbye ends the wait for a receipt; a search of another field works even while it is awaited.
+      let left = await run(chosen, inbound('هفكر'), shop()); assert.equal(text(left), copy.ASK_REASON); left = await run(left.state, inbound('لا شكرا'), shop()); assert.equal(text(left), copy.OFFER_GOODBYE);
+      assert.equal(text(await run(left.state, inbound('شكرا'), shop())), copy.PAYWALL_COURTESY);
+      const g = shop(); await run((await run(at(), inbound('1'), shop())).state, inbound('شغل مبيعات في طنطا'), g); assert.equal(count(g, 'suggestJobs'), 1);
+    }
 
     // The payment methods are numbered too: «2» picks one, and is neither a no nor the month.
     let r = await run(at(), inbound('1'), shop());
@@ -421,6 +445,18 @@ async function main(): Promise<void> {
     for (const patch of [{}, { awaiting: 'reason' as const, reasonAsked: true }]) for (const said of ['شغل مبيعات في طنطا', 'خدمة عملاء في الدقي']) {
       const g = shop(), found = await run(at(patch), inbound(said), g); assert.equal(count(g, 'suggestJobs'), 1, said); assert.equal(count(g, 'answerQuestion'), 0);
       assert.ok(text(found).endsWith(copy.startPromptAr(OFFER))); assert.equal(found.handoff, null); assert.equal(found.state.awaiting, 'pitch');
+    }
+    // The same choice in the words people use for it; asking for something cheaper is not a choice.
+    for (const [said, plan] of [['واحد', 'trial'], ['رقم واحد', 'trial'], ['الأولى', 'trial'], ['عايزة أجرب', 'trial'], ['اللي بـ250', 'trial'], ['الأرخص', 'trial'], ['التانية', 'month'], ['اتنين', 'month'], ['نمرة 2', 'month']] as const)
+      assert.equal((await run(at(), inbound(said), shop())).state.payment?.plan, plan, said);
+    for (const said of ['عايز ارخص', 'مفيش أرخص', 'أول مرة أسمع عنكم', 'واحد صاحبي قالي', 'اتنين صحابي عايزين', 'واحد']) assert.equal(grammar.planChoice(said, { trial: 250, month: 900 }, false), null, said);
+    for (const said of ['يلا نبدأ', 'أيوه عايز', 'أبدأ', 'توكلنا على الله']) for (const patch of [{}, { awaiting: null }]) assert.equal(text(await run(at(patch), inbound(said), shop())), copy.choosePlanAr(OFFER), said);
+    assert.ok(!grammar.startsNow('ابدا')); assert.ok(!grammar.startsNow('أبداً'), 'never');
+    for (const said of ['أحول إزاي', 'رقم المحفظة كام', 'هدفع فين']) assert.equal(text(await run(at(), inbound(said), shop())), copy.paymentHeadlineAr(OFFER, null) + '\n\n' + methods, said);
+    // A voice note at the offer is an answer like any other (it used to go to a person nobody was).
+    for (const [said, expected] of [['تمام', copy.choosePlanAr(OFFER)], ['عايز أشترك أسبوع', copy.paymentHeadlineAr(OFFER, 'trial') + '\n\n' + methods], ['هو المكان فين بالظبط', 'في الجيزة.\n' + copy.startPromptAr(OFFER)]] as const) {
+      const g = fake({ paymentInstructions: methods, voice: { ok: true, text: said } }); g.services.offerTerms = async () => OFFER; g.services.answerQuestion = async () => ({ kind: 'answer', text: 'في الجيزة.' });
+      const heard = await run(at({ consent: state('awaiting_cv').consent }), inbound('', 'voice', file('voice')), g); assert.equal(text(heard), expected, said); assert.equal(heard.handoff, null);
     }
     for (const later of ['هقرر وهرجعلكم', 'شكراً معنديش تاني']) assert.equal(text(await run(at(), inbound(later), shop())), copy.ASK_REASON, later);
     assert.equal(text(await run(at(), inbound('طيب تمام'), shop())), copy.choosePlanAr(OFFER)); assert.equal(grammar.yesNo('مزافق'), 'yes');
@@ -467,7 +503,7 @@ async function main(): Promise<void> {
       const missing = await run(s, inbound('', 'image', null), fake({ paymentInstructions: offer }));
       assert.equal(missing.handoff?.reason, 'payment'); assert.equal(text(missing), copy.PAYMENT_MEDIA_MISSING);
     }
-    for (const kind of ['voice', 'file'] as const) assert.equal((await run(s, inbound('', kind), fake({ paymentInstructions: offer }))).handoff?.reason, 'paywall_media');
+    assert.equal((await run(s, inbound('', 'file'), fake({ paymentInstructions: offer }))).handoff?.reason, 'paywall_media');
     for (const command of ['اشترك', 'ازاي ادفع', 'دفعت']) assert.ok((await run(s, inbound(command), fake())).handoff);
     const longCv = 'محاسب خبرة في الإدارة المالية ودفعت رسوم الدراسة وبشتغل على Excel. '.repeat(6);
     const long = await run(s, inbound(longCv), fake({ paymentInstructions: offer })); assert.equal(long.handoff, null); assert.equal(long.state.payment, null);
@@ -1869,7 +1905,7 @@ async function main(): Promise<void> {
     r = await run(paywall!, inbound('unknown'), f); assert.equal(text(r), copy.PAYWALL_MENU); assert.equal(r.state.awaiting, null);
     r = await run(r.state, inbound('unknown again'), f); assert.equal(r.handoff?.reason, 'unclassified'); noAi(f);
   }
-  for (const kind of ['image', 'pdf', 'voice', 'file'] as const) {
+  for (const kind of ['image', 'pdf', 'file'] as const) {
     const f = fake(); const r = await run(paywall!, inbound('', kind, file(kind === 'file' ? 'pdf' : kind)), f);
     assert.equal(r.handoff?.reason, 'paywall_media'); noAi(f);
   }

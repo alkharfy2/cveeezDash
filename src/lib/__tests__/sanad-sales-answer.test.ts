@@ -58,6 +58,14 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
     ['the money, not the decision', 'القرار ليك والفلوس بترجعلك.'], ['a page we never gave', 'ادفع من cveeez.net/pay دلوقتي.'],
   ] as const) assert.equal(safeAnswer(bad, input), null, why);
   assert.equal(safeAnswer('سند بيدوّرك كل يوم عمل، والتدوير بنفسك مجاني.', input), 'سند بيدوّرلك كل يوم عمل، والبحث بنفسك مجاني.', 'the model says «recycling» for searching');
+  assert.equal(safeAnswer('وممكن أدوّرك فيه مجانًا كمان.', input), 'وممكن أدوّرلك فيه مجانًا كمان.');
+  // The same opening under every answer sounds like a machine; only a fear of fraud earns it.
+  assert.equal(safeAnswer('حقك طبعًا، المسافة بتفرق في الشغل.', { ...input, question: 'بعيد عني' }), 'المسافة بتفرق في الشغل.');
+  assert.equal(safeAnswer('حقك طبعًا، أي حد بيبيع وظيفة نصاب.', { ...input, question: 'ده نصب ولا ايه' }), 'حقك طبعًا، أي حد بيبيع وظيفة نصاب.');
+  // Codex review 4: each of these passed.
+  for (const wrong of ['أول شهر تجربة بـ250 جنيه.', 'تجربة شهر بـ250 جنيه.', 'لو ملقتش شغل، تقدر تسترد فلوسك.', 'ممكن نقلل لك السعر لو هتشترك شهر كامل.', 'في سعر خاص ليك النهارده.', 'تقدر تدفع عن طريق البنك.',
+    'سند هيلاقيلك شغل.', 'المرتب هيكون ثابت.', 'المرتب كمان كويس.', 'سند بيجيبلك وظيفة في مجالك.', 'لو ملقتش شغل، هنمدلك أسبوع مجانًا.', 'هنزودلك أسبوع مجانًا.']) assert.equal(safeAnswer(wrong, input), null, wrong);
+  for (const honest of ['لو وصلك أقل من 7 وظايف، بنزودلك أسبوع مجانًا.', 'أسبوع تجربة بـ250 جنيه، أو شهر بـ900 جنيه.', 'سند بيوفر عليك وقت البحث كل يوم.', 'المرتب مش مكتوب في الإعلان.', 'هتلاقي في الترشيح اسم الشركة.']) assert.equal(safeAnswer(honest, input), honest, honest);
   // A company or a title in the suggestions may look like a wallet or a site.
   const named = { ...input, jobs: ['Node.js Developer — فودافون — الجيزة'] };
   for (const honest of ['الوظيفة في فودافون في الجيزة.', 'أول وظيفة Node.js Developer في الجيزة.']) assert.equal(safeAnswer(honest, named), honest);
