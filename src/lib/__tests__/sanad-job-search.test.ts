@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { isJobDigest } from '../sanad/jobs/roles';
-import { arabicOnly, asksWhatIsAvailable, isRemoteTitle, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, statedYears, anyWork, ruledOut, avoidsJob, yearsOfWork } from '../sanad/funnel/job-search';
+import { arabicOnly, asksWhatIsAvailable, isRemoteTitle, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, statedYears, anyWork, ruledOut, avoidsJob, yearsOfWork, tellsWork } from '../sanad/funnel/job-search';
 import { JOB_FIELDS_MENU } from '../sanad/funnel/copy';
 import { matchJobFromVacancy } from '../sanad/match/job';
 
@@ -158,4 +158,10 @@ const langs = [job('en', { title: 'Customer Service Agent (English)' }), job('ar
 const cs = { field: { track: 'customer_service', roleId: 'cs_agent' }, place: cairo } as const;
 assert.deepEqual(nearbyJobs(cs, langs, now, new Set()).map(j => j.vacancyId), ['ar', 'en', 'level']);
 assert.deepEqual(nearbyJobs({ ...cs, arabicOnly: true }, langs, now, new Set()).map(j => j.vacancyId), ['ar']);
+// What they say about their own work is no question; a question about pay is no payroll job.
+for (const said of ['عندي خبرة 5 سنين في شغل المحاسبة', 'محاسب تكلفة خبرة سنتين', 'بعرف ازاي اتعامل مع العملاء في المبيعات']) assert.equal(tellsWork(said), true, said);
+for (const said of ['المحاسبة بكام', 'محاسب', 'شغل المحاسبة ده فين', 'عايز اعرف وظايف المحاسبة']) assert.equal(tellsWork(said), false, said);
+assert.equal(searchChoices('المرتبات كام').field, undefined); assert.equal(searchChoices('المرتبات قليلة').field, undefined); assert.equal(searchChoices('عندي خبرة في شغل المرتبات').field?.track, 'accounting');
+for (const said of ['شغل بره مصر', 'عايز شغل خارج مصر', 'عايز اسافر']) assert.equal(searchChoices(said).abroad, true, said);
+for (const said of ['عايز اسافر اسكندرية', 'كنت شغال بره مصر ورجعت', 'مش عايز شغل بره مصر']) assert.ok(!searchChoices(said).abroad, said);
 console.log('✓ Local job suggestions respect role, area, eligibility and expiry');

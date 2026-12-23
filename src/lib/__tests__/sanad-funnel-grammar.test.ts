@@ -432,6 +432,24 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
   for (const text of ['2', '2 عدل', 'عدل']) assert.equal(masterReply(text), 'edit', text);
   for (const text of ['1 فوراً', '1 أديت الخدمة']) assert.equal(cardReply(text), null, text);
   for (const text of ['1 صح', '1', 'صح']) assert.equal(cardReply(text), 'confirm', text);
+  // Campaign 2026-12-23: real wordings, and the neighbours they must not catch.
+  const G = await import('../sanad/funnel/grammar');
+  const table: Array<[(t: string) => unknown, string[], string[]]> = [
+    [G.humanHandoffRequest, ['اكلم موظف', 'عايز رقم موظف', 'ممكن حد يكلمني', 'ابعتولي رقم موظف', 'عايز اتكلم مع حد من الفريق'], ['كنت موظف خدمة عملاء', 'انا موظف وعايز شغل اضافي', 'خدمة عملاء', 'رقم 3 خدمة عملاء', 'الشركة هتكلمني امتى']],
+    [G.asksWhereToPay, ['هو الدفع ازار', 'هو الدفع ازاى', 'الدفع بإيه'], ['دفعت امبارح', 'الدفع بعد الشغل']],
+    [G.leaves, ['لا خلاص', 'مش هوافق', 'بلاش', 'خلاص مش عايز'], ['مش عايز مبيعات', 'لا خلاص؟', 'مش عايز شغل بليل', 'خلاص موافق']],
+    [G.comesLater, ['هرجع اسال ابنى وارد عليكم', 'هرجعلكم', 'هبعتلك بعدين'], ['هحول وارد عليكم', 'ارد عليك ازاي', 'محدش رد عليا', 'هتردوا عليا امتى', 'لو وافقت هرد عليك']],
+    [G.foundWork, ['لقيت شغل الحمد لله', 'خلاص لقيت شغل'], ['لقيت شغل عندكم مناسب', 'لقيت شغل؟']],
+    [G.paidElsewhere, ['دفعت قبل كده لمكتب توظيف وطلع نصاب', 'دفعت لمكتب واتنصب عليا'], ['دفعت ٢٥٠', 'حولت لكم المبلغ', 'دفعت ومحدش رد']],
+    [G.methodTrouble, ['معنديش فودافون كاش', 'انستا باي مش راضي يفتح'], ['معايا فودافون كاش', 'حولت فودافون كاش', 'عندي انستا باي']],
+    [G.despair, ['زهقت من حياتي ومش قادر اعيش', 'نفسي اموت وارتاح', 'عايز اموت نفسي'], ['هموت من الضحك', 'مش قادر اعيش بالمرتب ده', 'اموت في الشغل ده', 'والدي متوفي']],
+    [G.asksIfPaid, ['لو دفعت هتضمنولي شغل', 'لما ادفع هيحصل ايه'], ['لو هدفع ادفع فين', 'دفعت امبارح']],
+    [(t: string) => G.earlyQuestion(t) === 'degree', ['المؤهل المطلوب ايه', 'هو الشغل كله بالمؤهلات'], ['معايا مؤهل متوسط', 'حاصل على شهادة CMA']],
+    [(t: string) => G.earlyQuestion(t) === 'hours', ['مواعيد الشغل ايه', 'كام ساعة في اليوم'], ['عايز مواعيد صباحي']],
+    [(t: string) => G.earlyQuestion(t) === 'office', ['مكان التقديم فين', 'اقدم فين'], ['مكان الشغل قريب', 'قدمت في كذا مكان']],
+    [(t: string) => G.controlMention(t) === 'stop', ['متكلمونيش تاني', 'بطلوا تبعتولي', 'كفاية رسايل'], ['متبعتليش مبيعات تاني', 'كفاية كده تمام', 'بطلت شغل من سنة']],
+  ];
+  for (const [read, yes, no] of table) { for (const t of yes) assert(read(t), 'should read: ' + t); for (const t of no) assert(!read(t), 'should not read: ' + t); }
   console.log('✓ Dec-21 understanding: yes-words, done, schedule, courtesy, trust and email-typo grammar');
 }
 })().catch(err => { console.error(err); process.exitCode = 1; });

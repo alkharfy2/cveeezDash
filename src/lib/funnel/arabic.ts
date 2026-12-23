@@ -70,6 +70,8 @@ export function normalizeLoose(s: string): string {
     // clearest possible buy-signal matched nothing at all.
     .replace(/(^|\s)(?:ال)?سي\s*في(\s|$)/g, '$1cv$2')
     .replace(/(^|\s)(?:ال)?سيفي(\s|$)/g, '$1cv$2')
+    // «C.V» has just lost its dot.
+    .replace(/(^|\s)c\s+v(?=\s|$)/g, '$1cv')
     .replace(/\s+/g, ' ')
     .trim()
     // Drop the definite article from each word.

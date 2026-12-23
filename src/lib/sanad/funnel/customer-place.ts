@@ -76,7 +76,8 @@ function readable(text: string): string {
   // Two joined names typed as one word: «القاهرهوالجيزه».
   let t = words(text).replace(/(\p{L}{3,}ه)(?=وال\p{L}{3,})/gu, '$1 ')
     // Where they studied is not where they live: «المنوفيه … كليه تربيه جامعه القاهره».
-    .replace(/ (?:ب|من )?جامعه \p{L}+(?= )/gu, ' ');
+    .replace(/ (?:ب|من )?جامعه \p{L}+(?= )/gu, ' ')
+    .replace(/ (?:في|ف|منطقه|شارع|حي) المهندسين (?!من |في )/gu, ' حي المهندسين ');
   for (const [town, place] of TOWN_LIST) {
     for (const prefix of ['', 'ب', 'و']) {
       const needle = ` ${prefix}${town} `;
@@ -96,6 +97,8 @@ function readable(text: string): string {
 export function customerPlace(text: string): { place: Place | null; abroad: boolean } {
   const t = readable(text);
   const found = resolvePlace(t);
+  // «عايز شغل بره مصر», «عايز أسافر»: abroad without a country's name.
+  if (/ (?:بره|برا|بر|خارج) (?:مصر|البلد|البلاد) | (?:عايز|عايزه|عاوز|عاوزه|نفسي|حابب|حابه|محتاج|محتاجه) (?:اسافر|سفر|السفر) /u.test(words(text)) && !/ (?:مش|بلاش|غير|ولا) /u.test(words(text)) && !found.governorate && !found.metro) return { place: null, abroad: !workedAbroad(text) };
   if (found.nonEgypt) return { place: null, abroad: !workedAbroad(text) };
   if (!found.conflict && (found.governorate || found.metro)) return { place: { governorate: found.governorate, metro: found.metro }, abroad: false };
   // «القليوبية المرج الجديدة»: two different places. The first one inside a metro area is where the work is.

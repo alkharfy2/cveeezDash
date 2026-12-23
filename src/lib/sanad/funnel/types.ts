@@ -310,6 +310,8 @@ export interface FunnelState {
   avoid?: Avoid | null;
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
+  /** «الخطوات بسيطة» was sent at the offer: the next question nobody can read goes to a person, and the next «إزاي» gets the way to pay. */
+  toldHowAtMs?: number | null;
   /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
   /** Our last reply invited «اكتب «CV»» for a CV we write: a bare «CV» right after it asks for that. */
   cvInvited?: boolean;

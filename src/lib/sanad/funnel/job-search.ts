@@ -147,7 +147,8 @@ export interface SearchChoices extends Partial<Pick<JobSearch, 'field' | 'place'
 }
 export function searchChoices(input: string): SearchChoices {
   // «مدنيه بدر» is the city of Badr, not civil engineering (campaign 2026-12-22).
-  const text = stripContacts(input).replace(/(^|\s)مدني[هة]\s+(?=(?:ال)?(?:بدر|نصر|سلام|عبور|شروق|رحاب|سادات|عاشر|[اأ]كتوبر|زايد)(?:\s|$))/gu, '$1مدينة ');
+  const text = stripContacts(input).replace(/(^|\s)(?:ال)?(?:مرتبات|رواتب)(?=\s+(?:\S+\s+)?(?:كام|بكام|[اإ]يه|قد|قليل[هة]|ضعيف[هة]|وحش[هة]|عالي[هة]|كويس[هة]|حلو[هة]|بتبد[اأ]|بتوصل)(?:\s|[?؟]|$))|(^|\s)(?:كام|[اإ]يه)\s+(?:ال)?(?:مرتبات|رواتب)(?=\s|[?؟]|$)/gu, '$1$2 ').replace(/(^|\s)مدني[هة]\s+(?=(?:ال)?(?:بدر|نصر|سلام|عبور|شروق|رحاب|سادات|عاشر|[اأ]كتوبر|زايد)(?:\s|$))/gu, '$1مدينة ');
+  // «المرتبات كام», «المرتبات قليلة» ask about pay; «شغل مرتبات» is the payroll job.
   const { rest, excluded } = splitNegated(text);
   const named = deliveryWork(text) ? undefined : fieldOf(excluded.length ? rest : text);
   const field = named?.track === 'engineering' && craft(text) && !/مهندس|هندس/u.test(words(text)) ? undefined : named;
@@ -211,6 +212,12 @@ const newStarter = phraseMatcher(['معنديش خبره', 'معنديش خبر�
 /** No particular field («أي حاجة»), or a first job: Sanad searches the fields that take beginners. */
 export const anyWork = (text: string): boolean => anyWorkPhrase(text);
 export const starter = (text: string): boolean => newStarter(text);
+/** «عندي خبرة 5 سنين في شغل المحاسبة», «محاسب تكلفة خبرة سنتين», «بعرف ازاي اتعامل مع العملاء»: they tell us their work. «تكلفة», «مساعدة» and «ازاي» inside it ask nothing. */
+export const tellsWork = (text: string): boolean => {
+  const said = words(text).replace(/(?:^| )(?:و)?(?:بعرف|عارف|عارفه|اعرف|اتعلمت|تعلمت) (?:ازاي|كيف)(?= |$)/gu, ' بعرف').trim();
+  return !/[?؟]/u.test(text) && said.split(' ').length >= 3 && (experienceDetail(said) || !!searchChoices(text).field)
+    && !/(?:^| )(?:و|ب)?(?:بكام|كام|سعر\S*|اسعار|ايه|اي|ليه|فين|امتي|هل|ازاي|ازي|كيف|ممكن|اشترك\S*|(?:ال)?اشتراك|مجاني|مجانا|ببلاش|بفلوس|(?:ال)?فلوس|رسوم|ادفع|وضحلي|يعني|مش فاهم\S*|عايز اعرف|عايزه اعرف)(?= |$)/u.test(said);
+};
 /** Years, degree, age or conditions: something a CV would say, so it is kept for the analysis. */
 export const experienceDetail = (text: string): boolean => /(?:^| )(?:و|ب)?(?:خبره|خبرتي|خبراتي|سنين|سنه|سنوات|سنتين|شهور|اشتغلت|بشتغل|شغال|شغاله|كنت|خريج|خريجه|بكالوريوس|ليسانس|دبلوم|موهل|موهلي|جامعه|كليه|معهد|كورس|كورسات|بعرف|بجيد|excel|word|السن|سني|متزوج|متزوجه|اعزب|مرتب|راتب|ساعات|مسائي|مسائيه|صباحي|بارت|experience|years?|graduate|bachelor)(?: |$)|\p{N}(?:سنه|سنين|سنوات|س)(?: |$)/u.test(` ${words(text)} `);
 /** «الخبره 10 سنين», «لا خبره 10»: only their years, nothing else. */

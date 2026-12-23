@@ -164,6 +164,9 @@ export const NO_CV_WRITE = 'مش لازم CV 👍 اكتبلي اشتغلت إي
 export const CV_WHICH = 'عندك CV جاهز؟ ابعته هنا PDF أو Word أو صور 👍\nولو عايزنا نكتبلك CV جديد، اكتب «CV».';
 /** One line each, above the consent question. */
 export const EARLY_ANSWERS: Record<EarlyQuestion, string> = {
+  degree: 'كل إعلان وله شروطه 👍 فيه وظايف بتطلب مؤهل معيّن، وفيه وظايف بتهتم بالخبرة أكتر. اكتبلي مؤهلك وخبرتك وأدوّرلك على اللي يناسبهم.',
+  contact: 'بيانات التقديم للشركة بتوصلك مع الاشتراك، والترشيحات الأولى مجانًا.',
+  hours: 'المواعيد بتحددها الشركة نفسها، ومش كل الإعلانات بتكتبها.',
   salary: 'المرتب بتحدده الشركة نفسها حسب الخبرة، ومش كل الإعلانات بتكتبه.',
   place: 'المدينة مكتوبة جنب الوظيفة لو الإعلان ذاكرها، والعنوان بالتفصيل عند الشركة نفسها.',
   office: 'سند شغّال أونلاين هنا على واتساب، وهو تبع شركة CVeeez. بيانات التواصل على cveeez.net.',
@@ -174,6 +177,11 @@ export const EARLY_ANSWERS: Record<EarlyQuestion, string> = {
 };
 /** Someone who talks of dying. 16328 is the free, confidential, round-the-clock line of the General Secretariat of Mental Health (checked 2026-12-23). */
 export const DISTRESS = 'كلامك مهم وواصلني 🤍 أنا برنامج، ومش هقدر أساعدك في ده زي إنسان.\nلو بتفكر تأذي نفسك، كلّم دلوقتي حد قريب منك، أو الخط الساخن للصحة النفسية 16328: مجاني وسرّي وشغّال 24 ساعة.\nوبلّغت زميل من الفريق يكلّمك هنا.';
+/** «لا خلاص», «بلاش», «مش عايز أكمل» while we still ask them for something. */
+export const LEFT = 'تمام، مفيش مشكلة 👍 مش هكمّل غير لو حبيت، ووقتها اكتبلي هنا.\nولو عايز بياناتك تتمسح اكتب «امسح بياناتي».';
+export const FOUND_WORK = 'ألف مبروك 🎉 ربنا يوفّقك. لو احتجت سند في أي وقت اكتبلي هنا.';
+/** «هسأل ابني وأرد عليكم» before the offer. */
+export const LATER = 'على راحتك 👍 وقت ما تحب نكمّل اكتبلي هنا.';
 export const REFUSED_HINT = 'لو حابب نكمل ابعت «موافق»';
 // Campaign 2026-12-21: a customer whose audio we can't read sent it twice and got the same line twice. Point to text.
 export const VOICE_FORMAT = 'التسجيل ده مش بيفتح عندي 🙏 ممكن تكتب خبرتك في رسالة؟ شغلك وسنين خبرتك ومدينتك.';
