@@ -960,8 +960,8 @@ export function paymentMethodPick(text: string): boolean {
     || tokens.some(token => methodName.test(token)) && tokens.every(token => methodWords.has(token) || methodName.test(token) || /^[1-4]$/u.test(token));
 }
 const METHOD_NAMES: readonly [PaymentMethodId, RegExp][] = [
-  ['instapay', /^(?:ب|ال|بال)?(?:انستا\p{L}*|instapay|insta)$/u], ['card', /^(?:ب|ال|بال)?(?:فيزا|visa|ماستر\p{L}*|mastercard|كارت|بطاقه)$/u],
-  ['bank', /^(?:ب|ال|بال)?(?:بنك|بنكي|بنكيه)$/u], ['vodafone_cash', /^(?:ب|ال|بال)?(?:فودافون|فودا?ف?و?ن|كاش|محفظه)$/u]];
+  ['instapay', /^(?:ب|ال|بال)?(?:انستا\p{L}*|instapay|insta)$/u], ['card', /^(?:ب|ال|بال)?(?:فيزا|visa|ماستر\p{L}*|mastercard|master|كارت|card|بطاقه)$/u],
+  ['bank', /^(?:ب|ال|بال)?(?:بنك|بنكي|بنكيه|bank)$/u], ['vodafone_cash', /^(?:ب|ال|بال)?(?:فودافون|فودا?ف?و?ن|vodafone?|كاش|cash|محفظه)$/u]];
 /** The one way to pay a message names. Two of them, or a no, name none: they need the list. */
 export function namedMethod(text: string): PaymentMethodId | null {
   const words = normalizeLoose(text);
@@ -969,12 +969,21 @@ export function namedMethod(text: string): PaymentMethodId | null {
   const found = new Set(words.split(' ').flatMap(token => METHOD_NAMES.find(([, name]) => name.test(token.replace(/^و(?=ف|انس)/u, '')))?.[0] ?? []));
   return found.size === 1 ? [...found][0] : null;
 }
+/** Paying, and right after it the way: «عايز ادفع انستا», «اشترك بفودافون كاش», «رقم المحفظة». «شغال في بنك وعايز اشترك» is about their life. */
+const PAYS_BY = /(?:^| )و?(?:[هحانيبت]{0,2}(?:دفع|حول|شترك)|(?:ال)?(?:دفع|تحويل|اشتراك|رقم|حساب))\p{L}{0,3}(?: (?:علي|من|عن|طريق|في|ب|رقم|حساب|الفلوس|المبلغ))* (\S+)/gu;
+export function paysBy(text: string): PaymentMethodId | null {
+  const picked = pickedMethod(text);
+  if (typeof picked === 'string') return picked;
+  const named = namedMethod(text), name = METHOD_NAMES.find(([id]) => id === named)?.[1];
+  return name && [...normalizeLoose(text).matchAll(PAYS_BY)].some(([, word]) => name.test(word)) ? named : null;
+}
+const pickFillers = new Set(list('خليها · خليه · يبقي · افضل · احسن · اسهل · طيب · اوك · ok · لو · سمحت · سمحتي · من · فضلك · يا · باشا · فندم · ريس · استاذ · يافندم'));
 /** Their choice from the numbered list: «2», «رقم ٢», «فودافون كاش», «هحوّل انستا باي». */
 export function pickedMethod(text: string): number | PaymentMethodId | null {
   if (text.length > 60 || /[?؟]/u.test(text) || negativeMarker.test(text)) return null;
   const tokens = normalizeLoose(text).split(' ').map(token => token.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
   const digits = tokens.filter(token => /^[1-9]$/u.test(token));
-  if (!tokens.every(token => methodWords.has(token) || /^[1-9]$/u.test(token) || METHOD_NAMES.some(([, name]) => name.test(token)))) return null;
+  if (!tokens.every(token => methodWords.has(token) || pickFillers.has(token) || /^[1-9]$/u.test(token) || METHOD_NAMES.some(([, name]) => name.test(token)))) return null;
   return namedMethod(text) ?? (digits.length === 1 && !tokens.some(token => METHOD_NAMES.some(([, name]) => name.test(token))) ? Number(digits[0]) : null);
 }
 /** «هدفع فودافون كاش وابعتلك», «هحوّل بكرة ان شاء الله»: a promise, with the payment details already on their screen. Campaign 2026-12-23: a chief

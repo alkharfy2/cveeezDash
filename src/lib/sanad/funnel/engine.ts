@@ -1689,7 +1689,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   function saysPaid(text: string): boolean {
     if (entitled() || s.stage !== 'paywall') return false;
     const waiting = !!s.payment?.awaitingReceipt;
-    return grammar.namesReceipt(text, waiting || fileAsked()) || waiting && (grammar.claimsPaid(text) || grammar.noReceipt(text) || grammar.nobodyAnswered(text));
+    return grammar.namesReceipt(text, waiting || fileAsked()) || waiting && (grammar.claimsPaid(text) || grammar.noReceipt(text) || !s.payment?.choosing && grammar.nobodyAnswered(text));
   }
   /** Before anything else that reads the message: «دفعت ومحدش رد عليا، أنا هنتحر» is not about the receipt. */
   async function distressed(text: string): Promise<boolean> { if (!grammar.despair(text)) return false; await handoff('distress', copy.DISTRESS); return true; }
@@ -1711,9 +1711,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (await planPick(text)) { await requestPayment('subscribe', text); return true; }
       if (await answersOlderMessage(text)) return true;
       if (grammar.startsNow(text)) { await startNow(text); return true; }
-      if (s.payment?.awaitingReceipt && s.awaiting !== 'reason' && !grammar.asksWhereToPay(text)) {
+      if (s.awaiting !== 'reason' && !grammar.asksWhereToPay(text)) {
         const pick = grammar.pickedMethod(text);
-        if (pick !== null && (typeof pick === 'string' || methodsOnScreen()) && await sendMethod(pick)) return true;
+        // The name says it all, even before the list; a digit needs the list on their screen.
+        if (pick !== null && (typeof pick === 'string' ? s.payment?.awaitingReceipt || await waysToPay() : s.payment?.awaitingReceipt && methodsOnScreen()) && await sendMethod(pick)) return true;
       }
       // The payment methods are a numbered list too: «2» there is Vodafone Cash, not a no.
       if (s.payment?.awaitingReceipt && s.awaiting !== 'reason' && methodsOnScreen() && grammar.paymentMethodPick(text) && !grammar.asksWhereToPay(text)) { s.unknownCount = 0; reply(copy.METHOD_NOTED); return true; }
@@ -1857,7 +1858,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       go('paywall'); s.awaiting = null; reply(again ? copy.RECEIPT_AGAIN : copy.PAYMENT_SCREENSHOT); return;
     }
     // They named one («هدفع فودافون كاش»), or changed only the period after they had an account: that account, no list.
-    const id = grammar.namedMethod(text) ?? (plan !== (s.payment?.plan ?? null) ? s.payment?.method : undefined), ways = id && await waysToPay();
+    const id = grammar.paysBy(text) ?? (plan !== (s.payment?.plan ?? null) ? s.payment?.method : undefined), ways = id && await waysToPay();
     const method = ways ? ways.methods.find(one => one.id === id) : undefined;
     showMethods(method ? accountOf(method, terms, plan) : offer, plan);
     if (reason === 'subscribe') event('subscribe_requested');
