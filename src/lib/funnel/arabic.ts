@@ -23,7 +23,13 @@ export function normalizeDigits(s: string): string {
 
 export const stripInvisibleMarks = (s: string): string => s.replace(/[\u200B-\u200F\u061C\uFEFF\u202A-\u202E\u2066-\u2069]/g, '');
 
+/** One message is normalised a few hundred times while it is read: the last answer of each is kept. */
+let lastText: readonly [string, string] = ['', ''], lastLoose: readonly [string, string] = ['', ''];
 export function normalizeText(s: string): string {
+  if (lastText[0] !== s) lastText = [s, foldText(s)];
+  return lastText[1];
+}
+function foldText(s: string): string {
   return normalizeDigits(stripInvisibleMarks(s))
     // INVISIBLE CHARACTERS FIRST. Zero-width joiners and bidi marks ride along
     // in anything copied, pasted or forwarded — and WhatsApp is a paste-heavy
@@ -59,6 +65,10 @@ export function normalizeText(s: string): string {
  * because one side had lost its brackets and the other had not.
  */
 export function normalizeLoose(s: string): string {
+  if (lastLoose[0] !== s) lastLoose = [s, foldLoose(s)];
+  return lastLoose[1];
+}
+function foldLoose(s: string): string {
   return normalizeText(s)
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     // "سي في" is how the product's own name is said out loud, and it is a very

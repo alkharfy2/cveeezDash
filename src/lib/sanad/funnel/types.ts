@@ -299,7 +299,7 @@ export interface FunnelState {
     /** «هندسة إيه؟» was asked once; a second vague answer searches all engineering. */
     kindAsked?: boolean;
     /** The vacancy read failed: their next message runs the same search again. */
-    retry?: boolean }) | null;
+    retry?: boolean; /** The one-line answer they heard last: the same words again count as not understood. */ told?: 'field' | 'place' | 'near' | 'wait' }) | null;
   /** What they wrote about their work before consent or in short pieces, used as their CV text once they agree. */
   cvDraft?: string | null;
   /** The field they searched in before consent; used when their CV itself names none of the eight fields. */

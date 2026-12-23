@@ -75,6 +75,10 @@ const workedAbroad = (text: string): boolean => {
 const known = (token: string): boolean => { const p = resolvePlace(token); return !p.nonEgypt && !!(p.governorate || p.metro); };
 // Read here only: in a job ad «السودان» is mostly the street in Giza.
 const ABROAD = / (?:و|ب|في |ف |من |ل)?(?:السودان|سوريا|تركيا|ايطاليا|المانيا|اليونان|فرنسا|اسبانيا|امريكا|كندا|انجلترا|الخارج)(?= )/u;
+const NOT_THERE = / (?:بلاش|غير|مش|مو)(?: (?:عايز|عايزه|عاوز|عاوزه|عوزه|حابب|حابه))?(?: (?:في|ف|شغل في))? (\p{L}{4,})(?= )/gu;
+const isCity = (word: string): boolean => known(word) || known(`ال${word}`);
+/** They named only a place they do not want. */
+export const refusesPlace = (text: string): boolean => [...words(text).matchAll(NOT_THERE)].some(m => isCity(m[1]!)) && !customerPlace(text).place;
 /** The customer's text with towns, dropped articles and one-letter slips rewritten to names resolvePlace knows. */
 function readable(text: string): string {
   // Two joined names typed as one word: «القاهرهوالجيزه».
@@ -91,6 +95,8 @@ function readable(text: string): string {
   // «لحد أكتوبر ٢٠٢٤» is a month.
   t = t.replace(/ (?:شهر|حتي|لحد|لغايه|منذ) اكتوبر | اكتوبر (?=(?:19|20)\d\d )/gu, ' ');
   t = t.replace(/ [بفل]?(?:مدينه )?(?:6 )?[بفل]?اكتوبر /gu, ' مدينه 6 اكتوبر ').replace(/ محافظه /gu, ' ');
+  // «بلاش القاهرة», «مش عايز الجيزة»: the one place they do not want.
+  t = t.replace(NOT_THERE, (all, city: string) => isCity(city) ? ' ' : all);
   return t.split(' ').map(token => {
     const bare = token.replace(/^[بوفل](?=.{4})/u, '');
     if (ARTICLE.has(token)) return `ال${token}`;
@@ -110,9 +116,11 @@ export function customerPlace(text: string): { place: Place | null; abroad: bool
   const t = readable(text);
   const found = resolvePlace(t);
   // «عايز شغل بره مصر», «عايز أسافر»: abroad without a country's name.
+  // «محاسب من السودان مقيم في مصر»: where they come from.
+  const livesHere = / (?:هنا|نزلت|رجعت|راجع|دلوقتي|مقيم|مقيمه|عايش|عايشه|موجود|موجوده|ساكن|ساكنه) (?:\S+ ){0,2}(?:مصر|القاهره|الجيزه|اسكندريه|الاسكندريه) | (?:مقيم|مقيمه|في|ف) مصر /u.test(words(text));
   if (!/ (?:هنا|نزلت|رجعت|راجع|دلوقتي) /u.test(words(text)) && / (?:بره|برا|بر|خارج) (?:مصر|البلد|البلاد) | (?:عايز|عايزه|عاوز|عاوزه|نفسي|حابب|حابه|محتاج|محتاجه) (?:اسافر|سفر|السفر) /u.test(words(text)) && !/ (?:مش|بلاش|غير|ولا) /u.test(words(text)) && !found.governorate && !found.metro) return { place: null, abroad: !workedAbroad(text) };
-  if (!found.governorate && !found.metro && !/ (?:شارع|محور|مش|بلاش|غير|ولا) /u.test(words(text)) && (ABROAD.test(words(text)) || /^ (?:\S+ )?(?:في |ب|با )?رياض $|^ (?:اسافر|سفر|السفر) $/u.test(words(text)))) return { place: null, abroad: !workedAbroad(text) };
-  if (found.nonEgypt) return { place: null, abroad: !workedAbroad(text) };
+  if (!livesHere && !found.governorate && !found.metro && !/ (?:شارع|محور|مش|بلاش|غير|ولا) /u.test(words(text)) && (ABROAD.test(words(text)) || /^ (?:\S+ )?(?:في |ب|با )?رياض $|^ (?:اسافر|سفر|السفر) $/u.test(words(text)))) return { place: null, abroad: !workedAbroad(text) };
+  if (found.nonEgypt && !livesHere) return { place: null, abroad: !workedAbroad(text) };
   if (!found.conflict && (found.governorate || found.metro)) return { place: { governorate: found.governorate, metro: found.metro }, abroad: false };
   // «القليوبية المرج الجديدة»: two different places. The first one inside a metro area is where the work is.
   const each = [...found.matched].sort((a, b) => t.indexOf(a) - t.indexOf(b)).map(alias => resolvePlace(alias)).filter(p => p.governorate || p.metro);

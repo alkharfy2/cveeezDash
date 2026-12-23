@@ -82,7 +82,9 @@ export const outsideCurrentFields = (text: string): boolean => {
   const work = (/(?:^| )(?:دبلوم|بكالوريوس|ليسانس|موهل)(?: |$)/u.test(plain) ? plain.replace(/(^| )رخصه (?:ال)?قياده(?: \S+)?(?= |$)/gu, '$1') : plain).replace(/(^| )(معهد|دبلوم|ثانوي|موهل|تعليم|بكالوريوس) (?:فني|فنيه|صنايع|صناعي)(?= |$)/gu, '$1$2');
   // «عامل» alone is a job; «عامل ايه» is a greeting.
   // «السوبرماركت», «اوامن», «والملابس»: the article or the conjunction is glued. «مش شرط سواق» asks for nothing.
-  const wish = work.replace(/(^| )(?:مش|مو) (?:شرط|لازم)(?: يكون| تكون)? \S+/gu, '$1'), bare = wish.replace(/(^| )(?:و|او|ب|ل)?ال(?=\p{L}{3})/gu, '$1').replace(/(^| )(?:او|و|ب)(?=\p{L}{3})/gu, '$1');
+  const wish = work.replace(/(^| )(?:مش|مو) (?:شرط|لازم)(?: يكون| تكون)? \S+/gu, '$1')
+    // «شغال في مستشفى ٥ سنين» names where, not what.
+    .replace(/(^| )((?:و|انا )?(?:شغال|شغاله|بشتغل|اشتغلت|كنت|خبره)(?: \S+){0,3}? (?:في|ف|ب)) (?:ال)?(?:مستشفي|مستشفيات|عياده|عيادات|مصنع|محل)(?= |$)/gu, '$1$2'), bare = wish.replace(/(^| )(?:و|او|ب|ل)?ال(?=\p{L}{3})/gu, '$1').replace(/(^| )(?:او|و|ب)(?=\p{L}{3})/gu, '$1');
   return deliveryWork(wish) || otherOccupations(wish) || !/(?:^| )(?:و|ب)?(?:دبلوم|بكالوريوس|ليسانس|ليسان|موهل|خريج|خريجه|حاصل|حاصله|كليه|معهد|لابتوب|لاب|كمبيوتر|هارد|هاردات|موبايلات|مهندس|مهندسه|هندسه)(?: |$)/u.test(plain) && (moreOccupations(wish) || otherOccupations(bare) || moreOccupations(bare)) || /^(?:(?:انا|شغل|عايز شغل|عايزه شغل|عاوز شغل|بدور علي شغل) )?عامل(?:ه)?(?: (?:في|ف) .+)?$/u.test(work);
 };
 
