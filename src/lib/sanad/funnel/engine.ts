@@ -119,7 +119,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       // A bare digit answers the fields menu only once a menu was delivered.
       if (s.stage === 'job_search' && r.text.includes(copy.JOB_FIELDS_MENU)) s.jobSearch = { ...s.jobSearch, menu: resent(s.jobSearch?.menu) };
-      if (s.stage === 'paywall' && copy.isOfferQuestion(r.text)) s.offerQuestion = resent(s.offerQuestion);
+      if (s.stage === 'paywall' && copy.isOfferQuestion(r.text)) {
+        const version = copy.offerVersion(r.text);
+        s.offerQuestion = { ...resent(s.offerQuestion?.version === version ? s.offerQuestion : null), version };
+      }
       if (s.payment && r.text === methodsText) s.payment.menu = { ...resent(s.payment.menu), version: methodsVersion(r.text) };
       if (s.stage === 'card' && r.text === copy.CARD_REASK) s.cardQuestion = resent(s.cardQuestion);
       if (s.stage === 'onboarding' && s.onboarding && r.text.endsWith(onboardingQuestion(s.onboarding.step))) {
@@ -1518,7 +1521,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const methodsOnScreen = (): boolean => !!message && questionReplyIsCurrent(s.payment?.menu, message, true);
   /** The last numbered list they can see is the offer, or they swiped on it. A newer copy still on its way does not count yet. */
   const offerIsNumbered = (): boolean => {
-    if (!offerOnScreen() || s.awaiting === 'reason') return false;
+    if (!offerOnScreen() || s.offerQuestion?.version !== 'choice' || s.awaiting === 'reason') return false;
     if (message?.quotedRef || !s.payment?.awaitingReceipt || !methodsOnScreen()) return true;
     const methods = lastSeenAt(s.payment.menu, now);
     return methods === null ? s.awaiting === 'pitch' : (lastSeenAt(s.offerQuestion, now) ?? 0) > methods;
@@ -1700,7 +1703,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       }
       return contextual(copy.JOBS_HELP + '\n' + (entitled() ? copy.PAID_NEXT_STEPS : copy.SERVICE_EXPLAINED));
     }
-    if ((grammar.nextStepsRequest(text) || intent === 'how') && !(s.stage === 'job_search' && onSiteWork(text))) {
+    // «مشتريات ومخازن يعني إيه؟» under the list of fields: the jobs of that field answer it better than how Sanad works.
+    const asksField = s.stage === 'job_search' && !s.jobSearch?.offeredFor && intent === 'how' && !!searchChoices(text).field;
+    if ((grammar.nextStepsRequest(text) || intent === 'how') && !asksField && !(s.stage === 'job_search' && onSiteWork(text))) {
       const jobs = grammar.jobsQuestion(text) ? copy.JOBS_HELP + '\n' : '';
       if (s.stage === 'active') return say(jobs + copy.NEXT_STEPS + (!await gmailConnected() ? '\n' + copy.GMAIL_CONNECT_HINT : ''));
       if (entitled()) return contextual(jobs + copy.PAID_NEXT_STEPS);

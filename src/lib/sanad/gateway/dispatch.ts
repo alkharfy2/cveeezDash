@@ -323,11 +323,11 @@ export async function dispatchSanadOutbox(deps: DispatchDeps, opts: DispatchOpti
               || triggerAtMs > deps.now() || deps.now() - triggerAtMs >= 86_400_000)) reason = 'recovery_stale';
             // Only confirmed sends count. The echo guard is set before transport and may represent a failure.
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document
-              && (burstPrompts.has(entry.text) || isSearchPrompt(entry.text) || isOfferQuestion(entry.text) || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
+              && (burstPrompts.has(entry.text) || isSearchPrompt(entry.text) || entry.text.endsWith('\n' + SUBSCRIBE_PROMPT))
               && conversation?.sanad?.lastConfirmedHash === textHash(entry.text)
               && deps.now() - conversation.sanad.lastConfirmedAtMs < 60_000) reason = 'duplicate_prompt';
-            // The longer list is only dropped for a message written before the first copy was on their screen: after it, silence would be worse.
-            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && isSearchHelp(entry.text)
+            // The longer list and the offer are only dropped for a message written before the first copy was on their screen: after it, silence would be worse.
+            if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (isSearchHelp(entry.text) || isOfferQuestion(entry.text))
               && conversation?.sanad?.lastConfirmedHash === textHash(entry.text) && triggerAtMs <= conversation.sanad.lastConfirmedAtMs) reason = 'duplicate_prompt';
             if (!reason && entry.kind === 'reply' && !entry.control && !entry.document && (
               entry.text === ROUTING_QUESTION && sanad?.stage && sanad.stage !== 'routing'

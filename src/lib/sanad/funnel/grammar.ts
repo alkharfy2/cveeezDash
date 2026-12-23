@@ -263,12 +263,14 @@ const paymentFillers = new Set([...moneyWords, ...list(
   'تم · خلصت · علي · ع · عن · طريق · ب · انستاباي · انستا · باي · instapay · insta · pay · فودافون · كاش · vodafone · cash · '
   + 'فوري · بنك · بنكي · حساب · حسابكم · حسابك · رقم · دلوقتي · حالا · الحين · خلاص · تمام · يا · فندم · انا · لكم · ليكم · '
   + 'ليك · لك · من · شويه · بس · اهو · كده · حاضر · و · والحمد · الحمد · لله')]);
+/** «رقم العملية 1234» names the transfer, not its sum. */
+const TRANSFER_REFERENCE = /(?<!\p{L})[وب]?(?:رقم|كود|مرجع|العملي[ةه]|عملي[ةه]|ref\p{L}*|id)[\s:#-]*(?:(?:ال)?(?:عملي[ةه]|مرجع|تحويل|معامل[ةه])[\s:#-]*)?\d+/giu;
 /** A bounded payment statement: a past pay verb (or "sent" + money, or "تم/خلصت" + transfer) and only
  * payment words around it. Questions, negations («مش حولت»), futures («هحول») and conditionals fail. */
 export const paymentClaim = (text: string): boolean => {
   if (text.trim().length >= 80 || negativeMarker.test(text) || /[?؟]/u.test(text)) return false;
   if (exact(text, paidClaims)) return true;
-  const tokens = normalizeLoose(text.replace(/لو\s*سمحت|من\s*فضلك/gu, ' ')).split(' ').filter(Boolean)
+  const tokens = normalizeLoose(normalizeDigits(text).replace(TRANSFER_REFERENCE, ' ').replace(/لو\s*سمحت|من\s*فضلك/gu, ' ')).split(' ').filter(Boolean)
     .map(t => t.replace(/^(?:و|ف|ب)(?=(?:فلوس|مبلغ|تحويل|انستاباي|فودافون|كاش|بنك)$)/u, ''));
   if (!tokens.length || tokens.length > 12) return false;
   const money = tokens.some(t => moneyWords.has(t));
@@ -700,8 +702,7 @@ export const claimedAmount = (text: string): number | null => {
   const one = (found: string[]): number | null => { const sums = new Set(found.map(Number)); return sums.size === 1 ? [...sums][0] : null; };
   const priced = [...value.matchAll(/(?<!\d)(\d{2,5}) ?(?:جنيه|جنية|ج(?!\p{L})|egp|le(?!\p{L}))/giu)].map(([, n]) => n);
   if (priced.length) return one(priced);
-  // «رقم العملية 1234» names the transfer, not its sum.
-  return one(value.replace(/(?:رقم|كود|مرجع|العملي[ةه]|عملي[ةه]|ref\S*|id)[\s:#-]*(?:(?:ال)?(?:عملي[ةه]|مرجع|تحويل|معامل[ةه])[\s:#-]*)?\d+/giu, ' ').match(/(?<!\d)\d{2,5}(?!\d)/gu) ?? []);
+  return one(value.replace(TRANSFER_REFERENCE, ' ').match(/(?<!\d)\d{2,5}(?!\d)/gu) ?? []);
 };
 const methodWords = new Set(list('انا · عايز · عاوز · عايزه · هدفع · ادفع · هحول · احول · حول · في · علي · من · عن · طريق · ب · تمام · ماشي · خلاص · رقم · ده · دي · فودافون · كاش · انستاباي · انستا · باي · instapay · insta · pay · فيزا · visa · ماستر · كارد · بنك · بنكي · تحويل · حساب · محفظه'));
 const methodName = /^(?:ب|ال)?(?:فودافون|كاش|انستاباي|انستا|instapay|insta|فيزا|visa|ماستر|بنكي|بنك|محفظه)$/u;

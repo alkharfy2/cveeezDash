@@ -307,7 +307,7 @@ export interface FunnelState {
   /** A bare «تمام» at the offer was asked «1 ولا 2؟» once; the next one gets the payment details with both prices. */
   planAsked?: boolean;
   /** The last message that asked them to choose at the offer; a «1» or «صح» typed before it arrived answers something else. */
-  offerQuestion?: QuestionDispatch | null;
+  offerQuestion?: (QuestionDispatch & { version?: string }) | null;
   /** The offer (its `atMs`) for which one such early answer was already passed over in silence. */
   earlyAnswerFor?: number | null;
   /** They were asked to pick another field: their CV or text is outside the eight fields. */

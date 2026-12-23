@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gapKey } from '../cv/gaps';
-import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, isOfferQuestion, JOB_FIELDS_MENU } from './copy';
+import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, isOfferQuestion, JOB_FIELDS_MENU, offerVersion } from './copy';
 import { CONSENT_NOTICE_VERSION, type FunnelState, type InboundMessage, type QuestionDispatch } from './types';
 
 const DETAILED = `${CONSENT_NOTICE_VERSION}-details`;
@@ -24,7 +24,7 @@ export const methodsVersion = (text: string): string => createHash('sha256').upd
 function asksTheSame(path: string, version: string | undefined, text: string): boolean {
   return path === 'state.processingNotice' ? noticeCovers(consentNoticeVersion(text), version)
     : path === 'state.payment.menu' ? version !== undefined && methodsVersion(text) === version
-    : path === 'state.offerQuestion' ? isOfferQuestion(text) : path === 'state.jobSearch.menu' && text.includes(JOB_FIELDS_MENU);
+    : path === 'state.offerQuestion' ? isOfferQuestion(text) && offerVersion(text) === version : path === 'state.jobSearch.menu' && text.includes(JOB_FIELDS_MENU);
 }
 
 /** Only an entirely absent card/onboarding field is a pre-deploy legacy question.

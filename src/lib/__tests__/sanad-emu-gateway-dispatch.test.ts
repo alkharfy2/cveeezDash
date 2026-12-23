@@ -311,6 +311,8 @@ async function main() {
       // The same list again for a message written after they saw it: a repeated answer is better than none.
       const seen = await seed({ text: JOB_SEARCH_HELP }), asked = await second(seen, { text: JOB_SEARCH_HELP, triggerAtMs: clock + 1 });
       await seen.run(); assert.equal((await asked.get()).data()!.status, 'sent');
+      const price = 'السعر\n' + startPromptAr(offer), priced = await seed({ text: price }), again = await second(priced, { text: price, triggerAtMs: clock + 1 });
+      await priced.run(); assert.equal((await again.get()).data()!.status, 'sent', 'the price asked again after they read it is answered again');
       const stale = await seed({ capRecovery: { atMs: clock, stage: 'routing' }, text: ROUTING_QUESTION }, { stage: 'routing' });
       await stale.gateway.update({ lastMessageDirection: 'outbound', messageCount: 2 });
       await stale.run(); assert.equal((await stale.data()).reason, 'recovery_stale');

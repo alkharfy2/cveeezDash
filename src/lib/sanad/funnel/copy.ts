@@ -223,6 +223,8 @@ export const paywallUnclearAr = (offer: OfferTerms | null): string => offer
 export const SEARCH_ELSEWHERE = 'تحب أجرّب مدينة تانية أو مجال تاني؟ اكتبهم مع بعض، زي «مبيعات في القاهرة».';
 /** Every message a bare «1», «صح» or «تمام» answers at the offer. */
 export const isOfferQuestion = (text: string): boolean => /(?:تحب|حابب) (?:تبدأ|تشترك)؟? ابعت|تختار 1 ولا 2؟|ابعت 1 أو 2 وهبعتلك/u.test(text);
+/** «1» answers the two-choice offer only. The older pitch («ابعت «اشترك»») on their screen is no proof they saw the choice. */
+export const offerVersion = (text: string): 'choice' | 'word' => /(?:تختار 1 ولا 2؟|ابعت 1 )/u.test(text) ? 'choice' : 'word';
 /** «بكام» from somebody who never subscribed: the two offers and what they include, not every plan in the list. */
 export const offerPriceAr = (offer: OfferTerms, numbered: boolean): string => [
   'سعر الاشتراك في سند 👇', optionsAr(offer, numbered),

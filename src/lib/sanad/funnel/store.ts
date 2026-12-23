@@ -168,7 +168,7 @@ export async function commitTurn(db: Firestore, input: {
       const shown = doc.state.offerQuestion;
       input.state.offerQuestion = shown?.atMs === offer.atMs && shown.inboundId === offer.inboundId && shown.index === offer.index ? shown
         // A question already on their screen keeps counting while a newer copy is on its way — unless this turn made a new offer.
-        : offer.firstSentAtMs == null && doc.state.stage !== 'paywall' ? offer : resentQuestion(offer, shown);
+        : offer.firstSentAtMs == null && doc.state.stage !== 'paywall' || shown?.version !== offer.version ? offer : resentQuestion(offer, shown);
     }
     const methods = doc.state.payment?.menu, asked = input.state.payment?.menu;
     if (methods && asked && asked.sentAtMs == null && !input.rotateSubject) {

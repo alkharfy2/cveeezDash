@@ -344,7 +344,7 @@ async function main(): Promise<void> {
   {
     const methods = 'طريقة الدفع 👇\n1) كذا\n2) كذا';
     const at = (patch: Partial<FunnelState> = {}): FunnelState => { const s = state('paywall'); s.profile = structuredClone(extracted); s.awaiting = 'pitch'; s.preview = { status: 'shown', atMs: clock, vacancyIds: ['v1'] };
-      s.offerQuestion = { atMs: clock, inboundId: 'offered', index: 1, sentAtMs: clock }; return Object.assign(s, patch); };
+      s.offerQuestion = { atMs: clock, inboundId: 'offered', index: 1, sentAtMs: clock, version: 'choice' }; return Object.assign(s, patch); };
     type Answer = Awaited<ReturnType<NonNullable<FunnelServices['answerQuestion']>>>;
     const shop = (...answers: Answer[]) => {
       const f = fake({ paymentInstructions: methods }); f.services.offerTerms = async () => OFFER;
@@ -370,11 +370,11 @@ async function main(): Promise<void> {
     }
     // Campaign 2026-12-23: «1» then «صح» to the card. The second was typed before the offer arrived and must not buy it.
     for (const said of ['صح', '1', '2', 'تمام', 'اه']) {
-      const waiting = at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1 } }), f = shop(), r = await run(waiting, inbound(said), f);
+      const waiting = at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, version: 'choice' } }), f = shop(), r = await run(waiting, inbound(said), f);
       assert.deepEqual(r.replies, [], said); assert.equal(r.handoff, null); assert.equal(r.state.awaiting, 'pitch'); assert.equal(r.state.payment, null); assert.equal(count(f, 'answerQuestion'), 0);
     }
     { // A price question then is still answered, and an offer lost on the way does not silence the chat.
-      const waiting = () => at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1 } });
+      const waiting = () => at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, version: 'choice' } });
       assert.equal(text(await run(waiting(), inbound('بكام'), shop())), copy.offerPriceAr(OFFER, true));
       // Once only: if the offer arrived and its proof is late, the second answer is asked about.
       const early = await run(waiting(), inbound('1'), shop()); assert.deepEqual(early.replies, []); assert.equal(text(await run(early.state, inbound('1'), shop())), copy.choosePlanAr(OFFER));
@@ -392,7 +392,7 @@ async function main(): Promise<void> {
     // Codex review 4. The month is not for sale: the word picks nothing.
     assert.equal(grammar.planChoice('عايز الشهر', { trial: 250, month: null }, true), null);
     { // «2» swiped on the profile card is «عدّل», not the month; swiped on the offer it is the month.
-      const seen = at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, sentAtMs: clock, messageRef: 'offer-ref' } });
+      const seen = at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, sentAtMs: clock, messageRef: 'offer-ref', version: 'choice' } });
       const swiped = async (ref: string) => { const turn = inbound('2'); if (turn.kind === 'inbound') turn.message.quotedRef = ref; return run(structuredClone(seen), turn, shop()); };
       const card = await swiped('card-ref'); assert.equal(text(card), copy.choosePlanAr(OFFER)); assert.equal(card.state.payment, null);
       assert.equal((await swiped('offer-ref')).state.payment?.plan, 'month');
@@ -489,7 +489,7 @@ async function main(): Promise<void> {
       const consent = state('awaiting_cv').consent, voice = () => inbound('', 'voice', file('voice'));
       // A command in a voice note comes before the renewal notice; an answer typed or said before the offer arrived chooses nothing.
       const expired = await run(at({ consent, expiredAtMs: clock, expiryNoticeAtMs: null }), voice(), spoken('امسح بياناتي')); assert.equal(expired.state.stage, 'erased');
-      const early = await run(at({ consent, offerQuestion: { atMs: clock, inboundId: 'offered', index: 1 } }), voice(), spoken('صح')); assert.deepEqual(early.replies, []); assert.equal(early.state.payment, null);
+      const early = await run(at({ consent, offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, version: 'choice' } }), voice(), spoken('صح')); assert.deepEqual(early.replies, []); assert.equal(early.state.payment, null);
       // The lower of the two numbered lists on their screen owns «2».
       const paying = (await run(at(), inbound('1'), shop())).state, greeted = await run(paying, inbound('السلام عليكم'), shop());
       assert.ok(text(greeted).endsWith(copy.RECEIPT_PROMPT)); assert.equal(text(await run(greeted.state, inbound('2'), shop())), copy.METHOD_NOTED);
@@ -513,8 +513,20 @@ async function main(): Promise<void> {
         clock += 10_000; const picked = await run({ ...two.state, payment: { ...two.state.payment!, menu: proof } }, inbound('2'), shop()); assert.equal(text(picked), copy.METHOD_NOTED); assert.equal(picked.state.payment?.plan, 'trial');
         assert.ok(!JSON.stringify(two.state).includes('طريقة الدفع'), 'the wallets are not copied into the state');
       }
-      for (const [said, sum] of [['حوّلت 900 جنيه، رقم العملية 1234', 900], ['حوّلت 900.00 جنيه', 900], ['حولت ٢٥٠ج', 250], ['تم التحويل 250 رقم العملية: 55512', 250], ['حولت 250 و 900', null], ['رقم العملية 1234', null], ['حولت 900', 900]] as const) assert.equal(grammar.claimedAmount(said), sum, said);
+      for (const [said, sum] of [['حوّلت 900 جنيه، رقم العملية 1234', 900], ['حوّلت 900.00 جنيه', 900], ['حولت ٢٥٠ج', 250], ['تم التحويل 250 رقم العملية: 55512', 250], ['حولت 250 و 900', null], ['رقم العملية 1234', null], ['حولت 900', 900], ['paid 900 ref: 123456', 900]] as const) assert.equal(grammar.claimedAmount(said), sum, said);
       { const g = shop(); await run(at({ profileConfirmedAtMs: clock }), inbound('عايز خدمة عملاء ألماني في القاهرة'), g); assert.deepEqual((g.calls.find(c => c.name === 'suggestJobs')!.args[0] as { languages?: string[] }).languages, ['lang_german']); }
+      { // Codex review 7. «1», then the transfer with its reference, then a receipt without words: the staff read the sum that was paid.
+        const claimed = await run(paying, inbound('حوّلت 900 جنيه، رقم العملية 1234'), shop()); assert.equal(text(claimed), copy.PAYMENT_SCREENSHOT); assert.equal(claimed.state.payment?.plan, 'month');
+        const receipt = await run(claimed.state, inbound('', 'image', { fileId: 'receipt', mimeType: 'image/jpeg', bytes: 10 }), shop()); assert.ok(receipt.handoff!.noteAr.includes('الشهر'), receipt.handoff!.noteAr);
+        // An older pitch without the choice, delivered late, is no proof that they saw the choice; and «2» under it picks no month.
+        const pending = at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, version: 'choice' } });
+        assert.equal(questionDispatchPatch(pending, 'elsewhere', 0, clock + 5, 'ref', copy.PITCH)['state.offerQuestion'], undefined);
+        assert.ok(questionDispatchPatch(pending, 'elsewhere', 0, clock + 5, 'ref', copy.choosePlanAr(OFFER))['state.offerQuestion']);
+        const old = await run(at({ offerQuestion: { atMs: clock, inboundId: 'offered', index: 1, sentAtMs: clock, version: 'word' } }), inbound('2'), shop()); assert.equal(old.state.payment, null);
+        for (const said of [copy.pitchAr(OFFER), copy.howItWorksAr(OFFER), copy.offerPriceAr(OFFER, true), copy.choosePlanAr(OFFER), copy.startPromptAr(OFFER)]) assert.equal(copy.offerVersion(said), 'choice', said);
+        for (const said of [copy.PITCH, copy.pitchAr({ ...OFFER, month: null }), copy.START_PROMPT]) assert.equal(copy.offerVersion(said), 'word', said);
+      }
+
       // Complaints and fears that name a field or a city are not searches.
       for (const said of ['وظايف المبيعات دي بعيدة عن القاهرة', 'الوظايف دي مش مناسبة ليا', 'شغل مبيعات في القاهرة ده نصب؟']) { const g = shop(); await run(at(), inbound(said), g); assert.equal(count(g, 'suggestJobs'), 0, said); }
       for (const said of ['عايز شغل مبيعات مش بعيد عن القاهرة', 'شوفلي مبيعات في طنطا']) { const g = shop(); await run(at({ profileConfirmedAtMs: clock }), inbound(said), g); assert.equal(count(g, 'suggestJobs'), 1, said);
@@ -1237,6 +1249,11 @@ async function main(): Promise<void> {
     const f = fake();
     const opening = await run(initial, inbound('بدوّر على شغل'), f);
     assert.equal(text(opening), copy.HELLO + '\n' + copy.ASK_JOB_SEARCH);
+    { // A word of the list they did not understand names the field; «شوفلي حاجة مناسبة» is any job.
+      const g = fake(), listed = await run(opening.state, inbound('شغل'), g), place = await run(listed.state, inbound('المنصورة'), g);
+      await run(place.state, inbound('ممكن يكون مشتريات ومخازن يعني ايه'), g); assert.equal((g.calls.find(c => c.name === 'suggestJobs')!.args[0] as { field: { track: string } }).field.track, 'supply_chain');
+      assert.ok(text(await run(opening.state, inbound('انا معاي شهاده ثانويه شوفلي حاجه منسبه'), g)).startsWith(copy.ASK_JOB_PLACE));
+    }
     // The open question comes once; an answer that names neither field nor city gets the numbered list, a city gets the field list.
     assert.ok(!copy.ASK_JOB_SEARCH.includes('1️⃣') && copy.ASK_JOB_SEARCH.length < 110);
     for (const vague of ['شغل', 'عمري ٣٩', 'ايه وظائف المتاحة', 'خدمات', '1', '2', 'موافق', 'تمام']) assert.equal(text(await run(opening.state, inbound(vague), f)), copy.JOB_SEARCH_HELP, vague);

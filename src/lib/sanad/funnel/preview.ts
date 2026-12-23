@@ -85,8 +85,15 @@ export async function suggestJobs(db: Firestore, convId: string, nowMs: number, 
   const [{ jobs }, holidays, policy] = await Promise.all([loadRecentMatchJobs(db, nowMs, { includeSynthetic }), readSanadHolidays(db), who ? loadMatchPolicy(db) : null]);
   // After the card a search knows the person: what the free matches leave out (a junior post for 15 years of work, the other gender,
   // residents of another city) must not come back when they ask again.
-  const suits = (job: SanadMatchJob): boolean => !who || !policy || !evaluateRequirements(who, job, { nowMs, policy, holidays }).checks
-    .some(check => check.status === 'fail' && ['seniority', 'gender', 'residency'].includes(check.id));
+  const checked = new Map<string, boolean>(); // up to three searches read the same pool
+  const suits = (job: SanadMatchJob): boolean => {
+    if (!who || !policy) return true;
+    const known = checked.get(job.vacancyId);
+    if (known !== undefined) return known;
+    const fits = !evaluateRequirements(who, job, { nowMs, policy, holidays }).checks
+      .some(check => check.status === 'fail' && ['seniority', 'gender', 'residency'].includes(check.id));
+    checked.set(job.vacancyId, fits); return fits;
+  };
   const languages = [...new Set([...query.languages ?? [], ...(who?.skills ?? []).filter(skill => skill.startsWith('lang_'))])];
   if (languages.length) query = { ...query, languages };
   const junior = (job: SanadMatchJob) => Number((who?.years ?? 0) >= 5 && isJuniorTitle(job.title, job.requirements?.minYears));

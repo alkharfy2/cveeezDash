@@ -74,7 +74,7 @@ for (const claim of ['دفعت', 'حوّلت', 'حولتلكم', 'دفعت لو 
 for (const other of ['ازاي ادفع', 'لسه مدفعتش', 'مش حولت', 'دفعت ❌', 'مطلوب محاسب']) assert(!paymentClaim(other), other);
 // E2E Dec-4 (38 → 99): natural payment statements re-sent the whole price list instead of asking for the receipt.
 for (const claim of ['حولت الفلوس على انستاباي دلوقتي', 'حوّلت 990 جنيه فودافون كاش', 'بعتلكم الفلوس خلاص', 'تم الدفع يا فندم',
-  'دفعتها انستاباي', 'انا حولت المبلغ على حسابكم', 'خلصت التحويل']) assert(paymentClaim(claim), claim);
+  'دفعتها انستاباي', 'انا حولت المبلغ على حسابكم', 'خلصت التحويل', 'حوّلت 900 جنيه، رقم العملية 1234', 'تم التحويل 250 رقم العملية: ٥٥٥١٢', 'دفعت 900 ref: 123456']) assert(paymentClaim(claim), claim);
 for (const other of ['هحول الفلوس دلوقتي', 'لو حولت الفلوس هيتفعل امتى', 'حولت الفلوس؟', 'بعت الـ CV', 'بعتلك', 'مش هحول',
   'حولت الفلوس بس لسه موصلش رد', 'لسه محولتش الفلوس']) assert(!paymentClaim(other), other);
 const postWithPayment = 'مطلوب محاسب للعمل بالقاهرة بخبرة ثلاث سنوات وإجادة Excel. للتقديم ارسل CV إلى hr@synthetic.test بدون رسوم أو ايصال. الخطوة الجاية مقابلة';
