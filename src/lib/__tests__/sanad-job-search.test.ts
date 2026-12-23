@@ -1,6 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { arabicOnly, asksWhatIsAvailable, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, anyWork } from '../sanad/funnel/job-search';
+import { isJobDigest } from '../sanad/jobs/roles';
+import { arabicOnly, asksWhatIsAvailable, isRemoteTitle, menuPick, nearbyJobs, outsideCurrentFields, picksListedJob, searchChoices, starter, statedYears, anyWork } from '../sanad/funnel/job-search';
 import { JOB_FIELDS_MENU } from '../sanad/funnel/copy';
 import { matchJobFromVacancy } from '../sanad/match/job';
 
@@ -77,10 +78,25 @@ for (const [text, want] of [['كول سنتر عربي من التجمع', 'cust
   ['مندوب تسليم', null], ['مندوب توصيل', null], ['سواق درجة تانية من المنصورة', null], ['امن معلومات', 'tech'], ['الامن الصناعي', 'engineering'], ['مدير تسويق', 'marketing']] as const) {
   assert.equal(track(text), want, text);
 }
-for (const text of ['السباكه', 'مجاري المطاعم', 'امن بنات', 'سائق رخصة تانية', 'نظافه من الجيزه', 'تمريض خاص', 'فني جبس بورد محافظه القليوبيه', 'مدير مطعم فاست فوود', 'كاشير', 'مندوب تسليم', 'بارستا من شبين القناطر']) {
+for (const text of ['عامل', 'شغل عامل', 'السباكه', 'مجاري المطاعم', 'امن بنات', 'سائق رخصة تانية', 'نظافه من الجيزه', 'تمريض خاص', 'فني جبس بورد محافظه القليوبيه', 'مدير مطعم فاست فوود', 'كاشير', 'مندوب تسليم', 'بارستا من شبين القناطر']) {
   assert.ok(outsideCurrentFields(text), text);
 }
 for (const text of ['انا حاصله ع معهد فني تجاري', 'معايا دبلوم فني', 'بدور على شغل', 'مبيعات في القاهرة', 'امن معلومات'].slice(0, 4)) assert.ok(!outsideCurrentFields(text), text);
+// Campaign 2026-12-23: the city first, a filler glued to the number, a misspelt «مدينة», and a licence next to a degree.
+assert.deepEqual([menuPick('اسكندريه 2')?.n, menuPick('القاهرة رقم 3')?.n, menuPick('طب5\nمحافظه المنوفيه')?.n, menuPick('طب 5')?.n], [2, 3, 5, 5]);
+for (const text of ['خبره 2', 'عندي خبره القاهره 3', 'عايز 3 فرص', 'مدينة 6 اكتوبر', 'موافق 1']) assert.equal(menuPick(text), null, text);
+assert.equal(searchChoices('القاهره مدنيه بدر').field, undefined); assert.equal(searchChoices('القاهره مدنيه بدر').place?.governorate, 'cairo');
+assert.equal(searchChoices('مهندسة مدنيه القاهره').field?.roleId, 'eng_civil');
+assert.ok(!outsideCurrentFields('دبلوم تجاره 35سنه مركز ديرمواس محافظة المنيا رخصه قياده 3')); assert.ok(outsideCurrentFields('رخصه قياده خاصه القاهره')); assert.ok(outsideCurrentFields('دبلوم صنايع سواق رخصه قياده'));
+assert.equal(searchChoices('انا عايزه ارد مثلا علي رسايل او ارد علي مكلمات').field?.track, 'customer_service');
+assert.ok(!outsideCurrentFields('عامل ايه'));
+for (const text of ['عايز شغل عامل في القاهرة', 'عامل في الجيزة']) assert.ok(outsideCurrentFields(text), text);
+for (const title of ['خدمة عملاء - الشغل مش من البيت', 'مبيعات مش عن بعد']) assert.ok(!isRemoteTitle(title), title);
+assert.ok(isRemoteTitle('خدمة عملاء من البيت'));
+for (const title of ['تجميعة الوظائف اليومية — مطلوب خدمة عملاء', 'تجميع وظايف اليوم']) assert.ok(isJobDigest(title), title);
+for (const text of ['خبرتي ١٠ سنين؟', 'خبرتي ١٠ سنين ❌']) assert.equal(statedYears(text), null, text);
+for (const [text, years] of [['الخبره 10سنين', 10], ['لا خبره 10', 10], ['خبرتي ٦ سنين', 6], ['عندي 4 سنين خبرة', 4], ['خبرتي ٦ سنين وساكن في الجيزة', null], ['لا انا عندي 25 سنه خبره 10 سنين', null],
+  ['عمري 30 سنه', null], ['خبره 99', null]] as const) assert.equal(statedYears(text), years, text);
 // Exclusions: they asked for anything but these and got exactly these.
 assert.deepEqual(searchChoices('محتاجة شغل اون لاين غير التسويق والمبيعات'), { excluded: ['marketing', 'sales'] });
 assert.deepEqual(searchChoices('انا عايز شغل بره مجال المبيعات').excluded, ['sales']);

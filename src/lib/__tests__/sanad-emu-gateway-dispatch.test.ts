@@ -297,8 +297,8 @@ async function main() {
     assert.equal(data.mirrorPending, undefined, 'a mirrored entry leaves the bounded mirror-retry query');
     await item.run(); assert.equal(mirrors.length, mirrorBefore + 1); assert.equal(sendCount, before + 1);
     {
-      const { CONSENT_FILE_WAITING, ROUTING_QUESTION, SUBSCRIBE_PROMPT } = await import('../sanad/funnel/copy');
-      for (const prompt of [ROUTING_QUESTION, CONSENT_FILE_WAITING, '٢٥٠ جنيه\n' + SUBSCRIBE_PROMPT]) {
+      const { CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, ROUTING_QUESTION, SUBSCRIBE_PROMPT } = await import('../sanad/funnel/copy');
+      for (const prompt of [ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, '٢٥٠ جنيه\n' + SUBSCRIBE_PROMPT]) {
         const burst = await seed({ text: prompt });
         const duplicate = await second(burst, { text: prompt });
         const priorClaims = claimCount;

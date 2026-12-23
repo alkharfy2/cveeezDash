@@ -6,7 +6,7 @@ import { FUNNEL_LIMITS } from '../funnel/types';
 import { UNAPPLIED_EDITS, withoutBasis, type Clause, type ClauseLang, type DutyChoice, type MasterCv, type MasterOutcome, type UnappliedEdit } from './types';
 import { refreshPolishedLines } from './polish';
 import { finishMaster, validateMaster, parseContactDetails, makeClause } from './master';
-import { normalizeLoose } from '../../funnel/arabic';
+import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
 import { stripExperienceReorder } from '../funnel/grammar';
 import { clauseSlots } from './structure';
 import { linkedinUrl } from './linkedin';
@@ -83,7 +83,11 @@ Otherwise use section.itemId.field. Optional after must be an existing clause in
   const unapplied = [...new Set(result.value.unapplied)];
   if (!onlyContact && correctionItemMissing(master, correction)) return { ok: false, error: 'missing_item' };
   // Independently bind deterministic replacements by their code-owned contact fields.
-  const ops = onlyContact ? contactOps : [...result.value.ops.filter(op => op.op === 'add' ? !op.section.startsWith('contact.')
+  const digits = (value: string) => normalizeDigits(value).replace(/\D/gu, '');
+  // A value the customer turned down stays out whoever suggests it.
+  const refused = (op: CorrectionOp) => 'text' in op && !!op.text && (contact.denied ?? []).some(value => value.includes('@')
+    ? op.text.toLowerCase().includes(value.toLowerCase()) : digits(op.text).includes(digits(value)));
+  const ops = onlyContact ? contactOps : [...result.value.ops.filter(op => !refused(op)).filter(op => op.op === 'add' ? !op.section.startsWith('contact.')
     || !contact[op.kind as 'email' | 'phone'] : !contactOps.some(c => c.op === 'replace' && c.clauseId === op.clauseId)), ...contactOps];
   if (!ops.length) return unapplied.length ? { ok: true, master, unapplied } : { ok: false, error: 'missing_item' };
   const dutyChoices = bindDutyAdds(master, ops, correction, opts.dutyExperienceId);

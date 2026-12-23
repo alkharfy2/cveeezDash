@@ -4,7 +4,7 @@ import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
 import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail, menuPick, onSiteWork, outsideCurrentFields, picksListedJob, searchChoices,
-  saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, type SearchChoices } from './job-search';
+  saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, statedYears, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { digestSkipReason } from '../daily/store';
@@ -18,12 +18,12 @@ import { parseContactDetails } from '../cv/master';
 import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, demographicsShown, handoffNoteAr, refreshMatchFacts, toMatchProfile } from './profile';
 import {
-  APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
+  APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
   type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
   type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type JobSearch, type QuestionDispatch, type StepResult,
 } from './types';
 
-import { questionReplyIsCurrent } from './question-dispatch';
+import { consentNoticeVersion, noticeCovers, questionReplyIsCurrent, resentQuestion } from './question-dispatch';
 
 export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean }): FunnelState {
   return {
@@ -92,8 +92,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const consumedFileIds = new Set<string>();
   /** The card answering this message is already in the queue: say nothing more. */
   let cardOnItsWay = false;
-  /** A line written before the offer reached them: the offer that followed it is the reply. */
-  let offerIsReply = false;
+  let askedAi = false;
   const onboardingQuestion = (step: Parameters<typeof onboarding.questionFor>[0]) => onboarding.questionFor(step,
     s.onboarding?.answers.currentEmployer !== undefined ? s.onboarding.answers.currentEmployer : s.profile?.currentEmployer);
   function finish(): StepResult {
@@ -106,13 +105,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         i.question = question;
         delete s.master!.offered;
       }
-      if (r.text.endsWith(copy.CONSENT_NOTICE) || r.text === copy.CONSENT_DETAILS || r.text === copy.EARLY_FILE_NOTICE) {
-        const version = r.text === copy.EARLY_FILE_NOTICE ? CONSENT_NOTICE_VERSION + '-file' : CONSENT_NOTICE_VERSION;
+      const version = consentNoticeVersion(r.text);
+      if (version !== null) {
         // Campaign 2026-12-21: «كمل» then «موافق»/«1» typed fast. Each early answer re-sent the notice and
         // the re-send replaced the already-delivered one, so every later answer was «before the notice» again: four
         // notices, then a handoff. A re-send of the same notice keeps when the first one was delivered, so a reply after
         // it still counts, and keeps the earlier refs, so a quote of any delivered copy counts too.
-        s.processingNotice = { ...resent(s.processingNotice?.version === version ? s.processingNotice : null), version };
+        s.processingNotice = { ...resent(noticeCovers(s.processingNotice?.version, version) ? s.processingNotice : null), version };
       }
       // A bare digit answers the fields menu only once a menu was delivered.
       if (s.stage === 'job_search' && r.text.includes(copy.JOB_FIELDS_MENU)) s.jobSearch = { ...s.jobSearch, menu: resent(s.jobSearch?.menu) };
@@ -132,7 +131,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // staff, but a withdrawal must always be acknowledged (Phase E/K rule; emulator worker (9), funnel human-erasure).
       if (state.owner === 'human') {
         result.replies = result.replies.filter(r => r.kind === 'text' && (r.text === copy.STOPPED || r.text === copy.ERASED));
-      } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay && !offerIsReply) reply(stagePrompt());
+      } else if (!['stopped', 'erased'].includes(state.stage) && !result.replies.length && !result.handoff && !cardOnItsWay) reply(stagePrompt());
     }
     return result;
   }
@@ -173,12 +172,6 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** A lone city on the card («المنوفيه») is the missing detail, not a menu word. */
   const cityAlone = (text: string): boolean => !normalizeLoose(text).trim().includes(' ') && !!searchChoices(text).place;
-  /** A question sent again keeps when its first copy was delivered, so a reply after that copy still answers it. */
-  function resentQuestion(question: QuestionDispatch, delivered: QuestionDispatch | null | undefined): QuestionDispatch {
-    const first = delivered?.firstSentAtMs ?? delivered?.sentAtMs;
-    return first == null ? question : { ...question, firstSentAtMs: first,
-      priorRefs: [...(delivered?.priorRefs ?? []), ...(delivered?.messageRef ? [delivered.messageRef] : [])].slice(-5) };
-  }
   function showCard(prefix = ''): void {
     if (!s.profile) return;
     const { gender, militaryStatus, nationality } = s.profile;
@@ -238,17 +231,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
    * where the alternative is the same fixed line again (campaign 2026-12-22). False = the caller's fixed reply stands. */
   async function answerByAi(text: string): Promise<boolean> {
     const step = s.stage === 'paywall' ? 'offer' as const : s.stage === 'awaiting_cv' ? 'describe_work' as const : null;
-    if (!step || entitled() || !s.consent || erasureActive(s) || !services.answerQuestion || grammar.looksLikeJobPost(text)) return false;
+    if (askedAi || !step || entitled() || !s.consent || erasureActive(s) || !services.answerQuestion || grammar.looksLikeJobPost(text)) return false;
     const used = s.aiAnswers && now - s.aiAnswers.sinceMs < 24 * 3_600_000 ? s.aiAnswers : { sinceMs: now, count: 0 };
     if (used.count >= FUNNEL_LIMITS.maxAiAnswersPerDay) return false;
     const p = s.profile, roles = (p?.roleIds ?? []).map(id => ROLE_LABEL_AR[id]);
     const track = p?.track ?? s.wantedField?.track ?? null;
     const customer = [roles.length ? `المجال: ${roles.join('، ')}` : track && `المجال: ${SANAD_TRACK_LABEL_AR[track]}`, p?.cityText && `المدينة: ${p.cityText}`,
       p?.gender && (p.gender === 'female' ? 'female' : 'male')].filter((line): line is string => !!line);
-    const answer = await service('answerQuestion', () => services.answerQuestion!({ question: text.trim(), step, customer,
+    // Counted before the call and asked once per message: a rejected wording costs the same as a sent one.
+    askedAi = true; s.aiAnswers = { sinceMs: used.sinceMs, count: used.count + 1 };
+    const answer = await service('answerQuestion', () => services.answerQuestion!({ question: text.trim(), step, customer, returning: s.paid !== null,
       vacancyIds: step === 'offer' ? s.preview?.vacancyIds ?? [] : [], track }, { pool, dataClass }), null);
     if (!answer) return false;
-    s.aiAnswers = { sinceMs: used.sinceMs, count: used.count + 1 };
     event('ai_answered', { kind: answer.kind, step });
     // Before the offer there is nothing to buy or to thank for yet: those keep the stage's own next question.
     if (step !== 'offer' && !['answer', 'goodbye'].includes(answer.kind)) return false;
@@ -318,19 +312,22 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(list + '\n' + copy.ANOTHER_SEARCH); return;
     }
     js.offeredFor = query.field.track;
-    if (s.consent && !erasureActive(s)) { if (js.field && !js.any) s.wantedField = js.field; s.cvDraft = [searchFacts(), s.cvDraft].filter(Boolean).join('\n') || null; go('awaiting_cv'); reply(list + '\n\n' + stagePrompt()); return; }
+    if (s.consent && !erasureActive(s)) { if (js.field && !js.any) s.wantedField = js.field; s.wantedRemote = !!js.remoteOnly; s.cvDraft = [searchFacts(), s.cvDraft].filter(Boolean).join('\n') || null; go('awaiting_cv'); reply(list + '\n\n' + stagePrompt()); return; }
     if (!offeredBefore) event('consent_asked');
     reply(list + '\n\n' + copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE);
   }
   async function jobSearch(input: string, entering = false): Promise<void> {
     const agreed = entering ? null : grammar.leadingYes(input);
-    if (agreed && s.jobSearch?.offeredFor && processingReplyIsCurrent()) { s.unknownCount = 0; keepDraft(agreed.rest); await grantProcessing('موافق'); return; }
+    // The question on their screen when they typed owns a bare digit: «1» after the consent notice is a yes, after the menu it is
+    // accounting. A copy delivered after they typed counts only by its first delivery.
+    const onScreen = (q: QuestionDispatch | null | undefined) => [q?.sentAtMs, q?.firstSentAtMs].find(at => at != null && at < (message?.atMs ?? Infinity)) ?? 0;
+    const consentLast = !!s.processingNotice && onScreen(s.processingNotice) >= onScreen(s.jobSearch?.menu);
+    if (agreed && s.jobSearch?.offeredFor && (consentLast || !/^\s*[1١۱]/u.test(input)) && processingReplyIsCurrent()) { s.unknownCount = 0; keepDraft(agreed.rest); await grantProcessing('موافق'); return; }
     const text = agreed ? agreed.rest : input;
     const js = s.jobSearch ?? {}, offered = !!js.offeredFor, value = normalizeLoose(text);
     const hello = entering && state.stage === 'new' ? copy.HELLO + '\n' : '';
-    const jobPost = grammar.looksLikeJobPost(text);
-    // The question asked last owns a bare digit: «1» after the consent notice is a yes, after the menu it is accounting.
-    const consentOpen = offered && !!s.processingNotice && s.processingNotice.atMs >= (js.menu?.atMs ?? 0);
+    const jobPost = grammar.looksLikeJobPost(text) && !grammar.seeksWork(text);
+    const consentOpen = offered && consentLast;
     const pick = entering || jobPost || !js.menu ? null : menuPick(text);
     const picked = pick && (!pick.alone || !!message && questionReplyIsCurrent(js.menu, message) && !(consentOpen && pick.n <= 2)) ? pick : null;
     if (!entering && ['كمل', 'نكمل', 'عايز اكمل', 'عاوز اكمل', 'كملي', 'اكمل'].includes(value)) { toConsent(); return; }
@@ -452,11 +449,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (m.kind !== 'text' && m.kind !== 'pdf' && m.kind !== 'image') return false;
     const choice = withMenu ? grammar.menuChoice(m.text) : null;
     const intent = choice === 1 ? 'job' : choice === 2 ? 'cv' : grammar.routingIntent(m.text);
+    if (intent === null && m.kind === 'text' && grammar.refusesJob(m.text)) { s.unknownCount = 0; reply(copy.JOB_SEARCH_DONE); return true; }
     if (intent === null) {
       if (m.kind !== 'text' || grammar.looksLikeJobPost(m.text)) return false;
       // After the first question a bare «مبيعات», «الجيزة» or «أي شغل» already answers it.
       const { field, place } = withMenu ? searchChoices(m.text) : {};
-      return field || place || withMenu && (anyWork(m.text) || starter(m.text) || outsideCurrentFields(m.text) || grammar.homeJob(m.text))
+      return field || place || withMenu && (anyWork(m.text) || starter(m.text) || outsideCurrentFields(m.text) || grammar.homeJob(m.text)
+          || /(?:^| )(?:شغل|وظيفه|وظايف)(?= |$)/u.test(normalizeLoose(m.text)))
         || startsWithJobDetails(m.text) ? route('job') : false;
     }
     if (m.kind === 'pdf' || m.kind === 'image') {
@@ -637,6 +636,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const typed = s.cvDraft ?? '', written = typed.length >= FUNNEL_LIMITS.minCvTextChars && experienceDetail(typed);
     s.cvDraft = [searchFacts(), typed].filter(Boolean).join('\n') || null;
     if (s.jobSearch?.field && !s.jobSearch.any) s.wantedField = s.jobSearch.field;
+    if (s.jobSearch) s.wantedRemote = !!s.jobSearch.remoteOnly;
     s.consent = snapshot; s.unknownCount = 0; s.jobSearch = null;
     result.consents.push({ ...snapshot, kind: 'processing', decision: 'granted' });
     event('consent_granted'); await afterConsent(written);
@@ -649,14 +649,32 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   async function applyEdit(text: string): Promise<void> {
     if (!s.profile) return;
     if (!s.consent) { toConsent(); return; }
-    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { reply(copy.EDITS_DONE); go('card'); return; }
+    // «الخبره 10 سنين» needs no model and no edit round: it was refused four times after three other edits (campaign 2026-12-22).
+    const years = statedYears(text);
+    const saveCorrection = () => {
+      // The newest years replace the older ones, and later notes give way before the edits the model already applied.
+      const saved = [...(s.profileCorrections ?? []).filter(old => years === null || statedYears(old) === null), text.slice(0, FUNNEL_LIMITS.maxCorrectionChars)];
+      if (saved.length > FUNNEL_LIMITS.maxSavedCorrections) {
+        const [firstNote] = saved.flatMap((old, i) => statedYears(old) === null ? [i] : []).slice(FUNNEL_LIMITS.maxEditRounds);
+        saved.splice(firstNote, 1);
+      }
+      s.profileCorrections = saved;
+    };
+    if (years !== null) {
+      s.profile = { ...s.profile, years }; saveCorrection(); s.profileConfirmedAtMs = null;
+      showCard(); go('card'); event('card_edited'); return;
+    }
+    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { saveCorrection(); reply(copy.EDIT_NOTED); go('card'); return; }
     s.unknownCount = 0; s.editRounds += 1;
+    const cardBefore = cardTextAr(s.profile), asked = s.cardQuestion;
     const r = await service('applyCorrection', () => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
     if (r.ok) {
-      s.profileCorrections = [...s.profileCorrections ?? [], text.slice(0, FUNNEL_LIMITS.maxCorrectionChars)].slice(-FUNNEL_LIMITS.maxEditRounds);
+      saveCorrection();
       s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
       if ((s.profile.track === null || !s.profile.roleIds.length) && !useWantedField()) { await outsideFields(); return; }
       showCard(); go('card'); event('card_edited');
+      // «دور حسب الـCV» changed nothing: a «1» to the card already on their screen confirms the same data.
+      if (cardTextAr(s.profile) === cardBefore) s.cardQuestion = resentQuestion(s.cardQuestion!, asked);
     } else {
       if (['budget_exhausted', 'no_provider', 'unavailable'].includes(r.error)) s.editRounds -= 1;
       if (r.error === 'budget_exhausted') reply(copy.FREE_BUSY);
@@ -688,7 +706,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (id === null) { await handoff('preview_failed'); return; }
     const mp = toMatchProfile(s, id);
     if (!mp) { await handoff(s.profile.track === null ? 'no_track' : 'preview_failed'); return; }
-    const p = await service('buildPreview', () => services.buildPreview(mp, { pool, ...(s.jobSearch?.remoteOnly ? { remoteOnly: true } : {}) }), unavailable);
+    const remoteOnly = !!(s.jobSearch?.remoteOnly ?? s.wantedRemote);
+    const p = await service('buildPreview', () => services.buildPreview(mp, { pool, ...(remoteOnly ? { remoteOnly } : {}) }), unavailable);
     if (!p.ok) { await handoff('preview_failed'); return; }
     const vacancyIds = p.result.items.map((item) => item.vacancyId);
     const marked = await service('markPreviewUsed', async () => {
@@ -697,7 +716,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!marked) { await handoff('preview_failed'); return; }
     s.preview = { status: p.result.status, atMs: now, vacancyIds };
     const shown = p.result.status === 'shown';
-    const text = copy.previewMessageAr(p.result, !!s.jobSearch?.remoteOnly) + (shown ? '' : '\n' + copy.NO_MATCH_NEXT);
+    const text = copy.previewMessageAr(p.result, remoteOnly) + (shown ? '' : '\n' + copy.NO_MATCH_NEXT);
     result.replies.push({ kind: 'text', text, preview: { status: p.result.status, vacancyIds } });
     go('paywall'); s.awaiting = shown ? 'pitch' : null;
     if (shown) {
@@ -1397,7 +1416,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null, cvDraft: null, wantedField: null, fieldPick: false, heldInbound: null, outageRetry: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, fieldPick: false, heldInbound: null, outageRetry: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
@@ -1516,6 +1535,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (shortCommand && s.stage === 'job_search' && consentAsked && grammar.moreDetails(text)) {
       return say(copy.LIST_DETAILS + '\n\n' + (processingReplyIsCurrent() ? copy.CONSENT_REASK : copy.CONSENT_NOTICE));
     }
+    if (grammar.asksIfBot(text)) return contextual(copy.BOT_ANSWER);
     if (shortCommand && grammar.privacyRequest(text, consentAsked)) return say(consentAsked ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS);
     if (shortCommand && (consentAsked || s.stage === 'refused') && grammar.analysisQuestion(text)) {
       return say(consentAsked ? copy.CONSENT_DETAILS : copy.PRIVACY_DETAILS + '\n\n' + copy.REFUSED_HINT);
@@ -1771,14 +1791,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (decision !== null && !processingReplyIsCurrent()) toConsent();
       else if (decision === 'yes') await grantProcessing(m.text);
       else if (decision === 'no') {
-        s.jobSearch = null; s.cvDraft = null; s.wantedField = null;
+        s.jobSearch = null; s.cvDraft = null; s.wantedField = null; s.wantedRemote = false;
         result.consents.push({ kind: 'processing', version: processingVersion(), decision: 'refused',
           reply: normalizeLoose(m.text).slice(0, 40), inboundId: m.id, atMs: now });
         event('consent_refused'); reply(copy.CONSENT_REFUSED); go('refused'); purgePending();
       } else if (m.kind === 'pdf' || m.kind === 'image') {
         const part = acceptFile(m); if (!part) break; queueFile(part);
         reply(copy.CONSENT_FILE_WAITING);
-      } else if (m.kind === 'voice') reply(copy.CONSENT_REASK);
+      } else if (m.kind === 'voice') reply(copy.VOICE_NEEDS_CONSENT);
       // Describing the experience here is not a misunderstanding: keep it and repeat the question.
       else if (m.kind === 'text' && (experienceDetail(m.text) || searchChoices(m.text).field)) { keepDraft(m.text); reply(copy.CONSENT_REASK); }
       else await unknown(copy.CONSENT_REASK);
@@ -1878,8 +1898,6 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (price) reply(price + '\n' + copy.SUBSCRIBE_PROMPT); else await handoff('price');
       } else if (intent === 'how') { reply(copy.howItWorksAr(await trialOffer())); s.awaiting = 'pitch'; }
       else if (intent === 'courtesy') reply(copy.PAYWALL_COURTESY);
-      // Written before the offer existed («الاسم …» sent right after «صح»): it answers nothing the customer has seen here.
-      else if (s.preview && m.atMs < s.preview.atMs) offerIsReply = true;
       else if (!await answerByAi(m.text)) await unknown(copy.PAYWALL_MENU);
       break;
     }

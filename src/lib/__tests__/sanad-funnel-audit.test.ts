@@ -204,6 +204,8 @@ async function focusedRegressions() {
     for (const text of ['ضيف مهارة Python', 'شيل كورس ICDL', 'غير تاريخ شركة النور من 2020 إلى 2022', 'خبرتي 6 سنين']) {
       const s = state(stage, 'paid'); if (s.master) s.master.status = 'editing';
       const f = fake(false), r = await step(s, inbound(text), f.services);
+      // Years alone on the free card are set by code, with no model call.
+      if (stage === 'editing' && text === 'خبرتي 6 سنين') { assert.equal(r.state.profile?.years, 6); assert.equal(f.content.length, 0); assert.equal(r.handoff, null); continue; }
       assert.deepEqual(f.content.map(c => c.text), [text]); assert.equal(r.handoff, null);
       assert.equal(f.content[0].service, stage === 'editing' ? 'applyCorrection' : 'correctMaster');
     }

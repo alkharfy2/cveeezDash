@@ -71,4 +71,6 @@ export function titleSpecializations(title: string): SanadSkillId[] {
   return SPECIALIZATIONS.filter(([, pattern]) => pattern.test(text)).map(([id]) => id).sort();
 }
 /** The title asks for English, by name or by its level («Customer service B1+/B2 Grads»). Order of display only: English never gates. */
-export const titleAsksEnglish = (title: string): boolean => titleSpecializations(title).includes('lang_english') || /\b[bc][12]\b/iu.test(title);
+export const titleAsksEnglish = (title: string): boolean => titleSpecializations(title).includes('lang_english')
+  // «SAP B1» is accounting software.
+  || /(?<!\b(?:sap|one)[\s\-–]*)\b[bc][12]\b/iu.test(title);

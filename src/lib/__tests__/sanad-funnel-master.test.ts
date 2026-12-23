@@ -1112,6 +1112,13 @@ async function main() {
     assert(r.replies.some(x => x.kind === 'document')); assert(text(r).includes(copy.MASTER_REVIEW));
     assert.equal(r.state.master?.editRounds, 0);
   }
+  // Codex review 2026-12-23: the number they turn down never answers the missing-contact question.
+  {
+    const f = fake(); const built = master(); assert(built.ok); f.builds.push({ ...built, missingContact: ['phone'] });
+    let r = await step(paid(), inbound('1'), f.services);
+    r = await step(r.state, inbound('01012345678 ده مش رقمي'), f.services);
+    assert(!f.calls.includes('correct')); assert(!r.replies.some(x => x.kind === 'document')); assert.equal(r.state.master?.contactRequest?.attempts, 1);
+  }
   // Live Muse test Dec 21: «name@example,com» gets a typo hint before the re-ask, not the generic retry.
   {
     const f = fake(); const built = master(); assert(built.ok);

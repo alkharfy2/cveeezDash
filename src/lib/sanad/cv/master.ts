@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { parseMailbox } from '../jobs/verify';
-import { normalizeDigits } from '../../funnel/arabic';
+import { normalizeDigits, normalizeLoose } from '../../funnel/arabic';
 import { CLAUSE_KINDS, clauseCap, type Clause, type ClauseKind, type MasterCv } from './types';
 import { clauseSlots, refreshDates } from './structure';
 import { collapseText, detectClauseLang, isLangNeutral } from './verbatim';
@@ -20,18 +20,26 @@ export function validContact(kind: ClauseKind, text: string): boolean {
   }
   return true;
 }
+/** «ده مش رقمي 010…», «010… غلط»: the customer turns this value down. «رقمي الجديد 010… مش رقمي القديم» gives it. */
+const TURNED_DOWN = new RegExp([
+  '(?:^| )(?:مش|ليس) (?:ده |دا )?(?:رقم|ايميل|بريد)\\S*(?: بتاعي)?(?: ده| دا)? contactvalue(?: |$)', '(?:^| )(?:مش|ليس) contactvalue(?: |$)',
+  '(?:^| )contactvalue(?: ده| دا)? مش (?:صح|بتاعي|(?:رقم|ايميل|بريد)\\S*(?: بتاعي)?)(?: ده| دا| خالص| اصلا)?(?: (?:شيل|امسح|الغ|لغ|احذف|غير)\\S*)?$', '(?:^| )contactvalue(?: ده| دا)? (?:غلط|قديم|لغيه|الغيه|شيله|امسحه)(?: |$)',
+].join('|'), 'u');
+const turnsDown = (text: string, value: string): boolean => text.replaceAll(value, ' contactvalue ').split(/[،,؛.\n]/u).some(clause => TURNED_DOWN.test(normalizeLoose(clause)));
 /** Only identifiers supplied in this reply; never infer a phone from the chat address. */
-export function parseContactDetails(text: string): { email?: string; phone?: string; rest: string } {
+export function parseContactDetails(text: string): { email?: string; phone?: string; denied?: string[]; rest: string } {
   let rest = text;
   const emails = [...text.matchAll(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/giu)]
     .map(m => m[0]).filter(v => validContact('email', v));
   const phoneSource = emails.reduce((source, email) => source.replaceAll(email, ' '), text);
   const phones = [...phoneSource.matchAll(/(?<![\p{L}\p{N}])(?:\+?[2٢۲][\s().-]*[0٠۰]|[0٠۰])[\s().-]*[1١۱][\s().-]*[0125٠١٢٥۰۱۲۵](?:[\s().-]*[0-9٠-٩۰-۹]){8}(?![\p{L}\p{N}])/gu)]
     .map(m => m[0]).filter(v => validContact('phone', v));
-  const email = new Set(emails).size === 1 ? emails[0] : undefined;
-  const phone = new Set(phones).size === 1 ? phones[0] : undefined;
-  for (const value of [email, phone]) if (value) rest = rest.replaceAll(value, ' ');
-  return { ...(email ? { email } : {}), ...(phone ? { phone } : {}), rest };
+  // «رقمي X مش Y»: Y is turned down, so X alone is what they gave.
+  const denied = [...new Set([...emails, ...phones])].filter(value => turnsDown(text, value));
+  const one = (values: string[]) => { const kept = new Set(values.filter(value => !denied.includes(value))); return kept.size === 1 ? [...kept][0] : undefined; };
+  const email = one(emails), phone = one(phones);
+  for (const value of [email, phone, ...denied]) if (value) rest = rest.replaceAll(value, ' ');
+  return { ...(email ? { email } : {}), ...(phone ? { phone } : {}), ...(denied.length ? { denied } : {}), rest };
 }
 export function makeClause(id: string, kind: ClauseKind, raw: string | null, origin: Clause['origin'],
   check: (text: string) => boolean | null): Clause | null {

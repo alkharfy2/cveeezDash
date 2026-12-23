@@ -123,6 +123,22 @@ async function main() {
     if (input.includes('@')) assert.equal(result.master.clauses.find(c => c.id === result.master.sections.contact.email)?.text, 'synthetic.contact@example.com');
     if (input.includes('010')) assert.equal(result.master.clauses.find(c => c.id === result.master.sections.contact.phone)?.text, '01012345678');
   }
+  // Codex review 2026-12-22: a number the customer turns down was written over the right one.
+  // … and the model suggesting the same value does not bring it back.
+  for (const [kind, value, says] of [['phone', '01112345679', ['ده مش رقمي 01112345679', '01112345679 غلط', '01112345679 ده مش رقمي', '01112345679 مش الرقم بتاعي', '01112345679 مش رقمي شيله', 'مش 01112345679']],
+    ['email', 'old@example.com', ['old@example.com مش الإيميل بتاعي', 'ده مش الإيميل بتاعي old@example.com']]] as const) {
+    const clauseId = master.sections.contact[kind]!;
+    for (const denied of says) for (const ops of [[], [{ op: 'replace', clauseId, text: value }]] as CorrectionOp[][]) {
+      const result = await applyMasterCorrection({ providers: [fakeProvider({ ops })], readFile: async () => null }, master, denied, { dataClass: 'customer' });
+      assert.ok(!JSON.stringify(result.ok ? result.master.clauses : []).includes(value), denied);
+    }
+  }
+  for (const [kind, value, says] of [['phone', '01112345679', 'رقمي الجديد 01112345679 مش رقمي القديم'], ['phone', '01112345679', 'رقمي 01112345679 مش 01212345670'], ['email', 'new@example.com', 'إيميلي الجديد new@example.com مش إيميلي القديم']] as const) {
+    const given = await applyMasterCorrection({ providers: [fakeProvider({ ops: [] })], readFile: async () => null }, master, says, { dataClass: 'customer' });
+    assert(given.ok, says); assert.equal(given.master.clauses.find(c => c.id === given.master.sections.contact[kind])?.text, value);
+  }
+  { const right = await applyMasterCorrection({ providers: [fakeProvider({ ops: [] })], readFile: async () => null }, master, 'رقمي مش ده، رقمي 01112345679', { dataClass: 'customer' });
+    assert(right.ok); assert.equal(right.master.clauses.find(c => c.id === right.master.sections.contact.phone)?.text, '01112345679'); }
   const withoutContacts = structuredClone(master);
   const removed = [withoutContacts.sections.contact.email, withoutContacts.sections.contact.phone];
   withoutContacts.sections.contact.email = null; withoutContacts.sections.contact.phone = null;

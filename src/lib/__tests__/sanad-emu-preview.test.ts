@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { buildFreePreview } from '../sanad/funnel/preview';
+import { buildFreePreview, suggestJobs } from '../sanad/funnel/preview';
 import { jobTextHash, SANAD_JOB_BRIEFS_COLLECTION } from '../sanad/cv/job-brief';
 import { previewMessageAr } from '../sanad/funnel/copy';
 import { containsContact } from '../sanad/funnel/scrub';
@@ -233,6 +233,10 @@ async function main() {
     await db.doc(`${COL.vacancies}/vacancy_2`).update({ title: 'Cost Accountant - Remote' });
     const home = await buildFreePreview({ ...deps, remoteOnly: true }, { ...profile, skills: ['excel'] });
     assert.deepEqual([home.items[0].vacancyId, home.items.map(i => !!i.remote)], ['vacancy_2', [true, false, false]], 'work from home comes first for someone who asked for it');
+    // «مدير مبيعات» in Cairo met «ملقيتش» while posts of the same field were open; another engineer's work never stands in.
+    const greaterCairo = { governorate: 'cairo', metro: 'greater_cairo' } as const;
+    assert.equal((await suggestJobs(db, 'nobody', NOW, { field: { track: 'accounting', roleId: 'acc_chief' }, place: greaterCairo })).length, 3);
+    assert.equal((await suggestJobs(db, 'nobody', NOW, { field: { track: 'engineering', roleId: 'eng_civil' }, place: greaterCairo })).length, 0);
     await clearVacancies();
 
     const description = 'ن'.repeat(12_001);

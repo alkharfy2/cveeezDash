@@ -3,7 +3,7 @@ import { erasureActive } from './erasure';
 import { gatewayErasureActive } from '../gateway/ownership';
 import { Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
-import { questionDispatchPatch } from './question-dispatch';
+import { questionDispatchPatch, resentQuestion, noticeCovers } from './question-dispatch';
 import { initialFunnelState } from './engine';
 import { SANAD_PREVIEWS_COLLECTION } from './preview-claim';
 import * as copy from './copy';
@@ -149,7 +149,19 @@ export async function commitTurn(db: Firestore, input: {
     // Dispatch can finish while the engine holds its turn lease. Preserve proof for the same question.
     for (const key of ['processingNotice', 'cardQuestion'] as const) {
       const q = doc.state[key], next = input.state[key];
-      if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)) input.state[key] = q;
+      if ((q?.sentAtMs ?? q?.firstSentAtMs) != null && next?.atMs === q!.atMs && next.inboundId === q!.inboundId && (next.index ?? 0) === (q!.index ?? 0)) input.state[key] = q;
+    }
+    // The previous copy of the same notice went out while this turn was asking it again: its delivery still counts.
+    const notice = doc.state.processingNotice, again = input.state.processingNotice, delivered = notice?.firstSentAtMs ?? notice?.sentAtMs;
+    if (delivered != null && again && !input.rotateSubject && noticeCovers(notice!.version, again.version)
+      && again.sentAtMs == null && delivered >= (input.state.freshStartAtMs ?? 0)) {
+      input.state.processingNotice = resentQuestion(again, notice);
+    }
+    // The fields menu is one fixed text: a copy that went out during this turn answers for the one asked now.
+    const menu = input.state.jobSearch?.menu;
+    if (menu && menu.sentAtMs == null && !input.rotateSubject) {
+      const shown = doc.state.jobSearch?.menu;
+      input.state.jobSearch!.menu = shown?.atMs === menu.atMs && shown.inboundId === menu.inboundId && shown.index === menu.index ? shown : resentQuestion(menu, shown);
     }
     const q = doc.state.onboarding?.question, next = input.state.onboarding?.question;
     if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)
@@ -350,7 +362,7 @@ export async function commitTurn(db: Firestore, input: {
         const cancelled = kill?.killed || sanad.owner === 'human' && !flipped && !acknowledgement;
         tx.create(db.collection('sanad_outbox')
           .doc(`${input.summaryId ? 'summary_' : ''}${input.convId}_${turnKey}_${index}`), {
-          convId: input.convId, transport: 'gateway', session: input.gateway!.session,
+          convId: input.convId, subjectId: doc.subjectId, transport: 'gateway', session: input.gateway!.session,
           gatewayConversationId: input.gateway!.gatewayConversationId, kind: input.digestId || input.summaryId || reminder || input.digestDelayedId ? 'proactive' : 'reply',
           ...(input.digestId ? { digestId: input.digestId } : {}),
           ...(input.digestId && digest?.translationRecovery ? { translationRecovery: true } : {}),
