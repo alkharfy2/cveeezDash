@@ -3,18 +3,22 @@
 // Arabic-only internal admin tool, like Sanad's supply, simulator and gateway pages.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/ds';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { apiFetch } from '@/lib/api-client';
 import { SANAD_TRACK_IDS, SANAD_TRACK_LABEL_AR, SANAD_TRACK_PLAN_PREFIX, type SanadTrack } from '@/lib/sanad/tracks';
+import type { PaymentMethod, PaymentMethodId } from '@/lib/sanad/plans/types';
 
 type Track = SanadTrack;
 interface Plan { id: string; track: Track; labelAr: string; priceEgp: number | null; durationDays: number; returning: boolean; active: boolean;
   trial?: { jobs: number; maxExtensions: number } }
 interface Config {
   paymentInstructionsAr: string;
+  /** Missing = not known here: a save without the key keeps the stored methods, a save with [] deletes them. */
+  paymentMethods?: PaymentMethod[];
   freePreview: { maxExtractionAttempts: number; maxReplacementUploads: number; llmMonthlyMicroUsd: number; jsearchMonthlyRequests: number };
   version: 1; plans: Plan[]; seats: Record<Track, number | null>;
   guarantee: { target: Record<Track, number>; extendStepDays: number; guarantee2ApprovedSends: number };
@@ -40,6 +44,16 @@ const GUARANTEE_UNIT = (t: Track) => t === 'engineering' ? 'تقديمات با�
 const STATUS: Record<SubscriptionRow['status'], string> = { active: 'نشط', expired: 'خلص', ended: 'اتلغى' };
 const PENDING: Record<string, string> = { needs_review: 'محتاج مراجعة المسؤول – سجل البيع محفوظ؛ متسجّلش دفع جديد', awaiting_approval: 'مستني موافقة الأدمن', reserved: 'محجوز – لسه البيع', sale_recorded: 'البيع اتسجل', subscribed: 'مستني رسالة سند', abandoned: 'الطلب اترفض أو اتلغى' };
 const PAYMENT: Record<string, string> = { vodafone_cash: 'فودافون كاش', e_wallet: 'محفظة إلكترونية', kashier: 'كاشير', other: 'طريقة تانية' };
+/** What «إضافة طريقة» starts from. The bracket stands for the owner's account; a save is refused while it is there (`noAccount`). */
+const METHOD: Record<PaymentMethodId, { labelAr: string; textAr: string }> = {
+  vodafone_cash: { labelAr: 'فودافون كاش', textAr: 'حوّل {amount} على رقم فودافون كاش ده 👇\n[اكتب الرقم هنا]' },
+  instapay: { labelAr: 'إنستاباي', textAr: 'حوّل {amount} على إنستاباي 👇\n[اكتب عنوان إنستاباي أو اللينك هنا]' },
+  card: { labelAr: 'فيزا أو ماستركارد', textAr: 'ادفع {amount} بالكارت من اللينك ده 👇\n[اكتب لينك الدفع هنا]' },
+  bank: { labelAr: 'تحويل بنكي', textAr: 'حوّل {amount} على الحساب البنكي ده 👇\n[اكتب اسم البنك ورقم الحساب واسم صاحبه هنا]' },
+};
+const METHOD_IDS = Object.keys(METHOD) as PaymentMethodId[];
+/** The skeleton as it came, or a text with no number, address or link in it: the customer would have nowhere to pay. */
+const noAccount = (text: string) => text.includes('[اكتب') || !/[\d٠-٩@/]/.test(text);
 const ERRORS: Record<string, string> = {
   self_approval: 'مينفعش توافق على طلبك بنفسك؛ لازم أدمن تاني.', already_approved: 'الطلب ده اتوافق عليه خلاص.',
   subscription_changed: 'حالة الاشتراك اتغيّرت. ارفض الطلب ده واطلب من المشرف يعمل طلب جديد.',
@@ -62,6 +76,40 @@ function NumberField({ label, value, onChange, placeholder }: { label: string; v
       placeholder={placeholder} onChange={e => onChange(numberOrNull(e.target.value))} /></label>;
 }
 
+/** The order of the list is the number the customer sends. */
+function PaymentMethodsEditor({ methods, onChange }: { methods: PaymentMethod[] | undefined; onChange(next: PaymentMethod[]): void }) {
+  const list = methods ?? [], unused = METHOD_IDS.filter(id => !list.some(m => m.id === id));
+  const patch = (index: number, change: Partial<PaymentMethod>) => onChange(list.map((m, i) => i === index ? { ...m, ...change } : m));
+  const move = (from: number, to: number) => { const next = [...list]; next.splice(to, 0, ...next.splice(from, 1)); onChange(next); };
+  return <section aria-labelledby="payment-methods" className="space-y-3 border-t pt-4">
+    <div className="space-y-1">
+      <h3 id="payment-methods" className="text-sm font-medium">طرق الدفع</h3>
+      <p className="text-xs text-muted-foreground">العميل بيختار رقم الطريقة، وبيوصله نصّها هي بس. <bdi dir="ltr">{'{amount}'}</bdi> بيتبدّل بالسعر لوحده، وطلب صورة التحويل بيتضاف لوحده.</p>
+      {!methods && <p className="text-xs text-destructive">لو فيه طرق محفوظة فهي مش ظاهرة هنا، وهتفضل زي ما هي طول ما ماضفتش طريقة.</p>}
+    </div>
+    {list.length > 0 && <ol className="space-y-3">{list.map((m, i) => {
+      const name = m.labelAr.trim() || METHOD[m.id].labelAr;
+      return <li key={m.id} className="grid min-w-0 gap-3 rounded-md border p-3 md:grid-cols-[15rem_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-2">
+          <label className="block space-y-1"><span className="text-xs text-muted-foreground">رقم {i + 1} في القايمة – الاسم</span>
+            <input className={field} maxLength={40} value={m.labelAr} onChange={e => patch(i, { labelAr: e.target.value })} /></label>
+          <div className="flex gap-2">
+            <Button size="icon" variant="outline" aria-label={`طلّع «${name}» لفوق`} disabled={i === 0} onClick={() => move(i, i - 1)}><ArrowUp /></Button>
+            <Button size="icon" variant="outline" aria-label={`نزّل «${name}» لتحت`} disabled={i === list.length - 1} onClick={() => move(i, i + 1)}><ArrowDown /></Button>
+            <Button size="icon" variant="outline" aria-label={`امسح «${name}»`} onClick={() => onChange(list.filter((_, n) => n !== i))}><Trash2 /></Button>
+          </div>
+        </div>
+        <label className="block min-w-0 space-y-1"><span className="text-xs text-muted-foreground">النص اللي بيوصل العميل لما يختارها</span>
+          <textarea className={`${field} min-h-[6rem] [field-sizing:content]`} rows={4} maxLength={600} value={m.textAr} onChange={e => patch(i, { textAr: e.target.value })} /></label>
+      </li>;
+    })}</ol>}
+    {unused.length > 0 && <div role="group" aria-label="إضافة طريقة دفع" className="flex flex-wrap items-center gap-2">
+      <span className="text-sm">إضافة طريقة:</span>
+      {unused.map(id => <Button key={id} size="sm" variant="outline" onClick={() => onChange([...list, { id, ...METHOD[id] }])}>{METHOD[id].labelAr}</Button>)}
+    </div>}
+  </section>;
+}
+
 export default function SanadPlansPage() {
   const [data, setData] = useState<Snapshot | null>(null), [draft, setDraft] = useState<Config | null>(null);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
@@ -74,6 +122,8 @@ export default function SanadPlansPage() {
     const response = await apiFetch('/api/sanad/plans', { cache: 'no-store' });
     const body = await response.json();
     if (!response.ok) throw new Error(body.error);
+    // An unreadable stored config arrives as the defaults: their empty list is not the owner's, and saving it would delete the stored accounts.
+    if (body.invalidConfig) delete body.config.paymentMethods;
     if (alive.current) { setData(body); setDraft(structuredClone(body.config)); }
   }, []);
   useEffect(() => {
@@ -121,6 +171,7 @@ export default function SanadPlansPage() {
       ...Object.values(draft.freePreview).map(v => bad(v, false) ? 'حدود المعاينة لازم تكون أرقام صحيحة' : ''),
       bad(draft.guarantee.extendStepDays, false) ? 'أيام المدّ لازم تكون رقم صحيح' : '',
       bad(draft.guarantee.guarantee2ApprovedSends, false) ? 'رقم ضمان 2 لازم يكون رقم صحيح' : '',
+      ...(draft.paymentMethods ?? []).map(m => noAccount(m.textAr) ? `نص طريقة الدفع «${m.labelAr.trim() || METHOD[m.id].labelAr}» لسه من غير رقم حساب أو لينك؛ اكتبه مكان الكلام اللي بين القوسين` : ''),
     ].filter(Boolean);
     if (local.length) { setSaveErrors(local); return; }
     if (await post({ action: 'save', config: draft })) { await load(); setSaved(true); }
@@ -181,12 +232,15 @@ export default function SanadPlansPage() {
             <Button size="sm" variant="outline" onClick={() => addPlan(newTrack)}>إضافة باقة {TRACK[newTrack]}</Button>
           </div>
           <p className="text-xs text-muted-foreground">السعر بيتسجّل وقت التفعيل؛ تغييره مش بيغيّر اشتراكات اتفعّلت قبل كده. الباقة مبتتمسحش — وقّفها بدل كده.</p>
-          <label className="block space-y-1">
-            <span className="text-sm">تعليمات الدفع</span>
+          {/* Unknown here and nothing added: still unknown, not «delete them all». */}
+          <PaymentMethodsEditor methods={draft.paymentMethods} onChange={next =>
+            setDraft(d => d && { ...d, paymentMethods: next.length || data.config.paymentMethods ? next : undefined })} />
+          <label className="block space-y-1 border-t pt-4">
+            <span className="text-sm">تعليمات الدفع (احتياطي)</span>
             <textarea className={field} rows={5} maxLength={2000} value={draft.paymentInstructionsAr}
               onChange={e => setDraft(d => d && { ...d, paymentInstructionsAr: e.target.value })} />
           </label>
-          <p className="text-xs text-muted-foreground">سند هيبعت التعليمات مع سعر باقات تخصص العميل ويطلب صورة التحويل. لو الحقل فاضي أو السعر مش متحدد، هيحوّل للفريق. تأكيد الدفع وتفعيل الاشتراك مسؤولية الفريق.</p>
+          <p className="text-xs text-muted-foreground">النص ده بيتبعت بس لو مفيش طرق دفع فوق: سند بيبعته كله مع سعر باقات تخصص العميل ويطلب صورة التحويل. لو الاتنين فاضيين أو السعر مش متحدد، هيحوّل للفريق. تأكيد الدفع وتفعيل الاشتراك مسؤولية الفريق.</p>
         </CardContent>
       </Card>
       <div className="grid min-w-0 gap-5 md:grid-cols-2">
