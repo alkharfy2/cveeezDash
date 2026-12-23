@@ -1,11 +1,14 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useUser, useDoc, useFirestore } from '@/firebase';
 import { doc, DocumentReference } from 'firebase/firestore';
 import type { User } from '@/lib/types';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { isFirestoreCacheLost, reloadForLostCache } from '@/firebase/firestore/cache-lost';
 import { TodayDashboard } from '@/components/dashboard/today-dashboard';
 import { DailyCheckinWidget } from '@/components/dashboard/daily-checkin-widget';
 import { canOpen } from '@/lib/access/routes';
@@ -59,6 +62,7 @@ function DashboardSkeleton() {
 export default function DashboardPage() {
   const { user, loading: userLoading } = useUser();
   const firestore = useFirestore();
+  const { t } = useLanguage();
 
   // Keyed on the uid, not the user object: the profile snapshot replaces that object right after
   // the cached one, which re-subscribed this doc, flashed the skeleton and remounted every
@@ -69,7 +73,22 @@ export default function DashboardPage() {
     return doc(firestore, 'users', uid) as DocumentReference<User>;
   }, [firestore, uid]);
 
-  const { data: userProfile, loading: profileLoading } = useDoc<User>(userProfileRef);
+  const { data: userProfile, loading: profileLoading, error: profileError } = useDoc<User>(userProfileRef);
+
+  const cacheLost = !userProfile && isFirestoreCacheLost(profileError);
+  useEffect(() => {
+    if (cacheLost) reloadForLostCache();
+  }, [cacheLost]);
+
+  // A failed profile read never recovers by itself: say so instead of an endless skeleton.
+  if (!userLoading && !profileLoading && !userProfile && profileError) {
+    return (
+      <div role="alert" className="flex min-h-[50vh] flex-col items-center justify-center gap-4 text-center">
+        <p className="text-lg">{t('error.generic')}</p>
+        <Button onClick={() => window.location.reload()}>{t('common.retry')}</Button>
+      </div>
+    );
+  }
 
   if (userLoading || profileLoading || !userProfile) {
     return <DashboardSkeleton />;

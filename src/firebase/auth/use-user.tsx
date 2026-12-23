@@ -6,6 +6,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { meterSnapshot } from '@/lib/read-meter-client';
 import { Capacitor } from '@capacitor/core';
 import { useAuth, useFirestore } from '../provider';
+import { isFirestoreCacheLost, reloadForLostCache } from '../firestore/cache-lost';
 import type { User } from '@/lib/types';
 
 interface UseUserResponse {
@@ -154,6 +155,10 @@ export function useUser(): UseUserResponse {
         } else {
           console.error('Error fetching user data from Firestore:', error);
         }
+
+        // Fresh login over a deleted Firestore cache: no profile is known and none can load in this
+        // page any more, so the dashboard would sit on its skeleton with an empty menu. Reload once.
+        if (isFirestoreCacheLost(error) && !readCachedUser()) reloadForLostCache();
 
         // NEVER downgrade the role here.
         //

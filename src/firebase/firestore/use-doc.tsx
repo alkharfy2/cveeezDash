@@ -9,6 +9,7 @@ import {
   DocumentSnapshot,
 } from 'firebase/firestore';
 import { collectionLabel, meterSnapshot } from '@/lib/read-meter-client';
+import { isFirestoreCacheLost } from './cache-lost';
 
 interface UseDocResponse<T> {
   data: T | null;
@@ -52,6 +53,8 @@ export function useDoc<T>(ref: DocumentReference | null): UseDocResponse<T> {
         if (err.code === 'unavailable') {
           console.warn('Firestore offline, using cached data');
           setIsOffline(true);
+          // Not a lost connection: this listener is dead for good, so the page has to know.
+          if (isFirestoreCacheLost(err)) setError(err);
         } else {
           console.error("Error fetching document:", err);
           setError(err);

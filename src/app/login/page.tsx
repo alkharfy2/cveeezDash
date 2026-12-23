@@ -9,10 +9,11 @@ import { Lock, Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React from "react";
-import { getAuth, signInWithEmailAndPassword, setPersistence, indexedDBLocalPersistence, browserLocalPersistence, onAuthStateChanged, signOut } from "firebase/auth";
+import { getAuth, signInWithEmailAndPassword, setPersistence, onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { Capacitor } from "@capacitor/core";
 import { useFirebaseApp, useFirestore } from "@/firebase";
+import { authPersistenceOrder } from "@/firebase/auth/persistence";
 
 export default function LoginPage() {
   const app = useFirebaseApp();
@@ -42,10 +43,11 @@ export default function LoginPage() {
     signingInRef.current = true;
     try {
       // JS SDK FIRST — this is what useUser/Firestore depends on. MUST succeed before navigating.
+      const [persistence, fallback] = authPersistenceOrder();
       try {
-        await setPersistence(auth, indexedDBLocalPersistence);
+        await setPersistence(auth, persistence);
       } catch {
-        await setPersistence(auth, browserLocalPersistence).catch(() => {});
+        await setPersistence(auth, fallback).catch(() => {});
       }
       const cred = await signInWithEmailAndPassword(auth, email, password);
 

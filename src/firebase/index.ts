@@ -1,5 +1,5 @@
 import { initializeApp, getApp, getApps, type FirebaseOptions } from 'firebase/app';
-import { initializeAuth, getAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, type Auth } from 'firebase/auth';
+import { initializeAuth, getAuth, type Auth } from 'firebase/auth';
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { FirebaseProvider, useFirebaseApp, useFirestore, useAuth, useStorage } from './provider';
@@ -7,6 +7,7 @@ import { useCollection } from './firestore/use-collection';
 import { useDoc } from './firestore/use-doc';
 import { FirebaseClientProvider } from './client-provider';
 import { useUser } from './auth/use-user';
+import { authPersistenceOrder } from './auth/persistence';
 
 const firebaseConfig: FirebaseOptions = {
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
@@ -23,16 +24,12 @@ function initializeFirebase() {
   const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
   // Initialize auth with persistence priority list — synchronous, no race conditions
-  // The first available persistence is used: IndexedDB (most reliable in Capacitor) → localStorage → session
+  // The first available persistence is used; the order (and why it differs on native) is in auth/persistence.ts
   let auth: Auth;
   if (typeof window !== 'undefined') {
     try {
       auth = initializeAuth(app, {
-        persistence: [
-          indexedDBLocalPersistence,
-          browserLocalPersistence,
-          browserSessionPersistence,
-        ],
+        persistence: authPersistenceOrder(),
       });
     } catch {
       // Already initialized (e.g. hot reload) — return existing
