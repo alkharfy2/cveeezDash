@@ -8,6 +8,10 @@ export interface SanadPlan {
    * list, and it promises `jobs` listed jobs or up to `maxExtensions` free extensions. */
   trial?: { jobs: number; maxExtensions: number };
 }
+export const PAYMENT_METHOD_IDS = ['vodafone_cash', 'instapay', 'card', 'bank'] as const;
+export type PaymentMethodId = (typeof PAYMENT_METHOD_IDS)[number];
+/** One way to pay (#140). `labelAr` is a line of the numbered list; `textAr` goes out alone once they pick it, with `{amount}` replaced by the price of what they chose. */
+export interface PaymentMethod { id: PaymentMethodId; labelAr: string; textAr: string }
 export interface FreePreviewLimits {
   maxExtractionAttempts: number; maxReplacementUploads: number;
   llmMonthlyMicroUsd: number; jsearchMonthlyRequests: number;
@@ -17,7 +21,9 @@ export const DEFAULT_FREE_PREVIEW_LIMITS: FreePreviewLimits = {
   llmMonthlyMicroUsd: 10_000_000, jsearchMonthlyRequests: 60,
 };
 export interface SanadPlansConfig {
+  /** One text with every account, sent when `paymentMethods` is empty. */
   paymentInstructionsAr: string;
+  paymentMethods: PaymentMethod[];
   freePreview: FreePreviewLimits;
   version: 1; plans: SanadPlan[]; seats: Record<SanadTrack, number | null>;
   guarantee: { target: Record<SanadTrack, number>; extendStepDays: number; guarantee2ApprovedSends: number;
@@ -44,6 +50,7 @@ const NEW_TRACK_PLANS: SanadPlan[] = ([
 export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
   version: 1,
   paymentInstructionsAr: '',
+  paymentMethods: [],
   freePreview: { ...DEFAULT_FREE_PREVIEW_LIMITS },
   plans: [
     { id: 'sanad_eng_30d', track: 'engineering', labelAr: 'سند مهندسين – 30 يوم', priceEgp: 990, durationDays: 30, returning: false, active: true },

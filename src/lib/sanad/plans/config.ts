@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { sanadLog } from '../redact';
-import { DEFAULT_SANAD_PLANS, DEFAULT_FREE_PREVIEW_LIMITS, type SanadPlansConfig, type SanadTrack } from './types';
+import { DEFAULT_SANAD_PLANS, DEFAULT_FREE_PREVIEW_LIMITS, PAYMENT_METHOD_IDS, type PaymentMethod, type SanadPlansConfig, type SanadTrack } from './types';
 import { isSanadTrack, SANAD_TRACK_IDS } from '../tracks';
 export { DEFAULT_SANAD_PLANS } from './types';
 
@@ -14,6 +14,9 @@ const tracks = <T extends z.ZodTypeAny>(value: T, fallback: Record<SanadTrack, z
 const schema = z.object({
   version: z.literal(1),
   paymentInstructionsAr: z.string().trim().max(2000).default(''),
+  paymentMethods: z.array(z.object({ id: z.enum(PAYMENT_METHOD_IDS), labelAr: z.string().trim().min(1).max(40),
+    textAr: z.string().trim().min(10).max(600).refine(text => text.includes('{amount}'), 'the text must contain {amount}') }))
+    .max(PAYMENT_METHOD_IDS.length).refine(methods => new Set(methods.map(m => m.id)).size === methods.length, 'duplicate payment methods').default([]),
   freePreview: z.object({
     maxExtractionAttempts: integer(1, 20).default(DEFAULT_FREE_PREVIEW_LIMITS.maxExtractionAttempts),
     maxReplacementUploads: integer(0, 20).default(DEFAULT_FREE_PREVIEW_LIMITS.maxReplacementUploads),
@@ -101,6 +104,11 @@ export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: 
   return db.runTransaction(async tx => {
     const snap = await tx.get(db.doc('sanad_config/plans'));
     const raw = snap.exists ? snap.data()! : null;
+    // A dashboard tab opened before the payment methods existed sends none: that is no order to delete them.
+    if (raw?.paymentMethods && !(input && typeof input === 'object' && 'paymentMethods' in input)) {
+      const kept = schema.shape.paymentMethods.safeParse(raw.paymentMethods);
+      if (kept.success) after.paymentMethods = kept.data;
+    }
     const previous = raw === null ? { ok: true as const, config: DEFAULT_SANAD_PLANS } : parseSanadPlansConfig(raw);
     // Preserve recoverable plan identities even while repairing another corrupt field.
     const plans = previous.ok ? previous.config.plans : (Array.isArray(raw?.plans) ? raw.plans : [])
@@ -168,4 +176,10 @@ export function paymentInstructionsTextAr(config: SanadPlansConfig, track: Sanad
   if (!track || !config.paymentInstructionsAr.trim()) return null;
   const price = priceTextAr(config, track, subscribedBefore);
   return price ? `${headline ?? price}\n\nطريقة الدفع 👇\n${config.paymentInstructionsAr.trim()}\n\nبعد التحويل ابعت صورة الإيصال هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.` : null;
+}
+/** The ways to pay as a numbered list, and the price list for a customer with no offer of their own. Null: no methods, or no price for this track. */
+export function paymentMethodsFor(config: SanadPlansConfig, track: SanadTrack | null, subscribedBefore = false): { methods: PaymentMethod[]; priceAr: string } | null {
+  if (!track || !config.paymentMethods.length) return null;
+  const priceAr = priceTextAr(config, track, subscribedBefore);
+  return priceAr ? { methods: config.paymentMethods, priceAr } : null;
 }

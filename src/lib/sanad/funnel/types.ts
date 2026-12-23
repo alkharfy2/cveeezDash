@@ -13,7 +13,7 @@
  *  • Customer data reaches only budgeted, non-training providers (S6). Only extraction of built-in
  *    synthetic CV fixtures uses the `public` data class; corrections always use `customer`.
  */
-import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
+import { DEFAULT_FREE_PREVIEW_LIMITS, type PaymentMethod } from '../plans/types';
 import type { OfferTerms } from '../plans/config';
 import type { BudgetPool } from '../budget/ledger';
 import type { DutyChoice, MasterCv, UnappliedEdit } from '../cv/types';
@@ -617,6 +617,8 @@ export interface FunnelServices {
   offerTerms?(track: SanadTrack | null): Promise<OfferTerms | null>;
   /** Track prices (or `headline`, what they chose) + owner instructions + receipt request, or null for the legacy staff flow. */
   paymentInstructionsAr?(track: SanadTrack | null, subscribedBefore?: boolean, headline?: string | null): Promise<string | null>;
+  /** The ways to pay, one account each (#140), or null when the owner set none: then `paymentInstructionsAr` answers. */
+  paymentMethods?(track: SanadTrack | null, subscribedBefore?: boolean): Promise<{ methods: PaymentMethod[]; priceAr: string } | null>;
   /** Is a moderator on shift now (decides the handoff line, E3)? */
   moderatorActive(): Promise<boolean>;
   /** Opaque, stable id for the match profile (no '|'). */

@@ -4,6 +4,7 @@ import { SANAD_TRACK_LABEL_AR } from '../tracks';
 import type { AddGuideSection, EarlyQuestion } from './grammar';
 import type { DutyChoice, UnappliedEdit } from '../cv/types';
 import type { OfferTerms } from '../plans/config';
+import type { PaymentMethod } from '../plans/types';
 import type { DigestItem, DigestReply, Summary, SummaryKit, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG, nextCairoYmd } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
@@ -298,6 +299,24 @@ export function paymentHeadlineAr(offer: OfferTerms, plan: 'trial' | 'month' | n
   if (plan === 'trial' || !offer.month) return `تمام 👌 ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه، وبيبدأ من أول قايمة وظايف توصلك.${guarantee ? `\n${guarantee}.` : ''}`;
   return `تمام 👌 حوّل مبلغ المدة اللي تناسبك:\n${optionsAr(offer, false)}`;
 }
+const PICK_METHOD = 'ابعت الرقم وهبعتلك البيانات.';
+/** #140 (campaign 2026-12-23): of 24 who got every account in one long message, 14 went silent. The owner's shorter version: how, then one account. */
+export function paymentMenuAr(offer: OfferTerms | null, plan: 'trial' | 'month' | null, priceAr: string, methods: readonly PaymentMethod[]): string {
+  const headline = !offer ? priceAr
+    : plan === 'month' && offer.month ? `تمام 👌 ${offer.month.durationAr} كامل بـ${offer.month.priceEgp} جنيه.`
+    : plan === 'trial' || !offer.month ? `تمام 👌 ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه.`
+    : `تمام 👌 المدة اللي تناسبك:\n${optionsAr(offer, false)}`;
+  return `${headline}\n\nتحب تدفع بإيه؟\n${methods.map((method, i) => `${i + 1}️⃣ ${method.labelAr}`).join('\n')}\n\n${PICK_METHOD}`;
+}
+export const isPaymentMenu = (text: string): boolean => text.endsWith(PICK_METHOD);
+/** The sum they send. Nothing chosen yet: both, each with its duration. */
+export const paymentAmountAr = (offer: OfferTerms | null, plan: 'trial' | 'month' | null): string => !offer ? 'مبلغ الاشتراك'
+  : plan === 'month' && offer.month ? `${offer.month.priceEgp} جنيه`
+  : plan === 'trial' || !offer.month ? `${offer.trial.priceEgp} جنيه`
+  : `${offer.trial.priceEgp} جنيه (${offer.trial.durationAr}) أو ${offer.month.priceEgp} جنيه (${offer.month.durationAr})`;
+/** One account, and what to do after paying. */
+export const paymentDetailsAr = (method: PaymentMethod, amountAr: string): string =>
+  `${method.textAr.split('{amount}').join(amountAr)}\n\nبعدها ابعت صورة ${method.id === 'card' ? 'تأكيد الدفع' : 'التحويل'} هنا، والفريق يراجعها ويفعّل اشتراكك.`;
 /** What the model may say about the prices (sales-answer.ts). */
 export const offerFactsAr = (offer: OfferTerms): string[] => [
   `أول اشتراك: ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه${offer.month ? `، أو ${offer.month.durationAr}${offer.month.durationAr === 'شهر' ? ' (30 يوم)' : ''} بـ${offer.month.priceEgp} جنيه` : ''}.`,
