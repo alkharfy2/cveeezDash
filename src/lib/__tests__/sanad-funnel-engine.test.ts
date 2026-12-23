@@ -1463,6 +1463,14 @@ async function main(): Promise<void> {
       assert.equal(text(await run(state('job_search'), inbound('خصوصية'), f)), copy.PRIVACY_DETAILS + '\n\n' + copy.ASK_JOB_SEARCH);
       const teacher = await run({ ...state('job_search'), jobSearch: null }, inbound('مدرس خصوصي'), f); assert.ok(!text(teacher).includes(copy.PRIVACY_DETAILS));
     }
+    { // Codex review 9. «عايز تمسحوا بياناتي» is confirmed; a yes with more under it is no consent; and it is heard after «وقف» too.
+      const asked = await run(notice.state, inbound('عايز تمسحوا بياناتي'), f); assert.equal(text(asked), copy.CONFIRM_ERASURE); assert.equal(asked.state.stage, 'confirming_control');
+      const mixed = await run(asked.state, inbound('1\nدلوقتي'), f); assert.equal(text(mixed), copy.CONTROL_REPLY_CLARIFY); assert.equal(mixed.state.consent, null); assert.equal(mixed.consents.length, 0);
+      assert.equal((await run(mixed.state, inbound('امسح بياناتي'), f)).state.stage, 'erased');
+      const stopped = await run(notice.state, inbound('وقف'), f), heard = await run(stopped.state, inbound('عايز تمسحوا بياناتي'), f);
+      assert.equal(text(heard), copy.CONTROL_REPLY_CLARIFY); assert.equal(heard.state.stage, 'stopped');
+      assert.equal((await run(heard.state, inbound('امسح بياناتي'), f)).state.stage, 'erased');
+    }
     const old = state('consent'); old.consent = null;
     assert.equal((await run(old, inbound('موافق'), f)).consents[0].version, 'consent-v2');
     const priceService = fake({ price: '٣٠٠ جنيه' });

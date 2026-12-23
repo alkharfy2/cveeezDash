@@ -201,7 +201,8 @@ export const pitchAr = (offer: OfferTerms | null): string => offer ? [
   'كل ده كان مجانًا 👆 لو عايزني أكمّل معاك كل يوم:',
   '✅ أجهّزلك CV احترافي من خبرتك، وتراجعه بنفسك',
   '✅ أدوّرلك كل يوم عمل وأبعتلك المناسب ليك',
-  '✅ أظبط الـCV على كل وظيفة تختارها، ومعاه طريقة التقديم',
+  // The ad they came from says «سند بيقدّملك» (Dec 2026): the offer says it too, with both ways it happens.
+  '✅ أظبط الـCV على كل وظيفة تختارها، وأقدّم من إيميلك بإذنك أو أبعتلك لينك التقديم',
   '', optionsAr(offer, true), '', PAID_FOR,
   offer.month ? 'تختار 1 ولا 2؟ ولو في بالك أي سؤال، اكتبه وهجاوبك.' : `${START_PROMPT} ولو في بالك أي سؤال، اكتبه وهجاوبك.`,
 ].join('\n') : PITCH;

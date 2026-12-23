@@ -206,7 +206,7 @@ async function main(): Promise<void> {
   assert.equal(controlMention('امسح بياناتي'), null);
   // The privacy details name the two ways out without quoting a command, so they are understood in the customer's own words, and confirmed.
   for (const [said, kind] of [['عايز تمسحوا بياناتي', 'erasure'], ['ممكن تمسحوا كل بياناتي', 'erasure'], ['عايز اوقف الرسايل', 'stop'], ['ممكن توقفوا الرسايل دي', 'stop'],
-    ['متمسحوش بياناتي', null], ['مش عايز توقفوا الرسايل', null], ['بشتغل في مسح بيانات العملاء', null], ['اتوقفت عن الشغل من سنة', null]] as const) assert.equal(controlMention(said), kind, said);
+    ['عايز تمسحوا بياناتي من عندكم نهائي عشان خلاص لقيت شغل ومش محتاج الخدمة ومش حابب بياناتي تفضل عندكم', 'erasure'], ['متمسحوش بياناتي', null], ['مش عايز توقفوا الرسايل', null], ['بشتغل في مسح بيانات العملاء', null], ['اتوقفت عن الشغل من سنة', null]] as const) assert.equal(controlMention(said), kind, said);
   assert.equal(controlMention('delete my data '.padEnd(79, 'x')), 'erasure');
   assert.equal(controlMention('delete my data '.padEnd(80, 'x')), 'erasure');
   assert.equal(controlMention('x'.repeat(100) + ' nonstop mydata'), null);

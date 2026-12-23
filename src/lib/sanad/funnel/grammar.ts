@@ -344,7 +344,8 @@ const asksControl = (text: string): 'erasure' | 'stop' | null => {
 };
 export function controlMention(text: string): 'erasure' | 'stop' | null {
   if (phrase(text, erasure) && !isErasureRequest(text)) return 'erasure';
-  if (text.trim().length < CONTROL_LONG_MESSAGE_CHARS) return isErasureRequest(text) || isStopRequest(text) ? null : asksControl(text);
+  const asked = isErasureRequest(text) || isStopRequest(text) ? null : asksControl(text);
+  if (asked === 'erasure' || text.trim().length < CONTROL_LONG_MESSAGE_CHARS) return asked;
   return [text, normalizeText(text), text.replace(/ـ/g, '')].some(hasOptOutMention)
     || phrase(text, sanadStopWords) ? 'stop' : null;
 }

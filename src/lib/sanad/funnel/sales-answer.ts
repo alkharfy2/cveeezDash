@@ -179,10 +179,12 @@ function misprices(sentence: string, facts: readonly string[]): boolean {
   if (tokens.some((token, at) => /^[وف]?ب\d+$/u.test(token) && !UNIT.test(tokens[at + 1] ?? '') && ![...week, ...month].includes(/\d+/u.exec(token)![0]))) return true;
   // A comma ends what a duration says: «الشهر كتير عليك، التجربة بـ250».
   let rest = ` ${sentence.replace(/[،,؛;:]/gu, ' ، ').split(/[^\p{L}\p{N}،]+/u).filter(Boolean).join(' ')} `.replace(new RegExp(String.raw` (?:مش|مفيش|ولا) (?:كل |في )?(?:${WEEK}|${MONTH})(?= )`, 'gu'), ' ');
+  // Nothing on sale lasts two months, two weeks or months: beside a price they are always another offer.
+  if ([...week, ...month].some(price => new RegExp(String.raw`(?<!\d)${price}(?!\d)`, 'u').test(rest)) && / \S{0,3}(?:شهرين|شهور|اشهر|اسبوعين|اسابيع) /u.test(rest)) return true;
   const between = String.raw`(?: (?!ل?كل |${WEEK} |${MONTH} |${OTHER} )[^\s\d]+){0,3}`;
   for (const [prices, own, others] of [[week, WEEK, `(?:${MONTH}|${OTHER})`], [month, MONTH, `(?:${WEEK}|${OTHER})`]] as const) for (const price of prices) {
     // «التجربة بـ250 جنيه لمدة أسبوعين»: the right pair and then another length for the same money.
-    if (new RegExp(String.raw` \p{L}{0,4}${price}(?: جنيه)?(?: (?:بس|فقط|كامله|كلها))?(?: (?:لمده|في|خلال|طول|كل|عن|علي|مدار|تغطي|بتغطي))+ ${others}(?! \p{L}{0,4}\d)`, 'u').test(rest)) return true;
+    if (new RegExp(String.raw` \p{L}{0,4}${price}(?: جنيه)?(?: (?:بس|فقط|كامله|كلها))?(?: (?:لمده|في|خلال|طول|كل|عن|علي|مدار|يعني|\S{0,4}(?:ستمر|مدتها|مدته|غطي|كفي)\S*))+ ${others}(?! \p{L}{0,4}\d)`, 'u').test(rest)) return true;
     rest = rest.replace(new RegExp(String.raw` ${own}${between} \p{L}{0,4}${price}(?: جنيه)?(?= )`, 'gu'), ' ')
       .replace(new RegExp(String.raw` \p{L}{0,4}${price}(?: جنيه)?${between} ${own}(?= )`, 'gu'), ' ');
   }

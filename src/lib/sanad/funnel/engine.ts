@@ -1465,6 +1465,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       go('stopped'); s.stoppedAtMs = now; s.awaiting = null; s.pendingControl = null; s.jobSearch = null; s.cvDraft = null; s.heldInbound = null; s.outageRetry = null; event('stopped'); return true;
     }
     const mention = grammar.controlMention(text);
+    // Stopped stays stopped; the exact words erase from there too.
+    if (mention === 'erasure' && s.stage === 'stopped' && s.owner === 'sanad') { reply(copy.CONTROL_REPLY_CLARIFY); return true; }
     if (mention && s.stage !== 'stopped' && s.stage !== 'erased' && s.owner === 'sanad') {
       s.pendingControl = { kind: mention, inboundId: m.id, atMs: now, resumeStage: s.stage };
       go('confirming_control');
@@ -1808,6 +1810,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       } else reply(copy.CONTROL_REPLY_CLARIFY);
       // An unbound yes must not become a purchase or numbered-list selection after resuming.
       return finish();
+    }
+    // «1» and more under it, joined into one turn: a yes to the control question, never to the consent or the offer underneath.
+    if (awaitingControl && s.owner === 'sanad' && m.kind === 'text' && grammar.leadingYes(m.text) && !grammar.isStopRequest(m.text) && !grammar.isErasureRequest(m.text)) {
+      reply(copy.CONTROL_REPLY_CLARIFY); return finish();
     }
   }
   if (controlLapsed && m.kind === 'text' && (grammar.controlConfirmationReply(m.text) || grammar.yesNo(m.text) === 'yes')) {
