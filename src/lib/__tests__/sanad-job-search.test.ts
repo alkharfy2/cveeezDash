@@ -59,9 +59,9 @@ assert.deepEqual(matches('محاسب من اسكندرية'), ['wrong_city']);
 {
   const rep = ['sales_rep', 'sales_medical_rep', 'sales_real_estate'];
   for (const [said, want] of [['مش مندوب', { roleIds: rep }], ['انا عايزه حاجه في المكان مش فى الشارع', { roleIds: rep }], ['مبيعات داخليه وليست خارج مكان الشغل', { roleIds: rep }],
-    ['مش عايزه مبيعات ولا مندوب', { tracks: ['sales'], roleIds: rep }], ['بلاش سكرتاريه', { tracks: ['hr_admin'] }], ['مش عايزة كول سنتر', { tracks: ['customer_service'] }],
-    ['مش عايزة تارجت', { tracks: ['sales'], roleIds: ['cs_telesales'] }], ['انا مش عايزه حاجه خالص فيها مبيعات او مندوب مبيعات', { tracks: ['sales'] }],
-    ['أنا عاوزة حاجة لغة عربية', { english: true }], ['كول سنتر عربي مش انجليش', { english: true }], ['الانجلش ضعيف', { english: true }], ['لينك التقديم كله انجليزي', { english: true }]] as const) assert.deepEqual(ruledOut(said), want, said);
+    ['مش عايزه مبيعات ولا مندوب', { tracks: ['sales'], roleIds: [...rep, 'cs_telesales'] }], ['بلاش سكرتاريه', { tracks: ['hr_admin'] }], ['مش عايزة كول سنتر', { tracks: ['customer_service'] }],
+    ['مش عايزة تارجت', { tracks: ['sales'], roleIds: ['cs_telesales'] }], ['انا مش عايزه حاجه خالص فيها مبيعات او مندوب مبيعات', { tracks: ['sales'], roleIds: ['cs_telesales'] }],
+    ['أنا من القاهرة ومش عايز مبيعات', { tracks: ['sales'], roleIds: ['cs_telesales'] }], ['أنا عاوزة حاجة لغة عربية', { english: true }], ['كول سنتر عربي مش انجليش', { english: true }], ['الانجلش ضعيف', { english: true }], ['لينك التقديم كله انجليزي', { english: true }]] as const) assert.deepEqual(ruledOut(said), want, said);
   for (const said of ['مش لاقي شغل مبيعات', 'مش لاقي شغل مندوب', 'مش عايز غير مبيعات', 'مش مشكله مندوب', 'مش لازم مندوب', 'مش شرط خدمة عملاء', 'مش فارق معايا مندوب ولا محل', 'مش عايز شغل خارج مصر', 'مش هدفع عموله', 'مش عايز لف ودوران', 'مش عايز انام في الشارع',
     'مش عايز اسافر خارج القاهرة', 'معنديش خبرة مبيعات', 'انجليزي كويس', 'بلاش مبيعات؟', 'عايز مندوب مبيعات', 'محاسب في القاهرة']) assert.equal(ruledOut(said), null, said);
   // «لا …» turns down only what the card says; elsewhere it corrects a choice.

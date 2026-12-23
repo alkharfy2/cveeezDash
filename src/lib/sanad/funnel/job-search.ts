@@ -99,7 +99,7 @@ function fieldOf(text: string): Field | undefined {
 }
 
 // «غير التسويق والمبيعات», «مش عاوزة مبيعات», «مبيعات لا» (campaign 2026-12-22: they got sales and marketing jobs).
-const NEGATOR = /(^| )(?:غير|بدون|بلاش|بره|برا|بعيد عن|ماعدا|معدا|ما عدا|الا|مش(?: (?:عايز|عاوز|عايزه|عاوزه|عوزه|حابب|حابه|بحب|هينفع))?)(?: (?:في|ف|مجال|شغل|حاجه|اي|خالص|نهائي|فيها|فيه|اشتغل|اشتغلت|يكون|تكون))*((?: \S+){1,4})/gu;
+const NEGATOR = /(^| )و?(?:غير|بدون|بلاش|بره|برا|بعيد عن|ماعدا|معدا|ما عدا|الا|مش(?: (?:عايز|عاوز|عايزه|عاوزه|عوزه|حابب|حابه|بحب|هينفع))?)(?: (?:في|ف|مجال|شغل|حاجه|اي|خالص|نهائي|فيها|فيه|اشتغل|اشتغلت|يكون|تكون))*((?: \S+){1,4})/gu;
 function splitNegated(text: string): { rest: string; excluded: SanadTrack[] } {
   const excluded = new Set<SanadTrack>();
   const strip = (list: string[]): number => {
@@ -187,7 +187,8 @@ export function ruledOut(text: string, onCard: readonly SanadRoleId[] = []): Avo
   // «مش عايز مندوب مبيعات» leaves the shop and the office; «مش عايز مبيعات ولا مندوب» leaves nothing of the field.
   const tracks = searchChoices(outdoor ? said.replace(/(?:^| )(?:و|ال)*مندوب\S*(?: (?:ال)?مبيعات)?(?= |$)/gu, ' ') : text).excluded ?? [];
   if (target && !tracks.includes('sales')) tracks.push('sales');
-  const roleIds: SanadRoleId[] = [...outdoor ? OUTDOOR_ROLES : [], ...target ? ['cs_telesales' as const] : [], ...coordination.test(said) ? ['sales_coordinator' as const] : []];
+  // Selling by phone is filed under customer service; «مش عايزة مبيعات» turns it down too.
+  const roleIds: SanadRoleId[] = [...outdoor ? OUTDOOR_ROLES : [], ...target || tracks.includes('sales') ? ['cs_telesales' as const] : [], ...coordination.test(said) ? ['sales_coordinator' as const] : []];
   const english = arabicOnly(text);
   return tracks.length || roleIds.length || english ? { ...(tracks.length ? { tracks } : {}), ...(roleIds.length ? { roleIds } : {}), ...(english ? { english } : {}) } : null;
 }

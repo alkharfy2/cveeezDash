@@ -75,6 +75,13 @@ const SEND_DENIED_RETURN_MS = 10 * 60_000;
  * uncapped number Sanad picks it up again after this long, once; if it is handed off again, the usual time applies. */
 const UNTAKEN_RETURN_MS = 20 * 60_000;
 const UNTAKEN_REASONS = ['unclassified', 'extraction_failed', 'preview_failed', 'edit_rounds', 'no_track'];
+/** A CV order nobody took, and the customer wrote again: Sanad goes on with the job search, once, and the order stays open for staff
+ * (campaign Dec 22-23: six people typed «CV» as we told them and none was answered). */
+const CV_ORDER_REASONS = ['cv_request', 'no_cv', 'both', 'mixed', 'price_cv'];
+const CV_ORDER_RETURN_MS = 60 * 60_000;
+export const isCvOrder = (s: GatewaySanadField | undefined): boolean => s?.reason === 'handoff' && CV_ORDER_REASONS.includes(s.detail ?? s.handoff?.reason ?? '');
+const untakenCvOrder = (s: GatewaySanadField, nowMs: number, waitingSinceMs: number | null | undefined): boolean => isCvOrder(s) && s.autoReturnedAtMs == null
+  && BEFORE_OFFER.includes(s.stage ?? '') && waitingSinceMs != null && waitingSinceMs > s.sinceMs && nowMs - s.sinceMs >= CV_ORDER_RETURN_MS;
 const BEFORE_OFFER = ['new', 'routing', 'job_search', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing'];
 function returnAfterMs(s: GatewaySanadField, uncapped: boolean): number {
   if (!uncapped) return SYSTEM_RETURN_MS;
@@ -82,9 +89,11 @@ function returnAfterMs(s: GatewaySanadField, uncapped: boolean): number {
   return s.reason === 'handoff' && s.autoReturnedAtMs == null && UNTAKEN_REASONS.includes(s.detail ?? s.handoff?.reason ?? '')
     && BEFORE_OFFER.includes(s.stage ?? '') ? UNTAKEN_RETURN_MS : SYSTEM_RETURN_MS;
 }
-export function systemReturnDue(s: GatewaySanadField | undefined, nowMs: number, uncapped = false): boolean {
-  return !!s && s.owner === 'human' && s.protected && (s.handoffOrigin ?? handoffOrigin(s.reason, s.detail ?? s.handoff?.reason)) === 'system'
-    && nowMs - s.sinceMs >= returnAfterMs(s, uncapped) && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
+/** `waitingSinceMs`: the customer's last message, when nothing went out after it. */
+export function systemReturnDue(s: GatewaySanadField | undefined, nowMs: number, uncapped = false, waitingSinceMs?: number | null): boolean {
+  return !!s && s.owner === 'human' && s.protected
+    && ((s.handoffOrigin ?? handoffOrigin(s.reason, s.detail ?? s.handoff?.reason)) === 'system' && nowMs - s.sinceMs >= returnAfterMs(s, uncapped)
+      || uncapped && untakenCvOrder(s, nowMs, waitingSinceMs)) && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
     && !s.stopped && s.stopRequestedAtMs == null && s.stopInboundAtMs == null
     && !gatewayErasureActive(s);
 }

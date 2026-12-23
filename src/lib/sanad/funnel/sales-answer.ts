@@ -156,8 +156,10 @@ const STAFF_ONLY = wholeWords(
   String.raw`(?:[هب]?ي|[هب]ت)(?:غلي|(?:زيد|علي|رتفع) (?:\S+ )?(?:بكره|قريب|النهارده))`, String.raw`(?:ال)?(?:سعر|اسعار|تمن|عرض) (?:\S+ ){0,3}(?:(?:[هب]?ي|[هب]ت)(?:زيد|علي|رتفع|نتهي|خلص)|(?:النهارده|انهارده|دلوقتي) (?:بس|فقط))`);
 /** Papers of the company that the facts do not have; «معنديش معلومة عن السجل الضريبي» is honest. */
 const PAPERS = wholeWords(String.raw`(?:معتمد|مرخص|مسجل|تصريح|موثق)\S* (?:\S+ ){0,2}\S{0,2}(?:وزار|ضراي?ب|حكوم|الدول)\S*`, String.raw`(?:ال)?(?:سجل|بطاق|رقم|ملف)\S* (?:ال)?(?:ضريبي|تجاري)\S*`, '(?:مرخص|معتمد)ين');
-/** «لما التحويل يوصل», «بيتأكد إن المبلغ وصل»: still to happen. */
-const NOT_YET = /^(?:لما|لو|اذا|بعد|قبل|ان|انه|انها|لحد|اول)$/u;
+/** «لما التحويل يوصل», «بيتأكد إن المبلغ وصل»: still to happen. «بأكدلك إن التحويل وصل» says that it did. */
+const NOT_YET = /^(?:لما|لو|اذا|بعد|قبل|لحد|اول)$/u, CHECKING = /^(?:و|ف|ل)?(?:[هبح]?[ينت]ت?اكد|للتاكد|لتاكد|[هبح]?[ينت]راجع|[هبح]?[ينت]شوف)\S*$/u;
+const stillToHappen = (tokens: string[], at: number): boolean => NOT_YET.test(tokens[at - 1] ?? '') || tokens[at - 1] === 'ما' && NOT_YET.test(tokens[at - 2] ?? '')
+  || /^(?:ان|انه|انها)$/u.test(tokens[at - 1] ?? '') && [tokens[at - 2], tokens[at - 3]].some(token => CHECKING.test(token ?? ''));
 function claims(clause: string): boolean {
   const said = tokensOf(clause).join(' ');
   const found = (group: RegExp[], denied: (tokens: string[], at: number, end: number) => boolean) => group.some(claim => [...said.matchAll(claim)].some(({ 0: hit, index }) => {
@@ -165,7 +167,7 @@ function claims(clause: string): boolean {
     return !tokens.slice(at, end).some(token => NEGATION.test(token) || token === 'كام') && !denied(tokens, at, end);
   }));
   return found(STAFF_ONLY, (tokens, at) => deniesOutcome(tokens, at) || /(?:^| )(?:مش|مفيش|م\S+ش) (?:مطلوب(?: منك)?|[هبي]\S?نفع|لازم|ممكن|معناه\S*|[هب]يكون|فيه|عند\S*)$/u.test(tokens.slice(Math.max(0, at - 3), at).join(' '))
-      || NOT_YET.test(tokens[at - 1] ?? '') || tokens[at - 1] === 'ما' && NOT_YET.test(tokens[at - 2] ?? ''))
+      || stillToHappen(tokens, at))
     || found(PAPERS, (tokens, at, end) => tokens.slice(Math.max(0, at - 4), at).some(token => NEGATION.test(token)) || NEGATION.test(tokens[end] ?? ''));
 }
 /** «مش هتدفع غير لما تشتغل»: a promise made with a no. */

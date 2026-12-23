@@ -98,7 +98,7 @@ export const JOB_PICK = 'اختيار حلو 👌 قبل التقديم لازم
 /** A voice note during the search: it is not opened before the consent (campaign 2026-12-22: three in a row got «اكتب»). */
 export const VOICE_NEEDS_CONSENT = 'وصلني الفويس 🎙️ مش بقدر أسمعه قبل موافقتك. لو موافق، ابعت 1 وبعدها ابعت الفويس تاني.';
 /** «ابعتلك الـCV؟» */
-export const SEND_CV_HERE = 'آه، ابعت الـCV هنا PDF أو صورة 🙏';
+export const SEND_CV_HERE = 'آه، ابعت الـCV هنا PDF أو Word أو صورة 🙏';
 export const SAME_SEARCH = 'دي أقرب الفرص المتاحة دلوقتي لنفس المجال والمكان 🙏 تقدر تكتب مجال أو مدينة تانية.';
 export const SEARCH_CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك 👍 لو تحب أدوّر في مجال أو مدينة تانية اكتبها، ولو غيّرت رأيك اكتب «موافق».';
 export const SEARCH_UNAVAILABLE = 'مش قادر أراجع الوظايف دلوقتي 🙏 ابعتلي «تاني» كمان شوية وهدوّرلك.';
@@ -144,22 +144,24 @@ export const CONTROL_EXPIRED = 'سؤالي عن الإيقاف/المسح كان
 export const CONTROL_REPLY_CLARIFY = 'محتاج أتأكد من قصدك 🙏 ابعت «وقف» للإيقاف، أو «امسح بياناتي» للمسح.';
 export const CONSENT_FILE_WAITING = 'وصلني الملف ✅ هستنى موافقتك قبل ما أفتحه.\n1️⃣ موافق   2️⃣ مش موافق';
 export const CONSENT_REFUSED = 'تمام، مش هحلّل بياناتك. لو غيّرت رأيك اكتب «موافق».';
-export const ASK_CV = 'اكتبلي مجالك وخبرتك ومدينتك، مثلاً «محاسب من الجيزة، خبرة ٣ سنين وبعرف Excel».\nوممكن بدل الكتابة تبعت فويس لحد دقيقتين، أو CV بصيغة PDF لحد ٤ صفحات أو ٣ صور.';
+export const ASK_CV = 'اكتبلي مجالك وخبرتك ومدينتك، مثلاً «محاسب من الجيزة، خبرة ٣ سنين وبعرف Excel».\nوممكن بدل الكتابة تبعت فويس لحد دقيقتين، أو CV بصيغة PDF أو Word لحد ٤ صفحات أو ٣ صور.';
 /** After a search we already have the field and the city: ask only for what is missing. */
-export const ASK_EXPERIENCE = 'تمام ✅ فاضل خطوة واحدة: اكتبلي اشتغلت إيه وكام سنة، وأهم حاجة بتعرف تعملها.\nأول مرة تشتغل؟ اكتب مؤهلك وأي مهارة عندك.\nوممكن تبعت فويس لحد دقيقتين، أو CV بصيغة PDF لحد ٤ صفحات أو ٣ صور.';
+export const ASK_EXPERIENCE = 'تمام ✅ فاضل خطوة واحدة: اكتبلي اشتغلت إيه وكام سنة، وأهم حاجة بتعرف تعملها.\nأول مرة تشتغل؟ اكتب مؤهلك وأي مهارة عندك.\nوممكن تبعت فويس لحد دقيقتين، أو CV بصيغة PDF أو Word لحد ٤ صفحات أو ٣ صور.';
 export const ASK_EXPERIENCE_REASK = 'مستني خبرتك في رسالة 🙏 مثلاً «٣ سنين كاشير وبعرف Excel» أو «خريج تجارة ٢٠٢٤ ومن غير خبرة».';
 export const ASK_CV_REASK = 'ابعت الـCV أو اكتب خبرتك في رسالة واحدة، مثلاً 👇\n«محاسب في الجيزة، خبرة ٣ سنين في التكاليف وبستخدم Excel».';
 export const PHOTO_ACK = 'وصلت الصورة ✅ ابعت باقي الصفحات، أو ابعت 1 لو خلصت.';
 export const COLLECT_HINT = 'لو دي كل الصفحات ابعت 1. لو فيه باقي ابعته دلوقتي.';
 export const PDF_TOO_BIG = 'حجم الملف أكبر من ٥ ميجا. ابعت نسخة أصغر أو لحد ٣ صور.';
 export const PDF_TOO_MANY_PAGES = 'ممكن تبعت أهم ٤ صفحات في ملف PDF، أو لحد ٣ صور؟';
-export const FILE_UNREADABLE = 'الملف مش بيفتح عندي. ممكن تبعته تاني PDF أو صور واضحة؟';
-export const FILE_UNSUPPORTED = 'ممكن تبعت الـCV بصيغة PDF أو صور؟ أو اكتب خبرتك هنا.';
+export const FILE_UNREADABLE = 'الملف مش بيفتح عندي. ممكن تبعته تاني PDF أو Word أو صور واضحة؟';
+export const FILE_UNSUPPORTED = 'ممكن تبعت الـCV بصيغة PDF أو Word ‏(docx) أو صور؟ أو اكتب خبرتك هنا.';
 export const SYNTHETIC_FIXTURES_ONLY = 'في المحادثة الوهمية ابعت السيرة من الأزرار الجاهزة بس 🙏';
 export const IMAGE_TOO_BIG = 'الصورة أكبر من ٥ ميجا. ممكن تبعتها بحجم أصغر؟';
 /** «معنديش CV» after the free list or the yes (campaign 2026-12-23: it went to the CV team and the free matches stopped). Asking for a CV still goes there. */
 export const NO_CV_NEEDED = 'مش لازم CV 👍 هتكتب خبرتك في رسالة عادية وأدوّرلك على أساسها. ولو عايزنا نكتبلك CV، اكتب «CV».';
 export const NO_CV_WRITE = 'مش لازم CV 👍 اكتبلي اشتغلت إيه وكام سنة، وأهم حاجة بتعرف تعملها، وأدوّرلك على أساسها.\nأول مرة تشتغل؟ اكتب مؤهلك وأي مهارة عندك.\nولو عايزنا نكتبلك CV، اكتب «CV».';
+/** A bare «CV» that answers no offer of ours (campaign 2026-12-22/23: they meant the CV they were about to send, and were left waiting for the CV team). */
+export const CV_WHICH = 'عندك CV جاهز؟ ابعته هنا PDF أو Word أو صور 👍\nولو عايزنا نكتبلك CV جديد، اكتب «CV».';
 /** One line each, above the consent question. */
 export const EARLY_ANSWERS: Record<EarlyQuestion, string> = {
   salary: 'المرتب بتحدده الشركة نفسها حسب الخبرة، ومش كل الإعلانات بتكتبه.',
@@ -399,7 +401,7 @@ export const gmailConnectedAr = (email: string) =>
   `تم ربط Gmail ✅ (${email})\nمن دلوقتي طلبات التقديم اللي توافق عليها هتتبعت من الإيميل ده، وهتلاقيها عندك في «المرسل».\nلو مش انت اللي ربطته ابعت «افصل الإيميل».`;
 export const ONBOARDING_DONE_NO_APPLY ='تمام ✅ مش هقدّم باسمك على أي وظيفة. هبعتلك الوظايف المناسبة والملفات وانت تقدّم بنفسك.';
 export const BUSY_PAID = 'فيه ضغط على الخدمة دلوقتي 🙏 جرّب تاني بعد شوية وابعت 1';
-export const PAID_NEED_CV = 'تمام ✅ فاضل حاجة واحدة: ابعتلي الـ CV بتاعك (ملف PDF أو صور، أو اكتبلي خبرتك في رسالة) عشان أبدأ أدوّرلك.';
+export const PAID_NEED_CV = 'تمام ✅ فاضل حاجة واحدة: ابعتلي الـ CV بتاعك (ملف PDF أو Word أو صور، أو اكتبلي خبرتك في رسالة) عشان أبدأ أدوّرلك.';
 export const PAID_REVIEW_CARD = 'تمام ✅ راجع بياناتك الأول:';
 export const ACTIVE_ACK = 'تمام 👍 أنا شغال على الوظايف بتاعتك.';
 export const ACTIVE_COURTESY = 'العفو 🙏 لو محتاج حاجة ابعت «مساعدة».';

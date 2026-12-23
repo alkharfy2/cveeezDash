@@ -149,6 +149,8 @@ export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string
   const asked = [field && (field.roleId ? ROLE_LABEL_AR[field.roleId] : SANAD_TRACK_LABEL_AR[field.track]),
     place?.governorate ? GOVERNORATE_LABEL_AR[place.governorate] : place?.metro ? METRO_LABEL_AR[place.metro] : null].filter(Boolean).join(' في ');
   if (asked) lines.push(`آخر بحث طلبه بنفسه: ${asked} (القوايم اليومية ماشية على بياناته اللي فوق، راجعها معاه)`);
+  const avoided = [...(state.avoid?.tracks ?? []).map(track => SANAD_TRACK_LABEL_AR[track]), ...(state.avoid?.roleIds ?? []).filter(id => !state.avoid?.tracks?.includes(SANAD_ROLES[id].track)).map(id => ROLE_LABEL_AR[id])];
+  if (avoided.length) lines.push(`قال مش عايز: ${avoided.join('، ')}${state.profile?.roleIds.length && state.profile.roleIds.every(id => avoidsRole(state.avoid, id)) ? ' — وده كل اللي في بياناته، اتفق معاه على مجال بديل قبل التفعيل' : ''}`);
   lines.push(`الموافقة: ${state.consent ? 'موجودة' : 'مش موجودة'}`);
   return lines.join('\n').slice(0, 1200);
 }

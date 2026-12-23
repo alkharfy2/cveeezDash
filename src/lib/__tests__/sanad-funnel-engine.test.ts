@@ -2039,7 +2039,19 @@ async function main(): Promise<void> {
     s.processingNotice = { atMs: 1, inboundId: 'offer', sentAtMs: 1 };
     const sent = await run(s, inbound('new cv.pdf', 'pdf', file('pdf')), f);
     assert.equal(sent.handoff, null); assert.equal(text(sent), copy.EARLY_FILE_NOTICE);
-    const bare = await run(s, inbound('Cv'), f); assert.equal(bare.handoff, null); assert.equal(text(bare), copy.SEND_CV_HERE);
+    // Campaign Dec 22-23: «CV» was read both ways and answered in neither. It is asked back once; right after we offered to write one it orders that.
+    const bare = await run(s, inbound('Cv'), f); assert.equal(bare.handoff, null); assert.ok(text(bare).startsWith(copy.CV_WHICH + '\n\n'), text(bare));
+    assert.equal((await run(bare.state, inbound('سي في'), f)).handoff?.reason, 'cv_request');
+    // Turning a kind of work down under the free list searches again (Codex review 23).
+    { const g = fake(), sales = structuredClone(s); sales.jobSearch = { field: { track: 'sales', roleId: null }, place: { governorate: 'cairo', metro: null }, offeredFor: 'sales' };
+      const again = await run(sales, inbound('مش في الشارع'), g); assert.equal(count(g, 'suggestJobs'), 1); assert.ok(!text(again).includes(copy.SAME_SEARCH)); }
+    const none = await run(s, inbound('معنديش CV'), f); assert.ok(text(none).startsWith(copy.NO_CV_NEEDED), text(none));
+    assert.equal((await run(none.state, inbound('CV'), f)).handoff?.reason, 'cv_request');
+    const other = await run(none.state, inbound('السلام عليكم'), f); assert.equal((await run(other.state, inbound('CV'), f)).handoff, null, 'only right after the invitation');
+    const waiting = state('awaiting_cv'); waiting.cvParts = []; waiting.profile = null;
+    const early = await run(waiting, inbound('سيفي'), f); assert.equal(early.handoff, null); assert.equal(text(early), copy.CV_WHICH); assert.equal(early.state.stage, 'awaiting_cv');
+    const start = await run(initial, inbound('بدوّر على شغل'), f), before = await run(start.state, inbound('CV'), f);
+    assert.equal(before.handoff, null); assert.ok(text(before).startsWith(copy.CV_WHICH), text(before)); assert.equal((await run(start.state, inbound('عايز CV'), f)).handoff?.reason, 'cv_request');
   }
   {
     // «صح» typed while the corrected card is still queued: it is on its way and asks this, so no second copy.
@@ -2570,7 +2582,14 @@ async function main(): Promise<void> {
     { const f = selling(); let r = await run(offer(), inbound('شغل مبيعات في طنطا'), f); r = await run(r.state, inbound('في الجيزة'), f);
       const query = f.calls.filter(c => c.name === 'suggestJobs').at(-1)!.args[0] as { field: { track: string }; place: { governorate: string } };
       assert.equal(query.field.track, 'sales'); assert.equal(query.place.governorate, 'giza');
-      assert.match(handoffNoteAr(r.state, 'payment'), /آخر بحث طلبه بنفسه: .+ في الجيزة/u); }
+      assert.match(handoffNoteAr(r.state, 'payment'), /آخر بحث طلبه بنفسه: .+ في الجيزة/u);
+      // Everything on their card turned down and nothing chosen instead: the staff settle that before they activate.
+      const none = { ...r.state, avoid: { tracks: [r.state.profile!.track!] } }; assert.match(handoffNoteAr(none, 'payment'), /قال مش عايز: .+ اتفق معاه على مجال بديل قبل التفعيل/u);
+      assert.doesNotMatch(handoffNoteAr({ ...r.state, avoid: { tracks: ['hr_admin'] } }, 'payment'), /مجال بديل/u); }
+    // «أدفع إزاي؟» beside a question about the subscription: the account goes out, so the screenshot after it is the receipt.
+    { const f = selling(), r = await run(offer(), inbound('يعني كده أنا اشتركت ولا لسه؟ أدفع إزاي؟'), f); assert.ok(text(r).includes('PAY'), text(r)); assert.equal(r.state.payment?.awaitingReceipt, true);
+      const shot = await run(r.state, inbound('', 'image', file('image')), f); assert.equal(shot.handoff?.reason, 'payment'); }
+    { const f = selling(), shot = await run(offer(), inbound('ده إيصال تحويل ٩٠٠ جنيه', 'image', file('image')), f); assert.equal(shot.handoff?.reason, 'payment'); }
     for (const [said, part] of [['👍', 'تبدأ بأنهي واحدة'], ['بدا', 'تبدأ بأنهي واحدة'], ['عايز ادفع', 'PAY'], ['ابعت الرقم', 'PAY'], ['احولك ازاي', 'PAY'], ['تشترك ازاي', 'PAY'], ['بكم', 'سعر الاشتراك']] as const) assert.ok(text(await run(offer(), inbound(said), selling())).includes(part), said);
     // A question about what follows the payment is answered; it brings no account numbers.
     for (const said of ['لو دفعت هشتغل امتى', 'طب لو دفعت ومجاليش شغل']) { const r = await run(offer(), inbound(said), selling()); assert.ok(text(r).includes('مفهوم.') && !text(r).includes('PAY'), said); }
@@ -2816,6 +2835,33 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     const ex = await run(o, inbound('Acme وNile'), fake());
     assert.deepEqual(ex.state.onboarding?.answers.excludedEmployers, ['Acme', 'Nile']);
     assert(text(ex).startsWith(copy.excludedSavedAr(['Acme', 'Nile'])), text(ex));
+  }
+  {
+    // Codex reviews 21 and 22: a yes to something else, a yes taken back, and a refusal under a «تمام» never start the analysis.
+    const list = state('job_search'); list.consent = null; list.cvParts = [];
+    list.jobSearch = { field: { track: 'accounting', roleId: 'acc_general' }, place: { governorate: 'giza', metro: null }, offeredFor: 'accounting' };
+    list.processingNotice = { atMs: 1, inboundId: 'offer', sentAtMs: 1 };
+    const notice = state('consent'); notice.consent = null; notice.processingNotice = { atMs: 1, inboundId: 'offer', sentAtMs: 1 };
+    for (const base of [list, notice]) {
+      for (const said of ['موافق على التانية', 'موافق بس ما تحللوش بياناتي', 'موافق\nبس مش عايزكم تحللوا بياناتي', 'تمام\nمش عايز حد يحلل بياناتي', 'موافق\nبعد ما اشوف الوظايف', 'موافق امسحوا بياناتي'])
+        assert.equal((await run(base, inbound(said), fake())).consents.filter(c => c.decision !== 'refused').length, 0, base.stage + ': ' + said);
+      for (const said of ['موافق\nاشتغلت محاسب بعد التخرج', 'موافق وعندي خبرة ٥ سنين', 'موافق\nمعنديش CV'])
+        assert.equal((await run(base, inbound(said), fake())).consents.length, 1, base.stage + ': ' + said);
+    }
+    assert.equal((await run(notice, inbound('تمام\nمش عايز حد يحلل بياناتي'), fake())).state.stage, 'refused');
+    // «عايز تمسحوا بياناتي» then «موافق امسحوها»: it answers our question about the erasure.
+    const asked = await run(notice, inbound('عايز تمسحوا بياناتي'), fake()); assert.equal(text(asked), copy.CONFIRM_ERASURE);
+    const erased = await run(asked.state, inbound('موافق امسحوها'), fake({ controlDelivered: true })); assert.equal(erased.erase, true); assert.equal(erased.consents.length, 0);
+    for (const said of ['موافق امسحوها', 'موافق ان شاء الله', 'موافق وعندي خبرة ٥ سنين']) {
+      const early = await run(asked.state, inbound(said), fake()); assert.equal(early.erase, false, said); assert.equal(text(early), copy.CONTROL_REPLY_CLARIFY, said); assert.equal(early.consents.length, 0, said);
+    }
+    const lapsed = structuredClone(asked.state); lapsed.pendingControl!.atMs = clock - FUNNEL_LIMITS.controlConfirmTtlMs - 1;
+    const late = await run(lapsed, inbound('موافق امسحوها'), fake({ controlDelivered: true })); assert.equal(text(late), copy.CONTROL_EXPIRED); assert.equal(late.erase, false);
+    // Distress is heard before the money, also in a caption under a screenshot.
+    const paying = state('paywall'); paying.payment = { awaitingReceipt: true, screenshotAsked: false };
+    for (const message of [inbound('دفعت ٢٥٠ ومحدش رد عليا، أنا هنتحر'), inbound('انا هنتحر', 'image', file('image'))]) {
+      const cry = await run(paying, message, fake()); assert.equal(cry.handoff?.reason, 'distress'); assert.equal(text(cry), copy.DISTRESS);
+    }
   }
   console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy, stray image keeps the card');
 })().catch(err => { console.error(err); process.exitCode = 1; });

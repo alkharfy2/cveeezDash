@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getSanadGatewayGate, OFF_GATE, parseGatewaySessions, resetSanadGatewayGateCache, resolveGatewayGate } from '../sanad/gateway/config';
-import { decideNewConversationOwner, flipToHuman, isSanadEcho, textHash, handoffOrigin, systemReturnDue, gatewayErasureActive } from '../sanad/gateway/ownership';
+import { decideNewConversationOwner, flipToHuman, isSanadEcho, textHash, handoffOrigin, systemReturnDue, isCvOrder, gatewayErasureActive } from '../sanad/gateway/ownership';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
 import type { FunnelServices } from '../sanad/funnel/types';
 import { gatewayAliasDocId, gatewayInboundId, gatewayWorkId } from '../sanad/gateway/ids';
@@ -122,6 +122,14 @@ async function main() {
   for (const detail of ['payment', 'cv_request', 'human_request', 'moderator']) {
     assert.equal(systemReturnDue(flipToHuman(sanad, { reason: 'handoff', detail, decidedBy: 'sanad', nowMs: handoffAt }), due), false);
   }
+  // Campaign Dec 22-23: a CV order nobody took for an hour, and they wrote again: the job search goes on, once.
+  const order = { ...flipToHuman(sanad, { reason: 'handoff', detail: 'cv_request', decidedBy: 'sanad', nowMs: handoffAt }), stage: 'job_search' }, hour = handoffAt + 3_600_000, wrote = handoffAt + 60_000;
+  assert.equal(systemReturnDue(order, hour, true, wrote), true); assert.equal(systemReturnDue(order, hour - 1, true, wrote), false);
+  for (const last of [null, undefined, handoffAt]) assert.equal(systemReturnDue(order, hour, true, last), false, 'only when they wrote again and nobody answered');
+  assert.equal(systemReturnDue(order, hour, false, wrote), false); assert.equal(systemReturnDue({ ...order, stage: 'paywall' }, hour, true, wrote), false);
+  assert.equal(systemReturnDue({ ...order, lastStaffMessageAtMs: handoffAt + 1 }, hour, true, wrote), false); assert.equal(systemReturnDue({ ...order, autoReturnedAtMs: 1 }, hour, true, wrote), false);
+  for (const detail of ['payment', 'human_request', 'distress', 'moderator']) assert.equal(systemReturnDue({ ...order, detail }, due, true, wrote), false, detail);
+  assert.equal(isCvOrder(order), true); assert.equal(isCvOrder({ ...order, detail: 'payment' }), false); assert.equal(isCvOrder({ ...order, reason: 'human_reply' }), false);
   for (const barrier of ['stopped', 'stopRequestedAtMs', 'stopInboundAtMs', 'erasureRequestedAtMs', 'erasureInboundAtMs'])
     assert.equal(systemReturnDue({ ...system, [barrier]: barrier === 'stopped' ? true : handoffAt }, due), false);
   assert.equal(handoffOrigin('handoff', 'future_unknown_reason'), 'customer', 'unclassified legacy ownership stays conservative');

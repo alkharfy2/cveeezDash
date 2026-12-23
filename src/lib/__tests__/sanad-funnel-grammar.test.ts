@@ -7,7 +7,7 @@ import { leaveMasterEditing, stripExperienceReorder, subscriptionStatusQuestion,
 import { parseApplyConsent } from '../sanad/funnel/onboarding';
 import { suggestionReply, masterReply, autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim, jobsWhenQuestion } from '../sanad/funnel/grammar';
 import { freeServiceQuestion } from '../sanad/funnel/grammar';
-import { translationRequest, analysisQuestion, asksHiringGuarantee, claimsPaid, claimedAmount, dataQuestion, namesFile, namesReceipt, nobodyAnswered, noReceipt, refusesAnalysis } from '../sanad/funnel/grammar';
+import { comesBack, confirmsControl, translationRequest, analysisQuestion, asksHiringGuarantee, claimsPaid, claimedAmount, dataQuestion, namesFile, namesReceipt, nobodyAnswered, noReceipt, refusesAnalysis } from '../sanad/funnel/grammar';
 for (const q of ['ترجم بالعربي', 'ترجم اللي بالانجليزي', 'مش بالانجليزي ياريت عربي']) assert.equal(translationRequest(q), true, q);
 for (const q of ['عايز CV عربي', 'كمل', 'محاسب من الجيزة', 'ترجم السيرة بالعربي', 'ترجم الcv', 'مدرس عربي']) assert.equal(translationRequest(q), false, q);
 for (const q of ['يعني ايه تحلل بياناتي ؟', 'ليه تحللوا الcv']) assert.equal(analysisQuestion(q), true, q);
@@ -299,6 +299,12 @@ async function main(): Promise<void> {
       'بعت الـCV', 'بعت بياناتي', 'تم التعيين', 'عندي دافع قوي للشغل', 'فني محولات كهرباء', 'مش عارف حولت ولا لأ', 'حاولت احول ومنفعش', 'عملت مقابلة امبارح', 'خلصت الجامعة', 'تمام', 'اه', '1', 'دفعت كام']);
   reads(noReceipt, ['مفيش ايصال', 'مش معايا ايصال', 'الايصال ضاع', 'مجاليش ايصال', 'المحل مدانيش ايصال', 'معنديش صورة للتحويل', 'ماخدتش سكرين'],
     ['لو مفيش ايصال', 'هو لازم ايصال', 'معنديش صورة شخصية', 'مفيش صورة في الاعلان', 'مفيش فلوس', 'معنديش خبرة', 'مفيش شغل', 'هبعت الايصال', 'مش معايا فلوس', 'ده الايصال', 'مفيش مشكلة هبعت الصورة', 'مش عندي واتساب', 'الصورة وصلت؟', 'مفيش حد رد', 'الايصال اهو']);
+  reads(claimsPaid, ['بعت الفلوس ومحدش رد', 'بعت ليكم المبلغ من امبارح ومحدش عبرني'], ['ولو دفعت ٩٠٠ هشتغل امتى', 'ولو كنت دفعت', 'لو بعت الفلوس هتردوا', 'بعت عربيتي', 'مبعتش الفلوس', 'ما بعت الفلوس']);
+  for (const no of ['اتلخبطت بياناتي عندكم', 'رجعولي اللي دفعته', 'مش هينفع نكمل', 'مش عايز اكمل', 'مش هكمل', 'ولا هرجع تاني', 'مش ناوي ارجع']) assert.equal(comesBack(no), null, no);
+  for (const yes of ['انا اتلغبطت', 'اتلخبطت والله', 'كمّل', 'لا كمل', 'مش قصدي كمل', 'عايز نكمل', 'مقصدش']) assert.equal(comesBack(yes), 'resume', yes);
+  for (const [said, kind] of [['موافق امسحوها', 'erasure'], ['ايوه امسح', 'erasure'], ['ايوه وقفوا الرسايل', 'stop']] as const) assert.equal(confirmsControl(said, kind), true, said);
+  for (const [said, kind] of [['موافق متمسحوش', 'erasure'], ['لا امسحوها', 'erasure'], ['موافق بس مش دلوقتي امسحوها', 'erasure'], ['موافق', 'erasure'], ['ايوه وقفوا الرسايل', 'erasure'], ['ايوه امسحوها؟', 'erasure']] as const) assert.equal(confirmsControl(said, kind), false, said);
+  reads(namesReceipt, ['ده إيصال تحويل ٩٠٠ جنيه', 'ايصال 250'], ['عايز ٩٠٠ جنيه', '900']);
   reads(namesReceipt, ['ده الايصال', 'صوره التحويل', 'الايصال اهو', 'ايوه ده ايصال التحويل', 'سكرين التحويل'],
     ['صورة', 'دي صورتي', 'تحويل', 'التحويل بنكي', 'فودافون كاش', 'صورة البطاقة', 'صورة شخصية', 'سكرين', 'وصل؟', 'ده الـCV', 'هو لازم ايصال', 'ازاي اطلع ايصال', 'مفيش ايصال', 'هبعت الايصال بكرة', 'طريقة الدفع', 'صورة الوظيفة']);
   assert.equal(namesReceipt('الصورة', true), true); assert.equal(namesReceipt('ابعت التحويل فين', true), false, 'where to pay'); assert.equal(namesReceipt('تحويل بنكي', true), false, 'a payment method');

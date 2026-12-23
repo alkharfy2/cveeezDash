@@ -309,6 +309,8 @@ export interface FunnelState {
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
   /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
+  /** Our last reply invited «اكتب «CV»» for a CV we write: a bare «CV» right after it asks for that. */
+  cvInvited?: boolean;
   salesTalk?: { q: string; a: string; /** The invitation to choose a duration was under it. */ invited?: boolean; /** A hard situation: no invitation follows. */ quiet?: boolean }[];
   /** The field and the city they named at the offer: the next search there starts from them, and the staff note carries them. */
   offerSearch?: Partial<Pick<JobSearch, 'field' | 'place'>>;
