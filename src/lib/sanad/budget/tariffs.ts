@@ -23,6 +23,10 @@ export interface LlmTariff extends TariffVersion {
   pdfPageTokenBound: number;
   /** Billable output the provider may add beyond `maxTokens` (e.g. Gemini "thinking"), reserved on top. */
   extraOutputTokenBound?: number;
+  /** Input read from a prompt cache; omitted = billed like any other input. */
+  cachedInMicroUsdPerMTok?: number;
+  /** Prompt-cache storage, per 1M tokens per hour. Omitted = unknown: usage that bought storage cannot be priced. */
+  cacheMicroUsdPerMTokHour?: number;
   /** Long-context tier (audit B6): when the INPUT exceeds `thresholdInputTokens`, the provider bills
    * the whole request at these rates instead of the base rates (Anthropic Haiku 5.5: >100K tokens). */
   longContext?: { thresholdInputTokens: number; inMicroUsdPerMTok: number; outMicroUsdPerMTok: number };
@@ -36,6 +40,14 @@ export interface AudioTariff extends TariffVersion {
 
 export type SanadTariff = LlmTariff | AudioTariff;
 
+const GEMINI_FLASH = {
+  provider: 'gemini-paid', model: ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash'],
+  checkedOn: '2026-12-23', source: 'ai.google.dev/gemini-api/docs/pricing, checked 2026-12-23',
+  // 8,000 covers a large photo tiled at 768 px (24 tiles × 258 tokens).
+  // Thinking is capped by the request and reserved on top of the caller's answer budget.
+  kind: 'llm', imageTokenBound: 8_000, pdfPageTokenBound: 3_000, extraOutputTokenBound: GEMINI_THINKING_BUDGET,
+} as const;
+
 export const TARIFFS: readonly SanadTariff[] = [
   {
     id: 'anthropic-haiku-2026-11-19', provider: 'anthropic', model: 'claude-haiku-5-5',
@@ -47,15 +59,14 @@ export const TARIFFS: readonly SanadTariff[] = [
     // so a long-context call would have been reserved/settled at one fifth of its real cost.
     longContext: { thresholdInputTokens: 100_000, inMicroUsdPerMTok: 500_000, outMicroUsdPerMTok: 2_500_000 },
   },
+  // Google doubles the price on 2027-01-01; the ledger switches a day early, so no time zone or late bill is under-counted.
   {
-    id: 'gemini-flash-2026-11-19', provider: 'gemini-paid', model: ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash'],
-    validFrom: '2026-11-19', checkedOn: '2026-11-19',
-    source: 'ai.google.dev/gemini-api/docs/pricing, DECISIONS.md 2026-11-19',
-    // The moving alias uses the higher announced price to keep reservations conservative.
-    // 8,000 covers a large photo tiled at 768 px (24 tiles × 258 tokens).
-    // Thinking is capped by the request and reserved on top of the caller's answer budget.
-    kind: 'llm', inMicroUsdPerMTok: 1_500_000, outMicroUsdPerMTok: 7_500_000, imageTokenBound: 8_000, pdfPageTokenBound: 3_000,
-    extraOutputTokenBound: GEMINI_THINKING_BUDGET,
+    ...GEMINI_FLASH, id: 'gemini-flash-2026-11-19', validFrom: '2026-11-19', validUntil: '2026-12-30T23:59:59.999Z',
+    inMicroUsdPerMTok: 750_000, outMicroUsdPerMTok: 3_750_000, cachedInMicroUsdPerMTok: 75_000, cacheMicroUsdPerMTokHour: 500_000,
+  },
+  {
+    ...GEMINI_FLASH, id: 'gemini-flash-2026-12-31', validFrom: '2026-12-31',
+    inMicroUsdPerMTok: 1_500_000, outMicroUsdPerMTok: 7_500_000, cachedInMicroUsdPerMTok: 150_000, cacheMicroUsdPerMTokHour: 1_000_000,
   },
   {
     id: 'groq-whisper-2026-11-21', provider: 'groq-whisper', model: 'whisper-large-v3',
@@ -80,22 +91,32 @@ export function effectiveValidUntil(t: SanadTariff): string {
   return new Date(Date.parse(t.checkedOn) + TARIFF_REVIEW_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
 }
 
+/** A price that ends where the next one starts, for every model it covers, needs nobody's attention. */
+function hasSuccessor(t: SanadTariff, tariffs: readonly SanadTariff[]): boolean {
+  if (t.validUntil === undefined) return false;
+  const endMs = Date.parse(t.validUntil);
+  return (typeof t.model === 'string' ? [t.model] : t.model).every((model) => {
+    const next = findTariff(t.provider, model, endMs + 1, tariffs);
+    return next !== null && Date.parse(next.validFrom) > endMs;
+  });
+}
+
 /** Pure admin diagnostic; expired rates remain flagged until reviewed. Nearest expiry comes first. */
 export function tariffExpiryWarnings(nowMs: number, tariffs: readonly SanadTariff[] = TARIFFS) {
   const warningUntilMs = nowMs + 60 * 86_400_000;
   return tariffs.flatMap(t => {
     const validUntil = effectiveValidUntil(t);
-    return Date.parse(validUntil) <= warningUntilMs ? [{ id: t.id, provider: t.provider, validUntil }] : [];
+    return Date.parse(validUntil) <= warningUntilMs && !hasSuccessor(t, tariffs) ? [{ id: t.id, provider: t.provider, validUntil }] : [];
   }).sort((a, b) => Date.parse(a.validUntil) - Date.parse(b.validUntil));
 }
 
-function ratesForInput(tariff: LlmTariff, inputTokens: number): { inMicroUsdPerMTok: number; outMicroUsdPerMTok: number } {
+function ratesForInput(tariff: LlmTariff, inputTokens: number): { inMicroUsdPerMTok: number; outMicroUsdPerMTok: number; cachedInMicroUsdPerMTok?: number } {
   const lc = tariff.longContext;
   if (lc && inputTokens > lc.thresholdInputTokens) {
     sanadLog.warn('tariffs', 'Long-context tariff tier applied', { tariffId: tariff.id, inputTokens, thresholdInputTokens: lc.thresholdInputTokens });
     return { inMicroUsdPerMTok: lc.inMicroUsdPerMTok, outMicroUsdPerMTok: lc.outMicroUsdPerMTok };
   }
-  return { inMicroUsdPerMTok: tariff.inMicroUsdPerMTok, outMicroUsdPerMTok: tariff.outMicroUsdPerMTok };
+  return tariff;
 }
 
 function positiveCost(amount: number): number | null {
@@ -103,6 +124,8 @@ function positiveCost(amount: number): number | null {
   return Number.isSafeInteger(cost) && amount >= 0 ? cost : null;
 }
 
+/** Full price for every byte of prompt, as if nothing were cached. A byte bounds a token, and real prompts run at 3+ bytes per token:
+ * that slack also pays for a request that starts a prompt cache (writing, one hour and the warm-up add about 1.8 × its cached part). */
 export function llmReserveMicroUsd(req: SanadStructuredRequest<unknown>, tariff: LlmTariff): number | null {
   if (req.maxTokens === undefined || !Number.isSafeInteger(req.maxTokens) || req.maxTokens <= 0) return null;
   if (req.documents?.length && (!Number.isFinite(tariff.pdfPageTokenBound) || tariff.pdfPageTokenBound <= 0)) return null;
@@ -117,9 +140,13 @@ export function llmReserveMicroUsd(req: SanadStructuredRequest<unknown>, tariff:
 }
 
 export function llmActualMicroUsd(usage: SanadUsage, tariff: LlmTariff): number | null {
-  if (![usage.inputTokens, usage.outputTokens].every((n) => Number.isSafeInteger(n) && n >= 0)) return null;
-  const rates = ratesForInput(tariff, usage.inputTokens);
-  return positiveCost((usage.inputTokens * rates.inMicroUsdPerMTok + usage.outputTokens * rates.outMicroUsdPerMTok) / 1_000_000);
+  const { inputTokens, outputTokens, cachedInputTokens: cached = 0, cacheWriteTokens: written = 0, cacheTokenHours: stored = 0 } = usage;
+  if (![inputTokens, outputTokens, cached, written, stored].every((n) => Number.isSafeInteger(n) && n >= 0) || cached > inputTokens) return null;
+  // null keeps the whole reservation as spent: better than storage nobody counted.
+  if (stored > 0 && tariff.cacheMicroUsdPerMTokHour === undefined) return null;
+  const rates = ratesForInput(tariff, inputTokens);
+  return positiveCost(((inputTokens - cached + written) * rates.inMicroUsdPerMTok + cached * (rates.cachedInMicroUsdPerMTok ?? rates.inMicroUsdPerMTok)
+    + outputTokens * rates.outMicroUsdPerMTok + stored * (tariff.cacheMicroUsdPerMTokHour ?? 0)) / 1_000_000);
 }
 
 export function audioReserveMicroUsd(boundSeconds: number, tariff: AudioTariff): number | null {

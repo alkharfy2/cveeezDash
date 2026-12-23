@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { CV_EXTRACT_PROMPT_VERSION, extractCvFacts, applyCvCorrection, toExtractedProfile, CvExtractionRawSchema, type CvExtractionRaw } from '../sanad/funnel/extract';
 import { FUNNEL_LIMITS, type CvPart, type FactSource } from '../sanad/funnel/types';
 import { fakeProvider, THROW, NO_ANSWER } from '../sanad/llm/fake';
-import { SanadBudgetDenied, type SanadLlmProvider } from '../sanad/llm/types';
+import { GEMINI_THINKING_BUDGET, SanadBudgetDenied, type SanadLlmProvider } from '../sanad/llm/types';
+import { TARIFFS, llmActualMicroUsd, llmReserveMicroUsd } from '../sanad/budget/tariffs';
 import { SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
 import { ROLE_LABEL_AR, formatYearsAr } from '../sanad/match/reasons';
 import { cardTextAr } from '../sanad/funnel/profile';
@@ -219,11 +220,29 @@ async function main() {
   assert.ok(corrected.profile.summaryAr.includes(`خبرة ${formatYearsAr(6)}`));
   assert.ok(!corrected.profile.summaryAr.includes('5 سنين'));
   assert.equal(correctProvider.calls[0].label, 'sanad.cv-correct'); assert.equal(correctProvider.calls[0].maxTokens, 4000);
-  const [currentJson, correctionBlock] = correctProvider.calls[0].user.split('\n<<<CORRECTION>>>\n');
+  const [before, correctionBlock] = correctProvider.calls[0].user.split('\n<<<CORRECTION>>>\n');
+  const [task, currentJson] = before.split('\n<<<PROFILE>>>\n');
   assert.deepEqual(JSON.parse(currentJson).facts, accountant.facts);
   assert.equal(correctionBlock.split('\n<<<END>>>')[0].length, FUNNEL_LIMITS.maxCorrectionChars);
-  assert.match(correctProvider.calls[0].system, /FULL corrected profile/);
-  assert.ok(correctProvider.calls[0].system.includes('Africa/Cairo is 2026-12-09 (YYYY-MM-DD)'));
+  assert.match(task, /^<<<TASK>>>\n/); assert.match(task, /FULL corrected profile/); assert.match(task, /isCv true/);
+  // One prompt cache for readings and corrections: the same system text and schema, and nothing of the customer's in either.
+  const cachedPart = (call: typeof req) => call.system + JSON.stringify(call.jsonSchema);
+  assert.equal(cachedPart(correctProvider.calls[0]), cachedPart(req));
+  for (const call of [...provider.calls, ...correctProvider.calls]) assert.equal(call.cacheSystem, true);
+  const marked = fakeProvider(accountant);
+  const secret = 'ZZ-CUSTOMER-7';
+  await extractCvFacts({ ...deps, providers: [marked] }, [part('text', { text: secret })], opts);
+  await applyCvCorrection({ ...deps, providers: [marked] }, { ...original.profile, currentEmployer: secret }, secret, opts);
+  assert.equal(marked.calls.length, 2);
+  for (const call of marked.calls) { assert.ok(call.user.includes(secret)); assert.equal(cachedPart(call), cachedPart(req)); }
+  // The reservation covers the dearest real case: a request that also starts the cache (4,206 measured prompt tokens) and fills its answer.
+  for (const tariff of TARIFFS) {
+    if (tariff.kind !== 'llm' || tariff.provider !== 'gemini-paid') continue;
+    const reserved = llmReserveMicroUsd(marked.calls[0], tariff)!;
+    const dearest = llmActualMicroUsd({ provider: 'gemini-paid', model: 'gemini-flash-latest', inputTokens: 2 * 4206 + 16, cachedInputTokens: 4206,
+      cacheWriteTokens: 4206, cacheTokenHours: 4206, outputTokens: 4000 + GEMINI_THINKING_BUDGET + 16 }, tariff)!;
+    assert.ok(reserved >= dearest, `${tariff.id}: ${reserved} >= ${dearest}`);
+  }
   assert.deepEqual(await applyCvCorrection({ ...deps, providers: [fakeProvider({ ...accountant, isCv: false })] }, original.profile, 'edit', opts), { ok: false, error: 'invalid_output' });
   sanadLog.info('test', 'funnel extraction fixtures, normalization, prompts, file inputs, errors and corrections passed');
 }
