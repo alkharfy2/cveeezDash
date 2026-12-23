@@ -42,7 +42,7 @@ const EVENT: Record<string, string> = {
 const REASON: Record<string, string> = {
   ad_lead: 'إعلان', cv_request: 'طلب سيرة ذاتية', both: 'شغل وسيرة ذاتية', no_cv: 'مفيش سيرة ذاتية', price_cv: 'سعر السيرة',
   mixed: 'طلب مختلط', no_track: 'خارج التخصصات', subscribe: 'اشتراك', price: 'سعر الاشتراك', payment: 'دفع', paywall_media: 'مرفق بعد المعاينة',
-  unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة السيرة', preview_failed: 'تعذر المعاينة',
+  distress: 'كلام عن إيذاء النفس', unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة السيرة', preview_failed: 'تعذر المعاينة',
   master_edit_failed: 'تعديل الـ CV ماتمش (عطل)', master_edit_unclear: 'طلب تعديل CV مش واضح',
 };
 const ERROR: Record<string, string> = {

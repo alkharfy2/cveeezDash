@@ -228,6 +228,7 @@ export type HandoffReason =
   | 'price'              // Sanad price asked and no price text configured
   | 'payment'            // «دفعت», «ازاي ادفع», «محدش رد», a payment method (V4)
   | 'paywall_media'      // an image / file / voice in paywall mode — maybe a receipt
+  | 'distress'           // talks of dying or of hurting themselves: a person, first
   | 'unclassified'       // repeated replies Sanad can't classify
   | 'edit_rounds'        // edit rounds used up
   | 'master_edit_failed'
@@ -306,7 +307,9 @@ export interface FunnelState {
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
   /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
-  salesTalk?: { q: string; a: string; /** The invitation to choose a duration was under it. */ invited?: boolean }[];
+  salesTalk?: { q: string; a: string; /** The invitation to choose a duration was under it. */ invited?: boolean; /** A hard situation: no invitation follows. */ quiet?: boolean }[];
+  /** The field and the city they named at the offer: the next search there starts from them, and the staff note carries them. */
+  offerSearch?: Partial<Pick<JobSearch, 'field' | 'place'>>;
   /** «إيه اللي موقّفك؟» was asked; it is never asked twice. */
   reasonAsked?: boolean;
   /** A bare «تمام» at the offer was asked «1 ولا 2؟» once; the next one gets the payment details with both prices. */

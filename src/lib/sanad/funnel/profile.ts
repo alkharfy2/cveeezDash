@@ -11,6 +11,7 @@ import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types'
 import { avoidsRole } from './job-search';
 import type { ExtractedProfile, FunnelState, HandoffReason } from './types';
 import { sanadLog } from '../redact';
+import { SANAD_TRACK_LABEL_AR } from '../tracks';
 
 export function demographicsShown(state: FunnelState): boolean {
   const shown = state.profileDemographics, profile = state.profile;
@@ -121,7 +122,7 @@ const REASON_LABELS: Record<HandoffReason, string> = {
   ad_lead: 'إعلان CVeeez', cv_request: 'طلب عمل CV', both: 'شغل وCV', no_cv: 'مفيش CV',
   price_cv: 'سعر CV', mixed: 'طلب شغل وعمل CV', no_track: 'خارج التخصصات المتاحة',
   subscribe: 'طلب اشتراك', price: 'سعر الاشتراك', payment: 'الدفع', paywall_media: 'مرفق بعد المعاينة',
-  unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة CV',
+  distress: 'عاجل: كلام عن الموت أو إيذاء النفس — كلّمه بنفسك دلوقتي', unclassified: 'ردود غير مفهومة', edit_rounds: 'استنفاد التعديلات', extraction_failed: 'تعذر قراءة CV',
   master_edit_failed: 'تعديل الـ CV ماتمش (عطل)', master_edit_unclear: 'طلب تعديل CV مش واضح',
   master_pdf_gate: 'تعذر التحقق من ملف CV',
   preview_failed: 'تعذر تجهيز المعاينة',
@@ -143,6 +144,10 @@ export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string
   }
   if (state.preview?.status === 'shown') lines.push(`المعاينة: اتعرض عليه ${state.preview.vacancyIds.length} وظايف`);
   if (state.payment?.plan) lines.push(`اختار: ${state.payment.plan === 'trial' ? 'أسبوع التجربة' : 'الشهر'}`);
+  const { field, place } = state.offerSearch ?? {};
+  const asked = [field && (field.roleId ? ROLE_LABEL_AR[field.roleId] : SANAD_TRACK_LABEL_AR[field.track]),
+    place?.governorate ? GOVERNORATE_LABEL_AR[place.governorate] : place?.metro ? METRO_LABEL_AR[place.metro] : null].filter(Boolean).join(' في ');
+  if (asked) lines.push(`آخر بحث طلبه بنفسه: ${asked} (القوايم اليومية ماشية على بياناته اللي فوق، راجعها معاه)`);
   lines.push(`الموافقة: ${state.consent ? 'موجودة' : 'مش موجودة'}`);
   return lines.join('\n').slice(0, 1200);
 }

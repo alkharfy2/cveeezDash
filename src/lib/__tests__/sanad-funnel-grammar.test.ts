@@ -281,7 +281,9 @@ async function main(): Promise<void> {
   check(isCourtesy, courtesy, true); check(paywallIntent, courtesy, 'courtesy');
   check(isAcknowledgement, 'تمام · ماشي · اوك · ok · حاضر · طيب', true);
   assert.equal(isAcknowledgement('تمام يا فندم'), true);
-  for (const text of ['شكرا', 'متشكر', 'ربنا يخليك', 'مش تمام', 'طيب بس بكام', '👍']) assert.equal(isAcknowledgement(text), false, text);
+  for (const text of ['شكرا', 'متشكر', 'ربنا يخليك', 'مش تمام', 'طيب بس بكام', '🙏']) assert.equal(isAcknowledgement(text), false, text);
+  // Campaign 2026-12-23: a thumb under the offer says «تمام»; it was asked «إيه اللي موقّفك؟».
+  for (const text of ['👍', '👍🏽', '👌', '✅', '👍👍']) assert.equal(isAcknowledgement(text), true, text);
   assert.equal(paywallIntent('ازاي اشترك وادفع فودافون كاش'), 'payment');
   assert.equal(paywallIntent('اشترك بكام'), 'subscribe');
   assert.equal(isCourtesy('مش تمام'), false); assert.equal(isCourtesy('🤷'), false);
