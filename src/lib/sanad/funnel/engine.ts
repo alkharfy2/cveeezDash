@@ -1532,7 +1532,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
 
   // WhatsApp captions a document with its own file name: «new cv.pdf» was read as «عايز أعمل CV» and handed off (Dec 22).
-  const m = input.message.kind !== 'text' && /^[^\n]{1,200}\.(?:pdf|docx?|jpe?g|png|webp|heic)\s*$/iu.test(input.message.text)
+  // A file captioned «CV» is the CV as well, no order for one.
+  const m = input.message.kind !== 'text' && (grammar.saysOnlyCv(input.message.text) || /^[^\n]{1,200}\.(?:pdf|docx?|jpe?g|png|webp|heic)\s*$/iu.test(input.message.text))
     ? { ...input.message, text: '' } : input.message;
   s.lastGenuineInboundMs = Math.max(s.lastGenuineInboundMs ?? m.atMs, m.atMs);
   function handleControl(text: string, confirmed?: 'stop' | 'erasure'): boolean {

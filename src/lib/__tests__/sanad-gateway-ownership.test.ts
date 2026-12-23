@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getSanadGatewayGate, OFF_GATE, parseGatewaySessions, resetSanadGatewayGateCache, resolveGatewayGate } from '../sanad/gateway/config';
-import { decideNewConversationOwner, flipToHuman, isSanadEcho, textHash, handoffOrigin, systemReturnDue, isCvOrder, gatewayErasureActive } from '../sanad/gateway/ownership';
+import { decideNewConversationOwner, flipToHuman, isSanadEcho, textHash, handoffOrigin, systemReturnDue, isStaffRequest, gatewayErasureActive } from '../sanad/gateway/ownership';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
 import type { FunnelServices } from '../sanad/funnel/types';
 import { gatewayAliasDocId, gatewayInboundId, gatewayWorkId } from '../sanad/gateway/ids';
@@ -128,8 +128,10 @@ async function main() {
   for (const last of [null, undefined, handoffAt]) assert.equal(systemReturnDue(order, hour, true, last), false, 'only when they wrote again and nobody answered');
   assert.equal(systemReturnDue(order, hour, false, wrote), false); assert.equal(systemReturnDue({ ...order, stage: 'paywall' }, hour, true, wrote), false);
   assert.equal(systemReturnDue({ ...order, lastStaffMessageAtMs: handoffAt + 1 }, hour, true, wrote), false); assert.equal(systemReturnDue({ ...order, autoReturnedAtMs: 1 }, hour, true, wrote), false);
-  for (const detail of ['payment', 'human_request', 'distress', 'moderator']) assert.equal(systemReturnDue({ ...order, detail }, due, true, wrote), false, detail);
-  assert.equal(isCvOrder(order), true); assert.equal(isCvOrder({ ...order, detail: 'payment' }), false); assert.equal(isCvOrder({ ...order, reason: 'human_reply' }), false);
+  for (const detail of ['human_request', 'distress', 'moderator', 'ad_lead', 'paywall_media']) assert.equal(systemReturnDue({ ...order, detail }, due, true, wrote), false, detail);
+  // «عايز اشترك» before there was an offer is the same; once there is one, the money is with the staff.
+  for (const detail of ['subscribe', 'price', 'payment']) { assert.equal(systemReturnDue({ ...order, detail }, hour, true, wrote), true, detail); assert.equal(systemReturnDue({ ...order, detail, stage: 'paywall' }, due, true, wrote), false, detail); }
+  assert.equal(isStaffRequest(order), true); assert.equal(isStaffRequest({ ...order, detail: 'human_request' }), false); assert.equal(isStaffRequest({ ...order, reason: 'human_reply' }), false);
   for (const barrier of ['stopped', 'stopRequestedAtMs', 'stopInboundAtMs', 'erasureRequestedAtMs', 'erasureInboundAtMs'])
     assert.equal(systemReturnDue({ ...system, [barrier]: barrier === 'stopped' ? true : handoffAt }, due), false);
   assert.equal(handoffOrigin('handoff', 'future_unknown_reason'), 'customer', 'unclassified legacy ownership stays conservative');

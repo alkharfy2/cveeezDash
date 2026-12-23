@@ -2843,9 +2843,10 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     list.processingNotice = { atMs: 1, inboundId: 'offer', sentAtMs: 1 };
     const notice = state('consent'); notice.consent = null; notice.processingNotice = { atMs: 1, inboundId: 'offer', sentAtMs: 1 };
     for (const base of [list, notice]) {
-      for (const said of ['موافق على التانية', 'موافق بس ما تحللوش بياناتي', 'موافق\nبس مش عايزكم تحللوا بياناتي', 'تمام\nمش عايز حد يحلل بياناتي', 'موافق\nبعد ما اشوف الوظايف', 'موافق امسحوا بياناتي'])
+      for (const said of ['موافق على التانية', 'موافق بس ما تحللوش بياناتي', 'موافق\nبس مش عايزكم تحللوا بياناتي', 'تمام\nمش عايز حد يحلل بياناتي', 'موافق\nبعد ما اشوف الوظايف', 'موافق امسحوا بياناتي',
+        'تمام\nمش موافق', 'موافق\nمن غير ذكاء اصطناعي', 'موافق\nبس من غير ما تشوفوا بياناتي', 'موافق\nلا خلاص مش عايز', 'موافق\nلو بياناتي هتفضل سرية'])
         assert.equal((await run(base, inbound(said), fake())).consents.filter(c => c.decision !== 'refused').length, 0, base.stage + ': ' + said);
-      for (const said of ['موافق\nاشتغلت محاسب بعد التخرج', 'موافق وعندي خبرة ٥ سنين', 'موافق\nمعنديش CV'])
+      for (const said of ['موافق على تحليل بياناتي وأنا طالب في السنة التانية', 'موافق\nمدخل بيانات من غير خبرة', 'موافق\nمش عايز شغل مبيعات', 'موافق\nاشتغلت محاسب بعد التخرج', 'موافق بعد كدا هتبعتلي المكان والعنوان', 'ماشي انا موافقه بس يكون حاجه اعرف فيها', 'موافق وعندي خبرة ٥ سنين', 'موافق\nمعنديش CV'])
         assert.equal((await run(base, inbound(said), fake())).consents.length, 1, base.stage + ': ' + said);
     }
     assert.equal((await run(notice, inbound('تمام\nمش عايز حد يحلل بياناتي'), fake())).state.stage, 'refused');
@@ -2861,6 +2862,10 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
     for (const caption of ['السلام عليكم', 'شكرا', 'تمام']) {
       const cv = state('awaiting_cv'); cv.profile = null; cv.cvParts = [];
       const f = fake(), r = await run(cv, inbound(caption, 'pdf', file('pdf')), f); assert.equal(count(f, 'extractCv'), 1, caption); assert.equal(r.purgeFileIds.length, 0, caption);
+    }
+    // A file captioned «CV» is the CV: queued for the consent, also right after «عندك CV جاهز؟ ابعته».
+    for (const base of [list, { ...list, cvInvited: true }, notice]) {
+      const f = fake(), r = await run(base, inbound('CV', 'pdf', file('pdf')), f); assert.equal(r.handoff, null, base.stage); assert.equal(r.state.cvParts.length, 1, base.stage); assert.equal(count(f, 'extractCv'), 0);
     }
     // Distress is heard before the money, also in a caption under a screenshot.
     const paying = state('paywall'); paying.payment = { awaitingReceipt: true, screenshotAsked: false };

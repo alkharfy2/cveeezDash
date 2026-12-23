@@ -249,8 +249,8 @@ export const asksWhatIsAvailable = (text: string): boolean => words(text).split(
 /** «من المكتب», «حضوري»: on-site is fine after asking for home work. */
 export const onSiteWork = phraseMatcher(['من المكتب', 'حضوري', 'من الشركه', 'من الشركة', 'من مقر الشركة', 'مش لازم من البيت', 'انزل شغل', 'مش من البيت']);
 /** «رقم 3», «التانية», «عجبتني الأولى»: a job from the list Sanad just sent. */
-export const picksListedJob = (text: string): boolean => words(text).split(' ').length <= 12
-  && !/ (?:وريني|اشوف|نشوف|شوف|ابعت|ابعتلي) /u.test(` ${words(text)} `) && / (?:رقم [1-9]|الاولي|الاول|التانيه|التاني|التالته|التالت|الاخيره|الاخير|دي مناسبه|مناسبه ليا|مناسب ليا|عجبتني|اقدم ازاي|اقدم فين|عايز اقدم|عايزه اقدم|عاوز اقدم) /u.test(` ${words(text)} `);
+export const picksListedJob = (input: string): boolean => { const text = words(input).replace(/(?:^| )(?:ال)?(?:سنه|فرقه|ترم|صف|دفعه|مره|شهاده|لغه) (?:ال)?(?:اولي|اول|تانيه|تاني|تالته|تالت|اخيره|اخير)(?= |$)/gu, ' '); return words(text).split(' ').length <= 12
+  && !/ (?:وريني|اشوف|نشوف|شوف|ابعت|ابعتلي) /u.test(` ${words(text)} `) && / (?:رقم [1-9]|الاولي|الاول|التانيه|التاني|التالته|التالت|الاخيره|الاخير|دي مناسبه|مناسبه ليا|مناسب ليا|عجبتني|اقدم ازاي|اقدم فين|عايز اقدم|عايزه اقدم|عاوز اقدم) /u.test(` ${words(text)} `); };
 
 /** A number from the fields menu, alone («3») or with details («3 الجيزة»). `alone` numbers count only as an answer to a
  * menu the customer has received; «6 اكتوبر» and «3 سنين خبرة» are never a pick. */

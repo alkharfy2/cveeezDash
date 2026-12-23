@@ -53,6 +53,7 @@ async function wordFiles(): Promise<void> {
   for (const [name, bytes] of Object.entries({
     empty: new Uint8Array(), pdf: tinyPdf(), 'no text': tinyDocx('<w:p/>'), scan: tinyDocx('<w:p><w:r><w:drawing/></w:r></w:p>'), 'two words': tinyDocx(`<w:p>${run('My CV')}</w:p>`),
     'no document': tinyDocx({ 'word/styles.xml': body }), 'only a header': tinyDocx({ 'word/header1.xml': header('Accountant with five years of experience in Giza') }),
+    'one header named again and again': tinyDocx({ 'word/document.xml': body.replace('</w:body>', uses('default', 1).repeat(60_000) + '</w:body>').replace('five years of experience', ''), 'word/_rels/document.xml.rels': rels, 'word/header1.xml': '<w:p/>'.repeat(300_000) }),
     'many tags': tinyDocx({ 'word/document.xml': '<w:headerReference '.repeat(150_000), 'word/_rels/document.xml.rels': '<Relationship Id='.repeat(80_000) }), truncated: good.slice(0, good.length - 30), 'broken data': good.map((byte, i) => i > 60 && i < 250 ? 0xff : byte),
     'zip bomb': tinyDocx(' '.repeat(50 * 1024 * 1024)), 'bomb in many parts': tinyDocx(Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`word/header${i}.xml`, header('x'.repeat(1024 * 1024))]))),
     'endless tag': tinyDocx('<'.repeat(3_000_000)), attributes: tinyDocx(`<w:p ${attributes}/>`), 'bad entity': tinyDocx(`<w:p>${line}${run('&#x110000;')}</w:p>`),

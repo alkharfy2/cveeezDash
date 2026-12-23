@@ -67,7 +67,8 @@ function shownHeaders(main: string, rels = ''): string[] {
     if (/^w:headerReference\s/u.test(piece)) used.push({ type: attribute(piece, 'w:type'), id: attribute(piece, 'r:id') });
     else if (/^w:titlePg(?![\w:])/u.test(piece)) titlePage ||= !/w:val="(?:0|false|off)"/u.test(piece);
   }
-  return used.filter(({ type }) => type === 'default' || type === 'first' && titlePage).map(({ id }) => 'word/' + (targets.get(id) ?? '').replace(/^\/?word\//u, ''));
+  // Each once, however many sections name it.
+  return [...new Set(used.filter(({ type }) => type === 'default' || type === 'first' && titlePage).map(({ id }) => 'word/' + (targets.get(id) ?? '').replace(/^\/?word\//u, '')))];
 }
 
 /**

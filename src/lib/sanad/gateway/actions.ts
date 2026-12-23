@@ -6,7 +6,7 @@ import { ensureConversation } from '../funnel/store';
 import { actionEligibility, timestampMs, waitingSince, type ModeratorAction } from './action-rules';
 import { parseGatewaySessions, SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
 import { gatewayIdentity } from './identity';
-import { isCvOrder, systemReturnDue } from './ownership';
+import { isStaffRequest, systemReturnDue } from './ownership';
 import { queueUnansweredMessages } from './unanswered';
 import { uncappedReplies } from '@/lib/gateway/sanad-reply-limit';
 
@@ -45,8 +45,8 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
       decidedBy: input.uid, sinceMs: input.atMs, seq, protected: true,
       ...(!g.sanad?.protected ? { protectionStartedAtMs: input.atMs } : {}), handoff: null,
       ...(input.automatic && g.sanad?.reason === 'handoff' ? { autoReturnedAtMs: input.atMs } : {}) };
-    // Nobody took a CV order: Sanad goes on with the search, and the order stays on the staff's list.
-    const clearEscalation = input.action === 'return' && String(g.escalationReason ?? '').startsWith('sanad:') && !(input.automatic && isCvOrder(g.sanad));
+    // Nobody took the request: Sanad goes on with the search, and the request stays on the staff's list.
+    const clearEscalation = input.action === 'return' && String(g.escalationReason ?? '').startsWith('sanad:') && !(input.automatic && isStaffRequest(g.sanad));
     tx.update(ref, { sanad, ...(clearEscalation ? { escalated: false, escalationReason: FieldValue.delete() } : {}) });
     return { g, session, seq, identity, clearEscalation };
   });
