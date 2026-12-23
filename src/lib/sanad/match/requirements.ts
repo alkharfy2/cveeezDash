@@ -9,7 +9,7 @@ import { SANAD_CERTIFICATE_IDS } from '../jobs/vocab';
 import { displayJobTitle, isJobDigest, isReservedPost, RARE_LANGUAGE_RE, titleIsSentence, titleSeniority } from '../jobs/roles';
 import type { MatchPolicy } from './policy';
 import type { Question, RequirementCheck, RequirementsResult, SanadMatchJob, SanadMatchProfile } from './types';
-import { hasSpecializations } from '../jobs/specializations';
+import { hasSpecializations, titleAsksEnglish } from '../jobs/specializations';
 
 export interface MatchContext { nowMs: number; policy: MatchPolicy; holidays?: ReadonlySet<string> }
 
@@ -113,7 +113,7 @@ export function evaluateRequirements(
   if (titleIsSentence(displayJobTitle(job.title)) || isJobDigest(job.title)) add('title', 'fail', 'title_is_sentence');
   // Campaign 2026-12-22: «(Disability Hiring)» came first, with the free link, and «Greek Speaking» went to three customers.
   else if (isReservedPost(job.title)) add('title', 'fail', 'reserved_post');
-  else if (RARE_LANGUAGE_RE.test(job.title)) add('title', 'fail', 'language_not_covered');
+  else if (RARE_LANGUAGE_RE.test(job.title) || profile.avoidEnglish && titleAsksEnglish(job.title)) add('title', 'fail', 'language_not_covered');
   if (profile.years !== null && profile.years >= 5 && isInternshipFor(job.title, job.seniority, req?.minYears)) {
     add('seniority', 'fail', 'internship_for_experienced');
   } else if (profile.years !== null && profile.years >= 8 && isJuniorTitle(job.title, req?.minYears)) {

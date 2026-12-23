@@ -1,5 +1,6 @@
 import { previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
-import { FUNNEL_LIMITS, type HandoffReason, type JobSuggestion, type PreviewResult } from './types';
+import { FUNNEL_LIMITS, type Avoid, type HandoffReason, type JobSuggestion, type PreviewResult } from './types';
+import { SANAD_TRACK_LABEL_AR } from '../tracks';
 import type { AddGuideSection } from './grammar';
 import type { DutyChoice, UnappliedEdit } from '../cv/types';
 import type { OfferTerms } from '../plans/config';
@@ -54,6 +55,18 @@ export const OUTSIDE_AGAIN = `المجال ده مش متاح عند سند دل
 const OPEN_FIELDS = '2️⃣ مبيعات\n3️⃣ خدمة عملاء وكول سنتر\n4️⃣ سكرتارية وإدارة\n9️⃣ مشتريات ومخازن';
 /** Their CV is outside the eight fields (campaign 2026-12-22: these leads were handed to staff and lost). Numbers match JOB_FIELDS_MENU. */
 export const PICK_FIELD = `مجالك الأساسي لسه مش عند سند 🙏 بس ممكن أدوّرلك في مجال من دول لو يناسبك، ابعت رقمه:\n${OPEN_FIELDS}`;
+/** They turned this work down in their own words; it is said back once so they know it was heard. */
+export function avoidedAr(avoid: Avoid): string {
+  const names = [...(avoid.tracks ?? []).map(track => SANAD_TRACK_LABEL_AR[track]),
+    ...(!avoid.tracks?.includes('sales') && avoid.roleIds?.includes('sales_rep') ? ['شغل المندوبين اللي في الشارع'] : []),
+    ...(!avoid.tracks?.includes('sales') && avoid.roleIds?.includes('sales_coordinator') ? ['تنسيق المبيعات'] : []), ...(avoid.english ? ['وظايف عنوانها بيطلب إنجليزي'] : [])];
+  return `تمام، مش هدوّرلك في ${names.join(' ولا ')} 👍`;
+}
+/** At the offer, under jobs from several fields: the daily lists need one of them. */
+export const WHICH_FIELD = 'أنهي مجال أقرب ليك؟ اكتب اسمه وأدوّرلك فيه.';
+/** Nothing of their fields is left after what they turned down. */
+export const pickOtherFieldAr = (avoid: Avoid | null | undefined): string => 'تحب أدوّرلك في إيه؟ ابعت الرقم:\n'
+  + OPEN_FIELDS.split('\n').filter((_line, i) => !avoid?.tracks?.includes((['sales', 'customer_service', 'hr_admin', 'supply_chain'] as const)[i])).join('\n') + '\nولو مجال تاني اكتبه.';
 export const PICK_FIELD_AGAIN = `ابعت رقم المجال اللي يناسبك وأدوّرلك فيه:\n${OPEN_FIELDS}`;
 export const PICK_FIELD_PRO = `المجال ده محتاج مؤهل أو خبرة فيه. لو عندك، اكتبهالي في رسالة. ولو لأ، ابعت رقم مجال من دول:\n${OPEN_FIELDS}`;
 // Campaign 2026-12-22: the list is in English because companies post it that way.

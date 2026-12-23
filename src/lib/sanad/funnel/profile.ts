@@ -8,6 +8,7 @@ import { SANAD_SKILL_IDS, type SanadCertificateId, type SanadSkillId } from '../
 import { SANAD_ROLES } from '../jobs/roles';
 import { CERTIFICATE_LABEL_AR, GOVERNORATE_LABEL_AR, METRO_LABEL_AR, ROLE_LABEL_AR, SKILL_LABEL, formatYearsAr } from '../match/reasons';
 import { SanadMatchProfileSchema, type SanadMatchProfile } from '../match/types';
+import { avoidsRole } from './job-search';
 import type { ExtractedProfile, FunnelState, HandoffReason } from './types';
 import { sanadLog } from '../redact';
 
@@ -45,7 +46,9 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
   const p = state.profile;
   if (!p || state.profileConfirmedAtMs === null || p.track === null) return null;
   const a = state.onboarding?.answers ?? {};
-  const roleIds = [...new Set(p.roleIds)].filter((role) => SANAD_ROLES[role]?.track === p.track).slice(0, 4);
+  const own = [...new Set(p.roleIds)].filter((role) => SANAD_ROLES[role]?.track === p.track), wanted = own.filter(role => !avoidsRole(state.avoid, role));
+  // Never an empty profile: a subscriber without one would silently drop out of the daily lists.
+  const roleIds = (wanted.length ? wanted : own).slice(0, 4);
   if (!roleIds.length) return null;
   const currentEmployer = a.currentEmployer !== undefined ? a.currentEmployer : p.currentEmployer;
   const excludedEmployers = [...a.excludedEmployers ?? []];
@@ -64,7 +67,7 @@ export function toMatchProfile(state: FunnelState, id: string): SanadMatchProfil
     militaryStatus: a.militaryStatus !== undefined ? a.militaryStatus : demographicsConfirmed(state) ? p.militaryStatus : null,
     nationality: demographicsConfirmed(state) ? p.nationality : null,
     certificates: p.certificates, certificatesComplete: false, skills: p.skills,
-    currentEmployer, excludedEmployers, ...(protectedEmployers.length ? { protectedEmployers: protectedEmployers.slice(0, 40) } : {}), answers: {},
+    currentEmployer, excludedEmployers, ...(protectedEmployers.length ? { protectedEmployers: protectedEmployers.slice(0, 40) } : {}), ...(state.avoid?.english ? { avoidEnglish: true } : {}), answers: {},
   });
   // S2#15: a confirmed customer whose profile fails the schema would silently drop out of allocation; say which
   // fields (paths only, never values) so the owner sees it in the logs.

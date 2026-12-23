@@ -17,8 +17,8 @@ import { GOVERNORATE_LABEL_AR, matchReasonsAr, METRO_LABEL_AR, ROLE_LABEL_AR } f
 import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
 import { sanadLog } from '../redact';
 import { containsContact, previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
-import { FUNNEL_LIMITS, type JobSearch, type JobSuggestion, type PreviewItem, type PreviewResult } from './types';
-import { isRemoteTitle, nearbyJobs } from './job-search';
+import { FUNNEL_LIMITS, type Avoid, type JobSearch, type JobSuggestion, type PreviewItem, type PreviewResult } from './types';
+import { avoidsJob, isRemoteTitle, nearbyJobs } from './job-search';
 import { jobVisible } from '../jobs/visibility';
 
 export interface PreviewDeps {
@@ -29,6 +29,8 @@ export interface PreviewDeps {
   convId?: string;
   /** They asked for work from home only: posts titled so come first. */
   remoteOnly?: boolean;
+  /** Work they turned down. */
+  avoid?: Avoid;
   /** JSearch top-up for missing (role, city) pairs; omitted → cache only. */
   search?: { apiKeys: string[]; baseUrl?: string; fetchImpl?: typeof fetch; caps?: BudgetCaps; deadlineMs?: number };
 }
@@ -127,7 +129,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   const holidays = await readSanadHolidays(db);
   let jobs: SanadMatchJob[] = [];
   const rank = async () => {
-    jobs = (await loadRecentMatchJobs(db, nowMs, { includeSynthetic })).jobs;
+    jobs = (await loadRecentMatchJobs(db, nowMs, { includeSynthetic })).jobs.filter(job => !avoidsJob(deps.avoid, job));
     return rankJobsForProfile(profile, jobs, { nowMs, policy, holidays, mode: 'preview' });
   };
   let ranked = await rank();

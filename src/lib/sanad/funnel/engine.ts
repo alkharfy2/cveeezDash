@@ -4,7 +4,7 @@ import type { DigestItem } from '../daily/types';
 import * as copy from './copy';
 import { erasureActive } from './erasure';
 import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail, menuPick, onSiteWork, outsideCurrentFields, picksListedJob, searchChoices,
-  saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, statedYears, type SearchChoices } from './job-search';
+  saysSearch, starter, startsWithJobDetails, chosenRoles, pickedField, statedYears, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
 import { scrubContacts } from './scrub';
@@ -21,7 +21,7 @@ import { isSyntheticFixtureText } from './fixtures';
 import { cardTextAr, demographicsShown, handoffNoteAr, refreshMatchFacts, toMatchProfile } from './profile';
 import {
   APPLY_CONSENT_VERSION, AUTOPILOT_CONSENT_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION, truncateCvText,
-  type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
+  type Avoid, type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
   type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type JobSearch, type QuestionDispatch, type StepResult,
 } from './types';
 
@@ -245,14 +245,15 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   /** The customer's own question, worded by the model from facts the code supplies. Only after the consent, and only
    * where the alternative is the same fixed line again (campaign 2026-12-22). False = the caller's fixed reply stands. */
   async function answerByAi(text: string): Promise<boolean> {
-    const step = s.stage === 'paywall' ? 'offer' as const : s.stage === 'awaiting_cv' ? 'describe_work' as const : null;
+    const step = s.stage === 'paywall' ? 'offer' as const : s.stage === 'awaiting_cv' ? 'describe_work' as const : s.stage === 'card' ? 'confirm_card' as const : null;
     if (askedAi || !step || entitled() || !s.consent || erasureActive(s) || !services.answerQuestion || grammar.looksLikeJobPost(text)) return false;
     const used = s.aiAnswers && now - s.aiAnswers.sinceMs < 24 * 3_600_000 ? s.aiAnswers : { sinceMs: now, count: 0 };
     if (used.count >= FUNNEL_LIMITS.maxAiAnswersPerDay) return false;
     const p = s.profile, roles = (p?.roleIds ?? []).map(id => ROLE_LABEL_AR[id]);
     const track = p?.track ?? s.wantedField?.track ?? null;
     const customer = [roles.length ? `المجال: ${roles.join('، ')}` : track && `المجال: ${SANAD_TRACK_LABEL_AR[track]}`, p?.cityText && `المدينة: ${p.cityText}`, p?.years && `الخبرة: ${p.years} سنة`,
-      p?.gender && (p.gender === 'female' ? 'female' : 'male')].filter((line): line is string => !!line);
+      p?.gender && (p.gender === 'female' ? 'female' : 'male'),
+      s.avoid && `قال إنه مش عايز: ${[...(s.avoid.tracks ?? []).map(id => SANAD_TRACK_LABEL_AR[id]), ...(s.avoid.roleIds ?? []).map(id => ROLE_LABEL_AR[id]), ...(s.avoid.english ? ['شغل بالإنجليزي'] : [])].join('، ')}`].filter((line): line is string => !!line);
     // Counted before the call and asked once per message: a rejected wording costs the same as a sent one.
     askedAi = true; s.aiAnswers = { sinceMs: used.sinceMs, count: used.count + 1 };
     const answer = await service('answerQuestion', () => services.answerQuestion!({ question: text.trim(), step, customer, returning: s.paid !== null,
@@ -324,7 +325,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const field = js.field ?? (any ? ANY_FIELD : null), place = js.remoteOnly ? { governorate: null, metro: null } : js.place;
     return field && place ? { field, place, ...(js.remoteOnly ? { remoteOnly: true } : {}), ...(any ? { any: true } : {}),
       ...(js.excluded ? { excluded: js.excluded } : {}), ...(js.languages ? { languages: js.languages } : {}),
-      ...(js.arabicOnly ? { arabicOnly: true } : {}) } : null;
+      ...(js.arabicOnly ? { arabicOnly: true } : {}), ...(s.avoid ? { avoid: s.avoid } : {}) } : null;
   }
   /** Their words about work, kept for the analysis they may agree to next, so nobody types the same CV twice. */
   function keepDraft(text: string): void {
@@ -430,7 +431,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       reply(copy.JOB_TITLES_AS_POSTED + '\n\n' + copy.CONSENT_NOTICE); return;
     }
     const anyField = anyJob || beginner && !js.field;
-    if (!choices.field && !choices.place && !anyField && !fromHome && !onSite && !choices.excluded && !choices.arabicOnly && !choices.languages && !beginner) {
+    const out = jobPost ? null : hearWishes(text);
+    if (choices.field) openField(choices.field);
+    if (!choices.field && !choices.place && !anyField && !fromHome && !onSite && !choices.excluded && !choices.arabicOnly && !choices.languages && !beginner && !out) {
       if (js.retry && searchQuery(js)) { s.unknownCount = 0; await runSearch(); return; }
       if (entering) { reply(hello + stagePrompt()); return; }
       const next = offered ? copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE : askAgain();
@@ -597,9 +600,31 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** Their CV names none of the eight fields, but they searched in (or just picked) one. */
   function useWantedField(): boolean {
-    const roles = !entitled() && s.wantedField ? chosenRoles(s.wantedField) : [];
+    const roles = !entitled() && s.wantedField ? chosenRoles(s.wantedField).filter(id => !avoidsRole(s.avoid, id)) : [];
     if (!s.profile || !roles.length) return false;
     s.profile = { ...s.profile, track: s.wantedField!.track, roleIds: roles }; return true;
+  }
+  /** What they turn down is remembered for the whole chat; a field they name is open again. */
+  function hearWishes(text: string): Avoid | null {
+    const { field, languages } = searchChoices(text), out = ruledOut(text, s.profile?.roleIds);
+    if (field) openField(field);
+    if (languages?.includes('lang_english') && s.avoid?.english) s.avoid = { ...s.avoid, english: false };
+    if (out) s.avoid = addAvoid(s.avoid, out);
+    return out;
+  }
+  function openField(field: JobSearch['field']): void {
+    if (s.avoid) s.avoid = { ...s.avoid, tracks: s.avoid.tracks?.filter(id => id !== field.track), roleIds: s.avoid.roleIds?.filter(id => id !== field.roleId) };
+  }
+  /** False = nothing they do is left to search in. */
+  function keepWanted(): boolean {
+    if (!s.profile || !s.avoid) return true;
+    const roleIds = s.profile.roleIds.filter(id => !avoidsRole(s.avoid, id));
+    if (roleIds.length && roleIds.length < s.profile.roleIds.length) s.profile = { ...s.profile, roleIds };
+    return roleIds.length > 0;
+  }
+  async function otherField(lead: string): Promise<void> {
+    if (entitled()) { await handoff('no_track'); return; }
+    s.cvParts = []; s.fieldPick = true; event('outside_field'); go('awaiting_cv'); reply(lead + '\n' + copy.pickOtherFieldAr(s.avoid));
   }
   /** Outside the eight fields: ask for a field they would also take. A subscriber still goes to the team. */
   async function outsideFields(): Promise<void> {
@@ -660,6 +685,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     s.profile = structuredClone(r.profile); s.profileCorrections = []; s.profileConfirmedAtMs = null; s.profileDemographics = null;
     if ((s.profile.track === null || !s.profile.roleIds.length) && !useWantedField()) { await outsideFields(); return; }
     s.cvParts = []; s.cvDraft = null; s.fieldPick = false;
+    if (!recoveringMaster && !keepWanted()) { await otherField(copy.avoidedAr({ tracks: s.profile.track ? [s.profile.track] : [] })); return; }
     if (recoveringMaster) { await sendMaster(s.cvSource); return; }
     showCard(); go('card'); event('card_shown');
   }
@@ -707,7 +733,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       s.profile = { ...s.profile, years }; saveCorrection(); s.profileConfirmedAtMs = null;
       showCard(); go('card'); event('card_edited'); return;
     }
-    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { saveCorrection(); reply(copy.EDIT_NOTED); go('card'); return; }
+    // «مش عايزه مبيعات» needs no model and no edit round either: the search categories change here, or the next list repeats them.
+    const out = hearWishes(text), said = out && searchChoices(text), lastRound = s.editRounds >= FUNNEL_LIMITS.maxEditRounds;
+    if (out && said && (lastRound || !said.field && !said.place && !experienceDetail(text) && !/\p{N}/u.test(text))) {
+      saveCorrection(); s.profileConfirmedAtMs = null; s.unknownCount = 0;
+      if (!keepWanted()) { await otherField(copy.avoidedAr(out)); return; }
+      showCard(copy.avoidedAr(out) + '\n\n'); go('card'); event('card_edited'); return;
+    }
+    if (lastRound) { saveCorrection(); reply(copy.EDIT_NOTED); go('card'); return; }
     s.unknownCount = 0; s.editRounds += 1;
     const cardBefore = cardTextAr(s.profile), asked = s.cardQuestion;
     const r = await service('applyCorrection', () => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass: 'customer' }), unavailable);
@@ -715,6 +748,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       saveCorrection();
       s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null; s.profileDemographics = null;
       if ((s.profile.track === null || !s.profile.roleIds.length) && !useWantedField()) { await outsideFields(); return; }
+      if (!keepWanted()) { await otherField(copy.avoidedAr(out ?? { tracks: s.profile.track ? [s.profile.track] : [] })); return; }
       showCard(); go('card'); event('card_edited');
       // «دور حسب الـCV» changed nothing: a «1» to the card already on their screen confirms the same data.
       if (cardTextAr(s.profile) === cardBefore) s.cardQuestion = resentQuestion(s.cardQuestion!, asked);
@@ -750,7 +784,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const mp = toMatchProfile(s, id);
     if (!mp) { await handoff(s.profile.track === null ? 'no_track' : 'preview_failed'); return; }
     const remoteOnly = !!(s.jobSearch?.remoteOnly ?? s.wantedRemote);
-    const p = await service('buildPreview', () => services.buildPreview(mp, { pool, ...(remoteOnly ? { remoteOnly } : {}) }), unavailable);
+    const p = await service('buildPreview', () => services.buildPreview(mp, { pool, ...(remoteOnly ? { remoteOnly } : {}), ...(s.avoid ? { avoid: s.avoid } : {}) }), unavailable);
     if (!p.ok) { await handoff('preview_failed'); return; }
     const vacancyIds = p.result.items.map((item) => item.vacancyId);
     const marked = await service('markPreviewUsed', async () => {
@@ -1459,7 +1493,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       purgePending();
       Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, handoff: s.owner === 'human' ? s.handoff : null,
         cvSource: null, master: null, masterEmployers: [], profile: null, profileCorrections: [], profileConfirmedAtMs: null, profileDemographics: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null, pendingControl: null,
-        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, salesTalk: [], reasonAsked: false, planAsked: false, offerQuestion: null, earlyAnswerFor: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, fieldPick: false, heldInbound: null, outageRetry: null });
+        activeHelpAtMs: null, gmailConnectLinkAtMs: null, payment: null, processingNotice: null, salesTalk: [], reasonAsked: false, planAsked: false, offerQuestion: null, earlyAnswerFor: null, jobSearch: null, cvDraft: null, wantedField: null, wantedRemote: false, avoid: null, fieldPick: false, heldInbound: null, outageRetry: null });
       result.erase = true; reply(copy.ERASED); event('erased'); return true;
     }
     if (confirmed === 'stop' || grammar.isStopRequest(text)) {
@@ -1524,6 +1558,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (grammar.asksWhereToPay(text)) { await requestPayment('payment', text); return true; }
       // The payment methods are a numbered list too: «2» there is Vodafone Cash, not a no.
       if (s.payment?.awaitingReceipt && s.awaiting !== 'reason' && methodsOnScreen() && grammar.paymentMethodPick(text)) { s.unknownCount = 0; reply(copy.METHOD_NOTED); return true; }
+      if (s.payment?.awaitingReceipt && grammar.promisesPayment(text)) { s.unknownCount = 0; s.awaiting = null; reply(copy.RECEIPT_PROMPT); return true; }
     }
     if (!entitled() && s.stage === 'paywall' && grammar.budgetObjection(text)) {
       // The first time they hear what the smallest offer buys; the second time a person looks at the price.
@@ -1643,22 +1678,26 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       return say(s.stage === 'job_search' ? copy.SERVICE_BRIEF + '\n\n' + stagePrompt() : copy.SERVICE_BRIEF);
     }
     if (s.stage === 'paywall' && !entitled() && (!s.payment?.awaitingReceipt || namesFieldAndPlace(text)) && shortCommand && s.profile?.track
-      && (grammar.routingIntent(text) === 'job' || saysSearch(text) || grammar.homeJob(text)) && !grammar.paywallIntent(text) && !grammar.trustQuestion(text)) {
+      && (grammar.routingIntent(text) === 'job' || saysSearch(text) || grammar.homeJob(text) || ruledOut(text, s.profile.roleIds)) && !grammar.paywallIntent(text) && !grammar.trustQuestion(text)) {
       const { place, field, abroad, languages, arabicOnly } = searchChoices(text);
       if (abroad) { s.awaiting = null; return say(copy.LOCAL_ONLY); }
       const own = s.profile.governorate || s.profile.metro ? { governorate: s.profile.governorate, metro: s.profile.metro } : null;
-      const remoteOnly = grammar.homeJob(text), where = place ?? s.jobSearch?.place ?? (remoteOnly ? { governorate: null, metro: null } : field ? own : null);
+      const remoteOnly = grammar.homeJob(text), where = place ?? s.jobSearch?.place ?? (remoteOnly ? { governorate: null, metro: null } : field || ruledOut(text, s.profile.roleIds) ? own : null);
       // «الوظايف دي بعيدة عن بني سويف» names the city they already gave: a complaint, not a new search.
       const here = !!place && place.governorate === s.profile.governorate;
-      const sameSearch = !remoteOnly && ((here || !place) && grammar.jobsComplaint(text) || here && !field && grammar.routingIntent(text) !== 'job');
+      const out = hearWishes(text), left = keepWanted();
+      const sameSearch = !out && !remoteOnly && ((here || !place) && grammar.jobsComplaint(text) || here && !field && grammar.routingIntent(text) !== 'job');
       if (where && !sameSearch) {
         s.awaiting = null;
-        const target = field ?? { track: s.profile.track, roleId: s.profile.roleIds[0] ?? null };
-        const items = await service('suggestJobs', () => services.suggestJobs?.({ field: target, place: where, remoteOnly, ...(languages ? { languages } : {}), ...(arabicOnly ? { arabicOnly } : {}) }, toMatchProfile(s, 'search')) ?? null, null);
-        const listed = copy.jobSuggestionsAr(items, { remoteOnly, afterPreview: true });
+        // The lists after payment follow the profile: a field named now replaces one they no longer want at all.
+        if (field && !left && chosenRoles(field).length) s.profile = { ...s.profile, track: field.track, roleIds: chosenRoles(field) };
+        const any = !field && !left, target = field ?? (any ? ANY_FIELD : { track: s.profile.track!, roleId: s.profile.roleIds[0] ?? null });
+        const items = await service('suggestJobs', () => services.suggestJobs?.({ field: target, place: where, remoteOnly, ...(languages ? { languages } : {}), ...(arabicOnly ? { arabicOnly } : {}),
+          ...(any ? { any } : {}), ...(s.avoid ? { avoid: s.avoid } : {}) }, toMatchProfile(s, 'search')) ?? null, null);
+        const listed = (out ? copy.avoidedAr(out) + '\n\n' : '') + copy.jobSuggestionsAr(items, { remoteOnly, afterPreview: true, ...(any ? { any } : {}) });
         const found = !(items && !items.length);
         remember(text, listed, found);
-        return say(listed + '\n\n' + (!found ? copy.SEARCH_ELSEWHERE : await offerTerms() ? await nextStep() : copy.PAYWALL_MENU));
+        return say(listed + '\n\n' + (any ? copy.WHICH_FIELD : !found ? copy.SEARCH_ELSEWHERE : await offerTerms() ? await nextStep() : copy.PAYWALL_MENU));
       }
     }
     if (s.stage === 'awaiting_cv' && grammar.cvServiceQuestion(text)) return say(copy.CV_QUESTION);
@@ -1994,7 +2033,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     case 'awaiting_cv': {
       const field = m.kind === 'text' && s.fieldPick && !entitled() ? pickedField(m.text) : null;
       if (field) {
-        s.unknownCount = 0;
+        s.unknownCount = 0; openField(field);
         if (!chosenRoles(field).length) { reply(copy.PICK_FIELD_PRO); break; }
         s.wantedField = field; s.fieldPick = false;
         if (useWantedField()) { s.cvDraft = null; showCard(); go('card'); event('card_shown'); }
@@ -2046,6 +2085,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         else { reply(copy.EDIT_ASK); go('editing'); }
       } else if (grammar.isCourtesy(text)) s.unknownCount = 0;
       else if (s.stage === 'card' && text.length < 4) await unknown(copy.CARD_REASK);
+      // «لو روحت القاهرة فيه سكن؟» got the same card back as if it were a correction (campaign 2026-12-23).
+      else if (s.stage === 'card' && /[?؟]\s*$|^(?:هو|هل|يعني ايه|ايه هو|ايه هي|ايه ال)(?: |$)/u.test(text) && !entitled() && await answerByAi(text)) break;
       else if (text) await applyEdit(cityAlone(text) ? `ساكن في ${text}` : correction);
       break;
     }

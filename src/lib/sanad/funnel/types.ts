@@ -188,7 +188,10 @@ export interface JobSearch {
   /** Working languages they said they have, and «عربي بس». */
   languages?: SanadSkillId[];
   arabicOnly?: boolean;
+  avoid?: Avoid;
 }
+/** Work the customer turned down in their own words. It never comes back unless they ask for it. */
+export interface Avoid { tracks?: SanadTrack[]; roleIds?: SanadRoleId[]; /** Titles that ask for English. */ english?: boolean }
 export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'roleAr' | 'employerAr' | 'placeAr'> & {
   /** Nothing in their area: the same field in Greater Cairo, said so in the message. */
   elsewhere?: boolean };
@@ -298,6 +301,8 @@ export interface FunnelState {
   wantedField?: JobSearch['field'] | null;
   /** They searched for work from home before consent: the three free matches put it first. */
   wantedRemote?: boolean;
+  /** Work they turned down («مش عايز مبيعات», «عربي بس»). */
+  avoid?: Avoid | null;
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
   /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
@@ -588,7 +593,7 @@ export interface FunnelServices {
   extractCv(parts: CvPart[], opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<ExtractOutcome>;
   applyCorrection(profile: ExtractedProfile, correction: string, opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<ExtractOutcome>;
   /** Read-only ranking (H1/H2, preview mode); may run budgeted searches for missing pairs. */
-  buildPreview(profile: SanadMatchProfile, opts: { pool: BudgetPool; remoteOnly?: boolean }): Promise<PreviewOutcome>;
+  buildPreview(profile: SanadMatchProfile, opts: { pool: BudgetPool; remoteOnly?: boolean; avoid?: Avoid }): Promise<PreviewOutcome>;
   /** Checks the claim before building a reply; commit/delivery owns consumption. */
   markPreviewUsed(result: { status: 'shown' | 'none'; vacancyIds: string[] }): Promise<void>;
   /** Active priced plans for the customer's track (both tracks when unknown). */

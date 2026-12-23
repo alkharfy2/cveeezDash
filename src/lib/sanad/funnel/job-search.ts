@@ -8,7 +8,7 @@ import type { SanadSkillId } from '../jobs/vocab';
 import type { SanadMatchJob } from '../match/types';
 import { titleNamesAbroad } from '../match/requirements';
 import { customerPlace } from './customer-place';
-import type { JobSearch } from './types';
+import type { Avoid, JobSearch } from './types';
 
 type Field = JobSearch['field'];
 // People often reply with a field, while the vacancy classifier expects a job title.
@@ -99,7 +99,7 @@ function fieldOf(text: string): Field | undefined {
 }
 
 // «غير التسويق والمبيعات», «مش عاوزة مبيعات», «مبيعات لا» (campaign 2026-12-22: they got sales and marketing jobs).
-const NEGATOR = /(^| )(?:غير|بدون|بلاش|بره|برا|بعيد عن|ماعدا|معدا|ما عدا|الا|مش(?: (?:عايز|عاوز|عايزه|عاوزه|عوزه|حابب|حابه|بحب|لاقي|هينفع))?)(?: (?:في|ف|مجال|شغل))*((?: \S+){1,4})/gu;
+const NEGATOR = /(^| )(?:غير|بدون|بلاش|بره|برا|بعيد عن|ماعدا|معدا|ما عدا|الا|مش(?: (?:عايز|عاوز|عايزه|عاوزه|عوزه|حابب|حابه|بحب|هينفع))?)(?: (?:في|ف|مجال|شغل|حاجه|اي|خالص|نهائي|فيها|فيه|اشتغل|اشتغلت|يكون|تكون))*((?: \S+){1,4})/gu;
 function splitNegated(text: string): { rest: string; excluded: SanadTrack[] } {
   const excluded = new Set<SanadTrack>();
   const strip = (list: string[]): number => {
@@ -115,7 +115,8 @@ function splitNegated(text: string): { rest: string; excluded: SanadTrack[] } {
     }
     return used;
   };
-  let rest = words(text).replace(NEGATOR, (all: string, lead: string, tail: string) => {
+  // «مش عايز غير مبيعات» asks for sales only.
+  let rest = words(text).replace(/(^| )(?:مش|ما) (?:عايز|عاوز|عوز)\S* (?:\S+ )?(?:غير|الا) /gu, '$1').replace(NEGATOR, (all: string, lead: string, tail: string) => {
     const list = tail.trim().split(' '), used = strip(list);
     return used ? `${lead}${list.slice(used).join(' ')}` : all;
   });
@@ -153,6 +154,10 @@ export function searchChoices(input: string): SearchChoices {
   const { place, abroad } = customerPlace(text);
   const choices: SearchChoices = {};
   if (field && !excluded.includes(field.track)) choices.field = { ...field };
+  // «انا مش مندوب انا مدير مبيعات» turns down one job, not the field.
+  else if (field?.roleId && field.track === 'sales' && field.roleId !== 'sales_rep' && outdoorWork.test(words(text)) && !coordination.test(words(text))) {
+    excluded.splice(excluded.indexOf('sales'), 1); choices.field = { ...field };
+  }
   if (place) choices.place = place;
   if (abroad) choices.abroad = true;
   if (excluded.length) choices.excluded = excluded;
@@ -164,7 +169,35 @@ export function searchChoices(input: string): SearchChoices {
   return choices;
 }
 
-const noEnglish = / (?:(?:بدون|من غير|مش|بلاش|مليش في|ماليش في|معيش|معييش|مبعرفش|مش بفهم|مش بعرف|مش هستخدم|مش عندي)(?: \S+)? (?:ال|بال|ب)?(?:انجليزي|انجليزيه|انجلش|انجلوش|لغه|لغات)|شغلي كله عربي|بالعربي|عربي بس|عربي فقط|فقط عربي|(?:خدمه|كول سنتر|شات) \S*\s?عربي\S*|كول سنتر ب?عربي|لغه عربيه) /u;
+const noEnglish = / (?:(?:كله|كلها|كلو|كلهم) (?:ب|بال)?(?:انجليزي|انجليزيه|انجلش|انجليش)|(?:ال)?(?:انجليزي|انجليزيه|انجليزيتي|انجلش|انجليش)(?: \S+)? (?:ضعيف|ضعيفه|صفر|وحش|وحشه|مش قوي|مش كويس)|(?:بدون|من غير|مش|بلاش|مليش في|ماليش في|معيش|معييش|مبعرفش|مش بفهم|مش بعرف|مش هستخدم|مش عندي)(?: \S+)? (?:ال|بال|ب)?(?:انجليزي|انجليزيه|انجلش|انجليش|انجلوش|لغه|لغات)|شغلي كله عربي|بالعربي|عربي بس|عربي فقط|فقط عربي|(?:خدمه|كول سنتر|شات) \S*\s?عربي\S*|كول سنتر ب?عربي|لغه عربيه) /u;
+// Up to five words between the refusal and the work, never across «بس عايز …».
+const turnsDown = (work: string): RegExp => new RegExp(`(?:^| )و?(?:مش|بلاش|غير|بدون|ولا|مو|ليس|ليست)(?: (?:عايز|عاوز|عوز|حابب|حابه|بحب|بفضل|هينفع|ينفع|محتاج)\\S*)?(?: (?!لاقي|غير|الا|عايز|عاوز|عوز|بس|لكن|انا|انام|اقعد|ابقي|نبقي|اترمي|بعيد|شرط|مشكله|فارق|لازم|هيفرق)\\S+){0,4}? (?:و|ب|ف|ل)?(?:ال)?(?:${work})(?: |$)`, 'u');
+const OUTDOOR_WORDS = 'مندوب\\S*|شارع|ميداني\\S*|مبيعات خارجي\\S*|خارج (?:ال)?(?:مكان|مكتب|شركه|محل)';
+const outdoorWork = turnsDown(OUTDOOR_WORDS), targetWork = turnsDown('تارجت|تارجيت|تارقت|target'), coordination = turnsDown('منسق مبيعات|منسقه مبيعات');
+const OUTDOOR_ROLES: readonly SanadRoleId[] = ['sales_rep', 'sales_medical_rep', 'sales_real_estate'];
+/** The kinds of work they turn down, for the rest of the chat. Campaign 2026-12-23: «مش عايزه مندوب ولا حاجه في الشارع» was «noted», and the three
+ * free matches were all outdoor sales. */
+export function ruledOut(text: string, onCard: readonly SanadRoleId[] = []): Avoid | null {
+  if (/[?؟]/u.test(text)) return null;
+  // «لا مندوب مبيعات» under a card that says «مندوب مبيعات» turns it down; anywhere else «لا، مبيعات» asks for it.
+  const no = /^لا (?!.* بس$)(.+)$/u.exec(words(text))?.[1], named = no && !NEGATED.test(no) ? searchChoices(no).field : undefined;
+  if (named?.roleId && onCard.includes(named.roleId) && no!.split(' ').length <= 3 && !/^(?:انا|شغلي|مجالي|عايز|عاوز|عوز|بدور|محتاج)/u.test(no!)
+    && (named.track !== 'sales' || outdoorWork.test(`مش ${no}`))) return ruledOut(`مش ${no}`);
+  const said = words(text), outdoor = outdoorWork.test(said), target = targetWork.test(said);
+  // «مش عايز مندوب مبيعات» leaves the shop and the office; «مش عايز مبيعات ولا مندوب» leaves nothing of the field.
+  const tracks = searchChoices(outdoor ? said.replace(/(?:^| )(?:و|ال)*مندوب\S*(?: (?:ال)?مبيعات)?(?= |$)/gu, ' ') : text).excluded ?? [];
+  if (target && !tracks.includes('sales')) tracks.push('sales');
+  const roleIds: SanadRoleId[] = [...outdoor ? OUTDOOR_ROLES : [], ...target ? ['cs_telesales' as const] : [], ...coordination.test(said) ? ['sales_coordinator' as const] : []];
+  const english = arabicOnly(text);
+  return tracks.length || roleIds.length || english ? { ...(tracks.length ? { tracks } : {}), ...(roleIds.length ? { roleIds } : {}), ...(english ? { english } : {}) } : null;
+}
+const NEGATED = /(?:^| )(?:مش|بلاش|غير|بدون|ولا)(?: |$)/u;
+export const addAvoid = (a: Avoid | null | undefined, b: Avoid): Avoid => ({ tracks: [...new Set([...a?.tracks ?? [], ...b.tracks ?? []])],
+  roleIds: [...new Set([...a?.roleIds ?? [], ...b.roleIds ?? []])], ...(a?.english || b.english ? { english: true } : {}) });
+export const avoidsRole = (avoid: Avoid | null | undefined, roleId: SanadRoleId): boolean => !!avoid?.roleIds?.includes(roleId) || !!avoid?.tracks?.includes(SANAD_ROLES[roleId].track);
+/** A job they already turned down is no suggestion, however well it matches. */
+export const avoidsJob = (avoid: Avoid | null | undefined, job: Pick<SanadMatchJob, 'roleId' | 'track' | 'title'>): boolean => !!avoid
+  && (!!job.track && !!avoid.tracks?.includes(job.track) || !!job.roleId && !!avoid.roleIds?.includes(job.roleId) || !!avoid.english && titleAsksEnglish(job.title));
 /** «كول سنتر عربي», «مش بفهم انجليزي», «من غير لغات». */
 export const arabicOnly = (text: string): boolean => noEnglish.test(` ${words(text)} `);
 
@@ -272,7 +305,7 @@ export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: numbe
   const plain = (job: SanadMatchJob) => Number((query.languages?.includes('lang_english') || !titleAsksEnglish(job.title))
     && (field.roleId === 'sales_medical_rep' || !medicalSales.test(job.title)));
   // Same title guards as the CV preview (campaign 2026-12-21): no post sentence as a title, no foreign city in it.
-  const found = jobs.filter(job => job.eligible && roleFits(query, job) && languageFits(query, job)
+  const found = jobs.filter(job => job.eligible && !avoidsJob(query.avoid, job) && roleFits(query, job) && languageFits(query, job)
     && (query.remoteOnly ? isRemoteTitle(job.title) && !job.place.nonEgypt
       : placeMatches(place, { ...job.place, matched: [] }))
     && !titleIsSentence(displayJobTitle(job.title)) && !titleNamesAbroad(job.title) && !isReservedPost(job.title) && !isJobDigest(job.title)

@@ -2055,12 +2055,69 @@ async function main(): Promise<void> {
     // Codex review 11: only a clear request starts a subscriber's messages again, and only one written after the stop.
     for (const said of ['بكام التجديد', 'ليه موقفتوش الرسايل؟', 'موقفتش الرسايل ليه؟', 'ليه لسه بتبعتوا وظايف؟']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(text(r), copy.STOPPED_HINT, said); }
     for (const said of ['متبعتليش وظايف تاني', 'مش عايز وظايف', 'مش عايز أوقف الاشتراك بس متبعتليش وظايف تاني', 'اتلغبطت بس متبعتوش تاني']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(r.replies.length, 0, said); }
+    // Codex review 15: what we got wrong is a complaint, never their own mistake; «رجعولي الفلوس» goes to a person.
+    for (const said of ['انتوا لخبطتوا بياناتي كلها', 'بياناتي اتلخبطت عندكم', 'بتبعتولي وظايف بالغلط', 'انتوا غلطتوا في اسمي', 'مش راجع ابدا']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); }
+    for (const said of ['رجعولي الفلوس', 'رجعلي ال250 جنيه']) { const r = await run(off.state, inbound(said), fake()); assert.equal(r.state.stage, 'stopped', said); assert.equal(r.handoff?.reason, 'human_request', said); }
+    for (const said of ['انا اتلغبط', 'معلش اتلخبطت', 'انا لخبطت', 'كانت بالغلط', 'دوست وقف بالغلط']) assert.equal((await run(off.state, inbound(said), fake())).state.stage, 'active', said);
     const late = inbound('كمّل'); if (late.kind === 'inbound') late.message.atMs = off.state.stoppedAtMs!;
     const older = inbound('وقف'); if (older.kind === 'inbound') older.message.atMs = 1;
     assert.equal((await step(off.state, older, fake().services)).state.stoppedAtMs, off.state.stoppedAtMs, 'an older stop delivered late never moves the stop back');
     const stale = await step(off.state, late, fake().services); assert.equal(stale.state.stage, 'stopped'); assert.equal(stale.replies.length, 0);
     const { stoppedFrom: _from, ...old } = left.state; assert.equal((await run(old as FunnelState, inbound('كمل'), fake())).state.stage, 'paywall');
     const gone = await run((await run(state('erased'), inbound('وقف'), f)).state, inbound('بدوّر على شغل'), fake()); assert.equal(gone.state.consent, null); assert.ok(text(gone).includes(copy.ASK_JOB_SEARCH));
+  }
+  { // Campaign 2026-12-23: «مش عايزه مندوب ولا حاجه في الشارع» was «noted» after three edits, and the three free matches were all outdoor sales.
+    const profile: ExtractedProfile = { ...structuredClone(extracted), track: 'sales', roleIds: ['sales_retail', 'sales_coordinator', 'sales_rep'] };
+    const card = (editRounds = 0): FunnelState => ({ ...state('card'), editRounds, profile: structuredClone(profile) });
+    for (const rounds of [0, FUNNEL_LIMITS.maxEditRounds]) {
+      const f = fake();
+      let r = await run(card(rounds), inbound('انا مش عايزه اي حاجه في الشارع عايزه مكان اشتغل فيه مش عايزه مندوب مبيعات'), f);
+      assert.equal(count(f, 'applyCorrection'), 0); assert.equal(r.state.stage, 'card'); assert.deepEqual(r.state.profile?.roleIds, ['sales_retail', 'sales_coordinator']);
+      assert.ok(text(r).startsWith(copy.avoidedAr({ roleIds: ['sales_rep'] }))); assert.ok(!text(r).includes('هدوّرلك في إعلانات: مندوب')); assert.equal(r.state.editRounds, rounds);
+      r = await run(r.state, inbound('صح'), f);
+      const opts = f.calls.find(c => c.name === 'buildPreview')!.args[1] as { avoid?: { roleIds: string[] } };
+      assert.ok(opts.avoid?.roleIds.includes('sales_rep')); assert.deepEqual((f.calls.find(c => c.name === 'buildPreview')!.args[0] as { roleIds: string[] }).roleIds, ['sales_retail', 'sales_coordinator']);
+      // Nothing of the field is left: one question with the other fields, then the card for the one they pick.
+      const none = await run(card(rounds), inbound('مش عايزه مبيعات ولا مندوب'), fake());
+      assert.equal(none.state.stage, 'awaiting_cv'); assert.ok(!text(none).includes('2️⃣')); assert.ok(text(none).includes('4️⃣ سكرتارية وإدارة'));
+      const picked = await run(none.state, inbound('4'), fake()); assert.equal(picked.state.stage, 'card'); assert.equal(picked.state.profile?.track, 'hr_admin');
+      const back = await run(none.state, inbound('2'), fake()); assert.equal(back.state.profile?.track, 'sales', 'asked for by name, the field is open again'); assert.ok(back.state.profile!.roleIds.length);
+      const no = await run(card(rounds), inbound('لا مندوب مبيعات'), fake()); assert.deepEqual(no.state.profile?.roleIds, ['sales_retail', 'sales_coordinator']);
+    }
+    // Other details in the same message still go to the model, and its answer cannot bring the work back.
+    let f = fake({ corrections: [{ ok: true, profile: { ...structuredClone(profile), years: 7, roleIds: ['sales_rep', 'sales_retail'] } }] });
+    let r = await run(card(), inbound('خبرتي 7 سنين ومش عايزه مندوب'), f);
+    assert.equal(count(f, 'applyCorrection'), 1); assert.deepEqual(r.state.profile?.roleIds, ['sales_retail']); assert.equal(r.state.profile?.years, 7);
+    // At the offer the same words bring another list, not the menu line.
+    const at: FunnelState = { ...state('paywall'), profile: structuredClone(profile), profileConfirmedAtMs: 1, preview: { status: 'shown', atMs: 1, vacancyIds: ['v1'] } };
+    for (const [said, avoided] of [['أنا عاوزة حاجة لغة عربية', { english: true }], ['لينك التقديم كله انجليزي', { english: true }], ['مش عايزه حاجه فيها تارجت', { tracks: ['sales'] }]] as const) {
+      f = fake(); r = await run(at, inbound(said), f);
+      assert.ok(text(r).startsWith(copy.avoidedAr(avoided as never)), said); assert.equal(count(f, 'suggestJobs'), 1, said); assert.equal(r.state.stage, 'paywall');
+      const query = f.calls.find(c => c.name === 'suggestJobs')!.args[0] as { any?: boolean; avoid: { english?: boolean; tracks?: string[] } };
+      assert.equal(!!query.any, said.includes('تارجت'), said); assert.ok('english' in avoided ? query.avoid.english : query.avoid.tracks?.includes('sales'), said);
+    }
+    // Several fields: one question, and the field they name is the one their daily lists will use.
+    assert.ok(text(r).endsWith(copy.WHICH_FIELD)); r = await run(r.state, inbound('سكرتارية'), fake()); assert.equal(r.state.profile?.track, 'hr_admin'); assert.equal(toMatchProfile(r.state, 'x')?.track, 'hr_admin');
+    assert.deepEqual(toMatchProfile({ ...at, avoid: { tracks: ['sales'] } }, 'x')?.roleIds, profile.roleIds, 'a subscriber never drops out of the lists');
+    assert.equal(toMatchProfile({ ...at, avoid: { english: true } }, 'x')?.avoidEnglish, true); assert.equal(toMatchProfile(at, 'x')?.avoidEnglish, undefined);
+    // What was turned down in the search still counts after the consent.
+    const searching = { ...state('job_search'), consent: null, jobSearch: { place: { governorate: 'cairo' as const, metro: 'greater_cairo' as const } } };
+    f = fake(); r = await run(searching, inbound('اي حاجه بس مش مندوب'), f);
+    assert.ok(r.state.avoid?.roleIds?.includes('sales_rep')); assert.ok((f.calls.find(c => c.name === 'suggestJobs')?.args[0] as { avoid?: { roleIds?: string[] } }).avoid?.roleIds?.includes('sales_rep'));
+    r = await run(searching, inbound('مش لاقي شغل مبيعات'), fake()); assert.equal(r.state.jobSearch?.field?.track, 'sales'); assert.ok(!r.state.avoid?.tracks?.length);
+  }
+  { // Campaign 2026-12-23: «هدفع فودان كاش وابعت» from a chief accountant was answered with «اكتب بكام للسعر».
+    const paying: FunnelState = { ...state('paywall'), profile: structuredClone(extracted), preview: { status: 'shown', atMs: 1, vacancyIds: ['v1'] }, payment: { awaitingReceipt: true, screenshotAsked: false } };
+    for (const said of ['هدفع فودان كاش وابعت', 'هحول دلوقتي', 'تمام هدفع بكره ان شاء الله', 'هحولك 250 فودافون كاش', 'ماشي وهحول كاش']) {
+      const r = await run(paying, inbound(said), fake()); assert.equal(text(r), copy.RECEIPT_PROMPT, said); assert.equal(r.state.payment?.awaitingReceipt, true);
+    }
+    for (const said of ['هدفع لما اشتغل', 'هدفع كام', 'مش هدفع', 'هدفع ازاي', 'هدفع بعد ما اقبض اول مرتب', 'هدفع؟']) assert.equal(grammar.promisesPayment(said), false, said);
+  }
+  { // «لو روحت القاهرة فيه سكن؟» at the card is a question, not a correction.
+    const f = fake(); f.services.answerQuestion = async () => ({ kind: 'answer', text: 'السكن بيختلف من شركة لشركة.' });
+    const r = await run(state('card'), inbound('لو روحت القاهرة هيبقى فيه سكن؟'), f);
+    assert.equal(count(f, 'applyCorrection'), 0); assert.ok(text(r).startsWith('السكن')); assert.ok(text(r).endsWith(copy.CARD_REASK)); assert.equal(r.state.stage, 'card');
+    assert.equal(count(f, 'buildPreview'), 0); assert.equal((await run(r.state, inbound('1'), f)).state.stage, 'paywall');
   }
   {
     const f = fake(); const s = state('card'); s.preview = { status: 'shown', atMs: 1, vacancyIds: ['v1'] };

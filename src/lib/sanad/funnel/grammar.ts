@@ -354,7 +354,7 @@ export const foundJob = (text: string): boolean => /(?:^| )(?<!لو )(?:لقيت
   && !/(?:^| )(?:عايز\S*|عاوز\S*|محتاج\S*|بدور|ادور)(?: |$)/u.test(normalizeLoose(text));
 /** «عايز فلوسي», «الغي الاشتراك»: about money already paid; a person answers. */
 export const refundOrCancel = (text: string): boolean => text.trim().length < 160
-  && /(?:^| )(?:فلوسي|فلوسنا|استرداد|استرجاع|\S{0,3}(?:الغي|الغاء|لغي)\S* (?:ال)?اشتراك\S*)(?: |$)/u.test(normalizeLoose(text));
+  && /(?:^| )(?:فلوسي|فلوسنا|استرداد|استرجاع|\S{0,3}رجع\S* (?:\S+ )?(?:فلوس\S*|مبلغ|اشتراك|[0-9]{3})|\S{0,3}(?:الغي|الغاء|لغي)\S* (?:ال)?اشتراك\S*)(?: |$)/u.test(normalizeLoose(text));
 /** After «وقف»: did they ask to go on? `resume` = the stop was a mistake, or «كمّل»; `request` = they want something now (a job, the price, to
  * subscribe, a payment). Campaign 2026-12-23: «لا انا اتلغبطت» and «عايزه اشترك معاكم» two minutes after a mistaken «وقف» got silence. Thanks, «تمام»,
  * a number and every refusal stay silent. */
@@ -368,7 +368,9 @@ export function comesBack(text: string): 'resume' | 'request' | null {
     || /(?:^| )و?(?:مش|مو|بلاش|مبقتش|مابقتش) (?:\S+ )?(?:عايز\S*|عاوز\S*|عوز\S*|محتاج\S*|هشترك|اشترك|هكمل|اكمل|مهتم\S*|حابب|حابه)(?: |$)/u.test(value)) return null;
   const intent = paywallIntent(text);
   if (intent === 'subscribe' || intent === 'price' || intent === 'payment' || startsNow(text)) return 'request';
-  if (/(?:^| )(?:اتلغبط\S*|اتلخبط\S*|لغبط\S*|لخبط\S*|بالغلط|غلطت|مقصدش|مقصدتش|مكنتش اقصد|ماكنتش اقصد|مش قصدي|مكانش قصدي|رجع(?:ني|وني|يني|لي|ولي|هالي)|شغل(?:وا|ي)? (?:ال)?(?:رسايل|رسائل)|ابعتو?لي (?:\S+ )?تاني|start|ابدا|(?:عايز|عايزه|عاوز|عاوزه|عوزه|حابب|حابه) ارجع|كمل|كملي|كملوا|نكمل|اكمل)(?: |$)/u.test(value)) return 'resume';
+  // Their own mistake, said first: «انتوا لخبطتوا بياناتي» and «بتبعتولي بالغلط» are complaints about us.
+  if (/^(?:(?:لا|انا|معلش|بس|اسف|اسفه|سوري|والله|كان|كانت|ده|دي|دا|جت|جات) )*(?:اتلغبطت?|اتلخبطت?|انا (?:لغبطت|لخبطت|غلطت)|غلطت|(?:(?:بعت|كتبت|وقفت|دوست|دست|ضغطت)(?:ها|ه)? (?:\S+ )?)?بالغلط)(?: |$)|^(?:start|ابدا)$/u.test(value)) return 'resume';
+  if (/(?:^| )(?:مقصدش|مقصدتش|مكنتش اقصد|ماكنتش اقصد|مش قصدي|مكانش قصدي|رجع(?:ني|وني|يني|لي|ولي|هالي)|شغل(?:وا|ي)? (?:ال)?(?:رسايل|رسائل)|ابعتو?لي (?:\S+ )?تاني|(?:عايز|عايزه|عاوز|عاوزه|عوزه|حابب|حابه) ارجع|كمل|كملي|كملوا|نكمل|اكمل)(?: |$)/u.test(value)) return 'resume';
   return routingIntent(text) === 'job' ? 'request' : null;
 }
 export const controlConfirmationReply = (text: string): boolean => approvalCore(text) !== null
@@ -737,7 +739,7 @@ export const claimedAmount = (text: string): number | null => {
   return one(value.replace(TRANSFER_REFERENCE, ' ').match(/(?<!\d)\d{2,5}(?!\d)/gu) ?? []);
 };
 const methodWords = new Set(list('انا · عايز · عاوز · عايزه · هدفع · ادفع · هحول · احول · حول · في · علي · من · عن · طريق · ب · تمام · ماشي · خلاص · رقم · ده · دي · فودافون · كاش · انستاباي · انستا · باي · instapay · insta · pay · فيزا · visa · ماستر · كارد · بنك · بنكي · تحويل · حساب · محفظه'));
-const methodName = /^(?:ب|ال)?(?:فودافون|كاش|انستاباي|انستا|instapay|insta|فيزا|visa|ماستر|بنكي|بنك|محفظه)$/u;
+const methodName = /^(?:ب|ال)?(?:فودافون|فودا?ف?و?ن|كاش|انستاباي|انستا|instapay|insta|فيزا|visa|ماستر|بنكي|بنك|محفظه)$/u;
 /** One of the payment methods in the message above it («2», «فودافون كاش», «هحوّل انستا باي»), not a question about it. */
 export function paymentMethodPick(text: string): boolean {
   if (text.length > 60 || /[?؟]/u.test(text) || negativeMarker.test(text)) return false;
@@ -745,6 +747,15 @@ export function paymentMethodPick(text: string): boolean {
   return tokens.length === 1 && /^[1-4]$/u.test(tokens[0])
     || tokens.some(token => methodName.test(token)) && tokens.every(token => methodWords.has(token) || methodName.test(token) || /^[1-4]$/u.test(token));
 }
+/** «هدفع فودافون كاش وابعتلك», «هحوّل بكرة ان شاء الله»: a promise, with the payment details already on their screen. Campaign 2026-12-23: a chief
+ * accountant who wrote it was told «اكتب بكام للسعر». «هدفع لما أشتغل» has a condition and is not one. */
+export function promisesPayment(text: string): boolean {
+  if (text.length > 80 || /[?؟]/u.test(text) || negativeMarker.test(text)) return false;
+  const tokens = normalizeLoose(text).split(' ').map(t => /^و(?=[هحا]?ا?[بدح])/u.test(t) ? t.slice(1) : t).filter(Boolean);
+  return tokens.some(t => /^[هح](?:ا?دفع|ا?حول|ا?بعت)(?:ل?ك|ل?كم|ه|ها|هم|لك|لكم)?$/u.test(t)) && tokens.every(t => pledgeWords.has(t) || methodWords.has(t) || methodName.test(t)
+    || /^[هح]?ا?(?:دفع|حول|بعت)(?:ل?ك|ل?كم|ه|ها|هم|لك|لكم)?$/u.test(t) || /^[0-9]{3}$/u.test(t));
+}
+const pledgeWords = new Set(list('حاضر · اوك · ok · طيب · طب · دلوقتي · دلوقت · حالا · بكره · النهارده · انهارده · بليل · الصبح · ساعه · شويه · كمان · بعد · ان · شاء · الله · و · فلوس · مبلغ · جنيه · ليك · ليكم · لحضرتك · حضرتك · صوره · ايصال · وصل · سكرين · اسكرين · لقطه · تحويل · اسبوع · شهر · اشتراك · يا · باشا · فندم · ايوه · اه'));
 /** «يلا نبدأ», «ايوه عايز»: they want to start, whatever was said last. Not «ابدا» alone: it is also «أبداً». */
 export const startsNow = (text: string): boolean => exact(text, list('يلا نبدا · نبدا · تمام نبدا · ماشي نبدا · خلينا نبدا · عايز ابدا · عاوز ابدا · عايزه ابدا · عاوزه ابدا · حابب ابدا · حابه ابدا · انا عايز ابدا · انا عايزه ابدا · تمام عايز ابدا · ماشي عايزه ابدا · ماشي عايز ابدا · ايوه عايز · ايوه عايزه · اه عايز · اه عايزه · ايوه ابدا · اه ابدا · ايوه نبدا · جاهز · انا جاهز · جاهزه · توكلنا علي الله · علي بركه الله · نبدا علي بركه الله'))
   || /^\s*[أا]بد[أئ]\s*[.!]*\s*$/u.test(text);
