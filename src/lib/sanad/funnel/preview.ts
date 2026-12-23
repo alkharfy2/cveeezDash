@@ -184,7 +184,9 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       || Number(b.freshness.fresh) - Number(a.freshness.fresh)
       || (b.score?.score ?? 0) - (a.score?.score ?? 0)
       || (a.tieBreak < b.tieBreak ? -1 : a.tieBreak > b.tieBreak ? 1 : 0));
-  const top = [...exact, ...near].sort((a, b) => barrier(a) - barrier(b)).slice(0, wanted);
+  // Asked for work from home only: a remote post in English still comes before an on-site one, and the list never says there is none.
+  const lacks = (r: MatchResult) => Number(barrier(r) === 2);
+  const top = [...exact, ...near].sort((a, b) => lacks(a) - lacks(b) || onSite(a) - onSite(b) || barrier(a) - barrier(b)).slice(0, wanted);
   const evidence = await Promise.all(top.map(result => previewEvidence(db, result.vacancyId, includeSynthetic)));
   const shown = top.flatMap((result, index) => {
     const proof = evidence[index];

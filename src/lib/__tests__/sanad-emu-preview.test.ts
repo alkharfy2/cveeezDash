@@ -233,6 +233,10 @@ async function main() {
     await db.doc(`${COL.vacancies}/vacancy_2`).update({ title: 'Cost Accountant - Remote' });
     const home = await buildFreePreview({ ...deps, remoteOnly: true }, { ...profile, skills: ['excel'] });
     assert.deepEqual([home.items[0].vacancyId, home.items.map(i => !!i.remote)], ['vacancy_2', [true, false, false]], 'work from home comes first for someone who asked for it');
+    // Home only and no English: the remote post in English still leads, so the list never says there is none.
+    await db.doc(`${COL.vacancies}/vacancy_2`).update({ title: 'Cost Accountant - Remote (English Speaker)' });
+    const homeEnglish = await buildFreePreview({ ...deps, remoteOnly: true }, { ...profile, skills: ['excel'] });
+    assert.deepEqual([homeEnglish.items[0].vacancyId, homeEnglish.items[0].asksEnglish], ['vacancy_2', true]);
     // Campaign 2026-12-23: the only exact posts asked for English and she left. Near posts without English come before them, the contact
     // still comes from an exact post, and «German speaker» never takes the place of either.
     await clearVacancies(); await seedThree(true);

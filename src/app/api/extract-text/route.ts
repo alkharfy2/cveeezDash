@@ -67,8 +67,8 @@ export async function POST(request: NextRequest) {
       fileType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
       fileName.endsWith('.docx')
     ) {
-      const arrayBuffer = await file.arrayBuffer();
-      const result = await mammoth.extractRawText({ arrayBuffer });
+      // On Node mammoth reads `buffer` only: `arrayBuffer` failed with «Could not find file in options» for every Word upload.
+      const result = await mammoth.extractRawText({ buffer: Buffer.from(await file.arrayBuffer()) });
       extractedText = result.value.trim();
     }
     // Text Files
