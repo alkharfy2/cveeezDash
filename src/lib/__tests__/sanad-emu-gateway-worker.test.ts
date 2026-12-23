@@ -155,6 +155,23 @@ async function main() {
     assert.equal((await conversation(4).get()).data()!.state.stage, 'awaiting_cv');
     await run(4); assert.equal((await conversation(4).get()).data()!.state.stage, 'stopped');
     assert.deepEqual((await outbox(4)).slice(-1).map(d => [d.text, d.status]), [[copy.STOPPED, 'queued']]);
+    // They come back: Sanad may send again, campaigns may not, and nothing from before the STOP is ever sent.
+    const stoppedAt = (await gateway(4).get()).data()!.sanad.stopInboundAtMs;
+    await inbound(4, 'شكرا'); await run(4); assert.equal((await gateway(4).get()).data()!.optedOut, true);
+    await inbound(4, 'لا انا اتلغبطت'); await run(4);
+    const back = (await gateway(4).get()).data()!;
+    assert.equal(back.optedOut, false); assert.equal(back.campaignOptedOut, true); assert.equal(back.sanad.stopped, false); assert.equal(back.sanad.stage, 'awaiting_cv');
+    assert.equal(back.sanad.stopRequestedAtMs, undefined); assert.equal(back.sanad.stopInboundAtMs, undefined); assert.equal(back.sanad.lastStopAtMs, stoppedAt);
+    assert.equal((await db.doc(`broadcast_optouts/${phone(4)}`).get()).data()!.source, 'sanad_stop');
+    assert.equal((await outbox(4)).at(-1)!.text, copy.BACK_AFTER_STOP + '\n\n' + copy.ASK_CV);
+    // A newer STOP, saved while the return was being read, wins.
+    await inbound(4, 'وقف'); await run(4); await inbound(4, 'كمل'); const again = await inbound(4, 'وقف'); await run(4);
+    const last = (await gateway(4).get()).data()!; assert.equal(last.optedOut, true); assert.equal(last.sanad.stage, 'stopped'); assert.ok(last.sanad.stopInboundAtMs); assert.equal((await again.work.get()).data()!.status, 'done');
+    // «كمّل» written before that STOP and delivered late starts nothing; one written after it does.
+    const stopSec = Math.floor(last.sanad.stopInboundAtMs / 1000); await inbound(4, 'كمل', { timestamp: stopSec - 5 }); await run(4);
+    assert.equal((await conversation(4).get()).data()!.state.stage, 'stopped'); assert.equal((await gateway(4).get()).data()!.sanad.stage, 'stopped'); assert.equal((await gateway(4).get()).data()!.optedOut, true);
+    await inbound(4, 'STOP', { timestamp: stopSec - 9 }); assert.equal((await gateway(4).get()).data()!.sanad.stopInboundAtMs, last.sanad.stopInboundAtMs, 'the latest STOP counts, whatever arrives after it'); await run(4);
+    await inbound(4, 'كمل'); await run(4); assert.equal((await gateway(4).get()).data()!.optedOut, false); await inbound(4, 'وقف'); await run(4);
     // (9) Human-owned protected erasure revokes files in the save transaction and confirms while still human.
     const before = (await conversation(1).get()).data()!;
     await gateway(1).set({ sanad: flipToHuman((await gateway(1).get()).data()!.sanad,

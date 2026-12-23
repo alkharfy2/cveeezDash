@@ -118,11 +118,22 @@ export async function saveSanadPlans(db: Firestore, input: unknown, opts: { by: 
 const sellable = (config: SanadPlansConfig, track: SanadTrack | null, subscribedBefore: boolean) => config.plans.filter(p =>
   p.active && p.priceEgp !== null && (track === null || p.track === track) && !(p.trial && subscribedBefore));
 const daysAr = (days: number) => days === 7 ? 'أسبوع' : days > 2 && days < 11 ? `${days} أيام` : `${days} يوم`;
-/** The trial line of the offer («جرّب أسبوع بـ250 جنيه»), or null when none is sold — or its terms differ by track. */
-export function trialOfferAr(config: SanadPlansConfig, track: SanadTrack | null): string | null {
-  const trials = sellable(config, track, false).filter(p => p.trial);
-  const offers = new Set(trials.map(p => `جرّب ${daysAr(p.durationDays)} بـ${p.priceEgp} جنيه`));
-  return offers.size === 1 ? [...offers][0] : null;
+/** The two offers a first-time customer chooses between, in the owner's own numbers. */
+export interface OfferTerms {
+  trial: { durationAr: string; priceEgp: number;
+    /** Fewer suitable jobs than this adds `extensionAr` for free; null when the trial has no extension. */
+    guarantee: { jobs: number; extensionAr: string } | null };
+  /** The plan bought without a trial, or null when the field has none or several prices. */
+  month: { durationAr: string; priceEgp: number } | null;
+}
+/** Null when no trial is sold — or its terms differ by track, so there is no single offer to say. */
+export function offerTerms(config: SanadPlansConfig, track: SanadTrack | null): OfferTerms | null {
+  const single = <T>(values: T[]): T | null => new Set(values.map(value => JSON.stringify(value))).size === 1 ? values[0] : null;
+  const plans = sellable(config, track, false);
+  const trial = single(plans.flatMap(p => p.trial ? [{ durationAr: daysAr(p.durationDays), priceEgp: p.priceEgp!,
+    guarantee: p.trial.maxExtensions ? { jobs: p.trial.jobs, extensionAr: daysAr(config.guarantee.extendStepDays) } : null }] : []));
+  return trial && { trial, month: single(plans.filter(p => !p.trial && !p.returning)
+    .map(p => ({ durationAr: p.durationDays === 30 ? 'شهر' : daysAr(p.durationDays), priceEgp: p.priceEgp! }))) };
 }
 function trialTermsAr(plans: SanadPlansConfig['plans'], extendDays: number): string | null {
   const terms = new Set(plans.flatMap(p => p.trial ? [`${daysAr(p.durationDays)} التجربة بيبدأ من أول قايمة وظايف توصلك.`
@@ -152,9 +163,9 @@ export function priceTextAr(config: SanadPlansConfig, track: SanadTrack | null, 
   const trialTerms = trialTermsAr(plans, config.guarantee.extendStepDays);
   return lines.length ? 'سعر الاشتراك في سند 👇\n' + lines.join('\n') + (trialTerms ? '\n' + trialTerms : '') : null;
 }
-/** Unknown tracks must never be offered prices from an unrelated track. */
-export function paymentInstructionsTextAr(config: SanadPlansConfig, track: SanadTrack | null, subscribedBefore = false): string | null {
+/** Unknown tracks must never be offered prices from an unrelated track. `headline` = what this customer chose, instead of the whole price list. */
+export function paymentInstructionsTextAr(config: SanadPlansConfig, track: SanadTrack | null, subscribedBefore = false, headline: string | null = null): string | null {
   if (!track || !config.paymentInstructionsAr.trim()) return null;
   const price = priceTextAr(config, track, subscribedBefore);
-  return price ? `${price}\n\nطريقة الدفع 👇\n${config.paymentInstructionsAr.trim()}\n\nبعد التحويل ابعت صورة الإيصال هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.` : null;
+  return price ? `${headline ?? price}\n\nطريقة الدفع 👇\n${config.paymentInstructionsAr.trim()}\n\nبعد التحويل ابعت صورة الإيصال هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.` : null;
 }

@@ -14,6 +14,7 @@
  *    synthetic CV fixtures uses the `public` data class; corrections always use `customer`.
  */
 import { DEFAULT_FREE_PREVIEW_LIMITS } from '../plans/types';
+import type { OfferTerms } from '../plans/config';
 import type { BudgetPool } from '../budget/ledger';
 import type { DutyChoice, MasterCv, UnappliedEdit } from '../cv/types';
 import type { MasterGap } from '../cv/gaps';
@@ -26,7 +27,7 @@ import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
 
 export const FUNNEL_STATE_VERSION = 2 as const;
 /** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
-export const CONSENT_NOTICE_VERSION = 'consent-v3';
+export const CONSENT_NOTICE_VERSION = 'consent-v4';
 export const APPLY_CONSENT_VERSION = 'apply-v1';
 export const AUTOPILOT_CONSENT_VERSION = 'autopilot-v1';
 
@@ -255,6 +256,8 @@ export interface QuestionDispatch {
   atMs: number; inboundId: string | null; index?: number; sentAtMs?: number; messageRef?: string;
   /** A re-sent notice keeps when the first one was delivered and the refs of the earlier sends (campaign 2026-12-21). */
   firstSentAtMs?: number; priorRefs?: string[];
+  /** When its newest delivered copy arrived, kept while the next copy is on its way: which of two numbered lists is the lower one. */
+  lastSentAtMs?: number;
 }
 
 export interface OnboardingState {
@@ -297,6 +300,16 @@ export interface FunnelState {
   wantedRemote?: boolean;
   /** Model answers used in the current 24 h window (absent = none). */
   aiAnswers?: { sinceMs: number; count: number };
+  /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
+  salesTalk?: { q: string; a: string; /** The invitation to choose a duration was under it. */ invited?: boolean }[];
+  /** «إيه اللي موقّفك؟» was asked; it is never asked twice. */
+  reasonAsked?: boolean;
+  /** A bare «تمام» at the offer was asked «1 ولا 2؟» once; the next one gets the payment details with both prices. */
+  planAsked?: boolean;
+  /** The last message that asked them to choose at the offer; a «1» or «صح» typed before it arrived answers something else. */
+  offerQuestion?: (QuestionDispatch & { version?: string }) | null;
+  /** The offer (its `atMs`) for which one such early answer was already passed over in silence. */
+  earlyAnswerFor?: number | null;
   /** They were asked to pick another field: their CV or text is outside the eight fields. */
   fieldPick?: boolean;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
@@ -311,9 +324,10 @@ export interface FunnelState {
   /** Persisted fallback-menu throttle, independent of recognised replies resetting unknownCount. */
   activeHelpAtMs: number | null;
   gmailConnectLinkAtMs: number | null;
-  payment: { awaitingReceipt: boolean; screenshotAsked: boolean } | null;
+  /** `plan` = the offer they picked, when they said which. `menu` = the payment methods, a numbered list of its own once it was delivered. */
+  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month'; menu?: QuestionDispatch & { version?: string } } | null;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
-  awaiting: 'pitch' | null;
+  awaiting: 'pitch' | 'reason' | null;
   pendingControl?: { kind: 'stop' | 'erasure'; inboundId: string; atMs: number; resumeStage: FunnelStage } | null;
   consent: ConsentSnapshot | null;
   /** The latest processing notice; optional for states written before question fencing. */
@@ -357,6 +371,13 @@ export interface FunnelState {
   autopilot: { status: 'off' | 'on'; offeredAtMs: number | null; offerSummaryId: string | null;
     onAtMs: number | null; offAtMs: number | null; consent: ConsentSnapshot | null } | null;
   stoppedAtMs: number | null;
+  /** Where «وقف» stopped them; they go on from there if they come back. */
+  stoppedFrom?: FunnelStage;
+  stopHintSent?: boolean;
+  /** The «تأكيد المسح؟» question lapsed and nobody has written since: a late «1» still answers that question, never the step under it. */
+  controlLapsed?: boolean;
+  /** «عايز اشترك» before the offer was answered with the step that comes first; the second time a person takes it. */
+  subscribeEarly?: boolean;
   erasureRequestedAtMs: number | null;
   freshStartAtMs?: number | null;
   /** The customer's latest message while staff owned the chat (owner 2-أ, Dec 21): answered on return if nobody did. */
@@ -403,7 +424,7 @@ export const FUNNEL_EVENT_NAMES = [
   'master_sent', 'master_approved', 'master_edited', 'master_edit_requested', 'master_edit_failed', 'master_failed',
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
-  'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered',
+  'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'stop_lifted',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -494,18 +515,20 @@ export interface PreviewResult {
   searchedPairs: number;
   /** The free search budget was exhausted (or there is no search key): cached vacancies only. */
   cacheOnly: boolean;
+  /** Recent vacancies of the customer's field that were compared with their profile. */
+  reviewed?: number;
 }
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
 export type MasterDraftOutcome = { ok: true; master: MasterCv; eligible?: boolean } | Extract<MasterReplyOutcome, { ok: false }>;
 export interface FunnelServices {
   /** Words an answer to a free-form question from facts only; null = no safe answer, so the fixed text replies. */
-  answerQuestion?(input: { question: string; step: SalesQuestion['step']; customer: string[]; vacancyIds: string[]; track: SanadTrack | null;
+  answerQuestion?(input: { question: string; step: SalesQuestion['step']; customer: string[]; vacancyIds: string[]; track: SanadTrack | null; history: SalesQuestion['history'];
     /** Subscribed before: the returning price, and no trial week. */
     returning: boolean },
     opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<SalesAnswer | null>;
   /** Public listings only. Never calls a provider or consumes the CV preview. */
-  suggestJobs?(query: JobSearch): Promise<JobSuggestion[]>;
+  suggestJobs?(query: JobSearch, who?: SanadMatchProfile | null): Promise<JobSuggestion[]>;
   buildMasterDraft?(opts: { dataClass: 'customer' | 'public'; source?: CvPart[]; years?: number | null }): Promise<MasterDraftOutcome>;
   readMasterDraft?(): Promise<MasterDraftOutcome>;
   correctMasterDraft?(opts: { text: string; answer: string; gap: MasterGap; inboundId: string;
@@ -571,10 +594,10 @@ export interface FunnelServices {
   /** Active priced plans for the customer's track (both tracks when unknown). */
   /** `subscribedBefore` leaves the one-time trial out. */
   priceTextAr(track: SanadTrack | null, subscribedBefore?: boolean): Promise<string | null>;
-  /** «جرّب أسبوع بـ250 جنيه» when a trial is on sale for the track (every track when unknown), else null. */
-  trialOfferAr?(track: SanadTrack | null): Promise<string | null>;
-  /** Full track prices + owner instructions + receipt request, or null for the legacy staff flow. */
-  paymentInstructionsAr?(track: SanadTrack | null, subscribedBefore?: boolean): Promise<string | null>;
+  /** The trial week and the month a first-time customer chooses between, or null when no trial is on sale for the track (every track when unknown). */
+  offerTerms?(track: SanadTrack | null): Promise<OfferTerms | null>;
+  /** Track prices (or `headline`, what they chose) + owner instructions + receipt request, or null for the legacy staff flow. */
+  paymentInstructionsAr?(track: SanadTrack | null, subscribedBefore?: boolean, headline?: string | null): Promise<string | null>;
   /** Is a moderator on shift now (decides the handoff line, E3)? */
   moderatorActive(): Promise<boolean>;
   /** Opaque, stable id for the match profile (no '|'). */

@@ -297,8 +297,9 @@ async function main() {
     assert.equal(data.mirrorPending, undefined, 'a mirrored entry leaves the bounded mirror-retry query');
     await item.run(); assert.equal(mirrors.length, mirrorBefore + 1); assert.equal(sendCount, before + 1);
     {
-      const { CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, ROUTING_QUESTION, SUBSCRIBE_PROMPT } = await import('../sanad/funnel/copy');
-      for (const prompt of [ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, '٢٥٠ جنيه\n' + SUBSCRIBE_PROMPT]) {
+      const { ASK_REASON, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, JOB_SEARCH_HELP, ROUTING_QUESTION, SUBSCRIBE_PROMPT, startPromptAr } = await import('../sanad/funnel/copy');
+      const offer = { trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: null }, month: { durationAr: 'شهر', priceEgp: 900 } };
+      for (const prompt of [ROUTING_QUESTION, CONSENT_FILE_WAITING, EDIT_NOTED, EDITS_DONE, '٢٥٠ جنيه\n' + SUBSCRIBE_PROMPT, ASK_REASON, 'السعر\n' + startPromptAr(offer), JOB_SEARCH_HELP]) {
         const burst = await seed({ text: prompt });
         const duplicate = await second(burst, { text: prompt });
         const priorClaims = claimCount;
@@ -307,6 +308,13 @@ async function main() {
         assert.equal((await duplicate.get()).data()!.reason, 'duplicate_prompt');
         assert.equal(claimCount, priorClaims + 1);
       }
+      // The same list again for a message written after they saw it: a repeated answer is better than none.
+      const seen = await seed({ text: JOB_SEARCH_HELP }), asked = await second(seen, { text: JOB_SEARCH_HELP, triggerAtMs: clock + 1 });
+      await seen.run(); assert.equal((await asked.get()).data()!.status, 'sent');
+      const price = 'السعر\n' + startPromptAr(offer), priced = await seed({ text: price }), again = await second(priced, { text: price, triggerAtMs: clock + 1 });
+      await priced.run(); assert.equal((await again.get()).data()!.status, 'sent', 'the price asked again after they read it is answered again');
+      const renewal = '٧٥٠ جنيه\n' + SUBSCRIBE_PROMPT, renewed = await seed({ text: renewal }), asks = await second(renewed, { text: renewal, triggerAtMs: clock + 1 });
+      await renewed.run(); assert.equal((await asks.get()).data()!.status, 'sent', 'so is the renewal price');
       const stale = await seed({ capRecovery: { atMs: clock, stage: 'routing' }, text: ROUTING_QUESTION }, { stage: 'routing' });
       await stale.gateway.update({ lastMessageDirection: 'outbound', messageCount: 2 });
       await stale.run(); assert.equal((await stale.data()).reason, 'recovery_stale');
@@ -324,11 +332,12 @@ async function main() {
     runtime.dryRun = true;
     const dryQuestion = await seed();
     const pendingQuestion = { atMs: clock - 10, inboundId: 'turn', index: 0 };
-    await dryQuestion.conv.update({ 'state.cardQuestion': pendingQuestion,
+    await dryQuestion.conv.update({ 'state.cardQuestion': pendingQuestion, 'state.offerQuestion': pendingQuestion,
       'state.processingNotice': pendingQuestion, 'state.onboarding': { step: 'apply_consent', retries: 0, answers: {}, question: pendingQuestion } });
     await dryQuestion.run();
     const dryState = (await dryQuestion.conv.get()).data()!.state;
     assert.equal(dryState.cardQuestion.sentAtMs, clock);
+    assert.equal(dryState.offerQuestion.sentAtMs, clock);
     assert.equal(dryState.processingNotice.sentAtMs, clock);
     assert.equal(dryState.onboarding.question.sentAtMs, clock);
     runtime.dryRun = false;
@@ -434,6 +443,10 @@ async function main() {
     item = await seed({}, { stopRequestedAtMs: clock - 50 }); await item.gateway.update({ optedOut: true });
     const confirmation = await second(item, { text: 'STOPPED', createdAtMs: clock - 10, triggerAtMs: clock - 50, control: 'stop' });
     await item.run(); assert.equal((await item.data()).reason, 'stopped'); assert.equal((await confirmation.get()).data()!.status, 'sent');
+    // A STOP they took back still holds everything written before it; the answer to the return goes out.
+    item = await seed({ createdAtMs: clock - 60, triggerAtMs: clock - 60 }, { lastStopAtMs: clock - 50 }); await item.gateway.update({ optedOut: false });
+    const returned = await second(item, { text: 'BACK', createdAtMs: clock - 10, triggerAtMs: clock - 40 });
+    await item.run(); assert.equal((await item.data()).reason, 'stopped'); assert.equal((await returned.get()).data()!.status, 'sent');
     // X1: a late-processed old turn is fenced by the triggering message, including exact equality.
     for (const control of ['stop', 'erasure'] as const) {
       const inboundField = control === 'stop' ? 'stopInboundAtMs' : 'erasureInboundAtMs';

@@ -10,7 +10,9 @@ export interface GatewaySanadField {
   protectionStartedAtMs?: number;
   sinceMs: number; seq: number; protected: boolean; lastSendTextHash?: string; lastSendAtMs?: number;
   convId?: string; stage?: string; stopped?: boolean; stopRequestedAtMs?: number; erasureRequestedAtMs?: number; freshStartAtMs?: number;
-  stopInboundAtMs?: number; erasureInboundAtMs?: number; erasureInputSeq?: number;
+  stopInboundAtMs?: number;
+  /** A STOP they took back: nothing written before it is ever sent or answered. */
+  lastStopAtMs?: number; erasureInboundAtMs?: number; erasureInputSeq?: number;
   searchNoticeAtMs?: number | null;
   /** The unanswered customer message already picked up by the waiting-customers pass: once per message. */
   waitingHandledAtMs?: number;

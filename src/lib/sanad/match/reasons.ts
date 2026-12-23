@@ -117,6 +117,7 @@ export function exclusionReasonAr(check: RequirementCheck, job: SanadMatchJob): 
     case 'reserved_post': return 'مخصصة لذوي الهمم';
     case 'language_not_covered': return 'محتاجة لغة مش متاحة عندنا';
     case 'internship_for_experienced': return 'تدريب لحديثي التخرج';
+    case 'junior_for_experienced': return 'وظيفة لخبرة أقل من خبرتك';
     case 'other_area': return 'الشغل بعيد عن منطقتك';
     case 'residency_mismatch': {
       const residency = req?.residency;

@@ -1,7 +1,7 @@
 import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { erasureActive } from './erasure';
 import { gatewayErasureActive } from '../gateway/ownership';
-import { Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
 import { questionDispatchPatch, resentQuestion, noticeCovers } from './question-dispatch';
 import { initialFunnelState } from './engine';
@@ -163,6 +163,17 @@ export async function commitTurn(db: Firestore, input: {
       const shown = doc.state.jobSearch?.menu;
       input.state.jobSearch!.menu = shown?.atMs === menu.atMs && shown.inboundId === menu.inboundId && shown.index === menu.index ? shown : resentQuestion(menu, shown);
     }
+    const offer = input.state.offerQuestion;
+    if (offer && offer.sentAtMs == null && !input.rotateSubject) {
+      const shown = doc.state.offerQuestion;
+      input.state.offerQuestion = shown?.atMs === offer.atMs && shown.inboundId === offer.inboundId && shown.index === offer.index ? shown
+        // A question already on their screen keeps counting while a newer copy is on its way — unless this turn made a new offer.
+        : offer.firstSentAtMs == null && doc.state.stage !== 'paywall' || shown?.version !== offer.version ? offer : resentQuestion(offer, shown);
+    }
+    const methods = doc.state.payment?.menu, asked = input.state.payment?.menu;
+    if (methods && asked && asked.sentAtMs == null && !input.rotateSubject) {
+      input.state.payment!.menu = asked.atMs === methods.atMs && asked.inboundId === methods.inboundId && asked.index === methods.index ? methods : resentQuestion(asked, methods);
+    }
     const q = doc.state.onboarding?.question, next = input.state.onboarding?.question;
     if (q?.sentAtMs != null && next?.atMs === q.atMs && next.inboundId === q.inboundId && (next.index ?? 0) === (q.index ?? 0)
       && input.state.onboarding) input.state.onboarding.question = q;
@@ -189,6 +200,12 @@ export async function commitTurn(db: Firestore, input: {
     const gatewayRef = input.gateway ? db.collection('gateway_conversations').doc(input.gateway.gatewayConversationId) : null;
     const kill = gatewayRef && input.replies?.length ? await customerKillState(db, input.convId, tx) : null;
     const gatewayDoc = gatewayRef ? await tx.get(gatewayRef) : null;
+    // «كمّل» was written before a STOP that is already saved: the stop came last. Nothing of the return is kept, whatever is still waiting in line.
+    const savedStop = (gatewayDoc?.data()?.sanad as GatewaySanadField | undefined)?.stopInboundAtMs;
+    if (savedStop != null && (input.triggerAtMs ?? input.nowMs) <= savedStop && input.events.some(event => event.name === 'stop_lifted')) {
+      input.state = { ...doc.state, lastGenuineInboundMs: input.state.lastGenuineInboundMs };
+      input.replies = []; input.consents = []; input.events = []; input.transcript = input.transcript.filter(e => e.dir !== 'out');
+    }
     if (input.automaticReturnSeq !== undefined && (gatewayDoc?.data()?.sanad?.seq !== input.automaticReturnSeq
       || gatewayDoc?.data()?.sanad?.owner !== 'sanad')) throw new StaleFunnelLease();
     const workRef = input.gateway?.workId ? db.collection(SANAD_GATEWAY_WORK_COLLECTION).doc(input.gateway.workId) : null;
@@ -346,6 +363,11 @@ export async function commitTurn(db: Firestore, input: {
         ...(input.handoff ? { handoff: { reason: input.handoff.reason, priority: input.handoff.priority,
           atMs: input.handoff.atMs, status: 'pending' as const } } : {}) };
       tx.set(gatewayRef, { sanad }, { merge: true });
+      const stopAt = Math.max(sanad.stopInboundAtMs ?? sanad.stopRequestedAtMs ?? 0, sanad.lastStopAtMs ?? 0);
+      // They came back after «وقف». A STOP newer than this message stays, and the campaign opt-out always does: they asked for Sanad, not for offers.
+      if (input.events.some(event => event.name === 'stop_lifted') && !control && inboundAtMs > stopAt) {
+        tx.set(gatewayRef, { optedOut: false, sanad: { stopped: false, stopRequestedAtMs: FieldValue.delete(), stopInboundAtMs: FieldValue.delete(), lastStopAtMs: stopAt } }, { merge: true });
+      }
       if (control === 'stop') {
         const optedOutAt = Timestamp.fromMillis(input.nowMs);
         tx.set(gatewayRef, { optedOut: true, optedOutAt, campaignOptedOut: true, campaignOptedOutAt: optedOutAt }, { merge: true });
@@ -399,6 +421,8 @@ export async function commitTurn(db: Firestore, input: {
       }
       if (patch['state.processingNotice']) input.state.processingNotice = patch['state.processingNotice'];
       if (patch['state.cardQuestion']) input.state.cardQuestion = patch['state.cardQuestion'];
+      if (patch['state.offerQuestion']) input.state.offerQuestion = patch['state.offerQuestion'];
+      if (patch['state.payment.menu'] && input.state.payment) input.state.payment.menu = patch['state.payment.menu'];
       if (patch['state.jobSearch.menu'] && input.state.jobSearch) input.state.jobSearch.menu = patch['state.jobSearch.menu'];
       if (patch['state.onboarding.question'] && input.state.onboarding) input.state.onboarding.question = patch['state.onboarding.question'];
     });

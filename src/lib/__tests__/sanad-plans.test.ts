@@ -1,6 +1,6 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
-import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, trialOfferAr, validatePlansUpdate } from '../sanad/plans/config';
+import { DEFAULT_SANAD_PLANS, parseSanadPlansConfig, priceTextAr, paymentInstructionsTextAr, offerTerms, validatePlansUpdate } from '../sanad/plans/config';
 import { appendFreePeriod, applyPaidPeriod, awaitingFirstList, DAY_MS, expiryDecision, extensionCap, guarantee2Due, guarantee2DueAt,
   guaranteeExtensionsUsed, guaranteePeriod, startOnFirstList, TRIAL_SETUP_DAYS } from '../sanad/plans/subscription';
 import { guaranteeTypeFor } from '../sanad/plans/types';
@@ -89,11 +89,21 @@ assert.equal(priceTextAr(withWeek, 'engineering'), ['سعر الاشتراك ف�
   '• سند مهندسين — 900 جنيه لمدة 30 يوم', '• سند مهندسين — تجديد أو عميل سابق · 750 جنيه لمدة 30 يوم',
   'أسبوع التجربة بيبدأ من أول قايمة وظايف توصلك. ولو بعتنالك فيه أقل من 7 وظايف مناسبة، بنمدّه أسبوع كمان مجانًا.'].join('\n'));
 assert(!priceTextAr(withWeek, 'engineering', true)!.includes('تجربة'), 'a customer who subscribed before is not offered the trial');
-assert.equal(trialOfferAr(withWeek, 'engineering'), 'جرّب أسبوع بـ250 جنيه');
-assert.equal(trialOfferAr(withWeek, 'accounting'), null); assert.equal(trialOfferAr(config(), null), null);
+const weekOffer = { trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: { jobs: 7, extensionAr: 'أسبوع' } }, month: { durationAr: 'شهر', priceEgp: 900 } };
+assert.deepEqual(offerTerms(withWeek, 'engineering'), weekOffer);
+assert.equal(offerTerms(withWeek, 'accounting'), null); assert.equal(offerTerms(config(), null), null);
+{
+  const alone = structuredClone(withWeek); alone.plans.find(p => p.id === week.id)!.trial!.maxExtensions = 0; alone.plans[0].active = false;
+  assert.deepEqual(offerTerms(alone, 'engineering'), { trial: { ...weekOffer.trial, guarantee: null }, month: null }, 'no month on sale and no extension: neither is said');
+  alone.plans[0].active = true; alone.plans.push({ ...alone.plans[0], id: 'sanad_eng_60d', durationDays: 60, priceEgp: 1500 });
+  assert.equal(offerTerms(alone, 'engineering')!.month, null, 'two longer plans are not one second option');
+  const chosen = { ...withWeek, paymentInstructionsAr: 'حوّل هنا' };
+  assert.ok(paymentInstructionsTextAr(chosen, 'engineering', false, 'أسبوع بـ250')!.startsWith('أسبوع بـ250\n\nطريقة الدفع 👇\nحوّل هنا\n\n'), 'what they chose stands instead of the whole price list');
+  assert.ok(paymentInstructionsTextAr(chosen, 'engineering')!.startsWith('سعر الاشتراك في سند'));
+}
 const everyTrack = config(); everyTrack.plans = SANAD_TRACK_IDS.map(track => ({ ...week, id: `sanad_x_${track}`, track, labelAr: `سند ${track} – أسبوع تجربة` }));
 assert(priceTextAr(everyTrack, null)!.includes('• كل التخصصات — أسبوع تجربة لأول مرة · 250 جنيه'));
-everyTrack.plans[0].priceEgp = 200; assert.equal(trialOfferAr(everyTrack, null), null, 'no single price to say before the track is known');
+everyTrack.plans[0].priceEgp = 200; assert.equal(offerTerms(everyTrack, null), null, 'no single price to say before the track is known');
 {
   const sold = applyPaidPeriod(null, paid({ plan: week, priceEgp: 250 })), hour = 3_600_000;
   assert.equal(sold.endsAtMs, 1000 + (7 + TRIAL_SETUP_DAYS) * DAY_MS, 'open while the CV and the questions are being finished');

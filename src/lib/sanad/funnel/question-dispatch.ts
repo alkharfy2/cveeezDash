@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { gapKey } from '../cv/gaps';
-import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, JOB_FIELDS_MENU } from './copy';
+import { CONSENT_DETAILS, CONSENT_NOTICE, CONSENT_NOTICE_V1, EARLY_FILE_NOTICE, isOfferQuestion, JOB_FIELDS_MENU, offerVersion } from './copy';
 import { CONSENT_NOTICE_VERSION, type FunnelState, type InboundMessage, type QuestionDispatch } from './types';
 
 const DETAILED = `${CONSENT_NOTICE_VERSION}-details`;
@@ -12,15 +13,18 @@ export const noticeCovers = (delivered: string | null | undefined, asked: string
 
 /** A question sent again keeps when its first copy was delivered, so a reply after that copy still answers it. */
 export function resentQuestion<Q extends QuestionDispatch>(question: Q, delivered: QuestionDispatch | null | undefined): Q {
-  const first = delivered?.firstSentAtMs ?? delivered?.sentAtMs;
-  return first == null ? question : { ...question, firstSentAtMs: Math.min(question.firstSentAtMs ?? question.sentAtMs ?? first, first),
+  const first = delivered?.firstSentAtMs ?? delivered?.sentAtMs, last = Math.max(...[question.lastSentAtMs, delivered?.lastSentAtMs, delivered?.sentAtMs, first].map(t => t ?? 0));
+  return first == null ? question : { ...question, lastSentAtMs: last, firstSentAtMs: Math.min(question.firstSentAtMs ?? question.sentAtMs ?? first, first),
     priorRefs: [...new Set([...(question.priorRefs ?? []), ...(delivered?.priorRefs ?? []), ...(delivered?.messageRef ? [delivered.messageRef] : [])])].slice(-5) };
 }
 
+/** The payment methods close with the owner's own text; the headline above it changes with the plan. Only a hash is kept: it names wallets. */
+export const methodsVersion = (text: string): string => createHash('sha256').update(text.trimEnd().slice(-80)).digest('hex').slice(0, 12);
 /** The same notice or menu, word for word: whichever copy arrived first asked the question. */
 function asksTheSame(path: string, version: string | undefined, text: string): boolean {
   return path === 'state.processingNotice' ? noticeCovers(consentNoticeVersion(text), version)
-    : path === 'state.jobSearch.menu' && text.includes(JOB_FIELDS_MENU);
+    : path === 'state.payment.menu' ? version !== undefined && methodsVersion(text) === version
+    : path === 'state.offerQuestion' ? isOfferQuestion(text) && offerVersion(text) === version : path === 'state.jobSearch.menu' && text.includes(JOB_FIELDS_MENU);
 }
 
 /** Only an entirely absent card/onboarding field is a pre-deploy legacy question.
@@ -35,8 +39,14 @@ export function questionReplyIsCurrent(question: QuestionDispatch | null | undef
       || (question?.priorRefs ?? []).includes(message.quotedRef));
 }
 
+/** When the newest copy they had seen before `atMs` arrived. */
+export function lastSeenAt(question: QuestionDispatch | null | undefined, atMs: number): number | null {
+  const seen = [question?.sentAtMs, question?.lastSentAtMs, question?.firstSentAtMs].filter((t): t is number => t != null && t < atMs);
+  return seen.length ? Math.max(...seen) : null;
+}
+
 type DispatchPatch = Partial<Record<'state.processingNotice' | 'state.cardQuestion' | 'state.onboarding.question'
-  | 'state.jobSearch.menu' | 'state.master.interview.question', QuestionDispatch>> & { 'state.master.offered'?: NonNullable<FunnelState['master']>['offered'] };
+  | 'state.jobSearch.menu' | 'state.offerQuestion' | 'state.payment.menu' | 'state.master.interview.question', QuestionDispatch>> & { 'state.master.offered'?: NonNullable<FunnelState['master']>['offered'] };
 
 /** Shared by actual sends, dry-run dispatch and committed simulator transcripts. */
 export function questionDispatchPatch(state: FunnelState, turnKey: string, index: number,
@@ -46,7 +56,7 @@ export function questionDispatchPatch(state: FunnelState, turnKey: string, index
   for (const [path, question] of [
     ['state.processingNotice', state.processingNotice], ['state.cardQuestion', state.cardQuestion],
     ['state.onboarding.question', state.onboarding?.question],
-    ['state.jobSearch.menu', state.jobSearch?.menu],
+    ['state.jobSearch.menu', state.jobSearch?.menu], ['state.offerQuestion', state.offerQuestion], ['state.payment.menu', state.payment?.menu],
     ['state.master.interview.question', i?.question],
   ] as const) {
     const matchesReply = question?.index === undefined

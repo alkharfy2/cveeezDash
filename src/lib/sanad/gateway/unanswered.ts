@@ -58,7 +58,7 @@ export async function queueUnansweredMessages(db: Firestore, input: {
     const unread = items.filter((_, i) => !rest[i].exists);
     if (!unread.length) return 'answered';
     // Never bring back a message from before an erasure or a STOP.
-    const barrier = Math.max(s.erasureInboundAtMs ?? 0, s.erasureRequestedAtMs ?? 0, s.stopInboundAtMs ?? 0, s.stopRequestedAtMs ?? 0);
+    const barrier = Math.max(s.erasureInboundAtMs ?? 0, s.erasureRequestedAtMs ?? 0, s.stopInboundAtMs ?? 0, s.stopRequestedAtMs ?? 0, s.lastStopAtMs ?? 0);
     const usable = unread.filter(({ m }) => timestampMs(m.timestamp)! > barrier);
     let seq = g!.sanadInputSeq ?? 0;
     for (const { m, inboundId } of usable) {

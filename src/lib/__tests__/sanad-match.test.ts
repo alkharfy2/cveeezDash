@@ -11,7 +11,7 @@ import { SANAD_ROLE_IDS, SANAD_ROLES } from '../sanad/jobs/roles';
 import { effectiveRoleId, matchJobFromVacancy } from '../sanad/match/job';
 import { DEFAULT_MATCH_POLICY, loadMatchPolicy, resolveMatchPolicy, SANAD_MATCH_CONFIG_DOC } from '../sanad/match/policy';
 import { allocationEligible, matchJob, previewEligible, rankJobsForProfile, rankProfilesForJob } from '../sanad/match/rank';
-import { certificateQuestionKey, evaluateRequirements, otherQuestionKey } from '../sanad/match/requirements';
+import { certificateQuestionKey, evaluateRequirements, isJuniorTitle, otherQuestionKey } from '../sanad/match/requirements';
 import { CERTIFICATE_LABEL_AR, exclusionReasonAr, formatYearsAr, matchReasonsAr, questionAr, ROLE_LABEL_AR, SKILL_LABEL } from '../sanad/match/reasons';
 import { scoreMatch } from '../sanad/match/score';
 import { parseMatchProfile, type MatchResult, type RequirementCheck, type SanadMatchJob, type SanadMatchProfile } from '../sanad/match/types';
@@ -62,6 +62,7 @@ const failures: { code: string; id: string; p?: SanadMatchProfile; j: SanadMatch
   { code: 'language_not_covered', id: 'title', j: job({ title: 'Customer Service Representative - Greek Speaking' }) },
   { code: 'internship_for_experienced', id: 'seniority', p: profile({ years: 17 }), j: job({ title: 'Administrative Assistant Intern', seniority: 'unspecified', requirements: requirements({ minYears: null, maxYears: null }) }) },
   { code: 'internship_for_experienced', id: 'seniority', p: profile({ years: 17 }), j: job({ title: 'سكرتيرة متدربة', seniority: 'fresh_grad', requirements: requirements({ minYears: null, maxYears: null }) }) },
+  { code: 'junior_for_experienced', id: 'seniority', p: profile({ years: 23 }), j: job({ title: 'Junior Store Keeper', requirements: requirements({ minYears: null, maxYears: null }) }) },
   { code: 'location_conflict', id: 'location', j: job({ place: { ...job().place, conflict: true } }) },
   { code: 'other_area', id: 'location', j: job({ place: { ...job().place, governorate: 'alexandria', metro: 'alexandria' } }) },
   { code: 'residency_mismatch', id: 'residency', j: job({ requirements: requirements({ residency: { governorate: 'giza', metro: 'greater_cairo', text: 'الجيزة' } }) }) },
@@ -77,6 +78,9 @@ const failures: { code: string; id: string; p?: SanadMatchProfile; j: SanadMatch
 ];
 
 async function main(): Promise<void> {
+  for (const title of ['Junior Store Keeper', 'محاسب حديث التخرج', 'Fresh Graduates – Call Center', 'Accountant (Entry Level)']) assert.ok(isJuniorTitle(title, null), title);
+  for (const title of ['Customer Service Agent – Graduates Only', 'Executive Assistant', 'Store Keeper']) assert.ok(!isJuniorTitle(title, null), title);
+  assert.ok(!isJuniorTitle('Junior Accountant', 3), 'three years asked: not a beginner post');
   const staleRole = matchJobFromVacancy('stale-role', { roleId: 'eng_technical_office',
     title: 'Technical Office Manager – MEP ( electrotechnical works )' });
   assert.equal(staleRole.roleId, 'eng_mep'); assert.equal(staleRole.track, 'engineering');

@@ -2,6 +2,7 @@ import { previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './s
 import { FUNNEL_LIMITS, type HandoffReason, type JobSuggestion, type PreviewResult } from './types';
 import type { AddGuideSection } from './grammar';
 import type { DutyChoice, UnappliedEdit } from '../cv/types';
+import type { OfferTerms } from '../plans/config';
 import type { DigestItem, DigestReply, Summary, SummaryKit, SummarySent } from '../daily/types';
 import { DEFAULT_ALLOC_CONFIG, nextCairoYmd } from '../alloc/config';
 import { DEFAULT_DAILY_CONFIG } from '../daily/config';
@@ -18,8 +19,9 @@ export const JOB_FIELDS_MENU = [
   '1️⃣ محاسبة', '2️⃣ مبيعات', '3️⃣ خدمة عملاء وكول سنتر', '4️⃣ سكرتارية وإدارة', '5️⃣ موارد بشرية HR',
   '6️⃣ تسويق وتصميم', '7️⃣ برمجة وIT', '8️⃣ هندسة', '9️⃣ مشتريات ومخازن',
 ].join('\n');
-const OTHER_FIELD = 'مجال تاني أو أي شغل؟ اكتبه مع مدينتك.';
-export const ASK_JOB_SEARCH = `هدوّرلك مجانًا على أقرب ٣ فرص 👌\nابعت رقم مجالك ومعاه مدينتك، زي «3 الجيزة»:\n${JOB_FIELDS_MENU}\n${OTHER_FIELD}`;
+/** Short and open on purpose. Campaign 2026-12-22, same ad: this question was answered within the hour by 87% (100 of 115), the numbered list
+ * that replaced it by 68% (235 of 346; 60% in the same hours of the day). The list still comes second, when the answer needs it. */
+export const ASK_JOB_SEARCH = 'ممكن أعرف مجال حضرتك وبتدوّر على شغل في أنهي مدينة؟ 😊\nهدوّرلك مجانًا على أقرب ٣ فرص متاحة في مصر.';
 export const LOCAL_ONLY = 'سند بيغطّي الوظايف في مصر حاليًا. لو يناسبك شغل هنا، اكتبلي المدينة اللي بتفضّلها.';
 export const FIRST_JOB = 'عادي تبدأ من غير خبرة 😊 اكتبلي مؤهلك ومدينتك وأي مهارة عندك، زي «خريج تجارة من طنطا وبعرف أستخدم Excel».';
 /** The city is already known from the search. */
@@ -43,6 +45,8 @@ export const isSearchPrompt = (text: string): boolean => {
   const bare = text.replace(LATE_REPLY + '\n', '').replace(HELLO + '\n', '').replace('\n\n' + SEARCH_PRIVACY, '');
   return [ASK_JOB_SEARCH, ASK_JOB_FIELD, ASK_JOB_PLACE].includes(bare);
 };
+/** The longer second question. In a burst every message before it asks for the same list. */
+export const isSearchHelp = (text: string): boolean => [JOB_SEARCH_HELP, ASK_JOB_FIELD_LIST, ASK_JOB_PLACE_HELP].includes(text.replace(LATE_REPLY + '\n', ''));
 /** Fields outside the eight tracks (#111): the talent network, then the fields Sanad does search. No staff handoff: 15 of
  * these waited for a human who had nothing to add. */
 export const TRY_ANOTHER_FIELD = `ولو يناسبك شغل في مجال من دول، ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
@@ -61,17 +65,18 @@ export const SEARCH_PRIVACY = '🔒 بنستخدم كلامك للبحث عن ش
 const CONSENT_CHOICES = '1️⃣ موافق   2️⃣ مش موافق';
 export const EARLY_FILE_NOTICE = [
   'وصلني الملف ✅ موافق أحلّله بالذكاء الاصطناعي وأبعتلك أنسب الوظايف ليك على واتساب مجانًا؟',
-  'مش هفتحه قبل موافقتك. بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. للتفاصيل اكتب «خصوصية».',
+  'مش هفتحه قبل موافقتك. بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. ولو عايز تفاصيل الخصوصية، اسألني.',
   CONSENT_CHOICES,
 ].join('\n');
 export const CONSENT_NOTICE = [
   'موافق إن سند يحلّل الـCV بالذكاء الاصطناعي ويبعتلك وظايف على واتساب؟',
-  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. للتفاصيل اكتب «خصوصية».',
-  // The choices stay last: seven campaign customers answered the last line they read, «خصوصية», and stopped there.
+  'بياناتك بتتحلّل وبتتخزّن على سيرفرات خارجية. ولو عايز تفاصيل الخصوصية، اسألني.',
+  // The choices stay last, and no other word is quoted: «للتفاصيل اكتب «خصوصية»» read as an order. 59 of 331 who answered typed it, many right
+  // after «موافق», and a quarter of them never wrote again (campaign 2026-12-23).
   CONSENT_CHOICES,
 ].join('\n');
 /** Said right before CONSENT_NOTICE: what the yes gives. Campaign 2026-12-22: «ابعت كمّل» lost 83 of 109 at this step. */
-export const NEXT_STEP_FREE = 'عايز ترشيحات على قد خبرتك؟ الخطوة الجاية مجانية: هتكتب خبرتك في رسالة أو تبعت CV، وأختارلك الأنسب ليك.';
+export const NEXT_STEP_FREE = 'عايز ترشيحات على قد خبرتك؟ الخطوة الجاية مجانية: هتكتب خبرتك في رسالة أو تبعت CV، وأختارلك الأنسب ليك. ولو عجبتك، المتابعة كل يوم باشتراك اختياري.';
 export const JOB_PICK = 'اختيار حلو 👌 قبل التقديم لازم أتأكد إن الوظيفة مناسبة لخبرتك.';
 /** A voice note during the search: it is not opened before the consent (campaign 2026-12-22: three in a row got «اكتب»). */
 export const VOICE_NEEDS_CONSENT = 'وصلني الفويس 🎙️ مش بقدر أسمعه قبل موافقتك. لو موافق، ابعت 1 وبعدها ابعت الفويس تاني.';
@@ -97,13 +102,14 @@ export function jobSuggestionsAr(items: JobSuggestion[] | null, { remoteOnly = f
       : any ? 'دي فرص قريبة منك ومتاحة من غير تخصص محدد 👇' : 'دي أقرب الفرص لمجالك ومكانك 👇', ...lines].join('\n');
   return afterPreview ? body + '\nالبحث هنا على مستوى المحافظة أو المدن القريبة، مش الحي بالتحديد.' : body;
 }
+/** Of five customers who typed «وقف», four had just read «لإيقافها اكتب «وقف»» here: the ways out are named, not quoted as the thing to write. */
 export const PRIVACY_DETAILS = [
   'سند بيستخدم بياناتك بس عشان يدوّرلك على شغل.',
   '• بنحلّل الـCV بالذكاء الاصطناعي وبنخزّن البيانات على سيرفرات خارجية عند مقدّمي خدمة زي Google.',
-  '• بنبعت وظايف وتحديثات على واتساب. لإيقافها اكتب «وقف».',
+  '• بنبعت وظايف وتحديثات على واتساب، وتقدر توقفها في أي وقت بكلمة وقف.',
   '• الموافقة دي مش اشتراك مدفوع. الدفع باختيارك.',
   '• لو ما اشتركتش، بنمسح بياناتك بعد ٩٠ يوم من آخر رسالة.',
-  '• لو كتبت «امسح بياناتي» بنوقف استخدامها فورًا ونمسحها خلال ٣٠ يوم، والنسخ الاحتياطية خلال ٣٠ يوم كمان.',
+  '• لو طلبت في أي وقت نمسح بياناتك، بنوقف استخدامها فورًا ونمسحها خلال ٣٠ يوم، والنسخ الاحتياطية خلال ٣٠ يوم كمان.',
 ].join('\n');
 export const CONSENT_DETAILS = PRIVACY_DETAILS + '\n\nموافق نكمّل؟\n' + CONSENT_CHOICES;
 // Only used to recognize queued legacy notices without a reply index (consent-v2).
@@ -172,14 +178,91 @@ export const SUBSCRIBE_PROMPT = 'لو حابب تعرف طريقة الدفع، 
 export const PITCH = PITCH_FIRST_SENTENCE + '\nللسعر ابعت «بكام». تحب تشترك؟ ابعت «اشترك».';
 export const SERVICE_EXPLAINED = PITCH_FIRST_SENTENCE + '\nبإذنك وبعد ربط Gmail بقدّم بالإيميل. لو التقديم على موقع، ببعتلك الملف واللينك عشان تقدّم بنفسك.';
 export const HOW_IT_WORKS = SERVICE_EXPLAINED + '\n' + SUBSCRIBE_PROMPT;
-/** #122: with a trial on sale the offer itself says the price; `offer` is «جرّب أسبوع بـ250 جنيه» from the owner's plans. */
-export const pitchAr = (offer: string | null): string => offer
-  ? `${offer} 👌\nهجهّزلك CV احترافي، وأدوّرلك كل يوم عمل، وأجهّز CV لكل وظيفة تختارها.\nتحب تبدأ؟ ابعت «اشترك». ولباقي الأسعار ابعت «بكام».` : PITCH;
-export const howItWorksAr = (offer: string | null): string => offer ? `${SERVICE_EXPLAINED}\n${offer}.\n${SUBSCRIBE_PROMPT}` : HOW_IT_WORKS;
+/** «جرّب أسبوع بـ250 جنيه» — one line, wherever the price is only mentioned. */
+export const trialLineAr = ({ trial }: OfferTerms): string => `جرّب ${trial.durationAr} بـ${trial.priceEgp} جنيه`;
+const guaranteeAr = ({ trial }: OfferTerms): string | null => trial.guarantee
+  && `لو وصلك فيه أقل من ${trial.guarantee.jobs} وظايف مناسبة، بنمدّه ${trial.guarantee.extensionAr} مجانًا`;
+/** The two offers. Numbered only where «1» and «2» answer this message. */
+export function optionsAr(offer: OfferTerms, numbered: boolean): string {
+  const guarantee = guaranteeAr(offer), mark = (n: number) => numbered && offer.month ? `${n}️⃣ ` : '• ';
+  return [`${mark(1)}${offer.trial.durationAr} تجربة: ${offer.trial.priceEgp} جنيه${guarantee ? ` (${guarantee})` : ''}`,
+    offer.month && `${mark(2)}${offer.month.durationAr} كامل: ${offer.month.priceEgp} جنيه`].filter(Boolean).join('\n');
+}
+const startChoiceAr = (offer: OfferTerms): string => offer.month
+  ? `ابعت 1 (${offer.trial.durationAr} تجربة) أو 2 (${offer.month.durationAr} كامل).` : 'ابعت «اشترك».';
+/** The call to action under anything said at the offer. One digit is the easiest answer (campaign 2026-12-22). */
+export const startPromptAr = (offer: OfferTerms | null): string => offer?.month
+  ? `تحب تبدأ؟ ${startChoiceAr(offer)}` : START_PROMPT;
+/** Campaign 2026-12-23: «هدفع 250 جنيه ولا هاخد 250 جنيه؟». «أسبوع تجربة: 250 جنيه» can be read as a paid trial week at work, so it says who pays. */
+const PAID_FOR = 'الاشتراك ده إنت اللي بتدفعه، مقابل البحث وتجهيز الـCV، مش مقابل الوظيفة نفسها.';
+/** #122: with a trial on sale the offer itself says the price. Campaign 2026-12-22: of 81 who saw one line with one price, 39 never wrote again and
+ * most of the rest asked what the money is for, so the offer says what they get, for how much, and what the money does not buy. */
+export const pitchAr = (offer: OfferTerms | null): string => offer ? [
+  'كل ده كان مجانًا 👆 لو عايزني أكمّل معاك كل يوم:',
+  '✅ أجهّزلك CV احترافي من خبرتك، وتراجعه بنفسك',
+  '✅ أدوّرلك كل يوم عمل وأبعتلك المناسب ليك',
+  // The ad they came from says «سند بيقدّملك» (Dec 2026): the offer says it too, with both ways it happens.
+  '✅ أظبط الـCV على كل وظيفة تختارها، وأقدّم من إيميلك بإذنك أو أبعتلك لينك التقديم',
+  '', optionsAr(offer, true), '', PAID_FOR,
+  offer.month ? 'تختار 1 ولا 2؟ ولو في بالك أي سؤال، اكتبه وهجاوبك.' : `${START_PROMPT} ولو في بالك أي سؤال، اكتبه وهجاوبك.`,
+].join('\n') : PITCH;
+export const howItWorksAr = (offer: OfferTerms | null): string => offer ? [
+  'الخطوات بسيطة 👇',
+  '• تختار المدة وتبعت صورة التحويل هنا، والفريق يفعّل اشتراكك.',
+  '• أجهّزلك CV احترافي من خبرتك، وتراجعه بنفسك.',
+  '• كل يوم عمل أبعتلك وظايف مناسبة، وإنت تختار اللي يعجبك.',
+  '• أظبط الـCV على كل وظيفة تختارها. بقدّم من إيميلك بإذنك، ولو التقديم على موقع ببعتلك الملف واللينك تقدّم بنفسك.',
+  '', optionsAr(offer, true), startPromptAr(offer),
+].join('\n') : HOW_IT_WORKS;
+/** «تمام» under two offers says yes to neither: one short question before the payment details. */
+export const choosePlanAr = (offer: OfferTerms): string => `تمام 👌 تبدأ بأنهي واحدة؟\n${optionsAr(offer, true)}\nابعت 1 أو 2 وهبعتلك طريقة الدفع.`;
+/** Under a reply at the offer that is not an answer (a greeting, «انت روبوت؟»). */
+export const paywallMenuAr = (offer: OfferTerms | null): string => offer
+  ? `لو عندك سؤال اكتبه وهجاوبك، ولو حابب تبدأ ${startChoiceAr(offer)}` : PAYWALL_MENU;
+/** The model had no usable answer. */
+export const WRITE_AGAIN = 'معلش، ممكن تكتبها بطريقة تانية؟ 🙏 ';
+export const paywallUnclearAr = (offer: OfferTerms | null): string => offer
+  ? `${WRITE_AGAIN}ولو حابب تبدأ ${startChoiceAr(offer)}` : PAYWALL_MENU;
+/** A free search that found nothing sells nothing. */
+export const SEARCH_ELSEWHERE = 'تحب أجرّب مدينة تانية أو مجال تاني؟ اكتبهم مع بعض، زي «مبيعات في القاهرة».';
+/** Every message a bare «1», «صح» or «تمام» answers at the offer. */
+export const isOfferQuestion = (text: string): boolean => /(?:تحب|حابب) (?:تبدأ|تشترك)؟? ابعت|تختار 1 ولا 2؟|ابعت 1 أو 2 وهبعتلك/u.test(text);
+/** «1» answers the two-choice offer only. The older pitch («ابعت «اشترك»») on their screen is no proof they saw the choice. */
+export const offerVersion = (text: string): 'choice' | 'word' => /(?:تختار 1 ولا 2؟|ابعت 1 )/u.test(text) ? 'choice' : 'word';
+/** «بكام» from somebody who never subscribed: the two offers and what they include, not every plan in the list. */
+export const offerPriceAr = (offer: OfferTerms, numbered: boolean): string => [
+  'سعر الاشتراك في سند 👇', optionsAr(offer, numbered),
+  'السعر شامل الـCV الاحترافي، والبحث كل يوم عمل، وتظبيط الـCV على كل وظيفة تختارها.', ...(numbered ? [startPromptAr(offer)] : []),
+].join('\n');
+/** Above the payment methods: what they chose, so nobody has to find their price in a list first. */
+export function paymentHeadlineAr(offer: OfferTerms, plan: 'trial' | 'month' | null): string {
+  const guarantee = guaranteeAr(offer);
+  if (plan === 'month' && offer.month) return `تمام 👌 ${offer.month.durationAr} كامل بـ${offer.month.priceEgp} جنيه.`;
+  if (plan === 'trial' || !offer.month) return `تمام 👌 ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه، وبيبدأ من أول قايمة وظايف توصلك.${guarantee ? `\n${guarantee}.` : ''}`;
+  return `تمام 👌 حوّل مبلغ المدة اللي تناسبك:\n${optionsAr(offer, false)}`;
+}
+/** What the model may say about the prices (sales-answer.ts). */
+export const offerFactsAr = (offer: OfferTerms): string[] => [
+  `أول اشتراك: ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه${offer.month ? `، أو ${offer.month.durationAr}${offer.month.durationAr === 'شهر' ? ' (30 يوم)' : ''} بـ${offer.month.priceEgp} جنيه` : ''}.`,
+  `${offer.trial.durationAr} التجربة لأول مرة بس، وبيبدأ من أول قايمة وظايف توصل العميل، مش من يوم الدفع.`,
+  ...(offer.trial.guarantee ? [`${guaranteeAr(offer)} (مرة واحدة).`] : []),
+];
+/** They thanked us or said no at the offer: one question about why, then a goodbye (campaign 2026-12-22: every «شكرا» ended the chat with no word on the reason). */
+export const ASK_REASON = 'براحتك 🙏 بس يهمّني أعرف إيه اللي موقّفك: السعر، ولا مش مطمّن لسه، ولا الوظايف مش مناسبة ليك؟ اكتبلي وهجاوبك بصراحة.';
+export const OFFER_GOODBYE = 'تمام، بالتوفيق لحضرتك 🙏 الترشيحات معاك، ولو احتجتني في أي وقت اكتبلي هنا.';
+/** After the payment details. */
+export const RECEIPT_PROMPT = 'لما تحوّل، ابعت صورة الإيصال هنا ونبدأ على طول 🙏 ولو واقف معاك أي حاجة في الدفع، اكتبلي.';
+/** «2» or «فودافون كاش» under the payment methods: they picked how to pay (Dec 23: «2» was read as «لا»). */
+export const METHOD_NOTED = 'تمام 👌 حوّل بالطريقة اللي اخترتها من الرسالة اللي فوق، وابعت صورة الإيصال هنا.';
+/** Refunds are the team's decision; the model never words one. */
+export const refundAnswerAr = (offer: OfferTerms | null): string => {
+  const guarantee = offer && guaranteeAr(offer);
+  return `سؤال في محله 🙏 الاشتراك مقابل البحث وتجهيز الـCV، مش مقابل التعيين.${guarantee ? ` في ${offer.trial.durationAr} التجربة، ${guarantee}.` : ''}\nأما استرجاع المبلغ فالفريق هو اللي يرد عليك فيه. لو عايز تسألهم اكتب «عايز أكلم موظف».`;
+};
 export const NO_MATCH_NEXT = 'لو حابب تعرف إزاي بندوّر على فرص جديدة، ابعت «إزاي».';
 export const FREE_EXPLAINED = 'الترشيحات الأولية وفحص الـCV لأول مرة مجانًا. المتابعة اليومية وتجهيز CV لكل وظيفة باشتراك اختياري.';
 /** #122: «هدفع فلوس؟» hears the lowest real price too, so nobody meets it only at the end. */
-export const freeExplainedAr = (offer: string | null): string => offer ? `${FREE_EXPLAINED}\n${offer}.` : FREE_EXPLAINED;
+export const freeExplainedAr = (offer: OfferTerms | null): string => offer ? `${FREE_EXPLAINED}\n${trialLineAr(offer)}.` : FREE_EXPLAINED;
 /** What the model may say about Sanad (sales-answer.ts). Every line is a promise the code or the staff keep; prices are added from the owner's plans. */
 export const BOT_ANSWER = 'أنا سند، برنامج بالذكاء الاصطناعي من CVeeez بيدوّر على شغل ويجهّز الـCV 🤖 ومعايا فريق حقيقي بيساعد لما يلزم.';
 export const SALES_FACTS: readonly string[] = [
@@ -187,7 +270,13 @@ export const SALES_FACTS: readonly string[] = [
   FREE_EXPLAINED,
   'سند مساعد الوظايف من CVeeez، شركة مصرية بتكتب الـCV وبتساعد الناس في التقديم على الشغل.',
   'سند برنامج بالذكاء الاصطناعي مش إنسان، ووراه فريق من CVeeez بيراجع الدفع ويساعد لما يلزم.',
+  'موقع الشركة cveeez.net، وفيه بيانات التواصل والشروط.',
   'سند مش صاحب الشغل ومش مكتب توظيف. الوظايف نزلتها شركات، والتعيين والمرتب والمواعيد قرار الشركة. مفيش ضمان للتعيين.',
+  'أي حد بيطلب فلوس مقابل وظيفة أو تعيين مضمون يبقى نصب. سند مش بيبيع وظيفة: الفلوس مقابل شغل بيتعمل للعميل وبيشوفه بنفسه.',
+  'سند بيدوّر كل يوم عمل، من الأحد للخميس، في أكتر من موقع وقناة توظيف، وبيستبعد الإعلانات اللي بتطلب فلوس من المتقدّم.',
+  'العميل يقدر يدوّر لوحده مجانًا. الفرق إن سند بيعمل ده بداله كل يوم عمل، وبيظبط الـCV على كل وظيفة.',
+  'الـCV بيتكتب من خبرة العميل الحقيقية بس، والعميل بيراجعه ويعدّله قبل ما يتبعت لأي شركة.',
+  'العميل يقدر يكتب هنا مجال ومدينة تانيين، زي «شغل مبيعات في طنطا»، وسند يدوّرله فيهم مجانًا قبل ما يشترك.',
   'سند بيغطّي مصر بس، وأغلب الوظايف في القاهرة والجيزة، والشغل من البيت قليل.',
   'الاشتراك بيتدفع قبل ما نبدأ، لأنه مقابل البحث وتجهيز الـCV مش مقابل التعيين. مفيش دفع بعد الشغل.',
   'مفيش سحب تلقائي من العميل: بيدفع مرة لكل مدة، وبعدها هو اللي يقرر يجدّد أو لأ.',
@@ -200,7 +289,7 @@ export const SALES_FACTS: readonly string[] = [
 export const PAYWALL_MENU = 'اكتب «بكام» للسعر، «إزاي» لشرح الخدمة، أو «اشترك» لطريقة الدفع.';
 /** Under a model answer at the offer; the answer itself never carries the call to action. */
 export const START_PROMPT = 'تحب تبدأ؟ ابعت «اشترك».';
-export const PAYWALL_NOTED = 'تمام، وصلني ✅ لو عندك أي سؤال اكتبه هنا.\n' + START_PROMPT;
+export const PAYWALL_NOTED = 'تمام، وصلني ✅ لو عندك أي سؤال اكتبه هنا.';
 export const PAYWALL_COURTESY = 'العفو، بالتوفيق لحضرتك 🙏';
 export const HANDOFF_CV_ON_SHIFT = 'هحوّلك لزميلي في فريق الـCV يساعدك دلوقتي.';
 export const HANDOFF_CV_OFF_SHIFT = 'هحوّلك لفريق الـCV، وهيردّوا عليك أول ما يكونوا متاحين.';
@@ -210,7 +299,7 @@ export const HANDOFF_GENERIC = 'هحوّلك لزميل من الفريق يسا
 /** A file sent while staff held the chat whose bytes were not kept (owner 2-أ). */
 export const HELD_MEDIA_RESEND = 'معلش الملف اللي بعته وإنت مع الفريق موصلنيش، ابعته تاني لو سمحت 🙏';
 /** Who Sanad is, for «انتو مين؟ ده نصب؟» (live test Dec 21). Every line is a promise the code keeps (consent notice, pitch, JOBS_HELP). */
-export const TRUST_ANSWER = 'معاك سند، مساعد الوظايف من CVeeez 👋 CVeeez شركة مصرية بتكتب الـ CV وبتساعد الناس في التقديم على الشغل.\n'
+export const TRUST_ANSWER = 'حقك تسأل 👍 أنا سند، مساعد الوظايف من CVeeez، شركة مصرية بتكتب الـ CV وبتساعد الناس في التقديم على الشغل. موقعنا cveeez.net\n'
   + '• المعاينة مجانية: بتشوف فيها وظايف حقيقية مناسبة ليك قبل ما تدفع أي حاجة.\n'
   + '• مفيش أي فلوس غير لو وافقت بنفسك على باقة مدفوعة، والدفع بيكون بس بالطرق اللي بنبعتها هنا.\n'
   + '• مفيش ضمان للتعيين، وتقدر توقف في أي وقت لو بعت «وقف».';
@@ -224,7 +313,13 @@ export const EMAIL_TYPO_HINT = 'الإيميل شكله فيه غلطة صغير
 /** A residence correction in the middle of onboarding. */
 export const residencyCorrectedAr = (place: string): string => `تمام، عدّلت السكن لـ ${place} ✅`;
 export const ERASED = 'تمام ✅ وقفنا أي استخدام لبياناتك، وهتتمسح خلال 30 يوم.\nلو كنت ربطت جيميل، فصلناه دلوقتي. الإيميلات اللي اتبعتت قبل كده بتفضل في «المرسل» عندك في جيميل، ومنقدرش نمسحها من هناك.';
-export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند.';
+/** The way back is named: half of those who sent «وقف» had copied it from the privacy details (campaign 2026-12-23). */
+export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند. لو حبيت ترجع في أي وقت، اكتب «كمّل».';
+export const BACK_AFTER_STOP = 'ولا يهمك 🙏 رجعنا تاني.';
+/** Once after a stop, when they write something else: they are not left in silence, and nothing starts again by itself. */
+export const STOPPED_HINT = 'الرسايل متوقفة زي ما طلبت 🙏 لو عايز ترجع، اكتب «كمّل».';
+/** «عايز اشترك» before the offer. */
+export const SUBSCRIBE_FIRST = 'أهلًا بيك 👏 قبل ما تشترك بتأكد الأول إن فيه وظايف تناسبك، وده مجاني.';
 export const CONFIRM_STOP = 'تحب نوقف رسايل سند خالص؟ ابعت 1 لو أيوه';
 export const CONFIRM_ERASURE = 'تحب نمسح كل بياناتك عندنا؟ ابعت 1 لو أيوه';
 export const ACTIVATED = 'تم تفعيل اشتراكك في سند ✅ هسألك كام سؤال صغيرين عشان أدوّرلك صح.';
@@ -287,21 +382,25 @@ export function previewMessageAr(result: PreviewResult, remoteOnly = false): str
   const n = items.length;
   const countText = n === 1 ? 'فرصة' : n === 2 ? 'فرصتين' : '٣ فرص';
   const remote = items.filter(item => item.remote).length;
-  let text = `لقيتلك ${countText} حسب خبرتك 👇` + (!remoteOnly || remote === n ? '' : '\n' + (remote ? PREVIEW_FEW_REMOTE : PREVIEW_NO_REMOTE));
-  for (const [i, raw] of items.entries()) {
+  // The work behind the list, only when the number says something.
+  const reviewed = (result.reviewed ?? 0) >= 20 ? `راجعت ${result.reviewed} إعلان في مجالك و` : '';
+  let text = `${reviewed}لقيتلك ${countText} حسب خبرتك 👇` + (!remoteOnly || remote === n ? '' : '\n' + (remote ? PREVIEW_FEW_REMOTE : PREVIEW_NO_REMOTE));
+  for (const raw of items) {
     const item = { ...raw, titleAr: previewDisplayText(raw.titleAr, displayLimits.title),
       employerAr: raw.employerAr && previewDisplayText(raw.employerAr, displayLimits.employer),
       placeAr: raw.placeAr && previewDisplayText(raw.placeAr, displayLimits.place),
       reasonsAr: raw.reasonsAr.slice(0, 1).map(reason => previewDisplayText(reason, displayLimits.reason)) };
-    text += `\n\n${i + 1}) ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
+    // Bullets: under it, «1» and «2» choose the offer.
+    text += `\n\n▪️ ${[bilingualTitle(item), item.employerAr, item.placeAr].filter(Boolean).join(' — ')}${item.fresh ? ' 🆕' : ''}`;
     const reason = item.near ? item.remote ? 'مكتوب في عنوانها إنها عن بُعد' : item.elsewhere ? 'في محافظة تانية، لو يناسبك الانتقال' : 'قريبة من مجالك، راجع الشروط' : item.reasonsAr[0];
     if (reason) text += '\n' + reason;
   }
-  for (const [i, item] of items.entries()) {
+  for (const item of items) {
     if (item.near || !item.contact || item.contact.value.length > displayLimits.contact) continue;
+    const title = previewDisplayText(item.titleAr, displayLimits.title);
     text += item.contact.kind === 'url'
-      ? `\n\n🔗 لينك التقديم على الوظيفة رقم ${i + 1}\n${item.contact.value}`
-      : `\n\n✉️ إيميل التقديم على الوظيفة رقم ${i + 1}\n${item.contact.value}`;
+      ? `\n\n🔗 لينك التقديم على «${title}»\n${item.contact.value}`
+      : `\n\n✉️ إيميل التقديم على «${title}»\n${item.contact.value}`;
     break;
   }
   return (text + (n > 1 ? '\n' + PREVIEW_FOOTER : '')).slice(0, displayLimits.message);

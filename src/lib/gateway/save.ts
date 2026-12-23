@@ -357,7 +357,7 @@ export async function saveGatewayInboundMessage(
     const salesStop = !owned && messageType === 'text' && isOptOutMessage(text);
     const controlPatch = control === 'stop'
       ? { optedOut: true, optedOutAt: now, campaignOptedOut: true, campaignOptedOutAt: now,
-        sanad: { ...existing!, stopRequestedAtMs: now.toMillis(), stopInboundAtMs: tsMs } }
+        sanad: { ...existing!, stopRequestedAtMs: now.toMillis(), stopInboundAtMs: Math.max(existing!.stopInboundAtMs ?? 0, existing!.lastStopAtMs ?? 0, tsMs) } }
       : control === 'erasure' ? { sanad: { ...existing!, erasureRequestedAtMs: now.toMillis(), erasureInboundAtMs: tsMs,
         ...(seq !== null ? { erasureInputSeq: seq } : {}) } } : {};
     const salesStopPatch = salesStop ? { campaignOptedOut: true, campaignOptedOutAt: now, campaignOptOutInboundAtMs: tsMs } : {};
