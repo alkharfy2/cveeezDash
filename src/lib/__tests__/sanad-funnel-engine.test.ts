@@ -2411,7 +2411,7 @@ async function main(): Promise<void> {
       'موافقه بس الشغل يكون قريب من البيت']) {
       const r = await run(asked(), inbound(yes), fake()); assert.equal(r.state.stage, 'awaiting_cv', yes); assert.equal(r.consents.at(-1)?.decision, 'granted', yes);
     }
-    for (const no of ['موافق بس مش عايزكم تحللوا بياناتي', 'موافق بس من غير ذكاء اصطناعي', 'موافق بس مش دلوقتي', 'موافق بس متبعتوش بياناتي لحد', 'موافق لو ببلاش', 'مش موافق عليها', 'موافق على ايه', 'انا موقف شغل من سنه', 'موافق؟', 'تمام شكرا']) {
+    for (const no of ['موافق بس مش عايزكم تحللوا بياناتي', 'موافق بس من غير ذكاء اصطناعي', 'موافق بس مش دلوقتي', 'موافق بس متبعتوش بياناتي لحد', 'موافق لو ببلاش', 'مش موافق عليها', 'موافق على ايه', 'انا موقف شغل من سنه', 'موافق؟', 'تمام شكرا', 'موافق بعد ما اشوف الوظايف', 'موافق بس قولي الاول هتعملوا ايه', 'موافق على الوظيفة دي', 'موافق بس عايز اعرف التفاصيل']) {
       const r = await run(asked(), inbound(no), fake()); assert.equal(r.state.consent, null, no); assert.equal(r.consents.length, 0, no);
     }
     assert.ok((await run(asked(), inbound('موافق وعندي خبره 5 سنين'), fake())).state.cvDraft?.includes('خبره 5'));
@@ -2447,7 +2447,7 @@ async function main(): Promise<void> {
     for (const [stage, said] of [['paywall', 'نفسي اموت'], ['awaiting_cv', 'انا هموت نفسي'], ['job_search', 'مش عايز اعيش']] as const) {
       const r = await run(stage === 'paywall' ? offer() : state(stage), inbound(said), selling()); assert.equal(text(r), copy.DISTRESS, said); assert.equal(r.handoff?.reason, 'distress'); assert.equal(r.handoff?.priority, 'high');
     }
-    for (const said of ['هموت من الجوع', 'هموت على شغل', 'نفسي اموت في الشغل ده', 'مش عايز اعيش في القاهره']) assert.equal(grammar.despair(said), false, said);
+    for (const said of ['هموت من الجوع', 'هموت على شغل', 'نفسي اموت في الشغل ده', 'مش عايز اعيش في القاهره', 'كنت بموت نفسي في الشغل', 'بموت نفسي عشان الشغل']) assert.equal(grammar.despair(said), false, said);
   }
 
   for (const method of ['previewAvailability', 'claimExtraction', 'extractCv', 'transcribe', 'applyCorrection', 'buildPreview', 'markPreviewUsed', 'priceTextAr', 'moderatorActive', 'profileId'] as const) {
