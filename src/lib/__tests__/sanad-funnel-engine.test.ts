@@ -2735,9 +2735,11 @@ async function main(): Promise<void> {
   }
   console.log('✓ round-2 fixes: paid return needs consent, no refund after a paid transcription, long payment questions');
 }
-main().catch(err => { console.error(err); process.exitCode = 1; });
+// One after the other: both move the shared clock.
+const mainDone = main().catch(err => { console.error(err); process.exitCode = 1; });
 // Live Muse test Dec 21 (owner 1-أ, S3): everyday yes-words, trust questions, a mid-onboarding residence fix, courtesy.
 (async () => {
+  await mainDone;
   {
     const f = fake(); const s = state('consent'); s.consent = null;
     let r = await run(s, inbound('', 'pdf', file('pdf')), f);
@@ -2891,6 +2893,16 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
   for (const said of ['هو الدفع ازار', 'هو الدفع ازاى', 'طب الدفع فين']) assert.ok(text(await run(s, inbound(said), down())).includes('PAY'), said);
   for (const said of ['اكلم موظف', 'عايز حد من الفريق يكلمني', 'ابعتولي رقم موظف']) { const r = await run(s, inbound(said), down()); assert.equal(r.state.owner, 'human', said); assert.ok(!text(r).includes('الخطوات'), said); }
   for (const said of ['هشوف', 'هشوف وارد عليك', 'هرجع اسال ابني وارد عليكم']) { const r = await run(s, inbound(said), down()); assert.equal(r.handoff, null, said); assert.ok(!text(r).includes('الخطوات') && !text(r).includes('PAY'), said); }
+  // What holds them back has a line of its own while nobody can read the rest; the steps under «ظروفي متسمحش» read like nobody listened.
+  for (const [said, line] of [['لا تمام شكرا\nظروفي حاليا متسامحش ادفع', copy.NO_MONEY], ['معيش فلوس دلوقتي', copy.NO_MONEY], ['ظروفي صعبه شويه', copy.NO_MONEY], ['مش واثق فيكم', copy.TRUST_ANSWER], ['خايف تكون نصب', copy.TRUST_ANSWER],
+    ['الوظايف دي بعيده عني', copy.SEARCH_ELSEWHERE], ['مش عاجباني الوظايف', copy.SEARCH_ELSEWHERE], ['محتاج افكر', copy.LATER], ['هستخير ربنا', copy.LATER], ['هشاور جوزي', copy.LATER],
+    ['المرتب كام', copy.EARLY_ANSWERS.salary], ['هو في ضمان', copy.EARLY_ANSWERS.guarantee]] as const) {
+    const r = await run(s, inbound(said), down()); assert.equal(r.handoff, null, said); assert.ok(text(r).startsWith(line), said + ' -> ' + text(r)); assert.ok(!text(r).includes('الخطوات'), said);
+  }
+  { const paying = structuredClone(s); paying.payment = { awaitingReceipt: true, screenshotAsked: false }; assert.equal((await run(paying, inbound('معيش فودافون كاش'), down())).handoff?.reason, 'payment'); }
+  // More experience told at the offer is not a wish for a field we do not have.
+  for (const said of ['عندي كمان خبره كاشير سنتين', 'عندي خبره سواق 5 سنين']) assert.ok(!text(await run(s, inbound(said), down())).includes(copy.OUTSIDE_AT_OFFER), said);
+  assert.equal(text(await run(s, inbound('بدور على شغل سواق خبره 5 سنين'), down())), copy.OUTSIDE_AT_OFFER);
   // A wish inside the reason they give is searched, and a question about the listed jobs is not a new search.
   const wishes = down(); let asked: any = null; Object.assign(wishes.services, { suggestJobs: async (q: any) => { asked = q; return []; } });
   await run({ ...s, awaiting: 'reason' }, inbound('السعر والوظائف مش مناسبة لاني عاوزة كول سنتر من البيت'), wishes);

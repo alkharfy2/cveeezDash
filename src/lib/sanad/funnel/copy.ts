@@ -28,6 +28,8 @@ export const FIRST_JOB = 'عادي تبدأ من غير خبرة 😊 اكتبل
 /** The city is already known from the search. */
 export const FIRST_JOB_SHORT = 'عادي تبدأ من غير خبرة 😊 اكتبلي مؤهلك وأي مهارة عندك، زي «خريج تجارة وبعرف أستخدم Excel».';
 export const BEGINNER_OK = 'عادي تبدأ من غير خبرة 😊';
+/** No money now, said while the model is down: nothing is sold again and nobody is promised a discount. */
+export const NO_MONEY = 'متفهّم جدًا، مفيش أي مشكلة 🙏 الترشيحات اللي وصلتك مجانية ومش مطلوب منك حاجة. ووقت ما ظروفك تسمح اكتبلي هنا ونكمّل.';
 export const PRICE_OBJECTION = 'متفهّم إن المبلغ مش مناسب دلوقتي 🙏 الترشيحات اللي وصلتك مجانية. هخلّي الفريق يراجع معاك إمكانية الخصم قبل أي دفع.';
 export const CV_QUESTION = 'تقدر تكتب خبرتك هنا من غير CV. هنرشّحلك وظايف مجانًا، وتجهيز CV لكل وظيفة بتختارها ضمن الاشتراك الاختياري.';
 export const SERVICE_BRIEF = 'سند بيساعدك تلاقي شغل في مصر حسب مجالك ومدينتك. أول ٣ ترشيحات حسب المتاح مجانًا، والمتابعة اليومية باشتراك اختياري.';

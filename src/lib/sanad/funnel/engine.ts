@@ -284,6 +284,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       // Nobody can read the question now. «ممكن تكتبها بطريقة تانية؟» would blame their wording, so they get what the service is and a way to a person.
       s.aiAnswers = used;
       if (step !== 'offer') return false;
+      // «ظروفي متسمحش» and «مش واثق فيكم» have a line of their own in the caller; the steps under them read like nobody listened.
+      if (grammar.budgetObjection(text) || grammar.trustQuestion(text) || grammar.paidElsewhere(text)) return false;
+      if (s.payment?.awaitingReceipt && grammar.methodTrouble(text)) { await handoff('payment'); return true; }
+      const early = grammar.earlyQuestion(text);
+      if (early && early !== 'degree' && early !== 'others' && early !== 'no_pay') { s.unknownCount = 0; reply(copy.EARLY_ANSWERS[early] + '\n' + await nextStep()); return true; }
+      const held = grammar.holdsBack(text);
+      if (held) { s.unknownCount = 0; s.awaiting = null; reply(held === 'money' ? copy.NO_MONEY : held === 'trust' ? copy.TRUST_ANSWER : held === 'jobs' ? copy.SEARCH_ELSEWHERE : copy.LATER); return true; }
       // Once. Campaign 2026-12-23: with the model down for hours somebody who asked for a person and how to pay got the same text six times.
       if (toldHow()) { await handoff(s.payment?.awaitingReceipt ? 'payment' : 'unclassified'); return true; }
       s.toldHowAtMs = now; s.unknownCount = 0; reply(copy.howItWorksAr(await offerTerms()) + '\n\n' + copy.ASK_A_PERSON); s.awaiting = 'pitch'; return true;
@@ -1825,7 +1832,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // «لا خلاص» after «ابعت باقي الصفحات» means that was all of it, and under «إيه اللي نعدّله؟» that nothing is to change.
     if (s.stage === 'editing' && !entitled() && s.profile && grammar.leaves(text)) { go('card'); showCard(); return true; }
     if (s.stage === 'paywall' && !entitled() && shortCommand && grammar.insults(text)) { closeOffer(text, copy.OFFER_GOODBYE); return true; }
-    if (s.stage === 'paywall' && !entitled() && !s.payment?.awaitingReceipt && shortCommand && !/[?؟]/u.test(text) && outsideCurrentFields(text) && !searchChoices(text).field) {
+    if (s.stage === 'paywall' && !entitled() && !s.payment?.awaitingReceipt && shortCommand && !/[?؟]/u.test(text) && (!experienceDetail(text) || /(?:^| )و?(?:عايز|عاوز|محتاج|بدور|ادور)\S?(?: |$)/u.test(normalizeLoose(text))) && outsideCurrentFields(text) && !searchChoices(text).field) {
       s.awaiting = null; remember(text, copy.OUTSIDE_AT_OFFER); return say(copy.OUTSIDE_AT_OFFER);
     }
     if (s.stage === 'paywall' && !entitled() && (!s.payment?.awaitingReceipt || namesFieldAndPlace(text)) && shortCommand && s.profile?.track
