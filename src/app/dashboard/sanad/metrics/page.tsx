@@ -109,7 +109,7 @@ export default function SanadMetricsPage() {
           {data.spend.filter(s => s.api === 'llm' && s.tasks.length > 0).map(s => <div key="tasks" className="space-y-1 pt-2 text-sm">
             <p className="font-medium">صرف الذكاء الاصطناعي حسب المهمة</p>
             {s.tasks.slice(0, 8).map(t => <p key={t.task} className="flex justify-between gap-2"><span>{taskLabels[t.task] ?? t.task}</span>
-              <span className="text-muted-foreground"><span dir="ltr">{usd(t.spent)}</span> · {t.calls} مرة</span></p>)}
+              <span className="text-muted-foreground"><span dir="ltr">${(t.spent / 1_000_000).toFixed(3)}</span> · {t.calls} مرة</span></p>)}
           </div>)}
         </CardContent></Card>
         <Card><CardHeader><CardTitle>رقم 99 النهارده حسب النوع</CardTitle></CardHeader><CardContent className="space-y-1 text-sm">
@@ -120,7 +120,7 @@ export default function SanadMetricsPage() {
         <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>ردود الذكاء الاصطناعي على أسئلة العملاء آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
           {!data.aiAnswers ? <p>الأرقام دي لسه بتتجهز.</p> : <>
             <PartialNote truncated={data.aiAnswers.truncated} />
-            <div className="grid grid-cols-2 gap-2 min-[700px]:grid-cols-4">
+            <div className="grid gap-2 min-[700px]:grid-cols-3">
               {([['ردود اتبعتت', data.aiAnswers.answered], ['فهم الطلب والرد الجاهز اتبعت', data.aiAnswers.understood], ['ردود الفلتر وقفها', data.aiAnswers.rejected]] as [string, number][]).map(([label, n]) =>
                 <p key={label} className="rounded-md border p-2">{label}: <span dir="ltr">{n}</span></p>)}
             </div>
