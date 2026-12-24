@@ -414,7 +414,7 @@ export type FunnelInput =
   | { kind: 'master_reminder'; questionId?: InterviewQuestionId; reminderId: string; hash: string; version: number; atMs: number }
   | { kind: 'summary'; summaryId: string; atMs: number }
   /** One written offer to a customer who wanted to start and was left waiting (gateway/offer-reminders.ts). */
-  | { kind: 'offer_reminder'; reminderId: string; atMs: number }
+  | { kind: 'offer_reminder'; reminderId: string; atMs: number; text?: string; field?: JobSearch['field'] }
   | { kind: 'digest'; digestId: string; atMs: number }
   /** DECISIONS #85: the day's digest was skipped for the master-translation review; tell the customer once. */
   | { kind: 'digest_delayed'; digestId: string; atMs: number }

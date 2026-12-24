@@ -53,7 +53,7 @@ async function main() {
     await conversation(n).update({ 'state.stage': 'paywall', 'state.consent': { version: 'consent-v1', atMs: clock, inboundId: 'c', reply: '1' }, 'state.jobSearch': null, ...patch });
     await gateway(n).update({ 'sanad.stage': 'paywall', lastMessageDirection: 'outbound', ...gatewayPatch }); await settle(n);
   }
-  const list = (items: { id: string; answer?: boolean }[], extra = {}) => db.doc(OFFER_REMINDERS_DOC).set({ listId: `l${tag}`, listedAtMs: LISTED, fromMs: TEN, untilMs: TEN + 3 * HOUR, gapMs: 90_000, items, ...extra });
+  const list = (items: { id: string; answer?: boolean; text?: string; field?: { track: 'hospitality'; roleId: null } }[], extra = {}) => db.doc(OFFER_REMINDERS_DOC).set({ listId: `l${tag}`, listedAtMs: LISTED, fromMs: TEN, untilMs: TEN + 3 * HOUR, gapMs: 90_000, items, ...extra });
   const pass = (nowMs: number) => runOfferReminders(deps, { nowMs, sessions });
   const dispatch = (nowMs: number, sent: string[]) => dispatchSanadOutbox({ db, env, now: () => nowMs, sleep: async () => {}, runtimeFresh: async () => runtime,
     claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {},
@@ -97,6 +97,27 @@ async function main() {
     await list([{ id: id(7) }]); assert.equal(await pass(TEN), 'skipped:opted_out_or_paid');
     await list([{ id: id(7), answer: true }]); assert.equal(await pass(TEN), 'answered'); assert.equal((await gateway(7).get()).data()!.optedOut, false); assert.equal((await gateway(7).get()).data()!.sanad.stopped, false);
     assert.notEqual((await state(7)).stage, 'stopped'); assert.ok((await queued(7)).length);
+
+    // (3b) #147: words approved for one customer. The number in them is the payment, so what follows is a receipt; a wrong number or price stays home.
+    clock = TEN - 18.5 * HOUR; const NUMBER = '01000000001', chosen = { awaitingReceipt: true, screenshotAsked: false, plan: 'trial', choosing: true };
+    for (const n of [11, 12, 13, 14, 15]) await customer(n, { 'state.payment': chosen });
+    // They took office work because restaurants were closed, and picked a period.
+    await conversation(15).update({ 'state.profile': { track: 'hr_admin', roleIds: ['adm_secretary'], years: 6, cityText: 'منيا القمح', governorate: 'sharqia', metro: null, gender: 'male', militaryStatus: 'completed', nationality: 'EG',
+      certificates: [], skills: [], currentEmployer: null, summaryAr: 'صنايعي في مخبز بلدي', facts: [] }, 'state.planAsked': true });
+    await db.doc('sanad_config/plans').update({ paymentMethods: [{ ...paymentMethods[0], textAr: `حوّل {amount} فودافون كاش على ${NUMBER}` }, { ...paymentMethods[1], textAr: `حوّل {amount} على ${NUMBER} من إنستاباي` }] });
+    const own = `معاك سند. ده الرقم اللي طلبته:\n${NUMBER}\nحوّل عليه 250 جنيه وابعت صورة التحويل هنا.`, plain = 'معاك سند. مجال المطاعم اتفتح، تحب أدوّرلك فيه؟';
+    await list([{ id: id(11), text: own }, { id: id(12), text: plain }, { id: id(13), text: own.replace(NUMBER, '01000000002') }, { id: id(14), text: own.replace('250', '300') }, { id: id(15), text: plain, field: { track: 'hospitality', roleId: null } }]);
+    for (const [i, expected] of ['sent', 'sent', 'skipped:number', 'skipped:prices', 'sent'].entries()) assert.equal(await pass(TEN + i * 2 * MIN), expected);
+    assert.deepEqual((await queued(11)).map(r => r.text), [own]); assert.deepEqual((await queued(12)).map(r => r.text), [plain]); assert.deepEqual([(await queued(13)).length, (await queued(14)).length], [0, 0]);
+    const paid = (await state(11)).payment; assert.deepEqual([paid.awaitingReceipt, paid.plan, paid.method, paid.either, paid.choosing], [true, 'trial', 'vodafone_cash', true, undefined]);
+    assert.deepEqual((await state(12)).payment, chosen); assert.deepEqual([(await state(11)).owner, (await gateway(11).get()).data()!.sanad.owner], ['sanad', 'sanad']);
+    // «الرقم لو سمحت» under it is answered with the same number, by Sanad.
+    await settle(11); clock = TEN + 10 * MIN; await inbound(11, 'الرقم لو سمحت'); await run(11); assert.match((await queued(11))[0].text, new RegExp(NUMBER)); assert.equal((await state(11)).owner, 'sanad');
+    // Their first field is open now: the message moves the search and the subscription to it, and they are back at the offer.
+    const moved = await state(15); assert.deepEqual([moved.profile.track, moved.payment, moved.stage, moved.offerSearch.field.track], ['hospitality', null, 'paywall', 'hospitality']); assert.ok(moved.profile.roleIds.every((role: string) => role.startsWith('hsp_')));
+    await settle(15); await inbound(15, 'مطاعم'); await run(15); const searched = (await queued(15))[0].text; assert.doesNotMatch(searched, /بطريقة تانية|صورة الإيصال/u, searched); assert.equal((await state(15)).profile.track, 'hospitality');
+    await settle(15); await inbound(15, 'أسبوع تجربة'); await run(15); assert.deepEqual([(await state(15)).payment?.plan, (await state(15)).profile.track], ['trial', 'hospitality'], (await outbox(15)).at(-1)?.text); assert.match((await queued(15))[0].text, new RegExp(NUMBER));
+    await db.doc('sanad_config/plans').update({ paymentMethods });
 
     // (4) «عايز أكلم موظف» on this number: one alert, and the chat stays Sanad's.
     clock = TEN + 5 * HOUR; await customer(8); await inbound(8, 'عايز اكلم موظف'); await run(8);
