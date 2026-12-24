@@ -1620,7 +1620,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // Words the owner approved for this one customer (#147). With the number in them they are the payment details, so the next picture is the receipt.
     if (input.text !== undefined) {
       const offer = copy.mobilesIn(input.text).length ? await paymentOffer() : null;
-      if (offer?.method) showMethods({ ...offer, text: input.text }); else { go('paywall'); reply(input.text); }
+      // Their own field opened since they took another one: the jobs, the price and the paid search follow it. Ways to pay with no account sent yet are asked again after it.
+      const roleIds = input.field && s.profile ? chosenRoles(input.field) : [];
+      if (s.profile && roleIds.length) {
+        s.profile = { ...s.profile, track: input.field!.track, roleIds }; s.offerSearch = { ...s.offerSearch, field: input.field };
+        if (s.payment && !s.payment.method && !s.payment.screenshotAsked && !offer) { s.payment = null; s.planAsked = false; s.awaiting = null; }
+      }
+      if (offer?.method) showMethods({ ...offer, text: input.text }); else reply(input.text);
       event('offer_reminded'); return finish();
     }
     // «1» and «2» belong to this message from now on; a chosen account and a receipt still on its way stay as they are.
