@@ -68,6 +68,8 @@ export const FUNNEL_LIMITS = {
   unknownBeforeHandoff: 2,
   /** Free-form questions the model answers for one unpaid customer in 24 h; after that the fixed menu answers (cost, loops). */
   maxAiAnswersPerDay: 8,
+  /** Of a post's own text, for an answer about a job they were shown. */
+  postDetailChars: 500,
   /** The free search has three different ways to ask before a person is paged (campaign 2026-12-22: 33 handoffs here). */
   unknownBeforeSearchHandoff: 3,
   /** Their own words kept until they agree to the analysis. */

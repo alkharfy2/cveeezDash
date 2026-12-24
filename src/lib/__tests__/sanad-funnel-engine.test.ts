@@ -3176,5 +3176,18 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
   c.services.applyCorrection = async (_profile: any, line: string) => { sent.push(line); return { ok: true, profile: structuredClone(extracted) } as any; };
   await run(card, inbound('25 سنه'), c); assert.deepEqual(sent, ['25 سنه']);
 }
+{
+  const sale = (config: Config = {}) => { const one = fake(config); one.services.offerTerms = async () => OFFER; return one; };
+  let r: Awaited<ReturnType<typeof run>>;
+  // «مصانع» with no city known: the city is asked, the field is kept, and the model is not.
+  const nowhere = state('paywall'); nowhere.profile = { ...structuredClone(extracted), governorate: null, metro: null, cityText: null } as never; nowhere.preview = { status: 'shown', atMs: 2, vacancyIds: ['v1'] }; nowhere.awaiting = 'pitch';
+  const k = sale(); let asked = 0; k.services.answerQuestion = async () => { asked++; return null; };
+  r = await run(nowhere, inbound('عايز شغل في مصانع'), k); assert.equal(text(r), copy.ASK_JOB_PLACE); assert.equal(asked, 0); assert.equal(r.state.offerSearch?.field?.track, 'trades');
+  r = await run(r.state, inbound('الشرقية'), k); const query = k.calls.filter(c => c.name === 'suggestJobs').at(-1)?.args[0] as { field: { track: string }; place: { governorate: string } }; assert.equal(query.field.track, 'trades'); assert.equal(query.place.governorate, 'sharqia');
+  // They chose, then said no and why: the answer does not ask for the receipt.
+  const chose = state('paywall'); chose.profile = structuredClone(extracted); chose.preview = { status: 'shown', atMs: 2, vacancyIds: ['v1'] }; chose.payment = { awaitingReceipt: true, screenshotAsked: false } as never; chose.awaiting = 'reason'; chose.reasonAsked = true;
+  const g = sale(); g.services.answerQuestion = async () => ({ kind: 'answer', text: 'مفهوم' }); assert.equal(text(await run(chose, inbound('السعر عالي عليا دلوقتي بصراحة'), g)), 'مفهوم');
+}
+console.log('✓ Dec-24: a field without a city at the offer, no receipt after a no');
 console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy, stray image keeps the card');
 })().catch(err => { console.error(err); process.exitCode = 1; });

@@ -101,6 +101,7 @@ async function main() {
     // (3b) #147: words approved for one customer. The number in them is the payment, so what follows is a receipt; a wrong number or price stays home.
     clock = TEN - 18.5 * HOUR; const NUMBER = '01000000001', chosen = { awaitingReceipt: true, screenshotAsked: false, plan: 'trial', choosing: true };
     for (const n of [11, 12, 13, 14, 15]) await customer(n, { 'state.payment': chosen });
+    await customer(16, { 'state.stage': 'job_search', 'state.consent': null, 'state.jobSearch': { outside: true } }); await gateway(16).update({ 'sanad.stage': 'job_search' });
     // They took office work because restaurants were closed, and picked a period.
     await conversation(15).update({ 'state.profile': { track: 'hr_admin', roleIds: ['adm_secretary'], years: 6, cityText: 'منيا القمح', governorate: 'sharqia', metro: null, gender: 'male', militaryStatus: 'completed', nationality: 'EG',
       certificates: [], skills: [], currentEmployer: null, summaryAr: 'صنايعي في مخبز بلدي', facts: [] }, 'state.planAsked': true });
@@ -117,6 +118,9 @@ async function main() {
     const moved = await state(15); assert.deepEqual([moved.profile.track, moved.payment, moved.stage, moved.offerSearch.field.track], ['hospitality', null, 'paywall', 'hospitality']); assert.ok(moved.profile.roleIds.every((role: string) => role.startsWith('hsp_')));
     await settle(15); await inbound(15, 'مطاعم'); await run(15); const searched = (await queued(15))[0].text; assert.doesNotMatch(searched, /بطريقة تانية|صورة الإيصال/u, searched); assert.equal((await state(15)).profile.track, 'hospitality');
     await settle(15); await inbound(15, 'أسبوع تجربة'); await run(15); assert.deepEqual([(await state(15)).payment?.plan, (await state(15)).profile.track], ['trial', 'hospitality'], (await outbox(15)).at(-1)?.text); assert.match((await queued(15))[0].text, new RegExp(NUMBER));
+    // Told «مش متاح» while still searching: the message names the field that opened, so the city alone is the answer.
+    await list([{ id: id(16), text: plain, field: { track: 'hospitality', roleId: null } }]); assert.equal(await pass(TEN + 20 * MIN), 'sent'); assert.equal((await state(16)).jobSearch.field.track, 'hospitality');
+    await settle(16); await inbound(16, 'القاهرة'); await run(16); const looked = (await queued(16)).map(r => r.text).join('\n'); assert.doesNotMatch(looked, /شغل في إيه|مجالك إيه/u, looked); assert.equal((await state(16)).jobSearch.place.governorate, 'cairo');
     await db.doc('sanad_config/plans').update({ paymentMethods });
 
     // (4) «عايز أكلم موظف» on this number: one alert, and the chat stays Sanad's.

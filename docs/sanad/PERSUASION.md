@@ -16,6 +16,8 @@ No customer data here: the wordings are paraphrased.
 | «اشترك» brought a price list and about 25 lines of payment methods | The moment of yes became reading work | The chosen plan and its price come first |
 | 12 of 57 lists shown to people with 5 to 38 years opened with a «Junior» post, right before the price | The sample of the service argued against it | Junior posts go last from 5 years and are dropped from 8 (#129) |
 | «1» then «صح» to the profile card bought the subscription | An old answer was read as a new one | A bare answer counts only after the offer was delivered (`state.offerQuestion`) |
+| Right after choosing the week, «مصانع» was answered with «مجالك لسه مش متاح» (Dec 24) | The model was asked, and guessed which fields are open | The field is searched, or the city is asked first; the guard drops an answer that calls an open field closed |
+| «المرتب كام؟», «كام ساعة؟» got «مش عندي» while the post said it | The model saw the title, the company and the city only | It gets 500 characters of the post itself, with every contact removed |
 
 ## Evidence used
 
