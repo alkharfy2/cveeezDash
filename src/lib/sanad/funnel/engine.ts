@@ -1799,7 +1799,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         if (changed) { await requestPayment('payment', text); return true; }
         s.unknownCount = 0; s.awaiting = null; reply(payNext()); return true;
       }
-      if (grammar.asksWhereToPay(text)) { await requestPayment('payment', text); return true; }
+      if (grammar.asksWhereToPay(text) || s.payment?.method && grammar.asksTheNumber(text)) { await requestPayment('payment', text); return true; }
       if (s.payment?.awaitingReceipt && s.payment.method && grammar.wantsOtherMethod(text) && await waysToPay()) { await listMethods(); return true; }
     }
     if (!entitled() && s.stage === 'paywall' && grammar.budgetObjection(text)) {
@@ -1945,9 +1945,19 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       go('paywall'); s.awaiting = null; reply(again ? copy.RECEIPT_AGAIN : copy.PAYMENT_SCREENSHOT); return;
     }
     // They named one («هدفع فودافون كاش»), or changed only the period after they had an account: that account, no list.
-    const id = grammar.paysBy(text) ?? (plan !== (s.payment?.plan ?? null) || await planPick(text) ? s.payment?.method : undefined), ways = id && await waysToPay();
+    const named = grammar.paysBy(text), moved = plan !== (s.payment?.plan ?? null) || !!await planPick(text);
+    // Campaign 2026-12-24: «الرقم اللي أبعت عليه» under the InstaPay address got the list of ways back, twice. They chose already: the same account, explained.
+    // «إنستاباي مش شغال» needs the other ways, and «لو دفعت هشتغل امتى» asks about something else.
+    const stuck = named === null && !moved && !!s.payment?.method && ![grammar.wantsOtherMethod, grammar.methodTrouble, grammar.asksIfPaid].some(says => says(text));
+    const id = named ?? (moved || stuck ? s.payment?.method : undefined), ways = id && await waysToPay();
     const method = ways ? ways.methods.find(one => one.id === id) : undefined;
-    showMethods(method ? accountOf(method, terms, plan) : offer, plan);
+    if (stuck && ways && method) {
+      // Asked again after the explanation: they are ready to pay and cannot, so a person hears about it too.
+      if (s.payment?.explained && message?.kind === 'text') { await handoff('payment'); if (s.owner === 'human') return; }
+      const other = ways.methods.length < 2 ? null : method.id !== 'vodafone_cash' && ways.methods.some(one => one.id === 'vodafone_cash') ? 'wallet' : 'any';
+      showMethods({ text: copy.accountAgainAr(method, copy.paymentAmountAr(terms, plan), other), method: method.id }, plan);
+      s.payment = { ...s.payment!, explained: true };
+    } else showMethods(method ? accountOf(method, terms, plan) : offer, plan);
     if (reason === 'subscribe') event('subscribe_requested');
   }
   async function interceptCvRequest(text: string): Promise<boolean> {

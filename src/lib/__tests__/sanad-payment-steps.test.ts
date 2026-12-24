@@ -39,6 +39,9 @@ const old = (plan: Plan, offer: OfferTerms | null = OFFER): string => `${offer ?
 const sum = (plan: Plan, offer: OfferTerms | null = OFFER): string => !offer ? 'مبلغ الاشتراك' : plan === 'month' ? `${offer.month!.priceEgp} جنيه`
   : plan === 'trial' || !offer.month ? `${offer.trial.priceEgp} جنيه` : `${offer.trial.priceEgp} جنيه (أسبوع) أو ${offer.month.priceEgp} جنيه (شهر)`;
 const menu = (plan: Plan, methods: PaymentMethod[], offer: OfferTerms | null = OFFER): string => copy.paymentMenuAr(offer, plan, PRICE, methods);
+/** The same account for somebody who has it and still asks where to pay (campaign 2026-12-24). */
+const explained = (m: PaymentMethod, plan: Plan, methods: readonly PaymentMethod[], offer: OfferTerms | null = OFFER): string =>
+  copy.accountAgainAr(m, sum(plan, offer), methods.length < 2 ? null : m.id !== 'vodafone_cash' && methods.some(one => one.id === 'vodafone_cash') ? 'wallet' : 'any');
 const details = (m: PaymentMethod, plan: Plan, offer: OfferTerms | null = OFFER): string => copy.paymentDetailsAr(m, sum(plan, offer));
 
 type Answer = Awaited<ReturnType<NonNullable<FunnelServices['answerQuestion']>>>;
@@ -184,7 +187,7 @@ class Chat {
         if (!p?.choosing || !p.awaitingReceipt) bad('after the menu: choosing and awaitingReceipt', { choosing: true, awaitingReceipt: true }, p);
       } else if (shown.length) {
         payMessages += 1;
-        if (text !== details(M[shown[0]], plan, offer)) bad('the details carry the price of the chosen plan', details(M[shown[0]], plan, offer), text);
+        if (text !== details(M[shown[0]], plan, offer) && !(p?.explained && text === explained(M[shown[0]], plan, methods ?? [], offer))) bad('the details carry the price of the chosen plan', details(M[shown[0]], plan, offer), text);
         if (p?.method !== shown[0] || p.choosing || !p.awaitingReceipt) bad('after the details: method set, no choosing, awaitingReceipt', { method: shown[0], awaitingReceipt: true }, p);
         if (methods && !methods.some(m => m.id === shown[0])) bad('only a configured account goes out', methods.map(m => m.id), shown);
       }
@@ -361,7 +364,7 @@ async function legacy(): Promise<void> {
 
 // ───────────────────────── the same words with the old text and with the new steps
 /** Rules 8–10: whatever is no digit, name or plan is answered as after the old text, except for the closing line while no account went out. */
-const NOBODY = 'محدش رد عليا', NO_WALLET = 'معنديش فودافون كاش';
+const NOBODY = 'محدش رد عليا', NO_WALLET = 'معنديش فودافون كاش', NEEDS_LIST = ['انستا باي مش شغال', 'لو دفعت هشتغل امتى'];
 class Twin {
   /** null = they said they paid while the list was out: the specification does not say which closing line follows. */
   choosing: boolean | null = true;
@@ -376,13 +379,18 @@ class Twin {
   }
   async say(said: string, o: Say = {}): Promise<this> {
     if (this.over) return this;
-    const { now, before } = this, waiting = now.payment?.awaitingReceipt && now.state.owner !== 'human'; await now.say(said, o);
+    const { now, before } = this, waiting = now.payment?.awaitingReceipt && now.state.owner !== 'human', had = now.payment; await now.say(said, o);
     // The one deliberate difference: before any account a photo of the transfer is not asked for.
     if (this.choosing && waiting && said === NOBODY) { now.is(`${copy.NOBODY_ANSWERED}\n${PICK}`, `«${said}» before any account`).eq(now.last.handoff, null, 'no hand-off'); this.over = true; return this; }
     // The second one: with a single account on their screen, «معنديش فودافون كاش» needs the list, not «send the receipt».
     if (this.choosing === false && waiting && said === NO_WALLET) { now.is(menu(now.payment?.plan ?? null, this.methods), `«${said}» after an account`).eq(now.last.handoff, null, 'no hand-off'); this.over = true; return this; }
     await before.say(said, o);
     const plan: Plan = before.payment?.plan ?? null; let again = false;
+    // The third one: with an account on their screen the same account, explained, and at the second time a person as well.
+    if (this.choosing === false && had?.method && plan === (had.plan ?? null) && !NEEDS_LIST.includes(said) && before.texts.some(text => text.includes(OLD_TAIL))) {
+      if (had.explained) now.eq(now.last.handoff?.reason, 'payment', `«${said}» after the explanation`); else now.is(explained(M[had.method], plan, this.methods), `«${said}» after an account`).eq(now.last.handoff, null, 'no hand-off');
+      this.over = true; return this;
+    }
     const expected = before.texts.map(text => { if (!text.includes(OLD_TAIL)) return text; again = true; return menu(plan, this.methods); });
     if (again) this.choosing = true;
     const picking = expected.map(text => text.split(copy.RECEIPT_PROMPT).join(PICK));
@@ -426,9 +434,9 @@ async function rules(): Promise<void> {
     for (const above of [methods.length + 1, 7, 9]) for (const said of [western[above], arabic[above], `رقم ${above}`]) for (const [plan, first] of PLANS) await scenario('3', `«${first}» then «${said}» [${order}]`, async () => {
       const c = await Chat.atOffer(shopOf(methods)); await c.say(first); c.menu(plan); await c.say(said); c.menu(plan); await c.say('2'); c.details(methods[1], plan);
     });
-    // ── 4: the list again
+    // ── 4: the account again, explained; the digit still counts in the list above it
     for (const again of ['ازاي ادفع', 'عايز ادفع', 'أدفع إزاي؟']) for (const [plan, first] of PLANS) await scenario('4', `details, «${again}» [${order}, ${first}]`, async () => {
-      const c = await Chat.atOffer(shopOf(methods)); await c.say(first); await c.say('1'); c.details(methods[0], plan); await c.say(again); c.menu(plan); await c.say('تمام'); c.is(PICK, 'choosing again'); await c.say('2'); c.details(methods[1], plan);
+      const c = await Chat.atOffer(shopOf(methods)); await c.say(first); await c.say('1'); c.details(methods[0], plan); await c.say(again); c.is(explained(methods[0], plan, methods), 'the account, explained'); await c.say('تمام'); c.is(copy.RECEIPT_PROMPT); await c.say('2'); c.details(methods[1], plan);
     });
     // ── 5
     for (const said of ['شهر', '900', '٩٠٠', 'الشهر', 'خليها شهر']) {
@@ -534,7 +542,7 @@ async function rules(): Promise<void> {
   for (const only of [V, I, C, B]) {
     for (const [plan, words] of START_WORDS) for (const said of words) await scenario('11', `«${said}» [${only.id} only]`, async () => { const c = await Chat.atOffer(shopOf([only])); await c.say(said); c.details(only, plan); });
     await scenario('11', `the rest of the talk [${only.id} only]`, async () => {
-      const c = await Chat.atOffer(shopOf([only])); await c.say('1'); c.details(only, 'trial'); await c.say('تمام'); c.is(copy.RECEIPT_PROMPT); await c.say('شهر'); c.details(only, 'month'); await c.say('ازاي ادفع'); c.details(only, 'month');
+      const c = await Chat.atOffer(shopOf([only])); await c.say('1'); c.details(only, 'trial'); await c.say('تمام'); c.is(copy.RECEIPT_PROMPT); await c.say('شهر'); c.details(only, 'month'); await c.say('ازاي ادفع'); c.is(explained(only, 'month', [only]));
       await c.say(NAMES[only.id].spec[0]); c.details(only, 'month'); await c.say('حولت'); c.is(copy.PAYMENT_SCREENSHOT); await c.say('', { kind: 'image' }); c.handoff('payment', copy.PAYMENT_RECEIVED);
     });
     for (const delivery of ['now', 'never', 'late'] as const) await scenario('11', `«1» «1» (${delivery}) [${only.id} only]`, async () => { const c = await Chat.atOffer(shopOf([only]), delivery); await c.say('1'); await c.say('1'); c.details(only, 'trial'); });
@@ -550,7 +558,7 @@ async function rules(): Promise<void> {
   for (const [order, methods] of orders) for (const [plan, first] of PLANS) {
     const before = async () => { const c = await Chat.atOffer({ methods: 'absent' }); await c.say(first); c.is(old(plan)); c.use({ methods }); return c; };
     for (const said of ['1', '2', '٢', '4']) await scenario('13', `old text, then «${said}» [${order}, ${first}]`, async () => { const c = await before(); await c.say(said); c.is(copy.METHOD_NOTED); });
-    for (const [i, m] of methods.entries()) await scenario('13', `old text, then «${NAMES[m.id].spec[0]}» [${order}, ${first}]`, async () => { const c = await before(); await c.say(NAMES[m.id].spec[0]); c.details(m, plan); await c.say('تمام'); c.is(copy.RECEIPT_PROMPT); await c.say('ازاي ادفع'); c.menu(plan); await c.say(String(i + 1)); c.details(m, plan); });
+    for (const [i, m] of methods.entries()) await scenario('13', `old text, then «${NAMES[m.id].spec[0]}» [${order}, ${first}]`, async () => { const c = await before(); await c.say(NAMES[m.id].spec[0]); c.details(m, plan); await c.say('تمام'); c.is(copy.RECEIPT_PROMPT); await c.say('ازاي ادفع'); c.is(explained(m, plan, methods)); await c.say('طريقة تانية'); c.menu(plan); await c.say(String(i + 1)); c.details(m, plan); });
     for (const said of ['تمام', 'هدفع بكرة']) await scenario('13', `old text, then «${said}» [${order}, ${first}]`, async () => { const c = await before(); await c.say(said); c.is(copy.RECEIPT_PROMPT); });
     await scenario('13', `old text, then the list [${order}, ${first}]`, async () => { const c = await before(); await c.say('ازاي ادفع'); c.menu(plan); await c.say('2'); c.details(methods[1], plan); });
     await scenario('13', `old text, then the receipt [${order}, ${first}]`, async () => { const c = await before(); await c.say('', { kind: 'image' }); c.handoff('payment', copy.PAYMENT_RECEIVED); });
@@ -561,6 +569,13 @@ async function rules(): Promise<void> {
   // ── 18
   const NOTE: Record<PaymentMethodId, RegExp> = { vodafone_cash: /فودافون/u, instapay: /[اإ]نستا/u, card: /فيزا|كارت|كارد|بطاق/u, bank: /بنك/u };
   for (const [i, m] of FOUR.entries()) await scenario('18', `the note names ${m.id}`, async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say(String(i + 1)); await c.say('', { kind: 'image' }); c.handoff('payment'); c.eq(IDS.filter(id => NOTE[id].test(c.last.handoff!.noteAr)), [m.id], 'methods named in the note').eq(c.last.handoff!.noteAr.includes('اختار: أسبوع التجربة'), true, 'and the plan'); });
+  // ── 19 (campaign 2026-12-24): she chose the week and InstaPay, asked for the number twice, and got the list of ways both times
+  for (const said of ['الرقم لو سمحت', 'الرقم اللى ابعت عليه', 'الرقم فين', 'فين الرقم اللي احول عليه؟', 'رقم ايه', 'ممكن الرقم', 'مش لاقي الرقم', 'ابعتلي الرقم تاني', 'ازاي ادفع']) for (const m of FOUR) await scenario('19', `${m.id}, then «${said}»`, async () => {
+    const c = await Chat.atOffer(shopOf(FOUR)); await c.say('أسبوع تجربة'); await c.say(String(FOUR.indexOf(m) + 1)); c.details(m, 'trial'); await c.say(said); c.is(explained(m, 'trial', FOUR)).eq(c.last.handoff, null, 'no hand-off');
+    if (m === I) { c.eq(/مش على رقم موبايل/u.test(c.text) && /«فودافون كاش»/u.test(c.text), true, 'an address, and what to do for a number'); await c.say('فودافون كاش'); c.details(V, 'trial'); }
+  });
+  for (const said of ['رقم حد اكلمه', 'ممكن رقم تليفون اكلمكم عليه', 'رقمي 01000000005', 'رقم العملية 123456']) await scenario('19', `«${said}» is no question about the account`, async () => {
+    const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say('2'); await c.say(said); c.eq(c.text.includes(ACCOUNTS.instapay), false, 'no account'); });
   await scenario('18', 'the note of a changed mind', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); await c.say('1'); await c.say('4'); await c.say('عايز اكلم موظف'); c.handoff('human_request'); c.eq(IDS.filter(id => NOTE[id].test(c.last.handoff!.noteAr)), ['bank'], 'the last one'); });
   await scenario('18', 'nothing chosen, nothing named', async () => { const c = await Chat.atOffer(shopOf(FOUR)); await c.say('1'); c.menu('trial'); await c.say('', { kind: 'image' }); c.handoff('payment'); c.eq(IDS.filter(id => NOTE[id].test(c.last.handoff!.noteAr)), [], 'no method in the note'); });
 
