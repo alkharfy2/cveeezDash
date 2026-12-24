@@ -1267,7 +1267,7 @@ async function main(): Promise<void> {
     assert.equal(text(await run(open.state, inbound('محتاج شغل في السعودية'), f)), copy.LOCAL_ONLY);
     assert.equal(text(await run(state(), inbound('معنديش خبره لاسف'), f)), copy.FIRST_JOB);
     assert.equal(text(await run(state(), inbound('هوا انا يعني كتبتلك خبراتي وبياناتي هاتعملولي انت cv'), f)), copy.CV_QUESTION);
-    assert.equal(text(await run(state(), inbound('سواق'), f)), copy.pickFieldAr());
+    assert.equal(text(await run(state(), inbound('مدرس'), f)), copy.pickFieldAr());
     assert.equal(text(await run(open.state, inbound('', 'file'), f)), copy.FILE_UNSUPPORTED);
     const notice = await run(open.state, inbound('كمل'), f);
     // Owner 1-أ (Dec 21): «تمام» answers the consent question. (The bare re-ask was a leftover that contradicted it.)
@@ -1421,8 +1421,8 @@ async function main(): Promise<void> {
       const g = fake(), anything = await run(place.state, inbound('اي حاجه'), g);
       assert.equal((g.calls.at(-1)!.args[0] as { any?: boolean }).any, true); assert.equal(anything.handoff, null);
       assert.ok(text(anything).endsWith(copy.CONSENT_NOTICE));
-      // Cleaning and security are outside the fields: the talent referral plus the fields Sanad has, never a dead handoff.
-      for (const job of ['نظافه', 'امن بنات', 'اشراف امني', 'الامن']) {
+      // Care, teaching and law are outside the fields: the talent referral plus the fields Sanad has, never a dead handoff.
+      for (const job of ['تمريض', 'مدرس لغه', 'محامي', 'التمريض']) {
         const outside = await run(place.state, inbound(job), fake());
         assert.equal(outside.handoff, null, job); assert.equal(outside.state.stage, 'job_search');
         assert.ok(text(outside).startsWith(copy.talentReferralAr('cv')), job); assert.ok(text(outside).endsWith(copy.TRY_ANOTHER_FIELD));
@@ -1817,7 +1817,7 @@ async function main(): Promise<void> {
       const wanted = state(); wanted.wantedField = { track: 'supply_chain', roleId: null };
       const none = (): ExtractOutcome[] => [{ ok: true, profile: { ...extracted, track: null } }];
       const g = fake({ extract: none() }), used = await run(wanted, inbound('', 'pdf', file('pdf')), g);
-      assert.equal(used.state.stage, 'card'); assert.deepEqual(used.state.profile?.roleIds, ['scm_warehouse', 'scm_logistics']);
+      assert.equal(used.state.stage, 'card'); assert.deepEqual(used.state.profile?.roleIds, ['scm_warehouse', 'scm_worker', 'scm_logistics']);
       const tech = state(); tech.wantedField = { track: 'engineering', roleId: null };
       assert.equal((await run(tech, inbound('', 'pdf', file('pdf')), fake({ extract: none() }))).state.fieldPick, true);
     }
@@ -2593,7 +2593,7 @@ async function main(): Promise<void> {
       s.awaiting = 'pitch'; s.offerQuestion = { atMs: 1, inboundId: 'fixture', sentAtMs: 1, version: 'choice' }; return s; };
     const selling = (): ReturnType<typeof fake> => { const f = fake({ paymentInstructions: 'PAY' }); Object.assign(f.services, { offerTerms: async () => OFFER, answerQuestion: async () => ({ kind: 'answer', text: 'مفهوم.', invite: false }) }); return f; };
     // A field Sanad does not search never gets jobs of the old one.
-    for (const other of ['سائق في سوهاج', 'شغل سواق', 'حارس امن']) {
+    for (const other of ['ممرض في سوهاج', 'شغل مدرس', 'صيدلي']) {
       const f = selling(), r = await run(offer(), inbound(other), f); assert.equal(text(r), copy.OUTSIDE_AT_OFFER, other); assert.equal(count(f, 'suggestJobs'), 0, other);
     }
     // What they search for at the offer lasts, and the staff note carries it.
@@ -3079,7 +3079,8 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
   for (const said of ['يا ريت تاخدني من الدنيا', 'هولع في نفسي']) assert.equal((await run(s, inbound(said), fake())).handoff?.reason, 'distress', said);
   // More experience told at the offer is not a wish for a field we do not have.
   for (const said of ['عندي كمان خبره كاشير سنتين', 'عندي خبره سواق 5 سنين']) assert.ok(!text(await run(s, inbound(said), down())).includes(copy.OUTSIDE_AT_OFFER), said);
-  assert.equal(text(await run(s, inbound('بدور على شغل سواق خبره 5 سنين'), down())), copy.OUTSIDE_AT_OFFER);
+  assert.equal(text(await run(s, inbound('بدور على شغل مدرس خبره 5 سنين'), down())), copy.OUTSIDE_AT_OFFER);
+  { const f = down(); await run(s, inbound('بدور على شغل سواق خبره 5 سنين'), f); assert.deepEqual((f.calls.find(c => c.name === 'suggestJobs')?.args[0] as any)?.field, { track: 'driving', roleId: 'drv_driver' }, '#146'); }
   // A wish inside the reason they give is searched, and a question about the listed jobs is not a new search.
   const wishes = down(); let asked: any = null; Object.assign(wishes.services, { suggestJobs: async (q: any) => { asked = q; return []; } });
   await run({ ...s, awaiting: 'reason' }, inbound('السعر والوظائف مش مناسبة لاني عاوزة كول سنتر من البيت'), wishes);
@@ -3136,7 +3137,7 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
   for (const base of [search, list]) await has(base, 'من ٣الى ١١ مساء', copy.EARLY_ANSWERS.hours);
   // A field, a city or a trade next to the age is the search itself.
   assert.ok(!text(await run(search, inbound('محاسب عندي 40 سنة من القاهرة'), fake())).includes(copy.EARLY_ANSWERS.age));
-  await has(list, 'اعمل مدرسه خبرة 16عام', 'مش من المجالات'); await has(list, 'كنت شغال سواق 5 سنين', copy.DETAIL_NOTED);
+  await has(list, 'اعمل مدرسه خبرة 16عام', 'مش من المجالات'); await has(list, 'كنت شغال ممرض 5 سنين', copy.DETAIL_NOTED);
   await has(list, 'لا عايزة فى محافظتى', copy.ASK_JOB_PLACE); await has(list, 'كنت عايزة شغل يكون اقرب ليا', copy.CITY_LEVEL);
   await has(search, 'مجال تاني', copy.ASK_OTHER_FIELD); await has(list, 'دا شغل اونلاين ؟', copy.HOME_OR_OFFICE);
   await has(list, 'كمل', copy.CONSENT_REASK); assert.equal((await run(list, inbound('كمل'), fake())).state.stage, 'job_search');

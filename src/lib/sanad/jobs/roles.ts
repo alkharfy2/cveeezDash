@@ -23,7 +23,11 @@ export const SANAD_ROLE_IDS = [
   'tech_support', 'tech_security', 'tech_erp', 'tech_uiux', 'tech_pm',
   'mkt_general', 'mkt_digital', 'mkt_social', 'mkt_content', 'mkt_design', 'mkt_video',
   'hr_specialist', 'hr_recruiter', 'hr_manager', 'adm_office', 'adm_reception', 'adm_data_entry', 'adm_project',
-  'scm_procurement', 'scm_supply_chain', 'scm_logistics', 'scm_warehouse',
+  'scm_procurement', 'scm_supply_chain', 'scm_logistics', 'scm_warehouse', 'scm_worker',
+  // Dec 24, 2026: the fields the campaign's customers asked for by name (DECISIONS #146).
+  'sec_guard', 'sec_cctv', 'sec_supervisor', 'drv_driver', 'drv_delivery', 'drv_heavy',
+  'hsp_waiter', 'hsp_chef', 'hsp_cashier', 'hsp_housekeeping', 'srv_cleaner', 'srv_office_boy',
+  'trd_production', 'trd_operator', 'trd_electrician', 'trd_mechanic', 'trd_hvac', 'trd_quality', 'trd_plumber', 'trd_carpenter', 'trd_welder',
 ] as const;
 export type SanadRoleId = (typeof SANAD_ROLE_IDS)[number];
 
@@ -32,6 +36,8 @@ export interface SanadRole {
   track: SanadTrack;
   /** English job title used in a search query. */
   queryEn: string;
+  /** The search is sent in Arabic instead: these jobs are posted in Arabic («فرد امن» finds what «security guard» does not). */
+  queryAr?: string;
   /** Title phrases (normalizeText form) that identify the role. */
   aliases: string[];
 }
@@ -318,6 +324,67 @@ export const SANAD_ROLES: Record<SanadRoleId, SanadRole> = {
       'warehouse coordinator', 'storekeeper', 'store keeper', 'stores keeper', 'stock controller', 'inventory controller',
       'inventory specialist', 'inventory control', 'امين مخزن', 'امين مخازن', 'مسوول مخازن', 'مشرف مخازن', 'مدير مخازن',
       'مخازن', 'مخزن'] },
+
+  // ── Dec 24, 2026: fields the campaign asked for by name (DECISIONS #146) ────
+  scm_worker: { id: 'scm_worker', track: 'supply_chain', queryEn: 'warehouse worker', queryAr: 'عامل مخزن',
+    aliases: ['warehouse worker', 'warehouse workers', 'warehouse helper', 'warehouse loader', 'order picker', 'picker packer', 'عامل مخزن', 'عامل مخازن',
+      'عمال مخزن', 'عمال مخازن', 'عمال المخازن', 'عامل بالمخازن', 'عامل بالمخزن', 'محضر طلبات', 'محضر اوردرات', 'تحضير طلبات', 'تحضير اوردرات', 'تحميل وتفريغ',
+      'تحميل و تفريغ', 'عامل تحميل', 'عمال تحميل'] },
+  sec_supervisor: { id: 'sec_supervisor', track: 'security', queryEn: 'security supervisor', queryAr: 'مشرف امن',
+    aliases: ['security supervisor', 'security manager', 'security team leader', 'مشرف امن', 'مشرفين امن', 'مدير امن', 'مدير الامن', 'مدير اداره الامن', 'رييس امن', 'مشرف امن وحراسه'] },
+  sec_cctv: { id: 'sec_cctv', track: 'security', queryEn: 'cctv operator', queryAr: 'مراقب كاميرات',
+    aliases: ['cctv operator', 'cctv specialist', 'cctv monitor', 'مراقب كاميرات', 'مراقبه كاميرات', 'مراقبين كاميرات', 'مشرف كاميرات', 'مشغل كاميرات'] },
+  sec_guard: { id: 'sec_guard', track: 'security', queryEn: 'security guard', queryAr: 'فرد امن',
+    aliases: ['security guard', 'security guards', 'security officer', 'security officers', 'security personnel', 'security agent', 'فرد امن', 'افراد امن', 'فردين امن', 'افراد الامن',
+      'موظف امن', 'موظفين امن', 'مراقب امن', 'مراقبين امن', 'ضابط امن', 'امن اداري', 'امن داخلي', 'امن وحراسه', 'امن و حراسه', 'حارس', 'حراس', 'حراسه', 'الحراسه', 'امن', 'الامن', 'بواب', 'غفير', 'خفير'] },
+  drv_heavy: { id: 'drv_heavy', track: 'driving', queryEn: 'forklift driver', queryAr: 'سائق كلارك',
+    aliases: ['forklift', 'forklift driver', 'forklift operator', 'crane operator', 'loader operator', 'excavator operator', 'heavy equipment operator', 'سائق كلارك', 'كلارك', 'فوركلفت',
+      'فوركليفت', 'رافعه شوكيه', 'ريتش تراك', 'سائق ونش', 'ونش', 'سائق اوناش', 'سائق لودر', 'لودر', 'سائق حفار', 'سائق معدات ثقيله', 'مشغل معدات ثقيله', 'سائق جرار'] },
+  drv_delivery: { id: 'drv_delivery', track: 'driving', queryEn: 'delivery driver', queryAr: 'مندوب توصيل',
+    aliases: ['delivery driver', 'delivery drivers', 'delivery rider', 'delivery man', 'delivery boy', 'delivery representative', 'delivery agent', 'courier', 'couriers', 'مندوب توصيل', 'مناديب توصيل',
+      'مندوبين توصيل', 'مندوب تسليم', 'مناديب تسليم', 'مندوبين تسليم', 'مندوب توزيع', 'مناديب توزيع', 'مندوب شحن', 'مناديب شحن', 'توصيل طلبات', 'توصيل الطلبات', 'دليفري', 'ديليفري', 'طيار', 'طيارين'] },
+  drv_driver: { id: 'drv_driver', track: 'driving', queryEn: 'driver', queryAr: 'سائق',
+    aliases: ['driver', 'drivers', 'chauffeur', 'سائق', 'سائقين', 'سواق', 'سواقين', 'ليموزين'] },
+  hsp_cashier: { id: 'hsp_cashier', track: 'hospitality', queryEn: 'cashier', queryAr: 'كاشير',
+    aliases: ['cashier', 'cashiers', 'كاشير', 'كاشيره', 'كاشيرات'] },
+  hsp_housekeeping: { id: 'hsp_housekeeping', track: 'hospitality', queryEn: 'housekeeping', queryAr: 'هاوس كيبنج',
+    aliases: ['housekeeping', 'house keeping', 'housekeeper', 'room attendant', 'steward', 'stewards', 'kitchen steward', 'هاوس كيبنج', 'هاوس كيبينج', 'هاوس كيبنغ', 'استيوارد', 'ستيوارد', 'ستيورد',
+      'خدمه غرف', 'خدمه الغرف', 'تدبير داخلي', 'نظافه غرف', 'تنظيف غرف'] },
+  hsp_chef: { id: 'hsp_chef', track: 'hospitality', queryEn: 'chef', queryAr: 'شيف',
+    aliases: ['chef', 'chefs', 'sous chef', 'commis chef', 'cook', 'cooks', 'baker', 'butcher', 'شيف', 'شيفات', 'مساعد شيف', 'طباخ', 'طباخه', 'طباخين', 'خباز', 'فران', 'جزار', 'حلواني', 'كوميه', 'كومي شيف'] },
+  hsp_waiter: { id: 'hsp_waiter', track: 'hospitality', queryEn: 'waiter', queryAr: 'ويتر',
+    aliases: ['waiter', 'waiters', 'waitress', 'barista', 'baristas', 'captain order', 'crew member', 'crew members', 'restaurant crew', 'restaurant host', 'hostess', 'ويتر', 'ويترز', 'ويترس', 'باريستا', 'بارستا',
+      'كابتن صاله', 'كابتن اوردر', 'عضو فريق', 'كرو', 'مضيف مطعم', 'جرسون', 'جرسونات'] },
+  srv_office_boy: { id: 'srv_office_boy', track: 'services', queryEn: 'office boy', queryAr: 'عامل بوفيه',
+    aliases: ['office boy', 'office boys', 'office girl', 'tea boy', 'اوفيس بوي', 'اوفس بوي', 'عامل بوفيه', 'عامله بوفيه', 'عاملات بوفيه', 'عمال بوفيه', 'موظف بوفيه', 'موظفه بوفيه', 'بوفيه', 'البوفيه'] },
+  srv_cleaner: { id: 'srv_cleaner', track: 'services', queryEn: 'cleaner', queryAr: 'عامل نظافة',
+    aliases: ['cleaner', 'cleaners', 'cleaning worker', 'cleaning workers', 'cleaning staff', 'cleaning supervisor', 'janitor', 'عامل نظافه', 'عامله نظافه', 'عمال نظافه', 'عاملات نظافه', 'مشرف نظافه', 'موظف نظافه', 'موظفه نظافه', 'موظفات نظافه', 'مسوول نظافه', 'نظافه', 'النظافه',
+      'عامل خدمات', 'عمال خدمات', 'عامله خدمات', 'خدمات معاونه'] },
+  trd_quality: { id: 'trd_quality', track: 'trades', queryEn: 'quality inspector', queryAr: 'مراقب جودة',
+    aliases: ['quality inspector', 'quality inspectors', 'qc inspector', 'quality controller', 'quality control specialist', 'quality control inspector', 'مراقب جوده', 'مراقبه جوده', 'مراقبين جوده', 'مراقبي جوده',
+      'مسوول جوده', 'اخصائي جوده', 'مشرف جوده', 'فني جوده', 'عمال فرز'] },
+  trd_electrician: { id: 'trd_electrician', track: 'trades', queryEn: 'electrician', queryAr: 'فني كهرباء',
+    aliases: ['electrician', 'electricians', 'electrical technician', 'electrical technicians', 'electrical maintenance technician', 'electrical control maintenance technician', 'فني كهرباء', 'فنيين كهرباء', 'فني كهربائي', 'كهربائي',
+      'كهربائيين', 'فني صيانه كهرباء', 'فني صيانه كهربائيه', 'مساعد كهربائي', 'فني كنترول', 'فني سلسيون'] },
+  trd_hvac: { id: 'trd_hvac', track: 'trades', queryEn: 'hvac technician', queryAr: 'فني تكييف وتبريد',
+    aliases: ['hvac technician', 'hvac technicians', 'ac technician', 'refrigeration technician', 'فني تكييف', 'فنيين تكييف', 'فني تكييفات', 'فني تبريد', 'فنيين تبريد', 'فني صيانه تبريد', 'فني صيانه تكييف', 'فني صيانه تكييفات',
+      'فني صيانه غرف', 'فني تلاجات', 'فني ثلاجات'] },
+  trd_operator: { id: 'trd_operator', track: 'trades', queryEn: 'machine operator', queryAr: 'مشغل ماكينات',
+    aliases: ['machine operator', 'machine operators', 'cnc operator', 'cnc technician', 'production operator', 'مشغل ماكينه', 'مشغل ماكينات', 'مشغلين ماكينات', 'مشغلي ماكينات', 'فني تشغيل', 'فنيين تشغيل', 'فني cnc',
+      'فنيين cnc', 'مشغل cnc', 'مشغل فريزه', 'فني خراطه', 'خراط', 'فني مكبس', 'فني مكابس', 'فني حقن', 'فنيين حقن'] },
+  trd_mechanic: { id: 'trd_mechanic', track: 'trades', queryEn: 'maintenance technician', queryAr: 'فني صيانة ميكانيكا',
+    aliases: ['maintenance technician', 'maintenance technicians', 'mechanical technician', 'mechanical technicians', 'mechanic', 'mechanics', 'فني ميكانيكا', 'فنيين ميكانيكا', 'فني ميكانيكي', 'ميكانيكي', 'ميكانيكيين',
+      'فني صيانه', 'فنيين صيانه', 'فني سيارات', 'ميكانيكا سيارات'] },
+  trd_plumber: { id: 'trd_plumber', track: 'trades', queryEn: 'plumber', queryAr: 'سباك',
+    aliases: ['plumber', 'plumbers', 'plumbing technician', 'سباك', 'سباكين', 'فني سباكه', 'فنيين سباكه'] },
+  trd_carpenter: { id: 'trd_carpenter', track: 'trades', queryEn: 'carpenter', queryAr: 'نجار',
+    aliases: ['carpenter', 'carpenters', 'نجار', 'نجارين', 'فني نجاره', 'مساعد نجار'] },
+  trd_welder: { id: 'trd_welder', track: 'trades', queryEn: 'welder', queryAr: 'فني لحام',
+    aliases: ['welder', 'welders', 'welding technician', 'فني لحام', 'فنيين لحام', 'لحام', 'حداد', 'حدادين', 'فني حداده'] },
+  trd_production: { id: 'trd_production', track: 'trades', queryEn: 'production worker', queryAr: 'عامل انتاج',
+    aliases: ['production worker', 'production workers', 'production technician', 'factory worker', 'factory workers', 'packing worker', 'packing workers', 'packaging worker', 'packaging workers', 'عامل انتاج', 'عمال انتاج',
+      'وعمال انتاج', 'عاملات انتاج', 'عمال الانتاج', 'فني انتاج', 'فنيين انتاج', 'عامل تعبئه', 'عمال تعبئه', 'لعمال تعبئه', 'تعبئه وتغليف', 'تعبئه و تغليف', 'تغليف وتعبئه', 'تغليف و تعبئه', 'عمال مصنع', 'عمال مصانع', 'عمال لمصنع', 'عمال لمصانع',
+      'عمال تجميع', 'عامل مصنع'] },
 };
 
 /** Disciplines beat functions; specific accounting roles beat general accounting. */
@@ -331,6 +398,8 @@ const CLASSIFY_ORDER: SanadRoleId[] = [
   'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial',
   'eng_maintenance', 'eng_production', 'eng_qaqc', 'eng_hse', 'eng_sales',
   'eng_mep', 'eng_planning', 'eng_qs', 'eng_project', 'eng_technical_office', 'eng_site',
+  // A till is a till even when the title adds «خزينة» or «مبيعات»; «محاسب كاشير» is an accountant (classifyRole).
+  'hsp_cashier',
   'acc_cost', 'acc_audit', 'acc_tax', 'acc_ap_ar', 'acc_treasury', 'acc_payroll', 'acc_inventory',
   'acc_financial_analyst', 'acc_chief', 'acc_general',
   // The other tracks come after engineering and accounting («Sales Engineer», «محاسب مبيعات», «Warehouse Accountant»).
@@ -341,7 +410,11 @@ const CLASSIFY_ORDER: SanadRoleId[] = [
   'sales_medical_rep', 'sales_real_estate', 'sales_manager', 'sales_key_account', 'sales_coordinator', 'sales_retail', 'sales_rep',
   'mkt_video', 'mkt_design', 'mkt_content', 'mkt_social', 'mkt_digital', 'mkt_general',
   'hr_manager', 'hr_recruiter', 'hr_specialist', 'adm_data_entry', 'adm_reception', 'adm_office',
-  'scm_supply_chain', 'scm_logistics', 'scm_procurement', 'scm_warehouse',
+  // Trades, drivers, guards, kitchens and cleaning before warehouses («أمن مخزن», «سائق مخازن»); inside them the named job before the broad one.
+  'trd_electrician', 'trd_hvac', 'trd_quality', 'trd_plumber', 'trd_carpenter', 'trd_welder', 'trd_operator', 'trd_mechanic', 'trd_production',
+  'drv_heavy', 'drv_delivery', 'drv_driver', 'sec_cctv', 'sec_supervisor', 'sec_guard',
+  'hsp_housekeeping', 'hsp_chef', 'hsp_waiter', 'srv_office_boy', 'srv_cleaner',
+  'scm_supply_chain', 'scm_logistics', 'scm_procurement', 'scm_warehouse', 'scm_worker',
   // Last: only a project/product manager title no other role claimed.
   'adm_project',
 ];
@@ -363,6 +436,11 @@ const NEW_SPECIALTY_IDS: readonly SanadRoleId[] = ['eng_agri', 'eng_telecom', 'e
 // («Procurement Engineer»): «Front Office IPBB Engineer», «Systems Engineer Logistics» and a telecom post that names
 // its «recruiter» stay engineering titles (prod titles, Dec 17).
 const FUNCTION_TRACKS: ReadonlySet<SanadTrack> = new Set(['sales', 'customer_service', 'marketing', 'hr_admin', 'supply_chain']);
+/** Work with the hands, the wheel or the till. Never an engineer's title, and a driving licence asked of somebody else is not a driver. */
+export const WORKER_TRACKS: ReadonlySet<SanadTrack> = new Set(['security', 'driving', 'hospitality', 'services', 'trades']);
+// One word that is also part of ordinary sentences («الإشراف على نظافة الصالات», «قواعد الأمن»): it names the job only in a short title.
+const SHORT_TITLE_ONLY: ReadonlySet<string> = new Set(['امن', 'الامن', 'نظافه', 'النظافه', 'بوفيه', 'البوفيه', 'لحام', 'طيار', 'كرو', 'خدمات معاونه']);
+const DRIVER_WORD = / (?:سائق|سائقين|سواق|سواقين|drivers?|forklift|كلارك) /u;
 const ENGINEER_WORD = / (?:engineers?|eng|مهندس|مهندسه|مهندسين|مهندسون) /u;
 // A recruitment agency's name («X for Recruitment & Human Resources», «للتوظيف») heads its post; the jobs it lists
 // are not HR jobs.
@@ -416,6 +494,9 @@ const BLUE_COLLAR = phrasesRe([...NON_ENGINEER_WORDS, 'driver', 'drivers', 'سا
 const NOT_A_TRADE = phrasesRe(['driver license', 'drivers license', 'driver s license', 'driving license', 'driving licence',
   'driver licence', 'رخصه قياده', 'رخصه سواقه', 'رخصه قيادة', 'labor relations', 'labour relations', 'labor law', 'labour law',
   'labor laws', 'labour laws', 'labor office', 'labour office', 'قانون العمل', 'مكتب العمل', 'علاقات العمل', 'شوون العمال']);
+// «أمن وسلامة», «أمن معلومات», «الأمن الغذائي» and «الأمن الصناعي» are other professions; a phone or computer technician is no machine mechanic.
+const NOT_A_GUARD = phrasesRe(['صناعي', 'الصناعي', 'معلومات', 'المعلومات', 'سيبراني', 'السيبراني', 'غذائي', 'الغذائي', 'الغذاء', 'سلامه', 'السلامه', 'والسلامه', 'وسلامه', 'سلامه وصحه', 'information', 'cyber', 'food', 'network', 'data']);
+const NOT_A_MECHANIC = phrasesRe(['موبايل', 'موبايلات', 'لابتوب', 'لاب توب', 'كمبيوتر', 'حاسب', 'طبيه', 'الطبيه', 'اسنان', 'شبكات', 'طابعات', 'كاميرات', 'medical', 'mobile', 'laptop', 'computer', 'network', 'it']);
 // Occupation first: «Accountant – SAP FICO» is an accountant and «Technical Sales Engineer – Network Security» a
 // sales engineer, not tech roles; «مهندس دعم فني كهرباء» is an electrical engineer, not IT support.
 const ACCOUNTANT = phrasesRe(['accountant', 'accountants', 'accounting', 'محاسب', 'محاسبه', 'محاسبين', 'financial analyst',
@@ -491,8 +572,11 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   // Not bare «site»/«موقع»: «Site Accountant - Civil Works» and «محاسب موقع» are accounting titles.
   const engineeringSignal = engineer || / (?:technical office|مكتب فني|tenders?|tendering|مناقصات|quantity surveyor|quantity surveying|حصر كميات) /u.test(t);
   const agency = RECRUITMENT_AGENCY.test(t);
+  const trade = t.replace(new RegExp(NOT_A_TRADE.source, 'gu'), ' ');
+  const shortTitle = trade.trim().split(' ').length <= 8;
   const matches = (id: SanadRoleId, sectorWords: boolean) => SANAD_ROLES[id].aliases.some((a) => {
     const track = SANAD_ROLES[id].track;
+    if (WORKER_TRACKS.has(track)) return !engineer && trade.includes(aliasWords(a)) && (shortTitle || !SHORT_TITLE_ONLY.has(aliasWords(a).trim()));
     if (engineer && FUNCTION_TRACKS.has(track) && !ENGINEER_WORD.test(aliasWords(a))) return false;
     if (blueCollar && (FUNCTION_TRACKS.has(track) || track === 'tech') && !BLUE_COLLAR.test(aliasWords(a))) return false;
     if (agency && id.startsWith('hr_')) return false;
@@ -522,6 +606,9 @@ export function classifyRole(title: string | null | undefined): SanadRoleId | nu
   for (const id of CLASSIFY_ORDER) {
     if (nonEngineer && !engineer && NEW_SPECIALTY_IDS.includes(id)) continue;
     const track = SANAD_ROLES[id].track;
+    // «سائق كلارك (كهرباء)» drives an electric forklift.
+    if (track === 'engineering' && !engineer && DRIVER_WORD.test(trade)) continue;
+    if (id === 'hsp_cashier' && ACCOUNTANT.test(t) || track === 'security' && NOT_A_GUARD.test(t) || id === 'trd_mechanic' && NOT_A_MECHANIC.test(t)) continue;
     if ((skipTech && track === 'tech') || (skipTechSupport && id === 'tech_support') || (keyAccount && track === 'accounting')) continue;
     if (!matches(id, false)) continue;
     if (id === 'adm_project' && strongIT && !skipTech) return 'tech_pm';
@@ -581,6 +668,7 @@ export function classifierRejects(title: string, id: SanadRoleId): boolean {
 export const SANAD_SEARCH_CITY_IDS = ['greater_cairo', 'alexandria'] as const;
 export type SanadSearchCityId = (typeof SANAD_SEARCH_CITY_IDS)[number];
 const CITY_QUERY: Record<SanadSearchCityId, string> = { greater_cairo: 'Cairo', alexandria: 'Alexandria' };
+const CITY_QUERY_AR: Record<SanadSearchCityId, string> = { greater_cairo: 'القاهرة', alexandria: 'الإسكندرية' };
 
 export type SanadSearchWindow = 'today' | '3days' | 'week';
 
@@ -602,7 +690,7 @@ export function buildJSearchParams(roleId: string, cityId: string, window: strin
   if (!Number.isInteger(pages) || pages < 1 || pages > 3) throw new Error(`pages out of range: ${pages}`);
   const role = SANAD_ROLES[roleId as SanadRoleId];
   return {
-    query: `${role.queryEn} jobs in ${CITY_QUERY[cityId as SanadSearchCityId]}`,
+    query: role.queryAr ? `وظائف ${role.queryAr} في ${CITY_QUERY_AR[cityId as SanadSearchCityId]}` : `${role.queryEn} jobs in ${CITY_QUERY[cityId as SanadSearchCityId]}`,
     country: 'eg',
     date_posted: window as SanadSearchWindow,
     num_pages: pages,
@@ -620,6 +708,14 @@ export const JSEARCH_SEED_ROLE_IDS = [
 export const PHASE_B_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[] = JSEARCH_SEED_ROLE_IDS.flatMap(
   (roleId) => SANAD_SEARCH_CITY_IDS.map((cityId) => ({ roleId, cityId })),
 );
+
+/** #146: the worker fields' own daily searches, in a run of their own (the core run has no time left for them). One Arabic search returns ten posts;
+ * Alexandria only for the fields most asked for. 19 a day next to the core 30 stays inside the providers' monthly quota. */
+export const WORKER_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[] = [
+  ...(['sec_guard', 'drv_driver', 'trd_production', 'hsp_chef', 'hsp_waiter', 'srv_cleaner', 'trd_electrician', 'trd_mechanic', 'drv_delivery', 'hsp_cashier', 'srv_office_boy', 'scm_worker',
+    'trd_hvac'] as const).map(roleId => ({ roleId, cityId: 'greater_cairo' as const })),
+  ...(['sec_guard', 'drv_driver', 'trd_production', 'hsp_chef', 'srv_cleaner', 'trd_mechanic'] as const).map(roleId => ({ roleId, cityId: 'alexandria' as const })),
+];
 
 // ── Seniority (review V6) ────────────────────────────────────────────────────
 

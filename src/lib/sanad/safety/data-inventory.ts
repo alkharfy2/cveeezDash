@@ -104,5 +104,7 @@ export const NOT_COLLECTIONS: readonly string[] = ['sanad_acc_30d', 'sanad_acc_3
   'sanad_off', 'sanad_protected', 'sanad_acc_', 'sanad_eng_', 'sanad_oauth',
   // Plan-id prefixes of the Dec 17, 2026 tracks (../tracks.ts).
   'sanad_sales_', 'sanad_cs_', 'sanad_tech_', 'sanad_mkt_', 'sanad_hr_', 'sanad_scm_',
+  // And of the Dec 24 ones (#146).
+  'sanad_sec_', 'sanad_drv_', 'sanad_hsp_', 'sanad_srv_', 'sanad_trd_',
   // Master clause origin (#108), stored inside sanad_cv_masters.
   'sanad_polished'];

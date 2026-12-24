@@ -75,9 +75,10 @@ async function main() {
   console.log('✓ Telegram paging: cutoff, no new ids, max pages, deduplication, media, deadline and partial failure');
 
   assert(keepTelegramMessage('مطلوب محاسب', 'general'));
-  assert(!keepTelegramMessage('مطلوب كاشير', 'general'));
+  assert(!keepTelegramMessage('مطلوب صيدلي', 'general'));
+  assert(keepTelegramMessage('مطلوب كاشير', 'general'), '#146'); assert(!keepTelegramMessage('كاشير', 'general'), 'no vacancy cue');
   assert(keepTelegramMessage('مطلوب مبيعات وكول سنتر', 'general'), 'sales and call center are served since Dec 17');
-  assert(!keepTelegramMessage('مطلوب سواقين وممرضات', 'general'));
+  assert(!keepTelegramMessage('مطلوب مدرسين وممرضات', 'general'));
   // Review Dec 17: advice posts use the newer tracks' words too — they need a vacancy cue.
   assert(!keepTelegramMessage('إزاي تزود مبيعات شركتك\nنصايح للمديرين', 'general'), 'sales advice is not a vacancy');
   assert(keepTelegramMessage('مطلوب مندوب مبيعات\nالقاهرة', 'general'));
@@ -89,7 +90,7 @@ async function main() {
   assert(keepTelegramMessage('مطلوب كاشير', 'accounting'));
   const fakeDb = { doc: () => ({ get: async () => ({ data: () => undefined }), set: async () => {} }) } as unknown as Firestore;
   const filtered = await collectTelegram({ db: fakeDb, nowMs: NOW, holidays: new Set(), maxPages: 1,
-    channels: [{ name: 'TestJobs', kind: 'general', enabled: true }], fetchImpl: async () => new Response(post(1, 1, 'مطلوب كاشير')),
+    channels: [{ name: 'TestJobs', kind: 'general', enabled: true }], fetchImpl: async () => new Response(post(1, 1, 'مطلوب صيدلي')),
   });
   assert.deepEqual([filtered.messages, filtered.skippedOffTrack, filtered.postings], [1, 1, 0]);
   assert.deepEqual(filtered.perChannel, [{ name: 'TestJobs', pages: 1, messages: 1, kept: 0, newPostings: 0 }]);
@@ -98,7 +99,7 @@ async function main() {
   assert.deepEqual([stopped.stoppedBy, stopped.perChannel.length], ['deadline', 0]);
   const errors = await collectTelegram({ db: fakeDb, nowMs: NOW, holidays: new Set(), maxPages: 1,
     channels: ['FailedJobs', { name: 'TestJobs', kind: 'general' }], fetchImpl: async url =>
-      String(url).includes('FailedJobs') ? new Response('', { status: 503 }) : new Response(post(1, 1, 'مطلوب كاشير')),
+      String(url).includes('FailedJobs') ? new Response('', { status: 503 }) : new Response(post(1, 1, 'مطلوب صيدلي')),
   });
   assert.deepEqual(errors.perChannel.map(s => [s.name, s.error ?? null]), [['FailedJobs', 'http_error (503)'], ['TestJobs', null]]);
   const storageErrors = await collectTelegram({

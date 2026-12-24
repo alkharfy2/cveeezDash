@@ -13,6 +13,8 @@ export const maxDuration = 300;
  * answers 200 "skipped" so the cron log stays quiet. Public data only; it sends nothing to anyone.
  * The run itself lives in `runSanadCollection` (shared with the admin's manual button).
  *
+ * `?wave=workers` (#146): the worker fields' searches, in a run of their own.
+ *
  * SANAD_JSEARCH_MONTHLY_CAP (default 200 per key) caps each key and scales the total ledger cap.
  * Every key's remaining provider quota is checked; exhausted/rejected keys rotate automatically.
  */
@@ -23,7 +25,7 @@ export async function GET(request: NextRequest) {
   }
   try {
     const { runSanadCollection } = await import('@/lib/sanad/jobs/run');
-    return NextResponse.json(await runSanadCollection());
+    return NextResponse.json(await runSanadCollection({ wave: request.nextUrl.searchParams.get('wave') === 'workers' ? 'workers' : 'core' }));
   } catch (e) {
     sanadLog.error('cron:sanad-jobs-refresh', 'failed', e);
     return NextResponse.json({ error: 'run failed' }, { status: 500 });

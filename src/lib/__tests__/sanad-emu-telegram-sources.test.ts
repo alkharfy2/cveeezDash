@@ -43,7 +43,7 @@ async function main() {
       fetchImpl: async url => {
         const channel = new URL(String(url)).pathname.split('/').pop()!;
         requested.push(channel);
-        return new Response(['مطلوب محاسب بالقاهرة. ابعت CV على jobs@telegram-fixture.test', 'مطلوب كاشير بالقاهرة']
+        return new Response(['مطلوب محاسب بالقاهرة. ابعت CV على jobs@telegram-fixture.test', 'مطلوب صيدلي بالقاهرة']
           .map((text, index) => `<div data-post="${channel}/${index + 1}"><div class="tgme_widget_message_text">${text}</div><time datetime="${new Date(nowMs - 3600_000).toISOString()}"></time></div>`).join(''));
       },
     });

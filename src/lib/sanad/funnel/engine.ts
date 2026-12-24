@@ -727,7 +727,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     }
     return true;
   }
-  /** Their CV names none of the eight fields, but they searched in (or just picked) one. */
+  /** Their CV names none of the fields Sanad searches, but they searched in (or just picked) one. */
   function useWantedField(): boolean {
     // «أنا محاسبة» and a CV read as something else: the role they named, not «مجالك مش عندنا» (campaign 2026-12-23).
     const roles = !entitled() && s.wantedField ? namedRoles(s.wantedField).filter(id => !avoidsRole(s.avoid, id)) : [];
@@ -756,7 +756,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (entitled()) { await handoff('no_track'); return; }
     s.cvParts = []; s.fieldPick = true; event('outside_field'); go('awaiting_cv'); reply(lead + '\n' + copy.pickOtherFieldAr(s.avoid));
   }
-  /** Outside the eight fields: ask for a field they would also take. A subscriber still goes to the team. */
+  /** Outside those fields: ask for a field they would also take. A subscriber still goes to the team. */
   async function outsideFields(): Promise<void> {
     if (entitled()) { await handoff('no_track'); return; }
     const again = !!s.fieldPick;

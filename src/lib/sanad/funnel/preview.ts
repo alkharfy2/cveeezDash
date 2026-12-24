@@ -79,7 +79,7 @@ export async function shownJobs(db: Firestore, convId: string, vacancyIds: strin
 }
 
 /** Fields whose roles are close enough to stand in for each other. An engineer's or a developer's are not, and HR is not office work. */
-const KINDRED_ROLES: ReadonlySet<string> = new Set(['accounting', 'sales', 'customer_service', 'supply_chain']);
+const KINDRED_ROLES: ReadonlySet<string> = new Set(['accounting', 'sales', 'customer_service', 'supply_chain', 'security', 'services']);
 
 /** A local directory lookup, separate from the one-per-number CV preview and its contact. */
 export async function suggestJobs(db: Firestore, convId: string, nowMs: number, query: JobSearch, who?: SanadMatchProfile | null): Promise<JobSuggestion[]> {

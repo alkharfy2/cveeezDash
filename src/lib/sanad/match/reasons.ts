@@ -28,7 +28,13 @@ export const ROLE_LABEL_AR: Record<SanadRoleId, string> = {
   hr_specialist: 'أخصائي موارد بشرية', hr_recruiter: 'أخصائي توظيف', hr_manager: 'مدير موارد بشرية',
   adm_office: 'سكرتارية وأعمال إدارية', adm_reception: 'موظف استقبال', adm_data_entry: 'مدخل بيانات',
   adm_project: 'إدارة مشروعات ومنتجات',
-  scm_procurement: 'مشتريات', scm_supply_chain: 'سلاسل إمداد', scm_logistics: 'لوجستيات وشحن', scm_warehouse: 'أمين مخزن ومخازن',
+  scm_procurement: 'مشتريات', scm_supply_chain: 'سلاسل إمداد', scm_logistics: 'لوجستيات وشحن', scm_warehouse: 'أمين مخزن ومخازن', scm_worker: 'عامل مخازن',
+  sec_guard: 'فرد أمن', sec_cctv: 'مراقب كاميرات', sec_supervisor: 'مشرف أمن',
+  drv_driver: 'سائق', drv_delivery: 'مندوب توصيل', drv_heavy: 'سائق كلارك ومعدات',
+  hsp_waiter: 'ويتر وباريستا', hsp_chef: 'شيف وطباخ', hsp_cashier: 'كاشير', hsp_housekeeping: 'هاوس كيبنج واستيوارد',
+  srv_cleaner: 'عامل نظافة', srv_office_boy: 'عامل بوفيه وأوفيس بوي',
+  trd_production: 'عامل إنتاج وتعبئة', trd_operator: 'مشغل ماكينات', trd_electrician: 'فني كهرباء', trd_mechanic: 'فني صيانة وميكانيكا',
+  trd_hvac: 'فني تكييف وتبريد', trd_quality: 'مراقب جودة', trd_plumber: 'سباك', trd_carpenter: 'نجار', trd_welder: 'لحام وحداد',
 };
 export const GOVERNORATE_LABEL_AR: Record<Governorate, string> = {
   cairo: 'القاهرة', giza: 'الجيزة', qalyubia: 'القليوبية', alexandria: 'إسكندرية', sharqia: 'الشرقية',
