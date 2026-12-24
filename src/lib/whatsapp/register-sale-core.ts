@@ -142,7 +142,8 @@ export async function registerSaleCore(request: Pick<NextRequest, 'json'>, op: O
       // ساعتها بترجع لـ`assignedModerator` من المستند نفسه — وده الصح دايمًا.
       // `ownerUid: null` معناه «اقرا صاحبها من المستند» — الاسم والـuid مع بعض،
       // فمفيش خطر إنهم يتخلطوا. بنمرّر المسجّل بس لو المحادثة **مالهاش صاحب**.
-      const registrar = String(createdBy || '').trim();
+      // A subscription Sanad activated by itself (#156) has no seller: a chat locked to a user who does not exist is hidden from everybody.
+      const registrar = createdBy === 'sanad-system' ? '' : String(createdBy || '').trim();
       const convOwner = String((await getDb().collection(convCollection).doc(String(conversationId)).get()
         .then((s) => s.data()?.assignedModerator).catch(() => null)) || '').trim();
       const hasHumanOwner = !!convOwner && convOwner !== 'AI';

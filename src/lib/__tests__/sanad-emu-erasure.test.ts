@@ -53,7 +53,7 @@ async function main() {
       [`sanad_oauth_retired/retired_${x.convId}`, { ownerId: x.convId, sealed: { kek: 'fake', data: 'ciphertext' }, subHash: 'retired-h', atMs: before }],
       [`sanad_gateway_work/w_${x.convId}`, { gatewayConversationId: x.gatewayId, status: 'done', atMs: before }],
       [`sanad_waitlist/${x.convId}`, { convId: x.convId, track: 'engineering', gatewayConversationId: x.gatewayId, atMs: before, status: 'waiting' }],
-      [`sanad_handoffs/h_${x.convId}`, { convId: x.convId, noteAr: CONTENT, atMs: before }],
+      [`sanad_handoffs/h_${x.convId}`, { convId: x.convId, noteAr: CONTENT, findingAr: CONTENT, receipt: { verdict: 'receipt', payerName: CONTENT }, atMs: before }],
       [`sanad_oauth_tokens/${x.convId}`, { ownerId: x.convId, kind: 'customer', subjectId: x.subjectId, status: 'active', email: 'customer@gmail.test',
         emailHash: 'h', subHash: 'h', scopes: ['gmail.send'], sealed: { kek: 'fake', data: 'ciphertext' }, generation: 1, connectedAtMs: before,
         updatedAtMs: before, endedAtMs: null, reason: null,
@@ -103,7 +103,7 @@ async function main() {
     for (const path of [`sanad_outbox/out_${x.convId}`, `sanad_outbox_acks/ack_${x.convId}`, `sanad_gateway_work/w_${x.convId}`,
       `sanad_status_link_heads/${x.convId}`]) assert.equal((await db.doc(path).get()).exists, false, path);
     // Scrubbed tombstones.
-    assert.equal((await db.doc(`sanad_handoffs/h_${x.convId}`).get()).data()!.noteAr, '');
+    const wiped = (await db.doc(`sanad_handoffs/h_${x.convId}`).get()).data()!; assert.deepEqual([wiped.noteAr, wiped.findingAr, wiped.receipt], ['', null, null]);
     assert.deepEqual((await db.doc(`gateway_messages/m_${x.convId}`).get()).data()!.content, { purged: true });
     const files = await db.collection('sanad_files').where('subjectKey', '==', x.subjectId).get();
     assert(files.size > 0 && files.docs.every(d => d.data().status === 'purged'));

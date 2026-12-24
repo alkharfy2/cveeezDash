@@ -6,7 +6,7 @@ import { getSanadRuntime, resolveSanadRuntime } from '@/lib/sanad/config';
 import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import { runSanadGatewayWorker, runSanadDispatch } from '@/lib/gateway/sanad-bridge';
 import { sanadLog } from '@/lib/sanad/redact';
-import { remindUnconfirmedPayments, routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
+import { recheckWaitingPayments, remindUnconfirmedPayments, routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
 import { runOfferReminders } from '@/lib/sanad/gateway/offer-reminders';
 import { checkSanadSessions } from '@/lib/sanad/gateway/session-health';
 import { runSystemHandoffReturns } from '@/lib/sanad/gateway/auto-return';
@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
     const remainingMs = 50_000 - (Date.now() - started);
     if (remainingMs > 0) await runSanadDispatch({ budgetMs: Math.max(0, remainingMs - 5_000) });
     const routingBudget = 50_000 - (Date.now() - started);
-    if (routingBudget > 0) { await routeSanadHandoffs({ budgetMs: routingBudget }); await remindUnconfirmedPayments(); }
+    if (routingBudget > 0) { await routeSanadHandoffs({ budgetMs: routingBudget }); await recheckWaitingPayments(); await remindUnconfirmedPayments(); }
     const extraMs = SEND_UNTIL_MS - (Date.now() - started);
     if (extraMs > 10_000) await runSanadDispatch({ budgetMs: extraMs });
     return NextResponse.json(counts);

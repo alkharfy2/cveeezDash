@@ -20,7 +20,7 @@ import { conversationIdFor } from '@/lib/sanad/funnel/ids';
 import { SANAD_FILE_SUBJECTS_COLLECTION } from '@/lib/sanad/storage/files';
 import { getSanadGatewayGate, OFF_GATE, type SanadGatewayGate } from '@/lib/sanad/gateway/config';
 import { gatewayInboundId, gatewayMessageRef, gatewayAliasDocId, gatewayWorkId } from '@/lib/sanad/gateway/ids';
-import { decideNewConversationOwner, flipToHuman, gatewayErasureActive, isSanadEcho, type GatewaySanadField } from '@/lib/sanad/gateway/ownership';
+import { decideNewConversationOwner, flipToHuman, gatewayErasureActive, isSanadEcho, waitsForPayment, type GatewaySanadField } from '@/lib/sanad/gateway/ownership';
 import { asksBeforeErasing } from '@/lib/sanad/funnel/erasure';
 import { buildGatewayWorkItem, gatewayInboundKind, SANAD_GATEWAY_WORK_COLLECTION, SANAD_GATEWAY_ALIASES_COLLECTION } from '@/lib/sanad/gateway/work';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -358,7 +358,7 @@ export async function saveGatewayInboundMessage(
     const back = !owned && existing?.protected === true && (existing.stopped === true || existing.stopInboundAtMs != null)
       && !gatewayErasureActive(existing) && messageType === 'text' && comesBack(text) === 'resume';
     // Ordinary work only while the gate is on; control work whenever this is a protected chat's control message.
-    const writesWork = (control !== null || ((owned || back) && gate.routing !== 'off')) && workRef !== null && inboundId !== null;
+    const writesWork = (control !== null || ((owned || back || waitsForPayment(existing, now.toMillis())) && gate.routing !== 'off')) && workRef !== null && inboundId !== null;
     const seq = writesWork ? (convSnap.data()?.sanadInputSeq ?? 0) + 1 : null;
     const salesStop = !owned && messageType === 'text' && isOptOutMessage(text);
     const controlPatch = control === 'stop'

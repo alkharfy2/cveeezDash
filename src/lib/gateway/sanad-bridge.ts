@@ -45,7 +45,9 @@ export async function runSanadGatewayWorker(conversationId: string, opts?: { deb
       moderatorActive: brandId => hasActiveHuman(brandId) }, conversationId, opts);
     if (opts?.dispatch !== false) {
       await runSanadDispatch({ gatewayConversationId: conversationId });
-      await routeSanadHandoffs({ gatewayConversationId: conversationId });
+      const routed = await routeSanadHandoffs({ gatewayConversationId: conversationId });
+      // The payment was found and the subscription runs: the welcome leaves now, not with the next tick.
+      if (routed.settled) await runSanadDispatch({ gatewayConversationId: conversationId });
     }
   } catch { logSanadBridgeFailure(conversationId); }
 }

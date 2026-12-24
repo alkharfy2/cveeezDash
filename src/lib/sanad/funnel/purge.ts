@@ -215,7 +215,7 @@ async function purgeWithStatus({ db, blobStore }: PurgeDeps, convId: string, rea
       const snap = await handoffs.get();
       if (snap.empty) break;
       const batch = db.batch();
-      snap.docs.forEach(doc => batch.update(doc.ref, { noteAr: '', purgedAtMs: nowMs }));
+      snap.docs.forEach(doc => batch.update(doc.ref, { noteAr: '', receipt: null, findingAr: null, purgedAtMs: nowMs }));
       await batch.commit();
       handoffs = handoffs.startAfter(snap.docs[snap.docs.length - 1]);
     }

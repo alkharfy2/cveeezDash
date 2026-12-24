@@ -39,7 +39,7 @@ export const SANAD_DATA_INVENTORY: Readonly<Record<string, InventoryEntry>> = {
   sanad_outbox_acks: { rule: 'erased', note: 'Delivery acks of those messages.' },
   sanad_gateway_work: { rule: 'erased', note: 'Inbound work items (opaque ids, media pointers).' },
   sanad_waitlist: { rule: 'erased', note: 'Seat waitlist entry.' },
-  sanad_handoffs: { rule: 'scrubbed', scrubbed: ['noteAr'], note: 'Hand-offs to the team; the note text is emptied.' },
+  sanad_handoffs: { rule: 'scrubbed', scrubbed: ['noteAr', 'receipt', 'findingAr'], note: 'Hand-offs to the team; the note text and what a receipt said (sum, payer) are emptied.' },
   // Gmail: the token is revoked at Google and deleted at the request (#71); the purge retries a failure.
   sanad_oauth_tokens: { rule: 'scrubbed', scrubbed: ['sealed', 'email'], note: 'Encrypted refresh token; revoked at Google, ciphertext and address removed, status kept. Daily grant-health day/generation flags and reconnect-notice claim ids contain only operational proof.' },
   sanad_oauth_retired: { rule: 'erased', note: 'Grants queued for revocation; deleted once revoked.' },

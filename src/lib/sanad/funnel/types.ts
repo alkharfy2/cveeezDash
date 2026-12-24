@@ -15,6 +15,7 @@
  */
 import { DEFAULT_FREE_PREVIEW_LIMITS, type PaymentMethod, type PaymentMethodId } from '../plans/types';
 import type { OfferTerms } from '../plans/config';
+import type { ReceiptFacts } from '../plans/receipt';
 import type { BudgetPool } from '../budget/ledger';
 import type { DutyChoice, MasterCv, UnappliedEdit } from '../cv/types';
 import type { MasterGap } from '../cv/gaps';
@@ -314,6 +315,8 @@ export interface FunnelState {
   toldHowAtMs?: number | null;
   /** What the owner was already told about this chat while Sanad kept it: first alert of the day and how many times it came up. */
   staffTold?: Partial<Record<HandoffReason, { atMs: number; count: number }>>;
+  /** The last picture after the payment details that was no transfer. */
+  notReceiptAtMs?: number;
   /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
   /** Our last reply invited «اكتب «CV»» for a CV we write: a bare «CV» right after it asks for that. */
   cvInvited?: boolean;
@@ -383,7 +386,8 @@ export interface FunnelState {
   profileDemographics?: (Pick<ExtractedProfile, 'gender' | 'militaryStatus' | 'nationality'> & { confirmed: boolean }) | null;
   editRounds: number;
   preview: { status: 'shown' | 'none' | 'used_before'; atMs: number; vacancyIds: string[] } | null;
-  handoff: { reason: HandoffReason; atMs: number; inboundId: string | null; resumeStage: FunnelStage } | null;
+  handoff: { reason: HandoffReason; atMs: number; inboundId: string | null; resumeStage: FunnelStage;
+    /** They say the money is sent, and did not ask for it back since (#156). */ claim?: true } | null;
   expiredAtMs?: number | null;
   expiryNoticeAtMs?: number | null;
   paid: { activationId: string; atMs: number; by: string; /** Subscription end known at activation (audit B16). */
@@ -452,7 +456,7 @@ export const FUNNEL_EVENT_NAMES = [
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
   'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'ai_rejected', 'payment_method_sent', 'stop_lifted',
-  'staff_told', 'offer_reminded',
+  'staff_told', 'offer_reminded', 'receipt_checked',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -483,6 +487,10 @@ export interface HandoffEvent {
   priority: 'normal' | 'high';
   /** The owner is told, and Sanad keeps the chat. */
   stays?: true;
+  /** They say the money is sent (#156): the payment messages are checked before a person is called. Never on a refund or a problem with paying. */
+  claim?: true;
+  /** What the picture says, null when nobody could read it, absent when there was none. It proves nothing: the payment message does. */
+  receipt?: ReceiptFacts | null;
 }
 
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
@@ -554,6 +562,10 @@ export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; 
 
 export type MasterDraftOutcome = { ok: true; master: MasterCv; eligible?: boolean } | Extract<MasterReplyOutcome, { ok: false }>;
 export interface FunnelServices {
+  /** DECISIONS #156: what a picture sent after the payment details shows. */
+  readReceipt?(file: InboundFile, kind: InboundKind): Promise<ReceiptFacts>;
+  /** A transfer of a plan's price from this customer's own mobile came since `sinceMs`, and nobody claimed it. */
+  transferSeen?(track: SanadTrack | null, subscribedBefore: boolean, sinceMs: number): Promise<boolean>;
   /** Words an answer to a free-form question from facts only; null = no safe answer, so the fixed text replies. */
   answerQuestion?(input: { question: string; step: SalesQuestion['step']; customer: string[]; vacancyIds: string[]; track: SanadTrack | null; history: SalesQuestion['history'];
     /** Subscribed before: the returning price, and no trial week. */

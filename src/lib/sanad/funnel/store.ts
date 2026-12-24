@@ -369,6 +369,9 @@ export async function commitTurn(db: Firestore, input: {
           ...(workDoc?.data()?.seq != null ? { erasureInputSeq: Math.max(sanad.erasureInputSeq ?? 0, workDoc.data()!.seq) } : {}) } : {}),
         ...(input.handoff ? { handoff: { reason: input.handoff.reason, priority: input.handoff.priority,
           atMs: input.handoff.atMs, status: 'pending' as const } } : {}) };
+      // A merge keeps an old `claim`: it is written whenever it is, or was, there.
+      const claim = input.state.owner === 'human' && input.state.handoff?.claim === true;
+      if (sanad.handoff && (claim || sanad.handoff.claim || gatewayDoc!.data()?.sanad?.handoff?.claim)) sanad = { ...sanad, handoff: { ...sanad.handoff, claim } };
       tx.set(gatewayRef, { sanad }, { merge: true });
       const stopAt = Math.max(sanad.stopInboundAtMs ?? sanad.stopRequestedAtMs ?? 0, sanad.lastStopAtMs ?? 0);
       // They came back after «وقف». A STOP newer than this message stays, and the campaign opt-out always does: they asked for Sanad, not for offers.

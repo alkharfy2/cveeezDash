@@ -1,9 +1,10 @@
 import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 
-const WINDOW_MS = 72 * 60 * 60_000;
+export const PAYMENT_WINDOW_MS = 72 * 60 * 60_000;
+const WINDOW_MS = PAYMENT_WINDOW_MS;
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(id);
-const isEgp = (currency: unknown) => currency == null || /^(EGP|LE|جم|ج\.م\.?|جنيه|جنيه مصري)$/i.test(String(currency).trim());
-const receivedMs = (value: unknown) => value instanceof Timestamp ? value.toMillis() : NaN;
+export const isEgp = (currency: unknown) => currency == null || /^(EGP|LE|جم|ج\.م\.?|جنيه|جنيه مصري)$/i.test(String(currency).trim());
+export const receivedMs = (value: unknown) => value instanceof Timestamp ? value.toMillis() : NaN;
 
 export async function checkPayment(db: Firestore, tx: Transaction, id: string | null, activationId: string,
   price: number | null, nowMs: number) {

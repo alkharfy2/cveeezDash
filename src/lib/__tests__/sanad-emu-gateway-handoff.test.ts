@@ -38,6 +38,8 @@ async function main() {
   const deps: SanadHandoffDeps = { db, now: () => now, hasActiveHuman: async () => moderator,
     env: { SANAD_GATEWAY_SESSIONS: session }, runtimeFresh: async () => ({ ...runtime }),
     readSession: async () => ({ mode: 'live' }),
+    // The real one has its own test (sanad-emu-payment-check).
+    checkPayment: async () => ({ settled: false, findingAr: 'مفيش رسالة تحويل', again: false }),
     salesAiSwitches: async () => ({ ok: true }),
     alertHuman: async input => { alerts.push(input); },
     salesAi: async (...args) => {

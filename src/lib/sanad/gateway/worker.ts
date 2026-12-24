@@ -208,7 +208,9 @@ export async function processGatewayConversation(deps: GatewayWorkerDeps, gatewa
           erasureSaved: erasure && typeof item.seq === 'number' && item.seq <= (sanad?.erasureInputSeq ?? 0),
           message: { id: item.inboundId, atMs: item.atMs, kind: item.kind,
           text: [...before.map(p => p.text), text].join('\n'), file, ...(m.content?.mimeType ? { mimeType: String(m.content.mimeType) } : {}), ...(item.quotedRef ? { quotedRef: item.quotedRef } : {}) } },
-        gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId, storedFileId: file?.fileId || null,
+        gateway: { ...gatewayContext, workId: workDoc.id, messageDocId: item.messageDocId,
+          // A file that came while the staff hold the chat keeps the copy they can open (`persistHandoffMedia`).
+          storedFileId: m.sanadHandoffMedia ? null : file?.fileId || null,
           ...(before.length ? { merged: before.map(({ workId, inboundId }) => ({ workId, inboundId })) } : {}) } });
       committed = result.status === 'ok';
       if (result.status === 'duplicate') await deps.db.runTransaction(async tx => {
