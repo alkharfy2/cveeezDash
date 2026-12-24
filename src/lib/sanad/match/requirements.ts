@@ -99,11 +99,11 @@ export function evaluateRequirements(
   // to an Alexandria customer. A foreign workplace named in the title wins over the source's location.
   if (job.place.nonEgypt || titleNamesAbroad(job.title)) add('location', 'fail', 'location_abroad');
   else if (job.place.conflict) add('location', 'fail', 'location_conflict');
-  else if (job.place.governorate === null && job.place.metro === null) add('location', 'unknown', 'location_unknown');
+  else if (job.place.governorate === null && job.place.metro === null && !job.place.governorates?.length) add('location', 'unknown', 'location_unknown');
   else if (profile.city.governorate === null && profile.city.metro === null) {
     add('location', 'unknown', 'profile_city_unknown', ask('city'));
   } else if (placeMatches({ ...profile.city, restrictToGovernorate: profile.restrictToGovernorate }, { ...job.place, matched: [] })) {
-    add('location', 'pass', job.place.governorate !== null && job.place.governorate === profile.city.governorate
+    add('location', 'pass', profile.city.governorate !== null && (job.place.governorate === profile.city.governorate || job.place.governorates?.includes(profile.city.governorate))
       ? 'same_governorate' : 'same_metro');
   } else add('location', 'fail', 'other_area');
 

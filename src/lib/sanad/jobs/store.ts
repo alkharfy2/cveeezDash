@@ -3,7 +3,7 @@
  *
  *   sanad_postings/{id}           one per (source, sourceJobId) — the latest judged version
  *   sanad_employers/{id}          canonical employers: names, corroborated website domains, apply domains (identity only)
- *   sanad_employer_alias/{key}    `d:<website domain>` / `n:<name key>` / `a:<apply domain>` → employer id
+ *   sanad_employer_alias/{key}    `d:<website domain>` / `n:<name key>` / `a:<apply domain>` / `c:<contact>` / `t:<text>` → employer id
  *   sanad_vacancy_rounds/{base}   current recruitment round of (employer, role, place, title seniority)
  *   sanad_vacancies/{base_round}  canonical vacancy; `members` = each posting's CURRENT contribution
  *   sanad_searches/{key}          search cache with a fenced lease (complete / partial / failed)
@@ -31,6 +31,7 @@ import type { SanadSeniority } from './roles';
 import { roleSpecializations } from './specializations';
 import { SANAD_SKILL_IDS, type JobRequirements, type SanadSkillId } from './vocab';
 import { planEmployerLedgerMerge } from '../alloc/merge';
+import { normalizeText } from '@/lib/funnel/arabic';
 
 export const COL = {
   postings: 'sanad_postings',
@@ -62,7 +63,13 @@ export interface IdentityEvidence {
   websiteDomains: string[];
   /** A corporate apply-email domain — identity for name-less posts only. */
   applyDomain: string | null;
+  /** Nothing above, but the ad says where to write: its free-mail address or mobile number, hashed. Like an apply domain it is the INBOX. */
+  contactKey?: string | null;
+  /** Nothing at all: the ad's own text. It can be shown and is never allocated. */
+  textKey?: string | null;
 }
+/** Read from Latin digits: «٠١٠…» is as common in these ads as «010…». */
+const AD_MOBILE = /(?<!\d)(?:\+?2|002)?(01[0125]\d{8})(?!\d)/u;
 
 export function identityEvidence(p: NormalizedPosting): IdentityEvidence {
   const email = p.recipient.applyEmail;
@@ -71,11 +78,13 @@ export function identityEvidence(p: NormalizedPosting): IdentityEvidence {
     const d = domainOf(email);
     if (![...FREE_MAIL_DOMAINS, ...PUBLISHER_DOMAINS].some((b) => domainWithin(d, b))) applyDomain = d;
   }
-  return {
-    nameKey: p.employerNameKey,
-    websiteDomains: p.employerDomain ? [p.employerDomain.replace(/^www\./, '')] : [],
-    applyDomain,
-  };
+  const websiteDomains = p.employerDomain ? [p.employerDomain.replace(/^www\./, '')] : [];
+  // Found 2026-12-24: 334 of the 407 classified Telegram posts of a week gave only a mobile number or a link, got no employer and so no
+  // vacancy, and nobody ever saw them. They are most of the worker jobs and most of the jobs outside Cairo.
+  if (p.employerNameKey || websiteDomains.length || applyDomain) return { nameKey: p.employerNameKey, websiteDomains, applyDomain };
+  const mobile = AD_MOBILE.exec(normalizeText(`${p.title}\n${p.description}`).replace(/(?<=\d)[ .\-](?=\d)/gu, ''))?.[1];
+  const contact = email ? `m:${email.trim().toLowerCase()}` : mobile ? `p:${mobile}` : null;
+  return { nameKey: null, websiteDomains, applyDomain, contactKey: contact && h(contact), textKey: contact ? null : p.textKey };
 }
 
 export interface EmployerResolution {
@@ -101,12 +110,14 @@ async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence
   const { nameKey, websiteDomains } = ev;
   const useApply = !nameKey && websiteDomains.length === 0 && ev.applyDomain ? ev.applyDomain : null;
   const none = (res: EmployerResolution): EmployerPlan => ({ res, write: () => {} });
-  if (!nameKey && websiteDomains.length === 0 && !useApply) return none({ employerId: null, provisional: true, ambiguous: true });
+  // Its own ads and nobody else's, so the caps hold per advertiser. A text-only ad keeps one identity per text and stays unallocated.
+  const useContact = !nameKey && websiteDomains.length === 0 && !useApply ? ev.contactKey ? `c:${ev.contactKey}` : ev.textKey ? `t:${ev.textKey}` : null : null;
+  if (!nameKey && websiteDomains.length === 0 && !useApply && !useContact) return none({ employerId: null, provisional: true, ambiguous: true });
 
   // ── reads ──
   const dRefs = websiteDomains.map((d) => aliasRef(db, `d:${d}`));
   const nRef = nameKey ? aliasRef(db, `n:${nameKey}`) : null;
-  const aRef = useApply ? aliasRef(db, `a:${useApply}`) : null;
+  const aRef = useApply ? aliasRef(db, `a:${useApply}`) : useContact ? aliasRef(db, useContact) : null;
   const dSnaps = await Promise.all(dRefs.map((r) => tx.get(r)));
   const nSnap = nRef ? await tx.get(nRef) : null;
   const aSnap = aRef ? await tx.get(aRef) : null;
@@ -159,11 +170,11 @@ async function planEmployer(db: Firestore, tx: Transaction, ev: IdentityEvidence
     employerId = applyHit;
   }
 
-  const id = employerId ?? h(`${websiteDomains[0] ?? ''}|${nameKey ?? ''}|${useApply ?? ''}|${now.getTime()}|${Math.random()}`, 20);
+  const id = employerId ?? h(`${websiteDomains[0] ?? ''}|${nameKey ?? ''}|${useApply ?? useContact ?? ''}|${now.getTime()}|${Math.random()}`, 20);
   const isNew = employerId === null;
   const writeLedgerMerge = await planEmployerLedgerMerge(db, tx, absorbed, id, now.getTime());
   return {
-    res: { employerId: id, provisional: websiteDomains.length === 0, ambiguous: false },
+    res: { employerId: id, provisional: websiteDomains.length === 0, ambiguous: !!useContact && !ev.contactKey },
     write: () => {
       writeLedgerMerge();
       const ref = (x: string) => db.doc(`${COL.employers}/${x}`);
@@ -278,7 +289,8 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
   const roleKey = (posting.roleId ?? `t:${h(normalizeKeyText(posting.title), 12)}`) + (inboxKeyed ? `|txt:${posting.textKey}` : '')
     + (ids.length ? `|sp:${ids.join(',')}` : '');
   const placeKey = posting.place.conflict ? 'conflict'
-    : posting.place.governorate ?? posting.place.metro ?? (posting.place.nonEgypt ? 'non_eg' : 'unknown');
+    : posting.place.governorate ?? posting.place.metro ?? (posting.place.nonEgypt ? 'non_eg'
+      : posting.place.governorates?.length ? `list:${posting.place.governorates.join(',')}` : 'unknown');
 
   return db.runTransaction(async (tx: Transaction) => {
     const now = new Date(opts.nowMs);
@@ -345,6 +357,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       source: p.source, sourceJobId: p.sourceJobId, sourceUrl: p.sourceUrl ?? null, title: p.title, description: p.description,
       roleId: p.roleId, track: p.track, seniority: p.seniority,
       titleSeniority: p.titleSeniority, governorate: p.place.governorate, metro: p.place.metro, nonEgypt: p.place.nonEgypt,
+      ...(p.place.governorates?.length ? { governorates: p.place.governorates } : {}),
       placeConflict: p.place.conflict, employerName: p.employerName, employerNameKey: p.employerNameKey,
       identityEvidence: identityEvidence(posting),
       employerId: emp.employerId, confidential: p.confidential, publisher: p.publisher, applyUrl: p.applyUrl,
@@ -392,6 +405,7 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
       } else tx.set(vref, {
         employerId: emp.employerId, roleId: p.roleId, track: p.track, title: v?.title ?? p.title,
         governorate: p.place.governorate, metro: p.place.metro, titleSeniority: p.titleSeniority,
+        ...(p.place.governorates?.length ? { governorates: p.place.governorates } : {}),
         nonEgypt: p.place.nonEgypt, placeConflict: p.place.conflict,
         description, applyUrl: p.applyUrl, applyEmail: p.recipient.applyEmail,
         publishers: [...new Set([...((v?.publishers as string[] | undefined) ?? []), ...(p.publisher ? [p.publisher] : [])])],

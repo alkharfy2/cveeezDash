@@ -5,11 +5,16 @@
  * The preview gives each message's exact UTC time (`<time datetime>`), so Telegram postings carry an
  * absolute publication time — no relative-age guessing.
  */
+import type { Governorate } from '../jobs/places';
 import type { RawPosting } from './types';
 import { sanadLog } from '../redact';
 
 export type TelegramChannelKind = 'engineering' | 'accounting' | 'general';
-export interface TelegramChannel { name: string; kind: TelegramChannelKind; enabled: boolean }
+export interface TelegramChannel {
+  name: string; kind: TelegramChannelKind; enabled: boolean;
+  /** A channel of one governorate: its posts that name no place are there. */
+  home?: Governorate;
+}
 /** Public Egyptian job channels; admins can replace this list in sanad_config/telegram. */
 export const DEFAULT_TELEGRAM_CHANNELS: readonly TelegramChannel[] = [
   { name: 'Engineering_Jobs19', kind: 'engineering', enabled: true },
@@ -21,6 +26,13 @@ export const DEFAULT_TELEGRAM_CHANNELS: readonly TelegramChannel[] = [
   { name: 'egypt_job', kind: 'general', enabled: true },
   { name: 'engob_eg', kind: 'general', enabled: true },
   { name: 'egyterns', kind: 'general', enabled: true },
+  // Owner, 2026-12-24 («دور اكتر على قنوات التليجرام»): 583 names tried, the live ones scored on four days of posts. The governorates' own first.
+  { name: 'minyajobs', kind: 'general', enabled: true, home: 'minya' },
+  { name: 'alexandriaJobs2', kind: 'general', enabled: true, home: 'alexandria' },
+  { name: 'banha_jobs', kind: 'general', enabled: true, home: 'qalyubia' },
+  ...['PwpndBwVwBiOWE8', 'Professionaljob1', 'AlaaSafwat2024', 'undergradjobs', 'remotejobschannel1', 'Zra3Awy', 'BeboJobsEgypt', 'bebojobs23',
+    'tawzeefy'].map(name => ({ name, kind: 'general' as const, enabled: true })),
+  { name: 'Accountantsjobs2', kind: 'accounting', enabled: true },
 ];
 
 export const CHANNEL_RE = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;

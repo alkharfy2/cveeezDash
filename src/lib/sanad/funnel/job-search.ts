@@ -413,7 +413,7 @@ function languageFits(query: JobSearch, job: SanadMatchJob): boolean {
 export function nearbyJobs(query: JobSearch, jobs: SanadMatchJob[], nowMs: number, holidays: ReadonlySet<string>): SanadMatchJob[] {
   const { field, place } = query;
   const exact = (job: SanadMatchJob) => Number(!query.any && job.roleId === field.roleId);
-  const local = (job: SanadMatchJob) => Number(!!place.governorate && job.place.governorate === place.governorate);
+  const local = (job: SanadMatchJob) => Number(!!place.governorate && (job.place.governorate === place.governorate || !!job.place.governorates?.includes(place.governorate)));
   // Most of these customers read Arabic only: a title that asks for English comes after the ones that do not.
   const plain = (job: SanadMatchJob) => Number((query.languages?.includes('lang_english') || !titleAsksEnglish(job.title))
     && (field.roleId === 'sales_medical_rep' || !medicalSales.test(job.title)));

@@ -44,6 +44,15 @@ export const GOVERNORATE_LABEL_AR: Record<Governorate, string> = {
   sohag: 'سوهاج', qena: 'قنا', luxor: 'الأقصر', aswan: 'أسوان', matrouh: 'مطروح', new_valley: 'الوادي الجديد',
   north_sinai: 'شمال سينا',
 };
+/** One line for where a job is: the customer's own governorate first when the post lists several. */
+export function placeLabelAr(place: SanadMatchJob['place'], own?: Governorate | null): string | null {
+  if (place.governorate !== null) return GOVERNORATE_LABEL_AR[place.governorate];
+  if (place.metro !== null) return METRO_LABEL_AR[place.metro];
+  const list = place.governorates ?? [];
+  if (!list.length) return null;
+  const first = own && list.includes(own) ? own : list[0];
+  return list.length === 2 ? `${GOVERNORATE_LABEL_AR[first]} و${GOVERNORATE_LABEL_AR[list.find(id => id !== first)!]}` : `${GOVERNORATE_LABEL_AR[first]} ومحافظات تانية`;
+}
 export const METRO_LABEL_AR: Record<Metro, string> = { greater_cairo: 'القاهرة الكبرى', alexandria: 'إسكندرية' };
 export const SKILL_LABEL: Record<SanadSkillId, string> = {
   odoo: 'Odoo', sap: 'SAP', oracle: 'Oracle', ms_dynamics: 'Microsoft Dynamics', quickbooks: 'QuickBooks',
@@ -97,8 +106,9 @@ export function matchReasonsAr(r: MatchResult, profile: SanadMatchProfile, max =
       && profile.certificates.includes(id)).map((id) => CERTIFICATE_LABEL_AR[id]),
   ];
   if (matchedLabels.length > 0) reasons.push(`طالبين ${matchedLabels.slice(0, 3).join('، ')} وده عندك`);
-  if (component('location')?.code === 'same_governorate' && job.place.governorate !== null) {
-    reasons.push(`في ${GOVERNORATE_LABEL_AR[job.place.governorate]}`);
+  const home = job.place.governorate ?? (job.place.governorates?.length ? profile.city.governorate : null);
+  if (component('location')?.code === 'same_governorate' && home !== null) {
+    reasons.push(`في ${GOVERNORATE_LABEL_AR[home]}`);
   } else if (component('location')?.code === 'same_metro' && job.place.metro !== null) {
     reasons.push(`في ${METRO_LABEL_AR[job.place.metro]}${job.place.governorate === null ? '' : ` (${GOVERNORATE_LABEL_AR[job.place.governorate]})`}`);
   }

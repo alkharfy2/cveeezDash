@@ -18,6 +18,7 @@ import { businessYmd } from '../tz';
 import { periodKey } from '../sanad/budget/ledger';
 import { jsearchCaps, keyId } from '../sanad/sources/keyring';
 import { normalizePosting } from '../sanad/jobs/normalize';
+import { telegramMessageToPosting } from '../sanad/sources/telegram';
 import type { RawPosting } from '../sanad/sources/types';
 
 const DAY = 86_400_000;
@@ -216,6 +217,23 @@ async function main() {
     assert.equal(repost.vacancyId, client.vacancyId, 'an identical re-post merges');
     assert.deepEqual((await db.doc(`sanad_employers/${recruit.employerId}`).get()).data()!.domains, ['recruitco.test'], 'authority domain only from the website');
     console.log('✓ B3-R1: inbox-keyed posts never join a website employer; one vacancy per distinct text');
+
+    // ── #159: an ad that names nobody belongs to its phone or free-mail inbox; one with neither is shown and never allocated ──
+    const at159 = NOW + 12 * DAY;
+    const ad = (id: string, text: string) => upsertPosting(db, normalizePosting(telegramMessageToPosting({ channel: id.split('/')[0], id: id.split('/')[1], postedAtMs: at159 - 3_600_000, text }, at159)), { nowMs: at159, mx: {} });
+    const driver = await ad('ch/driver', 'مطلوب محاسب بطنطا للتواصل 01012345678'), clerk = await ad('ch/clerk', 'مطلوب محاسب بفرع المنصورة اتصل ٠١٠١٢٣٤٥٦٧٨');
+    assert.ok(driver.vacancyId && driver.employerId && !driver.ambiguousIdentity); assert.equal(clerk.employerId, driver.employerId, 'one advertiser');
+    assert.notEqual(clerk.vacancyId, driver.vacancyId);
+    assert.equal((await ad('ch2/driver', 'مطلوب محاسب بطنطا للتواصل 01012345678')).vacancyId, driver.vacancyId, 'the same ad in a second channel is one job');
+    const bare = await ad('ch/bare', 'مطلوب محاسب بطنطا التقديم https://forms.gle/abc');
+    assert.ok(bare.vacancyId && bare.ambiguousIdentity, 'visible in the free lists, refused by the allocation');
+    const towns = await ad('ch/towns', 'مطلوب محاسب\nأماكن العمل: طنطا – أسيوط\n01112345678');
+    const stored159 = await Promise.all([driver, bare, towns].map(async r => (await db.doc(`sanad_vacancies/${r.vacancyId}`).get()).data()!));
+    assert.deepEqual(stored159.map(v => [v.governorate, v.governorates ?? null, v.ambiguousIdentity, v.eligible]),
+      [['gharbia', null, false, true], ['gharbia', null, true, true], [null, ['gharbia', 'assiut'], false, true]]);
+    const aliases = (await db.collection('sanad_employer_alias').get()).docs.map(d => JSON.stringify([d.id, d.data()])).join('');
+    assert.ok(!/01012345678|01112345678/.test(aliases), 'no phone number in the identity records');
+    console.log('✓ #159: nameless ads become vacancies per phone, inbox or text; several governorates are stored');
 
     // ── B3-R2: the report keeps an employer's rounds apart even when an old round resurfaces ──
     const rr = (id: string, at: number, label: string) => upsertPosting(db, normalizePosting(raw({ sourceJobId: id, title: 'Sales Engineer', ageLabel: label, observedAtMs: at })), { nowMs: at, mx: {} });

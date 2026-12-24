@@ -19,7 +19,8 @@ import { keyId } from '../sources/keyring';
 import type { RawPosting } from '../sources/types';
 import { checkMx, type MxDeps } from './verify';
 import { mxVerdict, normalizePosting, type MxVerdict, type NormalizedPosting } from './normalize';
-import { buildJSearchParams, classifyRole, PHASE_B_SEED, phraseMatcher, SANAD_ROLES, type SanadRoleId, type SanadSearchCityId, type SanadSearchWindow } from './roles';
+import { placeFromChannel, type Governorate } from './places';
+import { buildJSearchParams, classifyRole, PHASE_B_SEED, phraseMatcher, SANAD_ROLES, type SanadSearch, type SanadSearchWindow } from './roles';
 import type { TelegramChannel, TelegramChannelKind } from '../sources/telegram';
 import { sanadLog } from '../redact';
 import { COL, claimSearch, finishSearch, saveSearchPage, searchKey, StaleLeaseError, upsertPosting } from './store';
@@ -34,7 +35,7 @@ export interface CollectDeps {
   apiKeys?: string[];
   baseUrl?: string;
   fetchImpl?: typeof fetch;
-  seed?: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[];
+  seed?: readonly SanadSearch[];
   window?: SanadSearchWindow;
   owner?: string;
   caps?: BudgetCaps;
@@ -73,6 +74,8 @@ export interface CollectSummary {
 }
 
 const SAFETY_MS = 30_000;
+/** Pages written by a template: on 2026-12-24 five «companies» wanted the same private driver in Minya «في تخصص التقنية». No such jobs exist. */
+const SPUN_PUBLISHERS: ReadonlySet<string> = new Set(['وظائف مصر والعرب']);
 
 type Deadline = { deadlineMs?: number; clock: () => number };
 /** Inside a batch, stop with this much time left — each step (MX ≤ 5 s, one transaction) is short. */
@@ -196,7 +199,7 @@ async function collectSeedRun(deps: CollectDeps): Promise<CollectSummary> {
 
   // Lanes share a key: only the first to find it spent moves on, or the next key would be skipped unread.
   const leaveKey = (keyIndex: number) => { if (usable[current] === keyIndex) current++; };
-  const queue = [...seed];
+  const queue: SanadSearch[] = [...seed];
   let consecutiveRateLimits = 0;
   const lane = async (): Promise<void> => {
     pairs: for (let pair = queue.shift(); pair && !s.stoppedBy; pair = queue.shift()) {
@@ -261,7 +264,7 @@ async function collectSeedRun(deps: CollectDeps): Promise<CollectSummary> {
           }
 
           consecutiveRateLimits = 0;
-          const fetched = res.postings.map(normalizePosting);
+          const fetched = res.postings.filter(p => !SPUN_PUBLISHERS.has(p.publisher ?? '')).map(normalizePosting);
           try {
             if (!await saveSearchPage(deps.db, key, fence, fetched, pairRequests, deps.nowMs)) continue pairs;
           } catch (err) {
@@ -325,6 +328,13 @@ const hasVacancyCue = phraseMatcher(['مطلوب', 'مطلوبه', 'مطلوبة
   'job opening', 'apply', 'required', 'looking for', 'join our team']);
 const EGYPT_MOBILE = /(?:^|\D)(?:\+?20|0)1[0125]\d{8}(?!\d)/;
 
+const remotePost = phraseMatcher(['remote', 'remotely', 'work from home', 'عن بعد', 'من المنزل', 'من البيت', 'اونلاين', 'online', 'freelance', 'فريلانس']);
+/** A Telegram post as the pool stores it: a local channel's silence about the place is its own governorate. */
+export function telegramPosting(raw: RawPosting, home?: Governorate): NormalizedPosting {
+  const posting = normalizePosting(raw);
+  return home && !remotePost(raw.description) ? { ...posting, place: placeFromChannel(posting.place, home) } : posting;
+}
+
 /** B7 — public, free, bounded multi-page intake into normalise → judge → merge. */
 export async function collectTelegram(deps: {
   db: Firestore; nowMs: number; channels?: readonly (string | (Omit<TelegramChannel, 'enabled'> & { enabled?: boolean }))[]; fetchImpl?: typeof fetch; baseUrl?: string;
@@ -333,6 +343,8 @@ export async function collectTelegram(deps: {
   deadlineMs?: number; clock?: () => number; mx?: MxDeps;
   maxPages?: number; lookbackMs?: number; sleep?: (ms: number) => Promise<void>;
   alertDeps?: Omit<OpsAlertDeps, 'db'>;
+  /** Channels read side by side (default 1). */
+  lanes?: number;
 }): Promise<TelegramCollectSummary> {
   const holidays = deps.holidays ?? await readSanadHolidays(deps.db);
   warnHolidayCoverage(deps.nowMs);
@@ -345,62 +357,87 @@ export async function collectTelegram(deps: {
   const out: TelegramCollectSummary = { channels: channels.length, messages: 0, skippedOffTrack: 0, postings: 0, newPostings: 0,
     byDisposition: {}, errors: [], diagnostics: [], perChannel: [], stoppedBy: null };
   const mxCache = new Map<string, MxVerdict>();
-  for (const { name: channel, kind } of channels) {
-    if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { out.stoppedBy = 'deadline'; break; }
-    const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl,
-      excludePhotoCandidates: (deps.env ?? process.env).SANAD_TG_OCR_ENABLED === 'true',
-      nowMs: deps.nowMs, maxPages: deps.maxPages, lookbackMs: deps.lookbackMs, sleep: deps.sleep, deadlineMs: deps.deadlineMs, clock });
-    if (!res.ok || !res.stoppedBy) await recordSourceRun({ db: deps.db, env: deps.env, ...deps.alertDeps }, {
-      source: `telegram:${channel}`, nowMs: deps.nowMs, ok: res.ok, yielded: res.messages.length, zeroYieldAlert: false });
-    const stats: TelegramChannelStats = { name: channel, pages: res.pages, messages: 0, kept: 0, newPostings: 0 };
-    out.perChannel.push(stats);
-    if (!res.ok) {
-      stats.error = `${res.error}${res.status ? ` (${res.status})` : ''}`;
-      out.errors.push(`${channel}: ${stats.error}`);
-      sanadLog.warn('sources:telegram', 'Channel fetch failed', { channel, pages: res.pages });
+  const queue = [...channels];
+  const lane = async (): Promise<void> => {
+    for (let next = queue.shift(); next && !out.stoppedBy; next = queue.shift()) {
+      const { name: channel, kind, home } = next;
+      if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { out.stoppedBy = 'deadline'; break; }
+      const res = await fetchTelegramChannel(channel, { fetchImpl: deps.fetchImpl, baseUrl: deps.baseUrl,
+        excludePhotoCandidates: (deps.env ?? process.env).SANAD_TG_OCR_ENABLED === 'true',
+        nowMs: deps.nowMs, maxPages: deps.maxPages, lookbackMs: deps.lookbackMs, sleep: deps.sleep, deadlineMs: deps.deadlineMs, clock });
+      if (!res.ok || !res.stoppedBy) await recordSourceRun({ db: deps.db, env: deps.env, ...deps.alertDeps }, {
+        source: `telegram:${channel}`, nowMs: deps.nowMs, ok: res.ok, yielded: res.messages.length, zeroYieldAlert: false });
+      const stats: TelegramChannelStats = { name: channel, pages: res.pages, messages: 0, kept: 0, newPostings: 0 };
+      out.perChannel.push(stats);
+      if (!res.ok) {
+        stats.error = `${res.error}${res.status ? ` (${res.status})` : ''}`;
+        out.errors.push(`${channel}: ${stats.error}`);
+        sanadLog.warn('sources:telegram', 'Channel fetch failed', { channel, pages: res.pages });
+      }
+      if (res.diagnostic) out.diagnostics.push(`${channel}: ${res.diagnostic} (${res.status})`);
+      if (res.stoppedBy) out.stoppedBy = 'deadline';
+      if (!res.ok && !res.messages.length) continue;
+      if (res.stoppedBy && !res.messages.length) break;
+      const own = { postings: 0, newPostings: 0, byDisposition: {} as Record<string, number>, errors: [] as string[] };
+      const settle = () => {
+        stats.newPostings = own.newPostings; out.postings += own.postings; out.newPostings += own.newPostings; out.errors.push(...own.errors);
+        for (const [disposition, n] of Object.entries(own.byDisposition)) out.byDisposition[disposition] = (out.byDisposition[disposition] ?? 0) + n;
+      };
+      try {
+        const cursorRef = deps.db.doc(`${COL.telegramCursors}/${channel.toLowerCase()}`);
+        const cursor = (await cursorRef.get()).data();
+        const messages = res.messages;
+        const lastId = typeof cursor?.lastId === 'number' ? cursor.lastId : 0;
+        const oldMessages = messages.filter((m) => Number(m.id) <= lastId).sort((a, b) => Number(a.id) - Number(b.id));
+        const offset = oldMessages.length ? (cursor?.recheckOffset ?? 0) % oldMessages.length : 0;
+        // Revisit at most 10 existing messages per run, rotating through the fetched window so edits
+        // are not permanently hidden behind a high-water mark. Failed/partial runs never advance it.
+        const recheck = Array.from({ length: Math.min(10, oldMessages.length) }, (_, i) => oldMessages[(offset + i) % oldMessages.length]);
+        const selected = [...messages.filter((m) => Number(m.id) > lastId), ...recheck];
+        const kept = selected.filter(m => keepTelegramMessage(m.text, kind));
+        stats.messages = selected.length;
+        stats.kept = kept.length;
+        out.messages += selected.length;
+        out.skippedOffTrack += selected.length - kept.length;
+        const raws = kept.map((m) => telegramPosting(telegramMessageToPosting(m, deps.nowMs), home));
+        const deadline: Deadline = { deadlineMs: deps.deadlineMs, clock };
+        const mx = await mxForNormalized(raws, mxCache, deps.mx, deadline);
+        const stored = await storeAll(deps.db, raws, deps.nowMs, mx, undefined, own, channel, holidays, deadline).finally(settle);
+        if (own.errors.length) stats.error = stats.error ?? 'store_failed';
+        sanadLog.info('sources:telegram', 'Channel collected', { channel, pages: stats.pages, messages: stats.messages, kept: stats.kept, newPostings: stats.newPostings });
+        if (stored.timedOut) { out.stoppedBy = 'deadline'; break; }
+        if (res.ok && !stored.partial) await cursorRef.set({
+          lastId: Math.max(lastId, ...messages.map((m) => Number(m.id))),
+          recheckOffset: oldMessages.length ? (offset + recheck.length) % oldMessages.length : 0,
+          updatedAt: new Date(deps.nowMs),
+        });
+      } catch {
+        stats.error = stats.error ?? 'channel_storage_failed';
+        out.errors.push(`${channel}: channel_storage_failed`);
+        sanadLog.warn('sources:telegram', 'Channel storage failed', { channel, messages: stats.messages, kept: stats.kept });
+      }
     }
-    if (res.diagnostic) out.diagnostics.push(`${channel}: ${res.diagnostic} (${res.status})`);
-    if (res.stoppedBy) out.stoppedBy = 'deadline';
-    if (!res.ok && !res.messages.length) continue;
-    if (out.stoppedBy && !res.messages.length) break;
-    const channelNewBefore = out.newPostings;
-    try {
-      const cursorRef = deps.db.doc(`${COL.telegramCursors}/${channel.toLowerCase()}`);
-      const cursor = (await cursorRef.get()).data();
-      const messages = res.messages;
-      const lastId = typeof cursor?.lastId === 'number' ? cursor.lastId : 0;
-      const oldMessages = messages.filter((m) => Number(m.id) <= lastId).sort((a, b) => Number(a.id) - Number(b.id));
-      const offset = oldMessages.length ? (cursor?.recheckOffset ?? 0) % oldMessages.length : 0;
-      // Revisit at most 10 existing messages per run, rotating through the fetched window so edits
-      // are not permanently hidden behind a high-water mark. Failed/partial runs never advance it.
-      const recheck = Array.from({ length: Math.min(10, oldMessages.length) }, (_, i) => oldMessages[(offset + i) % oldMessages.length]);
-      const selected = [...messages.filter((m) => Number(m.id) > lastId), ...recheck];
-      const kept = selected.filter(m => keepTelegramMessage(m.text, kind));
-      stats.messages = selected.length;
-      stats.kept = kept.length;
-      out.messages += selected.length;
-      out.skippedOffTrack += selected.length - kept.length;
-      const raws = kept.map((m) => normalizePosting(telegramMessageToPosting(m, deps.nowMs)));
-      const deadline: Deadline = { deadlineMs: deps.deadlineMs, clock };
-      const mx = await mxForNormalized(raws, mxCache, deps.mx, deadline);
-      const previousErrors = out.errors.length;
-      const stored = await storeAll(deps.db, raws, deps.nowMs, mx, undefined, out, channel, holidays, deadline);
-      stats.newPostings = out.newPostings - channelNewBefore;
-      if (out.errors.length > previousErrors) stats.error = stats.error ?? 'store_failed';
-      sanadLog.info('sources:telegram', 'Channel collected', { channel, pages: stats.pages, messages: stats.messages, kept: stats.kept, newPostings: stats.newPostings });
-      if (stored.timedOut) { out.stoppedBy = 'deadline'; break; }
-      if (res.ok && !stored.partial) await cursorRef.set({
-        lastId: Math.max(lastId, ...messages.map((m) => Number(m.id))),
-        recheckOffset: oldMessages.length ? (offset + recheck.length) % oldMessages.length : 0,
-        updatedAt: new Date(deps.nowMs),
-      });
-    } catch {
-      stats.newPostings = out.newPostings - channelNewBefore;
-      stats.error = stats.error ?? 'channel_storage_failed';
-      out.errors.push(`${channel}: channel_storage_failed`);
-      sanadLog.warn('sources:telegram', 'Channel storage failed', { channel, messages: stats.messages, kept: stats.kept });
-    }
-    if (out.stoppedBy) break;
-  }
+  };
+  // As in collectSeedRun: a lane that throws must not leave the others writing after the run has ended.
+  const ended = await Promise.allSettled(Array.from({ length: Math.max(1, deps.lanes ?? 1) }, lane));
+  const broken = ended.find(one => one.status === 'rejected');
+  if (broken) throw broken.reason;
+  return out;
+}
+
+/** The Ministry of Labour's list (#159): free and one request, so it is read whenever the channels are. */
+export async function collectEgywork(deps: { db: Firestore; nowMs: number; holidays: ReadonlySet<string>; deadlineMs?: number; fetchImpl?: typeof fetch;
+  env?: Record<string, string | undefined>; mx?: MxDeps; alertDeps?: Omit<OpsAlertDeps, 'db'> }): Promise<{ jobs: number; postings: number; newPostings: number; byDisposition: Record<string, number>; errors: string[] }> {
+  const { fetchEgywork } = await import('../sources/egywork');
+  const out = { jobs: 0, postings: 0, newPostings: 0, byDisposition: {} as Record<string, number>, errors: [] as string[] };
+  const deadline: Deadline = { deadlineMs: deps.deadlineMs, clock: Date.now };
+  if (pastDeadline(deadline, SAFETY_MS)) return { ...out, errors: ['deadline'] };
+  const res = await fetchEgywork({ nowMs: deps.nowMs, fetchImpl: deps.fetchImpl });
+  await recordSourceRun({ db: deps.db, env: deps.env, ...deps.alertDeps }, { source: 'egywork', nowMs: deps.nowMs, ok: res.ok, yielded: res.ok ? res.postings.length : 0 });
+  if (!res.ok) return { ...out, errors: [res.error] };
+  out.jobs = res.postings.length;
+  const postings = res.postings.map(normalizePosting);
+  const mx = await mxForNormalized(postings, new Map(), deps.mx, deadline);
+  await storeAll(deps.db, postings, deps.nowMs, mx, undefined, out, 'egywork', deps.holidays, deadline);
   return out;
 }

@@ -13,7 +13,8 @@ export const maxDuration = 300;
  * answers 200 "skipped" so the cron log stays quiet. Public data only; it sends nothing to anyone.
  * The run itself lives in `runSanadCollection` (shared with the admin's manual button).
  *
- * `?wave=workers` (#146): the worker fields' searches, in a run of their own.
+ * `?wave=workers` (#146): the worker fields' searches, `?wave=areas` (#159): any job, town by town, `?wave=telegram` (#159): the public
+ * channels, on Fridays and Saturdays too. Without a wave: the first fields' searches.
  *
  * SANAD_JSEARCH_MONTHLY_CAP (default 200 per key) caps each key and scales the total ledger cap.
  * Every key's remaining provider quota is checked; exhausted/rejected keys rotate automatically.
@@ -24,8 +25,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   try {
-    const { runSanadCollection } = await import('@/lib/sanad/jobs/run');
-    return NextResponse.json(await runSanadCollection({ wave: request.nextUrl.searchParams.get('wave') === 'workers' ? 'workers' : 'core' }));
+    const { isRunWave, runSanadCollection } = await import('@/lib/sanad/jobs/run');
+    const wave = request.nextUrl.searchParams.get('wave') ?? 'core';
+    if (!isRunWave(wave)) return NextResponse.json({ error: 'unknown wave' }, { status: 400 });
+    return NextResponse.json(await runSanadCollection({ wave }));
   } catch (e) {
     sanadLog.error('cron:sanad-jobs-refresh', 'failed', e);
     return NextResponse.json({ error: 'run failed' }, { status: 500 });

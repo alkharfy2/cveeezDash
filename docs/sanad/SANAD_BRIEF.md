@@ -269,7 +269,7 @@ Enforce each guardrail in code, and give each one a test that includes negative 
 
 - **Scope:** exactly `https://www.googleapis.com/auth/gmail.send`. It's a sensitive scope, not a restricted one, so no CASA security assessment is needed. Never request read scopes.
 - **Before verification:** publish the OAuth app **In production** while it's unverified. That allows up to 100 users. Users see Google's "unverified app" warning, which the onboarding screenshot explains. Never use **Testing** mode, because refresh tokens there expire after 7 days.
-- **Google verification:** prepare it in week 1. Google needs:
+- **Google verification: approved 2026-12-22.** The "before verification" point above is history. What Google needed:
   - a verified domain;
   - a homepage;
   - a privacy policy that covers send-only use;
@@ -298,7 +298,7 @@ Store all of this as config, not constants.
   - `sanad_gulf_30d`: 1,490 EGP. It comes later and is disabled in v1.
 - **Guarantee 1:** at least 30 email applications in 30 days; apply kits don't count. If the count isn't reached, the plan extends for free until it is. The number is config; after the pilot it becomes 60% of measured supply.
 - **Guarantee 2:** if at least 15 customer-approved sends bring no interview invite, the next month is free. Flag these customers for ops, with a one-click grant.
-- **Seat caps:** a limit per track, city and month (for example, 20 accountants in Cairo), with a waitlist. The "first 100 founding members" offer matches Google's 100-user cap before verification.
+- **Seat caps:** a limit per track, city and month (for example, 20 accountants in Cairo), with a waitlist. The "first 100 founding members" offer matched Google's 100-user cap before verification; Google approved on 2026-12-22, so that cap is gone.
 - **Payments:** use the dashboard's existing Kashier flow. v1 takes a single payment. Plans are data, so this can change later.
 - **Cost estimate:** this is the strategist's estimate and hasn't been measured. Per subscriber per month:
   - LLM: 30–80 EGP;

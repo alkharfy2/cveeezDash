@@ -4,7 +4,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { collectTelegram } from '../sanad/jobs/collect';
 import { saveTelegramConfig, readTelegramConfig } from '../sanad/sources/telegram-config';
-import { saveCollectionRunReport } from '../sanad/jobs/run';
+import { lastTelegramRun, saveCollectionRunReport } from '../sanad/jobs/run';
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST) {
@@ -17,7 +17,7 @@ async function main() {
   const nowMs = Date.now();
   const suffix = String(nowMs);
   const general = `General_${suffix}`, specialist = `Engineer_${suffix}`, disabled = `Disabled_${suffix}`;
-  const refs = [db.doc('sanad_config/telegram'), db.doc('sanad_config/collection_last_run')];
+  const refs = [db.doc('sanad_config/telegram'), db.doc('sanad_config/collection_last_run'), db.doc('sanad_config/collection_last_run_telegram')];
   const previous = await Promise.all(refs.map(ref => ref.get()));
   try {
     const channels = [
@@ -55,6 +55,15 @@ async function main() {
     const specialistPosts = await db.collection('sanad_postings').where('publisher', '==', `telegram:${specialist}`).get();
     assert.equal(generalPosts.size, 1, 'cashier never reaches Firestore on general channels');
     assert.equal(specialistPosts.size, 2, 'engineering retains existing intake behavior');
+    // #159: channels side by side add up to the same totals, and a local channel fills in its governorate.
+    const local = Array.from({ length: 5 }, (_, i) => ({ name: `Local${i}_${suffix}`, kind: 'general' as const, enabled: true, home: 'minya' as const }));
+    const side = await collectTelegram({ db, nowMs, holidays: new Set(), maxPages: 1, sleep: async () => {}, channels: local, lanes: 3, mx: { resolveMx: async () => [{ exchange: 'mx.test', priority: 10 }] },
+      fetchImpl: async url => { const channel = new URL(String(url)).pathname.split('/').pop()!, n = Number(channel[5]); await new Promise(r => setTimeout(r, 20 - n * 4));
+        return new Response([1, 2].map(id => `<div data-post="${channel}/${id}"><div class="tgme_widget_message_text">مطلوب محاسب رقم ${n}${id} للتواصل 0101234${n}${id}78</div><time datetime="${new Date(nowMs - 3600_000).toISOString()}"></time></div>`).join('')); } });
+    assert.deepEqual([side.messages, side.postings, side.newPostings, side.errors.length, side.perChannel.length], [10, 10, 10, 0, 5]);
+    assert.ok(side.perChannel.every(c => c.newPostings === 2 && c.kept === 2)); assert.equal(Object.values(side.byDisposition).reduce((a, b) => a + b, 0), 10);
+    const localPost = (await db.collection('sanad_postings').where('publisher', '==', `telegram:${local[4].name}`).get()).docs[0].data();
+    assert.deepEqual([localPost.governorate, !!localPost.vacancyId], ['minya', true]);
     await saveCollectionRunReport(db, { ok: true, ms: 100, telegram, jsearch: { skipped: 'no_key' } }, nowMs);
     const report = (await refs[1].get()).data()!;
     assert.deepEqual(report.telegram.perChannel, telegram.perChannel);
@@ -64,6 +73,11 @@ async function main() {
     await saveCollectionRunReport(db, { ok: false, partial: true, error: 'seed_collection_failed', ms: 101, telegram,
       jsearch: { error: 'collection_failed' } }, nowMs + 1);
     assert.deepEqual((await refs[1].get()).data()!.telegram.perChannel, telegram.perChannel);
+    // The channels page reads the latest run that read them: the wave of its own, or an earlier core run.
+    await saveCollectionRunReport(db, { ok: true, ms: 100, telegram: { skipped: 'other_wave' }, jsearch: {} }, nowMs + 3);
+    assert.equal(await lastTelegramRun(db), null);
+    await saveCollectionRunReport(db, { ok: true, ms: 100, telegram: side, jsearch: { skipped: 'other_wave' } }, nowMs + 2, { wave: 'telegram' });
+    assert.deepEqual([(await lastTelegramRun(db))?.atMs, (await lastTelegramRun(db))?.perChannel.length], [nowMs + 2, 5]);
     console.log('✓ Telegram emulator: config-driven channels, atomic config/audit, public filtered storage and last-run stats');
   } finally {
     for (const [index, ref] of refs.entries()) {

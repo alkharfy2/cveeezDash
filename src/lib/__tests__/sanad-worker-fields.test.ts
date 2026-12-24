@@ -1,8 +1,8 @@
 import './sanad-test-guard';
 // Dec 24, 2026 (#146): the fields the campaign's customers asked for and were refused. Titles are real posts, phrases are real messages without names.
 import assert from 'node:assert/strict';
-import { buildJSearchParams, classifyRole, PHASE_B_SEED, SANAD_ROLES, WORKER_SEED, WORKER_TRACKS } from '../sanad/jobs/roles';
-import { searchWindow } from '../sanad/jobs/run';
+import { ANY_JOB, areaSeed, buildJSearchParams, classifyRole, PHASE_B_SEED, SANAD_ROLES, WORKER_SEED, WORKER_TRACKS } from '../sanad/jobs/roles';
+import { areaWindow, searchWindow } from '../sanad/jobs/run';
 import { chosenRoles, nearbyJobs, outsideCurrentFields, pickedField, ruledOut, searchChoices } from '../sanad/funnel/job-search';
 import * as copy from '../sanad/funnel/copy';
 import { matchJobFromVacancy } from '../sanad/match/job';
@@ -61,7 +61,19 @@ assert.equal(buildJSearchParams('acc_general', 'greater_cairo', 'today').query, 
 assert.equal(new Set(WORKER_SEED.map(s => `${s.roleId}/${s.cityId}`)).size, WORKER_SEED.length);
 for (const { roleId } of WORKER_SEED) assert.ok(SANAD_ROLES[roleId].queryAr, roleId);
 for (const track of WORKER_TRACKS) assert.ok(WORKER_SEED.some(s => SANAD_ROLES[s.roleId].track === track), `${track} is searched every day`);
-assert.ok((WORKER_SEED.length + PHASE_B_SEED.length) * 23 <= 1_400 - 60, 'a month of working days, and the free searches');
+const areas = [areaSeed(0), areaSeed(1)];
+assert.ok((WORKER_SEED.length + PHASE_B_SEED.length + Math.max(...areas.map(a => a.length))) * 23 <= 1_400 - 60, 'a month of working days, and the free searches');
+// #159: every town is read within two run days, and any two run days in a row read all of them.
+assert.equal(new Set(areas.flat().map(a => a.cityId)).size, 28); assert.equal(areas.flat().length, 28);
+assert.equal(buildJSearchParams(ANY_JOB, 'assiut', 'week').query, 'وظائف في أسيوط');
+assert.throws(() => buildJSearchParams(ANY_JOB, 'greater_cairo', 'today'), /unknown area/); assert.throws(() => buildJSearchParams('sec_guard', 'assiut', 'today'), /unknown cityId/);
+assert.throws(() => buildJSearchParams(ANY_JOB, 'toString', 'today'), /unknown area/);
+const lastRead = new Map<string, number>(); // two weeks of Sunday–Thursday runs: no day between two reads of a town is missed
+for (let day = Date.parse('2026-12-27T00:00:00Z') / 86_400_000, n = 0; n < 28; day++, n++) {
+  const weekday = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][n % 7];
+  if (n % 7 > 4) continue;
+  for (const { cityId } of areaSeed(day)) { const gap = day - (lastRead.get(cityId) ?? day); assert.ok(gap <= (areaWindow(weekday) === 'week' ? 7 : 3), `${cityId} ${weekday} ${gap}`); lastRead.set(cityId, day); }
+}
 // Three days back on a wave's first run and after a day off; a second run of the day keeps the window (the cache is per window).
 const sunday = Date.parse('2026-12-27T04:30:00Z'), hour = 3_600_000;
 assert.equal(searchWindow(undefined, sunday), '3days'); assert.equal(searchWindow({ atMs: sunday - 72 * hour, window: 'today' }, sunday), '3days');
