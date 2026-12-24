@@ -25,11 +25,11 @@ function fixture(pages: string[], extra: Partial<Parameters<typeof fetchTelegram
 }
 
 async function main() {
-  assert.equal(DEFAULT_TELEGRAM_CHANNELS.length, 19);
-  assert.deepEqual(DEFAULT_TELEGRAM_CHANNELS.slice(-2), [
-    { name: 'engob_eg', kind: 'general', enabled: true },
-    { name: 'egyterns', kind: 'general', enabled: true },
-  ]);
+  assert.equal(DEFAULT_TELEGRAM_CHANNELS.length, 32);
+  assert.deepEqual(DEFAULT_TELEGRAM_CHANNELS.filter(c => c.home).map(c => [c.name, c.home]),
+    [['minyajobs', 'minya'], ['alexandriaJobs2', 'alexandria'], ['banha_jobs', 'qalyubia']]);
+  assert(parseTelegramConfig({ channels: DEFAULT_TELEGRAM_CHANNELS }).ok, 'the default list is a valid stored list');
+  assert(!parseTelegramConfig({ channels: [{ name: 'minyajobs', kind: 'general', enabled: true, home: 'dubai' }] }).ok);
   assert.equal(TELEGRAM_LOOKBACK_MS, 80 * HOUR);
   const cutoff = fixture([post(9, 2) + post(10, 1), post(8, 79) + post(7, 81), post(6, 90)]);
   const a = await cutoff.run();

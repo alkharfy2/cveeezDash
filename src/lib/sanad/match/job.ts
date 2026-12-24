@@ -30,6 +30,7 @@ export function matchJobFromVacancy(
   const roleId = effectiveRoleId(data);
   const title = typeof data.title === 'string' ? data.title : '';
   const requirements = JobRequirementsSchema.safeParse(data.requirements);
+  const governorates = GOVERNORATE_IDS.filter(governorate => names(data.governorates).includes(governorate));
   const nameKeys = [...new Set([...names(data.employerNameKeys), ...names(employer?.names)])].sort();
   return {
     vacancyId: id,
@@ -43,6 +44,7 @@ export function matchJobFromVacancy(
       nonEgypt: data.nonEgypt === true,
       // Cached vacancies can predate the workplace check. Both preview and daily ranking use this projection.
       conflict: data.placeConflict === true || hasForeignWorkplace(title, data.description),
+      ...(governorates.length ? { governorates } : {}),
     },
     seniority: known(SENIORITIES, data.seniority) ?? 'unspecified',
     earliestMs: typeof data.earliestMs === 'number' && Number.isFinite(data.earliestMs) ? data.earliestMs : null,

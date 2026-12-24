@@ -624,6 +624,8 @@ const HIRING_PREFIX_SEPARATED = /^(?:we\s*['’]?\s*(?:are|re)\s+hiring|now\s+hi
 const HIRING_PREFIX_BARE = /^(?:we\s*['’]?\s*(?:are|re)\s+hiring|now\s+hiring|hiring\s+now)\s+/iu;
 // Campaign 2026-12-22: «ABC Company is hiring | Accountant», «IMMEDIATE HIRING | X», «#Hiring X», «**X**», «📍 X».
 const HIRING_PREFIX_NAMED = /^(?:[^|:–—]{2,40}?\s+(?:is|are)\s+(?:now\s+|currently\s+)?hiring|(?:immediate|urgent)\s+(?:hiring|vacancy|requirement)|(?:job\s+)?(?:position|title)|المسمى الوظيفي|الوظيفة|اسم الوظيفة)\s*[:\-–—|!]+\s*/iu;
+/** «وظائف اسيوط - مطلوب كاشير»: a board's own heading before the job. */
+const BOARD_PREFIX = /^(?:وظائف|وظايف)(?: \p{L}+){1,4} [-–] (?=مطلوب|وظيفة|وظيفه)/u;
 const TITLE_MARKS = /^[\s*_~#>•▪◾🔹🔸\-–—|:!.\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u20E3]+|[\s*_~#>\-–—|:!.\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u20E3]+$/gu;
 const SENTENCE_START_RE = /^[^\p{L}\p{N}]*(?:we(?:\s*['’]\s*|\s+a)re |are you |mastery of |proficiency in |your (?:creativity|career|next|dream|new) |if you(?:\s*['’]\s*re)? |do you |don['’]t )/iu;
 const WEAK_START_RE = /^[^\p{L}\p{N}]*(?:looking for |join our |join us )/iu;
@@ -645,7 +647,7 @@ export function titleIsSentence(title: string): boolean {
 export function displayJobTitle(title: string): string {
   // NFKC: posts copied with decorative letters («𝗣𝗼𝘀𝗶𝘁𝗶𝗼𝗻») read as plain ones.
   const parts = title.normalize('NFKC').split(' — ').map(p => p.replace(/\*\*|__/gu, '').replace(TITLE_MARKS, '')
-    .replace(HIRING_PREFIX_SEPARATED, '').replace(HIRING_PREFIX_BARE, '').replace(HIRING_PREFIX_NAMED, '')
+    .replace(BOARD_PREFIX, '').replace(HIRING_PREFIX_SEPARATED, '').replace(HIRING_PREFIX_BARE, '').replace(HIRING_PREFIX_NAMED, '')
     .replace(TITLE_MARKS, '').trim()).filter(Boolean);
   if (!parts.length) return title.trim();
   // A body sentence can name the role too («Mastery of professional graphic design»): the title line wins over it.
@@ -670,6 +672,21 @@ export type SanadSearchCityId = (typeof SANAD_SEARCH_CITY_IDS)[number];
 const CITY_QUERY: Record<SanadSearchCityId, string> = { greater_cairo: 'Cairo', alexandria: 'Alexandria' };
 const CITY_QUERY_AR: Record<SanadSearchCityId, string> = { greater_cairo: 'القاهرة', alexandria: 'الإسكندرية' };
 
+/** Towns searched for any job at all (#159): Google's index holds their local ads (cashier, delivery, factory, hotel), and no other source does. */
+const AREA_QUERY_AR = {
+  alexandria: 'الإسكندرية', mansoura: 'المنصورة', tanta: 'طنطا', mahalla: 'المحلة الكبرى', zagazig: 'الزقازيق', tenth_of_ramadan: 'العاشر من رمضان', damanhour: 'دمنهور',
+  shebin_el_kom: 'شبين الكوم', sadat_city: 'مدينة السادات', banha: 'بنها', obour: 'مدينة العبور', kafr_el_sheikh: 'كفر الشيخ', damietta: 'دمياط', borg_el_arab: 'برج العرب',
+  port_said: 'بورسعيد', ismailia: 'الإسماعيلية', suez: 'السويس', fayoum: 'الفيوم', beni_suef: 'بني سويف', minya: 'المنيا', assiut: 'أسيوط', sohag: 'سوهاج', qena: 'قنا',
+  luxor: 'الأقصر', aswan: 'أسوان', hurghada: 'الغردقة', sharm: 'شرم الشيخ', matrouh: 'مرسى مطروح',
+} as const;
+export type SanadSearchAreaId = keyof typeof AREA_QUERY_AR;
+export const ANY_JOB = 'any_job';
+export type SanadSearch = { roleId: SanadRoleId; cityId: SanadSearchCityId } | { roleId: typeof ANY_JOB; cityId: SanadSearchAreaId };
+/** Half the towns a day, so each is read every second day with a window that misses nothing in between. */
+export function areaSeed(day: number): SanadSearch[] {
+  return (Object.keys(AREA_QUERY_AR) as SanadSearchAreaId[]).filter((_, i) => i % 2 === Math.abs(day) % 2).map(cityId => ({ roleId: ANY_JOB, cityId }));
+}
+
 export type SanadSearchWindow = 'today' | '3days' | 'week';
 
 export interface JSearchParams {
@@ -684,10 +701,13 @@ export interface JSearchParams {
  * there is no path for free text, a name or a CV phrase to reach the provider.
  */
 export function buildJSearchParams(roleId: string, cityId: string, window: string, pages = 1): JSearchParams {
-  if (!(SANAD_ROLE_IDS as readonly string[]).includes(roleId)) throw new Error(`unknown roleId: ${roleId}`);
-  if (!(SANAD_SEARCH_CITY_IDS as readonly string[]).includes(cityId)) throw new Error(`unknown cityId: ${cityId}`);
+  const area = roleId === ANY_JOB;
+  if (area && !Object.hasOwn(AREA_QUERY_AR, cityId)) throw new Error(`unknown area: ${cityId}`);
+  if (!area && !(SANAD_ROLE_IDS as readonly string[]).includes(roleId)) throw new Error(`unknown roleId: ${roleId}`);
+  if (!area && !(SANAD_SEARCH_CITY_IDS as readonly string[]).includes(cityId)) throw new Error(`unknown cityId: ${cityId}`);
   if (!['today', '3days', 'week'].includes(window)) throw new Error(`unknown window: ${window}`);
   if (!Number.isInteger(pages) || pages < 1 || pages > 3) throw new Error(`pages out of range: ${pages}`);
+  if (area) return { query: `وظائف في ${AREA_QUERY_AR[cityId as SanadSearchAreaId]}`, country: 'eg', date_posted: window as SanadSearchWindow, num_pages: pages };
   const role = SANAD_ROLES[roleId as SanadRoleId];
   return {
     query: role.queryAr ? `وظائف ${role.queryAr} في ${CITY_QUERY_AR[cityId as SanadSearchCityId]}` : `${role.queryEn} jobs in ${CITY_QUERY[cityId as SanadSearchCityId]}`,
@@ -704,10 +724,12 @@ export const JSEARCH_SEED_ROLE_IDS = [
   'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial',
 ] as const satisfies readonly SanadRoleId[];
 
-/** Phase B dry-run seed (review V5, extended in Phase M): fifteen roles × 2 metros. */
-export const PHASE_B_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[] = JSEARCH_SEED_ROLE_IDS.flatMap(
-  (roleId) => SANAD_SEARCH_CITY_IDS.map((cityId) => ({ roleId, cityId })),
-);
+/** Phase B seed (review V5, extended in Phase M): fifteen roles in Cairo, and the most asked for in Alexandria. The other eleven Alexandria searches
+ * paid for the towns (#159): the run used to stop halfway down the list, and Wuzzuf and Bayt cover these roles for the whole country. */
+export const PHASE_B_SEED: readonly { roleId: SanadRoleId; cityId: SanadSearchCityId }[] = [
+  ...JSEARCH_SEED_ROLE_IDS.map(roleId => ({ roleId, cityId: 'greater_cairo' as const })),
+  ...(['acc_general', 'eng_civil', 'eng_mechanical', 'eng_electrical'] as const).map(roleId => ({ roleId, cityId: 'alexandria' as const })),
+];
 
 /** #146: the worker fields' own daily searches, in a run of their own (the core run has no time left for them). One Arabic search returns ten posts;
  * Alexandria only for the fields most asked for. 19 a day next to the core 30 stays inside the providers' monthly quota. */

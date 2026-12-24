@@ -13,7 +13,8 @@ import { readSanadHolidays } from '../alloc/config';
 import { matchJob, rankJobsForProfile } from '../match/rank';
 import { matchJobFromVacancy } from '../match/job';
 import { evaluateRequirements, isJuniorTitle } from '../match/requirements';
-import { GOVERNORATE_LABEL_AR, matchReasonsAr, METRO_LABEL_AR, ROLE_LABEL_AR } from '../match/reasons';
+import { matchReasonsAr, placeLabelAr, ROLE_LABEL_AR } from '../match/reasons';
+import type { Governorate } from '../jobs/places';
 import type { MatchResult, SanadMatchJob, SanadMatchProfile } from '../match/types';
 import { sanadLog } from '../redact';
 import { containsContact, previewDisplayText, PREVIEW_DISPLAY_LIMITS as displayLimits } from './scrub';
@@ -53,14 +54,13 @@ async function allowSynthetic(db: Firestore, convId?: string): Promise<boolean> 
   return conversation?.transport === 'sim' && conversation.state?.synthetic === true;
 }
 
-function listing(job: SanadMatchJob, employer: string | null): JobSuggestion {
+function listing(job: SanadMatchJob, employer: string | null, own?: Governorate | null): JobSuggestion {
   const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
   return {
     titleAr: previewDisplayText(displayJobTitle(job.title), displayLimits.title) || roleLabel,
     ...(job.roleId === null ? {} : { roleAr: roleLabel }),
     employerAr: job.employer.confidential || employer === null ? null : previewDisplayText(employer, displayLimits.employer) || null,
-    placeAr: (job.place.governorate === null ? null : GOVERNORATE_LABEL_AR[job.place.governorate])
-      ?? (job.place.metro === null ? null : METRO_LABEL_AR[job.place.metro]),
+    placeAr: placeLabelAr(job.place, own),
   };
 }
 
@@ -90,10 +90,23 @@ export function postDetails(text: string | null): string | null {
 /** Fields whose roles are close enough to stand in for each other. An engineer's or a developer's are not, and HR is not office work. */
 const KINDRED_ROLES: ReadonlySet<string> = new Set(['accounting', 'sales', 'customer_service', 'supply_chain', 'security', 'services']);
 
+/** The funnel reads the same pool many times an hour; three minutes of age change nothing (each job shown is checked again from the database). */
+const POOL_TTL_MS = 180_000;
+const pools = new Map<boolean, { db: Firestore; atMs: number; pool: ReturnType<typeof loadRecentMatchJobs> }>();
+function funnelPool(db: Firestore, nowMs: number, includeSynthetic: boolean): ReturnType<typeof loadRecentMatchJobs> {
+  if (process.env.FIRESTORE_EMULATOR_HOST) return loadRecentMatchJobs(db, nowMs, { includeSynthetic });
+  const kept = pools.get(includeSynthetic);
+  if (kept?.db === db && nowMs >= kept.atMs && nowMs - kept.atMs < POOL_TTL_MS) return kept.pool;
+  const pool = loadRecentMatchJobs(db, nowMs, { includeSynthetic });
+  pools.set(includeSynthetic, { db, atMs: nowMs, pool });
+  pool.catch(() => pools.delete(includeSynthetic));
+  return pool;
+}
+
 /** A local directory lookup, separate from the one-per-number CV preview and its contact. */
 export async function suggestJobs(db: Firestore, convId: string, nowMs: number, query: JobSearch, who?: SanadMatchProfile | null): Promise<JobSuggestion[]> {
   const includeSynthetic = await allowSynthetic(db, convId);
-  const [{ jobs }, holidays, policy] = await Promise.all([loadRecentMatchJobs(db, nowMs, { includeSynthetic }), readSanadHolidays(db), who ? loadMatchPolicy(db) : null]);
+  const [{ jobs }, holidays, policy] = await Promise.all([funnelPool(db, nowMs, includeSynthetic), readSanadHolidays(db), who ? loadMatchPolicy(db) : null]);
   // After the card a search knows the person: what the free matches leave out (a junior post for 15 years of work, the other gender,
   // residents of another city) must not come back when they ask again.
   const checked = new Map<string, boolean>(); // up to three searches read the same pool
@@ -114,7 +127,7 @@ export async function suggestJobs(db: Firestore, convId: string, nowMs: number, 
     const results = await Promise.all(top.map(async job => {
       const proof = await previewEvidence(db, job.vacancyId, includeSynthetic);
       if (!proof) return null;
-      const item = listing(job, proof.employer);
+      const item = listing(job, proof.employer, wanted.place.governorate);
       return containsContact(JSON.stringify(item)) ? null : item;
     }));
     return results.filter(item => item !== null).slice(0, FUNNEL_LIMITS.previewItems);
@@ -137,8 +150,8 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
   // like every other path — not the built-in list that matchJob falls back to when none are passed.
   const holidays = await readSanadHolidays(db);
   let jobs: SanadMatchJob[] = [];
-  const rank = async () => {
-    jobs = (await loadRecentMatchJobs(db, nowMs, { includeSynthetic })).jobs.filter(job => !avoidsJob(deps.avoid, job));
+  const rank = async (load = funnelPool(db, nowMs, includeSynthetic)) => {
+    jobs = (await load).jobs.filter(job => !avoidsJob(deps.avoid, job));
     return rankJobsForProfile(profile, jobs, { nowMs, policy, holidays, mode: 'preview' });
   };
   let ranked = await rank();
@@ -155,7 +168,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
       });
       searchedPairs = summary.fetched;
       cacheOnly = ['budget', 'provider_quota', 'provider_quota_unknown', 'quota_or_auth'].some((s) => s === summary.stoppedBy);
-      if (summary.fetched > 0) ranked = await rank();
+      if (summary.fetched > 0) ranked = await rank(loadRecentMatchJobs(db, nowMs, { includeSynthetic }));
     } catch {
       cacheOnly = true;
       sanadLog.warn('preview', 'Preview search failed; using cached matches');
@@ -208,7 +221,7 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     const roleLabel = job.roleId === null ? 'وظيفة' : ROLE_LABEL_AR[job.roleId];
     const item: PreviewItem = {
       rank: index + 1, vacancyId: result.vacancyId,
-      ...listing(job, proof.employer),
+      ...listing(job, proof.employer, profile.city.governorate),
       ...(isRemoteTitle(job.title) ? { remote: true as const } : {}),
       fresh: result.freshness.fresh, channel: job.eligibleEmail ? 'email' : 'kit',
       ...(asksEnglish(result) ? { asksEnglish: true as const } : {}),
@@ -261,7 +274,8 @@ async function previewEvidence(db: Firestore, vacancyId: string, includeSyntheti
     if (hasCorrelatedSafetyConflict(p, safety)) { conflicted = true; continue; }
     safe = true;
     // A confidential employer may be named in its own text.
-    if (text === null && p.confidential !== true && typeof p.description === 'string' && p.description.trim()) text = p.description;
+    // An ad that names nobody hides nothing: its text answers «المرتب كام؟» like any other.
+    if (text === null && (p.confidential !== true || !p.employerName) && typeof p.description === 'string' && p.description.trim()) text = p.description;
     if (employer === null && p.confidential !== true && typeof p.employerName === 'string' && p.employerName.trim()) {
       employer = p.employerName;
     }

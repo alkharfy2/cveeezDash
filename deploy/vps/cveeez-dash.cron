@@ -105,7 +105,10 @@ RUN=/opt/cveeez-dash/cron.sh
 # from 08:45 Cairo = 06:50 UTC in winter but 05:50 UTC in summer (this cron has no time zone). Every
 # collector therefore starts by 05:00 UTC and ends by ~05:10 UTC, so its vacancies are allocated the same
 # morning in both seasons (until Dec 17, 2026 only JSearch made it; Apify, Tanqeeb and OCR waited a day).
-# Phase B (PLAN.md v1.4 B3): JSearch + public Telegram, 04:00 UTC (06:00/07:00 Cairo), Sun–Thu. Inert unless
+# #159: every public Telegram channel, in a run of its own (<= 240 s), every day and again in the afternoon:
+# reading them is free, and the people who write to Sanad on a Friday want Friday's jobs.
+50 3,14 * * *  root $RUN /api/cron/sanad-jobs-refresh?wave=telegram
+# Phase B (PLAN.md v1.4 B3): JSearch, 04:00 UTC (06:00/07:00 Cairo), Sun–Thu. Inert unless
 # SANAD_ENABLED=true AND SANAD_JOBS_COLLECT=true AND JSEARCH_API_KEY are in /opt/cveeez-dash/.env; the route
 # also skips Fri/Sat and holidays. Sends nothing.
 0 4 * * 0-4   root $RUN /api/cron/sanad-jobs-refresh
@@ -115,6 +118,8 @@ RUN=/opt/cveeez-dash/cron.sh
 20 4 * * 0-4  root $RUN /api/cron/sanad-telegram-ocr
 # #146: the worker fields (guards, drivers, kitchens, cleaning, factory and trades), JSearch in Arabic; run <= 240 s.
 30 4 * * 0-4  root $RUN /api/cron/sanad-jobs-refresh?wave=workers
+# #159: any job, town by town (28 towns, half of them a day), JSearch in Arabic; run <= 240 s.
+40 4 * * 0-4  root $RUN /api/cron/sanad-jobs-refresh?wave=areas
 # One retry of today's Wuzzuf queries that failed or never started (Wuzzuf down, deadline) and of a failed
 # Bayt run; skips itself when nothing failed or the money cap stopped the first run.
 0 5 * * 0-4   root $RUN /api/cron/sanad-apify-refresh?retry=1

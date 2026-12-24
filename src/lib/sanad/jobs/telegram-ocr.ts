@@ -9,8 +9,8 @@ import { fetchTelegramChannel, isAllowedTelegramPhotoUrl, telegramMessageToPosti
 import { callStructured, claudeFirst, providerRefusal, type SanadEnv, type SanadLlmProvider, type SanadStructuredRequest } from '../llm/types';
 import { getSanadLlmProviders } from '../llm/providers';
 import { findTariff, llmReserveMicroUsd } from '../budget/tariffs';
-import { keepTelegramMessage, mxForPostings, storeAll } from './collect';
-import { normalizePosting, type MxVerdict } from './normalize';
+import { keepTelegramMessage, mxForPostings, storeAll, telegramPosting } from './collect';
+import type { MxVerdict } from './normalize';
 import { COL, postingDocId } from './store';
 import { MAX_POST_CHARS } from './parse';
 import type { MxDeps } from './verify';
@@ -133,7 +133,7 @@ export async function collectTelegramOcr(deps: TelegramOcrDeps): Promise<Telegra
   const holidays = deps.holidays ?? await readSanadHolidays(deps.db);
   const channels = (await readTelegramConfig(deps.db)).channels.filter(c => c.enabled);
   s.channels = channels.length;
-  const candidates = new Map<string, TelegramPhotoMessage & { kind: (typeof channels)[number]['kind'] }>();
+  const candidates = new Map<string, TelegramPhotoMessage & Pick<(typeof channels)[number], 'kind' | 'home'>>();
   for (const channel of channels) {
     if (!await ready()) break;
     const res = await fetchTelegramChannel(channel.name, { nowMs: deps.nowMs, maxPages: 2, sleep: deps.sleep,
@@ -144,7 +144,7 @@ export async function collectTelegramOcr(deps: TelegramOcrDeps): Promise<Telegra
       } });
     if (!res.ok && !out.stoppedBy) s.errors++;
     if (res.stoppedBy) out.stoppedBy = 'deadline';
-    for (const m of res.photoMessages ?? []) candidates.set(`${m.channel}/${m.messageId}`, { ...m, kind: channel.kind });
+    for (const m of res.photoMessages ?? []) candidates.set(`${m.channel}/${m.messageId}`, { ...m, kind: channel.kind, home: channel.home });
   }
   s.candidates = candidates.size;
   // Review round 2, S2#19: a completed «not a job» verdict is remembered per channel, bound to the image revision
@@ -198,7 +198,7 @@ export async function collectTelegramOcr(deps: TelegramOcrDeps): Promise<Telegra
     if (!keepTelegramMessage(text, m.kind)) { markNegative(m); continue; }
     const raw = telegramMessageToPosting({ channel: m.channel, id: m.messageId, postedAtMs: m.postedAtMs, text }, deps.nowMs);
     raw.flags = ['ocr_text'];
-    const normalized = normalizePosting(raw);
+    const normalized = telegramPosting(raw, m.home);
     if (text.length > MAX_POST_CHARS) normalized.flags.push('truncated');
     if (!await ready()) break;
     const mx = await mxForPostings([raw], mxCache, deps.mx, { deadlineMs, clock });
