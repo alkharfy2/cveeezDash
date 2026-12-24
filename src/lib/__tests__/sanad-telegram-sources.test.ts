@@ -76,6 +76,9 @@ async function main() {
 
   assert(keepTelegramMessage('مطلوب محاسب', 'general'));
   assert(!keepTelegramMessage('مطلوب صيدلي', 'general'));
+  assert(keepTelegramMessage('📡 Field Engineer | Demo Telecom\nExperience: 3-5 years', 'engineering'));
+  assert(!keepTelegramMessage('الفرق بين الـ Tilt الميكانيكي والكهربائي\n' + 'لو بصيت على البرج هتلاقي منافذ أكتر\n'.repeat(8), 'engineering'), 'an article');
+  assert(!keepTelegramMessage('📢 متاح للعمل بالموتوسيكل الخاص\nفي توصيل الطلبات 01012345678', 'general'), 'somebody looking for work');
   assert(keepTelegramMessage('مطلوب كاشير', 'general'), '#146'); assert(!keepTelegramMessage('كاشير', 'general'), 'no vacancy cue');
   assert(keepTelegramMessage('مطلوب مبيعات وكول سنتر', 'general'), 'sales and call center are served since Dec 17');
   assert(!keepTelegramMessage('مطلوب مدرسين وممرضات', 'general'));
