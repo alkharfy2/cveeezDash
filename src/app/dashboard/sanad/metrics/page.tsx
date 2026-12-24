@@ -19,7 +19,7 @@ const taskLabels: Record<string, string> = { 'sanad.sales-answer': 'الرد ع�
   'sanad-telegram-ocr': 'قراية صور تليجرام', 'sanad.cv-model': 'تفصيل الـCV على الوظيفة', 'sanad.cv-translate': 'ترجمة الـCV', 'sanad.cv-translate-repair': 'تصحيح الترجمة', 'sanad.cv-translation-fidelity': 'مراجعة الترجمة',
   'sanad.master-extract': 'قراية الـCV الأساسي', 'sanad.master-correct': 'تعديلات الـCV الأساسي', 'sanad.master-polish': 'صياغة الـCV الأساسي', 'sanad.master-polish-repair': 'تصحيح الصياغة', 'sanad.voice': 'الرسايل الصوتية' };
 const rejectionLabels: Record<string, string> = { invalid_output: 'رد مش مفهوم من الموديل', form: 'صياغة مكسورة أو طويلة', contact: 'رقم أو إيميل أو لينك', number: 'رقم مش من عندنا', site_or_secret: 'موقع أو بيانات سرية',
-  competitor: 'ترشيح منافس', payment_method: 'طريقة دفع', money_back: 'وعد برجوع الفلوس', not_ours: 'خصم أو استعجال أو ادعاء', price: 'سعر غلط', after_work: 'دفع بعد الشغل', privacy: 'وعد خصوصية غلط',
+  field_closed: 'قال إن مجال مفتوح مش متاح', competitor: 'ترشيح منافس', payment_method: 'طريقة دفع', money_back: 'وعد برجوع الفلوس', not_ours: 'خصم أو استعجال أو ادعاء', price: 'سعر غلط', after_work: 'دفع بعد الشغل', privacy: 'وعد خصوصية غلط',
   staff_only: 'كلام الفريق بس يقوله', promise: 'وعد بوظيفة أو مرتب', free: 'مجاني وهو مش مجاني', jobs_a_day: 'عدد وظايف غلط' };
 const providerLabels: Record<string, string> = { anthropic: 'Claude', 'gemini-paid': 'Gemini' };
 function PartialNote({ truncated }: { truncated: boolean }) {

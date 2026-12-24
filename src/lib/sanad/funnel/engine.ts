@@ -374,6 +374,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     event('ai_answered', { kind: answer.kind, ...trace });
     // Before the offer there is nothing to buy or to thank for yet: those keep the stage's own next question.
     if (step !== 'offer' && !['answer', 'goodbye'].includes(answer.kind)) return false;
+    // They said no after choosing: their reason is not followed by «ابعت الإيصال».
+    const refused = s.awaiting === 'reason' && !!s.payment?.awaitingReceipt;
     s.unknownCount = 0; s.awaiting = null;
     if (answer.kind === 'subscribe') await startNow(text);
     else if (answer.kind === 'staff') await handoff(s.payment?.awaitingReceipt ? 'payment' : 'unclassified');
@@ -383,13 +385,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // «وصلني ✅» after the payment details reads as «the money arrived».
     else if (answer.kind === 'noted' && s.payment?.awaitingReceipt) { remember(text, payNext(), true); reply(payNext()); }
     else if (answer.kind === 'noted') {
-      const invited = !s.salesTalk?.at(-1)?.invited;
+      const invited = !refused && !s.salesTalk?.at(-1)?.invited;
       remember(text, copy.PAYWALL_NOTED, invited); reply(invited ? copy.PAYWALL_NOTED + '\n' + await nextStep() : copy.PAYWALL_NOTED);
     }
     else {
       // How to start is said where it is the natural next step, and never under two answers in a row (the same line under every answer
       // read like a machine that does not listen). A question of their own leaves room for the reply.
-      const invited = step === 'offer' && answer.invite !== false && !s.salesTalk?.at(-1)?.invited && !/[?؟][^\p{L}\p{N}]*$/u.test(answer.text);
+      const invited = step === 'offer' && !refused && answer.invite !== false && !s.salesTalk?.at(-1)?.invited && !/[?؟][^\p{L}\p{N}]*$/u.test(answer.text);
       remember(text, answer.text, invited, answer.invite === false);
       reply(step !== 'offer' ? answer.text + '\n\n' + stagePrompt() : invited ? answer.text + '\n' + await nextStep() : answer.text);
     }
@@ -1647,6 +1649,8 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         s.profile = { ...s.profile, track: input.field!.track, roleIds }; s.offerSearch = { ...s.offerSearch, field: input.field };
         if (s.payment && !s.payment.method && !s.payment.screenshotAsked && !offer) { s.payment = null; s.planAsked = false; s.awaiting = null; }
       }
+      // Still searching: their answer may name the city only.
+      else if (input.field && !s.profile && s.stage === 'job_search') s.jobSearch = { ...s.jobSearch, field: input.field };
       if (offer?.method) showMethods({ ...offer, text: input.text }); else reply(input.text);
       event('offer_reminded'); return finish();
     }
@@ -2064,6 +2068,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       const where = place ?? s.offerSearch?.place ?? s.jobSearch?.place ?? (remoteOnly ? { governorate: null, metro: null } : field || ruledOut(text, s.profile.roleIds) ? own : null);
       // «الوظايف دي بعيدة عن بني سويف» names the city they already gave: a complaint, not a new search.
       const here = !!place && place.governorate === s.profile.governorate;
+      // «مصانع» from somebody whose city we never learned went to the model, and it said the field is not open (2026-12-24).
+      if (!where && named) {
+        s.offerSearch = { ...s.offerSearch, field: named }; s.awaiting = null;
+        remember(text, copy.ASK_JOB_PLACE, true); return say(copy.ASK_JOB_PLACE);
+      }
       const sameSearch = !out && !remoteOnly && ((here || !place) && grammar.jobsComplaint(text) || here && !named && grammar.routingIntent(text) !== 'job');
       if (where && !sameSearch) {
         s.awaiting = null; s.offerSearch = { ...(field ? { field } : {}), ...(place ?? s.offerSearch?.place ? { place: place ?? s.offerSearch?.place } : {}) };

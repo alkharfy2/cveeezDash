@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { buildFreePreview, suggestJobs } from '../sanad/funnel/preview';
+import { buildFreePreview, shownJobs, suggestJobs } from '../sanad/funnel/preview';
 import { jobTextHash, SANAD_JOB_BRIEFS_COLLECTION } from '../sanad/cv/job-brief';
 import { previewMessageAr } from '../sanad/funnel/copy';
 import { containsContact } from '../sanad/funnel/scrub';
@@ -116,6 +116,12 @@ async function main() {
     assert.deepEqual(first.items.map((i) => i.rank), [1, 2, 3]);
     assert.equal(first.items.filter((i) => i.contact).length, 1);
     assert.equal(first.items[0].contact, null, 'higher-ranked email loses to a site');
+    // An answer about these jobs may use the post's own words, never a way to apply; no post, no details.
+    await db.doc(`${COL.postings}/posting_0`).update({ description: 'المرتب 8000 جنيه، من 9 لـ5. ابعت على hr@synthetic.test أو 01012345678 ' + 'تفاصيل '.repeat(400) });
+    const said = await shownJobs(db, 'conv', ['vacancy_0', 'vacancy_1', 'gone']); assert.equal(said.length, 2);
+    assert.doesNotMatch((await shownJobs(db, 'conv', ['vacancy_2']))[0], /the post says/u, 'a confidential employer may be named in the text');
+    assert.match(said[0], / — the post says: .*8000 جنيه، من 9/u); assert.ok(said.every(line => !containsContact(line)), said.join('\n')); assert.ok(said[0].length < 900, String(said[0].length));
+    await db.doc(`${COL.postings}/posting_0`).update({ description: 'must never be projected: extra@synthetic.test 01012345678' });
     assert.deepEqual(first.items[1].contact, { kind: 'url', value: 'https://careers.synthetic.test/apply' });
     assert.equal(first.items[0].titleAr, 'مطلوب محاسب تكاليف');
     assert.equal(first.items[0].employerAr, 'شركة تجريبية');

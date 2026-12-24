@@ -102,6 +102,20 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   for (const wrong of ['بصراحة موقع وظف أحسن من سند ليك، جرّبه الأول.', 'أحسن موقع توظيف هو Wuzzuf، ابدأ بيه وهتلاقي إعلانات كتير.', 'جرّب لينكد إن، فيه إعلانات كتير.', 'ادخل على فرصنا وشوف الإعلانات.',
     'ممكن تعمل الـCV على Canva بنفسك.', 'فيه مواقع تانية أحسن ليك في الأول.', 'فيه خدمات تانية أرخص بكتير.', 'بصراحة المكتب اللي جنبك أحسن من عندنا.'])
     assert.deepEqual(reviewAnswer(wrong, best), { rejected: 'competitor' }, wrong);
+  {
+    // 2026-12-24: a customer who had just chosen to pay wrote «مصانع» and heard that the field is not open. It is searched every day.
+    const factory = { ...input, question: 'عايز اشتغل في مصانع', customer: ['المجال: فنيين وعمال', 'المدينة: الشرقية'] };
+    for (const wrong of ['مجال المصانع لسه مش متاح عندنا.', 'للأسف مجالك لسه مش متاح عند سند.', 'الدبلومات مش مجال متاح عند سند دلوقتي.', 'سند مش بيغطي المصانع دلوقتي.', 'سند مبيدورش في مجال المصانع.']) assert.deepEqual(reviewAnswer(wrong, factory), { rejected: 'field_closed' }, wrong);
+    for (const honest of ['مفيش وظايف مصانع قريبة منك دلوقتي، وأغلبها في القاهرة.', 'المرتب مش موجود في الإعلان.', 'وظايف المصانع من غير خبرة مش متوفرة كتير.', 'رقم الشركة مش متاح عندي.', 'الشغل من البيت مش متاح في مجالك.']) assert.ok(!('rejected' in reviewAnswer(honest, factory)), honest);
+    assert.ok(!('rejected' in reviewAnswer('مجال التمريض مش متاح عند سند دلوقتي.', { ...factory, question: 'انا ممرضة' })), 'a field that really is closed is said plainly');
+  }
+  {
+    // The post itself names the pay and the hours: said as the post says it, and never as our price.
+    const posted = { ...input, question: 'المرتب كام وكام ساعة؟', jobs: ['Customer Service Agent — in Arabic: خدمة عملاء — شركة النيل — الجيزة — the post says: Salary 8,000 EGP, 9 hours a day'] };
+    for (const honest of ['المرتب المكتوب في الإعلان 8000 جنيه، والشغل 9 ساعات.', 'مكتوب في الإعلان إن المرتب 8,000 جنيه.']) assert.ok(!('rejected' in reviewAnswer(honest, posted)), honest);
+    for (const wrong of ['الاشتراك بـ8000 جنيه.', 'المرتب في الإعلان 9500 جنيه.', 'المرتب 8000 والاشتراك 8000 جنيه.']) assert.ok('rejected' in reviewAnswer(wrong, posted), wrong);
+    assert.ok('rejected' in reviewAnswer('المرتب المكتوب في الإعلان 8000 جنيه.', input), 'no post says it');
+  }
   for (const wrong of ['وظف أحسن ليك في الأول.', 'جرّب وظف الأول وبعدين قرر.', 'سند أحسن من وظف في كل حاجة.', 'Wuzzuf أفضل موقع في مصر.']) assert.deepEqual(reviewAnswer(wrong, asked), { rejected: 'competitor' }, wrong);
   for (const honest of ['أقدر أتكلم عن سند بس: بيدوّرلك كل يوم عمل في أكتر من موقع وقناة توظيف.', 'على وظف بتدوّر بنفسك مجانًا، وسند بيدوّر بدالك كل يوم عمل.', 'مش هقدر أقولك وظف أحسن ولا لأ، أنا أعرف سند بس.'])
     assert.equal(safeAnswer(honest, asked), honest, honest);

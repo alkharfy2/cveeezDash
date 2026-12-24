@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { normalizeDigits } from '@/lib/funnel/arabic';
 import { callStructured, type SanadEnv, type SanadLlmProvider } from '../llm/types';
+import { outsideCurrentFields, searchChoices } from './job-search';
 import { containsContact } from './scrub';
 
 export const SALES_ANSWER_PROMPT_VERSION = 'sales-answer-v3';
@@ -17,7 +18,7 @@ const MAX_ANSWER_CHARS = 480;
 export type SalesAnswerKind = 'answer' | 'noted' | 'goodbye' | 'subscribe' | 'staff' | 'discount' | 'refund' | 'down' | 'rejected';
 /** Why the guard dropped a wording: a code for the trace, never the wording itself. */
 export type AnswerRejection = 'invalid_output' | 'form' | 'contact' | 'number' | 'site_or_secret' | 'competitor' | 'payment_method' | 'money_back' | 'not_ours'
-  | 'price' | 'after_work' | 'privacy' | 'staff_only' | 'promise' | 'free' | 'jobs_a_day';
+  | 'price' | 'after_work' | 'privacy' | 'staff_only' | 'promise' | 'free' | 'jobs_a_day' | 'field_closed';
 /** `invite` = after this answer the next natural step is to choose a duration; the code adds the line. `by` = the provider that worded it. */
 export interface SalesAnswer { kind: SalesAnswerKind; text: string; invite?: boolean; reason?: AnswerRejection; by?: string }
 export interface SalesQuestion {
@@ -235,6 +236,13 @@ function misprices(sentence: string, facts: readonly string[]): boolean {
   return has(week) && new RegExp(String.raw` (?:ل?كل ${WEEK}|${MONTH}|${OTHER}) `, 'u').test(rest) || has(month) && new RegExp(String.raw` (?:${WEEK}|${OTHER}) `, 'u').test(rest);
 }
 
+/** «المرتب مكتوب في الإعلان 8000 جنيه»: a sum the post itself names, in a sentence about pay, is no price of ours. The owner's prices stay checked. */
+function withoutPostedPay(sentence: string, { jobs, facts }: Pick<SalesQuestion, 'jobs' | 'facts'>): string {
+  if (!/(?:مرتب|راتب|اساسي|عموله|الاعلان)/u.test(sentence) || /اشتراك|سند|تجربه|تدفع/u.test(sentence)) return sentence;
+  const ours = new Set(numbers(facts.join(' '))), posted = new Set(numbers(jobs.join(' ').replace(/(?<=\d)[,،٬](?=\d{3})/gu, '')));
+  return sentence.replace(/(?<=\d)[,،٬](?=\d{3})/gu, '').replace(/\S{0,3}?(\d{3,})(?: ?جنيه)?/gu, (all, sum: string) => posted.has(sum) && !ours.has(sum) ? 'المبلغ' : all);
+}
+
 /** Other job sites and CV tools: the sure spellings, then the Arabic name that is also a plain word («وظف», «فرصنا», «بيت»), which counts only beside «موقع» or «جرّب»
  * unless the customer used it. */
 const OTHER_SITES: readonly { said: RegExp; named: RegExp }[] = ([['wuzzuf|wazzaf', 'وظف'], ['forasna', 'فرصنا'], ['bayt', 'بيت'], ['tanqeeb', 'تنقيب'], ['akhtaboot', 'اخطبوط'], ['shaghalni', 'شغلني'],
@@ -257,6 +265,17 @@ function recommendsOthers(sentence: string, allowed: string): boolean {
     && (BEST.test(token) && (elsewhere || THAN_US.test(tokens.slice(at + 1).join(' '))) || elsewhere && ADVICE.test(token))));
 }
 
+const NOT_OPEN = /(?:^| )(?:مش|غير|ليس|ليست) (?:متاح|متوفر|موجود|مفتوح|شغال|مجال)\S*|(?:^| )(?:مش|ما) ?\S*(?:غطي|دور|شمل)\S*|(?:^| )م\S{0,2}(?:غطي|دور|شمل)\S*ش(?= |$)/u;
+const FEW_NEAR_OR_HOME = /كتير|كثير|قريب|محافظ|مدين|منطق|البيت|بعد|اونلاين|ريموت/u, SCHOOLING = /(?:^| )\S{0,3}(?:دبلوم|مؤهل|ثانوي|اعدادي|معهد|جامع|خريج)\S*/u;
+/** «مجالك لسه مش متاح» to a customer whose field is searched every day, and who had just chosen to pay (2026-12-24, the first answer Claude gave a real
+ * customer). A field is closed only when what they asked about is outside Sanad; schooling is never a field. Few jobs, or none near them, stays sayable. */
+function closesOpenField(sentence: string, input: Pick<SalesQuestion, 'customer' | 'question'>): boolean {
+  if (!NOT_OPEN.test(sentence) || FEW_NEAR_OR_HOME.test(sentence)) return false;
+  if (outsideCurrentFields(input.question) || outsideCurrentFields(sentence)) return false;
+  const { field, place } = searchChoices(sentence);
+  return !place && (!!field || SCHOOLING.test(sentence) || /(?:^| )\S{0,3}مجال(?:ك|كم)?(?= |$)/u.test(sentence) && (!!searchChoices(input.question).field || input.customer.some(line => line.startsWith('المجال:'))));
+}
+
 const AFRAID = /نصب|نصاب|حرامي|ضمن|ضمان|حقي|مطمن|اطمن|اثق|ثقه|خايف|قلق|وهمي/u;
 const OPENER = /^\s*(?:و?ده )?حقك(?: (?:طبع[اًـ]*|تمام[اًـ]*|علينا|أكيد|اكيد))*\s*[،,.!]+\s*/u;
 /** The wording as it may be sent, or why not: it left the supplied facts, promised something, named a contact or a competitor, or is not Arabic. */
@@ -272,8 +291,10 @@ export function reviewAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' 
   const personal = PERSONAL.test(fold(text));
   // Their own age or years («بعد 21 سنة») may be repeated; a sum they offer may not.
   const years = [...normalizeDigits(input.question).matchAll(/(?<!\d)(\d{1,2}) ?(?:سن|عام|شهر|شهور)|(?:سني|عمري|عندي) (\d{1,2})(?!\d)/gu)].map(([, a, b]) => a ?? b);
-  const known = new Set([...numbers([...input.facts, ...input.customer, ...input.jobs].join(' ')), ...years]);
-  if (numbers(checked).some(n => !known.has(n))) return rejected('number');
+  // «8,000» in a post and «8000» in the answer are one number.
+  const joined = (value: string) => normalizeDigits(value).replace(/(?<=\d)[,،٬](?=\d{3})/gu, '');
+  const known = new Set([...numbers(joined([...input.facts, ...input.customer, ...input.jobs].join(' '))), ...years]);
+  if (numbers(joined(checked)).some(n => !known.has(n))) return rejected('number');
   const jobs = fold(input.jobs.join(' ')).toLowerCase(), nameable = fold([input.question, ...input.facts, ...input.jobs].join(' ')).toLowerCase();
   // The owner may set another length for the extension; then only the code's own text names it.
   const weekExtra = input.facts.some(fact => /مد\S* (?:\S+ )?اسبوع/u.test(fold(fact)));
@@ -281,13 +302,14 @@ export function reviewAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' 
   if (SECRET.test(fold(checked)) || (fold(checked).match(DOMAIN) ?? []).some(name => !jobs.includes(name.toLowerCase()))) return rejected('site_or_secret');
   for (const sentence of fold(checked).split(/[.!؟?\n]/u)) {
     if (recommendsOthers(sentence, nameable)) return rejected('competitor');
+    if (sentence.split(/[،,؛;:]/u).some(clause => closesOpenField(clause, input))) return rejected('field_closed');
     // The payment method is the code's own message; an employer called «فودافون» is only a name.
     if ((sentence.match(WALLET) ?? []).some(name => PAYING.test(sentence) || !jobs.includes(name.toLowerCase()))) return rejected('payment_method');
     // The comma stays a word of its own: it ends a thought, and «هتاخد المبلغ، متقلقش» still says the money comes back.
     const few = threshold(sentence, input.facts), spoken = sentence.replace(/[«»"“”()]/gu, ' ').replace(/[،,؛;:]/gu, ' ، ').replace(/\s+/gu, ' ').trim();
     if (MONEY_BACK.test(spoken.replace(THEIR_CALL, ' '))) return rejected('money_back');
     if (NOT_OURS.test(spoken)) return rejected('not_ours');
-    if (misprices(sentence, input.facts) || few === 'wrong') return rejected('price');
+    if (misprices(withoutPostedPay(sentence, input), input.facts) || few === 'wrong') return rejected('price');
     if (ONLY_AFTER_WORK.test(spoken)) return rejected('after_work');
     if (personal && (NOT_SHARED.test(spoken) || AT_ONCE.test(spoken))) return rejected('privacy');
     if (sentence.split(/[،,؛;:]| لكن /u).some(claims)) return rejected('staff_only');

@@ -73,9 +73,18 @@ export async function shownJobs(db: Firestore, convId: string, vacancyIds: strin
     if (!vacancy || !proof) return null;
     const item = listing(matchJobFromVacancy(id, vacancy), proof.employer);
     const line = [item.titleAr, item.roleAr && `in Arabic: ${item.roleAr}`, item.employerAr, item.placeAr].filter(Boolean).join(' — ');
-    return containsContact(line) ? null : line;
+    if (containsContact(line)) return null;
+    // «المرتب كام؟», «كام ساعة؟»: the post itself has the answer when anybody has it.
+    const details = postDetails(proof.text);
+    return details ? `${line} — the post says: ${details}` : line;
   }));
   return lines.filter(line => line !== null);
+}
+
+/** The post's own words for an answer about the job, with no way to apply in them. */
+export function postDetails(text: string | null): string | null {
+  const said = text && previewDisplayText(text.replace(/\s+/gu, ' '), FUNNEL_LIMITS.postDetailChars);
+  return said && !containsContact(said) ? said : null;
 }
 
 /** Fields whose roles are close enough to stand in for each other. An engineer's or a developer's are not, and HR is not office work. */
@@ -240,6 +249,7 @@ async function previewEvidence(db: Firestore, vacancyId: string, includeSyntheti
   let employer: string | null = null;
   let url: string | null = null;
   let email: string | null = null;
+  let text: string | null = null;
   const safety = [...Object.values(members), ...postings.flatMap(s => s.exists ? [s.data()!] : []), ...briefEvidence];
   let safe = false;
   let conflicted = false;
@@ -250,6 +260,8 @@ async function previewEvidence(db: Firestore, vacancyId: string, includeSyntheti
     if (hasForeignWorkplace(p.title, p.description)) return null;
     if (hasCorrelatedSafetyConflict(p, safety)) { conflicted = true; continue; }
     safe = true;
+    // A confidential employer may be named in its own text.
+    if (text === null && p.confidential !== true && typeof p.description === 'string' && p.description.trim()) text = p.description;
     if (employer === null && p.confidential !== true && typeof p.employerName === 'string' && p.employerName.trim()) {
       employer = p.employerName;
     }
@@ -258,5 +270,5 @@ async function previewEvidence(db: Firestore, vacancyId: string, includeSyntheti
       && typeof p.applyEmail === 'string' && p.applyEmail.trim()) email = p.applyEmail;
   }
   // Missing proof withholds contact and employer; only correlated conflicts hide the vacancy.
-  return conflicted && !safe ? null : { employer, url, email };
+  return conflicted && !safe ? null : { employer, url, email, text };
 }
