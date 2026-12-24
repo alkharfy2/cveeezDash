@@ -47,7 +47,7 @@ export interface SanadMatchJob {
   applyEmail?: string | null;
   roleId: SanadRoleId | null;
   track: SanadTrack | null;
-  place: { governorate: Governorate | null; metro: Metro | null; nonEgypt: boolean; conflict: boolean };
+  place: { governorate: Governorate | null; metro: Metro | null; nonEgypt: boolean; conflict: boolean; governorates?: Governorate[] };
   seniority: SanadSeniority;
   earliestMs: number | null;
   /** Earliest stated application deadline of the vacancy's live members (S2#11). */

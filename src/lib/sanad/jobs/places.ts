@@ -28,16 +28,16 @@ const ALX = 'alexandria' as const;
 const GOVERNORATES: [string[], Governorate, Metro | null][] = [
   [['القاهره', 'محافظه القاهره', 'cairo', 'cairo governorate'], 'cairo', GC],
   [['الجيزه', 'جيزه', 'محافظه الجيزه', 'giza'], 'giza', GC],
-  [['القليوبيه', 'qalyubia'], 'qalyubia', null],
+  [['القليوبيه', 'qalyubia', 'qalubia', 'qaliubiya', 'kalyubia'], 'qalyubia', null],
   [['الاسكندريه', 'اسكندريه', 'محافظه الاسكندريه', 'alexandria', 'alex'], 'alexandria', ALX],
-  [['الشرقيه', 'sharqia'], 'sharqia', null],
+  [['الشرقيه', 'sharqia', 'sharkia', 'sharqeya'], 'sharqia', null],
   [['السويس', 'suez'], 'suez', null],
   [['الاسماعيليه', 'ismailia'], 'ismailia', null],
-  [['بورسعيد', 'port said'], 'port_said', null],
-  [['الدقهليه', 'dakahlia'], 'dakahlia', null],
-  [['الغربيه', 'gharbia'], 'gharbia', null],
-  [['المنوفيه', 'monufia'], 'monufia', null],
-  [['البحيره', 'beheira'], 'beheira', null],
+  [['بورسعيد', 'بور سعيد', 'port said', 'portsaid'], 'port_said', null],
+  [['الدقهليه', 'dakahlia', 'dakahleya', 'daqahlia'], 'dakahlia', null],
+  [['الغربيه', 'gharbia', 'gharbeya'], 'gharbia', null],
+  [['المنوفيه', 'monufia', 'menoufia', 'monofia', 'menofia'], 'monufia', null],
+  [['البحيره', 'beheira', 'behira', 'behera'], 'beheira', null],
   [['البحر الاحمر', 'البحرالاحمر', 'red sea'], 'red_sea', null],
   [['جنوب سينا', 'جنوبسينا', 'south sinai'], 'south_sinai', null],
   [['دمياط', 'damietta'], 'damietta', null],
@@ -99,6 +99,37 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
   [['مرسي مطروح', 'marsa matrouh', 'العلمين', 'العلمين الجديده', 'new alamein', 'alamein'], 'matrouh', null],
   [['الخارجه', 'kharga'], 'new_valley', null],
   [['العريش', 'arish', 'el arish'], 'north_sinai', null],
+  // Owner, 2026-12-24 («نركز على المحافظات»): «سمالوط», «مرسى علم» and «ميت غمر» in a post were no place at all, and «منيا القمح» was Minya.
+  // Only names that mean nothing else in a job post: «العدوه», «دهب», «الجماليه», «المنشاه», «الخصوص» and «البساتين» stay out, and are read
+  // from a customer's own words only (funnel/customer-place.ts).
+  [['جسر السويس', 'السيده زينب', 'حدائق القبه', 'منشيه ناصر', 'روض الفرج', 'بولاق ابو العلا', 'عزبه النخل', 'مصر القديمه', 'الوايلي'], 'cairo', GC],
+  [['البدرشين', 'كرداسه', 'اوسيم', 'العياط', 'المنيب', 'الحوامديه', 'ابو النمرس', 'اطفيح', 'صفط اللبن', 'المريوطيه', 'حدائق اكتوبر', 'حدايق اكتوبر',
+    'حدايق الاهرام', 'العجوزه', 'الكيت كات', 'ناهيا', 'ارض اللوا', 'بشتيل'], 'giza', GC],
+  [['مسطرد', 'ابو زعبل'], 'qalyubia', GC],
+  [['شبين القناطر', 'طوخ', 'كفر شكر', 'القناطر الخيريه'], 'qalyubia', null],
+  [['العجمي', 'المندره', 'سيدي بشر', 'العصافره', 'الدخيله', 'المعموره', 'محرم بك', 'كرموز', 'كينج مريوط', 'محطه الرمل', 'كفر عبده'], 'alexandria', ALX],
+  [['ميت غمر', 'السنبلاوين', 'بلقاس', 'دكرنس', 'شربين', 'طلخا', 'منيه النصر', 'نبروه', 'تمي الامديد', 'بني عبيد', 'جمصه', 'ميت سلسيل'], 'dakahlia', null],
+  [['بلبيس', 'فاقوس', 'منيا القمح', 'ابو كبير', 'ههيا', 'ديرب نجم', 'مشتول السوق', 'ابو حماد', 'كفر صقر', 'الصالحيه الجديده'], 'sharqia', null],
+  [['كفر الزيات', 'زفتي', 'السنطه', 'سمنود', 'قطور', 'بسيون', 'mahalla'], 'gharbia', null],
+  [['شبين الكوم', 'منوف', 'اشمون', 'الباجور', 'قويسنا', 'بركه السبع', 'سرس الليان'], 'monufia', null],
+  [['كفر الدوار', 'ايتاي البارود', 'ابو حمص', 'كوم حماده', 'حوش عيسي', 'ادكو', 'الدلنجات', 'شبراخيت', 'وادي النطرون', 'النوباريه', 'ابو المطامير',
+    'damanhour', 'kafr el dawwar'], 'beheira', null],
+  [['سيدي سالم', 'مطوبس', 'الحامول', 'بلطيم', 'قلين'], 'kafr_el_sheikh', null],
+  [['راس البر', 'فارسكور', 'كفر سعد'], 'damietta', null],
+  [['سنورس', 'اطسا', 'طاميه', 'ابشواي'], 'fayoum', null],
+  [['الواسطي', 'الفشن', 'سمسطا', 'اهناسيا'], 'beni_suef', null],
+  [['سمالوط', 'مطاي', 'بني مزار', 'ابو قرقاص', 'دير مواس'], 'minya', null],
+  [['ابنوب', 'ابو تيج', 'القوصيه', 'ساحل سليم', 'الغنايم'], 'assiut', null],
+  [['المراغه', 'البلينا', 'طما', 'ساقلته'], 'sohag', null],
+  [['قوص', 'نقاده', 'دشنا', 'فرشوط', 'ابو تشت'], 'qena', null],
+  [['اسنا', 'ارمنت', 'القرنه'], 'luxor', null],
+  [['ادفو', 'نصر النوبه', 'دراو', 'ابو سمبل', 'توشكي'], 'aswan', null],
+  [['سفاجا', 'راس غارب', 'مرسي علم', 'الجونه', 'سهل حشيش', 'سوما باي', 'مكادي', 'marsa alam', 'el gouna', 'safaga', 'sahl hasheesh', 'soma bay', 'makadi'], 'red_sea', null],
+  [['شرم', 'نويبع', 'طور سينا', 'راس سدر', 'سانت كاترين', 'خليج نعمه', 'مدينه دهب', 'sharm', 'dahab', 'nabq'], 'south_sinai', null],
+  [['التل الكبير', 'القنطره شرق', 'القنطره غرب', 'القصاصين'], 'ismailia', null],
+  [['بورفواد', 'بور فواد'], 'port_said', null],
+  [['شرق العوينات', 'الفرافره'], 'new_valley', null],
+  [['الساحل الشمالي', 'سيوه', 'الضبعه', 'راس الحكمه', 'سيدي براني', 'سيدي حنيش', 'north coast', 'el dabaa'], 'matrouh', null],
 ];
 
 const NON_EGYPT = [
@@ -124,6 +155,8 @@ export interface PlaceResult {
   /** Egyptian AND foreign work places both named, or the posting's workplace contradicts the source (S2#10): never allocated. */
   conflict: boolean;
   matched: string[];
+  /** Two or more governorates the post lists as its workplaces («القاهرة – طنطا – المنصورة»); `governorate` is null then. */
+  governorates?: Governorate[];
 }
 
 // «للقاهرة» = ل + القاهرة with the alef dropped. Restored ONLY for place stems — «للمهندسين» ("for
@@ -134,8 +167,10 @@ const LL_RE = new RegExp(`(^| )(?:و|ف)?لل(?=(?:${LL_PLACE_STEMS})(?: |$))`, 
 function clean(text: string): string {
   const t = normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
   // Attached Arabic prepositions/conjunctions: «بالقاهرة», «والجيزة», «بمدينة نصر» → split them off.
-  return ` ${t.replace(LL_RE, '$1ال').replace(/(^| )(?:و|ب|ل|ف|وب|ول|فب)(?=(?:ال|مدينه )\p{L})/gu, '$1')} `;
+  return ` ${t.replace(LL_RE, '$1ال').replace(/(^| )(?:و|ب|ل|ف|وب|ول|فب)(?=(?:ال|مدينه )\p{L})/gu, '$1').replace(GLUED_IN, '$1')} `;
 }
+/** «بطنطا», «بقنا», «بأسيوط»: a town with no article takes the preposition directly. Only before a known name, so no other word loses its first letter. */
+const GLUED_IN = new RegExp(`(^| )(?:و|ف)?ب(?=(?:${ENTRIES.map(e => e.alias).filter(a => /^\p{Script=Arabic}{3}/u.test(a) && !a.startsWith('ال')).join('|')})(?: |$))`, 'gu');
 
 // Is a foreign country/city named as the WORK PLACE? Judged per clause (reviews G5, P15, Q4):
 //  • a street/square named after a country is an Egyptian address: «شارع العراق», "Lebanon Square";
@@ -219,11 +254,65 @@ export function resolvePlace(text: string | null | undefined): PlaceResult {
   };
 }
 
+// In a list of places these can only be the city; alone, «اكتوبر» is a month and «العاشر» a floor.
+const LISTED_ONLY: Entry[] = ([['اكتوبر', 'giza', GC], ['زايد', 'giza', GC], ['المهندسين', 'giza', GC], ['العاشر', 'sharqia', null], ['السادات', 'monufia', null],
+  ['بدر', 'cairo', GC], ['دهب', 'south_sinai', null], ['كفر شيخ', 'kafr_el_sheikh', null]] as const).map(([alias, gov, metro]) => ({ alias, gov, metro }));
+const LISTABLE = [...ENTRIES, ...LISTED_ONLY].sort((a, b) => b.alias.length - a.alias.length);
+/** Between two places of one list: marks, «و», «او», and the words that introduce each of them. */
+const LIST_GAP = String.raw`(?: (?:,|و|او|and|or|محافظه|محافظات|مدينه|مدن|فرع|فروع|بفرع|منطقه|الجديده|القديمه))+ `;
+const PLACE_LIST = new RegExp(`(?<! (?:طريق|خط|سير))(?: @\\d+@)(?:${LIST_GAP}(?:و|ب|وب|ل|ول)?@\\d+@)+`, 'gu');
+/** «مطلوب مندوبين في جميع المحافظات». «فروعنا في كل المحافظات» and «شحن لجميع المحافظات» describe the company. */
+const NATIONWIDE = / (?:بجميع|بكل|بكافه|بمختلف|(?:في|داخل) (?:جميع|كل|كافه|مختلف)) (?:ال)?محافظات(?: |$)/u;
+const HIRING_WORD = / (?:مطلوب|مطلوبين|للعمل|تعيين|لتعيين|للتعيين|التعيين|توظيف|التوظيف|للتوظيف|وظيفه|وظايف|وظائف|مندوب|مندوبين|مندوبي|مشرفين|موظفين|hiring) /u;
+const COMPANY_REACH = / (?:فروع|فروعنا|فروعها|فرع|عملاء|عملائنا|شحن|الشحن|توصيل|التوصيل|توزيع|خدمات|خدماتنا|تغطي|نغطي) /u;
+
+/** «مدير مبيعات لمنطقة الصعيد», «مندوب للدلتا والقناة»: a region is a list of its own. */
+const REGIONS: [RegExp, readonly Governorate[]][] = ([
+  ['(?:الصعيد|وجه قبلي|الوجه القبلي)', ['beni_suef', 'minya', 'assiut', 'sohag', 'qena', 'luxor', 'aswan']],
+  ['(?:الدلتا|وجه بحري|الوجه البحري)', ['qalyubia', 'sharqia', 'dakahlia', 'gharbia', 'monufia', 'beheira', 'damietta', 'kafr_el_sheikh']],
+  ['(?:مدن )?(?:القناه|القنال)', ['suez', 'ismailia', 'port_said']],
+] as const).map(([name, governorates]) => [new RegExp(` (?:ل|ب)?(?:منطقه|مناطق|محافظات|مدن|قطاع) ${name} `, 'u'), governorates]);
+
+/** «من سكان (أسوان – الأقصر – قنا)» says who may apply, not where the work is. */
+const RESIDENTS = / (?:سكان|ساكني|قاطني|المقيمين|مقيمين|اهالي|ابناء|residents)(?: \S+){0,2} *$/u;
+
+/** The words before a region or «all governorates» hire for it; they do not describe the company's branches or deliveries. */
+function hiresFor(t: string, at: RegExpExecArray | null): boolean {
+  const before = at ? t.slice(0, at.index).trim().split(' ') : [];
+  return HIRING_WORD.test(` ${before.slice(-12).join(' ')} `) && !COMPANY_REACH.test(` ${before.slice(-5).join(' ')} `);
+}
+
+/** The governorates a post lists together as its workplaces. A place named apart from the list (the head office) is not one of them. */
+export function listedGovernorates(text: string, opts: { residents?: boolean } = {}): Governorate[] {
+  let t = ` ${normalizeText(text.replace(/\n+/gu, ' , ')).replace(LL_RE, '$1ال').replace(/[^\p{L}\p{N}]+/gu, m => /\S/u.test(m) ? ' , ' : ' ').trim()} `
+    .replace(/(^| )(و|ب|ل|ف|وب|ول|فب)(?=(?:ال|مدينه )\p{L})/gu, (_m, space: string, prefix: string) => `${space}${prefix.startsWith('و') ? 'و ' : ''}`);
+  if (hiresFor(t, NATIONWIDE.exec(t))) return [...GOVERNORATE_IDS];
+  LISTABLE.forEach((e, i) => { if (e.gov && t.includes(e.alias)) t = t.replace(new RegExp(`(?<= )(و|ب)?${e.alias}(?= )`, 'gu'), (_m, prefix?: string) => `${prefix === 'و' ? 'و ' : ''}@${i}@`); });
+  const found = new Set<Governorate>();
+  if (!opts.residents) for (const [region, governorates] of REGIONS) if (hiresFor(t, region.exec(t))) governorates.forEach(g => found.add(g));
+  for (const { 0: run, index } of t.matchAll(PLACE_LIST)) {
+    if (RESIDENTS.test(t.slice(0, index)) !== (opts.residents ?? false)) continue;
+    const govs = new Set([...run.matchAll(/@(\d+)@/gu)].map(m => LISTABLE[Number(m[1])].gov!));
+    if (govs.size > 1) govs.forEach(g => found.add(g));
+  }
+  return GOVERNORATE_IDS.filter(id => found.has(id));
+}
+
 // Review round 2, S2#10: explicit workplace wording only. Office, history and «based in» company mentions stay out.
 const WORKPLACE_PHRASE_RE = new RegExp([
   String.raw`(?:work(?:ing)?\s+location|job\s+location|location\s+of\s+work|place\s+of\s+work|work\s*place|on-?site\s+(?:in|at))`,
   String.raw`(?:(?:مكان|مقر|موقع)\s+(?:العمل|الشغل))`,
 ].map((x) => `${x}\\s*[:\\-–]?\\s*([^\\n.;،|]{2,60})`).join('|'), 'giu');
+/** Read only where the source gave no single governorate: «شركة مقرها مصر الجديدة… للعمل بمشروع بالمنيا». */
+const WORKPLACE_MARK_RE = /(?:(?:مكان|مقر|موقع|[أا]ماكن|مواقع|مناطق)\s+(?:العمل|الشغل)|(?:work(?:ing)?|job)\s+locations?)/giu;
+const WORK_AT_RE = /(?:للعمل|للشغل|📍|\blocation)\s*[:\-–*]*\s*([^\n.;،|]{2,60})/giu;
+
+/** What follows «أماكن العمل:»: its line, and the lines after it that go on listing (a bullet, or a name or two). */
+function statedPlaces(after: string): string {
+  const lines = after.replace(/^[\s:：\-–*]+/u, '').split('\n').map((line) => line.trim());
+  const end = lines.findIndex((line, i) => i > 0 && !/^[^\p{L}\p{N}\s]/u.test(line) && !(line && line.split(/\s+/u).length <= 3));
+  return (end < 0 ? lines : lines.slice(0, end)).join('\n');
+}
 
 /**
  * The source's structured location against the posting's own workplace: the title («Accountant – Alexandria
@@ -237,9 +326,26 @@ export function reconcileWorkplace(structured: PlaceResult, title: string, descr
     const conflict = structured.governorate !== null || structured.metro !== null || structured.matched.length > 0;
     return { ...structured, governorate: null, metro: null, nonEgypt: !conflict, conflict };
   }
-  if (structured.governorate === null) return structured;
-  const evidence = [title, ...[...description.matchAll(WORKPLACE_PHRASE_RE)].map((m) => m[1] ?? m[2] ?? '')];
-  const found = evidence.map((text) => resolvePlace(text)).filter((p) => !p.nonEgypt && !p.conflict && p.governorate !== null);
+  const phrases = [...description.matchAll(WORKPLACE_PHRASE_RE)].map((m) => m[1] ?? m[2] ?? '');
+  const read = (evidence: string[]) => evidence.map((text) => resolvePlace(text)).filter((p) => !p.nonEgypt && !p.conflict && p.governorate !== null);
+  if (structured.governorate === null) {
+    if (structured.metro !== null) return structured;
+    // «مكان العمل: أسيوط» outranks «فروع الشركة بالقاهرة والإسكندرية وأسيوط» further down.
+    const stated = GOVERNORATE_IDS.filter((id) => [...description.matchAll(WORKPLACE_MARK_RE)]
+      .some((m) => listedGovernorates(statedPlaces(description.slice(m.index + m[0].length, m.index + m[0].length + 500))).includes(id)));
+    if (stated.length > 1) return { ...structured, governorates: stated };
+    const said = read(phrases).length ? read([title, ...phrases]) : [];
+    if (new Set(said.map((p) => p.governorate)).size === 1) return { ...said[0], matched: [...new Set([...structured.matched, ...said[0].matched])] };
+    const whole = `${title}\n${description}`, governorates = listedGovernorates(whole);
+    if (governorates.length > 1) return { ...structured, governorates };
+    // One governorate among several names, or a source that says only «Egypt»: the post's own words for the workplace decide, or nothing does.
+    const own = read([title, ...phrases, ...[...description.matchAll(WORK_AT_RE)].map((m) => m[1])]);
+    if (new Set(own.map((p) => p.governorate)).size === 1) return { ...own[0], matched: [...new Set([...structured.matched, ...own[0].matched])] };
+    // Nothing says where the work is, and only these residents may apply: they are who the job is for.
+    const residents = own.length ? [] : listedGovernorates(whole, { residents: true });
+    return residents.length > 1 ? { ...structured, governorates: residents } : structured;
+  }
+  const found = read([title, ...phrases]);
   const govs = new Set(found.map((p) => p.governorate));
   if (!govs.size || (govs.size === 1 && govs.has(structured.governorate))) return structured;
   const conflict: PlaceResult = { governorate: null, metro: null, nonEgypt: false, conflict: true,
@@ -249,12 +355,21 @@ export function reconcileWorkplace(structured: PlaceResult, title: string, descr
   return place.metro !== null && place.metro === structured.metro ? { ...place, matched: [...new Set([...structured.matched, ...place.matched])] } : conflict;
 }
 
+/** A local channel («وظائف المنيا») need not repeat its governorate; a post that names any other place, or none because it is remote, keeps what it said. */
+export function placeFromChannel(place: PlaceResult, home: Governorate | undefined): PlaceResult {
+  if (!home || place.matched.length || place.nonEgypt || place.conflict || place.governorates?.length) return place;
+  return { ...place, governorate: home, metro: governorateMetro(home), matched: ['channel'] };
+}
+
+const governorateMetro = (id: Governorate): Metro | null => GOVERNORATES.find(([, gov]) => gov === id)?.[2] ?? null;
 /** Does a job in `job` serve a customer who chose `customer`? Same metro area, unless restricted. */
 export function placeMatches(
   customer: { metro: Metro | null; governorate: Governorate | null; restrictToGovernorate?: boolean },
   job: PlaceResult,
 ): boolean {
   if (job.nonEgypt || job.conflict) return false;
+  if (job.governorates?.length) return job.governorates.some(governorate =>
+    placeMatches(customer, { governorate, metro: governorateMetro(governorate), nonEgypt: false, conflict: false, matched: [] }));
   if (customer.restrictToGovernorate) return customer.governorate !== null && job.governorate === customer.governorate;
   if (customer.metro) return job.metro === customer.metro;
   return customer.governorate !== null && job.governorate === customer.governorate;

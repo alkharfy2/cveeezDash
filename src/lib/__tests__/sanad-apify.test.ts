@@ -312,7 +312,9 @@ async function main() {
       return Response.json(paidItems);
     } });
   assert.equal(incident.runs, WUZZUF_QUERY_ROLE_IDS.length + 1); assert.equal(incident.items, 250); assert.equal(incident.postings, 250);
-  assert.equal(incident.newPostings, 250); assert.equal(saved.size, 250);
+  assert.equal(incident.newPostings, 250); assert.equal([...saved.keys()].filter(path => path.startsWith('sanad_postings/')).length, 250);
+  // #159: 250 copies of one nameless ad are one vacancy people can see, not 250 and not none.
+  assert.equal([...saved.keys()].filter(path => path.startsWith('sanad_vacancies/')).length, 1);
   assert.equal(incident.spentMicroUsd, 248_000 + WUZZUF_QUERY_ROLE_IDS.length * 5_000);
   assert.deepEqual(paid.actuals.filter(actual => actual !== 5_000), [248_000]);
   assert.equal(incident.perQuery[0].error, undefined); assert.deepEqual(incident.errors, []);

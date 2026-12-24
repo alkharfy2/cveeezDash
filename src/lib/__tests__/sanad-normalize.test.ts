@@ -145,7 +145,8 @@ async function main() {
     const job = reconcileWorkplace(cairo, 'Accountant – Alexandria Branch', '');
     assert.equal(placeMatches({ metro: 'greater_cairo', governorate: 'cairo', restrictToGovernorate: true }, job), false);
     const none = resolvePlace(null);
-    assert.equal(reconcileWorkplace(none, 'Accountant – Alexandria Branch', ''), none, 'no structured governorate: unchanged');
+    assert.equal(reconcileWorkplace(none, 'Accountant', 'Our company was founded in Alexandria in 1990.'), none, 'nothing says where the work is: unchanged');
+    assert.equal(reconcileWorkplace(none, 'Accountant – Alexandria Branch', '').governorate, 'alexandria', '#159: with no place from the source, the title decides');
   }
   assert.deepEqual(p('Location: Cairo, experience in Saudi Arabia preferred.'), ['cairo', 'greater_cairo', false], 'B3-R3: the nearer cue decides');
   assert.equal(resolvePlace('مهندس مدني للعمل بالسعودية').nonEgypt, true);
@@ -313,7 +314,7 @@ async function main() {
     assert.throws(() => buildJSearchParams(r, c, w), /unknown/, `${r}/${c}/${w}`);
   }
   assert.throws(() => buildJSearchParams('eng_civil', 'greater_cairo', 'today', 9), /pages/);
-  assert.equal(PHASE_B_SEED.length, 30, '15 roles × 2 metros');
+  assert.equal(PHASE_B_SEED.length, 19, '15 roles in Cairo, 4 in Alexandria (#159)');
   assert.deepEqual(JSEARCH_SEED_ROLE_IDS, ['acc_general', 'acc_cost', 'acc_audit', 'eng_civil', 'eng_architect',
     'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales', 'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial']);
   assert.deepEqual([...new Set(PHASE_B_SEED.map(s => s.roleId))], [...JSEARCH_SEED_ROLE_IDS]);

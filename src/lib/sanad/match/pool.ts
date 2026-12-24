@@ -11,8 +11,9 @@ export async function loadRecentMatchJobs(
   const snapshot = await db.collection('sanad_vacancies')
     .where('lastSeenMs', '>=', nowMs - MAX_AGE_DAYS * 86_400_000)
     .orderBy('lastSeenMs', 'desc')
-    .limit(opts?.limit ?? 1500)
-    .select('title', 'description', 'applyEmail', 'applyUrl', 'roleId', 'governorate', 'metro', 'nonEgypt', 'placeConflict', 'seniority',
+    // 1,557 vacancies on Dec 24, 2026, before the phone-only posts and the new channels: the oldest were already cut off.
+    .limit(opts?.limit ?? 3000)
+    .select('title', 'description', 'applyEmail', 'applyUrl', 'roleId', 'governorate', 'governorates', 'metro', 'nonEgypt', 'placeConflict', 'seniority',
       'earliestMs', 'validThroughMs', 'eligible', 'eligibleEmail', 'eligibleKit', 'ambiguousIdentity',
       'employerId', 'employerNameKeys', 'requirements', 'skills', 'synthetic')
     .get();

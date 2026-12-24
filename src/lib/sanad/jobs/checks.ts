@@ -61,7 +61,7 @@ export const PUBLISHER_DOMAINS: readonly string[] = [
   'linkedin.com', 'indeed.com', 'glassdoor.com', 'jooble.org', 'talent.com', 'recruit.net', 'accaglobal.com',
   'dubizzle.com.eg', 'olx.com.eg', 'akhtaboot.com', 'naukrigulf.com', 'gulftalent.com', 'laimoon.com', 'drjobs.ae',
   'workable.com', 'jobzella.com', 'careerjet.com', 'ziprecruiter.com', 'monster.com', 'simplyhired.com',
-  'google.com', 'facebook.com', 'telegram.org', 't.me', 'whatsapp.com',
+  'google.com', 'facebook.com', 'telegram.org', 't.me', 'whatsapp.com', 'labour.gov.eg',
 ];
 
 /** Personal mailbox providers — a real employer may use one, but it proves nothing. */

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { CHANNEL_RE, DEFAULT_TELEGRAM_CHANNELS } from './telegram';
+import { GOVERNORATE_IDS } from '../jobs/places';
 import { sanadLog } from '../redact';
 
 const schema = z.object({
@@ -8,6 +9,7 @@ const schema = z.object({
     name: z.string().regex(CHANNEL_RE),
     kind: z.enum(['engineering', 'accounting', 'general']),
     enabled: z.boolean(),
+    home: z.enum(GOVERNORATE_IDS).optional(),
   })).max(60).refine(channels => new Set(channels.map(c => c.name.toLowerCase())).size === channels.length,
     { message: 'Duplicate channel names' }),
   updatedBy: z.string().nullable().default(null),

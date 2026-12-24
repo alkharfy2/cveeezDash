@@ -36,6 +36,8 @@ const COMPANY_NOISE = [
 const CONFIDENTIAL_MARKERS = [
   'confidential', 'undisclosed', 'leading company', 'well known company', 'reputable company',
   'our client', 'شركة كبرى', 'شركة رائدة', 'شركة سرية', 'جهة سرية', 'كبرى الشركات',
+  // What local boards print where the employer should be (2026-12-24): one name for every nameless ad of the country.
+  'غير معلن', 'غير معلنة', 'غير مذكور', 'غير محدد', 'not disclosed', 'not mentioned',
 ].map(normalizeKeyText);
 
 export function normalizeCompany(name: string | null | undefined): { key: string | null; confidential: boolean } {

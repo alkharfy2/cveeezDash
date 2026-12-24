@@ -18,11 +18,9 @@ export async function GET(request: NextRequest) {
   try {
     const { getAdminDb } = await import('@/lib/firebase-admin');
     const db = getAdminDb();
-    const [config, run] = await Promise.all([readTelegramConfig(db), db.doc('sanad_config/collection_last_run').get()]);
-    const lastRun = run.data();
-    return NextResponse.json({ ok: true, config, lastRun: lastRun ? {
-      atMs: lastRun.atMs, perChannel: lastRun.telegram?.perChannel ?? [], error: lastRun.telegram?.error ?? null,
-    } : null }, { headers: { 'Cache-Control': 'no-store' } });
+    const { lastTelegramRun } = await import('@/lib/sanad/jobs/run');
+    const [config, lastRun] = await Promise.all([readTelegramConfig(db), lastTelegramRun(db)]);
+    return NextResponse.json({ ok: true, config, lastRun }, { headers: { 'Cache-Control': 'no-store' } });
   } catch { return failure(); }
 }
 

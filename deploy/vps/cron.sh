@@ -44,7 +44,7 @@ fi
 # Inspect only the collection stages whose errors can accompany HTTP 200.
 # Keep response bodies private and transient; never put provider errors in logs.
 body=/dev/null
-if [ "$ROUTE" = /api/cron/sanad-jobs-refresh ]; then
+if [ "${ROUTE%%\?*}" = /api/cron/sanad-jobs-refresh ]; then
   body=$(mktemp) || exit 1
   trap 'rm -f "$body"' EXIT
 fi
