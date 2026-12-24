@@ -515,6 +515,8 @@ export const NEXT_STEPS = 'كده دورك تراجع قائمة الوظايف 
 export const PAYMENT_SCREENSHOT = 'ابعت صورة التحويل هنا عشان الفريق يراجع الدفع ويفعّل اشتراكك.';
 /** «ده الإيصال» about a file that was not kept. */
 export const RECEIPT_AGAIN = 'معلش، ابعت صورة الإيصال هنا تاني عشان الفريق يراجع التحويل 🙏';
+/** Owner 2026-12-24 (#156): a picture after the payment details that shows no transfer. */
+export const notReceiptAr = (kind: 'image' | 'pdf'): string => `${kind === 'pdf' ? 'وصلني الملف' : 'وصلتني الصورة'} 👌 بس ${kind === 'pdf' ? 'ده' : 'دي'} مش إيصال تحويل. لو حوّلت، ابعت صورة الإيصال هنا. ولو لسه، قولي لو محتاج مساعدة في الدفع.`;
 export const PAYMENT_RECEIVED = 'وصلني المرفق ✅ الفريق هيراجع التحويل ويأكدلك التفعيل.';
 /** Audit #15: the screenshot's download failed — never claim it arrived. */
 export const PAYMENT_MEDIA_MISSING = 'الصورة موصلتش عندي كويس 🙏 ابعتها تاني لو سمحت، وزميلنا هيتابع معاك تفعيل الاشتراك';

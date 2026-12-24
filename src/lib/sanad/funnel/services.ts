@@ -13,6 +13,8 @@ import * as claims from './preview-claim';
 import * as forwards from './forwards';
 import { buildFreePreview, shownJobs, suggestJobs, type PreviewDeps } from './preview';
 import { answerCustomer } from './sales-answer';
+import { matchPayment, readReceipt, unclaimedPayments } from '../plans/receipt';
+import { activePlans } from '../plans/presentation';
 import type { FunnelServices } from './types';
 import { masterServices, type MasterRenderer } from './master-services';
 import { extractPopplerText } from '../cv/pdf-poppler';
@@ -183,6 +185,15 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     async offerTerms(track) { return offerTerms(await readPlans(), track); },
     async paymentInstructionsAr(track, subscribedBefore, headline) {
       return paymentInstructionsTextAr(await readPlans(), track, subscribedBefore, headline);
+    },
+    readReceipt: (file, kind) => readReceipt({ providers: providersFor('paid'), readFile, env, nowMs }, file, kind),
+    async transferSeen(track, subscribedBefore, sinceMs) {
+      if (ctx.transport !== 'gateway' || !track) return false;
+      const chat = (await db.doc(`sanad_conversations/${convId}`).get()).data()?.gateway?.conversationId;
+      const phone = chat ? (await db.doc(`gateway_conversations/${chat}`).get()).data()?.clientPhone : null;
+      if (typeof phone !== 'string' || !phone) return false;
+      const prices = new Set(activePlans(await readPlans(), false, subscribedBefore).flatMap(p => p.track === track && p.priceEgp !== null ? [p.priceEgp] : []));
+      return matchPayment(null, await unclaimedPayments(db, sinceMs, nowMs), { phone, prices, sentAtMs: null }).kind === 'confirmed';
     },
     async paymentMethods(track, subscribedBefore) { return paymentMethodsFor(await readPlans(), track, subscribedBefore); },
     moderatorActive: () => ctx.moderatorActive(), profileId: () => convId,

@@ -18,7 +18,14 @@ export interface GatewaySanadField {
   waitingHandledAtMs?: number;
   /** The last time the system took a handed-off chat back because nobody answered it. */
   autoReturnedAtMs?: number;
-  handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' | 'routed'; route?: 'moderator' | 'sales_ai' | 'queue' };
+  /** `claim`: they said the money is sent, and Sanad looks for its message (#156). */
+  handoff?: { reason: string; priority: 'normal' | 'high'; atMs: number; status: 'pending' | 'routed'; route?: 'moderator' | 'sales_ai' | 'queue'; claim?: boolean };
+}
+/** How long Sanad looks for the message of a transfer they told us about. */
+export const PAYMENT_LOOK_MS = 24 * 60 * 60_000;
+/** They told us about a transfer and no colleague wrote yet: the receipt or «عايز فلوسي» they send now is read by Sanad, who stays silent. */
+export function waitsForPayment(s: GatewaySanadField | undefined, nowMs: number): boolean {
+  return s?.owner === 'human' && s.handoff?.claim === true && !((s.lastStaffMessageAtMs ?? 0) > s.handoff.atMs) && nowMs - s.handoff.atMs < PAYMENT_LOOK_MS;
 }
 /** Fresh consent must be newer than both gateway erasure clocks. */
 export function gatewayErasureActive(s: Pick<GatewaySanadField, 'erasureRequestedAtMs' | 'erasureInboundAtMs' | 'freshStartAtMs'> | undefined): boolean {

@@ -11,6 +11,7 @@ import * as onboarding from './onboarding';
 import { SALES_ANSWER_PROMPT_VERSION } from './sales-answer';
 import { scrubContacts } from './scrub';
 import type { OfferTerms } from '../plans/config';
+import type { ReceiptFacts } from '../plans/receipt';
 import type { PaymentMethod, PaymentMethodId } from '../plans/types';
 import { digestSkipReason } from '../daily/store';
 import { masterReminderSkipReason } from '../daily/master-reminder-store';
@@ -292,6 +293,22 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (copy.CV_HANDOFF_REASONS.includes(reason)) event('routed_cv');
     if (reason === 'subscribe') event('subscribe_requested');
   }
+  /** #156: what the picture shows. null: nobody could read it, so a person looks as before. */
+  async function readReceipt(m: InboundMessage): Promise<ReceiptFacts | null> {
+    const file = m.file;
+    if (!file || !s.consent || m.kind !== 'image' && m.kind !== 'pdf' || !services.readReceipt) return null;
+    const facts = await service('readReceipt', () => services.readReceipt!(file, m.kind), null);
+    if (facts) event('receipt_checked', { verdict: facts.verdict });
+    return facts;
+  }
+  /** They say the money is sent, so this hand-off starts with the payment messages. */
+  function checkMoney(receipt?: ReceiptFacts | null): void {
+    if (result.handoff?.reason !== 'payment' || result.handoff.stays || !s.handoff) return;
+    result.handoff.claim = true; s.handoff.claim = true;
+    if (receipt !== undefined) result.handoff.receipt = receipt;
+  }
+  const transferSeen = async (): Promise<boolean> => !!services.transferSeen
+    && service('transferSeen', () => services.transferSeen!(s.profile?.track ?? null, s.paid !== null, s.startedAtMs), false);
   async function unknown(prompt: string, limit: number = FUNNEL_LIMITS.unknownBeforeHandoff): Promise<void> {
     s.unknownCount += 1;
     if (s.unknownCount >= limit) await handoff('unclassified');
@@ -1956,12 +1973,12 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!offer) { await handoff(reason, undefined, true); return; }
     const menu = s.payment?.menu ? { menu: s.payment.menu } : {};
     if (claimed) {
-      // Said twice, or nothing to show for it: a person looks for the transfer.
-      const asked = s.payment?.screenshotAsked || grammar.noReceipt(text);
+      // Said twice, or nothing to show for it: a person looks for the transfer. When its message is already here, no picture is needed.
+      const asked = s.payment?.screenshotAsked || grammar.noReceipt(text) || await transferSeen();
       const method = grammar.namedMethod(text) ?? s.payment?.method;
       s.payment = { awaitingReceipt: true, screenshotAsked: true, ...(plan ? { plan } : {}), ...menu, ...(method ? { method, ...(s.payment?.either && method === s.payment.method ? { either: true as const } : {}) } : {}) };
       // The staff note reads the plan: it must carry the sum of this message, not the choice before it.
-      if (asked) { await handoff('payment'); return; }
+      if (asked) { await handoff('payment'); if (!grammar.refundOrCancel(text)) checkMoney(); return; }
       go('paywall'); s.awaiting = null; reply(again ? copy.RECEIPT_AGAIN : copy.PAYMENT_SCREENSHOT); return;
     }
     // They named one («هدفع فودافون كاش»), or changed only the period after they had an account: that account, no list.
@@ -2328,6 +2345,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   if (s.owner === 'human') {
     // Kept (one slot, newest wins) so «رجّع لسند» can answer it; the file stays stored under staff ownership.
     s.heldInbound = { ...m, text: m.text.slice(0, FUNNEL_LIMITS.maxHeldTextChars) };
+    // They said the money is sent, and the receipt comes now: it is checked like the first one, in silence (#156).
+    // «عايز فلوسي» while they wait: nothing is activated any more, a person answers.
+    if (s.handoff?.claim && grammar.refundOrCancel(m.text)) delete s.handoff.claim;
+    if (s.handoff?.claim && !entitled()) {
+      const receipt = await readReceipt(m);
+      if (receipt?.verdict === 'receipt') {
+        s.handoff = { ...s.handoff, atMs: now, inboundId };
+        result.handoff = { reason: 'payment', inboundId, atMs: now, noteAr: handoffNoteAr(s, 'payment'), priority: 'high', claim: true, receipt };
+      }
+    }
     return finish();
   }
   s.heldInbound = null;
@@ -2523,6 +2550,18 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         }
         // Audit #15: «استلمنا صورة التحويل» only for a file that was actually stored (a failed download arrives fileless).
         if (!entitled() && (m.kind === 'pdf' || m.kind === 'image') && await paymentOffer()) {
+          // Owner 2026-12-24 (#156): «أي صورة بعد وسائل الدفع بيعتبرها دفع». A CV or a selfie is answered; only a transfer, or a picture nobody can read, is checked.
+          const receipt = await readReceipt(m);
+          if (receipt?.verdict === 'not_receipt' && !await transferSeen()) {
+            const last = s.notReceiptAtMs; s.notReceiptAtMs = now;
+            // The rest of an album: one answer. Another one later: the owner hears that they are stuck.
+            if (last !== undefined && now - last < 2 * 60_000) cardOnItsWay = true;
+            else if (last !== undefined && now - last < 24 * 3_600_000) await handoff('paywall_media');
+            else { s.unknownCount = 0; reply(copy.notReceiptAr(m.kind)); }
+            if (result.handoff) result.handoff.receipt = receipt;
+            checkMoney();
+            break;
+          }
           // «900 جنيه» under the receipt says which plan was paid, whatever was chosen before.
           const terms = await offerTerms(), sent = grammar.claimedAmount(m.text);
           if (terms && sent !== null) {
@@ -2531,6 +2570,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
             s.payment = { ...payment, ...(plan ? { plan } : {}) };
           }
           await handoff('payment', m.file ? copy.PAYMENT_RECEIVED : copy.PAYMENT_MEDIA_MISSING);
+          checkMoney(receipt);
         } else await handoff('paywall_media');
         break;
       }
