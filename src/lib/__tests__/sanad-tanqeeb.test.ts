@@ -10,7 +10,7 @@ import { collectTanqeeb, TANQEEB_USER_AGENT, type TanqeebCollectDeps } from '../
 import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
 import { aggregateMembers, closePosting, postingDocId, type VacancyMember } from '../sanad/jobs/store';
 import { MAX_POST_CHARS } from '../sanad/jobs/parse';
-import { SANAD_ROLE_IDS } from '../sanad/jobs/roles';
+import { SANAD_ROLE_IDS, SANAD_ROLES, WORKER_TRACKS } from '../sanad/jobs/roles';
 import { businessStartOfDayMsForYmd } from '../tz';
 import { saveTanqeebRunReport, TANQEEB_RUN_BUDGET_MS } from '../sanad/jobs/run-tanqeeb';
 import { sanadLog } from '../sanad/redact';
@@ -74,7 +74,7 @@ function scenario(extra: Partial<TanqeebCollectDeps> = {}) {
 
 async function main() {
   assert(TANQEEB_RUN_BUDGET_MS <= 420_000);
-  assert.deepEqual(Object.keys(TANQEEB_ROLE_SLUGS), [...SANAD_ROLE_IDS]);
+  assert.deepEqual(Object.keys(TANQEEB_ROLE_SLUGS), SANAD_ROLE_IDS.filter(id => id !== 'scm_worker' && !WORKER_TRACKS.has(SANAD_ROLES[id].track)));
   const urls = tanqeebListingUrls();
   assert(urls.length <= 40); assert.equal(new Set(urls).size, urls.length);
   assert(decodeURIComponent(urls[0]).includes('/ar/s/وظائف/محاسبين'));

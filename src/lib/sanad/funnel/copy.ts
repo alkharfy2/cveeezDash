@@ -17,10 +17,17 @@ export const WRITE_PLEASE = 'ممكن تكتبلي ردّك هنا؟ 🙏';
 export const HELLO = 'أهلاً بيك 👋 أنا سند من CVeeez.';
 /** Campaign 2026-12-22: 289 customers, 109 reached a question they could answer. One digit answers this one. The order
  * is job-search.ts MENU_FIELDS. */
-export const JOB_FIELDS_MENU = [
+const NUMBERED_FIELDS = [
   '1️⃣ محاسبة', '2️⃣ مبيعات', '3️⃣ خدمة عملاء وكول سنتر', '4️⃣ سكرتارية وإدارة', '5️⃣ موارد بشرية HR',
   '6️⃣ تسويق وتصميم', '7️⃣ برمجة وIT', '8️⃣ هندسة', '9️⃣ مشتريات ومخازن',
-].join('\n');
+];
+/** #146: written by name, because ten digits and more no longer read as one key. «إنتاج» is there for the packing and factory work they ask about. */
+const NAMED_FIELDS = [['security', 'أمن'], ['driving', 'سواقة وتوصيل'], ['hospitality', 'مطاعم وكاشير'], ['services', 'نظافة وبوفيه'], ['trades', 'فنيين وعمال إنتاج']] as const;
+const orWrite = (avoid?: Avoid | null): string => {
+  const names = NAMED_FIELDS.filter(([track]) => !avoid?.tracks?.includes(track)).map(([, name]) => name);
+  return names.length ? `أو اكتب: ${names.join('، ')}` : '';
+};
+export const JOB_FIELDS_MENU = [...NUMBERED_FIELDS, orWrite()].join('\n');
 /** Short and open on purpose. Campaign 2026-12-22, same ad: this question was answered within the hour by 87% (100 of 115), the numbered list
  * that replaced it by 68% (235 of 346; 60% in the same hours of the day). The list still comes second, when the answer needs it. */
 export const ASK_JOB_SEARCH = 'ممكن أعرف مجال حضرتك وبتدوّر على شغل في أنهي مدينة؟ 😊\nهدوّرلك مجانًا على أقرب ٣ فرص متاحة في مصر.';
@@ -51,16 +58,19 @@ export const isSearchPrompt = (text: string): boolean => {
 };
 /** The longer second question. In a burst every message before it asks for the same list. */
 export const isSearchHelp = (text: string): boolean => [JOB_SEARCH_HELP, ASK_JOB_FIELD_LIST, ASK_JOB_PLACE_HELP].includes(text.replace(LATE_REPLY + '\n', ''));
-/** Fields outside the eight tracks (#111): the talent network, then the fields Sanad does search. No staff handoff: 15 of
+/** Fields Sanad does not search (#111): the talent network, then the fields Sanad does search. No staff handoff: 15 of
  * these waited for a human who had nothing to add. */
 export const TRY_ANOTHER_FIELD = `ولو يناسبك شغل في مجال من دول، ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
 export const OUTSIDE_AGAIN = `المجال ده مش متاح عند سند دلوقتي 🙏 لو يناسبك مجال من دول ابعت رقمه ومعاه مدينتك:\n${JOB_FIELDS_MENU}`;
-const OPEN_FIELDS = '2️⃣ مبيعات\n3️⃣ خدمة عملاء وكول سنتر\n4️⃣ سكرتارية وإدارة\n9️⃣ مشتريات ومخازن';
-const FIELD_NAMES = JOB_FIELDS_MENU.split('\n').map(line => line.replace(/^\S+ /u, '')).join('، ');
+/** The fields that take people without a degree in them. Numbers match JOB_FIELDS_MENU. */
+const openFields = (avoid?: Avoid | null): string => [...([['sales', '2️⃣ مبيعات'], ['customer_service', '3️⃣ خدمة عملاء وكول سنتر'], ['hr_admin', '4️⃣ سكرتارية وإدارة'],
+  ['supply_chain', '9️⃣ مشتريات ومخازن']] as const).filter(([track]) => !avoid?.tracks?.includes(track)).map(([, line]) => line), orWrite(avoid)].filter(Boolean).join('\n');
+const OPEN_FIELDS = openFields();
+const FIELD_NAMES = [...NUMBERED_FIELDS.map(line => line.replace(/^\S+ /u, '')), ...NAMED_FIELDS.map(([, name]) => name)].join('، ');
 /** A field Sanad does not search, named at the offer: the free search answered it with jobs of the old field (tested 2026-12-23). No numbers: «1» and «2» are the two durations there. */
 export const OUTSIDE_AT_OFFER = `المجال ده مش متاح عند سند دلوقتي 🙏\nالمتاح: ${FIELD_NAMES}.\nلو يناسبك حاجة منهم، اكتب اسمها ومعاها مدينتك وأدوّرلك مجانًا.`
   + '\nولو لأ، سجّل مجانًا في شبكة مواهب CVeeez: https://cveeez.net/talent';
-/** Their CV is outside the eight fields (campaign 2026-12-22: these leads were handed to staff and lost). Numbers match JOB_FIELDS_MENU. */
+/** Their CV is outside Sanad's fields (campaign 2026-12-22: these leads were handed to staff and lost). Numbers match JOB_FIELDS_MENU. */
 export const PICK_FIELD = `مجالك الأساسي لسه مش عند سند 🙏 بس ممكن أدوّرلك في مجال من دول لو يناسبك، ابعت رقمه:\n${OPEN_FIELDS}`;
 /** They turned this work down in their own words; it is said back once so they know it was heard. */
 export function avoidedAr(avoid: Avoid): string {
@@ -73,7 +83,7 @@ export function avoidedAr(avoid: Avoid): string {
 export const WHICH_FIELD = 'أنهي مجال أقرب ليك؟ اكتب اسمه وأدوّرلك فيه.';
 /** Nothing of their fields is left after what they turned down. */
 export const pickOtherFieldAr = (avoid: Avoid | null | undefined): string => 'تحب أدوّرلك في إيه؟ ابعت الرقم:\n'
-  + OPEN_FIELDS.split('\n').filter((_line, i) => !avoid?.tracks?.includes((['sales', 'customer_service', 'hr_admin', 'supply_chain'] as const)[i])).join('\n') + '\nولو مجال تاني اكتبه.';
+  + openFields(avoid) + '\nولو مجال تاني اكتبه.';
 export const PICK_FIELD_AGAIN = `ابعت رقم المجال اللي يناسبك وأدوّرلك فيه:\n${OPEN_FIELDS}`;
 export const PICK_FIELD_PRO = `المجال ده محتاج مؤهل أو خبرة فيه. لو عندك، اكتبهالي في رسالة. ولو لأ، ابعت رقم مجال من دول:\n${OPEN_FIELDS}`;
 // Campaign 2026-12-22: the list is in English because companies post it that way.
@@ -392,7 +402,7 @@ export const SALES_FACTS: readonly string[] = [
   'العميل يقدر يدوّر لوحده مجانًا. الفرق إن سند بيعمل ده بداله كل يوم عمل، وبيظبط الـCV على كل وظيفة.',
   'الـCV بيتكتب من خبرة العميل الحقيقية بس، والعميل بيراجعه ويعدّله قبل ما يتبعت لأي شركة.',
   'العميل يقدر يكتب هنا مجال ومدينة تانيين، زي «شغل مبيعات في طنطا»، وسند يدوّرله فيهم مجانًا قبل ما يشترك.',
-  `سند بيدوّر في المجالات دي بس: ${FIELD_NAMES}. أي مجال تاني، زي السواقة والأمن والمطاعم والطب والتدريس، مش متاح عنده دلوقتي.`,
+  `سند بيدوّر في المجالات دي بس: ${FIELD_NAMES}. أي مجال تاني، زي الطب والتمريض والتدريس والمحاماة والخياطة، مش متاح عنده دلوقتي.`,
   'سند بيغطّي مصر بس، وأغلب الوظايف في القاهرة والجيزة، والشغل من البيت قليل.',
   'الاشتراك بيتدفع قبل ما نبدأ، لأنه مقابل البحث وتجهيز الـCV مش مقابل التعيين. مفيش دفع بعد الشغل.',
   'مفيش سحب تلقائي من العميل: بيدفع مرة لكل مدة، وبعدها هو اللي يقرر يجدّد أو لأ.',

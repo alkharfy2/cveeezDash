@@ -302,7 +302,7 @@ export interface FunnelState {
     retry?: boolean; /** The one-line answers they heard in this search: each once, then the message counts as not understood. */ told?: ('field' | 'place' | 'near' | 'wait')[] }) | null;
   /** What they wrote about their work before consent or in short pieces, used as their CV text once they agree. */
   cvDraft?: string | null;
-  /** The field they searched in before consent; used when their CV itself names none of the eight fields. */
+  /** The field they searched in before consent; used when their CV itself names none of the fields Sanad searches. */
   wantedField?: JobSearch['field'] | null;
   /** They searched for work from home before consent: the three free matches put it first. */
   wantedRemote?: boolean;
@@ -328,7 +328,7 @@ export interface FunnelState {
   offerQuestion?: (QuestionDispatch & { version?: string }) | null;
   /** The offer (its `atMs`) for which one such early answer was already passed over in silence. */
   earlyAnswerFor?: number | null;
-  /** They were asked to pick another field: their CV or text is outside the eight fields. */
+  /** They were asked to pick another field: their CV or text is outside them. */
   fieldPick?: boolean;
   /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
   owner: 'sanad' | 'human';

@@ -9,7 +9,7 @@ import { callStructured, type SanadEnv, type SanadLlmProvider, type SanadStructu
 import { FACT_TYPES, FUNNEL_LIMITS, type CvPart, type ExtractedProfile, type ExtractOutcome, type FactSource } from './types';
 import { prepareCvInput } from './prepare-cv-input';
 
-export const CV_EXTRACT_PROMPT_VERSION = 'cv-extract-v7';
+export const CV_EXTRACT_PROMPT_VERSION = 'cv-extract-v8';
 export interface ExtractDeps {
   providers: readonly SanadLlmProvider[];
   readFile(fileId: string): Promise<Uint8Array | null>;
@@ -62,9 +62,14 @@ customer_service = customer service, call center, telesales, foreign-language ag
 tech = software/web/mobile developers, QA testers, DevOps/cloud, data analysts, AI, IT support/networks, cybersecurity, ERP consultants, UI/UX, scrum/IT project roles;
 marketing = marketing, digital marketing/media buying, social media, content writing, graphic design, video editing/motion graphics;
 hr_admin = HR, recruitment, personnel, administrative assistants/secretaries, receptionists, data entry, and project/product/program managers whose CV names no IT, construction or engineering field (adm_project);
-supply_chain = procurement/purchasing, supply chain planning, logistics/shipping/import-export, warehouses/storekeepers;
-other = everyone else (doctors, nurses, pharmacists, teachers, chefs, drivers, factory technicians and workers, ...).
-When the main profession is outside these fields but the CV or text also states real work in one of them, choose the field with most of that work and only its roles (a lawyer who also worked in call centers and reception is customer_service; a cashier who also issued goods from a warehouse is supply_chain or sales); summaryAr names both.
+supply_chain = procurement/purchasing, supply chain planning, logistics/shipping/import-export, warehouses/storekeepers and warehouse workers;
+security = security guards, CCTV operators, security supervisors;
+driving = car, van and truck drivers, delivery couriers and riders, forklift/loader/crane drivers;
+hospitality = waiters, cooks/chefs, baristas, cashiers, hotel and housekeeping staff;
+services = cleaners, office boys, buffet and tea service;
+trades = production, packing and factory workers, machine operators, quality inspectors, and electricians, mechanics, air-conditioning technicians, plumbers, carpenters and welders without an engineering degree;
+other = everyone else (doctors, nurses, pharmacists, teachers, lawyers, tailors, painters, ...).
+When the main profession is outside these fields but the CV or text also states real work in one of them, choose the field with most of that work and only its roles (a lawyer who also worked in call centers and reception is customer_service; a nurse who also worked as a receptionist is hr_admin); summaryAr names both.
 other only when no stated work, degree or objective belongs to a field above.
 An engineer who works in sales is engineering (eng_sales); an accountant is accounting even in a sales company.
 A fresh graduate with no work history follows the degree and stated objective.

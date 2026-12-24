@@ -113,6 +113,8 @@ RUN=/opt/cveeez-dash/cron.sh
 10 4 * * 0-4  root $RUN /api/cron/sanad-apify-refresh
 # Public Telegram image OCR; default OFF, shares the budgeted Sanad LLM ledger; run ≤ 420 s.
 20 4 * * 0-4  root $RUN /api/cron/sanad-telegram-ocr
+# #146: the worker fields (guards, drivers, kitchens, cleaning, factory and trades), JSearch in Arabic; run <= 240 s.
+30 4 * * 0-4  root $RUN /api/cron/sanad-jobs-refresh?wave=workers
 # One retry of today's Wuzzuf queries that failed or never started (Wuzzuf down, deadline) and of a failed
 # Bayt run; skips itself when nothing failed or the money cap stopped the first run.
 0 5 * * 0-4   root $RUN /api/cron/sanad-apify-refresh?retry=1

@@ -95,11 +95,14 @@ assert.equal(searchChoices('خريج تجارة جامعة عين شمس من ا
 const track = (text: string) => searchChoices(text).field?.track ?? null;
 for (const [text, want] of [['كول سنتر عربي من التجمع', 'customer_service'], ['شغل مثلا ارد على رسايل', 'customer_service'], ['مدخل بيانات من المنيب جيزه', 'hr_admin'],
   ['خبرة في الحسابات من الجيزة', 'accounting'], ['مسؤل صرف فى مخازن الجيزه', 'supply_chain'], ['انا كونت كريتور ومدوريتور', 'customer_service'], ['موظف اداري', 'hr_admin'],
-  ['مندوب تسليم', null], ['مندوب توصيل', null], ['سواق درجة تانية من المنصورة', null], ['امن معلومات', 'tech'], ['الامن الصناعي', 'engineering'], ['مدير تسويق', 'marketing']] as const) {
+  ['مندوب تسليم', 'driving'], ['مندوب توصيل', 'driving'], ['سواق درجة تانية من المنصورة', 'driving'], ['امن معلومات', 'tech'], ['الامن الصناعي', 'engineering'], ['مدير تسويق', 'marketing']] as const) {
   assert.equal(track(text), want, text);
 }
-for (const text of ['عامل', 'شغل عامل', 'السباكه', 'مجاري المطاعم', 'امن بنات', 'سائق رخصة تانية', 'نظافه من الجيزه', 'تمريض خاص', 'فني جبس بورد محافظه القليوبيه', 'مدير مطعم فاست فوود', 'كاشير', 'مندوب تسليم', 'بارستا من شبين القناطر']) {
-  assert.ok(outsideCurrentFields(text), text);
+// #146: most of what the campaign's customers were told is «not available» is served now.
+for (const text of ['تمريض خاص', 'فني جبس بورد محافظه القليوبيه']) assert.ok(outsideCurrentFields(text), text);
+for (const [text, role] of [['عامل', 'trd_production'], ['شغل عامل', 'trd_production'], ['السباكه', 'trd_plumber'], ['امن بنات', 'sec_guard'], ['سائق رخصة تانية', 'drv_driver'], ['نظافه من الجيزه', 'srv_cleaner'],
+  ['مدير مطعم فاست فوود', null], ['كاشير', 'hsp_cashier'], ['مندوب تسليم', 'drv_delivery'], ['بارستا من شبين القناطر', 'hsp_waiter']] as const) {
+  assert.ok(!outsideCurrentFields(text), text); assert.equal(searchChoices(text).field?.roleId, role, text);
 }
 for (const text of ['انا حاصله ع معهد فني تجاري', 'معايا دبلوم فني', 'بدور على شغل', 'مبيعات في القاهرة', 'امن معلومات'].slice(0, 4)) assert.ok(!outsideCurrentFields(text), text);
 // Campaign 2026-12-23: the city first, a filler glued to the number, a misspelt «مدينة», and a licence next to a degree.
@@ -107,13 +110,14 @@ assert.deepEqual([menuPick('اسكندريه 2')?.n, menuPick('القاهرة ر
 for (const text of ['خبره 2', 'عندي خبره القاهره 3', 'عايز 3 فرص', 'مدينة 6 اكتوبر', 'موافق 1']) assert.equal(menuPick(text), null, text);
 assert.equal(searchChoices('القاهره مدنيه بدر').field, undefined); assert.equal(searchChoices('القاهره مدنيه بدر').place?.governorate, 'cairo');
 assert.equal(searchChoices('مهندسة مدنيه القاهره').field?.roleId, 'eng_civil');
-assert.ok(!outsideCurrentFields('دبلوم تجاره 35سنه مركز ديرمواس محافظة المنيا رخصه قياده 3')); assert.ok(outsideCurrentFields('رخصه قياده خاصه القاهره')); assert.ok(outsideCurrentFields('دبلوم صنايع سواق رخصه قياده'));
+assert.ok(!outsideCurrentFields('دبلوم تجاره 35سنه مركز ديرمواس محافظة المنيا رخصه قياده 3')); for (const text of ['رخصه قياده خاصه القاهره', 'دبلوم صنايع سواق رخصه قياده']) assert.equal(searchChoices(text).field?.roleId, 'drv_driver', text);
 assert.equal(searchChoices('انا عايزه ارد مثلا علي رسايل او ارد علي مكلمات').field?.track, 'customer_service');
 assert.ok(!outsideCurrentFields('عامل ايه'));
-assert.equal(searchChoices('ميكانيكا سيارات في الجيزة').field, undefined); assert.equal(searchChoices('مهندس ميكانيكا سيارات').field?.track, 'engineering');
-for (const text of ['منا بقول في مجال النسيج', 'وظيفه عامل بنزينه في الجيزه', 'اشتغل غفره', 'الميكانيك السيارات', 'بيبي سيتر', 'رعايه مسنين']) assert.ok(outsideCurrentFields(text), text);
+assert.equal(searchChoices('ميكانيكا سيارات في الجيزة').field?.roleId, 'trd_mechanic'); assert.equal(searchChoices('مهندس ميكانيكا سيارات').field?.track, 'engineering');
+assert.equal(searchChoices('اشتغل غفره').field?.roleId, 'sec_guard'); assert.equal(searchChoices('الميكانيك السيارات').field?.roleId, 'trd_mechanic');
+for (const text of ['منا بقول في مجال النسيج', 'وظيفه عامل بنزينه في الجيزه', 'بيبي سيتر', 'رعايه مسنين']) assert.ok(outsideCurrentFields(text), text);
 for (const text of ['هندسة ميكانيكا', 'مهندس صيانة']) assert.ok(!outsideCurrentFields(text), text);
-for (const text of ['عايز شغل عامل في القاهرة', 'عامل في الجيزة']) assert.ok(outsideCurrentFields(text), text);
+for (const text of ['عايز شغل عامل في القاهرة', 'عامل في الجيزة']) assert.equal(searchChoices(text).field?.roleId, 'trd_production', text);
 for (const title of ['خدمة عملاء - الشغل مش من البيت', 'مبيعات مش عن بعد']) assert.ok(!isRemoteTitle(title), title);
 assert.ok(isRemoteTitle('خدمة عملاء من البيت'));
 for (const title of ['تجميعة الوظائف اليومية — مطلوب خدمة عملاء', 'تجميع وظايف اليوم']) assert.ok(isJobDigest(title), title);
@@ -130,9 +134,11 @@ assert.equal(gov('بولاق دكرور'), 'giza'); assert.equal(track('رد ع�
 assert.deepEqual(searchChoices('مبيعات لا').excluded, ['sales']); assert.equal(track('مبيعات لا'), null);
 assert.equal(track('اشتغلت كذا حاجة غير المحاماه سكرتارية واستقبال'), 'hr_admin');
 for (const [text, want] of [['محلات ملابس', 'sales'], ['بعرف ابيع كويس', 'sales'], ['شغل محل في الجيزة', 'sales']] as const) assert.equal(track(text), want, text);
-for (const text of ['أنا لحام كهرباء', 'نجار مسلح', 'فني كهرباء']) { assert.equal(track(text), null, text); assert.ok(outsideCurrentFields(text), text); }
+for (const [text, role] of [['أنا لحام كهرباء', 'trd_welder'], ['نجار مسلح', 'trd_carpenter'], ['فني كهرباء', 'trd_electrician']] as const) assert.equal(searchChoices(text).field?.roleId, role, text);
 assert.equal(track('مهندس كهرباء'), 'engineering');
-for (const text of ['شيف جزار اسماك', 'يدور علي شغل بوفيه', 'مشرف قسم مخبوزات في القاهره', 'في ملابس الجاهزه', 'انا اشراف هوس في مستشفي خاص', 'فني صيانه تكييفات', 'مجال النجاره من المكن', 'فني او مهني او تركيبات', 'كنت بشتغل مشرفه في مدارس انترناشيونال', 'بدور على شغل بالسيارة']) assert.ok(outsideCurrentFields(text), text);
+for (const text of ['في ملابس الجاهزه', 'فني او مهني او تركيبات', 'كنت بشتغل مشرفه في مدارس انترناشيونال']) assert.ok(outsideCurrentFields(text), text);
+for (const [text, role] of [['شيف جزار اسماك', 'hsp_chef'], ['يدور علي شغل بوفيه', 'srv_office_boy'], ['مشرف قسم مخبوزات في القاهره', 'hsp_chef'], ['انا اشراف هوس في مستشفي خاص', 'hsp_housekeeping'], ['فني صيانه تكييفات', 'trd_hvac'],
+  ['مجال النجاره من المكن', 'trd_carpenter'], ['بدور على شغل بالسيارة', 'drv_driver']] as const) { assert.ok(!outsideCurrentFields(text), text); assert.equal(searchChoices(text).field?.roleId, role, text); }
 for (const text of ['ممكن خدمه عملاء بس عربي فقط', 'كول سنتر عربي', 'انا مش بفهم انجليزي عايزه حاجه بالعربي', 'خدمة عملاء عربي من البيت']) assert.ok(arabicOnly(text), text);
 for (const text of ['بجيد العربي والانجليزي', 'والإنجليزية متوسطه']) assert.ok(!arabicOnly(text), text);
 for (const text of ['اي حاجه', 'اوافق ع اي', 'بدور على شغل في اي مجال']) assert.ok(anyWork(text), text);
@@ -140,9 +146,14 @@ for (const text of ['تقلي مبتدأ', 'ست بيت', 'اول مرة اشت�
 for (const text of ['هو المتاح شغل ايه', 'اية الشغل المتاح حاليا']) assert.ok(asksWhatIsAvailable(text), text);
 assert.ok(picksListedJob('عجبتني التانية')); assert.ok(!picksListedJob('ورينى كدة الاول')); assert.ok(!picksListedJob('لما نشوف الشغل الاول'));
 // The numbered menu: the same order as the message, alone or with a city; an address or years are never a choice.
-assert.deepEqual(JOB_FIELDS_MENU.split('\n').map((_, i) => menuPick(String(i + 1))?.field.track),
+const menuLines = JOB_FIELDS_MENU.split('\n');
+assert.deepEqual(menuLines.slice(0, 9).map((_, i) => menuPick(String(i + 1))?.field.track),
   ['accounting', 'sales', 'customer_service', 'hr_admin', 'hr_admin', 'marketing', 'tech', 'engineering', 'supply_chain']);
-assert.equal(JOB_FIELDS_MENU.split('\n').length, 9);
+// #146: the last line has no numbers; each name on it, alone or with a city, opens its field.
+assert.equal(menuLines.length, 10); assert.ok(menuLines[9].startsWith('أو اكتب: '));
+const named = menuLines[9].replace('أو اكتب: ', '').split('، ');
+assert.deepEqual(named.map(name => searchChoices(name).field?.track), ['security', 'driving', 'hospitality', 'services', 'trades']);
+for (const name of named) for (const said of [`${name} الجيزة`, `عايز ${name} في القاهرة`]) { const got = searchChoices(said); assert.equal(got.field?.track, searchChoices(name).field?.track, said); assert.ok(got.place, said); }
 for (const [text, n, alone] of [['3', 3, true], ['٣', 3, true], ['3️⃣', 3, true], ['رقم 3', 3, true], ['3 الجيزة', 3, false], ['3-الجيزه', 3, false], ['2 و 3', 2, true], ['4 من البيت', 4, false]] as const) {
   const pick = menuPick(text); assert.equal(pick?.n, n, text); assert.equal(pick?.alone, alone, text);
 }
@@ -174,7 +185,8 @@ for (const [said, governorate] of [['عايز شغل فى الضرايب بسو�
 assert.equal(searchChoices('عاوزة بأكتوبر').place?.metro, 'greater_cairo'); assert.equal(searchChoices('اشتغلت من ٢٠٠٦ حتي أكتوبر ٢٠٢٤').place, undefined); assert.equal(searchChoices('لحد اكتوبر').place, undefined);
 for (const [said, track] of [['عندى خبرة بخدمه العملاء', 'customer_service'], ['اوالمخازن', 'supply_chain'], ['للمبيعات', 'sales']] as const) assert.equal(searchChoices(said).field?.track, track, said);
 for (const said of ['تغطى تكاليف المعيشة', 'بيانات', 'بسمة', 'وليد', 'لبنى']) assert.equal(searchChoices(said).field, undefined, said);
-for (const said of ['صيانه', 'جوده', 'السوبرماركت', 'انا كبابجي', 'اخصائي اجتماعي', 'زراعة', 'عايزه عيادات', 'اوامن', 'أنا عاوزة بمدرسة', 'بريستا من المنصوره']) assert.equal(outsideCurrentFields(said), true, said);
+for (const [said, role] of [['صيانه', 'trd_mechanic'], ['جوده', 'trd_quality'], ['السوبرماركت', 'hsp_cashier'], ['انا كبابجي', 'hsp_chef'], ['اوامن', 'sec_guard'], ['بريستا من المنصوره', 'hsp_waiter']] as const) assert.equal(searchChoices(said).field?.roleId, role, said);
+for (const said of ['اخصائي اجتماعي', 'زراعة', 'عايزه عيادات', 'أنا عاوزة بمدرسة']) assert.equal(outsideCurrentFields(said), true, said);
 for (const said of ['مش شرط سواق', 'خريجة زراعة قسم وقاية', 'ليسانس آداب علم نفس', 'شغالة في شركة', 'صيانة هاردات ولاب توب', 'اوقات الشغل', 'المعيشة صعبة']) assert.equal(outsideCurrentFields(said), false, said);
 for (const [said, n] of [['وممكن رقم 3', 3], ['طب لو 3او 4', 3], ['2 أو 9ممكن', 2], ['1الي 4', 1], ['عباره عن رقم 3', 3], ['الجيزة3', 3], ['ورقم 9', 9], ['2/9 اوسائق خاص', 2], ['او 5 اسوان ادفو', 5]] as const) assert.equal(menuPick(said)?.n, n, said);
 for (const said of ['اكتوبر 6', '6 اكتوبر', 'عندي 3 عيال', 'من 7الي 4', '3 سنين خبرة', 'مواليد 2']) assert.equal(menuPick(said), null, said);

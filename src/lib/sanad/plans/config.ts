@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { sanadLog } from '../redact';
-import { DEFAULT_SANAD_PLANS, DEFAULT_FREE_PREVIEW_LIMITS, PAYMENT_METHOD_IDS, type PaymentMethod, type SanadPlansConfig, type SanadTrack } from './types';
-import { isSanadTrack, SANAD_TRACK_IDS } from '../tracks';
+import { DEFAULT_SANAD_PLANS, DEFAULT_FREE_PREVIEW_LIMITS, PAYMENT_METHOD_IDS, TRACK_PLAN_LABEL_AR, type PaymentMethod, type SanadPlansConfig, type SanadTrack } from './types';
+import { isSanadTrack, SANAD_TRACK_IDS, SANAD_TRACK_PLAN_PREFIX } from '../tracks';
 export { DEFAULT_SANAD_PLANS } from './types';
 
 const integer = (min: number, max: number) => z.number().int().min(min).max(max);
@@ -27,7 +27,7 @@ const schema = z.object({
     track: z.enum(SANAD_TRACK_IDS), labelAr: z.string().trim().min(1).max(60),
     priceEgp: integer(1, 100000).nullable(), durationDays: integer(1, 90), returning: z.boolean(), active: z.boolean(),
     trial: z.object({ jobs: integer(1, 100), maxExtensions: integer(0, 10) }).optional(),
-  }).refine(p => !(p.trial && p.returning), 'a trial cannot be a returning plan')).min(1).max(40).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
+  }).refine(p => !(p.trial && p.returning), 'a trial cannot be a returning plan')).min(1).max(80).refine(plans => new Set(plans.map(p => p.id)).size === plans.length, 'duplicate plan ids'),
   seats: tracks(integer(0, 10000).nullable(), DEFAULT_SANAD_PLANS.seats),
   guarantee: z.object({ target: tracks(integer(1, 500), DEFAULT_SANAD_PLANS.guarantee.target), extendStepDays: integer(1, 30), guarantee2ApprovedSends: integer(1, 500),
     // Defaulted so plans documents stored before the B1 cap existed stay valid and gain the cap.
@@ -37,22 +37,27 @@ const schema = z.object({
 export type PlansValidation = { ok: true; config: SanadPlansConfig } | { ok: false; errors: string[] };
 /** Owner decision Dec 17, 2026 (DECISIONS #112, 4-ب): the new tracks sell at the accounting price. A track
  * with no plan of its own yet gets its default plans (ids, labels) priced AND switched on/off like the 30-day
- * accounting plan of the same kind (new / returning) — the active priced one first. Once staff save
+ * accounting plan of the same kind (new / returning) — the active priced one first — and the accounting trial,
+ * so every field makes the same offer (#146). Once staff save
  * «باقات سند» the plans are stored and stand alone. */
 function withInheritedPlans(config: SanadPlansConfig): SanadPlansConfig {
-  const missing = SANAD_TRACK_IDS.filter(track => track !== 'engineering' && track !== 'accounting'
+  const missing = SANAD_TRACK_IDS.filter((track): track is keyof typeof TRACK_PLAN_LABEL_AR => track !== 'engineering' && track !== 'accounting'
     && !config.plans.some(p => p.track === track));
   if (!missing.length) return config;
   const accounting = (returning: boolean) => {
     const candidates = config.plans.filter(p => p.track === 'accounting' && p.returning === returning && p.durationDays === 30);
     return candidates.find(p => p.active && p.priceEgp !== null) ?? candidates.find(p => p.active) ?? candidates[0];
   };
-  const inherited = DEFAULT_SANAD_PLANS.plans.filter(p => missing.includes(p.track) && !config.plans.some(c => c.id === p.id))
+  const inherited = DEFAULT_SANAD_PLANS.plans.filter(p => missing.some(track => track === p.track) && !config.plans.some(c => c.id === p.id))
     .map(p => {
       const source = accounting(p.returning);
       return source ? { ...p, priceEgp: source.priceEgp, active: source.active } : { ...p };
     });
-  return { ...config, plans: [...config.plans, ...inherited] };
+  const trials = config.plans.filter(p => p.track === 'accounting' && p.trial && p.active);
+  const inheritedTrials = missing.flatMap(track => trials.map(p => ({ ...p, id: `${SANAD_TRACK_PLAN_PREFIX[track]}${p.durationDays}d`, track,
+    labelAr: `سند ${TRACK_PLAN_LABEL_AR[track]} – ${daysAr(p.durationDays)} تجربة` }))).filter((p, i, all) => all.findIndex(o => o.id === p.id) === i
+    && ![...config.plans, ...inherited].some(o => o.id === p.id));
+  return { ...config, plans: [...config.plans, ...inherited, ...inheritedTrials] };
 }
 /** `inherit: false` returns exactly the stored/submitted plans — what a save writes and validates. */
 export function parseSanadPlansConfig(raw: unknown, opts: { inherit?: boolean } = {}): PlansValidation {

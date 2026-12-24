@@ -104,7 +104,8 @@ async function main(): Promise<void> {
   const unclassified = matchJobFromVacancy('stale-unknown', { roleId: 'eng_technical_office', title: 'Synthetic unknown job' });
   assert.equal(unclassified.roleId, 'eng_technical_office'); assert.equal(unclassified.track, 'engineering');
   // S2#7: a title the current classifier vetoes for its stored role loses that role; an unreadable one keeps it.
-  assert.equal(matchJobFromVacancy('stale-tech', { roleId: 'eng_electrical', title: 'Electrical Technician' }).roleId, null);
+  assert.equal(matchJobFromVacancy('stale-tech', { roleId: 'eng_electrical', title: 'Electrical & Instrumentation Technician' }).roleId, null);
+  assert.equal(matchJobFromVacancy('stale-tech', { roleId: 'eng_electrical', title: 'Electrical Technician' }).roleId, 'trd_electrician', '#146');
   const itArchitect = matchJobFromVacancy('stale-it', { roleId: 'eng_architect', title: 'Software Architect' });
   // Dec 17: IT architects now belong to the tech track; never the building discipline.
   assert.equal(itArchitect.roleId, 'tech_software'); assert.equal(itArchitect.track, 'tech');

@@ -48,6 +48,10 @@ export interface CollectDeps {
   checkProviderQuota?: boolean;
   mx?: MxDeps;
   alertDeps?: Omit<OpsAlertDeps, 'db'>;
+  /** Searches read side by side (default 1). One search takes ~14 s, so one lane ends a 30-search run at the deadline halfway. */
+  lanes?: number;
+  /** The name its health is recorded under (default «jsearch»). */
+  source?: string;
 }
 
 export interface CollectSummary {
@@ -140,13 +144,13 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
   try {
     const result = await collectSeedRun(deps);
     if (result.requests || result.failed || ['provider_quota_unknown', 'provider_quota'].includes(result.stoppedBy ?? '')) {
-      await recordSourceRun({ db: deps.db, ...deps.alertDeps }, { source: 'jsearch', nowMs: deps.nowMs,
+      await recordSourceRun({ db: deps.db, ...deps.alertDeps }, { source: deps.source ?? 'jsearch', nowMs: deps.nowMs,
         ok: result.failed === 0 && result.errors.length === 0
           && !['provider_quota_unknown', 'provider_quota', 'quota_or_auth'].includes(result.stoppedBy ?? ''), yielded: result.postings });
     }
     return result;
   } catch (error) {
-    await recordSourceRun({ db: deps.db, ...deps.alertDeps }, { source: 'jsearch', nowMs: deps.nowMs, ok: false, yielded: 0 });
+    await recordSourceRun({ db: deps.db, ...deps.alertDeps }, { source: deps.source ?? 'jsearch', nowMs: deps.nowMs, ok: false, yielded: 0 });
     throw error;
   }
 }
@@ -189,96 +193,107 @@ async function collectSeedRun(deps: CollectDeps): Promise<CollectSummary> {
   if (!usable.length) { s.stoppedBy = 'provider_quota'; return s; }
   const deadline: Deadline = { deadlineMs: deps.deadlineMs, clock };
 
+  // Lanes share a key: only the first to find it spent moves on, or the next key would be skipped unread.
+  const leaveKey = (keyIndex: number) => { if (usable[current] === keyIndex) current++; };
+  const queue = [...seed];
   let consecutiveRateLimits = 0;
-  pairs: for (const { roleId, cityId } of seed) {
-    if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { s.stoppedBy = 'deadline'; break; }
-    advanceSpent();
-    if (current >= usable.length) { s.stoppedBy = 'provider_quota'; break; }
+  const lane = async (): Promise<void> => {
+    pairs: for (let pair = queue.shift(); pair && !s.stoppedBy; pair = queue.shift()) {
+      const { roleId, cityId } = pair;
+      if (deps.deadlineMs !== undefined && clock() > deps.deadlineMs - SAFETY_MS) { s.stoppedBy = 'deadline'; break; }
+      advanceSpent();
+      if (current >= usable.length) { s.stoppedBy = 'provider_quota'; break; }
 
-    const key = searchKey(roleId, cityId, window, ymd);
-    const claim = await claimSearch(deps.db, key, owner, deps.nowMs);
-    if (claim.status === 'cached') { s.cached++; continue; }
-    if (claim.status === 'busy') { s.busy++; continue; }
-    if (claim.status === 'deferred') { s.deferred++; continue; }
-    const fence = claim.fence!;
+      const key = searchKey(roleId, cityId, window, ymd);
+      const claim = await claimSearch(deps.db, key, owner, deps.nowMs);
+      if (claim.status === 'cached') { s.cached++; continue; }
+      if (claim.status === 'busy') { s.busy++; continue; }
+      if (claim.status === 'deferred') { s.deferred++; continue; }
+      const fence = claim.fence!;
 
-    let postings = claim.pending;
-    if (!postings) {
-      const params = buildJSearchParams(roleId, cityId, window, 1);
-      let pairRequests = 0;
-      // Rotate keys for THIS pair: an exhausted, rejected or capped key hands the same search to the next one.
-      for (;;) {
-        advanceSpent();
-        if (current >= usable.length) { s.stoppedBy = 'provider_quota'; break pairs; }
-        const keyIndex = usable[current], stats = s.keys[keyIndex];
-        const attemptId = `${key}#${fence}#${keyIndex}`;
-        const reserved = await reserveBudget(deps.db, {
-          api: 'jsearch', pool: deps.pool ?? 'paid', amount: params.num_pages, attemptId, caps: deps.caps, nowMs: deps.nowMs, provider: stats.id,
-        });
-        if (!reserved.ok) {
-          if (reserved.reason === 'provider_cap') {
-            stats.state = 'exhausted'; current++;
-            if (current < usable.length) continue;
+      let postings = claim.pending;
+      if (!postings) {
+        const params = buildJSearchParams(roleId, cityId, window, 1);
+        let pairRequests = 0;
+        // Rotate keys for THIS pair: an exhausted, rejected or capped key hands the same search to the next one.
+        for (;;) {
+          advanceSpent();
+          if (current >= usable.length) { s.stoppedBy = 'provider_quota'; break pairs; }
+          const keyIndex = usable[current], stats = s.keys[keyIndex];
+          const attemptId = `${key}#${fence}#${keyIndex}`;
+          const reserved = await reserveBudget(deps.db, {
+            api: 'jsearch', pool: deps.pool ?? 'paid', amount: params.num_pages, attemptId, caps: deps.caps, nowMs: deps.nowMs, provider: stats.id,
+          });
+          if (!reserved.ok) {
+            if (reserved.reason === 'provider_cap') {
+              stats.state = 'exhausted'; leaveKey(keyIndex);
+              if (current < usable.length) continue;
+            }
+            s.budgetDenied = reserved.reason ?? 'denied';
+            s.stoppedBy = 'budget';
+            await finishSearch(deps.db, key, fence, { state: 'failed', postingIds: [], requests: pairRequests, error: `budget:${s.budgetDenied}`, nowMs: deps.nowMs });
+            break pairs;
           }
-          s.budgetDenied = reserved.reason ?? 'denied';
-          s.stoppedBy = 'budget';
-          await finishSearch(deps.db, key, fence, { state: 'failed', postingIds: [], requests: pairRequests, error: `budget:${s.budgetDenied}`, nowMs: deps.nowMs });
-          break pairs;
-        }
 
-        const res = await fetchJSearch(params, { apiKey: apiKeys[keyIndex], baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl, nowMs: deps.nowMs });
-        // Billed pages: known on success; ambiguous on failure → keep the whole reservation.
-        // The ledger settles against the provider recorded on the reservation.
-        await settleBudget(deps.db, { api: 'jsearch', period: reserved.period!, attemptId, actual: res.ok ? res.pagesRequested : null });
-        s.requests += params.num_pages;
-        pairRequests += params.num_pages;
-        stats.requests += params.num_pages;
-        stats.state = stats.remaining !== null && stats.requests >= stats.remaining ? 'exhausted' : 'ok';
-        if (!res.ok) {
-          if (res.error === 'quota_exhausted' || res.error === 'unauthorized') {
-            stats.state = res.error === 'unauthorized' ? 'unauthorized' : 'exhausted';
-            current++;
-            if (current < usable.length) continue;
+          // Counted before the answer, so the other lanes see this key's last request go.
+          s.requests += params.num_pages;
+          pairRequests += params.num_pages;
+          stats.requests += params.num_pages;
+          const res = await fetchJSearch(params, { apiKey: apiKeys[keyIndex], baseUrl: deps.baseUrl, fetchImpl: deps.fetchImpl, nowMs: deps.nowMs });
+          // Billed pages: known on success; ambiguous on failure → keep the whole reservation.
+          // The ledger settles against the provider recorded on the reservation.
+          await settleBudget(deps.db, { api: 'jsearch', period: reserved.period!, attemptId, actual: res.ok ? res.pagesRequested : null });
+          if (stats.state !== 'unauthorized' && stats.state !== 'exhausted') stats.state = stats.remaining !== null && stats.requests >= stats.remaining ? 'exhausted' : 'ok';
+          if (!res.ok) {
+            if (res.error === 'quota_exhausted' || res.error === 'unauthorized') {
+              stats.state = res.error === 'unauthorized' ? 'unauthorized' : 'exhausted';
+              leaveKey(keyIndex);
+              if (current < usable.length) continue;
+            }
+            s.failed++;
+            s.errors.push(`${key}: ${res.error}${res.status ? ` (${res.status})` : ''}`);
+            await finishSearch(deps.db, key, fence, { state: 'failed', postingIds: [], requests: pairRequests, error: res.error ?? null, nowMs: deps.nowMs });
+            consecutiveRateLimits = res.error === 'rate_limited' ? consecutiveRateLimits + 1 : 0;
+            if (consecutiveRateLimits >= 2) { s.stoppedBy = 'rate_limited'; break pairs; }
+            if (res.error === 'quota_exhausted' || res.error === 'unauthorized') { s.stoppedBy = 'quota_or_auth'; break pairs; }
+            continue pairs;
           }
-          s.failed++;
-          s.errors.push(`${key}: ${res.error}${res.status ? ` (${res.status})` : ''}`);
-          await finishSearch(deps.db, key, fence, { state: 'failed', postingIds: [], requests: pairRequests, error: res.error ?? null, nowMs: deps.nowMs });
-          consecutiveRateLimits = res.error === 'rate_limited' ? consecutiveRateLimits + 1 : 0;
-          if (consecutiveRateLimits >= 2) { s.stoppedBy = 'rate_limited'; break pairs; }
-          if (res.error === 'quota_exhausted' || res.error === 'unauthorized') { s.stoppedBy = 'quota_or_auth'; break pairs; }
-          continue pairs;
-        }
 
-        consecutiveRateLimits = 0;
-        const fetched = res.postings.map(normalizePosting);
-        try {
-          if (!await saveSearchPage(deps.db, key, fence, fetched, pairRequests, deps.nowMs)) continue pairs;
-        } catch (err) {
-          // Oversized pages are not silently truncated, and a failed checkpoint must not immediately repay.
-          s.failed++;
-          s.errors.push(`${key}: checkpoint ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
-          await finishSearch(deps.db, key, fence, { state: 'failed', postingIds: [], requests: pairRequests, error: 'checkpoint_failed', nowMs: deps.nowMs });
-          continue pairs;
+          consecutiveRateLimits = 0;
+          const fetched = res.postings.map(normalizePosting);
+          try {
+            if (!await saveSearchPage(deps.db, key, fence, fetched, pairRequests, deps.nowMs)) continue pairs;
+          } catch (err) {
+            // Oversized pages are not silently truncated, and a failed checkpoint must not immediately repay.
+            s.failed++;
+            s.errors.push(`${key}: checkpoint ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
+            await finishSearch(deps.db, key, fence, { state: 'failed', postingIds: [], requests: pairRequests, error: 'checkpoint_failed', nowMs: deps.nowMs });
+            continue pairs;
+          }
+          postings = fetched;
+          break;
         }
-        postings = fetched;
+      }
+      const mx = await mxForNormalized(postings, mxCache, deps.mx, deadline);
+      const stored = await storeAll(deps.db, postings, deps.nowMs, mx, { key, fence }, s, key, holidays, deadline);
+      const postingIds = [...new Set([...(claim.postingIds ?? []), ...stored.ids])];
+      if (stored.stale) { s.errors.push(`${key}: lease lost — another worker owns this search`); continue; }
+      if (stored.timedOut) {
+        // Leave it 'partial' so a later run (new lease) finishes the remaining postings.
+        await finishSearch(deps.db, key, fence, { state: 'partial', postingIds, pending: stored.pending, requests: 0, nowMs: deps.nowMs });
+        s.stoppedBy = 'deadline';
         break;
       }
+      s.fetched++;
+      await finishSearch(deps.db, key, fence, {
+        state: stored.partial ? 'partial' : 'complete', postingIds, pending: stored.pending, requests: 0, nowMs: deps.nowMs,
+      });
     }
-    const mx = await mxForNormalized(postings, mxCache, deps.mx, deadline);
-    const stored = await storeAll(deps.db, postings, deps.nowMs, mx, { key, fence }, s, key, holidays, deadline);
-    const postingIds = [...new Set([...(claim.postingIds ?? []), ...stored.ids])];
-    if (stored.stale) { s.errors.push(`${key}: lease lost — another worker owns this search`); continue; }
-    if (stored.timedOut) {
-      // Leave it 'partial' so a later run (new lease) finishes the remaining postings.
-      await finishSearch(deps.db, key, fence, { state: 'partial', postingIds, pending: stored.pending, requests: 0, nowMs: deps.nowMs });
-      s.stoppedBy = 'deadline';
-      break;
-    }
-    s.fetched++;
-    await finishSearch(deps.db, key, fence, {
-      state: stored.partial ? 'partial' : 'complete', postingIds, pending: stored.pending, requests: 0, nowMs: deps.nowMs,
-    });
-  }
+  };
+  // A lane that throws must not leave the others writing after the run has ended.
+  const ended = await Promise.allSettled(Array.from({ length: Math.max(1, deps.lanes ?? 1) }, lane));
+  const broken = ended.find(one => one.status === 'rejected');
+  if (broken) throw broken.reason;
   return s;
 }
 

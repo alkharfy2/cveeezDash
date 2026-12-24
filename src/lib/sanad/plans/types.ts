@@ -1,4 +1,4 @@
-import { SANAD_TRACK_IDS, type SanadTrack } from '../tracks';
+import { SANAD_TRACK_IDS, SANAD_TRACK_PLAN_PREFIX, type SanadTrack } from '../tracks';
 
 export type { SanadTrack };
 export interface SanadPlan {
@@ -40,12 +40,15 @@ export function guaranteeTypeFor(track: SanadTrack): GuaranteeType {
 export function tracksRecord<T>(value: T): Record<SanadTrack, T> {
   return Object.fromEntries(SANAD_TRACK_IDS.map(track => [track, value])) as Record<SanadTrack, T>;
 }
-const NEW_TRACK_PLANS: SanadPlan[] = ([
-  ['sales', 'sales', 'مبيعات'], ['customer_service', 'cs', 'خدمة عملاء'], ['tech', 'tech', 'تكنولوجيا'],
-  ['marketing', 'mkt', 'تسويق'], ['hr_admin', 'hr', 'موارد بشرية وإدارة'], ['supply_chain', 'scm', 'مشتريات ومخازن'],
-] as const).flatMap(([track, prefix, label]) => [
-  { id: `sanad_${prefix}_30d`, track, labelAr: `سند ${label} – 30 يوم`, priceEgp: null, durationDays: 30, returning: false, active: true },
-  { id: `sanad_${prefix}_30d_returning`, track, labelAr: `سند ${label} – تجديد أو عميل سابق`, priceEgp: null, durationDays: 30, returning: true, active: true },
+/** Plan names of every track after the first two. */
+export const TRACK_PLAN_LABEL_AR: Record<Exclude<SanadTrack, 'engineering' | 'accounting'>, string> = {
+  sales: 'مبيعات', customer_service: 'خدمة عملاء', tech: 'تكنولوجيا', marketing: 'تسويق', hr_admin: 'موارد بشرية وإدارة', supply_chain: 'مشتريات ومخازن',
+  security: 'أمن وحراسة', driving: 'سواقة وتوصيل', hospitality: 'مطاعم وفنادق', services: 'نظافة وبوفيه', trades: 'فنيين وعمال إنتاج',
+};
+const NEW_TRACK_PLANS: SanadPlan[] = (Object.keys(TRACK_PLAN_LABEL_AR) as (keyof typeof TRACK_PLAN_LABEL_AR)[])
+  .map(track => [track, SANAD_TRACK_PLAN_PREFIX[track], TRACK_PLAN_LABEL_AR[track]] as const).flatMap(([track, prefix, label]) => [
+  { id: `${prefix}30d`, track, labelAr: `سند ${label} – 30 يوم`, priceEgp: null, durationDays: 30, returning: false, active: true },
+  { id: `${prefix}30d_returning`, track, labelAr: `سند ${label} – تجديد أو عميل سابق`, priceEgp: null, durationDays: 30, returning: true, active: true },
 ]);
 export const DEFAULT_SANAD_PLANS: SanadPlansConfig = {
   version: 1,

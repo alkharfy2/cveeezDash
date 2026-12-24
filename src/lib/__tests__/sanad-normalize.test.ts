@@ -185,7 +185,7 @@ async function main() {
     ['Plumbing Site Engineer', 'eng_mep'], ['مهندس مكتب فني صحي', 'eng_mep'],
     ['Technical Office Engineer - Fire Fighting', 'eng_mep'], ['مهندس موقع مكافحة الحريق', 'eng_mep'],
     ['MEP Planning Engineer', 'eng_mep'], ['Quantity Surveyor – Plumbing', 'eng_mep'],
-    ['HVAC Technician', null], ['Plumbing Foreman', null],
+    ['HVAC Technician', 'trd_hvac'], ['Plumbing Foreman', null],
     ['Technical Office Engineer', 'eng_technical_office'], ['Structural Engineer', 'eng_civil'],
     ['Civil Site Engineer', 'eng_civil'],
     ['Civil Technical Office Manager', 'eng_civil'],
@@ -240,12 +240,12 @@ async function main() {
     ['Project Engineer', 'eng_project'], ['مهندس مشروعات', 'eng_project'], ['Projects Engineer', 'eng_project'], ['مهندس مشروع', 'eng_project'],
     ['Electrical Maintenance Engineer', 'eng_electrical'], ['QA/QC Civil Engineer', 'eng_civil'],
     ['Electrical Sales Engineer', 'eng_electrical'], ['MEP Mechanical Engineer', 'eng_mechanical'],
-    ['Electrical Technician', null],
+    ['Electrical Technician', 'trd_electrician'],
     ['Mechanical Foreman', null],
     ['Electrical Operator', null],
     ['Mechanical Draftsman', null],
     ['Electrical Draughtsman', null],
-    ['فني كهرباء', null],
+    ['فني كهرباء', 'trd_electrician'],
     ['فورمان ميكانيكا', null],
     ['مشغل ميكانيكا', null],
     ['رسام معماري', null],
@@ -318,7 +318,7 @@ async function main() {
     'eng_mechanical', 'eng_electrical', 'eng_site', 'eng_technical_office', 'eng_sales', 'eng_agri', 'eng_telecom', 'eng_interior', 'eng_automation', 'eng_industrial']);
   assert.deepEqual([...new Set(PHASE_B_SEED.map(s => s.roleId))], [...JSEARCH_SEED_ROLE_IDS]);
   assert.equal(new Set(SANAD_ROLE_IDS).size, SANAD_ROLE_IDS.length);
-  assert.equal(SANAD_ROLE_IDS.length, 72, '30 engineering/accounting roles + 42 in the Dec 17 tracks');
+  assert.equal(SANAD_ROLE_IDS.length, 94, '30 engineering/accounting roles + 42 in the Dec 17 tracks + 22 of #146');
   assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'accounting').length, 10);
   assert.equal(SANAD_ROLE_IDS.filter(id => SANAD_ROLES[id].track === 'engineering').length, 20);
   for (const id of SANAD_ROLE_IDS) assert.equal(classifyRole(SANAD_ROLES[id].queryEn), id);

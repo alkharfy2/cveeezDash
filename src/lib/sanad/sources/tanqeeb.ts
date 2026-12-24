@@ -101,7 +101,7 @@ export const TANQEEB_ROLE_SLUGS = {
   scm_supply_chain: { en: 'supply-chain-manager-jobs', ar: 'وظائف-مدير-سلسلة-التوريد' },
   scm_logistics: { en: 'Logistics-manager-jobs', ar: 'وظائف-مدير-الخدمات-اللوجستية' },
   scm_warehouse: { en: 'Store-Keeper-Jobs', ar: 'وظائف-أمين-مخازن' },
-} satisfies Record<SanadRoleId, { en: string; ar?: string }>;
+} satisfies Partial<Record<SanadRoleId, { en: string; ar?: string }>>;
 
 /** Two daily waves stay inside one run's request budget: «core» = the engineering and accounting
  * pages (unchanged), «more» = the Dec 17, 2026 tracks, read by a second cron run. */

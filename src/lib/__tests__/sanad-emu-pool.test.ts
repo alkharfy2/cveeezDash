@@ -512,6 +512,24 @@ async function main() {
     for (const collection of await db.listCollections()) await inspectDocs(collection);
     console.log('✓ JSearch rotates exhausted/unknown/rejected/capped keys, retries the same pair and stores only opaque ids');
 
+    // #146: three searches side by side. A spent key found by all three is left once, so the next key is used and the third stays untouched.
+    {
+      const laneKeys = ['lane-first', 'lane-second', 'lane-third'], used: number[] = []; let open = 0, most = 0;
+      const pairs = (['acc_general', 'eng_civil', 'eng_mechanical', 'eng_electrical'] as const).flatMap(roleId => (['greater_cairo', 'alexandria'] as const).map(cityId => ({ roleId, cityId })));
+      const lanes = await collectSeed({ db, nowMs: NOW + 200 * DAY, holidays: new Set(), apiKeys: laneKeys, seed: pairs, lanes: 3, source: 'jsearch_workers', mx: MX_OK, caps: jsearchCaps({}, laneKeys),
+        fetchImpl: async (url, init) => {
+          if (new URL(String(url)).pathname === '/usage') return Response.json({ data: { quotas: [{ name: 'Requests', remaining: 50 }] } });
+          const index = laneKeys.indexOf(new Headers(init?.headers).get('x-api-key')!); used.push(index);
+          most = Math.max(most, ++open); await new Promise(r => setTimeout(r, 400)); open--;
+          return index === 0 ? new Response('quota exceeded', { status: 429 }) : Response.json({ data: { jobs: [j1] } });
+        } });
+      assert.deepEqual([lanes.fetched, lanes.cached, lanes.failed, lanes.stoppedBy, lanes.errors], [8, 0, 0, null, []]);
+      assert.equal(most, 3, 'three at a time'); assert.ok(used.filter(i => i === 0).length <= 3); assert.equal(used.filter(i => i === 1).length, 8); assert.ok(!used.includes(2), 'the third key is not touched');
+      assert.deepEqual(lanes.keys.map(k => k.state), ['exhausted', 'ok', 'unused']);
+      assert.equal(new Set((await db.collection('sanad_searches').where('state', '==', 'complete').get()).docs.map(d => d.id).filter(id => id.includes(businessYmd(NOW + 200 * DAY)))).size, 8);
+      console.log('✓ JSearch lanes: every search once, a spent key left once');
+    }
+
     await identityCases(db);
     await revalidationCases(db);
 

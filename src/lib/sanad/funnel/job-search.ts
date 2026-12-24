@@ -1,7 +1,7 @@
 import { normalizeText } from '@/lib/funnel/arabic';
 import { judgeFreshness } from '../jobs/dates';
 import { placeMatches } from '../jobs/places';
-import { classifyRole, displayJobTitle, isJobDigest, isReservedPost, phraseMatcher, RARE_LANGUAGE_RE, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority,
+import { classifyRole, displayJobTitle, isJobDigest, isReservedPost, phraseMatcher, RARE_LANGUAGE_RE, SANAD_ROLES, stripContacts, titleIsSentence, titleSeniority, WORKER_TRACKS,
   type SanadRoleId, type SanadTrack } from '../jobs/roles';
 import { titleAsksEnglish, titleSpecializations } from '../jobs/specializations';
 import type { SanadSkillId } from '../jobs/vocab';
@@ -44,9 +44,6 @@ const MENU_FIELDS: readonly Field[] = [
 export const ENTRY_TRACKS: readonly SanadTrack[] = ['customer_service', 'sales', 'hr_admin'];
 export const ANY_FIELD: Field = { track: 'customer_service', roleId: null };
 
-// These occupations contain a served word («مندوب»), so they are read before the served fields.
-const deliveryWork = phraseMatcher(['مندوب توصيل', 'مندوب تسليم', 'مندوب شحن', 'توصيل طلبات', 'دليفري', 'ديليفري', 'طيار دليفري', 'delivery',
-  'كابتن صاله', 'كابتن صالة', 'امين شرطة', 'مهندس زراعي بيطري']);
 // Only explicit occupations, after the supported-role lookup. A typo or an unknown
 // city is not evidence that Sanad can't serve the customer's field.
 const otherOccupations = phraseMatcher([
@@ -74,9 +71,14 @@ const otherOccupations = phraseMatcher([
 const moreOccupations = phraseMatcher(['صيانة', 'جودة', 'مراقبة الجودة', 'ملابس', 'محل ملابس', 'مصنع ملابس', 'مجال الملابس', 'مطاعم وكافيهات', 'كبابجي', 'مشويات', 'اخصائي اجتماعي', 'اخصائية اجتماعية', 'اخصائي نفسي', 'علم نفس', 'زراعة', 'زراعه', 'مستشفي', 'مستشفيات', 'عيادة', 'عيادات', 'بريستا', 'تعقيم', 'خياطه', 'ترزى', 'تشطيب', 'تشطيبات', 'بترول', 'البترول', 'اغسل صحون', 'غسيل صحون']);
 /** A craft named with an engineering word («لحام كهرباء») is still a craft; «مهندس كهرباء» is not. */
 const craft = phraseMatcher(['ميكانيكا سيارات', 'ميكانيكا السيارات', 'صيانة سيارات', 'صيانة السيارات', 'كهرباء سيارات', 'لحام', 'نجار', 'سباك', 'حداد', 'نقاش', 'مبلط', 'صنايعي', 'فني', 'كهربائي', 'ميكانيكي']);
+/** Care, health, teaching and law: a served word next to one of these («مشرفة باص مدرسة», «ممرضة في الأمن») does not make it a served field. */
+const notServed = phraseMatcher(['دكتور', 'دكتوره', 'طبيب', 'طبيبة', 'تمريض', 'التمريض', 'ممرض', 'ممرضة', 'صيدلي', 'صيدلانية', 'جليسة', 'جليسة مسنين', 'جليسة اطفال', 'شغالة في بيوت', 'شغالة في بيت', 'شغالة بيوت',
+  'شغل بيوت', 'شغل منازل', 'عاملة منزلية', 'مشرفة باص', 'مشرف باص', 'باص مدرسة', 'كوافير', 'حلاق', 'محامي', 'محامية', 'مدرس', 'مدرسة لغة', 'معلم', 'معلمة', 'رعاية مسنين', 'رعاية اطفال', 'بيبي سيتر', 'بنزينة', 'البنزينة', 'محطة بنزين']);
+/** These contain a served word («مهندس زراعي», «امين …») and are none of the fields. */
+const neverField = phraseMatcher(['امين شرطة', 'مهندس زراعي بيطري']);
 const words = (text: string) => normalizeText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/gu, ' ').trim();
-/** A technical diploma is a degree, not a trade: «معهد فني تجاري» still asks for any office job. */
-export const outsideCurrentFields = (text: string): boolean => {
+/** What they want to do, without what they studied or where they worked. A technical diploma is a degree, not a trade: «معهد فني تجاري» still asks for any office job. */
+function wishOf(text: string): { plain: string; work: string; wish: string; bare: string } {
   const plain = words(text);
   // A driving licence next to a degree is one more detail; alone, or with «سواق», it is the job.
   const work = (/(?:^| )(?:دبلوم|بكالوريوس|ليسانس|موهل)(?: |$)/u.test(plain) ? plain.replace(/(^| )رخصه (?:ال)?قياده(?: \S+)?(?= |$)/gu, '$1') : plain).replace(/(^| )(معهد|دبلوم|ثانوي|موهل|تعليم|بكالوريوس) (?:فني|فنيه|صنايع|صناعي)(?= |$)/gu, '$1$2');
@@ -84,13 +86,63 @@ export const outsideCurrentFields = (text: string): boolean => {
   // «السوبرماركت», «اوامن», «والملابس»: the article or the conjunction is glued. «مش شرط سواق» asks for nothing.
   const wish = work.replace(/(^| )(?:مش|مو) (?:شرط|لازم)(?: يكون| تكون)? \S+/gu, '$1')
     // «شغال في مستشفى ٥ سنين» names where, not what.
-    .replace(/(^| )((?:و|انا )?(?:شغال|شغاله|بشتغل|اشتغلت|كنت|خبره)(?: \S+){0,3}? (?:في|ف|ب)) (?:ال)?(?:مستشفي|مستشفيات|عياده|عيادات|مصنع|محل)(?= |$)/gu, '$1$2'), bare = wish.replace(/(^| )(?:و|او|ب|ل)?ال(?=\p{L}{3})/gu, '$1').replace(/(^| )(?:او|و|ب)(?=\p{L}{3})/gu, '$1');
-  return deliveryWork(wish) || otherOccupations(wish) || !/(?:^| )(?:و|ب)?(?:دبلوم|بكالوريوس|ليسانس|ليسان|موهل|خريج|خريجه|حاصل|حاصله|كليه|معهد|لابتوب|لاب|كمبيوتر|هارد|هاردات|موبايلات|مهندس|مهندسه|هندسه)(?: |$)/u.test(plain) && (moreOccupations(wish) || otherOccupations(bare) || moreOccupations(bare)) || /^(?:(?:انا|شغل|عايز شغل|عايزه شغل|عاوز شغل|بدور علي شغل) )?عامل(?:ه)?(?: (?:في|ف) .+)?$/u.test(work);
+    .replace(/(^| )((?:و|انا )?(?:شغال|شغاله|بشتغل|اشتغلت|كنت|خبره)(?: \S+){0,3}? (?:في|ف|ب)) (?:ال)?(?:مستشفي|مستشفيات|عياده|عيادات|مصنع|محل)(?= |$)/gu, '$1$2');
+  return { plain, work, wish, bare: wish.replace(/(^| )(?:و|او|ب|ل)?ال(?=\p{L}{3})/gu, '$1').replace(/(^| )(?:او|و|ب)(?=\p{L}{3})/gu, '$1') };
+}
+const WORKER_PLAIN = /^(?:(?:انا|شغل|عايز شغل|عايزه شغل|عاوز شغل|بدور علي شغل) )?عامل(?:ه)?(?: (?:في|ف) .+)?$/u;
+const DEVICE_REPAIR = /(?:^| )(?:موبايل|موبايلات|لابتوب|لاب|كمبيوتر|هارد|هاردات|اسنان|طبيه)(?: |$)/u;
+/** Crafts with no vacancies to search: «فني جبس بورد» is told so, not offered factory work. */
+const OTHER_CRAFT = /(?:^| )(?:و|او|ال)*(?:موبايل|موبايلات|لابتوب|لاب|كمبيوتر|هارد|هاردات|اسنان|طبيه|نقاش\S*|دهان\S*|جبس|جبسوم|محار\S*|مبيض|سيراميك|مبلط|سنجر|خياط\S*|ترزي|تركيبات|تحاليل|اشعه|معمل|مختبر|تخدير|عمليات)(?: |$)/u;
+const OTHER_SECURITY = /(?:^| )(?:و|ال)*(?:سلامه|صناعي|معلومات|سيبراني|غذائي)(?: |$)/u;
+type Said = ReturnType<typeof wishOf>;
+const says = (phrases: string[], unless?: RegExp) => { const match = phraseMatcher(phrases); return ({ wish, bare }: Said) => !unless?.test(wish) && (match(wish) || match(bare)); };
+/** #146: how the campaign's customers wrote these fields. The named job first, the whole field last; read after the served fields above. */
+const workerFields: [Field, (said: Said) => boolean][] = [
+  [{ track: 'driving', roleId: 'drv_heavy' }, says(['ونش', 'ونش شوكة', 'لودر', 'كلارك', 'جرار زراعي', 'سائق جرار', 'معدات ثقيلة'])],
+  [{ track: 'driving', roleId: 'drv_delivery' }, says(['توصيل', 'دليفري', 'ديليفري', 'delivery', 'طيار', 'مندوب شحن', 'مندوب تسليم', 'مندوب توزيع'])],
+  [{ track: 'driving', roleId: 'drv_driver' }, says(['سواقه', 'سواق', 'سائق', 'سايق', 'شغل بالسيارة', 'شغل بسيارتي', 'بعربيتي', 'بسيارتي', 'شغل بعربية', 'رخصة قيادة', 'رخصة تانية', 'رخصة درجة تانية', 'رخصة مهنية', 'driver'])],
+  [{ track: 'security', roleId: 'sec_supervisor' }, says(['اشراف امن', 'اشراف امني', 'مدير امني', 'مشرف امني'], OTHER_SECURITY)],
+  [{ track: 'security', roleId: 'sec_guard' }, says(['امن', 'حراسة', 'حارس', 'غفره', 'غفير', 'خفير', 'بواب', 'security'], OTHER_SECURITY)],
+  [{ track: 'hospitality', roleId: 'hsp_housekeeping' }, says(['هاوس', 'هاوس كيك', 'اشراف هوس', 'هوس كيبنج', 'خدمة الغرف', 'خدمة الغرفة', 'خدمة غرف', 'اغسل صحون', 'غسيل صحون', 'ستيور', 'housekeeping'])],
+  [{ track: 'hospitality', roleId: 'hsp_chef' }, says(['طبخ', 'طباخ', 'شيف', 'مخبوزات', 'مخبز', 'فران', 'جزاره', 'جزار', 'مشويات', 'كبابجي', 'chef'])],
+  [{ track: 'hospitality', roleId: 'hsp_cashier' }, says(['كاشير', 'سوبر ماركت', 'سوبرماركت', 'cashier'])],
+  [{ track: 'hospitality', roleId: 'hsp_waiter' }, says(['ويتر', 'باريستا', 'بريستا', 'بارستا', 'جرسون', 'كافيه', 'كافيهات', 'كافتيريا', 'كابتن صالة', 'waiter'])],
+  [{ track: 'hospitality', roleId: null }, says(['مطعم', 'مطاعم', 'فندق', 'فنادق', 'اغذية ومشروبات', 'الأغذية والمشروبات', 'hotel', 'hotels', 'restaurant'])],
+  [{ track: 'services', roleId: 'srv_office_boy' }, says(['بوفيه', 'اوفيس بوي'])],
+  [{ track: 'services', roleId: 'srv_cleaner' }, says(['نظافه', 'نضافه', 'ونضافه'])],
+  [{ track: 'trades', roleId: 'trd_welder' }, says(['لحام', 'حدادة', 'حداد'])],
+  [{ track: 'trades', roleId: 'trd_carpenter' }, says(['نجارة', 'نجار'])],
+  [{ track: 'trades', roleId: 'trd_plumber' }, says(['سباكة', 'سباك', 'تسليك مجاري', 'مجاري'])],
+  [{ track: 'trades', roleId: 'trd_hvac' }, says(['تكييف', 'تكييفات', 'تبريد وتكييف'])],
+  [{ track: 'trades', roleId: 'trd_electrician' }, says(['كهرباء', 'كهربا', 'كهربائي', 'كهربائى'])],
+  [{ track: 'trades', roleId: 'trd_mechanic' }, says(['ميكانيك', 'ميكانيكا', 'ميكانيكي', 'الميكانيكية', 'صيانة'], DEVICE_REPAIR)],
+  [{ track: 'trades', roleId: 'trd_quality' }, says(['جودة', 'مراقب فحص', 'مراقبة فحص', 'فحص نهائي', 'مجالي فحص'])],
+  [{ track: 'trades', roleId: 'trd_production' }, says(['انتاج', 'مشرف تشغيل', 'مصنع', 'مصانع', 'عمال', 'تعبئة', 'تعبة وتغليف', 'تعبة وتغاليف', 'تغليف'])],
+  [{ track: 'trades', roleId: null }, says(['فني', 'فنيين', 'صنايعي', 'صنيعي'], OTHER_CRAFT)],
+];
+/** The menu names two jobs in these lines: whoever writes the line back gets the whole field, not its first word. */
+const MENU_LINES: readonly [Field, (text: string) => boolean][] = [
+  [{ track: 'driving', roleId: null }, phraseMatcher(['سواقة وتوصيل'])], [{ track: 'hospitality', roleId: null }, phraseMatcher(['مطاعم وكاشير', 'مطاعم وفنادق'])],
+  [{ track: 'trades', roleId: null }, phraseMatcher(['فنيين وعمال إنتاج'])],
+];
+function workerFieldOf(text: string): Field | undefined {
+  if (notServed(text) || neverField(text)) return undefined;
+  const said = wishOf(text);
+  return workerFields.find(([, matches]) => matches(said))?.[0] ?? (WORKER_PLAIN.test(said.work) ? { track: 'trades', roleId: 'trd_production' } : undefined);
+}
+/** An occupation none of Sanad's fields holds. */
+export const outsideCurrentFields = (text: string): boolean => {
+  const { plain, wish, bare } = wishOf(text);
+  if (!(neverField(wish) || otherOccupations(wish) || !/(?:^| )(?:و|ب)?(?:دبلوم|بكالوريوس|ليسانس|ليسان|موهل|خريج|خريجه|حاصل|حاصله|كليه|معهد|لابتوب|لاب|كمبيوتر|هارد|هاردات|موبايلات|مهندس|مهندسه|هندسه)(?: |$)/u.test(plain) && (moreOccupations(wish) || otherOccupations(bare) || moreOccupations(bare)))) return false;
+  const served = searchChoices(text).field;
+  return !(served && (WORKER_TRACKS.has(served.track) || served.roleId === 'scm_worker'));
 };
 
 /** The served field a short phrase names, or undefined. */
 function fieldOf(text: string): Field | undefined {
   // «تغطي تكاليف المعيشة» is no cost accounting.
+  const line = MENU_LINES.find(([, matches]) => matches(text))?.[0];
+  if (line) return line;
   const title = words(text).replace(/(^| )(?:ب)?تكاليف (?:ال)?(?:معيشه|حياه|عيشه|بيت)(?= |$)/gu, '$1')
     .replace(/(^| )ال(?=مبيعات|محاسب|تسويق|مشتريات|مخازن|مهندس)/gu, '$1')
     .replace(/(^| )مهندسه /gu, '$1مهندس ').replace(/(^| )(مدني|معماري)ه(?= |$)/gu, '$1$2');
@@ -102,9 +154,10 @@ function fieldOf(text: string): Field | undefined {
   const glued = title.replace(/(^| )(?:او|و|ب|ل|ف)?(?:ال|لل)(?=\p{L}{3})/gu, '$1').replace(/(^| )(?:او|و|ب|ل|ف)(?=\p{L}{4})/gu, '$1');
   for (const candidate of new Set([/تكاليف/u.test(title) ? text : title, title, bare, split, glued])) {
     const roleId = classifyRole(candidate);
-    if (roleId) return { track: SANAD_ROLES[roleId].track, roleId };
+    // «مش شرط سواق», «ممرضة … أمن»: a worker's job is read from what they want, not from every word they wrote.
+    if (roleId && !(WORKER_TRACKS.has(SANAD_ROLES[roleId].track) && !workerFieldOf(text) && (notServed(text) || classifyRole(wishOf(text).wish) !== roleId))) return { track: SANAD_ROLES[roleId].track, roleId };
   }
-  return fields.find(([, matches]) => matches(text) || matches(split) || matches(glued))?.[0];
+  return fields.find(([, matches]) => matches(text) || matches(split) || matches(glued))?.[0] ?? workerFieldOf(text);
 }
 
 // «غير التسويق والمبيعات», «مش عاوزة مبيعات», «مبيعات لا» (campaign 2026-12-22: they got sales and marketing jobs).
@@ -159,8 +212,8 @@ export function searchChoices(input: string): SearchChoices {
   const text = stripContacts(input).replace(/(^|\s)(?:ال)?(?:مرتبات|رواتب)(?=\s+(?:\S+\s+)?(?:كام|بكام|[اإ]يه|قد|قليل[هة]|ضعيف[هة]|وحش[هة]|عالي[هة]|كويس[هة]|حلو[هة]|بتبد[اأ]|بتوصل)(?:\s|[?؟]|$))|(^|\s)(?:كام|[اإ]يه)\s+(?:ال)?(?:مرتبات|رواتب)(?=\s|[?؟]|$)/gu, '$1$2 ').replace(/(^|\s)مدني[هة]\s+(?=(?:ال)?(?:بدر|نصر|سلام|عبور|شروق|رحاب|سادات|عاشر|[اأ]كتوبر|زايد)(?:\s|$))/gu, '$1مدينة ');
   // «المرتبات كام», «المرتبات قليلة» ask about pay; «شغل مرتبات» is the payroll job.
   const { rest, excluded } = splitNegated(text);
-  const named = deliveryWork(text) ? undefined : fieldOf(excluded.length ? rest : text);
-  const field = named?.track === 'engineering' && craft(text) && !/مهندس|هندس/u.test(words(text)) ? undefined : named;
+  const named = neverField(text) ? undefined : fieldOf(excluded.length ? rest : text);
+  const field = named?.track === 'engineering' && craft(text) && !/مهندس|هندس/u.test(words(text)) ? workerFieldOf(excluded.length ? rest : text) : named;
   const { place, abroad } = customerPlace(text);
   const choices: SearchChoices = {};
   if (field && !excluded.includes(field.track)) choices.field = { ...field };
@@ -301,9 +354,13 @@ export function menuPick(input: string): { n: number; field: Field; alone: boole
  * Accounting, tech and engineering are not here: those need a degree or real work in the field. */
 const STARTER_ROLES: Partial<Record<SanadTrack, readonly SanadRoleId[]>> = {
   sales: ['sales_rep', 'sales_retail'], customer_service: ['cs_agent', 'cs_telesales'], marketing: ['mkt_social', 'mkt_general'],
-  hr_admin: ['adm_office', 'adm_reception', 'adm_data_entry'], supply_chain: ['scm_warehouse', 'scm_logistics'],
+  hr_admin: ['adm_office', 'adm_reception', 'adm_data_entry'], supply_chain: ['scm_warehouse', 'scm_worker', 'scm_logistics'],
+  security: ['sec_guard', 'sec_cctv'], driving: ['drv_driver', 'drv_delivery'], hospitality: ['hsp_waiter', 'hsp_cashier', 'hsp_housekeeping'], services: ['srv_cleaner', 'srv_office_boy'], trades: ['trd_production'],
 };
+/** #146: a plumber is offered plumbing, not every trade; a guard also watches cameras and a cleaner also runs the buffet. */
+const NEXT_TO: Partial<Record<SanadRoleId, readonly SanadRoleId[]>> = { sec_guard: ['sec_cctv'], sec_cctv: ['sec_guard'], sec_supervisor: ['sec_guard'], srv_cleaner: ['srv_office_boy'], srv_office_boy: ['srv_cleaner'], trd_operator: ['trd_production'] };
 export function chosenRoles(field: Field): SanadRoleId[] {
+  if (field.roleId && WORKER_TRACKS.has(field.track)) return [field.roleId, ...NEXT_TO[field.roleId] ?? []];
   const starters = STARTER_ROLES[field.track] ?? [];
   return starters.length ? [...new Set([...(field.roleId ? [field.roleId] : []), ...starters])].slice(0, 4) : [];
 }
@@ -332,7 +389,8 @@ const FAMILIES: readonly (readonly SanadRoleId[])[] = [
   ['adm_office', 'adm_reception', 'adm_data_entry'], ['hr_specialist', 'hr_recruiter', 'hr_manager'],
   ['sales_rep', 'sales_retail', 'sales_real_estate', 'sales_coordinator'], ['cs_agent', 'cs_telesales'],
   ['mkt_general', 'mkt_digital', 'mkt_social', 'mkt_content'], ['mkt_design', 'mkt_video'],
-  ['scm_logistics', 'scm_warehouse', 'scm_supply_chain'],
+  ['scm_logistics', 'scm_warehouse', 'scm_supply_chain'], ['scm_warehouse', 'scm_worker'],
+  ['sec_guard', 'sec_cctv', 'sec_supervisor'], ['srv_cleaner', 'srv_office_boy'], ['trd_production', 'trd_operator'],
 ];
 const BROAD: ReadonlySet<SanadRoleId> = new Set(['acc_general', 'sales_rep', 'cs_agent', 'mkt_general']);
 
