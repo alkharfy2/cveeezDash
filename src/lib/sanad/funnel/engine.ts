@@ -314,6 +314,16 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (s.unknownCount >= limit) await handoff('unclassified');
     else reply(prompt);
   }
+  const heard = (line: string): number => s.salesTalk?.filter(turn => turn.a === line.slice(0, 320)).length ?? 0;
+  /** The fixed line for what holds them back at the offer, when no model's answer can be sent. */
+  async function answerDoubt(text: string): Promise<boolean> {
+    const held = grammar.holdsBack(text);
+    if (!held) return false;
+    const line = held === 'money' || held === 'after_work' ? copy.NO_MONEY : held === 'trust' ? copy.TRUST_ANSWER : held === 'jobs' ? copy.SEARCH_ELSEWHERE : copy.LATER;
+    // The same doubt a second time needs a person, not the same words.
+    if (heard(line) > (held === 'later' ? 1 : 0)) { await handoff(line === copy.NO_MONEY ? 'price' : 'unclassified', line === copy.NO_MONEY ? copy.PRICE_OBJECTION : undefined); return true; }
+    s.unknownCount = 0; s.awaiting = null; remember(text, line, false, line === copy.NO_MONEY); reply(line); return true;
+  }
   /** The customer's own question, worded by the model from facts the code supplies. Only after the consent, and only
    * where the alternative is the same fixed line again (campaign 2026-12-22). False = the caller's fixed reply stands. */
   async function answerByAi(text: string): Promise<boolean> {
@@ -334,7 +344,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (!answer) return false;
     const trace = { step, v: SALES_ANSWER_PROMPT_VERSION, ...(answer.by ? { by: answer.by } : {}) };
     // The fixed reply stands. Counted with its reason: a guard that drops good answers looks from outside like a model that never answers.
-    if (answer.kind === 'rejected') { event('ai_rejected', { reason: answer.reason ?? 'invalid_output', ...trace }); return false; }
+    if (answer.kind === 'rejected') {
+      event('ai_rejected', { reason: answer.reason ?? 'invalid_output', ...trace });
+      // Dec 24: «انا مش معيا اتفع انا ظروفي وحشه جدا» got «ممكن تكتبها بطريقة تانية؟» and the offer again, because the guard dropped the model's answer.
+      return step === 'offer' && await answerDoubt(text);
+    }
     if (answer.kind === 'down') {
       // Nobody can read the question now. «ممكن تكتبها بطريقة تانية؟» would blame their wording, so they get what the service is and a way to a person.
       s.aiAnswers = used;
@@ -353,20 +367,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (grammar.refusesToPay(text)) { closeOffer(text, copy.OFFER_GOODBYE); return true; }
       if (grammar.methodTrouble(text) && !grammar.budgetObjection(text)) { await handoff('payment'); return true; }
       if (grammar.budgetObjection(text) || grammar.trustQuestion(text) || grammar.paidElsewhere(text)) return false;
-      const heard = (line: string): number => s.salesTalk?.filter(turn => turn.a === line.slice(0, 320)).length ?? 0;
       const early = grammar.earlyQuestion(text);
       if (early && early !== 'degree' && early !== 'others' && early !== 'no_pay') {
         const line = copy.EARLY_ANSWERS[early];
         if (heard(line)) { await handoff('unclassified'); return true; }
         s.unknownCount = 0; remember(text, line); reply(line + '\n' + await nextStep()); return true;
       }
-      const held = grammar.holdsBack(text);
-      if (held) {
-        const line = held === 'money' || held === 'after_work' ? copy.NO_MONEY : held === 'trust' ? copy.TRUST_ANSWER : held === 'jobs' ? copy.SEARCH_ELSEWHERE : copy.LATER;
-        // The same doubt a second time needs a person, not the same words.
-        if (heard(line) > (held === 'later' ? 1 : 0)) { await handoff(line === copy.NO_MONEY ? 'price' : 'unclassified', line === copy.NO_MONEY ? copy.PRICE_OBJECTION : undefined); return true; }
-        s.unknownCount = 0; s.awaiting = null; remember(text, line); reply(line); return true;
-      }
+      if (await answerDoubt(text)) return true;
       // Once. Campaign 2026-12-23: with the model down for hours somebody who asked for a person and how to pay got the same text six times.
       if (toldHow()) { await handoff(s.payment?.awaitingReceipt ? 'payment' : 'unclassified'); return true; }
       s.toldHowAtMs = now; s.unknownCount = 0; reply(copy.howItWorksAr(await offerTerms()) + '\n\n' + copy.ASK_A_PERSON); s.awaiting = 'pitch'; return true;
@@ -2235,9 +2242,14 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     if (grammar.isCourtesy(text)) {
       if (s.stage === 'active') return say(copy.ACTIVE_COURTESY);
       if (s.stage === 'paywall') {
-        if (s.payment?.awaitingReceipt && s.awaiting !== 'reason') { s.awaiting = null; return say(payNext()); }
-        // «تمام» under an answer means they understood it; only thanks or a no asks what holds them back.
         const last = s.salesTalk?.at(-1);
+        // «معيش فلوس» then «شكرا»: no receipt is asked for, and the reason is known already.
+        if (last?.a === copy.NO_MONEY && !grammar.isAcknowledgement(text)) {
+          if (s.payment && !s.payment.screenshotAsked) s.payment.awaitingReceipt = false;
+          return say(copy.PAYWALL_COURTESY);
+        }
+        if (s.payment?.awaitingReceipt && s.awaiting !== 'reason' && !last?.quiet) { s.awaiting = null; return say(payNext()); }
+        // «تمام» under an answer means they understood it; only thanks or a no asks what holds them back.
         // «معيش فلوس» then «تمام»: they closed it; asking for money again right there is what pushes people away.
         if (grammar.isAcknowledgement(text) && last && !last.invited && s.awaiting !== 'reason') { last.invited = true; return say(last.quiet ? copy.PAYWALL_NOTED : '👌 ' + await nextStep()); }
         closeOffer(text, copy.PAYWALL_COURTESY); return true;
