@@ -13,7 +13,8 @@
 export const RUN_BUDGET_MS = 240_000;
 /** One lane read 15 of the core run's 30 searches before the deadline, every day (found Dec 24, 2026). */
 const JSEARCH_LANES = 3;
-const TELEGRAM_LANES = 3;
+/** One post takes over a second to store; with three lanes the first full run (Dec 24, 2026) reached 28 of the 35 channels. */
+const TELEGRAM_LANES = 6;
 /** A run after a day off, or a wave's first, looks three days back; the posts between would never be read. A second run of the same day keeps
  * the first one's window: the search cache is per window. */
 export function searchWindow(last: { atMs?: unknown; window?: unknown } | undefined, nowMs: number): SanadSearchWindow {
@@ -96,12 +97,13 @@ export async function runSanadCollection(opts: { manual?: boolean; wave?: SanadR
     const search = { lanes: JSEARCH_LANES, window, ...(wave === 'workers' ? { seed: WORKER_SEED, source: 'jsearch_workers' }
       : wave === 'areas' ? { seed: areaSeed(Math.floor(Date.parse(`${businessYmd(now)}T00:00:00Z`) / 86_400_000)), source: 'jsearch_areas' } : {}) };
 
-    // Telegram first: free, quick, and independent of the paid provider.
+    // One short request, so it goes before the channels: they can use up all the time there is.
+    const egywork = wave === 'telegram' ? await collectEgywork({ db, nowMs: now, deadlineMs, holidays }).catch(() => ({ error: 'collection_failed' })) : undefined;
+    // Telegram first: free, and independent of the paid provider.
     const telegram = wave !== 'telegram' && !(opts.manual && wave === 'core') ? { skipped: 'other_wave' } : await collectTelegram({ db, nowMs: now, deadlineMs, holidays, lanes: TELEGRAM_LANES }).catch(async () => {
       await recordSourceRun({ db }, { source: 'telegram', nowMs: now, ok: false, yielded: 0 });
       return { error: 'collection_failed' };
     });
-    const egywork = wave === 'telegram' ? await collectEgywork({ db, nowMs: now, deadlineMs, holidays }).catch(() => ({ error: 'collection_failed' })) : undefined;
     let jsearch;
     try {
       jsearch = wave === 'telegram' ? { skipped: 'other_wave' } : apiKeys.length ? await collectSeed({ db, nowMs: now, apiKeys, caps, deadlineMs, holidays, ...search }) : { skipped: 'no_key' };
