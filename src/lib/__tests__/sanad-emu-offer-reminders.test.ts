@@ -53,7 +53,7 @@ async function main() {
     await conversation(n).update({ 'state.stage': 'paywall', 'state.consent': { version: 'consent-v1', atMs: clock, inboundId: 'c', reply: '1' }, 'state.jobSearch': null, ...patch });
     await gateway(n).update({ 'sanad.stage': 'paywall', lastMessageDirection: 'outbound', ...gatewayPatch }); await settle(n);
   }
-  const list = (items: { id: string; answer?: boolean; text?: string; field?: { track: 'hospitality'; roleId: null } }[], extra = {}) => db.doc(OFFER_REMINDERS_DOC).set({ listId: `l${tag}`, listedAtMs: LISTED, fromMs: TEN, untilMs: TEN + 3 * HOUR, gapMs: 90_000, items, ...extra });
+  const list = (items: { id: string; answer?: boolean; back?: 'answer' | 'quiet'; text?: string; field?: { track: 'hospitality'; roleId: null } }[], extra = {}) => db.doc(OFFER_REMINDERS_DOC).set({ listId: `l${tag}`, listedAtMs: LISTED, fromMs: TEN, untilMs: TEN + 3 * HOUR, gapMs: 90_000, items, ...extra });
   const pass = (nowMs: number) => runOfferReminders(deps, { nowMs, sessions });
   const dispatch = (nowMs: number, sent: string[]) => dispatchSanadOutbox({ db, env, now: () => nowMs, sleep: async () => {}, runtimeFresh: async () => runtime,
     claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {},
@@ -126,6 +126,21 @@ async function main() {
     clock += 1000; assert.deepEqual(await routeSanadHandoffs({ gatewayConversationId: id(8) }, handoffDeps), { routed: 1, failed: 0, held: 0 });
     assert.deepEqual(alerts.map(a => [a.reason, a.stays]), [['human_request', true]]); const g8 = (await gateway(8).get()).data()!; assert.deepEqual([g8.sanad.owner, g8.escalated], ['sanad', true]);
     await inbound(8, 'طب تمام'); await run(8); assert.ok((await queued(8)).length, 'they are still answered');
+
+    // (4b) #148: chats the staff hold go back to Sanad. `answer` reads what waits; `quiet` sends nothing, also from the waiting-customers pass; an erased chat starts fresh in silence.
+    clock = TEN - 5 * HOUR; const { answerWaitingCustomers } = await import('../sanad/gateway/unanswered'); const held = [21, 22, 23, 24, 25];
+    for (const n of held) {
+      await customer(n, { 'state.owner': 'human', 'state.handoff': { reason: 'unclassified', atMs: clock, inboundId: null, resumeStage: 'job_search' }, ...(n === 23 ? { 'state.stage': 'erased', 'state.consent': null } : {}) });
+      await gateway(n).update({ 'sanad.owner': 'human', 'sanad.reason': 'handoff', 'sanad.detail': 'unclassified', 'sanad.protected': true, 'sanad.sinceMs': clock, 'sanad.seq': 5, ...(n === 23 ? { 'sanad.stage': 'erased' } : {}), ...(n === 24 ? { optedOut: true } : {}) });
+      if (n !== 23) await inbound(n, n === 21 ? 'محاسب في القاهرة' : 'لا شكرا', TEN - 4 * HOUR);
+    }
+    await gateway(25).update({ 'sanad.owner': 'sanad' });
+    await list(held.map(n => ({ id: id(n), back: n === 21 ? 'answer' as const : 'quiet' as const })), { listedAtMs: TEN - HOUR });
+    for (const [i, expected] of ['back:answering', 'back:quiet', 'back:quiet', 'skipped:opted_out_or_paid', 'skipped:owner'].entries()) assert.equal(await pass(TEN + i * 2 * MIN), expected, String(held[i]));
+    await answerWaitingCustomers(deps, { nowMs: TEN + 12 * MIN, sessions }); clock = TEN + 13 * MIN; for (const n of [21, 22, 23]) await run(n);
+    assert.ok((await queued(21)).length, 'the waiting message is answered'); assert.deepEqual([(await queued(22)).length, (await queued(23)).length], [0, 0]);
+    for (const n of [21, 22, 23]) assert.deepEqual([(await gateway(n).get()).data()!.sanad.owner, (await state(n)).owner], ['sanad', 'sanad']);
+    assert.equal((await gateway(24).get()).data()!.sanad.owner, 'human'); await inbound(22, 'محاسب في القاهرة', clock += 5000); await run(22); assert.ok((await queued(22)).length, 'the next message is answered as usual');
 
     // (5) A payment is said again after 30 minutes, 2 hours and 6, and never once somebody answered.
     for (const n of [9, 10]) { clock += 1000; await customer(n, { 'state.payment': { awaitingReceipt: true, screenshotAsked: true } }); await inbound(n, 'حوّلت الفلوس ومفيش وصل'); await run(n); await settle(n); assert.equal((await gateway(n).get()).data()!.sanad.owner, 'human'); }
