@@ -46,7 +46,7 @@ const STAYS_LABELS: Record<string, string> = {
 };
 function handoffLabel(reason: string): string {
   switch (reason) {
-    case 'payment': return 'بيقول إنه حوّل. راجع التحويل وفعّل الاشتراك من المحادثة';
+    case 'payment': return 'بعت صورة أو قال إنه حوّل. راجع المحادثة، ولو التحويل وصل فعّل الاشتراك';
     case 'distress': return 'كلامه فيه أزمة نفسية. كلّمه بنفسك';
     case 'cv_request': return 'عايز يعمل CV';
     case 'no_cv': return 'معندوش CV وعايز يعمل واحد';
@@ -58,7 +58,7 @@ function handoffLabel(reason: string): string {
 
 async function alertHuman(db: Firestore, input: HandoffAlert): Promise<void> {
   const title = input.stays ? '🔔 عميل في سند محتاج يوصلك'
-    : input.reason === 'payment' ? input.reminder ? '💰 لسه مستني تأكيد الدفع' : '💰 عميل في سند دفع' : '🚨 عميل من سند مستني رد';
+    : input.reason === 'payment' ? input.reminder ? '💰 لسه مستني تأكيد الدفع' : '💰 تحويل محتاج مراجعة في سند' : '🚨 عميل من سند مستني رد';
   const name = input.clientName || 'عميل';
   const label = input.stays ? `${STAYS_LABELS[input.reason] ?? 'سند مفهمش رسالته'}. سند مكمّل معاه لحد ما ترد` : handoffLabel(input.reason);
   const link = `/dashboard/whatsapp?conversation=${encodeURIComponent(input.gatewayId)}&channel=gateway`;

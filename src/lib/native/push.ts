@@ -7,6 +7,7 @@ import { getFirestore, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { getApps, getApp } from 'firebase/app';
 import { playAlertSound } from '@/lib/alert-sound';
 import { shouldRingLoud, URGENT_CHANNEL_ID } from '@/lib/push-channel';
+import { pushTapUrl } from '@/lib/push-tap';
 
 let initialized = false;
 let listenersAdded = false;
@@ -29,10 +30,8 @@ function addGlobalListeners() {
   });
 
   PushNotifications.addListener('pushNotificationActionPerformed', (action: ActionPerformed) => {
-    const conversationId = action.notification.data?.conversationId;
-    if (conversationId && typeof window !== 'undefined') {
-      window.location.href = `/dashboard/whatsapp?conversation=${conversationId}`;
-    }
+    const url = pushTapUrl(action.notification.data);
+    if (url && typeof window !== 'undefined') window.location.href = url;
   });
 }
 
