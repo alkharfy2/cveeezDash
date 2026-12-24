@@ -37,9 +37,9 @@ export interface BudgetCaps {
 }
 
 export const DEFAULT_CAPS: Record<BudgetApi, BudgetCaps> = {
-  // DECISIONS #40 provider ceilings: Anthropic $5/mo, Gemini $10/mo, inside the #14 $30 total ceiling.
+  // DECISIONS #154: the owner raised Gemini to the whole $30 of #14; everything together still stops there. Anthropic stays at its prepaid $5.
   llm: { total: 30_000_000, freePool: DEFAULT_FREE_PREVIEW_LIMITS.llmMonthlyMicroUsd, anchorDay: 1,
-    providerCaps: { anthropic: 5_000_000, 'gemini-paid': 10_000_000 } }, // 30 USD, 10 USD for previews
+    providerCaps: { anthropic: 5_000_000, 'gemini-paid': 30_000_000 } }, // 30 USD, 10 USD for previews
   jsearch: { total: 200, freePool: DEFAULT_FREE_PREVIEW_LIMITS.jsearchMonthlyRequests, anchorDay: 21 }, // free plan; 30% for previews
   serpapi: { total: 250, freePool: 75, anchorDay: 1 },
   apify: { total: 0, freePool: 0, anchorDay: 28 }, // off by default; B8 supplies its explicit owner cap

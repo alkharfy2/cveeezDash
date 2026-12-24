@@ -165,7 +165,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
       // A first customer never hears the returning price from the model, and a returning one hears only that.
       const prices = offer ? copy.offerFactsAr(offer) : listed.filter(line => !line.includes('جنيه') || renewal.test(line) === (returning && listed.some(l => renewal.test(l))));
       return answerCustomer({ providers: providersFor(pool, await freeLimits(pool)), env },
-        { question, step, customer, jobs, facts: [...copy.SALES_FACTS, ...prices], history }, { dataClass });
+        { question, step, customer, jobs, facts: [...copy.SALES_FACTS, ...prices], history }, { dataClass, splitKey: convId });
     },
     async buildPreview(profile, { pool, remoteOnly, avoid }) {
       try {

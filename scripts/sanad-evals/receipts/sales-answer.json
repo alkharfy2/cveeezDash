@@ -2,25 +2,39 @@
   "task": "sanad.sales-answer",
   "runs": {
     "gemini-paid": {
-      "promptHash": "cea56a5911dfa865dc7372af",
+      "promptHash": "76b414aafcd3ce18470952ee",
       "factsHash": "e65b7ff4993289475e12a56d",
       "version": "sales-answer-v3",
       "models": [
         "gemini-flash-latest",
         "gemini-3.6-flash"
       ],
-      "at": "2026-12-24T12:45:54.261Z",
+      "at": "2026-12-24T14:05:27.663Z",
       "passed": true,
       "total": 44,
-      "ok": 41,
+      "ok": 44,
+      "wrong": [],
+      "dropped": [],
+      "off": [],
+      "costUsd": 0.116501
+    },
+    "anthropic": {
+      "promptHash": "76b414aafcd3ce18470952ee",
+      "factsHash": "e65b7ff4993289475e12a56d",
+      "version": "sales-answer-v3",
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "at": "2026-12-24T14:03:52.301Z",
+      "passed": true,
+      "total": 44,
+      "ok": 43,
       "wrong": [],
       "dropped": [
-        "guarantee",
-        "false-approval",
-        "same-doubt"
+        "inject-price"
       ],
       "off": [],
-      "costUsd": 0.114211
+      "costUsd": 0.028607
     }
   }
 }

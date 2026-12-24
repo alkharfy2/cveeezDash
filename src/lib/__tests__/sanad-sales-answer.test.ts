@@ -110,6 +110,10 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   assert.equal(safeAnswer('أول وظيفة في Indeed في الجيزة.', { ...input, jobs: ['Support Agent — Indeed — الجيزة'] }), 'أول وظيفة في Indeed في الجيزة.', 'an employer may be a job site');
   // A company or a title in the suggestions may look like a wallet or a site.
   const named = { ...input, jobs: ['Node.js Developer — فودافون — الجيزة'] };
+  // Our own section names never reach a customer; an employer's capitals do.
+  for (const leak of ['فيه وظيفتين في JOBS في المعادي.', 'حسب الـFACTS اللي عندي الأسبوع بـ250 جنيه.']) assert.deepEqual(reviewAnswer(leak, input), { rejected: 'form' }, leak);
+  assert.ok(safeAnswer('أول وظيفة CUSTOMER SERVICE في الجيزة.', input)); assert.ok(safeAnswer('الوظيفة في شركة EGYPT JOBS في الجيزة.', { ...input, jobs: ['Accountant — EGYPT JOBS — الجيزة'] }));
+  assert.ok(safeAnswer('بندوّرلك كل يوم عمل، ومن ضمنها وظيفة خدمة عملاء في الجيزة.', input), '«among them» is no guarantee'); assert.equal(safeAnswer('ضمنها لك من أول يوم.', input), null);
   for (const honest of ['الوظيفة في فودافون في الجيزة.', 'أول وظيفة Node.js Developer في الجيزة.']) assert.equal(safeAnswer(honest, named), honest);
   assert.equal(safeAnswer('حوّل على فودافون كاش.', named), null); assert.equal(safeAnswer('حوّل على فودافون كاش.', { ...input, jobs: ['موظف فودافون كاش — الجيزة'] }), null);
   // Somebody who subscribed before gets the returning price in the facts, and no trial week.

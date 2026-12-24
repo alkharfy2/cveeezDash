@@ -16,12 +16,40 @@ import { CUSTOMER_KILLS } from '../safety/kill';
 import { dayKey } from '@/lib/gateway/gateway-autosend';
 import { cachedGet } from '@/lib/client-cache';
 import { SANAD_FUNNEL_EVENTS_COLLECTION } from '../funnel/store';
+import type { FunnelEventName } from '../funnel/types';
 import { liveReviewItems } from '../review/queue';
 import type { TailoredRecord } from '../cv/application';
 
 const DAY = 86_400_000, SANAD_SESSION = 'gw_cveeez_9b887060';
 const count = async (q: FirebaseFirestore.Query) => (await q.count().get()).data().count;
 const ratio = (n: number, d: number) => d > 0 ? n / d : null;
+/** Since then Claude and Gemini answer half of the customers each, with the same instructions and the same guard (DECISIONS #155). */
+export const MODEL_COMPARE_SINCE_MS = Date.parse('2026-12-24T15:00:00Z');
+/** A customer belongs to the model that answered them first, and only what they did after that answer counts for it. */
+export async function loadModelCompare(db: Firestore, scope: 'live' | 'test') {
+  try {
+    const read = (names: FunnelEventName[], limit: number) => db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('name', 'in', names).where('atMs', '>=', MODEL_COMPARE_SINCE_MS)
+      .orderBy('atMs', 'desc').select('name', 'meta', 'convId', 'atMs', 'transport', 'test').limit(limit + 1).get();
+    const [answers, results] = await Promise.all([read(['ai_answered', 'ai_rejected'], 4000), read(['payment_method_sent', 'activated'], 1000)]);
+    const inScope = (snap: typeof answers) => snap.docs.map(d => d.data()).filter(e => (e.transport === 'gateway' && e.test !== true) === (scope === 'live')).reverse();
+    const first = new Map<string, { by: string; atMs: number }>(), models = new Map<string, { customers: Set<string>; answers: number; dropped: number; toPay: Set<string>; paid: Set<string> }>();
+    const of = (by: string) => { if (!models.has(by)) models.set(by, { customers: new Set(), answers: 0, dropped: 0, toPay: new Set(), paid: new Set() }); return models.get(by)!; };
+    for (const e of inScope(answers)) {
+      if (!e.meta?.by) continue;
+      const by = String(e.meta.by), model = of(by);
+      model.answers++; if (e.name === 'ai_rejected') model.dropped++;
+      if (!first.has(e.convId)) { first.set(e.convId, { by, atMs: e.atMs }); model.customers.add(e.convId); }
+    }
+    let firstSale: { by: string; atMs: number } | null = null;
+    for (const e of inScope(results)) {
+      const answered = first.get(e.convId);
+      if (!answered || e.atMs < answered.atMs) continue;
+      if (e.name === 'activated') { of(answered.by).paid.add(e.convId); firstSale ??= { by: answered.by, atMs: e.atMs }; } else of(answered.by).toPay.add(e.convId);
+    }
+    return { sinceMs: MODEL_COMPARE_SINCE_MS, firstSale, truncated: answers.size > 4000 || results.size > 1000,
+      models: [...models].map(([by, m]) => ({ by, customers: m.customers.size, answers: m.answers, dropped: m.dropped, toPay: m.toPay.size, paid: m.paid.size })).sort((a, b) => a.by.localeCompare(b.by)) };
+  } catch { return null; }
+}
 /** Null = the (name, atMs) index is not there yet: the rest of the page must not fail with it. */
 async function loadAiAnswers(db: Firestore, nowMs: number, scope: 'live' | 'test') {
   try {
@@ -127,7 +155,7 @@ async function loadMetricsView(db: Firestore, nowMs: number, opts: { scope?: 'li
   const llmUsdPerSubscriber = scope === 'live' && active.length ? (llm.spent / 1_000_000) / active.length : null;
 
   // ── The model's answers to customers, last 7 days: how many were sent, how many the guard dropped, and why ──
-  const aiAnswers = await loadAiAnswers(db, nowMs, scope);
+  const [aiAnswers, modelCompare] = await Promise.all([loadAiAnswers(db, nowMs, scope), loadModelCompare(db, scope)]);
 
   // ── O7 funnel, last 7 days ──
   const funnel = summarizeFunnel(await loadFunnelEvents(db, nowMs - 7 * DAY, nowMs, 5000, scope));
@@ -159,7 +187,7 @@ async function loadMetricsView(db: Firestore, nowMs: number, opts: { scope?: 'li
     o3: { denominator: firstEnded.length, renewed, rate: ratio(renewed, firstEnded.length), target: 0.3, hiredNotTracked: true, truncated: subscriptionsTruncated },
     o4: { cohorts: o4, target: 0.04, truncated: historyTruncated },
     o6: { llmUsdPerSubscriber, moderatorMinutes: null, targetEgp: 250, truncated: subscriptionsTruncated },
-    o7: { ...funnel, truncated: funnelTruncated }, spend, aiAnswers,
+    o7: { ...funnel, truncated: funnelTruncated }, spend, aiAnswers, modelCompare,
     number: { session, count: typeof l.count === 'number' ? l.count : 0, cap: 80, kinds, haltedUntilMs },
     // Spend, the number's counter and these operations counts are shared by both scopes (labelled so on the page).
     ops: { reviewWaiting: live.length, oldestReviewMs: live.length ? Math.min(...live.map(i => i.record.createdAtMs)) : null,

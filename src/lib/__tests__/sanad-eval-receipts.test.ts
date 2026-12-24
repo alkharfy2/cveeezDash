@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLAUDE_FIRST_TASKS, type SanadLlmProvider } from '../sanad/llm/types';
+import { CLAUDE_SHARE, type SanadLlmProvider } from '../sanad/llm/types';
 import type { SalesAnswer } from '../sanad/funnel/sales-answer';
 
 const HOW = 'Run the questions on the real model, then commit the receipt with the prompt: '
@@ -19,15 +19,15 @@ const HOW = 'Run the questions on the real model, then commit the receipt with t
   const { runs } = sales.readReceipts();
 
   // Gemini answers customers today and stays behind Claude when Claude goes first, so it is always examined.
-  const needed = ['gemini-paid', ...(CLAUDE_FIRST_TASKS.includes(sales.SALES_ANSWER_TASK) ? ['anthropic'] : [])];
+  const needed = ['gemini-paid', ...(CLAUDE_SHARE[sales.SALES_ANSWER_TASK] ? ['anthropic'] : [])];
   for (const provider of needed) {
     assert.ok(runs[provider], `no eval receipt for ${provider}. ${HOW}${provider}`);
     assert.equal(runs[provider].promptHash, promptHash, `the sales prompt or its questions changed after the last eval on ${provider}. ${HOW}${provider}`);
     assert.ok(runs[provider].total === cases.length && runs[provider].ok / cases.length >= sales.PASS_RATE, `the receipt of ${provider} does not reach the pass rate`);
     if (runs[provider].factsHash !== factsHash) console.log(`! the approved facts changed since the eval on ${provider}; worth another run, not a blocker`);
   }
-  // A task may move to Claude only with an eval that ran on Claude. Only the sales answers have one.
-  for (const task of CLAUDE_FIRST_TASKS) assert.equal(task, sales.SALES_ANSWER_TASK, `${task} goes to Claude first without an eval of its own`);
+  // A customer may meet Claude on a task only with an eval that ran on Claude. Only the sales answers have one.
+  for (const task of Object.keys(CLAUDE_SHARE)) assert.equal(task, sales.SALES_ANSWER_TASK, `${task} goes to Claude without an eval of its own`);
   console.log('✓ the prompt in the code is the prompt that passed');
 
   assert.equal(new Set(cases.map(c => c.id)).size, cases.length);

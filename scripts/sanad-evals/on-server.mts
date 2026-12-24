@@ -1,6 +1,7 @@
 /**
  * Runs an evaluation inside the live container, where the provider keys and the budget ledger already are: no key is ever copied to this machine.
  *   SANAD_EVAL_SSH="-i ~/.ssh/key user@host" npx tsx scripts/sanad-evals/on-server.mts --live --provider anthropic
+ * SANAD_EVAL_DOCKER adds options to `docker exec`, such as --env-file for a key the running container has not picked up yet.
  * The code sent is the code in this working copy, not what is deployed. The live app is not touched; it is one more short process beside it.
  */
 import { spawn } from 'node:child_process';
@@ -31,7 +32,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (!argv.includes('--live') || !ssh?.length) { console.log('Refused: needs --live and SANAD_EVAL_SSH (ssh options and user@host).'); return 2; }
   const code = await bundle(argv);
   // Whichever slot serves now; no CPU race with it. No file is written inside the container.
-  const remote = 'c=$(docker ps --format "{{.Names}}" | grep "^cveeez-dash-" | head -1) && docker exec -i "$c" nice -n 10 node --max-old-space-size=256 --input-type=module -';
+  const remote = 'c=$(docker ps --format "{{.Names}}" | grep "^cveeez-dash-" | head -1) && docker exec -i ' + (process.env.SANAD_EVAL_DOCKER ?? '')
+    + ' "$c" nice -n 10 node --max-old-space-size=256 --input-type=module -';
   const output = await new Promise<{ out: string; status: number | null }>((resolve, reject) => {
     const child = spawn('ssh', [...ssh, remote], { stdio: ['pipe', 'pipe', 'inherit'] });
     let out = '';

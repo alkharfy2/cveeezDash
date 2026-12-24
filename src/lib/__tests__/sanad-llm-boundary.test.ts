@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
-import { callStructured, providerOrder, providerRefusal, transcribeAudio, SanadBudgetDenied, CUSTOMER_DATA_PROVIDERS, type SanadTranscriber, type SanadStructuredRequest } from '../sanad/llm/types';
+import { callStructured, claudeFirst, providerOrder, providerRefusal, transcribeAudio, SanadBudgetDenied, CUSTOMER_DATA_PROVIDERS, type SanadTranscriber, type SanadStructuredRequest } from '../sanad/llm/types';
 import { fakeProvider, THROW, NO_ANSWER } from '../sanad/llm/fake';
 import { anthropicProvider } from '../sanad/llm/providers/anthropic';
 import { geminiPaidProvider, GEMINI_THINKING_BUDGET } from '../sanad/llm/providers/gemini';
@@ -95,9 +95,14 @@ async function main() {
 
   // One key must not move every task: Claude goes first only where its eval passed, and last everywhere else.
   const line = [{ id: 'anthropic' }, { id: 'gemini-paid', model: 'a' }, { id: 'gemini-paid', model: 'b' }];
-  assert.deepEqual(providerOrder(line, 'sanad.cv-extract', ['sanad.sales-answer']), [line[1], line[2], line[0]]);
-  assert.deepEqual(providerOrder([line[1], line[2], line[0]], 'sanad.sales-answer', ['sanad.sales-answer']), line);
-  assert.deepEqual(providerOrder([line[1]], 'sanad.sales-answer', ['sanad.sales-answer']), [line[1]], 'no key, no change');
+  assert.deepEqual(providerOrder(line, false), [line[1], line[2], line[0]]);
+  assert.deepEqual(providerOrder([line[1], line[2], line[0]], true), line);
+  assert.deepEqual(providerOrder([line[1]], true), [line[1]], 'no key, no change');
+  const shares = { half: 0.5, all: 1, none: 0 }, customers = Array.from({ length: 2_000 }, (_, i) => `conv-${i}`);
+  const share = customers.filter(id => claudeFirst('half', id, shares)).length / customers.length;
+  assert.ok(share > 0.46 && share < 0.54, `half of the customers, got ${share}`);
+  assert.ok(customers.slice(0, 50).every(id => claudeFirst('half', id, shares) === claudeFirst('half', id, shares)), 'one customer, one model');
+  assert.deepEqual([claudeFirst('half', undefined, shares), claudeFirst('all', undefined, shares), claudeFirst('none', 'x', shares), claudeFirst('sanad.cv-extract', 'x', shares)], [false, true, false, false]);
 
   await withLoopback(async (primary) => {
     await withLoopback(async (unpaid) => {

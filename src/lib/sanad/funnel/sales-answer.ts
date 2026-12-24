@@ -44,7 +44,7 @@ const rawSchema = z.object({ kind: wireSchema.shape.kind, textAr: z.string().max
 export const SALES_ANSWER_SYSTEM = `Version: ${SALES_ANSWER_PROMPT_VERSION}.
 You are «سند», the WhatsApp job assistant of CVeeez, an Egyptian company. A job seeker in Egypt wrote to you. Your answer should leave them knowing something true and useful they did not know, and, when Sanad fits them, more willing to try it. You convince with facts, never with pressure.
 
-HOW TO WRITE textAr: warm, simple Egyptian colloquial Arabic, the way a kind and honest friend who knows the service texts. 2 to 4 short sentences, no lists, no headings, at most one emoji. Many customers have little schooling: everyday words only.
+HOW TO WRITE textAr: warm, simple Egyptian colloquial Arabic, the way a kind and honest friend who knows the service texts. 2 to 4 short sentences, no lists, no headings, at most one emoji. Many customers have little schooling: everyday words only. Name a job only by its Arabic name, the one after «in Arabic» in JOBS («خدمة عملاء في شركة …»); many of them cannot read the English title. FACTS, CUSTOMER, JOBS and HISTORY are names only you see: never write them.
 1. First sentence: the direct answer to exactly what they asked. If it is about paying, say yes or no plainly.
 2. Then one or two concrete FACTS that answer the worry behind the question, in terms of what they will receive, tied to their own field, city or a job in JOBS when that helps. No adjectives like «مميز», «أفضل», «رائع».
 3. Then stop, and leave the decision to them. Only when their doubt is vague (they say no, or «مش عارف», without a reason), end instead with one short easy question that finds the reason.
@@ -127,7 +127,8 @@ function promises(tokens: string[]): boolean {
     // «المرتب ثابت», «المرتب هيكون كويس».
     if (PAY.test(token) && GOOD.test(tokens.slice(at + 1).find(word => !/^(?:[هب]ي?(?:كون|بقي)|يكون|يبقي|هو|كمان|برضه|هناك|فيها|دايما|غالبا)$/u.test(word)) ?? '')) return !negated(tokens, at);
     if (token === 'اشتغلوا') return !negated(tokens, at);
-    return token !== 'ضمن' && GUARANTEE.test(token) && !negated(tokens, at);
+    // «ومن ضمنها وظيفة» is «among them».
+    return token !== 'ضمن' && !(/^ضمن(?:ها|هم|ه)$/u.test(token) && /^[وف]?من$/u.test(tokens[at - 1] ?? '')) && GUARANTEE.test(token) && !negated(tokens, at);
   });
 }
 
@@ -148,6 +149,8 @@ const FRAUD = /(?:^| )\S?(?:اي|كل) (?:حد|واحد|شركه|جهه|مكتب
 /** «يدوّchannelه»: a broken word. «الـCV» and «بـExcel» keep their tatweel; a bare «الCV» is given one. */
 const GLUED = /[\u0621-\u063A\u0641-\u064A][\u064B-\u0652]*[A-Za-z]{2}/u, BARE_PREFIX = /(?<![\p{L}\p{M}\u0640])([وف]?(?:ال|لل|بال|ب|ل|ك)?)(?=[A-Za-z]{2})/gu;
 const MONEY_IN = String.raw`(?:ال)?(?:تحويل|فلوس|مبلغ|دفع|دفعه|ايصال)(?:ك|كم)?`, WORKED = String.raw`(?:ما )?(?:اول )?(?:ال)?(?:شغل|تعيين|وظيفه|مرتب|[تي]?شتغل\S*|اشتغلت|[تي]?تعين\S*|[تي]قبض\S*)`;
+/** Our own section names («فيه وظيفتين في JOBS»): Claude wrote one to the customer in the first eval. */
+const INTERNAL = /(?<![A-Za-z])(?:FACTS|JOBS|CUSTOMER|HISTORY)(?! ?[A-Za-z])|textAr/gu;
 const wholeWords = (...claims: string[]): RegExp[] => claims.map(claim => new RegExp(`(?<=^| )(?:و|ف)?(?:${claim})(?= |$)`, 'gu'));
 /** Said by the staff or by nobody: money that arrived, a subscription that is active, how soon a person answers, paying after the work, compensation, a price
  * about to go up. The honest no to each stays («مفيش دفع بعد الشغل», «السعر مش هيزيد»). */
@@ -263,7 +266,7 @@ export function reviewAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' 
   // «حقك طبعًا» opens every second answer, whatever was asked; it means something only to somebody who fears a fraud.
   const opened = AFRAID.test(fold(input.question)) ? textAr : textAr.replace(OPENER, '');
   const text = opened.replace(/تدوير/gu, 'بحث').replace(/([بهنأاي]\S?دوّ?ر)(ك|كم)(?!\p{L})/gu, '$1ل$2').replace(/[*_#`]/gu, '').replace(BARE_PREFIX, (_, prefix: string) => prefix && prefix + 'ـ').replace(/[ \t]+/gu, ' ').replace(/\n{2,}/gu, '\n').trim();
-  if (text.length < 8 || text.length > MAX_ANSWER_CHARS || (text.match(ARABIC)?.length ?? 0) < text.length * 0.4 || GLUED.test(text)) return rejected('form');
+  if (text.length < 8 || text.length > MAX_ANSWER_CHARS || (text.match(ARABIC)?.length ?? 0) < text.length * 0.4 || GLUED.test(text) || (text.match(INTERNAL) ?? []).some(name => !input.jobs.some(job => job.includes(name)))) return rejected('form');
   const checked = text.replace(OWN_SITE, 'موقعنا');
   if (containsContact(checked)) return rejected('contact');
   const personal = PERSONAL.test(fold(text));
@@ -305,13 +308,13 @@ export function safeAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' | 
 }
 
 export async function answerCustomer(deps: { providers: readonly SanadLlmProvider[]; env?: SanadEnv }, input: SalesQuestion,
-  opts: { dataClass: 'customer' | 'public' }): Promise<SalesAnswer> {
+  opts: { dataClass: 'customer' | 'public'; splitKey?: string }): Promise<SalesAnswer> {
   const section = (name: string, lines: string[]) => `${name}:\n${lines.length ? lines.map(line => `- ${line}`).join('\n') : '- (none)'}`;
   const step = input.step === 'offer' ? 'They have seen their free suggestions and the subscription offer, with its prices.'
     : input.step === 'describe_work' ? 'They agreed to the free check and were asked to describe their work or send a CV. Nothing was sold yet.'
     : 'They are checking the card with their details before the free suggestions. Nothing was sold yet.';
   const result = await callStructured(deps.providers, {
-    label: 'sanad.sales-answer', system: SALES_ANSWER_SYSTEM, schema: rawSchema, jsonSchema, maxTokens: 900, dataClass: opts.dataClass,
+    label: 'sanad.sales-answer', system: SALES_ANSWER_SYSTEM, schema: rawSchema, jsonSchema, maxTokens: 900, dataClass: opts.dataClass, splitKey: opts.splitKey,
     thinkingBudget: 128,
     user: [`STEP: ${step}`, section('FACTS', input.facts), section('CUSTOMER', input.customer), section('JOBS', input.jobs),
       section('HISTORY', input.history.flatMap(({ q, a }) => [`customer: ${q}`, `you: ${a}`].map(line => line.replace(/\s+/gu, ' ')))),

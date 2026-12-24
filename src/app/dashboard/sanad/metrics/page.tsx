@@ -128,6 +128,17 @@ export default function SanadMetricsPage() {
             {data.aiAnswers.providers.length > 0 && <p className="text-muted-foreground">مين اللي رد: {data.aiAnswers.providers.map(([id, n]) => `${providerLabels[id] ?? id} (${n})`).join('، ')}</p>}
           </>}
         </CardContent></Card>
+        {data.modelCompare && data.modelCompare.models.length > 0 && <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>المقارنة بين Claude وGemini</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+          <PartialNote truncated={data.modelCompare.truncated} />
+          <div className="overflow-x-auto"><table className="w-full text-right">
+            <thead className="text-muted-foreground"><tr>{['الموديل', 'عملاء رد عليهم', 'وصلوا لبيانات الدفع', 'دفعوا', 'ردود', 'ردود الفلتر وقفها'].map(h => <th key={h} className="p-2 font-medium">{h}</th>)}</tr></thead>
+            <tbody>{data.modelCompare.models.map(m => <tr key={m.by} className="border-t">
+              <td className="p-2 font-medium">{providerLabels[m.by] ?? m.by}</td><td className="p-2">{m.customers}</td><td className="p-2">{m.toPay} ({pct(m.customers ? m.toPay / m.customers : null)})</td>
+              <td className="p-2">{m.paid} ({pct(m.customers ? m.paid / m.customers : null)})</td><td className="p-2">{m.answers}</td><td className="p-2">{m.dropped} ({pct(m.answers ? m.dropped / m.answers : null)})</td></tr>)}</tbody>
+          </table></div>
+          <p>{data.modelCompare.firstSale ? <>أول بيعة: <strong>{providerLabels[data.modelCompare.firstSale.by] ?? data.modelCompare.firstSale.by}</strong> يوم {new Date(data.modelCompare.firstSale.atMs).toLocaleDateString('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo' })}</> : 'لسه مفيش بيعة من ساعة ما المقارنة بدأت.'}</p>
+          <p className="text-xs text-muted-foreground">كل عميل بيرد عليه موديل واحد من الأول للآخر، والتقسيم نص ونص. بيعة واحدة ممكن تبقى صدفة؛ الحكم على نسبة اللي وصلوا للدفع لما كل موديل يرد على 100 عميل على الأقل.</p>
+        </CardContent></Card>}
         <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>مسار العميل آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
           <PartialNote truncated={data.o7.truncated} />
           <div className="grid grid-cols-2 gap-2 min-[700px]:grid-cols-4">
