@@ -1,9 +1,9 @@
 import { liveDeliveryEnabled, readSanadRuntimeFresh } from '../config';
 import { runFunnelTurn } from '../funnel/runner';
 import { conversationRef, type Conversation } from '../funnel/store';
-import { offerTerms, readSanadPlans } from '../plans/config';
+import { offerTerms, paymentMethodsFor, readSanadPlans } from '../plans/config';
 import { sanadLog } from '../redact';
-import { OFFER_REMINDER } from '../funnel/copy';
+import { mobilesIn, OFFER_REMINDER } from '../funnel/copy';
 import { performGatewayAction, type GatewayActionDeps } from './actions';
 import { timestampMs } from './action-rules';
 import { SANAD_GATEWAY_SESSIONS_COLLECTION } from './config';
@@ -16,7 +16,8 @@ export const OFFER_REMINDERS_DOC = 'sanad_digest_runs/offer_reminders';
 export interface OfferReminderList {
   listId: string; listedAtMs: number; fromMs: number; untilMs: number; gapMs: number; nextAtMs?: number;
   /** `answer`: their last message was never answered (a STOP they took back): read it now instead of sending the offer. */
-  items: { id: string; answer?: boolean }[];
+  /** `text`: the owner approved these exact words for this one customer (#147); without it everybody gets `OFFER_REMINDER`. */
+  items: { id: string; answer?: boolean; text?: string }[];
   results?: string[];
 }
 
@@ -67,12 +68,16 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
       message: { id: gatewayInboundId(session, `${last.id}:again`, deps.env), kind: 'text', text: m.content.text, file: null, atMs: timestampMs(m.timestamp)! } } });
     return done.status === 'ok' ? done.replies.length ? 'answered' : 'skipped:silent' : `failed:${done.status}`;
   }
-  // The prices are written in the message: a changed price must never go out as the old one.
-  const terms = offerTerms(await readSanadPlans(db), conv.state.profile?.track ?? null);
-  if (!terms || !OFFER_REMINDER.includes(`بـ${terms.trial.priceEgp} جنيه`) || !OFFER_REMINDER.includes(`بـ${terms.month?.priceEgp} جنيه`)) return 'skipped:prices';
+  // The prices and the number are written in the message: a changed one must never go out as the old one.
+  const plans = await readSanadPlans(db), track = conv.state.profile?.track ?? null, terms = offerTerms(plans, track), text = item.text ?? OFFER_REMINDER;
+  if (!text.trim()) return 'skipped:empty';
+  const said = [...text.matchAll(/(\d+) جنيه/gu)].map(m => Number(m[1])), prices = [terms?.trial.priceEgp, terms?.month?.priceEgp];
+  if (!terms || said.some(price => !prices.includes(price)) || item.text === undefined && prices.some(price => !text.includes(`بـ${price} جنيه`))) return 'skipped:prices';
+  const numbers = mobilesIn(text), current = (paymentMethodsFor(plans, track)?.methods ?? []).flatMap(m => mobilesIn(m.textAr));
+  if (numbers.some(number => !current.includes(number))) return 'skipped:number';
   if (g.optedOut || g.campaignOptedOut || s.stopped || conv.state.payment?.screenshotAsked) return 'skipped:opted_out_or_paid';
   if (s.owner === 'human') await performGatewayAction({ ...deps, runtimeFresh: () => readSanadRuntimeFresh(deps.env, db) },
     { conversationId: item.id, action: 'return', uid: 'sanad-offer-reminder', role: 'system', atMs: nowMs, quiet: true });
-  const done = await turn({ ...deps, runtime, nowMs: nowMs + 1 }, { ...request, input: { kind: 'offer_reminder', reminderId: list.listId, atMs: nowMs + 1 } });
+  const done = await turn({ ...deps, runtime, nowMs: nowMs + 1 }, { ...request, input: { kind: 'offer_reminder', reminderId: list.listId, atMs: nowMs + 1, ...(item.text === undefined ? {} : { text }) } });
   return done.status === 'ok' ? done.replies.length ? 'sent' : 'skipped:state' : `failed:${done.status}`;
 }

@@ -337,8 +337,9 @@ export const paymentAmountAr = (offer: OfferTerms | null, plan: 'trial' | 'month
 /** One account, and what to do after paying. */
 export const paymentDetailsAr = (method: PaymentMethod, amountAr: string): string =>
   `${method.textAr.split('{amount}').join(amountAr)}\n\nبعدها ابعت صورة ${method.id === 'card' ? 'تأكيد الدفع' : 'التحويل'} هنا، والفريق يراجعها ويفعّل اشتراكك.`;
+export const mobilesIn = (text: string): string[] => text.match(/(?<!\d)01[0125]\d{8}(?!\d)/gu) ?? [];
 const mobileOf = (method: PaymentMethod): string | null => {
-  const found = new Set(method.textAr.match(/(?<!\d)01[0125]\d{8}(?!\d)/gu));
+  const found = new Set(mobilesIn(method.textAr));
   return found.size === 1 ? [...found][0] : null;
 };
 /** #145 (owner, 2026-12-24): Vodafone Cash and InstaPay go to one mobile number, so there is nothing to choose between them. Null while their numbers differ. */
