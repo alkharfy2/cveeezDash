@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Timestamp, type Firestore, type Query } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type Firestore, type Query } from 'firebase-admin/firestore';
 import { getAdminDb } from '../firebase-admin';
 import { hasActiveHuman } from '../whatsapp/ai-policy';
 import { canAccessBrand } from '../whatsapp/brand-access';
@@ -33,11 +33,21 @@ export interface SanadHandoffDeps {
 
 interface HandoffAlert {
   gatewayId: string; handoffId: string; brandId: string; reason: string;
+  /** Sanad keeps the chat; the owner only has to know. */
+  stays?: boolean;
+  /** Which reminder this is, for a payment nobody confirmed yet. */
+  reminder?: number;
   clientName?: string; assignedModerator?: string;
 }
 
+const STAYS_LABELS: Record<string, string> = {
+  human_request: 'طلب يكلّم حد من الفريق', price: 'السعر غالي عليه ومحتاج رد منك', payment: 'عنده مشكلة في الدفع', subscribe: 'عايز يشترك',
+  extraction_failed: 'سند معرفش يقرا الـ CV بتاعه', preview_failed: 'البحث ليه فشل', paywall_media: 'بعت مرفق سند مش بيقراه',
+};
 function handoffLabel(reason: string): string {
   switch (reason) {
+    case 'payment': return 'بيقول إنه حوّل. راجع التحويل وفعّل الاشتراك من المحادثة';
+    case 'distress': return 'كلامه فيه أزمة نفسية. كلّمه بنفسك';
     case 'cv_request': return 'عايز يعمل CV';
     case 'no_cv': return 'معندوش CV وعايز يعمل واحد';
     case 'price_cv': return 'بيسأل عن سعر الـ CV';
@@ -47,9 +57,10 @@ function handoffLabel(reason: string): string {
 }
 
 async function alertHuman(db: Firestore, input: HandoffAlert): Promise<void> {
-  const title = '🚨 عميل من سند مستني رد';
+  const title = input.stays ? '🔔 عميل في سند محتاج يوصلك'
+    : input.reason === 'payment' ? input.reminder ? '💰 لسه مستني تأكيد الدفع' : '💰 عميل في سند دفع' : '🚨 عميل من سند مستني رد';
   const name = input.clientName || 'عميل';
-  const label = handoffLabel(input.reason);
+  const label = input.stays ? `${STAYS_LABELS[input.reason] ?? 'سند مفهمش رسالته'}. سند مكمّل معاه لحد ما ترد` : handoffLabel(input.reason);
   const link = `/dashboard/whatsapp?conversation=${encodeURIComponent(input.gatewayId)}&channel=gateway`;
   const push = async () => {
     const recipients = new Set<string>();
@@ -63,11 +74,11 @@ async function alertHuman(db: Firestore, input: HandoffAlert): Promise<void> {
       }
     } catch { console.error('[sanad-handoff] roster_failed'); }
     await sendPushToUsers({ event: 'whatsapp_escalation', includeAdmins: true, userIds: [...recipients],
-      title, body: `${name} — ${label}. محدش رد عليه لسه.`, link });
+      title, body: `${name} — ${label}.${input.stays ? '' : ' محدش رد عليه لسه.'}`, link });
   };
   const whatsapp = async () => {
     const result = await sendOwnerWhatsApp(`${title}\nالعميل: ${name}\n${label}\nhttps://dash.cveeez.net${link}`,
-      { kind: 'handoff_alert', ref: opsAlertId(input.handoffId) });
+      { kind: 'handoff_alert', ref: opsAlertId(input.handoffId + (input.reminder ? `_${input.reminder}` : '')) });
     if (!result.ok) console.error('[sanad-handoff] whatsapp_failed', result.reason);
   };
   await Promise.all([
@@ -76,6 +87,29 @@ async function alertHuman(db: Firestore, input: HandoffAlert): Promise<void> {
   ]);
 }
 
+/** Money waits for one person: said again after half an hour, two hours and six, until somebody answers in the chat or activates the subscription. */
+const PAYMENT_REMINDERS_MS = [30 * 60_000, 2 * 3_600_000, 6 * 3_600_000];
+export async function remindUnconfirmedPayments(injected: Partial<Pick<SanadHandoffDeps, 'db' | 'now' | 'alertHuman'>> = {}): Promise<number> {
+  const db = injected.db ?? getAdminDb(), now = (injected.now ?? Date.now)(), alert = injected.alertHuman ?? (input => alertHuman(db, input));
+  let sent = 0;
+  try {
+    // One automatic single-field index; the field is removed with the last reminder.
+    for (const doc of (await db.collection('sanad_handoffs').where('remindAtMs', '<=', now).limit(5).get()).docs) {
+      const due = await db.runTransaction(async tx => {
+        const entry = (await tx.get(doc.ref)).data();
+        if (!entry || !(entry.remindAtMs <= now)) return null;
+        const gatewayId = (await tx.get(db.collection('sanad_conversations').doc(entry.convId))).data()?.gateway?.conversationId;
+        const g = gatewayId ? (await tx.get(db.collection('gateway_conversations').doc(gatewayId))).data() : undefined;
+        const open = g?.sanad?.owner === 'human' && g.sanad.handoff?.atMs === entry.atMs && !((g.sanad.lastStaffMessageAtMs ?? 0) > entry.atMs);
+        const reminder = (Number(entry.reminders) || 0) + 1, next = PAYMENT_REMINDERS_MS[reminder];
+        tx.update(doc.ref, { reminders: open ? reminder : reminder - 1, remindAtMs: open && next ? now + next : FieldValue.delete() });
+        return open ? { gatewayId: gatewayId as string, reminder, brandId: String(g!.brandId ?? 'unknown'), clientName: g!.clientName, assignedModerator: undefined } : null;
+      });
+      if (due) { await alert({ ...due, handoffId: doc.id, reason: 'payment' }); sent++; }
+    }
+  } catch { console.error('[sanad-handoff] payment_reminder_failed'); }
+  return sent;
+}
 /** Gateway-side boundary: Sanad itself must never import the sales model ladder. */
 export async function routeSanadHandoffs(opts: {
   gatewayConversationId?: string; limit?: number; budgetMs?: number;
@@ -139,7 +173,7 @@ export async function routeSanadHandoffs(opts: {
       const cv = Object.hasOwn(SANAD_HANDOFF_SYNTHETIC_INBOUND, entry.reason);
       const notify = async (fresh?: FirebaseFirestore.DocumentData, assignedModerator?: string) => {
         try {
-          await deps.alertHuman({ gatewayId, handoffId: doc.id, reason: entry.reason, assignedModerator,
+          await deps.alertHuman({ gatewayId, handoffId: doc.id, reason: entry.reason, assignedModerator, ...(entry.stays ? { stays: true } : {}),
             brandId: fresh?.brandId ?? conversation?.brandId ?? 'unknown', clientName: fresh?.clientName });
         } catch { console.error('[sanad-handoff] alert_failed'); }
       };
@@ -181,6 +215,8 @@ export async function routeSanadHandoffs(opts: {
       let outcome: string | undefined;
       try {
         if (startedAi) route = 'sales_ai';
+        // Sanad still answers them: nobody is assigned, the owner is told.
+        else if (entry.stays) route = 'queue';
         else if (entry.routingRoute === 'moderator' || entry.routingRoute === 'queue') route = entry.routingRoute;
         else route = decideHandoffRoute({ reason: entry.reason, priority: entry.priority,
           moderatorActive: await deps.hasActiveHuman(brandId, deps.now(), { fresh: true }) });
@@ -253,7 +289,7 @@ export async function routeSanadHandoffs(opts: {
         if (!fresh) reason = 'conversation_missing';
         const alert = current.humanAlertAtMs == null && (finalRoute === 'queue' || (finalRoute === 'moderator' && !assignedModerator));
         tx.update(doc.ref, { status: 'routed', route: finalRoute, routingRoute: finalRoute, routedAtMs: deps.now(), lease: null,
-          ...(alert ? { humanAlertAtMs: deps.now() } : {}),
+          ...(alert ? { humanAlertAtMs: deps.now() } : {}), ...(entry.reason === 'payment' && !entry.stays ? { remindAtMs: deps.now() + PAYMENT_REMINDERS_MS[0], reminders: 0 } : {}),
           ...(prepared === 'sales_ai' && !current.salesAiOutcome ? { salesAiOutcome: finalRoute === 'sales_ai' ? 'sent' : reason } : {}) });
         // Never overwrite a newer handoff or recreate a conversation deleted during routing.
         if (fresh && sameHandoff(fresh)) {

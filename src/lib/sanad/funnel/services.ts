@@ -1,5 +1,6 @@
 import { readSanadPlans, priceTextAr, paymentInstructionsTextAr, paymentMethodsFor, offerTerms } from '../plans/config';
 import type { FreePreviewLimits } from '../plans/types';
+import { uncappedReplies } from '@/lib/gateway/sanad-reply-limit';
 import type { Firestore } from 'firebase-admin/firestore';
 import { DEFAULT_CAPS, type BudgetPool } from '../budget/ledger';
 import { jsearchCaps, jsearchKeys } from '../sources/keyring';
@@ -36,6 +37,8 @@ export interface FunnelLlm {
 }
 export interface FunnelServicesContext {
   transport?: 'sim' | 'gateway';
+  /** The gateway number this chat is on. */
+  session?: string;
   db: Firestore; env: Record<string, string | undefined>; nowMs: number; convId: string; numberHash: string;
   subjectId: string; blobStore: SanadBlobStore; moderatorActive(): Promise<boolean>;
   llm?: FunnelLlm; search?: PreviewDeps['search'] | null;
@@ -183,5 +186,7 @@ export function buildFunnelServices(ctx: FunnelServicesContext): FunnelServices 
     },
     async paymentMethods(track, subscribedBefore) { return paymentMethodsFor(await readPlans(), track, subscribedBefore); },
     moderatorActive: () => ctx.moderatorActive(), profileId: () => convId,
+    // Owner 2026-12-24: «مفيش حد» — on Sanad's own number nobody takes a chat over, so a hand-off there is silence.
+    staffAnswers: () => !uncappedReplies(ctx.session),
   };
 }

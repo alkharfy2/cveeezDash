@@ -99,7 +99,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   const now = input.kind === 'inbound' ? input.message.atMs : input.atMs;
   const inboundId = message?.id ?? null;
   /** The runner's turn key: a question sent by the tick's retry is delivered under it, and only a delivered card can be confirmed. */
-  const questionKey = input.kind === 'retry_due' ? `retry_${input.retryId}` : inboundId;
+  const questionKey = input.kind === 'retry_due' ? `retry_${input.retryId}` : input.kind === 'offer_reminder' ? `offer_${input.reminderId}` : inboundId;
   const consumedFileIds = new Set<string>();
   /** The card or the offer that follows this message is already in the queue: say nothing more. */
   let cardOnItsWay = false;
@@ -243,7 +243,33 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     result.purgeFileIds = [...new Set(result.purgeFileIds)];
     s.cvParts = [];
   };
-  async function handoff(reason: HandoffReason, text?: string): Promise<void> {
+  /** Owner 2026-12-24: nobody takes a chat over on this number, so «هحوّلك لزميل» was the last thing 182 customers heard. The owner is told once a day per
+   * reason, and Sanad goes on. Money somebody says they sent, a crisis and subscribers still wait for a person; so does whoever is on the fourth round, and two
+   * bots answering each other end there. */
+  async function staysWith(reason: HandoffReason): Promise<boolean> {
+    if (s.paid || !copy.STAYS_REASONS.includes(reason) || s.payment?.screenshotAsked || !services.staffAnswers
+      || ['stopped', 'erased', 'confirming_control'].includes(s.stage)) return false;
+    if (reason === 'payment' && (message?.kind !== 'text' || grammar.paymentClaim(message.text) || grammar.claimsPaid(message.text) || grammar.paidUs(message.text)
+      || grammar.namesReceipt(message.text, true) || grammar.refundOrCancel(message.text) || grammar.nobodyAnswered(message.text))) return false;
+    const told = s.staffTold?.[reason], before = told && now - told.atMs < 24 * 3_600_000 ? told : null;
+    if ((before?.count ?? 0) >= 3 || await service('staffAnswers', () => services.staffAnswers!(), true)) return false;
+    s.staffTold = { ...s.staffTold, [reason]: { atMs: before?.atMs ?? now, count: (before?.count ?? 0) + 1 } };
+    s.unknownCount = 0; s.outageRetry = null;
+    const terms = await offerTerms(), line = copy.staysLineAr(reason, !!before, s.stage === 'paywall' ? terms?.trial.priceEgp ?? null : null);
+    // The price line already says how to start.
+    if ((s.stage === 'card' || s.stage === 'editing') && s.profile) { reply(line); go('card'); showCard(); }
+    else reply(reason === 'price' && s.stage === 'paywall' && terms ? line : line + '\n' + (s.stage === 'paywall' ? await nextStep() : stagePrompt()));
+    if (!before) {
+      result.handoff = { reason, inboundId, atMs: now, noteAr: handoffNoteAr(s, reason), priority: copy.HIGH_PRIORITY_REASONS.includes(reason) ? 'high' : 'normal', stays: true };
+      event('staff_told', { reason });
+    }
+    return true;
+  }
+  /** `person`: nothing Sanad can go on with (no way to pay is configured). */
+  async function handoff(reason: HandoffReason, text?: string, person = false): Promise<void> {
+    if (!person && await staysWith(reason)) return;
+    // «عايز أكلم موظف» from somebody who says the money is sent is about the money: it stays with a person until it is confirmed.
+    if (!s.paid && s.payment?.screenshotAsked && copy.STAYS_REASONS.includes(reason)) reason = 'payment';
     const resumeStage = s.stage;
     s.owner = 'human'; s.outageRetry = null;
     s.unknownCount = 0;
@@ -1589,6 +1615,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     event('outage_retry_result', { kind: due.kind, attempt: due.attempt, ok: !failed });
     return finish();
   }
+  if (input.kind === 'offer_reminder') {
+    if (s.owner !== 'sanad' || s.paid || s.stoppedAtMs != null || s.pendingControl || erasureActive(s) || ['stopped', 'erased', 'confirming_control'].includes(s.stage)) return finish();
+    // «1» and «2» belong to this message from now on; a chosen account and a receipt still on its way stay as they are.
+    if (s.payment) s.payment = { ...s.payment, menu: s.payment.menu ?? null };
+    s.offerQuestion = null; go('paywall'); s.awaiting = 'pitch';
+    reply(copy.OFFER_REMINDER); event('offer_reminded'); return finish();
+  }
   if (input.kind === 'master_reminder') {
     if (masterReminderSkipReason(s) === null && !s.master?.contactRequest && s.master?.hash === input.hash && s.master.version === input.version) {
       if (s.master.interview) {
@@ -1823,7 +1856,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   async function listMethods(plan = s.payment?.plan ?? null): Promise<void> {
     const terms = await offerTerms(), offer = await paymentOffer(terms && copy.paymentHeadlineAr(terms, plan), plan);
-    if (offer) showMethods(offer, plan); else await handoff('payment');
+    if (offer) showMethods(offer, plan); else await handoff('payment', undefined, true);
   }
   /** The period named inside a longer message about paying. */
   async function planSaid(text: string): Promise<'trial' | 'month' | null> { const o = text ? await offerTerms() : null; return o && grammar.planNamed(text, { trial: o.trial.priceEgp, month: o.month?.priceEgp ?? null }); }
@@ -1900,7 +1933,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const plan = sent !== null && terms ? sent === terms.trial.priceEgp ? 'trial' as const : sent === terms.month?.priceEgp ? 'month' as const : null
       : await planPick(text) ?? (claimed ? null : await planSaid(text)) ?? s.payment?.plan ?? null;
     const offer = await paymentOffer(terms && copy.paymentHeadlineAr(terms, plan), plan);
-    if (!offer) { await handoff(reason); return; }
+    if (!offer) { await handoff(reason, undefined, true); return; }
     const menu = s.payment?.menu ? { menu: s.payment.menu } : {};
     if (claimed) {
       // Said twice, or nothing to show for it: a person looks for the transfer.
