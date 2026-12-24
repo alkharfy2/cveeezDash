@@ -146,7 +146,8 @@ export function handoffNoteAr(state: FunnelState, reason: HandoffReason): string
     lines.push(`الوظايف: ${state.profile.roleIds.map((id) => ROLE_LABEL_AR[id]).join('، ')}`);
   }
   if (state.preview?.status === 'shown') lines.push(`المعاينة: اتعرض عليه ${state.preview.vacancyIds.length} وظايف`);
-  if (state.payment?.method) lines.push(`طريقة الدفع اللي اختارها: ${METHOD_LABELS[state.payment.method]}`);
+  if (state.payment?.method) lines.push(state.payment.either ? `اتبعتله رقم التحويل: ${METHOD_LABELS.vodafone_cash} أو ${METHOD_LABELS.instapay}`
+    : `طريقة الدفع اللي اختارها: ${METHOD_LABELS[state.payment.method]}`);
   if (state.payment?.plan) lines.push(`اختار: ${state.payment.plan === 'trial' ? 'أسبوع التجربة' : 'الشهر'}`);
   const { field, place } = state.offerSearch ?? {};
   const asked = [field && (field.roleId ? ROLE_LABEL_AR[field.roleId] : SANAD_TRACK_LABEL_AR[field.track]),
