@@ -18,6 +18,8 @@ No customer data here: the wordings are paraphrased.
 | «1» then «صح» to the profile card bought the subscription | An old answer was read as a new one | A bare answer counts only after the offer was delivered (`state.offerQuestion`) |
 | Right after choosing the week, «مصانع» was answered with «مجالك لسه مش متاح» (Dec 24) | The model was asked, and guessed which fields are open | The field is searched, or the city is asked first; the guard drops an answer that calls an open field closed |
 | «المرتب كام؟», «كام ساعة؟» got «مش عندي» while the post said it | The model saw the title, the company and the city only | It gets 500 characters of the post itself, with every contact removed |
+| The price came about 18 minutes and nine messages in, and 113 of 225 went silent at it (Dec 24) | «مجانًا» was all they had read until then | What Sanad is, what is free and the lowest price are said with the consent question, once |
+| 61 of 225 were shown no job in their field and place, and got the offer anyway | We asked for money for a search that had just found nothing | They get the CVeeez Talent link instead; the offer comes when a search finds something near them |
 
 ## Evidence used
 

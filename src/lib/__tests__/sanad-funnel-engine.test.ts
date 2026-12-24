@@ -1986,7 +1986,7 @@ async function main(): Promise<void> {
   {
     const f = fake({ preview: { ok: true, result: { ...preview, status: 'none', items: [] } } });
     const r = await run(state('card'), inbound('صح'), f);
-    assert.equal(r.replies.length, 1); assert.equal(text(r), copy.PREVIEW_NONE + '\n' + copy.NO_MATCH_NEXT);
+    assert.equal(r.replies.length, 1); assert.equal(text(r), copy.PREVIEW_NONE + '\n\n' + copy.talentInsteadAr(false)); assert.ok(text(r).includes(copy.TALENT_LINK) && text(r).endsWith(copy.NO_MATCH_NEXT));
     assert.equal(r.state.awaiting, null); assert.ok(!r.events.some(e => e.name === 'pitch_sent'));
     assert.ok(r.events.some((e) => e.name === 'preview_none'));
     const voice = fake({ voice: { ok: true, text: 'صح' } });
@@ -3177,8 +3177,27 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
   await run(card, inbound('25 سنه'), c); assert.deepEqual(sent, ['25 سنه']);
 }
 {
+  // Owner, 2026-12-24: what Sanad is and what is paid comes before the consent, in full once.
   const sale = (config: Config = {}) => { const one = fake(config); one.services.offerTerms = async () => OFFER; return one; };
-  let r: Awaited<ReturnType<typeof run>>;
+  const searching = state('job_search'); searching.consent = null; searching.profile = null; searching.jobSearch = {};
+  let r = await run(searching, inbound('محاسب من الجيزة'), sale()); assert.ok(text(r).includes(copy.introAr(OFFER)) && text(r).endsWith(copy.CONSENT_NOTICE), text(r)); assert.ok(text(r).includes('250 جنيه'));
+  r = await run(r.state, inbound('محاسب في القاهرة'), sale()); assert.ok(!text(r).includes('سند ببساطة') && text(r).includes(copy.NEXT_STEP_FREE) && text(r).endsWith(copy.CONSENT_NOTICE), text(r));
+  // Three matches of which none is in their field and place: the talent network, not the offer.
+  const none = { ok: true as const, result: { ...preview, suited: 0 } }, h = sale({ preview: none });
+  const unsuited = await run(state('card'), inbound('1'), h); assert.equal(unsuited.state.stage, 'paywall'); assert.equal(unsuited.state.preview?.unsuited, true);
+  assert.equal(unsuited.replies.length, 2); assert.equal((unsuited.replies[1] as { text: string }).text, copy.talentInsteadAr(true));
+  assert.ok(unsuited.events.some(e => e.name === 'talent_offered') && unsuited.events.some(e => e.name === 'preview_shown') && !unsuited.events.some(e => e.name === 'pitch_sent'));
+  assert.ok((await run(state('card'), inbound('1'), sale({ preview: { ok: true, result: { ...preview, suited: 1 } } }))).events.some(e => e.name === 'pitch_sent'), 'one that suits them is enough');
+  // Their «لا» needs no «ليه؟», and an answer of the model sells them nothing. How it works stays one word away.
+  assert.equal(text(await run(unsuited.state, inbound('لا شكرا'), h)).includes(copy.ASK_REASON), false);
+  h.services.answerQuestion = async () => ({ kind: 'answer', text: 'رد' }); assert.equal(text(await run(unsuited.state, inbound('طب والشركات دي بتشتغل ازاي مع الناس اللي زيي'), h)), 'رد');
+  assert.equal(text(await run(unsuited.state, inbound('ازاي'), h)), copy.howItWorksAr(OFFER));
+  // Another field with jobs near them: now the offer. Jobs only in another city: no offer.
+  const job = { rank: 1, vacancyId: 'n1', titleAr: 'مندوب', employerAr: 'شركة', placeAr: 'الجيزة', fresh: true, channel: 'email', reasonsAr: [], contact: null };
+  h.services.suggestJobs = (async () => [job]) as never;
+  r = await run(unsuited.state, inbound('مبيعات في الجيزة'), h); assert.ok(r.events.some(e => e.name === 'pitch_sent'), text(r)); assert.equal(r.state.preview?.unsuited, undefined); assert.ok(text(r).endsWith(copy.pitchAr(OFFER)));
+  h.services.suggestJobs = (async () => [{ ...job, elsewhere: true }]) as never;
+  r = await run(unsuited.state, inbound('مبيعات في اسوان'), h); assert.ok(!r.events.some(e => e.name === 'pitch_sent')); assert.equal(r.state.preview?.unsuited, true);
   // «مصانع» with no city known: the city is asked, the field is kept, and the model is not.
   const nowhere = state('paywall'); nowhere.profile = { ...structuredClone(extracted), governorate: null, metro: null, cityText: null } as never; nowhere.preview = { status: 'shown', atMs: 2, vacancyIds: ['v1'] }; nowhere.awaiting = 'pitch';
   const k = sale(); let asked = 0; k.services.answerQuestion = async () => { asked++; return null; };
@@ -3188,6 +3207,6 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
   const chose = state('paywall'); chose.profile = structuredClone(extracted); chose.preview = { status: 'shown', atMs: 2, vacancyIds: ['v1'] }; chose.payment = { awaitingReceipt: true, screenshotAsked: false } as never; chose.awaiting = 'reason'; chose.reasonAsked = true;
   const g = sale(); g.services.answerQuestion = async () => ({ kind: 'answer', text: 'مفهوم' }); assert.equal(text(await run(chose, inbound('السعر عالي عليا دلوقتي بصراحة'), g)), 'مفهوم');
 }
-console.log('✓ Dec-24: a field without a city at the offer, no receipt after a no');
+console.log('✓ owner Dec-24: Sanad explained before the consent, the talent network where nothing suits, a field without a city, no receipt after a no');
 console.log('✓ Dec-21 understanding flows: «ماشي» consent, trust answer, residence correction, courtesy, stray image keeps the card');
 })().catch(err => { console.error(err); process.exitCode = 1; });

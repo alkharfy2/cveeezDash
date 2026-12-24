@@ -226,7 +226,10 @@ export async function buildFreePreview(deps: PreviewDeps, profile: SanadMatchPro
     }
     return item;
   });
-  return { status: items.length ? 'shown' : 'none', items, searchedPairs, cacheOnly, reviewed: jobs.filter(job => job.track === profile.track).length };
+  // A post in another governorate, in another role, or for a language or stack they lack is no reason to sell them a search. Work from home has no place.
+  const suited = shown.filter(({ result, isNear }) => checkOf(result, 'specialization')?.status !== 'fail' && (!isNear
+    || checkOf(result, 'role')?.status === 'pass' && (isRemoteTitle(result.job.title) || checkOf(result, 'location')?.code !== 'other_area'))).length;
+  return { status: items.length ? 'shown' : 'none', items, searchedPairs, cacheOnly, suited, reviewed: jobs.filter(job => job.track === profile.track).length };
 }
 
 async function previewEvidence(db: Firestore, vacancyId: string, includeSynthetic: boolean) {

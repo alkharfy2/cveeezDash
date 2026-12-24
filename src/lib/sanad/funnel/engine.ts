@@ -385,13 +385,13 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     // «وصلني ✅» after the payment details reads as «the money arrived».
     else if (answer.kind === 'noted' && s.payment?.awaitingReceipt) { remember(text, payNext(), true); reply(payNext()); }
     else if (answer.kind === 'noted') {
-      const invited = !refused && !s.salesTalk?.at(-1)?.invited;
+      const invited = !refused && !s.preview?.unsuited && !s.salesTalk?.at(-1)?.invited;
       remember(text, copy.PAYWALL_NOTED, invited); reply(invited ? copy.PAYWALL_NOTED + '\n' + await nextStep() : copy.PAYWALL_NOTED);
     }
     else {
       // How to start is said where it is the natural next step, and never under two answers in a row (the same line under every answer
       // read like a machine that does not listen). A question of their own leaves room for the reply.
-      const invited = step === 'offer' && !refused && answer.invite !== false && !s.salesTalk?.at(-1)?.invited && !/[?؟][^\p{L}\p{N}]*$/u.test(answer.text);
+      const invited = step === 'offer' && !refused && answer.invite !== false && !s.preview?.unsuited && !s.salesTalk?.at(-1)?.invited && !/[?؟][^\p{L}\p{N}]*$/u.test(answer.text);
       remember(text, answer.text, invited, answer.invite === false);
       reply(step !== 'offer' ? answer.text + '\n\n' + stagePrompt() : invited ? answer.text + '\n' + await nextStep() : answer.text);
     }
@@ -411,7 +411,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
   }
   /** Thanks or a no at the offer: ask once what holds them back, then say goodbye. */
   function closeOffer(text: string, goodbye: string): void {
-    const ask = !s.reasonAsked && s.preview?.status === 'shown' && !s.paid && !grammar.insults(text);
+    const ask = !s.reasonAsked && s.preview?.status === 'shown' && !s.preview.unsuited && !s.paid && !grammar.insults(text);
     s.unknownCount = 0; s.awaiting = ask ? 'reason' : null;
     // After a goodbye nobody is waiting for a receipt, unless they said the money is on its way.
     if (!ask && s.payment && !s.payment.screenshotAsked) s.payment.awaitingReceipt = false;
@@ -478,7 +478,10 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     js.offeredFor = query.field.track;
     if (s.consent && !erasureActive(s)) { if (js.field && !js.any) s.wantedField = js.field; s.wantedRemote = !!js.remoteOnly; s.cvDraft = [searchFacts(), s.cvDraft].filter(Boolean).join('\n') || null; go('awaiting_cv'); reply(list + '\n\n' + stagePrompt()); return; }
     if (!offeredBefore) event('consent_asked');
-    reply(list + '\n\n' + copy.NEXT_STEP_FREE + '\n\n' + copy.CONSENT_NOTICE);
+    // Said in full once: under a second list it would be the same speech again.
+    const intro = js.introduced ? copy.NEXT_STEP_FREE : copy.introAr(await offerTerms());
+    js.introduced = true;
+    reply(list + '\n\n' + intro + '\n\n' + copy.CONSENT_NOTICE);
   }
   async function jobSearch(input: string, entering = false): Promise<void> {
     const agreed = entering ? null : grammar.leadingYes(input);
@@ -967,15 +970,17 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       await services.markPreviewUsed({ status: p.result.status, vacancyIds }); return true;
     }, false);
     if (!marked) { await handoff('preview_failed'); return; }
-    s.preview = { status: p.result.status, atMs: now, vacancyIds };
-    const shown = p.result.status === 'shown';
-    const text = copy.previewMessageAr(p.result, remoteOnly) + (shown ? '' : '\n' + copy.NO_MATCH_NEXT);
+    const shown = p.result.status === 'shown', unsuited = shown && p.result.suited === 0;
+    s.preview = { status: p.result.status, atMs: now, vacancyIds, ...(unsuited ? { unsuited } : {}) };
+    const text = copy.previewMessageAr(p.result, remoteOnly) + (shown ? '' : '\n\n' + copy.talentInsteadAr(false));
     result.replies.push({ kind: 'text', text, preview: { status: p.result.status, vacancyIds } });
-    go('paywall'); s.awaiting = shown ? 'pitch' : null;
-    if (shown) {
-      event('preview_shown', { count: p.result.items.length });
-      s.offerQuestion = null; reply(copy.pitchAr(await offerTerms())); event('pitch_sent');
-    } else event('preview_none');
+    go('paywall'); s.awaiting = shown && !unsuited ? 'pitch' : null;
+    event(shown ? 'preview_shown' : 'preview_none', shown ? { count: p.result.items.length } : undefined);
+    if (!shown || unsuited) { event('talent_offered'); if (unsuited) { s.offerQuestion = null; reply(copy.talentInsteadAr(true)); } }
+    else await sendPitch();
+  }
+  async function sendPitch(): Promise<void> {
+    s.awaiting = 'pitch'; s.offerQuestion = null; reply(copy.pitchAr(await offerTerms())); event('pitch_sent');
   }
   async function receiveCv(m: InboundMessage, replacement: boolean): Promise<void> {
     if (m.kind === 'pdf' || m.kind === 'image') {
@@ -2084,6 +2089,11 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
         const listed = (out ? copy.avoidedAr(out) + '\n\n' : '') + copy.jobSuggestionsAr(items, { remoteOnly, afterPreview: true, ...(any ? { any } : {}) });
         const found = !(items && !items.length);
         remember(text, listed, found);
+        if (s.preview?.unsuited && items?.length) {
+          // The first jobs that suit them: now the offer has something behind it.
+          if (items[0].elsewhere) return say(listed);
+          delete s.preview.unsuited; reply(listed); await sendPitch(); return true;
+        }
         return say(listed + '\n\n' + (any ? copy.WHICH_FIELD : !found ? copy.SEARCH_ELSEWHERE : await offerTerms() ? await nextStep() : copy.PAYWALL_MENU));
       }
     }

@@ -109,6 +109,13 @@ export const CONSENT_NOTICE = [
 ].join('\n');
 /** Said right before CONSENT_NOTICE: what the yes gives. Campaign 2026-12-22: «ابعت كمّل» lost 83 of 109 at this step. */
 export const NEXT_STEP_FREE = 'عايز ترشيحات على قد خبرتك؟ الخطوة الجاية مجانية: هتكتب خبرتك في رسالة أو تبعت CV، وأختارلك الأنسب ليك. ولو عجبتك، المتابعة كل يوم باشتراك اختياري.';
+/** The first list (owner, 2026-12-24): what Sanad is, what is free, and what is paid with its price, before anybody is asked for anything. The price used to
+ * appear about 18 minutes and nine messages later, after «مجانًا» was all they had read. */
+export const introAr = (offer: OfferTerms | null): string => offer ? [
+  'سند ببساطة: بيدوّرلك على شغل كل يوم عمل، ويجهّزلك الـCV، ويساعدك تقدّم 👍',
+  '• مجانًا: تكتبلي خبرتك أو تبعت الـCV، وأختارلك أنسب الوظايف المتاحة ليك.',
+  `• اختياري: أكمّل معاك كل يوم عمل باشتراك بتدفعه، وأقل مدة ${offer.trial.durationAr} بـ${offer.trial.priceEgp} جنيه.`,
+].join('\n') : NEXT_STEP_FREE;
 export const JOB_PICK = 'اختيار حلو 👌 قبل التقديم لازم أتأكد إن الوظيفة مناسبة لخبرتك.';
 /** A voice note during the search: it is not opened before the consent (campaign 2026-12-22: three in a row got «اكتب»). */
 export const VOICE_NEEDS_CONSENT = 'وصلني الفويس 🎙️ مش بقدر أسمعه قبل موافقتك. لو موافق، ابعت 1 وبعدها ابعت الفويس تاني.';
@@ -270,9 +277,10 @@ const PAID_FOR = 'إنت اللي بتدفع الاشتراك، مرة واحد�
 /** #122: with a trial on sale the offer itself says the price. Campaign 2026-12-22: of 81 who saw one line with one price, 39 never wrote again and
  * most of the rest asked what the money is for, so the offer says what they get, for how much, and what the money does not buy. */
 export const pitchAr = (offer: OfferTerms | null): string => offer ? [
-  'كل ده كان مجانًا 👆 لو عايزني أكمّل معاك كل يوم:',
+  // Owner, 2026-12-24: «الاشتراك بيقدمله ايه بالظبط».
+  'الترشيحات دي كانت مجانًا 👆 ولو عايزني أكمّل معاك، ده اللي بتاخده من الاشتراك بالظبط:',
   '✅ أجهّزلك CV احترافي من خبرتك، وتراجعه بنفسك',
-  '✅ أدوّرلك كل يوم عمل وأبعتلك المناسب ليك',
+  '✅ أدوّرلك كل يوم عمل، من الأحد للخميس، وأبعتلك المناسب ليك هنا',
   // The ad they came from says «سند بيقدّملك» (Dec 2026): the offer says it too, with both ways it happens.
   '✅ أظبط الـCV على كل وظيفة تختارها، وأقدّم من إيميلك بإذنك أو أبعتلك لينك التقديم',
   '', optionsAr(offer, true), '', PAID_FOR,
@@ -385,6 +393,13 @@ export const hiringAnswerAr = (offer: OfferTerms | null): string => {
   const guarantee = offer && guaranteeAr(offer);
   return `بصراحة لا، مفيش ضمان للتعيين، ده قرار الشركة نفسها 🙏 اللي بتاخده من الاشتراك: بحث كل يوم عمل، وCV احترافي من خبرتك بيتظبط على كل وظيفة تختارها.${guarantee ? `\nوفي ${offer.trial.durationAr} التجربة، ${guarantee}.` : ''}`;
 };
+/** No free match fits their field and place (owner, 2026-12-24): the talent network, not the offer. The offer stays one word away. */
+export const talentInsteadAr = (shown: boolean): string => [
+  ...(shown ? ['بصراحة، مفيش دلوقتي وظايف في مجالك وقريبة منك 🙏'] : []),
+  `سجّل مجانًا في CVeeez Talent. ${TALENT_REQUESTS}`, TALENT_LINK, '',
+  'ولو يناسبك مجال أو مدينة تانية، اكتبهم وأدوّرلك مجانًا.',
+  shown ? 'ولو الوظايف اللي فوق تناسبك وعايزني أكمّل معاك، ابعت «إزاي».' : NO_MATCH_NEXT,
+].join('\n');
 export const NO_MATCH_NEXT = 'لو حابب تعرف إزاي بندوّر على فرص جديدة، ابعت «إزاي».';
 export const FREE_EXPLAINED = 'الترشيحات الأولية وفحص الـCV لأول مرة مجانًا. المتابعة اليومية وتجهيز CV لكل وظيفة باشتراك اختياري.';
 /** #122: «هدفع فلوس؟» hears the lowest real price too, so nobody meets it only at the end. */

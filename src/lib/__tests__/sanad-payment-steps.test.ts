@@ -118,7 +118,7 @@ class Chat {
   }
   static async atOffer(shop: Shop, delivery: Delivery = 'now'): Promise<Chat> {
     const c = new Chat(shop, 'now'); await c.say('1'); c.delivery = delivery; c.lines = [];
-    if (c.state.stage !== 'paywall' || !c.state.offerQuestion?.sentAtMs || !c.texts.at(-1)?.startsWith('كل ده كان مجانًا') && shop.offer !== null) throw new Error('harness: the offer was not reached');
+    if (c.state.stage !== 'paywall' || !c.state.offerQuestion?.sentAtMs || !c.texts.at(-1)?.startsWith('الترشيحات دي كانت مجانًا') && shop.offer !== null) throw new Error('harness: the offer was not reached');
     return c;
   }
   /** Subscribed once, and the subscription ended. */
@@ -475,7 +475,7 @@ async function rules(): Promise<void> {
       await c.say('بكام'); await c.say(arabic[i + 1], { quote: c.ref(isMenu) }); c.details(m, 'trial');
     });
     await scenario('15', `swipe on the first of two copies [${order}]`, async () => { const c = await Chat.atOffer(shopOf(methods)); await c.say('1'); await c.say('ازاي ادفع'); c.menu('trial'); await c.say('بكام'); await c.say('2', { quote: c.ref(isMenu, true) }); c.details(methods[1], 'trial'); });
-    await scenario('15', `swipe on the offer is the plan [${order}]`, async () => { const offer = (t: string) => t.startsWith('كل ده كان مجانًا'), c = await Chat.atOffer(shopOf(methods)); await c.say('1'); c.menu('trial'); await c.say('2', { quote: c.ref(offer) }); c.menu('month'); await c.say('1'); c.details(methods[0], 'month'); await c.say('1', { quote: c.ref(offer) }); c.details(methods[0], 'trial'); });
+    await scenario('15', `swipe on the offer is the plan [${order}]`, async () => { const offer = (t: string) => t.startsWith('الترشيحات دي كانت مجانًا'), c = await Chat.atOffer(shopOf(methods)); await c.say('1'); c.menu('trial'); await c.say('2', { quote: c.ref(offer) }); c.menu('month'); await c.say('1'); c.details(methods[0], 'month'); await c.say('1', { quote: c.ref(offer) }); c.details(methods[0], 'trial'); });
     await scenario('15', `the price list below the menu owns a bare digit, as today [${order}]`, async () => { const c = await Chat.atOffer(shopOf(methods)); await c.say('1'); await c.say('بكام'); await c.say('2'); c.menu('month'); });
     // ── 16
     for (const methodsNow of [null, 'absent', 'throws'] as const) for (const [plan, first] of PLANS) for (const said of ['2', '١']) {
