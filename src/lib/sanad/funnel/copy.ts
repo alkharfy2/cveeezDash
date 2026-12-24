@@ -327,6 +327,13 @@ export const paymentAmountAr = (offer: OfferTerms | null, plan: 'trial' | 'month
 /** One account, and what to do after paying. */
 export const paymentDetailsAr = (method: PaymentMethod, amountAr: string): string =>
   `${method.textAr.split('{amount}').join(amountAr)}\n\nبعدها ابعت صورة ${method.id === 'card' ? 'تأكيد الدفع' : 'التحويل'} هنا، والفريق يراجعها ويفعّل اشتراكك.`;
+/** They chose this one and still ask where to pay («الرقم لو سمحت» under an InstaPay address). `other` = what else they can ask for. */
+export function accountAgainAr(method: PaymentMethod, amountAr: string, other: 'wallet' | 'any' | null): string {
+  const address = /[^\s@]@[^\s@]/u.test(method.textAr);
+  const opening = method.id === 'card' ? 'الدفع بالفيزا من اللينك ده، مفيش رقم بتحوّل عليه 👇' : address ? 'إنستاباي بيتحوّل فيه على العنوان ده، مش على رقم موبايل 👇' : 'دي البيانات اللي هتحوّل عليها 👇';
+  return [opening, paymentDetailsAr(method, amountAr), ...(address ? ['من تطبيق إنستاباي اختار التحويل لعنوان إنستاباي، واكتب العنوان زي ما هو فوق.'] : []),
+    ...(other === 'wallet' ? ['ولو أسهل ليك تحوّل على رقم موبايل، ابعت «فودافون كاش».'] : other ? ['ولو تحب طريقة تانية، ابعت «طريقة تانية».'] : [])].join('\n\n');
+}
 /** What the model may say about the prices (sales-answer.ts). */
 export const offerFactsAr = (offer: OfferTerms): string[] => [
   `أول اشتراك: ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه${offer.month ? `، أو ${offer.month.durationAr}${offer.month.durationAr === 'شهر' ? ' (30 يوم)' : ''} بـ${offer.month.priceEgp} جنيه` : ''}.`,

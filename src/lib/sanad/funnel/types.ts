@@ -343,8 +343,8 @@ export interface FunnelState {
   activeHelpAtMs: number | null;
   gmailConnectLinkAtMs: number | null;
   /** `plan` = the offer they picked, when they said which. `menu` = the payment methods, a numbered list of its own once it was delivered.
-   * `choosing` = they have the list and no account yet; `method` = the account they were sent last (#140). Neither: the older text with every account. */
-  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month'; menu?: (QuestionDispatch & { version?: string }) | null; choosing?: true; method?: PaymentMethodId } | null;
+   * `choosing` = they have the list and no account yet; `method` = the account they were sent last (#140), `explained` = and once more with how to use it. Neither: the older text with every account. */
+  payment: { awaitingReceipt: boolean; screenshotAsked: boolean; plan?: 'trial' | 'month'; menu?: (QuestionDispatch & { version?: string }) | null; choosing?: true; method?: PaymentMethodId; explained?: true } | null;
   /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
   awaiting: 'pitch' | 'reason' | null;
   /** `again` = the erasure question went out a second time: its answer needs no proof of delivery. */
