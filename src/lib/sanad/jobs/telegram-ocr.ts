@@ -6,7 +6,7 @@ import { readSanadHolidays } from '../alloc/config';
 import { readTelegramConfig } from '../sources/telegram-config';
 import { fetchTelegramChannel, isAllowedTelegramPhotoUrl, telegramMessageToPosting,
   type TelegramPhotoMessage } from '../sources/telegram';
-import { callStructured, CLAUDE_FIRST_TASKS, providerRefusal, type SanadEnv, type SanadLlmProvider, type SanadStructuredRequest } from '../llm/types';
+import { callStructured, claudeFirst, providerRefusal, type SanadEnv, type SanadLlmProvider, type SanadStructuredRequest } from '../llm/types';
 import { getSanadLlmProviders } from '../llm/providers';
 import { findTariff, llmReserveMicroUsd } from '../budget/tariffs';
 import { keepTelegramMessage, mxForPostings, storeAll } from './collect';
@@ -102,7 +102,7 @@ export function cheapestTelegramOcrProvider(providers: readonly SanadLlmProvider
   };
   // The existing LLM boundary treats attachments conservatively as customer data even for public requests.
   // The cheapest would be Claude as soon as its key exists: reading addresses off a picture moves there only after its own eval (DECISIONS #152).
-  return providers.filter(p => !providerRefusal(p, 'customer', env) && cost(p) < Infinity && (p.id !== 'anthropic' || CLAUDE_FIRST_TASKS.includes(request.label)))
+  return providers.filter(p => !providerRefusal(p, 'customer', env) && cost(p) < Infinity && (p.id !== 'anthropic' || claudeFirst(request.label)))
     .sort((a, b) => cost(a) - cost(b))[0];
 }
 

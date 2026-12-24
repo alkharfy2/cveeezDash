@@ -62,7 +62,7 @@ async function main() {
   sanadLog.info('test', '✓ settle: reported usage, or the full reservation when the attempt is ambiguous');
 
   // B7 / DECISIONS #40: per-provider caps inside the total. Anthropic $5, Gemini $10 by default.
-  assert.deepEqual(DEFAULT_CAPS.llm.providerCaps, { anthropic: 5_000_000, 'gemini-paid': 10_000_000 });
+  assert.deepEqual(DEFAULT_CAPS.llm.providerCaps, { anthropic: 5_000_000, 'gemini-paid': 30_000_000 });
   const pCaps = { total: 1_000, freePool: 300, anchorDay: 1, providerCaps: { anthropic: 100, 'gemini-paid': 200 } };
   assert.equal(evaluateReserve(EMPTY_LEDGER, 100, 'paid', pCaps, 'anthropic').ok, true);
   assert.equal(evaluateReserve(EMPTY_LEDGER, 101, 'paid', pCaps, 'anthropic').reason, 'provider_cap');

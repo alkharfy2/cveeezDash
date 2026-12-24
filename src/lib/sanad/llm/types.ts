@@ -13,6 +13,7 @@
  *
  * Test doubles (`testOnly`) are refused whenever NODE_ENV is "production".
  */
+import { createHash } from 'node:crypto';
 import type { z } from 'zod';
 import { sanadLog } from '../redact';
 import { SanadProviderHttpError, SanadProviderParseError } from './providers/http';
@@ -25,6 +26,8 @@ export const CUSTOMER_DATA_PROVIDERS = ['anthropic', 'gemini-paid', 'groq-whispe
 export interface SanadStructuredRequest<T> {
   /** For logs and cost attribution. */
   label: string;
+  /** Who the request is for, only to keep one customer with one model while two are compared. It is never sent to a provider. */
+  splitKey?: string;
   system: string;
   user: string;
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
@@ -136,12 +139,18 @@ function providerFailureDetail(provider: string, err: unknown) {
   return { provider, errorClass, ...(status !== undefined ? { status } : {}) };
 }
 
-/** Tasks Claude Haiku answers before Gemini, by request label. A task enters this list only with a passing eval on that model
- * (scripts/sanad-evals, DECISIONS #152). On every other task Claude is the last resort: better than telling a customer to wait. */
-export const CLAUDE_FIRST_TASKS: readonly string[] = [];
-export function providerOrder<P extends { id: string }>(providers: readonly P[], label: string, claudeFirst: readonly string[] = CLAUDE_FIRST_TASKS): P[] {
+/** Share of customers whose request goes to Claude Haiku before Gemini, by request label (0 to 1). A task enters this list only with a passing eval on
+ * that model (scripts/sanad-evals, DECISIONS #153). On every other task Claude is the last resort: better than telling a customer to wait.
+ * Half and half is the comparison the owner asked for (#155); when one model wins, set 1 or remove the line. */
+export const CLAUDE_SHARE: Readonly<Record<string, number>> = { 'sanad.sales-answer': 0.5 };
+/** The same customer always gets the same model. Without a key to split by, only a whole share moves. */
+export function claudeFirst(label: string, splitKey?: string, shares: Readonly<Record<string, number>> = CLAUDE_SHARE): boolean {
+  const share = shares[label] ?? 0;
+  return share >= 1 || share > 0 && !!splitKey && createHash('sha256').update(`${label}:${splitKey}`).digest().readUInt32BE(0) / 2 ** 32 < share;
+}
+export function providerOrder<P extends { id: string }>(providers: readonly P[], first: boolean): P[] {
   const claude = providers.filter(p => p.id === 'anthropic'), others = providers.filter(p => p.id !== 'anthropic');
-  return claudeFirst.includes(label) ? [...claude, ...others] : [...others, ...claude];
+  return first ? [...claude, ...others] : [...others, ...claude];
 }
 
 /** Every fallback goes through the same refusal and budget-denial handling. */
@@ -159,7 +168,7 @@ export async function callStructured<T>(
   let sawInvalid = false;
   let eligible = 0;
   let budgets = 0;
-  for (const p of providerOrder(providers, req.label)) {
+  for (const p of providerOrder(providers, claudeFirst(req.label, req.splitKey))) {
     const dataClass = req.images?.length || req.documents?.length ? 'customer' : req.dataClass;
     if (providerRefusal(p, dataClass, env)) {
       attempts.push({ provider: p.id, outcome: 'skipped' });

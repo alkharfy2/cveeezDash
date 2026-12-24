@@ -6,7 +6,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { cairoAt } from '../sanad/alloc/config';
 import { dayKey } from '../gateway/gateway-autosend';
-import { metricsView } from '../sanad/metrics/view';
+import { loadModelCompare, metricsView, MODEL_COMPARE_SINCE_MS } from '../sanad/metrics/view';
 
 const DAY = 86_400_000, nowMs = cairoAt('2026-11-26', '20:00'), SESSION = 'gw_cveeez_9b887060';
 async function main() {
@@ -179,6 +179,15 @@ async function main() {
     }
     console.log('✓ sentinel caps: subscriptions, daily allocations, consumed history, scoped funnel and review queue');
     console.log('✓ funnel metrics isolate live customers from simulator and marked test conversations');
+    // Claude and Gemini side by side: a customer belongs to who answered first, and what they did before that answer proves nothing.
+    assert.deepEqual((await loadModelCompare(db, 'live'))?.models, []);
+    let k = 0; const said = (convId: string, name: string, minute: number, meta: Record<string, unknown> = {}, marker = {}) =>
+      db.doc(`sanad_funnel_events/cmp${++k}`).set({ convId, name, meta, atMs: MODEL_COMPARE_SINCE_MS + minute * 60_000, transport: 'gateway', ...marker });
+    await said('m1', 'ai_answered', 1, { by: 'anthropic' }); await said('m1', 'ai_answered', 3, { by: 'gemini-paid' }); await said('m1', 'payment_method_sent', 4, { method: 'instapay' }); await said('m1', 'activated', 9);
+    await said('m2', 'activated', 1); await said('m2', 'payment_method_sent', 1); await said('m2', 'ai_answered', 2, { by: 'gemini-paid' }); await said('m2', 'ai_rejected', 3, { by: 'gemini-paid', reason: 'price' });
+    await said('m3', 'ai_answered', 5, { by: 'gemini-paid' }); await said('m3', 'activated', 20); await said('m4', 'ai_answered', 1, { by: 'anthropic' }, { test: true }); await said('m5', 'ai_answered', 1);
+    assert.deepEqual(await loadModelCompare(db, 'live'), { sinceMs: MODEL_COMPARE_SINCE_MS, firstSale: { by: 'anthropic', atMs: MODEL_COMPARE_SINCE_MS + 9 * 60_000 }, truncated: false, models: [
+      { by: 'anthropic', customers: 1, answers: 1, dropped: 0, toPay: 1, paid: 1 }, { by: 'gemini-paid', customers: 2, answers: 4, dropped: 1, toPay: 0, paid: 1 }] });
     console.log('✓ metrics: O1 per working day, O2/O3 unknowns apart, O4 day-14 cutoff, spend, 99 counter, kill criteria');
   } finally { mock.restoreAll(); await deleteApp(app); }
 }
