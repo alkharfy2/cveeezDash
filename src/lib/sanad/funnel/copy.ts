@@ -109,12 +109,16 @@ export const CONSENT_NOTICE = [
 ].join('\n');
 /** Said right before CONSENT_NOTICE: what the yes gives. Campaign 2026-12-22: «ابعت كمّل» lost 83 of 109 at this step. */
 export const NEXT_STEP_FREE = 'عايز ترشيحات على قد خبرتك؟ الخطوة الجاية مجانية: هتكتب خبرتك في رسالة أو تبعت CV، وأختارلك الأنسب ليك. ولو عجبتك، المتابعة كل يوم باشتراك اختياري.';
+/** Sunday to Thursday. «كل يوم عمل» was also read as «a job every day». */
+const WORK_DAYS = '5 أيام في الأسبوع';
 /** The first list (owner, 2026-12-24): what Sanad is, what is free, and what is paid with its price, before anybody is asked for anything. The price used to
  * appear about 18 minutes and nine messages later, after «مجانًا» was all they had read. */
 export const introAr = (offer: OfferTerms | null): string => offer ? [
-  'سند ببساطة: بيدوّرلك على شغل كل يوم عمل، ويجهّزلك الـCV، ويساعدك تقدّم 👍',
-  '• مجانًا: تكتبلي خبرتك أو تبعت الـCV، وأختارلك أنسب الوظايف المتاحة ليك.',
-  `• اختياري: أكمّل معاك كل يوم عمل باشتراك بتدفعه، وأقل مدة ${offer.trial.durationAr} بـ${offer.trial.priceEgp} جنيه.`,
+  // Readers run from no schooling to a PhD (owner, Dec 24): one idea a line, everyday words, whose jobs these are, and who pays whom.
+  'سند بيدوّرلك على الوظايف اللي الشركات معلنة عنها، وبيساعدك تقدّم عليها.',
+  '',
+  `• مجانًا: بعد ما توافق، تكتبلي خبرتك في رسالة أو تبعت الـCV لو عندك، وأختارلك لحد ${FUNNEL_LIMITS.previewItems} وظايف تناسبك.`,
+  `• باشتراك، لو حبيت تكمّل: أدوّرلك ${WORK_DAYS} وأجهّزلك الـCV. أقل اشتراك ${offer.trial.durationAr}، وبتدفع ${offer.trial.priceEgp} جنيه.`,
 ].join('\n') : NEXT_STEP_FREE;
 export const JOB_PICK = 'اختيار حلو 👌 قبل التقديم لازم أتأكد إن الوظيفة مناسبة لخبرتك.';
 /** A voice note during the search: it is not opened before the consent (campaign 2026-12-22: three in a row got «اكتب»). */
@@ -273,22 +277,24 @@ const startChoiceAr = (offer: OfferTerms): string => offer.month
 export const startPromptAr = (offer: OfferTerms | null): string => offer?.month
   ? `تحب تبدأ؟ ${startChoiceAr(offer)}` : START_PROMPT;
 /** Campaign 2026-12-23: «هدفع 250 جنيه ولا هاخد 250 جنيه؟». «أسبوع تجربة: 250 جنيه» can be read as a paid trial week at work, so it says who pays. */
-const PAID_FOR = 'إنت اللي بتدفع الاشتراك، مرة واحدة للمدة اللي تختارها ومن غير تجديد تلقائي. وهو مقابل البحث وتجهيز الـCV، مش مقابل الوظيفة نفسها.';
+const PAID_FOR = 'إنت اللي بتدفع المبلغ ده لـCVeeez. بتدفعه مرة واحدة، والاشتراك مش بيتجدد لوحده.\nالمبلغ تمن البحث وتجهيز الـCV، مش تمن الوظيفة. والتعيين قرار الشركة صاحبة الوظيفة.';
 /** #122: with a trial on sale the offer itself says the price. Campaign 2026-12-22: of 81 who saw one line with one price, 39 never wrote again and
  * most of the rest asked what the money is for, so the offer says what they get, for how much, and what the money does not buy. */
 export const pitchAr = (offer: OfferTerms | null): string => offer ? [
-  // Owner, 2026-12-24: «الاشتراك بيقدمله ايه بالظبط».
-  'الترشيحات دي كانت مجانًا 👆 ولو عايزني أكمّل معاك، ده اللي بتاخده من الاشتراك بالظبط:',
-  '✅ أجهّزلك CV احترافي من خبرتك، وتراجعه بنفسك',
-  '✅ أدوّرلك كل يوم عمل، من الأحد للخميس، وأبعتلك المناسب ليك هنا',
+  // Owner, 2026-12-24: «الاشتراك بيقدمله ايه بالظبط». In the order it happens, one step a line; «ترشيحات» can read as being nominated for the job.
+  'لحد هنا كله كان مجانًا 👆',
+  'لو عايزني أكمّل معاك باشتراك، هعملك الآتي:',
+  '✅ أكتبلك CV احترافي من خبرتك، وتراجعه بنفسك',
+  `✅ أدوّرلك ${WORK_DAYS}، من الأحد للخميس، وأبعتلك هنا الوظايف اللي تناسبك`,
+  '✅ تختار الوظيفة اللي تعجبك، وأعدّل الـCV عشان يناسبها',
   // The ad they came from says «سند بيقدّملك» (Dec 2026): the offer says it too, with both ways it happens.
-  '✅ أظبط الـCV على كل وظيفة تختارها، وأقدّم من إيميلك بإذنك أو أبعتلك لينك التقديم',
-  '', optionsAr(offer, true), '', PAID_FOR,
-  offer.month ? 'تختار 1 ولا 2؟ ولو في بالك أي سؤال، اكتبه وهجاوبك.' : `${START_PROMPT} ولو في بالك أي سؤال، اكتبه وهجاوبك.`,
+  '✅ أقدّملك من إيميلك بعد إذنك، أو أبعتلك طريقة التقديم وتقدّم بنفسك',
+  '', offer.month ? 'الاشتراك نوعين:' : 'الاشتراك:', optionsAr(offer, true), '', PAID_FOR, '',
+  offer.month ? 'تختار 1 ولا 2؟ ابعت الرقم بس. ولو عندك أي سؤال، اكتبه وهجاوبك.' : `${START_PROMPT} ولو عندك أي سؤال، اكتبه وهجاوبك.`,
 ].join('\n') : PITCH;
 export const howItWorksAr = (offer: OfferTerms | null): string => offer ? [
   'الخطوات بسيطة 👇',
-  '• تختار المدة وتبعت صورة التحويل هنا، والفريق يفعّل اشتراكك.',
+  '• تختار المدة، وتدفع، وتبعت صورة التحويل هنا. بنراجع التحويل واشتراكك يشتغل.',
   '• أجهّزلك CV احترافي من خبرتك، وتراجعه بنفسك.',
   '• كل يوم عمل أبعتلك وظايف مناسبة، وإنت تختار اللي يعجبك.',
   '• أظبط الـCV على كل وظيفة تختارها. بقدّم من إيميلك بإذنك، ولو التقديم على موقع ببعتلك الملف واللينك تقدّم بنفسك.',
@@ -395,9 +401,10 @@ export const hiringAnswerAr = (offer: OfferTerms | null): string => {
 };
 /** No free match fits their field and place (owner, 2026-12-24): the talent network, not the offer. The offer stays one word away. */
 export const talentInsteadAr = (shown: boolean): string => [
-  ...(shown ? ['بصراحة، مفيش دلوقتي وظايف في مجالك وقريبة منك 🙏'] : []),
-  `سجّل مجانًا في CVeeez Talent. ${TALENT_REQUESTS}`, TALENT_LINK, '',
-  'ولو يناسبك مجال أو مدينة تانية، اكتبهم وأدوّرلك مجانًا.',
+  ...(shown ? ['دي أقرب وظايف لقيتها دلوقتي، بس ممكن تكون بعيدة عنك أو مختلفة عن مجالك 🙏', ''] : []),
+  'قدّامك حاجتين، والاتنين مجانًا:', '',
+  `• سجّل بياناتك في موقع CVeeez Talent. ${TALENT_REQUESTS}`, TALENT_LINK, '',
+  '• اكتبلي مجال تاني أو مدينة تانية تناسبك، وأدوّرلك من جديد. زي «مبيعات في القاهرة».', '',
   shown ? 'ولو الوظايف اللي فوق تناسبك وعايزني أكمّل معاك، ابعت «إزاي».' : NO_MATCH_NEXT,
 ].join('\n');
 export const NO_MATCH_NEXT = 'لو حابب تعرف إزاي بندوّر على فرص جديدة، ابعت «إزاي».';

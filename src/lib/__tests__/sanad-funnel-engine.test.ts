@@ -3181,7 +3181,7 @@ const mainDone = main().catch(err => { console.error(err); process.exitCode = 1;
   const sale = (config: Config = {}) => { const one = fake(config); one.services.offerTerms = async () => OFFER; return one; };
   const searching = state('job_search'); searching.consent = null; searching.profile = null; searching.jobSearch = {};
   let r = await run(searching, inbound('محاسب من الجيزة'), sale()); assert.ok(text(r).includes(copy.introAr(OFFER)) && text(r).endsWith(copy.CONSENT_NOTICE), text(r)); assert.ok(text(r).includes('250 جنيه'));
-  r = await run(r.state, inbound('محاسب في القاهرة'), sale()); assert.ok(!text(r).includes('سند ببساطة') && text(r).includes(copy.NEXT_STEP_FREE) && text(r).endsWith(copy.CONSENT_NOTICE), text(r));
+  r = await run(r.state, inbound('محاسب في القاهرة'), sale()); assert.ok(!text(r).includes(copy.introAr(OFFER)) && text(r).includes(copy.NEXT_STEP_FREE) && text(r).endsWith(copy.CONSENT_NOTICE), text(r));
   // Three matches of which none is in their field and place: the talent network, not the offer.
   const none = { ok: true as const, result: { ...preview, suited: 0 } }, h = sale({ preview: none });
   const unsuited = await run(state('card'), inbound('1'), h); assert.equal(unsuited.state.stage, 'paywall'); assert.equal(unsuited.state.preview?.unsuited, true);
