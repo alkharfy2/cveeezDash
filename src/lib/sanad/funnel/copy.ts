@@ -307,13 +307,13 @@ export function paymentHeadlineAr(offer: OfferTerms, plan: 'trial' | 'month' | n
 }
 const WHICH_METHOD = '\n\nتحب تدفع بإيه؟\n';
 const PICK_METHOD = 'ابعت الرقم وهبعتلك البيانات.';
+const chosenAr = (offer: OfferTerms | null, plan: 'trial' | 'month' | null, priceAr: string): string => !offer ? priceAr
+  : plan === 'month' && offer.month ? `تمام 👌 ${offer.month.durationAr} كامل بـ${offer.month.priceEgp} جنيه.`
+  : plan === 'trial' || !offer.month ? `تمام 👌 ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه.`
+  : `تمام 👌 المدة اللي تناسبك:\n${optionsAr(offer, false)}`;
 /** #140 (campaign 2026-12-23): of 24 who got every account in one long message, 14 went silent. The owner's shorter version: how, then one account. */
 export function paymentMenuAr(offer: OfferTerms | null, plan: 'trial' | 'month' | null, priceAr: string, methods: readonly PaymentMethod[]): string {
-  const headline = !offer ? priceAr
-    : plan === 'month' && offer.month ? `تمام 👌 ${offer.month.durationAr} كامل بـ${offer.month.priceEgp} جنيه.`
-    : plan === 'trial' || !offer.month ? `تمام 👌 ${offer.trial.durationAr} تجربة بـ${offer.trial.priceEgp} جنيه.`
-    : `تمام 👌 المدة اللي تناسبك:\n${optionsAr(offer, false)}`;
-  return `${headline}${WHICH_METHOD}${methods.map((method, i) => `${i + 1}️⃣ ${method.labelAr}`).join('\n')}\n\n${PICK_METHOD}`;
+  return `${chosenAr(offer, plan, priceAr)}${WHICH_METHOD}${methods.map((method, i) => `${i + 1}️⃣ ${method.labelAr}`).join('\n')}\n\n${PICK_METHOD}`;
 }
 /** The numbered list without the price above it, or null when the text is not that list. */
 export const paymentListOf = (text: string): string | null => text.endsWith(PICK_METHOD) && text.includes(WHICH_METHOD) ? text.slice(text.lastIndexOf(WHICH_METHOD)) : null;
@@ -327,10 +327,27 @@ export const paymentAmountAr = (offer: OfferTerms | null, plan: 'trial' | 'month
 /** One account, and what to do after paying. */
 export const paymentDetailsAr = (method: PaymentMethod, amountAr: string): string =>
   `${method.textAr.split('{amount}').join(amountAr)}\n\nبعدها ابعت صورة ${method.id === 'card' ? 'تأكيد الدفع' : 'التحويل'} هنا، والفريق يراجعها ويفعّل اشتراكك.`;
+const mobileOf = (method: PaymentMethod): string | null => {
+  const found = new Set(method.textAr.match(/(?<!\d)01[0125]\d{8}(?!\d)/gu));
+  return found.size === 1 ? [...found][0] : null;
+};
+/** #145 (owner, 2026-12-24): Vodafone Cash and InstaPay go to one mobile number, so there is nothing to choose between them. Null while their numbers differ. */
+export function sharedNumber(methods: readonly PaymentMethod[]): PaymentMethod | null {
+  const cash = methods.find(one => one.id === 'vodafone_cash'), insta = methods.find(one => one.id === 'instapay');
+  if (!cash || !insta || mobileOf(cash) === null || mobileOf(cash) !== mobileOf(insta) || !cash.textAr.includes(cash.labelAr)) return null;
+  const labelAr = `${cash.labelAr} أو ${insta.labelAr}`;
+  return { id: cash.id, labelAr, textAr: cash.textAr.replace(cash.labelAr, () => labelAr) };
+}
+/** What they chose and the number, in one message. The other ways stay one word away. */
+export function paymentNumberAr(offer: OfferTerms | null, plan: 'trial' | 'month' | null, priceAr: string, number: PaymentMethod, methods: readonly PaymentMethod[]): string {
+  const others = methods.filter(one => one.id !== 'vodafone_cash' && one.id !== 'instapay').map(one => one.labelAr);
+  return [chosenAr(offer, plan, priceAr), paymentDetailsAr(number, paymentAmountAr(offer, plan)),
+    ...(others.length ? [`ولو تحب تدفع بطريقة تانية (${others.join('، ')})، ابعت «طريقة تانية».`] : [])].join('\n\n');
+}
 /** They chose this one and still ask where to pay («الرقم لو سمحت» under an InstaPay address). `other` = what else they can ask for. */
 export function accountAgainAr(method: PaymentMethod, amountAr: string, other: 'wallet' | 'any' | null): string {
   const address = /[^\s@]@[^\s@]/u.test(method.textAr);
-  const opening = method.id === 'card' ? 'الدفع بالفيزا من اللينك ده، مفيش رقم بتحوّل عليه 👇' : address ? 'إنستاباي بيتحوّل فيه على العنوان ده، مش على رقم موبايل 👇' : 'دي البيانات اللي هتحوّل عليها 👇';
+  const opening = method.id === 'card' ? 'الدفع بالفيزا من اللينك ده، مفيش رقم بتحوّل عليه 👇' : address ? 'إنستاباي بيتحوّل فيه على العنوان ده، مش على رقم موبايل 👇' : mobileOf(method) ? 'ده الرقم اللي هتحوّل عليه 👇' : 'دي البيانات اللي هتحوّل عليها 👇';
   return [opening, paymentDetailsAr(method, amountAr), ...(address ? ['من تطبيق إنستاباي اختار التحويل لعنوان إنستاباي، واكتب العنوان زي ما هو فوق.'] : []),
     ...(other === 'wallet' ? ['ولو أسهل ليك تحوّل على رقم موبايل، ابعت «فودافون كاش».'] : other ? ['ولو تحب طريقة تانية، ابعت «طريقة تانية».'] : [])].join('\n\n');
 }
