@@ -2,7 +2,7 @@ import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
-import { callStructured, providerRefusal, transcribeAudio, SanadBudgetDenied, CUSTOMER_DATA_PROVIDERS, type SanadTranscriber, type SanadStructuredRequest } from '../sanad/llm/types';
+import { callStructured, providerOrder, providerRefusal, transcribeAudio, SanadBudgetDenied, CUSTOMER_DATA_PROVIDERS, type SanadTranscriber, type SanadStructuredRequest } from '../sanad/llm/types';
 import { fakeProvider, THROW, NO_ANSWER } from '../sanad/llm/fake';
 import { anthropicProvider } from '../sanad/llm/providers/anthropic';
 import { geminiPaidProvider, GEMINI_THINKING_BUDGET } from '../sanad/llm/providers/gemini';
@@ -93,6 +93,12 @@ async function main() {
   const [whisper] = getSanadTranscribers({ SANAD_GROQ_API_KEY: ' loopback ' }, factoryBudget);
   assert.deepEqual([whisper.id, whisper.model, whisper.trainsOnInputs], ['groq-whisper', 'whisper-large-v3', false]);
 
+  // One key must not move every task: Claude goes first only where its eval passed, and last everywhere else.
+  const line = [{ id: 'anthropic' }, { id: 'gemini-paid', model: 'a' }, { id: 'gemini-paid', model: 'b' }];
+  assert.deepEqual(providerOrder(line, 'sanad.cv-extract', ['sanad.sales-answer']), [line[1], line[2], line[0]]);
+  assert.deepEqual(providerOrder([line[1], line[2], line[0]], 'sanad.sales-answer', ['sanad.sales-answer']), line);
+  assert.deepEqual(providerOrder([line[1]], 'sanad.sales-answer', ['sanad.sales-answer']), [line[1]], 'no key, no change');
+
   await withLoopback(async (primary) => {
     await withLoopback(async (unpaid) => {
       primary.respond({ error: 'outage' }, 500);
@@ -102,7 +108,7 @@ async function main() {
         geminiPaidProvider({ apiKey: 'loopback', baseUrl: unpaid.baseUrl, model: 'gemini-flash-latest', paidConfirmed: false }),
       ], req, env);
       assert.equal(result.error, 'unavailable');
-      assert.deepEqual(result.attempts.map((a) => a.outcome), ['threw', 'skipped']);
+      assert.deepEqual(result.attempts.map((a) => a.outcome), ['skipped', 'threw'], 'Claude comes last on a task without an eval');
       assert.equal(primary.requests.length, 1);
       assert.equal(unpaid.requests.length, 0, 'customer input cannot leak to unpaid fallback');
     });
@@ -115,7 +121,7 @@ async function main() {
         anthropicProvider({ apiKey: 'loopback', baseUrl: primary.baseUrl }),
         geminiPaidProvider({ apiKey: 'loopback', baseUrl: unpaid.baseUrl, model: 'gemini-flash-latest', paidConfirmed: false }),
       ], { ...req, dataClass: 'public', images: [{ mimeType: 'image/png', base64: 'AA==' }] }, env);
-      assert.deepEqual(result.attempts.map((a) => a.outcome), ['threw', 'skipped']);
+      assert.deepEqual(result.attempts.map((a) => a.outcome), ['skipped', 'threw'], 'Claude comes last on a task without an eval');
       assert.equal(primary.requests.length, 1);
       assert.equal(unpaid.requests.length, 0, 'public-labelled images remain customer data on fallback');
     });

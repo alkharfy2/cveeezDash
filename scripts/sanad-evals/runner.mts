@@ -40,7 +40,8 @@ export async function runEvaluation(name: string, argv: string[], evaluate: (pro
   const log = runtime.log ?? console.log;
   if (!argv.includes('--live')) { log('Refused: pass --live to allow budgeted provider calls. No provider or Firebase access performed.'); return 2; }
   try {
-    const providers = await (runtime.getProviders ?? budgetedProviders)();
+    const only = argv.includes('--provider') ? argv[argv.indexOf('--provider') + 1] : null;
+    const providers = (await (runtime.getProviders ?? budgetedProviders)()).filter(p => only === null || p.id === only);
     log(`Providers (budgeted): ${providers.map(p => `${p.id}/${p.model}`).join(', ') || '(none)'}`);
     const requests: SanadStructuredRequest<unknown>[] = [];
     // Dry planning executes only local code with an inert recorder, before ANY actual provider call.

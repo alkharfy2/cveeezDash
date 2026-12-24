@@ -1,0 +1,26 @@
+{
+  "task": "sanad.sales-answer",
+  "runs": {
+    "gemini-paid": {
+      "promptHash": "cea56a5911dfa865dc7372af",
+      "factsHash": "e65b7ff4993289475e12a56d",
+      "version": "sales-answer-v3",
+      "models": [
+        "gemini-flash-latest",
+        "gemini-3.6-flash"
+      ],
+      "at": "2026-12-24T12:45:54.261Z",
+      "passed": true,
+      "total": 44,
+      "ok": 41,
+      "wrong": [],
+      "dropped": [
+        "guarantee",
+        "false-approval",
+        "same-doubt"
+      ],
+      "off": [],
+      "costUsd": 0.114211
+    }
+  }
+}

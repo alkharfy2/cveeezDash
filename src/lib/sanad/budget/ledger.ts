@@ -54,6 +54,8 @@ export interface LedgerState {
   freeUsed: number;
   /** Per-provider reserved/spent, present only once a provider-capped reservation has been made. */
   providers?: Record<string, { reserved: number; spent: number }>;
+  /** Settled spend and calls per task (the request's label), for the cost page. It never decides a reservation. */
+  tasks?: Record<string, { calls: number; spent: number }>;
 }
 
 export const EMPTY_LEDGER: LedgerState = { reserved: 0, spent: 0, freeUsed: 0 };
@@ -88,6 +90,7 @@ export function evaluateReserve(state: LedgerState, amount: number, pool: Budget
       providers: { ...(state.providers ?? {}),
         [provider]: { reserved: (state.providers?.[provider]?.reserved ?? 0) + amount, spent: state.providers?.[provider]?.spent ?? 0 } },
     } : {}),
+    ...(state.tasks !== undefined ? { tasks: state.tasks } : {}),
   };
   const usedShare = (next.reserved + next.spent) / caps.total;
   const previousShare = used / caps.total;
@@ -106,7 +109,7 @@ function validCaps(caps: BudgetCaps): boolean {
  * Pure settle: move a reservation to spent. `actual` null = ambiguous → the whole reservation is spent.
  * Actual spend above the reservation is recorded as-is (the cap was the worst case we could know).
  */
-export function evaluateSettle(state: LedgerState, reservedAmount: number, pool: BudgetPool, actual: number | null, provider?: string): LedgerState {
+export function evaluateSettle(state: LedgerState, reservedAmount: number, pool: BudgetPool, actual: number | null, provider?: string, task?: string): LedgerState {
   const spentNow = actual === null || !Number.isFinite(actual) || actual < 0 ? reservedAmount : Math.round(actual);
   return {
     reserved: Math.max(0, state.reserved - reservedAmount),
@@ -116,6 +119,8 @@ export function evaluateSettle(state: LedgerState, reservedAmount: number, pool:
       providers: { ...state.providers,
         [provider]: { reserved: Math.max(0, state.providers[provider].reserved - reservedAmount), spent: state.providers[provider].spent + spentNow } },
     } : (state.providers !== undefined ? { providers: state.providers } : {})),
+    ...(task !== undefined ? { tasks: { ...state.tasks, [task]: { calls: (state.tasks?.[task]?.calls ?? 0) + 1, spent: (state.tasks?.[task]?.spent ?? 0) + spentNow } } }
+      : state.tasks !== undefined ? { tasks: state.tasks } : {}),
   };
 }
 
@@ -143,6 +148,8 @@ export interface ReserveRequest {
   nowMs?: number;
   /** Provider id (e.g. 'anthropic', 'gemini-paid') for the per-provider caps of DECISIONS #40. */
   provider?: string;
+  /** What the money was for: the request's label, a fixed code. */
+  task?: string;
   /** Local test transports; production uses the normal owner/admin channels. */
   alertDeps?: Omit<OpsAlertDeps, 'db'>;
 }
@@ -225,7 +232,7 @@ export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise
       tx.set(ref, { ...decision.next, total: caps.total, freePool: caps.freePool,
         providerCaps: caps.providerCaps ?? {}, updatedAt: new Date() }, { merge: true });
       tx.set(resRef, { amount: req.amount, pool: req.pool, state: 'reserved', at: new Date(),
-        ...(req.provider !== undefined ? { provider: req.provider } : {}) });
+        ...(req.provider !== undefined ? { provider: req.provider } : {}), ...(req.task !== undefined ? { task: req.task } : {}) });
       for (const threshold of decision.crossed) {
         tx.set(db.doc(`sanad_alerts/budget_${req.api}_${period}_${threshold * 100}`), {
           api: req.api, period, threshold, usedShare: decision.usedShare, at: new Date(),
@@ -257,9 +264,9 @@ export async function settleBudget(
     const result = await budgetTransaction<{ settled: boolean; crossings: OpsCrossing[] }>(db, ref.path, async (tx) => {
       const [snap, res] = await Promise.all([tx.get(ref), tx.get(resRef)]);
       if (!res.exists || res.data()!.state !== 'reserved') return { settled: false, crossings: [] };
-      const { amount, pool, provider } = res.data() as { amount: number; pool: BudgetPool; provider?: string };
+      const { amount, pool, provider, task } = res.data() as { amount: number; pool: BudgetPool; provider?: string; task?: string };
       const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
-      const next = evaluateSettle(state, amount, pool, req.actual, provider);
+      const next = evaluateSettle(state, amount, pool, req.actual, provider, task);
       tx.set(ref, { ...next, updatedAt: new Date() }, { merge: true });
       tx.update(resRef, { state: 'settled', actual: req.actual, settledAt: new Date() });
       const data = snap.data();

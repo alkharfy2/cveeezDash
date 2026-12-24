@@ -161,7 +161,7 @@ As brief §3, changed by DECISIONS #24–#31.
 | L2 Emulator | Transactions, ledgers, leases, races, rules for `sanad_*`. Includes Sanad + sales AI + campaigns claiming 99's counter at once. | `cd C:\cvz; npm run test:emu` |
 | L3 Contract | Local fakes for JSearch, SerpApi, the WAHA webhook, Gmail/OAuth and the LLMs: request shape, signatures, quotas, retries, crash windows | Every integration commit |
 | L4a Post-processing | Code that handles a model's answer, fed fixed answers. Spike and Telegram fixtures are included. **These prove handling, not model quality.** | Every commit |
-| L4b Model evals | Funded providers on annotated posts, screenshots, PDFs and Egyptian-Arabic audio, with thresholds per field (I5) | When the key is funded, then on every prompt change |
+| L4b Model evals | Funded providers on annotated posts, screenshots, PDFs and Egyptian-Arabic audio, with thresholds per field (I5) | When the key is funded, then on every prompt change. The sales answers have a gate in the deploy job (DECISIONS #152) |
 | L5 Live smoke | One real call per integration, by staff, approved per run | Phase gates |
 | L6 Dogfood | Staff only, with an enforced allowlist. Every email recipient is replaced by a test inbox, failing closed. | Phase L |
 

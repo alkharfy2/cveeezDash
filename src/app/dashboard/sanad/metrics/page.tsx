@@ -15,6 +15,13 @@ const num = (v: number | null, digits = 1) => v == null ? '—' : v.toFixed(digi
 const apiLabels: Record<string, string> = { llm: 'الذكاء الاصطناعي', jsearch: 'بحث الوظايف JSearch', serpapi: 'SerpApi', apify: 'Apify' };
 const kindLabels: Record<string, string> = { sanad_reply: 'ردود سند', sanad_proactive: 'رسايل سند المبادرة', ai_reply: 'ردود الذكاء الاصطناعي للمبيعات',
   campaign: 'الحملات', follow_up: 'المتابعات' };
+const taskLabels: Record<string, string> = { 'sanad.sales-answer': 'الرد على أسئلة العملاء', 'sanad.cv-extract': 'قراية بيانات العميل', 'sanad.cv-correct': 'تعديلات البطاقة', 'sanad-parse': 'قراية إعلانات الوظايف',
+  'sanad-telegram-ocr': 'قراية صور تليجرام', 'sanad.cv-model': 'تفصيل الـCV على الوظيفة', 'sanad.cv-translate': 'ترجمة الـCV', 'sanad.cv-translate-repair': 'تصحيح الترجمة', 'sanad.cv-translation-fidelity': 'مراجعة الترجمة',
+  'sanad.master-extract': 'قراية الـCV الأساسي', 'sanad.master-correct': 'تعديلات الـCV الأساسي', 'sanad.master-polish': 'صياغة الـCV الأساسي', 'sanad.master-polish-repair': 'تصحيح الصياغة', 'sanad.voice': 'الرسايل الصوتية' };
+const rejectionLabels: Record<string, string> = { invalid_output: 'رد مش مفهوم من الموديل', form: 'صياغة مكسورة أو طويلة', contact: 'رقم أو إيميل أو لينك', number: 'رقم مش من عندنا', site_or_secret: 'موقع أو بيانات سرية',
+  competitor: 'ترشيح منافس', payment_method: 'طريقة دفع', money_back: 'وعد برجوع الفلوس', not_ours: 'خصم أو استعجال أو ادعاء', price: 'سعر غلط', after_work: 'دفع بعد الشغل', privacy: 'وعد خصوصية غلط',
+  staff_only: 'كلام الفريق بس يقوله', promise: 'وعد بوظيفة أو مرتب', free: 'مجاني وهو مش مجاني', jobs_a_day: 'عدد وظايف غلط' };
+const providerLabels: Record<string, string> = { anthropic: 'Claude', 'gemini-paid': 'Gemini' };
 function PartialNote({ truncated }: { truncated: boolean }) {
   return truncated ? <p className="text-xs text-muted-foreground">النتيجة ناقصة</p> : null;
 }
@@ -99,11 +106,27 @@ export default function SanadMetricsPage() {
             <span className="text-muted-foreground">المعاينات المجانية {amount(s.api, s.freeUsed)} / {amount(s.api, s.freePool)}</span>
             {s.alert && <Badge variant="destructive">عدّى {s.alert}%</Badge>}
           </div>)}
+          {data.spend.filter(s => s.api === 'llm' && s.tasks.length > 0).map(s => <div key="tasks" className="space-y-1 pt-2 text-sm">
+            <p className="font-medium">صرف الذكاء الاصطناعي حسب المهمة</p>
+            {s.tasks.slice(0, 8).map(t => <p key={t.task} className="flex justify-between gap-2"><span>{taskLabels[t.task] ?? t.task}</span>
+              <span className="text-muted-foreground"><span dir="ltr">{usd(t.spent)}</span> · {t.calls} مرة</span></p>)}
+          </div>)}
         </CardContent></Card>
         <Card><CardHeader><CardTitle>رقم 99 النهارده حسب النوع</CardTitle></CardHeader><CardContent className="space-y-1 text-sm">
           {Object.keys(data.number.kinds).length ? Object.entries(data.number.kinds).map(([k, v]) => <p key={k}>{kindLabels[k] ?? k}: <span dir="ltr">{v}</span></p>)
             : <p>مفيش إرسال آلي النهارده.</p>}
           <p className="text-xs text-muted-foreground">الحد المشترك {data.number.cap} رسالة آلية في اليوم للرقم؛ ردود سند ليها حد منفصل 300.</p>
+        </CardContent></Card>
+        <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>ردود الذكاء الاصطناعي على أسئلة العملاء آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
+          {!data.aiAnswers ? <p>الأرقام دي لسه بتتجهز.</p> : <>
+            <PartialNote truncated={data.aiAnswers.truncated} />
+            <div className="grid grid-cols-2 gap-2 min-[700px]:grid-cols-4">
+              {([['ردود اتبعتت', data.aiAnswers.answered], ['فهم الطلب والرد الجاهز اتبعت', data.aiAnswers.understood], ['ردود الفلتر وقفها', data.aiAnswers.rejected]] as [string, number][]).map(([label, n]) =>
+                <p key={label} className="rounded-md border p-2">{label}: <span dir="ltr">{n}</span></p>)}
+            </div>
+            {data.aiAnswers.reasons.length > 0 && <p>أسباب الوقف: {data.aiAnswers.reasons.map(([reason, n]) => `${rejectionLabels[reason] ?? reason} (${n})`).join('، ')}</p>}
+            {data.aiAnswers.providers.length > 0 && <p className="text-muted-foreground">مين اللي رد: {data.aiAnswers.providers.map(([id, n]) => `${providerLabels[id] ?? id} (${n})`).join('، ')}</p>}
+          </>}
         </CardContent></Card>
         <Card className="min-[1000px]:col-span-2"><CardHeader><CardTitle>مسار العميل آخر 7 أيام</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
           <PartialNote truncated={data.o7.truncated} />

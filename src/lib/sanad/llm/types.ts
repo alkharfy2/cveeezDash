@@ -136,6 +136,14 @@ function providerFailureDetail(provider: string, err: unknown) {
   return { provider, errorClass, ...(status !== undefined ? { status } : {}) };
 }
 
+/** Tasks Claude Haiku answers before Gemini, by request label. A task enters this list only with a passing eval on that model
+ * (scripts/sanad-evals, DECISIONS #152). On every other task Claude is the last resort: better than telling a customer to wait. */
+export const CLAUDE_FIRST_TASKS: readonly string[] = [];
+export function providerOrder<P extends { id: string }>(providers: readonly P[], label: string, claudeFirst: readonly string[] = CLAUDE_FIRST_TASKS): P[] {
+  const claude = providers.filter(p => p.id === 'anthropic'), others = providers.filter(p => p.id !== 'anthropic');
+  return claudeFirst.includes(label) ? [...claude, ...others] : [...others, ...claude];
+}
+
 /** Every fallback goes through the same refusal and budget-denial handling. */
 export async function callStructured<T>(
   providers: readonly SanadLlmProvider[],
@@ -151,7 +159,7 @@ export async function callStructured<T>(
   let sawInvalid = false;
   let eligible = 0;
   let budgets = 0;
-  for (const p of providers) {
+  for (const p of providerOrder(providers, req.label)) {
     const dataClass = req.images?.length || req.documents?.length ? 'customer' : req.dataClass;
     if (providerRefusal(p, dataClass, env)) {
       attempts.push({ provider: p.id, outcome: 'skipped' });

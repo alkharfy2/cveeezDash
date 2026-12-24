@@ -43,7 +43,11 @@ async function main() {
       const outcomes = i < 2 ? { called: consumedAtMs + DAY } : i === 2 ? { interview: c1Start + 20 * DAY } : {};
       await alloc('c1', { digestYmd: '2026-10-20', channel: 'email', state: 'consumed', consumedAtMs, outcomes });
     }
-    await db.doc(`sanad_budget/llm_2026-11-01`).set({ spent: 2_000_000, reserved: 400_000, freeUsed: 500_000, total: 30_000_000, freePool: 10_000_000 });
+    await db.doc(`sanad_budget/llm_2026-11-01`).set({ spent: 2_000_000, reserved: 400_000, freeUsed: 500_000, total: 30_000_000, freePool: 10_000_000,
+      tasks: { 'sanad.cv-extract': { calls: 3, spent: 400_000 }, 'sanad.sales-answer': { calls: 9, spent: 1_600_000 } } });
+    for (const [id, name, meta, age, marker] of [['a1', 'ai_answered', { kind: 'answer', by: 'anthropic' }, 1, {}], ['a2', 'ai_answered', { kind: 'refund', by: 'gemini-paid' }, 2, {}],
+      ['a3', 'ai_rejected', { reason: 'competitor', by: 'gemini-paid' }, 3, {}], ['a4', 'ai_rejected', { reason: 'price' }, 8, {}], ['a5', 'ai_answered', { kind: 'answer' }, 1, { test: true }]] as const)
+      await db.doc(`sanad_funnel_events/${id}`).set({ convId: 'c1', name, meta, atMs: nowMs - age * DAY, transport: 'gateway', ...marker });
     await db.doc(`gateway_autosend_limits/${SESSION}_${dayKey(new Date(nowMs))}`).set({ count: 12, sanad_proactiveCount: 4, sanad_replyCount: 9, ai_replyCount: 8 });
     for (const [id, state, age] of [['r1', 'reserved', 5], ['dead', 'released', 346], ['replaced', 'reserved', 10],
       ['revoked', 'reserved', 11], ['synthetic-post', 'reserved', 12], ['synthetic-vacancy', 'reserved', 13]] as const) {
@@ -93,6 +97,8 @@ async function main() {
     assert.equal(cohort.rate, 0.08); assert.equal(cohort.belowTarget, false); assert.equal(cohort.ownerReview, false);
     assert.equal(m.o6.llmUsdPerSubscriber, 1); assert.equal(m.o6.moderatorMinutes, null, 'unknown, shown apart');
     const llm = m.spend.find(s => s.api === 'llm')!; assert.equal(llm.share, 0.08); assert.equal(llm.alert, null);
+    assert.deepEqual(llm.tasks.map(t => [t.task, t.calls]), [['sanad.sales-answer', 9], ['sanad.cv-extract', 3]], 'the dearest task first');
+    assert.deepEqual(m.aiAnswers, { answered: 1, understood: 1, rejected: 1, reasons: [['competitor', 1]], providers: [['gemini-paid', 2], ['anthropic', 1]], truncated: false }, 'seven days, no tests');
     assert.equal(m.number.count, 12); assert.equal(m.number.kinds.sanad_reply, 9); assert.equal(m.number.kinds.ai_reply, 8);
     assert.equal(m.ops.reviewWaiting, 1); assert.equal(m.ops.oldestReviewMs, nowMs - 5 * 3_600_000); assert.equal(m.ops.killedCustomers, 1);
     // Five working days in a row under 3 per subscriber (the earlier days had nothing): the brief's supply criterion.

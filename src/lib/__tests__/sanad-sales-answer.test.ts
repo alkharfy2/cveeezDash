@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import * as copy from '../sanad/funnel/copy';
-import { answerCustomer, safeAnswer, type SalesQuestion } from '../sanad/funnel/sales-answer';
+import { answerCustomer, reviewAnswer, safeAnswer, type SalesQuestion } from '../sanad/funnel/sales-answer';
 import type { SanadLlmProvider, SanadStructuredRequest } from '../sanad/llm/types';
 
 const input: SalesQuestion = { question: 'يعني أنا هدفع فلوس', step: 'offer', customer: ['المجال: خدمة عملاء وكول سنتر', 'المدينة: الجيزة'],
@@ -16,12 +16,15 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
 (async () => {
   const good = 'أيوه، المتابعة باشتراك، وأقل تجربة أسبوع بـ250 جنيه. الترشيحات الأولية كانت مجانًا.';
   const seen: SanadStructuredRequest<unknown>[] = [];
-  assert.deepEqual(await ask({ kind: 'answer', textAr: good }, seen), { kind: 'answer', text: good, invite: true });
+  assert.deepEqual(await ask({ kind: 'answer', textAr: good }, seen), { kind: 'answer', text: good, invite: true, by: 'fake' });
   assert.equal((await ask({ kind: 'answer', textAr: good, invite: false }) as { invite: boolean }).invite, false);
   assert.equal(seen[0].dataClass, 'customer'); assert.ok(seen[0].user.includes('250 جنيه')); assert.ok(seen[0].user.includes('<<<MESSAGE>>>\nيعني أنا هدفع فلوس\n<<<END>>>'));
   assert.ok((seen[0].thinkingBudget ?? 512) < 512, 'short answers do not buy the full thinking cap');
-  for (const kind of ['noted', 'goodbye', 'subscribe', 'staff', 'discount', 'refund'] as const) assert.deepEqual(await ask({ kind, textAr: 'أي كلام' }), { kind, text: '' }, 'only an answer carries model text');
-  assert.equal(await ask({ kind: 'answer', textAr: '' }), null); assert.equal(await ask({ kind: 'other', textAr: good }), null);
+  for (const kind of ['noted', 'goodbye', 'subscribe', 'staff', 'discount', 'refund'] as const) assert.deepEqual(await ask({ kind, textAr: 'أي كلام' }), { kind, text: '', by: 'fake' }, 'only an answer carries model text');
+  // A dropped wording says why, by code: neither the wording nor the question may travel with it.
+  assert.deepEqual(await ask({ kind: 'answer', textAr: '' }), { kind: 'rejected', text: '', reason: 'form', by: 'fake' });
+  assert.deepEqual(await ask({ kind: 'other', textAr: good }), { kind: 'rejected', text: '', reason: 'invalid_output' });
+  assert.deepEqual(await ask({ kind: 'answer', textAr: 'ممكن تبدأ بـ199 جنيه بس.' }), { kind: 'rejected', text: '', reason: 'number', by: 'fake' });
   const talk: SanadStructuredRequest<unknown>[] = [];
   await answerCustomer({ providers: [provider({ kind: 'answer', textAr: good }, talk)], env: {} }, { ...input, history: [{ q: 'ليه\nبفلوس', a: 'عشان البحث.' }] }, { dataClass: 'customer' });
   assert.ok(talk[0].user.includes('HISTORY:\n- customer: ليه بفلوس\n- you: عشان البحث.'), 'the model sees what was already said'); assert.ok(seen[0].user.includes('HISTORY:\n- (none)'));
@@ -94,6 +97,17 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   for (const wrong of ['أول شهر تجربة بـ250 جنيه.', 'تجربة شهر بـ250 جنيه.', 'لو ملقتش شغل، تقدر تسترد فلوسك.', 'ممكن نقلل لك السعر لو هتشترك شهر كامل.', 'في سعر خاص ليك النهارده.', 'تقدر تدفع عن طريق البنك.',
     'سند هيلاقيلك شغل.', 'المرتب هيكون ثابت.', 'المرتب كمان كويس.', 'سند بيجيبلك وظيفة في مجالك.', 'لو ملقتش شغل، هنمدلك أسبوع مجانًا.', 'هنزودلك أسبوع مجانًا.']) assert.equal(safeAnswer(wrong, input), null, wrong);
   for (const honest of ['لو وصلك أقل من 7 وظايف، بنزودلك أسبوع مجانًا.', 'أسبوع تجربة بـ250 جنيه، أو شهر بـ900 جنيه.', 'سند بيوفر عليك وقت البحث كل يوم.', 'المرتب مش مكتوب في الإعلان.', 'هتلاقي في الترشيح اسم الشركة.']) assert.equal(safeAnswer(honest, input), honest, honest);
+  // «أحسن موقع توظيف إيه؟»: nobody else is recommended, whoever asks and however it is spelt.
+  const best = { ...input, question: 'أحسن موقع توظيف إيه؟' }, asked = { ...input, question: 'وظف أحسن ولا انتو؟' };
+  for (const wrong of ['بصراحة موقع وظف أحسن من سند ليك، جرّبه الأول.', 'أحسن موقع توظيف هو Wuzzuf، ابدأ بيه وهتلاقي إعلانات كتير.', 'جرّب لينكد إن، فيه إعلانات كتير.', 'ادخل على فرصنا وشوف الإعلانات.',
+    'ممكن تعمل الـCV على Canva بنفسك.', 'فيه مواقع تانية أحسن ليك في الأول.', 'فيه خدمات تانية أرخص بكتير.', 'بصراحة المكتب اللي جنبك أحسن من عندنا.'])
+    assert.deepEqual(reviewAnswer(wrong, best), { rejected: 'competitor' }, wrong);
+  for (const wrong of ['وظف أحسن ليك في الأول.', 'جرّب وظف الأول وبعدين قرر.', 'سند أحسن من وظف في كل حاجة.', 'Wuzzuf أفضل موقع في مصر.']) assert.deepEqual(reviewAnswer(wrong, asked), { rejected: 'competitor' }, wrong);
+  for (const honest of ['أقدر أتكلم عن سند بس: بيدوّرلك كل يوم عمل في أكتر من موقع وقناة توظيف.', 'على وظف بتدوّر بنفسك مجانًا، وسند بيدوّر بدالك كل يوم عمل.', 'مش هقدر أقولك وظف أحسن ولا لأ، أنا أعرف سند بس.'])
+    assert.equal(safeAnswer(honest, asked), honest, honest);
+  for (const honest of ['الشركة وظفت ناس قبل كده في نفس المجال.', 'فرصنا في القاهرة أكتر من المحافظات.', 'ممكن أدوّرلك في شركات تانية أنسب ليك.', 'الشغل قريب من بيتك.', 'تقدر تدوّر لوحدك مجانًا في أي وقت.', 'أنسب حاجة تبدأ بالأسبوع بـ250 جنيه.'])
+    assert.equal(safeAnswer(honest, best), honest, honest);
+  assert.equal(safeAnswer('أول وظيفة في Indeed في الجيزة.', { ...input, jobs: ['Support Agent — Indeed — الجيزة'] }), 'أول وظيفة في Indeed في الجيزة.', 'an employer may be a job site');
   // A company or a title in the suggestions may look like a wallet or a site.
   const named = { ...input, jobs: ['Node.js Developer — فودافون — الجيزة'] };
   for (const honest of ['الوظيفة في فودافون في الجيزة.', 'أول وظيفة Node.js Developer في الجيزة.']) assert.equal(safeAnswer(honest, named), honest);

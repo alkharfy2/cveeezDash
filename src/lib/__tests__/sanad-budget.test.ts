@@ -80,6 +80,16 @@ async function main() {
   }
   sanadLog.info('test', '✓ provider caps: per-provider ceilings inside the total (#40)');
 
+  // What the money was for: settled calls per task. An older reservation without a task keeps the totals there are.
+  const first = evaluateSettle({ reserved: 60, spent: 0, freeUsed: 0 }, 60, 'paid', 50, 'anthropic', 'sanad.sales-answer');
+  assert.deepEqual(first.tasks, { 'sanad.sales-answer': { calls: 1, spent: 50 } });
+  const second = evaluateSettle({ ...first, reserved: 20 }, 20, 'paid', null, 'gemini-paid', 'sanad.sales-answer');
+  assert.deepEqual(second.tasks, { 'sanad.sales-answer': { calls: 2, spent: 70 } }, 'an unknown cost keeps the whole reservation, here too');
+  assert.deepEqual(evaluateSettle({ ...second, reserved: 5 }, 5, 'paid', 5, 'gemini-paid').tasks, second.tasks);
+  assert.equal('tasks' in evaluateSettle({ reserved: 5, spent: 0, freeUsed: 0 }, 5, 'paid', 5), false);
+  assert.deepEqual(evaluateReserve(second, 10, 'paid', pCaps, 'anthropic').next?.tasks, second.tasks, 'a new reservation does not erase them');
+  sanadLog.info('test', '✓ spend per task');
+
   // Billing periods (Cairo): JSearch's free plan renews on the 21st.
   const at = (iso: string) => Date.parse(`${iso}+02:00`);
   assert.equal(periodKey(at('2026-11-21T01:00:00'), 21), '2026-11-21');
