@@ -318,6 +318,13 @@ async function main(): Promise<void> {
     { const f = ai('answer'); f.services.answerQuestion = async () => ({ kind: 'rejected', text: '', reason: 'competitor', by: 'gemini-paid' });
       const dropped = await run(at(), inbound('أحسن موقع إيه'), f), trace = (r: typeof dropped) => r.events.filter(e => e.name.startsWith('ai_')).map(e => [e.name, e.meta]);
       assert.equal(text(dropped), copy.PAYWALL_MENU); assert.deepEqual(trace(dropped), [['ai_rejected', { reason: 'competitor', step: 'offer', v: SALES_ANSWER_PROMPT_VERSION, by: 'gemini-paid' }]]);
+      // The guard dropped the answer to «no money»: the fixed line for it, not «write it another way» and the offer again (Dec 24, a real chat reworded).
+      for (const paying of [false, true]) {
+        const s = at(); if (paying) s.payment = { awaitingReceipt: true, screenshotAsked: false };
+        const broke = await run(s, inbound('لا شكرا انا ظروفي وحشه جدا'), f); assert.equal(text(broke), copy.NO_MONEY); assert.equal(broke.handoff, null);
+        assert.equal(text(await run(broke.state, inbound('شكرا'), f)), copy.PAYWALL_COURTESY, 'no receipt is asked for');
+        assert.equal(text(await run(broke.state, inbound('تمام'), f)), copy.PAYWALL_NOTED);
+      }
       f.services.answerQuestion = async () => ({ kind: 'answer', text: said, by: 'anthropic' });
       assert.deepEqual(trace(await run(at(), inbound('المكان فين'), f)), [['ai_answered', { kind: 'answer', step: 'offer', v: SALES_ANSWER_PROMPT_VERSION, by: 'anthropic' }]]); }
     // No model answer, no consent, a subscriber or a spent allowance: the fixed menu, then a person.
