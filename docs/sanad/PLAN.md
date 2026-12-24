@@ -106,7 +106,7 @@ For O2 and O3, "unknown" outcomes are reported separately and never counted as s
 | ID | Goal | Target |
 |---|---|---|
 | D1 | Automatic job feed running (dry), with a supply report | End of Phase B |
-| D2 | Google verification submitted | When a staff end-to-end send works (during Phase J). The pilot runs unverified, under the 100-user lifetime cap. |
+| D2 | Google verification submitted | When a staff end-to-end send works (during Phase J). The pilot runs unverified, under the 100-user lifetime cap. **Done: Google approved `gmail.send` for `cveeez-sanad` on 2026-12-22; the cap and the warning screen are gone.** |
 | D3 | Dogfood passes all of S1–S12 | End of Phase L |
 | D4 | First real pilot customer | After the full scope passes dogfood (DECISIONS #18). Re-forecast after Phase B. |
 | D5 | Brief §18 holds for the pilot cohort for 7 days | Phase M exit |
@@ -337,7 +337,7 @@ Checks run at intake and again at send. Every decision is logged with its reason
   - **Accountants:** counted on email and kit vacancies (#32).
   - **A track that fails waits; the other track starts** (DECISIONS #18; Gemini X1).
 
-### Phase C — Gmail + Google verification (R4) · L 🟡 in progress
+### Phase C — Gmail + Google verification (R4) · L 🟡 Google approved 2026-12-22; only the real-device in-app browser check is open
 
 Staff-only preparation; it may run in parallel from B onward (F27).
 
@@ -364,7 +364,7 @@ Staff-only preparation; it may run in parallel from B onward (F27).
   - Erasure revokes Gmail (K4, `endGmailForErasure` in purge); «افصل الإيميل» revokes from any stage (#64).
 - **Fixed from Phase J:** `sanad_send_state` counters reset per Cairo day; holidays come from `sanad_config/holidays {dates}` (built-in list otherwise) for the queue and `authoriseSend`.
 - **Reviews:** Gemini ×3 (`c1`/`c2`/`c3` in the session scratchpad): crypto R1/R3/R4/R5 fixed (a disabled KMS key version no longer looks like tampering); OAuth R1–R4 fixed (parallel callbacks, lost revoke of a replaced account, revoke vs reconnect, PKCE across key rotation); refuted: `/connect/done` routing (static segment wins), localhost `__Host-` cookies. Sender (c3, Gemini low; high ran out of output): R6 fixed (403 `insufficientPermissions` → disconnected); rejected by design: 429/403-quota and post-authorisation token failures are `failed_definite` (nothing was sent; ≤ 5 a day never meets Gmail quotas), RFC 2231/2047 claims (refuted by the round-trip test), yesterday's last attempt pacing today (sends are 09–17). **Owed:** Codex xhigh review of C (and J) after 2026-11-29 13:08.
-- **Known limits:** «افصل الإيميل» only reaches Sanad from stages the funnel processes (a STOPped conversation revokes silently); the digest does not yet remind a customer whose email jobs wait for a Gmail connection (they see «اربط الإيميل» after apply consent); the unverified-app screen shows until Google verification (D2).
+- **Known limits:** «افصل الإيميل» only reaches Sanad from stages the funnel processes (a STOPped conversation revokes silently); the digest does not yet remind a customer whose email jobs wait for a Gmail connection (they see «اربط الإيميل» after apply consent); ~~the unverified-app screen shows until Google verification (D2)~~ (approved 2026-12-22, `SANAD_GMAIL_APP_VERIFIED=true` in production since 2026-12-24).
 - **LIVE 2026-11-26** (commits 27a8c73 → 571d711, deploy run 45709682324 green):
   - The DNS record `A sanad` is set; HTTPS works with a valid certificate.
   - The owner created the consent screens + Web clients in both projects (Testing mode).
@@ -389,7 +389,7 @@ Staff-only preparation; it may run in parallel from B onward (F27).
       - The smoke email says "test" and "Gmail API", carries a 924-byte PDF, and is the first message ever between the two addresses. Gmail rewrote the MIME (its own boundary) and added the standard `gmailapi.google.com … HTTPREST` Received line.
       - If the owner marks it "Not junk", later tests to that inbox stop being a fair placement test.
     - Phase J pilot must measure where real applications land (Junk vs Inbox) before scaling.
-  - Still open: the real-device in-app browser check (WhatsApp/Facebook on Android, iPhone), then «Publish app» + verification.
+  - Still open: the real-device in-app browser check (WhatsApp/Facebook on Android, iPhone). «Publish app» and Google verification are done (2026-12-22).
 - **Exit check (staff, L5):** on `/dashboard/sanad/gmail` «لينك ربط حسابي» → open on an Android phone from WhatsApp and from Facebook (expect «افتح في Chrome»), and on an iPhone → connect → «إرسال تجريبي» → the email + PDF arrive in the staff test inbox and show in the sender's Sent folder. Then submit verification (`GOOGLE_VERIFICATION.md`).
 
 **Start note 2026-11-24** (owner: start C in a new conversation):
@@ -1134,7 +1134,7 @@ Operational response: [suspected data breach runbook](INCIDENT.md) (owner contac
 - **The first week is the 99 week (E7, D7).** Its thresholds are approved by the owner before exposure, and D7 blocks any expansion.
 - Seats come from the Phase B seat rule, and the guarantee follows the track (#32).
 - S1–S12 are reviewed daily, and the kill criteria come from brief §12.
-- More than about 80 lifetime Gmail users needs Google verification done.
+- ~~More than about 80 lifetime Gmail users needs Google verification done.~~ Done 2026-12-22: no Google user cap any more.
 
 ---
 
@@ -1177,7 +1177,7 @@ C (Gmail) runs in parallel from B.
 | Apify account + budget | B8, after the B9 report |
 | GCP projects, DNS `sanad.cveeez.net`, Search Console | C exit |
 | Demo video + verification submission | During J |
-| Google verification (2–6 weeks, third-party estimates) | > 100 lifetime Gmail users |
+| ~~Google verification (2–6 weeks, third-party estimates)~~ approved 2026-12-22 | ~~> 100 lifetime Gmail users~~ no longer blocked |
 | Anthropic key funded, or Gemini billing confirmed | F exit with a real CV, I5 |
 | Groq Zero Data Retention | F voice notes |
 | Moderators briefed on «تفعيل سند» / «رجّع لسند» | E, G |
@@ -1215,7 +1215,7 @@ None open. Q1, the guarantee for accountants, was answered as option B on 2026-1
 | Single upstream (JSearch and SerpApi both use Google for Jobs) | B | Telegram, forwards, Apify |
 | Validator misses a recombined claim | I | Claim-level validation, evals, human review |
 | Duplicate send after a crash | C3, E4 | Fencing + `needs_review` |
-| Google verification is slow | C | Submit early; pilot under 100 users |
+| ~~Google verification is slow~~ (approved 2026-12-22). Changing scopes or the consent screen needs a new review | C | Do not touch the scopes, name, logo or domains of `cveeez-sanad` without planning a re-review |
 | Legal | M | Owner filing; counsel |
 
 ---

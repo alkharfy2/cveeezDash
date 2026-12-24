@@ -1,5 +1,7 @@
 # سند — خطوات Google المطلوبة من المالك (المرحلة C)
 
+> **خلصت:** مشروع الإنتاج `cveeez-sanad` منشور (In production)، وGoogle وافقت على `gmail.send` يوم 22 ديسمبر 2026. الخطوات تحت للرجوع ليها بس. أي تغيير في الصلاحيات أو شاشة الموافقة (الاسم، اللوجو، الدومين) محتاج طلب تحقق جديد.
+
 اللي اتعمل خلاص (Claude، 2026-11-24): المشروعين `cveeez-sanad` و`cveeez-sanad-dev`، الفوترة، Gmail API، مفتاح التشفير KMS، وحساب الخدمة. فاضل الجزء اللي Google مبتسمحش يتعمل غير من الكونسول.
 
 ## 1) مشروع التجارب `cveeez-sanad-dev`
@@ -29,7 +31,7 @@
 نفس الخطوات من 1 لـ 7 على: https://console.cloud.google.com/auth/overview?project=cveeez-sanad
 
 - خطوة 8: Name = `sanad-prod` · Authorized redirect URI: `https://sanad.cveeez.net/api/sanad/oauth/callback`
-- **متدوسش «Publish app» دلوقتي.** طول ما هو Testing، الربط بيقع بعد 7 أيام وده مناسب للتجارب. هقولك تدوسه إمتى (بعد أول إرسال تجريبي حقيقي).
+- «Publish app» اتعمل، ومشروع الإنتاج مينفعش يرجع Testing: الربط هناك بيقع بعد 7 أيام.
 
 ## 3) ابعتلي
 
@@ -42,4 +44,4 @@
 ## بعدين (هبعتلك الخطوات في وقتها)
 
 - Search Console: إثبات ملكية `cveeez.net` بسجل TXT (بعد ما الصفحة الرئيسية تشتغل).
-- «Publish app» في مشروع الإنتاج، وبعدها التقديم على التحقق (فيديو + شرح الصلاحية) — ملف التقديم: `GOOGLE_VERIFICATION.md`.
+- ✅ «Publish app» في مشروع الإنتاج والتحقق من Google (وافقت 22 ديسمبر 2026) — التفاصيل: `GOOGLE_VERIFICATION.md`.
