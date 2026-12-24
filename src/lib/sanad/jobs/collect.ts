@@ -312,7 +312,10 @@ export interface TelegramCollectSummary {
 }
 /** General channels are filtered before normalization, MX lookups or any posting writes. */
 export function keepTelegramMessage(text: string, kind: TelegramChannelKind): boolean {
-  if (kind !== 'general') return true;
+  if (JOB_SEEKER.test(text)) return false;
+  // Since #159 an ad that names nobody is shown, so an article in these channels («إيه الفرق بين…») would be shown as a job.
+  // A line or two may be the caption of a job in a picture.
+  if (kind !== 'general') return text.length < 200 || hasVacancyCue(text) || hasJobWord(text) || EGYPT_MOBILE.test(text) || text.includes('@');
   const firstLines = text.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 3).join('\n');
   const role = classifyRole(firstLines) ?? classifyRole(text);
   if (!role) return false;
@@ -326,6 +329,9 @@ const hasVacancyCue = phraseMatcher(['مطلوب', 'مطلوبه', 'مطلوبة
   'وظائف', 'فرصه عمل', 'فرصة عمل', 'فرص عمل', 'للتقديم', 'التقديم', 'للتواصل', 'ابعت السيره', 'ارسل السيره', 'أرسل السيرة',
   'ابعت cv', 'ارسل cv', 'ابعتلنا cv', 'send your cv', 'send cv', 'hiring', 'we are hiring', 'vacancy', 'vacancies',
   'job opening', 'apply', 'required', 'looking for', 'join our team']);
+const hasJobWord = phraseMatcher(['خبره', 'خبرة', 'experience', 'cv', 'تعيين', 'توظيف', 'التوظيف', 'للعمل']);
+/** «متاح للعمل بالموتوسيكل»: somebody looking for work, not an employer. */
+const JOB_SEEKER = /^[^\p{L}]*(?:متاحة? للعمل|[أا]بحث عن (?:عمل|وظيفة|شغل|فرصة))/u;
 const EGYPT_MOBILE = /(?:^|\D)(?:\+?20|0)1[0125]\d{8}(?!\d)/;
 
 const remotePost = phraseMatcher(['remote', 'remotely', 'work from home', 'عن بعد', 'من المنزل', 'من البيت', 'اونلاين', 'online', 'freelance', 'فريلانس']);
