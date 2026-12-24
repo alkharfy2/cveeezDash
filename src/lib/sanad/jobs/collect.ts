@@ -145,7 +145,8 @@ export async function collectSeed(deps: CollectDeps): Promise<CollectSummary> {
     const result = await collectSeedRun(deps);
     if (result.requests || result.failed || ['provider_quota_unknown', 'provider_quota'].includes(result.stoppedBy ?? '')) {
       await recordSourceRun({ db: deps.db, ...deps.alertDeps }, { source: deps.source ?? 'jsearch', nowMs: deps.nowMs,
-        ok: result.failed === 0 && result.errors.length === 0
+        // One slow search of many is not a stopped source (2026-12-24: 18 of 19 worked and the owner was told it had stopped).
+        ok: result.errors.length * 2 < Math.max(1, result.fetched + result.failed)
           && !['provider_quota_unknown', 'provider_quota', 'quota_or_auth'].includes(result.stoppedBy ?? ''), yielded: result.postings });
     }
     return result;

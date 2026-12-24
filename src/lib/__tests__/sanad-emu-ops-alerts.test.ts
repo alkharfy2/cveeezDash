@@ -39,6 +39,12 @@ async function main() {
       fetchImpl: async () => new Response(JSON.stringify({ error: 'private CV text customer@example.test +201001234567' }), { status: 500 }) });
     assert.equal(collected.failed, 1); assert.equal(pushes.length, 4);
     assert.equal(pushes.at(-1)?.key, 'source_jsearch_2026-12-08');
+    // One search of three fails: the source works. Two of three: it does not.
+    const some = async (source: string, broken: number, day: string) => { let n = 0; return collectSeed({ db, nowMs: cairoAt(day, '10:00'), apiKey: 'synthetic', source, checkProviderQuota: false, holidays: new Set(), alertDeps,
+      seed: (['eng_civil', 'eng_mechanical', 'eng_electrical'] as const).map(roleId => ({ roleId, cityId: 'greater_cairo' as const })),
+      fetchImpl: async () => new Response(JSON.stringify({ status: 'OK', data: { jobs: [] } }), { status: n++ < broken ? 400 : 200 }) }); };
+    const one = await some('mostly_fine', 1, '2026-12-09'); assert.deepEqual([one.fetched, one.failed], [2, 1], JSON.stringify(one)); assert.equal(pushes.length, 4, 'one of three is not a stopped source');
+    const two = await some('mostly_broken', 2, '2026-12-10'); assert.deepEqual([two.fetched, two.failed], [1, 2], JSON.stringify(two)); assert.equal(pushes.length, 5);
     assert(!JSON.stringify(pushes).includes('private CV text')); assert(!JSON.stringify(pushes).includes('customer@example.test'));
     console.log('✓ approved source failure + rolling seven-day zero yield, bounded state, concurrent daily dedupe');
 
