@@ -8,7 +8,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
 import { isWorkingDay, readSanadHolidays } from '../alloc/config';
 import type { Allocation } from '../alloc/types';
-import { DEFAULT_CAPS, LEDGER_COLLECTION, periodKey, type BudgetApi } from '../budget/ledger';
+import { DEFAULT_CAPS, LEDGER_COLLECTION, periodKey, type BudgetApi, type LedgerState } from '../budget/ledger';
 import { shiftYmd } from '../daily/summary-store';
 import { loadFunnelEvents, summarizeFunnel } from '../funnel/report';
 import type { Subscription } from '../plans/types';
@@ -22,6 +22,18 @@ import type { TailoredRecord } from '../cv/application';
 const DAY = 86_400_000, SANAD_SESSION = 'gw_cveeez_9b887060';
 const count = async (q: FirebaseFirestore.Query) => (await q.count().get()).data().count;
 const ratio = (n: number, d: number) => d > 0 ? n / d : null;
+/** Null = the (name, atMs) index is not there yet: the rest of the page must not fail with it. */
+async function loadAiAnswers(db: Firestore, nowMs: number, scope: 'live' | 'test') {
+  try {
+    const snap = await db.collection(SANAD_FUNNEL_EVENTS_COLLECTION).where('name', 'in', ['ai_answered', 'ai_rejected']).where('atMs', '>=', nowMs - 7 * DAY)
+      .orderBy('atMs', 'desc').select('name', 'meta', 'transport', 'test').limit(1001).get();
+    const rows = snap.docs.slice(0, 1000).map(d => d.data()).filter(e => (e.transport === 'gateway' && e.test !== true) === (scope === 'live'));
+    const tally = (values: string[]) => Object.entries(values.reduce<Record<string, number>>((all, v) => ({ ...all, [v]: (all[v] ?? 0) + 1 }), {})).sort((a, b) => b[1] - a[1]);
+    const rejected = rows.filter(e => e.name === 'ai_rejected');
+    return { answered: rows.filter(e => e.name === 'ai_answered' && e.meta?.kind === 'answer').length, understood: rows.filter(e => e.name === 'ai_answered' && e.meta?.kind !== 'answer').length,
+      rejected: rejected.length, reasons: tally(rejected.map(e => String(e.meta?.reason ?? 'unknown'))), providers: tally(rows.flatMap(e => e.meta?.by ? [String(e.meta.by)] : [])), truncated: snap.size > 1000 };
+  } catch { return null; }
+}
 const dbKeys = new WeakMap<Firestore, number>();
 let nextDbKey = 0;
 const HISTORY_LIMIT = 10_000;
@@ -106,12 +118,16 @@ async function loadMetricsView(db: Firestore, nowMs: number, opts: { scope?: 'li
     const caps = DEFAULT_CAPS[api], period = periodKey(nowMs, caps.anchorDay);
     const d = (await db.doc(`${LEDGER_COLLECTION}/${api}_${period}`).get()).data() ?? {};
     const total = typeof d.total === 'number' ? d.total : caps.total, used = (d.spent ?? 0) + (d.reserved ?? 0);
-    return { api, period, spent: d.spent ?? 0, reserved: d.reserved ?? 0, freeUsed: d.freeUsed ?? 0, total, freePool: d.freePool ?? caps.freePool,
+    const tasks = Object.entries((d.tasks ?? {}) as NonNullable<LedgerState['tasks']>).map(([task, t]) => ({ task, calls: t.calls, spent: t.spent })).sort((a, b) => b.spent - a.spent);
+    return { api, period, tasks, spent: d.spent ?? 0, reserved: d.reserved ?? 0, freeUsed: d.freeUsed ?? 0, total, freePool: d.freePool ?? caps.freePool,
       share: ratio(used, total), alert: total > 0 && used / total >= 0.8 ? '80' : total > 0 && used / total >= 0.5 ? '50' : null };
   }));
   const llm = spend.find(s => s.api === 'llm')!;
   // The ledger is shared by live and test work (both count against the cap): per-subscriber cost is a live figure only.
   const llmUsdPerSubscriber = scope === 'live' && active.length ? (llm.spent / 1_000_000) / active.length : null;
+
+  // ── The model's answers to customers, last 7 days: how many were sent, how many the guard dropped, and why ──
+  const aiAnswers = await loadAiAnswers(db, nowMs, scope);
 
   // ── O7 funnel, last 7 days ──
   const funnel = summarizeFunnel(await loadFunnelEvents(db, nowMs - 7 * DAY, nowMs, 5000, scope));
@@ -143,7 +159,7 @@ async function loadMetricsView(db: Firestore, nowMs: number, opts: { scope?: 'li
     o3: { denominator: firstEnded.length, renewed, rate: ratio(renewed, firstEnded.length), target: 0.3, hiredNotTracked: true, truncated: subscriptionsTruncated },
     o4: { cohorts: o4, target: 0.04, truncated: historyTruncated },
     o6: { llmUsdPerSubscriber, moderatorMinutes: null, targetEgp: 250, truncated: subscriptionsTruncated },
-    o7: { ...funnel, truncated: funnelTruncated }, spend,
+    o7: { ...funnel, truncated: funnelTruncated }, spend, aiAnswers,
     number: { session, count: typeof l.count === 'number' ? l.count : 0, cap: 80, kinds, haltedUntilMs },
     // Spend, the number's counter and these operations counts are shared by both scopes (labelled so on the page).
     ops: { reviewWaiting: live.length, oldestReviewMs: live.length ? Math.min(...live.map(i => i.record.createdAtMs)) : null,

@@ -18,6 +18,32 @@ fallback, and reserved Gemini thinking tokens. Missing tariffs fail closed.
 Current provider configuration exposes paid providers even for the free budget
 pool; these scripts do not add an unbudgeted free provider ladder.
 
+`--provider gemini-paid` (or `anthropic`) runs one provider only.
+
+## Sales answers: required before a changed prompt is deployed
+
+`sales-answer-eval` puts the 44 questions of `data/sales-questions.json` to the
+model through the live code path (`answerCustomer`, guard included) and grades what
+would reach the customer: `ok`, `off` (sendable, but missing the point), `dropped`
+(the guard stopped it; they get the fixed menu), `wrong`. It passes with 90% `ok`
+and no `wrong` on a critical question, and then writes `receipts/sales-answer.json`.
+Commit the receipt together with the prompt: `sanad-eval-receipts.test.ts` fails
+the deploy when the prompt, its schema or the questions have no passing receipt.
+
+The keys live only in the production container, so run it there. Nothing is
+written on the server and nothing deployed changes; the calls are booked in the
+normal budget ledger (about USD 0.11 on Gemini):
+
+```sh
+SANAD_EVAL_SSH="-i ~/.ssh/<key> <user>@<host>" npx tsx scripts/sanad-evals/on-server.mts --live --provider gemini-paid
+# While editing, only a few questions (no receipt, a cent or less):
+SANAD_EVAL_SSH="…" npx tsx scripts/sanad-evals/on-server.mts --live --provider gemini-paid --only alone,best-site
+```
+
+A deploy replaces the container and stops a running eval: run it again.
+A new question goes into the data file reworded, never copied from a chat: this
+repository is public.
+
 Results are written to `.tmp/sanad-evals/<script>-<timestamp>.json` (ignored by git).
 Exit codes: 0 = evaluation passed, 1 = failed/evaluation error, 2 = refused.
 Only synthetic built-in CV masters can use `public`. No messages, file uploads,

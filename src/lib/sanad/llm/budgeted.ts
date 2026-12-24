@@ -26,10 +26,10 @@ async function deny(options: SanadBudgetOptions, reason: string, nowMs: number):
   throw new SanadBudgetDenied(reason);
 }
 
-async function reserve(options: SanadBudgetOptions, amount: number | null, nowMs: number, providerId: string) {
+async function reserve(options: SanadBudgetOptions, amount: number | null, nowMs: number, providerId: string, task: string) {
   if (amount === null) return deny(options, 'unbounded', nowMs);
   const attemptId = randomUUID();
-  const decision = await reserveBudget(options.db, { api: 'llm', pool: options.pool, amount, attemptId, nowMs, caps: options.caps, provider: providerId, alertDeps: options.alertDeps });
+  const decision = await reserveBudget(options.db, { api: 'llm', pool: options.pool, amount, attemptId, nowMs, caps: options.caps, provider: providerId, task, alertDeps: options.alertDeps });
   if (!decision.ok || !decision.period) throw new SanadBudgetDenied(decision.reason ?? 'total_cap');
   return { api: 'llm' as const, period: decision.period, attemptId };
 }
@@ -72,7 +72,7 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
       const nowMs = options.clock?.() ?? options.nowMs ?? Date.now();
       const tariff = findTariff(provider.id, provider.model, nowMs);
       if (!tariff || tariff.kind !== 'llm') return deny(options, 'no_tariff', nowMs);
-      const reservation = await reserve(options, llmReserveMicroUsd(snapshot, tariff), nowMs, provider.id);
+      const reservation = await reserve(options, llmReserveMicroUsd(snapshot, tariff), nowMs, provider.id, req.label);
       let answer: SanadProviderAnswer | null;
       try {
         answer = await provider.structured(snapshot);
@@ -101,7 +101,7 @@ export function withAudioBudget(transcriber: SanadTranscriber, options: SanadBud
       const bound = audioDurationBoundSeconds(snapshot.bytes, snapshot.mimeType);
       if (bound === null) return deny(options, 'unbounded_audio', nowMs);
       const seconds = Math.max(snapshot.durationBoundSeconds, bound);
-      const reservation = await reserve(options, audioReserveMicroUsd(seconds, tariff), nowMs, transcriber.id);
+      const reservation = await reserve(options, audioReserveMicroUsd(seconds, tariff), nowMs, transcriber.id, 'sanad.voice');
       let answer: Awaited<ReturnType<SanadTranscriber['transcribe']>>;
       try {
         answer = await transcriber.transcribe(snapshot);

@@ -8,6 +8,7 @@ import { ANY_FIELD, anyWork, asksWhatIsAvailable, ENTRY_TRACKS, experienceDetail
   saysSearch, starter, startsWithJobDetails, chosenRoles, namedRoles, pickedField, statedYears, yearsOfWork, addAvoid, avoidsRole, ruledOut, type SearchChoices } from './job-search';
 import * as grammar from './grammar';
 import * as onboarding from './onboarding';
+import { SALES_ANSWER_PROMPT_VERSION } from './sales-answer';
 import { scrubContacts } from './scrub';
 import type { OfferTerms } from '../plans/config';
 import type { PaymentMethod, PaymentMethodId } from '../plans/types';
@@ -314,6 +315,9 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
     const answer = await service('answerQuestion', () => services.answerQuestion!({ question: text.trim(), step, customer, returning: s.paid !== null,
       vacancyIds: step === 'offer' ? s.preview?.vacancyIds ?? [] : [], track, history: (s.salesTalk ?? []).map(({ q, a }) => ({ q, a })) }, { pool, dataClass }), null);
     if (!answer) return false;
+    const trace = { step, v: SALES_ANSWER_PROMPT_VERSION, ...(answer.by ? { by: answer.by } : {}) };
+    // The fixed reply stands. Counted with its reason: a guard that drops good answers looks from outside like a model that never answers.
+    if (answer.kind === 'rejected') { event('ai_rejected', { reason: answer.reason ?? 'invalid_output', ...trace }); return false; }
     if (answer.kind === 'down') {
       // Nobody can read the question now. «ممكن تكتبها بطريقة تانية؟» would blame their wording, so they get what the service is and a way to a person.
       s.aiAnswers = used;
@@ -350,7 +354,7 @@ export async function step(state: FunnelState, input: FunnelInput, services: Fun
       if (toldHow()) { await handoff(s.payment?.awaitingReceipt ? 'payment' : 'unclassified'); return true; }
       s.toldHowAtMs = now; s.unknownCount = 0; reply(copy.howItWorksAr(await offerTerms()) + '\n\n' + copy.ASK_A_PERSON); s.awaiting = 'pitch'; return true;
     }
-    event('ai_answered', { kind: answer.kind, step });
+    event('ai_answered', { kind: answer.kind, ...trace });
     // Before the offer there is nothing to buy or to thank for yet: those keep the stage's own next question.
     if (step !== 'offer' && !['answer', 'goodbye'].includes(answer.kind)) return false;
     s.unknownCount = 0; s.awaiting = null;

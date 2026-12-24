@@ -14,6 +14,7 @@ import { cairoAt } from '../sanad/alloc/config';
 import { CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, ONBOARDING_STEPS } from '../sanad/funnel/types';
 import * as grammar from '../sanad/funnel/grammar';
 import { questionFor } from '../sanad/funnel/onboarding';
+import { SALES_ANSWER_PROMPT_VERSION } from '../sanad/funnel/sales-answer';
 
 const extracted: ExtractedProfile = {
   track: 'accounting', roleIds: ['acc_general', 'acc_cost'], years: 4, cityText: 'مدينة نصر',
@@ -313,6 +314,12 @@ async function main(): Promise<void> {
     assert.equal(text(await run(at(), inbound('معايا بكالوريوس تجارة'), ai('noted'))), copy.PAYWALL_NOTED + '\n' + copy.START_PROMPT);
     assert.equal(text(await run(at(), inbound('سيبك مني خلاص'), ai('goodbye'))), copy.ASK_REASON);
     assert.equal((await run(at(), inbound('الموظف اللي كلمني كان وحش'), ai('staff'))).handoff?.reason, 'unclassified');
+    // A wording the guard dropped leaves its reason, never its text; a sent one leaves the version and the provider (DECISIONS #151).
+    { const f = ai('answer'); f.services.answerQuestion = async () => ({ kind: 'rejected', text: '', reason: 'competitor', by: 'gemini-paid' });
+      const dropped = await run(at(), inbound('أحسن موقع إيه'), f), trace = (r: typeof dropped) => r.events.filter(e => e.name.startsWith('ai_')).map(e => [e.name, e.meta]);
+      assert.equal(text(dropped), copy.PAYWALL_MENU); assert.deepEqual(trace(dropped), [['ai_rejected', { reason: 'competitor', step: 'offer', v: SALES_ANSWER_PROMPT_VERSION, by: 'gemini-paid' }]]);
+      f.services.answerQuestion = async () => ({ kind: 'answer', text: said, by: 'anthropic' });
+      assert.deepEqual(trace(await run(at(), inbound('المكان فين'), f)), [['ai_answered', { kind: 'answer', step: 'offer', v: SALES_ANSWER_PROMPT_VERSION, by: 'anthropic' }]]); }
     // No model answer, no consent, a subscriber or a spent allowance: the fixed menu, then a person.
     let r = await run(at(), inbound('المكان فين'), ai(null)); assert.equal(text(r), copy.PAYWALL_MENU);
     r = await run(r.state, inbound('المكان فين'), ai(null)); assert.equal(r.handoff?.reason, 'unclassified');

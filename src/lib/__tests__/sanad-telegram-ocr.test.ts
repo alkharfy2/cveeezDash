@@ -318,7 +318,8 @@ async function main() {
   assert.equal((await collectTelegramOcr(timed.deps)).stoppedBy, 'deadline'); assert.equal(timed.requests.length, 0);
 
   const providers = getSanadLlmProviders({ SANAD_ANTHROPIC_API_KEY: 'synthetic', SANAD_GEMINI_API_KEY: 'synthetic', SANAD_GEMINI_PAID: 'true' }, { db: fakeDb().db, pool: 'paid' });
-  assert.equal(cheapestTelegramOcrProvider([...providers].reverse(), env, NOW)?.id, 'anthropic');
+  assert.equal(cheapestTelegramOcrProvider([...providers].reverse(), env, NOW)?.id, 'gemini-paid', 'a Claude key alone moves no task: the OCR has no eval on it');
+  assert.equal(cheapestTelegramOcrProvider(providers.filter(p => p.id === 'anthropic'), env, NOW), undefined);
   assert.equal(cheapestTelegramOcrProvider(providers.filter(p => p.id === 'gemini-paid'), env, NOW)?.id, 'gemini-paid');
   const raw = { ...telegramMessageToPosting({ channel: CHANNEL, id: '777', postedAtMs: NOW - 1000, text: job.text }, NOW),
     employerName: 'Synthetic Engineering' };
