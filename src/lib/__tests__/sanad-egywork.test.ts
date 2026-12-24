@@ -1,3 +1,4 @@
+import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { egyworkToPosting, EGYWORK_URL, fetchEgywork } from '../sanad/sources/egywork';
 import { judgePosting, normalizePosting } from '../sanad/jobs/normalize';
