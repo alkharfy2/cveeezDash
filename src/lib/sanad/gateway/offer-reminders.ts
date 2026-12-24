@@ -19,7 +19,8 @@ export interface OfferReminderList {
   /** `answer`: their last message was never answered (a STOP they took back): read it now instead of sending the offer. */
   /** `text`: the owner approved these exact words for this one customer (#147); without it everybody gets `OFFER_REMINDER`.
    * `field`: with that text, the field they asked for first and which opened since. */
-  items: { id: string; answer?: boolean; text?: string; field?: JobSearch['field'] }[];
+  /** `back`: a chat the staff hold goes back to Sanad (#148). `answer` reads what they wrote and nobody answered; `quiet` says nothing until they write again. */
+  items: { id: string; answer?: boolean; text?: string; field?: JobSearch['field']; back?: 'answer' | 'quiet' }[];
   results?: string[];
 }
 
@@ -60,6 +61,16 @@ async function remindOne(deps: Omit<GatewayActionDeps, 'runtimeFresh' | 'authori
   const conv = (await conversationRef(db, s.convId).get()).data() as Conversation | undefined;
   if (!conv || conv.gateway?.conversationId !== item.id || conv.state.paid || (await db.doc(`sanad_subscriptions/${s.convId}`).get()).exists) return 'skipped:subscribed';
   const { chatKey, numberKey } = gatewayIdentity(item.id, g), turn = deps.turn ?? runFunnelTurn;
+  if (item.back) {
+    if (s.owner !== 'human') return 'skipped:owner';
+    if (g.optedOut || s.stopped || conv.state.payment?.screenshotAsked) return 'skipped:opted_out_or_paid';
+    const quiet = item.back === 'quiet';
+    // Marked as read first: the waiting-customers pass would answer a fresh «لا شكرا» two minutes later.
+    if (quiet) await db.collection('gateway_conversations').doc(item.id).update({ 'sanad.waitingHandledAtMs': wroteAtMs });
+    const back = await performGatewayAction({ ...deps, runtimeFresh: () => readSanadRuntimeFresh(deps.env, db) },
+      { conversationId: item.id, action: 'return', uid: 'sanad-return-list', role: 'system', atMs: nowMs, quiet });
+    return back.waitingQueued || back.queuedReplies ? 'back:answering' : 'back:quiet';
+  }
   const request = { transport: 'gateway' as const, chatKey, numberKey,
     gateway: { gatewayConversationId: item.id, session, workId: null, messageDocId: null, storedFileId: null } };
   if (item.answer) {
