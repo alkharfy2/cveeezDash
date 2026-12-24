@@ -1,0 +1,120 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { initializeApp, deleteApp } from 'firebase-admin/app';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+
+// Owner 2026-12-24: one approved message to each customer who wanted to start and was left waiting; Sanad keeps the chat when they ask for a person; a payment is said again until confirmed.
+async function main() {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) { console.log('Skipped offer reminders: FIRESTORE_EMULATOR_HOST not set'); return; }
+  const app = initializeApp({ projectId: 'demo-sanad' }), db = getFirestore(app);
+  await db.doc('sanad_test/warmup').get();
+  // The number nobody watches: `uncappedReplies` pins it by its session.
+  const session = 'gw_cveeez_9b887060', MIN = 60_000, HOUR = 60 * MIN, tag = randomUUID().slice(0, 6);
+  process.env.SANAD_ID_PEPPER = 'gateway-offer-reminder-test-only-'.repeat(3);
+  const env = { NODE_ENV: 'production', SANAD_ENABLED: 'true', SANAD_DRY_RUN: 'false', SANAD_LIVE_DELIVERY: 'true', SANAD_ID_PEPPER: process.env.SANAD_ID_PEPPER, SANAD_GATEWAY_SESSIONS: session };
+  const { saveGatewayInboundMessage: save } = await import('../gateway/save');
+  const { processGatewayConversation } = await import('../sanad/gateway/worker');
+  const { OFFER_REMINDERS_DOC, runOfferReminders } = await import('../sanad/gateway/offer-reminders');
+  const { remindUnconfirmedPayments, routeSanadHandoffs } = await import('../gateway/sanad-handoff');
+  const { dispatchSanadOutbox } = await import('../sanad/gateway/dispatch');
+  const { conversationIdFor } = await import('../sanad/funnel/ids');
+  const { memoryBlobStore } = await import('../sanad/storage/blob-store');
+  const { buildGatewayConversationId } = await import('../gateway/normalize');
+  const copy = await import('../sanad/funnel/copy');
+  const { DEFAULT_SANAD_PLANS } = await import('../sanad/plans/types');
+  const { SANAD_TRACK_IDS } = await import('../sanad/tracks');
+  const plans = SANAD_TRACK_IDS.flatMap(track => [
+    { id: `sanad_${track}_trial`, track, labelAr: `${track} تجربة`, priceEgp: 250, durationDays: 7, returning: false, active: true, trial: { jobs: 7, maxExtensions: 1 } },
+    { id: `sanad_${track}_month`, track, labelAr: `${track} شهر`, priceEgp: 900, durationDays: 30, returning: false, active: true }]);
+  const paymentMethods = [{ id: 'vodafone_cash', labelAr: 'فودافون كاش', textAr: 'حوّل {amount} على 01000000001' }, { id: 'instapay', labelAr: 'انستا باي', textAr: 'حوّل {amount} على test@instapay' }];
+  const TEN = Date.parse(`${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}T08:00:00Z`), LISTED = TEN - 8 * HOUR;
+  const runtime = { enabled: true, killed: false, dryRun: false }, sessions = new Set([session]);
+  const deps = { db, blobStore: memoryBlobStore(), env, runtime, search: null, llm: { providersFor: () => [], transcribersFor: () => [] } };
+  let clock = TEN - 20 * HOUR, serial = 0;
+  const base = String(parseInt(tag, 16) % 1_000_000).padStart(6, '0'), phone = (n: number) => `201${base}${String(n).padStart(3, '0')}`, id = (n: number) => buildGatewayConversationId(session, phone(n));
+  const gateway = (n: number) => db.collection('gateway_conversations').doc(id(n)), conversation = (n: number) => db.collection('sanad_conversations').doc(conversationIdFor('gateway', id(n), env));
+  const state = async (n: number) => (await conversation(n).get()).data()!.state;
+  const outbox = async (n: number) => (await db.collection('sanad_outbox').where('gatewayConversationId', '==', id(n)).get()).docs.map(d => ({ ref: d.ref, ...d.data() }) as { ref: FirebaseFirestore.DocumentReference; text: string; status: string; reason?: string; createdAtMs: number; index: number; dayOnly?: boolean; kind: string })
+    .sort((a, b) => a.createdAtMs - b.createdAtMs || a.index - b.index);
+  const queued = async (n: number) => (await outbox(n)).filter(r => r.status === 'queued');
+  async function inbound(n: number, body: string, atMs = (clock += 5000)) {
+    clock = Math.max(clock, atMs);
+    const result = await save({ id: randomUUID(), event: 'message', timestamp: atMs, session, metadata: { brandId: 'test' },
+      payload: { id: `message_${tag}_${++serial}`, from: phone(n) + '@c.us', to: '201999999999@c.us', type: 'chat', body, timestamp: Math.floor(atMs / 1000) } }, { sanadGate: async () => ({ routing: 'live' as const, goLiveAtMs: TEN - 48 * HOUR }) });
+    assert.ok(result.saved && !result.duplicate);
+  }
+  const run = (n: number, nowMs = ++clock) => processGatewayConversation({ ...deps, nowMs: () => nowMs, fetchMedia: async () => null, moderatorActive: async () => false }, id(n));
+  /** What was queued so far left yesterday; the rest of the test looks at new messages only. */
+  const settle = async (n: number) => { for (const r of await queued(n)) await r.ref.update({ status: 'sent' }); };
+  /** A customer who saw the offer yesterday. */
+  async function customer(n: number, patch: Record<string, unknown> = {}, gatewayPatch: Record<string, unknown> = {}) {
+    await inbound(n, 'السلام عليكم'); await run(n);
+    await conversation(n).update({ 'state.stage': 'paywall', 'state.consent': { version: 'consent-v1', atMs: clock, inboundId: 'c', reply: '1' }, 'state.jobSearch': null, ...patch });
+    await gateway(n).update({ 'sanad.stage': 'paywall', lastMessageDirection: 'outbound', ...gatewayPatch }); await settle(n);
+  }
+  const list = (items: { id: string; answer?: boolean }[], extra = {}) => db.doc(OFFER_REMINDERS_DOC).set({ listId: `l${tag}`, listedAtMs: LISTED, fromMs: TEN, untilMs: TEN + 3 * HOUR, gapMs: 90_000, items, ...extra });
+  const pass = (nowMs: number) => runOfferReminders(deps, { nowMs, sessions });
+  const dispatch = (nowMs: number, sent: string[]) => dispatchSanadOutbox({ db, env, now: () => nowMs, sleep: async () => {}, runtimeFresh: async () => runtime,
+    claimSlot: async () => ({ allowed: true, reason: 'ok' }), recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {},
+    send: async (_session, _address, text, beforeSend) => { if (!await beforeSend()) return { aborted: true }; sent.push(text); return 'provider-' + randomUUID(); } }, { budgetMs: 60_000 });
+  try {
+    await db.doc('sanad_config/runtime').set({ dryRun: false }); await db.doc('sanad_config/plans').set({ ...DEFAULT_SANAD_PLANS, plans, paymentMethods });
+    await db.collection('gateway_sessions').doc(session).set({ brandId: 'test', status: 'WORKING' }); await db.collection('sanad_gateway_sessions').doc(session).set({ mode: 'live', goLiveAtMs: TEN - 48 * HOUR });
+
+    // (1) One customer a call, never before the hour, a gap between them, and the list empties itself.
+    await customer(1); await customer(2, { 'state.owner': 'human', 'state.handoff': { reason: 'human_request', atMs: clock, inboundId: null, resumeStage: 'paywall' } });
+    await gateway(2).update({ 'sanad.owner': 'human', 'sanad.reason': 'handoff', 'sanad.detail': 'human_request', 'sanad.protected': true, 'sanad.sinceMs': clock, 'sanad.seq': 5 });
+    await customer(3); await customer(4, { 'state.paid': { activationId: 'a', atMs: clock, by: 'staff' } }); await customer(5, { 'state.payment': { awaitingReceipt: true, screenshotAsked: true } });
+    await inbound(3, 'انا كملت لوحدي', LISTED + MIN);
+    await list([1, 2, 3, 4, 5, 99].map(n => ({ id: id(n) })));
+    assert.equal(await pass(TEN - 1), null); assert.equal((await queued(1)).length, 0);
+    assert.equal(await pass(TEN), 'sent'); assert.equal(await pass(TEN + 60_000), null, 'the gap');
+    assert.deepEqual((await queued(1)).map(r => [r.text, r.kind, r.dayOnly]), [[copy.OFFER_REMINDER, 'reply', true]]);
+    assert.equal(await pass(TEN + 2 * MIN), 'sent'); assert.equal((await gateway(2).get()).data()!.sanad.owner, 'sanad'); assert.deepEqual((await queued(2)).map(r => r.text), [copy.OFFER_REMINDER], 'taken back without another word');
+    assert.equal((await state(2)).owner, 'sanad');
+    clock = TEN + 2 * MIN;
+    for (const expected of ['skipped:wrote', 'skipped:subscribed', 'skipped:opted_out_or_paid', 'skipped:chat']) assert.equal(await pass(clock += 2 * MIN), expected);
+    assert.equal(await pass(clock + HOUR), null); const done = (await db.doc(OFFER_REMINDERS_DOC).get()).data()!;
+    assert.deepEqual([done.items, done.results], [[], ['sent', 'sent', 'skipped:wrote', 'skipped:subscribed', 'skipped:opted_out_or_paid', 'skipped:chat']]);
+    // The same list written again by mistake sends nothing twice.
+    await list([{ id: id(1) }]); assert.match((await pass(TEN + 50 * MIN))!, /^failed:duplicate$/); assert.equal((await outbox(1)).filter(r => r.text === copy.OFFER_REMINDER).length, 1);
+    // It leaves, and «1» under it opens the payment.
+    const sent: string[] = []; await dispatch(TEN + 51 * MIN, sent); assert.equal(sent.filter(t => t === copy.OFFER_REMINDER).length, 2, JSON.stringify((await outbox(1)).map(r => [r.status, r.reason])));
+    assert.ok((await state(1)).offerQuestion.sentAtMs); clock = TEN + 52 * MIN;
+    await inbound(1, '1'); await run(1); assert.equal((await state(1)).payment?.plan ?? (await state(1)).handoff?.reason, 'trial', (await outbox(1)).at(-1)?.text);
+
+    // (2) A changed price never goes out as the old one; a list too late is dropped; a switched-off service sends nothing.
+    clock = TEN - 19.5 * HOUR; await customer(6); await list([{ id: id(6) }]); await db.doc('sanad_config/plans').update({ plans: plans.map(p => ({ ...p, priceEgp: p.priceEgp + 1 })) });
+    assert.equal(await pass(TEN), 'skipped:prices'); await db.doc('sanad_config/plans').update({ plans });
+    await list([{ id: id(6) }]); assert.equal(await pass(TEN + 4 * HOUR), null); assert.deepEqual((await db.doc(OFFER_REMINDERS_DOC).get()).data()!.results, ['expired:1']);
+    await list([{ id: id(6) }]); assert.equal(await runOfferReminders({ ...deps, env: { ...env, SANAD_LIVE_DELIVERY: 'false' } }, { nowMs: TEN, sessions }), null); assert.equal((await db.doc(OFFER_REMINDERS_DOC).get()).data()!.items.length, 1); assert.equal((await queued(6)).length, 0);
+
+    // (3) «وقف» by mistake, then «عايز اشترك»: that message is read now, and they are back.
+    clock = TEN - 19 * HOUR; await customer(7); await inbound(7, 'وقف'); await run(7); await settle(7); assert.equal((await gateway(7).get()).data()!.optedOut, true);
+    await db.collection('gateway_messages').add({ conversationId: id(7), direction: 'inbound', type: 'text', content: { text: 'عوزه اشترك معاكم' }, timestamp: Timestamp.fromMillis(clock += 3 * MIN), brandId: 'test' });
+    await gateway(7).update({ lastInboundAt: Timestamp.fromMillis(clock), lastMessageDirection: 'inbound' });
+    await list([{ id: id(7) }]); assert.equal(await pass(TEN), 'skipped:opted_out_or_paid');
+    await list([{ id: id(7), answer: true }]); assert.equal(await pass(TEN), 'answered'); assert.equal((await gateway(7).get()).data()!.optedOut, false); assert.equal((await gateway(7).get()).data()!.sanad.stopped, false);
+    assert.notEqual((await state(7)).stage, 'stopped'); assert.ok((await queued(7)).length);
+
+    // (4) «عايز أكلم موظف» on this number: one alert, and the chat stays Sanad's.
+    clock = TEN + 5 * HOUR; await customer(8); await inbound(8, 'عايز اكلم موظف'); await run(8);
+    assert.equal((await gateway(8).get()).data()!.sanad.owner, 'sanad'); assert.match((await queued(8))[0].text, /وصّلت للفريق/u); await settle(8);
+    const alerts: { reason: string; stays?: boolean; reminder?: number }[] = [], handoffDeps = { db, now: () => clock, env, hasActiveHuman: async () => true, alertHuman: async (a: typeof alerts[number]) => { alerts.push(a); }, assignGatewayConversation: async () => { throw new Error('nobody is assigned'); } } as never;
+    clock += 1000; assert.deepEqual(await routeSanadHandoffs({ gatewayConversationId: id(8) }, handoffDeps), { routed: 1, failed: 0, held: 0 });
+    assert.deepEqual(alerts.map(a => [a.reason, a.stays]), [['human_request', true]]); const g8 = (await gateway(8).get()).data()!; assert.deepEqual([g8.sanad.owner, g8.escalated], ['sanad', true]);
+    await inbound(8, 'طب تمام'); await run(8); assert.ok((await queued(8)).length, 'they are still answered');
+
+    // (5) A payment is said again after 30 minutes, 2 hours and 6, and never once somebody answered.
+    for (const n of [9, 10]) { clock += 1000; await customer(n, { 'state.payment': { awaitingReceipt: true, screenshotAsked: true } }); await inbound(n, 'حوّلت الفلوس ومفيش وصل'); await run(n); await settle(n); assert.equal((await gateway(n).get()).data()!.sanad.owner, 'human'); }
+    alerts.length = 0; const at = clock += 1000; for (const n of [9, 10]) await routeSanadHandoffs({ gatewayConversationId: id(n) }, { ...(handoffDeps as object), hasActiveHuman: async () => false });
+    assert.deepEqual(alerts.map(a => [a.reason, a.stays, a.reminder]), [['payment', undefined, undefined], ['payment', undefined, undefined]]); alerts.length = 0;
+    await gateway(10).update({ 'sanad.lastStaffMessageAtMs': at + MIN });
+    clock = at + 29 * MIN; assert.equal(await remindUnconfirmedPayments(handoffDeps), 0);
+    for (const [after, reminder] of [[30 * MIN, 1], [3 * HOUR, 2], [10 * HOUR, 3]]) { clock = at + after; assert.equal(await remindUnconfirmedPayments(handoffDeps), 1); assert.equal(alerts.at(-1)!.reminder, reminder); assert.equal(await remindUnconfirmedPayments(handoffDeps), 0); }
+    clock = at + 60 * HOUR; assert.equal(await remindUnconfirmedPayments(handoffDeps), 0); assert.equal(alerts.length, 3);
+    console.log('✓ the written offer goes once, one by one; Sanad stays; a payment is said again');
+  } finally { await db.terminate(); await deleteApp(app); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -179,7 +179,8 @@ export function paymentInstructionsTextAr(config: SanadPlansConfig, track: Sanad
 }
 /** The ways to pay as a numbered list, and the price list for a customer with no offer of their own. Null: no methods, or no price for this track. */
 export function paymentMethodsFor(config: SanadPlansConfig, track: SanadTrack | null, subscribedBefore = false): { methods: PaymentMethod[]; priceAr: string } | null {
-  if (!track || !config.paymentMethods.length) return null;
+  // Before we know their field, only while a first customer pays the same in every field.
+  if (!config.paymentMethods.length || !track && (subscribedBefore || !offerTerms(config, null)?.month)) return null;
   const priceAr = priceTextAr(config, track, subscribedBefore);
   return priceAr ? { methods: config.paymentMethods, priceAr } : null;
 }

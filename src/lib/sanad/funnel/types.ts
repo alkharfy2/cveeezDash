@@ -312,6 +312,8 @@ export interface FunnelState {
   aiAnswers?: { sinceMs: number; count: number };
   /** «الخطوات بسيطة» was sent at the offer: the next question nobody can read goes to a person, and the next «إزاي» gets the way to pay. */
   toldHowAtMs?: number | null;
+  /** What the owner was already told about this chat while Sanad kept it: first alert of the day and how many times it came up. */
+  staffTold?: Partial<Record<HandoffReason, { atMs: number; count: number }>>;
   /** The last questions at the offer and what Sanad answered, so an answer never repeats itself. Contacts are removed. */
   /** Our last reply invited «اكتب «CV»» for a CV we write: a bare «CV» right after it asks for that. */
   cvInvited?: boolean;
@@ -411,6 +413,8 @@ export interface FunnelState {
 export type FunnelInput =
   | { kind: 'master_reminder'; questionId?: InterviewQuestionId; reminderId: string; hash: string; version: number; atMs: number }
   | { kind: 'summary'; summaryId: string; atMs: number }
+  /** One written offer to a customer who wanted to start and was left waiting (gateway/offer-reminders.ts). */
+  | { kind: 'offer_reminder'; reminderId: string; atMs: number }
   | { kind: 'digest'; digestId: string; atMs: number }
   /** DECISIONS #85: the day's digest was skipped for the master-translation review; tell the customer once. */
   | { kind: 'digest_delayed'; digestId: string; atMs: number }
@@ -448,6 +452,7 @@ export const FUNNEL_EVENT_NAMES = [
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
   'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'payment_method_sent', 'stop_lifted',
+  'staff_told', 'offer_reminded',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -476,6 +481,8 @@ export interface HandoffEvent {
   noteAr: string;
   /** 'high' = the «سند – اشتراك» queue (subscription and payment). */
   priority: 'normal' | 'high';
+  /** The owner is told, and Sanad keeps the chat. */
+  stays?: true;
 }
 
 export type MasterDocument = { fileId: string; fileName: string; mimeType: 'application/pdf'; caption: string; kitApplicationId?: string; masterReview?: { version: number; hash: string } };
@@ -627,6 +634,8 @@ export interface FunnelServices {
   paymentMethods?(track: SanadTrack | null, subscribedBefore?: boolean): Promise<{ methods: PaymentMethod[]; priceAr: string } | null>;
   /** Is a moderator on shift now (decides the handoff line, E3)? */
   moderatorActive(): Promise<boolean>;
+  /** False: nobody takes chats over on this number, so Sanad stays and the owner gets the alert. Absent: staff answer. */
+  staffAnswers?(): boolean | Promise<boolean>;
   /** Opaque, stable id for the match profile (no '|'). */
   profileId(): string;
 }

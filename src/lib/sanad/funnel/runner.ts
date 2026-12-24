@@ -47,7 +47,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
   const runtime = deps.runtime ?? await getSanadRuntime(env);
   if (!runtime.enabled) return { status: 'disabled' };
   const nowMs = deps.nowMs ?? Date.now();
-  if (req.existingConvId && !['digest', 'digest_delayed', 'summary', 'master_reminder', 'gmail_connected', 'retry_due'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
+  if (req.existingConvId && !['digest', 'digest_delayed', 'summary', 'master_reminder', 'gmail_connected', 'retry_due', 'offer_reminder'].includes(req.input.kind)) throw new Error('Existing identity is daily-only');
   const existing = req.existingConvId ? (await conversationRef(deps.db, req.existingConvId).get()).data() as Conversation | undefined : undefined;
   if (req.existingConvId && (!existing || existing.transport !== req.transport)) throw new Error('Digest conversation missing');
   const convId = req.existingConvId ?? conversationIdFor(req.transport, req.chatKey, env);
@@ -56,6 +56,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     : req.input.kind === 'digest_delayed' ? `${req.input.digestId}:delayed`
     : req.input.kind === 'summary' ? `summary_${req.input.summaryId}`
       : req.input.kind === 'master_reminder' ? `master_${req.input.reminderId}`
+      : req.input.kind === 'offer_reminder' ? `offer_${req.input.reminderId}`
       : req.input.kind === 'retry_due' ? `retry_${req.input.retryId}` : null;
   if (inboundId !== null) validateInboundId(inboundId);
   if (!existing) await ensureConversation(deps.db, { convId, transport: req.transport, numberHash, nowMs, synthetic: req.synthetic, sim: req.sim,
@@ -87,7 +88,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
     // Both transports share the engine's outage handling (a provider outage gives the free attempt back and
     // replies FREE_BUSY). The provider ladder already falls through a throwing provider to the next one, so a
     // throw must never abort the turn: that would discard a fallback's good answer and retry it forever.
-    result = await step(state, wordIsNoReceipt(req.input, state), buildFunnelServices({ ...deps, transport: req.transport, env, nowMs, convId, numberHash,
+    result = await step(state, wordIsNoReceipt(req.input, state), buildFunnelServices({ ...deps, transport: req.transport, session: req.gateway?.session, env, nowMs, convId, numberHash,
       turnLeaseOwner: owner, turnId: inboundId ?? `evt${nowMs}`,
       subjectId: stored.subjectId, moderatorActive: deps.moderatorActive ?? (async () =>
         (await conversationRef(deps.db, convId).get()).data()?.sim?.moderatorActive !== false) }));
@@ -113,6 +114,7 @@ export async function runFunnelTurn(deps: FunnelTurnDeps, req: FunnelTurnRequest
       // A retry answers the message they sent before it: a STOP or an erasure since then cancels its reply too.
       triggerAtMs: req.input.kind === 'inbound' ? req.input.message.atMs
         : Math.min(Math.floor(nowMs / 1000) * 1000, req.input.kind === 'retry_due' ? result.state.lastGenuineInboundMs ?? Infinity : Infinity),
+      ...(req.input.kind === 'offer_reminder' ? { dayOnly: true } : {}),
       ...(req.input.kind === 'retry_due' && (!result.state.paid || result.state.expiredAtMs != null) ? { dayOnly: true } : {}),
       consents: result.consents, handoff: result.handoff, events: result.events, rotateSubject: result.erase,
       ...(req.input.kind === 'returned_to_sanad' && req.input.automatic ? { automaticReturnSeq: req.input.gatewaySeq } : {}),

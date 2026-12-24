@@ -1,0 +1,137 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+/**
+ * Owner 2026-12-24: «مفيش حد، هو ليه أصلا سند بيحوّل للفريق؟». On a number nobody watches Sanad keeps the chat and the owner is told; money somebody says
+ * they sent, a crisis and subscribers still wait for a person. And the one written offer to the customers who were left waiting: «1» and «2» under it open the payment.
+ * `--say="عايز أكلم موظف|1"` prints one conversation from the offer.
+ */
+import { questionDispatchPatch } from '../sanad/funnel/question-dispatch';
+import { initialFunnelState, step } from '../sanad/funnel/engine';
+import * as copy from '../sanad/funnel/copy';
+import type { OfferTerms } from '../sanad/plans/config';
+import type { PaymentMethod } from '../sanad/plans/types';
+import type { ExtractedProfile, FunnelInput, FunnelServices, FunnelState, InboundKind, StepResult } from '../sanad/funnel/types';
+
+const OFFER = { trial: { durationAr: 'أسبوع', priceEgp: 250, guarantee: { jobs: 7, extensionAr: 'أسبوع' } }, month: { durationAr: 'شهر', priceEgp: 900 } } as OfferTerms;
+const METHODS: PaymentMethod[] = [{ id: 'vodafone_cash', labelAr: 'فودافون كاش', textAr: 'حوّل {amount} على 01000000001' }, { id: 'instapay', labelAr: 'انستا باي', textAr: 'حوّل {amount} على test@instapay' }];
+const profile: ExtractedProfile = { track: 'accounting', roleIds: ['acc_general'], years: 4, cityText: 'مدينة نصر', governorate: 'cairo', metro: 'greater_cairo', gender: 'male', militaryStatus: 'completed',
+  nationality: 'EG', certificates: [], skills: ['excel'], currentEmployer: null, summaryAr: 'محاسب خبرة 4 سنين', facts: [{ id: 'f1', type: 'years', valueAr: '4 سنين', source: 'cv_pdf', confirmed: false }] };
+type Answer = Awaited<ReturnType<NonNullable<FunnelServices['answerQuestion']>>>;
+interface Shop { staff?: boolean | 'throws' | 'absent'; ai?: Answer; previewDown?: boolean }
+const items = [{ rank: 1, vacancyId: 'v1', titleAr: 'محاسب', employerAr: 'شركة', placeAr: 'القاهرة', fresh: true, channel: 'email' as const, reasonsAr: ['نفس تخصصك'], contact: null }];
+const services = (shop: Shop): FunnelServices => ({
+  gmailAvailable: () => false, async gmailConnected() { return false; }, async gmailCommand() { return ''; },
+  async paymentInstructionsAr() { return null; }, async paymentMethods() { return { methods: structuredClone(METHODS), priceAr: 'السعر' }; }, async offerTerms() { return OFFER; },
+  async controlQuestionDelivered() { return true; }, async buildMaster() { return { ok: false, error: 'unavailable' } as never; }, async correctMaster() { throw new Error('unused'); },
+  async approveMaster() { return { ok: true }; }, async masterApproved() { return null; }, async recordForward() { return { ok: true, status: 'private' }; }, async previewAvailability() { return 'available'; },
+  async suggestJobs() { return items; }, async claimExtraction() { return { ok: true }; }, async releaseExtraction() { /* nothing claimed */ }, async transcribe() { return { ok: true, text: 'تمام' }; },
+  async extractCv() { return { ok: true, profile: structuredClone(profile) }; }, async applyCorrection(p) { return { ok: true, profile: p }; },
+  async buildPreview() { return shop.previewDown ? { ok: false, error: 'unavailable' } as never : { ok: true, result: { status: 'shown', searchedPairs: 0, cacheOnly: true, items } }; }, async markPreviewUsed() { /* once */ },
+  async priceTextAr() { return 'السعر'; }, async moderatorActive() { return false; }, profileId: () => 'profile-1', async answerQuestion() { return shop.ai ?? null; },
+  ...(shop.staff === 'absent' ? {} : { staffAnswers: () => { if (shop.staff === 'throws') throw new Error('down'); return shop.staff ?? false; } }),
+} as FunnelServices);
+
+const START = Date.UTC(2026, 11, 24, 9, 0);
+class Chat {
+  state: FunnelState; last!: StepResult; now = START; private n = 0;
+  constructor(public shop: Shop = {}) {
+    const s = this.state = initialFunnelState({ nowMs: START - 60_000 }); s.stage = 'card'; s.consent = { version: 'consent-v1', atMs: START - 50_000, inboundId: 'consent', reply: '1' };
+    s.cardQuestion = { atMs: START - 40_000, inboundId: 'card', sentAtMs: START - 39_000 };
+    s.profile = structuredClone(profile); s.profileDemographics = { gender: 'male', militaryStatus: 'completed', nationality: 'EG', confirmed: false };
+  }
+  static async atOffer(shop: Shop = {}): Promise<Chat> { const c = await new Chat(shop).say('1'); assert.equal(c.state.stage, 'paywall'); return c; }
+  get text(): string { return this.last.replies.map(r => r.kind === 'text' ? r.text : r.caption).join('\n—\n'); }
+  async say(text: string, kind: InboundKind = 'text'): Promise<this> {
+    this.now += 20_000; const id = `m${++this.n}`;
+    return this.turn({ kind: 'inbound', adLead: false, message: { id, atMs: this.now, text, kind, file: kind === 'text' ? null : { fileId: `f-${id}`, mimeType: 'image/jpeg', bytes: 1000 } as never } }, id);
+  }
+  async remind(): Promise<this> { this.now += 3_600_000; return this.turn({ kind: 'offer_reminder', reminderId: 'list', atMs: this.now }, 'offer_list'); }
+  private async turn(input: FunnelInput, key: string): Promise<this> {
+    const frozen = structuredClone(this.state), before = this.state;
+    this.last = await step(this.state, input, services(this.shop)); assert.deepEqual(before, frozen, 'step never changes its input');
+    this.state = structuredClone(this.last.state);
+    this.last.replies.forEach((r, index) => { if (r.kind !== 'text') return;
+      assert.ok(r.text.trim() && !/undefined|null|NaN/u.test(r.text), r.text);
+      const patch = questionDispatchPatch(this.state, key, index, this.now + 2_000 + index, `ref-${key}-${index}`, r.text), s = this.state;
+      if (patch['state.offerQuestion']) s.offerQuestion = patch['state.offerQuestion']; if (patch['state.cardQuestion']) s.cardQuestion = patch['state.cardQuestion'];
+      if (patch['state.payment.menu'] && s.payment) s.payment.menu = patch['state.payment.menu'];
+    });
+    return this;
+  }
+  /** Sanad still answers here. `told`: the owner got one alert for it now. */
+  stays(reason: string, told = true): this {
+    assert.equal(this.state.owner, 'sanad', this.text); assert.equal(this.state.handoff, null); assert.ok(this.last.replies.length);
+    assert.deepEqual(this.last.handoff && { reason: this.last.handoff.reason, stays: this.last.handoff.stays }, told ? { reason, stays: true } : null);
+    assert.doesNotMatch(this.text, /هحوّلك|زميل|هيرد|هيكلمك/u, 'no promise nobody keeps'); return this;
+  }
+  person(reason: string): this { assert.equal(this.state.owner, 'human', this.text); assert.equal(this.last.handoff?.reason, reason); assert.equal(this.last.handoff?.stays, undefined); return this; }
+  menuFor(plan: 'trial' | 'month'): this { assert.equal(this.text, copy.paymentMenuAr(OFFER, plan, 'السعر', METHODS)); assert.equal(this.state.payment?.plan, plan); return this; }
+}
+
+async function main() {
+  const talk = process.argv.find(a => a.startsWith('--say='))?.slice(6);
+  if (talk) { const c = await Chat.atOffer(); for (const said of talk.split('|')) { await (said === 'remind' ? c.remind() : c.say(said)); console.log(`👤 ${said}\n🤖 ${c.text}\n   ${c.state.owner} ${c.last.handoff?.reason ?? ''}`); } return; }
+
+  // A person asked for: the owner is told once, the offer stays under it, and «1» still buys the week.
+  let c = await Chat.atOffer();
+  (await c.say('عايز اكلم موظف')).stays('human_request'); assert.match(c.text, /وصّلت للفريق[^]*ابعت 1/u);
+  assert.ok(c.last.events.some(e => e.name === 'staff_told') && !c.last.events.some(e => e.name === 'handoff'));
+  (await c.say('1')).menuFor('trial');
+  c = await Chat.atOffer(); await c.say('عايز اكلم موظف'); (await c.say('عايز اكلم حد')).stays('human_request', false); (await c.say('2')).menuFor('month');
+  // Again and again: the fourth time today it is a person's chat, whoever is writing (two bots end here too). Tomorrow it starts over.
+  c = await Chat.atOffer(); for (let i = 0; i < 3; i++) (await c.say('عايز اكلم موظف')).stays('human_request', i === 0);
+  (await c.say('عايز اكلم موظف')).person('human_request');
+  c = await Chat.atOffer(); for (let i = 0; i < 3; i++) await c.say('عايز اكلم موظف'); c.now += 25 * 3_600_000; (await c.say('عايز اكلم موظف')).stays('human_request');
+
+  // The price: one honest line, no promised discount, and the owner knows.
+  c = await Chat.atOffer({ ai: { kind: 'discount' } as Answer }); (await c.say('طب ممكن خصم؟')).stays('price'); assert.match(c.text, /250 جنيه/u); assert.doesNotMatch(c.text, /يراجع معاك/u);
+  (await c.say('اشترك')); assert.ok(c.last.replies.length && c.state.owner === 'sanad');
+
+  // Money: they say it is sent, or a picture came. From here on only a person answers, whatever they ask for.
+  c = await Chat.atOffer(); await c.say('1'); await c.say('1'); (await c.say('', 'image')).person('payment'); assert.equal(c.text, copy.PAYMENT_RECEIVED);
+  c = await Chat.atOffer(); await c.say('1'); await c.say('1'); await c.say('حوّلت الفلوس'); assert.equal(c.state.owner, 'sanad'); assert.equal(c.state.payment?.screenshotAsked, true); (await c.say('عايز اكلم موظف')).person('payment');
+  c = await Chat.atOffer(); await c.say('1'); await c.say('1'); await c.say('حوّلت الفلوس'); (await c.say('حوّلت ومفيش وصل')).person('payment');
+  // The transfer does not go through: another way to pay, not silence.
+  c = await Chat.atOffer({ ai: { kind: 'staff' } as Answer }); await c.say('1'); await c.say('1'); (await c.say('المحفظة بتقول الرقم ده مش بيستقبل')).stays('payment');
+  await c.say('طريقة تانية'); assert.ok(c.state.payment?.choosing, c.text);
+
+  // The search failed, or the card would not change: the card is there again and «1» tries once more.
+  c = new Chat({ previewDown: true }); (await c.say('1')).stays('preview_failed'); assert.equal(c.state.stage, 'card'); c.shop.previewDown = false;
+  await c.say('1'); assert.equal(c.state.stage, 'paywall', c.text);
+  // Three messages nobody could read.
+  c = await Chat.atOffer(); for (let i = 0; i < 6 && !c.last.handoff; i++) await c.say(`ضصثق فغعه ${i}`); c.stays('unclassified');
+
+  // A crisis is a person's, always. So is everything once staff answer the number, and when nobody can say.
+  c = await Chat.atOffer(); (await c.say('انا هنتحر')).person('distress');
+  for (const staff of [true, 'throws', 'absent'] as const) { c = await Chat.atOffer({ staff }); (await c.say('عايز اكلم موظف')).person('human_request'); }
+  // After «وقف» nothing here talks them into the offer again.
+  c = await Chat.atOffer(); await c.say('وقف'); assert.equal(c.state.stage, 'stopped', c.text); (await c.say('عايز اكلم موظف')).person('human_request'); assert.doesNotMatch(c.text, /ابعت 1/u);
+  // A subscriber, and somebody whose subscription ended.
+  for (const expiredAtMs of [null, START - 1000]) { c = await Chat.atOffer(); c.state.paid = { activationId: 'a', atMs: START, by: 'staff' }; c.state.expiredAtMs = expiredAtMs; c.state.expiryNoticeAtMs = expiredAtMs; if (!expiredAtMs) c.state.stage = 'active'; (await c.say('عايز اكلم موظف')).person('human_request'); }
+
+  // ── the written offer
+  const reminded = async (prepare: (s: FunnelState) => void = () => {}, shop: Shop = {}) => { const chat = await Chat.atOffer(shop); prepare(chat.state); await chat.remind(); assert.equal(chat.text, copy.OFFER_REMINDER); assert.equal(chat.last.replies.length, 1); assert.equal(chat.last.handoff, null); return chat; };
+  const legacyPayment = (s: FunnelState) => { s.payment = { awaitingReceipt: true, screenshotAsked: false }; s.offerQuestion = null; s.awaiting = null; };
+  const states: [string, (s: FunnelState) => void][] = [['the offer', () => {}], ['the old payment text, before menus were tracked', legacyPayment],
+    ['asked what holds them back', s => { s.awaiting = 'reason'; s.reasonAsked = true; }], ['no offer question ever tracked', s => { delete s.offerQuestion; s.awaiting = null; }],
+    ['consent never given', s => { s.stage = 'consent'; s.consent = null; s.profile = null; s.offerQuestion = null; }], ['collecting, reading failed', s => { s.stage = 'collecting'; s.profile = null; s.offerQuestion = null; }]];
+  for (const [name, prepare] of states) {
+    for (const [said, plan] of [['1', 'trial'], ['٢', 'month'], ['اسبوع', 'trial'], ['شهر كامل', 'month']] as const) { c = await reminded(prepare); await c.say(said); assert.equal(c.state.payment?.plan, plan, `${name}: ${said} → ${c.text}`); c.menuFor(plan); }
+    c = await reminded(prepare); await c.say('بكام'); assert.match(c.text, /250/u, name); await c.say('1'); c.menuFor('trial');
+    c = await reminded(prepare); await c.say('صباح النور'); assert.ok(c.last.replies.length, name); await c.say('2'); assert.equal(c.state.payment?.plan, 'month', `${name}: ${c.text}`);
+  }
+  // They had chosen the week and got an account: a picture is still the receipt, and «2» is the month on the same account, not the second method.
+  const chosen = async () => { const chat = await Chat.atOffer(); await chat.say('1'); await chat.say('1'); assert.equal(chat.state.payment?.method, 'vodafone_cash'); await chat.remind(); assert.equal(chat.text, copy.OFFER_REMINDER); return chat; };
+  c = await chosen(); (await c.say('', 'image')).person('payment');
+  c = await chosen(); await c.say('2'); assert.equal(c.state.payment?.plan, 'month'); assert.match(c.text, /900 جنيه/u);
+  // The menu was on their screen, unanswered: the newer question owns the digits.
+  c = await Chat.atOffer(); await c.say('1'); await c.remind(); (await c.say('2')).menuFor('month');
+  // Never to somebody who left, pays, erased, or is being asked something else.
+  for (const [name, prepare] of [['stopped', s => { s.stage = 'stopped'; s.stoppedAtMs = START; }], ['erased', s => { s.stage = 'erased'; }], ['staff hold it', s => { s.owner = 'human'; }],
+    ['subscriber', s => { s.paid = { activationId: 'a', atMs: START, by: 'staff' }; }], ['«امسح بياناتي» is open', s => { s.pendingControl = { kind: 'erasure', resumeStage: 'paywall', atMs: START } as never; }]] as [string, (s: FunnelState) => void][]) {
+    c = await Chat.atOffer(); prepare(c.state); const stage = c.state.stage; await c.remind(); assert.equal(c.last.replies.length, 0, name); assert.equal(c.state.stage, stage, name);
+  }
+  assert.ok(copy.isOfferQuestion(copy.OFFER_REMINDER)); assert.equal(copy.offerVersion(copy.OFFER_REMINDER), 'choice');
+  console.log('✓ Sanad stays with the customer; money, a crisis and subscribers wait for a person; the written offer opens the payment');
+}
+main().catch(error => { console.error(error); process.exit(1); });

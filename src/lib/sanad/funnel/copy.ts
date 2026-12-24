@@ -215,7 +215,7 @@ export function talentReferralAr(offer?: 'cv' | 'linkedin'): string {
 }
 export const pickFieldAr = (): string => `${PICK_FIELD}\n\nولو مش مناسبين، سجّل مجانًا في شبكة مواهب CVeeez:\n${TALENT_LINK}\nولو عايز CV احترافي من خبرتك، اكتب «CV».`;
 /** While no model answers (sales-answer.ts, 'down'). */
-export const ASK_A_PERSON = 'ولو سؤالك عن حاجة تانية، اكتب «عايز أكلم موظف» وزميلي يرد عليك.';
+export const ASK_A_PERSON = 'ولو سؤالك عن حاجة تانية، اكتب «عايز أكلم موظف» وهوصّل سؤالك للفريق.';
 /** Sanad comes back by itself (outage-retry.ts): nobody has to guess when to send «1» again. */
 export const CV_WAITING = 'وصلني اللي كتبته ✅ فيه ضغط على الخدمة دلوقتي، وأول ما أقراه هبعتلك النتيجة هنا. مش محتاج تبعته تاني 🙏';
 export const FREE_BUSY = 'فيه ضغط دلوقتي 🙏 ابعت 1 بعد شوية عشان أجرّب تاني.';
@@ -287,8 +287,10 @@ export const paywallUnclearAr = (offer: OfferTerms | null): string => offer
   ? `${WRITE_AGAIN}ولو حابب تبدأ ${startChoiceAr(offer)}` : PAYWALL_MENU;
 /** A free search that found nothing sells nothing. */
 export const SEARCH_ELSEWHERE = 'تحب أجرّب مدينة تانية أو مجال تاني؟ اكتبهم مع بعض، زي «مبيعات في القاهرة».';
+/** Owner's own words, approved 2026-12-24, for the customers who wanted to start and nobody answered. The prices are written in it: send it only while they hold. */
+export const OFFER_REMINDER = 'صباح الخير 🌷 معاك سند من CVeeez. لو لسه حابب نبدأ ندوّرلك على شغل، ابعت 1 لأسبوع تجربة بـ250 جنيه، أو 2 لشهر كامل بـ900 جنيه. ولو عندك أي سؤال اكتبه وهرد عليك.';
 /** Every message a bare «1», «صح» or «تمام» answers at the offer. */
-export const isOfferQuestion = (text: string): boolean => /(?:تحب|حابب) (?:تبدأ|تشترك)؟? ابعت|تختار 1 ولا 2؟|ابعت 1 أو 2 وهبعتلك/u.test(text);
+export const isOfferQuestion = (text: string): boolean => text === OFFER_REMINDER || /(?:تحب|حابب) (?:تبدأ|تشترك)؟? ابعت|تختار 1 ولا 2؟|ابعت 1 أو 2 وهبعتلك/u.test(text);
 /** «1» answers the two-choice offer only. The older pitch («ابعت «اشترك»») on their screen is no proof they saw the choice. */
 export const offerVersion = (text: string): 'choice' | 'word' => /(?:تختار 1 ولا 2؟|ابعت 1 )/u.test(text) ? 'choice' : 'word';
 /** «بكام» from somebody who never subscribed: the two offers and what they include, not every plan in the list. */
@@ -390,6 +392,20 @@ export const HANDOFF_CV_ON_SHIFT = 'هحوّلك لزميلي في فريق ال
 export const HANDOFF_CV_OFF_SHIFT = 'هحوّلك لفريق الـCV، وهيردّوا عليك أول ما يكونوا متاحين.';
 export const HANDOFF_SUB_ON_SHIFT = 'هحوّلك لزميلي يراجع معاك تفاصيل الاشتراك.';
 export const HANDOFF_SUB_OFF_SHIFT = 'فريق الاشتراكات هيردّ عليك أول ما يكون متاح.';
+/** Nobody takes the chat over: the owner is told and Sanad goes on, so no line here promises when somebody answers. */
+export const STAYS_REASONS: readonly HandoffReason[] = ['human_request', 'price', 'payment', 'unclassified', 'extraction_failed', 'preview_failed', 'edit_rounds', 'paywall_media', 'subscribe'];
+export function staysLineAr(reason: HandoffReason, again: boolean, trialPriceEgp: number | null): string {
+  switch (reason) {
+    case 'human_request': return again ? 'طلبك واصل للفريق 🙏 وأنا معاك هنا في أي سؤال.' : 'وصّلت للفريق إنك عايز تكلّم حد 🙏 أنا سند، مساعد آلي، ومكمّل معاك هنا لحد ما يردوا.';
+    case 'price': return trialPriceEgp === null ? 'سؤال السعر وصّلته للفريق 🙏 وأنا معاك هنا.'
+      : `متفهّم إن المبلغ مش مناسب دلوقتي 🙏 الترشيحات اللي وصلتك مجانية ومعاك، ووصّلت للفريق إنك محتاج سعر أقل.\nأقل حاجة نبدأ بيها أسبوع التجربة بـ${trialPriceEgp} جنيه. لو حبيت في أي وقت ابعت «اشترك».`;
+    case 'payment': return 'وصّلت مشكلة الدفع للفريق 🙏 ولو تحب طريقة دفع تانية، اكتبلي «طريقة تانية».';
+    case 'extraction_failed': case 'preview_failed': return 'حصلت مشكلة عندي وبلّغت الفريق بيها 🙏 ممكن نجرّب تاني.';
+    case 'paywall_media': return 'المرفق وصل، وبلّغت الفريق بيه 🙏 وأنا معاك هنا.';
+    case 'subscribe': return 'وصّلت للفريق إنك عايز تشترك 🙏 ونكمّل مع بعض هنا.';
+    default: return 'رسالتك وصّلتها للفريق 🙏 وأنا مكمّل معاك هنا.';
+  }
+}
 export const HANDOFF_GENERIC = 'هحوّلك لزميل من الفريق يساعدك 🙏';
 /** A file sent while staff held the chat whose bytes were not kept (owner 2-أ). */
 export const HELD_MEDIA_RESEND = 'معلش الملف اللي بعته وإنت مع الفريق موصلنيش، ابعته تاني لو سمحت 🙏';

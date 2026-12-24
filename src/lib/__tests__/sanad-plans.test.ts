@@ -126,7 +126,9 @@ assert.equal(offerTerms(withWeek, 'accounting'), null); assert.equal(offerTerms(
   assert.deepEqual(errorsOf([{ ...cash, labelAr: 'x'.repeat(40), textAr: '{amount}'.padEnd(600, 'x') }]), [], 'the limits themselves are allowed');
 
   const live = parsed.config;
-  assert.equal(paymentMethodsFor(live, null), null, 'no track: no price to put in the text');
+  // The field is not known yet: the accounts go out while a first customer pays the same in every field, and never to somebody with a returning price.
+  assert.equal(paymentMethodsFor(live, null)?.methods.length, live.paymentMethods.length); assert.equal(paymentMethodsFor(live, null, true), null);
+  assert.equal(paymentMethodsFor({ ...live, plans: [...live.plans, ...live.plans.map(p => ({ ...p, id: p.id + '_b', track: 'accounting' as const, priceEgp: (p.priceEgp ?? 0) + 1 }))] }, null), null, 'two prices: which field first');
   assert.equal(paymentMethodsFor(live, 'accounting'), null, 'no price for the track');
   assert.equal(paymentMethodsFor(withWeek, 'engineering'), null, 'no methods: the single text answers');
   assert.deepEqual(paymentMethodsFor(live, 'engineering'), { methods: [cash, card], priceAr: priceTextAr(withWeek, 'engineering') });

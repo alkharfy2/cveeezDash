@@ -6,7 +6,8 @@ import { getSanadRuntime, resolveSanadRuntime } from '@/lib/sanad/config';
 import { parseGatewaySessions } from '@/lib/sanad/gateway/config';
 import { runSanadGatewayWorker, runSanadDispatch } from '@/lib/gateway/sanad-bridge';
 import { sanadLog } from '@/lib/sanad/redact';
-import { routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
+import { remindUnconfirmedPayments, routeSanadHandoffs } from '@/lib/gateway/sanad-handoff';
+import { runOfferReminders } from '@/lib/sanad/gateway/offer-reminders';
 import { checkSanadSessions } from '@/lib/sanad/gateway/session-health';
 import { runSystemHandoffReturns } from '@/lib/sanad/gateway/auto-return';
 import { answerWaitingCustomers } from '@/lib/sanad/gateway/unanswered';
@@ -38,6 +39,7 @@ export async function GET(request: NextRequest) {
     // After the returns above, before the queue below: a chat that just came back is answered in this same tick.
     counts.waiting = await answerWaitingCustomers({ db: getAdminDb(), get blobStore() { return privateR2Store(); } },
       { nowMs: Date.now(), sessions, budgetMs: 8000 });
+    await runOfferReminders({ db: getAdminDb(), get blobStore() { return privateR2Store(); } }, { nowMs: Date.now(), sessions });
     const { groups, pending, recent } = await pendingGatewayConversations(getAdminDb(), sessions, started);
     counts.pending = pending; counts.recent = recent;
     counts.conversations = groups.size;
@@ -54,7 +56,7 @@ export async function GET(request: NextRequest) {
     const remainingMs = 50_000 - (Date.now() - started);
     if (remainingMs > 0) await runSanadDispatch({ budgetMs: Math.max(0, remainingMs - 5_000) });
     const routingBudget = 50_000 - (Date.now() - started);
-    if (routingBudget > 0) await routeSanadHandoffs({ budgetMs: routingBudget });
+    if (routingBudget > 0) { await routeSanadHandoffs({ budgetMs: routingBudget }); await remindUnconfirmedPayments(); }
     const extraMs = SEND_UNTIL_MS - (Date.now() - started);
     if (extraMs > 10_000) await runSanadDispatch({ budgetMs: extraMs });
     return NextResponse.json(counts);

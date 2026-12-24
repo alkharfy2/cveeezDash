@@ -21,6 +21,8 @@ export interface GatewayActionDeps extends FunnelTurnDeps {
 /** The ownership write is fenced on rollback so a later human decision always wins. */
 export async function performGatewayAction(deps: GatewayActionDeps, input: {
   conversationId: string; action: ModeratorAction; uid: string; role: string; atMs: number; automatic?: boolean; expectedSeq?: number;
+  /** Taken back without a word: the caller writes to the customer itself. */
+  quiet?: boolean;
 }) {
   const { db } = deps, env = deps.env ?? process.env;
   const ref = db.collection('gateway_conversations').doc(input.conversationId);
@@ -52,7 +54,7 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
   });
   let result, waitingQueued = false;
   // Owner 2-أ: a held customer message is answered on return only if the chat's last message is still theirs.
-  const customerWaiting = written.g.lastMessageDirection !== 'outbound';
+  const customerWaiting = !input.quiet && written.g.lastMessageDirection !== 'outbound';
   try {
     const convId = conversationIdFor('gateway', written.identity.chatKey, env);
     await ensureConversation(db, { convId, transport: 'gateway', numberHash: numberHashFor(written.identity.numberKey, env),
@@ -71,7 +73,7 @@ export async function performGatewayAction(deps: GatewayActionDeps, input: {
       input: input.action === 'return'
         ? { kind: 'returned_to_sanad', by: input.uid, atMs: input.atMs, customerWaiting,
           ...(waitingQueued ? { replayQueued: true } : {}),
-          ...(input.automatic ? { automatic: true, gatewaySeq: written.seq } : {}) }
+          ...(input.automatic || input.quiet ? { automatic: true, gatewaySeq: written.seq } : {}) }
         : { kind: 'transferred', by: input.uid, atMs: input.atMs, customerWaiting },
     });
     if (result.status !== 'ok') throw new GatewayActionError(`turn_${result.status}`, 500);

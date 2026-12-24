@@ -82,6 +82,10 @@ const REQUEST_RETURN_MS = 60 * 60_000;
 export const isStaffRequest = (s: GatewaySanadField | undefined): boolean => s?.reason === 'handoff' && REQUEST_REASONS.includes(s.detail ?? s.handoff?.reason ?? '');
 const untakenRequest = (s: GatewaySanadField, nowMs: number, waitingSinceMs: number | null | undefined): boolean => isStaffRequest(s) && s.autoReturnedAtMs == null
   && BEFORE_OFFER.includes(s.stage ?? '') && waitingSinceMs != null && waitingSinceMs > s.sinceMs && nowMs - s.sinceMs >= REQUEST_RETURN_MS;
+/** Owner 2026-12-24: nobody takes these chats over. The reasons that still wait for a person: money, a crisis, a CV order, and whatever staff already answered. */
+const LEFT_REASONS = ['human_request', 'price', 'subscribe', 'paywall_media'];
+const leftAlone = (s: GatewaySanadField, nowMs: number): boolean => s.reason === 'handoff' && LEFT_REASONS.includes(s.detail ?? s.handoff?.reason ?? '')
+  && [...BEFORE_OFFER, 'paywall'].includes(s.stage ?? '') && nowMs - s.sinceMs >= REQUEST_RETURN_MS;
 const BEFORE_OFFER = ['new', 'routing', 'job_search', 'consent', 'awaiting_cv', 'collecting', 'card', 'editing'];
 function returnAfterMs(s: GatewaySanadField, uncapped: boolean): number {
   if (!uncapped) return SYSTEM_RETURN_MS;
@@ -93,7 +97,7 @@ function returnAfterMs(s: GatewaySanadField, uncapped: boolean): number {
 export function systemReturnDue(s: GatewaySanadField | undefined, nowMs: number, uncapped = false, waitingSinceMs?: number | null): boolean {
   return !!s && s.owner === 'human' && s.protected
     && ((s.handoffOrigin ?? handoffOrigin(s.reason, s.detail ?? s.handoff?.reason)) === 'system' && nowMs - s.sinceMs >= returnAfterMs(s, uncapped)
-      || uncapped && untakenRequest(s, nowMs, waitingSinceMs)) && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
+      || uncapped && (untakenRequest(s, nowMs, waitingSinceMs) || leftAlone(s, nowMs))) && (s.lastStaffMessageAtMs ?? -1) < s.sinceMs
     && !s.stopped && s.stopRequestedAtMs == null && s.stopInboundAtMs == null
     && !gatewayErasureActive(s);
 }
