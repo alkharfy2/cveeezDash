@@ -9,6 +9,7 @@ export default function SanadPrivacyPage() {
   const email = contactEmail();
   return (
     <PublicShell>
+      <p dir="rtl" lang="ar"><a className="font-semibold underline" href="#ar">اقرا سياسة الخصوصية بالعربي</a></p>
       <Section dir="ltr" title="Privacy policy">
         <p className="text-sm text-muted-foreground">Last updated {UPDATED}. Sanad is operated by CVeeez, Egypt.</p>
         <h3 className="font-semibold">What we collect</h3>
@@ -57,7 +58,7 @@ export default function SanadPrivacyPage() {
         <h3 className="font-semibold">Contact</h3>
         <p>{email ? <>Email <a className="underline" href={`mailto:${email}`}>{email}</a>, or message Sanad on WhatsApp.</> : <>Message Sanad on WhatsApp.</>}</p>
       </Section>
-      <Section dir="rtl" title="سياسة الخصوصية (ملخص)">
+      <Section id="ar" dir="rtl" title="سياسة الخصوصية (ملخص)">
         <ul className="list-disc space-y-1 pr-5">
           <li>بنجمع محادثتك والـ CV والملفات اللي بتبعتها والوظايف وطلبات التقديم ونتايجها. لو ربطت Gmail بنحفظ عنوان حساب Google، وبصمات تجزئة بمفتاح سري للعنوان ولمعرّف حساب Google (المعرّف نفسه مش بيتخزن)، ورمز تجديد OAuth متشفّر، والصلاحيات وحالة الربط وإصداره وأوقات الربط والتحديث والانتهاء وأسباب تشغيلية وعلامات إعادة الربط وصحة الاتصال.</li>
           <li>رمز التجديد بيُستخدم مع Google للحصول على رموز وصول مؤقتة لإرسال طلبات التقديم اللي وافقت عليها على واتساب، أو التقديم التلقائي بعد ما تشغّله بنفسك. المحتوى وعنوان المُرسل بيروحوا بس لعنوان صاحب العمل المنشور لاستلام الطلبات. في تجربة مراجع Google، العينة الصناعية بتروح لنفس الحساب المربوط فقط، ومن غير اختيار مستلم. الرمز مش بيتبعت لصاحب العمل. الإيميل بيظهرلك الحساب المربوط، وبصمة المعرّف بتميّز التصاريح وبتمنع إلغاء تصريح حساب لسه مستخدم في ربط تاني.</li>
