@@ -566,7 +566,7 @@ async function routesAuthenticateFirst() {
     '@/lib/gateway/sanad-conversation-access', '@/lib/gateway/sanad-sale', '@/lib/gateway/sanad-plan-deps',
     '@/lib/sanad/gateway/identity', '@/lib/sanad/funnel/ids', '@/lib/sanad/plans/config',
     '@/lib/sanad/plans/activate', '@/lib/sanad/plans/payment', '@/lib/sanad/plans/presentation', '@/lib/sanad/plans/store', '@/lib/sanad/plans/returning',
-    '@/lib/sanad/dogfood', '@/lib/gateway/handoff-media', '@/lib/sanad/tracks']) mocks[id] = {};
+    '@/lib/sanad/dogfood', '@/lib/gateway/handoff-media', '@/lib/sanad/tracks', '@/lib/sanad/funnel/guided-state']) mocks[id] = {};
   const handoff = loadMockRoute('files/handoff', mocks);
   for (const method of ['GET', 'POST'] as const) {
     const response = await handoff[method](new NextRequest('http://localhost/api/sanad/files/handoff', { method }));
@@ -659,6 +659,7 @@ async function boundedSimulatorReads() {
       SANAD_HANDOFFS_COLLECTION: 'sanad_handoffs', SANAD_FUNNEL_EVENTS_COLLECTION: 'sanad_funnel_events' },
     '@/lib/sanad/plans/config': { readSanadPlans: async () => ({}) },
     '@/lib/sanad/plans/presentation': { activePlans: () => [], subscriptionSummary: () => null },
+    '@/lib/sanad/funnel/guided-state': { customerTrack: () => null },
     '@/lib/sanad/funnel/preview-claim': { SANAD_PREVIEWS_COLLECTION: 'previews' },
   });
   const response = await route.GET(new NextRequest('http://localhost/api/sanad/sim?label=test'));
