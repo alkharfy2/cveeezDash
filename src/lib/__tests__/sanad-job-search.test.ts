@@ -136,7 +136,7 @@ assert.equal(track('اشتغلت كذا حاجة غير المحاماه سكر�
 for (const [text, want] of [['محلات ملابس', 'sales'], ['بعرف ابيع كويس', 'sales'], ['شغل محل في الجيزة', 'sales']] as const) assert.equal(track(text), want, text);
 for (const [text, role] of [['أنا لحام كهرباء', 'trd_welder'], ['نجار مسلح', 'trd_carpenter'], ['فني كهرباء', 'trd_electrician']] as const) assert.equal(searchChoices(text).field?.roleId, role, text);
 assert.equal(track('مهندس كهرباء'), 'engineering');
-for (const text of ['في ملابس الجاهزه', 'فني او مهني او تركيبات', 'كنت بشتغل مشرفه في مدارس انترناشيونال']) assert.ok(outsideCurrentFields(text), text);
+for (const text of ['فني او مهني او تركيبات', 'كنت بشتغل مشرفه في مدارس انترناشيونال']) assert.ok(outsideCurrentFields(text), text);
 for (const [text, role] of [['شيف جزار اسماك', 'hsp_chef'], ['يدور علي شغل بوفيه', 'srv_office_boy'], ['مشرف قسم مخبوزات في القاهره', 'hsp_chef'], ['انا اشراف هوس في مستشفي خاص', 'hsp_housekeeping'], ['فني صيانه تكييفات', 'trd_hvac'],
   ['مجال النجاره من المكن', 'trd_carpenter'], ['بدور على شغل بالسيارة', 'drv_driver']] as const) { assert.ok(!outsideCurrentFields(text), text); assert.equal(searchChoices(text).field?.roleId, role, text); }
 for (const text of ['ممكن خدمه عملاء بس عربي فقط', 'كول سنتر عربي', 'انا مش بفهم انجليزي عايزه حاجه بالعربي', 'خدمة عملاء عربي من البيت']) assert.ok(arabicOnly(text), text);
@@ -152,7 +152,7 @@ assert.deepEqual(menuLines.slice(0, 9).map((_, i) => menuPick(String(i + 1))?.fi
 // #146: the last line has no numbers; each name on it, alone or with a city, opens its field.
 assert.equal(menuLines.length, 10); assert.ok(menuLines[9].startsWith('أو اكتب: '));
 const named = menuLines[9].replace('أو اكتب: ', '').split('، ');
-assert.deepEqual(named.map(name => searchChoices(name).field?.track), ['security', 'driving', 'hospitality', 'services', 'trades']);
+assert.deepEqual(named.map(name => searchChoices(name).field?.track), ['security', 'driving', 'hospitality', 'services', 'trades', 'trades']);
 for (const name of named) for (const said of [`${name} الجيزة`, `عايز ${name} في القاهرة`]) { const got = searchChoices(said); assert.equal(got.field?.track, searchChoices(name).field?.track, said); assert.ok(got.place, said); }
 for (const [text, n, alone] of [['3', 3, true], ['٣', 3, true], ['3️⃣', 3, true], ['رقم 3', 3, true], ['3 الجيزة', 3, false], ['3-الجيزه', 3, false], ['2 و 3', 2, true], ['4 من البيت', 4, false]] as const) {
   const pick = menuPick(text); assert.equal(pick?.n, n, text); assert.equal(pick?.alone, alone, text);

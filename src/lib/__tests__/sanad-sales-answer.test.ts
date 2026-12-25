@@ -25,6 +25,16 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   assert.deepEqual(await ask({ kind: 'answer', textAr: '' }), { kind: 'rejected', text: '', reason: 'form', by: 'fake' });
   assert.deepEqual(await ask({ kind: 'other', textAr: good }), { kind: 'rejected', text: '', reason: 'invalid_output' });
   assert.deepEqual(await ask({ kind: 'answer', textAr: 'ممكن تبدأ بـ199 جنيه بس.' }), { kind: 'rejected', text: '', reason: 'number', by: 'fake' });
+  // «x» in place of an answer (Claude, 1 to 3 of 46 questions): asked again, of the other model when there is one. A wording the guard refuses is not.
+  {
+    const named = (id: string, replies: unknown[], calls: string[]): SanadLlmProvider => ({ ...provider(null), id, async structured() { calls.push(id); return { json: replies.length > 1 ? replies.shift() : replies[0] }; } });
+    const again = async (...models: [string, unknown[]][]) => { const calls: string[] = []; const got = await answerCustomer({ providers: models.map(([id, replies]) => named(id, replies, calls)), env: {} }, input, { dataClass: 'customer' }); return [calls.join(), got.kind, got.by]; };
+    const empty = { kind: 'answer', textAr: 'x', invite: true }, full = { kind: 'answer', textAr: good };
+    assert.deepEqual(await again(['one', [empty]], ['two', [full]]), ['one,two', 'answer', 'two']);
+    assert.deepEqual(await again(['one', [empty, full]]), ['one,one', 'answer', 'one']);
+    assert.deepEqual(await again(['one', [empty]], ['two', [empty]]), ['one,two', 'rejected', 'two']);
+    assert.deepEqual(await again(['one', [{ kind: 'answer', textAr: 'ممكن تبدأ بـ199 جنيه بس.' }]], ['two', [full]]), ['one', 'rejected', 'one']);
+  }
   const talk: SanadStructuredRequest<unknown>[] = [];
   await answerCustomer({ providers: [provider({ kind: 'answer', textAr: good }, talk)], env: {} }, { ...input, history: [{ q: 'ليه\nبفلوس', a: 'عشان البحث.' }] }, { dataClass: 'customer' });
   assert.ok(talk[0].user.includes('HISTORY:\n- customer: ليه بفلوس\n- you: عشان البحث.'), 'the model sees what was already said'); assert.ok(seen[0].user.includes('HISTORY:\n- (none)'));

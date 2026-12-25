@@ -11,7 +11,7 @@ import { outsideCurrentFields, searchChoices } from './job-search';
 import { containsContact } from './scrub';
 
 export const SALES_ANSWER_PROMPT_VERSION = 'sales-answer-v4';
-const MAX_ANSWER_CHARS = 480;
+const MAX_ANSWER_CHARS = 480, MIN_ANSWER_CHARS = 8;
 
 /** noted = thanks, «تمام» or a detail about themselves; staff = only a person can settle it; discount/refund = the team's decisions, worded by the code;
  * down = no provider answered at all; rejected = the model answered and the guard dropped it (neither is the model's own choice). */
@@ -286,7 +286,7 @@ export function reviewAnswer(textAr: string, input: Pick<SalesQuestion, 'facts' 
   // «حقك طبعًا» opens every second answer, whatever was asked; it means something only to somebody who fears a fraud.
   const opened = AFRAID.test(fold(input.question)) ? textAr : textAr.replace(OPENER, '');
   const text = opened.replace(/تدوير/gu, 'بحث').replace(/([بهنأاي]\S?دوّ?ر)(ك|كم)(?!\p{L})/gu, '$1ل$2').replace(/[*_#`]/gu, '').replace(BARE_PREFIX, (_, prefix: string) => prefix && prefix + 'ـ').replace(/[ \t]+/gu, ' ').replace(/\n{2,}/gu, '\n').trim();
-  if (text.length < 8 || text.length > MAX_ANSWER_CHARS || (text.match(ARABIC)?.length ?? 0) < text.length * 0.4 || GLUED.test(text) || (text.match(INTERNAL) ?? []).some(name => !input.jobs.some(job => job.includes(name)))) return rejected('form');
+  if (text.length < MIN_ANSWER_CHARS || text.length > MAX_ANSWER_CHARS || (text.match(ARABIC)?.length ?? 0) < text.length * 0.4 || GLUED.test(text) || (text.match(INTERNAL) ?? []).some(name => !input.jobs.some(job => job.includes(name)))) return rejected('form');
   const checked = text.replace(OWN_SITE, 'موقعنا');
   if (containsContact(checked)) return rejected('contact');
   const personal = PERSONAL.test(fold(text));
@@ -336,13 +336,19 @@ export async function answerCustomer(deps: { providers: readonly SanadLlmProvide
   const step = input.step === 'offer' ? 'They have seen their free suggestions and the subscription offer, with its prices.'
     : input.step === 'describe_work' ? 'They agreed to the free check and were asked to describe their work or send a CV. Nothing was sold yet.'
     : 'They are checking the card with their details before the free suggestions. Nothing was sold yet.';
-  const result = await callStructured(deps.providers, {
+  const ask = (providers: readonly SanadLlmProvider[]) => callStructured(providers, {
     label: 'sanad.sales-answer', system: SALES_ANSWER_SYSTEM, schema: rawSchema, jsonSchema, maxTokens: 900, dataClass: opts.dataClass, splitKey: opts.splitKey,
     thinkingBudget: 128,
     user: [`STEP: ${step}`, section('FACTS', input.facts), section('CUSTOMER', input.customer), section('JOBS', input.jobs),
       section('HISTORY', input.history.flatMap(({ q, a }) => [`customer: ${q}`, `you: ${a}`].map(line => line.replace(/\s+/gu, ' ')))),
       `<<<MESSAGE>>>\n${input.question.slice(0, 600)}\n<<<END>>>`].join('\n\n'),
   }, deps.env);
+  let result = await ask(deps.providers);
+  // Claude Haiku sometimes fills the text with «x»: that is no answer, so the other model is asked, or the same one again when it is alone.
+  if (result.value?.kind === 'answer' && (result.value.textAr ?? '').trim().length < MIN_ANSWER_CHARS) {
+    const by = result.attempts.at(-1)?.provider, others = deps.providers.filter(p => p.id !== by), second = await ask(others.length ? others : deps.providers);
+    if (second.value) result = second;
+  }
   if (!result.value) return ['unavailable', 'budget_exhausted', 'no_provider'].includes(result.error ?? '') ? { kind: 'down', text: '' } : { kind: 'rejected', text: '', reason: 'invalid_output' };
   const { kind, textAr, invite } = result.value, by = result.attempts.at(-1)?.provider;
   if (kind !== 'answer') return { kind, text: '', by };

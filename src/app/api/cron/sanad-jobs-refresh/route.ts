@@ -15,7 +15,8 @@ export const maxDuration = 300;
  *
  * `?wave=workers` (#146): the worker fields' searches, `?wave=areas` (#159): any job, town by town, `?wave=telegram` (#159): the public
  * channels, on Fridays and Saturdays too, `?wave=indeed` (#162): Indeed's newest, every day, once the server holds SANAD_INDEED_API_KEY,
- * `?wave=bulletin` (#160): one issue of the labour ministry's bulletin, by hand only. Without a wave: the first fields' searches.
+ * `?wave=bulletin` (#163): the labour ministry's bulletin, every day: reads an issue that is new or was last read a week ago. Without a wave: the
+ * first fields' searches.
  *
  * SANAD_JSEARCH_MONTHLY_CAP (default 200 per key) caps each key and scales the total ledger cap.
  * Every key's remaining provider quota is checked; exhausted/rejected keys rotate automatically.

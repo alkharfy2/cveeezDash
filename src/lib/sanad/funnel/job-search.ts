@@ -68,7 +68,7 @@ const otherOccupations = phraseMatcher([
   'doctor', 'dentist', 'pharmacist', 'nurse', 'lawyer', 'teacher', 'driver', 'chef', 'waiter', 'security guard', 'cashier',
 ]);
 // Dec 23, 1,850 real messages: named, and answered with the same menu. Read only where no degree is named: «خريجة زراعة» tells what they studied.
-const moreOccupations = phraseMatcher(['صيانة', 'جودة', 'مراقبة الجودة', 'ملابس', 'محل ملابس', 'مصنع ملابس', 'مجال الملابس', 'مطاعم وكافيهات', 'كبابجي', 'مشويات', 'اخصائي اجتماعي', 'اخصائية اجتماعية', 'اخصائي نفسي', 'علم نفس', 'زراعة', 'زراعه', 'مستشفي', 'مستشفيات', 'عيادة', 'عيادات', 'بريستا', 'تعقيم', 'خياطه', 'ترزى', 'تشطيب', 'تشطيبات', 'بترول', 'البترول', 'اغسل صحون', 'غسيل صحون']);
+const moreOccupations = phraseMatcher(['صيانة', 'جودة', 'مراقبة الجودة', 'محل ملابس', 'مصنع ملابس', 'مطاعم وكافيهات', 'كبابجي', 'مشويات', 'اخصائي اجتماعي', 'اخصائية اجتماعية', 'اخصائي نفسي', 'علم نفس', 'زراعة', 'زراعه', 'مستشفي', 'مستشفيات', 'عيادة', 'عيادات', 'بريستا', 'تعقيم', 'خياطه', 'ترزى', 'تشطيب', 'تشطيبات', 'بترول', 'البترول', 'اغسل صحون', 'غسيل صحون']);
 /** A craft named with an engineering word («لحام كهرباء») is still a craft; «مهندس كهرباء» is not. */
 const craft = phraseMatcher(['ميكانيكا سيارات', 'ميكانيكا السيارات', 'صيانة سيارات', 'صيانة السيارات', 'كهرباء سيارات', 'لحام', 'نجار', 'سباك', 'حداد', 'نقاش', 'مبلط', 'صنايعي', 'فني', 'كهربائي', 'ميكانيكي']);
 /** Care, health, teaching and law: a served word next to one of these («مشرفة باص مدرسة», «ممرضة في الأمن») does not make it a served field. */
@@ -92,7 +92,7 @@ function wishOf(text: string): { plain: string; work: string; wish: string; bare
 const WORKER_PLAIN = /^(?:(?:انا|شغل|عايز شغل|عايزه شغل|عاوز شغل|بدور علي شغل) )?عامل(?:ه)?(?: (?:في|ف) .+)?$/u;
 const DEVICE_REPAIR = /(?:^| )(?:موبايل|موبايلات|لابتوب|لاب|كمبيوتر|هارد|هاردات|اسنان|طبيه)(?: |$)/u;
 /** Crafts with no vacancies to search: «فني جبس بورد» is told so, not offered factory work. */
-const OTHER_CRAFT = /(?:^| )(?:و|او|ال)*(?:موبايل|موبايلات|لابتوب|لاب|كمبيوتر|هارد|هاردات|اسنان|طبيه|نقاش\S*|دهان\S*|جبس|جبسوم|محار\S*|مبيض|سيراميك|مبلط|سنجر|خياط\S*|ترزي|تركيبات|تحاليل|اشعه|معمل|مختبر|تخدير|عمليات)(?: |$)/u;
+const OTHER_CRAFT = /(?:^| )(?:و|او|ال)*(?:موبايل|موبايلات|لابتوب|لاب|كمبيوتر|هارد|هاردات|اسنان|طبيه|نقاش\S*|دهان\S*|جبس|جبسوم|محار\S*|مبيض|سيراميك|مبلط|تركيبات|تحاليل|اشعه|معمل|مختبر|تخدير|عمليات)(?: |$)/u;
 const OTHER_SECURITY = /(?:^| )(?:و|ال)*(?:سلامه|صناعي|معلومات|سيبراني|غذائي)(?: |$)/u;
 type Said = ReturnType<typeof wishOf>;
 const says = (phrases: string[], unless?: RegExp) => { const match = phraseMatcher(phrases); return ({ wish, bare }: Said) => !unless?.test(wish) && (match(wish) || match(bare)); };
@@ -117,6 +117,8 @@ const workerFields: [Field, (said: Said) => boolean][] = [
   [{ track: 'trades', roleId: 'trd_electrician' }, says(['كهرباء', 'كهربا', 'كهربائي', 'كهربائى'])],
   [{ track: 'trades', roleId: 'trd_mechanic' }, says(['ميكانيك', 'ميكانيكا', 'ميكانيكي', 'الميكانيكية', 'صيانة'], DEVICE_REPAIR)],
   [{ track: 'trades', roleId: 'trd_quality' }, says(['جودة', 'مراقب فحص', 'مراقبة فحص', 'فحص نهائي', 'مجالي فحص'])],
+  // #164. A garment factory by name counts; «ملابس» alone is a shop as often as a factory, so it is asked about.
+  [{ track: 'trades', roleId: 'trd_sewing' }, says(['خياطة', 'خياط', 'ترزي', 'ترزى', 'سنجر', 'حياكة', 'مكن اوفر', 'مكنة اوفر', 'اوفرلوك', 'مكواة', 'مكوجي', 'ملابس جاهزة', 'ملابس الجاهزة', 'مصنع ملابس', 'مصانع ملابس', 'مصانع الملابس', 'تصنيع ملابس', 'تصنيع الملابس'])],
   [{ track: 'trades', roleId: 'trd_production' }, says(['انتاج', 'مشرف تشغيل', 'مصنع', 'مصانع', 'عمال', 'تعبئة', 'تعبة وتغليف', 'تعبة وتغاليف', 'تغليف'])],
   [{ track: 'trades', roleId: null }, says(['فني', 'فنيين', 'صنايعي', 'صنيعي'], OTHER_CRAFT)],
 ];
