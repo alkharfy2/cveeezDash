@@ -510,6 +510,57 @@ async function main() {
         if (humanOwned || routingOff) assert.equal((await outbox(n)).length, before);
       } finally { await google.close(); }
     });
+    await scenario('the style of the chat is drawn where a customer really comes in: the saved first message (#171)', async () => {
+      const share = (value: number) => db.doc('sanad_config/chat').set({ share: value });
+      const style = async (n: number) => (await conversation(n).get()).data()!.state.style;
+      await sessionRef.set({ mode: 'transfer_only' });
+      await inbound(8001, 'السلام عليكم'); await run(8001);
+      assert.equal(await style(8001), undefined, 'no switch: nobody is in the comparison');
+      await share(1);
+      await inbound(8002, 'السلام عليكم');
+      assert.equal(await style(8002), 'guided', 'the gateway opens the conversation before the worker does');
+      await run(8002);
+      assert.match((await outbox(8002)).at(-1)!.text, /اكتبلي 3 حاجات في رسالة واحدة/);
+      const { DEFAULT_SANAD_PLANS } = await import('../sanad/plans/types');
+      await db.doc('sanad_config/plans').set({ ...DEFAULT_SANAD_PLANS, plans: [
+        { id: 'sanad_accounting_trial', track: 'accounting', labelAr: 'تجربة', priceEgp: 250, durationDays: 7, returning: false, active: true, trial: { jobs: 7, maxExtensions: 1 } },
+        { id: 'sanad_accounting_month', track: 'accounting', labelAr: 'شهر', priceEgp: 900, durationDays: 30, returning: false, active: true }],
+      paymentMethods: [{ id: 'vodafone_cash', labelAr: 'فودافون كاش', textAr: 'حوّل {amount} على 01000000001' }] });
+      // The whole way to the consent, through the saved messages, the worker and the delivery: not the engine alone.
+      for (let i = 0; i < 3; i++) {
+        await db.doc(`sanad_vacancies/guided_${i}`).set({ title: 'محاسب تكاليف', roleId: 'acc_cost', governorate: 'cairo', metro: 'greater_cairo', seniority: 'junior_1_3',
+          earliestMs: NOW - (i + 1) * 3_600_000, lastSeenMs: NOW, eligible: true, eligibleEmail: true, eligibleKit: false, ambiguousIdentity: false, employerId: `guided_${i}`,
+          employerNameKeys: [`guided company ${i}`], skills: ['excel'], nonEgypt: false, placeConflict: false, members: { [`guided_${i}`]: { disposition: 'email_auto' } },
+          requirements: { version: 'req-v1', source: 'code', gender: null, militaryRequired: false, nationalities: null, minYears: 1, maxYears: 5, certificates: [],
+            preferredCertificates: [], residency: null, other: [], conflicts: [] } });
+        await db.doc(`sanad_postings/guided_${i}`).set({ channel: 'email', disposition: 'email_auto', applyUrl: null, applyEmail: `hr${i}@synthetic.test`,
+          employerName: `شركة تجريبية ${i}`, confidential: false, description: 'مطلوب محاسب تكاليف' });
+      }
+      const deliver = async (n: number) => {
+        const sentAtMs = ++clock;
+        await dispatchSanadOutbox({ db, env, now: () => sentAtMs, sleep: async () => {}, runtimeFresh: async () => deps.runtime, claimSlot: async () => { throw new Error('dry'); },
+          recordSuccess: async () => {}, recordFailure: async () => {}, mirror: async () => {}, send: async () => { throw new Error('dry'); } }, { gatewayConversationId: id(n) });
+      };
+      const says = async (n: number, text: string) => { await deliver(n); await inbound(n, text); await run(n); return (await outbox(n)).at(-1)!.text; };
+      assert.match(await says(8002, 'محاسب تكاليف، خبرة 3 سنين، القاهرة'), /لو صح، اكتب.? 1/);
+      assert.match(await says(8002, '1'), /الوظيفة الأولى : 1️⃣ محاسب تكاليف/);
+      assert.match(await says(8002, '1'), /«نبدأ»/);
+      assert.match(await says(8002, 'نبدأ'), /الطريقة الأولى : 1️⃣/);
+      const state = async () => (await conversation(8002).get()).data()!.state;
+      assert.equal((await state()).consent, null);
+      assert.match(await says(8002, '1'), /السؤال الأول: اسمك/);
+      assert.ok((await state()).consent, 'the number answers the notice that was delivered');
+      const events = (await db.collection('sanad_funnel_events').where('convId', '==', conversation(8002).id).get()).docs.map(d => d.data());
+      assert.ok(events.length && events.every(event => event.chat === 'guided'), 'the comparison counts them');
+      await inbound(8001, 'محاسب'); await run(8001);
+      assert.equal(await style(8001), undefined, 'a chat that is open keeps its style');
+      await share(0);
+      await inbound(8003, 'السلام عليكم'); await run(8003);
+      assert.equal(await style(8003), 'classic');
+      assert.equal((await outbox(8003)).at(-1)!.text, copy.ROUTING_QUESTION);
+      for (const doc of ['chat', 'plans']) await db.doc(`sanad_config/${doc}`).delete();
+      for (let i = 0; i < 3; i++) { await db.doc(`sanad_vacancies/guided_${i}`).delete(); await db.doc(`sanad_postings/guided_${i}`).delete(); }
+    });
     await scenario('pending selection reaches old eligible work past 100 ineligible/recent rows', async () => {
       const { pendingGatewayConversations } = await import('../sanad/gateway/pending');
       await sessionRef.set({ mode: 'transfer_only' });
