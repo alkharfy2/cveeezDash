@@ -2,7 +2,7 @@ import { autopilotSupplyAvailable } from '../daily/autopilot-supply';
 import { erasureActive } from './erasure';
 import { gatewayErasureActive } from '../gateway/ownership';
 import { createHash } from 'node:crypto';
-import { FieldValue, Timestamp, type Firestore, type DocumentReference, type Query } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type Firestore, type DocumentReference, type Query, type Transaction } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId } from '../../gateway/normalize';
 import { questionDispatchPatch, resentQuestion, noticeCovers } from './question-dispatch';
 import { initialFunnelState } from './engine';
@@ -93,12 +93,16 @@ export function chatStyle(convId: string, share: unknown): FunnelState['style'] 
   if (typeof share !== 'number' || !(share >= 0 && share <= 1)) return undefined;
   return createHash('sha256').update(`chat-style:${convId}`).digest().readUInt32BE(0) / 2 ** 32 < share ? 'guided' : 'classic';
 }
+/** Every path that opens a customer's conversation draws here, or that customer has no style: the first message opens it at the gateway, before the funnel. */
+export async function drawChatStyle(db: Firestore, tx: Transaction, convId: string): Promise<FunnelState['style']> {
+  return chatStyle(convId, (await tx.get(db.doc(SANAD_CHAT_CONFIG_DOC))).data()?.share);
+}
 export async function ensureConversation(db: Firestore, input: Parameters<typeof initialConversation>[0]): Promise<Conversation> {
   const ref = conversationRef(db, input.convId);
   return db.runTransaction(async tx => {
     const snap = await tx.get(ref);
     if (snap.exists) return storedConversation(snap.data())!;
-    const style = input.style ?? (input.transport === 'gateway' ? chatStyle(input.convId, (await tx.get(db.doc(SANAD_CHAT_CONFIG_DOC))).data()?.share) : undefined);
+    const style = input.style ?? (input.transport === 'gateway' ? await drawChatStyle(db, tx, input.convId) : undefined);
     const doc = initialConversation({ ...input, style });
     tx.create(ref, doc); return doc;
   });

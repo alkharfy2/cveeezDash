@@ -1,5 +1,5 @@
 import type { DocumentData, Firestore, Transaction } from 'firebase-admin/firestore';
-import { initialConversation } from '../sanad/funnel/store';
+import { drawChatStyle, initialConversation } from '../sanad/funnel/store';
 import { gatewayIdentity } from '../sanad/gateway/identity';
 import { conversationIdFor, numberHashFor, SanadIdKeyMissing } from '../sanad/funnel/ids';
 
@@ -19,7 +19,7 @@ export async function recordProtectedInbound(db: Firestore, tx: Transaction, con
     // A human takeover or a disabled worker can precede the first funnel turn.
     const identity = gatewayIdentity(conversationId, gateway);
     const doc = initialConversation({ convId, transport: 'gateway', numberHash: numberHashFor(identity.numberKey),
-      nowMs, gateway: { conversationId, session } });
+      nowMs, gateway: { conversationId, session }, style: await drawChatStyle(db, tx, convId) });
     doc.state.lastGenuineInboundMs = atMs;
     tx.create(ref, { ...doc, ...pending });
     return doc.subjectId;
