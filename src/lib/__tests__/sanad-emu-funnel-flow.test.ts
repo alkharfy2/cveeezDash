@@ -205,7 +205,7 @@ async function main() {
     assert.equal(provider.calls.length, calls);
     const listings = suggestions.replies.map(r => r.kind === 'text' ? r.text : r.caption).join('\n');
     assert.equal(listings.match(/محاسب تكاليف/g)?.length, 3);
-    assert.ok(listings.includes('القاهرة') && !listings.includes('https') && !listings.includes('@'));
+    assert.ok(listings.includes('القاهرة') && !listings.replaceAll(copy.PRIVACY_URL, '').includes('https') && !listings.includes('@'));
     // The consent question is already on the screen under the list: its two choices again, not the whole notice.
     { const again = await send('second', 'كمل'); assert.equal(again.state.stage, 'job_search'); assert.equal(again.replies.map(r => r.kind === 'text' ? r.text : r.caption).join('\n'), copy.CONSENT_REASK); }
     await send('second', 'موافق', {}, false);

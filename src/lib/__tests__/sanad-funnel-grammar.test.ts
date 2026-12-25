@@ -6,7 +6,7 @@ import { masterAddGuideAr } from '../sanad/funnel/copy';
 import { leaveMasterEditing, stripExperienceReorder, subscriptionStatusQuestion, menuLabelChoice } from '../sanad/funnel/grammar';
 import { parseApplyConsent } from '../sanad/funnel/onboarding';
 import { suggestionReply, masterReply, autopilotCancel, autopilotReply, autopilotStart, autopilotStop, bounceReport, digestSelection, gmailDisconnectRequest, kitSubmission, outcomeReport, nextStepsRequest, paymentClaim, jobsWhenQuestion } from '../sanad/funnel/grammar';
-import { freeServiceQuestion } from '../sanad/funnel/grammar';
+import { freeServiceQuestion, refusesSharing } from '../sanad/funnel/grammar';
 import { comesBack, confirmsControl, translationRequest, analysisQuestion, asksHiringGuarantee, claimsPaid, claimedAmount, dataQuestion, namesFile, namesReceipt, nobodyAnswered, noReceipt, refusesAnalysis } from '../sanad/funnel/grammar';
 for (const q of ['ترجم بالعربي', 'ترجم اللي بالانجليزي', 'مش بالانجليزي ياريت عربي']) assert.equal(translationRequest(q), true, q);
 for (const q of ['عايز CV عربي', 'كمل', 'محاسب من الجيزة', 'ترجم السيرة بالعربي', 'ترجم الcv', 'مدرس عربي']) assert.equal(translationRequest(q), false, q);
@@ -471,5 +471,13 @@ main().catch(err => { console.error(err); process.exitCode = 1; });
   ];
   for (const [read, yes, no] of table) { for (const t of yes) assert(read(t), 'should read: ' + t); for (const t of no) assert(!read(t), 'should not read: ' + t); }
   console.log('✓ Dec-21 understanding: yes-words, done, schedule, courtesy, trust and email-typo grammar');
+}
+{
+  for (const t of ['ماتبعتوش ملفي لشركات', 'متبعتوش بياناتي لحد', 'موافق بس ماتبعتوش رقمي لشركات', 'مش عايز بياناتي تروح لشركات', 'مش عاوزة رقمي يوصل لشركات', 'بلاش تشاركوا بياناتي مع شركات',
+    'موافق من غير ما تبعتوا رقمي لشركات', 'مش موافق تشاركوا معلوماتي مع طرف تالت', 'متشاركوش الـCV مع أي شركة', 'مش عايز ملفي يظهر على الموقع', 'ماتدوش رقمي لحد']) assert(refusesSharing(t), 'refuses the sharing: ' + t);
+  for (const t of ['مش عايز شركات تأمين', 'محدش من الشركات بعتلي', 'ابعتوا ملفي لشركات', 'عايز شركات محترمة', 'هو ملفي بيروح لشركات؟', 'مش عايز حد يحلل بياناتي', 'امسح بياناتي', 'وقف', 'موافق',
+    'كنت شغال في شركة ومش عايز ارجع لها', 'ابعتلي رقم الشركة', 'مدخل بيانات في شركة', 'بعت الـCV لشركات كتير ومحدش رد', 'مش عارف ابعت ملف الـCV', 'الشركة مبعتتش رد على الـCV'])
+    assert(!refusesSharing(t), 'is not about our sharing: ' + t);
+  console.log('✓ #166: a no to the sharing only');
 }
 })().catch(err => { console.error(err); process.exitCode = 1; });

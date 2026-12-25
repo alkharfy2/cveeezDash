@@ -9,6 +9,7 @@ import { cairoAt } from '../sanad/alloc/config';
 import { initialFunnelState, step } from '../sanad/funnel/engine';
 import { chatStyle } from '../sanad/funnel/store';
 import * as copy from '../sanad/funnel/copy';
+import { sharesWithEmployers } from '../sanad/funnel/types';
 import * as say from '../sanad/funnel/guided-copy';
 import * as hear from '../sanad/funnel/guided-hear';
 import { cvTextAr } from '../sanad/funnel/guided';
@@ -220,6 +221,19 @@ async function leaving() {
   console.log('✓ stop, a person, erasure and a staff member in the middle of the questions');
 }
 
+/** The guided question names no companies (#166 needs a yes that does): nothing of theirs is shared, and what they are told says exactly that. */
+async function privacyAndCompanies() {
+  const { c } = await toOffer(); await c.say('نبدأ');
+  for (const said of ['خصوصية', 'بياناتي بتروح فين', 'هتعملوا ايه بالبيانات']) { const text = await c.say(said); has(text, copy.PRIVACY_DETAILS_JOBS_ONLY, 'رقم الطريقة'); lacks(text, 'شركات بتوظّف', '1️⃣ موافق'); }
+  const kept = await c.say('ماتبعتوش ملفي لشركات'); has(kept, copy.NO_SHARING, 'رقم الطريقة'); lacks(kept, '1️⃣ موافق'); assert.ok(c.state.noSharingAtMs); assert.equal(c.state.consent, null);
+  has(await c.say('1'), 'السؤال الأول'); assert.equal(sharesWithEmployers(c.state.consent!.version), false, 'a yes to this question never opens the talent pool');
+  const middle = await c.say('ماتبعتوش رقمي لشركات'); has(middle, copy.NO_SHARING, 'اسمك'); assert.equal(c.state.guided!.cv?.name, undefined, 'and it is nobody\'s name');
+  has(await c.say('خصوصية'), copy.PRIVACY_DETAILS_JOBS_ONLY, 'اسمك'); has(await c.say('منى علي حسن'), 'السؤال التاني');
+  const early = chat(); await early.say('السلام عليكم'); const before = await early.say('خصوصية'); has(before, copy.PRIVACY_DETAILS_JOBS_ONLY); lacks(before, 'شركات بتوظّف');
+  const no = (await toOffer()).c; await no.say('نبدأ'); await no.say('مش موافقة'); const after = await no.say('خصوصية'); has(after, copy.PRIVACY_DETAILS_JOBS_ONLY); lacks(after, 'شركات بتوظّف');
+  console.log('✓ privacy: what holds for them, and no company ever gets their file');
+}
+
 async function classicStaysAndSmallRules() {
   // Without a style nothing changes: the same first message gives the classic answer.
   const services = chat().services, now = cairoAt('2026-12-27', '18:00');
@@ -242,7 +256,7 @@ async function classicStaysAndSmallRules() {
 }
 
 (async () => {
-  for (const suite of [approvedTexts, beforeTheJobs, theJobs, theOffer, theQuestions, noAnswers, leaving, classicStaysAndSmallRules]) {
+  for (const suite of [approvedTexts, beforeTheJobs, theJobs, theOffer, theQuestions, noAnswers, leaving, privacyAndCompanies, classicStaysAndSmallRules]) {
     try { await suite(); } catch (error) { console.error(`✗ ${suite.name}`, (error as Error).message, (error as Error).stack?.split('\n').find(line => line.includes('guided.test'))); process.exitCode = 1; }
   }
 })();

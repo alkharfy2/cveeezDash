@@ -185,6 +185,16 @@ export function dataQuestion(text: string): boolean {
   if (says('\\S{0,3}(?:شغل|وظيفه|وظايف|وظائف|مدخل|ادخال|محلل|كورس|مجال|نتيجه)')) return false;
   return says('(?:بت|هت|ت)حلل\\S*|تحليل') || says('(?:ب|ل)?(?:ال)?(?:بيانات|داتا|معلومات)') && says('(?:ب|ه)?(?:ت|ي)(?:روح|شوف|تشاف|خزن|تخزن|حفظ|تحفظ|تباع|بيع|تسرب|شارك|ستخدم|عمل|تمسح)\\S*');
 }
+/** «ماتبعتوش ملفي لشركات», «موافق بس من غير ما تشاركوا رقمي مع شركات»: a no to the sharing only (consent-v5). It needs our act, their data and somebody
+ * else in one sentence: «مش عايز شركات تأمين» and «محدش من الشركات بعتلي» are about the work. */
+export function refusesSharing(text: string): boolean {
+  const value = normalizeLoose(text), says = (words: string): boolean => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u').test(value);
+  if (value.split(' ').length > 20 || /[?؟]/u.test(text)) return false;
+  return says('(?:و|ل|ب)?(?:ال)?(?:بياناتي|بيناتي|معلوماتي|ملفي|رقمي|سيرتي|اسمي|cv|سي في|ملف)|ملفي الشخصي')
+    && says('(?:مع |الي |ل|لل|ال|لاي )?(?:شرك(?:ات|ه|تات)|طرف|اطراف|جه(?:ه|ات)|حد|موقع)(?: \\S+)?')
+    && (says('(?:و|بس )?ما?(?:ت|حدش )\\S*(?:بعت|شارك|دو|دي|وري|عرض|نشر|وصل|طلع)\\S*ش')
+      || says('(?:مش|مو) (?:عايز\\S*|عاوز\\S*|حابب|حابه|موافق\\S*)|بلاش|وقفو?|(?:من )?غير|بدون|لا') && says('(?:ما )?(?:ان )?\\S{0,3}(?:بعت|شارك|مشارك|ادو|دو|عرض|نشر|وصل|روح|ظهر|رشح)\\S*'));
+}
 /** «مش عايز حد يحلل بياناتي» at the consent question is a no. «غيركم», «بس» and «لو» make it a condition: asked again instead. */
 export function refusesAnalysis(text: string): boolean {
   const value = normalizeLoose(text);

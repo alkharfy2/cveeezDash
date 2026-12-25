@@ -600,7 +600,7 @@ export function createGuided(c: GuidedContext) {
   async function hearText(text: string): Promise<boolean> {
     const state = g(), choice = grammar.menuChoice(text), yes = grammar.yesNo(text) === 'yes' || grammar.isAcknowledgement(text);
     const done = (): true => { s().unknownCount = 0; return true; };
-    if (grammar.humanHandoffRequest(text) || grammar.paidUs(text)) return false;
+    if (grammar.humanHandoffRequest(text) || grammar.paidUs(text) || grammar.refusesSharing(text)) return false;
     // A CV or a LinkedIn profile ordered in so many words, before they are giving us the data for one.
     if (!['method', 'questions', 'together', 'old_cv'].includes(state.step) && !grammar.saysOnlyCv(text)) {
       const intent = grammar.routingIntent(text);
@@ -747,7 +747,7 @@ export function createGuided(c: GuidedContext) {
   const setPlan = (plan: 'trial' | 'month'): void => { s().payment = { awaitingReceipt: false, screenshotAsked: false, plan, menu: null }; };
   async function atMethod(text: string, choice: number | null, yes: boolean, done: () => true): Promise<boolean> {
     const stopped = s().stage === 'refused';
-    if (grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.analysisQuestion(text) || grammar.consentClarification(text)) { ask(`${copy.PRIVACY_DETAILS}\n\n${prompt()}`); return done(); }
+    if (grammar.privacyRequest(text, true) || grammar.dataQuestion(text) || grammar.analysisQuestion(text) || grammar.consentClarification(text)) { ask(`${copy.PRIVACY_DETAILS_JOBS_ONLY}\n\n${prompt()}`); return done(); }
     if (grammar.trustQuestion(text) || grammar.asksIfBot(text) || grammar.paywallIntent(text) === 'price' || grammar.asksHiringGuarantee(text)) return false;
     if (grammar.asksWhereToPay(text) || grammar.asksHowToPay(text)) { await toPay(false); return done(); }
     const no = grammar.refusesAnalysis(text) || grammar.refusesTheTool(text) || grammar.leaves(text) || grammar.yesNo(text) === 'no' && choice === null;

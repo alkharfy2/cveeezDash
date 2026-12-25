@@ -34,7 +34,7 @@ The erasure reply says sent emails stay in the customer's Gmail «المرسل»
 - `sanad_file_access`: server-only private handoff file access proof (staff uid, file id, link/read action, `atMs` and an optional hashed conversation key; no file content). Deleted after 30 days by the daily Sanad purge, in batches of 200 up to 1,000 per run, subject to the cron deadline. No client or MCP reads/writes.
 - `sanad_review_accesses`: server-only reviewer detail access proof (staff uid, application id, subject id, `atMs`; no CV content). Kept for 30 days independently of customer erasure/inactivity. The daily Sanad purge deletes rows older than 30 days in batches of 200, up to 1,000 per run, subject to the cron deadline; a backlog waits for subsequent runs. Records detail access and any PDF link issuance, not actual PDF downloads. No client or MCP reads/writes.
 - `sanad_talent_shares`: which people were sent to which company (company and job title typed by staff, conversation/subject ids, staff uid, time). Kept so «مين خد بياناتي؟» always has an answer, also after an erasure.
-- `sanad_talent_optouts`: taken out of the talent pool by staff (conversation id, subject id, staff uid, time).
+- `sanad_talent_optouts`: taken out of the talent pool by staff, or by their own words in a chat that staff hold (conversation id, subject id, staff uid or `customer`, time).
 - `sanad_oauth_events` (email domain only), `sanad_file_subjects`.
 - `sanad_suppressed_inboxes`: keyed employer inboxes, hashed reporting-customer keys, report counts, pending/confirmed/released state and staff decision uid/time. A report holds only the reporting customer; staff confirmation blocks globally within the document's scope; release clears all holds. No customer content.
 
