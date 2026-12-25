@@ -115,7 +115,7 @@ async function main() {
     assert.deepEqual(first.items.map((i) => i.vacancyId), expected.slice(0, 3).map((r) => r.vacancyId));
     assert.deepEqual(first.items.map((i) => i.rank), [1, 2, 3]);
     assert.equal(first.items.filter((i) => i.contact).length, 1);
-    assert.equal(first.items[0].contact, null, 'higher-ranked email loses to a site');
+    assert.equal(first.items[0].contact, null, 'higher-ranked email loses to a site'); assert.equal(first.suited, 3);
     // An answer about these jobs may use the post's own words, never a way to apply; no post, no details.
     await db.doc(`${COL.postings}/posting_0`).update({ description: 'المرتب 8000 جنيه، من 9 لـ5. ابعت على hr@synthetic.test أو 01012345678 ' + 'تفاصيل '.repeat(400) });
     const said = await shownJobs(db, 'conv', ['vacancy_0', 'vacancy_1', 'gone']); assert.equal(said.length, 2);
@@ -166,6 +166,13 @@ async function main() {
     assert.equal(hex.items[0].vacancyId, hexId);
     assert.equal(hex.items[0].titleAr, 'محاسب تكاليف أول', 'the id never wipes the display fields');
     assert.equal(hex.items[0].employerAr, 'شركة تجريبية');
+    await clearVacancies();
+
+    // Only posts of another governorate: shown, and none of them is a reason to sell the search.
+    for (const [governorate, metro, suited] of [['aswan', null, 0], ['giza', 'greater_cairo', 1]] as const) {
+      await clearVacancies(); await db.doc(`${COL.vacancies}/far`).set(vacancy({ governorate, metro, members: { posting_hex: { disposition: 'email_auto' } } }));
+      const far = await buildFreePreview(deps, profile); assert.equal(far.suited, suited, governorate + ': ' + JSON.stringify(far.items));
+    }
     await clearVacancies();
 
     await seedThree(false);

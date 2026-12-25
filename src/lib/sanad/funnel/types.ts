@@ -293,6 +293,8 @@ export interface FunnelState {
   jobSearch?: (Partial<JobSearch> & { offeredFor?: SanadTrack; noticeAtMs?: number;
     /** The one-line privacy note was sent (campaign 2026-12-22); the older `noticeAtMs` promised «مش موافق» = erase. */
     infoAtMs?: number;
+    /** What Sanad is, and that the daily service is paid, was said in full once. */
+    introduced?: boolean;
     /** The numbered fields menu: a bare digit counts only after it was delivered. */
     menu?: QuestionDispatch | null;
     /** They were told there is no home work in their field; a city after that means on-site is fine. */
@@ -387,7 +389,8 @@ export interface FunnelState {
   /** Exact demographics displayed on the latest card; absent on legacy cards. */
   profileDemographics?: (Pick<ExtractedProfile, 'gender' | 'militaryStatus' | 'nationality'> & { confirmed: boolean }) | null;
   editRounds: number;
-  preview: { status: 'shown' | 'none' | 'used_before'; atMs: number; vacancyIds: string[] } | null;
+  /** `unsuited`: no free match fits their field and place, so they got the talent network instead of the offer. */
+  preview: { status: 'shown' | 'none' | 'used_before'; atMs: number; vacancyIds: string[]; unsuited?: true } | null;
   handoff: { reason: HandoffReason; atMs: number; inboundId: string | null; resumeStage: FunnelStage;
     /** They say the money is sent, and did not ask for it back since (#156). */ claim?: true } | null;
   expiredAtMs?: number | null;
@@ -458,7 +461,7 @@ export const FUNNEL_EVENT_NAMES = [
   'autopilot_on', 'autopilot_off', 'interview_started', 'interview_prompt', 'interview_answer_failed', 'interview_done', 'master_thin',
   'master_polished', 'held_message_replayed', 'outage_retry_scheduled', 'outage_retry_result', 'replacement_rejected', 'control_expired',
   'jobs_listed', 'outside_field', 'prompt_repeated', 'ai_answered', 'ai_rejected', 'payment_method_sent', 'stop_lifted',
-  'staff_told', 'offer_reminded', 'receipt_checked',
+  'staff_told', 'offer_reminded', 'receipt_checked', 'talent_offered',
 ] as const;
 export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
 
@@ -559,6 +562,8 @@ export interface PreviewResult {
   cacheOnly: boolean;
   /** Recent vacancies of the customer's field that were compared with their profile. */
   reviewed?: number;
+  /** Items in the customer's own field that they can reach. Absent (older callers): not judged. */
+  suited?: number;
 }
 export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
 
