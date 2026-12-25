@@ -207,7 +207,7 @@ export interface JobSearch {
 }
 /** Work the customer turned down in their own words. It never comes back unless they ask for it. */
 export interface Avoid { tracks?: SanadTrack[]; roleIds?: SanadRoleId[]; /** Titles that ask for English. */ english?: boolean }
-export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'roleAr' | 'employerAr' | 'placeAr' | 'onlyFor'> & {
+export type JobSuggestion = Pick<PreviewItem, 'titleAr' | 'roleAr' | 'employerAr' | 'placeAr' | 'onlyFor'> & Partial<Pick<PreviewItem, 'vacancyId'>> & {
   /** Nothing in their area: the same field in Greater Cairo, said so in the message. */
   elsewhere?: boolean;
   /** #165: not there either: the nearest governorates that have it. Always together with `elsewhere`. */
@@ -344,7 +344,8 @@ export interface FunnelState {
   cvInvited?: boolean;
   salesTalk?: { q: string; a: string; /** The invitation to choose a duration was under it. */ invited?: boolean; /** A hard situation: no invitation follows. */ quiet?: boolean }[];
   /** The field and the city they named at the offer: the next search there starts from them, and the staff note carries them. */
-  offerSearch?: Partial<Pick<JobSearch, 'field' | 'place'>> & { /** Told that this field opened, and nothing of it shown yet (#165): their own city is the search, not a complaint about the last one. */ unseen?: true };
+  offerSearch?: Partial<Pick<JobSearch, 'field' | 'place'>> & { /** Told that this field opened, and nothing of it shown yet (#165): their own city is the search, not a complaint about the last one. */ unseen?: true;
+    /** The jobs of the last list here: the same ones again are said to be the same, not shown a third time (#170). */ shown?: string[] };
   /** «إيه اللي موقّفك؟» was asked; it is never asked twice. */
   reasonAsked?: boolean;
   /** A bare «تمام» at the offer was asked «1 ولا 2؟» once; the next one gets the payment details with both prices. */

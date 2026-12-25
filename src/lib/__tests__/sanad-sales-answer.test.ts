@@ -135,6 +135,17 @@ const ask = (json: unknown, seen?: SanadStructuredRequest<unknown>[]) => answerC
   // A company or a title in the suggestions may look like a wallet or a site.
   const named = { ...input, jobs: ['Node.js Developer — فودافون — الجيزة'] };
   // Our own section names never reach a customer; an employer's capitals do.
+  // #170 (2026-12-25): a customer who needs a bed was told that the paid search looks for one, and got the payment details. It does not.
+  {
+    const bed = { ...input, jobs: ['ويتر — سلسلة مطاعم — القاهرة — السكن: متوفر'], question: 'عايزة شغل كافيهات او نظافة بسكن' };
+    for (const wrong of ['مع الاشتراك بنتابع البحث كل يوم عمل ونركز على الوظايف اللي بتوفر سكن.', 'مع الاشتراك اليومي بنركز على طلبك بالتحديد سواء كافيه أو نظافة بسكن.', 'هدوّرلك كل يوم على شغل فيه سكن.',
+      'سند بيختارلك الوظايف بالمرتب اللي يناسبك.', 'هناخد موضوع السكن في الاعتبار وإحنا بندوّر.', 'البحث اليومي هيركز على مجالك، واللي فيه إقامة كمان.', 'مع الاشتراك هنركز على طلبك بالتحديد كل يوم عمل.', 'متقلقش هندوّر على وظايف بمواصلات.'])
+      assert.deepEqual(reviewAnswer(wrong, bed), { rejected: 'not_searched' }, wrong);
+    for (const honest of ['البحث بيجيب المتاح في القاهرة وموضوع السكن بيكون حسب كل إعلان.', 'سند مش بيقدر يختار الوظايف بالسكن، ده بيكون حسب كل إعلان.', 'وظيفة الويتر في سلسلة مطاعم مكتوب إن فيها سكن.', 'المرتب بتحدده الشركة، وسند بيدوّرلك كل يوم عمل.',
+      'سند بيدوّر كل يوم عمل في أكتر من موقع والمرتب والمواعيد بتحددهم الشركة.', 'السكن مش بندوّر بيه، بس تقدر تسأل الشركة قبل ما تقدّم.', 'تقدر تختار الوظيفة اللي مرتبها يناسبك من القايمة.'])
+      assert.ok(!('rejected' in reviewAnswer(honest, bed)), honest);
+    assert.ok(!('rejected' in reviewAnswer('هندوّرلك على اللي طلبته، شغل مبيعات في طنطا.', { ...bed, question: 'عايز شغل مبيعات في طنطا' })), 'a field and a city are really searched');
+  }
   for (const leak of ['فيه وظيفتين في JOBS في المعادي.', 'حسب الـFACTS اللي عندي الأسبوع بـ250 جنيه.']) assert.deepEqual(reviewAnswer(leak, input), { rejected: 'form' }, leak);
   assert.ok(safeAnswer('أول وظيفة CUSTOMER SERVICE في الجيزة.', input)); assert.ok(safeAnswer('الوظيفة في شركة EGYPT JOBS في الجيزة.', { ...input, jobs: ['Accountant — EGYPT JOBS — الجيزة'] }));
   assert.ok(safeAnswer('بندوّرلك كل يوم عمل، ومن ضمنها وظيفة خدمة عملاء في الجيزة.', input), '«among them» is no guarantee'); assert.equal(safeAnswer('ضمنها لك من أول يوم.', input), null);

@@ -17,7 +17,7 @@ const METHODS: PaymentMethod[] = [{ id: 'vodafone_cash', labelAr: 'فودافو�
 const profile: ExtractedProfile = { track: 'accounting', roleIds: ['acc_general'], years: 4, cityText: 'مدينة نصر', governorate: 'cairo', metro: 'greater_cairo', gender: 'male', militaryStatus: 'completed',
   nationality: 'EG', certificates: [], skills: ['excel'], currentEmployer: null, summaryAr: 'محاسب خبرة 4 سنين', facts: [{ id: 'f1', type: 'years', valueAr: '4 سنين', source: 'cv_pdf', confirmed: false }] };
 type Answer = Awaited<ReturnType<NonNullable<FunnelServices['answerQuestion']>>>;
-interface Shop { staff?: boolean | 'throws' | 'absent'; ai?: Answer; previewDown?: boolean }
+interface Shop { staff?: boolean | 'throws' | 'absent'; ai?: Answer; previewDown?: boolean; list?: (query: JobSearch) => typeof items }
 const items = [{ rank: 1, vacancyId: 'v1', titleAr: 'محاسب', employerAr: 'شركة', placeAr: 'القاهرة', fresh: true, channel: 'email' as const, reasonsAr: ['نفس تخصصك'], contact: null }];
 const services = (shop: Shop): FunnelServices => ({
   gmailAvailable: () => false, async gmailConnected() { return false; }, async gmailCommand() { return ''; },
@@ -48,7 +48,7 @@ class Chat {
   async remind(): Promise<this> { this.now += 3_600_000; return this.turn({ kind: 'offer_reminder', reminderId: 'list', atMs: this.now }, 'offer_list'); }
   async turn(input: FunnelInput, key: string): Promise<this> {
     const frozen = structuredClone(this.state), before = this.state;
-    this.last = await step(this.state, input, { ...services(this.shop), suggestJobs: async query => { this.searched.push(structuredClone(query)); return items; } }); assert.deepEqual(before, frozen, 'step never changes its input');
+    this.last = await step(this.state, input, { ...services(this.shop), suggestJobs: async query => { this.searched.push(structuredClone(query)); return this.shop.list?.(query) ?? items; } }); assert.deepEqual(before, frozen, 'step never changes its input');
     this.state = structuredClone(this.last.state);
     this.last.replies.forEach((r, index) => { if (r.kind !== 'text') return;
       assert.ok(r.text.trim() && !/undefined|null|NaN/u.test(r.text), r.text);
@@ -146,6 +146,16 @@ async function main() {
   assert.equal(c.state.cvDraft, 'بدوّر على شغل. المجال: خياطة وملابس جاهزة، المدينة: الجيزة\nخبرة ٣ سنين على ماكينة سنجر\nخياطة الجيزة', 'the old field is gone from what the analysis reads, their experience is not');
   // Shown once, their own city is again what it always was at the offer: no new search.
   c = await tell(s => { s.profile = { ...s.profile!, governorate: 'giza' }; }); await c.say('الجيزة'); const times = c.searched.length; await c.say('الجيزة'); assert.equal(c.searched.length, times);
+  // #170: «كافيهات أو تنضيف» got the three jobs of the free check again, and again. The same list is said to be the same; the other field they named is looked for.
+  const cleaner = [{ ...items[0], vacancyId: 'v2', titleAr: 'عامل نظافة' }], waiter = { track: 'hospitality', roleId: 'hsp_waiter' }, cleaning = { track: 'services', roleId: 'srv_cleaner' };
+  c = await Chat.atOffer(); await c.say('شغل كافيهات في القاهرة'); assert.ok(c.text.startsWith(copy.SAME_AT_OFFER), c.text); assert.doesNotMatch(c.text, /▪️/u); assert.equal(c.state.awaiting, 'pitch');
+  await c.say('1'); c.menuFor('trial');
+  const both: Shop = { list: query => query.field.roleId === 'srv_cleaner' ? cleaner : items };
+  c = await Chat.atOffer(both); await c.say('شغل كافيهات أو تنضيف'); assert.deepEqual(c.searched.slice(-2).map(q => q.field), [waiter, cleaning]); assert.match(c.text, /▪️ عامل نظافة/u); assert.deepEqual(c.state.offerSearch?.field, cleaning);
+  await c.say('شغل تنضيف'); assert.ok(c.text.startsWith(copy.SAME_AT_OFFER), c.text);
+  c = await Chat.atOffer({ list: query => query.field.roleId === 'srv_cleaner' ? [] : items }); await c.say('شغل كافيهات أو تنضيف'); assert.ok(c.text.startsWith(copy.SAME_AT_OFFER), c.text); assert.deepEqual(c.state.offerSearch?.field, waiter);
+  c = await Chat.atOffer({ list: () => [...cleaner, ...items] }); await c.say('شغل كافيهات في القاهرة'); assert.match(c.text, /▪️ عامل نظافة[\s\S]*▪️ محاسب/u, 'one new job makes it a new list');
+  c = await Chat.atOffer({ list: () => items.map(item => ({ ...item, elsewhere: true })) }); await c.say('شغل كافيهات في أسوان'); assert.match(c.text, /مفيش فرص قريبة منك/u, 'another city with nothing near it is news');
   assert.ok(copy.isOfferQuestion(copy.OFFER_REMINDER)); assert.equal(copy.offerVersion(copy.OFFER_REMINDER), 'choice');
   console.log('✓ Sanad stays with the customer; money, a crisis and subscribers wait for a person; the written offer opens the payment');
 }
